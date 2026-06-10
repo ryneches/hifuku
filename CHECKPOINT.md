@@ -1,31 +1,39 @@
 # Hifuku — Checkpoint
 
-phase: 0 — Scaffolding & day-zero GPU proof (IN PROGRESS)
+phase: 0 — Scaffolding & day-zero GPU proof (COMPLETE)
 
 done:
-  - CONSTRAINTS.md written and matches HIFUKU_AGENT_PROMPT.md §2
-  - DECISIONS.md created (append-only log)
-  - Directory structure created: src/hifuku/, tests/
-  - refs.bib verified clean (no UNRESOLVED entries), 20 keys
-  - prior_art/ confirmed graphify-indexed (per-repo graphify-out/ dirs)
+  - ac8ef1d  Phase 0 initial commit: scaffold, CONSTRAINTS.md, DECISIONS.md,
+             README.md, pyproject.toml, src/hifuku/__init__.py,
+             src/hifuku/_cuda_probe.py, tests/test_phase0.py, all datasets,
+             references/refs.bib, scripts/
+  - Confirmed: GB10 sm_121 (Blackwell sm_12x), numba.cuda.is_available()==True
+  - Confirmed: hatch-vcs __version__ == "0.0.1" after reinstall post-tag
+  - Confirmed: prior_art/ graphify-indexed per-repo; query syntax verified (D-002)
+  - Confirmed: refs.bib clean (20 keys, no UNRESOLVED)
+  - 6/6 tests pass (test_phase0.py)
 
 pending:
-  - Write pyproject.toml (hatchling + hatch-vcs)
-  - Write src/hifuku/__init__.py
-  - Run trial graphify query; record syntax in DECISIONS.md (D-002 drafted, needs live confirmation)
-  - Write day-zero numba-cuda vector-add kernel (src/hifuku/_cuda_probe.py)
-  - Write tests/test_phase0.py (version test + GPU test)
-  - First commit; tag v0.0.1; verify __version__
-  - Update CHECKPOINT.md to phase-complete state
+  Phase 1 — Data model, I/O, global namespace
+  1. Global taxon table; per-alignment local↔global index map + presence mask
+  2. Alignment loader (FASTA/PHYLIP) → integer-encoded site patterns with weights
+  3. Tree I/O via DendroPy: read/write Newick, prune, enforce unrooted/binary
+  4. Tests: minimal_4taxon, polytomy, real_smoke round-trips; restriction
+     correctness; pattern-collapse correctness; mask correctness
+  5. Commit + tag v0.1.0; verify __version__
 
-next_action: write pyproject.toml
+next_action: Begin Phase 1, step 1 — define TaxonNamespace and AlignmentIndex
+             (src/hifuku/taxa.py). Read CONSTRAINTS.md and this file first, then
+             query prior_art/DendroPy for the TaxonNamespace API before implementing
+             the global taxon table.
 
 invariants_touched:
-  - Repo root confirmed as /home/russell/Projects/hifuku/ (D-001)
-  - graphify query syntax recorded (D-002)
-  - numba.cuda chosen as GPU backend (D-003)
-  - float32 partials + host float64 confirmed (D-004)
+  D-001: repo root is /home/russell/Projects/hifuku/
+  D-002: graphify query: cd prior_art/{name}/ && graphify query "<question>"
+  D-003: numba.cuda is the GPU backend
+  D-004: float32 partials + host float64 accumulation
+  D-005: prior_art/ excluded from git
 
 known_issues: none
 
-last_tag: none yet
+last_tag: v0.0.1  (commit ac8ef1d)
