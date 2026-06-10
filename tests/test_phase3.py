@@ -1,0 +1,289 @@
+"""
+Phase 3 tests: GPU Felsenstein pruning via numba.cuda.
+
+All GPU tests are skipped if CUDA is not available (numba.cuda.is_available()).
+
+Primary specification: log_likelihood_gpu(tree, alignment, model) must agree
+with the CPU oracle log_likelihood(tree, alignment, model) to atol 1e-4 for
+JC69 and GTR models across multiple tree topologies.
+
+Ref: felsenstein1981pruning, ayres2019beagle3, quarimo.
+"""
+
+from __future__ import annotations
+
+import math
+import textwrap
+
+import numpy as np
+import pytest
+
+from hifuku.alignment import load_alignment
+from hifuku.pruning import log_likelihood
+from hifuku.substitution import EigenDecomp, jc69, gtr
+from hifuku.taxa import TaxonTable
+from hifuku.tree_io import read_tree
+
+
+# ---------------------------------------------------------------------------
+# CUDA availability guard
+
+def _cuda_available() -> bool:
+    try:
+        from numba import cuda
+        return cuda.is_available()
+    except Exception:
+        return False
+
+
+cuda_required = pytest.mark.skipif(
+    not _cuda_available(),
+    reason="CUDA not available",
+)
+
+
+# ---------------------------------------------------------------------------
+# Import GPU module (deferred so import errors don't break non-GPU test runs)
+
+@pytest.fixture(scope="session")
+def gpu_ll():
+    """Return log_likelihood_gpu, skipping if CUDA unavailable."""
+    if not _cuda_available():
+        pytest.skip("CUDA not available")
+    from hifuku.gpu_pruning import log_likelihood_gpu
+    return log_likelihood_gpu
+
+
+# ---------------------------------------------------------------------------
+# Shared fixtures (mirrors Phase 2 fixture set)
+
+@pytest.fixture
+def jc_model() -> EigenDecomp:
+    return jc69()
+
+
+@pytest.fixture
+def gtr_custom() -> EigenDecomp:
+    rates = np.array([1.0, 2.0, 0.5, 1.5, 1.0, 0.8])
+    freqs = np.array([0.3, 0.2, 0.25, 0.25])
+    return gtr(rates, freqs)
+
+
+# ---------------------------------------------------------------------------
+# Helpers: build minimal trees and alignments
+
+def _make_2taxon(tmp_path, t=0.1):
+    """2-taxon tree (A:t,B:t); single site, A→A B→A."""
+    fasta = tmp_path / "a.fasta"
+    fasta.write_text(">A\nA\n>B\nA\n")
+    tt = TaxonTable()
+    tree = read_tree(f"(A:{t},B:{t})", tt, from_string=True)
+    aln = load_alignment(str(fasta), tt)
+    return tree, aln
+
+
+def _make_3taxon_balanced(tmp_path, t=0.1):
+    """3-taxon balanced tree ((A:t,B:t):t,C:t); two sites AA, AC."""
+    fasta = tmp_path / "a.fasta"
+    fasta.write_text(">A\nAA\n>B\nAC\n>C\nAA\n")
+    tt = TaxonTable()
+    tree = read_tree(f"((A:{t},B:{t}):{t},C:{t})", tt, from_string=True)
+    aln = load_alignment(str(fasta), tt)
+    return tree, aln
+
+
+def _make_4taxon_caterpillar(tmp_path, t=0.15):
+    """4-taxon caterpillar (((A:t,B:t):t,C:t):t,D:t); three sites AGC."""
+    fasta = tmp_path / "a.fasta"
+    fasta.write_text(">A\nAGC\n>B\nAGC\n>C\nTGC\n>D\nATG\n")
+    tt = TaxonTable()
+    tree = read_tree(
+        f"(((A:{t},B:{t}):{t},C:{t}):{t},D:{t})", tt, from_string=True
+    )
+    aln = load_alignment(str(fasta), tt)
+    return tree, aln
+
+
+def _make_4taxon_balanced(tmp_path, t=0.2):
+    """4-taxon balanced ((A:t,B:t):t,(C:t,D:t):t); four sites ACGT."""
+    fasta = tmp_path / "a.fasta"
+    fasta.write_text(">A\nACGT\n>B\nACGT\n>C\nTGCA\n>D\nTGCA\n")
+    tt = TaxonTable()
+    tree = read_tree(
+        f"((A:{t},B:{t}):{t},(C:{t},D:{t}):{t})", tt, from_string=True
+    )
+    aln = load_alignment(str(fasta), tt)
+    return tree, aln
+
+
+def _make_long_branch(tmp_path):
+    """Long-branch tree designed to trigger rescaling."""
+    fasta = tmp_path / "a.fasta"
+    fasta.write_text(">A\nACGT\n>B\nTGCA\n")
+    tt = TaxonTable()
+    tree = read_tree("(A:5.0,B:5.0)", tt, from_string=True)
+    aln = load_alignment(str(fasta), tt)
+    return tree, aln
+
+
+def _make_5taxon(tmp_path):
+    """5-taxon tree ((A:0.1,B:0.1):0.05,(C:0.2,(D:0.1,E:0.1):0.1):0.05)."""
+    fasta = tmp_path / "a.fasta"
+    fasta.write_text(">A\nACGTAA\n>B\nACGTAC\n>C\nTGCATT\n>D\nTGCAAA\n>E\nACGTGG\n")
+    tt = TaxonTable()
+    tree = read_tree(
+        "((A:0.1,B:0.1):0.05,(C:0.2,(D:0.1,E:0.1):0.1):0.05)",
+        tt, from_string=True,
+    )
+    aln = load_alignment(str(fasta), tt)
+    return tree, aln
+
+
+# ---------------------------------------------------------------------------
+# GPU availability tests
+
+class TestGPUAvailability:
+    def test_cuda_importable(self):
+        """numba.cuda must be importable (from env.lock)."""
+        from numba import cuda  # noqa: F401
+
+    @cuda_required
+    def test_cuda_available(self):
+        from numba import cuda
+        assert cuda.is_available()
+
+    @cuda_required
+    def test_device_is_gb10(self):
+        from numba import cuda
+        name = cuda.get_current_device().name
+        assert b"GB10" in name or b"NVIDIA" in name
+
+
+# ---------------------------------------------------------------------------
+# GPU kernel correctness: GPU vs CPU oracle
+
+@cuda_required
+class TestGPUMatchesCPU:
+    """GPU log_likelihood_gpu must agree with CPU log_likelihood to atol 1e-4."""
+
+    def test_2taxon_jc69(self, tmp_path, jc_model, gpu_ll):
+        tree, aln = _make_2taxon(tmp_path)
+        cpu = log_likelihood(tree, aln, jc_model)
+        gpu = gpu_ll(tree, aln, jc_model)
+        assert abs(gpu - cpu) < 1e-4, f"gpu={gpu:.8f} cpu={cpu:.8f}"
+
+    def test_2taxon_jc69_closed_form(self, tmp_path, jc_model, gpu_ll):
+        """GPU result matches closed-form 2-taxon JC69 expression."""
+        t = 0.1
+        alpha = math.exp(-4 * t / 3)
+        p_ii = (1 + 3 * alpha) / 4
+        p_ij = (1 - alpha) / 4
+        expected = math.log(0.25 * (p_ii**2 + 3 * p_ij**2))
+        tree, aln = _make_2taxon(tmp_path, t=t)
+        gpu = gpu_ll(tree, aln, jc_model)
+        assert abs(gpu - expected) < 1e-4, f"gpu={gpu:.8f} expected={expected:.8f}"
+
+    def test_3taxon_balanced_jc69(self, tmp_path, jc_model, gpu_ll):
+        tree, aln = _make_3taxon_balanced(tmp_path)
+        cpu = log_likelihood(tree, aln, jc_model)
+        gpu = gpu_ll(tree, aln, jc_model)
+        assert abs(gpu - cpu) < 1e-4, f"gpu={gpu:.8f} cpu={cpu:.8f}"
+
+    def test_4taxon_caterpillar_jc69(self, tmp_path, jc_model, gpu_ll):
+        tree, aln = _make_4taxon_caterpillar(tmp_path)
+        cpu = log_likelihood(tree, aln, jc_model)
+        gpu = gpu_ll(tree, aln, jc_model)
+        assert abs(gpu - cpu) < 1e-4, f"gpu={gpu:.8f} cpu={cpu:.8f}"
+
+    def test_4taxon_balanced_jc69(self, tmp_path, jc_model, gpu_ll):
+        tree, aln = _make_4taxon_balanced(tmp_path)
+        cpu = log_likelihood(tree, aln, jc_model)
+        gpu = gpu_ll(tree, aln, jc_model)
+        assert abs(gpu - cpu) < 1e-4, f"gpu={gpu:.8f} cpu={cpu:.8f}"
+
+    def test_4taxon_gtr(self, tmp_path, gtr_custom, gpu_ll):
+        tree, aln = _make_4taxon_caterpillar(tmp_path)
+        cpu = log_likelihood(tree, aln, gtr_custom)
+        gpu = gpu_ll(tree, aln, gtr_custom)
+        assert abs(gpu - cpu) < 1e-4, f"gpu={gpu:.8f} cpu={cpu:.8f}"
+
+    def test_5taxon_jc69(self, tmp_path, jc_model, gpu_ll):
+        tree, aln = _make_5taxon(tmp_path)
+        cpu = log_likelihood(tree, aln, jc_model)
+        gpu = gpu_ll(tree, aln, jc_model)
+        assert abs(gpu - cpu) < 1e-4, f"gpu={gpu:.8f} cpu={cpu:.8f}"
+
+    def test_5taxon_gtr(self, tmp_path, gtr_custom, gpu_ll):
+        tree, aln = _make_5taxon(tmp_path)
+        cpu = log_likelihood(tree, aln, gtr_custom)
+        gpu = gpu_ll(tree, aln, gtr_custom)
+        assert abs(gpu - cpu) < 1e-4, f"gpu={gpu:.8f} cpu={cpu:.8f}"
+
+    def test_long_branch_rescaling(self, tmp_path, jc_model, gpu_ll):
+        """GPU rescaling path must agree with CPU under severe branch lengths."""
+        tree, aln = _make_long_branch(tmp_path)
+        cpu = log_likelihood(tree, aln, jc_model)
+        gpu = gpu_ll(tree, aln, jc_model)
+        assert abs(gpu - cpu) < 1e-4, f"gpu={gpu:.8f} cpu={cpu:.8f}"
+
+    def test_many_patterns(self, tmp_path, jc_model, gpu_ll):
+        """Alignment with >128 patterns (more than one CUDA block)."""
+        n = 200
+        np.random.seed(0)
+        bases = "ACGT"
+        seq_a = "".join(np.random.choice(list(bases), n))
+        seq_b = "".join(np.random.choice(list(bases), n))
+        fasta = tmp_path / "a.fasta"
+        fasta.write_text(f">A\n{seq_a}\n>B\n{seq_b}\n")
+        tt = TaxonTable()
+        tree = read_tree("(A:0.1,B:0.1)", tt, from_string=True)
+        aln = load_alignment(str(fasta), tt)
+        cpu = log_likelihood(tree, aln, jc_model)
+        gpu = gpu_ll(tree, aln, jc_model)
+        assert abs(gpu - cpu) < 1e-4, f"gpu={gpu:.8f} cpu={cpu:.8f}"
+
+    def test_uniform_alignment(self, tmp_path, jc_model, gpu_ll):
+        """All sites identical → single pattern, weight = n_sites."""
+        fasta = tmp_path / "a.fasta"
+        fasta.write_text(">A\nAAAAAAAA\n>B\nAAAAAAAA\n")
+        tt = TaxonTable()
+        tree = read_tree("(A:0.1,B:0.1)", tt, from_string=True)
+        aln = load_alignment(str(fasta), tt)
+        cpu = log_likelihood(tree, aln, jc_model)
+        gpu = gpu_ll(tree, aln, jc_model)
+        assert abs(gpu - cpu) < 1e-4, f"gpu={gpu:.8f} cpu={cpu:.8f}"
+
+    def test_3taxon_gtr(self, tmp_path, gtr_custom, gpu_ll):
+        tree, aln = _make_3taxon_balanced(tmp_path)
+        cpu = log_likelihood(tree, aln, gtr_custom)
+        gpu = gpu_ll(tree, aln, gtr_custom)
+        assert abs(gpu - cpu) < 1e-4, f"gpu={gpu:.8f} cpu={cpu:.8f}"
+
+
+# ---------------------------------------------------------------------------
+# Error paths
+
+@cuda_required
+class TestGPUErrors:
+    def test_error_on_non_dna(self, tmp_path, jc_model, gpu_ll):
+        """GPU pruning raises NotImplementedError for non-DNA alignment."""
+        fasta = tmp_path / "a.fasta"
+        fasta.write_text(">A\nACDEFGHIK\n>B\nACDEFGHIK\n")
+        tt = TaxonTable()
+        tree = read_tree("(A:0.1,B:0.1)", tt, from_string=True)
+        aln = load_alignment(str(fasta), tt)
+        with pytest.raises(NotImplementedError):
+            gpu_ll(tree, aln, jc_model)
+
+    def test_error_missing_leaf(self, tmp_path, jc_model, gpu_ll):
+        """GPU pruning raises ValueError when tree leaf not in alignment."""
+        fasta = tmp_path / "a.fasta"
+        fasta.write_text(">A\nACGT\n>X\nACGT\n")
+        tt_tree = TaxonTable()
+        tree = read_tree("(A:0.1,B:0.1)", tt_tree, from_string=True)
+        # Build alignment from a different TaxonTable that has A and X but not B
+        tt_aln = TaxonTable()
+        _ = read_tree("(A:0.1,X:0.1)", tt_aln, from_string=True)
+        aln = load_alignment(str(fasta), tt_aln)
+        with pytest.raises(ValueError, match="not found in alignment"):
+            gpu_ll(tree, aln, jc_model)

@@ -41,6 +41,21 @@ array layout (iterative parser, stack-based traversal). quarimo is NOT used as
 a runtime dependency; HifukuTree is an original implementation.
 Ref: quarimo (design pattern). Prior-art index: prior_art/quarimo/graphify-out/
 
+### D-008: GPU kernel parallelism — one thread per site pattern (2026-06-11)
+The Felsenstein peeling recursion has sequential inter-node dependencies (each
+internal node depends on its children), but each site pattern is completely
+independent within a node. Phase 3 therefore parallelises over patterns: one
+CUDA thread per site pattern, with all 4 states computed per thread. Nodes are
+iterated in post-order on the host (D-007); the per-node matrix-vector products
+are dispatched as a kernel launch per node. Thread p is the sole writer of
+log_scale[p] across the entire traversal, so no atomic operations are needed.
+Grid: ceil(n_patterns / 128) blocks of 128 threads. Root reduction (freqs @
+root_partial, weighted logL sum) is performed on the host in float64 (D-004).
+Memory layout: float32 (n_nodes, 4, n_patterns) partials; float32 (n_nodes, 4, 4)
+transition matrices (indexed by child node id); float64 (n_patterns,) log_scale.
+Ref: felsenstein1981pruning. Ref: ayres2019beagle3 (rescaling).
+Ref: quarimo (numba.cuda @cuda.jit, cuda.grid, cuda.local.array patterns).
+
 ### D-004: float32 partials + host float64 accumulation
 Mandated by CONSTRAINTS.md §5 and HIFUKU_AGENT_PROMPT.md §1. GB10 has weak FP64;
 bandwidth is the bottleneck, not FLOP. Per-node rescaling in float32; log-scale

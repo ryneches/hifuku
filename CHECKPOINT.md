@@ -1,6 +1,6 @@
 # Hifuku — Checkpoint
 
-phase: 2 — CPU likelihood oracle (COMPLETE)
+phase: 3 — GPU likelihood kernel (COMPLETE)
 
 done:
   - 353b554  _version.py removed from git tracking (fix hatch-vcs)
@@ -29,26 +29,27 @@ done:
     balance, P(t) vs scipy.linalg.expm, tip partial LUT, log_likelihood
     validated against closed-form (2-taxon) and expm reference (3/4-taxon
     balanced and caterpillar), long-branch rescaling, weights, error paths.
-  - 96/96 tests pass (6 phase0 + 56 phase1 + 34 phase2)
-  - D-006, D-007 recorded in DECISIONS.md
-  - tag: v0.1.0  (Phase 1)
+  - src/hifuku/gpu_pruning.py — log_likelihood_gpu: numba.cuda kernel
+    _pruning_node_kernel (one thread/pattern, 4 states per thread, float32
+    partials on device, float64 log_scale on device, host reduction D-004).
+    Grid: ceil(n_patterns/128) × 128 threads. Traversal D-007 (host loop).
+    P matrices precomputed float32 (n_nodes,4,4), indexed by child node id.
+  - tests/test_phase3.py — 17 tests: CUDA availability, GPU vs CPU oracle
+    (JC69 + GTR, 2–5 taxa, long branches, >128 patterns), error paths.
+  - 113/113 tests pass (6+56+34+17)
+  - D-008 recorded in DECISIONS.md
+  - tag: v0.2.0  (Phase 2)
 
 pending:
-  Phase 3 — numba.cuda GPU likelihood kernel
-  1. Port pruning.log_likelihood to a numba.cuda kernel
-  2. float32 partials in GPU global memory; float64 host reduction
-  3. Per-node rescaling on GPU (D-004, D-007)
-  4. Tests: GPU output == CPU oracle to atol 1e-4
+  Phase 4 — TBD (see HIFUKU_AGENT_PROMPT.md)
 
-next_action: Begin Phase 3 — GPU likelihood kernel. Read CONSTRAINTS.md and
-             CHECKPOINT.md first. Query prior_art/beagle-lib for GPU kernel
-             buffer layout (calcPartialsPartials, KernelLauncher) and
-             prior_art/quarimo for numba.cuda patterns.
+next_action: Begin Phase 4. Read HIFUKU_AGENT_PROMPT.md and CONSTRAINTS.md first.
 
 invariants_touched:
   D-006: quarimo array layout as HifukuTree design pattern
   D-007: Felsenstein traversal order for quarimo layout
+  D-008: GPU kernel parallelism design
 
 known_issues: none
 
-last_tag: v0.1.0
+last_tag: v0.3.0
