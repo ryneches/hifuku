@@ -31,6 +31,16 @@ This confirms the indexing is functional; constraint §3 of CONSTRAINTS.md is sa
 numba 0.65.0 is in env.lock; `numba.cuda.is_available()` returns True on GB10.
 cupy and pycuda are not in env.lock. numba CUDA JIT is the locked toolchain choice.
 
+### D-006: quarimo array layout as tree representation pattern (2026-06-10)
+HifukuTree uses flat parallel numpy arrays indexed by node id, with leaves at
+0…n_leaves-1 (DFS left-first), non-root internals at n_leaves…n_nodes-2, and
+root at n_nodes-1. Arrays: parent int32, left_child int32, right_child int32,
+edge_len float64 (NaN for root). Polytomies are binarised with zero-length
+edges; had_multifurcations tracks this. Design follows quarimo's `_tree.py`
+array layout (iterative parser, stack-based traversal). quarimo is NOT used as
+a runtime dependency; HifukuTree is an original implementation.
+Ref: quarimo (design pattern). Prior-art index: prior_art/quarimo/graphify-out/
+
 ### D-004: float32 partials + host float64 accumulation
 Mandated by CONSTRAINTS.md §5 and HIFUKU_AGENT_PROMPT.md §1. GB10 has weak FP64;
 bandwidth is the bottleneck, not FLOP. Per-node rescaling in float32; log-scale
