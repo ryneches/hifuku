@@ -79,6 +79,48 @@ transition matrices (indexed by child node id); float64 (n_patterns,) log_scale.
 Ref: felsenstein1981pruning. Ref: ayres2019beagle3 (rescaling).
 Ref: quarimo (numba.cuda @cuda.jit, cuda.grid, cuda.local.array patterns).
 
+### D-010: MCMC tree move design — NNI, SPR, branch-scale, branch-slide (2026-06-11)
+All moves return (new_tree, log_hastings_ratio) and round-trip through
+_arrays_to_newick + read_tree to restore quarimo DFS pre-order (D-006) after
+any topology change.
+
+NNI: pick any internal non-root node u; swap one child of u with u's sibling
+across the connecting edge. The count of valid NNI edges is 2(n-2) for any
+binary tree with n leaves (topology-independent), so the proposal is symmetric
+and log_hastings = 0. Ref: minh2020iqtree2 (doNNI).
+
+SPR: build a mutable _N recursive copy; prune a subtree chosen uniformly from
+valid edges (leaf_count ≤ n-2); collapse the degree-2 parent; reattach at a
+uniformly chosen edge in the remaining tree (split evenly). The graft-count
+term 2*(n-leaf_count)-2 is identical in both directions, so:
+log_hastings = log(n_valid_prune(T)) - log(n_valid_prune(T')).
+Ref: minh2020iqtree2 (SPR framework).
+
+branch_scale: multiply all finite edge lengths by exp(U), U~Uniform(-w/2, w/2).
+Jacobian gives log_hastings = n_branches * U.
+
+branch_slide: add Normal(0, sigma) to one random branch length, reflecting at 0.
+Symmetric proposal: log_hastings = 0.
+
+### D-011: Well-tempered metadynamics engine design (2026-06-11)
+BiasGrid: 1-D regular grid over CV s ∈ [s_min, s_max] with linear interpolation.
+Well-tempered deposition: h(s) = w * exp(-V_bias(s) / delta_T) where
+delta_T = kT * (gamma - 1). Deposition at each MCMC step after accept/reject.
+
+Acceptance (biased MH):
+log_alpha = [logL(T') - logL(T)] + [V_bias(s') - V_bias(s)] / delta_T + log_hr
+
+Multi-walker: walkers share a single BiasGrid; each steps sequentially within
+each round, depositing into the shared grid. Bias accumulates n_walkers times
+faster than single-walker.
+
+Reweighting (Tiwary-Parrinello): w_i = exp(+V_bias(s_i, t_i) / kT) normalised.
+bias_history[i] stores V_bias(s_i) BEFORE the deposition at step i, so it
+reflects the bias state that was active during sampling. Free-energy profile:
+F(s) = -kT * log rho(s) where rho is the reweighted histogram density.
+Ref: laio2002metadynamics, barducci2008welltempered, raiteri2006multiwalker,
+tiwary2015reweighted.
+
 ### D-004: float32 partials + host float64 accumulation
 Mandated by CONSTRAINTS.md §5 and HIFUKU_AGENT_PROMPT.md §1. GB10 has weak FP64;
 bandwidth is the bottleneck, not FLOP. Per-node rescaling in float32; log-scale

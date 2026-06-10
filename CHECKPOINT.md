@@ -1,6 +1,6 @@
 # Hifuku — Checkpoint
 
-phase: 4 — Embedding & collective variable (COMPLETE)
+phase: 5 — Metadynamics engine (COMPLETE)
 
 done:
   - 353b554  _version.py removed from git tracking (fix hatch-vcs)
@@ -51,19 +51,39 @@ done:
   - D-008 recorded in DECISIONS.md
   - tag: v0.2.0  (Phase 2)
 
-pending:
-  Phase 5 — Metadynamics engine (see HIFUKU_AGENT_PROMPT.md §6)
+  - src/hifuku/moves.py — MCMC tree moves: nni_move (symmetric, log_hr=0),
+    spr_move (exact Hastings via n_valid_prune ratio, _N recursive helper),
+    branch_scale_move (global exp(U) scaling, Jacobian log_hr),
+    branch_slide_move (single branch Normal slide, symmetric log_hr=0).
+    All topology moves round-trip via Newick to restore quarimo ordering (D-006).
+    Ref: minh2020iqtree2 (NNI/SPR framework). D-010.
+  - src/hifuku/metadynamics.py — BiasGrid (1-D well-tempered Gaussian grid,
+    linear interp, deposit(), height_at()), Walker (cached logL/s, __post_init__),
+    _step() (biased MH acceptance, Gaussian deposition after accept/reject),
+    run_walkers() (multi-walker loop, shared bias, Trajectory output). D-011.
+  - src/hifuku/reweighting.py — tiwary_weights (exp(+V_bias/kT) normalised),
+    free_energy_profile (reweighted histogram F(s), NaN for empty bins, shifted
+    to min=0), concat_trajectories (multi-walker merge). D-011.
+  - tests/test_phase5.py — 44 tests: TestMoves (14), TestBiasGrid (8),
+    TestWalker (5), TestMultiWalker (5), TestReweighting (7), TestValidation (5).
+    Fixed-seed reproducibility verified. Smoke test on minimal_4taxon dataset.
+    186/186 total tests pass.
+  - D-010 and D-011 recorded in DECISIONS.md.
+  - tag: v0.5.0  (Phase 5)
 
-next_action: Begin Phase 5. Read HIFUKU_AGENT_PROMPT.md and CONSTRAINTS.md first.
-             Query prior_art for MCMC tree moves (NNI, SPR) and metadynamics
-             bias grid patterns.
+pending:
+  Phase 6 — (see HIFUKU_AGENT_PROMPT.md §7)
+
+next_action: Begin Phase 6. Read HIFUKU_AGENT_PROMPT.md and CONSTRAINTS.md first.
 
 invariants_touched:
   D-006: quarimo array layout as HifukuTree design pattern
   D-007: Felsenstein traversal order for quarimo layout
   D-008: GPU kernel parallelism design
   D-009: Tree embedding — patristic/topological flat vectors
+  D-010: MCMC move design
+  D-011: Well-tempered metadynamics engine design
 
 known_issues: none
 
-last_tag: v0.4.0
+last_tag: v0.5.0

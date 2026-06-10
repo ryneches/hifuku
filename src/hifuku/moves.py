@@ -1,0 +1,340 @@
+"""
+MCMC tree moves for metadynamics-accelerated phylogenetic likelihood mapping.
+
+Each move returns (new_tree, log_hastings_ratio) where:
+  new_tree           : HifukuTree (quarimo-ordered via Newick round-trip)
+  log_hastings_ratio : log q(T'→T) - log q(T→T'); added to log_alpha in MH
+
+Available moves:
+  nni_move         : Nearest-neighbor interchange (symmetric, log_hastings=0)
+  spr_move         : Subtree prune-regraft (exact Hastings ratio)
+  branch_scale_move: Scale all branches by exp(U), U~Uniform (Jacobian ratio)
+  branch_slide_move: Additive perturbation of one branch (symmetric)
+
+The Newick round-trip (_round_trip) after each topology move re-establishes
+the quarimo DFS pre-order invariant (D-006), which _arrays_to_newick does not
+require but downstream code (pruning, embedding) does.
+
+Ref: minh2020iqtree2 (NNI/SPR framework).
+Ref: raiteri2006multiwalker (MCMC moves in metadynamics).
+"""
+from __future__ import annotations
+
+import math
+from copy import deepcopy
+from dataclasses import dataclass, field
+
+import numpy as np
+
+from hifuku.taxa import TaxonTable
+from hifuku.tree_io import HifukuTree, read_tree
+
+
+# ---------------------------------------------------------------------------
+# Mutable recursive node (used only inside spr_move)
+
+@dataclass
+class _N:
+    """Mutable recursive tree node for SPR manipulation."""
+    nid: int
+    name: str
+    edge_len: float
+    children: list["_N"] = field(default_factory=list, compare=False, repr=False)
+
+    @property
+    def is_leaf(self) -> bool:
+        return not self.children
+
+    def leaf_count(self) -> int:
+        if self.is_leaf:
+            return 1
+        return sum(c.leaf_count() for c in self.children)
+
+    def to_newick(self) -> str:
+        if self.is_leaf:
+            el = f":{self.edge_len:.10g}" if math.isfinite(self.edge_len) else ""
+            return f"{self.name}{el}"
+        inner = ",".join(c.to_newick() for c in self.children)
+        el = f":{self.edge_len:.10g}" if math.isfinite(self.edge_len) else ""
+        return f"({inner}){el}"
+
+
+def _from_tree(tree: HifukuTree) -> _N:
+    """Build mutable _N recursive tree from HifukuTree (root-down traversal)."""
+    def _build(k: int) -> _N:
+        el = float(tree.edge_len[k])
+        lc = int(tree.left_child[k])
+        if lc == -1:
+            return _N(nid=k, name=tree.names[k], edge_len=el)
+        rc = int(tree.right_child[k])
+        return _N(nid=k, name="", edge_len=el,
+                  children=[_build(lc), _build(rc)])
+
+    r = tree.root
+    lc = int(tree.left_child[r])
+    rc = int(tree.right_child[r])
+    return _N(nid=r, name="", edge_len=float("nan"),
+              children=[_build(lc), _build(rc)])
+
+
+def _all_edges(node: _N) -> list[tuple[_N, _N]]:
+    """All (parent, child) pairs in DFS pre-order; root has no parent edge."""
+    result: list[tuple[_N, _N]] = []
+    stack: list[tuple[_N | None, _N]] = [(None, node)]
+    while stack:
+        par, n = stack.pop()
+        if par is not None:
+            result.append((par, n))
+        for c in reversed(n.children):
+            stack.append((n, c))
+    return result
+
+
+def _find_parent(root: _N, target_nid: int) -> _N | None:
+    """Return the parent node of the node with target_nid in root's tree."""
+    for par, child in _all_edges(root):
+        if child.nid == target_nid:
+            return par
+    return None
+
+
+def _n_valid_prune(root: _N, total_leaves: int) -> int:
+    """Count valid SPR pruning edges (pruned subtree ≤ total_leaves-2 leaves)."""
+    return sum(
+        1 for _, c in _all_edges(root)
+        if c.leaf_count() <= total_leaves - 2
+    )
+
+
+# ---------------------------------------------------------------------------
+# Round-trip helper
+
+def _round_trip(tree: HifukuTree, taxon_table: TaxonTable) -> HifukuTree:
+    """Rebuild HifukuTree via Newick string to restore quarimo DFS ordering."""
+    return read_tree(tree.as_newick(), taxon_table, from_string=True)
+
+
+# ---------------------------------------------------------------------------
+# NNI move
+
+def nni_move(
+    tree: HifukuTree,
+    taxon_table: TaxonTable,
+    rng: np.random.Generator,
+) -> tuple[HifukuTree, float]:
+    """
+    Nearest-neighbor interchange: for a randomly chosen internal non-root
+    node u, swap one of u's children with u's sibling across the edge
+    connecting u to its parent.
+
+    Valid for all n ≥ 3 taxa. For a binary tree with n leaves, there are
+    always n-2 valid NNI edges and 2 variants each, giving 2(n-2) moves.
+    This count is topology-independent, so the proposal is symmetric and
+    log_hastings_ratio = 0.
+
+    Returns (tree, -inf) only when n < 3 (no internal non-root nodes).
+
+    Ref: minh2020iqtree2 (doNNI, NNIMove struct).
+    """
+    # All internal non-root nodes are valid: parent index >= n_leaves for all.
+    # (Root index = n_nodes-1 >= n_leaves always.)
+    candidates = list(range(tree.n_leaves, tree.n_nodes - 1))
+    if not candidates:
+        return tree, -math.inf
+
+    u = int(rng.choice(candidates))
+    p = int(tree.parent[u])
+
+    # Sibling of u under p
+    lc_p = int(tree.left_child[p])
+    s = int(tree.right_child[p]) if lc_p == u else lc_p
+
+    # Pick which child of u to swap with s
+    a = int(tree.left_child[u])
+    b = int(tree.right_child[u])
+    swap_child = a if bool(rng.integers(0, 2)) else b
+
+    new_parent = tree.parent.copy()
+    new_lc = tree.left_child.copy()
+    new_rc = tree.right_child.copy()
+
+    # Reparent: swap_child → p, s → u
+    new_parent[swap_child] = p
+    new_parent[s] = u
+
+    # Update p's child pointer (s → swap_child)
+    if int(tree.left_child[p]) == s:
+        new_lc[p] = swap_child
+    else:
+        new_rc[p] = swap_child
+
+    # Update u's child pointer (swap_child → s)
+    if int(tree.left_child[u]) == swap_child:
+        new_lc[u] = s
+    else:
+        new_rc[u] = s
+
+    tmp = HifukuTree(
+        parent=new_parent, left_child=new_lc, right_child=new_rc,
+        edge_len=tree.edge_len.copy(), names=list(tree.names),
+        n_nodes=tree.n_nodes, n_leaves=tree.n_leaves, root=tree.root,
+    )
+    return _round_trip(tmp, taxon_table), 0.0
+
+
+# ---------------------------------------------------------------------------
+# SPR move
+
+def spr_move(
+    tree: HifukuTree,
+    taxon_table: TaxonTable,
+    rng: np.random.Generator,
+) -> tuple[HifukuTree, float]:
+    """
+    Subtree prune-regraft: detach a random subtree and reattach at a random
+    edge in the remaining tree, splitting that edge evenly.
+
+    Proposal: (1) pick prune edge uniformly from n_valid_prune(T) valid edges;
+    (2) pick graft edge uniformly from n_graft edges in the remaining tree.
+    The graft count n_graft = 2*(n - leaf_count(prune)) - 2 is the same in
+    both directions (same subtree leaf count), so the Hastings ratio reduces to:
+      log_hastings = log(n_valid_prune(T)) - log(n_valid_prune(T'))
+
+    Returns (tree, -inf) when no valid pruning edge exists (n < 4).
+
+    Ref: minh2020iqtree2 (SPR framework).
+    """
+    total_leaves = tree.n_leaves
+    root_n = _from_tree(tree)
+
+    all_e = _all_edges(root_n)
+    valid_prune = [(p, c) for p, c in all_e if c.leaf_count() <= total_leaves - 2]
+    if not valid_prune:
+        return tree, -math.inf
+
+    n_fwd_prune = len(valid_prune)
+
+    # Deep copy for mutation
+    root_copy = deepcopy(root_n)
+    all_e_copy = _all_edges(root_copy)
+    valid_copy = [(p, c) for p, c in all_e_copy if c.leaf_count() <= total_leaves - 2]
+
+    pi = int(rng.integers(0, n_fwd_prune))
+    prune_par, prune_node = valid_copy[pi]
+
+    # Detach prune_node from its parent
+    prune_par.children = [c for c in prune_par.children if c.nid != prune_node.nid]
+
+    # Collapse prune_par if degree-1 after detachment
+    if len(prune_par.children) == 1:
+        survivor = prune_par.children[0]
+        if prune_par.nid == root_copy.nid:
+            root_copy = survivor
+            root_copy.edge_len = float("nan")
+        else:
+            gpar = _find_parent(root_copy, prune_par.nid)
+            if gpar is not None:
+                survivor.edge_len = prune_par.edge_len + survivor.edge_len
+                gpar.children = [
+                    survivor if c.nid == prune_par.nid else c
+                    for c in gpar.children
+                ]
+
+    # Collect graft edges in remaining tree and pick one
+    graft_edges = _all_edges(root_copy)
+    if not graft_edges:
+        return tree, -math.inf
+
+    gi = int(rng.integers(0, len(graft_edges)))
+    graft_par, graft_child = graft_edges[gi]
+
+    # Insert prune_node by splitting graft edge
+    old_len = graft_child.edge_len
+    half = old_len / 2.0 if math.isfinite(old_len) and old_len > 0.0 else 0.0
+    new_node = _N(nid=-1, name="", edge_len=half,
+                  children=[graft_child, prune_node])
+    graft_child.edge_len = half
+    graft_par.children = [
+        new_node if c.nid == graft_child.nid else c
+        for c in graft_par.children
+    ]
+
+    # Hastings ratio: only n_valid_prune differs between forward and reverse
+    n_bwd_prune = _n_valid_prune(root_copy, total_leaves)
+    log_hastings = math.log(n_fwd_prune) - math.log(max(1, n_bwd_prune))
+
+    newick = root_copy.to_newick()
+    new_tree = read_tree(newick, taxon_table, from_string=True)
+    return new_tree, log_hastings
+
+
+# ---------------------------------------------------------------------------
+# Branch-length moves
+
+def branch_scale_move(
+    tree: HifukuTree,
+    taxon_table: TaxonTable,
+    rng: np.random.Generator,
+    width: float = 0.5,
+) -> tuple[HifukuTree, float]:
+    """
+    Global branch-length scaling: multiply all finite edge lengths by exp(U),
+    U ~ Uniform(-width/2, width/2).
+
+    The Jacobian of the transformation t → t·exp(U) for each of n_branches
+    independent branches gives log_hastings_ratio = n_branches · U.
+
+    Ref: raiteri2006multiwalker (branch scaling context).
+    """
+    finite_mask = np.isfinite(tree.edge_len)
+    n_branches = int(finite_mask.sum())
+    if n_branches == 0:
+        return tree, 0.0
+
+    U = float(rng.uniform(-width / 2.0, width / 2.0))
+    factor = math.exp(U)
+
+    new_el = np.where(finite_mask, tree.edge_len * factor, tree.edge_len)
+
+    tmp = HifukuTree(
+        parent=tree.parent.copy(), left_child=tree.left_child.copy(),
+        right_child=tree.right_child.copy(), edge_len=new_el,
+        names=list(tree.names), n_nodes=tree.n_nodes,
+        n_leaves=tree.n_leaves, root=tree.root,
+    )
+    return _round_trip(tmp, taxon_table), float(n_branches * U)
+
+
+def branch_slide_move(
+    tree: HifukuTree,
+    taxon_table: TaxonTable,
+    rng: np.random.Generator,
+    sigma: float = 0.05,
+) -> tuple[HifukuTree, float]:
+    """
+    Single-branch additive slide: add a normal perturbation to one randomly
+    chosen branch length, reflecting at zero to maintain positivity.
+
+    The reflection preserves proposal density symmetry (folded-normal argument),
+    so log_hastings_ratio = 0.
+
+    Ref: minh2020iqtree2 (single-branch optimisation context).
+    """
+    eligible = [k for k in range(tree.n_nodes) if math.isfinite(float(tree.edge_len[k]))]
+    if not eligible:
+        return tree, 0.0
+
+    k = int(rng.choice(eligible))
+    delta = float(rng.normal(0.0, sigma))
+    new_len = abs(float(tree.edge_len[k]) + delta)
+
+    new_el = tree.edge_len.copy()
+    new_el[k] = new_len
+
+    tmp = HifukuTree(
+        parent=tree.parent.copy(), left_child=tree.left_child.copy(),
+        right_child=tree.right_child.copy(), edge_len=new_el,
+        names=list(tree.names), n_nodes=tree.n_nodes,
+        n_leaves=tree.n_leaves, root=tree.root,
+    )
+    return _round_trip(tmp, taxon_table), 0.0
