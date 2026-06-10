@@ -1,6 +1,6 @@
 # Hifuku — Checkpoint
 
-phase: 3 — GPU likelihood kernel (COMPLETE)
+phase: 4 — Embedding & collective variable (COMPLETE)
 
 done:
   - 353b554  _version.py removed from git tracking (fix hatch-vcs)
@@ -29,6 +29,17 @@ done:
     balance, P(t) vs scipy.linalg.expm, tip partial LUT, log_likelihood
     validated against closed-form (2-taxon) and expm reference (3/4-taxon
     balanced and caterpillar), long-branch rescaling, weights, error paths.
+  - src/hifuku/embedding.py — TreeEmbedding dataclass; embed() builds
+    patristic + topological flat global-namespace vectors (NaN for absent
+    taxa); masked_distance() over co-observed coords; collective_variable()
+    = masked_distance(embed(T), ref_emb). O(n) depth arrays via quarimo
+    node order (D-009). Ref: billera2001bhv, robinson1981rf.
+  - tests/test_phase4.py — 29 tests: index helpers, patristic/topo
+    distances on known topologies, restriction-invariance (2 topologies),
+    label-awareness (3 tests), zero-length internal edges, masked_distance
+    geometry, CV zero/positive/monotone/subset. 142/142 total tests pass.
+  - D-009 recorded in DECISIONS.md
+  - tag: v0.4.0  (Phase 4)
   - src/hifuku/gpu_pruning.py — log_likelihood_gpu: numba.cuda kernel
     _pruning_node_kernel (one thread/pattern, 4 states per thread, float32
     partials on device, float64 log_scale on device, host reduction D-004).
@@ -41,15 +52,18 @@ done:
   - tag: v0.2.0  (Phase 2)
 
 pending:
-  Phase 4 — TBD (see HIFUKU_AGENT_PROMPT.md)
+  Phase 5 — Metadynamics engine (see HIFUKU_AGENT_PROMPT.md §6)
 
-next_action: Begin Phase 4. Read HIFUKU_AGENT_PROMPT.md and CONSTRAINTS.md first.
+next_action: Begin Phase 5. Read HIFUKU_AGENT_PROMPT.md and CONSTRAINTS.md first.
+             Query prior_art for MCMC tree moves (NNI, SPR) and metadynamics
+             bias grid patterns.
 
 invariants_touched:
   D-006: quarimo array layout as HifukuTree design pattern
   D-007: Felsenstein traversal order for quarimo layout
   D-008: GPU kernel parallelism design
+  D-009: Tree embedding — patristic/topological flat vectors
 
 known_issues: none
 
-last_tag: v0.3.0
+last_tag: v0.4.0

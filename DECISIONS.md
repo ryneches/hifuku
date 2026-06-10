@@ -41,6 +41,29 @@ array layout (iterative parser, stack-based traversal). quarimo is NOT used as
 a runtime dependency; HifukuTree is an original implementation.
 Ref: quarimo (design pattern). Prior-art index: prior_art/quarimo/graphify-out/
 
+### D-009: Tree embedding design — patristic/topological flat vectors (2026-06-11)
+The embedding represents a tree as a flat float64 vector of length n_global*(n_global-1)//2,
+indexed in upper-triangle order over the global taxon namespace. Each entry [_pair_idx(i,j)]
+holds the patristic (branch-length sum) or topological (edge-count) distance between global
+taxa i and j. Pairs where either taxon is absent from the tree are set to NaN, enabling
+masked Euclidean distance over co-observed coordinates only. The global namespace indexing
+(not local leaf order) is the mechanism that makes comparisons across trees with different
+taxon subsets well-defined.
+
+Restriction-invariance holds because: (a) the patristic distance between two leaves equals
+the sum of edge lengths on their unique path; (b) restrict() collapses degree-2 nodes by
+summing adjacent edge lengths, preserving all inter-leaf path lengths; (c) the embedding
+uses global indices (not local), so absent taxa are NaN rather than re-indexed.
+
+Depth arrays are computed in O(n) using the quarimo layout: root depth = 0; internal nodes
+processed in forward pre-order (parent index < child index, D-006); leaves last (parents
+already filled). LCA is found via ancestor-set intersection.
+
+The collective variable s(T) = masked_distance(embed(T), embed(T_ref)) measures distance
+from a reference (e.g., ML) tree in the patristic embedding, restricted to co-observed taxa.
+Ref: billera2001bhv (patristic distances as coordinates in BHV tree space).
+Ref: robinson1981rf (topological distance as comparison metric).
+
 ### D-008: GPU kernel parallelism — one thread per site pattern (2026-06-11)
 The Felsenstein peeling recursion has sequential inter-node dependencies (each
 internal node depends on its children), but each site pattern is completely
