@@ -45,3 +45,14 @@ Ref: quarimo (design pattern). Prior-art index: prior_art/quarimo/graphify-out/
 Mandated by CONSTRAINTS.md §5 and HIFUKU_AGENT_PROMPT.md §1. GB10 has weak FP64;
 bandwidth is the bottleneck, not FLOP. Per-node rescaling in float32; log-scale
 factors and final site-logL reduction in float64 on host.
+
+### D-007: Felsenstein traversal order for quarimo node layout (2026-06-10)
+The quarimo array layout (D-006) assigns internal nodes in DFS pre-order within
+block n_leaves…n_nodes-2: any ancestor of an internal node has a strictly smaller
+index than that node. Reversing the block (iterating from n_nodes-2 down to n_leaves)
+therefore processes every internal node after all of its internal children
+(post-order / peeling order). Tips (0…n_leaves-1) are initialised as leaf partials
+before the loop; root (n_nodes-1) is reduced last. This traversal is implemented in
+pruning.log_likelihood() and is also used by _reference_logL() in the test suite.
+Ref: felsenstein1981pruning (peeling/post-order requirement).
+Ref: ayres2019beagle3 (rescaling per-pattern per-node, float32 partials).

@@ -1,0 +1,170 @@
+"""
+Felsenstein pruning recursion: per-site log-likelihood on CPU.
+
+Traversal order
+---------------
+The quarimo node layout (D-006) assigns internal nodes in DFS pre-order
+within the block n_leaves…n_nodes-2.  Pre-order guarantees that every
+ancestor has a *smaller* index than its descendants.  Reversing that block
+(iterating from n_nodes-2 down to n_leaves) therefore processes every node
+after all of its internal-node children, satisfying the post-order
+(peeling) requirement of the Felsenstein recursion.
+
+Leaf nodes (0…n_leaves-1) are always processed before any internal node
+that uses them, because they are initialised separately as tip partials.
+
+Rescaling
+---------
+To avoid float32 underflow on long branches, each internal node's partial
+is divided by its per-pattern maximum over states; the log of that maximum
+is accumulated in a float64 per-pattern log-scale vector.  At the root,
+site_logL = log(π · partial_root) + log_scale.
+
+Ref: felsenstein1981pruning (peeling recursion).
+Ref: ayres2019beagle3 (rescaling strategy; 4-bit tip-partial encoding).
+Ref: fourment2025torchtree (calculate_treelikelihood_discrete_rescaled design).
+"""
+
+from __future__ import annotations
+
+import numpy as np
+
+from hifuku.alignment import Alignment
+from hifuku.substitution import EigenDecomp
+from hifuku.tree_io import HifukuTree
+
+_RESCALE_THRESHOLD = np.float32(1e-20)
+
+
+# ---------------------------------------------------------------------------
+# Tip-partial decoder
+
+# Lookup table: DNA code (0-15) → 4-state partial vector float32.
+# State order: A=0, C=1, G=2, T=3 (bit positions 0–3).
+# Ref: ayres2019beagle3 (4-bit encoding A=1,C=2,G=4,T=8).
+_DNA_TIP_LUT: np.ndarray = np.array(
+    [[(code >> s) & 1 for s in range(4)] for code in range(16)],
+    dtype=np.float32,
+)  # shape (16, 4)
+
+
+def _tip_partials_dna(patterns: np.ndarray) -> np.ndarray:
+    """
+    Convert 4-bit DNA site-pattern codes to tip partial likelihoods.
+
+    patterns : uint8 (n_taxa, n_patterns) — 4-bit codes
+    returns  : float32 (n_taxa, 4, n_patterns)
+
+    Ref: ayres2019beagle3.
+    """
+    # _DNA_TIP_LUT[patterns] has shape (n_taxa, n_patterns, 4)
+    tip = _DNA_TIP_LUT[patterns]
+    return tip.transpose(0, 2, 1).copy()  # (n_taxa, 4, n_patterns)
+
+
+# ---------------------------------------------------------------------------
+# Main entry point
+
+def log_likelihood(
+    tree: HifukuTree,
+    alignment: Alignment,
+    model: EigenDecomp,
+) -> float:
+    """
+    Compute total log-likelihood via the Felsenstein pruning algorithm.
+
+    Partial likelihoods are float32 with per-node per-pattern rescaling.
+    Log-scale accumulators and the final weighted sum are float64.
+
+    Parameters
+    ----------
+    tree      : HifukuTree (unrooted binary, quarimo D-006 layout)
+    alignment : Alignment — patterns uint8 (n_local, n_patterns),
+                weights int32 (n_patterns,)
+    model     : EigenDecomp from substitution.jc69() or substitution.gtr()
+
+    Returns
+    -------
+    float : total log-likelihood (sum over all sites)
+
+    Ref: felsenstein1981pruning (peeling recursion).
+    Ref: ayres2019beagle3 (rescaling, 4-bit tip partials).
+    Ref: fourment2025torchtree (calculate_treelikelihood_discrete_rescaled).
+    """
+    if alignment.seq_type != "DNA":
+        raise NotImplementedError("Only DNA pruning implemented in Phase 2")
+    if model.n_states != 4:
+        raise ValueError(f"Expected 4-state model, got {model.n_states}")
+
+    n_patterns = alignment.patterns.shape[1]
+
+    # Map tree leaf index → alignment row index
+    aln_label_to_local: dict[str, int] = {
+        lbl: j for j, lbl in enumerate(alignment.index.labels)
+    }
+    for i in range(tree.n_leaves):
+        lbl = tree.names[i]
+        if lbl not in aln_label_to_local:
+            raise ValueError(f"Tree leaf '{lbl}' not found in alignment")
+
+    # --- Tip partials ---
+    # Ref: ayres2019beagle3 (4-bit encoding → partial vector)
+    tip_buf = _tip_partials_dna(alignment.patterns)  # (n_local, 4, n_patterns)
+
+    # partials[k] is a (4, n_patterns) float32 array for node k
+    partials: list[np.ndarray] = [None] * tree.n_nodes  # type: ignore[list-item]
+
+    for i in range(tree.n_leaves):
+        local_idx = aln_label_to_local[tree.names[i]]
+        partials[i] = tip_buf[local_idx].copy()  # (4, n_patterns) float32
+
+    # log-scale accumulator per pattern, float64
+    log_scale = np.zeros(n_patterns, dtype=np.float64)
+
+    # --- Internal nodes: reverse pre-order = post-order (D-006, D-007) ---
+    # Felsenstein 1981: partial[k][s] = prod_{c ∈ children(k)} sum_x P(t_c)[s,x] * partial[c][x]
+    for k in range(tree.n_nodes - 2, tree.n_leaves - 1, -1):
+        lc = int(tree.left_child[k])
+        rc = int(tree.right_child[k])
+        t_l = float(tree.edge_len[lc])
+        t_r = float(tree.edge_len[rc])
+
+        # Transition matrices cast to float32 for partial multiplication
+        P_l = model.p_t(t_l).astype(np.float32)  # (4, 4)
+        P_r = model.p_t(t_r).astype(np.float32)
+
+        contrib_l = P_l @ partials[lc]  # (4, n_patterns)
+        contrib_r = P_r @ partials[rc]
+
+        pk = contrib_l * contrib_r  # element-wise product (4, n_patterns)
+
+        # Per-pattern rescaling: divide by max state value per pattern.
+        # Ref: ayres2019beagle3 (rescalePartials strategy).
+        scale = pk.max(axis=0)  # (n_patterns,)
+        nonzero = scale > _RESCALE_THRESHOLD
+        if nonzero.any():
+            safe = np.where(nonzero, scale, np.float32(1.0))
+            pk /= safe[None, :]
+            log_scale += np.where(nonzero, np.log(safe.astype(np.float64)), 0.0)
+
+        partials[k] = pk
+
+    # --- Root reduction ---
+    root = tree.root
+    lc = int(tree.left_child[root])
+    rc = int(tree.right_child[root])
+    t_l = float(tree.edge_len[lc])
+    t_r = float(tree.edge_len[rc])
+
+    P_l = model.p_t(t_l).astype(np.float32)
+    P_r = model.p_t(t_r).astype(np.float32)
+
+    root_partial = (P_l @ partials[lc]) * (P_r @ partials[rc])  # (4, n_patterns)
+
+    # Felsenstein 1981: L_k = sum_s π_s * partial_root[s,k]
+    freqs_f32 = model.freqs.astype(np.float32)
+    site_L = freqs_f32 @ root_partial  # (n_patterns,) float32
+
+    site_logL = np.log(site_L.astype(np.float64)) + log_scale  # float64
+
+    return float(np.dot(alignment.weights.astype(np.float64), site_logL))
