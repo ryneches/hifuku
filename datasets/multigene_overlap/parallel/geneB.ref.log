@@ -1,0 +1,62 @@
+IQ-TREE version 3.0.1 for Linux ARM 64-bit built Jul  9 2025
+Developed by Bui Quang Minh, Thomas Wong, Nhan Ly-Trong, Huaiyan Ren
+Contributed by Lam-Tung Nguyen, Dominik Schrempf, Chris Bielow,
+Olga Chernomor, Michael Woodhams, Diep Thi Hoang, Heiko Schmidt
+
+Host:    stumpy (SSE4.2, 121 GB RAM)
+Command: iqtree3 -s datasets/multigene_overlap/parallel/geneB.fa -te datasets/multigene_overlap/parallel/geneB.true.treefile -m GTR{1.0,2.5,1.2,0.8,3.0}+F{0.3,0.2,0.2,0.3}+G4{0.6} -blfix -wsl -pre datasets/multigene_overlap/parallel/geneB.ref -seed 20240601 -nt 1 -redo
+Seed:    20240601 (Using SPRNG - Scalable Parallel Random Number Generator)
+Time:    Wed Jun 10 21:57:52 2026
+Kernel:  SSE2 - 1 threads (20 CPU cores detected)
+
+HINT: Use -nt option to specify number of threads because your CPU has 20 cores!
+HINT: -nt AUTO will automatically determine the best number of threads to use.
+
+Reading alignment file datasets/multigene_overlap/parallel/geneB.fa ... Fasta format detected
+Reading fasta file: done in 9.36021e-05 secs
+Alignment most likely contains DNA/RNA sequences
+Constructing alignment: done in 0.000446758 secs
+Alignment has 10 sequences with 1200 columns, 496 distinct patterns
+390 parsimony-informative, 258 singleton sites, 552 constant sites
+     Gap/Ambiguity  Composition  p-value
+Analyzing sequences: done in 5.95208e-06 secs
+   1  T06    0.00%    passed     27.11%
+   2  T07    0.00%    passed     81.04%
+   3  T08    0.00%    passed     88.32%
+   4  T09    0.00%    passed     86.12%
+   5  T10    0.00%    passed     98.30%
+   6  T11    0.00%    passed     99.40%
+   7  T12    0.00%    passed     99.11%
+   8  T13    0.00%    passed     81.41%
+   9  T14    0.00%    passed     99.99%
+  10  T15    0.00%    passed     70.00%
+****  TOTAL    0.00%  0 sequences failed composition chi2 test (p-value<5%; df=3)
+Checking for duplicate sequences: done in 2.13759e-05 secs
+Reading input tree file datasets/multigene_overlap/parallel/geneB.true.treefile ... rooted tree
+
+NOTE: 0 MB RAM (0 GB) is required!
+Estimate model parameters (epsilon = 0.010)
+1. Initial log-likelihood: -7495.475
+Optimal log-likelihood: -7495.475
+Rate parameters:  A-C: 1.00000  A-G: 2.50000  A-T: 1.20000  C-G: 0.80000  C-T: 3.00000  G-T: 1.00000
+Base frequencies:  A: 0.300  C: 0.200  G: 0.200  T: 0.300
+Gamma shape alpha: 0.600
+Parameters optimization took 1 rounds (0.000 sec)
+Wrote distance file to... 
+BEST SCORE FOUND : -7495.475
+Site log-likelihoods printed to datasets/multigene_overlap/parallel/geneB.ref.sitelh
+Total tree length: 1.450
+
+Total number of iterations: 0
+CPU time used for tree search: 0.000 sec (0h:0m:0s)
+Wall-clock time used for tree search: 0.000 sec (0h:0m:0s)
+Total CPU time used: 0.004 sec (0h:0m:0s)
+Total wall-clock time used: 0.004 sec (0h:0m:0s)
+
+Analysis results written to: 
+  IQ-TREE report:                datasets/multigene_overlap/parallel/geneB.ref.iqtree
+  Maximum-likelihood tree:       datasets/multigene_overlap/parallel/geneB.ref.treefile
+  Site log-likelihoods:          datasets/multigene_overlap/parallel/geneB.ref.sitelh
+  Screen log file:               datasets/multigene_overlap/parallel/geneB.ref.log
+
+Date and Time: Wed Jun 10 21:57:52 2026

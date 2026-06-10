@@ -1,0 +1,56 @@
+IQ-TREE version 3.0.1 for Linux ARM 64-bit built Jul  9 2025
+Developed by Bui Quang Minh, Thomas Wong, Nhan Ly-Trong, Huaiyan Ren
+Contributed by Lam-Tung Nguyen, Dominik Schrempf, Chris Bielow,
+Olga Chernomor, Michael Woodhams, Diep Thi Hoang, Heiko Schmidt
+
+Host:    stumpy (SSE4.2, 121 GB RAM)
+Command: iqtree3 -s datasets/minimal_4taxon/min.fa -te datasets/minimal_4taxon/min.true.treefile -m GTR{1.0,2.5,1.2,0.8,3.0}+F{0.3,0.2,0.2,0.3}+G4{0.6} -blfix -wsl -pre datasets/minimal_4taxon/min.ref -seed 20240601 -nt 1 -redo
+Seed:    20240601 (Using SPRNG - Scalable Parallel Random Number Generator)
+Time:    Wed Jun 10 21:57:52 2026
+Kernel:  SSE2 - 1 threads (20 CPU cores detected)
+
+HINT: Use -nt option to specify number of threads because your CPU has 20 cores!
+HINT: -nt AUTO will automatically determine the best number of threads to use.
+
+Reading alignment file datasets/minimal_4taxon/min.fa ... Fasta format detected
+Reading fasta file: done in 6.1681e-05 secs using 98.9% CPU
+Alignment most likely contains DNA/RNA sequences
+Constructing alignment: done in 0.000431974 secs using 100% CPU
+Alignment has 4 sequences with 1000 columns, 115 distinct patterns
+83 parsimony-informative, 273 singleton sites, 644 constant sites
+   Gap/Ambiguity  Composition  p-value
+Analyzing sequences: done in 4.36814e-06 secs using 114.5% CPU
+   1  A    0.00%    passed     97.17%
+   2  B    0.00%    passed     94.57%
+   3  C    0.00%    passed     86.68%
+   4  D    0.00%    passed     90.12%
+****  TOTAL    0.00%  0 sequences failed composition chi2 test (p-value<5%; df=3)
+Checking for duplicate sequences: done in 8.99192e-06 secs using 100.1% CPU
+Reading input tree file datasets/minimal_4taxon/min.true.treefile ... rooted tree
+
+NOTE: 0 MB RAM (0 GB) is required!
+Estimate model parameters (epsilon = 0.010)
+1. Initial log-likelihood: -3186.998
+Optimal log-likelihood: -3186.998
+Rate parameters:  A-C: 1.00000  A-G: 2.50000  A-T: 1.20000  C-G: 0.80000  C-T: 3.00000  G-T: 1.00000
+Base frequencies:  A: 0.300  C: 0.200  G: 0.200  T: 0.300
+Gamma shape alpha: 0.600
+Parameters optimization took 1 rounds (0.000 sec)
+Wrote distance file to... 
+BEST SCORE FOUND : -3186.998
+Site log-likelihoods printed to datasets/minimal_4taxon/min.ref.sitelh
+Total tree length: 0.610
+
+Total number of iterations: 0
+CPU time used for tree search: 0.000 sec (0h:0m:0s)
+Wall-clock time used for tree search: 0.000 sec (0h:0m:0s)
+Total CPU time used: 0.006 sec (0h:0m:0s)
+Total wall-clock time used: 0.006 sec (0h:0m:0s)
+
+Analysis results written to: 
+  IQ-TREE report:                datasets/minimal_4taxon/min.ref.iqtree
+  Maximum-likelihood tree:       datasets/minimal_4taxon/min.ref.treefile
+  Site log-likelihoods:          datasets/minimal_4taxon/min.ref.sitelh
+  Screen log file:               datasets/minimal_4taxon/min.ref.log
+
+Date and Time: Wed Jun 10 21:57:52 2026

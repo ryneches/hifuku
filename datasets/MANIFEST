@@ -1,0 +1,10 @@
+Hifuku test fixtures — generated 2026-06-10T12:57:52Z
+IQ-TREE: IQ-TREE version 3.0.1 for Linux ARM 64-bit built Jul  9 2025
+Seed: 20240601
+Nucleotide model: GTR{1.0,2.5,1.2,0.8,3.0}+F{0.3,0.2,0.2,0.3}+G4{0.6}
+Protein model:    LG+G4{0.8}
+Global namespace (multigene_overlap): T01..T15
+  geneA: T01,T02,T03,T04,T05,T06,T07,T08,T09,T10
+  geneB: T06,T07,T08,T09,T10,T11,T12,T13,T14,T15  (shared: T06..T10)
+Real-data smoke fixture lives in datasets/real_smoke/ (IQ-TREE bundled example;
+  cite minh2020iqtree2). It is fetched by setup, not generated here.

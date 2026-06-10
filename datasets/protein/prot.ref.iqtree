@@ -1,0 +1,102 @@
+IQ-TREE 3.0.1 built Jul  9 2025
+
+Input file name: datasets/protein/prot.fa
+User tree file name: datasets/protein/prot.true.treefile
+Type of analysis: tree reconstruction
+Random seed number: 20240601
+
+REFERENCES
+----------
+
+To cite IQ-TREE 3 please use:
+
+Thomas K.F. Wong, Nhan Ly-Trong, Huaiyan Ren, Hector Banos, Andrew J. Roger,
+Edward Susko, Chris Bielow, Nicola De Maio, Nick Goldman, Matthew W. Hahn,
+Gavin Huttley, Robert Lanfear, Bui Quang Minh (2025)
+IQ-TREE 3: Phylogenomic Inference Software using Complex Evolutionary Models.
+Submitted.
+
+Please also cite the following paper(s) for the feature(s) that you used:
+
+SEQUENCE ALIGNMENT
+------------------
+
+Input data: 7 sequences with 800 amino-acid sites
+Number of constant sites: 299 (= 37.375% of all sites)
+Number of invariant (constant or ambiguous constant) sites: 299 (= 37.375% of all sites)
+Number of parsimony informative sites: 217
+Number of distinct site patterns: 498
+
+SUBSTITUTION PROCESS
+--------------------
+
+Model of substitution: LG+G4
+
+State frequencies: (model)
+
+Model of rate heterogeneity: Gamma with 4 categories
+Gamma shape alpha: 0.8000
+
+ Category  Relative_rate  Proportion
+  1         0.0956         0.2500
+  2         0.4071         0.2500
+  3         0.9570         0.2500
+  4         2.5404         0.2500
+Relative rates are computed as MEAN of the portion of the Gamma distribution falling in the category.
+
+USER TREE
+---------
+
+Log-likelihood of the tree: -7958.2293 (s.e. 167.5177)
+Unconstrained log-likelihood (without tree): -4465.4830
+Number of free parameters (#branches + #model parameters): 0
+Akaike information criterion (AIC) score: 15916.4585
+Corrected Akaike information criterion (AICc) score: 15916.4585
+Bayesian information criterion (BIC) score: 15916.4585
+
+Total tree length (sum of branch lengths): 2.1700
+Sum of internal branch lengths: 0.4700 (21.6590% of tree length)
+
+NOTE: Tree is UNROOTED although outgroup taxon 'P1' is drawn at root
+
++-----------------P1
+|
++----------------------P2
+|
+|                   +---------------P3
+|        +----------|
+|        |          +-------------------P4
++--------|
+         |                     +--------------------------P5
+         |            +--------|
+         |            |        +------------------------P6
+         +------------|
+                      +-----------------------P7
+
+Tree in newick format:
+
+(P1:0.2000000000,P2:0.2500000000,((P3:0.1800000000,P4:0.2200000000):0.1200000000,((P5:0.3000000000,P6:0.2800000000):0.1000000000,P7:0.2700000000):0.1500000000):0.1000000000);
+
+ALISIM COMMAND
+--------------
+To simulate an alignment of the same length as the original alignment, using the tree and model parameters estimated from this analysis, you can use the following command:
+
+--alisim simulated_MSA -t datasets/protein/prot.ref.treefile -m "LG+G4{0.8}" --length 800
+
+To mimic the alignment used to produce this analysis, i.e. simulate an alignment of the same length as the original alignment, using the tree and model parameters estimated from this analysis *and* copying the same gap positions as the original alignment, you can use the following command:
+
+iqtree -s datasets/protein/prot.fa --alisim mimicked_MSA
+
+To simulate any number of alignments in either of the two commandlines above, use the --num-alignments options, for example mimic 100 alignments you would use the command line:
+
+iqtree -s datasets/protein/prot.fa --alisim mimicked_MSA --num-alignments 100
+
+For more information on using AliSim, please visit: www.iqtree.org/doc/AliSim
+
+TIME STAMP
+----------
+
+Date and time: Wed Jun 10 21:57:52 2026
+Total CPU time used: 0.008966 seconds (0h:0m:0s)
+Total wall-clock time used: 0.00947856 seconds (0h:0m:0s)
+

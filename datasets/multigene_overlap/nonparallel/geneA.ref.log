@@ -1,0 +1,62 @@
+IQ-TREE version 3.0.1 for Linux ARM 64-bit built Jul  9 2025
+Developed by Bui Quang Minh, Thomas Wong, Nhan Ly-Trong, Huaiyan Ren
+Contributed by Lam-Tung Nguyen, Dominik Schrempf, Chris Bielow,
+Olga Chernomor, Michael Woodhams, Diep Thi Hoang, Heiko Schmidt
+
+Host:    stumpy (SSE4.2, 121 GB RAM)
+Command: iqtree3 -s datasets/multigene_overlap/nonparallel/geneA.fa -te datasets/multigene_overlap/nonparallel/geneA.true.treefile -m GTR{1.0,2.5,1.2,0.8,3.0}+F{0.3,0.2,0.2,0.3}+G4{0.6} -blfix -wsl -pre datasets/multigene_overlap/nonparallel/geneA.ref -seed 20240601 -nt 1 -redo
+Seed:    20240601 (Using SPRNG - Scalable Parallel Random Number Generator)
+Time:    Wed Jun 10 21:57:52 2026
+Kernel:  SSE2 - 1 threads (20 CPU cores detected)
+
+HINT: Use -nt option to specify number of threads because your CPU has 20 cores!
+HINT: -nt AUTO will automatically determine the best number of threads to use.
+
+Reading alignment file datasets/multigene_overlap/nonparallel/geneA.fa ... Fasta format detected
+Reading fasta file: done in 0.000138274 secs using 32.54% CPU
+Alignment most likely contains DNA/RNA sequences
+Constructing alignment: done in 0.000653162 secs using 17.76% CPU
+Alignment has 10 sequences with 1200 columns, 506 distinct patterns
+405 parsimony-informative, 241 singleton sites, 554 constant sites
+     Gap/Ambiguity  Composition  p-value
+Analyzing sequences: done in 1.26408e-05 secs
+   1  T01    0.00%    passed     76.71%
+   2  T02    0.00%    passed     47.58%
+   3  T03    0.00%    passed     70.63%
+   4  T04    0.00%    passed     75.05%
+   5  T05    0.00%    passed     42.36%
+   6  T06    0.00%    passed     93.37%
+   7  T07    0.00%    passed     89.20%
+   8  T08    0.00%    passed     99.64%
+   9  T09    0.00%    passed     64.26%
+  10  T10    0.00%    passed     96.45%
+****  TOTAL    0.00%  0 sequences failed composition chi2 test (p-value<5%; df=3)
+Checking for duplicate sequences: done in 3.3265e-05 secs
+Reading input tree file datasets/multigene_overlap/nonparallel/geneA.true.treefile ...
+
+NOTE: 0 MB RAM (0 GB) is required!
+Estimate model parameters (epsilon = 0.010)
+1. Initial log-likelihood: -7521.822
+Optimal log-likelihood: -7521.822
+Rate parameters:  A-C: 1.00000  A-G: 2.50000  A-T: 1.20000  C-G: 0.80000  C-T: 3.00000  G-T: 1.00000
+Base frequencies:  A: 0.300  C: 0.200  G: 0.200  T: 0.300
+Gamma shape alpha: 0.600
+Parameters optimization took 1 rounds (0.000 sec)
+Wrote distance file to... 
+BEST SCORE FOUND : -7521.822
+Site log-likelihoods printed to datasets/multigene_overlap/nonparallel/geneA.ref.sitelh
+Total tree length: 1.450
+
+Total number of iterations: 0
+CPU time used for tree search: 0.000 sec (0h:0m:0s)
+Wall-clock time used for tree search: 0.000 sec (0h:0m:0s)
+Total CPU time used: 0.005 sec (0h:0m:0s)
+Total wall-clock time used: 0.007 sec (0h:0m:0s)
+
+Analysis results written to: 
+  IQ-TREE report:                datasets/multigene_overlap/nonparallel/geneA.ref.iqtree
+  Maximum-likelihood tree:       datasets/multigene_overlap/nonparallel/geneA.ref.treefile
+  Site log-likelihoods:          datasets/multigene_overlap/nonparallel/geneA.ref.sitelh
+  Screen log file:               datasets/multigene_overlap/nonparallel/geneA.ref.log
+
+Date and Time: Wed Jun 10 21:57:52 2026

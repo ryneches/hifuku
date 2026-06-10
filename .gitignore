@@ -1,0 +1,17 @@
+prior_art/
+
+__pycache__/
+*.py[cod]
+*.so
+*.egg-info/
+dist/
+build/
+.eggs/
+*.egg
+.pytest_cache/
+.coverage
+htmlcov/
+*.numba_cache/
+__numba_cache__/
+.hypothesis/
+*.prof

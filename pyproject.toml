@@ -1,0 +1,32 @@
+[build-system]
+requires = ["hatchling", "hatch-vcs"]
+build-backend = "hatchling.build"
+
+[project]
+name = "hifuku"
+dynamic = ["version"]
+description = "GPU-accelerated phylogenetic likelihood field mapping over tree space"
+readme = "README.md"
+license = { text = "GPL-3.0-or-later" }
+requires-python = ">=3.11"
+dependencies = [
+    "numpy",
+    "scipy",
+    "dendropy",
+    "numba",
+]
+
+[project.optional-dependencies]
+dev = ["pytest", "pytest-cov"]
+
+[tool.hatch.version]
+source = "vcs"
+
+[tool.hatch.build.hooks.vcs]
+version-file = "src/hifuku/_version.py"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/hifuku"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

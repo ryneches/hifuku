@@ -1,0 +1,62 @@
+IQ-TREE version 3.0.1 for Linux ARM 64-bit built Jul  9 2025
+Developed by Bui Quang Minh, Thomas Wong, Nhan Ly-Trong, Huaiyan Ren
+Contributed by Lam-Tung Nguyen, Dominik Schrempf, Chris Bielow,
+Olga Chernomor, Michael Woodhams, Diep Thi Hoang, Heiko Schmidt
+
+Host:    stumpy (SSE4.2, 121 GB RAM)
+Command: iqtree3 --alisim datasets/multigene_overlap/parallel/geneA -t datasets/multigene_overlap/parallel/geneA.true.treefile -m GTR{1.0,2.5,1.2,0.8,3.0}+F{0.3,0.2,0.2,0.3}+G4{0.6} --length 1200 -seed 20240601 -af fasta --out-format fasta -redo
+Seed:    20240601 (Using SPRNG - Scalable Parallel Random Number Generator)
+Time:    Wed Jun 10 21:57:52 2026
+Kernel:  SSE2 - 1 threads (20 CPU cores detected)
+
+[Alignment Simulator] Executing
+ - Tree filepath: datasets/multigene_overlap/parallel/geneA.true.treefile
+ - Length of output sequences: 1200
+ - Model: GTR{1.0,2.5,1.2,0.8,3.0}+F{0.3,0.2,0.2,0.3}+G4{0.6}
+ - Number of output datasets: 1
+ - Number of threads: 1
+SUBSTITUTION PROCESS
+--------------------
+
+Model of substitution: GTR+FU+G4
+
+Rate parameter R:
+
+  A-C: 1.000
+  A-G: 2.500
+  A-T: 1.200
+  C-G: 0.800
+  C-T: 3.000
+  G-T: 1.000
+
+State frequencies: (user-defined)
+
+  pi(A) = 0.3
+  pi(C) = 0.2
+  pi(G) = 0.2
+  pi(T) = 0.3
+
+Rate matrix Q:
+
+  A    -0.898     0.169     0.424     0.305
+  C     0.254     -1.15     0.136     0.763
+  G     0.636     0.136     -1.03     0.254
+  T     0.305     0.508     0.169    -0.983
+
+Model of rate heterogeneity: Gamma with 4 categories
+Gamma shape alpha: 0.6
+
+ Category  Relative_rate  Proportion
+  1         0.0531         0.25
+  2         0.312          0.25
+  3         0.881          0.25
+  4         2.75           0.25
+Relative rates are computed as MEAN of the portion of the Gamma distribution falling in the category.
+
+An alignment written to datasets/multigene_overlap/parallel/geneA.fa
+Screen log file: datasets/multigene_overlap/parallel/geneA.true.treefile.log
+[Alignment Simulator] Done
+Simulation CPU time: 0.003 sec (0h:0m:0s)
+Simulation wall-clock time: 0.004 sec (0h:0m:0s)
+
+Date and Time: Wed Jun 10 21:57:52 2026

@@ -1,0 +1,152 @@
+IQ-TREE version 3.0.1 for Linux ARM 64-bit built Jul  9 2025
+Developed by Bui Quang Minh, Thomas Wong, Nhan Ly-Trong, Huaiyan Ren
+Contributed by Lam-Tung Nguyen, Dominik Schrempf, Chris Bielow,
+Olga Chernomor, Michael Woodhams, Diep Thi Hoang, Heiko Schmidt
+
+Host:    stumpy (SSE4.2, 121 GB RAM)
+Command: iqtree3 -s datasets/medium/medium.fa -te datasets/medium/medium.true.treefile -m GTR{1.0,2.5,1.2,0.8,3.0}+F{0.3,0.2,0.2,0.3}+G4{0.6} -blfix -wsl -pre datasets/medium/medium.ref -seed 20240601 -nt 1 -redo
+Seed:    20240601 (Using SPRNG - Scalable Parallel Random Number Generator)
+Time:    Wed Jun 10 21:57:52 2026
+Kernel:  SSE2 - 1 threads (20 CPU cores detected)
+
+HINT: Use -nt option to specify number of threads because your CPU has 20 cores!
+HINT: -nt AUTO will automatically determine the best number of threads to use.
+
+Reading alignment file datasets/medium/medium.fa ... Fasta format detected
+Reading fasta file: done in 0.00281361 secs using 99.98% CPU
+Alignment most likely contains DNA/RNA sequences
+Constructing alignment: done in 0.00381191 secs using 25.13% CPU
+Alignment has 100 sequences with 4000 columns, 3584 distinct patterns
+3426 parsimony-informative, 211 singleton sites, 363 constant sites
+      Gap/Ambiguity  Composition  p-value
+Analyzing sequences: done in 0.000494343 secs using 99.53% CPU
+   1  T79     0.00%    passed     24.88%
+   2  T80     0.00%    passed     73.65%
+   3  T25     0.00%    passed     79.34%
+   4  T11     0.00%    passed     85.48%
+   5  T7      0.00%    passed     81.40%
+   6  T21     0.00%    passed     98.44%
+   7  T61     0.00%    passed     91.68%
+   8  T62     0.00%    passed     62.26%
+   9  T35     0.00%    passed     64.63%
+  10  T36     0.00%    passed     56.45%
+  11  T74     0.00%    passed     76.77%
+  12  T75     0.00%    passed     64.15%
+  13  T93     0.00%    passed     78.81%
+  14  T94     0.00%    passed     75.71%
+  15  T54     0.00%    passed     18.98%
+  16  T18     0.00%    passed     50.30%
+  17  T6      0.00%    passed     78.82%
+  18  T44     0.00%    passed     98.37%
+  19  T48     0.00%    passed     99.59%
+  20  T40     0.00%    passed     89.26%
+  21  T53     0.00%    passed     83.41%
+  22  T26     0.00%    passed     75.89%
+  23  T39     0.00%    passed     93.26%
+  24  T13     0.00%    passed     58.35%
+  25  T31     0.00%    passed     96.07%
+  26  T32     0.00%    passed     71.36%
+  27  T3      0.00%    passed     89.15%
+  28  T10     0.00%    passed     67.29%
+  29  T9      0.00%    passed     72.63%
+  30  T67     0.00%    passed     55.37%
+  31  T68     0.00%    passed     73.76%
+  32  T24     0.00%    passed     75.65%
+  33  T29     0.00%    passed     97.45%
+  34  T30     0.00%    passed     98.88%
+  35  T69     0.00%    passed     88.64%
+  36  T70     0.00%    passed     97.15%
+  37  T2      0.00%    passed     84.02%
+  38  T15     0.00%    passed     53.35%
+  39  T55     0.00%    passed     97.55%
+  40  T81     0.00%    passed     68.75%
+  41  T82     0.00%    passed     96.25%
+  42  T20     0.00%    passed     45.32%
+  43  T8      0.00%    passed     85.81%
+  44  T83     0.00%    failed      4.45%
+  45  T84     0.00%    passed     80.86%
+  46  T65     0.00%    passed     52.49%
+  47  T66     0.00%    passed     66.15%
+  48  T19     0.00%    passed     75.93%
+  49  T73     0.00%    passed     87.69%
+  50  T91     0.00%    passed     41.73%
+  51  T92     0.00%    passed     31.61%
+  52  T58     0.00%    passed     59.49%
+  53  T12     0.00%    passed     88.14%
+  54  T95     0.00%    passed     67.13%
+  55  T96     0.00%    passed     47.15%
+  56  T85     0.00%    passed     84.18%
+  57  T86     0.00%    passed     99.87%
+  58  T47     0.00%    passed     48.94%
+  59  T71     0.00%    passed     36.55%
+  60  T72     0.00%    passed     67.40%
+  61  T14     0.00%    passed     37.74%
+  62  T34     0.00%    passed     59.72%
+  63  T97     0.00%    passed     87.60%
+  64  T98     0.00%    passed     78.14%
+  65  T41     0.00%    passed     81.38%
+  66  T33     0.00%    passed     81.82%
+  67  T50     0.00%    passed     62.11%
+  68  T51     0.00%    passed     84.72%
+  69  T52     0.00%    passed     97.37%
+  70  T76     0.00%    passed     95.19%
+  71  T77     0.00%    passed     54.44%
+  72  T78     0.00%    passed     99.10%
+  73  T37     0.00%    passed     45.94%
+  74  T38     0.00%    passed     27.18%
+  75  T28     0.00%    passed     83.96%
+  76  T56     0.00%    passed     85.89%
+  77  T57     0.00%    passed     59.66%
+  78  T17     0.00%    passed     24.75%
+  79  T99     0.00%    passed     58.85%
+  80  T100    0.00%    passed     85.89%
+  81  T59     0.00%    passed     77.65%
+  82  T60     0.00%    passed     83.30%
+  83  T22     0.00%    passed     57.16%
+  84  T63     0.00%    passed     51.03%
+  85  T64     0.00%    passed     48.10%
+  86  T49     0.00%    passed     17.07%
+  87  T27     0.00%    passed     70.76%
+  88  T45     0.00%    passed     86.52%
+  89  T46     0.00%    passed     43.87%
+  90  T5      0.00%    passed     36.84%
+  91  T16     0.00%    passed     41.51%
+  92  T23     0.00%    passed     76.07%
+  93  T42     0.00%    passed     78.15%
+  94  T43     0.00%    passed     98.29%
+  95  T89     0.00%    passed     18.91%
+  96  T90     0.00%    passed     84.80%
+  97  T4      0.00%    passed     27.03%
+  98  T87     0.00%    passed     58.67%
+  99  T88     0.00%    passed     26.53%
+ 100  T1      0.00%    passed     31.33%
+****  TOTAL    0.00%  1 sequences failed composition chi2 test (p-value<5%; df=3)
+Checking for duplicate sequences: done in 0.00101787 secs using 90.88% CPU
+Reading input tree file datasets/medium/medium.true.treefile ...
+
+NOTE: 46 MB RAM (0 GB) is required!
+Estimate model parameters (epsilon = 0.010)
+1. Initial log-likelihood: -216931.288
+Optimal log-likelihood: -216931.288
+Rate parameters:  A-C: 1.00000  A-G: 2.50000  A-T: 1.20000  C-G: 0.80000  C-T: 3.00000  G-T: 1.00000
+Base frequencies:  A: 0.300  C: 0.200  G: 0.200  T: 0.300
+Gamma shape alpha: 0.600
+Parameters optimization took 1 rounds (0.017 sec)
+Wrote distance file to... 
+BEST SCORE FOUND : -216931.288
+Site log-likelihoods printed to datasets/medium/medium.ref.sitelh
+Total tree length: 21.835
+
+Total number of iterations: 0
+CPU time used for tree search: 0.000 sec (0h:0m:0s)
+Wall-clock time used for tree search: 0.000 sec (0h:0m:0s)
+Total CPU time used: 0.011 sec (0h:0m:0s)
+Total wall-clock time used: 0.025 sec (0h:0m:0s)
+
+Analysis results written to: 
+  IQ-TREE report:                datasets/medium/medium.ref.iqtree
+  Maximum-likelihood tree:       datasets/medium/medium.ref.treefile
+  Site log-likelihoods:          datasets/medium/medium.ref.sitelh
+  Screen log file:               datasets/medium/medium.ref.log
+
+Date and Time: Wed Jun 10 21:57:52 2026
