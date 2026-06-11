@@ -11,7 +11,7 @@ after all of its internal-node children, satisfying the post-order
 (peeling) requirement of the Felsenstein recursion.
 
 Leaf nodes (0…n_leaves-1) are always processed before any internal node
-that uses them, because they are initialised separately as tip partials.
+that uses them, because they are initialized separately as tip partials.
 
 Rescaling
 ---------
@@ -22,7 +22,7 @@ site_logL = log(π · partial_root) + log_scale.
 
 Ref: felsenstein1981pruning (peeling recursion).
 Ref: ayres2019beagle3 (rescaling strategy; 4-bit tip-partial encoding).
-Ref: fourment2025torchtree (calculate_treelikelihood_discrete_rescaled design).
+Ref: fourment2025torchtree (rescaled pruning design).
 """
 
 from __future__ import annotations
@@ -37,7 +37,7 @@ _RESCALE_THRESHOLD = np.float32(1e-20)
 
 
 # ---------------------------------------------------------------------------
-# Tip-partial decoder
+# Tip-partial decoders
 
 # Lookup table: DNA code (0-15) → 4-state partial vector float32.
 # State order: A=0, C=1, G=2, T=3 (bit positions 0–3).
@@ -47,12 +47,18 @@ _DNA_TIP_LUT: np.ndarray = np.array(
     dtype=np.float32,
 )  # shape (16, 4)
 
+# Lookup table: AA code (0–19) → one-hot; code 20 (ambiguous/gap) → all-ones.
+_AA_TIP_LUT: np.ndarray = np.vstack([
+    np.eye(20, dtype=np.float32),
+    np.ones((1, 20), dtype=np.float32),
+])  # shape (21, 20)
+
 
 def _tip_partials_dna(patterns: np.ndarray) -> np.ndarray:
     """
     Convert 4-bit DNA site-pattern codes to tip partial likelihoods.
 
-    patterns : uint8 (n_taxa, n_patterns) — 4-bit codes
+    patterns : uint8 (n_taxa, n_patterns) - 4-bit codes
     returns  : float32 (n_taxa, 4, n_patterns)
 
     - Ref: ayres2019beagle3 (4-bit tip-partial encoding).
@@ -60,6 +66,17 @@ def _tip_partials_dna(patterns: np.ndarray) -> np.ndarray:
     # _DNA_TIP_LUT[patterns] has shape (n_taxa, n_patterns, 4)
     tip = _DNA_TIP_LUT[patterns]
     return tip.transpose(0, 2, 1).copy()  # (n_taxa, 4, n_patterns)
+
+
+def _tip_partials_aa(patterns: np.ndarray) -> np.ndarray:
+    """
+    Convert amino-acid site-pattern codes to tip partial likelihoods.
+
+    patterns : uint8 (n_taxa, n_patterns) - codes 0–19 definite, 20 ambiguous
+    returns  : float32 (n_taxa, 20, n_patterns)
+    """
+    tip = _AA_TIP_LUT[patterns]  # (n_taxa, n_patterns, 20)
+    return tip.transpose(0, 2, 1).copy()  # (n_taxa, 20, n_patterns)
 
 
 # ---------------------------------------------------------------------------
@@ -79,9 +96,9 @@ def log_likelihood(
     Parameters
     ----------
     tree      : HifukuTree (unrooted binary, quarimo D-006 layout)
-    alignment : Alignment — patterns uint8 (n_local, n_patterns),
+    alignment : Alignment - patterns uint8 (n_local, n_patterns),
                 weights int32 (n_patterns,)
-    model     : EigenDecomp from substitution.jc69() or substitution.gtr()
+    model     : EigenDecomp - DNA (4-state) or protein (20-state)
 
     Returns
     -------
@@ -91,12 +108,20 @@ def log_likelihood(
     -----
     - Ref: felsenstein1981pruning (peeling recursion).
     - Ref: ayres2019beagle3 (rescaling, 4-bit tip partials).
-    - Ref: fourment2025torchtree (calculate_treelikelihood_discrete_rescaled).
+    - Ref: fourment2025torchtree (rescaled pruning recursion).
     """
-    if alignment.seq_type != "DNA":
-        raise NotImplementedError("Only DNA pruning is currently implemented")
-    if model.n_states != 4:
-        raise ValueError(f"Expected 4-state model, got {model.n_states}")
+    if alignment.seq_type == "DNA":
+        if model.n_states != 4:
+            raise ValueError(
+                f"DNA alignment requires a 4-state model, got {model.n_states}"
+            )
+    elif alignment.seq_type == "AA":
+        if model.n_states != 20:
+            raise ValueError(
+                f"AA alignment requires a 20-state model, got {model.n_states}"
+            )
+    else:
+        raise ValueError(f"Unknown seq_type: {alignment.seq_type!r}")
 
     n_patterns = alignment.patterns.shape[1]
 
@@ -110,8 +135,11 @@ def log_likelihood(
             raise ValueError(f"Tree leaf '{lbl}' not found in alignment")
 
     # --- Tip partials ---
-    # Ref: ayres2019beagle3 (4-bit encoding → partial vector)
-    tip_buf = _tip_partials_dna(alignment.patterns)  # (n_local, 4, n_patterns)
+    if alignment.seq_type == "DNA":
+        # Ref: ayres2019beagle3 (4-bit encoding → partial vector)
+        tip_buf = _tip_partials_dna(alignment.patterns)
+    else:
+        tip_buf = _tip_partials_aa(alignment.patterns)
 
     # partials[k] is a (4, n_patterns) float32 array for node k
     partials: list[np.ndarray] = [None] * tree.n_nodes  # type: ignore[list-item]

@@ -9,7 +9,7 @@ tree embedding.
 ## What it does
 
 Hifuku estimates how the phylogenetic likelihood is distributed across tree
-space — not just the single best tree. It runs **multiple-walker well-tempered
+space, not just the single best tree. It runs **multiple-walker well-tempered
 metadynamics** biased along a low-dimensional collective variable (CV): the
 embedding distance from a fixed reference tree.
 

@@ -265,7 +265,7 @@ class TestLabelAwareness:
         emb_orig = embed(tree_orig, tt)
         emb_swap = embed(tree_swap, tt)
         # A and B have symmetric roles: all pair distances are identical after swap
-        # d(A,B) is same; d(A,C)=d(B,C), d(A,D)=d(B,D) — after relabeling they swap
+        # d(A,B) is same; d(A,C)=d(B,C), d(A,D)=d(B,D): after relabeling they swap
         # After swap: d(B,C) in swap = d(A,C) in orig, and vice versa
         n = 4
         # In orig: d(A,C) == d(B,C) by symmetry

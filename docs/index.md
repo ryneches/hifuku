@@ -3,7 +3,7 @@
 GPU-accelerated mapping of the phylogenetic likelihood field over tree space.
 
 Hifuku estimates how the phylogenetic likelihood is distributed across tree
-space — not just the single best tree. It does this by running
+space, not just the single best tree. It does this by running
 **multiple-walker well-tempered metadynamics** in tree space, biased along a
 low-dimensional **collective variable**: the embedding distance from a fixed
 reference tree.

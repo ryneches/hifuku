@@ -1,4 +1,4 @@
-# Hifuku — Agent Build Prompt
+# Hifuku - Agent Build Prompt
 
 You are building **Hifuku**, a GPU-accelerated tool that maps the *likelihood field*
 of a phylogenetic alignment over tree space, for a Python/CUDA project on an NVIDIA
@@ -15,7 +15,7 @@ session.
 ## 0. What Hifuku does (so your design choices are anchored)
 
 For a single alignment, Hifuku estimates how the phylogenetic likelihood is
-distributed over tree space — not the single best tree. It does this by running
+distributed over tree space, not the single best tree. It does this by running
 **multiple-walker well-tempered metadynamics** in tree space, biased along a
 low-dimensional **collective variable (CV)**: the embedding distance from a fixed
 reference tree. The output is a free-energy profile `F(s)` along the CV plus a cloud
@@ -49,12 +49,12 @@ Key design facts you must preserve (do not "simplify" these away):
 - Consumer Blackwell has **weak FP64**. Use **float32 partials with aggressive
   per-node rescaling**; accumulate log-scale factors and the final site-logL reduction
   in float64 on the host or via a Kahan-style reduction. Do NOT switch partials to
-  float64 to "fix" numerics — fix scaling instead.
+  float64 to "fix" numerics; fix scaling instead.
 - Unified memory means you can hold many walkers/large alignments resident; you do not
   need host/device tiling for the sizes in `datasets/`.
 - **`env.lock` is sacred.** It pins the numba-cuda / CUDA / driver versions already
   verified to JIT and run on this GPU. Never upgrade or regenerate it without explicit
-  human instruction. If an import fails, stop and report — do not "pip install" a fix.
+  human instruction. If an import fails, stop and report; do not "pip install" a fix.
 
 ---
 
@@ -74,7 +74,7 @@ Key design facts you must preserve (do not "simplify" these away):
    project: short-form key in the docstring (e.g. `Ref: felsenstein1981pruning`),
    author surname(s) in an inline comment at the relevant line (e.g.
    `# Felsenstein 1981: peeling recursion`), and a full entry in the README
-   bibliography section. The authoritative keys/data live in `references/refs.bib` —
+   bibliography section. The authoritative keys/data live in `references/refs.bib`;
    reference existing keys; **never invent a citation**. If a needed reference is
    missing from refs.bib, stop and ask the human to add its DOI to `build_refs.sh`.
 3. **Prior art is queried via graphify, never grep.** `prior_art/` is indexed with
@@ -118,11 +118,11 @@ the latest git tag. Phase tags are PEP 440 compatible: phase N → tag **`v0.N.0
 You have a finite context. **Do not let it auto-compact.** When your context use
 approaches ~150k tokens (well under the ~200k ceiling), STOP feature work, finalize a
 checkpoint, commit, and request/perform a reset. Resets should land on clean
-boundaries — never mid-file, never with a failing build.
+boundaries - never mid-file, never with a failing build.
 
 ### 4a. Files that carry state across resets
 
-- **`CHECKPOINT.md`** (mutable) — the single source of truth for *intent and progress*.
+- **`CHECKPOINT.md`** (mutable) - the single source of truth for *intent and progress*.
   Overwrite it at the end of every session and before any reset. It must contain,
   concisely:
   - `phase:` current phase number and one-line goal
@@ -133,19 +133,19 @@ boundaries — never mid-file, never with a failing build.
     DECISIONS.md)
   - `known_issues:` anything broken, flaky, or deferred
   - `last_tag:` the most recent git tag
-- **`DECISIONS.md`** (append-only) — every non-obvious choice and why, so a future you
+- **`DECISIONS.md`** (append-only) - every non-obvious choice and why, so a future you
   does not re-litigate or contradict it.
-- **git itself** — the source of truth for *code*. Commit frequently with messages that
+- **git itself** - the source of truth for *code*. Commit frequently with messages that
   name the phase and sub-task.
 
 ### 4b. Resume procedure (run on EVERY fresh/reset session, in order)
 
 1. Read `CONSTRAINTS.md` fully. These rules bind everything you do.
 2. Read `CHECKPOINT.md` and the tail of `DECISIONS.md`.
-3. **Reconcile intent with reality — do not trust the checkpoint blindly:**
-   - `git status` (must be clean; if not, the previous session reset mid-edit — see 4c)
-   - `git log --oneline -8` and `git tag` — confirm `last_tag` and `done` commits exist
-   - run the test suite — confirm it is green at the recorded state
+3. **Reconcile intent with reality, do not trust the checkpoint blindly:**
+   - `git status` (must be clean; if not, the previous session reset mid-edit; see 4c)
+   - `git log --oneline -8` and `git tag` - confirm `last_tag` and `done` commits exist
+   - run the test suite - confirm it is green at the recorded state
    If the checkpoint disagrees with git or tests, **git and tests win**; correct
    `CHECKPOINT.md` before proceeding.
 4. Rebuild your harness to-do list from `CHECKPOINT.md`'s `pending:` list (see §5).
@@ -164,7 +164,7 @@ boundaries — never mid-file, never with a failing build.
   diverge.
 - **Do not re-query prior art you have already cited** for the same purpose; check
   DECISIONS.md / existing citations first.
-- **Re-run tests after resume even if CHECKPOINT says green** — environment drift is
+- **Re-run tests after resume even if CHECKPOINT says green** - environment drift is
   real; the lockfile guards versions but confirm.
 
 ---
@@ -185,7 +185,7 @@ disagree, `CHECKPOINT.md` is authoritative for the next reset.
 Each phase ends with: green tests, a commit, a git tag `v0.N.0`, a verified
 `__version__`, and an updated `CHECKPOINT.md`. Do not start phase N+1 before tagging N.
 
-### Phase 0 — Scaffolding & day-zero GPU proof
+### Phase 0 - Scaffolding & day-zero GPU proof
 Goal: a working skeleton and proof the toolchain runs on this GPU.
 - `git init`; create the directory tree (§3); write `CONSTRAINTS.md`, empty
   `DECISIONS.md`, initial `CHECKPOINT.md`, `README.md` stub.
@@ -196,11 +196,11 @@ Goal: a working skeleton and proof the toolchain runs on this GPU.
   syntax in `DECISIONS.md`.
 - **Day-zero kernel:** write a trivial numba-cuda kernel (vector add), run it on the
   GPU, assert correctness. If it cannot compile/run for sm_12x under the locked
-  toolchain, STOP and report — this blocks the whole project.
+  toolchain, STOP and report; this blocks the whole project.
 - Tests: version-matches-tag test; the vector-add GPU test.
 - Tag `v0.0.1`.
 
-### Phase 1 — Data model, I/O, global namespace
+### Phase 1 - Data model, I/O, global namespace
 Goal: load alignments and trees into masked, global-namespace structures.
 - Global taxon table; per-alignment local↔global index map + presence mask.
 - Alignment loader (FASTA/PHYLIP) → integer-encoded site patterns with weights
@@ -212,7 +212,7 @@ Goal: load alignments and trees into masked, global-namespace structures.
   restriction correctness; pattern-collapse correctness; mask correctness.
 - Tag `v0.1.0`.
 
-### Phase 2 — CPU reference likelihood (the correctness oracle)
+### Phase 2 - CPU reference likelihood (the correctness oracle)
 Goal: a correct, readable, **CPU** Felsenstein pruning implementation.
 - Post-order conditional likelihoods; GTR + discrete-Gamma (`yang1994gamma`);
   eigendecomposition of Q on host; P(t)=U·exp(Λt)·U⁻¹; per-node rescaling.
@@ -224,22 +224,22 @@ Goal: a correct, readable, **CPU** Felsenstein pruning implementation.
   why). Cross-check structure against torchtree (`fourment2025torchtree`) via graphify.
 - Tag `v0.2.0`.
 
-### Phase 3 — numba-cuda likelihood kernel
+### Phase 3 - numba-cuda likelihood kernel
 Goal: GPU likelihood matching the CPU oracle, designed for bandwidth.
 - Partials laid out for coalesced access; batch dimension = (walker × site_pattern ×
   rate_category); states inner loop. Post-order executed as one kernel launch per node
   (or per tree level). On-device float32 rescaling + log-scale accumulation.
 - **Dirty-path recomputation**: a branch/topology edit invalidates only partials on the
   path to the computation root; maintain a per-walker validity mask. This is the main
-  performance lever — implement it here, not later.
-- Reference beagle-lib (`ayres2019beagle3`, **MIT** — code may be adapted with notice)
+  performance lever - implement it here, not later.
+- Reference beagle-lib (`ayres2019beagle3`, **MIT** - code may be adapted with notice)
   and the site-repeats idea (`kobert2017siterepeats`) via graphify.
 - **Validate**: per-site logL from GPU vs CPU oracle to ~1e-5 on all small fixtures;
   regression-check `medium`. Add a relabel-invariance smoke test (likelihood unchanged
   under leaf relabeling that preserves the labeled tree).
 - Tag `v0.3.0`.
 
-### Phase 4 — Embedding & collective variable
+### Phase 4 - Embedding & collective variable
 Goal: the restriction-invariant, label-aware embedding and the radial CV.
 - Masked patristic (branch-length) and topological (edge-count) leaf-pair vectors;
   comparison over co-observed coordinates only. Reference the tree-space / metric
@@ -251,14 +251,14 @@ Goal: the restriction-invariant, label-aware embedding and the radial CV.
   embedding); zero-length edge handled per assumption 1.
 - Tag `v0.4.0`.
 
-### Phase 5 — Metadynamics engine
+### Phase 5 - Metadynamics engine
 Goal: multiple-walker well-tempered metadynamics over tree space.
 - MCMC moves: NNI, SPR, branch-length scaling/sliding. Acceptance on the biased
   posterior (negative log-posterior + bias). Reversible-model root invariance.
 - Shared bias grid; well-tempered deposition height (`barducci2008welltempered`);
   multiple walkers (`raiteri2006multiwalker`) depositing into the shared grid;
   base method `laio2002metadynamics`; engine cross-referenced to PLUMED
-  (`tribello2014plumed2`, **LGPLv3** — concepts/structure, reimplement).
+  (`tribello2014plumed2`, **LGPLv3** - concepts/structure, reimplement).
 - Reweighting to unbiased observables: Tiwary–Parrinello (`tiwary2015reweighting`);
   WHAM/MBAR (`kumar1992wham`, `shirts2008mbar`) for the free-energy estimate.
 - **Validate on ground truth**: on `multigene_overlap/parallel` the per-gene fields
@@ -266,7 +266,7 @@ Goal: multiple-walker well-tempered metadynamics over tree space.
   near the true tree's CV value. Use a fixed seed; assert reproducibility.
 - Tag `v0.5.0`.
 
-### Phase 6 — Field assembly & serialization
+### Phase 6 - Field assembly & serialization
 Goal: emit the per-alignment likelihood field as a reusable artifact.
 - Store sampled trees with absolute embedding coordinates + reweighted log-likelihoods;
   emit `F(s)`; serialize the field (with the global namespace + model metadata) so a

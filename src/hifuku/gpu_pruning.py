@@ -56,11 +56,11 @@ def _pruning_node_kernel(
     partials,   # float32 (n_nodes, 4, n_patterns)
     P_mat,      # float32 (n_nodes, 4, 4)
     log_scale,  # float64 (n_patterns,)
-    k,          # int32  — index of the internal node being filled
-    lc,         # int32  — left child index
-    rc,         # int32  — right child index
+    k,          # int32: index of the internal node being filled
+    lc,         # int32  - left child index
+    rc,         # int32  - right child index
     n_patterns, # int32
-    threshold,  # float32 — rescaling threshold
+    threshold,  # float32 - rescaling threshold
 ):
     """
     Felsenstein peeling step for one internal node k.
@@ -118,7 +118,7 @@ def log_likelihood_gpu(
     Parameters
     ----------
     tree      : HifukuTree (unrooted binary, quarimo D-006 layout)
-    alignment : Alignment — patterns uint8 (n_local, n_patterns), weights int32
+    alignment : Alignment - patterns uint8 (n_local, n_patterns), weights int32
     model     : EigenDecomp from substitution.jc69() or substitution.gtr()
 
     Returns

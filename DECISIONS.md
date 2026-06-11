@@ -1,10 +1,10 @@
-# Hifuku — Architectural Decision Log
+# Hifuku - Architectural Decision Log
 
 Append-only. Each entry: date, decision, rationale.
 
 ---
 
-## 2026-06-10 — Phase 0
+## 2026-06-10 - Phase 0
 
 ### D-001: Repo root is /home/russell/Projects/hifuku/
 The project directory is the git repo root; `src/hifuku/` is the package layout.
@@ -41,7 +41,7 @@ array layout (iterative parser, stack-based traversal). quarimo is NOT used as
 a runtime dependency; HifukuTree is an original implementation.
 Ref: quarimo (design pattern). Prior-art index: prior_art/quarimo/graphify-out/
 
-### D-009: Tree embedding design — patristic/topological flat vectors (2026-06-11)
+### D-009: Tree embedding design - patristic/topological flat vectors (2026-06-11)
 The embedding represents a tree as a flat float64 vector of length n_global*(n_global-1)//2,
 indexed in upper-triangle order over the global taxon namespace. Each entry [_pair_idx(i,j)]
 holds the patristic (branch-length sum) or topological (edge-count) distance between global
@@ -64,7 +64,7 @@ from a reference (e.g., ML) tree in the patristic embedding, restricted to co-ob
 Ref: billera2001bhv (patristic distances as coordinates in BHV tree space).
 Ref: robinson1981rf (topological distance as comparison metric).
 
-### D-008: GPU kernel parallelism — one thread per site pattern (2026-06-11)
+### D-008: GPU kernel parallelism - one thread per site pattern (2026-06-11)
 The Felsenstein peeling recursion has sequential inter-node dependencies (each
 internal node depends on its children), but each site pattern is completely
 independent within a node. Phase 3 therefore parallelises over patterns: one
@@ -79,7 +79,7 @@ transition matrices (indexed by child node id); float64 (n_patterns,) log_scale.
 Ref: felsenstein1981pruning. Ref: ayres2019beagle3 (rescaling).
 Ref: quarimo (numba.cuda @cuda.jit, cuda.grid, cuda.local.array patterns).
 
-### D-010: MCMC tree move design — NNI, SPR, branch-scale, branch-slide (2026-06-11)
+### D-010: MCMC tree move design - NNI, SPR, branch-scale, branch-slide (2026-06-11)
 All moves return (new_tree, log_hastings_ratio) and round-trip through
 _arrays_to_newick + read_tree to restore quarimo DFS pre-order (D-006) after
 any topology change.
@@ -114,14 +114,14 @@ Multi-walker: walkers share a single BiasGrid; each steps sequentially within
 each round, depositing into the shared grid. Bias accumulates n_walkers times
 faster than single-walker.
 
-Reweighting (Tiwary-Parrinello): w_i = exp(+V_bias(s_i, t_i) / kT) normalised.
+Reweighting (Tiwary-Parrinello): w_i = exp(+V_bias(s_i, t_i) / kT) normalized.
 bias_history[i] stores V_bias(s_i) BEFORE the deposition at step i, so it
 reflects the bias state that was active during sampling. Free-energy profile:
 F(s) = -kT * log rho(s) where rho is the reweighted histogram density.
 Ref: laio2002metadynamics, barducci2008welltempered, raiteri2006multiwalker,
 tiwary2015reweighted.
 
-### D-012: LikelihoodField commensurability — pre-registration contract (2026-06-11)
+### D-012: LikelihoodField commensurability - pre-registration contract (2026-06-11)
 For multi-gene joint analysis, all reference trees must be loaded into the shared
 TaxonTable BEFORE run_field is called on any gene. The field stores a snapshot of
 taxon_table.labels at call time; if geneB adds taxa after geneA has run, fa.taxon_names
@@ -148,7 +148,7 @@ The quarimo array layout (D-006) assigns internal nodes in DFS pre-order within
 block n_leaves…n_nodes-2: any ancestor of an internal node has a strictly smaller
 index than that node. Reversing the block (iterating from n_nodes-2 down to n_leaves)
 therefore processes every internal node after all of its internal children
-(post-order / peeling order). Tips (0…n_leaves-1) are initialised as leaf partials
+(post-order / peeling order). Tips (0…n_leaves-1) are initialized as leaf partials
 before the loop; root (n_nodes-1) is reduced last. This traversal is implemented in
 pruning.log_likelihood() and is also used by _reference_logL() in the test suite.
 Ref: felsenstein1981pruning (peeling/post-order requirement).

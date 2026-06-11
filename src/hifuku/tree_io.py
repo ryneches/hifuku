@@ -171,7 +171,7 @@ _TOKEN_RE = re.compile(
     r"|"
     r":[+-]?[\d]*\.?[\d]+"   # :length (captured as one token)
     r"|"
-    r"\[[^\]]*\]"            # NHX / BEAST comment — dropped silently
+    r"\[[^\]]*\]"            # NHX / BEAST comment - dropped silently
 )
 
 _COLON = ":"

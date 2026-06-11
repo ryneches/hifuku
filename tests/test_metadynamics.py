@@ -2,12 +2,12 @@
 Tests: metadynamics engine (moves, bias grid, walker, reweighting).
 
 Coverage:
-  TestMoves            — NNI, SPR, branch_scale, branch_slide correctness
-  TestBiasGrid         — deposition, height, well-tempered attenuation
-  TestWalker           — initialization, single step, reproducibility
-  TestMultiWalker      — multi-walker run, shared bias, trajectory shape
-  TestReweighting      — Tiwary-Parrinello weights, free-energy profile
-  TestValidation       — smoke test on real datasets
+  TestMoves            - NNI, SPR, branch_scale, branch_slide correctness
+  TestBiasGrid         - deposition, height, well-tempered attenuation
+  TestWalker           - initialization, single step, reproducibility
+  TestMultiWalker      - multi-walker run, shared bias, trajectory shape
+  TestReweighting      - Tiwary-Parrinello weights, free-energy profile
+  TestValidation       - smoke test on real datasets
 
 Ref: laio2002metadynamics, barducci2008welltempered, raiteri2006multiwalker,
      minh2020iqtree2.
@@ -495,7 +495,7 @@ class TestReweighting:
 
 
 # ---------------------------------------------------------------------------
-# TestValidation — dataset smoke tests
+# TestValidation - dataset smoke tests
 
 @datasets_required
 class TestValidation:

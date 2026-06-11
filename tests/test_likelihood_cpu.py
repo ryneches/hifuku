@@ -1,7 +1,7 @@
 """
 Tests: substitution models and CPU Felsenstein pruning.
 
-Substitution model tests validate shape, normalisation, detailed balance,
+Substitution model tests validate shape, normalization, detailed balance,
 and that P(t) matches scipy.linalg.expm on an independently-built Q matrix.
 
 Pruning tests use two independent reference implementations:
@@ -61,7 +61,7 @@ def _jc69_q() -> np.ndarray:
 
 
 def _gtr_q(rates: np.ndarray, freqs: np.ndarray) -> np.ndarray:
-    """Build and normalise the GTR Q matrix without using hifuku.substitution."""
+    """Build and normalize the GTR Q matrix without using hifuku.substitution."""
     from hifuku.substitution import _GTR_RATE_IDX
     freqs = freqs / freqs.sum()
     Q = np.zeros((4, 4))
@@ -400,7 +400,7 @@ class TestLogLikelihood:
 
     def test_4taxon_caterpillar_matches_expm_reference(self, tmp_path, jc_model):
         """
-        4-taxon caterpillar tree — exercises the reversed pre-order traversal.
+        4-taxon caterpillar tree - exercises the reversed pre-order traversal.
         """
         tt = TaxonTable()
         tree = read_tree("(((A:0.1,B:0.1):0.05,C:0.1):0.05,D:0.1)", tt, from_string=True)

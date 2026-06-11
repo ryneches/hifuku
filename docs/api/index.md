@@ -2,7 +2,7 @@
 
 Hifuku is organized as a pipeline of composable modules. The typical call
 order for a single-gene run is shown below; see the individual pages for full
-signatures and behaviour.
+signatures and behavior.
 
 ```
 TaxonTable ──► read_tree ──► embed ──► collective_variable

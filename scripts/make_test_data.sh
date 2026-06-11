@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# make_test_data.sh — generate ground-truth phylogenetic test fixtures for Hifuku
+# make_test_data.sh: generate ground-truth phylogenetic test fixtures for Hifuku
 # using IQ-TREE 2's AliSim simulator, then compute reference per-site and total
 # log-likelihoods on the EXACT generating tree+model so unit tests can assert
 # against known numbers (not just self-consistency).
 #
 # Requires IQ-TREE >= 2.2.0 on PATH (AliSim is built in). On the DGX Spark this is
-# aarch64 — build IQ-TREE from source if no ARM release is published.
+# aarch64: build IQ-TREE from source if no ARM release is published.
 #
 # Each fixture directory gets:
 #   <name>.fa            simulated alignment
@@ -47,7 +47,7 @@ sim () {
 }
 
 # ---------------------------------------------------------------------------
-# 1) minimal_4taxon — single quartet; the smallest exact unit test.
+# 1) minimal_4taxon: single quartet; the smallest exact unit test.
 # ---------------------------------------------------------------------------
 d="$ROOT/minimal_4taxon"; mkdir -p "$d"
 echo "((A:0.10,B:0.12):0.08,(C:0.15,D:0.09):0.07);" > "$d/min.true.treefile"
@@ -57,7 +57,7 @@ sim "$d/min" "$d/min.true.treefile" "$M_NT" 1000
 ref_loglik "$d/min.fa" "$d/min.true.treefile" "$M_NT" "$d/min.ref"
 
 # ---------------------------------------------------------------------------
-# 2) polytomy — a zero-length internal branch (multifurcation per assumption 1).
+# 2) polytomy: a zero-length internal branch (multifurcation per assumption 1).
 #    The (C,D,E) clade collapses: the C/D split sits on a 0.0-length edge.
 # ---------------------------------------------------------------------------
 d="$ROOT/polytomy"; mkdir -p "$d"
@@ -67,7 +67,7 @@ sim "$d/poly" "$d/poly.true.treefile" "$M_NT" 1500
 ref_loglik "$d/poly.fa" "$d/poly.true.treefile" "$M_NT" "$d/poly.ref"
 
 # ---------------------------------------------------------------------------
-# 3) protein — 20-state path (LG+G). Forces the kernel to be state-count general.
+# 3) protein: 20-state path (LG+G). Forces the kernel to be state-count general.
 # ---------------------------------------------------------------------------
 d="$ROOT/protein"; mkdir -p "$d"
 echo "(((P1:0.2,P2:0.25):0.1,(P3:0.18,P4:0.22):0.12):0.15,(P5:0.3,P6:0.28):0.1,P7:0.27);" > "$d/prot.true.treefile"
@@ -77,7 +77,7 @@ sim "$d/prot" "$d/prot.true.treefile" "$M_AA" 800
 ref_loglik "$d/prot.fa" "$d/prot.true.treefile" "$M_AA" "$d/prot.ref"
 
 # ---------------------------------------------------------------------------
-# 4) multigene_overlap — exercises the GLOBAL TAXON NAMESPACE + restriction.
+# 4) multigene_overlap: exercises the GLOBAL TAXON NAMESPACE + restriction.
 #    Global taxa: T01..T15.
 #      geneA taxa: T01..T10     geneB taxa: T06..T15   (shared: T06..T10)
 #    Two scenarios:
@@ -126,7 +126,7 @@ ref_loglik "$base/nonparallel/geneA.fa" "$base/nonparallel/geneA.true.treefile" 
 ref_loglik "$base/nonparallel/geneB.fa" "$base/nonparallel/geneB.true.treefile" "$M_NT" "$base/nonparallel/geneB.ref"
 
 # ---------------------------------------------------------------------------
-# 5) medium — ~100 taxa, a few thousand sites, for GPU saturation / bandwidth
+# 5) medium: ~100 taxa, a few thousand sites, for GPU saturation / bandwidth
 #    profiling (NOT a correctness oracle; logL still recorded for regression).
 # ---------------------------------------------------------------------------
 d="$ROOT/medium"; mkdir -p "$d"
@@ -141,7 +141,7 @@ ref_loglik "$d/medium.fa" "$d/medium.true.treefile" "$M_NT" "$d/medium.ref"
 # Manifest
 # ---------------------------------------------------------------------------
 cat > "$ROOT/MANIFEST" <<EOF
-Hifuku test fixtures — generated $(date -u +%Y-%m-%dT%H:%M:%SZ)
+Hifuku test fixtures: generated $(date -u +%Y-%m-%dT%H:%M:%SZ)
 IQ-TREE: $VER
 Seed: $SEED
 Nucleotide model: $M_NT

@@ -3,8 +3,8 @@ Restriction-invariant, label-aware tree embedding and collective variable.
 
 Each tree is embedded as a flat vector of leaf-pair distances indexed in the
 global taxon namespace. Two variants are stored:
-  coords  — patristic (branch-length sum on path between leaf pair)
-  topo    — topological (edge count on path between leaf pair)
+  coords: patristic (branch-length sum on path between leaf pair)
+  topo    - topological (edge count on path between leaf pair)
 
 Both use the global-namespace upper-triangle index so that embeddings from
 trees on different subsets of taxa can be compared coordinate-wise (masked
@@ -75,8 +75,8 @@ def _node_depths(tree: HifukuTree):
       - Leaves (0..n_leaves-1): processed last; their parents are internals.
 
     Returns (depth_p, depth_t):
-      depth_p  float64 (n_nodes,) — patristic depth
-      depth_t  int32   (n_nodes,) — edge-count depth
+      depth_p  float64 (n_nodes,): patristic depth
+      depth_t  int32   (n_nodes,) - edge-count depth
     """
     n = tree.n_nodes
     depth_p = np.zeros(n, dtype=np.float64)  # root depth = 0
@@ -166,7 +166,7 @@ def embed(tree: HifukuTree, taxon_table: TaxonTable) -> TreeEmbedding:
     Parameters
     ----------
     tree         : HifukuTree (unrooted binary, quarimo D-006 layout)
-    taxon_table  : TaxonTable — the global taxon namespace
+    taxon_table  : TaxonTable - the global taxon namespace
 
     Returns
     -------

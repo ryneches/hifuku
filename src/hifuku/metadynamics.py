@@ -301,7 +301,7 @@ def run_walkers(
 
     Returns
     -------
-    (trajectories, bias) — one Trajectory per walker; bias is modified in place.
+    (trajectories, bias): one Trajectory per walker; bias is modified in place.
 
     Notes
     -----

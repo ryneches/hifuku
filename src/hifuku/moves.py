@@ -383,7 +383,7 @@ def branch_slide_move(
 
     Notes
     -----
-    - Ref: minh2020iqtree2 (single-branch optimisation context).
+    - Ref: minh2020iqtree2 (single-branch optimization context).
     """
     eligible = [k for k in range(tree.n_nodes) if math.isfinite(float(tree.edge_len[k]))]
     if not eligible:

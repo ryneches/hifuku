@@ -124,7 +124,7 @@ class AlignmentIndex:
 
     @property
     def local_to_global(self) -> np.ndarray:
-        """Shape (n_local,) int32 — maps local index to global index."""
+        """Shape (n_local,) int32: maps local index to global index."""
         return self._local_to_global
 
     def global_to_local(self, global_idx: int) -> int:

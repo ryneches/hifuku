@@ -2,11 +2,11 @@
 Tests: likelihood field assembly and HDF5 serialization.
 
 Coverage:
-  TestLikelihoodField   — shape, properties, commensurability contract
-  TestSaveLoad          — HDF5 roundtrip: all arrays preserved exactly
-  TestRunField          — end-to-end on minimal_4taxon dataset
-  TestMultigene         — multigene_overlap/parallel and nonparallel smoke tests
-  TestFieldProperties   — F(s) finite, weights sum to 1, embeddings NaN pattern
+  TestLikelihoodField   - shape, properties, commensurability contract
+  TestSaveLoad          - HDF5 roundtrip: all arrays preserved exactly
+  TestRunField          - end-to-end on minimal_4taxon dataset
+  TestMultigene         - multigene_overlap/parallel and nonparallel smoke tests
+  TestFieldProperties   - F(s) finite, weights sum to 1, embeddings NaN pattern
 
 Serialization contract (future joint analysis):
   Two fields are commensurable iff field_a.taxon_names == field_b.taxon_names.
@@ -73,7 +73,7 @@ def _tiny_field(tmp_path) -> LikelihoodField:
 
 
 # ---------------------------------------------------------------------------
-# TestLikelihoodField — basic properties and commensurability
+# TestLikelihoodField - basic properties and commensurability
 
 @datasets_required
 class TestLikelihoodField:
@@ -125,7 +125,7 @@ class TestLikelihoodField:
 
 
 # ---------------------------------------------------------------------------
-# TestSaveLoad — HDF5 roundtrip
+# TestSaveLoad - HDF5 roundtrip
 
 @datasets_required
 class TestSaveLoad:
@@ -188,7 +188,7 @@ class TestSaveLoad:
 
 
 # ---------------------------------------------------------------------------
-# TestFieldProperties — statistical and geometric checks
+# TestFieldProperties - statistical and geometric checks
 
 @datasets_required
 class TestFieldProperties:
@@ -245,7 +245,7 @@ class TestFieldProperties:
 
 
 # ---------------------------------------------------------------------------
-# TestRunField — end-to-end integration tests
+# TestRunField - end-to-end integration tests
 
 @datasets_required
 class TestRunField:
@@ -308,7 +308,7 @@ class TestRunField:
 
 
 # ---------------------------------------------------------------------------
-# TestMultigene — multigene_overlap smoke tests
+# TestMultigene - multigene_overlap smoke tests
 
 @datasets_required
 class TestMultigene:
@@ -384,7 +384,7 @@ class TestMultigene:
         read_tree(str(_PAR / "geneB.ref.treefile"), shared_tt)
         fa = self._run_gene(_PAR, "geneA", shared_tt)
         fb = self._run_gene(_PAR, "geneB", shared_tt)
-        # For geneA, taxa T11-T15 are absent — pairs involving them are NaN
+        # For geneA, taxa T11-T15 are absent - pairs involving them are NaN
         a_absent = set(fb.taxon_names) - set(fa.alignment_labels)
         b_absent = set(fa.taxon_names) - set(fb.alignment_labels)
         if a_absent:

@@ -37,8 +37,8 @@ Serialization format: HDF5 (h5py)
 
 Joint / parallel-ness analysis (future work)
 ---------------------------------------------
-Loading and comparing F(s) profiles across genes — or computing the overlap of
-embedding point clouds — is out of scope for this module. The serialization contract
+Loading and comparing F(s) profiles across genes, or computing the overlap of
+embedding point clouds - is out of scope for this module. The serialization contract
 is designed to support it: commensurable namespaces + NaN-masked patristic
 coordinate vectors are the required interface.
 
@@ -91,7 +91,7 @@ class LikelihoodField:
     logL : np.ndarray
         float64, shape (n_samples,). Raw Felsenstein log-likelihoods.
     weights : np.ndarray
-        float64, shape (n_samples,). Tiwary-Parrinello normalised reweighting
+        float64, shape (n_samples,). Tiwary-Parrinello normalized reweighting
         factors; use for unbiased expectation values.
     s_history : np.ndarray
         float64, shape (n_samples,). CV values (distance from ref embedding).
@@ -101,7 +101,7 @@ class LikelihoodField:
     accepted : np.ndarray
         bool, shape (n_samples,). Whether each MCMC step was accepted.
     fe_centers : np.ndarray
-        float64, shape (n_fe_bins,). CV bin centres for the F(s) profile.
+        float64, shape (n_fe_bins,). CV bin centers for the F(s) profile.
     fe_values : np.ndarray
         float64, shape (n_fe_bins,). ``F(s) = -kT·log ρ(s)``, shifted so
         ``min = 0``; NaN for empty bins.

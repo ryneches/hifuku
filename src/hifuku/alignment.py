@@ -6,13 +6,13 @@ per-pattern multiplicities.  Handles DNA and amino-acid alignments.
 
 State encoding
 --------------
-DNA — 4-bit tip-partial encoding (Ref: ayres2019beagle3):
+DNA: 4-bit tip-partial encoding (Ref: ayres2019beagle3):
   A=1, C=2, G=4, T=8; ambiguities = bitwise OR of component bits;
   gap/N = 15 (all states).  This encoding flows directly into the
   Felsenstein pruning recursion: tip partial[s] = 1 iff
   bit s is set.
 
-Amino acids — 0-based index into standard 20-state alphabet:
+Amino acids: 0-based index into standard 20-state alphabet:
   A=0, R=1, N=2, D=3, C=4, Q=5, E=6, G=7, H=8, I=9, L=10, K=11,
   M=12, F=13, P=14, S=15, T=16, W=17, Y=18, V=19; X/gap/ambiguous = 20.
 
@@ -73,8 +73,8 @@ class Alignment:
     ----------
     seq_type : 'DNA' or 'AA'
     index    : AlignmentIndex tying local taxa to the global TaxonTable
-    patterns : uint8 array of shape (n_local, n_patterns) — encoded states
-    weights  : int32 array of shape (n_patterns,) — column multiplicities
+    patterns : uint8 array of shape (n_local, n_patterns) - encoded states
+    weights  : int32 array of shape (n_patterns,) - column multiplicities
     n_sites  : total alignment length (= weights.sum())
     """
     seq_type: str
@@ -215,7 +215,7 @@ def _compress_patterns(
     Returns
     -------
     patterns : uint8 array (n_taxa, n_unique_patterns)
-    weights  : int32 array (n_unique_patterns,) — column multiplicity
+    weights  : int32 array (n_unique_patterns,) - column multiplicity
     """
     counts: dict[tuple[int, ...], int] = {}
     order: list[tuple[int, ...]] = []
