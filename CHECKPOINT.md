@@ -1,6 +1,6 @@
 # Hifuku — Checkpoint
 
-phase: 5 — Metadynamics engine (COMPLETE)
+phase: 6 — Field assembly and HDF5 serialization (COMPLETE)
 
 done:
   - 353b554  _version.py removed from git tracking (fix hatch-vcs)
@@ -71,10 +71,28 @@ done:
   - D-010 and D-011 recorded in DECISIONS.md.
   - tag: v0.5.0  (Phase 5)
 
-pending:
-  Phase 6 — (see HIFUKU_AGENT_PROMPT.md §7)
+  - src/hifuku/field.py — LikelihoodField dataclass (per-alignment deliverable):
+    taxon_names (global namespace snapshot), alignment_labels, embeddings
+    (n_samples, n_pairs) float64 with NaN for absent taxa, logL, weights
+    (Tiwary-Parrinello), s_history, bias_history, accepted, fe profile,
+    bias grid state, provenance. is_commensurable_with() checks taxon_names equality.
+    run_field(): multi-walker loop calling _mstep + embed at each step, captures
+    all arrays, computes tiwary_weights + free_energy_profile at end.
+    save_field() / load_field(): HDF5 via h5py (groups: namespace/, samples/,
+    free_energy/, bias_grid/); embeddings gzip-compressed.
+    Commensurability contract (D-012): caller must pre-register all ref trees
+    into shared TaxonTable before calling run_field for any gene.
+  - tests/test_phase6.py — 36 tests: TestLikelihoodField (8), TestSaveLoad (5),
+    TestFieldProperties (11), TestRunField (3), TestMultigene (9).
+    Multigene parallel and nonparallel scenarios on multigene_overlap dataset.
+    222/222 total tests pass.
+  - D-012 recorded in DECISIONS.md.
+  - tag: v0.6.0  (Phase 6)
 
-next_action: Begin Phase 6. Read HIFUKU_AGENT_PROMPT.md and CONSTRAINTS.md first.
+pending:
+  Phase 7 — (see HIFUKU_AGENT_PROMPT.md for next phase)
+
+next_action: Read HIFUKU_AGENT_PROMPT.md to determine Phase 7 scope.
 
 invariants_touched:
   D-006: quarimo array layout as HifukuTree design pattern
@@ -83,7 +101,8 @@ invariants_touched:
   D-009: Tree embedding — patristic/topological flat vectors
   D-010: MCMC move design
   D-011: Well-tempered metadynamics engine design
+  D-012: LikelihoodField commensurability pre-registration contract
 
 known_issues: none
 
-last_tag: v0.5.0
+last_tag: v0.6.0

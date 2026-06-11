@@ -1,0 +1,428 @@
+"""
+Phase 6 tests: likelihood field assembly and HDF5 serialization.
+
+Coverage:
+  TestLikelihoodField   — shape, properties, commensurability contract
+  TestSaveLoad          — HDF5 roundtrip: all arrays preserved exactly
+  TestRunField          — end-to-end on minimal_4taxon dataset
+  TestMultigene         — multigene_overlap/parallel and nonparallel smoke tests
+  TestFieldProperties   — F(s) finite, weights sum to 1, embeddings NaN pattern
+
+Serialization contract (future joint analysis):
+  Two fields are commensurable iff field_a.taxon_names == field_b.taxon_names.
+  Joint/parallel-ness analysis (combining fields across genes) is out of scope
+  for Phase 6 and reserved for a future phase.
+
+Ref: laio2002metadynamics, barducci2008welltempered, tiwary2015reweighted.
+"""
+from __future__ import annotations
+
+import math
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+from hifuku.field import LikelihoodField, load_field, run_field, save_field
+from hifuku.substitution import jc69
+from hifuku.taxa import TaxonTable
+from hifuku.tree_io import read_tree
+
+# ---------------------------------------------------------------------------
+# Dataset paths
+
+_DATA = Path(__file__).parent.parent / "datasets"
+_MIN = _DATA / "minimal_4taxon"
+_PAR = _DATA / "multigene_overlap" / "parallel"
+_NPAR = _DATA / "multigene_overlap" / "nonparallel"
+
+
+def _has_datasets() -> bool:
+    return (
+        (_MIN / "min.fa").exists()
+        and (_PAR / "geneA.fa").exists()
+        and (_NPAR / "geneA.fa").exists()
+    )
+
+
+datasets_required = pytest.mark.skipif(
+    not _has_datasets(), reason="datasets/ not present"
+)
+
+# ---------------------------------------------------------------------------
+# Helpers: tiny synthetic run for fast unit tests
+
+def _tiny_field(tmp_path) -> LikelihoodField:
+    """Run a 2-step, 1-walker field on minimal_4taxon (fast smoke fixture)."""
+    return run_field(
+        alignment_path=str(_MIN / "min.fa"),
+        ref_tree_path=str(_MIN / "min.ref.treefile"),
+        model=jc69(),
+        n_walkers=1,
+        n_steps=4,
+        seed=7,
+        s_max=2.0,
+        n_bias_bins=20,
+        sigma=0.2,
+        w=0.5,
+        gamma=5.0,
+        kT=1.0,
+        move_probs=(0.5, 0.25, 0.25, 0.0),
+        fe_n_bins=10,
+    )
+
+
+# ---------------------------------------------------------------------------
+# TestLikelihoodField — basic properties and commensurability
+
+@datasets_required
+class TestLikelihoodField:
+    def test_n_global_equals_taxon_count(self, tmp_path):
+        f = _tiny_field(tmp_path)
+        assert f.n_global == len(f.taxon_names)
+
+    def test_n_pairs_formula(self, tmp_path):
+        f = _tiny_field(tmp_path)
+        n = f.n_global
+        assert f.n_pairs == n * (n - 1) // 2
+
+    def test_n_samples_equals_walkers_times_steps(self, tmp_path):
+        f = run_field(
+            str(_MIN / "min.fa"), str(_MIN / "min.ref.treefile"),
+            model=jc69(), n_walkers=2, n_steps=3, seed=0,
+            s_max=2.0, n_bias_bins=20, sigma=0.2, w=0.5,
+            gamma=5.0, kT=1.0, move_probs=(0.5, 0.25, 0.25, 0.0),
+            fe_n_bins=10,
+        )
+        assert f.n_samples == 2 * 3
+
+    def test_embeddings_shape(self, tmp_path):
+        f = _tiny_field(tmp_path)
+        assert f.embeddings.shape == (f.n_samples, f.n_pairs)
+
+    def test_alignment_labels_subset_of_taxon_names(self, tmp_path):
+        f = _tiny_field(tmp_path)
+        assert set(f.alignment_labels).issubset(set(f.taxon_names))
+
+    def test_commensurability_same_field(self, tmp_path):
+        f = _tiny_field(tmp_path)
+        assert f.is_commensurable_with(f)
+
+    def test_commensurability_different_namespace(self, tmp_path):
+        """Fields from independent runs with independent TaxonTables."""
+        f1 = _tiny_field(tmp_path)
+        f2 = _tiny_field(tmp_path)
+        # Both are fresh TaxonTables that see the same 4 taxa in the same order
+        assert f1.is_commensurable_with(f2)
+
+    def test_provenance_stored(self, tmp_path):
+        f = _tiny_field(tmp_path)
+        assert "min.fa" in f.alignment_path
+        assert "min.ref.treefile" in f.ref_tree_path
+        assert f.n_walkers == 1
+        assert f.n_steps == 4
+        assert f.seed == 7
+
+
+# ---------------------------------------------------------------------------
+# TestSaveLoad — HDF5 roundtrip
+
+@datasets_required
+class TestSaveLoad:
+    def test_roundtrip_arrays_exact(self, tmp_path):
+        f = _tiny_field(tmp_path)
+        path = tmp_path / "field.h5"
+        save_field(f, path)
+        g = load_field(path)
+
+        np.testing.assert_array_equal(f.taxon_names, g.taxon_names)
+        np.testing.assert_array_equal(f.alignment_labels, g.alignment_labels)
+        np.testing.assert_array_equal(f.logL, g.logL)
+        np.testing.assert_array_equal(f.weights, g.weights)
+        np.testing.assert_array_equal(f.s_history, g.s_history)
+        np.testing.assert_array_equal(f.bias_history, g.bias_history)
+        np.testing.assert_array_equal(f.accepted, g.accepted)
+        np.testing.assert_array_equal(f.fe_centers, g.fe_centers)
+        np.testing.assert_array_equal(f.bias_grid_centers, g.bias_grid_centers)
+        np.testing.assert_array_equal(f.bias_grid_values, g.bias_grid_values)
+
+    def test_roundtrip_embeddings_nan_preserved(self, tmp_path):
+        f = _tiny_field(tmp_path)
+        path = tmp_path / "field.h5"
+        save_field(f, path)
+        g = load_field(path)
+        # NaN positions must match exactly
+        np.testing.assert_array_equal(np.isnan(f.embeddings), np.isnan(g.embeddings))
+        # Non-NaN values must match exactly
+        mask = ~np.isnan(f.embeddings)
+        np.testing.assert_array_equal(f.embeddings[mask], g.embeddings[mask])
+
+    def test_roundtrip_fe_nan_preserved(self, tmp_path):
+        f = _tiny_field(tmp_path)
+        path = tmp_path / "field.h5"
+        save_field(f, path)
+        g = load_field(path)
+        np.testing.assert_array_equal(np.isnan(f.fe_values), np.isnan(g.fe_values))
+
+    def test_roundtrip_provenance(self, tmp_path):
+        f = _tiny_field(tmp_path)
+        path = tmp_path / "field.h5"
+        save_field(f, path)
+        g = load_field(path)
+        assert g.alignment_path == f.alignment_path
+        assert g.ref_tree_path == f.ref_tree_path
+        assert g.n_walkers == f.n_walkers
+        assert g.n_steps == f.n_steps
+        assert g.seed == f.seed
+
+    def test_file_is_hdf5(self, tmp_path):
+        import h5py
+        f = _tiny_field(tmp_path)
+        path = tmp_path / "field.h5"
+        save_field(f, path)
+        with h5py.File(path, "r") as hf:
+            assert "samples" in hf
+            assert "free_energy" in hf
+            assert "bias_grid" in hf
+            assert "namespace" in hf
+
+
+# ---------------------------------------------------------------------------
+# TestFieldProperties — statistical and geometric checks
+
+@datasets_required
+class TestFieldProperties:
+    def test_weights_sum_to_one(self, tmp_path):
+        f = _tiny_field(tmp_path)
+        assert f.weights.sum() == pytest.approx(1.0, abs=1e-12)
+
+    def test_weights_positive(self, tmp_path):
+        f = _tiny_field(tmp_path)
+        assert np.all(f.weights > 0.0)
+
+    def test_s_history_nonnegative(self, tmp_path):
+        f = _tiny_field(tmp_path)
+        assert np.all(f.s_history >= 0.0)
+
+    def test_logL_finite(self, tmp_path):
+        f = _tiny_field(tmp_path)
+        assert np.all(np.isfinite(f.logL))
+
+    def test_fe_centers_ascending(self, tmp_path):
+        f = _tiny_field(tmp_path)
+        assert np.all(np.diff(f.fe_centers) > 0.0)
+
+    def test_fe_minimum_zero(self, tmp_path):
+        """F(s) is shifted so its minimum over finite bins is 0."""
+        f = _tiny_field(tmp_path)
+        finite = f.fe_values[np.isfinite(f.fe_values)]
+        if len(finite) > 0:
+            assert float(finite.min()) == pytest.approx(0.0, abs=1e-10)
+
+    def test_bias_history_finite(self, tmp_path):
+        f = _tiny_field(tmp_path)
+        assert np.all(np.isfinite(f.bias_history))
+
+    def test_accepted_is_bool(self, tmp_path):
+        f = _tiny_field(tmp_path)
+        assert f.accepted.dtype == bool
+
+    def test_embeddings_first_sample_starts_at_ref(self, tmp_path):
+        """First sample starts at ref tree: all non-NaN coords should match
+        the reference embedding (s_history[0] ≈ 0 for ref tree start)."""
+        f = _tiny_field(tmp_path)
+        assert f.s_history[0] == pytest.approx(0.0, abs=1e-10)
+
+    def test_bias_grid_values_nonnegative(self, tmp_path):
+        f = _tiny_field(tmp_path)
+        assert np.all(f.bias_grid_values >= 0.0)
+
+    def test_fixed_seed_reproducible(self, tmp_path):
+        f1 = _tiny_field(tmp_path)
+        f2 = _tiny_field(tmp_path)
+        np.testing.assert_array_equal(f1.s_history, f2.s_history)
+        np.testing.assert_array_equal(f1.logL, f2.logL)
+
+
+# ---------------------------------------------------------------------------
+# TestRunField — end-to-end integration tests
+
+@datasets_required
+class TestRunField:
+    def test_min4_basic_run(self, tmp_path):
+        f = run_field(
+            str(_MIN / "min.fa"),
+            str(_MIN / "min.ref.treefile"),
+            model=jc69(),
+            n_walkers=1, n_steps=30, seed=42,
+            s_max=2.0, n_bias_bins=50, sigma=0.15,
+            w=1.0, gamma=5.0, kT=1.0,
+            move_probs=(0.4, 0.25, 0.25, 0.10),
+            fe_n_bins=20,
+        )
+        assert f.n_samples == 30
+        assert f.n_global == 4
+        assert len(f.alignment_labels) == 4
+        assert np.all(np.isfinite(f.logL))
+
+    def test_min4_shared_taxon_table(self, tmp_path):
+        """Passing a shared TaxonTable pre-populated with extra taxa gives
+        a field with the full namespace (n_global > n_alignment_labels)."""
+        shared_tt = TaxonTable()
+        # Pre-register an extra taxon
+        shared_tt.require("EXTRA")
+        f = run_field(
+            str(_MIN / "min.fa"),
+            str(_MIN / "min.ref.treefile"),
+            model=jc69(),
+            taxon_table=shared_tt,
+            n_walkers=1, n_steps=5, seed=0,
+            s_max=2.0, n_bias_bins=20, sigma=0.2,
+            w=0.5, gamma=5.0, kT=1.0,
+            move_probs=(0.5, 0.25, 0.25, 0.0),
+            fe_n_bins=10,
+        )
+        assert f.n_global == 5  # 4 alignment taxa + EXTRA
+        assert len(f.alignment_labels) == 4
+        assert "EXTRA" in f.taxon_names
+        # Embeddings for EXTRA pairs should be NaN
+        assert np.any(np.isnan(f.embeddings))
+
+    def test_min4_save_and_reload(self, tmp_path):
+        f = run_field(
+            str(_MIN / "min.fa"),
+            str(_MIN / "min.ref.treefile"),
+            model=jc69(),
+            n_walkers=1, n_steps=10, seed=5,
+            s_max=2.0, n_bias_bins=20, sigma=0.2,
+            w=0.5, gamma=5.0, kT=1.0,
+            move_probs=(0.5, 0.25, 0.25, 0.0),
+            fe_n_bins=10,
+        )
+        path = tmp_path / "min4.h5"
+        save_field(f, path)
+        g = load_field(path)
+        assert g.n_samples == f.n_samples
+        assert g.n_global == f.n_global
+        np.testing.assert_array_equal(f.s_history, g.s_history)
+
+
+# ---------------------------------------------------------------------------
+# TestMultigene — multigene_overlap smoke tests
+
+@datasets_required
+class TestMultigene:
+    """Both parallel and nonparallel multigene scenarios. Uses short runs to
+    verify the field assembly plumbing works for multi-taxon alignments."""
+
+    def _run_gene(self, gene_dir: Path, gene: str, shared_tt: TaxonTable,
+                  n_steps: int = 15) -> LikelihoodField:
+        return run_field(
+            alignment_path=str(gene_dir / f"{gene}.fa"),
+            ref_tree_path=str(gene_dir / f"{gene}.ref.treefile"),
+            model=jc69(),
+            taxon_table=shared_tt,
+            n_walkers=1,
+            n_steps=n_steps,
+            seed=42,
+            s_max=5.0,
+            n_bias_bins=30,
+            sigma=0.3,
+            w=1.0,
+            gamma=5.0,
+            kT=1.0,
+            move_probs=(0.4, 0.25, 0.25, 0.10),
+            fe_n_bins=15,
+        )
+
+    def test_parallel_geneA_runs(self, tmp_path):
+        shared_tt = TaxonTable()
+        f = self._run_gene(_PAR, "geneA", shared_tt)
+        assert f.n_samples == 15
+        assert np.all(np.isfinite(f.logL))
+
+    def test_parallel_geneB_runs(self, tmp_path):
+        shared_tt = TaxonTable()
+        f = self._run_gene(_PAR, "geneB", shared_tt)
+        assert f.n_samples == 15
+        assert np.all(np.isfinite(f.logL))
+
+    def test_parallel_commensurable_namespace(self, tmp_path):
+        """geneA and geneB with the same shared TaxonTable must produce
+        commensurable fields (same taxon_names in the same order).
+
+        Pre-registration contract: all reference trees must be loaded into the
+        shared TaxonTable before any run_field call. Otherwise the namespace
+        snapshot in geneA's field omits geneB-only taxa (see run_field docs).
+        """
+        shared_tt = TaxonTable()
+        read_tree(str(_PAR / "geneA.ref.treefile"), shared_tt)
+        read_tree(str(_PAR / "geneB.ref.treefile"), shared_tt)
+        fa = self._run_gene(_PAR, "geneA", shared_tt)
+        fb = self._run_gene(_PAR, "geneB", shared_tt)
+        assert fa.is_commensurable_with(fb), (
+            f"Expected commensurable fields.\n"
+            f"geneA taxon_names: {fa.taxon_names}\n"
+            f"geneB taxon_names: {fb.taxon_names}"
+        )
+
+    def test_parallel_global_namespace_spans_both_genes(self, tmp_path):
+        """geneA has T01-T10; geneB has T06-T15; shared namespace = T01-T15."""
+        shared_tt = TaxonTable()
+        read_tree(str(_PAR / "geneA.ref.treefile"), shared_tt)
+        read_tree(str(_PAR / "geneB.ref.treefile"), shared_tt)
+        fa = self._run_gene(_PAR, "geneA", shared_tt)
+        fb = self._run_gene(_PAR, "geneB", shared_tt)
+        # Both fields see the full pre-registered namespace (≥ 10 taxa)
+        assert fa.n_global >= 10
+        assert fb.n_global == fa.n_global  # same shared table, same snapshot
+
+    def test_parallel_embeddings_nan_for_absent_taxa(self, tmp_path):
+        """Embedding pairs where a taxon is absent from the alignment are NaN."""
+        shared_tt = TaxonTable()
+        read_tree(str(_PAR / "geneA.ref.treefile"), shared_tt)
+        read_tree(str(_PAR / "geneB.ref.treefile"), shared_tt)
+        fa = self._run_gene(_PAR, "geneA", shared_tt)
+        fb = self._run_gene(_PAR, "geneB", shared_tt)
+        # For geneA, taxa T11-T15 are absent — pairs involving them are NaN
+        a_absent = set(fb.taxon_names) - set(fa.alignment_labels)
+        b_absent = set(fa.taxon_names) - set(fb.alignment_labels)
+        if a_absent:
+            assert np.any(np.isnan(fa.embeddings[0]))
+        if b_absent:
+            assert np.any(np.isnan(fb.embeddings[0]))
+
+    def test_nonparallel_geneA_runs(self, tmp_path):
+        shared_tt = TaxonTable()
+        f = self._run_gene(_NPAR, "geneA", shared_tt)
+        assert f.n_samples == 15
+
+    def test_nonparallel_geneB_runs(self, tmp_path):
+        shared_tt = TaxonTable()
+        f = self._run_gene(_NPAR, "geneB", shared_tt)
+        assert f.n_samples == 15
+
+    def test_nonparallel_commensurable_namespace(self, tmp_path):
+        shared_tt = TaxonTable()
+        read_tree(str(_NPAR / "geneA.ref.treefile"), shared_tt)
+        read_tree(str(_NPAR / "geneB.ref.treefile"), shared_tt)
+        fa = self._run_gene(_NPAR, "geneA", shared_tt)
+        fb = self._run_gene(_NPAR, "geneB", shared_tt)
+        assert fa.is_commensurable_with(fb)
+
+    def test_parallel_roundtrip_both_genes(self, tmp_path):
+        """Save and reload both fields; assert namespace preserved."""
+        shared_tt = TaxonTable()
+        read_tree(str(_PAR / "geneA.ref.treefile"), shared_tt)
+        read_tree(str(_PAR / "geneB.ref.treefile"), shared_tt)
+        fa = self._run_gene(_PAR, "geneA", shared_tt)
+        fb = self._run_gene(_PAR, "geneB", shared_tt)
+        path_a = tmp_path / "geneA.h5"
+        path_b = tmp_path / "geneB.h5"
+        save_field(fa, path_a)
+        save_field(fb, path_b)
+        ga = load_field(path_a)
+        gb = load_field(path_b)
+        assert ga.is_commensurable_with(gb)
+        assert ga.taxon_names == fa.taxon_names
+        assert gb.taxon_names == fb.taxon_names

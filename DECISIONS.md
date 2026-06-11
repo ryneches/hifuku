@@ -121,6 +121,23 @@ F(s) = -kT * log rho(s) where rho is the reweighted histogram density.
 Ref: laio2002metadynamics, barducci2008welltempered, raiteri2006multiwalker,
 tiwary2015reweighted.
 
+### D-012: LikelihoodField commensurability — pre-registration contract (2026-06-11)
+For multi-gene joint analysis, all reference trees must be loaded into the shared
+TaxonTable BEFORE run_field is called on any gene. The field stores a snapshot of
+taxon_table.labels at call time; if geneB adds taxa after geneA has run, fa.taxon_names
+will be shorter than fb.taxon_names and the fields will not be commensurable.
+
+Correct pattern:
+  shared_tt = TaxonTable()
+  read_tree(geneA_ref, shared_tt)   # pre-register all taxa
+  read_tree(geneB_ref, shared_tt)   # ...
+  fa = run_field(geneA_aln, geneA_ref, model, taxon_table=shared_tt)
+  fb = run_field(geneB_aln, geneB_ref, model, taxon_table=shared_tt)
+  assert fa.is_commensurable_with(fb)
+
+This is analogous to building a shared vocabulary before fitting per-document models.
+The constraint is documented in run_field's docstring.
+
 ### D-004: float32 partials + host float64 accumulation
 Mandated by CONSTRAINTS.md §5 and HIFUKU_AGENT_PROMPT.md §1. GB10 has weak FP64;
 bandwidth is the bottleneck, not FLOP. Per-node rescaling in float32; log-scale
