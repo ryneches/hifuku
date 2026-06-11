@@ -1,0 +1,62 @@
+site_name: Hifuku (被覆)
+site_description: >-
+  GPU-accelerated phylogenetic likelihood field mapping over tree space
+  using multiple-walker well-tempered metadynamics.
+
+theme:
+  name: material
+  features:
+    - navigation.tabs
+    - navigation.sections
+    - navigation.expand
+    - toc.follow
+    - content.code.copy
+  palette:
+    - scheme: default
+      primary: teal
+      accent: teal
+
+plugins:
+  - search
+  - mkdocstrings:
+      handlers:
+        python:
+          paths: [src]
+          options:
+            docstring_style: numpy
+            show_root_heading: true
+            show_root_full_path: false
+            show_source: false
+            show_symbol_type_heading: true
+            show_symbol_type_toc: true
+            members_order: source
+            filters:
+              - "!^_"
+            separate_signature: true
+            show_signature_annotations: true
+            unwrap_annotated: true
+
+nav:
+  - Home: index.md
+  - API Reference:
+    - Overview: api/index.md
+    - Taxa & Namespace: api/taxa.md
+    - Alignment: api/alignment.md
+    - Trees: api/tree_io.md
+    - Substitution Models: api/substitution.md
+    - Likelihood (CPU): api/pruning.md
+    - Likelihood (GPU): api/gpu_pruning.md
+    - Embedding: api/embedding.md
+    - MCMC Moves: api/moves.md
+    - Metadynamics: api/metadynamics.md
+    - Reweighting: api/reweighting.md
+    - Field Assembly: api/field.md
+
+markdown_extensions:
+  - admonition
+  - pymdownx.highlight:
+      anchor_linenums: true
+  - pymdownx.superfences
+  - pymdownx.inlinehilite
+  - toc:
+      permalink: true

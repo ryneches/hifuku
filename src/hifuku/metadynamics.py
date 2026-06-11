@@ -66,6 +66,8 @@ class BiasGrid:
     gamma        : well-tempered bias factor > 1
     kT           : temperature in logL units (default 1.0)
 
+    Notes
+    -----
     Ref: barducci2008welltempered (well-tempered Gaussian schedule).
     """
     s_min: float

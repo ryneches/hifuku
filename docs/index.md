@@ -1,0 +1,88 @@
+# Hifuku (被覆)
+
+GPU-accelerated mapping of the phylogenetic likelihood field over tree space.
+
+Hifuku estimates how the phylogenetic likelihood is distributed across tree
+space — not just the single best tree. It does this by running
+**multiple-walker well-tempered metadynamics** in tree space, biased along a
+low-dimensional **collective variable**: the embedding distance from a fixed
+reference tree.
+
+## Core concepts
+
+**Global taxon namespace.**
+All alignments share a single taxon table. Embedding coordinates are indexed
+in the global namespace and masked with NaN for taxa absent from a given tree,
+so fields from different genes are directly comparable once produced from the
+same shared table.
+
+**Restriction-invariant, label-aware embedding.**
+Each tree is represented as a flat vector of patristic distances over all pairs
+of global taxa. Pruning a taxon leaves shared coordinates unchanged
+(restriction-invariance); relabeling two taxa changes the embedding
+(label-awareness).
+
+**Well-tempered metadynamics.**
+A time-dependent bias V(s,t) is deposited as a Gaussian on the collective
+variable s at each MCMC step. The well-tempered schedule smoothly reduces the
+deposition height so V converges to −(1−1/γ)·F(s), enabling free-energy
+recovery via Tiwary–Parrinello reweighting.
+
+**Per-alignment LikelihoodField.**
+The deliverable of each run: embedding coordinates, log-likelihoods,
+reweighting factors, and the free-energy profile F(s), serialized to HDF5
+with the global namespace baked in for downstream joint analysis.
+
+## Quick start
+
+```python
+from hifuku.substitution import jc69
+from hifuku.field import run_field, save_field
+
+field = run_field(
+    alignment_path="gene.fa",
+    ref_tree_path="gene.ref.treefile",
+    model=jc69(),
+    n_walkers=4,
+    n_steps=1000,
+    seed=0,
+)
+save_field(field, "gene.h5")
+```
+
+## Requirements
+
+- aarch64 (Arm), Ubuntu 24.04, CUDA 13, NVIDIA Blackwell (sm_12x)
+- Python environment pinned in `env.lock` (conda, miniforge3)
+- Install: `pip install -e .`
+- Run tests: `pytest tests/`
+
+## License
+
+GPLv3. See `CONSTRAINTS.md` for licensing notes on prior art and dependencies.
+
+## Bibliography
+
+All prior-art references used in this project. Keys match `references/refs.bib`.
+
+- **felsenstein1981pruning**: Felsenstein, J. (1981). Evolutionary trees from DNA sequences: A maximum likelihood approach. *Journal of Molecular Evolution*, 17(6), 368–376. <https://doi.org/10.1007/BF01734359>
+- **yang1994gamma**: Yang, Z. (1994). Maximum likelihood phylogenetic estimation from DNA sequences with variable rates over sites. *J. Mol. Evol.*, 39(3), 306–314. <https://doi.org/10.1007/BF00160154>
+- **tavare1986gtr**: Tavaré, S. (1986). Some probabilistic and statistical problems in the analysis of DNA sequences. *Lect. Math. Life Sci.*, 17, 57–86.
+- **minh2020iqtree2**: Minh, B.Q. et al. (2020). IQ-TREE 2. *Mol. Biol. Evol.*, 37(5), 1530–1534. <https://doi.org/10.1093/molbev/msaa015>
+- **ayres2019beagle3**: Ayres, D.L. et al. (2019). BEAGLE 3. *Syst. Biol.*, 68(6), 1052–1061. <https://doi.org/10.1093/sysbio/syz020>
+- **kobert2017siterepeats**: Kobert, K., Stamatakis, A., & Flouri, T. (2017). Efficient Detection of Repeating Sites. *Syst. Biol.* <https://doi.org/10.1093/sysbio/syw075>
+- **flouri2015pll**: Flouri, T. et al. (2015). The Phylogenetic Likelihood Library. *Syst. Biol.*, 64(2), 356–362. <https://doi.org/10.1093/sysbio/syu084>
+- **sukumaran2010dendropy**: Sukumaran, J. & Holder, M.T. (2010). DendroPy. *Bioinformatics*, 26(12), 1569–1571. <https://doi.org/10.1093/bioinformatics/btq228>
+- **fourment2025torchtree**: Fourment, M. et al. (2025). torchtree. *Syst. Biol.*, 75(1), 39–51. <https://doi.org/10.1093/sysbio/syaf047>
+- **billera2001bhv**: Billera, L.J., Holmes, S.P., & Vogtmann, K. (2001). Geometry of the Space of Phylogenetic Trees. *Adv. Appl. Math.*, 27(4), 733–767. <https://doi.org/10.1006/aama.2001.0759>
+- **robinson1981rf**: Robinson, D.F. & Foulds, L.R. (1981). Comparison of phylogenetic trees. *Math. Biosci.*, 53(1–2), 131–147. <https://doi.org/10.1016/0025-5564(81)90043-2>
+- **laio2002metadynamics**: Laio, A. & Parrinello, M. (2002). Escaping free-energy minima. *PNAS*, 99(20), 12562–12566. <https://doi.org/10.1073/pnas.202427399>
+- **barducci2008welltempered**: Barducci, A., Bussi, G., & Parrinello, M. (2008). Well-Tempered Metadynamics. *PRL*, 100(2). <https://doi.org/10.1103/PhysRevLett.100.020603>
+- **raiteri2006multiwalker**: Raiteri, P. et al. (2006). Efficient Reconstruction of Complex Free Energy Landscapes by Multiple Walkers Metadynamics. *J. Phys. Chem. B*, 110(8), 3533–3539. <https://doi.org/10.1021/jp054359r>
+- **tiwary2015reweighting**: Tiwary, P. & Parrinello, M. (2015). A Time-Independent Free Energy Estimator for Metadynamics. *J. Phys. Chem. B*, 119(3), 736–742. <https://doi.org/10.1021/jp504920s>
+- **tribello2014plumed2**: Tribello, G.A. et al. (2014). PLUMED 2. *Comput. Phys. Commun.*, 185(2), 604–613. <https://doi.org/10.1016/j.cpc.2013.09.018>
+- **kumar1992wham**: Kumar, S. et al. (1992). The weighted histogram analysis method. *J. Comput. Chem.*, 13(8), 1011–1021. <https://doi.org/10.1002/jcc.540130812>
+- **shirts2008mbar**: Shirts, M.R. & Chodera, J.D. (2008). Statistically optimal analysis of samples from multiple equilibrium states. *J. Chem. Phys.*, 129(12). <https://doi.org/10.1063/1.2978177>
+- **skilling2006nested**: Skilling, J. (2006). Nested sampling for general Bayesian computation. *Bayesian Analysis*, 1(4). <https://doi.org/10.1214/06-BA127>
+- **kalyaanamoorthy2017modelfinder**: Kalyaanamoorthy, S. et al. (2017). ModelFinder. *Nat. Methods*, 14(6), 587–589. <https://doi.org/10.1038/nmeth.4285>
+- **lytrong2022alisim**: Ly-Trong, N. et al. (2022). AliSim. *Mol. Biol. Evol.*, 39(5). <https://doi.org/10.1093/molbev/msac092>

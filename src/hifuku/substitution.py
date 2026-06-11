@@ -141,6 +141,8 @@ def gtr(rates: np.ndarray, freqs: np.ndarray) -> EigenDecomp:
     freqs : float64 (4,) — stationary base frequencies (A, C, G, T).
             Need not sum exactly to 1; normalised internally.
 
+    Notes
+    -----
     Ref: tavare1986gtr. Ref: fourment2025torchtree.
     """
     rates = np.asarray(rates, dtype=np.float64)
