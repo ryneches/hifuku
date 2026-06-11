@@ -142,6 +142,12 @@ def load_alignment(
     )
 
 
+def peek_seq_type(path: str | Path, *, schema: str = "fasta") -> str:
+    """Return ``'DNA'`` or ``'AA'`` without building a TaxonTable or encoding patterns."""
+    _, seq_type = _read_character_matrix(Path(path), schema.lower())
+    return seq_type
+
+
 # ---------------------------------------------------------------------------
 # Internal helpers
 

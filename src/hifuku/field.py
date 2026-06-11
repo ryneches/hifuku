@@ -196,7 +196,7 @@ def run_field(
     ----------
     alignment_path : path to a FASTA alignment
     ref_tree_path  : path to the IQ-TREE ML Newick tree (reference for CV)
-    model          : EigenDecomp substitution model (jc69() or gtr(...))
+    model          : EigenDecomp substitution model (jc69/gtr for DNA, lg/wag/jtt for protein)
     taxon_table    : shared global TaxonTable; created fresh if None.
                      For multi-gene commensurability, pass a SINGLE shared
                      TaxonTable pre-populated with all reference trees
@@ -237,6 +237,18 @@ def run_field(
 
     ref_tree = read_tree(ref_tree_path, taxon_table)
     aln = load_alignment(alignment_path, taxon_table)
+
+    if aln.seq_type == "DNA" and model.n_states != 4:
+        raise ValueError(
+            f"Alignment is DNA but model has {model.n_states} states."
+            " Use --model jc69 or --model gtr."
+        )
+    if aln.seq_type == "AA" and model.n_states != 20:
+        raise ValueError(
+            f"Alignment is a protein alignment but model has {model.n_states} states."
+            " Use --model lg, --model wag, or --model jtt."
+        )
+
     alignment_labels = list(aln.index.labels)
 
     n_global = taxon_table.n_taxa

@@ -18,19 +18,28 @@ import sys
 def _cmd_run(args: argparse.Namespace) -> None:
     import numpy as np
 
+    from hifuku.alignment import peek_seq_type
     from hifuku.field import run_field, save_field
     from hifuku.substitution import gtr, jc69, lg, wag, jtt
     from hifuku.taxa import TaxonTable
     from hifuku.tree_io import read_tree
 
-    if args.model == "jc69":
+    if args.model is None:
+        seq_type = peek_seq_type(args.alignment)
+        model = jc69() if seq_type == "DNA" else lg()
+        model_label = f"jc69 (auto)" if seq_type == "DNA" else f"lg (auto)"
+    elif args.model == "jc69":
         model = jc69()
+        model_label = "jc69"
     elif args.model == "wag":
         model = wag()
+        model_label = "wag"
     elif args.model == "lg":
         model = lg()
+        model_label = "lg"
     elif args.model == "jtt":
         model = jtt()
+        model_label = "jtt"
     else:  # gtr
         if args.rates is None or args.freqs is None:
             print(
@@ -45,6 +54,7 @@ def _cmd_run(args: argparse.Namespace) -> None:
             print(f"error: cannot parse model parameters: {exc}", file=sys.stderr)
             sys.exit(1)
         model = gtr(rates, freqs)
+        model_label = "gtr"
 
     # Build shared TaxonTable when extra trees are given (D-012 contract).
     taxon_table: TaxonTable | None = None
@@ -60,7 +70,7 @@ def _cmd_run(args: argparse.Namespace) -> None:
     )
     print(
         f"            walkers={args.walkers}  steps={args.steps}  seed={args.seed}"
-        f"  model={args.model}",
+        f"  model={model_label}",
         file=sys.stderr,
     )
 
@@ -191,8 +201,9 @@ def _build_parser() -> argparse.ArgumentParser:
     # Model
     mg = p_run.add_argument_group("substitution model")
     mg.add_argument(
-        "--model", choices=["jc69", "gtr", "wag", "lg", "jtt"], default="jc69",
-        help="substitution model: jc69/gtr (DNA) or wag/lg/jtt (protein) (default: jc69)",
+        "--model", choices=["jc69", "gtr", "wag", "lg", "jtt"], default=None,
+        help="substitution model: jc69/gtr (DNA) or wag/lg/jtt (protein) "
+             "[default: jc69 for DNA, lg for protein]",
     )
     mg.add_argument(
         "--rates", metavar="r1,r2,r3,r4,r5,r6",
