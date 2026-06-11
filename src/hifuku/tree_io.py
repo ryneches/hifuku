@@ -44,21 +44,48 @@ class HifukuTree:
     """
     Unrooted binary phylogenetic tree stored as parallel numpy arrays.
 
-    Multifurcations are represented as zero-length internal edges.
-    had_multifurcations is True when the input contained polytomies.
+    Node indices follow the quarimo layout: leaves ``0…n_leaves-1`` in DFS
+    left-first order, non-root internals ``n_leaves…n_nodes-2``, root
+    ``n_nodes-1``. Multifurcations are binarised with zero-length internal
+    edges.
 
-    Ref: quarimo (array layout).
+    Attributes
+    ----------
+    parent : np.ndarray
+        int32, shape (n_nodes,). Parent index of each node; -1 for root.
+    left_child : np.ndarray
+        int32, shape (n_nodes,). Left child index; -1 for leaf nodes.
+    right_child : np.ndarray
+        int32, shape (n_nodes,). Right child index; -1 for leaf nodes.
+    edge_len : np.ndarray
+        float64, shape (n_nodes,). Length of edge from node to parent;
+        NaN for the root node.
+    names : list[str]
+        Length n_nodes. Taxon label for leaves; empty string for internals.
+    n_nodes : int
+        Total number of nodes.
+    n_leaves : int
+        Number of leaf (tip) nodes.
+    root : int
+        Index of the root/seed node (always ``n_nodes - 1``).
+    had_multifurcations : bool
+        True if the input Newick contained polytomies.
+
+    Notes
+    -----
+    Ref: quarimo (array layout and iterative parser pattern).
+    Ref: minh2020iqtree2 (zero-length branch convention for polytomies).
     """
 
-    parent: np.ndarray       # int32 (n_nodes,); -1 for root
-    left_child: np.ndarray   # int32 (n_nodes,); -1 for leaves
-    right_child: np.ndarray  # int32 (n_nodes,); -1 for leaves
-    edge_len: np.ndarray     # float64 (n_nodes,); NaN for root
+    parent: np.ndarray
+    left_child: np.ndarray
+    right_child: np.ndarray
+    edge_len: np.ndarray
 
-    names: list[str]         # length n_nodes; '' for internal nodes
+    names: list[str]
     n_nodes: int
     n_leaves: int
-    root: int                # index of seed node (always n_nodes-1)
+    root: int
     had_multifurcations: bool = False
 
     @property
@@ -109,9 +136,17 @@ def read_tree(
 
     Parameters
     ----------
-    source      : path to a Newick file, or a Newick string if *from_string*.
-    taxon_table : shared global TaxonTable; leaves are registered here.
-    from_string : if True, treat *source* as a Newick string.
+    source : str or Path
+        Path to a Newick file, or a Newick string when *from_string* is True.
+    taxon_table : TaxonTable
+        Shared global TaxonTable; leaf taxa are registered (added if absent).
+    from_string : bool
+        If True, treat *source* as a Newick string rather than a file path.
+
+    Returns
+    -------
+    HifukuTree
+        Parsed tree in quarimo DFS pre-order (D-006).
     """
     if from_string:
         newick = str(source).strip().rstrip(";")

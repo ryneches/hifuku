@@ -125,17 +125,29 @@ class TreeEmbedding:
     """
     Flat global-namespace embedding of a tree.
 
-    coords : float64 (n_pairs,) — patristic (branch-length) leaf-pair distances.
-             Entry _pair_idx(i, j, n_global) holds the distance between global
-             taxa i and j. NaN if either taxon is absent from the tree.
-    topo   : float64 (n_pairs,) — topological (edge-count) leaf-pair distances;
-             same NaN convention.
-    n_global : int — size of the global taxon namespace.
+    Pairs are indexed in upper-triangle order over the global taxon namespace:
+    ``coords[_pair_idx(i, j, n_global)]`` is the distance between global taxa
+    ``i`` and ``j`` (with ``i < j``). Pairs where either taxon is absent from
+    the tree are NaN.
 
-    Ref: billera2001bhv. Ref: robinson1981rf.
+    Attributes
+    ----------
+    coords : np.ndarray
+        float64, shape (n_global*(n_global-1)//2,). Patristic (branch-length
+        sum) leaf-pair distances in global-namespace upper-triangle order.
+    topo : np.ndarray
+        float64, same shape. Topological (edge-count) leaf-pair distances;
+        same NaN convention as coords.
+    n_global : int
+        Size of the global taxon namespace.
+
+    Notes
+    -----
+    Ref: billera2001bhv (BHV tree space; patristic distance as embedding).
+    Ref: robinson1981rf (topological distance between trees).
     """
-    coords: np.ndarray   # float64, shape (n_global*(n_global-1)//2,)
-    topo: np.ndarray     # float64, shape (n_global*(n_global-1)//2,)
+    coords: np.ndarray
+    topo: np.ndarray
     n_global: int
 
 
@@ -201,11 +213,27 @@ def masked_distance(emb1: TreeEmbedding, emb2: TreeEmbedding) -> float:
     Euclidean distance between two embeddings over co-observed coordinates.
 
     Only dimensions where both embeddings are non-NaN contribute. The result
-    is the sqrt of the sum of squared differences over those dimensions.
+    is the square root of the sum of squared differences over those dimensions.
 
-    Raises ValueError if the embeddings have different n_global or if no
-    co-observed coordinates exist.
+    Parameters
+    ----------
+    emb1 : TreeEmbedding
+    emb2 : TreeEmbedding
+        Both must have the same ``n_global``; obtain via :func:`embed`.
 
+    Returns
+    -------
+    float
+        Masked Euclidean distance ≥ 0.
+
+    Raises
+    ------
+    ValueError
+        If ``emb1.n_global != emb2.n_global`` or if no co-observed
+        coordinates exist.
+
+    Notes
+    -----
     Ref: billera2001bhv (geodesic / Euclidean comparison in tree space).
     """
     if emb1.n_global != emb2.n_global:

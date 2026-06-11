@@ -130,13 +130,20 @@ class BiasGrid:
 @dataclass
 class Trajectory:
     """
-    Recorded history from one walker.
+    Recorded history from one walker over n_steps MCMC steps.
 
-    s_history    : (n_steps,) CV values after each accept/reject
-    logL_history : (n_steps,) log-likelihoods after each accept/reject
-    bias_history : (n_steps,) V_bias(s_i) BEFORE deposition at step i;
-                   use these values for Tiwary-Parrinello reweighting
-    accepted     : (n_steps,) bool — whether step i was accepted
+    Attributes
+    ----------
+    s_history : np.ndarray
+        float64, shape (n_steps,). CV value after each accept/reject.
+    logL_history : np.ndarray
+        float64, shape (n_steps,). Log-likelihood after each accept/reject.
+    bias_history : np.ndarray
+        float64, shape (n_steps,). ``V_bias(s_i)`` evaluated **before**
+        deposition at step ``i``; these values are used directly for
+        Tiwary-Parrinello reweighting.
+    accepted : np.ndarray
+        bool, shape (n_steps,). True if step ``i`` was accepted.
     """
     s_history: np.ndarray
     logL_history: np.ndarray
@@ -152,16 +159,29 @@ class Walker:
     """
     Single MCMC walker with a cached tree state.
 
-    logL and s are computed on construction and cached; they must be kept
-    consistent with tree throughout the simulation.
+    ``logL`` and ``s`` are computed on construction via ``__post_init__``
+    and must remain consistent with ``tree`` throughout the simulation.
 
     Parameters
     ----------
-    tree         : current HifukuTree
-    taxon_table  : global TaxonTable
-    alignment    : Alignment for this walker's gene
-    model        : EigenDecomp substitution model
-    ref_emb      : TreeEmbedding of the reference (ML) tree
+    tree : HifukuTree
+        Current tree state.
+    taxon_table : TaxonTable
+        Global taxon namespace.
+    alignment : Alignment
+        Compressed alignment for this walker's gene.
+    model : EigenDecomp
+        Substitution model (from :func:`~hifuku.substitution.jc69` or
+        :func:`~hifuku.substitution.gtr`).
+    ref_emb : TreeEmbedding
+        Embedding of the reference (ML) tree; used to compute the CV.
+
+    Attributes
+    ----------
+    logL : float
+        Cached Felsenstein log-likelihood of the current tree.
+    s : float
+        Cached CV value ``s(tree)`` relative to *ref_emb*.
     """
     tree: HifukuTree
     taxon_table: TaxonTable

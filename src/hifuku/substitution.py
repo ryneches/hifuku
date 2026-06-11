@@ -46,14 +46,22 @@ class EigenDecomp:
     """
     Cached eigendecomposition of a reversible CTMC rate matrix.
 
-    Fields
-    ------
-    n_states    : number of states
-    freqs       : float64 (n_states,) — stationary frequencies
-    sqrt_pi     : float64 (n_states,) — elementwise sqrt of freqs
-    inv_sqrt_pi : float64 (n_states,) — 1 / sqrt_pi
-    eigvals     : float64 (n_states,) — eigenvalues of S (ascending order)
-    U           : float64 (n_states, n_states) — eigenvectors of S (columns)
+    Attributes
+    ----------
+    n_states : int
+        Number of character states (4 for DNA).
+    freqs : np.ndarray
+        float64, shape (n_states,). Stationary frequencies.
+    sqrt_pi : np.ndarray
+        float64, shape (n_states,). Element-wise ``sqrt(freqs)``.
+    inv_sqrt_pi : np.ndarray
+        float64, shape (n_states,). Element-wise ``1 / sqrt(freqs)``.
+    eigvals : np.ndarray
+        float64, shape (n_states,). Eigenvalues of the symmetrised matrix S,
+        in ascending order.
+    U : np.ndarray
+        float64, shape (n_states, n_states). Orthonormal eigenvectors of S
+        (columns); used in the P(t) computation.
     """
 
     n_states: int
@@ -118,8 +126,15 @@ def jc69() -> EigenDecomp:
     JC69 rate matrix eigendecomposition.
 
     Equal stationary frequencies (1/4 each) and equal exchangeabilities.
-    Normalised so that mean substitution rate = 1.
+    Normalised so that the mean substitution rate equals 1.
 
+    Returns
+    -------
+    EigenDecomp
+        Ready to pass to ``log_likelihood`` or ``log_likelihood_gpu``.
+
+    Notes
+    -----
     Ref: felsenstein1981pruning.
     """
     freqs = np.full(_N_DNA, 0.25)

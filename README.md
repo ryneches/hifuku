@@ -4,7 +4,41 @@ GPU-accelerated mapping of the phylogenetic likelihood field over tree space,
 using multiple-walker well-tempered metadynamics biased along a restriction-invariant
 tree embedding.
 
-**Status**: Phase 0 — scaffolding complete.
+**Status**: Phase 6 complete — end-to-end pipeline functional (222 tests passing).
+
+## What it does
+
+Hifuku estimates how the phylogenetic likelihood is distributed across tree
+space — not just the single best tree. It runs **multiple-walker well-tempered
+metadynamics** biased along a low-dimensional collective variable (CV): the
+embedding distance from a fixed reference tree.
+
+### Pipeline
+
+```
+FASTA alignment  +  IQ-TREE ML tree
+        │                 │
+   load_alignment    read_tree ──► embed ──► collective_variable
+        │                               (restriction-invariant,
+        │                                label-aware embedding)
+        ▼
+  log_likelihood (CPU) / log_likelihood_gpu (NVIDIA Blackwell sm_12x)
+        │
+   BiasGrid + Walker ──► well-tempered metadynamics
+        │                (NNI · SPR · branch-scale · branch-slide moves)
+        ▼
+   LikelihoodField ──► save_field (HDF5)
+   (embeddings · logL · Tiwary-Parrinello weights · F(s) profile)
+```
+
+### Per-alignment deliverable
+
+Each `LikelihoodField` stores sampled trees as global-namespace patristic
+embedding coordinates (NaN-masked for absent taxa), Tiwary–Parrinello
+reweighted log-likelihoods, and the free-energy profile F(s). Serialization
+to HDF5 bakes in the global taxon namespace so that fields from different
+genes are directly comparable once produced from the same shared
+`TaxonTable`.
 
 ## Requirements
 
@@ -16,6 +50,14 @@ tree embedding.
 
 ```
 pytest tests/
+```
+
+## Documentation
+
+```
+pip install -e ".[docs]"
+mkdocs serve          # live-reload at http://127.0.0.1:8000
+mkdocs build          # static site → site/
 ```
 
 ## License

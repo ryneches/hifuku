@@ -123,17 +123,31 @@ def nni_move(
     rng: np.random.Generator,
 ) -> tuple[HifukuTree, float]:
     """
-    Nearest-neighbor interchange: for a randomly chosen internal non-root
-    node u, swap one of u's children with u's sibling across the edge
-    connecting u to its parent.
+    Nearest-neighbor interchange (NNI).
 
-    Valid for all n ≥ 3 taxa. For a binary tree with n leaves, there are
-    always n-2 valid NNI edges and 2 variants each, giving 2(n-2) moves.
-    This count is topology-independent, so the proposal is symmetric and
-    log_hastings_ratio = 0.
+    For a randomly chosen internal non-root node ``u``, swaps one of
+    ``u``'s children with ``u``'s sibling across the edge connecting ``u``
+    to its parent.
 
-    Returns (tree, -inf) only when n < 3 (no internal non-root nodes).
+    For a binary tree with n leaves there are always n-2 valid NNI edges
+    and 2 variants each, giving 2(n-2) moves regardless of topology. The
+    proposal is therefore symmetric and ``log_hastings_ratio = 0``.
 
+    Parameters
+    ----------
+    tree : HifukuTree
+    taxon_table : TaxonTable
+    rng : np.random.Generator
+
+    Returns
+    -------
+    new_tree : HifukuTree
+        Modified tree in quarimo DFS pre-order (restored via Newick round-trip).
+    log_hastings_ratio : float
+        Always 0.0; ``-inf`` when n < 3 (no valid NNI edges).
+
+    Notes
+    -----
     Ref: minh2020iqtree2 (doNNI, NNIMove struct).
     """
     # All internal non-root nodes are valid: parent index >= n_leaves for all.
@@ -191,17 +205,35 @@ def spr_move(
     rng: np.random.Generator,
 ) -> tuple[HifukuTree, float]:
     """
-    Subtree prune-regraft: detach a random subtree and reattach at a random
-    edge in the remaining tree, splitting that edge evenly.
+    Subtree prune-regraft (SPR).
 
-    Proposal: (1) pick prune edge uniformly from n_valid_prune(T) valid edges;
-    (2) pick graft edge uniformly from n_graft edges in the remaining tree.
-    The graft count n_graft = 2*(n - leaf_count(prune)) - 2 is the same in
-    both directions (same subtree leaf count), so the Hastings ratio reduces to:
-      log_hastings = log(n_valid_prune(T)) - log(n_valid_prune(T'))
+    Detaches a random subtree and reattaches it at a random edge in the
+    remaining tree, splitting that edge evenly.
 
-    Returns (tree, -inf) when no valid pruning edge exists (n < 4).
+    The proposal: (1) pick a prune edge uniformly from ``n_valid_prune(T)``
+    valid edges (pruned subtree has ≤ n-2 leaves); (2) pick a graft edge
+    uniformly from the remaining tree. The graft count
+    ``n_graft = 2*(n - leaf_count(prune)) - 2`` cancels in the Hastings ratio:
 
+    .. code-block:: text
+
+        log_hastings = log(n_valid_prune(T)) - log(n_valid_prune(T'))
+
+    Parameters
+    ----------
+    tree : HifukuTree
+    taxon_table : TaxonTable
+    rng : np.random.Generator
+
+    Returns
+    -------
+    new_tree : HifukuTree
+        Modified tree in quarimo DFS pre-order.
+    log_hastings_ratio : float
+        Exact Hastings ratio as above; ``-inf`` when n < 4.
+
+    Notes
+    -----
     Ref: minh2020iqtree2 (SPR framework).
     """
     total_leaves = tree.n_leaves
@@ -278,12 +310,29 @@ def branch_scale_move(
     width: float = 0.5,
 ) -> tuple[HifukuTree, float]:
     """
-    Global branch-length scaling: multiply all finite edge lengths by exp(U),
-    U ~ Uniform(-width/2, width/2).
+    Global branch-length scaling.
 
-    The Jacobian of the transformation t → t·exp(U) for each of n_branches
-    independent branches gives log_hastings_ratio = n_branches · U.
+    Multiplies all finite edge lengths by ``exp(U)``,
+    ``U ~ Uniform(-width/2, width/2)``. The Jacobian of the transformation
+    ``t → t·exp(U)`` for each of ``n_branches`` independent branches gives
+    ``log_hastings_ratio = n_branches · U``.
 
+    Parameters
+    ----------
+    tree : HifukuTree
+    taxon_table : TaxonTable
+    rng : np.random.Generator
+    width : float
+        Half-width of the uniform proposal window (default 0.5).
+
+    Returns
+    -------
+    new_tree : HifukuTree
+    log_hastings_ratio : float
+        ``n_branches * U`` (Jacobian term).
+
+    Notes
+    -----
     Ref: raiteri2006multiwalker (branch scaling context).
     """
     finite_mask = np.isfinite(tree.edge_len)
@@ -312,12 +361,28 @@ def branch_slide_move(
     sigma: float = 0.05,
 ) -> tuple[HifukuTree, float]:
     """
-    Single-branch additive slide: add a normal perturbation to one randomly
-    chosen branch length, reflecting at zero to maintain positivity.
+    Single-branch additive slide.
 
-    The reflection preserves proposal density symmetry (folded-normal argument),
-    so log_hastings_ratio = 0.
+    Adds a ``Normal(0, sigma)`` perturbation to one randomly chosen branch
+    length, reflecting at zero to maintain positivity. The folded-normal
+    proposal is symmetric, so ``log_hastings_ratio = 0``.
 
+    Parameters
+    ----------
+    tree : HifukuTree
+    taxon_table : TaxonTable
+    rng : np.random.Generator
+    sigma : float
+        Standard deviation of the Normal proposal (default 0.05).
+
+    Returns
+    -------
+    new_tree : HifukuTree
+    log_hastings_ratio : float
+        Always 0.0.
+
+    Notes
+    -----
     Ref: minh2020iqtree2 (single-branch optimisation context).
     """
     eligible = [k for k in range(tree.n_nodes) if math.isfinite(float(tree.edge_len[k]))]

@@ -76,27 +76,50 @@ class LikelihoodField:
     """
     Per-alignment likelihood field: the primary Hifuku output artifact.
 
-    taxon_names     : global taxon namespace in index order (len = n_global)
-    alignment_labels: taxa present in this alignment (subset of taxon_names)
-    embeddings      : (n_samples, n_pairs) patristic distance coordinates in the
-                      global namespace; NaN where either taxon is absent from
-                      the current tree (missing from alignment or topology move)
-    logL            : (n_samples,) raw Felsenstein log-likelihoods
-    weights         : (n_samples,) Tiwary-Parrinello normalised reweighting
-                      factors; use for unbiased expectation values
-    s_history       : (n_samples,) CV values (distance from ref embedding)
-    bias_history    : (n_samples,) V_bias(s_i, t_i) at time of sampling;
-                      stored before deposition so reweighting is exact
-    accepted        : (n_samples,) whether the MCMC step was accepted
-    fe_centers      : (n_fe_bins,) CV bin centres for F(s)
-    fe_values       : (n_fe_bins,) F(s) = -kT·log ρ(s), shifted so min = 0;
-                      NaN for empty bins
-    bias_grid_centers: (n_bias_bins,) final BiasGrid grid points
-    bias_grid_values : (n_bias_bins,) final BiasGrid V_bias values
-    alignment_path  : provenance
-    ref_tree_path   : provenance
-    n_walkers, n_steps, seed : run configuration
+    Attributes
+    ----------
+    taxon_names : list[str]
+        Global taxon namespace in registration order (length ``n_global``).
+    alignment_labels : list[str]
+        Taxa present in this alignment (subset of *taxon_names*).
+    embeddings : np.ndarray
+        float64, shape (n_samples, n_pairs). Patristic distance coordinates
+        in the global namespace; NaN where either taxon is absent from the
+        sampled tree.
+    logL : np.ndarray
+        float64, shape (n_samples,). Raw Felsenstein log-likelihoods.
+    weights : np.ndarray
+        float64, shape (n_samples,). Tiwary-Parrinello normalised reweighting
+        factors; use for unbiased expectation values.
+    s_history : np.ndarray
+        float64, shape (n_samples,). CV values (distance from ref embedding).
+    bias_history : np.ndarray
+        float64, shape (n_samples,). ``V_bias(s_i, t_i)`` evaluated before
+        deposition at step ``i``; required for exact Tiwary-Parrinello weights.
+    accepted : np.ndarray
+        bool, shape (n_samples,). Whether each MCMC step was accepted.
+    fe_centers : np.ndarray
+        float64, shape (n_fe_bins,). CV bin centres for the F(s) profile.
+    fe_values : np.ndarray
+        float64, shape (n_fe_bins,). ``F(s) = -kT·log ρ(s)``, shifted so
+        ``min = 0``; NaN for empty bins.
+    bias_grid_centers : np.ndarray
+        float64, shape (n_bias_bins,). Final BiasGrid grid points.
+    bias_grid_values : np.ndarray
+        float64, shape (n_bias_bins,). Final ``V_bias`` values on the grid.
+    alignment_path : str
+        Provenance: path to the input alignment file.
+    ref_tree_path : str
+        Provenance: path to the reference (ML) tree file.
+    n_walkers : int
+        Number of walkers used in the run.
+    n_steps : int
+        Number of metadynamics rounds.
+    seed : int
+        RNG seed used for reproducibility.
 
+    Notes
+    -----
     Ref: laio2002metadynamics. Ref: barducci2008welltempered.
     Ref: tiwary2015reweighted.
     """

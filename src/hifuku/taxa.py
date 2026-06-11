@@ -15,9 +15,20 @@ class TaxonTable:
     Global taxon namespace: maps taxon label (str) to a stable integer index.
 
     Indices are assigned in order of first registration and never change.
-    Backed by a dendropy.TaxonNamespace so trees parsed into this namespace
-    share the same Taxon objects.
+    Backed by a ``dendropy.TaxonNamespace`` so trees parsed into this
+    namespace share the same ``Taxon`` objects.
 
+    Attributes
+    ----------
+    n_taxa : int
+        Number of registered taxa.
+    labels : list[str]
+        Taxon labels in registration order (index 0, 1, …).
+    dendropy_namespace : dendropy.TaxonNamespace
+        Underlying DendroPy namespace; pass to DendroPy tree-reading calls.
+
+    Notes
+    -----
     Ref: sukumaran2010dendropy
     """
 
