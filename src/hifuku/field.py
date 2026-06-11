@@ -42,7 +42,9 @@ embedding point clouds — is out of scope for this module. The serialization co
 is designed to support it: commensurable namespaces + NaN-masked patristic
 coordinate vectors are the required interface.
 
-Ref: laio2002metadynamics, barducci2008welltempered, tiwary2015reweighted.
+- Ref: laio2002metadynamics (original metadynamics algorithm).
+- Ref: barducci2008welltempered (well-tempered variant, γ bias factor).
+- Ref: tiwary2015reweighting (Tiwary-Parrinello reweighting).
 """
 from __future__ import annotations
 
@@ -120,8 +122,9 @@ class LikelihoodField:
 
     Notes
     -----
-    Ref: laio2002metadynamics. Ref: barducci2008welltempered.
-    Ref: tiwary2015reweighted.
+    - Ref: laio2002metadynamics (original metadynamics algorithm).
+    - Ref: barducci2008welltempered (well-tempered variant).
+    - Ref: tiwary2015reweighting (Tiwary-Parrinello reweighting).
     """
     taxon_names: list[str]
     alignment_labels: list[str]
@@ -220,8 +223,11 @@ def run_field(
     -------
     LikelihoodField with n_samples = n_walkers * n_steps samples.
 
-    Ref: laio2002metadynamics. Ref: barducci2008welltempered.
-    Ref: raiteri2006multiwalker.
+    Notes
+    -----
+    - Ref: laio2002metadynamics (original metadynamics algorithm).
+    - Ref: barducci2008welltempered (well-tempered variant).
+    - Ref: raiteri2006multiwalker (multi-walker bias accumulation).
     """
     alignment_path = str(Path(alignment_path).resolve())
     ref_tree_path = str(Path(ref_tree_path).resolve())

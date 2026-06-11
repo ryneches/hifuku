@@ -16,8 +16,8 @@ Amino acids — 0-based index into standard 20-state alphabet:
   A=0, R=1, N=2, D=3, C=4, Q=5, E=6, G=7, H=8, I=9, L=10, K=11,
   M=12, F=13, P=14, S=15, T=16, W=17, Y=18, V=19; X/gap/ambiguous = 20.
 
-Ref: ayres2019beagle3 (MIT) for 4-bit DNA encoding convention.
-Ref: sukumaran2010dendropy for DendroPy CharacterMatrix API.
+- Ref: ayres2019beagle3 (4-bit DNA encoding convention).
+- Ref: sukumaran2010dendropy (DendroPy CharacterMatrix API).
 """
 
 from __future__ import annotations
@@ -115,7 +115,7 @@ def load_alignment(
     Sequence type (DNA vs protein) is inferred from the DendroPy matrix
     class that successfully parses the file.
 
-    Ref: sukumaran2010dendropy
+    - Ref: sukumaran2010dendropy (CharacterMatrix API; taxon registration).
     """
     path = Path(path)
     schema = schema.lower()

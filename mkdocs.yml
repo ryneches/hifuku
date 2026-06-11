@@ -52,6 +52,9 @@ nav:
     - Reweighting: api/reweighting.md
     - Field Assembly: api/field.md
 
+hooks:
+  - docs/hooks.py
+
 markdown_extensions:
   - admonition
   - pymdownx.highlight:

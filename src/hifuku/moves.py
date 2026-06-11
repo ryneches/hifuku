@@ -15,8 +15,8 @@ The Newick round-trip (_round_trip) after each topology move re-establishes
 the quarimo DFS pre-order invariant (D-006), which _arrays_to_newick does not
 require but downstream code (pruning, embedding) does.
 
-Ref: minh2020iqtree2 (NNI/SPR framework).
-Ref: raiteri2006multiwalker (MCMC moves in metadynamics).
+- Ref: minh2020iqtree2 (NNI/SPR framework).
+- Ref: raiteri2006multiwalker (MCMC moves in metadynamics).
 """
 from __future__ import annotations
 
@@ -148,7 +148,7 @@ def nni_move(
 
     Notes
     -----
-    Ref: minh2020iqtree2 (doNNI, NNIMove struct).
+    - Ref: minh2020iqtree2 (doNNI, NNIMove struct).
     """
     # All internal non-root nodes are valid: parent index >= n_leaves for all.
     # (Root index = n_nodes-1 >= n_leaves always.)
@@ -234,7 +234,7 @@ def spr_move(
 
     Notes
     -----
-    Ref: minh2020iqtree2 (SPR framework).
+    - Ref: minh2020iqtree2 (SPR framework).
     """
     total_leaves = tree.n_leaves
     root_n = _from_tree(tree)
@@ -333,7 +333,7 @@ def branch_scale_move(
 
     Notes
     -----
-    Ref: raiteri2006multiwalker (branch scaling context).
+    - Ref: raiteri2006multiwalker (branch scaling context).
     """
     finite_mask = np.isfinite(tree.edge_len)
     n_branches = int(finite_mask.sum())
@@ -383,7 +383,7 @@ def branch_slide_move(
 
     Notes
     -----
-    Ref: minh2020iqtree2 (single-branch optimisation context).
+    - Ref: minh2020iqtree2 (single-branch optimisation context).
     """
     eligible = [k for k in range(tree.n_nodes) if math.isfinite(float(tree.edge_len[k]))]
     if not eligible:

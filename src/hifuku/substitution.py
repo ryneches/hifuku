@@ -78,7 +78,10 @@ class EigenDecomp:
         P(t)[i,j] = probability of transitioning from state i to state j in time t.
         Rows sum to 1.  P(0) = identity.
 
-        Ref: felsenstein1981pruning. Ref: fourment2025torchtree (.p_t pattern).
+        Notes
+        -----
+        - Ref: felsenstein1981pruning (transition matrix via matrix exponentiation).
+        - Ref: fourment2025torchtree (.p_t pattern).
         """
         exp_lt = np.exp(self.eigvals * t)                   # (n_states,)
         M = (self.U * exp_lt) @ self.U.T                    # (n_states, n_states)
@@ -97,7 +100,8 @@ def _build_eigen(Q: np.ndarray, freqs: np.ndarray) -> EigenDecomp:
     S = D_sqrt @ Q @ D_inv_sqrt, then uses scipy.linalg.eigh for real,
     orthonormal eigenpairs.
 
-    Ref: tavare1986gtr. Ref: fourment2025torchtree.
+    - Ref: tavare1986gtr (GTR rate matrix parameterisation).
+    - Ref: fourment2025torchtree (eigendecomposition via symmetrisation).
     """
     freqs = np.asarray(freqs, dtype=np.float64)
     sqrt_pi = np.sqrt(freqs)
@@ -135,7 +139,7 @@ def jc69() -> EigenDecomp:
 
     Notes
     -----
-    Ref: felsenstein1981pruning.
+    - Ref: felsenstein1981pruning (JC69 as special case of GTR).
     """
     freqs = np.full(_N_DNA, 0.25)
     # Normalised JC69: Q_ii = -1, Q_ij = 1/3 for i ≠ j
@@ -158,7 +162,8 @@ def gtr(rates: np.ndarray, freqs: np.ndarray) -> EigenDecomp:
 
     Notes
     -----
-    Ref: tavare1986gtr. Ref: fourment2025torchtree.
+    - Ref: tavare1986gtr (GTR rate matrix parameterisation).
+    - Ref: fourment2025torchtree (eigendecomposition via symmetrisation).
     """
     rates = np.asarray(rates, dtype=np.float64)
     freqs = np.asarray(freqs, dtype=np.float64)

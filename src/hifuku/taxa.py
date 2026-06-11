@@ -1,7 +1,7 @@
 """
 Global taxon namespace and per-alignment index/mask.
 
-Ref: sukumaran2010dendropy
+- Ref: sukumaran2010dendropy (TaxonNamespace and CharacterMatrix API).
 """
 
 from __future__ import annotations
@@ -29,7 +29,7 @@ class TaxonTable:
 
     Notes
     -----
-    Ref: sukumaran2010dendropy
+    - Ref: sukumaran2010dendropy (TaxonNamespace API; taxon objects backed by DendroPy).
     """
 
     def __init__(self) -> None:
@@ -102,7 +102,7 @@ class AlignmentIndex:
     may grow after construction. Use :meth:`build_mask` and pass the
     current ``taxon_table.n_taxa`` to get a correctly-sized mask.
 
-    Ref: sukumaran2010dendropy
+    - Ref: sukumaran2010dendropy (taxon namespace restriction semantics).
     """
 
     def __init__(self, taxon_table: TaxonTable, labels: list[str]) -> None:

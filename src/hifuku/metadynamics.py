@@ -68,7 +68,7 @@ class BiasGrid:
 
     Notes
     -----
-    Ref: barducci2008welltempered (well-tempered Gaussian schedule).
+    - Ref: barducci2008welltempered (well-tempered Gaussian schedule).
     """
     s_min: float
     s_max: float
@@ -303,7 +303,9 @@ def run_walkers(
     -------
     (trajectories, bias) — one Trajectory per walker; bias is modified in place.
 
-    Ref: raiteri2006multiwalker (multi-walker metadynamics accumulation).
+    Notes
+    -----
+    - Ref: raiteri2006multiwalker (multi-walker metadynamics accumulation).
     """
     _probs = np.asarray(move_probs, dtype=np.float64)
     _probs = _probs / _probs.sum()

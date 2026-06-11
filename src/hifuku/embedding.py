@@ -143,8 +143,8 @@ class TreeEmbedding:
 
     Notes
     -----
-    Ref: billera2001bhv (BHV tree space; patristic distance as embedding).
-    Ref: robinson1981rf (topological distance between trees).
+    - Ref: billera2001bhv (BHV tree space; patristic distance as embedding).
+    - Ref: robinson1981rf (topological distance between trees).
     """
     coords: np.ndarray
     topo: np.ndarray
@@ -172,7 +172,10 @@ def embed(tree: HifukuTree, taxon_table: TaxonTable) -> TreeEmbedding:
     -------
     TreeEmbedding with coords (patristic) and topo (edge-count) vectors.
 
-    Ref: billera2001bhv. Ref: robinson1981rf.
+    Notes
+    -----
+    - Ref: billera2001bhv (BHV patristic embedding).
+    - Ref: robinson1981rf (topological distance component).
     """
     n_global = taxon_table.n_taxa
     np_total = n_pairs(n_global)
@@ -234,7 +237,7 @@ def masked_distance(emb1: TreeEmbedding, emb2: TreeEmbedding) -> float:
 
     Notes
     -----
-    Ref: billera2001bhv (geodesic / Euclidean comparison in tree space).
+    - Ref: billera2001bhv (geodesic / Euclidean comparison in tree space).
     """
     if emb1.n_global != emb2.n_global:
         raise ValueError(
@@ -268,7 +271,9 @@ def collective_variable(
     -------
     float : s(T) ≥ 0
 
-    Ref: billera2001bhv.
+    Notes
+    -----
+    - Ref: billera2001bhv (patristic distance in BHV tree space).
     """
     emb = embed(tree, taxon_table)
     return masked_distance(emb, ref_emb)

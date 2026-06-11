@@ -18,9 +18,9 @@ Per-node arrays (all length n_nodes):
 Multifurcation convention: a k-ary node (k>2) is binarised with
 zero-length internal edges; had_multifurcations is set True.
 
-Ref: quarimo (iterative parser pattern and array layout).
-Ref: minh2020iqtree2 (zero-length branch convention for polytomies).
-Ref: sukumaran2010dendropy (taxon restriction semantics).
+- Ref: quarimo (iterative parser pattern and array layout).
+- Ref: minh2020iqtree2 (zero-length branch convention for polytomies).
+- Ref: sukumaran2010dendropy (taxon restriction semantics).
 """
 
 from __future__ import annotations
@@ -73,8 +73,8 @@ class HifukuTree:
 
     Notes
     -----
-    Ref: quarimo (array layout and iterative parser pattern).
-    Ref: minh2020iqtree2 (zero-length branch convention for polytomies).
+    - Ref: quarimo (array layout and iterative parser pattern).
+    - Ref: minh2020iqtree2 (zero-length branch convention for polytomies).
     """
 
     parent: np.ndarray
@@ -109,7 +109,9 @@ class HifukuTree:
         Degree-2 internal nodes produced by pruning are collapsed
         (their edge lengths are summed into the surviving child's edge).
 
-        Ref: sukumaran2010dendropy (restriction semantics).
+        Notes
+        -----
+        - Ref: sukumaran2010dendropy (restriction semantics).
         """
         keep = set(labels)
         missing = keep - set(self.leaf_labels)

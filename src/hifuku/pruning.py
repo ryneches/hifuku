@@ -55,7 +55,7 @@ def _tip_partials_dna(patterns: np.ndarray) -> np.ndarray:
     patterns : uint8 (n_taxa, n_patterns) — 4-bit codes
     returns  : float32 (n_taxa, 4, n_patterns)
 
-    Ref: ayres2019beagle3.
+    - Ref: ayres2019beagle3 (4-bit tip-partial encoding).
     """
     # _DNA_TIP_LUT[patterns] has shape (n_taxa, n_patterns, 4)
     tip = _DNA_TIP_LUT[patterns]
@@ -87,9 +87,11 @@ def log_likelihood(
     -------
     float : total log-likelihood (sum over all sites)
 
-    Ref: felsenstein1981pruning (peeling recursion).
-    Ref: ayres2019beagle3 (rescaling, 4-bit tip partials).
-    Ref: fourment2025torchtree (calculate_treelikelihood_discrete_rescaled).
+    Notes
+    -----
+    - Ref: felsenstein1981pruning (peeling recursion).
+    - Ref: ayres2019beagle3 (rescaling, 4-bit tip partials).
+    - Ref: fourment2025torchtree (calculate_treelikelihood_discrete_rescaled).
     """
     if alignment.seq_type != "DNA":
         raise NotImplementedError("Only DNA pruning is currently implemented")

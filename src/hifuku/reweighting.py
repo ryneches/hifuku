@@ -11,7 +11,7 @@ The free-energy profile F(s) is estimated from the reweighted histogram:
 where rho(s) is the reweighted probability density in each CV bin.
 
 Ref: barducci2008welltempered (eq. 18, reweighting from well-tempered bias).
-Ref: tiwary2015reweighted (Tiwary-Parrinello weights, eq. 12).
+Ref: tiwary2015reweighting (Tiwary-Parrinello weights, eq. 12).
 """
 from __future__ import annotations
 
@@ -37,7 +37,9 @@ def tiwary_weights(traj: Trajectory, kT: float = 1.0) -> np.ndarray:
     -------
     float64 (n_steps,) array of normalized weights.
 
-    Ref: tiwary2015reweighted.
+    Notes
+    -----
+    - Ref: tiwary2015reweighting (Tiwary-Parrinello importance weights, eq. 12).
     """
     log_w = traj.bias_history / kT
     log_w -= log_w.max()           # numerical stability
@@ -87,7 +89,10 @@ def free_energy_profile(
     (bin_centers, F_values) where F_values[i] is -kT*log(rho) for bin i;
     NaN for empty bins.
 
-    Ref: barducci2008welltempered. Ref: tiwary2015reweighted.
+    Notes
+    -----
+    - Ref: barducci2008welltempered (eq. 18, reweighting from well-tempered bias).
+    - Ref: tiwary2015reweighting (Tiwary-Parrinello weights, eq. 12).
     """
     s = traj.s_history
     lo = float(s.min()) if s_min is None else s_min
