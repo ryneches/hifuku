@@ -1,5 +1,5 @@
 """
-Phase 2 tests: substitution models and Felsenstein pruning.
+Tests: substitution models and CPU Felsenstein pruning.
 
 Substitution model tests validate shape, normalisation, detailed balance,
 and that P(t) matches scipy.linalg.expm on an independently-built Q matrix.

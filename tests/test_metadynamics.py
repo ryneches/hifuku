@@ -1,5 +1,5 @@
 """
-Phase 5 tests: metadynamics engine (moves, bias grid, walker, reweighting).
+Tests: metadynamics engine (moves, bias grid, walker, reweighting).
 
 Coverage:
   TestMoves            — NNI, SPR, branch_scale, branch_slide correctness

@@ -1,7 +1,7 @@
 """
-Phase 4 tests: tree embedding and collective variable.
+Tests: tree embedding and collective variable.
 
-Three criteria encoded as tests (per HIFUKU_AGENT_PROMPT.md §6 Phase 4):
+Three correctness criteria encoded as tests:
   1. Restriction-invariance: pruning a taxon leaves shared pair-distances identical.
   2. Label-awareness: swapping two leaf names changes the embedding vector.
   3. Zero-length-edge: an internal zero-length edge (from polytomy binarisation)

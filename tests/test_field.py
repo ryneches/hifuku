@@ -1,5 +1,5 @@
 """
-Phase 6 tests: likelihood field assembly and HDF5 serialization.
+Tests: likelihood field assembly and HDF5 serialization.
 
 Coverage:
   TestLikelihoodField   — shape, properties, commensurability contract
@@ -11,7 +11,7 @@ Coverage:
 Serialization contract (future joint analysis):
   Two fields are commensurable iff field_a.taxon_names == field_b.taxon_names.
   Joint/parallel-ness analysis (combining fields across genes) is out of scope
-  for Phase 6 and reserved for a future phase.
+  for this module and reserved for future work.
 
 Ref: laio2002metadynamics, barducci2008welltempered, tiwary2015reweighted.
 """

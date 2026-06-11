@@ -38,7 +38,7 @@ Serialization format: HDF5 (h5py)
 Joint / parallel-ness analysis (future work)
 ---------------------------------------------
 Loading and comparing F(s) profiles across genes — or computing the overlap of
-embedding point clouds — is out of scope for Phase 6. The serialization contract
+embedding point clouds — is out of scope for this module. The serialization contract
 is designed to support it: commensurable namespaces + NaN-masked patristic
 coordinate vectors are the required interface.
 

@@ -4,7 +4,7 @@ GPU-accelerated mapping of the phylogenetic likelihood field over tree space,
 using multiple-walker well-tempered metadynamics biased along a restriction-invariant
 tree embedding.
 
-**Status**: Phase 6 complete — end-to-end pipeline functional (222 tests passing).
+**Status**: End-to-end pipeline functional (222 tests passing).
 
 ## What it does
 

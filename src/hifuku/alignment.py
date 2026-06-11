@@ -9,7 +9,7 @@ State encoding
 DNA — 4-bit tip-partial encoding (Ref: ayres2019beagle3):
   A=1, C=2, G=4, T=8; ambiguities = bitwise OR of component bits;
   gap/N = 15 (all states).  This encoding flows directly into the
-  Felsenstein pruning recursion (Phase 2/3): tip partial[s] = 1 iff
+  Felsenstein pruning recursion: tip partial[s] = 1 iff
   bit s is set.
 
 Amino acids — 0-based index into standard 20-state alphabet:

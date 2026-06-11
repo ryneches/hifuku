@@ -1,5 +1,5 @@
 """
-Phase 3 tests: GPU Felsenstein pruning via numba.cuda.
+Tests: GPU Felsenstein pruning via numba.cuda.
 
 All GPU tests are skipped if CUDA is not available (numba.cuda.is_available()).
 
@@ -55,7 +55,7 @@ def gpu_ll():
 
 
 # ---------------------------------------------------------------------------
-# Shared fixtures (mirrors Phase 2 fixture set)
+# Shared fixtures (mirrors test_likelihood_cpu fixture set)
 
 @pytest.fixture
 def jc_model() -> EigenDecomp:

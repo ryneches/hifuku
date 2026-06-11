@@ -1,5 +1,5 @@
 """
-Phase 1 tests: taxa namespace, tree I/O, alignment loading, site-pattern
+Tests: taxa namespace, tree I/O, alignment loading, site-pattern
 compression, and index/mask correctness.
 
 Fixtures use inline strings / tmp_path to avoid external data dependencies.

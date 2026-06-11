@@ -1,4 +1,4 @@
-"""Phase 0 smoke tests: version-from-tag and day-zero GPU kernel."""
+"""Smoke tests: package version and day-zero GPU kernel."""
 
 import numpy as np
 import pytest
@@ -18,8 +18,7 @@ def test_version_pep440():
         v = Version(hifuku.__version__)
     except InvalidVersion:
         pytest.fail(f"__version__ {hifuku.__version__!r} is not PEP 440 compliant")
-    # Phase 0 tag is v0.0.1
-    assert v >= Version("0.0.1"), f"Version {v} is below expected phase-0 minimum"
+    assert v >= Version("0.0.1"), f"Version {v} is below expected minimum"
 
 
 def test_gpu_available():

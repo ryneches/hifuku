@@ -2,8 +2,8 @@
 Day-zero GPU proof: trivial vector-add kernel to confirm numba-cuda JITs
 and runs on the GB10 (sm_12x / Blackwell).
 
-This module is not part of the production API; it exists solely to make the
-Phase 0 GPU smoke test importable.
+This module is not part of the production API; it exists solely to verify
+that the numba-cuda toolchain JITs and runs on this machine.
 """
 
 import math

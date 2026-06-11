@@ -92,7 +92,7 @@ def log_likelihood(
     Ref: fourment2025torchtree (calculate_treelikelihood_discrete_rescaled).
     """
     if alignment.seq_type != "DNA":
-        raise NotImplementedError("Only DNA pruning implemented in Phase 2")
+        raise NotImplementedError("Only DNA pruning is currently implemented")
     if model.n_states != 4:
         raise ValueError(f"Expected 4-state model, got {model.n_states}")
 
