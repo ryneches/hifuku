@@ -502,16 +502,23 @@ def _(DATA_DIR, RNG_SEED, dendropy, np, q1_taxa, stdlib_random):
 
     _embs = [_embed_s(_ht, _tt) for _ht in _htrees]
 
-    # --- Topology sweep: pairwise RF vs embedding distance ---
-    _rf_list  = []
-    _emb_list = []
+    # --- Topology-only sweep: normalize branches to unit length so the
+    #     embedding distance reflects ONLY topology, then compare against RF ---
+    _htrees_unit = []
+    for _ht in _htrees:
+        _el = _ht.edge_len.copy()
+        _el[np.isfinite(_el)] = 1.0
+        _htrees_unit.append(_dc.replace(_ht, edge_len=_el))
+    _embs_unit = [_embed_s(_ht, _tt) for _ht in _htrees_unit]
+
+    _rf_list, _emb_topo_list = [], []
     for _i, _j in _it.combinations(range(_N_TREES), 2):
         _rf = _treecompare.symmetric_difference(_dp_trees[_i], _dp_trees[_j])
-        _ed = _masked_dist(_embs[_i], _embs[_j])
+        _ed = _masked_dist(_embs_unit[_i], _embs_unit[_j])
         _rf_list.append(_rf)
-        _emb_list.append(_ed)
-    sep_rf  = np.array(_rf_list)
-    sep_emb = np.array(_emb_list)
+        _emb_topo_list.append(_ed)
+    sep_rf       = np.array(_rf_list)
+    sep_emb_unit = np.array(_emb_topo_list)  # topology-only embedding distances
 
     # --- Branch-length sweep: scale tree 0, measure patristic + topo component ---
     _base_tree = _htrees[0]
@@ -530,9 +537,9 @@ def _(DATA_DIR, RNG_SEED, dendropy, np, q1_taxa, stdlib_random):
     sep_bl_patr = np.array(_bl_patr)
     sep_bl_topo = np.array(_bl_topo)
 
-    # Spearman correlation between RF and embedding distance
+    # Spearman correlation (unit-branch topology sweep)
     from scipy.stats import spearmanr as _spearmanr
-    sep_spearman_r = float(_spearmanr(sep_rf, sep_emb).statistic)
+    sep_spearman_r = float(_spearmanr(sep_rf, sep_emb_unit).statistic)
 
     # --- Metric character: triangle inequality across full + partial-taxon trees ---
     _q1_labels = _tt.labels  # registered order
@@ -560,7 +567,7 @@ def _(DATA_DIR, RNG_SEED, dendropy, np, q1_taxa, stdlib_random):
     tri_n_tested = _tot
     tri_violation_rate = float(_viol / _tot) if _tot > 0 else 0.0
 
-    return sep_bl_patr, sep_bl_topo, sep_emb, sep_rf, sep_scales, sep_spearman_r, tri_n_tested, tri_violation_rate
+    return sep_bl_patr, sep_bl_topo, sep_emb_unit, sep_rf, sep_scales, sep_spearman_r, tri_n_tested, tri_violation_rate
 
 
 @app.cell
@@ -570,19 +577,36 @@ def _(
     plt,
     sep_bl_patr,
     sep_bl_topo,
-    sep_emb,
+    sep_emb_unit,
     sep_rf,
     sep_scales,
     sep_spearman_r,
 ):
     _fig, (_ax1, _ax2) = plt.subplots(1, 2, figsize=(10, 4))
 
-    # Left: topology sweep — RF distance vs embedding distance
-    _ax1.scatter(sep_rf, sep_emb, s=18, alpha=0.5, color="#2271b2")
+    # Left: topology-only sweep — boxplot per RF value with jittered strip
+    _rf_vals = sorted(set(sep_rf.tolist()))
+    _groups  = [sep_emb_unit[sep_rf == _v] for _v in _rf_vals]
+    _ax1.boxplot(
+        _groups, positions=_rf_vals, widths=0.6,
+        patch_artist=True,
+        medianprops=dict(color="white", lw=2),
+        boxprops=dict(facecolor="#2271b2", alpha=0.45),
+        whiskerprops=dict(color="#2271b2"),
+        capprops=dict(color="#2271b2"),
+        showfliers=False,
+    )
+    _rng_jit = np.random.default_rng(seed=0)
+    for _v, _g in zip(_rf_vals, _groups):
+        _ax1.scatter(_v + _rng_jit.uniform(-0.22, 0.22, len(_g)),
+                     _g, s=10, alpha=0.4, color="#2271b2", zorder=3)
+    _ax1.plot(_rf_vals, [_g.mean() for _g in _groups],
+              "D-", color="#e66101", ms=6, lw=1.5, label="mean", zorder=4)
     _ax1.set_xlabel("RF distance (symmetric difference)")
-    _ax1.set_ylabel("Embedding distance (patristic block)")
-    _ax1.set_title("Topology sweep", fontsize=10)
-    _ax1.set_xticks(sorted(set(sep_rf)))
+    _ax1.set_ylabel("Embedding distance\n(unit branch lengths)")
+    _ax1.set_title("Topology-only sweep", fontsize=10)
+    _ax1.set_xticks(_rf_vals)
+    _ax1.legend(fontsize=8)
 
     # Right: branch-length sweep — scale factor vs component distances
     _ax2.plot(sep_scales, sep_bl_patr, "o-", color="#2271b2", label="patristic block")
@@ -600,13 +624,14 @@ def _(
     mo.vstack([
         _fig,
         mo.md(
-            f"**Left:** Pairwise embedding distance vs RF distance for {len(sep_emb)} pairs "
-            f"of random 6-taxon coalescent trees (Spearman r = {sep_spearman_r:.3f}).  "
-            f"Positive correlation confirms topological separability.  "
-            f"**Right:** When branch lengths are scaled by factor *k* with topology fixed, "
-            f"the patristic block distance grows proportionally to |k−1| while the "
-            f"topological block distance is "
-            f"{sep_bl_topo[sep_scales != 1.0].max():.2e} — numerically zero throughout."
+            f"**Left (topology-only sweep):** Trees normalized to unit branch lengths so the "
+            f"embedding distance reflects topology alone.  Boxes show the distribution of "
+            f"pairwise embedding distances per RF bin; orange diamonds are means.  "
+            f"Monotone increase (Spearman r = {sep_spearman_r:.3f}) confirms that "
+            f"topologically more different trees are further apart in the embedding.  "
+            f"**Right (branch-length sweep):** With topology fixed, the patristic block "
+            f"grows proportionally to |k−1| while the topological block distance is "
+            f"{sep_bl_topo[sep_scales != 1.0].max():.2e} — numerically zero."
         ),
     ])
     return
