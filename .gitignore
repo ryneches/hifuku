@@ -21,3 +21,8 @@ __numba_cache__/
 
 # mkdocs build output
 site/
+
+# validation notebook generated data (large alignments)
+notebooks/data/*.fa
+notebooks/data/*.log
+notebooks/__marimo__/
