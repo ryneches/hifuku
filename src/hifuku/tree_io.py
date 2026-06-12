@@ -169,7 +169,7 @@ _TOKEN_RE = re.compile(
     r"|"
     r"([^(),;:\[\]]+)"       # label / support value (no whitespace filtering here)
     r"|"
-    r":[+-]?[\d]*\.?[\d]+"   # :length (captured as one token)
+    r":[+-]?[\d]*\.?[\d]+(?:[eE][+-]?\d+)?"   # :length, including scientific notation
     r"|"
     r"\[[^\]]*\]"            # NHX / BEAST comment - dropped silently
 )

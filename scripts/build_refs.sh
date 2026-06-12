@@ -53,6 +53,8 @@ KEYS=(
   le2008lg
   whelan2001wag
   jones1992jtt
+  huerta2011phylomedb
+  huerta2014phylomedb
 )
 
 declare -A DOI=(
@@ -79,6 +81,8 @@ declare -A DOI=(
   [le2008lg]="10.1093/molbev/msn067"
   [whelan2001wag]="10.1093/oxfordjournals.molbev.a003851"
   [jones1992jtt]="10.1093/bioinformatics/8.3.275"
+  [huerta2011phylomedb]="10.1093/nar/gkq1109"
+  [huerta2014phylomedb]="10.1093/nar/gkt1177"
 )
 
 TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
