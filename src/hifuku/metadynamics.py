@@ -40,7 +40,13 @@ from hifuku.moves import (
     nni_move,
     spr_move,
 )
-from hifuku.pruning import log_likelihood
+try:
+    from numba.cuda import is_available as _cuda_is_available
+    _HAS_CUDA = _cuda_is_available()
+except Exception:
+    _HAS_CUDA = False
+
+from hifuku.pruning import log_likelihood as _log_likelihood_cpu
 from hifuku.substitution import EigenDecomp
 from hifuku.taxa import TaxonTable
 from hifuku.tree_io import HifukuTree
@@ -162,6 +168,10 @@ class Walker:
     ``logL`` and ``s`` are computed on construction via ``__post_init__``
     and must remain consistent with ``tree`` throughout the simulation.
 
+    When CUDA is available, a ``GPULikelihoodEvaluator`` is attached at
+    construction and used for all likelihood evaluations; otherwise the
+    CPU pruning function is used.
+
     Parameters
     ----------
     tree : HifukuTree
@@ -190,10 +200,35 @@ class Walker:
     ref_emb: TreeEmbedding
     logL: float = field(default=float("nan"), init=False, repr=False)
     s: float = field(default=float("nan"), init=False, repr=False)
+    _gpu_eval: object = field(default=None, init=False, repr=False)
+    _gpu_embedder: object = field(default=None, init=False, repr=False)
 
     def __post_init__(self) -> None:
-        self.logL = log_likelihood(self.tree, self.alignment, self.model)
-        self.s = collective_variable(self.tree, self.ref_emb, self.taxon_table)
+        if _HAS_CUDA:
+            from hifuku.gpu_pruning import GPULikelihoodEvaluator
+            self._gpu_eval = GPULikelihoodEvaluator(self.alignment, self.model, self.tree)
+            from hifuku.gpu_embedding import GPUTreeEmbedder
+            self._gpu_embedder = GPUTreeEmbedder(self.ref_emb, self.taxon_table, self.tree)
+        self.logL = self._eval_logL(self.tree)
+        self.s = self._eval_s(self.tree)
+
+    def _eval_s(self, tree: HifukuTree) -> float:
+        if self._gpu_embedder is not None:
+            return self._gpu_embedder(tree)  # type: ignore[operator]
+        return collective_variable(tree, self.ref_emb, self.taxon_table)
+
+    def embed_coords(self, tree: HifukuTree | None = None) -> np.ndarray:
+        """Return full patristic coords array for tree (defaults to walker.tree)."""
+        t = tree if tree is not None else self.tree
+        if self._gpu_embedder is not None:
+            return self._gpu_embedder.full_coords(t)  # type: ignore[union-attr]
+        from hifuku.embedding import embed
+        return embed(t, self.taxon_table).coords
+
+    def _eval_logL(self, tree: HifukuTree) -> float:
+        if self._gpu_eval is not None:
+            return self._gpu_eval(tree, self.model)  # type: ignore[operator]
+        return _log_likelihood_cpu(tree, self.alignment, self.model)
 
 
 # ---------------------------------------------------------------------------
@@ -222,7 +257,79 @@ def _propose(
 
 
 # ---------------------------------------------------------------------------
-# Single-step function
+# Single-step functions
+
+def _propose_only(
+    walker: Walker,
+    rng: np.random.Generator,
+    move_probs: np.ndarray,
+    scale_width: float,
+    slide_sigma: float,
+) -> tuple:
+    """
+    Propose a new tree topology and compute its collective variable.
+
+    Does NOT evaluate logL or perform accept/reject — those are deferred to
+    the caller so all walkers' proposals can be batch-evaluated on the GPU.
+
+    Returns
+    -------
+    (new_tree, log_hr, s_new) on a valid proposal, or
+    (None, -inf, None)        when the move yields an impossible Hastings ratio.
+    """
+    move_type = int(rng.choice(len(move_probs), p=move_probs))
+    new_tree, log_hr = _propose(walker, move_type, rng, scale_width, slide_sigma)
+    if log_hr == -math.inf:
+        return None, -math.inf, None
+    s_new = walker._eval_s(new_tree)
+    return new_tree, log_hr, s_new
+
+
+def _propose_step(
+    walker: Walker,
+    bias_centers: np.ndarray,
+    bias_values: np.ndarray,
+    delta_T: float,
+    rng: np.random.Generator,
+    move_probs: np.ndarray,
+    scale_width: float,
+    slide_sigma: float,
+) -> tuple[bool, float, float, float]:
+    """
+    One MH step using a frozen bias snapshot — no deposit.
+
+    Safe to call from multiple threads simultaneously: bias_centers and
+    bias_values are read-only snapshots; the caller deposits after all
+    walkers in a round have completed.
+
+    Returns (accepted, s_current, logL_current, V_bias_before_deposit).
+    """
+    move_type = int(rng.choice(len(move_probs), p=move_probs))
+    new_tree, log_hr = _propose(walker, move_type, rng, scale_width, slide_sigma)
+
+    if log_hr == -math.inf:
+        V_before = float(np.interp(walker.s, bias_centers, bias_values))
+        return False, walker.s, walker.logL, V_before
+
+    logL_new = walker._eval_logL(new_tree)
+    s_new = walker._eval_s(new_tree)
+
+    V_curr = float(np.interp(walker.s, bias_centers, bias_values))
+    V_new  = float(np.interp(s_new,   bias_centers, bias_values))
+
+    log_alpha = (logL_new - walker.logL) + (V_new - V_curr) / delta_T + log_hr
+
+    if math.log(float(rng.random()) + 1e-300) < log_alpha:
+        walker.tree  = new_tree
+        walker.logL  = logL_new
+        walker.s     = s_new
+        accepted = True
+    else:
+        accepted = False
+
+    V_before = float(np.interp(walker.s, bias_centers, bias_values))
+    return accepted, walker.s, walker.logL, V_before
+
 
 def _step(
     walker: Walker,
@@ -241,33 +348,12 @@ def _step(
 
     The bias is updated in place (deposition at s_current).
     """
-    move_type = int(rng.choice(len(move_probs), p=move_probs))
-    new_tree, log_hr = _propose(walker, move_type, rng, scale_width, slide_sigma)
-
-    if log_hr == -math.inf:
-        V_before = bias.bias_at(walker.s)
-        bias.deposit(walker.s)
-        return False, walker.s, walker.logL, V_before
-
-    logL_new = log_likelihood(new_tree, walker.alignment, walker.model)
-    s_new = collective_variable(new_tree, walker.ref_emb, walker.taxon_table)
-
-    V_curr = bias.bias_at(walker.s)
-    V_new = bias.bias_at(s_new)
-
-    log_alpha = (logL_new - walker.logL) + (V_new - V_curr) / bias.delta_T + log_hr
-
-    if math.log(float(rng.random()) + 1e-300) < log_alpha:
-        walker.tree = new_tree
-        walker.logL = logL_new
-        walker.s = s_new
-        accepted = True
-    else:
-        accepted = False
-
-    V_before = bias.bias_at(walker.s)
+    accepted, s_current, logL_current, V_before = _propose_step(
+        walker, bias.centers, bias.values, bias.delta_T,
+        rng, move_probs, scale_width, slide_sigma,
+    )
     bias.deposit(walker.s)
-    return accepted, walker.s, walker.logL, V_before
+    return accepted, s_current, logL_current, V_before
 
 
 # ---------------------------------------------------------------------------
@@ -285,16 +371,16 @@ def run_walkers(
     """
     Run multi-walker well-tempered metadynamics.
 
-    Each of the n_steps rounds, every walker proposes a move, accepts or
-    rejects under the shared biased posterior, and deposits a Gaussian into
-    the shared BiasGrid. Walkers run sequentially within each round.
+    Each of the n_steps rounds all walkers propose moves simultaneously under
+    a frozen bias snapshot, then all deposits are applied.  GPU kernels run in
+    per-walker CUDA streams so evaluations overlap on the device.
 
     Parameters
     ----------
     walkers     : list of initialized Walker objects (share the same TaxonTable)
     bias        : shared BiasGrid (modified in place)
     n_steps     : rounds of moves (each walker takes one step per round)
-    rng         : shared random number generator
+    rng         : used only to seed per-walker RNGs; not consumed per step
     move_probs  : proposal weights for (NNI, branch_scale, branch_slide, SPR)
     scale_width : Uniform half-width for branch_scale_move
     slide_sigma : Normal std for branch_slide_move
@@ -307,6 +393,8 @@ def run_walkers(
     -----
     - Ref: raiteri2006multiwalker (multi-walker metadynamics accumulation).
     """
+    from concurrent.futures import ThreadPoolExecutor
+
     _probs = np.asarray(move_probs, dtype=np.float64)
     _probs = _probs / _probs.sum()
 
@@ -316,15 +404,31 @@ def run_walkers(
     bias_arr = np.empty((n_w, n_steps), dtype=np.float64)
     acc_arr = np.empty((n_w, n_steps), dtype=bool)
 
-    for step_i in range(n_steps):
-        for wi, walker in enumerate(walkers):
-            acc, s_i, ll_i, vb_i = _step(
-                walker, bias, rng, _probs, scale_width, slide_sigma
-            )
-            s_arr[wi, step_i] = s_i
-            logL_arr[wi, step_i] = ll_i
-            bias_arr[wi, step_i] = vb_i
-            acc_arr[wi, step_i] = acc
+    # Per-walker RNGs derived reproducibly from the caller's rng
+    base_seed = int(rng.integers(2**31))
+    walker_rngs = [
+        np.random.default_rng(c)
+        for c in np.random.SeedSequence(base_seed).spawn(n_w)
+    ]
+
+    with ThreadPoolExecutor(max_workers=n_w) as pool:
+        for step_i in range(n_steps):
+            bc = bias.centers
+            bv = bias.values
+            dT = bias.delta_T
+
+            futs = [
+                pool.submit(_propose_step, walker, bc, bv, dT, w_rng, _probs, scale_width, slide_sigma)
+                for walker, w_rng in zip(walkers, walker_rngs)
+            ]
+
+            for wi, fut in enumerate(futs):
+                acc, s_i, ll_i, vb_i = fut.result()
+                s_arr[wi, step_i] = s_i
+                logL_arr[wi, step_i] = ll_i
+                bias_arr[wi, step_i] = vb_i
+                acc_arr[wi, step_i] = acc
+                bias.deposit(s_i)
 
     trajectories = [
         Trajectory(

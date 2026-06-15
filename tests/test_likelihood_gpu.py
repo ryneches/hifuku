@@ -20,7 +20,7 @@ import pytest
 
 from hifuku.alignment import load_alignment
 from hifuku.pruning import log_likelihood
-from hifuku.substitution import EigenDecomp, jc69, gtr
+from hifuku.substitution import EigenDecomp, jc69, gtr, lg
 from hifuku.taxa import TaxonTable
 from hifuku.tree_io import read_tree
 
@@ -265,14 +265,14 @@ class TestGPUMatchesCPU:
 
 @cuda_required
 class TestGPUErrors:
-    def test_error_on_non_dna(self, tmp_path, jc_model, gpu_ll):
-        """GPU pruning raises NotImplementedError for non-DNA alignment."""
+    def test_error_wrong_model_for_aa(self, tmp_path, jc_model, gpu_ll):
+        """GPU pruning raises ValueError when a DNA model is passed for a protein alignment."""
         fasta = tmp_path / "a.fasta"
         fasta.write_text(">A\nACDEFGHIK\n>B\nACDEFGHIK\n")
         tt = TaxonTable()
         tree = read_tree("(A:0.1,B:0.1)", tt, from_string=True)
         aln = load_alignment(str(fasta), tt)
-        with pytest.raises(NotImplementedError):
+        with pytest.raises(ValueError, match="20-state"):
             gpu_ll(tree, aln, jc_model)
 
     def test_error_missing_leaf(self, tmp_path, jc_model, gpu_ll):
@@ -287,3 +287,63 @@ class TestGPUErrors:
         aln = load_alignment(str(fasta), tt_aln)
         with pytest.raises(ValueError, match="not found in alignment"):
             gpu_ll(tree, aln, jc_model)
+
+
+# ---------------------------------------------------------------------------
+# GPU protein (20-state) correctness
+
+@cuda_required
+class TestGPUMatchesCPU_Protein:
+    """GPU log_likelihood_gpu must agree with CPU log_likelihood for LG model."""
+
+    @pytest.fixture
+    def lg_model(self):
+        return lg()
+
+    def _make_4taxon_aa(self, tmp_path):
+        """4-taxon protein alignment: 2 sites, 4 taxa."""
+        fasta = tmp_path / "p.fasta"
+        fasta.write_text(">A\nAC\n>B\nDE\n>C\nFG\n>D\nHI\n")
+        tt = TaxonTable()
+        tree = read_tree("((A:0.1,B:0.1):0.05,(C:0.1,D:0.1):0.05)", tt, from_string=True)
+        aln = load_alignment(str(fasta), tt)
+        return tree, aln
+
+    def _make_5taxon_aa(self, tmp_path):
+        """5-taxon protein alignment: 4 sites."""
+        fasta = tmp_path / "p.fasta"
+        fasta.write_text(">A\nACDF\n>B\nACEG\n>C\nHIKL\n>D\nMNPQ\n>E\nRSTW\n")
+        tt = TaxonTable()
+        tree = read_tree(
+            "((A:0.1,B:0.1):0.05,(C:0.2,(D:0.1,E:0.1):0.1):0.05)",
+            tt, from_string=True,
+        )
+        aln = load_alignment(str(fasta), tt)
+        return tree, aln
+
+    def test_4taxon_lg(self, tmp_path, lg_model, gpu_ll):
+        tree, aln = self._make_4taxon_aa(tmp_path)
+        cpu = log_likelihood(tree, aln, lg_model)
+        gpu = gpu_ll(tree, aln, lg_model)
+        assert abs(gpu - cpu) < 1e-4, f"gpu={gpu:.8f} cpu={cpu:.8f}"
+
+    def test_5taxon_lg(self, tmp_path, lg_model, gpu_ll):
+        tree, aln = self._make_5taxon_aa(tmp_path)
+        cpu = log_likelihood(tree, aln, lg_model)
+        gpu = gpu_ll(tree, aln, lg_model)
+        assert abs(gpu - cpu) < 1e-4, f"gpu={gpu:.8f} cpu={cpu:.8f}"
+
+    def test_many_aa_patterns(self, tmp_path, lg_model, gpu_ll):
+        """200-site protein alignment (many unique patterns, multiple CUDA blocks)."""
+        np.random.seed(42)
+        aas = "ACDEFGHIKLMNPQRSTVWY"
+        seq_a = "".join(np.random.choice(list(aas), 200))
+        seq_b = "".join(np.random.choice(list(aas), 200))
+        fasta = tmp_path / "p.fasta"
+        fasta.write_text(f">A\n{seq_a}\n>B\n{seq_b}\n")
+        tt = TaxonTable()
+        tree = read_tree("(A:0.1,B:0.1)", tt, from_string=True)
+        aln = load_alignment(str(fasta), tt)
+        cpu = log_likelihood(tree, aln, lg_model)
+        gpu = gpu_ll(tree, aln, lg_model)
+        assert abs(gpu - cpu) < 1e-4, f"gpu={gpu:.8f} cpu={cpu:.8f}"

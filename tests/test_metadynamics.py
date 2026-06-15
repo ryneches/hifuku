@@ -514,7 +514,8 @@ class TestValidation:
     def test_min4_walker_initializes(self, tmp_path):
         walker, _, _ = self._load_min4(tmp_path)
         assert math.isfinite(walker.logL)
-        assert walker.s == pytest.approx(0.0, abs=1e-10)
+        # GPU path uses float32 depths; residual <= float32 relative error (~1e-7)
+        assert walker.s == pytest.approx(0.0, abs=1e-5)
 
     def test_min4_run_completes(self, tmp_path):
         walker, _, _ = self._load_min4(tmp_path)

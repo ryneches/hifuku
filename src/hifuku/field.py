@@ -58,11 +58,12 @@ import h5py
 import numpy as np
 
 from hifuku.alignment import load_alignment
-from hifuku.embedding import TreeEmbedding, embed, masked_distance
+from hifuku.embedding import TreeEmbedding, embed, masked_distance  # embed kept for ref_emb construction
 from hifuku.metadynamics import (
     BiasGrid,
     Walker,
-    _step as _mstep,
+    _propose_only as _mpropose_only,
+    _propose_step as _mpropose_step,
 )
 from hifuku.reweighting import free_energy_profile, tiwary_weights
 from hifuku.substitution import EigenDecomp
@@ -260,10 +261,15 @@ def run_field(
         s_min=0.0, s_max=s_max, n_bins=n_bias_bins,
         sigma=sigma, w=w, gamma=gamma, kT=kT,
     )
-    rng = np.random.default_rng(seed)
 
     _probs = np.asarray(move_probs, dtype=np.float64)
     _probs /= _probs.sum()
+
+    # Per-walker RNGs derived reproducibly from seed (one child per walker)
+    walker_rngs = [
+        np.random.default_rng(c)
+        for c in np.random.SeedSequence(seed).spawn(n_walkers)
+    ]
 
     # Initialise all walkers at the reference tree (read_tree re-registers
     # the same taxa, which is idempotent on the shared TaxonTable)
@@ -283,20 +289,76 @@ def run_field(
     bias_arr = np.empty(n_total, dtype=np.float64)
     acc_arr = np.empty(n_total, dtype=bool)
 
+    # --- Set up GPU batched evaluator if CUDA is available ---
+    _batch_eval = None
+    try:
+        from hifuku.gpu_pruning import BatchedGPUEvaluator
+        _batch_eval = BatchedGPUEvaluator(aln, model, walkers[0].tree, n_walkers)
+    except Exception:
+        pass  # fall through to per-walker CPU path
+
     idx = 0
     for _ in range(n_steps):
-        for walker in walkers:
-            accepted, s_i, ll_i, vb_i = _mstep(
-                walker, bias, rng, _probs, scale_width, slide_sigma
-            )
-            # Capture embedding after accept/reject
-            emb = embed(walker.tree, taxon_table)
-            emb_arr[idx] = emb.coords
-            logL_arr[idx] = ll_i
-            s_arr[idx] = s_i
-            bias_arr[idx] = vb_i
-            acc_arr[idx] = accepted
-            idx += 1
+        bc = bias.centers
+        bv = bias.values
+        dT = bias.delta_T
+
+        if _batch_eval is not None:
+            # --- Batched GPU path ---
+            # Phase 1: Propose (sequential; GIL-bound Python, fast)
+            proposals = [
+                _mpropose_only(walker, w_rng, _probs, scale_width, slide_sigma)
+                for walker, w_rng in zip(walkers, walker_rngs)
+            ]
+            # Phase 2: Batch-evaluate all proposed trees in one kernel
+            eval_trees = [
+                p[0] if p[0] is not None else walkers[wi].tree
+                for wi, p in enumerate(proposals)
+            ]
+            logL_new_arr = _batch_eval(eval_trees, model)
+
+            # Phase 3: Accept/reject, deposit, record
+            for wi, (walker, w_rng) in enumerate(zip(walkers, walker_rngs)):
+                new_tree, log_hr, s_new = proposals[wi]
+                logL_new = float(logL_new_arr[wi])
+
+                if log_hr == -math.inf:
+                    V_before = float(np.interp(walker.s, bc, bv))
+                    accepted = False
+                else:
+                    V_curr = float(np.interp(walker.s, bc, bv))
+                    V_new  = float(np.interp(s_new,   bc, bv))
+                    log_alpha = (logL_new - walker.logL) + (V_new - V_curr) / dT + log_hr
+                    if math.log(float(w_rng.random()) + 1e-300) < log_alpha:
+                        walker.tree  = new_tree
+                        walker.logL  = logL_new
+                        walker.s     = s_new
+                        accepted = True
+                    else:
+                        accepted = False
+                    V_before = float(np.interp(walker.s, bc, bv))
+
+                emb_arr[idx] = walker.embed_coords()
+                logL_arr[idx] = walker.logL
+                s_arr[idx]    = walker.s
+                bias_arr[idx] = V_before
+                acc_arr[idx]  = accepted
+                bias.deposit(walker.s)
+                idx += 1
+
+        else:
+            # --- Sequential CPU fallback ---
+            for walker, w_rng in zip(walkers, walker_rngs):
+                acc, s_i, ll_i, vb_i = _mpropose_step(
+                    walker, bc, bv, dT, w_rng, _probs, scale_width, slide_sigma,
+                )
+                emb_arr[idx] = walker.embed_coords()
+                logL_arr[idx] = ll_i
+                s_arr[idx]    = s_i
+                bias_arr[idx] = vb_i
+                acc_arr[idx]  = acc
+                bias.deposit(walker.s)
+                idx += 1
 
     # Reweighting and free-energy profile
     from hifuku.metadynamics import Trajectory
