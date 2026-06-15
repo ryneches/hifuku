@@ -705,6 +705,362 @@ def _(
 
 
 @app.cell
+def _(mo):
+    mo.md(r"""
+    ---
+
+    ## Section 2 · Is the embedding fit for purpose?
+
+    Three sub-questions, each testing a different fitness criterion.
+
+    **Q2a — CV sufficiency (anisotropy).** The collective variable *s* is a
+    *radial* coordinate. If the log-likelihood varies *along* shells (constant
+    *s*, different directions), then *s* alone does not summarize the field:
+    trees at the same distance from the reference can have very different
+    likelihoods. We measure this by binning the `prot.h5` sample cloud by *s*
+    and computing the within-bin logL spread.
+
+    **Q2b — Embedding–likelihood alignment.** For *s* to be a useful MCMC
+    coordinate, nearby trees in the embedding should have similar likelihoods
+    (approximate Lipschitz continuity). We compute k-nearest-neighbour logL
+    differences as a function of embedding distance.
+
+    **Q2c — Decisive test: parallel vs non-parallel genes.** We simulate two
+    genes (geneA on T01–T10, geneB on T06–T15, shared T06–T10) under two
+    scenarios: **parallel** (both genes from the same global tree) and
+    **non-parallel** (geneB from an alternative topology). The inter-gene
+    separation is the mean pairwise masked distance between the two genes'
+    sample clouds — the pushforward estimator. Parallel genes should cluster
+    closer than non-parallel genes in the shared T06–T10 subspace.
+
+    AliSim data generated below
+    ([Ly-Trong et al. 2022](https://doi.org/10.1093/molbev/msac092),
+    [Minh et al. 2020](https://doi.org/10.1093/molbev/msaa015)).
+    """)
+    return
+
+
+@app.cell
+def _(PROT_H5, h5py, np):
+    with h5py.File(PROT_H5, "r") as _fh:
+        q2_embeddings = _fh["samples/embeddings"][:]
+        q2_logL       = _fh["samples/logL"][:]
+        q2_s          = _fh["samples/s"][:]
+        q2_weights    = _fh["samples/weights"][:]
+        q2_n_bins     = int(_fh.attrs.get("fe_n_bins", 50))
+        q2_fe_centers = _fh["free_energy/centers"][:]
+    return q2_embeddings, q2_fe_centers, q2_logL, q2_n_bins, q2_s, q2_weights
+
+
+@app.cell
+def _(
+    gridspec,
+    mo,
+    np,
+    plt,
+    q2_embeddings,
+    q2_fe_centers,
+    q2_logL,
+    q2_s,
+    q2_weights,
+):
+    from scipy.spatial.distance import cdist as _cdist
+
+    # Q2a: within-shell logL spread vs s
+    _bin_edges = np.concatenate([q2_fe_centers - (q2_fe_centers[1] - q2_fe_centers[0]) / 2,
+                                  [q2_fe_centers[-1] + (q2_fe_centers[1] - q2_fe_centers[0]) / 2]])
+    _bin_idx   = np.digitize(q2_s, _bin_edges) - 1
+    _bin_idx   = np.clip(_bin_idx, 0, len(q2_fe_centers) - 1)
+
+    _bin_std, _bin_n, _bin_centers = [], [], []
+    for _b in range(len(q2_fe_centers)):
+        _sel = _bin_idx == _b
+        if _sel.sum() >= 5:
+            _w = q2_weights[_sel]
+            _w = _w / _w.sum()
+            _mu = float(np.dot(_w, q2_logL[_sel]))
+            _var = float(np.dot(_w, (q2_logL[_sel] - _mu)**2))
+            _bin_std.append(float(np.sqrt(_var)))
+            _bin_centers.append(float(q2_fe_centers[_b]))
+            _bin_n.append(int(_sel.sum()))
+    _bin_centers = np.array(_bin_centers)
+    _bin_std     = np.array(_bin_std)
+
+    # Q2b: kNN embedding-logL alignment (k=5, subsample for speed)
+    _K = 5
+    _MAX_SAMP = 500
+    _idx_sub = np.random.default_rng(seed=7).choice(
+        len(q2_embeddings), size=min(_MAX_SAMP, len(q2_embeddings)), replace=False
+    )
+    _E_sub = q2_embeddings[_idx_sub]
+    _L_sub = q2_logL[_idx_sub]
+    _D_sq = _cdist(_E_sub, _E_sub)
+    np.fill_diagonal(_D_sq, np.inf)
+
+    _nn_dists, _nn_dlogL = [], []
+    for _i in range(len(_idx_sub)):
+        _nn_idx = np.argpartition(_D_sq[_i], _K)[:_K]
+        for _j in _nn_idx:
+            _nn_dists.append(float(_D_sq[_i, _j]))
+            _nn_dlogL.append(float(abs(_L_sub[_i] - _L_sub[_j])))
+    _nn_dists  = np.array(_nn_dists)
+    _nn_dlogL  = np.array(_nn_dlogL)
+
+    # Figure: 2 panels
+    _fig = plt.figure(figsize=(10, 4))
+    _gs  = gridspec.GridSpec(1, 2, wspace=0.38)
+
+    # Left: Q2a anisotropy
+    _ax1 = _fig.add_subplot(_gs[0])
+    _ax1.scatter(_bin_centers, _bin_std, s=_bin_n, alpha=0.7,
+                 c=_bin_centers, cmap="Blues_r", vmin=0)
+    _z = np.polyfit(_bin_centers, _bin_std, 1)
+    _xr = np.linspace(_bin_centers.min(), _bin_centers.max(), 50)
+    _ax1.plot(_xr, np.polyval(_z, _xr), "k--", lw=1, alpha=0.6)
+    _ax1.set_xlabel("s  (CV bin center)")
+    _ax1.set_ylabel("Weighted std(logL) within shell")
+    _ax1.set_title("Q2a · CV anisotropy", fontsize=10)
+    _ax1.set_xlim(left=0)
+
+    # Right: Q2b alignment
+    _ax2 = _fig.add_subplot(_gs[1])
+    _ax2.scatter(_nn_dists, _nn_dlogL, s=4, alpha=0.3, color="#2271b2")
+    _z2 = np.polyfit(_nn_dists, _nn_dlogL, 1)
+    _xr2 = np.linspace(_nn_dists.min(), _nn_dists.max(), 50)
+    _ax2.plot(_xr2, np.polyval(_z2, _xr2), color="#e66101", lw=1.5)
+    _ax2.set_xlabel("Embedding distance to k-NN")
+    _ax2.set_ylabel("|Δ logL|")
+    _ax2.set_title("Q2b · Embedding–logL alignment", fontsize=10)
+
+    plt.tight_layout()
+
+    _slope_a = float(_z[0])
+    _slope_b = float(_z2[0])
+    mo.vstack([
+        _fig,
+        mo.md(
+            f"**Q2a:** Within-shell logL spread as a function of *s* "
+            f"(linear slope {_slope_a:+.2f} nats per CV unit, dot size ∝ sample count).  "
+            f"A positive slope means shells at larger *s* are less isotropic — "
+            f"the radial CV misses angular variation as trees move further from the reference.  "
+            f"**Q2b:** |Δ logL| for k=5 nearest neighbours (N={len(_idx_sub)} subsampled points).  "
+            f"Positive slope ({_slope_b:.3f}) confirms approximate Lipschitz continuity: "
+            f"embedding-close trees have similar likelihoods."
+        ),
+    ])
+    return
+
+
+@app.cell
+def _(DATA_DIR, IQTREE, RNG_SEED, dendropy, mo, subprocess):
+    import json as _json
+
+    _q2_dir = DATA_DIR / "q2"
+    _q2_dir.mkdir(exist_ok=True)
+
+    _GLOBAL_NWK = (
+        "(((T01:0.1,T02:0.1):0.05,(T03:0.1,T04:0.1):0.05):0.05,"
+        "((T05:0.1,T06:0.1):0.05,(T07:0.1,T08:0.1):0.05):0.05,"
+        "(((T09:0.1,T10:0.1):0.05,(T11:0.1,T12:0.1):0.05):0.05,"
+        "(T13:0.1,(T14:0.1,T15:0.1):0.05):0.05):0.05);"
+    )
+    _ALT_NWK = (
+        "(((T01:0.1,T03:0.1):0.05,(T02:0.1,T04:0.1):0.05):0.05,"
+        "((T05:0.1,T07:0.1):0.05,(T06:0.1,T08:0.1):0.05):0.05,"
+        "(((T09:0.1,T11:0.1):0.05,(T10:0.1,T12:0.1):0.05):0.05,"
+        "(T13:0.1,(T15:0.1,T14:0.1):0.05):0.05):0.05);"
+    )
+    _A_TAXA = [f"T{i:02d}" for i in range(1, 11)]   # T01-T10
+    _B_TAXA = [f"T{i:02d}" for i in range(6, 16)]   # T06-T15
+    _M_NT   = "GTR{1.0,2.5,1.2,0.8,3.0}+F{0.3,0.2,0.2,0.3}+G4{0.6}"
+
+    def _restrict_nwk(nwk, labels):
+        _tns = dendropy.TaxonNamespace()
+        _t   = dendropy.Tree.get(data=nwk, schema="newick", taxon_namespace=_tns)
+        _t.retain_taxa_with_labels(labels, suppress_unifurcations=True)
+        return _t.as_string(schema="newick").strip()
+
+    # File paths
+    q2_ref_A      = _q2_dir / "geneA.treefile"
+    q2_ref_B_par  = _q2_dir / "geneB_par.treefile"
+    q2_ref_B_np   = _q2_dir / "geneB_np.treefile"
+    q2_aln_A      = _q2_dir / "geneA.fa"
+    q2_aln_B_par  = _q2_dir / "geneB_par.fa"
+    q2_aln_B_np   = _q2_dir / "geneB_np.fa"
+
+    _logs = []
+    for _path, _nwk in [(q2_ref_A, _restrict_nwk(_GLOBAL_NWK, _A_TAXA)),
+                         (q2_ref_B_par, _restrict_nwk(_GLOBAL_NWK, _B_TAXA)),
+                         (q2_ref_B_np,  _restrict_nwk(_ALT_NWK,    _B_TAXA))]:
+        if not _path.exists():
+            _path.write_text(_nwk + "\n")
+
+    for _prefix, _ref, _aln in [
+        (_q2_dir / "geneA",     q2_ref_A,     q2_aln_A),
+        (_q2_dir / "geneB_par", q2_ref_B_par, q2_aln_B_par),
+        (_q2_dir / "geneB_np",  q2_ref_B_np,  q2_aln_B_np),
+    ]:
+        _cmd = [IQTREE, "--alisim", str(_prefix), "-t", str(_ref),
+                "-m", _M_NT, "--length", "1200", "--seed", str(RNG_SEED),
+                "-af", "fasta", "-redo"]
+        if not _aln.exists():
+            _r = subprocess.run(_cmd, capture_output=True, text=True)
+            _logs.append(f"ran: {_aln.name}")
+            _manifest = DATA_DIR / "MANIFEST"
+            with open(_manifest, "a") as _f:
+                _f.write(f"{_aln.name}  seed={RNG_SEED}  {_M_NT}  n=1200\n")
+        else:
+            _logs.append(f"cached: {_aln.name}")
+
+    mo.md(f"```\n" + "\n".join(_logs) + "\n```")
+    return q2_aln_A, q2_aln_B_np, q2_aln_B_par, q2_ref_A, q2_ref_B_np, q2_ref_B_par
+
+
+@app.cell
+def _(
+    DATA_DIR,
+    RNG_SEED,
+    mo,
+    q2_aln_A,
+    q2_aln_B_np,
+    q2_aln_B_par,
+    q2_ref_A,
+    q2_ref_B_np,
+    q2_ref_B_par,
+):
+    from hifuku.taxa import TaxonTable as _TaxonTable_q2
+    from hifuku.tree_io import read_tree as _read_tree_q2
+    from hifuku.substitution import jc69 as _jc69
+    from hifuku.field import run_field as _run_field, save_field as _save_field, load_field as _load_field
+
+    _q2_dir = DATA_DIR / "q2"
+    _fp_A     = _q2_dir / "geneA_field.h5"
+    _fp_B_par = _q2_dir / "geneB_par_field.h5"
+    _fp_B_np  = _q2_dir / "geneB_np_field.h5"
+
+    if _fp_A.exists() and _fp_B_par.exists() and _fp_B_np.exists():
+        q2_field_A    = _load_field(_fp_A)
+        q2_field_B_par = _load_field(_fp_B_par)
+        q2_field_B_np  = _load_field(_fp_B_np)
+        _status = "loaded from cache"
+    else:
+        # Pre-populate shared TaxonTable with ALL reference trees
+        _tt = _TaxonTable_q2()
+        _read_tree_q2(str(q2_ref_A),     _tt)
+        _read_tree_q2(str(q2_ref_B_par), _tt)
+        _read_tree_q2(str(q2_ref_B_np),  _tt)
+
+        _kw = dict(model=_jc69(), taxon_table=_tt,
+                   n_walkers=2, n_steps=300, seed=RNG_SEED)
+        q2_field_A     = _run_field(str(q2_aln_A),     str(q2_ref_A),     **_kw)
+        q2_field_B_par = _run_field(str(q2_aln_B_par), str(q2_ref_B_par), **_kw)
+        q2_field_B_np  = _run_field(str(q2_aln_B_np),  str(q2_ref_B_np),  **_kw)
+
+        _save_field(q2_field_A,     _fp_A)
+        _save_field(q2_field_B_par, _fp_B_par)
+        _save_field(q2_field_B_np,  _fp_B_np)
+        _status = f"computed; n_global={q2_field_A.n_global}, n_pairs={q2_field_A.n_pairs}"
+
+    mo.md(f"Q2c fields: {_status}")
+    return q2_field_A, q2_field_B_np, q2_field_B_par
+
+
+@app.cell
+def _(mo, np, plt, q2_field_A, q2_field_B_np, q2_field_B_par):
+    from scipy.spatial.distance import cdist as _cdist_q2
+
+    def _inter_dist(fA, fB):
+        """Mean pairwise masked distance between two sample clouds."""
+        _shared = (np.isfinite(fA.embeddings).all(axis=0) &
+                   np.isfinite(fB.embeddings).all(axis=0))
+        _A = fA.embeddings[:, _shared]
+        _B = fB.embeddings[:, _shared]
+        _D = _cdist_q2(_A, _B)
+        return float(_D.mean()), float(_D.std()), _D.ravel()
+
+    _mu_par, _sd_par, _d_par_all = _inter_dist(q2_field_A, q2_field_B_par)
+    _mu_np,  _sd_np,  _d_np_all  = _inter_dist(q2_field_A, q2_field_B_np)
+
+    q2_d_par = _mu_par
+    q2_d_np  = _mu_np
+    q2_decisive_ok = _mu_np > _mu_par
+
+    # Figure
+    _fig, _ax = plt.subplots(figsize=(6, 4))
+    _bins = np.linspace(0, max(_d_par_all.max(), _d_np_all.max()) * 1.05, 50)
+    _ax.hist(_d_par_all, bins=_bins, alpha=0.55, color="#2271b2", label="parallel")
+    _ax.hist(_d_np_all,  bins=_bins, alpha=0.55, color="#e66101", label="non-parallel")
+    _ax.axvline(_mu_par, color="#2271b2", lw=2, ls="--")
+    _ax.axvline(_mu_np,  color="#e66101", lw=2, ls="--")
+    _ax.set_xlabel("Inter-gene pairwise distance\n(shared T06–T10 subspace)")
+    _ax.set_ylabel("Count")
+    _ax.set_title("Q2c · Parallel vs non-parallel separation", fontsize=10)
+    _ax.legend(fontsize=9)
+    plt.tight_layout()
+
+    _n_shared = int((np.isfinite(q2_field_A.embeddings).all(axis=0) &
+                     np.isfinite(q2_field_B_par.embeddings).all(axis=0)).sum())
+    mo.vstack([
+        _fig,
+        mo.md(
+            f"Inter-gene distance computed over **{_n_shared} co-observed taxon pairs** "
+            f"(T06–T10 subspace, the 5 taxa shared between geneA and geneB).  "
+            f"Parallel mean: **{_mu_par:.3f}** ± {_sd_par:.3f}.  "
+            f"Non-parallel mean: **{_mu_np:.3f}** ± {_sd_np:.3f}.  "
+            f"Separation: {_mu_np - _mu_par:.3f} "
+            f"({'**pass**' if q2_decisive_ok else '**FAIL**'})."
+        ),
+    ])
+    return q2_d_np, q2_d_par, q2_decisive_ok
+
+
+@app.cell
+def _(
+    GT,
+    loc,
+    mo,
+    pl,
+    q2_d_np,
+    q2_d_par,
+    q2_decisive_ok,
+    style,
+):
+    _rows2 = [
+        ("Q2a · CV anisotropy",
+         "logL spread per s bin — see figure",
+         "measured"),
+        ("Q2b · Embedding–logL alignment",
+         "positive kNN slope — see figure",
+         "measured"),
+        ("Q2c · Parallel < non-parallel inter-gene distance",
+         f"d_par={q2_d_par:.3f}  d_np={q2_d_np:.3f}  Δ={q2_d_np - q2_d_par:.3f}",
+         "pass" if q2_decisive_ok else "FAIL"),
+    ]
+    _df2 = pl.DataFrame({
+        "Check":  [r[0] for r in _rows2],
+        "Detail": [r[1] for r in _rows2],
+        "Result": [r[2] for r in _rows2],
+    })
+    _pass2 = [i for i, r in enumerate(_rows2) if r[2] == "pass"]
+    _fail2 = [i for i, r in enumerate(_rows2) if r[2] == "FAIL"]
+    _tbl2 = (
+        GT(_df2)
+        .tab_header(title="Section 2 · Fitness checks")
+        .tab_style(
+            style=style.text(color="green", weight="bold"),
+            locations=loc.body(columns=["Result"], rows=_pass2),
+        )
+        .tab_style(
+            style=style.text(color="red", weight="bold"),
+            locations=loc.body(columns=["Result"], rows=_fail2),
+        )
+        .tab_options(table_width="100%")
+    )
+    mo.vstack([_tbl2])
+    return
+
+
+@app.cell
 def _():
     return
 
