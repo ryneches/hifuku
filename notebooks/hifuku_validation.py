@@ -47,11 +47,18 @@ def _(Path):
     SHARED_DIR = DATA_DIR / "shared"
     SHARED_DIR.mkdir(parents=True, exist_ok=True)
     IQTREE     = "iqtree"
-    RNG_SEED    = 42
-    N_WALKERS   = 4
-    N_STEPS     = 128000
-    METAD_W     = 4.0   # Gaussian deposition height (nats); larger → faster bias build-up
-    METAD_GAMMA = 10.0  # well-tempered factor; larger → more aggressive exploration
+    RNG_SEED   = 42
+
+    # GPU metadynamics parameters
+    DEVICE      = "cuda"   # 'cpu' or 'cuda'
+    RECORD_MODE = "TREES"  # 'SCALARS', 'TREES', or 'FULL'
+    M           = 32       # chains; saturates ~48 SMs × 2 blocks/SM on a GB10
+    K           = 100      # steps per round (amortizes per-sync overhead)
+    N_ROUNDS    = 400      # rounds per chain; total samples = M × K × N_ROUNDS
+    # Bias grid
+    SIGMA_G     = 0.2      # Gaussian deposition width
+    DELTA_T     = 9.0      # well-tempering shift = kT × (gamma − 1); gamma=10 → delta_T=9
+    KBT         = 1.0      # temperature in logL units
 
     # Gene specs: (name, taxa_labels, (n_nni, nni_seed, blen_scale))
     # The triplet encodes the topological perturbation applied to the global tree
@@ -64,14 +71,18 @@ def _(Path):
     ]
     return (
         DATA_DIR,
+        DELTA_T,
+        DEVICE,
         GENE_SPECS,
         IQTREE,
-        METAD_GAMMA,
-        METAD_W,
-        N_STEPS,
-        N_WALKERS,
+        K,
+        KBT,
+        M,
+        N_ROUNDS,
+        RECORD_MODE,
         RNG_SEED,
         SHARED_DIR,
+        SIGMA_G,
     )
 
 
@@ -208,9 +219,11 @@ def _(mo):
     Simulation outputs are written to `notebooks/data/shared/` and are idempotent:
     if the FASTA file already exists the simulation step is skipped.
 
-    **Metadynamics runs.** Four walkers, 800 steps each, LG model (no Gamma
-    rate heterogeneity: the field explores topology and branch lengths, and the
+    **Metadynamics runs.** GPU path (numba.cuda): M=32 chains, K=100 steps/round,
+    400 rounds; total 1.28 M samples per gene.  LG model (no Gamma rate
+    heterogeneity: the field explores topology and branch lengths, and the
     rate-heterogeneity approximation is sufficient for demonstrating the method).
+    Well-tempering: delta_T=9 (equivalent to gamma=10 at kT=1), sigma_G=0.2.
     Runs are idempotent; if the HDF5 field file already exists it is loaded
     rather than recomputed.
     """)
@@ -335,13 +348,17 @@ def _(
 
 @app.cell
 def _(
+    DELTA_T,
+    DEVICE,
     GENE_SPECS,
-    METAD_GAMMA,
-    METAD_W,
-    N_STEPS,
-    N_WALKERS,
+    K,
+    KBT,
+    M,
+    N_ROUNDS,
+    RECORD_MODE,
     RNG_SEED,
     SHARED_DIR,
+    SIGMA_G,
     gene_aln_paths,
     gene_tree_paths,
     mo,
@@ -370,15 +387,19 @@ def _(
                 str(gene_tree_paths[_name]),
                 model=_lg(),
                 taxon_table=_tt,
-                n_walkers=N_WALKERS,
-                n_steps=N_STEPS,
+                device=DEVICE,
+                M=M,
+                K=K,
+                n_rounds=N_ROUNDS,
                 seed=RNG_SEED,
-                w=METAD_W,
-                gamma=METAD_GAMMA,
+                sigma_G=SIGMA_G,
+                delta_T=DELTA_T,
+                kT=KBT,
+                record_mode=RECORD_MODE,
             )
             _save_field(_field, _fp)
             gene_fields[_name] = _field
-            _logs.append(f"computed {_fp.name}  n_global={_field.n_global}")
+            _logs.append(f"computed {_fp.name}  n_global={_field.n_global}  n_samples={_field.n_samples:,}")
     mo.md("```\n" + "\n".join(_logs) + "\n```")
     return (gene_fields,)
 
@@ -433,7 +454,7 @@ def _(mo):
 
 
 @app.cell
-def _(GENE_SPECS, N_STEPS, gene_fields, mo, np, plt):
+def _(GENE_SPECS, K, M, N_ROUNDS, gene_fields, mo, np, plt):
     _THRESH_NAT  = 1.0   # convergence gate: ΔF_max must be below this
     _NBINS       = 40
     _MIN_CT      = 3     # minimum raw sample count per bin
@@ -465,18 +486,20 @@ def _(GENE_SPECS, N_STEPS, gene_fields, mo, np, plt):
     _gate = {}
 
     for _row, _name in enumerate(_names):
-        _fld   = gene_fields[_name]
-        _s     = _fld.s_history
-        _w     = _fld.weights
-        _bias  = _fld.bias_history   # per-sample, step-major (n_steps × n_walkers)
-        # Use the field's own metadata — cached files may differ from current N_STEPS
-        _n_st  = _fld.n_steps
-        _n_wlk = _fld.n_walkers
-        _stale = _n_st != N_STEPS
+        _fld    = gene_fields[_name]
+        _s      = _fld.s_history
+        _w      = _fld.weights
+        _bias   = _fld.bias_history   # flat (M × n_rounds × K), chain-major order
+        _n_rnd  = _fld.n_rounds       # rounds per chain
+        _n_wlk  = _fld.M             # chains
+        _K      = _fld.K              # steps per round
+        # Flag if cached file has different params than current config
+        _stale  = (_n_rnd != N_ROUNDS) or (_n_wlk != M) or (_K != K)
 
-        # Quarter boundaries (step indices)
-        _q2 = (_n_st // 2) * _n_wlk   # end of burn-in  / start of Q3
-        _q3 = (3 * _n_st // 4) * _n_wlk  # end of Q3 / start of Q4
+        # Quarter boundaries: split the flat trajectory by sample count
+        _n_total = _fld.n_samples
+        _q2 = _n_total // 2          # end of burn-in / start of Q3
+        _q3 = 3 * _n_total // 4     # end of Q3 / start of Q4
 
         _bins = np.linspace(0, _s.max() * 1.02, _NBINS + 1)
         _bc   = (_bins[:-1] + _bins[1:]) / 2
@@ -501,28 +524,30 @@ def _(GENE_SPECS, N_STEPS, gene_fields, mo, np, plt):
         _ax0.set_xlabel("s")
         _ax0.set_ylabel("F(s)  [nat]")
         _ax0.legend(fontsize=8)
-        _stale_note = f"  [cached {_n_st}-step file]" if _stale else ""
+        _stale_note = f"  [cached {_n_wlk}M×{_n_rnd}rnd×{_K}K run]" if _stale else ""
         _lbl = f"{'pass' if _ok else 'FAIL'}  ΔF_max = {_dFmax:.2f} nat{_stale_note}"
         _ax0.set_title(f"{_name}  —  {_lbl}", fontsize=9,
                        color="#228833" if _ok else "#cc3311")
 
         # Right: per-step mean bias with burn-in and Q3/Q4 regions marked
-        _ax1   = _axes[_row, 1]
-        _b_mat = _bias.reshape(_n_st, _n_wlk)
-        _b_mu  = _b_mat.mean(axis=1)
-        _steps = np.arange(_n_st)
-        _q2_step = _n_st // 2
-        _q3_step = 3 * _n_st // 4
+        # GPU samples are chain-major; reshape (M, n_rounds*K) then mean over chains.
+        _ax1       = _axes[_row, 1]
+        _spc       = _n_rnd * _K      # steps per chain
+        _b_mat     = _bias.reshape(_n_wlk, _spc)
+        _b_mu      = _b_mat.mean(axis=0)
+        _steps     = np.arange(_spc)
+        _q2_step   = _spc // 2
+        _q3_step   = 3 * _spc // 4
         # Shade regions
         _ax1.axvspan(0,        _q2_step, alpha=0.07, color="#888888", label="burn-in (Q1+Q2)")
         _ax1.axvspan(_q2_step, _q3_step, alpha=0.12, color="#2271b2", label="Q3")
-        _ax1.axvspan(_q3_step, _n_st,    alpha=0.12, color="#e66101", label="Q4")
+        _ax1.axvspan(_q3_step, _spc,     alpha=0.12, color="#e66101", label="Q4")
         _ax1.plot(_steps, _b_mu, lw=0.6, color="#333333", alpha=0.5)
-        _win  = max(10, _n_st // 20)
+        _win  = max(10, _spc // 20)
         _roll = np.convolve(_b_mu, np.ones(_win) / _win, mode="valid")
         _ax1.plot(np.arange(_win // 2, _win // 2 + len(_roll)), _roll,
                   lw=2, color="#333333", label=f"{_win}-step rolling mean")
-        _ax1.set_xlabel("Step")
+        _ax1.set_xlabel("Step (within-chain)")
         _ax1.set_ylabel("Bias  [nat]")
         _ax1.set_title(f"{_name}  —  bias saturation", fontsize=9)
         _ax1.legend(fontsize=7, ncol=2)
@@ -533,7 +558,7 @@ def _(GENE_SPECS, N_STEPS, gene_fields, mo, np, plt):
         mo.md(
             "**Convergence gate** (ΔF_max < 1 nat):  " +
             ";  ".join(f"{n} = {v:.2f} nat" for n, v in _gate.items()) +
-            f".  Overall: **{'all pass' if _all_pass else 'FAIL — increase N_STEPS and delete cached field files'}**"
+            f".  Overall: **{'all pass' if _all_pass else 'FAIL — increase N_ROUNDS and delete cached field files'}**"
         ),
     ])
     return
@@ -552,8 +577,10 @@ def _(GENE_SPECS, SHARED_DIR, gene_fields, h5py, np):
     with h5py.File(_h5_path, "r") as _fh:
         _aln_path_str  = str(_fh.attrs["alignment_path"])
         _tree_path_str = str(_fh.attrs["ref_tree_path"])
-        n_walkers  = int(_fh.attrs["n_walkers"])
-        n_steps    = int(_fh.attrs["n_steps"])
+        # v2 schema uses M/K/n_rounds; v1 used n_walkers/n_steps
+        n_walkers  = int(_fh.attrs.get("M", _fh.attrs.get("n_walkers", 1)))
+        n_K        = int(_fh.attrs.get("K", 1))
+        n_steps    = int(_fh.attrs.get("n_rounds", _fh.attrs.get("n_steps", 1)))
         seed_h5    = int(_fh.attrs["seed"])
         n_global   = int(_fh.attrs["n_global"])
         fe_centers = _fh["free_energy/centers"][:]
@@ -561,7 +588,6 @@ def _(GENE_SPECS, SHARED_DIR, gene_fields, h5py, np):
         s_history  = _fh["samples/s"][:]
         logL_hist  = _fh["samples/logL"][:]
         accepted   = _fh["samples/accepted"][:]
-        embeddings = _fh["samples/embeddings"][:]
         weights    = _fh["samples/weights"][:]
 
     acc_rate  = float(accepted.mean() * 100)
@@ -609,6 +635,7 @@ def _(GENE_SPECS, SHARED_DIR, gene_fields, h5py, np):
         n_global,
         n_parsimony_informative,
         n_sites,
+        n_K,
         n_steps,
         n_walkers,
         ref_tree_newick,
@@ -630,6 +657,7 @@ def _(
     mo,
     n_constant_sites,
     n_global,
+    n_K,
     n_parsimony_informative,
     n_sites,
     n_steps,
@@ -700,8 +728,10 @@ def _(
         ("Dataset", "True tree",             "Known; restricted from global 30-taxon coalescent tree"),
         ("Dataset", "Taxa",                  str(n_global)),
         ("Run",     "Reference tree",        tree_name),
-        ("Run",     "Walkers",               str(n_walkers)),
-        ("Run",     "Steps / walker",        str(n_steps)),
+        ("Run",     "Chains (M)",             str(n_walkers)),
+        ("Run",     "Steps / round (K)",     str(n_K)),
+        ("Run",     "Rounds",                str(n_steps)),
+        ("Run",     "Total samples",         f"{n_walkers * n_K * n_steps:,}"),
         ("Run",     "Seed",                  str(seed_h5)),
         ("Run",     "Acceptance rate",       f"{acc_rate:.1f}%"),
         ("Run",     "F(s) well minimum",     f"s = {fe_s_min:.2f}"),
@@ -739,6 +769,7 @@ def _(
     fe_values,
     gridspec,
     mo,
+    n_K,
     n_steps,
     n_walkers,
     np,
@@ -770,16 +801,18 @@ def _(
     _ax1.set_xlim(left=0)
     _ax1.set_ylim(bottom=0)
 
-    # Walker trajectories
+    # Chain trajectories (GPU: samples are chain-major)
     _ax2 = _fig.add_subplot(_gs[1])
     _clr = plt.cm.tab10.colors
+    _spc = n_steps * n_K   # steps per chain = n_rounds × K
     for _w in range(n_walkers):
-        _sl = slice(_w * n_steps, (_w + 1) * n_steps)
-        _ax2.plot(np.arange(n_steps), s_history[_sl],
-                  lw=0.7, alpha=0.85, color=_clr[_w], label=f"walker {_w}")
-    _ax2.set_xlabel("Step")
+        _sl = slice(_w * _spc, (_w + 1) * _spc)
+        _ax2.plot(np.arange(_spc), s_history[_sl],
+                  lw=0.7, alpha=0.85, color=_clr[_w % len(_clr)],
+                  label=f"chain {_w}")
+    _ax2.set_xlabel("Step (within-chain)")
     _ax2.set_ylabel("s")
-    _ax2.set_title("Walker trajectories", fontsize=10)
+    _ax2.set_title("Chain trajectories", fontsize=10)
     _ax2.legend(fontsize=7)
 
     _fig.suptitle("geneA worked example", fontsize=11)
@@ -1289,12 +1322,17 @@ def _(mo):
 
 @app.cell
 def _(gene_fields):
-    _fA       = gene_fields["geneA"]
-    q2_embeddings = _fA.embeddings
-    q2_logL       = _fA.logL
-    q2_s          = _fA.s_history
-    q2_weights    = _fA.weights
-    return q2_embeddings, q2_logL, q2_s, q2_weights
+    _fA           = gene_fields["geneA"]
+    q2_embeddings = _fA.embeddings          # (n_accepted, n_pairs) for TREES mode
+    q2_logL       = _fA.logL               # (n_samples,) full trajectory
+    q2_s          = _fA.s_history          # (n_samples,)
+    q2_weights    = _fA.weights            # (n_samples,)
+    # logL aligned to accepted trees — used by Q2b kNN analysis
+    if _fA.accepted_indices is not None and q2_embeddings is not None:
+        q2_logL_accepted = _fA.logL[_fA.accepted_indices]
+    else:
+        q2_logL_accepted = _fA.logL        # SCALARS fallback: full trajectory
+    return q2_embeddings, q2_logL, q2_logL_accepted, q2_s, q2_weights
 
 
 @app.cell
@@ -1307,6 +1345,7 @@ def _(
     plt,
     q2_embeddings,
     q2_logL,
+    q2_logL_accepted,
     q2_s,
     q2_weights,
 ):
@@ -1321,7 +1360,7 @@ def _(
         len(q2_embeddings), size=min(_MAX_SAMP, len(q2_embeddings)), replace=False
     )
     _E_sub = q2_embeddings[_idx_sub]
-    _L_sub = q2_logL[_idx_sub]
+    _L_sub = q2_logL_accepted[_idx_sub]
     # Keep only columns where every selected sample has a finite value
     _finite_cols = np.isfinite(_E_sub).all(axis=0)
     _E_fin = _E_sub[:, _finite_cols]
