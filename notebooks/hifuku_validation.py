@@ -1,6 +1,6 @@
 import marimo
 
-__generated_with = "0.22.5"
+__generated_with = "0.23.9"
 app = marimo.App(width="medium")
 
 
@@ -54,7 +54,7 @@ def _(Path):
     RECORD_MODE = "TREES"  # 'SCALARS', 'TREES', or 'FULL'
     M           = 32       # chains; saturates ~48 SMs × 2 blocks/SM on a GB10
     K           = 100      # steps per round (amortizes per-sync overhead)
-    N_ROUNDS    = 400      # rounds per chain; total samples = M × K × N_ROUNDS
+    N_ROUNDS    = 50       # rounds per chain; total samples = M × K × N_ROUNDS
     # Bias grid
     SIGMA_G     = 0.2      # Gaussian deposition width
     DELTA_T     = 9.0      # well-tempering shift = kT × (gamma − 1); gamma=10 → delta_T=9
@@ -631,11 +631,11 @@ def _(GENE_SPECS, SHARED_DIR, gene_fields, h5py, np):
         fe_f_ref,
         fe_s_min,
         fe_values,
+        n_K,
         n_constant_sites,
         n_global,
         n_parsimony_informative,
         n_sites,
-        n_K,
         n_steps,
         n_walkers,
         ref_tree_newick,
@@ -655,9 +655,9 @@ def _(
     fe_s_min,
     loc,
     mo,
+    n_K,
     n_constant_sites,
     n_global,
-    n_K,
     n_parsimony_informative,
     n_sites,
     n_steps,
@@ -1657,11 +1657,6 @@ def _(GT, loc, mo, pl, q2_d_ab, q2_d_ac, q2_d_bc, q2_tri_ok, style):
         .tab_options(table_width="100%")
     )
     mo.vstack([_tbl2])
-    return
-
-
-@app.cell
-def _():
     return
 
 

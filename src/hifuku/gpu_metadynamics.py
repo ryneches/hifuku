@@ -58,11 +58,15 @@ def _recompute_p_mat_device(
 ):
     """Recompute P_mat[m, k, i, j] from edge_len[m, k]. Thread 0 only."""
     t = numba.float64(edge_len[m, k])
+    # Precompute exp(eigvals * t) once per call: O(n_states) instead of O(n_states^3) exp() calls.
+    tmp = cuda.local.array(20, numba.float64)
+    for ll in range(n_states):
+        tmp[ll] = math.exp(eigvals[ll] * t)
     for i in range(n_states):
         for j in range(n_states):
             acc = numba.float64(0.0)
             for ll in range(n_states):
-                acc += U[i, ll] * math.exp(eigvals[ll] * t) * U[j, ll]
+                acc += U[i, ll] * tmp[ll] * U[j, ll]
             P_mat[m, k, i, j] = numba.float32(acc * inv_sqrt_pi[i] * sqrt_pi[j])
 
 
