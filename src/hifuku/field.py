@@ -281,6 +281,13 @@ def run_field(
     -------
     LikelihoodField with n_samples = M * n_rounds * K samples.
     """
+    if record_mode not in ("SCALARS",):
+        raise NotImplementedError(
+            f"record_mode={record_mode!r}: only 'SCALARS' is implemented. "
+            "'TREES' and 'FULL' are reserved in the HDF5 schema v2 but "
+            "their implementation is deferred (see SCALEABLE_SPEC.md)."
+        )
+
     alignment_path = str(Path(alignment_path).resolve())
     ref_tree_path = str(Path(ref_tree_path).resolve())
 

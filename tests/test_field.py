@@ -123,6 +123,35 @@ class TestLikelihoodField:
         assert f.n_steps == 4
         assert f.seed == 7
 
+    def test_v2_schema_version(self, tmp_path):
+        f = _tiny_field(tmp_path)
+        assert f.schema_version == 2
+
+    def test_v2_M_K_n_rounds(self, tmp_path):
+        f = _tiny_field(tmp_path)
+        assert f.M == 1         # n_walkers=1
+        assert f.K == 1         # CPU path always K=1
+        assert f.n_rounds == 4  # n_steps=4
+
+    def test_v2_chain_id_cpu_is_minus_one(self, tmp_path):
+        """CPU path stores chain_id=-1 for every sample."""
+        f = _tiny_field(tmp_path)
+        assert f.chain_id is not None
+        assert f.chain_id.dtype == np.int32
+        assert len(f.chain_id) == f.n_samples
+        assert np.all(f.chain_id == -1)
+
+    def test_v2_provenance_dict(self, tmp_path):
+        """provenance attribute must be a dict with at least created_at."""
+        f = _tiny_field(tmp_path)
+        assert f.provenance is not None
+        assert isinstance(f.provenance, dict)
+        assert "created_at" in f.provenance
+
+    def test_v2_record_mode(self, tmp_path):
+        f = _tiny_field(tmp_path)
+        assert f.record_mode == "SCALARS"
+
 
 # ---------------------------------------------------------------------------
 # TestSaveLoad - HDF5 roundtrip
@@ -164,17 +193,6 @@ class TestSaveLoad:
         g = load_field(path)
         np.testing.assert_array_equal(np.isnan(f.fe_values), np.isnan(g.fe_values))
 
-    def test_roundtrip_provenance(self, tmp_path):
-        f = _tiny_field(tmp_path)
-        path = tmp_path / "field.h5"
-        save_field(f, path)
-        g = load_field(path)
-        assert g.alignment_path == f.alignment_path
-        assert g.ref_tree_path == f.ref_tree_path
-        assert g.n_walkers == f.n_walkers
-        assert g.n_steps == f.n_steps
-        assert g.seed == f.seed
-
     def test_file_is_hdf5(self, tmp_path):
         import h5py
         f = _tiny_field(tmp_path)
@@ -185,6 +203,106 @@ class TestSaveLoad:
             assert "free_energy" in hf
             assert "bias_grid" in hf
             assert "namespace" in hf
+
+    def test_schema_version_attr_v2(self, tmp_path):
+        import h5py
+        f = _tiny_field(tmp_path)
+        path = tmp_path / "field.h5"
+        save_field(f, path)
+        with h5py.File(path, "r") as hf:
+            assert int(hf.attrs["schema_version"]) == 2
+
+    def test_v2_M_K_n_rounds_attrs(self, tmp_path):
+        import h5py
+        f = _tiny_field(tmp_path)
+        path = tmp_path / "field.h5"
+        save_field(f, path)
+        with h5py.File(path, "r") as hf:
+            assert int(hf.attrs["M"]) == 1
+            assert int(hf.attrs["K"]) == 1
+            assert int(hf.attrs["n_rounds"]) == 4
+
+    def test_provenance_group_written(self, tmp_path):
+        import h5py
+        f = _tiny_field(tmp_path)
+        path = tmp_path / "field.h5"
+        save_field(f, path)
+        with h5py.File(path, "r") as hf:
+            assert "provenance" in hf
+            assert "created_at" in hf["provenance"].attrs
+            assert "hostname" in hf["provenance"].attrs
+
+    def test_chain_id_dataset_written(self, tmp_path):
+        import h5py
+        f = _tiny_field(tmp_path)
+        path = tmp_path / "field.h5"
+        save_field(f, path)
+        with h5py.File(path, "r") as hf:
+            assert "samples/chain_id" in hf
+            chain_id = hf["samples/chain_id"][:]
+            assert chain_id.dtype == np.int32
+            assert len(chain_id) == f.n_samples
+
+    def test_roundtrip_chain_id(self, tmp_path):
+        f = _tiny_field(tmp_path)
+        path = tmp_path / "field.h5"
+        save_field(f, path)
+        g = load_field(path)
+        assert g.chain_id is not None
+        np.testing.assert_array_equal(f.chain_id, g.chain_id)
+
+    def test_roundtrip_schema_version(self, tmp_path):
+        f = _tiny_field(tmp_path)
+        path = tmp_path / "field.h5"
+        save_field(f, path)
+        g = load_field(path)
+        assert g.schema_version == 2
+
+    def test_roundtrip_M_K_n_rounds(self, tmp_path):
+        f = _tiny_field(tmp_path)
+        path = tmp_path / "field.h5"
+        save_field(f, path)
+        g = load_field(path)
+        assert g.M == f.M
+        assert g.K == f.K
+        assert g.n_rounds == f.n_rounds
+
+    def test_roundtrip_provenance(self, tmp_path):
+        f = _tiny_field(tmp_path)
+        path = tmp_path / "field.h5"
+        save_field(f, path)
+        g = load_field(path)
+        assert g.alignment_path == f.alignment_path
+        assert g.ref_tree_path == f.ref_tree_path
+        assert g.n_walkers == f.n_walkers
+        assert g.n_steps == f.n_steps
+        assert g.seed == f.seed
+        assert g.provenance is not None
+        assert "created_at" in g.provenance
+
+
+# ---------------------------------------------------------------------------
+# TestRecordModeGuard
+
+@datasets_required
+class TestRecordModeGuard:
+    """record_mode != 'SCALARS' must raise NotImplementedError immediately."""
+
+    def test_trees_mode_raises(self):
+        with pytest.raises(NotImplementedError, match="TREES"):
+            run_field(
+                str(_MIN / "min.fa"), str(_MIN / "min.ref.treefile"),
+                model=jc69(), n_walkers=1, n_steps=1, seed=0,
+                record_mode="TREES",
+            )
+
+    def test_full_mode_raises(self):
+        with pytest.raises(NotImplementedError, match="FULL"):
+            run_field(
+                str(_MIN / "min.fa"), str(_MIN / "min.ref.treefile"),
+                model=jc69(), n_walkers=1, n_steps=1, seed=0,
+                record_mode="FULL",
+            )
 
 
 # ---------------------------------------------------------------------------

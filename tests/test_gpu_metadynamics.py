@@ -448,3 +448,270 @@ class TestRunChainsAcceptReject:
         diffs = np.diff(flat, axis=1)
         has_decrease = np.any(diffs < -1e-10)
         assert has_decrease, "No downhill MH steps observed (all moves appear greedy)"
+
+
+# ---------------------------------------------------------------------------
+# CPU / GPU cross-validation
+
+def _make_cross_val_fixtures(M: int = 4):
+    """Build matching fixtures for CPU/GPU cross-validation."""
+    tt, tree = _make_tt_and_tree()
+    anchor = AnchorTree(tree)
+    aln = _make_alignment_4tax(tt)
+    model = jc69()
+    trees = [tree] * M
+    ct = init_chain_trees(trees, anchor, global_seed=42, alignment=aln, model=model)
+    return ct, anchor, aln, model, tree, tt
+
+
+class TestCPUGPUCrossValidation:
+    """
+    Validates that the GPU kernel implements the same algorithm as the CPU path.
+
+    Because the two paths use different RNG implementations (xorshift128+ on GPU
+    vs NumPy Generator on CPU), step-by-step trajectory agreement is not expected.
+    The tests instead verify that statistical properties of both paths are
+    consistent: same initial state, same logL range, non-degenerate acceptance,
+    and non-zero CV exploration.
+    """
+
+    def setup_method(self):
+        _require_cuda()
+
+    def test_initial_logL_identical(self):
+        """GPU initial log_L must equal CPU Felsenstein on the same tree."""
+        ct, anchor, aln, model, tree, tt = _make_cross_val_fixtures(M=1)
+        cpu_ll = float(cpu_log_likelihood(tree, aln, model))
+        gpu_ll = float(ct.log_L.copy_to_host()[0])
+        assert abs(gpu_ll - cpu_ll) < 1e-4, (
+            f"Initial logL mismatch: GPU={gpu_ll:.6f}, CPU={cpu_ll:.6f}"
+        )
+
+    def test_gpu_explores_nonzero_cv(self):
+        """GPU path must move to s > 0 from the reference tree within N steps."""
+        from hifuku.gpu_metadynamics import run_chains
+
+        ct, anchor, aln, model, tree, tt = _make_cross_val_fixtures(M=4)
+        result = run_chains(
+            ct, anchor, model,
+            n_rounds=10, K=10,
+            n_bins=50, s_min=0.0, s_max=5.0,
+            sigma_G=0.2, delta_T=2.0,
+            weights=aln.weights.astype(np.float64),
+        )
+        gpu_s = result["traj_s"].ravel()
+        assert np.any(gpu_s > 0.01), (
+            "GPU never moved from reference tree (all s == 0)"
+        )
+
+    def test_cpu_gpu_logL_range_plausible(self):
+        """
+        Both GPU and CPU trajectories must stay in a plausible logL range.
+
+        Starting logL L0 is computed on the same tree by both paths. After N
+        steps, neither path should ever record logL < L0 - 40 (which would
+        indicate broken rollback or a reversed MH sign that accepts wildly
+        bad trees). Both paths should also reach logL > L0 + 1 at least once,
+        confirming uphill moves do get accepted.
+
+        This test catches the primary classes of kernel correctness bugs
+        (reversed MH sign, broken rollback, wrong Felsenstein) without
+        requiring identical RNG sequences between the two paths.
+        """
+        import math as _math
+        from hifuku.gpu_metadynamics import run_chains
+        from hifuku.moves import branch_scale_move, branch_slide_move, nni_move
+        from hifuku.metadynamics import BiasGrid
+        from hifuku.embedding import collective_variable, embed
+        from hifuku.pruning import log_likelihood as _cpu_ll
+
+        M, n_rounds, K = 1, 30, 5
+        sigma_G, delta_T, kB_T = 0.2, 2.0, 1.0
+        n_bins, s_min, s_max = 50, 0.0, 5.0
+
+        ct, anchor, aln, model, tree, tt = _make_cross_val_fixtures(M=M)
+        initial_ll = float(_cpu_ll(tree, aln, model))
+
+        # ---- GPU path ----
+        result = run_chains(
+            ct, anchor, model,
+            n_rounds=n_rounds, K=K,
+            n_bins=n_bins, s_min=s_min, s_max=s_max,
+            sigma_G=sigma_G, delta_T=delta_T, kB_T=kB_T,
+            weights=aln.weights.astype(np.float64),
+        )
+        gpu_logL = result["traj_log_L"].ravel()
+
+        # ---- CPU path (inline loop, same bias params) ----
+        n_total = n_rounds * K
+        cpu_logL = np.empty(n_total, dtype=np.float64)
+        bias = BiasGrid(
+            s_min=s_min, s_max=s_max, n_bins=n_bins,
+            sigma=sigma_G, w=1.0, gamma=1.0 + delta_T / kB_T, kT=kB_T,
+        )
+        ref_emb = embed(tree, tt)
+        cpu_tree = tree
+        cpu_ll_val = float(_cpu_ll(cpu_tree, aln, model))
+        cpu_s = float(collective_variable(cpu_tree, ref_emb, tt))
+        rng = np.random.default_rng(0)
+        move_fns = [nni_move, branch_slide_move, branch_scale_move]
+        probs = np.array([0.35, 0.60, 0.05])
+
+        for i in range(n_total):
+            idx = int(rng.choice(3, p=probs))
+            fn = move_fns[idx]
+            if fn is branch_scale_move:
+                new_tree, log_hr = fn(cpu_tree, tt, rng, width=0.2)
+            elif fn is branch_slide_move:
+                new_tree, log_hr = fn(cpu_tree, tt, rng, sigma=0.01)
+            else:
+                new_tree, log_hr = fn(cpu_tree, tt, rng)
+
+            if new_tree is not None and _math.isfinite(log_hr):
+                new_ll = float(_cpu_ll(new_tree, aln, model))
+                new_s = float(collective_variable(new_tree, ref_emb, tt))
+                V_curr = bias.bias_at(cpu_s)
+                V_new = bias.bias_at(new_s)
+                dT = bias.delta_T
+                log_alpha = (new_ll - cpu_ll_val) + (V_new - V_curr) / dT + log_hr
+                u = float(rng.random())
+                if u > 0 and _math.log(u) < log_alpha:
+                    cpu_tree, cpu_ll_val, cpu_s = new_tree, new_ll, new_s
+
+            bias.deposit(cpu_s)
+            cpu_logL[i] = cpu_ll_val
+
+        floor = initial_ll - 40.0
+        assert float(gpu_logL.min()) > floor, (
+            f"GPU logL dropped to {gpu_logL.min():.2f}, below floor {floor:.2f}; "
+            "suggests broken rollback or reversed MH sign"
+        )
+        assert float(cpu_logL.min()) > floor, (
+            f"CPU logL dropped to {cpu_logL.min():.2f}, below floor {floor:.2f}; "
+            "suggests CPU reference implementation bug"
+        )
+        # At least one step in each path should reach logL > initial + 1
+        # (confirming uphill moves get accepted on a 4-taxon tree)
+        assert float(gpu_logL.max()) > initial_ll + 1.0, (
+            f"GPU never improved past initial logL {initial_ll:.2f}"
+        )
+        assert float(cpu_logL.max()) > initial_ll + 1.0, (
+            f"CPU never improved past initial logL {initial_ll:.2f}"
+        )
+
+    def test_gpu_acceptance_rate_nondegenerate(self):
+        """GPU acceptance rate over N steps must be strictly between 0 and 1."""
+        from hifuku.gpu_metadynamics import run_chains
+
+        ct, anchor, aln, model, tree, tt = _make_cross_val_fixtures(M=4)
+        result = run_chains(
+            ct, anchor, model,
+            n_rounds=10, K=10,
+            n_bins=50, s_min=0.0, s_max=5.0,
+            sigma_G=0.1, delta_T=1.0,
+            weights=aln.weights.astype(np.float64),
+        )
+        flat = result["traj_log_L"].reshape(4, -1)
+        n_changed = int(np.sum(np.abs(np.diff(flat, axis=1)) > 1e-10))
+        n_total = flat.shape[0] * (flat.shape[1] - 1)
+        acc = n_changed / n_total
+        assert 0.0 < acc < 1.0, f"Degenerate acceptance rate: {acc:.3f}"
+
+
+# ---------------------------------------------------------------------------
+# AA (20-state) kernel
+
+def _make_alignment_4tax_aa(tt: TaxonTable) -> "Alignment":
+    """Minimal 4-taxon AA alignment (4 patterns)."""
+    from hifuku.taxa import AlignmentIndex
+
+    # 4 taxa × 4 patterns, 20 possible states (0–19).  Diverse enough that
+    # at least a few states differ across taxa so the likelihood is non-trivial.
+    patterns = np.array([
+        [ 0,  1,  2,  3],   # all different
+        [ 4,  4,  5,  5],   # two pairs
+        [ 6,  7,  6,  7],   # alternating
+        [10, 10, 10, 10],   # constant
+    ], dtype=np.uint8)
+    weights = np.array([2, 2, 2, 2], dtype=np.int32)
+    idx = AlignmentIndex(tt, ["A", "B", "C", "D"])
+    return Alignment(seq_type="AA", index=idx, patterns=patterns,
+                     weights=weights, n_sites=8)
+
+
+class TestRunChainsAA:
+    """Smoke tests for the 20-state (AA) GPU kernel."""
+
+    def setup_method(self):
+        _require_cuda()
+
+    def _make_ct_aa(self, M: int = 2):
+        from hifuku.substitution import lg
+        tt, tree = _make_tt_and_tree()
+        anchor = AnchorTree(tree)
+        aln = _make_alignment_4tax_aa(tt)
+        model = lg()
+        trees = [tree] * M
+        ct = init_chain_trees(trees, anchor, global_seed=5, alignment=aln, model=model)
+        return ct, anchor, aln, model, tree
+
+    def test_run_chains_aa_shape(self):
+        """run_chains with AA model returns correct output shapes."""
+        from hifuku.gpu_metadynamics import run_chains
+
+        ct, anchor, aln, model, tree = self._make_ct_aa(M=2)
+        result = run_chains(
+            ct, anchor, model,
+            n_rounds=3, K=5,
+            n_bins=50, s_min=0.0, s_max=5.0,
+            sigma_G=0.1, delta_T=1.0,
+            weights=aln.weights.astype(np.float64),
+        )
+        assert result["traj_s"].shape == (2, 3, 5)
+        assert result["traj_log_L"].shape == (2, 3, 5)
+        assert result["traj_bias"].shape == (2, 3, 5)
+        assert result["bias_grid"].shape == (50,)
+
+    def test_run_chains_aa_initial_logL_matches_cpu(self):
+        """AA run: initial log_L must match cpu_log_likelihood."""
+        from hifuku.gpu_metadynamics import run_chains
+
+        ct, anchor, aln, model, tree = self._make_ct_aa(M=2)
+        cpu_ll = float(cpu_log_likelihood(tree, aln, model))
+        gpu_ll = ct.log_L.copy_to_host()
+        for m in range(2):
+            assert abs(gpu_ll[m] - cpu_ll) < 1e-3, (
+                f"Chain {m}: GPU={gpu_ll[m]:.4f}, CPU={cpu_ll:.4f}"
+            )
+
+    def test_run_chains_aa_logL_finite(self):
+        """All traj_log_L values must be finite for a valid AA alignment."""
+        from hifuku.gpu_metadynamics import run_chains
+
+        ct, anchor, aln, model, tree = self._make_ct_aa(M=2)
+        result = run_chains(
+            ct, anchor, model,
+            n_rounds=3, K=10,
+            n_bins=50, s_min=0.0, s_max=5.0,
+            sigma_G=0.1, delta_T=1.0,
+            weights=aln.weights.astype(np.float64),
+        )
+        assert np.all(np.isfinite(result["traj_log_L"])), (
+            "Non-finite log_L in AA trajectory"
+        )
+
+    def test_run_chains_aa_accepts_some(self):
+        """AA kernel must accept at least one proposal over N steps."""
+        from hifuku.gpu_metadynamics import run_chains
+
+        ct, anchor, aln, model, tree = self._make_ct_aa(M=2)
+        result = run_chains(
+            ct, anchor, model,
+            n_rounds=5, K=20,
+            n_bins=50, s_min=0.0, s_max=5.0,
+            sigma_G=0.1, delta_T=1.0,
+            weights=aln.weights.astype(np.float64),
+        )
+        flat = result["traj_log_L"].reshape(2, -1)
+        n_changed = int(np.sum(np.abs(np.diff(flat, axis=1)) > 1e-10))
+        assert n_changed > 0, "AA kernel accepted zero proposals"
