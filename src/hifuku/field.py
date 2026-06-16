@@ -28,17 +28,18 @@ Serialization format: HDF5 schema v2
 │   ├── weights       (n_samples,) float64
 │   ├── bias          (n_samples,) float64
 │   ├── accepted      (n_samples,) bool
-│   ├── chain_id      (n_samples,) int32  [NEW v2; -1 for CPU runs]
-│   └── embeddings    (n_samples, n_pairs) float64 [NaN for absent taxa]
-├── provenance/       [NEW v2]
-│   ├── created_at    str — ISO 8601 UTC timestamp
-│   ├── hostname      str
-│   ├── username      str
-│   ├── hifuku_version  str
-│   ├── python_version  str
-│   ├── cuda_driver_version  str
-│   ├── gpu_name      str
-│   └── platform      str
+│   ├── chain_id      (n_samples,) int32  [v2; -1 for CPU runs]
+│   ├── accepted_trees   (n_acc, n_nodes, 4) float32  [TREES+; cols: parent, lc, rc, edge_len]
+│   ├── accepted_indices (n_acc,) int64              [TREES+; step indices of saved trees]
+│   ├── leaf_names    (n_leaves,) UTF-8 string        [TREES+; for embedding reconstruction]
+│   ├── proposed_trees   (n_total, n_nodes, 4) float32 [FULL; one per step]
+│   └── rng_states    (n_total, 2) uint64             [FULL; xorshift128+ state before each step]
+│   embeddings are absent from the HDF5 file; recompute with compute_embeddings(taxon_table).
+├── provenance/       [v2]
+│   ├── created_at    str
+│   ├── hostname, username, hifuku_version, python_version,
+│   │   cuda_driver_version, gpu_name, platform  str
+│   └── run_notes, run_label, experiment_id  [optional] str
 ├── free_energy/
 │   ├── centers       (n_fe_bins,) float64
 │   └── values        (n_fe_bins,) float64
@@ -57,8 +58,6 @@ from __future__ import annotations
 
 import datetime
 import getpass
-import hashlib
-import json
 import math
 import platform
 import socket
@@ -93,8 +92,10 @@ class LikelihoodField:
         Global taxon namespace in registration order.
     alignment_labels : list[str]
         Taxa present in this alignment (subset of taxon_names).
-    embeddings : np.ndarray
-        float64 (n_samples, n_pairs). NaN where a taxon is absent from the tree.
+    embeddings : np.ndarray or None
+        float64 (n_accepted, n_pairs) or None (SCALARS mode).
+        Embeddings for the thinned accepted trees. Absent in SCALARS mode;
+        recompute with compute_embeddings(taxon_table) after loading.
     logL : np.ndarray
         float64 (n_samples,). Raw Felsenstein log-likelihoods.
     weights : np.ndarray
@@ -119,18 +120,33 @@ class LikelihoodField:
         Number of rounds (n_steps for CPU path).
     seed : int
         Global RNG seed.
-    chain_id : np.ndarray | None
+    chain_id : np.ndarray or None
         int32 (n_samples,). Which chain produced each sample; -1 for CPU runs.
     schema_version : int
         HDF5 schema version (2).
-    provenance : dict | None
+    provenance : dict or None
         Run provenance metadata.
     record_mode : str
         One of SCALARS, TREES, FULL.
+    accepted_trees : np.ndarray or None
+        float32 (n_accepted, n_nodes, 4). Flat-packed accepted trees, thinned.
+        Columns: parent, left_child, right_child, edge_len.  TREES/FULL only.
+    accepted_indices : np.ndarray or None
+        int64 (n_accepted,). Flat step index (into the n_samples array) of
+        each saved tree.  TREES/FULL only.
+    leaf_names : list[str] or None
+        Leaf node labels (names[0..n_leaves-1]) needed to reconstruct
+        embeddings via compute_embeddings().  TREES/FULL only.
+    proposed_trees : np.ndarray or None
+        float32 (n_samples, n_nodes, 4). Proposed tree at every step.
+        FULL only; column layout same as accepted_trees.
+    rng_states : np.ndarray or None
+        uint64 (n_samples, 2). Per-step xorshift128+ RNG state before each
+        step. GPU FULL only; CPU path stores zeros.
     """
-    taxon_names: list[str]
-    alignment_labels: list[str]
-    embeddings: np.ndarray
+    taxon_names: list
+    alignment_labels: list
+    embeddings: Optional[np.ndarray]
     logL: np.ndarray
     weights: np.ndarray
     s_history: np.ndarray
@@ -151,8 +167,14 @@ class LikelihoodField:
     schema_version: int = 2
     provenance: Optional[dict] = None
     record_mode: str = "SCALARS"
+    # TREES/FULL extras
+    accepted_trees: Optional[np.ndarray] = None
+    accepted_indices: Optional[np.ndarray] = None
+    leaf_names: Optional[list] = None
+    proposed_trees: Optional[np.ndarray] = None
+    rng_states: Optional[np.ndarray] = None
 
-    # Legacy aliases — filled from M/K/n_rounds for backward compat
+    # Legacy aliases
     @property
     def n_walkers(self) -> int:
         return self.M
@@ -176,6 +198,79 @@ class LikelihoodField:
 
     def is_commensurable_with(self, other: "LikelihoodField") -> bool:
         return self.taxon_names == other.taxon_names
+
+    def compute_embeddings(self, taxon_table: TaxonTable) -> np.ndarray:
+        """
+        Compute patristic-distance embeddings from stored accepted_trees.
+
+        Requires record_mode='TREES' or 'FULL'.  Returns float64
+        (n_accepted, n_global*(n_global-1)//2) with NaN for absent pairs.
+        """
+        if self.accepted_trees is None:
+            raise RuntimeError(
+                "No accepted_trees stored; re-run with record_mode='TREES' or 'FULL'."
+            )
+        if self.leaf_names is None:
+            raise RuntimeError(
+                "leaf_names not stored; this field was produced by an older hifuku version."
+            )
+        return _embeddings_from_flat_trees(
+            self.accepted_trees, self.leaf_names, taxon_table
+        )
+
+
+# ---------------------------------------------------------------------------
+# Embedding reconstruction helper
+
+def _embeddings_from_flat_trees(
+    accepted_trees: np.ndarray,
+    leaf_names: list,
+    taxon_table: TaxonTable,
+) -> np.ndarray:
+    """
+    Reconstruct patristic embeddings from flat-packed tree arrays.
+
+    Parameters
+    ----------
+    accepted_trees : float32 (n_acc, n_nodes, 4) — parent/lc/rc/edge_len
+    leaf_names     : list[str] of length n_leaves
+    taxon_table    : global TaxonTable
+
+    Returns
+    -------
+    float64 (n_acc, n_pairs) embedding matrix.
+    """
+    n_acc, n_nodes, _ = accepted_trees.shape
+    n_leaves = len(leaf_names)
+    n_global = taxon_table.n_taxa
+    n_p = n_global * (n_global - 1) // 2
+    names_full = list(leaf_names) + [""] * (n_nodes - n_leaves)
+
+    out = np.full((n_acc, n_p), np.nan, dtype=np.float64)
+    for i in range(n_acc):
+        arr = accepted_trees[i]
+        tree = HifukuTree(
+            parent=arr[:, 0].astype(np.int32),
+            left_child=arr[:, 1].astype(np.int32),
+            right_child=arr[:, 2].astype(np.int32),
+            edge_len=arr[:, 3].astype(np.float64),
+            names=names_full,
+            n_nodes=n_nodes,
+            n_leaves=n_leaves,
+            root=n_nodes - 1,
+        )
+        out[i] = embed(tree, taxon_table).coords
+    return out
+
+
+def _flat_pack_tree(tree: HifukuTree) -> np.ndarray:
+    """Pack a HifukuTree into float32 (n_nodes, 4): parent/lc/rc/edge_len."""
+    arr = np.empty((tree.n_nodes, 4), dtype=np.float32)
+    arr[:, 0] = tree.parent.astype(np.float32)
+    arr[:, 1] = tree.left_child.astype(np.float32)
+    arr[:, 2] = tree.right_child.astype(np.float32)
+    arr[:, 3] = tree.edge_len.astype(np.float32)
+    return arr
 
 
 # ---------------------------------------------------------------------------
@@ -238,7 +333,7 @@ def run_field(
     gamma: float = 5.0,
     kT: float = 1.0,
     # Move parameters
-    move_probs: tuple[float, ...] = (0.35, 0.25, 0.25, 0.15),
+    move_probs: tuple = (0.35, 0.25, 0.25, 0.15),
     scale_width: float = 0.3,
     slide_sigma: float = 0.05,
     # Output
@@ -271,7 +366,7 @@ def run_field(
     w              : initial Gaussian height
     gamma          : well-tempered bias factor (>1)
     kT             : temperature in logL units
-    delta_T        : well-tempering temperature shift (GPU path; defaults to kT*(gamma-1))
+    delta_T        : well-tempering temperature shift (GPU; defaults to kT*(gamma-1))
     move_probs     : (NNI, branch_scale, branch_slide, SPR) probability weights
     scale_width    : branch_scale Uniform half-width
     slide_sigma    : branch_slide Normal std
@@ -281,17 +376,9 @@ def run_field(
     -------
     LikelihoodField with n_samples = M * n_rounds * K samples.
     """
-    if record_mode not in ("SCALARS",):
-        raise NotImplementedError(
-            f"record_mode={record_mode!r}: only 'SCALARS' is implemented. "
-            "'TREES' and 'FULL' are reserved in the HDF5 schema v2 but "
-            "their implementation is deferred (see SCALEABLE_SPEC.md)."
-        )
-
     alignment_path = str(Path(alignment_path).resolve())
     ref_tree_path = str(Path(ref_tree_path).resolve())
 
-    # Resolve M / n_rounds from legacy or new names
     _M = M if M is not None else n_walkers
     _n_rounds = n_rounds if n_rounds is not None else n_steps
 
@@ -302,17 +389,11 @@ def run_field(
     aln = load_alignment(alignment_path, taxon_table)
 
     if aln.seq_type == "DNA" and model.n_states != 4:
-        raise ValueError(
-            f"Alignment is DNA but model has {model.n_states} states."
-        )
+        raise ValueError(f"Alignment is DNA but model has {model.n_states} states.")
     if aln.seq_type == "AA" and model.n_states != 20:
-        raise ValueError(
-            f"Alignment is protein but model has {model.n_states} states."
-        )
+        raise ValueError(f"Alignment is protein but model has {model.n_states} states.")
 
     alignment_labels = list(aln.index.labels)
-    n_global = taxon_table.n_taxa
-    n_pairs = n_global * (n_global - 1) // 2
 
     _sigma_G = sigma_G if sigma_G is not None else sigma
     _delta_T = delta_T if delta_T is not None else kT * (gamma - 1.0)
@@ -329,7 +410,7 @@ def run_field(
         return _run_field_cpu(
             alignment_path, ref_tree_path, model,
             taxon_table, ref_tree, aln, alignment_labels,
-            _M, _n_rounds, seed,
+            _M, _n_rounds, seed, record_mode,
             s_max, n_bias_bins, sigma, w, gamma, kT,
             move_probs, scale_width, slide_sigma, fe_n_bins,
         )
@@ -338,7 +419,7 @@ def run_field(
 def _run_field_cpu(
     alignment_path, ref_tree_path, model,
     taxon_table, ref_tree, aln, alignment_labels,
-    n_walkers, n_steps, seed,
+    n_walkers, n_steps, seed, record_mode,
     s_max, n_bias_bins, sigma, w, gamma, kT,
     move_probs, scale_width, slide_sigma, fe_n_bins,
 ) -> LikelihoodField:
@@ -351,6 +432,8 @@ def _run_field_cpu(
 
     n_global = taxon_table.n_taxa
     n_pairs = n_global * (n_global - 1) // 2
+
+    thinning_t = 1 if n_global <= 50 else 10
 
     ref_emb = embed(ref_tree, taxon_table)
 
@@ -367,7 +450,6 @@ def _run_field_cpu(
         for c in np.random.SeedSequence(seed).spawn(n_walkers)
     ]
 
-    # Current walker state: tree, logL, s, embedding
     walker_trees = [read_tree(ref_tree_path, taxon_table) for _ in range(n_walkers)]
     walker_logLs = [float(_cpu_ll(t, aln, model)) for t in walker_trees]
     walker_ss = [float(collective_variable(t, ref_emb, taxon_table)) for t in walker_trees]
@@ -375,24 +457,37 @@ def _run_field_cpu(
     all_move_fns = [nni_move, branch_scale_move, branch_slide_move, spr_move]
 
     n_total = n_walkers * n_steps
-    emb_arr = np.full((n_total, n_pairs), np.nan, dtype=np.float64)
     logL_arr = np.empty(n_total, dtype=np.float64)
     s_arr = np.empty(n_total, dtype=np.float64)
     bias_arr = np.empty(n_total, dtype=np.float64)
     acc_arr = np.empty(n_total, dtype=bool)
-    chain_id_arr = np.empty(n_total, dtype=np.int32)
+    chain_id_arr = np.full(n_total, -1, dtype=np.int32)
+
+    # TREES/FULL recording buffers
+    walker_accept_cnt = [0] * n_walkers
+    trees_list: list = []
+    indices_list: list = []
+    prop_trees_list: list = []   # FULL only
+    rng_states_list: list = []   # FULL only (stores zeros; CPU RNG state is opaque)
+
+    leaf_names_out = list(ref_tree.names[:ref_tree.n_leaves])
 
     dT = bias.delta_T
     idx = 0
 
-    for _ in range(n_steps):
+    for step_r in range(n_steps):
         bc = bias.centers
         bv = bias.values
 
         for wi, (tree, logL_curr, s_curr, w_rng) in enumerate(
             zip(walker_trees, walker_logLs, walker_ss, walker_rngs)
         ):
-            # Pick move
+            flat_idx = step_r * n_walkers + wi
+
+            # FULL: capture RNG state before step (NumPy state opaque; store zeros)
+            if record_mode == "FULL":
+                rng_states_list.append(np.zeros(2, dtype=np.uint64))
+
             move_idx = int(w_rng.choice(len(all_move_fns), p=_probs))
             move_fn = all_move_fns[move_idx]
 
@@ -402,6 +497,11 @@ def _run_field_cpu(
                 new_tree, log_hr = move_fn(tree, taxon_table, w_rng, sigma=slide_sigma)
             else:
                 new_tree, log_hr = move_fn(tree, taxon_table, w_rng)
+
+            # FULL: capture proposed tree (before MH decision)
+            if record_mode == "FULL":
+                proposed = new_tree if new_tree is not None else walker_trees[wi]
+                prop_trees_list.append(_flat_pack_tree(proposed))
 
             accepted = False
             if new_tree is not None and log_hr != -math.inf:
@@ -416,13 +516,18 @@ def _run_field_cpu(
                     walker_ss[wi] = s_new
                     accepted = True
 
-            cur_emb = embed(walker_trees[wi], taxon_table)
-            emb_arr[idx] = cur_emb.coords
             logL_arr[idx] = walker_logLs[wi]
             s_arr[idx] = walker_ss[wi]
             bias_arr[idx] = float(np.interp(walker_ss[wi], bc, bv))
             acc_arr[idx] = accepted
-            chain_id_arr[idx] = np.int32(-1)  # CPU path: no chain ID
+
+            # TREES/FULL: save accepted tree with per-chain thinning
+            if record_mode in ("TREES", "FULL") and accepted:
+                walker_accept_cnt[wi] += 1
+                if walker_accept_cnt[wi] % thinning_t == 0:
+                    trees_list.append(_flat_pack_tree(walker_trees[wi]))
+                    indices_list.append(flat_idx)
+
             bias.deposit(walker_ss[wi])
             idx += 1
 
@@ -436,6 +541,25 @@ def _run_field_cpu(
     fe_centers, fe_values = free_energy_profile(
         combined_traj, bias, n_bins=fe_n_bins, kT=kT, s_min=0.0, s_max=s_max,
     )
+
+    # Assemble TREES/FULL extras
+    if record_mode in ("TREES", "FULL") and trees_list:
+        accepted_trees = np.stack(trees_list)         # (n_acc, n_nodes, 4)
+        accepted_indices = np.array(indices_list, dtype=np.int64)
+        emb_arr = _embeddings_from_flat_trees(
+            accepted_trees, leaf_names_out, taxon_table
+        )
+    else:
+        accepted_trees = None
+        accepted_indices = None
+        emb_arr = None
+
+    if record_mode == "FULL":
+        proposed_trees = np.stack(prop_trees_list) if prop_trees_list else None
+        rng_states = np.stack(rng_states_list) if rng_states_list else None
+    else:
+        proposed_trees = None
+        rng_states = None
 
     return LikelihoodField(
         taxon_names=taxon_table.labels,
@@ -459,7 +583,12 @@ def _run_field_cpu(
         chain_id=chain_id_arr,
         schema_version=2,
         provenance=_collect_provenance(),
-        record_mode="SCALARS",
+        record_mode=record_mode,
+        accepted_trees=accepted_trees,
+        accepted_indices=accepted_indices,
+        leaf_names=leaf_names_out if record_mode in ("TREES", "FULL") else None,
+        proposed_trees=proposed_trees,
+        rng_states=rng_states,
     )
 
 
@@ -498,33 +627,42 @@ def _run_field_gpu(
         sigma_slide=slide_sigma,
         scale_width=scale_width,
         weights=aln.weights.astype(np.float64),
+        record_mode=record_mode,
     )
 
-    # Flatten trajectories: (M, n_rounds, K) -> (M * n_rounds * K,)
-    traj_s = result["traj_s"].reshape(-1)           # (n_total,)
+    traj_s = result["traj_s"].reshape(-1)
     traj_logL = result["traj_log_L"].reshape(-1)
     traj_bias = result["traj_bias"].reshape(-1)
     n_total = len(traj_s)
 
-    # chain_id: traj shape is (M, n_rounds, K); C-order reshape → each chain
-    # occupies a contiguous block of n_rounds*K samples.
     chain_id_arr = np.repeat(np.arange(M, dtype=np.int32), n_rounds * K)
 
-    # Accept array: a step was accepted iff log_L changed (approximate)
-    # For RECORD_SCALARS we don't have exact accepted flags; use logL change
-    acc_arr = np.zeros(n_total, dtype=bool)
-    # Reshape to (M, n_rounds*K) for diff
     flat_logL = result["traj_log_L"].reshape(M, -1)
     flat_acc = np.zeros((M, n_rounds * K), dtype=bool)
-    flat_acc[:, 0] = False  # first step always treated as not a change
+    flat_acc[:, 0] = False
     flat_acc[:, 1:] = np.abs(np.diff(flat_logL, axis=1)) > 1e-10
     acc_arr = flat_acc.reshape(-1)
 
-    # Embeddings: not computed in RECORD_SCALARS; fill with NaN
-    emb_arr = np.full((n_total, n_pairs), np.nan, dtype=np.float64)
+    # Assemble TREES/FULL extras from run_chains result
+    accepted_trees = result.get("accepted_trees")      # None for SCALARS
+    accepted_indices = result.get("accepted_indices")  # None for SCALARS
+    proposed_trees = result.get("proposed_trees")      # None for SCALARS/TREES
+    rng_states = result.get("rng_states")              # None for SCALARS/TREES
 
-    # Reweighting and free energy
-    bias_grid_centers = np.linspace(0.0, s_max, n_bias_bins, endpoint=False) + 0.5 * s_max / n_bias_bins
+    leaf_names_out = list(ref_tree.names[:ref_tree.n_leaves])
+
+    # Compute embeddings for TREES/FULL
+    if accepted_trees is not None and len(accepted_trees) > 0:
+        emb_arr = _embeddings_from_flat_trees(
+            accepted_trees, leaf_names_out, taxon_table
+        )
+    else:
+        emb_arr = None
+
+    bias_grid_centers = (
+        np.linspace(0.0, s_max, n_bias_bins, endpoint=False)
+        + 0.5 * s_max / n_bias_bins
+    )
     bias_grid_values = result["bias_grid"]
 
     combined_traj = Trajectory(
@@ -566,6 +704,11 @@ def _run_field_gpu(
         schema_version=2,
         provenance=_collect_provenance(),
         record_mode=record_mode,
+        accepted_trees=accepted_trees,
+        accepted_indices=accepted_indices,
+        leaf_names=leaf_names_out if record_mode in ("TREES", "FULL") else None,
+        proposed_trees=proposed_trees,
+        rng_states=rng_states,
     )
 
 
@@ -586,8 +729,8 @@ def save_field(
     """
     Serialize a LikelihoodField to an HDF5 file (schema v2).
 
-    Two fields are commensurable iff their /namespace/taxon_names datasets
-    are identical.  Load with load_field().
+    Embeddings are NOT written to the file; recompute with
+    compute_embeddings(taxon_table) after loading when needed.
     """
     path = Path(path)
     with h5py.File(path, "w") as f:
@@ -617,10 +760,8 @@ def save_field(
             dtype=_STR_DTYPE,
         )
 
-        # Sample arrays
+        # Sample arrays (embeddings absent from file per schema v2)
         s = f.create_group("samples")
-        s.create_dataset("embeddings", data=field.embeddings,
-                         compression="gzip", compression_opts=4)
         s.create_dataset("logL", data=field.logL)
         s.create_dataset("weights", data=field.weights)
         s.create_dataset("s", data=field.s_history)
@@ -628,6 +769,28 @@ def save_field(
         s.create_dataset("accepted", data=field.accepted)
         if field.chain_id is not None:
             s.create_dataset("chain_id", data=field.chain_id)
+
+        # TREES/FULL extras
+        if field.accepted_trees is not None:
+            s.create_dataset(
+                "accepted_trees", data=field.accepted_trees,
+                compression="gzip", compression_opts=4,
+            )
+        if field.accepted_indices is not None:
+            s.create_dataset("accepted_indices", data=field.accepted_indices)
+        if field.leaf_names is not None:
+            s.create_dataset(
+                "leaf_names",
+                data=np.array(field.leaf_names, dtype=object),
+                dtype=_STR_DTYPE,
+            )
+        if field.proposed_trees is not None:
+            s.create_dataset(
+                "proposed_trees", data=field.proposed_trees,
+                compression="gzip", compression_opts=4,
+            )
+        if field.rng_states is not None:
+            s.create_dataset("rng_states", data=field.rng_states)
 
         # Provenance (v2)
         prov_data = field.provenance or _collect_provenance()
@@ -657,6 +820,8 @@ def load_field(path: Union[str, Path]) -> LikelihoodField:
     Load a LikelihoodField from an HDF5 file written by save_field().
 
     Handles both schema v1 (no schema_version attr) and v2.
+    Embeddings are not stored in the file; call compute_embeddings(taxon_table)
+    to recompute them from accepted_trees (TREES/FULL mode only).
     """
     path = Path(path)
     with h5py.File(path, "r") as f:
@@ -667,7 +832,6 @@ def load_field(path: Union[str, Path]) -> LikelihoodField:
         alignment_labels = [s.decode("utf-8") if isinstance(s, bytes) else s
                             for s in f["namespace/alignment_labels"][:]]
 
-        # v1 compatibility: n_walkers/n_steps
         if schema_v >= 2:
             M = int(f.attrs["M"])
             K = int(f.attrs["K"])
@@ -687,10 +851,36 @@ def load_field(path: Union[str, Path]) -> LikelihoodField:
         if "provenance" in f:
             provenance = dict(f["provenance"].attrs)
 
+        # TREES/FULL extras
+        accepted_trees = (
+            f["samples/accepted_trees"][:] if "samples/accepted_trees" in f else None
+        )
+        accepted_indices = (
+            f["samples/accepted_indices"][:] if "samples/accepted_indices" in f else None
+        )
+        leaf_names = None
+        if "samples/leaf_names" in f:
+            leaf_names = [
+                s.decode("utf-8") if isinstance(s, bytes) else s
+                for s in f["samples/leaf_names"][:]
+            ]
+        proposed_trees = (
+            f["samples/proposed_trees"][:] if "samples/proposed_trees" in f else None
+        )
+        rng_states = (
+            f["samples/rng_states"][:] if "samples/rng_states" in f else None
+        )
+
+        # v1 backward compat: embeddings were stored in old files
+        # Load them so old tooling still works; v2 files don't have this dataset
+        embeddings = None
+        if "samples/embeddings" in f:
+            embeddings = f["samples/embeddings"][:]
+
         return LikelihoodField(
             taxon_names=list(taxon_names),
             alignment_labels=list(alignment_labels),
-            embeddings=f["samples/embeddings"][:],
+            embeddings=embeddings,
             logL=f["samples/logL"][:],
             weights=f["samples/weights"][:],
             s_history=f["samples/s"][:],
@@ -710,4 +900,9 @@ def load_field(path: Union[str, Path]) -> LikelihoodField:
             schema_version=schema_v,
             provenance=provenance,
             record_mode=record_mode,
+            accepted_trees=accepted_trees,
+            accepted_indices=accepted_indices,
+            leaf_names=leaf_names,
+            proposed_trees=proposed_trees,
+            rng_states=rng_states,
         )

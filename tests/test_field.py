@@ -96,9 +96,9 @@ class TestLikelihoodField:
         )
         assert f.n_samples == 2 * 3
 
-    def test_embeddings_shape(self, tmp_path):
+    def test_embeddings_none_in_scalars_mode(self, tmp_path):
         f = _tiny_field(tmp_path)
-        assert f.embeddings.shape == (f.n_samples, f.n_pairs)
+        assert f.embeddings is None  # SCALARS mode: embeddings absent
 
     def test_alignment_labels_subset_of_taxon_names(self, tmp_path):
         f = _tiny_field(tmp_path)
@@ -175,16 +175,13 @@ class TestSaveLoad:
         np.testing.assert_array_equal(f.bias_grid_centers, g.bias_grid_centers)
         np.testing.assert_array_equal(f.bias_grid_values, g.bias_grid_values)
 
-    def test_roundtrip_embeddings_nan_preserved(self, tmp_path):
+    def test_roundtrip_embeddings_none_in_scalars(self, tmp_path):
+        """SCALARS mode: embeddings not written to HDF5; None after roundtrip."""
         f = _tiny_field(tmp_path)
         path = tmp_path / "field.h5"
         save_field(f, path)
         g = load_field(path)
-        # NaN positions must match exactly
-        np.testing.assert_array_equal(np.isnan(f.embeddings), np.isnan(g.embeddings))
-        # Non-NaN values must match exactly
-        mask = ~np.isnan(f.embeddings)
-        np.testing.assert_array_equal(f.embeddings[mask], g.embeddings[mask])
+        assert g.embeddings is None
 
     def test_roundtrip_fe_nan_preserved(self, tmp_path):
         f = _tiny_field(tmp_path)
@@ -282,27 +279,202 @@ class TestSaveLoad:
 
 
 # ---------------------------------------------------------------------------
-# TestRecordModeGuard
+# TestRecordTrees
+
+def _trees_field(tmp_path) -> "LikelihoodField":
+    """Run a TREES-mode field on minimal_4taxon (4 steps, 1 walker)."""
+    return run_field(
+        alignment_path=str(_MIN / "min.fa"),
+        ref_tree_path=str(_MIN / "min.ref.treefile"),
+        model=jc69(),
+        n_walkers=1,
+        n_steps=8,
+        seed=42,
+        s_max=2.0,
+        n_bias_bins=20,
+        sigma=0.2,
+        w=0.5,
+        gamma=5.0,
+        kT=1.0,
+        move_probs=(0.5, 0.25, 0.25, 0.0),
+        fe_n_bins=10,
+        record_mode="TREES",
+    )
+
+
+def _full_field(tmp_path) -> "LikelihoodField":
+    """Run a FULL-mode field on minimal_4taxon (4 steps, 1 walker)."""
+    return run_field(
+        alignment_path=str(_MIN / "min.fa"),
+        ref_tree_path=str(_MIN / "min.ref.treefile"),
+        model=jc69(),
+        n_walkers=1,
+        n_steps=4,
+        seed=99,
+        s_max=2.0,
+        n_bias_bins=20,
+        sigma=0.2,
+        w=0.5,
+        gamma=5.0,
+        kT=1.0,
+        move_probs=(0.5, 0.25, 0.25, 0.0),
+        fe_n_bins=10,
+        record_mode="FULL",
+    )
+
 
 @datasets_required
-class TestRecordModeGuard:
-    """record_mode != 'SCALARS' must raise NotImplementedError immediately."""
+class TestRecordTrees:
+    def test_record_mode_stored(self, tmp_path):
+        f = _trees_field(tmp_path)
+        assert f.record_mode == "TREES"
 
-    def test_trees_mode_raises(self):
-        with pytest.raises(NotImplementedError, match="TREES"):
-            run_field(
-                str(_MIN / "min.fa"), str(_MIN / "min.ref.treefile"),
-                model=jc69(), n_walkers=1, n_steps=1, seed=0,
-                record_mode="TREES",
-            )
+    def test_accepted_trees_is_ndarray(self, tmp_path):
+        f = _trees_field(tmp_path)
+        # may be empty if no acceptances; shape must still be (n, n_nodes, 4)
+        assert f.accepted_trees is not None
+        assert f.accepted_trees.ndim == 3
+        assert f.accepted_trees.shape[2] == 4
+        assert f.accepted_trees.dtype == np.float32
 
-    def test_full_mode_raises(self):
-        with pytest.raises(NotImplementedError, match="FULL"):
-            run_field(
-                str(_MIN / "min.fa"), str(_MIN / "min.ref.treefile"),
-                model=jc69(), n_walkers=1, n_steps=1, seed=0,
-                record_mode="FULL",
-            )
+    def test_accepted_indices_shape_matches_trees(self, tmp_path):
+        f = _trees_field(tmp_path)
+        assert f.accepted_indices is not None
+        assert len(f.accepted_indices) == len(f.accepted_trees)
+        assert f.accepted_indices.dtype == np.int64
+
+    def test_accepted_indices_in_range(self, tmp_path):
+        f = _trees_field(tmp_path)
+        if len(f.accepted_indices) > 0:
+            assert np.all(f.accepted_indices >= 0)
+            assert np.all(f.accepted_indices < f.n_samples)
+
+    def test_leaf_names_stored(self, tmp_path):
+        f = _trees_field(tmp_path)
+        assert f.leaf_names is not None
+        assert len(f.leaf_names) > 0
+        assert all(isinstance(n, str) for n in f.leaf_names)
+
+    def test_embeddings_shape_trees_mode(self, tmp_path):
+        from hifuku.taxa import TaxonTable
+        from hifuku.tree_io import read_tree
+        f = _trees_field(tmp_path)
+        if f.accepted_trees is not None and len(f.accepted_trees) > 0:
+            assert f.embeddings is not None
+            assert f.embeddings.ndim == 2
+            assert f.embeddings.shape[0] == len(f.accepted_trees)
+            assert f.embeddings.shape[1] == f.n_pairs
+
+    def test_proposed_trees_none_for_trees_mode(self, tmp_path):
+        f = _trees_field(tmp_path)
+        assert f.proposed_trees is None
+
+    def test_rng_states_none_for_trees_mode(self, tmp_path):
+        f = _trees_field(tmp_path)
+        assert f.rng_states is None
+
+    def test_hdf5_roundtrip_accepted_trees(self, tmp_path):
+        import h5py
+        f = _trees_field(tmp_path)
+        path = tmp_path / "trees_field.h5"
+        save_field(f, path)
+        with h5py.File(path, "r") as hf:
+            assert "samples/accepted_trees" in hf
+            assert "samples/accepted_indices" in hf
+            assert "samples/leaf_names" in hf
+            assert "samples/embeddings" not in hf  # absent per schema v2
+
+    def test_roundtrip_accepted_trees_exact(self, tmp_path):
+        f = _trees_field(tmp_path)
+        path = tmp_path / "trees_field.h5"
+        save_field(f, path)
+        g = load_field(path)
+        assert g.accepted_trees is not None
+        np.testing.assert_array_equal(f.accepted_trees, g.accepted_trees)
+        np.testing.assert_array_equal(f.accepted_indices, g.accepted_indices)
+        assert g.leaf_names == f.leaf_names
+
+    def test_compute_embeddings_after_load(self, tmp_path):
+        from hifuku.taxa import TaxonTable
+        f = _trees_field(tmp_path)
+        if f.accepted_trees is None or len(f.accepted_trees) == 0:
+            pytest.skip("no accepted trees in this run")
+        path = tmp_path / "trees_field.h5"
+        save_field(f, path)
+        g = load_field(path)
+        assert g.embeddings is None  # absent after loading
+        tt = TaxonTable()
+        from hifuku.tree_io import read_tree
+        read_tree(str(_MIN / "min.ref.treefile"), tt)
+        emb = g.compute_embeddings(tt)
+        assert emb.shape == f.embeddings.shape
+        np.testing.assert_allclose(emb, f.embeddings, atol=1e-5)
+
+
+# ---------------------------------------------------------------------------
+# TestRecordFull
+
+@datasets_required
+class TestRecordFull:
+    def test_record_mode_stored(self, tmp_path):
+        f = _full_field(tmp_path)
+        assert f.record_mode == "FULL"
+
+    def test_proposed_trees_shape(self, tmp_path):
+        f = _full_field(tmp_path)
+        assert f.proposed_trees is not None
+        assert f.proposed_trees.ndim == 3
+        assert f.proposed_trees.shape[0] == f.n_samples
+        assert f.proposed_trees.shape[2] == 4
+        assert f.proposed_trees.dtype == np.float32
+
+    def test_rng_states_shape(self, tmp_path):
+        f = _full_field(tmp_path)
+        assert f.rng_states is not None
+        assert f.rng_states.shape == (f.n_samples, 2)
+        assert f.rng_states.dtype == np.uint64
+
+    def test_accepted_trees_present(self, tmp_path):
+        f = _full_field(tmp_path)
+        assert f.accepted_trees is not None
+        assert f.accepted_trees.ndim == 3
+        assert f.accepted_trees.shape[2] == 4
+
+    def test_hdf5_roundtrip_full(self, tmp_path):
+        import h5py
+        f = _full_field(tmp_path)
+        path = tmp_path / "full_field.h5"
+        save_field(f, path)
+        with h5py.File(path, "r") as hf:
+            assert "samples/accepted_trees" in hf
+            assert "samples/proposed_trees" in hf
+            assert "samples/rng_states" in hf
+            assert "samples/embeddings" not in hf
+
+    def test_roundtrip_proposed_trees(self, tmp_path):
+        f = _full_field(tmp_path)
+        path = tmp_path / "full_field.h5"
+        save_field(f, path)
+        g = load_field(path)
+        assert g.proposed_trees is not None
+        np.testing.assert_array_equal(f.proposed_trees, g.proposed_trees)
+
+    def test_roundtrip_rng_states(self, tmp_path):
+        f = _full_field(tmp_path)
+        path = tmp_path / "full_field.h5"
+        save_field(f, path)
+        g = load_field(path)
+        assert g.rng_states is not None
+        np.testing.assert_array_equal(f.rng_states, g.rng_states)
+
+    def test_thinning_t1_for_small_tree(self, tmp_path):
+        """4-taxon tree has n_leaves=4 <= 50, so thinning_t=1 (every accepted saved)."""
+        f = _full_field(tmp_path)
+        if f.accepted_trees is None:
+            pytest.skip("no accepted trees")
+        # count manually from acc_arr
+        expected = int(f.accepted.sum())
+        assert len(f.accepted_trees) == expected
 
 
 # ---------------------------------------------------------------------------
@@ -403,8 +575,7 @@ class TestRunField:
         assert f.n_global == 5  # 4 alignment taxa + EXTRA
         assert len(f.alignment_labels) == 4
         assert "EXTRA" in f.taxon_names
-        # Embeddings for EXTRA pairs should be NaN
-        assert np.any(np.isnan(f.embeddings))
+        assert f.embeddings is None  # SCALARS mode: embeddings absent
 
     def test_min4_save_and_reload(self, tmp_path):
         f = run_field(
@@ -505,9 +676,10 @@ class TestMultigene:
         # For geneA, taxa T11-T15 are absent - pairs involving them are NaN
         a_absent = set(fb.taxon_names) - set(fa.alignment_labels)
         b_absent = set(fa.taxon_names) - set(fb.alignment_labels)
-        if a_absent:
+        # In SCALARS mode embeddings are absent; NaN check applies only to TREES/FULL
+        if a_absent and fa.embeddings is not None:
             assert np.any(np.isnan(fa.embeddings[0]))
-        if b_absent:
+        if b_absent and fb.embeddings is not None:
             assert np.any(np.isnan(fb.embeddings[0]))
 
     def test_nonparallel_geneA_runs(self, tmp_path):

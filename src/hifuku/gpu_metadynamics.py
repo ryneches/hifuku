@@ -867,6 +867,760 @@ def kstep_kernel_aa(
 
 
 # ---------------------------------------------------------------------------
+# K-step kernel (DNA, 4-state, TREES/FULL recording)
+
+@cuda.jit
+def kstep_kernel_dna_record(
+    # ChainTrees topology + metadynamics arrays
+    parent, left_child, right_child, edge_len,
+    node_order, node_order_pos,
+    subtree_depth_sum, subtree_leaf_cnt, leaf_row_sum,
+    ref_cross_children, A, B, rng_state,
+    # Felsenstein arrays
+    partials, P_mat, log_scale, log_L,
+    scratch, scratch_log_scale, proposal_log_L,
+    # Rollback buffers
+    save_parent, save_lc, save_rc,
+    save_edge_len, save_dsum, save_lrs, save_rcc, save_AB, save_P_mat_row,
+    # AnchorTree (device arrays)
+    d_ref_flat, R_ref,
+    # Model (float64)
+    model_U, model_eigvals, model_inv_sqrt_pi, model_sqrt_pi, freqs, weights,
+    # Bias grid (device array)
+    bias_snapshot,
+    # Scalar grid params
+    n_bins, s_min, delta_s,
+    # Output arrays (M, K) — written each step
+    out_s, out_log_L, out_bias,
+    # Scalar chain params
+    C_ref, K, n_leaves, n_nodes, n_internal, n_patterns,
+    sigma_slide, scale_width, delta_T, kB_T,
+    # Recording extras (record_mode=1 TREES, record_mode=2 FULL)
+    record_mode, thinning_t,
+    accept_cnt,      # int32 (M,)  persistent acceptance counter
+    out_trees,       # float32 (M, K, n_nodes, 4)
+    out_tree_steps,  # int32 (M, K)  step-within-round for each saved tree
+    out_tree_cnt,    # int32 (M,)  trees saved this round
+    out_tree_prop,   # float32 (M, K, n_nodes, 4)  FULL only
+    out_rng,         # uint64 (M, K, 2)             FULL only
+):
+    """
+    K MCMC steps per chain with TREES/FULL recording (DNA / 4-state model).
+
+    Identical hot path to kstep_kernel_dna; recording in thread-0 phases only.
+    record_mode=1 → save thinned accepted trees; =2 → also proposed trees + RNG.
+    """
+    m = numba.int32(cuda.blockIdx.x)
+    ti = numba.int32(cuda.threadIdx.x)
+    n_threads = numba.int32(cuda.blockDim.x)
+
+    shmem = cuda.shared.array(_N_THREADS, numba.float64)
+    ph1 = cuda.shared.array(6, numba.float64)
+    flags = cuda.shared.array(4, numba.int32)
+
+    for step in range(K):
+
+        # ==================================================================
+        # Phase 1: thread 0 — save state, pick move, apply, update P_mat
+        # ==================================================================
+        if ti == 0:
+            # FULL: capture RNG state before any xorshift calls
+            if record_mode >= numba.int32(2):
+                out_rng[m, step, numba.int32(0)] = rng_state[m, 0]
+                out_rng[m, step, numba.int32(1)] = rng_state[m, 1]
+
+            _save_state_device(
+                m,
+                parent, left_child, right_child, edge_len,
+                subtree_depth_sum, ref_cross_children, leaf_row_sum,
+                A, B,
+                save_parent, save_lc, save_rc, save_edge_len,
+                save_dsum, save_rcc, save_lrs, save_AB,
+                numba.int32(n_nodes), numba.int32(n_leaves),
+            )
+
+            s0 = rng_state[m, 0]
+            s1 = rng_state[m, 1]
+
+            u_move, s0, s1 = _uniform_float(s0, s1)
+
+            s_curr_sq = A[m] - numba.float64(2.0) * B[m] + numba.float64(C_ref)
+            if s_curr_sq < numba.float64(0.0):
+                s_curr_sq = numba.float64(0.0)
+            s_curr = math.sqrt(s_curr_sq)
+            bin_curr = numba.int32((s_curr - numba.float64(s_min)) / numba.float64(delta_s))
+            if bin_curr < numba.int32(0):
+                bin_curr = numba.int32(0)
+            if bin_curr >= numba.int32(n_bins):
+                bin_curr = numba.int32(n_bins) - numba.int32(1)
+            V_curr = bias_snapshot[bin_curr]
+
+            log_hr = numba.float64(0.0)
+            move_type = numba.int32(0)
+            slide_k = numba.int32(0)
+
+            if u_move < numba.float32(0.35):
+                move_type = numba.int32(0)
+                u_idx, s0, s1 = _uniform_float(s0, s1)
+                n_non_root = numba.int32(n_internal) - numba.int32(1)
+                u_node = numba.int32(n_leaves) + numba.int32(
+                    numba.float32(n_non_root) * u_idx
+                )
+                if u_node >= numba.int32(n_nodes) - numba.int32(1):
+                    u_node = numba.int32(n_nodes) - numba.int32(2)
+                u_swap, s0, s1 = _uniform_float(s0, s1)
+                swap_left = u_swap < numba.float32(0.5)
+                log_hr = nni_device(
+                    m, u_node, swap_left,
+                    parent, left_child, right_child, edge_len,
+                    node_order, node_order_pos,
+                    subtree_depth_sum, subtree_leaf_cnt, leaf_row_sum,
+                    ref_cross_children, A, B, d_ref_flat, R_ref,
+                    numba.int32(n_leaves),
+                )
+
+            elif u_move < numba.float32(0.95):
+                move_type = numba.int32(1)
+                u_idx, s0, s1 = _uniform_float(s0, s1)
+                slide_k = numba.int32(numba.float32(n_leaves) * u_idx)
+                if slide_k >= numba.int32(n_leaves):
+                    slide_k = numba.int32(n_leaves) - numba.int32(1)
+                for s_idx in range(_N_DNA):
+                    for t_idx in range(_N_DNA):
+                        save_P_mat_row[m, s_idx, t_idx] = P_mat[m, slide_k, s_idx, t_idx]
+                z, s0, s1 = _normal_float(s0, s1)
+                delta_slide = numba.float32(z) * numba.float32(sigma_slide)
+                log_hr = branch_slide_device(
+                    m, slide_k, delta_slide,
+                    parent, edge_len,
+                    subtree_depth_sum, leaf_row_sum,
+                    R_ref, A, B,
+                    numba.int32(n_leaves),
+                )
+                _recompute_p_mat_device(
+                    m, slide_k, edge_len, P_mat,
+                    model_U, model_eigvals, model_inv_sqrt_pi, model_sqrt_pi,
+                    numba.int32(_N_DNA),
+                )
+
+            else:
+                move_type = numba.int32(2)
+                u_sc, s0, s1 = _uniform_float(s0, s1)
+                U_sc = (numba.float64(u_sc) - numba.float64(0.5)) * numba.float64(scale_width)
+                c_scale = math.exp(U_sc)
+                n_branches = numba.int32(n_nodes) - numba.int32(1)
+                log_hr_scale = numba.float64(n_branches) * U_sc
+                log_hr = branch_scale_device(
+                    m, c_scale, log_hr_scale,
+                    parent, edge_len,
+                    subtree_depth_sum, leaf_row_sum,
+                    A, B,
+                    numba.int32(n_nodes), numba.int32(n_leaves),
+                )
+                for kk in range(n_nodes - 1):
+                    _recompute_p_mat_device(
+                        m, numba.int32(kk), edge_len, P_mat,
+                        model_U, model_eigvals, model_inv_sqrt_pi, model_sqrt_pi,
+                        numba.int32(_N_DNA),
+                    )
+
+            rng_state[m, 0] = s0
+            rng_state[m, 1] = s1
+
+            s_prop_sq = A[m] - numba.float64(2.0) * B[m] + numba.float64(C_ref)
+            if s_prop_sq < numba.float64(0.0):
+                s_prop_sq = numba.float64(0.0)
+            s_prop = math.sqrt(s_prop_sq)
+            bin_prop = numba.int32((s_prop - numba.float64(s_min)) / numba.float64(delta_s))
+            if bin_prop < numba.int32(0):
+                bin_prop = numba.int32(0)
+            if bin_prop >= numba.int32(n_bins):
+                bin_prop = numba.int32(n_bins) - numba.int32(1)
+            V_prop = bias_snapshot[bin_prop]
+
+            ph1[0] = V_curr
+            ph1[1] = V_prop
+            ph1[2] = log_hr
+            ph1[3] = s_curr
+            ph1[4] = s_prop
+            ph1[5] = log_L[m]
+            flags[1] = move_type
+            flags[2] = slide_k
+
+        cuda.syncthreads()
+
+        # ==================================================================
+        # Phase 2: all threads — full Felsenstein into scratch
+        # ==================================================================
+        local_logL = numba.float64(0.0)
+
+        for p in range(ti, n_patterns, n_threads):
+            scratch_log_scale[m, p] = numba.float64(0.0)
+
+            for i in range(n_internal - 1):
+                k = numba.int32(node_order[m, i, 0])
+                lc = numba.int32(node_order[m, i, 1])
+                rc = numba.int32(node_order[m, i, 2])
+
+                pk = cuda.local.array(_N_DNA, numba.float32)
+                for s_idx in range(_N_DNA):
+                    acc_l = numba.float32(0.0)
+                    acc_r = numba.float32(0.0)
+                    for x in range(_N_DNA):
+                        if lc < n_leaves:
+                            pl = partials[m, lc, x, p]
+                        else:
+                            pl = scratch[m, lc, x, p]
+                        if rc < n_leaves:
+                            pr = partials[m, rc, x, p]
+                        else:
+                            pr = scratch[m, rc, x, p]
+                        acc_l += P_mat[m, lc, s_idx, x] * pl
+                        acc_r += P_mat[m, rc, s_idx, x] * pr
+                    pk[s_idx] = acc_l * acc_r
+
+                max_val = pk[0]
+                for s_idx in range(1, _N_DNA):
+                    if pk[s_idx] > max_val:
+                        max_val = pk[s_idx]
+                if max_val > _RESCALE_THRESHOLD_F32:
+                    inv_max = numba.float32(1.0) / max_val
+                    for s_idx in range(_N_DNA):
+                        scratch[m, k, s_idx, p] = pk[s_idx] * inv_max
+                    scratch_log_scale[m, p] += math.log(numba.float64(max_val))
+                else:
+                    for s_idx in range(_N_DNA):
+                        scratch[m, k, s_idx, p] = pk[s_idx]
+
+            root_row = numba.int32(n_internal) - numba.int32(1)
+            lc_r = numba.int32(node_order[m, root_row, 1])
+            rc_r = numba.int32(node_order[m, root_row, 2])
+            k_r = numba.int32(node_order[m, root_row, 0])
+
+            root_pk = cuda.local.array(_N_DNA, numba.float32)
+            for s_idx in range(_N_DNA):
+                acc_l = numba.float32(0.0)
+                acc_r = numba.float32(0.0)
+                for x in range(_N_DNA):
+                    if lc_r < n_leaves:
+                        pl = partials[m, lc_r, x, p]
+                    else:
+                        pl = scratch[m, lc_r, x, p]
+                    if rc_r < n_leaves:
+                        pr = partials[m, rc_r, x, p]
+                    else:
+                        pr = scratch[m, rc_r, x, p]
+                    acc_l += P_mat[m, lc_r, s_idx, x] * pl
+                    acc_r += P_mat[m, rc_r, s_idx, x] * pr
+                root_pk[s_idx] = acc_l * acc_r
+
+            for s_idx in range(_N_DNA):
+                scratch[m, k_r, s_idx, p] = root_pk[s_idx]
+
+            site_L = numba.float64(0.0)
+            for s_idx in range(_N_DNA):
+                site_L += freqs[s_idx] * numba.float64(root_pk[s_idx])
+
+            local_logL += (
+                math.log(site_L + numba.float64(1e-300))
+                + scratch_log_scale[m, p]
+            ) * numba.float64(weights[p])
+
+        shmem[ti] = local_logL
+        cuda.syncthreads()
+        s_red = numba.int32(64)
+        while s_red >= numba.int32(1):
+            if ti < s_red:
+                shmem[ti] += shmem[ti + s_red]
+            cuda.syncthreads()
+            s_red //= numba.int32(2)
+
+        if ti == 0:
+            proposal_log_L[m] = shmem[0]
+
+        cuda.syncthreads()
+
+        # ==================================================================
+        # Phase 3: thread 0 — MH accept/reject
+        # ==================================================================
+        if ti == 0:
+            prop_logL = proposal_log_L[m]
+            V_curr_3 = ph1[0]
+            V_prop_3 = ph1[1]
+            log_hr_3 = ph1[2]
+            log_L_curr = ph1[5]
+
+            log_alpha = (
+                (prop_logL - log_L_curr)
+                + (V_prop_3 - V_curr_3) / numba.float64(delta_T)
+                + log_hr_3
+            )
+
+            u_accept, s0_a, s1_a = _uniform_float(rng_state[m, 0], rng_state[m, 1])
+            rng_state[m, 0] = s0_a
+            rng_state[m, 1] = s1_a
+
+            if log_alpha >= numba.float64(0.0) or math.log(numba.float64(u_accept)) < log_alpha:
+                flags[0] = numba.int32(1)
+            else:
+                flags[0] = numba.int32(0)
+
+        cuda.syncthreads()
+
+        # ==================================================================
+        # Phase 3.5 (FULL): thread 0 — capture proposed topology before rollback
+        # ==================================================================
+        if ti == 0:
+            if record_mode >= numba.int32(2):
+                for nd in range(n_nodes):
+                    out_tree_prop[m, step, nd, numba.int32(0)] = numba.float32(parent[m, nd])
+                    out_tree_prop[m, step, nd, numba.int32(1)] = numba.float32(left_child[m, nd])
+                    out_tree_prop[m, step, nd, numba.int32(2)] = numba.float32(right_child[m, nd])
+                    out_tree_prop[m, step, nd, numba.int32(3)] = edge_len[m, nd]
+
+        cuda.syncthreads()
+
+        # ==================================================================
+        # Phase 4: commit (all threads) or rollback (thread 0)
+        # ==================================================================
+        if flags[0] == numba.int32(1):
+            for p in range(ti, n_patterns, n_threads):
+                for k in range(n_leaves, n_nodes):
+                    for s_idx in range(_N_DNA):
+                        partials[m, k, s_idx, p] = scratch[m, k, s_idx, p]
+                log_scale[m, p] = scratch_log_scale[m, p]
+            if ti == 0:
+                log_L[m] = proposal_log_L[m]
+        else:
+            if ti == 0:
+                _restore_state_device(
+                    m,
+                    parent, left_child, right_child, edge_len,
+                    subtree_depth_sum, ref_cross_children, leaf_row_sum,
+                    A, B,
+                    save_parent, save_lc, save_rc, save_edge_len,
+                    save_dsum, save_rcc, save_lrs, save_AB,
+                    numba.int32(n_nodes), numba.int32(n_leaves),
+                )
+                move_t = flags[1]
+                sk = flags[2]
+                if move_t == numba.int32(1):
+                    for s_idx in range(_N_DNA):
+                        for t_idx in range(_N_DNA):
+                            P_mat[m, sk, s_idx, t_idx] = save_P_mat_row[m, s_idx, t_idx]
+                elif move_t == numba.int32(2):
+                    for kk in range(n_nodes - 1):
+                        _recompute_p_mat_device(
+                            m, numba.int32(kk), edge_len, P_mat,
+                            model_U, model_eigvals, model_inv_sqrt_pi, model_sqrt_pi,
+                            numba.int32(_N_DNA),
+                        )
+                if move_t == numba.int32(0):
+                    for ii in range(n_internal):
+                        kk = numba.int32(node_order[m, ii, 0])
+                        node_order[m, ii, 1] = left_child[m, kk]
+                        node_order[m, ii, 2] = right_child[m, kk]
+
+        cuda.syncthreads()
+
+        # ==================================================================
+        # Phase 5: thread 0 — record scalars + accepted tree
+        # ==================================================================
+        if ti == 0:
+            s_curr_5 = ph1[3]
+            V_curr_5 = ph1[0]
+            if flags[0] == numba.int32(1):
+                out_s[m, step] = ph1[4]
+                out_log_L[m, step] = proposal_log_L[m]
+            else:
+                out_s[m, step] = s_curr_5
+                out_log_L[m, step] = ph1[5]
+            out_bias[m, step] = V_curr_5
+
+            # TREES+: save thinned accepted tree
+            if flags[0] == numba.int32(1):
+                cnt = accept_cnt[m] + numba.int32(1)
+                accept_cnt[m] = cnt
+                if cnt % numba.int32(thinning_t) == numba.int32(0):
+                    j = out_tree_cnt[m]
+                    if j < numba.int32(K):
+                        out_tree_steps[m, j] = step
+                        for nd in range(n_nodes):
+                            out_trees[m, j, nd, numba.int32(0)] = numba.float32(parent[m, nd])
+                            out_trees[m, j, nd, numba.int32(1)] = numba.float32(left_child[m, nd])
+                            out_trees[m, j, nd, numba.int32(2)] = numba.float32(right_child[m, nd])
+                            out_trees[m, j, nd, numba.int32(3)] = edge_len[m, nd]
+                        out_tree_cnt[m] = j + numba.int32(1)
+
+        cuda.syncthreads()
+
+
+# ---------------------------------------------------------------------------
+# K-step kernel (AA, 20-state, TREES/FULL recording)
+
+@cuda.jit
+def kstep_kernel_aa_record(
+    # ChainTrees topology + metadynamics arrays
+    parent, left_child, right_child, edge_len,
+    node_order, node_order_pos,
+    subtree_depth_sum, subtree_leaf_cnt, leaf_row_sum,
+    ref_cross_children, A, B, rng_state,
+    # Felsenstein arrays
+    partials, P_mat, log_scale, log_L,
+    scratch, scratch_log_scale, proposal_log_L,
+    # Rollback buffers
+    save_parent, save_lc, save_rc,
+    save_edge_len, save_dsum, save_lrs, save_rcc, save_AB, save_P_mat_row,
+    # AnchorTree (device arrays)
+    d_ref_flat, R_ref,
+    # Model (float64)
+    model_U, model_eigvals, model_inv_sqrt_pi, model_sqrt_pi, freqs, weights,
+    # Bias grid (device array)
+    bias_snapshot,
+    # Scalar grid params
+    n_bins, s_min, delta_s,
+    # Output arrays (M, K)
+    out_s, out_log_L, out_bias,
+    # Scalar chain params
+    C_ref, K, n_leaves, n_nodes, n_internal, n_patterns,
+    sigma_slide, scale_width, delta_T, kB_T,
+    # Recording extras
+    record_mode, thinning_t,
+    accept_cnt,
+    out_trees, out_tree_steps, out_tree_cnt,
+    out_tree_prop, out_rng,
+):
+    """
+    K MCMC steps per chain with TREES/FULL recording (AA / 20-state model).
+
+    Identical to kstep_kernel_dna_record with _N_DNA replaced by _N_AA.
+    """
+    m = numba.int32(cuda.blockIdx.x)
+    ti = numba.int32(cuda.threadIdx.x)
+    n_threads = numba.int32(cuda.blockDim.x)
+
+    shmem = cuda.shared.array(_N_THREADS, numba.float64)
+    ph1 = cuda.shared.array(6, numba.float64)
+    flags = cuda.shared.array(4, numba.int32)
+
+    for step in range(K):
+
+        if ti == 0:
+            if record_mode >= numba.int32(2):
+                out_rng[m, step, numba.int32(0)] = rng_state[m, 0]
+                out_rng[m, step, numba.int32(1)] = rng_state[m, 1]
+
+            _save_state_device(
+                m,
+                parent, left_child, right_child, edge_len,
+                subtree_depth_sum, ref_cross_children, leaf_row_sum,
+                A, B,
+                save_parent, save_lc, save_rc, save_edge_len,
+                save_dsum, save_rcc, save_lrs, save_AB,
+                numba.int32(n_nodes), numba.int32(n_leaves),
+            )
+
+            s0 = rng_state[m, 0]
+            s1 = rng_state[m, 1]
+
+            u_move, s0, s1 = _uniform_float(s0, s1)
+
+            s_curr_sq = A[m] - numba.float64(2.0) * B[m] + numba.float64(C_ref)
+            if s_curr_sq < numba.float64(0.0):
+                s_curr_sq = numba.float64(0.0)
+            s_curr = math.sqrt(s_curr_sq)
+            bin_curr = numba.int32((s_curr - numba.float64(s_min)) / numba.float64(delta_s))
+            if bin_curr < numba.int32(0):
+                bin_curr = numba.int32(0)
+            if bin_curr >= numba.int32(n_bins):
+                bin_curr = numba.int32(n_bins) - numba.int32(1)
+            V_curr = bias_snapshot[bin_curr]
+
+            log_hr = numba.float64(0.0)
+            move_type = numba.int32(0)
+            slide_k = numba.int32(0)
+
+            if u_move < numba.float32(0.35):
+                move_type = numba.int32(0)
+                u_idx, s0, s1 = _uniform_float(s0, s1)
+                n_non_root = numba.int32(n_internal) - numba.int32(1)
+                u_node = numba.int32(n_leaves) + numba.int32(
+                    numba.float32(n_non_root) * u_idx
+                )
+                if u_node >= numba.int32(n_nodes) - numba.int32(1):
+                    u_node = numba.int32(n_nodes) - numba.int32(2)
+                u_swap, s0, s1 = _uniform_float(s0, s1)
+                swap_left = u_swap < numba.float32(0.5)
+                log_hr = nni_device(
+                    m, u_node, swap_left,
+                    parent, left_child, right_child, edge_len,
+                    node_order, node_order_pos,
+                    subtree_depth_sum, subtree_leaf_cnt, leaf_row_sum,
+                    ref_cross_children, A, B, d_ref_flat, R_ref,
+                    numba.int32(n_leaves),
+                )
+
+            elif u_move < numba.float32(0.95):
+                move_type = numba.int32(1)
+                u_idx, s0, s1 = _uniform_float(s0, s1)
+                slide_k = numba.int32(numba.float32(n_leaves) * u_idx)
+                if slide_k >= numba.int32(n_leaves):
+                    slide_k = numba.int32(n_leaves) - numba.int32(1)
+                for s_idx in range(_N_AA):
+                    for t_idx in range(_N_AA):
+                        save_P_mat_row[m, s_idx, t_idx] = P_mat[m, slide_k, s_idx, t_idx]
+                z, s0, s1 = _normal_float(s0, s1)
+                delta_slide = numba.float32(z) * numba.float32(sigma_slide)
+                log_hr = branch_slide_device(
+                    m, slide_k, delta_slide,
+                    parent, edge_len,
+                    subtree_depth_sum, leaf_row_sum,
+                    R_ref, A, B,
+                    numba.int32(n_leaves),
+                )
+                _recompute_p_mat_device(
+                    m, slide_k, edge_len, P_mat,
+                    model_U, model_eigvals, model_inv_sqrt_pi, model_sqrt_pi,
+                    numba.int32(_N_AA),
+                )
+
+            else:
+                move_type = numba.int32(2)
+                u_sc, s0, s1 = _uniform_float(s0, s1)
+                U_sc = (numba.float64(u_sc) - numba.float64(0.5)) * numba.float64(scale_width)
+                c_scale = math.exp(U_sc)
+                n_branches = numba.int32(n_nodes) - numba.int32(1)
+                log_hr_scale = numba.float64(n_branches) * U_sc
+                log_hr = branch_scale_device(
+                    m, c_scale, log_hr_scale,
+                    parent, edge_len,
+                    subtree_depth_sum, leaf_row_sum,
+                    A, B,
+                    numba.int32(n_nodes), numba.int32(n_leaves),
+                )
+                for kk in range(n_nodes - 1):
+                    _recompute_p_mat_device(
+                        m, numba.int32(kk), edge_len, P_mat,
+                        model_U, model_eigvals, model_inv_sqrt_pi, model_sqrt_pi,
+                        numba.int32(_N_AA),
+                    )
+
+            rng_state[m, 0] = s0
+            rng_state[m, 1] = s1
+
+            s_prop_sq = A[m] - numba.float64(2.0) * B[m] + numba.float64(C_ref)
+            if s_prop_sq < numba.float64(0.0):
+                s_prop_sq = numba.float64(0.0)
+            s_prop = math.sqrt(s_prop_sq)
+            bin_prop = numba.int32((s_prop - numba.float64(s_min)) / numba.float64(delta_s))
+            if bin_prop < numba.int32(0):
+                bin_prop = numba.int32(0)
+            if bin_prop >= numba.int32(n_bins):
+                bin_prop = numba.int32(n_bins) - numba.int32(1)
+            V_prop = bias_snapshot[bin_prop]
+
+            ph1[0] = V_curr
+            ph1[1] = V_prop
+            ph1[2] = log_hr
+            ph1[3] = s_curr
+            ph1[4] = s_prop
+            ph1[5] = log_L[m]
+            flags[1] = move_type
+            flags[2] = slide_k
+
+        cuda.syncthreads()
+
+        local_logL = numba.float64(0.0)
+
+        for p in range(ti, n_patterns, n_threads):
+            scratch_log_scale[m, p] = numba.float64(0.0)
+
+            for i in range(n_internal - 1):
+                k = numba.int32(node_order[m, i, 0])
+                lc = numba.int32(node_order[m, i, 1])
+                rc = numba.int32(node_order[m, i, 2])
+
+                pk = cuda.local.array(_N_AA, numba.float32)
+                for s_idx in range(_N_AA):
+                    acc_l = numba.float32(0.0)
+                    acc_r = numba.float32(0.0)
+                    for x in range(_N_AA):
+                        if lc < n_leaves:
+                            pl = partials[m, lc, x, p]
+                        else:
+                            pl = scratch[m, lc, x, p]
+                        if rc < n_leaves:
+                            pr = partials[m, rc, x, p]
+                        else:
+                            pr = scratch[m, rc, x, p]
+                        acc_l += P_mat[m, lc, s_idx, x] * pl
+                        acc_r += P_mat[m, rc, s_idx, x] * pr
+                    pk[s_idx] = acc_l * acc_r
+
+                max_val = pk[0]
+                for s_idx in range(1, _N_AA):
+                    if pk[s_idx] > max_val:
+                        max_val = pk[s_idx]
+                if max_val > _RESCALE_THRESHOLD_F32:
+                    inv_max = numba.float32(1.0) / max_val
+                    for s_idx in range(_N_AA):
+                        scratch[m, k, s_idx, p] = pk[s_idx] * inv_max
+                    scratch_log_scale[m, p] += math.log(numba.float64(max_val))
+                else:
+                    for s_idx in range(_N_AA):
+                        scratch[m, k, s_idx, p] = pk[s_idx]
+
+            root_row = numba.int32(n_internal) - numba.int32(1)
+            lc_r = numba.int32(node_order[m, root_row, 1])
+            rc_r = numba.int32(node_order[m, root_row, 2])
+            k_r = numba.int32(node_order[m, root_row, 0])
+
+            root_pk = cuda.local.array(_N_AA, numba.float32)
+            for s_idx in range(_N_AA):
+                acc_l = numba.float32(0.0)
+                acc_r = numba.float32(0.0)
+                for x in range(_N_AA):
+                    if lc_r < n_leaves:
+                        pl = partials[m, lc_r, x, p]
+                    else:
+                        pl = scratch[m, lc_r, x, p]
+                    if rc_r < n_leaves:
+                        pr = partials[m, rc_r, x, p]
+                    else:
+                        pr = scratch[m, rc_r, x, p]
+                    acc_l += P_mat[m, lc_r, s_idx, x] * pl
+                    acc_r += P_mat[m, rc_r, s_idx, x] * pr
+                root_pk[s_idx] = acc_l * acc_r
+
+            for s_idx in range(_N_AA):
+                scratch[m, k_r, s_idx, p] = root_pk[s_idx]
+
+            site_L = numba.float64(0.0)
+            for s_idx in range(_N_AA):
+                site_L += freqs[s_idx] * numba.float64(root_pk[s_idx])
+
+            local_logL += (
+                math.log(site_L + numba.float64(1e-300))
+                + scratch_log_scale[m, p]
+            ) * numba.float64(weights[p])
+
+        shmem[ti] = local_logL
+        cuda.syncthreads()
+        s_red = numba.int32(64)
+        while s_red >= numba.int32(1):
+            if ti < s_red:
+                shmem[ti] += shmem[ti + s_red]
+            cuda.syncthreads()
+            s_red //= numba.int32(2)
+
+        if ti == 0:
+            proposal_log_L[m] = shmem[0]
+
+        cuda.syncthreads()
+
+        if ti == 0:
+            prop_logL = proposal_log_L[m]
+            V_curr_3 = ph1[0]
+            V_prop_3 = ph1[1]
+            log_hr_3 = ph1[2]
+            log_L_curr = ph1[5]
+
+            log_alpha = (
+                (prop_logL - log_L_curr)
+                + (V_prop_3 - V_curr_3) / numba.float64(delta_T)
+                + log_hr_3
+            )
+
+            u_accept, s0_a, s1_a = _uniform_float(rng_state[m, 0], rng_state[m, 1])
+            rng_state[m, 0] = s0_a
+            rng_state[m, 1] = s1_a
+
+            if log_alpha >= numba.float64(0.0) or math.log(numba.float64(u_accept)) < log_alpha:
+                flags[0] = numba.int32(1)
+            else:
+                flags[0] = numba.int32(0)
+
+        cuda.syncthreads()
+
+        if ti == 0:
+            if record_mode >= numba.int32(2):
+                for nd in range(n_nodes):
+                    out_tree_prop[m, step, nd, numba.int32(0)] = numba.float32(parent[m, nd])
+                    out_tree_prop[m, step, nd, numba.int32(1)] = numba.float32(left_child[m, nd])
+                    out_tree_prop[m, step, nd, numba.int32(2)] = numba.float32(right_child[m, nd])
+                    out_tree_prop[m, step, nd, numba.int32(3)] = edge_len[m, nd]
+
+        cuda.syncthreads()
+
+        if flags[0] == numba.int32(1):
+            for p in range(ti, n_patterns, n_threads):
+                for k in range(n_leaves, n_nodes):
+                    for s_idx in range(_N_AA):
+                        partials[m, k, s_idx, p] = scratch[m, k, s_idx, p]
+                log_scale[m, p] = scratch_log_scale[m, p]
+            if ti == 0:
+                log_L[m] = proposal_log_L[m]
+        else:
+            if ti == 0:
+                _restore_state_device(
+                    m,
+                    parent, left_child, right_child, edge_len,
+                    subtree_depth_sum, ref_cross_children, leaf_row_sum,
+                    A, B,
+                    save_parent, save_lc, save_rc, save_edge_len,
+                    save_dsum, save_rcc, save_lrs, save_AB,
+                    numba.int32(n_nodes), numba.int32(n_leaves),
+                )
+                move_t = flags[1]
+                sk = flags[2]
+                if move_t == numba.int32(1):
+                    for s_idx in range(_N_AA):
+                        for t_idx in range(_N_AA):
+                            P_mat[m, sk, s_idx, t_idx] = save_P_mat_row[m, s_idx, t_idx]
+                elif move_t == numba.int32(2):
+                    for kk in range(n_nodes - 1):
+                        _recompute_p_mat_device(
+                            m, numba.int32(kk), edge_len, P_mat,
+                            model_U, model_eigvals, model_inv_sqrt_pi, model_sqrt_pi,
+                            numba.int32(_N_AA),
+                        )
+                if move_t == numba.int32(0):
+                    for ii in range(n_internal):
+                        kk = numba.int32(node_order[m, ii, 0])
+                        node_order[m, ii, 1] = left_child[m, kk]
+                        node_order[m, ii, 2] = right_child[m, kk]
+
+        cuda.syncthreads()
+
+        if ti == 0:
+            s_curr_5 = ph1[3]
+            V_curr_5 = ph1[0]
+            if flags[0] == numba.int32(1):
+                out_s[m, step] = ph1[4]
+                out_log_L[m, step] = proposal_log_L[m]
+            else:
+                out_s[m, step] = s_curr_5
+                out_log_L[m, step] = ph1[5]
+            out_bias[m, step] = V_curr_5
+
+            if flags[0] == numba.int32(1):
+                cnt = accept_cnt[m] + numba.int32(1)
+                accept_cnt[m] = cnt
+                if cnt % numba.int32(thinning_t) == numba.int32(0):
+                    j = out_tree_cnt[m]
+                    if j < numba.int32(K):
+                        out_tree_steps[m, j] = step
+                        for nd in range(n_nodes):
+                            out_trees[m, j, nd, numba.int32(0)] = numba.float32(parent[m, nd])
+                            out_trees[m, j, nd, numba.int32(1)] = numba.float32(left_child[m, nd])
+                            out_trees[m, j, nd, numba.int32(2)] = numba.float32(right_child[m, nd])
+                            out_trees[m, j, nd, numba.int32(3)] = edge_len[m, nd]
+                        out_tree_cnt[m] = j + numba.int32(1)
+
+        cuda.syncthreads()
+
+
+# ---------------------------------------------------------------------------
 # Deposit kernel
 
 @cuda.jit
@@ -942,6 +1696,7 @@ def run_chains(
     n_threads: int = _N_THREADS,
     initial_bias: Optional[np.ndarray] = None,
     weights: Optional[np.ndarray] = None,
+    record_mode: str = "SCALARS",
 ) -> dict:
     """
     Run M chains for n_rounds × K steps under well-tempered metadynamics.
@@ -963,14 +1718,21 @@ def run_chains(
     n_threads    : threads per CUDA block (must be 128).
     initial_bias : float64 (n_bins,) initial bias grid; zeros if None.
     weights      : int32 (n_patterns,) site pattern counts; ones if None.
+    record_mode  : 'SCALARS' (default), 'TREES', or 'FULL'.
 
     Returns
     -------
-    dict with keys:
+    dict with keys always present:
       'bias_grid'  : float64 (n_bins,) — final bias on host
       'traj_s'     : float64 (M, n_rounds, K) — CV trajectory
       'traj_log_L' : float64 (M, n_rounds, K) — log_L trajectory
       'traj_bias'  : float64 (M, n_rounds, K) — bias-at-step trajectory
+    Additional keys for TREES/FULL:
+      'accepted_trees'   : float32 (n_acc, n_nodes, 4)
+      'accepted_indices' : int64 (n_acc,)
+    Additional keys for FULL:
+      'proposed_trees'   : float32 (M*n_rounds*K, n_nodes, 4)
+      'rng_states'       : uint64 (M*n_rounds*K, 2)
     """
     if ct.partials is None:
         raise ValueError("ChainTrees must be initialized with alignment and model.")
@@ -979,7 +1741,14 @@ def run_chains(
             f"run_chains supports 4-state (DNA) or 20-state (AA) models; "
             f"got n_states={model.n_states}."
         )
-    _kstep = kstep_kernel_dna if model.n_states == 4 else kstep_kernel_aa
+    if record_mode not in ("SCALARS", "TREES", "FULL"):
+        raise ValueError(f"record_mode must be SCALARS/TREES/FULL; got {record_mode!r}")
+
+    use_record = record_mode in ("TREES", "FULL")
+    if not use_record:
+        _kstep = kstep_kernel_dna if model.n_states == 4 else kstep_kernel_aa
+    else:
+        _kstep = kstep_kernel_dna_record if model.n_states == 4 else kstep_kernel_aa_record
 
     M = ct.M
     n_nodes = ct.n_nodes
@@ -987,6 +1756,7 @@ def run_chains(
     n_internal = ct.n_internal
     n_patterns = ct.n_patterns
     delta_s = (s_max - s_min) / n_bins
+    thinning_t = 1 if n_leaves <= 50 else 10
 
     # Model arrays
     d_model_U = cuda.to_device(model.U.astype(np.float64))
@@ -1022,34 +1792,86 @@ def run_chains(
     snap_blocks = _cuda_grid_1d(n_bins, 128)
     dep_blocks = _cuda_grid_1d(M * K, 128)
 
+    # TREES/FULL recording device arrays (persistent / per-round)
+    if use_record:
+        d_accept_cnt = cuda.to_device(np.zeros(M, dtype=np.int32))
+        d_out_trees = cuda.device_array((M, K, n_nodes, 4), dtype=np.float32)
+        d_out_tree_steps = cuda.device_array((M, K), dtype=np.int32)
+        d_out_tree_cnt = cuda.device_array(M, dtype=np.int32)
+        if record_mode == "FULL":
+            d_out_tree_prop = cuda.device_array((M, K, n_nodes, 4), dtype=np.float32)
+            d_out_rng = cuda.device_array((M, K, 2), dtype=np.uint64)
+        else:
+            # TREES: pass 1-slot dummies for FULL-only arrays (never written)
+            d_out_tree_prop = cuda.device_array((M, 1, n_nodes, 4), dtype=np.float32)
+            d_out_rng = cuda.device_array((M, 1, 2), dtype=np.uint64)
+
+        # Accumulators across rounds
+        all_acc_trees: list = []
+        all_acc_indices: list = []
+        if record_mode == "FULL":
+            all_prop_trees: list = []
+            all_rng_states: list = []
+
     for rnd in range(n_rounds):
         # 1. Snapshot
         snapshot_kernel[snap_blocks, 128](d_bias_grid, d_bias_snapshot, np.int32(n_bins))
         cuda.synchronize()
 
-        # 2. K-step kernel (M blocks, n_threads threads per block)
-        _kstep[M, n_threads](
-            ct.parent, ct.left_child, ct.right_child, ct.edge_len,
-            ct.node_order, ct.node_order_pos,
-            ct.subtree_depth_sum, ct.subtree_leaf_cnt, ct.leaf_row_sum,
-            ct.ref_cross_children, ct.A, ct.B, ct.rng_state,
-            ct.partials, ct.P_mat, ct.log_scale, ct.log_L,
-            ct.scratch, ct.scratch_log_scale, ct.proposal_log_L,
-            ct.save_parent, ct.save_lc, ct.save_rc,
-            ct.save_edge_len, ct.save_dsum, ct.save_lrs,
-            ct.save_rcc, ct.save_AB, ct.save_P_mat_row,
-            anchor.d_d_ref_flat, anchor.d_R_ref,
-            d_model_U, d_model_eigvals, d_model_inv_sqrt_pi, d_model_sqrt_pi,
-            d_freqs, d_weights,
-            d_bias_snapshot,
-            np.int32(n_bins), np.float64(s_min), np.float64(delta_s),
-            d_out_s, d_out_log_L, d_out_bias,
-            np.float64(ct.C_ref), np.int32(K),
-            np.int32(n_leaves), np.int32(n_nodes),
-            np.int32(n_internal), np.int32(n_patterns),
-            np.float64(sigma_slide), np.float64(scale_width),
-            np.float64(delta_T), np.float64(kB_T),
-        )
+        # 2. K-step kernel
+        if not use_record:
+            _kstep[M, n_threads](
+                ct.parent, ct.left_child, ct.right_child, ct.edge_len,
+                ct.node_order, ct.node_order_pos,
+                ct.subtree_depth_sum, ct.subtree_leaf_cnt, ct.leaf_row_sum,
+                ct.ref_cross_children, ct.A, ct.B, ct.rng_state,
+                ct.partials, ct.P_mat, ct.log_scale, ct.log_L,
+                ct.scratch, ct.scratch_log_scale, ct.proposal_log_L,
+                ct.save_parent, ct.save_lc, ct.save_rc,
+                ct.save_edge_len, ct.save_dsum, ct.save_lrs,
+                ct.save_rcc, ct.save_AB, ct.save_P_mat_row,
+                anchor.d_d_ref_flat, anchor.d_R_ref,
+                d_model_U, d_model_eigvals, d_model_inv_sqrt_pi, d_model_sqrt_pi,
+                d_freqs, d_weights,
+                d_bias_snapshot,
+                np.int32(n_bins), np.float64(s_min), np.float64(delta_s),
+                d_out_s, d_out_log_L, d_out_bias,
+                np.float64(ct.C_ref), np.int32(K),
+                np.int32(n_leaves), np.int32(n_nodes),
+                np.int32(n_internal), np.int32(n_patterns),
+                np.float64(sigma_slide), np.float64(scale_width),
+                np.float64(delta_T), np.float64(kB_T),
+            )
+        else:
+            # Reset per-round tree count
+            cuda.to_device(np.zeros(M, dtype=np.int32), to=d_out_tree_cnt)
+            _kstep[M, n_threads](
+                ct.parent, ct.left_child, ct.right_child, ct.edge_len,
+                ct.node_order, ct.node_order_pos,
+                ct.subtree_depth_sum, ct.subtree_leaf_cnt, ct.leaf_row_sum,
+                ct.ref_cross_children, ct.A, ct.B, ct.rng_state,
+                ct.partials, ct.P_mat, ct.log_scale, ct.log_L,
+                ct.scratch, ct.scratch_log_scale, ct.proposal_log_L,
+                ct.save_parent, ct.save_lc, ct.save_rc,
+                ct.save_edge_len, ct.save_dsum, ct.save_lrs,
+                ct.save_rcc, ct.save_AB, ct.save_P_mat_row,
+                anchor.d_d_ref_flat, anchor.d_R_ref,
+                d_model_U, d_model_eigvals, d_model_inv_sqrt_pi, d_model_sqrt_pi,
+                d_freqs, d_weights,
+                d_bias_snapshot,
+                np.int32(n_bins), np.float64(s_min), np.float64(delta_s),
+                d_out_s, d_out_log_L, d_out_bias,
+                np.float64(ct.C_ref), np.int32(K),
+                np.int32(n_leaves), np.int32(n_nodes),
+                np.int32(n_internal), np.int32(n_patterns),
+                np.float64(sigma_slide), np.float64(scale_width),
+                np.float64(delta_T), np.float64(kB_T),
+                np.int32(1 if record_mode == "TREES" else 2),
+                np.int32(thinning_t),
+                d_accept_cnt,
+                d_out_trees, d_out_tree_steps, d_out_tree_cnt,
+                d_out_tree_prop, d_out_rng,
+            )
         cuda.synchronize()
 
         # 3. Deposit
@@ -1061,14 +1883,56 @@ def run_chains(
         )
         cuda.synchronize()
 
-        # Copy round output to host
+        # Copy scalar round output to host
         traj_s[:, rnd, :] = d_out_s.copy_to_host()
         traj_log_L[:, rnd, :] = d_out_log_L.copy_to_host()
         traj_bias[:, rnd, :] = d_out_bias.copy_to_host()
 
-    return {
+        # Collect TREES/FULL recording data
+        if use_record:
+            tree_cnt_host = d_out_tree_cnt.copy_to_host()   # (M,) int32
+            trees_host = d_out_trees.copy_to_host()          # (M, K, n_nodes, 4)
+            steps_host = d_out_tree_steps.copy_to_host()     # (M, K)
+
+            for chain_m in range(M):
+                n_saved = int(tree_cnt_host[chain_m])
+                for j in range(n_saved):
+                    all_acc_trees.append(trees_host[chain_m, j])
+                    step_in_round = int(steps_host[chain_m, j])
+                    flat_idx = chain_m * n_rounds * K + rnd * K + step_in_round
+                    all_acc_indices.append(flat_idx)
+
+            if record_mode == "FULL":
+                prop_host = d_out_tree_prop.copy_to_host()   # (M, K, n_nodes, 4)
+                rng_host = d_out_rng.copy_to_host()           # (M, K, 2)
+                for chain_m in range(M):
+                    for step_k in range(K):
+                        all_prop_trees.append(prop_host[chain_m, step_k])
+                        all_rng_states.append(rng_host[chain_m, step_k])
+
+    result = {
         "bias_grid": d_bias_grid.copy_to_host(),
         "traj_s": traj_s,
         "traj_log_L": traj_log_L,
         "traj_bias": traj_bias,
     }
+
+    if use_record:
+        if all_acc_trees:
+            result["accepted_trees"] = np.stack(all_acc_trees)
+            result["accepted_indices"] = np.array(all_acc_indices, dtype=np.int64)
+        else:
+            result["accepted_trees"] = np.empty((0, n_nodes, 4), dtype=np.float32)
+            result["accepted_indices"] = np.empty(0, dtype=np.int64)
+
+        if record_mode == "FULL":
+            result["proposed_trees"] = (
+                np.stack(all_prop_trees) if all_prop_trees
+                else np.empty((0, n_nodes, 4), dtype=np.float32)
+            )
+            result["rng_states"] = (
+                np.stack(all_rng_states) if all_rng_states
+                else np.empty((0, 2), dtype=np.uint64)
+            )
+
+    return result

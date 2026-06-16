@@ -715,3 +715,183 @@ class TestRunChainsAA:
         flat = result["traj_log_L"].reshape(2, -1)
         n_changed = int(np.sum(np.abs(np.diff(flat, axis=1)) > 1e-10))
         assert n_changed > 0, "AA kernel accepted zero proposals"
+
+
+# ---------------------------------------------------------------------------
+# TestRunChainsRecordTrees - GPU RECORD_TREES mode
+
+class TestRunChainsRecordTrees:
+    """GPU RECORD_TREES mode: accepted_trees and accepted_indices present."""
+
+    def _make_ct(self, M=2):
+        _require_cuda()
+        from hifuku.gpu_metadynamics import run_chains
+        tt, tree = _make_tt_and_tree()
+        aln = _make_alignment_4tax(tt)
+        model = jc69()
+        anchor = AnchorTree(tree)
+        trees = [read_tree(NWK_4TAX, tt, from_string=True) for _ in range(M)]
+        ct = init_chain_trees(trees, anchor, global_seed=7, alignment=aln, model=model)
+        return ct, anchor, aln, model
+
+    def test_accepted_trees_in_result(self):
+        from hifuku.gpu_metadynamics import run_chains
+        ct, anchor, aln, model = self._make_ct(M=2)
+        result = run_chains(
+            ct, anchor, model,
+            n_rounds=5, K=20,
+            n_bins=50, s_min=0.0, s_max=5.0,
+            sigma_G=0.1, delta_T=1.0,
+            weights=aln.weights.astype(np.float64),
+            record_mode="TREES",
+        )
+        assert "accepted_trees" in result
+        assert "accepted_indices" in result
+        assert result["accepted_trees"].ndim == 3
+        assert result["accepted_trees"].shape[2] == 4
+        assert result["accepted_trees"].dtype == np.float32
+
+    def test_accepted_indices_in_range(self):
+        from hifuku.gpu_metadynamics import run_chains
+        M, n_rounds, K = 2, 5, 20
+        ct, anchor, aln, model = self._make_ct(M=M)
+        result = run_chains(
+            ct, anchor, model,
+            n_rounds=n_rounds, K=K,
+            n_bins=50, s_min=0.0, s_max=5.0,
+            sigma_G=0.1, delta_T=1.0,
+            weights=aln.weights.astype(np.float64),
+            record_mode="TREES",
+        )
+        idxs = result["accepted_indices"]
+        if len(idxs) > 0:
+            assert np.all(idxs >= 0)
+            assert np.all(idxs < M * n_rounds * K)
+
+    def test_scalars_unchanged_by_record_mode(self):
+        """Record mode must not alter the scalar trajectory."""
+        from hifuku.gpu_metadynamics import run_chains
+        tt, tree = _make_tt_and_tree()
+        aln = _make_alignment_4tax(tt)
+        model = jc69()
+        anchor = AnchorTree(tree)
+
+        def _make_ct_fresh():
+            trees = [read_tree(NWK_4TAX, tt, from_string=True) for _ in range(2)]
+            return init_chain_trees(trees, anchor, global_seed=7, alignment=aln, model=model)
+
+        _require_cuda()
+        ct1 = _make_ct_fresh()
+        res_scalars = run_chains(
+            ct1, anchor, model,
+            n_rounds=3, K=10,
+            n_bins=50, s_min=0.0, s_max=5.0,
+            sigma_G=0.1, delta_T=1.0,
+            weights=aln.weights.astype(np.float64),
+            record_mode="SCALARS",
+        )
+        ct2 = _make_ct_fresh()
+        res_trees = run_chains(
+            ct2, anchor, model,
+            n_rounds=3, K=10,
+            n_bins=50, s_min=0.0, s_max=5.0,
+            sigma_G=0.1, delta_T=1.0,
+            weights=aln.weights.astype(np.float64),
+            record_mode="TREES",
+        )
+        np.testing.assert_allclose(
+            res_scalars["traj_log_L"], res_trees["traj_log_L"],
+            atol=1e-8,
+            err_msg="TREES mode altered scalar trajectory",
+        )
+
+
+# ---------------------------------------------------------------------------
+# TestRunChainsRecordFull - GPU RECORD_FULL mode
+
+class TestRunChainsRecordFull:
+    """GPU RECORD_FULL mode: proposed_trees and rng_states present."""
+
+    def _make_ct(self, M=2, seed=42):
+        _require_cuda()
+        tt, tree = _make_tt_and_tree()
+        aln = _make_alignment_4tax(tt)
+        model = jc69()
+        anchor = AnchorTree(tree)
+        trees = [read_tree(NWK_4TAX, tt, from_string=True) for _ in range(M)]
+        ct = init_chain_trees(trees, anchor, global_seed=seed, alignment=aln, model=model)
+        return ct, anchor, aln, model
+
+    def test_proposed_trees_in_result(self):
+        from hifuku.gpu_metadynamics import run_chains
+        M, n_rounds, K = 2, 3, 10
+        ct, anchor, aln, model = self._make_ct(M=M)
+        result = run_chains(
+            ct, anchor, model,
+            n_rounds=n_rounds, K=K,
+            n_bins=50, s_min=0.0, s_max=5.0,
+            sigma_G=0.1, delta_T=1.0,
+            weights=aln.weights.astype(np.float64),
+            record_mode="FULL",
+        )
+        assert "proposed_trees" in result
+        assert "rng_states" in result
+        pt = result["proposed_trees"]
+        rs = result["rng_states"]
+        assert pt.ndim == 3
+        assert pt.shape[0] == M * n_rounds * K
+        assert pt.shape[2] == 4
+        assert rs.shape == (M * n_rounds * K, 2)
+        assert rs.dtype == np.uint64
+
+    def test_rng_states_not_all_zero(self):
+        from hifuku.gpu_metadynamics import run_chains
+        ct, anchor, aln, model = self._make_ct()
+        result = run_chains(
+            ct, anchor, model,
+            n_rounds=2, K=10,
+            n_bins=50, s_min=0.0, s_max=5.0,
+            sigma_G=0.1, delta_T=1.0,
+            weights=aln.weights.astype(np.float64),
+            record_mode="FULL",
+        )
+        # GPU xorshift128+ RNG states should be non-zero
+        rs = result["rng_states"]
+        assert not np.all(rs == 0), "All RNG states are zero (capture failed)"
+
+    def test_scalars_unchanged_by_full_mode(self):
+        """FULL record mode must produce identical scalar trajectory to SCALARS."""
+        from hifuku.gpu_metadynamics import run_chains
+        tt, tree = _make_tt_and_tree()
+        aln = _make_alignment_4tax(tt)
+        model = jc69()
+        anchor = AnchorTree(tree)
+
+        def _make_ct_fresh(seed):
+            _require_cuda()
+            trees = [read_tree(NWK_4TAX, tt, from_string=True) for _ in range(2)]
+            return init_chain_trees(trees, anchor, global_seed=seed, alignment=aln, model=model)
+
+        ct1 = _make_ct_fresh(seed=5)
+        res_scalars = run_chains(
+            ct1, anchor, model,
+            n_rounds=3, K=10,
+            n_bins=50, s_min=0.0, s_max=5.0,
+            sigma_G=0.1, delta_T=1.0,
+            weights=aln.weights.astype(np.float64),
+            record_mode="SCALARS",
+        )
+        ct2 = _make_ct_fresh(seed=5)
+        res_full = run_chains(
+            ct2, anchor, model,
+            n_rounds=3, K=10,
+            n_bins=50, s_min=0.0, s_max=5.0,
+            sigma_G=0.1, delta_T=1.0,
+            weights=aln.weights.astype(np.float64),
+            record_mode="FULL",
+        )
+        np.testing.assert_allclose(
+            res_scalars["traj_log_L"], res_full["traj_log_L"],
+            atol=1e-8,
+            err_msg="FULL mode altered scalar trajectory",
+        )
