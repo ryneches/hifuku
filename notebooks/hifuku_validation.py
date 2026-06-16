@@ -1475,12 +1475,20 @@ def _(
     from dendropy.calculate import treecompare as _treecompare
 
     # --- Inter-gene embedding distance (mean pairwise over shared finite pairs) ---
+    _MAX_EMB = 2000   # subsample cap per field; keeps cdist matrix at ≤32 MB
+    _rng_q2  = np.random.default_rng(seed=99)
+
     def _inter_dist(fA, fB):
         _shared = (np.isfinite(fA.embeddings).all(axis=0) &
                    np.isfinite(fB.embeddings).all(axis=0))
-        _A = fA.embeddings[:, _shared]
-        _B = fB.embeddings[:, _shared]
-        _D = _cdist_q2(_A, _B)
+        _A_full = fA.embeddings[:, _shared]
+        _B_full = fB.embeddings[:, _shared]
+        # Subsample to keep the pairwise matrix tractable
+        _iA = _rng_q2.choice(len(_A_full), size=min(_MAX_EMB, len(_A_full)), replace=False)
+        _iB = _rng_q2.choice(len(_B_full), size=min(_MAX_EMB, len(_B_full)), replace=False)
+        _A  = _A_full[np.sort(_iA)]
+        _B  = _B_full[np.sort(_iB)]
+        _D  = _cdist_q2(_A, _B)
         return float(_D.mean()), float(_D.std()), _D.ravel(), int(_shared.sum())
 
     _mu_ab, _sd_ab, _d_ab_all, _n_ab = _inter_dist(q2_field_A, q2_field_B)
