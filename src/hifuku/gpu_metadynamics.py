@@ -415,7 +415,7 @@ def kstep_kernel_dna(
 
             log_alpha = (
                 (prop_logL - log_L_curr)
-                + (V_curr_3 - V_prop_3) / numba.float64(delta_T)
+                + (V_prop_3 - V_curr_3) / numba.float64(delta_T)
                 + log_hr_3
             )
 

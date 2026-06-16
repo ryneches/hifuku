@@ -56,6 +56,11 @@ def _cmd_run(args: argparse.Namespace) -> None:
         model = gtr(rates, freqs)
         model_label = "gtr"
 
+    # Resolve M (number of chains) and n_rounds from CLI arguments.
+    # --chains/-M is the canonical GPU-path name; --walkers is the legacy alias.
+    M = args.chains if args.chains is not None else args.walkers
+    n_rounds = args.rounds if args.rounds is not None else args.steps
+
     # Build shared TaxonTable when extra trees are given (D-012 contract).
     taxon_table: TaxonTable | None = None
     if args.also_register:
@@ -69,8 +74,8 @@ def _cmd_run(args: argparse.Namespace) -> None:
         file=sys.stderr,
     )
     print(
-        f"            walkers={args.walkers}  steps={args.steps}  seed={args.seed}"
-        f"  model={model_label}",
+        f"            device={args.device}  M={M}  rounds={n_rounds}  K={args.K}"
+        f"  seed={args.seed}  model={model_label}",
         file=sys.stderr,
     )
 
@@ -79,9 +84,11 @@ def _cmd_run(args: argparse.Namespace) -> None:
         args.tree,
         model,
         taxon_table=taxon_table,
-        n_walkers=args.walkers,
-        n_steps=args.steps,
+        M=M,
+        K=args.K,
+        n_rounds=n_rounds,
         seed=args.seed,
+        device=args.device,
         s_max=args.s_max,
         n_bias_bins=args.bias_bins,
         sigma=args.sigma,
@@ -116,13 +123,18 @@ def _cmd_inspect(args: argparse.Namespace) -> None:
 
     fe_finite = field.fe_values[np.isfinite(field.fe_values)]
 
+    schema_v = getattr(field, "schema_version", 1)
+
     info: dict = {
         "provenance": {
             "alignment_path": field.alignment_path,
             "ref_tree_path":  field.ref_tree_path,
-            "n_walkers":      field.n_walkers,
-            "n_steps":        field.n_steps,
+            "M":              field.M,
+            "K":              field.K,
+            "n_rounds":       field.n_rounds,
             "seed":           field.seed,
+            "schema_version": schema_v,
+            "device":         getattr(field, "record_mode", "SCALARS"),
         },
         "namespace": {
             "n_global":         field.n_global,
@@ -150,6 +162,9 @@ def _cmd_inspect(args: argparse.Namespace) -> None:
         },
     }
 
+    if field.provenance:
+        info["provenance"].update(field.provenance)
+
     if args.json:
         print(json.dumps(info, indent=2))
         return
@@ -162,7 +177,10 @@ def _cmd_inspect(args: argparse.Namespace) -> None:
     print(f"field:       {args.field}")
     print(f"alignment:   {p['alignment_path']}")
     print(f"ref tree:    {p['ref_tree_path']}")
-    print(f"run:         {p['n_walkers']} walkers × {p['n_steps']} steps  seed={p['seed']}")
+    print(
+        f"run:         M={p['M']} chains x {p['n_rounds']} rounds"
+        f"  K={p['K']}  seed={p['seed']}  schema=v{p['schema_version']}"
+    )
     print(f"namespace:   {n['n_global']} global taxa  ({n['n_alignment_taxa']} in alignment)")
     print(f"samples:     {s['n_samples']}  acceptance {s['acceptance_rate']:.1%}")
     print(f"logL:        min {s['logL_min']}  mean {s['logL_mean']}  max {s['logL_max']}")
@@ -170,8 +188,10 @@ def _cmd_inspect(args: argparse.Namespace) -> None:
     if f["F_min"] is not None:
         print(
             f"F(s):        range [{f['cv_range'][0]}, {f['cv_range'][1]}]  "
-            f"F ∈ [{f['F_min']}, {f['F_max']}]  empty bins={f['n_empty_bins']}"
+            f"F in [{f['F_min']}, {f['F_max']}]  empty bins={f['n_empty_bins']}"
         )
+    if "created_at" in p:
+        print(f"created:     {p['created_at']}  host={p.get('hostname', '?')}")
 
 
 # ---------------------------------------------------------------------------
@@ -225,10 +245,18 @@ def _build_parser() -> argparse.ArgumentParser:
 
     # Metadynamics
     md = p_run.add_argument_group("metadynamics")
-    md.add_argument("--walkers",      type=int,   default=2,    metavar="N",
-                    help="number of walkers (default: 2)")
-    md.add_argument("--steps",        type=int,   default=500,  metavar="N",
-                    help="metadynamics rounds (default: 500)")
+    md.add_argument("--device", choices=["cpu", "cuda"], default="cpu",
+                    help="compute device: cpu (default) or cuda")
+    md.add_argument("--chains", "-M", type=int, default=None, metavar="M",
+                    help="number of chains (GPU path) / walkers (CPU path)")
+    md.add_argument("--walkers", type=int, default=2, metavar="N",
+                    help="legacy alias for --chains (default: 2)")
+    md.add_argument("--rounds", type=int, default=None, metavar="N",
+                    help="number of metadynamics rounds (GPU path)")
+    md.add_argument("--steps", type=int, default=500, metavar="N",
+                    help="legacy alias for --rounds (default: 500)")
+    md.add_argument("--K", type=int, default=1, metavar="N",
+                    help="MCMC steps per round per chain (GPU path; default: 1)")
     md.add_argument("--seed",         type=int,   default=0,    metavar="N",
                     help="RNG seed (default: 0)")
     md.add_argument("--s-max",        type=float, default=5.0,  metavar="F",
