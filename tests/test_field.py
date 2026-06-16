@@ -382,7 +382,7 @@ class TestRecordTrees:
             assert "samples/accepted_trees" in hf
             assert "samples/accepted_indices" in hf
             assert "samples/leaf_names" in hf
-            assert "samples/embeddings" not in hf  # absent per schema v2
+            assert "samples/embeddings" in hf
 
     def test_roundtrip_accepted_trees_exact(self, tmp_path):
         f = _trees_field(tmp_path)
@@ -402,7 +402,7 @@ class TestRecordTrees:
         path = tmp_path / "trees_field.h5"
         save_field(f, path)
         g = load_field(path)
-        assert g.embeddings is None  # absent after loading
+        assert g.embeddings is not None  # present after loading
         tt = TaxonTable()
         from hifuku.tree_io import read_tree
         read_tree(str(_MIN / "min.ref.treefile"), tt)
@@ -449,7 +449,7 @@ class TestRecordFull:
             assert "samples/accepted_trees" in hf
             assert "samples/proposed_trees" in hf
             assert "samples/rng_states" in hf
-            assert "samples/embeddings" not in hf
+            assert "samples/embeddings" in hf
 
     def test_roundtrip_proposed_trees(self, tmp_path):
         f = _full_field(tmp_path)

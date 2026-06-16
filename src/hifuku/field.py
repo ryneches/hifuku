@@ -29,12 +29,12 @@ Serialization format: HDF5 schema v2
 │   ├── bias          (n_samples,) float64
 │   ├── accepted      (n_samples,) bool
 │   ├── chain_id      (n_samples,) int32  [v2; -1 for CPU runs]
+│   ├── embeddings    (n_acc, n_pairs) float64        [TREES/FULL; absent in SCALARS]
 │   ├── accepted_trees   (n_acc, n_nodes, 4) float32  [TREES+; cols: parent, lc, rc, edge_len]
 │   ├── accepted_indices (n_acc,) int64              [TREES+; step indices of saved trees]
 │   ├── leaf_names    (n_leaves,) UTF-8 string        [TREES+; for embedding reconstruction]
 │   ├── proposed_trees   (n_total, n_nodes, 4) float32 [FULL; one per step]
 │   └── rng_states    (n_total, 2) uint64             [FULL; xorshift128+ state before each step]
-│   embeddings are absent from the HDF5 file; recompute with compute_embeddings(taxon_table).
 ├── provenance/       [v2]
 │   ├── created_at    str
 │   ├── hostname, username, hifuku_version, python_version,
@@ -95,7 +95,7 @@ class LikelihoodField:
     embeddings : np.ndarray or None
         float64 (n_accepted, n_pairs) or None (SCALARS mode).
         Embeddings for the thinned accepted trees. Absent in SCALARS mode;
-        recompute with compute_embeddings(taxon_table) after loading.
+        saved to and loaded from HDF5 in TREES/FULL mode.
     logL : np.ndarray
         float64 (n_samples,). Raw Felsenstein log-likelihoods.
     weights : np.ndarray
@@ -760,8 +760,11 @@ def save_field(
             dtype=_STR_DTYPE,
         )
 
-        # Sample arrays (embeddings absent from file per schema v2)
+        # Sample arrays
         s = f.create_group("samples")
+        if field.embeddings is not None:
+            s.create_dataset("embeddings", data=field.embeddings,
+                             compression="gzip", compression_opts=4)
         s.create_dataset("logL", data=field.logL)
         s.create_dataset("weights", data=field.weights)
         s.create_dataset("s", data=field.s_history)
@@ -820,8 +823,8 @@ def load_field(path: Union[str, Path]) -> LikelihoodField:
     Load a LikelihoodField from an HDF5 file written by save_field().
 
     Handles both schema v1 (no schema_version attr) and v2.
-    Embeddings are not stored in the file; call compute_embeddings(taxon_table)
-    to recompute them from accepted_trees (TREES/FULL mode only).
+    Embeddings are stored when present (TREES/FULL mode); call compute_embeddings(taxon_table)
+    to recompute them if needed.
     """
     path = Path(path)
     with h5py.File(path, "r") as f:
