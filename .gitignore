@@ -22,7 +22,14 @@ __numba_cache__/
 # mkdocs build output
 site/
 
-# validation notebook generated data (large alignments)
+# validation notebook generated data (large alignments and field files)
 notebooks/data/*.fa
 notebooks/data/*.log
+notebooks/data/**/*.fa
+notebooks/data/**/*.log
+notebooks/data/**/*.h5
+notebooks/data/shared/
 notebooks/__marimo__/
+
+# large dataset directories (downloaded/generated data, not source)
+datasets/phylome205/

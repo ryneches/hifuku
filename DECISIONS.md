@@ -143,6 +143,111 @@ Mandated by CONSTRAINTS.md §5 and HIFUKU_AGENT_PROMPT.md §1. GB10 has weak FP6
 bandwidth is the bottleneck, not FLOP. Per-node rescaling in float32; log-scale
 factors and final site-logL reduction in float64 on host.
 
+### D-013: Local-chain ensemble with K steps between syncs (2026-06-16)
+Replaces the 4-walker-per-step CPU-synchronized scheme from D-011 for the scaleable
+implementation. Run M chains where M is chosen to saturate the GB10's SMs:
+  M * ceil(n_patterns / 128) >= 96   (48 SMs x 2 active blocks/SM)
+For min4 (113 patterns, 1 block/walker): M >= 96 chains.
+
+Each chain runs K MCMC steps under a FROZEN bias-grid snapshot before the next global
+sync. After K steps, all M chains deposit their M*K observations atomically into the
+shared bias grid via cuda.atomic.add. CUDA cooperative-groups grid.sync() provides the
+barrier. K amortizes the per-sync overhead; K ~ 100 is the working estimate.
+
+SMC / population-resampling (Option B) was explicitly rejected: resampling concentrates
+particles toward high-probability regions while well-tempered deposition repels them from
+visited regions — opposing forces that cause exponential ESS collapse in any multi-anchor
+(K-dimensional) CV space. Option A is architecturally compatible with multi-anchor; B is
+not. See SCALEABLE_SPEC.md §D-A1 and project memory project_multianchor_bias_grid.md.
+
+Ref: raiteri2006multiwalker. SCALEABLE_SPEC.md §D-A1.
+
+### D-014: Two tree representations — anchor RMQ-CSR + mutable flat-packed (2026-06-16)
+The scaleable implementation requires two distinct tree representations.
+
+ANCHOR TREE (immutable, RMQ-CSR):
+Reference trees are never modified during a run; they require O(1) LCA queries.
+Euler-tour + sparse-table RMQ (quarimo design pattern) gives O(1) LCA -> O(1) per
+patristic distance. Built once at initialization; resides in GPU global memory
+as read-only. Provides: d_ref(i,j) flat array (float32, computed once O(n^2)),
+per-leaf row sums R_k = sum_{j!=k} d_ref(k,j) (O(n) array), and cross-subtree
+reference distance sums for delta-B after NNI.
+
+MUTABLE CHAIN TREE (flat-packed arrays + auxiliary statistics):
+Each of M chains holds its own GPU-resident state tuple:
+  parent, left_child, right_child (int32, n_nodes each) — topology
+  edge_len (float32, n_nodes)
+  scale_factor (float32 scalar) — lazy global branch-scale multiplier
+  node_order (int32, n_internal x 3) — explicit [node, lc, rc] post-order list
+  partials (float32, n_nodes x n_states x n_patterns)
+  dirty (bool, n_nodes) — dirty-path mask
+  subtree_depth_sum (float32, n_nodes)
+  subtree_leaf_cnt (int32, n_nodes)
+  leaf_row_sum (float32, n_leaves) — for branch-slide delta-A
+  A (float64 scalar) — running sum d_T(i,j)^2
+  B (float64 scalar) — running sum d_T(i,j)*d_ref(i,j)
+  rng_state (uint64 x 2) — per-chain xorshift64
+
+Mutation costs (topology/branch update only, excluding Felsenstein):
+  NNI: O(1) topology + O(depth) dirty/subtree + O(1) delta-(A,B)
+  branch_slide (leaf k, delta): O(1) edge_len + O(depth) dirty + O(1) delta-(A,B)
+  branch_scale (by c): O(1) scale_factor + O(n) dirty (all nodes) + O(1) delta-(A,B)
+  SPR: O(1) pointers + O(depth) dirty/subtree + O(depth) delta-(A,B)
+
+node_order replaces the Newick round-trip from D-010 (see D-018 amendment).
+Ref: SCALEABLE_SPEC.md §D-A2.
+
+### D-015: Incremental CV — running scalars A and B; no distance matrix (2026-06-16)
+The CV scalar s(T) satisfies s^2 = A - 2*B + C where:
+  A = sum d_T(i,j)^2    (running, maintained per chain)
+  B = sum d_T(i,j)*d_ref(i,j)    (running, maintained per chain)
+  C = sum d_ref(i,j)^2  (precomputed constant from anchor tree at init)
+
+Each move type updates A and B in O(1):
+  NNI: O(1) from precomputed cross-subtree depth sums
+  branch_slide (leaf k, delta): delta-B = delta*R_k; delta-A uses leaf_row_sum[k]
+  branch_scale (by c): A <- c^2*A, B <- c*B
+
+The full n*(n-1)/2 distance matrix is NEVER materialized during sampling.
+Full embeddings may be computed as a post-processing step via embed() on saved tree states.
+Ref: SCALEABLE_SPEC.md §D-A3.
+
+### D-016: GPU-resident bias grid with cooperative-groups sync (2026-06-16)
+The 1-D bias grid (float64, n_bias_bins entries) lives in GPU global memory. Each
+chain reads it via linear interpolation for the MH criterion, using a frozen snapshot
+copied to shared memory at the start of each K-step block. After K steps, all chains
+atomically deposit their observations via cuda.atomic.add. CUDA cooperative groups
+provide the grid-level barrier (grid.sync()) between read and write phases.
+
+The bias representation is designed as a pluggable component for future multi-anchor
+extension (factored/separable -> sparse kernel density -> learned MLP). See
+project memory project_multianchor_bias_grid.md.
+Ref: SCALEABLE_SPEC.md §D-A4.
+
+### D-017: Scalar-only trajectory recording in the hot loop (2026-06-16)
+Each chain writes three float64 scalars per step to a GPU output buffer:
+  (s, logL, V_bias_before_deposit)
+The full embedding vector (n*(n-1)/2 floats) is NOT computed or stored during
+the K-step kernel. Embedding reconstruction is a post-processing pass using the anchor
+RMQ structure. This eliminates the O(n^2) recording step from the hot path.
+Ref: SCALEABLE_SPEC.md §D-A5.
+
+### D-018: D-010 amendment — Newick round-trip eliminated (2026-06-16)
+D-010 mandated Newick round-trip after NNI/SPR to restore quarimo DFS pre-order.
+This is incompatible with GPU-native tree mutation and impossible inside a CUDA kernel.
+
+Amendment: the quarimo DFS-ordering invariant (parent index < child index) is NOT
+required for GPU-resident chain trees. Traversal order is provided by the explicit
+node_order array (int32, n_internal x 3), maintained per-chain in GPU memory.
+After NNI or SPR, only the affected path in node_order is updated: O(depth).
+
+The anchor tree (immutable, D-014) retains the quarimo DFS ordering for correct
+Euler-tour construction at initialization.
+
+D-010 remains valid for the CPU-side HifukuTree / moves.py code path used in tests
+and the legacy field.py. The D-018 amendment applies only to the scaleable GPU
+implementation described in SCALEABLE_SPEC.md.
+
 ### D-007: Felsenstein traversal order for quarimo node layout (2026-06-10)
 The quarimo array layout (D-006) assigns internal nodes in DFS pre-order within
 block n_leaves…n_nodes-2: any ancestor of an internal node has a strictly smaller

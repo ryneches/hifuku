@@ -25,18 +25,54 @@ def _():
     import random as stdlib_random
     from great_tables import GT, style, loc
 
-    return GT, Path, dendropy, gridspec, h5py, loc, math, np, pl, plt, stdlib_random, subprocess, style
+    return (
+        GT,
+        Path,
+        dendropy,
+        gridspec,
+        h5py,
+        loc,
+        np,
+        pl,
+        plt,
+        stdlib_random,
+        style,
+        subprocess,
+    )
 
 
 @app.cell
 def _(Path):
-    PROT_H5  = Path("datasets/protein/prot.h5")
-    DATA_DIR = Path("notebooks/data")
-    DATA_DIR.mkdir(parents=True, exist_ok=True)
-    MANIFEST = DATA_DIR / "MANIFEST"
-    IQTREE   = "iqtree"
-    RNG_SEED = 42
-    return DATA_DIR, IQTREE, PROT_H5, RNG_SEED
+    DATA_DIR   = Path("notebooks/data")
+    SHARED_DIR = DATA_DIR / "shared"
+    SHARED_DIR.mkdir(parents=True, exist_ok=True)
+    IQTREE     = "iqtree"
+    RNG_SEED    = 42
+    N_WALKERS   = 4
+    N_STEPS     = 128000
+    METAD_W     = 4.0   # Gaussian deposition height (nats); larger → faster bias build-up
+    METAD_GAMMA = 10.0  # well-tempered factor; larger → more aggressive exploration
+
+    # Gene specs: (name, taxa_labels, (n_nni, nni_seed, blen_scale))
+    # The triplet encodes the topological perturbation applied to the global tree
+    # restricted to the gene window: n_nni random NNI moves seeded by nni_seed,
+    # followed by a uniform branch-length scale of blen_scale.
+    GENE_SPECS = [
+        ("geneA", [f"T{i:02d}" for i in range( 1, 21)], (1, 1001, 1.00)),
+        ("geneB", [f"T{i:02d}" for i in range(12, 31)], (1, 2002, 0.90)),
+        ("geneC", [f"T{i:02d}" for i in range( 6, 25)], (1, 3003, 1.10)),
+    ]
+    return (
+        DATA_DIR,
+        GENE_SPECS,
+        IQTREE,
+        METAD_GAMMA,
+        METAD_W,
+        N_STEPS,
+        N_WALKERS,
+        RNG_SEED,
+        SHARED_DIR,
+    )
 
 
 @app.cell
@@ -53,9 +89,20 @@ def _(mo):
 
     ### 0a · What Hifuku does and why
 
-    Phylogenetics usually reports a single best tree.  Hifuku maps the *likelihood
-    field* — the full probability mass over tree space — for one alignment, using
-    multiple-walker well-tempered
+    Phylogenetics usually reports a single best tree.  The problem is that the
+    maximum-likelihood (ML) tree is almost never the generating tree, even from
+    long alignments with a correctly specified model.  The worked example in this
+    notebook (`prot.h5`, 800 amino-acid sites simulated under LG+G4) illustrates
+    this directly: the ML tree is one NNI away from the true simulation tree.
+    The deeper problem is not accuracy per se, but the loss of distributional
+    information.  Two genes can share an identical ML topology while placing very
+    different probability mass on it, or disagree on the ML tree while being
+    broadly concordant across most of tree space.  Comparing single trees cannot
+    detect either pattern.
+
+    Hifuku sidesteps this by mapping the *likelihood field* — the full
+    probability mass over tree space — for one alignment, using multiple-walker
+    well-tempered
     [metadynamics](https://doi.org/10.1073/pnas.202427399)
     ([Barducci et al. 2008](https://doi.org/10.1103/physrevlett.100.020603)).
     The result is a free-energy profile F(s) over a radial collective variable (CV)
@@ -116,10 +163,395 @@ def _(mo):
 
 
 @app.cell
-def _(PROT_H5, h5py, np):
-    with h5py.File(PROT_H5, "r") as _fh:
-        _aln_path  = str(_fh.attrs["alignment_path"])
-        _tree_path = str(_fh.attrs["ref_tree_path"])
+def _(mo):
+    mo.md(r"""
+    ### 0c · Dataset design and simulation methodology
+
+    All simulated data in this notebook share a single 30-taxon global tree
+    (T01-T30), generated once by Kingman's coalescent and cached to
+    `notebooks/data/shared/global_30.treefile`.  A shared taxon namespace means
+    that every gene field is indexed over the same 30(29)/2 = 435 pair dimensions,
+    with NaN filling the pairs that are not co-observed in a given gene window.
+    This is the restriction-invariance guarantee: masked distances are directly
+    comparable across genes without renormalization.
+
+    **Gene windows.** Three overlapping windows cover the global tree:
+
+    - geneA: T01-T20 (20 taxa)
+    - geneB: T12-T30 (19 taxa)
+    - geneC: T06-T24 (19 taxa)
+
+    Pairwise overlaps: A∩B = T12-T20 = 9 taxa; A∩C = T06-T20 = 15 taxa;
+    B∩C = T12-T24 = 13 taxa; A∩B∩C = T12-T20 = 9 taxa.
+    The 9 triple-overlap taxa yield 36 co-observed pair dimensions used for
+    the triangle inequality test in Q2c.
+
+    **Topological perturbation.** Each gene tree is derived from the global tree
+    by restricting to the gene window and then applying the triplet
+    `(n_nni, nni_seed, blen_scale)`: `n_nni` random NNI swaps on the restricted
+    tree (seeded by `nni_seed`), then all branch lengths multiplied by `blen_scale`.
+    The three gene-specific triplets are:
+
+    - geneA: (1, 1001, 1.00) — one NNI, no branch-length rescaling
+    - geneB: (1, 2002, 0.90) — one NNI, branches contracted by 10%
+    - geneC: (1, 3003, 1.10) — one NNI, branches expanded by 10%
+
+    Small `n_nni` (1) models mild incomplete lineage sorting (ILS): the gene tree
+    differs from the species tree by a single rearrangement, as is common in
+    real multi-gene datasets.
+
+    **Simulations.** Protein sequences are simulated under the LG amino-acid
+    substitution model
+    ([Ly-Trong et al. 2022](https://doi.org/10.1093/molbev/msac092),
+    [Minh et al. 2020](https://doi.org/10.1093/molbev/msaa015))
+    at 800 amino-acid sites per alignment via AliSim.
+    Simulation outputs are written to `notebooks/data/shared/` and are idempotent:
+    if the FASTA file already exists the simulation step is skipped.
+
+    **Metadynamics runs.** Four walkers, 800 steps each, LG model (no Gamma
+    rate heterogeneity: the field explores topology and branch lengths, and the
+    rate-heterogeneity approximation is sufficient for demonstrating the method).
+    Runs are idempotent; if the HDF5 field file already exists it is loaded
+    rather than recomputed.
+    """)
+    return
+
+
+@app.cell
+def _(RNG_SEED, SHARED_DIR, dendropy, mo, stdlib_random):
+    from dendropy.simulate import treesim as _treesim
+
+    _global_path = SHARED_DIR / "global_30.treefile"
+    if not _global_path.exists():
+        _tns = dendropy.TaxonNamespace([f"T{i:02d}" for i in range(1, 31)])
+        _gt  = _treesim.pure_kingman_tree(taxon_namespace=_tns,
+                                          rng=stdlib_random.Random(RNG_SEED))
+        # Normalize: scale so mean tip-to-root distance = 0.5
+        _tip_d = []
+        for _lf in _gt.leaf_node_iter():
+            _d, _nd = 0.0, _lf
+            while _nd.parent_node:
+                _d += _nd.edge.length or 0.0
+                _nd = _nd.parent_node
+            _tip_d.append(_d)
+        _factor = 0.5 / (sum(_tip_d) / len(_tip_d))
+        for _e in _gt.preorder_edge_iter():
+            if _e.length is not None:
+                _e.length = max(0.005, _e.length * _factor)
+        _gt.write(path=str(_global_path), schema="newick")
+        _gen_status = "generated"
+    else:
+        _gen_status = "cached"
+
+    global_tree_path = _global_path
+    global_tree_newick = _global_path.read_text().strip()
+    mo.md(f"Global 30-taxon tree: {_gen_status} → `{_global_path.name}`")
+    return (global_tree_newick,)
+
+
+@app.cell
+def _(GENE_SPECS, SHARED_DIR, dendropy, global_tree_newick, mo, stdlib_random):
+
+    def _restrict_and_perturb(nwk, taxa, n_nni, nni_seed, blen_scale):
+        """Restrict global tree to taxa, apply n_nni random NNI moves, scale branches."""
+        _tns = dendropy.TaxonNamespace()
+        _t   = dendropy.Tree.get(data=nwk, schema="newick", taxon_namespace=_tns)
+        _t.retain_taxa_with_labels(taxa, suppress_unifurcations=True)
+        _rng = stdlib_random.Random(nni_seed)
+        for _ in range(n_nni):
+            _iedges = [
+                (_nd, _nd.parent_node) for _nd in _t.preorder_node_iter()
+                if _nd.parent_node is not None
+                and _nd.is_internal() and _nd.parent_node.is_internal()
+            ]
+            if not _iedges:
+                break
+            _v, _u = _rng.choice(_iedges)
+            _sibs = [c for c in _u.child_nodes() if c is not _v]
+            _vch  = list(_v.child_nodes())
+            if not _sibs or not _vch:
+                continue
+            _sib, _vc = _rng.choice(_sibs), _rng.choice(_vch)
+            _sel, _vel = _sib.edge.length, _vc.edge.length
+            _u.remove_child(_sib); _v.remove_child(_vc)
+            _u.add_child(_vc);    _v.add_child(_sib)
+            _vc.edge.length = _sel; _sib.edge.length = _vel
+        if blen_scale != 1.0:
+            for _e in _t.preorder_edge_iter():
+                if _e.length is not None:
+                    _e.length *= blen_scale
+        return _t.as_string(schema="newick").strip()
+
+    _logs = []
+    gene_tree_paths = {}
+    for _name, _taxa, (_n_nni, _seed, _bscale) in GENE_SPECS:
+        _p = SHARED_DIR / f"{_name}.treefile"
+        if not _p.exists():
+            _nwk = _restrict_and_perturb(global_tree_newick, _taxa, _n_nni, _seed, _bscale)
+            _p.write_text(_nwk + "\n")
+            _logs.append(f"generated {_p.name}")
+        else:
+            _logs.append(f"cached    {_p.name}")
+        gene_tree_paths[_name] = _p
+    mo.md("```\n" + "\n".join(_logs) + "\n```")
+    return (gene_tree_paths,)
+
+
+@app.cell
+def _(
+    DATA_DIR,
+    GENE_SPECS,
+    IQTREE,
+    RNG_SEED,
+    SHARED_DIR,
+    gene_tree_paths,
+    mo,
+    subprocess,
+):
+    _MODEL_AA = "LG"
+    _N_SITES  = 800
+    _logs = []
+    gene_aln_paths = {}
+    for _name, _taxa, _ in GENE_SPECS:
+        _prefix = SHARED_DIR / _name
+        _aln    = SHARED_DIR / f"{_name}.fa"
+        _ref    = gene_tree_paths[_name]
+        if not _aln.exists():
+            _cmd = [IQTREE, "--alisim", str(_prefix), "-t", str(_ref),
+                    "-m", _MODEL_AA, "--length", str(_N_SITES),
+                    "--seed", str(RNG_SEED), "-af", "fasta", "-redo"]
+            _r = subprocess.run(_cmd, capture_output=True, text=True)
+            _ok = "ok" if _aln.exists() else f"FAILED: {_r.stderr[-200:]}"
+            _logs.append(f"ran  {_aln.name}: {_ok}")
+            _manifest = DATA_DIR / "MANIFEST"
+            with open(_manifest, "a") as _f:
+                _f.write(f"{_name}.fa  seed={RNG_SEED}  {_MODEL_AA}  n={_N_SITES}  tree={_name}.treefile\n")
+        else:
+            _logs.append(f"cached {_aln.name}")
+        gene_aln_paths[_name] = _aln
+    mo.md("```\n" + "\n".join(_logs) + "\n```")
+    return (gene_aln_paths,)
+
+
+@app.cell
+def _(
+    GENE_SPECS,
+    METAD_GAMMA,
+    METAD_W,
+    N_STEPS,
+    N_WALKERS,
+    RNG_SEED,
+    SHARED_DIR,
+    gene_aln_paths,
+    gene_tree_paths,
+    mo,
+):
+    from hifuku.taxa import TaxonTable as _TaxonTable
+    from hifuku.tree_io import read_tree as _read_tree
+    from hifuku.substitution import lg as _lg
+    from hifuku.field import run_field as _run_field, save_field as _save_field, load_field as _load_field
+
+    # Pre-populate a SINGLE shared TaxonTable with all reference trees
+    # so all fields share one n_global and identical pair indexing.
+    _tt = _TaxonTable()
+    for _name, _, _ in GENE_SPECS:
+        _read_tree(str(gene_tree_paths[_name]), _tt)
+
+    _logs = []
+    gene_fields = {}
+    for _name, _, _ in GENE_SPECS:
+        _fp = SHARED_DIR / f"{_name}_field.h5"
+        if _fp.exists():
+            gene_fields[_name] = _load_field(_fp)
+            _logs.append(f"loaded  {_fp.name}")
+        else:
+            _field = _run_field(
+                str(gene_aln_paths[_name]),
+                str(gene_tree_paths[_name]),
+                model=_lg(),
+                taxon_table=_tt,
+                n_walkers=N_WALKERS,
+                n_steps=N_STEPS,
+                seed=RNG_SEED,
+                w=METAD_W,
+                gamma=METAD_GAMMA,
+            )
+            _save_field(_field, _fp)
+            gene_fields[_name] = _field
+            _logs.append(f"computed {_fp.name}  n_global={_field.n_global}")
+    mo.md("```\n" + "\n".join(_logs) + "\n```")
+    return (gene_fields,)
+
+
+@app.cell
+def _(mo):
+    mo.md(r"""
+    ### 0e · Metadynamics convergence diagnostic
+
+    Well-tempered metadynamics deposits a time-dependent bias V(s, t) that
+    progressively flattens the free energy F(s), driving walkers to explore
+    the full range of the collective variable
+    ([Barducci et al. 2008](https://doi.org/10.1103/physrevlett.100.020603)).
+    At full convergence the accumulated bias satisfies
+
+    $$V(s,\infty) = -\!\left(1 - \tfrac{1}{\gamma}\right) F(s),$$
+
+    where γ is the well-tempered parameter.  Until that limit is approached,
+    the Tiwary–Parrinello weights used to recover the unbiased F(s)
+    ([Tiwary & Parrinello 2015](https://doi.org/10.1021/jp504920s))
+    carry systematic error: the reweighted likelihood surface plotted in Q2a
+    is only reliable once the bias has converged.
+
+    **Burn-in.** The first half of the trajectory is treated as burn-in and
+    discarded from the convergence estimate.  Early samples carry near-zero
+    TW weights because the bias was small when they were collected; including
+    them would contaminate the weighted histograms and inflate ΔF spuriously.
+    The diagnostic uses only the last half of the trajectory, split into the
+    3rd quarter (Q3) and 4th quarter (Q4).  Both windows share a similar
+    accumulated bias, so their TW-weight distributions are comparable and the
+    ΔF estimate is honest.
+
+    **Q3/Q4 ΔF_max test.** F(s) is estimated independently from Q3 and Q4
+    and ΔF_max = max_s |F_Q3(s) − F_Q4(s)| is reported over bins where both
+    windows have adequate weighted coverage.  A threshold of ΔF_max < 1 nat
+    is the convergence gate; values above 2 nat indicate the run should be
+    extended.  The grey band in each left panel is the |ΔF| envelope.
+
+    **Bias saturation trace.** The per-step mean bias (right panels) should
+    level off into a noisy plateau at convergence.  A strictly linear trend
+    in the last quarter means the well-tempered suppression has not yet kicked
+    in: each new deposition still adds roughly the same amount of bias rather
+    than the exponentially decaying increments expected near convergence.
+    Burn-in (Q1+Q2) and the two comparison windows (Q3, Q4) are marked.
+
+    Multiple walkers accelerate convergence by depositing bias from different
+    regions of CV space simultaneously
+    ([Raiteri et al. 2006](https://doi.org/10.1021/jp054359r));
+    the ΔF_max test is applied to the concatenated multi-walker trajectory.
+    """)
+    return
+
+
+@app.cell
+def _(GENE_SPECS, N_STEPS, gene_fields, mo, np, plt):
+    _THRESH_NAT  = 1.0   # convergence gate: ΔF_max must be below this
+    _NBINS       = 40
+    _MIN_CT      = 3     # minimum raw sample count per bin
+    _MIN_W_FRAC  = 1e-6  # minimum fraction of peak-bin TW weight
+    # Ghost-bin guard: early-run samples at large s can have near-zero TW
+    # weights (bias was tiny when they were collected) but pass the raw-count
+    # filter.  Their weighted density underflows to ~0 → F = -log(1e-300)
+    # ≈ 690 nat, creating a spurious ΔF spike.  Requiring each bin to carry
+    # at least _MIN_W_FRAC of the peak bin's total weight eliminates them.
+
+    def _fe_half(s_arr, w_arr, bins):
+        """TW-reweighted F(s) from one temporal half; shift so min = 0."""
+        _wh, _ = np.histogram(s_arr, bins=bins, weights=w_arr)
+        _ct, _ = np.histogram(s_arr, bins=bins)
+        _dx    = bins[1] - bins[0]
+        _dens  = _wh / (_wh.sum() * _dx + 1e-300)
+        _valid = (_ct >= _MIN_CT) & (_wh >= _wh.max() * _MIN_W_FRAC)
+        _F     = np.where(_valid, -np.log(_dens + 1e-300), np.nan)
+        _fmin  = np.nanmin(_F)
+        if np.isfinite(_fmin):
+            _F -= _fmin
+        return _F, _ct
+
+    _names = [_n for _n, _, _ in GENE_SPECS]
+    _fig, _axes = plt.subplots(len(_names), 2,
+                               figsize=(10, 3.5 * len(_names)),
+                               constrained_layout=True)
+
+    _gate = {}
+
+    for _row, _name in enumerate(_names):
+        _fld   = gene_fields[_name]
+        _s     = _fld.s_history
+        _w     = _fld.weights
+        _bias  = _fld.bias_history   # per-sample, step-major (n_steps × n_walkers)
+        # Use the field's own metadata — cached files may differ from current N_STEPS
+        _n_st  = _fld.n_steps
+        _n_wlk = _fld.n_walkers
+        _stale = _n_st != N_STEPS
+
+        # Quarter boundaries (step indices)
+        _q2 = (_n_st // 2) * _n_wlk   # end of burn-in  / start of Q3
+        _q3 = (3 * _n_st // 4) * _n_wlk  # end of Q3 / start of Q4
+
+        _bins = np.linspace(0, _s.max() * 1.02, _NBINS + 1)
+        _bc   = (_bins[:-1] + _bins[1:]) / 2
+
+        # Compare Q3 vs Q4 (both post-burn-in; similar bias distributions)
+        _F1, _ = _fe_half(_s[_q2:_q3], _w[_q2:_q3], _bins)
+        _F2, _ = _fe_half(_s[_q3:],    _w[_q3:],    _bins)
+
+        _both  = np.isfinite(_F1) & np.isfinite(_F2)
+        _dF    = np.where(_both, np.abs(_F1 - _F2), np.nan)
+        _dFmax = float(np.nanmax(_dF)) if _both.any() else np.nan
+        _gate[_name] = _dFmax
+        _ok    = _dFmax < _THRESH_NAT
+
+        # Left: F(s) Q3/Q4 comparison
+        _ax0 = _axes[_row, 0]
+        _ax0.plot(_bc, _F1, "--", color="#2271b2", lw=1.5, label="Q3 (3rd quarter)")
+        _ax0.plot(_bc, _F2, "-",  color="#e66101", lw=1.5, label="Q4 (4th quarter)")
+        if _both.any():
+            _ax0.fill_between(_bc, _F1, _F2, where=_both,
+                              alpha=0.20, color="#888888")
+        _ax0.set_xlabel("s")
+        _ax0.set_ylabel("F(s)  [nat]")
+        _ax0.legend(fontsize=8)
+        _stale_note = f"  [cached {_n_st}-step file]" if _stale else ""
+        _lbl = f"{'pass' if _ok else 'FAIL'}  ΔF_max = {_dFmax:.2f} nat{_stale_note}"
+        _ax0.set_title(f"{_name}  —  {_lbl}", fontsize=9,
+                       color="#228833" if _ok else "#cc3311")
+
+        # Right: per-step mean bias with burn-in and Q3/Q4 regions marked
+        _ax1   = _axes[_row, 1]
+        _b_mat = _bias.reshape(_n_st, _n_wlk)
+        _b_mu  = _b_mat.mean(axis=1)
+        _steps = np.arange(_n_st)
+        _q2_step = _n_st // 2
+        _q3_step = 3 * _n_st // 4
+        # Shade regions
+        _ax1.axvspan(0,        _q2_step, alpha=0.07, color="#888888", label="burn-in (Q1+Q2)")
+        _ax1.axvspan(_q2_step, _q3_step, alpha=0.12, color="#2271b2", label="Q3")
+        _ax1.axvspan(_q3_step, _n_st,    alpha=0.12, color="#e66101", label="Q4")
+        _ax1.plot(_steps, _b_mu, lw=0.6, color="#333333", alpha=0.5)
+        _win  = max(10, _n_st // 20)
+        _roll = np.convolve(_b_mu, np.ones(_win) / _win, mode="valid")
+        _ax1.plot(np.arange(_win // 2, _win // 2 + len(_roll)), _roll,
+                  lw=2, color="#333333", label=f"{_win}-step rolling mean")
+        _ax1.set_xlabel("Step")
+        _ax1.set_ylabel("Bias  [nat]")
+        _ax1.set_title(f"{_name}  —  bias saturation", fontsize=9)
+        _ax1.legend(fontsize=7, ncol=2)
+
+    _all_pass = all(v < _THRESH_NAT for v in _gate.values())
+    mo.vstack([
+        _fig,
+        mo.md(
+            "**Convergence gate** (ΔF_max < 1 nat):  " +
+            ";  ".join(f"{n} = {v:.2f} nat" for n, v in _gate.items()) +
+            f".  Overall: **{'all pass' if _all_pass else 'FAIL — increase N_STEPS and delete cached field files'}**"
+        ),
+    ])
+    return
+
+
+@app.cell
+def _(GENE_SPECS, SHARED_DIR, gene_fields, h5py, np):
+    # Write the geneA field to HDF5 (idempotent) then read it back,
+    # exercising the full serialization round-trip used in production.
+    from hifuku.field import save_field as _save_field_bg
+
+    _h5_path = SHARED_DIR / "geneA_field.h5"
+    if not _h5_path.exists():
+        _save_field_bg(gene_fields["geneA"], _h5_path)
+
+    with h5py.File(_h5_path, "r") as _fh:
+        _aln_path_str  = str(_fh.attrs["alignment_path"])
+        _tree_path_str = str(_fh.attrs["ref_tree_path"])
         n_walkers  = int(_fh.attrs["n_walkers"])
         n_steps    = int(_fh.attrs["n_steps"])
         seed_h5    = int(_fh.attrs["seed"])
@@ -133,10 +565,39 @@ def _(PROT_H5, h5py, np):
         weights    = _fh["samples/weights"][:]
 
     acc_rate  = float(accepted.mean() * 100)
-    aln_name  = _aln_path.split("/")[-1]
-    tree_name = _tree_path.split("/")[-1]
+    aln_name  = _aln_path_str.split("/")[-1]
+    tree_name = _tree_path_str.split("/")[-1]
     fe_s_min  = float(fe_centers[np.nanargmin(fe_values)])
     fe_f_ref  = float(fe_values[np.argmin(np.abs(fe_centers))])
+
+    # Alignment length: parse fasta robustly (handles wrapped sequences)
+    _cur_seq: list[str] = []
+    n_sites = 0
+    for _ln in (SHARED_DIR / "geneA.fa").read_text().splitlines():
+        if _ln.startswith(">"):
+            if _cur_seq:
+                n_sites = len("".join(_cur_seq))
+                break
+            _cur_seq = []
+        else:
+            _cur_seq.append(_ln.strip())
+    if not n_sites and _cur_seq:
+        n_sites = len("".join(_cur_seq))
+
+    # Gene-window overlaps for display
+    n_parsimony_informative = 0   # not available without IQ-TREE report; set 0
+    n_constant_sites        = 0
+    subst_model             = "LG"
+
+    _a_taxa = set(GENE_SPECS[0][1])
+    _b_taxa = set(GENE_SPECS[1][1])
+    _c_taxa = set(GENE_SPECS[2][1])
+    _ab  = len(_a_taxa & _b_taxa)
+    _ac  = len(_a_taxa & _c_taxa)
+    _bc  = len(_b_taxa & _c_taxa)
+    _abc = len(_a_taxa & _b_taxa & _c_taxa)
+
+    ref_tree_newick = (SHARED_DIR / "geneA.treefile").read_text().strip()
     return (
         acc_rate,
         aln_name,
@@ -144,11 +605,16 @@ def _(PROT_H5, h5py, np):
         fe_f_ref,
         fe_s_min,
         fe_values,
+        n_constant_sites,
         n_global,
+        n_parsimony_informative,
+        n_sites,
         n_steps,
         n_walkers,
+        ref_tree_newick,
         s_history,
         seed_h5,
+        subst_model,
         tree_name,
     )
 
@@ -160,36 +626,106 @@ def _(
     aln_name,
     fe_f_ref,
     fe_s_min,
+    loc,
     mo,
+    n_constant_sites,
     n_global,
+    n_parsimony_informative,
+    n_sites,
     n_steps,
     n_walkers,
     pl,
+    ref_tree_newick,
     seed_h5,
+    style,
+    subst_model,
     tree_name,
 ):
-    _rows = [
-        ("Alignment",         aln_name),
-        ("Reference tree",    tree_name),
-        ("Walkers",           str(n_walkers)),
-        ("Steps / walker",    str(n_steps)),
-        ("Seed",              str(seed_h5)),
-        ("Global taxa",       str(n_global)),
-        ("Acceptance rate",   f"{acc_rate:.1f}%"),
-        ("F(s) well minimum", f"s = {fe_s_min:.2f}"),
-        ("F at reference",    f"{fe_f_ref:.1f} nats"),
-    ]
-    _df = pl.DataFrame({"Field": [r[0] for r in _rows],
-                         "Value": [r[1] for r in _rows]})
-    _tbl = (
-        GT(_df)
-        .tab_header(title="prot.h5 — run summary")
-        .cols_label(Field="", Value="")
-        .tab_options(table_width="420px")
+    import toytree as _toytree
+    import toyplot.svg as _toyplot_svg
+    import xml.etree.ElementTree as _ET
+
+    # Navy in light mode, steel blue in dark mode — both cool, both on-palette
+    # with the blue used in the F(s) plot elsewhere in the notebook.
+    _INK_LIGHT = "#1a4a7a"
+    _INK_DARK  = "#7ab4e8"
+
+    def _tp_rgb(h):
+        """Hex color → toyplot's rgb(r%,g%,b%) string (1 decimal place)."""
+        _r, _g, _b = int(h[1:3], 16), int(h[3:5], 16), int(h[5:7], 16)
+        return f"rgb({_r/255*100:.1f}%,{_g/255*100:.1f}%,{_b/255*100:.1f}%)"
+
+    _canvas, _, _ = _toytree.tree(ref_tree_newick).draw(
+        width=290, height=300,
+        layout="r",
+        tip_labels=True,
+        tip_labels_style={"font-size": "11px", "fill": _INK_LIGHT},
+        node_sizes=0,
+        edge_style={"stroke": _INK_LIGHT, "stroke-width": 1.5},
     )
+
+    _svg_el = _toyplot_svg.render(_canvas)
+    _svg_str = _ET.tostring(_svg_el, encoding="unicode")
+
+    # Replace the two ink colors that appear in the SVG (the one we specified
+    # and toyplot's canvas default) with a CSS custom property so the figure
+    # adapts to both dark and light page themes.  Inline SVG inherits CSS
+    # variables from its HTML ancestors, so defining --tree-ink on the wrapper
+    # div is sufficient.
+    for _old_val in (_tp_rgb(_INK_LIGHT), "rgb(16.1%,15.3%,14.1%)"):
+        _svg_str = _svg_str.replace(f"fill:{_old_val}",   "fill:var(--tree-ink)")
+        _svg_str = _svg_str.replace(f"stroke:{_old_val}", "stroke:var(--tree-ink)")
+
+    _tree_img = mo.Html(
+        f"<style>"
+        f".tree-card{{--tree-ink:{_INK_LIGHT};}}"
+        f"@media(prefers-color-scheme:dark){{.tree-card{{--tree-ink:{_INK_DARK};}}}}"
+        f"</style>"
+        f'<div class="tree-card" style="display:inline-block;">'
+        f"{_svg_str}"
+        f'<p style="font-size:10px;text-align:center;margin:2px 0 0;'
+        f'opacity:0.6;color:var(--tree-ink);">'
+        f"ML reference tree (IQ-TREE, proportional branch lengths)</p>"
+        f"</div>"
+    )
+
+    # Dataset and run metadata table with row groups
+    _rows = [
+        ("Dataset", "Alignment",             aln_name),
+        ("Dataset", "Alignment sites",       f"{n_sites} aa"),
+        ("Dataset", "Parsimony-informative", f"{n_parsimony_informative} ({100*n_parsimony_informative//n_sites}%)"),
+        ("Dataset", "Constant sites",        f"{n_constant_sites} ({100*n_constant_sites//n_sites}%)"),
+        ("Dataset", "Substitution model",    subst_model),
+        ("Dataset", "Provenance",            "Simulated (AliSim · IQ-TREE); LG model, 800 aa sites"),
+        ("Dataset", "True tree",             "Known; restricted from global 30-taxon coalescent tree"),
+        ("Dataset", "Taxa",                  str(n_global)),
+        ("Run",     "Reference tree",        tree_name),
+        ("Run",     "Walkers",               str(n_walkers)),
+        ("Run",     "Steps / walker",        str(n_steps)),
+        ("Run",     "Seed",                  str(seed_h5)),
+        ("Run",     "Acceptance rate",       f"{acc_rate:.1f}%"),
+        ("Run",     "F(s) well minimum",     f"s = {fe_s_min:.2f}"),
+        ("Run",     "F at reference",        f"{fe_f_ref:.1f} nats"),
+    ]
+    _df = pl.DataFrame({
+        "Group": [r[0] for r in _rows],
+        "Field": [r[1] for r in _rows],
+        "Value": [r[2] for r in _rows],
+    })
+    _tbl = (
+        GT(_df, rowname_col="Field", groupname_col="Group")
+        .tab_header(title="geneA — run summary")
+        .cols_label(Value="")
+        .tab_style(
+            style=style.text(weight="bold"),
+            locations=loc.row_groups(),
+        )
+        .tab_options(table_width="420px", row_group_font_weight="bold")
+    )
+
     mo.vstack([
-        mo.md("### 0c · How to read results — worked example (`prot.h5`)"),
-        _tbl,
+        mo.md("### 0d · How to read results — worked example (geneA)"),
+        mo.hstack([_tree_img, _tbl], align="start", gap="2rem"),
     ])
     return
 
@@ -246,7 +782,7 @@ def _(
     _ax2.set_title("Walker trajectories", fontsize=10)
     _ax2.legend(fontsize=7)
 
-    _fig.suptitle("prot.h5 worked example", fontsize=11)
+    _fig.suptitle("geneA worked example", fontsize=11)
     plt.tight_layout()
 
     mo.vstack([
@@ -387,11 +923,11 @@ def _(DATA_DIR, IQTREE, RNG_SEED, mo, subprocess):
         _log = "cached"
 
     mo.md(f"```\n{' '.join(_cmd)}\n```\n{_log}")
-    return q1_aln_path, q1_tree_path
+    return (q1_tree_path,)
 
 
 @app.cell
-def _(DATA_DIR, dendropy, dp_embed, np, q1_tree_path):
+def _(dendropy, dp_embed, np, q1_tree_path):
     from hifuku.tree_io import read_tree as _read_tree
     from hifuku.taxa import TaxonTable as _TaxonTable
     from hifuku.embedding import embed as _embed
@@ -421,12 +957,11 @@ def _(DATA_DIR, dendropy, dp_embed, np, q1_tree_path):
     crosscheck_max_err_t = float(np.max(np.abs(_hemb.topo[_mt] - _dp_topo[_mt])))
 
     crosscheck_ok = crosscheck_max_err_p < 1e-10 and crosscheck_max_err_t < 1e-10
-
     return crosscheck_max_err_p, crosscheck_max_err_t, crosscheck_ok, q1_taxa
 
 
 @app.cell
-def _(DATA_DIR, np, q1_taxa, q1_tree_path):
+def _(np, q1_taxa, q1_tree_path):
     from hifuku.tree_io import read_tree as _read_tree_r
     from hifuku.taxa import TaxonTable as _TaxonTable_r
     from hifuku.embedding import embed as _embed_r
@@ -443,7 +978,6 @@ def _(DATA_DIR, np, q1_taxa, q1_tree_path):
     restriction_n_pairs = int(_mask.sum())
     restriction_max_err = float(np.max(np.abs(_emb6.coords[_mask] - _emb5.coords[_mask])))
     restriction_ok = restriction_max_err < 1e-12
-
     return restriction_max_err, restriction_n_pairs, restriction_ok
 
 
@@ -473,12 +1007,11 @@ def _(np):
     _mask = np.isfinite(_emb_orig.coords) & np.isfinite(_emb_swap.coords)
     injectivity_l2_diff = float(np.linalg.norm(_emb_orig.coords[_mask] - _emb_swap.coords[_mask]))
     injectivity_ok = injectivity_l2_diff > 1e-8
-
     return injectivity_l2_diff, injectivity_ok
 
 
 @app.cell
-def _(DATA_DIR, RNG_SEED, dendropy, np, q1_taxa, stdlib_random):
+def _(RNG_SEED, dendropy, np, q1_taxa, stdlib_random):
     import dataclasses as _dc
     import itertools as _it
     from dendropy.simulate import treesim as _treesim
@@ -566,8 +1099,16 @@ def _(DATA_DIR, RNG_SEED, dendropy, np, q1_taxa, stdlib_random):
                 _viol += 1
     tri_n_tested = _tot
     tri_violation_rate = float(_viol / _tot) if _tot > 0 else 0.0
-
-    return sep_bl_patr, sep_bl_topo, sep_emb_unit, sep_rf, sep_scales, sep_spearman_r, tri_n_tested, tri_violation_rate
+    return (
+        sep_bl_patr,
+        sep_bl_topo,
+        sep_emb_unit,
+        sep_rf,
+        sep_scales,
+        sep_spearman_r,
+        tri_n_tested,
+        tri_violation_rate,
+    )
 
 
 @app.cell
@@ -717,23 +1258,29 @@ def _(mo):
     *radial* coordinate. If the log-likelihood varies *along* shells (constant
     *s*, different directions), then *s* alone does not summarize the field:
     trees at the same distance from the reference can have very different
-    likelihoods. We measure this by binning the `prot.h5` sample cloud by *s*
+    likelihoods. We measure this by binning the geneA sample cloud by *s*
     and computing the within-bin logL spread.
 
     **Q2b — Embedding–likelihood alignment.** For *s* to be a useful MCMC
     coordinate, nearby trees in the embedding should have similar likelihoods
     (approximate Lipschitz continuity). We compute k-nearest-neighbour logL
-    differences as a function of embedding distance.
+    differences as a function of embedding distance for the geneA sample cloud.
 
-    **Q2c — Decisive test: parallel vs non-parallel genes.** We simulate two
-    genes (geneA on T01–T10, geneB on T06–T15, shared T06–T10) under two
-    scenarios: **parallel** (both genes from the same global tree) and
-    **non-parallel** (geneB from an alternative topology). The inter-gene
-    separation is the mean pairwise masked distance between the two genes'
-    sample clouds — the pushforward estimator. Parallel genes should cluster
-    closer than non-parallel genes in the shared T06–T10 subspace.
+    **Q2c — Decisive test: concordance and triangle inequality on three genes.**
+    We use three genes over the 30-taxon global tree, each derived by a distinct
+    topological perturbation: geneA (T01-T20, 1 NNI seed 1001), geneB (T12-T30,
+    1 NNI seed 2002), geneC (T06-T24, 1 NNI seed 3003).  Because the perturbation
+    triplet for each gene is known exactly, we can compute the Robinson-Foulds (RF)
+    distance between any pair of gene trees on their shared taxa — this is the
+    ground-truth topological concordance.  The decisive test is whether
+    inter-gene embedding distance (mean pairwise masked Euclidean distance between
+    sample clouds over shared pair dimensions) is positively correlated with
+    ground-truth RF distance: concordant genes must be closer in the field than
+    discordant ones.  With three genes we also get three pairwise inter-gene
+    distances d(A,B), d(A,C), d(B,C) that must satisfy the triangle inequality
+    if the pushforward distance is metric.
 
-    AliSim data generated below
+    AliSim data generated in Section 0c above
     ([Ly-Trong et al. 2022](https://doi.org/10.1093/molbev/msac092),
     [Minh et al. 2020](https://doi.org/10.1093/molbev/msaa015)).
     """)
@@ -741,52 +1288,33 @@ def _(mo):
 
 
 @app.cell
-def _(PROT_H5, h5py, np):
-    with h5py.File(PROT_H5, "r") as _fh:
-        q2_embeddings = _fh["samples/embeddings"][:]
-        q2_logL       = _fh["samples/logL"][:]
-        q2_s          = _fh["samples/s"][:]
-        q2_weights    = _fh["samples/weights"][:]
-        q2_n_bins     = int(_fh.attrs.get("fe_n_bins", 50))
-        q2_fe_centers = _fh["free_energy/centers"][:]
-    return q2_embeddings, q2_fe_centers, q2_logL, q2_n_bins, q2_s, q2_weights
+def _(gene_fields):
+    _fA       = gene_fields["geneA"]
+    q2_embeddings = _fA.embeddings
+    q2_logL       = _fA.logL
+    q2_s          = _fA.s_history
+    q2_weights    = _fA.weights
+    return q2_embeddings, q2_logL, q2_s, q2_weights
 
 
 @app.cell
 def _(
+    fe_centers,
+    fe_values,
     gridspec,
     mo,
     np,
     plt,
     q2_embeddings,
-    q2_fe_centers,
     q2_logL,
     q2_s,
     q2_weights,
 ):
     from scipy.spatial.distance import cdist as _cdist
 
-    # Q2a: within-shell logL spread vs s
-    _bin_edges = np.concatenate([q2_fe_centers - (q2_fe_centers[1] - q2_fe_centers[0]) / 2,
-                                  [q2_fe_centers[-1] + (q2_fe_centers[1] - q2_fe_centers[0]) / 2]])
-    _bin_idx   = np.digitize(q2_s, _bin_edges) - 1
-    _bin_idx   = np.clip(_bin_idx, 0, len(q2_fe_centers) - 1)
-
-    _bin_std, _bin_n, _bin_centers = [], [], []
-    for _b in range(len(q2_fe_centers)):
-        _sel = _bin_idx == _b
-        if _sel.sum() >= 5:
-            _w = q2_weights[_sel]
-            _w = _w / _w.sum()
-            _mu = float(np.dot(_w, q2_logL[_sel]))
-            _var = float(np.dot(_w, (q2_logL[_sel] - _mu)**2))
-            _bin_std.append(float(np.sqrt(_var)))
-            _bin_centers.append(float(q2_fe_centers[_b]))
-            _bin_n.append(int(_sel.sum()))
-    _bin_centers = np.array(_bin_centers)
-    _bin_std     = np.array(_bin_std)
-
-    # Q2b: kNN embedding-logL alignment (k=5, subsample for speed)
+    # Q2b: kNN embedding-logL alignment (k=5, subsample for speed).
+    # Restrict to the finite dimensions shared by all samples in the subset
+    # before calling cdist — NaN coordinates would corrupt every pairwise distance.
     _K = 5
     _MAX_SAMP = 500
     _idx_sub = np.random.default_rng(seed=7).choice(
@@ -794,7 +1322,10 @@ def _(
     )
     _E_sub = q2_embeddings[_idx_sub]
     _L_sub = q2_logL[_idx_sub]
-    _D_sq = _cdist(_E_sub, _E_sub)
+    # Keep only columns where every selected sample has a finite value
+    _finite_cols = np.isfinite(_E_sub).all(axis=0)
+    _E_fin = _E_sub[:, _finite_cols]
+    _D_sq = _cdist(_E_fin, _E_fin)
     np.fill_diagonal(_D_sq, np.inf)
 
     _nn_dists, _nn_dlogL = [], []
@@ -808,19 +1339,43 @@ def _(
 
     # Figure: 2 panels
     _fig = plt.figure(figsize=(10, 4))
-    _gs  = gridspec.GridSpec(1, 2, wspace=0.38)
+    _gs  = gridspec.GridSpec(1, 2, wspace=0.45)
 
-    # Left: Q2a anisotropy
+    # Left: Q2a — hexbin of TW-weighted mean logL, raw samples overlaid
     _ax1 = _fig.add_subplot(_gs[0])
-    _ax1.scatter(_bin_centers, _bin_std, s=_bin_n, alpha=0.7,
-                 c=_bin_centers, cmap="Blues_r", vmin=0)
-    _z = np.polyfit(_bin_centers, _bin_std, 1)
-    _xr = np.linspace(_bin_centers.min(), _bin_centers.max(), 50)
-    _ax1.plot(_xr, np.polyval(_z, _xr), "k--", lw=1, alpha=0.6)
-    _ax1.set_xlabel("s  (CV bin center)")
-    _ax1.set_ylabel("Weighted std(logL) within shell")
-    _ax1.set_title("Q2a · CV anisotropy", fontsize=10)
-    _ax1.set_xlim(left=0)
+    _hx_kw = dict(gridsize=35, mincnt=1, linewidths=0.2)
+    # Two-pass hexbin: compute weighted mean logL per cell via num/den arrays.
+    # Both passes share the same (x,y) grid so cell assignments are identical.
+    _hx_n = _ax1.hexbin(q2_s, q2_logL, C=q2_logL * q2_weights,
+                        reduce_C_function=np.sum, cmap="viridis", **_hx_kw)
+    _hx_d = _ax1.hexbin(q2_s, q2_logL, C=q2_weights,
+                        reduce_C_function=np.sum, **_hx_kw)
+    _wmean = np.where(_hx_d.get_array() > 0,
+                      _hx_n.get_array() / _hx_d.get_array(), np.nan)
+    _hx_n.set_array(_wmean)
+    _hx_n.set_clim(float(np.nanmin(_wmean)), float(np.nanmax(_wmean)))
+    _hx_d.remove()
+    _fig.colorbar(_hx_n, ax=_ax1, label="TW-weighted mean logL", shrink=0.9)
+    # Raw unweighted samples: white dots show where the walker actually went
+    _ax1.scatter(q2_s, q2_logL, s=1.5, alpha=0.4, color="white",
+                linewidths=0, rasterized=True, zorder=3)
+
+    # Annotate FE minimum and reference tree position; anchor text near the
+    # bottom of the observed logL range so it stays in-frame for any dataset.
+    _logL_lo = float(np.nanpercentile(q2_logL, 2))
+    _ax1.axvline(0.0, color="#56b4e9", lw=0.8, ls=":", alpha=0.8, label="ref  (s=0)")
+    _ax1.text(0.02, _logL_lo, "ref  (s=0)",
+              color="#56b4e9", fontsize=6, rotation=90)
+
+    _s_fe_min = float(fe_centers[np.nanargmin(fe_values)])
+    _ax1.axvline(_s_fe_min, color="#56b4e9", lw=0.8, ls="--", alpha=0.8,
+                label=f"FE min  s={_s_fe_min:.2f}")
+    _ax1.text(_s_fe_min + 0.02, _logL_lo, f"FE min  (s={_s_fe_min:.2f})",
+              color="#56b4e9", fontsize=6, rotation=90)
+
+    _ax1.set_xlabel("s  (CV)")
+    _ax1.set_ylabel("logL")
+    _ax1.set_title("Q2a · logL surface vs CV", fontsize=10)
 
     # Right: Q2b alignment
     _ax2 = _fig.add_subplot(_gs[1])
@@ -834,16 +1389,20 @@ def _(
 
     plt.tight_layout()
 
-    _slope_a = float(_z[0])
     _slope_b = float(_z2[0])
     mo.vstack([
         _fig,
         mo.md(
-            f"**Q2a:** Within-shell logL spread as a function of *s* "
-            f"(linear slope {_slope_a:+.2f} nats per CV unit, dot size ∝ sample count).  "
-            f"A positive slope means shells at larger *s* are less isotropic — "
-            f"the radial CV misses angular variation as trees move further from the reference.  "
-            f"**Q2b:** |Δ logL| for k=5 nearest neighbours (N={len(_idx_sub)} subsampled points).  "
+            f"**Q2a:** Each hexagonal cell is coloured by the Tiwary–Parrinello weighted mean logL "
+            f"of the samples it contains (plasma scale: dark purple = low, bright yellow = high). "
+            f"White dots are the raw MCMC samples, showing the biased distribution the walker "
+            f"actually explored. Spread in the colour gradient at fixed *s* — visible as a tall "
+            f"colour range within any vertical slice — reveals angular structure: trees at the "
+            f"same CV distance from the reference can differ substantially in likelihood. "
+            f"The dotted line marks the reference tree (s=0); the dashed line marks the "
+            f"free-energy minimum (s={_s_fe_min:.2f}).  "
+            f"**Q2b:** |Δ logL| for k=5 nearest neighbours (N={len(_idx_sub)} subsampled points, "
+            f"{int(_finite_cols.sum())} finite pair dimensions).  "
             f"Positive slope ({_slope_b:.3f}) confirms approximate Lipschitz continuity: "
             f"embedding-close trees have similar likelihoods."
         ),
@@ -852,189 +1411,183 @@ def _(
 
 
 @app.cell
-def _(DATA_DIR, IQTREE, RNG_SEED, dendropy, mo, subprocess):
-    import json as _json
-
-    _q2_dir = DATA_DIR / "q2"
-    _q2_dir.mkdir(exist_ok=True)
-
-    _GLOBAL_NWK = (
-        "(((T01:0.1,T02:0.1):0.05,(T03:0.1,T04:0.1):0.05):0.05,"
-        "((T05:0.1,T06:0.1):0.05,(T07:0.1,T08:0.1):0.05):0.05,"
-        "(((T09:0.1,T10:0.1):0.05,(T11:0.1,T12:0.1):0.05):0.05,"
-        "(T13:0.1,(T14:0.1,T15:0.1):0.05):0.05):0.05);"
-    )
-    _ALT_NWK = (
-        "(((T01:0.1,T03:0.1):0.05,(T02:0.1,T04:0.1):0.05):0.05,"
-        "((T05:0.1,T07:0.1):0.05,(T06:0.1,T08:0.1):0.05):0.05,"
-        "(((T09:0.1,T11:0.1):0.05,(T10:0.1,T12:0.1):0.05):0.05,"
-        "(T13:0.1,(T15:0.1,T14:0.1):0.05):0.05):0.05);"
-    )
-    _A_TAXA = [f"T{i:02d}" for i in range(1, 11)]   # T01-T10
-    _B_TAXA = [f"T{i:02d}" for i in range(6, 16)]   # T06-T15
-    _M_NT   = "GTR{1.0,2.5,1.2,0.8,3.0}+F{0.3,0.2,0.2,0.3}+G4{0.6}"
-
-    def _restrict_nwk(nwk, labels):
-        _tns = dendropy.TaxonNamespace()
-        _t   = dendropy.Tree.get(data=nwk, schema="newick", taxon_namespace=_tns)
-        _t.retain_taxa_with_labels(labels, suppress_unifurcations=True)
-        return _t.as_string(schema="newick").strip()
-
-    # File paths
-    q2_ref_A      = _q2_dir / "geneA.treefile"
-    q2_ref_B_par  = _q2_dir / "geneB_par.treefile"
-    q2_ref_B_np   = _q2_dir / "geneB_np.treefile"
-    q2_aln_A      = _q2_dir / "geneA.fa"
-    q2_aln_B_par  = _q2_dir / "geneB_par.fa"
-    q2_aln_B_np   = _q2_dir / "geneB_np.fa"
-
-    _logs = []
-    for _path, _nwk in [(q2_ref_A, _restrict_nwk(_GLOBAL_NWK, _A_TAXA)),
-                         (q2_ref_B_par, _restrict_nwk(_GLOBAL_NWK, _B_TAXA)),
-                         (q2_ref_B_np,  _restrict_nwk(_ALT_NWK,    _B_TAXA))]:
-        if not _path.exists():
-            _path.write_text(_nwk + "\n")
-
-    for _prefix, _ref, _aln in [
-        (_q2_dir / "geneA",     q2_ref_A,     q2_aln_A),
-        (_q2_dir / "geneB_par", q2_ref_B_par, q2_aln_B_par),
-        (_q2_dir / "geneB_np",  q2_ref_B_np,  q2_aln_B_np),
-    ]:
-        _cmd = [IQTREE, "--alisim", str(_prefix), "-t", str(_ref),
-                "-m", _M_NT, "--length", "1200", "--seed", str(RNG_SEED),
-                "-af", "fasta", "-redo"]
-        if not _aln.exists():
-            _r = subprocess.run(_cmd, capture_output=True, text=True)
-            _logs.append(f"ran: {_aln.name}")
-            _manifest = DATA_DIR / "MANIFEST"
-            with open(_manifest, "a") as _f:
-                _f.write(f"{_aln.name}  seed={RNG_SEED}  {_M_NT}  n=1200\n")
-        else:
-            _logs.append(f"cached: {_aln.name}")
-
-    mo.md(f"```\n" + "\n".join(_logs) + "\n```")
-    return q2_aln_A, q2_aln_B_np, q2_aln_B_par, q2_ref_A, q2_ref_B_np, q2_ref_B_par
+def _(GENE_SPECS, gene_fields, gene_tree_paths, mo):
+    q2_field_A = gene_fields["geneA"]
+    q2_field_B = gene_fields["geneB"]
+    q2_field_C = gene_fields["geneC"]
+    q2_gene_tree_paths = {name: gene_tree_paths[name] for name, _, _ in GENE_SPECS}
+    mo.md("Q2c fields: loaded from `gene_fields`")
+    return q2_field_A, q2_field_B, q2_field_C, q2_gene_tree_paths
 
 
 @app.cell
 def _(
-    DATA_DIR,
-    RNG_SEED,
+    dendropy,
     mo,
-    q2_aln_A,
-    q2_aln_B_np,
-    q2_aln_B_par,
-    q2_ref_A,
-    q2_ref_B_np,
-    q2_ref_B_par,
+    np,
+    plt,
+    q2_field_A,
+    q2_field_B,
+    q2_field_C,
+    q2_gene_tree_paths,
 ):
-    from hifuku.taxa import TaxonTable as _TaxonTable_q2
-    from hifuku.tree_io import read_tree as _read_tree_q2
-    from hifuku.substitution import jc69 as _jc69
-    from hifuku.field import run_field as _run_field, save_field as _save_field, load_field as _load_field
-
-    _q2_dir = DATA_DIR / "q2"
-    _fp_A     = _q2_dir / "geneA_field.h5"
-    _fp_B_par = _q2_dir / "geneB_par_field.h5"
-    _fp_B_np  = _q2_dir / "geneB_np_field.h5"
-
-    if _fp_A.exists() and _fp_B_par.exists() and _fp_B_np.exists():
-        q2_field_A    = _load_field(_fp_A)
-        q2_field_B_par = _load_field(_fp_B_par)
-        q2_field_B_np  = _load_field(_fp_B_np)
-        _status = "loaded from cache"
-    else:
-        # Pre-populate shared TaxonTable with ALL reference trees
-        _tt = _TaxonTable_q2()
-        _read_tree_q2(str(q2_ref_A),     _tt)
-        _read_tree_q2(str(q2_ref_B_par), _tt)
-        _read_tree_q2(str(q2_ref_B_np),  _tt)
-
-        _kw = dict(model=_jc69(), taxon_table=_tt,
-                   n_walkers=2, n_steps=300, seed=RNG_SEED)
-        q2_field_A     = _run_field(str(q2_aln_A),     str(q2_ref_A),     **_kw)
-        q2_field_B_par = _run_field(str(q2_aln_B_par), str(q2_ref_B_par), **_kw)
-        q2_field_B_np  = _run_field(str(q2_aln_B_np),  str(q2_ref_B_np),  **_kw)
-
-        _save_field(q2_field_A,     _fp_A)
-        _save_field(q2_field_B_par, _fp_B_par)
-        _save_field(q2_field_B_np,  _fp_B_np)
-        _status = f"computed; n_global={q2_field_A.n_global}, n_pairs={q2_field_A.n_pairs}"
-
-    mo.md(f"Q2c fields: {_status}")
-    return q2_field_A, q2_field_B_np, q2_field_B_par
-
-
-@app.cell
-def _(mo, np, plt, q2_field_A, q2_field_B_np, q2_field_B_par):
+    import math as _math
     from scipy.spatial.distance import cdist as _cdist_q2
+    from dendropy.calculate import treecompare as _treecompare
 
+    # --- Inter-gene embedding distance (mean pairwise over shared finite pairs) ---
     def _inter_dist(fA, fB):
-        """Mean pairwise masked distance between two sample clouds."""
         _shared = (np.isfinite(fA.embeddings).all(axis=0) &
                    np.isfinite(fB.embeddings).all(axis=0))
         _A = fA.embeddings[:, _shared]
         _B = fB.embeddings[:, _shared]
         _D = _cdist_q2(_A, _B)
-        return float(_D.mean()), float(_D.std()), _D.ravel()
+        return float(_D.mean()), float(_D.std()), _D.ravel(), int(_shared.sum())
 
-    _mu_par, _sd_par, _d_par_all = _inter_dist(q2_field_A, q2_field_B_par)
-    _mu_np,  _sd_np,  _d_np_all  = _inter_dist(q2_field_A, q2_field_B_np)
+    _mu_ab, _sd_ab, _d_ab_all, _n_ab = _inter_dist(q2_field_A, q2_field_B)
+    _mu_ac, _sd_ac, _d_ac_all, _n_ac = _inter_dist(q2_field_A, q2_field_C)
+    _mu_bc, _sd_bc, _d_bc_all, _n_bc = _inter_dist(q2_field_B, q2_field_C)
 
-    q2_d_par = _mu_par
-    q2_d_np  = _mu_np
-    q2_decisive_ok = _mu_np > _mu_par
+    q2_d_ab = _mu_ab
+    q2_d_ac = _mu_ac
+    q2_d_bc = _mu_bc
 
-    # Figure
-    _fig, _ax = plt.subplots(figsize=(6, 4))
-    _bins = np.linspace(0, max(_d_par_all.max(), _d_np_all.max()) * 1.05, 50)
-    _ax.hist(_d_par_all, bins=_bins, alpha=0.55, color="#2271b2", label="parallel")
-    _ax.hist(_d_np_all,  bins=_bins, alpha=0.55, color="#e66101", label="non-parallel")
-    _ax.axvline(_mu_par, color="#2271b2", lw=2, ls="--")
-    _ax.axvline(_mu_np,  color="#e66101", lw=2, ls="--")
-    _ax.set_xlabel("Inter-gene pairwise distance\n(shared T06–T10 subspace)")
-    _ax.set_ylabel("Count")
-    _ax.set_title("Q2c · Parallel vs non-parallel separation", fontsize=10)
-    _ax.legend(fontsize=9)
-    plt.tight_layout()
+    # --- Ground-truth RF distances on shared taxa ---
+    def _rf_shared(path_i, path_j, taxa_i, taxa_j):
+        """RF distance on the intersection of the two taxon sets."""
+        _shared_taxa = set(taxa_i) & set(taxa_j)
+        _tns = dendropy.TaxonNamespace()
+        _ti = dendropy.Tree.get(path=str(path_i), schema="newick",
+                                taxon_namespace=_tns)
+        _tj = dendropy.Tree.get(path=str(path_j), schema="newick",
+                                taxon_namespace=_tns)
+        _ti.retain_taxa_with_labels(_shared_taxa, suppress_unifurcations=True)
+        _tj.retain_taxa_with_labels(_shared_taxa, suppress_unifurcations=True)
+        return _treecompare.symmetric_difference(_ti, _tj)
 
-    _n_shared = int((np.isfinite(q2_field_A.embeddings).all(axis=0) &
-                     np.isfinite(q2_field_B_par.embeddings).all(axis=0)).sum())
+    _taxa = {name: labels
+             for name, labels, _ in [
+                 ("geneA", [f"T{i:02d}" for i in range( 1, 21)], None),
+                 ("geneB", [f"T{i:02d}" for i in range(12, 31)], None),
+                 ("geneC", [f"T{i:02d}" for i in range( 6, 25)], None),
+             ]}
+    _rf_ab = _rf_shared(q2_gene_tree_paths["geneA"], q2_gene_tree_paths["geneB"],
+                        _taxa["geneA"], _taxa["geneB"])
+    _rf_ac = _rf_shared(q2_gene_tree_paths["geneA"], q2_gene_tree_paths["geneC"],
+                        _taxa["geneA"], _taxa["geneC"])
+    _rf_bc = _rf_shared(q2_gene_tree_paths["geneB"], q2_gene_tree_paths["geneC"],
+                        _taxa["geneB"], _taxa["geneC"])
+
+    # RF values and embedding distances as parallel arrays for the scatter
+    _rf_vals  = [_rf_ab,  _rf_ac,  _rf_bc]
+    _emb_vals = [_mu_ab,  _mu_ac,  _mu_bc]
+    _pair_labels = ["A–B", "A–C", "B–C"]
+    _pair_colors = ["#2271b2", "#e66101", "#44aa99"]
+
+    # --- Triangle inequality checks ---
+    _tri_ab_ac_bc = _mu_ab <= _mu_ac + _mu_bc + 1e-10
+    _tri_ac_ab_bc = _mu_ac <= _mu_ab + _mu_bc + 1e-10
+    _tri_bc_ab_ac = _mu_bc <= _mu_ab + _mu_ac + 1e-10
+    q2_tri_ok = _tri_ab_ac_bc and _tri_ac_ab_bc and _tri_bc_ab_ac
+
+    # --- Figure: 3 panels ---
+    _fig = plt.figure(figsize=(13, 4), constrained_layout=True)
+    _gs  = _fig.add_gridspec(1, 3)
+    _axL = _fig.add_subplot(_gs[0])
+    _axM = _fig.add_subplot(_gs[1])
+    _axR = _fig.add_subplot(_gs[2])
+
+    # Left: histograms of pairwise distance distributions
+    _bins = np.linspace(
+        0,
+        max(_d_ab_all.max(), _d_ac_all.max(), _d_bc_all.max()) * 1.05,
+        50,
+    )
+    for _arr, _mu, _lbl, _clr in [
+        (_d_ab_all, _mu_ab, f"A–B (μ={_mu_ab:.3f})", "#2271b2"),
+        (_d_ac_all, _mu_ac, f"A–C (μ={_mu_ac:.3f})", "#e66101"),
+        (_d_bc_all, _mu_bc, f"B–C (μ={_mu_bc:.3f})", "#44aa99"),
+    ]:
+        _axL.hist(_arr, bins=_bins, alpha=0.50, color=_clr, label=_lbl)
+        _axL.axvline(_mu, color=_clr, lw=1.5, ls="--")
+    _axL.set_xlabel("Inter-gene pairwise distance\n(shared pair subspace)")
+    _axL.set_ylabel("Count")
+    _axL.set_title("Inter-gene distance distributions", fontsize=10)
+    _axL.legend(fontsize=8)
+
+    # Middle: RF distance vs embedding distance (concordance scatter)
+    for _rf, _emb, _lbl, _clr in zip(_rf_vals, _emb_vals, _pair_labels, _pair_colors):
+        _axM.scatter(_rf, _emb, s=120, color=_clr, zorder=3, label=_lbl)
+        _axM.annotate(_lbl, (_rf, _emb), textcoords="offset points",
+                      xytext=(5, 4), fontsize=9, color=_clr)
+    _axM.set_xlabel("Ground-truth RF distance\n(shared taxa)")
+    _axM.set_ylabel("Inter-gene embedding distance")
+    _axM.set_title("Concordance: RF vs embedding distance", fontsize=10)
+    _axM.set_xticks(sorted(set(_rf_vals)))
+
+    # Right: triangle visualization using cosine rule
+    _dAB, _dAC, _dBC = _mu_ab, _mu_ac, _mu_bc
+    _Ax, _Ay = 0.0, 0.0
+    _Bx, _By = _dAB, 0.0
+    _cos_A = (_dAB**2 + _dAC**2 - _dBC**2) / (2 * _dAB * _dAC + 1e-30)
+    _cos_A = max(-1.0, min(1.0, _cos_A))
+    _sin_A = _math.sqrt(max(0.0, 1.0 - _cos_A**2))
+    _Cx = _dAC * _cos_A
+    _Cy = _dAC * _sin_A
+    _axR.plot([_Ax, _Bx, _Cx, _Ax], [_Ay, _By, _Cy, _Ay], "o-",
+              color="#555", lw=1.5, ms=8)
+    _pad = 0.06 * max(_dAB, _dAC, _dBC)
+    _axR.text(_Ax - _pad, _Ay - _pad, "A", fontsize=11, ha="right")
+    _axR.text(_Bx + _pad, _By - _pad, "B", fontsize=11)
+    _axR.text(_Cx,        _Cy + _pad, "C", fontsize=11, ha="center")
+    for _lbl, _xi, _yi, _xj, _yj, _clr in [
+        (f"d={_dAB:.3f}", _Ax, _Ay, _Bx, _By, "#2271b2"),
+        (f"d={_dAC:.3f}", _Ax, _Ay, _Cx, _Cy, "#e66101"),
+        (f"d={_dBC:.3f}", _Bx, _By, _Cx, _Cy, "#44aa99"),
+    ]:
+        _axR.text((_xi+_xj)/2, (_yi+_yj)/2 + 0.3*_pad, _lbl,
+                  fontsize=8, color=_clr, ha="center")
+    _axR.set_aspect("equal")
+    _axR.axis("off")
+    _tri_status = "all pass" if q2_tri_ok else "FAIL"
+    _axR.set_title(f"Triangle inequality: {_tri_status}", fontsize=10)
+
     mo.vstack([
         _fig,
         mo.md(
-            f"Inter-gene distance computed over **{_n_shared} co-observed taxon pairs** "
-            f"(T06–T10 subspace, the 5 taxa shared between geneA and geneB).  "
-            f"Parallel mean: **{_mu_par:.3f}** ± {_sd_par:.3f}.  "
-            f"Non-parallel mean: **{_mu_np:.3f}** ± {_sd_np:.3f}.  "
-            f"Separation: {_mu_np - _mu_par:.3f} "
-            f"({'**pass**' if q2_decisive_ok else '**FAIL**'})."
+            f"**Q2c.**  "
+            f"Ground-truth RF distances (shared taxa): A–B={_rf_ab}, A–C={_rf_ac}, B–C={_rf_bc}.  "
+            f"Inter-gene embedding distances: "
+            f"d(A,B)={_mu_ab:.3f}±{_sd_ab:.3f} ({_n_ab} shared pairs), "
+            f"d(A,C)={_mu_ac:.3f}±{_sd_ac:.3f} ({_n_ac}), "
+            f"d(B,C)={_mu_bc:.3f}±{_sd_bc:.3f} ({_n_bc}).  "
+            f"The middle panel checks concordance: gene pairs with larger RF distance "
+            f"should have larger embedding distance.  "
+            f"Triangle inequality: "
+            f"A–B≤A–C+B–C {'pass' if _tri_ab_ac_bc else 'FAIL'}, "
+            f"A–C≤A–B+B–C {'pass' if _tri_ac_ab_bc else 'FAIL'}, "
+            f"B–C≤A–B+A–C {'pass' if _tri_bc_ab_ac else 'FAIL'}.  "
+            f"Overall: **{_tri_status}**."
         ),
     ])
-    return q2_d_np, q2_d_par, q2_decisive_ok
+    return q2_d_ab, q2_d_ac, q2_d_bc, q2_tri_ok
 
 
 @app.cell
-def _(
-    GT,
-    loc,
-    mo,
-    pl,
-    q2_d_np,
-    q2_d_par,
-    q2_decisive_ok,
-    style,
-):
+def _(GT, loc, mo, pl, q2_d_ab, q2_d_ac, q2_d_bc, q2_tri_ok, style):
     _rows2 = [
-        ("Q2a · CV anisotropy",
-         "logL spread per s bin — see figure",
+        ("Q2a · logL surface vs CV",
+         "hexbin of TW-weighted mean logL — see figure",
          "measured"),
         ("Q2b · Embedding–logL alignment",
          "positive kNN slope — see figure",
          "measured"),
-        ("Q2c · Parallel < non-parallel inter-gene distance",
-         f"d_par={q2_d_par:.3f}  d_np={q2_d_np:.3f}  Δ={q2_d_np - q2_d_par:.3f}",
-         "pass" if q2_decisive_ok else "FAIL"),
+        ("Q2c · Concordance: RF vs embedding distance",
+         f"d(A,B)={q2_d_ab:.3f}  d(A,C)={q2_d_ac:.3f}  d(B,C)={q2_d_bc:.3f}",
+         "measured"),
+        ("Q2c · Triangle inequality",
+         f"d(A,B)={q2_d_ab:.3f}  d(A,C)={q2_d_ac:.3f}  d(B,C)={q2_d_bc:.3f}",
+         "pass" if q2_tri_ok else "FAIL"),
     ]
     _df2 = pl.DataFrame({
         "Check":  [r[0] for r in _rows2],

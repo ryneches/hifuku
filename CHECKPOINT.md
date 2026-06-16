@@ -90,9 +90,19 @@ done:
   - tag: v0.6.0  (Phase 6)
 
 pending:
-  Phase 7 - (see HIFUKU_AGENT_PROMPT.md for next phase)
+  Scaleable GPU redesign — see SCALEABLE_SPEC.md. Decisions D-013 through D-018
+  recorded in DECISIONS.md (2026-06-16). No code written yet for this redesign.
 
-next_action: Read HIFUKU_AGENT_PROMPT.md to determine Phase 7 scope.
+next_action: Begin obstacle #1 from SCALEABLE_SPEC.md — GPU-native tree mutation.
+  Specifically:
+    1. Amend D-010 in moves.py: replace Newick round-trip with node_order array (D-018)
+    2. Implement flat-packed mutable chain-tree struct as GPU-resident arrays
+    3. Implement nni_device(), branch_slide_device(), branch_scale_device() as
+       @cuda.jit device functions operating on flat-packed arrays
+    4. Implement propagate_dirty() and update_node_order() as device functions
+
+  After obstacle #1: GPU RNG (xorshift64 per-chain) → dirty-path Felsenstein
+  → cooperative-groups K-step kernel → scalar trajectory recording → bias grid on GPU.
 
 invariants_touched:
   D-006: quarimo array layout as HifukuTree design pattern
