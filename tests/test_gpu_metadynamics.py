@@ -194,8 +194,12 @@ class TestDepositKernel:
             f"Peak bin {peak_bin} far from expected {expected_bin}"
         )
 
-    def test_total_deposit_scales_with_M_K(self):
-        """Total area under deposited Gaussians scales with number of observations."""
+    def test_total_deposit_scales_with_M(self):
+        """Total area under deposited Gaussians scales with M (not M*K).
+
+        W = delta_T/K per observation, so M*K observations give M*delta_T total —
+        equivalent to one Raiteri multi-walker step with M simultaneous deposits.
+        """
         from numba import cuda
         from hifuku.gpu_metadynamics import deposit_kernel
 
@@ -205,7 +209,7 @@ class TestDepositKernel:
         sigma_G = 0.1
         delta_T, kB_T = 1.0, 1.0
 
-        # All observations at s=2.5 (V=0 initially → W = delta_T)
+        # All observations at s=2.5 (V=0 initially → W = delta_T/K)
         for M, K in [(2, 5), (4, 5)]:
             d_bias = cuda.to_device(np.zeros(n_bins, dtype=np.float64))
             s_obs = np.full((M, K), 2.5, dtype=np.float64)
@@ -220,9 +224,9 @@ class TestDepositKernel:
             )
             cuda.synchronize()
 
-            # Integral of one deposit (V=0 → W=delta_T): W * sigma_G * sqrt(2π)
+            # M*K observations each with W=delta_T/K → total = M * delta_T * gaussian_integral
             totals = d_bias.copy_to_host().sum() * delta_s
-            expected = M * K * delta_T * sigma_G * math.sqrt(2.0 * math.pi)
+            expected = M * delta_T * sigma_G * math.sqrt(2.0 * math.pi)
             assert abs(totals - expected) / expected < 0.02, (
                 f"M={M},K={K}: total={totals:.4f} expected≈{expected:.4f}"
             )

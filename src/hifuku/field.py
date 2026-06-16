@@ -678,7 +678,8 @@ def _run_field_gpu(
     bias_obj._values[:] = bias_grid_values
     wts = tiwary_weights(combined_traj, kT=kT)
     fe_centers, fe_values = free_energy_profile(
-        combined_traj, bias_obj, n_bins=fe_n_bins, kT=kT, s_min=0.0, s_max=s_max,
+        combined_traj, bias_obj, n_bins=fe_n_bins, kT=kT,
+        s_min=0.0, s_max=float(combined_traj.s_history.max()) * 1.05,
     )
 
     return LikelihoodField(

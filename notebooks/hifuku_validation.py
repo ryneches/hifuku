@@ -54,7 +54,7 @@ def _(Path):
     RECORD_MODE = "TREES"  # 'SCALARS', 'TREES', or 'FULL'
     M           = 32       # chains; saturates ~48 SMs × 2 blocks/SM on a GB10
     K           = 100      # steps per round (amortizes per-sync overhead)
-    N_ROUNDS    = 50       # rounds per chain; total samples = M × K × N_ROUNDS
+    N_ROUNDS    = 200      # rounds per chain; total samples = M × K × N_ROUNDS
     # Bias grid
     SIGMA_G     = 0.2      # Gaussian deposition width
     DELTA_T     = 9.0      # well-tempering shift = kT × (gamma − 1); gamma=10 → delta_T=9
@@ -803,17 +803,17 @@ def _(
 
     # Chain trajectories (GPU: samples are chain-major)
     _ax2 = _fig.add_subplot(_gs[1])
-    _clr = plt.cm.tab10.colors
+    #_clr = plt.cm.tab10.colors
     _spc = n_steps * n_K   # steps per chain = n_rounds × K
     for _w in range(n_walkers):
         _sl = slice(_w * _spc, (_w + 1) * _spc)
         _ax2.plot(np.arange(_spc), s_history[_sl],
-                  lw=0.7, alpha=0.85, color=_clr[_w % len(_clr)],
+                  lw=0.7, alpha=0.3, color="black", # color=_clr[_w % len(_clr)]
                   label=f"chain {_w}")
     _ax2.set_xlabel("Step (within-chain)")
     _ax2.set_ylabel("s")
     _ax2.set_title("Chain trajectories", fontsize=10)
-    _ax2.legend(fontsize=7)
+    #_ax2.legend(fontsize=7)
 
     _fig.suptitle("geneA worked example", fontsize=11)
     plt.tight_layout()

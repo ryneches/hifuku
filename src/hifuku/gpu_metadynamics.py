@@ -1650,14 +1650,16 @@ def deposit_kernel(
     step = numba.int32(obs_idx % K)
     s_obs = out_s[m, step]
 
-    # Well-tempered height: W = delta_T * exp(-V(s) / (delta_T * kB_T))
+    # Well-tempered height per observation: W = (delta_T/K) * exp(-V(s) / (delta_T * kB_T))
+    # Dividing by K normalizes K frozen-snapshot deposits to one Raiteri multi-walker step:
+    # M walkers × K observations × (delta_T/K) = M × delta_T effective deposit per round.
     bin_obs = numba.int32((s_obs - numba.float64(s_min)) / numba.float64(delta_s))
     if bin_obs < numba.int32(0):
         bin_obs = numba.int32(0)
     if bin_obs >= numba.int32(n_bins):
         bin_obs = numba.int32(n_bins) - numba.int32(1)
     V_obs = bias_grid[bin_obs]
-    W = numba.float64(delta_T) * math.exp(-V_obs / (numba.float64(delta_T) * numba.float64(kB_T)))
+    W = (numba.float64(delta_T) / numba.float64(K)) * math.exp(-V_obs / (numba.float64(delta_T) * numba.float64(kB_T)))
 
     inv_two_sg2 = numba.float64(0.5) / (numba.float64(sigma_G) * numba.float64(sigma_G))
     four_sg = numba.float64(4.0) * numba.float64(sigma_G)
