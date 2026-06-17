@@ -94,3 +94,5 @@ All prior-art references used in this project. Keys match `references/refs.bib`.
 - **skilling2006nested**: Skilling, J. (2006). Nested sampling for general Bayesian computation. *Bayesian Analysis*, 1(4). <https://doi.org/10.1214/06-BA127>
 - **kalyaanamoorthy2017modelfinder**: Kalyaanamoorthy, S. et al. (2017). ModelFinder. *Nat. Methods*, 14(6), 587–589. <https://doi.org/10.1038/nmeth.4285>
 - **lytrong2022alisim**: Ly-Trong, N. et al. (2022). AliSim. *Mol. Biol. Evol.*, 39(5). <https://doi.org/10.1093/molbev/msac092>
+- **roberts1997scaling**: Roberts, G.O., Gelman, A., & Gilks, W.R. (1997). Weak convergence and optimal scaling of random walk Metropolis algorithms. *Ann. Appl. Probab.*, 7(1), 110–120. <https://doi.org/10.1214/aoap/1034625254>
+- **atchade2003adaptive**: Atchade, Y.F. & Rosenthal, J.S. (2003). On adaptive Markov chain Monte Carlo algorithms. *Bernoulli*, 9(5), 815–828. <https://doi.org/10.3150/bj/1054246093>

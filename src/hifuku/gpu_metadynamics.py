@@ -44,6 +44,9 @@ from hifuku.constants import (
     _MOVE_NNI, _MOVE_SLIDE, _MOVE_SCALE, _MOVE_SPR, _N_MOVE_TYPES,
     DEFAULT_SIGMA_SLIDE, DEFAULT_SCALE_WIDTH,
     DEFAULT_THINNING_LEAF_THRESHOLD, DEFAULT_THINNING_SMALL, DEFAULT_THINNING_LARGE,
+    DEFAULT_TARGET_ACCEPTANCE, DEFAULT_ADAPT_KAPPA, DEFAULT_ADAPT_T0,
+    DEFAULT_ADAPT_STEP_SCALE, DEFAULT_SIGMA_SLIDE_MIN, DEFAULT_SIGMA_SLIDE_MAX,
+    DEFAULT_SCALE_WIDTH_MIN, DEFAULT_SCALE_WIDTH_MAX,
 )
 from hifuku.substitution import EigenDecomp
 
@@ -1945,6 +1948,32 @@ def _cuda_grid_1d(n: int, threads: int) -> int:
     return (n + threads - 1) // threads
 
 
+def _adapt_proposal_width(
+    width: float,
+    alpha_hat: float,
+    t: int,
+    target: float,
+    kappa: float,
+    t0: int,
+    step_scale: float,
+    w_min: float,
+    w_max: float,
+) -> float:
+    """
+    One Robbins-Monro log-scale step driving a proposal width toward a target
+    acceptance rate.
+
+    log(w_{t+1}) = log(w_t) + gamma_t * (alpha_hat - target)
+    gamma_t = step_scale / (t + t0) ** kappa
+
+    Ref: atchade2003adaptive (Robbins-Monro adaptive MCMC).
+    Ref: roberts1997scaling (23.4% optimal acceptance for RW Metropolis).
+    """
+    gamma_t = step_scale / (t + t0) ** kappa
+    new_width = math.exp(math.log(width) + gamma_t * (alpha_hat - target))
+    return float(min(max(new_width, w_min), w_max))
+
+
 def run_chains(
     ct: ChainTrees,
     anchor: AnchorTree,
@@ -1963,6 +1992,11 @@ def run_chains(
     initial_bias: Optional[np.ndarray] = None,
     weights: Optional[np.ndarray] = None,
     record_mode: str = "SCALARS",
+    n_adapt_rounds: int = -1,
+    target_acceptance: float = DEFAULT_TARGET_ACCEPTANCE,
+    adapt_kappa: float = DEFAULT_ADAPT_KAPPA,
+    adapt_t0: int = DEFAULT_ADAPT_T0,
+    adapt_step_scale: float = DEFAULT_ADAPT_STEP_SCALE,
 ) -> dict:
     """
     Run M chains for n_rounds × K steps under well-tempered metadynamics.
@@ -1982,17 +2016,29 @@ def run_chains(
     sigma_slide  : Normal(0, sigma_slide) for branch_slide proposals.
     scale_width  : Uniform(-scale_width/2, scale_width/2) for branch_scale U.
     n_threads    : threads per CUDA block (must be 128).
-    initial_bias : float64 (n_bins,) initial bias grid; zeros if None.
-    weights      : int32 (n_patterns,) site pattern counts; ones if None.
-    record_mode  : 'SCALARS' (default), 'TREES', or 'FULL'.
+    initial_bias       : float64 (n_bins,) initial bias grid; zeros if None.
+    weights            : int32 (n_patterns,) site pattern counts; ones if None.
+    record_mode        : 'SCALARS' (default), 'TREES', or 'FULL'.
+    n_adapt_rounds     : rounds during which sigma_slide and scale_width are
+                         adapted via Robbins-Monro.  -1 (default) adapts all
+                         n_rounds rounds; 0 disables adaptation.
+                         Ref: atchade2003adaptive, roberts1997scaling.
+    target_acceptance  : target per-move acceptance rate for Robbins-Monro.
+    adapt_kappa        : decay exponent in (0.5, 1] for adaptation step size.
+    adapt_t0           : offset to slow adaptation in early rounds.
+    adapt_step_scale   : scale multiplier for the adaptation step size.
 
     Returns
     -------
     dict with keys always present:
-      'bias_grid'  : float64 (n_bins,) — final bias on host
-      'traj_s'     : float64 (M, n_rounds, K) — CV trajectory
-      'traj_log_L' : float64 (M, n_rounds, K) — log_L trajectory
-      'traj_bias'  : float64 (M, n_rounds, K) — bias-at-step trajectory
+      'bias_grid'          : float64 (n_bins,) — final bias on host
+      'traj_s'             : float64 (M, n_rounds, K) — CV trajectory
+      'traj_log_L'         : float64 (M, n_rounds, K) — log_L trajectory
+      'traj_bias'          : float64 (M, n_rounds, K) — bias-at-step trajectory
+      'move_accept_counts' : int64 (M, 4) — total accepted moves per type
+      'move_total_counts'  : int64 (M, 4) — total attempted moves per type
+      'sigma_slide_final'  : float — final adapted sigma_slide
+      'scale_width_final'  : float — final adapted scale_width
     Additional keys for TREES/FULL:
       'accepted_trees'   : float32 (n_acc, n_nodes, 4)
       'accepted_indices' : int64 (n_acc,)
@@ -2024,6 +2070,7 @@ def run_chains(
     delta_s = (s_max - s_min) / n_bins
     thinning_t = (DEFAULT_THINNING_SMALL if n_leaves <= DEFAULT_THINNING_LEAF_THRESHOLD
                   else DEFAULT_THINNING_LARGE)
+    _n_adapt = n_rounds if n_adapt_rounds < 0 else n_adapt_rounds
 
     # Model arrays
     d_model_U = cuda.to_device(model.U.astype(np.float64))
@@ -2152,8 +2199,31 @@ def run_chains(
                 d_move_accept_cnt, d_move_total_cnt,
             )
         cuda.synchronize()
-        cumul_accept += d_move_accept_cnt.copy_to_host().astype(np.int64)
-        cumul_total += d_move_total_cnt.copy_to_host().astype(np.int64)
+        h_accept_rnd = d_move_accept_cnt.copy_to_host()
+        h_total_rnd = d_move_total_cnt.copy_to_host()
+        cumul_accept += h_accept_rnd.astype(np.int64)
+        cumul_total += h_total_rnd.astype(np.int64)
+
+        # Robbins-Monro adaptation of sigma_slide and scale_width
+        if rnd < _n_adapt:
+            slide_total = int(h_total_rnd[:, _MOVE_SLIDE].sum())
+            if slide_total > 0:
+                slide_alpha = float(h_accept_rnd[:, _MOVE_SLIDE].sum()) / slide_total
+                sigma_slide = _adapt_proposal_width(
+                    sigma_slide, slide_alpha, rnd,
+                    target=target_acceptance, kappa=adapt_kappa,
+                    t0=adapt_t0, step_scale=adapt_step_scale,
+                    w_min=DEFAULT_SIGMA_SLIDE_MIN, w_max=DEFAULT_SIGMA_SLIDE_MAX,
+                )
+            scale_total = int(h_total_rnd[:, _MOVE_SCALE].sum())
+            if scale_total > 0:
+                scale_alpha = float(h_accept_rnd[:, _MOVE_SCALE].sum()) / scale_total
+                scale_width = _adapt_proposal_width(
+                    scale_width, scale_alpha, rnd,
+                    target=target_acceptance, kappa=adapt_kappa,
+                    t0=adapt_t0, step_scale=adapt_step_scale,
+                    w_min=DEFAULT_SCALE_WIDTH_MIN, w_max=DEFAULT_SCALE_WIDTH_MAX,
+                )
 
         # 3. Deposit
         deposit_kernel[dep_blocks, 128](
@@ -2198,6 +2268,8 @@ def run_chains(
         "traj_bias": traj_bias,
         "move_accept_counts": cumul_accept,   # int64 (M, _N_MOVE_TYPES)
         "move_total_counts": cumul_total,     # int64 (M, _N_MOVE_TYPES)
+        "sigma_slide_final": sigma_slide,
+        "scale_width_final": scale_width,
     }
 
     if use_record:

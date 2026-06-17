@@ -121,3 +121,7 @@ All prior-art references used in this project. Keys match `references/refs.bib`.
 - **tavare1986gtr**: Tavaré, S. (1986). Some probabilistic and statistical problems in the analysis of DNA sequences. *Lectures on Mathematics in the Life Sciences*, 17, 57–86.
 
 - **skilling2006nested**: Skilling, J. (2006). Nested sampling for general Bayesian computation. *Bayesian Analysis*, 1(4). https://doi.org/10.1214/06-BA127
+
+- **roberts1997scaling**: Roberts, G.O., Gelman, A., & Gilks, W.R. (1997). Weak convergence and optimal scaling of random walk Metropolis algorithms. *Annals of Applied Probability*, 7(1), 110–120. https://doi.org/10.1214/aoap/1034625254
+
+- **atchade2003adaptive**: Atchade, Y.F. & Rosenthal, J.S. (2003). On adaptive Markov chain Monte Carlo algorithms. *Bernoulli*, 9(5), 815–828. https://doi.org/10.3150/bj/1054246093
