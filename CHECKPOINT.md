@@ -89,20 +89,42 @@ done:
   - D-012 recorded in DECISIONS.md.
   - tag: v0.6.0  (Phase 6)
 
+  - src/hifuku/anchor_tree.py - AnchorTree (immutable RMQ-CSR anchor tree):
+    GPU-resident d_ref_flat (float32, all leaf-pair distances), R_ref (per-leaf row
+    sums), C_ref (scalar, sum d_ref^2), ref_cross_children (for delta-B after NNI).
+    Euler-tour + precomputed patristic distances from pruning.py oracle. D-014.
+  - src/hifuku/chain_tree.py - ChainTrees (M GPU-resident mutable chain trees):
+    flat-packed parent/lc/rc/edge_len/partials/scratch arrays per chain; auxiliary
+    statistics subtree_depth_sum, subtree_leaf_cnt, leaf_row_sum, A, B, log_L;
+    explicit node_order (n_internal x 3) post-order list; xorshift128+ rng_state.
+    Device functions: nni_device, branch_slide_device, branch_scale_device, spr_device,
+    _rebuild_node_order_dfs_device. D-014, D-015, D-018.
+  - src/hifuku/gpu_metadynamics.py - Three-kernel loop (D-A9):
+    snapshot_kernel, kstep_kernel_dna, kstep_kernel_aa (tree variants),
+    deposit_kernel. run_chains() host loop. SCALARS/TREES/FULL record modes (D-A10).
+    DNA and AA 4-kernel variants for tree and scalar alignment types.
+    Full Felsenstein into scratch buffer; accept = commit scratch → partials;
+    reject = no-op (scratch discarded). D-A7 protocol.
+  - field.py rewired to GPU path (device='cuda') via run_chains(); CPU path retained
+    as permanent device='cpu' path. HDF5 schema v2 (D-010, SCALEABLE_SPEC.md).
+  - tests/test_anchor_tree.py, tests/test_chain_tree.py, tests/test_gpu_metadynamics.py
+    - 371 tests pass, covering anchor RMQ, GPU move correctness, kernel integration,
+    CPU/GPU cross-validation, TREES/FULL record modes, SPR device function.
+  - Bug D-019 (2026-06-17): NNI node_order post-order corruption when C_node is an
+    internal node with row index > u's row (partial path update invalid). Fix: replace
+    all quarimo-index or partial-path node_order rebuilds with _rebuild_node_order_dfs_device
+    in nni_device (chain_tree.py) and all NNI/SPR rollback paths (gpu_metadynamics.py,
+    4 kstep kernels). Regression test: test_nni_node_order_valid_post_order (TestNNIDevice).
+  - tag: v0.8.0  (Scaleable GPU implementation, spec complete)
+
 pending:
-  Scaleable GPU redesign — see SCALEABLE_SPEC.md. Decisions D-013 through D-018
-  recorded in DECISIONS.md (2026-06-16). No code written yet for this redesign.
+  - Dirty-path Felsenstein optimization (SCALEABLE_SPEC.md Obstacle 2): currently full
+    Felsenstein into scratch buffer; dirty-path would reduce to O(depth x n_patterns).
+  - Multi-anchor ordination system (SCALEABLE_SPEC.md Obstacle 4): deferred.
 
-next_action: Begin obstacle #1 from SCALEABLE_SPEC.md — GPU-native tree mutation.
-  Specifically:
-    1. Amend D-010 in moves.py: replace Newick round-trip with node_order array (D-018)
-    2. Implement flat-packed mutable chain-tree struct as GPU-resident arrays
-    3. Implement nni_device(), branch_slide_device(), branch_scale_device() as
-       @cuda.jit device functions operating on flat-packed arrays
-    4. Implement propagate_dirty() and update_node_order() as device functions
-
-  After obstacle #1: GPU RNG (xorshift64 per-chain) → dirty-path Felsenstein
-  → cooperative-groups K-step kernel → scalar trajectory recording → bias grid on GPU.
+next_action: Evaluate convergence diagnostics on real data (geneA/B/C fields).
+  geneB weight degeneracy (all weights ~equal) indicates insufficient s-range exploration;
+  consider adjusting sigma_G or s_max for that gene.
 
 invariants_touched:
   D-006: quarimo array layout as HifukuTree design pattern
@@ -112,7 +134,12 @@ invariants_touched:
   D-010: MCMC move design
   D-011: Well-tempered metadynamics engine design
   D-012: LikelihoodField commensurability pre-registration contract
+  D-013 through D-019: Scaleable GPU redesign decisions
 
-known_issues: none
+known_issues:
+  - geneB bias saturation: all Tiwary-Parrinello weights are approximately equal (~2.81e-6),
+    indicating the accumulated bias is flat across the sampled s range [0, 0.527]. The
+    metadynamics cannot push chains beyond s~0.5 for this gene; free energy reconstruction
+    for geneB is effectively unweighted. More rounds or a rescaled s coordinate may help.
 
-last_tag: v0.6.0
+last_tag: v0.8.0

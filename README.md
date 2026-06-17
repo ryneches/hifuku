@@ -4,40 +4,50 @@ GPU-accelerated mapping of the phylogenetic likelihood field over tree space,
 using multiple-walker well-tempered metadynamics biased along a restriction-invariant
 tree embedding.
 
-**Status**: End-to-end pipeline functional (222 tests passing).
+**Status**: Scaleable GPU implementation complete (371 tests passing, v0.8.0).
 
 ## What it does
 
 Hifuku estimates how the phylogenetic likelihood is distributed across tree
-space, not just the single best tree. It runs **multiple-walker well-tempered
+space, not just the single best tree. It runs **M-chain well-tempered
 metadynamics** biased along a low-dimensional collective variable (CV): the
-embedding distance from a fixed reference tree.
+Euclidean embedding distance from a fixed reference tree, computed
+incrementally from running scalars A and B (no O(n^2) distance matrix in
+the hot loop).
 
-### Pipeline
+### Architecture
+
+All mutable state is GPU-resident. The CPU is involved only at initialization
+and at infrequent global synchronization points (every K steps).
 
 ```
-FASTA alignment  +  IQ-TREE ML tree
+Initialization (CPU):
+  FASTA alignment + IQ-TREE ML tree
         │                 │
-   load_alignment    read_tree ──► embed ──► collective_variable
-        │                               (restriction-invariant,
-        │                                label-aware embedding)
-        ▼
-  log_likelihood (CPU) / log_likelihood_gpu (NVIDIA Blackwell sm_12x)
-        │
-   BiasGrid + Walker ──► well-tempered metadynamics
-        │                (NNI · SPR · branch-scale · branch-slide moves)
-        ▼
-   LikelihoodField ──► save_field (HDF5)
-   (embeddings · logL · Tiwary-Parrinello weights · F(s) profile)
+   load_alignment    read_tree ──► AnchorTree (RMQ-CSR, d_ref, R_ref, C)
+        │                 │
+        └──────────────── ▼
+                    ChainTrees (M chains, GPU-resident flat-packed arrays:
+                      topology · partials · subtree_depth_sum · A · B · rng)
+
+Per-round loop (GPU):
+  snapshot_kernel  ──► freeze bias_grid → bias_snapshot (shared mem)
+  kstep_kernel     ──► M blocks × K MCMC steps; NNI · SPR · branch-slide ·
+                       branch-scale; incremental A,B; Felsenstein into scratch;
+                       MH accept/reject; commit or discard scratch; record (s, logL)
+  deposit_kernel   ──► M×K atomic well-tempered Gaussian deposits
+
+Post-processing (CPU):
+  tiwary_weights + free_energy_profile ──► LikelihoodField ──► save_field (HDF5 v2)
+  (full embeddings reconstructed on demand from saved tree states)
 ```
 
 ### Per-alignment deliverable
 
-Each `LikelihoodField` stores sampled trees as global-namespace patristic
-embedding coordinates (NaN-masked for absent taxa), Tiwary–Parrinello
-reweighted log-likelihoods, and the free-energy profile F(s). Serialization
-to HDF5 bakes in the global taxon namespace so that fields from different
-genes are directly comparable once produced from the same shared
+Each `LikelihoodField` stores sampled scalars (s, logL, bias), accepted tree
+states, Tiwary-Parrinello reweighted free-energy profile F(s), and run
+provenance. HDF5 schema v2 bakes in the global taxon namespace so that fields
+from different genes are directly comparable once produced from the same shared
 `TaxonTable`.
 
 ## Requirements

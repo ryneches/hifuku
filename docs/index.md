@@ -3,10 +3,11 @@
 GPU-accelerated mapping of the phylogenetic likelihood field over tree space.
 
 Hifuku estimates how the phylogenetic likelihood is distributed across tree
-space, not just the single best tree. It does this by running
-**multiple-walker well-tempered metadynamics** in tree space, biased along a
-low-dimensional **collective variable**: the embedding distance from a fixed
-reference tree.
+space, not just the single best tree. It runs **M-chain well-tempered
+metadynamics** in tree space, biased along a low-dimensional **collective
+variable**: the embedding distance from a fixed reference tree. All mutable
+state is GPU-resident; the CPU is only involved at initialization and at
+infrequent K-step synchronization points.
 
 ## Core concepts
 
@@ -17,21 +18,26 @@ so fields from different genes are directly comparable once produced from the
 same shared table.
 
 **Restriction-invariant, label-aware embedding.**
-Each tree is represented as a flat vector of patristic distances over all pairs
-of global taxa. Pruning a taxon leaves shared coordinates unchanged
-(restriction-invariance); relabeling two taxa changes the embedding
-(label-awareness).
+Each tree is represented via patristic distances over all global taxon pairs.
+The collective variable s is the Euclidean distance from a reference tree,
+maintained incrementally as scalars A and B (no O(n^2) distance matrix in
+the sampling hot loop).
 
 **Well-tempered metadynamics.**
-A time-dependent bias V(s,t) is deposited as a Gaussian on the collective
-variable s at each MCMC step. The well-tempered schedule smoothly reduces the
-deposition height so V converges to −(1−1/γ)·F(s), enabling free-energy
-recovery via Tiwary–Parrinello reweighting.
+A time-dependent bias V(s,t) is deposited as a Gaussian on s at each step.
+The well-tempered schedule reduces deposition height as V converges to
+-(1-1/gamma)*F(s), enabling free-energy recovery via Tiwary-Parrinello
+reweighting.
+
+**Three-kernel GPU loop.**
+Each round: snapshot_kernel freezes the bias grid, kstep_kernel runs M chains
+for K steps (NNI, SPR, branch-slide, branch-scale; Felsenstein into scratch
+buffer; MH accept/reject), deposit_kernel atomically deposits M*K observations.
 
 **Per-alignment LikelihoodField.**
-The deliverable of each run: embedding coordinates, log-likelihoods,
-reweighting factors, and the free-energy profile F(s), serialized to HDF5
-with the global namespace baked in for downstream joint analysis.
+The deliverable of each run: sampled (s, logL) scalars, accepted tree states,
+Tiwary-Parrinello reweighted free-energy profile F(s), and run provenance,
+serialized to HDF5 v2 with the global namespace baked in for joint analysis.
 
 ## Quick start
 
@@ -43,9 +49,11 @@ field = run_field(
     alignment_path="gene.fa",
     ref_tree_path="gene.ref.treefile",
     model=jc69(),
-    n_walkers=4,
-    n_steps=1000,
+    M=32,
+    K=100,
+    n_rounds=200,
     seed=0,
+    device="cuda",
 )
 save_field(field, "gene.h5")
 ```

@@ -899,3 +899,159 @@ class TestRunChainsRecordFull:
             atol=1e-8,
             err_msg="FULL mode altered scalar trajectory",
         )
+
+
+# ---------------------------------------------------------------------------
+# SPR device function
+
+# 5-leaf tree with depth-3 subtrees so SPR can fire (4-leaf trees have all
+# prune_gpar == root, which is invalid and returns -inf every step).
+NWK_5TAX = "(((A:0.1,B:0.2):0.05,C:0.15):0.08,(D:0.25,E:0.3):0.12);"
+
+
+def _make_ct_5tax(M: int = 4):
+    tt = TaxonTable()
+    tree = read_tree(NWK_5TAX, tt, from_string=True)
+    anchor = AnchorTree(tree)
+    # patterns: (n_taxa=5, n_patterns=4) — one row per taxon
+    patterns = np.array([
+        [1, 1, 2, 1],   # A
+        [2, 4, 2, 2],   # B
+        [4, 8, 4, 8],   # C
+        [8, 2, 4, 4],   # D
+        [1, 4, 8, 2],   # E
+    ], dtype=np.uint8)
+    weights = np.array([2, 2, 2, 2], dtype=np.int32)
+    from hifuku.taxa import AlignmentIndex
+    from hifuku.alignment import Alignment
+    idx = AlignmentIndex(tt, ["A", "B", "C", "D", "E"])
+    aln = Alignment(seq_type="DNA", index=idx, patterns=patterns, weights=weights, n_sites=8)
+    model = jc69()
+    trees = [read_tree(NWK_5TAX, tt, from_string=True) for _ in range(M)]
+    ct = init_chain_trees(trees, anchor, global_seed=42, alignment=aln, model=model)
+    return ct, anchor, aln, model
+
+
+def _patristic_dist_cpu(par, el, i, j):
+    """CPU patristic distance via LCA walk."""
+    depth_i, k = 0, i
+    while par[k] != -1:
+        depth_i += 1; k = par[k]
+    depth_j, k = 0, j
+    while par[k] != -1:
+        depth_j += 1; k = par[k]
+    a, b, da, db = i, j, depth_i, depth_j
+    while da > db:
+        a = par[a]; da -= 1
+    while db > da:
+        b = par[b]; db -= 1
+    while a != b:
+        a = par[a]; b = par[b]
+    lca = a
+    d = 0.0
+    k = i
+    while k != lca:
+        d += float(el[k]); k = par[k]
+    k = j
+    while k != lca:
+        d += float(el[k]); k = par[k]
+    return d
+
+
+class TestSPRDevice:
+    def setup_method(self):
+        _require_cuda()
+
+    def test_trajectory_finite_with_spr(self):
+        """Trajectory must be finite when SPR fires (5-leaf tree allows valid SPR moves)."""
+        from hifuku.gpu_metadynamics import run_chains
+        ct, anchor, aln, model = _make_ct_5tax(M=4)
+        result = run_chains(
+            ct, anchor, model,
+            n_rounds=5, K=100,
+            n_bins=50, s_min=0.0, s_max=5.0,
+            sigma_G=0.1, delta_T=5.0,
+            weights=aln.weights.astype(np.float64),
+            record_mode="SCALARS",
+        )
+        s = result["traj_s"]
+        logL = result["traj_log_L"]
+        assert np.all(np.isfinite(s)), "s trajectory contains non-finite values after SPR"
+        assert np.all(np.isfinite(logL)), "logL trajectory contains non-finite values after SPR"
+        assert np.all(s >= 0.0), "s trajectory has negative values after SPR"
+
+    def test_AB_consistent_after_spr(self):
+        """A and B on GPU must match brute-force patristic recompute after runs with SPR."""
+        from hifuku.gpu_metadynamics import run_chains
+        ct, anchor, aln, model = _make_ct_5tax(M=2)
+        run_chains(
+            ct, anchor, model,
+            n_rounds=5, K=100,
+            n_bins=50, s_min=0.0, s_max=5.0,
+            sigma_G=0.1, delta_T=5.0,
+            weights=aln.weights.astype(np.float64),
+            record_mode="SCALARS",
+        )
+        h_parent = ct.parent.copy_to_host()
+        h_edge_len = ct.edge_len.copy_to_host()
+        h_A = ct.A.copy_to_host()
+        h_B = ct.B.copy_to_host()
+        n_leaves = ct.n_leaves
+        n_nodes = ct.n_nodes
+        d_ref = anchor.d_ref_flat
+
+        for m in range(2):
+            par = h_parent[m]
+            el = h_edge_len[m]
+            A_bf = 0.0
+            B_bf = 0.0
+            for i in range(n_leaves):
+                for j in range(i + 1, n_leaves):
+                    d = _patristic_dist_cpu(par, el, i, j)
+                    idx = i * (n_leaves - 1) - i * (i - 1) // 2 + (j - i - 1)
+                    A_bf += d * d
+                    B_bf += d * float(d_ref[idx])
+            assert abs(h_A[m] - A_bf) < 1e-3, (
+                f"A mismatch chain {m}: GPU={h_A[m]:.6f} CPU={A_bf:.6f}"
+            )
+            assert abs(h_B[m] - B_bf) < 1e-3, (
+                f"B mismatch chain {m}: GPU={h_B[m]:.6f} CPU={B_bf:.6f}"
+            )
+
+    def test_node_order_valid_post_order(self):
+        """node_order must be a valid post-order after runs that include SPR."""
+        from hifuku.gpu_metadynamics import run_chains
+        ct, anchor, aln, model = _make_ct_5tax(M=2)
+        run_chains(
+            ct, anchor, model,
+            n_rounds=5, K=100,
+            n_bins=50, s_min=0.0, s_max=5.0,
+            sigma_G=0.1, delta_T=5.0,
+            weights=aln.weights.astype(np.float64),
+            record_mode="SCALARS",
+        )
+        h_parent = ct.parent.copy_to_host()
+        h_node_order = ct.node_order.copy_to_host()
+        n_leaves = ct.n_leaves
+        n_nodes = ct.n_nodes
+        n_internal = n_nodes - n_leaves
+
+        for m in range(2):
+            par = h_parent[m]
+            for row in range(n_internal):
+                nd = h_node_order[m, row, 0]
+                # nd must be an internal node
+                assert nd >= n_leaves, f"chain {m} row {row}: leaf {nd} in node_order"
+                # nd must appear after all its descendants in post-order
+                emitted = {h_node_order[m, r, 0] for r in range(row)}
+                # walk from nd's children toward root; they should all be in emitted
+                lc = h_node_order[m, row, 1]
+                rc = h_node_order[m, row, 2]
+                if lc >= n_leaves:
+                    assert lc in emitted, (
+                        f"chain {m}: internal lc {lc} not emitted before parent {nd}"
+                    )
+                if rc >= n_leaves:
+                    assert rc in emitted, (
+                        f"chain {m}: internal rc {rc} not emitted before parent {nd}"
+                    )

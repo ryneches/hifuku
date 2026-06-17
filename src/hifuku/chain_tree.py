@@ -766,30 +766,37 @@ def nni_device(
     else:
         right_child[m, u] = C_node
 
-    # Update node_order [lc, rc] for u and p only; positions are stable
-    pos_u = node_order_pos[m, u]
-    pos_p = node_order_pos[m, p]
-    node_order[m, pos_u, 1] = left_child[m, u]
-    node_order[m, pos_u, 2] = right_child[m, u]
-    node_order[m, pos_p, 1] = left_child[m, p]
-    node_order[m, pos_p, 2] = right_child[m, p]
+    # Rebuild node_order by DFS post-order.  NNI can break the quarimo index
+    # property when C_node is internal and was positioned after u in node_order
+    # (its index < u's index), making the old "positions are stable" assumption
+    # invalid.  Without a rebuild, dsum[root] ends up wrong, which corrupts
+    # O_dsum and causes a large spurious term in delta_A even when O_cnt = 0.
+    n_nodes_nni = numba.int32(2 * n_leaves - 1)
+    _rebuild_node_order_dfs_device(
+        m, left_child, right_child, node_order, node_order_pos,
+        n_leaves, n_nodes_nni,
+    )
 
-    # Update subtree stats
-    # Leaf depths: A subtree decreases by e_u, C subtree increases by e_u.
-    delta_dsum = (C_cnt - A_cnt) * e_u
-    new_C_dsum = C_dsum + C_cnt * e_u
-    new_A_dsum = A_dsum - A_cnt * e_u
-    subtree_depth_sum[m, C_node] = numba.float32(new_C_dsum)
-    subtree_depth_sum[m, A_node] = numba.float32(new_A_dsum)
-    subtree_depth_sum[m, u] = numba.float32(B_dsum + new_C_dsum)
-    subtree_depth_sum[m, p] = numba.float32(new_A_dsum + numba.float64(subtree_depth_sum[m, u]))
-    # Propagate change to ancestors of p
-    k = parent[m, p]
-    while k != numba.int32(-1):
-        subtree_depth_sum[m, k] = numba.float32(
-            numba.float64(subtree_depth_sum[m, k]) + delta_dsum
+    # Recompute subtree_depth_sum and subtree_leaf_cnt for all nodes from
+    # scratch using the now-valid post-order.
+    n_internal = n_leaves - numba.int32(1)
+    for kk in range(n_leaves):
+        d_kk = numba.float64(0.0)
+        j = kk
+        while j != numba.int32(-1):
+            d_kk += numba.float64(edge_len[m, j])
+            j = parent[m, j]
+        subtree_depth_sum[m, kk] = numba.float32(d_kk)
+        subtree_leaf_cnt[m, kk] = numba.int32(1)
+    for ii in range(n_internal):
+        nd = numba.int32(node_order[m, ii, 0])
+        lc = numba.int32(node_order[m, ii, 1])
+        rc = numba.int32(node_order[m, ii, 2])
+        subtree_depth_sum[m, nd] = numba.float32(
+            numba.float64(subtree_depth_sum[m, lc])
+            + numba.float64(subtree_depth_sum[m, rc])
         )
-        k = parent[m, k]
+        subtree_leaf_cnt[m, nd] = subtree_leaf_cnt[m, lc] + subtree_leaf_cnt[m, rc]
 
     # leaf_row_sum updates: A gains |B|*e_u, B gains (|A|-|C|)*e_u, C loses |B|*e_u.
     # Also track A/C leaf membership (for delta-B outside terms) and accumulate
@@ -970,3 +977,284 @@ def branch_scale_device(
     A[m] = A[m] * c * c
     B[m] = B[m] * c
     return log_hr
+
+
+# ---------------------------------------------------------------------------
+# Patristic distance device function
+
+@cuda.jit(device=True)
+def _patristic_dist_d(
+    m: numba.int32,
+    i: numba.int32,
+    j: numba.int32,
+    parent,       # int32 (M, n_nodes)
+    edge_len,     # float32 (M, n_nodes)
+) -> numba.float64:
+    """Patristic distance between nodes i and j via LCA walk. Thread 0 only."""
+    di = numba.int32(0)
+    k = numba.int32(i)
+    while parent[m, k] != numba.int32(-1):
+        di += numba.int32(1)
+        k = parent[m, k]
+
+    dj = numba.int32(0)
+    k = numba.int32(j)
+    while parent[m, k] != numba.int32(-1):
+        dj += numba.int32(1)
+        k = parent[m, k]
+
+    a = numba.int32(i)
+    b = numba.int32(j)
+    da = di
+    db = dj
+    while da > db:
+        a = parent[m, a]
+        da -= numba.int32(1)
+    while db > da:
+        b = parent[m, b]
+        db -= numba.int32(1)
+    while a != b:
+        a = parent[m, a]
+        b = parent[m, b]
+    lca = a
+
+    dist = numba.float64(0.0)
+    k = numba.int32(i)
+    while k != lca:
+        dist += numba.float64(edge_len[m, k])
+        k = parent[m, k]
+    k = numba.int32(j)
+    while k != lca:
+        dist += numba.float64(edge_len[m, k])
+        k = parent[m, k]
+    return dist
+
+
+# ---------------------------------------------------------------------------
+# DFS post-order node_order rebuild
+
+# Worst-case DFS stack depth = 2 × tree_depth; upper-bounded by 2 × _MAX_LEAVES
+# for caterpillar trees.
+_SPR_STACK: int = 2 * _MAX_LEAVES
+
+
+@cuda.jit(device=True)
+def _rebuild_node_order_dfs_device(
+    m: numba.int32,
+    left_child,      # int32 (M, n_nodes)
+    right_child,     # int32 (M, n_nodes)
+    node_order,      # int32 (M, n_internal, 3)
+    node_order_pos,  # int32 (M, n_nodes)
+    n_leaves: numba.int32,
+    n_nodes: numba.int32,
+) -> None:
+    """
+    Rebuild node_order and node_order_pos for chain m by iterative DFS post-order.
+    Thread 0 only. Required after an accepted SPR because SPR breaks the quarimo
+    index property (parent_index > child_index) by repurposing prune_par's slot.
+    """
+    nd_stack = cuda.local.array(_SPR_STACK, numba.int32)
+    ph_stack = cuda.local.array(_SPR_STACK, numba.int32)
+
+    root = numba.int32(n_nodes - 1)
+    nd_stack[0] = root
+    ph_stack[0] = numba.int32(0)
+    sp = numba.int32(1)
+    row = numba.int32(0)
+
+    while sp > numba.int32(0):
+        sp -= numba.int32(1)
+        nd = nd_stack[sp]
+        ph = ph_stack[sp]
+        if ph == numba.int32(1):
+            node_order[m, row, 0] = nd
+            node_order[m, row, 1] = left_child[m, nd]
+            node_order[m, row, 2] = right_child[m, nd]
+            node_order_pos[m, nd] = row
+            row += numba.int32(1)
+        else:
+            # Push self back as ready-to-emit, then children (right before left
+            # so that left is popped first, giving left-first post-order).
+            nd_stack[sp] = nd
+            ph_stack[sp] = numba.int32(1)
+            sp += numba.int32(1)
+            rc_nd = right_child[m, nd]
+            lc_nd = left_child[m, nd]
+            if rc_nd >= n_leaves:
+                nd_stack[sp] = rc_nd
+                ph_stack[sp] = numba.int32(0)
+                sp += numba.int32(1)
+            if lc_nd >= n_leaves:
+                nd_stack[sp] = lc_nd
+                ph_stack[sp] = numba.int32(0)
+                sp += numba.int32(1)
+
+
+# ---------------------------------------------------------------------------
+# SPR device function
+
+@cuda.jit(device=True)
+def spr_device(
+    m: numba.int32,
+    prune_node: numba.int32,   # node whose subtree is detached
+    graft_child: numba.int32,  # child end of the graft edge to split
+    parent,                    # int32 (M, n_nodes)
+    left_child,                # int32 (M, n_nodes)
+    right_child,               # int32 (M, n_nodes)
+    edge_len,                  # float32 (M, n_nodes)
+    node_order,                # int32 (M, n_internal, 3)
+    node_order_pos,            # int32 (M, n_nodes)
+    subtree_depth_sum,         # float32 (M, n_nodes)
+    subtree_leaf_cnt,          # int32  (M, n_nodes)
+    leaf_row_sum,              # float32 (M, n_leaves)
+    ref_cross_children,        # float32 (M, n_nodes)
+    A,                         # float64 (M,)
+    B,                         # float64 (M,)
+    d_ref_flat,                # float32 (n_pairs,)
+    n_leaves: numba.int32,
+    n_nodes: numba.int32,
+) -> numba.float64:
+    """
+    Apply SPR to chain m. Thread 0 only. Returns log_hastings = 0.0.
+
+    Detaches the subtree rooted at prune_node from prune_par, collapses
+    prune_par by merging prune_sib's edge, then regrafts by splitting the
+    edge (parent[graft_child] → graft_child), reusing prune_par's slot as
+    the new internal node. A, B, subtree stats, leaf_row_sum, and
+    ref_cross_children are recomputed from scratch (O(n^2) for n ≈ 20).
+    P_mat recomputation is the caller's responsibility (all n_nodes-1 edges).
+
+    Ref: SCALEABLE_SPEC.md D-A7.
+    """
+    prune_par = parent[m, prune_node]
+
+    # prune_node is root
+    if prune_par == numba.int32(-1):
+        return numba.float64(-math.inf)
+
+    # prune_par is root — collapsing root is illegal (root index is fixed)
+    prune_gpar = parent[m, prune_par]
+    if prune_gpar == numba.int32(-1):
+        return numba.float64(-math.inf)
+
+    # graft_child is root (no edge above it to split)
+    if parent[m, graft_child] == numba.int32(-1):
+        return numba.float64(-math.inf)
+
+    # trivial or degenerate graft targets
+    if graft_child == prune_node:
+        return numba.float64(-math.inf)
+    if graft_child == prune_par:
+        return numba.float64(-math.inf)
+
+    # graft_child must not be in prune_node's subtree (would graft into detached part)
+    k = parent[m, graft_child]
+    while k != numba.int32(-1):
+        if k == prune_node:
+            return numba.float64(-math.inf)
+        k = parent[m, k]
+
+    # Identify prune_sib
+    if left_child[m, prune_par] == prune_node:
+        prune_sib = right_child[m, prune_par]
+    else:
+        prune_sib = left_child[m, prune_par]
+
+    e_pp = numba.float64(edge_len[m, prune_par])
+    e_ps = numba.float64(edge_len[m, prune_sib])
+    graft_par = parent[m, graft_child]
+    e_gc = numba.float64(edge_len[m, graft_child])
+
+    # Step 1 — collapse prune_par: connect prune_sib directly to prune_gpar
+    if left_child[m, prune_gpar] == prune_par:
+        left_child[m, prune_gpar] = prune_sib
+    else:
+        right_child[m, prune_gpar] = prune_sib
+    parent[m, prune_sib] = prune_gpar
+    edge_len[m, prune_sib] = numba.float32(e_pp + e_ps)
+
+    # Step 2 — determine actual graft parent after collapse
+    # If graft_par was prune_par (now removed), its role falls to prune_gpar.
+    if graft_par == prune_par:
+        actual_graft_par = prune_gpar
+    else:
+        actual_graft_par = graft_par
+
+    # Step 3 — regraft: split graft_child's edge using prune_par's slot.
+    # When graft_child == prune_sib (i.e. graft_par == prune_par), Step 1 merged
+    # prune_par's edge into prune_sib's edge, making the effective edge e_pp+e_ps.
+    # Split that merged edge, not the original e_gc (= e_ps only).
+    if graft_child == prune_sib:
+        e_gc_split = e_pp + e_ps
+    else:
+        e_gc_split = e_gc
+    half = e_gc_split * numba.float64(0.5)
+    if half < numba.float64(1e-6):
+        half = numba.float64(1e-6)
+    edge_len[m, graft_child] = numba.float32(half)
+    edge_len[m, prune_par] = numba.float32(half)
+    left_child[m, prune_par] = graft_child
+    right_child[m, prune_par] = prune_node
+    parent[m, prune_par] = actual_graft_par
+    parent[m, graft_child] = prune_par
+    # parent[m, prune_node] is already prune_par — no change needed
+    if left_child[m, actual_graft_par] == graft_child:
+        left_child[m, actual_graft_par] = prune_par
+    else:
+        right_child[m, actual_graft_par] = prune_par
+
+    # Rebuild node_order (quarimo property is broken by the index reuse above)
+    _rebuild_node_order_dfs_device(
+        m, left_child, right_child, node_order, node_order_pos, n_leaves, n_nodes,
+    )
+
+    # Recompute leaf depths; internal stats propagated bottom-up via new order
+    for kk in range(n_leaves):
+        depth_kk = numba.float64(0.0)
+        j = numba.int32(kk)
+        while j != numba.int32(-1):
+            depth_kk += numba.float64(edge_len[m, j])
+            j = parent[m, j]
+        subtree_depth_sum[m, kk] = numba.float32(depth_kk)
+        subtree_leaf_cnt[m, kk] = numba.int32(1)
+
+    n_internal = numba.int32(n_nodes - n_leaves)
+    for ii in range(n_internal):
+        nd = numba.int32(node_order[m, ii, 0])
+        lc = numba.int32(node_order[m, ii, 1])
+        rc = numba.int32(node_order[m, ii, 2])
+        subtree_depth_sum[m, nd] = numba.float32(
+            numba.float64(subtree_depth_sum[m, lc])
+            + numba.float64(subtree_depth_sum[m, rc])
+        )
+        subtree_leaf_cnt[m, nd] = subtree_leaf_cnt[m, lc] + subtree_leaf_cnt[m, rc]
+
+    # Recompute leaf_row_sum, A, B in one O(n^2) pass over leaf pairs
+    for kk in range(n_leaves):
+        leaf_row_sum[m, kk] = numba.float32(0.0)
+    A_new = numba.float64(0.0)
+    B_new = numba.float64(0.0)
+    for ii in range(n_leaves):
+        for jj in range(ii + 1, n_leaves):
+            d = _patristic_dist_d(
+                m, numba.int32(ii), numba.int32(jj), parent, edge_len
+            )
+            leaf_row_sum[m, ii] += numba.float32(d)
+            leaf_row_sum[m, jj] += numba.float32(d)
+            A_new += d * d
+            B_new += d * numba.float64(
+                d_ref_flat[_pair_idx_d(numba.int32(ii), numba.int32(jj), n_leaves)]
+            )
+    A[m] = A_new
+    B[m] = B_new
+
+    # Recompute ref_cross_children for all internal nodes
+    for ii in range(n_internal):
+        nd = numba.int32(node_order[m, ii, 0])
+        lc = numba.int32(node_order[m, ii, 1])
+        rc = numba.int32(node_order[m, ii, 2])
+        ref_cross_children[m, nd] = numba.float32(
+            _compute_cross_ref(m, lc, rc, nd, nd, parent, d_ref_flat, n_leaves)
+        )
+
+    return numba.float64(0.0)

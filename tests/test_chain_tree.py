@@ -323,12 +323,36 @@ class TestNNIDevice:
         # At least one pointer should have changed
         assert not np.array_equal(h_lc_before, h_lc_after)
 
-    def test_nni_leaf_cnt_unchanged(self):
-        h_lcnt_before = self.ct.subtree_leaf_cnt.copy_to_host()[0].copy()
+    def test_nni_leaf_cnt_correct(self):
+        """subtree_leaf_cnt must match a brute-force recompute after NNI."""
         u = _find_internal_non_root(self.ct)
         self._run_nni(u, swap_left=True)
-        h_lcnt_after = self.ct.subtree_leaf_cnt.copy_to_host()[0]
-        np.testing.assert_array_equal(h_lcnt_before, h_lcnt_after)
+        h_par = self.ct.parent.copy_to_host()[0]
+        h_lc = self.ct.left_child.copy_to_host()[0]
+        h_rc = self.ct.right_child.copy_to_host()[0]
+        h_cnt = self.ct.subtree_leaf_cnt.copy_to_host()[0]
+        n_leaves = self.ct.n_leaves
+        # Brute-force: for each node count leaves in its subtree by BFS
+        n_nodes = self.ct.n_nodes
+        expected = np.zeros(n_nodes, dtype=np.int32)
+        for i in range(n_leaves):
+            expected[i] = 1
+        for nd in range(n_leaves, n_nodes):
+            cnt_nd = 0
+            stack = [nd]
+            while stack:
+                v = stack.pop()
+                lc, rc = int(h_lc[v]), int(h_rc[v])
+                if lc < n_leaves:
+                    cnt_nd += 1
+                else:
+                    stack.append(lc)
+                if rc < n_leaves:
+                    cnt_nd += 1
+                else:
+                    stack.append(rc)
+            expected[nd] = cnt_nd
+        np.testing.assert_array_equal(h_cnt, expected)
 
     def test_nni_chain1_unchanged(self):
         """Chain 1 (untouched) should have unchanged A and B."""
@@ -360,6 +384,55 @@ class TestNNIDevice:
         )
         cuda.synchronize()
         _check_AB_consistent(ct, anchor, "NNI 5-taxon")
+
+    def test_nni_node_order_valid_post_order(self):
+        """node_order must remain a valid DFS post-order after NNI on the 5-taxon tree.
+
+        On the 5-taxon tree the first non-root internal node in post-order (u) has
+        a sibling that is itself an internal node (C_node) currently sitting at a
+        HIGHER row index than u.  This is the D-019 scenario: a partial path update
+        would leave C_node after its new parent u, corrupting subtree_depth_sum.
+        The fix (_rebuild_node_order_dfs_device) must restore a valid post-order in
+        all cases.
+        """
+        ct, tree, anchor = _make_chain_trees(NWK_5TAX, M=1)
+        h_no = ct.node_order.copy_to_host()
+        root = ct.n_nodes - 1
+        u = None
+        for i in range(ct.n_internal):
+            v = int(h_no[0, i, 0])
+            if v != root:
+                u = v
+                break
+        assert u is not None
+        _kernel_nni[ct.M, 1](
+            numba.int32(0), numba.int32(u), True,
+            ct.parent, ct.left_child, ct.right_child, ct.edge_len,
+            ct.node_order, ct.node_order_pos,
+            ct.subtree_depth_sum, ct.subtree_leaf_cnt,
+            ct.leaf_row_sum, ct.ref_cross_children,
+            ct.A, ct.B, anchor.d_d_ref_flat, anchor.d_R_ref,
+            numba.int32(ct.n_leaves),
+        )
+        cuda.synchronize()
+        h_no_after = ct.node_order.copy_to_host()
+        n_leaves = ct.n_leaves
+        n_internal = ct.n_internal
+        # Every internal child must appear before its parent in post-order.
+        for row in range(n_internal):
+            nd = int(h_no_after[0, row, 0])
+            assert nd >= n_leaves, f"row {row}: leaf {nd} in node_order"
+            emitted = {int(h_no_after[0, r, 0]) for r in range(row)}
+            lc = int(h_no_after[0, row, 1])
+            rc = int(h_no_after[0, row, 2])
+            if lc >= n_leaves:
+                assert lc in emitted, (
+                    f"internal lc {lc} not emitted before parent {nd} at row {row}"
+                )
+            if rc >= n_leaves:
+                assert rc in emitted, (
+                    f"internal rc {rc} not emitted before parent {nd} at row {row}"
+                )
 
 
 # ---------------------------------------------------------------------------

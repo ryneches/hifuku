@@ -33,6 +33,8 @@ from hifuku.chain_tree import (
     nni_device,
     branch_slide_device,
     branch_scale_device,
+    spr_device,
+    _rebuild_node_order_dfs_device,
 )
 from hifuku.substitution import EigenDecomp
 
@@ -218,8 +220,35 @@ def kstep_kernel_dna(
             move_type = numba.int32(0)
             slide_k = numba.int32(0)
 
-            if u_move < numba.float32(0.35):
-                # NNI (35%)
+            if u_move < numba.float32(0.10):
+                # SPR (10%)
+                move_type = numba.int32(3)
+                u_prune, s0, s1 = _uniform_float(s0, s1)
+                u_graft, s0, s1 = _uniform_float(s0, s1)
+                n_non_root = numba.int32(n_nodes) - numba.int32(1)
+                prune_nd = numba.int32(numba.float32(n_non_root) * u_prune)
+                if prune_nd >= n_non_root:
+                    prune_nd = n_non_root - numba.int32(1)
+                graft_nd = numba.int32(numba.float32(n_non_root) * u_graft)
+                if graft_nd >= n_non_root:
+                    graft_nd = n_non_root - numba.int32(1)
+                log_hr = spr_device(
+                    m, prune_nd, graft_nd,
+                    parent, left_child, right_child, edge_len,
+                    node_order, node_order_pos,
+                    subtree_depth_sum, subtree_leaf_cnt, leaf_row_sum,
+                    ref_cross_children, A, B, d_ref_flat,
+                    numba.int32(n_leaves), numba.int32(n_nodes),
+                )
+                for kk in range(n_nodes - 1):
+                    _recompute_p_mat_device(
+                        m, numba.int32(kk), edge_len, P_mat,
+                        model_U, model_eigvals, model_inv_sqrt_pi, model_sqrt_pi,
+                        numba.int32(_N_DNA),
+                    )
+
+            elif u_move < numba.float32(0.35):
+                # NNI (25%)
                 move_type = numba.int32(0)
                 u_idx, s0, s1 = _uniform_float(s0, s1)
                 n_non_root = numba.int32(n_internal) - numba.int32(1)
@@ -474,13 +503,43 @@ def kstep_kernel_dna(
                             model_U, model_eigvals, model_inv_sqrt_pi, model_sqrt_pi,
                             numba.int32(_N_DNA),
                         )
-                # NNI: P_mats unchanged, but node_order lc/rc must be rebuilt
-                # from the now-restored left_child/right_child arrays.
-                if move_t == numba.int32(0):
+                elif move_t == numba.int32(3):
+                    # SPR rollback: recompute all P_mats; DFS-rebuild node_order
+                    # (quarimo index ordering is not valid after NNI has changed
+                    # the tree shape, so we must use DFS every time).
+                    for kk in range(n_nodes - 1):
+                        _recompute_p_mat_device(
+                            m, numba.int32(kk), edge_len, P_mat,
+                            model_U, model_eigvals, model_inv_sqrt_pi, model_sqrt_pi,
+                            numba.int32(_N_DNA),
+                        )
+                    _rebuild_node_order_dfs_device(
+                        m, left_child, right_child, node_order, node_order_pos,
+                        numba.int32(n_leaves), numba.int32(n_nodes),
+                    )
+                    for kk in range(n_leaves):
+                        subtree_leaf_cnt[m, kk] = numba.int32(1)
                     for ii in range(n_internal):
                         kk = numba.int32(node_order[m, ii, 0])
-                        node_order[m, ii, 1] = left_child[m, kk]
-                        node_order[m, ii, 2] = right_child[m, kk]
+                        lc = numba.int32(node_order[m, ii, 1])
+                        rc = numba.int32(node_order[m, ii, 2])
+                        subtree_leaf_cnt[m, kk] = (subtree_leaf_cnt[m, lc]
+                                                    + subtree_leaf_cnt[m, rc])
+                # NNI rollback: DFS-rebuild node_order from the restored topology
+                # (nni_device now uses DFS for accept, so reject must match).
+                if move_t == numba.int32(0):
+                    _rebuild_node_order_dfs_device(
+                        m, left_child, right_child, node_order, node_order_pos,
+                        numba.int32(n_leaves), numba.int32(n_nodes),
+                    )
+                    for kk in range(n_leaves):
+                        subtree_leaf_cnt[m, kk] = numba.int32(1)
+                    for ii in range(n_internal):
+                        kk = numba.int32(node_order[m, ii, 0])
+                        lc = numba.int32(node_order[m, ii, 1])
+                        rc = numba.int32(node_order[m, ii, 2])
+                        subtree_leaf_cnt[m, kk] = (subtree_leaf_cnt[m, lc]
+                                                    + subtree_leaf_cnt[m, rc])
 
         cuda.syncthreads()
 
@@ -588,8 +647,35 @@ def kstep_kernel_aa(
             move_type = numba.int32(0)
             slide_k = numba.int32(0)
 
-            if u_move < numba.float32(0.35):
-                # NNI (35%)
+            if u_move < numba.float32(0.10):
+                # SPR (10%)
+                move_type = numba.int32(3)
+                u_prune, s0, s1 = _uniform_float(s0, s1)
+                u_graft, s0, s1 = _uniform_float(s0, s1)
+                n_non_root = numba.int32(n_nodes) - numba.int32(1)
+                prune_nd = numba.int32(numba.float32(n_non_root) * u_prune)
+                if prune_nd >= n_non_root:
+                    prune_nd = n_non_root - numba.int32(1)
+                graft_nd = numba.int32(numba.float32(n_non_root) * u_graft)
+                if graft_nd >= n_non_root:
+                    graft_nd = n_non_root - numba.int32(1)
+                log_hr = spr_device(
+                    m, prune_nd, graft_nd,
+                    parent, left_child, right_child, edge_len,
+                    node_order, node_order_pos,
+                    subtree_depth_sum, subtree_leaf_cnt, leaf_row_sum,
+                    ref_cross_children, A, B, d_ref_flat,
+                    numba.int32(n_leaves), numba.int32(n_nodes),
+                )
+                for kk in range(n_nodes - 1):
+                    _recompute_p_mat_device(
+                        m, numba.int32(kk), edge_len, P_mat,
+                        model_U, model_eigvals, model_inv_sqrt_pi, model_sqrt_pi,
+                        numba.int32(_N_AA),
+                    )
+
+            elif u_move < numba.float32(0.35):
+                # NNI (25%)
                 move_type = numba.int32(0)
                 u_idx, s0, s1 = _uniform_float(s0, s1)
                 n_non_root = numba.int32(n_internal) - numba.int32(1)
@@ -843,13 +929,40 @@ def kstep_kernel_aa(
                             model_U, model_eigvals, model_inv_sqrt_pi, model_sqrt_pi,
                             numba.int32(_N_AA),
                         )
-                # NNI: P_mats unchanged, but node_order lc/rc must be rebuilt
-                # from the now-restored left_child/right_child arrays.
-                if move_t == numba.int32(0):
+                elif move_t == numba.int32(3):
+                    # SPR rollback: recompute all P_mats; DFS-rebuild node_order
+                    for kk in range(n_nodes - 1):
+                        _recompute_p_mat_device(
+                            m, numba.int32(kk), edge_len, P_mat,
+                            model_U, model_eigvals, model_inv_sqrt_pi, model_sqrt_pi,
+                            numba.int32(_N_AA),
+                        )
+                    _rebuild_node_order_dfs_device(
+                        m, left_child, right_child, node_order, node_order_pos,
+                        numba.int32(n_leaves), numba.int32(n_nodes),
+                    )
+                    for kk in range(n_leaves):
+                        subtree_leaf_cnt[m, kk] = numba.int32(1)
                     for ii in range(n_internal):
                         kk = numba.int32(node_order[m, ii, 0])
-                        node_order[m, ii, 1] = left_child[m, kk]
-                        node_order[m, ii, 2] = right_child[m, kk]
+                        lc = numba.int32(node_order[m, ii, 1])
+                        rc = numba.int32(node_order[m, ii, 2])
+                        subtree_leaf_cnt[m, kk] = (subtree_leaf_cnt[m, lc]
+                                                    + subtree_leaf_cnt[m, rc])
+                # NNI rollback: DFS-rebuild node_order from the restored topology.
+                if move_t == numba.int32(0):
+                    _rebuild_node_order_dfs_device(
+                        m, left_child, right_child, node_order, node_order_pos,
+                        numba.int32(n_leaves), numba.int32(n_nodes),
+                    )
+                    for kk in range(n_leaves):
+                        subtree_leaf_cnt[m, kk] = numba.int32(1)
+                    for ii in range(n_internal):
+                        kk = numba.int32(node_order[m, ii, 0])
+                        lc = numba.int32(node_order[m, ii, 1])
+                        rc = numba.int32(node_order[m, ii, 2])
+                        subtree_leaf_cnt[m, kk] = (subtree_leaf_cnt[m, lc]
+                                                    + subtree_leaf_cnt[m, rc])
 
         cuda.syncthreads()
 
@@ -963,7 +1076,35 @@ def kstep_kernel_dna_record(
             move_type = numba.int32(0)
             slide_k = numba.int32(0)
 
-            if u_move < numba.float32(0.35):
+            if u_move < numba.float32(0.10):
+                # SPR (10%)
+                move_type = numba.int32(3)
+                u_prune, s0, s1 = _uniform_float(s0, s1)
+                u_graft, s0, s1 = _uniform_float(s0, s1)
+                n_non_root = numba.int32(n_nodes) - numba.int32(1)
+                prune_nd = numba.int32(numba.float32(n_non_root) * u_prune)
+                if prune_nd >= n_non_root:
+                    prune_nd = n_non_root - numba.int32(1)
+                graft_nd = numba.int32(numba.float32(n_non_root) * u_graft)
+                if graft_nd >= n_non_root:
+                    graft_nd = n_non_root - numba.int32(1)
+                log_hr = spr_device(
+                    m, prune_nd, graft_nd,
+                    parent, left_child, right_child, edge_len,
+                    node_order, node_order_pos,
+                    subtree_depth_sum, subtree_leaf_cnt, leaf_row_sum,
+                    ref_cross_children, A, B, d_ref_flat,
+                    numba.int32(n_leaves), numba.int32(n_nodes),
+                )
+                for kk in range(n_nodes - 1):
+                    _recompute_p_mat_device(
+                        m, numba.int32(kk), edge_len, P_mat,
+                        model_U, model_eigvals, model_inv_sqrt_pi, model_sqrt_pi,
+                        numba.int32(_N_DNA),
+                    )
+
+            elif u_move < numba.float32(0.35):
+                # NNI (25%)
                 move_type = numba.int32(0)
                 u_idx, s0, s1 = _uniform_float(s0, s1)
                 n_non_root = numba.int32(n_internal) - numba.int32(1)
@@ -984,6 +1125,7 @@ def kstep_kernel_dna_record(
                 )
 
             elif u_move < numba.float32(0.95):
+                # branch_slide (60%)
                 move_type = numba.int32(1)
                 u_idx, s0, s1 = _uniform_float(s0, s1)
                 slide_k = numba.int32(numba.float32(n_leaves) * u_idx)
@@ -1008,6 +1150,7 @@ def kstep_kernel_dna_record(
                 )
 
             else:
+                # branch_scale (5%)
                 move_type = numba.int32(2)
                 u_sc, s0, s1 = _uniform_float(s0, s1)
                 U_sc = (numba.float64(u_sc) - numba.float64(0.5)) * numba.float64(scale_width)
@@ -1219,11 +1362,40 @@ def kstep_kernel_dna_record(
                             model_U, model_eigvals, model_inv_sqrt_pi, model_sqrt_pi,
                             numba.int32(_N_DNA),
                         )
-                if move_t == numba.int32(0):
+                elif move_t == numba.int32(3):
+                    # SPR rollback: recompute all P_mats; DFS-rebuild node_order
+                    for kk in range(n_nodes - 1):
+                        _recompute_p_mat_device(
+                            m, numba.int32(kk), edge_len, P_mat,
+                            model_U, model_eigvals, model_inv_sqrt_pi, model_sqrt_pi,
+                            numba.int32(_N_DNA),
+                        )
+                    _rebuild_node_order_dfs_device(
+                        m, left_child, right_child, node_order, node_order_pos,
+                        numba.int32(n_leaves), numba.int32(n_nodes),
+                    )
+                    for kk in range(n_leaves):
+                        subtree_leaf_cnt[m, kk] = numba.int32(1)
                     for ii in range(n_internal):
                         kk = numba.int32(node_order[m, ii, 0])
-                        node_order[m, ii, 1] = left_child[m, kk]
-                        node_order[m, ii, 2] = right_child[m, kk]
+                        lc = numba.int32(node_order[m, ii, 1])
+                        rc = numba.int32(node_order[m, ii, 2])
+                        subtree_leaf_cnt[m, kk] = (subtree_leaf_cnt[m, lc]
+                                                    + subtree_leaf_cnt[m, rc])
+                # NNI rollback: DFS-rebuild node_order from the restored topology.
+                if move_t == numba.int32(0):
+                    _rebuild_node_order_dfs_device(
+                        m, left_child, right_child, node_order, node_order_pos,
+                        numba.int32(n_leaves), numba.int32(n_nodes),
+                    )
+                    for kk in range(n_leaves):
+                        subtree_leaf_cnt[m, kk] = numba.int32(1)
+                    for ii in range(n_internal):
+                        kk = numba.int32(node_order[m, ii, 0])
+                        lc = numba.int32(node_order[m, ii, 1])
+                        rc = numba.int32(node_order[m, ii, 2])
+                        subtree_leaf_cnt[m, kk] = (subtree_leaf_cnt[m, lc]
+                                                    + subtree_leaf_cnt[m, rc])
 
         cuda.syncthreads()
 
@@ -1344,7 +1516,35 @@ def kstep_kernel_aa_record(
             move_type = numba.int32(0)
             slide_k = numba.int32(0)
 
-            if u_move < numba.float32(0.35):
+            if u_move < numba.float32(0.10):
+                # SPR (10%)
+                move_type = numba.int32(3)
+                u_prune, s0, s1 = _uniform_float(s0, s1)
+                u_graft, s0, s1 = _uniform_float(s0, s1)
+                n_non_root = numba.int32(n_nodes) - numba.int32(1)
+                prune_nd = numba.int32(numba.float32(n_non_root) * u_prune)
+                if prune_nd >= n_non_root:
+                    prune_nd = n_non_root - numba.int32(1)
+                graft_nd = numba.int32(numba.float32(n_non_root) * u_graft)
+                if graft_nd >= n_non_root:
+                    graft_nd = n_non_root - numba.int32(1)
+                log_hr = spr_device(
+                    m, prune_nd, graft_nd,
+                    parent, left_child, right_child, edge_len,
+                    node_order, node_order_pos,
+                    subtree_depth_sum, subtree_leaf_cnt, leaf_row_sum,
+                    ref_cross_children, A, B, d_ref_flat,
+                    numba.int32(n_leaves), numba.int32(n_nodes),
+                )
+                for kk in range(n_nodes - 1):
+                    _recompute_p_mat_device(
+                        m, numba.int32(kk), edge_len, P_mat,
+                        model_U, model_eigvals, model_inv_sqrt_pi, model_sqrt_pi,
+                        numba.int32(_N_AA),
+                    )
+
+            elif u_move < numba.float32(0.35):
+                # NNI (25%)
                 move_type = numba.int32(0)
                 u_idx, s0, s1 = _uniform_float(s0, s1)
                 n_non_root = numba.int32(n_internal) - numba.int32(1)
@@ -1365,6 +1565,7 @@ def kstep_kernel_aa_record(
                 )
 
             elif u_move < numba.float32(0.95):
+                # branch_slide (60%)
                 move_type = numba.int32(1)
                 u_idx, s0, s1 = _uniform_float(s0, s1)
                 slide_k = numba.int32(numba.float32(n_leaves) * u_idx)
@@ -1389,6 +1590,7 @@ def kstep_kernel_aa_record(
                 )
 
             else:
+                # branch_scale (5%)
                 move_type = numba.int32(2)
                 u_sc, s0, s1 = _uniform_float(s0, s1)
                 U_sc = (numba.float64(u_sc) - numba.float64(0.5)) * numba.float64(scale_width)
@@ -1588,11 +1790,40 @@ def kstep_kernel_aa_record(
                             model_U, model_eigvals, model_inv_sqrt_pi, model_sqrt_pi,
                             numba.int32(_N_AA),
                         )
-                if move_t == numba.int32(0):
+                elif move_t == numba.int32(3):
+                    # SPR rollback: recompute all P_mats; DFS-rebuild node_order
+                    for kk in range(n_nodes - 1):
+                        _recompute_p_mat_device(
+                            m, numba.int32(kk), edge_len, P_mat,
+                            model_U, model_eigvals, model_inv_sqrt_pi, model_sqrt_pi,
+                            numba.int32(_N_AA),
+                        )
+                    _rebuild_node_order_dfs_device(
+                        m, left_child, right_child, node_order, node_order_pos,
+                        numba.int32(n_leaves), numba.int32(n_nodes),
+                    )
+                    for kk in range(n_leaves):
+                        subtree_leaf_cnt[m, kk] = numba.int32(1)
                     for ii in range(n_internal):
                         kk = numba.int32(node_order[m, ii, 0])
-                        node_order[m, ii, 1] = left_child[m, kk]
-                        node_order[m, ii, 2] = right_child[m, kk]
+                        lc = numba.int32(node_order[m, ii, 1])
+                        rc = numba.int32(node_order[m, ii, 2])
+                        subtree_leaf_cnt[m, kk] = (subtree_leaf_cnt[m, lc]
+                                                    + subtree_leaf_cnt[m, rc])
+                # NNI rollback: DFS-rebuild node_order from the restored topology.
+                if move_t == numba.int32(0):
+                    _rebuild_node_order_dfs_device(
+                        m, left_child, right_child, node_order, node_order_pos,
+                        numba.int32(n_leaves), numba.int32(n_nodes),
+                    )
+                    for kk in range(n_leaves):
+                        subtree_leaf_cnt[m, kk] = numba.int32(1)
+                    for ii in range(n_internal):
+                        kk = numba.int32(node_order[m, ii, 0])
+                        lc = numba.int32(node_order[m, ii, 1])
+                        rc = numba.int32(node_order[m, ii, 2])
+                        subtree_leaf_cnt[m, kk] = (subtree_leaf_cnt[m, lc]
+                                                    + subtree_leaf_cnt[m, rc])
 
         cuda.syncthreads()
 

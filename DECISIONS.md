@@ -248,6 +248,39 @@ D-010 remains valid for the CPU-side HifukuTree / moves.py code path used in tes
 and the legacy field.py. The D-018 amendment applies only to the scaleable GPU
 implementation described in SCALEABLE_SPEC.md.
 
+### D-019: NNI node_order rebuild must use DFS, not partial path update (2026-06-17)
+
+D-018 stated "after NNI or SPR, only the affected path in node_order is updated:
+O(depth)." This is incorrect for NNI when C_node (the sibling being swapped into u's
+subtree) is an internal node whose current row index in node_order is AFTER u's row.
+
+Concrete example: initial post-order [(n6,A,B), (n5,D,E), (n7,C,n5), (root,n6,n7)].
+NNI at u=n6 (row 0), C_node=n7 (row 2, right child of root). After the swap, n7
+becomes a child of n6, but n7 is still at row 2 > row 0 of n6. A subsequent full
+recompute of subtree_depth_sum processes n6 (parent) before n7 (child), reading
+stale dsum[n7]. This corrupts dsum[root], and the O_dsum term in the NNI delta_A
+formula picks up a spurious contribution even when O_cnt = 0 (p == root). The error
+manifests as delta_A drift that accumulates over hundreds of MCMC steps.
+
+Fix: In nni_device (chain_tree.py) and all NNI and SPR rollback paths in
+gpu_metadynamics.py (4 kstep kernels), replace any quarimo-index-based or
+partial-path node_order rebuild with a full DFS post-order rebuild via
+_rebuild_node_order_dfs_device. Then recompute subtree_depth_sum and
+subtree_leaf_cnt from scratch using the now-valid post-order.
+
+Cost: O(n) per topology move rather than O(depth). For the tree sizes targeted
+by SCALEABLE_SPEC.md (n <= 200) this difference is negligible; the O(n x n_patterns)
+branch_scale Felsenstein dominates.
+
+Invariant enforced: after any call to nni_device or any rollback of a topology move,
+node_order[m, :, 0] must appear in true DFS post-order (every internal child before
+its parent). This is verified by test_nni_node_order_valid_post_order in TestNNIDevice
+(test_chain_tree.py) and test_node_order_valid_post_order in TestSPRDevice
+(test_gpu_metadynamics.py).
+
+D-018 amendment: the "O(depth)" claim for NNI node_order update is superseded by this
+decision. D-018 remains correct for its main purpose: eliminating the Newick round-trip.
+
 ### D-007: Felsenstein traversal order for quarimo node layout (2026-06-10)
 The quarimo array layout (D-006) assigns internal nodes in DFS pre-order within
 block n_leaves…n_nodes-2: any ancestor of an internal node has a strictly smaller
