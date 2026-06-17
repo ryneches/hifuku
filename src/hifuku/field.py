@@ -70,6 +70,10 @@ import h5py
 import numpy as np
 
 from hifuku.alignment import load_alignment
+from hifuku.constants import (
+    DEFAULT_S_MAX, DEFAULT_N_BIAS_BINS, DEFAULT_SIGMA_G, DEFAULT_KBT,
+    DEFAULT_GAMMA, DEFAULT_SIGMA_SLIDE, DEFAULT_SCALE_WIDTH, DEFAULT_FE_N_BINS,
+)
 from hifuku.embedding import embed
 from hifuku.metadynamics import BiasGrid, Trajectory
 from hifuku.reweighting import free_energy_profile, tiwary_weights
@@ -326,18 +330,18 @@ def run_field(
     device: Literal["cpu", "cuda"] = "cpu",
     record_mode: Literal["SCALARS", "TREES", "FULL"] = "SCALARS",
     # Bias grid
-    s_max: float = 5.0,
-    n_bias_bins: int = 100,
-    sigma: float = 0.2,
+    s_max: float = DEFAULT_S_MAX,
+    n_bias_bins: int = DEFAULT_N_BIAS_BINS,
+    sigma: float = DEFAULT_SIGMA_G,
     w: float = 1.0,
-    gamma: float = 5.0,
-    kT: float = 1.0,
+    gamma: float = DEFAULT_GAMMA,
+    kT: float = DEFAULT_KBT,
     # Move parameters
     move_probs: tuple = (0.35, 0.25, 0.25, 0.15),
-    scale_width: float = 0.3,
-    slide_sigma: float = 0.05,
+    scale_width: float = DEFAULT_SCALE_WIDTH,
+    slide_sigma: float = DEFAULT_SIGMA_SLIDE,
     # Output
-    fe_n_bins: int = 50,
+    fe_n_bins: int = DEFAULT_FE_N_BINS,
     # GPU-path extras
     sigma_G: float | None = None,
     delta_T: float | None = None,

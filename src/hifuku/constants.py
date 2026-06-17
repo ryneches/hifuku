@@ -1,0 +1,321 @@
+"""
+Centralized constants and default parameter values for Hifuku.
+
+Every fixed numeric value used across chain_tree.py, gpu_metadynamics.py, and
+field.py lives here, documented by purpose and citation.  The distinction
+between structural constants (set by hardware or algorithm design) and tunable
+defaults (runtime parameters users may override) is fluid, so both categories
+live in this single module for cross-reference.
+
+---------------------------------------------------------------------
+CUDA kernel layout
+---------------------------------------------------------------------
+
+_N_THREADS : int = 128
+    CUDA block width (threads per block) for all kstep and Felsenstein kernels.
+    Each thread handles one site-pattern column.  128 threads matches the
+    warp-multiple heuristic for NVIDIA Blackwell (sm_12x) hardware; the value
+    is baked into the shared-memory array literal in kstep_kernel, so changing
+    it requires editing the kernels directly.
+    Used in: gpu_metadynamics.py (kstep_kernel*, deposit_kernel grid math).
+
+_N_DNA : int = 4
+    Number of DNA character states (A, C, G, T).
+    Used in: gpu_metadynamics.py (kstep_kernel_dna, inner Felsenstein loops).
+
+_N_AA : int = 20
+    Number of amino-acid character states.
+    Used in: gpu_metadynamics.py (kstep_kernel_aa, inner Felsenstein loops).
+
+_MAX_LEAVES : int = 512
+    Maximum number of leaves supported per tree.  Sets the compile-time size of
+    cuda.local.array membership bitmasks in nni_device and spr_device
+    (chain_tree.py); numba CUDA requires a literal integer size at JIT compile
+    time.  A tree with n leaves requires 2n - 1 nodes; 512 leaves supports up
+    to 1 023-node trees, covering typical phylogenomic datasets.
+    Used in: chain_tree.py (_patristic_dist_d, nni_device, spr_device).
+
+_SPR_STACK : int = 2 * _MAX_LEAVES
+    Size of the iterative DFS stack in _rebuild_node_order_dfs_device.
+    The worst-case DFS depth for an n-leaf binary tree is n - 1 (caterpillar
+    topology); 2 * _MAX_LEAVES provides a factor-of-two safety margin and
+    accommodates the two-phase DFS used by spr_device.
+    Used in: chain_tree.py (_rebuild_node_order_dfs_device, spr_device).
+
+---------------------------------------------------------------------
+Felsenstein pruning
+---------------------------------------------------------------------
+
+_RESCALE_THRESHOLD : float = 1e-20
+    Minimum float32 partial-likelihood value below which per-node rescaling is
+    applied during the Felsenstein peeling recursion.  Prevents float32
+    underflow on long-branch or high-pattern-count trees.  The numba-wrapped
+    float32 version _RESCALE_THRESHOLD_F32 is declared locally in
+    gpu_metadynamics.py after importing this raw Python float.
+    Used in: gpu_metadynamics.py (kstep_kernel* Felsenstein phase).
+    Ref: ayres2019beagle3 (rescalePartials strategy).
+
+---------------------------------------------------------------------
+Metadynamics bias deposition
+---------------------------------------------------------------------
+
+_DEPOSIT_N_SIGMA : float = 4.0
+    Support half-width for each well-tempered Gaussian deposit, measured in
+    units of sigma_G.  Bins outside [s_obs - N*sigma_G, s_obs + N*sigma_G]
+    are skipped.  Four sigma captures 99.994 percent of the Gaussian mass;
+    extending to five covers only 0.006 percent more while visiting more
+    bias-grid bins.
+    Used in: gpu_metadynamics.py (deposit_kernel).
+    Ref: barducci2008welltempered (Gaussian deposition schedule).
+
+---------------------------------------------------------------------
+Move probability schedule
+---------------------------------------------------------------------
+
+The move mix follows SCALEABLE_SPEC.md D-A11.  A single Uniform(0, 1) draw
+u_move is compared against cumulative thresholds in kstep_kernel:
+
+  u_move < _SPR_THRESH   (0.10)  -> SPR        (10%)
+  u_move < _NNI_THRESH   (0.35)  -> NNI        (25%)
+  u_move < _SLIDE_THRESH (0.95)  -> slide      (60%)
+  else                            -> scale      ( 5%)
+
+SPR and NNI explore topology space.  Branch-slide provides fine-grained
+branch-length tuning.  Branch-scale makes occasional global rescalings; its
+budget is capped at 5 percent because every rejection triggers a full
+O(n * n_patterns) Felsenstein recomputation (all P_mats change).  The freed
+budget goes to branch-slide.
+Ref: minh2020iqtree2 (NNI/SPR topology move framework).
+
+P_MOVE_SPR, P_MOVE_NNI, P_MOVE_SLIDE, P_MOVE_SCALE : float
+    Individual move probabilities (must sum to 1.0).
+
+_SPR_THRESH, _NNI_THRESH, _SLIDE_THRESH : float
+    Cumulative thresholds for the single-draw move selection in kstep_kernel.
+    Used in: gpu_metadynamics.py (kstep_kernel* move selection phase).
+
+_P_NNI_SWAP_LEFT : float = 0.5
+    Probability of choosing a left swap (vs. right) for an NNI move.  Equal
+    probability of both directions makes the NNI proposal symmetric, giving
+    log_hastings_ratio = 0.
+    Used in: gpu_metadynamics.py (kstep_kernel* NNI swap direction draw).
+    Ref: minh2020iqtree2 (symmetric NNI, doNNI).
+
+---------------------------------------------------------------------
+Move type indices
+---------------------------------------------------------------------
+
+Integer indices into the per-chain move accept/total count arrays
+(move_accept_cnt and move_total_cnt, both shape (M, _N_MOVE_TYPES)).  These
+must match the move_type values stored by thread 0 in flags[1] inside
+kstep_kernel.
+
+_MOVE_NNI   : int = 0
+_MOVE_SLIDE : int = 1
+_MOVE_SCALE : int = 2
+_MOVE_SPR   : int = 3
+_N_MOVE_TYPES : int = 4
+
+---------------------------------------------------------------------
+Default proposal widths (GPU path)
+---------------------------------------------------------------------
+
+DEFAULT_SIGMA_SLIDE : float = 0.01
+    Initial standard deviation for the Normal(0, sigma_slide) branch_slide
+    proposal.  Adapted during warmup by the Robbins-Monro scheme in run_chains.
+    Used in: gpu_metadynamics.py (run_chains default), field.py.
+
+DEFAULT_SCALE_WIDTH : float = 0.2
+    Initial half-width for the Uniform(-scale_width/2, scale_width/2)
+    branch_scale exponent U, where exp(U) is the global branch multiplier.
+    Adapted during warmup by the Robbins-Monro scheme.
+    Used in: gpu_metadynamics.py (run_chains default), field.py.
+
+---------------------------------------------------------------------
+Default bias grid geometry
+---------------------------------------------------------------------
+
+DEFAULT_S_MIN : float = 0.0
+    Lower bound of the 1-D CV bias grid.  The CV s = ||embed(T) - embed(T_ref)||_2
+    is always >= 0 (Euclidean distance), so s_min = 0 is exact.
+
+DEFAULT_S_MAX : float = 5.0
+    Initial upper bound of the bias grid.  For typical phylogenomic datasets
+    the CV rarely exceeds 3-4; 5.0 provides margin for early exploration.
+
+DEFAULT_N_BIAS_BINS : int = 100
+    Number of equally-spaced grid bins over [s_min, s_max].
+
+DEFAULT_SIGMA_G : float = 0.2
+    Gaussian deposition kernel width sigma_G.  Chosen to span approximately
+    4 grid bins with the default n_bins=100 and s_max=5.0 (bin width = 0.05).
+    Ref: barducci2008welltempered (Gaussian metadynamics schedule).
+    Ref: raiteri2006multiwalker (multi-walker metadynamics).
+
+---------------------------------------------------------------------
+Default metadynamics parameters
+---------------------------------------------------------------------
+
+DEFAULT_KBT : float = 1.0
+    Thermal energy kT in the same units as log-likelihood (nats).  Setting
+    kT = 1 and working in nats is the natural choice; the MH acceptance
+    criterion is then log_alpha = delta_logL + delta_V / delta_T + log_hr.
+
+DEFAULT_GAMMA : float = 5.0
+    Well-tempered bias factor gamma > 1.  The well-tempered bias converges to
+    -(1 - 1/gamma) * F(s), so gamma = 5 allows the bias to grow to 4/5 of
+    the true free-energy barrier before saturation.
+    Ref: barducci2008welltempered (well-tempered schedule, gamma parameter).
+
+DEFAULT_DELTA_T : float = DEFAULT_KBT * (DEFAULT_GAMMA - 1.0)
+    Well-tempering temperature increment delta_T = kT * (gamma - 1).
+    With the defaults above, delta_T = 4.0.
+    Ref: barducci2008welltempered.
+
+DEFAULT_K : int = 100
+    Steps per round per chain in the three-kernel loop.  Larger K amortizes
+    kernel-launch overhead and snapshot cost; K = 100 gives approximately
+    5-20 us overhead per step at typical tree and alignment sizes.
+    Ref: raiteri2006multiwalker (Raiteri protocol; K steps between syncs).
+
+DEFAULT_N_ROUNDS : int = 200
+    Default number of rounds (n_rounds * K steps per chain = total steps).
+
+DEFAULT_M : int = 32
+    Default number of chains.  For production runs on Blackwell (GB10, 48 SMs)
+    at least 96 chains are needed to fill all SMs (D-A1 in SCALEABLE_SPEC.md).
+    32 is a development and smoke-test default.
+
+---------------------------------------------------------------------
+Tree saving and thinning
+---------------------------------------------------------------------
+
+DEFAULT_FE_N_BINS : int = 50
+    Number of bins in the free-energy histogram F(s) computed from the
+    reweighted samples.
+
+DEFAULT_THINNING_LEAF_THRESHOLD : int = 50
+    If n_leaves <= this value, thinning_t = DEFAULT_THINNING_SMALL; otherwise
+    thinning_t = DEFAULT_THINNING_LARGE.
+
+DEFAULT_THINNING_SMALL : int = 1
+    Save every accepted tree for small trees (n_leaves <= threshold).
+
+DEFAULT_THINNING_LARGE : int = 10
+    Save every 10th accepted tree for large trees (n_leaves > threshold).
+
+---------------------------------------------------------------------
+Adaptive proposal tuning (Robbins-Monro)
+---------------------------------------------------------------------
+
+sigma_slide and scale_width are adapted during the first n_adapt_rounds of
+run_chains to drive per-move acceptance rates toward a target.  The adaptation
+uses a log-scale stochastic approximation:
+
+    log(w_{t+1}) = log(w_t) + gamma_t * (alpha_hat_t - alpha*)
+    gamma_t = step_scale / (t + t0) ** kappa
+
+where w is the proposal width (sigma_slide or scale_width), alpha_hat_t is the
+observed acceptance rate in round t, alpha* is the target rate, and gamma_t is
+a decreasing step size satisfying the Robbins-Monro conditions (sum = inf,
+sum of squares < inf) when kappa in (0.5, 1].
+Ref: atchade2003adaptive (adaptive MCMC via Robbins-Monro stochastic approximation).
+Ref: roberts1997scaling (23.4 percent optimal acceptance for RW Metropolis proposals).
+
+DEFAULT_TARGET_ACCEPTANCE : float = 0.234
+    Optimal MH acceptance rate for random-walk proposals in the limit of many
+    dimensions.  Empirically 20-30 percent is a robust target.
+    Ref: roberts1997scaling.
+
+DEFAULT_ADAPT_KAPPA : float = 0.75
+    Robbins-Monro decay exponent for the adaptation step size gamma_t.
+    Must be in (0.5, 1]; kappa = 0.75 is the standard choice.
+    Ref: atchade2003adaptive.
+
+DEFAULT_ADAPT_T0 : int = 10
+    Initial offset t0 that slows adaptation during early rounds when the
+    acceptance estimate is noisy.  With t0 = 10 the first step size is
+    step_scale / 10**0.75 ~= 0.18 (for step_scale = 1.0).
+    Ref: atchade2003adaptive.
+
+DEFAULT_ADAPT_STEP_SCALE : float = 1.0
+    Multiplicative scale for the adaptation step size.
+
+DEFAULT_SIGMA_SLIDE_MIN : float = 1e-6
+    Floor for sigma_slide after adaptation; prevents collapse to zero.
+
+DEFAULT_SIGMA_SLIDE_MAX : float = 10.0
+    Ceiling for sigma_slide; prevents runaway for degenerate chains.
+
+DEFAULT_SCALE_WIDTH_MIN : float = 1e-4
+    Floor for scale_width.
+
+DEFAULT_SCALE_WIDTH_MAX : float = 10.0
+    Ceiling for scale_width.
+"""
+
+# ---- CUDA kernel layout ----
+_N_THREADS: int = 128
+_N_DNA: int = 4
+_N_AA: int = 20
+_MAX_LEAVES: int = 512
+_SPR_STACK: int = 2 * _MAX_LEAVES
+
+# ---- Felsenstein pruning ----
+_RESCALE_THRESHOLD: float = 1e-20
+
+# ---- Metadynamics bias deposition ----
+_DEPOSIT_N_SIGMA: float = 4.0
+
+# ---- Move probability schedule ----
+P_MOVE_SPR: float = 0.10
+P_MOVE_NNI: float = 0.25
+P_MOVE_SLIDE: float = 0.60
+P_MOVE_SCALE: float = 0.05
+
+_SPR_THRESH: float = P_MOVE_SPR
+_NNI_THRESH: float = P_MOVE_SPR + P_MOVE_NNI
+_SLIDE_THRESH: float = P_MOVE_SPR + P_MOVE_NNI + P_MOVE_SLIDE
+
+_P_NNI_SWAP_LEFT: float = 0.5
+
+# ---- Move type indices ----
+_MOVE_NNI: int = 0
+_MOVE_SLIDE: int = 1
+_MOVE_SCALE: int = 2
+_MOVE_SPR: int = 3
+_N_MOVE_TYPES: int = 4
+
+# ---- Default proposal widths ----
+DEFAULT_SIGMA_SLIDE: float = 0.01
+DEFAULT_SCALE_WIDTH: float = 0.2
+
+# ---- Default bias grid geometry ----
+DEFAULT_S_MIN: float = 0.0
+DEFAULT_S_MAX: float = 5.0
+DEFAULT_N_BIAS_BINS: int = 100
+DEFAULT_SIGMA_G: float = 0.2
+
+# ---- Default metadynamics parameters ----
+DEFAULT_KBT: float = 1.0
+DEFAULT_GAMMA: float = 5.0
+DEFAULT_DELTA_T: float = DEFAULT_KBT * (DEFAULT_GAMMA - 1.0)
+DEFAULT_K: int = 100
+DEFAULT_N_ROUNDS: int = 200
+DEFAULT_M: int = 32
+
+# ---- Tree saving and thinning ----
+DEFAULT_FE_N_BINS: int = 50
+DEFAULT_THINNING_LEAF_THRESHOLD: int = 50
+DEFAULT_THINNING_SMALL: int = 1
+DEFAULT_THINNING_LARGE: int = 10
+
+# ---- Adaptive proposal tuning ----
+DEFAULT_TARGET_ACCEPTANCE: float = 0.234
+DEFAULT_ADAPT_KAPPA: float = 0.75
+DEFAULT_ADAPT_T0: int = 10
+DEFAULT_ADAPT_STEP_SCALE: float = 1.0
+DEFAULT_SIGMA_SLIDE_MIN: float = 1e-6
+DEFAULT_SIGMA_SLIDE_MAX: float = 10.0
+DEFAULT_SCALE_WIDTH_MIN: float = 1e-4
+DEFAULT_SCALE_WIDTH_MAX: float = 10.0

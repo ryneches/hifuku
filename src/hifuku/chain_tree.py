@@ -37,11 +37,9 @@ from numba import cuda
 from hifuku.alignment import Alignment
 from hifuku.anchor_tree import AnchorTree, _pair_idx
 from hifuku.pruning import _tip_partials_dna, _tip_partials_aa
+from hifuku.constants import _MAX_LEAVES, _SPR_STACK
 from hifuku.substitution import EigenDecomp
 from hifuku.tree_io import HifukuTree
-
-# Compile-time maximum for cuda.local.array membership arrays in _compute_cross_ref.
-_MAX_LEAVES: int = 512
 
 
 @cuda.jit(device=True)
@@ -1032,11 +1030,6 @@ def _patristic_dist_d(
 
 # ---------------------------------------------------------------------------
 # DFS post-order node_order rebuild
-
-# Worst-case DFS stack depth = 2 × tree_depth; upper-bounded by 2 × _MAX_LEAVES
-# for caterpillar trees.
-_SPR_STACK: int = 2 * _MAX_LEAVES
-
 
 @cuda.jit(device=True)
 def _rebuild_node_order_dfs_device(

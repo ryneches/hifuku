@@ -36,11 +36,18 @@ from hifuku.chain_tree import (
     spr_device,
     _rebuild_node_order_dfs_device,
 )
+from hifuku.constants import (
+    _N_THREADS, _N_DNA, _N_AA,
+    _RESCALE_THRESHOLD,
+    _DEPOSIT_N_SIGMA,
+    _SPR_THRESH, _NNI_THRESH, _SLIDE_THRESH, _P_NNI_SWAP_LEFT,
+    _MOVE_NNI, _MOVE_SLIDE, _MOVE_SCALE, _MOVE_SPR, _N_MOVE_TYPES,
+    DEFAULT_SIGMA_SLIDE, DEFAULT_SCALE_WIDTH,
+    DEFAULT_THINNING_LEAF_THRESHOLD, DEFAULT_THINNING_SMALL, DEFAULT_THINNING_LARGE,
+)
 from hifuku.substitution import EigenDecomp
 
-_RESCALE_THRESHOLD_F32 = numba.float32(1e-20)
-_N_DNA: int = 4
-_N_THREADS: int = 128  # block width; must match shared-memory literal
+_RESCALE_THRESHOLD_F32 = numba.float32(_RESCALE_THRESHOLD)
 
 
 # ---------------------------------------------------------------------------
@@ -220,7 +227,7 @@ def kstep_kernel_dna(
             move_type = numba.int32(0)
             slide_k = numba.int32(0)
 
-            if u_move < numba.float32(0.10):
+            if u_move < numba.float32(_SPR_THRESH):
                 # SPR (10%)
                 move_type = numba.int32(3)
                 u_prune, s0, s1 = _uniform_float(s0, s1)
@@ -247,7 +254,7 @@ def kstep_kernel_dna(
                         numba.int32(_N_DNA),
                     )
 
-            elif u_move < numba.float32(0.35):
+            elif u_move < numba.float32(_NNI_THRESH):
                 # NNI (25%)
                 move_type = numba.int32(0)
                 u_idx, s0, s1 = _uniform_float(s0, s1)
@@ -258,7 +265,7 @@ def kstep_kernel_dna(
                 if u_node >= numba.int32(n_nodes) - numba.int32(1):
                     u_node = numba.int32(n_nodes) - numba.int32(2)
                 u_swap, s0, s1 = _uniform_float(s0, s1)
-                swap_left = u_swap < numba.float32(0.5)
+                swap_left = u_swap < numba.float32(_P_NNI_SWAP_LEFT)
                 log_hr = nni_device(
                     m, u_node, swap_left,
                     parent, left_child, right_child, edge_len,
@@ -268,7 +275,7 @@ def kstep_kernel_dna(
                     numba.int32(n_leaves),
                 )
 
-            elif u_move < numba.float32(0.95):
+            elif u_move < numba.float32(_SLIDE_THRESH):
                 # branch_slide (60%)
                 move_type = numba.int32(1)
                 u_idx, s0, s1 = _uniform_float(s0, s1)
@@ -565,8 +572,6 @@ def kstep_kernel_dna(
 # ---------------------------------------------------------------------------
 # K-step kernel (AA, 20-state)
 
-_N_AA: int = 20
-
 @cuda.jit
 def kstep_kernel_aa(
     # ChainTrees topology + metadynamics arrays
@@ -647,7 +652,7 @@ def kstep_kernel_aa(
             move_type = numba.int32(0)
             slide_k = numba.int32(0)
 
-            if u_move < numba.float32(0.10):
+            if u_move < numba.float32(_SPR_THRESH):
                 # SPR (10%)
                 move_type = numba.int32(3)
                 u_prune, s0, s1 = _uniform_float(s0, s1)
@@ -674,7 +679,7 @@ def kstep_kernel_aa(
                         numba.int32(_N_AA),
                     )
 
-            elif u_move < numba.float32(0.35):
+            elif u_move < numba.float32(_NNI_THRESH):
                 # NNI (25%)
                 move_type = numba.int32(0)
                 u_idx, s0, s1 = _uniform_float(s0, s1)
@@ -685,7 +690,7 @@ def kstep_kernel_aa(
                 if u_node >= numba.int32(n_nodes) - numba.int32(1):
                     u_node = numba.int32(n_nodes) - numba.int32(2)
                 u_swap, s0, s1 = _uniform_float(s0, s1)
-                swap_left = u_swap < numba.float32(0.5)
+                swap_left = u_swap < numba.float32(_P_NNI_SWAP_LEFT)
                 log_hr = nni_device(
                     m, u_node, swap_left,
                     parent, left_child, right_child, edge_len,
@@ -695,7 +700,7 @@ def kstep_kernel_aa(
                     numba.int32(n_leaves),
                 )
 
-            elif u_move < numba.float32(0.95):
+            elif u_move < numba.float32(_SLIDE_THRESH):
                 # branch_slide (60%)
                 move_type = numba.int32(1)
                 u_idx, s0, s1 = _uniform_float(s0, s1)
@@ -1076,7 +1081,7 @@ def kstep_kernel_dna_record(
             move_type = numba.int32(0)
             slide_k = numba.int32(0)
 
-            if u_move < numba.float32(0.10):
+            if u_move < numba.float32(_SPR_THRESH):
                 # SPR (10%)
                 move_type = numba.int32(3)
                 u_prune, s0, s1 = _uniform_float(s0, s1)
@@ -1103,7 +1108,7 @@ def kstep_kernel_dna_record(
                         numba.int32(_N_DNA),
                     )
 
-            elif u_move < numba.float32(0.35):
+            elif u_move < numba.float32(_NNI_THRESH):
                 # NNI (25%)
                 move_type = numba.int32(0)
                 u_idx, s0, s1 = _uniform_float(s0, s1)
@@ -1114,7 +1119,7 @@ def kstep_kernel_dna_record(
                 if u_node >= numba.int32(n_nodes) - numba.int32(1):
                     u_node = numba.int32(n_nodes) - numba.int32(2)
                 u_swap, s0, s1 = _uniform_float(s0, s1)
-                swap_left = u_swap < numba.float32(0.5)
+                swap_left = u_swap < numba.float32(_P_NNI_SWAP_LEFT)
                 log_hr = nni_device(
                     m, u_node, swap_left,
                     parent, left_child, right_child, edge_len,
@@ -1124,7 +1129,7 @@ def kstep_kernel_dna_record(
                     numba.int32(n_leaves),
                 )
 
-            elif u_move < numba.float32(0.95):
+            elif u_move < numba.float32(_SLIDE_THRESH):
                 # branch_slide (60%)
                 move_type = numba.int32(1)
                 u_idx, s0, s1 = _uniform_float(s0, s1)
@@ -1516,7 +1521,7 @@ def kstep_kernel_aa_record(
             move_type = numba.int32(0)
             slide_k = numba.int32(0)
 
-            if u_move < numba.float32(0.10):
+            if u_move < numba.float32(_SPR_THRESH):
                 # SPR (10%)
                 move_type = numba.int32(3)
                 u_prune, s0, s1 = _uniform_float(s0, s1)
@@ -1543,7 +1548,7 @@ def kstep_kernel_aa_record(
                         numba.int32(_N_AA),
                     )
 
-            elif u_move < numba.float32(0.35):
+            elif u_move < numba.float32(_NNI_THRESH):
                 # NNI (25%)
                 move_type = numba.int32(0)
                 u_idx, s0, s1 = _uniform_float(s0, s1)
@@ -1554,7 +1559,7 @@ def kstep_kernel_aa_record(
                 if u_node >= numba.int32(n_nodes) - numba.int32(1):
                     u_node = numba.int32(n_nodes) - numba.int32(2)
                 u_swap, s0, s1 = _uniform_float(s0, s1)
-                swap_left = u_swap < numba.float32(0.5)
+                swap_left = u_swap < numba.float32(_P_NNI_SWAP_LEFT)
                 log_hr = nni_device(
                     m, u_node, swap_left,
                     parent, left_child, right_child, edge_len,
@@ -1564,7 +1569,7 @@ def kstep_kernel_aa_record(
                     numba.int32(n_leaves),
                 )
 
-            elif u_move < numba.float32(0.95):
+            elif u_move < numba.float32(_SLIDE_THRESH):
                 # branch_slide (60%)
                 move_type = numba.int32(1)
                 u_idx, s0, s1 = _uniform_float(s0, s1)
@@ -1893,7 +1898,7 @@ def deposit_kernel(
     W = (numba.float64(delta_T) / numba.float64(K)) * math.exp(-V_obs / (numba.float64(delta_T) * numba.float64(kB_T)))
 
     inv_two_sg2 = numba.float64(0.5) / (numba.float64(sigma_G) * numba.float64(sigma_G))
-    four_sg = numba.float64(4.0) * numba.float64(sigma_G)
+    four_sg = numba.float64(_DEPOSIT_N_SIGMA) * numba.float64(sigma_G)
 
     b_lo = numba.int32((s_obs - four_sg - numba.float64(s_min)) / numba.float64(delta_s))
     b_hi = numba.int32((s_obs + four_sg - numba.float64(s_min)) / numba.float64(delta_s))
@@ -1928,8 +1933,8 @@ def run_chains(
     sigma_G: float,
     delta_T: float,
     kB_T: float = 1.0,
-    sigma_slide: float = 0.01,
-    scale_width: float = 0.2,
+    sigma_slide: float = DEFAULT_SIGMA_SLIDE,
+    scale_width: float = DEFAULT_SCALE_WIDTH,
     n_threads: int = _N_THREADS,
     initial_bias: Optional[np.ndarray] = None,
     weights: Optional[np.ndarray] = None,
@@ -1993,7 +1998,8 @@ def run_chains(
     n_internal = ct.n_internal
     n_patterns = ct.n_patterns
     delta_s = (s_max - s_min) / n_bins
-    thinning_t = 1 if n_leaves <= 50 else 10
+    thinning_t = (DEFAULT_THINNING_SMALL if n_leaves <= DEFAULT_THINNING_LEAF_THRESHOLD
+                  else DEFAULT_THINNING_LARGE)
 
     # Model arrays
     d_model_U = cuda.to_device(model.U.astype(np.float64))
