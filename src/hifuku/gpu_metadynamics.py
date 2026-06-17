@@ -174,6 +174,8 @@ def kstep_kernel_dna(
     # Scalar chain params
     C_ref, K, n_leaves, n_nodes, n_internal, n_patterns,
     sigma_slide, scale_width, delta_T, kB_T,
+    # Per-move acceptance counters (int32, M x _N_MOVE_TYPES)
+    move_accept_cnt, move_total_cnt,
 ):
     """
     K MCMC steps for one chain per CUDA block (DNA / 4-state model).
@@ -565,6 +567,10 @@ def kstep_kernel_dna(
                 out_s[m, step] = s_curr_5
                 out_log_L[m, step] = ph1[5]
             out_bias[m, step] = V_curr_5
+            mt = flags[1]
+            move_total_cnt[m, mt] += numba.int32(1)
+            if flags[0] == numba.int32(1):
+                move_accept_cnt[m, mt] += numba.int32(1)
 
         cuda.syncthreads()
 
@@ -598,6 +604,8 @@ def kstep_kernel_aa(
     # Scalar chain params
     C_ref, K, n_leaves, n_nodes, n_internal, n_patterns,
     sigma_slide, scale_width, delta_T, kB_T,
+    # Per-move acceptance counters (int32, M x _N_MOVE_TYPES)
+    move_accept_cnt, move_total_cnt,
 ):
     """
     K MCMC steps for one chain per CUDA block (AA / 20-state model).
@@ -984,6 +992,10 @@ def kstep_kernel_aa(
                 out_s[m, step] = s_curr_5
                 out_log_L[m, step] = ph1[5]
             out_bias[m, step] = V_curr_5
+            mt = flags[1]
+            move_total_cnt[m, mt] += numba.int32(1)
+            if flags[0] == numba.int32(1):
+                move_accept_cnt[m, mt] += numba.int32(1)
 
         cuda.syncthreads()
 
@@ -1025,6 +1037,8 @@ def kstep_kernel_dna_record(
     out_tree_cnt,    # int32 (M,)  trees saved this round
     out_tree_prop,   # float32 (M, K, n_nodes, 4)  FULL only
     out_rng,         # uint64 (M, K, 2)             FULL only
+    # Per-move acceptance counters (int32, M x _N_MOVE_TYPES)
+    move_accept_cnt, move_total_cnt,
 ):
     """
     K MCMC steps per chain with TREES/FULL recording (DNA / 4-state model).
@@ -1432,6 +1446,10 @@ def kstep_kernel_dna_record(
                             out_trees[m, j, nd, numba.int32(2)] = numba.float32(right_child[m, nd])
                             out_trees[m, j, nd, numba.int32(3)] = edge_len[m, nd]
                         out_tree_cnt[m] = j + numba.int32(1)
+            mt = flags[1]
+            move_total_cnt[m, mt] += numba.int32(1)
+            if flags[0] == numba.int32(1):
+                move_accept_cnt[m, mt] += numba.int32(1)
 
         cuda.syncthreads()
 
@@ -1470,6 +1488,8 @@ def kstep_kernel_aa_record(
     accept_cnt,
     out_trees, out_tree_steps, out_tree_cnt,
     out_tree_prop, out_rng,
+    # Per-move acceptance counters (int32, M x _N_MOVE_TYPES)
+    move_accept_cnt, move_total_cnt,
 ):
     """
     K MCMC steps per chain with TREES/FULL recording (AA / 20-state model).
@@ -1856,6 +1876,10 @@ def kstep_kernel_aa_record(
                             out_trees[m, j, nd, numba.int32(2)] = numba.float32(right_child[m, nd])
                             out_trees[m, j, nd, numba.int32(3)] = edge_len[m, nd]
                         out_tree_cnt[m] = j + numba.int32(1)
+            mt = flags[1]
+            move_total_cnt[m, mt] += numba.int32(1)
+            if flags[0] == numba.int32(1):
+                move_accept_cnt[m, mt] += numba.int32(1)
 
         cuda.syncthreads()
 
@@ -2035,6 +2059,12 @@ def run_chains(
     snap_blocks = _cuda_grid_1d(n_bins, 128)
     dep_blocks = _cuda_grid_1d(M * K, 128)
 
+    # Per-move acceptance counters: reset each round, accumulated on host
+    d_move_accept_cnt = cuda.to_device(np.zeros((M, _N_MOVE_TYPES), dtype=np.int32))
+    d_move_total_cnt = cuda.to_device(np.zeros((M, _N_MOVE_TYPES), dtype=np.int32))
+    cumul_accept = np.zeros((M, _N_MOVE_TYPES), dtype=np.int64)
+    cumul_total = np.zeros((M, _N_MOVE_TYPES), dtype=np.int64)
+
     # TREES/FULL recording device arrays (persistent / per-round)
     if use_record:
         d_accept_cnt = cuda.to_device(np.zeros(M, dtype=np.int32))
@@ -2061,6 +2091,10 @@ def run_chains(
         snapshot_kernel[snap_blocks, 128](d_bias_grid, d_bias_snapshot, np.int32(n_bins))
         cuda.synchronize()
 
+        # Reset per-round acceptance counters
+        d_move_accept_cnt.copy_to_device(np.zeros((M, _N_MOVE_TYPES), dtype=np.int32))
+        d_move_total_cnt.copy_to_device(np.zeros((M, _N_MOVE_TYPES), dtype=np.int32))
+
         # 2. K-step kernel
         if not use_record:
             _kstep[M, n_threads](
@@ -2084,6 +2118,7 @@ def run_chains(
                 np.int32(n_internal), np.int32(n_patterns),
                 np.float64(sigma_slide), np.float64(scale_width),
                 np.float64(delta_T), np.float64(kB_T),
+                d_move_accept_cnt, d_move_total_cnt,
             )
         else:
             # Reset per-round tree count
@@ -2114,8 +2149,11 @@ def run_chains(
                 d_accept_cnt,
                 d_out_trees, d_out_tree_steps, d_out_tree_cnt,
                 d_out_tree_prop, d_out_rng,
+                d_move_accept_cnt, d_move_total_cnt,
             )
         cuda.synchronize()
+        cumul_accept += d_move_accept_cnt.copy_to_host().astype(np.int64)
+        cumul_total += d_move_total_cnt.copy_to_host().astype(np.int64)
 
         # 3. Deposit
         deposit_kernel[dep_blocks, 128](
@@ -2158,6 +2196,8 @@ def run_chains(
         "traj_s": traj_s,
         "traj_log_L": traj_log_L,
         "traj_bias": traj_bias,
+        "move_accept_counts": cumul_accept,   # int64 (M, _N_MOVE_TYPES)
+        "move_total_counts": cumul_total,     # int64 (M, _N_MOVE_TYPES)
     }
 
     if use_record:
