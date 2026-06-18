@@ -9,6 +9,7 @@ theme:
     - navigation.tabs
     - navigation.sections
     - navigation.expand
+    - navigation.indexes
     - toc.follow
     - content.code.copy
   palette:
@@ -26,7 +27,7 @@ plugins:
             docstring_style: numpy
             show_root_heading: true
             show_root_full_path: false
-            show_source: false
+            show_source: true
             show_symbol_type_heading: true
             show_symbol_type_toc: true
             members_order: source
@@ -51,15 +52,61 @@ nav:
     - Metadynamics: api/metadynamics.md
     - Reweighting: api/reweighting.md
     - Field Assembly: api/field.md
+  - Theory:
+    - theory/index.md
+    - Phylogenetic Foundations:
+      - Felsenstein 1981: theory/literature/felsenstein1981.md
+      - Tavaré 1986: theory/literature/tavare1986.md
+      - Billera et al. 2001: theory/literature/billera2001.md
+      - Robinson & Foulds 1981: theory/literature/robinson1981.md
+      - Yang 1994: theory/literature/yang1994.md
+      - Ayres et al. 2019: theory/literature/ayres2019.md
+    - Substitution Models:
+      - Jones et al. 1992 (JTT): theory/literature/jones1992.md
+      - Whelan & Goldman 2001 (WAG): theory/literature/whelan2001.md
+      - Le & Gascuel 2008 (LG): theory/literature/le2008.md
+    - Phylogenetic Software:
+      - IQ-TREE 2 (Minh 2020): theory/literature/minh2020.md
+      - ModelFinder (Kalyaanamoorthy 2017): theory/literature/kalyaanamoorthy2017.md
+      - PLL (Flouri 2015): theory/literature/flouri2015.md
+      - Site Repeats (Kobert 2017): theory/literature/kobert2017.md
+      - AliSim (Ly-Trong 2022): theory/literature/lytrong2022.md
+      - DendroPy (Sukumaran 2010): theory/literature/sukumaran2010.md
+      - TorchTree (Fourment 2025): theory/literature/fourment2025.md
+      - PhylomeDB v3 (Huerta 2011): theory/literature/huerta2011.md
+      - PhylomeDB v4 (Huerta 2014): theory/literature/huerta2014.md
+    - Enhanced Sampling:
+      - Laio & Parrinello 2002: theory/literature/laio2002.md
+      - Barducci et al. 2008: theory/literature/barducci2008.md
+      - Raiteri et al. 2006: theory/literature/raiteri2006.md
+      - Tiwary & Parrinello 2015: theory/literature/tiwary2015.md
+      - PLUMED 2 (Tribello 2014): theory/literature/tribello2014.md
+    - Free Energy Methods:
+      - WHAM (Kumar 1992): theory/literature/kumar1992.md
+      - MBAR (Shirts 2008): theory/literature/shirts2008.md
+      - Nested Sampling (Skilling 2006): theory/literature/skilling2006.md
+    - MCMC Theory:
+      - Roberts & Tweedie 1997: theory/literature/roberts1997.md
+      - Atchadé & Rosenthal 2003: theory/literature/atchade2003.md
 
 hooks:
   - docs/hooks.py
 
 markdown_extensions:
   - admonition
+  - pymdownx.details
+  - pymdownx.arithmatex:
+      generic: true
   - pymdownx.highlight:
       anchor_linenums: true
   - pymdownx.superfences
   - pymdownx.inlinehilite
+  - pymdownx.emoji:
+      emoji_index: !!python/name:material.extensions.emoji.twemoji
+      emoji_generator: !!python/name:material.extensions.emoji.to_svg
   - toc:
       permalink: true
+
+extra_javascript:
+  - javascripts/mathjax.js
+  - https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js
