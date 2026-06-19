@@ -213,7 +213,7 @@ try:
         m_target, k, delta,
         parent, edge_len,
         subtree_depth_sum, leaf_row_sum,
-        R_ref, A, B, n_leaves,
+        R_ref, A, B, d_ref_flat, n_leaves,
     ):
         m = numba.int32(cuda.blockIdx.x)
         if m != m_target:
@@ -224,7 +224,7 @@ try:
             m, k, delta,
             parent, edge_len,
             subtree_depth_sum, leaf_row_sum,
-            R_ref, A, B, n_leaves,
+            R_ref, A, B, d_ref_flat, n_leaves,
         )
 
     @cuda.jit
@@ -452,6 +452,7 @@ class TestBranchSlideDevice:
             ct.parent, ct.edge_len,
             ct.subtree_depth_sum, ct.leaf_row_sum,
             self.anchor.d_R_ref, ct.A, ct.B,
+            self.anchor.d_d_ref_flat,
             numba.int32(ct.n_leaves),
         )
         cuda.synchronize()
@@ -490,6 +491,7 @@ class TestBranchSlideDevice:
                 ct.parent, ct.edge_len,
                 ct.subtree_depth_sum, ct.leaf_row_sum,
                 anchor.d_R_ref, ct.A, ct.B,
+                anchor.d_d_ref_flat,
                 numba.int32(ct.n_leaves),
             )
             cuda.synchronize()

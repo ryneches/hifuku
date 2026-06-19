@@ -14,10 +14,10 @@ Two LikelihoodField objects are commensurable iff their `taxon_names` lists are
 identical (same order, same taxa). Downstream joint analysis must verify this
 before mixing embedding coordinates across fields.
 
-Serialization format: HDF5 schema v2
+Serialization format: HDF5 schema v3
 --------------------------------------
 /
-├── attrs: schema_version=2, M, K, n_rounds, record_mode, seed,
+├── attrs: schema_version=3, M, K, n_rounds, record_mode, warmup_mode, seed,
 │          alignment_path, ref_tree_path, n_global, n_pairs, n_samples
 ├── namespace/
 │   ├── taxon_names   (variable-length UTF-8 strings)
@@ -28,18 +28,20 @@ Serialization format: HDF5 schema v2
 │   ├── weights       (n_samples,) float64
 │   ├── bias          (n_samples,) float64
 │   ├── accepted      (n_samples,) bool
-│   ├── chain_id      (n_samples,) int32  [v2; -1 for CPU runs]
+│   ├── chain_id      (n_samples,) int32  [v2+; -1 for CPU runs]
 │   ├── embeddings    (n_acc, n_pairs) float64        [TREES/FULL; absent in SCALARS]
 │   ├── accepted_trees   (n_acc, n_nodes, 4) float32  [TREES+; cols: parent, lc, rc, edge_len]
 │   ├── accepted_indices (n_acc,) int64              [TREES+; step indices of saved trees]
 │   ├── leaf_names    (n_leaves,) UTF-8 string        [TREES+; for embedding reconstruction]
 │   ├── proposed_trees   (n_total, n_nodes, 4) float32 [FULL; one per step]
 │   └── rng_states    (n_total, 2) uint64             [FULL; xorshift128+ state before each step]
-├── provenance/       [v2]
+├── provenance/       [v2+]
 │   ├── created_at    str
 │   ├── hostname, username, hifuku_version, python_version,
 │   │   cuda_driver_version, gpu_name, platform  str
-│   └── run_notes, run_label, experiment_id  [optional] str
+│   ├── run_notes, run_label, experiment_id  [optional] str
+│   └── warmup_probe/ [v3; present only when warmup_mode="adaptive"]
+│       └── attrs: sigma_logL, delta_s_mean, beta_warmup, n_warmup, n_ramp
 ├── free_energy/
 │   ├── centers       (n_fe_bins,) float64
 │   └── values        (n_fe_bins,) float64
@@ -47,8 +49,7 @@ Serialization format: HDF5 schema v2
     ├── centers       (n_bias_bins,) float64
     └── values        (n_bias_bins,) float64
 
-Schema v1 files (no schema_version attr) are loaded with backward-compatible
-defaults for new fields.
+Schema v1/v2 files are loaded with backward-compatible defaults for new fields.
 
 - Ref: laio2002metadynamics (original metadynamics algorithm).
 - Ref: barducci2008welltempered (well-tempered variant, gamma bias factor).
@@ -177,6 +178,9 @@ class LikelihoodField:
     leaf_names: Optional[list] = None
     proposed_trees: Optional[np.ndarray] = None
     rng_states: Optional[np.ndarray] = None
+    # v3 additions with defaults for backward compatibility
+    warmup_mode: str = "none"
+    warmup_probe_stats: Optional[dict] = None
 
     # Legacy aliases
     @property
@@ -346,6 +350,7 @@ def run_field(
     sigma_G: float | None = None,
     beta: "float | np.ndarray" = 1.0,
     deposit_scale: "float | np.ndarray" = 1.0,
+    warmup: str = "none",
 ) -> LikelihoodField:
     """
     Run well-tempered metadynamics and return a LikelihoodField.
@@ -410,7 +415,7 @@ def run_field(
             _M, K, _n_rounds, seed, record_mode,
             s_max, n_bias_bins, _sigma_G, _delta_T, kT,
             scale_width, slide_sigma, fe_n_bins,
-            beta, deposit_scale,
+            beta, deposit_scale, warmup,
         )
     else:
         return _run_field_cpu(
@@ -587,7 +592,7 @@ def _run_field_cpu(
         n_rounds=n_steps,
         seed=seed,
         chain_id=chain_id_arr,
-        schema_version=2,
+        schema_version=3,
         provenance=_collect_provenance(),
         record_mode=record_mode,
         accepted_trees=accepted_trees,
@@ -604,11 +609,12 @@ def _run_field_gpu(
     M, K, n_rounds, seed, record_mode,
     s_max, n_bias_bins, sigma_G, delta_T, kT,
     scale_width, slide_sigma, fe_n_bins,
-    beta, deposit_scale,
+    beta, deposit_scale, warmup="none",
 ) -> LikelihoodField:
     """GPU-path metadynamics loop using the three-kernel run_chains()."""
     from hifuku.anchor_tree import AnchorTree
     from hifuku.chain_tree import init_chain_trees
+    from hifuku.diagnostics import log_startup
     from hifuku.gpu_metadynamics import run_chains
 
     n_global = taxon_table.n_taxa
@@ -619,6 +625,23 @@ def _run_field_gpu(
     ct = init_chain_trees(
         trees, anchor, global_seed=seed,
         alignment=aln, model=model,
+    )
+
+    _prov = _collect_provenance()
+    log_startup(
+        alignment_path=alignment_path,
+        n_taxa=len(alignment_labels),
+        n_sites=aln.n_sites,
+        n_patterns=len(aln.weights),
+        ref_tree_path=ref_tree_path,
+        n_leaves=ct.n_leaves,
+        n_nodes=ct.n_nodes,
+        gpu_name=_prov.get("gpu_name", "unknown"),
+        cuda_driver=_prov.get("cuda_driver_version", "unknown"),
+        M=M,
+        K=K,
+        n_rounds=n_rounds,
+        record_mode=record_mode,
     )
 
     result = run_chains(
@@ -637,6 +660,7 @@ def _run_field_gpu(
         record_mode=record_mode,
         beta=beta,
         deposit_scale=deposit_scale,
+        warmup=warmup,
     )
 
     traj_s = result["traj_s"].reshape(-1)
@@ -657,6 +681,16 @@ def _run_field_gpu(
     accepted_indices = result.get("accepted_indices")  # None for SCALARS
     proposed_trees = result.get("proposed_trees")      # None for SCALARS/TREES
     rng_states = result.get("rng_states")              # None for SCALARS/TREES
+
+    # Extract scalar probe stats (drop large arrays; not needed for analysis)
+    _raw_probe = result.get("probe_stats")
+    warmup_probe_stats = None
+    if _raw_probe is not None:
+        warmup_probe_stats = {
+            k: float(_raw_probe[k]) if k not in ("n_warmup", "n_ramp") else int(_raw_probe[k])
+            for k in ("sigma_logL", "delta_s_mean", "beta_warmup", "n_warmup", "n_ramp")
+            if k in _raw_probe
+        }
 
     leaf_names_out = list(ref_tree.names[:ref_tree.n_leaves])
 
@@ -711,14 +745,16 @@ def _run_field_gpu(
         n_rounds=n_rounds,
         seed=seed,
         chain_id=chain_id_arr,
-        schema_version=2,
-        provenance=_collect_provenance(),
+        schema_version=3,
+        provenance=_prov,
         record_mode=record_mode,
         accepted_trees=accepted_trees,
         accepted_indices=accepted_indices,
         leaf_names=leaf_names_out if record_mode in ("TREES", "FULL") else None,
         proposed_trees=proposed_trees,
         rng_states=rng_states,
+        warmup_mode=warmup,
+        warmup_probe_stats=warmup_probe_stats,
     )
 
 
@@ -744,8 +780,8 @@ def save_field(
     """
     path = Path(path)
     with h5py.File(path, "w") as f:
-        # Root attributes (v2)
-        f.attrs["schema_version"] = 2
+        # Root attributes (v3)
+        f.attrs["schema_version"] = 3
         f.attrs["alignment_path"] = field.alignment_path
         f.attrs["ref_tree_path"] = field.ref_tree_path
         f.attrs["M"] = field.M
@@ -753,6 +789,7 @@ def save_field(
         f.attrs["n_rounds"] = field.n_rounds
         f.attrs["seed"] = field.seed
         f.attrs["record_mode"] = field.record_mode
+        f.attrs["warmup_mode"] = field.warmup_mode
         f.attrs["n_global"] = field.n_global
         f.attrs["n_pairs"] = field.n_pairs
         f.attrs["n_samples"] = field.n_samples
@@ -805,7 +842,7 @@ def save_field(
         if field.rng_states is not None:
             s.create_dataset("rng_states", data=field.rng_states)
 
-        # Provenance (v2)
+        # Provenance (v3)
         prov_data = field.provenance or _collect_provenance()
         if run_notes is not None:
             prov_data = dict(prov_data, run_notes=run_notes)
@@ -816,6 +853,10 @@ def save_field(
         pv = f.create_group("provenance")
         for k, v in prov_data.items():
             pv.attrs[k] = str(v)
+        if field.warmup_probe_stats is not None:
+            wp = pv.create_group("warmup_probe")
+            for k, v in field.warmup_probe_stats.items():
+                wp.attrs[k] = v
 
         # Free-energy profile
         fe = f.create_group("free_energy")
@@ -860,9 +901,15 @@ def load_field(path: Union[str, Path]) -> LikelihoodField:
         if "samples/chain_id" in f:
             chain_id = f["samples/chain_id"][:]
 
+        warmup_mode = str(f.attrs.get("warmup_mode", "none"))
+
         provenance = None
         if "provenance" in f:
             provenance = dict(f["provenance"].attrs)
+
+        warmup_probe_stats = None
+        if "provenance/warmup_probe" in f:
+            warmup_probe_stats = dict(f["provenance/warmup_probe"].attrs)
 
         # TREES/FULL extras
         accepted_trees = (
@@ -918,4 +965,6 @@ def load_field(path: Union[str, Path]) -> LikelihoodField:
             leaf_names=leaf_names,
             proposed_trees=proposed_trees,
             rng_states=rng_states,
+            warmup_mode=warmup_mode,
+            warmup_probe_stats=warmup_probe_stats,
         )

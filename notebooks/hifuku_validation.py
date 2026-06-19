@@ -52,11 +52,13 @@ def _(Path):
     # GPU metadynamics parameters
     DEVICE      = "cuda"   # 'cpu' or 'cuda'
     RECORD_MODE = "TREES"  # 'SCALARS', 'TREES', or 'FULL'
-    M           = 256      # chains; saturates ~48 SMs × 2 blocks/SM on a GB10
+    M           = 32       # chains; use 256 for production (saturates GB10 SMs)
     K           = 100      # steps per round (amortizes per-sync overhead)
-    N_ROUNDS    = 200      # rounds per chain; total samples = M × K × N_ROUNDS
+    N_ROUNDS    = 50       # rounds per chain; use 200 for production
     # Bias grid
-    GAMMA       = 500      # Well-tempered bias factor; delta_T = kT*(gamma-1) is always derived
+    GAMMA       = 10       # Well-tempered bias factor; delta_T = kT*(gamma-1) is always derived
+                           # 500 froze bias in round 0 before the deposit /M fix; 10 is a
+                           # reasonable development value (delta_T=9 nat fills basins over ~10r)
     SIGMA_G     = 0.2      # Gaussian deposition width
     KBT         = 1.0      # temperature in logL units
 
@@ -224,8 +226,33 @@ def _(mo):
     rate heterogeneity: the field explores topology and branch lengths, and the
     rate-heterogeneity approximation is sufficient for demonstrating the method).
     Well-tempering: gamma=GAMMA (delta_T = kT*(gamma-1) is derived), sigma_G=SIGMA_G.
+
+    **Adaptive warmup** (`warmup="adaptive"`). Without a warmup stage, all M
+    chains initialize at s=0 and deposit simultaneously in round 0; the
+    well-tempering exponent exp(−V/(kT(γ−1))) collapses to ~0 before any
+    exploration occurs, freezing the bias grid for the remainder of the run.
+    The adaptive warmup avoids this by first probing the landscape and then
+    deriving a data-dependent three-phase schedule:
+
+    - **Probe** (a handful of steps at beta=0.1, deposit_scale=0): measures
+      per-step logL volatility σ_logL and CV mobility δs across all M chains.
+      These are the only free parameters needed for the subsequent schedule.
+    - **Phase 1** (n_warmup rounds at beta_warmup, deposit_scale=0): chains
+      equilibrate under a reduced-temperature likelihood (beta_warmup ≈ kT/σ_logL,
+      low enough to hop barriers, high enough to keep branch lengths bounded).
+      No bias accumulates.
+    - **Phase 2** (n_ramp rounds): both beta and deposit_scale ramp linearly
+      to 1. The ramp duration equals the warmup duration.
+    - **Phase 3** (remaining rounds): beta=1, deposit_scale=1. Full
+      well-tempered metadynamics.
+
+    n_warmup and beta_warmup are derived from the probe; the user sets none of
+    them.  n_warmup is capped at 20% of N_ROUNDS so the warmup never dominates
+    the sampling budget.
+
     Runs are idempotent; if the HDF5 field file already exists it is loaded
-    rather than recomputed.
+    rather than recomputed. Delete the field files to regenerate with the
+    adaptive warmup.
     """)
     return
 
@@ -396,6 +423,7 @@ def _(
                 sigma_G=SIGMA_G,
                 kT=KBT,
                 record_mode=RECORD_MODE,
+                warmup="adaptive",
             )
             _save_field(_field, _fp)
             gene_fields[_name] = _field

@@ -19,7 +19,7 @@ Ref: SCALEABLE_SPEC.md D-A7, D-A9.
 from __future__ import annotations
 
 import math
-from typing import Optional
+from typing import Literal, Optional
 
 import numba
 import numpy as np
@@ -47,7 +47,9 @@ from hifuku.constants import (
     DEFAULT_TARGET_ACCEPTANCE, DEFAULT_ADAPT_KAPPA, DEFAULT_ADAPT_T0,
     DEFAULT_ADAPT_STEP_SCALE, DEFAULT_SIGMA_SLIDE_MIN, DEFAULT_SIGMA_SLIDE_MAX,
     DEFAULT_SCALE_WIDTH_MIN, DEFAULT_SCALE_WIDTH_MAX,
+    _N_PROBE_ROUNDS, _K_PROBE, _BETA_PROBE, _BETA_FLOOR,
 )
+from hifuku.diagnostics import log_done, log_probe, log_run, log_warmup
 from hifuku.substitution import EigenDecomp
 
 _RESCALE_THRESHOLD_F32 = numba.float32(_RESCALE_THRESHOLD)
@@ -563,14 +565,15 @@ def kstep_kernel_dna(
             s_curr_5 = ph1[3]
             V_curr_5 = ph1[0]
             if flags[0] == numba.int32(1):
-                # Accepted: record proposal s and log_L
-                out_s[m, step] = ph1[4]      # s_prop
+                # Accepted: record proposal position, log_L, and V at new position.
+                out_s[m, step] = ph1[4]
                 out_log_L[m, step] = proposal_log_L[m]
+                out_bias[m, step] = ph1[1]   # V_prop = V at accepted position
             else:
-                # Rejected: record current s and log_L
+                # Rejected: record current position, log_L, and V at current position.
                 out_s[m, step] = s_curr_5
                 out_log_L[m, step] = ph1[5]
-            out_bias[m, step] = V_curr_5
+                out_bias[m, step] = V_curr_5
             mt = flags[1]
             move_total_cnt[m, mt] += numba.int32(1)
             if flags[0] == numba.int32(1):
@@ -991,12 +994,13 @@ def kstep_kernel_aa(
             s_curr_5 = ph1[3]
             V_curr_5 = ph1[0]
             if flags[0] == numba.int32(1):
-                out_s[m, step] = ph1[4]      # s_prop
+                out_s[m, step] = ph1[4]
                 out_log_L[m, step] = proposal_log_L[m]
+                out_bias[m, step] = ph1[1]
             else:
                 out_s[m, step] = s_curr_5
                 out_log_L[m, step] = ph1[5]
-            out_bias[m, step] = V_curr_5
+                out_bias[m, step] = V_curr_5
             mt = flags[1]
             move_total_cnt[m, mt] += numba.int32(1)
             if flags[0] == numba.int32(1):
@@ -1433,10 +1437,11 @@ def kstep_kernel_dna_record(
             if flags[0] == numba.int32(1):
                 out_s[m, step] = ph1[4]
                 out_log_L[m, step] = proposal_log_L[m]
+                out_bias[m, step] = ph1[1]
             else:
                 out_s[m, step] = s_curr_5
                 out_log_L[m, step] = ph1[5]
-            out_bias[m, step] = V_curr_5
+                out_bias[m, step] = V_curr_5
 
             # TREES+: save thinned accepted tree
             if flags[0] == numba.int32(1):
@@ -1865,10 +1870,11 @@ def kstep_kernel_aa_record(
             if flags[0] == numba.int32(1):
                 out_s[m, step] = ph1[4]
                 out_log_L[m, step] = proposal_log_L[m]
+                out_bias[m, step] = ph1[1]
             else:
                 out_s[m, step] = s_curr_5
                 out_log_L[m, step] = ph1[5]
-            out_bias[m, step] = V_curr_5
+                out_bias[m, step] = V_curr_5
 
             if flags[0] == numba.int32(1):
                 cnt = accept_cnt[m] + numba.int32(1)
@@ -1925,9 +1931,11 @@ def deposit_kernel(
     step = numba.int32(obs_idx % K)
     s_obs = out_s[m, step]
 
-    # Well-tempered height per observation: W = (delta_T/K) * exp(-V(s) / delta_T)
-    # Dividing by K normalizes K frozen-snapshot deposits to one Raiteri multi-walker step:
-    # M walkers × K observations × (delta_T/K) = M × delta_T effective deposit per round.
+    # Well-tempered height per observation: W = (delta_T/(M*K)) * exp(-V(s) / delta_T)
+    # Dividing by M*K normalizes so the total deposit per round equals delta_T regardless of M:
+    # M walkers × K observations × (delta_T/(M*K)) = delta_T effective deposit per round.
+    # This is the standard multi-walker normalization: each round contributes at the same
+    # rate as one single-walker step, keeping well-tempered convergence independent of M.
     # V_obs uses bias_snapshot so all concurrent threads within a round see the same V.
     bin_obs = numba.int32((s_obs - numba.float64(s_min)) / numba.float64(delta_s))
     if bin_obs < numba.int32(0):
@@ -1935,7 +1943,7 @@ def deposit_kernel(
     if bin_obs >= numba.int32(n_bins):
         bin_obs = numba.int32(n_bins) - numba.int32(1)
     V_obs = bias_snapshot[bin_obs]
-    W = (numba.float64(deposit_scale) * numba.float64(delta_T) / numba.float64(K)) * math.exp(-V_obs / numba.float64(delta_T))
+    W = (numba.float64(deposit_scale) * numba.float64(delta_T) / (numba.float64(M) * numba.float64(K))) * math.exp(-V_obs / numba.float64(delta_T))
 
     inv_two_sg2 = numba.float64(0.5) / (numba.float64(sigma_G) * numba.float64(sigma_G))
     four_sg = numba.float64(_DEPOSIT_N_SIGMA) * numba.float64(sigma_G)
@@ -1985,6 +1993,73 @@ def _adapt_proposal_width(
     gamma_t = step_scale / (t + t0) ** kappa
     new_width = math.exp(math.log(width) + gamma_t * (alpha_hat - target))
     return float(min(max(new_width, w_min), w_max))
+
+
+def _derive_warmup_schedule(
+    n_rounds: int,
+    K: int,
+    sigma_logL: float,
+    delta_s_mean: float,
+    sigma_G: float,
+    kB_T: float,
+) -> "tuple[np.ndarray, np.ndarray]":
+    """
+    Derive an adaptive (beta_arr, deposit_scale_arr) from landscape probe statistics.
+
+    Phase 1 (warmup): beta=beta_warmup, deposit_scale=0.
+        beta_warmup is chosen so that a typical accepted move costs beta_warmup *
+        sigma_logL_eff ≈ kB_T, giving acceptance probability ≈ e^{-1} for an
+        average barrier.  sigma_logL_eff rescales the probe measurement from
+        _BETA_PROBE proposals to beta=1-equivalent proposals.
+
+    Phase 2 (ramp): beta ramps beta_warmup→1, deposit_scale ramps 0→1.
+        Duration equals the warmup phase; same schedule for both arrays.
+
+    Phase 3 (production): beta=1, deposit_scale=1.
+
+    The warmup length n_warmup_est is derived from how many rounds are needed
+    for chain positions to spread by sigma_G in s-space via a random walk with
+    the measured per-step mobility, rescaled to beta_warmup proposal widths.
+    It is capped at 20% of n_rounds so the probe never dominates the budget.
+    """
+    # Rescale probe measurement to beta=1 proposal units.
+    # At _BETA_PROBE, proposal widths are 1/sqrt(_BETA_PROBE) times the adapted
+    # width, so typical |DeltaLogL| per step scales as 1/sqrt(_BETA_PROBE).
+    sigma_logL_eff = sigma_logL * math.sqrt(_BETA_PROBE)
+
+    # Warmup beta: target beta * sigma_logL_eff = kB_T (one e-fold acceptance).
+    beta_warmup = float(np.clip(kB_T / max(sigma_logL_eff, 1e-6), _BETA_FLOOR, 1.0))
+
+    # Per-step s mobility at beta_warmup: proposals scale as 1/sqrt(beta), so
+    # mobility scales as sqrt(_BETA_PROBE / beta_warmup) relative to the probe.
+    delta_s_warmup = delta_s_mean * math.sqrt(_BETA_PROBE / beta_warmup)
+
+    # Rounds for std(s) to reach sigma_G via random walk: std ~ delta_s * sqrt(rounds*K).
+    if delta_s_warmup > 0:
+        n_warmup_est = max(1, int(math.ceil((sigma_G / delta_s_warmup) ** 2 / K)))
+    else:
+        n_warmup_est = max(1, n_rounds // 10)
+
+    n_warmup = min(n_warmup_est, n_rounds // 5)
+    # Ensure n_ramp >= 2 so linspace(0, 1, n_ramp+1)[1:] always has an intermediate
+    # value; n_ramp=1 would produce [1.0], which is no ramp at all.
+    n_ramp   = max(n_warmup, 2) if n_warmup > 0 else 0
+    if n_warmup + n_ramp > n_rounds:
+        n_warmup = n_rounds // 3
+        n_ramp   = n_rounds // 3
+
+    beta_arr    = np.ones(n_rounds, dtype=np.float64)
+    deposit_arr = np.ones(n_rounds, dtype=np.float64)
+
+    beta_arr[:n_warmup]    = beta_warmup
+    deposit_arr[:n_warmup] = 0.0
+
+    if n_ramp > 0:
+        ramp = np.linspace(0.0, 1.0, n_ramp + 1)[1:]
+        beta_arr[n_warmup : n_warmup + n_ramp]    = beta_warmup + ramp * (1.0 - beta_warmup)
+        deposit_arr[n_warmup : n_warmup + n_ramp] = ramp
+
+    return beta_arr, deposit_arr
 
 
 def feathered_warmup(
@@ -2058,6 +2133,7 @@ def run_chains(
     adapt_step_scale: float = DEFAULT_ADAPT_STEP_SCALE,
     beta: "float | np.ndarray" = 1.0,
     deposit_scale: "float | np.ndarray" = 1.0,
+    warmup: Literal["adaptive", "none"] = "none",
 ) -> dict:
     """
     Run M chains for n_rounds × K steps under well-tempered metadynamics.
@@ -2099,6 +2175,14 @@ def run_chains(
     deposit_scale      : bias accumulation scale in [0, 1], scalar or (n_rounds,)
                          array.  1.0 (default) = normal deposits.  0.0 = no bias
                          accumulates (deposit kernel skipped entirely).
+    warmup             : 'none' (default) uses beta/deposit_scale as given.
+                         'adaptive' runs a short landscape probe before the main
+                         loop and derives a feathered warmup schedule from the
+                         measured per-step logL volatility and CV mobility,
+                         overriding any beta/deposit_scale passed by the caller.
+                         The probe uses _N_PROBE_ROUNDS × _K_PROBE steps at
+                         _BETA_PROBE; it advances chain state but is not stored
+                         in the trajectory arrays.
 
     Returns
     -------
@@ -2111,6 +2195,10 @@ def run_chains(
       'move_total_counts'  : int64 (M, 4) — total attempted moves per type
       'sigma_slide_final'  : float — final adapted sigma_slide
       'scale_width_final'  : float — final adapted scale_width
+    Additional key when warmup='adaptive':
+      'probe_stats'        : dict with keys 'sigma_logL', 'delta_s_mean',
+                             'beta_warmup', 'n_warmup', 'n_ramp',
+                             'probe_logL' (N_PROBE x M), 'probe_s' (N_PROBE x M)
     Additional keys for TREES/FULL:
       'accepted_trees'   : float32 (n_acc, n_nodes, 4)
       'accepted_indices' : int64 (n_acc,)
@@ -2133,6 +2221,8 @@ def run_chains(
         _kstep = kstep_kernel_dna if model.n_states == 4 else kstep_kernel_aa
     else:
         _kstep = kstep_kernel_dna_record if model.n_states == 4 else kstep_kernel_aa_record
+    # Non-record kernel used by the adaptive probe regardless of record_mode.
+    _kstep_nrec = kstep_kernel_dna if model.n_states == 4 else kstep_kernel_aa
 
     M = ct.M
     n_nodes = ct.n_nodes
@@ -2217,6 +2307,100 @@ def run_chains(
         if record_mode == "FULL":
             all_prop_trees: list = []
             all_rng_states: list = []
+
+    # --- Adaptive warmup probe ---
+    # Run _N_PROBE_ROUNDS × _K_PROBE steps at _BETA_PROBE with deposit_scale=0,
+    # collect per-step logL and s, then derive the full (beta, deposit_scale) schedule.
+    # The probe uses the non-record kernel to avoid tree-snapshot overhead.
+    # Chain state advances normally; probe steps are NOT stored in traj_*.
+    _probe_stats: "dict | None" = None
+    _n_warmup_derived: int = 0
+    _n_ramp_derived:   int = 0
+    if warmup == "adaptive":
+        _pr_sigma_eff = min(sigma_slide * (1.0 / math.sqrt(_BETA_PROBE)), DEFAULT_SIGMA_SLIDE_MAX)
+        _pr_scale_eff = min(scale_width * (1.0 / math.sqrt(_BETA_PROBE)), DEFAULT_SCALE_WIDTH_MAX)
+        _ph_logL = np.empty((_N_PROBE_ROUNDS, M), dtype=np.float64)
+        _ph_s    = np.empty((_N_PROBE_ROUNDS, M), dtype=np.float64)
+
+        for _pr in range(_N_PROBE_ROUNDS):
+            snapshot_kernel[snap_blocks, 128](d_bias_grid, d_bias_snapshot, np.int32(n_bins))
+            cuda.synchronize()
+            d_move_accept_cnt.copy_to_device(np.zeros((M, _N_MOVE_TYPES), dtype=np.int32))
+            d_move_total_cnt.copy_to_device(np.zeros((M, _N_MOVE_TYPES), dtype=np.int32))
+            _kstep_nrec[M, n_threads](
+                ct.parent, ct.left_child, ct.right_child, ct.edge_len,
+                ct.node_order, ct.node_order_pos,
+                ct.subtree_depth_sum, ct.subtree_leaf_cnt, ct.leaf_row_sum,
+                ct.ref_cross_children, ct.A, ct.B, ct.rng_state,
+                ct.partials, ct.P_mat, ct.log_scale, ct.log_L,
+                ct.scratch, ct.scratch_log_scale, ct.proposal_log_L,
+                ct.save_parent, ct.save_lc, ct.save_rc,
+                ct.save_edge_len, ct.save_dsum, ct.save_lrs,
+                ct.save_rcc, ct.save_AB, ct.save_P_mat_row,
+                anchor.d_d_ref_flat, anchor.d_R_ref,
+                d_model_U, d_model_eigvals, d_model_inv_sqrt_pi, d_model_sqrt_pi,
+                d_freqs, d_weights,
+                d_bias_snapshot,
+                np.int32(n_bins), np.float64(s_min), np.float64(delta_s),
+                d_out_s, d_out_log_L, d_out_bias,
+                np.float64(ct.C_ref), np.int32(_K_PROBE),
+                np.int32(n_leaves), np.int32(n_nodes),
+                np.int32(n_internal), np.int32(n_patterns),
+                np.float64(_pr_sigma_eff), np.float64(_pr_scale_eff),
+                np.float64(delta_T), np.float64(kB_T), np.float64(_BETA_PROBE),
+                d_move_accept_cnt, d_move_total_cnt,
+            )
+            cuda.synchronize()
+            # No deposit: probe runs with deposit_scale=0
+            _ph_s[_pr]    = d_out_s.copy_to_host()[:, 0]
+            _ph_logL[_pr] = d_out_log_L.copy_to_host()[:, 0]
+
+        # Compute rugosity and mobility from consecutive-round differences.
+        # With M=256 chains and _N_PROBE_ROUNDS-1=4 differences, we have
+        # 1024 samples of |DeltaLogL| and |Deltas| — enough for stable estimates.
+        _dlogL_pr   = np.abs(np.diff(_ph_logL, axis=0))   # (N_PROBE-1, M)
+        _ds_pr      = np.abs(np.diff(_ph_s,    axis=0))   # (N_PROBE-1, M)
+        _sigma_logL = float(_dlogL_pr.std())  if _dlogL_pr.size > 0 else 1.0
+        _delta_s_mu = float(_ds_pr.mean())    if _ds_pr.size  > 0 else 1e-3
+
+        # Derive schedule and override the caller-supplied beta/deposit_scale arrays.
+        _beta_arr, _ds_arr = _derive_warmup_schedule(
+            n_rounds, K, _sigma_logL, _delta_s_mu, sigma_G, kB_T,
+        )
+
+        # Recover derived phase lengths from the schedule for probe_stats.
+        _n_warmup_derived = int(np.sum(_ds_arr == 0.0))
+        _n_ramp_derived   = int(np.sum((_ds_arr > 0.0) & (_ds_arr < 1.0)))
+        _beta_warmup_used = float(_beta_arr[0])
+
+        _probe_stats = {
+            "sigma_logL":   _sigma_logL,
+            "delta_s_mean": _delta_s_mu,
+            "beta_warmup":  _beta_warmup_used,
+            "n_warmup":     _n_warmup_derived,
+            "n_ramp":       _n_ramp_derived,
+            "probe_logL":   _ph_logL,
+            "probe_s":      _ph_s,
+        }
+        log_probe(
+            sigma_logL=_sigma_logL,
+            delta_s_mean=_delta_s_mu,
+            beta_warmup=_beta_warmup_used,
+            n_warmup=_n_warmup_derived,
+            n_ramp=_n_ramp_derived,
+            n_rounds=n_rounds,
+            beta_floor=_BETA_FLOOR,
+        )
+
+    # Diagnostic tracking state
+    _log_interval  = max(1, n_rounds // 10)
+    _warmup_end    = _n_warmup_derived
+    _ramp_end      = _n_warmup_derived + _n_ramp_derived
+    _prev_vmax     = 0.0
+    _prev_mean_s   = 0.0
+    _prev_chk_rnd  = -1
+    _chk_accept    = 0
+    _chk_total     = 0
 
     for rnd in range(n_rounds):
         beta_r         = float(_beta_arr[rnd])
@@ -2339,6 +2523,31 @@ def run_chains(
         traj_log_L[:, rnd, :] = d_out_log_L.copy_to_host()
         traj_bias[:, rnd, :] = d_out_bias.copy_to_host()
 
+        # Accumulate accepts for the checkpoint window
+        _chk_accept += int(h_accept_rnd.sum())
+        _chk_total  += int(h_total_rnd.sum())
+
+        if (rnd + 1) % _log_interval == 0 or rnd == n_rounds - 1:
+            _curr_s     = traj_s[:, rnd, -1]   # (M,) end-of-round chain positions
+            _mean_s     = float(np.mean(_curr_s))
+            _std_s      = float(np.std(_curr_s))
+            _curr_vmax  = float(d_bias_grid.copy_to_host().max())
+            _delta_vmax = _curr_vmax - _prev_vmax
+            _acc_rate   = _chk_accept / max(_chk_total, 1)
+            _rnd_delta  = max(rnd - _prev_chk_rnd, 1)
+            _ds_per_rnd = (_mean_s - _prev_mean_s) / _rnd_delta
+
+            if rnd < _warmup_end:
+                log_warmup(rnd + 1, n_rounds, _mean_s, _std_s, _ds_per_rnd, sigma_G)
+            else:
+                log_run(rnd + 1, n_rounds, _mean_s, _std_s, _delta_vmax, _acc_rate, kB_T, sigma_G)
+
+            _prev_vmax    = _curr_vmax
+            _prev_mean_s  = _mean_s
+            _prev_chk_rnd = rnd
+            _chk_accept   = 0
+            _chk_total    = 0
+
         # Collect TREES/FULL recording data
         if use_record:
             tree_cnt_host = d_out_tree_cnt.copy_to_host()   # (M,) int32
@@ -2361,8 +2570,16 @@ def run_chains(
                         all_prop_trees.append(prop_host[chain_m, step_k])
                         all_rng_states.append(rng_host[chain_m, step_k])
 
+    _final_bias_grid = d_bias_grid.copy_to_host()
+    log_done(
+        n_rounds=n_rounds,
+        s_min_obs=float(traj_s[:, -1, -1].min()),
+        s_max_obs=float(traj_s[:, -1, -1].max()),
+        vmax=float(_final_bias_grid.max()),
+    )
+
     result = {
-        "bias_grid": d_bias_grid.copy_to_host(),
+        "bias_grid": _final_bias_grid,
         "traj_s": traj_s,
         "traj_log_L": traj_log_L,
         "traj_bias": traj_bias,
@@ -2371,6 +2588,8 @@ def run_chains(
         "sigma_slide_final": sigma_adapted,
         "scale_width_final": scale_width_adapted,
     }
+    if _probe_stats is not None:
+        result["probe_stats"] = _probe_stats
 
     if use_record:
         if all_acc_trees:

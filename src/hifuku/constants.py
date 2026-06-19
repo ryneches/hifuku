@@ -205,6 +205,39 @@ DEFAULT_THINNING_LARGE : int = 10
     Save every 10th accepted tree for large trees (n_leaves > threshold).
 
 ---------------------------------------------------------------------
+Adaptive warmup probe
+---------------------------------------------------------------------
+
+The adaptive warmup begins with a short probe phase: _N_PROBE_ROUNDS rounds
+of _K_PROBE steps each at _BETA_PROBE, with no bias deposits.  From the
+chain-to-chain variation in logL and s across those rounds, _derive_warmup_schedule
+in gpu_metadynamics.py derives beta_warmup and n_warmup automatically.
+
+_N_PROBE_ROUNDS : int = 5
+    Number of probe rounds.  With M=256 chains and _N_PROBE_ROUNDS-1=4
+    consecutive-round differences, we obtain 4*256=1024 DlogL and Ds
+    samples -- enough for a stable standard-deviation estimate without
+    significantly advancing the chains.
+
+_K_PROBE : int = 1
+    Steps per probe round.  A single step per round gives the sharpest
+    per-step statistics; more steps per round would conflate consecutive
+    moves and underestimate sigma_logL.
+
+_BETA_PROBE : float = 0.10
+    Beta used during the probe phase.  Low enough (effective proposal width
+    1/sqrt(0.1) ~ 3x the adapted width) that chains begin dispersing and
+    typical barriers are crossed; high enough that branch-scale proposals
+    (Uniform(-w, w) exponent) remain bounded and s does not diverge.
+    Used in: gpu_metadynamics.py (_derive_warmup_schedule, probe loop).
+
+_BETA_FLOOR : float = 0.05
+    Minimum beta that _derive_warmup_schedule will return for Phase 1.
+    Keeping it at or below _BETA_PROBE avoids a discontinuity at the
+    probe-to-warmup transition.
+    Used in: gpu_metadynamics.py (_derive_warmup_schedule).
+
+---------------------------------------------------------------------
 Adaptive proposal tuning (Robbins-Monro)
 ---------------------------------------------------------------------
 
@@ -319,3 +352,9 @@ DEFAULT_SIGMA_SLIDE_MIN: float = 1e-6
 DEFAULT_SIGMA_SLIDE_MAX: float = 10.0
 DEFAULT_SCALE_WIDTH_MIN: float = 1e-4
 DEFAULT_SCALE_WIDTH_MAX: float = 10.0
+
+# ---- Adaptive warmup probe ----
+_N_PROBE_ROUNDS: int   = 5
+_K_PROBE:        int   = 1
+_BETA_PROBE:     float = 0.10
+_BETA_FLOOR:     float = 0.05
