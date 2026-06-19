@@ -161,16 +161,32 @@ DEFAULT_KBT : float = 1.0
     kT = 1 and working in nats is the natural choice; the MH acceptance
     criterion is then log_alpha = delta_logL + delta_V / delta_T + log_hr.
 
-DEFAULT_GAMMA : float = 5.0
-    Well-tempered bias factor gamma > 1.  The well-tempered bias converges to
-    -(1 - 1/gamma) * F(s), so gamma = 5 allows the bias to grow to 4/5 of
-    the true free-energy barrier before saturation.
+DEFAULT_GAMMA = "auto"
+    Well-tempered bias factor gamma > 1, or "auto" to infer from the probe.
+    "auto" (the default) estimates gamma = 1 + _GAMMA_AUTO_C * sigma_logL^2 / kT
+    from the adaptive warmup probe's measured per-step logL standard deviation.
+    Pass a float to override (e.g. gamma=10.0 for faster convergence on known
+    landscapes).  Requires warmup="adaptive"; raises ValueError otherwise.
     Ref: barducci2008welltempered (well-tempered schedule, gamma parameter).
 
-DEFAULT_DELTA_T : float = DEFAULT_KBT * (DEFAULT_GAMMA - 1.0)
-    Well-tempering temperature increment delta_T = kT * (gamma - 1).
-    With the defaults above, delta_T = 4.0.
+DEFAULT_DELTA_T : float = 4.0
+    Fallback well-tempering temperature increment used as a placeholder during
+    the probe phase when gamma="auto".  Equals kT*(5-1) with kT=1.  The
+    actual delta_T used for deposits is inferred from the probe and may differ.
     Ref: barducci2008welltempered.
+
+_GAMMA_AUTO_C : float = 2.0
+    Multiplier in the auto-gamma heuristic: gamma = 1 + _GAMMA_AUTO_C * sigma_logL^2 / kT.
+    Derived from empirical F_barrier / sigma_logL^2 ratios across three genes
+    (1.5-2.5); C=2 gives gamma values in the range 32-50 for typical alignments.
+
+_GAMMA_AUTO_MIN : float = 5.0
+    Minimum gamma returned by auto-inference (floor).  Values below 5 give
+    delta_T < 4*kT, which barely outpaces unbiased sampling.
+
+_GAMMA_AUTO_MAX : float = 1000.0
+    Maximum gamma returned by auto-inference (ceiling).  Very large gamma
+    approaches standard (non-tempered) metadynamics.
 
 DEFAULT_K : int = 100
     Steps per round per chain in the three-kernel loop.  Larger K amortizes
@@ -180,6 +196,31 @@ DEFAULT_K : int = 100
 
 DEFAULT_N_ROUNDS : int = 200
     Default number of rounds (n_rounds * K steps per chain = total steps).
+
+DEFAULT_N_ROUNDS_AUTO_MAX : int = 1000
+    Upper bound on rounds when running with n_rounds='auto'.  The run halts
+    earlier once the convergence gate fires; this cap prevents runaway
+    execution on pathological landscapes.
+
+GATE_N_BINS : int = 40
+    Number of histogram bins used by ConvergenceGate to estimate F(s).
+
+GATE_CUM_FRAC : float = 0.90
+    Fraction of TW-weighted probability mass defining the informative bins
+    for the density-masked ΔF_max comparison.
+
+GATE_DF_THRESH : float = 2.0
+    Halt threshold for density-masked ΔF_max(W3/W4) in nats.
+
+GATE_N_WINDOWS : int = 4
+    Number of equal time windows used by the gate for the F(s) comparison.
+
+GATE_N_CONSEC : int = 3
+    Number of consecutive rounds that must all pass before the gate fires.
+
+GATE_MIN_CT : int = 5
+    Minimum raw sample count per histogram bin for a bin to be considered
+    valid in the gate F(s) estimate.
 
 DEFAULT_M : int = 32
     Default number of chains.  For production runs on Blackwell (GB10, 48 SMs)
@@ -331,10 +372,20 @@ DEFAULT_SIGMA_G: float = 0.2
 
 # ---- Default metadynamics parameters ----
 DEFAULT_KBT: float = 1.0
-DEFAULT_GAMMA: float = 5.0
-DEFAULT_DELTA_T: float = DEFAULT_KBT * (DEFAULT_GAMMA - 1.0)
+DEFAULT_GAMMA = "auto"
+DEFAULT_DELTA_T: float = 4.0  # fallback for probe phase; actual value inferred from probe
 DEFAULT_K: int = 100
 DEFAULT_N_ROUNDS: int = 200
+DEFAULT_N_ROUNDS_AUTO_MAX: int = 1000
+
+# ---- Convergence gate ----
+GATE_N_BINS: int = 40
+GATE_CUM_FRAC: float = 0.90
+GATE_DF_THRESH: float = 2.0
+GATE_N_WINDOWS: int = 4
+GATE_N_CONSEC: int = 3
+GATE_MIN_CT: int = 5
+
 DEFAULT_M: int = 32
 
 # ---- Tree saving and thinning ----
@@ -358,3 +409,6 @@ _N_PROBE_ROUNDS: int   = 5
 _K_PROBE:        int   = 1
 _BETA_PROBE:     float = 0.10
 _BETA_FLOOR:     float = 0.05
+_GAMMA_AUTO_C:   float = 2.0
+_GAMMA_AUTO_MIN: float = 5.0
+_GAMMA_AUTO_MAX: float = 1000.0

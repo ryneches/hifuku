@@ -19,7 +19,7 @@ Ref: SCALEABLE_SPEC.md D-A7, D-A9.
 from __future__ import annotations
 
 import math
-from typing import Literal, Optional
+from typing import Literal, Optional, Union
 
 import numba
 import numpy as np
@@ -48,8 +48,12 @@ from hifuku.constants import (
     DEFAULT_ADAPT_STEP_SCALE, DEFAULT_SIGMA_SLIDE_MIN, DEFAULT_SIGMA_SLIDE_MAX,
     DEFAULT_SCALE_WIDTH_MIN, DEFAULT_SCALE_WIDTH_MAX,
     _N_PROBE_ROUNDS, _K_PROBE, _BETA_PROBE, _BETA_FLOOR,
+    _GAMMA_AUTO_C, _GAMMA_AUTO_MIN, _GAMMA_AUTO_MAX,
+    DEFAULT_N_ROUNDS, DEFAULT_N_ROUNDS_AUTO_MAX,
+    GATE_N_BINS, GATE_CUM_FRAC, GATE_DF_THRESH, GATE_N_WINDOWS, GATE_N_CONSEC, GATE_MIN_CT,
 )
-from hifuku.diagnostics import log_done, log_probe, log_run, log_warmup
+from hifuku.convergence import ConvergenceGate
+from hifuku.diagnostics import log_convergence_gate, log_done, log_probe, log_run, log_warmup
 from hifuku.substitution import EigenDecomp
 
 _RESCALE_THRESHOLD_F32 = numba.float32(_RESCALE_THRESHOLD)
@@ -2112,7 +2116,7 @@ def run_chains(
     ct: ChainTrees,
     anchor: AnchorTree,
     model: EigenDecomp,
-    n_rounds: int,
+    n_rounds: "int | str",
     K: int,
     n_bins: int,
     s_min: float,
@@ -2134,6 +2138,8 @@ def run_chains(
     beta: "float | np.ndarray" = 1.0,
     deposit_scale: "float | np.ndarray" = 1.0,
     warmup: Literal["adaptive", "none"] = "none",
+    gamma: "Union[float, str, None]" = None,
+    max_rounds: int = DEFAULT_N_ROUNDS_AUTO_MAX,
 ) -> dict:
     """
     Run M chains for n_rounds × K steps under well-tempered metadynamics.
@@ -2183,6 +2189,13 @@ def run_chains(
                          The probe uses _N_PROBE_ROUNDS × _K_PROBE steps at
                          _BETA_PROBE; it advances chain state but is not stored
                          in the trajectory arrays.
+    gamma              : well-tempered bias factor (float > 1), 'auto', or None.
+                         None (default): use delta_T as passed.
+                         float: compute delta_T = kB_T * (gamma - 1), overriding
+                           the passed delta_T.
+                         'auto': infer gamma from the probe's sigma_logL using
+                           gamma = 1 + _GAMMA_AUTO_C * sigma_logL^2 / kB_T, then
+                           derive delta_T accordingly.  Requires warmup='adaptive'.
 
     Returns
     -------
@@ -2216,6 +2229,15 @@ def run_chains(
     if record_mode not in ("SCALARS", "TREES", "FULL"):
         raise ValueError(f"record_mode must be SCALARS/TREES/FULL; got {record_mode!r}")
 
+    _is_auto = isinstance(n_rounds, str)
+    if _is_auto:
+        if n_rounds != "auto":
+            raise ValueError(f"n_rounds must be a positive int or 'auto'; got {n_rounds!r}")
+        if record_mode != "SCALARS":
+            raise ValueError("n_rounds='auto' requires record_mode='SCALARS'")
+    _n_sched = DEFAULT_N_ROUNDS if _is_auto else int(n_rounds)
+    _n_alloc = max_rounds       if _is_auto else int(n_rounds)
+
     use_record = record_mode in ("TREES", "FULL")
     if not use_record:
         _kstep = kstep_kernel_dna if model.n_states == 4 else kstep_kernel_aa
@@ -2232,14 +2254,35 @@ def run_chains(
     delta_s = (s_max - s_min) / n_bins
     thinning_t = (DEFAULT_THINNING_SMALL if n_leaves <= DEFAULT_THINNING_LEAF_THRESHOLD
                   else DEFAULT_THINNING_LARGE)
-    _n_adapt = n_rounds if n_adapt_rounds < 0 else n_adapt_rounds
+    _n_adapt = _n_alloc if n_adapt_rounds < 0 else n_adapt_rounds
+
+    # Resolve effective delta_T from the gamma parameter.
+    # gamma=None: use caller-supplied delta_T as-is (backward compat).
+    # gamma=float: compute delta_T from gamma, overriding the passed value.
+    # gamma='auto': placeholder until probe; requires warmup='adaptive'.
+    if gamma is None:
+        _delta_T = delta_T
+        _gamma_mode = "manual"
+        _gamma_used = 1.0 + delta_T / kB_T
+    elif isinstance(gamma, (int, float)):
+        _gamma_used = float(gamma)
+        _delta_T = kB_T * (_gamma_used - 1.0)
+        _gamma_mode = "manual"
+    elif gamma == "auto":
+        if warmup != "adaptive":
+            raise ValueError("gamma='auto' requires warmup='adaptive'")
+        _delta_T = delta_T  # placeholder; updated after probe
+        _gamma_mode = "auto"
+        _gamma_used = 1.0 + delta_T / kB_T  # placeholder
+    else:
+        raise ValueError(f"gamma must be a float, 'auto', or None; got {gamma!r}")
 
     # Normalize beta / deposit_scale to per-round arrays
     _beta_arr = np.broadcast_to(
-        np.atleast_1d(np.asarray(beta, dtype=np.float64)), (n_rounds,)
+        np.atleast_1d(np.asarray(beta, dtype=np.float64)), (_n_alloc,)
     ).copy()
     _ds_arr = np.broadcast_to(
-        np.atleast_1d(np.asarray(deposit_scale, dtype=np.float64)), (n_rounds,)
+        np.atleast_1d(np.asarray(deposit_scale, dtype=np.float64)), (_n_alloc,)
     ).copy()
 
     # Adaptation tracks the beta=1 optimum; effective widths are scaled by 1/sqrt(beta)
@@ -2270,9 +2313,9 @@ def run_chains(
     d_bias_snapshot = cuda.device_array(n_bins, dtype=np.float64)
 
     # Output trajectory storage (host)
-    traj_s = np.empty((M, n_rounds, K), dtype=np.float64)
-    traj_log_L = np.empty((M, n_rounds, K), dtype=np.float64)
-    traj_bias = np.empty((M, n_rounds, K), dtype=np.float64)
+    traj_s = np.empty((M, _n_alloc, K), dtype=np.float64)
+    traj_log_L = np.empty((M, _n_alloc, K), dtype=np.float64)
+    traj_bias = np.empty((M, _n_alloc, K), dtype=np.float64)
 
     d_out_s = cuda.device_array((M, K), dtype=np.float64)
     d_out_log_L = cuda.device_array((M, K), dtype=np.float64)
@@ -2363,10 +2406,29 @@ def run_chains(
         _sigma_logL = float(_dlogL_pr.std())  if _dlogL_pr.size > 0 else 1.0
         _delta_s_mu = float(_ds_pr.mean())    if _ds_pr.size  > 0 else 1e-3
 
+        # Infer gamma from probe when gamma='auto'.
+        if gamma == "auto":
+            _gamma_used = float(np.clip(
+                1.0 + _GAMMA_AUTO_C * _sigma_logL**2 / kB_T,
+                _GAMMA_AUTO_MIN, _GAMMA_AUTO_MAX,
+            ))
+            _delta_T = kB_T * (_gamma_used - 1.0)
+
         # Derive schedule and override the caller-supplied beta/deposit_scale arrays.
+        # Use _n_sched (the configured target, not the auto-max) so warmup length
+        # scales with the expected run budget rather than the safety cap.
         _beta_arr, _ds_arr = _derive_warmup_schedule(
-            n_rounds, K, _sigma_logL, _delta_s_mu, sigma_G, kB_T,
+            _n_sched, K, _sigma_logL, _delta_s_mu, sigma_G, kB_T,
         )
+        # Extend schedule to _n_alloc if it's longer (auto mode): keep production
+        # values (beta=1, deposit_scale=1) for any rounds beyond _n_sched.
+        if _n_alloc > _n_sched:
+            _beta_arr = np.concatenate([
+                _beta_arr, np.ones(_n_alloc - _n_sched, dtype=np.float64)
+            ])
+            _ds_arr = np.concatenate([
+                _ds_arr, np.ones(_n_alloc - _n_sched, dtype=np.float64)
+            ])
 
         # Recover derived phase lengths from the schedule for probe_stats.
         _n_warmup_derived = int(np.sum(_ds_arr == 0.0))
@@ -2379,6 +2441,9 @@ def run_chains(
             "beta_warmup":  _beta_warmup_used,
             "n_warmup":     _n_warmup_derived,
             "n_ramp":       _n_ramp_derived,
+            "gamma_used":   _gamma_used,
+            "delta_T_used": _delta_T,
+            "gamma_mode":   _gamma_mode,
             "probe_logL":   _ph_logL,
             "probe_s":      _ph_s,
         }
@@ -2390,10 +2455,27 @@ def run_chains(
             n_ramp=_n_ramp_derived,
             n_rounds=n_rounds,
             beta_floor=_BETA_FLOOR,
+            gamma_used=_gamma_used,
+            delta_T_used=_delta_T,
+            gamma_mode=_gamma_mode,
         )
 
+    # Convergence gate (initialized after probe so delta_T is final)
+    _gate_bins = np.linspace(s_min, s_max, GATE_N_BINS + 1)
+    _gate = ConvergenceGate(
+        bin_edges=_gate_bins,
+        delta_T=_delta_T,
+        n_windows=GATE_N_WINDOWS,
+        cum_frac=GATE_CUM_FRAC,
+        df_thresh=GATE_DF_THRESH,
+        n_consec=GATE_N_CONSEC,
+        min_ct=GATE_MIN_CT,
+    )
+    _gate_triggered_at: "int | None" = None  # absolute round index (0-indexed)
+    _prod_round_idx: int = 0
+
     # Diagnostic tracking state
-    _log_interval  = max(1, n_rounds // 10)
+    _log_interval  = max(1, _n_sched // 10)
     _warmup_end    = _n_warmup_derived
     _ramp_end      = _n_warmup_derived + _n_ramp_derived
     _prev_vmax     = 0.0
@@ -2401,8 +2483,9 @@ def run_chains(
     _prev_chk_rnd  = -1
     _chk_accept    = 0
     _chk_total     = 0
+    _n_actual      = _n_alloc  # updated on early break
 
-    for rnd in range(n_rounds):
+    for rnd in range(_n_alloc):
         beta_r         = float(_beta_arr[rnd])
         deposit_scale_r = float(_ds_arr[rnd])
 
@@ -2443,7 +2526,7 @@ def run_chains(
                 np.int32(n_leaves), np.int32(n_nodes),
                 np.int32(n_internal), np.int32(n_patterns),
                 np.float64(sigma_eff), np.float64(scale_width_eff),
-                np.float64(delta_T), np.float64(kB_T), np.float64(beta_r),
+                np.float64(_delta_T), np.float64(kB_T), np.float64(beta_r),
                 d_move_accept_cnt, d_move_total_cnt,
             )
         else:
@@ -2469,7 +2552,7 @@ def run_chains(
                 np.int32(n_leaves), np.int32(n_nodes),
                 np.int32(n_internal), np.int32(n_patterns),
                 np.float64(sigma_eff), np.float64(scale_width_eff),
-                np.float64(delta_T), np.float64(kB_T), np.float64(beta_r),
+                np.float64(_delta_T), np.float64(kB_T), np.float64(beta_r),
                 np.int32(1 if record_mode == "TREES" else 2),
                 np.int32(thinning_t),
                 d_accept_cnt,
@@ -2513,7 +2596,7 @@ def run_chains(
                 d_bias_grid, d_bias_snapshot, d_out_s,
                 np.int32(M), np.int32(K),
                 np.int32(n_bins), np.float64(s_min), np.float64(delta_s),
-                np.float64(sigma_G), np.float64(delta_T), np.float64(kB_T),
+                np.float64(sigma_G), np.float64(_delta_T), np.float64(kB_T),
                 np.float64(deposit_scale_r),
             )
             cuda.synchronize()
@@ -2523,11 +2606,25 @@ def run_chains(
         traj_log_L[:, rnd, :] = d_out_log_L.copy_to_host()
         traj_bias[:, rnd, :] = d_out_bias.copy_to_host()
 
+        # Convergence gate: check every production round
+        if rnd >= _ramp_end:
+            _gate.update(
+                traj_s[:, rnd, :].reshape(-1),
+                traj_bias[:, rnd, :].reshape(-1),
+            )
+            if _gate.check(_prod_round_idx) and _gate_triggered_at is None:
+                _gate_triggered_at = rnd
+                log_convergence_gate(rnd + 1, _n_sched, _gate.stats(), halt=_is_auto)
+                if _is_auto:
+                    _n_actual = rnd + 1
+                    break
+            _prod_round_idx += 1
+
         # Accumulate accepts for the checkpoint window
         _chk_accept += int(h_accept_rnd.sum())
         _chk_total  += int(h_total_rnd.sum())
 
-        if (rnd + 1) % _log_interval == 0 or rnd == n_rounds - 1:
+        if (rnd + 1) % _log_interval == 0 or rnd == _n_alloc - 1:
             _curr_s     = traj_s[:, rnd, -1]   # (M,) end-of-round chain positions
             _mean_s     = float(np.mean(_curr_s))
             _std_s      = float(np.std(_curr_s))
@@ -2540,7 +2637,7 @@ def run_chains(
             if rnd < _warmup_end:
                 log_warmup(rnd + 1, n_rounds, _mean_s, _std_s, _ds_per_rnd, sigma_G)
             else:
-                log_run(rnd + 1, n_rounds, _mean_s, _std_s, _delta_vmax, _acc_rate, kB_T, sigma_G)
+                log_run(rnd + 1, _n_sched, _mean_s, _std_s, _delta_vmax, _acc_rate, kB_T, sigma_G)
 
             _prev_vmax    = _curr_vmax
             _prev_mean_s  = _mean_s
@@ -2559,7 +2656,7 @@ def run_chains(
                 for j in range(n_saved):
                     all_acc_trees.append(trees_host[chain_m, j])
                     step_in_round = int(steps_host[chain_m, j])
-                    flat_idx = chain_m * n_rounds * K + rnd * K + step_in_round
+                    flat_idx = chain_m * _n_alloc * K + rnd * K + step_in_round
                     all_acc_indices.append(flat_idx)
 
             if record_mode == "FULL":
@@ -2570,9 +2667,15 @@ def run_chains(
                         all_prop_trees.append(prop_host[chain_m, step_k])
                         all_rng_states.append(rng_host[chain_m, step_k])
 
+    # Truncate trajectory arrays if the run terminated early
+    if _n_actual < _n_alloc:
+        traj_s     = traj_s[:, :_n_actual, :].copy()
+        traj_log_L = traj_log_L[:, :_n_actual, :].copy()
+        traj_bias  = traj_bias[:, :_n_actual, :].copy()
+
     _final_bias_grid = d_bias_grid.copy_to_host()
     log_done(
-        n_rounds=n_rounds,
+        n_rounds=_n_actual,
         s_min_obs=float(traj_s[:, -1, -1].min()),
         s_max_obs=float(traj_s[:, -1, -1].max()),
         vmax=float(_final_bias_grid.max()),
@@ -2583,10 +2686,17 @@ def run_chains(
         "traj_s": traj_s,
         "traj_log_L": traj_log_L,
         "traj_bias": traj_bias,
-        "move_accept_counts": cumul_accept,   # int64 (M, _N_MOVE_TYPES)
-        "move_total_counts": cumul_total,     # int64 (M, _N_MOVE_TYPES)
+        "move_accept_counts": cumul_accept,
+        "move_total_counts": cumul_total,
         "sigma_slide_final": sigma_adapted,
         "scale_width_final": scale_width_adapted,
+        "gamma_used": _gamma_used,
+        "delta_T_used": _delta_T,
+        "gamma_mode": _gamma_mode,
+        "gate_triggered":     _gate.triggered,
+        "gate_trigger_round": _gate_triggered_at if _gate_triggered_at is not None else -1,
+        "gate_stats":         _gate.stats(),
+        "n_rounds_actual":    _n_actual,
     }
     if _probe_stats is not None:
         result["probe_stats"] = _probe_stats

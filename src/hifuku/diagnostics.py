@@ -131,6 +131,21 @@ def _c_std_s(v: float, sigma_G: float) -> str:
     return _green(s)
 
 
+def _c_gamma(gamma: float, gamma_mode: str) -> str:
+    """Well-tempered bias factor gamma.
+
+    auto (probe-inferred): always green with [auto] tag.
+    manual: green in [5, 500]; yellow outside that range.
+    """
+    s = f"{gamma:.1f}"
+    tag = " [auto]" if gamma_mode == "auto" else ""
+    if gamma_mode == "auto":
+        return _green(f"{s}{tag}")
+    if 5.0 <= gamma <= 500.0:
+        return _green(f"{s}{tag}")
+    return _yellow(f"{s}{tag}")
+
+
 def _c_delta_mean_s(v: float) -> str:
     """Signed per-round change in mean chain position (warmup phase).
 
@@ -203,11 +218,14 @@ def log_startup(
     cuda_driver: str,
     M: int,
     K: int,
-    n_rounds: int,
+    n_rounds: "int | str",
     record_mode: str,
 ) -> None:
     """Emit one-time run description: data, hardware, and parameters."""
-    total = M * K * n_rounds
+    if isinstance(n_rounds, int):
+        total_str = f"{M * K * n_rounds:,} steps"
+    else:
+        total_str = "auto-halt"
     _emit(
         f"Alignment:  {Path(alignment_path).name}"
         f"  ({n_taxa} taxa · {n_sites} sites · {n_patterns} patterns)"
@@ -219,7 +237,7 @@ def log_startup(
     _emit(f"GPU:        {gpu_name}  (driver {cuda_driver})")
     _emit(
         f"Run:        M={M}  K={K}  n_rounds={n_rounds}"
-        f"  record={record_mode}  ({total:,} steps)"
+        f"  record={record_mode}  ({total_str})"
     )
 
 
@@ -231,8 +249,11 @@ def log_probe(
     n_ramp: int,
     n_rounds: int,
     beta_floor: float,
+    gamma_used: float = 5.0,
+    delta_T_used: float = 4.0,
+    gamma_mode: str = "manual",
 ) -> None:
-    """Emit probe results: landscape rugosity and derived warmup schedule."""
+    """Emit probe results: landscape rugosity, derived warmup schedule, and inferred gamma."""
     prod = n_rounds - n_warmup - n_ramp
     _emit(
         f"Probe:      σ_logL={_c_sigma_logL(sigma_logL)}"
@@ -241,6 +262,7 @@ def log_probe(
         f"  warmup={_c_n_warmup(n_warmup, n_rounds)}r"
         f"  ramp={n_ramp}r"
         f"  prod={prod}r"
+        f"  γ={_c_gamma(gamma_used, gamma_mode)}"
     )
 
 
@@ -293,4 +315,28 @@ def log_done(
         f"Done    {n_rounds:{w}}/{n_rounds}"
         f"  s=[{s_min_obs:.3f},{s_max_obs:.3f}]"
         f"  Vmax={vmax:.1f} nat"
+    )
+
+
+def log_convergence_gate(
+    round_1indexed: int,
+    n_rounds_sched: "int | str",
+    gate_stats: dict,
+    halt: bool,
+) -> None:
+    """Emit convergence gate trigger notification.
+
+    Parameters
+    ----------
+    round_1indexed  : 1-indexed absolute round number where the gate fired.
+    n_rounds_sched  : configured n_rounds target (int or 'auto').
+    gate_stats      : dict returned by ConvergenceGate.stats().
+    halt            : True when the run will halt here (n_rounds='auto').
+    """
+    df   = gate_stats.get("df_max_final", float("nan"))
+    mode = "HALT" if halt else "INFO"
+    tag  = _green(f"[GATE {mode}]") if halt else f"[GATE {mode}]"
+    _emit(
+        f"{tag}  convergence gate at round {round_1indexed}/{n_rounds_sched}"
+        f"  ΔF_max={df:.3f} nat"
     )

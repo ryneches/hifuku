@@ -123,9 +123,9 @@ class TestLikelihoodField:
         assert f.n_steps == 4
         assert f.seed == 7
 
-    def test_v3_schema_version(self, tmp_path):
+    def test_v5_schema_version(self, tmp_path):
         f = _tiny_field(tmp_path)
-        assert f.schema_version == 3
+        assert f.schema_version == 5
 
     def test_v2_M_K_n_rounds(self, tmp_path):
         f = _tiny_field(tmp_path)
@@ -201,13 +201,13 @@ class TestSaveLoad:
             assert "bias_grid" in hf
             assert "namespace" in hf
 
-    def test_schema_version_attr_v2(self, tmp_path):
+    def test_schema_version_attr_v5(self, tmp_path):
         import h5py
         f = _tiny_field(tmp_path)
         path = tmp_path / "field.h5"
         save_field(f, path)
         with h5py.File(path, "r") as hf:
-            assert int(hf.attrs["schema_version"]) == 3
+            assert int(hf.attrs["schema_version"]) == 5
 
     def test_v2_M_K_n_rounds_attrs(self, tmp_path):
         import h5py
@@ -253,7 +253,7 @@ class TestSaveLoad:
         path = tmp_path / "field.h5"
         save_field(f, path)
         g = load_field(path)
-        assert g.schema_version == 3
+        assert g.schema_version == 5
 
     def test_roundtrip_M_K_n_rounds(self, tmp_path):
         f = _tiny_field(tmp_path)

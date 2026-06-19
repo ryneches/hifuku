@@ -14,11 +14,12 @@ Two LikelihoodField objects are commensurable iff their `taxon_names` lists are
 identical (same order, same taxa). Downstream joint analysis must verify this
 before mixing embedding coordinates across fields.
 
-Serialization format: HDF5 schema v3
+Serialization format: HDF5 schema v5
 --------------------------------------
 /
-├── attrs: schema_version=3, M, K, n_rounds, record_mode, warmup_mode, seed,
-│          alignment_path, ref_tree_path, n_global, n_pairs, n_samples
+├── attrs: schema_version=5, M, K, n_rounds, record_mode, warmup_mode, gamma_mode,
+│          convergence_triggered, trigger_round,
+│          seed, alignment_path, ref_tree_path, n_global, n_pairs, n_samples
 ├── namespace/
 │   ├── taxon_names   (variable-length UTF-8 strings)
 │   └── alignment_labels (variable-length UTF-8 strings)
@@ -181,6 +182,11 @@ class LikelihoodField:
     # v3 additions with defaults for backward compatibility
     warmup_mode: str = "none"
     warmup_probe_stats: Optional[dict] = None
+    # v4 additions with defaults for backward compatibility
+    gamma_mode: str = "manual"
+    # v5 additions with defaults for backward compatibility
+    convergence_triggered: bool = False
+    trigger_round: int = -1
 
     # Legacy aliases
     @property
@@ -338,7 +344,7 @@ def run_field(
     n_bias_bins: int = DEFAULT_N_BIAS_BINS,
     sigma: float = DEFAULT_SIGMA_G,
     w: float = 1.0,
-    gamma: float = DEFAULT_GAMMA,
+    gamma: "Union[float, str]" = DEFAULT_GAMMA,
     kT: float = DEFAULT_KBT,
     # Move parameters
     move_probs: tuple = (0.35, 0.25, 0.25, 0.15),
@@ -406,7 +412,14 @@ def run_field(
     alignment_labels = list(aln.index.labels)
 
     _sigma_G = sigma_G if sigma_G is not None else sigma
-    _delta_T = kT * (gamma - 1.0)
+    # When gamma='auto', delta_T is inferred inside run_chains from the probe;
+    # pass DEFAULT_DELTA_T as a probe-phase placeholder (V≈0 during probe so
+    # the exact value does not affect acceptance).
+    from hifuku.constants import DEFAULT_DELTA_T
+    if isinstance(gamma, str) and gamma == "auto":
+        _delta_T = DEFAULT_DELTA_T
+    else:
+        _delta_T = kT * (float(gamma) - 1.0)
 
     if device == "cuda":
         return _run_field_gpu(
@@ -415,7 +428,7 @@ def run_field(
             _M, K, _n_rounds, seed, record_mode,
             s_max, n_bias_bins, _sigma_G, _delta_T, kT,
             scale_width, slide_sigma, fe_n_bins,
-            beta, deposit_scale, warmup,
+            beta, deposit_scale, warmup, gamma,
         )
     else:
         return _run_field_cpu(
@@ -592,7 +605,7 @@ def _run_field_cpu(
         n_rounds=n_steps,
         seed=seed,
         chain_id=chain_id_arr,
-        schema_version=3,
+        schema_version=5,
         provenance=_collect_provenance(),
         record_mode=record_mode,
         accepted_trees=accepted_trees,
@@ -609,7 +622,7 @@ def _run_field_gpu(
     M, K, n_rounds, seed, record_mode,
     s_max, n_bias_bins, sigma_G, delta_T, kT,
     scale_width, slide_sigma, fe_n_bins,
-    beta, deposit_scale, warmup="none",
+    beta, deposit_scale, warmup="none", gamma=None,
 ) -> LikelihoodField:
     """GPU-path metadynamics loop using the three-kernel run_chains()."""
     from hifuku.anchor_tree import AnchorTree
@@ -661,20 +674,26 @@ def _run_field_gpu(
         beta=beta,
         deposit_scale=deposit_scale,
         warmup=warmup,
+        gamma=gamma,
     )
+
+    _n_actual_rounds = result["traj_s"].shape[1]
 
     traj_s = result["traj_s"].reshape(-1)
     traj_logL = result["traj_log_L"].reshape(-1)
     traj_bias = result["traj_bias"].reshape(-1)
-    n_total = len(traj_s)
 
-    chain_id_arr = np.repeat(np.arange(M, dtype=np.int32), n_rounds * K)
+    chain_id_arr = np.repeat(np.arange(M, dtype=np.int32), _n_actual_rounds * K)
 
     flat_logL = result["traj_log_L"].reshape(M, -1)
-    flat_acc = np.zeros((M, n_rounds * K), dtype=bool)
+    flat_acc = np.zeros((M, _n_actual_rounds * K), dtype=bool)
     flat_acc[:, 0] = False
     flat_acc[:, 1:] = np.abs(np.diff(flat_logL, axis=1)) > 1e-10
     acc_arr = flat_acc.reshape(-1)
+
+    # Gate stats
+    _gate_triggered = bool(result.get("gate_triggered", False))
+    _trigger_round = int(result.get("gate_trigger_round", -1))
 
     # Assemble TREES/FULL extras from run_chains result
     accepted_trees = result.get("accepted_trees")      # None for SCALARS
@@ -682,15 +701,27 @@ def _run_field_gpu(
     proposed_trees = result.get("proposed_trees")      # None for SCALARS/TREES
     rng_states = result.get("rng_states")              # None for SCALARS/TREES
 
+    # Extract actual delta_T and gamma used (may differ from input when gamma='auto').
+    _actual_delta_T = float(result.get("delta_T_used", delta_T))
+    _actual_gamma = float(result.get("gamma_used", 1.0 + delta_T / kT))
+    _gamma_mode = str(result.get("gamma_mode", "manual"))
+
     # Extract scalar probe stats (drop large arrays; not needed for analysis)
     _raw_probe = result.get("probe_stats")
     warmup_probe_stats = None
     if _raw_probe is not None:
-        warmup_probe_stats = {
-            k: float(_raw_probe[k]) if k not in ("n_warmup", "n_ramp") else int(_raw_probe[k])
-            for k in ("sigma_logL", "delta_s_mean", "beta_warmup", "n_warmup", "n_ramp")
-            if k in _raw_probe
-        }
+        _int_keys = ("n_warmup", "n_ramp")
+        _str_keys = ("gamma_mode",)
+        warmup_probe_stats = {}
+        for k in ("sigma_logL", "delta_s_mean", "beta_warmup", "n_warmup", "n_ramp",
+                  "gamma_used", "delta_T_used"):
+            if k in _raw_probe:
+                warmup_probe_stats[k] = (
+                    int(_raw_probe[k]) if k in _int_keys else float(_raw_probe[k])
+                )
+        for k in _str_keys:
+            if k in _raw_probe:
+                warmup_probe_stats[k] = str(_raw_probe[k])
 
     leaf_names_out = list(ref_tree.names[:ref_tree.n_leaves])
 
@@ -716,10 +747,10 @@ def _run_field_gpu(
     )
     bias_obj = BiasGrid(
         s_min=0.0, s_max=s_max, n_bins=n_bias_bins,
-        sigma=sigma_G, w=1.0, gamma=1.0 + delta_T / kT, kT=kT,
+        sigma=sigma_G, w=1.0, gamma=_actual_gamma, kT=kT,
     )
     bias_obj._values[:] = bias_grid_values
-    wts = tiwary_weights(combined_traj, kT=kT, delta_T=delta_T)
+    wts = tiwary_weights(combined_traj, kT=kT, delta_T=_actual_delta_T)
     fe_centers, fe_values = free_energy_profile(
         combined_traj, bias_obj, n_bins=fe_n_bins, kT=kT,
         s_min=0.0, s_max=float(combined_traj.s_history.max()) * 1.05,
@@ -742,10 +773,10 @@ def _run_field_gpu(
         ref_tree_path=ref_tree_path,
         M=M,
         K=K,
-        n_rounds=n_rounds,
+        n_rounds=_n_actual_rounds,
         seed=seed,
         chain_id=chain_id_arr,
-        schema_version=3,
+        schema_version=5,
         provenance=_prov,
         record_mode=record_mode,
         accepted_trees=accepted_trees,
@@ -755,6 +786,9 @@ def _run_field_gpu(
         rng_states=rng_states,
         warmup_mode=warmup,
         warmup_probe_stats=warmup_probe_stats,
+        gamma_mode=_gamma_mode,
+        convergence_triggered=_gate_triggered,
+        trigger_round=_trigger_round,
     )
 
 
@@ -780,8 +814,8 @@ def save_field(
     """
     path = Path(path)
     with h5py.File(path, "w") as f:
-        # Root attributes (v3)
-        f.attrs["schema_version"] = 3
+        # Root attributes (v5)
+        f.attrs["schema_version"] = 5
         f.attrs["alignment_path"] = field.alignment_path
         f.attrs["ref_tree_path"] = field.ref_tree_path
         f.attrs["M"] = field.M
@@ -790,6 +824,9 @@ def save_field(
         f.attrs["seed"] = field.seed
         f.attrs["record_mode"] = field.record_mode
         f.attrs["warmup_mode"] = field.warmup_mode
+        f.attrs["gamma_mode"] = field.gamma_mode
+        f.attrs["convergence_triggered"] = int(field.convergence_triggered)
+        f.attrs["trigger_round"] = field.trigger_round
         f.attrs["n_global"] = field.n_global
         f.attrs["n_pairs"] = field.n_pairs
         f.attrs["n_samples"] = field.n_samples
@@ -902,6 +939,9 @@ def load_field(path: Union[str, Path]) -> LikelihoodField:
             chain_id = f["samples/chain_id"][:]
 
         warmup_mode = str(f.attrs.get("warmup_mode", "none"))
+        gamma_mode = str(f.attrs.get("gamma_mode", "manual"))
+        convergence_triggered = bool(int(f.attrs.get("convergence_triggered", 0)))
+        trigger_round = int(f.attrs.get("trigger_round", -1))
 
         provenance = None
         if "provenance" in f:
@@ -967,4 +1007,7 @@ def load_field(path: Union[str, Path]) -> LikelihoodField:
             rng_states=rng_states,
             warmup_mode=warmup_mode,
             warmup_probe_stats=warmup_probe_stats,
+            gamma_mode=gamma_mode,
+            convergence_triggered=convergence_triggered,
+            trigger_round=trigger_round,
         )

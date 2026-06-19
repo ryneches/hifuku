@@ -17,6 +17,7 @@ def _():
     import numpy as np
     import matplotlib.pyplot as plt
     import matplotlib.gridspec as gridspec
+    plt.rcParams["figure.dpi"] = 200
     import subprocess
     import polars as pl
     from pathlib import Path
@@ -52,13 +53,13 @@ def _(Path):
     # GPU metadynamics parameters
     DEVICE      = "cuda"   # 'cpu' or 'cuda'
     RECORD_MODE = "TREES"  # 'SCALARS', 'TREES', or 'FULL'
-    M           = 32       # chains; use 256 for production (saturates GB10 SMs)
+    M           = 256      # chains; use 256 for production (saturates GB10 SMs)
     K           = 100      # steps per round (amortizes per-sync overhead)
-    N_ROUNDS    = 50       # rounds per chain; use 200 for production
+    N_ROUNDS    = 50       # rounds per chain; use 200 for production, or
+                           # 'auto' (CUDA + SCALARS only) to halt at gate trigger
     # Bias grid
-    GAMMA       = 10       # Well-tempered bias factor; delta_T = kT*(gamma-1) is always derived
-                           # 500 froze bias in round 0 before the deposit /M fix; 10 is a
-                           # reasonable development value (delta_T=9 nat fills basins over ~10r)
+    GAMMA       = "auto"   # 'auto': infer gamma from probe (gamma = 1 + 2*sigma_logL^2/kT);
+                           # pass a float to override (e.g. 10.0 for delta_T=9 nat)
     SIGMA_G     = 0.2      # Gaussian deposition width
     KBT         = 1.0      # temperature in logL units
 
@@ -445,148 +446,266 @@ def _(mo):
 
     $$V(s,\infty) = -\!\left(1 - \tfrac{1}{\gamma}\right) F(s),$$
 
-    where γ is the well-tempered parameter.  Until that limit is approached,
-    the Tiwary–Parrinello weights used to recover the unbiased F(s)
-    ([Tiwary & Parrinello 2015](https://doi.org/10.1021/jp504920s))
-    carry systematic error: the reweighted likelihood surface plotted in Q2a
-    is only reliable once the bias has converged.
+    where γ is the well-tempered parameter.
 
-    **Burn-in.** The first half of the trajectory is treated as burn-in and
-    discarded from the convergence estimate.  Early samples carry near-zero
-    TW weights because the bias was small when they were collected; including
-    them would contaminate the weighted histograms and inflate ΔF spuriously.
-    The diagnostic uses only the last half of the trajectory, split into the
-    3rd quarter (Q3) and 4th quarter (Q4).  Both windows share a similar
-    accumulated bias, so their TW-weight distributions are comparable and the
-    ΔF estimate is honest.
+    **The bias never plateaus,** which is a common misconception.  The
+    exact WTM solution for the peak bias over production rounds t is
 
-    **Q3/Q4 ΔF_max test.** F(s) is estimated independently from Q3 and Q4
-    and ΔF_max = max_s |F_Q3(s) − F_Q4(s)| is reported over bins where both
-    windows have adequate weighted coverage.  A threshold of ΔF_max < 1 nat
-    is the convergence gate; values above 2 nat indicate the run should be
-    extended.  The grey band in each left panel is the |ΔF| envelope.
+    $$V_\text{max}(t) \approx \delta T \ln\!\left(1 + \tfrac{t}{\tau}\right),$$
 
-    **Bias saturation trace.** The per-step mean bias (right panels) should
-    level off into a noisy plateau at convergence.  A strictly linear trend
-    in the last quarter means the well-tempered suppression has not yet kicked
-    in: each new deposition still adds roughly the same amount of bias rather
-    than the exponentially decaying increments expected near convergence.
-    Burn-in (Q1+Q2) and the two comparison windows (Q3, Q4) are marked.
+    where δT = k_B T (γ − 1) is the well-tempered temperature offset.  This
+    logarithmic growth continues indefinitely; saturation would require
+    infinite time.  Convergence means the *shape* of V(s) has locked in to
+    −(1 − 1/γ) F(s), not that V_max has stopped growing.
+
+    **Convergence gate** — the halt criterion is the free energy agreement
+    test below.  The log model fit is shown as a diagnostic statistic only.
+
+    *Log model diagnostic.*  The peak bias V_max per production round is fit
+    to δT · ln(1 + t/τ).  The fitted amplitude A and coefficient of
+    determination R² are reported in the right panels.  A ≈ δT (within ~25 %)
+    indicates the bias is accumulating at the expected WTM rate; A ≪ δT can
+    flag a stuck sampler or a landscape that is flatter than the probe
+    suggested.  This statistic does not block the convergence trigger.
+
+    *Convergence gate — density-masked late-window free energy agreement.*
+    The production trajectory is split into four equal time windows.  F(s) is
+    estimated independently from each window using Tiwary–Parrinello
+    reweighting ([Tiwary & Parrinello 2015](https://doi.org/10.1021/jp504920s)).
+    ΔF_max between windows 3 and 4 is the gate quantity; a value below 2 nat
+    indicates that the reweighted free energy profile is no longer drifting.
+    The comparison is restricted to the *informative bins* — those covering
+    90 % of the TW-weighted probability mass, ranked highest-density first.
+    This prevents sparsely visited tail bins, which carry large per-window
+    sampling noise but negligible influence on the inferred likelihood surface,
+    from producing false failures.
+
+    **Convergence trigger.**  The gate is evaluated retroactively at each
+    production round using only data accumulated up to that round.  The first
+    round at which the gate passes for three consecutive checks is the
+    convergence trigger, shown as a dashed green vertical line in the right
+    panels.  With N_ROUNDS='auto' the simulation halts at that round; with a
+    fixed N_ROUNDS the trigger is reported and the run continues.
 
     Multiple walkers accelerate convergence by depositing bias from different
     regions of CV space simultaneously
-    ([Raiteri et al. 2006](https://doi.org/10.1021/jp054359r));
-    the ΔF_max test is applied to the concatenated multi-walker trajectory.
+    ([Raiteri et al. 2006](https://doi.org/10.1021/jp054359r)).
     """)
     return
 
 
 @app.cell
 def _(GENE_SPECS, K, M, N_ROUNDS, gene_fields, mo, np, plt):
-    _THRESH_NAT  = 1.0   # convergence gate: ΔF_max must be below this
-    _NBINS       = 40
-    _MIN_CT      = 3     # minimum raw sample count per bin
-    _MIN_W_FRAC  = 1e-6  # minimum fraction of peak-bin TW weight
-    # Ghost-bin guard: early-run samples at large s can have near-zero TW
-    # weights (bias was tiny when they were collected) but pass the raw-count
-    # filter.  Their weighted density underflows to ~0 → F = -log(1e-300)
-    # ≈ 690 nat, creating a spurious ΔF spike.  Requiring each bin to carry
-    # at least _MIN_W_FRAC of the peak bin's total weight eliminates them.
+    from scipy.optimize import curve_fit as _curve_fit
 
-    def _fe_half(s_arr, w_arr, bins):
-        """TW-reweighted F(s) from one temporal half; shift so min = 0."""
-        _wh, _ = np.histogram(s_arr, bins=bins, weights=w_arr)
-        _ct, _ = np.histogram(s_arr, bins=bins)
-        _dx    = bins[1] - bins[0]
-        _dens  = _wh / (_wh.sum() * _dx + 1e-300)
-        _valid = (_ct >= _MIN_CT) & (_wh >= _wh.max() * _MIN_W_FRAC)
-        _F     = np.where(_valid, -np.log(_dens + 1e-300), np.nan)
-        _fmin  = np.nanmin(_F)
-        if np.isfinite(_fmin):
-            _F -= _fmin
-        return _F, _ct
+    _NBINS          = 40
+    _MIN_CT         = 5       # minimum raw sample count per bin
+    _CUM_FRAC       = 0.90    # TW-weighted mass fraction defining informative bins
+    _DF_THRESH      = 2.0     # density-masked ΔF_max gate (nat)
+    _N_WINDOWS      = 4       # time windows for F(s) snapshots
+    _N_CONSEC       = 3       # consecutive passing rounds to declare trigger
+    _A_DIAG_TOL     = 0.25    # soft visual indicator on log-model A/δT (diagnostic only)
+
+    _WIN_COLORS = ["#93c5fd", "#3b82f6", "#1d4ed8", "#1e3a8a"]
+    _WIN_LABELS = ["W1 (earliest)", "W2", "W3", "W4 (latest)"]
+
+    def _informative_mask(s_arr, w_arr, bins, cum_frac):
+        """Boolean mask: bins covering cum_frac of TW-weighted mass, highest-density first."""
+        wh, _ = np.histogram(s_arr, bins=bins, weights=w_arr)
+        total = wh.sum()
+        if total == 0:
+            return np.ones(len(bins) - 1, dtype=bool)
+        order  = np.argsort(wh)[::-1]
+        cumsum = np.cumsum(wh[order]) / total
+        n_keep = int(np.searchsorted(cumsum, cum_frac)) + 1
+        mask   = np.zeros(len(bins) - 1, dtype=bool)
+        mask[order[:n_keep]] = True
+        return mask
+
+    def _make_F(wh, ct, dx, mask):
+        """TW-reweighted F(s) from pre-aggregated histogram; shift so min = 0."""
+        dens  = wh / (wh.sum() * dx + 1e-300)
+        valid = (ct >= _MIN_CT) & mask
+        F     = np.where(valid, -np.log(dens + 1e-300), np.nan)
+        fmin  = np.nanmin(F)
+        if np.isfinite(fmin):
+            F -= fmin
+        return F
+
+    def _wtm_log(t, A, tau):
+        return A * np.log1p(t / tau)
 
     _names = [_n for _n, _, _ in GENE_SPECS]
     _fig, _axes = plt.subplots(len(_names), 2,
-                               figsize=(10, 3.5 * len(_names)),
-                               constrained_layout=True)
+                               figsize=(11, 3.5 * len(_names)),
+                               constrained_layout=True,
+                               squeeze=False)
 
     _gate = {}
 
     for _row, _name in enumerate(_names):
-        _fld    = gene_fields[_name]
-        _s      = _fld.s_history
-        _w      = _fld.weights
-        _bias   = _fld.bias_history   # flat (M × n_rounds × K), chain-major order
-        _n_rnd  = _fld.n_rounds       # rounds per chain
-        _n_wlk  = _fld.M             # chains
-        _K      = _fld.K              # steps per round
-        # Flag if cached file has different params than current config
-        _stale  = (_n_rnd != N_ROUNDS) or (_n_wlk != M) or (_K != K)
+        _fld   = gene_fields[_name]
+        _s     = _fld.s_history
+        _w     = _fld.weights
+        _bias  = _fld.bias_history
+        _nrnd  = _fld.n_rounds
+        _nwlk  = _fld.M
+        _K     = _fld.K
+        _rounds_ok = (N_ROUNDS == "auto") or (_nrnd == N_ROUNDS)
+        _stale = not _rounds_ok or (_nwlk != M) or (_K != K)
 
-        # Quarter boundaries: split the flat trajectory by sample count
-        _n_total = _fld.n_samples
-        _q2 = _n_total // 2          # end of burn-in / start of Q3
-        _q3 = 3 * _n_total // 4     # end of Q3 / start of Q4
+        _ps           = getattr(_fld, "warmup_probe_stats", None) or {}
+        _dT           = float(_ps.get("delta_T_used", 4.0))
+        _n_prod_start = int(_ps.get("n_warmup", 0)) + int(_ps.get("n_ramp", 0))
+        _n_prod       = max(1, _nrnd - _n_prod_start)
 
-        _bins = np.linspace(0, _s.max() * 1.02, _NBINS + 1)
-        _bc   = (_bins[:-1] + _bins[1:]) / 2
+        _s_cube   = _s.reshape(_nwlk, _nrnd, _K)
+        _w_cube   = _w.reshape(_nwlk, _nrnd, _K)
+        _b_cube   = _bias.reshape(_nwlk, _nrnd, _K)
+        _vmax_rnd = _b_cube.max(axis=(0, 2))  # (n_rounds,)
+        _v_prod   = _vmax_rnd[_n_prod_start:]
 
-        # Compare Q3 vs Q4 (both post-burn-in; similar bias distributions)
-        _F1, _ = _fe_half(_s[_q2:_q3], _w[_q2:_q3], _bins)
-        _F2, _ = _fe_half(_s[_q3:],    _w[_q3:],    _bins)
+        # Histogram bins and informative mask from full production range
+        _s_prod_all = _s_cube[:, _n_prod_start:, :].reshape(-1)
+        _w_prod_all = _w_cube[:, _n_prod_start:, :].reshape(-1)
+        _bins       = np.linspace(0, _s_prod_all.max() * 1.02, _NBINS + 1)
+        _bc         = (_bins[:-1] + _bins[1:]) / 2
+        _dx         = _bins[1] - _bins[0]
+        _mask_info  = _informative_mask(_s_prod_all, _w_prod_all, _bins, _CUM_FRAC)
 
-        _both  = np.isfinite(_F1) & np.isfinite(_F2)
-        _dF    = np.where(_both, np.abs(_F1 - _F2), np.nan)
-        _dFmax = float(np.nanmax(_dF)) if _both.any() else np.nan
-        _gate[_name] = _dFmax
-        _ok    = _dFmax < _THRESH_NAT
+        # Precompute per-round histograms (production only); aggregation is O(1) per window
+        _wh_prod = np.zeros((_n_prod, _NBINS))
+        _ct_prod = np.zeros((_n_prod, _NBINS), dtype=int)
+        for _r in range(_n_prod):
+            _sr = _s_cube[:, _n_prod_start + _r, :].reshape(-1)
+            _wr = _w_cube[:, _n_prod_start + _r, :].reshape(-1)
+            _wh_prod[_r], _ = np.histogram(_sr, bins=_bins, weights=_wr)
+            _ct_prod[_r], _ = np.histogram(_sr, bins=_bins)
 
-        # Left: F(s) Q3/Q4 comparison
+        # --- Final log model fit (all production rounds) ---
+        _t_rnd = np.arange(1, _n_prod + 1, dtype=float)
+        try:
+            _popt, _ = _curve_fit(_wtm_log, _t_rnd, _v_prod,
+                                  p0=[_dT, 3.0], maxfev=5000)
+            _A_fit, _tau_fit = float(_popt[0]), float(_popt[1])
+            _v_fit  = _wtm_log(_t_rnd, _A_fit, _tau_fit)
+            _ss_res = float(np.sum((_v_prod - _v_fit) ** 2))
+            _ss_tot = float(np.sum((_v_prod - _v_prod.mean()) ** 2))
+            _r2     = 1.0 - _ss_res / (_ss_tot + 1e-300)
+        except Exception:
+            _A_fit, _tau_fit, _r2 = _dT, 1.0, 0.0
+        # Soft visual indicator only; does not affect the convergence gate
+        _model_ok = abs(_A_fit - _dT) / (_dT + 1e-9) < _A_DIAG_TOL
+
+        # --- Final 4-window F(s) snapshots (all production rounds) ---
+        _w_len  = max(1, _n_prod // _N_WINDOWS)
+        _F_wins = []
+        for _wi in range(_N_WINDOWS):
+            _r0 = _wi * _w_len
+            _r1 = (_wi + 1) * _w_len if _wi < _N_WINDOWS - 1 else _n_prod
+            _wh_w = _wh_prod[_r0:_r1].sum(axis=0)
+            _ct_w = _ct_prod[_r0:_r1].sum(axis=0)
+            _F_wins.append(_make_F(_wh_w, _ct_w, _dx, _mask_info))
+
+        _F3, _F4    = _F_wins[2], _F_wins[3]
+        _both_late  = np.isfinite(_F3) & np.isfinite(_F4)
+        _dFmax_late = float(np.nanmax(np.abs(_F3 - _F4))) if _both_late.any() else np.nan
+        _profile_ok = np.isfinite(_dFmax_late) and (_dFmax_late < _DF_THRESH)
+
+        # --- Rolling gate: find first trigger round (Gate 2 only) ---
+        _gate_pass_r = [False] * _n_prod
+        for _r in range(_n_prod):
+            if _r + 1 < _N_WINDOWS:
+                continue
+            _wlr = max(1, (_r + 1) // _N_WINDOWS)
+            _r3s, _r3e = _wlr * 2, _wlr * 3
+            _r4s, _r4e = _wlr * 3, _r + 1
+            if _r3e <= _r3s or _r4e <= _r4s:
+                continue
+            _F3r = _make_F(_wh_prod[_r3s:_r3e].sum(axis=0),
+                           _ct_prod[_r3s:_r3e].sum(axis=0), _dx, _mask_info)
+            _F4r = _make_F(_wh_prod[_r4s:_r4e].sum(axis=0),
+                           _ct_prod[_r4s:_r4e].sum(axis=0), _dx, _mask_info)
+            _br  = np.isfinite(_F3r) & np.isfinite(_F4r)
+            if _br.any():
+                _gate_pass_r[_r] = float(np.nanmax(np.abs(_F3r - _F4r))) < _DF_THRESH
+
+        _trigger_prod_r = None
+        for _r in range(_N_CONSEC - 1, _n_prod):
+            if all(_gate_pass_r[_r - _N_CONSEC + 1:_r + 1]):
+                _trigger_prod_r = _r - _N_CONSEC + 1
+                break
+        # x-axis is 1-indexed rounds; production round _r maps to _n_prod_start + _r + 1
+        _trigger_x = (_n_prod_start + _trigger_prod_r + 1
+                      if _trigger_prod_r is not None else None)
+
+        _gate[_name] = {"A_fit": _A_fit, "delta_T": _dT, "r2": _r2,
+                        "dFmax_late": _dFmax_late, "profile_ok": _profile_ok,
+                        "trigger_round": _trigger_x}
+        _pass       = _profile_ok
+        _stale_note = f"  [cached {_nwlk}M x {_nrnd}r x {_K}K]" if _stale else ""
+        _c_pass     = "#228833" if _pass else "#cc3311"
+
+        # Left: overlaid F(s) snapshots (informative bins only)
         _ax0 = _axes[_row, 0]
-        _ax0.plot(_bc, _F1, "--", color="#2271b2", lw=1.5, label="Q3 (3rd quarter)")
-        _ax0.plot(_bc, _F2, "-",  color="#e66101", lw=1.5, label="Q4 (4th quarter)")
-        if _both.any():
-            _ax0.fill_between(_bc, _F1, _F2, where=_both,
-                              alpha=0.20, color="#888888")
+        for _wi, (_Fw, _clr, _lbl) in enumerate(zip(_F_wins, _WIN_COLORS, _WIN_LABELS)):
+            _valid = np.isfinite(_Fw)
+            _ax0.plot(_bc[_valid], _Fw[_valid],
+                      color=_clr, lw=1.5 + 0.5 * (_wi == _N_WINDOWS - 1),
+                      label=_lbl, zorder=_wi + 1)
+        if _both_late.any():
+            _ax0.fill_between(_bc, _F3, _F4, where=_both_late,
+                              alpha=0.25, color="#cc3311", label="W3/W4 envelope")
         _ax0.set_xlabel("s")
         _ax0.set_ylabel("F(s)  [nat]")
-        _ax0.legend(fontsize=8)
-        _stale_note = f"  [cached {_n_wlk}M×{_n_rnd}rnd×{_K}K run]" if _stale else ""
-        _lbl = f"{'pass' if _ok else 'FAIL'}  ΔF_max = {_dFmax:.2f} nat{_stale_note}"
-        _ax0.set_title(f"{_name}  —  {_lbl}", fontsize=9,
-                       color="#228833" if _ok else "#cc3311")
+        _ax0.legend(fontsize=7, loc="upper left")
+        _ax0.set_title(
+            f"{_name}  —  {'pass' if _pass else 'FAIL'}  |  "
+            f"ΔF_max(W3/W4) = {_dFmax_late:.2f} nat{_stale_note}",
+            fontsize=9, color=_c_pass,
+        )
 
-        # Right: per-step mean bias with burn-in and Q3/Q4 regions marked
-        # GPU samples are chain-major; reshape (M, n_rounds*K) then mean over chains.
-        _ax1       = _axes[_row, 1]
-        _spc       = _n_rnd * _K      # steps per chain
-        _b_mat     = _bias.reshape(_n_wlk, _spc)
-        _b_mu      = _b_mat.mean(axis=0)
-        _steps     = np.arange(_spc)
-        _q2_step   = _spc // 2
-        _q3_step   = 3 * _spc // 4
-        # Shade regions
-        _ax1.axvspan(0,        _q2_step, alpha=0.07, color="#888888", label="burn-in (Q1+Q2)")
-        _ax1.axvspan(_q2_step, _q3_step, alpha=0.12, color="#2271b2", label="Q3")
-        _ax1.axvspan(_q3_step, _spc,     alpha=0.12, color="#e66101", label="Q4")
-        _ax1.plot(_steps, _b_mu, lw=0.6, color="#333333", alpha=0.5)
-        _win  = max(10, _spc // 20)
-        _roll = np.convolve(_b_mu, np.ones(_win) / _win, mode="valid")
-        _ax1.plot(np.arange(_win // 2, _win // 2 + len(_roll)), _roll,
-                  lw=2, color="#333333", label=f"{_win}-step rolling mean")
-        _ax1.set_xlabel("Step (within-chain)")
-        _ax1.set_ylabel("Bias  [nat]")
-        _ax1.set_title(f"{_name}  —  bias saturation", fontsize=9)
-        _ax1.legend(fontsize=7, ncol=2)
+        # Right: V_max per round + log model fit + convergence trigger line
+        _ax1    = _axes[_row, 1]
+        _r_abs  = np.arange(_n_prod_start, _nrnd)
+        _ax1.scatter(_r_abs + 1, _v_prod,
+                     s=10, color="#888888", alpha=0.8, zorder=2, label="V_max per round")
+        _t_dense = np.linspace(0.5, _n_prod, 300)
+        _ax1.plot(_t_dense + _n_prod_start, _wtm_log(_t_dense, _A_fit, _tau_fit),
+                  lw=1, color="#e66101", zorder=3,
+                  label=f"δT·ln(1+t/τ)  A={_A_fit:.1f}  δT={_dT:.1f}  τ={_tau_fit:.1f}r")
+        if _n_prod_start > 0:
+            _ax1.axvspan(1, _n_prod_start + 0.5, alpha=0.08, color="#888888",
+                         label=f"warmup+ramp ({_n_prod_start}r)")
+        if _trigger_x is not None:
+            _ax1.axvline(_trigger_x, color="#228833", lw=1.5, linestyle="--",
+                         zorder=4, label=f"gate triggered: r{_trigger_x}")
+            _ax1.text(_trigger_x+2, 0.97, f"r{_trigger_x}",
+                      transform=_ax1.get_xaxis_transform(),
+                      color="#228833", fontsize=7, va="top", ha="right")
+        _c_model = "#228833" if _model_ok else "#888888"
+        _ax1.set_xlabel("Round")
+        _ax1.set_ylabel("V_max  [nat]")
+        _ax1.set_title(
+            f"{_name}  —  A/δT = {_A_fit / (_dT + 1e-9):.3f}  "
+            f"R² = {_r2:.4f}",
+            fontsize=9, color=_c_model,
+        )
+        _ax1.legend(fontsize=7, loc="lower right")
 
-    _all_pass = all(v < _THRESH_NAT for v in _gate.values())
+    _all_pass = all(g["profile_ok"] for g in _gate.values())
     mo.vstack([
         _fig,
         mo.md(
-            "**Convergence gate** (ΔF_max < 1 nat):  " +
-            ";  ".join(f"{n} = {v:.2f} nat" for n, v in _gate.items()) +
-            f".  Overall: **{'all pass' if _all_pass else 'FAIL — increase N_ROUNDS and delete cached field files'}**"
+            "**Convergence gate** — density-masked ΔF_max(W3/W4) < 2 nat:  " +
+            ";  ".join(
+                f"{n}: ΔF={g['dFmax_late']:.2f} nat "
+                f"({'pass' if g['profile_ok'] else 'FAIL'}), "
+                f"A/δT={g['A_fit'] / (g['delta_T'] + 1e-9):.2f} [diag], "
+                f"trigger={'r' + str(g['trigger_round']) if g['trigger_round'] else 'none'}"
+                for n, g in _gate.items()
+            ) +
+            f".  Overall: **{'all pass' if _all_pass else 'FAIL — increase N_ROUNDS or use N_ROUNDS=auto (GPU/SCALARS)'}**"
         ),
     ])
     return
@@ -844,7 +963,7 @@ def _(
     #_ax2.legend(fontsize=7)
 
     _fig.suptitle("geneA worked example", fontsize=11)
-    plt.tight_layout()
+    #plt.tight_layout()
 
     mo.vstack([
         _fig,
@@ -1424,7 +1543,7 @@ def _(
     _hx_d.remove()
     _fig.colorbar(_hx_n, ax=_ax1, label="TW-weighted mean logL", shrink=0.9)
     # Raw unweighted samples: white dots show where the walker actually went
-    _ax1.scatter(q2_s, q2_logL, s=1.5, alpha=0.4, color="white",
+    _ax1.scatter(q2_s, q2_logL, s=0.5, alpha=0.1, color="white",
                 linewidths=0, rasterized=True, zorder=3)
 
     # Annotate FE minimum and reference tree position; anchor text near the
@@ -1454,7 +1573,7 @@ def _(
     _ax2.set_ylabel("|Δ logL|")
     _ax2.set_title("Q2b · Embedding–logL alignment", fontsize=10)
 
-    plt.tight_layout()
+    #plt.tight_layout()
 
     _slope_b = float(_z2[0])
     mo.vstack([
