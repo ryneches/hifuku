@@ -1367,3 +1367,81 @@ class TestSPRDevice:
                     assert rc in emitted, (
                         f"chain {m}: internal rc {rc} not emitted before parent {nd}"
                     )
+
+
+# ---------------------------------------------------------------------------
+# feathered_warmup schedule tests (no CUDA required)
+
+
+class TestFeatheredWarmup:
+    def test_shape(self):
+        from hifuku.gpu_metadynamics import feathered_warmup
+        b, ds = feathered_warmup(n_rounds=50, n_warmup=10, n_ramp=10)
+        assert b.shape == (50,)
+        assert ds.shape == (50,)
+        assert b.dtype == np.float64
+        assert ds.dtype == np.float64
+
+    def test_phases(self):
+        from hifuku.gpu_metadynamics import feathered_warmup
+        b, ds = feathered_warmup(n_rounds=30, n_warmup=5, n_ramp=10)
+        # warmup phase: flat zero
+        np.testing.assert_array_equal(b[:5], 0.0)
+        np.testing.assert_array_equal(ds[:5], 0.0)
+        # ramp phase: strictly between 0 and 1, monotonically increasing
+        ramp = b[5:15]
+        assert np.all(ramp > 0.0)
+        assert np.all(ramp <= 1.0)
+        assert np.all(np.diff(ramp) > 0)
+        assert ramp[-1] == pytest.approx(1.0)
+        # full phase: flat one
+        np.testing.assert_array_equal(b[15:], 1.0)
+        np.testing.assert_array_equal(ds[15:], 1.0)
+
+    def test_beta_and_deposit_scale_identical(self):
+        from hifuku.gpu_metadynamics import feathered_warmup
+        b, ds = feathered_warmup(n_rounds=20, n_warmup=5, n_ramp=5)
+        np.testing.assert_array_equal(b, ds)
+
+    def test_n_ramp_defaults_to_n_warmup(self):
+        from hifuku.gpu_metadynamics import feathered_warmup
+        b_default, _ = feathered_warmup(n_rounds=40, n_warmup=8)
+        b_explicit, _ = feathered_warmup(n_rounds=40, n_warmup=8, n_ramp=8)
+        np.testing.assert_array_equal(b_default, b_explicit)
+
+    def test_zero_warmup(self):
+        from hifuku.gpu_metadynamics import feathered_warmup
+        b, _ = feathered_warmup(n_rounds=10, n_warmup=0, n_ramp=5)
+        assert b[0] == pytest.approx(0.2)   # first ramp step = 1/5
+        assert b[4] == pytest.approx(1.0)
+        np.testing.assert_array_equal(b[5:], 1.0)
+
+    def test_zero_ramp(self):
+        from hifuku.gpu_metadynamics import feathered_warmup
+        b, _ = feathered_warmup(n_rounds=10, n_warmup=3, n_ramp=0)
+        np.testing.assert_array_equal(b[:3], 0.0)
+        np.testing.assert_array_equal(b[3:], 1.0)
+
+    def test_ramp_fills_all_rounds(self):
+        from hifuku.gpu_metadynamics import feathered_warmup
+        b, _ = feathered_warmup(n_rounds=10, n_warmup=3, n_ramp=7)
+        assert b.shape == (10,)
+        np.testing.assert_array_equal(b[:3], 0.0)
+        assert b[-1] == pytest.approx(1.0)
+
+    def test_overflow_raises(self):
+        from hifuku.gpu_metadynamics import feathered_warmup
+        with pytest.raises(ValueError, match="exceeds n_rounds"):
+            feathered_warmup(n_rounds=10, n_warmup=6, n_ramp=5)
+
+    def test_negative_raises(self):
+        from hifuku.gpu_metadynamics import feathered_warmup
+        with pytest.raises(ValueError):
+            feathered_warmup(n_rounds=10, n_warmup=-1, n_ramp=5)
+
+    def test_ramp_uniform_spacing(self):
+        from hifuku.gpu_metadynamics import feathered_warmup
+        b, _ = feathered_warmup(n_rounds=20, n_warmup=5, n_ramp=5)
+        ramp = b[5:10]
+        diffs = np.diff(ramp)
+        np.testing.assert_allclose(diffs, diffs[0])   # equal steps

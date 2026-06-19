@@ -1987,6 +1987,52 @@ def _adapt_proposal_width(
     return float(min(max(new_width, w_min), w_max))
 
 
+def feathered_warmup(
+    n_rounds: int,
+    n_warmup: int,
+    n_ramp: Optional[int] = None,
+) -> "tuple[np.ndarray, np.ndarray]":
+    """
+    Generate beta and deposit_scale schedules for a feathered warm-up.
+
+    Phase 1 (n_warmup rounds): beta=0, deposit_scale=0.
+        Chains diffuse freely through tree space with no likelihood pressure and
+        no bias accumulating.  Proposal widths expand via the 1/sqrt(beta)
+        scaling so the chains explore broadly.
+
+    Phase 2 (n_ramp rounds): linear ramp from 0 to 1.
+        Both beta and deposit_scale increase uniformly.  The first ramp step is
+        1/n_ramp (not 0), so each step is strictly above the warmup floor and
+        the final step lands exactly at 1.
+
+    Phase 3 (remaining rounds): beta=1, deposit_scale=1.
+        Normal well-tempered metadynamics.
+
+    Parameters
+    ----------
+    n_rounds : total rounds, matching the n_rounds argument to run_chains.
+    n_warmup : rounds at (beta=0, deposit_scale=0).
+    n_ramp   : rounds to ramp from 0 to 1.  Defaults to n_warmup.
+
+    Returns
+    -------
+    (beta, deposit_scale) — two float64 (n_rounds,) arrays.
+    """
+    if n_ramp is None:
+        n_ramp = n_warmup
+    if n_warmup < 0 or n_ramp < 0:
+        raise ValueError("n_warmup and n_ramp must be non-negative")
+    if n_warmup + n_ramp > n_rounds:
+        raise ValueError(
+            f"n_warmup ({n_warmup}) + n_ramp ({n_ramp}) exceeds n_rounds ({n_rounds})"
+        )
+    schedule = np.ones(n_rounds, dtype=np.float64)
+    schedule[:n_warmup] = 0.0
+    if n_ramp > 0:
+        schedule[n_warmup : n_warmup + n_ramp] = np.linspace(0.0, 1.0, n_ramp + 1)[1:]
+    return schedule.copy(), schedule.copy()
+
+
 def run_chains(
     ct: ChainTrees,
     anchor: AnchorTree,
