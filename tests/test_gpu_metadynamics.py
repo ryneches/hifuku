@@ -148,14 +148,16 @@ class TestDepositKernel:
         M, K = 1, 1
 
         d_bias = cuda.to_device(np.zeros(n_bins, dtype=np.float64))
+        d_snap = cuda.to_device(np.zeros(n_bins, dtype=np.float64))
         s_obs = np.array([[0.5]], dtype=np.float64)  # (M=1, K=1)
         d_out_s = cuda.to_device(s_obs)
 
         deposit_kernel[1, 128](
-            d_bias, d_out_s,
+            d_bias, d_snap, d_out_s,
             np.int32(M), np.int32(K),
             np.int32(n_bins), np.float64(s_min), np.float64(delta_s),
             np.float64(sigma_G), np.float64(1.0), np.float64(1.0),
+            np.float64(1.0),
         )
         from numba import cuda as cu
         cu.synchronize()
@@ -177,13 +179,15 @@ class TestDepositKernel:
         s_obs_val = 1.0
 
         d_bias = cuda.to_device(np.zeros(n_bins, dtype=np.float64))
+        d_snap = cuda.to_device(np.zeros(n_bins, dtype=np.float64))
         d_out_s = cuda.to_device(np.array([[s_obs_val]], dtype=np.float64))
 
         deposit_kernel[1, 128](
-            d_bias, d_out_s,
+            d_bias, d_snap, d_out_s,
             np.int32(M), np.int32(K),
             np.int32(n_bins), np.float64(s_min), np.float64(delta_s),
             np.float64(sigma_G), np.float64(1.0), np.float64(1.0),
+            np.float64(1.0),
         )
         cuda.synchronize()
 
@@ -212,15 +216,17 @@ class TestDepositKernel:
         # All observations at s=2.5 (V=0 initially → W = delta_T/K)
         for M, K in [(2, 5), (4, 5)]:
             d_bias = cuda.to_device(np.zeros(n_bins, dtype=np.float64))
+            d_snap = cuda.to_device(np.zeros(n_bins, dtype=np.float64))
             s_obs = np.full((M, K), 2.5, dtype=np.float64)
             d_out_s = cuda.to_device(s_obs)
             blocks = (M * K + 127) // 128
 
             deposit_kernel[blocks, 128](
-                d_bias, d_out_s,
+                d_bias, d_snap, d_out_s,
                 np.int32(M), np.int32(K),
                 np.int32(n_bins), np.float64(s_min), np.float64(delta_s),
                 np.float64(sigma_G), np.float64(delta_T), np.float64(kB_T),
+                np.float64(1.0),
             )
             cuda.synchronize()
 
@@ -230,6 +236,312 @@ class TestDepositKernel:
             assert abs(totals - expected) / expected < 0.02, (
                 f"M={M},K={K}: total={totals:.4f} expected≈{expected:.4f}"
             )
+
+
+# ---------------------------------------------------------------------------
+# Deposit kernel bug regressions
+
+class TestDepositKernelBugRegressions:
+    """
+    Regressions for three bugs found during the 2026-06-19 post-sign-fix analysis.
+
+    Bug 1: V_obs read from live bias_grid instead of frozen bias_snapshot.
+    Bug 2: deposit exponent used delta_T*kB_T as denominator instead of delta_T alone.
+    Plus deposit_scale behavioural invariants (similar class of error).
+
+    Ref: project_deposit_convergence memory; barducci2008welltempered eq. 9.
+    """
+
+    def setup_method(self):
+        _require_cuda()
+
+    def test_v_obs_reads_snapshot_not_live_grid(self):
+        """
+        Bug 1 regression: V_obs attenuation must use bias_snapshot, not bias_grid.
+
+        Setup: bias_snapshot holds V=0 at the observation bin (no attenuation);
+        bias_grid already holds large V at that same bin (strong attenuation if read).
+        The deposit increment at obs_bin must match the snapshot-based prediction
+        (W ≈ delta_T/K) and not the grid-based prediction (W ≈ delta_T/K * exp(-10) ≈ 0).
+        """
+        from numba import cuda
+        from hifuku.gpu_metadynamics import deposit_kernel
+
+        n_bins = 200
+        s_min, s_max = 0.0, 2.0
+        delta_s = (s_max - s_min) / n_bins
+        sigma_G = 0.05
+        M, K = 1, 1
+        delta_T, kB_T = 2.0, 1.0
+        obs_s = 1.0
+
+        large_V = 10.0 * delta_T  # exp(-10) ≈ 4.5e-5 — near-total suppression if read
+
+        # bias_snapshot: V=0 everywhere → W = delta_T/K (full height)
+        h_snapshot = np.zeros(n_bins, dtype=np.float64)
+        # bias_grid: pre-loaded with large_V at obs_bin (suppressed if kernel reads grid)
+        h_grid = np.zeros(n_bins, dtype=np.float64)
+        obs_bin = min(int((obs_s - s_min) / delta_s), n_bins - 1)
+        h_grid[obs_bin] = large_V
+
+        d_bias_grid = cuda.to_device(h_grid.copy())
+        d_bias_snapshot = cuda.to_device(h_snapshot)
+        d_out_s = cuda.to_device(np.array([[obs_s]], dtype=np.float64))
+
+        deposit_kernel[1, 128](
+            d_bias_grid, d_bias_snapshot, d_out_s,
+            np.int32(M), np.int32(K),
+            np.int32(n_bins), np.float64(s_min), np.float64(delta_s),
+            np.float64(sigma_G), np.float64(delta_T), np.float64(kB_T),
+            np.float64(1.0),
+        )
+        cuda.synchronize()
+
+        result = d_bias_grid.copy_to_host()
+        delta_at_obs = result[obs_bin] - large_V  # subtract pre-loaded value
+
+        # Predicted deltas at obs_bin (Gaussian contribution ≈ W * exp(-ds^2/(2*sigma^2)))
+        # ds is small (obs_s not exactly on a bin center) so exp(...) ≈ 1.
+        W_snapshot = (delta_T / M) * math.exp(0.0)             # ≈ 2.0 (correct)
+        W_grid     = (delta_T / M) * math.exp(-large_V / delta_T)  # ≈ 9e-5 (if bug)
+
+        assert abs(delta_at_obs - W_snapshot) < abs(delta_at_obs - W_grid), (
+            f"Deposit at obs_bin ({delta_at_obs:.4g}) is closer to the "
+            f"grid-read prediction ({W_grid:.4g}) than the snapshot-read "
+            f"prediction ({W_snapshot:.4g}); V_obs may be reading from bias_grid."
+        )
+
+    def test_deposit_w_independent_of_kBT(self):
+        """
+        Bug 2 regression: W = (deposit_scale * delta_T / K) * exp(-V / delta_T).
+        The denominator must be delta_T alone, not delta_T * kB_T.
+
+        At kB_T=1 both formulas are identical and the bug is invisible.
+        At kB_T=2 with V_snap=delta_T: correct gives exp(-1)≈0.368,
+        buggy gives exp(-0.5)≈0.607 — a 65% difference, well outside tolerance.
+
+        Cross-validates against the CPU BiasGrid.height_at formula, which
+        correctly uses delta_T alone (metadynamics.py line ~92).
+        """
+        from numba import cuda
+        from hifuku.gpu_metadynamics import deposit_kernel
+
+        kB_T = 2.0
+        delta_T = 4.0   # kT*(gamma-1) for gamma=3, kT=2
+        V_snap = delta_T  # so exp(-V/delta_T) = exp(-1); exp(-V/(delta_T*kB_T)) = exp(-0.5)
+
+        n_bins = 500
+        s_min, s_max = 0.0, 5.0
+        delta_s = (s_max - s_min) / n_bins
+        sigma_G = 0.1
+        M, K = 1, 1
+
+        h_snapshot = np.full(n_bins, V_snap, dtype=np.float64)
+        d_bias_grid = cuda.to_device(np.zeros(n_bins, dtype=np.float64))
+        d_bias_snapshot = cuda.to_device(h_snapshot)
+        d_out_s = cuda.to_device(np.array([[2.5]], dtype=np.float64))
+
+        deposit_kernel[1, 128](
+            d_bias_grid, d_bias_snapshot, d_out_s,
+            np.int32(M), np.int32(K),
+            np.int32(n_bins), np.float64(s_min), np.float64(delta_s),
+            np.float64(sigma_G), np.float64(delta_T), np.float64(kB_T),
+            np.float64(1.0),
+        )
+        cuda.synchronize()
+
+        total = d_bias_grid.copy_to_host().sum() * delta_s
+
+        # Correct formula: W = (delta_T/K) * exp(-V_snap / delta_T)
+        W_correct = (delta_T / K) * math.exp(-V_snap / delta_T)
+        total_correct = W_correct * sigma_G * math.sqrt(2.0 * math.pi)
+
+        # Buggy formula: W = (delta_T/K) * exp(-V_snap / (delta_T * kB_T))
+        W_buggy = (delta_T / K) * math.exp(-V_snap / (delta_T * kB_T))
+        total_buggy = W_buggy * sigma_G * math.sqrt(2.0 * math.pi)
+
+        # Self-check: predictions must be distinguishable
+        assert abs(total_correct - total_buggy) / total_correct > 0.1, (
+            "V_snap and kB_T chosen so correct and buggy formulas agree — uninformative test"
+        )
+        assert abs(total - total_correct) / total_correct < 0.05, (
+            f"GPU total={total:.5f} doesn't match correct formula "
+            f"({total_correct:.5f}); may be using delta_T*kBT denominator "
+            f"({total_buggy:.5f})"
+        )
+
+    def test_deposit_scale_zero_grid_unchanged(self):
+        """deposit_scale=0.0 → W=0 → no atomic adds → bias_grid unchanged."""
+        from numba import cuda
+        from hifuku.gpu_metadynamics import deposit_kernel
+
+        n_bins = 100
+        s_min = 0.0
+        delta_s = 1.0 / n_bins
+        h_grid = np.random.default_rng(0).uniform(0.5, 2.0, n_bins).astype(np.float64)
+
+        d_bias_grid = cuda.to_device(h_grid.copy())
+        d_bias_snapshot = cuda.to_device(np.zeros(n_bins, dtype=np.float64))
+        d_out_s = cuda.to_device(np.array([[0.5]], dtype=np.float64))
+
+        deposit_kernel[1, 128](
+            d_bias_grid, d_bias_snapshot, d_out_s,
+            np.int32(1), np.int32(1),
+            np.int32(n_bins), np.float64(s_min), np.float64(delta_s),
+            np.float64(0.05), np.float64(1.0), np.float64(1.0),
+            np.float64(0.0),  # deposit_scale = 0
+        )
+        cuda.synchronize()
+
+        np.testing.assert_array_equal(d_bias_grid.copy_to_host(), h_grid)
+
+    def test_deposit_scale_linear(self):
+        """Total deposited bias scales linearly with deposit_scale."""
+        from numba import cuda
+        from hifuku.gpu_metadynamics import deposit_kernel
+
+        n_bins = 500
+        s_min, s_max = 0.0, 5.0
+        delta_s = (s_max - s_min) / n_bins
+        sigma_G = 0.1
+        M, K = 1, 1
+
+        def _total(scale):
+            d_grid = cuda.to_device(np.zeros(n_bins, dtype=np.float64))
+            d_snap = cuda.to_device(np.zeros(n_bins, dtype=np.float64))
+            d_s = cuda.to_device(np.array([[2.5]], dtype=np.float64))
+            deposit_kernel[1, 128](
+                d_grid, d_snap, d_s,
+                np.int32(M), np.int32(K),
+                np.int32(n_bins), np.float64(s_min), np.float64(delta_s),
+                np.float64(sigma_G), np.float64(1.0), np.float64(1.0),
+                np.float64(scale),
+            )
+            cuda.synchronize()
+            return float(d_grid.copy_to_host().sum() * delta_s)
+
+        total_1    = _total(1.0)
+        total_half = _total(0.5)
+        total_2    = _total(2.0)
+
+        assert abs(total_half / total_1 - 0.5) < 0.01, (
+            f"deposit_scale=0.5 gave {total_half:.4f}; expected half of {total_1:.4f}"
+        )
+        assert abs(total_2 / total_1 - 2.0) < 0.01, (
+            f"deposit_scale=2.0 gave {total_2:.4f}; expected double of {total_1:.4f}"
+        )
+
+
+# ---------------------------------------------------------------------------
+# beta / deposit_scale schedule integration tests
+
+class TestBetaDepositScale:
+    """
+    Integration tests for the beta and deposit_scale warmup parameters added
+    to run_chains.  These verify the high-level invariants:
+
+    - deposit_scale=0 → no bias ever accumulates
+    - deposit_scale<1 → less total bias than deposit_scale=1
+    - beta=0, deposit_scale=0 → NNI and branch-slide moves accepted 100%
+      (log_alpha = 0 with no logL term and V=0 everywhere)
+    """
+
+    def setup_method(self):
+        _require_cuda()
+
+    def test_deposit_scale_zero_bias_stays_zero(self):
+        """run_chains with deposit_scale=0 must not accumulate any bias."""
+        from hifuku.gpu_metadynamics import run_chains
+
+        ct, anchor, aln, model, tree = _make_ct_with_fels(M=2)
+        result = run_chains(
+            ct, anchor, model,
+            n_rounds=3, K=10,
+            n_bins=100, s_min=0.0, s_max=5.0,
+            sigma_G=0.05, delta_T=1.0,
+            weights=aln.weights.astype(np.float64),
+            deposit_scale=0.0,
+        )
+        assert np.all(result["bias_grid"] == 0.0), (
+            f"deposit_scale=0 produced non-zero bias; max={result['bias_grid'].max():.4g}"
+        )
+
+    def test_deposit_scale_partial_less_than_full(self):
+        """deposit_scale=0.5 accumulates strictly less total bias than deposit_scale=1."""
+        from hifuku.gpu_metadynamics import run_chains
+
+        def _total_bias(ds):
+            ct, anchor, aln, model, tree = _make_ct_with_fels(M=2)
+            return run_chains(
+                ct, anchor, model,
+                n_rounds=3, K=10,
+                n_bins=100, s_min=0.0, s_max=5.0,
+                sigma_G=0.05, delta_T=1.0,
+                weights=aln.weights.astype(np.float64),
+                deposit_scale=ds,
+            )["bias_grid"].sum()
+
+        assert _total_bias(0.5) < _total_bias(1.0)
+
+    def test_beta_zero_nni_and_slide_accepted_always(self):
+        """
+        beta=0, deposit_scale=0, zero initial bias: NNI and branch-slide must
+        accept every proposal.
+
+        At beta=0: log_alpha = 0*(logL_prop-logL_curr) - (V_prop-V_curr)/delta_T + log_hr.
+        With V=0 everywhere and log_hr=0 for both NNI and branch-slide,
+        log_alpha=0 → accept with probability 1.  Accept counts must equal total
+        counts for both move types.
+        """
+        from hifuku.gpu_metadynamics import run_chains
+        from hifuku.constants import _MOVE_NNI, _MOVE_SLIDE
+
+        ct, anchor, aln, model, tree = _make_ct_with_fels(M=4)
+        result = run_chains(
+            ct, anchor, model,
+            n_rounds=5, K=20,
+            n_bins=100, s_min=0.0, s_max=5.0,
+            sigma_G=0.1, delta_T=1.0,
+            weights=aln.weights.astype(np.float64),
+            beta=0.0,
+            deposit_scale=0.0,
+        )
+        acc   = result["move_accept_counts"]   # (M, 4)
+        total = result["move_total_counts"]    # (M, 4)
+
+        nni_total = int(total[:, _MOVE_NNI].sum())
+        nni_acc   = int(acc[:, _MOVE_NNI].sum())
+        slide_total = int(total[:, _MOVE_SLIDE].sum())
+        slide_acc   = int(acc[:, _MOVE_SLIDE].sum())
+
+        if nni_total > 0:
+            assert nni_acc == nni_total, (
+                f"beta=0 NNI accept rate {nni_acc}/{nni_total} < 1.0; "
+                "likelihood term may still be in log_alpha"
+            )
+        if slide_total > 0:
+            assert slide_acc == slide_total, (
+                f"beta=0 branch-slide accept rate {slide_acc}/{slide_total} < 1.0; "
+                "likelihood term may still be in log_alpha"
+            )
+
+    def test_beta_zero_produces_finite_trajectory(self):
+        """beta=0 chains must still produce finite log_L and s trajectories."""
+        from hifuku.gpu_metadynamics import run_chains
+
+        ct, anchor, aln, model, tree = _make_ct_with_fels(M=2)
+        result = run_chains(
+            ct, anchor, model,
+            n_rounds=3, K=10,
+            n_bins=100, s_min=0.0, s_max=5.0,
+            sigma_G=0.1, delta_T=1.0,
+            weights=aln.weights.astype(np.float64),
+            beta=0.0,
+            deposit_scale=0.0,
+        )
+        assert np.all(np.isfinite(result["traj_log_L"])), "Non-finite log_L at beta=0"
+        assert np.all(np.isfinite(result["traj_s"])),     "Non-finite s at beta=0"
+        assert np.all(result["traj_s"] >= 0.0),           "Negative s at beta=0"
 
 
 # ---------------------------------------------------------------------------
@@ -577,7 +889,7 @@ class TestCPUGPUCrossValidation:
                 V_curr = bias.bias_at(cpu_s)
                 V_new = bias.bias_at(new_s)
                 dT = bias.delta_T
-                log_alpha = (new_ll - cpu_ll_val) + (V_new - V_curr) / dT + log_hr
+                log_alpha = (new_ll - cpu_ll_val) - (V_new - V_curr) / dT + log_hr
                 u = float(rng.random())
                 if u > 0 and _math.log(u) < log_alpha:
                     cpu_tree, cpu_ll_val, cpu_s = new_tree, new_ll, new_s
@@ -1011,10 +1323,10 @@ class TestSPRDevice:
                     idx = i * (n_leaves - 1) - i * (i - 1) // 2 + (j - i - 1)
                     A_bf += d * d
                     B_bf += d * float(d_ref[idx])
-            assert abs(h_A[m] - A_bf) < 1e-3, (
-                f"A mismatch chain {m}: GPU={h_A[m]:.6f} CPU={A_bf:.6f}"
+            assert abs(h_A[m] - A_bf) < 1e-6, (
+                f"A mismatch chain {m}: GPU={h_A[m]:.9f} CPU={A_bf:.9f}"
             )
-            assert abs(h_B[m] - B_bf) < 1e-3, (
+            assert abs(h_B[m] - B_bf) < 1e-6, (
                 f"B mismatch chain {m}: GPU={h_B[m]:.6f} CPU={B_bf:.6f}"
             )
 

@@ -344,7 +344,8 @@ def run_field(
     fe_n_bins: int = DEFAULT_FE_N_BINS,
     # GPU-path extras
     sigma_G: float | None = None,
-    delta_T: float | None = None,
+    beta: "float | np.ndarray" = 1.0,
+    deposit_scale: "float | np.ndarray" = 1.0,
 ) -> LikelihoodField:
     """
     Run well-tempered metadynamics and return a LikelihoodField.
@@ -370,7 +371,7 @@ def run_field(
     w              : initial Gaussian height
     gamma          : well-tempered bias factor (>1)
     kT             : temperature in logL units
-    delta_T        : well-tempering temperature shift (GPU; defaults to kT*(gamma-1))
+    sigma_G        : Gaussian deposition width (GPU path; defaults to sigma)
     move_probs     : (NNI, branch_scale, branch_slide, SPR) probability weights
     scale_width    : branch_scale Uniform half-width
     slide_sigma    : branch_slide Normal std
@@ -400,7 +401,7 @@ def run_field(
     alignment_labels = list(aln.index.labels)
 
     _sigma_G = sigma_G if sigma_G is not None else sigma
-    _delta_T = delta_T if delta_T is not None else kT * (gamma - 1.0)
+    _delta_T = kT * (gamma - 1.0)
 
     if device == "cuda":
         return _run_field_gpu(
@@ -409,6 +410,7 @@ def run_field(
             _M, K, _n_rounds, seed, record_mode,
             s_max, n_bias_bins, _sigma_G, _delta_T, kT,
             scale_width, slide_sigma, fe_n_bins,
+            beta, deposit_scale,
         )
     else:
         return _run_field_cpu(
@@ -513,7 +515,7 @@ def _run_field_cpu(
                 s_new = float(collective_variable(new_tree, ref_emb, taxon_table))
                 V_curr = float(np.interp(s_curr, bc, bv))
                 V_new = float(np.interp(s_new, bc, bv))
-                log_alpha = (logL_new - logL_curr) + (V_new - V_curr) / dT + log_hr
+                log_alpha = (logL_new - logL_curr) - (V_new - V_curr) / dT + log_hr
                 if math.log(float(w_rng.random()) + 1e-300) < log_alpha:
                     walker_trees[wi] = new_tree
                     walker_logLs[wi] = logL_new
@@ -541,7 +543,7 @@ def _run_field_cpu(
         bias_history=bias_arr,
         accepted=acc_arr,
     )
-    wts = tiwary_weights(combined_traj, kT=kT)
+    wts = tiwary_weights(combined_traj, kT=kT, delta_T=dT)
     fe_centers, fe_values = free_energy_profile(
         combined_traj, bias, n_bins=fe_n_bins, kT=kT, s_min=0.0, s_max=s_max,
     )
@@ -602,6 +604,7 @@ def _run_field_gpu(
     M, K, n_rounds, seed, record_mode,
     s_max, n_bias_bins, sigma_G, delta_T, kT,
     scale_width, slide_sigma, fe_n_bins,
+    beta, deposit_scale,
 ) -> LikelihoodField:
     """GPU-path metadynamics loop using the three-kernel run_chains()."""
     from hifuku.anchor_tree import AnchorTree
@@ -632,6 +635,8 @@ def _run_field_gpu(
         scale_width=scale_width,
         weights=aln.weights.astype(np.float64),
         record_mode=record_mode,
+        beta=beta,
+        deposit_scale=deposit_scale,
     )
 
     traj_s = result["traj_s"].reshape(-1)
@@ -680,7 +685,7 @@ def _run_field_gpu(
         sigma=sigma_G, w=1.0, gamma=1.0 + delta_T / kT, kT=kT,
     )
     bias_obj._values[:] = bias_grid_values
-    wts = tiwary_weights(combined_traj, kT=kT)
+    wts = tiwary_weights(combined_traj, kT=kT, delta_T=delta_T)
     fe_centers, fe_values = free_energy_profile(
         combined_traj, bias_obj, n_bins=fe_n_bins, kT=kT,
         s_min=0.0, s_max=float(combined_traj.s_history.max()) * 1.05,

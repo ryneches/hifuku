@@ -1,12 +1,8 @@
 # Metadynamics Engine
 
-Well-tempered metadynamics over tree space with a shared bias grid and
-multiple walkers.
+Well-tempered bias grid and trajectory container used by both the CPU and GPU
+MCMC paths.
 
 ::: hifuku.metadynamics.BiasGrid
 
 ::: hifuku.metadynamics.Trajectory
-
-::: hifuku.metadynamics.Walker
-
-::: hifuku.metadynamics.run_walkers

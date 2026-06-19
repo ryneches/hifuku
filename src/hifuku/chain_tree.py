@@ -700,58 +700,6 @@ def nni_device(
     lc_p = left_child[m, p]
     C_node = right_child[m, p] if lc_p == u else lc_p
 
-    A_cnt = numba.float64(subtree_leaf_cnt[m, A_node])
-    B_cnt = numba.float64(subtree_leaf_cnt[m, B_node])
-    C_cnt = numba.float64(subtree_leaf_cnt[m, C_node])
-    A_dsum = numba.float64(subtree_depth_sum[m, A_node])
-    B_dsum = numba.float64(subtree_depth_sum[m, B_node])
-    C_dsum = numba.float64(subtree_depth_sum[m, C_node])
-    e_u = numba.float64(edge_len[m, u])
-
-    depth_u = _depth_of_node(m, u, parent, edge_len)
-    depth_p = depth_u - e_u
-
-    # Cross-distance sums (chain tree distances) for delta-A
-    S_AB = B_cnt * A_dsum + A_cnt * B_dsum - numba.float64(2.0) * depth_u * A_cnt * B_cnt
-    S_BC = C_cnt * B_dsum + B_cnt * C_dsum - numba.float64(2.0) * depth_p * B_cnt * C_cnt
-
-    # Outside-subtree terms: A×O pairs decrease by e_u; C×O pairs increase by e_u.
-    # These are zero when p is the root (O_cnt=0), but nonzero for deeper NNI nodes.
-    # root = 2*n_leaves - 2 for a fully binary rooted tree.
-    root = numba.int32(2 * n_leaves - 2)
-    O_cnt = numba.float64(n_leaves) - numba.float64(subtree_leaf_cnt[m, p])
-    O_dsum = (numba.float64(subtree_depth_sum[m, root])
-              - A_dsum - B_dsum - C_dsum)
-    # Z = Σ_{x∈O} depth(LCA(p,x)): walk up from p to root; at each step, the
-    # leaves in the sibling subtree (not on the path to p) have LCA depth = parent depth.
-    Z = numba.float64(0.0)
-    anc = p
-    anc_depth = depth_p
-    while True:
-        par_anc = parent[m, anc]
-        if par_anc == numba.int32(-1):
-            break
-        if left_child[m, par_anc] == anc:
-            sib = right_child[m, par_anc]
-        else:
-            sib = left_child[m, par_anc]
-        par_depth = anc_depth - numba.float64(edge_len[m, anc])
-        Z += numba.float64(subtree_leaf_cnt[m, sib]) * par_depth
-        anc = par_anc
-        anc_depth = par_depth
-
-    S_CO_minus_S_AO = ((C_cnt - A_cnt) * O_dsum
-                       + O_cnt * (C_dsum - A_dsum)
-                       - numba.float64(2.0) * (C_cnt - A_cnt) * Z)
-    delta_A = (numba.float64(2.0) * e_u * (S_AB - S_BC + S_CO_minus_S_AO)
-               + e_u * e_u * (A_cnt * B_cnt + B_cnt * C_cnt
-                              + (A_cnt + C_cnt) * O_cnt))
-
-    # Cross-reference sums for delta-B (pre-topology; ref_cross_AB uses old subtree of u)
-    ref_cross_AB = numba.float64(ref_cross_children[m, u])
-    # ref_cross(B,C): compute from d_ref_flat; u is stop for B, p is stop for C
-    ref_cross_BC = _compute_cross_ref(m, B_node, C_node, u, p, parent, d_ref_flat, n_leaves)
-
     # Apply topology change
     parent[m, A_node] = p
     parent[m, C_node] = u
@@ -765,10 +713,8 @@ def nni_device(
         right_child[m, u] = C_node
 
     # Rebuild node_order by DFS post-order.  NNI can break the quarimo index
-    # property when C_node is internal and was positioned after u in node_order
-    # (its index < u's index), making the old "positions are stable" assumption
-    # invalid.  Without a rebuild, dsum[root] ends up wrong, which corrupts
-    # O_dsum and causes a large spurious term in delta_A even when O_cnt = 0.
+    # property when C_node is internal, so we always rebuild to keep
+    # subtree_depth_sum consistent for subsequent branch_scale calls.
     n_nodes_nni = numba.int32(2 * n_leaves - 1)
     _rebuild_node_order_dfs_device(
         m, left_child, right_child, node_order, node_order_pos,
@@ -796,83 +742,9 @@ def nni_device(
         )
         subtree_leaf_cnt[m, nd] = subtree_leaf_cnt[m, lc] + subtree_leaf_cnt[m, rc]
 
-    # leaf_row_sum updates: A gains |B|*e_u, B gains (|A|-|C|)*e_u, C loses |B|*e_u.
-    # Also track A/C leaf membership (for delta-B outside terms) and accumulate
-    # ref_lrs_A = Σ_{a∈A} R_ref[a], ref_lrs_C = Σ_{c∈C} R_ref[c].
-    in_a_arr = cuda.local.array(_MAX_LEAVES, numba.boolean)
-    in_c_arr = cuda.local.array(_MAX_LEAVES, numba.boolean)
-    ref_lrs_A = numba.float64(0.0)
-    ref_lrs_C = numba.float64(0.0)
-
-    delta_lrs_A = numba.float32(B_cnt * e_u)
-    delta_lrs_B = numba.float32((A_cnt - C_cnt) * e_u)
-    delta_lrs_C = numba.float32(-B_cnt * e_u)
-    for i in range(n_leaves):
-        # Determine subtree membership (walk to A_node, B_node, C_node, or p).
-        # Membership detection works with either old or new topology because the
-        # walk terminates at the subtree-root node before reaching its (changed) parent.
-        k = i
-        in_A = False
-        in_B = False
-        in_C = False
-        while k != numba.int32(-1):
-            if k == A_node:
-                in_A = True
-                break
-            if k == B_node:
-                in_B = True
-                break
-            if k == C_node:
-                in_C = True
-                break
-            if k == p:
-                break
-            k = parent[m, k]
-        in_a_arr[i] = in_A
-        in_c_arr[i] = in_C
-        if in_A:
-            leaf_row_sum[m, i] += delta_lrs_A
-            ref_lrs_A += numba.float64(R_ref[i])
-        elif in_B:
-            leaf_row_sum[m, i] += delta_lrs_B
-        elif in_C:
-            leaf_row_sum[m, i] += delta_lrs_C
-            ref_lrs_C += numba.float64(R_ref[i])
-
-    # delta-B outside terms: A×O pairs decrease by e_u; C×O pairs increase by e_u.
-    # ref_cross_CO - ref_cross_AO = (ref_lrs_C - ref_lrs_A)
-    #                               - (ref_cross_BC - ref_cross_AB)
-    #                               - 2*(S_CC_ref - S_AA_ref)
-    # where S_AA_ref and S_CC_ref are within-subtree reference pair sums.
-    S_AA_ref = numba.float64(0.0)
-    S_CC_ref = numba.float64(0.0)
-    for i in range(n_leaves):
-        for j in range(i + 1, n_leaves):
-            if in_a_arr[i] and in_a_arr[j]:
-                S_AA_ref += numba.float64(
-                    d_ref_flat[_pair_idx_d(numba.int32(i), numba.int32(j), n_leaves)]
-                )
-            elif in_c_arr[i] and in_c_arr[j]:
-                S_CC_ref += numba.float64(
-                    d_ref_flat[_pair_idx_d(numba.int32(i), numba.int32(j), n_leaves)]
-                )
-
-    ref_cross_CO_minus_AO = ((ref_lrs_C - ref_lrs_A)
-                              - (ref_cross_BC - ref_cross_AB)
-                              - numba.float64(2.0) * (S_CC_ref - S_AA_ref))
-    delta_B = e_u * (ref_cross_AB - ref_cross_BC + ref_cross_CO_minus_AO)
-
-    # ref_cross_children updates
-    ref_cross_children[m, u] = numba.float32(ref_cross_BC)
-    # ref_cross_children[p] = ref_cross_old[p] + ref_cross_old[u] - ref_cross_new[u]
-    ref_cross_children[m, p] = numba.float32(
-        numba.float64(ref_cross_children[m, p]) + ref_cross_AB - ref_cross_BC
+    _recompute_AB_lrs_device(
+        m, parent, edge_len, leaf_row_sum, A, B, d_ref_flat, n_leaves,
     )
-    # Ancestors of p: unchanged (same leaf sets on each side)
-
-    # Update A and B
-    A[m] += delta_A
-    B[m] += delta_B
 
     return numba.float64(0.0)
 
@@ -889,9 +761,10 @@ def branch_slide_device(
     edge_len,               # float32 (M, n_nodes)
     subtree_depth_sum,      # float32 (M, n_nodes)
     leaf_row_sum,           # float32 (M, n_leaves)
-    R_ref,                  # float32 (n_leaves,)
+    R_ref,                  # float32 (n_leaves,) — unused; kept for call-site compat
     A,                      # float64 (M,)
     B,                      # float64 (M,)
+    d_ref_flat,             # float32 (n_pairs,)
     n_leaves: numba.int32,
 ) -> numba.float64:
     """
@@ -905,16 +778,9 @@ def branch_slide_device(
     delta_actual = numba.float32(new_len - old_len)
     edge_len[m, k] = numba.float32(new_len)
 
-    # delta-A = 2*delta_actual*leaf_row_sum[k] + (n_leaves-1)*delta_actual^2
-    lrs_k = numba.float64(leaf_row_sum[m, k])
     d_act64 = numba.float64(delta_actual)
-    delta_A = (numba.float64(2.0) * d_act64 * lrs_k
-               + numba.float64(n_leaves - 1) * d_act64 * d_act64)
 
-    # delta-B = delta_actual * R_ref[k]
-    delta_B = d_act64 * numba.float64(R_ref[k])
-
-    # Update subtree_depth_sum along path from k to root
+    # Update subtree_depth_sum along path from k to root (keeps branch_scale consistent)
     j = k
     while j != numba.int32(-1):
         subtree_depth_sum[m, j] = numba.float32(
@@ -922,15 +788,9 @@ def branch_slide_device(
         )
         j = parent[m, j]
 
-    # Update leaf_row_sum
-    for i in range(n_leaves):
-        if i == k:
-            leaf_row_sum[m, i] += numba.float32(numba.float64(n_leaves - 1) * d_act64)
-        else:
-            leaf_row_sum[m, i] += delta_actual
-
-    A[m] += delta_A
-    B[m] += delta_B
+    _recompute_AB_lrs_device(
+        m, parent, edge_len, leaf_row_sum, A, B, d_ref_flat, n_leaves,
+    )
     return numba.float64(0.0)
 
 
@@ -1084,6 +944,52 @@ def _rebuild_node_order_dfs_device(
 
 
 # ---------------------------------------------------------------------------
+# From-scratch A/B/leaf_row_sum recompute — eliminates float32 accumulation
+
+@cuda.jit(device=True)
+def _recompute_AB_lrs_device(
+    m,
+    parent,
+    edge_len,
+    leaf_row_sum,
+    A,
+    B,
+    d_ref_flat,
+    n_leaves: numba.int32,
+):
+    """
+    Recompute A, B, and leaf_row_sum from scratch after each move.
+
+    Outer loop iterates over each leaf ii; the inner loop over all jj != ii
+    accumulates that leaf's row sum in a float64 register and stores it as
+    float32 once at the end.  This gives O(ε_f32) error per entry rather than
+    the O(n·ε_f32) systematic downward bias from repeated float32 additions.
+    A and B are accumulated in float64, counted once per unordered pair via the
+    ii < jj guard.  Thread 0 only.
+    """
+    A_new = numba.float64(0.0)
+    B_new = numba.float64(0.0)
+    for ii in range(n_leaves):
+        lrs_ii = numba.float64(0.0)
+        for jj in range(n_leaves):
+            if numba.int32(jj) != numba.int32(ii):
+                d = _patristic_dist_d(
+                    m, numba.int32(ii), numba.int32(jj), parent, edge_len
+                )
+                lrs_ii += d
+                if ii < jj:
+                    A_new += d * d
+                    B_new += d * numba.float64(
+                        d_ref_flat[_pair_idx_d(
+                            numba.int32(ii), numba.int32(jj), n_leaves
+                        )]
+                    )
+        leaf_row_sum[m, ii] = numba.float32(lrs_ii)
+    A[m] = A_new
+    B[m] = B_new
+
+
+# ---------------------------------------------------------------------------
 # SPR device function
 
 @cuda.jit(device=True)
@@ -1222,24 +1128,9 @@ def spr_device(
         )
         subtree_leaf_cnt[m, nd] = subtree_leaf_cnt[m, lc] + subtree_leaf_cnt[m, rc]
 
-    # Recompute leaf_row_sum, A, B in one O(n^2) pass over leaf pairs
-    for kk in range(n_leaves):
-        leaf_row_sum[m, kk] = numba.float32(0.0)
-    A_new = numba.float64(0.0)
-    B_new = numba.float64(0.0)
-    for ii in range(n_leaves):
-        for jj in range(ii + 1, n_leaves):
-            d = _patristic_dist_d(
-                m, numba.int32(ii), numba.int32(jj), parent, edge_len
-            )
-            leaf_row_sum[m, ii] += numba.float32(d)
-            leaf_row_sum[m, jj] += numba.float32(d)
-            A_new += d * d
-            B_new += d * numba.float64(
-                d_ref_flat[_pair_idx_d(numba.int32(ii), numba.int32(jj), n_leaves)]
-            )
-    A[m] = A_new
-    B[m] = B_new
+    _recompute_AB_lrs_device(
+        m, parent, edge_len, leaf_row_sum, A, B, d_ref_flat, n_leaves,
+    )
 
     # Recompute ref_cross_children for all internal nodes
     for ii in range(n_internal):

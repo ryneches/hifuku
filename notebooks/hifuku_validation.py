@@ -52,12 +52,12 @@ def _(Path):
     # GPU metadynamics parameters
     DEVICE      = "cuda"   # 'cpu' or 'cuda'
     RECORD_MODE = "TREES"  # 'SCALARS', 'TREES', or 'FULL'
-    M           = 32       # chains; saturates ~48 SMs × 2 blocks/SM on a GB10
+    M           = 256      # chains; saturates ~48 SMs × 2 blocks/SM on a GB10
     K           = 100      # steps per round (amortizes per-sync overhead)
     N_ROUNDS    = 200      # rounds per chain; total samples = M × K × N_ROUNDS
     # Bias grid
+    GAMMA       = 500      # Well-tempered bias factor; delta_T = kT*(gamma-1) is always derived
     SIGMA_G     = 0.2      # Gaussian deposition width
-    DELTA_T     = 9.0      # well-tempering shift = kT × (gamma − 1); gamma=10 → delta_T=9
     KBT         = 1.0      # temperature in logL units
 
     # Gene specs: (name, taxa_labels, (n_nni, nni_seed, blen_scale))
@@ -71,8 +71,8 @@ def _(Path):
     ]
     return (
         DATA_DIR,
-        DELTA_T,
         DEVICE,
+        GAMMA,
         GENE_SPECS,
         IQTREE,
         K,
@@ -219,11 +219,11 @@ def _(mo):
     Simulation outputs are written to `notebooks/data/shared/` and are idempotent:
     if the FASTA file already exists the simulation step is skipped.
 
-    **Metadynamics runs.** GPU path (numba.cuda): M=32 chains, K=100 steps/round,
-    400 rounds; total 1.28 M samples per gene.  LG model (no Gamma rate
-    heterogeneity: the field explores topology and branch lengths, and the
+    **Metadynamics runs.** GPU path (numba.cuda): M chains, K steps/round,
+    N_ROUNDS rounds; total M×K×N_ROUNDS samples per gene.  LG model (no Gamma
+    rate heterogeneity: the field explores topology and branch lengths, and the
     rate-heterogeneity approximation is sufficient for demonstrating the method).
-    Well-tempering: delta_T=9 (equivalent to gamma=10 at kT=1), sigma_G=0.2.
+    Well-tempering: gamma=GAMMA (delta_T = kT*(gamma-1) is derived), sigma_G=SIGMA_G.
     Runs are idempotent; if the HDF5 field file already exists it is loaded
     rather than recomputed.
     """)
@@ -348,8 +348,8 @@ def _(
 
 @app.cell
 def _(
-    DELTA_T,
     DEVICE,
+    GAMMA,
     GENE_SPECS,
     K,
     KBT,
@@ -392,8 +392,8 @@ def _(
                 K=K,
                 n_rounds=N_ROUNDS,
                 seed=RNG_SEED,
+                gamma=GAMMA,
                 sigma_G=SIGMA_G,
-                delta_T=DELTA_T,
                 kT=KBT,
                 record_mode=RECORD_MODE,
             )

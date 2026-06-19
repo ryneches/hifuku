@@ -9,7 +9,7 @@ a distribution proportional to P(T)^(1/gamma).
 
 Acceptance criterion (biased posterior MH):
   log_alpha = [logL(T') - logL(T)]
-            + [V_bias(s') - V_bias(s)] / delta_T
+            - [V_bias(s') - V_bias(s)] / delta_T
             + log_hastings
 
 where delta_T = kT * (gamma - 1).

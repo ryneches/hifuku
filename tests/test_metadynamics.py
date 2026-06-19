@@ -309,3 +309,149 @@ class TestReweighting:
         )
         w = tiwary_weights(traj, kT=1.0)
         np.testing.assert_allclose(w, 1.0 / n, rtol=1e-10)
+
+    def test_denominator_is_delta_T_not_kT(self):
+        """
+        Bug 3 regression: tiwary_weights must divide by delta_T, not kT.
+
+        At kT != delta_T the two denominators give different weight vectors.
+        Verify the computed weights match exp(bias/delta_T) and not exp(bias/kT).
+        """
+        n = 20
+        kT = 1.0
+        delta_T = 4.0  # kT*(gamma-1) for gamma=5
+        bias_vals = np.linspace(0.0, 4.0, n)
+
+        traj = Trajectory(
+            s_history=np.linspace(0.0, 1.0, n),
+            logL_history=np.zeros(n),
+            bias_history=bias_vals,
+            accepted=np.ones(n, dtype=bool),
+        )
+
+        w = tiwary_weights(traj, kT=kT, delta_T=delta_T)
+
+        # Expected: exp(bias/delta_T), normalized
+        log_w_dT = bias_vals / delta_T
+        log_w_dT -= log_w_dT.max()
+        expected_dT = np.exp(log_w_dT)
+        expected_dT /= expected_dT.sum()
+
+        np.testing.assert_allclose(w, expected_dT, rtol=1e-10)
+
+        # Verify the kT-denominator alternative is distinguishably different
+        log_w_kT = bias_vals / kT
+        log_w_kT -= log_w_kT.max()
+        expected_kT = np.exp(log_w_kT)
+        expected_kT /= expected_kT.sum()
+        assert not np.allclose(expected_dT, expected_kT, atol=1e-6), (
+            "kT and delta_T produce identical weights — test is non-diagnostic"
+        )
+
+    def test_delta_T_none_falls_back_to_kT(self):
+        """When delta_T is None, weights fall back to exp(bias/kT)."""
+        n = 10
+        kT = 1.5
+        bias_vals = np.linspace(0.0, 3.0, n)
+        traj = Trajectory(
+            s_history=np.linspace(0.0, 1.0, n),
+            logL_history=np.zeros(n),
+            bias_history=bias_vals,
+            accepted=np.ones(n, dtype=bool),
+        )
+
+        w_none = tiwary_weights(traj, kT=kT, delta_T=None)
+        w_explicit = tiwary_weights(traj, kT=kT, delta_T=kT)
+        np.testing.assert_allclose(w_none, w_explicit, rtol=1e-10)
+
+
+# ---------------------------------------------------------------------------
+# TestBiasGridFormulaConsistency
+
+class TestBiasGridFormulaConsistency:
+    """
+    Cross-validate the CPU BiasGrid.height_at formula against the GPU deposit
+    kernel weight formula.  Both must use exp(-V/delta_T) with no kB_T factor.
+
+    This is a pure-Python test that verifies the formulas agree symbolically;
+    the GPU kernel-level test (test_deposit_w_independent_of_kBT) verifies
+    the same property on the device.
+    """
+
+    def test_height_at_zero_bias_equals_w(self):
+        """At V=0, CPU height_at must equal w exactly."""
+        bg = BiasGrid(s_min=0.0, s_max=2.0, n_bins=100,
+                      sigma=0.1, w=0.5, gamma=5.0, kT=1.0)
+        assert bg.height_at(0.5) == pytest.approx(0.5)
+
+    def test_height_at_uses_delta_T_not_kT(self):
+        """
+        At kT != 1, height_at must use delta_T alone.
+
+        height_at(s) = w * exp(-V(s) / delta_T)
+
+        Verified by comparing to the analytic prediction at two different kT
+        values with the same deposited bias shape.  If kT appeared in the
+        denominator, the two results would differ.
+        """
+        V_site = 2.0   # known deposit height at the test site
+        gamma = 5.0
+
+        # Build two grids with the same relative bias but different kT
+        bg1 = BiasGrid(s_min=0.0, s_max=2.0, n_bins=200,
+                       sigma=0.1, w=1.0, gamma=gamma, kT=1.0)
+        bg2 = BiasGrid(s_min=0.0, s_max=2.0, n_bins=200,
+                       sigma=0.1, w=1.0, gamma=gamma, kT=2.0)
+        # Deposit enough at site=1.0 to drive V there to approximately V_site.
+        # (Both grids accumulate the same absolute V because kT enters height_at
+        # only through delta_T, so matching V requires matching n deposits.)
+        site = 1.0
+        for _ in range(10):
+            bg1.deposit(site)
+        for _ in range(10):
+            bg2.deposit(site)
+
+        V1 = bg1.bias_at(site)
+        V2 = bg2.bias_at(site)
+        dT1 = bg1.delta_T
+        dT2 = bg2.delta_T
+
+        h1 = bg1.height_at(site)
+        h2 = bg2.height_at(site)
+
+        # Analytic expected: height = 1.0 * exp(-V / delta_T)
+        expected1 = math.exp(-V1 / dT1)
+        expected2 = math.exp(-V2 / dT2)
+
+        assert h1 == pytest.approx(expected1, rel=1e-8)
+        assert h2 == pytest.approx(expected2, rel=1e-8)
+
+    def test_cpu_height_matches_gpu_deposit_formula(self):
+        """
+        CPU height_at = w*exp(-V/delta_T) and GPU W = (delta_T/K)*exp(-V/delta_T)
+        agree up to the w vs delta_T/K normalization.
+
+        With w = delta_T/K both formulas produce the same deposit height.
+        Verified at kT=2 (where the old kT-in-denominator bug would cause divergence).
+        """
+        kT = 2.0
+        gamma = 3.0
+        delta_T = kT * (gamma - 1.0)   # 4.0
+        K = 1
+        w = delta_T / K                 # 4.0
+
+        bg = BiasGrid(s_min=0.0, s_max=2.0, n_bins=200,
+                      sigma=0.1, w=w, gamma=gamma, kT=kT)
+        # Inject a known bias level by manually setting the grid
+        site = 1.0
+        for _ in range(5):
+            bg.deposit(site)
+        V_site = bg.bias_at(site)
+
+        cpu_height = bg.height_at(site)
+        gpu_W = (delta_T / K) * math.exp(-V_site / delta_T)
+
+        assert cpu_height == pytest.approx(gpu_W, rel=1e-8), (
+            f"CPU height_at={cpu_height:.6f} != GPU W={gpu_W:.6f}; "
+            "formulas have diverged (likely kBT factor in one but not the other)"
+        )

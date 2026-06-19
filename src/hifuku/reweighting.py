@@ -4,7 +4,9 @@ Tiwary-Parrinello reweighting for free-energy estimation from metadynamics.
 The bias accumulated during well-tempered metadynamics distorts the sampled
 distribution away from the true posterior. Reweighting recovers unbiased
 statistics by assigning each sample an importance weight proportional to
-exp(+V_bias(s_i, t_i) / kT), which cancels the bias applied during sampling.
+exp(+V_bias(s_i, t_i) / delta_T), which cancels the bias applied during sampling.
+Here delta_T = kT*(gamma-1) is the well-tempered parameter, not kT itself; the
+biased target in Hifuku is exp(logL/kT - V/delta_T).
 
 The free-energy profile F(s) is estimated from the reweighted histogram:
   F(s) = -kT * log rho(s)
@@ -20,18 +22,28 @@ import numpy as np
 from hifuku.metadynamics import BiasGrid, Trajectory
 
 
-def tiwary_weights(traj: Trajectory, kT: float = 1.0) -> np.ndarray:
+def tiwary_weights(
+    traj: Trajectory,
+    kT: float = 1.0,
+    delta_T: float | None = None,
+) -> np.ndarray:
     """
     Compute Tiwary-Parrinello importance weights for each sample in traj.
 
-    w_i = exp(+V_bias(s_i, t_i) / kT)  (unnormalized)
+    For well-tempered metadynamics the biased distribution is proportional to
+    exp(logL/kT - V/delta_T), so the reweighting factor is exp(+V/delta_T).
+    Pass delta_T = kT*(gamma-1) for well-tempered runs; omit (or pass None)
+    only for standard (non-well-tempered) metadynamics where delta_T = kT.
+
+    w_i = exp(+V_bias(s_i, t_i) / delta_T)  (unnormalized)
 
     normalized so that weights sum to 1 over all samples.
 
     Parameters
     ----------
-    traj : Trajectory whose bias_history[i] = V_bias(s_i, t_i)
-    kT   : temperature matching the simulation (default 1.0)
+    traj    : Trajectory whose bias_history[i] = V_bias(s_i, t_i)
+    kT      : temperature matching the simulation (default 1.0)
+    delta_T : well-tempered parameter kT*(gamma-1); defaults to kT when None
 
     Returns
     -------
@@ -40,8 +52,10 @@ def tiwary_weights(traj: Trajectory, kT: float = 1.0) -> np.ndarray:
     Notes
     -----
     - Ref: tiwary2015reweighting (Tiwary-Parrinello importance weights, eq. 12).
+    - Ref: barducci2008welltempered (well-tempered denominator delta_T = kT*(gamma-1)).
     """
-    log_w = traj.bias_history / kT
+    _dT = delta_T if delta_T is not None else kT
+    log_w = traj.bias_history / _dT
     log_w -= log_w.max()           # numerical stability
     w = np.exp(log_w)
     total = w.sum()
@@ -104,7 +118,7 @@ def free_energy_profile(
     centers = 0.5 * (edges[:-1] + edges[1:])
     bin_width = edges[1] - edges[0]
 
-    weights = tiwary_weights(traj, kT=kT)
+    weights = tiwary_weights(traj, kT=kT, delta_T=bias.delta_T)
     indices = np.digitize(s, edges) - 1
     indices = np.clip(indices, 0, n_bins - 1)
 

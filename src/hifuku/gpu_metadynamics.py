@@ -176,7 +176,7 @@ def kstep_kernel_dna(
     out_s, out_log_L, out_bias,
     # Scalar chain params
     C_ref, K, n_leaves, n_nodes, n_internal, n_patterns,
-    sigma_slide, scale_width, delta_T, kB_T,
+    sigma_slide, scale_width, delta_T, kB_T, beta,
     # Per-move acceptance counters (int32, M x _N_MOVE_TYPES)
     move_accept_cnt, move_total_cnt,
 ):
@@ -297,6 +297,7 @@ def kstep_kernel_dna(
                     parent, edge_len,
                     subtree_depth_sum, leaf_row_sum,
                     R_ref, A, B,
+                    d_ref_flat,
                     numba.int32(n_leaves),
                 )
                 _recompute_p_mat_device(
@@ -459,8 +460,8 @@ def kstep_kernel_dna(
             log_L_curr = ph1[5]
 
             log_alpha = (
-                (prop_logL - log_L_curr)
-                + (V_prop_3 - V_curr_3) / numba.float64(delta_T)
+                numba.float64(beta) * (prop_logL - log_L_curr)
+                - (V_prop_3 - V_curr_3) / numba.float64(delta_T)
                 + log_hr_3
             )
 
@@ -606,7 +607,7 @@ def kstep_kernel_aa(
     out_s, out_log_L, out_bias,
     # Scalar chain params
     C_ref, K, n_leaves, n_nodes, n_internal, n_patterns,
-    sigma_slide, scale_width, delta_T, kB_T,
+    sigma_slide, scale_width, delta_T, kB_T, beta,
     # Per-move acceptance counters (int32, M x _N_MOVE_TYPES)
     move_accept_cnt, move_total_cnt,
 ):
@@ -728,6 +729,7 @@ def kstep_kernel_aa(
                     parent, edge_len,
                     subtree_depth_sum, leaf_row_sum,
                     R_ref, A, B,
+                    d_ref_flat,
                     numba.int32(n_leaves),
                 )
                 _recompute_p_mat_device(
@@ -889,8 +891,8 @@ def kstep_kernel_aa(
             log_L_curr = ph1[5]
 
             log_alpha = (
-                (prop_logL - log_L_curr)
-                + (V_prop_3 - V_curr_3) / numba.float64(delta_T)
+                numba.float64(beta) * (prop_logL - log_L_curr)
+                - (V_prop_3 - V_curr_3) / numba.float64(delta_T)
                 + log_hr_3
             )
 
@@ -1031,7 +1033,7 @@ def kstep_kernel_dna_record(
     out_s, out_log_L, out_bias,
     # Scalar chain params
     C_ref, K, n_leaves, n_nodes, n_internal, n_patterns,
-    sigma_slide, scale_width, delta_T, kB_T,
+    sigma_slide, scale_width, delta_T, kB_T, beta,
     # Recording extras (record_mode=1 TREES, record_mode=2 FULL)
     record_mode, thinning_t,
     accept_cnt,      # int32 (M,)  persistent acceptance counter
@@ -1163,6 +1165,7 @@ def kstep_kernel_dna_record(
                     parent, edge_len,
                     subtree_depth_sum, leaf_row_sum,
                     R_ref, A, B,
+                    d_ref_flat,
                     numba.int32(n_leaves),
                 )
                 _recompute_p_mat_device(
@@ -1320,8 +1323,8 @@ def kstep_kernel_dna_record(
             log_L_curr = ph1[5]
 
             log_alpha = (
-                (prop_logL - log_L_curr)
-                + (V_prop_3 - V_curr_3) / numba.float64(delta_T)
+                numba.float64(beta) * (prop_logL - log_L_curr)
+                - (V_prop_3 - V_curr_3) / numba.float64(delta_T)
                 + log_hr_3
             )
 
@@ -1485,7 +1488,7 @@ def kstep_kernel_aa_record(
     out_s, out_log_L, out_bias,
     # Scalar chain params
     C_ref, K, n_leaves, n_nodes, n_internal, n_patterns,
-    sigma_slide, scale_width, delta_T, kB_T,
+    sigma_slide, scale_width, delta_T, kB_T, beta,
     # Recording extras
     record_mode, thinning_t,
     accept_cnt,
@@ -1609,6 +1612,7 @@ def kstep_kernel_aa_record(
                     parent, edge_len,
                     subtree_depth_sum, leaf_row_sum,
                     R_ref, A, B,
+                    d_ref_flat,
                     numba.int32(n_leaves),
                 )
                 _recompute_p_mat_device(
@@ -1760,8 +1764,8 @@ def kstep_kernel_aa_record(
             log_L_curr = ph1[5]
 
             log_alpha = (
-                (prop_logL - log_L_curr)
-                + (V_prop_3 - V_curr_3) / numba.float64(delta_T)
+                numba.float64(beta) * (prop_logL - log_L_curr)
+                - (V_prop_3 - V_curr_3) / numba.float64(delta_T)
                 + log_hr_3
             )
 
@@ -1892,17 +1896,25 @@ def kstep_kernel_aa_record(
 
 @cuda.jit
 def deposit_kernel(
-    bias_grid,     # float64 (n_bins,) — accumulated bias (atomic writes)
-    out_s,         # float64 (M, K)
+    bias_grid,      # float64 (n_bins,) — accumulated bias (atomic writes)
+    bias_snapshot,  # float64 (n_bins,) — frozen copy from start of round (read-only)
+    out_s,          # float64 (M, K)
     M, K,
     n_bins, s_min, delta_s,
     sigma_G, delta_T, kB_T,
+    deposit_scale,
 ):
     """
     Well-tempered Gaussian deposit for all M*K observations.
 
     Thread obs_idx handles one observation.  Deposits to bins within ±4*sigma_G
     of the observed CV s via cuda.atomic.add.
+
+    V_obs is read from bias_snapshot (the frozen copy from the start of this round)
+    rather than the live bias_grid, so all concurrent deposits within a round use
+    the same consistent V for well-tempered attenuation.  This matches the Raiteri
+    multi-walker prescription: each round's attenuation is evaluated at the bias
+    state from before that round's deposits.
     """
     obs_idx = cuda.grid(1)
     total_obs = M * K
@@ -1913,16 +1925,17 @@ def deposit_kernel(
     step = numba.int32(obs_idx % K)
     s_obs = out_s[m, step]
 
-    # Well-tempered height per observation: W = (delta_T/K) * exp(-V(s) / (delta_T * kB_T))
+    # Well-tempered height per observation: W = (delta_T/K) * exp(-V(s) / delta_T)
     # Dividing by K normalizes K frozen-snapshot deposits to one Raiteri multi-walker step:
     # M walkers × K observations × (delta_T/K) = M × delta_T effective deposit per round.
+    # V_obs uses bias_snapshot so all concurrent threads within a round see the same V.
     bin_obs = numba.int32((s_obs - numba.float64(s_min)) / numba.float64(delta_s))
     if bin_obs < numba.int32(0):
         bin_obs = numba.int32(0)
     if bin_obs >= numba.int32(n_bins):
         bin_obs = numba.int32(n_bins) - numba.int32(1)
-    V_obs = bias_grid[bin_obs]
-    W = (numba.float64(delta_T) / numba.float64(K)) * math.exp(-V_obs / (numba.float64(delta_T) * numba.float64(kB_T)))
+    V_obs = bias_snapshot[bin_obs]
+    W = (numba.float64(deposit_scale) * numba.float64(delta_T) / numba.float64(K)) * math.exp(-V_obs / numba.float64(delta_T))
 
     inv_two_sg2 = numba.float64(0.5) / (numba.float64(sigma_G) * numba.float64(sigma_G))
     four_sg = numba.float64(_DEPOSIT_N_SIGMA) * numba.float64(sigma_G)
@@ -1997,6 +2010,8 @@ def run_chains(
     adapt_kappa: float = DEFAULT_ADAPT_KAPPA,
     adapt_t0: int = DEFAULT_ADAPT_T0,
     adapt_step_scale: float = DEFAULT_ADAPT_STEP_SCALE,
+    beta: "float | np.ndarray" = 1.0,
+    deposit_scale: "float | np.ndarray" = 1.0,
 ) -> dict:
     """
     Run M chains for n_rounds × K steps under well-tempered metadynamics.
@@ -2027,6 +2042,17 @@ def run_chains(
     adapt_kappa        : decay exponent in (0.5, 1] for adaptation step size.
     adapt_t0           : offset to slow adaptation in early rounds.
     adapt_step_scale   : scale multiplier for the adaptation step size.
+    beta               : likelihood weight in [0, 1], scalar or (n_rounds,) array.
+                         1.0 (default) = normal sampling.  0.0 = chains are blind
+                         to the likelihood and diffuse freely through tree space
+                         (equivalent to infinite temperature for the data term).
+                         Per-round arrays enable annealing schedules.
+                         Proposal widths are scaled by 1/sqrt(beta) so the
+                         target acceptance rate is maintained across the ramp;
+                         Robbins-Monro adaptation is frozen when beta < 1.
+    deposit_scale      : bias accumulation scale in [0, 1], scalar or (n_rounds,)
+                         array.  1.0 (default) = normal deposits.  0.0 = no bias
+                         accumulates (deposit kernel skipped entirely).
 
     Returns
     -------
@@ -2071,6 +2097,19 @@ def run_chains(
     thinning_t = (DEFAULT_THINNING_SMALL if n_leaves <= DEFAULT_THINNING_LEAF_THRESHOLD
                   else DEFAULT_THINNING_LARGE)
     _n_adapt = n_rounds if n_adapt_rounds < 0 else n_adapt_rounds
+
+    # Normalize beta / deposit_scale to per-round arrays
+    _beta_arr = np.broadcast_to(
+        np.atleast_1d(np.asarray(beta, dtype=np.float64)), (n_rounds,)
+    ).copy()
+    _ds_arr = np.broadcast_to(
+        np.atleast_1d(np.asarray(deposit_scale, dtype=np.float64)), (n_rounds,)
+    ).copy()
+
+    # Adaptation tracks the beta=1 optimum; effective widths are scaled by 1/sqrt(beta)
+    sigma_adapted = sigma_slide
+    scale_width_adapted = scale_width
+    adapt_step = 0   # Robbins-Monro counter (only increments when beta == 1)
 
     # Model arrays
     d_model_U = cuda.to_device(model.U.astype(np.float64))
@@ -2134,6 +2173,16 @@ def run_chains(
             all_rng_states: list = []
 
     for rnd in range(n_rounds):
+        beta_r         = float(_beta_arr[rnd])
+        deposit_scale_r = float(_ds_arr[rnd])
+
+        # Effective proposal widths scale as 1/sqrt(beta) so the chain maintains
+        # the target acceptance rate as beta ramps (Roberts & Tweedie 1997).
+        beta_clamp      = max(beta_r, 1e-8)
+        inv_sqrt_beta   = 1.0 / math.sqrt(beta_clamp)
+        sigma_eff       = min(sigma_adapted * inv_sqrt_beta, DEFAULT_SIGMA_SLIDE_MAX)
+        scale_width_eff = min(scale_width_adapted * inv_sqrt_beta, DEFAULT_SCALE_WIDTH_MAX)
+
         # 1. Snapshot
         snapshot_kernel[snap_blocks, 128](d_bias_grid, d_bias_snapshot, np.int32(n_bins))
         cuda.synchronize()
@@ -2163,8 +2212,8 @@ def run_chains(
                 np.float64(ct.C_ref), np.int32(K),
                 np.int32(n_leaves), np.int32(n_nodes),
                 np.int32(n_internal), np.int32(n_patterns),
-                np.float64(sigma_slide), np.float64(scale_width),
-                np.float64(delta_T), np.float64(kB_T),
+                np.float64(sigma_eff), np.float64(scale_width_eff),
+                np.float64(delta_T), np.float64(kB_T), np.float64(beta_r),
                 d_move_accept_cnt, d_move_total_cnt,
             )
         else:
@@ -2189,8 +2238,8 @@ def run_chains(
                 np.float64(ct.C_ref), np.int32(K),
                 np.int32(n_leaves), np.int32(n_nodes),
                 np.int32(n_internal), np.int32(n_patterns),
-                np.float64(sigma_slide), np.float64(scale_width),
-                np.float64(delta_T), np.float64(kB_T),
+                np.float64(sigma_eff), np.float64(scale_width_eff),
+                np.float64(delta_T), np.float64(kB_T), np.float64(beta_r),
                 np.int32(1 if record_mode == "TREES" else 2),
                 np.int32(thinning_t),
                 d_accept_cnt,
@@ -2204,13 +2253,15 @@ def run_chains(
         cumul_accept += h_accept_rnd.astype(np.int64)
         cumul_total += h_total_rnd.astype(np.int64)
 
-        # Robbins-Monro adaptation of sigma_slide and scale_width
-        if rnd < _n_adapt:
+        # Robbins-Monro adaptation: only update the beta=1 optimum when beta == 1.
+        # This prevents the adaptor chasing a moving target during ramps, and keeps
+        # the step counter from burning high-gain early steps on non-unit-beta rounds.
+        if beta_r == 1.0 and adapt_step < _n_adapt:
             slide_total = int(h_total_rnd[:, _MOVE_SLIDE].sum())
             if slide_total > 0:
                 slide_alpha = float(h_accept_rnd[:, _MOVE_SLIDE].sum()) / slide_total
-                sigma_slide = _adapt_proposal_width(
-                    sigma_slide, slide_alpha, rnd,
+                sigma_adapted = _adapt_proposal_width(
+                    sigma_adapted, slide_alpha, adapt_step,
                     target=target_acceptance, kappa=adapt_kappa,
                     t0=adapt_t0, step_scale=adapt_step_scale,
                     w_min=DEFAULT_SIGMA_SLIDE_MIN, w_max=DEFAULT_SIGMA_SLIDE_MAX,
@@ -2218,21 +2269,24 @@ def run_chains(
             scale_total = int(h_total_rnd[:, _MOVE_SCALE].sum())
             if scale_total > 0:
                 scale_alpha = float(h_accept_rnd[:, _MOVE_SCALE].sum()) / scale_total
-                scale_width = _adapt_proposal_width(
-                    scale_width, scale_alpha, rnd,
+                scale_width_adapted = _adapt_proposal_width(
+                    scale_width_adapted, scale_alpha, adapt_step,
                     target=target_acceptance, kappa=adapt_kappa,
                     t0=adapt_t0, step_scale=adapt_step_scale,
                     w_min=DEFAULT_SCALE_WIDTH_MIN, w_max=DEFAULT_SCALE_WIDTH_MAX,
                 )
+            adapt_step += 1
 
-        # 3. Deposit
-        deposit_kernel[dep_blocks, 128](
-            d_bias_grid, d_out_s,
-            np.int32(M), np.int32(K),
-            np.int32(n_bins), np.float64(s_min), np.float64(delta_s),
-            np.float64(sigma_G), np.float64(delta_T), np.float64(kB_T),
-        )
-        cuda.synchronize()
+        # 3. Deposit — skipped entirely when deposit_scale == 0 to save kernel launch
+        if deposit_scale_r > 0.0:
+            deposit_kernel[dep_blocks, 128](
+                d_bias_grid, d_bias_snapshot, d_out_s,
+                np.int32(M), np.int32(K),
+                np.int32(n_bins), np.float64(s_min), np.float64(delta_s),
+                np.float64(sigma_G), np.float64(delta_T), np.float64(kB_T),
+                np.float64(deposit_scale_r),
+            )
+            cuda.synchronize()
 
         # Copy scalar round output to host
         traj_s[:, rnd, :] = d_out_s.copy_to_host()
@@ -2268,8 +2322,8 @@ def run_chains(
         "traj_bias": traj_bias,
         "move_accept_counts": cumul_accept,   # int64 (M, _N_MOVE_TYPES)
         "move_total_counts": cumul_total,     # int64 (M, _N_MOVE_TYPES)
-        "sigma_slide_final": sigma_slide,
-        "scale_width_final": scale_width,
+        "sigma_slide_final": sigma_adapted,
+        "scale_width_final": scale_width_adapted,
     }
 
     if use_record:

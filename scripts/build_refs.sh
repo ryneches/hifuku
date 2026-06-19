@@ -55,6 +55,8 @@ KEYS=(
   jones1992jtt
   huerta2011phylomedb
   huerta2014phylomedb
+  roberts1997scaling
+  atchade2003adaptive
 )
 
 declare -A DOI=(
@@ -83,6 +85,8 @@ declare -A DOI=(
   [jones1992jtt]="10.1093/bioinformatics/8.3.275"
   [huerta2011phylomedb]="10.1093/nar/gkq1109"
   [huerta2014phylomedb]="10.1093/nar/gkt1177"
+  [roberts1997scaling]="10.1214/aoap/1034625254"
+  [atchade2003adaptive]="10.3150/bj/1054246093"
 )
 
 TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
