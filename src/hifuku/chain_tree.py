@@ -1,27 +1,26 @@
 """
 Mutable flat-packed chain trees for GPU-resident metadynamics sampling.
 
-Each of M chains holds its own tree topology and auxiliary statistics as
+Each of M chains holds its own tree topology and CBS embedding scalars as
 parallel arrays indexed [chain, node]. Device functions (NNI, branch_slide,
-branch_scale) mutate these arrays in-place from thread 0 of the kstep_kernel.
+branch_scale, SPR) mutate these arrays in-place from thread 0 of the kstep_kernel.
 
 Design notes
 ------------
-- No lazy scale_factor: branch_scale applies eagerly to edge_len, leaf_row_sum,
-  subtree_depth_sum, A, B.  Branch_scale is 5% of moves; the O(n) update cost is
-  acceptable at that frequency.
-- ref_cross_children[m, v] = sum_{i in left(v), j in right(v)} d_ref(i,j) for
-  each internal node v of chain m.  Initialized from AnchorTree.ref_cross; updated
-  in O(|B|*|C|) during NNI (the only move that changes the topology).
-- node_order[m, i, :] = [node, lc, rc] in post-order.  Only the [lc, rc] fields of
-  dirty nodes need updating after NNI; the traversal order of rows is preserved.
+- Collective variable: CBS (clade branch score), s = sqrt(A - 2B + C_ref).
+  A = sum(l_v^2), B = sum(l_v * r_v) where r_v = reference branch length for
+  clade at v (looked up from d_ref_hashes/d_ref_lengths at init; updated on
+  topology changes).  Ref: split_embedding.py, kuhner1994branch.
+- Incremental updates: branch_slide O(1), branch_scale O(1), NNI O(n) DFS,
+  SPR O(n^2) full recompute.
+- node_order[m, i, :] = [node, lc, rc] in post-order.  Rebuilt by DFS after
+  NNI (to handle the case where C_node is internal) and SPR.
 - node_order_pos[m, v] = i such that node_order[m, i, 0] == v; O(1) lookup.
-- MAX_LEAVES = 512 compile-time constant for cuda.local.array membership tests.
+- _MAX_LEAVES = 512 compile-time constant for cuda.local.array buffers.
 
 Stage 2 adds: partials, P_mat, log_scale, log_L, scratch (full n_nodes depth),
 scratch_log_scale, proposal_log_L, and rollback-save arrays. The kstep_kernel
 runs a full Felsenstein into scratch each step and commits on accept.
-Dirty-path optimization is Stage 3 (requires per-node log_scale tracking).
 
 Ref: SCALEABLE_SPEC.md D-A2, D-A7, D-A11.
 """
@@ -35,17 +34,16 @@ import numpy as np
 from numba import cuda
 
 from hifuku.alignment import Alignment
-from hifuku.anchor_tree import AnchorTree, _pair_idx
+from hifuku.anchor_tree import AnchorTree
 from hifuku.pruning import _tip_partials_dna, _tip_partials_aa
 from hifuku.constants import _MAX_LEAVES, _SPR_STACK
+from hifuku.split_embedding import (
+    build_split_ref, init_ref_len_by_node, compute_A, compute_B,
+    update_A_branch_device, update_B_branch_device, update_scale_device,
+    update_nni_b_device, clade_hash_device, lookup_ref_len_device,
+)
 from hifuku.substitution import EigenDecomp
 from hifuku.tree_io import HifukuTree
-
-
-@cuda.jit(device=True)
-def _pair_idx_d(i: numba.int32, j: numba.int32, n: numba.int32) -> numba.int32:
-    """Upper-triangle flat index for pair (i, j) with i < j in an n x n matrix."""
-    return i * (n - 1) - i * (i - 1) // 2 + (j - i - 1)
 
 
 # ---------------------------------------------------------------------------
@@ -97,81 +95,21 @@ def _build_node_order(tree: HifukuTree) -> tuple[np.ndarray, np.ndarray]:
     return order, pos
 
 
-def _build_subtree_stats(
-    tree: HifukuTree,
-    depth_p: np.ndarray,
-) -> tuple[np.ndarray, np.ndarray]:
-    """
-    Compute subtree_depth_sum and subtree_leaf_cnt in one bottom-up pass.
-
-    subtree_depth_sum[v] = sum of depth_p[leaf] for leaves in subtree(v).
-    subtree_leaf_cnt[v]  = number of leaves in subtree(v).
-    """
+def _build_subtree_leaf_cnt(tree: HifukuTree) -> np.ndarray:
+    """subtree_leaf_cnt[v] = number of leaves in subtree(v), int32 (n_nodes,)."""
     n = tree.n_nodes
-    dsum = np.zeros(n, dtype=np.float32)
     lcnt = np.zeros(n, dtype=np.int32)
-
     for k in range(tree.n_leaves):
-        dsum[k] = float(depth_p[k])
         lcnt[k] = 1
-
     for k in range(n - 2, tree.n_leaves - 1, -1):
         lc = int(tree.left_child[k])
         rc = int(tree.right_child[k])
-        dsum[k] = dsum[lc] + dsum[rc]
         lcnt[k] = lcnt[lc] + lcnt[rc]
-
     r = tree.root
     lc = int(tree.left_child[r])
     rc = int(tree.right_child[r])
-    dsum[r] = dsum[lc] + dsum[rc]
     lcnt[r] = lcnt[lc] + lcnt[rc]
-    return dsum, lcnt
-
-
-def _build_leaf_row_sum(
-    parent: np.ndarray,
-    edge_len: np.ndarray,
-    n_leaves: int,
-) -> np.ndarray:
-    """leaf_row_sum[k] = sum_{j != k} d_T(k, j), float32 (n_leaves,)."""
-    lrs = np.zeros(n_leaves, dtype=np.float64)
-    for i in range(n_leaves):
-        for j in range(i + 1, n_leaves):
-            d = _patristic(parent, edge_len, i, j)
-            lrs[i] += d
-            lrs[j] += d
-    return lrs.astype(np.float32)
-
-
-def _compute_AB(
-    parent: np.ndarray,
-    edge_len: np.ndarray,
-    d_ref_flat: np.ndarray,
-    n_leaves: int,
-) -> tuple[float, float]:
-    """Compute initial A = sum d_T^2 and B = sum d_T*d_ref over all leaf pairs."""
-    A, B = 0.0, 0.0
-    for i in range(n_leaves):
-        for j in range(i + 1, n_leaves):
-            d_t = _patristic(parent, edge_len, i, j)
-            d_r = float(d_ref_flat[_pair_idx(i, j, n_leaves)])
-            A += d_t * d_t
-            B += d_t * d_r
-    return A, B
-
-
-def _depth_p_from_tree(tree: HifukuTree) -> np.ndarray:
-    """float32 (n_nodes,): cumulative branch length from root to each node."""
-    n = tree.n_nodes
-    dp = np.zeros(n, dtype=np.float32)
-    for k in range(tree.n_leaves, n - 1):
-        p = int(tree.parent[k])
-        dp[k] = dp[p] + float(tree.edge_len[k])
-    for k in range(tree.n_leaves):
-        p = int(tree.parent[k])
-        dp[k] = dp[p] + float(tree.edge_len[k])
-    return dp
+    return lcnt
 
 
 # ---------------------------------------------------------------------------
@@ -280,26 +218,29 @@ class ChainTrees:
     n_leaves     : int
     n_internal   : int — n_nodes - n_leaves
     n_pairs      : int — n_leaves*(n_leaves-1)//2
-    C_ref        : float — precomputed C = sum d_ref^2 (constant per run)
+    C_ref        : float — sum(ref_lengths^2), constant CBS term
+    n_ref        : int — n_nodes - 1, number of clade reference entries
     n_states     : int — 0 if Felsenstein state not initialized
     n_patterns   : int — 0 if Felsenstein state not initialized
-    scratch_depth: int — number of rows in scratch/dirty_path buffers
 
     Device arrays (topology / metadynamics)
     ----------------------------------------
-    parent             : int32  (M, n_nodes)
-    left_child         : int32  (M, n_nodes)
-    right_child        : int32  (M, n_nodes)
-    edge_len           : float32 (M, n_nodes)
-    node_order         : int32  (M, n_internal, 3)
-    node_order_pos     : int32  (M, n_nodes)
-    subtree_depth_sum  : float32 (M, n_nodes)
-    subtree_leaf_cnt   : int32  (M, n_nodes)
-    leaf_row_sum       : float32 (M, n_leaves)
-    ref_cross_children : float32 (M, n_nodes)
-    A                  : float64 (M,)
-    B                  : float64 (M,)
-    rng_state          : uint64  (M, 2)
+    parent           : int32  (M, n_nodes)
+    left_child       : int32  (M, n_nodes)
+    right_child      : int32  (M, n_nodes)
+    edge_len         : float32 (M, n_nodes)
+    node_order       : int32  (M, n_internal, 3)
+    node_order_pos   : int32  (M, n_nodes)
+    subtree_leaf_cnt : int32  (M, n_nodes)
+    A                : float64 (M,)
+    B                : float64 (M,)
+    rng_state        : uint64  (M, 2)
+
+    Device arrays (CBS embedding)
+    ------------------------------
+    ref_len_by_node : float32 (M, n_nodes) — per-chain ref branch length for clade at v
+    d_ref_hashes    : uint64  (n_ref,)     — sorted clade hashes from reference tree
+    d_ref_lengths   : float32 (n_ref,)     — ref branch lengths in hash order
 
     Device arrays (Felsenstein — None if not initialized)
     -------------------------------------------------------
@@ -307,9 +248,9 @@ class ChainTrees:
     P_mat       : float32 (M, n_nodes, n_states, n_states)
     log_scale   : float64 (M, n_patterns)
     log_L       : float64 (M,)
-    scratch     : float32 (M, scratch_depth, n_states, n_patterns)
-    dirty_path  : int32   (M, scratch_depth)
-    dirty_depth : int32   (M,)
+    scratch     : float32 (M, n_nodes, n_states, n_patterns)
+    scratch_log_scale : float64 (M, n_patterns)
+    proposal_log_L    : float64 (M,)
     """
     M: int
     n_nodes: int
@@ -317,6 +258,7 @@ class ChainTrees:
     n_internal: int
     n_pairs: int
     C_ref: float
+    n_ref: int
 
     parent: object
     left_child: object
@@ -324,13 +266,15 @@ class ChainTrees:
     edge_len: object
     node_order: object
     node_order_pos: object
-    subtree_depth_sum: object
     subtree_leaf_cnt: object
-    leaf_row_sum: object
-    ref_cross_children: object
     A: object
     B: object
     rng_state: object
+
+    # CBS embedding arrays
+    ref_len_by_node: object   # float32 (M, n_nodes)
+    d_ref_hashes: object      # uint64  (n_ref,)
+    d_ref_lengths: object     # float32 (n_ref,)
 
     # Felsenstein state (optional; None if init_chain_trees was called without alignment/model)
     n_states: int = 0
@@ -345,13 +289,11 @@ class ChainTrees:
     scratch_log_scale: object = None  # float64 (M, n_patterns)
     proposal_log_L: object = None  # float64 (M,)
     # Rollback state (saved by thread 0 before each move; restored on reject)
-    save_parent: object = None     # int32 (M, n_nodes)
-    save_lc: object = None         # int32 (M, n_nodes)
-    save_rc: object = None         # int32 (M, n_nodes)
+    save_parent: object = None     # int32  (M, n_nodes)
+    save_lc: object = None         # int32  (M, n_nodes)
+    save_rc: object = None         # int32  (M, n_nodes)
     save_edge_len: object = None   # float32 (M, n_nodes)
-    save_dsum: object = None       # float32 (M, n_nodes)
-    save_lrs: object = None        # float32 (M, n_leaves)
-    save_rcc: object = None        # float32 (M, n_nodes)
+    save_rln: object = None        # float32 (M, n_nodes) — rollback for ref_len_by_node
     save_AB: object = None         # float64 (M, 2)   [A, B]
     save_P_mat_row: object = None  # float32 (M, n_states, n_states)  for branch_slide
 
@@ -398,6 +340,10 @@ def init_chain_trees(
             f"trees have {n_leaves} leaves but anchor has {anchor.n_leaves}"
         )
 
+    # Build CBS reference table from tree0 (shared across all chains)
+    split_ref = build_split_ref(tree0)
+    n_ref = split_ref.n_nodes - 1
+
     # Per-chain topology arrays (float32 edge_len as required by spec)
     h_parent = np.empty((M, n_nodes), dtype=np.int32)
     h_lc = np.empty((M, n_nodes), dtype=np.int32)
@@ -405,14 +351,10 @@ def init_chain_trees(
     h_edge_len = np.empty((M, n_nodes), dtype=np.float32)
     h_node_order = np.empty((M, n_internal, 3), dtype=np.int32)
     h_node_order_pos = np.empty((M, n_nodes), dtype=np.int32)
-    h_dsum = np.empty((M, n_nodes), dtype=np.float32)
     h_lcnt = np.empty((M, n_nodes), dtype=np.int32)
-    h_lrs = np.empty((M, n_leaves), dtype=np.float32)
-    h_rcc = np.empty((M, n_nodes), dtype=np.float32)
+    h_rln = np.empty((M, n_nodes), dtype=np.float32)
     h_A = np.empty(M, dtype=np.float64)
     h_B = np.empty(M, dtype=np.float64)
-
-    d_ref_flat = anchor.d_ref_flat  # host array
 
     for m, tree in enumerate(trees):
         # Topology
@@ -428,20 +370,13 @@ def init_chain_trees(
         # node_order and node_order_pos
         h_node_order[m], h_node_order_pos[m] = _build_node_order(tree)
 
-        # subtree stats
-        dp = _depth_p_from_tree(tree)
-        h_dsum[m], h_lcnt[m] = _build_subtree_stats(tree, dp)
+        # subtree_leaf_cnt
+        h_lcnt[m] = _build_subtree_leaf_cnt(tree)
 
-        # leaf_row_sum
-        h_lrs[m] = _build_leaf_row_sum(h_parent[m], h_edge_len[m], n_leaves)
-
-        # ref_cross_children from anchor (valid since all chains start from T_ref)
-        h_rcc[m] = anchor.ref_cross.astype(np.float32)
-
-        # A and B
-        A_m, B_m = _compute_AB(h_parent[m], h_edge_len[m], d_ref_flat, n_leaves)
-        h_A[m] = A_m
-        h_B[m] = B_m
+        # CBS ref_len_by_node, A, B
+        h_rln[m] = init_ref_len_by_node(tree, split_ref)
+        h_A[m] = compute_A(tree)
+        h_B[m] = compute_B(tree, h_rln[m])
 
     # Per-chain RNG seeds via SeedSequence (D-A8)
     ss = np.random.SeedSequence(global_seed)
@@ -454,8 +389,7 @@ def init_chain_trees(
         partials=None, P_mat=None, log_scale=None, log_L=None,
         scratch=None, scratch_log_scale=None, proposal_log_L=None,
         save_parent=None, save_lc=None, save_rc=None,
-        save_edge_len=None, save_dsum=None, save_lrs=None,
-        save_rcc=None, save_AB=None, save_P_mat_row=None,
+        save_edge_len=None, save_rln=None, save_AB=None, save_P_mat_row=None,
     )
 
     if alignment is not None and model is not None:
@@ -492,9 +426,7 @@ def init_chain_trees(
         h_save_lc = np.empty((M, n_nodes), dtype=np.int32)
         h_save_rc = np.empty((M, n_nodes), dtype=np.int32)
         h_save_edge_len = np.empty((M, n_nodes), dtype=np.float32)
-        h_save_dsum = np.empty((M, n_nodes), dtype=np.float32)
-        h_save_lrs = np.empty((M, n_leaves), dtype=np.float32)
-        h_save_rcc = np.empty((M, n_nodes), dtype=np.float32)
+        h_save_rln = np.empty((M, n_nodes), dtype=np.float32)
         h_save_AB = np.zeros((M, 2), dtype=np.float64)
         h_save_P_mat_row = np.zeros((M, n_states, n_states), dtype=np.float32)
 
@@ -512,9 +444,7 @@ def init_chain_trees(
             save_lc=cuda.to_device(h_save_lc),
             save_rc=cuda.to_device(h_save_rc),
             save_edge_len=cuda.to_device(h_save_edge_len),
-            save_dsum=cuda.to_device(h_save_dsum),
-            save_lrs=cuda.to_device(h_save_lrs),
-            save_rcc=cuda.to_device(h_save_rcc),
+            save_rln=cuda.to_device(h_save_rln),
             save_AB=cuda.to_device(h_save_AB),
             save_P_mat_row=cuda.to_device(h_save_P_mat_row),
         )
@@ -525,20 +455,21 @@ def init_chain_trees(
         n_leaves=n_leaves,
         n_internal=n_internal,
         n_pairs=n_pairs,
-        C_ref=anchor.C_ref,
+        C_ref=split_ref.C,
+        n_ref=n_ref,
         parent=cuda.to_device(h_parent),
         left_child=cuda.to_device(h_lc),
         right_child=cuda.to_device(h_rc),
         edge_len=cuda.to_device(h_edge_len),
         node_order=cuda.to_device(h_node_order),
         node_order_pos=cuda.to_device(h_node_order_pos),
-        subtree_depth_sum=cuda.to_device(h_dsum),
         subtree_leaf_cnt=cuda.to_device(h_lcnt),
-        leaf_row_sum=cuda.to_device(h_lrs),
-        ref_cross_children=cuda.to_device(h_rcc),
         A=cuda.to_device(h_A),
         B=cuda.to_device(h_B),
         rng_state=cuda.to_device(h_rng),
+        ref_len_by_node=cuda.to_device(h_rln),
+        d_ref_hashes=cuda.to_device(split_ref.ref_hashes),
+        d_ref_lengths=cuda.to_device(split_ref.ref_lengths),
         **fels_kwargs,
     )
 
@@ -582,106 +513,26 @@ def _normal_float(s0: numba.uint64, s1: numba.uint64):
 
 
 # ---------------------------------------------------------------------------
-# Topology helper device functions
-
-@cuda.jit(device=True)
-def _depth_of_node(
-    m: numba.int32,
-    node: numba.int32,
-    parent,         # int32 (M, n_nodes)
-    edge_len,       # float32 (M, n_nodes)
-) -> numba.float64:
-    """Cumulative branch length from root to node. Thread 0 only."""
-    d = numba.float64(0.0)
-    k = node
-    while True:
-        p = parent[m, k]
-        if p == numba.int32(-1):
-            break
-        d += numba.float64(edge_len[m, k])
-        k = p
-    return d
-
-
-@cuda.jit(device=True)
-def _compute_cross_ref(
-    m: numba.int32,
-    node1: numba.int32,
-    node2: numba.int32,
-    stop1: numba.int32,   # ancestor of node1; stop walk at this node
-    stop2: numba.int32,   # ancestor of node2; stop walk at this node
-    parent,               # int32 (M, n_nodes)
-    d_ref_flat,           # float32 (n_pairs,)
-    n_leaves: numba.int32,
-) -> numba.float64:
-    """
-    Sum d_ref(i, j) for all leaf pairs (i in subtree(node1), j in subtree(node2)).
-
-    Uses cuda.local.array for membership testing (size _MAX_LEAVES = 512).
-    Thread 0 only.
-    """
-    in1 = cuda.local.array(_MAX_LEAVES, numba.boolean)
-    in2 = cuda.local.array(_MAX_LEAVES, numba.boolean)
-
-    for i in range(n_leaves):
-        k = i
-        found = False
-        while k != numba.int32(-1):
-            if k == node1:
-                found = True
-                break
-            if k == stop1:
-                break
-            k = parent[m, k]
-        in1[i] = found
-
-    for j in range(n_leaves):
-        k = j
-        found = False
-        while k != numba.int32(-1):
-            if k == node2:
-                found = True
-                break
-            if k == stop2:
-                break
-            k = parent[m, k]
-        in2[j] = found
-
-    total = numba.float64(0.0)
-    for i in range(n_leaves):
-        if not in1[i]:
-            continue
-        for j in range(n_leaves):
-            if not in2[j]:
-                continue
-            ii = numba.int32(i) if i < j else numba.int32(j)
-            jj = numba.int32(j) if i < j else numba.int32(i)
-            total += numba.float64(d_ref_flat[_pair_idx_d(ii, jj, n_leaves)])
-    return total
-
-
-# ---------------------------------------------------------------------------
 # NNI device function
 
 @cuda.jit(device=True)
 def nni_device(
     m: numba.int32,
-    u: numba.int32,         # chosen internal non-root node
-    swap_left: numba.boolean,  # True → swap left child of u with sibling
-    parent,                 # int32 (M, n_nodes)
-    left_child,             # int32 (M, n_nodes)
-    right_child,            # int32 (M, n_nodes)
-    edge_len,               # float32 (M, n_nodes)
-    node_order,             # int32 (M, n_internal, 3)
-    node_order_pos,         # int32 (M, n_nodes)
-    subtree_depth_sum,      # float32 (M, n_nodes)
-    subtree_leaf_cnt,       # int32  (M, n_nodes)
-    leaf_row_sum,           # float32 (M, n_leaves)
-    ref_cross_children,     # float32 (M, n_nodes)
-    A,                      # float64 (M,)
-    B,                      # float64 (M,)
-    d_ref_flat,             # float32 (n_pairs,)
-    R_ref,                  # float32 (n_leaves,) — row sums of d_ref
+    u: numba.int32,             # chosen internal non-root node
+    swap_left: numba.boolean,   # True → swap left child of u with sibling
+    parent,                     # int32  (M, n_nodes)
+    left_child,                 # int32  (M, n_nodes)
+    right_child,                # int32  (M, n_nodes)
+    edge_len,                   # float32 (M, n_nodes)
+    node_order,                 # int32  (M, n_internal, 3)
+    node_order_pos,             # int32  (M, n_nodes)
+    subtree_leaf_cnt,           # int32  (M, n_nodes)
+    A,                          # float64 (M,)
+    B,                          # float64 (M,)
+    ref_len_by_node,            # float32 (M, n_nodes)
+    d_ref_hashes,               # uint64  (n_ref,)
+    d_ref_lengths,              # float32 (n_ref,)
+    n_ref: numba.int32,
     n_leaves: numba.int32,
 ) -> numba.float64:
     """
@@ -689,13 +540,14 @@ def nni_device(
 
     Swaps child A_node (left_child[u] if swap_left, else right_child[u])
     with sibling C_node (the other child of parent(u)).
+    CBS update: only clade(u) changes; A is unchanged (no branch lengths move).
     """
     p = parent[m, u]
 
     lc_u = left_child[m, u]
     rc_u = right_child[m, u]
     A_node = lc_u if swap_left else rc_u
-    B_node = rc_u if swap_left else lc_u
+    B_node = rc_u if swap_left else lc_u  # noqa: F841 — kept for readability
 
     lc_p = left_child[m, p]
     C_node = right_child[m, p] if lc_p == u else lc_p
@@ -712,38 +564,30 @@ def nni_device(
     else:
         right_child[m, u] = C_node
 
-    # Rebuild node_order by DFS post-order.  NNI can break the quarimo index
-    # property when C_node is internal, so we always rebuild to keep
-    # subtree_depth_sum consistent for subsequent branch_scale calls.
+    # Rebuild node_order by DFS post-order (D-019: always needed after NNI when
+    # C_node is internal, because the quarimo index property may be broken).
     n_nodes_nni = numba.int32(2 * n_leaves - 1)
     _rebuild_node_order_dfs_device(
         m, left_child, right_child, node_order, node_order_pos,
         n_leaves, n_nodes_nni,
     )
 
-    # Recompute subtree_depth_sum and subtree_leaf_cnt for all nodes from
-    # scratch using the now-valid post-order.
+    # Rebuild subtree_leaf_cnt in new post-order
     n_internal = n_leaves - numba.int32(1)
     for kk in range(n_leaves):
-        d_kk = numba.float64(0.0)
-        j = kk
-        while j != numba.int32(-1):
-            d_kk += numba.float64(edge_len[m, j])
-            j = parent[m, j]
-        subtree_depth_sum[m, kk] = numba.float32(d_kk)
         subtree_leaf_cnt[m, kk] = numba.int32(1)
     for ii in range(n_internal):
         nd = numba.int32(node_order[m, ii, 0])
         lc = numba.int32(node_order[m, ii, 1])
         rc = numba.int32(node_order[m, ii, 2])
-        subtree_depth_sum[m, nd] = numba.float32(
-            numba.float64(subtree_depth_sum[m, lc])
-            + numba.float64(subtree_depth_sum[m, rc])
-        )
         subtree_leaf_cnt[m, nd] = subtree_leaf_cnt[m, lc] + subtree_leaf_cnt[m, rc]
 
-    _recompute_AB_lrs_device(
-        m, parent, edge_len, leaf_row_sum, A, B, d_ref_flat, n_leaves,
+    # CBS: only clade(u) changed; update B and ref_len_by_node[m, u]
+    l_u = numba.float32(edge_len[m, u])
+    update_nni_b_device(
+        m, u, l_u, B, ref_len_by_node,
+        left_child, right_child,
+        d_ref_hashes, d_ref_lengths, n_ref, n_leaves,
     )
 
     return numba.float64(0.0)
@@ -755,42 +599,25 @@ def nni_device(
 @cuda.jit(device=True)
 def branch_slide_device(
     m: numba.int32,
-    k: numba.int32,         # leaf index (0..n_leaves-1)
-    delta: numba.float32,   # Normal(0, sigma) draw
-    parent,                 # int32 (M, n_nodes)
-    edge_len,               # float32 (M, n_nodes)
-    subtree_depth_sum,      # float32 (M, n_nodes)
-    leaf_row_sum,           # float32 (M, n_leaves)
-    R_ref,                  # float32 (n_leaves,) — unused; kept for call-site compat
-    A,                      # float64 (M,)
-    B,                      # float64 (M,)
-    d_ref_flat,             # float32 (n_pairs,)
-    n_leaves: numba.int32,
+    k: numba.int32,          # leaf index (0..n_leaves-1)
+    delta: numba.float32,    # Normal(0, sigma) draw
+    edge_len,                # float32 (M, n_nodes)
+    A,                       # float64 (M,)
+    B,                       # float64 (M,)
+    ref_len_by_node,         # float32 (M, n_nodes)
 ) -> numba.float64:
     """
     Add delta to leaf k's edge length (reflect at 0). Thread 0 only.
     Returns log_hastings = 0.0 (symmetric proposal).
+    CBS: O(1) update using update_A_branch_device and update_B_branch_device.
     """
     old_len = numba.float64(edge_len[m, k])
     new_len = old_len + numba.float64(delta)
     if new_len < numba.float64(0.0):
-        new_len = -new_len  # reflect at zero
-    delta_actual = numba.float32(new_len - old_len)
+        new_len = -new_len
     edge_len[m, k] = numba.float32(new_len)
-
-    d_act64 = numba.float64(delta_actual)
-
-    # Update subtree_depth_sum along path from k to root (keeps branch_scale consistent)
-    j = k
-    while j != numba.int32(-1):
-        subtree_depth_sum[m, j] = numba.float32(
-            numba.float64(subtree_depth_sum[m, j]) + d_act64
-        )
-        j = parent[m, j]
-
-    _recompute_AB_lrs_device(
-        m, parent, edge_len, leaf_row_sum, A, B, d_ref_flat, n_leaves,
-    )
+    A[m] = update_A_branch_device(A[m], old_len, new_len)
+    B[m] = update_B_branch_device(B[m], new_len - old_len, ref_len_by_node[m, k])
     return numba.float64(0.0)
 
 
@@ -802,90 +629,27 @@ def branch_scale_device(
     m: numba.int32,
     c: numba.float64,       # scale factor = exp(U), U ~ Uniform(-w/2, w/2)
     log_hr: numba.float64,  # n_branches * U, computed by caller
-    parent,                 # int32 (M, n_nodes)
     edge_len,               # float32 (M, n_nodes)
-    subtree_depth_sum,      # float32 (M, n_nodes)
-    leaf_row_sum,           # float32 (M, n_leaves)
     A,                      # float64 (M,)
     B,                      # float64 (M,)
     n_nodes: numba.int32,
-    n_leaves: numba.int32,
 ) -> numba.float64:
     """
     Multiply all finite edge lengths by c. Thread 0 only.
     Returns log_hastings = log_hr (n_branches * U).
+    CBS: A *= c^2, B *= c via update_scale_device.
     """
     c32 = numba.float32(c)
     for k in range(n_nodes):
         el = edge_len[m, k]
-        if el > numba.float32(0.0):  # all stored edge_lens are >= 0 (root stores 0)
+        if el > numba.float32(0.0):
             edge_len[m, k] = el * c32
-
-    # subtree_depth_sum and leaf_row_sum scale by c
-    for k in range(n_nodes):
-        subtree_depth_sum[m, k] = numba.float32(
-            numba.float64(subtree_depth_sum[m, k]) * c
-        )
-    for k in range(n_leaves):
-        leaf_row_sum[m, k] = numba.float32(
-            numba.float64(leaf_row_sum[m, k]) * c
-        )
-
-    # A scales by c^2, B scales by c
-    A[m] = A[m] * c * c
-    B[m] = B[m] * c
+    new_A, new_B = update_scale_device(A[m], B[m], c)
+    A[m] = new_A
+    B[m] = new_B
     return log_hr
 
 
-# ---------------------------------------------------------------------------
-# Patristic distance device function
-
-@cuda.jit(device=True)
-def _patristic_dist_d(
-    m: numba.int32,
-    i: numba.int32,
-    j: numba.int32,
-    parent,       # int32 (M, n_nodes)
-    edge_len,     # float32 (M, n_nodes)
-) -> numba.float64:
-    """Patristic distance between nodes i and j via LCA walk. Thread 0 only."""
-    di = numba.int32(0)
-    k = numba.int32(i)
-    while parent[m, k] != numba.int32(-1):
-        di += numba.int32(1)
-        k = parent[m, k]
-
-    dj = numba.int32(0)
-    k = numba.int32(j)
-    while parent[m, k] != numba.int32(-1):
-        dj += numba.int32(1)
-        k = parent[m, k]
-
-    a = numba.int32(i)
-    b = numba.int32(j)
-    da = di
-    db = dj
-    while da > db:
-        a = parent[m, a]
-        da -= numba.int32(1)
-    while db > da:
-        b = parent[m, b]
-        db -= numba.int32(1)
-    while a != b:
-        a = parent[m, a]
-        b = parent[m, b]
-    lca = a
-
-    dist = numba.float64(0.0)
-    k = numba.int32(i)
-    while k != lca:
-        dist += numba.float64(edge_len[m, k])
-        k = parent[m, k]
-    k = numba.int32(j)
-    while k != lca:
-        dist += numba.float64(edge_len[m, k])
-        k = parent[m, k]
-    return dist
 
 
 # ---------------------------------------------------------------------------
@@ -943,50 +707,6 @@ def _rebuild_node_order_dfs_device(
                 sp += numba.int32(1)
 
 
-# ---------------------------------------------------------------------------
-# From-scratch A/B/leaf_row_sum recompute — eliminates float32 accumulation
-
-@cuda.jit(device=True)
-def _recompute_AB_lrs_device(
-    m,
-    parent,
-    edge_len,
-    leaf_row_sum,
-    A,
-    B,
-    d_ref_flat,
-    n_leaves: numba.int32,
-):
-    """
-    Recompute A, B, and leaf_row_sum from scratch after each move.
-
-    Outer loop iterates over each leaf ii; the inner loop over all jj != ii
-    accumulates that leaf's row sum in a float64 register and stores it as
-    float32 once at the end.  This gives O(ε_f32) error per entry rather than
-    the O(n·ε_f32) systematic downward bias from repeated float32 additions.
-    A and B are accumulated in float64, counted once per unordered pair via the
-    ii < jj guard.  Thread 0 only.
-    """
-    A_new = numba.float64(0.0)
-    B_new = numba.float64(0.0)
-    for ii in range(n_leaves):
-        lrs_ii = numba.float64(0.0)
-        for jj in range(n_leaves):
-            if numba.int32(jj) != numba.int32(ii):
-                d = _patristic_dist_d(
-                    m, numba.int32(ii), numba.int32(jj), parent, edge_len
-                )
-                lrs_ii += d
-                if ii < jj:
-                    A_new += d * d
-                    B_new += d * numba.float64(
-                        d_ref_flat[_pair_idx_d(
-                            numba.int32(ii), numba.int32(jj), n_leaves
-                        )]
-                    )
-        leaf_row_sum[m, ii] = numba.float32(lrs_ii)
-    A[m] = A_new
-    B[m] = B_new
 
 
 # ---------------------------------------------------------------------------
@@ -997,19 +717,19 @@ def spr_device(
     m: numba.int32,
     prune_node: numba.int32,   # node whose subtree is detached
     graft_child: numba.int32,  # child end of the graft edge to split
-    parent,                    # int32 (M, n_nodes)
-    left_child,                # int32 (M, n_nodes)
-    right_child,               # int32 (M, n_nodes)
+    parent,                    # int32  (M, n_nodes)
+    left_child,                # int32  (M, n_nodes)
+    right_child,               # int32  (M, n_nodes)
     edge_len,                  # float32 (M, n_nodes)
-    node_order,                # int32 (M, n_internal, 3)
-    node_order_pos,            # int32 (M, n_nodes)
-    subtree_depth_sum,         # float32 (M, n_nodes)
+    node_order,                # int32  (M, n_internal, 3)
+    node_order_pos,            # int32  (M, n_nodes)
     subtree_leaf_cnt,          # int32  (M, n_nodes)
-    leaf_row_sum,              # float32 (M, n_leaves)
-    ref_cross_children,        # float32 (M, n_nodes)
     A,                         # float64 (M,)
     B,                         # float64 (M,)
-    d_ref_flat,                # float32 (n_pairs,)
+    ref_len_by_node,           # float32 (M, n_nodes)
+    d_ref_hashes,              # uint64  (n_ref,)
+    d_ref_lengths,             # float32 (n_ref,)
+    n_ref: numba.int32,
     n_leaves: numba.int32,
     n_nodes: numba.int32,
 ) -> numba.float64:
@@ -1019,8 +739,8 @@ def spr_device(
     Detaches the subtree rooted at prune_node from prune_par, collapses
     prune_par by merging prune_sib's edge, then regrafts by splitting the
     edge (parent[graft_child] → graft_child), reusing prune_par's slot as
-    the new internal node. A, B, subtree stats, leaf_row_sum, and
-    ref_cross_children are recomputed from scratch (O(n^2) for n ≈ 20).
+    the new internal node.
+    CBS: A, B, and ref_len_by_node are recomputed from scratch in O(n^2).
     P_mat recomputation is the caller's responsibility (all n_nodes-1 edges).
 
     Ref: SCALEABLE_SPEC.md D-A7.
@@ -1073,16 +793,12 @@ def spr_device(
     edge_len[m, prune_sib] = numba.float32(e_pp + e_ps)
 
     # Step 2 — determine actual graft parent after collapse
-    # If graft_par was prune_par (now removed), its role falls to prune_gpar.
     if graft_par == prune_par:
         actual_graft_par = prune_gpar
     else:
         actual_graft_par = graft_par
 
     # Step 3 — regraft: split graft_child's edge using prune_par's slot.
-    # When graft_child == prune_sib (i.e. graft_par == prune_par), Step 1 merged
-    # prune_par's edge into prune_sib's edge, making the effective edge e_pp+e_ps.
-    # Split that merged edge, not the original e_gc (= e_ps only).
     if graft_child == prune_sib:
         e_gc_split = e_pp + e_ps
     else:
@@ -1096,7 +812,6 @@ def spr_device(
     right_child[m, prune_par] = prune_node
     parent[m, prune_par] = actual_graft_par
     parent[m, graft_child] = prune_par
-    # parent[m, prune_node] is already prune_par — no change needed
     if left_child[m, actual_graft_par] == graft_child:
         left_child[m, actual_graft_par] = prune_par
     else:
@@ -1107,38 +822,28 @@ def spr_device(
         m, left_child, right_child, node_order, node_order_pos, n_leaves, n_nodes,
     )
 
-    # Recompute leaf depths; internal stats propagated bottom-up via new order
-    for kk in range(n_leaves):
-        depth_kk = numba.float64(0.0)
-        j = numba.int32(kk)
-        while j != numba.int32(-1):
-            depth_kk += numba.float64(edge_len[m, j])
-            j = parent[m, j]
-        subtree_depth_sum[m, kk] = numba.float32(depth_kk)
-        subtree_leaf_cnt[m, kk] = numba.int32(1)
-
+    # Rebuild subtree_leaf_cnt
     n_internal = numba.int32(n_nodes - n_leaves)
+    for kk in range(n_leaves):
+        subtree_leaf_cnt[m, kk] = numba.int32(1)
     for ii in range(n_internal):
         nd = numba.int32(node_order[m, ii, 0])
         lc = numba.int32(node_order[m, ii, 1])
         rc = numba.int32(node_order[m, ii, 2])
-        subtree_depth_sum[m, nd] = numba.float32(
-            numba.float64(subtree_depth_sum[m, lc])
-            + numba.float64(subtree_depth_sum[m, rc])
-        )
         subtree_leaf_cnt[m, nd] = subtree_leaf_cnt[m, lc] + subtree_leaf_cnt[m, rc]
 
-    _recompute_AB_lrs_device(
-        m, parent, edge_len, leaf_row_sum, A, B, d_ref_flat, n_leaves,
-    )
-
-    # Recompute ref_cross_children for all internal nodes
-    for ii in range(n_internal):
-        nd = numba.int32(node_order[m, ii, 0])
-        lc = numba.int32(node_order[m, ii, 1])
-        rc = numba.int32(node_order[m, ii, 2])
-        ref_cross_children[m, nd] = numba.float32(
-            _compute_cross_ref(m, lc, rc, nd, nd, parent, d_ref_flat, n_leaves)
-        )
+    # CBS: recompute A, B, and ref_len_by_node from scratch (O(n^2) DFS per node)
+    A_new = numba.float64(0.0)
+    B_new = numba.float64(0.0)
+    n_nm1 = numba.int32(n_nodes - numba.int32(1))
+    for v in range(n_nm1):
+        l_v = numba.float64(edge_len[m, v])
+        A_new = A_new + l_v * l_v
+        h_v = clade_hash_device(v, m, left_child, right_child, n_leaves)
+        r_v = lookup_ref_len_device(h_v, d_ref_hashes, d_ref_lengths, n_ref)
+        ref_len_by_node[m, v] = r_v
+        B_new = B_new + l_v * numba.float64(r_v)
+    A[m] = A_new
+    B[m] = B_new
 
     return numba.float64(0.0)
