@@ -95,11 +95,10 @@ def _recompute_p_mat_device(
 def _save_state_device(
     m: numba.int32,
     parent, left_child, right_child, edge_len,
-    subtree_depth_sum, ref_cross_children, leaf_row_sum,
-    A, B,
+    A, B, ref_len_by_node,
     save_parent, save_lc, save_rc, save_edge_len,
-    save_dsum, save_rcc, save_lrs, save_AB,
-    n_nodes: numba.int32, n_leaves: numba.int32,
+    save_rln, save_AB,
+    n_nodes: numba.int32,
 ):
     """Save mutable chain state for MH rollback. Thread 0 only."""
     for k in range(n_nodes):
@@ -107,10 +106,7 @@ def _save_state_device(
         save_lc[m, k] = left_child[m, k]
         save_rc[m, k] = right_child[m, k]
         save_edge_len[m, k] = edge_len[m, k]
-        save_dsum[m, k] = subtree_depth_sum[m, k]
-        save_rcc[m, k] = ref_cross_children[m, k]
-    for k in range(n_leaves):
-        save_lrs[m, k] = leaf_row_sum[m, k]
+        save_rln[m, k] = ref_len_by_node[m, k]
     save_AB[m, 0] = A[m]
     save_AB[m, 1] = B[m]
 
@@ -119,11 +115,10 @@ def _save_state_device(
 def _restore_state_device(
     m: numba.int32,
     parent, left_child, right_child, edge_len,
-    subtree_depth_sum, ref_cross_children, leaf_row_sum,
-    A, B,
+    A, B, ref_len_by_node,
     save_parent, save_lc, save_rc, save_edge_len,
-    save_dsum, save_rcc, save_lrs, save_AB,
-    n_nodes: numba.int32, n_leaves: numba.int32,
+    save_rln, save_AB,
+    n_nodes: numba.int32,
 ):
     """Restore mutable chain state on MH rejection. Thread 0 only."""
     for k in range(n_nodes):
@@ -131,10 +126,7 @@ def _restore_state_device(
         left_child[m, k] = save_lc[m, k]
         right_child[m, k] = save_rc[m, k]
         edge_len[m, k] = save_edge_len[m, k]
-        subtree_depth_sum[m, k] = save_dsum[m, k]
-        ref_cross_children[m, k] = save_rcc[m, k]
-    for k in range(n_leaves):
-        leaf_row_sum[m, k] = save_lrs[m, k]
+        ref_len_by_node[m, k] = save_rln[m, k]
     A[m] = save_AB[m, 0]
     B[m] = save_AB[m, 1]
 
@@ -162,16 +154,16 @@ def kstep_kernel_dna(
     # ChainTrees topology + metadynamics arrays
     parent, left_child, right_child, edge_len,
     node_order, node_order_pos,
-    subtree_depth_sum, subtree_leaf_cnt, leaf_row_sum,
-    ref_cross_children, A, B, rng_state,
+    subtree_leaf_cnt, A, B, rng_state,
+    ref_len_by_node,
     # Felsenstein arrays
     partials, P_mat, log_scale, log_L,
     scratch, scratch_log_scale, proposal_log_L,
     # Rollback buffers
     save_parent, save_lc, save_rc,
-    save_edge_len, save_dsum, save_lrs, save_rcc, save_AB, save_P_mat_row,
-    # AnchorTree (device arrays)
-    d_ref_flat, R_ref,
+    save_edge_len, save_rln, save_AB, save_P_mat_row,
+    # CBS reference table
+    d_ref_hashes, d_ref_lengths,
     # Model (float64)
     model_U, model_eigvals, model_inv_sqrt_pi, model_sqrt_pi, freqs, weights,
     # Bias grid (device array)
@@ -181,7 +173,7 @@ def kstep_kernel_dna(
     # Output arrays (M, K) — written each step
     out_s, out_log_L, out_bias,
     # Scalar chain params
-    C_ref, K, n_leaves, n_nodes, n_internal, n_patterns,
+    C_ref, K, n_leaves, n_nodes, n_internal, n_patterns, n_ref,
     sigma_slide, scale_width, delta_T, kB_T, beta,
     # Per-move acceptance counters (int32, M x _N_MOVE_TYPES)
     move_accept_cnt, move_total_cnt,
@@ -210,11 +202,10 @@ def kstep_kernel_dna(
             _save_state_device(
                 m,
                 parent, left_child, right_child, edge_len,
-                subtree_depth_sum, ref_cross_children, leaf_row_sum,
-                A, B,
+                A, B, ref_len_by_node,
                 save_parent, save_lc, save_rc, save_edge_len,
-                save_dsum, save_rcc, save_lrs, save_AB,
-                numba.int32(n_nodes), numba.int32(n_leaves),
+                save_rln, save_AB,
+                numba.int32(n_nodes),
             )
 
             s0 = rng_state[m, 0]
@@ -254,9 +245,9 @@ def kstep_kernel_dna(
                     m, prune_nd, graft_nd,
                     parent, left_child, right_child, edge_len,
                     node_order, node_order_pos,
-                    subtree_depth_sum, subtree_leaf_cnt, leaf_row_sum,
-                    ref_cross_children, A, B, d_ref_flat,
-                    numba.int32(n_leaves), numba.int32(n_nodes),
+                    subtree_leaf_cnt, A, B,
+                    ref_len_by_node, d_ref_hashes, d_ref_lengths,
+                    numba.int32(n_ref), numba.int32(n_leaves), numba.int32(n_nodes),
                 )
                 for kk in range(n_nodes - 1):
                     _recompute_p_mat_device(
@@ -281,9 +272,9 @@ def kstep_kernel_dna(
                     m, u_node, swap_left,
                     parent, left_child, right_child, edge_len,
                     node_order, node_order_pos,
-                    subtree_depth_sum, subtree_leaf_cnt, leaf_row_sum,
-                    ref_cross_children, A, B, d_ref_flat, R_ref,
-                    numba.int32(n_leaves),
+                    subtree_leaf_cnt, A, B,
+                    ref_len_by_node, d_ref_hashes, d_ref_lengths,
+                    numba.int32(n_ref), numba.int32(n_leaves),
                 )
 
             elif u_move < numba.float32(_SLIDE_THRESH):
@@ -300,11 +291,7 @@ def kstep_kernel_dna(
                 delta_slide = numba.float32(z) * numba.float32(sigma_slide)
                 log_hr = branch_slide_device(
                     m, slide_k, delta_slide,
-                    parent, edge_len,
-                    subtree_depth_sum, leaf_row_sum,
-                    R_ref, A, B,
-                    d_ref_flat,
-                    numba.int32(n_leaves),
+                    edge_len, A, B, ref_len_by_node,
                 )
                 _recompute_p_mat_device(
                     m, slide_k, edge_len, P_mat,
@@ -322,10 +309,8 @@ def kstep_kernel_dna(
                 log_hr_scale = numba.float64(n_branches) * U_sc
                 log_hr = branch_scale_device(
                     m, c_scale, log_hr_scale,
-                    parent, edge_len,
-                    subtree_depth_sum, leaf_row_sum,
-                    A, B,
-                    numba.int32(n_nodes), numba.int32(n_leaves),
+                    edge_len, A, B,
+                    numba.int32(n_nodes),
                 )
                 for kk in range(n_nodes - 1):
                     _recompute_p_mat_device(
@@ -500,11 +485,10 @@ def kstep_kernel_dna(
                 _restore_state_device(
                     m,
                     parent, left_child, right_child, edge_len,
-                    subtree_depth_sum, ref_cross_children, leaf_row_sum,
-                    A, B,
+                    A, B, ref_len_by_node,
                     save_parent, save_lc, save_rc, save_edge_len,
-                    save_dsum, save_rcc, save_lrs, save_AB,
-                    numba.int32(n_nodes), numba.int32(n_leaves),
+                    save_rln, save_AB,
+                    numba.int32(n_nodes),
                 )
                 # Restore P_mat for the changed edge(s)
                 move_t = flags[1]
@@ -524,8 +508,6 @@ def kstep_kernel_dna(
                         )
                 elif move_t == numba.int32(3):
                     # SPR rollback: recompute all P_mats; DFS-rebuild node_order
-                    # (quarimo index ordering is not valid after NNI has changed
-                    # the tree shape, so we must use DFS every time).
                     for kk in range(n_nodes - 1):
                         _recompute_p_mat_device(
                             m, numba.int32(kk), edge_len, P_mat,
@@ -545,7 +527,6 @@ def kstep_kernel_dna(
                         subtree_leaf_cnt[m, kk] = (subtree_leaf_cnt[m, lc]
                                                     + subtree_leaf_cnt[m, rc])
                 # NNI rollback: DFS-rebuild node_order from the restored topology
-                # (nni_device now uses DFS for accept, so reject must match).
                 if move_t == numba.int32(0):
                     _rebuild_node_order_dfs_device(
                         m, left_child, right_child, node_order, node_order_pos,
@@ -594,16 +575,16 @@ def kstep_kernel_aa(
     # ChainTrees topology + metadynamics arrays
     parent, left_child, right_child, edge_len,
     node_order, node_order_pos,
-    subtree_depth_sum, subtree_leaf_cnt, leaf_row_sum,
-    ref_cross_children, A, B, rng_state,
+    subtree_leaf_cnt, A, B, rng_state,
+    ref_len_by_node,
     # Felsenstein arrays
     partials, P_mat, log_scale, log_L,
     scratch, scratch_log_scale, proposal_log_L,
     # Rollback buffers
     save_parent, save_lc, save_rc,
-    save_edge_len, save_dsum, save_lrs, save_rcc, save_AB, save_P_mat_row,
-    # AnchorTree (device arrays)
-    d_ref_flat, R_ref,
+    save_edge_len, save_rln, save_AB, save_P_mat_row,
+    # CBS reference table
+    d_ref_hashes, d_ref_lengths,
     # Model (float64)
     model_U, model_eigvals, model_inv_sqrt_pi, model_sqrt_pi, freqs, weights,
     # Bias grid (device array)
@@ -613,7 +594,7 @@ def kstep_kernel_aa(
     # Output arrays (M, K) — written each step
     out_s, out_log_L, out_bias,
     # Scalar chain params
-    C_ref, K, n_leaves, n_nodes, n_internal, n_patterns,
+    C_ref, K, n_leaves, n_nodes, n_internal, n_patterns, n_ref,
     sigma_slide, scale_width, delta_T, kB_T, beta,
     # Per-move acceptance counters (int32, M x _N_MOVE_TYPES)
     move_accept_cnt, move_total_cnt,
@@ -643,11 +624,10 @@ def kstep_kernel_aa(
             _save_state_device(
                 m,
                 parent, left_child, right_child, edge_len,
-                subtree_depth_sum, ref_cross_children, leaf_row_sum,
-                A, B,
+                A, B, ref_len_by_node,
                 save_parent, save_lc, save_rc, save_edge_len,
-                save_dsum, save_rcc, save_lrs, save_AB,
-                numba.int32(n_nodes), numba.int32(n_leaves),
+                save_rln, save_AB,
+                numba.int32(n_nodes),
             )
 
             s0 = rng_state[m, 0]
@@ -687,9 +667,9 @@ def kstep_kernel_aa(
                     m, prune_nd, graft_nd,
                     parent, left_child, right_child, edge_len,
                     node_order, node_order_pos,
-                    subtree_depth_sum, subtree_leaf_cnt, leaf_row_sum,
-                    ref_cross_children, A, B, d_ref_flat,
-                    numba.int32(n_leaves), numba.int32(n_nodes),
+                    subtree_leaf_cnt, A, B,
+                    ref_len_by_node, d_ref_hashes, d_ref_lengths,
+                    numba.int32(n_ref), numba.int32(n_leaves), numba.int32(n_nodes),
                 )
                 for kk in range(n_nodes - 1):
                     _recompute_p_mat_device(
@@ -714,9 +694,9 @@ def kstep_kernel_aa(
                     m, u_node, swap_left,
                     parent, left_child, right_child, edge_len,
                     node_order, node_order_pos,
-                    subtree_depth_sum, subtree_leaf_cnt, leaf_row_sum,
-                    ref_cross_children, A, B, d_ref_flat, R_ref,
-                    numba.int32(n_leaves),
+                    subtree_leaf_cnt, A, B,
+                    ref_len_by_node, d_ref_hashes, d_ref_lengths,
+                    numba.int32(n_ref), numba.int32(n_leaves),
                 )
 
             elif u_move < numba.float32(_SLIDE_THRESH):
@@ -733,11 +713,7 @@ def kstep_kernel_aa(
                 delta_slide = numba.float32(z) * numba.float32(sigma_slide)
                 log_hr = branch_slide_device(
                     m, slide_k, delta_slide,
-                    parent, edge_len,
-                    subtree_depth_sum, leaf_row_sum,
-                    R_ref, A, B,
-                    d_ref_flat,
-                    numba.int32(n_leaves),
+                    edge_len, A, B, ref_len_by_node,
                 )
                 _recompute_p_mat_device(
                     m, slide_k, edge_len, P_mat,
@@ -755,10 +731,8 @@ def kstep_kernel_aa(
                 log_hr_scale = numba.float64(n_branches) * U_sc
                 log_hr = branch_scale_device(
                     m, c_scale, log_hr_scale,
-                    parent, edge_len,
-                    subtree_depth_sum, leaf_row_sum,
-                    A, B,
-                    numba.int32(n_nodes), numba.int32(n_leaves),
+                    edge_len, A, B,
+                    numba.int32(n_nodes),
                 )
                 for kk in range(n_nodes - 1):
                     _recompute_p_mat_device(
@@ -932,11 +906,10 @@ def kstep_kernel_aa(
                 _restore_state_device(
                     m,
                     parent, left_child, right_child, edge_len,
-                    subtree_depth_sum, ref_cross_children, leaf_row_sum,
-                    A, B,
+                    A, B, ref_len_by_node,
                     save_parent, save_lc, save_rc, save_edge_len,
-                    save_dsum, save_rcc, save_lrs, save_AB,
-                    numba.int32(n_nodes), numba.int32(n_leaves),
+                    save_rln, save_AB,
+                    numba.int32(n_nodes),
                 )
                 # Restore P_mat for the changed edge(s)
                 move_t = flags[1]
@@ -974,7 +947,7 @@ def kstep_kernel_aa(
                         rc = numba.int32(node_order[m, ii, 2])
                         subtree_leaf_cnt[m, kk] = (subtree_leaf_cnt[m, lc]
                                                     + subtree_leaf_cnt[m, rc])
-                # NNI rollback: DFS-rebuild node_order from the restored topology.
+                # NNI rollback: DFS-rebuild node_order from the restored topology
                 if move_t == numba.int32(0):
                     _rebuild_node_order_dfs_device(
                         m, left_child, right_child, node_order, node_order_pos,
@@ -1021,16 +994,16 @@ def kstep_kernel_dna_record(
     # ChainTrees topology + metadynamics arrays
     parent, left_child, right_child, edge_len,
     node_order, node_order_pos,
-    subtree_depth_sum, subtree_leaf_cnt, leaf_row_sum,
-    ref_cross_children, A, B, rng_state,
+    subtree_leaf_cnt, A, B, rng_state,
+    ref_len_by_node,
     # Felsenstein arrays
     partials, P_mat, log_scale, log_L,
     scratch, scratch_log_scale, proposal_log_L,
     # Rollback buffers
     save_parent, save_lc, save_rc,
-    save_edge_len, save_dsum, save_lrs, save_rcc, save_AB, save_P_mat_row,
-    # AnchorTree (device arrays)
-    d_ref_flat, R_ref,
+    save_edge_len, save_rln, save_AB, save_P_mat_row,
+    # CBS reference table
+    d_ref_hashes, d_ref_lengths,
     # Model (float64)
     model_U, model_eigvals, model_inv_sqrt_pi, model_sqrt_pi, freqs, weights,
     # Bias grid (device array)
@@ -1040,7 +1013,7 @@ def kstep_kernel_dna_record(
     # Output arrays (M, K) — written each step
     out_s, out_log_L, out_bias,
     # Scalar chain params
-    C_ref, K, n_leaves, n_nodes, n_internal, n_patterns,
+    C_ref, K, n_leaves, n_nodes, n_internal, n_patterns, n_ref,
     sigma_slide, scale_width, delta_T, kB_T, beta,
     # Recording extras (record_mode=1 TREES, record_mode=2 FULL)
     record_mode, thinning_t,
@@ -1081,11 +1054,10 @@ def kstep_kernel_dna_record(
             _save_state_device(
                 m,
                 parent, left_child, right_child, edge_len,
-                subtree_depth_sum, ref_cross_children, leaf_row_sum,
-                A, B,
+                A, B, ref_len_by_node,
                 save_parent, save_lc, save_rc, save_edge_len,
-                save_dsum, save_rcc, save_lrs, save_AB,
-                numba.int32(n_nodes), numba.int32(n_leaves),
+                save_rln, save_AB,
+                numba.int32(n_nodes),
             )
 
             s0 = rng_state[m, 0]
@@ -1124,9 +1096,9 @@ def kstep_kernel_dna_record(
                     m, prune_nd, graft_nd,
                     parent, left_child, right_child, edge_len,
                     node_order, node_order_pos,
-                    subtree_depth_sum, subtree_leaf_cnt, leaf_row_sum,
-                    ref_cross_children, A, B, d_ref_flat,
-                    numba.int32(n_leaves), numba.int32(n_nodes),
+                    subtree_leaf_cnt, A, B,
+                    ref_len_by_node, d_ref_hashes, d_ref_lengths,
+                    numba.int32(n_ref), numba.int32(n_leaves), numba.int32(n_nodes),
                 )
                 for kk in range(n_nodes - 1):
                     _recompute_p_mat_device(
@@ -1151,9 +1123,9 @@ def kstep_kernel_dna_record(
                     m, u_node, swap_left,
                     parent, left_child, right_child, edge_len,
                     node_order, node_order_pos,
-                    subtree_depth_sum, subtree_leaf_cnt, leaf_row_sum,
-                    ref_cross_children, A, B, d_ref_flat, R_ref,
-                    numba.int32(n_leaves),
+                    subtree_leaf_cnt, A, B,
+                    ref_len_by_node, d_ref_hashes, d_ref_lengths,
+                    numba.int32(n_ref), numba.int32(n_leaves),
                 )
 
             elif u_move < numba.float32(_SLIDE_THRESH):
@@ -1170,11 +1142,7 @@ def kstep_kernel_dna_record(
                 delta_slide = numba.float32(z) * numba.float32(sigma_slide)
                 log_hr = branch_slide_device(
                     m, slide_k, delta_slide,
-                    parent, edge_len,
-                    subtree_depth_sum, leaf_row_sum,
-                    R_ref, A, B,
-                    d_ref_flat,
-                    numba.int32(n_leaves),
+                    edge_len, A, B, ref_len_by_node,
                 )
                 _recompute_p_mat_device(
                     m, slide_k, edge_len, P_mat,
@@ -1192,10 +1160,8 @@ def kstep_kernel_dna_record(
                 log_hr_scale = numba.float64(n_branches) * U_sc
                 log_hr = branch_scale_device(
                     m, c_scale, log_hr_scale,
-                    parent, edge_len,
-                    subtree_depth_sum, leaf_row_sum,
-                    A, B,
-                    numba.int32(n_nodes), numba.int32(n_leaves),
+                    edge_len, A, B,
+                    numba.int32(n_nodes),
                 )
                 for kk in range(n_nodes - 1):
                     _recompute_p_mat_device(
@@ -1376,11 +1342,10 @@ def kstep_kernel_dna_record(
                 _restore_state_device(
                     m,
                     parent, left_child, right_child, edge_len,
-                    subtree_depth_sum, ref_cross_children, leaf_row_sum,
-                    A, B,
+                    A, B, ref_len_by_node,
                     save_parent, save_lc, save_rc, save_edge_len,
-                    save_dsum, save_rcc, save_lrs, save_AB,
-                    numba.int32(n_nodes), numba.int32(n_leaves),
+                    save_rln, save_AB,
+                    numba.int32(n_nodes),
                 )
                 move_t = flags[1]
                 sk = flags[2]
@@ -1415,7 +1380,7 @@ def kstep_kernel_dna_record(
                         rc = numba.int32(node_order[m, ii, 2])
                         subtree_leaf_cnt[m, kk] = (subtree_leaf_cnt[m, lc]
                                                     + subtree_leaf_cnt[m, rc])
-                # NNI rollback: DFS-rebuild node_order from the restored topology.
+                # NNI rollback: DFS-rebuild node_order from the restored topology
                 if move_t == numba.int32(0):
                     _rebuild_node_order_dfs_device(
                         m, left_child, right_child, node_order, node_order_pos,
@@ -1477,16 +1442,16 @@ def kstep_kernel_aa_record(
     # ChainTrees topology + metadynamics arrays
     parent, left_child, right_child, edge_len,
     node_order, node_order_pos,
-    subtree_depth_sum, subtree_leaf_cnt, leaf_row_sum,
-    ref_cross_children, A, B, rng_state,
+    subtree_leaf_cnt, A, B, rng_state,
+    ref_len_by_node,
     # Felsenstein arrays
     partials, P_mat, log_scale, log_L,
     scratch, scratch_log_scale, proposal_log_L,
     # Rollback buffers
     save_parent, save_lc, save_rc,
-    save_edge_len, save_dsum, save_lrs, save_rcc, save_AB, save_P_mat_row,
-    # AnchorTree (device arrays)
-    d_ref_flat, R_ref,
+    save_edge_len, save_rln, save_AB, save_P_mat_row,
+    # CBS reference table
+    d_ref_hashes, d_ref_lengths,
     # Model (float64)
     model_U, model_eigvals, model_inv_sqrt_pi, model_sqrt_pi, freqs, weights,
     # Bias grid (device array)
@@ -1496,7 +1461,7 @@ def kstep_kernel_aa_record(
     # Output arrays (M, K)
     out_s, out_log_L, out_bias,
     # Scalar chain params
-    C_ref, K, n_leaves, n_nodes, n_internal, n_patterns,
+    C_ref, K, n_leaves, n_nodes, n_internal, n_patterns, n_ref,
     sigma_slide, scale_width, delta_T, kB_T, beta,
     # Recording extras
     record_mode, thinning_t,
@@ -1529,11 +1494,10 @@ def kstep_kernel_aa_record(
             _save_state_device(
                 m,
                 parent, left_child, right_child, edge_len,
-                subtree_depth_sum, ref_cross_children, leaf_row_sum,
-                A, B,
+                A, B, ref_len_by_node,
                 save_parent, save_lc, save_rc, save_edge_len,
-                save_dsum, save_rcc, save_lrs, save_AB,
-                numba.int32(n_nodes), numba.int32(n_leaves),
+                save_rln, save_AB,
+                numba.int32(n_nodes),
             )
 
             s0 = rng_state[m, 0]
@@ -1572,9 +1536,9 @@ def kstep_kernel_aa_record(
                     m, prune_nd, graft_nd,
                     parent, left_child, right_child, edge_len,
                     node_order, node_order_pos,
-                    subtree_depth_sum, subtree_leaf_cnt, leaf_row_sum,
-                    ref_cross_children, A, B, d_ref_flat,
-                    numba.int32(n_leaves), numba.int32(n_nodes),
+                    subtree_leaf_cnt, A, B,
+                    ref_len_by_node, d_ref_hashes, d_ref_lengths,
+                    numba.int32(n_ref), numba.int32(n_leaves), numba.int32(n_nodes),
                 )
                 for kk in range(n_nodes - 1):
                     _recompute_p_mat_device(
@@ -1599,9 +1563,9 @@ def kstep_kernel_aa_record(
                     m, u_node, swap_left,
                     parent, left_child, right_child, edge_len,
                     node_order, node_order_pos,
-                    subtree_depth_sum, subtree_leaf_cnt, leaf_row_sum,
-                    ref_cross_children, A, B, d_ref_flat, R_ref,
-                    numba.int32(n_leaves),
+                    subtree_leaf_cnt, A, B,
+                    ref_len_by_node, d_ref_hashes, d_ref_lengths,
+                    numba.int32(n_ref), numba.int32(n_leaves),
                 )
 
             elif u_move < numba.float32(_SLIDE_THRESH):
@@ -1618,11 +1582,7 @@ def kstep_kernel_aa_record(
                 delta_slide = numba.float32(z) * numba.float32(sigma_slide)
                 log_hr = branch_slide_device(
                     m, slide_k, delta_slide,
-                    parent, edge_len,
-                    subtree_depth_sum, leaf_row_sum,
-                    R_ref, A, B,
-                    d_ref_flat,
-                    numba.int32(n_leaves),
+                    edge_len, A, B, ref_len_by_node,
                 )
                 _recompute_p_mat_device(
                     m, slide_k, edge_len, P_mat,
@@ -1640,10 +1600,8 @@ def kstep_kernel_aa_record(
                 log_hr_scale = numba.float64(n_branches) * U_sc
                 log_hr = branch_scale_device(
                     m, c_scale, log_hr_scale,
-                    parent, edge_len,
-                    subtree_depth_sum, leaf_row_sum,
-                    A, B,
-                    numba.int32(n_nodes), numba.int32(n_leaves),
+                    edge_len, A, B,
+                    numba.int32(n_nodes),
                 )
                 for kk in range(n_nodes - 1):
                     _recompute_p_mat_device(
@@ -1812,11 +1770,10 @@ def kstep_kernel_aa_record(
                 _restore_state_device(
                     m,
                     parent, left_child, right_child, edge_len,
-                    subtree_depth_sum, ref_cross_children, leaf_row_sum,
-                    A, B,
+                    A, B, ref_len_by_node,
                     save_parent, save_lc, save_rc, save_edge_len,
-                    save_dsum, save_rcc, save_lrs, save_AB,
-                    numba.int32(n_nodes), numba.int32(n_leaves),
+                    save_rln, save_AB,
+                    numba.int32(n_nodes),
                 )
                 move_t = flags[1]
                 sk = flags[2]
@@ -1851,7 +1808,7 @@ def kstep_kernel_aa_record(
                         rc = numba.int32(node_order[m, ii, 2])
                         subtree_leaf_cnt[m, kk] = (subtree_leaf_cnt[m, lc]
                                                     + subtree_leaf_cnt[m, rc])
-                # NNI rollback: DFS-rebuild node_order from the restored topology.
+                # NNI rollback: DFS-rebuild node_order from the restored topology
                 if move_t == numba.int32(0):
                     _rebuild_node_order_dfs_device(
                         m, left_child, right_child, node_order, node_order_pos,
@@ -1991,7 +1948,7 @@ def _adapt_proposal_width(
     log(w_{t+1}) = log(w_t) + gamma_t * (alpha_hat - target)
     gamma_t = step_scale / (t + t0) ** kappa
 
-    Ref: atchade2003adaptive (Robbins-Monro adaptive MCMC).
+    Ref: atchade2005adaptive (Robbins-Monro adaptive MCMC).
     Ref: roberts1997scaling (23.4% optimal acceptance for RW Metropolis).
     """
     gamma_t = step_scale / (t + t0) ** kappa
@@ -2147,7 +2104,7 @@ def run_chains(
     Parameters
     ----------
     ct           : ChainTrees initialized with alignment and model.
-    anchor       : AnchorTree for d_ref_flat, R_ref.
+    anchor       : AnchorTree (kept for API compatibility; CBS arrays are in ct).
     model        : EigenDecomp for P_mat recomputation inside kstep_kernel.
     n_rounds     : number of snapshot/K-step/deposit rounds.
     K            : steps per round per chain.
@@ -2165,7 +2122,7 @@ def run_chains(
     n_adapt_rounds     : rounds during which sigma_slide and scale_width are
                          adapted via Robbins-Monro.  -1 (default) adapts all
                          n_rounds rounds; 0 disables adaptation.
-                         Ref: atchade2003adaptive, roberts1997scaling.
+                         Ref: atchade2005adaptive, roberts1997scaling.
     target_acceptance  : target per-move acceptance rate for Robbins-Monro.
     adapt_kappa        : decay exponent in (0.5, 1] for adaptation step size.
     adapt_t0           : offset to slow adaptation in early rounds.
@@ -2373,14 +2330,13 @@ def run_chains(
             _kstep_nrec[M, n_threads](
                 ct.parent, ct.left_child, ct.right_child, ct.edge_len,
                 ct.node_order, ct.node_order_pos,
-                ct.subtree_depth_sum, ct.subtree_leaf_cnt, ct.leaf_row_sum,
-                ct.ref_cross_children, ct.A, ct.B, ct.rng_state,
+                ct.subtree_leaf_cnt, ct.A, ct.B, ct.rng_state,
+                ct.ref_len_by_node,
                 ct.partials, ct.P_mat, ct.log_scale, ct.log_L,
                 ct.scratch, ct.scratch_log_scale, ct.proposal_log_L,
                 ct.save_parent, ct.save_lc, ct.save_rc,
-                ct.save_edge_len, ct.save_dsum, ct.save_lrs,
-                ct.save_rcc, ct.save_AB, ct.save_P_mat_row,
-                anchor.d_d_ref_flat, anchor.d_R_ref,
+                ct.save_edge_len, ct.save_rln, ct.save_AB, ct.save_P_mat_row,
+                ct.d_ref_hashes, ct.d_ref_lengths,
                 d_model_U, d_model_eigvals, d_model_inv_sqrt_pi, d_model_sqrt_pi,
                 d_freqs, d_weights,
                 d_bias_snapshot,
@@ -2388,7 +2344,7 @@ def run_chains(
                 d_out_s, d_out_log_L, d_out_bias,
                 np.float64(ct.C_ref), np.int32(_K_PROBE),
                 np.int32(n_leaves), np.int32(n_nodes),
-                np.int32(n_internal), np.int32(n_patterns),
+                np.int32(n_internal), np.int32(n_patterns), np.int32(ct.n_ref),
                 np.float64(_pr_sigma_eff), np.float64(_pr_scale_eff),
                 np.float64(delta_T), np.float64(kB_T), np.float64(_BETA_PROBE),
                 d_move_accept_cnt, d_move_total_cnt,
@@ -2509,14 +2465,13 @@ def run_chains(
             _kstep[M, n_threads](
                 ct.parent, ct.left_child, ct.right_child, ct.edge_len,
                 ct.node_order, ct.node_order_pos,
-                ct.subtree_depth_sum, ct.subtree_leaf_cnt, ct.leaf_row_sum,
-                ct.ref_cross_children, ct.A, ct.B, ct.rng_state,
+                ct.subtree_leaf_cnt, ct.A, ct.B, ct.rng_state,
+                ct.ref_len_by_node,
                 ct.partials, ct.P_mat, ct.log_scale, ct.log_L,
                 ct.scratch, ct.scratch_log_scale, ct.proposal_log_L,
                 ct.save_parent, ct.save_lc, ct.save_rc,
-                ct.save_edge_len, ct.save_dsum, ct.save_lrs,
-                ct.save_rcc, ct.save_AB, ct.save_P_mat_row,
-                anchor.d_d_ref_flat, anchor.d_R_ref,
+                ct.save_edge_len, ct.save_rln, ct.save_AB, ct.save_P_mat_row,
+                ct.d_ref_hashes, ct.d_ref_lengths,
                 d_model_U, d_model_eigvals, d_model_inv_sqrt_pi, d_model_sqrt_pi,
                 d_freqs, d_weights,
                 d_bias_snapshot,
@@ -2524,7 +2479,7 @@ def run_chains(
                 d_out_s, d_out_log_L, d_out_bias,
                 np.float64(ct.C_ref), np.int32(K),
                 np.int32(n_leaves), np.int32(n_nodes),
-                np.int32(n_internal), np.int32(n_patterns),
+                np.int32(n_internal), np.int32(n_patterns), np.int32(ct.n_ref),
                 np.float64(sigma_eff), np.float64(scale_width_eff),
                 np.float64(_delta_T), np.float64(kB_T), np.float64(beta_r),
                 d_move_accept_cnt, d_move_total_cnt,
@@ -2535,14 +2490,13 @@ def run_chains(
             _kstep[M, n_threads](
                 ct.parent, ct.left_child, ct.right_child, ct.edge_len,
                 ct.node_order, ct.node_order_pos,
-                ct.subtree_depth_sum, ct.subtree_leaf_cnt, ct.leaf_row_sum,
-                ct.ref_cross_children, ct.A, ct.B, ct.rng_state,
+                ct.subtree_leaf_cnt, ct.A, ct.B, ct.rng_state,
+                ct.ref_len_by_node,
                 ct.partials, ct.P_mat, ct.log_scale, ct.log_L,
                 ct.scratch, ct.scratch_log_scale, ct.proposal_log_L,
                 ct.save_parent, ct.save_lc, ct.save_rc,
-                ct.save_edge_len, ct.save_dsum, ct.save_lrs,
-                ct.save_rcc, ct.save_AB, ct.save_P_mat_row,
-                anchor.d_d_ref_flat, anchor.d_R_ref,
+                ct.save_edge_len, ct.save_rln, ct.save_AB, ct.save_P_mat_row,
+                ct.d_ref_hashes, ct.d_ref_lengths,
                 d_model_U, d_model_eigvals, d_model_inv_sqrt_pi, d_model_sqrt_pi,
                 d_freqs, d_weights,
                 d_bias_snapshot,
@@ -2550,7 +2504,7 @@ def run_chains(
                 d_out_s, d_out_log_L, d_out_bias,
                 np.float64(ct.C_ref), np.int32(K),
                 np.int32(n_leaves), np.int32(n_nodes),
-                np.int32(n_internal), np.int32(n_patterns),
+                np.int32(n_internal), np.int32(n_patterns), np.int32(ct.n_ref),
                 np.float64(sigma_eff), np.float64(scale_width_eff),
                 np.float64(_delta_T), np.float64(kB_T), np.float64(beta_r),
                 np.int32(1 if record_mode == "TREES" else 2),

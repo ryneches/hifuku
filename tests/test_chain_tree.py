@@ -2,8 +2,8 @@
 Tests for chain_tree.ChainTrees initialization and device functions.
 
 Strategy: for each move, a thin CUDA wrapper kernel calls the device function
-on chain 0 with explicit parameters, then the test compares results to the CPU
-oracle (patristic distances computed directly from the resulting topology arrays).
+on chain 0 with explicit parameters, then the test compares results to the CBS
+oracle (A, B computed from edge_len and ref_len_by_node device arrays).
 """
 import math
 import numpy as np
@@ -14,19 +14,21 @@ from hifuku.pruning import log_likelihood as cpu_log_likelihood
 from hifuku.substitution import jc69
 from hifuku.taxa import TaxonTable, AlignmentIndex
 from hifuku.tree_io import read_tree
-from hifuku.anchor_tree import AnchorTree, _pair_idx
+from hifuku.anchor_tree import AnchorTree
 from hifuku.chain_tree import (
     ChainTrees,
     init_chain_trees,
     _patristic,
     _build_node_order,
-    _compute_AB,
     _compute_max_depth,
     _build_P_mat_chain,
     _init_partials,
     nni_device,
     branch_slide_device,
     branch_scale_device,
+)
+from hifuku.split_embedding import (
+    build_split_ref, init_ref_len_by_node, compute_A, compute_B,
 )
 
 NWK_4TAX = "((A:0.1,B:0.2):0.3,(C:0.4,D:0.5):0.6)"
@@ -97,10 +99,18 @@ class TestChainTreesInit:
         assert ct.n_nodes == 9
         assert ct.n_internal == 4
 
-    def test_C_ref_matches_anchor(self):
-        _, tree, anchor = _make_chain_trees(NWK_4TAX)
-        ct, _, _ = _make_chain_trees(NWK_4TAX)
-        assert abs(ct.C_ref - anchor.C_ref) < 1e-8
+    def test_C_ref_is_positive(self):
+        ct, tree, _ = _make_chain_trees(NWK_4TAX)
+        assert ct.C_ref > 0.0
+
+    def test_C_ref_matches_split_ref(self):
+        ct, tree, _ = _make_chain_trees(NWK_4TAX)
+        split_ref = build_split_ref(tree)
+        assert abs(ct.C_ref - split_ref.C) < 1e-8
+
+    def test_n_ref(self):
+        ct, tree, _ = _make_chain_trees(NWK_4TAX)
+        assert ct.n_ref == ct.n_nodes - 1
 
 
 class TestChainTreesHostArrays:
@@ -145,32 +155,25 @@ class TestChainTreesHostArrays:
         assert np.all(h_B > 0)
 
     def test_A_matches_oracle(self):
-        h_parent = self.ct.parent.copy_to_host()
         h_el = self.ct.edge_len.copy_to_host()
         h_A = self.ct.A.copy_to_host()
-        A_oracle, _ = _compute_AB(h_parent[0], h_el[0], self.anchor.d_ref_flat, self.ct.n_leaves)
+        n_nm1 = self.ct.n_nodes - 1
+        A_oracle = compute_A(self.tree)
         assert abs(h_A[0] - A_oracle) < 1e-4
 
     def test_B_matches_oracle(self):
-        h_parent = self.ct.parent.copy_to_host()
         h_el = self.ct.edge_len.copy_to_host()
         h_B = self.ct.B.copy_to_host()
-        _, B_oracle = _compute_AB(h_parent[0], h_el[0], self.anchor.d_ref_flat, self.ct.n_leaves)
+        split_ref = build_split_ref(self.tree)
+        rln = init_ref_len_by_node(self.tree, split_ref)
+        B_oracle = compute_B(self.tree, rln)
         assert abs(h_B[0] - B_oracle) < 1e-4
 
-    def test_leaf_row_sum_oracle(self):
-        from hifuku.chain_tree import _build_leaf_row_sum
-        h_parent = self.ct.parent.copy_to_host()
-        h_el = self.ct.edge_len.copy_to_host()
-        h_lrs = self.ct.leaf_row_sum.copy_to_host()
-        oracle = _build_leaf_row_sum(h_parent[0], h_el[0], self.ct.n_leaves)
-        np.testing.assert_allclose(h_lrs[0], oracle, rtol=1e-4)
-
-    def test_ref_cross_children_from_anchor(self):
-        h_rcc = self.ct.ref_cross_children.copy_to_host()
-        np.testing.assert_allclose(
-            h_rcc[0], self.anchor.ref_cross, rtol=1e-5
-        )
+    def test_ref_len_by_node_oracle(self):
+        h_rln = self.ct.ref_len_by_node.copy_to_host()
+        split_ref = build_split_ref(self.tree)
+        expected = init_ref_len_by_node(self.tree, split_ref)
+        np.testing.assert_allclose(h_rln[0], expected, rtol=1e-5)
 
 
 # ---------------------------------------------------------------------------
@@ -190,9 +193,11 @@ try:
         m_target, u, swap_left,
         parent, lc, rc, edge_len,
         node_order, node_order_pos,
-        subtree_depth_sum, subtree_leaf_cnt,
-        leaf_row_sum, ref_cross_children,
-        A, B, d_ref_flat, R_ref, n_leaves,
+        subtree_leaf_cnt,
+        A, B,
+        ref_len_by_node,
+        d_ref_hashes, d_ref_lengths,
+        n_ref, n_leaves,
     ):
         m = numba.int32(cuda.blockIdx.x)
         if m != m_target:
@@ -203,17 +208,19 @@ try:
             m, u, swap_left,
             parent, lc, rc, edge_len,
             node_order, node_order_pos,
-            subtree_depth_sum, subtree_leaf_cnt,
-            leaf_row_sum, ref_cross_children,
-            A, B, d_ref_flat, R_ref, n_leaves,
+            subtree_leaf_cnt,
+            A, B,
+            ref_len_by_node,
+            d_ref_hashes, d_ref_lengths,
+            n_ref, n_leaves,
         )
 
     @cuda.jit
     def _kernel_branch_slide(
         m_target, k, delta,
-        parent, edge_len,
-        subtree_depth_sum, leaf_row_sum,
-        R_ref, A, B, d_ref_flat, n_leaves,
+        edge_len,
+        A, B,
+        ref_len_by_node,
     ):
         m = numba.int32(cuda.blockIdx.x)
         if m != m_target:
@@ -222,17 +229,17 @@ try:
             return
         branch_slide_device(
             m, k, delta,
-            parent, edge_len,
-            subtree_depth_sum, leaf_row_sum,
-            R_ref, A, B, d_ref_flat, n_leaves,
+            edge_len,
+            A, B,
+            ref_len_by_node,
         )
 
     @cuda.jit
     def _kernel_branch_scale(
         m_target, c, log_hr,
-        parent, edge_len,
-        subtree_depth_sum, leaf_row_sum,
-        A, B, n_nodes, n_leaves,
+        edge_len,
+        A, B,
+        n_nodes,
     ):
         m = numba.int32(cuda.blockIdx.x)
         if m != m_target:
@@ -241,9 +248,9 @@ try:
             return
         branch_scale_device(
             m, c, log_hr,
-            parent, edge_len,
-            subtree_depth_sum, leaf_row_sum,
-            A, B, n_nodes, n_leaves,
+            edge_len,
+            A, B,
+            n_nodes,
         )
 
     _CUDA_KERNELS_DEFINED = True
@@ -252,18 +259,17 @@ except Exception:
     _CUDA_KERNELS_DEFINED = False
 
 
-def _recompute_AB(parent_h, el_h, d_ref_flat, n_leaves):
-    """Recompute A and B from chain 0's current host arrays."""
-    return _compute_AB(parent_h[0], el_h[0], d_ref_flat, n_leaves)
-
-
-def _check_AB_consistent(ct, anchor, label=""):
-    """Verify A and B match brute-force recomputation from current topology."""
-    h_parent = ct.parent.copy_to_host()
+def _check_AB_consistent(ct, label=""):
+    """Verify A and B match CBS recomputation from current device edge_len and ref_len_by_node."""
     h_el = ct.edge_len.copy_to_host()
+    h_rln = ct.ref_len_by_node.copy_to_host()
     h_A = ct.A.copy_to_host()
     h_B = ct.B.copy_to_host()
-    A_oracle, B_oracle = _recompute_AB(h_parent, h_el, anchor.d_ref_flat, ct.n_leaves)
+    n_nm1 = ct.n_nodes - 1
+    el = h_el[0, :n_nm1].astype(np.float64)
+    rln = h_rln[0, :n_nm1].astype(np.float64)
+    A_oracle = float(np.dot(el, el))
+    B_oracle = float(np.dot(el, rln))
     assert abs(h_A[0] - A_oracle) < 1e-3, f"{label} A: got {h_A[0]:.6f} expected {A_oracle:.6f}"
     assert abs(h_B[0] - B_oracle) < 1e-3, f"{label} B: got {h_B[0]:.6f} expected {B_oracle:.6f}"
 
@@ -290,49 +296,45 @@ class TestNNIDevice:
             pytest.skip("CUDA kernels could not be defined")
         self.ct, self.tree, self.anchor = _make_chain_trees(NWK_4TAX, M=2)
 
-    def _run_nni(self, u, swap_left):
-        ct = self.ct
+    def _run_nni(self, ct, u, swap_left):
         _kernel_nni[ct.M, 1](
             numba.int32(0), numba.int32(u), bool(swap_left),
             ct.parent, ct.left_child, ct.right_child, ct.edge_len,
             ct.node_order, ct.node_order_pos,
-            ct.subtree_depth_sum, ct.subtree_leaf_cnt,
-            ct.leaf_row_sum, ct.ref_cross_children,
-            ct.A, ct.B, self.anchor.d_d_ref_flat, self.anchor.d_R_ref,
-            numba.int32(ct.n_leaves),
+            ct.subtree_leaf_cnt,
+            ct.A, ct.B,
+            ct.ref_len_by_node,
+            ct.d_ref_hashes, ct.d_ref_lengths,
+            numba.int32(ct.n_ref), numba.int32(ct.n_leaves),
         )
         cuda.synchronize()
 
     def test_nni_ab_consistent_swap_left(self):
         u = _find_internal_non_root(self.ct)
-        self._run_nni(u, swap_left=True)
-        _check_AB_consistent(self.ct, self.anchor, "NNI swap_left=True")
+        self._run_nni(self.ct, u, swap_left=True)
+        _check_AB_consistent(self.ct, "NNI swap_left=True")
 
     def test_nni_ab_consistent_swap_right(self):
-        # Re-initialize to get a fresh state
         self.ct, _, _ = _make_chain_trees(NWK_4TAX, M=2)
         u = _find_internal_non_root(self.ct)
-        self._run_nni(u, swap_left=False)
-        _check_AB_consistent(self.ct, self.anchor, "NNI swap_left=False")
+        self._run_nni(self.ct, u, swap_left=False)
+        _check_AB_consistent(self.ct, "NNI swap_left=False")
 
     def test_nni_topology_changed(self):
         h_lc_before = self.ct.left_child.copy_to_host()[0].copy()
         u = _find_internal_non_root(self.ct)
-        self._run_nni(u, swap_left=True)
+        self._run_nni(self.ct, u, swap_left=True)
         h_lc_after = self.ct.left_child.copy_to_host()[0]
-        # At least one pointer should have changed
         assert not np.array_equal(h_lc_before, h_lc_after)
 
     def test_nni_leaf_cnt_correct(self):
         """subtree_leaf_cnt must match a brute-force recompute after NNI."""
         u = _find_internal_non_root(self.ct)
-        self._run_nni(u, swap_left=True)
-        h_par = self.ct.parent.copy_to_host()[0]
+        self._run_nni(self.ct, u, swap_left=True)
         h_lc = self.ct.left_child.copy_to_host()[0]
         h_rc = self.ct.right_child.copy_to_host()[0]
         h_cnt = self.ct.subtree_leaf_cnt.copy_to_host()[0]
         n_leaves = self.ct.n_leaves
-        # Brute-force: for each node count leaves in its subtree by BFS
         n_nodes = self.ct.n_nodes
         expected = np.zeros(n_nodes, dtype=np.int32)
         for i in range(n_leaves):
@@ -358,7 +360,7 @@ class TestNNIDevice:
         """Chain 1 (untouched) should have unchanged A and B."""
         h_A_before = self.ct.A.copy_to_host().copy()
         u = _find_internal_non_root(self.ct)
-        self._run_nni(u, swap_left=True)
+        self._run_nni(self.ct, u, swap_left=True)
         h_A_after = self.ct.A.copy_to_host()
         assert h_A_before[1] == h_A_after[1]
 
@@ -373,27 +375,15 @@ class TestNNIDevice:
                 u = v
                 break
         assert u is not None, "no non-root internal node found in 5-taxon tree"
-        _kernel_nni[ct.M, 1](
-            numba.int32(0), numba.int32(u), True,
-            ct.parent, ct.left_child, ct.right_child, ct.edge_len,
-            ct.node_order, ct.node_order_pos,
-            ct.subtree_depth_sum, ct.subtree_leaf_cnt,
-            ct.leaf_row_sum, ct.ref_cross_children,
-            ct.A, ct.B, anchor.d_d_ref_flat, anchor.d_R_ref,
-            numba.int32(ct.n_leaves),
-        )
-        cuda.synchronize()
-        _check_AB_consistent(ct, anchor, "NNI 5-taxon")
+        self._run_nni(ct, u, swap_left=True)
+        _check_AB_consistent(ct, "NNI 5-taxon")
 
     def test_nni_node_order_valid_post_order(self):
         """node_order must remain a valid DFS post-order after NNI on the 5-taxon tree.
 
         On the 5-taxon tree the first non-root internal node in post-order (u) has
         a sibling that is itself an internal node (C_node) currently sitting at a
-        HIGHER row index than u.  This is the D-019 scenario: a partial path update
-        would leave C_node after its new parent u, corrupting subtree_depth_sum.
-        The fix (_rebuild_node_order_dfs_device) must restore a valid post-order in
-        all cases.
+        higher row index than u.  The DFS rebuild must restore a valid post-order.
         """
         ct, tree, anchor = _make_chain_trees(NWK_5TAX, M=1)
         h_no = ct.node_order.copy_to_host()
@@ -405,20 +395,10 @@ class TestNNIDevice:
                 u = v
                 break
         assert u is not None
-        _kernel_nni[ct.M, 1](
-            numba.int32(0), numba.int32(u), True,
-            ct.parent, ct.left_child, ct.right_child, ct.edge_len,
-            ct.node_order, ct.node_order_pos,
-            ct.subtree_depth_sum, ct.subtree_leaf_cnt,
-            ct.leaf_row_sum, ct.ref_cross_children,
-            ct.A, ct.B, anchor.d_d_ref_flat, anchor.d_R_ref,
-            numba.int32(ct.n_leaves),
-        )
-        cuda.synchronize()
+        self._run_nni(ct, u, swap_left=True)
         h_no_after = ct.node_order.copy_to_host()
         n_leaves = ct.n_leaves
         n_internal = ct.n_internal
-        # Every internal child must appear before its parent in post-order.
         for row in range(n_internal):
             nd = int(h_no_after[0, row, 0])
             assert nd >= n_leaves, f"row {row}: leaf {nd} in node_order"
@@ -445,57 +425,51 @@ class TestBranchSlideDevice:
             pytest.skip("CUDA kernels could not be defined")
         self.ct, self.tree, self.anchor = _make_chain_trees(NWK_4TAX, M=2)
 
-    def _run_slide(self, k, delta):
-        ct = self.ct
+    def _run_slide(self, ct, k, delta):
         _kernel_branch_slide[ct.M, 1](
             numba.int32(0), numba.int32(k), numba.float32(delta),
-            ct.parent, ct.edge_len,
-            ct.subtree_depth_sum, ct.leaf_row_sum,
-            self.anchor.d_R_ref, ct.A, ct.B,
-            self.anchor.d_d_ref_flat,
-            numba.int32(ct.n_leaves),
+            ct.edge_len,
+            ct.A, ct.B,
+            ct.ref_len_by_node,
         )
         cuda.synchronize()
 
     def test_slide_AB_positive_delta(self):
-        self._run_slide(k=0, delta=0.05)
-        _check_AB_consistent(self.ct, self.anchor, "branch_slide +delta")
+        self._run_slide(self.ct, k=0, delta=0.05)
+        _check_AB_consistent(self.ct, "branch_slide +delta")
 
     def test_slide_AB_negative_delta(self):
-        self._run_slide(k=1, delta=-0.05)
-        _check_AB_consistent(self.ct, self.anchor, "branch_slide -delta")
+        self._run_slide(self.ct, k=1, delta=-0.05)
+        _check_AB_consistent(self.ct, "branch_slide -delta")
 
     def test_slide_reflection(self):
-        # Large negative delta causes reflection: edge_len should stay positive
         h_el_before = self.ct.edge_len.copy_to_host()[0, 0]
-        self._run_slide(k=0, delta=-10.0)
+        self._run_slide(self.ct, k=0, delta=-10.0)
         h_el_after = self.ct.edge_len.copy_to_host()[0, 0]
         assert h_el_after >= 0.0
         assert h_el_after != h_el_before
 
     def test_slide_AB_consistent_after_reflection(self):
-        self._run_slide(k=0, delta=-10.0)
-        _check_AB_consistent(self.ct, self.anchor, "branch_slide reflection")
+        self._run_slide(self.ct, k=0, delta=-10.0)
+        _check_AB_consistent(self.ct, "branch_slide reflection")
 
     def test_slide_chain1_unchanged(self):
         h_A_before = self.ct.A.copy_to_host().copy()
-        self._run_slide(k=2, delta=0.01)
+        self._run_slide(self.ct, k=2, delta=0.01)
         h_A_after = self.ct.A.copy_to_host()
         assert h_A_before[1] == h_A_after[1]
 
     def test_slide_multiple_leaves(self):
         for k in range(self.ct.n_leaves):
-            ct, _, anchor = _make_chain_trees(NWK_4TAX, M=2)
+            ct, _, _ = _make_chain_trees(NWK_4TAX, M=2)
             _kernel_branch_slide[ct.M, 1](
                 numba.int32(0), numba.int32(k), numba.float32(0.03),
-                ct.parent, ct.edge_len,
-                ct.subtree_depth_sum, ct.leaf_row_sum,
-                anchor.d_R_ref, ct.A, ct.B,
-                anchor.d_d_ref_flat,
-                numba.int32(ct.n_leaves),
+                ct.edge_len,
+                ct.A, ct.B,
+                ct.ref_len_by_node,
             )
             cuda.synchronize()
-            _check_AB_consistent(ct, anchor, f"slide leaf {k}")
+            _check_AB_consistent(ct, f"slide leaf {k}")
 
 
 # ---------------------------------------------------------------------------
@@ -508,33 +482,31 @@ class TestBranchScaleDevice:
             pytest.skip("CUDA kernels could not be defined")
         self.ct, self.tree, self.anchor = _make_chain_trees(NWK_4TAX, M=2)
 
-    def _run_scale(self, U):
-        ct = self.ct
+    def _run_scale(self, ct, U):
         c = np.float64(math.exp(U))
         n_branches = np.int32(ct.n_leaves + ct.n_internal - 1)
         log_hr = np.float64(n_branches * U)
         _kernel_branch_scale[ct.M, 1](
             numba.int32(0), numba.float64(c), numba.float64(log_hr),
-            ct.parent, ct.edge_len,
-            ct.subtree_depth_sum, ct.leaf_row_sum,
+            ct.edge_len,
             ct.A, ct.B,
-            numba.int32(ct.n_nodes), numba.int32(ct.n_leaves),
+            numba.int32(ct.n_nodes),
         )
         cuda.synchronize()
 
     def test_scale_AB_positive_U(self):
-        self._run_scale(U=0.1)
-        _check_AB_consistent(self.ct, self.anchor, "branch_scale +U")
+        self._run_scale(self.ct, U=0.1)
+        _check_AB_consistent(self.ct, "branch_scale +U")
 
     def test_scale_AB_negative_U(self):
-        self._run_scale(U=-0.1)
-        _check_AB_consistent(self.ct, self.anchor, "branch_scale -U")
+        self._run_scale(self.ct, U=-0.1)
+        _check_AB_consistent(self.ct, "branch_scale -U")
 
     def test_scale_A_equals_c_squared(self):
         h_A_before = self.ct.A.copy_to_host()[0]
         U = 0.2
         c = math.exp(U)
-        self._run_scale(U=U)
+        self._run_scale(self.ct, U=U)
         h_A_after = self.ct.A.copy_to_host()[0]
         expected = h_A_before * c * c
         assert abs(h_A_after - expected) / expected < 1e-4
@@ -543,19 +515,19 @@ class TestBranchScaleDevice:
         h_B_before = self.ct.B.copy_to_host()[0]
         U = 0.15
         c = math.exp(U)
-        self._run_scale(U=U)
+        self._run_scale(self.ct, U=U)
         h_B_after = self.ct.B.copy_to_host()[0]
         expected = h_B_before * c
         assert abs(h_B_after - expected) / expected < 1e-4
 
     def test_scale_chain1_unchanged(self):
         h_A_before = self.ct.A.copy_to_host().copy()
-        self._run_scale(U=0.05)
+        self._run_scale(self.ct, U=0.05)
         h_A_after = self.ct.A.copy_to_host()
         assert h_A_before[1] == h_A_after[1]
 
     def test_scale_edge_lens_positive(self):
-        self._run_scale(U=0.3)
+        self._run_scale(self.ct, U=0.3)
         h_el = self.ct.edge_len.copy_to_host()
         assert np.all(h_el >= 0.0)
 
