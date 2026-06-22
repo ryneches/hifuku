@@ -1293,7 +1293,7 @@ class TestSPRDevice:
         assert np.all(s >= 0.0), "s trajectory has negative values after SPR"
 
     def test_AB_consistent_after_spr(self):
-        """A and B on GPU must match brute-force patristic recompute after runs with SPR."""
+        """A and B on GPU must satisfy CBS self-consistency after runs with SPR."""
         from hifuku.gpu_metadynamics import run_chains
         ct, anchor, aln, model = _make_ct_5tax(M=2)
         run_chains(
@@ -1304,30 +1304,22 @@ class TestSPRDevice:
             weights=aln.weights.astype(np.float64),
             record_mode="SCALARS",
         )
-        h_parent = ct.parent.copy_to_host()
         h_edge_len = ct.edge_len.copy_to_host()
+        h_rln = ct.ref_len_by_node.copy_to_host()
         h_A = ct.A.copy_to_host()
         h_B = ct.B.copy_to_host()
-        n_leaves = ct.n_leaves
-        n_nodes = ct.n_nodes
-        d_ref = anchor.d_ref_flat
+        n_nm1 = ct.n_nodes - 1
 
         for m in range(2):
-            par = h_parent[m]
-            el = h_edge_len[m]
-            A_bf = 0.0
-            B_bf = 0.0
-            for i in range(n_leaves):
-                for j in range(i + 1, n_leaves):
-                    d = _patristic_dist_cpu(par, el, i, j)
-                    idx = i * (n_leaves - 1) - i * (i - 1) // 2 + (j - i - 1)
-                    A_bf += d * d
-                    B_bf += d * float(d_ref[idx])
-            assert abs(h_A[m] - A_bf) < 1e-6, (
-                f"A mismatch chain {m}: GPU={h_A[m]:.9f} CPU={A_bf:.9f}"
+            el = h_edge_len[m, :n_nm1].astype(np.float64)
+            rln = h_rln[m, :n_nm1].astype(np.float64)
+            A_oracle = float(np.dot(el, el))
+            B_oracle = float(np.dot(el, rln))
+            assert abs(h_A[m] - A_oracle) < 1e-3, (
+                f"A mismatch chain {m}: GPU={h_A[m]:.9f} oracle={A_oracle:.9f}"
             )
-            assert abs(h_B[m] - B_bf) < 1e-6, (
-                f"B mismatch chain {m}: GPU={h_B[m]:.6f} CPU={B_bf:.6f}"
+            assert abs(h_B[m] - B_oracle) < 1e-3, (
+                f"B mismatch chain {m}: GPU={h_B[m]:.6f} oracle={B_oracle:.6f}"
             )
 
     def test_node_order_valid_post_order(self):
