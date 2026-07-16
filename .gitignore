@@ -19,6 +19,9 @@ __numba_cache__/
 .hypothesis/
 *.prof
 
+# copyrighted PDFs — keep local copies only, never commit
+docs/theory/literature/*.pdf
+
 # mkdocs build output
 site/
 
