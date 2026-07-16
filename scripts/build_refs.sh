@@ -56,7 +56,14 @@ KEYS=(
   huerta2011phylomedb
   huerta2014phylomedb
   roberts1997scaling
-  atchade2003adaptive
+  atchade2005adaptive
+  hafner1988coevolution
+  hafner1994cospeciating
+  demastes2012cophylogeny
+  kuhner1994branch
+  saitou1987nj
+  monaghan1992sph
+  wendland1995rbf
 )
 
 declare -A DOI=(
@@ -86,7 +93,14 @@ declare -A DOI=(
   [huerta2011phylomedb]="10.1093/nar/gkq1109"
   [huerta2014phylomedb]="10.1093/nar/gkt1177"
   [roberts1997scaling]="10.1214/aoap/1034625254"
-  [atchade2003adaptive]="10.3150/bj/1054246093"
+  [atchade2005adaptive]="10.3150/bj/1130077595"
+  [hafner1988coevolution]="10.1038/332258a0"
+  [hafner1994cospeciating]="10.1126/science.8066445"
+  [demastes2012cophylogeny]="10.1645/ge-2904.1"
+  [kuhner1994branch]="10.1093/oxfordjournals.molbev.a040126"
+  [saitou1987nj]="10.1093/oxfordjournals.molbev.a040454"
+  [monaghan1992sph]="10.1146/annurev.aa.30.090192.002551"
+  [wendland1995rbf]="10.1007/BF02123482"
 )
 
 TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
@@ -139,7 +153,7 @@ for key in "${KEYS[@]}"; do
   fi
 done
 
-# Hand-maintained entry: no Crossref DOI exists for this book chapter.
+# Hand-maintained entry: these books don't resolve neatly via CrossRef.
 cat >> "$OUT" <<'EOF'
 @incollection{tavare1986gtr,
   author    = {Tavar\'e, Simon},
@@ -151,6 +165,66 @@ cat >> "$OUT" <<'EOF'
   publisher = {American Mathematical Society},
   year      = {1986},
   url       = {https://dn760002.eu.archive.org/0/items/someprobabilisticandstatisticalproblemsintheanalysisofdnasequences/Some%20Probabilistic%20and%20Statistical%20Problems%20in%20the%20Analysis%20of%20DNA%20Sequences.pdf}
+}
+
+@incollection{jukes1969,
+  author    = {Jukes, Thomas H. and Cantor, Charles R.},
+  title     = {Evolution of Protein Molecules},
+  editor     = {Munro, H. N.},
+  booktitle = {Mammalian Protein Metabolism},
+  volume     = {3},
+  pages      = {21--132},
+  publisher  = {Academic Press},
+  address    = {New York},
+  year       = {1969},
+  doi        = {10.1016/B978-1-4832-3211-9.50009-7}
+}
+
+@book{kimura1983,
+  author    = {Kimura, Motoo},
+  title     = {The Neutral Theory of Molecular Evolution},
+  year      = {1983},
+  publisher = {Cambridge University Press},
+  address   = {Cambridge},
+  doi        = {10.1017/CBO9780511623486}
+}
+
+@book{wahba1990,
+  author    = {Wahba, Grace},
+  title     = {Spline Models for Observational Data},
+  year      = {1990},
+  publisher = {Society for Industrial and Applied Mathematics},
+  address   = {Philadelphia, PA},
+  series    = {CBMS-NSF Regional Conference Series in Applied Mathematics},
+  volume    = {59},
+  isbn      = {9780898712445},
+  doi       = {10.1137/1.9781611970128}
+}
+
+@incollection{duchon1977,
+  author    = {Duchon, Jean},
+  title     = {Splines Minimizing Rotation-Invariant Semi-Norms in Sobolev Spaces},
+  booktitle = {Constructive Theory of Functions of Several Variables},
+  editor    = {Schempp, Walter and Zeller, Karl},
+  series    = {Lecture Notes in Mathematics},
+  volume    = {571},
+  pages     = {85--100},
+  publisher = {Springer},
+  address   = {Berlin, Heidelberg},
+  year      = {1977},
+  doi       = {10.1007/BFb0086566},
+  isbn      = {978-3-540-08250-7}
+}
+
+@book{parkinson1996gdop,
+  editor    = {Parkinson, Bradford W. and Spilker, James J., Jr.},
+  title     = {Global Positioning System: Theory and Applications. Volume I},
+  publisher = {American Institute of Aeronautics and Aeronautics},
+  address   = {Washington, DC},
+  year      = {1996},
+  series    = {Progress in Astronautics and Aeronautics},
+  volume    = {163},
+  isbn      = {978-1563471063}
 }
 EOF
 

@@ -31,7 +31,7 @@ This confirms the indexing is functional; constraint §3 of CONSTRAINTS.md is sa
 numba 0.65.0 is in env.lock; `numba.cuda.is_available()` returns True on GB10.
 cupy and pycuda are not in env.lock. numba CUDA JIT is the locked toolchain choice.
 
-### D-006: quarimo array layout as tree representation pattern (2026-06-10)
+### D-006: quarimo array layout as tree representation pattern (2026-06-10) [DEPRECATED]
 HifukuTree uses flat parallel numpy arrays indexed by node id, with leaves at
 0…n_leaves-1 (DFS left-first), non-root internals at n_leaves…n_nodes-2, and
 root at n_nodes-1. Arrays: parent int32, left_child int32, right_child int32,
@@ -40,6 +40,13 @@ edges; had_multifurcations tracks this. Design follows quarimo's `_tree.py`
 array layout (iterative parser, stack-based traversal). quarimo is NOT used as
 a runtime dependency; HifukuTree is an original implementation.
 Ref: quarimo (design pattern). Prior-art index: prior_art/quarimo/graphify-out/
+
+DEPRECATED: D-006 assumed that nodes are always assigned in DFS pre-order so
+that iterating index range high-to-low yields post-order. This assumption fails
+after topology moves (_n_to_tree assigns post-order) and was always fragile.
+The node_order field (HifukuTree.compute_node_order()) gives the correct
+post-order regardless of how indices were assigned. All code that relied on the
+index-range shortcut has been updated to use node_order. See D-007 deprecation.
 
 ### D-009: Tree embedding design - patristic/topological flat vectors (2026-06-11)
 The embedding represents a tree as a flat float64 vector of length n_global*(n_global-1)//2,
@@ -55,9 +62,9 @@ the sum of edge lengths on their unique path; (b) restrict() collapses degree-2 
 summing adjacent edge lengths, preserving all inter-leaf path lengths; (c) the embedding
 uses global indices (not local), so absent taxa are NaN rather than re-indexed.
 
-Depth arrays are computed in O(n) using the quarimo layout: root depth = 0; internal nodes
-processed in forward pre-order (parent index < child index, D-006); leaves last (parents
-already filled). LCA is found via ancestor-set intersection.
+Depth arrays are computed in O(n): root depth = 0; internal nodes processed parents-before-children
+(reverse of node_order post-order); leaves last (parents already filled). LCA is found via
+ancestor-set intersection.
 
 The collective variable s(T) = masked_distance(embed(T), embed(T_ref)) measures distance
 from a reference (e.g., ML) tree in the patristic embedding, restricted to co-observed taxa.
@@ -80,9 +87,9 @@ Ref: felsenstein1981pruning. Ref: ayres2019beagle3 (rescaling).
 Ref: quarimo (numba.cuda @cuda.jit, cuda.grid, cuda.local.array patterns).
 
 ### D-010: MCMC tree move design - NNI, SPR, branch-scale, branch-slide (2026-06-11)
-All moves return (new_tree, log_hastings_ratio) and round-trip through
-_arrays_to_newick + read_tree to restore quarimo DFS pre-order (D-006) after
-any topology change.
+All moves return (new_tree, log_hastings_ratio). After any topology change,
+node_order is rebuilt via HifukuTree.compute_node_order() (explicit DFS post-order).
+Newick round-trips are not used.
 
 NNI: pick any internal non-root node u; swap one child of u with u's sibling
 across the connecting edge. The count of valid NNI edges is 2(n-2) for any
@@ -281,7 +288,7 @@ its parent). This is verified by test_nni_node_order_valid_post_order in TestNNI
 D-018 amendment: the "O(depth)" claim for NNI node_order update is superseded by this
 decision. D-018 remains correct for its main purpose: eliminating the Newick round-trip.
 
-### D-007: Felsenstein traversal order for quarimo node layout (2026-06-10)
+### D-007: Felsenstein traversal order for quarimo node layout (2026-06-10) [DEPRECATED]
 The quarimo array layout (D-006) assigns internal nodes in DFS pre-order within
 block n_leaves…n_nodes-2: any ancestor of an internal node has a strictly smaller
 index than that node. Reversing the block (iterating from n_nodes-2 down to n_leaves)
@@ -291,3 +298,173 @@ before the loop; root (n_nodes-1) is reduced last. This traversal is implemented
 pruning.log_likelihood() and is also used by _reference_logL() in the test suite.
 Ref: felsenstein1981pruning (peeling/post-order requirement).
 Ref: ayres2019beagle3 (rescaling per-pattern per-node, float32 partials).
+
+DEPRECATED: superseded by HifukuTree.compute_node_order() / the node_order field,
+which uses explicit DFS to compute the correct post-order regardless of index layout.
+The index-range shortcut is removed from all traversal code.
+
+---
+
+## 2026-07-16 - Phase 7 Step 0.1
+
+### D-020: Phase 7 citation keys resolved
+
+Eight new citation keys added to `scripts/build_refs.sh` for Phase 7 (2D CV).
+Three resolve via Crossref (Saitou-Nei NJ: `saitou1987nj`; Monaghan SPH kernel:
+`monaghan1992sph`; Wendland CS-RBF: `wendland1995rbf`). Five are hand-maintained
+book or book-chapter entries with no Crossref lookup: `jukes1969` (JC69 DNA
+distance correction), `kimura1983` (protein distance correction d = -ln(1-p-0.2p²),
+used in the NJ distance step), `wahba1990` (spline smoothing / thin-plate spline
+connection), `duchon1977` (thin-plate spline Sobolev semi-norm), and
+`parkinson1996gdop` (GDOP canonical navigation reference, cited in all GDOP
+docstrings). All 40 entries in `references/refs.bib` fetch or render cleanly.
+Existing reusable keys: `kuhner1994branch`, `sukumaran2010dendropy`,
+`laio2002metadynamics`, `barducci2008welltempered`, `tiwary2015reweighting`.
+
+### D-021: Phase 7 constants added to constants.py
+
+Four new constants added to `src/hifuku/constants.py` for the 2D CV (Step 0.2):
+
+- `BIAS_MEMBRANE_TENSION = 2.0` - dimensionless h / mean-step-size ratio for the
+  SPH smoothing kernel support radius; analogous to sigma / step_size in conventional
+  metadynamics. Docstring documents the h = BIAS_MEMBRANE_TENSION * delta_s formula
+  and the membrane-tension metaphor.
+- `DEFAULT_N_PARTICLES = 256` - fixed kernel particle budget N_max; never changes
+  during a run (no growth phase).
+- `B_FRAC_THRESHOLD = 0.35` - CBS metric quality saturation floor; anchor pairs below
+  this B_frac trigger a hard error. Docstring flags metric saturation as distinct from
+  substitution saturation.
+- `ANCHOR_Q_MIN = 0.05` - triangle quality Q floor; anchors with Q below this are
+  near-collinear and trigger a hard error.
+
+Existing constants reused by the 2D path without modification: `GATE_CUM_FRAC`,
+`GATE_DF_THRESH`, `GATE_N_WINDOWS`, `DEFAULT_KBT`, `DEFAULT_GAMMA`, `DEFAULT_K`,
+`DEFAULT_N_ROUNDS`, `DEFAULT_M`. All 466 tests pass after the addition.
+
+### D-022: nj.py design decisions (Step A1)
+
+`nj_tree(alignment, taxon_table) -> HifukuTree`:
+
+- Distance model: JC69 for DNA (`d = -(3/4)*ln(1-(4/3)*p)`), Kimura 1983 for
+  protein (`d = -ln(1 - p - 0.2*p^2)`). Both are single-parameter analytic
+  corrections appropriate for NJ anchor seeds (model-based ML distances
+  deliberately not used: NJ anchors are coordinate seeds, not ML estimates).
+  Saturated pairs capped at `_SATURATED_DIST = 10.0` with a warning.
+- DendroPy 5.x API: `PhylogeneticDistanceMatrix().compile_from_dict(d, ns)` with
+  Taxon objects as keys (not strings; `from_dict` classmethod does not exist in 5.x).
+- DendroPy Newick output prepends `[&U]`; tree_io silently drops it via the
+  `\[[^\]]*\]` token pattern.
+- Negative branch lengths (NJ artifact on non-tree-metric input) are clamped to
+  0.0 in-place after parsing.
+- Restriction to the caller's taxon_table: the NJ Newick is parsed into a
+  temporary local TaxonTable (not the global one) so that pruned taxa are never
+  registered into the global namespace. The caller controls the effective namespace.
+- Protein fixture uses L and Q (amino acids not in IUPAC DNA alphabet) to force
+  DendroPy to detect the alignment as protein, not DNA.
+- 30 new tests in test_nj.py; 496 total pass.
+
+### D-023: anchor_triangle.py design decisions (Steps A2/A3)
+
+`src/hifuku/anchor_triangle.py` implements the full 2D anchor geometry:
+
+**CBS distance and quality (Part 1 / Step A2):**
+- `_cbs_dist_quality(t1, t2) -> (float, float)` - private CBS helper; calls
+  `build_split_ref`, `init_ref_len_by_node`, `compute_A`, `compute_B`,
+  `cv_from_scalars` from split_embedding.py. Returns (s, B_frac) where
+  B_frac = 2B/(A+C). Self-distance is not exactly 0 due to float32 branch
+  lengths; tolerance for tests is abs=1e-6.
+- `compute_anchor_distances(r1,r2,r3) -> (dist(3,3), qual(3,3))` - symmetric
+  pairwise distance/quality matrices; diagonal dist=0, qual=1.
+- `embed_anchor_triangle(d12,d13,d23) -> (P1,P2,P3)` - classical MDS for three
+  points (law of cosines). P1=(0,0), P2=(d12,0), P3=(x3,y3) with y3>=0 (canonical
+  orientation). Raises ValueError on d12==0 or negative radicand (Schoenberg
+  chartability condition).
+- `triangle_quality(P1,P2,P3) -> (Q, lmin, lmax)` - Q = lambda_min/lambda_max of
+  (1/3)*sum(Pi-centroid)(Pi-centroid)^T. Q=1 for equilateral, Q=0 for collinear,
+  raises on all-identical. Scale-invariant GDOP proxy (parkinson1996gdop).
+- `validate_anchors(r1,r2,r3) -> (P1,P2,P3,dist,qual)` - three sequential hard
+  checks in order: (1) metric saturation (B_frac < B_FRAC_THRESHOLD for any pair),
+  (2) chartability (negative radicand in embed), (3) triangle quality (Q < ANCHOR_Q_MIN).
+  Error messages name the failing pair/triple with diagnostic values.
+
+**TreeMetric protocol + barycentric solve (Part 2 / Step A3):**
+- `TreeMetric` - runtime_checkable Protocol: `(HifukuTree, HifukuTree) -> (float, float)`.
+- `CBSMetric` - CBS implementation of TreeMetric; isinstance check confirms protocol.
+- `AnchorTriangle` - dataclass (P1,P2,P3, r1,r2,r3, dist(3,3), qual(3,3)).
+- `barycentric(s1,s2,s3, triangle) -> (lambdas(3,), z)` - linear trilateration: subtract
+  sphere equations to cancel |X|^2, solve 2x2 system for in-plane X, convert to
+  barycentric via M=[P1-P3, P2-P3]. Out-of-plane residual z = sqrt(max(0, -c)) where
+  c = |X-P1|^2 - s1^2; z is MEASURE-ONLY, no code may branch on it in Phase 7.
+- `gdop(X, triangle) -> float` - GDOP = sqrt(trace((H^T H)^{-1})) with H = unit
+  line-of-sight vectors. Returns inf when X is at an anchor. At equilateral centroid:
+  GDOP = 2/sqrt(3). MEASURE-ONLY, no code may branch on it in Phase 7.
+
+52 new tests in test_anchor_triangle.py; 548 total pass.
+
+### D-024: kernel_particle.py design decisions (Step B1)
+
+`src/hifuku/kernel_particle.py` - CS-RBF kernel particle bias surface:
+
+- **SPH cubic B-spline kernel**: `W(q) = (40/(7*pi*h^2)) * {1-6q^2+6q^3 (q<0.5); 2(1-q)^3 (q<1); 0}`
+  with q=r/h. The plan wrote `6/(pi*h^2)` but the analytic integral (polynomial, exact):
+  `C * 2*pi * I = 1` where `I = 7/80` (from two definite integrals) gives `C = 40/(7*pi*h^2)`.
+  The code uses the correct constant so the kernel integrates to exactly 1 over R^2.
+  Verified on a fine grid to 0.5% in the test suite.
+- **Analytic 2D Laplacian** (from lap f(r) = f''(r) + (1/r)*f'(r)):
+  `lapW(q) = (40/(7*pi*h^4)) * {-24+54q (q<0.5); 6(1-q)(3q-1)/q (0.5≤q<1)}`. C1-continuous
+  at q=0.5 (both give sigma*3). The j=i self-term vanishes exactly ((a_i-a_i)=0).
+  (The plan wrote `6/(pi*h^4)`; the correct prefactor sigma = 40/(7*pi*h^4) follows from
+  the normalization constant C = 40/(7*pi*h^2) and the d/dr chain.)
+- **SPH Laplacian estimator** for reclaim criterion: `lap V(c_i) ≈ sum_{j≠i} (a_i-a_j)*lapW(r_ij/h)`.
+  Zero on flat surfaces (all a_j equal); non-zero at peaks/valleys. Chosen per plan
+  Section 4.4 as a cheap flatness proxy; uses particle weights directly rather than
+  full V evaluation at particle positions.
+- **Deposit convention**: `deposit(point, weight)` takes the ALREADY COMPUTED well-tempered
+  weight (caller does h0*exp(-V(point)/delta_T)). Matches the 1D `metadynamics.py`
+  convention (BiasGrid.deposit). The `evaluate` call before deposit is the caller's
+  responsibility.
+- **Spatial hash**: cell size = h; 3x3 neighbor query guarantees no false negatives within
+  support radius h. Slot reuse on deposit (reclaim slot k gets new particle data; no
+  array compaction). O(N_max * n_avg_neighbors) per deposit (acceptable for N_max=256).
+- **N_max invariant**: fixed at construction, verified across many deposits in tests.
+- `evaluate(point)`, `evaluate_batch(points)`, `laplacian(i)`, `deposit(point, weight)`,
+  `snapshot() -> (positions.copy(), weights.copy(), h)`.
+- 42 new tests in test_kernel_particle.py; brute-force oracle confirms spatial-hash
+  correctness; property-based tests verify deposit reclaims global argmin |Laplacian|.
+  590 total pass.
+
+### D-025: surface.py Step B2 design decisions (probe seeding)
+
+`src/hifuku/surface.py` - ProbeResult dataclass and probe_and_seed:
+
+- **Probe structure**: one unbiased MH chain per anchor (3 probes total). Probe k
+  starts from r_k and uses alignments[k-1] / models[k-1] for log-likelihood. V=0
+  (no bias); acceptance via log alpha = logL_new - logL + log_hr. Records barycentric
+  position at every step (accepted or rejected) so the cloud density reflects the
+  stationary distribution under the gene-k model.
+- **Move proportions**: SPR 10%, NNI 25%, branch_slide 60%, branch_scale 5% - identical
+  to the 1D field.py walker proportions. DEFAULT_SIGMA_SLIDE and DEFAULT_SCALE_WIDTH
+  from constants.py are used for branch moves.
+- **Barycentric recording**: CBS distances to ALL THREE anchors are recomputed only on
+  accepted moves. Rejected moves reuse the previous lambdas and z. This avoids redundant
+  CBS calls on rejection.
+- **delta_s_mean**: mean Euclidean displacement in barycentric space over ACCEPTED moves
+  only (not rejected steps, which contribute delta=0). Represents the characteristic
+  chain step length rather than the mean displacement under rejection mixing.
+- **Support radius h**: `BIAS_MEMBRANE_TENSION * delta_s_mean`. Falls back to 0.1 if
+  no moves are accepted (degenerate probe where every proposal is rejected).
+- **Seeding**: cloud = all (lambda1, lambda2) positions, pooled over 3 probes.
+  `N_max` positions drawn uniformly without replacement if N >= N_max; with replacement
+  if N < N_max. All initial weights zero. Preserves probe density (denser near vertices
+  that the probe visits more often). Subsample chosen over k-means to maintain density
+  shape from the probe.
+- **NJ saturation issue for tests**: NJ trees from nearly-saturated 20-site alignments
+  have B_frac ≈ 0.007 (long internal branches dominate CBS distance; leaf branches are
+  very short from the JC69 correction). Tests use manually-constructed trees with
+  leaf=0.1, internal=0.05, giving B_frac ≈ 0.889. The real use case (longer alignments,
+  realistic branch lengths) passes validate_anchors without issue.
+- **_set_glidx helper**: sets global_leaf_indices on any tree in place from taxon_table.
+  Required for probe trees from moves.py (which round-trip through Newick and do NOT
+  preserve global_leaf_indices). Private to surface.py; exposed to tests directly.
+- 21 new tests in test_surface.py: ProbeAndSeed (5), ProbeResult (8), ProbeSeeding (3),
+  ProbeReproducibility (3), SetGlidx (3). 478 total pass.

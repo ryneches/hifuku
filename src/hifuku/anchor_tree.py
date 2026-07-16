@@ -46,9 +46,9 @@ def _compute_depth_p(tree: HifukuTree) -> np.ndarray:
     """float32 (n_nodes,): cumulative branch length from root to each node."""
     n = tree.n_nodes
     depth_p = np.zeros(n, dtype=np.float32)
-    # D-006 pre-order: internal non-root nodes have parent index < their own,
-    # so forward iteration fills parents before children.
-    for k in range(tree.n_leaves, n - 1):
+    # Process internal nodes parents-before-children (reverse of post-order).
+    _order = tree.node_order if tree.node_order is not None else tree.compute_node_order()
+    for k in _order[::-1]:
         p = int(tree.parent[k])
         depth_p[k] = depth_p[p] + float(tree.edge_len[k])
     for k in range(tree.n_leaves):

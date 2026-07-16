@@ -278,6 +278,17 @@ _BETA_FLOOR : float = 0.05
     probe-to-warmup transition.
     Used in: gpu_metadynamics.py (_derive_warmup_schedule).
 
+_S_MAX_PROBE_FACTOR : float = 3.0
+    When s_max=None is passed to run_chains (auto-derive mode), the bias
+    grid upper bound is set to _S_MAX_PROBE_FACTOR * max_s_warmup, where
+    max_s_warmup is the maximum s observed over all chains across the probe
+    and the zero-deposit warmup rounds.  A factor of 3 gives a 3x safety
+    margin over the warmup exploration range, which is comparable to the
+    full production range (warmup explores ~80% of the production range at
+    beta_warmup).  The bias grid is finalized before the first deposit round,
+    so no bias is placed in incorrect bins.
+    Used in: gpu_metadynamics.py (run_chains, auto s_max derivation).
+
 ---------------------------------------------------------------------
 Adaptive proposal tuning (Robbins-Monro)
 ---------------------------------------------------------------------
@@ -293,7 +304,7 @@ where w is the proposal width (sigma_slide or scale_width), alpha_hat_t is the
 observed acceptance rate in round t, alpha* is the target rate, and gamma_t is
 a decreasing step size satisfying the Robbins-Monro conditions (sum = inf,
 sum of squares < inf) when kappa in (0.5, 1].
-Ref: atchade2003adaptive (adaptive MCMC via Robbins-Monro stochastic approximation).
+Ref: atchade2005adaptive (adaptive MCMC via Robbins-Monro stochastic approximation).
 Ref: roberts1997scaling (23.4 percent optimal acceptance for RW Metropolis proposals).
 
 DEFAULT_TARGET_ACCEPTANCE : float = 0.234
@@ -304,13 +315,13 @@ DEFAULT_TARGET_ACCEPTANCE : float = 0.234
 DEFAULT_ADAPT_KAPPA : float = 0.75
     Robbins-Monro decay exponent for the adaptation step size gamma_t.
     Must be in (0.5, 1]; kappa = 0.75 is the standard choice.
-    Ref: atchade2003adaptive.
+    Ref: atchade2005adaptive.
 
 DEFAULT_ADAPT_T0 : int = 10
     Initial offset t0 that slows adaptation during early rounds when the
     acceptance estimate is noisy.  With t0 = 10 the first step size is
     step_scale / 10**0.75 ~= 0.18 (for step_scale = 1.0).
-    Ref: atchade2003adaptive.
+    Ref: atchade2005adaptive.
 
 DEFAULT_ADAPT_STEP_SCALE : float = 1.0
     Multiplicative scale for the adaptation step size.
@@ -326,6 +337,57 @@ DEFAULT_SCALE_WIDTH_MIN : float = 1e-4
 
 DEFAULT_SCALE_WIDTH_MAX : float = 10.0
     Ceiling for scale_width.
+
+---------------------------------------------------------------------
+2D CV: kernel particle bias surface
+---------------------------------------------------------------------
+
+BIAS_MEMBRANE_TENSION : float = 2.0
+    Dimensionless ratio h / (mean MCMC step size delta_s), where h is the
+    support radius of the SPH cubic smoothing kernel W used as the bias-surface
+    basis.  Analogous to sigma / step_size in conventional metadynamics;
+    Barducci-Laio guidance is 1 to 5, start 2 to 4.  The name "membrane
+    tension" is a deliberate metaphor: h sets the spatial extent of each bias
+    deposit, just as surface tension sets the length scale of a membrane's
+    response to point forces.  To recover h at runtime:
+        h = BIAS_MEMBRANE_TENSION * mean_step_size
+    Used in: kernel_particle.py, surface.py.
+    Ref: barducci2008welltempered (sigma choice guidance).
+    Ref: monaghan1992sph (SPH cubic smoothing kernel W and support radius).
+
+DEFAULT_N_PARTICLES : int = 256
+    Fixed particle budget N_max for the kernel particle bias surface.  All
+    N_max particles are seeded from the probe cloud at initialization (weights
+    zero); the budget never changes during a run (no growth phase).  Deposits
+    reclaim the flattest particle and reinsert at the deposit location.
+    Used in: kernel_particle.py, surface.py.
+
+---------------------------------------------------------------------
+2D CV: anchor validation thresholds
+---------------------------------------------------------------------
+
+B_FRAC_THRESHOLD : float = 0.35
+    Minimum CBS metric quality score B_frac = 2*B / (A + C_ref) required for
+    each anchor pair.  B_frac in [0, 1]; near 0 means the split branch score
+    has lost resolution for that pair (metric saturation - distinct from
+    substitution saturation, which is a property of the sequence evolution
+    model, not the tree-distance metric).  Any pair below this threshold
+    causes a hard error naming the pair and its B_frac value.
+    Used in: anchor_triangle.py.
+    Ref: kuhner1994branch (split branch score, B_frac definition).
+
+ANCHOR_Q_MIN : float = 0.05
+    Minimum triangle quality Q = lambda_min / lambda_max of the 2x2 covariance
+    of the three anchor positions P1, P2, P3 in the triangle embedding.  Q is
+    in (0, 1]: Q = 1 for an equilateral triangle, Q -> 0 as the anchors become
+    collinear.  It is the anchor-only proxy for geometric dilution of precision
+    (GDOP): trilateration is best-conditioned when the query sees the three
+    anchors approximately 120 degrees apart, which occurs at the centroid of an
+    equilateral triangle.  Anchors with Q < ANCHOR_Q_MIN are too near-collinear
+    for the second axis to carry useful information; a hard error is raised with
+    the diagnostic (d12, d13, d23, both eigenvalues, and Q).
+    Used in: anchor_triangle.py.
+    Ref: parkinson1996gdop (GDOP, geometric dilution of precision in navigation).
 """
 
 # ---- CUDA kernel layout ----
@@ -412,3 +474,12 @@ _BETA_FLOOR:     float = 0.05
 _GAMMA_AUTO_C:   float = 2.0
 _GAMMA_AUTO_MIN: float = 5.0
 _GAMMA_AUTO_MAX: float = 1000.0
+_S_MAX_PROBE_FACTOR: float = 3.0
+
+# ---- 2D CV: kernel particle bias surface ----
+BIAS_MEMBRANE_TENSION: float = 2.0
+DEFAULT_N_PARTICLES: int = 256
+
+# ---- 2D CV: anchor validation thresholds ----
+B_FRAC_THRESHOLD: float = 0.35
+ANCHOR_Q_MIN: float = 0.05

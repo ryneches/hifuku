@@ -1437,3 +1437,136 @@ class TestFeatheredWarmup:
         ramp = b[5:10]
         diffs = np.diff(ramp)
         np.testing.assert_allclose(diffs, diffs[0])   # equal steps
+
+
+# ---------------------------------------------------------------------------
+# s_max parameter: 'auto' derivation and result["s_max"] invariants
+
+
+class TestSMaxAuto:
+    """
+    Tests for the s_max='auto' auto-derivation path and the result["s_max"] key.
+
+    Validation tests (wrong string, wrong warmup) do not require CUDA because
+    run_chains raises ValueError before any kernel is launched.  Functional tests
+    (correct derivation, probe_stats content) require CUDA.
+    """
+
+    def test_s_max_invalid_string_raises(self):
+        """Any string other than 'auto' must raise ValueError immediately."""
+        from hifuku.gpu_metadynamics import run_chains
+        ct, anchor, aln, model, tree = _make_ct_with_fels(M=2)
+        with pytest.raises(ValueError):
+            run_chains(
+                ct, anchor, model,
+                n_rounds=2, K=5,
+                n_bins=50, s_min=0.0, s_max="notavalue",
+                sigma_G=0.05, delta_T=1.0,
+                weights=aln.weights.astype(np.float64),
+            )
+
+    def test_s_max_auto_requires_adaptive_warmup(self):
+        """s_max='auto' with warmup='none' must raise ValueError."""
+        from hifuku.gpu_metadynamics import run_chains
+        ct, anchor, aln, model, tree = _make_ct_with_fels(M=2)
+        with pytest.raises(ValueError, match="warmup"):
+            run_chains(
+                ct, anchor, model,
+                n_rounds=2, K=5,
+                n_bins=50, s_min=0.0, s_max="auto",
+                sigma_G=0.05, delta_T=1.0,
+                weights=aln.weights.astype(np.float64),
+                warmup="none",
+            )
+
+    def test_result_s_max_present_for_explicit_value(self):
+        """result['s_max'] is always present, even for non-adaptive runs."""
+        _require_cuda()
+        from hifuku.gpu_metadynamics import run_chains
+        ct, anchor, aln, model, tree = _make_ct_with_fels(M=2)
+        result = run_chains(
+            ct, anchor, model,
+            n_rounds=2, K=5,
+            n_bins=50, s_min=0.0, s_max=3.14,
+            sigma_G=0.05, delta_T=1.0,
+            weights=aln.weights.astype(np.float64),
+        )
+        assert "s_max" in result
+        assert result["s_max"] == pytest.approx(3.14)
+
+    def test_s_max_auto_returns_float(self):
+        """s_max='auto' must produce a positive float in result['s_max']."""
+        _require_cuda()
+        from hifuku.gpu_metadynamics import run_chains
+        ct, anchor, aln, model, tree = _make_ct_with_fels(M=4)
+        result = run_chains(
+            ct, anchor, model,
+            n_rounds=10, K=5,
+            n_bins=50, s_min=0.0, s_max="auto",
+            sigma_G=0.05, delta_T=1.0,
+            weights=aln.weights.astype(np.float64),
+            warmup="adaptive", gamma="auto",
+        )
+        assert isinstance(result["s_max"], float)
+        assert result["s_max"] > 0.0
+
+    def test_s_max_auto_equals_factor_times_max_s_warmup(self):
+        """result['s_max'] == _S_MAX_PROBE_FACTOR * probe_stats['max_s_warmup']."""
+        _require_cuda()
+        from hifuku.gpu_metadynamics import run_chains
+        from hifuku.constants import _S_MAX_PROBE_FACTOR
+        ct, anchor, aln, model, tree = _make_ct_with_fels(M=4)
+        result = run_chains(
+            ct, anchor, model,
+            n_rounds=10, K=5,
+            n_bins=50, s_min=0.0, s_max="auto",
+            sigma_G=0.05, delta_T=1.0,
+            weights=aln.weights.astype(np.float64),
+            warmup="adaptive", gamma="auto",
+        )
+        ps = result["probe_stats"]
+        assert "max_s_warmup" in ps
+        assert result["s_max"] == pytest.approx(
+            _S_MAX_PROBE_FACTOR * ps["max_s_warmup"], rel=1e-9
+        )
+
+    def test_probe_stats_max_s_warmup_present_for_explicit_s_max(self):
+        """
+        max_s_warmup is tracked and stored in probe_stats even when s_max is
+        provided explicitly (not 'auto').  It is a diagnostic scalar, not only
+        a derivation input.
+        """
+        _require_cuda()
+        from hifuku.gpu_metadynamics import run_chains
+        ct, anchor, aln, model, tree = _make_ct_with_fels(M=4)
+        result = run_chains(
+            ct, anchor, model,
+            n_rounds=10, K=5,
+            n_bins=50, s_min=0.0, s_max=5.0,
+            sigma_G=0.05, delta_T=1.0,
+            weights=aln.weights.astype(np.float64),
+            warmup="adaptive", gamma="auto",
+        )
+        assert "probe_stats" in result
+        ps = result["probe_stats"]
+        assert "max_s_warmup" in ps
+        assert isinstance(ps["max_s_warmup"], float)
+        assert ps["max_s_warmup"] > 0.0
+
+    def test_s_max_auto_covers_warmup_range(self):
+        """
+        The derived s_max must be at least as large as max_s_warmup (trivially
+        true given factor >= 1, but verifies the bound is non-degenerate).
+        """
+        _require_cuda()
+        from hifuku.gpu_metadynamics import run_chains
+        ct, anchor, aln, model, tree = _make_ct_with_fels(M=4)
+        result = run_chains(
+            ct, anchor, model,
+            n_rounds=10, K=5,
+            n_bins=50, s_min=0.0, s_max="auto",
+            sigma_G=0.05, delta_T=1.0,
+            weights=aln.weights.astype(np.float64),
+            warmup="adaptive", gamma="auto",
+        )
+        assert result["s_max"] >= result["probe_stats"]["max_s_warmup"]

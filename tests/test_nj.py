@@ -1,0 +1,455 @@
+"""
+Tests for src/hifuku/nj.py - neighbor-joining anchor tree computation.
+
+Invariants verified:
+  - nj_tree returns a valid HifukuTree with the correct leaf labels
+  - NJ topology groups closely-related pairs correctly (oracle: hand-computed
+    Q-matrix confirms ((A,B),(C,D)) for the DNA fixture; see below)
+  - Restriction: result leaf labels are exactly the namespace intersection
+  - All result leaf labels appear in the global TaxonTable
+  - global_leaf_indices is set and consistent with the TaxonTable
+  - Saturated pairs (p >= 3/4 for JC69; arg <= 0 for Kimura) are capped, not
+    inf/nan, and NJ proceeds without error
+  - Protein alignments use the Kimura 1983 correction (not JC69)
+  - Negative branch lengths from NJ are clamped to zero
+
+DNA fixture topology derivation (stored as DNA_FASTA_4TAX):
+  Sequences (20 sites):
+    A: AAAAAAAAAAAAAAAAACGT
+    B: AAAAAAAAAAAAAAAAAAGT  (1 diff from A at site 17; C→A)
+    C: GGGGGGGGGGAAAAAAACGT  (10 diffs from A: sites 1-10, G vs A)
+    D: GGGGGGGGGGAAAAAAAAGT  (11 diffs from A; 1 diff from C)
+
+  Observed p-distances:
+    p(A,B) = 1/20 = 0.05,   p(C,D) = 1/20 = 0.05
+    p(A,C) = 10/20 = 0.50,  p(A,D) = 11/20 = 0.55
+    p(B,C) = 11/20 = 0.55,  p(B,D) = 12/20 = 0.60
+
+  JC69 corrected distances (d = -(3/4)*ln(1 - (4/3)*p)):
+    d(A,B) = d(C,D) ~= 0.0517
+    d(A,C) ~= 0.8239, d(A,D) ~= 0.9913
+    d(B,C) ~= 0.9913, d(B,D) ~= 1.2071
+
+  Saitou-Nei Q-matrix (n=4, factor = n-2 = 2):
+    Q(A,B) = Q(C,D) = 2*0.0517 - r_A - r_B = -4.01  (global minimum)
+    All other Q values > -2.14
+
+  NJ merges A with B and C with D first, giving ((A,B),(C,D)).
+  The patristic distance d_NJ(A,B) < d_NJ(A,C) confirms the grouping in tests.
+"""
+
+import math
+import textwrap
+import warnings
+
+import numpy as np
+import pytest
+
+from hifuku.taxa import TaxonTable
+from hifuku.alignment import load_alignment
+from hifuku.nj import nj_tree, _p_distances, _jc69_correct, _kimura83_correct
+
+
+# ---------------------------------------------------------------------------
+# DNA fixture (topology analysis in module docstring above)
+
+DNA_FASTA_4TAX = textwrap.dedent("""\
+    >A
+    AAAAAAAAAAAAAAAAACGT
+    >B
+    AAAAAAAAAAAAAAAAAAGT
+    >C
+    GGGGGGGGGGAAAAAAACGT
+    >D
+    GGGGGGGGGGAAAAAAAAGT
+""")
+
+# 5-taxon version: E added as an outgroup equidistant-ish from all
+DNA_FASTA_5TAX = textwrap.dedent("""\
+    >A
+    AAAAAAAAAAAAAAAAACGT
+    >B
+    AAAAAAAAAAAAAAAAAAGT
+    >C
+    GGGGGGGGGGAAAAAAACGT
+    >D
+    GGGGGGGGGGAAAAAAAAGT
+    >E
+    TTTTTTTTTTTTTTTTTTTT
+""")
+
+# Protein (AA) fixture: A~B, C~D, inter-group distance p~0.4
+# L (Leucine) and Q (Glutamine) are not valid IUPAC DNA characters, so
+# DendroPy detects this as a protein alignment, not DNA.
+# p(A,B) = 1/20 = 0.05;  p(C,D) = 1/20 = 0.05
+# p(A,C) = p(B,C) ~= 10/20 = 0.5  (well below Kimura saturation at ~0.85)
+AA_FASTA_4TAX = textwrap.dedent("""\
+    >A
+    LLLLLLLLLLQQQQQQQQQQ
+    >B
+    LLLLLLLLLLLQQQQQQQQQ
+    >C
+    QQQQQQQQQQLLLLLLLLLL
+    >D
+    QQQQQQQQQQLLLLLLLLLE
+""")
+
+# ---------------------------------------------------------------------------
+# Helpers
+
+
+def _patristic(tree, label_a: str, label_b: str) -> float:
+    """Compute the patristic (branch-length sum) distance between two leaves."""
+    ia = next(i for i in range(tree.n_leaves) if tree.names[i] == label_a)
+    ib = next(i for i in range(tree.n_leaves) if tree.names[i] == label_b)
+
+    # Build depth map from root.
+    depth = np.full(tree.n_nodes, 0.0)
+    for node in range(tree.n_nodes):
+        p = int(tree.parent[node])
+        if p >= 0 and not np.isnan(tree.edge_len[node]):
+            depth[node] = depth[p] + tree.edge_len[node]
+
+    # LCA walk.
+    def ancestors(n: int) -> list[int]:
+        path = []
+        while n >= 0:
+            path.append(n)
+            n = int(tree.parent[n])
+        return path
+
+    anc_a = {n: d for d, n in enumerate(ancestors(ia))}
+    for node in ancestors(ib):
+        if node in anc_a:
+            lca = node
+            break
+
+    return depth[ia] + depth[ib] - 2 * depth[lca]
+
+
+# ---------------------------------------------------------------------------
+# Unit tests for internal helpers
+
+class TestPDistances:
+
+    def test_identical_sequences_zero(self, tmp_path):
+        fasta = tmp_path / "aln.fasta"
+        fasta.write_text(">A\nAAAA\n>B\nAAAA\n>C\nAAAA\n")
+        tt = TaxonTable()
+        aln = load_alignment(fasta, tt)
+        p = _p_distances(aln)
+        assert np.allclose(p, 0.0)
+
+    def test_all_different_dna(self, tmp_path):
+        # A vs B differ at every site; with 4 sites all A vs all T: p=1.0
+        fasta = tmp_path / "aln.fasta"
+        fasta.write_text(">A\nAAAA\n>B\nTTTT\n>C\nCCCC\n")
+        tt = TaxonTable()
+        aln = load_alignment(fasta, tt)
+        p = _p_distances(aln)
+        assert p[0, 0] == 0.0  # self
+        assert p[0, 1] == 1.0  # A vs B
+
+    def test_symmetric(self, tmp_path):
+        fasta = tmp_path / "aln.fasta"
+        fasta.write_text(">A\nACGT\n>B\nACGA\n>C\nTTTT\n")
+        tt = TaxonTable()
+        aln = load_alignment(fasta, tt)
+        p = _p_distances(aln)
+        assert np.allclose(p, p.T)
+
+    def test_gap_excluded(self, tmp_path):
+        # Site 1 is N (gap code 15) for both taxa; should not count.
+        fasta = tmp_path / "aln.fasta"
+        fasta.write_text(">A\nNACG\n>B\nNACT\n>C\nACGT\n")
+        tt = TaxonTable()
+        aln = load_alignment(fasta, tt)
+        p = _p_distances(aln)
+        # A vs B: only sites 2-4 are comparable; site 4 (G vs T) differs → 1/3
+        assert abs(p[0, 1] - 1.0 / 3.0) < 1e-9
+
+
+class TestJC69Correct:
+
+    def test_zero_distance(self):
+        p = np.zeros((3, 3))
+        d = _jc69_correct(p)
+        assert np.allclose(d, 0.0)
+
+    def test_known_value(self):
+        p = np.array([[0.0, 0.1, 0.1],
+                      [0.1, 0.0, 0.1],
+                      [0.1, 0.1, 0.0]])
+        d = _jc69_correct(p)
+        expected = -(3.0 / 4.0) * math.log(1.0 - (4.0 / 3.0) * 0.1)
+        assert abs(d[0, 1] - expected) < 1e-12
+
+    def test_saturated_capped(self):
+        from hifuku.nj import _SATURATED_DIST
+        p = np.array([[0.0, 0.8, 0.2],
+                      [0.8, 0.0, 0.2],
+                      [0.2, 0.2, 0.0]])
+        with warnings.catch_warnings(record=True) as w:
+            warnings.simplefilter("always")
+            d = _jc69_correct(p)
+        assert np.isfinite(d).all()
+        assert d[0, 1] == _SATURATED_DIST
+        assert any("JC69" in str(x.message) for x in w)
+
+    def test_symmetric(self):
+        p = np.array([[0.0, 0.3, 0.5],
+                      [0.3, 0.0, 0.4],
+                      [0.5, 0.4, 0.0]])
+        d = _jc69_correct(p)
+        assert np.allclose(d, d.T)
+
+
+class TestKimura83Correct:
+
+    def test_zero_distance(self):
+        p = np.zeros((3, 3))
+        d = _kimura83_correct(p)
+        assert np.allclose(d, 0.0)
+
+    def test_known_value(self):
+        p = np.array([[0.0, 0.1, 0.1],
+                      [0.1, 0.0, 0.1],
+                      [0.1, 0.1, 0.0]])
+        d = _kimura83_correct(p)
+        expected = -math.log(1.0 - 0.1 - 0.2 * 0.1 * 0.1)
+        assert abs(d[0, 1] - expected) < 1e-12
+
+    def test_saturated_capped(self):
+        from hifuku.nj import _SATURATED_DIST
+        # p = 0.9: 1 - 0.9 - 0.2*0.81 = 1 - 0.9 - 0.162 = -0.062 < 0 -> saturated
+        p = np.array([[0.0, 0.9, 0.2],
+                      [0.9, 0.0, 0.2],
+                      [0.2, 0.2, 0.0]])
+        with warnings.catch_warnings(record=True) as w:
+            warnings.simplefilter("always")
+            d = _kimura83_correct(p)
+        assert np.isfinite(d).all()
+        assert d[0, 1] == _SATURATED_DIST
+        assert any("Kimura" in str(x.message) for x in w)
+
+    def test_symmetric(self):
+        p = np.array([[0.0, 0.3, 0.5],
+                      [0.3, 0.0, 0.4],
+                      [0.5, 0.4, 0.0]])
+        d = _kimura83_correct(p)
+        assert np.allclose(d, d.T)
+
+
+# ---------------------------------------------------------------------------
+# Integration tests for nj_tree
+
+class TestNJBasic:
+
+    def test_returns_hifuku_tree(self, tmp_path):
+        from hifuku.tree_io import HifukuTree
+        p = tmp_path / "aln.fasta"
+        p.write_text(DNA_FASTA_4TAX)
+        tt = TaxonTable()
+        aln = load_alignment(p, tt)
+        tree = nj_tree(aln, tt)
+        assert isinstance(tree, HifukuTree)
+
+    def test_n_taxa_correct(self, tmp_path):
+        p = tmp_path / "aln.fasta"
+        p.write_text(DNA_FASTA_4TAX)
+        tt = TaxonTable()
+        aln = load_alignment(p, tt)
+        tree = nj_tree(aln, tt)
+        assert tree.n_leaves == 4
+
+    def test_leaf_labels_in_namespace(self, tmp_path):
+        p = tmp_path / "aln.fasta"
+        p.write_text(DNA_FASTA_4TAX)
+        tt = TaxonTable()
+        aln = load_alignment(p, tt)
+        tree = nj_tree(aln, tt)
+        ns = set(tt.labels)
+        for lbl in tree.leaf_labels:
+            assert lbl in ns, f"Label {lbl!r} not in namespace"
+
+    def test_global_leaf_indices_set(self, tmp_path):
+        p = tmp_path / "aln.fasta"
+        p.write_text(DNA_FASTA_4TAX)
+        tt = TaxonTable()
+        aln = load_alignment(p, tt)
+        tree = nj_tree(aln, tt)
+        assert tree.global_leaf_indices is not None
+        for i in range(tree.n_leaves):
+            idx = int(tree.global_leaf_indices[i])
+            assert idx >= 0
+            assert tt.label_of(idx) == tree.names[i]
+
+    def test_no_negative_branch_lengths(self, tmp_path):
+        p = tmp_path / "aln.fasta"
+        p.write_text(DNA_FASTA_4TAX)
+        tt = TaxonTable()
+        aln = load_alignment(p, tt)
+        tree = nj_tree(aln, tt)
+        finite = tree.edge_len[~np.isnan(tree.edge_len)]
+        assert (finite >= 0.0).all(), "Negative branch lengths not clamped"
+
+    def test_binary_tree(self, tmp_path):
+        p = tmp_path / "aln.fasta"
+        p.write_text(DNA_FASTA_4TAX)
+        tt = TaxonTable()
+        aln = load_alignment(p, tt)
+        tree = nj_tree(aln, tt)
+        # Every internal node has exactly two children.
+        for i in range(tree.n_leaves, tree.n_nodes):
+            assert tree.left_child[i] >= 0
+            assert tree.right_child[i] >= 0
+
+
+class TestNJTopology:
+    """
+    Verify that NJ recovers the expected topology for the hand-analyzed DNA
+    fixture.  See module docstring for the Q-matrix derivation confirming
+    ((A,B),(C,D)).
+    """
+
+    def test_ab_closer_than_ac(self, tmp_path):
+        p = tmp_path / "aln.fasta"
+        p.write_text(DNA_FASTA_4TAX)
+        tt = TaxonTable()
+        aln = load_alignment(p, tt)
+        tree = nj_tree(aln, tt)
+        d_ab = _patristic(tree, "A", "B")
+        d_ac = _patristic(tree, "A", "C")
+        assert d_ab < d_ac, (
+            f"Expected d(A,B)={d_ab:.4f} < d(A,C)={d_ac:.4f} for topology ((A,B),(C,D))"
+        )
+
+    def test_cd_closer_than_ca(self, tmp_path):
+        p = tmp_path / "aln.fasta"
+        p.write_text(DNA_FASTA_4TAX)
+        tt = TaxonTable()
+        aln = load_alignment(p, tt)
+        tree = nj_tree(aln, tt)
+        d_cd = _patristic(tree, "C", "D")
+        d_ca = _patristic(tree, "C", "A")
+        assert d_cd < d_ca
+
+    def test_all_four_labels_present(self, tmp_path):
+        p = tmp_path / "aln.fasta"
+        p.write_text(DNA_FASTA_4TAX)
+        tt = TaxonTable()
+        aln = load_alignment(p, tt)
+        tree = nj_tree(aln, tt)
+        assert set(tree.leaf_labels) == {"A", "B", "C", "D"}
+
+
+class TestNJRestriction:
+    """
+    Verify that nj_tree restricts correctly to the global namespace.
+    """
+
+    def test_restriction_to_subset(self, tmp_path):
+        # Load 5-taxon alignment; restrict namespace to 4 taxa (A,B,C,D).
+        p = tmp_path / "aln.fasta"
+        p.write_text(DNA_FASTA_5TAX)
+        # Pre-populate taxon table with only A,B,C,D (not E).
+        tt = TaxonTable()
+        for label in ["A", "B", "C", "D"]:
+            tt.require(label)
+        aln = load_alignment(p, tt)  # E gets registered too by load_alignment
+        # Build a restricted namespace with only A,B,C,D.
+        restricted_tt = TaxonTable()
+        for label in ["A", "B", "C", "D"]:
+            restricted_tt.require(label)
+        tree = nj_tree(aln, restricted_tt)
+        assert set(tree.leaf_labels) == {"A", "B", "C", "D"}
+        assert tree.n_leaves == 4
+
+    def test_restriction_leaf_labels_subset_of_namespace(self, tmp_path):
+        p = tmp_path / "aln.fasta"
+        p.write_text(DNA_FASTA_5TAX)
+        tt = TaxonTable()
+        aln = load_alignment(p, tt)
+        # Restrict to first 4 taxa in the full namespace.
+        sub_tt = TaxonTable()
+        for lbl in ["A", "B", "C", "D"]:
+            sub_tt.require(lbl)
+        tree = nj_tree(aln, sub_tt)
+        for lbl in tree.leaf_labels:
+            assert lbl in sub_tt
+
+    def test_full_namespace_no_restriction(self, tmp_path):
+        p = tmp_path / "aln.fasta"
+        p.write_text(DNA_FASTA_4TAX)
+        tt = TaxonTable()
+        aln = load_alignment(p, tt)
+        tree = nj_tree(aln, tt)
+        assert tree.n_leaves == 4
+        assert set(tree.leaf_labels) == set(tt.labels)
+
+
+class TestNJProtein:
+    """Verify that protein alignments use the Kimura 1983 correction."""
+
+    def test_protein_returns_tree(self, tmp_path):
+        p = tmp_path / "aln.fasta"
+        p.write_text(AA_FASTA_4TAX)
+        tt = TaxonTable()
+        aln = load_alignment(p, tt)
+        assert aln.seq_type == "AA"
+        tree = nj_tree(aln, tt)
+        assert tree.n_leaves == 4
+
+    def test_protein_labels_correct(self, tmp_path):
+        p = tmp_path / "aln.fasta"
+        p.write_text(AA_FASTA_4TAX)
+        tt = TaxonTable()
+        aln = load_alignment(p, tt)
+        tree = nj_tree(aln, tt)
+        assert set(tree.leaf_labels) == {"A", "B", "C", "D"}
+
+    def test_protein_ab_closer_than_ac(self, tmp_path):
+        p = tmp_path / "aln.fasta"
+        p.write_text(AA_FASTA_4TAX)
+        tt = TaxonTable()
+        aln = load_alignment(p, tt)
+        tree = nj_tree(aln, tt)
+        d_ab = _patristic(tree, "A", "B")
+        d_ac = _patristic(tree, "A", "C")
+        assert d_ab < d_ac
+
+    def test_protein_no_negative_branches(self, tmp_path):
+        p = tmp_path / "aln.fasta"
+        p.write_text(AA_FASTA_4TAX)
+        tt = TaxonTable()
+        aln = load_alignment(p, tt)
+        tree = nj_tree(aln, tt)
+        finite = tree.edge_len[~np.isnan(tree.edge_len)]
+        assert (finite >= 0.0).all()
+
+
+class TestNJSaturation:
+    """Saturated pairs produce a warning, not inf/nan; NJ proceeds."""
+
+    def test_saturated_dna_no_nan(self, tmp_path):
+        # All-A vs all-T: p=1.0, saturated.
+        fasta = ">A\n" + "A" * 20 + "\n>B\n" + "T" * 20 + "\n>C\n" + "C" * 20 + "\n"
+        p = tmp_path / "aln.fasta"
+        p.write_text(fasta)
+        tt = TaxonTable()
+        aln = load_alignment(p, tt)
+        with warnings.catch_warnings(record=True) as w:
+            warnings.simplefilter("always")
+            tree = nj_tree(aln, tt)
+        assert tree is not None
+        assert np.isfinite(tree.edge_len[~np.isnan(tree.edge_len)]).all()
+        assert any("JC69" in str(x.message) for x in w)
+
+    def test_too_few_taxa_raises(self, tmp_path):
+        fasta = ">A\nACGT\n>B\nACGA\n"
+        p = tmp_path / "aln.fasta"
+        p.write_text(fasta)
+        tt = TaxonTable()
+        aln = load_alignment(p, tt)
+        with pytest.raises(ValueError, match="at least 3"):
+            nj_tree(aln, tt)

@@ -59,6 +59,7 @@ nav:
       - Tavaré 1986: theory/literature/tavare1986.md
       - Billera et al. 2001: theory/literature/billera2001.md
       - Robinson & Foulds 1981: theory/literature/robinson1981.md
+      - Kuhner & Felsenstein 1994: theory/literature/kuhner1994.md
       - Yang 1994: theory/literature/yang1994.md
       - Ayres et al. 2019: theory/literature/ayres2019.md
     - Substitution Models:
@@ -87,7 +88,7 @@ nav:
       - Nested Sampling (Skilling 2006): theory/literature/skilling2006.md
     - MCMC Theory:
       - Roberts & Tweedie 1997: theory/literature/roberts1997.md
-      - Atchadé & Rosenthal 2003: theory/literature/atchade2003.md
+      - Atchadé & Rosenthal 2005: theory/literature/atchade2005.md
 
 hooks:
   - docs/hooks.py

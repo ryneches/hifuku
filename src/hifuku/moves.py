@@ -2,7 +2,7 @@
 MCMC tree moves for metadynamics-accelerated phylogenetic likelihood mapping.
 
 Each move returns (new_tree, log_hastings_ratio) where:
-  new_tree           : HifukuTree (quarimo-ordered via Newick round-trip)
+  new_tree           : HifukuTree with node_order set in DFS post-order
   log_hastings_ratio : log q(T'→T) - log q(T→T'); added to log_alpha in MH
 
 Available moves:
@@ -10,10 +10,6 @@ Available moves:
   spr_move         : Subtree prune-regraft (exact Hastings ratio)
   branch_scale_move: Scale all branches by exp(U), U~Uniform (Jacobian ratio)
   branch_slide_move: Additive perturbation of one branch (symmetric)
-
-The Newick round-trip (_round_trip) after each topology move re-establishes
-the quarimo DFS pre-order invariant (D-006), which _arrays_to_newick does not
-require but downstream code (pruning, embedding) does.
 
 - Ref: minh2020iqtree2 (NNI/SPR framework).
 - Ref: raiteri2006multiwalker (MCMC moves in metadynamics).
@@ -27,7 +23,7 @@ from dataclasses import dataclass, field
 import numpy as np
 
 from hifuku.taxa import TaxonTable
-from hifuku.tree_io import HifukuTree, read_tree
+from hifuku.tree_io import HifukuTree
 
 
 # ---------------------------------------------------------------------------
@@ -106,12 +102,64 @@ def _n_valid_prune(root: _N, total_leaves: int) -> int:
     )
 
 
-# ---------------------------------------------------------------------------
-# Round-trip helper
+def _n_to_tree(root_n: "_N", taxon_table: TaxonTable) -> HifukuTree:
+    """Convert an _N recursive tree to HifukuTree with quarimo ordering."""
+    n_leaves = root_n.leaf_count()
+    n_nodes = 2 * n_leaves - 1
 
-def _round_trip(tree: HifukuTree, taxon_table: TaxonTable) -> HifukuTree:
-    """Rebuild HifukuTree via Newick string to restore quarimo DFS ordering."""
-    return read_tree(tree.as_newick(), taxon_table, from_string=True)
+    parent = np.full(n_nodes, -1, dtype=np.int32)
+    lc_arr = np.full(n_nodes, -1, dtype=np.int32)
+    rc_arr = np.full(n_nodes, -1, dtype=np.int32)
+    el_arr = np.full(n_nodes, math.nan, dtype=np.float64)
+    names: list[str] = [""] * n_nodes
+
+    leaf_ctr = 0
+    int_ctr = n_leaves
+    node_idx: dict[int, int] = {}  # id(n) → array index
+
+    stack: list[tuple[object, bool]] = [(root_n, False)]
+    while stack:
+        nd, ready = stack.pop()
+        if nd.is_leaf:
+            idx = leaf_ctr
+            leaf_ctr += 1
+            names[idx] = nd.name
+            el_arr[idx] = nd.edge_len
+            node_idx[id(nd)] = idx
+        elif ready:
+            idx = (n_nodes - 1) if nd is root_n else int_ctr
+            if nd is not root_n:
+                int_ctr += 1
+            names[idx] = nd.name
+            el_arr[idx] = nd.edge_len
+            node_idx[id(nd)] = idx
+            lc = node_idx[id(nd.children[0])]
+            rc = node_idx[id(nd.children[1])]
+            lc_arr[idx] = lc
+            rc_arr[idx] = rc
+            parent[lc] = idx
+            parent[rc] = idx
+        else:
+            stack.append((nd, True))
+            for child in reversed(nd.children):
+                stack.append((child, False))
+
+    el_arr[n_nodes - 1] = math.nan
+
+    glidx = np.full(n_nodes, -1, dtype=np.int32)
+    for i in range(n_leaves):
+        lbl = names[i]
+        if lbl in taxon_table:
+            glidx[i] = taxon_table.index_of(lbl)
+
+    tree = HifukuTree(
+        parent=parent, left_child=lc_arr, right_child=rc_arr,
+        edge_len=el_arr, names=names, n_nodes=n_nodes, n_leaves=n_leaves,
+        root=n_nodes - 1,
+    )
+    tree.node_order = tree.compute_node_order()
+    tree.global_leaf_indices = glidx
+    return tree
 
 
 # ---------------------------------------------------------------------------
@@ -142,7 +190,6 @@ def nni_move(
     Returns
     -------
     new_tree : HifukuTree
-        Modified tree in quarimo DFS pre-order (restored via Newick round-trip).
     log_hastings_ratio : float
         Always 0.0; ``-inf`` when n < 3 (no valid NNI edges).
 
@@ -193,7 +240,10 @@ def nni_move(
         edge_len=tree.edge_len.copy(), names=list(tree.names),
         n_nodes=tree.n_nodes, n_leaves=tree.n_leaves, root=tree.root,
     )
-    return _round_trip(tmp, taxon_table), 0.0
+    tmp.node_order = tmp.compute_node_order()
+    if tree.global_leaf_indices is not None:
+        tmp.global_leaf_indices = tree.global_leaf_indices.copy()
+    return tmp, 0.0
 
 
 # ---------------------------------------------------------------------------
@@ -228,7 +278,6 @@ def spr_move(
     Returns
     -------
     new_tree : HifukuTree
-        Modified tree in quarimo DFS pre-order.
     log_hastings_ratio : float
         Exact Hastings ratio as above; ``-inf`` when n < 4.
 
@@ -295,9 +344,7 @@ def spr_move(
     n_bwd_prune = _n_valid_prune(root_copy, total_leaves)
     log_hastings = math.log(n_fwd_prune) - math.log(max(1, n_bwd_prune))
 
-    newick = root_copy.to_newick()
-    new_tree = read_tree(newick, taxon_table, from_string=True)
-    return new_tree, log_hastings
+    return _n_to_tree(root_copy, taxon_table), log_hastings
 
 
 # ---------------------------------------------------------------------------
@@ -350,8 +397,11 @@ def branch_scale_move(
         right_child=tree.right_child.copy(), edge_len=new_el,
         names=list(tree.names), n_nodes=tree.n_nodes,
         n_leaves=tree.n_leaves, root=tree.root,
+        node_order=tree.node_order.copy() if tree.node_order is not None else None,
     )
-    return _round_trip(tmp, taxon_table), float(n_branches * U)
+    if tree.global_leaf_indices is not None:
+        tmp.global_leaf_indices = tree.global_leaf_indices.copy()
+    return tmp, float(n_branches * U)
 
 
 def branch_slide_move(
@@ -401,5 +451,8 @@ def branch_slide_move(
         right_child=tree.right_child.copy(), edge_len=new_el,
         names=list(tree.names), n_nodes=tree.n_nodes,
         n_leaves=tree.n_leaves, root=tree.root,
+        node_order=tree.node_order.copy() if tree.node_order is not None else None,
     )
-    return _round_trip(tmp, taxon_table), 0.0
+    if tree.global_leaf_indices is not None:
+        tmp.global_leaf_indices = tree.global_leaf_indices.copy()
+    return tmp, 0.0

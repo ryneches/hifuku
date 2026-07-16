@@ -113,15 +113,22 @@ def _fnv64(leaf_indices: list[int]) -> int:
 
 def clade_hash(tree: HifukuTree, v: int) -> int:
     """
-    64-bit hash identifying the clade at node v.
+    64-bit hash identifying the clade at node v using global taxon indices.
 
-    For leaf v the clade is the singleton {v}; for internal v it is the
-    sorted set of leaf indices in subtree(v).
+    Uses ``tree.global_leaf_indices`` so that the same biological clade
+    (same set of taxon labels) produces the same hash regardless of which
+    gene's tree it appears in.  ``tree.global_leaf_indices`` must be set
+    (i.e. the tree must have been built via ``read_tree``).
     """
+    if tree.global_leaf_indices is None:
+        raise ValueError(
+            "clade_hash requires global_leaf_indices; use read_tree to build the tree."
+        )
     if v < tree.n_leaves:
-        return _fnv64([v])
-    leaves = _collect_subtree_leaves(v, tree.left_child, tree.right_child, tree.n_leaves)
-    return _fnv64(leaves)
+        return _fnv64([int(tree.global_leaf_indices[v])])
+    local_leaves = _collect_subtree_leaves(v, tree.left_child, tree.right_child, tree.n_leaves)
+    global_leaves = sorted(int(tree.global_leaf_indices[l]) for l in local_leaves)
+    return _fnv64(global_leaves)
 
 
 # ---------------------------------------------------------------------------
@@ -305,12 +312,15 @@ def clade_hash_device(
     left_child,        # int32 (M, n_nodes)
     right_child,       # int32 (M, n_nodes)
     n_leaves: numba.int32,
+    leaf_global_idx,   # int32 (n_leaves,) — global TaxonTable index per leaf
 ) -> numba.uint64:
     """
     Compute the clade hash for non-root node v in chain m.
 
-    Performs an iterative DFS to collect the sorted leaf-index set of
-    subtree(v), then hashes with FNV-64.  Thread 0 only.
+    Performs an iterative DFS to collect the sorted global-taxon-index set of
+    subtree(v), then hashes with FNV-64.  Uses ``leaf_global_idx`` so the
+    same biological clade always produces the same hash regardless of which
+    gene's local leaf numbering is in use.  Thread 0 only.
 
     Uses two cuda.local.array buffers of size _MAX_LEAVES.
     """
@@ -326,7 +336,7 @@ def clade_hash_device(
         top -= numba.int32(1)
         node = numba.int32(dfs_stack[top])
         if node < n_leaves:
-            leaf_buf[leaf_cnt] = node
+            leaf_buf[leaf_cnt] = leaf_global_idx[node]
             leaf_cnt += numba.int32(1)
         else:
             lc = numba.int32(left_child[m, node])
@@ -402,6 +412,7 @@ def update_nni_b_device(
     ref_lengths,                # float32 (n_ref,)
     n_ref: numba.int32,
     n_leaves: numba.int32,
+    leaf_global_idx,            # int32 (n_leaves,) — global TaxonTable index per leaf
 ):
     """
     Update B and ref_len_by_node[m, u] after NNI at node u.
@@ -409,7 +420,7 @@ def update_nni_b_device(
     The clade at u changes; all other clades are unaffected.  Thread 0 only.
     """
     old_r = numba.float32(ref_len_by_node[m, u])
-    h = clade_hash_device(u, m, left_child, right_child, n_leaves)
+    h = clade_hash_device(u, m, left_child, right_child, n_leaves, leaf_global_idx)
     new_r = lookup_ref_len_device(h, ref_hashes, ref_lengths, n_ref)
     B[m] = B[m] + numba.float64(l_u) * (numba.float64(new_r) - numba.float64(old_r))
     ref_len_by_node[m, u] = new_r

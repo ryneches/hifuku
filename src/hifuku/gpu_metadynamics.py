@@ -49,6 +49,7 @@ from hifuku.constants import (
     DEFAULT_SCALE_WIDTH_MIN, DEFAULT_SCALE_WIDTH_MAX,
     _N_PROBE_ROUNDS, _K_PROBE, _BETA_PROBE, _BETA_FLOOR,
     _GAMMA_AUTO_C, _GAMMA_AUTO_MIN, _GAMMA_AUTO_MAX,
+    _S_MAX_PROBE_FACTOR, DEFAULT_S_MAX,
     DEFAULT_N_ROUNDS, DEFAULT_N_ROUNDS_AUTO_MAX,
     GATE_N_BINS, GATE_CUM_FRAC, GATE_DF_THRESH, GATE_N_WINDOWS, GATE_N_CONSEC, GATE_MIN_CT,
 )
@@ -164,6 +165,8 @@ def kstep_kernel_dna(
     save_edge_len, save_rln, save_AB, save_P_mat_row,
     # CBS reference table
     d_ref_hashes, d_ref_lengths,
+    # Global leaf indices (int32, n_leaves) — global TaxonTable index per leaf
+    leaf_global_idx,
     # Model (float64)
     model_U, model_eigvals, model_inv_sqrt_pi, model_sqrt_pi, freqs, weights,
     # Bias grid (device array)
@@ -248,6 +251,7 @@ def kstep_kernel_dna(
                     subtree_leaf_cnt, A, B,
                     ref_len_by_node, d_ref_hashes, d_ref_lengths,
                     numba.int32(n_ref), numba.int32(n_leaves), numba.int32(n_nodes),
+                    leaf_global_idx,
                 )
                 for kk in range(n_nodes - 1):
                     _recompute_p_mat_device(
@@ -275,6 +279,7 @@ def kstep_kernel_dna(
                     subtree_leaf_cnt, A, B,
                     ref_len_by_node, d_ref_hashes, d_ref_lengths,
                     numba.int32(n_ref), numba.int32(n_leaves),
+                    leaf_global_idx,
                 )
 
             elif u_move < numba.float32(_SLIDE_THRESH):
@@ -585,6 +590,8 @@ def kstep_kernel_aa(
     save_edge_len, save_rln, save_AB, save_P_mat_row,
     # CBS reference table
     d_ref_hashes, d_ref_lengths,
+    # Global leaf indices (int32, n_leaves) — global TaxonTable index per leaf
+    leaf_global_idx,
     # Model (float64)
     model_U, model_eigvals, model_inv_sqrt_pi, model_sqrt_pi, freqs, weights,
     # Bias grid (device array)
@@ -670,6 +677,7 @@ def kstep_kernel_aa(
                     subtree_leaf_cnt, A, B,
                     ref_len_by_node, d_ref_hashes, d_ref_lengths,
                     numba.int32(n_ref), numba.int32(n_leaves), numba.int32(n_nodes),
+                    leaf_global_idx,
                 )
                 for kk in range(n_nodes - 1):
                     _recompute_p_mat_device(
@@ -697,6 +705,7 @@ def kstep_kernel_aa(
                     subtree_leaf_cnt, A, B,
                     ref_len_by_node, d_ref_hashes, d_ref_lengths,
                     numba.int32(n_ref), numba.int32(n_leaves),
+                    leaf_global_idx,
                 )
 
             elif u_move < numba.float32(_SLIDE_THRESH):
@@ -1004,6 +1013,8 @@ def kstep_kernel_dna_record(
     save_edge_len, save_rln, save_AB, save_P_mat_row,
     # CBS reference table
     d_ref_hashes, d_ref_lengths,
+    # Global leaf indices (int32, n_leaves) — global TaxonTable index per leaf
+    leaf_global_idx,
     # Model (float64)
     model_U, model_eigvals, model_inv_sqrt_pi, model_sqrt_pi, freqs, weights,
     # Bias grid (device array)
@@ -1099,6 +1110,7 @@ def kstep_kernel_dna_record(
                     subtree_leaf_cnt, A, B,
                     ref_len_by_node, d_ref_hashes, d_ref_lengths,
                     numba.int32(n_ref), numba.int32(n_leaves), numba.int32(n_nodes),
+                    leaf_global_idx,
                 )
                 for kk in range(n_nodes - 1):
                     _recompute_p_mat_device(
@@ -1126,6 +1138,7 @@ def kstep_kernel_dna_record(
                     subtree_leaf_cnt, A, B,
                     ref_len_by_node, d_ref_hashes, d_ref_lengths,
                     numba.int32(n_ref), numba.int32(n_leaves),
+                    leaf_global_idx,
                 )
 
             elif u_move < numba.float32(_SLIDE_THRESH):
@@ -1452,6 +1465,8 @@ def kstep_kernel_aa_record(
     save_edge_len, save_rln, save_AB, save_P_mat_row,
     # CBS reference table
     d_ref_hashes, d_ref_lengths,
+    # Global leaf indices (int32, n_leaves) — global TaxonTable index per leaf
+    leaf_global_idx,
     # Model (float64)
     model_U, model_eigvals, model_inv_sqrt_pi, model_sqrt_pi, freqs, weights,
     # Bias grid (device array)
@@ -1539,6 +1554,7 @@ def kstep_kernel_aa_record(
                     subtree_leaf_cnt, A, B,
                     ref_len_by_node, d_ref_hashes, d_ref_lengths,
                     numba.int32(n_ref), numba.int32(n_leaves), numba.int32(n_nodes),
+                    leaf_global_idx,
                 )
                 for kk in range(n_nodes - 1):
                     _recompute_p_mat_device(
@@ -1566,6 +1582,7 @@ def kstep_kernel_aa_record(
                     subtree_leaf_cnt, A, B,
                     ref_len_by_node, d_ref_hashes, d_ref_lengths,
                     numba.int32(n_ref), numba.int32(n_leaves),
+                    leaf_global_idx,
                 )
 
             elif u_move < numba.float32(_SLIDE_THRESH):
@@ -2077,7 +2094,7 @@ def run_chains(
     K: int,
     n_bins: int,
     s_min: float,
-    s_max: float,
+    s_max: "float | str",
     sigma_G: float,
     delta_T: float,
     kB_T: float = 1.0,
@@ -2109,7 +2126,11 @@ def run_chains(
     n_rounds     : number of snapshot/K-step/deposit rounds.
     K            : steps per round per chain.
     n_bins       : number of 1D bias-grid bins.
-    s_min, s_max : CV range for the grid.
+    s_min        : lower CV bound (0.0).
+    s_max        : upper CV bound, or 'auto' to derive from the warmup
+                   exploration range (requires warmup='adaptive').  When 'auto',
+                   the bias grid is locked to _S_MAX_PROBE_FACTOR * max_s_warmup
+                   after the zero-deposit warmup rounds complete.
     sigma_G      : Gaussian kernel width for deposit.
     delta_T      : well-tempering temperature increment (kJ/mol or dimensionless).
     kB_T         : thermal energy (default 1.0 for dimensionless).
@@ -2165,9 +2186,13 @@ def run_chains(
       'move_total_counts'  : int64 (M, 4) — total attempted moves per type
       'sigma_slide_final'  : float — final adapted sigma_slide
       'scale_width_final'  : float — final adapted scale_width
+    Additional key always present:
+      's_max'              : float — final s_max used (equals the input value, or
+                             the auto-derived value when s_max=None was passed)
     Additional key when warmup='adaptive':
       'probe_stats'        : dict with keys 'sigma_logL', 'delta_s_mean',
                              'beta_warmup', 'n_warmup', 'n_ramp',
+                             'max_s_warmup' (max s over all chains during warmup),
                              'probe_logL' (N_PROBE x M), 'probe_s' (N_PROBE x M)
     Additional keys for TREES/FULL:
       'accepted_trees'   : float32 (n_acc, n_nodes, 4)
@@ -2203,12 +2228,19 @@ def run_chains(
     # Non-record kernel used by the adaptive probe regardless of record_mode.
     _kstep_nrec = kstep_kernel_dna if model.n_states == 4 else kstep_kernel_aa
 
+    if isinstance(s_max, str) and s_max != "auto":
+        raise ValueError(f"s_max must be a float or 'auto'; got {s_max!r}")
+    _s_max_auto: bool = (s_max == "auto")
+    if _s_max_auto and warmup != "adaptive":
+        raise ValueError("s_max='auto' requires warmup='adaptive'")
+    _s_max_eff: float = float(s_max) if not _s_max_auto else float(DEFAULT_S_MAX)
+
     M = ct.M
     n_nodes = ct.n_nodes
     n_leaves = ct.n_leaves
     n_internal = ct.n_internal
     n_patterns = ct.n_patterns
-    delta_s = (s_max - s_min) / n_bins
+    delta_s = (_s_max_eff - s_min) / n_bins
     thinning_t = (DEFAULT_THINNING_SMALL if n_leaves <= DEFAULT_THINNING_LEAF_THRESHOLD
                   else DEFAULT_THINNING_LARGE)
     _n_adapt = _n_alloc if n_adapt_rounds < 0 else n_adapt_rounds
@@ -2308,6 +2340,9 @@ def run_chains(
             all_prop_trees: list = []
             all_rng_states: list = []
 
+    # Running max s across probe + warmup rounds; used to auto-derive s_max.
+    _max_s_warmup: float = 0.0
+
     # --- Adaptive warmup probe ---
     # Run _N_PROBE_ROUNDS × _K_PROBE steps at _BETA_PROBE with deposit_scale=0,
     # collect per-step logL and s, then derive the full (beta, deposit_scale) schedule.
@@ -2337,6 +2372,7 @@ def run_chains(
                 ct.save_parent, ct.save_lc, ct.save_rc,
                 ct.save_edge_len, ct.save_rln, ct.save_AB, ct.save_P_mat_row,
                 ct.d_ref_hashes, ct.d_ref_lengths,
+                ct.leaf_global_idx,
                 d_model_U, d_model_eigvals, d_model_inv_sqrt_pi, d_model_sqrt_pi,
                 d_freqs, d_weights,
                 d_bias_snapshot,
@@ -2391,6 +2427,8 @@ def run_chains(
         _n_ramp_derived   = int(np.sum((_ds_arr > 0.0) & (_ds_arr < 1.0)))
         _beta_warmup_used = float(_beta_arr[0])
 
+        _max_s_warmup = float(_ph_s.max())
+
         _probe_stats = {
             "sigma_logL":   _sigma_logL,
             "delta_s_mean": _delta_s_mu,
@@ -2402,7 +2440,27 @@ def run_chains(
             "gamma_mode":   _gamma_mode,
             "probe_logL":   _ph_logL,
             "probe_s":      _ph_s,
+            # max_s_warmup is updated incrementally during warmup rounds below;
+            # the probe contribution is already seeded here.
         }
+
+        # Edge case: no warmup rounds (probe data is the only source).
+        if _n_warmup_derived == 0:
+            _probe_stats["max_s_warmup"] = _max_s_warmup
+            if _s_max_auto:
+                s_max = max(
+                    _S_MAX_PROBE_FACTOR * _max_s_warmup,
+                    float(s_min) + float(n_bins) * 1e-10,
+                )
+                delta_s = (s_max - float(s_min)) / int(n_bins)
+                _s_max_auto = False
+                _gate_bins = np.linspace(s_min, s_max, GATE_N_BINS + 1)
+                _gate = ConvergenceGate(
+                    bin_edges=_gate_bins, delta_T=_delta_T,
+                    n_windows=GATE_N_WINDOWS, cum_frac=GATE_CUM_FRAC,
+                    df_thresh=GATE_DF_THRESH, n_consec=GATE_N_CONSEC,
+                    min_ct=GATE_MIN_CT,
+                )
         log_probe(
             sigma_logL=_sigma_logL,
             delta_s_mean=_delta_s_mu,
@@ -2416,8 +2474,10 @@ def run_chains(
             gamma_mode=_gamma_mode,
         )
 
-    # Convergence gate (initialized after probe so delta_T is final)
-    _gate_bins = np.linspace(s_min, s_max, GATE_N_BINS + 1)
+    # Convergence gate (initialized after probe so delta_T is final).
+    # Uses _s_max_eff (the placeholder or user-provided value); if s_max=None,
+    # the gate is reinitiated after the warmup rounds with the final s_max.
+    _gate_bins = np.linspace(s_min, _s_max_eff, GATE_N_BINS + 1)
     _gate = ConvergenceGate(
         bin_edges=_gate_bins,
         delta_T=_delta_T,
@@ -2472,6 +2532,7 @@ def run_chains(
                 ct.save_parent, ct.save_lc, ct.save_rc,
                 ct.save_edge_len, ct.save_rln, ct.save_AB, ct.save_P_mat_row,
                 ct.d_ref_hashes, ct.d_ref_lengths,
+                ct.leaf_global_idx,
                 d_model_U, d_model_eigvals, d_model_inv_sqrt_pi, d_model_sqrt_pi,
                 d_freqs, d_weights,
                 d_bias_snapshot,
@@ -2497,6 +2558,7 @@ def run_chains(
                 ct.save_parent, ct.save_lc, ct.save_rc,
                 ct.save_edge_len, ct.save_rln, ct.save_AB, ct.save_P_mat_row,
                 ct.d_ref_hashes, ct.d_ref_lengths,
+                ct.leaf_global_idx,
                 d_model_U, d_model_eigvals, d_model_inv_sqrt_pi, d_model_sqrt_pi,
                 d_freqs, d_weights,
                 d_bias_snapshot,
@@ -2559,6 +2621,28 @@ def run_chains(
         traj_s[:, rnd, :] = d_out_s.copy_to_host()
         traj_log_L[:, rnd, :] = d_out_log_L.copy_to_host()
         traj_bias[:, rnd, :] = d_out_bias.copy_to_host()
+
+        # Track max_s during zero-deposit warmup rounds (deposit_scale=0).
+        # Finalize s_max and delta_s before the first deposit round starts.
+        if warmup == "adaptive" and rnd < _warmup_end:
+            _max_s_warmup = max(_max_s_warmup, float(traj_s[:, rnd, :].max()))
+            if rnd == _warmup_end - 1:
+                if _probe_stats is not None:
+                    _probe_stats["max_s_warmup"] = _max_s_warmup
+                if _s_max_auto:
+                    s_max = max(
+                        _S_MAX_PROBE_FACTOR * _max_s_warmup,
+                        float(s_min) + float(n_bins) * 1e-10,
+                    )
+                    delta_s = (s_max - float(s_min)) / int(n_bins)
+                    _s_max_auto = False
+                    _gate_bins = np.linspace(s_min, s_max, GATE_N_BINS + 1)
+                    _gate = ConvergenceGate(
+                        bin_edges=_gate_bins, delta_T=_delta_T,
+                        n_windows=GATE_N_WINDOWS, cum_frac=GATE_CUM_FRAC,
+                        df_thresh=GATE_DF_THRESH, n_consec=GATE_N_CONSEC,
+                        min_ct=GATE_MIN_CT,
+                    )
 
         # Convergence gate: check every production round
         if rnd >= _ramp_end:
@@ -2637,6 +2721,7 @@ def run_chains(
 
     result = {
         "bias_grid": _final_bias_grid,
+        "s_max": float(s_max if s_max != "auto" else _s_max_eff),
         "traj_s": traj_s,
         "traj_log_L": traj_log_L,
         "traj_bias": traj_bias,

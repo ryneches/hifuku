@@ -29,7 +29,7 @@ import math
 import re
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Union
+from typing import Optional, Union
 
 import numpy as np
 
@@ -70,6 +70,11 @@ class HifukuTree:
         Index of the root/seed node (always ``n_nodes - 1``).
     had_multifurcations : bool
         True if the input Newick contained polytomies.
+    global_leaf_indices : np.ndarray or None
+        int32, shape (n_nodes,). For leaf nodes 0..n_leaves-1, the global
+        TaxonTable index of that taxon; -1 for internal nodes and root.
+        Populated by ``read_tree`` and propagated by ``restrict``.
+        Required for globally consistent CBS clade hashes.
 
     Notes
     -----
@@ -87,6 +92,34 @@ class HifukuTree:
     n_leaves: int
     root: int
     had_multifurcations: bool = False
+    global_leaf_indices: Optional[np.ndarray] = None
+    node_order: Optional[np.ndarray] = None
+    """int32 (n_nodes - n_leaves - 1,): non-root internal nodes in DFS post-order
+    (children before parents).  Drives the Felsenstein peeling traversal."""
+
+    def compute_node_order(self) -> np.ndarray:
+        """
+        Compute non-root internal nodes in DFS post-order (children before parents).
+
+        Walks the tree structure via left_child/right_child pointers; the result
+        is correct regardless of how node indices were assigned.
+        """
+        result: list[int] = []
+        stack: list[tuple[int, bool]] = [(self.root, False)]
+        while stack:
+            nd, ready = stack.pop()
+            if ready:
+                if nd != self.root:
+                    result.append(nd)
+            else:
+                lc = int(self.left_child[nd])
+                rc = int(self.right_child[nd])
+                stack.append((nd, True))
+                if rc >= self.n_leaves:
+                    stack.append((rc, False))
+                if lc >= self.n_leaves:
+                    stack.append((lc, False))
+        return np.array(result, dtype=np.int32)
 
     @property
     def leaf_labels(self) -> list[str]:
@@ -118,7 +151,17 @@ class HifukuTree:
         if missing:
             raise ValueError(f"Labels not in tree: {sorted(missing)}")
         newick = _restrict_to_newick(self, keep)
-        return _parse_newick(newick)
+        new_tree = _parse_newick(newick)
+        if self.global_leaf_indices is not None:
+            label_to_global = {
+                self.names[i]: int(self.global_leaf_indices[i])
+                for i in range(self.n_leaves)
+            }
+            glidx = np.full(new_tree.n_nodes, -1, dtype=np.int32)
+            for i in range(new_tree.n_leaves):
+                glidx[i] = label_to_global[new_tree.names[i]]
+            new_tree.global_leaf_indices = glidx
+        return new_tree
 
     def __repr__(self) -> str:
         return f"HifukuTree(n_taxa={self.n_leaves}, n_nodes={self.n_nodes})"
@@ -148,7 +191,7 @@ def read_tree(
     Returns
     -------
     HifukuTree
-        Parsed tree in quarimo DFS pre-order (D-006).
+        Parsed tree with node_order set in DFS post-order.
     """
     if from_string:
         newick = str(source).strip().rstrip(";")
@@ -158,6 +201,10 @@ def read_tree(
     tree = _parse_newick(newick)
     for lbl in tree.leaf_labels:
         taxon_table.require(lbl)
+    glidx = np.full(tree.n_nodes, -1, dtype=np.int32)
+    for i in range(tree.n_leaves):
+        glidx[i] = taxon_table.index_of(tree.names[i])
+    tree.global_leaf_indices = glidx
     return tree
 
 
@@ -313,7 +360,7 @@ def _nbuf_to_arrays(root: _NBuf) -> HifukuTree:
 
     edge_len[n_nodes - 1] = math.nan  # root has no parent edge
 
-    return HifukuTree(
+    tree = HifukuTree(
         parent=parent,
         left_child=left_child,
         right_child=right_child,
@@ -323,6 +370,8 @@ def _nbuf_to_arrays(root: _NBuf) -> HifukuTree:
         n_leaves=n_leaves,
         root=n_nodes - 1,
     )
+    tree.node_order = tree.compute_node_order()
+    return tree
 
 
 def _parse_newick(newick: str) -> HifukuTree:

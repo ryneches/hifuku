@@ -68,11 +68,9 @@ def _node_depths(tree: HifukuTree):
     Compute cumulative distance (patristic and topological) from each node
     to the root along the parent path.
 
-    Uses the quarimo node ordering (D-006):
-      - Root (n_nodes-1): depth 0 by definition.
-      - Internal non-root nodes (n_leaves..n_nodes-2): DFS pre-order guarantees
-        parent[k] < k, so processing forward fills depths in a single pass.
-      - Leaves (0..n_leaves-1): processed last; their parents are internals.
+    Root depth is 0. Internal non-root nodes are processed parents-before-children
+    (reverse of node_order post-order). Leaves are processed last; their parents
+    are always internals and are filled in the previous step.
 
     Returns (depth_p, depth_t):
       depth_p  float64 (n_nodes,): patristic depth
@@ -82,8 +80,9 @@ def _node_depths(tree: HifukuTree):
     depth_p = np.zeros(n, dtype=np.float64)  # root depth = 0
     depth_t = np.zeros(n, dtype=np.int32)
 
-    # Internal non-root nodes: parent has smaller index (D-006 DFS pre-order)
-    for k in range(tree.n_leaves, n - 1):
+    # Internal non-root nodes: process parents before children
+    _order = tree.node_order if tree.node_order is not None else tree.compute_node_order()
+    for k in _order[::-1]:
         p = int(tree.parent[k])
         depth_p[k] = depth_p[p] + float(tree.edge_len[k])
         depth_t[k] = depth_t[p] + 1

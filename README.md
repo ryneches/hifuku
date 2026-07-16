@@ -104,6 +104,8 @@ All prior-art references used in this project. Keys match `references/refs.bib`.
 
 - **robinson1981rf**: Robinson, D.F. & Foulds, L.R. (1981). Comparison of phylogenetic trees. *Mathematical Biosciences*, 53(1–2), 131–147. https://doi.org/10.1016/0025-5564(81)90043-2
 
+- **kuhner1994branch**: Kuhner, M.K. & Felsenstein, J. (1994). A simulation comparison of phylogeny algorithms under equal and unequal evolutionary rates. *Molecular Biology and Evolution*, 11(3), 459–468. https://doi.org/10.1093/oxfordjournals.molbev.a040126
+
 - **laio2002metadynamics**: Laio, A. & Parrinello, M. (2002). Escaping free-energy minima. *PNAS*, 99(20), 12562–12566. https://doi.org/10.1073/pnas.202427399
 
 - **barducci2008welltempered**: Barducci, A., Bussi, G., & Parrinello, M. (2008). Well-Tempered Metadynamics: A Smoothly Converging and Tunable Free-Energy Method. *Physical Review Letters*, 100(2). https://doi.org/10.1103/PhysRevLett.100.020603
@@ -124,4 +126,4 @@ All prior-art references used in this project. Keys match `references/refs.bib`.
 
 - **roberts1997scaling**: Roberts, G.O., Gelman, A., & Gilks, W.R. (1997). Weak convergence and optimal scaling of random walk Metropolis algorithms. *Annals of Applied Probability*, 7(1), 110–120. https://doi.org/10.1214/aoap/1034625254
 
-- **atchade2003adaptive**: Atchade, Y.F. & Rosenthal, J.S. (2003). On adaptive Markov chain Monte Carlo algorithms. *Bernoulli*, 9(5), 815–828. https://doi.org/10.3150/bj/1054246093
+- **atchade2005adaptive**: Atchadé, Y.F. & Rosenthal, J.S. (2005). On adaptive Markov chain Monte Carlo algorithms. *Bernoulli*, 11(5), 815–840. https://doi.org/10.3150/bj/1130077595

@@ -1,0 +1,511 @@
+"""
+Tests for kernel_particle.py (Step B1).
+
+Key oracles:
+  - evaluate() matches a brute-force sum over all particles (no spatial hash).
+  - deposit() reclaims the global argmin |Laplacian V|.
+  - N_max never changes across any number of deposits.
+  - Kernel W integrates to approximately 1 on a fine grid.
+"""
+
+from __future__ import annotations
+
+import math
+
+import numpy as np
+import pytest
+from hypothesis import given, settings, assume
+import hypothesis.strategies as st
+
+from hifuku.kernel_particle import KernelParticleSurface
+
+
+# ---------------------------------------------------------------------------
+# Brute-force oracle helpers (no spatial hash, no early exit)
+
+def _brute_eval(positions: np.ndarray, weights: np.ndarray, h: float,
+                point: np.ndarray) -> float:
+    """Reference bias V at point using a direct sum (no hash)."""
+    C = 40.0 / (7.0 * math.pi * h * h)
+    v = 0.0
+    for j in range(len(positions)):
+        r = float(np.linalg.norm(point - positions[j]))
+        q = r / h
+        if q < 0.5:
+            v += weights[j] * C * (1.0 - 6.0 * q * q + 6.0 * q * q * q)
+        elif q < 1.0:
+            tmp = 1.0 - q
+            v += weights[j] * C * 2.0 * tmp * tmp * tmp
+    return v
+
+
+def _brute_lapW(h: float, q: float) -> float:
+    sigma = 40.0 / (7.0 * math.pi * h ** 4)
+    if q >= 1.0:
+        return 0.0
+    if q < 0.5:
+        return sigma * (-24.0 + 54.0 * q)
+    return sigma * 6.0 * (1.0 - q) * (3.0 * q - 1.0) / q
+
+
+def _brute_laplacian(positions: np.ndarray, weights: np.ndarray, h: float,
+                     i: int) -> float:
+    """Reference Laplacian estimator (no spatial hash)."""
+    ci = positions[i]
+    ai = weights[i]
+    lap = 0.0
+    for j in range(len(positions)):
+        if j == i:
+            continue
+        r = float(np.linalg.norm(ci - positions[j]))
+        q = r / h
+        if q < 1.0:
+            lap += (ai - weights[j]) * _brute_lapW(h, q)
+    return lap
+
+
+def _make_surface(positions: np.ndarray, h: float, weights: np.ndarray | None = None
+                  ) -> KernelParticleSurface:
+    s = KernelParticleSurface(positions, h)
+    if weights is not None:
+        s._weights[:] = weights
+    return s
+
+
+# ---------------------------------------------------------------------------
+# TestKernelW
+
+class TestKernelW:
+    def test_w_at_origin_max(self):
+        h = 0.5
+        s = KernelParticleSurface(np.zeros((1, 2)), h)
+        C = 40.0 / (7.0 * math.pi * h * h)
+        assert s._W(0.0) == pytest.approx(C)
+
+    def test_w_at_boundary_zero(self):
+        s = KernelParticleSurface(np.zeros((1, 2)), 1.0)
+        assert s._W(1.0) == 0.0
+
+    def test_w_beyond_support_zero(self):
+        s = KernelParticleSurface(np.zeros((1, 2)), 1.0)
+        for q in (1.0, 1.5, 2.0, 100.0):
+            assert s._W(q) == 0.0
+
+    def test_w_nonneg(self):
+        s = KernelParticleSurface(np.zeros((1, 2)), 1.0)
+        for q in np.linspace(0.0, 1.0, 100):
+            assert s._W(float(q)) >= 0.0
+
+    def test_w_continuity_at_half(self):
+        h = 0.7
+        s = KernelParticleSurface(np.zeros((1, 2)), h)
+        eps = 1e-9
+        assert s._W(0.5 - eps) == pytest.approx(s._W(0.5 + eps), rel=1e-5)
+
+    def test_w_integrates_to_one(self):
+        """W integrates to 1 over R^2; verify on a fine grid (within 0.5%)."""
+        h = 0.4
+        s = KernelParticleSurface(np.array([[0.0, 0.0]]), h)
+        s._weights[0] = 1.0
+
+        n = 400
+        xs = np.linspace(-h, h, n)
+        dx = xs[1] - xs[0]
+        total = sum(
+            s.evaluate(np.array([xi, yi])) * dx * dx
+            for xi in xs
+            for yi in xs
+        )
+        assert total == pytest.approx(1.0, rel=5e-3)
+
+
+# ---------------------------------------------------------------------------
+# TestLapW
+
+class TestLapW:
+    def _s(self, h: float = 1.0) -> KernelParticleSurface:
+        return KernelParticleSurface(np.zeros((1, 2)), h)
+
+    def test_lapw_continuity_at_half(self):
+        h = 0.8
+        s = self._s(h)
+        eps = 1e-8
+        assert s._lapW(0.5 - eps) == pytest.approx(s._lapW(0.5 + eps), rel=1e-4)
+
+    def test_lapw_at_origin(self):
+        h = 0.6
+        s = self._s(h)
+        sigma = 40.0 / (7.0 * math.pi * h ** 4)
+        assert s._lapW(0.0) == pytest.approx(sigma * (-24.0), rel=1e-10)
+
+    def test_lapw_at_boundary_zero(self):
+        assert self._s()._lapW(1.0) == 0.0
+
+    def test_lapw_beyond_support_zero(self):
+        s = self._s()
+        for q in (1.0, 1.5, 2.0):
+            assert s._lapW(q) == 0.0
+
+    def test_lapw_negative_at_small_q(self):
+        # lapW is negative near q=0 (concave peak)
+        s = self._s()
+        assert s._lapW(0.1) < 0.0
+
+    def test_lapw_positive_at_large_q(self):
+        # lapW is positive for q closer to 1 (annular region)
+        s = self._s()
+        assert s._lapW(0.8) > 0.0
+
+    def test_lapw_sign_change_inside_support(self):
+        # lapW changes sign between q=0 and q=1; zero crossing near q=24/54=4/9
+        s = self._s()
+        assert s._lapW(0.1) < 0.0 < s._lapW(0.9)
+
+    @given(
+        st.floats(min_value=0.0, max_value=0.99, allow_nan=False, allow_infinity=False),
+        st.floats(min_value=0.1, max_value=2.0, allow_nan=False, allow_infinity=False),
+    )
+    def test_lapw_matches_brute_force(self, q, h):
+        s = KernelParticleSurface(np.zeros((1, 2)), h)
+        assert s._lapW(q) == pytest.approx(_brute_lapW(h, q), rel=1e-10, abs=1e-50)
+
+
+# ---------------------------------------------------------------------------
+# TestEvaluate
+
+class TestEvaluate:
+    def test_zero_weights_zero_value(self):
+        pos = np.array([[0.0, 0.0], [0.5, 0.5]])
+        s = KernelParticleSurface(pos, 1.0)
+        assert s.evaluate(np.array([0.2, 0.2])) == 0.0
+
+    def test_single_particle_at_origin(self):
+        h = 0.5
+        s = KernelParticleSurface(np.array([[0.0, 0.0]]), h)
+        s._weights[0] = 2.0
+        v = s.evaluate(np.array([0.0, 0.0]))
+        expected = 2.0 * s._W(0.0)
+        assert v == pytest.approx(expected, rel=1e-10)
+
+    def test_query_far_from_all_particles_is_zero(self):
+        pos = np.array([[0.0, 0.0], [0.1, 0.1]])
+        s = _make_surface(pos, 0.3, np.ones(2))
+        # Query at (5.0, 5.0): all particles more than 0.3 away
+        assert s.evaluate(np.array([5.0, 5.0])) == 0.0
+
+    def test_evaluate_matches_brute_force_simple(self):
+        h = 0.6
+        pos = np.array([[0.0, 0.0], [0.4, 0.0], [0.0, 0.4]])
+        w = np.array([1.0, 2.0, 0.5])
+        s = _make_surface(pos, h, w)
+        query = np.array([0.2, 0.1])
+        assert s.evaluate(query) == pytest.approx(_brute_eval(pos, w, h, query), rel=1e-10)
+
+    def test_evaluate_nonneg(self):
+        h = 0.5
+        pos = np.random.default_rng(42).uniform(-1, 1, (10, 2))
+        w = np.abs(np.random.default_rng(42).standard_normal(10))
+        s = _make_surface(pos, h, w)
+        for _ in range(20):
+            q = np.random.default_rng(42).uniform(-1, 1, 2)
+            assert s.evaluate(q) >= -1e-14
+
+    def test_evaluate_batch_consistency(self):
+        h = 0.7
+        pos = np.array([[0.0, 0.0], [0.5, 0.0], [0.0, 0.5]])
+        w = np.array([1.0, 0.5, 0.3])
+        s = _make_surface(pos, h, w)
+        points = np.array([[0.1, 0.1], [0.4, 0.1], [0.0, 0.3]])
+        batch = s.evaluate_batch(points)
+        for i, p in enumerate(points):
+            assert batch[i] == pytest.approx(s.evaluate(p), rel=1e-12)
+
+    @given(st.data())
+    @settings(max_examples=150)
+    def test_evaluate_matches_brute_force_hypothesis(self, data):
+        N = data.draw(st.integers(min_value=1, max_value=12))
+        h = data.draw(st.floats(min_value=0.1, max_value=2.0,
+                                allow_nan=False, allow_infinity=False))
+        raw_pos = data.draw(
+            st.lists(
+                st.tuples(
+                    st.floats(-2.0, 2.0, allow_nan=False, allow_infinity=False),
+                    st.floats(-2.0, 2.0, allow_nan=False, allow_infinity=False),
+                ),
+                min_size=N, max_size=N,
+            )
+        )
+        raw_w = data.draw(
+            st.lists(
+                st.floats(0.0, 5.0, allow_nan=False, allow_infinity=False),
+                min_size=N, max_size=N,
+            )
+        )
+        qx = data.draw(st.floats(-2.0, 2.0, allow_nan=False, allow_infinity=False))
+        qy = data.draw(st.floats(-2.0, 2.0, allow_nan=False, allow_infinity=False))
+
+        pos = np.array(raw_pos)
+        w = np.array(raw_w)
+        query = np.array([qx, qy])
+
+        s = _make_surface(pos, h, w)
+        assert s.evaluate(query) == pytest.approx(
+            _brute_eval(pos, w, h, query), rel=1e-9, abs=1e-12
+        )
+
+
+# ---------------------------------------------------------------------------
+# TestLaplacian
+
+class TestLaplacian:
+    def test_all_zero_weights_zero_laplacian(self):
+        pos = np.array([[0.0, 0.0], [0.3, 0.0]])
+        s = KernelParticleSurface(pos, 1.0)  # all weights = 0
+        assert s.laplacian(0) == 0.0
+        assert s.laplacian(1) == 0.0
+
+    def test_isolated_particle_zero_laplacian(self):
+        # Particle i far from all others: no neighbors within h -> lap = 0
+        pos = np.array([[0.0, 0.0], [10.0, 0.0]])
+        s = _make_surface(pos, 1.0, np.array([1.0, 2.0]))
+        assert s.laplacian(0) == 0.0
+        assert s.laplacian(1) == 0.0
+
+    def test_laplacian_nonzero_with_neighbors(self):
+        h = 1.0
+        pos = np.array([[0.0, 0.0], [0.5, 0.0]])
+        w = np.array([5.0, 0.0])  # particle 0 has high weight, particle 1 zero
+        s = _make_surface(pos, h, w)
+        lap0 = s.laplacian(0)  # peak -> should have nonzero Laplacian
+        assert lap0 != 0.0
+
+    def test_laplacian_matches_brute_force(self):
+        h = 0.8
+        pos = np.array([[0.0, 0.0], [0.4, 0.0], [0.0, 0.5], [0.7, 0.3]])
+        w = np.array([3.0, 1.0, 2.0, 0.5])
+        s = _make_surface(pos, h, w)
+        for i in range(4):
+            assert s.laplacian(i) == pytest.approx(
+                _brute_laplacian(pos, w, h, i), rel=1e-10, abs=1e-14
+            )
+
+    @given(st.data())
+    @settings(max_examples=100)
+    def test_laplacian_matches_brute_force_hypothesis(self, data):
+        N = data.draw(st.integers(min_value=2, max_value=10))
+        h = data.draw(st.floats(0.2, 2.0, allow_nan=False, allow_infinity=False))
+        raw_pos = data.draw(
+            st.lists(
+                st.tuples(st.floats(-1.0, 1.0, allow_nan=False, allow_infinity=False),
+                          st.floats(-1.0, 1.0, allow_nan=False, allow_infinity=False)),
+                min_size=N, max_size=N,
+            )
+        )
+        raw_w = data.draw(
+            st.lists(st.floats(0.0, 5.0, allow_nan=False, allow_infinity=False),
+                     min_size=N, max_size=N)
+        )
+        idx = data.draw(st.integers(0, N - 1))
+
+        pos = np.array(raw_pos)
+        w = np.array(raw_w)
+        s = _make_surface(pos, h, w)
+
+        assert s.laplacian(idx) == pytest.approx(
+            _brute_laplacian(pos, w, h, idx), rel=1e-9, abs=1e-13
+        )
+
+
+# ---------------------------------------------------------------------------
+# TestDeposit
+
+class TestDeposit:
+    def test_n_max_unchanged_after_deposit(self):
+        pos = np.random.default_rng(0).uniform(-1, 1, (8, 2))
+        s = KernelParticleSurface(pos, 0.5)
+        for _ in range(20):
+            s.deposit(np.array([0.0, 0.0]), 1.0)
+        assert s.N_max == 8
+
+    def test_deposit_raises_surface_locally(self):
+        h = 0.5
+        pos = np.zeros((4, 2))  # all at origin initially
+        # Spread them out so they don't all collapse
+        pos[0] = [0.0, 0.0]
+        pos[1] = [2.0, 0.0]
+        pos[2] = [0.0, 2.0]
+        pos[3] = [2.0, 2.0]
+        s = KernelParticleSurface(pos, h)
+        assert s.evaluate(np.array([0.7, 0.0])) == 0.0
+        s.deposit(np.array([0.7, 0.0]), 1.0)
+        assert s.evaluate(np.array([0.7, 0.0])) > 0.0
+
+    def test_deposit_reclaims_min_absolute_laplacian(self):
+        h = 1.0
+        # Three particles: one has high local weight (large |Laplacian|),
+        # two have low weights (small |Laplacian|).
+        pos = np.array([[0.0, 0.0], [0.4, 0.0], [4.0, 0.0]])
+        w = np.array([5.0, 5.0, 0.1])
+        s = _make_surface(pos, h, w)
+        laps = np.array([abs(s.laplacian(i)) for i in range(3)])
+        expected_k = int(np.argmin(laps))
+
+        deposit_pt = np.array([-1.0, -1.0])
+        s.deposit(deposit_pt, 2.0)
+
+        assert np.allclose(s.positions[expected_k], deposit_pt), (
+            f"Expected slot {expected_k} (|lap|={laps[expected_k]:.4g}) to be reclaimed"
+        )
+        assert s.weights[expected_k] == pytest.approx(2.0)
+
+    def test_deposit_weight_stored(self):
+        pos = np.array([[0.0, 0.0], [3.0, 0.0]])
+        s = KernelParticleSurface(pos, 0.5)
+        deposit_pt = np.array([1.0, 1.0])
+        s.deposit(deposit_pt, 0.75)
+        # The reclaimed slot should have weight 0.75
+        found = any(
+            abs(s.weights[i] - 0.75) < 1e-12 and np.allclose(s.positions[i], deposit_pt)
+            for i in range(2)
+        )
+        assert found
+
+    @given(st.data())
+    @settings(max_examples=80)
+    def test_deposit_reclaims_global_min_laplacian_hypothesis(self, data):
+        N = data.draw(st.integers(min_value=2, max_value=8))
+        h = data.draw(st.floats(0.3, 2.0, allow_nan=False, allow_infinity=False))
+        raw_pos = data.draw(
+            st.lists(
+                st.tuples(st.floats(-1.0, 1.0, allow_nan=False, allow_infinity=False),
+                          st.floats(-1.0, 1.0, allow_nan=False, allow_infinity=False)),
+                min_size=N, max_size=N,
+            )
+        )
+        raw_w = data.draw(
+            st.lists(st.floats(0.0, 5.0, allow_nan=False, allow_infinity=False),
+                     min_size=N, max_size=N)
+        )
+        deposit_pt = np.array([0.0, 0.0])
+
+        pos = np.array(raw_pos)
+        w = np.array(raw_w)
+        s = _make_surface(pos, h, w)
+
+        laps = np.array([abs(s.laplacian(i)) for i in range(N)])
+        expected_k = int(np.argmin(laps))
+
+        s.deposit(deposit_pt, 1.0)
+
+        assert np.allclose(s.positions[expected_k], deposit_pt), (
+            f"Slot {expected_k} (|lap|={laps[expected_k]:.4g}) not reclaimed"
+        )
+
+    @given(st.integers(min_value=1, max_value=30))
+    @settings(max_examples=30)
+    def test_n_max_invariant_many_deposits(self, n_deposits):
+        N = 6
+        pos = np.random.default_rng(7).uniform(-1, 1, (N, 2))
+        s = KernelParticleSurface(pos, 0.5)
+        for k in range(n_deposits):
+            pt = np.array([k * 0.01 % 1.0, 0.0])
+            s.deposit(pt, float(k) * 0.1)
+        assert s.N_max == N
+        assert len(s.positions) == N
+        assert len(s.weights) == N
+
+
+# ---------------------------------------------------------------------------
+# TestSnapshot
+
+class TestSnapshot:
+    def test_snapshot_initial_weights_zero(self):
+        pos = np.array([[0.0, 0.0], [1.0, 0.0]])
+        s = KernelParticleSurface(pos, 0.5)
+        _, w, _ = s.snapshot()
+        np.testing.assert_array_equal(w, [0.0, 0.0])
+
+    def test_snapshot_positions_are_copies(self):
+        pos = np.array([[0.0, 0.0], [1.0, 0.0]])
+        s = KernelParticleSurface(pos, 0.5)
+        snap_pos, _, _ = s.snapshot()
+        snap_pos[0, 0] = 999.0  # modify the snapshot
+        assert s.positions[0, 0] != 999.0  # surface unchanged
+
+    def test_snapshot_weights_are_copies(self):
+        pos = np.array([[0.0, 0.0]])
+        s = KernelParticleSurface(pos, 1.0)
+        _, snap_w, _ = s.snapshot()
+        snap_w[0] = 999.0
+        assert s.weights[0] != 999.0
+
+    def test_snapshot_h_matches(self):
+        s = KernelParticleSurface(np.zeros((2, 2)), 0.37)
+        _, _, h = s.snapshot()
+        assert h == pytest.approx(0.37)
+
+    def test_snapshot_not_affected_by_subsequent_deposit(self):
+        pos = np.array([[0.0, 0.0], [3.0, 0.0]])
+        s = KernelParticleSurface(pos, 0.5)
+        snap_pos, snap_w, _ = s.snapshot()
+        original_snap_pos = snap_pos.copy()
+        original_snap_w = snap_w.copy()
+
+        s.deposit(np.array([0.0, 0.0]), 5.0)
+
+        np.testing.assert_array_equal(snap_pos, original_snap_pos)
+        np.testing.assert_array_equal(snap_w, original_snap_w)
+
+
+# ---------------------------------------------------------------------------
+# TestSpatialHash
+
+class TestSpatialHash:
+    def test_particle_found_within_support(self):
+        h = 1.0
+        pos = np.array([[0.0, 0.0]])
+        s = _make_surface(pos, h, np.array([1.0]))
+        # Query at (0.9, 0.0): within h of particle 0
+        v = s.evaluate(np.array([0.9, 0.0]))
+        assert v > 0.0
+
+    def test_particle_not_found_outside_support(self):
+        h = 0.5
+        pos = np.array([[0.0, 0.0]])
+        s = _make_surface(pos, h, np.array([1.0]))
+        # Query at (0.6, 0.0): outside h of particle 0
+        v = s.evaluate(np.array([0.6, 0.0]))
+        assert v == 0.0
+
+    def test_hash_handles_negative_coordinates(self):
+        h = 0.5
+        pos = np.array([[-0.3, -0.3]])
+        s = _make_surface(pos, h, np.array([1.0]))
+        v = s.evaluate(np.array([-0.3, -0.3]))
+        assert v > 0.0
+
+    def test_hash_updated_correctly_after_deposit(self):
+        h = 0.5
+        pos = np.array([[0.0, 0.0], [3.0, 0.0]])
+        s = KernelParticleSurface(pos, h)
+        # Before deposit: (0.5+, 0) should be zero
+        assert s.evaluate(np.array([1.0, 0.0])) == 0.0
+        # Deposit at (1.0, 0.0) and verify it's found
+        s.deposit(np.array([1.0, 0.0]), 2.0)
+        v = s.evaluate(np.array([1.0, 0.0]))
+        assert v > 0.0
+
+    def test_all_in_support_found(self):
+        """No false negatives: all particles within h of query are found."""
+        h = 1.0
+        rng = np.random.default_rng(17)
+        # 20 particles uniformly in [-0.3, 0.3]^2
+        pos = rng.uniform(-0.3, 0.3, (20, 2))
+        w = np.ones(20)
+        s = _make_surface(pos, h, w)
+        query = np.array([0.0, 0.0])
+        # Hash result
+        v_hash = s.evaluate(query)
+        # Brute force
+        v_brute = _brute_eval(pos, w, h, query)
+        assert v_hash == pytest.approx(v_brute, rel=1e-10)

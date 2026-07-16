@@ -98,7 +98,8 @@ class TestLikelihoodField:
 
     def test_embeddings_none_in_scalars_mode(self, tmp_path):
         f = _tiny_field(tmp_path)
-        assert f.embeddings is None  # SCALARS mode: embeddings absent
+        assert f.embedding_coords is None
+        assert f.embedding_topo is None
 
     def test_alignment_labels_subset_of_taxon_names(self, tmp_path):
         f = _tiny_field(tmp_path)
@@ -123,9 +124,9 @@ class TestLikelihoodField:
         assert f.n_steps == 4
         assert f.seed == 7
 
-    def test_v5_schema_version(self, tmp_path):
+    def test_schema_version(self, tmp_path):
         f = _tiny_field(tmp_path)
-        assert f.schema_version == 5
+        assert f.schema_version == 6
 
     def test_v2_M_K_n_rounds(self, tmp_path):
         f = _tiny_field(tmp_path)
@@ -176,12 +177,12 @@ class TestSaveLoad:
         np.testing.assert_array_equal(f.bias_grid_values, g.bias_grid_values)
 
     def test_roundtrip_embeddings_none_in_scalars(self, tmp_path):
-        """SCALARS mode: embeddings not written to HDF5; None after roundtrip."""
         f = _tiny_field(tmp_path)
         path = tmp_path / "field.h5"
         save_field(f, path)
         g = load_field(path)
-        assert g.embeddings is None
+        assert g.embedding_coords is None
+        assert g.embedding_topo is None
 
     def test_roundtrip_fe_nan_preserved(self, tmp_path):
         f = _tiny_field(tmp_path)
@@ -207,7 +208,7 @@ class TestSaveLoad:
         path = tmp_path / "field.h5"
         save_field(f, path)
         with h5py.File(path, "r") as hf:
-            assert int(hf.attrs["schema_version"]) == 5
+            assert int(hf.attrs["schema_version"]) == 6
 
     def test_v2_M_K_n_rounds_attrs(self, tmp_path):
         import h5py
@@ -253,7 +254,7 @@ class TestSaveLoad:
         path = tmp_path / "field.h5"
         save_field(f, path)
         g = load_field(path)
-        assert g.schema_version == 5
+        assert g.schema_version == 6
 
     def test_roundtrip_M_K_n_rounds(self, tmp_path):
         f = _tiny_field(tmp_path)
@@ -356,14 +357,13 @@ class TestRecordTrees:
         assert all(isinstance(n, str) for n in f.leaf_names)
 
     def test_embeddings_shape_trees_mode(self, tmp_path):
-        from hifuku.taxa import TaxonTable
-        from hifuku.tree_io import read_tree
         f = _trees_field(tmp_path)
         if f.accepted_trees is not None and len(f.accepted_trees) > 0:
-            assert f.embeddings is not None
-            assert f.embeddings.ndim == 2
-            assert f.embeddings.shape[0] == len(f.accepted_trees)
-            assert f.embeddings.shape[1] == f.n_pairs
+            n_acc = len(f.accepted_trees)
+            for arr in (f.embedding_coords, f.embedding_topo):
+                assert arr is not None
+                assert arr.ndim == 2
+                assert arr.shape == (n_acc, f.n_pairs)
 
     def test_proposed_trees_none_for_trees_mode(self, tmp_path):
         f = _trees_field(tmp_path)
@@ -382,7 +382,8 @@ class TestRecordTrees:
             assert "samples/accepted_trees" in hf
             assert "samples/accepted_indices" in hf
             assert "samples/leaf_names" in hf
-            assert "samples/embeddings" in hf
+            assert "samples/embedding_coords" in hf
+            assert "samples/embedding_topo" in hf
 
     def test_roundtrip_accepted_trees_exact(self, tmp_path):
         f = _trees_field(tmp_path)
@@ -394,7 +395,7 @@ class TestRecordTrees:
         np.testing.assert_array_equal(f.accepted_indices, g.accepted_indices)
         assert g.leaf_names == f.leaf_names
 
-    def test_compute_embeddings_after_load(self, tmp_path):
+    def test_compute_tree_embeddings_after_load(self, tmp_path):
         from hifuku.taxa import TaxonTable
         f = _trees_field(tmp_path)
         if f.accepted_trees is None or len(f.accepted_trees) == 0:
@@ -402,13 +403,16 @@ class TestRecordTrees:
         path = tmp_path / "trees_field.h5"
         save_field(f, path)
         g = load_field(path)
-        assert g.embeddings is not None  # present after loading
+        assert g.embedding_coords is not None
+        assert g.embedding_topo is not None
         tt = TaxonTable()
         from hifuku.tree_io import read_tree
         read_tree(str(_MIN / "min.ref.treefile"), tt)
-        emb = g.compute_embeddings(tt)
-        assert emb.shape == f.embeddings.shape
-        np.testing.assert_allclose(emb, f.embeddings, atol=1e-5)
+        coords, topo = g.compute_tree_embeddings(tt)
+        assert coords.shape == f.embedding_coords.shape
+        assert topo.shape == f.embedding_topo.shape
+        np.testing.assert_allclose(coords, f.embedding_coords, atol=1e-5)
+        np.testing.assert_allclose(topo, f.embedding_topo, atol=1e-5)
 
 
 # ---------------------------------------------------------------------------
@@ -449,7 +453,8 @@ class TestRecordFull:
             assert "samples/accepted_trees" in hf
             assert "samples/proposed_trees" in hf
             assert "samples/rng_states" in hf
-            assert "samples/embeddings" in hf
+            assert "samples/embedding_coords" in hf
+            assert "samples/embedding_topo" in hf
 
     def test_roundtrip_proposed_trees(self, tmp_path):
         f = _full_field(tmp_path)
@@ -575,7 +580,8 @@ class TestRunField:
         assert f.n_global == 5  # 4 alignment taxa + EXTRA
         assert len(f.alignment_labels) == 4
         assert "EXTRA" in f.taxon_names
-        assert f.embeddings is None  # SCALARS mode: embeddings absent
+        assert f.embedding_coords is None
+        assert f.embedding_topo is None
 
     def test_min4_save_and_reload(self, tmp_path):
         f = run_field(
@@ -677,10 +683,10 @@ class TestMultigene:
         a_absent = set(fb.taxon_names) - set(fa.alignment_labels)
         b_absent = set(fa.taxon_names) - set(fb.alignment_labels)
         # In SCALARS mode embeddings are absent; NaN check applies only to TREES/FULL
-        if a_absent and fa.embeddings is not None:
-            assert np.any(np.isnan(fa.embeddings[0]))
-        if b_absent and fb.embeddings is not None:
-            assert np.any(np.isnan(fb.embeddings[0]))
+        if a_absent and fa.embedding_coords is not None:
+            assert np.any(np.isnan(fa.embedding_coords[0]))
+        if b_absent and fb.embedding_coords is not None:
+            assert np.any(np.isnan(fb.embedding_coords[0]))
 
     def test_nonparallel_geneA_runs(self, tmp_path):
         shared_tt = TaxonTable()

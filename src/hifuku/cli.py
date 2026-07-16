@@ -12,6 +12,16 @@ import argparse
 import sys
 
 
+def _s_max_type(v: str) -> "float | str":
+    """Argparse type for --s-max: accepts a float or the literal 'auto'."""
+    if v.lower() == "auto":
+        return "auto"
+    try:
+        return float(v)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"--s-max must be a number or 'auto'; got {v!r}")
+
+
 # ---------------------------------------------------------------------------
 # run
 
@@ -259,8 +269,8 @@ def _build_parser() -> argparse.ArgumentParser:
                     help="MCMC steps per round per chain (GPU path; default: 1)")
     md.add_argument("--seed",         type=int,   default=0,    metavar="N",
                     help="RNG seed (default: 0)")
-    md.add_argument("--s-max",        type=float, default=5.0,  metavar="F",
-                    help="CV upper bound (default: 5.0)")
+    md.add_argument("--s-max",        type=_s_max_type, default="auto", metavar="F|auto",
+                    help="CV upper bound, or 'auto' to derive from warmup (default: auto)")
     md.add_argument("--sigma",        type=float, default=0.2,  metavar="F",
                     help="Gaussian deposition width (default: 0.2)")
     md.add_argument("--w",            type=float, default=1.0,  metavar="F",

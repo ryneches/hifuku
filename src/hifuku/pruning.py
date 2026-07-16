@@ -3,15 +3,9 @@ Felsenstein pruning recursion: per-site log-likelihood on CPU.
 
 Traversal order
 ---------------
-The quarimo node layout (D-006) assigns internal nodes in DFS pre-order
-within the block n_leaves…n_nodes-2.  Pre-order guarantees that every
-ancestor has a *smaller* index than its descendants.  Reversing that block
-(iterating from n_nodes-2 down to n_leaves) therefore processes every node
-after all of its internal-node children, satisfying the post-order
-(peeling) requirement of the Felsenstein recursion.
-
-Leaf nodes (0…n_leaves-1) are always processed before any internal node
-that uses them, because they are initialized separately as tip partials.
+Internal nodes are processed in the post-order stored in tree.node_order
+(children before parents), which is computed by HifukuTree.compute_node_order().
+Leaf partials are initialized before the loop; root is reduced last.
 
 Rescaling
 ---------
@@ -95,7 +89,7 @@ def log_likelihood(
 
     Parameters
     ----------
-    tree      : HifukuTree (unrooted binary, quarimo D-006 layout)
+    tree      : HifukuTree (unrooted binary, node_order set)
     alignment : Alignment - patterns uint8 (n_local, n_patterns),
                 weights int32 (n_patterns,)
     model     : EigenDecomp - DNA (4-state) or protein (20-state)
@@ -151,9 +145,9 @@ def log_likelihood(
     # log-scale accumulator per pattern, float64
     log_scale = np.zeros(n_patterns, dtype=np.float64)
 
-    # --- Internal nodes: reverse pre-order = post-order (D-006, D-007) ---
+    # --- Internal nodes: post-order from tree.node_order ---
     # Felsenstein 1981: partial[k][s] = prod_{c ∈ children(k)} sum_x P(t_c)[s,x] * partial[c][x]
-    for k in range(tree.n_nodes - 2, tree.n_leaves - 1, -1):
+    for k in tree.node_order:
         lc = int(tree.left_child[k])
         rc = int(tree.right_child[k])
         t_l = float(tree.edge_len[lc])

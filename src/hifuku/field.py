@@ -14,10 +14,10 @@ Two LikelihoodField objects are commensurable iff their `taxon_names` lists are
 identical (same order, same taxa). Downstream joint analysis must verify this
 before mixing embedding coordinates across fields.
 
-Serialization format: HDF5 schema v5
+Serialization format: HDF5 schema v6
 --------------------------------------
 /
-├── attrs: schema_version=5, M, K, n_rounds, record_mode, warmup_mode, gamma_mode,
+├── attrs: schema_version=6, M, K, n_rounds, record_mode, warmup_mode, gamma_mode,
 │          convergence_triggered, trigger_round,
 │          seed, alignment_path, ref_tree_path, n_global, n_pairs, n_samples
 ├── namespace/
@@ -30,7 +30,8 @@ Serialization format: HDF5 schema v5
 │   ├── bias          (n_samples,) float64
 │   ├── accepted      (n_samples,) bool
 │   ├── chain_id      (n_samples,) int32  [v2+; -1 for CPU runs]
-│   ├── embeddings    (n_acc, n_pairs) float64        [TREES/FULL; absent in SCALARS]
+│   ├── embedding_coords  (n_acc, n_pairs) float64    [TREES/FULL; patristic component]
+│   ├── embedding_topo    (n_acc, n_pairs) float64    [TREES/FULL; topological component]
 │   ├── accepted_trees   (n_acc, n_nodes, 4) float32  [TREES+; cols: parent, lc, rc, edge_len]
 │   ├── accepted_indices (n_acc,) int64              [TREES+; step indices of saved trees]
 │   ├── leaf_names    (n_leaves,) UTF-8 string        [TREES+; for embedding reconstruction]
@@ -98,10 +99,18 @@ class LikelihoodField:
         Global taxon namespace in registration order.
     alignment_labels : list[str]
         Taxa present in this alignment (subset of taxon_names).
-    embeddings : np.ndarray or None
+    embedding_coords : np.ndarray or None
         float64 (n_accepted, n_pairs) or None (SCALARS mode).
-        Embeddings for the thinned accepted trees. Absent in SCALARS mode;
-        saved to and loaded from HDF5 in TREES/FULL mode.
+        Patristic (branch-length) component of the tree embedding for each
+        thinned accepted tree; see TreeEmbedding.coords.  Indexed in the
+        global taxon-pair namespace with NaN for absent pairs.
+    embedding_topo : np.ndarray or None
+        float64 (n_accepted, n_pairs) or None (SCALARS mode).
+        Topological (edge-count) component of the tree embedding for each
+        thinned accepted tree; see TreeEmbedding.topo.  Same shape and NaN
+        pattern as embedding_coords.  Together, embedding_coords and
+        embedding_topo constitute the complete two-component TreeEmbedding
+        for each accepted tree.
     logL : np.ndarray
         float64 (n_samples,). Raw Felsenstein log-likelihoods.
     weights : np.ndarray
@@ -129,7 +138,7 @@ class LikelihoodField:
     chain_id : np.ndarray or None
         int32 (n_samples,). Which chain produced each sample; -1 for CPU runs.
     schema_version : int
-        HDF5 schema version (2).
+        HDF5 schema version this field was loaded from or written as.
     provenance : dict or None
         Run provenance metadata.
     record_mode : str
@@ -142,7 +151,7 @@ class LikelihoodField:
         each saved tree.  TREES/FULL only.
     leaf_names : list[str] or None
         Leaf node labels (names[0..n_leaves-1]) needed to reconstruct
-        embeddings via compute_embeddings().  TREES/FULL only.
+        tree embeddings via compute_tree_embeddings().  TREES/FULL only.
     proposed_trees : np.ndarray or None
         float32 (n_samples, n_nodes, 4). Proposed tree at every step.
         FULL only; column layout same as accepted_trees.
@@ -152,7 +161,8 @@ class LikelihoodField:
     """
     taxon_names: list
     alignment_labels: list
-    embeddings: Optional[np.ndarray]
+    embedding_coords: Optional[np.ndarray]
+    embedding_topo: Optional[np.ndarray]
     logL: np.ndarray
     weights: np.ndarray
     s_history: np.ndarray
@@ -213,12 +223,18 @@ class LikelihoodField:
     def is_commensurable_with(self, other: "LikelihoodField") -> bool:
         return self.taxon_names == other.taxon_names
 
-    def compute_embeddings(self, taxon_table: TaxonTable) -> np.ndarray:
+    def compute_tree_embeddings(
+        self, taxon_table: TaxonTable
+    ) -> "tuple[np.ndarray, np.ndarray]":
         """
-        Compute patristic-distance embeddings from stored accepted_trees.
+        Recompute both embedding components from stored accepted_trees.
 
-        Requires record_mode='TREES' or 'FULL'.  Returns float64
-        (n_accepted, n_global*(n_global-1)//2) with NaN for absent pairs.
+        Requires record_mode='TREES' or 'FULL'.
+
+        Returns
+        -------
+        (coords, topo) : each float64 (n_accepted, n_pairs) with NaN for
+            absent pairs, matching TreeEmbedding.coords and .topo.
         """
         if self.accepted_trees is None:
             raise RuntimeError(
@@ -240,9 +256,9 @@ def _embeddings_from_flat_trees(
     accepted_trees: np.ndarray,
     leaf_names: list,
     taxon_table: TaxonTable,
-) -> np.ndarray:
+) -> "tuple[np.ndarray, np.ndarray]":
     """
-    Reconstruct patristic embeddings from flat-packed tree arrays.
+    Reconstruct both embedding components from flat-packed tree arrays.
 
     Parameters
     ----------
@@ -252,7 +268,9 @@ def _embeddings_from_flat_trees(
 
     Returns
     -------
-    float64 (n_acc, n_pairs) embedding matrix.
+    (coords, topo) : each float64 (n_acc, n_pairs) with NaN for absent pairs.
+        coords — patristic (branch-length) component (TreeEmbedding.coords)
+        topo   — topological (edge-count) component  (TreeEmbedding.topo)
     """
     n_acc, n_nodes, _ = accepted_trees.shape
     n_leaves = len(leaf_names)
@@ -260,7 +278,12 @@ def _embeddings_from_flat_trees(
     n_p = n_global * (n_global - 1) // 2
     names_full = list(leaf_names) + [""] * (n_nodes - n_leaves)
 
-    out = np.full((n_acc, n_p), np.nan, dtype=np.float64)
+    glidx = np.full(n_nodes, -1, dtype=np.int32)
+    for i, lbl in enumerate(leaf_names):
+        glidx[i] = taxon_table.index_of(lbl)
+
+    coords_out = np.full((n_acc, n_p), np.nan, dtype=np.float64)
+    topo_out = np.full((n_acc, n_p), np.nan, dtype=np.float64)
     for i in range(n_acc):
         arr = accepted_trees[i]
         tree = HifukuTree(
@@ -272,9 +295,12 @@ def _embeddings_from_flat_trees(
             n_nodes=n_nodes,
             n_leaves=n_leaves,
             root=n_nodes - 1,
+            global_leaf_indices=glidx.copy(),
         )
-        out[i] = embed(tree, taxon_table).coords
-    return out
+        emb = embed(tree, taxon_table)
+        coords_out[i] = emb.coords
+        topo_out[i] = emb.topo
+    return coords_out, topo_out
 
 
 def _flat_pack_tree(tree: HifukuTree) -> np.ndarray:
@@ -340,7 +366,7 @@ def run_field(
     device: Literal["cpu", "cuda"] = "cpu",
     record_mode: Literal["SCALARS", "TREES", "FULL"] = "SCALARS",
     # Bias grid
-    s_max: float = DEFAULT_S_MAX,
+    s_max: "float | str" = "auto",
     n_bias_bins: int = DEFAULT_N_BIAS_BINS,
     sigma: float = DEFAULT_SIGMA_G,
     w: float = 1.0,
@@ -375,7 +401,9 @@ def run_field(
     seed           : global RNG seed
     device         : 'cpu' (default) or 'cuda'
     record_mode    : 'SCALARS' (default), 'TREES', or 'FULL'
-    s_max          : upper CV bound for the bias grid
+    s_max          : upper CV bound for the bias grid.  'auto' (default)
+                     derives it from the warmup exploration range when
+                     warmup='adaptive'; required as a float for all other cases
     n_bias_bins    : bias grid resolution
     sigma          : Gaussian deposition width (CPU path)
     sigma_G        : Gaussian deposition width (GPU path; defaults to sigma)
@@ -420,6 +448,9 @@ def run_field(
         _delta_T = DEFAULT_DELTA_T
     else:
         _delta_T = kT * (float(gamma) - 1.0)
+
+    if s_max == "auto" and device != "cuda":
+        raise ValueError("s_max='auto' requires device='cuda' with warmup='adaptive'")
 
     if device == "cuda":
         return _run_field_gpu(
@@ -570,13 +601,14 @@ def _run_field_cpu(
     if record_mode in ("TREES", "FULL") and trees_list:
         accepted_trees = np.stack(trees_list)         # (n_acc, n_nodes, 4)
         accepted_indices = np.array(indices_list, dtype=np.int64)
-        emb_arr = _embeddings_from_flat_trees(
+        emb_coords, emb_topo = _embeddings_from_flat_trees(
             accepted_trees, leaf_names_out, taxon_table
         )
     else:
         accepted_trees = None
         accepted_indices = None
-        emb_arr = None
+        emb_coords = None
+        emb_topo = None
 
     if record_mode == "FULL":
         proposed_trees = np.stack(prop_trees_list) if prop_trees_list else None
@@ -588,7 +620,8 @@ def _run_field_cpu(
     return LikelihoodField(
         taxon_names=taxon_table.labels,
         alignment_labels=alignment_labels,
-        embeddings=emb_arr,
+        embedding_coords=emb_coords,
+        embedding_topo=emb_topo,
         logL=logL_arr,
         weights=wts,
         s_history=s_arr,
@@ -605,7 +638,7 @@ def _run_field_cpu(
         n_rounds=n_steps,
         seed=seed,
         chain_id=chain_id_arr,
-        schema_version=5,
+        schema_version=6,
         provenance=_collect_provenance(),
         record_mode=record_mode,
         accepted_trees=accepted_trees,
@@ -620,7 +653,7 @@ def _run_field_gpu(
     alignment_path, ref_tree_path, model,
     taxon_table, ref_tree, aln, alignment_labels,
     M, K, n_rounds, seed, record_mode,
-    s_max, n_bias_bins, sigma_G, delta_T, kT,
+    s_max, n_bias_bins, sigma_G, delta_T, kT,  # s_max may be None
     scale_width, slide_sigma, fe_n_bins,
     beta, deposit_scale, warmup="none", gamma=None,
 ) -> LikelihoodField:
@@ -677,6 +710,9 @@ def _run_field_gpu(
         gamma=gamma,
     )
 
+    # Use the finalized s_max (may differ from the argument when s_max=None was passed).
+    s_max = float(result["s_max"])
+
     _n_actual_rounds = result["traj_s"].shape[1]
 
     traj_s = result["traj_s"].reshape(-1)
@@ -713,8 +749,8 @@ def _run_field_gpu(
         _int_keys = ("n_warmup", "n_ramp")
         _str_keys = ("gamma_mode",)
         warmup_probe_stats = {}
-        for k in ("sigma_logL", "delta_s_mean", "beta_warmup", "n_warmup", "n_ramp",
-                  "gamma_used", "delta_T_used"):
+        for k in ("sigma_logL", "delta_s_mean", "max_s_warmup", "beta_warmup",
+                  "n_warmup", "n_ramp", "gamma_used", "delta_T_used"):
             if k in _raw_probe:
                 warmup_probe_stats[k] = (
                     int(_raw_probe[k]) if k in _int_keys else float(_raw_probe[k])
@@ -727,11 +763,12 @@ def _run_field_gpu(
 
     # Compute embeddings for TREES/FULL
     if accepted_trees is not None and len(accepted_trees) > 0:
-        emb_arr = _embeddings_from_flat_trees(
+        emb_coords, emb_topo = _embeddings_from_flat_trees(
             accepted_trees, leaf_names_out, taxon_table
         )
     else:
-        emb_arr = None
+        emb_coords = None
+        emb_topo = None
 
     bias_grid_centers = (
         np.linspace(0.0, s_max, n_bias_bins, endpoint=False)
@@ -759,7 +796,8 @@ def _run_field_gpu(
     return LikelihoodField(
         taxon_names=taxon_table.labels,
         alignment_labels=alignment_labels,
-        embeddings=emb_arr,
+        embedding_coords=emb_coords,
+        embedding_topo=emb_topo,
         logL=traj_logL,
         weights=wts,
         s_history=traj_s,
@@ -776,7 +814,7 @@ def _run_field_gpu(
         n_rounds=_n_actual_rounds,
         seed=seed,
         chain_id=chain_id_arr,
-        schema_version=5,
+        schema_version=6,
         provenance=_prov,
         record_mode=record_mode,
         accepted_trees=accepted_trees,
@@ -806,16 +844,11 @@ def save_field(
     run_label: str | None = None,
     experiment_id: str | None = None,
 ) -> None:
-    """
-    Serialize a LikelihoodField to an HDF5 file (schema v2).
-
-    Embeddings are NOT written to the file; recompute with
-    compute_embeddings(taxon_table) after loading when needed.
-    """
+    """Serialize a LikelihoodField to an HDF5 file (schema v6)."""
     path = Path(path)
     with h5py.File(path, "w") as f:
         # Root attributes (v5)
-        f.attrs["schema_version"] = 5
+        f.attrs["schema_version"] = 6
         f.attrs["alignment_path"] = field.alignment_path
         f.attrs["ref_tree_path"] = field.ref_tree_path
         f.attrs["M"] = field.M
@@ -846,8 +879,11 @@ def save_field(
 
         # Sample arrays
         s = f.create_group("samples")
-        if field.embeddings is not None:
-            s.create_dataset("embeddings", data=field.embeddings,
+        if field.embedding_coords is not None:
+            s.create_dataset("embedding_coords", data=field.embedding_coords,
+                             compression="gzip", compression_opts=4)
+        if field.embedding_topo is not None:
+            s.create_dataset("embedding_topo", data=field.embedding_topo,
                              compression="gzip", compression_opts=4)
         s.create_dataset("logL", data=field.logL)
         s.create_dataset("weights", data=field.weights)
@@ -911,8 +947,8 @@ def load_field(path: Union[str, Path]) -> LikelihoodField:
     Load a LikelihoodField from an HDF5 file written by save_field().
 
     Handles both schema v1 (no schema_version attr) and v2.
-    Embeddings are stored when present (TREES/FULL mode); call compute_embeddings(taxon_table)
-    to recompute them if needed.
+    Embedding components are stored when present (TREES/FULL mode); call
+    compute_tree_embeddings(taxon_table) to recompute them if needed.
     """
     path = Path(path)
     with h5py.File(path, "r") as f:
@@ -971,16 +1007,23 @@ def load_field(path: Union[str, Path]) -> LikelihoodField:
             f["samples/rng_states"][:] if "samples/rng_states" in f else None
         )
 
-        # v1 backward compat: embeddings were stored in old files
-        # Load them so old tooling still works; v2 files don't have this dataset
-        embeddings = None
-        if "samples/embeddings" in f:
-            embeddings = f["samples/embeddings"][:]
+        # Load both embedding components.  Files written before v6 stored only
+        # the patristic component under the key "embeddings"; map that to
+        # embedding_coords and leave embedding_topo as None for those files.
+        embedding_coords = None
+        embedding_topo = None
+        if "samples/embedding_coords" in f:
+            embedding_coords = f["samples/embedding_coords"][:]
+        elif "samples/embeddings" in f:
+            embedding_coords = f["samples/embeddings"][:]
+        if "samples/embedding_topo" in f:
+            embedding_topo = f["samples/embedding_topo"][:]
 
         return LikelihoodField(
             taxon_names=list(taxon_names),
             alignment_labels=list(alignment_labels),
-            embeddings=embeddings,
+            embedding_coords=embedding_coords,
+            embedding_topo=embedding_topo,
             logL=f["samples/logL"][:],
             weights=f["samples/weights"][:],
             s_history=f["samples/s"][:],

@@ -47,15 +47,10 @@ def _cuda_grid_1d(n: int, threads: int) -> int:
 
 
 def _build_node_order(tree: HifukuTree) -> np.ndarray:
-    """
-    Build int32 (n_internal, 3) array of [k, lc, rc] in post-order.
-
-    Quarimo D-006 pre-order assigns smaller indices to ancestors, so
-    iterating from n_nodes-2 down to n_leaves gives post-order.
-    """
+    """Build int32 (n_internal, 3) array of [k, lc, rc] in post-order."""
     n_internal = tree.n_nodes - 1 - tree.n_leaves
     order = np.empty((n_internal, 3), dtype=np.int32)
-    for idx, k in enumerate(range(tree.n_nodes - 2, tree.n_leaves - 1, -1)):
+    for idx, k in enumerate(tree.node_order):
         order[idx, 0] = k
         order[idx, 1] = tree.left_child[k]
         order[idx, 2] = tree.right_child[k]

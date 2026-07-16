@@ -70,24 +70,22 @@ def _build_node_order(tree: HifukuTree) -> tuple[np.ndarray, np.ndarray]:
     """
     Build node_order (n_internal, 3) int32 and node_order_pos (n_nodes,) int32.
 
-    node_order[i] = [node, lc, rc] in post-order.
-    For the quarimo layout (D-006), reversed pre-order of internals is post-order:
-    iterate from n_nodes-2 down to n_leaves, then root (n_nodes-1).
+    node_order[i] = [node, lc, rc] in post-order (non-root internals first,
+    root last).
     """
     n = tree.n_nodes
     n_internal = n - tree.n_leaves
     order = np.empty((n_internal, 3), dtype=np.int32)
     pos = np.full(n, -1, dtype=np.int32)
 
-    idx = 0
-    for k in range(n - 2, tree.n_leaves - 1, -1):
+    for idx, k in enumerate(tree.node_order):
         order[idx, 0] = k
         order[idx, 1] = int(tree.left_child[k])
         order[idx, 2] = int(tree.right_child[k])
         pos[k] = idx
-        idx += 1
     # Root
     r = tree.root
+    idx = len(tree.node_order)
     order[idx, 0] = r
     order[idx, 1] = int(tree.left_child[r])
     order[idx, 2] = int(tree.right_child[r])
@@ -241,6 +239,7 @@ class ChainTrees:
     ref_len_by_node : float32 (M, n_nodes) — per-chain ref branch length for clade at v
     d_ref_hashes    : uint64  (n_ref,)     — sorted clade hashes from reference tree
     d_ref_lengths   : float32 (n_ref,)     — ref branch lengths in hash order
+    leaf_global_idx : int32   (n_leaves,)  — global TaxonTable index per leaf
 
     Device arrays (Felsenstein — None if not initialized)
     -------------------------------------------------------
@@ -275,6 +274,7 @@ class ChainTrees:
     ref_len_by_node: object   # float32 (M, n_nodes)
     d_ref_hashes: object      # uint64  (n_ref,)
     d_ref_lengths: object     # float32 (n_ref,)
+    leaf_global_idx: object   # int32   (n_leaves,) — global TaxonTable index per leaf
 
     # Felsenstein state (optional; None if init_chain_trees was called without alignment/model)
     n_states: int = 0
@@ -449,6 +449,8 @@ def init_chain_trees(
             save_P_mat_row=cuda.to_device(h_save_P_mat_row),
         )
 
+    glidx = tree0.global_leaf_indices[:n_leaves].astype(np.int32)
+
     return ChainTrees(
         M=M,
         n_nodes=n_nodes,
@@ -470,6 +472,7 @@ def init_chain_trees(
         ref_len_by_node=cuda.to_device(h_rln),
         d_ref_hashes=cuda.to_device(split_ref.ref_hashes),
         d_ref_lengths=cuda.to_device(split_ref.ref_lengths),
+        leaf_global_idx=cuda.to_device(glidx),
         **fels_kwargs,
     )
 
@@ -534,6 +537,7 @@ def nni_device(
     d_ref_lengths,              # float32 (n_ref,)
     n_ref: numba.int32,
     n_leaves: numba.int32,
+    leaf_global_idx,            # int32   (n_leaves,) — global TaxonTable index per leaf
 ) -> numba.float64:
     """
     Apply NNI to chain m. Thread 0 only. Returns log_hastings = 0.0.
@@ -587,7 +591,7 @@ def nni_device(
     update_nni_b_device(
         m, u, l_u, B, ref_len_by_node,
         left_child, right_child,
-        d_ref_hashes, d_ref_lengths, n_ref, n_leaves,
+        d_ref_hashes, d_ref_lengths, n_ref, n_leaves, leaf_global_idx,
     )
 
     return numba.float64(0.0)
@@ -732,6 +736,7 @@ def spr_device(
     n_ref: numba.int32,
     n_leaves: numba.int32,
     n_nodes: numba.int32,
+    leaf_global_idx,           # int32   (n_leaves,) — global TaxonTable index per leaf
 ) -> numba.float64:
     """
     Apply SPR to chain m. Thread 0 only. Returns log_hastings = 0.0.
@@ -839,7 +844,7 @@ def spr_device(
     for v in range(n_nm1):
         l_v = numba.float64(edge_len[m, v])
         A_new = A_new + l_v * l_v
-        h_v = clade_hash_device(v, m, left_child, right_child, n_leaves)
+        h_v = clade_hash_device(v, m, left_child, right_child, n_leaves, leaf_global_idx)
         r_v = lookup_ref_len_device(h_v, d_ref_hashes, d_ref_lengths, n_ref)
         ref_len_by_node[m, v] = r_v
         B_new = B_new + l_v * numba.float64(r_v)

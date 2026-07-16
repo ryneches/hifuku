@@ -16,11 +16,13 @@ Ref: laio2002metadynamics, barducci2008welltempered, raiteri2006multiwalker,
 from __future__ import annotations
 
 import math
+import textwrap
 from pathlib import Path
 
 import numpy as np
 import pytest
 
+from hifuku.alignment import load_alignment
 from hifuku.embedding import collective_variable, embed
 from hifuku.metadynamics import BiasGrid, Trajectory
 from hifuku.moves import (
@@ -29,7 +31,9 @@ from hifuku.moves import (
     nni_move,
     spr_move,
 )
+from hifuku.pruning import log_likelihood
 from hifuku.reweighting import concat_trajectories, free_energy_profile, tiwary_weights
+from hifuku.substitution import jc69
 from hifuku.taxa import TaxonTable
 from hifuku.tree_io import HifukuTree, read_tree
 
@@ -54,6 +58,34 @@ def _caterpillar4(tt: TaxonTable | None = None) -> tuple[HifukuTree, TaxonTable]
 def _default_bias() -> BiasGrid:
     return BiasGrid(s_min=0.0, s_max=2.0, n_bins=100,
                     sigma=0.1, w=0.5, gamma=5.0, kT=1.0)
+
+
+def _is_valid_post_order(tree: HifukuTree) -> bool:
+    """Every internal child appears before its parent in node_order."""
+    pos = {int(k): i for i, k in enumerate(tree.node_order)}
+    for i, k in enumerate(tree.node_order.tolist()):
+        for child in (int(tree.left_child[k]), int(tree.right_child[k])):
+            if child >= tree.n_leaves and pos[child] >= i:
+                return False
+    return True
+
+
+_SMALL_4TAX_DNA = textwrap.dedent("""\
+    >A
+    ACGTACGT
+    >B
+    ACGTTGCA
+    >C
+    TGCAACGT
+    >D
+    TGCATGCA
+""")
+
+
+def _write_fasta(tmp_path: Path, name: str, content: str) -> Path:
+    p = tmp_path / name
+    p.write_text(textwrap.dedent(content))
+    return p
 
 
 # ---------------------------------------------------------------------------
@@ -185,6 +217,64 @@ class TestMoves:
         for _ in range(50):
             tree, _ = branch_slide_move(tree, tt, rng, sigma=0.5)
         assert np.all(tree.edge_len[np.isfinite(tree.edge_len)] >= 0.0)
+
+    def test_nni_node_order_valid_post_order(self):
+        """node_order after NNI is a valid post-order: each internal child precedes
+        its parent in the array, regardless of node index ordering."""
+        rng = np.random.default_rng(50)
+        for _ in range(30):
+            tree, tt = _balanced4()
+            new_tree, _ = nni_move(tree, tt, rng)
+            assert _is_valid_post_order(new_tree), \
+                "NNI produced node_order that is not post-order"
+
+    def test_spr_node_order_valid_post_order(self):
+        """node_order after SPR is a valid post-order."""
+        rng = np.random.default_rng(51)
+        found_valid = False
+        for _ in range(50):
+            tree, tt = _caterpillar4()
+            new_tree, log_hr = spr_move(tree, tt, rng)
+            if not math.isfinite(log_hr):
+                continue
+            assert _is_valid_post_order(new_tree), \
+                "SPR produced node_order that is not post-order"
+            found_valid = True
+        assert found_valid, "No valid SPR in 50 attempts"
+
+    def test_nni_logL_matches_newick_oracle(self, tmp_path):
+        """log_likelihood on an NNI tree equals log_likelihood on the same tree
+        parsed fresh from Newick (the oracle with known-correct traversal)."""
+        tt = TaxonTable()
+        tree, _ = _balanced4(tt)
+        aln = load_alignment(_write_fasta(tmp_path, "a.fa", _SMALL_4TAX_DNA), tt)
+        model = jc69()
+        rng = np.random.default_rng(60)
+        new_tree, _ = nni_move(tree, tt, rng)
+        logL_direct = log_likelihood(new_tree, aln, model)
+        oracle = read_tree(new_tree.as_newick(), TaxonTable(), from_string=True)
+        logL_oracle = log_likelihood(oracle, aln, model)
+        assert math.isclose(logL_direct, logL_oracle, rel_tol=1e-10), \
+            f"NNI logL {logL_direct} != oracle {logL_oracle}"
+
+    def test_spr_logL_matches_newick_oracle(self, tmp_path):
+        """log_likelihood on an SPR tree equals log_likelihood on the Newick oracle."""
+        tt = TaxonTable()
+        tree, _ = _caterpillar4(tt)
+        aln = load_alignment(_write_fasta(tmp_path, "a.fa", _SMALL_4TAX_DNA), tt)
+        model = jc69()
+        rng = np.random.default_rng(61)
+        for _ in range(50):
+            new_tree, log_hr = spr_move(tree, tt, rng)
+            if not math.isfinite(log_hr):
+                continue
+            logL_direct = log_likelihood(new_tree, aln, model)
+            oracle = read_tree(new_tree.as_newick(), TaxonTable(), from_string=True)
+            logL_oracle = log_likelihood(oracle, aln, model)
+            assert math.isclose(logL_direct, logL_oracle, rel_tol=1e-10), \
+                f"SPR logL {logL_direct} != oracle {logL_oracle}"
+            return
+        pytest.fail("No valid SPR in 50 attempts")
 
 
 # ---------------------------------------------------------------------------

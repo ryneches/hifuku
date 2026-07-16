@@ -37,9 +37,9 @@ In Hifuku, this result informs the target acceptance rate for adaptive step-size
 tuning. Although Hifuku's proposal is not a simple Gaussian in Euclidean space
 (it is a mixture of NNI, SPR, branch-slide, and branch-scale moves on trees),
 the 23.4% target acceptance rate serves as a practical heuristic for adaptive
-tuning of the branch-length proposal step size. Atchadé and Rosenthal (2003)
+tuning of the branch-length proposal step size. Atchadé and Rosenthal (2005)
 provide the Robbins-Monro stochastic approximation algorithm used to achieve this
-target adaptively during burn-in (see [:material-note-text-outline: Atchadé & Rosenthal 2003](atchade2003.md)).
+target adaptively during burn-in (see [:material-note-text-outline: Atchadé & Rosenthal 2005](atchade2005.md)).
 
 ## Key result
 

@@ -1,8 +1,8 @@
 # Review: On Adaptive Markov Chain Monte Carlo Algorithms
 
 !!! info "Citation"
-    - **Atchadé, Y. F., & Rosenthal, J. S. (2003).** On adaptive Markov chain Monte Carlo algorithms. *Bernoulli*, **9**(5), 815–828.
-    - [:material-lock-open-variant: DOI](https://doi.org/10.3150/bj/1054246093)
+    - **Atchadé, Y. F., & Rosenthal, J. S. (2005).** On adaptive Markov chain Monte Carlo algorithms. *Bernoulli*, **11**(5), 815–840.
+    - [:material-lock-open-variant: DOI](https://doi.org/10.3150/bj/1130077595)
 
 ## Abstract
 
@@ -21,7 +21,7 @@ the parameters to change during the run itself, guided by the observed acceptanc
 rate. The concern with adaptation is that it can violate the Markov property and
 destroy the convergence guarantees that MCMC depends on.
 
-Atchadé and Rosenthal (2003) provide the theoretical framework that makes
+Atchadé and Rosenthal (2005) provide the theoretical framework that makes
 adaptation safe. Their central condition is *diminishing adaptation*: the amount
 by which the transition kernel changes at each step must decrease to zero, so
 that the algorithm becomes non-adaptive in the long run. Under this condition,

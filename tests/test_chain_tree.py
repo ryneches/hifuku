@@ -198,6 +198,7 @@ try:
         ref_len_by_node,
         d_ref_hashes, d_ref_lengths,
         n_ref, n_leaves,
+        leaf_global_idx,
     ):
         m = numba.int32(cuda.blockIdx.x)
         if m != m_target:
@@ -213,6 +214,7 @@ try:
             ref_len_by_node,
             d_ref_hashes, d_ref_lengths,
             n_ref, n_leaves,
+            leaf_global_idx,
         )
 
     @cuda.jit
@@ -306,6 +308,7 @@ class TestNNIDevice:
             ct.ref_len_by_node,
             ct.d_ref_hashes, ct.d_ref_lengths,
             numba.int32(ct.n_ref), numba.int32(ct.n_leaves),
+            ct.leaf_global_idx,
         )
         cuda.synchronize()
 

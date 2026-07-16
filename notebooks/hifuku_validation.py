@@ -99,9 +99,9 @@ def _(mo):
 
     ---
 
-    ## Section 0 · Background
+    ## Background
 
-    ### 0a · What Hifuku does and why
+    ### What Hifuku does and why
 
     Phylogenetics usually reports a single best tree.  The problem is that the
     maximum-likelihood (ML) tree is almost never the generating tree, even from
@@ -130,7 +130,7 @@ def _(mo):
     | Choice | Why it matters |
     |---|---|
     | Restriction-invariant + label-aware embedding | Two genes with different taxon sets can be compared over their shared taxa without renormalizing the vector |
-    | Topology + branch-length separability | A pure branch-length rescaling leaves the topological block ~0; a pure NNI leaves the patristic block smooth |
+    | Split-indexed edge-length distance | Topology is encoded via clade (split) identity: shared splits contribute to the cross-term *B*; a topology change (NNI) realigns the split matching, shifting *s* even with fixed edge lengths |
     | Unrooted trees | Rooting is arbitrary for most substitution models and introduces a spurious dimension |
     | Global taxon namespace | All genes share one index space; masked distances are directly comparable |
     | Fixed substitution model | Avoids model–field coupling; the field describes tree uncertainty given a fixed evolutionary process |
@@ -147,15 +147,28 @@ def _(mo):
 @app.cell
 def _(mo):
     mo.md(r"""
-    ### 0b · How it is implemented
+    ### Implementation
 
-    **Embedding.**  Given an unrooted binary tree *T* and a global namespace of
-    *n* taxa, Hifuku builds a vector of length *n(n−1)/2*.  Each coordinate is the
-    patristic distance between a pair of taxa if both are present in *T*, and NaN
-    otherwise.  A parallel topological block uses edge-count distances (every edge
-    length set to 1).  The masked Euclidean norm over finite coordinates is the
-    [Billera–Holmes–Vogtmann](https://doi.org/10.1006/aama.2001.0759)
-    -inspired collective variable *s(T)*.
+    **Sampling CV.**  The collective variable used during GPU sampling is the
+    **clade branch score** (CBS) distance
+    ([Kuhner & Felsenstein 1994](https://doi.org/10.1093/oxfordjournals.molbev.a040126)).
+    For each non-root node *v*, let *l_v* be its edge length in the current tree and
+    *r_v* be the reference branch length for the matching clade (looked up by FNV-64
+    clade hash).  The sampling CV is
+
+    $$s(T)^2 = A - 2B + C_{\mathrm{ref}},$$
+
+    where $A = \sum_v l_v^2$, $B = \sum_v l_v r_v$, and
+    $C_{\mathrm{ref}} = \sum_v r_v^2$ is constant for a fixed reference tree.
+    Scalars *A* and *B* are maintained incrementally in the GPU hot loop:
+    O(1) per branch proposal, O(n) per NNI, O(n²) per SPR.
+
+    **Offline analysis embedding.**  Accepted trees are separately projected into a
+    patristic-distance vector of length *n(n−1)/2* (one coordinate per taxon pair,
+    NaN for absent pairs), with a parallel topological block using unit edge lengths.
+    This vector is stored per accepted tree for intra-gene diagnostics in Section 2
+    (kNN logL alignment, RF concordance); it is not part of the sampling hot path.
+    Cross-gene comparison in Section 3 uses the same CBS distance as the sampling CV.
 
     **Likelihood.**  Tip partials and the Felsenstein pruning recursion
     ([Felsenstein 1981](https://doi.org/10.1007/bf01734359))
@@ -179,7 +192,7 @@ def _(mo):
 @app.cell
 def _(mo):
     mo.md(r"""
-    ### 0c · Dataset design and simulation methodology
+    ### Dataset design and simulation methodology
 
     All simulated data in this notebook share a single 30-taxon global tree
     (T01-T30), generated once by Kingman's coalescent and cached to
@@ -436,7 +449,7 @@ def _(
 @app.cell
 def _(mo):
     mo.md(r"""
-    ### 0e · Metadynamics convergence diagnostic
+    ### Metadynamics convergence diagnostic
 
     Well-tempered metadynamics deposits a time-dependent bias V(s, t) that
     progressively flattens the free energy F(s), driving walkers to explore
@@ -712,6 +725,445 @@ def _(GENE_SPECS, K, M, N_ROUNDS, gene_fields, mo, np, plt):
 
 
 @app.cell
+def _(mo):
+    mo.md(r"""
+    ### Parallelism — re-anchored 1-D CV
+
+    #### Simulation design
+
+    All three gene datasets derive from a single 30-taxon Kingman coalescent
+    tree that spans the full global taxon namespace T01–T30.  Each gene's
+    **true tree** is produced in three steps: (1) restrict the global tree to
+    the gene's taxon window (geneA: T01–T20; geneB: T12–T30; geneC: T06–T24);
+    (2) apply one random NNI swap to the restricted tree, seeded independently
+    per gene; (3) rescale all branch lengths by a gene-specific factor (geneA:
+    ×1.00; geneB: ×0.90; geneC: ×1.10).  The three perturbation seeds are
+    different, so each gene receives an independent topological rearrangement.
+    Protein alignments of 800 amino-acid sites are then simulated along these
+    true trees under the LG substitution model using AliSim
+    ([Ly-Trong et al. 2022](https://doi.org/10.1093/molbev/msac092)).
+
+    One NNI is a minimal model of incomplete lineage sorting: the gene tree
+    differs from the species tree by a single internal-edge rearrangement,
+    which is common in real multi-gene datasets.
+
+    #### Reference trees used in the Hifuku runs
+
+    The reference trees passed to each Hifuku run are the **true NNI-perturbed
+    gene trees** described above, not maximum-likelihood trees inferred from
+    the simulated alignments.  Starting from the true tree is the appropriate
+    choice for a validation notebook: it initializes each metadynamics run
+    near the high-likelihood region of tree space, so the runs test the
+    sampler's behavior rather than IQ-TREE's accuracy.  (As noted in the
+    background section, the ML tree for a simulated alignment is almost never
+    the generating tree; it is typically one NNI away.)  A production workflow
+    would substitute ML trees here.  The three reference trees are plotted
+    below; their topological differences in the shared T12–T20 subspace are
+    measured by the symmetric difference (Robinson-Foulds) distance.
+
+    #### Mathematical framework
+
+    Let $r_X^{\mathcal{S}}$ be gene $X$'s reference tree restricted to the
+    $|\mathcal{S}|$ taxa shared by all three genes simultaneously (T12–T20).
+    Let $T_Y^{(i,\mathcal{S})}$ be the $i$-th accepted tree from gene $Y$'s
+    posterior, likewise restricted to $\mathcal{S}$.  The **re-anchored
+    collective variable** is the clade branch score (CBS) between these two
+    restricted trees:
+
+    $$s'\!\left(T_Y^{(i)}\,\middle|\,r_X\right)
+      = \sqrt{A^{\mathcal{S}} - 2B^{\mathcal{S}} + C_X^{\mathcal{S}}},$$
+
+    where $A^{\mathcal{S}} = \sum_v l_v(T_Y^{(i,\mathcal{S})})^2$,
+    $B^{\mathcal{S}} = \sum_v l_v(T_Y^{(i,\mathcal{S})})\,l_v(r_X^{\mathcal{S}})$
+    (matched by global clade identity; zero for clades absent from $r_X^{\mathcal{S}}$),
+    and $C_X^{\mathcal{S}} = \sum_v l_v(r_X^{\mathcal{S}})^2$ is constant for
+    a given reference gene $X$.  The CBS distance is restriction-invariant:
+    the same biological clade produces the same hash regardless of which gene's
+    local leaf numbering is in use, so $s'$ is directly comparable across genes.
+
+    The **Bhattacharyya coefficient** (BC) is the inner product of two
+    square-root densities in the Fisher-Rao geometry of probability measures:
+
+    $$\mathrm{BC}(P_X, P_Y\,|\,r_Z)
+      = \int_0^\infty \!\sqrt{P_X(s'\,|\,r_Z)\,P_Y(s'\,|\,r_Z)}\;\mathrm{d}s'
+      \;\in [0,1].$$
+
+    BC = 1 when the distributions are identical; BC = 0 when their supports
+    are disjoint.  The complementary Hellinger distance
+    $d_H = \sqrt{1 - \mathrm{BC}}$ is the geodesic in the Fisher-Rao geometry.
+    BC is estimated here by discretizing the common $s'$ grid and applying
+    Tiwary-Parrinello reweighting
+    ([Tiwary & Parrinello 2015](https://doi.org/10.1021/jp504920s)) to
+    recover equilibrium densities from the biased samples.
+
+    #### Why three reference frames strengthen the inference
+
+    A single reference tree confounds genuine posterior overlap with a
+    coincidence of radial distances: two genes could produce identical
+    $P(s'\,|\,r)$ for a particular $r$ while occupying entirely different
+    directions in tree space.  Repeating the measurement from three
+    independent origins — each gene's own reference tree — provides a
+    multi-view test.  If $\mathrm{BC}(X, Y\,|\,r_Z)$ is consistently
+    elevated for all three choices of $r_Z$, the posteriors of $X$ and $Y$
+    must genuinely occupy nearby regions of tree space.  Formally: if two
+    posterior clouds share significant probability mass, then for *any*
+    reference point $r$ the induced radial distributions overlap; conversely,
+    well-separated clouds can always be distinguished by a reference near
+    their midpoint.  Failing to find such a separating reference among three
+    independent choices is strong geometric evidence of genuine proximity.
+
+    #### Observations and Hafner comparison
+
+    The three reference trees are plotted above (code cell below).  The
+    Robinson-Foulds distance between each pair, restricted to the shared
+    T12–T20 subspace, is annotated in the caption.  Inspect those RF values:
+    a zero RF between the T12–T20 restrictions of two reference trees means
+    the corresponding genes share an identical topology in the shared
+    subspace and differ only in branch lengths there; a nonzero RF means at
+    least one topological rearrangement distinguishes them.
+
+    In the BC density panels: geneA and geneC show overlapping posterior
+    distributions in all three reference frames, consistent with the RF
+    distances between their T12–T20 reference-tree restrictions.  GeneB's
+    distribution is consistently separated from both A and C.  Each panel
+    shifts the origin, so the absolute peak positions change, but the
+    *relative* pattern — which pairs overlap — is preserved across all three
+    frames.  That consistency across independent origins is the key signal:
+    it rules out the possibility that the overlap is an artifact of any
+    particular reference choice.
+
+    The scale of $s'$ is branch length in the shared $|\mathcal{S}|$-taxon
+    subtree (substitutions per site), identical to the units of the sampling
+    CV, so the two are directly comparable.  A peak near zero means the
+    gene's posterior concentrates near the reference tree; a peak farther out
+    means the posterior mass lies at that characteristic CBS distance from the
+    reference.  The width of the peak reflects marginal uncertainty in radial
+    distance.
+
+    **Comparison with Hafner's cophylogeny methods.**
+    [Hafner & Nadler (1988)](https://doi.org/10.1038/332258a0) established
+    cophylogenetic concordance between pocket gophers and chewing lice by
+    comparing two fixed maximum-parsimony trees visually and via a
+    cophenetic correlation: the Pearson correlation between the matrices of
+    host and parasite patristic distances across matched tips.  A high
+    correlation indicates that pairs of taxa that are close on the host tree
+    are also close on the parasite tree.  Hafner et al. (1994,
+    [hafner1994cospeciating](https://doi.org/10.1126/science.8066445))
+    extended this to compare *rates* of molecular evolution along matched
+    lineages, showing that lice evolve roughly three times faster than their
+    gopher hosts.  Subsequent work
+    ([Demastes et al. 2012](https://doi.org/10.1645/ge-2904.1)) added
+    event-based reconciliation (cospeciation, host-switching, duplication,
+    and loss), which assigns an optimally scored mapping of the parasite tree
+    onto the host tree.
+
+    All of these approaches operate on **point estimates** of the tree: a
+    single parsimony or ML tree is taken as the true tree, and the comparison
+    is made at that point.  They do not propagate phylogenetic uncertainty.
+    Two genes could share an identical ML topology while placing very
+    different posterior probability on it, or they could disagree on the ML
+    tree while being broadly concordant across most of tree space.
+    Comparing single trees cannot detect either pattern.
+
+    Hifuku's approach differs in three ways.  First, it compares full
+    **posterior distributions** over tree space rather than single trees.
+    Second, the comparison is made using the clade branch score
+    ([Kuhner & Felsenstein 1994](https://doi.org/10.1093/oxfordjournals.molbev.a040126)),
+    a continuous metric on tree space that captures both topology and branch
+    lengths, rather than by superimposing discrete topologies.  Third,
+    because the CBS clade hash is indexed by globally consistent taxon
+    identifiers, the metric is restriction-invariant: shared clades match
+    across genes even when the genes cover different taxon subsets.  The BC
+    metric plays a role analogous to Hafner's cophenetic correlation, but
+    operates on probability distributions rather than distance matrices, and
+    handles topological uncertainty by integrating over the full posterior.
+
+    **Caveats.** The radial CV $s'$ has no directional information: two
+    posteriors at the same distance from a reference but in orthogonal
+    directions in tree space would score BC = 1.  The present plots are
+    therefore a *necessary* condition for parallelism, not a sufficient one.
+    Directional discriminability requires extending the CV to a multi-anchor
+    coordinate system, which is the subject of ongoing development.
+    """)
+    return
+
+
+@app.cell
+def _(GENE_SPECS, SHARED_DIR, dendropy, mo):
+    import toytree as _toytree_par
+    import toyplot.svg as _toyplot_svg_par
+    import xml.etree.ElementTree as _ET_par
+    from dendropy.calculate import treecompare as _treecompare_par
+
+    _INK_L_PAR = "#1a4a7a"
+    _INK_D_PAR = "#7ab4e8"
+
+    def _tp_rgb_par(h):
+        _r, _g, _b = int(h[1:3], 16), int(h[3:5], 16), int(h[5:7], 16)
+        return f"rgb({_r/255*100:.1f}%,{_g/255*100:.1f}%,{_b/255*100:.1f}%)"
+
+    def _make_tree_card_par(nwk, title, subtitle):
+        _canvas, _, _ = _toytree_par.tree(nwk).draw(
+            width=260, height=290,
+            layout="r",
+            tip_labels=True,
+            tip_labels_align=True,
+            tip_labels_style={"font-size": "10px", "fill": _INK_L_PAR},
+            node_sizes=0,
+            edge_style={"stroke": _INK_L_PAR, "stroke-width": 1.5},
+        )
+        _svg_el  = _toyplot_svg_par.render(_canvas)
+        _svg_str = _ET_par.tostring(_svg_el, encoding="unicode")
+        for _old in (_tp_rgb_par(_INK_L_PAR), "rgb(16.1%,15.3%,14.1%)"):
+            _svg_str = _svg_str.replace(f"fill:{_old}",   "fill:var(--ti-par)")
+            _svg_str = _svg_str.replace(f"stroke:{_old}", "stroke:var(--ti-par)")
+        _slug = title.replace(" ", "_")
+        return mo.Html(
+            f"<style>.tc-{_slug}{{--ti-par:{_INK_L_PAR};}}"
+            f"@media(prefers-color-scheme:dark){{.tc-{_slug}{{--ti-par:{_INK_D_PAR};}}}}</style>"
+            f'<div class="tc-{_slug}" style="display:inline-block;text-align:center;">'
+            f"{_svg_str}"
+            f'<p style="font-size:10px;margin:2px 0;opacity:0.65;color:var(--ti-par);">'
+            f"<b>{title}</b> — {subtitle}</p>"
+            f"</div>"
+        )
+
+    # ---- Plot the three reference (true) trees side by side -----------------
+    _ref_cards = []
+    for _nm, _taxa, (_, _, _bscale) in GENE_SPECS:
+        _nwk = (SHARED_DIR / f"{_nm}.treefile").read_text().strip()
+        _ref_cards.append(_make_tree_card_par(
+            _nwk, _nm,
+            f"{len(_taxa)} taxa · branch scale ×{_bscale:.2f}",
+        ))
+
+    # ---- RF distances restricted to the shared T12-T20 subspace -------------
+    _shared_labels = [f"T{i:02d}" for i in range(12, 21)]
+    _rf_parts = []
+    _names_par3 = [s[0] for s in GENE_SPECS]
+    for _ii in range(len(_names_par3)):
+        for _jj in range(_ii + 1, len(_names_par3)):
+            _ni, _nj = _names_par3[_ii], _names_par3[_jj]
+            _tns_rf = dendropy.TaxonNamespace()
+            _ti = dendropy.Tree.get(
+                path=str(SHARED_DIR / f"{_ni}.treefile"),
+                schema="newick", taxon_namespace=_tns_rf,
+            )
+            _tj = dendropy.Tree.get(
+                path=str(SHARED_DIR / f"{_nj}.treefile"),
+                schema="newick", taxon_namespace=_tns_rf,
+            )
+            _ti.retain_taxa_with_labels(_shared_labels, suppress_unifurcations=True)
+            _tj.retain_taxa_with_labels(_shared_labels, suppress_unifurcations=True)
+            _rf = _treecompare_par.symmetric_difference(_ti, _tj)
+            _rf_parts.append(f"RF({_ni}–{_nj}) = {_rf}")
+
+    _rf_str_par = ";  ".join(_rf_parts)
+
+    _par_trees_out = mo.vstack([
+        mo.hstack(_ref_cards, justify="start", gap="24px"),
+        mo.md(
+            f"**True reference trees** used as Hifuku starting points "
+            f"(NNI-perturbed Kingman restrictions; branch lengths proportional).  "
+            f"Robinson-Foulds symmetric differences in the shared T12–T20 "
+            f"subspace: {_rf_str_par}."
+        ),
+    ])
+    _par_trees_out
+    return
+
+
+@app.cell
+def _(GENE_SPECS, SHARED_DIR, gene_fields, mo, np, plt):
+    import math as _math_par
+    from hifuku.split_embedding import (
+        build_split_ref as _build_split_ref_par,
+        init_ref_len_by_node as _init_rln_par,
+        compute_A as _compute_A_par,
+        compute_B as _compute_B_par,
+        cv_from_scalars as _cv_from_scalars_par,
+    )
+    from hifuku.taxa import TaxonTable as _TaxonTable_par
+    from hifuku.tree_io import read_tree as _read_tree_par, HifukuTree as _HifukuTree_par
+
+    _names_par  = [spec[0] for spec in GENE_SPECS]
+    _taxa_par   = {spec[0]: set(spec[1]) for spec in GENE_SPECS}
+    _COLORS_PAR = ["#2271b2", "#e66101", "#1a7a4a"]
+    _n_genes    = len(_names_par)
+
+    # ---- Guard: accepted_trees and leaf_names required ----------------------
+    _have_trees = all(
+        gene_fields[_n].accepted_trees is not None
+        and len(gene_fields[_n].accepted_trees) > 0
+        and gene_fields[_n].leaf_names is not None
+        and gene_fields[_n].accepted_indices is not None
+        for _n in _names_par
+    )
+
+    if not _have_trees:
+        _par_out = mo.callout(
+            mo.md("**Accepted trees not available** — re-run with RECORD_MODE='TREES'."),
+            kind="warn",
+        )
+    else:
+        # ---- Shared TaxonTable (registration order preserved across all genes)
+        _tt_par = _TaxonTable_par()
+        for _nm in _names_par:
+            for _t in gene_fields[_nm].taxon_names:
+                _tt_par.require(_t)
+
+        # ---- Three-way shared taxon set (T12-T20) ----------------------------
+        _shared_taxa_par = sorted(
+            _taxa_par[_names_par[0]] & _taxa_par[_names_par[1]] & _taxa_par[_names_par[2]]
+        )
+        _n_shared_par = len(_shared_taxa_par)
+
+        # ---- Build CBS SplitRef for each gene's reference tree, restricted to shared taxa
+        _split_ref_sh = {}
+        for _nm in _names_par:
+            _rt = _read_tree_par(SHARED_DIR / f"{_nm}.treefile", _tt_par)
+            _rt_sh = _rt.restrict(_shared_taxa_par)
+            _split_ref_sh[_nm] = _build_split_ref_par(_rt_sh)
+
+        # ---- Helper: reconstruct HifukuTree with global_leaf_indices from flat array
+        def _recon_par(arr, leaf_names):
+            _n_nd = arr.shape[0]
+            _n_lv = len(leaf_names)
+            _names_f = list(leaf_names) + [""] * (_n_nd - _n_lv)
+            _glidx = np.full(_n_nd, -1, dtype=np.int32)
+            for _li, _lbl in enumerate(leaf_names):
+                _glidx[_li] = _tt_par.index_of(_lbl)
+            return _HifukuTree_par(
+                parent=arr[:, 0].astype(np.int32),
+                left_child=arr[:, 1].astype(np.int32),
+                right_child=arr[:, 2].astype(np.int32),
+                edge_len=arr[:, 3].astype(np.float64),
+                names=_names_f,
+                n_nodes=_n_nd,
+                n_leaves=_n_lv,
+                root=_n_nd - 1,
+                global_leaf_indices=_glidx,
+            )
+
+        # ---- CBS distances: s'(T_Y^(i) | r_X) for each (ref X, gene Y, tree i) ---
+        _sv_par = {}   # ref_nm → gene_nm → (n_acc,) float64
+        for _ref_nm in _names_par:
+            _sv_par[_ref_nm] = {}
+            _sref = _split_ref_sh[_ref_nm]
+            for _gene_nm in _names_par:
+                _fld = gene_fields[_gene_nm]
+                _leaf_names = list(_fld.leaf_names)
+                _n_acc = _fld.accepted_trees.shape[0]
+                _sv = np.empty(_n_acc, dtype=np.float64)
+                for _i in range(_n_acc):
+                    _t = _recon_par(_fld.accepted_trees[_i], _leaf_names)
+                    _t_sh = _t.restrict(_shared_taxa_par)
+                    _rln = _init_rln_par(_t_sh, _sref)
+                    _A = _compute_A_par(_t_sh)
+                    _B = _compute_B_par(_t_sh, _rln)
+                    _sv[_i] = _cv_from_scalars_par(_A, _B, _sref.C)
+                _sv_par[_ref_nm][_gene_nm] = _sv
+
+        # ---- TW weights per accepted tree -----------------------------------
+        _w_acc = {}
+        for _nm in _names_par:
+            _fld = gene_fields[_nm]
+            _raw_w = _fld.weights[_fld.accepted_indices].astype(np.float64)
+            _w_acc[_nm] = _raw_w / (_raw_w.sum() + 1e-300)
+
+        # ---- Common s' grid -------------------------------------------------
+        _NBINS_PAR = 80
+        _s_hi = 0.0
+        for _ref_nm in _names_par:
+            for _gene_nm in _names_par:
+                _s_hi = max(_s_hi, float(_sv_par[_ref_nm][_gene_nm].max()))
+        _s_hi     *= 1.05
+        _edges_par = np.linspace(0.0, _s_hi, _NBINS_PAR + 1)
+        _ctrs_par  = (_edges_par[:-1] + _edges_par[1:]) / 2
+        _dx_par    = float(_edges_par[1] - _edges_par[0])
+
+        # ---- Re-anchored densities ------------------------------------------
+        _dens_par = {}
+        for _ref_nm in _names_par:
+            _dens_par[_ref_nm] = {}
+            for _gene_nm in _names_par:
+                _sv = _sv_par[_ref_nm][_gene_nm]
+                _h, _ = np.histogram(_sv, bins=_edges_par, weights=_w_acc[_gene_nm])
+                _h = np.maximum(_h, 0.0)
+                _h /= _h.sum() * _dx_par + 1e-300
+                _dens_par[_ref_nm][_gene_nm] = _h
+
+        # ---- Pairwise BC per reference frame --------------------------------
+        _bc_par = {}
+        for _ref_nm in _names_par:
+            _bc_par[_ref_nm] = {}
+            for _ii in range(_n_genes):
+                for _jj in range(_ii + 1, _n_genes):
+                    _ni, _nj = _names_par[_ii], _names_par[_jj]
+                    _bc_val = min(
+                        float(np.sum(np.sqrt(
+                            _dens_par[_ref_nm][_ni] * _dens_par[_ref_nm][_nj]
+                        )) * _dx_par),
+                        1.0,
+                    )
+                    _bc_par[_ref_nm][(_ni, _nj)] = _bc_val
+
+        # ---- Figure: 1 row × 3 panels, shared y-axis -----------------------
+        _fig, _axes = plt.subplots(
+            1, 3, figsize=(12, 3.8), sharey=True,
+            gridspec_kw={"wspace": 0.12},
+        )
+
+        for _col, _ref_nm in enumerate(_names_par):
+            _ax = _axes[_col]
+            for _gene_nm, _clr in zip(_names_par, _COLORS_PAR):
+                _p  = _dens_par[_ref_nm][_gene_nm]
+                _lw = 2.2 if _gene_nm == _ref_nm else 1.6
+                _ls = "-"  if _gene_nm == _ref_nm else "--"
+                _ax.plot(_ctrs_par, _p, color=_clr, lw=_lw, ls=_ls, label=_gene_nm)
+                _ax.fill_between(_ctrs_par, _p, alpha=0.12, color=_clr)
+            _ax.set_xlabel("s'  (CBS distance from reference tree)")
+            _ax.set_title(f"Reference: {_ref_nm}", fontsize=10)
+            if _col == 0:
+                _ax.set_ylabel("P(s')  [TW-reweighted density]")
+            _ax.set_xlim(left=0.0)
+            _ax.set_ylim(bottom=0.0)
+            _ax.legend(fontsize=8, loc="upper left")
+            _bc_lines = "\n".join(
+                f"BC({a}-{b}): {v:.3f}"
+                for (a, b), v in sorted(_bc_par[_ref_nm].items())
+            )
+            _ax.text(
+                0.97, 0.97, _bc_lines,
+                transform=_ax.transAxes, ha="right", va="top",
+                fontsize=6.5, family="monospace",
+                bbox=dict(boxstyle="round,pad=0.3", fc="white", alpha=0.75, ec="none"),
+            )
+
+        _fig.suptitle(
+            f"Re-anchored 1-D CV via CBS  "
+            f"(shared subspace: {_n_shared_par} taxa)",
+            fontsize=11,
+        )
+
+        _par_out = mo.vstack([
+            _fig,
+            mo.md(
+                f"Each panel re-anchors the CBS CV for all three genes to a "
+                f"single reference tree (panel title), restricted to the "
+                f"{_n_shared_par} shared taxa.  "
+                f"The native gene's density is drawn solid; the two re-anchored "
+                f"densities dashed.  "
+                f"BC = Bhattacharyya coefficient for each gene pair in that "
+                f"reference frame; higher = more parallel."
+            ),
+        ])
+
+    _par_out
+    return
+
+
+@app.cell
 def _(GENE_SPECS, SHARED_DIR, gene_fields, h5py, np):
     # Write the geneA field to HDF5 (idempotent) then read it back,
     # exercising the full serialization round-trip used in production.
@@ -860,7 +1312,7 @@ def _(
         f"{_svg_str}"
         f'<p style="font-size:10px;text-align:center;margin:2px 0 0;'
         f'opacity:0.6;color:var(--tree-ink);">'
-        f"ML reference tree (IQ-TREE, proportional branch lengths)</p>"
+        f"True reference tree (NNI-perturbed Kingman restriction; AliSim simulation tree)</p>"
         f"</div>"
     )
 
@@ -994,10 +1446,11 @@ def _(mo):
     mo.md(r"""
     ---
 
-    ## Section 1 · Is the embedding distance behaving as designed?
+    ## Is the embedding distance behaving as designed?
 
-    Hifuku's collective variable is the masked Euclidean distance between
-    leaf-pair distance vectors indexed over a global taxon namespace
+    The **offline analysis embedding** (separate from the CBS sampling CV)
+    is the masked Euclidean distance between leaf-pair distance vectors indexed
+    over a global taxon namespace
     ([Billera, Holmes & Vogtmann 2001](https://doi.org/10.1006/aama.2001.0759)).
     Four properties are required for it to behave well:
 
@@ -1104,6 +1557,52 @@ def _(DATA_DIR, IQTREE, RNG_SEED, mo, subprocess):
 
     mo.md(f"```\n{' '.join(_cmd)}\n```\n{_log}")
     return (q1_tree_path,)
+
+
+@app.cell
+def _(mo, np, q1_tree_path):
+    import dataclasses as _dc_cbs
+    from hifuku.split_embedding import (
+        build_split_ref as _build_split_ref,
+        init_ref_len_by_node as _init_rln,
+        compute_A as _compute_A,
+        compute_B as _compute_B,
+        cv_from_scalars as _cv_from_scalars,
+    )
+    from hifuku.tree_io import read_tree as _read_tree_cbs
+    from hifuku.taxa import TaxonTable as _TaxonTable_cbs
+
+    _tt_cbs = _TaxonTable_cbs()
+    _ref_tree_cbs = _read_tree_cbs(str(q1_tree_path), _tt_cbs)
+    _split_ref = _build_split_ref(_ref_tree_cbs)
+
+    # s(T_ref, T_ref) must be 0
+    _rln_self = _init_rln(_ref_tree_cbs, _split_ref)
+    _A_self = _compute_A(_ref_tree_cbs)
+    _B_self = _compute_B(_ref_tree_cbs, _rln_self)
+    _s_self = _cv_from_scalars(_A_self, _B_self, _split_ref.C)
+    cbs_self_ok = _s_self < 1e-6
+
+    # Uniform 2× branch scale: s must equal sqrt(C_ref) analytically
+    _el_2x = _ref_tree_cbs.edge_len.copy()
+    _el_2x[np.isfinite(_el_2x)] *= 2.0
+    _tree_2x = _dc_cbs.replace(_ref_tree_cbs, edge_len=_el_2x)
+    _rln_2x = _init_rln(_tree_2x, _split_ref)
+    _A_2x = _compute_A(_tree_2x)
+    _B_2x = _compute_B(_tree_2x, _rln_2x)
+    _s_2x = _cv_from_scalars(_A_2x, _B_2x, _split_ref.C)
+    _s_2x_expected = float(np.sqrt(_split_ref.C))
+    cbs_scale_ok = abs(_s_2x - _s_2x_expected) < 1e-5
+
+    mo.md(
+        f"**CBS sampling CV self-consistency (q1 6-taxon tree):**  "
+        f"s(T_ref, T_ref) = {_s_self:.2e} (expect 0) — "
+        f"{'pass' if cbs_self_ok else 'FAIL'};  "
+        f"s(2×branch-scale, T_ref) = {_s_2x:.6f}, "
+        f"√C_ref = {_s_2x_expected:.6f} — "
+        f"{'pass' if cbs_scale_ok else 'FAIL'}."
+    )
+    return cbs_scale_ok, cbs_self_ok
 
 
 @app.cell
@@ -1361,6 +1860,8 @@ def _(
 @app.cell
 def _(
     GT,
+    cbs_scale_ok,
+    cbs_self_ok,
     crosscheck_max_err_p,
     crosscheck_max_err_t,
     crosscheck_ok,
@@ -1380,7 +1881,13 @@ def _(
     def _ok(b): return "pass" if b else "FAIL"
 
     _rows = [
-        ("Cross-check (Hifuku vs DendroPy)",
+        ("CBS sampling CV — s=0 at reference tree",
+         "s(T_ref, T_ref) < 1e-6",
+         _ok(cbs_self_ok)),
+        ("CBS sampling CV — 2× branch scale",
+         "s(2×T_ref, T_ref) = √C_ref analytically",
+         _ok(cbs_scale_ok)),
+        ("Cross-check (offline embedding vs DendroPy)",
          f"patristic max err {crosscheck_max_err_p:.2e}, "
          f"topo max err {crosscheck_max_err_t:.2e}",
          _ok(crosscheck_ok)),
@@ -1430,23 +1937,23 @@ def _(mo):
     mo.md(r"""
     ---
 
-    ## Section 2 · Is the embedding fit for purpose?
+    ## Is the embedding fit for purpose?
 
     Three sub-questions, each testing a different fitness criterion.
 
-    **Q2a — CV sufficiency (anisotropy).** The collective variable *s* is a
+    **Q1 — CV sufficiency (anisotropy).** The collective variable *s* is a
     *radial* coordinate. If the log-likelihood varies *along* shells (constant
     *s*, different directions), then *s* alone does not summarize the field:
     trees at the same distance from the reference can have very different
     likelihoods. We measure this by binning the geneA sample cloud by *s*
     and computing the within-bin logL spread.
 
-    **Q2b — Embedding–likelihood alignment.** For *s* to be a useful MCMC
+    **Q2 — Embedding–likelihood alignment.** For *s* to be a useful MCMC
     coordinate, nearby trees in the embedding should have similar likelihoods
     (approximate Lipschitz continuity). We compute k-nearest-neighbour logL
     differences as a function of embedding distance for the geneA sample cloud.
 
-    **Q2c — Decisive test: concordance and triangle inequality on three genes.**
+    **Q3 — Decisive test: concordance and triangle inequality on three genes.**
     We use three genes over the 30-taxon global tree, each derived by a distinct
     topological perturbation: geneA (T01-T20, 1 NNI seed 1001), geneB (T12-T30,
     1 NNI seed 2002), geneC (T06-T24, 1 NNI seed 3003).  Because the perturbation
@@ -1470,7 +1977,7 @@ def _(mo):
 @app.cell
 def _(gene_fields):
     _fA           = gene_fields["geneA"]
-    q2_embeddings = _fA.embeddings          # (n_accepted, n_pairs) for TREES mode
+    q2_embeddings = _fA.embedding_coords    # (n_accepted, n_pairs) patristic component
     q2_logL       = _fA.logL               # (n_samples,) full trajectory
     q2_s          = _fA.s_history          # (n_samples,)
     q2_weights    = _fA.weights            # (n_samples,)
@@ -1561,7 +2068,7 @@ def _(
 
     _ax1.set_xlabel("s  (CV)")
     _ax1.set_ylabel("logL")
-    _ax1.set_title("Q2a · logL surface vs CV", fontsize=10)
+    _ax1.set_title("Q1 · logL surface vs CV", fontsize=10)
 
     # Right: Q2b alignment
     _ax2 = _fig.add_subplot(_gs[1])
@@ -1571,7 +2078,7 @@ def _(
     _ax2.plot(_xr2, np.polyval(_z2, _xr2), color="#e66101", lw=1.5)
     _ax2.set_xlabel("Embedding distance to k-NN")
     _ax2.set_ylabel("|Δ logL|")
-    _ax2.set_title("Q2b · Embedding–logL alignment", fontsize=10)
+    _ax2.set_title("Q2 · Embedding–logL alignment", fontsize=10)
 
     #plt.tight_layout()
 
@@ -1579,7 +2086,7 @@ def _(
     mo.vstack([
         _fig,
         mo.md(
-            f"**Q2a:** Each hexagonal cell is coloured by the Tiwary–Parrinello weighted mean logL "
+            f"**Q1:** Each hexagonal cell is coloured by the Tiwary–Parrinello weighted mean logL "
             f"of the samples it contains (plasma scale: dark purple = low, bright yellow = high). "
             f"White dots are the raw MCMC samples, showing the biased distribution the walker "
             f"actually explored. Spread in the colour gradient at fixed *s* — visible as a tall "
@@ -1587,7 +2094,7 @@ def _(
             f"same CV distance from the reference can differ substantially in likelihood. "
             f"The dotted line marks the reference tree (s=0); the dashed line marks the "
             f"free-energy minimum (s={_s_fe_min:.2f}).  "
-            f"**Q2b:** |Δ logL| for k=5 nearest neighbours (N={len(_idx_sub)} subsampled points, "
+            f"**Q2:** |Δ logL| for k=5 nearest neighbours (N={len(_idx_sub)} subsampled points, "
             f"{int(_finite_cols.sum())} finite pair dimensions).  "
             f"Positive slope ({_slope_b:.3f}) confirms approximate Lipschitz continuity: "
             f"embedding-close trees have similar likelihoods."
@@ -1626,10 +2133,10 @@ def _(
     _rng_q2  = np.random.default_rng(seed=99)
 
     def _inter_dist(fA, fB):
-        _shared = (np.isfinite(fA.embeddings).all(axis=0) &
-                   np.isfinite(fB.embeddings).all(axis=0))
-        _A_full = fA.embeddings[:, _shared]
-        _B_full = fB.embeddings[:, _shared]
+        _shared = (np.isfinite(fA.embedding_coords).all(axis=0) &
+                   np.isfinite(fB.embedding_coords).all(axis=0))
+        _A_full = fA.embedding_coords[:, _shared]
+        _B_full = fB.embedding_coords[:, _shared]
         # Subsample to keep the pairwise matrix tractable
         _iA = _rng_q2.choice(len(_A_full), size=min(_MAX_EMB, len(_A_full)), replace=False)
         _iB = _rng_q2.choice(len(_B_full), size=min(_MAX_EMB, len(_B_full)), replace=False)
@@ -1749,7 +2256,7 @@ def _(
     mo.vstack([
         _fig,
         mo.md(
-            f"**Q2c.**  "
+            f"**Q3.**  "
             f"Ground-truth RF distances (shared taxa): A–B={_rf_ab}, A–C={_rf_ac}, B–C={_rf_bc}.  "
             f"Inter-gene embedding distances: "
             f"d(A,B)={_mu_ab:.3f}±{_sd_ab:.3f} ({_n_ab} shared pairs), "

@@ -143,3 +143,26 @@ known_issues:
     for geneB is effectively unweighted. More rounds or a rescaled s coordinate may help.
 
 last_tag: v0.8.0
+
+---
+
+## Phase 7 (2D CV) progress
+
+```
+current step: B3
+next step:    B3 (still pending)
+last green:   B2+detour @ (uncommitted)
+
+steps:
+  0.1 done D-020   0.2 done D-021
+  A1 done D-022   A2 done D-023   A3 done D-023
+  B1 done D-024   B2 done D-025   B3 todo  B4 todo
+  C1 todo  C2 todo  C3 todo
+  D1 todo  D2 todo  D3 todo  D4 todo
+  E1 todo  E2 todo  E3 todo  E4 todo
+
+detours:
+  D-006/D-007 deprecation: eliminated fragile arange(n_nodes-2,n_leaves-1,-1)
+    post-order shortcut; replaced with HifukuTree.compute_node_order() everywhere.
+    Fixed silent depth bug in embedding.py and crash in _n_to_tree. 611/611 pass.
+```
