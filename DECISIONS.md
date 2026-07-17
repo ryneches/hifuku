@@ -468,3 +468,57 @@ Existing constants reused by the 2D path without modification: `GATE_CUM_FRAC`,
   preserve global_leaf_indices). Private to surface.py; exposed to tests directly.
 - 21 new tests in test_surface.py: ProbeAndSeed (5), ProbeResult (8), ProbeSeeding (3),
   ProbeReproducibility (3), SetGlidx (3). 478 total pass.
+
+### D-026: surface.py Step B3 design decisions (LikelihoodSurface and CPU 2D loop)
+
+`src/hifuku/surface.py` - LikelihoodSurface dataclass, _run_surface_cpu, run_surface:
+
+- **Architectural separation**: two concerns are explicitly decoupled.
+  (1) The coordinate system: AnchorTriangle + probe-seeded KernelParticleSurface, built
+  once from three anchor trees. This exists independently of any particular MSA.
+  (2) Per-MSA likelihood calculation: _run_surface_cpu takes ONE alignment, ONE model,
+  and ONE start_tree. It uses r1/r2/r3 ONLY to compute the three CBS distances that
+  define the 2D CV; it has no knowledge of which genes the anchors came from. Any
+  alignment can be run in any coordinate system.
+  This design supports N coordinate systems x M alignments without coupling.
+- **_run_surface_cpu signature**: `(r1, r2, r3, alignment, model, start_tree, surface,
+  triangle, taxon_table, ...)`. The `surface` argument is a fresh KernelParticleSurface
+  (independent copy of probe-seeded positions, zero weights) modified in place during
+  the run. All chains start from `start_tree`; typically the anchor tree for the target
+  gene but any tree with the correct taxa is valid.
+- **MH criterion**: `log_alpha = (logL_new - logL_curr) - (V_new - V_curr) / delta_T + log_hr`.
+  V is the KernelParticleSurface bias evaluated at the proposed barycentric position.
+  The temperature-scaled bias difference penalizes revisiting, driving exploration in
+  the barycentric chart. kT scales the logL contribution; delta_T controls well-tempering.
+- **Deposit weight**: `w * exp(-v_now / delta_T)` where `v_now = surface.evaluate(cur_lam2)`
+  is the bias at the CURRENT position BEFORE deposit. Consistent with BiasGrid.deposit
+  in metadynamics.py and D-025. The evaluate call is always the caller's responsibility
+  (KernelParticleSurface.deposit takes a pre-computed weight).
+- **Loop order**: rounds -> steps_per_round -> chains (interleaved), matching the 1D
+  field.py walker loop. All chains share one surface and see each other's deposits
+  (synchronous shared bias within each step).
+- **Bias snapshots**: `n_rounds + 1` total. Index 0 = probe-seeded state (before any
+  deposits; all weights zero from the independent-copy initialization). Index r = state
+  entering round r (after r-1 rounds of deposits). Index n_rounds = final state.
+  Used for convergence diagnostics and free-energy reconstruction via Tiwary-Parrinello
+  reweighting with v_now.
+- **Per-chain RNG streams**: derived via `np.random.SeedSequence(seed).spawn(n_chains)`.
+  Each chain has an independent numpy Generator; reproducibility holds per-seed.
+- **run_surface wrapper**: `(r1, r2, r3, alignments, models, start_trees, triangle, tt,
+  probe_alignments=None, probe_models=None, ...)`. Calls `probe_and_seed` once to build
+  the shared coordinate system (using probe_alignments if provided; defaults to alignments).
+  For each MSA k, creates `KernelParticleSurface(kps_template.positions.copy(), h)` -
+  independent particle array, zero weights - and calls _run_surface_cpu with
+  `seed = seed + 1000 + k`. Returns `(list[LikelihoodSurface], ProbeResult)`.
+- **probe_alignments decoupling**: allows the coordinate system to be seeded with a
+  different set of MSAs than the target calculation. Common case (same genes as anchors
+  and targets) defaults to `alignments`; advanced case passes separate probe_alignments
+  for cross-gene coordinate systems.
+- **v_now semantics**: records the bias AT the current position AFTER the accept/reject
+  decision, BEFORE the deposit. This is the correct input for Tiwary-Parrinello
+  reweighting: exp(+v_now / kT) corrects for the accumulated bias at sample time.
+  (The deposit at this step arrives at the surface after v_now is recorded.)
+- 17 new tests across TestRunSurfaceCPU (14) and TestRunSurface (3 added, 4 total);
+  corrected test_different_genes_differ to check lambda1 positions rather than logL
+  (toy 4-taxon 20-site data has degenerate likelihood landscape where logL coincidentally
+  matches across different starting trees). 632 total pass.

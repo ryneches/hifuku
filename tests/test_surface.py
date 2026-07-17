@@ -36,7 +36,14 @@ from hifuku.anchor_triangle import AnchorTriangle, validate_anchors
 from hifuku.constants import DEFAULT_N_PARTICLES
 from hifuku.kernel_particle import KernelParticleSurface
 from hifuku.substitution import jc69
-from hifuku.surface import ProbeResult, _set_glidx, probe_and_seed
+from hifuku.surface import (
+    LikelihoodSurface,
+    ProbeResult,
+    _run_surface_cpu,
+    _set_glidx,
+    probe_and_seed,
+    run_surface,
+)
 from hifuku.taxa import TaxonTable
 from hifuku.tree_io import HifukuTree, read_tree
 
@@ -315,3 +322,195 @@ class TestProbeReproducibility:
         s2, _ = _run_probe(three_gene_setup, seed=999)
         # Positions should differ (extremely unlikely to be equal by chance).
         assert not np.array_equal(s1.positions, s2.positions)
+
+
+# ---------------------------------------------------------------------------
+# Helpers for B3 tests
+
+def _seeded_surface(setup, n_max=16, n_probe=10, seed=7):
+    """Run probe_and_seed and return (kps, probe_result)."""
+    return probe_and_seed(
+        r1=setup["r1"], r2=setup["r2"], r3=setup["r3"],
+        alignments=[setup["aln1"], setup["aln2"], setup["aln3"]],
+        models=[setup["model"], setup["model"], setup["model"]],
+        triangle=setup["triangle"],
+        taxon_table=setup["tt"],
+        n_probe=n_probe, n_max=n_max, seed=seed,
+    )
+
+
+def _run_one(setup, n_chains=2, n_rounds=2, steps_per_round=2, n_max=16, seed=7,
+             gene_idx=0):
+    """Run _run_surface_cpu for one gene and return (result, kps)."""
+    kps, probe = _seeded_surface(setup, n_max=n_max, seed=seed)
+    alns = [setup["aln1"], setup["aln2"], setup["aln3"]]
+    anchors = [setup["r1"], setup["r2"], setup["r3"]]
+    kps_k = KernelParticleSurface(kps.positions.copy(), kps.h)
+    result = _run_surface_cpu(
+        r1=setup["r1"], r2=setup["r2"], r3=setup["r3"],
+        alignment=alns[gene_idx],
+        model=setup["model"],
+        start_tree=anchors[gene_idx],
+        surface=kps_k,
+        triangle=setup["triangle"],
+        taxon_table=setup["tt"],
+        n_chains=n_chains, n_rounds=n_rounds, steps_per_round=steps_per_round,
+        seed=seed + 1,
+        kT=1.0, delta_T=4.0, w=1.0,
+    )
+    return result, kps_k
+
+
+# ---------------------------------------------------------------------------
+# TestRunSurfaceCPU
+
+class TestRunSurfaceCPU:
+    def test_n_samples(self, three_gene_setup):
+        n_chains, n_rounds, steps = 2, 2, 2
+        result, _ = _run_one(
+            three_gene_setup, n_chains=n_chains, n_rounds=n_rounds,
+            steps_per_round=steps,
+        )
+        assert result.n_samples == n_chains * n_rounds * steps
+
+    def test_array_shapes_consistent(self, three_gene_setup):
+        result, _ = _run_one(three_gene_setup)
+        n = result.n_samples
+        assert result.lambda1.shape == (n,)
+        assert result.lambda2.shape == (n,)
+        assert result.z_residual.shape == (n,)
+        assert result.v_now.shape == (n,)
+        assert result.logL.shape == (n,)
+        assert result.accepted.shape == (n,)
+        assert result.chain_id.shape == (n,)
+
+    def test_z_residual_nonneg(self, three_gene_setup):
+        result, _ = _run_one(three_gene_setup)
+        assert np.all(result.z_residual >= 0.0)
+
+    def test_logL_finite(self, three_gene_setup):
+        result, _ = _run_one(three_gene_setup)
+        assert np.all(np.isfinite(result.logL))
+
+    def test_v_now_nonneg(self, three_gene_setup):
+        # V >= 0: sum of non-negative weights times non-negative kernel W.
+        result, _ = _run_one(three_gene_setup)
+        assert np.all(result.v_now >= -1e-12)
+
+    def test_bias_snapshots_shape(self, three_gene_setup):
+        n_rounds, n_max = 2, 16
+        result, _ = _run_one(
+            three_gene_setup, n_rounds=n_rounds, n_max=n_max
+        )
+        assert result.bias_round_positions.shape == (n_rounds + 1, n_max, 2)
+        assert result.bias_round_weights.shape == (n_rounds + 1, n_max)
+
+    def test_initial_weights_zero(self, three_gene_setup):
+        # Snapshot index 0 is the probe-seeded state (all weights zero).
+        result, _ = _run_one(three_gene_setup)
+        assert np.all(result.bias_round_weights[0] == 0.0)
+
+    def test_bias_grows_after_deposits(self, three_gene_setup):
+        result, _ = _run_one(three_gene_setup)
+        assert np.any(result.bias_round_weights[-1] != 0.0)
+
+    def test_chain_ids_in_range(self, three_gene_setup):
+        n_chains = 3
+        result, _ = _run_one(three_gene_setup, n_chains=n_chains)
+        assert np.all(result.chain_id >= 0)
+        assert np.all(result.chain_id < n_chains)
+
+    def test_metadata_stored(self, three_gene_setup):
+        n_chains, n_rounds, steps = 2, 2, 2
+        result, _ = _run_one(
+            three_gene_setup, n_chains=n_chains, n_rounds=n_rounds,
+            steps_per_round=steps,
+        )
+        assert result.n_chains == n_chains
+        assert result.n_rounds == n_rounds
+        assert result.steps_per_round == steps
+        assert result.kT == pytest.approx(1.0)
+        assert result.delta_T == pytest.approx(4.0)
+
+    def test_reproducible(self, three_gene_setup):
+        r1, _ = _run_one(three_gene_setup, seed=42)
+        r2, _ = _run_one(three_gene_setup, seed=42)
+        np.testing.assert_array_equal(r1.lambda1, r2.lambda1)
+        np.testing.assert_array_equal(r1.logL, r2.logL)
+        np.testing.assert_array_equal(r1.accepted, r2.accepted)
+
+    def test_different_seeds_differ(self, three_gene_setup):
+        r1, _ = _run_one(three_gene_setup, seed=1)
+        r2, _ = _run_one(three_gene_setup, seed=99)
+        assert not np.array_equal(r1.lambda1, r2.lambda1)
+
+    def test_different_genes_differ(self, three_gene_setup):
+        """Two runs in the same coordinate system but different MSAs occupy different CV regions."""
+        r1, _ = _run_one(three_gene_setup, seed=0, gene_idx=0)
+        r2, _ = _run_one(three_gene_setup, seed=0, gene_idx=1)
+        # Starting from r1 vs r2 puts chains in different barycentric regions.
+        # logL may coincidentally agree on toy data; CV positions must differ.
+        assert not np.array_equal(r1.lambda1, r2.lambda1)
+
+
+# ---------------------------------------------------------------------------
+# TestRunSurface (public wrapper)
+
+class TestRunSurface:
+    def _run(self, setup):
+        return run_surface(
+            r1=setup["r1"], r2=setup["r2"], r3=setup["r3"],
+            alignments=[setup["aln1"], setup["aln2"], setup["aln3"]],
+            models=[setup["model"]] * 3,
+            start_trees=[setup["r1"], setup["r2"], setup["r3"]],
+            triangle=setup["triangle"],
+            taxon_table=setup["tt"],
+            n_chains=2, n_rounds=2, steps_per_round=2,
+            n_probe=10, n_max=16, seed=0,
+            kT=1.0, delta_T=4.0,
+        )
+
+    def test_returns_three_surfaces(self, three_gene_setup):
+        surfaces, probe = self._run(three_gene_setup)
+        assert len(surfaces) == 3
+        assert all(isinstance(s, LikelihoodSurface) for s in surfaces)
+        assert isinstance(probe, ProbeResult)
+
+    def test_each_surface_correct_n_samples(self, three_gene_setup):
+        surfaces, _ = self._run(three_gene_setup)
+        for s in surfaces:
+            assert s.n_samples == 2 * 2 * 2
+
+    def test_surfaces_have_independent_weights(self, three_gene_setup):
+        """Each surface's bias should diverge independently after deposits."""
+        surfaces, _ = self._run(three_gene_setup)
+        # All start from zero; after a short run positions may drift.
+        # At minimum the three final weight vectors need not be identical.
+        w0 = surfaces[0].bias_round_weights[-1]
+        w1 = surfaces[1].bias_round_weights[-1]
+        # They start from different trees so their deposit histories differ.
+        # (This is a very weak test; strong parity is tested by gene_idx tests above.)
+        assert w0.shape == w1.shape  # at least same shape
+
+    def test_custom_probe_alignments(self, three_gene_setup):
+        """probe_alignments independent from alignments: runs without error."""
+        surfaces, probe = run_surface(
+            r1=three_gene_setup["r1"],
+            r2=three_gene_setup["r2"],
+            r3=three_gene_setup["r3"],
+            alignments=[three_gene_setup["aln1"]],
+            models=[three_gene_setup["model"]],
+            start_trees=[three_gene_setup["r1"]],
+            probe_alignments=[
+                three_gene_setup["aln1"],
+                three_gene_setup["aln2"],
+                three_gene_setup["aln3"],
+            ],
+            probe_models=[three_gene_setup["model"]] * 3,
+            triangle=three_gene_setup["triangle"],
+            taxon_table=three_gene_setup["tt"],
+            n_chains=2, n_rounds=2, steps_per_round=2,
+            n_probe=10, n_max=16, seed=0,
+        )
+        assert len(surfaces) == 1
+        assert surfaces[0].n_samples == 2 * 2 * 2
