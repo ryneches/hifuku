@@ -522,3 +522,52 @@ Existing constants reused by the 2D path without modification: `GATE_CUM_FRAC`,
   corrected test_different_genes_differ to check lambda1 positions rather than logL
   (toy 4-taxon 20-site data has degenerate likelihood landscape where logL coincidentally
   matches across different starting trees). 632 total pass.
+
+### D-027: convergence2d.py design decisions (Step B4)
+
+`src/hifuku/convergence2d.py` - converged_2d post-run W3/W4 convergence gate:
+
+- **Post-run stateless function**: unlike the 1D online ConvergenceGate (convergence.py),
+  converged_2d operates on a completed LikelihoodSurface result. It is called once after
+  the run, not inside the round loop. Returns (bool, dF_max, trigger_round).
+- **Evaluation points: accepted W4 MCMC sample positions**, not particle positions.
+  Particle positions migrate between rounds and do not represent stationary-distribution
+  samples. The W4 accepted positions (lambda1, lambda2 from the flat per-step arrays)
+  lie in the explored region by construction and query both W3 and W4 bias snapshots.
+- **Time windows**: W3 = rounds [2*w_len, 3*w_len), W4 = rounds [3*w_len, n_rounds),
+  where w_len = max(1, n_rounds // n_windows). W4 flat range in the sample arrays:
+  [w4_idx * spr * n_chains, n_rounds * spr * n_chains). Early return with (False, nan,
+  None) if w4_idx >= n_rounds (fewer than n_windows rounds).
+- **90% TW-mass selection**: weight each W4 accepted sample j by exp(v_now_j / kT)
+  (the Tiwary-Parrinello correction factor at sampling time, stored in LikelihoodSurface.v_now).
+  Sort descending; take the prefix covering >= cum_frac (default GATE_CUM_FRAC = 0.90) of
+  total TW mass. The gate applies to this subset only.
+  Note: tail v_now values must not be so negative that exp(v_now/kT) underflows to zero
+  relative to the high-weight samples in float64; such tail samples would be invisible to
+  the cumsum and excluded even at cum_frac=1.0 (not a concern in practice since v_now is
+  bounded by the accumulated bias which stays finite).
+- **dF formula**: dF_j = (gamma / (gamma-1)) * |V_W4(lambda_j) - V_W3(lambda_j)|
+  where gamma = (kT + delta_T) / kT and V_Wk is evaluated from the bias-surface snapshot
+  at the start of window Wk via KernelParticleSurface.evaluate_batch. Snapshots are
+  reconstructed from bias_round_positions[w_idx] / bias_round_weights[w_idx] + h from
+  LikelihoodSurface; weights are set in-place on the fresh KPS after construction
+  (KPS.__init__ zeros weights; _weights[:] = ... sets them without rebuilding the spatial
+  hash, which depends only on positions).
+- **trigger_round**: when converged, returns w4_idx (the bias snapshot index at the start
+  of W4) to identify which round the gate fired. When not converged, returns None.
+  Analogous to ConvergenceGate.trigger_prod_round for the 1D gate.
+- **No z-gating**: z_residual in LikelihoodSurface is measure-only (Phase 7, Section 4.11).
+  converged_2d does not read z_residual.
+- **Constants reused**: GATE_CUM_FRAC (0.90), GATE_DF_THRESH (2.0), GATE_N_WINDOWS (4)
+  from constants.py. No new constants needed.
+- **Test oracle strategy**: synthetic LikelihoodSurface objects with controlled bias
+  snapshots and W4 sample positions. Key oracle tests:
+  (1) Identical W3/W4 snapshots -> dF_max = 0.0 (converged).
+  (2) W3 zero / W4 large -> dF_max matches gamma_ratio * V_W4(sample) oracle.
+  (3) TW-mass filter: 6 high-weight samples at P_HIGH with dF=0; 2 tail samples at P_TAIL
+      (separated by 0.849 > h=0.5) with dF>>2 and v_now=0 (TW weight=1). At 90% mass,
+      only P_HIGH samples selected; dF_max=0 (converged). At 100% mass, P_TAIL included;
+      dF_max>>2 (not converged). v_now for tail must be 0 (not -100), because exp(-100)
+      underflows below float64 resolution relative to the high-weight 6*exp(3), so
+      cumsum[5] = 1.0 exactly and cum_frac=1.0 still excludes the tail.
+  21 new tests in test_convergence2d.py. 653 total pass.
