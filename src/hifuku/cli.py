@@ -211,8 +211,9 @@ def _cmd_inspect(args: argparse.Namespace) -> None:
 # surface
 
 def _resolve_labels(paths: list, relabel: "str | None") -> list[str]:
-    """Return three gene labels from --relabel logic; sys.exit(1) on error."""
+    """Return one gene label per path from --relabel logic; sys.exit(1) on error."""
     from pathlib import Path
+    n = len(paths)
     if relabel is None:
         stems = [Path(p).stem for p in paths]
         dupes = {s for s in stems if stems.count(s) > 1}
@@ -225,12 +226,12 @@ def _resolve_labels(paths: list, relabel: "str | None") -> list[str]:
             sys.exit(1)
         return stems
     if relabel == "":
-        return ["gene_0", "gene_1", "gene_2"]
+        return [f"gene_{i}" for i in range(n)]
     parts = [s.strip() for s in relabel.split(",")]
-    if len(parts) != 3:
+    if len(parts) != n:
         print(
-            f"error: --relabel expects exactly 3 comma-separated labels; "
-            f"got {len(parts)}: {relabel!r}",
+            f"error: --relabel expects exactly {n} comma-separated labels "
+            f"(one per alignment); got {len(parts)}: {relabel!r}",
             file=sys.stderr,
         )
         sys.exit(1)
@@ -255,7 +256,20 @@ def _cmd_surface(args: argparse.Namespace) -> None:
         )
         sys.exit(1)
 
-    paths = args.alignments   # list of 3 strings from argparse nargs=3
+    paths = args.alignments
+    if len(paths) < 3:
+        print(
+            f"error: 'surface' requires at least 3 alignment files; got {len(paths)}",
+            file=sys.stderr,
+        )
+        sys.exit(1)
+    if len(paths) > 3:
+        print(
+            f"error: multi-triplet surfaces (more than 3 alignments) are not yet "
+            f"implemented; got {len(paths)}",
+            file=sys.stderr,
+        )
+        sys.exit(1)
     labels = _resolve_labels(paths, args.relabel)
 
     # Substitution model (auto-detect from first alignment if not specified)
@@ -449,8 +463,9 @@ def _build_parser() -> argparse.ArgumentParser:
         help="run 2D metadynamics on three alignments and write a surface HDF5",
     )
     p_sur.add_argument(
-        "alignments", nargs=3, metavar="ALIGNMENT",
-        help="three FASTA alignment files (one per gene/anchor)",
+        "alignments", nargs="+", metavar="ALIGNMENT",
+        help="FASTA alignment files, one per gene/anchor (currently exactly 3 required; "
+             "multi-triplet support is planned)",
     )
     p_sur.add_argument("output", help="output surface file (.h5)")
     p_sur.add_argument(

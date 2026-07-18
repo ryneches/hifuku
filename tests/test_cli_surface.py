@@ -213,6 +213,34 @@ class TestSurfaceCLI:
             assert len(s.lambda1) > 0
             assert len(s.lambda2) == len(s.lambda1)
 
+    def test_too_few_alignments_exits(self, fasta_dir, tmp_path):
+        parser = _build_parser()
+        fa = str(fasta_dir / "geneA.fasta")
+        fb = str(fasta_dir / "geneB.fasta")
+        args = parser.parse_args([
+            "surface", fa, fb, str(tmp_path / "out.h5"),
+            "--n-chains", "1", "--n-rounds", "2", "--steps-per-round", "3",
+            "--n-probe", "4", "--n-max", "8",
+        ])
+        with pytest.raises(SystemExit) as exc:
+            args.func(args)
+        assert exc.value.code == 1
+
+    def test_too_many_alignments_exits(self, fasta_dir, tmp_path):
+        # TODO: remove this test when multi-triplet surface support is implemented.
+        parser = _build_parser()
+        fa = str(fasta_dir / "geneA.fasta")
+        fb = str(fasta_dir / "geneB.fasta")
+        fc = str(fasta_dir / "geneC.fasta")
+        args = parser.parse_args([
+            "surface", fa, fb, fc, fa, str(tmp_path / "out.h5"),
+            "--n-chains", "1", "--n-rounds", "2", "--steps-per-round", "3",
+            "--n-probe", "4", "--n-max", "8",
+        ])
+        with pytest.raises(SystemExit) as exc:
+            args.func(args)
+        assert exc.value.code == 1
+
     def test_device_cuda_exits(self, fasta_dir, tmp_path):
         parser = _build_parser()
         fa = str(fasta_dir / "geneA.fasta")
