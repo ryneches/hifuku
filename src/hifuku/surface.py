@@ -3,16 +3,32 @@ surface.py - CPU 2D collective-variable (2D-CV) metadynamics surface.
 
 Step B2: ProbeResult dataclass and probe_and_seed.
 Step B3: LikelihoodSurface dataclass, _run_surface_cpu, run_surface.
+Step C1: save_surface, load_surface (HDF5 schema v7).
 """
 
 from __future__ import annotations
 
+import datetime
+import getpass
+import hashlib
 import math
+import platform
+import socket
+import sys
 from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Union
 
+import h5py
 import numpy as np
 
-from hifuku.anchor_triangle import AnchorTriangle, CBSMetric, TreeMetric, barycentric
+from hifuku.anchor_triangle import (
+    AnchorTriangle,
+    CBSMetric,
+    TreeMetric,
+    barycentric,
+    validate_anchors,
+)
 from hifuku.constants import (
     BIAS_MEMBRANE_TENSION,
     DEFAULT_DELTA_T,
@@ -28,7 +44,11 @@ from hifuku.constants import (
 )
 from hifuku.kernel_particle import KernelParticleSurface
 from hifuku.taxa import TaxonTable
-from hifuku.tree_io import HifukuTree
+from hifuku.tree_io import HifukuTree, read_tree
+
+_STR_DTYPE = h5py.string_dtype(encoding="utf-8")
+_SCHEMA_VERSION = 7
+_FIELD_TYPE = "2d"
 
 
 @dataclass
@@ -73,6 +93,9 @@ def probe_and_seed(
     n_probe: int = 200,
     n_max: int = DEFAULT_N_PARTICLES,
     seed: int = 0,
+    membrane_tension: float = BIAS_MEMBRANE_TENSION,
+    sigma_slide: float = DEFAULT_SIGMA_SLIDE,
+    scale_width: float = DEFAULT_SCALE_WIDTH,
 ) -> tuple[KernelParticleSurface, ProbeResult]:
     """
     Run three short unbiased probes (one per anchor) and seed a KernelParticleSurface.
@@ -175,11 +198,11 @@ def probe_and_seed(
                 new_tree, log_hr = nni_move(tree, taxon_table, rng)
             elif u < _SLD_CUM:
                 new_tree, log_hr = branch_slide_move(
-                    tree, taxon_table, rng, sigma=DEFAULT_SIGMA_SLIDE
+                    tree, taxon_table, rng, sigma=sigma_slide
                 )
             else:
                 new_tree, log_hr = branch_scale_move(
-                    tree, taxon_table, rng, width=DEFAULT_SCALE_WIDTH
+                    tree, taxon_table, rng, width=scale_width
                 )
 
             if new_tree is None or not math.isfinite(log_hr):
@@ -213,7 +236,7 @@ def probe_and_seed(
     z_arr = np.array(all_z, dtype=np.float64)
     s_max = float(max(all_s_seen)) if all_s_seen else 0.0
     delta_s_mean = float(np.mean(all_delta)) if all_delta else 0.1
-    h = BIAS_MEMBRANE_TENSION * delta_s_mean
+    h = membrane_tension * delta_s_mean
     if h <= 0.0:
         h = 0.1
 
@@ -599,6 +622,7 @@ def run_surface(
     w: float = 1.0,
     sigma_slide: float = DEFAULT_SIGMA_SLIDE,
     scale_width: float = DEFAULT_SCALE_WIDTH,
+    membrane_tension: float = BIAS_MEMBRANE_TENSION,
 ) -> tuple[list[LikelihoodSurface], ProbeResult]:
     """
     Convenience wrapper: build the coordinate system and run one calculation per MSA.
@@ -680,6 +704,8 @@ def run_surface(
         alignments=p_alns, models=p_mods,
         triangle=triangle, taxon_table=taxon_table,
         metric=metric, n_probe=n_probe, n_max=n_max, seed=seed,
+        membrane_tension=membrane_tension,
+        sigma_slide=sigma_slide, scale_width=scale_width,
     )
 
     surfaces: list[LikelihoodSurface] = []
@@ -704,3 +730,271 @@ def run_surface(
         surfaces.append(result_k)
 
     return surfaces, probe_result
+
+
+# ---------------------------------------------------------------------------
+# Step C1 - HDF5 schema v7 save / load
+
+def _provenance_v7() -> dict:
+    try:
+        from hifuku._version import __version__ as hv
+    except Exception:
+        hv = "unknown"
+    cuda_driver = gpu_name = "cpu-only"
+    try:
+        from numba import cuda
+        if cuda.is_available():
+            ctx = cuda.current_context()
+            gpu_name = ctx.device.name.decode() if isinstance(ctx.device.name, bytes) else str(ctx.device.name)
+            cuda_driver = str(cuda.runtime.get_version())
+    except Exception:
+        pass
+    return {
+        "created_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+        "hostname": socket.gethostname(),
+        "username": getpass.getuser(),
+        "hifuku_version": hv,
+        "python_version": sys.version,
+        "cuda_driver_version": cuda_driver,
+        "gpu_name": gpu_name,
+        "platform": platform.platform(),
+    }
+
+
+def save_surface(
+    surfaces: list[LikelihoodSurface],
+    path: Union[str, Path],
+    *,
+    alignment_paths: list[Union[str, Path, None]],
+    gene_labels: list[str],
+    anchor_trees: list[HifukuTree],
+    taxon_names: list[str],
+    anchor_distances: np.ndarray,
+    metric_quality: np.ndarray,
+    global_positions: np.ndarray,
+    seed: int = 0,
+    metric: str = "cbs",
+) -> None:
+    """Write a list of LikelihoodSurface objects to an HDF5 file (schema v7).
+
+    The schema layout mirrors Section 4.9 of PLAN_2D_CV.md:
+
+        /  attrs: schema_version=7, field_type="2d", metric, seed,
+                  n_genes, n_triplets
+        /namespace/taxon_names
+        /genes/{i}/  attrs: gene_label, alignment_path, alignment_sha256
+                    /nj_tree   (scalar UTF-8 Newick string)
+        /anchor_graph/  anchor_distances (n_genes, n_genes)
+                        metric_quality   (n_genes, n_genes)
+                        global_positions (n_genes, 2)
+                        laman_edges      (3, 2)
+        /triplets/{j}/  attrs: gene_indices (3,)
+                       /samples/  lambda1, lambda2, z_residual, v_now,
+                                  logL, accepted, chain_id
+                       /bias_rounds/  positions (n_rounds+1, N_max, 2)
+                                      weights   (n_rounds+1, N_max)
+                                      h         (scalar attr)
+
+    Parameters
+    ----------
+    surfaces : list[LikelihoodSurface]
+        One surface per gene; surfaces[k] pairs with gene_labels[k] and
+        alignment_paths[k].  Current Phase 7 always produces one triplet
+        covering all three genes (gene_indices = [0, 1, 2]).
+    alignment_paths : list[str | Path | None]
+        File path for each alignment (for provenance).  Pass None for a gene
+        whose source file is not available; SHA-256 will be stored as "".
+    gene_labels : list[str]
+        Human-readable label for each gene (length == len(surfaces)).
+    anchor_trees : list[HifukuTree]
+        The three NJ anchor trees (r1, r2, r3); restricted to the shared
+        namespace and serialized as Newick.
+    taxon_names : list[str]
+        Global taxon namespace (shared by all genes and anchors).
+    anchor_distances : np.ndarray, shape (n_genes, n_genes)
+        Pairwise CBS distances from compute_anchor_distances.
+    metric_quality : np.ndarray, shape (n_genes, n_genes)
+        Pairwise B_frac quality scores.
+    global_positions : np.ndarray, shape (n_genes, 2)
+        2D positions of the anchor trees in the barycentric chart (P1, P2, P3
+        stacked row-wise).
+    seed : int
+        Master RNG seed recorded in root attrs.
+    metric : str
+        Name of the tree-distance metric used (default "cbs").
+    """
+    path = Path(path)
+    n_genes = len(surfaces)
+    laman_edges = np.array([[0, 1], [0, 2], [1, 2]], dtype=np.int32)
+
+    with h5py.File(path, "w") as f:
+        f.attrs["schema_version"] = _SCHEMA_VERSION
+        f.attrs["field_type"] = _FIELD_TYPE
+        f.attrs["metric"] = metric
+        f.attrs["seed"] = seed
+        f.attrs["n_genes"] = n_genes
+        f.attrs["n_triplets"] = 1
+
+        # Namespace
+        ns = f.create_group("namespace")
+        ns.create_dataset(
+            "taxon_names",
+            data=np.array(taxon_names, dtype=object),
+            dtype=_STR_DTYPE,
+        )
+
+        # Per-gene metadata
+        for i, (label, aln_path_raw, anchor) in enumerate(
+            zip(gene_labels, alignment_paths, anchor_trees)
+        ):
+            g = f.create_group(f"genes/{i}")
+            g.attrs["gene_label"] = label
+            aln_path = Path(aln_path_raw) if aln_path_raw else None
+            g.attrs["alignment_path"] = str(aln_path) if aln_path else ""
+            if aln_path and aln_path.exists():
+                sha = hashlib.sha256(aln_path.read_bytes()).hexdigest()
+            else:
+                sha = ""
+            g.attrs["alignment_sha256"] = sha
+            restricted = anchor.restrict(taxon_names)
+            g.create_dataset("nj_tree", data=restricted.as_newick(), dtype=_STR_DTYPE)
+
+        # Anchor graph
+        ag = f.create_group("anchor_graph")
+        ag.create_dataset("anchor_distances", data=anchor_distances.astype(np.float64))
+        ag.create_dataset("metric_quality", data=metric_quality.astype(np.float64))
+        ag.create_dataset("global_positions", data=global_positions.astype(np.float64))
+        ag.create_dataset("laman_edges", data=laman_edges)
+
+        # Single triplet covering all three genes
+        tj = f.create_group("triplets/0")
+        tj.attrs["gene_indices"] = np.array([0, 1, 2], dtype=np.int32)
+
+        # One surface per gene stored as separate sample arrays under the triplet.
+        # Phase 7 runs one surface per gene; the triplet holds three genes,
+        # and each gene's samples are stored in triplets/0/genes/{k}/.
+        for k, surf in enumerate(surfaces):
+            sg = tj.create_group(f"genes/{k}/samples")
+            sg.create_dataset("lambda1",    data=surf.lambda1)
+            sg.create_dataset("lambda2",    data=surf.lambda2)
+            sg.create_dataset("z_residual", data=surf.z_residual)
+            sg.create_dataset("v_now",      data=surf.v_now)
+            sg.create_dataset("logL",       data=surf.logL)
+            sg.create_dataset("accepted",   data=surf.accepted)
+            sg.create_dataset("chain_id",   data=surf.chain_id)
+
+            br = tj.create_group(f"genes/{k}/bias_rounds")
+            br.attrs["h"] = surf.h
+            br.attrs["n_chains"] = surf.n_chains
+            br.attrs["n_rounds"] = surf.n_rounds
+            br.attrs["steps_per_round"] = surf.steps_per_round
+            br.attrs["kT"] = surf.kT
+            br.attrs["delta_T"] = surf.delta_T
+            br.attrs["seed"] = surf.seed
+            br.create_dataset(
+                "positions",
+                data=surf.bias_round_positions,
+                compression="gzip", compression_opts=4,
+            )
+            br.create_dataset(
+                "weights",
+                data=surf.bias_round_weights,
+                compression="gzip", compression_opts=4,
+            )
+
+        # Provenance
+        pv = f.create_group("provenance")
+        for k, v in _provenance_v7().items():
+            pv.attrs[k] = str(v)
+
+
+def load_surface(path: Union[str, Path]) -> tuple[list[LikelihoodSurface], dict]:
+    """Load LikelihoodSurface objects from an HDF5 file written by save_surface.
+
+    Returns
+    -------
+    (surfaces, meta) : (list[LikelihoodSurface], dict)
+        ``surfaces[k]`` is the surface for gene k of triplet 0.
+        ``meta`` holds namespace, gene labels, anchor graph arrays, and
+        provenance as plain Python dicts/lists/arrays.
+    """
+    path = Path(path)
+    with h5py.File(path, "r") as f:
+        sv = int(f.attrs.get("schema_version", 0))
+        if sv != _SCHEMA_VERSION:
+            raise ValueError(
+                f"Expected HDF5 schema v{_SCHEMA_VERSION}, got v{sv} in {path}. "
+                f"Use load_field() for v6 (1D) files."
+            )
+        ft = str(f.attrs.get("field_type", ""))
+        if ft != _FIELD_TYPE:
+            raise ValueError(
+                f"Expected field_type='2d', got '{ft}' in {path}."
+            )
+
+        def _str(x):
+            return x.decode("utf-8") if isinstance(x, bytes) else str(x)
+
+        taxon_names = [_str(s) for s in f["namespace/taxon_names"][:]]
+
+        n_genes = int(f.attrs["n_genes"])
+        gene_labels = []
+        alignment_paths = []
+        alignment_sha256s = []
+        nj_trees_nwk = []
+        for i in range(n_genes):
+            g = f[f"genes/{i}"]
+            gene_labels.append(_str(g.attrs["gene_label"]))
+            alignment_paths.append(_str(g.attrs["alignment_path"]))
+            alignment_sha256s.append(_str(g.attrs["alignment_sha256"]))
+            nwk_raw = g["nj_tree"][()]
+            nj_trees_nwk.append(_str(nwk_raw) if not isinstance(nwk_raw, np.ndarray)
+                                 else _str(nwk_raw.flat[0]))
+
+        ag = f["anchor_graph"]
+        anchor_distances = ag["anchor_distances"][:]
+        metric_quality = ag["metric_quality"][:]
+        global_positions = ag["global_positions"][:]
+        laman_edges = ag["laman_edges"][:]
+
+        surfaces = []
+        tj = f["triplets/0"]
+        gene_indices = list(tj.attrs["gene_indices"])
+        for k in range(n_genes):
+            sg = tj[f"genes/{k}/samples"]
+            br = tj[f"genes/{k}/bias_rounds"]
+            surfaces.append(LikelihoodSurface(
+                lambda1=sg["lambda1"][:],
+                lambda2=sg["lambda2"][:],
+                z_residual=sg["z_residual"][:],
+                v_now=sg["v_now"][:],
+                logL=sg["logL"][:],
+                accepted=sg["accepted"][:],
+                chain_id=sg["chain_id"][:],
+                bias_round_positions=br["positions"][:],
+                bias_round_weights=br["weights"][:],
+                h=float(br.attrs["h"]),
+                n_chains=int(br.attrs["n_chains"]),
+                n_rounds=int(br.attrs["n_rounds"]),
+                steps_per_round=int(br.attrs["steps_per_round"]),
+                seed=int(br.attrs["seed"]),
+                kT=float(br.attrs["kT"]),
+                delta_T=float(br.attrs["delta_T"]),
+            ))
+
+        provenance = dict(f["provenance"].attrs) if "provenance" in f else {}
+
+    meta = {
+        "taxon_names": taxon_names,
+        "gene_labels": gene_labels,
+        "alignment_paths": alignment_paths,
+        "alignment_sha256s": alignment_sha256s,
+        "nj_trees_nwk": nj_trees_nwk,
+        "anchor_distances": anchor_distances,
+        "metric_quality": metric_quality,
+        "global_positions": global_positions,
+        "laman_edges": laman_edges,
+        "gene_indices": gene_indices,
+        "provenance": provenance,
+    }
+    return surfaces, meta

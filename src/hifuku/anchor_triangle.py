@@ -262,6 +262,9 @@ def validate_anchors(
     r1: HifukuTree,
     r2: HifukuTree,
     r3: HifukuTree,
+    *,
+    b_frac_threshold: float = B_FRAC_THRESHOLD,
+    anchor_q_min: float = ANCHOR_Q_MIN,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
     """
     Validate three anchor trees and return the 2D triangle embedding.
@@ -269,7 +272,7 @@ def validate_anchors(
     Runs three checks in order (any failure raises ValueError and stops):
 
     1. **Metric saturation** - CBS quality score B_frac for each of the three
-       anchor pairs must be >= B_FRAC_THRESHOLD.  Near-zero B_frac means the
+       anchor pairs must be >= b_frac_threshold.  Near-zero B_frac means the
        split branch score metric has lost resolution for that pair (metric
        saturation; distinct from substitution saturation, which is a property
        of the sequence model).
@@ -280,7 +283,7 @@ def validate_anchors(
        (Schoenberg's condition for 3 points).  Checked before the sqrt in
        `embed_anchor_triangle`.
 
-    3. **Triangle quality** Q >= ANCHOR_Q_MIN - the anchor-position covariance
+    3. **Triangle quality** Q >= anchor_q_min - the anchor-position covariance
        must be non-degenerate (the three anchors are not near-collinear).  The
        second axis carries too little information to form a useful 2D CV when
        Q is below this floor.
@@ -290,6 +293,10 @@ def validate_anchors(
     r1, r2, r3 : HifukuTree
         Anchor trees restricted to the shared global namespace, with
         ``global_leaf_indices`` set.
+    b_frac_threshold : float
+        Minimum CBS B_frac quality score per anchor pair (default B_FRAC_THRESHOLD).
+    anchor_q_min : float
+        Minimum triangle quality Q (default ANCHOR_Q_MIN).
 
     Returns
     -------
@@ -310,10 +317,10 @@ def validate_anchors(
     pair_indices = [(0, 1), (0, 2), (1, 2)]
     for (i, j), (na, nb) in zip(pair_indices, pair_names):
         q = qual[i, j]
-        if q < B_FRAC_THRESHOLD:
+        if q < b_frac_threshold:
             raise ValueError(
                 f"Metric saturation: anchor pair ({na}, {nb}) has B_frac = {q:.4f} "
-                f"< B_FRAC_THRESHOLD = {B_FRAC_THRESHOLD}.  "
+                f"< b_frac_threshold = {b_frac_threshold}.  "
                 f"The CBS split branch score metric has lost resolution for this "
                 f"pair (metric saturation; distinct from substitution saturation).  "
                 f"CBS distance d = {dist[i,j]:.4f}."
@@ -327,9 +334,9 @@ def validate_anchors(
 
     # 3. Triangle quality check.
     Q, lmin, lmax = triangle_quality(P1, P2, P3)
-    if Q < ANCHOR_Q_MIN:
+    if Q < anchor_q_min:
         raise ValueError(
-            f"Triangle quality Q = {Q:.4f} < ANCHOR_Q_MIN = {ANCHOR_Q_MIN}.  "
+            f"Triangle quality Q = {Q:.4f} < anchor_q_min = {anchor_q_min}.  "
             f"Anchor distances: d12={d12:.4g}, d13={d13:.4g}, d23={d23:.4g}.  "
             f"Covariance eigenvalues: lambda_min={lmin:.4g}, lambda_max={lmax:.4g}.  "
             f"The three anchors are near-collinear; the second CV axis carries "

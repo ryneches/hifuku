@@ -8,8 +8,14 @@ defaults (runtime parameters users may override) is fluid, so both categories
 live in this single module for cross-reference.
 
 ---------------------------------------------------------------------
-CUDA kernel layout
+Structural constants - not overridable at runtime
 ---------------------------------------------------------------------
+
+The following constants define the hardware interface or enforce algorithmic
+invariants.  They are not exposed as function kwargs.  The CUDA constants are
+baked into kernel shared-memory array literals and require numba recompilation
+to change.  The invariant constants are required for correctness (e.g. detailed
+balance) and have no sensible alternative value.
 
 _N_THREADS : int = 128
     CUDA block width (threads per block) for all kstep and Felsenstein kernels.
@@ -17,15 +23,15 @@ _N_THREADS : int = 128
     warp-multiple heuristic for NVIDIA Blackwell (sm_12x) hardware; the value
     is baked into the shared-memory array literal in kstep_kernel, so changing
     it requires editing the kernels directly.
-    Used in: gpu_metadynamics.py (kstep_kernel*, deposit_kernel grid math).
+    STRUCTURAL: compile-time literal in kstep_kernel shared-memory declaration.
 
 _N_DNA : int = 4
     Number of DNA character states (A, C, G, T).
-    Used in: gpu_metadynamics.py (kstep_kernel_dna, inner Felsenstein loops).
+    STRUCTURAL: biological constant; inner Felsenstein loops unroll over exactly 4 states.
 
 _N_AA : int = 20
     Number of amino-acid character states.
-    Used in: gpu_metadynamics.py (kstep_kernel_aa, inner Felsenstein loops).
+    STRUCTURAL: biological constant; inner Felsenstein loops unroll over exactly 20 states.
 
 _MAX_LEAVES : int = 512
     Maximum number of leaves supported per tree.  Sets the compile-time size of
@@ -33,14 +39,14 @@ _MAX_LEAVES : int = 512
     (chain_tree.py); numba CUDA requires a literal integer size at JIT compile
     time.  A tree with n leaves requires 2n - 1 nodes; 512 leaves supports up
     to 1 023-node trees, covering typical phylogenomic datasets.
-    Used in: chain_tree.py (_patristic_dist_d, nni_device, spr_device).
+    STRUCTURAL: compile-time cuda.local.array size; changing requires kernel recompilation.
 
 _SPR_STACK : int = 2 * _MAX_LEAVES
     Size of the iterative DFS stack in _rebuild_node_order_dfs_device.
     The worst-case DFS depth for an n-leaf binary tree is n - 1 (caterpillar
     topology); 2 * _MAX_LEAVES provides a factor-of-two safety margin and
     accommodates the two-phase DFS used by spr_device.
-    Used in: chain_tree.py (_rebuild_node_order_dfs_device, spr_device).
+    STRUCTURAL: derived from _MAX_LEAVES; same compile-time constraint.
 
 ---------------------------------------------------------------------
 Felsenstein pruning
@@ -98,6 +104,8 @@ _P_NNI_SWAP_LEFT : float = 0.5
     Probability of choosing a left swap (vs. right) for an NNI move.  Equal
     probability of both directions makes the NNI proposal symmetric, giving
     log_hastings_ratio = 0.
+    STRUCTURAL: the 0.5/0.5 split is required for the NNI Hastings ratio to be 0;
+    any other value breaks detailed balance.
     Used in: gpu_metadynamics.py (kstep_kernel* NNI swap direction draw).
     Ref: minh2020iqtree2 (symmetric NNI, doNNI).
 
@@ -109,6 +117,8 @@ Integer indices into the per-chain move accept/total count arrays
 (move_accept_cnt and move_total_cnt, both shape (M, _N_MOVE_TYPES)).  These
 must match the move_type values stored by thread 0 in flags[1] inside
 kstep_kernel.
+STRUCTURAL: these indices are hard-coded into the GPU kernel; changing them
+requires editing kstep_kernel* and all code that reads the count arrays.
 
 _MOVE_NNI   : int = 0
 _MOVE_SLIDE : int = 1

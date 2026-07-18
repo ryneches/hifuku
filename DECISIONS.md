@@ -571,3 +571,24 @@ Existing constants reused by the 2D path without modification: `GATE_CUM_FRAC`,
       underflows below float64 resolution relative to the high-weight 6*exp(3), so
       cumsum[5] = 1.0 exactly and cum_frac=1.0 still excludes the tail.
   21 new tests in test_convergence2d.py. 653 total pass.
+
+## D-028 - HDF5 schema v7: save_surface / load_surface (Step C1)
+
+- **What:** `save_surface` and `load_surface` added to `surface.py` for the
+  three-tier v7 schema (Section 4.9 of PLAN_2D_CV.md). Schema attributes:
+  `schema_version=7`, `field_type="2d"`, `metric="cbs"`. Groups:
+  `namespace/`, `genes/{i}/`, `anchor_graph/`, `triplets/0/genes/{k}/`.
+- **Why separate from save_field (v6):** The 2D surface schema is structurally
+  different (triplet/gene decomposition, barycentric arrays, bias_rounds) and
+  shares no code path with the 1D field. load_surface rejects v6 files and
+  load_field remains untouched.
+- **API:** `save_surface(surfaces, path, *, alignment_paths, gene_labels,
+  anchor_trees, taxon_names, anchor_distances, metric_quality,
+  global_positions, seed, metric)`. `alignment_paths` is separate from
+  `Alignment` objects because `Alignment` is a pattern-compressed array with
+  no stored path. `load_surface` returns `(list[LikelihoodSurface], meta_dict)`.
+- **Per-gene samples:** stored under `triplets/0/genes/{k}/samples/` and
+  `bias_rounds/`. The single triplet always uses `gene_indices=[0,1,2]`.
+- **Tests:** 24 new tests in `test_save_surface.py`. Round-trip equality
+  asserted for all arrays and scalar attrs; error paths check schema_version
+  mismatch, field_type mismatch, and None alignment_path -> empty SHA. 677 total pass.
