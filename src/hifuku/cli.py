@@ -3,8 +3,11 @@ Command-line interface for Hifuku.
 
 Sub-commands
 ------------
-run      Run well-tempered metadynamics on one alignment and write a field HDF5.
-inspect  Print provenance and summary statistics from a saved field HDF5.
+run              Run well-tempered metadynamics on one alignment and write a field HDF5.
+inspect          Print provenance and summary statistics from a saved field HDF5.
+surface          Run 2D well-tempered metadynamics on three alignments and write a
+                 surface HDF5 (schema v7).
+inspect-surface  Print provenance and summary statistics from a surface HDF5.
 """
 from __future__ import annotations
 
@@ -205,6 +208,156 @@ def _cmd_inspect(args: argparse.Namespace) -> None:
 
 
 # ---------------------------------------------------------------------------
+# surface
+
+def _resolve_labels(paths: list, relabel: "str | None") -> list[str]:
+    """Return three gene labels from --relabel logic; sys.exit(1) on error."""
+    from pathlib import Path
+    if relabel is None:
+        stems = [Path(p).stem for p in paths]
+        dupes = {s for s in stems if stems.count(s) > 1}
+        if dupes:
+            print(
+                f"error: gene label collision from file stems {sorted(dupes)!r}; "
+                f"use --relabel to set explicit labels.",
+                file=sys.stderr,
+            )
+            sys.exit(1)
+        return stems
+    if relabel == "":
+        return ["gene_0", "gene_1", "gene_2"]
+    parts = [s.strip() for s in relabel.split(",")]
+    if len(parts) != 3:
+        print(
+            f"error: --relabel expects exactly 3 comma-separated labels; "
+            f"got {len(parts)}: {relabel!r}",
+            file=sys.stderr,
+        )
+        sys.exit(1)
+    return parts
+
+
+def _cmd_surface(args: argparse.Namespace) -> None:
+    import numpy as np
+
+    from hifuku.alignment import load_alignment, peek_seq_type
+    from hifuku.anchor_triangle import AnchorTriangle, validate_anchors
+    from hifuku.nj import nj_tree
+    from hifuku.substitution import jc69, jtt, lg, wag
+    from hifuku.surface import _set_glidx, run_surface, save_surface
+    from hifuku.taxa import TaxonTable
+
+    if args.device == "cuda":
+        print(
+            "error: --device cuda not yet implemented for 'surface' "
+            "(Phase D); use --device cpu",
+            file=sys.stderr,
+        )
+        sys.exit(1)
+
+    paths = args.alignments   # list of 3 strings from argparse nargs=3
+    labels = _resolve_labels(paths, args.relabel)
+
+    # Substitution model (auto-detect from first alignment if not specified)
+    seq_type = peek_seq_type(paths[0])
+    if args.model is None:
+        model = jc69() if seq_type == "DNA" else lg()
+        model_label = "jc69 (auto)" if seq_type == "DNA" else "lg (auto)"
+    elif args.model == "jc69":
+        model = jc69()
+        model_label = "jc69"
+    elif args.model == "wag":
+        model = wag()
+        model_label = "wag"
+    elif args.model == "lg":
+        model = lg()
+        model_label = "lg"
+    else:
+        model = jtt()
+        model_label = "jtt"
+
+    print(
+        f"hifuku surface  genes={labels}  model={model_label}  device={args.device}",
+        file=sys.stderr,
+    )
+    print(
+        f"                n_chains={args.n_chains}  n_rounds={args.n_rounds}"
+        f"  steps_per_round={args.steps_per_round}  seed={args.seed}",
+        file=sys.stderr,
+    )
+
+    # Load alignments into a shared TaxonTable
+    tt = TaxonTable()
+    alns = [load_alignment(p, tt) for p in paths]
+
+    # NJ anchor trees (one per gene; also serve as start trees)
+    anchor_trees = [nj_tree(aln, tt) for aln in alns]
+    for tree in anchor_trees:
+        _set_glidx(tree, tt)
+    r1, r2, r3 = anchor_trees
+
+    # Anchor validation
+    try:
+        P1, P2, P3, dist, qual = validate_anchors(r1, r2, r3)
+    except ValueError as exc:
+        print(f"error: anchor validation failed:\n  {exc}", file=sys.stderr)
+        sys.exit(1)
+
+    triangle = AnchorTriangle(
+        P1=P1, P2=P2, P3=P3,
+        r1=r1, r2=r2, r3=r3,
+        dist=dist, qual=qual,
+    )
+    global_positions = np.stack([P1, P2, P3])
+
+    print(
+        f"  anchor Q={qual[0,1]:.3f}/{qual[0,2]:.3f}/{qual[1,2]:.3f} (B_frac pairs 12/13/23)",
+        file=sys.stderr,
+    )
+
+    # Run 2D metadynamics
+    surfaces, probe_result = run_surface(
+        r1=r1, r2=r2, r3=r3,
+        alignments=alns,
+        models=[model] * 3,
+        start_trees=list(anchor_trees),
+        triangle=triangle,
+        taxon_table=tt,
+        n_chains=args.n_chains,
+        n_rounds=args.n_rounds,
+        steps_per_round=args.steps_per_round,
+        n_probe=args.n_probe,
+        n_max=args.n_max,
+        seed=args.seed,
+        kT=args.kbt,
+        delta_T=args.delta_t,
+        membrane_tension=args.membrane_tension,
+    )
+
+    # Save
+    save_surface(
+        surfaces,
+        args.output,
+        alignment_paths=[p for p in paths],
+        gene_labels=labels,
+        anchor_trees=anchor_trees,
+        taxon_names=tt.labels,
+        anchor_distances=dist,
+        metric_quality=qual,
+        global_positions=global_positions,
+        seed=args.seed,
+    )
+
+    acc = float(np.mean([s.accepted.mean() for s in surfaces]))
+    print(
+        f"wrote {args.output}  genes={len(surfaces)}"
+        f"  samples_per_gene={surfaces[0].n_samples}"
+        f"  h={probe_result.h:.4f}  acceptance={acc:.1%}",
+        file=sys.stderr,
+    )
+
+
+# ---------------------------------------------------------------------------
 # Argument parser
 
 def _build_parser() -> argparse.ArgumentParser:
@@ -289,6 +442,76 @@ def _build_parser() -> argparse.ArgumentParser:
                     help="free-energy histogram bins (default: 50)")
 
     p_run.set_defaults(func=_cmd_run)
+
+    # --- surface ---
+    p_sur = sub.add_parser(
+        "surface",
+        help="run 2D metadynamics on three alignments and write a surface HDF5",
+    )
+    p_sur.add_argument(
+        "alignments", nargs=3, metavar="ALIGNMENT",
+        help="three FASTA alignment files (one per gene/anchor)",
+    )
+    p_sur.add_argument("output", help="output surface file (.h5)")
+    p_sur.add_argument(
+        "--relabel", nargs="?", const="", default=None, metavar="L1,L2,L3",
+        help=(
+            "gene labels: absent = file stems (error on collision); "
+            "--relabel alone = gene_0,gene_1,gene_2; "
+            "--relabel a,b,c = explicit comma-separated labels"
+        ),
+    )
+    p_sur.add_argument(
+        "--device", choices=["cpu", "cuda"], default="cpu",
+        help="compute device: cpu (default); cuda not yet implemented",
+    )
+    p_sur.add_argument(
+        "--model", choices=["jc69", "wag", "lg", "jtt"], default=None,
+        help="substitution model [default: jc69 for DNA, lg for protein]",
+    )
+
+    md_sur = p_sur.add_argument_group("metadynamics")
+    md_sur.add_argument(
+        "--n-chains", type=int, default=2, metavar="N",
+        help="MCMC chains per gene (default: 2)",
+    )
+    md_sur.add_argument(
+        "--n-rounds", type=int, default=200, metavar="N",
+        help="metadynamics rounds (default: 200)",
+    )
+    md_sur.add_argument(
+        "--steps-per-round", type=int, default=100, metavar="N",
+        help="MCMC steps per round per chain (default: 100)",
+    )
+    md_sur.add_argument(
+        "--n-probe", type=int, default=200, metavar="N",
+        help="unbiased probe steps per anchor (default: 200)",
+    )
+    md_sur.add_argument(
+        "--n-max", type=int, default=256, metavar="N",
+        help="kernel-particle budget (default: 256)",
+    )
+    md_sur.add_argument(
+        "--seed", type=int, default=0, metavar="N",
+        help="RNG seed (default: 0)",
+    )
+    md_sur.add_argument(
+        "--kbt", type=float, default=1.0, metavar="F",
+        help="temperature in logL units kT (default: 1.0)",
+    )
+    md_sur.add_argument(
+        "--delta-t", type=float, default=30.0, metavar="F",
+        help=(
+            "well-tempering delta_T; gamma = 1 + kT/delta_T (default: 30.0). "
+            "Set to kT*(gamma-1) for the landscape; GPU path auto-derives from probe."
+        ),
+    )
+    md_sur.add_argument(
+        "--membrane-tension", type=float, default=2.0, metavar="F",
+        help="bias support radius = tension * mean_step_size (default: 2.0)",
+    )
+
+    p_sur.set_defaults(func=_cmd_surface)
 
     # --- inspect ---
     p_ins = sub.add_parser(

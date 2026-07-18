@@ -592,3 +592,25 @@ Existing constants reused by the 2D path without modification: `GATE_CUM_FRAC`,
 - **Tests:** 24 new tests in `test_save_surface.py`. Round-trip equality
   asserted for all arrays and scalar attrs; error paths check schema_version
   mismatch, field_type mismatch, and None alignment_path -> empty SHA. 677 total pass.
+
+## D-029 - `hifuku surface` CLI subcommand (Step C2)
+
+- **What:** `_cmd_surface` and a `surface` subparser added to `cli.py`. Reads
+  exactly 3 FASTA files, auto-computes NJ anchor trees, runs `validate_anchors`,
+  calls `run_surface`, and writes a schema-v7 HDF5 via `save_surface`.
+- **Label resolution:** `--relabel` absent → file stems (error on collision);
+  `--relabel` present with no value → `gene_0,gene_1,gene_2`; `--relabel a,b,c`
+  → explicit labels. Implemented in standalone `_resolve_labels` helper for
+  unit-testability.
+- **`--delta-t` default 30.0:** The existing `DEFAULT_DELTA_T=4.0` in
+  `constants.py` is documented as the GPU probe-phase fallback (gamma="auto"
+  placeholder). For the CPU surface path, 4.0 causes a "volcano ejection"
+  artifact (bias reaches ~49 nats near each anchor; acceptance boost +12
+  log-units catapults chains out, and they cannot return). sigma_logL ≈ 3.8
+  nats on demo data → auto-gamma ≈ 30 → delta_T ≈ 29; rounded to 30.0 as the
+  CLI default. `--device cuda` raises a clear not-implemented error.
+- **Test fixtures:** 4-taxon/80-site sequences constructed so the NJ internal
+  branch is ≤1.2× the leaf branch, giving B_frac ≈ 0.73 (well above the 0.35
+  threshold). Earlier 20-site fixtures failed with B_frac=0.007 because the
+  internal branch dominated at 5.6× leaf.
+- **Tests:** 16 new tests in `test_cli_surface.py`. 559 total pass.
