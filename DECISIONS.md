@@ -614,3 +614,45 @@ Existing constants reused by the 2D path without modification: `GATE_CUM_FRAC`,
   threshold). Earlier 20-site fixtures failed with B_frac=0.007 because the
   internal branch dominated at 5.6× leaf.
 - **Tests:** 16 new tests in `test_cli_surface.py`. 559 total pass.
+
+## D-030 - `hifuku inspect-surface` CLI subcommand and auto-dispatch (Step C3)
+
+- **What:** `_cmd_inspect_surface` added to `cli.py`. The `inspect` subcommand
+  now handles both 1D field files and 2D surface files: it peeks at the
+  `field_type` HDF5 attribute and routes to `_cmd_inspect_surface` when the
+  value is `"2d"`. No separate `inspect-surface` subcommand is exposed to the
+  user.
+- **Fields reported:** file provenance (path, SHA-256, schema version,
+  timestamp); anchor triangle geometry (Q, B_frac per pair, pairwise distances);
+  per-gene diagnostics (n_samples, acceptance rate, mean logL, v_now_max, h,
+  kT, delta_T); convergence flag (from `converged_2d`); planar fidelity
+  (TW-weighted RMS z / d_bar, where d_bar = mean off-diagonal anchor distance);
+  off-chart fraction (share of samples with any lambda_i < 0); GDOP summary
+  (mean / p50 / p90); exploration ratio (std of radial displacement from
+  centroid, normalized by d_bar). JSON output via `--json`.
+- **`_gdop_vec`:** module-level helper computing GDOP for N query points via
+  `np.einsum` for HtH construction and a direct 2x2 inverse formula. Returns
+  `nan` for degenerate geometry; `isfinite` filter applied before percentiles.
+- **Auto-dispatch adapter:** `_cmd_inspect` opens the HDF5, reads
+  `field_type`, and forwards to `_cmd_inspect_surface` via
+  `types.SimpleNamespace(surface=args.field, json=args.json)`. The `load_field`
+  API is kept strict (raises on non-1D files); routing happens at the CLI layer.
+- **Test fixture bugs fixed (collateral):** `DNA_FASTA_5TAX` had taxon E as
+  all-T's (p ≈ 0.95 with every in-group taxon, triggering unintentional JC69
+  saturation warnings in restriction tests). Redesigned to
+  `CCCCCCCCCCAAAAAAAAGT` (max p = 0.55, well below the 0.75 threshold).
+  `AA_FASTA_4TAX` had A = `LLLLLLLLLLQQQQQQQQQQ` and C = `QQQQQQQQQQLLLLLLLLLL`
+  (p(A,C) = 1.0, comment claimed 0.5). Redesigned with clade-signal and
+  private-site architecture so max inter-clade p = 0.35. Both fixes eliminate
+  6 UserWarnings without touching `pytest.warns`.
+- **`_patristic` depth bug fixed (collateral):** The helper in `test_nj.py`
+  iterated nodes ascending (0 to n_nodes-1), but quarimo layout guarantees
+  parent[i] > i always. Processing a child before its parent left
+  `depth[parent] = 0` at computation time, so every node's depth equaled only
+  its own edge length. Fixed by iterating `range(n_nodes-1, -1, -1)` (root
+  first). The test had been passing for the wrong reason: with the buggy formula
+  the patristic came out negative (−0.83), which is trivially less than the
+  expected larger distance. On some NJ branch-length configurations the buggy
+  formula produces a positive-but-wrong value, causing an intermittent failure.
+- **Tests:** 14 new tests in `TestInspectSurface` (test_cli_surface.py), plus
+  `test_inspect_auto_dispatches_to_inspect_surface`. 710 total pass.

@@ -64,7 +64,11 @@ DNA_FASTA_4TAX = textwrap.dedent("""\
     GGGGGGGGGGAAAAAAAAGT
 """)
 
-# 5-taxon version: E added as an outgroup equidistant-ish from all
+# 5-taxon version: E is an outgroup equidistant from all four in-group taxa.
+# E = CCCCCCCCCCAAAAAAAAGT gives p(E,A)=p(E,C)=11/20=0.55, p(E,B)=p(E,D)=10/20=0.50,
+# all well below the JC69 saturation threshold of 3/4.  The original all-T E
+# caused p≈0.95 with every in-group taxon, triggering unintentional saturation
+# warnings in restriction tests.
 DNA_FASTA_5TAX = textwrap.dedent("""\
     >A
     AAAAAAAAAAAAAAAAACGT
@@ -75,23 +79,36 @@ DNA_FASTA_5TAX = textwrap.dedent("""\
     >D
     GGGGGGGGGGAAAAAAAAGT
     >E
-    TTTTTTTTTTTTTTTTTTTT
+    CCCCCCCCCCAAAAAAAAGT
 """)
 
-# Protein (AA) fixture: A~B, C~D, inter-group distance p~0.4
+# Protein (AA) fixture: A~B, C~D, topology ((A,B),(C,D)).
 # L (Leucine) and Q (Glutamine) are not valid IUPAC DNA characters, so
 # DendroPy detects this as a protein alignment, not DNA.
-# p(A,B) = 1/20 = 0.05;  p(C,D) = 1/20 = 0.05
-# p(A,C) = p(B,C) ~= 10/20 = 0.5  (well below Kimura saturation at ~0.85)
+#
+# Layout (20 sites):
+#   0-9  : L for all (invariant)
+#   10-15: L for (A,B) clade; Q for (C,D) clade  (6 clade-signal sites)
+#   16   : Q for B only (B-private)
+#   17   : Q for D only (D-private)
+#   18-19: L for all
+#
+# Observed p-distances:
+#   p(A,B) = 1/20 = 0.05;  p(C,D) = 1/20 = 0.05
+#   p(A,C) = p(B,D) = 6/20 = 0.30;  p(A,D) = p(B,C) = 7/20 = 0.35
+#   All inter-clade p < 0.50, well below Kimura saturation (~0.85).
+#
+# The original sequences had A=10L+10Q and C=10Q+10L giving p(A,C)=1.0
+# (every position differs), which saturated the Kimura correction.
 AA_FASTA_4TAX = textwrap.dedent("""\
     >A
-    LLLLLLLLLLQQQQQQQQQQ
+    LLLLLLLLLLLLLLLLLLLL
     >B
-    LLLLLLLLLLLQQQQQQQQQ
+    LLLLLLLLLLLLLLLLQLLL
     >C
-    QQQQQQQQQQLLLLLLLLLL
+    LLLLLLLLLLQQQQQQLLLL
     >D
-    QQQQQQQQQQLLLLLLLLLE
+    LLLLLLLLLLQQQQQQLQLL
 """)
 
 # ---------------------------------------------------------------------------
@@ -103,9 +120,10 @@ def _patristic(tree, label_a: str, label_b: str) -> float:
     ia = next(i for i in range(tree.n_leaves) if tree.names[i] == label_a)
     ib = next(i for i in range(tree.n_leaves) if tree.names[i] == label_b)
 
-    # Build depth map from root.
+    # Build depth map from root.  Quarimo layout: parent[i] > i always, so
+    # iterate root-first (descending) to ensure parent depth is set before children.
     depth = np.full(tree.n_nodes, 0.0)
-    for node in range(tree.n_nodes):
+    for node in range(tree.n_nodes - 1, -1, -1):
         p = int(tree.parent[node])
         if p >= 0 and not np.isnan(tree.edge_len[node]):
             depth[node] = depth[p] + tree.edge_len[node]

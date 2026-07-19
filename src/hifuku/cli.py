@@ -4,10 +4,9 @@ Command-line interface for Hifuku.
 Sub-commands
 ------------
 run              Run well-tempered metadynamics on one alignment and write a field HDF5.
-inspect          Print provenance and summary statistics from a saved field HDF5.
+inspect          Print provenance and summary statistics from a field or surface HDF5.
 surface          Run 2D well-tempered metadynamics on three alignments and write a
                  surface HDF5 (schema v7).
-inspect-surface  Print provenance and summary statistics from a surface HDF5.
 """
 from __future__ import annotations
 
@@ -128,7 +127,15 @@ def _cmd_run(args: argparse.Namespace) -> None:
 def _cmd_inspect(args: argparse.Namespace) -> None:
     import json
 
+    import h5py
     import numpy as np
+
+    # Peek at field_type and dispatch to the 2D path if needed.
+    with h5py.File(args.field, "r") as _fh:
+        _ft = str(_fh.attrs.get("field_type", "1d"))
+    if _ft == "2d":
+        _cmd_inspect_surface(args)
+        return
 
     from hifuku.field import load_field
 
@@ -372,6 +379,206 @@ def _cmd_surface(args: argparse.Namespace) -> None:
 
 
 # ---------------------------------------------------------------------------
+def _gdop_vec(X_arr: "np.ndarray", P1: "np.ndarray", P2: "np.ndarray", P3: "np.ndarray") -> "np.ndarray":
+    """Vectorized GDOP for N query points.  Returns (N,) float array (nan on degeneracy)."""
+    import numpy as np
+    N = len(X_arr)
+    H = np.empty((N, 3, 2))
+    for ki, P in enumerate([P1, P2, P3]):
+        diff = X_arr - P[None, :]
+        norms = np.linalg.norm(diff, axis=1, keepdims=True)
+        safe = np.where(norms < 1e-12, 1.0, norms)
+        H[:, ki, :] = diff / safe
+        H[norms[:, 0] < 1e-12, ki, :] = np.nan
+    HtH = np.einsum("nik,nil->nkl", H, H)      # (N, 2, 2)
+    det = HtH[:, 0, 0] * HtH[:, 1, 1] - HtH[:, 0, 1] * HtH[:, 1, 0]
+    with np.errstate(divide="ignore", invalid="ignore"):
+        inv_trace = (HtH[:, 0, 0] + HtH[:, 1, 1]) / det
+    inv_trace[np.abs(det) < 1e-30] = np.nan
+    return np.sqrt(np.maximum(0.0, inv_trace))
+
+
+def _cmd_inspect_surface(args: argparse.Namespace) -> None:
+    import json
+    import math
+
+    import h5py
+    import numpy as np
+
+    from hifuku.anchor_triangle import triangle_quality
+    from hifuku.convergence2d import converged_2d
+    from hifuku.surface import load_surface
+
+    surfs, meta = load_surface(args.field)
+
+    with h5py.File(args.field, "r") as _f:
+        _metric = str(_f.attrs.get("metric", "cbs"))
+        _seed = int(_f.attrs.get("seed", 0))
+        _n_triplets = int(_f.attrs.get("n_triplets", 1))
+
+    n_genes = len(surfs)
+    n_taxa = len(meta["taxon_names"])
+    prov = meta["provenance"]
+
+    gp = meta["global_positions"]           # (3, 2)
+    P1, P2, P3 = gp[0], gp[1], gp[2]
+    dist = meta["anchor_distances"]         # (3, 3)
+    qual = meta["metric_quality"]           # (3, 3)
+
+    Q_tri, lmin, lmax = triangle_quality(P1, P2, P3)
+    d_off = [float(dist[i, j]) for i in range(3) for j in range(3) if i != j]
+    d_bar = float(np.mean(d_off)) if d_off else 1.0
+
+    gene_stats = []
+    for k, surf in enumerate(surfs):
+        n_samples = surf.n_samples
+        acc_rate = float(surf.accepted.mean())
+
+        conv, dF_max, trigger = converged_2d(surf)
+
+        # TW weights: exp(v_now/kT) for planar-fidelity calculation
+        tw_w = np.exp(surf.v_now / (surf.kT + 1e-300))
+        tw_sum = tw_w.sum()
+        if tw_sum > 0:
+            tw_w = tw_w / tw_sum
+        else:
+            tw_w = np.ones(n_samples, dtype=np.float64) / n_samples
+
+        z2_wm = float(np.sum(tw_w * surf.z_residual ** 2))
+        planar_fidelity = 1.0 - math.sqrt(z2_wm) / d_bar if d_bar > 0 else float("nan")
+
+        lam3 = 1.0 - surf.lambda1 - surf.lambda2
+        off_chart_frac = float(np.mean((surf.lambda1 < 0) | (surf.lambda2 < 0) | (lam3 < 0)))
+
+        X_all = (
+            surf.lambda1[:, None] * P1[None, :]
+            + surf.lambda2[:, None] * P2[None, :]
+            + lam3[:, None] * P3[None, :]
+        )
+        gdop_vals = _gdop_vec(X_all, P1, P2, P3)
+        gdop_finite = gdop_vals[np.isfinite(gdop_vals)]
+        if len(gdop_finite) > 0:
+            gdop_mean = float(np.mean(gdop_finite))
+            gdop_p50 = float(np.percentile(gdop_finite, 50))
+            gdop_p90 = float(np.percentile(gdop_finite, 90))
+        else:
+            gdop_mean = gdop_p50 = gdop_p90 = float("nan")
+
+        centroid = (P1 + P2 + P3) / 3.0
+        d_from_centroid = np.linalg.norm(X_all - centroid[None, :], axis=1)
+        expl_ratio = float(np.std(d_from_centroid)) / d_bar if d_bar > 0 else float("nan")
+
+        def _f4(x: float) -> "float | None":
+            return round(x, 4) if math.isfinite(x) else None
+
+        gene_stats.append({
+            "gene_index": k,
+            "label": meta["gene_labels"][k],
+            "alignment_path": meta["alignment_paths"][k],
+            "alignment_sha256": (meta["alignment_sha256s"][k][:12]
+                                 if meta["alignment_sha256s"][k] else ""),
+            "n_samples": n_samples,
+            "n_chains": surf.n_chains,
+            "n_rounds": surf.n_rounds,
+            "steps_per_round": surf.steps_per_round,
+            "kT": surf.kT,
+            "delta_T": surf.delta_T,
+            "h": round(surf.h, 6),
+            "acceptance_rate": _f4(acc_rate),
+            "logL_min":  _f4(float(np.min(surf.logL))),
+            "logL_mean": _f4(float(np.mean(surf.logL))),
+            "logL_max":  _f4(float(np.max(surf.logL))),
+            "v_now_max": _f4(float(np.max(surf.v_now))),
+            "converged": conv,
+            "dF_max":    _f4(dF_max),
+            "trigger_round": trigger,
+            "planar_fidelity":  _f4(planar_fidelity),
+            "off_chart_frac":   _f4(off_chart_frac),
+            "gdop_mean": _f4(gdop_mean),
+            "gdop_p50":  _f4(gdop_p50),
+            "gdop_p90":  _f4(gdop_p90),
+            "exploration_ratio": _f4(expl_ratio),
+        })
+
+    info: dict = {
+        "file":           str(args.field),
+        "schema_version": 7,
+        "field_type":     "2d",
+        "metric":         _metric,
+        "seed":           _seed,
+        "n_genes":        n_genes,
+        "n_triplets":     _n_triplets,
+        "created_at":     prov.get("created_at", ""),
+        "hostname":       prov.get("hostname", ""),
+        "hifuku_version": prov.get("hifuku_version", ""),
+        "n_taxa":         n_taxa,
+        "anchor_triangle": {
+            "Q":       round(Q_tri, 4),
+            "lmin":    round(lmin, 6),
+            "lmax":    round(lmax, 6),
+            "d12":     round(float(dist[0, 1]), 6),
+            "d13":     round(float(dist[0, 2]), 6),
+            "d23":     round(float(dist[1, 2]), 6),
+            "B_frac_12": round(float(qual[0, 1]), 4),
+            "B_frac_13": round(float(qual[0, 2]), 4),
+            "B_frac_23": round(float(qual[1, 2]), 4),
+        },
+        "genes": gene_stats,
+    }
+
+    if args.json:
+        print(json.dumps(info, indent=2))
+        return
+
+    # Human-readable output
+    print(f"surface:     {info['file']}")
+    print(f"schema:      v{info['schema_version']}  field_type={info['field_type']}  metric={info['metric']}")
+    if info["created_at"]:
+        print(f"created:     {info['created_at']}  host={info['hostname']}")
+    if info["hifuku_version"]:
+        print(f"hifuku:      {info['hifuku_version']}")
+    print(f"namespace:   {info['n_taxa']} taxa")
+    print(f"genes:       {info['n_genes']}  triplets: {info['n_triplets']}")
+    at = info["anchor_triangle"]
+    print(
+        f"triangle:    Q={at['Q']}  d12={at['d12']} d13={at['d13']} d23={at['d23']}"
+    )
+    print(
+        f"             B_frac 12={at['B_frac_12']} 13={at['B_frac_13']} 23={at['B_frac_23']}"
+    )
+    for gs in gene_stats:
+        print(
+            f"\ngene {gs['gene_index']}  {gs['label']}"
+            f"  ({gs['alignment_path'] or 'no path'})"
+        )
+        if gs["alignment_sha256"]:
+            print(f"  sha256:      {gs['alignment_sha256']}...")
+        print(
+            f"  samples:     {gs['n_samples']}"
+            f"  chains={gs['n_chains']} rounds={gs['n_rounds']} spr={gs['steps_per_round']}"
+            f"  acceptance={gs['acceptance_rate']}"
+        )
+        print(
+            f"  logL:        min={gs['logL_min']} mean={gs['logL_mean']} max={gs['logL_max']}"
+        )
+        print(
+            f"  bias:        v_now_max={gs['v_now_max']}  h={gs['h']}"
+            f"  kT={gs['kT']} delta_T={gs['delta_T']}"
+        )
+        conv_str = "YES" if gs["converged"] else "no"
+        print(
+            f"  convergence: {conv_str}  dF_max={gs['dF_max']}  trigger_round={gs['trigger_round']}"
+        )
+        print(
+            f"  planar:      fidelity={gs['planar_fidelity']}  off_chart={gs['off_chart_frac']}"
+        )
+        print(
+            f"  GDOP:        mean={gs['gdop_mean']} p50={gs['gdop_p50']} p90={gs['gdop_p90']}"
+        )
+        print(f"  exploration: ratio={gs['exploration_ratio']}")
+
+
+# ---------------------------------------------------------------------------
 # Argument parser
 
 def _build_parser() -> argparse.ArgumentParser:
@@ -531,9 +738,9 @@ def _build_parser() -> argparse.ArgumentParser:
     # --- inspect ---
     p_ins = sub.add_parser(
         "inspect",
-        help="print provenance and summary statistics from a field HDF5",
+        help="print provenance and summary statistics from a field or surface HDF5",
     )
-    p_ins.add_argument("field", help="field HDF5 file written by 'hifuku run'")
+    p_ins.add_argument("field", help="field or surface HDF5 written by 'hifuku run' or 'hifuku surface'")
     p_ins.add_argument(
         "--json", action="store_true",
         help="output as JSON instead of human-readable text",

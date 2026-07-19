@@ -1,5 +1,6 @@
 """
-Tests for the 'hifuku surface' CLI subcommand (Step C2).
+Tests for the 'hifuku surface' and 'hifuku inspect' CLI subcommands
+(Steps C2 and C3).
 
 Uses the same four-taxon FASTA fixtures as test_save_surface.py.
 All runs use minimal params (1 chain, 2 rounds, 3 steps, 4 probe steps,
@@ -11,6 +12,9 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
+
+import io
+import json
 
 from hifuku.cli import _build_parser, _resolve_labels
 from hifuku.surface import load_surface
@@ -255,3 +259,127 @@ class TestSurfaceCLI:
         with pytest.raises(SystemExit) as exc:
             args.func(args)
         assert exc.value.code == 1
+
+
+# ---------------------------------------------------------------------------
+# inspect tests for 2D surface files (Step C3)
+
+@pytest.fixture(scope="module")
+def surface_h5(fasta_dir, tmp_path_factory):
+    """A surface HDF5 produced by 'hifuku surface' for use across C3 tests."""
+    out = tmp_path_factory.mktemp("inspect_surface") / "surf.h5"
+    _run_surface_cmd(fasta_dir, out)
+    return out
+
+
+def _run_inspect_cmd(surface_h5, extra_args=None, capture=True):
+    """Run 'hifuku inspect' on a surface HDF5 and optionally capture stdout."""
+    parser = _build_parser()
+    argv = ["inspect", str(surface_h5)]
+    if extra_args:
+        argv.extend(extra_args)
+    args = parser.parse_args(argv)
+    if capture:
+        import sys
+        buf = io.StringIO()
+        old = sys.stdout
+        sys.stdout = buf
+        try:
+            args.func(args)
+        finally:
+            sys.stdout = old
+        return buf.getvalue()
+    args.func(args)
+    return ""
+
+
+class TestInspectSurface:
+    def test_json_parses(self, surface_h5):
+        out = _run_inspect_cmd(surface_h5, ["--json"])
+        data = json.loads(out)
+        assert isinstance(data, dict)
+
+    def test_json_gene_count(self, surface_h5):
+        out = _run_inspect_cmd(surface_h5, ["--json"])
+        data = json.loads(out)
+        assert data["n_genes"] == 3
+
+    def test_json_triplet_count(self, surface_h5):
+        out = _run_inspect_cmd(surface_h5, ["--json"])
+        data = json.loads(out)
+        assert data["n_triplets"] == 1
+
+    def test_json_gene_labels(self, surface_h5):
+        out = _run_inspect_cmd(surface_h5, ["--json"])
+        data = json.loads(out)
+        labels = [g["label"] for g in data["genes"]]
+        assert labels == ["geneA", "geneB", "geneC"]
+
+    def test_json_schema_version(self, surface_h5):
+        out = _run_inspect_cmd(surface_h5, ["--json"])
+        data = json.loads(out)
+        assert data["schema_version"] == 7
+
+    def test_json_field_type(self, surface_h5):
+        out = _run_inspect_cmd(surface_h5, ["--json"])
+        data = json.loads(out)
+        assert data["field_type"] == "2d"
+
+    def test_json_anchor_triangle_keys(self, surface_h5):
+        out = _run_inspect_cmd(surface_h5, ["--json"])
+        data = json.loads(out)
+        at = data["anchor_triangle"]
+        for key in ("Q", "d12", "d13", "d23", "B_frac_12", "B_frac_13", "B_frac_23"):
+            assert key in at
+
+    def test_json_per_gene_keys(self, surface_h5):
+        out = _run_inspect_cmd(surface_h5, ["--json"])
+        data = json.loads(out)
+        required = {
+            "n_samples", "acceptance_rate", "logL_min", "logL_mean", "logL_max",
+            "converged", "dF_max", "planar_fidelity", "off_chart_frac",
+            "gdop_mean", "gdop_p50", "gdop_p90", "exploration_ratio",
+        }
+        for gene in data["genes"]:
+            for k in required:
+                assert k in gene, f"missing key {k!r} in gene {gene['label']!r}"
+
+    def test_json_n_taxa(self, surface_h5):
+        out = _run_inspect_cmd(surface_h5, ["--json"])
+        data = json.loads(out)
+        assert data["n_taxa"] == 4
+
+    def test_json_off_chart_frac_in_range(self, surface_h5):
+        out = _run_inspect_cmd(surface_h5, ["--json"])
+        data = json.loads(out)
+        for gene in data["genes"]:
+            v = gene["off_chart_frac"]
+            assert v is None or 0.0 <= v <= 1.0
+
+    def test_json_acceptance_rate_in_range(self, surface_h5):
+        out = _run_inspect_cmd(surface_h5, ["--json"])
+        data = json.loads(out)
+        for gene in data["genes"]:
+            v = gene["acceptance_rate"]
+            assert v is None or 0.0 <= v <= 1.0
+
+    def test_text_output_contains_gene_labels(self, surface_h5):
+        out = _run_inspect_cmd(surface_h5)
+        for label in ("geneA", "geneB", "geneC"):
+            assert label in out
+
+    def test_text_output_contains_schema(self, surface_h5):
+        out = _run_inspect_cmd(surface_h5)
+        assert "v7" in out
+
+    def test_missing_file_raises(self, tmp_path):
+        parser = _build_parser()
+        args = parser.parse_args(["inspect", str(tmp_path / "nope.h5")])
+        with pytest.raises(Exception):
+            args.func(args)
+
+    def test_inspect_handles_2d_file(self, surface_h5):
+        # 'hifuku inspect' on a 2D surface file should route to the 2D path.
+        out = _run_inspect_cmd(surface_h5, ["--json"])
+        data = json.loads(out)
+        assert data["n_genes"] == 3

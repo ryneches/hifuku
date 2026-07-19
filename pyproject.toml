@@ -37,6 +37,7 @@ version-file = "src/hifuku/_version.py"
 packages = ["src/hifuku"]
 
 [tool.pytest.ini_options]
+pythonpath = ["src"]
 testpaths = ["tests"]
 markers = [
     "slow: marks tests as slow (deselect with '-m \"not slow\"')",
