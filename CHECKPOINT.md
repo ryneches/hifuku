@@ -149,16 +149,16 @@ last_tag: v0.8.0
 ## Phase 7 (2D CV) progress
 
 ```
-current step: D1
-next step:    D1
-last green:   C3 D-030 @ 709 pass
+current step: D2
+next step:    D2
+last green:   D1 D-031 @ 740 pass
 
 steps:
   0.1 done D-020   0.2 done D-021
   A1 done D-022   A2 done D-023   A3 done D-023
   B1 done D-024   B2 done D-025   B3 done D-026  B4 done D-027
   C1 done D-028  C2 done D-029  C3 done D-030
-  D1 todo  D2 todo  D3 todo  D4 todo
+  D1 done D-031  D2 todo  D3 todo  D4 todo
   E1 todo  E2 todo  E3 todo  E4 todo
 
 detours:

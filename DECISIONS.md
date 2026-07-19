@@ -655,4 +655,28 @@ Existing constants reused by the 2D path without modification: `GATE_CUM_FRAC`,
   expected larger distance. On some NJ branch-length configurations the buggy
   formula produces a positive-but-wrong value, causing an intermittent failure.
 - **Tests:** 14 new tests in `TestInspectSurface` (test_cli_surface.py), plus
-  `test_inspect_auto_dispatches_to_inspect_surface`. 710 total pass.
+  `test_inspect_handles_2d_file`. 710 total pass.
+
+## D-031 - Three-anchor GPU state: ChainTrees2D and fused B1/B2/B3 update (Step D1)
+
+- **What:** `ChainTrees2D` dataclass and `init_chain_trees_2d` added to
+  `chain_tree.py`; `update_nni_b3_device` added to `split_embedding.py`;
+  four 2D device functions added to `chain_tree.py`: `nni_device_2d`,
+  `branch_slide_device_2d`, `branch_scale_device_2d`, `spr_device_2d`.
+- **Layout:** B1, B2, B3 are separate float32 device arrays (M,) for
+  stride-1 coalesced access when all M chains update Bk in a single CUDA
+  kernel round (PLAN_2D_CV.md Section 4.7).  A remains float64 and is
+  anchor-independent; C1, C2, C3 are scalar float constants computed once
+  at initialization.
+- **Fused traversal:** `update_nni_b3_device` computes the split hash at
+  the rearranged node once, then performs three binary-search lookups (one
+  per anchor table), updating B1/B2/B3 and ref_len_by_node_k in a single
+  pass.  `spr_device_2d` similarly iterates over all non-root nodes once,
+  computing each split hash once and looking it up in all three anchor
+  tables.
+- **Felsenstein dominates:** at ~3300 patterns the Felsenstein cost per
+  step dwarfs the O(3n) fused B-update cost; the factor-of-3 relative to
+  the 1D path is free at any realistic tree size.
+- **Tests:** 30 new tests in `tests/test_chain_tree_2d.py` covering
+  initialization (C1/C2/C3 and B1/B2/B3 vs CPU oracle), NNI, slide, scale,
+  and SPR for all four move types.  740 total pass.

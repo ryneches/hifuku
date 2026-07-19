@@ -424,3 +424,59 @@ def update_nni_b_device(
     new_r = lookup_ref_len_device(h, ref_hashes, ref_lengths, n_ref)
     B[m] = B[m] + numba.float64(l_u) * (numba.float64(new_r) - numba.float64(old_r))
     ref_len_by_node[m, u] = new_r
+
+
+@cuda.jit(device=True)
+def update_nni_b3_device(
+    m: numba.int32,
+    u: numba.int32,
+    l_u: numba.float32,
+    B1,                     # float32 (M,)
+    B2,                     # float32 (M,)
+    B3,                     # float32 (M,)
+    ref_len_by_node_1,      # float32 (M, n_nodes)
+    ref_len_by_node_2,      # float32 (M, n_nodes)
+    ref_len_by_node_3,      # float32 (M, n_nodes)
+    left_child,             # int32   (M, n_nodes)
+    right_child,            # int32   (M, n_nodes)
+    d_ref_hashes_1,         # uint64  (n_ref,)
+    d_ref_lengths_1,        # float32 (n_ref,)
+    d_ref_hashes_2,         # uint64  (n_ref,)
+    d_ref_lengths_2,        # float32 (n_ref,)
+    d_ref_hashes_3,         # uint64  (n_ref,)
+    d_ref_lengths_3,        # float32 (n_ref,)
+    n_ref: numba.int32,
+    n_leaves: numba.int32,
+    leaf_global_idx,        # int32   (n_leaves,)
+):
+    """
+    Fused NNI B update for three CBS anchors.  Thread 0 only.
+
+    The split at node u changes after NNI; all other splits are unaffected.
+    Computes the clade hash at u once and looks it up in all three anchor
+    reference tables, updating B1, B2, B3 and ref_len_by_node_k in a single
+    pass.  Cost: one hash + three binary searches instead of three hashes.
+    """
+    h = clade_hash_device(u, m, left_child, right_child, n_leaves, leaf_global_idx)
+    l_u_f64 = numba.float64(l_u)
+
+    old_r1 = numba.float32(ref_len_by_node_1[m, u])
+    new_r1 = lookup_ref_len_device(h, d_ref_hashes_1, d_ref_lengths_1, n_ref)
+    B1[m] = numba.float32(
+        numba.float64(B1[m]) + l_u_f64 * (numba.float64(new_r1) - numba.float64(old_r1))
+    )
+    ref_len_by_node_1[m, u] = new_r1
+
+    old_r2 = numba.float32(ref_len_by_node_2[m, u])
+    new_r2 = lookup_ref_len_device(h, d_ref_hashes_2, d_ref_lengths_2, n_ref)
+    B2[m] = numba.float32(
+        numba.float64(B2[m]) + l_u_f64 * (numba.float64(new_r2) - numba.float64(old_r2))
+    )
+    ref_len_by_node_2[m, u] = new_r2
+
+    old_r3 = numba.float32(ref_len_by_node_3[m, u])
+    new_r3 = lookup_ref_len_device(h, d_ref_hashes_3, d_ref_lengths_3, n_ref)
+    B3[m] = numba.float32(
+        numba.float64(B3[m]) + l_u_f64 * (numba.float64(new_r3) - numba.float64(old_r3))
+    )
+    ref_len_by_node_3[m, u] = new_r3
