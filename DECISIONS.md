@@ -657,6 +657,17 @@ Existing constants reused by the 2D path without modification: `GATE_CUM_FRAC`,
 - **Tests:** 14 new tests in `TestInspectSurface` (test_cli_surface.py), plus
   `test_inspect_handles_2d_file`. 710 total pass.
 
+## D-034 - Wire GPU into 'hifuku surface' CLI (Step D4)
+
+- **What:** three edits to `cli.py`: removed the early-exit guard that rejected
+  `--device cuda`; added `device=args.device` to the `run_surface` call; updated
+  the `--device` help text to remove "cuda not yet implemented".
+  Replaced `test_device_cuda_exits` in `test_cli_surface.py` with
+  `test_device_cuda_runs_end_to_end` (skipped when CUDA is not available).
+- **Why:** D3 wired the GPU dispatch into `run_surface`; D4 is the single guard
+  removal that exposes it at the CLI.  No new logic was needed.
+- **Tests:** 789/789 pass.
+
 ## D-033 - GPU 2D metadynamics loop: kstep_kernel_2d and _run_surface_gpu (Step D3)
 
 - **What:** `src/hifuku/gpu_surface.py` (new file) — `kstep_kernel_2d_dna` and

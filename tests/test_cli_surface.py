@@ -245,20 +245,31 @@ class TestSurfaceCLI:
             args.func(args)
         assert exc.value.code == 1
 
-    def test_device_cuda_exits(self, fasta_dir, tmp_path):
+    def test_device_cuda_runs_end_to_end(self, fasta_dir, tmp_path):
+        """--device cuda must run without error when CUDA is available."""
+        try:
+            from numba import cuda as _cuda
+            if not _cuda.is_available():
+                pytest.skip("CUDA not available")
+        except Exception:
+            pytest.skip("CUDA not available")
+        from hifuku.surface import load_surface
+        out = tmp_path / "surf_cuda.h5"
         parser = _build_parser()
         fa = str(fasta_dir / "geneA.fasta")
         fb = str(fasta_dir / "geneB.fasta")
         fc = str(fasta_dir / "geneC.fasta")
         args = parser.parse_args([
-            "surface", fa, fb, fc, str(tmp_path / "out.h5"),
+            "surface", fa, fb, fc, str(out),
             "--device", "cuda",
-            "--n-chains", "1", "--n-rounds", "2", "--steps-per-round", "3",
+            "--n-chains", "2", "--n-rounds", "2", "--steps-per-round", "3",
             "--n-probe", "4", "--n-max", "8",
         ])
-        with pytest.raises(SystemExit) as exc:
-            args.func(args)
-        assert exc.value.code == 1
+        args.func(args)
+        assert out.exists()
+        surfs, meta = load_surface(out)
+        assert len(surfs) == 3
+        assert surfs[0].n_chains == 2
 
 
 # ---------------------------------------------------------------------------

@@ -255,14 +255,6 @@ def _cmd_surface(args: argparse.Namespace) -> None:
     from hifuku.surface import _set_glidx, run_surface, save_surface
     from hifuku.taxa import TaxonTable
 
-    if args.device == "cuda":
-        print(
-            "error: --device cuda not yet implemented for 'surface' "
-            "(Phase D); use --device cpu",
-            file=sys.stderr,
-        )
-        sys.exit(1)
-
     paths = args.alignments
     if len(paths) < 3:
         print(
@@ -353,6 +345,7 @@ def _cmd_surface(args: argparse.Namespace) -> None:
         kT=args.kbt,
         delta_T=args.delta_t,
         membrane_tension=args.membrane_tension,
+        device=args.device,
     )
 
     # Save
@@ -685,7 +678,7 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     p_sur.add_argument(
         "--device", choices=["cpu", "cuda"], default="cpu",
-        help="compute device: cpu (default); cuda not yet implemented",
+        help="compute device: cpu (default) or cuda",
     )
     p_sur.add_argument(
         "--model", choices=["jc69", "wag", "lg", "jtt"], default=None,
