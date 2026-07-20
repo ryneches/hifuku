@@ -142,16 +142,15 @@ known_issues:
     metadynamics cannot push chains beyond s~0.5 for this gene; free energy reconstruction
     for geneB is effectively unweighted. More rounds or a rescaled s coordinate may help.
 
-last_tag: v0.8.0
+last_tag: v0.11.0
 
 ---
 
 ## Phase 7 (2D CV) progress
 
 ```
-current step: E1
-next step:    E1
-last green:   D4 D-034 @ 789 pass
+current step: COMPLETE
+last green:   E4 @ 835 pass (v0.11.0)
 
 steps:
   0.1 done D-020   0.2 done D-021
@@ -159,7 +158,7 @@ steps:
   B1 done D-024   B2 done D-025   B3 done D-026  B4 done D-027
   C1 done D-028  C2 done D-029  C3 done D-030
   D1 done D-031  D2 done D-032  D3 done D-033  D4 done D-034
-  E1 todo  E2 todo  E3 todo  E4 todo
+  E1 done  E2 done D-035  E3 done  E4 done
 
 detours:
   D-006/D-007 deprecation: eliminated fragile arange(n_nodes-2,n_leaves-1,-1)

@@ -54,6 +54,7 @@ nav:
     - Field Assembly: api/field.md
   - Theory:
     - theory/index.md
+    - 2D Collective Variable: theory/2d_cv.md
     - Phylogenetic Foundations:
       - Felsenstein 1981: theory/literature/felsenstein1981.md
       - Tavaré 1986: theory/literature/tavare1986.md

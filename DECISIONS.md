@@ -717,6 +717,26 @@ Existing constants reused by the 2D path without modification: `GATE_CUM_FRAC`,
   multiply-xor logic so CPU and GPU hash tables are consistent.
 - **Tests:** 18/18 `TestKernelParticleGPU` pass; 758 total pass.
 
+## D-035 - Offline analysis module: analysis2d (Step E2)
+
+- **What:** new module `src/hifuku/analysis2d.py` with two public functions:
+  `movie_frames(surface, n_grid)` and `final_free_energy(surface, n_grid, bandwidth)`.
+- **movie_frames:** reconstructs a `KernelParticleSurface` from each stored
+  `bias_round_positions` / `bias_round_weights` snapshot and evaluates
+  F = -(gamma/(gamma-1)) * V on a fixed (n_grid, n_grid) grid.  Returns a
+  masked array; cells with V == 0 (no kernel support) and cells outside the
+  simplex (lambda1 + lambda2 > 1) are masked.  Frame count is n_rounds + 1.
+- **final_free_energy:** uses `scipy.stats.gaussian_kde` with per-sample
+  Tiwary-Parrinello weights w_j = exp(v_now_j / kT), not the SPH W kernel,
+  so the two estimates are produced by independent methods.  Scott's rule is
+  the default bandwidth; a singular-covariance fallback (h = 0.15) handles
+  heavily-converged runs where TP weights concentrate on a small subset of
+  samples, collapsing the weighted covariance matrix.
+- **Grid constant:** `DEFAULT_MOVIE_N_GRID = 64` added to `constants.py`;
+  both functions accept `n_grid` to override it.
+- **No run-loop changes:** both functions read from a completed
+  `LikelihoodSurface` and write nothing back; they are pure offline utilities.
+
 ## D-031 - Three-anchor GPU state: ChainTrees2D and fused B1/B2/B3 update (Step D1)
 
 - **What:** `ChainTrees2D` dataclass and `init_chain_trees_2d` added to

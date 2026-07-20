@@ -495,3 +495,6 @@ DEFAULT_N_PARTICLES: int = 256
 # ---- 2D CV: anchor validation thresholds ----
 B_FRAC_THRESHOLD: float = 0.35
 ANCHOR_Q_MIN: float = 0.05
+
+# ---- 2D CV: offline analysis ----
+DEFAULT_MOVIE_N_GRID: int = 64  # grid resolution for movie_frames and final_free_energy
