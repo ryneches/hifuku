@@ -49,9 +49,51 @@ from __future__ import annotations
 import math
 from typing import Iterator
 
+import numba
 import numpy as np
+from numba import cuda
 
 from hifuku.constants import DEFAULT_N_PARTICLES
+
+# INT32_MIN — sentinel for empty slots in the GPU open-addressed hash table.
+_HASH_EMPTY: int = -2147483648
+
+
+def _next_pow2(n: int) -> int:
+    """Smallest power of 2 >= n (n >= 1)."""
+    p = 1
+    while p < n:
+        p <<= 1
+    return p
+
+
+@numba.jit(nopython=True)
+def _fill_hash_table_jit(sorted_ix, sorted_iy, sorted_key, hash_ix, hash_iy, hash_start, hash_count):
+    """Fill open-addressed hash table from sorted cell arrays.
+
+    Runs in numba nopython mode so uint32 multiply-xor arithmetic wraps
+    correctly without Python object overhead or OverflowError.
+    """
+    N_max = sorted_ix.shape[0]
+    EMPTY = np.int32(-2147483648)
+    mask = np.uint32(hash_ix.shape[0] - 1)
+    i = 0
+    while i < N_max:
+        k0 = sorted_key[i]
+        j = i + 1
+        while j < N_max and sorted_key[j] == k0:
+            j += 1
+        cx = sorted_ix[i]
+        cy = sorted_iy[i]
+        h_val = np.uint32(cx) * np.uint32(2654435761) ^ np.uint32(cy) * np.uint32(2246822519)
+        slot = np.int32(h_val & mask)
+        while hash_ix[slot] != EMPTY:
+            slot = np.int32(np.uint32(slot + np.int32(1)) & mask)
+        hash_ix[slot] = cx
+        hash_iy[slot] = cy
+        hash_start[slot] = np.int32(i)
+        hash_count[slot] = np.int32(j - i)
+        i = j
 
 
 class KernelParticleSurface:
@@ -274,3 +316,210 @@ class KernelParticleSurface:
             do not affect the returned arrays.
         """
         return self._positions.copy(), self._weights.copy(), self._h
+
+
+# ---------------------------------------------------------------------------
+# GPU spatial hash — built on the CPU, uploaded once per round
+#
+# Layout: open-addressed hash table with linear probing.
+# Table size N_hash = next power of 2 >= 2 * N_max → load factor <= 0.5.
+# Particles are sorted into a compact array; each occupied hash slot points
+# into that array via (start, count).  Empty slots are marked with
+# _HASH_EMPTY in hash_ix.  All arrays are int32 / float32 for GPU alignment.
+#
+# CPU builds the hash after each round's deposits and pushes the five arrays:
+#   sorted_idx  int32 (N_max,)   — particle indices sorted by cell key
+#   hash_ix     int32 (N_hash,)  — cell x-index for each slot (_HASH_EMPTY = empty)
+#   hash_iy     int32 (N_hash,)  — cell y-index for each slot
+#   hash_start  int32 (N_hash,)  — start in sorted_idx for this cell's particles
+#   hash_count  int32 (N_hash,)  — number of particles in this cell
+#
+# Ref: monaghan1992sph (SPH kernel and neighbor search).
+
+
+def build_particle_hash(
+    positions: np.ndarray,
+    h: float,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """
+    Build sorted cell list and open-addressed hash table for GPU evaluation.
+
+    Parameters
+    ----------
+    positions : np.ndarray, shape (N_max, 2), float32 or float64
+        Current particle positions in (lambda1, lambda2) coordinates.
+    h : float
+        Support radius (smoothing length; cell size = h).
+
+    Returns
+    -------
+    sorted_idx : int32 (N_max,)
+        Particle indices in cell-sorted order.
+    hash_ix : int32 (N_hash,)
+        x-index of the cell occupying each hash slot; _HASH_EMPTY if empty.
+    hash_iy : int32 (N_hash,)
+        y-index of the cell occupying each hash slot.
+    hash_start : int32 (N_hash,)
+        Start offset into sorted_idx for the cell at each slot.
+    hash_count : int32 (N_hash,)
+        Number of particles in the cell at each slot.
+
+    Notes
+    -----
+    N_hash = next power of 2 >= 2 * N_max so load factor <= 0.5.  The hash
+    function is a standard multiply-xor hash on the two integer cell indices.
+    """
+    N_max = len(positions)
+    N_hash = _next_pow2(2 * max(N_max, 1))
+    h_inv = 1.0 / h
+
+    # Cell index for each particle
+    ix = np.floor(positions[:, 0] * h_inv).astype(np.int32)
+    iy = np.floor(positions[:, 1] * h_inv).astype(np.int32)
+
+    # Perfect 64-bit bijection: upper 32 bits = ix, lower 32 bits = iy (uint reinterpret).
+    # Encoding ix * 2^32 | (iy & 0xFFFFFFFF) is unique for any int32 pair.
+    cell_key = (ix.astype(np.int64) << 32) | (iy.astype(np.int64) & np.int64(0xFFFFFFFF))
+    order = np.argsort(cell_key, kind="stable")
+    sorted_idx = order.astype(np.int32)
+    sorted_ix = ix[order]
+    sorted_iy = iy[order]
+    sorted_key = cell_key[order]
+
+    hash_ix = np.full(N_hash, np.int32(_HASH_EMPTY), dtype=np.int32)
+    hash_iy = np.zeros(N_hash, dtype=np.int32)
+    hash_start = np.zeros(N_hash, dtype=np.int32)
+    hash_count = np.zeros(N_hash, dtype=np.int32)
+
+    _fill_hash_table_jit(sorted_ix, sorted_iy, sorted_key, hash_ix, hash_iy, hash_start, hash_count)
+
+    return sorted_idx, hash_ix, hash_iy, hash_start, hash_count
+
+
+# ---------------------------------------------------------------------------
+# GPU device functions
+
+@cuda.jit(device=True)
+def _W_kernel_device(q: numba.float32, C: numba.float32) -> numba.float32:
+    """SPH cubic B-spline kernel value at reduced distance q = r/h."""
+    if q >= numba.float32(1.0):
+        return numba.float32(0.0)
+    if q < numba.float32(0.5):
+        return C * (numba.float32(1.0) - numba.float32(6.0) * q * q + numba.float32(6.0) * q * q * q)
+    v = numba.float32(1.0) - q
+    return C * numba.float32(2.0) * v * v * v
+
+
+@cuda.jit(device=True)
+def _cell_hash_device(ix: numba.int32, iy: numba.int32) -> numba.uint32:
+    """Multiply-xor hash of 2D cell index; same formula as build_particle_hash."""
+    return (
+        numba.uint32(ix) * numba.uint32(2654435761)
+        ^ numba.uint32(iy) * numba.uint32(2246822519)
+    )
+
+
+@cuda.jit(device=True)
+def evaluate_device(
+    qx: numba.float32,
+    qy: numba.float32,
+    positions,       # float32 (N_max, 2)
+    weights,         # float32 (N_max,)
+    h: numba.float32,
+    C: numba.float32,
+    sorted_idx,      # int32   (N_max,)
+    hash_ix,         # int32   (N_hash,)
+    hash_iy,         # int32   (N_hash,)
+    hash_start,      # int32   (N_hash,)
+    hash_count,      # int32   (N_hash,)
+    N_hash: numba.int32,
+) -> numba.float64:
+    """
+    Evaluate the kernel particle bias V at 2D query (qx, qy).
+
+    Uses the GPU spatial hash to find only the particles within one cell
+    radius (the 3x3 neighborhood), giving O(1) expected cost.  All threads
+    may call this; no shared state is written.
+
+    Parameters
+    ----------
+    qx, qy    : query coordinates in (lambda1, lambda2) chart
+    positions : float32 (N_max, 2) — particle positions
+    weights   : float32 (N_max,)  — accumulated particle weights
+    h         : support radius (smoothing length)
+    C         : normalization constant 40 / (7 * pi * h^2)
+    sorted_idx, hash_ix, hash_iy, hash_start, hash_count : GPU hash arrays
+    N_hash    : hash table size (power of 2)
+
+    Returns
+    -------
+    float64 bias V(qx, qy)
+    """
+    h_inv = numba.float32(1.0) / h
+    ix_q = numba.int32(math.floor(numba.float64(qx) * numba.float64(h_inv)))
+    iy_q = numba.int32(math.floor(numba.float64(qy) * numba.float64(h_inv)))
+    mask = numba.uint32(N_hash - numba.int32(1))
+    EMPTY = numba.int32(-2147483648)
+    V = numba.float64(0.0)
+
+    for dx in range(-1, 2):
+        for dy in range(-1, 2):
+            tx = numba.int32(ix_q + numba.int32(dx))
+            ty = numba.int32(iy_q + numba.int32(dy))
+            slot = numba.int32(_cell_hash_device(tx, ty) & mask)
+            # Linear probe until we find the cell or an empty slot
+            while True:
+                slot_ix = numba.int32(hash_ix[slot])
+                if slot_ix == EMPTY:
+                    break
+                if slot_ix == tx and numba.int32(hash_iy[slot]) == ty:
+                    start = numba.int32(hash_start[slot])
+                    count = numba.int32(hash_count[slot])
+                    for k in range(count):
+                        p = numba.int32(sorted_idx[start + k])
+                        dx_p = qx - numba.float32(positions[p, 0])
+                        dy_p = qy - numba.float32(positions[p, 1])
+                        r = numba.float32(math.sqrt(
+                            numba.float64(dx_p) * numba.float64(dx_p)
+                            + numba.float64(dy_p) * numba.float64(dy_p)
+                        ))
+                        q = r * h_inv
+                        if q < numba.float32(1.0):
+                            V += (
+                                numba.float64(weights[p])
+                                * numba.float64(_W_kernel_device(q, C))
+                            )
+                    break
+                slot = numba.int32(numba.uint32(slot + numba.int32(1)) & mask)
+
+    return V
+
+
+@cuda.jit
+def evaluate_batch_kernel(
+    queries,     # float32 (N_queries, 2)
+    positions,   # float32 (N_max, 2)
+    weights,     # float32 (N_max,)
+    h_arr,       # float32 (1,) — h and C passed as 1-element arrays so numba
+    C_arr,       # float32 (1,)   can infer scalar device types
+    sorted_idx,  # int32   (N_max,)
+    hash_ix,     # int32   (N_hash,)
+    hash_iy,     # int32   (N_hash,)
+    hash_start,  # int32   (N_hash,)
+    hash_count,  # int32   (N_hash,)
+    N_hash_arr,  # int32   (1,)
+    out,         # float64 (N_queries,)
+):
+    """One thread per query point; evaluate V at each query."""
+    i = cuda.grid(1)
+    if i >= len(queries):
+        return
+    out[i] = evaluate_device(
+        numba.float32(queries[i, 0]),
+        numba.float32(queries[i, 1]),
+        positions, weights,
+        numba.float32(h_arr[0]),
+        numba.float32(C_arr[0]),
+        sorted_idx, hash_ix, hash_iy, hash_start, hash_count,
+        numba.int32(N_hash_arr[0]),
+    )

@@ -657,6 +657,24 @@ Existing constants reused by the 2D path without modification: `GATE_CUM_FRAC`,
 - **Tests:** 14 new tests in `TestInspectSurface` (test_cli_surface.py), plus
   `test_inspect_handles_2d_file`. 710 total pass.
 
+## D-032 - GPU kernel particle hash: numba-jitted builder (Step D2)
+
+- **What:** `build_particle_hash` in `kernel_particle.py` now delegates the
+  hash-insertion loop to `_fill_hash_table_jit`, a `@numba.jit(nopython=True)`
+  function.  The numpy argsort step remains unchanged (already vectorized).
+- **Why:** Python-level multiply-xor hash arithmetic raised `OverflowError` for
+  negative cell indices (e.g. `np.uint32(-1)`), and even after masking with
+  `& 0xFFFFFFFF` still boxed every scalar through Python objects.  In numba
+  nopython mode `np.uint32(cx) * np.uint32(2654435761)` wraps as C uint32 with
+  no boxing and no exceptions.
+- **Cell key:** upgraded from `ix * 65536 + iy` to the perfect 64-bit bijection
+  `(ix << 32) | (iy & 0xFFFFFFFF)`, eliminating the theoretical (0, 65536) vs
+  (1, 0) collision for extreme cell indices.
+- **GPU device function unchanged:** `_cell_hash_device` already used the
+  correct `numba.uint32` arithmetic; `_fill_hash_table_jit` uses identical
+  multiply-xor logic so CPU and GPU hash tables are consistent.
+- **Tests:** 18/18 `TestKernelParticleGPU` pass; 758 total pass.
+
 ## D-031 - Three-anchor GPU state: ChainTrees2D and fused B1/B2/B3 update (Step D1)
 
 - **What:** `ChainTrees2D` dataclass and `init_chain_trees_2d` added to

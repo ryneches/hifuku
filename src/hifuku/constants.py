@@ -370,6 +370,8 @@ DEFAULT_N_PARTICLES : int = 256
     N_max particles are seeded from the probe cloud at initialization (weights
     zero); the budget never changes during a run (no growth phase).  Deposits
     reclaim the flattest particle and reinsert at the deposit location.
+    The GPU hash table size is derived automatically as the next power of 2
+    >= 2 * N_max (load factor <= 0.5).
     Used in: kernel_particle.py, surface.py.
 
 ---------------------------------------------------------------------
