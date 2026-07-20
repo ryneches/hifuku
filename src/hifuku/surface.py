@@ -38,6 +38,7 @@ from hifuku.constants import (
     DEFAULT_N_ROUNDS,
     DEFAULT_SCALE_WIDTH,
     DEFAULT_SIGMA_SLIDE,
+    _N_THREADS as _CUDA_BLOCK_SIZE,
     _NNI_THRESH,
     _SPR_THRESH,
     _SLIDE_THRESH,
@@ -599,6 +600,266 @@ def _run_surface_cpu(
     )
 
 
+def _precompute_triangle_arrays(
+    triangle: AnchorTriangle,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """
+    Precompute anchor geometry for the GPU barycentric device function.
+
+    The trilateration system (PLAN_2D_CV.md Section 4.3) solves for in-plane
+    position X from three squared CBS distances by canceling |X|^2:
+
+        2 (P2 - P1)^T X = (|P2|^2 - |P1|^2) - (s2^2 - s1^2)    [row 0 of A_mat]
+        2 (P3 - P1)^T X = (|P3|^2 - |P1|^2) - (s3^2 - s1^2)    [row 1 of A_mat]
+
+    A_mat is the 2x2 coefficient matrix on the left.  A_inv = A_mat^{-1} and the
+    constant rhs_off = [|P2|^2 - |P1|^2, |P3|^2 - |P1|^2] are precomputed here
+    so that the GPU device function needs only two dot products and one solve.
+
+    The barycentric step solves [P1-P3 | P2-P3] lam12 = X - P3 for lam12.
+    Mbary_inv is the row-major inverse of that column-stacked matrix.
+
+    Returns
+    -------
+    A_inv     : float64 (4,) row-major A_mat^{-1}
+    Mbary_inv : float64 (4,) row-major barycentric matrix inverse
+    rhs_off   : float64 (2,) constant RHS offsets
+    P3        : float64 (2,) anchor P3 position
+    """
+    P1, P2, P3 = triangle.P1, triangle.P2, triangle.P3
+    A_mat = 2.0 * np.array([P2 - P1, P3 - P1])      # (2, 2)
+    A_inv = np.linalg.inv(A_mat).ravel().astype(np.float64)
+    rhs_off = np.array([
+        float(np.dot(P2, P2) - np.dot(P1, P1)),
+        float(np.dot(P3, P3) - np.dot(P1, P1)),
+    ], dtype=np.float64)
+    M_bary = np.column_stack([P1 - P3, P2 - P3])    # (2, 2), columns are P1-P3 and P2-P3
+    Mbary_inv = np.linalg.inv(M_bary).ravel().astype(np.float64)
+    p3_arr = P3.astype(np.float64).copy()
+    return A_inv, Mbary_inv, rhs_off, p3_arr
+
+
+def _run_surface_gpu(
+    r1: HifukuTree,
+    r2: HifukuTree,
+    r3: HifukuTree,
+    alignment,
+    model,
+    start_tree: HifukuTree,
+    surface: KernelParticleSurface,
+    triangle: AnchorTriangle,
+    taxon_table: TaxonTable,
+    n_chains: int = 2,
+    n_rounds: int = DEFAULT_N_ROUNDS,
+    steps_per_round: int = DEFAULT_K,
+    seed: int = 0,
+    kT: float = DEFAULT_KBT,
+    delta_T: float = DEFAULT_DELTA_T,
+    w: float = 1.0,
+    sigma_slide: float = DEFAULT_SIGMA_SLIDE,
+    scale_width: float = DEFAULT_SCALE_WIDTH,
+) -> LikelihoodSurface:
+    """
+    GPU 2D well-tempered metadynamics loop for one MSA (device='cuda' path).
+
+    Mirrors _run_surface_cpu with the following structural differences:
+
+    - All n_chains MCMC chains run in parallel (one CUDA block per chain,
+      _CUDA_BLOCK_SIZE GPU threads per block for Felsenstein parallelism).
+    - The bias surface is a read-only snapshot for each round; deposits are
+      batched after each round sync (M * K deposits per round, step-major
+      order matching the CPU path).
+    - Anchor geometry (A_inv, Mbary_inv, rhs_off, P3) is precomputed once
+      and uploaded as small float64 device arrays.
+    - CBS constants C1, C2, C3 come from the ChainTrees2D object; they are
+      anchor-independent scalars.
+
+    Parameters and return value are identical to _run_surface_cpu.
+    """
+    from numba import cuda
+    from hifuku.chain_tree import init_chain_trees_2d
+    from hifuku.gpu_surface import kstep_kernel_2d_dna, kstep_kernel_2d_aa
+    from hifuku.kernel_particle import build_particle_hash
+
+    M = n_chains
+    K = steps_per_round
+    n_total = M * n_rounds * K
+
+    _set_glidx(start_tree, taxon_table)
+    ct = init_chain_trees_2d(
+        [start_tree] * M,
+        anchor_ref1=r1,
+        anchor_ref2=r2,
+        anchor_ref3=r3,
+        global_seed=seed,
+        alignment=alignment,
+        model=model,
+    )
+    n_nodes = ct.n_nodes
+    n_leaves = ct.n_leaves
+    n_internal = ct.n_internal
+    n_patterns = ct.n_patterns
+    n_ref = ct.n_ref
+    is_dna = alignment.seq_type == "DNA"
+    kstep_fn = kstep_kernel_2d_dna if is_dna else kstep_kernel_2d_aa
+
+    # Anchor geometry device arrays
+    A_inv, Mbary_inv, rhs_off, P3_arr = _precompute_triangle_arrays(triangle)
+    d_A_inv = cuda.to_device(A_inv)
+    d_Mbary_inv = cuda.to_device(Mbary_inv)
+    d_rhs_off = cuda.to_device(rhs_off)
+    d_P3 = cuda.to_device(P3_arr)
+
+    # Model device arrays
+    d_model_U = cuda.to_device(model.U.astype(np.float64))
+    d_model_eigvals = cuda.to_device(model.eigvals.astype(np.float64))
+    d_model_inv_sqrt_pi = cuda.to_device(model.inv_sqrt_pi.astype(np.float64))
+    d_model_sqrt_pi = cuda.to_device(model.sqrt_pi.astype(np.float64))
+    d_freqs = cuda.to_device(model.freqs.astype(np.float64))
+    d_weights = cuda.to_device(alignment.weights.astype(np.float64))
+
+    # Per-round output device arrays
+    d_out_lam1 = cuda.device_array((M, K), dtype=np.float64)
+    d_out_lam2 = cuda.device_array((M, K), dtype=np.float64)
+    d_out_z = cuda.device_array((M, K), dtype=np.float64)
+    d_out_vn = cuda.device_array((M, K), dtype=np.float64)
+    d_out_logL = cuda.device_array((M, K), dtype=np.float64)
+    d_out_acc = cuda.device_array((M, K), dtype=np.int32)
+    d_move_accept = cuda.to_device(np.zeros((M, 4), dtype=np.int32))
+    d_move_total = cuda.to_device(np.zeros((M, 4), dtype=np.int32))
+
+    # Host output arrays
+    lam1_arr = np.empty(n_total, dtype=np.float64)
+    lam2_arr = np.empty(n_total, dtype=np.float64)
+    z_arr = np.empty(n_total, dtype=np.float64)
+    v_arr = np.empty(n_total, dtype=np.float64)
+    logL_arr = np.empty(n_total, dtype=np.float64)
+    acc_arr = np.empty(n_total, dtype=bool)
+    cid_arr = np.empty(n_total, dtype=np.int32)
+
+    N_max = surface.N_max
+    snap_pos = np.empty((n_rounds + 1, N_max, 2), dtype=np.float64)
+    snap_wts = np.empty((n_rounds + 1, N_max), dtype=np.float64)
+
+    # CBS anchor constants (anchor-independent scalar A; per-anchor C_k)
+    C1_ref = np.float64(ct.C1)
+    C2_ref = np.float64(ct.C2)
+    C3_ref = np.float64(ct.C3)
+
+    # SPH surface constants (read-only; h and normalization constant)
+    C_sph = np.float32(40.0 / (7.0 * math.pi * surface.h ** 2))
+    d_h_arr = cuda.to_device(np.array([np.float32(surface.h)], dtype=np.float32))
+    d_C_arr = cuda.to_device(np.array([C_sph], dtype=np.float32))
+
+    # step-major chain IDs for one round: (step=0, ci=0..M-1), (step=1, ci=0..M-1), ...
+    round_cids = np.tile(np.arange(M, dtype=np.int32), K)
+
+    global_idx = 0
+
+    for r in range(n_rounds):
+        # Snapshot bias surface state before this round
+        pos_r, wts_r, _ = surface.snapshot()
+        snap_pos[r] = pos_r
+        snap_wts[r] = wts_r
+
+        # Build GPU hash from current surface (float32 positions)
+        pos_f32 = surface.positions.astype(np.float32)
+        wts_f32 = surface.weights.astype(np.float32)
+        s_idx, h_ix, h_iy, h_start, h_count = build_particle_hash(
+            pos_f32, float(surface.h)
+        )
+        N_hash = len(h_ix)
+        d_pos = cuda.to_device(pos_f32)
+        d_wts = cuda.to_device(wts_f32)
+        d_sidx = cuda.to_device(s_idx)
+        d_hix = cuda.to_device(h_ix)
+        d_hiy = cuda.to_device(h_iy)
+        d_hstart = cuda.to_device(h_start)
+        d_hcount = cuda.to_device(h_count)
+        d_nhash = cuda.to_device(np.array([N_hash], dtype=np.int32))
+
+        # Launch: M CUDA blocks (one per chain), _CUDA_BLOCK_SIZE GPU threads each
+        kstep_fn[M, _CUDA_BLOCK_SIZE](
+            ct.parent, ct.left_child, ct.right_child, ct.edge_len,
+            ct.node_order, ct.node_order_pos, ct.subtree_leaf_cnt,
+            ct.A, ct.B1, ct.B2, ct.B3, ct.rng_state,
+            ct.ref_len_by_node_1, ct.ref_len_by_node_2, ct.ref_len_by_node_3,
+            ct.d_ref_hashes_1, ct.d_ref_lengths_1,
+            ct.d_ref_hashes_2, ct.d_ref_lengths_2,
+            ct.d_ref_hashes_3, ct.d_ref_lengths_3,
+            ct.partials, ct.P_mat, ct.log_scale, ct.log_L,
+            ct.scratch, ct.scratch_log_scale, ct.proposal_log_L,
+            ct.save_parent, ct.save_lc, ct.save_rc, ct.save_edge_len,
+            ct.save_rln_1, ct.save_rln_2, ct.save_rln_3,
+            ct.save_A, ct.save_B1, ct.save_B2, ct.save_B3,
+            ct.save_P_mat_row,
+            ct.leaf_global_idx,
+            d_model_U, d_model_eigvals, d_model_inv_sqrt_pi, d_model_sqrt_pi,
+            d_freqs, d_weights,
+            d_pos, d_wts, d_h_arr, d_C_arr,
+            d_sidx, d_hix, d_hiy, d_hstart, d_hcount, d_nhash,
+            d_A_inv, d_Mbary_inv, d_rhs_off, d_P3,
+            C1_ref, C2_ref, C3_ref,
+            d_out_lam1, d_out_lam2, d_out_z, d_out_vn, d_out_logL, d_out_acc,
+            d_move_accept, d_move_total,
+            np.int32(K), np.int32(n_leaves), np.int32(n_nodes),
+            np.int32(n_internal), np.int32(n_patterns), np.int32(n_ref),
+            np.float64(sigma_slide), np.float64(scale_width),
+            np.float64(delta_T), np.float64(kT),
+        )
+        cuda.synchronize()
+
+        # Download per-round outputs
+        h_lam1 = d_out_lam1.copy_to_host()   # (M, K)
+        h_lam2 = d_out_lam2.copy_to_host()
+        h_z = d_out_z.copy_to_host()
+        h_vn = d_out_vn.copy_to_host()
+        h_logL = d_out_logL.copy_to_host()
+        h_acc = d_out_acc.copy_to_host()
+
+        # Flatten step-major: (M, K).T.reshape(-1) = (K*M,) with step 0 all chains first
+        n_r = K * M
+        lam1_arr[global_idx:global_idx + n_r] = h_lam1.T.reshape(-1)
+        lam2_arr[global_idx:global_idx + n_r] = h_lam2.T.reshape(-1)
+        z_arr[global_idx:global_idx + n_r] = h_z.T.reshape(-1)
+        v_arr[global_idx:global_idx + n_r] = h_vn.T.reshape(-1)
+        logL_arr[global_idx:global_idx + n_r] = h_logL.T.reshape(-1)
+        acc_arr[global_idx:global_idx + n_r] = h_acc.T.reshape(-1).astype(bool)
+        cid_arr[global_idx:global_idx + n_r] = round_cids
+        global_idx += n_r
+
+        # CPU deposits: step-major order matching _run_surface_cpu
+        for step in range(K):
+            for m in range(M):
+                lam_pos = np.array([h_lam1[m, step], h_lam2[m, step]])
+                v_now = float(h_vn[m, step])
+                surface.deposit(lam_pos, w * math.exp(-v_now / delta_T))
+
+    # Final snapshot after all rounds
+    pos_f, wts_f, _ = surface.snapshot()
+    snap_pos[n_rounds] = pos_f
+    snap_wts[n_rounds] = wts_f
+
+    return LikelihoodSurface(
+        lambda1=lam1_arr,
+        lambda2=lam2_arr,
+        z_residual=z_arr,
+        v_now=v_arr,
+        logL=logL_arr,
+        accepted=acc_arr,
+        chain_id=cid_arr,
+        bias_round_positions=snap_pos,
+        bias_round_weights=snap_wts,
+        h=surface.h,
+        n_chains=M,
+        n_rounds=n_rounds,
+        steps_per_round=K,
+        seed=seed,
+        kT=kT,
+        delta_T=delta_T,
+    )
+
+
 def run_surface(
     r1: HifukuTree,
     r2: HifukuTree,
@@ -623,6 +884,7 @@ def run_surface(
     sigma_slide: float = DEFAULT_SIGMA_SLIDE,
     scale_width: float = DEFAULT_SCALE_WIDTH,
     membrane_tension: float = BIAS_MEMBRANE_TENSION,
+    device: str = "cpu",
 ) -> tuple[list[LikelihoodSurface], ProbeResult]:
     """
     Convenience wrapper: build the coordinate system and run one calculation per MSA.
@@ -689,6 +951,11 @@ def run_surface(
         Base deposit height (default 1.0).
     sigma_slide, scale_width : float
         Proposal widths.
+    device : str
+        Compute device: ``'cpu'`` (default, permanent reference path) or
+        ``'cuda'`` (GPU path via kstep_kernel_2d_dna / kstep_kernel_2d_aa).
+        When ``'cuda'``, ``metric`` is ignored (the GPU path uses the CBS
+        metric hardcoded in ChainTrees2D).
 
     Returns
     -------
@@ -696,6 +963,9 @@ def run_surface(
         ``surfaces[k]`` is the likelihood surface for alignments[k].
         ``probe_result`` contains the shared probe cloud statistics.
     """
+    if device not in ("cpu", "cuda"):
+        raise ValueError(f"device must be 'cpu' or 'cuda', got {device!r}")
+
     p_alns = probe_alignments if probe_alignments is not None else alignments
     p_mods = probe_models if probe_models is not None else models
 
@@ -708,6 +978,8 @@ def run_surface(
         sigma_slide=sigma_slide, scale_width=scale_width,
     )
 
+    run_fn = _run_surface_cpu if device == "cpu" else _run_surface_gpu
+
     surfaces: list[LikelihoodSurface] = []
     for k, (aln_k, model_k, start_k) in enumerate(
         zip(alignments, models, start_trees)
@@ -715,18 +987,20 @@ def run_surface(
         # Independent bias surface for each run; same initial particle positions,
         # independent (zero) weights and a fresh RNG stream.
         kps_k = KernelParticleSurface(kps_template.positions.copy(), kps_template.h)
-        result_k = _run_surface_cpu(
+        kwargs: dict = dict(
             r1=r1, r2=r2, r3=r3,
             alignment=aln_k, model=model_k,
             start_tree=start_k,
             surface=kps_k,
             triangle=triangle, taxon_table=taxon_table,
-            metric=metric,
             n_chains=n_chains, n_rounds=n_rounds, steps_per_round=steps_per_round,
             seed=seed + 1000 + k,
             kT=kT, delta_T=delta_T, w=w,
             sigma_slide=sigma_slide, scale_width=scale_width,
         )
+        if device == "cpu":
+            kwargs["metric"] = metric
+        result_k = run_fn(**kwargs)
         surfaces.append(result_k)
 
     return surfaces, probe_result

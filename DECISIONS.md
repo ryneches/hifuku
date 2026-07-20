@@ -657,6 +657,37 @@ Existing constants reused by the 2D path without modification: `GATE_CUM_FRAC`,
 - **Tests:** 14 new tests in `TestInspectSurface` (test_cli_surface.py), plus
   `test_inspect_handles_2d_file`. 710 total pass.
 
+## D-033 - GPU 2D metadynamics loop: kstep_kernel_2d and _run_surface_gpu (Step D3)
+
+- **What:** `src/hifuku/gpu_surface.py` (new file) — `kstep_kernel_2d_dna` and
+  `kstep_kernel_2d_aa` CUDA kernels; `_save_state_2d_device`, `_restore_state_2d_device`,
+  `_barycentric_device` device helpers.  `src/hifuku/surface.py` — new
+  `_precompute_triangle_arrays`, `_run_surface_gpu`, and `device='cpu'|'cuda'` dispatch
+  in `run_surface`.
+- **Kernel structure:** five phases identical to `kstep_kernel_dna` in `gpu_metadynamics.py`
+  except Phases 1 and 5 handle three CBS distances and a 2D barycentric solve instead of
+  a single 1D CV.  One CUDA block per chain; `_CUDA_BLOCK_SIZE` GPU threads per block for
+  Felsenstein parallelism.
+- **Barycentric solve:** trilateration linear system (`PLAN_2D_CV.md` Section 4.3)
+  is precomputed on the CPU into `A_inv`, `Mbary_inv`, `rhs_off`, `P3` (total 12
+  float64 scalars) and uploaded as small device arrays.  The GPU device function
+  requires two dot products and no matrix allocations.  P1 = (0, 0) by anchor
+  construction, simplifying `z = sqrt(max(0, s1^2 - |X|^2))`.
+- **Deposit batching:** the GPU loop runs K steps per round with a read-only bias
+  surface snapshot; M × K deposits are applied on the CPU in step-major order after
+  each round, matching the `_run_surface_cpu` deposit ordering.
+- **Nomenclature:** `_N_THREADS` from `constants.py` is imported as `_CUDA_BLOCK_SIZE`
+  in `gpu_surface.py` and `surface.py` to distinguish GPU kernel threads from CPU
+  threads in hybrid host/device files.
+- **Out-of-plane residual:** `z = sqrt(max(0, -c))` is computed in `_barycentric_device`
+  and recorded as `out_z`; it is a measure-only diagnostic per `PLAN_2D_CV.md` Section 4.11.
+  No kernel code branches on `z`.
+- **Tests:** 31 new tests in `tests/test_gpu_surface.py`: geometry parity
+  (`TestPrecomputeTriangleArrays`, 7 tests), output shapes and dtypes
+  (`TestRunSurfaceGPUShapes`, 11 tests), statistical validity
+  (`TestRunSurfaceGPUNumerics`, 10 tests), dispatch guard
+  (`TestRunSurfaceDispatch`, 3 tests).  789 total pass.
+
 ## D-032 - GPU kernel particle hash: numba-jitted builder (Step D2)
 
 - **What:** `build_particle_hash` in `kernel_particle.py` now delegates the
