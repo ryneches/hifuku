@@ -7,7 +7,6 @@ GPU: evaluate_device via evaluate_batch_kernel (float32 positions/weights).
 Tolerance: float32 roundtrip introduces O(1e-6) relative error per particle;
 for N_max=32 particles the accumulated error is bounded by ~3e-4 * max(V).
 """
-import math
 import numpy as np
 import pytest
 
@@ -44,7 +43,6 @@ def _gpu_eval_batch(surf, queries):
     pos_f32 = surf.positions.astype(np.float32)
     wt_f32 = surf.weights.astype(np.float32)
     h = np.float32(surf.h)
-    C = np.float32(40.0 / (7.0 * math.pi * surf.h ** 2))
     q_f32 = queries.astype(np.float32)
 
     s_idx, h_ix, h_iy, h_start, h_count = build_particle_hash(pos_f32, float(h))
@@ -53,7 +51,6 @@ def _gpu_eval_batch(surf, queries):
     d_pos = cuda.to_device(pos_f32)
     d_wt = cuda.to_device(wt_f32)
     d_h = cuda.to_device(np.array([h], dtype=np.float32))
-    d_C = cuda.to_device(np.array([C], dtype=np.float32))
     d_q = cuda.to_device(q_f32)
     d_sidx = cuda.to_device(s_idx)
     d_hix = cuda.to_device(h_ix)
@@ -67,7 +64,7 @@ def _gpu_eval_batch(surf, queries):
     threads = 128
     blocks = (n_q + threads - 1) // threads
     evaluate_batch_kernel[blocks, threads](
-        d_q, d_pos, d_wt, d_h, d_C, d_sidx, d_hix, d_hiy, d_hstart, d_hcount,
+        d_q, d_pos, d_wt, d_h, d_sidx, d_hix, d_hiy, d_hstart, d_hcount,
         d_nhash, d_out,
     )
     return d_out.copy_to_host()

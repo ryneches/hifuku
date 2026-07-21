@@ -35,8 +35,9 @@ def _fake_surface(
     `n_rounds` rounds of deposits are applied, each adding a small positive
     weight to the centroid particle so the bias is concentrated there.
 
-    The MCMC samples are drawn uniformly from the simplex so any test on
-    sample positions is geometry-only, not statistics-dependent.
+    The MCMC samples are drawn uniformly from the full [0,1]x[0,1] grid
+    (not restricted to the anchor triangle) to reflect that chains may
+    project to any point in the barycentric plane.
     """
     from hifuku.kernel_particle import KernelParticleSurface
     from hifuku.surface import LikelihoodSurface
@@ -57,17 +58,11 @@ def _fake_surface(
         # Ramp up weight linearly so later rounds have higher bias
         snap_wgt[r, 0] = deposit_weight * r
 
-    # Uniform samples on the simplex
+    # Samples drawn uniformly from the full barycentric plane
     n_samples = n_chains * n_rounds * steps_per_round
-    u = rng.uniform(0.0, 1.0, (n_samples, 2))
-    # Rejection-sample: keep points inside the simplex
-    inside = u[:, 0] + u[:, 1] <= 1.0
-    pts = u[inside]
-    if len(pts) < n_samples:
-        extra = rng.uniform(0.0, 1.0, (n_samples * 3, 2))
-        pts = np.vstack([pts, extra[extra[:, 0] + extra[:, 1] <= 1.0]])
-    lam1 = pts[:n_samples, 0]
-    lam2 = pts[:n_samples, 1]
+    pts = rng.uniform(0.0, 1.0, (n_samples, 2))
+    lam1 = pts[:, 0]
+    lam2 = pts[:, 1]
 
     # use_surface_vnow=True gives TP weights correlated with the bias surface
     # (needed for coincidence tests).  The default uses random v_now so that
@@ -132,11 +127,48 @@ class TestMovieFrames:
         for r in range(5):
             assert frames[r].shape == (20, 20)
 
-    def test_outside_simplex_masked(self):
+    def test_zero_support_region_masked(self):
+        # Particles are all at the centroid with h=0.25; the far corner (1,1)
+        # is at distance ~0.94 >> h from the centroid, so V==0 there.
         surf = _fake_surface(n_rounds=2, deposit_weight=1.0)
         frames = movie_frames(surf, n_grid=16)
-        # Corner (lambda1=1, lambda2=1) is outside the simplex; must be masked
-        assert frames.mask[-1, -1, -1], "corner (1,1) should be masked"
+        assert frames.mask[-1, -1, -1], "far corner should be masked (no kernel support)"
+
+    def test_outside_anchor_triangle_not_masked_by_geometry(self):
+        # Geometry alone must not mask; only V==0 (no bias coverage) does.
+        # Place a particle outside the anchor triangle so V>0 there.
+        from hifuku.analysis2d import _data_bounds
+        from hifuku.surface import LikelihoodSurface
+        n_max, n_rounds, h = 4, 2, 0.4
+        # Particle at (-0.1, 0.2): outside the standard anchor triangle
+        pos = np.array([[-0.1, 0.2]] * n_max, dtype=np.float64)
+        snap_pos = np.tile(pos, (n_rounds + 1, 1, 1))
+        snap_wgt = np.zeros((n_rounds + 1, n_max), dtype=np.float64)
+        snap_wgt[1:, 0] = 1.0   # nonzero weight in later rounds
+        rng = np.random.default_rng(0)
+        n_s = 20
+        pts = rng.uniform(-0.2, 0.5, (n_s, 2))
+        surf = LikelihoodSurface(
+            lambda1=pts[:, 0], lambda2=pts[:, 1],
+            z_residual=np.zeros(n_s), v_now=np.zeros(n_s),
+            logL=np.full(n_s, -10.0), accepted=np.ones(n_s, dtype=bool),
+            chain_id=np.zeros(n_s, dtype=np.int32),
+            bias_round_positions=snap_pos, bias_round_weights=snap_wgt,
+            h=h, n_chains=1, n_rounds=n_rounds, steps_per_round=n_s,
+            seed=0, kT=1.0, delta_T=4.0,
+        )
+        n_grid = 20
+        frames = movie_frames(surf, n_grid=n_grid)
+        # Find grid index closest to the particle position using the same
+        # data-driven bounds that movie_frames computes.
+        all_pos = snap_pos.reshape(-1, 2)
+        l1min, l1max, l2min, l2max = _data_bounds(all_pos, margin=h)
+        lam1_ax = np.linspace(l1min, l1max, n_grid)
+        lam2_ax = np.linspace(l2min, l2max, n_grid)
+        idx1 = int(np.argmin(np.abs(lam1_ax - (-0.1))))
+        idx2 = int(np.argmin(np.abs(lam2_ax - 0.2)))
+        assert not frames.mask[-1, idx1, idx2], \
+            "point outside anchor triangle with V>0 should NOT be masked by geometry"
 
     def test_zero_support_masked_in_round0(self):
         # Round 0 has all-zero weights; V == 0 everywhere; all cells masked
@@ -157,20 +189,26 @@ class TestMovieFrames:
 
     def test_f_scale_factor(self):
         # Verify the exact scale: kT=1, delta_T=4 -> gamma=5, scale = -(5/4) = -1.25
-        surf = _fake_surface(n_rounds=2, deposit_weight=3.0, kT=1.0, delta_T=4.0)
-        frames = movie_frames(surf, n_grid=8)
+        from hifuku.analysis2d import _data_bounds
         from hifuku.kernel_particle import KernelParticleSurface
+        surf = _fake_surface(n_rounds=2, deposit_weight=3.0, kT=1.0, delta_T=4.0)
+        n_grid = 8
+        frames = movie_frames(surf, n_grid=n_grid)
         kps = KernelParticleSurface(surf.bias_round_positions[-1], surf.h)
         kps._weights[:] = surf.bias_round_weights[-1]
         expected_scale = -(5.0 / 4.0)  # gamma=5, gamma-1=4
-        # Evaluate both the movie frame and the surface at the same grid point
-        n_grid = 8
-        lam = np.linspace(0.0, 1.0, n_grid)
-        idx = int(np.argmin(np.abs(lam - 1.0 / 3.0)))
-        grid_pt = np.array([[lam[idx], lam[idx]]])
+        # Build the same data-driven grid axes that movie_frames uses so we
+        # evaluate kps and read frames at the identical point.
+        all_pos = surf.bias_round_positions.reshape(-1, 2)
+        l1min, l1max, l2min, l2max = _data_bounds(all_pos, margin=surf.h)
+        lam1_ax = np.linspace(l1min, l1max, n_grid)
+        lam2_ax = np.linspace(l2min, l2max, n_grid)
+        idx1 = int(np.argmin(np.abs(lam1_ax - 1.0 / 3.0)))
+        idx2 = int(np.argmin(np.abs(lam2_ax - 1.0 / 3.0)))
+        grid_pt = np.array([[lam1_ax[idx1], lam2_ax[idx2]]])
         V_at_grid = float(kps.evaluate_batch(grid_pt)[0])
-        F_at_grid = float(frames[-1, idx, idx])
-        if not frames.mask[-1, idx, idx]:
+        F_at_grid = float(frames[-1, idx1, idx2])
+        if not frames.mask[-1, idx1, idx2]:
             assert abs(F_at_grid - expected_scale * V_at_grid) < 1e-9
 
     def test_returns_masked_array(self):
@@ -232,11 +270,37 @@ class TestFinalFreeEnergy:
             f"min(F) = {float(unmasked.min()):.2e}, expected 0"
         )
 
-    def test_outside_simplex_masked(self):
-        surf = _fake_surface()
-        F = final_free_energy(surf, n_grid=16)
-        # Last corner (lambda1=1, lambda2=1) is outside simplex
-        assert F.mask[-1, -1]
+    def test_zero_density_region_masked(self):
+        # Samples confined to the lower-left quadrant mean the upper-right
+        # corner (1,1) has zero density and must be masked.
+        base = _fake_surface()
+        # Override lambda1/lambda2 so all samples lie in [0, 0.4]x[0, 0.4].
+        n = len(base.lambda1)
+        rng = np.random.default_rng(42)
+        pts = rng.uniform(0.0, 0.4, (n, 2))
+        from hifuku.surface import LikelihoodSurface
+        surf = LikelihoodSurface(
+            lambda1=pts[:, 0],
+            lambda2=pts[:, 1],
+            z_residual=base.z_residual,
+            v_now=base.v_now,
+            logL=base.logL,
+            accepted=base.accepted,
+            chain_id=base.chain_id,
+            bias_round_positions=base.bias_round_positions,
+            bias_round_weights=base.bias_round_weights,
+            h=base.h,
+            n_chains=base.n_chains,
+            n_rounds=base.n_rounds,
+            steps_per_round=base.steps_per_round,
+            seed=base.seed,
+            kT=base.kT,
+            delta_T=base.delta_T,
+        )
+        # Force a narrow bandwidth so the KDE has negligible density at (1,1).
+        # Scott's rule gives ~0.5 on 80 samples, which would reach (1,1).
+        F = final_free_energy(surf, n_grid=16, bandwidth=0.04)
+        assert F.mask[-1, -1], "far corner with no sample density should be masked"
 
     def test_finite_where_unmasked(self):
         surf = _fake_surface(n_rounds=4, deposit_weight=1.0)
@@ -332,3 +396,155 @@ class TestMinimumCoincidence:
             f"movie min at ({mi},{mj}), final_fe min at ({fi},{fj}); "
             f"Chebyshev distance {dist} > tolerance {tolerance}"
         )
+
+
+# ---------------------------------------------------------------------------
+# TestFinalFreeEnergyRobustness
+#
+# Covers three failure modes found in production:
+#   1. ESS collapse: TP weights degenerate to one sample (ESS < 2), which
+#      causes numpy's weighted covariance to have DF=0 and produce NaN,
+#      making gaussian_kde raise ValueError ("array must not contain infs
+#      or NaNs").  Fix: check Kish ESS before calling gaussian_kde and fall
+#      back to uniform weights when ESS < 2.
+#
+#   2. ValueError (not LinAlgError): scipy's gaussian_kde raises ValueError
+#      when the weighted covariance contains NaN/inf.  The original except
+#      clause only caught LinAlgError, so this slipped through.
+#      Fix: catch (LinAlgError, ValueError) at every retry level.
+#
+#   3. Degenerate data + uniform weights: even with uniform weights, if all
+#      sample positions are collinear (zero variance in one axis), the data
+#      covariance is singular and Cholesky fails.  The jitter fallback adds
+#      sigma=1e-4 noise to break degeneracy.  Fix: jitter attempt before
+#      returning the all-masked sentinel.
+
+class TestFinalFreeEnergyRobustness:
+    @staticmethod
+    def _surf_with_collapsed_weights(n=500, seed=0):
+        """Surface where all TP weight collapses onto one sample (ESS=1)."""
+        from hifuku.surface import LikelihoodSurface
+        rng = np.random.default_rng(seed)
+        h = 0.25
+        pts = rng.uniform(0.0, 1.0, (n, 2))
+        # v_now: one sample has a huge value, all others zero.
+        # After log-sum-exp shift: one weight=1, rest=exp(-huge)~0 → ESS≈1.
+        v_now = np.zeros(n, dtype=np.float64)
+        v_now[0] = 1e6
+        n_rounds, n_max, n_chains, spr = 4, 16, 2, n // (4 * 2)
+        snap_pos = np.tile(
+            np.tile(np.array([1/3, 1/3]), (n_max, 1)),
+            (n_rounds + 1, 1, 1),
+        )
+        snap_wgt = np.zeros((n_rounds + 1, n_max), dtype=np.float64)
+        snap_wgt[1:, 0] = 1.0
+        return LikelihoodSurface(
+            lambda1=pts[:, 0], lambda2=pts[:, 1],
+            z_residual=np.zeros(n), v_now=v_now,
+            logL=rng.uniform(-200.0, -100.0, n),
+            accepted=rng.integers(0, 2, size=n, dtype=bool),
+            chain_id=np.zeros(n, dtype=np.int32),
+            bias_round_positions=snap_pos, bias_round_weights=snap_wgt,
+            h=h, n_chains=n_chains, n_rounds=n_rounds,
+            steps_per_round=spr, seed=seed, kT=1.0, delta_T=4.0,
+        )
+
+    @staticmethod
+    def _surf_with_collinear_samples(n=200, seed=1):
+        """Surface where all sample lambda1 values are identical (zero variance)."""
+        from hifuku.surface import LikelihoodSurface
+        rng = np.random.default_rng(seed)
+        h = 0.25
+        # All lam1=0.5 exactly - data lies on a vertical line, covariance singular.
+        lam1 = np.full(n, 0.5, dtype=np.float64)
+        lam2 = rng.uniform(0.0, 1.0, n)
+        n_rounds, n_max, n_chains, spr = 4, 16, 2, n // (4 * 2)
+        snap_pos = np.tile(
+            np.tile(np.array([0.5, 0.5]), (n_max, 1)),
+            (n_rounds + 1, 1, 1),
+        )
+        snap_wgt = np.zeros((n_rounds + 1, n_max), dtype=np.float64)
+        snap_wgt[1:, 0] = 1.0
+        return LikelihoodSurface(
+            lambda1=lam1, lambda2=lam2,
+            z_residual=np.zeros(n),
+            v_now=rng.uniform(0.0, 1.0, n),  # ESS well above 2
+            logL=rng.uniform(-200.0, -100.0, n),
+            accepted=rng.integers(0, 2, size=n, dtype=bool),
+            chain_id=np.zeros(n, dtype=np.int32),
+            bias_round_positions=snap_pos, bias_round_weights=snap_wgt,
+            h=h, n_chains=n_chains, n_rounds=n_rounds,
+            steps_per_round=spr, seed=seed, kT=1.0, delta_T=4.0,
+        )
+
+    def test_ess_collapse_does_not_crash(self):
+        """ESS≈1 must not crash; falls back to uniform weights and returns a result."""
+        surf = self._surf_with_collapsed_weights()
+        import warnings
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", RuntimeWarning)
+            F = final_free_energy(surf, n_grid=16)
+        assert isinstance(F, np.ma.MaskedArray)
+        assert F.shape == (16, 16)
+
+    def test_ess_collapse_returns_valid_grid(self):
+        """With ESS collapse the uniform-weight fallback must produce unmasked cells."""
+        surf = self._surf_with_collapsed_weights()
+        import warnings
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", RuntimeWarning)
+            F = final_free_energy(surf, n_grid=16)
+        unmasked = F[~F.mask]
+        assert len(unmasked) > 0, "ESS-fallback grid should have unmasked cells"
+        assert np.all(np.isfinite(unmasked))
+
+    def test_ess_collapse_minimum_is_zero(self):
+        """The uniform-weight fallback grid must still satisfy min(F)==0."""
+        surf = self._surf_with_collapsed_weights()
+        import warnings
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", RuntimeWarning)
+            F = final_free_energy(surf, n_grid=16)
+        unmasked = F[~F.mask]
+        if len(unmasked) > 0:
+            assert abs(float(unmasked.min())) < 1e-10
+
+    def test_valueerror_from_nan_covariance_caught(self):
+        """ValueError (not LinAlgError) from nan covariance must be caught."""
+        # Replicate the production failure: collapsed weights → DF=0 → nan cov
+        # → ValueError("array must not contain infs or NaNs").
+        from hifuku.analysis2d import final_free_energy as ffe
+        from scipy.stats import gaussian_kde
+        # Direct smoke test: if the function completes without raising, the
+        # except clause for ValueError is working.
+        surf = self._surf_with_collapsed_weights()
+        import warnings
+        try:
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore", RuntimeWarning)
+                result = ffe(surf, n_grid=16)
+        except ValueError as e:
+            pytest.fail(f"ValueError leaked from final_free_energy: {e}")
+
+    def test_collinear_samples_jitter_fallback(self):
+        """Collinear samples (singular data covariance) must not crash; jitter rescues.
+
+        The jitter adds sigma=1e-4 to pts_samples so the data covariance is
+        non-singular and gaussian_kde can proceed.  The resulting KDE has an
+        extremely narrow bandwidth (~1e-5) in the degenerate axis, so most
+        grid cells evaluate to density≈0 and stay masked.  The important
+        invariant is that the function returns a MaskedArray without raising.
+        """
+        surf = self._surf_with_collinear_samples()
+        import warnings
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", RuntimeWarning)
+            F = final_free_energy(surf, n_grid=16)
+        # Must return a MaskedArray with the right shape and not raise.
+        assert isinstance(F, np.ma.MaskedArray)
+        assert F.shape == (16, 16)
+        # Any unmasked cells that do appear must be finite and non-negative.
+        unmasked = F[~F.mask]
+        if len(unmasked) > 0:
+            assert np.all(np.isfinite(unmasked))
+            assert np.all(unmasked >= -1e-10)

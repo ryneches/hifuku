@@ -253,7 +253,7 @@ _P_TAIL = np.array([0.8, 0.8], dtype=np.float64)   # low-v_now tail
 
 class TestTWMassFilter:
     """
-    6 W4 accepted samples at P_HIGH (0.20, 0.20) with v_now = 3.0.
+    6 W4 accepted samples at P_HIGH (0.20, 0.20) with v_now = 12.0.
       particle A at P_HIGH: same weight in W3 and W4 -> dF = 0 here.
     2 W4 accepted samples at P_TAIL (0.80, 0.80) with v_now = 0.0 (tail).
       particle B at P_TAIL: W3 weight = 0, W4 weight = 5 -> dF >> 2 here.
@@ -261,8 +261,9 @@ class TestTWMassFilter:
     P_HIGH and P_TAIL are separated by ~0.849 > h = 0.5; the two regions
     cannot see each other's kernel contributions.
 
-    TW weight high-group:  exp(3.0/1.0) ~ 20.09
-    TW weight tail-group:  exp(0.0/1.0)  = 1.0  (present but low-rank)
+    TW weight uses exp(v_now/delta_T) = exp(v_now/4.0):
+      high-group:  exp(12.0/4.0) = exp(3.0) ~ 20.09
+      tail-group:  exp(0.0/4.0)  = 1.0  (present but low-rank)
 
     90% mass fraction: 6*20.09 / (6*20.09 + 2*1.0) ≈ 98.4% -> 90% covered
     by the 6 high-weight samples alone.  Tail excluded at cum_frac=0.90.
@@ -270,7 +271,7 @@ class TestTWMassFilter:
     cum_frac=1.0 includes the tail samples -> dF_max >> 2 -> not converged.
 
     Note: tail v_now must not be extremely negative (e.g. -100) because
-    exp(-100) is below float64 machine epsilon relative to exp(3), so
+    exp(-100/4) is below float64 machine epsilon relative to exp(3), so
     the cumulative sum reaches 1.0 in float64 before the tail adds anything
     and they are never selected even at cum_frac=1.0.  v_now=0 keeps the
     tail weight at 1.0, large enough to move the cumsum.
@@ -284,10 +285,12 @@ class TestTWMassFilter:
         vn = np.empty(n_w4)
         acc = np.ones(n_w4, dtype=bool)
 
-        # Indices 0..5: high-weight cluster at P_HIGH
+        # Indices 0..5: high-weight cluster at P_HIGH; v_now = 3*DELTA_T so
+        # that exp(v_now/DELTA_T) = exp(3) ~ 20.09 (same discrimination as
+        # the original test had with exp(v_now/kT) and v_now=3, kT=1).
         l1[:6] = _P_HIGH[0]
         l2[:6] = _P_HIGH[1]
-        vn[:6] = 3.0
+        vn[:6] = 3.0 * DELTA_T   # 12.0
 
         # Indices 6..7: tail samples at P_TAIL with v_now = 0 (TW weight = 1.0).
         l1[6:] = _P_TAIL[0]

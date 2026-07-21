@@ -1,0 +1,692 @@
+import marimo
+
+__generated_with = "0.23.9"
+app = marimo.App(width="medium")
+
+
+@app.cell
+def _():
+    import marimo as mo
+
+    return (mo,)
+
+
+@app.cell
+def _():
+    import random as stdlib_random
+    import subprocess
+    from pathlib import Path
+
+    import dendropy
+    import matplotlib.pyplot as plt
+    import matplotlib.patches as mpatches
+    import numpy as np
+    from dendropy.simulate import treesim as dendropy_treesim
+    from matplotlib.colors import Normalize
+
+    plt.rcParams["figure.dpi"] = 150
+    return (
+        Path,
+        dendropy,
+        dendropy_treesim,
+        mpatches,
+        np,
+        plt,
+        stdlib_random,
+        subprocess,
+    )
+
+
+@app.cell
+def _(Path):
+    DEMO_DIR = Path("notebooks/data/demo_2d")
+    DEMO_DIR.mkdir(parents=True, exist_ok=True)
+
+    IQTREE  = "iqtree"
+    SEED    = 42
+    N_TAXA  = 12
+    N_SITES = 500
+    MODEL   = "JC"
+
+    # GPU surface parameters.  Compared with v1 (10 chains / 50 rounds / 25 steps),
+    # the GPU path can afford 16 chains / 200 rounds / 50 steps = 160 000 samples per
+    # gene in a fraction of the wall-clock time.  200 rounds gives GATE_N_WINDOWS=4
+    # windows of 50 rounds each, which is the minimum the convergence gate needs.
+    N_CHAINS        = 16
+    N_ROUNDS        = 800
+    STEPS_PER_ROUND = 50
+    N_PROBE         = 150
+    N_MAX           = 256
+    KBT             = 1.0
+    # delta_T = kT * (gamma - 1).  For these 12-taxon / 500-site trees, sigma_logL
+    # is roughly 3.8 nats, giving gamma ~ 30 and delta_T ~ 29.  Using 30.0.
+    DELTA_T         = 30.0
+    # Membrane tension scales support radius h = tension * delta_s_mean.  The default
+    # (2.0) gives h ~ 0.017 for this dataset, too narrow relative to the explored
+    # barycentric region.  15 * delta_s_mean ~ 0.13 covers roughly 5-10 percent of
+    # the exploration range with 256 particles.
+    MEMBRANE_TENSION = 15.0
+
+    # Frames to display from movie_frames (snapshot indices into bias_round_positions).
+    # Snapshot r = surface state entering round r.  Index N_ROUNDS = final state.
+    SNAP_INDICES = [N_ROUNDS // 4, N_ROUNDS // 2, 3 * N_ROUNDS // 4, N_ROUNDS]
+
+    # Gene specs: (name, n_nni, nni_seed, branch_scale).
+    # geneA = base topology; geneB and geneC are NNI-perturbed variants.
+    GENE_SPECS = [
+        ("geneA", 0,    0, 1.00),
+        ("geneB", 2, 1001, 1.00),
+        ("geneC", 4, 2002, 1.00),
+    ]
+    return (
+        DELTA_T,
+        DEMO_DIR,
+        GENE_SPECS,
+        IQTREE,
+        KBT,
+        MEMBRANE_TENSION,
+        MODEL,
+        N_CHAINS,
+        N_MAX,
+        N_PROBE,
+        N_ROUNDS,
+        N_SITES,
+        N_TAXA,
+        SEED,
+        SNAP_INDICES,
+        STEPS_PER_ROUND,
+    )
+
+
+@app.cell
+def _(mo):
+    mo.md(r"""
+    # 2D CV surface demo — v2 (GPU + convergence + analysis2d)
+
+    This notebook extends the v1 CPU demo with three additions:
+
+    1. **GPU path** (`device="cuda"`): the same MCMC loop runs in a single CUDA kernel
+       with one block per chain.  16 chains × 200 rounds × 50 steps = 160 000 samples
+       per gene at a fraction of the v1 wall-clock time.
+
+    2. **Convergence gate** (`converged_2d`): the W3/W4 snapshot criterion checks whether
+       the bias surface has stabilized.  For each gene, it reports whether `dF_max < 2 nat`
+       over the top-90%-TW-mass accepted samples in the final quarter of rounds.
+
+    3. **Offline analysis** (`analysis2d`): `movie_frames` evaluates
+       `F = -(gamma/(gamma-1)) * V` on a fixed grid from each stored round snapshot,
+       showing how the free-energy estimate converges.  `final_free_energy` produces
+       a Tiwary-Parrinello reweighted Gaussian KDE estimate of the unbiased distribution.
+
+    The synthetic dataset is identical to v1: 12 taxa, 500 sites, JC69, three gene
+    topologies related by 0, 2, and 4 NNI moves.  All dataset generation steps are
+    idempotent and share the cached files in `notebooks/data/demo_2d/`.
+    """)
+    return
+
+
+@app.cell
+def _(
+    DEMO_DIR,
+    GENE_SPECS,
+    N_TAXA,
+    SEED,
+    dendropy,
+    dendropy_treesim,
+    mo,
+    stdlib_random,
+):
+    """Generate base tree and NNI-perturbed source trees (idempotent)."""
+
+    def _uniform_base(n_taxa, seed, blen=0.10):
+        tns  = dendropy.TaxonNamespace([f"T{i:02d}" for i in range(1, n_taxa + 1)])
+        tree = dendropy_treesim.birth_death_tree(
+            birth_rate=1.0, death_rate=0.0,
+            num_extant_tips=n_taxa,
+            taxon_namespace=tns,
+            rng=stdlib_random.Random(seed),
+        )
+        for e in tree.preorder_edge_iter():
+            if e.length is not None:
+                e.length = blen
+        return tree
+
+    def _nni_perturb(tree_nwk, n_nni, nni_seed, blen_scale):
+        tns  = dendropy.TaxonNamespace()
+        tree = dendropy.Tree.get(data=tree_nwk, schema="newick",
+                                 taxon_namespace=tns)
+        rng  = stdlib_random.Random(nni_seed)
+        for _ in range(n_nni):
+            iedges = [
+                (nd, nd.parent_node)
+                for nd in tree.preorder_node_iter()
+                if (nd.parent_node is not None
+                    and nd.is_internal()
+                    and nd.parent_node.is_internal())
+            ]
+            if not iedges:
+                break
+            v, u = rng.choice(iedges)
+            sibs = [c for c in u.child_nodes() if c is not v]
+            vchs = list(v.child_nodes())
+            if not sibs or not vchs:
+                continue
+            sib, vc = rng.choice(sibs), rng.choice(vchs)
+            sel, vel = sib.edge.length, vc.edge.length
+            u.remove_child(sib);  v.remove_child(vc)
+            u.add_child(vc);      v.add_child(sib)
+            vc.edge.length = sel; sib.edge.length = vel
+        if blen_scale != 1.0:
+            for e in tree.preorder_edge_iter():
+                if e.length is not None:
+                    e.length *= blen_scale
+        return tree.as_string(schema="newick").strip()
+
+    _base_path = DEMO_DIR / "base.treefile"
+    if not _base_path.exists():
+        _bt = _uniform_base(N_TAXA, SEED)
+        _bt.write(path=str(_base_path), schema="newick")
+    base_nwk = _base_path.read_text().strip()
+
+    src_tree_paths = {}
+    _logs = []
+    for _name, _n_nni, _seed, _bscale in GENE_SPECS:
+        _p = DEMO_DIR / f"{_name}_src.treefile"
+        if not _p.exists():
+            _nwk = _nni_perturb(base_nwk, _n_nni, _seed, _bscale)
+            _p.write_text(_nwk + "\n")
+            _logs.append(f"generated {_p.name}")
+        else:
+            _logs.append(f"cached {_p.name}")
+        src_tree_paths[_name] = _p
+
+    mo.md("Source trees: " + " | ".join(_logs))
+    return (src_tree_paths,)
+
+
+@app.cell
+def _(
+    DEMO_DIR,
+    GENE_SPECS,
+    IQTREE,
+    MODEL,
+    N_SITES,
+    SEED,
+    mo,
+    src_tree_paths,
+    subprocess,
+):
+    """Simulate alignments with AliSim (idempotent)."""
+    fasta_paths = {}
+    _logs = []
+    for _name, *_ in GENE_SPECS:
+        _fa = DEMO_DIR / f"{_name}.fa"
+        if not _fa.exists():
+            _pfx = str(DEMO_DIR / _name)
+            _r = subprocess.run(
+                [IQTREE, "--alisim", _pfx,
+                 "-m", MODEL,
+                 "-t", str(src_tree_paths[_name]),
+                 "--length", str(N_SITES),
+                 "--seqtype", "DNA",
+                 "-af", "fasta",
+                 "--seed", str(SEED)],
+                capture_output=True, text=True,
+            )
+            if _r.returncode != 0:
+                raise RuntimeError(f"AliSim failed for {_name}:\n{_r.stderr}")
+            _logs.append(f"simulated {_fa.name}")
+        else:
+            _logs.append(f"cached {_fa.name}")
+        fasta_paths[_name] = _fa
+    mo.md("Alignments: " + " | ".join(_logs))
+    return (fasta_paths,)
+
+
+@app.cell
+def _(DEMO_DIR, GENE_SPECS, IQTREE, MODEL, SEED, fasta_paths, mo, subprocess):
+    """Reconstruct ML trees with IQ-TREE (idempotent)."""
+    ml_tree_paths = {}
+    _logs = []
+    for _name, *_ in GENE_SPECS:
+        _tf = DEMO_DIR / f"{_name}_ml.treefile"
+        if not _tf.exists():
+            _pfx = str(DEMO_DIR / f"{_name}_ml")
+            _r = subprocess.run(
+                [IQTREE,
+                 "-s", str(fasta_paths[_name]),
+                 "-m", MODEL,
+                 "--prefix", _pfx,
+                 "--seed", str(SEED),
+                 "--redo"],
+                capture_output=True, text=True,
+            )
+            if _r.returncode != 0:
+                raise RuntimeError(f"IQ-TREE failed for {_name}:\n{_r.stderr}")
+            _logs.append(f"inferred {_tf.name}")
+        else:
+            _logs.append(f"cached {_tf.name}")
+        ml_tree_paths[_name] = _tf
+    mo.md("ML trees: " + " | ".join(_logs))
+    return (ml_tree_paths,)
+
+
+@app.cell
+def _(GENE_SPECS, fasta_paths, ml_tree_paths, mo, src_tree_paths):
+    """Load alignments, compute NJ anchor trees, validate anchors, project trees."""
+    from hifuku.alignment import load_alignment
+    from hifuku.anchor_triangle import AnchorTriangle, CBSMetric, barycentric, validate_anchors
+    from hifuku.nj import nj_tree
+    from hifuku.surface import _set_glidx as set_glidx
+    from hifuku.taxa import TaxonTable
+    from hifuku.tree_io import read_tree
+
+    tt   = TaxonTable()
+    alns = {}
+    for _name, *_ in GENE_SPECS:
+        alns[_name] = load_alignment(str(fasta_paths[_name]), taxon_table=tt)
+
+    # nj_tree sets global_leaf_indices automatically
+    nj_trees  = {_name: nj_tree(alns[_name], tt) for _name, *_ in GENE_SPECS}
+    gene_names = [g[0] for g in GENE_SPECS]
+    r1, r2, r3 = (nj_trees[g] for g in gene_names)
+
+    P1, P2, P3, dist, qual = validate_anchors(r1, r2, r3)
+    triangle = AnchorTriangle(P1=P1, P2=P2, P3=P3,
+                              r1=r1, r2=r2, r3=r3,
+                              dist=dist, qual=qual)
+
+    metric = CBSMetric()
+
+    def _project(htree):
+        # read_tree does not set global_leaf_indices; set_glidx wires up the tt mapping
+        set_glidx(htree, tt)
+        s1, s2, s3 = (float(metric(htree, a)[0]) for a in (r1, r2, r3))
+        lam, z = barycentric(s1, s2, s3, triangle)
+        return lam[:2].copy(), float(z)
+
+    src_bary = {}
+    for _name in gene_names:
+        _t = read_tree(str(src_tree_paths[_name]), tt)
+        src_bary[_name], _ = _project(_t)
+
+    ml_bary = {}
+    for _name in gene_names:
+        _t = read_tree(str(ml_tree_paths[_name]), tt)
+        ml_bary[_name], _ = _project(_t)
+
+    _q_min = float(qual[qual > 0].min())
+    mo.md(
+        f"Anchor triangle ready.  "
+        f"B_frac min = {_q_min:.3f}.  "
+        f"Distances: d12 = {dist[0,1]:.4f}, d13 = {dist[0,2]:.4f}, "
+        f"d23 = {dist[1,2]:.4f}."
+    )
+    return (
+        alns,
+        gene_names,
+        ml_bary,
+        nj_trees,
+        r1,
+        r2,
+        r3,
+        src_bary,
+        triangle,
+        tt,
+    )
+
+
+@app.cell
+def _(gene_names, ml_bary, mpatches, np, plt, src_bary):
+    """Plot: source trees and ML trees in the 2D barycentric coordinate system."""
+
+    _COLORS = {"geneA": "#e63946", "geneB": "#2a9d8f", "geneC": "#f4a261"}
+
+    _fig, _ax = plt.subplots(figsize=(5, 4.5))
+
+    _tri_verts = np.array([[1, 0], [0, 1], [0, 0], [1, 0]])
+    _ax.plot(_tri_verts[:, 0], _tri_verts[:, 1],
+             color="0.6", lw=1.0, ls="--", zorder=1)
+
+    for _name, (_lx, _ly), _ha, _va in [
+        (gene_names[0], (1.02, -0.02), "left",  "top"),
+        (gene_names[1], (-0.04, 1.02), "right", "bottom"),
+        (gene_names[2], (-0.04, -0.04), "right", "top"),
+    ]:
+        _ax.text(_lx, _ly, f"NJ({_name})", ha=_ha, va=_va,
+                 fontsize=8, color=_COLORS[_name])
+
+    for _name in gene_names:
+        _c  = _COLORS[_name]
+        _sl = src_bary[_name]
+        _ml = ml_bary[_name]
+        _ax.scatter(*_sl, marker="o", s=70, color=_c, zorder=4,
+                    edgecolors="white", linewidths=0.6)
+        _ax.scatter(*_ml, marker="s", s=70, color=_c, zorder=4,
+                    edgecolors="white", linewidths=0.6)
+        _ax.plot([_sl[0], _ml[0]], [_sl[1], _ml[1]],
+                 color=_c, lw=0.8, alpha=0.6, zorder=3)
+
+    _patches = [
+        mpatches.Patch(color="0.4", label="source tree (circle)"),
+        mpatches.Patch(color="0.4", label="ML tree (square)"),
+    ] + [mpatches.Patch(color=_COLORS[n], label=n) for n in gene_names]
+    _ax.legend(handles=_patches, fontsize=7, loc="upper right", framealpha=0.7)
+
+    _ax.set_xlabel("λ₁", fontsize=10)
+    _ax.set_ylabel("λ₂", fontsize=10)
+    _ax.set_title("2D CV coordinate system\nSource trees (○) and ML trees (□)",
+                  fontsize=9)
+    _ax.set_aspect("equal")
+    plt.tight_layout()
+    _fig
+    return
+
+
+@app.cell
+def _(
+    DELTA_T,
+    KBT,
+    MEMBRANE_TENSION,
+    N_CHAINS,
+    N_MAX,
+    N_PROBE,
+    N_ROUNDS,
+    SEED,
+    STEPS_PER_ROUND,
+    alns,
+    gene_names,
+    mo,
+    nj_trees,
+    r1,
+    r2,
+    r3,
+    triangle,
+    tt,
+):
+    """Run GPU 2D metadynamics for all three genes."""
+    from hifuku.substitution import jc69
+    from hifuku.surface import run_surface
+
+    _model  = jc69()
+    _models = [_model] * 3
+    _alns   = [alns[g] for g in gene_names]
+    _starts = [nj_trees[g] for g in gene_names]
+
+    surfaces, probe_result = run_surface(
+        r1=r1, r2=r2, r3=r3,
+        alignments=_alns,
+        models=_models,
+        start_trees=_starts,
+        triangle=triangle,
+        taxon_table=tt,
+        n_chains=N_CHAINS,
+        n_rounds=N_ROUNDS,
+        steps_per_round=STEPS_PER_ROUND,
+        n_probe=N_PROBE,
+        n_max=N_MAX,
+        seed=SEED,
+        kT=KBT,
+        delta_T=DELTA_T,
+        membrane_tension=MEMBRANE_TENSION,
+        device="cuda",
+    )
+
+    _n_samp  = surfaces[0].n_samples
+    _acc_frac = float(surfaces[0].accepted.mean())
+    mo.md(
+        f"GPU surface run complete.  "
+        f"{N_ROUNDS} rounds × {STEPS_PER_ROUND} steps × {N_CHAINS} chains "
+        f"= **{_n_samp:,} samples** per gene.  "
+        f"Acceptance rate (geneA): {_acc_frac:.1%}.  "
+        f"Support radius h = {probe_result.h:.4f}."
+    )
+    return (surfaces,)
+
+
+@app.cell
+def _(gene_names, mo, surfaces):
+    """W3/W4 convergence gate: check whether the bias surface has stabilized."""
+    from hifuku.convergence2d import converged_2d
+
+    _rows = []
+    _gate_results = []
+    for _gname, _surf in zip(gene_names, surfaces):
+        _passed, _df_max, _n = converged_2d(_surf)
+        _gate_results.append((_gname, _passed, _df_max, _n))
+        _tick = "PASS" if _passed else "FAIL"
+        _n_str = str(_n) if _n is not None else "n/a"
+        _rows.append(
+            f"| {_gname} | {_tick} | {_df_max:.3f} nat | {_n_str} |"
+        )
+
+    _header = (
+        "| gene | gate | dF_max | n_in_scope |\n"
+        "|------|------|--------|------------|\n"
+    )
+    mo.md(
+        "## Convergence gate (W3/W4, threshold = 2 nat)\n\n"
+        + _header
+        + "\n".join(_rows)
+        + "\n\n"
+        "dF_max is the maximum free-energy change between the W3 and W4 bias snapshots "
+        "at the accepted sample positions in the final quarter of rounds, weighted by "
+        "the Tiwary-Parrinello weight exp(v_now / kT).  "
+        "n_in_scope is the number of W4 accepted samples within the top-90% TW-mass cutoff."
+    )
+    return
+
+
+@app.cell
+def _(
+    DEMO_DIR,
+    SEED,
+    fasta_paths,
+    gene_names,
+    mo,
+    np,
+    r1,
+    r2,
+    r3,
+    surfaces,
+    triangle,
+    tt,
+):
+    """Save GPU surface results to HDF5 (schema v7)."""
+    from hifuku.surface import save_surface
+
+    _out = DEMO_DIR / "surfaces_v2.h5"
+    save_surface(
+        surfaces,
+        _out,
+        alignment_paths=[fasta_paths[g] for g in gene_names],
+        gene_labels=gene_names,
+        anchor_trees=[r1, r2, r3],
+        taxon_names=tt.labels,
+        anchor_distances=triangle.dist,
+        metric_quality=triangle.qual,
+        global_positions=np.stack([triangle.P1, triangle.P2, triangle.P3]),
+        seed=SEED,
+    )
+    mo.md(f"Saved to `{_out}`  ({_out.stat().st_size // 1024} KB)")
+    return
+
+
+@app.cell
+def _(SNAP_INDICES, gene_names, np, plt, surfaces):
+    """
+    movie_frames: F = -(gamma/(gamma-1)) * V at four evenly spaced snapshots.
+
+    Frames are shown as -F (non-negative, so high values = most explored / stable).
+    A shared color scale per gene reveals how the free-energy estimate fills in
+    over the course of the run.  Masked cells (V == 0, no bias coverage) appear white.
+    """
+    from hifuku.analysis2d import movie_frames as _movie_frames
+    from hifuku.analysis2d import grid_extent as _grid_extent
+
+    _N_GRID = 64
+    _tri_x  = np.array([1, 0, 0, 1])
+    _tri_y  = np.array([0, 1, 0, 0])
+    _M = 0.05   # axis margin beyond data extent
+
+    _n_genes = len(gene_names)
+    _n_snaps = len(SNAP_INDICES)
+
+    _fig, _axes = plt.subplots(
+        _n_genes, _n_snaps,
+        figsize=(4.0 * _n_snaps, 3.5 * _n_genes),
+        squeeze=False,
+    )
+
+    _cmap = plt.cm.plasma.copy()
+    _cmap.set_bad("white")
+
+    for _gi, (_gname, _surf) in enumerate(zip(gene_names, surfaces)):
+        _frames = _movie_frames(_surf, n_grid=_N_GRID)
+        _ext = _grid_extent(_surf)   # (l1min, l1max, l2min, l2max) data-driven
+
+        # Negate F so positive values = more explored / more stable.
+        # Use shared scale across all four shown frames for this gene.
+        _neg_f_snaps = []
+        for _si in SNAP_INDICES:
+            _neg_f_snaps.append(-np.ma.filled(_frames[_si], 0.0))
+        _vmax = max(float(a.max()) for a in _neg_f_snaps)
+        if _vmax == 0.0:
+            _vmax = 1.0   # round 0 is all-zero; keep a valid scale
+
+        for _si_idx, (_si, _neg_f) in enumerate(zip(SNAP_INDICES, _neg_f_snaps)):
+            _ax = _axes[_gi][_si_idx]
+            _mask = _frames.mask[_si]
+            _display = np.where(_mask, np.nan, _neg_f)
+
+            _im = _ax.imshow(
+                _display.T,           # T: lambda1 on x-axis, lambda2 on y-axis
+                origin="lower",
+                extent=[_ext[0], _ext[1], _ext[2], _ext[3]],
+                aspect="equal",
+                cmap=_cmap,
+                vmin=0.0,
+                vmax=_vmax,
+                interpolation="nearest",
+            )
+            plt.colorbar(_im, ax=_ax, shrink=0.8, pad=0.02,
+                         label="-F (nat)" if _si_idx == _n_snaps - 1 else "")
+
+            # Simplex boundary
+            _ax.plot(_tri_x, _tri_y, color="0.5", lw=0.8, ls="--", zorder=3)
+
+            _label = f"after {_si} rounds" if _si > 0 else "probe-seeded"
+            _ax.set_title(f"{_gname}  ({_label})", fontsize=7, pad=3)
+            _ax.set_xlabel("λ₁", fontsize=7)
+            _ax.set_ylabel("λ₂", fontsize=7)
+            # Keep anchor triangle visible even when data is off-triangle
+            _ax.set_xlim(min(_ext[0] - _M, -_M), max(_ext[1] + _M, 1.0 + _M))
+            _ax.set_ylim(min(_ext[2] - _M, -_M), max(_ext[3] + _M, 1.0 + _M))
+
+    plt.suptitle(
+        r"Free-energy surface evolution:  $-F(\lambda_1, \lambda_2)$"
+        "\n(plasma colormap: bright = stable, white = unexplored)",
+        fontsize=10, y=1.01,
+    )
+    plt.tight_layout()
+    _fig
+    return
+
+
+@app.cell
+def _(gene_names, np, plt, surfaces):
+    """
+    final_free_energy: Tiwary-Parrinello reweighted Gaussian KDE estimate of F.
+
+    Each sample j is weighted by exp(v_now_j / kT).  A standard Gaussian KDE
+    (Scott bandwidth) recovers the unbiased density; F = -kT * log(rho) + const
+    is shifted so min = 0.  Accepted sample positions are overlaid as a scatter.
+    """
+    from hifuku.analysis2d import final_free_energy as _final_free_energy
+    from hifuku.analysis2d import grid_extent as _grid_extent
+
+    _N_GRID = 64
+    _tri_x  = np.array([1, 0, 0, 1])
+    _tri_y  = np.array([0, 1, 0, 0])
+    #_COLORS = {"geneA": "#e63946", "geneB": "#2a9d8f", "geneC": "#f4a261"}
+    _COLORS = {"geneA": "white", "geneB": "white", "geneC": "white"}
+    _M = 0.08   # axis margin beyond data extent
+
+    _fig, _axes = plt.subplots(1, 3, figsize=(14, 4.5), squeeze=False)
+
+    _cmap = plt.cm.viridis_r.copy()
+    _cmap.set_bad("white")
+
+    for _gi, (_gname, _surf, _ax) in enumerate(
+        zip(gene_names, surfaces, _axes[0])
+    ):
+        _F = _final_free_energy(_surf, n_grid=_N_GRID)
+        _ext = _grid_extent(_surf)   # (l1min, l1max, l2min, l2max) data-driven
+
+        # vmin = 0 (most stable), vmax = 95th percentile (clip outliers).
+        # Use .compressed() to get a plain ndarray so np.percentile does not
+        # trigger the MaskedArray partition warning.
+        _unmasked = _F.compressed()
+        _vmax = float(np.percentile(_unmasked, 95)) if len(_unmasked) > 0 else 1.0
+
+        _display = np.where(_F.mask, np.nan, np.asarray(_F))
+
+        _im = _ax.imshow(
+            _display.T,
+            origin="lower",
+            extent=[_ext[0], _ext[1], _ext[2], _ext[3]],
+            aspect="equal",
+            cmap=_cmap,
+            vmin=0.0,
+            vmax=_vmax,
+            interpolation="bilinear",
+        )
+        plt.colorbar(_im, ax=_ax, shrink=0.85, pad=0.02, label="F (nat)")
+
+        # Accepted sample positions (thinned for readability)
+        _acc  = _surf.accepted.astype(bool)
+        _l1a  = _surf.lambda1[_acc]
+        _l2a  = _surf.lambda2[_acc]
+        _step = max(1, len(_l1a) // 2000)   # show at most ~2000 points
+        _ax.scatter(_l1a[::_step], _l2a[::_step],
+                    s=1.5, alpha=0.25, color=_COLORS[_gname],
+                    linewidths=0, rasterized=True, zorder=4)
+
+        # Simplex boundary
+        _ax.plot(_tri_x, _tri_y, color="0.5", lw=0.8, ls="--", zorder=5)
+
+        # Anchor labels
+        for _n, _x, _y in zip(gene_names,
+                               [1.03, -0.05, -0.05],
+                               [0.00, 1.03, -0.05]):
+            _ax.text(_x, _y, f"NJ({_n})", fontsize=6,
+                     ha="left" if _x > 0.5 else "right")
+
+        _ax.set_xlabel("λ₁", fontsize=9)
+        _ax.set_ylabel("λ₂", fontsize=9)
+        _ax.set_title(
+            f"{_gname} — TP-reweighted KDE\n"
+            f"({_acc.sum():,} accepted / {_surf.n_samples:,} total)",
+            fontsize=9,
+        )
+        # Keep anchor triangle visible even when data is off-triangle
+        _ax.set_xlim(min(_ext[0] - _M, -_M), max(_ext[1] + _M, 1.0 + _M))
+        _ax.set_ylim(min(_ext[2] - _M, -_M), max(_ext[3] + _M, 1.0 + _M))
+
+    plt.suptitle(
+        r"Final free-energy estimate  $F(\lambda_1, \lambda_2)$ (Tiwary-Parrinello KDE)"
+        "\n(viridis_r: dark = stable, bright = unstable; white = unsampled / no coverage)",
+        fontsize=10, y=1.02,
+    )
+    plt.tight_layout()
+    _fig
+    return
+
+
+@app.cell
+def _():
+    return
+
+
+if __name__ == "__main__":
+    app.run()

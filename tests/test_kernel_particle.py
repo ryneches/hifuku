@@ -26,16 +26,15 @@ from hifuku.kernel_particle import KernelParticleSurface
 def _brute_eval(positions: np.ndarray, weights: np.ndarray, h: float,
                 point: np.ndarray) -> float:
     """Reference bias V at point using a direct sum (no hash)."""
-    C = 40.0 / (7.0 * math.pi * h * h)
     v = 0.0
     for j in range(len(positions)):
         r = float(np.linalg.norm(point - positions[j]))
         q = r / h
         if q < 0.5:
-            v += weights[j] * C * (1.0 - 6.0 * q * q + 6.0 * q * q * q)
+            v += weights[j] * (1.0 - 6.0 * q * q + 6.0 * q * q * q)
         elif q < 1.0:
             tmp = 1.0 - q
-            v += weights[j] * C * 2.0 * tmp * tmp * tmp
+            v += weights[j] * 2.0 * tmp * tmp * tmp
     return v
 
 
@@ -77,10 +76,8 @@ def _make_surface(positions: np.ndarray, h: float, weights: np.ndarray | None = 
 
 class TestKernelW:
     def test_w_at_origin_max(self):
-        h = 0.5
-        s = KernelParticleSurface(np.zeros((1, 2)), h)
-        C = 40.0 / (7.0 * math.pi * h * h)
-        assert s._W(0.0) == pytest.approx(C)
+        s = KernelParticleSurface(np.zeros((1, 2)), 0.5)
+        assert s._W(0.0) == pytest.approx(1.0)
 
     def test_w_at_boundary_zero(self):
         s = KernelParticleSurface(np.zeros((1, 2)), 1.0)
@@ -102,9 +99,11 @@ class TestKernelW:
         eps = 1e-9
         assert s._W(0.5 - eps) == pytest.approx(s._W(0.5 + eps), rel=1e-5)
 
-    def test_w_integrates_to_one(self):
-        """W integrates to 1 over R^2; verify on a fine grid (within 0.5%)."""
+    def test_w_integrates_to_expected(self):
+        """phi integrates to 7*pi*h^2/40 (= 1/C_sph) over R^2."""
         h = 0.4
+        C_sph = 40.0 / (7.0 * math.pi * h * h)
+        expected = 1.0 / C_sph
         s = KernelParticleSurface(np.array([[0.0, 0.0]]), h)
         s._weights[0] = 1.0
 
@@ -116,7 +115,7 @@ class TestKernelW:
             for xi in xs
             for yi in xs
         )
-        assert total == pytest.approx(1.0, rel=5e-3)
+        assert total == pytest.approx(expected, rel=5e-3)
 
 
 # ---------------------------------------------------------------------------

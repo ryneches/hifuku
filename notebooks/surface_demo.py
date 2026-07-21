@@ -338,7 +338,7 @@ def _(gene_names, ml_bary, mpatches, np, plt, src_bary):
 
     _fig, _ax = plt.subplots(figsize=(5, 4.5))
 
-    # Draw the anchor simplex (unit triangle in lambda1/lambda2 space)
+    # Draw the anchor triangle (unit triangle in the barycentric chart)
     _tri_verts = np.array([[1, 0], [0, 1], [0, 0], [1, 0]])
     _ax.plot(_tri_verts[:, 0], _tri_verts[:, 1],
              color="0.6", lw=1.0, ls="--", zorder=1)

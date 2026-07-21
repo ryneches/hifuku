@@ -9,20 +9,26 @@ movie_frames(surface, n_grid=DEFAULT_MOVIE_N_GRID)
     Evaluate F = -(gamma/(gamma-1)) * V on a fixed (n_grid x n_grid) grid
     from each stored round snapshot.  Returns a masked array of shape
     (n_rounds+1, n_grid, n_grid); cells where the bias kernel has no support
-    (V == 0) and cells outside the simplex (lambda1 + lambda2 > 1 or any
-    lambda < 0) are masked.
+    (V == 0) are masked.
 
 final_free_energy(surface, n_grid=DEFAULT_MOVIE_N_GRID, bandwidth=None)
     Tiwary-Parrinello reweighted Gaussian KDE estimate of F over all
     MCMC samples.  Uses scipy.stats.gaussian_kde with per-sample weights
     w_j = exp(v_now_j / kT).  The returned masked array has shape
-    (n_grid, n_grid); cells outside the simplex are masked; F is shifted so
-    its minimum (over unmasked cells) is 0.
+    (n_grid, n_grid); cells where the sample density is zero are masked; F
+    is shifted so its minimum (over unmasked cells) is 0.
 
 Grid layout (both functions):
-    lam1_grid = np.linspace(0, 1, n_grid)   (row axis, indexing='ij')
-    lam2_grid = np.linspace(0, 1, n_grid)   (column axis)
-    Active cells: lambda1 >= 0, lambda2 >= 0, lambda1 + lambda2 <= 1.
+    Bounds are data-driven, not hardcoded to [0, 1].  For movie_frames the
+    bounds are derived from all particle positions across every stored round
+    snapshot; for final_free_energy they also include the MCMC sample positions.
+    A margin of surface.h is added to each side.  The result is that the grid
+    always covers the region of actual chain activity rather than the full
+    barycentric square, which avoids showing a featureless exterior and corrects
+    for chains that project outside [0, 1] due to nonzero z-residuals.
+
+Masking is based solely on data coverage (V == 0 or rho == 0), never on
+geometry.
 
 Design notes:
     - movie_frames reads bias_round_positions / bias_round_weights directly;
@@ -40,17 +46,18 @@ import numpy as np
 
 from hifuku.constants import DEFAULT_MOVIE_N_GRID
 
-__all__ = ["movie_frames", "final_free_energy"]
+__all__ = ["movie_frames", "final_free_energy", "grid_extent"]
 
 
-def _simplex_mask(L1: np.ndarray, L2: np.ndarray) -> np.ndarray:
-    """Return bool mask True where (L1, L2) lies outside the unit simplex."""
-    return (L1 < 0.0) | (L2 < 0.0) | (L1 + L2 > 1.0)
-
-
-def _grid(n_grid: int) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+def _grid(
+    n_grid: int,
+    lam1_min: float,
+    lam1_max: float,
+    lam2_min: float,
+    lam2_max: float,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """
-    Build the evaluation grid.
+    Build the evaluation grid over data-driven bounds.
 
     Returns
     -------
@@ -58,10 +65,55 @@ def _grid(n_grid: int) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     L1  : (n_grid, n_grid) float64 - lambda1 values (row axis)
     L2  : (n_grid, n_grid) float64 - lambda2 values (column axis)
     """
-    lam = np.linspace(0.0, 1.0, n_grid, dtype=np.float64)
-    L1, L2 = np.meshgrid(lam, lam, indexing="ij")
+    ax1 = np.linspace(lam1_min, lam1_max, n_grid, dtype=np.float64)
+    ax2 = np.linspace(lam2_min, lam2_max, n_grid, dtype=np.float64)
+    L1, L2 = np.meshgrid(ax1, ax2, indexing="ij")
     pts = np.column_stack([L1.ravel(), L2.ravel()])
     return pts, L1, L2
+
+
+def grid_extent(surface) -> tuple[float, float, float, float]:
+    """
+    Return (lam1_min, lam1_max, lam2_min, lam2_max) for a completed surface.
+
+    Bounds are computed from all particle positions across all stored snapshots
+    plus all MCMC sample positions, with a margin of surface.h on each side.
+    Use the returned tuple as the ``extent`` argument to ``imshow`` and to set
+    axis limits:
+
+        ext = grid_extent(surf)
+        ax.imshow(data, extent=[ext[0], ext[1], ext[2], ext[3]], ...)
+    """
+    h = float(surface.h)
+    all_pos = surface.bias_round_positions.reshape(-1, 2)
+    sample_pos = np.stack(
+        [np.asarray(surface.lambda1), np.asarray(surface.lambda2)], axis=1
+    )
+    combined = np.concatenate([all_pos, sample_pos], axis=0)
+    return _data_bounds(combined, margin=h)
+
+
+def _data_bounds(
+    positions: np.ndarray,
+    margin: float,
+) -> tuple[float, float, float, float]:
+    """
+    Compute [min-margin, max+margin] bounds from an (N, 2) array of positions.
+
+    Clamped so the returned range is always at least 2*margin wide.
+    """
+    lam1_min = float(positions[:, 0].min()) - margin
+    lam1_max = float(positions[:, 0].max()) + margin
+    lam2_min = float(positions[:, 1].min()) - margin
+    lam2_max = float(positions[:, 1].max()) + margin
+    # Ensure minimum width
+    if lam1_max - lam1_min < 2 * margin:
+        mid = 0.5 * (lam1_min + lam1_max)
+        lam1_min, lam1_max = mid - margin, mid + margin
+    if lam2_max - lam2_min < 2 * margin:
+        mid = 0.5 * (lam2_min + lam2_max)
+        lam2_min, lam2_max = mid - margin, mid + margin
+    return lam1_min, lam1_max, lam2_min, lam2_max
 
 
 def movie_frames(
@@ -82,7 +134,7 @@ def movie_frames(
     -------
     np.ma.MaskedArray, shape (n_rounds+1, n_grid, n_grid), float64
         F[r, i, j] = -(gamma/(gamma-1)) * V_r(lam1_i, lam2_j).
-        Masked where V == 0 (no kernel support) or outside the simplex.
+        Masked where V == 0 (no kernel support).
     """
     from hifuku.kernel_particle import KernelParticleSurface
 
@@ -91,11 +143,13 @@ def movie_frames(
     gamma = (kT + delta_T) / kT
     f_scale = -(gamma / (gamma - 1.0))
 
-    pts, L1, L2 = _grid(n_grid)
-    outside = _simplex_mask(L1, L2)          # (n_grid, n_grid) bool
-
     n_snapshots = surface.bias_round_positions.shape[0]   # n_rounds + 1
     h = float(surface.h)
+
+    # Build grid bounds from all particle positions across all snapshots.
+    all_pos = surface.bias_round_positions.reshape(-1, 2)   # (n_snapshots*N_max, 2)
+    lam1_min, lam1_max, lam2_min, lam2_max = _data_bounds(all_pos, margin=h)
+    pts, L1, L2 = _grid(n_grid, lam1_min, lam1_max, lam2_min, lam2_max)
 
     frames = np.empty((n_snapshots, n_grid, n_grid), dtype=np.float64)
     mask = np.zeros((n_snapshots, n_grid, n_grid), dtype=bool)
@@ -111,7 +165,7 @@ def movie_frames(
         V = v_flat.reshape(n_grid, n_grid)
 
         frames[r] = f_scale * V
-        mask[r] = outside | (V == 0.0)
+        mask[r] = (V == 0.0)
 
     return np.ma.array(frames, mask=mask)
 
@@ -143,7 +197,7 @@ def final_free_energy(
     -------
     np.ma.MaskedArray, shape (n_grid, n_grid), float64
         F[i, j] = -kT * log rho(lam1_i, lam2_j) + const.
-        Masked where rho == 0 or outside the simplex.
+        Masked where sample density is zero.
         Minimum of unmasked cells is 0.
 
     Ref: tiwary2015reweighting (Tiwary-Parrinello weights, eq. 12).
@@ -156,27 +210,58 @@ def final_free_energy(
     lam2 = np.asarray(surface.lambda2, dtype=np.float64)
     v_now = np.asarray(surface.v_now, dtype=np.float64)
 
-    raw_w = np.exp(v_now / kT)
+    # Subtract max before exp to avoid overflow (cancels in normalization).
+    _log_w = v_now / kT
+    _log_w = _log_w - _log_w.max()
+    raw_w = np.exp(_log_w)
     w_sum = raw_w.sum()
     if w_sum == 0.0 or not np.isfinite(w_sum):
-        # Degenerate case (v_now all zero or all -inf): fall back to uniform
         raw_w = np.ones_like(raw_w)
         w_sum = float(len(raw_w))
     w = raw_w / w_sum
 
+    # Kish ESS = 1 / sum(w_i^2).  When ESS < 2 the weighted covariance has
+    # zero degrees of freedom and produces NaN regardless of bandwidth choice.
+    # Fall back to uniform weights so the KDE shows sampling coverage instead.
+    _ess = 1.0 / float(np.dot(w, w))
+    if _ess < 2.0:
+        w = np.ones(len(w), dtype=np.float64) / len(w)
+
     pts_samples = np.stack([lam1, lam2])    # (2, N) for gaussian_kde
+
+    _KDE_EXC = (np.linalg.LinAlgError, ValueError)
 
     bw = "scott" if bandwidth is None else bandwidth
     try:
         kde = gaussian_kde(pts_samples, bw_method=bw, weights=w)
-    except np.linalg.LinAlgError:
-        # TP weight concentration can collapse the effective sample set onto a
-        # near-zero-variance subspace.  Fall back to a fixed isotropic bandwidth
-        # broad enough to cover the unit simplex.
-        kde = gaussian_kde(pts_samples, bw_method=0.15, weights=w)
+    except _KDE_EXC:
+        try:
+            kde = gaussian_kde(pts_samples, bw_method=0.15, weights=w)
+        except _KDE_EXC:
+            # Samples collapsed onto a truly degenerate subspace (zero variance
+            # in one or both axes, or weights produce NaN covariance).  Add a
+            # tiny isotropic jitter to break the degeneracy; jitter is << h so
+            # it does not meaningfully shift the density estimate.
+            _jitter = np.random.default_rng(0).normal(0.0, 1e-4, pts_samples.shape)
+            try:
+                kde = gaussian_kde(pts_samples + _jitter, bw_method=0.15, weights=w)
+            except _KDE_EXC:
+                import warnings
+                warnings.warn(
+                    "final_free_energy: gaussian_kde failed even with jitter "
+                    "(samples fully degenerate). Returning all-masked array.",
+                    RuntimeWarning,
+                    stacklevel=2,
+                )
+                return np.ma.masked_all((n_grid, n_grid), dtype=np.float64)
 
-    pts_grid, L1, L2 = _grid(n_grid)
-    outside = _simplex_mask(L1, L2)
+    # Build grid bounds from particle positions AND MCMC sample positions.
+    h = float(surface.h)
+    all_pos = surface.bias_round_positions.reshape(-1, 2)   # (n_snapshots*N_max, 2)
+    sample_pos = np.stack([lam1, lam2], axis=1)             # (N_samples, 2)
+    combined = np.concatenate([all_pos, sample_pos], axis=0)
+    lam1_min, lam1_max, lam2_min, lam2_max = _data_bounds(combined, margin=h)
+    pts_grid, L1, L2 = _grid(n_grid, lam1_min, lam1_max, lam2_min, lam2_max)
 
     rho_flat = kde(pts_grid.T)              # (n_grid*n_grid,)
     rho = rho_flat.reshape(n_grid, n_grid)
@@ -185,9 +270,8 @@ def final_free_energy(
     F = -kT * np.log(np.maximum(rho, tiny))
 
     no_density = rho <= 0.0
-    active = ~(outside | no_density)
+    active = ~no_density
     if active.any():
         F -= F[active].min()
 
-    mask = outside | no_density
-    return np.ma.array(F, mask=mask)
+    return np.ma.array(F, mask=no_density)

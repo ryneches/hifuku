@@ -345,3 +345,93 @@ class TestErrorHandling:
         )
         with h5py.File(out, "r") as f:
             assert f["genes/0"].attrs["alignment_sha256"] == ""
+
+
+def _save_path(setup, tmp_path):
+    """Write a surface HDF5 and return the path."""
+    out = tmp_path / "surface.h5"
+    save_surface(
+        setup["surfs"],
+        out,
+        alignment_paths=[setup["p1"], setup["p2"], setup["p3"]],
+        gene_labels=["geneA", "geneB", "geneC"],
+        anchor_trees=[setup["r1"], setup["r2"], setup["r3"]],
+        taxon_names=setup["tt"].labels,
+        anchor_distances=setup["dist"],
+        metric_quality=setup["qual"],
+        global_positions=setup["global_positions"],
+        seed=_SEED,
+    )
+    return out
+
+
+class TestPostprocessCache:
+    def test_cache_group_created(self, setup, tmp_path):
+        import h5py
+        from hifuku.surface import postprocess_surface
+        out = _save_path(setup, tmp_path)
+        postprocess_surface(out, grid_n=8, snap_stride=1)
+        with h5py.File(out, "r") as f:
+            for k in range(3):
+                assert f"triplets/0/genes/{k}/cache" in f
+
+    def test_V_grid_shape(self, setup, tmp_path):
+        import h5py
+        from hifuku.surface import postprocess_surface
+        out = _save_path(setup, tmp_path)
+        postprocess_surface(out, grid_n=8, snap_stride=2)
+        with h5py.File(out, "r") as f:
+            cg = f["triplets/0/genes/0/cache"]
+            n_snap = len(cg["snap_rounds"][:])
+            assert cg["V_grid"].shape == (n_snap, 8, 8)
+
+    def test_snap_rounds_include_first_and_last(self, setup, tmp_path):
+        import h5py
+        from hifuku.surface import postprocess_surface
+        out = _save_path(setup, tmp_path)
+        postprocess_surface(out, grid_n=4, snap_stride=3)
+        with h5py.File(out, "r") as f:
+            snaps = f["triplets/0/genes/0/cache/snap_rounds"][:]
+        assert snaps[0] == 0
+        assert snaps[-1] == _N_ROUNDS
+
+    def test_dF_trace_length(self, setup, tmp_path):
+        import h5py
+        from hifuku.constants import GATE_N_WINDOWS
+        from hifuku.surface import postprocess_surface
+        out = _save_path(setup, tmp_path)
+        postprocess_surface(out, grid_n=4, snap_stride=1)
+        with h5py.File(out, "r") as f:
+            trace = f["triplets/0/genes/0/cache/dF_trace"][:]
+        assert len(trace) == GATE_N_WINDOWS - 1
+
+    def test_cache_attrs_present(self, setup, tmp_path):
+        import h5py
+        from hifuku.surface import postprocess_surface
+        out = _save_path(setup, tmp_path)
+        postprocess_surface(out, grid_n=4, snap_stride=1)
+        with h5py.File(out, "r") as f:
+            cg = f["triplets/0/genes/0/cache"]
+            assert "n_active" in cg.attrs
+            assert "rounds_to_converge" in cg.attrs
+            assert "converged" in cg.attrs
+            assert "dF_max" in cg.attrs
+            assert "trigger_round" in cg.attrs
+
+    def test_V_grid_nonnegative(self, setup, tmp_path):
+        import h5py
+        from hifuku.surface import postprocess_surface
+        out = _save_path(setup, tmp_path)
+        postprocess_surface(out, grid_n=8, snap_stride=2)
+        with h5py.File(out, "r") as f:
+            V = f["triplets/0/genes/0/cache/V_grid"][:]
+        assert float(V.min()) >= 0.0
+
+    def test_postprocess_is_idempotent(self, setup, tmp_path):
+        import h5py
+        from hifuku.surface import postprocess_surface
+        out = _save_path(setup, tmp_path)
+        postprocess_surface(out, grid_n=4, snap_stride=2)
+        postprocess_surface(out, grid_n=4, snap_stride=2)
+        with h5py.File(out, "r") as f:
+            assert f"triplets/0/genes/0/cache" in f

@@ -92,7 +92,7 @@ Two utilities in `analysis2d` operate on a completed `LikelihoodSurface`:
 - `movie_frames(surface)` evaluates F = -(gamma/(gamma-1)) * V on a fixed
   (DEFAULT_MOVIE_N_GRID x DEFAULT_MOVIE_N_GRID) grid from each stored round
   snapshot, returning a masked array of shape (n_rounds+1, n_grid, n_grid).
-  Cells with no kernel support or outside the simplex are masked.
+  Cells with no kernel support (V == 0) are masked; no geometry masking is applied.
 
 - `final_free_energy(surface)` computes a Tiwary-Parrinello reweighted
   Gaussian KDE estimate of F over all MCMC samples. The Gaussian KDE uses

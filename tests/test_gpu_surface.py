@@ -149,15 +149,17 @@ def three_gene_setup(tmp_path_factory):
 
 def _make_flat_surface(triangle: AnchorTriangle, n_max: int = 16) -> KernelParticleSurface:
     """
-    KernelParticleSurface seeded at the triangle centroid with all-zero weights.
+    KernelParticleSurface seeded uniformly across the barycentric chart with
+    all-zero weights.
 
-    Evaluates to V=0 everywhere, so the MH criterion reduces to pure
-    Felsenstein and chain trajectories are well-defined even with no probe.
+    Evaluates to V=0 everywhere (weights are 0), so the MH criterion reduces
+    to pure Felsenstein and chain trajectories are well-defined even with no
+    probe.  Particles are spread across [0,1]x[0,1] so that deposits from
+    chains starting at any anchor vertex land within h of at least one particle.
     """
-    centroid = (triangle.P1 + triangle.P2 + triangle.P3) / 3.0
-    positions = np.tile(centroid, (n_max, 1)).astype(np.float64)
-    positions += np.random.default_rng(0).uniform(-0.05, 0.05, size=positions.shape)
-    return KernelParticleSurface(positions, h=0.3)
+    rng = np.random.default_rng(0)
+    positions = rng.uniform(0.0, 1.0, size=(n_max, 2)).astype(np.float64)
+    return KernelParticleSurface(positions, h=0.5)
 
 
 # ---------------------------------------------------------------------------
@@ -306,7 +308,7 @@ class TestRunSurfaceGPUShapes:
         assert result.n_chains == n_chains
         assert result.n_rounds == n_rounds
         assert result.steps_per_round == K
-        assert result.h == pytest.approx(0.3)
+        assert result.h == pytest.approx(0.5)
 
     def test_n_samples_property(self, three_gene_setup):
         n_chains, n_rounds, K = 2, 3, 4
@@ -407,11 +409,10 @@ class TestRunSurfaceGPUNumerics:
             )
 
     def test_bias_surface_weights_increase_with_deposits(self, three_gene_setup):
-        """With w > 0, total surface weight must grow across rounds."""
+        """With w > 0, total surface weight must be positive after deposits."""
         setup = three_gene_setup
         surface = _make_flat_surface(setup["triangle"])
-        initial_total = float(surface.weights.sum())
-        _run_surface_gpu(
+        result = _run_surface_gpu(
             r1=setup["r1"], r2=setup["r2"], r3=setup["r3"],
             alignment=setup["aln1"], model=setup["model"],
             start_tree=setup["r1"],
@@ -421,9 +422,11 @@ class TestRunSurfaceGPUNumerics:
             n_chains=2, n_rounds=3, steps_per_round=5,
             seed=1, kT=1.0, delta_T=4.0, w=1.0,
         )
-        final_total = float(surface.weights.sum())
-        assert final_total > initial_total, (
-            f"Surface total weight did not increase: {initial_total} → {final_total}"
+        # Deposits live on device; the host surface object is not updated.
+        # Check the final bias snapshot from the returned LikelihoodSurface.
+        final_total = float(result.bias_round_weights[-1].sum())
+        assert final_total > 0.0, (
+            f"Surface total weight did not increase after deposits: {final_total}"
         )
 
     def test_chain_id_values_in_range(self, three_gene_setup):

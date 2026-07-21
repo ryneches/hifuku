@@ -37,7 +37,13 @@ from hifuku.constants import (
     DEFAULT_N_PARTICLES,
     DEFAULT_N_ROUNDS,
     DEFAULT_SCALE_WIDTH,
+    DEFAULT_SCALE_WIDTH_MAX,
     DEFAULT_SIGMA_SLIDE,
+    DEFAULT_SIGMA_SLIDE_MAX,
+    _BETA_FLOOR,
+    _BETA_PROBE,
+    _K_PROBE,
+    _N_PROBE_ROUNDS,
     _N_THREADS as _CUDA_BLOCK_SIZE,
     _NNI_THRESH,
     _SPR_THRESH,
@@ -678,16 +684,27 @@ def _run_surface_gpu(
     """
     from numba import cuda
     from hifuku.chain_tree import init_chain_trees_2d
-    from hifuku.gpu_surface import kstep_kernel_2d_dna, kstep_kernel_2d_aa
-    from hifuku.kernel_particle import build_particle_hash
+    from hifuku.gpu_surface import kstep_kernel_2d_dna, kstep_kernel_2d_aa, deposit_scatter_2d
 
     M = n_chains
     K = steps_per_round
     n_total = M * n_rounds * K
 
-    _set_glidx(start_tree, taxon_table)
+    # Ensure glidx is set on all three anchors (probe_and_seed sets them, but
+    # be explicit in case _run_surface_gpu is called standalone in tests).
+    _set_glidx(r1, taxon_table)
+    _set_glidx(r2, taxon_table)
+    _set_glidx(r3, taxon_table)
+
+    # Distribute chains evenly across the three anchor trees so that deposits
+    # start from a spread-out configuration rather than all at one anchor.
+    _n1 = (M + 2) // 3          # ceil(M/3)
+    _n2 = (M + 1) // 3          # round(M/3)
+    _n3 = M - _n1 - _n2
+    _start_trees = [r1] * _n1 + [r2] * _n2 + [r3] * _n3
+
     ct = init_chain_trees_2d(
-        [start_tree] * M,
+        _start_trees,
         anchor_ref1=r1,
         anchor_ref2=r2,
         anchor_ref3=r3,
@@ -738,47 +755,48 @@ def _run_surface_gpu(
     cid_arr = np.empty(n_total, dtype=np.int32)
 
     N_max = surface.N_max
-    snap_pos = np.empty((n_rounds + 1, N_max, 2), dtype=np.float64)
-    snap_wts = np.empty((n_rounds + 1, N_max), dtype=np.float64)
+    # Initialize snap arrays to the initial particle positions with zero weights.
+    # Warmup rounds skip the deposit kernel (no bias written) so those slots
+    # would otherwise contain uninitialized GPU memory; initializing here gives
+    # clean analysis output (zero-weight surface at the probe-seeded positions).
+    _init_pos_f32 = surface.positions.astype(np.float32)
+    _snap_pos_init = np.broadcast_to(
+        _init_pos_f32[np.newaxis], (n_rounds + 1, N_max, 2)
+    ).copy()
+    _snap_wts_init = np.zeros((n_rounds + 1, N_max), dtype=np.float32)
+    d_snap_pos = cuda.to_device(_snap_pos_init)
+    d_snap_wts = cuda.to_device(_snap_wts_init)
 
     # CBS anchor constants (anchor-independent scalar A; per-anchor C_k)
     C1_ref = np.float64(ct.C1)
     C2_ref = np.float64(ct.C2)
     C3_ref = np.float64(ct.C3)
 
-    # SPH surface constants (read-only; h and normalization constant)
-    C_sph = np.float32(40.0 / (7.0 * math.pi * surface.h ** 2))
-    d_h_arr = cuda.to_device(np.array([np.float32(surface.h)], dtype=np.float32))
-    d_C_arr = cuda.to_device(np.array([C_sph], dtype=np.float32))
+    # Bias surface constants
+    h_f32 = np.float32(surface.h)
+    d_h_arr = cuda.to_device(np.array([h_f32], dtype=np.float32))
+
+    # Particle state on device: persists across rounds; updated by deposit_kernel_2d.
+    d_surf_pos = cuda.to_device(surface.positions.astype(np.float32))
+    d_surf_wts = cuda.to_device(surface.weights.astype(np.float32))
+    d_N_max_arr = cuda.to_device(np.array([N_max], dtype=np.int32))
 
     # step-major chain IDs for one round: (step=0, ci=0..M-1), (step=1, ci=0..M-1), ...
     round_cids = np.tile(np.arange(M, dtype=np.int32), K)
 
-    global_idx = 0
+    # ------------------------------------------------------------------
+    # Probe phase: _N_PROBE_ROUNDS rounds of _K_PROBE steps at _BETA_PROBE,
+    # no deposits.  Measures per-round sigma_logL and mean barycentric
+    # displacement, which determine the warmup length and beta floor.
+    # ------------------------------------------------------------------
+    _inv_sqrt_beta_probe = 1.0 / math.sqrt(_BETA_PROBE)
+    _sigma_probe  = min(sigma_slide * _inv_sqrt_beta_probe, DEFAULT_SIGMA_SLIDE_MAX)
+    _scale_probe  = min(scale_width * _inv_sqrt_beta_probe, DEFAULT_SCALE_WIDTH_MAX)
+    _ph_logL = np.empty((_N_PROBE_ROUNDS, M), dtype=np.float64)
+    _ph_lam1 = np.empty((_N_PROBE_ROUNDS, M), dtype=np.float64)
+    _ph_lam2 = np.empty((_N_PROBE_ROUNDS, M), dtype=np.float64)
 
-    for r in range(n_rounds):
-        # Snapshot bias surface state before this round
-        pos_r, wts_r, _ = surface.snapshot()
-        snap_pos[r] = pos_r
-        snap_wts[r] = wts_r
-
-        # Build GPU hash from current surface (float32 positions)
-        pos_f32 = surface.positions.astype(np.float32)
-        wts_f32 = surface.weights.astype(np.float32)
-        s_idx, h_ix, h_iy, h_start, h_count = build_particle_hash(
-            pos_f32, float(surface.h)
-        )
-        N_hash = len(h_ix)
-        d_pos = cuda.to_device(pos_f32)
-        d_wts = cuda.to_device(wts_f32)
-        d_sidx = cuda.to_device(s_idx)
-        d_hix = cuda.to_device(h_ix)
-        d_hiy = cuda.to_device(h_iy)
-        d_hstart = cuda.to_device(h_start)
-        d_hcount = cuda.to_device(h_count)
-        d_nhash = cuda.to_device(np.array([N_hash], dtype=np.int32))
-
-        # Launch: M CUDA blocks (one per chain), _CUDA_BLOCK_SIZE GPU threads each
+    for _pr in range(_N_PROBE_ROUNDS):
         kstep_fn[M, _CUDA_BLOCK_SIZE](
             ct.parent, ct.left_child, ct.right_child, ct.edge_len,
             ct.node_order, ct.node_order_pos, ct.subtree_leaf_cnt,
@@ -796,49 +814,170 @@ def _run_surface_gpu(
             ct.leaf_global_idx,
             d_model_U, d_model_eigvals, d_model_inv_sqrt_pi, d_model_sqrt_pi,
             d_freqs, d_weights,
-            d_pos, d_wts, d_h_arr, d_C_arr,
-            d_sidx, d_hix, d_hiy, d_hstart, d_hcount, d_nhash,
+            d_surf_pos, d_surf_wts, d_h_arr, d_N_max_arr,
+            d_A_inv, d_Mbary_inv, d_rhs_off, d_P3,
+            C1_ref, C2_ref, C3_ref,
+            d_out_lam1, d_out_lam2, d_out_z, d_out_vn, d_out_logL, d_out_acc,
+            d_move_accept, d_move_total,
+            np.int32(_K_PROBE), np.int32(n_leaves), np.int32(n_nodes),
+            np.int32(n_internal), np.int32(n_patterns), np.int32(n_ref),
+            np.float64(_sigma_probe), np.float64(_scale_probe),
+            np.float64(delta_T), np.float64(kT),
+            np.float64(_BETA_PROBE),
+        )
+        cuda.synchronize()
+        _ph_logL[_pr] = d_out_logL.copy_to_host()[:, 0]
+        _ph_lam1[_pr] = d_out_lam1.copy_to_host()[:, 0]
+        _ph_lam2[_pr] = d_out_lam2.copy_to_host()[:, 0]
+
+    # Derive warmup schedule from probe statistics.
+    if _N_PROBE_ROUNDS > 1:
+        _dlogL = np.abs(np.diff(_ph_logL, axis=0)).ravel()
+        _dlam  = np.hypot(
+            np.diff(_ph_lam1, axis=0), np.diff(_ph_lam2, axis=0)
+        ).ravel()
+        _sigma_logL_probe = float(_dlogL.std()) if _dlogL.size > 0 else 1.0
+        _delta_lam_probe  = float(_dlam.mean()) if _dlam.size > 0 else 1e-3
+    else:
+        _sigma_logL_probe = 1.0
+        _delta_lam_probe  = 1e-3
+
+    _sigma_logL_eff  = _sigma_logL_probe * math.sqrt(_BETA_PROBE)
+    _beta_warmup     = float(np.clip(kT / max(_sigma_logL_eff, 1e-6), _BETA_FLOOR, 1.0))
+    _delta_lam_warmup = _delta_lam_probe * math.sqrt(_BETA_PROBE / max(_beta_warmup, 1e-10))
+    _sigma_G = float(surface.h)   # chains must travel ~h before deposits start
+
+    if _delta_lam_warmup > 1e-10:
+        _n_warmup = min(
+            max(1, int(math.ceil((_sigma_G / _delta_lam_warmup) ** 2 / K))),
+            max(1, n_rounds // 5),
+        )
+    else:
+        _n_warmup = max(1, n_rounds // 10)
+    _n_ramp = max(_n_warmup, 2)
+    if _n_warmup + _n_ramp > n_rounds:
+        _n_warmup = max(1, n_rounds // 3)
+        _n_ramp   = max(1, n_rounds // 3)
+
+    _beta_arr = np.ones(n_rounds, dtype=np.float64)
+    _ds_arr   = np.ones(n_rounds, dtype=np.float64)
+    _beta_arr[:_n_warmup] = _beta_warmup
+    _ds_arr[:_n_warmup]   = 0.0
+    if _n_ramp > 0:
+        _ramp = np.linspace(0.0, 1.0, _n_ramp + 1)[1:]
+        _end  = _n_warmup + _n_ramp
+        _beta_arr[_n_warmup:_end] = _beta_warmup + _ramp * (1.0 - _beta_warmup)
+        _ds_arr[_n_warmup:_end]   = _ramp
+
+    global_idx = 0
+
+    for r in range(n_rounds):
+        _beta_r        = float(_beta_arr[r])
+        _deposit_scale = float(_ds_arr[r])
+
+        # Inflate proposal widths during warmup/ramp so chains explore
+        # efficiently at reduced likelihood pressure.
+        _inv_sqrt_beta = 1.0 / math.sqrt(max(_beta_r, 1e-8))
+        _sigma_eff = min(sigma_slide * _inv_sqrt_beta, DEFAULT_SIGMA_SLIDE_MAX)
+        _scale_eff = min(scale_width * _inv_sqrt_beta, DEFAULT_SCALE_WIDTH_MAX)
+
+        # kstep: M CUDA blocks (one per chain), _CUDA_BLOCK_SIZE threads each.
+        # Reads d_surf_pos/d_surf_wts as a read-only snapshot for this round.
+        kstep_fn[M, _CUDA_BLOCK_SIZE](
+            ct.parent, ct.left_child, ct.right_child, ct.edge_len,
+            ct.node_order, ct.node_order_pos, ct.subtree_leaf_cnt,
+            ct.A, ct.B1, ct.B2, ct.B3, ct.rng_state,
+            ct.ref_len_by_node_1, ct.ref_len_by_node_2, ct.ref_len_by_node_3,
+            ct.d_ref_hashes_1, ct.d_ref_lengths_1,
+            ct.d_ref_hashes_2, ct.d_ref_lengths_2,
+            ct.d_ref_hashes_3, ct.d_ref_lengths_3,
+            ct.partials, ct.P_mat, ct.log_scale, ct.log_L,
+            ct.scratch, ct.scratch_log_scale, ct.proposal_log_L,
+            ct.save_parent, ct.save_lc, ct.save_rc, ct.save_edge_len,
+            ct.save_rln_1, ct.save_rln_2, ct.save_rln_3,
+            ct.save_A, ct.save_B1, ct.save_B2, ct.save_B3,
+            ct.save_P_mat_row,
+            ct.leaf_global_idx,
+            d_model_U, d_model_eigvals, d_model_inv_sqrt_pi, d_model_sqrt_pi,
+            d_freqs, d_weights,
+            d_surf_pos, d_surf_wts, d_h_arr, d_N_max_arr,
             d_A_inv, d_Mbary_inv, d_rhs_off, d_P3,
             C1_ref, C2_ref, C3_ref,
             d_out_lam1, d_out_lam2, d_out_z, d_out_vn, d_out_logL, d_out_acc,
             d_move_accept, d_move_total,
             np.int32(K), np.int32(n_leaves), np.int32(n_nodes),
             np.int32(n_internal), np.int32(n_patterns), np.int32(n_ref),
-            np.float64(sigma_slide), np.float64(scale_width),
+            np.float64(_sigma_eff), np.float64(_scale_eff),
             np.float64(delta_T), np.float64(kT),
+            np.float64(_beta_r),
         )
+
+        if _deposit_scale > 0.0:
+            # deposit: N_max blocks (one per particle).  Parallel SPH gather:
+            # each block takes the pre-round snapshot then migrates its particle
+            # toward the kernel-weighted centroid of all M*K deposits.
+            deposit_scatter_2d[N_max, _CUDA_BLOCK_SIZE](
+                d_surf_pos, d_surf_wts,
+                d_snap_pos, d_snap_wts,
+                np.int32(r),
+                d_out_lam1, d_out_lam2, d_out_vn,
+                h_f32,
+                np.float64(w * _deposit_scale / K), np.float64(delta_T),
+                np.int32(N_max), np.int32(M), np.int32(K),
+            )
         cuda.synchronize()
 
         # Download per-round outputs
         h_lam1 = d_out_lam1.copy_to_host()   # (M, K)
         h_lam2 = d_out_lam2.copy_to_host()
-        h_z = d_out_z.copy_to_host()
-        h_vn = d_out_vn.copy_to_host()
+        h_z    = d_out_z.copy_to_host()
+        h_vn   = d_out_vn.copy_to_host()
         h_logL = d_out_logL.copy_to_host()
-        h_acc = d_out_acc.copy_to_host()
+        h_acc  = d_out_acc.copy_to_host()
+
+        # Redistribute zero-weight particles to chain sample positions.
+        # The GPU deposit kernel migrates particles only when deposits land
+        # within h; particles in unvisited regions stay frozen.  This step
+        # matches the CPU deposit() reclaim: dead particles are reassigned
+        # to positions from the current round's chain samples so they can
+        # receive deposits in subsequent rounds.
+        if _deposit_scale > 0.0:
+            _h_wts = d_surf_wts.copy_to_host()
+            _dead = np.where(_h_wts == np.float32(0.0))[0]
+            if len(_dead) > 0:
+                _dep1 = h_lam1.ravel().astype(np.float32)   # (M*K,)
+                _dep2 = h_lam2.ravel().astype(np.float32)
+                _n_dep = len(_dep1)
+                _h_pos = d_surf_pos.copy_to_host()
+                for _i, _p in enumerate(_dead):
+                    _j = _i % _n_dep
+                    _h_pos[_p, 0] = _dep1[_j]
+                    _h_pos[_p, 1] = _dep2[_j]
+                d_surf_pos.copy_to_device(_h_pos)
 
         # Flatten step-major: (M, K).T.reshape(-1) = (K*M,) with step 0 all chains first
         n_r = K * M
         lam1_arr[global_idx:global_idx + n_r] = h_lam1.T.reshape(-1)
         lam2_arr[global_idx:global_idx + n_r] = h_lam2.T.reshape(-1)
-        z_arr[global_idx:global_idx + n_r] = h_z.T.reshape(-1)
-        v_arr[global_idx:global_idx + n_r] = h_vn.T.reshape(-1)
+        z_arr[global_idx:global_idx + n_r]    = h_z.T.reshape(-1)
+        v_arr[global_idx:global_idx + n_r]    = h_vn.T.reshape(-1)
         logL_arr[global_idx:global_idx + n_r] = h_logL.T.reshape(-1)
-        acc_arr[global_idx:global_idx + n_r] = h_acc.T.reshape(-1).astype(bool)
-        cid_arr[global_idx:global_idx + n_r] = round_cids
+        acc_arr[global_idx:global_idx + n_r]  = h_acc.T.reshape(-1).astype(bool)
+        cid_arr[global_idx:global_idx + n_r]  = round_cids
         global_idx += n_r
 
-        # CPU deposits: step-major order matching _run_surface_cpu
-        for step in range(K):
-            for m in range(M):
-                lam_pos = np.array([h_lam1[m, step], h_lam2[m, step]])
-                v_now = float(h_vn[m, step])
-                surface.deposit(lam_pos, w * math.exp(-v_now / delta_T))
+    # Final snapshot: state of d_surf_pos/d_surf_wts after all deposits.
+    snap_pos_f32 = d_snap_pos.copy_to_host()  # (n_rounds, N_max, 2)
+    snap_wts_f32 = d_snap_wts.copy_to_host()  # (n_rounds, N_max,)
+    final_pos_f32 = d_surf_pos.copy_to_host() # (N_max, 2)
+    final_wts_f32 = d_surf_wts.copy_to_host() # (N_max,)
 
-    # Final snapshot after all rounds
-    pos_f, wts_f, _ = surface.snapshot()
-    snap_pos[n_rounds] = pos_f
-    snap_wts[n_rounds] = wts_f
+    snap_pos = np.empty((n_rounds + 1, N_max, 2), dtype=np.float64)
+    snap_wts = np.empty((n_rounds + 1, N_max), dtype=np.float64)
+    snap_pos[:n_rounds] = snap_pos_f32[:n_rounds].astype(np.float64)
+    snap_wts[:n_rounds] = snap_wts_f32[:n_rounds].astype(np.float64)
+    snap_pos[n_rounds]  = final_pos_f32.astype(np.float64)
+    snap_wts[n_rounds]  = final_wts_f32.astype(np.float64)
 
     return LikelihoodSurface(
         lambda1=lam1_arr,
@@ -1272,3 +1411,120 @@ def load_surface(path: Union[str, Path]) -> tuple[list[LikelihoodSurface], dict]
         "provenance": provenance,
     }
     return surfaces, meta
+
+
+def postprocess_surface(
+    path: Union[str, Path],
+    *,
+    grid_n: int = -1,
+    snap_stride: int = -1,
+) -> None:
+    """Compute and write a visualization/convergence cache to an HDF5 surface file.
+
+    Adds a ``cache`` group under each gene's ``triplets/0/genes/{k}/`` path.
+    Existing cache groups are replaced.  The cache holds:
+
+    - ``V_grid``      float32 (n_snap, grid_n, grid_n) — bias surface V evaluated
+                      on a regular grid at selected snapshot rounds.  V_grid[i,
+                      row, col] corresponds to lam1=grid_lam1[col],
+                      lam2=grid_lam2[row].
+    - ``snap_rounds`` int32 (n_snap,) — round indices of the V_grid snapshots.
+    - ``grid_lam1``   float32 (grid_n,) — lambda1 axis of the grid.
+    - ``grid_lam2``   float32 (grid_n,) — lambda2 axis of the grid.
+    - ``dF_trace``    float32 (n_windows-1,) — dF_max per adjacent window pair.
+    - cache attrs: ``n_active`` (int), ``rounds_to_converge`` (int; -1 = n/a),
+      ``converged`` (int 0/1), ``dF_max`` (float), ``trigger_round`` (int; -1
+      = not converged).
+
+    Grid bounds are set from the bounding box of accepted MCMC samples with
+    20% padding on each side.
+
+    Parameters
+    ----------
+    path : path-like
+        HDF5 file produced by save_surface.
+    grid_n : int
+        Grid resolution per axis.  Defaults to DEFAULT_MOVIE_N_GRID.
+    snap_stride : int
+        Store V_grid at every this many rounds.  Defaults to CACHE_SNAP_STRIDE.
+    """
+    from hifuku.constants import CACHE_SNAP_STRIDE, DEFAULT_MOVIE_N_GRID
+    from hifuku.convergence2d import converged_2d, convergence_stats_2d
+    from hifuku.kernel_particle import KernelParticleSurface
+
+    if grid_n <= 0:
+        grid_n = DEFAULT_MOVIE_N_GRID
+    if snap_stride <= 0:
+        snap_stride = CACHE_SNAP_STRIDE
+
+    path = Path(path)
+    surfaces, _ = load_surface(path)
+
+    with h5py.File(path, "a") as f:
+        for k, surf in enumerate(surfaces):
+            grp_path = f"triplets/0/genes/{k}/cache"
+            if grp_path in f:
+                del f[grp_path]
+            cg = f.create_group(grp_path)
+
+            # Convergence stats
+            conv, dF_max, trigger = converged_2d(surf)
+            cstats = convergence_stats_2d(surf)
+            dF_trace_vals = [
+                x if x is not None else float("nan")
+                for x in cstats["dF_trace"]
+            ]
+            cg.create_dataset(
+                "dF_trace",
+                data=np.array(dF_trace_vals, dtype=np.float32),
+            )
+            cg.attrs["n_active"] = cstats["n_active_particles"]
+            _r2c = cstats["rounds_to_converge"]
+            cg.attrs["rounds_to_converge"] = int(_r2c) if _r2c is not None else -1
+            cg.attrs["converged"] = int(conv)
+            cg.attrs["dF_max"] = float(dF_max) if dF_max == dF_max else float("nan")
+            cg.attrs["trigger_round"] = int(trigger) if trigger is not None else -1
+
+            # Grid bounds from the bounding box of accepted samples + 20% padding.
+            acc = surf.accepted.astype(bool)
+            l1_all = surf.lambda1[acc]
+            l2_all = surf.lambda2[acc]
+            def _axis(vals: np.ndarray) -> np.ndarray:
+                lo, hi = float(vals.min()), float(vals.max())
+                pad = 0.2 * (hi - lo) if hi > lo else 0.5
+                return np.linspace(lo - pad, hi + pad, grid_n, dtype=np.float32)
+            grid_l1 = _axis(l1_all)
+            grid_l2 = _axis(l2_all)
+            cg.create_dataset("grid_lam1", data=grid_l1)
+            cg.create_dataset("grid_lam2", data=grid_l2)
+
+            # Evaluation points on the meshgrid.
+            # L1[row, col]=grid_l1[col], L2[row, col]=grid_l2[row] ('xy' indexing).
+            L1, L2 = np.meshgrid(grid_l1, grid_l2)        # each (grid_n, grid_n)
+            pts = np.stack([L1.ravel(), L2.ravel()], axis=1).astype(np.float64)
+
+            # Snapshot indices: 0, snap_stride, 2*snap_stride, ..., n_rounds.
+            snap_list = list(range(0, surf.n_rounds + 1, snap_stride))
+            if surf.n_rounds not in snap_list:
+                snap_list.append(surf.n_rounds)
+            snap_rounds = np.array(snap_list, dtype=np.int32)
+            cg.create_dataset("snap_rounds", data=snap_rounds)
+
+            V_grid = np.empty(
+                (len(snap_rounds), grid_n, grid_n), dtype=np.float32
+            )
+            for i, r in enumerate(snap_rounds):
+                kps = KernelParticleSurface(
+                    surf.bias_round_positions[r].copy(), surf.h
+                )
+                kps._weights[:] = surf.bias_round_weights[r]
+                V_grid[i] = kps.evaluate_batch(pts).reshape(grid_n, grid_n).astype(
+                    np.float32
+                )
+
+            cg.create_dataset(
+                "V_grid",
+                data=V_grid,
+                compression="gzip",
+                compression_opts=4,
+            )

@@ -5,18 +5,21 @@ The bias potential is a sum of compactly supported radial basis functions
 centered at N_max "particle" positions in the (lambda1, lambda2) barycentric
 chart:
 
-    V(x) = sum_i a_i * W( ||x - c_i|| / h )
+    V(x) = sum_i a_i * phi( ||x - c_i|| / h )
 
-W is the SPH cubic B-spline smoothing kernel (Monaghan 1992):
+phi is the shape-only SPH cubic B-spline (Monaghan 1992) with unit peak:
 
-    W(q) = (40 / (7*pi*h^2)) * { 1 - 6q^2 + 6q^3,   0   <= q < 0.5
-                                { 2*(1 - q)^3,        0.5 <= q < 1
-                                { 0,                  q >= 1
+    phi(q) = { 1 - 6q^2 + 6q^3,   0   <= q < 0.5
+             { 2*(1 - q)^3,        0.5 <= q < 1
+             { 0,                  q >= 1
 
-where q = r/h.  W is C2 continuous with compact support at r = h and
-integrates to exactly 1 over R^2.
+where q = r/h.  phi is C2 continuous with compact support at r = h.
+phi(0) = 1, so each particle amplitude a_i equals V at the particle center.
+The volumetric-normalized kernel W(q) = C * phi(q) with C = 40/(7*pi*h^2)
+integrates to 1 and is retained only for the Laplacian estimator used in
+the deposit reclaim criterion.
 
-Derivation of the normalization constant:
+Derivation of the normalization constant (Laplacian estimator only):
   integral_{R^2} W dA = C * h^2 * 2*pi * I
   I = int_0^{0.5} q*(1-6q^2+6q^3)dq + int_{0.5}^1 2*q*(1-q)^3 dq
     = [q^2/2 - 3q^4/2 + 6q^5/5]_0^{0.5} + [q^2 - 2q^3 + 3q^4/2 - 2q^5/5]_{0.5}^1
@@ -129,8 +132,10 @@ class KernelParticleSurface:
         self._h = float(h)
         self._N_max = int(len(positions))
 
-        # Normalization: C = 40/(7*pi*h^2) makes integral_{R^2} W dA = 1 exactly.
-        self._C = 40.0 / (7.0 * math.pi * self._h * self._h)
+        # sigma = 40/(7*pi*h^4): Laplacian normalization constant.
+        # C = 40/(7*pi*h^2) would normalize phi to integrate to 1, but phi is
+        # used as a shape-only kernel (phi(0)=1) for bias evaluation; C is
+        # retained here only for reference and the Laplacian reclaim criterion.
         self._sigma = 40.0 / (7.0 * math.pi * self._h ** 4)
 
         # 2D spatial hash: (ix, iy) -> [particle indices].
@@ -166,13 +171,13 @@ class KernelParticleSurface:
     # Kernel functions (private, exposed for testing)
 
     def _W(self, q: float) -> float:
-        """SPH cubic B-spline kernel W at reduced distance q = r/h."""
+        """Shape-only bias kernel phi at reduced distance q = r/h.  phi(0) = 1."""
         if q >= 1.0:
             return 0.0
         if q < 0.5:
-            return self._C * (1.0 - 6.0 * q * q + 6.0 * q * q * q)
+            return 1.0 - 6.0 * q * q + 6.0 * q * q * q
         v = 1.0 - q
-        return self._C * 2.0 * v * v * v
+        return 2.0 * v * v * v
 
     def _lapW(self, q: float) -> float:
         """Analytic 2D Laplacian of W at reduced distance q = r/h.
@@ -247,7 +252,31 @@ class KernelParticleSurface:
         -------
         np.ndarray, shape (N,), float64
         """
-        return np.array([self.evaluate(p) for p in points], dtype=np.float64)
+        # Equivalent scalar form: np.array([self.evaluate(p) for p in points], dtype=np.float64)
+        pts = np.asarray(points, dtype=np.float64)
+        pos = self._positions.astype(np.float64)   # (M, 2)
+        wts = self._weights.astype(np.float64)     # (M,)
+        h = float(self._h)
+        # Process in chunks to keep peak (chunk, M, 2) intermediate below ~200 MB.
+        chunk = 8192
+        n = len(pts)
+        out = np.empty(n, dtype=np.float64)
+        for s in range(0, n, chunk):
+            e = min(s + chunk, n)
+            # q[i, j] = ||pts[i] - pos[j]|| / h, shape (chunk, M)
+            diff = pts[s:e, None, :] - pos[None, :, :]   # (chunk, M, 2)
+            q = np.linalg.norm(diff, axis=2) / h          # (chunk, M)
+            # SPH cubic B-spline phi(q), identical to _W scalar implementation.
+            inner = q < 0.5
+            outer = (q >= 0.5) & (q < 1.0)
+            phi = np.zeros_like(q)
+            qi = q[inner]
+            phi[inner] = 1.0 - 6.0 * qi * qi + 6.0 * qi * qi * qi
+            qo = q[outer]
+            v = 1.0 - qo
+            phi[outer] = 2.0 * v * v * v
+            out[s:e] = phi @ wts
+        return out
 
     def laplacian(self, i: int) -> float:
         """Approximate Laplacian of V at particle i.
@@ -400,14 +429,14 @@ def build_particle_hash(
 # GPU device functions
 
 @cuda.jit(device=True)
-def _W_kernel_device(q: numba.float32, C: numba.float32) -> numba.float32:
-    """SPH cubic B-spline kernel value at reduced distance q = r/h."""
+def _W_kernel_device(q: numba.float32) -> numba.float32:
+    """Shape-only bias kernel phi(q) with unit peak phi(0) = 1."""
     if q >= numba.float32(1.0):
         return numba.float32(0.0)
     if q < numba.float32(0.5):
-        return C * (numba.float32(1.0) - numba.float32(6.0) * q * q + numba.float32(6.0) * q * q * q)
+        return numba.float32(1.0) - numba.float32(6.0) * q * q + numba.float32(6.0) * q * q * q
     v = numba.float32(1.0) - q
-    return C * numba.float32(2.0) * v * v * v
+    return numba.float32(2.0) * v * v * v
 
 
 @cuda.jit(device=True)
@@ -426,7 +455,6 @@ def evaluate_device(
     positions,       # float32 (N_max, 2)
     weights,         # float32 (N_max,)
     h: numba.float32,
-    C: numba.float32,
     sorted_idx,      # int32   (N_max,)
     hash_ix,         # int32   (N_hash,)
     hash_iy,         # int32   (N_hash,)
@@ -445,15 +473,14 @@ def evaluate_device(
     ----------
     qx, qy    : query coordinates in (lambda1, lambda2) chart
     positions : float32 (N_max, 2) — particle positions
-    weights   : float32 (N_max,)  — accumulated particle weights
+    weights   : float32 (N_max,)  — accumulated particle amplitudes (bias at center)
     h         : support radius (smoothing length)
-    C         : normalization constant 40 / (7 * pi * h^2)
     sorted_idx, hash_ix, hash_iy, hash_start, hash_count : GPU hash arrays
     N_hash    : hash table size (power of 2)
 
     Returns
     -------
-    float64 bias V(qx, qy)
+    float64 bias V(qx, qy) = sum_p weights[p] * phi(||q - pos_p|| / h)
     """
     h_inv = numba.float32(1.0) / h
     ix_q = numba.int32(math.floor(numba.float64(qx) * numba.float64(h_inv)))
@@ -487,11 +514,59 @@ def evaluate_device(
                         if q < numba.float32(1.0):
                             V += (
                                 numba.float64(weights[p])
-                                * numba.float64(_W_kernel_device(q, C))
+                                * numba.float64(_W_kernel_device(q))
                             )
                     break
                 slot = numba.int32(numba.uint32(slot + numba.int32(1)) & mask)
 
+    return V
+
+
+@cuda.jit(device=True)
+def _lapW_device(q: numba.float32, C_lap: numba.float32) -> numba.float32:
+    """Analytic 2D Laplacian of W at reduced distance q = r/h.
+
+    C_lap = 40 / (7 * pi * h^4).  Self-term (q=0) returns C_lap * -24, which
+    is never used because the deposit kernel skips j == i.
+    """
+    if q >= numba.float32(1.0):
+        return numba.float32(0.0)
+    if q < numba.float32(0.5):
+        return C_lap * (numba.float32(-24.0) + numba.float32(54.0) * q)
+    return (
+        C_lap * numba.float32(6.0)
+        * (numba.float32(1.0) - q)
+        * (numba.float32(3.0) * q - numba.float32(1.0))
+        / q
+    )
+
+
+@cuda.jit(device=True)
+def evaluate_brute_device(
+    qx: numba.float32,
+    qy: numba.float32,
+    positions,          # float32 (N_max, 2)
+    weights,            # float32 (N_max,)
+    h: numba.float32,
+    N_max: numba.int32,
+) -> numba.float64:
+    """Evaluate V at (qx, qy) by scanning all N_max particles.
+
+    O(N_max) with no hash.  Called from thread 0 of each kstep block; for
+    N_max <= 256 this is faster than rebuilding the CPU hash each round.
+    V = sum_i weights[i] * phi(||q - pos_i|| / h) where phi(0) = 1.
+    """
+    h_inv = numba.float32(1.0) / h
+    V = numba.float64(0.0)
+    for i in range(N_max):
+        dx = qx - numba.float32(positions[i, 0])
+        dy = qy - numba.float32(positions[i, 1])
+        r = numba.float32(math.sqrt(
+            numba.float64(dx) * numba.float64(dx)
+            + numba.float64(dy) * numba.float64(dy)
+        ))
+        q = r * h_inv
+        V += numba.float64(weights[i]) * numba.float64(_W_kernel_device(q))
     return V
 
 
@@ -500,8 +575,7 @@ def evaluate_batch_kernel(
     queries,     # float32 (N_queries, 2)
     positions,   # float32 (N_max, 2)
     weights,     # float32 (N_max,)
-    h_arr,       # float32 (1,) — h and C passed as 1-element arrays so numba
-    C_arr,       # float32 (1,)   can infer scalar device types
+    h_arr,       # float32 (1,) — passed as 1-element array so numba infers scalar device type
     sorted_idx,  # int32   (N_max,)
     hash_ix,     # int32   (N_hash,)
     hash_iy,     # int32   (N_hash,)
@@ -519,7 +593,6 @@ def evaluate_batch_kernel(
         numba.float32(queries[i, 1]),
         positions, weights,
         numba.float32(h_arr[0]),
-        numba.float32(C_arr[0]),
         sorted_idx, hash_ix, hash_iy, hash_start, hash_count,
         numba.int32(N_hash_arr[0]),
     )

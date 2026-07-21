@@ -407,17 +407,22 @@ def init_chain_trees(
         for i in range(n_leaves):
             tip_partials[i] = raw_tip[aln_row[tree0.names[i]]]
 
-        # P_mat and initial partials (same for all chains since they share topology)
-        P_mat_0 = _build_P_mat_chain(h_edge_len[0], n_nodes, model)
-        partials_0, log_scale_0, log_L_0 = _init_partials(
-            tip_partials, P_mat_0, h_node_order[0],
-            model.freqs, alignment.weights.astype(np.float64),
-        )
-
-        h_partials = np.tile(partials_0[np.newaxis], (M, 1, 1, 1))
-        h_P_mat = np.tile(P_mat_0[np.newaxis], (M, 1, 1, 1))
-        h_log_scale = np.tile(log_scale_0[np.newaxis], (M, 1))
-        h_log_L = np.full(M, log_L_0, dtype=np.float64)
+        # P_mat and initial partials: computed per-chain so each chain has
+        # the correct logL for its starting topology and edge lengths.
+        h_partials = np.empty((M, n_nodes, n_states, n_patterns), dtype=np.float32)
+        h_P_mat = np.empty((M, n_nodes, n_states, n_states), dtype=np.float32)
+        h_log_scale = np.empty((M, n_patterns), dtype=np.float64)
+        h_log_L = np.empty(M, dtype=np.float64)
+        for m in range(M):
+            P_mat_m = _build_P_mat_chain(h_edge_len[m], n_nodes, model)
+            partials_m, log_scale_m, log_L_m = _init_partials(
+                tip_partials, P_mat_m, h_node_order[m],
+                model.freqs, alignment.weights.astype(np.float64),
+            )
+            h_partials[m] = partials_m
+            h_P_mat[m] = P_mat_m
+            h_log_scale[m] = log_scale_m
+            h_log_L[m] = log_L_m
         # Proposal buffers (full Felsenstein written here on each step; committed on accept)
         h_scratch = np.zeros((M, n_nodes, n_states, n_patterns), dtype=np.float32)
         h_scratch_log_scale = np.zeros((M, n_patterns), dtype=np.float64)
@@ -1374,16 +1379,22 @@ def init_chain_trees_2d(
         for i in range(n_leaves):
             tip_partials[i] = raw_tip[aln_row[tree0.names[i]]]
 
-        P_mat_0 = _build_P_mat_chain(h_edge_len[0], n_nodes, model)
-        partials_0, log_scale_0, log_L_0 = _init_partials(
-            tip_partials, P_mat_0, h_node_order[0],
-            model.freqs, alignment.weights.astype(np.float64),
-        )
-
-        h_partials = np.tile(partials_0[np.newaxis], (M, 1, 1, 1))
-        h_P_mat = np.tile(P_mat_0[np.newaxis], (M, 1, 1, 1))
-        h_log_scale = np.tile(log_scale_0[np.newaxis], (M, 1))
-        h_log_L = np.full(M, log_L_0, dtype=np.float64)
+        # P_mat and initial partials: computed per-chain so each chain has
+        # the correct logL for its starting topology and edge lengths.
+        h_partials = np.empty((M, n_nodes, n_states, n_patterns), dtype=np.float32)
+        h_P_mat = np.empty((M, n_nodes, n_states, n_states), dtype=np.float32)
+        h_log_scale = np.empty((M, n_patterns), dtype=np.float64)
+        h_log_L = np.empty(M, dtype=np.float64)
+        for m in range(M):
+            P_mat_m = _build_P_mat_chain(h_edge_len[m], n_nodes, model)
+            partials_m, log_scale_m, log_L_m = _init_partials(
+                tip_partials, P_mat_m, h_node_order[m],
+                model.freqs, alignment.weights.astype(np.float64),
+            )
+            h_partials[m] = partials_m
+            h_P_mat[m] = P_mat_m
+            h_log_scale[m] = log_scale_m
+            h_log_L[m] = log_L_m
         h_scratch = np.zeros((M, n_nodes, n_states, n_patterns), dtype=np.float32)
         h_scratch_log_scale = np.zeros((M, n_patterns), dtype=np.float64)
         h_proposal_log_L = np.zeros(M, dtype=np.float64)

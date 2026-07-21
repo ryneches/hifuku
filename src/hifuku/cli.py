@@ -399,7 +399,7 @@ def _cmd_inspect_surface(args: argparse.Namespace) -> None:
     import numpy as np
 
     from hifuku.anchor_triangle import triangle_quality
-    from hifuku.convergence2d import converged_2d
+    from hifuku.convergence2d import converged_2d, convergence_stats_2d
     from hifuku.surface import load_surface
 
     surfs, meta = load_surface(args.field)
@@ -408,6 +408,22 @@ def _cmd_inspect_surface(args: argparse.Namespace) -> None:
         _metric = str(_f.attrs.get("metric", "cbs"))
         _seed = int(_f.attrs.get("seed", 0))
         _n_triplets = int(_f.attrs.get("n_triplets", 1))
+        # Load per-gene convergence cache if postprocess has been run.
+        _gene_caches: dict = {}
+        for _k in range(int(_f.attrs.get("n_genes", 0))):
+            _cp = f"triplets/0/genes/{_k}/cache"
+            if _cp in _f:
+                _cg = _f[_cp]
+                _gene_caches[_k] = {
+                    "converged":        bool(int(_cg.attrs["converged"])),
+                    "dF_max":           float(_cg.attrs["dF_max"]),
+                    "trigger_round":    (None if int(_cg.attrs["trigger_round"]) < 0
+                                        else int(_cg.attrs["trigger_round"])),
+                    "dF_trace":         list(_cg["dF_trace"][:].astype(float)),
+                    "n_active":         int(_cg.attrs["n_active"]),
+                    "rounds_to_converge": (None if int(_cg.attrs["rounds_to_converge"]) < 0
+                                           else int(_cg.attrs["rounds_to_converge"])),
+                }
 
     n_genes = len(surfs)
     n_taxa = len(meta["taxon_names"])
@@ -427,10 +443,26 @@ def _cmd_inspect_surface(args: argparse.Namespace) -> None:
         n_samples = surf.n_samples
         acc_rate = float(surf.accepted.mean())
 
-        conv, dF_max, trigger = converged_2d(surf)
+        if k in _gene_caches:
+            _gc = _gene_caches[k]
+            conv, dF_max, trigger = _gc["converged"], _gc["dF_max"], _gc["trigger_round"]
+            cstats = {
+                "dF_trace":         _gc["dF_trace"],
+                "n_active_particles": _gc["n_active"],
+                "n_particles":      surf.bias_round_weights[0].shape[0],
+                "rounds_to_converge": _gc["rounds_to_converge"],
+            }
+        else:
+            conv, dF_max, trigger = converged_2d(surf)
+            cstats = convergence_stats_2d(surf)
 
-        # TW weights: exp(v_now/kT) for planar-fidelity calculation
-        tw_w = np.exp(surf.v_now / (surf.kT + 1e-300))
+        # TW weights: exp(v_now/delta_T) — the correct TP reweight for the
+        # MH scheme (log_alpha = beta*dlogL - dV/delta_T), whose stationary
+        # distribution is pi ∝ exp(logL - V/delta_T).  The factor that
+        # recovers exp(logL) is exp(V/delta_T), not exp(V/kT).
+        _log_tw = surf.v_now / (surf.delta_T + 1e-300)
+        _log_tw = _log_tw - _log_tw.max()
+        tw_w = np.exp(_log_tw)
         tw_sum = tw_w.sum()
         if tw_sum > 0:
             tw_w = tw_w / tw_sum
@@ -485,6 +517,10 @@ def _cmd_inspect_surface(args: argparse.Namespace) -> None:
             "converged": conv,
             "dF_max":    _f4(dF_max),
             "trigger_round": trigger,
+            "dF_trace":  [_f4(x) if x is not None else None for x in cstats["dF_trace"]],
+            "n_active_particles": cstats["n_active_particles"],
+            "n_particles": cstats["n_particles"],
+            "rounds_to_converge": cstats["rounds_to_converge"],
             "planar_fidelity":  _f4(planar_fidelity),
             "off_chart_frac":   _f4(off_chart_frac),
             "gdop_mean": _f4(gdop_mean),
@@ -559,9 +595,21 @@ def _cmd_inspect_surface(args: argparse.Namespace) -> None:
             f"  kT={gs['kT']} delta_T={gs['delta_T']}"
         )
         conv_str = "YES" if gs["converged"] else "no"
+        _trace_str = "  ".join(
+            f"W{i+1}W{i+2}={v}" if v is not None else f"W{i+1}W{i+2}=n/a"
+            for i, v in enumerate(gs["dF_trace"])
+        )
+        _active_str = f"{gs['n_active_particles']}/{gs['n_particles']}"
+        _r2c = gs["rounds_to_converge"]
+        _r2c_str = (
+            f"+{_r2c}" if _r2c is not None and _r2c > 0
+            else ("done" if _r2c == 0 else "n/a")
+        )
         print(
             f"  convergence: {conv_str}  dF_max={gs['dF_max']}  trigger_round={gs['trigger_round']}"
         )
+        print(f"  dF_trace:    {_trace_str}")
+        print(f"  particles:   active={_active_str}  rounds_to_converge={_r2c_str}")
         print(
             f"  planar:      fidelity={gs['planar_fidelity']}  off_chart={gs['off_chart_frac']}"
         )
@@ -569,6 +617,19 @@ def _cmd_inspect_surface(args: argparse.Namespace) -> None:
             f"  GDOP:        mean={gs['gdop_mean']} p50={gs['gdop_p50']} p90={gs['gdop_p90']}"
         )
         print(f"  exploration: ratio={gs['exploration_ratio']}")
+
+
+def _cmd_postprocess(args: argparse.Namespace) -> None:
+    from hifuku.surface import postprocess_surface
+
+    kwargs = {}
+    if args.grid_n is not None:
+        kwargs["grid_n"] = args.grid_n
+    if args.snap_stride is not None:
+        kwargs["snap_stride"] = args.snap_stride
+
+    postprocess_surface(args.field, **kwargs)
+    print(f"cache written to {args.field}")
 
 
 # ---------------------------------------------------------------------------
@@ -739,6 +800,23 @@ def _build_parser() -> argparse.ArgumentParser:
         help="output as JSON instead of human-readable text",
     )
     p_ins.set_defaults(func=_cmd_inspect)
+
+    p_pp = sub.add_parser(
+        "postprocess",
+        help="pre-compute V_grid and convergence cache; write into the surface HDF5",
+    )
+    p_pp.add_argument("field", help="surface HDF5 written by 'hifuku surface'")
+    p_pp.add_argument(
+        "--grid-n", type=int, default=None,
+        metavar="N",
+        help="grid resolution per axis (default: DEFAULT_MOVIE_N_GRID from constants)",
+    )
+    p_pp.add_argument(
+        "--snap-stride", type=int, default=None,
+        metavar="S",
+        help="store V_grid every S rounds (default: CACHE_SNAP_STRIDE from constants)",
+    )
+    p_pp.set_defaults(func=_cmd_postprocess)
 
     return parser
 

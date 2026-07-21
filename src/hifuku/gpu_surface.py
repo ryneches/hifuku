@@ -4,16 +4,22 @@ GPU 2D metadynamics kernels for the kernel particle / CS-RBF bias surface.
 Kernel structure (one CUDA block per chain, _CUDA_BLOCK_SIZE GPU threads per block):
   Phase 1 (GPU thread 0): save state; draw RNG; pick/apply move; compute CBS
                           scalars; run barycentric solve; evaluate bias at
-                          current and proposed positions.
+                          current and proposed positions via evaluate_brute_device
+                          (O(N_max) scan; no CPU-built hash required).
   Phase 2 (all GPU threads): full Felsenstein into scratch buffer.
   Phase 3 (GPU thread 0): MH accept/reject.
   Phase 4 (all GPU threads): commit (accept) or rollback (reject).
   Phase 5 (GPU thread 0): record (lambda1, lambda2, z_residual, v_now, logL, accepted).
 
-The bias surface is a read-only kernel particle (CS-RBF) snapshot uploaded once
-per round.  CPU-side deposits (M * K per round) are batched after each round sync.
+After each kstep_kernel call, deposit_scatter_2d updates the bias surface in
+parallel (N_max blocks, one per particle).  Each block gathers the kernel-weighted
+contribution of all M*K deposits for its particle, accumulates the weight, and
+migrates the particle position toward the deposit centroid (weighted centroid
+update, analogous to Monaghan 1992 Eq. 2.4 and 2.7).  No particle is replaced;
+no argmin is needed; no serial loop over deposits.
 
-Ref: PLAN_2D_CV.md D3 step; SCALEABLE_SPEC.md D-A7 protocol.
+Ref: monaghan1992sph (SPH summation interpolant, Eq. 2.4/2.7).
+Ref: raiteri2005 (multi-walker shared bias, Eq. 4).
 """
 from __future__ import annotations
 
@@ -39,7 +45,8 @@ from hifuku.constants import (
     _SPR_THRESH, _NNI_THRESH, _SLIDE_THRESH, _P_NNI_SWAP_LEFT,
 )
 from hifuku.gpu_metadynamics import _recompute_p_mat_device
-from hifuku.kernel_particle import evaluate_device
+from hifuku.kernel_particle import evaluate_brute_device, _W_kernel_device
+from hifuku.constants import DEFAULT_N_PARTICLES as _MAX_PARTICLES, _N_THREADS
 
 _RESCALE_THRESHOLD_F32 = numba.float32(_RESCALE_THRESHOLD)
 
@@ -150,6 +157,142 @@ def _barycentric_device(
 
 
 # ---------------------------------------------------------------------------
+# GPU deposit kernel — parallel SPH scatter/gather (Monaghan 1992, Eq. 2.4/2.7)
+#
+# Launch config:  [N_max, _CUDA_BLOCK_SIZE]  (one block per particle)
+# Shared memory:  three _N_THREADS float32 reduction buffers per block
+#
+# Each block handles one particle (blockIdx.x = particle index p_idx).
+# The _CUDA_BLOCK_SIZE threads within the block split the M*K deposit events:
+#   1. Each thread accumulates kernel-weighted contributions from its stripe
+#      of deposits: s_dw += w_dep * W(q); s_dwx += w_dep*W(q)*x; s_dwy += ...
+#   2. Binary reduction yields the total weight gain (dw) and the
+#      kernel-weighted centroid of contributing deposits (dwx/dw, dwy/dw).
+#   3. Thread 0 updates:
+#        new_weight = old_weight + dw
+#        new_pos    = (old_weight * old_pos + [dwx, dwy]) / new_weight
+#      (weighted centroid migration: particle drifts toward deposit cluster)
+#
+# Before any weight updates, thread 0 of each block writes the pre-deposit
+# snapshot to snap_pos/snap_wts at round_idx.
+#
+# Ref: monaghan1992sph (summation interpolant Eq. 2.4; density Eq. 2.7).
+# Ref: raiteri2005 (multi-walker shared bias Eq. 4; linear scaling in N_W).
+
+@cuda.jit
+def deposit_scatter_2d(
+    surf_pos,      # float32 (N_max, 2)  IN/OUT: particle positions on device
+    surf_wts,      # float32 (N_max,)    IN/OUT: particle weights on device
+    snap_pos,      # float32 (n_rounds+1, N_max, 2)  OUT: snapshot storage
+    snap_wts,      # float32 (n_rounds+1, N_max,)    OUT: snapshot storage
+    round_idx,     # int32: index into snap arrays for this round's pre-deposit snapshot
+    new_lam1,      # float64 (M, K): deposit positions from kstep kernel
+    new_lam2,      # float64 (M, K)
+    v_now,         # float64 (M, K): bias V at deposit position (well-tempered weight)
+    h_val,         # float32: support radius
+    w_scale,       # float64: base deposit weight / K  (= w / K)
+    delta_T,       # float64: well-tempered temperature increment
+    N_max,         # int32: number of particles
+    M,             # int32: number of chains
+    K,             # int32: steps per round
+):
+    """
+    Parallel SPH gather/scatter: one CUDA block per particle.
+
+    blockIdx.x = particle index p_idx.  Each block's _CUDA_BLOCK_SIZE threads
+    split the M*K deposit events and accumulate:
+        s_dw[ti]  = sum_dep  w_dep * phi(||c_p - x_dep|| / h)
+        s_dwx[ti] = sum_dep  w_dep * phi(...)  * x_dep
+        s_dwy[ti] = sum_dep  w_dep * phi(...)  * y_dep
+
+    phi is the shape-only kernel with unit peak (phi(0) = 1).  Particle weights
+    are amplitude units: w_p equals V at the particle center, independent of h.
+    Changing h rescales the spatial spread of each kernel but not the stored
+    weight or the bias magnitude at particle centers.
+
+    Thread 0 then updates particle p_idx:
+        new_w   = old_w + dw
+        new_pos = (old_w * old_pos + [dwx, dwy]) / new_w   (if dw > 0)
+
+    The position update is the SPH weighted-centroid migration: particles drift
+    toward clusters of deposits, tracking where chains actually visit.  Particles
+    in unvisited regions receive no deposits and do not move.  Well-tempered
+    attenuation (exp(-v_now / delta_T)) reduces deposit weight as the bias fills,
+    automatically slowing migration in heavily-visited regions.
+
+    Ref: monaghan1992sph Eq. 2.4/2.7 (summation interpolant and density).
+    Ref: raiteri2005 Eq. 4 (multi-walker shared bias sum).
+    """
+    p_idx = numba.int32(cuda.blockIdx.x)
+    ti    = numba.int32(cuda.threadIdx.x)
+    n_thr = numba.int32(cuda.blockDim.x)
+
+    if p_idx >= N_max:
+        return
+
+    # Snapshot the pre-deposit state of this particle (thread 0 only).
+    if ti == numba.int32(0):
+        snap_pos[round_idx, p_idx, 0] = surf_pos[p_idx, 0]
+        snap_pos[round_idx, p_idx, 1] = surf_pos[p_idx, 1]
+        snap_wts[round_idx, p_idx]    = surf_wts[p_idx]
+    cuda.syncthreads()
+
+    cx    = numba.float32(surf_pos[p_idx, 0])
+    cy    = numba.float32(surf_pos[p_idx, 1])
+    h_inv = numba.float32(1.0) / h_val
+
+    # Three parallel reduction buffers: kernel-weighted sum and centroid components.
+    s_dw  = cuda.shared.array(_N_THREADS, numba.float32)
+    s_dwx = cuda.shared.array(_N_THREADS, numba.float32)
+    s_dwy = cuda.shared.array(_N_THREADS, numba.float32)
+    s_dw[ti]  = numba.float32(0.0)
+    s_dwx[ti] = numba.float32(0.0)
+    s_dwy[ti] = numba.float32(0.0)
+
+    total = numba.int32(M * K)
+    for dep in range(ti, total, n_thr):
+        m_idx = numba.int32(dep // K)
+        k_idx = numba.int32(dep - m_idx * K)
+        xd = numba.float32(new_lam1[m_idx, k_idx])
+        yd = numba.float32(new_lam2[m_idx, k_idx])
+        dx = cx - xd
+        dy = cy - yd
+        r  = numba.float32(math.sqrt(
+            numba.float64(dx) * numba.float64(dx)
+            + numba.float64(dy) * numba.float64(dy)
+        ))
+        q   = r * h_inv
+        wk  = _W_kernel_device(q)
+        wdp = numba.float32(w_scale * math.exp(-v_now[m_idx, k_idx] / delta_T))
+        c   = wdp * wk
+        s_dw[ti]  += c
+        s_dwx[ti] += c * xd
+        s_dwy[ti] += c * yd
+
+    cuda.syncthreads()
+
+    # Binary reduction.
+    stride = numba.int32(n_thr // 2)
+    while stride >= numba.int32(1):
+        if ti < stride:
+            s_dw[ti]  += s_dw[ti  + stride]
+            s_dwx[ti] += s_dwx[ti + stride]
+            s_dwy[ti] += s_dwy[ti + stride]
+        cuda.syncthreads()
+        stride //= numba.int32(2)
+
+    # Thread 0: weighted-centroid position update + weight accumulation.
+    if ti == numba.int32(0):
+        dw   = s_dw[0]
+        oldw = surf_wts[p_idx]
+        neww = oldw + dw
+        surf_wts[p_idx] = neww
+        if dw > numba.float32(0.0):
+            surf_pos[p_idx, 0] = (oldw * cx + s_dwx[0]) / neww
+            surf_pos[p_idx, 1] = (oldw * cy + s_dwy[0]) / neww
+
+
+# ---------------------------------------------------------------------------
 # K-step kernel (DNA / 4-state)
 
 @cuda.jit
@@ -176,17 +319,11 @@ def kstep_kernel_2d_dna(
     leaf_global_idx,
     # Substitution model
     model_U, model_eigvals, model_inv_sqrt_pi, model_sqrt_pi, freqs, weights,
-    # Bias surface snapshot (read-only, rebuilt each round on CPU)
-    surf_positions,   # float32 (N_max, 2)
+    # Bias surface (read-only this round; updated by deposit_kernel_2d after sync)
+    surf_positions,   # float32 (N_max, 2): persistent device array
     surf_weights,     # float32 (N_max,)
     h_arr,            # float32 (1,)
-    C_arr,            # float32 (1,)
-    sorted_idx,       # int32   (N_max,)
-    hash_ix,          # int32   (N_hash,)
-    hash_iy,          # int32   (N_hash,)
-    hash_start,       # int32   (N_hash,)
-    hash_count,       # int32   (N_hash,)
-    N_hash_arr,       # int32   (1,)
+    N_max_arr,        # int32   (1,): number of particles (replaces hash args)
     # Precomputed anchor geometry for barycentric solve
     d_A_inv,          # float64 (4,): row-major inverse of 2x2 trilateration matrix
     d_Mbary_inv,      # float64 (4,): row-major inverse of 2x2 barycentric matrix
@@ -206,7 +343,7 @@ def kstep_kernel_2d_dna(
     move_total_cnt,   # int32 (M, 4)
     # Scalar chain parameters
     K, n_leaves, n_nodes, n_internal, n_patterns, n_ref,
-    sigma_slide, scale_width, delta_T, kB_T,
+    sigma_slide, scale_width, delta_T, kB_T, beta,
 ):
     """
     K MCMC steps for one chain per CUDA block (DNA / 4-state model).
@@ -214,9 +351,14 @@ def kstep_kernel_2d_dna(
     blockIdx.x = chain index m.  threadIdx.x = pattern thread ti.
     Block width must equal _CUDA_BLOCK_SIZE (= _N_THREADS = 128 in constants.py).
 
-    The bias surface is a read-only kernel particle (CS-RBF) snapshot
-    evaluated via evaluate_device; the surface is rebuilt on the CPU
-    after each round.
+    The bias surface is a read-only device array this round; V is evaluated via
+    evaluate_brute_device (O(N_max) scan, no hash).  deposit_scatter_2d updates
+    the surface after each round sync.
+
+    beta scales the likelihood term in the MH acceptance ratio (0 = free
+    diffusion, 1 = normal sampler).  During warmup, beta < 1 and proposal
+    widths are inflated by 1/sqrt(beta) at the call site so the effective
+    step size matches the target acceptance rate.
     """
     m = numba.int32(cuda.blockIdx.x)
     ti = numba.int32(cuda.threadIdx.x)
@@ -267,12 +409,11 @@ def kstep_kernel_2d_dna(
                 s1_sq_curr, s2_sq_curr, s3_sq_curr,
                 d_A_inv, d_Mbary_inv, d_rhs_off, d_P3,
             )
-            V_curr = evaluate_device(
+            V_curr = evaluate_brute_device(
                 numba.float32(lam1_c), numba.float32(lam2_c),
                 surf_positions, surf_weights,
-                numba.float32(h_arr[0]), numba.float32(C_arr[0]),
-                sorted_idx, hash_ix, hash_iy, hash_start, hash_count,
-                numba.int32(N_hash_arr[0]),
+                numba.float32(h_arr[0]),
+                numba.int32(N_max_arr[0]),
             )
 
             log_hr = numba.float64(0.0)
@@ -395,12 +536,11 @@ def kstep_kernel_2d_dna(
                 s1_sq_prop, s2_sq_prop, s3_sq_prop,
                 d_A_inv, d_Mbary_inv, d_rhs_off, d_P3,
             )
-            V_prop = evaluate_device(
+            V_prop = evaluate_brute_device(
                 numba.float32(lam1_p), numba.float32(lam2_p),
                 surf_positions, surf_weights,
-                numba.float32(h_arr[0]), numba.float32(C_arr[0]),
-                sorted_idx, hash_ix, hash_iy, hash_start, hash_count,
-                numba.int32(N_hash_arr[0]),
+                numba.float32(h_arr[0]),
+                numba.int32(N_max_arr[0]),
             )
 
             ph1[0] = V_curr
@@ -520,7 +660,7 @@ def kstep_kernel_2d_dna(
             log_L_curr = ph1[9]
 
             log_alpha = (
-                (prop_logL - log_L_curr)
+                numba.float64(beta) * (prop_logL - log_L_curr)
                 - (V_prop_3 - V_curr_3) / numba.float64(delta_T)
                 + log_hr_3
             )
@@ -658,14 +798,14 @@ def kstep_kernel_2d_aa(
     save_P_mat_row,
     leaf_global_idx,
     model_U, model_eigvals, model_inv_sqrt_pi, model_sqrt_pi, freqs, weights,
-    surf_positions, surf_weights, h_arr, C_arr,
-    sorted_idx, hash_ix, hash_iy, hash_start, hash_count, N_hash_arr,
+    surf_positions, surf_weights, h_arr,
+    N_max_arr,
     d_A_inv, d_Mbary_inv, d_rhs_off, d_P3,
     C1_ref, C2_ref, C3_ref,
     out_lam1, out_lam2, out_z, out_v_now, out_logL, out_accepted,
     move_accept_cnt, move_total_cnt,
     K, n_leaves, n_nodes, n_internal, n_patterns, n_ref,
-    sigma_slide, scale_width, delta_T, kB_T,
+    sigma_slide, scale_width, delta_T, kB_T, beta,
 ):
     """
     K MCMC steps for one chain per CUDA block (AA / 20-state model).
@@ -713,12 +853,11 @@ def kstep_kernel_2d_aa(
                 s1_sq_curr, s2_sq_curr, s3_sq_curr,
                 d_A_inv, d_Mbary_inv, d_rhs_off, d_P3,
             )
-            V_curr = evaluate_device(
+            V_curr = evaluate_brute_device(
                 numba.float32(lam1_c), numba.float32(lam2_c),
                 surf_positions, surf_weights,
-                numba.float32(h_arr[0]), numba.float32(C_arr[0]),
-                sorted_idx, hash_ix, hash_iy, hash_start, hash_count,
-                numba.int32(N_hash_arr[0]),
+                numba.float32(h_arr[0]),
+                numba.int32(N_max_arr[0]),
             )
 
             log_hr = numba.float64(0.0)
@@ -836,12 +975,11 @@ def kstep_kernel_2d_aa(
                 s1_sq_prop, s2_sq_prop, s3_sq_prop,
                 d_A_inv, d_Mbary_inv, d_rhs_off, d_P3,
             )
-            V_prop = evaluate_device(
+            V_prop = evaluate_brute_device(
                 numba.float32(lam1_p), numba.float32(lam2_p),
                 surf_positions, surf_weights,
-                numba.float32(h_arr[0]), numba.float32(C_arr[0]),
-                sorted_idx, hash_ix, hash_iy, hash_start, hash_count,
-                numba.int32(N_hash_arr[0]),
+                numba.float32(h_arr[0]),
+                numba.int32(N_max_arr[0]),
             )
 
             ph1[0] = V_curr
@@ -954,7 +1092,7 @@ def kstep_kernel_2d_aa(
             log_L_curr = ph1[9]
 
             log_alpha = (
-                (prop_logL - log_L_curr)
+                numba.float64(beta) * (prop_logL - log_L_curr)
                 - (V_prop_3 - V_curr_3) / numba.float64(delta_T)
                 + log_hr_3
             )
