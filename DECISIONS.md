@@ -760,3 +760,18 @@ Existing constants reused by the 2D path without modification: `GATE_CUM_FRAC`,
 - **Tests:** 30 new tests in `tests/test_chain_tree_2d.py` covering
   initialization (C1/C2/C3 and B1/B2/B3 vs CPU oracle), NNI, slide, scale,
   and SPR for all four move types.  740 total pass.
+
+## D-036 - Phase 8 record-keeping scaffolding (Step 0.1)
+
+- **What:** created `CHANGELOG.md` (Keep a Changelog style, present-tense entries, an
+  `Unreleased` section) at the repo root, and appended a "Phase 8 (cartographic
+  redesign) progress" ledger to `CHECKPOINT.md` in the `PLAN_CARTOGRAPHY.md` Section 2
+  format (all 22 step IDs, `current step: 0.2` after this step closes).
+- **Why:** Phase 8 uses the same wayfinding discipline as Phase 7. The durable records
+  (ledger for position, `DECISIONS.md` for rationale, `CHANGELOG.md` for change history)
+  must exist before any code step so cold-start resume works from step 0.2 onward.
+- **Versioning:** the latest git tag is `v0.12.0` (the package's `0.12.1.dev0` is the
+  hatch-vcs dev version, commits ahead of that tag, not a tag). Per the plan, each task
+  bumps the patch and each phase the minor, computed from `git describe --tags
+  --abbrev=0`; this step tags `v0.12.1`.
+- **Tests:** no code changed; full suite green as a baseline (see commit).

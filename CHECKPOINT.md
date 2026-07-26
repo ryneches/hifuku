@@ -165,3 +165,29 @@ detours:
     post-order shortcut; replaced with HifukuTree.compute_node_order() everywhere.
     Fixed silent depth bug in embedding.py and crash in _n_to_tree. 611/611 pass.
 ```
+
+---
+
+## Phase 8 (cartographic redesign) progress
+
+Plan: `PLAN_CARTOGRAPHY.md`. Elevation is measured `logL`; the bias is an exploration
+diagnostic. Version bumps: patch per task, minor per phase, computed from the latest git
+tag (`git describe --tags --abbrev=0`), never a hard-coded number.
+
+```
+current step: 0.2
+next step:    0.3
+last green:   0.1 @ v0.12.1
+
+steps:
+  0.1 done D-036   0.2 todo   0.3 todo
+  A1 todo  A2 todo  A3 todo
+  B1 todo  B2 todo  B3 todo  B4 todo
+  C1 todo  C2 todo  C3 todo
+  D1 todo
+  E1 todo  E2 todo  E3 todo  E4 todo
+  F1 todo  F2 todo  F3 todo  F4 todo
+
+detours:
+  (none)
+```
