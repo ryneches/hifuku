@@ -36,3 +36,10 @@ notebooks/__marimo__/
 
 # large dataset directories (downloaded/generated data, not source)
 datasets/phylome205/
+
+# generated knowledge graph (graphify output)
+graphify-out/
+
+# generated artifacts, not source
+/hifuku_validation_v2.pdf
+notebooks/data/demo_2d/
