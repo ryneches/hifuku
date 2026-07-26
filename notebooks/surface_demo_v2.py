@@ -52,20 +52,22 @@ def _(Path):
     # the GPU path can afford 16 chains / 200 rounds / 50 steps = 160 000 samples per
     # gene in a fraction of the wall-clock time.  200 rounds gives GATE_N_WINDOWS=4
     # windows of 50 rounds each, which is the minimum the convergence gate needs.
-    N_CHAINS        = 16
-    N_ROUNDS        = 800
+    N_CHAINS        = 96
+    N_ROUNDS        = 1600
     STEPS_PER_ROUND = 50
     N_PROBE         = 150
     N_MAX           = 256
     KBT             = 1.0
-    # delta_T = kT * (gamma - 1).  For these 12-taxon / 500-site trees, sigma_logL
-    # is roughly 3.8 nats, giving gamma ~ 30 and delta_T ~ 29.  Using 30.0.
-    DELTA_T         = 30.0
+    # 'auto' infers delta_T = _GAMMA_AUTO_C * sigma_logL^2 from the per-gene probe
+    # phase, mirroring the 1D gpu_metadynamics path.  For this demo dataset
+    # (sigma_logL ~ 3.8) the result is delta_T ~ 29, which avoids volcano ejection
+    # while still driving convergence within 1600 rounds.
+    DELTA_T         = "auto"
     # Membrane tension scales support radius h = tension * delta_s_mean.  The default
-    # (2.0) gives h ~ 0.017 for this dataset, too narrow relative to the explored
-    # barycentric region.  15 * delta_s_mean ~ 0.13 covers roughly 5-10 percent of
-    # the exploration range with 256 particles.
-    MEMBRANE_TENSION = 15.0
+    # (2.0) gives h ~ 0.017, too narrow (gaps between probe particles).  5.0 gives
+    # h ~ 0.043, above particle spacing (~0.025) while preserving spatial resolution
+    # of the bias surface.
+    MEMBRANE_TENSION = 5.0
 
     # Frames to display from movie_frames (snapshot indices into bias_round_positions).
     # Snapshot r = surface state entering round r.  Index N_ROUNDS = final state.
@@ -471,7 +473,7 @@ def _(gene_names, mo, surfaces):
         + "\n\n"
         "dF_max is the maximum free-energy change between the W3 and W4 bias snapshots "
         "at the accepted sample positions in the final quarter of rounds, weighted by "
-        "the Tiwary-Parrinello weight exp(v_now / kT).  "
+        "the Tiwary-Parrinello weight exp(v_now / delta_T).  "
         "n_in_scope is the number of W4 accepted samples within the top-90% TW-mass cutoff."
     )
     return
@@ -509,25 +511,36 @@ def _(
         seed=SEED,
     )
     mo.md(f"Saved to `{_out}`  ({_out.stat().st_size // 1024} KB)")
-    return
+    h5_path = _out
+    return (h5_path,)
 
 
 @app.cell
-def _(SNAP_INDICES, gene_names, np, plt, surfaces):
+def _(h5_path, mo):
+    """Pre-compute V_grid cache for fast plotting."""
+    from hifuku.surface import postprocess_surface
+
+    postprocess_surface(h5_path)
+    h5_path_cached = h5_path
+    mo.md(f"Postprocess cache written to `{h5_path_cached}`")
+    return (h5_path_cached,)
+
+
+@app.cell
+def _(SNAP_INDICES, gene_names, h5_path_cached, np, plt):
     """
     movie_frames: F = -(gamma/(gamma-1)) * V at four evenly spaced snapshots.
 
-    Frames are shown as -F (non-negative, so high values = most explored / stable).
-    A shared color scale per gene reveals how the free-energy estimate fills in
-    over the course of the run.  Masked cells (V == 0, no bias coverage) appear white.
+    Reads the precomputed V_grid cache instead of re-evaluating the bias kernel
+    at every round.  Frames are shown as -F (non-negative, bright = stable).
+    A shared color scale per gene reveals how the free-energy estimate fills in.
+    Masked cells (V == 0, no bias coverage) appear white.
     """
-    from hifuku.analysis2d import movie_frames as _movie_frames
-    from hifuku.analysis2d import grid_extent as _grid_extent
+    from hifuku.analysis2d import movie_frames_from_cache as _mfc
 
-    _N_GRID = 64
-    _tri_x  = np.array([1, 0, 0, 1])
-    _tri_y  = np.array([0, 1, 0, 0])
-    _M = 0.05   # axis margin beyond data extent
+    _tri_x = np.array([1, 0, 0, 1])
+    _tri_y = np.array([0, 1, 0, 0])
+    _M = 0.05
 
     _n_genes = len(gene_names)
     _n_snaps = len(SNAP_INDICES)
@@ -541,26 +554,29 @@ def _(SNAP_INDICES, gene_names, np, plt, surfaces):
     _cmap = plt.cm.plasma.copy()
     _cmap.set_bad("white")
 
-    for _gi, (_gname, _surf) in enumerate(zip(gene_names, surfaces)):
-        _frames = _movie_frames(_surf, n_grid=_N_GRID)
-        _ext = _grid_extent(_surf)   # (l1min, l1max, l2min, l2max) data-driven
+    for _gi, _gname in enumerate(gene_names):
+        _frames, _snap_rounds, _grid_lam1, _grid_lam2 = _mfc(h5_path_cached, gene_index=_gi)
+        _ext = (
+            float(_grid_lam1[0]), float(_grid_lam1[-1]),
+            float(_grid_lam2[0]), float(_grid_lam2[-1]),
+        )
 
-        # Negate F so positive values = more explored / more stable.
-        # Use shared scale across all four shown frames for this gene.
-        _neg_f_snaps = []
-        for _si in SNAP_INDICES:
-            _neg_f_snaps.append(-np.ma.filled(_frames[_si], 0.0))
+        # Map requested round numbers to nearest available cache snapshot indices.
+        # cache V_grid uses 'xy' indexing: V[snap, lam2_row, lam1_col] — no transpose.
+        _snap_idx = [int(np.argmin(np.abs(_snap_rounds - _si))) for _si in SNAP_INDICES]
+        _actual   = [int(_snap_rounds[_k]) for _k in _snap_idx]
+
+        _neg_f_snaps = [-np.ma.filled(_frames[_k], 0.0) for _k in _snap_idx]
         _vmax = max(float(a.max()) for a in _neg_f_snaps)
         if _vmax == 0.0:
-            _vmax = 1.0   # round 0 is all-zero; keep a valid scale
+            _vmax = 1.0
 
-        for _si_idx, (_si, _neg_f) in enumerate(zip(SNAP_INDICES, _neg_f_snaps)):
-            _ax = _axes[_gi][_si_idx]
-            _mask = _frames.mask[_si]
-            _display = np.where(_mask, np.nan, _neg_f)
+        for _col, (_k, _neg_f, _ar) in enumerate(zip(_snap_idx, _neg_f_snaps, _actual)):
+            _ax = _axes[_gi][_col]
+            _display = np.where(_frames.mask[_k], np.nan, _neg_f)
 
             _im = _ax.imshow(
-                _display.T,           # T: lambda1 on x-axis, lambda2 on y-axis
+                _display,
                 origin="lower",
                 extent=[_ext[0], _ext[1], _ext[2], _ext[3]],
                 aspect="equal",
@@ -570,16 +586,13 @@ def _(SNAP_INDICES, gene_names, np, plt, surfaces):
                 interpolation="nearest",
             )
             plt.colorbar(_im, ax=_ax, shrink=0.8, pad=0.02,
-                         label="-F (nat)" if _si_idx == _n_snaps - 1 else "")
+                         label="-F (nat)" if _col == _n_snaps - 1 else "")
 
-            # Simplex boundary
             _ax.plot(_tri_x, _tri_y, color="0.5", lw=0.8, ls="--", zorder=3)
-
-            _label = f"after {_si} rounds" if _si > 0 else "probe-seeded"
+            _label = f"round {_ar}" if _ar > 0 else "probe-seeded"
             _ax.set_title(f"{_gname}  ({_label})", fontsize=7, pad=3)
             _ax.set_xlabel("λ₁", fontsize=7)
             _ax.set_ylabel("λ₂", fontsize=7)
-            # Keep anchor triangle visible even when data is off-triangle
             _ax.set_xlim(min(_ext[0] - _M, -_M), max(_ext[1] + _M, 1.0 + _M))
             _ax.set_ylim(min(_ext[2] - _M, -_M), max(_ext[3] + _M, 1.0 + _M))
 
@@ -594,11 +607,127 @@ def _(SNAP_INDICES, gene_names, np, plt, surfaces):
 
 
 @app.cell
+def _(gene_names, h5_path_cached, np, plt):
+    """Accumulated bias V(λ₁, λ₂) at the final round, read from the postprocess cache."""
+    import h5py as _h5py
+
+    _tri_x = np.array([1, 0, 0, 1])
+    _tri_y = np.array([0, 1, 0, 0])
+    _M = 0.05
+
+    _fig, _axes = plt.subplots(
+        1, len(gene_names),
+        figsize=(5.0 * len(gene_names), 4.5),
+        squeeze=False,
+    )
+    _cmap = plt.cm.hot_r.copy()
+    _cmap.set_bad("white")
+
+    for _gi, (_gname, _ax) in enumerate(zip(gene_names, _axes[0])):
+        with _h5py.File(h5_path_cached, "r") as _f:
+            _cg    = _f[f"triplets/0/genes/{_gi}/cache"]
+            _V_all = _cg["V_grid"][:]       # (n_snap, n_grid, n_grid) float32
+            _lam1  = _cg["grid_lam1"][:]    # (n_grid,) float32
+            _lam2  = _cg["grid_lam2"][:]    # (n_grid,) float32
+
+        _V_final  = _V_all[-1].astype(np.float64)
+        _mask_v   = _V_final == 0.0
+        _ext      = (float(_lam1[0]), float(_lam1[-1]), float(_lam2[0]), float(_lam2[-1]))
+        _V_show   = np.where(_mask_v, np.nan, _V_final)
+        _unmasked = _V_final[~_mask_v]
+        _vmax     = float(np.percentile(_unmasked, 99)) if len(_unmasked) > 0 else 1.0
+
+        _im = _ax.imshow(
+            _V_show,
+            origin="lower",
+            extent=[_ext[0], _ext[1], _ext[2], _ext[3]],
+            aspect="equal",
+            cmap=_cmap,
+            vmin=0.0,
+            vmax=_vmax,
+            interpolation="bilinear",
+        )
+        plt.colorbar(_im, ax=_ax, shrink=0.85, pad=0.02, label="V (nat)")
+        _ax.plot(_tri_x, _tri_y, color="0.5", lw=0.8, ls="--", zorder=3)
+        _ax.set_title(f"{_gname}  (accumulated bias, final round)", fontsize=9)
+        _ax.set_xlabel("λ₁", fontsize=9)
+        _ax.set_ylabel("λ₂", fontsize=9)
+        _ax.set_xlim(min(_ext[0] - _M, -_M), max(_ext[1] + _M, 1.0 + _M))
+        _ax.set_ylim(min(_ext[2] - _M, -_M), max(_ext[3] + _M, 1.0 + _M))
+
+    plt.suptitle(
+        r"Accumulated bias  $V(\lambda_1, \lambda_2)$  at final round"
+        "\n(hot_r: bright = heavily biased / most explored; white = unvisited)",
+        fontsize=10, y=1.02,
+    )
+    plt.tight_layout()
+    _fig
+    return
+
+
+@app.cell
+def _(gene_names, np, plt, surfaces):
+    """Log-likelihood landscape: accepted MCMC samples colored by their logL value."""
+    _tri_x = np.array([1, 0, 0, 1])
+    _tri_y = np.array([0, 1, 0, 0])
+    _M = 0.05
+
+    _fig, _axes = plt.subplots(
+        1, len(gene_names),
+        figsize=(5.0 * len(gene_names), 4.5),
+        squeeze=False,
+    )
+    _cmap = plt.cm.viridis
+
+    for _gi, (_gname, _surf, _ax) in enumerate(zip(gene_names, surfaces, _axes[0])):
+        _acc  = _surf.accepted.astype(bool)
+        _l1   = np.asarray(_surf.lambda1)[_acc]
+        _l2   = np.asarray(_surf.lambda2)[_acc]
+        _logL = np.asarray(_surf.logL)[_acc]
+
+        # Thin to at most 5000 points for display speed.
+        _step = max(1, len(_l1) // 5000)
+        _l1d, _l2d, _Ld = _l1[::_step], _l2[::_step], _logL[::_step]
+
+        _vmin = float(np.percentile(_Ld, 5))
+        _vmax = float(np.percentile(_Ld, 95))
+
+        _sc = _ax.scatter(
+            _l1d, _l2d,
+            c=_Ld, cmap=_cmap,
+            vmin=_vmin, vmax=_vmax,
+            s=2, alpha=0.4, linewidths=0, rasterized=True,
+        )
+        plt.colorbar(_sc, ax=_ax, shrink=0.85, pad=0.02, label="log L")
+        _ax.plot(_tri_x, _tri_y, color="0.5", lw=0.8, ls="--", zorder=3)
+        _ax.set_title(
+            f"{_gname}  ({_acc.sum():,} accepted / {_surf.n_samples:,} total)",
+            fontsize=9,
+        )
+        _ax.set_xlabel("λ₁", fontsize=9)
+        _ax.set_ylabel("λ₂", fontsize=9)
+        _margin = float(_surf.h) + _M
+        _ax.set_xlim(min(float(_l1.min()) - _margin, -_M),
+                     max(float(_l1.max()) + _margin, 1.0 + _M))
+        _ax.set_ylim(min(float(_l2.min()) - _margin, -_M),
+                     max(float(_l2.max()) + _margin, 1.0 + _M))
+
+    plt.suptitle(
+        r"Log-likelihood landscape  $\log L(\lambda_1, \lambda_2)$"
+        "\n(accepted samples; viridis: bright = high log L)",
+        fontsize=10, y=1.02,
+    )
+    plt.tight_layout()
+    _fig
+    return
+
+
+@app.cell
 def _(gene_names, np, plt, surfaces):
     """
     final_free_energy: Tiwary-Parrinello reweighted Gaussian KDE estimate of F.
 
-    Each sample j is weighted by exp(v_now_j / kT).  A standard Gaussian KDE
+    Each sample j is weighted by exp(v_now_j / delta_T).  A standard Gaussian KDE
     (Scott bandwidth) recovers the unbiased density; F = -kT * log(rho) + const
     is shifted so min = 0.  Accepted sample positions are overlaid as a scatter.
     """

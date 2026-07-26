@@ -14,9 +14,10 @@ movie_frames(surface, n_grid=DEFAULT_MOVIE_N_GRID)
 final_free_energy(surface, n_grid=DEFAULT_MOVIE_N_GRID, bandwidth=None)
     Tiwary-Parrinello reweighted Gaussian KDE estimate of F over all
     MCMC samples.  Uses scipy.stats.gaussian_kde with per-sample weights
-    w_j = exp(v_now_j / kT).  The returned masked array has shape
-    (n_grid, n_grid); cells where the sample density is zero are masked; F
-    is shifted so its minimum (over unmasked cells) is 0.
+    w_j = exp(v_now_j / delta_T) (Eq. 15 of tiwary2015reweighting, adapted:
+    β → 1/delta_T because bias enters Hifuku's MH as V/delta_T).  The returned
+    masked array has shape (n_grid, n_grid); cells where the sample density is
+    zero are masked; F is shifted so its minimum (over unmasked cells) is 0.
 
 Grid layout (both functions):
     Bounds are data-driven, not hardcoded to [0, 1].  For movie_frames the
@@ -38,7 +39,7 @@ Design notes:
       rule on the weighted sample set.
     - Neither function modifies surface or touches the run loop.
 
-Ref: tiwary2015reweighting (Tiwary-Parrinello weights, eq. 12).
+Ref: tiwary2015reweighting, Eq. (15).
 """
 from __future__ import annotations
 
@@ -46,7 +47,7 @@ import numpy as np
 
 from hifuku.constants import DEFAULT_MOVIE_N_GRID
 
-__all__ = ["movie_frames", "final_free_energy", "grid_extent"]
+__all__ = ["movie_frames", "movie_frames_from_cache", "final_free_energy", "grid_extent"]
 
 
 def _grid(
@@ -170,6 +171,64 @@ def movie_frames(
     return np.ma.array(frames, mask=mask)
 
 
+def movie_frames_from_cache(
+    path,
+    gene_index: int = 0,
+) -> "tuple[np.ma.MaskedArray, np.ndarray, np.ndarray, np.ndarray]":
+    """Read precomputed F frames from the postprocess cache in an HDF5 surface file.
+
+    Reads the V_grid written by postprocess_surface and converts to
+    F = -(gamma/(gamma-1)) * V.  Much faster than movie_frames for large runs
+    because no kernel evaluation is needed.
+
+    Parameters
+    ----------
+    path : path-like
+        HDF5 surface file that has been processed by postprocess_surface.
+    gene_index : int
+        Index of the gene whose cache to read (default 0).
+
+    Returns
+    -------
+    (frames, snap_rounds, grid_lam1, grid_lam2)
+        frames      : np.ma.MaskedArray, shape (n_snap, n_grid, n_grid), float64.
+                      F[i, row, col] = -(gamma/(gamma-1)) * V at snapshot
+                      snap_rounds[i], at lam1=grid_lam1[col], lam2=grid_lam2[row].
+                      Masked where V == 0.
+        snap_rounds : np.ndarray int32, shape (n_snap,) — round indices.
+        grid_lam1   : np.ndarray float32, shape (n_grid,) — lambda1 axis.
+        grid_lam2   : np.ndarray float32, shape (n_grid,) — lambda2 axis.
+
+    Raises
+    ------
+    KeyError
+        If the cache group is absent.  Run ``hifuku postprocess`` first.
+    """
+    import h5py
+
+    with h5py.File(path, "r") as f:
+        cache_key = f"triplets/0/genes/{gene_index}/cache"
+        if cache_key not in f:
+            raise KeyError(
+                f"{cache_key} not found in {path}. "
+                "Run 'hifuku postprocess <file>' to build the cache."
+            )
+        cg = f[cache_key]
+        V_grid     = cg["V_grid"][:]        # (n_snap, n_grid, n_grid) float32
+        snap_rounds = cg["snap_rounds"][:]  # (n_snap,) int32
+        grid_lam1  = cg["grid_lam1"][:]    # (n_grid,) float32
+        grid_lam2  = cg["grid_lam2"][:]    # (n_grid,) float32
+        br = f[f"triplets/0/genes/{gene_index}/bias_rounds"]
+        kT      = float(br.attrs["kT"])
+        delta_T = float(br.attrs["delta_T"])
+
+    gamma   = (kT + delta_T) / kT
+    f_scale = -(gamma / (gamma - 1.0))
+    F = (f_scale * V_grid).astype(np.float64)
+    mask = V_grid == 0.0
+    return np.ma.array(F, mask=mask), snap_rounds, grid_lam1, grid_lam2
+
+
 def final_free_energy(
     surface,
     n_grid: int = DEFAULT_MOVIE_N_GRID,
@@ -178,10 +237,14 @@ def final_free_energy(
     """
     Tiwary-Parrinello reweighted Gaussian KDE estimate of F on a fixed grid.
 
-    Weights w_j = exp(v_now_j / kT) (Tiwary-Parrinello, eq. 12).  A standard
+    For well-tempered metadynamics, the MCMC stationary distribution is
+    π*(x) ∝ exp(logL/kT - V/delta_T), so the reweighting factor is
+    w_j = exp(v_now_j / delta_T).  This is Eq. (15) of tiwary2015reweighting
+    with β replaced by 1/delta_T, because the bias enters Hifuku's MH criterion
+    as V/delta_T (= V/(k_B ΔT)) rather than βV = V/(k_B T).  A standard
     Gaussian KDE is fitted to the (lambda1, lambda2) samples with those weights,
     yielding an estimate of the unbiased density rho.  F = -kT * log(rho) + const,
-    shifted so min(F) = 0 over unmasked grid cells.
+    shifted so min(F) = 0.
 
     Parameters
     ----------
@@ -200,18 +263,19 @@ def final_free_energy(
         Masked where sample density is zero.
         Minimum of unmasked cells is 0.
 
-    Ref: tiwary2015reweighting (Tiwary-Parrinello weights, eq. 12).
+    Ref: tiwary2015reweighting, Eq. (15).
     """
     from scipy.stats import gaussian_kde
 
-    kT = float(surface.kT)
+    kT      = float(surface.kT)
+    delta_T = float(surface.delta_T)
 
     lam1 = np.asarray(surface.lambda1, dtype=np.float64)
     lam2 = np.asarray(surface.lambda2, dtype=np.float64)
     v_now = np.asarray(surface.v_now, dtype=np.float64)
 
     # Subtract max before exp to avoid overflow (cancels in normalization).
-    _log_w = v_now / kT
+    _log_w = v_now / delta_T
     _log_w = _log_w - _log_w.max()
     raw_w = np.exp(_log_w)
     w_sum = raw_w.sum()

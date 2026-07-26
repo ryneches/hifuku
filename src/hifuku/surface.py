@@ -30,6 +30,7 @@ from hifuku.anchor_triangle import (
     validate_anchors,
 )
 from hifuku.constants import (
+    BIAS_DEAD_WEIGHT_FRAC,
     BIAS_MEMBRANE_TENSION,
     DEFAULT_DELTA_T,
     DEFAULT_K,
@@ -42,6 +43,9 @@ from hifuku.constants import (
     DEFAULT_SIGMA_SLIDE_MAX,
     _BETA_FLOOR,
     _BETA_PROBE,
+    _GAMMA_AUTO_C,
+    _GAMMA_AUTO_MAX,
+    _GAMMA_AUTO_MIN,
     _K_PROBE,
     _N_PROBE_ROUNDS,
     _N_THREADS as _CUDA_BLOCK_SIZE,
@@ -379,7 +383,7 @@ def _run_surface_cpu(
     steps_per_round: int = DEFAULT_K,
     seed: int = 0,
     kT: float = DEFAULT_KBT,
-    delta_T: float = DEFAULT_DELTA_T,
+    delta_T: float | str = DEFAULT_DELTA_T,
     w: float = 1.0,
     sigma_slide: float = DEFAULT_SIGMA_SLIDE,
     scale_width: float = DEFAULT_SCALE_WIDTH,
@@ -469,6 +473,11 @@ def _run_surface_cpu(
     Ref: barducci2008welltempered (well-tempered metadynamics, delta_T parameter).
     Ref: tiwary2015reweighting (Tiwary-Parrinello reweighting via v_now).
     """
+    if delta_T == "auto":
+        raise ValueError(
+            "delta_T='auto' is not supported for device='cpu'; pass an explicit float."
+        )
+
     from hifuku.moves import (
         branch_scale_move,
         branch_slide_move,
@@ -660,7 +669,7 @@ def _run_surface_gpu(
     steps_per_round: int = DEFAULT_K,
     seed: int = 0,
     kT: float = DEFAULT_KBT,
-    delta_T: float = DEFAULT_DELTA_T,
+    delta_T: float | str = DEFAULT_DELTA_T,
     w: float = 1.0,
     sigma_slide: float = DEFAULT_SIGMA_SLIDE,
     scale_width: float = DEFAULT_SCALE_WIDTH,
@@ -788,7 +797,11 @@ def _run_surface_gpu(
     # Probe phase: _N_PROBE_ROUNDS rounds of _K_PROBE steps at _BETA_PROBE,
     # no deposits.  Measures per-round sigma_logL and mean barycentric
     # displacement, which determine the warmup length and beta floor.
+    # delta_T='auto' is resolved after this phase; the probe kernel only needs
+    # a numeric value for the MH criterion (V=0 during probe, so the value is
+    # irrelevant to the statistics collected here).
     # ------------------------------------------------------------------
+    _delta_T_probe = DEFAULT_DELTA_T if delta_T == "auto" else float(delta_T)
     _inv_sqrt_beta_probe = 1.0 / math.sqrt(_BETA_PROBE)
     _sigma_probe  = min(sigma_slide * _inv_sqrt_beta_probe, DEFAULT_SIGMA_SLIDE_MAX)
     _scale_probe  = min(scale_width * _inv_sqrt_beta_probe, DEFAULT_SCALE_WIDTH_MAX)
@@ -822,7 +835,7 @@ def _run_surface_gpu(
             np.int32(_K_PROBE), np.int32(n_leaves), np.int32(n_nodes),
             np.int32(n_internal), np.int32(n_patterns), np.int32(n_ref),
             np.float64(_sigma_probe), np.float64(_scale_probe),
-            np.float64(delta_T), np.float64(kT),
+            np.float64(_delta_T_probe), np.float64(kT),
             np.float64(_BETA_PROBE),
         )
         cuda.synchronize()
@@ -842,7 +855,24 @@ def _run_surface_gpu(
         _sigma_logL_probe = 1.0
         _delta_lam_probe  = 1e-3
 
+    # Beta-correct the raw probe sigma to estimate sigma_logL at full beta=1.
+    # The probe runs at _BETA_PROBE << 1 with proposals inflated by 1/sqrt(_BETA_PROBE),
+    # so the raw sigma_logL_probe is inflated by the same factor.  Multiplying by
+    # sqrt(_BETA_PROBE) recovers the full-temperature estimate.
     _sigma_logL_eff  = _sigma_logL_probe * math.sqrt(_BETA_PROBE)
+
+    # Auto-gamma: infer delta_T from the beta-corrected probe variance.
+    # Uses _sigma_logL_eff (not the raw probe sigma) to avoid the 1/sqrt(_BETA_PROBE)
+    # inflation that would make gamma ~10x too large.
+    # gamma = 1 + _GAMMA_AUTO_C * sigma_eff^2 / kT; clip to
+    # [_GAMMA_AUTO_MIN, _GAMMA_AUTO_MAX]; delta_T = kT * (gamma - 1).
+    if delta_T == "auto":
+        _gamma_auto = float(np.clip(
+            1.0 + _GAMMA_AUTO_C * _sigma_logL_eff**2 / kT,
+            _GAMMA_AUTO_MIN, _GAMMA_AUTO_MAX,
+        ))
+        delta_T = kT * (_gamma_auto - 1.0)
+
     _beta_warmup     = float(np.clip(kT / max(_sigma_logL_eff, 1e-6), _BETA_FLOOR, 1.0))
     _delta_lam_warmup = _delta_lam_probe * math.sqrt(_BETA_PROBE / max(_beta_warmup, 1e-10))
     _sigma_G = float(surface.h)   # chains must travel ~h before deposits start
@@ -935,14 +965,24 @@ def _run_surface_gpu(
         h_logL = d_out_logL.copy_to_host()
         h_acc  = d_out_acc.copy_to_host()
 
-        # Redistribute zero-weight particles to chain sample positions.
-        # The GPU deposit kernel migrates particles only when deposits land
-        # within h; particles in unvisited regions stay frozen.  This step
-        # matches the CPU deposit() reclaim: dead particles are reassigned
-        # to positions from the current round's chain samples so they can
-        # receive deposits in subsequent rounds.
+        # Redistribute dormant particles to chain sample positions.
+        # The GPU deposit kernel migrates a particle only when deposits land
+        # within h; particles in unvisited regions accumulate negligible weight
+        # and never receive deposits.  Any particle whose weight is below
+        # BIAS_DEAD_WEIGHT_FRAC * max_weight is zeroed and relocated to a
+        # current-round chain sample position so it can receive deposits in
+        # subsequent rounds.  The zeroed weights are uploaded before positions
+        # so the GPU sees a consistent (weight=0, new position) state entering
+        # the next round.
         if _deposit_scale > 0.0:
             _h_wts = d_surf_wts.copy_to_host()
+            _wt_max = float(_h_wts.max())
+            if _wt_max > 0.0:
+                _thresh = np.float32(_wt_max * BIAS_DEAD_WEIGHT_FRAC)
+                _low = _h_wts < _thresh
+                if _low.any():
+                    _h_wts[_low] = np.float32(0.0)
+                    d_surf_wts.copy_to_device(_h_wts)
             _dead = np.where(_h_wts == np.float32(0.0))[0]
             if len(_dead) > 0:
                 _dep1 = h_lam1.ravel().astype(np.float32)   # (M*K,)
@@ -1018,7 +1058,7 @@ def run_surface(
     n_max: int = DEFAULT_N_PARTICLES,
     seed: int = 0,
     kT: float = DEFAULT_KBT,
-    delta_T: float = DEFAULT_DELTA_T,
+    delta_T: float | str = DEFAULT_DELTA_T,
     w: float = 1.0,
     sigma_slide: float = DEFAULT_SIGMA_SLIDE,
     scale_width: float = DEFAULT_SCALE_WIDTH,

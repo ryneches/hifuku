@@ -365,6 +365,18 @@ BIAS_MEMBRANE_TENSION : float = 2.0
     Ref: barducci2008welltempered (sigma choice guidance).
     Ref: monaghan1992sph (SPH cubic smoothing kernel W and support radius).
 
+BIAS_DEAD_WEIGHT_FRAC : float = 1e-3
+    Threshold for dormant-particle redistribution, as a fraction of the current
+    maximum particle weight.  After each deposit round, any particle whose
+    weight is below BIAS_DEAD_WEIGHT_FRAC * max_weight is treated as dormant:
+    its weight is zeroed and its position is reassigned to a current-round
+    chain sample position so it can receive deposits in subsequent rounds.
+    This prevents particles that drifted to regions never revisited by chains
+    from permanently holding weight budget that contributes nothing to the bias
+    surface.  A value of 1e-3 redistributes the bottom 0.1 percent of the
+    weight distribution each round; 1e-2 redistributes the bottom 1 percent.
+    Used in: surface.py (_run_surface_gpu redistribution step).
+
 DEFAULT_N_PARTICLES : int = 256
     Fixed particle budget N_max for the kernel particle bias surface.  All
     N_max particles are seeded from the probe cloud at initialization (weights
@@ -490,6 +502,7 @@ _S_MAX_PROBE_FACTOR: float = 3.0
 
 # ---- 2D CV: kernel particle bias surface ----
 BIAS_MEMBRANE_TENSION: float = 2.0
+BIAS_DEAD_WEIGHT_FRAC: float = 1e-3
 DEFAULT_N_PARTICLES: int = 256
 
 # ---- 2D CV: anchor validation thresholds ----
