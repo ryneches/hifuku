@@ -18,6 +18,21 @@ References are added by running `scripts/build_refs.sh`, never by editing
 `references/refs.bib` by hand. Never invent a citation; if a needed key is
 missing, stop and ask the human to add the DOI to `build_refs.sh`.
 
+## Literature and mathematical reasoning
+
+Consult the source PDFs in `docs/theory/literature/` before composing any
+mathematical concept in code or prose. Read the source; do not rely on memory.
+
+Assume your algebraic reasoning may be wrong. Before you commit math to code or
+prose, verify it with a SymPy script saved in `docs/theory/algebra/`, named by the
+bibtex key or keys of the source paper plus a short concept name (for example
+`docs/theory/algebra/berger1989amr-mesh.py`).
+
+## Controlled writing
+
+Use the `ste-writing` skill in strict mode when you compose docstrings, commit
+messages, changelog entries, and decision-log (`DECISIONS.md`) entries.
+
 ## Invariants
 
 See `CONSTRAINTS.md` for the full hard-constraint list. Key ones:

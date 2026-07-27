@@ -229,6 +229,14 @@ behavior.
   or skipped suite.
 - **The 1D path is frozen** (`field.py`, `metadynamics.py`, 1D CLI, `convergence.py`
   existing functions, `notebooks/hifuku_validation.py`). Add new functions; do not modify.
+- **Consult the literature before composing math.** Read the source PDF in
+  `docs/theory/literature/` before writing any mathematical concept into code or prose;
+  do not rely on memory.
+- **Verify algebra with SymPy.** Assume your derivation may be wrong. Before committing
+  math, test it with a SymPy script in `docs/theory/algebra/`, named by the source bibtex
+  key(s) plus a short concept name (for example `berger1989amr-mesh.py`).
+- **Controlled writing.** Use the `ste-writing` skill in strict mode for docstrings,
+  commit messages, changelog entries, and `DECISIONS.md` entries.
 
 **Naming discipline (this project is interdisciplinary; readers come from phylogenetics
 and from metadynamics/numerical methods).** Write biologist-first, with on-ramps for the
