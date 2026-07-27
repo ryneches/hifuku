@@ -839,3 +839,19 @@ Existing constants reused by the 2D path without modification: `GATE_CUM_FRAC`,
   SymPy that within + between = total and that the bincount between-var form matches.
 - **Tests:** tests/test_analysis2d_zfidelity.py covers stacked sheets (aliasing near 1), a
   single rough sheet (near 0), flat-z and sparse masking, and the unit interval.  862 pass.
+
+## D-041 - Rename bias-derived diagnostics (Step A3)
+
+- **What:** analysis2d renames the bias-derived renderers and drops the free-energy
+  language.  movie_frames is now bias_frames, movie_frames_from_cache is
+  bias_frames_from_cache, and final_free_energy is reweighted_coverage.  The computations
+  are unchanged.  The docstrings describe the outputs as exploration diagnostics, not a
+  free energy.  The module docstring points to docs/naming.md.
+- **Callers:** tests/test_analysis2d.py, the demo notebook, and one constants.py comment
+  follow the rename.  The 1D free_energy references in cli.py stay untouched (frozen path).
+- **Notebook:** it now plots elevation_map as the map and labels the bias renders as
+  diagnostics.  It compiles.  A headless run needs the GPU and the demo data.
+- **Detour:** a stale non-editable hifuku copy sat in site-packages, so a plain
+  import hifuku loaded old code.  pip install -e . restored the editable link to src.
+  pytest was already correct (pythonpath = src).
+- **Tests:** 862 pass.

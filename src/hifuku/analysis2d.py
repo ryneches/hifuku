@@ -1,43 +1,36 @@
 """
-analysis2d.py - Offline analysis utilities for 2D surface results.
+analysis2d.py - Offline analysis for 2D surface results.
 
-Two public functions operate on a completed LikelihoodSurface and produce
-2D free-energy estimates over a fixed grid in the (lambda1, lambda2)
-barycentric chart.
+The map elevation comes from the measured log-likelihood, not from the bias.
+elevation_map renders it, and z_fidelity_map flags projection aliasing.  The
+remaining functions summarize the deposited bias.  They are exploration
+diagnostics, not the map.  See docs/naming.md for the vocabulary.
 
-movie_frames(surface, n_grid=DEFAULT_MOVIE_N_GRID)
-    Evaluate F = -(gamma/(gamma-1)) * V on a fixed (n_grid x n_grid) grid
-    from each stored round snapshot.  Returns a masked array of shape
-    (n_rounds+1, n_grid, n_grid); cells where the bias kernel has no support
-    (V == 0) are masked.
+Map
+    elevation_map(surface, ...)
+        Map elevation from a per-cell quantile of the measured log-likelihood.
+    z_fidelity_map(surface, ...)
+        Per-cell aliasing indicator from the variance of the residual z.
 
-final_free_energy(surface, n_grid=DEFAULT_MOVIE_N_GRID, bandwidth=None)
-    Tiwary-Parrinello reweighted Gaussian KDE estimate of F over all
-    MCMC samples.  Uses scipy.stats.gaussian_kde with per-sample weights
-    w_j = exp(v_now_j / delta_T) (Eq. 15 of tiwary2015reweighting, adapted:
-    β → 1/delta_T because bias enters Hifuku's MH as V/delta_T).  The returned
-    masked array has shape (n_grid, n_grid); cells where the sample density is
-    zero are masked; F is shifted so its minimum (over unmasked cells) is 0.
+Exploration diagnostics (bias-derived)
+    bias_frames(surface, n_grid=DEFAULT_MOVIE_N_GRID)
+        The scaled deposited bias -(gamma/(gamma-1)) * V on a fixed grid, one
+        frame per stored round.  Masked where the bias kernel has no support.
+    bias_frames_from_cache(path, gene_index=0)
+        The same frames read from the postprocess cache.  This is faster for
+        large runs.
+    reweighted_coverage(surface, n_grid=DEFAULT_MOVIE_N_GRID, bandwidth=None)
+        A Tiwary-Parrinello reweighted Gaussian KDE of the sample positions,
+        with per-sample weight exp(v_now_j / delta_T).  It shows the coverage
+        the walkers reached, not the map elevation.
 
-Grid layout (both functions):
-    Bounds are data-driven, not hardcoded to [0, 1].  For movie_frames the
-    bounds are derived from all particle positions across every stored round
-    snapshot; for final_free_energy they also include the MCMC sample positions.
-    A margin of surface.h is added to each side.  The result is that the grid
-    always covers the region of actual chain activity rather than the full
-    barycentric square, which avoids showing a featureless exterior and corrects
-    for chains that project outside [0, 1] due to nonzero z-residuals.
+Grid layout
+    The bounds are data-driven, not fixed to [0, 1].  A margin of surface.h is
+    added on each side, so the grid covers the region of chain activity.
 
-Masking is based solely on data coverage (V == 0 or rho == 0), never on
-geometry.
-
-Design notes:
-    - movie_frames reads bias_round_positions / bias_round_weights directly;
-      it reconstructs a KernelParticleSurface per round for evaluation only.
-    - final_free_energy uses a standard Gaussian KDE (not the SPH W kernel)
-      so the two estimates are independent.  Bandwidth defaults to Scott's
-      rule on the weighted sample set.
-    - Neither function modifies surface or touches the run loop.
+Masking
+    A cell is masked on data coverage only, no bias support or no samples,
+    never on geometry.
 
 Ref: tiwary2015reweighting, Eq. (15).
 """
@@ -50,9 +43,9 @@ from hifuku.constants import DEFAULT_ELEVATION_QUANTILE, DEFAULT_MOVIE_N_GRID
 __all__ = [
     "elevation_map",
     "z_fidelity_map",
-    "movie_frames",
-    "movie_frames_from_cache",
-    "final_free_energy",
+    "bias_frames",
+    "bias_frames_from_cache",
+    "reweighted_coverage",
     "grid_extent",
 ]
 
@@ -295,12 +288,14 @@ def z_fidelity_map(
     return np.ma.array(aliasing, mask=mask)
 
 
-def movie_frames(
+def bias_frames(
     surface,
     n_grid: int = DEFAULT_MOVIE_N_GRID,
 ) -> np.ma.MaskedArray:
     """
-    Evaluate F from each stored bias-surface snapshot on a fixed 2D grid.
+    Evaluate the scaled deposited bias from each stored round snapshot.
+
+    This is an exploration diagnostic of the bias over rounds, not the map.
 
     Parameters
     ----------
@@ -312,7 +307,7 @@ def movie_frames(
     Returns
     -------
     np.ma.MaskedArray, shape (n_rounds+1, n_grid, n_grid), float64
-        F[r, i, j] = -(gamma/(gamma-1)) * V_r(lam1_i, lam2_j).
+        Value[r, i, j] = -(gamma/(gamma-1)) * V_r(lam1_i, lam2_j).
         Masked where V == 0 (no kernel support).
     """
     from hifuku.kernel_particle import KernelParticleSurface
@@ -349,15 +344,15 @@ def movie_frames(
     return np.ma.array(frames, mask=mask)
 
 
-def movie_frames_from_cache(
+def bias_frames_from_cache(
     path,
     gene_index: int = 0,
 ) -> "tuple[np.ma.MaskedArray, np.ndarray, np.ndarray, np.ndarray]":
-    """Read precomputed F frames from the postprocess cache in an HDF5 surface file.
+    """Read precomputed bias frames from the postprocess cache in an HDF5 surface file.
 
-    Reads the V_grid written by postprocess_surface and converts to
-    F = -(gamma/(gamma-1)) * V.  Much faster than movie_frames for large runs
-    because no kernel evaluation is needed.
+    Reads the V_grid written by postprocess_surface and scales it by
+    -(gamma/(gamma-1)).  Much faster than bias_frames for large runs because no
+    kernel evaluation is needed.  This is an exploration diagnostic, not the map.
 
     Parameters
     ----------
@@ -370,7 +365,7 @@ def movie_frames_from_cache(
     -------
     (frames, snap_rounds, grid_lam1, grid_lam2)
         frames      : np.ma.MaskedArray, shape (n_snap, n_grid, n_grid), float64.
-                      F[i, row, col] = -(gamma/(gamma-1)) * V at snapshot
+                      Value[i, row, col] = -(gamma/(gamma-1)) * V at snapshot
                       snap_rounds[i], at lam1=grid_lam1[col], lam2=grid_lam2[row].
                       Masked where V == 0.
         snap_rounds : np.ndarray int32, shape (n_snap,) — round indices.
@@ -407,22 +402,25 @@ def movie_frames_from_cache(
     return np.ma.array(F, mask=mask), snap_rounds, grid_lam1, grid_lam2
 
 
-def final_free_energy(
+def reweighted_coverage(
     surface,
     n_grid: int = DEFAULT_MOVIE_N_GRID,
     bandwidth=None,
 ) -> np.ma.MaskedArray:
     """
-    Tiwary-Parrinello reweighted Gaussian KDE estimate of F on a fixed grid.
+    Tiwary-Parrinello reweighted Gaussian KDE of the sample positions.
 
-    For well-tempered metadynamics, the MCMC stationary distribution is
-    π*(x) ∝ exp(logL/kT - V/delta_T), so the reweighting factor is
-    w_j = exp(v_now_j / delta_T).  This is Eq. (15) of tiwary2015reweighting
-    with β replaced by 1/delta_T, because the bias enters Hifuku's MH criterion
-    as V/delta_T (= V/(k_B ΔT)) rather than βV = V/(k_B T).  A standard
-    Gaussian KDE is fitted to the (lambda1, lambda2) samples with those weights,
-    yielding an estimate of the unbiased density rho.  F = -kT * log(rho) + const,
-    shifted so min(F) = 0.
+    This is an exploration diagnostic.  It shows the coverage the walkers reached
+    once the bias is removed, not the map elevation.
+
+    The walkers sample from pi*(x) proportional to exp(logL/kT - V/delta_T), so
+    the reweighting factor that removes the bias is w_j = exp(v_now_j / delta_T).
+    This is Eq. (15) of tiwary2015reweighting with beta replaced by 1/delta_T,
+    because the bias enters the Hifuku MH criterion as V/delta_T.  The function
+    fits a Gaussian KDE to the (lambda1, lambda2) samples with those weights,
+    which gives the reweighted density rho.  The returned surface is
+    -kT * log(rho) + const, shifted so its minimum is 0.  A low value marks a
+    well-covered region.
 
     Parameters
     ----------
@@ -437,9 +435,9 @@ def final_free_energy(
     Returns
     -------
     np.ma.MaskedArray, shape (n_grid, n_grid), float64
-        F[i, j] = -kT * log rho(lam1_i, lam2_j) + const.
-        Masked where sample density is zero.
-        Minimum of unmasked cells is 0.
+        Value[i, j] = -kT * log rho(lam1_i, lam2_j) + const.
+        Masked where the reweighted density is zero.
+        The minimum over unmasked cells is 0.
 
     Ref: tiwary2015reweighting, Eq. (15).
     """
@@ -490,7 +488,7 @@ def final_free_energy(
             except _KDE_EXC:
                 import warnings
                 warnings.warn(
-                    "final_free_energy: gaussian_kde failed even with jitter "
+                    "reweighted_coverage: gaussian_kde failed even with jitter "
                     "(samples fully degenerate). Returning all-masked array.",
                     RuntimeWarning,
                     stacklevel=2,

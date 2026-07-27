@@ -1,5 +1,5 @@
 """
-Tests for analysis2d.movie_frames and analysis2d.final_free_energy.
+Tests for analysis2d.bias_frames and analysis2d.reweighted_coverage.
 
 All tests use synthetic LikelihoodSurface objects; no real data or GPU needed.
 """
@@ -10,7 +10,7 @@ from dataclasses import dataclass
 import numpy as np
 import pytest
 
-from hifuku.analysis2d import final_free_energy, movie_frames
+from hifuku.analysis2d import reweighted_coverage, bias_frames
 from hifuku.constants import DEFAULT_MOVIE_N_GRID
 
 
@@ -107,23 +107,23 @@ def _fake_surface(
 class TestMovieFrames:
     def test_shape_default_grid(self):
         surf = _fake_surface(n_rounds=4, n_max=16)
-        frames = movie_frames(surf)
+        frames = bias_frames(surf)
         assert frames.shape == (5, DEFAULT_MOVIE_N_GRID, DEFAULT_MOVIE_N_GRID)
 
     def test_shape_custom_grid(self):
         surf = _fake_surface(n_rounds=6)
-        frames = movie_frames(surf, n_grid=32)
+        frames = bias_frames(surf, n_grid=32)
         assert frames.shape == (7, 32, 32)
 
     def test_n_rounds_plus_one_frames(self):
         for n in (2, 5, 10):
             surf = _fake_surface(n_rounds=n)
-            frames = movie_frames(surf, n_grid=16)
+            frames = bias_frames(surf, n_grid=16)
             assert frames.shape[0] == n + 1
 
     def test_grid_shape_consistent_across_rounds(self):
         surf = _fake_surface(n_rounds=4)
-        frames = movie_frames(surf, n_grid=20)
+        frames = bias_frames(surf, n_grid=20)
         for r in range(5):
             assert frames[r].shape == (20, 20)
 
@@ -131,7 +131,7 @@ class TestMovieFrames:
         # Particles are all at the centroid with h=0.25; the far corner (1,1)
         # is at distance ~0.94 >> h from the centroid, so V==0 there.
         surf = _fake_surface(n_rounds=2, deposit_weight=1.0)
-        frames = movie_frames(surf, n_grid=16)
+        frames = bias_frames(surf, n_grid=16)
         assert frames.mask[-1, -1, -1], "far corner should be masked (no kernel support)"
 
     def test_outside_anchor_triangle_not_masked_by_geometry(self):
@@ -158,9 +158,9 @@ class TestMovieFrames:
             seed=0, kT=1.0, delta_T=4.0,
         )
         n_grid = 20
-        frames = movie_frames(surf, n_grid=n_grid)
+        frames = bias_frames(surf, n_grid=n_grid)
         # Find grid index closest to the particle position using the same
-        # data-driven bounds that movie_frames computes.
+        # data-driven bounds that bias_frames computes.
         all_pos = snap_pos.reshape(-1, 2)
         l1min, l1max, l2min, l2max = _data_bounds(all_pos, margin=h)
         lam1_ax = np.linspace(l1min, l1max, n_grid)
@@ -173,14 +173,14 @@ class TestMovieFrames:
     def test_zero_support_masked_in_round0(self):
         # Round 0 has all-zero weights; V == 0 everywhere; all cells masked
         surf = _fake_surface(n_rounds=4, deposit_weight=1.0)
-        frames = movie_frames(surf, n_grid=16)
+        frames = bias_frames(surf, n_grid=16)
         # Frame 0: snap_wgt[0] = 0 * 1.0 = 0 for all particles
         assert frames.mask[0].all(), "round-0 frame should be entirely masked"
 
     def test_f_sign_after_deposits(self):
         # After deposits V > 0 at the centroid; F = -(gamma/(gamma-1)) * V < 0
         surf = _fake_surface(n_rounds=6, deposit_weight=2.0, kT=1.0, delta_T=4.0)
-        frames = movie_frames(surf, n_grid=32)
+        frames = bias_frames(surf, n_grid=32)
         # At least one unmasked cell in the last frame should have F < 0
         last = frames[-1]
         unmasked = last[~last.mask]
@@ -193,11 +193,11 @@ class TestMovieFrames:
         from hifuku.kernel_particle import KernelParticleSurface
         surf = _fake_surface(n_rounds=2, deposit_weight=3.0, kT=1.0, delta_T=4.0)
         n_grid = 8
-        frames = movie_frames(surf, n_grid=n_grid)
+        frames = bias_frames(surf, n_grid=n_grid)
         kps = KernelParticleSurface(surf.bias_round_positions[-1], surf.h)
         kps._weights[:] = surf.bias_round_weights[-1]
         expected_scale = -(5.0 / 4.0)  # gamma=5, gamma-1=4
-        # Build the same data-driven grid axes that movie_frames uses so we
+        # Build the same data-driven grid axes that bias_frames uses so we
         # evaluate kps and read frames at the identical point.
         all_pos = surf.bias_round_positions.reshape(-1, 2)
         l1min, l1max, l2min, l2max = _data_bounds(all_pos, margin=surf.h)
@@ -213,18 +213,18 @@ class TestMovieFrames:
 
     def test_returns_masked_array(self):
         surf = _fake_surface(n_rounds=3)
-        frames = movie_frames(surf, n_grid=16)
+        frames = bias_frames(surf, n_grid=16)
         assert isinstance(frames, np.ma.MaskedArray)
 
     def test_data_dtype_float64(self):
         surf = _fake_surface(n_rounds=3)
-        frames = movie_frames(surf, n_grid=16)
+        frames = bias_frames(surf, n_grid=16)
         assert frames.dtype == np.float64
 
     def test_increasing_bias_over_rounds(self):
         # As round index increases, the unmasked maximum |F| must be non-decreasing
         surf = _fake_surface(n_rounds=6, deposit_weight=1.0, kT=1.0, delta_T=4.0)
-        frames = movie_frames(surf, n_grid=24)
+        frames = bias_frames(surf, n_grid=24)
         abs_max = []
         for r in range(7):
             fr = frames[r]
@@ -243,27 +243,27 @@ class TestMovieFrames:
 class TestFinalFreeEnergy:
     def test_shape_default_grid(self):
         surf = _fake_surface(n_rounds=4)
-        F = final_free_energy(surf)
+        F = reweighted_coverage(surf)
         assert F.shape == (DEFAULT_MOVIE_N_GRID, DEFAULT_MOVIE_N_GRID)
 
     def test_shape_custom_grid(self):
         surf = _fake_surface()
-        F = final_free_energy(surf, n_grid=32)
+        F = reweighted_coverage(surf, n_grid=32)
         assert F.shape == (32, 32)
 
     def test_returns_masked_array(self):
         surf = _fake_surface()
-        F = final_free_energy(surf, n_grid=20)
+        F = reweighted_coverage(surf, n_grid=20)
         assert isinstance(F, np.ma.MaskedArray)
 
     def test_dtype_float64(self):
         surf = _fake_surface()
-        F = final_free_energy(surf, n_grid=20)
+        F = reweighted_coverage(surf, n_grid=20)
         assert F.dtype == np.float64
 
     def test_minimum_is_zero(self):
         surf = _fake_surface(n_rounds=6, deposit_weight=1.5)
-        F = final_free_energy(surf, n_grid=32)
+        F = reweighted_coverage(surf, n_grid=32)
         unmasked = F[~F.mask]
         assert len(unmasked) > 0
         assert abs(float(unmasked.min())) < 1e-10, (
@@ -299,25 +299,25 @@ class TestFinalFreeEnergy:
         )
         # Force a narrow bandwidth so the KDE has negligible density at (1,1).
         # Scott's rule gives ~0.5 on 80 samples, which would reach (1,1).
-        F = final_free_energy(surf, n_grid=16, bandwidth=0.04)
+        F = reweighted_coverage(surf, n_grid=16, bandwidth=0.04)
         assert F.mask[-1, -1], "far corner with no sample density should be masked"
 
     def test_finite_where_unmasked(self):
         surf = _fake_surface(n_rounds=4, deposit_weight=1.0)
-        F = final_free_energy(surf, n_grid=24)
+        F = reweighted_coverage(surf, n_grid=24)
         unmasked = F[~F.mask]
         assert np.all(np.isfinite(unmasked))
 
     def test_nonnegative_where_unmasked(self):
         surf = _fake_surface()
-        F = final_free_energy(surf, n_grid=20)
+        F = reweighted_coverage(surf, n_grid=20)
         unmasked = F[~F.mask]
         assert np.all(unmasked >= -1e-10)
 
     def test_custom_bandwidth_accepted(self):
         surf = _fake_surface()
-        F1 = final_free_energy(surf, n_grid=16, bandwidth="scott")
-        F2 = final_free_energy(surf, n_grid=16, bandwidth="silverman")
+        F1 = reweighted_coverage(surf, n_grid=16, bandwidth="scott")
+        F2 = reweighted_coverage(surf, n_grid=16, bandwidth="silverman")
         # Both must return the same shape; values may differ
         assert F1.shape == F2.shape
 
@@ -345,7 +345,7 @@ class TestFinalFreeEnergy:
             kT=surf.kT,
             delta_T=surf.delta_T,
         )
-        F = final_free_energy(flat, n_grid=16)
+        F = reweighted_coverage(flat, n_grid=16)
         assert F.shape == (16, 16)
         unmasked = F[~F.mask]
         assert len(unmasked) > 0
@@ -358,7 +358,7 @@ class TestFinalFreeEnergy:
 class TestMinimumCoincidence:
     def test_argmin_in_same_region(self):
         """
-        The argmin of final_free_energy should be in the same broad region
+        The argmin of reweighted_coverage should be in the same broad region
         as the minimum of the last movie frame.
 
         We deposit strongly at the centroid (1/3, 1/3), so both estimates
@@ -369,8 +369,8 @@ class TestMinimumCoincidence:
                              n_chains=4, steps_per_round=20, kT=1.0, delta_T=4.0,
                              use_surface_vnow=True)
 
-        frames = movie_frames(surf, n_grid=n_grid)
-        F_final = final_free_energy(surf, n_grid=n_grid)
+        frames = bias_frames(surf, n_grid=n_grid)
+        F_final = reweighted_coverage(surf, n_grid=n_grid)
 
         # Last movie frame minimum
         last = frames[-1]
@@ -381,7 +381,7 @@ class TestMinimumCoincidence:
         mi = unmasked_last[0][movie_min_idx]
         mj = unmasked_last[1][movie_min_idx]
 
-        # final_free_energy minimum
+        # reweighted_coverage minimum
         unmasked_fe = np.where(~F_final.mask)
         if len(unmasked_fe[0]) == 0:
             pytest.skip("final free energy entirely masked")
@@ -483,7 +483,7 @@ class TestFinalFreeEnergyRobustness:
         import warnings
         with warnings.catch_warnings():
             warnings.simplefilter("ignore", RuntimeWarning)
-            F = final_free_energy(surf, n_grid=16)
+            F = reweighted_coverage(surf, n_grid=16)
         assert isinstance(F, np.ma.MaskedArray)
         assert F.shape == (16, 16)
 
@@ -493,7 +493,7 @@ class TestFinalFreeEnergyRobustness:
         import warnings
         with warnings.catch_warnings():
             warnings.simplefilter("ignore", RuntimeWarning)
-            F = final_free_energy(surf, n_grid=16)
+            F = reweighted_coverage(surf, n_grid=16)
         unmasked = F[~F.mask]
         assert len(unmasked) > 0, "ESS-fallback grid should have unmasked cells"
         assert np.all(np.isfinite(unmasked))
@@ -504,7 +504,7 @@ class TestFinalFreeEnergyRobustness:
         import warnings
         with warnings.catch_warnings():
             warnings.simplefilter("ignore", RuntimeWarning)
-            F = final_free_energy(surf, n_grid=16)
+            F = reweighted_coverage(surf, n_grid=16)
         unmasked = F[~F.mask]
         if len(unmasked) > 0:
             assert abs(float(unmasked.min())) < 1e-10
@@ -513,7 +513,7 @@ class TestFinalFreeEnergyRobustness:
         """ValueError (not LinAlgError) from nan covariance must be caught."""
         # Replicate the production failure: collapsed weights → DF=0 → nan cov
         # → ValueError("array must not contain infs or NaNs").
-        from hifuku.analysis2d import final_free_energy as ffe
+        from hifuku.analysis2d import reweighted_coverage as ffe
         from scipy.stats import gaussian_kde
         # Direct smoke test: if the function completes without raising, the
         # except clause for ValueError is working.
@@ -524,7 +524,7 @@ class TestFinalFreeEnergyRobustness:
                 warnings.simplefilter("ignore", RuntimeWarning)
                 result = ffe(surf, n_grid=16)
         except ValueError as e:
-            pytest.fail(f"ValueError leaked from final_free_energy: {e}")
+            pytest.fail(f"ValueError leaked from reweighted_coverage: {e}")
 
     def test_collinear_samples_jitter_fallback(self):
         """Collinear samples (singular data covariance) must not crash; jitter rescues.
@@ -539,7 +539,7 @@ class TestFinalFreeEnergyRobustness:
         import warnings
         with warnings.catch_warnings():
             warnings.simplefilter("ignore", RuntimeWarning)
-            F = final_free_energy(surf, n_grid=16)
+            F = reweighted_coverage(surf, n_grid=16)
         # Must return a MaskedArray with the right shape and not raise.
         assert isinstance(F, np.ma.MaskedArray)
         assert F.shape == (16, 16)

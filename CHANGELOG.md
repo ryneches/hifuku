@@ -22,3 +22,9 @@ describe only what is current.
   log-likelihood, independent of the bias and of `delta_T`.
 - `z_fidelity_map` in `analysis2d`: a per-cell aliasing indicator from the between-walker
   and within-walker variance of the out-of-plane residual `z`.
+
+### Changed
+- The bias-derived `analysis2d` renderers are renamed to exploration-diagnostic names:
+  `movie_frames` to `bias_frames`, `movie_frames_from_cache` to `bias_frames_from_cache`,
+  and `final_free_energy` to `reweighted_coverage`. Their docstrings no longer describe
+  the output as a free energy.
