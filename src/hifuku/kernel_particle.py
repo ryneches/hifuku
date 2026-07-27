@@ -16,8 +16,7 @@ phi is the shape-only SPH cubic B-spline (Monaghan 1992) with unit peak:
 where q = r/h.  phi is C2 continuous with compact support at r = h.
 phi(0) = 1, so each particle amplitude a_i equals V at the particle center.
 The volumetric-normalized kernel W(q) = C * phi(q) with C = 40/(7*pi*h^2)
-integrates to 1 and is retained only for the Laplacian estimator used in
-the deposit reclaim criterion.
+integrates to 1 and is retained only for the Laplacian estimator.
 
 Derivation of the normalization constant (Laplacian estimator only):
   integral_{R^2} W dA = C * h^2 * 2*pi * I
@@ -35,13 +34,12 @@ The analytic 2D Laplacian of W (from lap f(r) = f''(r) + (1/r)*f'(r)):
 The two pieces are C1-continuous at q = 0.5 (both give sigma*3).  The j=i
 self-term vanishes in all sums ((a_i - a_i) = 0 or (a_i * lapW(0) cancels)).
 
-Particle budget N_max is fixed for the entire run (no growth phase).  Deposits
-use a reclaim-and-insert strategy: the particle with minimum |Laplacian V| at
-its own position is reclaimed and replaced by a new particle at the deposit
-location.  This preserves the particle count exactly.
+Particle budget N_max is fixed for the entire run (no growth phase).  A deposit
+scatters its weight onto the in-range particles by kernel proximity.  The total
+weight rises by exactly the deposit magnitude, and no particle moves.
 
 O(1) expected evaluation via a 2D spatial hash with cell size h.  Particles
-are stored in a flat array with slot reuse on deposit (no compaction).
+are stored in a flat array.
 
 Ref: monaghan1992sph (SPH cubic B-spline kernel W, SPH Laplacian estimator).
 Ref: barducci2008welltempered (well-tempered metadynamics deposit schedule).
@@ -302,38 +300,44 @@ class KernelParticleSurface:
         return lap
 
     def deposit(self, point: np.ndarray, weight: float) -> None:
-        """Reclaim the flattest particle and insert a new one at point.
+        """Scatter a deposit of total magnitude ``weight`` onto fixed particles.
 
-        Procedure:
-        1. Compute |laplacian(i)| for all i; find k = argmin (first minimum).
-        2. Remove particle k from the spatial hash.
-        3. Overwrite positions[k] with point and weights[k] with weight.
-        4. Re-insert particle k into the spatial hash at its new position.
+        The deposit adds to each in-range particle p a share proportional to the
+        kernel phi at the deposit point:
 
-        N_max never changes.  The caller must supply the already-computed
-        well-tempered weight (e.g. ``h_0 * exp(-V(point) / delta_T)``).
+            Delta w_p = weight * phi_p / sum_q phi_q
+
+        The shares sum to one, so the total weight rises by exactly ``weight``.
+        No particle moves, and the spatial hash is unchanged.  If no particle is
+        in range, all of ``weight`` goes to the single nearest particle.  The
+        caller supplies the well-tempered deposit height
+        (e.g. ``w_0 * exp(-V(point) / delta_T)``).
 
         Parameters
         ----------
         point : np.ndarray, shape (2,)
             Deposit location in the (lambda1, lambda2) chart.
         weight : float
-            Accumulated weight for the new particle (well-tempered height).
+            Total weight to add.
         """
-        # Find argmin |lap V(ci)| over all particles.
-        best_k = 0
-        best_abs = abs(self.laplacian(0))
-        for i in range(1, self._N_max):
-            a = abs(self.laplacian(i))
-            if a < best_abs:
-                best_abs = a
-                best_k = i
+        pt = np.asarray(point, dtype=np.float64)
+        shares: list[tuple[int, float]] = []
+        total = 0.0
+        for j in self._neighbors_of(pt):
+            r = float(np.linalg.norm(pt - self._positions[j]))
+            phi = self._W(r / self._h)
+            if phi > 0.0:
+                shares.append((j, phi))
+                total += phi
 
-        # Reclaim slot best_k and insert new particle there.
-        self._remove_from_hash(best_k)
-        self._positions[best_k] = np.asarray(point, dtype=np.float64)
-        self._weights[best_k] = float(weight)
-        self._insert_into_hash(best_k, self._positions[best_k])
+        if total > 0.0:
+            scale = float(weight) / total
+            for j, phi in shares:
+                self._weights[j] += phi * scale
+        else:
+            # Void: no particle in range.  Add all weight to the nearest one.
+            d2 = np.sum((self._positions - pt) ** 2, axis=1)
+            self._weights[int(np.argmin(d2))] += float(weight)
 
     def snapshot(self) -> tuple[np.ndarray, np.ndarray, float]:
         """Return an independent snapshot of the surface state.

@@ -855,3 +855,22 @@ Existing constants reused by the 2D path without modification: `GATE_CUM_FRAC`,
   import hifuku loaded old code.  pip install -e . restored the editable link to src.
   pytest was already correct (pythonpath = src).
 - **Tests:** 862 pass.
+
+## D-042 - Deposit as scatter onto fixed particles (Step B1)
+
+- **What:** KernelParticleSurface.deposit now scatters its weight onto the in-range
+  particles by kernel proximity, Delta w_p = weight * phi_p / sum_q phi_q.  The total
+  weight rises by exactly the deposit magnitude, and no particle moves.  If no particle is
+  in range, all the weight goes to the nearest one.  Step B4 replaces this with the
+  reserve queue.
+- **Removed:** the reclaim-and-insert path (relocate the flattest particle and overwrite
+  its weight).  The laplacian method stays for the Step B3 migration monitor.
+- **Conservation:** total weight is the exact invariant.  The field basis phi has
+  phi(0) = 1 and integrates to 7*pi*h^2/40.  So integral V grows in proportion to the
+  deposited weight, not equal to it.
+- **Verification:** docs/theory/algebra/monaghan1992sph-kernel-integral.py confirms with
+  SymPy that integral phi = 7*pi*h^2/40.
+- **Tests:** scatter tests replace the reclaim-specific kernel_particle tests
+  (total-weight conservation, positions unchanged, closest share, void fallback, and a
+  hypothesis property).  The GPU deposit kernel is unchanged and is ported in Phase E.
+  863 pass.

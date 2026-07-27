@@ -3,7 +3,8 @@ Tests for kernel_particle.py (Step B1).
 
 Key oracles:
   - evaluate() matches a brute-force sum over all particles (no spatial hash).
-  - deposit() reclaims the global argmin |Laplacian V|.
+  - deposit() scatters its weight onto fixed particles; the total weight rises by
+    exactly the deposit magnitude and no particle moves.
   - N_max never changes across any number of deposits.
   - Kernel W integrates to approximately 1 on a fine grid.
 """
@@ -326,79 +327,63 @@ class TestDeposit:
             s.deposit(np.array([0.0, 0.0]), 1.0)
         assert s.N_max == 8
 
-    def test_deposit_raises_surface_locally(self):
-        h = 0.5
-        pos = np.zeros((4, 2))  # all at origin initially
-        # Spread them out so they don't all collapse
-        pos[0] = [0.0, 0.0]
-        pos[1] = [2.0, 0.0]
-        pos[2] = [0.0, 2.0]
-        pos[3] = [2.0, 2.0]
-        s = KernelParticleSurface(pos, h)
-        assert s.evaluate(np.array([0.7, 0.0])) == 0.0
-        s.deposit(np.array([0.7, 0.0]), 1.0)
-        assert s.evaluate(np.array([0.7, 0.0])) > 0.0
-
-    def test_deposit_reclaims_min_absolute_laplacian(self):
-        h = 1.0
-        # Three particles: one has high local weight (large |Laplacian|),
-        # two have low weights (small |Laplacian|).
-        pos = np.array([[0.0, 0.0], [0.4, 0.0], [4.0, 0.0]])
-        w = np.array([5.0, 5.0, 0.1])
-        s = _make_surface(pos, h, w)
-        laps = np.array([abs(s.laplacian(i)) for i in range(3)])
-        expected_k = int(np.argmin(laps))
-
-        deposit_pt = np.array([-1.0, -1.0])
-        s.deposit(deposit_pt, 2.0)
-
-        assert np.allclose(s.positions[expected_k], deposit_pt), (
-            f"Expected slot {expected_k} (|lap|={laps[expected_k]:.4g}) to be reclaimed"
-        )
-        assert s.weights[expected_k] == pytest.approx(2.0)
-
-    def test_deposit_weight_stored(self):
-        pos = np.array([[0.0, 0.0], [3.0, 0.0]])
+    def test_positions_unchanged_on_deposit(self):
+        pos = np.random.default_rng(1).uniform(-1, 1, (10, 2))
         s = KernelParticleSurface(pos, 0.5)
-        deposit_pt = np.array([1.0, 1.0])
-        s.deposit(deposit_pt, 0.75)
-        # The reclaimed slot should have weight 0.75
-        found = any(
-            abs(s.weights[i] - 0.75) < 1e-12 and np.allclose(s.positions[i], deposit_pt)
-            for i in range(2)
-        )
-        assert found
+        before = s.positions.copy()
+        for _ in range(15):
+            s.deposit(np.array([0.1, -0.2]), 0.5)
+        np.testing.assert_array_equal(s.positions, before)
+
+    def test_deposit_raises_surface_at_particle(self):
+        # A deposit within range of a particle raises V there.
+        h = 0.5
+        pos = np.array([[0.0, 0.0], [2.0, 0.0]])
+        s = KernelParticleSurface(pos, h)
+        assert s.evaluate(np.array([0.0, 0.0])) == 0.0
+        s.deposit(np.array([0.1, 0.0]), 1.0)   # 0.1 < h of particle 0
+        assert s.evaluate(np.array([0.0, 0.0])) > 0.0
+
+    def test_scatter_conserves_total_weight(self):
+        pos = np.array([[0.0, 0.0], [0.2, 0.0], [0.0, 0.2]])
+        s = KernelParticleSurface(pos, 1.0)
+        s.deposit(np.array([0.05, 0.05]), 3.0)
+        assert s.weights.sum() == pytest.approx(3.0, abs=1e-12)
+
+    def test_closest_particle_gets_largest_share(self):
+        pos = np.array([[0.0, 0.0], [0.4, 0.0], [0.8, 0.0]])
+        s = KernelParticleSurface(pos, 1.0)
+        s.deposit(np.array([0.0, 0.0]), 1.0)   # exactly on particle 0
+        assert s.weights[0] > s.weights[1] > s.weights[2]
+
+    def test_void_deposit_goes_to_nearest(self):
+        # No particle within h of the deposit: all weight to the nearest.
+        h = 0.5
+        pos = np.array([[0.0, 0.0], [5.0, 0.0]])
+        s = KernelParticleSurface(pos, h)
+        s.deposit(np.array([1.0, 0.0]), 2.0)   # 1.0 > h from both
+        assert s.weights[0] == pytest.approx(2.0)
+        assert s.weights[1] == 0.0
+        assert s.weights.sum() == pytest.approx(2.0)
 
     @given(st.data())
     @settings(max_examples=80)
-    def test_deposit_reclaims_global_min_laplacian_hypothesis(self, data):
-        N = data.draw(st.integers(min_value=2, max_value=8))
+    def test_scatter_conservation_hypothesis(self, data):
+        N = data.draw(st.integers(min_value=2, max_value=10))
         h = data.draw(st.floats(0.3, 2.0, allow_nan=False, allow_infinity=False))
         raw_pos = data.draw(
             st.lists(
-                st.tuples(st.floats(-1.0, 1.0, allow_nan=False, allow_infinity=False),
-                          st.floats(-1.0, 1.0, allow_nan=False, allow_infinity=False)),
+                st.tuples(
+                    st.floats(-1.0, 1.0, allow_nan=False, allow_infinity=False),
+                    st.floats(-1.0, 1.0, allow_nan=False, allow_infinity=False),
+                ),
                 min_size=N, max_size=N,
             )
         )
-        raw_w = data.draw(
-            st.lists(st.floats(0.0, 5.0, allow_nan=False, allow_infinity=False),
-                     min_size=N, max_size=N)
-        )
-        deposit_pt = np.array([0.0, 0.0])
-
-        pos = np.array(raw_pos)
-        w = np.array(raw_w)
-        s = _make_surface(pos, h, w)
-
-        laps = np.array([abs(s.laplacian(i)) for i in range(N)])
-        expected_k = int(np.argmin(laps))
-
-        s.deposit(deposit_pt, 1.0)
-
-        assert np.allclose(s.positions[expected_k], deposit_pt), (
-            f"Slot {expected_k} (|lap|={laps[expected_k]:.4g}) not reclaimed"
-        )
+        D = data.draw(st.floats(0.1, 5.0, allow_nan=False, allow_infinity=False))
+        s = KernelParticleSurface(np.array(raw_pos), h)
+        s.deposit(np.array([0.0, 0.0]), D)
+        assert s.weights.sum() == pytest.approx(D, rel=1e-9, abs=1e-12)
 
     @given(st.integers(min_value=1, max_value=30))
     @settings(max_examples=30)
@@ -481,17 +466,6 @@ class TestSpatialHash:
         pos = np.array([[-0.3, -0.3]])
         s = _make_surface(pos, h, np.array([1.0]))
         v = s.evaluate(np.array([-0.3, -0.3]))
-        assert v > 0.0
-
-    def test_hash_updated_correctly_after_deposit(self):
-        h = 0.5
-        pos = np.array([[0.0, 0.0], [3.0, 0.0]])
-        s = KernelParticleSurface(pos, h)
-        # Before deposit: (0.5+, 0) should be zero
-        assert s.evaluate(np.array([1.0, 0.0])) == 0.0
-        # Deposit at (1.0, 0.0) and verify it's found
-        s.deposit(np.array([1.0, 0.0]), 2.0)
-        v = s.evaluate(np.array([1.0, 0.0]))
         assert v > 0.0
 
     def test_all_in_support_found(self):

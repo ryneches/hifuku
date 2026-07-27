@@ -28,3 +28,6 @@ describe only what is current.
   `movie_frames` to `bias_frames`, `movie_frames_from_cache` to `bias_frames_from_cache`,
   and `final_free_energy` to `reweighted_coverage`. Their docstrings no longer describe
   the output as a free energy.
+- The bias-surface deposit (`KernelParticleSurface.deposit`) now scatters its weight onto
+  fixed particles by kernel proximity, conserving total weight, instead of relocating the
+  flattest particle.
