@@ -1,0 +1,21 @@
+"""Phase 8 constant declarations: presence and range checks."""
+from hifuku import constants as C
+
+
+def test_migration_constants_present_and_in_range():
+    assert 0.0 <= C.BIAS_MONITOR_CURVATURE_WEIGHT <= 1.0
+    assert 0.0 < C.BIAS_DEADBAND_QUANTILE < 0.5
+    assert C.BIAS_MIGRATION_INTERVAL >= 1
+    assert C.BIAS_MIGRATION_COOLDOWN >= 0
+
+
+def test_reserve_target_present_and_in_range():
+    assert 1 <= C.BIAS_RESERVE_TARGET < C.DEFAULT_N_PARTICLES
+
+
+def test_interest_state_constants_present_and_in_range():
+    assert C.INTEREST_N_ELEVATION_BANDS >= 2
+    assert C.INTEREST_STAGNATION_PATIENCE >= 1
+    assert 1.0 < C.INTEREST_LEVY_ALPHA < 2.0
+    assert 0.0 < C.INTEREST_CONTOUR_FRAC <= 1.0
+    assert 0.0 <= C.INTEREST_LOWZ_WEIGHT <= 1.0

@@ -235,8 +235,14 @@ behavior.
 - **Verify algebra with SymPy.** Assume your derivation may be wrong. Before committing
   math, test it with a SymPy script in `docs/theory/algebra/`, named by the source bibtex
   key(s) plus a short concept name (for example `berger1989amr-mesh.py`).
-- **Controlled writing.** Use the `ste-writing` skill in strict mode for docstrings,
-  commit messages, changelog entries, and `DECISIONS.md` entries.
+- **Controlled writing (disciplined output).** Every artifact you write, docstrings, code
+  comments, published docs, commit messages, changelog entries, and `DECISIONS.md`
+  entries, uses plain technical prose for an academic audience: no buzzwords, and no
+  metaphor unless it is standard in phylogenetics or in metadynamics and numerical
+  methods. Apply the `ste-writing` skill in strict mode to docstrings, commit messages,
+  changelog entries, and decisions. This plan uses cartographic metaphors (elevation,
+  shoreline, sea level, and so on) as internal communication aids only; translate them to
+  precise technical terms in anything you emit.
 
 **Naming discipline (this project is interdisciplinary; readers come from phylogenetics
 and from metadynamics/numerical methods).** Write biologist-first, with on-ramps for the

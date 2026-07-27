@@ -39,6 +39,7 @@ plugins:
 
 nav:
   - Home: index.md
+  - Naming & Terminology: naming.md
   - API Reference:
     - Overview: api/index.md
     - Taxa & Namespace: api/taxa.md

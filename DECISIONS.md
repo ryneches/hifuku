@@ -790,3 +790,22 @@ Existing constants reused by the 2D path without modification: `GATE_CUM_FRAC`,
   `build_refs.sh` writes a manual entry for it. The source PDFs are in
   `docs/theory/literature/` and stay local, per `.gitignore`.
 - **Tests:** no code changed. The suite stays green at 848.
+
+## D-038 - Phase 8 constants and naming glossary (Step 0.3)
+
+- **What:** Step 0.3 adds the Phase 8 engine constants to `constants.py` with docstrings.
+  The migration group is BIAS_MONITOR_CURVATURE_WEIGHT, BIAS_DEADBAND_QUANTILE,
+  BIAS_MIGRATION_INTERVAL, and BIAS_MIGRATION_COOLDOWN.  The reserve group is
+  BIAS_RESERVE_TARGET.  The interest-state group is INTEREST_N_ELEVATION_BANDS,
+  INTEREST_STAGNATION_PATIENCE, INTEREST_LEVY_ALPHA, INTEREST_CONTOUR_FRAC, and
+  INTEREST_LOWZ_WEIGHT.  The interest-state values are provisional, and Phase C refines
+  them.
+- **Retirement:** BIAS_DEAD_WEIGHT_FRAC carries a comment that marks it for removal.  The
+  field-preserving migration replaces dormant-particle redistribution.  The constant
+  stays until Phase B or F deletes its surface.py caller.
+- **Glossary:** docs/naming.md gives the biologist-first vocabulary and two notes for
+  readers from another field.  mkdocs.yml adds the page to the nav.
+- **Writing discipline:** CLAUDE.md and the plan now require plain technical prose in
+  documentation, docstrings, and comments.  The plan keeps its cartographic metaphors as
+  internal aids and requires disciplined output.
+- **Tests:** tests/test_phase8_constants.py checks presence and range.  851 pass.

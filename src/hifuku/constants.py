@@ -412,6 +412,100 @@ ANCHOR_Q_MIN : float = 0.05
     the diagnostic (d12, d13, d23, both eigenvalues, and Q).
     Used in: anchor_triangle.py.
     Ref: parkinson1996gdop (GDOP, geometric dilution of precision in navigation).
+
+---------------------------------------------------------------------
+Phase 8: field-preserving migration (SPH adaptive mesh)
+---------------------------------------------------------------------
+
+BIAS_MONITOR_CURVATURE_WEIGHT : float = 0.1
+    Weight w of the curvature term in the migration monitor
+    M = |grad V| + w * |lap V|.  The monitor is the information density that
+    drives equidistribution.  Migration moves particles from low-M regions to
+    high-M regions.  The gradient term is robust from sparse particles.  It marks
+    the edges of features, where the bias acts on the walkers.  The curvature
+    term marks local maxima, where the gradient is zero.  Keep w small so the
+    gradient dominates.
+    Used in: kernel_particle.py.
+    Ref: berger1989amr (adaptive mesh refinement).
+    Ref: huang2011movingmesh (equidistribution, monitor function).
+
+BIAS_DEADBAND_QUANTILE : float = 0.1
+    Deadband dial for migration, as a quantile of the live monitor distribution.
+    Reclaim candidates are the bottom BIAS_DEADBAND_QUANTILE of particles by
+    monitor.  Insert targets are the top BIAS_DEADBAND_QUANTILE.  The middle band
+    is the deadband, and migration does not change it.  The gap stops a region
+    from switching repeatedly between coarsen and refine.
+    Used in: kernel_particle.py.
+
+BIAS_MIGRATION_INTERVAL : int = 5
+    Run the migration phase once every BIAS_MIGRATION_INTERVAL deposit rounds.
+    Migration is a periodic batch, aligned to the GPU round schedule.  It runs
+    slow relative to chain mixing.  A field-preserving re-grid does not change the
+    field the walkers sample, so this interval sets representation quality, not
+    stability.
+    Used in: surface.py.
+
+BIAS_MIGRATION_COOLDOWN : int = 2
+    A particle that was just split or merged cannot migrate for this many
+    migration phases.  The cooldown and the deadband together stop the
+    representation from re-gridding the same region repeatedly.
+    Used in: kernel_particle.py.
+
+---------------------------------------------------------------------
+Phase 8: reserve queue (deposits outside particle range)
+---------------------------------------------------------------------
+
+BIAS_RESERVE_TARGET : int = 32
+    Q_target, the number of weight-zero reserve particles in the free list
+    [A, N), where A is the active-particle count and N is DEFAULT_N_PARTICLES.
+    A deposit that lands where no particle is within range takes one reserve
+    particle and places it there.  Migration reclaims low-monitor particles to
+    refill the reserve toward this target.  Size it to cover the number of new
+    regions first sampled per migration interval.  An empty reserve (A -> N)
+    signals that the complexity or the deposit rate exceeds the particle budget.
+    Used in: kernel_particle.py, surface.py.
+    Ref: vacondio2013splitmerge (variable-resolution particle management).
+
+---------------------------------------------------------------------
+Phase 8: interest-state exploration kernel (provisional, refined in Phase C)
+---------------------------------------------------------------------
+
+INTEREST_N_ELEVATION_BANDS : int = 3
+    Number of elevation bands the mode controller uses to pick a move mode: low,
+    mid, and near a local extremum.  The band edges come from the per-gene
+    log-likelihood reference at runtime, not from this constant.
+    Used in: surface.py.
+
+INTEREST_STAGNATION_PATIENCE : int = 20
+    Number of walker steps without a change in log-likelihood before the
+    extremum-search mode makes a long jump or restarts.
+    Used in: surface.py.
+    Ref: wales1997basinhopping (basin hopping restarts).
+    Ref: lourenco2003ils (iterated local search, stagnation).
+
+INTEREST_LEVY_ALPHA : float = 1.5
+    Heavy-tail index of the Levy long-jump proposal.  The long jump gives ergodic
+    coverage, including coverage of low-likelihood regions.  This value is
+    provisional.  Phase C sets the final value from viswanathan1999levy.  The
+    stability index alpha and the flight exponent mu use different conventions.
+    Phase C fixes which one this constant denotes.
+    Used in: moves.py, surface.py.
+    Ref: viswanathan1999levy (Levy-flight random search).
+
+INTEREST_CONTOUR_FRAC : float = 0.25
+    Tolerance for a contour-following move, as a fraction of the probe
+    log-likelihood scale sigma.  A move stays on-contour when
+    |delta logL| < INTEREST_CONTOUR_FRAC * sigma.  This supports the mid-band
+    sampling that equalizes time across elevation levels.
+    Used in: surface.py.
+    Ref: wang2001wanglandau (flat-histogram sampling across levels).
+    Ref: marinari1992tempering (simulated tempering).
+
+INTEREST_LOWZ_WEIGHT : float = 0.1
+    Mild preference weight for low out-of-plane residual z in the low-elevation
+    basin mode.  Keep it small.  A strong low-z preference would prevent the
+    exploration from finding genuine off-plane structure.
+    Used in: surface.py.
 """
 
 # ---- CUDA kernel layout ----
@@ -502,6 +596,9 @@ _S_MAX_PROBE_FACTOR: float = 3.0
 
 # ---- 2D CV: kernel particle bias surface ----
 BIAS_MEMBRANE_TENSION: float = 2.0
+# Retired in Phase 8. The field-preserving migration (BIAS_DEADBAND_QUANTILE plus
+# reclaim-and-insert) replaces dormant-particle redistribution. Remove this constant
+# when its surface.py caller is deleted in Phase B or F.
 BIAS_DEAD_WEIGHT_FRAC: float = 1e-3
 DEFAULT_N_PARTICLES: int = 256
 
@@ -512,3 +609,19 @@ ANCHOR_Q_MIN: float = 0.05
 # ---- 2D CV: offline analysis ----
 DEFAULT_MOVIE_N_GRID: int = 64   # grid resolution for movie_frames and final_free_energy
 CACHE_SNAP_STRIDE: int = 10      # store V_grid every N rounds in the postprocess cache
+
+# ---- Phase 8: field-preserving migration (SPH adaptive mesh) ----
+BIAS_MONITOR_CURVATURE_WEIGHT: float = 0.1
+BIAS_DEADBAND_QUANTILE: float = 0.1
+BIAS_MIGRATION_INTERVAL: int = 5
+BIAS_MIGRATION_COOLDOWN: int = 2
+
+# ---- Phase 8: reserve queue (deposits outside particle range) ----
+BIAS_RESERVE_TARGET: int = 32
+
+# ---- Phase 8: interest-state exploration kernel (provisional, refined in Phase C) ----
+INTEREST_N_ELEVATION_BANDS: int = 3
+INTEREST_STAGNATION_PATIENCE: int = 20
+INTEREST_LEVY_ALPHA: float = 1.5
+INTEREST_CONTOUR_FRAC: float = 0.25
+INTEREST_LOWZ_WEIGHT: float = 0.1

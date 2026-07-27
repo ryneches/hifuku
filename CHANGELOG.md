@@ -15,3 +15,6 @@ describe only what is current.
 - Twelve prior-art references for the Phase 8 methods: adaptive mesh refinement, SPH
   particle split and merge, Shepard interpolation, basin hopping, Wang-Landau,
   Levy-flight search, and the documentation framing references.
+- The Phase 8 engine constants in `constants.py`: the migration group, the reserve-queue
+  constant, and the provisional interest-state group, each documented.
+- A naming and terminology page (`docs/naming.md`) in the documentation navigation.

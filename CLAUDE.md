@@ -12,6 +12,12 @@ quoting a source that uses one. In running sentences use a comma, semicolon, or
 colon as the grammar demands. Structural use of a hyphen ( - ) as a
 name-description separator in list items or section headers is acceptable.
 
+**Plain technical prose in documentation, docstrings, and comments.** The audience
+is academic. Use precise technical language. Do not use buzzwords (for example
+on-ramp, deliverable, leverage). Do not use a metaphor unless it is standard in
+phylogenetics or in metadynamics and numerical methods (likelihood landscape is
+standard). This rule governs written artifacts, not conversation.
+
 ## Citations
 
 References are added by running `scripts/build_refs.sh`, never by editing
