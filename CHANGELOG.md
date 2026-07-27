@@ -20,3 +20,5 @@ describe only what is current.
 - A naming and terminology page (`docs/naming.md`) in the documentation navigation.
 - `elevation_map` in `analysis2d`: map elevation from the measured per-sample
   log-likelihood, independent of the bias and of `delta_T`.
+- `z_fidelity_map` in `analysis2d`: a per-cell aliasing indicator from the between-walker
+  and within-walker variance of the out-of-plane residual `z`.

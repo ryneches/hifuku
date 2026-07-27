@@ -49,6 +49,7 @@ from hifuku.constants import DEFAULT_ELEVATION_QUANTILE, DEFAULT_MOVIE_N_GRID
 
 __all__ = [
     "elevation_map",
+    "z_fidelity_map",
     "movie_frames",
     "movie_frames_from_cache",
     "final_free_energy",
@@ -196,6 +197,102 @@ def elevation_map(
         mask = mask | (elev < float(threshold))
 
     return np.ma.array(elev, mask=mask)
+
+
+def z_fidelity_map(
+    surface,
+    n_grid: int = DEFAULT_MOVIE_N_GRID,
+    extent=None,
+    min_samples: int = 2,
+) -> np.ma.MaskedArray:
+    """
+    Per-cell aliasing indicator from the variance of the residual z.
+
+    The chart projection is many-to-one, so distinct trees can share a chart
+    point.  Within a cell, this function splits the variance of z into a
+    within-walker part and a between-walker part.  The within-walker part is
+    genuine out-of-plane roughness.  The between-walker part is aliasing: several
+    smooth sheets stacked at one chart point.  The two parts sum to the total
+    variance (law of total variance).
+
+    Parameters
+    ----------
+    surface : LikelihoodSurface
+        A completed surface.  The function reads only ``lambda1``, ``lambda2``,
+        ``z_residual``, ``chain_id``, ``n_chains``, and ``h``.
+    n_grid : int
+        Grid resolution along each axis.
+    extent : tuple or None
+        The bounds ``(lam1_min, lam1_max, lam2_min, lam2_max)`` for the grid.
+        When None, the bounds come from the sample positions with a margin of
+        ``surface.h``.  Pass the same value as ``elevation_map`` to align the two.
+    min_samples : int
+        The function masks a cell with fewer than this many samples.
+
+    Returns
+    -------
+    np.ma.MaskedArray, shape (n_grid, n_grid), float64
+        The aliasing indicator ``between_var / total_var`` in [0, 1].  A value
+        near 1 marks aliasing.  A value near 0 marks genuine roughness.  The
+        function masks a cell with too few samples or with zero z variance.
+
+    Notes
+    -----
+    This is a measure-only diagnostic.  z is a scalar residual, a cheap and
+    partial probe of a high-dimensional orthogonal complement.
+    """
+    lam1 = np.asarray(surface.lambda1, dtype=np.float64)
+    lam2 = np.asarray(surface.lambda2, dtype=np.float64)
+    z = np.asarray(surface.z_residual, dtype=np.float64)
+    cid = np.asarray(surface.chain_id, dtype=np.int64)
+    n_chains = int(surface.n_chains)
+
+    valid = cid >= 0
+    lam1, lam2, z, cid = lam1[valid], lam2[valid], z[valid], cid[valid]
+
+    if extent is None:
+        h = float(surface.h)
+        pos = np.stack([lam1, lam2], axis=1)
+        lam1_min, lam1_max, lam2_min, lam2_max = _data_bounds(pos, margin=h)
+    else:
+        lam1_min, lam1_max, lam2_min, lam2_max = extent
+
+    edges1 = np.linspace(lam1_min, lam1_max, n_grid + 1)
+    edges2 = np.linspace(lam2_min, lam2_max, n_grid + 1)
+    ix = np.clip(np.digitize(lam1, edges1) - 1, 0, n_grid - 1)
+    iy = np.clip(np.digitize(lam2, edges2) - 1, 0, n_grid - 1)
+    cell = ix * n_grid + iy
+    n_cells = n_grid * n_grid
+
+    # One group per (cell, walker).
+    gkey = cell * n_chains + cid
+    uniq, inv = np.unique(gkey, return_inverse=True)
+    n_g = np.bincount(inv).astype(np.float64)
+    sum_z = np.bincount(inv, weights=z)
+    sum_z2 = np.bincount(inv, weights=z * z)
+    mu_g = sum_z / n_g
+    var_g = np.maximum(sum_z2 / n_g - mu_g * mu_g, 0.0)
+    cell_of_g = uniq // n_chains
+
+    N_c = np.bincount(cell_of_g, weights=n_g, minlength=n_cells)
+    within_num = np.bincount(cell_of_g, weights=n_g * var_g, minlength=n_cells)
+    sum_nmu = np.bincount(cell_of_g, weights=n_g * mu_g, minlength=n_cells)
+    sum_nmu2 = np.bincount(cell_of_g, weights=n_g * mu_g * mu_g, minlength=n_cells)
+
+    with np.errstate(invalid="ignore", divide="ignore"):
+        within_var = within_num / N_c
+        mu_c = sum_nmu / N_c
+        between_var = np.maximum(sum_nmu2 / N_c - mu_c * mu_c, 0.0)
+        total_var = within_var + between_var
+        aliasing = between_var / total_var
+
+    aliasing = aliasing.reshape(n_grid, n_grid)
+    total_var = total_var.reshape(n_grid, n_grid)
+    N_c = N_c.reshape(n_grid, n_grid)
+
+    eps = 1e-12
+    mask = (N_c < min_samples) | ~(total_var > eps) | np.isnan(aliasing)
+    return np.ma.array(aliasing, mask=mask)
 
 
 def movie_frames(

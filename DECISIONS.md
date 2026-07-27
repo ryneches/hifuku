@@ -823,3 +823,19 @@ Existing constants reused by the 2D path without modification: `GATE_CUM_FRAC`,
 - **Constant:** constants.py gains DEFAULT_ELEVATION_QUANTILE = 0.9.
 - **Tests:** tests/test_analysis2d_elevation.py checks the per-cell quantile, independence
   from delta_T, empty-cell masking, the threshold, and the datum offset.  857 pass.
+
+## D-040 - Two-component z fidelity (Step A2)
+
+- **What:** analysis2d.z_fidelity_map returns a per-cell aliasing indicator.  Within each
+  chart cell it splits the variance of the residual z into two parts.  The within-walker
+  part is genuine out-of-plane roughness.  The between-walker part is aliasing, several
+  smooth sheets at one chart point.  The indicator is between_var / total_var in [0, 1].
+  It reads only lambda1, lambda2, z_residual, chain_id, n_chains, and h, so it is a
+  measure-only diagnostic.
+- **Method:** the exact law-of-total-variance split, grouped by (cell, walker) with
+  numpy.bincount.  The within-walker term is the pooled within-walker variance, not the
+  increment form.  Section 4.3 flags the increment form as a later refinement.
+- **Verification:** docs/theory/algebra/zfidelity-variance-decomposition.py confirms with
+  SymPy that within + between = total and that the bincount between-var form matches.
+- **Tests:** tests/test_analysis2d_zfidelity.py covers stacked sheets (aliasing near 1), a
+  single rough sheet (near 0), flat-z and sparse masking, and the unit interval.  862 pass.
