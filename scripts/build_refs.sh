@@ -64,6 +64,17 @@ KEYS=(
   saitou1987nj
   monaghan1992sph
   wendland1995rbf
+  berger1989amr
+  vacondio2013splitmerge
+  shepard1968
+  wales1997basinhopping
+  wang2001wanglandau
+  viswanathan1999levy
+  marinari1992tempering
+  berg1992multicanonical
+  lourenco2003ils
+  huang2011movingmesh
+  shahriari2016bayesopt
 )
 
 declare -A DOI=(
@@ -101,6 +112,17 @@ declare -A DOI=(
   [saitou1987nj]="10.1093/oxfordjournals.molbev.a040454"
   [monaghan1992sph]="10.1146/annurev.aa.30.090192.002551"
   [wendland1995rbf]="10.1007/BF02123482"
+  [berger1989amr]="10.1016/0021-9991(89)90035-1"
+  [vacondio2013splitmerge]="10.1016/j.cma.2012.12.014"
+  [shepard1968]="10.1145/800186.810616"
+  [wales1997basinhopping]="10.1021/jp970984n"
+  [wang2001wanglandau]="10.1103/PhysRevLett.86.2050"
+  [viswanathan1999levy]="10.1038/44831"
+  [marinari1992tempering]="10.1209/0295-5075/19/6/002"
+  [berg1992multicanonical]="10.1103/PhysRevLett.68.9"
+  [lourenco2003ils]="10.1007/0-306-48056-5_11"
+  [huang2011movingmesh]="10.1007/978-1-4419-7916-2"
+  [shahriari2016bayesopt]="10.1109/JPROC.2015.2494218"
 )
 
 TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
@@ -225,6 +247,14 @@ cat >> "$OUT" <<'EOF'
   series    = {Progress in Astronautics and Aeronautics},
   volume    = {163},
   isbn      = {978-1563471063}
+}
+
+@article{mouret2015mapelites,
+  title     = {Illuminating search spaces by mapping elites},
+  author    = {Mouret, Jean-Baptiste and Clune, Jeff},
+  journal   = {arXiv preprint arXiv:1504.04909},
+  doi       = {10.48550/arXiv.1504.04909}
+  year      = {2015}
 }
 EOF
 

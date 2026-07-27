@@ -775,3 +775,18 @@ Existing constants reused by the 2D path without modification: `GATE_CUM_FRAC`,
   bumps the patch and each phase the minor, computed from `git describe --tags
   --abbrev=0`; this step tags `v0.12.1`.
 - **Tests:** no code changed; full suite green as a baseline (see commit).
+
+## D-037 - Phase 8 citations resolved (Step 0.2)
+
+- **What:** Step 0.2 adds twelve prior-art keys to `build_refs.sh`. They resolve in
+  `references/refs.bib`. Six keys support the coding steps: `berger1989amr`,
+  `vacondio2013splitmerge`, `shepard1968`, `wales1997basinhopping`, `wang2001wanglandau`,
+  and `viswanathan1999levy`. Six keys support the documentation:
+  `marinari1992tempering`, `berg1992multicanonical`, `shahriari2016bayesopt`,
+  `lourenco2003ils`, `huang2011movingmesh`, and `mouret2015mapelites`.
+- **Why:** Phase 8 cites these methods. The plan needs every citation to resolve before a
+  coding step that names it starts.
+- **Notes:** `mouret2015mapelites` is an arXiv paper. Crossref does not serve its DOI, so
+  `build_refs.sh` writes a manual entry for it. The source PDFs are in
+  `docs/theory/literature/` and stay local, per `.gitignore`.
+- **Tests:** no code changed. The suite stays green at 848.

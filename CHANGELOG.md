@@ -10,5 +10,8 @@ describe only what is current.
 ## [Unreleased]
 
 ### Added
-- Phase 8 (cartographic redesign) begun. The plan is `PLAN_CARTOGRAPHY.md`; the progress
+- Phase 8 (cartographic redesign) begun. The plan is `PLAN_CARTOGRAPHY.md`. The progress
   ledger is the "Phase 8" section of `CHECKPOINT.md`.
+- Twelve prior-art references for the Phase 8 methods: adaptive mesh refinement, SPH
+  particle split and merge, Shepard interpolation, basin hopping, Wang-Landau,
+  Levy-flight search, and the documentation framing references.
