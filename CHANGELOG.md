@@ -25,6 +25,9 @@ describe only what is current.
 - The bias-surface migration monitor and conservative operations
   (`KernelParticleSurface.monitor`, `.merge`, `.split`), which preserve total weight and
   center of mass.
+- The field-preserving migration phase (`KernelParticleSurface.migrate`), which
+  equidistributes particles by resolution deficit and runs on a periodic schedule during a
+  surface run.
 
 ### Changed
 - The bias-derived `analysis2d` renderers are renamed to exploration-diagnostic names:

@@ -897,3 +897,23 @@ Existing constants reused by the 2D path without modification: `GATE_CUM_FRAC`,
   isolated particle and positive at a feature.  Merge and split conserve mass and center
   of mass (hypothesis).  Merging coincident particles preserves the field exactly.
   871 pass.
+
+## D-044 - Field-preserving migration phase (Step B3)
+
+- **What:** KernelParticleSurface.migrate runs one field-preserving migration phase.  It
+  moves particles into the region of most severe resolution deficit.  The deficit of a
+  particle is monitor(p) / (1 + crowd), where crowd is the number of other particles
+  within h.  Each move reclaims the lowest-deficit particle (merged into a neighbor) and
+  splits the highest-deficit particle into the freed slot.  Total weight and center of mass
+  are preserved.  When the worst deficit is below BIAS_MIGRATION_DEFICIT_RATIO times the
+  mean deficit, the phase is a no-op.  A per-particle cooldown stops immediate re-moves.
+- **Why deficit, not raw monitor:** migration is field-preserving, so the monitor never
+  changes.  A pure "insert at highest monitor" rule would pile every particle onto the
+  single highest-monitor point.  Balancing the monitor against local density gives density
+  proportional to the monitor and a natural stopping point.  Section 4.7 is updated.
+- **Schedule:** _run_surface_cpu calls migrate() every BIAS_MIGRATION_INTERVAL rounds.
+- **Constant:** BIAS_MIGRATION_DEFICIT_RATIO = 3.0.  BIAS_DEADBAND_QUANTILE is superseded
+  and marked for removal in Step F1.
+- **Tests:** migrate is a no-op on a flat state.  It conserves total weight and center of
+  mass.  It moves a particle into a constructed feature and sets the cooldown.  A six-round
+  run exercises the schedule.  878 pass.

@@ -390,18 +390,21 @@ leave `V` invariant. This is adaptive mesh refinement.
   is robust from sparse particles and flags feature edges (where steering happens); the
   small curvature term recovers crests, where the gradient vanishes. `|∇V|` alone would
   miss peaks; curvature alone is noisy. The blend is the one real tunable.
-- **Equidistribution:** the target steady state is particle density proportional to `M`
-  (few particles across flat ground, many in complex features).
-- **Reclaim-and-insert (conservative split/merge):** merge the lowest-`M` particle into its
-  nearest neighbor (new weight `w_a + w_b`, position the weighted centroid); split into the
-  highest-`M` region (the inverse). Both preserve total bias (0th moment) and center of
-  mass (1st moment); the residual is a second-moment spread mismatch, incurred in flat
-  regions where a single kernel already approximates the pair. Refinement lands where the
-  next deposits will sharpen it.
-- **Deadband + hysteresis:** reclaim only below a low `M` threshold, insert only above a
-  high one, with a gap between, plus a short cooldown on freshly split/merged particles, so
-  a region cannot flip-flop. Thresholds are quantiles of the live `M` distribution with a
-  single tuning dial (set once).
+- **Equidistribution via a resolution deficit.** The target is particle density
+  proportional to `M`. A pure "reclaim lowest-`M`, insert highest-`M`" rule fails: migration
+  is field-preserving, so `M` never changes, and every reclaim keeps feeding the single
+  highest-`M` point until all particles pile there. Balance `M` against local density
+  instead. The per-particle resolution deficit is `M_p / (1 + crowd_p)`, where `crowd_p` is
+  the number of other particles within `h`. A high deficit is an under-resolved feature.
+- **Migrate into the worst deficit, with a threshold.** One migration phase moves particles
+  into the highest-deficit region. Each move reclaims the lowest-deficit particle (merged
+  into a neighbor, freeing a slot) and splits the highest-deficit particle into that slot.
+  Both operations preserve total weight and center of mass, with only a second-moment
+  residual. When the worst deficit is below `BIAS_MIGRATION_DEFICIT_RATIO` times the mean
+  deficit, the phase is a no-op; this is both the equidistribution stopping condition and
+  the anti-thrash guard. A per-particle cooldown (`BIAS_MIGRATION_COOLDOWN`) stops a
+  just-moved particle from moving again for a few phases. (`BIAS_DEADBAND_QUANTILE` from the
+  first draft is superseded by this threshold; Step F1 removes it.)
 - **Schedule** aligned to the GPU phase (a periodic batch), slow relative to chain mixing.
 - **No self-feedback:** to the extent migration conserves the field, it leaves `M`
   unchanged, so migration cannot chase its own tail; only deposits (the chains) move `M`.

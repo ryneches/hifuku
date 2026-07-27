@@ -55,6 +55,8 @@ import numpy as np
 from numba import cuda
 
 from hifuku.constants import (
+    BIAS_MIGRATION_COOLDOWN,
+    BIAS_MIGRATION_DEFICIT_RATIO,
     BIAS_MONITOR_CURVATURE_WEIGHT,
     BIAS_SPLIT_OFFSET_FRAC,
     DEFAULT_N_PARTICLES,
@@ -133,6 +135,7 @@ class KernelParticleSurface:
         self._weights = np.zeros(len(positions), dtype=np.float64)
         self._h = float(h)
         self._N_max = int(len(positions))
+        self._cooldown = np.zeros(self._N_max, dtype=np.int64)
 
         # sigma = 40/(7*pi*h^4): Laplacian normalization constant.
         # C = 40/(7*pi*h^2) would normalize phi to integrate to 1, but phi is
@@ -431,6 +434,83 @@ class KernelParticleSurface:
         self._positions[free] = c + off
         self._insert_into_hash(a, self._positions[a])
         self._insert_into_hash(free, self._positions[free])
+
+    def _nearest_in_range(self, i: int, exclude=frozenset()) -> "int | None":
+        """Index of the nearest particle to i within h, or None."""
+        ci = self._positions[i]
+        best = None
+        best_r = self._h
+        for j in self._neighbors_of(ci):
+            if j == i or j in exclude:
+                continue
+            r = float(np.linalg.norm(ci - self._positions[j]))
+            if r < best_r:
+                best_r = r
+                best = j
+        return best
+
+    def _deficits(self) -> np.ndarray:
+        """Per-particle resolution deficit monitor(p) / (1 + crowd).
+
+        crowd is the number of other particles within h of the particle.  A high
+        deficit marks an under-resolved feature (high monitor, few particles).
+        """
+        deficit = np.zeros(self._N_max, dtype=np.float64)
+        for i in range(self._N_max):
+            ci = self._positions[i]
+            crowd = 0
+            for j in self._neighbors_of(ci):
+                if j == i:
+                    continue
+                if float(np.linalg.norm(ci - self._positions[j])) < self._h:
+                    crowd += 1
+            deficit[i] = self.monitor(i) / (1.0 + crowd)
+        return deficit
+
+    def migrate(self) -> int:
+        """Run one field-preserving migration phase; return the number of moves.
+
+        Move particles into the region of most severe resolution deficit.  When
+        the worst deficit is below BIAS_MIGRATION_DEFICIT_RATIO times the mean
+        deficit, the phase is a no-op.  Each move reclaims the lowest-deficit
+        particle (merged into a neighbor) and splits the highest-deficit particle
+        into the freed slot, so the total weight and center of mass are preserved.
+        A per-particle cooldown stops a just-moved particle from moving again for
+        BIAS_MIGRATION_COOLDOWN phases.
+        """
+        self._cooldown = np.maximum(self._cooldown - 1, 0)
+        cap = max(1, self._N_max // 10)
+        moves = 0
+        for _ in range(cap):
+            deficit = self._deficits()
+            mean_def = float(deficit.mean())
+            if mean_def <= 0.0:
+                break
+            eligible = np.where(self._cooldown == 0)[0]
+            if eligible.size == 0:
+                break
+            hi = int(eligible[np.argmax(deficit[eligible])])
+            if deficit[hi] < BIAS_MIGRATION_DEFICIT_RATIO * mean_def:
+                break
+            lo = None
+            for cand in eligible[np.argsort(deficit[eligible])]:
+                cand = int(cand)
+                if cand == hi:
+                    continue
+                nb = self._nearest_in_range(cand, exclude={hi})
+                if nb is not None and self._cooldown[nb] == 0:
+                    lo, lo_nb = cand, int(nb)
+                    break
+            if lo is None:
+                break
+            direction = self.gradient(hi)
+            self.merge(lo_nb, lo)          # lo merged into lo_nb; slot lo freed
+            self.split(hi, lo, direction)  # hi split into hi and slot lo
+            self._cooldown[lo] = BIAS_MIGRATION_COOLDOWN
+            self._cooldown[hi] = BIAS_MIGRATION_COOLDOWN
+            self._cooldown[lo_nb] = BIAS_MIGRATION_COOLDOWN
+            moves += 1
+        return moves
 
     def snapshot(self) -> tuple[np.ndarray, np.ndarray, float]:
         """Return an independent snapshot of the surface state.

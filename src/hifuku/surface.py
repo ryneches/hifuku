@@ -32,6 +32,7 @@ from hifuku.anchor_triangle import (
 from hifuku.constants import (
     BIAS_DEAD_WEIGHT_FRAC,
     BIAS_MEMBRANE_TENSION,
+    BIAS_MIGRATION_INTERVAL,
     DEFAULT_DELTA_T,
     DEFAULT_K,
     DEFAULT_KBT,
@@ -589,6 +590,10 @@ def _run_surface_cpu(
                 # Deposit at current position with well-tempered weight
                 deposit_weight = w * math.exp(-v_now / delta_T)
                 surface.deposit(chain_lam2[ci], deposit_weight)
+
+        # Field-preserving migration on a periodic schedule.
+        if (r + 1) % BIAS_MIGRATION_INTERVAL == 0:
+            surface.migrate()
 
     # Final snapshot after all rounds
     pos_f, wts_f, _ = surface.snapshot()

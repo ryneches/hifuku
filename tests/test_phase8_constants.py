@@ -27,3 +27,7 @@ def test_elevation_quantile_present_and_in_range():
 
 def test_split_offset_frac_present_and_in_range():
     assert 0.0 < C.BIAS_SPLIT_OFFSET_FRAC < 1.0
+
+
+def test_migration_deficit_ratio_present_and_in_range():
+    assert C.BIAS_MIGRATION_DEFICIT_RATIO > 1.0

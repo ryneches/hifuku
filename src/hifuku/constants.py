@@ -460,6 +460,16 @@ BIAS_SPLIT_OFFSET_FRAC : float = 0.25
     Used in: kernel_particle.py.
     Ref: vacondio2013splitmerge (conservative particle split).
 
+BIAS_MIGRATION_DEFICIT_RATIO : float = 3.0
+    Relative threshold that stops migration.  The resolution deficit of a
+    particle is monitor(p) / (1 + crowd), where crowd is the number of other
+    particles within h.  A migration phase moves particles into the highest-
+    deficit region until the worst deficit falls below
+    BIAS_MIGRATION_DEFICIT_RATIO times the mean deficit.  A larger value migrates
+    less often and tolerates more imbalance.
+    Used in: kernel_particle.py.
+    Ref: berger1989amr (refine where the error indicator is largest).
+
 ---------------------------------------------------------------------
 Phase 8: reserve queue (deposits outside particle range)
 ---------------------------------------------------------------------
@@ -626,6 +636,7 @@ BIAS_DEADBAND_QUANTILE: float = 0.1
 BIAS_MIGRATION_INTERVAL: int = 5
 BIAS_MIGRATION_COOLDOWN: int = 2
 BIAS_SPLIT_OFFSET_FRAC: float = 0.25
+BIAS_MIGRATION_DEFICIT_RATIO: float = 3.0
 
 # ---- Phase 8: reserve queue (deposits outside particle range) ----
 BIAS_RESERVE_TARGET: int = 32

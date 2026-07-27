@@ -502,6 +502,56 @@ class TestMonitorSplitMerge:
 
 
 # ---------------------------------------------------------------------------
+# TestMigrate
+
+def _feature_surface():
+    # A crowded flat cluster (low deficit) plus a sparse gradient feature (high
+    # deficit) far away.
+    pos = np.array([
+        [0.00, 0.00], [0.05, 0.00], [0.00, 0.05], [0.05, 0.05], [0.025, 0.025],
+        [3.00, 0.00], [3.30, 0.00],
+    ])
+    w = np.array([1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 5.0])
+    return _make_surface(pos, 0.5, w)
+
+
+class TestMigrate:
+    def test_noop_on_flat(self):
+        # Isolated particles: no neighbors, so monitor and deficit are zero.
+        pos = np.array([[0.0, 0.0], [10.0, 0.0], [0.0, 10.0], [10.0, 10.0]])
+        s = _make_surface(pos, 1.0, np.full(4, 2.0))
+        assert s.migrate() == 0
+
+    def test_conserves_total_weight(self):
+        s = _feature_surface()
+        w0 = s.weights.sum()
+        s.migrate()
+        assert s.weights.sum() == pytest.approx(w0, rel=1e-12, abs=1e-12)
+
+    def test_conserves_center_of_mass(self):
+        s = _feature_surface()
+        com0 = (s.weights[:, None] * s.positions).sum(axis=0)
+        s.migrate()
+        com1 = (s.weights[:, None] * s.positions).sum(axis=0)
+        assert com1[0] == pytest.approx(com0[0], abs=1e-9)
+        assert com1[1] == pytest.approx(com0[1], abs=1e-9)
+
+    def test_moves_into_feature(self):
+        s = _feature_surface()
+        target = np.array([3.15, 0.0])
+        near_before = int(np.sum(np.linalg.norm(s.positions - target, axis=1) < 0.6))
+        moves = s.migrate()
+        assert moves >= 1
+        near_after = int(np.sum(np.linalg.norm(s.positions - target, axis=1) < 0.6))
+        assert near_after > near_before
+
+    def test_sets_cooldown(self):
+        s = _feature_surface()
+        assert s.migrate() >= 1
+        assert np.any(s._cooldown > 0)
+
+
+# ---------------------------------------------------------------------------
 # TestSnapshot
 
 class TestSnapshot:

@@ -414,6 +414,12 @@ class TestRunSurfaceCPU:
         result, _ = _run_one(three_gene_setup)
         assert np.any(result.bias_round_weights[-1] != 0.0)
 
+    def test_migration_runs_in_loop(self, three_gene_setup):
+        # n_rounds >= BIAS_MIGRATION_INTERVAL triggers at least one migration phase.
+        result, _ = _run_one(three_gene_setup, n_rounds=6, n_max=16)
+        assert result.bias_round_weights.shape[0] == 7
+        assert np.any(result.bias_round_weights[-1] != 0.0)
+
     def test_chain_ids_in_range(self, three_gene_setup):
         n_chains = 3
         result, _ = _run_one(three_gene_setup, n_chains=n_chains)
