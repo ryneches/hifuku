@@ -18,3 +18,5 @@ describe only what is current.
 - The Phase 8 engine constants in `constants.py`: the migration group, the reserve-queue
   constant, and the provisional interest-state group, each documented.
 - A naming and terminology page (`docs/naming.md`) in the documentation navigation.
+- `elevation_map` in `analysis2d`: map elevation from the measured per-sample
+  log-likelihood, independent of the bias and of `delta_T`.

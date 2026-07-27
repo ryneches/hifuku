@@ -609,6 +609,7 @@ ANCHOR_Q_MIN: float = 0.05
 # ---- 2D CV: offline analysis ----
 DEFAULT_MOVIE_N_GRID: int = 64   # grid resolution for movie_frames and final_free_energy
 CACHE_SNAP_STRIDE: int = 10      # store V_grid every N rounds in the postprocess cache
+DEFAULT_ELEVATION_QUANTILE: float = 0.9  # per-cell logL quantile for elevation_map (1.0 = strict max)
 
 # ---- Phase 8: field-preserving migration (SPH adaptive mesh) ----
 BIAS_MONITOR_CURVATURE_WEIGHT: float = 0.1

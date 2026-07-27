@@ -45,9 +45,15 @@ from __future__ import annotations
 
 import numpy as np
 
-from hifuku.constants import DEFAULT_MOVIE_N_GRID
+from hifuku.constants import DEFAULT_ELEVATION_QUANTILE, DEFAULT_MOVIE_N_GRID
 
-__all__ = ["movie_frames", "movie_frames_from_cache", "final_free_energy", "grid_extent"]
+__all__ = [
+    "elevation_map",
+    "movie_frames",
+    "movie_frames_from_cache",
+    "final_free_energy",
+    "grid_extent",
+]
 
 
 def _grid(
@@ -115,6 +121,81 @@ def _data_bounds(
         mid = 0.5 * (lam2_min + lam2_max)
         lam2_min, lam2_max = mid - margin, mid + margin
     return lam1_min, lam1_max, lam2_min, lam2_max
+
+
+def elevation_map(
+    surface,
+    n_grid: int = DEFAULT_MOVIE_N_GRID,
+    quantile: float = DEFAULT_ELEVATION_QUANTILE,
+    datum=None,
+    threshold=None,
+    extent=None,
+) -> np.ma.MaskedArray:
+    """
+    Render map elevation from the measured per-sample log-likelihood.
+
+    The elevation of a cell is a high quantile of the log-likelihood over the
+    samples in that cell.  The value comes from the alignment likelihood, not
+    from the bias, so it does not depend on delta_T.
+
+    Parameters
+    ----------
+    surface : LikelihoodSurface
+        A completed surface.  The function reads only ``lambda1``, ``lambda2``,
+        ``logL``, and ``h``.
+    n_grid : int
+        Grid resolution along each axis.
+    quantile : float
+        Per-cell log-likelihood quantile in (0, 1].  A value of 1.0 gives the
+        strict per-cell maximum.
+    datum : float or None
+        An offset.  The function subtracts it from every elevation.  Pass
+        ``surface.logL.max()`` to reference the elevation to the per-gene
+        maximum.
+    threshold : float or None
+        The function masks a cell whose elevation is below this value.
+    extent : tuple or None
+        The bounds ``(lam1_min, lam1_max, lam2_min, lam2_max)`` for the grid.
+        When None, the bounds come from the sample positions with a margin of
+        ``surface.h``.
+
+    Returns
+    -------
+    np.ma.MaskedArray, shape (n_grid, n_grid), float64
+        Elevation at each cell.  Element ``[i, j]`` is lambda1 bin ``i`` and
+        lambda2 bin ``j``.  The function masks a cell that has no samples.
+    """
+    from scipy.stats import binned_statistic_2d
+
+    lam1 = np.asarray(surface.lambda1, dtype=np.float64)
+    lam2 = np.asarray(surface.lambda2, dtype=np.float64)
+    logL = np.asarray(surface.logL, dtype=np.float64)
+
+    if extent is None:
+        h = float(surface.h)
+        pos = np.stack([lam1, lam2], axis=1)
+        lam1_min, lam1_max, lam2_min, lam2_max = _data_bounds(pos, margin=h)
+    else:
+        lam1_min, lam1_max, lam2_min, lam2_max = extent
+
+    edges1 = np.linspace(lam1_min, lam1_max, n_grid + 1)
+    edges2 = np.linspace(lam2_min, lam2_max, n_grid + 1)
+
+    def _cell_quantile(v):
+        return np.quantile(v, quantile) if v.size else np.nan
+
+    stat, _, _, _ = binned_statistic_2d(
+        lam1, lam2, logL, statistic=_cell_quantile, bins=[edges1, edges2]
+    )
+    elev = stat.astype(np.float64)
+    if datum is not None:
+        elev = elev - float(datum)
+
+    mask = np.isnan(elev)
+    if threshold is not None:
+        mask = mask | (elev < float(threshold))
+
+    return np.ma.array(elev, mask=mask)
 
 
 def movie_frames(

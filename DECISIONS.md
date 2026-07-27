@@ -809,3 +809,17 @@ Existing constants reused by the 2D path without modification: `GATE_CUM_FRAC`,
   documentation, docstrings, and comments.  The plan keeps its cartographic metaphors as
   internal aids and requires disciplined output.
 - **Tests:** tests/test_phase8_constants.py checks presence and range.  851 pass.
+
+## D-039 - Elevation from measured log-likelihood (Step A1)
+
+- **What:** analysis2d.elevation_map renders map elevation from the per-sample
+  log-likelihood.  For each grid cell it takes a quantile of the log-likelihood over the
+  samples in that cell (scipy.stats.binned_statistic_2d).  The function reads only
+  lambda1, lambda2, logL, and h, so the elevation does not depend on delta_T or the bias.
+- **Parameters:** quantile (default DEFAULT_ELEVATION_QUANTILE = 0.9; 1.0 gives the strict
+  cell maximum), datum (an offset the caller subtracts, for example surface.logL.max()),
+  threshold (masks low cells), and extent (grid bounds; the default comes from the sample
+  positions).
+- **Constant:** constants.py gains DEFAULT_ELEVATION_QUANTILE = 0.9.
+- **Tests:** tests/test_analysis2d_elevation.py checks the per-cell quantile, independence
+  from delta_T, empty-cell masking, the threshold, and the datum offset.  857 pass.

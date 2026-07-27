@@ -19,3 +19,7 @@ def test_interest_state_constants_present_and_in_range():
     assert 1.0 < C.INTEREST_LEVY_ALPHA < 2.0
     assert 0.0 < C.INTEREST_CONTOUR_FRAC <= 1.0
     assert 0.0 <= C.INTEREST_LOWZ_WEIGHT <= 1.0
+
+
+def test_elevation_quantile_present_and_in_range():
+    assert 0.0 < C.DEFAULT_ELEVATION_QUANTILE <= 1.0
