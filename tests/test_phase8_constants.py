@@ -23,3 +23,7 @@ def test_interest_state_constants_present_and_in_range():
 
 def test_elevation_quantile_present_and_in_range():
     assert 0.0 < C.DEFAULT_ELEVATION_QUANTILE <= 1.0
+
+
+def test_split_offset_frac_present_and_in_range():
+    assert 0.0 < C.BIAS_SPLIT_OFFSET_FRAC < 1.0

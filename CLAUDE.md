@@ -18,6 +18,13 @@ on-ramp, deliverable, leverage). Do not use a metaphor unless it is standard in
 phylogenetics or in metadynamics and numerical methods (likelihood landscape is
 standard). This rule governs written artifacts, not conversation.
 
+**No construction-scaffolding names in finished code.** Prefer names descriptive of
+function. Phase numbers, step IDs, and similar build-process labels (for example
+`phase8`, `Step B2`) may be used temporarily as wayfinding while a construction phase
+is in progress, but remove them from code, comments, docstrings, and filenames before
+that phase reaches its green gate. Phase and step IDs belong permanently only in the
+plan, the ledger (`CHECKPOINT.md`), and the decision log (`DECISIONS.md`).
+
 ## Citations
 
 References are added by running `scripts/build_refs.sh`, never by editing

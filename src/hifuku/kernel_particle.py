@@ -54,7 +54,11 @@ import numba
 import numpy as np
 from numba import cuda
 
-from hifuku.constants import DEFAULT_N_PARTICLES
+from hifuku.constants import (
+    BIAS_MONITOR_CURVATURE_WEIGHT,
+    BIAS_SPLIT_OFFSET_FRAC,
+    DEFAULT_N_PARTICLES,
+)
 
 # INT32_MIN — sentinel for empty slots in the GPU open-addressed hash table.
 _HASH_EMPTY: int = -2147483648
@@ -190,6 +194,15 @@ class KernelParticleSurface:
         # 0.5 <= q < 1; q > 0 so division is safe.
         return self._sigma * 6.0 * (1.0 - q) * (3.0 * q - 1.0) / q
 
+    def _dW(self, q: float) -> float:
+        """Derivative dphi/dq of the shape kernel phi at reduced distance q."""
+        if q >= 1.0:
+            return 0.0
+        if q < 0.5:
+            return -12.0 * q + 18.0 * q * q
+        v = 1.0 - q
+        return -6.0 * v * v
+
     # ------------------------------------------------------------------
     # Spatial hash
 
@@ -299,6 +312,42 @@ class KernelParticleSurface:
                 lap += (ai - self._weights[j]) * self._lapW(q)
         return lap
 
+    def gradient(self, i: int) -> np.ndarray:
+        """Analytic gradient of V at particle i (a 2D vector).
+
+            grad V(c_i) = sum_{j != i} w_j * phi'(q) / (h * r) * (c_i - c_j)
+
+        summed over in-range neighbors (q < 1).  The j = i self-term is zero
+        because phi'(0) = 0.
+        """
+        ci = self._positions[i]
+        grad = np.zeros(2, dtype=np.float64)
+        for j in self._neighbors_of(ci):
+            if j == i:
+                continue
+            d = ci - self._positions[j]
+            r = float(np.linalg.norm(d))
+            if r == 0.0:
+                continue
+            q = r / self._h
+            if q < 1.0:
+                grad += self._weights[j] * self._dW(q) / (self._h * r) * d
+        return grad
+
+    def monitor(self, i: int) -> float:
+        """Migration monitor M_i = |grad V(c_i)| + w * |lap V(c_i)|.
+
+        The monitor is the information density that drives equidistribution.  The
+        gradient term marks feature edges.  The small curvature term (weight
+        BIAS_MONITOR_CURVATURE_WEIGHT) marks local extrema.  ``gradient`` is the
+        exact field gradient, and ``laplacian`` is the SPH estimator.  The blend
+        is a heuristic feature indicator.
+        """
+        g = self.gradient(i)
+        return float(np.linalg.norm(g)) + BIAS_MONITOR_CURVATURE_WEIGHT * abs(
+            self.laplacian(i)
+        )
+
     def deposit(self, point: np.ndarray, weight: float) -> None:
         """Scatter a deposit of total magnitude ``weight`` onto fixed particles.
 
@@ -338,6 +387,50 @@ class KernelParticleSurface:
             # Void: no particle in range.  Add all weight to the nearest one.
             d2 = np.sum((self._positions - pt) ** 2, axis=1)
             self._weights[int(np.argmin(d2))] += float(weight)
+
+    def merge(self, a: int, b: int) -> None:
+        """Merge particle b into particle a, conserving mass and center of mass.
+
+        Slot a becomes weight w_a + w_b at the weighted centroid.  Slot b is
+        freed (weight 0).  The total weight and sum(w_j c_j) are unchanged, so the
+        field mass and center of mass are preserved.  The residual is only in the
+        second moment (spread).
+        """
+        wa = float(self._weights[a])
+        wb = float(self._weights[b])
+        w = wa + wb
+        if w > 0.0:
+            c = (wa * self._positions[a] + wb * self._positions[b]) / w
+        else:
+            c = 0.5 * (self._positions[a] + self._positions[b])
+        self._remove_from_hash(a)
+        self._positions[a] = c
+        self._weights[a] = w
+        self._weights[b] = 0.0
+        self._insert_into_hash(a, self._positions[a])
+
+    def split(self, a: int, free: int, direction: np.ndarray) -> None:
+        """Split particle a into slots a and free, conserving mass and center of mass.
+
+        The two children carry half the parent weight each.  They sit at the
+        parent position plus or minus BIAS_SPLIT_OFFSET_FRAC * h along
+        ``direction``.  ``free`` must be an available slot.  The total weight and
+        sum(w_j c_j) are unchanged.
+        """
+        w = float(self._weights[a])
+        c = self._positions[a].copy()
+        d = np.asarray(direction, dtype=np.float64)
+        n = float(np.linalg.norm(d))
+        d = d / n if n > 0.0 else np.array([1.0, 0.0])
+        off = BIAS_SPLIT_OFFSET_FRAC * self._h * d
+        self._remove_from_hash(a)
+        self._remove_from_hash(free)
+        self._weights[a] = 0.5 * w
+        self._positions[a] = c - off
+        self._weights[free] = 0.5 * w
+        self._positions[free] = c + off
+        self._insert_into_hash(a, self._positions[a])
+        self._insert_into_hash(free, self._positions[free])
 
     def snapshot(self) -> tuple[np.ndarray, np.ndarray, float]:
         """Return an independent snapshot of the surface state.

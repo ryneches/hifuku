@@ -874,3 +874,26 @@ Existing constants reused by the 2D path without modification: `GATE_CUM_FRAC`,
   (total-weight conservation, positions unchanged, closest share, void fallback, and a
   hypothesis property).  The GPU deposit kernel is unchanged and is ported in Phase E.
   863 pass.
+
+## D-043 - Migration monitor and conservative split/merge (Step B2)
+
+- **What:** KernelParticleSurface gains the migration monitor and the two conservative
+  operations that a later step orchestrates.  gradient(i) is the exact analytic field
+  gradient.  monitor(i) = |gradient| + BIAS_MONITOR_CURVATURE_WEIGHT * |laplacian|.
+  merge(a, b) combines two particles into slot a at the weighted centroid and frees slot
+  b.  split(a, free, direction) makes two half-weight children at the parent position plus
+  or minus BIAS_SPLIT_OFFSET_FRAC * h.  Merge and split preserve total weight and
+  sum(w_j c_j) exactly.
+- **Field conservation:** the kernel first moment is zero and its integral is constant, so
+  merge preserves integral V and integral x V exactly.  The residual is only in the second
+  moment.
+- **Constant:** BIAS_SPLIT_OFFSET_FRAC = 0.25.
+- **Verification:** docs/theory/algebra/vacondio2013splitmerge-moment-conservation.py
+  confirms with SymPy that the kernel first moment is zero, computes the second moment
+  (31*pi*h^4/1120), and checks the particle-level conservation.
+- **Naming:** the CLAUDE.md and plan rules now allow phase and step labels as temporary
+  wayfinding, with Step F1 scrubbing them before the final tag.
+- **Tests:** the gradient matches a finite difference.  The monitor is zero for an
+  isolated particle and positive at a feature.  Merge and split conserve mass and center
+  of mass (hypothesis).  Merging coincident particles preserves the field exactly.
+  871 pass.

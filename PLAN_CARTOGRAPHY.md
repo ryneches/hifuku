@@ -244,6 +244,11 @@ behavior.
   changelog entries, and decisions. This plan uses cartographic metaphors (elevation,
   shoreline, sea level, and so on) as internal communication aids only; translate them to
   precise technical terms in anything you emit.
+- **No construction-scaffolding names in finished code.** Prefer functional names. Phase
+  numbers and step IDs (for example `phase8`, `Step B2`) may be used temporarily as
+  wayfinding while a phase is in progress, but Step F1 removes them from all code,
+  comments, docstrings, and filenames before the final tag. Phase and step IDs belong
+  permanently only in this plan, `CHECKPOINT.md`, and `DECISIONS.md`.
 
 **Naming discipline (this project is interdisciplinary; readers come from phylogenetics
 and from metadynamics/numerical methods).** Write biologist-first, with on-ramps for the
@@ -820,13 +825,18 @@ Ends green and tagged.
 #### Step F1 - Retire superseded code
 
 - **Say first:** the exact deletions (old migrate-toward-deposit remnants, dead-weight
-  redistribution, retired constants, any `F`-as-output paths) and confirmation nothing
-  live references them.
-- **Read:** `kernel_particle.py`, `surface.py`, `analysis2d.py`, `constants.py`.
+  redistribution, retired constants, any `F`-as-output paths), the construction-scaffolding
+  names to scrub (phase/step labels in code, comments, docstrings, filenames, across the
+  whole codebase, including any left from Phase 7), and confirmation nothing live
+  references them.
+- **Read:** `kernel_particle.py`, `surface.py`, `analysis2d.py`, `constants.py`, plus a
+  grep for scaffolding labels across `src/` and `tests/`.
 - **Build:** delete the superseded paths and their retired constants; ensure docstrings
-  describe only current behavior (Section 3).
-- **Check:** grep confirms no references to deleted symbols; full suite green.
-- **Gate:** dead code gone; suite green.
+  describe only current behavior (Section 3); replace every construction-scaffolding name
+  with a functional one and rename any scaffolding-named file.
+- **Check:** grep confirms no references to deleted symbols and no phase/step labels remain
+  in `src/` or `tests/`; full suite green.
+- **Gate:** dead code gone; no scaffolding names in code; suite green.
 
 #### Step F2 - Real-data smoke and map sanity
 

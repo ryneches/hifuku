@@ -22,6 +22,9 @@ describe only what is current.
   log-likelihood, independent of the bias and of `delta_T`.
 - `z_fidelity_map` in `analysis2d`: a per-cell aliasing indicator from the between-walker
   and within-walker variance of the out-of-plane residual `z`.
+- The bias-surface migration monitor and conservative operations
+  (`KernelParticleSurface.monitor`, `.merge`, `.split`), which preserve total weight and
+  center of mass.
 
 ### Changed
 - The bias-derived `analysis2d` renderers are renamed to exploration-diagnostic names:

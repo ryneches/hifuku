@@ -451,6 +451,15 @@ BIAS_MIGRATION_COOLDOWN : int = 2
     representation from re-gridding the same region repeatedly.
     Used in: kernel_particle.py.
 
+BIAS_SPLIT_OFFSET_FRAC : float = 0.25
+    Offset of a split's two children from the parent position, as a fraction of
+    h.  Each child carries half the parent weight and sits at the parent position
+    plus or minus BIAS_SPLIT_OFFSET_FRAC * h along the split direction.  This
+    preserves the total weight and the center of mass.  A value of 0.25 places the
+    children 0.5 h apart, well within one kernel width.
+    Used in: kernel_particle.py.
+    Ref: vacondio2013splitmerge (conservative particle split).
+
 ---------------------------------------------------------------------
 Phase 8: reserve queue (deposits outside particle range)
 ---------------------------------------------------------------------
@@ -616,6 +625,7 @@ BIAS_MONITOR_CURVATURE_WEIGHT: float = 0.1
 BIAS_DEADBAND_QUANTILE: float = 0.1
 BIAS_MIGRATION_INTERVAL: int = 5
 BIAS_MIGRATION_COOLDOWN: int = 2
+BIAS_SPLIT_OFFSET_FRAC: float = 0.25
 
 # ---- Phase 8: reserve queue (deposits outside particle range) ----
 BIAS_RESERVE_TARGET: int = 32

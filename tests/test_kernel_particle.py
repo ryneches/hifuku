@@ -1,5 +1,5 @@
 """
-Tests for kernel_particle.py (Step B1).
+Tests for kernel_particle.py.
 
 Key oracles:
   - evaluate() matches a brute-force sum over all particles (no spatial hash).
@@ -397,6 +397,108 @@ class TestDeposit:
         assert s.N_max == N
         assert len(s.positions) == N
         assert len(s.weights) == N
+
+
+# ---------------------------------------------------------------------------
+# TestMonitorSplitMerge
+
+class TestMonitorSplitMerge:
+    def test_gradient_matches_finite_difference(self):
+        rng = np.random.default_rng(3)
+        pos = rng.uniform(-0.3, 0.3, (6, 2))
+        w = rng.uniform(0.5, 2.0, 6)
+        s = _make_surface(pos, 1.0, w)
+        eps = 1e-6
+        for i in range(6):
+            ci = s.positions[i]
+            gx = (s.evaluate(ci + np.array([eps, 0.0]))
+                  - s.evaluate(ci - np.array([eps, 0.0]))) / (2 * eps)
+            gy = (s.evaluate(ci + np.array([0.0, eps]))
+                  - s.evaluate(ci - np.array([0.0, eps]))) / (2 * eps)
+            g = s.gradient(i)
+            assert g[0] == pytest.approx(gx, abs=1e-4)
+            assert g[1] == pytest.approx(gy, abs=1e-4)
+
+    def test_monitor_zero_for_isolated_particle(self):
+        pos = np.array([[0.0, 0.0], [10.0, 0.0]])
+        s = _make_surface(pos, 1.0, np.array([2.0, 2.0]))
+        assert s.monitor(0) == pytest.approx(0.0, abs=1e-12)
+        assert s.monitor(1) == pytest.approx(0.0, abs=1e-12)
+
+    def test_monitor_positive_at_feature(self):
+        pos = np.array([[0.0, 0.0], [0.3, 0.0]])
+        s = _make_surface(pos, 1.0, np.array([1.0, 5.0]))
+        assert s.monitor(0) > 0.0
+
+    def test_merge_coincident_preserves_field_exactly(self):
+        pos = np.array([[0.0, 0.0], [0.0, 0.0], [0.5, 0.5]])
+        s = _make_surface(pos, 1.0, np.array([1.5, 2.5, 1.0]))
+        pts = [np.array([x, y])
+               for x in np.linspace(-1, 1, 15)
+               for y in np.linspace(-1, 1, 15)]
+        before = np.array([s.evaluate(p) for p in pts])
+        s.merge(0, 1)
+        after = np.array([s.evaluate(p) for p in pts])
+        assert np.allclose(before, after, atol=1e-12)
+
+    def test_merge_nearby_bounded_field_change(self):
+        pos = np.array([[0.0, 0.0], [0.1, 0.0]])
+        s = _make_surface(pos, 1.0, np.array([2.0, 2.0]))
+        pts = [np.array([x, y])
+               for x in np.linspace(-1, 1, 21)
+               for y in np.linspace(-1, 1, 21)]
+        before = np.array([s.evaluate(p) for p in pts])
+        s.merge(0, 1)
+        after = np.array([s.evaluate(p) for p in pts])
+        assert np.max(np.abs(after - before)) < 0.05 * float(before.max())
+
+    @given(st.data())
+    @settings(max_examples=60)
+    def test_merge_conserves_mass_and_com(self, data):
+        N = data.draw(st.integers(3, 8))
+        h = data.draw(st.floats(0.3, 2.0, allow_nan=False, allow_infinity=False))
+        pos = np.array(data.draw(st.lists(
+            st.tuples(
+                st.floats(-1.0, 1.0, allow_nan=False, allow_infinity=False),
+                st.floats(-1.0, 1.0, allow_nan=False, allow_infinity=False),
+            ),
+            min_size=N, max_size=N)))
+        w = np.array(data.draw(st.lists(
+            st.floats(0.1, 5.0, allow_nan=False, allow_infinity=False),
+            min_size=N, max_size=N)))
+        s = _make_surface(pos, h, w)
+        mass0 = s.weights.sum()
+        com0 = (s.weights[:, None] * s.positions).sum(axis=0)
+        s.merge(0, 1)
+        assert s.weights.sum() == pytest.approx(mass0, rel=1e-12, abs=1e-12)
+        com1 = (s.weights[:, None] * s.positions).sum(axis=0)
+        assert com1[0] == pytest.approx(com0[0], abs=1e-9)
+        assert com1[1] == pytest.approx(com0[1], abs=1e-9)
+
+    @given(st.data())
+    @settings(max_examples=60)
+    def test_split_conserves_mass_and_com(self, data):
+        N = data.draw(st.integers(3, 8))
+        h = data.draw(st.floats(0.3, 2.0, allow_nan=False, allow_infinity=False))
+        pos = np.array(data.draw(st.lists(
+            st.tuples(
+                st.floats(-1.0, 1.0, allow_nan=False, allow_infinity=False),
+                st.floats(-1.0, 1.0, allow_nan=False, allow_infinity=False),
+            ),
+            min_size=N, max_size=N)))
+        w = np.array(data.draw(st.lists(
+            st.floats(0.1, 5.0, allow_nan=False, allow_infinity=False),
+            min_size=N, max_size=N)))
+        free = 1
+        w[free] = 0.0
+        s = _make_surface(pos, h, w)
+        mass0 = s.weights.sum()
+        com0 = (s.weights[:, None] * s.positions).sum(axis=0)
+        s.split(0, free, np.array([1.0, 0.5]))
+        assert s.weights.sum() == pytest.approx(mass0, rel=1e-12, abs=1e-12)
+        com1 = (s.weights[:, None] * s.positions).sum(axis=0)
+        assert com1[0] == pytest.approx(com0[0], abs=1e-9)
+        assert com1[1] == pytest.approx(com0[1], abs=1e-9)
 
 
 # ---------------------------------------------------------------------------
