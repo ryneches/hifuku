@@ -109,8 +109,9 @@ summary is a checkpoint for agreement, not a notice of intent to proceed.
 
 **Tagging scheme.** Tasks and phases advance the version by relative bumps, never absolute
 numbers. Each completed **step** bumps the **patch** (`0.0.1`). Each completed **phase**,
-at its green gate, bumps the **minor** (`0.1.0`, patch resets to `0` per semver). Tag only
-on a green, unskipped suite (Standing Rules).
+at its green gate, bumps the **minor** (`0.1.0`, patch resets to `0` per semver). The final
+step of a phase and the phase gate are the same commit; apply one minor bump there, not a
+patch bump and then a minor bump. Tag only on a green, unskipped suite (Standing Rules).
 
 **Trust git for the current version, never memory.** Always read the latest tag from
 `git describe --tags --abbrev=0` and bump that. Do not trust a version number you

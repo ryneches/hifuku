@@ -177,7 +177,7 @@ tag (`git describe --tags --abbrev=0`), never a hard-coded number.
 ```
 current step: A1
 next step:    A2
-last green:   0.3 @ v0.12.3
+last green:   0.3 @ v0.13.0 (Phase 0 gate)
 
 steps:
   0.1 done D-036   0.2 done D-037   0.3 done D-038
