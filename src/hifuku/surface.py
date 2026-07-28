@@ -757,7 +757,8 @@ def _run_surface_gpu(
     from numba import cuda
     from hifuku.chain_tree import init_chain_trees_2d
     from hifuku.gpu_surface import (
-        kstep_kernel_2d_dna, kstep_kernel_2d_aa, deposit_scatter_2d, _deposit_norm_2d,
+        kstep_kernel_2d_dna, kstep_kernel_2d_aa, deposit_scatter_2d,
+        _deposit_norm_yank_2d,
     )
 
     M = n_chains
@@ -856,9 +857,12 @@ def _run_surface_gpu(
     d_surf_wts = cuda.to_device(surface.weights.astype(np.float32))
     d_N_max_arr = cuda.to_device(np.array([N_max], dtype=np.int32))
 
-    # Per-deposit normalization scratch for the two-pass scatter (M*K events).
+    # Reserve queue and per-deposit scratch.  Active particles occupy [0, A);
+    # the reserve occupies [A, N).  A starts at N (all active, no reserve); the
+    # first migration reclaims flat particles to build the reserve.
     d_dep_norm = cuda.device_array(M * K, dtype=np.float64)
-    d_dep_near = cuda.device_array(M * K, dtype=np.int32)
+    d_dep_target = cuda.device_array(M * K, dtype=np.int32)
+    d_active = cuda.to_device(np.array([N_max], dtype=np.int32))
     _dep_block = int(_CUDA_BLOCK_SIZE)
     _dep_grid = (M * K + _dep_block - 1) // _dep_block
 
@@ -1015,12 +1019,16 @@ def _run_surface_gpu(
         )
 
         if _deposit_scale > 0.0:
-            # Two-pass normalized scatter: pass 1 computes per-deposit norms and
-            # nearest particles; pass 2 gathers each particle's normalized share
-            # and writes the pre-deposit snapshot.  Particles do not move here.
-            _deposit_norm_2d[_dep_grid, _dep_block](
+            # Active count at round start (clamp an over-incremented counter and
+            # reset it, so the atomic yank bumps from a clean base).
+            A_start = min(int(d_active.copy_to_host()[0]), N_max)
+            d_active.copy_to_device(np.array([A_start], dtype=np.int32))
+            # Pass 1: per-deposit norm and nearest over the active particles, plus
+            # the atomic reserve yank for voids.  Pass 2: per-particle gather and
+            # the pre-deposit snapshot.  Particles do not move.
+            _deposit_norm_yank_2d[_dep_grid, _dep_block](
                 d_surf_pos, d_out_lam1, d_out_lam2, h_f32,
-                d_dep_norm, d_dep_near,
+                np.int32(A_start), d_active, d_dep_target, d_dep_norm,
                 np.int32(N_max), np.int32(M), np.int32(K),
             )
             deposit_scatter_2d[N_max, _CUDA_BLOCK_SIZE](
@@ -1030,7 +1038,7 @@ def _run_surface_gpu(
                 d_out_lam1, d_out_lam2, d_out_vn,
                 h_f32,
                 np.float64(w * _deposit_scale), np.float64(delta_T),
-                d_dep_norm, d_dep_near,
+                d_dep_norm, d_dep_target, np.int32(A_start),
                 np.int32(N_max), np.int32(M), np.int32(K),
             )
         cuda.synchronize()
@@ -1044,16 +1052,31 @@ def _run_surface_gpu(
         h_acc  = d_out_acc.copy_to_host()
 
         # Field-preserving migration on the host, on the periodic schedule.  The
-        # host `surface` owns particle positions and the migration state; its
-        # positions stay in sync with the device between migrations because the
-        # deposit never moves particles.  Sync the device weights in, migrate
-        # (equidistribution only; the device reserve is a later step), then sync
-        # the updated positions and weights back to the device.
+        # device owns the reserve (bump-pointer A) between migrations; here the
+        # host rebuilds a surface from the active particles [0, A), marks the
+        # reserve [A, N) as free, refills the reserve, then repacks the active
+        # particles into [0, A') and uploads the new state.
         if _deposit_scale > 0.0 and (r + 1) % BIAS_MIGRATION_INTERVAL == 0:
-            surface._weights[:] = d_surf_wts.copy_to_host().astype(np.float64)
-            surface.migrate(refill=False)
-            d_surf_pos.copy_to_device(surface.positions.astype(np.float32))
-            d_surf_wts.copy_to_device(surface.weights.astype(np.float32))
+            A = min(int(d_active.copy_to_host()[0]), N_max)
+            h_pos = d_surf_pos.copy_to_host().astype(np.float64)
+            h_wts = d_surf_wts.copy_to_host().astype(np.float64)
+            mig = KernelParticleSurface(h_pos, surface.h)
+            mig._weights[:] = h_wts
+            for i in range(A, N_max):            # mark reserve slots free
+                mig._weights[i] = 0.0
+                mig._remove_from_hash(i)
+                mig._free.add(i)
+            mig.migrate(refill=True)
+            active_idx = [i for i in range(N_max) if i not in mig._free]
+            A_new = len(active_idx)
+            new_pos = np.zeros((N_max, 2), dtype=np.float32)
+            new_wts = np.zeros(N_max, dtype=np.float32)
+            for j, i in enumerate(active_idx):
+                new_pos[j] = mig._positions[i].astype(np.float32)
+                new_wts[j] = np.float32(mig._weights[i])
+            d_surf_pos.copy_to_device(new_pos)
+            d_surf_wts.copy_to_device(new_wts)
+            d_active.copy_to_device(np.array([A_new], dtype=np.int32))
 
         # Flatten step-major: (M, K).T.reshape(-1) = (K*M,) with step 0 all chains first
         n_r = K * M

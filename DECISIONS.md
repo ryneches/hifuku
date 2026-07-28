@@ -1051,3 +1051,27 @@ Existing constants reused by the 2D path without modification: `GATE_CUM_FRAC`,
 - **Per-deposit weight:** `w_scale = w * ramp` (the `/K` aggregation is dropped), so each of the
   M*K events has the CPU per-step weight `w * exp(-v_now / delta_T)`.
 - **Tests:** 915 pass.
+
+## D-051 - GPU reserve queue with atomic bump-pointer (Step E2)
+
+- **What:** the GPU deposit handles a void by yanking a reserve particle.  Active particles
+  occupy [0, A) and the reserve [A, N), with A a single device counter.  `_deposit_norm_yank_2d`
+  computes each deposit's phi-sum and nearest over the active range; for a void (norm == 0) it
+  bumps A with one `cuda.atomic.add`, places the yanked slot at the deposit point, and records
+  `dep_target`.  If the reserve is exhausted the void falls back to the nearest active particle.
+  `deposit_scatter_2d` gives normal deposits their normalized share over active particles and
+  gives each void its `w_d` to the single `dep_target` slot.
+- **Order-independence gives a bump-pointer, not a free list:** reserve particles are
+  interchangeable, so a single atomic counter is a lock-free allocator.  Concurrent yanks each
+  get a distinct slot and order does not matter.  This removes the free-list array, the ordered
+  stack, and the sentinel positions of the first plan.  The norm read touches [0, A_start) and
+  the yank write touches [A_start, N), so the merged kernel is race-free with no barrier.
+- **Host reconciliation only on migration rounds:** the loop rebuilds a surface from the active
+  particles, marks the reserve free, runs `migrate(refill=True)` to replenish the reserve,
+  repacks the active particles into [0, A'), and uploads.  The counter over-increments on an
+  exhausted reserve and is clamped and reset at the next round start.
+- **Conservation:** total added weight is exactly `sum_d w_d` whether a deposit scatters or
+  yanks.
+- **compute-sanitizer:** memcheck and racecheck clean under 256 concurrent void yanks and
+  reserve exhaustion.
+- **Tests:** 917 pass.

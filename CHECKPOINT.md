@@ -175,9 +175,9 @@ diagnostic. Version bumps: patch per task, minor per phase, computed from the la
 tag (`git describe --tags --abbrev=0`), never a hard-coded number.
 
 ```
-current step: E2
-next step:    E3
-last green:   E1 @ v0.17.1
+current step: E3
+next step:    E4
+last green:   E2 @ v0.17.2
 
 steps:
   0.1 done D-036   0.2 done D-037   0.3 done D-038
@@ -185,7 +185,7 @@ steps:
   B1 done D-042  B2 done D-043  B3 done D-044  B4 done D-045
   C1 done D-046  C2 done D-047  C3 done D-048
   D1 done D-049
-  E1 done D-050  E2 todo  E3 todo  E4 todo
+  E1 done D-050  E2 done D-051  E3 todo  E4 todo
   F1 todo  F2 todo  F3 todo  F4 todo
   E1 todo  E2 todo  E3 todo  E4 todo
   F1 todo  F2 todo  F3 todo  F4 todo

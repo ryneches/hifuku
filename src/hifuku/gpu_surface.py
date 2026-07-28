@@ -157,35 +157,41 @@ def _barycentric_device(
 
 
 # ---------------------------------------------------------------------------
-# GPU deposit — normalized SPH scatter, matching the CPU KernelParticleSurface.
+# GPU deposit — normalized SPH scatter with a bump-pointer reserve queue.
 #
-# The deposit is a two-pass scatter.  Particles do NOT move (the new semantics);
-# field-preserving migration is a separate host-side phase.  For each deposit d
-# the added weight sums to exactly w_d, the CPU conservation invariant:
+# The active particles occupy [0, A_start); the reserve occupies [A_start, N).
+# For a normal deposit (some active particle within h) the weight scatters with
+# the CPU conservation invariant:
 #     Delta w_p = w_d * phi(||c_p - x_d|| / h) / norm_d,   norm_d = sum_q phi_q
-# A void deposit (norm_d == 0, no particle within h) adds w_d to the nearest
-# particle, matching the CPU empty-reserve fallback.
+# For a void deposit (norm_d == 0) a reserve particle is yanked with a single
+# atomic bump of the active count and placed at the deposit point, so the field
+# appears there.  If the reserve is exhausted the void falls back to the nearest
+# active particle.  Either way one particle, dep_target, receives the full w_d,
+# so the total added weight is exactly sum_d w_d.
 #
-# Pass 1 (_deposit_norm_2d): one thread per deposit computes norm_d and the
-#   nearest particle index.
-# Pass 2 (deposit_scatter_2d): one block per particle gathers its normalized
-#   share from every deposit.
+# Pass 1 (_deposit_norm_yank_2d): one thread per deposit computes norm_d and,
+#   for a void, yanks a reserve slot (or picks the nearest fallback).  The norm
+#   read touches [0, A_start) and the yank write touches [A_start, N), so the two
+#   never overlap and no barrier is needed.
+# Pass 2 (deposit_scatter_2d): one block per particle gathers its share.
 #
 # Ref: monaghan1992sph (SPH summation interpolant, shape kernel phi).
 
 @cuda.jit
-def _deposit_norm_2d(
-    surf_pos,      # float32 (N_max, 2): particle positions
+def _deposit_norm_yank_2d(
+    surf_pos,      # float32 (N_max, 2) IN/OUT: yank writes reserve slot positions
     new_lam1,      # float64 (M, K): deposit positions
     new_lam2,      # float64 (M, K)
     h_val,         # float32: support radius
-    d_norm,        # float64 (M*K,) OUT: sum of phi over particles per deposit
-    d_nearest,     # int32   (M*K,) OUT: nearest particle index per deposit
+    A_start,       # int32: active count at round start
+    d_active,      # int32 (1,): live bump-pointer, atomically incremented on yank
+    dep_target,    # int32 (M*K,) OUT: target particle for a void deposit; -1 if normal
+    d_norm,        # float64 (M*K,) OUT: sum of phi over active particles per deposit
     N_max,         # int32
     M,             # int32
     K,             # int32
 ):
-    """One thread per deposit: the phi-sum over particles and the nearest one."""
+    """One thread per deposit: the phi-sum over active particles, plus a yank."""
     d = cuda.grid(1)
     total = numba.int32(M * K)
     if d >= total:
@@ -198,7 +204,7 @@ def _deposit_norm_2d(
     norm = numba.float64(0.0)
     best_r = numba.float32(3.0e38)
     best_i = numba.int32(0)
-    for i in range(N_max):
+    for i in range(A_start):
         dx = xd - numba.float32(surf_pos[i, 0])
         dy = yd - numba.float32(surf_pos[i, 1])
         r = numba.float32(math.sqrt(
@@ -210,12 +216,21 @@ def _deposit_norm_2d(
             best_r = r
             best_i = numba.int32(i)
     d_norm[d] = norm
-    d_nearest[d] = best_i
+    if norm > numba.float64(0.0):
+        dep_target[d] = numba.int32(-1)          # normal scatter
+    else:
+        old = cuda.atomic.add(d_active, 0, numba.int32(1))
+        if old < N_max:
+            surf_pos[old, 0] = xd                # yank: place at the deposit point
+            surf_pos[old, 1] = yd
+            dep_target[d] = numba.int32(old)
+        else:
+            dep_target[d] = best_i               # reserve exhausted: nearest fallback
 
 
 @cuda.jit
 def deposit_scatter_2d(
-    surf_pos,      # float32 (N_max, 2)  IN: particle positions (fixed this round)
+    surf_pos,      # float32 (N_max, 2)  IN: particle positions
     surf_wts,      # float32 (N_max,)    IN/OUT: particle weights
     snap_pos,      # float32 (n_rounds+1, N_max, 2)  OUT: snapshot storage
     snap_wts,      # float32 (n_rounds+1, N_max,)    OUT: snapshot storage
@@ -226,17 +241,18 @@ def deposit_scatter_2d(
     h_val,         # float32: support radius
     w_scale,       # float64: base deposit weight per event (= w * ramp)
     delta_T,       # float64: well-tempered temperature increment
-    d_norm,        # float64 (M*K,): per-deposit phi-sum from _deposit_norm_2d
-    d_nearest,     # int32   (M*K,): per-deposit nearest particle
+    d_norm,        # float64 (M*K,): per-deposit phi-sum from the norm-yank pass
+    dep_target,    # int32   (M*K,): per-deposit void target (-1 for normal)
+    A_start,       # int32: active count at round start
     N_max,         # int32
     M,             # int32
     K,             # int32
 ):
-    """One block per particle: gather the normalized deposit share.  No motion.
+    """One block per particle: gather the deposit share.  Particles do not move.
 
-    Each block's threads split the M*K deposits.  A deposit within h adds
-    w_d * phi_p / norm_d; a void deposit adds w_d only to its nearest particle.
-    The particle position does not change.
+    A normal deposit (norm_d > 0) adds w_d * phi_p / norm_d only to a round-start
+    active particle (p < A_start).  A void deposit adds w_d to its single target
+    particle (a yanked reserve slot or the nearest fallback).
     """
     p_idx = numba.int32(cuda.blockIdx.x)
     ti    = numba.int32(cuda.threadIdx.x)
@@ -254,6 +270,7 @@ def deposit_scatter_2d(
     cx    = numba.float32(surf_pos[p_idx, 0])
     cy    = numba.float32(surf_pos[p_idx, 1])
     h_inv = numba.float32(1.0) / h_val
+    is_active = p_idx < A_start
 
     s_dw = cuda.shared.array(_N_THREADS, numba.float64)
     s_dw[ti] = numba.float64(0.0)
@@ -262,21 +279,22 @@ def deposit_scatter_2d(
     for dep in range(ti, total, n_thr):
         m_idx = numba.int32(dep // K)
         k_idx = numba.int32(dep - m_idx * K)
-        xd = numba.float32(new_lam1[m_idx, k_idx])
-        yd = numba.float32(new_lam2[m_idx, k_idx])
-        dx = cx - xd
-        dy = cy - yd
-        r  = numba.float32(math.sqrt(
-            numba.float64(dx) * numba.float64(dx)
-            + numba.float64(dy) * numba.float64(dy)
-        ))
         wdp = w_scale * math.exp(-v_now[m_idx, k_idx] / delta_T)
         norm = d_norm[dep]
         if norm > numba.float64(0.0):
-            phi = _W_kernel_device(r * h_inv)
-            if phi > numba.float32(0.0):
-                s_dw[ti] += wdp * numba.float64(phi) / norm
-        elif d_nearest[dep] == p_idx:
+            if is_active:
+                xd = numba.float32(new_lam1[m_idx, k_idx])
+                yd = numba.float32(new_lam2[m_idx, k_idx])
+                dx = cx - xd
+                dy = cy - yd
+                r = numba.float32(math.sqrt(
+                    numba.float64(dx) * numba.float64(dx)
+                    + numba.float64(dy) * numba.float64(dy)
+                ))
+                phi = _W_kernel_device(r * h_inv)
+                if phi > numba.float32(0.0):
+                    s_dw[ti] += wdp * numba.float64(phi) / norm
+        elif dep_target[dep] == p_idx:
             s_dw[ti] += wdp
 
     cuda.syncthreads()
