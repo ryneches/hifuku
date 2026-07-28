@@ -552,6 +552,56 @@ class TestMigrate:
 
 
 # ---------------------------------------------------------------------------
+# TestReserve
+
+class TestReserve:
+    def test_void_deposit_uses_reserve(self):
+        pos = np.array([[0.0, 0.0], [5.0, 0.0]])
+        s = _make_surface(pos, 0.5, np.array([1.0, 0.0]))
+        # Park slot 1 as a reserve particle.
+        s._remove_from_hash(1)
+        s._weights[1] = 0.0
+        s._free.add(1)
+        assert s.reserve_size == 1
+        s.deposit(np.array([2.0, 2.0]), 3.0)   # void, far from particle 0
+        assert s.reserve_size == 0
+        assert s.evaluate(np.array([2.0, 2.0])) > 0.0
+        assert s.weights.sum() == pytest.approx(1.0 + 3.0)
+
+    def test_void_deposit_empty_reserve_fallback(self):
+        pos = np.array([[0.0, 0.0], [5.0, 0.0]])
+        s = _make_surface(pos, 0.5, np.zeros(2))
+        assert s.reserve_size == 0
+        s.deposit(np.array([1.0, 0.0]), 2.0)   # void, but reserve empty
+        assert s.weights[0] == pytest.approx(2.0)   # nearest active gets it
+        assert s.weights.sum() == pytest.approx(2.0)
+
+    def test_migration_refills_reserve(self):
+        rng = np.random.default_rng(9)
+        pos = rng.uniform(0.0, 1.0, (40, 2))
+        s = _make_surface(pos, 0.3, np.zeros(40))
+        for _ in range(100):
+            s.deposit(np.array([0.5, 0.5]), 1.0)
+        q = s._q_target
+        assert q >= 1
+        assert s.reserve_size == 0
+        s.migrate()
+        assert s.reserve_size == q
+
+    def test_weight_conserved_through_void_and_migration(self):
+        rng = np.random.default_rng(11)
+        pos = rng.uniform(0.0, 1.0, (30, 2))
+        s = _make_surface(pos, 0.3, np.zeros(30))
+        total = 0.0
+        for _ in range(50):
+            pt = rng.uniform(-0.5, 1.5, 2)   # some land in voids
+            s.deposit(pt, 0.5)
+            total += 0.5
+        s.migrate()
+        assert s.weights.sum() == pytest.approx(total, rel=1e-9)
+
+
+# ---------------------------------------------------------------------------
 # TestSnapshot
 
 class TestSnapshot:

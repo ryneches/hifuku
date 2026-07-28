@@ -58,6 +58,7 @@ from hifuku.constants import (
     BIAS_MIGRATION_COOLDOWN,
     BIAS_MIGRATION_DEFICIT_RATIO,
     BIAS_MONITOR_CURVATURE_WEIGHT,
+    BIAS_RESERVE_TARGET,
     BIAS_SPLIT_OFFSET_FRAC,
     DEFAULT_N_PARTICLES,
 )
@@ -136,6 +137,10 @@ class KernelParticleSurface:
         self._h = float(h)
         self._N_max = int(len(positions))
         self._cooldown = np.zeros(self._N_max, dtype=np.int64)
+        # Reserve of free slots (weight 0, held out of the spatial hash) that a
+        # void deposit can place at its deposit point.  Migration refills it.
+        self._free: set = set()
+        self._q_target = min(BIAS_RESERVE_TARGET, self._N_max // 4)
 
         # sigma = 40/(7*pi*h^4): Laplacian normalization constant.
         # C = 40/(7*pi*h^2) would normalize phi to integrate to 1, but phi is
@@ -360,10 +365,11 @@ class KernelParticleSurface:
             Delta w_p = weight * phi_p / sum_q phi_q
 
         The shares sum to one, so the total weight rises by exactly ``weight``.
-        No particle moves, and the spatial hash is unchanged.  If no particle is
-        in range, all of ``weight`` goes to the single nearest particle.  The
-        caller supplies the well-tempered deposit height
-        (e.g. ``w_0 * exp(-V(point) / delta_T)``).
+        In this scatter case no particle moves.  If no particle is in range (a
+        void), this places a reserve particle at the deposit point so the field
+        appears there.  If the reserve is empty, all of ``weight`` goes to the
+        nearest active particle.  The caller supplies the well-tempered deposit
+        height (e.g. ``w_0 * exp(-V(point) / delta_T)``).
 
         Parameters
         ----------
@@ -386,8 +392,15 @@ class KernelParticleSurface:
             scale = float(weight) / total
             for j, phi in shares:
                 self._weights[j] += phi * scale
+        elif self._free:
+            # Void: place a reserve particle at the deposit point.
+            k = self._free.pop()
+            self._positions[k] = pt
+            self._weights[k] = float(weight)
+            self._insert_into_hash(k, pt)
         else:
-            # Void: no particle in range.  Add all weight to the nearest one.
+            # Void with an empty reserve (back-pressure): add all weight to the
+            # nearest active particle.
             d2 = np.sum((self._positions - pt) ** 2, axis=1)
             self._weights[int(np.argmin(d2))] += float(weight)
 
@@ -457,6 +470,8 @@ class KernelParticleSurface:
         """
         deficit = np.zeros(self._N_max, dtype=np.float64)
         for i in range(self._N_max):
+            if i in self._free:
+                continue  # a free slot is not a real particle
             ci = self._positions[i]
             crowd = 0
             for j in self._neighbors_of(ci):
@@ -483,10 +498,16 @@ class KernelParticleSurface:
         moves = 0
         for _ in range(cap):
             deficit = self._deficits()
-            mean_def = float(deficit.mean())
+            active = np.array(
+                [i for i in range(self._N_max) if i not in self._free],
+                dtype=np.int64,
+            )
+            if active.size == 0:
+                break
+            mean_def = float(deficit[active].mean())
             if mean_def <= 0.0:
                 break
-            eligible = np.where(self._cooldown == 0)[0]
+            eligible = active[self._cooldown[active] == 0]
             if eligible.size == 0:
                 break
             hi = int(eligible[np.argmax(deficit[eligible])])
@@ -510,7 +531,46 @@ class KernelParticleSurface:
             self._cooldown[hi] = BIAS_MIGRATION_COOLDOWN
             self._cooldown[lo_nb] = BIAS_MIGRATION_COOLDOWN
             moves += 1
+
+        moves += self._refill_reserve()
         return moves
+
+    def _refill_reserve(self) -> int:
+        """Reclaim the flattest active particles into the reserve toward q_target.
+
+        Each reclaim merges a low-deficit particle into a neighbor, removes the
+        freed slot from the hash, and adds it to the reserve.  Merges conserve
+        total weight, so the field mass is unchanged.
+        """
+        if len(self._free) >= self._q_target:
+            return 0
+        deficit = self._deficits()
+        active = [i for i in range(self._N_max) if i not in self._free]
+        order = sorted(active, key=lambda i: deficit[i])
+        used: set = set()
+        reclaimed = 0
+        for cand in order:
+            if len(self._free) >= self._q_target:
+                break
+            if cand in used or self._cooldown[cand] != 0:
+                continue
+            nb = self._nearest_in_range(cand, exclude=used)
+            if nb is None or nb in used or self._cooldown[nb] != 0:
+                continue
+            self.merge(nb, cand)
+            self._remove_from_hash(cand)
+            self._weights[cand] = 0.0
+            self._free.add(cand)
+            used.add(cand)
+            used.add(nb)
+            self._cooldown[nb] = BIAS_MIGRATION_COOLDOWN
+            reclaimed += 1
+        return reclaimed
+
+    @property
+    def reserve_size(self) -> int:
+        """Number of particles held in reserve (free slots)."""
+        return len(self._free)
 
     def snapshot(self) -> tuple[np.ndarray, np.ndarray, float]:
         """Return an independent snapshot of the surface state.

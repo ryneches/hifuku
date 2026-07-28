@@ -917,3 +917,22 @@ Existing constants reused by the 2D path without modification: `GATE_CUM_FRAC`,
 - **Tests:** migrate is a no-op on a flat state.  It conserves total weight and center of
   mass.  It moves a particle into a constructed feature and sets the cooldown.  A six-round
   run exercises the schedule.  878 pass.
+
+## D-045 - Reserve-queue void handling (Step B4)
+
+- **What:** KernelParticleSurface holds a reserve of free slots (weight 0, kept out of the
+  spatial hash) so a void deposit can place a particle at the deposit point.  deposit()
+  yanks a reserve slot and places it at the void location, so the field appears there.  If
+  the reserve is empty, it falls back to the nearest active particle.  migrate() refills
+  the reserve toward q_target by reclaiming the flattest active particles (merged into
+  neighbors), which conserves total weight.
+- **CPU vs GPU:** the CPU reference uses a free-list (a set of slot indices).  The Phase E
+  GPU port uses the atomic bump-pointer on [0, A) and [A, N).  The semantics match.
+- **Free slots out of the hash:** every hash-based computation (evaluate, gradient,
+  laplacian, monitor, crowd) ignores free slots automatically.  _deficits and migrate also
+  exclude them from selection.
+- **q_target = min(BIAS_RESERVE_TARGET, N // 4).**  reserve_size is the back-pressure gauge.
+- **Tests:** a void deposit with a reserve creates a particle at the deposit point and
+  grows total weight by exactly the deposit.  An empty reserve falls back to the nearest.
+  Migration refills the reserve to q_target.  Total weight is conserved across a deposit
+  and migration cycle.  882 pass.

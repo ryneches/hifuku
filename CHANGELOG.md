@@ -28,6 +28,8 @@ describe only what is current.
 - The field-preserving migration phase (`KernelParticleSurface.migrate`), which
   equidistributes particles by resolution deficit and runs on a periodic schedule during a
   surface run.
+- Reserve-queue void handling: a deposit into an empty region places a particle at the
+  deposit point from a reserve of free slots, and migration refills the reserve.
 
 ### Changed
 - The bias-derived `analysis2d` renderers are renamed to exploration-diagnostic names:
