@@ -175,9 +175,9 @@ diagnostic. Version bumps: patch per task, minor per phase, computed from the la
 tag (`git describe --tags --abbrev=0`), never a hard-coded number.
 
 ```
-current step: E4
-next step:    F1
-last green:   E3b @ v0.17.4
+current step: F1
+next step:    F2
+last green:   E4 @ v0.18.0 (Phase E gate)
 
 steps:
   0.1 done D-036   0.2 done D-037   0.3 done D-038
@@ -186,8 +186,10 @@ steps:
   C1 done D-046  C2 done D-047  C3 done D-048
   D1 done D-049
   E1 done D-050  E2 done D-051
-  E3a done D-052  E3b done D-053  E4 todo
+  E3a done D-052  E3b done D-053  E4 done D-054
   F1 todo  F2 todo  F3 todo  F4 todo
+
+deferred (Phase F): wire the in-loop map-fidelity monitor + auto-halt into _run_surface_gpu.
   F1 todo  F2 todo  F3 todo  F4 todo
   E1 todo  E2 todo  E3 todo  E4 todo
   F1 todo  F2 todo  F3 todo  F4 todo

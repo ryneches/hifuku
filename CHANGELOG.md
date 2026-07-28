@@ -69,6 +69,9 @@ describe only what is current.
 - The GPU Levy teleport (`gpu_surface._levy_length_device`): a stagnation-triggered teleport
   applies a Levy-distributed number of SPR moves on the device, matching the CPU jump.
   `compute-sanitizer` memcheck is clean on a full GPU run with modes and teleport.
+- A full-loop GPU/CPU parity harness (`TestGPUCPUParity`): the elevation topography, summit,
+  offline convergence verdict, out-of-plane fidelity, and chart coverage agree statistically,
+  and `compute-sanitizer` memcheck and racecheck are clean on the full GPU loop.
 
 ### Changed
 - The bias-derived `analysis2d` renderers are renamed to exploration-diagnostic names:

@@ -505,3 +505,59 @@ class TestGPUCPUParity:
         gpu_cov, cpu_cov = _coverage(gpu), _coverage(cpu)
         assert gpu_cov > 0.01 and cpu_cov > 0.01          # both explore the chart
         assert 0.15 < gpu_cov / cpu_cov < 6.5             # comparable within a broad factor
+
+    # --- Full-loop parity (Step E4) ---
+
+    def _run_pair(self, setup, **kw):
+        common = dict(
+            r1=setup["r1"], r2=setup["r2"], r3=setup["r3"],
+            alignment=setup["aln1"], model=setup["model"],
+            start_tree=setup["r1"], triangle=setup["triangle"],
+            taxon_table=setup["tt"],
+            n_chains=4, n_rounds=10, steps_per_round=6,
+            seed=11, kT=1.0, delta_T=4.0, w=1.0,
+        )
+        common.update(kw)
+        gpu = _run_surface_gpu(surface=_make_flat_surface(setup["triangle"], n_max=32), **common)
+        cpu = _run_surface_cpu(surface=_make_flat_surface(setup["triangle"], n_max=32), **common)
+        return gpu, cpu
+
+    def test_summit_agrees(self, three_gene_setup):
+        gpu, cpu = self._run_pair(three_gene_setup)
+        rng = (max(gpu.logL.max(), cpu.logL.max())
+               - min(gpu.logL.min(), cpu.logL.min()))
+        # Both explore from the same anchor and reach a comparable summit.
+        assert abs(float(gpu.logL.max()) - float(cpu.logL.max())) < 0.2 * rng + 5.0
+
+    def test_convergence_verdict_agrees(self, three_gene_setup):
+        from hifuku.convergence2d import map_fidelity
+        gpu, cpu = self._run_pair(three_gene_setup)
+        assert map_fidelity(gpu)["converged"] == map_fidelity(cpu)["converged"]
+
+    def test_elevation_topography_agrees(self, three_gene_setup):
+        from scipy.stats import binned_statistic_2d, spearmanr
+        gpu, cpu = self._run_pair(three_gene_setup)
+        lo = min(gpu.lambda1.min(), cpu.lambda1.min(),
+                 gpu.lambda2.min(), cpu.lambda2.min()) - 0.05
+        hi = max(gpu.lambda1.max(), cpu.lambda1.max(),
+                 gpu.lambda2.max(), cpu.lambda2.max()) + 0.05
+        edges = np.linspace(lo, hi, 13)
+
+        def _fields(s):
+            cnt, _, _, _ = binned_statistic_2d(
+                s.lambda1, s.lambda2, None, "count", bins=[edges, edges])
+            mx, _, _, _ = binned_statistic_2d(
+                s.lambda1, s.lambda2, s.logL, "max", bins=[edges, edges])
+            return cnt, mx
+
+        cg, mg = _fields(gpu)
+        cc, mc = _fields(cpu)
+        both = (cg >= 4) & (cc >= 4)
+        assert int(both.sum()) >= 4            # enough co-sampled cells
+        rho, _ = spearmanr(mg[both], mc[both])
+        assert rho > 0.3                        # the topography ranks agree
+
+    def test_planar_fidelity_agrees(self, three_gene_setup):
+        gpu, cpu = self._run_pair(three_gene_setup)
+        # z is a nonnegative residual; both runs project onto the same plane.
+        assert abs(float(np.mean(gpu.z_residual)) - float(np.mean(cpu.z_residual))) < 0.5

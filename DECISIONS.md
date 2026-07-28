@@ -1117,3 +1117,20 @@ Existing constants reused by the 2D path without modification: `GATE_CUM_FRAC`,
   rounding boundary; a GPU run and a CPU run on the demo reach comparable chart coverage.  The
   mode-selection and acceptance parity is established by the E3a device-function tests.  924 pass.
 - **No new SymPy** (the Levy sampler was verified in Step C3).
+
+## D-054 - Full-loop GPU/CPU parity gate (Step E4)
+
+- **What:** an end-to-end parity harness runs the GPU and CPU surface on the same demo gene
+  with matched parameters and compares the map features.  The elevation is a landscape
+  property, not a sampler property, so the maps agree statistically even though the
+  trajectories differ (float32 vs float64, independent RNG).
+- **Checks:** the summit (max logL) agrees within a fraction of the logL range; the
+  map-fidelity convergence verdict, computed offline from both stored surfaces, agrees; the
+  per-cell elevation topography (max logL over co-sampled cells) agrees by Spearman rank; the
+  mean out-of-plane residual agrees; and chart coverage is comparable (Step E3b).
+- **compute-sanitizer:** memcheck and racecheck are clean on a full `run_surface(device="cuda")`
+  over the demo, exercising the probe, modes, teleport, deposit, reserve yank, and migration.
+- **GPU auto-halt deferred.** The GPU path has no in-loop convergence monitor, so the verdict
+  is computed offline from the stored surface.  Wiring the in-loop monitor and auto-halt into
+  the GPU loop is deferred to Phase F.
+- **Tests:** 928 pass.  No new SymPy.

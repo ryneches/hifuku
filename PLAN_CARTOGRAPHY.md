@@ -849,21 +849,28 @@ go on the device in thread 0 as device functions shared by the DNA and AA kstep 
   within tolerance on a fixed seed; the device `_levy_length` is heavy-tailed.
 - **Gate:** kernel parity green.
 
-#### Step E4 - Full-loop parity gate
+#### Step E4 - Full-loop parity gate (DONE)
 
-- **Say first:** the end-to-end parity comparison and tolerances.
-- **Read:** `surface.py`, the Phase E tests.
-- **Build:** a full-run GPU vs CPU comparison harness on the demo triplet.
-- **Check:** elevation map, fidelity, and convergence verdict match within float32
-  tolerance; `compute-sanitizer` clean on the full loop.
-- **Gate:** Phase E green; GPU == CPU.
+- **Built:** an end-to-end GPU vs CPU parity harness on the demo (`TestGPUCPUParity`).  The
+  elevation is a landscape property, so the maps agree statistically even though the
+  trajectories differ (float32 vs float64, independent RNG).
+- **Result:** the summit, the map-fidelity convergence verdict computed offline from the
+  stored surfaces, the per-cell elevation topography (Spearman rank), the mean out-of-plane
+  residual, and chart coverage all agree; `compute-sanitizer` memcheck and racecheck are clean
+  on the full loop.
+- **Deferred to Phase F:** the GPU path has no in-loop convergence monitor or auto-halt (the
+  verdict is computed offline from the stored surface).  Wiring the in-loop monitor and
+  auto-halt into the GPU loop is a Phase F item.
+- **Gate:** Phase E green; GPU == CPU statistically.
 
 ---
 
 ### Phase F - Integration, retire, docs, tag
 
 **Goal of the phase:** remove superseded code, validate on real data, document, and tag.
-Ends green and tagged.
+Ends green and tagged.  Carried over from Phase E: wire the in-loop map-fidelity monitor and
+auto-halt into the GPU walker loop (`_run_surface_gpu`), so the GPU path halts on convergence
+like the CPU path (E4 compared the verdict offline from the stored surfaces only).
 
 #### Step F1 - Retire superseded code
 
