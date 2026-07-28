@@ -49,6 +49,15 @@ describe only what is current.
   controller teleport uses it.
 - A SymPy verification of the Levy flight-length sampler
   (`docs/theory/algebra/viswanathan1999levy-flight-length.py`).
+- The 2D map-fidelity convergence gate (`convergence2d.ConvergenceMonitor`, `map_fidelity`):
+  a count-weighted Pearson of the per-cell mean log-likelihood and a weighted Jaccard of the
+  per-cell counts, compared between the last two windows on a fixed coarse grid. The gate
+  uses only the measured log-likelihood and the sample counts, never the bias or the render
+  waterline.
+- In-loop auto-halt in the CPU surface loop, with a `force_full_run` override, plus the
+  per-round convergence trace and the halt round on `LikelihoodSurface`.
+- The map-fidelity gate constants (`GATE_INTERIOR_PEARSON`, `GATE_FOOTPRINT_IOU`,
+  `GATE_WINDOW_ROUNDS`, `GATE_N_GRID`, `GATE_GRID_MARGIN`).
 
 ### Changed
 - The bias-derived `analysis2d` renderers are renamed to exploration-diagnostic names:
@@ -65,3 +74,10 @@ describe only what is current.
 - `INTEREST_LEVY_ALPHA` is renamed `INTEREST_LEVY_MU` (the flight exponent of P(l) ~ l^(-mu))
   and set to 2.0, the sparse-target optimum of viswanathan1999levy. The mode controller
   teleport replaces the chained-SPR scramble with the Levy jump.
+- The CPU surface loop checks convergence after each round, then re-balances the bias grid
+  and adjusts the interest state. HDF5 schema is now v8: each gene stores a `convergence`
+  group, and the cache group stores the fidelity trace and its attrs.
+
+### Removed
+- The `dF`-at-deepest-well convergence gate (`convergence2d.converged_2d`),
+  `convergence_stats_2d`, and the rounds-to-converge estimate.

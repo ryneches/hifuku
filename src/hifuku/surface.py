@@ -56,7 +56,7 @@ from hifuku.taxa import TaxonTable
 from hifuku.tree_io import HifukuTree, read_tree
 
 _STR_DTYPE = h5py.string_dtype(encoding="utf-8")
-_SCHEMA_VERSION = 7
+_SCHEMA_VERSION = 8
 _FIELD_TYPE = "2d"
 
 
@@ -342,6 +342,15 @@ class LikelihoodSurface:
     delta_T : float
         Well-tempering temperature increment; deposit height =
         ``w * exp(-v_now / delta_T)`` at each step.
+    interior_trace, footprint_trace : float64 (n_rounds,)
+        Per-round map-fidelity metrics: the count-weighted interior Pearson and
+        the footprint Jaccard between the last two windows.  NaN before two full
+        windows exist.
+    converged : bool
+        Whether the map-fidelity gate fired during the run.
+    halt_round : int
+        Round index at which the run auto-halted, or -1 if it ran the full
+        ``n_rounds``.
     """
     lambda1: np.ndarray
     lambda2: np.ndarray
@@ -359,6 +368,10 @@ class LikelihoodSurface:
     seed: int
     kT: float
     delta_T: float
+    interior_trace: np.ndarray = field(default_factory=lambda: np.empty(0))
+    footprint_trace: np.ndarray = field(default_factory=lambda: np.empty(0))
+    converged: bool = False
+    halt_round: int = -1
 
     @property
     def n_samples(self) -> int:
@@ -386,6 +399,7 @@ def _run_surface_cpu(
     sigma_slide: float = DEFAULT_SIGMA_SLIDE,
     scale_width: float = DEFAULT_SCALE_WIDTH,
     warm_logL: np.ndarray | None = None,
+    force_full_run: bool = False,
 ) -> LikelihoodSurface:
     """
     CPU 2D well-tempered metadynamics loop for one MSA (permanent device='cpu' path).
@@ -481,6 +495,7 @@ def _run_surface_cpu(
         INTEREST_BAND_RECOMPUTE_INTERVAL,
         INTEREST_SIGMA_FLOOR,
     )
+    from hifuku.convergence2d import ConvergenceMonitor
     from hifuku.interest import ElevationBands, InterestState
     from hifuku.modes import Mode, log_alpha, propose, select_mode
     from hifuku.pruning import log_likelihood as _cpu_ll
@@ -524,6 +539,14 @@ def _run_surface_cpu(
     # from probe log-likelihoods if given) and one interest state per chain.
     bands = ElevationBands(warm_logL=warm_logL)
     chain_states = [InterestState(sigma=INTEREST_SIGMA_FLOOR) for _ in range(n_chains)]
+
+    # Map-fidelity convergence monitor and its per-round trace.
+    monitor = ConvergenceMonitor()
+    interior_trace = np.full(n_rounds, np.nan, dtype=np.float64)
+    footprint_trace = np.full(n_rounds, np.nan, dtype=np.float64)
+    converged_flag = False
+    halt_round = -1
+    rounds_run = n_rounds
 
     global_idx = 0
 
@@ -599,8 +622,26 @@ def _run_surface_cpu(
                 state.update(chain_logLs[ci], chain_zs[ci], bands)
                 bands.update_global(chain_logLs[ci])
 
-        # Refresh the adaptive elevation bands and the per-walker log-likelihood
-        # scale on a periodic schedule.
+        # Round complete.  Check map fidelity on this round's samples, then
+        # (unless halting) re-balance the bias grid and adjust the interest state.
+        round_start = r * n_chains * steps_per_round
+        monitor.add_round(
+            lam1_arr[round_start:global_idx],
+            lam2_arr[round_start:global_idx],
+            logL_arr[round_start:global_idx],
+        )
+        conv, interior, footprint = monitor.check()
+        interior_trace[r] = interior
+        footprint_trace[r] = footprint
+        converged_flag = conv
+        if conv and not force_full_run:
+            halt_round = r
+            rounds_run = r + 1
+            break
+
+        # Field-preserving migration, then adaptive-band refresh.
+        if (r + 1) % BIAS_MIGRATION_INTERVAL == 0:
+            surface.migrate()
         if (r + 1) % INTEREST_BAND_RECOMPUTE_INTERVAL == 0:
             bands.recompute(
                 list(chain_logLs), [s.local_std for s in chain_states]
@@ -609,32 +650,32 @@ def _run_surface_cpu(
             for s in chain_states:
                 s.set_scale(scale)
 
-        # Field-preserving migration on a periodic schedule.
-        if (r + 1) % BIAS_MIGRATION_INTERVAL == 0:
-            surface.migrate()
-
-    # Final snapshot after all rounds
+    # Final snapshot after the last round that ran.
     pos_f, wts_f, _ = surface.snapshot()
-    snap_pos[n_rounds] = pos_f
-    snap_wts[n_rounds] = wts_f
+    snap_pos[rounds_run] = pos_f
+    snap_wts[rounds_run] = wts_f
 
     return LikelihoodSurface(
-        lambda1=lam1_arr,
-        lambda2=lam2_arr,
-        z_residual=z_arr,
-        v_now=v_arr,
-        logL=logL_arr,
-        accepted=acc_arr,
-        chain_id=cid_arr,
-        bias_round_positions=snap_pos,
-        bias_round_weights=snap_wts,
+        lambda1=lam1_arr[:global_idx],
+        lambda2=lam2_arr[:global_idx],
+        z_residual=z_arr[:global_idx],
+        v_now=v_arr[:global_idx],
+        logL=logL_arr[:global_idx],
+        accepted=acc_arr[:global_idx],
+        chain_id=cid_arr[:global_idx],
+        bias_round_positions=snap_pos[:rounds_run + 1],
+        bias_round_weights=snap_wts[:rounds_run + 1],
         h=surface.h,
         n_chains=n_chains,
-        n_rounds=n_rounds,
+        n_rounds=rounds_run,
         steps_per_round=steps_per_round,
         seed=seed,
         kT=kT,
         delta_T=delta_T,
+        interior_trace=interior_trace[:rounds_run],
+        footprint_trace=footprint_trace[:rounds_run],
+        converged=converged_flag,
+        halt_round=halt_round,
     )
 
 
@@ -1087,6 +1128,7 @@ def run_surface(
     scale_width: float = DEFAULT_SCALE_WIDTH,
     membrane_tension: float = BIAS_MEMBRANE_TENSION,
     device: str = "cpu",
+    force_full_run: bool = False,
 ) -> tuple[list[LikelihoodSurface], ProbeResult]:
     """
     Convenience wrapper: build the coordinate system and run one calculation per MSA.
@@ -1202,6 +1244,7 @@ def run_surface(
         )
         if device == "cpu":
             kwargs["metric"] = metric
+            kwargs["force_full_run"] = force_full_run
         result_k = run_fn(**kwargs)
         surfaces.append(result_k)
 
@@ -1378,6 +1421,12 @@ def save_surface(
                 compression="gzip", compression_opts=4,
             )
 
+            cv = tj.create_group(f"genes/{k}/convergence")
+            cv.attrs["converged"] = int(surf.converged)
+            cv.attrs["halt_round"] = int(surf.halt_round)
+            cv.create_dataset("interior_trace", data=surf.interior_trace)
+            cv.create_dataset("footprint_trace", data=surf.footprint_trace)
+
         # Provenance
         pv = f.create_group("provenance")
         for k, v in _provenance_v7().items():
@@ -1439,6 +1488,7 @@ def load_surface(path: Union[str, Path]) -> tuple[list[LikelihoodSurface], dict]
         for k in range(n_genes):
             sg = tj[f"genes/{k}/samples"]
             br = tj[f"genes/{k}/bias_rounds"]
+            cv = tj[f"genes/{k}/convergence"]
             surfaces.append(LikelihoodSurface(
                 lambda1=sg["lambda1"][:],
                 lambda2=sg["lambda2"][:],
@@ -1456,6 +1506,10 @@ def load_surface(path: Union[str, Path]) -> tuple[list[LikelihoodSurface], dict]
                 seed=int(br.attrs["seed"]),
                 kT=float(br.attrs["kT"]),
                 delta_T=float(br.attrs["delta_T"]),
+                interior_trace=cv["interior_trace"][:],
+                footprint_trace=cv["footprint_trace"][:],
+                converged=bool(int(cv.attrs["converged"])),
+                halt_round=int(cv.attrs["halt_round"]),
             ))
 
         provenance = dict(f["provenance"].attrs) if "provenance" in f else {}
@@ -1494,10 +1548,11 @@ def postprocess_surface(
     - ``snap_rounds`` int32 (n_snap,) — round indices of the V_grid snapshots.
     - ``grid_lam1``   float32 (grid_n,) — lambda1 axis of the grid.
     - ``grid_lam2``   float32 (grid_n,) — lambda2 axis of the grid.
-    - ``dF_trace``    float32 (n_windows-1,) — dF_max per adjacent window pair.
-    - cache attrs: ``n_active`` (int), ``rounds_to_converge`` (int; -1 = n/a),
-      ``converged`` (int 0/1), ``dF_max`` (float), ``trigger_round`` (int; -1
-      = not converged).
+    - ``interior_trace``  float32 (n_rounds,) — per-round interior Pearson.
+    - ``footprint_trace`` float32 (n_rounds,) — per-round footprint Jaccard.
+    - cache attrs: ``n_active`` (int), ``converged`` (int 0/1), ``halt_round``
+      (int; -1 = ran full), ``interior_final`` (float), ``footprint_final``
+      (float).
 
     Grid bounds are set from the bounding box of accepted MCMC samples with
     20% padding on each side.
@@ -1512,7 +1567,6 @@ def postprocess_surface(
         Store V_grid at every this many rounds.  Defaults to CACHE_SNAP_STRIDE.
     """
     from hifuku.constants import CACHE_SNAP_STRIDE, DEFAULT_MOVIE_N_GRID
-    from hifuku.convergence2d import converged_2d, convergence_stats_2d
     from hifuku.kernel_particle import KernelParticleSurface
 
     if grid_n <= 0:
@@ -1530,23 +1584,20 @@ def postprocess_surface(
                 del f[grp_path]
             cg = f.create_group(grp_path)
 
-            # Convergence stats
-            conv, dF_max, trigger = converged_2d(surf)
-            cstats = convergence_stats_2d(surf)
-            dF_trace_vals = [
-                x if x is not None else float("nan")
-                for x in cstats["dF_trace"]
-            ]
-            cg.create_dataset(
-                "dF_trace",
-                data=np.array(dF_trace_vals, dtype=np.float32),
+            # Map-fidelity convergence: summarize the run's stored trace.
+            interior = np.asarray(surf.interior_trace, dtype=np.float32)
+            footprint = np.asarray(surf.footprint_trace, dtype=np.float32)
+            cg.create_dataset("interior_trace", data=interior)
+            cg.create_dataset("footprint_trace", data=footprint)
+            cg.attrs["n_active"] = int(np.count_nonzero(surf.bias_round_weights[-1] > 0))
+            cg.attrs["converged"] = int(surf.converged)
+            cg.attrs["halt_round"] = int(surf.halt_round)
+            cg.attrs["interior_final"] = (
+                float(interior[-1]) if interior.size else float("nan")
             )
-            cg.attrs["n_active"] = cstats["n_active_particles"]
-            _r2c = cstats["rounds_to_converge"]
-            cg.attrs["rounds_to_converge"] = int(_r2c) if _r2c is not None else -1
-            cg.attrs["converged"] = int(conv)
-            cg.attrs["dF_max"] = float(dF_max) if dF_max == dF_max else float("nan")
-            cg.attrs["trigger_round"] = int(trigger) if trigger is not None else -1
+            cg.attrs["footprint_final"] = (
+                float(footprint[-1]) if footprint.size else float("nan")
+            )
 
             # Grid bounds from the bounding box of accepted samples + 20% padding.
             acc = surf.accepted.astype(bool)

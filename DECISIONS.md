@@ -1004,3 +1004,30 @@ Existing constants reused by the 2D path without modification: `GATE_CUM_FRAC`,
 - **Tests:** 917 pass. The jump length is heavy-tailed and reaches the cap. A jump changes
   topology. Repeated jumps cover many topologies. Repeated jumps from a near-optimal anchor
   reach a lower-likelihood wasteland within 20 jumps.
+
+## D-049 - Map-fidelity convergence gate (Step D1)
+
+- **What:** `convergence2d` is rewritten as a sort-free, reliability-weighted map-fidelity
+  gate.  `ConvergenceMonitor` keeps per-round per-cell sample counts and log-likelihood sums
+  on a fixed coarse grid.  `check` compares the last two trailing windows: a count-weighted
+  Pearson of the per-cell mean log-likelihood (interior) and a weighted Jaccard of the
+  per-cell counts (footprint).  The run converges when both pass their thresholds.
+  `map_fidelity` replays the monitor on a stored surface.
+- **In-loop auto-halt:** `_run_surface_cpu` checks after each round, then re-balances the
+  bias grid and adjusts the interest state.  On convergence it halts and truncates the output,
+  unless `force_full_run` runs the full `n_rounds` for benchmarking.  The surface stores
+  `interior_trace`, `footprint_trace`, `converged`, and `halt_round`.
+- **Outlier handling by weighting, not a threshold:** each cell is weighted by its sample
+  count, so a single-hit wasteland cell contributes almost nothing without a hard cutoff.
+- **The render waterline is display-only.**  No convergence decision derives from it.  The
+  gate focuses on the settled region through coverage density (the weights), not an elevation
+  threshold.
+- **Removed:** `converged_2d` (the dF gate), `convergence_stats_2d`, and the
+  rounds-to-converge estimate.  The cache builder, `cli.py`, and save/load use the new trace
+  and attrs.  HDF5 schema is v8.  `GATE_DF_THRESH` stays for the 1D `convergence.py` and
+  `gpu_metadynamics.py`.
+- **No SymPy:** the gate uses standard statistics.  `weighted_pearson` is unit-tested against
+  scipy `pearsonr` at uniform weights.
+- **Constants:** `GATE_INTERIOR_PEARSON`, `GATE_FOOTPRINT_IOU`, `GATE_WINDOW_ROUNDS`,
+  `GATE_N_GRID`, `GATE_GRID_MARGIN`.
+- **Tests:** 911 pass.

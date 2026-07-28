@@ -19,7 +19,7 @@ Sanity checks (all must pass for Phase E gate):
   8. Bias weights accumulate: total surface weight increases over rounds.
   9. dF_max check: the bias accumulated over the run is finite and positive
      (max particle weight in the final snapshot > 0).
- 10. Anchor inspection: inspect CLI prints schema_version=7 for the written file.
+ 10. Anchor inspection: inspect CLI prints schema_version=8 for the written file.
 
 All tests are skipped when the Phylome205 datasets are not present.
 """
@@ -258,10 +258,10 @@ class TestHDF5RoundTrip:
         surfs, meta = load_surface(smoke_result["h5_path"])
         assert len(surfs) == 3
 
-    def test_schema_version_7(self, smoke_result):
+    def test_schema_version_8(self, smoke_result):
         import h5py
         with h5py.File(smoke_result["h5_path"], "r") as f:
-            assert int(f.attrs["schema_version"]) == 7
+            assert int(f.attrs["schema_version"]) == 8
 
     def test_gene_labels_roundtrip(self, smoke_result):
         from hifuku.surface import load_surface
@@ -276,10 +276,10 @@ class TestHDF5RoundTrip:
             assert np.allclose(surfs[i].logL, orig[i].logL, atol=1e-10)
 
     def test_inspect_cli_prints_schema(self, smoke_result, capsys):
-        """hifuku inspect must print 'schema_version: 7' for a v7 file."""
+        """hifuku inspect must print 'schema_version: 8' for a v8 file."""
         from hifuku.cli import _build_parser
         parser = _build_parser()
         args = parser.parse_args(["inspect", str(smoke_result["h5_path"])])
         args.func(args)
         out = capsys.readouterr().out
-        assert "7" in out, f"inspect output did not mention schema version 7:\n{out}"
+        assert "8" in out, f"inspect output did not mention schema version 8:\n{out}"

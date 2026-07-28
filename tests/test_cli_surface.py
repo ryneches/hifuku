@@ -156,12 +156,12 @@ class TestSurfaceCLI:
         surfs, meta = load_surface(out)
         assert len(surfs) == 3
 
-    def test_schema_version_is_7(self, fasta_dir, tmp_path):
+    def test_schema_version_is_8(self, fasta_dir, tmp_path):
         import h5py
         out = tmp_path / "out.h5"
         _run_surface_cmd(fasta_dir, out)
         with h5py.File(out, "r") as f:
-            assert int(f.attrs["schema_version"]) == 7
+            assert int(f.attrs["schema_version"]) == 8
 
     def test_default_stems_as_labels(self, fasta_dir, tmp_path):
         out = tmp_path / "out.h5"
@@ -329,7 +329,7 @@ class TestInspectSurface:
     def test_json_schema_version(self, surface_h5):
         out = _run_inspect_cmd(surface_h5, ["--json"])
         data = json.loads(out)
-        assert data["schema_version"] == 7
+        assert data["schema_version"] == 8
 
     def test_json_field_type(self, surface_h5):
         out = _run_inspect_cmd(surface_h5, ["--json"])
@@ -348,7 +348,7 @@ class TestInspectSurface:
         data = json.loads(out)
         required = {
             "n_samples", "acceptance_rate", "logL_min", "logL_mean", "logL_max",
-            "converged", "dF_max", "planar_fidelity", "off_chart_frac",
+            "converged", "interior_final", "footprint_final", "planar_fidelity", "off_chart_frac",
             "gdop_mean", "gdop_p50", "gdop_p90", "exploration_ratio",
         }
         for gene in data["genes"]:
@@ -381,7 +381,7 @@ class TestInspectSurface:
 
     def test_text_output_contains_schema(self, surface_h5):
         out = _run_inspect_cmd(surface_h5)
-        assert "v7" in out
+        assert "v8" in out
 
     def test_missing_file_raises(self, tmp_path):
         parser = _build_parser()

@@ -399,7 +399,6 @@ def _cmd_inspect_surface(args: argparse.Namespace) -> None:
     import numpy as np
 
     from hifuku.anchor_triangle import triangle_quality
-    from hifuku.convergence2d import converged_2d, convergence_stats_2d
     from hifuku.surface import load_surface
 
     surfs, meta = load_surface(args.field)
@@ -416,13 +415,12 @@ def _cmd_inspect_surface(args: argparse.Namespace) -> None:
                 _cg = _f[_cp]
                 _gene_caches[_k] = {
                     "converged":        bool(int(_cg.attrs["converged"])),
-                    "dF_max":           float(_cg.attrs["dF_max"]),
-                    "trigger_round":    (None if int(_cg.attrs["trigger_round"]) < 0
-                                        else int(_cg.attrs["trigger_round"])),
-                    "dF_trace":         list(_cg["dF_trace"][:].astype(float)),
+                    "halt_round":       int(_cg.attrs["halt_round"]),
+                    "interior_final":   float(_cg.attrs["interior_final"]),
+                    "footprint_final":  float(_cg.attrs["footprint_final"]),
+                    "interior_trace":   list(_cg["interior_trace"][:].astype(float)),
+                    "footprint_trace":  list(_cg["footprint_trace"][:].astype(float)),
                     "n_active":         int(_cg.attrs["n_active"]),
-                    "rounds_to_converge": (None if int(_cg.attrs["rounds_to_converge"]) < 0
-                                           else int(_cg.attrs["rounds_to_converge"])),
                 }
 
     n_genes = len(surfs)
@@ -445,16 +443,22 @@ def _cmd_inspect_surface(args: argparse.Namespace) -> None:
 
         if k in _gene_caches:
             _gc = _gene_caches[k]
-            conv, dF_max, trigger = _gc["converged"], _gc["dF_max"], _gc["trigger_round"]
-            cstats = {
-                "dF_trace":         _gc["dF_trace"],
-                "n_active_particles": _gc["n_active"],
-                "n_particles":      surf.bias_round_weights[0].shape[0],
-                "rounds_to_converge": _gc["rounds_to_converge"],
-            }
+            conv = _gc["converged"]
+            halt_round = _gc["halt_round"]
+            interior_final = _gc["interior_final"]
+            footprint_final = _gc["footprint_final"]
+            interior_trace = _gc["interior_trace"]
+            footprint_trace = _gc["footprint_trace"]
+            n_active = _gc["n_active"]
         else:
-            conv, dF_max, trigger = converged_2d(surf)
-            cstats = convergence_stats_2d(surf)
+            conv = bool(surf.converged)
+            halt_round = int(surf.halt_round)
+            interior_trace = list(np.asarray(surf.interior_trace, dtype=float))
+            footprint_trace = list(np.asarray(surf.footprint_trace, dtype=float))
+            interior_final = interior_trace[-1] if interior_trace else float("nan")
+            footprint_final = footprint_trace[-1] if footprint_trace else float("nan")
+            n_active = int(np.count_nonzero(surf.bias_round_weights[-1] > 0))
+        n_particles = int(surf.bias_round_weights[0].shape[0])
 
         # TW weights: exp(v_now/delta_T) — the correct TP reweight for the
         # MH scheme (log_alpha = beta*dlogL - dV/delta_T), whose stationary
@@ -515,12 +519,13 @@ def _cmd_inspect_surface(args: argparse.Namespace) -> None:
             "logL_max":  _f4(float(np.max(surf.logL))),
             "v_now_max": _f4(float(np.max(surf.v_now))),
             "converged": conv,
-            "dF_max":    _f4(dF_max),
-            "trigger_round": trigger,
-            "dF_trace":  [_f4(x) if x is not None else None for x in cstats["dF_trace"]],
-            "n_active_particles": cstats["n_active_particles"],
-            "n_particles": cstats["n_particles"],
-            "rounds_to_converge": cstats["rounds_to_converge"],
+            "halt_round": halt_round,
+            "interior_final": _f4(interior_final),
+            "footprint_final": _f4(footprint_final),
+            "interior_trace": [_f4(x) for x in interior_trace],
+            "footprint_trace": [_f4(x) for x in footprint_trace],
+            "n_active_particles": n_active,
+            "n_particles": n_particles,
             "planar_fidelity":  _f4(planar_fidelity),
             "off_chart_frac":   _f4(off_chart_frac),
             "gdop_mean": _f4(gdop_mean),
@@ -531,7 +536,7 @@ def _cmd_inspect_surface(args: argparse.Namespace) -> None:
 
     info: dict = {
         "file":           str(args.field),
-        "schema_version": 7,
+        "schema_version": 8,
         "field_type":     "2d",
         "metric":         _metric,
         "seed":           _seed,
@@ -595,21 +600,14 @@ def _cmd_inspect_surface(args: argparse.Namespace) -> None:
             f"  kT={gs['kT']} delta_T={gs['delta_T']}"
         )
         conv_str = "YES" if gs["converged"] else "no"
-        _trace_str = "  ".join(
-            f"W{i+1}W{i+2}={v}" if v is not None else f"W{i+1}W{i+2}=n/a"
-            for i, v in enumerate(gs["dF_trace"])
-        )
         _active_str = f"{gs['n_active_particles']}/{gs['n_particles']}"
-        _r2c = gs["rounds_to_converge"]
-        _r2c_str = (
-            f"+{_r2c}" if _r2c is not None and _r2c > 0
-            else ("done" if _r2c == 0 else "n/a")
-        )
+        _halt = gs["halt_round"]
+        _halt_str = f"round {_halt}" if _halt >= 0 else "ran full"
         print(
-            f"  convergence: {conv_str}  dF_max={gs['dF_max']}  trigger_round={gs['trigger_round']}"
+            f"  convergence: {conv_str}  interior={gs['interior_final']}"
+            f"  footprint={gs['footprint_final']}  halt={_halt_str}"
         )
-        print(f"  dF_trace:    {_trace_str}")
-        print(f"  particles:   active={_active_str}  rounds_to_converge={_r2c_str}")
+        print(f"  particles:   active={_active_str}")
         print(
             f"  planar:      fidelity={gs['planar_fidelity']}  off_chart={gs['off_chart_frac']}"
         )

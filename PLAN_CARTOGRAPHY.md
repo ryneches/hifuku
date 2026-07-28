@@ -483,22 +483,27 @@ map is legible about its own uneven coverage because elevation stays exact where
 
 ### 4.10 Map-fidelity convergence
 
-Convergence is feature stability of the *map*, not saturation of `V`. Replace the metric
-`dF`-at-deepest-well gate (`convergence2d`) with two feature-stability checks between time
-windows:
+Convergence is feature stability of the *map*, not saturation of `V`. The metric
+`dF`-at-deepest-well gate (`convergence2d`) is replaced by a sort-free, reliability-weighted
+gate that compares the last two trailing time windows on a fixed coarse grid. Each cell
+carries a running sample count and sum of `logL`, so both checks are `O(cells)` with no
+sorting and can run after every round:
 
-- **Interior:** rank correlation (Spearman) of the elevation field over the above-waterline
-  region between windows, above a threshold (topography, the ordering of heights, has
-  settled).
-- **Shoreline:** intersection-over-union of the above-waterline region between windows,
-  at a **fixed absolute waterline**, above a threshold (the coastline has stopped moving).
-  The absolute reference is essential; a per-window relative threshold drifts as `V` grows
-  and never settles.
+- **Interior:** a **count-weighted Pearson** correlation of the two windows' per-cell mean
+  `logL`, above a threshold. The weight `min(count_a, count_b)` downweights sparsely sampled
+  cells smoothly, so this is reliability weighting, not a hard cut. Topography (the ordering
+  of heights) has settled when the correlation is high.
+- **Footprint:** the **weighted Jaccard** `sum(min)/sum(max)` of the two windows' per-cell
+  counts, above a threshold. Coverage has stopped moving when the overlap is high. Single-hit
+  wasteland cells from Lévy jumps contribute a negligible `min`, so ongoing wasteland
+  reconnaissance does not prevent convergence.
 
-Both are cheap to compute from stored snapshots. The waterline is a render + convergence
-datum, not a wall; underwater seamounts (low-likelihood genes) are in-scope geography to
-locate coarsely. The metric `dF` gate and the "rounds-to-converge" ODE estimate are
-retired.
+The gate uses only the measured `logL` and the sample counts. **The render waterline is
+display-only and no convergence decision derives from it**; the region the gate focuses on
+is set by coverage density (the weights), not by an elevation threshold. The gate runs
+in-loop after each round: on convergence the run auto-halts (a `force_full_run` override
+disables the halt for benchmarking), then the bias grid re-balances and the interest state
+adjusts. The `dF` gate and the "rounds-to-converge" ODE estimate are retired.
 
 ### 4.11 Coupled-dynamics discipline
 
@@ -779,17 +784,18 @@ with coverage and ergodicity tests.
 **Goal of the phase:** convergence is measured as feature stability of the map, and the
 old metric gate is retired. Ends green with the new gate.
 
-#### Step D1 - Map-fidelity gate
+#### Step D1 - Map-fidelity gate (DONE)
 
-- **Say first:** the two-part gate (interior Spearman rank stability; shoreline IoU at a
-  fixed absolute waterline) and that `convergence2d`'s metric `dF` gate and rounds-to-
-  converge estimate are removed.
-- **Read:** `convergence2d.py`, `analysis2d.py` (elevation + waterline), Section 4.10.
-- **Build:** the interior rank-correlation and shoreline-IoU stability checks between
-  windows; remove the metric `dF` gate and its callers (update any that referenced it).
-- **Check:** on stored demo surfaces, the gate passes genes whose topography and coastline
-  have settled and holds those still moving; the fixed-waterline coastline is stable where
-  the relative one was not.
+- **Built:** `convergence2d.ConvergenceMonitor` (fixed coarse grid, per-round count/sum
+  buckets, count-weighted Pearson interior + weighted-Jaccard footprint, `check` on the last
+  two windows) and `map_fidelity` (replay for stored surfaces). Wired into `_run_surface_cpu`
+  as a per-round auto-halt (`force_full_run` override) that runs before the migration and
+  interest-state refresh. The `dF` gate, `convergence_stats_2d`, and the rounds-to-converge
+  estimate are removed; the cache builder, `cli.py`, and save/load use the new trace and
+  attrs (HDF5 schema v8). The render waterline never enters the gate.
+- **Result:** unit tests for the weighted statistics (matching `pearsonr` at uniform
+  weights), a monitor that converges on a stable map and holds on a moving one, and an
+  auto-halt integration test that truncates the run. 911 pass.
 - **Gate:** Phase D green; metric gate retired; no dead references.
 
 ---

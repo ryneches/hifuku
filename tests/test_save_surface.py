@@ -172,7 +172,7 @@ class TestSaveLoadRoundTrip:
             seed=_SEED,
         )
         with h5py.File(out, "r") as f:
-            assert int(f.attrs["schema_version"]) == 7
+            assert int(f.attrs["schema_version"]) == 8
             assert str(f.attrs["field_type"]) == "2d"
 
     def test_load_returns_correct_n_genes(self, setup, tmp_path):
@@ -395,15 +395,15 @@ class TestPostprocessCache:
         assert snaps[0] == 0
         assert snaps[-1] == _N_ROUNDS
 
-    def test_dF_trace_length(self, setup, tmp_path):
+    def test_fidelity_trace_length(self, setup, tmp_path):
         import h5py
-        from hifuku.constants import GATE_N_WINDOWS
-        from hifuku.surface import postprocess_surface
+        from hifuku.surface import load_surface, postprocess_surface
         out = _save_path(setup, tmp_path)
+        surfs, _ = load_surface(out)
         postprocess_surface(out, grid_n=4, snap_stride=1)
         with h5py.File(out, "r") as f:
-            trace = f["triplets/0/genes/0/cache/dF_trace"][:]
-        assert len(trace) == GATE_N_WINDOWS - 1
+            trace = f["triplets/0/genes/0/cache/interior_trace"][:]
+        assert len(trace) == len(surfs[0].interior_trace)
 
     def test_cache_attrs_present(self, setup, tmp_path):
         import h5py
@@ -413,10 +413,10 @@ class TestPostprocessCache:
         with h5py.File(out, "r") as f:
             cg = f["triplets/0/genes/0/cache"]
             assert "n_active" in cg.attrs
-            assert "rounds_to_converge" in cg.attrs
             assert "converged" in cg.attrs
-            assert "dF_max" in cg.attrs
-            assert "trigger_round" in cg.attrs
+            assert "halt_round" in cg.attrs
+            assert "interior_final" in cg.attrs
+            assert "footprint_final" in cg.attrs
 
     def test_V_grid_nonnegative(self, setup, tmp_path):
         import h5py

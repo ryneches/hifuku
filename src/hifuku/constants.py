@@ -232,6 +232,35 @@ GATE_MIN_CT : int = 5
     Minimum raw sample count per histogram bin for a bin to be considered
     valid in the gate F(s) estimate.
 
+GATE_INTERIOR_PEARSON : float = 0.9
+    Threshold for the interior check of the 2D map-fidelity gate.  The check is a
+    count-weighted Pearson correlation of the two windows' per-cell mean
+    log-likelihood.  The map has settled when the correlation reaches this value.
+    Used in: convergence2d.py.
+
+GATE_FOOTPRINT_IOU : float = 0.9
+    Threshold for the footprint check of the 2D map-fidelity gate.  The check is
+    the weighted Jaccard of the two windows' per-cell sample counts.  Coverage has
+    settled when the overlap reaches this value.
+    Used in: convergence2d.py.
+
+GATE_WINDOW_ROUNDS : int = 5
+    Number of rounds per time window in the 2D map-fidelity gate.  The gate
+    compares the last two non-overlapping windows, so it needs at least twice this
+    many rounds before it can report convergence.
+    Used in: convergence2d.py, surface.py.
+
+GATE_N_GRID : int = 32
+    Grid resolution per axis for the map-fidelity gate.  A coarse grid gives more
+    samples per cell and a cheaper check than the render grid.
+    Used in: convergence2d.py, surface.py.
+
+GATE_GRID_MARGIN : float = 0.25
+    Margin in barycentric units around the unit chart for the map-fidelity gate
+    grid.  The fixed extent is [-margin, 1 + margin] on each axis.  A sample
+    outside the extent is dropped.
+    Used in: convergence2d.py, surface.py.
+
 DEFAULT_M : int = 32
     Default number of chains.  For production runs on Blackwell (GB10, 48 SMs)
     at least 96 chains are needed to fill all SMs (D-A1 in SCALEABLE_SPEC.md).
@@ -665,6 +694,12 @@ GATE_DF_THRESH: float = 2.0
 GATE_N_WINDOWS: int = 4
 GATE_N_CONSEC: int = 3
 GATE_MIN_CT: int = 5
+# 2D map-fidelity gate (Phase D)
+GATE_INTERIOR_PEARSON: float = 0.9
+GATE_FOOTPRINT_IOU: float = 0.9
+GATE_WINDOW_ROUNDS: int = 5
+GATE_N_GRID: int = 32
+GATE_GRID_MARGIN: float = 0.25
 
 DEFAULT_M: int = 32
 

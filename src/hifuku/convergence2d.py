@@ -1,293 +1,178 @@
-"""
-convergence2d.py - Post-run W3/W4 convergence gate for the 2D CV surface.
+"""Map-fidelity convergence gate for the 2D CV surface.
 
-converged_2d evaluates the well-tempered delta-F_max criterion at W4 accepted
-sample positions, comparing the W3 and W4 bias-surface snapshots stored in a
-LikelihoodSurface result.  The 1D online ConvergenceGate in convergence.py is
-independent and not modified.
+Convergence is feature stability of the map, not saturation of the bias.  The
+gate compares two trailing time windows of the run on a fixed coarse grid:
 
-Key design choices (D-027):
-  - Evaluation points: accepted MCMC sample positions from time window W4.
-    Particle positions are NOT used (they migrate between rounds).
-  - 90% TW-mass selection: weight each W4 accepted sample j by
-    exp(v_now_j / delta_T).  Sort descending; keep the prefix covering >= cum_frac
-    of total mass.  The gate applies to this subset only, so low-weight tail
-    samples do not drive the criterion.  (Correct TP reweight: MH acceptance is
-    beta*(dlogL) - dV/delta_T, so pi ∝ exp(logL - V/delta_T) and the factor
-    that recovers exp(logL) is exp(V/delta_T), not exp(V/kT).)
-  - dF_j = (gamma / (gamma-1)) * |V_W4(lambda_j) - V_W3(lambda_j)|
-    where V_Wk is evaluated from the KernelParticleSurface snapshot at the
-    start of window Wk and gamma = (kT + delta_T) / kT.
-  - Criterion: dF_max < GATE_DF_THRESH (default 2.0 nat).
-  - W3/W4 time windows: 4 equal quarters of n_rounds by round index.
-    Snapshot index w_idx into bias_round_positions corresponds to the surface
-    state entering round w_idx (before that round's deposits).
+- Interior: a count-weighted Pearson correlation of the two windows' per-cell
+  mean log-likelihood.  A high value means the ordering of heights has settled.
+- Footprint: the weighted Jaccard of the two windows' per-cell sample counts.  A
+  high value means the sampled region has stopped moving.
+
+The run has converged when both exceed their thresholds.  The gate uses only the
+measured log-likelihood and the sample counts, never the bias or the render
+waterline.  Each check is O(cells) with no sorting, and the per-round counts and
+sums accumulate incrementally, so the gate can run after every round.
 """
+
 from __future__ import annotations
 
 import numpy as np
 
 from hifuku.constants import (
-    GATE_CUM_FRAC,
-    GATE_DF_THRESH,
-    GATE_N_WINDOWS,
+    GATE_FOOTPRINT_IOU,
+    GATE_GRID_MARGIN,
+    GATE_INTERIOR_PEARSON,
+    GATE_N_GRID,
+    GATE_WINDOW_ROUNDS,
 )
-from hifuku.kernel_particle import KernelParticleSurface
-from hifuku.surface import LikelihoodSurface
 
-__all__ = ["converged_2d", "convergence_stats_2d"]
+__all__ = [
+    "ConvergenceMonitor",
+    "map_fidelity",
+    "weighted_pearson",
+    "weighted_jaccard",
+]
+
+_TINY = 1e-12
 
 
-def converged_2d(
-    surface_result: LikelihoodSurface,
-    cum_frac: float = GATE_CUM_FRAC,
-    df_thresh: float = GATE_DF_THRESH,
-    n_windows: int = GATE_N_WINDOWS,
-) -> tuple[bool, float, int | None]:
-    """W3/W4 snapshot convergence gate for a completed 2D metadynamics run.
+def weighted_pearson(x, y, w) -> float:
+    """Weighted Pearson correlation of ``x`` and ``y`` with weights ``w``."""
+    x = np.asarray(x, dtype=np.float64)
+    y = np.asarray(y, dtype=np.float64)
+    w = np.asarray(w, dtype=np.float64)
+    wsum = w.sum()
+    if wsum <= _TINY:
+        return float("nan")
+    mx = float(np.sum(w * x) / wsum)
+    my = float(np.sum(w * y) / wsum)
+    dx = x - mx
+    dy = y - my
+    cov = float(np.sum(w * dx * dy))
+    vx = float(np.sum(w * dx * dx))
+    vy = float(np.sum(w * dy * dy))
+    denom = np.sqrt(vx * vy)
+    if denom <= _TINY:
+        return float("nan")
+    return float(cov / denom)
 
-    Evaluation points are the accepted MCMC sample positions from time window
-    W4 (the last quarter of rounds by round index), not the particle positions.
-    The same fixed point set queries both the W3 and W4 bias-surface snapshots.
 
-    90% TW-mass selection:
-        Weight each W4 accepted sample j by exp(v_now_j / delta_T).  Samples
-        are sorted by weight descending; the prefix covering >= cum_frac of
-        total mass is kept.  The gate is applied to this subset only.
+def weighted_jaccard(a, b) -> float:
+    """Weighted Jaccard ``sum(min) / sum(max)`` of two nonnegative fields."""
+    a = np.asarray(a, dtype=np.float64)
+    b = np.asarray(b, dtype=np.float64)
+    denom = float(np.maximum(a, b).sum())
+    if denom <= _TINY:
+        return float("nan")
+    return float(np.minimum(a, b).sum() / denom)
 
-    Free-energy difference per sample:
-        gamma      = (kT + delta_T) / kT
-        dF_j       = (gamma / (gamma-1)) * |V_W4(lambda_j) - V_W3(lambda_j)|
 
-    Converged when dF_max = max(dF_j) < df_thresh over all in-scope samples.
+class ConvergenceMonitor:
+    """Incremental map-fidelity gate over per-round sample buckets.
 
-    Parameters
-    ----------
-    surface_result : LikelihoodSurface
-        Completed run result from _run_surface_cpu.  n_rounds must be >= n_windows.
-    cum_frac : float
-        TW-mass fraction to include (default GATE_CUM_FRAC = 0.90).
-    df_thresh : float
-        dF_max halt threshold in nats (default GATE_DF_THRESH = 2.0).
-    n_windows : int
-        Number of equal time windows (default GATE_N_WINDOWS = 4).
-
-    Returns
-    -------
-    (converged, dF_max, trigger_round) : (bool, float, int | None)
-        converged     - True iff dF_max < df_thresh.
-        dF_max        - maximum delta-F over in-scope W4 samples (nan if
-                        insufficient rounds or no accepted W4 samples).
-        trigger_round - snapshot index at which W4 starts (= w4_idx into
-                        bias_round_positions) when converged, else None.
+    ``add_round`` bins one round's samples into a fixed coarse grid.  ``check``
+    compares the last two non-overlapping windows and reports whether the map has
+    settled.
     """
-    sr = surface_result
-    n_rounds = sr.n_rounds
-    spr = sr.steps_per_round
-    n_chains = sr.n_chains
-    kT = sr.kT
-    delta_T = sr.delta_T
-    h = sr.h
 
-    w_len = max(1, n_rounds // n_windows)
-    w3_idx = 2 * w_len
-    w4_idx = 3 * w_len
+    def __init__(
+        self,
+        n_grid: int = GATE_N_GRID,
+        margin: float = GATE_GRID_MARGIN,
+        window_rounds: int = GATE_WINDOW_ROUNDS,
+        interior_thresh: float = GATE_INTERIOR_PEARSON,
+        footprint_thresh: float = GATE_FOOTPRINT_IOU,
+    ):
+        self.n_grid = int(n_grid)
+        lo, hi = -float(margin), 1.0 + float(margin)
+        self._edges = np.linspace(lo, hi, self.n_grid + 1)
+        self.window_rounds = int(window_rounds)
+        self.interior_thresh = float(interior_thresh)
+        self.footprint_thresh = float(footprint_thresh)
+        self._counts: list = []   # per-round flat count arrays
+        self._sums: list = []     # per-round flat sum(logL) arrays
 
-    if w4_idx >= n_rounds:
-        return False, float("nan"), None
+    @property
+    def n_cells(self) -> int:
+        return self.n_grid * self.n_grid
 
-    # W4 flat sample range: rounds [w4_idx, n_rounds)
-    spc = spr * n_chains
-    w4_start = w4_idx * spc
-    w4_end = n_rounds * spc
+    @property
+    def n_rounds_seen(self) -> int:
+        return len(self._counts)
 
-    if w4_end <= w4_start:
-        return False, float("nan"), None
+    def add_round(self, lam1, lam2, logL) -> None:
+        """Bin one round's samples into per-cell count and sum(logL)."""
+        lam1 = np.asarray(lam1, dtype=np.float64)
+        lam2 = np.asarray(lam2, dtype=np.float64)
+        logL = np.asarray(logL, dtype=np.float64)
+        ng = self.n_grid
+        i = np.digitize(lam1, self._edges) - 1
+        j = np.digitize(lam2, self._edges) - 1
+        inside = (i >= 0) & (i < ng) & (j >= 0) & (j < ng)
+        flat = i[inside] * ng + j[inside]
+        count = np.bincount(flat, minlength=self.n_cells).astype(np.float64)
+        s = np.bincount(flat, weights=logL[inside], minlength=self.n_cells)
+        self._counts.append(count)
+        self._sums.append(s)
 
-    lam1_w4 = sr.lambda1[w4_start:w4_end]
-    lam2_w4 = sr.lambda2[w4_start:w4_end]
-    v_now_w4 = sr.v_now[w4_start:w4_end]
-    acc_w4 = sr.accepted[w4_start:w4_end].astype(bool)
+    def _window(self, r_start: int, r_end: int):
+        """Summed (count, sum_logL) over rounds [r_start, r_end)."""
+        count = np.sum(self._counts[r_start:r_end], axis=0)
+        s = np.sum(self._sums[r_start:r_end], axis=0)
+        return count, s
 
-    if not acc_w4.any():
-        return False, float("nan"), None
+    def check(self) -> tuple[bool, float, float]:
+        """Return (converged, interior_pearson, footprint_jaccard).
 
-    lam1_acc = lam1_w4[acc_w4]
-    lam2_acc = lam2_w4[acc_w4]
-    v_now_acc = v_now_w4[acc_w4].astype(np.float64)
-
-    # 90% TW-mass selection: rank by exp(v_now/delta_T) descending.
-    # MH acceptance is beta*(logL_new-logL_curr) - (V_new-V_curr)/delta_T,
-    # so the stationary distribution is pi(x) ∝ exp(logL - V/delta_T).
-    # The TP weight to recover exp(logL) is exp(V/delta_T), not exp(V/kT).
-    # Subtract max before exp to avoid overflow (cancels in normalization).
-    _log_tw = v_now_acc / (delta_T + 1e-300)
-    _log_tw = _log_tw - _log_tw.max()
-    tw_w = np.exp(_log_tw)
-    total = tw_w.sum()
-    if total == 0.0:
-        return False, float("nan"), None
-
-    order = np.argsort(tw_w)[::-1]
-    cumsum = np.cumsum(tw_w[order]) / total
-    n_keep = int(np.searchsorted(cumsum, cum_frac)) + 1
-    sel = order[:n_keep]
-
-    pts = np.stack([lam1_acc[sel], lam2_acc[sel]], axis=1)
-
-    # Reconstruct bias surfaces from W3 and W4 snapshots
-    kps_w3 = KernelParticleSurface(sr.bias_round_positions[w3_idx].copy(), h)
-    kps_w3._weights[:] = sr.bias_round_weights[w3_idx]
-
-    kps_w4 = KernelParticleSurface(sr.bias_round_positions[w4_idx].copy(), h)
-    kps_w4._weights[:] = sr.bias_round_weights[w4_idx]
-
-    # gamma = (kT + delta_T) / kT;  scale factor = gamma / (gamma - 1)
-    gamma = (kT + delta_T) / kT
-    gamma_ratio = gamma / (gamma - 1.0)
-
-    V_w3 = kps_w3.evaluate_batch(pts)
-    V_w4 = kps_w4.evaluate_batch(pts)
-    dF = gamma_ratio * np.abs(V_w4 - V_w3)
-    dF_max = float(np.max(dF))
-
-    converged = dF_max < df_thresh
-    trigger_round = w4_idx if converged else None
-    return converged, dF_max, trigger_round
+        The result is (False, nan, nan) until at least two full windows exist.
+        """
+        w = self.window_rounds
+        n = len(self._counts)
+        if n < 2 * w:
+            return False, float("nan"), float("nan")
+        c_b, s_b = self._window(n - w, n)           # the latest window
+        c_a, s_a = self._window(n - 2 * w, n - w)   # the preceding window
+        footprint = weighted_jaccard(c_a, c_b)
+        both = (c_a > 0) & (c_b > 0)
+        if np.count_nonzero(both) < 2:
+            return False, float("nan"), footprint
+        mean_a = s_a[both] / c_a[both]
+        mean_b = s_b[both] / c_b[both]
+        w_cell = np.minimum(c_a[both], c_b[both])
+        interior = weighted_pearson(mean_a, mean_b, w_cell)
+        converged = bool(
+            np.isfinite(interior)
+            and interior >= self.interior_thresh
+            and np.isfinite(footprint)
+            and footprint >= self.footprint_thresh
+        )
+        return converged, interior, footprint
 
 
-def convergence_stats_2d(
-    surface_result: LikelihoodSurface,
-    cum_frac: float = GATE_CUM_FRAC,
-    df_thresh: float = GATE_DF_THRESH,
-    n_windows: int = GATE_N_WINDOWS,
+def map_fidelity(
+    surface,
+    n_grid: int = GATE_N_GRID,
+    margin: float = GATE_GRID_MARGIN,
+    window_rounds: int = GATE_WINDOW_ROUNDS,
+    interior_thresh: float = GATE_INTERIOR_PEARSON,
+    footprint_thresh: float = GATE_FOOTPRINT_IOU,
 ) -> dict:
-    """Extended diagnostics for a completed 2D metadynamics run.
+    """Replay the monitor on a completed surface and return the final metrics.
 
-    Computes the per-window dF_max trace (all adjacent window pairs), the
-    active particle count at the final snapshot, and an analytic estimate of
-    how many additional rounds the run would need to pass the convergence gate.
-
-    The rounds-to-convergence estimate uses the W3/W4 growth rate at the
-    worst evaluation point to fit the well-tempered ODE
-    dV/dr = C * exp(-V/delta_T).  Solving gives:
-
-        rounds_more = (delta_T / C) * (exp(V_conv/delta_T) - exp(V_end/delta_T))
-
-    where V_conv = delta_T * ln(w_len * C / V_target_dV) and
-    V_target_dV = df_thresh / gamma_ratio.
-
-    Returns
-    -------
-    dict with keys:
-        dF_trace           - list of n_windows-1 floats, dF_max for each
-                             adjacent window pair (W0/W1, W1/W2, W2/W3,
-                             W3/W4); None entries when data are unavailable.
-        n_active_particles - int, particles with weight > 0 at final snapshot.
-        n_particles        - int, total particle count.
-        rounds_to_converge - int or None; estimated additional rounds needed.
-                             0 if the run has already passed convergence
-                             (V_end >= V_conv).  None if the estimate cannot
-                             be computed (zero growth rate or no W4 samples).
+    Splits the stored samples by round, feeds them to a ``ConvergenceMonitor``,
+    and returns the last check as ``{converged, interior, footprint}``.
     """
-    sr = surface_result
-    n_rounds = sr.n_rounds
-    spr = sr.steps_per_round
-    n_chains = sr.n_chains
-    kT = sr.kT
-    delta_T = sr.delta_T
-    h = sr.h
-    spc = spr * n_chains
-
-    w_len = max(1, n_rounds // n_windows)
-    gamma = (kT + delta_T) / kT
-    gamma_ratio = gamma / (gamma - 1.0)
-
-    def _tw_sel(s_start: int, s_end: int) -> "tuple[np.ndarray, np.ndarray, np.ndarray] | None":
-        """Return (lam1_sel, lam2_sel, v_now_sel) for TW-selected accepted samples."""
-        if s_end <= s_start:
-            return None
-        acc = sr.accepted[s_start:s_end].astype(bool)
-        if not acc.any():
-            return None
-        lam1 = sr.lambda1[s_start:s_end][acc]
-        lam2 = sr.lambda2[s_start:s_end][acc]
-        vn = sr.v_now[s_start:s_end][acc].astype(np.float64)
-        _log_tw = vn / (delta_T + 1e-300)
-        _log_tw -= _log_tw.max()
-        tw_w = np.exp(_log_tw)
-        total = tw_w.sum()
-        if total == 0.0:
-            return None
-        order = np.argsort(tw_w)[::-1]
-        cs = np.cumsum(tw_w[order]) / total
-        n_keep = int(np.searchsorted(cs, cum_frac)) + 1
-        sel = order[:n_keep]
-        return lam1[sel], lam2[sel], vn[sel]
-
-    def _kps(w_idx: int) -> KernelParticleSurface:
-        kps = KernelParticleSurface(sr.bias_round_positions[w_idx].copy(), h)
-        kps._weights[:] = sr.bias_round_weights[w_idx]
-        return kps
-
-    # Per-window dF_max trace.
-    dF_trace: list = []
-    for wi in range(n_windows - 1):
-        snap_i = wi * w_len
-        snap_j = (wi + 1) * w_len
-        s_start = snap_j * spc
-        s_end = min((wi + 2) * w_len, n_rounds) * spc
-        result = _tw_sel(s_start, s_end)
-        if result is None:
-            dF_trace.append(None)
-            continue
-        l1, l2, _ = result
-        pts = np.stack([l1, l2], axis=1)
-        V_i = _kps(snap_i).evaluate_batch(pts)
-        V_j = _kps(snap_j).evaluate_batch(pts)
-        dF_trace.append(float(np.max(gamma_ratio * np.abs(V_j - V_i))))
-
-    # Active particle count at the final snapshot (index n_rounds).
-    n_particles = int(sr.bias_round_weights[0].shape[0])
-    n_active = int(np.sum(sr.bias_round_weights[n_rounds] > 0))
-
-    # Rounds-to-convergence estimate from W3/W4 growth rate at worst point.
-    rounds_to_converge: "int | None" = None
-    w3_idx = 2 * w_len
-    w4_idx = 3 * w_len
-    if w4_idx < n_rounds:
-        result = _tw_sel(w4_idx * spc, n_rounds * spc)
-        if result is not None:
-            l1, l2, _ = result
-            pts = np.stack([l1, l2], axis=1)
-            kps_w3 = _kps(w3_idx)
-            kps_w4 = _kps(w4_idx)
-            V_w3 = kps_w3.evaluate_batch(pts)
-            V_w4 = kps_w4.evaluate_batch(pts)
-            dF_vals = gamma_ratio * np.abs(V_w4 - V_w3)
-            worst = int(np.argmax(dF_vals))
-
-            kps_end = _kps(n_rounds)
-            V_end_worst = float(kps_end.evaluate_batch(pts[worst : worst + 1]).item())
-
-            growth_rate = (float(V_w4[worst]) - float(V_w3[worst])) / w_len
-            if growth_rate > 0.0:
-                C = growth_rate / np.exp(-float(V_w4[worst]) / delta_T)
-                V_target_dV = df_thresh / gamma_ratio
-                V_conv = delta_T * np.log(w_len * C / V_target_dV)
-                if V_end_worst >= V_conv:
-                    rounds_to_converge = 0
-                else:
-                    rounds_to_converge = int(np.ceil(
-                        (delta_T / C)
-                        * (np.exp(V_conv / delta_T) - np.exp(V_end_worst / delta_T))
-                    ))
-            else:
-                rounds_to_converge = 0
-
-    return {
-        "dF_trace": dF_trace,
-        "n_active_particles": n_active,
-        "n_particles": n_particles,
-        "rounds_to_converge": rounds_to_converge,
-    }
+    mon = ConvergenceMonitor(
+        n_grid, margin, window_rounds, interior_thresh, footprint_thresh
+    )
+    n_rounds = int(surface.n_rounds)
+    spc = int(surface.steps_per_round) * int(surface.n_chains)
+    lam1 = np.asarray(surface.lambda1)
+    lam2 = np.asarray(surface.lambda2)
+    logL = np.asarray(surface.logL)
+    conv, interior, footprint = False, float("nan"), float("nan")
+    for r in range(n_rounds):
+        s0, s1 = r * spc, (r + 1) * spc
+        mon.add_round(lam1[s0:s1], lam2[s0:s1], logL[s0:s1])
+        conv, interior, footprint = mon.check()
+    return {"converged": conv, "interior": interior, "footprint": footprint}

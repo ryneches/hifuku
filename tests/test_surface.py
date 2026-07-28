@@ -340,7 +340,7 @@ def _seeded_surface(setup, n_max=16, n_probe=10, seed=7):
 
 
 def _run_one(setup, n_chains=2, n_rounds=2, steps_per_round=2, n_max=16, seed=7,
-             gene_idx=0, warm_logL=None):
+             gene_idx=0, warm_logL=None, force_full_run=False):
     """Run _run_surface_cpu for one gene and return (result, kps)."""
     kps, probe = _seeded_surface(setup, n_max=n_max, seed=seed)
     alns = [setup["aln1"], setup["aln2"], setup["aln3"]]
@@ -358,6 +358,7 @@ def _run_one(setup, n_chains=2, n_rounds=2, steps_per_round=2, n_max=16, seed=7,
         seed=seed + 1,
         kT=1.0, delta_T=4.0, w=1.0,
         warm_logL=warm_logL,
+        force_full_run=force_full_run,
     )
     return result, kps_k
 
@@ -430,6 +431,51 @@ class TestRunSurfaceCPU:
         assert result.n_samples == 2 * 4 * 3
         assert np.all(np.isfinite(result.logL))
         assert np.any(result.bias_round_weights[-1] != 0.0)
+
+    def test_auto_halt_truncates_on_convergence(self, three_gene_setup, monkeypatch):
+        import hifuku.convergence2d as c2d
+
+        class _AlwaysConverge:
+            def __init__(self, *a, **k):
+                pass
+
+            def add_round(self, *a):
+                pass
+
+            def check(self):
+                return (True, 1.0, 1.0)
+
+        monkeypatch.setattr(c2d, "ConvergenceMonitor", _AlwaysConverge)
+        result, _ = _run_one(
+            three_gene_setup, n_chains=2, n_rounds=6, steps_per_round=2
+        )
+        assert result.converged
+        assert result.halt_round == 0            # first round already converged
+        assert result.n_rounds == 1              # halted after one round
+        assert result.n_samples == 2 * 1 * 2     # arrays truncated
+        assert result.bias_round_positions.shape[0] == 2   # rounds_run + 1
+        assert len(result.interior_trace) == 1
+
+    def test_force_full_run_disables_halt(self, three_gene_setup, monkeypatch):
+        import hifuku.convergence2d as c2d
+
+        class _AlwaysConverge:
+            def __init__(self, *a, **k):
+                pass
+
+            def add_round(self, *a):
+                pass
+
+            def check(self):
+                return (True, 1.0, 1.0)
+
+        monkeypatch.setattr(c2d, "ConvergenceMonitor", _AlwaysConverge)
+        result, _ = _run_one(
+            three_gene_setup, n_chains=2, n_rounds=4, steps_per_round=2,
+            force_full_run=True,
+        )
+        assert result.n_rounds == 4              # ran the full request
+        assert result.halt_round == -1
 
     def test_levy_jump_reaches_wasteland(self, three_gene_setup):
         # Repeated Levy jumps from a near-optimal anchor reach lower-likelihood
