@@ -11,14 +11,14 @@ Kuhner-Felsenstein 1994), which is the current TreeMetric implementation.
 Code outside the CBS helper ``_cbs_dist_quality`` must not assume CBS; it talks
 to distance and quality scalars, not to CBS internals.
 
-Part 1 - anchor geometry (Step A2):
+Part 1 - anchor geometry:
   _cbs_dist_quality   private CBS distance + B_frac helper
   compute_anchor_distances   3x3 pairwise (distance, quality) matrices
   embed_anchor_triangle      law-of-cosines triangle embedding
   triangle_quality           Q = lambda_min / lambda_max of anchor covariance
   validate_anchors           full validation pipeline (metric sat., chartability, Q)
 
-Part 2 - barycentric solve + TreeMetric protocol (Step A3):
+Part 2 - barycentric solve + TreeMetric protocol:
   TreeMetric          Protocol: (HifukuTree, HifukuTree) -> (float, float)
   CBSMetric           CBS implementation of TreeMetric
   AnchorTriangle      dataclass holding P1,P2,P3 and the three anchors
@@ -347,7 +347,7 @@ def validate_anchors(
 
 
 # ---------------------------------------------------------------------------
-# Part 2 - TreeMetric protocol (Step A3)
+# Part 2 - TreeMetric protocol
 
 @runtime_checkable
 class TreeMetric(Protocol):
@@ -361,7 +361,7 @@ class TreeMetric(Protocol):
     metric has lost resolution; distinct from substitution saturation).
 
     Only the CBS concrete implementation (CBSMetric below) is provided in
-    Phase 7.  Code outside the CBS module must not assume CBS internals.
+    the CBS module.  Code outside it must not assume CBS internals.
     """
 
     def __call__(
@@ -403,7 +403,7 @@ class CBSMetric:
 
 
 # ---------------------------------------------------------------------------
-# Part 2 - AnchorTriangle and barycentric solve (Step A3)
+# Part 2 - AnchorTriangle and barycentric solve
 
 @dataclass
 class AnchorTriangle:
@@ -463,7 +463,7 @@ def barycentric(
     residual c = f_1(X) = f_2(X) = f_3(X) satisfies c = -z^2, where z is the
     distance of the true tree position from the anchor plane.  When the three
     distances si are planar-consistent, z ~ 0.  When the query lies off the
-    plane (the 2D CV is lossy there), z > 0.  No code in Phase 7 may branch
+    plane (the 2D CV is lossy there), z > 0.  No code in the loop may branch
     on z; it is stored as a diagnostic only.
 
     Geometric dilution of precision (GDOP): the reliability of the in-plane
@@ -489,7 +489,7 @@ def barycentric(
         the triangle have all lambda_i >= 0; trees outside have at least one
         lambda_i < 0.
         ``z >= 0`` is the out-of-plane residual (measure-only, no code may
-        branch on it in Phase 7).
+        branch on it in the loop).
     """
     P1, P2, P3 = triangle.P1, triangle.P2, triangle.P3
 
@@ -533,7 +533,7 @@ def gdop(X: np.ndarray, triangle: AnchorTriangle) -> float:
       - GDOP measures how weakly the in-plane position is constrained by
         the three anchor distances.
 
-    No code may branch on GDOP in Phase 7; it is a measure-only diagnostic.
+    No code may branch on GDOP in the loop.  It is a measure-only diagnostic.
     Ref: parkinson1996gdop (GDOP definition and navigation context).
 
     Parameters

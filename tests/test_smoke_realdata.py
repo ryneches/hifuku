@@ -1,5 +1,5 @@
 """
-Step E1: Real-data smoke test for the 2D surface pipeline.
+Real-data smoke test for the 2D surface pipeline.
 
 Uses three protein alignments from Phylome205 that share an identical 80-taxon
 namespace:
@@ -8,7 +8,7 @@ namespace:
   translation             / Phy0002N5C_CANAL  (80 taxa, ~80 AA sites)
   filamentous_growth      / Phy0002M28_CANAL  (80 taxa, ~80 AA sites)
 
-Sanity checks (all must pass for Phase E gate):
+Sanity checks (all must pass):
   1. Anchor validation (validate_anchors) completes without error.
   2. B_frac metric quality >= B_FRAC_THRESHOLD for all three anchor pairs.
   3. Triangle quality Q >= ANCHOR_Q_MIN.

@@ -1,6 +1,5 @@
 """
-Tests for the 'hifuku surface' and 'hifuku inspect' CLI subcommands
-(Steps C2 and C3).
+Tests for the 'hifuku surface' and 'hifuku inspect' CLI subcommands.
 
 Uses the same four-taxon FASTA fixtures as test_save_surface.py.
 All runs use minimal params (1 chain, 2 rounds, 3 steps, 4 probe steps,
@@ -273,7 +272,7 @@ class TestSurfaceCLI:
 
 
 # ---------------------------------------------------------------------------
-# inspect tests for 2D surface files (Step C3)
+# inspect tests for 2D surface files
 
 @pytest.fixture(scope="module")
 def surface_h5(fasta_dir, tmp_path_factory):

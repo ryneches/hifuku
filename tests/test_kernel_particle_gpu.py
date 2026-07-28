@@ -1,5 +1,5 @@
 """
-Tests for GPU kernel particle evaluation (Step D2).
+Tests for GPU kernel particle evaluation.
 
 Oracle: KernelParticleSurface.evaluate / evaluate_batch (CPU float64).
 GPU: evaluate_device via evaluate_batch_kernel (float32 positions/weights).

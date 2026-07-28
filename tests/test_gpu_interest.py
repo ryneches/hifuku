@@ -1,4 +1,4 @@
-"""Parity of the GPU interest-state and mode device functions (Step E3a)."""
+"""Parity of the GPU interest-state and mode device functions."""
 
 import numpy as np
 import pytest

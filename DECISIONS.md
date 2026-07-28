@@ -1134,3 +1134,21 @@ Existing constants reused by the 2D path without modification: `GATE_CUM_FRAC`,
   is computed offline from the stored surface.  Wiring the in-loop monitor and auto-halt into
   the GPU loop is deferred to Phase F.
 - **Tests:** 928 pass.  No new SymPy.
+
+## D-055 - Retire superseded code and scrub scaffolding names (Step F1)
+
+- **Deleted retired constants:** `BIAS_DEADBAND_QUANTILE` and `BIAS_DEAD_WEIGHT_FRAC` (the old
+  dormant-particle redistribution), `INTEREST_N_ELEVATION_BANDS` (superseded by the adaptive
+  band count), and `MODE_TELEPORT_MOVES` (superseded by the Levy jump), with their docstrings
+  and the now-unused `gpu_surface` import.
+- **Scrubbed construction-scaffolding labels** from code, comments, and docstrings: the
+  "Phase 8" and "Phase 7" section and docstring headers in `constants.py`, the "Step A2/A3" and
+  "Phase 7" references in `anchor_triangle.py`, the step IDs in `surface.py` and the test
+  docstrings, and the "for Phase 1" warmup wording.  The kernel "Phase 1-5" comments stay: they
+  name the kernel's five runtime execution stages, not a construction phase.
+- **Renamed files:** `tests/test_phase8_constants.py` to `tests/test_engine_constants.py` and
+  `tests/test_smoke_e1.py` to `tests/test_smoke_realdata.py`.
+- **Scope:** the 1D metadynamics system's internal structure is unchanged; F1 touched only the
+  overlapping retired constants.  The deferred GPU in-loop auto-halt is a later Phase F item.
+- **Tests:** 928 pass.  No reference to any deleted constant or scaffolding label remains in
+  `src/` (except the algorithmic kernel phases).

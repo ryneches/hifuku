@@ -1,9 +1,11 @@
 """
-surface.py - CPU 2D collective-variable (2D-CV) metadynamics surface.
+surface.py - 2D collective-variable (2D-CV) metadynamics surface.
 
-Step B2: ProbeResult dataclass and probe_and_seed.
-Step B3: LikelihoodSurface dataclass, _run_surface_cpu, run_surface.
-Step C1: save_surface, load_surface (HDF5 schema v7).
+Contents:
+  - ProbeResult and probe_and_seed: the unbiased warmup probe.
+  - LikelihoodSurface, _run_surface_cpu, _run_surface_gpu, run_surface: the CPU
+    and GPU walker loops that map one MSA in the anchor-triangle chart.
+  - save_surface, load_surface: HDF5 serialization.
 """
 
 from __future__ import annotations
@@ -266,7 +268,7 @@ def probe_and_seed(
 
 
 # ---------------------------------------------------------------------------
-# Step B3 - LikelihoodSurface dataclass and CPU 2D metadynamics loop
+# LikelihoodSurface dataclass and CPU 2D metadynamics loop
 #
 # Architecture note: there are two independent concerns here.
 #
@@ -1313,7 +1315,7 @@ def run_surface(
 
 
 # ---------------------------------------------------------------------------
-# Step C1 - HDF5 schema v7 save / load
+# HDF5 schema save / load
 
 def _provenance_v7() -> dict:
     try:
@@ -1379,7 +1381,7 @@ def save_surface(
     ----------
     surfaces : list[LikelihoodSurface]
         One surface per gene; surfaces[k] pairs with gene_labels[k] and
-        alignment_paths[k].  Current Phase 7 always produces one triplet
+        alignment_paths[k].  The current schema always produces one triplet
         covering all three genes (gene_indices = [0, 1, 2]).
     alignment_paths : list[str | Path | None]
         File path for each alignment (for provenance).  Pass None for a gene
@@ -1451,7 +1453,7 @@ def save_surface(
         tj.attrs["gene_indices"] = np.array([0, 1, 2], dtype=np.int32)
 
         # One surface per gene stored as separate sample arrays under the triplet.
-        # Phase 7 runs one surface per gene; the triplet holds three genes,
+        # One surface per gene; the triplet holds the genes,
         # and each gene's samples are stored in triplets/0/genes/{k}/.
         for k, surf in enumerate(surfaces):
             sg = tj.create_group(f"genes/{k}/samples")

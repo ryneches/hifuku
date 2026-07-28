@@ -103,3 +103,8 @@ describe only what is current.
 ### Removed
 - The `dF`-at-deepest-well convergence gate (`convergence2d.converged_2d`),
   `convergence_stats_2d`, and the rounds-to-converge estimate.
+- The retired constants `BIAS_DEADBAND_QUANTILE`, `BIAS_DEAD_WEIGHT_FRAC`,
+  `INTEREST_N_ELEVATION_BANDS`, and `MODE_TELEPORT_MOVES`, and the construction-scaffolding
+  labels (phase and step IDs) from code, comments, and docstrings. `tests/test_phase8_constants.py`
+  is renamed `tests/test_engine_constants.py` and `tests/test_smoke_e1.py` is renamed
+  `tests/test_smoke_realdata.py`.

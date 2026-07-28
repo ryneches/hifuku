@@ -1,6 +1,6 @@
 """
 Tests for GPU 2D metadynamics surface: _precompute_triangle_arrays,
-_run_surface_gpu, and run_surface device dispatch (Step D3).
+_run_surface_gpu, and run_surface device dispatch.
 
 Strategy (gate D):
   Because the GPU uses xorshift128+ and the CPU uses NumPy's PCG-64,
@@ -482,7 +482,7 @@ class TestRunSurfaceDispatch:
 
 
 # ---------------------------------------------------------------------------
-# TestGPUCPUParity — statistical behavior parity (Step E3b)
+# TestGPUCPUParity — statistical behavior parity
 
 @cuda_required
 class TestGPUCPUParity:
@@ -506,7 +506,7 @@ class TestGPUCPUParity:
         assert gpu_cov > 0.01 and cpu_cov > 0.01          # both explore the chart
         assert 0.15 < gpu_cov / cpu_cov < 6.5             # comparable within a broad factor
 
-    # --- Full-loop parity (Step E4) ---
+    # --- Full-loop parity ---
 
     def _run_pair(self, setup, **kw):
         common = dict(

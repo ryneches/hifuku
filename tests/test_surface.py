@@ -1,5 +1,5 @@
 """
-Tests for surface.py Step B2: ProbeResult dataclass and probe_and_seed.
+Tests for surface.py: ProbeResult, probe_and_seed, and the CPU surface loop.
 
 Fixture topology design:
   Gene 1: (AB)(CD) - A/B close, C/D close

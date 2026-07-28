@@ -312,7 +312,7 @@ _BETA_PROBE : float = 0.10
     Used in: gpu_metadynamics.py (_derive_warmup_schedule, probe loop).
 
 _BETA_FLOOR : float = 0.05
-    Minimum beta that _derive_warmup_schedule will return for Phase 1.
+    Minimum beta that _derive_warmup_schedule will return during warmup.
     Keeping it at or below _BETA_PROBE avoids a discontinuity at the
     probe-to-warmup transition.
     Used in: gpu_metadynamics.py (_derive_warmup_schedule).
@@ -394,23 +394,12 @@ BIAS_MEMBRANE_TENSION : float = 2.0
     Ref: barducci2008welltempered (sigma choice guidance).
     Ref: monaghan1992sph (SPH cubic smoothing kernel W and support radius).
 
-BIAS_DEAD_WEIGHT_FRAC : float = 1e-3
-    Threshold for dormant-particle redistribution, as a fraction of the current
-    maximum particle weight.  After each deposit round, any particle whose
-    weight is below BIAS_DEAD_WEIGHT_FRAC * max_weight is treated as dormant:
-    its weight is zeroed and its position is reassigned to a current-round
-    chain sample position so it can receive deposits in subsequent rounds.
-    This prevents particles that drifted to regions never revisited by chains
-    from permanently holding weight budget that contributes nothing to the bias
-    surface.  A value of 1e-3 redistributes the bottom 0.1 percent of the
-    weight distribution each round; 1e-2 redistributes the bottom 1 percent.
-    Used in: surface.py (_run_surface_gpu redistribution step).
-
 DEFAULT_N_PARTICLES : int = 256
     Fixed particle budget N_max for the kernel particle bias surface.  All
     N_max particles are seeded from the probe cloud at initialization (weights
-    zero); the budget never changes during a run (no growth phase).  Deposits
-    reclaim the flattest particle and reinsert at the deposit location.
+    zero); the budget never changes during a run.  A deposit scatters its weight
+    onto fixed particles by kernel proximity; field-preserving migration
+    redistributes particles between rounds.
     The GPU hash table size is derived automatically as the next power of 2
     >= 2 * N_max (load factor <= 0.5).
     Used in: kernel_particle.py, surface.py.
@@ -443,7 +432,7 @@ ANCHOR_Q_MIN : float = 0.05
     Ref: parkinson1996gdop (GDOP, geometric dilution of precision in navigation).
 
 ---------------------------------------------------------------------
-Phase 8: field-preserving migration (SPH adaptive mesh)
+Field-preserving migration (SPH adaptive mesh)
 ---------------------------------------------------------------------
 
 BIAS_MONITOR_CURVATURE_WEIGHT : float = 0.1
@@ -457,14 +446,6 @@ BIAS_MONITOR_CURVATURE_WEIGHT : float = 0.1
     Used in: kernel_particle.py.
     Ref: berger1989amr (adaptive mesh refinement).
     Ref: huang2011movingmesh (equidistribution, monitor function).
-
-BIAS_DEADBAND_QUANTILE : float = 0.1
-    Deadband dial for migration, as a quantile of the live monitor distribution.
-    Reclaim candidates are the bottom BIAS_DEADBAND_QUANTILE of particles by
-    monitor.  Insert targets are the top BIAS_DEADBAND_QUANTILE.  The middle band
-    is the deadband, and migration does not change it.  The gap stops a region
-    from switching repeatedly between coarsen and refine.
-    Used in: kernel_particle.py.
 
 BIAS_MIGRATION_INTERVAL : int = 5
     Run the migration phase once every BIAS_MIGRATION_INTERVAL deposit rounds.
@@ -500,7 +481,7 @@ BIAS_MIGRATION_DEFICIT_RATIO : float = 3.0
     Ref: berger1989amr (refine where the error indicator is largest).
 
 ---------------------------------------------------------------------
-Phase 8: reserve queue (deposits outside particle range)
+Reserve queue (deposits outside particle range)
 ---------------------------------------------------------------------
 
 BIAS_RESERVE_TARGET : int = 32
@@ -515,14 +496,8 @@ BIAS_RESERVE_TARGET : int = 32
     Ref: vacondio2013splitmerge (variable-resolution particle management).
 
 ---------------------------------------------------------------------
-Phase 8: interest-state exploration kernel (provisional, refined in Phase C)
+Interest-state exploration kernel
 ---------------------------------------------------------------------
-
-INTEREST_N_ELEVATION_BANDS : int = 3
-    Number of elevation bands the mode controller uses to pick a move mode: low,
-    mid, and near a local extremum.  The band edges come from the per-gene
-    log-likelihood reference at runtime, not from this constant.
-    Used in: surface.py.
 
 INTEREST_STAGNATION_PATIENCE : int = 20
     Number of walker steps without a change in log-likelihood before the
@@ -631,10 +606,6 @@ MODE_QUANTILE_EXTREMUM : float = 2.0 / 3.0
     extremum modes.
     Used in: modes.py.
 
-MODE_TELEPORT_MOVES : int = 5
-    Number of chained topology moves in the teleport reset.  Phase C3 replaces the
-    teleport with a heavy-tailed jump.
-    Used in: modes.py.
 """
 
 # ---- CUDA kernel layout ----
@@ -694,7 +665,7 @@ GATE_DF_THRESH: float = 2.0
 GATE_N_WINDOWS: int = 4
 GATE_N_CONSEC: int = 3
 GATE_MIN_CT: int = 5
-# 2D map-fidelity gate (Phase D)
+# 2D map-fidelity gate
 GATE_INTERIOR_PEARSON: float = 0.9
 GATE_FOOTPRINT_IOU: float = 0.9
 GATE_WINDOW_ROUNDS: int = 5
@@ -731,10 +702,6 @@ _S_MAX_PROBE_FACTOR: float = 3.0
 
 # ---- 2D CV: kernel particle bias surface ----
 BIAS_MEMBRANE_TENSION: float = 2.0
-# Retired in Phase 8. The field-preserving migration (BIAS_DEADBAND_QUANTILE plus
-# reclaim-and-insert) replaces dormant-particle redistribution. Remove this constant
-# when its surface.py caller is deleted in Phase B or F.
-BIAS_DEAD_WEIGHT_FRAC: float = 1e-3
 DEFAULT_N_PARTICLES: int = 256
 
 # ---- 2D CV: anchor validation thresholds ----
@@ -746,19 +713,17 @@ DEFAULT_MOVIE_N_GRID: int = 64   # grid resolution for the analysis2d 2D rendere
 CACHE_SNAP_STRIDE: int = 10      # store V_grid every N rounds in the postprocess cache
 DEFAULT_ELEVATION_QUANTILE: float = 0.9  # per-cell logL quantile for elevation_map (1.0 = strict max)
 
-# ---- Phase 8: field-preserving migration (SPH adaptive mesh) ----
+# ---- Field-preserving migration (SPH adaptive mesh) ----
 BIAS_MONITOR_CURVATURE_WEIGHT: float = 0.1
-BIAS_DEADBAND_QUANTILE: float = 0.1
 BIAS_MIGRATION_INTERVAL: int = 5
 BIAS_MIGRATION_COOLDOWN: int = 2
 BIAS_SPLIT_OFFSET_FRAC: float = 0.25
 BIAS_MIGRATION_DEFICIT_RATIO: float = 3.0
 
-# ---- Phase 8: reserve queue (deposits outside particle range) ----
+# ---- Reserve queue (deposits outside particle range) ----
 BIAS_RESERVE_TARGET: int = 32
 
-# ---- Phase 8: interest-state exploration kernel (provisional, refined in Phase C) ----
-INTEREST_N_ELEVATION_BANDS: int = 3  # superseded by the adaptive band count; remove in F1
+# ---- Interest-state exploration kernel ----
 INTEREST_STAGNATION_PATIENCE: int = 20
 INTEREST_LEVY_MU: float = 2.0
 INTEREST_LEVY_MAX_MOVES: int = 50
@@ -772,7 +737,7 @@ INTEREST_GRADIENT_EMA: float = 0.3
 INTEREST_BAND_RECOMPUTE_INTERVAL: int = 1
 INTEREST_SIGMA_FLOOR: float = 1.0
 
-# ---- Phase 8: mode controller (Phase C) ----
+# ---- Mode controller ----
 MODE_RAMBLE_BETA: float = 0.3
 MODE_BASIN_STEP_SCALE: float = 3.0
 MODE_EXTREMUM_STEP_SCALE: float = 0.3
@@ -783,4 +748,3 @@ MODE_TOPO_SPR_FRAC: float = 0.3
 MODE_BRANCH_SLIDE_FRAC: float = 0.9
 MODE_QUANTILE_BASIN: float = 1.0 / 3.0
 MODE_QUANTILE_EXTREMUM: float = 2.0 / 3.0
-MODE_TELEPORT_MOVES: int = 5  # superseded by the Levy jump; remove in F1

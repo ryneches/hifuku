@@ -1,5 +1,5 @@
 """
-Tests for surface.py Step C1: save_surface / load_surface (HDF5 schema v7).
+Tests for surface.py save_surface / load_surface (HDF5 schema).
 
 Uses the same four-taxon fixture topology as test_surface.py but builds a
 minimal LikelihoodSurface stub directly (no full metadynamics run) to keep the
