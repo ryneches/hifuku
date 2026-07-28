@@ -642,8 +642,14 @@ BIAS_MIGRATION_DEFICIT_RATIO: float = 3.0
 BIAS_RESERVE_TARGET: int = 32
 
 # ---- Phase 8: interest-state exploration kernel (provisional, refined in Phase C) ----
-INTEREST_N_ELEVATION_BANDS: int = 3
+INTEREST_N_ELEVATION_BANDS: int = 3  # superseded by the adaptive band count; remove in F1
 INTEREST_STAGNATION_PATIENCE: int = 20
 INTEREST_LEVY_ALPHA: float = 1.5
 INTEREST_CONTOUR_FRAC: float = 0.25
 INTEREST_LOWZ_WEIGHT: float = 0.1
+INTEREST_N_BANDS_MIN: int = 2
+INTEREST_N_BANDS_MAX: int = 8
+INTEREST_BAND_RAMP_CAP: float = 0.7
+INTEREST_STD_WINDOW: int = 50
+INTEREST_GRADIENT_EMA: float = 0.3
+INTEREST_BAND_RECOMPUTE_INTERVAL: int = 1

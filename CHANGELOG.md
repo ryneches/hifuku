@@ -30,6 +30,14 @@ describe only what is current.
   surface run.
 - Reserve-queue void handling: a deposit into an empty region places a particle at the
   deposit point from a reserve of free slots, and migration refills the reserve.
+- The interest-state module (`interest.py`): adaptive equal-occupancy elevation bands
+  (`ElevationBands`) and the per-walker interest state (`InterestState`) for the exploration
+  kernel. The band count and steering coefficient adapt to the landscape from a whole-run
+  over per-walker variance ratio, and the bands warm-start from probe trees.
+- The adaptive-band constants in `constants.py`: `INTEREST_N_BANDS_MIN`,
+  `INTEREST_N_BANDS_MAX`, `INTEREST_BAND_RAMP_CAP`, `INTEREST_STD_WINDOW`,
+  `INTEREST_GRADIENT_EMA`, and `INTEREST_BAND_RECOMPUTE_INTERVAL`. `INTEREST_N_ELEVATION_BANDS`
+  is superseded by the adaptive band count.
 
 ### Changed
 - The bias-derived `analysis2d` renderers are renamed to exploration-diagnostic names:

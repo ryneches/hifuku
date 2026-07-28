@@ -450,6 +450,17 @@ no detailed balance.
 - **Interest state** (a small per-walker feature vector): elevation band, projection
   fidelity `z`, local `logL` gradient magnitude, and a stagnation counter. A mode
   controller maps state to move mode.
+- **Elevation bands are adaptive and equal-occupancy** (`ElevationBands` in `interest.py`).
+  The band edges are quantiles of the current walker `logL`, so each band holds an equal
+  number of walkers and the top and bottom bands are open on their outer sides. A newly
+  found best tree simply extends the top band; there is no boundary-shifting event to
+  disturb ongoing exploration, and a lone wasteland tree only lands in the bottom band. The
+  band count and a banding coefficient both grow with the ratio of the whole-run `logL`
+  spread to the median per-walker spread, so the steering strengthens only as elevation
+  structure appears. The coefficient caps below 1, so the bands guide but never trap. The
+  bands recompute every `INTEREST_BAND_RECOMPUTE_INTERVAL` rounds and warm-start from the
+  probe trees. The band bias optimizes **mode allocation** (a balanced split of walkers
+  across basin/mid/extremum modes), not band occupancy, which is uniform by construction.
 - **Heavy-tailed (Lévy) jumps** provide ergodic coverage and guaranteed wasteland
   reconnaissance from one population (replacing a reserved sub-population). They are
   load-bearing for reachability, not decorative.
@@ -460,8 +471,8 @@ no detailed balance.
   as `|Δ logL| < ε` moves); (iii) at a peak or valley, short local search, and after a
   patience/stagnation count with no change, teleport (a heavy-tail jump or restart),
   optionally carrying a reserve particle to seed coverage.
-- **Thresholds are data-derived:** elevation bands from the likelihood datum, fidelity from
-  `z`, stagnation in autocorrelation units, so the controller self-scales per gene.
+- **Thresholds are data-derived:** the adaptive equal-occupancy bands above, fidelity from
+  `z`, stagnation from `logL` change in `sigma` units, so the controller self-scales per gene.
 - Formal cousins for reference: basin hopping, iterated local search, Wang-Landau /
   multicanonical, simulated tempering, Lévy-flight foraging, novelty search / quality-
   diversity, Bayesian-optimization acquisition functions.
@@ -717,16 +728,17 @@ invariants under `hypothesis`.
 modes, with heavy-tailed jumps guaranteeing coverage. Non-reversible by design. Ends green
 with coverage and ergodicity tests.
 
-#### Step C1 - Interest-state feature vector
+#### Step C1 - Interest-state feature vector (DONE)
 
-- **Say first:** the feature vector (elevation band, `z`, local `logL` gradient, stagnation
-  counter) and how each is computed per walker per step, with data-derived thresholds.
-- **Read:** `surface.py` (CPU walker loop), Section 4.9.
-- **Build:** per-walker interest-state computation; elevation bands from the datum,
-  stagnation in autocorrelation units.
-- **Check:** on a stored trajectory, states classify sensibly (peaks -> extremum mode,
-  wastelands -> basin mode); thresholds scale with the gene's `logL` spread.
-- **Gate:** interest-state test green.
+- **Build:** `interest.py` with `ElevationBands` (gene-level adaptive equal-occupancy bands:
+  quantile edges, open outer bands, adaptive count and coefficient from the whole-run /
+  per-walker variance ratio, warm start from probe trees) and `InterestState` (per-walker
+  gradient EMA, stagnation, `z`, recent-`logL` window). See Section 4.9.
+- **Result:** the band count grows with the variance ratio (clamped to
+  `[INTEREST_N_BANDS_MIN, INTEREST_N_BANDS_MAX]`), the coefficient ramps toward
+  `INTEREST_BAND_RAMP_CAP`, edges give equal walker occupancy, peaks classify to the top
+  band and wastelands to band 0, and the bands scale with the gene's `logL` spread.
+- **Gate:** interest-state test green (`tests/test_interest.py`).
 
 #### Step C2 - Mode controller and acceptance
 
@@ -736,6 +748,15 @@ with coverage and ergodicity tests.
 - **Read:** `surface.py`, `moves.py`, Section 4.9.
 - **Build:** the mode controller and per-mode acceptance, including the elevation-coverage
   histogram drive for the ramble and the stagnation-triggered teleport.
+- **Course-correction from C1 (adaptive bands):** the controller reads the soft band signal
+  (`InterestState.elevation_quantile` and `.band`) and the gene-level `ElevationBands`
+  (its `n_bands` and `coefficient`). Scale the band steering by `coefficient` (soft, capped
+  below 1) instead of a hard band boundary, so walkers still diffuse across and out of the
+  open outer bands. Call `ElevationBands.recompute` every `INTEREST_BAND_RECOMPUTE_INTERVAL`
+  rounds from the walker loop, feeding it the current walker `logL` and each
+  `InterestState.local_std`, and call `update_global` per accepted step. The band bias
+  targets balanced mode allocation, not band occupancy (occupancy is uniform by
+  construction), so do not build a histogram drive that flattens band counts.
 - **Check:** each mode exhibits its intended behavior on a controlled landscape (basin
   mode covers ground; ramble equalizes elevation-band occupancy; extremum mode localizes
   then teleports on stagnation).

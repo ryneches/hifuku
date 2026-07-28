@@ -21,6 +21,14 @@ def test_interest_state_constants_present_and_in_range():
     assert 0.0 <= C.INTEREST_LOWZ_WEIGHT <= 1.0
 
 
+def test_adaptive_band_constants_present_and_in_range():
+    assert 1 <= C.INTEREST_N_BANDS_MIN <= C.INTEREST_N_BANDS_MAX
+    assert 0.0 < C.INTEREST_BAND_RAMP_CAP <= 1.0
+    assert C.INTEREST_STD_WINDOW >= 2
+    assert 0.0 < C.INTEREST_GRADIENT_EMA <= 1.0
+    assert C.INTEREST_BAND_RECOMPUTE_INTERVAL >= 1
+
+
 def test_elevation_quantile_present_and_in_range():
     assert 0.0 < C.DEFAULT_ELEVATION_QUANTILE <= 1.0
 

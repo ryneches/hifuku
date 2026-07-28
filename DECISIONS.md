@@ -936,3 +936,26 @@ Existing constants reused by the 2D path without modification: `GATE_CUM_FRAC`,
   grows total weight by exactly the deposit.  An empty reserve falls back to the nearest.
   Migration refills the reserve to q_target.  Total weight is conserved across a deposit
   and migration cycle.  882 pass.
+
+## D-046 - Adaptive elevation bands and interest state (Step C1)
+
+- **What:** `interest.py` adds `ElevationBands` (gene-level) and `InterestState` (per-walker).
+  `ElevationBands` sets equal-occupancy band edges from quantiles of the current walker
+  log-likelihoods, so each band holds an equal number of walkers and the outer bands stay
+  open. The band count and the banding coefficient grow with the ratio of the whole-run
+  log-likelihood spread to the median per-walker spread. The coefficient caps below 1. A warm
+  start seeds the whole-run spread from probe trees. `InterestState` tracks the local
+  log-likelihood gradient (an EMA of |delta logL| / sigma), a stagnation counter, `z`, and a
+  recent-log-likelihood window.
+- **Why quantile bands:** a new best tree extends the top band, so there is no
+  boundary-shifting event to disturb exploration. A lone wasteland tree only lands in the
+  bottom band, so the bands resist outliers.
+- **Why the variance ratio:** it measures resolvable elevation structure. A cold start gives
+  a ratio near one and few bands. As walkers spread, the ratio grows and bands appear.
+- **For C2:** the controller reads the soft signal (`elevation_quantile`, `band`) and scales
+  the band steering by `coefficient`, never a hard boundary. The band bias targets mode
+  allocation, not band occupancy.
+- **Constants:** `INTEREST_N_BANDS_MIN=2`, `INTEREST_N_BANDS_MAX=8`, `INTEREST_BAND_RAMP_CAP=0.7`,
+  `INTEREST_STD_WINDOW=50`, `INTEREST_GRADIENT_EMA=0.3`, `INTEREST_BAND_RECOMPUTE_INTERVAL=1`.
+  `INTEREST_N_ELEVATION_BANDS` is superseded and marked for F1 removal.
+- **Tests:** 895 pass (12 interest tests, 1 constant test).
