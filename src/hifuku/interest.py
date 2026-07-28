@@ -149,6 +149,10 @@ class InterestState:
         self.band = bands.band_of(logL)
         self.elevation_quantile = bands.elevation_quantile(logL)
 
+    def set_scale(self, sigma: float) -> None:
+        """Set the log-likelihood scale that normalizes gradient and stagnation."""
+        self._sigma = max(float(sigma), _TINY)
+
     @property
     def local_std(self) -> float:
         """Standard deviation of the recent log-likelihood window."""

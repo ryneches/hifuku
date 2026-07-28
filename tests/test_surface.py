@@ -340,7 +340,7 @@ def _seeded_surface(setup, n_max=16, n_probe=10, seed=7):
 
 
 def _run_one(setup, n_chains=2, n_rounds=2, steps_per_round=2, n_max=16, seed=7,
-             gene_idx=0):
+             gene_idx=0, warm_logL=None):
     """Run _run_surface_cpu for one gene and return (result, kps)."""
     kps, probe = _seeded_surface(setup, n_max=n_max, seed=seed)
     alns = [setup["aln1"], setup["aln2"], setup["aln3"]]
@@ -357,6 +357,7 @@ def _run_one(setup, n_chains=2, n_rounds=2, steps_per_round=2, n_max=16, seed=7,
         n_chains=n_chains, n_rounds=n_rounds, steps_per_round=steps_per_round,
         seed=seed + 1,
         kT=1.0, delta_T=4.0, w=1.0,
+        warm_logL=warm_logL,
     )
     return result, kps_k
 
@@ -418,6 +419,16 @@ class TestRunSurfaceCPU:
         # n_rounds >= BIAS_MIGRATION_INTERVAL triggers at least one migration phase.
         result, _ = _run_one(three_gene_setup, n_rounds=6, n_max=16)
         assert result.bias_round_weights.shape[0] == 7
+
+    def test_interest_kernel_warm_start_completes(self, three_gene_setup):
+        # A warm start from probe log-likelihoods runs and yields finite output.
+        warm = np.array([-1200.0, -1150.0, -1100.0, -1050.0, -1000.0])
+        result, _ = _run_one(
+            three_gene_setup, n_chains=2, n_rounds=4, steps_per_round=3,
+            n_max=16, warm_logL=warm,
+        )
+        assert result.n_samples == 2 * 4 * 3
+        assert np.all(np.isfinite(result.logL))
         assert np.any(result.bias_round_weights[-1] != 0.0)
 
     def test_chain_ids_in_range(self, three_gene_setup):

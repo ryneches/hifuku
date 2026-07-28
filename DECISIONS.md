@@ -959,3 +959,27 @@ Existing constants reused by the 2D path without modification: `GATE_CUM_FRAC`,
   `INTEREST_STD_WINDOW=50`, `INTEREST_GRADIENT_EMA=0.3`, `INTEREST_BAND_RECOMPUTE_INTERVAL=1`.
   `INTEREST_N_ELEVATION_BANDS` is superseded and marked for F1 removal.
 - **Tests:** 895 pass (12 interest tests, 1 constant test).
+
+## D-047 - Mode controller and acceptance (Step C2)
+
+- **What:** `modes.py` adds the four move modes and wires them into `_run_surface_cpu`.
+  `select_mode` maps a walker interest state to a mode. A stagnation count forces Teleport.
+  Otherwise the elevation quantile picks Basin, Ramble, or Extremum, softened by the band
+  coefficient, so a cold run explores freely in Basin. `propose` supplies the per-mode
+  proposal (scale and topology mix). `log_alpha` supplies the per-mode acceptance.
+- **Acceptance rules:** Basin adds a mild low-`z` term to biased MH. Ramble tempers the
+  log-likelihood term by `MODE_RAMBLE_BETA`, so it spreads across elevation. Extremum uses
+  plain biased MH. Teleport accepts unconditionally.
+- **Non-reversibility:** the walkers are a coverage process, so these rules need no detailed
+  balance (Section 4.9). There is no integral or balance condition to verify, so no SymPy.
+- **Teleport:** a chain of `MODE_TELEPORT_MOVES` SPR moves. Phase C3 replaces it with the
+  heavy-tailed jump.
+- **Loop wiring:** one shared `ElevationBands` (warm-started from probe log-likelihoods
+  through the new `warm_logL` argument) and one `InterestState` per chain. `update_global`
+  runs each step. `recompute` and the per-walker scale refresh run every
+  `INTEREST_BAND_RECOMPUTE_INTERVAL` rounds. The deposit and migration machinery is unchanged.
+- **GPU parity:** the mode logic stays scalar for the Phase E port.
+- **Constants:** `MODE_RAMBLE_BETA`, `MODE_BASIN_STEP_SCALE`, `MODE_EXTREMUM_STEP_SCALE`, the
+  per-mode topology probabilities, `MODE_TOPO_SPR_FRAC`, `MODE_BRANCH_SLIDE_FRAC`, the
+  quantile thresholds, `MODE_TELEPORT_MOVES`, `INTEREST_SIGMA_FLOOR`.
+- **Tests:** 909 pass (13 mode tests, 1 warm-start surface test).

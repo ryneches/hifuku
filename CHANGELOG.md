@@ -38,6 +38,12 @@ describe only what is current.
   `INTEREST_N_BANDS_MAX`, `INTEREST_BAND_RAMP_CAP`, `INTEREST_STD_WINDOW`,
   `INTEREST_GRADIENT_EMA`, and `INTEREST_BAND_RECOMPUTE_INTERVAL`. `INTEREST_N_ELEVATION_BANDS`
   is superseded by the adaptive band count.
+- The move-mode controller (`modes.py`): four modes (basin, ramble, extremum, teleport) with
+  per-mode proposals and acceptance rules, and the mode-controller constants. A stagnation
+  count triggers a teleport reset; the elevation quantile and the band coefficient choose the
+  other three modes.
+- A `warm_logL` argument to the CPU surface loop that warm-starts the elevation bands from
+  probe log-likelihoods.
 
 ### Changed
 - The bias-derived `analysis2d` renderers are renamed to exploration-diagnostic names:
@@ -47,3 +53,7 @@ describe only what is current.
 - The bias-surface deposit (`KernelParticleSurface.deposit`) now scatters its weight onto
   fixed particles by kernel proximity, conserving total weight, instead of relocating the
   flattest particle.
+- The CPU walker loop replaces the fixed move-type schedule with the interest-state mode
+  controller: each walker selects a mode per step from its interest state and the adaptive
+  bands, and the loop recomputes the bands on a periodic schedule. The probe (`probe_and_seed`)
+  keeps the fixed schedule.

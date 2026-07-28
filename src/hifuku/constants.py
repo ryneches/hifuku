@@ -524,7 +524,82 @@ INTEREST_LOWZ_WEIGHT : float = 0.1
     Mild preference weight for low out-of-plane residual z in the low-elevation
     basin mode.  Keep it small.  A strong low-z preference would prevent the
     exploration from finding genuine off-plane structure.
+    Used in: modes.py.
+
+INTEREST_N_BANDS_MIN : int = 2
+INTEREST_N_BANDS_MAX : int = 8
+    Lower and upper bounds on the adaptive elevation-band count.  The count grows
+    with the ratio of the whole-run log-likelihood spread to the median per-walker
+    spread, then clamps to this range.
+    Used in: interest.py.
+
+INTEREST_BAND_RAMP_CAP : float = 0.7
+    Upper bound on the banding coefficient.  The coefficient scales how often the
+    elevation band chooses a walker move mode.  A cap below 1 keeps the bands as a
+    guide, so walkers still diffuse across and out of the bands.
+    Used in: interest.py, modes.py.
+
+INTEREST_STD_WINDOW : int = 50
+    Length of the recent log-likelihood window that gives each walker spread.  The
+    median of these spreads is the denominator of the band-count ratio.
+    Used in: interest.py.
+
+INTEREST_GRADIENT_EMA : float = 0.3
+    Smoothing factor for the local log-likelihood gradient.  The gradient is an
+    exponential moving average of |delta logL| / sigma.
+    Used in: interest.py.
+
+INTEREST_BAND_RECOMPUTE_INTERVAL : int = 1
+    Number of rounds between refreshes of the band edges, count, and coefficient.
     Used in: surface.py.
+
+INTEREST_SIGMA_FLOOR : float = 1.0
+    Floor on the log-likelihood scale that normalizes the gradient and the
+    stagnation test.  It prevents division by a near-zero spread early in a run.
+    Used in: surface.py, interest.py.
+
+MODE_RAMBLE_BETA : float = 0.3
+    Tempering factor on the log-likelihood term in the mid-elevation ramble
+    acceptance.  A value below 1 lets the walker spread across elevation.
+    Used in: modes.py.
+    Ref: marinari1992tempering (simulated tempering).
+
+MODE_BASIN_STEP_SCALE : float = 3.0
+    Proposal-scale multiplier for the low-elevation basin mode.  Large steps cover
+    ground.
+    Used in: modes.py.
+    Ref: wales1997basinhopping (basin hopping).
+
+MODE_EXTREMUM_STEP_SCALE : float = 0.3
+    Proposal-scale multiplier for the extremum mode.  Small steps refine a peak.
+    Used in: modes.py.
+
+MODE_BASIN_TOPO_PROB : float = 0.6
+MODE_RAMBLE_TOPO_PROB : float = 0.35
+MODE_EXTREMUM_TOPO_PROB : float = 0.1
+    Probability that a proposal is a topology move (SPR or NNI) rather than a
+    branch move, per mode.  Basin favors topology moves to cover tree space.
+    Extremum favors branch moves to refine.
+    Used in: modes.py.
+
+MODE_TOPO_SPR_FRAC : float = 0.3
+    Probability that a topology move is an SPR rather than an NNI.
+    Used in: modes.py.
+
+MODE_BRANCH_SLIDE_FRAC : float = 0.9
+    Probability that a branch move is a slide rather than a global scale.
+    Used in: modes.py.
+
+MODE_QUANTILE_BASIN : float = 1.0 / 3.0
+MODE_QUANTILE_EXTREMUM : float = 2.0 / 3.0
+    Elevation-quantile thresholds that split walkers into basin, ramble, and
+    extremum modes.
+    Used in: modes.py.
+
+MODE_TELEPORT_MOVES : int = 5
+    Number of chained topology moves in the teleport reset.  Phase C3 replaces the
+    teleport with a heavy-tailed jump.
+    Used in: modes.py.
 """
 
 # ---- CUDA kernel layout ----
@@ -653,3 +728,17 @@ INTEREST_BAND_RAMP_CAP: float = 0.7
 INTEREST_STD_WINDOW: int = 50
 INTEREST_GRADIENT_EMA: float = 0.3
 INTEREST_BAND_RECOMPUTE_INTERVAL: int = 1
+INTEREST_SIGMA_FLOOR: float = 1.0
+
+# ---- Phase 8: mode controller (Phase C) ----
+MODE_RAMBLE_BETA: float = 0.3
+MODE_BASIN_STEP_SCALE: float = 3.0
+MODE_EXTREMUM_STEP_SCALE: float = 0.3
+MODE_BASIN_TOPO_PROB: float = 0.6
+MODE_RAMBLE_TOPO_PROB: float = 0.35
+MODE_EXTREMUM_TOPO_PROB: float = 0.1
+MODE_TOPO_SPR_FRAC: float = 0.3
+MODE_BRANCH_SLIDE_FRAC: float = 0.9
+MODE_QUANTILE_BASIN: float = 1.0 / 3.0
+MODE_QUANTILE_EXTREMUM: float = 2.0 / 3.0
+MODE_TELEPORT_MOVES: int = 5

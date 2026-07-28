@@ -50,9 +50,6 @@ from hifuku.constants import (
     _K_PROBE,
     _N_PROBE_ROUNDS,
     _N_THREADS as _CUDA_BLOCK_SIZE,
-    _NNI_THRESH,
-    _SPR_THRESH,
-    _SLIDE_THRESH,
 )
 from hifuku.kernel_particle import KernelParticleSurface
 from hifuku.taxa import TaxonTable
@@ -388,6 +385,7 @@ def _run_surface_cpu(
     w: float = 1.0,
     sigma_slide: float = DEFAULT_SIGMA_SLIDE,
     scale_width: float = DEFAULT_SCALE_WIDTH,
+    warm_logL: np.ndarray | None = None,
 ) -> LikelihoodSurface:
     """
     CPU 2D well-tempered metadynamics loop for one MSA (permanent device='cpu' path).
@@ -479,12 +477,12 @@ def _run_surface_cpu(
             "delta_T='auto' is not supported for device='cpu'; pass an explicit float."
         )
 
-    from hifuku.moves import (
-        branch_scale_move,
-        branch_slide_move,
-        nni_move,
-        spr_move,
+    from hifuku.constants import (
+        INTEREST_BAND_RECOMPUTE_INTERVAL,
+        INTEREST_SIGMA_FLOOR,
     )
+    from hifuku.interest import ElevationBands, InterestState
+    from hifuku.modes import Mode, log_alpha, propose, select_mode
     from hifuku.pruning import log_likelihood as _cpu_ll
 
     if metric is None:
@@ -522,6 +520,11 @@ def _run_surface_cpu(
     chain_lam2: list[np.ndarray] = [init_lam[:2].copy() for _ in range(n_chains)]
     chain_zs: list[float] = [float(init_z)] * n_chains
 
+    # Interest-state exploration kernel: one shared band manager (warm-started
+    # from probe log-likelihoods if given) and one interest state per chain.
+    bands = ElevationBands(warm_logL=warm_logL)
+    chain_states = [InterestState(sigma=INTEREST_SIGMA_FLOOR) for _ in range(n_chains)]
+
     global_idx = 0
 
     for r in range(n_rounds):
@@ -536,24 +539,19 @@ def _run_surface_cpu(
                 logL_curr = chain_logLs[ci]
                 cur_lam2 = chain_lam2[ci]
                 rng_ci = chain_rngs[ci]
+                state = chain_states[ci]
 
-                # Propose a move
-                u = float(rng_ci.random())
-                if u < _SPR_THRESH:
-                    new_tree, log_hr = spr_move(tree, taxon_table, rng_ci)
-                elif u < _NNI_THRESH:
-                    new_tree, log_hr = nni_move(tree, taxon_table, rng_ci)
-                elif u < _SLIDE_THRESH:
-                    new_tree, log_hr = branch_slide_move(
-                        tree, taxon_table, rng_ci, sigma=sigma_slide
-                    )
-                else:
-                    new_tree, log_hr = branch_scale_move(
-                        tree, taxon_table, rng_ci, width=scale_width
-                    )
+                # The interest state chooses the move mode, its proposal, and its
+                # acceptance rule.
+                mode = select_mode(state, bands, rng_ci)
+                new_tree, log_hr = propose(
+                    mode, tree, taxon_table, rng_ci, sigma_slide, scale_width
+                )
 
                 accepted = False
-                if new_tree is not None and math.isfinite(log_hr):
+                if new_tree is not None and (
+                    mode == Mode.TELEPORT or math.isfinite(log_hr)
+                ):
                     _set_glidx(new_tree, taxon_table)
                     logL_new = float(_cpu_ll(new_tree, alignment, model))
                     s_new = [float(metric(new_tree, ra)[0]) for ra in anchors]
@@ -562,12 +560,18 @@ def _run_surface_cpu(
 
                     V_curr = surface.evaluate(cur_lam2)
                     V_new = surface.evaluate(new_lam2)
-                    log_alpha = (
-                        (logL_new - logL_curr)
-                        - (V_new - V_curr) / delta_T
-                        + log_hr
+                    la = log_alpha(
+                        mode,
+                        logL_new,
+                        logL_curr,
+                        V_new,
+                        V_curr,
+                        float(z_new),
+                        chain_zs[ci],
+                        log_hr,
+                        delta_T,
                     )
-                    if math.log(max(float(rng_ci.random()), 1e-300)) < log_alpha:
+                    if math.log(max(float(rng_ci.random()), 1e-300)) < la:
                         chain_trees[ci] = new_tree
                         chain_logLs[ci] = logL_new
                         chain_lam2[ci] = new_lam2.copy()
@@ -590,6 +594,20 @@ def _run_surface_cpu(
                 # Deposit at current position with well-tempered weight
                 deposit_weight = w * math.exp(-v_now / delta_T)
                 surface.deposit(chain_lam2[ci], deposit_weight)
+
+                # Fold the step into the interest state and the whole-run spread.
+                state.update(chain_logLs[ci], chain_zs[ci], bands)
+                bands.update_global(chain_logLs[ci])
+
+        # Refresh the adaptive elevation bands and the per-walker log-likelihood
+        # scale on a periodic schedule.
+        if (r + 1) % INTEREST_BAND_RECOMPUTE_INTERVAL == 0:
+            bands.recompute(
+                list(chain_logLs), [s.local_std for s in chain_states]
+            )
+            scale = max(bands.global_std, INTEREST_SIGMA_FLOOR)
+            for s in chain_states:
+                s.set_scale(scale)
 
         # Field-preserving migration on a periodic schedule.
         if (r + 1) % BIAS_MIGRATION_INTERVAL == 0:
