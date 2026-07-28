@@ -431,6 +431,23 @@ class TestRunSurfaceCPU:
         assert np.all(np.isfinite(result.logL))
         assert np.any(result.bias_round_weights[-1] != 0.0)
 
+    def test_levy_jump_reaches_wasteland(self, three_gene_setup):
+        # Repeated Levy jumps from a near-optimal anchor reach lower-likelihood
+        # topologies within a bounded number of jumps (wasteland reconnaissance).
+        from hifuku.moves import levy_jump_move
+        from hifuku.pruning import log_likelihood
+
+        setup = three_gene_setup
+        tt, tree, aln, model = setup["tt"], setup["r1"], setup["aln1"], setup["model"]
+        _set_glidx(tree, tt)
+        start = float(log_likelihood(tree, aln, model))
+        rng = np.random.default_rng(0)
+        cur, lowest = tree, start
+        for _ in range(20):
+            cur, _ = levy_jump_move(cur, tt, rng)
+            lowest = min(lowest, float(log_likelihood(cur, aln, model)))
+        assert lowest < start - 1.0
+
     def test_chain_ids_in_range(self, three_gene_setup):
         n_chains = 3
         result, _ = _run_one(three_gene_setup, n_chains=n_chains)

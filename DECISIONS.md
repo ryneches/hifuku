@@ -983,3 +983,24 @@ Existing constants reused by the 2D path without modification: `GATE_CUM_FRAC`,
   per-mode topology probabilities, `MODE_TOPO_SPR_FRAC`, `MODE_BRANCH_SLIDE_FRAC`, the
   quantile thresholds, `MODE_TELEPORT_MOVES`, `INTEREST_SIGMA_FLOOR`.
 - **Tests:** 909 pass (13 mode tests, 1 warm-start surface test).
+
+## D-048 - Heavy-tailed Levy jump and coverage (Step C3)
+
+- **What:** `moves.py` adds `levy_jump_move`, a heavy-tailed teleport that applies a
+  Levy-distributed number of SPR moves. The jump length follows P(l) ~ l^(-mu) for l >= 1
+  (viswanathan1999levy). `_levy_length` draws it by inverse transform, l = V^(-1/(mu-1)),
+  and returns round(l) capped at `INTEREST_LEVY_MAX_MOVES`. The mode controller teleport
+  now calls this jump. The C2 scramble is removed.
+- **Coverage:** most jumps are short, and rare long jumps reach distant topologies. This
+  gives ergodic coverage and reconnaissance of low-likelihood wastelands. SPR moves connect
+  all topologies, so a scale-free jump count reaches any topology.
+- **Convention:** `INTEREST_LEVY_ALPHA` is renamed `INTEREST_LEVY_MU` and set to 2.0. The
+  constant denotes the flight exponent mu of P(l) ~ l^(-mu), not the Levy-stable stability
+  index alpha. The two relate by mu = 1 + alpha. 2.0 is the sparse-target optimum in
+  viswanathan1999levy. `MODE_TELEPORT_MOVES` is superseded and marked for F1 removal.
+- **SymPy:** `docs/theory/algebra/viswanathan1999levy-flight-length.py` confirms the pdf
+  normalizes, the CDF, the inverse-transform sampler, and the tail exponent. The empirical
+  survival slope for mu = 2 is -1.00.
+- **Tests:** 917 pass. The jump length is heavy-tailed and reaches the cap. A jump changes
+  topology. Repeated jumps cover many topologies. Repeated jumps from a near-optimal anchor
+  reach a lower-likelihood wasteland within 20 jumps.

@@ -10,9 +10,11 @@ Available moves:
   spr_move         : Subtree prune-regraft (exact Hastings ratio)
   branch_scale_move: Scale all branches by exp(U), U~Uniform (Jacobian ratio)
   branch_slide_move: Additive perturbation of one branch (symmetric)
+  levy_jump_move   : Heavy-tailed teleport, a Levy-distributed count of SPR moves
 
 - Ref: minh2020iqtree2 (NNI/SPR framework).
 - Ref: raiteri2006multiwalker (MCMC moves in metadynamics).
+- Ref: viswanathan1999levy (Levy-flight random search).
 """
 from __future__ import annotations
 
@@ -22,6 +24,7 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
+from hifuku.constants import INTEREST_LEVY_MAX_MOVES, INTEREST_LEVY_MU
 from hifuku.taxa import TaxonTable
 from hifuku.tree_io import HifukuTree
 
@@ -456,3 +459,42 @@ def branch_slide_move(
     if tree.global_leaf_indices is not None:
         tmp.global_leaf_indices = tree.global_leaf_indices.copy()
     return tmp, 0.0
+
+
+# ---------------------------------------------------------------------------
+# Levy heavy-tailed teleport
+
+def _levy_length(rng: np.random.Generator, mu: float, max_moves: int) -> int:
+    """Draw a Levy flight length as an integer move count in [1, max_moves].
+
+    The length l follows P(l) ~ l^(-mu) for l >= 1.  Inverse-transform sampling
+    gives l = V^(-1/(mu - 1)) with V ~ Uniform(0, 1).  The count is round(l),
+    clamped to the cap.  Verified in docs/theory/algebra/viswanathan1999levy-flight-length.py.
+    """
+    v = min(max(float(rng.random()), 1e-12), 1.0)
+    length = v ** (-1.0 / (mu - 1.0))
+    return max(1, min(int(round(length)), int(max_moves)))
+
+
+def levy_jump_move(
+    tree: HifukuTree,
+    taxon_table: TaxonTable,
+    rng: np.random.Generator,
+    mu: float = INTEREST_LEVY_MU,
+    max_moves: int = INTEREST_LEVY_MAX_MOVES,
+) -> tuple[HifukuTree, float]:
+    """A heavy-tailed teleport: apply a Levy-distributed number of SPR moves.
+
+    The jump length follows the Levy flight-length distribution P(l) ~ l^(-mu)
+    of viswanathan1999levy.  The move count is round(l), capped at ``max_moves``.
+    Most jumps are short.  Rare long jumps reach distant topologies, which gives
+    ergodic coverage and reconnaissance of low-likelihood wastelands.  The caller
+    accepts the jump unconditionally, so the returned log-Hastings ratio is 0.
+    """
+    n = _levy_length(rng, mu, max_moves)
+    cur = tree
+    for _ in range(n):
+        nxt, log_hr = spr_move(cur, taxon_table, rng)
+        if nxt is not None and math.isfinite(log_hr):
+            cur = nxt
+    return cur, 0.0

@@ -502,14 +502,20 @@ INTEREST_STAGNATION_PATIENCE : int = 20
     Ref: wales1997basinhopping (basin hopping restarts).
     Ref: lourenco2003ils (iterated local search, stagnation).
 
-INTEREST_LEVY_ALPHA : float = 1.5
-    Heavy-tail index of the Levy long-jump proposal.  The long jump gives ergodic
-    coverage, including coverage of low-likelihood regions.  This value is
-    provisional.  Phase C sets the final value from viswanathan1999levy.  The
-    stability index alpha and the flight exponent mu use different conventions.
-    Phase C fixes which one this constant denotes.
-    Used in: moves.py, surface.py.
-    Ref: viswanathan1999levy (Levy-flight random search).
+INTEREST_LEVY_MU : float = 2.0
+    Flight exponent of the Levy long-jump proposal.  The jump length l follows
+    P(l) ~ l^(-mu) for l >= 1, with 1 < mu <= 3.  This constant denotes the flight
+    exponent mu, not the Levy-stable stability index alpha; the two relate by
+    mu = 1 + alpha.  The value 2.0 is the optimum for sparse targets in
+    viswanathan1999levy.  The long jump gives ergodic coverage, including coverage
+    of low-likelihood regions.
+    Used in: moves.py.
+    Ref: viswanathan1999levy (Levy-flight random search, optimal mu = 2).
+
+INTEREST_LEVY_MAX_MOVES : int = 50
+    Cap on the number of SPR moves in one Levy jump.  It bounds the cost of a rare
+    very long jump.
+    Used in: moves.py.
 
 INTEREST_CONTOUR_FRAC : float = 0.25
     Tolerance for a contour-following move, as a fraction of the probe
@@ -719,7 +725,8 @@ BIAS_RESERVE_TARGET: int = 32
 # ---- Phase 8: interest-state exploration kernel (provisional, refined in Phase C) ----
 INTEREST_N_ELEVATION_BANDS: int = 3  # superseded by the adaptive band count; remove in F1
 INTEREST_STAGNATION_PATIENCE: int = 20
-INTEREST_LEVY_ALPHA: float = 1.5
+INTEREST_LEVY_MU: float = 2.0
+INTEREST_LEVY_MAX_MOVES: int = 50
 INTEREST_CONTOUR_FRAC: float = 0.25
 INTEREST_LOWZ_WEIGHT: float = 0.1
 INTEREST_N_BANDS_MIN: int = 2
@@ -741,4 +748,4 @@ MODE_TOPO_SPR_FRAC: float = 0.3
 MODE_BRANCH_SLIDE_FRAC: float = 0.9
 MODE_QUANTILE_BASIN: float = 1.0 / 3.0
 MODE_QUANTILE_EXTREMUM: float = 2.0 / 3.0
-MODE_TELEPORT_MOVES: int = 5
+MODE_TELEPORT_MOVES: int = 5  # superseded by the Levy jump; remove in F1

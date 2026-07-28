@@ -44,6 +44,11 @@ describe only what is current.
   other three modes.
 - A `warm_logL` argument to the CPU surface loop that warm-starts the elevation bands from
   probe log-likelihoods.
+- The Levy heavy-tailed teleport (`moves.levy_jump_move`): a Levy-distributed count of SPR
+  moves gives ergodic coverage and reconnaissance of low-likelihood wastelands. The mode
+  controller teleport uses it.
+- A SymPy verification of the Levy flight-length sampler
+  (`docs/theory/algebra/viswanathan1999levy-flight-length.py`).
 
 ### Changed
 - The bias-derived `analysis2d` renderers are renamed to exploration-diagnostic names:
@@ -57,3 +62,6 @@ describe only what is current.
   controller: each walker selects a mode per step from its interest state and the adaptive
   bands, and the loop recomputes the bands on a periodic schedule. The probe (`probe_and_seed`)
   keeps the fixed schedule.
+- `INTEREST_LEVY_ALPHA` is renamed `INTEREST_LEVY_MU` (the flight exponent of P(l) ~ l^(-mu))
+  and set to 2.0, the sparse-target optimum of viswanathan1999levy. The mode controller
+  teleport replaces the chained-SPR scramble with the Levy jump.

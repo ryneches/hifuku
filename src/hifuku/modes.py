@@ -10,7 +10,7 @@ coverage process, so the acceptance rules need not be reversible.
   log-likelihood term) lets the walker spread across elevation.
 - Extremum: high elevation.  Small proposals and standard biased acceptance
   refine a peak.
-- Teleport: after a stagnation count, a large scramble resets the walker.
+- Teleport: after a stagnation count, a heavy-tailed Levy jump resets the walker.
 
 The elevation-quantile thresholds are soft.  The banding coefficient scales how
 often the elevation band chooses the mode, so a cold run with no elevation
@@ -34,7 +34,6 @@ from hifuku.constants import (
     MODE_QUANTILE_EXTREMUM,
     MODE_RAMBLE_BETA,
     MODE_RAMBLE_TOPO_PROB,
-    MODE_TELEPORT_MOVES,
     MODE_TOPO_SPR_FRAC,
 )
 
@@ -78,12 +77,13 @@ def propose(mode, tree, taxon_table, rng, sigma_slide, scale_width):
     from hifuku.moves import (
         branch_scale_move,
         branch_slide_move,
+        levy_jump_move,
         nni_move,
         spr_move,
     )
 
     if mode == Mode.TELEPORT:
-        return _scramble(tree, taxon_table, rng, spr_move)
+        return levy_jump_move(tree, taxon_table, rng)
     topo_prob, scale_mult = _MODE_PARAMS[mode]
     if float(rng.random()) < topo_prob:
         if float(rng.random()) < MODE_TOPO_SPR_FRAC:
@@ -92,19 +92,6 @@ def propose(mode, tree, taxon_table, rng, sigma_slide, scale_width):
     if float(rng.random()) < MODE_BRANCH_SLIDE_FRAC:
         return branch_slide_move(tree, taxon_table, rng, sigma=sigma_slide * scale_mult)
     return branch_scale_move(tree, taxon_table, rng, width=scale_width * scale_mult)
-
-
-def _scramble(tree, taxon_table, rng, spr_move):
-    """A large reset: a chain of random topology moves.
-
-    Phase C3 replaces this with a heavy-tailed jump.
-    """
-    cur = tree
-    for _ in range(MODE_TELEPORT_MOVES):
-        nxt, lhr = spr_move(cur, taxon_table, rng)
-        if nxt is not None and math.isfinite(lhr):
-            cur = nxt
-    return cur, 0.0
 
 
 def log_alpha(
