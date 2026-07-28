@@ -1152,3 +1152,20 @@ Existing constants reused by the 2D path without modification: `GATE_CUM_FRAC`,
   overlapping retired constants.  The deferred GPU in-loop auto-halt is a later Phase F item.
 - **Tests:** 928 pass.  No reference to any deleted constant or scaffolding label remains in
   `src/` (except the algorithmic kernel phases).
+
+## D-056 - Real-data smoke and map sanity (Step F2)
+
+- **What:** a map-sanity smoke on a committed synthetic dataset and on the real Phylome205
+  surfaces.  `scripts/generate_test_dataset.py` reproduces the 2D demo notebook's generation at a
+  smaller scale (8 taxa, 250 sites, three genes at 0/2/4 NNI moves, JC69 through IQ-TREE AliSim)
+  and writes `datasets/synthetic_2d/`.  The dataset is committed, so the test suite loads it
+  without regeneration and without an IQ-TREE dependency.
+- **Checks (shared, applied to synthetic and real):** `elevation_map` tracks `logL` (finite,
+  within the `logL` range, top near the summit).  The shoreline splits sampled cells into land
+  and sea at a display waterline.  `z_fidelity_map` values lie in [0, 1].  `map_fidelity`
+  computed offline agrees with the surface's in-loop `converged` flag.
+- **The render waterline is display-only:** the coastline check uses a display threshold, not a
+  convergence input.
+- **Tests:** `test_map_sanity.py` (synthetic, always runs) plus `TestRealMapSanity` in
+  `test_smoke_realdata.py` (skips when Phylome205 is absent).  937 pass.
+- **No src changes; no new SymPy.**

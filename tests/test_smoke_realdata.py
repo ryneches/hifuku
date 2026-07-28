@@ -283,3 +283,29 @@ class TestHDF5RoundTrip:
         args.func(args)
         out = capsys.readouterr().out
         assert "8" in out, f"inspect output did not mention schema version 8:\n{out}"
+
+
+# ---------------------------------------------------------------------------
+# Map sanity on the real surfaces (shared checks from test_map_sanity).
+
+@_datasets_present
+class TestRealMapSanity:
+    def test_elevation_tracks_logL(self, smoke_result):
+        from test_map_sanity import assert_elevation_tracks_logL
+        for surf in smoke_result["surfaces"]:
+            assert_elevation_tracks_logL(surf)
+
+    def test_shoreline_is_coastline(self, smoke_result):
+        from test_map_sanity import assert_shoreline_is_coastline
+        for surf in smoke_result["surfaces"]:
+            assert_shoreline_is_coastline(surf)
+
+    def test_fidelity_in_range(self, smoke_result):
+        from test_map_sanity import assert_fidelity_in_range
+        for surf in smoke_result["surfaces"]:
+            assert_fidelity_in_range(surf)
+
+    def test_convergence_verdict(self, smoke_result):
+        from test_map_sanity import assert_convergence_verdict
+        for surf in smoke_result["surfaces"]:
+            assert_convergence_verdict(surf)

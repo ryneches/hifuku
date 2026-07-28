@@ -69,6 +69,11 @@ describe only what is current.
 - The GPU Levy teleport (`gpu_surface._levy_length_device`): a stagnation-triggered teleport
   applies a Levy-distributed number of SPR moves on the device, matching the CPU jump.
   `compute-sanitizer` memcheck is clean on a full GPU run with modes and teleport.
+- A generator script `scripts/generate_test_dataset.py` and the committed synthetic 2D-CV
+  dataset `datasets/synthetic_2d/` (a scaled-down copy of the 2D demo notebook's data).
+- A map-sanity smoke (`test_map_sanity.py` and `TestRealMapSanity`): elevation tracks the
+  log-likelihood, the shoreline is a real coastline, the fidelity indicator is in range, and
+  the convergence verdict matches the map-fidelity criteria, on both synthetic and real surfaces.
 - A full-loop GPU/CPU parity harness (`TestGPUCPUParity`): the elevation topography, summit,
   offline convergence verdict, out-of-plane fidelity, and chart coverage agree statistically,
   and `compute-sanitizer` memcheck and racecheck are clean on the full GPU loop.
