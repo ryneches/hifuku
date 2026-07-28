@@ -1031,3 +1031,23 @@ Existing constants reused by the 2D path without modification: `GATE_CUM_FRAC`,
 - **Constants:** `GATE_INTERIOR_PEARSON`, `GATE_FOOTPRINT_IOU`, `GATE_WINDOW_ROUNDS`,
   `GATE_N_GRID`, `GATE_GRID_MARGIN`.
 - **Tests:** 911 pass.
+
+## D-050 - GPU deposit scatter and host migration (Step E1)
+
+- **What:** the GPU deposit is a normalized two-pass scatter matching the CPU
+  `KernelParticleSurface.deposit`.  `_deposit_norm_2d` computes each deposit's phi-sum over
+  particles and its nearest particle.  `deposit_scatter_2d` gathers each particle's normalized
+  share, `Delta w_p = w_d * phi_p / norm_d`, so the added weight sums to exactly `w_d`.  A void
+  deposit adds `w_d` to the nearest particle.  Particles do not move.
+- **Migration on the host:** `_run_surface_gpu` migrates on the periodic schedule with the host
+  `KernelParticleSurface` (`migrate(refill=False)`).  The host owns positions and the migration
+  state; weights sync device to host before migration and positions and weights sync back after.
+  The old dead-particle relocation is removed.
+- **refill flag:** `migrate(refill=False)` skips the reserve refill, so no free slots are
+  created.  The device has no reserve until E2, so the deposit stays consistent with the host.
+- **Parity:** GPU deposit weights match a CPU deposit loop within float32 tolerance, total
+  weight is conserved, void deposits go to nearest, and positions are unchanged.  compute-
+  sanitizer memcheck and racecheck are clean on the two kernels.
+- **Per-deposit weight:** `w_scale = w * ramp` (the `/K` aggregation is dropped), so each of the
+  M*K events has the CPU per-step weight `w * exp(-v_now / delta_T)`.
+- **Tests:** 915 pass.

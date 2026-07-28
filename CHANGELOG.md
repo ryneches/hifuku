@@ -58,6 +58,9 @@ describe only what is current.
   per-round convergence trace and the halt round on `LikelihoodSurface`.
 - The map-fidelity gate constants (`GATE_INTERIOR_PEARSON`, `GATE_FOOTPRINT_IOU`,
   `GATE_WINDOW_ROUNDS`, `GATE_N_GRID`, `GATE_GRID_MARGIN`).
+- The GPU normalized two-pass scatter deposit (`gpu_surface._deposit_norm_2d`,
+  `deposit_scatter_2d`), matching the CPU `KernelParticleSurface.deposit` within float32
+  tolerance, `compute-sanitizer` clean.
 
 ### Changed
 - The bias-derived `analysis2d` renderers are renamed to exploration-diagnostic names:
@@ -77,6 +80,9 @@ describe only what is current.
 - The CPU surface loop checks convergence after each round, then re-balances the bias grid
   and adjusts the interest state. HDF5 schema is now v8: each gene stores a `convergence`
   group, and the cache group stores the fidelity trace and its attrs.
+- The GPU surface loop uses the two-pass deposit and migrates on the host with the CPU
+  `KernelParticleSurface`, replacing the old migrate-on-deposit and dead-particle relocation.
+  `KernelParticleSurface.migrate` gains a `refill` flag that skips the reserve refill.
 
 ### Removed
 - The `dF`-at-deepest-well convergence gate (`convergence2d.converged_2d`),

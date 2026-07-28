@@ -528,6 +528,15 @@ class TestMigrate:
         s.migrate()
         assert s.weights.sum() == pytest.approx(w0, rel=1e-12, abs=1e-12)
 
+    def test_no_refill_leaves_reserve_empty(self):
+        # The GPU path migrates with refill=False, so no free slots are created.
+        s = _feature_surface()
+        w0 = s.weights.sum()
+        assert s.reserve_size == 0
+        s.migrate(refill=False)
+        assert s.reserve_size == 0
+        assert s.weights.sum() == pytest.approx(w0, rel=1e-12, abs=1e-12)
+
     def test_conserves_center_of_mass(self):
         s = _feature_surface()
         com0 = (s.weights[:, None] * s.positions).sum(axis=0)

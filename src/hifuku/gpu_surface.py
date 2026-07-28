@@ -157,71 +157,86 @@ def _barycentric_device(
 
 
 # ---------------------------------------------------------------------------
-# GPU deposit kernel — parallel SPH scatter/gather (Monaghan 1992, Eq. 2.4/2.7)
+# GPU deposit — normalized SPH scatter, matching the CPU KernelParticleSurface.
 #
-# Launch config:  [N_max, _CUDA_BLOCK_SIZE]  (one block per particle)
-# Shared memory:  three _N_THREADS float32 reduction buffers per block
+# The deposit is a two-pass scatter.  Particles do NOT move (the new semantics);
+# field-preserving migration is a separate host-side phase.  For each deposit d
+# the added weight sums to exactly w_d, the CPU conservation invariant:
+#     Delta w_p = w_d * phi(||c_p - x_d|| / h) / norm_d,   norm_d = sum_q phi_q
+# A void deposit (norm_d == 0, no particle within h) adds w_d to the nearest
+# particle, matching the CPU empty-reserve fallback.
 #
-# Each block handles one particle (blockIdx.x = particle index p_idx).
-# The _CUDA_BLOCK_SIZE threads within the block split the M*K deposit events:
-#   1. Each thread accumulates kernel-weighted contributions from its stripe
-#      of deposits: s_dw += w_dep * W(q); s_dwx += w_dep*W(q)*x; s_dwy += ...
-#   2. Binary reduction yields the total weight gain (dw) and the
-#      kernel-weighted centroid of contributing deposits (dwx/dw, dwy/dw).
-#   3. Thread 0 updates:
-#        new_weight = old_weight + dw
-#        new_pos    = (old_weight * old_pos + [dwx, dwy]) / new_weight
-#      (weighted centroid migration: particle drifts toward deposit cluster)
+# Pass 1 (_deposit_norm_2d): one thread per deposit computes norm_d and the
+#   nearest particle index.
+# Pass 2 (deposit_scatter_2d): one block per particle gathers its normalized
+#   share from every deposit.
 #
-# Before any weight updates, thread 0 of each block writes the pre-deposit
-# snapshot to snap_pos/snap_wts at round_idx.
-#
-# Ref: monaghan1992sph (summation interpolant Eq. 2.4; density Eq. 2.7).
-# Ref: raiteri2005 (multi-walker shared bias Eq. 4; linear scaling in N_W).
+# Ref: monaghan1992sph (SPH summation interpolant, shape kernel phi).
+
+@cuda.jit
+def _deposit_norm_2d(
+    surf_pos,      # float32 (N_max, 2): particle positions
+    new_lam1,      # float64 (M, K): deposit positions
+    new_lam2,      # float64 (M, K)
+    h_val,         # float32: support radius
+    d_norm,        # float64 (M*K,) OUT: sum of phi over particles per deposit
+    d_nearest,     # int32   (M*K,) OUT: nearest particle index per deposit
+    N_max,         # int32
+    M,             # int32
+    K,             # int32
+):
+    """One thread per deposit: the phi-sum over particles and the nearest one."""
+    d = cuda.grid(1)
+    total = numba.int32(M * K)
+    if d >= total:
+        return
+    m_idx = numba.int32(d // K)
+    k_idx = numba.int32(d - m_idx * K)
+    xd = numba.float32(new_lam1[m_idx, k_idx])
+    yd = numba.float32(new_lam2[m_idx, k_idx])
+    h_inv = numba.float32(1.0) / h_val
+    norm = numba.float64(0.0)
+    best_r = numba.float32(3.0e38)
+    best_i = numba.int32(0)
+    for i in range(N_max):
+        dx = xd - numba.float32(surf_pos[i, 0])
+        dy = yd - numba.float32(surf_pos[i, 1])
+        r = numba.float32(math.sqrt(
+            numba.float64(dx) * numba.float64(dx)
+            + numba.float64(dy) * numba.float64(dy)
+        ))
+        norm += numba.float64(_W_kernel_device(r * h_inv))
+        if r < best_r:
+            best_r = r
+            best_i = numba.int32(i)
+    d_norm[d] = norm
+    d_nearest[d] = best_i
+
 
 @cuda.jit
 def deposit_scatter_2d(
-    surf_pos,      # float32 (N_max, 2)  IN/OUT: particle positions on device
-    surf_wts,      # float32 (N_max,)    IN/OUT: particle weights on device
+    surf_pos,      # float32 (N_max, 2)  IN: particle positions (fixed this round)
+    surf_wts,      # float32 (N_max,)    IN/OUT: particle weights
     snap_pos,      # float32 (n_rounds+1, N_max, 2)  OUT: snapshot storage
     snap_wts,      # float32 (n_rounds+1, N_max,)    OUT: snapshot storage
-    round_idx,     # int32: index into snap arrays for this round's pre-deposit snapshot
-    new_lam1,      # float64 (M, K): deposit positions from kstep kernel
+    round_idx,     # int32: snapshot index for this round's pre-deposit state
+    new_lam1,      # float64 (M, K): deposit positions
     new_lam2,      # float64 (M, K)
-    v_now,         # float64 (M, K): bias V at deposit position (well-tempered weight)
+    v_now,         # float64 (M, K): bias V at the deposit position
     h_val,         # float32: support radius
-    w_scale,       # float64: base deposit weight / K  (= w / K)
+    w_scale,       # float64: base deposit weight per event (= w * ramp)
     delta_T,       # float64: well-tempered temperature increment
-    N_max,         # int32: number of particles
-    M,             # int32: number of chains
-    K,             # int32: steps per round
+    d_norm,        # float64 (M*K,): per-deposit phi-sum from _deposit_norm_2d
+    d_nearest,     # int32   (M*K,): per-deposit nearest particle
+    N_max,         # int32
+    M,             # int32
+    K,             # int32
 ):
-    """
-    Parallel SPH gather/scatter: one CUDA block per particle.
+    """One block per particle: gather the normalized deposit share.  No motion.
 
-    blockIdx.x = particle index p_idx.  Each block's _CUDA_BLOCK_SIZE threads
-    split the M*K deposit events and accumulate:
-        s_dw[ti]  = sum_dep  w_dep * phi(||c_p - x_dep|| / h)
-        s_dwx[ti] = sum_dep  w_dep * phi(...)  * x_dep
-        s_dwy[ti] = sum_dep  w_dep * phi(...)  * y_dep
-
-    phi is the shape-only kernel with unit peak (phi(0) = 1).  Particle weights
-    are amplitude units: w_p equals V at the particle center, independent of h.
-    Changing h rescales the spatial spread of each kernel but not the stored
-    weight or the bias magnitude at particle centers.
-
-    Thread 0 then updates particle p_idx:
-        new_w   = old_w + dw
-        new_pos = (old_w * old_pos + [dwx, dwy]) / new_w   (if dw > 0)
-
-    The position update is the SPH weighted-centroid migration: particles drift
-    toward clusters of deposits, tracking where chains actually visit.  Particles
-    in unvisited regions receive no deposits and do not move.  Well-tempered
-    attenuation (exp(-v_now / delta_T)) reduces deposit weight as the bias fills,
-    automatically slowing migration in heavily-visited regions.
-
-    Ref: monaghan1992sph Eq. 2.4/2.7 (summation interpolant and density).
-    Ref: raiteri2005 Eq. 4 (multi-walker shared bias sum).
+    Each block's threads split the M*K deposits.  A deposit within h adds
+    w_d * phi_p / norm_d; a void deposit adds w_d only to its nearest particle.
+    The particle position does not change.
     """
     p_idx = numba.int32(cuda.blockIdx.x)
     ti    = numba.int32(cuda.threadIdx.x)
@@ -230,7 +245,6 @@ def deposit_scatter_2d(
     if p_idx >= N_max:
         return
 
-    # Snapshot the pre-deposit state of this particle (thread 0 only).
     if ti == numba.int32(0):
         snap_pos[round_idx, p_idx, 0] = surf_pos[p_idx, 0]
         snap_pos[round_idx, p_idx, 1] = surf_pos[p_idx, 1]
@@ -241,13 +255,8 @@ def deposit_scatter_2d(
     cy    = numba.float32(surf_pos[p_idx, 1])
     h_inv = numba.float32(1.0) / h_val
 
-    # Three parallel reduction buffers: kernel-weighted sum and centroid components.
-    s_dw  = cuda.shared.array(_N_THREADS, numba.float32)
-    s_dwx = cuda.shared.array(_N_THREADS, numba.float32)
-    s_dwy = cuda.shared.array(_N_THREADS, numba.float32)
-    s_dw[ti]  = numba.float32(0.0)
-    s_dwx[ti] = numba.float32(0.0)
-    s_dwy[ti] = numba.float32(0.0)
+    s_dw = cuda.shared.array(_N_THREADS, numba.float64)
+    s_dw[ti] = numba.float64(0.0)
 
     total = numba.int32(M * K)
     for dep in range(ti, total, n_thr):
@@ -261,35 +270,28 @@ def deposit_scatter_2d(
             numba.float64(dx) * numba.float64(dx)
             + numba.float64(dy) * numba.float64(dy)
         ))
-        q   = r * h_inv
-        wk  = _W_kernel_device(q)
-        wdp = numba.float32(w_scale * math.exp(-v_now[m_idx, k_idx] / delta_T))
-        c   = wdp * wk
-        s_dw[ti]  += c
-        s_dwx[ti] += c * xd
-        s_dwy[ti] += c * yd
+        wdp = w_scale * math.exp(-v_now[m_idx, k_idx] / delta_T)
+        norm = d_norm[dep]
+        if norm > numba.float64(0.0):
+            phi = _W_kernel_device(r * h_inv)
+            if phi > numba.float32(0.0):
+                s_dw[ti] += wdp * numba.float64(phi) / norm
+        elif d_nearest[dep] == p_idx:
+            s_dw[ti] += wdp
 
     cuda.syncthreads()
 
-    # Binary reduction.
     stride = numba.int32(n_thr // 2)
     while stride >= numba.int32(1):
         if ti < stride:
-            s_dw[ti]  += s_dw[ti  + stride]
-            s_dwx[ti] += s_dwx[ti + stride]
-            s_dwy[ti] += s_dwy[ti + stride]
+            s_dw[ti] += s_dw[ti + stride]
         cuda.syncthreads()
         stride //= numba.int32(2)
 
-    # Thread 0: weighted-centroid position update + weight accumulation.
     if ti == numba.int32(0):
-        dw   = s_dw[0]
-        oldw = surf_wts[p_idx]
-        neww = oldw + dw
-        surf_wts[p_idx] = neww
-        if dw > numba.float32(0.0):
-            surf_pos[p_idx, 0] = (oldw * cx + s_dwx[0]) / neww
-            surf_pos[p_idx, 1] = (oldw * cy + s_dwy[0]) / neww
+        surf_wts[p_idx] = numba.float32(
+            numba.float64(surf_wts[p_idx]) + s_dw[0]
+        )
 
 
 # ---------------------------------------------------------------------------

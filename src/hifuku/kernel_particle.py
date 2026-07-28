@@ -482,7 +482,7 @@ class KernelParticleSurface:
             deficit[i] = self.monitor(i) / (1.0 + crowd)
         return deficit
 
-    def migrate(self) -> int:
+    def migrate(self, refill: bool = True) -> int:
         """Run one field-preserving migration phase; return the number of moves.
 
         Move particles into the region of most severe resolution deficit.  When
@@ -490,6 +490,8 @@ class KernelParticleSurface:
         deficit, the phase is a no-op.  Each move reclaims the lowest-deficit
         particle (merged into a neighbor) and splits the highest-deficit particle
         into the freed slot, so the total weight and center of mass are preserved.
+        When ``refill`` is False the reserve is not replenished, so no free slots
+        are created (used by the GPU path before its device reserve exists).
         A per-particle cooldown stops a just-moved particle from moving again for
         BIAS_MIGRATION_COOLDOWN phases.
         """
@@ -532,7 +534,8 @@ class KernelParticleSurface:
             self._cooldown[lo_nb] = BIAS_MIGRATION_COOLDOWN
             moves += 1
 
-        moves += self._refill_reserve()
+        if refill:
+            moves += self._refill_reserve()
         return moves
 
     def _refill_reserve(self) -> int:

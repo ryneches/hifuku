@@ -30,7 +30,6 @@ from hifuku.anchor_triangle import (
     validate_anchors,
 )
 from hifuku.constants import (
-    BIAS_DEAD_WEIGHT_FRAC,
     BIAS_MEMBRANE_TENSION,
     BIAS_MIGRATION_INTERVAL,
     DEFAULT_DELTA_T,
@@ -757,7 +756,9 @@ def _run_surface_gpu(
     """
     from numba import cuda
     from hifuku.chain_tree import init_chain_trees_2d
-    from hifuku.gpu_surface import kstep_kernel_2d_dna, kstep_kernel_2d_aa, deposit_scatter_2d
+    from hifuku.gpu_surface import (
+        kstep_kernel_2d_dna, kstep_kernel_2d_aa, deposit_scatter_2d, _deposit_norm_2d,
+    )
 
     M = n_chains
     K = steps_per_round
@@ -849,10 +850,17 @@ def _run_surface_gpu(
     h_f32 = np.float32(surface.h)
     d_h_arr = cuda.to_device(np.array([h_f32], dtype=np.float32))
 
-    # Particle state on device: persists across rounds; updated by deposit_kernel_2d.
+    # Particle state on device: persists across rounds.  Positions change only
+    # during host-side migration; deposit_scatter_2d updates weights in place.
     d_surf_pos = cuda.to_device(surface.positions.astype(np.float32))
     d_surf_wts = cuda.to_device(surface.weights.astype(np.float32))
     d_N_max_arr = cuda.to_device(np.array([N_max], dtype=np.int32))
+
+    # Per-deposit normalization scratch for the two-pass scatter (M*K events).
+    d_dep_norm = cuda.device_array(M * K, dtype=np.float64)
+    d_dep_near = cuda.device_array(M * K, dtype=np.int32)
+    _dep_block = int(_CUDA_BLOCK_SIZE)
+    _dep_grid = (M * K + _dep_block - 1) // _dep_block
 
     # step-major chain IDs for one round: (step=0, ci=0..M-1), (step=1, ci=0..M-1), ...
     round_cids = np.tile(np.arange(M, dtype=np.int32), K)
@@ -1007,16 +1015,22 @@ def _run_surface_gpu(
         )
 
         if _deposit_scale > 0.0:
-            # deposit: N_max blocks (one per particle).  Parallel SPH gather:
-            # each block takes the pre-round snapshot then migrates its particle
-            # toward the kernel-weighted centroid of all M*K deposits.
+            # Two-pass normalized scatter: pass 1 computes per-deposit norms and
+            # nearest particles; pass 2 gathers each particle's normalized share
+            # and writes the pre-deposit snapshot.  Particles do not move here.
+            _deposit_norm_2d[_dep_grid, _dep_block](
+                d_surf_pos, d_out_lam1, d_out_lam2, h_f32,
+                d_dep_norm, d_dep_near,
+                np.int32(N_max), np.int32(M), np.int32(K),
+            )
             deposit_scatter_2d[N_max, _CUDA_BLOCK_SIZE](
                 d_surf_pos, d_surf_wts,
                 d_snap_pos, d_snap_wts,
                 np.int32(r),
                 d_out_lam1, d_out_lam2, d_out_vn,
                 h_f32,
-                np.float64(w * _deposit_scale / K), np.float64(delta_T),
+                np.float64(w * _deposit_scale), np.float64(delta_T),
+                d_dep_norm, d_dep_near,
                 np.int32(N_max), np.int32(M), np.int32(K),
             )
         cuda.synchronize()
@@ -1029,35 +1043,17 @@ def _run_surface_gpu(
         h_logL = d_out_logL.copy_to_host()
         h_acc  = d_out_acc.copy_to_host()
 
-        # Redistribute dormant particles to chain sample positions.
-        # The GPU deposit kernel migrates a particle only when deposits land
-        # within h; particles in unvisited regions accumulate negligible weight
-        # and never receive deposits.  Any particle whose weight is below
-        # BIAS_DEAD_WEIGHT_FRAC * max_weight is zeroed and relocated to a
-        # current-round chain sample position so it can receive deposits in
-        # subsequent rounds.  The zeroed weights are uploaded before positions
-        # so the GPU sees a consistent (weight=0, new position) state entering
-        # the next round.
-        if _deposit_scale > 0.0:
-            _h_wts = d_surf_wts.copy_to_host()
-            _wt_max = float(_h_wts.max())
-            if _wt_max > 0.0:
-                _thresh = np.float32(_wt_max * BIAS_DEAD_WEIGHT_FRAC)
-                _low = _h_wts < _thresh
-                if _low.any():
-                    _h_wts[_low] = np.float32(0.0)
-                    d_surf_wts.copy_to_device(_h_wts)
-            _dead = np.where(_h_wts == np.float32(0.0))[0]
-            if len(_dead) > 0:
-                _dep1 = h_lam1.ravel().astype(np.float32)   # (M*K,)
-                _dep2 = h_lam2.ravel().astype(np.float32)
-                _n_dep = len(_dep1)
-                _h_pos = d_surf_pos.copy_to_host()
-                for _i, _p in enumerate(_dead):
-                    _j = _i % _n_dep
-                    _h_pos[_p, 0] = _dep1[_j]
-                    _h_pos[_p, 1] = _dep2[_j]
-                d_surf_pos.copy_to_device(_h_pos)
+        # Field-preserving migration on the host, on the periodic schedule.  The
+        # host `surface` owns particle positions and the migration state; its
+        # positions stay in sync with the device between migrations because the
+        # deposit never moves particles.  Sync the device weights in, migrate
+        # (equidistribution only; the device reserve is a later step), then sync
+        # the updated positions and weights back to the device.
+        if _deposit_scale > 0.0 and (r + 1) % BIAS_MIGRATION_INTERVAL == 0:
+            surface._weights[:] = d_surf_wts.copy_to_host().astype(np.float64)
+            surface.migrate(refill=False)
+            d_surf_pos.copy_to_device(surface.positions.astype(np.float32))
+            d_surf_wts.copy_to_device(surface.weights.astype(np.float32))
 
         # Flatten step-major: (M, K).T.reshape(-1) = (K*M,) with step 0 all chains first
         n_r = K * M
