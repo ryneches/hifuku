@@ -825,15 +825,28 @@ old metric gate is retired. Ends green with the new gate.
   accounting matches the CPU reference; `∫V` conserved on device.
 - **Gate:** queue parity + sanitizer clean.
 
-#### Step E3 - GPU interest-state kernel
+#### Step E3 - GPU interest-state kernel (split into E3a + E3b)
 
-- **Say first:** the device layout for the interest state and mode dispatch, and the parity
-  target.
-- **Read:** `surface.py` (GPU walker loop), Section 4.9.
-- **Build:** the interest-state features and mode dispatch on device, including the
-  heavy-tailed jump.
+The interest-state port is large, so it is split so each unit fits one context window with
+its own green gate.  The bands stay on the host (the CPU `ElevationBands` reused between
+rounds, uploading edges/sorted-logL/coefficient/sigma); the interest state and mode dispatch
+go on the device in thread 0 as device functions shared by the DNA and AA kstep kernels.
+
+##### Step E3a - GPU bands, interest state, modes (no Levy)
+
+- **Build:** host band recompute and upload; device interest state (gradient, stagnation,
+  recent-logL ring buffer); device `_band_of` / `_elevation_quantile` / `_select_mode` /
+  `_mode_log_alpha` / `_update_interest`; per-mode proposal (topology mix and scale
+  multiplier).  Teleport uses a simple SPR scramble placeholder.
+- **Check:** the device mode selection and acceptance match the CPU device functions on
+  controlled inputs; a fixed-seed GPU run produces a sane mode-occupancy split.
+- **Gate:** E3a kernel pieces green.
+
+##### Step E3b - GPU Levy teleport and statistical parity
+
+- **Build:** the device Levy jump length and the SPR loop, replacing the scramble.
 - **Check:** GPU vs CPU walker behavior agrees statistically (mode occupancy, coverage)
-  within tolerance on a fixed seed.
+  within tolerance on a fixed seed; the device `_levy_length` is heavy-tailed.
 - **Gate:** kernel parity green.
 
 #### Step E4 - Full-loop parity gate

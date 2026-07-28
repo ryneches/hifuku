@@ -1075,3 +1075,28 @@ Existing constants reused by the 2D path without modification: `GATE_CUM_FRAC`,
 - **compute-sanitizer:** memcheck and racecheck clean under 256 concurrent void yanks and
   reserve exhaustion.
 - **Tests:** 917 pass.
+
+## D-052 - GPU interest-state kernel: bands, state, modes (Step E3a)
+
+- **What:** the GPU walker uses the interest-state mode controller.  Device functions in
+  `gpu_surface.py` (shared by the DNA and AA kstep kernels) mirror the CPU: `_band_of_device`,
+  `_elevation_quantile_device`, `_select_mode_device`, `_mode_log_alpha_device`,
+  `_update_interest_device`, `_mode_thresholds_device`.  Thread 0 selects the mode from the
+  walker's stagnation and elevation quantile (softened by the band coefficient), dispatches
+  the move with the mode's topology mix and scale multiplier, accepts with the mode log_alpha,
+  and updates the per-walker gradient, stagnation, and prev-logL.
+- **Bands on the host.** A host `ElevationBands` is recomputed each round from the round's
+  `out_logL` (update_global over all samples; per-walker local_std from the round's K values;
+  walker positions the last step).  Its edges, sorted logL, coefficient, and sigma upload for
+  the next round.  No band computation on the device.
+- **Simplifications for E3a.** No device ring buffer (local_std comes from the round's
+  out_logL).  Band and elevation quantile recompute at select time from the current logL.  The
+  only device state per walker is gradient, stagnation, prev_logL, has_prev.
+- **Neutral mode for the probe.** A device-only `_MODE_NEUTRAL` reproduces the fixed move
+  schedule and plain biased MH.  The probe passes force_mode = NEUTRAL so its statistics stay
+  comparable to the CPU probe; the main loop passes force_mode = -1.  The interest state resets
+  after the probe.
+- **Teleport placeholder.** Teleport routes through the SPR branch with unconditional
+  acceptance.  The heavy-tailed Levy jump is Step E3b.
+- **Tests.** The device functions match the CPU on controlled inputs; the device mode occupancy
+  is sane; the GPU surface runs to completion with the interest kernel.  922 pass.  No new SymPy.

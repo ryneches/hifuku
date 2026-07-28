@@ -64,6 +64,9 @@ describe only what is current.
 - The GPU reserve queue: a void deposit yanks a reserve particle with an atomic bump-pointer
   and places it at the deposit point, replacing the nearest-only void handling. The device
   owns the reserve across rounds; migration rebuilds it on the host with `migrate(refill=True)`.
+- The GPU interest-state mode controller (`gpu_surface` device functions and kstep wiring):
+  per-walker mode selection, per-mode proposal and acceptance, and host-side adaptive bands.
+  Teleport is a placeholder SPR move; the heavy-tailed Levy jump is a later step.
 
 ### Changed
 - The bias-derived `analysis2d` renderers are renamed to exploration-diagnostic names:
@@ -88,6 +91,8 @@ describe only what is current.
   `KernelParticleSurface.migrate` gains a `refill` flag that skips the reserve refill. The
   reserve lives on the device as a bump-pointer between migrations and is refilled on the host
   at each migration.
+- The GPU kstep kernels replace the fixed move schedule with the interest-state mode dispatch;
+  the probe uses a neutral mode so its statistics stay comparable to the CPU probe.
 
 ### Removed
 - The `dF`-at-deepest-well convergence gate (`convergence2d.converged_2d`),

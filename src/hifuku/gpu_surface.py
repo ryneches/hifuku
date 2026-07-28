@@ -44,11 +44,132 @@ from hifuku.constants import (
     _RESCALE_THRESHOLD,
     _SPR_THRESH, _NNI_THRESH, _SLIDE_THRESH, _P_NNI_SWAP_LEFT,
 )
+from hifuku.constants import (
+    INTEREST_STAGNATION_PATIENCE as _INT_STAG_PATIENCE,
+    INTEREST_LOWZ_WEIGHT as _INT_LOWZ_WEIGHT,
+    INTEREST_GRADIENT_EMA as _INT_GRAD_EMA,
+    INTEREST_CONTOUR_FRAC as _INT_CONTOUR_FRAC,
+    MODE_RAMBLE_BETA as _MODE_RAMBLE_BETA,
+    MODE_QUANTILE_BASIN as _MODE_Q_BASIN,
+    MODE_QUANTILE_EXTREMUM as _MODE_Q_EXTREMUM,
+    MODE_BASIN_TOPO_PROB as _MODE_BASIN_TOPO,
+    MODE_RAMBLE_TOPO_PROB as _MODE_RAMBLE_TOPO,
+    MODE_EXTREMUM_TOPO_PROB as _MODE_EXTREMUM_TOPO,
+    MODE_BASIN_STEP_SCALE as _MODE_BASIN_SCALE,
+    MODE_EXTREMUM_STEP_SCALE as _MODE_EXTREMUM_SCALE,
+    MODE_TOPO_SPR_FRAC as _MODE_SPR_FRAC,
+    MODE_BRANCH_SLIDE_FRAC as _MODE_SLIDE_FRAC,
+    MODE_TELEPORT_MOVES as _MODE_TELEPORT_MOVES,
+)
+
+# Move-mode integer codes, matching hifuku.modes.Mode.
+_MODE_BASIN = 0
+_MODE_RAMBLE = 1
+_MODE_EXTREMUM = 2
+_MODE_TELEPORT = 3
+# A device-only "neutral" mode: the fixed move schedule and plain biased MH.
+# The probe phase uses it so its statistics stay comparable to the CPU probe.
+_MODE_NEUTRAL = 4
 from hifuku.gpu_metadynamics import _recompute_p_mat_device
 from hifuku.kernel_particle import evaluate_brute_device, _W_kernel_device
 from hifuku.constants import DEFAULT_N_PARTICLES as _MAX_PARTICLES, _N_THREADS
 
 _RESCALE_THRESHOLD_F32 = numba.float32(_RESCALE_THRESHOLD)
+
+
+# ---------------------------------------------------------------------------
+# Interest-state and mode device functions (shared by the DNA and AA kernels).
+# These mirror hifuku.interest and hifuku.modes.  The bands are recomputed on
+# the host each round; the device reads the uploaded edges and sorted walker
+# log-likelihoods.
+
+@cuda.jit(device=True)
+def _band_of_device(logL, edges, n_bands):
+    """Hard band index in [0, n_bands-1]: the count of edges at or below logL."""
+    b = numba.int32(0)
+    for i in range(n_bands - numba.int32(1)):
+        if logL >= edges[i]:
+            b += numba.int32(1)
+    return b
+
+
+@cuda.jit(device=True)
+def _elevation_quantile_device(logL, sorted_logL, n):
+    """Fraction of the sorted walker log-likelihoods at or below logL, in [0, 1]."""
+    cnt = numba.int32(0)
+    for i in range(n):
+        if sorted_logL[i] <= logL:
+            cnt += numba.int32(1)
+    return numba.float64(cnt) / numba.float64(n)
+
+
+@cuda.jit(device=True)
+def _select_mode_device(stagnation, elev_q, coefficient, u):
+    """Map an interest state to a move mode.  ``u`` is a uniform(0,1) draw."""
+    if stagnation >= numba.int32(_INT_STAG_PATIENCE):
+        return numba.int32(_MODE_TELEPORT)
+    if u >= coefficient:
+        return numba.int32(_MODE_BASIN)
+    if elev_q < numba.float64(_MODE_Q_BASIN):
+        return numba.int32(_MODE_BASIN)
+    if elev_q < numba.float64(_MODE_Q_EXTREMUM):
+        return numba.int32(_MODE_RAMBLE)
+    return numba.int32(_MODE_EXTREMUM)
+
+
+@cuda.jit(device=True)
+def _mode_log_alpha_device(mode, dlogL, bias, dz, log_hr):
+    """The mode acceptance exponent.  ``bias = (V_new - V_curr) / delta_T``."""
+    if mode == numba.int32(_MODE_TELEPORT):
+        return numba.float64(1.0e300)          # unconditional accept
+    if mode == numba.int32(_MODE_RAMBLE):
+        return numba.float64(_MODE_RAMBLE_BETA) * dlogL - bias + log_hr
+    base = dlogL - bias + log_hr
+    if mode == numba.int32(_MODE_BASIN):
+        return base - numba.float64(_INT_LOWZ_WEIGHT) * dz
+    return base                                # EXTREMUM
+
+
+@cuda.jit(device=True)
+def _mode_thresholds_device(mode):
+    """Per-mode (topo_prob, scale_mult) and the SPR/NNI/slide cumulative bounds."""
+    if mode == numba.int32(_MODE_NEUTRAL):
+        # The fixed move schedule: SPR / NNI / slide / scale at the base fractions.
+        return (
+            numba.float32(_NNI_THRESH), numba.float32(1.0),
+            numba.float32(_SPR_THRESH), numba.float32(_SLIDE_THRESH),
+        )
+    if mode == numba.int32(_MODE_BASIN):
+        tp = numba.float32(_MODE_BASIN_TOPO)
+        sm = numba.float32(_MODE_BASIN_SCALE)
+    elif mode == numba.int32(_MODE_RAMBLE):
+        tp = numba.float32(_MODE_RAMBLE_TOPO)
+        sm = numba.float32(1.0)
+    else:                                          # EXTREMUM
+        tp = numba.float32(_MODE_EXTREMUM_TOPO)
+        sm = numba.float32(_MODE_EXTREMUM_SCALE)
+    spr_t = tp * numba.float32(_MODE_SPR_FRAC)
+    slide_t = tp + (numba.float32(1.0) - tp) * numba.float32(_MODE_SLIDE_FRAC)
+    return tp, sm, spr_t, slide_t
+
+
+@cuda.jit(device=True)
+def _update_interest_device(
+    m, logL_now, sigma, d_gradient, d_stagnation, d_prev_logL, d_has_prev
+):
+    """Fold the post-step log-likelihood into the per-walker interest state."""
+    if d_has_prev[m] == numba.int32(1):
+        step = abs(logL_now - d_prev_logL[m]) / sigma
+        d_gradient[m] = (
+            numba.float64(_INT_GRAD_EMA) * step
+            + (numba.float64(1.0) - numba.float64(_INT_GRAD_EMA)) * d_gradient[m]
+        )
+        if step < numba.float64(_INT_CONTOUR_FRAC):
+            d_stagnation[m] = d_stagnation[m] + numba.int32(1)
+        else:
+            d_stagnation[m] = numba.int32(0)
+    d_prev_logL[m] = logL_now
+    d_has_prev[m] = numba.int32(1)
 
 
 # ---------------------------------------------------------------------------
@@ -364,6 +485,10 @@ def kstep_kernel_2d_dna(
     # Scalar chain parameters
     K, n_leaves, n_nodes, n_internal, n_patterns, n_ref,
     sigma_slide, scale_width, delta_T, kB_T, beta,
+    # Interest-state and mode dispatch
+    d_gradient, d_stagnation, d_prev_logL, d_has_prev,
+    d_sorted_logL, d_coefficient, d_sigma,
+    out_mode, force_mode,
 ):
     """
     K MCMC steps for one chain per CUDA block (DNA / 4-state model).
@@ -436,12 +561,25 @@ def kstep_kernel_2d_dna(
                 numba.int32(N_max_arr[0]),
             )
 
+            # Interest-state mode selection (elevation quantile of the current logL).
+            # force_mode >= 0 overrides selection (the probe uses the neutral mode).
+            M_chains = numba.int32(cuda.gridDim.x)
+            u_coeff, s0, s1 = _uniform_float(s0, s1)
+            if force_mode >= numba.int32(0):
+                mode = force_mode
+            else:
+                elev_q = _elevation_quantile_device(log_L[m], d_sorted_logL, M_chains)
+                mode = _select_mode_device(
+                    d_stagnation[m], elev_q, d_coefficient[0], numba.float64(u_coeff)
+                )
+            topo_prob, smult, spr_t, slide_t = _mode_thresholds_device(mode)
+
             log_hr = numba.float64(0.0)
             move_type = numba.int32(0)
             slide_k = numba.int32(0)
 
-            if u_move < numba.float32(_SPR_THRESH):
-                # SPR (10%)
+            if (mode == numba.int32(_MODE_TELEPORT)) or (u_move < spr_t):
+                # SPR (also the teleport move; the Levy jump is Step E3b)
                 move_type = numba.int32(3)
                 u_prune, s0, s1 = _uniform_float(s0, s1)
                 u_graft, s0, s1 = _uniform_float(s0, s1)
@@ -471,8 +609,8 @@ def kstep_kernel_2d_dna(
                         numba.int32(_N_DNA),
                     )
 
-            elif u_move < numba.float32(_NNI_THRESH):
-                # NNI (25%)
+            elif u_move < topo_prob:
+                # NNI
                 move_type = numba.int32(0)
                 u_idx, s0, s1 = _uniform_float(s0, s1)
                 n_non_root = numba.int32(n_internal) - numba.int32(1)
@@ -496,8 +634,8 @@ def kstep_kernel_2d_dna(
                     leaf_global_idx,
                 )
 
-            elif u_move < numba.float32(_SLIDE_THRESH):
-                # branch_slide (60%)
+            elif u_move < slide_t:
+                # branch_slide, scaled by the mode step multiplier
                 move_type = numba.int32(1)
                 u_idx, s0, s1 = _uniform_float(s0, s1)
                 slide_k = numba.int32(numba.float32(n_leaves) * u_idx)
@@ -507,7 +645,7 @@ def kstep_kernel_2d_dna(
                     for t_idx in range(_N_DNA):
                         save_P_mat_row[m, s_idx, t_idx] = P_mat[m, slide_k, s_idx, t_idx]
                 z_rng, s0, s1 = _normal_float(s0, s1)
-                delta_slide = numba.float32(z_rng) * numba.float32(sigma_slide)
+                delta_slide = numba.float32(z_rng) * numba.float32(sigma_slide) * smult
                 log_hr = branch_slide_device_2d(
                     m, slide_k, delta_slide,
                     edge_len, A, B1, B2, B3,
@@ -523,7 +661,7 @@ def kstep_kernel_2d_dna(
                 # branch_scale (5%)
                 move_type = numba.int32(2)
                 u_sc, s0, s1 = _uniform_float(s0, s1)
-                U_sc = (numba.float64(u_sc) - numba.float64(0.5)) * numba.float64(scale_width)
+                U_sc = (numba.float64(u_sc) - numba.float64(0.5)) * numba.float64(scale_width) * numba.float64(smult)
                 c_scale = math.exp(U_sc)
                 n_branches = numba.int32(n_nodes) - numba.int32(1)
                 log_hr_scale = numba.float64(n_branches) * U_sc
@@ -575,6 +713,7 @@ def kstep_kernel_2d_dna(
             ph1[9] = log_L[m]
             flags[1] = move_type
             flags[2] = slide_k
+            flags[3] = mode
 
         cuda.syncthreads()
 
@@ -679,11 +818,11 @@ def kstep_kernel_2d_dna(
             log_hr_3 = ph1[2]
             log_L_curr = ph1[9]
 
-            log_alpha = (
-                numba.float64(beta) * (prop_logL - log_L_curr)
-                - (V_prop_3 - V_curr_3) / numba.float64(delta_T)
-                + log_hr_3
-            )
+            mode_3 = flags[3]
+            dlogL_3 = numba.float64(beta) * (prop_logL - log_L_curr)
+            bias_3 = (V_prop_3 - V_curr_3) / numba.float64(delta_T)
+            dz_3 = ph1[8] - ph1[5]          # z_prop - z_curr
+            log_alpha = _mode_log_alpha_device(mode_3, dlogL_3, bias_3, dz_3, log_hr_3)
 
             u_accept, s0_a, s1_a = _uniform_float(rng_state[m, 0], rng_state[m, 1])
             rng_state[m, 0] = s0_a
@@ -790,10 +929,16 @@ def kstep_kernel_2d_dna(
                 out_v_now[m, step] = ph1[0]   # V_curr = bias at retained position
                 out_logL[m, step] = ph1[9]
             out_accepted[m, step] = accepted
+            out_mode[m, step] = flags[3]
             mt = flags[1]
             move_total_cnt[m, mt] += numba.int32(1)
             if accepted == numba.int32(1):
                 move_accept_cnt[m, mt] += numba.int32(1)
+            # Fold the post-step log-likelihood into the interest state.
+            _update_interest_device(
+                m, log_L[m], d_sigma[0],
+                d_gradient, d_stagnation, d_prev_logL, d_has_prev,
+            )
 
         cuda.syncthreads()
 
@@ -826,6 +971,10 @@ def kstep_kernel_2d_aa(
     move_accept_cnt, move_total_cnt,
     K, n_leaves, n_nodes, n_internal, n_patterns, n_ref,
     sigma_slide, scale_width, delta_T, kB_T, beta,
+    # Interest-state and mode dispatch
+    d_gradient, d_stagnation, d_prev_logL, d_has_prev,
+    d_sorted_logL, d_coefficient, d_sigma,
+    out_mode, force_mode,
 ):
     """
     K MCMC steps for one chain per CUDA block (AA / 20-state model).
@@ -879,6 +1028,19 @@ def kstep_kernel_2d_aa(
                 numba.float32(h_arr[0]),
                 numba.int32(N_max_arr[0]),
             )
+
+            # Interest-state mode selection (elevation quantile of the current logL).
+            # force_mode >= 0 overrides selection (the probe uses the neutral mode).
+            M_chains = numba.int32(cuda.gridDim.x)
+            u_coeff, s0, s1 = _uniform_float(s0, s1)
+            if force_mode >= numba.int32(0):
+                mode = force_mode
+            else:
+                elev_q = _elevation_quantile_device(log_L[m], d_sorted_logL, M_chains)
+                mode = _select_mode_device(
+                    d_stagnation[m], elev_q, d_coefficient[0], numba.float64(u_coeff)
+                )
+            topo_prob, smult, spr_t, slide_t = _mode_thresholds_device(mode)
 
             log_hr = numba.float64(0.0)
             move_type = numba.int32(0)
@@ -948,7 +1110,7 @@ def kstep_kernel_2d_aa(
                     for t_idx in range(_N_AA):
                         save_P_mat_row[m, s_idx, t_idx] = P_mat[m, slide_k, s_idx, t_idx]
                 z_rng, s0, s1 = _normal_float(s0, s1)
-                delta_slide = numba.float32(z_rng) * numba.float32(sigma_slide)
+                delta_slide = numba.float32(z_rng) * numba.float32(sigma_slide) * smult
                 log_hr = branch_slide_device_2d(
                     m, slide_k, delta_slide,
                     edge_len, A, B1, B2, B3,
@@ -963,7 +1125,7 @@ def kstep_kernel_2d_aa(
             else:
                 move_type = numba.int32(2)
                 u_sc, s0, s1 = _uniform_float(s0, s1)
-                U_sc = (numba.float64(u_sc) - numba.float64(0.5)) * numba.float64(scale_width)
+                U_sc = (numba.float64(u_sc) - numba.float64(0.5)) * numba.float64(scale_width) * numba.float64(smult)
                 c_scale = math.exp(U_sc)
                 n_branches = numba.int32(n_nodes) - numba.int32(1)
                 log_hr_scale = numba.float64(n_branches) * U_sc
@@ -1014,6 +1176,7 @@ def kstep_kernel_2d_aa(
             ph1[9] = log_L[m]
             flags[1] = move_type
             flags[2] = slide_k
+            flags[3] = mode
 
         cuda.syncthreads()
 
@@ -1111,11 +1274,11 @@ def kstep_kernel_2d_aa(
             log_hr_3 = ph1[2]
             log_L_curr = ph1[9]
 
-            log_alpha = (
-                numba.float64(beta) * (prop_logL - log_L_curr)
-                - (V_prop_3 - V_curr_3) / numba.float64(delta_T)
-                + log_hr_3
-            )
+            mode_3 = flags[3]
+            dlogL_3 = numba.float64(beta) * (prop_logL - log_L_curr)
+            bias_3 = (V_prop_3 - V_curr_3) / numba.float64(delta_T)
+            dz_3 = ph1[8] - ph1[5]          # z_prop - z_curr
+            log_alpha = _mode_log_alpha_device(mode_3, dlogL_3, bias_3, dz_3, log_hr_3)
 
             u_accept, s0_a, s1_a = _uniform_float(rng_state[m, 0], rng_state[m, 1])
             rng_state[m, 0] = s0_a
@@ -1211,9 +1374,15 @@ def kstep_kernel_2d_aa(
                 out_v_now[m, step] = ph1[0]
                 out_logL[m, step] = ph1[9]
             out_accepted[m, step] = accepted
+            out_mode[m, step] = flags[3]
             mt = flags[1]
             move_total_cnt[m, mt] += numba.int32(1)
             if accepted == numba.int32(1):
                 move_accept_cnt[m, mt] += numba.int32(1)
+            # Fold the post-step log-likelihood into the interest state.
+            _update_interest_device(
+                m, log_L[m], d_sigma[0],
+                d_gradient, d_stagnation, d_prev_logL, d_has_prev,
+            )
 
         cuda.syncthreads()

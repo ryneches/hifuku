@@ -866,6 +866,21 @@ def _run_surface_gpu(
     _dep_block = int(_CUDA_BLOCK_SIZE)
     _dep_grid = (M * K + _dep_block - 1) // _dep_block
 
+    # Interest-state device arrays (per walker) and uploaded band data.  The
+    # bands are recomputed on the host each round with the CPU ElevationBands.
+    from hifuku.constants import INTEREST_BAND_RECOMPUTE_INTERVAL, INTEREST_SIGMA_FLOOR
+    from hifuku.gpu_surface import _MODE_NEUTRAL
+    from hifuku.interest import ElevationBands
+    d_int_grad = cuda.to_device(np.zeros(M, dtype=np.float64))
+    d_int_stag = cuda.to_device(np.zeros(M, dtype=np.int32))
+    d_int_prev = cuda.to_device(np.zeros(M, dtype=np.float64))
+    d_int_hasprev = cuda.to_device(np.zeros(M, dtype=np.int32))
+    d_sorted_logL = cuda.to_device(np.zeros(M, dtype=np.float64))
+    d_coeff = cuda.to_device(np.zeros(1, dtype=np.float64))
+    d_sigma_arr = cuda.to_device(np.array([INTEREST_SIGMA_FLOOR], dtype=np.float64))
+    d_out_mode = cuda.device_array((M, K), dtype=np.int32)
+    gpu_bands = ElevationBands()
+
     # step-major chain IDs for one round: (step=0, ci=0..M-1), (step=1, ci=0..M-1), ...
     round_cids = np.tile(np.arange(M, dtype=np.int32), K)
 
@@ -913,6 +928,9 @@ def _run_surface_gpu(
             np.float64(_sigma_probe), np.float64(_scale_probe),
             np.float64(_delta_T_probe), np.float64(kT),
             np.float64(_BETA_PROBE),
+            d_int_grad, d_int_stag, d_int_prev, d_int_hasprev,
+            d_sorted_logL, d_coeff, d_sigma_arr,
+            d_out_mode, np.int32(_MODE_NEUTRAL),
         )
         cuda.synchronize()
         _ph_logL[_pr] = d_out_logL.copy_to_host()[:, 0]
@@ -975,6 +993,11 @@ def _run_surface_gpu(
         _beta_arr[_n_warmup:_end] = _beta_warmup + _ramp * (1.0 - _beta_warmup)
         _ds_arr[_n_warmup:_end]   = _ramp
 
+    # Reset the interest state after the probe (its updates should not carry in).
+    d_int_grad.copy_to_device(np.zeros(M, dtype=np.float64))
+    d_int_stag.copy_to_device(np.zeros(M, dtype=np.int32))
+    d_int_hasprev.copy_to_device(np.zeros(M, dtype=np.int32))
+
     global_idx = 0
 
     for r in range(n_rounds):
@@ -1016,6 +1039,9 @@ def _run_surface_gpu(
             np.float64(_sigma_eff), np.float64(_scale_eff),
             np.float64(delta_T), np.float64(kT),
             np.float64(_beta_r),
+            d_int_grad, d_int_stag, d_int_prev, d_int_hasprev,
+            d_sorted_logL, d_coeff, d_sigma_arr,
+            d_out_mode, np.int32(-1),
         )
 
         if _deposit_scale > 0.0:
@@ -1088,6 +1114,22 @@ def _run_surface_gpu(
         acc_arr[global_idx:global_idx + n_r]  = h_acc.T.reshape(-1).astype(bool)
         cid_arr[global_idx:global_idx + n_r]  = round_cids
         global_idx += n_r
+
+        # Recompute the adaptive bands for the next round.  update_global over the
+        # round's samples builds the whole-run spread; the per-walker std comes
+        # from the round's logL values; the walker positions are the last step.
+        for _x in h_logL.ravel():
+            gpu_bands.update_global(float(_x))
+        _round_logL = h_logL[:, -1]
+        _local_std = h_logL.std(axis=1) if K > 1 else np.zeros(M)
+        gpu_bands.recompute(_round_logL, _local_std)
+        d_sorted_logL.copy_to_device(
+            np.ascontiguousarray(gpu_bands._sorted, dtype=np.float64)
+        )
+        d_coeff.copy_to_device(np.array([gpu_bands.coefficient], dtype=np.float64))
+        d_sigma_arr.copy_to_device(
+            np.array([max(gpu_bands.global_std, INTEREST_SIGMA_FLOOR)], dtype=np.float64)
+        )
 
     # Final snapshot: state of d_surf_pos/d_surf_wts after all deposits.
     snap_pos_f32 = d_snap_pos.copy_to_host()  # (n_rounds, N_max, 2)
