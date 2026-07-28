@@ -60,6 +60,8 @@ from hifuku.constants import (
     MODE_TOPO_SPR_FRAC as _MODE_SPR_FRAC,
     MODE_BRANCH_SLIDE_FRAC as _MODE_SLIDE_FRAC,
     MODE_TELEPORT_MOVES as _MODE_TELEPORT_MOVES,
+    INTEREST_LEVY_MU as _LEVY_MU,
+    INTEREST_LEVY_MAX_MOVES as _LEVY_MAX_MOVES,
 )
 
 # Move-mode integer codes, matching hifuku.modes.Mode.
@@ -128,6 +130,39 @@ def _mode_log_alpha_device(mode, dlogL, bias, dz, log_hr):
     if mode == numba.int32(_MODE_BASIN):
         return base - numba.float64(_INT_LOWZ_WEIGHT) * dz
     return base                                # EXTREMUM
+
+
+@cuda.jit(device=True)
+def _levy_length_device(u):
+    """Levy flight length as a move count in [1, max], from a uniform draw u.
+
+    l = u^(-1/(mu-1)); n = round(l), clamped.  Matches hifuku.moves._levy_length.
+    """
+    v = u
+    if v < numba.float64(1.0e-12):
+        v = numba.float64(1.0e-12)
+    if v > numba.float64(1.0):
+        v = numba.float64(1.0)
+    length = v ** (numba.float64(-1.0) / (numba.float64(_LEVY_MU) - numba.float64(1.0)))
+    n = numba.int32(math.floor(length + numba.float64(0.5)))
+    if n < numba.int32(1):
+        n = numba.int32(1)
+    if n > numba.int32(_LEVY_MAX_MOVES):
+        n = numba.int32(_LEVY_MAX_MOVES)
+    return n
+
+
+@cuda.jit(device=True)
+def _recompute_all_pmats_device(
+    m, n_nodes, edge_len, P_mat,
+    model_U, model_eigvals, model_inv_sqrt_pi, model_sqrt_pi, n_states,
+):
+    """Recompute every branch transition matrix after a topology change."""
+    for kk in range(n_nodes - numba.int32(1)):
+        _recompute_p_mat_device(
+            m, numba.int32(kk), edge_len, P_mat,
+            model_U, model_eigvals, model_inv_sqrt_pi, model_sqrt_pi, n_states,
+        )
 
 
 @cuda.jit(device=True)
@@ -578,8 +613,40 @@ def kstep_kernel_2d_dna(
             move_type = numba.int32(0)
             slide_k = numba.int32(0)
 
-            if (mode == numba.int32(_MODE_TELEPORT)) or (u_move < spr_t):
-                # SPR (also the teleport move; the Levy jump is Step E3b)
+            if mode == numba.int32(_MODE_TELEPORT):
+                # Teleport: a heavy-tailed Levy jump (a Levy-distributed SPR count).
+                move_type = numba.int32(3)
+                u_levy, s0, s1 = _uniform_float(s0, s1)
+                n_jump = _levy_length_device(numba.float64(u_levy))
+                n_non_root = numba.int32(n_nodes) - numba.int32(1)
+                for _jj in range(n_jump):
+                    u_prune, s0, s1 = _uniform_float(s0, s1)
+                    u_graft, s0, s1 = _uniform_float(s0, s1)
+                    prune_nd = numba.int32(numba.float32(n_non_root) * u_prune)
+                    if prune_nd >= n_non_root:
+                        prune_nd = n_non_root - numba.int32(1)
+                    graft_nd = numba.int32(numba.float32(n_non_root) * u_graft)
+                    if graft_nd >= n_non_root:
+                        graft_nd = n_non_root - numba.int32(1)
+                    spr_device_2d(
+                        m, prune_nd, graft_nd,
+                        parent, left_child, right_child, edge_len,
+                        node_order, node_order_pos,
+                        subtree_leaf_cnt, A, B1, B2, B3,
+                        ref_len_by_node_1, ref_len_by_node_2, ref_len_by_node_3,
+                        d_ref_hashes_1, d_ref_lengths_1,
+                        d_ref_hashes_2, d_ref_lengths_2,
+                        d_ref_hashes_3, d_ref_lengths_3,
+                        numba.int32(n_ref), numba.int32(n_leaves), numba.int32(n_nodes),
+                        leaf_global_idx,
+                    )
+                _recompute_all_pmats_device(
+                    m, numba.int32(n_nodes), edge_len, P_mat,
+                    model_U, model_eigvals, model_inv_sqrt_pi, model_sqrt_pi,
+                    numba.int32(_N_DNA),
+                )
+            elif u_move < spr_t:
+                # SPR
                 move_type = numba.int32(3)
                 u_prune, s0, s1 = _uniform_float(s0, s1)
                 u_graft, s0, s1 = _uniform_float(s0, s1)
@@ -1046,7 +1113,39 @@ def kstep_kernel_2d_aa(
             move_type = numba.int32(0)
             slide_k = numba.int32(0)
 
-            if u_move < numba.float32(_SPR_THRESH):
+            if mode == numba.int32(_MODE_TELEPORT):
+                # Teleport: a heavy-tailed Levy jump (a Levy-distributed SPR count).
+                move_type = numba.int32(3)
+                u_levy, s0, s1 = _uniform_float(s0, s1)
+                n_jump = _levy_length_device(numba.float64(u_levy))
+                n_non_root = numba.int32(n_nodes) - numba.int32(1)
+                for _jj in range(n_jump):
+                    u_prune, s0, s1 = _uniform_float(s0, s1)
+                    u_graft, s0, s1 = _uniform_float(s0, s1)
+                    prune_nd = numba.int32(numba.float32(n_non_root) * u_prune)
+                    if prune_nd >= n_non_root:
+                        prune_nd = n_non_root - numba.int32(1)
+                    graft_nd = numba.int32(numba.float32(n_non_root) * u_graft)
+                    if graft_nd >= n_non_root:
+                        graft_nd = n_non_root - numba.int32(1)
+                    spr_device_2d(
+                        m, prune_nd, graft_nd,
+                        parent, left_child, right_child, edge_len,
+                        node_order, node_order_pos,
+                        subtree_leaf_cnt, A, B1, B2, B3,
+                        ref_len_by_node_1, ref_len_by_node_2, ref_len_by_node_3,
+                        d_ref_hashes_1, d_ref_lengths_1,
+                        d_ref_hashes_2, d_ref_lengths_2,
+                        d_ref_hashes_3, d_ref_lengths_3,
+                        numba.int32(n_ref), numba.int32(n_leaves), numba.int32(n_nodes),
+                        leaf_global_idx,
+                    )
+                _recompute_all_pmats_device(
+                    m, numba.int32(n_nodes), edge_len, P_mat,
+                    model_U, model_eigvals, model_inv_sqrt_pi, model_sqrt_pi,
+                    numba.int32(_N_AA),
+                )
+            elif u_move < spr_t:
                 move_type = numba.int32(3)
                 u_prune, s0, s1 = _uniform_float(s0, s1)
                 u_graft, s0, s1 = _uniform_float(s0, s1)
@@ -1076,7 +1175,7 @@ def kstep_kernel_2d_aa(
                         numba.int32(_N_AA),
                     )
 
-            elif u_move < numba.float32(_NNI_THRESH):
+            elif u_move < topo_prob:
                 move_type = numba.int32(0)
                 u_idx, s0, s1 = _uniform_float(s0, s1)
                 n_non_root = numba.int32(n_internal) - numba.int32(1)
@@ -1100,7 +1199,7 @@ def kstep_kernel_2d_aa(
                     leaf_global_idx,
                 )
 
-            elif u_move < numba.float32(_SLIDE_THRESH):
+            elif u_move < slide_t:
                 move_type = numba.int32(1)
                 u_idx, s0, s1 = _uniform_float(s0, s1)
                 slide_k = numba.int32(numba.float32(n_leaves) * u_idx)

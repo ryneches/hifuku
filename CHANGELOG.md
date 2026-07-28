@@ -66,7 +66,9 @@ describe only what is current.
   owns the reserve across rounds; migration rebuilds it on the host with `migrate(refill=True)`.
 - The GPU interest-state mode controller (`gpu_surface` device functions and kstep wiring):
   per-walker mode selection, per-mode proposal and acceptance, and host-side adaptive bands.
-  Teleport is a placeholder SPR move; the heavy-tailed Levy jump is a later step.
+- The GPU Levy teleport (`gpu_surface._levy_length_device`): a stagnation-triggered teleport
+  applies a Levy-distributed number of SPR moves on the device, matching the CPU jump.
+  `compute-sanitizer` memcheck is clean on a full GPU run with modes and teleport.
 
 ### Changed
 - The bias-derived `analysis2d` renderers are renamed to exploration-diagnostic names:
@@ -92,7 +94,8 @@ describe only what is current.
   reserve lives on the device as a bump-pointer between migrations and is refilled on the host
   at each migration.
 - The GPU kstep kernels replace the fixed move schedule with the interest-state mode dispatch;
-  the probe uses a neutral mode so its statistics stay comparable to the CPU probe.
+  the probe uses a neutral mode so its statistics stay comparable to the CPU probe. Both the
+  DNA and AA kstep kernels use the mode dispatch.
 
 ### Removed
 - The `dF`-at-deepest-well convergence gate (`convergence2d.converged_2d`),

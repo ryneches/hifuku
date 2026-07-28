@@ -158,6 +158,35 @@ def test_mode_log_alpha_device_matches_cpu():
 
 
 @cuda_required
+def test_levy_length_device_heavy_tailed_and_matches_cpu():
+    from hifuku.constants import INTEREST_LEVY_MAX_MOVES, INTEREST_LEVY_MU
+    from hifuku.gpu_surface import _levy_length_device
+
+    def _cpu_levy(u, mu=INTEREST_LEVY_MU, cap=INTEREST_LEVY_MAX_MOVES):
+        v = min(max(u, 1e-12), 1.0)
+        length = v ** (-1.0 / (mu - 1.0))
+        return max(1, min(int(round(length)), cap))
+
+    @cuda.jit
+    def _k(u, out):
+        i = cuda.grid(1)
+        if i < u.size:
+            out[i] = _levy_length_device(u[i])
+
+    rng = np.random.default_rng(0)
+    u = rng.random(20000)
+    d_out = cuda.device_array(u.size, np.int32)
+    _k[(u.size + 63) // 64, 64](cuda.to_device(u), d_out)
+    gpu = d_out.copy_to_host().astype(int)
+    cpu = np.array([_cpu_levy(float(x)) for x in u])
+
+    assert np.all(np.abs(gpu - cpu) <= 1)          # match up to the rounding boundary
+    assert np.median(gpu) <= 2                       # most jumps are short
+    assert gpu.max() == INTEREST_LEVY_MAX_MOVES      # the cap is reached
+    assert np.percentile(gpu, 99) >= 10              # the tail reaches far
+
+
+@cuda_required
 def test_update_interest_device_matches_cpu():
     from hifuku.gpu_surface import _update_interest_device
 

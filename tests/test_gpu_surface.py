@@ -479,3 +479,29 @@ class TestRunSurfaceDispatch:
         for s in surfaces:
             assert isinstance(s, LikelihoodSurface)
             assert s.n_samples == 2 * 2 * 3
+
+
+# ---------------------------------------------------------------------------
+# TestGPUCPUParity — statistical behavior parity (Step E3b)
+
+@cuda_required
+class TestGPUCPUParity:
+    def test_coverage_comparable(self, three_gene_setup):
+        setup = three_gene_setup
+        common = dict(
+            r1=setup["r1"], r2=setup["r2"], r3=setup["r3"],
+            alignment=setup["aln1"], model=setup["model"],
+            start_tree=setup["r1"], triangle=setup["triangle"],
+            taxon_table=setup["tt"],
+            n_chains=4, n_rounds=8, steps_per_round=5,
+            seed=7, kT=1.0, delta_T=4.0, w=0.0,
+        )
+        gpu = _run_surface_gpu(surface=_make_flat_surface(setup["triangle"]), **common)
+        cpu = _run_surface_cpu(surface=_make_flat_surface(setup["triangle"]), **common)
+
+        def _coverage(s):
+            return float(np.hypot(np.std(s.lambda1), np.std(s.lambda2)))
+
+        gpu_cov, cpu_cov = _coverage(gpu), _coverage(cpu)
+        assert gpu_cov > 0.01 and cpu_cov > 0.01          # both explore the chart
+        assert 0.15 < gpu_cov / cpu_cov < 6.5             # comparable within a broad factor

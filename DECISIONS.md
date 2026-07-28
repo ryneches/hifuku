@@ -1100,3 +1100,20 @@ Existing constants reused by the 2D path without modification: `GATE_CUM_FRAC`,
   acceptance.  The heavy-tailed Levy jump is Step E3b.
 - **Tests.** The device functions match the CPU on controlled inputs; the device mode occupancy
   is sane; the GPU surface runs to completion with the interest kernel.  922 pass.  No new SymPy.
+
+## D-053 - GPU Levy teleport and statistical parity (Step E3b)
+
+- **What:** the placeholder teleport is replaced by the device Levy jump.  `_levy_length_device`
+  draws `round(u^(-1/(mu-1)))` capped at `INTEREST_LEVY_MAX_MOVES`, matching the CPU
+  `moves._levy_length`.  The teleport branch in both kstep kernels applies that many SPR moves,
+  then recomputes all branch transition matrices once via `_recompute_all_pmats_device`.
+  Teleport is accepted unconditionally.
+- **AA kernel fix:** the E3a mode-dispatch threshold edits had matched only the DNA kernel (the
+  AA kernel's move-dispatch comments differed), so the AA path was half-wired.  This step brings
+  the AA kstep dispatch in line with the DNA one (mode thresholds, teleport branch), so both
+  kernels use the interest-state modes.
+- **compute-sanitizer:** memcheck is clean on a full GPU run with modes and teleport.
+- **Tests:** `_levy_length_device` is heavy-tailed and matches the CPU formula within the
+  rounding boundary; a GPU run and a CPU run on the demo reach comparable chart coverage.  The
+  mode-selection and acceptance parity is established by the E3a device-function tests.  924 pass.
+- **No new SymPy** (the Levy sampler was verified in Step C3).
