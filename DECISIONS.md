@@ -1223,3 +1223,16 @@ Existing constants reused by the 2D path without modification: `GATE_CUM_FRAC`,
   on the auto-halt tests.
 - **Tests:** 940 pass (three new GPU tests: auto-halt truncation, `force_full_run` disables the
   halt, and the traces fill on a non-converging run).  No new SymPy.
+
+## D-059 - Phase 8 final gate and release (Step F4)
+
+- **What:** the cartographic redesign closes.  The map elevation is the measured alignment
+  log-likelihood.  The metadynamics bias is an exploration diagnostic, never the elevation.
+  The 1D field path remains for the conceptual example; the 2D surface path is the product.
+- **Gate results:** the full suite is 940 pass with no skips (CUDA is available, so the GPU
+  tests run).  `mkdocs build` is clean.  `compute-sanitizer` is clean on both GPU test files:
+  memcheck reports 0 errors and racecheck reports 0 hazards on `test_gpu_surface.py` and
+  `test_gpu_metadynamics.py`.
+- **Release:** the `CHANGELOG.md` Phase 8 section is finalized under version 0.19.0.  The tag is
+  a minor bump from v0.18.4, computed from `git describe`, on the green suite.
+- **No src or test changes in this step.**  F4 is the gate and the release.

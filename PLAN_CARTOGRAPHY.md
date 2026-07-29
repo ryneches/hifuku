@@ -907,7 +907,7 @@ like the CPU path (E4 compared the verdict offline from the stored surfaces only
 - **Check:** docs build; every claim that needs a citation has an existing key.
 - **Gate:** docs green.
 
-#### Step F4 - Final gate and tag
+#### Step F4 - Final gate and tag (DONE)
 
 - **Say first:** the full-suite run and that the phase gate is a **minor-bump** tag from
   the latest tag (compute it, do not hard-code).

@@ -9,6 +9,11 @@ describe only what is current.
 
 ## [Unreleased]
 
+## [0.19.0] - 2026-07-29
+
+The cartographic redesign (Phase 8). The elevation of the map is the measured alignment
+log-likelihood; the metadynamics bias is an exploration diagnostic, never the elevation.
+
 ### Added
 - Phase 8 (cartographic redesign) begun. The plan is `PLAN_CARTOGRAPHY.md`. The progress
   ledger is the "Phase 8" section of `CHECKPOINT.md`.
