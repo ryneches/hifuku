@@ -6,7 +6,7 @@ Sub-commands
 run              Run well-tempered metadynamics on one alignment and write a field HDF5.
 inspect          Print provenance and summary statistics from a field or surface HDF5.
 surface          Run 2D well-tempered metadynamics on three alignments and write a
-                 surface HDF5 (schema v7).
+                 surface HDF5 (schema v8).
 """
 from __future__ import annotations
 

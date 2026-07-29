@@ -30,10 +30,13 @@ includes per-tree model selection information (the substitution model that
 was selected during inference), which is directly useful for reproducing the
 likelihood landscape under the correct model.
 
-Hifuku uses PhylomeDB v4 (alongside v3) as a source of empirical datasets.
-The expanded coverage provides a broader range of taxonomic groups and gene
-families, useful for testing Hifuku's behavior across diverse evolutionary
-contexts: deep versus shallow divergences, fast versus slow-evolving protein
-families, and trees with varying degrees of bootstrap support (indicating
-whether the likelihood landscape is unimodal or multimodal near the
-maximum-likelihood tree).
+PhylomeDB is the source of Hifuku's real-data smoke test: three *Candida
+albicans* gene alignments (`datasets/phylome205/`, genes LZU, N5C, and M28).
+Their neighbor-joining trees serve as the anchor triangle, and the map-sanity
+test renders and checks the likelihood landscape of each. The v4 release records
+per-tree model-selection metadata, which documents the substitution model used
+in the original inference.
+
+**Future work.** The broader v4 collection would support testing across a wider
+range of taxonomic groups and gene families, from deep to shallow divergences and
+across rate regimes.

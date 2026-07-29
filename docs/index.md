@@ -1,62 +1,106 @@
 # Hifuku (被覆)
 
-GPU-accelerated mapping of the phylogenetic likelihood field over tree space.
+GPU-accelerated mapping of the phylogenetic likelihood landscape over tree space.
 
-Hifuku estimates how the phylogenetic likelihood is distributed across tree
-space, not just the single best tree. It runs **M-chain well-tempered
-metadynamics** in tree space, biased along a low-dimensional **collective
-variable**: the embedding distance from a fixed reference tree. All mutable
-state is GPU-resident; the CPU is only involved at initialization and at
-infrequent K-step synchronization points.
+Hifuku measures how the alignment log-likelihood varies across tree space, rather
+than returning only the single most likely tree. Each sampled tree is given a
+position in a two-dimensional coordinate system built from three anchor trees and
+a height equal to its alignment log-likelihood, computed exactly by the
+Felsenstein pruning recursion. The result is a sampled surface of log-likelihood
+over that coordinate system. The height is a directly computed likelihood, not a
+free-energy estimate and not a posterior density, so Hifuku is a mapping tool
+rather than an optimizer or a posterior estimator.
+
+**M-chain well-tempered metadynamics** distributes the samples. An adaptive bias
+accumulates where walkers have already been and pushes them toward unsampled
+regions, so the log-likelihood is measured across the whole coordinate system and
+not only near a likelihood maximum. The bias controls where the walkers go; it
+does not enter the recorded height. All mutable state is GPU-resident; the CPU is
+involved only at initialization and at infrequent synchronization points.
 
 ## Core concepts
 
 **Global taxon namespace.**
-All alignments share a single taxon table. Embedding coordinates are indexed
-in the global namespace and masked with NaN for taxa absent from a given tree,
-so fields from different genes are directly comparable once produced from the
-same shared table.
+All alignments share a single taxon table. Coordinates are indexed in the global
+namespace and masked for taxa absent from a given tree, so surfaces from
+different genes are directly comparable once produced from the same shared table.
 
-**Restriction-invariant, label-aware embedding.**
-Each tree is represented via patristic distances over all global taxon pairs.
-The collective variable s is the Euclidean distance from a reference tree,
-maintained incrementally as scalars A and B (no O(n^2) distance matrix in
-the sampling hot loop).
+**Two-dimensional coordinate system.**
+Three anchor trees, one neighbor-joining tree per gene, fix a triangle in the
+plane through their pairwise clade-branch-score distances. Any tree is located in
+the triangle by its barycentric coordinates (lambda1, lambda2, lambda3), computed
+from its distances to the three anchors. Two coordinates resolve saddles and
+mixed topologies that a single distance from one reference tree collapses onto
+the same value.
 
-**Well-tempered metadynamics.**
-A time-dependent bias V(s,t) is deposited as a Gaussian on s at each step.
-The well-tempered schedule reduces deposition height as V converges to
--(1-1/gamma)*F(s), enabling free-energy recovery via Tiwary-Parrinello
-reweighting.
+**Height from the log-likelihood.**
+The height of the surface is the alignment log-likelihood, evaluated at each
+sampled tree by the Felsenstein pruning recursion. It is read directly from the
+likelihood and is not reconstructed from the bias, so it does not depend on the
+metadynamics temperature or deposition parameters.
 
-**Three-kernel GPU loop.**
-Each round: snapshot_kernel freezes the bias grid, kstep_kernel runs M chains
-for K steps (NNI, SPR, branch-slide, branch-scale; Felsenstein into scratch
-buffer; MH accept/reject), deposit_kernel atomically deposits M*K observations.
+**Adaptive coverage bias.**
+The well-tempered bias is a sum of smoothed-particle kernels whose centers move
+toward the regions the walkers are sampling. Deposition height decays as a region
+fills. An interest-state controller selects among four move types (small
+branch-length steps, balanced moves, larger frontier moves, and a heavy-tailed
+relocation) so that sampling effort reaches regions the coverage has not yet
+resolved.
 
-**Per-alignment LikelihoodField.**
-The deliverable of each run: sampled (s, logL) scalars, accepted tree states,
-Tiwary-Parrinello reweighted free-energy profile F(s), and run provenance,
-serialized to HDF5 v2 with the global namespace baked in for joint analysis.
+**Map-fidelity convergence.**
+A run is judged converged when the sampled surface stops changing between trailing
+time windows: a count-weighted Pearson correlation of per-cell mean log-likelihood
+and a weighted Jaccard overlap of per-cell sample counts. Both statistics use only
+the log-likelihood and the sample counts, not the bias.
+
+**Per-gene LikelihoodSurface.**
+Each run returns one surface per gene: the walker samples in barycentric
+coordinates, the log-likelihood at each sample, the stored bias snapshots per
+round, and the convergence trace, serialized to HDF5 (schema v8) with the global
+namespace stored for joint analysis. See the
+[HDF5 surface schema](theory/hdf5_schema.md).
 
 ## Quick start
 
-```python
-from hifuku.substitution import jc69
-from hifuku.field import run_field, save_field
+The command-line interface maps three gene alignments and writes the surface
+file:
 
-field = run_field(
-    alignment_path="gene.fa",
-    ref_tree_path="gene.ref.treefile",
-    model=jc69(),
-    M=32,
-    K=100,
-    n_rounds=200,
-    seed=0,
-    device="cuda",
-)
-save_field(field, "gene.h5")
+```bash
+hifuku surface geneA.fasta geneB.fasta geneC.fasta out.h5 \
+    --model jc69 --n-chains 4 --n-rounds 200 --device cuda
 ```
+
+The Python API runs the same calculation and exposes the intermediate objects:
+
+```python
+from hifuku.alignment import load_alignment
+from hifuku.anchor_triangle import AnchorTriangle, validate_anchors
+from hifuku.nj import nj_tree
+from hifuku.substitution import jc69
+from hifuku.surface import run_surface
+from hifuku.taxa import TaxonTable
+
+taxa = TaxonTable()
+paths = ("geneA.fasta", "geneB.fasta", "geneC.fasta")
+alignments = [load_alignment(p, taxa) for p in paths]
+anchors = [nj_tree(a, taxa) for a in alignments]      # one NJ anchor per gene
+r1, r2, r3 = anchors
+
+P1, P2, P3, dist, qual = validate_anchors(r1, r2, r3)
+triangle = AnchorTriangle(P1=P1, P2=P2, P3=P3, r1=r1, r2=r2, r3=r3,
+                          dist=dist, qual=qual)
+
+surfaces, probe = run_surface(
+    r1=r1, r2=r2, r3=r3,
+    alignments=alignments, models=[jc69()] * 3,
+    start_trees=anchors, triangle=triangle, taxon_table=taxa,
+    n_chains=4, n_rounds=200, device="cuda",
+)
+```
+
+`surfaces` is one `LikelihoodSurface` per gene. Write them to HDF5 with
+`hifuku.surface.save_surface`; see the [Surface Assembly](api/surface.md)
+reference.
 
 ## Requirements
 

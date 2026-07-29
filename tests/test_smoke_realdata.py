@@ -13,7 +13,7 @@ Sanity checks (all must pass):
   2. B_frac metric quality >= B_FRAC_THRESHOLD for all three anchor pairs.
   3. Triangle quality Q >= ANCHOR_Q_MIN.
   4. run_surface (CPU path) completes and returns three LikelihoodSurface objects.
-  5. Output can be written and re-read via save_surface / load_surface (schema v7).
+  5. Output can be written and re-read via save_surface / load_surface (schema v8).
   6. All logL values are finite.
   7. Some samples are accepted (chain moves).
   8. Bias weights accumulate: total surface weight increases over rounds.

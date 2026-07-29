@@ -29,9 +29,12 @@ $$\mathrm{BIC}(M) = -2 \log L(M) + k \log n$$
 where \( k \) is the number of free parameters and \( n \) is the number of
 alignment sites. The model with the lowest BIC is selected.
 
-Hifuku uses ModelFinder (via IQ-TREE 2) during setup to identify the substitution
-model that best fits the input alignment. The selected model (e.g., GTR+G4 for
-DNA, LG+G4 for proteins) is then passed to Hifuku's substitution module to
-initialize the \( Q \) matrix and eigendecomposition for likelihood computation.
-This ensures that the likelihood landscape Hifuku explores is parameterized with
-a biologically appropriate model rather than a generic one.
+Hifuku takes a caller-supplied substitution model and builds its \( Q \) matrix
+and eigendecomposition for the likelihood. The implemented models are JC69 and
+GTR for DNA and LG, WAG, and JTT for proteins; the caller passes the
+corresponding constructor (for example `jc69()` or `lg()`).
+
+**Future work.** Automatic model selection, choosing the best-fit model for each
+alignment by a criterion such as the BIC score above, is a planned addition.
+ModelFinder is the standard tool for that step. Until it is integrated, the user
+picks the model upstream of Hifuku.

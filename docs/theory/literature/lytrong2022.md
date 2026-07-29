@@ -30,13 +30,10 @@ model follows the discrete approximation of Yang (1994): each site is assigned
 a rate drawn uniformly from the \( K \) discrete categories, and that rate
 multiplies all branch lengths for that site.
 
-Hifuku uses AliSim (via IQ-TREE 2) to generate synthetic test datasets with
-controlled properties: known tree topologies, specific substitution models, and
-varying degrees of among-site rate heterogeneity. These synthetic datasets
-enable unit testing of the likelihood kernel (the computed likelihood should
-match the true likelihood under the generating model), regression testing when
-the kernel is modified, and benchmarking of the GPU versus CPU implementations.
-
-The AliSim paper also documents the insertion-deletion (indel) simulation
-capability, which is not used by Hifuku (Hifuku works on pre-aligned data),
-and the vectorized implementation that makes large-scale simulation tractable.
+The test-data generator distributed with Hifuku
+(`scripts/generate_test_dataset.py`) and the demonstration notebooks use AliSim
+to build small synthetic datasets with controlled properties: known tree
+topologies (a base tree and NNI-perturbed variants), a chosen substitution model,
+and a set alignment length. These datasets give the map-sanity and GPU-versus-CPU
+parity tests a landscape whose structure is known in advance. A user may run or
+adapt the generator for their own questions.

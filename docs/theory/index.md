@@ -1,24 +1,34 @@
 # Theory
 
-Hifuku maps the phylogenetic likelihood landscape over tree space using
-multiple-walker well-tempered metadynamics. The method bridges two disciplines
-that rarely share notation: phylogenetics, which provides a principled
-probability model for how DNA and protein sequences evolve along a tree; and
-enhanced sampling, originally developed for molecular dynamics, which provides
-techniques for escaping deep free-energy minima without exponentially long
-simulation runs.
+Hifuku draws a navigational map of a gene's phylogenetic likelihood landscape
+over a shared two-dimensional chart of tree space. It is a survey, not an
+optimizer and not a posterior estimator: the aim is to show where the
+reasonably-likely trees lie and how they connect, with **elevation read from the
+directly-computed alignment log-likelihood**. The map bridges two disciplines
+that rarely share notation: phylogenetics, which provides a principled model for
+how DNA and protein sequences evolve along a tree; and enhanced sampling,
+originally developed for molecular dynamics, which supplies the exploration that
+drives broad coverage of the chart. Metadynamics provides the coverage; it does
+not provide the elevation.
 
 ---
 
 ## 1. Collective Variable
 
-To apply enhanced sampling, we need a single number that captures how far a
-given phylogenetic tree is from some reference. This number is the *collective
-variable* (CV), denoted \( s(T) \). It is a distance in a geometric embedding
-of tree space: trees whose branch lengths and topology are similar to the
-reference get a small \( s \); radically different trees get a large one. The
-CV collapses the infinite-dimensional space of possible trees into a
-one-dimensional coordinate suitable for the metadynamics bias grid.
+A *collective variable* (CV) is a low-dimensional coordinate that summarizes a
+high-dimensional configuration. Enhanced sampling drives motion along the CV, so
+a good CV places similar configurations near each other and separates dissimilar
+ones.
+
+The simplest CV is a single number: the distance \( s(T) \) of a tree from one
+reference tree, small when the branch lengths and topology are similar and large
+when they differ. This one-dimensional case, developed through the rest of this
+section, is the clearest place to introduce the machinery. The map Hifuku
+actually draws uses a [**two-dimensional** chart](#9-the-two-dimensional-chart):
+barycentric coordinates from the distances to three anchor trees, which resolves
+saddles and mixed topologies that a single scalar collapses together.
+The one-dimensional case below carries the same ideas in a form that is easy to
+picture.
 
 ### 1.1 Patristic distance
 
@@ -288,12 +298,15 @@ eigendecomposition step; the rest of the computation is identical.
 
 ## 4. Well-Tempered Metadynamics
 
-Standard MCMC draws samples from the posterior distribution over trees, but
-if the posterior is multimodal (several topologies with high likelihood
-separated by low-likelihood valleys), chains can spend millions of steps
-trapped in a single mode. Metadynamics solves this by adding an adaptive bias
-potential that accumulates wherever the chain has visited, making those regions
-progressively less attractive. The chain is pushed to explore new territory.
+A single unbiased chain over tree space tends to get stuck. When the likelihood
+landscape has several high-likelihood topologies separated by low-likelihood
+valleys, the chain can spend millions of steps in one basin and never reach the
+others. That is fatal for a survey, whose purpose is to visit the whole chart and
+measure the elevation everywhere. Metadynamics breaks the trapping by adding an
+adaptive bias potential that accumulates wherever a walker has been, making
+visited regions progressively less attractive and pushing the walkers into new
+territory. In Hifuku the bias is a coverage tool. It spreads the walkers; it does
+not set the elevation, which is the directly-computed log-likelihood of Section 2.
 
 *Well-tempered* metadynamics ([Barducci et al. 2008](literature/barducci2008.md))
 controls the aggressiveness of this filling. In the original (non-well-tempered)
@@ -314,9 +327,9 @@ units of temperature or energy. The bias factor \( \gamma > 1 \) and
 $$\Delta T = kT\,(\gamma - 1), \qquad \gamma = 1 + \frac{\Delta T}{kT}$$
 
 where \( kT \) is the MCMC temperature in log-likelihood units (default 1.0
-nat). Small \( \Delta T \) attenuates the bias quickly; the chains stay close
-to the posterior (\( \gamma \approx 1 \)). Large \( \Delta T \) allows broad
-exploration at effective temperature \( \gamma \times kT \).
+nat). Small \( \Delta T \) attenuates the bias quickly, so the walkers stay close
+to the unbiased likelihood weighting (\( \gamma \approx 1 \)). Large \( \Delta T \)
+allows broad exploration at effective temperature \( \gamma \times kT \).
 
 !!! info "Sources"
     - Barducci, A., Bussi, G., & Parrinello, M. (2008). Well-tempered metadynamics: a smoothly converging and tunable free-energy method. *Physical Review Letters*, **100**(2), 020603. — Eq. (5); the explicit \( \Delta T = k_B T(\gamma-1) \) relation was introduced by the PLUMED community
@@ -347,15 +360,6 @@ the total deposited bias per round, changing the effective \( \gamma \). The
 normalization ensures that the total deposited bias per round is always
 \( M \cdot \Delta T \), regardless of snapshot frequency.
 
-!!! warning "GPU/CPU inconsistency at non-default kT"
-    The GPU deposit kernel (`src/hifuku/gpu_metadynamics.py`, `deposit_kernel`)
-    computes `W = (delta_T / K) * exp(-V_obs / (delta_T * kB_T))`. The CPU path
-    (`BiasGrid.deposit`) computes `exp(-V / delta_T)` without the `kB_T` factor.
-    At the default `kT = kB_T = 1.0` both are identical. At other temperatures
-    the GPU exponent carries an extra \( kT \) in the denominator that is
-    inconsistent with Barducci's formula and the CPU path. This is a latent bug
-    that does not affect current production runs.
-
 !!! info "Sources"
     - Barducci, A., Bussi, G., & Parrinello, M. (2008). *Physical Review Letters*, **100**(2), 020603. — text after Eq. (3): height \( h = \omega e^{-V(s,t)/\Delta T}\tau_G \)
     - [:material-lock: DOI](https://doi.org/10.1103/PhysRevLett.100.020603)
@@ -371,8 +375,8 @@ normalization ensures that the total deposited bias per round is always
 In standard MCMC, a proposed tree \( T' \) is accepted with probability
 \( \min(1, P(T')/P(T) \cdot r) \), where \( r \) is the Hastings ratio of the
 proposal. When a metadynamics bias is present, the chain is sampling from the
-biased distribution rather than the posterior, so the acceptance criterion must
-incorporate the bias.
+biased distribution rather than the unbiased likelihood weighting, so the
+acceptance criterion must incorporate the bias.
 
 Using \( H(T) = -\log P(D \mid T) \) (negative log-likelihood as "energy") and
 the biased effective Hamiltonian:
@@ -408,8 +412,12 @@ mobility).
 One of the key theoretical results of well-tempered metadynamics is that the
 bias converges to a fixed function of the underlying free-energy surface,
 rather than growing without bound. This convergence is what makes the method
-"well-tempered": the longer the simulation runs, the more accurately the bias
-estimates the FES, but it never overestimates it.
+"well-tempered". For Hifuku the payoff is not a free-energy estimate. It is that
+the bias stays bounded, so the coverage process settles instead of running away:
+the deposit heights shrink as a region fills, the walkers stop piling up in
+places they have already mapped, and the exploration temperature stays fixed by
+\( \gamma \). The same result also lets the reader interpret the bias as a
+diagnostic of where the walkers spent their time, which Section 6.3 develops.
 
 ### 6.1 Long-time bias
 
@@ -448,22 +456,42 @@ ones are crossed readily.
 
 ---
 
-### 6.3 Free-energy estimator from the bias
+### 6.3 The elevation is measured, not reconstructed
 
-Inverting the convergence relation gives an estimator for \( F(s) \) directly
-from the accumulated bias:
+The convergence relation of Section 6.1 can be inverted to give an estimator of
+the free-energy profile directly from the accumulated bias:
 
 $$\tilde{F}(s, t) = -\frac{\gamma}{\gamma - 1}\,V(s, t)
 = -\frac{kT + \Delta T}{\Delta T}\,V(s, t)$$
 
-This estimator is used for convergence diagnostics. The primary production
-estimator is the Tiwary-Parrinello reweighted histogram (Section 8), which is
-more accurate during the transient regime before the bias has fully converged.
+In molecular dynamics this inversion is the point of the method. The free energy
+along a collective variable is a many-body integral that cannot be evaluated at a
+point by direct calculation, so the bias is the only route to it. The founding
+example is dissociation of NaCl in water
+([Laio and Parrinello 2002](literature/laio2002.md)), where the free energy along
+the Na-Cl distance is an integral over the configurations of hundreds of solvent
+molecules and metadynamics reads it off the accumulated bias.
+
+Hifuku is in the opposite situation. The elevation of the map is the alignment
+log-likelihood, which the Felsenstein recursion (Section 2) computes exactly and
+cheaply at any tree. There is no integral to reconstruct. The elevation is
+measured directly at every tree a walker visits, so the bias is never read as
+elevation. It exists only to spread the walkers across the chart, so that the
+measured log-likelihood is sampled everywhere.
+
+The estimator \( \tilde{F} \) and the reweighted profile of Section 8 are
+therefore kept as coverage diagnostics, not as the output. They describe how the
+walkers were distributed and how evenly the chart was filled, not the shape of
+the surface. Convergence of the survey is judged by the stability of the drawn
+map itself ([Section 13](#13-map-fidelity-convergence)), rather than by the
+convergence of the bias.
 
 !!! info "Sources"
-    - Barducci, A., Bussi, G., & Parrinello, M. (2008). *Physical Review Letters*, **100**(2), 020603. — Eq. (6)
+    - Barducci, A., Bussi, G., & Parrinello, M. (2008). *Physical Review Letters*, **100**(2), 020603. — Eq. (6) (the \( \tilde{F} \) inversion)
     - [:material-lock: DOI](https://doi.org/10.1103/PhysRevLett.100.020603)
-    - [:material-note-text-outline: Barducci et al. 2008](literature/barducci2008.md)
+    - Laio, A., & Parrinello, M. (2002). *PNAS*, **99**(20), 12562–12566. — NaCl dissociation, free energy read from the bias
+    - [:material-lock-open-variant: DOI](https://doi.org/10.1073/pnas.202427399)
+    - [:material-note-text-outline: Barducci et al. 2008](literature/barducci2008.md) · [:material-note-text-outline: Laio & Parrinello 2002](literature/laio2002.md)
 
 ---
 
@@ -496,14 +524,20 @@ original Raiteri paper; it keeps the total deposited bias per round
 
 ---
 
-## 8. Tiwary-Parrinello Reweighting
+## 8. Reweighting as a Coverage Diagnostic
 
-The metadynamics run samples from a biased distribution, not the posterior.
-To extract true posterior statistics (free-energy profiles, mean branch lengths,
-topology frequencies), each sample must be up-weighted by the inverse of the
+The metadynamics run samples trees from a biased distribution, not from the
+unbiased likelihood weighting. A reweighting scheme recovers what the unbiased
+distribution would have been by up-weighting each sample by the inverse of the
 bias it received. [Tiwary and Parrinello (2015)](literature/tiwary2015.md)
-derived a rigorous reweighting scheme for well-tempered metadynamics that
-accounts for the time-dependence of the bias potential.
+derived such a scheme for well-tempered metadynamics that accounts for the
+time-dependence of the bias potential.
+
+Hifuku does not use this reweighting to produce the map. The elevation is the
+measured log-likelihood (Section 6.3), not a reweighted density. The reweighted
+histogram is a diagnostic: it reports how the walkers were distributed across the
+chart once the bias is removed, which is one measure of how evenly the survey
+covered the landscape.
 
 ### 8.1 Importance weights
 
@@ -555,3 +589,185 @@ shifted so that \( \min_b F(s_b) = 0 \). Bins with no samples receive
     - [:material-lock: DOI](https://doi.org/10.1103/PhysRevLett.100.020603)
     - [:material-note-text-outline: Tiwary & Parrinello 2015](literature/tiwary2015.md) · [:material-note-text-outline: Barducci et al. 2008](literature/barducci2008.md)
     - [:material-code-tags: `free_energy_profile`][hifuku.reweighting.free_energy_profile]
+
+---
+
+## 9. The Two-Dimensional Chart
+
+Sections 1 through 8 develop the machinery on a one-dimensional collective
+variable, which is the clearest form in which to introduce it. A single scalar
+distance from one reference tree is a fragile chart, though. It collapses all of
+tree space onto a line, so two topologies that differ in different directions can
+land at the same coordinate, and a saddle between two likelihood modes is
+invisible. The map Hifuku draws uses a two-dimensional chart instead.
+
+The chart is fixed by three **anchor trees** \( r_1, r_2, r_3 \), each a
+neighbor-joining tree built from one gene alignment (Section 3 gives the
+substitution distances;
+[Saitou and Nei 1987](literature/saitou1987nj.md) gives the neighbor-joining
+step, implemented in `nj.py`). The distance between two trees is the
+**clade branch score** (CBS), a variant of the branch-score metric of
+[Kuhner and Felsenstein 1994](literature/kuhner1994.md). For every bipartition
+that appears in either tree, CBS sums the squared difference of the two branch
+lengths, counting an absent bipartition as zero length. The metric also returns
+a saturation score \( B_\mathrm{frac} \in [0, 1] \): a low value means the two
+trees share so few splits that their distance is unreliable. Anchor pairs below
+`B_FRAC_THRESHOLD` are rejected before any sampling starts.
+
+The three pairwise distances \( d_{12}, d_{13}, d_{23} \) fix a triangle in the
+plane by classical multidimensional scaling (the Cayley-Menger determinant),
+placing the anchors at positions \( P_1, P_2, P_3 \). A query tree \( Q \) at
+CBS distances \( s_1, s_2, s_3 \) from the anchors is located in the chart by
+linear trilateration: solve for the point \( X \) with
+\( \lvert X - P_k \rvert^2 = s_k^2 \), then express it in **barycentric
+coordinates** \( (\lambda_1, \lambda_2, \lambda_3) \) with
+\( \lambda_k \ge 0 \) and \( \sum_k \lambda_k = 1 \). The barycentric form
+removes the sign ambiguity of a raw distance and gives the two chart axes the
+map is drawn on.
+
+Two conditioning checks guard the chart. Triangle quality
+\( Q = \lambda_\mathrm{min}/\lambda_\mathrm{max} \) of the anchor-position
+covariance measures how close to equilateral the triangle is
+(\( Q = 1 \) equilateral, \( Q \to 0 \) collinear); anchor sets below
+`ANCHOR_Q_MIN` are rejected. When the three distances are inconsistent, the
+query lies off the anchor plane and trilateration returns a complex solution;
+only the real part is kept, and the magnitude of the imaginary part is stored as
+the out-of-plane residual \( z \). The residual is recorded for offline analysis
+only. No decision inside the sampling loop reads it.
+
+!!! info "Sources"
+    - Saitou, N., & Nei, M. (1987). *Molecular Biology and Evolution*, **4**(4), 406–425. (neighbor-joining)
+    - [:material-lock-open-variant: DOI](https://doi.org/10.1093/oxfordjournals.molbev.a040454)
+    - Kuhner, M. K., & Felsenstein, J. (1994). *Molecular Biology and Evolution*, **11**(3), 459–468. (branch-score distance)
+    - [:material-lock: DOI](https://doi.org/10.1093/oxfordjournals.molbev.a040126)
+    - [:material-note-text-outline: Saitou & Nei 1987](literature/saitou1987nj.md) · [:material-note-text-outline: Kuhner & Felsenstein 1994](literature/kuhner1994.md)
+    - [:material-code-tags: `barycentric`][hifuku.anchor_triangle.barycentric] · [:material-code-tags: `validate_anchors`][hifuku.anchor_triangle.validate_anchors] · [:material-code-tags: `nj_tree`][hifuku.nj.nj_tree]
+
+---
+
+## 10. Elevation from the Log-Likelihood
+
+The chart of Section 9 gives the two horizontal axes of the map. The elevation is
+the alignment log-likelihood of Section 2, computed exactly at every tree a
+walker visits. This is the point that separates Hifuku from a free-energy
+calculation: the height is measured, not reconstructed from the bias
+(Section 6.3).
+
+To render a raster, the chart is covered by a fixed grid and the elevation of a
+cell is a high quantile of the log-likelihood over the samples that fell in it. A
+high quantile, rather than the mean, reports the best tree found near that chart
+point, which is the quantity a survey of a likelihood landscape is meant to show.
+The value comes from the likelihood alone, so the drawn elevation does not depend
+on \( \Delta T \) or on any bias parameter.
+
+Because the chart projection is many-to-one, distinct trees can share a chart
+point. The stored residual \( z \) is used offline to separate two causes of
+spread within a cell. The variance of \( z \) splits, by the law of total
+variance, into a within-walker part and a between-walker part. The within-walker
+part is genuine out-of-plane roughness of the landscape. The between-walker part
+is aliasing: several smooth sheets stacked at one chart point. The ratio is a
+planar-fidelity diagnostic that tells the reader where the flat chart is a
+faithful picture and where it has folded distinct regions together.
+
+!!! info "Sources"
+    - Felsenstein, J. (1981). *Journal of Molecular Evolution*, **17**(6), 368–376. (pruning likelihood, the elevation)
+    - [:material-lock: DOI](https://doi.org/10.1007/BF01734359)
+    - [:material-code-tags: `elevation_map`][hifuku.analysis2d.elevation_map] · [:material-code-tags: `z_fidelity_map`][hifuku.analysis2d.z_fidelity_map]
+
+---
+
+## 11. The Bias as an Adaptive Coverage Mesh
+
+On the two-dimensional chart the bias of Section 4 is no longer a value on a
+fixed grid. It is a sum of compactly supported radial basis functions centered at
+moving particles:
+
+$$V(x, t) = \sum_i a_i\, W\!\left(\frac{\lVert x - c_i \rVert}{h}\right)$$
+
+where \( W \) is the cubic B-spline smoothing kernel of
+[Monaghan 1992](literature/monaghan1992sph.md) with support radius \( h \), and
+\( c_i \) are the particle centers. The particle count is held fixed at
+\( N_\mathrm{max} \). A deposit at chart position \( x \) reclaims the particle
+sitting in the flattest place, the one with the smallest \( \lvert \nabla^2 V
+\rvert \), and moves it to \( x \). The mesh therefore migrates toward wherever
+the walkers are working, giving fine resolution where the survey is active and
+coarse resolution where it is not, at constant memory.
+
+The deposit weight follows the same well-tempered rule as Section 4.2. Each
+accepted step adds \( w_i = w\,\exp(-V(x, t)/\Delta T) \), so the heights decay
+as a region fills. The role of the bias is unchanged from the one-dimensional
+case: it is the travel plan that spreads the walkers over the chart. It is never
+read as elevation.
+
+!!! info "Sources"
+    - Monaghan, J. J. (1992). Smoothed particle hydrodynamics. *Annual Review of Astronomy and Astrophysics*, **30**, 543–574. — cubic B-spline kernel
+    - [:material-lock: DOI](https://doi.org/10.1146/annurev.aa.30.090192.002551)
+    - [:material-note-text-outline: Monaghan 1992](literature/monaghan1992sph.md)
+    - [:material-code-tags: `KernelParticleSurface`][hifuku.kernel_particle.KernelParticleSurface]
+
+---
+
+## 12. Interest-State Exploration
+
+A pure metadynamics bias spreads walkers evenly, but a survey benefits from
+sending effort where the map is still uncertain. Hifuku layers a non-reversible
+exploration kernel on top of the bias. This is a coverage process, not a sampler
+of a target distribution, so it owes no detailed balance.
+
+Each walker carries an **interest state** read from its recent trajectory: an
+elevation band, an elevation quantile, the out-of-plane residual, a local
+gradient, and a stagnation count. The bands are equal-occupancy: their edges are
+quantiles of the current walker log-likelihoods, so each band holds the same
+number of walkers, and the number of bands tracks the ratio of the whole-run
+log-likelihood spread to the median per-walker spread. The bands are refreshed
+between rounds.
+
+The interest state selects one of four move modes.
+
+1. **Basin.** Small branch-length moves that refine a high-likelihood region.
+2. **Ramble.** Balanced moves that cross a mid-elevation band.
+3. **Extremum.** Larger moves that push the frontier at the top band.
+4. **Teleport.** A heavy-tailed relocation that fires when a walker stagnates.
+
+The teleport length is a Lévy-distributed count of subtree-prune-and-regraft
+moves, drawn from \( P(l) \sim l^{-\mu} \) with \( \mu = 2 \)
+([Viswanathan et al. 1999](literature/viswanathan1999levy.md)). Heavy tails give
+many short relocations and a few long ones, which is the efficient search pattern
+when targets are sparse and their locations are unknown. Stagnation past the
+patience count forces Teleport, so no walker is lost in a filled basin.
+
+!!! info "Sources"
+    - Viswanathan, G. M., et al. (1999). Optimizing the success of random searches. *Nature*, **401**, 911–914. — Lévy exponent \( \mu = 2 \) optimum
+    - [:material-lock: DOI](https://doi.org/10.1038/44831)
+    - [:material-note-text-outline: Viswanathan et al. 1999](literature/viswanathan1999levy.md)
+    - [:material-code-tags: `ElevationBands`][hifuku.interest.ElevationBands] · [:material-code-tags: `select_mode`][hifuku.modes.select_mode]
+
+---
+
+## 13. Map-Fidelity Convergence
+
+Section 6.3 states that the survey is judged converged by the stability of the
+drawn map, not by saturation of the bias. This is the test.
+
+After each round the monitor compares two trailing time windows of the run on a
+fixed coarse grid. It applies two checks.
+
+- **Interior.** A count-weighted Pearson correlation of the two windows'
+  per-cell mean log-likelihood. A high value means the ordering of heights across
+  the chart has stopped changing.
+- **Footprint.** A weighted Jaccard overlap of the two windows' per-cell sample
+  counts. A high value means the sampled region has stopped moving.
+
+The run has converged when both exceed their thresholds. Both checks read only
+the measured log-likelihood and the sample counts. Neither reads the bias or the
+render waterline. Each check is linear in the number of cells with no sorting,
+and the per-round counts and sums accumulate incrementally, so the gate can run
+after every round. By default a converged run halts; a benchmarking override
+forces continuation to the full round count.
+
+!!! info "Sources"
+    - [:material-code-tags: `ConvergenceMonitor`][hifuku.convergence2d.ConvergenceMonitor] · [:material-code-tags: `map_fidelity`][hifuku.convergence2d.map_fidelity]
+
+For the on-disk representation of a finished survey, including the anchor graph,
+per-sample records, and stored bias snapshots, see the
+[HDF5 schema technical note](hdf5_schema.md).

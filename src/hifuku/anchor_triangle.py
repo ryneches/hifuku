@@ -523,9 +523,9 @@ def gdop(X: np.ndarray, triangle: AnchorTriangle) -> float:
     GDOP = sqrt(trace((H^T H)^{-1})) where H = [u1^T; u2^T; u3^T] and
     u_i = (X - Pi) / |X - Pi| are unit line-of-sight vectors to the three
     anchors.  GDOP is a principled measure of in-plane trilateration
-    reliability: it is smallest (~0.58) at the centroid of an equilateral
-    triangle and grows without bound as the query moves far outside the
-    triangle (lines of sight become near-parallel).
+    reliability: it is smallest (2/sqrt(3) ~= 1.155) at the centroid of an
+    equilateral triangle and grows without bound as the query moves far outside
+    the triangle (lines of sight become near-parallel).
 
     GDOP is the in-plane companion to the out-of-plane residual z:
       - z measures departure from the chart's plane (how non-Euclidean

@@ -1169,3 +1169,37 @@ Existing constants reused by the 2D path without modification: `GATE_CUM_FRAC`,
 - **Tests:** `test_map_sanity.py` (synthetic, always runs) plus `TestRealMapSanity` in
   `test_smoke_realdata.py` (skips when Phylome205 is absent).  937 pass.
 - **No src changes; no new SymPy.**
+
+## D-057 - Documentation reframe, HDF5 schema note, and literature audit (Step F3)
+
+- **What:** the method documentation states the cartographic frame directly.  The elevation is
+  the measured alignment log-likelihood.  The metadynamics bias is coverage, not the map.
+  `docs/index.md` and `docs/theory/index.md` carry this framing.  The theory overview removes
+  the "posterior" and free-energy-estimator language from Sections 4 to 8 and adds Sections 9
+  to 13: the two-dimensional chart, the elevation from the log-likelihood, the adaptive
+  coverage mesh, interest-state exploration, and map-fidelity convergence.
+- **Schema note:** `docs/theory/2d_cv.md` is renamed `docs/theory/hdf5_schema.md` and rewritten
+  as the HDF5 surface schema (v8) reference, with mkdocstrings links to `save_surface` and
+  `load_surface`.  The stale schema-v7 labels in `surface.py`, `cli.py`, and the smoke test are
+  corrected to v8, and `_provenance_v7` is renamed `_provenance`.
+- **API pages:** eight pages document the 2D modules (`surface`, `anchor_triangle`, `nj`,
+  `kernel_particle`, `interest`, `modes`, `convergence2d`, `analysis2d`), added to the
+  navigation.  This resolves the mkdocstrings cross-references and brings the API reference to
+  the 2D design.
+- **Audit fixes:** the mini-reviews describe what Hifuku does.  The false ModelFinder and
+  IQ-TREE claims are removed.  AliSim is attributed to the distributed test tooling.  The
+  DendroPy and PhylomeDB uses are corrected.  `kuhner1994.md` states the branch score as the
+  tree-distance metric behind the 2D chart, not as a one-dimensional collective variable.
+- **Reasoning steps:** five mini-reviews link an executable SymPy derivation.  Three use the
+  existing scripts (kernel integral, moment conservation, Levy flight length).  Two scripts are
+  new: `parkinson1996gdop-dilution.py` (the GDOP trace identity and the centroid value
+  2/sqrt(3)) and `duchon1977-wahba1990-thin-plate.py` (rotation invariance of the bending
+  seminorm and the biharmonic thin-plate kernel).
+- **Flagged for later:** three mini-reviews may warrant new SymPy scripts and are left for
+  case-by-case review (`berger1989amr`/`huang2011movingmesh` equidistribution;
+  `wendland1995rbf` positive-definiteness; `marinari1992tempering`/`wang2001wanglandau`
+  acceptance flattening).
+- **Code fix:** the `gdop` docstring value at the equilateral centroid is corrected from 0.58
+  to 2/sqrt(3) ~= 1.155, verified by the new script and by running the function.
+- **Tests:** 937 pass.  Two new SymPy scripts; all six algebra scripts green.  `mkdocs build`
+  is clean.

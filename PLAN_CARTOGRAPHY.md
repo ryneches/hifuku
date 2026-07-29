@@ -898,7 +898,7 @@ like the CPU path (E4 compared the verdict offline from the stored surfaces only
   map-fidelity criteria.
 - **Gate:** smoke green.
 
-#### Step F3 - Docs and bibliography
+#### Step F3 - Docs and bibliography (DONE)
 
 - **Say first:** the docs to update and the citations to weave in.
 - **Read:** `docs/`, `references/refs.bib`, Section 4.

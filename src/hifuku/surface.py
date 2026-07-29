@@ -1317,7 +1317,7 @@ def run_surface(
 # ---------------------------------------------------------------------------
 # HDF5 schema save / load
 
-def _provenance_v7() -> dict:
+def _provenance() -> dict:
     try:
         from hifuku._version import __version__ as hv
     except Exception:
@@ -1357,11 +1357,11 @@ def save_surface(
     seed: int = 0,
     metric: str = "cbs",
 ) -> None:
-    """Write a list of LikelihoodSurface objects to an HDF5 file (schema v7).
+    """Write a list of LikelihoodSurface objects to an HDF5 file (schema v8).
 
-    The schema layout mirrors Section 4.9 of PLAN_2D_CV.md:
+    The schema layout is documented in docs/theory/hdf5_schema.md:
 
-        /  attrs: schema_version=7, field_type="2d", metric, seed,
+        /  attrs: schema_version=8, field_type="2d", metric, seed,
                   n_genes, n_triplets
         /namespace/taxon_names
         /genes/{i}/  attrs: gene_label, alignment_path, alignment_sha256
@@ -1371,11 +1371,16 @@ def save_surface(
                         global_positions (n_genes, 2)
                         laman_edges      (3, 2)
         /triplets/{j}/  attrs: gene_indices (3,)
-                       /samples/  lambda1, lambda2, z_residual, v_now,
-                                  logL, accepted, chain_id
-                       /bias_rounds/  positions (n_rounds+1, N_max, 2)
-                                      weights   (n_rounds+1, N_max)
-                                      h         (scalar attr)
+            /genes/{k}/samples/  lambda1, lambda2, z_residual, v_now,
+                                 logL, accepted, chain_id
+            /genes/{k}/bias_rounds/  attrs: h, n_chains, n_rounds,
+                                            steps_per_round, kT, delta_T, seed
+                                     positions (n_rounds+1, N_max, 2)
+                                     weights   (n_rounds+1, N_max)
+            /genes/{k}/convergence/  attrs: converged, halt_round
+                                     interior_trace  (n_rounds,)
+                                     footprint_trace (n_rounds,)
+        /provenance/  attrs: library version, host, timestamp, run metadata
 
     Parameters
     ----------
@@ -1492,7 +1497,7 @@ def save_surface(
 
         # Provenance
         pv = f.create_group("provenance")
-        for k, v in _provenance_v7().items():
+        for k, v in _provenance().items():
             pv.attrs[k] = str(v)
 
 

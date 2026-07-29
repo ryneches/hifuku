@@ -53,9 +53,17 @@ nav:
     - Metadynamics: api/metadynamics.md
     - Reweighting: api/reweighting.md
     - Field Assembly: api/field.md
+    - Neighbor-Joining Anchors: api/nj.md
+    - Anchor Triangle & Chart: api/anchor_triangle.md
+    - Kernel Particle Bias: api/kernel_particle.md
+    - Interest State: api/interest.md
+    - Exploration Modes: api/modes.md
+    - Map-Fidelity Convergence: api/convergence2d.md
+    - Offline Surface Analysis: api/analysis2d.md
+    - Surface Assembly: api/surface.md
   - Theory:
     - theory/index.md
-    - 2D Collective Variable: theory/2d_cv.md
+    - HDF5 Surface Schema: theory/hdf5_schema.md
     - Phylogenetic Foundations:
       - Felsenstein 1981: theory/literature/felsenstein1981.md
       - Tavaré 1986: theory/literature/tavare1986.md

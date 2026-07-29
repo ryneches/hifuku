@@ -77,6 +77,17 @@ describe only what is current.
 - A full-loop GPU/CPU parity harness (`TestGPUCPUParity`): the elevation topography, summit,
   offline convergence verdict, out-of-plane fidelity, and chart coverage agree statistically,
   and `compute-sanitizer` memcheck and racecheck are clean on the full GPU loop.
+- The HDF5 surface schema note (`docs/theory/hdf5_schema.md`), which documents the v8 layout
+  with mkdocstrings links to `save_surface` and `load_surface`.
+- API reference pages for the 2D modules (`surface`, `anchor_triangle`, `nj`,
+  `kernel_particle`, `interest`, `modes`, `convergence2d`, `analysis2d`), added to the
+  navigation.
+- Sections 9 to 13 of the theory overview: the two-dimensional chart, the elevation from the
+  log-likelihood, the adaptive coverage mesh, interest-state exploration, and map-fidelity
+  convergence.
+- Two SymPy verifications: the GDOP dilution factor
+  (`docs/theory/algebra/parkinson1996gdop-dilution.py`) and the thin-plate and membrane spline
+  identities (`docs/theory/algebra/duchon1977-wahba1990-thin-plate.py`).
 
 ### Changed
 - The bias-derived `analysis2d` renderers are renamed to exploration-diagnostic names:
@@ -104,6 +115,16 @@ describe only what is current.
 - The GPU kstep kernels replace the fixed move schedule with the interest-state mode dispatch;
   the probe uses a neutral mode so its statistics stay comparable to the CPU probe. Both the
   DNA and AA kstep kernels use the mode dispatch.
+- The method documentation states the cartographic frame directly. The elevation is the
+  measured alignment log-likelihood, and the bias is coverage. `docs/index.md` and the theory
+  overview drop the posterior and free-energy-estimator framing from the metadynamics sections.
+- `docs/theory/2d_cv.md` is renamed `docs/theory/hdf5_schema.md` and rewritten as the schema
+  reference. The 2D method content moves into the theory overview.
+- The literature mini-reviews describe the implemented behavior: the ModelFinder and IQ-TREE
+  claims are removed, AliSim is attributed to the distributed test tooling, and the DendroPy and
+  PhylomeDB uses are corrected. `kuhner1994.md` states the branch score as the tree-distance
+  metric of the 2D chart, not as a one-dimensional collective variable.
+- Five mini-reviews gain a reasoning-step section that links an executable SymPy derivation.
 
 ### Removed
 - The `dF`-at-deepest-well convergence gate (`convergence2d.converged_2d`),
@@ -113,3 +134,9 @@ describe only what is current.
   labels (phase and step IDs) from code, comments, and docstrings. `tests/test_phase8_constants.py`
   is renamed `tests/test_engine_constants.py` and `tests/test_smoke_e1.py` is renamed
   `tests/test_smoke_realdata.py`.
+
+### Fixed
+- The schema-version labels in `surface.py`, `cli.py`, and the smoke test are corrected from
+  v7 to v8, and the provenance helper `_provenance_v7` is renamed `_provenance`.
+- The `gdop` docstring value at the equilateral centroid is corrected from 0.58 to
+  2/sqrt(3) ~= 1.155.

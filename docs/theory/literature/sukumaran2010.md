@@ -22,20 +22,14 @@ scripts and pipelines. It provides:
 - Pairwise tree distance metrics including RF distance and symmetric-difference metrics
 - Coalescent simulation and tree comparisons
 
-Hifuku uses DendroPy at several points. The alignment I/O layer reads alignments
-via `DnaCharacterMatrix` and `ProteinCharacterMatrix`, which handle taxon
-namespace registration: every taxon in the alignment is given a persistent
-integer index in a shared `TaxonNamespace`, ensuring that the same species name
-maps to the same index across different alignments and trees. This is essential
-for the multi-gene framework, where fields from different genes must be
-comparable across a shared taxon table.
+Hifuku uses DendroPy in two places. The global taxon table (`taxa.py`) is backed
+by a DendroPy `TaxonNamespace`, so every species name has a persistent integer
+index shared across alignments and trees. That shared index is what makes fields
+from different genes comparable across the multi-gene framework.
 
-DendroPy's tree restriction semantics (removing taxa and collapsing degree-2
-internal nodes) are used when pruning a full tree to a taxon subset for
-gene-specific likelihood computation. The restriction operation is guaranteed to
-preserve all inter-leaf patristic distances for the retained leaves, which is
-the restriction-invariance property described in
-[Section 1.1](../index.md#11-patristic-distance) of the theory document.
+The neighbor-joining anchor trees (`nj.py`) are built with DendroPy's
+`PhylogeneticDistanceMatrix`: Hifuku computes the corrected pairwise distances,
+loads them into the matrix, and calls its neighbor-joining routine.
 
-DendroPy's Newick and NEXUS parsers are also used for reading IQ-TREE 2 output
-trees and for writing trees during diagnostic output.
+The demonstration data generator distributed with Hifuku also uses DendroPy to
+build and NNI-perturb the synthetic source trees.

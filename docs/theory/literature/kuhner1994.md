@@ -20,8 +20,9 @@ Kuhner and Felsenstein (1994) introduce the primary evaluation framework used in
 this paper: a simulation study comparing five phylogenetic reconstruction methods
 across 5,000 replicates per condition. Two accuracy measures are used: the
 Robinson-Foulds \( dT \) score for topological accuracy, and the **branch score**
-\( Bs \) for joint topology and branch length accuracy. The branch score is the
-metric Hifuku uses as its collective variable.
+\( Bs \) for joint topology and branch length accuracy. A clade-indexed form of
+the branch score is the tree-distance metric behind Hifuku's two-dimensional
+chart.
 
 ## The Branch Score
 
@@ -54,19 +55,28 @@ For rooted trees the same construction applies using ordered partitions (clades)
 each non-root node defines a clade (the leaf set of its subtree), and branches
 are indexed by clade rather than bipartition.
 
-## Hifuku's Collective Variable
+## Hifuku's Tree-Distance Metric
 
-Hifuku uses the square root of the branch score as the collective variable
-\( s(T) = \sqrt{Bs(T, T_{\mathrm{ref}})} \). Writing \( s^2 = A - 2B + C \):
+Hifuku uses the clade branch score (CBS), the square root of the clade-indexed
+branch score, as its tree-distance metric,
+\( s(T, T') = \sqrt{Bs(T, T')} \). The map is not built from a single such
+distance. The chart is fixed by three anchor trees, and a tree is located by its
+CBS distances \( s_1, s_2, s_3 \) to the three anchors, which give its barycentric
+coordinates in the
+[two-dimensional chart](../index.md#9-the-two-dimensional-chart). The metric also
+reports a saturation score \( B_\mathrm{frac} = 2B/(A + C) \in [0, 1] \) used to
+reject anchor pairs that share too few splits.
+
+Each CBS distance is maintained incrementally. Writing \( s^2 = A - 2B + C \) for
+the distance to one anchor:
 
 $$A = \sum_v l_v(T)^2, \quad
-B = \sum_{v:\,\mathrm{clade\ match}} l_v(T)\,l_v(T_{\mathrm{ref}}), \quad
-C = \sum_v l_v(T_{\mathrm{ref}})^2$$
+B = \sum_{v:\,\mathrm{clade\ match}} l_v(T)\,l_v(T_{\mathrm{anchor}}), \quad
+C = \sum_v l_v(T_{\mathrm{anchor}})^2$$
 
-where the sums are over all non-root nodes and clades are used as the indexing
-scheme (rooted variant of equation 1). \( C \) is constant per run. \( A \) and
-\( B \) are maintained as running scalars and updated incrementally after each
-MCMC move:
+where the sums are over all non-root nodes and clades are the indexing scheme
+(the rooted variant of equation 1). \( C \) is constant per anchor. \( A \) and
+\( B \) are running scalars updated after each MCMC move:
 
 | Move | A update | B update |
 |------|----------|----------|
@@ -74,13 +84,12 @@ MCMC move:
 | branch\_scale (\( \times c \)) | \( A \mathrel{\times}= c^2 \) | \( B \mathrel{\times}= c \) |
 | NNI (node \( u \)) | unchanged | \( B \mathrel{+}= l_u(r_{\mathrm{new}} - r_{\mathrm{old}}) \); update \( r_u \) |
 
-Here \( r_k \) is the reference branch length for node \( k \)'s clade (looked
-up once at initialization and refreshed after topology-changing moves). All three
+Here \( r_k \) is the anchor branch length for node \( k \)'s clade (looked up
+once at initialization and refreshed after topology-changing moves). All three
 updates are \( O(1) \) in branch-length operations; the NNI update also requires
-an \( O(n) \) DFS to reidentify the clade at the rearranged node.
-
-This replaces the previous patristic embedding, which recomputed \( A \) and
-\( B \) from scratch as \( O(n^2) \) leaf-pair sums after every move.
+an \( O(n) \) DFS to reidentify the clade at the rearranged node. The sampler
+carries one \( (A, B) \) pair per anchor, so a single fused traversal updates all
+three distances a step needs.
 
 ## Simulation Results (summary)
 
@@ -102,6 +111,6 @@ accuracy, consistent with the metric being dominated by the longest branches.
 (Ref: robinson1981rf) and the BHV geodesic (Ref: billera2001bhv). RF ignores
 branch lengths entirely; BHV measures the true geodesic through tree space, which
 may pass through multiple topology orthants. The branch score is the Euclidean
-distance in the *ambient* bipartition space — a Euclidean approximation that is
-cheap to compute and maintain incrementally, making it suitable for a
-metadynamics collective variable.
+distance in the *ambient* bipartition space, a Euclidean approximation that is
+cheap to compute and maintain incrementally. That makes it a good choice for the
+CBS distances that fix the chart coordinates.
