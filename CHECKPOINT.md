@@ -177,7 +177,7 @@ tag (`git describe --tags --abbrev=0`), never a hard-coded number.
 ```
 current step: F4
 next step:    (phase complete after F4)
-last green:   F3 @ v0.18.3
+last green:   GPU auto-halt @ v0.18.4
 
 steps:
   0.1 done D-036   0.2 done D-037   0.3 done D-038
@@ -189,10 +189,8 @@ steps:
   E3a done D-052  E3b done D-053  E4 done D-054
   F1 done D-055  F2 done D-056  F3 done D-057  F4 todo
 
-deferred (Phase F): wire the in-loop map-fidelity monitor + auto-halt into _run_surface_gpu.
-  F1 todo  F2 todo  F3 todo  F4 todo
-  E1 todo  E2 todo  E3 todo  E4 todo
-  F1 todo  F2 todo  F3 todo  F4 todo
+deferred (Phase F): DONE D-058 - GPU in-loop map-fidelity monitor + auto-halt wired into
+  _run_surface_gpu (v0.18.4).
 
 detours:
   - stale site-packages install under A3: resolved D-041 (pip install -e . relinked src)

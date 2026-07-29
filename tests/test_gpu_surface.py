@@ -443,6 +443,71 @@ class TestRunSurfaceGPUNumerics:
 
 
 # ---------------------------------------------------------------------------
+# TestRunSurfaceGPUAutoHalt — in-loop map-fidelity gate and auto-halt
+
+class _AlwaysConverge:
+    def __init__(self, *a, **k):
+        pass
+
+    def add_round(self, *a):
+        pass
+
+    def check(self):
+        return (True, 1.0, 1.0)
+
+
+@cuda_required
+class TestRunSurfaceGPUAutoHalt:
+    def _run(self, three_gene_setup, n_chains=2, n_rounds=6, K=2,
+             force_full_run=False):
+        setup = three_gene_setup
+        surface = _make_flat_surface(setup["triangle"])
+        return _run_surface_gpu(
+            r1=setup["r1"], r2=setup["r2"], r3=setup["r3"],
+            alignment=setup["aln1"], model=setup["model"],
+            start_tree=setup["r1"],
+            surface=surface,
+            triangle=setup["triangle"],
+            taxon_table=setup["tt"],
+            n_chains=n_chains, n_rounds=n_rounds, steps_per_round=K,
+            seed=42, kT=1.0, delta_T=4.0, w=1.0,
+            force_full_run=force_full_run,
+        )
+
+    def test_auto_halt_truncates_on_convergence(self, three_gene_setup, monkeypatch):
+        import hifuku.convergence2d as c2d
+        monkeypatch.setattr(c2d, "ConvergenceMonitor", _AlwaysConverge)
+        result = self._run(three_gene_setup, n_chains=2, n_rounds=6, K=2)
+        assert result.converged
+        assert result.halt_round == 0             # first round already converged
+        assert result.n_rounds == 1               # halted after one round
+        assert result.n_samples == 2 * 1 * 2      # arrays truncated
+        assert result.bias_round_positions.shape[0] == 2   # rounds_run + 1
+        assert result.bias_round_weights.shape[0] == 2
+        assert len(result.interior_trace) == 1
+
+    def test_force_full_run_disables_halt(self, three_gene_setup, monkeypatch):
+        import hifuku.convergence2d as c2d
+        monkeypatch.setattr(c2d, "ConvergenceMonitor", _AlwaysConverge)
+        result = self._run(
+            three_gene_setup, n_chains=2, n_rounds=4, K=2, force_full_run=True
+        )
+        assert result.n_rounds == 4               # ran the full request
+        assert result.halt_round == -1
+        assert result.n_samples == 2 * 4 * 2
+
+    def test_trace_populated_without_convergence(self, three_gene_setup):
+        # A real monitor that does not converge on a short run still fills the
+        # traces (nan until two windows exist) and leaves the run un-halted.
+        result = self._run(three_gene_setup, n_chains=2, n_rounds=3, K=3)
+        assert result.n_rounds == 3
+        assert result.halt_round == -1
+        assert not result.converged
+        assert len(result.interior_trace) == 3
+        assert len(result.footprint_trace) == 3
+
+
+# ---------------------------------------------------------------------------
 # TestRunSurfaceDispatch — device dispatch
 
 class TestRunSurfaceDispatch:

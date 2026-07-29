@@ -56,6 +56,10 @@ describe only what is current.
   waterline.
 - In-loop auto-halt in the CPU surface loop, with a `force_full_run` override, plus the
   per-round convergence trace and the halt round on `LikelihoodSurface`.
+- In-loop auto-halt in the GPU surface loop, matching the CPU path: the round loop runs the
+  map-fidelity monitor on each round's downloaded samples, records the convergence trace, and
+  halts (unless `force_full_run` is set) before the migration and band-recompute. No device
+  code changes; `compute-sanitizer` memcheck is clean on the auto-halt path.
 - The map-fidelity gate constants (`GATE_INTERIOR_PEARSON`, `GATE_FOOTPRINT_IOU`,
   `GATE_WINDOW_ROUNDS`, `GATE_N_GRID`, `GATE_GRID_MARGIN`).
 - The GPU normalized two-pass scatter deposit (`gpu_surface._deposit_norm_yank_2d`,

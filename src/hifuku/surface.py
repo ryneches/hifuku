@@ -738,6 +738,7 @@ def _run_surface_gpu(
     w: float = 1.0,
     sigma_slide: float = DEFAULT_SIGMA_SLIDE,
     scale_width: float = DEFAULT_SCALE_WIDTH,
+    force_full_run: bool = False,
 ) -> LikelihoodSurface:
     """
     GPU 2D well-tempered metadynamics loop for one MSA (device='cuda' path).
@@ -1000,6 +1001,16 @@ def _run_surface_gpu(
     d_int_stag.copy_to_device(np.zeros(M, dtype=np.int32))
     d_int_hasprev.copy_to_device(np.zeros(M, dtype=np.int32))
 
+    # Map-fidelity convergence monitor and its per-round trace, mirroring the CPU
+    # path.  The gate reads only the measured log-likelihood and the sample counts.
+    from hifuku.convergence2d import ConvergenceMonitor
+    monitor = ConvergenceMonitor()
+    interior_trace = np.full(n_rounds, np.nan, dtype=np.float64)
+    footprint_trace = np.full(n_rounds, np.nan, dtype=np.float64)
+    converged_flag = False
+    halt_round = -1
+    rounds_run = n_rounds
+
     global_idx = 0
 
     for r in range(n_rounds):
@@ -1079,6 +1090,29 @@ def _run_surface_gpu(
         h_logL = d_out_logL.copy_to_host()
         h_acc  = d_out_acc.copy_to_host()
 
+        # Flatten step-major: (M, K).T.reshape(-1) = (K*M,) with step 0 all chains first
+        n_r = K * M
+        lam1_arr[global_idx:global_idx + n_r] = h_lam1.T.reshape(-1)
+        lam2_arr[global_idx:global_idx + n_r] = h_lam2.T.reshape(-1)
+        z_arr[global_idx:global_idx + n_r]    = h_z.T.reshape(-1)
+        v_arr[global_idx:global_idx + n_r]    = h_vn.T.reshape(-1)
+        logL_arr[global_idx:global_idx + n_r] = h_logL.T.reshape(-1)
+        acc_arr[global_idx:global_idx + n_r]  = h_acc.T.reshape(-1).astype(bool)
+        cid_arr[global_idx:global_idx + n_r]  = round_cids
+        global_idx += n_r
+
+        # Map-fidelity check on this round's samples, then (unless halting)
+        # migrate the bias grid and refresh the interest state.
+        monitor.add_round(h_lam1.ravel(), h_lam2.ravel(), h_logL.ravel())
+        conv, interior, footprint = monitor.check()
+        interior_trace[r] = interior
+        footprint_trace[r] = footprint
+        converged_flag = conv
+        if conv and not force_full_run:
+            halt_round = r
+            rounds_run = r + 1
+            break
+
         # Field-preserving migration on the host, on the periodic schedule.  The
         # device owns the reserve (bump-pointer A) between migrations; here the
         # host rebuilds a surface from the active particles [0, A), marks the
@@ -1106,17 +1140,6 @@ def _run_surface_gpu(
             d_surf_wts.copy_to_device(new_wts)
             d_active.copy_to_device(np.array([A_new], dtype=np.int32))
 
-        # Flatten step-major: (M, K).T.reshape(-1) = (K*M,) with step 0 all chains first
-        n_r = K * M
-        lam1_arr[global_idx:global_idx + n_r] = h_lam1.T.reshape(-1)
-        lam2_arr[global_idx:global_idx + n_r] = h_lam2.T.reshape(-1)
-        z_arr[global_idx:global_idx + n_r]    = h_z.T.reshape(-1)
-        v_arr[global_idx:global_idx + n_r]    = h_vn.T.reshape(-1)
-        logL_arr[global_idx:global_idx + n_r] = h_logL.T.reshape(-1)
-        acc_arr[global_idx:global_idx + n_r]  = h_acc.T.reshape(-1).astype(bool)
-        cid_arr[global_idx:global_idx + n_r]  = round_cids
-        global_idx += n_r
-
         # Recompute the adaptive bands for the next round.  update_global over the
         # round's samples builds the whole-run spread; the per-walker std comes
         # from the round's logL values; the walker positions are the last step.
@@ -1139,30 +1162,36 @@ def _run_surface_gpu(
     final_pos_f32 = d_surf_pos.copy_to_host() # (N_max, 2)
     final_wts_f32 = d_surf_wts.copy_to_host() # (N_max,)
 
-    snap_pos = np.empty((n_rounds + 1, N_max, 2), dtype=np.float64)
-    snap_wts = np.empty((n_rounds + 1, N_max), dtype=np.float64)
-    snap_pos[:n_rounds] = snap_pos_f32[:n_rounds].astype(np.float64)
-    snap_wts[:n_rounds] = snap_wts_f32[:n_rounds].astype(np.float64)
-    snap_pos[n_rounds]  = final_pos_f32.astype(np.float64)
-    snap_wts[n_rounds]  = final_wts_f32.astype(np.float64)
+    # Size the snapshots to the rounds that actually ran (an auto-halt stops
+    # early), with the final surface state as the last snapshot.
+    snap_pos = np.empty((rounds_run + 1, N_max, 2), dtype=np.float64)
+    snap_wts = np.empty((rounds_run + 1, N_max), dtype=np.float64)
+    snap_pos[:rounds_run] = snap_pos_f32[:rounds_run].astype(np.float64)
+    snap_wts[:rounds_run] = snap_wts_f32[:rounds_run].astype(np.float64)
+    snap_pos[rounds_run]  = final_pos_f32.astype(np.float64)
+    snap_wts[rounds_run]  = final_wts_f32.astype(np.float64)
 
     return LikelihoodSurface(
-        lambda1=lam1_arr,
-        lambda2=lam2_arr,
-        z_residual=z_arr,
-        v_now=v_arr,
-        logL=logL_arr,
-        accepted=acc_arr,
-        chain_id=cid_arr,
+        lambda1=lam1_arr[:global_idx],
+        lambda2=lam2_arr[:global_idx],
+        z_residual=z_arr[:global_idx],
+        v_now=v_arr[:global_idx],
+        logL=logL_arr[:global_idx],
+        accepted=acc_arr[:global_idx],
+        chain_id=cid_arr[:global_idx],
         bias_round_positions=snap_pos,
         bias_round_weights=snap_wts,
         h=surface.h,
         n_chains=M,
-        n_rounds=n_rounds,
+        n_rounds=rounds_run,
         steps_per_round=K,
         seed=seed,
         kT=kT,
         delta_T=delta_T,
+        interior_trace=interior_trace[:rounds_run],
+        footprint_trace=footprint_trace[:rounds_run],
+        converged=converged_flag,
+        halt_round=halt_round,
     )
 
 
@@ -1305,9 +1334,9 @@ def run_surface(
             kT=kT, delta_T=delta_T, w=w,
             sigma_slide=sigma_slide, scale_width=scale_width,
         )
+        kwargs["force_full_run"] = force_full_run
         if device == "cpu":
             kwargs["metric"] = metric
-            kwargs["force_full_run"] = force_full_run
         result_k = run_fn(**kwargs)
         surfaces.append(result_k)
 

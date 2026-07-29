@@ -1203,3 +1203,23 @@ Existing constants reused by the 2D path without modification: `GATE_CUM_FRAC`,
   to 2/sqrt(3) ~= 1.155, verified by the new script and by running the function.
 - **Tests:** 937 pass.  Two new SymPy scripts; all six algebra scripts green.  `mkdocs build`
   is clean.
+
+## D-058 - GPU in-loop map-fidelity gate and auto-halt
+
+- **What:** `_run_surface_gpu` runs the map-fidelity monitor in the round loop and auto-halts,
+  matching `_run_surface_cpu`.  This clears the deferred Phase F item.  The GPU path previously
+  ran all rounds and left the convergence fields at their defaults, so the verdict was computed
+  offline.
+- **How:** the loop flattens each round's samples right after the device download, then calls
+  `ConvergenceMonitor.add_round` and `check` on the host.  `ConvergenceMonitor` is host-side
+  numpy that needs only the round's `lam1`, `lam2`, and `logL`, which the loop already
+  downloads.  When the gate reports convergence and `force_full_run` is off, the loop records
+  `halt_round`, sizes the snapshots and sample arrays to the rounds that ran, and breaks before
+  the migration and band-recompute, in the same order as the CPU path.
+- **Dispatch:** `run_surface` now passes `force_full_run` to the GPU path.  `metric` stays
+  CPU-only.
+- **No device code changed.**  The reorder moves only host-side downloads and adds a host-side
+  monitor; the kstep and deposit kernels are untouched.  `compute-sanitizer` memcheck is clean
+  on the auto-halt tests.
+- **Tests:** 940 pass (three new GPU tests: auto-halt truncation, `force_full_run` disables the
+  halt, and the traces fill on a non-converging run).  No new SymPy.
