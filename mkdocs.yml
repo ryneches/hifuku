@@ -64,7 +64,10 @@ nav:
       - Kuhner & Felsenstein 1994: theory/literature/kuhner1994.md
       - Yang 1994: theory/literature/yang1994.md
       - Ayres et al. 2019: theory/literature/ayres2019.md
+      - Neighbor-Joining (Saitou & Nei 1987): theory/literature/saitou1987nj.md
     - Substitution Models:
+      - JC69 (Jukes & Cantor 1969): theory/literature/jukes1969.md
+      - Kimura 1983 (protein distance): theory/literature/kimura1983.md
       - Jones et al. 1992 (JTT): theory/literature/jones1992.md
       - Whelan & Goldman 2001 (WAG): theory/literature/whelan2001.md
       - Le & Gascuel 2008 (LG): theory/literature/le2008.md
@@ -84,6 +87,25 @@ nav:
       - Raiteri et al. 2006: theory/literature/raiteri2006.md
       - Tiwary & Parrinello 2015: theory/literature/tiwary2015.md
       - PLUMED 2 (Tribello 2014): theory/literature/tribello2014.md
+      - Simulated Tempering (Marinari & Parisi 1992): theory/literature/marinari1992tempering.md
+      - Multicanonical (Berg & Neuhaus 1992): theory/literature/berg1992multicanonical.md
+      - Wang-Landau (Wang & Landau 2001): theory/literature/wang2001wanglandau.md
+    - Adaptive-Mesh Bias Surface:
+      - AMR (Berger & Colella 1989): theory/literature/berger1989amr.md
+      - SPH (Monaghan 1992): theory/literature/monaghan1992sph.md
+      - SPH Split/Merge (Vacondio et al. 2013): theory/literature/vacondio2013splitmerge.md
+      - Moving Mesh (Huang & Russell 2011): theory/literature/huang2011movingmesh.md
+      - Shepard Interpolation (Shepard 1968): theory/literature/shepard1968.md
+      - Compact RBF (Wendland 1995): theory/literature/wendland1995rbf.md
+      - Thin-Plate Splines (Duchon 1977): theory/literature/duchon1977.md
+      - Spline Models (Wahba 1990): theory/literature/wahba1990.md
+      - GDOP (Parkinson & Spilker 1996): theory/literature/parkinson1996gdop.md
+    - Exploration and Search:
+      - Basin Hopping (Wales & Doye 1997): theory/literature/wales1997basinhopping.md
+      - Iterated Local Search (Lourenco et al. 2003): theory/literature/lourenco2003ils.md
+      - Levy Flights (Viswanathan et al. 1999): theory/literature/viswanathan1999levy.md
+      - MAP-Elites (Mouret & Clune 2015): theory/literature/mouret2015mapelites.md
+      - Bayesian Optimization (Shahriari et al. 2016): theory/literature/shahriari2016bayesopt.md
     - Free Energy Methods:
       - WHAM (Kumar 1992): theory/literature/kumar1992.md
       - MBAR (Shirts 2008): theory/literature/shirts2008.md
@@ -91,6 +113,10 @@ nav:
     - MCMC Theory:
       - Roberts & Tweedie 1997: theory/literature/roberts1997.md
       - Atchadé & Rosenthal 2005: theory/literature/atchade2005.md
+    - Coevolution and Cophylogeny:
+      - Coevolution (Hafner & Nadler 1988): theory/literature/hafner1988coevolution.md
+      - Cospeciation (Hafner et al. 1994): theory/literature/hafner1994cospeciating.md
+      - Fine-Scale Cophylogeny (Demastes et al. 2012): theory/literature/demastes2012cophylogeny.md
 
 hooks:
   - docs/hooks.py
