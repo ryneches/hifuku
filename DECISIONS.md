@@ -1282,3 +1282,23 @@ Existing constants reused by the 2D path without modification: `GATE_CUM_FRAC`,
 - **Tests:** `test_archive.py` gains five convergence tests: the survey auto-halts before the
   budget, the halt rates sit below their thresholds, the windowed deficits decline,
   `force_full_run` disables the halt, and a short budget reports not-converged.  958 pass.
+
+## D-062 - Shepard render of the elite archive (MAP-Elites Phase C, single gene)
+
+- **What:** `archive_render.py` paints the elite archive into a raster by Shepard
+  inverse-distance interpolation.  Each elite sits at its niche center with its elite logL; a
+  pixel value is the compact-support weighted average of the nearby elites.  A pixel with no
+  elite within the support radius is blank, so the render frame may extend past the sampled
+  region.  The out-of-plane residual `z` enters as a fidelity weight, `exp(-z / z_scale)`, that
+  down-weights elites where the 2D chart is lossy.  The render is offline and does not touch the
+  survey.
+- **Reorder honored.**  This is the CPU render, built before the GPU port (Phase B), so the
+  science can be validated first.
+- **SymPy:** `docs/theory/algebra/shepard1968-weight.py` verifies Shepard's compact-support
+  weight is continuous and C1 at both breakpoints, with `s(r/3) = 3/r`, `s'(r/3) = -9/r^2`,
+  joining the zero tail smoothly.  The radius is the density radius `pi r^2 = 7 A / N`.
+- **Tests:** `test_archive_render.py`, 9 tests: the weight support, the radius formula, render
+  shape, single-elite constancy, boundedness (a weighted average stays within the data range),
+  blank beyond support, empty archive, `z` down-weighting, and a survey-archive integration.
+  967 pass.
+- **Deferred to C2:** the multi-gene MDS projection of pooled elites into a unified frame.

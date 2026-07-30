@@ -136,6 +136,10 @@ bumps are computed from `git describe`, patch per step and minor per phase. This
 engine is built alongside the metadynamics engine; nothing is deleted until
 Phase D passes.
 
+Order note: Phase B (the GPU port) is an optimization for scaling, not needed to
+prove or kill the approach.  It runs after Phase D.  The order is 0, A, C, D,
+then B, then E.  The CPU archive validates the science first.
+
 ### Phase 0 - CPU elite archive (the reference oracle)
 
 - **Build:** an `archive` module (niche map, placement rule, coverage and

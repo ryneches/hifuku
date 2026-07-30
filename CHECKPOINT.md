@@ -204,11 +204,14 @@ Replace the metadynamics engine with an elite archive; the metadynamics engine s
 keep the tag namespace clean while the branch may be reverted.
 
 ```
-current step: B (GPU elite archive)
-last green:   A done D-061 (958 pass)
+current step: C2 (multi-gene MDS render, CPU)
+last green:   C1 done D-062 (967 pass)
+
+REORDER: validate the science on CPU (C render, D validation) before the GPU port (B).
+GPU is an optimization for scaling, not needed to prove or kill the approach.
 
 steps:
-  0 done D-060   A done D-061   B todo   C todo   D todo   E todo
+  0 done D-060   A done D-061   C1 done D-062   C2 todo   D todo   B todo   E todo
 
 deferred (A2): hierarchical coarse-to-fine refinement; z-core reachable-set rule.
 ```
