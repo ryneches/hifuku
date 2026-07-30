@@ -1260,3 +1260,25 @@ Existing constants reused by the 2D path without modification: `GATE_CUM_FRAC`,
   stored-tree consistency, and the three reliability checks.  953 pass.  No new SymPy.
 - **Not tagged.**  Intermediate steps on the throwaway experiment branch are committed but not
   tagged, to keep the tag namespace clean.  The minor tag lands at the release or on merge.
+
+## D-061 - Archive auto-halt on discovery saturation (MAP-Elites Phase A)
+
+- **What:** `run_archive` runs in batches and auto-halts on discovery saturation.  The halt
+  reads two trailing-window rates: the coverage rate (new niches per batch) and the precision
+  rate (elite gain per batch as a fraction of the elite range).  It stops when both fall below
+  their thresholds.  A `force_full_run` override runs the full budget.  New constants
+  `ARCHIVE_BATCH`, `ARCHIVE_GATE_WINDOW`, `ARCHIVE_COVERAGE_EPS`, `ARCHIVE_PRECISION_EPS`.  On
+  the synthetic gene the survey halts near 29k variations.
+- **Why these signals:** prototyping showed coverage saturates crisply (new niches fall to zero
+  within a few batches), but the elite gain has a persistent within-niche-refinement tail that
+  never reaches zero.  So coverage is the crisp gate and precision uses a loose threshold on the
+  gain relative to the elite range, which is the effort-per-landscape normalization: a wider or
+  rougher landscape keeps gaining longer and runs longer.
+- **Fringe tolerated, not excluded.**  A `z`-core filter was tested and did not clean the tail,
+  because the tail is within-niche refinement everywhere, not the high-`z` fringe.  The trailing
+  window absorbs the sporadic late discoveries.  A formal reachable-set or `z`-core rule and the
+  hierarchical coarse-to-fine refinement are deferred to A2.
+- **No new SymPy.**  The estimators are counts and finite differences, not algebra.
+- **Tests:** `test_archive.py` gains five convergence tests: the survey auto-halts before the
+  budget, the halt rates sit below their thresholds, the windowed deficits decline,
+  `force_full_run` disables the halt, and a short budget reports not-converged.  958 pass.

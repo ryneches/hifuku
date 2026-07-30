@@ -43,7 +43,7 @@ def geneA_result(synthetic_setup):
         alignment=s["alns"]["A"], model=jc69(),
         start_trees=[s["r1"]],
         triangle=s["triangle"], taxon_table=s["tt"],
-        n_grid=16, n_iters=2000, seed=0, record_every=200,
+        n_grid=16, n_iters=2000, seed=0,
     )
 
 
@@ -147,7 +147,7 @@ def repro_pair(synthetic_setup):
             r1=s["r1"], r2=s["r2"], r3=s["r3"],
             alignment=s["alns"]["A"], model=jc69(),
             start_trees=[s["r1"]], triangle=s["triangle"], taxon_table=s["tt"],
-            n_grid=16, n_iters=2500, seed=seed, record_every=1000,
+            n_grid=16, n_iters=2500, seed=seed,
         ).archive
 
     return build(0), build(1)
@@ -175,3 +175,60 @@ class TestArchiveReliability:
         err = np.array([abs(a0.elites[k].logL - a1.elites[k].logL) for k in keys])
         z = np.array([0.5 * (a0.elites[k].z + a1.elites[k].z) for k in keys])
         assert float(np.corrcoef(err, z)[0, 1]) > 0.2
+
+
+# ---------------------------------------------------------------------------
+# Auto-halt on discovery saturation
+
+@pytest.fixture(scope="module")
+def converged_result(synthetic_setup):
+    s = synthetic_setup
+    return run_archive(
+        r1=s["r1"], r2=s["r2"], r3=s["r3"],
+        alignment=s["alns"]["A"], model=jc69(),
+        start_trees=[s["r1"]], triangle=s["triangle"], taxon_table=s["tt"],
+        n_grid=12, seed=0,
+    )
+
+
+class TestArchiveConvergence:
+    def test_auto_halts_before_budget(self, converged_result):
+        r = converged_result
+        assert r.converged is True
+        assert 0 < r.halt_iter < 60000
+
+    def test_halt_rates_below_thresholds(self, converged_result):
+        from hifuku.constants import ARCHIVE_COVERAGE_EPS, ARCHIVE_PRECISION_EPS
+        cov, prec = converged_result.history[-1, 3], converged_result.history[-1, 4]
+        assert cov <= ARCHIVE_COVERAGE_EPS
+        assert prec <= ARCHIVE_PRECISION_EPS
+
+    def test_deficits_decline(self, converged_result):
+        # The windowed rates at the halt are below their first finite values.
+        h = converged_result.history
+        finite = h[np.isfinite(h[:, 4])]
+        assert len(finite) >= 2
+        assert finite[-1, 3] <= finite[0, 3]     # coverage rate fell (or held at ~0)
+        assert finite[-1, 4] < finite[0, 4]      # precision rate fell
+
+    def test_force_full_run_disables_halt(self, synthetic_setup):
+        s = synthetic_setup
+        r = run_archive(
+            r1=s["r1"], r2=s["r2"], r3=s["r3"],
+            alignment=s["alns"]["A"], model=jc69(),
+            start_trees=[s["r1"]], triangle=s["triangle"], taxon_table=s["tt"],
+            n_grid=12, n_iters=6000, seed=0, force_full_run=True,
+        )
+        assert r.converged is False
+        assert r.halt_iter == -1
+        assert int(r.history[-1, 0]) == 6000
+
+    def test_short_budget_not_converged(self, synthetic_setup):
+        s = synthetic_setup
+        r = run_archive(
+            r1=s["r1"], r2=s["r2"], r3=s["r3"],
+            alignment=s["alns"]["A"], model=jc69(),
+            start_trees=[s["r1"]], triangle=s["triangle"], taxon_table=s["tt"],
+            n_grid=12, n_iters=2000, seed=0,     # 4 batches, below the gate window
+        )
+        assert r.converged is False

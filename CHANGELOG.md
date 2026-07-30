@@ -18,6 +18,11 @@ describe only what is current.
   tracks the out-of-plane residual `z`. Built alongside the metadynamics engine; nothing is
   removed yet. Plan: `PLAN_MAP_ELITES.md`.
 - The archive constants `ARCHIVE_N_GRID`, `ARCHIVE_LO`, `ARCHIVE_HI`, `ARCHIVE_N_ITERS`.
+- Auto-halt for the elite-archive survey on discovery saturation. The survey runs in batches
+  and stops when the trailing-window coverage rate (new niches per batch) and precision rate
+  (elite gain per batch as a fraction of the elite range) both fall below their thresholds. A
+  `force_full_run` override runs the full budget. New constants `ARCHIVE_BATCH`,
+  `ARCHIVE_GATE_WINDOW`, `ARCHIVE_COVERAGE_EPS`, `ARCHIVE_PRECISION_EPS`.
 
 ## [0.19.0] - 2026-07-29
 

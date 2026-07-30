@@ -16,10 +16,14 @@ import numpy as np
 
 from hifuku.anchor_triangle import AnchorTriangle, CBSMetric, TreeMetric, barycentric
 from hifuku.constants import (
+    ARCHIVE_BATCH,
+    ARCHIVE_COVERAGE_EPS,
+    ARCHIVE_GATE_WINDOW,
     ARCHIVE_HI,
     ARCHIVE_LO,
     ARCHIVE_N_GRID,
     ARCHIVE_N_ITERS,
+    ARCHIVE_PRECISION_EPS,
     DEFAULT_SCALE_WIDTH,
     DEFAULT_SIGMA_SLIDE,
     P_MOVE_NNI,
@@ -109,13 +113,19 @@ class EliteArchive:
 
 @dataclass
 class ArchiveResult:
-    """A completed survey: the archive and its coverage history.
+    """A completed survey: the archive, its history, and the halt state.
 
-    ``history`` has one row per record of ``(iteration, n_filled, best_logL)``.
+    ``history`` has one row per batch of
+    ``(iteration, n_filled, best_logL, coverage_rate, precision_rate)``.  The two
+    rates are the trailing-window new niches per batch and the trailing-window
+    elite gain per batch as a fraction of the elite range.  They are NaN until a
+    full window of batches has run.
     """
 
     archive: EliteArchive
     history: np.ndarray
+    converged: bool = False
+    halt_iter: int = -1
 
 
 def _descriptor(tree, metric, anchors, taxon_table, triangle):
@@ -161,16 +171,26 @@ def run_archive(
     seed: int = 0,
     sigma_slide: float = DEFAULT_SIGMA_SLIDE,
     scale_width: float = DEFAULT_SCALE_WIDTH,
-    record_every: int = 1000,
+    batch: int = ARCHIVE_BATCH,
+    converge: bool = True,
+    force_full_run: bool = False,
+    gate_window: int = ARCHIVE_GATE_WINDOW,
+    coverage_eps: float = ARCHIVE_COVERAGE_EPS,
+    precision_eps: float = ARCHIVE_PRECISION_EPS,
 ) -> ArchiveResult:
     """Run a CPU elite-archive survey for one alignment.
 
     The three anchor trees fix the chart.  The archive is seeded with the anchors
     and the start trees, then the survey iterates: select a random occupied
     niche, vary its elite, evaluate the offspring fitness and niche, and place
-    it.  Fitness is the alignment log-likelihood.  The survey runs for a fixed
-    budget of ``n_iters`` variations; an auto-halt on coverage and precision is a
-    later phase.
+    it.  Fitness is the alignment log-likelihood.
+
+    The survey runs in batches of ``batch`` variations up to ``n_iters``.  When
+    ``converge`` is set, it halts on discovery saturation: the trailing-window
+    coverage rate (new niches per batch) and precision rate (elite gain per batch
+    as a fraction of the elite range) both fall below their thresholds.  Coverage
+    is the crisp signal; precision uses a loose threshold because within-niche
+    refinement never fully stops.  ``force_full_run`` disables the halt.
 
     Parameters
     ----------
@@ -189,18 +209,26 @@ def run_archive(
     n_grid, lo, hi : int, float, float
         The niche grid and the chart window on both axes.
     n_iters : int
-        Number of variations (the survey budget).
+        The survey budget cap in variations.
     seed : int
         RNG seed.
     sigma_slide, scale_width : float
         Proposal widths for the branch moves.
-    record_every : int
-        Coverage-history sampling interval.
+    batch : int
+        Variations per convergence batch.
+    converge : bool
+        Halt on discovery saturation when set.
+    force_full_run : bool
+        Run the full budget regardless of the halt.
+    gate_window : int
+        Trailing window (batches) for the halt rates.
+    coverage_eps, precision_eps : float
+        Halt thresholds on the windowed coverage and precision rates.
 
     Returns
     -------
     ArchiveResult
-        The filled archive and its coverage history.
+        The archive, its per-batch history, and the halt state.
     """
     if metric is None:
         metric = CBSMetric()
@@ -209,28 +237,69 @@ def run_archive(
     archive = EliteArchive(n_grid=n_grid, lo=lo, hi=hi)
 
     def evaluate_and_place(tree):
+        """Return (is_new_niche, elite_gain) for a candidate tree."""
         lam1, lam2, z = _descriptor(tree, metric, anchors, taxon_table, triangle)
         key = archive.niche_of(lam1, lam2)
         if key is None:
-            return
+            return (False, 0.0)
         logL = float(log_likelihood(tree, alignment, model))
-        archive.place(key, Elite(logL=logL, tree=tree, z=z))
+        prev = archive.elites.get(key)
+        if prev is None:
+            archive.place(key, Elite(logL=logL, tree=tree, z=z))
+            return (True, 0.0)
+        if logL > prev.logL:
+            gain = logL - prev.logL
+            archive.place(key, Elite(logL=logL, tree=tree, z=z))
+            return (False, gain)
+        return (False, 0.0)
 
     for tree in (r1, r2, r3, *start_trees):
         evaluate_and_place(tree)
     if archive.n_filled == 0:
         raise ValueError("no seed tree landed on the chart grid")
 
-    history = [(0, archive.n_filled, archive.best_logL())]
-    for it in range(1, n_iters + 1):
-        parent = archive.elites[archive.keys[int(rng.integers(len(archive.keys)))]]
-        child = _vary(parent.tree, taxon_table, rng, sigma_slide, scale_width)
-        if child is not None:
-            evaluate_and_place(child)
-        if it % record_every == 0:
-            history.append((it, archive.n_filled, archive.best_logL()))
+    n_batches = max(1, n_iters // batch)
+    batch_new: list[int] = []
+    batch_gain: list[float] = []
+    history = [(0, archive.n_filled, archive.best_logL(), np.nan, np.nan)]
+    converged = False
+    halt_iter = -1
+    total = 0
+
+    for _ in range(n_batches):
+        n_new = 0
+        gain = 0.0
+        for _ in range(batch):
+            parent = archive.elites[archive.keys[int(rng.integers(len(archive.keys)))]]
+            child = _vary(parent.tree, taxon_table, rng, sigma_slide, scale_width)
+            if child is None:
+                continue
+            is_new, g = evaluate_and_place(child)
+            n_new += int(is_new)
+            gain += g
+        total += batch
+        batch_new.append(n_new)
+        batch_gain.append(gain)
+
+        vals = [e.logL for e in archive.elites.values()]
+        elite_range = (max(vals) - min(vals)) or 1.0
+        coverage_rate = np.nan
+        precision_rate = np.nan
+        if len(batch_new) >= gate_window:
+            coverage_rate = sum(batch_new[-gate_window:]) / gate_window
+            precision_rate = sum(batch_gain[-gate_window:]) / (gate_window * elite_range)
+        history.append((total, archive.n_filled, archive.best_logL(),
+                        coverage_rate, precision_rate))
+
+        if (converge and not force_full_run and len(batch_new) >= gate_window
+                and coverage_rate <= coverage_eps and precision_rate <= precision_eps):
+            converged = True
+            halt_iter = total
+            break
 
     return ArchiveResult(
         archive=archive,
         history=np.array(history, dtype=np.float64),
+        converged=converged,
+        halt_iter=halt_iter,
     )

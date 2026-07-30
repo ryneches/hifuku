@@ -204,9 +204,11 @@ Replace the metadynamics engine with an elite archive; the metadynamics engine s
 keep the tag namespace clean while the branch may be reverted.
 
 ```
-current step: A (archive convergence)
-last green:   0 done D-060 (953 pass)
+current step: B (GPU elite archive)
+last green:   A done D-061 (958 pass)
 
 steps:
-  0 done D-060   A todo   B todo   C todo   D todo   E todo
+  0 done D-060   A done D-061   B todo   C todo   D todo   E todo
+
+deferred (A2): hierarchical coarse-to-fine refinement; z-core reachable-set rule.
 ```

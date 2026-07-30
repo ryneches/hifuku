@@ -152,13 +152,21 @@ Phase D passes.
 
 ### Phase A - Convergence from the archive
 
-- **Build:** the coverage-and-precision halt with hierarchical coarse-to-fine
-  refinement and the reachable-set rule. Auto-halt with a force-full-run
-  override.
-- **Verify math with SymPy:** the precision-saturation and reachable-frontier
-  estimators, saved under `docs/theory/algebra/`.
-- **Gate:** converges on a tractable case, holds on a hard one; deficits
-  monotone; halts; suite green.
+- **Build:** the auto-halt on discovery saturation.  The survey runs in batches;
+  the halt reads trailing-window rates, the coverage rate (new niches per batch)
+  and the precision rate (elite gain per batch as a fraction of the elite range).
+  Coverage is the crisp signal; precision uses a loose threshold because
+  within-niche refinement never fully stops.  A `force_full_run` override
+  disables the halt.  The fringe of far, high-`z` niches is tolerated by the
+  trailing window rather than excluded.
+- **No new SymPy.**  The estimators are counts and finite differences, not
+  algebra; the loose precision threshold is empirical, tuned on the synthetic
+  data.
+- **Deferred to A2:** hierarchical coarse-to-fine refinement, and a `z`-core
+  reachable-set rule, if the fringe or the fixed resolution proves limiting.
+- **Gate:** the survey auto-halts on the synthetic data and correctly reports
+  not-converged when the effort is insufficient (a short budget or a forced full
+  run); the windowed deficits decline; suite green.
 
 ### Phase B - GPU elite archive
 
@@ -201,7 +209,7 @@ Phase D passes.
 | Phase | Gate |
 | - | - |
 | 0 | CPU archive fills; elite surface spatially coherent and seed-reproducible; reproducibility error tracks `z`; best logL matches metadynamics |
-| A | archive convergence halts a tractable run, holds a hard one; SymPy for the estimators |
+| A | auto-halt on trailing-window coverage+precision; holds when effort is insufficient; deficits decline (A2 defers hierarchy and the z-core rule) |
 | B | GPU == CPU archive within tol; sanitizer clean on the atomic niche update |
 | C | Shepard render reproduces elites, blank beyond support; multi-gene MDS frame; SymPy for the weights |
 | D | end-to-end converged survey; baseline comparison; keep-or-revert recorded |

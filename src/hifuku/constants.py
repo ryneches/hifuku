@@ -651,7 +651,16 @@ DEFAULT_SCALE_WIDTH: float = 0.2
 ARCHIVE_N_GRID: int = 24       # niches per chart axis
 ARCHIVE_LO: float = -0.5       # chart-window lower bound (both axes)
 ARCHIVE_HI: float = 1.5        # chart-window upper bound (both axes)
-ARCHIVE_N_ITERS: int = 20000   # default survey budget; auto-halt is added later
+ARCHIVE_N_ITERS: int = 60000   # survey budget cap (variations); the auto-halt usually stops first
+
+# Auto-halt on discovery saturation.  The survey runs in batches; the halt reads
+# trailing-window rates.  Coverage is the crisp signal (new niches per batch);
+# precision is the elite gain per batch as a fraction of the elite range, with a
+# loose threshold because within-niche refinement never fully stops.
+ARCHIVE_BATCH: int = 500          # variations per convergence batch
+ARCHIVE_GATE_WINDOW: int = 10     # trailing window (batches) for the rates
+ARCHIVE_COVERAGE_EPS: float = 0.5   # halt when windowed new niches per batch is below this
+ARCHIVE_PRECISION_EPS: float = 0.25 # halt when windowed gain / range per batch is below this
 
 # ---- Default bias grid geometry ----
 DEFAULT_S_MIN: float = 0.0
