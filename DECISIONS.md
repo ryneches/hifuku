@@ -1437,3 +1437,31 @@ Existing constants reused by the 2D path without modification: `GATE_CUM_FRAC`,
 - **Tests:** `test_archive.py::TestLogLGate` (margin shrinks the domain and lifts
   the floor, absolute floor bounds the walk niches, mutual exclusion),
   `test_gpu_walk.py::TestLogLGate`, and `test_utils.py::TestUsableMask`.  1016 pass.
+
+## D-068 - Remove the rectangular domain; the log-likelihood gate is the sole domain
+
+- **What:** the elite archive is now an unbounded grid.  `EliteArchive` is
+  parameterized by `cell` (niche side) and `origin`, and `niche_of` always
+  returns a key, so there is no chart window.  `run_archive` and `run_archive_gpu`
+  take `cell` instead of `n_grid/lo/hi`, and the log-likelihood gate defaults on
+  (`logl_margin = ARCHIVE_LOGL_MARGIN`), so the domain is always the data-driven
+  contour.  Render extents and `elevation_grid` come from the filled bounding box.
+- **Why:** the rectangular niche window was an arbitrary domain.  It clipped
+  exploration at a coordinate box, and no fixed box reliably contains the
+  log-likelihood contour: D-067 showed a generous box still clipped one side.  The
+  log-likelihood level set is the real domain.  It is closed, because the
+  log-likelihood falls away from the peak, and it is per-gene.
+- **GPU allocation.**  The device placement needs a dense array, so the GPU keeps
+  an internal allocation of half-width `ARCHIVE_GPU_EXTENT` around the origin.
+  This is a memory bound, not a domain: the gate stops the fill inside it, and the
+  survey warns if the filled region reaches the allocation edge (the contour
+  exceeds the extent).  The CPU archive is truly unbounded.
+- **Constants:** `ARCHIVE_N_GRID`, `ARCHIVE_LO`, `ARCHIVE_HI` removed;
+  `ARCHIVE_CELL` and `ARCHIVE_GPU_EXTENT` added.
+- **API:** `EliteArchive(cell, origin)` gains `niche_center`, `index_bounds`,
+  `filled_bounds`, and an `elevation_grid` over the filled bounding box.
+  `evaluate_gpu` returns `(logL, ij)` with archive niche indices.
+- **Tests:** the elite tests move to `cell`; the CPU/GPU parity uses a larger
+  gated domain so the soft contour boundary is a small fraction of the niches and
+  the niche sets agree.  `compute-sanitizer` memcheck and racecheck clean on a
+  cell-based gated run.  1016 pass.

@@ -230,4 +230,10 @@ deferred (C2): multi-gene MDS render.  A much larger problem than the plan impli
   cross-gene logL is not on one scale, the cross-gene tree metric is undefined when
   taxon sets differ, and an N-point MDS of the non-Euclidean (CAT(0)) tree space is
   not obviously stable.  Single-gene render (C1) stands.
+
+post-B2 refinements (branch, not plan phases):
+  D-066 utils.py: barycentric<->Cartesian conversions, z accessor, elite dataframe.
+  D-067 log-likelihood domain gate (relative margin or absolute floor); usable_mask.
+  D-068 removed the rectangular domain: unbounded cell-based grid, gate is the sole
+    domain, GPU keeps an internal allocation as a memory bound only.  1016 pass.
 ```

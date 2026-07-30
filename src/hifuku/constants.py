@@ -645,12 +645,14 @@ DEFAULT_SIGMA_SLIDE: float = 0.01
 DEFAULT_SCALE_WIDTH: float = 0.2
 
 # ---- Elite-archive survey (MAP-Elites) ----
-# Niche grid over the barycentric chart.  Coarse to start; hierarchical
-# refinement is a later phase.  The variation operator reuses the P_MOVE_*
-# schedule and the proposal widths above.
-ARCHIVE_N_GRID: int = 24       # niches per chart axis
-ARCHIVE_LO: float = -0.5       # chart-window lower bound (both axes)
-ARCHIVE_HI: float = 1.5        # chart-window upper bound (both axes)
+# Niche grid over the barycentric chart.  The grid is unbounded: a niche is a
+# square cell of side ARCHIVE_CELL, indexed by integer coordinates from the
+# origin, and exploration is bounded by the log-likelihood gate, not a chart
+# window.  ARCHIVE_GPU_EXTENT is the half-width of the device's dense niche
+# allocation (a memory bound, not a domain); the gate stops the fill inside it,
+# and the survey warns if the filled region ever reaches the allocation edge.
+ARCHIVE_CELL: float = 0.02        # niche side in barycentric units
+ARCHIVE_GPU_EXTENT: float = 4.0   # device allocation half-width (both axes)
 ARCHIVE_N_ITERS: int = 60000   # survey budget cap (variations); the auto-halt usually stops first
 
 # Auto-halt on discovery saturation.  The survey runs in batches; the halt reads

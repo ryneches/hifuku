@@ -69,6 +69,17 @@ describe only what is current.
   offline, on a log-likelihood floor and an optional `z` ceiling. New constant
   `ARCHIVE_LOGL_MARGIN`.
 
+- Removed the rectangular niche window from the elite archive.  The grid is now
+  unbounded: `EliteArchive` takes a `cell` size and `origin`, `niche_of` always
+  returns a key, and `run_archive`/`run_archive_gpu` take `cell` in place of
+  `n_grid`, `lo`, `hi`.  The log-likelihood gate defaults on, so the domain is the
+  data-driven contour rather than a coordinate box.  The GPU keeps an internal
+  dense allocation of half-width `ARCHIVE_GPU_EXTENT` as a memory bound only, and
+  warns if the filled region reaches its edge.  Render extents and
+  `elevation_grid` come from the filled bounding box.  Constants `ARCHIVE_N_GRID`,
+  `ARCHIVE_LO`, `ARCHIVE_HI` are replaced by `ARCHIVE_CELL` and
+  `ARCHIVE_GPU_EXTENT`.
+
 ## [0.19.0] - 2026-07-29
 
 The cartographic redesign (Phase 8). The elevation of the map is the measured alignment

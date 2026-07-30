@@ -62,11 +62,11 @@ from hifuku.constants import (
     _NNI_THRESH,
     _SLIDE_THRESH,
     _P_NNI_SWAP_LEFT,
+    ARCHIVE_CELL,
     ARCHIVE_COVERAGE_EPS,
     ARCHIVE_GATE_WINDOW,
-    ARCHIVE_HI,
-    ARCHIVE_LO,
-    ARCHIVE_N_GRID,
+    ARCHIVE_GPU_EXTENT,
+    ARCHIVE_LOGL_MARGIN,
     ARCHIVE_N_ITERS,
     ARCHIVE_PRECISION_EPS,
     ARCHIVE_WALK_K,
@@ -659,15 +659,31 @@ def _z_from_state(state, n_nodes, C1, C2, C3, triangle):
     return float(z)
 
 
+def _device_grid(cell, origin, extent):
+    """Dense device allocation for the unbounded niche map.
+
+    Returns ``(n_off, n_side, grid_lo, sink)``.  An archive niche ``(i, j)`` maps
+    to the device cell ``(i + n_off, j + n_off)``, a flat index in
+    ``[0, n_side**2)``; ``sink = n_side**2`` receives niches outside the
+    allocation.  The allocation is a memory bound, not a domain: the log-likelihood
+    gate stops the fill inside it.
+    """
+    n_off = int(round(extent / cell))
+    n_side = 2 * n_off
+    grid_lo = origin - n_off * cell
+    return n_off, n_side, grid_lo, n_side * n_side
+
+
 def evaluate_gpu(trees, r1, r2, r3, alignment, model, triangle, taxon_table,
-                 metric=None, n_grid: int = ARCHIVE_N_GRID,
-                 lo: float = ARCHIVE_LO, hi: float = ARCHIVE_HI):
-    """Evaluate each tree's log-likelihood and flat niche on the device.
+                 metric=None, cell: float = ARCHIVE_CELL, origin: float = 0.0,
+                 extent: float = ARCHIVE_GPU_EXTENT):
+    """Evaluate each tree's log-likelihood and niche on the device.
 
     Flattens the trees into archive state, then runs the seed-eval kernel, which
     unflattens and peels with no move.  Isolates the device unflatten and
-    Felsenstein path so it can be checked against the CPU oracle.  Off-grid trees
-    return the sink index ``n_grid**2``.
+    Felsenstein path so it can be checked against the CPU oracle.  Returns
+    ``(logL, ij)`` where ``ij`` is an ``(M, 2)`` array of archive niche indices;
+    a tree outside the device allocation gets the sentinel ``INT_MIN`` niche.
     """
     if metric is None:
         metric = CBSMetric()
@@ -690,8 +706,7 @@ def evaluate_gpu(trees, r1, r2, r3, alignment, model, triangle, taxon_table,
     n_internal = ct.n_internal
     n_patterns = ct.n_patterns
     sdim = state_dim(n_nodes)
-    sink = n_grid * n_grid
-    cell = (hi - lo) / n_grid
+    n_off, n_side, grid_lo, sink = _device_grid(cell, origin, extent)
 
     _walk, eval_kernel = _build_kernels(model.n_states)
     d_model_U = cuda.to_device(model.U.astype(np.float64))
@@ -738,18 +753,21 @@ def evaluate_gpu(trees, r1, r2, r3, alignment, model, triangle, taxon_table,
         d_fit, d_niche,
         np.int32(n_leaves), np.int32(n_nodes), np.int32(n_internal),
         np.int32(n_patterns),
-        np.float64(lo), np.float64(cell), np.int32(n_grid), np.int32(sink),
+        np.float64(grid_lo), np.float64(cell), np.int32(n_side), np.int32(sink),
     )
     cuda.synchronize()
-    return d_fit.copy_to_host(), d_niche.copy_to_host()
+    flat = d_niche.copy_to_host().astype(np.int64)
+    ij = np.stack([flat // n_side - n_off, flat % n_side - n_off], axis=1)
+    ij[flat == sink] = np.iinfo(np.int64).min
+    return d_fit.copy_to_host(), ij
 
 
 def run_archive_gpu(
     r1, r2, r3, alignment, model, start_trees, triangle, taxon_table,
     metric=None,
-    n_grid: int = ARCHIVE_N_GRID,
-    lo: float = ARCHIVE_LO,
-    hi: float = ARCHIVE_HI,
+    cell: float = ARCHIVE_CELL,
+    origin: float = 0.0,
+    extent: float = ARCHIVE_GPU_EXTENT,
     n_iters: int = ARCHIVE_N_ITERS,
     seed: int = 0,
     sigma_slide: float = DEFAULT_SIGMA_SLIDE,
@@ -761,7 +779,7 @@ def run_archive_gpu(
     gate_window: int = ARCHIVE_GATE_WINDOW,
     coverage_eps: float = ARCHIVE_COVERAGE_EPS,
     precision_eps: float = ARCHIVE_PRECISION_EPS,
-    logl_margin: float | None = None,
+    logl_margin: float | None = ARCHIVE_LOGL_MARGIN,
     logl_floor: float | None = None,
 ) -> ArchiveResult:
     """Run the GPU elite-archive survey for one alignment.
@@ -808,9 +826,8 @@ def run_archive_gpu(
     n_patterns = ct.n_patterns
     n_ref = ct.n_ref
     sdim = state_dim(n_nodes)
-    n_niche = n_grid * n_grid
-    sink = n_niche
-    cell = (hi - lo) / n_grid
+    n_off, n_side, grid_lo, sink = _device_grid(cell, origin, extent)
+    n_niche = n_side * n_side
 
     walk_kernel, _eval_kernel = _build_kernels(model.n_states)
 
@@ -848,15 +865,15 @@ def run_archive_gpu(
         "B2": seed_ct.B2.copy_to_host(),
         "B3": seed_ct.B3.copy_to_host(),
     }
-    tmp = EliteArchive(n_grid=n_grid, lo=lo, hi=hi)
+    tmp = EliteArchive(cell=cell, origin=origin)
     seed_cn, seed_cf, seed_cs = [], [], []
     for mi, tree in enumerate(canon_seeds):
         lam1, lam2, _z = _descriptor(tree, metric, anchors, taxon_table, triangle)
-        key = tmp.niche_of(lam1, lam2)
-        if key is None:
-            continue
-        i, j = key
-        seed_cn.append(i * n_grid + j)
+        i, j = tmp.niche_of(lam1, lam2)
+        ci, cj = i + n_off, j + n_off
+        if not (0 <= ci < n_side and 0 <= cj < n_side):
+            continue   # seed outside the device allocation (extreme; skip)
+        seed_cn.append(ci * n_side + cj)
         seed_cf.append(float(log_likelihood(tree, alignment, model)))
         seed_cs.append(flatten_host(
             h["parent"][mi], h["lc"][mi], h["rc"][mi], h["edge"][mi],
@@ -864,7 +881,7 @@ def run_archive_gpu(
             h["A"][mi], h["B1"][mi], h["B2"][mi], h["B3"][mi], n_nodes,
         ))
     if not seed_cn:
-        raise ValueError("no seed tree landed on the chart grid")
+        raise ValueError("no seed tree landed on the device allocation")
     place_candidates(
         archive_dev,
         cuda.to_device(np.asarray(seed_cn, dtype=np.int32)),
@@ -930,7 +947,7 @@ def run_archive_gpu(
             np.int32(K), np.int32(n_leaves), np.int32(n_nodes),
             np.int32(n_internal), np.int32(n_patterns), np.int32(n_ref),
             np.float64(sigma_slide), np.float64(scale_width),
-            np.float64(lo), np.float64(cell), np.int32(n_grid),
+            np.float64(grid_lo), np.float64(cell), np.int32(n_side),
             np.int32(sink), np.float32(EMPTY_FITNESS), np.float64(floor),
         )
         cuda.synchronize()
@@ -963,14 +980,24 @@ def run_archive_gpu(
     final_fit = archive_dev["fitness"].copy_to_host()[:n_niche]
     final_state = archive_dev["state"].copy_to_host()[:n_niche]
     leaf_names = list(canon)
-    archive = EliteArchive(n_grid=n_grid, lo=lo, hi=hi)
-    for idx in range(n_niche):
-        if final_fit[idx] > -1.0e29:
-            tree = _tree_from_state(
-                final_state[idx], leaf_names, n_nodes, n_leaves, taxon_table)
-            z = _z_from_state(final_state[idx], n_nodes, ct.C1, ct.C2, ct.C3, triangle)
-            archive.place((idx // n_grid, idx % n_grid),
-                          Elite(logL=float(final_fit[idx]), tree=tree, z=z))
+    archive = EliteArchive(cell=cell, origin=origin)
+    at_edge = False
+    for idx in np.nonzero(final_fit > -1.0e29)[0]:
+        ci, cj = int(idx) // n_side, int(idx) % n_side
+        if ci == 0 or ci == n_side - 1 or cj == 0 or cj == n_side - 1:
+            at_edge = True
+        tree = _tree_from_state(
+            final_state[idx], leaf_names, n_nodes, n_leaves, taxon_table)
+        z = _z_from_state(final_state[idx], n_nodes, ct.C1, ct.C2, ct.C3, triangle)
+        archive.place((ci - n_off, cj - n_off),
+                      Elite(logL=float(final_fit[idx]), tree=tree, z=z))
+    if at_edge:
+        import warnings
+        warnings.warn(
+            "elite archive reached the device allocation edge; the log-likelihood "
+            "contour exceeds `extent` and was clipped.  Increase `extent`.",
+            RuntimeWarning, stacklevel=2,
+        )
 
     return ArchiveResult(
         archive=archive,

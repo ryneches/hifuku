@@ -17,11 +17,10 @@ import numpy as np
 from hifuku.anchor_triangle import AnchorTriangle, CBSMetric, TreeMetric, barycentric
 from hifuku.constants import (
     ARCHIVE_BATCH,
+    ARCHIVE_CELL,
     ARCHIVE_COVERAGE_EPS,
     ARCHIVE_GATE_WINDOW,
-    ARCHIVE_HI,
-    ARCHIVE_LO,
-    ARCHIVE_N_GRID,
+    ARCHIVE_LOGL_MARGIN,
     ARCHIVE_N_ITERS,
     ARCHIVE_PRECISION_EPS,
     DEFAULT_SCALE_WIDTH,
@@ -60,33 +59,34 @@ class Elite:
 
 @dataclass
 class EliteArchive:
-    """A map from niche to elite over a fixed 2D chart grid.
+    """A map from niche to elite over an unbounded 2D chart grid.
 
-    A niche is a cell ``(i, j)`` of an ``n_grid`` by ``n_grid`` grid that tiles
-    the chart window ``[lo, hi]`` on both axes.
+    A niche is a square cell of side ``cell``, indexed by integer coordinates
+    ``(i, j)`` from ``origin``.  The grid has no window: any chart point has a
+    niche.  Exploration is bounded by the log-likelihood gate in the survey, not
+    by the grid, and the filled niches form the map's footprint.
     """
 
-    n_grid: int = ARCHIVE_N_GRID
-    lo: float = ARCHIVE_LO
-    hi: float = ARCHIVE_HI
+    cell: float = ARCHIVE_CELL
+    origin: float = 0.0
     elites: dict = field(default_factory=dict)   # (i, j) -> Elite
     keys: list = field(default_factory=list)     # occupied niches, insertion order
-
-    @property
-    def cell(self) -> float:
-        return (self.hi - self.lo) / self.n_grid
 
     @property
     def n_filled(self) -> int:
         return len(self.elites)
 
     def niche_of(self, lam1: float, lam2: float):
-        """Return the ``(i, j)`` niche of a chart point, or None if off the grid."""
-        i = int((lam1 - self.lo) // self.cell)
-        j = int((lam2 - self.lo) // self.cell)
-        if 0 <= i < self.n_grid and 0 <= j < self.n_grid:
-            return (i, j)
-        return None
+        """Return the ``(i, j)`` niche of a chart point.  Unbounded: never None."""
+        i = int(np.floor((lam1 - self.origin) / self.cell))
+        j = int(np.floor((lam2 - self.origin) / self.cell))
+        return (i, j)
+
+    def niche_center(self, key):
+        """Chart coordinates ``(lam1, lam2)`` of a niche's center."""
+        i, j = key
+        return (self.origin + (i + 0.5) * self.cell,
+                self.origin + (j + 0.5) * self.cell)
 
     def place(self, key, elite: Elite) -> bool:
         """Store the elite when its niche is empty or the elite is better."""
@@ -103,11 +103,33 @@ class EliteArchive:
     def best_logL(self) -> float:
         return max((e.logL for e in self.elites.values()), default=float("-inf"))
 
+    def index_bounds(self):
+        """``(i_min, i_max, j_min, j_max)`` over filled niches, or None if empty."""
+        if not self.elites:
+            return None
+        iis = [k[0] for k in self.elites]
+        jjs = [k[1] for k in self.elites]
+        return (min(iis), max(iis), min(jjs), max(jjs))
+
+    def filled_bounds(self):
+        """Chart bounding box ``(lam1_lo, lam1_hi, lam2_lo, lam2_hi)`` of the
+        filled niches, or None if empty."""
+        b = self.index_bounds()
+        if b is None:
+            return None
+        i0, i1, j0, j1 = b
+        return (self.origin + i0 * self.cell, self.origin + (i1 + 1) * self.cell,
+                self.origin + j0 * self.cell, self.origin + (j1 + 1) * self.cell)
+
     def elevation_grid(self) -> np.ma.MaskedArray:
-        """The elite log-likelihood per niche, a masked ``(n_grid, n_grid)`` array."""
-        g = np.full((self.n_grid, self.n_grid), np.nan)
+        """Elite log-likelihood over the filled bounding box, a masked array."""
+        b = self.index_bounds()
+        if b is None:
+            return np.ma.masked_all((1, 1))
+        i0, i1, j0, j1 = b
+        g = np.full((i1 - i0 + 1, j1 - j0 + 1), np.nan)
         for (i, j), e in self.elites.items():
-            g[i, j] = e.logL
+            g[i - i0, j - j0] = e.logL
         return np.ma.masked_invalid(g)
 
 
@@ -185,9 +207,8 @@ def run_archive(
     triangle: AnchorTriangle,
     taxon_table: TaxonTable,
     metric: TreeMetric | None = None,
-    n_grid: int = ARCHIVE_N_GRID,
-    lo: float = ARCHIVE_LO,
-    hi: float = ARCHIVE_HI,
+    cell: float = ARCHIVE_CELL,
+    origin: float = 0.0,
     n_iters: int = ARCHIVE_N_ITERS,
     seed: int = 0,
     sigma_slide: float = DEFAULT_SIGMA_SLIDE,
@@ -198,7 +219,7 @@ def run_archive(
     gate_window: int = ARCHIVE_GATE_WINDOW,
     coverage_eps: float = ARCHIVE_COVERAGE_EPS,
     precision_eps: float = ARCHIVE_PRECISION_EPS,
-    logl_margin: float | None = None,
+    logl_margin: float | None = ARCHIVE_LOGL_MARGIN,
     logl_floor: float | None = None,
 ) -> ArchiveResult:
     """Run a CPU elite-archive survey for one alignment.
@@ -229,8 +250,10 @@ def run_archive(
         Shared namespace.
     metric : TreeMetric, optional
         Tree-distance metric (default CBS).
-    n_grid, lo, hi : int, float, float
-        The niche grid and the chart window on both axes.
+    cell : float
+        Niche side in barycentric units (the grid is unbounded).
+    origin : float
+        Grid origin on both axes.
     n_iters : int
         The survey budget cap in variations.
     seed : int
@@ -250,7 +273,8 @@ def run_archive(
     logl_margin : float, optional
         Relative log-likelihood gate: a variation creates a niche only when its
         tree is within this many nats of the best tree found.  The floor follows
-        the best.  Off when None.
+        the best.  Defaults to ``ARCHIVE_LOGL_MARGIN``; pass None for an unbounded
+        survey limited only by the budget.
     logl_floor : float, optional
         Absolute log-likelihood gate: a variation creates a niche only when its
         tree scores at least this value.  Useful for a common domain across
@@ -267,7 +291,7 @@ def run_archive(
         raise ValueError("pass logl_margin or logl_floor, not both")
     anchors = (r1, r2, r3)
     rng = np.random.default_rng(seed)
-    archive = EliteArchive(n_grid=n_grid, lo=lo, hi=hi)
+    archive = EliteArchive(cell=cell, origin=origin)
 
     def _floor():
         """Current log-likelihood gate floor, or -inf when the gate is off."""
@@ -286,8 +310,6 @@ def run_archive(
         """
         lam1, lam2, z = _descriptor(tree, metric, anchors, taxon_table, triangle)
         key = archive.niche_of(lam1, lam2)
-        if key is None:
-            return (False, 0.0)
         logL = float(log_likelihood(tree, alignment, model))
         if gate and logL < _floor():
             return (False, 0.0)

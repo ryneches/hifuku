@@ -38,13 +38,11 @@ def elite_points(archive: EliteArchive):
     ``xy`` has shape ``(n_filled, 2)``; ``logL`` and ``z`` have shape
     ``(n_filled,)``.
     """
-    cell = archive.cell
     xy = np.empty((archive.n_filled, 2), dtype=np.float64)
     logL = np.empty(archive.n_filled, dtype=np.float64)
     z = np.empty(archive.n_filled, dtype=np.float64)
-    for k, ((i, j), e) in enumerate(archive.elites.items()):
-        xy[k, 0] = archive.lo + (i + 0.5) * cell
-        xy[k, 1] = archive.lo + (j + 0.5) * cell
+    for k, (key, e) in enumerate(archive.elites.items()):
+        xy[k, 0], xy[k, 1] = archive.niche_center(key)
         logL[k] = e.logL
         z[k] = e.z
     return xy, logL, z
@@ -76,7 +74,7 @@ def render_elevation(
     n_pixels : int
         Raster resolution along each axis.
     extent : tuple, optional
-        ``(x0, x1, y0, y1)`` render frame; defaults to the archive window.
+        ``(x0, x1, y0, y1)`` render frame; defaults to the filled bounding box.
     radius : float, optional
         Support radius; defaults to the density radius (seven elites per
         neighborhood).
@@ -94,7 +92,7 @@ def render_elevation(
     if archive.n_filled == 0:
         return np.ma.masked_all((n_pixels, n_pixels), dtype=np.float64)
     if extent is None:
-        extent = (archive.lo, archive.hi, archive.lo, archive.hi)
+        extent = archive.filled_bounds()
 
     xy, vals, zs = elite_points(archive)
     if radius is None:

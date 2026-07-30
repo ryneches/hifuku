@@ -50,7 +50,7 @@ def gpu_result(setup):
     s = setup
     return run_archive_gpu(
         s["r1"], s["r2"], s["r3"], s["aln"], s["model"], [s["r1"]],
-        s["triangle"], s["tt"], n_grid=16, seed=0, n_iters=30000, converge=False,
+        s["triangle"], s["tt"], cell=0.1, logl_margin=40.0, seed=0, n_iters=250000,
     )
 
 
@@ -122,23 +122,23 @@ def test_eval_kernel_matches_cpu(setup):
     from hifuku.gpu_walk import evaluate_gpu
     s = setup
     trees = [s["r1"], s["r2"], s["r3"]]
-    fit, niche = evaluate_gpu(trees, s["r1"], s["r2"], s["r3"], s["aln"],
-                              s["model"], s["triangle"], s["tt"], n_grid=16)
+    fit, ij = evaluate_gpu(trees, s["r1"], s["r2"], s["r3"], s["aln"],
+                           s["model"], s["triangle"], s["tt"])
     cpu_logL = np.array([log_likelihood(t, s["aln"], s["model"]) for t in trees])
     assert np.max(np.abs(fit - cpu_logL)) < 1e-2
 
     # The anchors sit at the simplex vertices ((1,0), (0,1), (0,0)), which land on
     # cell boundaries, so a sub-float difference between the CPU and GPU
-    # barycentric can flip the cell.  Require agreement to within one cell.
+    # barycentric can flip the cell.  Require agreement to within one cell, in the
+    # same unbounded grid evaluate_gpu uses.
+    from hifuku.constants import ARCHIVE_CELL
     metric = CBSMetric()
     anchors = (s["r1"], s["r2"], s["r3"])
-    arch = EliteArchive(n_grid=16, lo=-0.5, hi=1.5)
-    for t, ng in zip(trees, niche):
+    arch = EliteArchive(cell=ARCHIVE_CELL)
+    for t, (gi, gj) in zip(trees, ij):
         lam1, lam2, _ = _descriptor(t, metric, anchors, s["tt"], s["triangle"])
         key = arch.niche_of(lam1, lam2)
-        assert key is not None
-        gi, gj = int(ng) // 16, int(ng) % 16
-        assert abs(gi - key[0]) <= 1 and abs(gj - key[1]) <= 1
+        assert abs(int(gi) - key[0]) <= 1 and abs(int(gj) - key[1]) <= 1
 
 
 # ---------------------------------------------------------------------------
@@ -177,13 +177,15 @@ class TestParity:
     def both(self, setup):
         from hifuku.gpu_walk import run_archive_gpu
         s = setup
+        # A larger gated domain, so the soft contour boundary is a small fraction
+        # of the niches and the CPU/GPU niche sets agree well.
         cpu = run_archive(r1=s["r1"], r2=s["r2"], r3=s["r3"], alignment=s["aln"],
                           model=s["model"], start_trees=[s["r1"]],
                           triangle=s["triangle"], taxon_table=s["tt"],
-                          n_grid=16, seed=0, n_iters=50000, converge=True)
+                          cell=0.08, logl_margin=40.0, seed=0, n_iters=150000)
         gpu = run_archive_gpu(s["r1"], s["r2"], s["r3"], s["aln"], s["model"],
-                              [s["r1"]], s["triangle"], s["tt"], n_grid=16, seed=0,
-                              n_iters=120000, converge=True)
+                              [s["r1"]], s["triangle"], s["tt"],
+                              cell=0.08, logl_margin=40.0, seed=0, n_iters=600000)
         return cpu.archive, gpu.archive
 
     def test_coverage_comparable(self, both):
@@ -211,22 +213,22 @@ class TestParity:
 
 @cuda_required
 class TestLogLGate:
-    def _run(self, s, **kw):
+    def _run(self, s, margin):
         from hifuku.gpu_walk import run_archive_gpu
         return run_archive_gpu(
             s["r1"], s["r2"], s["r3"], s["aln"], s["model"], [s["r1"]],
-            s["triangle"], s["tt"], n_grid=48, lo=-1.5, hi=2.5,
-            seed=0, n_iters=300000, converge=True, **kw,
+            s["triangle"], s["tt"], cell=0.1, extent=3.0, logl_margin=margin,
+            seed=0, n_iters=120000, converge=False,
         ).archive
 
     def test_margin_shrinks_domain_and_lifts_floor(self, setup):
         s = setup
-        ungated = self._run(s)
-        gated = self._run(s, logl_margin=30.0)
-        assert gated.n_filled < ungated.n_filled
-        ug = np.array([e.logL for e in ungated.elites.values()])
-        gd = np.array([e.logL for e in gated.elites.values()])
-        assert np.percentile(gd, 10) > np.percentile(ug, 10)
+        loose = self._run(s, 40.0)
+        tight = self._run(s, 12.0)
+        assert tight.n_filled < loose.n_filled
+        lg = np.array([e.logL for e in loose.elites.values()])
+        tg = np.array([e.logL for e in tight.elites.values()])
+        assert np.percentile(tg, 10) > np.percentile(lg, 10)
 
     def test_margin_and_floor_mutually_exclusive(self, setup):
         from hifuku.gpu_walk import run_archive_gpu
@@ -246,8 +248,8 @@ class TestConvergence:
         from hifuku.gpu_walk import run_archive_gpu
         s = setup
         res = run_archive_gpu(s["r1"], s["r2"], s["r3"], s["aln"], s["model"],
-                              [s["r1"]], s["triangle"], s["tt"], n_grid=16, seed=0,
-                              n_iters=200000, converge=True)
+                              [s["r1"]], s["triangle"], s["tt"], cell=0.125,
+                              logl_margin=15.0, seed=0, n_iters=200000, converge=True)
         assert res.converged
         assert 0 < res.halt_iter < 200000
 
@@ -255,8 +257,9 @@ class TestConvergence:
         from hifuku.gpu_walk import run_archive_gpu
         s = setup
         res = run_archive_gpu(s["r1"], s["r2"], s["r3"], s["aln"], s["model"],
-                              [s["r1"]], s["triangle"], s["tt"], n_grid=16, seed=0,
-                              n_iters=40000, converge=True, force_full_run=True)
+                              [s["r1"]], s["triangle"], s["tt"], cell=0.125,
+                              logl_margin=15.0, seed=0, n_iters=40000,
+                              converge=True, force_full_run=True)
         assert not res.converged
         assert res.halt_iter == -1
 
@@ -264,6 +267,6 @@ class TestConvergence:
         from hifuku.gpu_walk import run_archive_gpu
         s = setup
         res = run_archive_gpu(s["r1"], s["r2"], s["r3"], s["aln"], s["model"],
-                              [s["r1"]], s["triangle"], s["tt"], n_grid=16, seed=0,
-                              n_iters=512 * 3, converge=True)
+                              [s["r1"]], s["triangle"], s["tt"], cell=0.125,
+                              logl_margin=15.0, seed=0, n_iters=512 * 3, converge=True)
         assert not res.converged

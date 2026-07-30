@@ -171,19 +171,15 @@ def elite_arrays(archive, anchors=None) -> dict:
     archive insertion order.
     """
     n = archive.n_filled
-    lo = archive.lo
-    cell = archive.cell
     ii = np.empty(n, dtype=np.int64)
     jj = np.empty(n, dtype=np.int64)
     lam1 = np.empty(n, dtype=float)
     lam2 = np.empty(n, dtype=float)
     logL = np.empty(n, dtype=float)
     z = np.empty(n, dtype=float)
-    for k, ((i, j), elite) in enumerate(archive.elites.items()):
-        ii[k] = i
-        jj[k] = j
-        lam1[k] = lo + (i + 0.5) * cell
-        lam2[k] = lo + (j + 0.5) * cell
+    for k, (key, elite) in enumerate(archive.elites.items()):
+        ii[k], jj[k] = key
+        lam1[k], lam2[k] = archive.niche_center(key)
         logL[k] = elite.logL
         z[k] = elite.z
     cols = {

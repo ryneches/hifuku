@@ -131,7 +131,7 @@ class TestUsableMask:
 
 class TestEliteExtractors:
     def _archive(self):
-        a = EliteArchive(n_grid=8, lo=-0.5, hi=1.5)
+        a = EliteArchive(cell=0.25, origin=-0.5)
         a.place((1, 2), Elite(logL=-100.0, tree=object(), z=0.1))
         a.place((5, 5), Elite(logL=-90.0, tree=object(), z=0.0))
         a.place((7, 0), Elite(logL=-110.0, tree=object(), z=0.3))
@@ -145,7 +145,7 @@ class TestEliteExtractors:
         assert len(cols["logL"]) == a.n_filled == 3
         # niche center matches the grid, and lam3 closes to one.
         assert np.allclose(cols["lam1"] + cols["lam2"] + cols["lam3"], 1.0)
-        assert np.allclose(cols["lam1"][0], a.lo + (1 + 0.5) * a.cell)
+        assert np.allclose(cols["lam1"][0], a.origin + (1 + 0.5) * a.cell)
         # x, y are the Cartesian image of lam1, lam2.
         xe, ye = barycentric_to_cartesian(cols["lam1"], cols["lam2"], _TRI)
         assert np.allclose(cols["x"], xe) and np.allclose(cols["y"], ye)

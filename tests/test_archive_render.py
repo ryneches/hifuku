@@ -14,8 +14,8 @@ from hifuku.archive_render import (
 )
 
 
-def _archive(pairs, n_grid=8, lo=0.0, hi=1.0):
-    a = EliteArchive(n_grid=n_grid, lo=lo, hi=hi)
+def _archive(pairs, cell=0.125, origin=0.0):
+    a = EliteArchive(cell=cell, origin=origin)
     for (i, j), logL, z in pairs:
         a.place((i, j), Elite(logL, object(), z))
     return a
@@ -66,12 +66,12 @@ class TestRenderElevation:
     def test_blank_beyond_support(self):
         # A pixel farther than the radius from any elite is masked.
         a = _archive([((1, 1), -10.0, 0.0)])          # niche center ~ (0.19, 0.19)
-        img = render_elevation(a, n_pixels=16, radius=0.1)
+        img = render_elevation(a, n_pixels=16, radius=0.1, extent=(0.0, 1.0, 0.0, 1.0))
         assert img.mask[15, 15]                        # far corner is blank
         assert img.count() > 0                         # but near the elite is painted
 
     def test_empty_archive_all_masked(self):
-        a = EliteArchive(n_grid=8, lo=0.0, hi=1.0)
+        a = EliteArchive(cell=0.125)
         img = render_elevation(a, n_pixels=8)
         assert img.mask.all()
 
@@ -106,7 +106,7 @@ def test_render_survey_archive():
     res = run_archive(
         r1=r1, r2=r2, r3=r3, alignment=alns[0], model=jc69(),
         start_trees=[r1], triangle=tri, taxon_table=tt,
-        n_grid=16, n_iters=3000, seed=0,
+        cell=0.125, n_iters=3000, seed=0,
     )
     img = render_elevation(res.archive, n_pixels=48)
     vals = [e.logL for e in res.archive.elites.values()]

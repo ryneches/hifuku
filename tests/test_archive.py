@@ -43,7 +43,7 @@ def geneA_result(synthetic_setup):
         alignment=s["alns"]["A"], model=jc69(),
         start_trees=[s["r1"]],
         triangle=s["triangle"], taxon_table=s["tt"],
-        n_grid=16, n_iters=2000, seed=0,
+        cell=0.125, logl_margin=15.0, n_iters=8000, seed=0,
     )
 
 
@@ -51,15 +51,15 @@ def geneA_result(synthetic_setup):
 # EliteArchive unit behavior
 
 class TestEliteArchive:
-    def test_niche_of_inside_and_outside(self):
-        a = EliteArchive(n_grid=10, lo=0.0, hi=1.0)
+    def test_niche_of_unbounded(self):
+        a = EliteArchive(cell=0.1, origin=0.0)
         assert a.niche_of(0.05, 0.05) == (0, 0)
         assert a.niche_of(0.95, 0.95) == (9, 9)
-        assert a.niche_of(-0.1, 0.5) is None
-        assert a.niche_of(0.5, 1.5) is None
+        assert a.niche_of(-0.1, 0.5) == (-1, 5)     # negative indices allowed
+        assert a.niche_of(1.55, 2.05) == (15, 20)   # no chart window
 
     def test_place_empty_then_better_only(self):
-        a = EliteArchive(n_grid=4, lo=0.0, hi=1.0)
+        a = EliteArchive(cell=0.25)
         t = object()
         assert a.place((1, 1), Elite(-100.0, t, 0.0)) is True   # empty
         assert a.n_filled == 1
@@ -69,11 +69,11 @@ class TestEliteArchive:
         assert a.keys == [(1, 1)]                               # key added once
 
     def test_elevation_grid_shape_and_mask(self):
-        a = EliteArchive(n_grid=4, lo=0.0, hi=1.0)
+        a = EliteArchive(cell=0.25)
         a.place((0, 0), Elite(-10.0, object(), 0.0))
         a.place((3, 2), Elite(-5.0, object(), 0.0))
         g = a.elevation_grid()
-        assert g.shape == (4, 4)
+        assert g.shape == (4, 3)                # filled bounding box (i 0..3, j 0..2)
         assert g.count() == 2
         assert g[0, 0] == -10.0 and g[3, 2] == -5.0
 
@@ -123,15 +123,16 @@ class TestLogLGate:
     """The log-likelihood domain gate bounds exploration on a data-driven contour."""
 
     def _run(self, s, **kw):
+        kw.setdefault("logl_margin", None)   # ungated baseline unless overridden
         return run_archive(
             r1=s["r1"], r2=s["r2"], r3=s["r3"], alignment=s["alns"]["A"], model=jc69(),
             start_trees=[s["r1"]], triangle=s["triangle"], taxon_table=s["tt"],
-            n_grid=24, lo=-1.5, hi=2.5, n_iters=8000, seed=0, converge=False, **kw,
+            cell=0.125, n_iters=8000, seed=0, converge=False, **kw,
         ).archive
 
     def test_margin_shrinks_domain_and_lifts_floor(self, synthetic_setup):
         s = synthetic_setup
-        ungated = self._run(s)
+        ungated = self._run(s, logl_margin=None)
         gated = self._run(s, logl_margin=30.0)
         assert gated.n_filled < ungated.n_filled
         ug = np.array([e.logL for e in ungated.elites.values()])
@@ -140,7 +141,7 @@ class TestLogLGate:
 
     def test_absolute_floor_bounds_walk_niches(self, synthetic_setup):
         s = synthetic_setup
-        base = self._run(s)
+        base = self._run(s, logl_margin=None)
         floor = base.best_logL() - 30.0
         gated = self._run(s, logl_floor=floor)
         assert gated.n_filled < base.n_filled
@@ -164,15 +165,15 @@ class TestLogLGate:
 def _lag1_autocorr(grid) -> float:
     """Correlation of each filled niche with its right and lower neighbor."""
     g = grid.filled(np.nan)
-    n = g.shape[0]
+    h, w = g.shape
     a, b = [], []
-    for i in range(n):
-        for j in range(n):
+    for i in range(h):
+        for j in range(w):
             if np.isnan(g[i, j]):
                 continue
-            if i + 1 < n and not np.isnan(g[i + 1, j]):
+            if i + 1 < h and not np.isnan(g[i + 1, j]):
                 a.append(g[i, j]); b.append(g[i + 1, j])
-            if j + 1 < n and not np.isnan(g[i, j + 1]):
+            if j + 1 < w and not np.isnan(g[i, j + 1]):
                 a.append(g[i, j]); b.append(g[i, j + 1])
     return float(np.corrcoef(a, b)[0, 1])
 
@@ -186,7 +187,7 @@ def repro_pair(synthetic_setup):
             r1=s["r1"], r2=s["r2"], r3=s["r3"],
             alignment=s["alns"]["A"], model=jc69(),
             start_trees=[s["r1"]], triangle=s["triangle"], taxon_table=s["tt"],
-            n_grid=16, n_iters=2500, seed=seed,
+            cell=0.125, logl_margin=None, n_iters=2500, seed=seed, converge=False,
         ).archive
 
     return build(0), build(1)
@@ -226,7 +227,7 @@ def converged_result(synthetic_setup):
         r1=s["r1"], r2=s["r2"], r3=s["r3"],
         alignment=s["alns"]["A"], model=jc69(),
         start_trees=[s["r1"]], triangle=s["triangle"], taxon_table=s["tt"],
-        n_grid=12, seed=0,
+        cell=0.125, logl_margin=15.0, seed=0,
     )
 
 
@@ -256,7 +257,7 @@ class TestArchiveConvergence:
             r1=s["r1"], r2=s["r2"], r3=s["r3"],
             alignment=s["alns"]["A"], model=jc69(),
             start_trees=[s["r1"]], triangle=s["triangle"], taxon_table=s["tt"],
-            n_grid=12, n_iters=6000, seed=0, force_full_run=True,
+            cell=0.125, logl_margin=15.0, n_iters=6000, seed=0, force_full_run=True,
         )
         assert r.converged is False
         assert r.halt_iter == -1
@@ -268,6 +269,6 @@ class TestArchiveConvergence:
             r1=s["r1"], r2=s["r2"], r3=s["r3"],
             alignment=s["alns"]["A"], model=jc69(),
             start_trees=[s["r1"]], triangle=s["triangle"], taxon_table=s["tt"],
-            n_grid=12, n_iters=2000, seed=0,     # 4 batches, below the gate window
+            cell=0.125, logl_margin=15.0, n_iters=2000, seed=0,   # 4 batches, below the gate window
         )
         assert r.converged is False
