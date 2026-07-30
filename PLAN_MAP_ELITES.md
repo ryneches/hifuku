@@ -174,12 +174,40 @@ then B, then E.  The CPU archive validates the science first.
 
 ### Phase B - GPU elite archive
 
-- **Build:** port the loop to `numba.cuda`. The archive lives on the device; the
-  niche update is an atomic compare-and-swap on the per-niche elite fitness.
-  Reuse the GPU Felsenstein kernel.
-- **Gate:** GPU and CPU archives agree within float32 tolerance (same coverage
-  and elite fitness, statistically); `compute-sanitizer` memcheck and racecheck
-  clean, with the atomic niche update as the race-critical section.
+Batch-synchronous, device-resident, block-per-worker.  Three small kernels per
+batch, decided in discussion: select+walk (race-free), reduce winners (packed
+atomicMax), write winners.  Worker persistence via short K-step unconditional
+walks for GPU utilization and incremental Felsenstein reuse; K and the batch size
+are empirical knobs.
+
+**B1 (done, D-064):** the device archive and the placement.  The winner per niche
+is a single packed `atomicMax` over `(ordered_fitness << 32) | candidate_index`,
+with a sentinel slot for the incumbent.  Verified against a CPU reference and
+`compute-sanitizer` clean (memcheck and racecheck).  Placement runs on a generic
+float `state` buffer.
+
+**B2 (next, the walk kernel) - design map:**
+- The walk is `kstep_kernel_2d_*` with `beta=0` (free diffusion, unconditional),
+  with the bias `V`, the MH acceptance, and the interest modes removed.  Reuse
+  `nni/spr/branch_slide/branch_scale_device_2d`, the pattern-thread Felsenstein,
+  and `_barycentric_device`.
+- A restorable tree state is exactly the `_save_state_2d_device` fields:
+  `parent, left_child, right_child, edge_len, ref_len_by_node_{1,2,3}` (7 per-node
+  arrays) plus `A, B1, B2, B3` (4 scalars).  It flattens to `7*n_nodes + 4`
+  float32 values (node indices exact; `A` loses about 1e-6, negligible on a coarse
+  chart), so B1's generic float `state` buffer is exactly the flattened tree
+  state and the placement is reused unchanged.
+- The one subtlety: after a restore, rebuild `node_order` with
+  `_rebuild_node_order_dfs_device` before Felsenstein.
+- Kernel: each block selects a random key, unflattens the niche slot into its
+  chain, rebuilds `node_order`, runs K unconditional moves, and flattens each
+  step's tree into a `B*K` candidate buffer with its niche and logL.  The host
+  driver seeds the archive from the anchors and probe trees, loops
+  walk + `place_candidates`, checks convergence periodically, and returns an
+  `EliteArchive`.
+- **Gate:** GPU and CPU archives agree within float32 tolerance (coverage and
+  per-niche elite fitness, statistically, since the RNGs differ); memcheck and
+  racecheck clean over the whole loop.
 
 ### Phase C - Render layer (offline)
 

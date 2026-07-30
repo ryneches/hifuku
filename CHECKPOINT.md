@@ -212,8 +212,10 @@ Phase D verdict: KEEP.  The elite engine finds better trees in all three genes, 
 and is far simpler.  Proceed to B (GPU), then E (delete metadynamics, release v0.20.0).
 
 B1: device archive + packed-atomicMax placement, tested in isolation, sanitizer clean.
-B2: the walk/eval kernel (select, restore, K moves, Felsenstein, barycentric) + host driver
-    + statistical parity with the CPU oracle + full sanitizer.
+B2 (next session): the walk kernel.  Full design map is in PLAN_MAP_ELITES.md, Phase B.
+    Key points: walk = kstep with beta=0, bias/MH/modes stripped; restorable tree state =
+    the _save_state_2d_device fields, which flatten to a float buffer so B1's placement is
+    reused unchanged; rebuild node_order after restore before Felsenstein.
 
 steps:
   0 done D-060   A done D-061   C1 done D-062   D done D-063
