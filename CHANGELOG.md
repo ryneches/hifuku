@@ -28,6 +28,11 @@ describe only what is current.
   radius, so a pixel with no nearby elite is blank; the residual `z` down-weights lossy elites.
   The render is an offline transform of the archive. The weight continuity is verified in
   `docs/theory/algebra/shepard1968-weight.py`.
+- The GPU archive placement (`gpu_archive.py`, device-resident): three small kernels merge a
+  batch of candidate trees into the archive with a single packed `atomicMax` winner-take-all
+  per niche, then the winners write their state and append newly filled niches. Verified against
+  a CPU reference and `compute-sanitizer` clean (memcheck and racecheck). Part 2 wires the tree
+  state and the walk kernel.
 
 ## [0.19.0] - 2026-07-29
 

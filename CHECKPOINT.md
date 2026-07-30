@@ -204,15 +204,20 @@ Replace the metadynamics engine with an elite archive; the metadynamics engine s
 keep the tag namespace clean while the branch may be reverted.
 
 ```
-current step: B (GPU elite archive)
-last green:   D done D-063 (validation; keep decision; 967 pass)
+current step: B2 (GPU walk kernel + driver + parity)
+last green:   B1 done D-064 (placement primitive; sanitizer clean; 974 pass)
 
 REORDER: validated the science on CPU (C1 render, D validation) before the GPU port (B).
 Phase D verdict: KEEP.  The elite engine finds better trees in all three genes, auto-halts,
 and is far simpler.  Proceed to B (GPU), then E (delete metadynamics, release v0.20.0).
 
+B1: device archive + packed-atomicMax placement, tested in isolation, sanitizer clean.
+B2: the walk/eval kernel (select, restore, K moves, Felsenstein, barycentric) + host driver
+    + statistical parity with the CPU oracle + full sanitizer.
+
 steps:
-  0 done D-060   A done D-061   C1 done D-062   D done D-063   B todo   C2 todo   E todo
+  0 done D-060   A done D-061   C1 done D-062   D done D-063
+  B1 done D-064  B2 todo   C2 todo   E todo
 
 deferred (A2): hierarchical coarse-to-fine refinement; z-core reachable-set rule.
 ```

@@ -1319,3 +1319,23 @@ Existing constants reused by the 2D path without modification: `GATE_CUM_FRAC`,
   map is better, and CPU-GPU parity is a Phase B target rather than a demonstrated failure.
 - **No src or test changes in this step.**  Phase D is the validation and the decision; the
   notebook is the artifact.
+
+## D-064 - GPU archive placement primitive (MAP-Elites Phase B, part 1)
+
+- **What:** `gpu_archive.py` carries the device-resident archive placement.  A batch of
+  candidates (niche, fitness, state) is merged with three small kernels: seed each niche's
+  packed best from the incumbent fitness at a sentinel slot; reduce with a single packed
+  `atomicMax` over `(ordered_fitness << 32) | candidate_index`; then the winner per niche writes
+  its fitness and state and appends a newly filled niche to the key list with an atomic counter.
+  A candidate must strictly beat the incumbent to win; candidate ties break to the larger index.
+- **Why packed:** one atomic per candidate settles the winner deterministically, so the
+  expensive evaluation (part 2) stays race-free and the only racy work is this small isolated
+  pass.  `libdevice.float_as_int` gives the order-preserving float32-to-uint32 map (negatives
+  flip all bits, non-negatives set the sign bit), confirmed by round-trip.
+- **Isolation:** the placement runs on a generic float state buffer, so the logic is tested
+  without any Felsenstein or tree state.  Part 2 replaces the state buffer with the real tree
+  arrays and adds the walk kernel.
+- **Gate:** 7 tests match a CPU reference that mirrors the packed semantics (new niches,
+  candidate beats incumbent, incumbent holds, candidate tie break, winner-only state write, key
+  bookkeeping, and a 5000-candidate heavy-collision case).  `compute-sanitizer` memcheck reports
+  0 errors and racecheck reports 0 hazards on the atomics.  974 pass.

@@ -1,0 +1,128 @@
+"""GPU elite archive: device-resident placement (MAP-Elites Phase B, part 1).
+
+A batch produces candidate trees, each with a niche, a fitness (log-likelihood),
+and a state.  Placement merges the batch into the device archive: for each niche
+the winner is the candidate whose fitness beats every other candidate and the
+incumbent elite.  The winner is found with a single packed ``atomicMax`` over
+``(ordered_fitness << 32) | slot``, where ``slot`` is the candidate index and a
+sentinel slot stands for the incumbent, so a candidate must strictly beat the
+incumbent to win and candidate ties break to the larger index.  The winner then
+writes its state into the niche slot; a niche that was empty is appended to the
+occupied-key list with an atomic counter.
+
+This module carries the placement logic on a generic float state buffer so it can
+be verified in isolation.  Part 2 wires the real tree state and the walk kernel.
+
+Ref: mouret2015mapelites (the archive and the empty-or-better placement).  The
+packed winner-take-all reduction is exercised in tests/test_gpu_archive.py.
+"""
+from __future__ import annotations
+
+import numpy as np
+import numba.cuda.libdevice as _ld
+from numba import cuda, float32, int32, uint32, uint64
+
+# Empty niches hold this fitness; it is below any real log-likelihood.
+EMPTY_FITNESS = np.float32(-1.0e30)
+# The incumbent's slot in the packed reduction, larger than any candidate index.
+_SENTINEL_SLOT = uint32(0xFFFFFFFF)
+_THREADS = 128
+
+
+def _grid(n: int) -> int:
+    return (int(n) + _THREADS - 1) // _THREADS
+
+
+@cuda.jit(device=True, inline=True)
+def _ordered_u32(f):
+    """Monotone float32 to uint32: order-preserving over all floats."""
+    b = uint32(_ld.float_as_int(f))
+    mask = uint32(0xFFFFFFFF) if (b >> uint32(31)) else uint32(0x80000000)
+    return b ^ mask
+
+
+@cuda.jit(device=True, inline=True)
+def _pack(f, slot):
+    """Pack an ordered fitness in the high 32 bits and a slot in the low 32."""
+    return (uint64(_ordered_u32(f)) << uint64(32)) | uint64(slot)
+
+
+@cuda.jit
+def _init_niche_best(fitness, niche_best):
+    """Seed each niche's packed best with the incumbent fitness at the sentinel."""
+    n = cuda.grid(1)
+    if n < fitness.size:
+        niche_best[n] = _pack(fitness[n], _SENTINEL_SLOT)
+
+
+@cuda.jit
+def _reduce_winners(cand_niche, cand_fit, niche_best):
+    """Packed atomicMax: the surviving low 32 bits name the winning candidate."""
+    i = cuda.grid(1)
+    if i < cand_niche.size:
+        n = cand_niche[i]
+        cuda.atomic.max(niche_best, n, _pack(cand_fit[i], uint32(i)))
+
+
+@cuda.jit
+def _write_winners(
+    cand_niche, cand_fit, cand_state, niche_best,
+    fitness, niche_state, keys, n_keys,
+):
+    """The winning candidate for each niche writes its fitness and state.
+
+    Exactly one candidate per niche passes the winner test, so the fitness and
+    state writes do not race.  A niche that was empty is appended to the key list
+    with an atomic counter.
+    """
+    i = cuda.grid(1)
+    if i < cand_niche.size:
+        n = cand_niche[i]
+        if uint32(niche_best[n] & uint64(0xFFFFFFFF)) == uint32(i):
+            was_empty = fitness[n] < float32(-1.0e29)
+            fitness[n] = cand_fit[i]
+            for c in range(niche_state.shape[1]):
+                niche_state[n, c] = cand_state[i, c]
+            if was_empty:
+                idx = cuda.atomic.add(n_keys, 0, int32(1))
+                keys[idx] = n
+
+
+def new_device_archive(n_niche: int, state_dim: int):
+    """Allocate an empty device archive.
+
+    Returns a dict of device arrays: ``fitness`` (float32, EMPTY_FITNESS),
+    ``state`` (float32, zeros), ``keys`` (int32), and ``n_keys`` (int32 scalar).
+    """
+    fitness = cuda.to_device(np.full(n_niche, EMPTY_FITNESS, dtype=np.float32))
+    state = cuda.to_device(np.zeros((n_niche, state_dim), dtype=np.float32))
+    keys = cuda.to_device(np.full(n_niche, -1, dtype=np.int32))
+    n_keys = cuda.to_device(np.zeros(1, dtype=np.int32))
+    return {"fitness": fitness, "state": state, "keys": keys, "n_keys": n_keys}
+
+
+def place_candidates(archive: dict, cand_niche, cand_fit, cand_state) -> None:
+    """Merge a batch of candidates into the device archive in place.
+
+    Parameters
+    ----------
+    archive : dict
+        Device arrays from ``new_device_archive``.
+    cand_niche : device int32 (n_cand,)
+        The niche index of each candidate.
+    cand_fit : device float32 (n_cand,)
+        The candidate fitnesses.
+    cand_state : device float32 (n_cand, state_dim)
+        The candidate states, written into the niche slot on a win.
+    """
+    fitness = archive["fitness"]
+    n_niche = fitness.size
+    n_cand = cand_niche.size
+    niche_best = cuda.device_array(n_niche, dtype=np.uint64)
+
+    _init_niche_best[_grid(n_niche), _THREADS](fitness, niche_best)
+    _reduce_winners[_grid(n_cand), _THREADS](cand_niche, cand_fit, niche_best)
+    _write_winners[_grid(n_cand), _THREADS](
+        cand_niche, cand_fit, cand_state, niche_best,
+        fitness, archive["state"], archive["keys"], archive["n_keys"],
+    )
