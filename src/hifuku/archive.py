@@ -128,6 +128,27 @@ class ArchiveResult:
     halt_iter: int = -1
 
 
+def _windowed_rates(batch_new, batch_gain, elite_range, gate_window):
+    """Trailing-window coverage and precision rates for the discovery-saturation
+    halt.  ``coverage`` is new niches per batch; ``precision`` is elite gain per
+    batch as a fraction of the elite range.  Both are NaN until a full window of
+    ``gate_window`` batches exists.  Shared by the CPU and GPU surveys so the halt
+    reads one implementation.
+    """
+    if len(batch_new) < gate_window:
+        return float("nan"), float("nan")
+    coverage_rate = sum(batch_new[-gate_window:]) / gate_window
+    precision_rate = sum(batch_gain[-gate_window:]) / (gate_window * elite_range)
+    return coverage_rate, precision_rate
+
+
+def _survey_converged(coverage_rate, precision_rate, coverage_eps, precision_eps):
+    """Discovery-saturation halt: both windowed rates at or below threshold.  A
+    NaN rate (window not yet full) compares False, so the survey is not converged.
+    """
+    return coverage_rate <= coverage_eps and precision_rate <= precision_eps
+
+
 def _descriptor(tree, metric, anchors, taxon_table, triangle):
     """Return ``(lam1, lam2, z)`` for a tree from its CBS distances to the anchors."""
     _set_global_leaf_indices(tree, taxon_table)
@@ -283,16 +304,14 @@ def run_archive(
 
         vals = [e.logL for e in archive.elites.values()]
         elite_range = (max(vals) - min(vals)) or 1.0
-        coverage_rate = np.nan
-        precision_rate = np.nan
-        if len(batch_new) >= gate_window:
-            coverage_rate = sum(batch_new[-gate_window:]) / gate_window
-            precision_rate = sum(batch_gain[-gate_window:]) / (gate_window * elite_range)
+        coverage_rate, precision_rate = _windowed_rates(
+            batch_new, batch_gain, elite_range, gate_window)
         history.append((total, archive.n_filled, archive.best_logL(),
                         coverage_rate, precision_rate))
 
-        if (converge and not force_full_run and len(batch_new) >= gate_window
-                and coverage_rate <= coverage_eps and precision_rate <= precision_eps):
+        if (converge and not force_full_run
+                and _survey_converged(coverage_rate, precision_rate,
+                                      coverage_eps, precision_eps)):
             converged = True
             halt_iter = total
             break

@@ -33,6 +33,18 @@ describe only what is current.
   per niche, then the winners write their state and append newly filled niches. Verified against
   a CPU reference and `compute-sanitizer` clean (memcheck and racecheck). Part 2 wires the tree
   state and the walk kernel.
+- The GPU elite-archive survey (`gpu_walk.py`): the device walk kernel and the host driver
+  `run_archive_gpu`. A batch selects an occupied niche for each block, copies its elite tree into
+  the chain, and runs `K` unconditional tree moves; each step is a candidate that the packed
+  placement merges into the device archive. The walk is unconditional, so the kernel has no bias,
+  no Metropolis acceptance, no move modes, and no state save or restore. A niche's elite is a flat
+  float32 vector of the tree state, so the placement is reused unchanged. Every seed tree is
+  relabeled to one shared leaf order, which the single tip-partials array requires. The default
+  `K` is 1 with large `M`, which is batched MAP-Elites and matches the CPU archive; a full
+  Felsenstein per step gives no reuse for a longer walk to amortize, and a longer walk drifts off
+  the elite set. The GPU archive matches the CPU archive on coverage, best log-likelihood, and the
+  per-niche elite envelope. `compute-sanitizer` memcheck and racecheck are clean over the whole
+  loop. New constants `ARCHIVE_WALK_M`, `ARCHIVE_WALK_K`.
 
 ## [0.19.0] - 2026-07-29
 

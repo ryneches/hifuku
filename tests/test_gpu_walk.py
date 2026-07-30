@@ -1,0 +1,211 @@
+"""Tests for the GPU elite-archive survey (MAP-Elites Phase B, part 2).
+
+The device walk kernel and its host driver are checked against the CPU archive,
+which is the reference oracle.  The seed-eval kernel isolates the unflatten and
+Felsenstein path: its log-likelihoods must match the CPU pruning to float32
+tolerance.  The full survey must fill, ratchet, and agree with the CPU archive on
+coverage and the per-niche elite envelope; it must auto-halt and hold when the
+effort is insufficient.  CUDA required; skipped otherwise.
+"""
+from __future__ import annotations
+
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+try:
+    from numba import cuda
+    _CUDA = cuda.is_available()
+except Exception:
+    _CUDA = False
+
+cuda_required = pytest.mark.skipif(not _CUDA, reason="CUDA required")
+
+from hifuku.alignment import load_alignment
+from hifuku.anchor_triangle import AnchorTriangle, CBSMetric, validate_anchors
+from hifuku.archive import EliteArchive, _descriptor, run_archive
+from hifuku.nj import nj_tree
+from hifuku.pruning import log_likelihood
+from hifuku.substitution import jc69
+from hifuku.taxa import TaxonTable
+
+_SYNTH = Path(__file__).resolve().parents[1] / "datasets" / "synthetic_2d"
+
+
+@pytest.fixture(scope="module")
+def setup():
+    tt = TaxonTable()
+    alns = {g: load_alignment(str(_SYNTH / f"gene{g}.fasta"), tt) for g in ("A", "B", "C")}
+    r1, r2, r3 = (nj_tree(alns[g], tt) for g in ("A", "B", "C"))
+    P1, P2, P3, dist, qual = validate_anchors(r1, r2, r3)
+    triangle = AnchorTriangle(P1=P1, P2=P2, P3=P3, r1=r1, r2=r2, r3=r3, dist=dist, qual=qual)
+    return {"tt": tt, "aln": alns["A"], "model": jc69(),
+            "r1": r1, "r2": r2, "r3": r3, "triangle": triangle}
+
+
+@pytest.fixture(scope="module")
+def gpu_result(setup):
+    from hifuku.gpu_walk import run_archive_gpu
+    s = setup
+    return run_archive_gpu(
+        s["r1"], s["r2"], s["r3"], s["aln"], s["model"], [s["r1"]],
+        s["triangle"], s["tt"], n_grid=16, seed=0, n_iters=30000, converge=False,
+    )
+
+
+# ---------------------------------------------------------------------------
+# Flatten and reconstruct (host).
+
+def test_state_dim():
+    from hifuku.gpu_walk import state_dim
+    assert state_dim(15) == 7 * 15 + 4
+
+
+@cuda_required
+def test_reconstruct_roundtrip(setup):
+    """A tree flattened to archive state and rebuilt has the same likelihood."""
+    from hifuku.chain_tree import init_chain_trees_2d
+    from hifuku.gpu_walk import _relabel_to, _canon_leaf_names, flatten_host, _tree_from_state
+    s = setup
+    canon = _canon_leaf_names(s["r1"], s["tt"])
+    ctree = _relabel_to(s["r1"], canon, s["tt"])
+    ct = init_chain_trees_2d([ctree], anchor_ref1=ctree, anchor_ref2=ctree,
+                             anchor_ref3=ctree, global_seed=0,
+                             alignment=s["aln"], model=s["model"])
+    n = ct.n_nodes
+    state = flatten_host(
+        ct.parent.copy_to_host()[0], ct.left_child.copy_to_host()[0],
+        ct.right_child.copy_to_host()[0], ct.edge_len.copy_to_host()[0],
+        ct.ref_len_by_node_1.copy_to_host()[0], ct.ref_len_by_node_2.copy_to_host()[0],
+        ct.ref_len_by_node_3.copy_to_host()[0],
+        ct.A.copy_to_host()[0], ct.B1.copy_to_host()[0],
+        ct.B2.copy_to_host()[0], ct.B3.copy_to_host()[0], n,
+    )
+    rebuilt = _tree_from_state(state, canon, n, ct.n_leaves, s["tt"])
+    assert abs(log_likelihood(rebuilt, s["aln"], s["model"])
+               - log_likelihood(s["r1"], s["aln"], s["model"])) < 1e-2
+
+
+# ---------------------------------------------------------------------------
+# Seed-eval kernel oracle: device logL and niche match the CPU.
+
+@cuda_required
+def test_eval_kernel_matches_cpu(setup):
+    from hifuku.gpu_walk import evaluate_gpu
+    s = setup
+    trees = [s["r1"], s["r2"], s["r3"]]
+    fit, niche = evaluate_gpu(trees, s["r1"], s["r2"], s["r3"], s["aln"],
+                              s["model"], s["triangle"], s["tt"], n_grid=16)
+    cpu_logL = np.array([log_likelihood(t, s["aln"], s["model"]) for t in trees])
+    assert np.max(np.abs(fit - cpu_logL)) < 1e-2
+
+    # The anchors sit at the simplex vertices ((1,0), (0,1), (0,0)), which land on
+    # cell boundaries, so a sub-float difference between the CPU and GPU
+    # barycentric can flip the cell.  Require agreement to within one cell.
+    metric = CBSMetric()
+    anchors = (s["r1"], s["r2"], s["r3"])
+    arch = EliteArchive(n_grid=16, lo=-0.5, hi=1.5)
+    for t, ng in zip(trees, niche):
+        lam1, lam2, _ = _descriptor(t, metric, anchors, s["tt"], s["triangle"])
+        key = arch.niche_of(lam1, lam2)
+        assert key is not None
+        gi, gj = int(ng) // 16, int(ng) % 16
+        assert abs(gi - key[0]) <= 1 and abs(gj - key[1]) <= 1
+
+
+# ---------------------------------------------------------------------------
+# The survey on synthetic data.
+
+@cuda_required
+class TestRunArchiveGpu:
+    def test_fills(self, gpu_result):
+        arch = gpu_result.archive
+        assert arch.n_filled >= 20
+        assert arch.n_filled == len(arch.keys)
+
+    def test_best_finite(self, gpu_result):
+        assert np.isfinite(gpu_result.archive.best_logL())
+
+    def test_coverage_monotone(self, gpu_result):
+        assert np.all(np.diff(gpu_result.history[:, 1]) >= 0)
+
+    def test_best_monotone(self, gpu_result):
+        assert np.all(np.diff(gpu_result.history[:, 2]) >= -1e-6)
+
+    def test_elites_match_stored_trees(self, setup, gpu_result):
+        s = setup
+        arch = gpu_result.archive
+        for key in list(arch.elites)[:12]:
+            e = arch.elites[key]
+            assert abs(log_likelihood(e.tree, s["aln"], s["model"]) - e.logL) < 0.1
+
+
+# ---------------------------------------------------------------------------
+# Parity with the CPU archive at K = 1.
+
+@cuda_required
+class TestParity:
+    @pytest.fixture(scope="class")
+    def both(self, setup):
+        from hifuku.gpu_walk import run_archive_gpu
+        s = setup
+        cpu = run_archive(r1=s["r1"], r2=s["r2"], r3=s["r3"], alignment=s["aln"],
+                          model=s["model"], start_trees=[s["r1"]],
+                          triangle=s["triangle"], taxon_table=s["tt"],
+                          n_grid=16, seed=0, n_iters=50000, converge=True)
+        gpu = run_archive_gpu(s["r1"], s["r2"], s["r3"], s["aln"], s["model"],
+                              [s["r1"]], s["triangle"], s["tt"], n_grid=16, seed=0,
+                              n_iters=120000, converge=True)
+        return cpu.archive, gpu.archive
+
+    def test_coverage_comparable(self, both):
+        ca, ga = both
+        assert 0.7 < ga.n_filled / ca.n_filled < 1.4
+
+    def test_best_logL_close(self, both):
+        ca, ga = both
+        assert abs(ca.best_logL() - ga.best_logL()) < 2.0
+
+    def test_niche_overlap(self, both):
+        ca, ga = both
+        ck, gk = set(ca.elites), set(ga.elites)
+        assert len(ck & gk) / len(ck | gk) > 0.7
+
+    def test_per_niche_envelope(self, both):
+        ca, ga = both
+        common = set(ca.elites) & set(ga.elites)
+        d = np.array([ga.elites[k].logL - ca.elites[k].logL for k in common])
+        assert np.median(np.abs(d)) < 5.0
+
+
+# ---------------------------------------------------------------------------
+# Auto-halt on discovery saturation.
+
+@cuda_required
+class TestConvergence:
+    def test_auto_halts(self, setup):
+        from hifuku.gpu_walk import run_archive_gpu
+        s = setup
+        res = run_archive_gpu(s["r1"], s["r2"], s["r3"], s["aln"], s["model"],
+                              [s["r1"]], s["triangle"], s["tt"], n_grid=16, seed=0,
+                              n_iters=200000, converge=True)
+        assert res.converged
+        assert 0 < res.halt_iter < 200000
+
+    def test_force_full_run_disables_halt(self, setup):
+        from hifuku.gpu_walk import run_archive_gpu
+        s = setup
+        res = run_archive_gpu(s["r1"], s["r2"], s["r3"], s["aln"], s["model"],
+                              [s["r1"]], s["triangle"], s["tt"], n_grid=16, seed=0,
+                              n_iters=40000, converge=True, force_full_run=True)
+        assert not res.converged
+        assert res.halt_iter == -1
+
+    def test_short_budget_not_converged(self, setup):
+        from hifuku.gpu_walk import run_archive_gpu
+        s = setup
+        res = run_archive_gpu(s["r1"], s["r2"], s["r3"], s["aln"], s["model"],
+                              [s["r1"]], s["triangle"], s["tt"], n_grid=16, seed=0,
+                              n_iters=512 * 3, converge=True)
+        assert not res.converged

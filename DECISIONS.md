@@ -1339,3 +1339,44 @@ Existing constants reused by the 2D path without modification: `GATE_CUM_FRAC`,
   candidate beats incumbent, incumbent holds, candidate tie break, winner-only state write, key
   bookkeeping, and a 5000-candidate heavy-collision case).  `compute-sanitizer` memcheck reports
   0 errors and racecheck reports 0 hazards on the atomics.  974 pass.
+
+## D-065 - GPU elite-archive survey: the walk kernel and its driver (MAP-Elites Phase B, part 2)
+
+- **What:** `gpu_walk.py` adds the device walk kernel and the host driver `run_archive_gpu`.
+  A batch selects an occupied niche for each of `M` blocks, copies that niche's elite tree into
+  the block's chain, and runs `K` unconditional tree moves. Each step writes one candidate
+  (niche, log-likelihood, flat tree state). The batch merges into the device archive by the B1
+  packed-atomicMax placement (D-064). The host loops walk then place. It halts on the same
+  discovery-saturation signal as the CPU survey. `archive.py` now exposes `_windowed_rates` and
+  `_survey_converged`, so the CPU and GPU loops read one halt implementation.
+- **Lean kernel.** The walk is unconditional (`beta=0`). It has no bias potential, no Metropolis
+  acceptance, and no move modes, so a step never rejects and the kernel needs no state save or
+  restore. A full Felsenstein runs each step, so the log-likelihood is a pure function of the tree
+  state. The forward device moves rebuild `node_order` and the leaf counts on their own, so the
+  walk relies on that each step. The module vendors `_barycentric_device` and
+  `_recompute_p_mat_device`, so it does not depend on the metadynamics modules that Phase E removes.
+- **Flat archive state.** A niche's elite is a float32 vector of length `7*n_nodes + 4`: the seven
+  per-node arrays (`parent`, `left_child`, `right_child`, `edge_len`, three `ref_len_by_node`) and
+  the four scalars `A, B1, B2, B3`. This is exactly B1's generic float `state` buffer, so the
+  placement is reused unchanged. An off-grid step routes to a sink niche with an empty fitness, so
+  it never wins and needs no host-side guard.
+- **Shared leaf order.** `init_chain_trees_2d` carries one tip-partials array and one
+  leaf-global-index array, both from `tree0`, so every chain must share one leaf order. The three
+  anchors have different leaf orders. `run_archive_gpu` relabels every seed tree to one shared
+  order before init. The relabel re-indexes leaf nodes only. The topology, the taxa, the branch
+  lengths, and the label-based CBS do not change. Without the relabel, a chain seeded from another
+  anchor reports the likelihood of a relabeled tree, off by tens of nats.
+- **K = 1 with large M, settled by measurement.** The design map assumed short K-step walks would
+  help GPU use through incremental Felsenstein reuse. The walk does a full Felsenstein each step,
+  so persistence amortizes nothing. Wall-time is flat in K (about 1.7 s for 120k variations at
+  every K on the 8-taxon synthetic). Large K starves occupancy and lets the unconditional walk
+  drift downhill off the elite set, so the per-niche elites degrade. The mean per-niche gap to the
+  CPU archive is -1.6 nats at K=1, -3 at K=4, -14 at K=8, and -21 at K=16. K=1 with M=512
+  reproduces the CPU archive and is vanilla batched MAP-Elites (mouret2015mapelites, Section 9.2).
+  K stays a knob for a future dirty-path Felsenstein. New constants `ARCHIVE_WALK_M`,
+  `ARCHIVE_WALK_K`.
+- **Gate:** `test_gpu_walk.py`, 15 tests. The seed-eval kernel log-likelihood matches the CPU
+  pruning to float32. The survey fills, ratchets, and matches the CPU archive on coverage, best
+  log-likelihood, and the per-niche elite envelope at K=1. It auto-halts on the synthetic data and
+  reports not-converged under a short budget or a forced full run. `compute-sanitizer` memcheck
+  reports 0 errors and racecheck reports 0 hazards over the whole walk-and-place loop. 989 pass.

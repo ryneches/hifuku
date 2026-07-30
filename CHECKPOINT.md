@@ -204,22 +204,26 @@ Replace the metadynamics engine with an elite archive; the metadynamics engine s
 keep the tag namespace clean while the branch may be reverted.
 
 ```
-current step: B2 (GPU walk kernel + driver + parity)
-last green:   B1 done D-064 (placement primitive; sanitizer clean; 974 pass)
+current step: C2 (multi-gene MDS render) and E (delete metadynamics, release v0.20.0)
+last green:   B2 done D-065 (GPU walk kernel + driver; K=1 default; sanitizer clean; 989 pass)
 
 REORDER: validated the science on CPU (C1 render, D validation) before the GPU port (B).
 Phase D verdict: KEEP.  The elite engine finds better trees in all three genes, auto-halts,
-and is far simpler.  Proceed to B (GPU), then E (delete metadynamics, release v0.20.0).
+and is far simpler.
 
 B1: device archive + packed-atomicMax placement, tested in isolation, sanitizer clean.
-B2 (next session): the walk kernel.  Full design map is in PLAN_MAP_ELITES.md, Phase B.
-    Key points: walk = kstep with beta=0, bias/MH/modes stripped; restorable tree state =
-    the _save_state_2d_device fields, which flatten to a float buffer so B1's placement is
-    reused unchanged; rebuild node_order after restore before Felsenstein.
+B2: gpu_walk.py adds the walk kernel and run_archive_gpu.  Unconditional walk (beta=0), no
+    bias/MH/modes/save-restore; full Felsenstein each step.  Tree state flattens to B1's float
+    buffer so placement is reused unchanged.  Every seed tree is relabeled to one shared leaf
+    order (init_chain_trees_2d carries one tip-partials array).  DEFAULT K=1 with large M, set
+    by measurement: a full Felsenstein per step gives no reuse to amortize, wall-time is flat in
+    K, and larger K drifts off the elite set (per-niche gap to CPU: K=1 -1.6 nats, K=16 -21).
+    K=1 == batched MAP-Elites and matches the CPU archive.  K stays a knob for a future
+    dirty-path Felsenstein.
 
 steps:
   0 done D-060   A done D-061   C1 done D-062   D done D-063
-  B1 done D-064  B2 todo   C2 todo   E todo
+  B1 done D-064  B2 done D-065  C2 todo   E todo
 
 deferred (A2): hierarchical coarse-to-fine refinement; z-core reachable-set rule.
 ```

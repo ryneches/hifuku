@@ -662,6 +662,18 @@ ARCHIVE_GATE_WINDOW: int = 10     # trailing window (batches) for the rates
 ARCHIVE_COVERAGE_EPS: float = 0.5   # halt when windowed new niches per batch is below this
 ARCHIVE_PRECISION_EPS: float = 0.25 # halt when windowed gain / range per batch is below this
 
+# GPU survey worker geometry.  Each batch runs ARCHIVE_WALK_M device blocks (one
+# per worker), each an unconditional walk of ARCHIVE_WALK_K steps, so a batch is
+# ARCHIVE_WALK_M * ARCHIVE_WALK_K variations, chosen near ARCHIVE_BATCH so the
+# trailing-window halt reads the same rate scale as the CPU survey.  The default
+# is K = 1: with a full Felsenstein per step there is no incremental reuse to
+# amortize, so worker persistence gives no wall-time gain, while K > 1 both
+# starves occupancy and lets the unconditional walk drift downhill off the elite
+# set.  K = 1 with large M is vanilla batched MAP-Elites and matches the CPU
+# archive.  K stays a knob for a future dirty-path Felsenstein.
+ARCHIVE_WALK_M: int = 512         # device blocks (walkers) per batch
+ARCHIVE_WALK_K: int = 1           # unconditional steps per walker
+
 # ---- Default bias grid geometry ----
 DEFAULT_S_MIN: float = 0.0
 DEFAULT_S_MAX: float = 5.0
