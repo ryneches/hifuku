@@ -1302,3 +1302,20 @@ Existing constants reused by the 2D path without modification: `GATE_CUM_FRAC`,
   blank beyond support, empty archive, `z` down-weighting, and a survey-archive integration.
   967 pass.
 - **Deferred to C2:** the multi-gene MDS projection of pooled elites into a unified frame.
+
+## D-063 - MAP-Elites validation and keep decision (Phase D)
+
+- **What:** `notebooks/elites.py` runs the elite engine end to end on the three 12-taxon genes,
+  renders the elite maps with Shepard interpolation, and compares head-to-head against the
+  metadynamics baseline (`run_surface`) on the same data.
+- **Result:** the elite engine finds a better tree in all three genes (geneA -4709.2 vs -4711.2,
+  geneB -4801.6 vs -4813.0, geneC -4727.7 vs -4735.4), all three auto-halt near 50k variations,
+  and it uses a fraction of the machinery: no bias surface, no well-tempered schedule, no
+  temperature, no acceptance ratio, no elevation bands, no move modes, no map-fidelity gate.
+  Wall-time is 72 s on CPU against 32 s on GPU for metadynamics; the elite engine has no GPU path
+  yet, which Phase B adds.
+- **Decision: keep.**  Proceed to the GPU port (Phase B), then the cleanup and release (Phase E,
+  `v0.20.0`).  None of the kill criteria were triggered: the archive fills and converges, the
+  map is better, and CPU-GPU parity is a Phase B target rather than a demonstrated failure.
+- **No src or test changes in this step.**  Phase D is the validation and the decision; the
+  notebook is the artifact.
