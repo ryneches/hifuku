@@ -1380,3 +1380,32 @@ Existing constants reused by the 2D path without modification: `GATE_CUM_FRAC`,
   log-likelihood, and the per-niche elite envelope at K=1. It auto-halts on the synthetic data and
   reports not-converged under a short budget or a forced full run. `compute-sanitizer` memcheck
   reports 0 errors and racecheck reports 0 hazards over the whole walk-and-place loop. 989 pass.
+
+## D-066 - Chart coordinate helpers (utils.py)
+
+- **What:** `utils.py` adds vectorized coordinate helpers for chart data.
+  `barycentric_to_cartesian` and `cartesian_to_barycentric` map between the
+  barycentric chart pair `(lambda1, lambda2)` and the true Euclidean CBS plane
+  `(x, y)` through the affine map `(x, y) = lambda1 P1 + lambda2 P2 + lambda3 P3`.
+  `out_of_plane_residual` returns the residual `z` from the three CBS distances.
+  `anchor_corners` and `triangle_path` give the anchor-triangle overlay in either
+  coordinate system.  `elite_arrays` and `elite_frame` extract an `EliteArchive`
+  into aligned NumPy columns or a pandas or polars dataframe.
+- **Why:** barycentric coordinates plotted on orthogonal axes draw the anchor
+  triangle as a right isoceles triangle, which is a shear of the true scalene
+  shape.  The barycentric math (`anchor_triangle.barycentric`,
+  `gpu_walk._barycentric_device`) already uses the real anchor positions, so the
+  right-triangle form is only a display choice, never an assumption in the
+  survey, the CBS distances, the niche assignment, or the likelihoods.  These
+  helpers make the conversion one call for HDF5, matplotlib, and dataframe work.
+- **Vectorized and permissive inputs.**  Every coordinate argument accepts a
+  scalar, a list, a NumPy array, or a pandas or polars Series and returns NumPy
+  output.  The anchor argument accepts an `AnchorTriangle` or a `(3, 2)` array of
+  the three points, so data loaded from HDF5 needs no triangle object.
+- **SymPy:** `docs/theory/algebra/barycentric_cartesian.py` verifies the forward
+  corner map `(1,0)->P1, (0,1)->P2, (0,0)->P3`, that `cartesian_to_barycentric`
+  is the exact inverse, and that the trilateration residual satisfies `c = -h^2`,
+  so `z` recovers the perpendicular lift.
+- **Tests:** `test_utils.py`, 16 tests: round-trip identity, broadcasting, Series
+  input, the raw-point-array anchor form, residual recovery, the overlay helpers,
+  and the archive extractors on both dataframe backends.  1006 pass.

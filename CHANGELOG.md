@@ -46,6 +46,18 @@ describe only what is current.
   per-niche elite envelope. `compute-sanitizer` memcheck and racecheck are clean over the whole
   loop. New constants `ARCHIVE_WALK_M`, `ARCHIVE_WALK_K`.
 
+- Chart coordinate helpers (`utils.py`).  `barycentric_to_cartesian` and
+  `cartesian_to_barycentric` convert between the barycentric chart pair and the
+  true Euclidean CBS plane, where the anchor triangle has its real shape rather
+  than the right isoceles form that barycentric axes draw.  `out_of_plane_residual`
+  returns the residual `z` from CBS distances.  `anchor_corners` and
+  `triangle_path` give the anchor-triangle overlay in either coordinate system.
+  `elite_arrays` and `elite_frame` extract an elite archive into NumPy columns or
+  a pandas or polars dataframe.  The functions are vectorized over scalars, arrays,
+  and Series, and take an `AnchorTriangle` or a `(3, 2)` point array.  The affine
+  and residual identities are verified in
+  `docs/theory/algebra/barycentric_cartesian.py`.
+
 ## [0.19.0] - 2026-07-29
 
 The cartographic redesign (Phase 8). The elevation of the map is the measured alignment
