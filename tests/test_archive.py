@@ -1,0 +1,177 @@
+"""Tests for the elite-archive survey (MAP-Elites), Phase 0.
+
+The survey runs on the committed synthetic dataset (8 taxa, 250 sites, three
+genes).  The gate for Phase 0 is that the archive fills, coverage grows
+monotonically, and the elite log-likelihood is a monotone ratchet that reaches a
+plausible peak.  The spatial correlation with the v0.19.0 elevation map is
+checked in the validation notebook, not here.
+"""
+from __future__ import annotations
+
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+from hifuku.alignment import load_alignment
+from hifuku.anchor_triangle import AnchorTriangle, validate_anchors
+from hifuku.archive import Elite, EliteArchive, run_archive
+from hifuku.nj import nj_tree
+from hifuku.pruning import log_likelihood
+from hifuku.substitution import jc69
+from hifuku.taxa import TaxonTable
+
+_SYNTH = Path(__file__).resolve().parents[1] / "datasets" / "synthetic_2d"
+
+
+@pytest.fixture(scope="module")
+def synthetic_setup():
+    tt = TaxonTable()
+    alns = {g: load_alignment(str(_SYNTH / f"gene{g}.fasta"), tt) for g in ("A", "B", "C")}
+    anchors = {g: nj_tree(alns[g], tt) for g in ("A", "B", "C")}
+    r1, r2, r3 = anchors["A"], anchors["B"], anchors["C"]
+    P1, P2, P3, dist, qual = validate_anchors(r1, r2, r3)
+    triangle = AnchorTriangle(P1=P1, P2=P2, P3=P3, r1=r1, r2=r2, r3=r3, dist=dist, qual=qual)
+    return {"tt": tt, "alns": alns, "r1": r1, "r2": r2, "r3": r3, "triangle": triangle}
+
+
+@pytest.fixture(scope="module")
+def geneA_result(synthetic_setup):
+    s = synthetic_setup
+    return run_archive(
+        r1=s["r1"], r2=s["r2"], r3=s["r3"],
+        alignment=s["alns"]["A"], model=jc69(),
+        start_trees=[s["r1"]],
+        triangle=s["triangle"], taxon_table=s["tt"],
+        n_grid=16, n_iters=2000, seed=0, record_every=200,
+    )
+
+
+# ---------------------------------------------------------------------------
+# EliteArchive unit behavior
+
+class TestEliteArchive:
+    def test_niche_of_inside_and_outside(self):
+        a = EliteArchive(n_grid=10, lo=0.0, hi=1.0)
+        assert a.niche_of(0.05, 0.05) == (0, 0)
+        assert a.niche_of(0.95, 0.95) == (9, 9)
+        assert a.niche_of(-0.1, 0.5) is None
+        assert a.niche_of(0.5, 1.5) is None
+
+    def test_place_empty_then_better_only(self):
+        a = EliteArchive(n_grid=4, lo=0.0, hi=1.0)
+        t = object()
+        assert a.place((1, 1), Elite(-100.0, t, 0.0)) is True   # empty
+        assert a.n_filled == 1
+        assert a.place((1, 1), Elite(-120.0, t, 0.0)) is False  # worse
+        assert a.place((1, 1), Elite(-90.0, t, 0.0)) is True    # better
+        assert a.elites[(1, 1)].logL == -90.0
+        assert a.keys == [(1, 1)]                               # key added once
+
+    def test_elevation_grid_shape_and_mask(self):
+        a = EliteArchive(n_grid=4, lo=0.0, hi=1.0)
+        a.place((0, 0), Elite(-10.0, object(), 0.0))
+        a.place((3, 2), Elite(-5.0, object(), 0.0))
+        g = a.elevation_grid()
+        assert g.shape == (4, 4)
+        assert g.count() == 2
+        assert g[0, 0] == -10.0 and g[3, 2] == -5.0
+
+
+# ---------------------------------------------------------------------------
+# The survey on synthetic data
+
+class TestRunArchive:
+    def test_dataset_present(self):
+        for g in ("A", "B", "C"):
+            assert (_SYNTH / f"gene{g}.fasta").exists()
+
+    def test_archive_fills(self, geneA_result):
+        arch = geneA_result.archive
+        assert arch.n_filled >= 20                       # a real footprint
+        assert arch.n_filled == len(arch.keys)           # keys track elites
+
+    def test_best_logL_finite(self, geneA_result):
+        assert np.isfinite(geneA_result.archive.best_logL())
+
+    def test_coverage_monotone(self, geneA_result):
+        n_filled = geneA_result.history[:, 1]
+        assert np.all(np.diff(n_filled) >= 0)            # coverage never shrinks
+
+    def test_best_logL_monotone(self, geneA_result):
+        best = geneA_result.history[:, 2]
+        assert np.all(np.diff(best) >= -1e-9)            # the elite is a ratchet
+
+    def test_elites_match_stored_trees(self, synthetic_setup, geneA_result):
+        # Every stored elite's logL equals its tree's likelihood (no drift).
+        s = synthetic_setup
+        model = jc69()
+        arch = geneA_result.archive
+        for key in list(arch.elites)[:8]:
+            e = arch.elites[key]
+            assert abs(float(log_likelihood(e.tree, s["alns"]["A"], model)) - e.logL) < 1e-6
+
+    def test_elite_beats_or_matches_seed_anchor(self, synthetic_setup, geneA_result):
+        # The best elite should be at least as good as the seed anchor tree.
+        s = synthetic_setup
+        model = jc69()
+        seed_logL = float(log_likelihood(s["r1"], s["alns"]["A"], model))
+        assert geneA_result.archive.best_logL() >= seed_logL - 1e-6
+
+
+# ---------------------------------------------------------------------------
+# Reliability: coherence, seed reproducibility, and z as an error channel
+
+def _lag1_autocorr(grid) -> float:
+    """Correlation of each filled niche with its right and lower neighbor."""
+    g = grid.filled(np.nan)
+    n = g.shape[0]
+    a, b = [], []
+    for i in range(n):
+        for j in range(n):
+            if np.isnan(g[i, j]):
+                continue
+            if i + 1 < n and not np.isnan(g[i + 1, j]):
+                a.append(g[i, j]); b.append(g[i + 1, j])
+            if j + 1 < n and not np.isnan(g[i, j + 1]):
+                a.append(g[i, j]); b.append(g[i, j + 1])
+    return float(np.corrcoef(a, b)[0, 1])
+
+
+@pytest.fixture(scope="module")
+def repro_pair(synthetic_setup):
+    s = synthetic_setup
+
+    def build(seed):
+        return run_archive(
+            r1=s["r1"], r2=s["r2"], r3=s["r3"],
+            alignment=s["alns"]["A"], model=jc69(),
+            start_trees=[s["r1"]], triangle=s["triangle"], taxon_table=s["tt"],
+            n_grid=16, n_iters=2500, seed=seed, record_every=1000,
+        ).archive
+
+    return build(0), build(1)
+
+
+class TestArchiveReliability:
+    def test_spatially_coherent(self, repro_pair):
+        # Adjacent niches track each other, so the map is a real surface (~0.71).
+        a0, _ = repro_pair
+        assert _lag1_autocorr(a0.elevation_grid()) > 0.4
+
+    def test_seed_reproducible(self, repro_pair):
+        # The elite surface reproduces across seeds (~0.82).
+        a0, a1 = repro_pair
+        keys = [k for k in a0.elites if k in a1.elites]
+        assert len(keys) >= 20
+        e0 = np.array([a0.elites[k].logL for k in keys])
+        e1 = np.array([a1.elites[k].logL for k in keys])
+        assert float(np.corrcoef(e0, e1)[0, 1]) > 0.5
+
+    def test_repro_error_tracks_z(self, repro_pair):
+        # Seed disagreement is larger where the 2D chart is lossy (~0.65).
+        a0, a1 = repro_pair
+        keys = [k for k in a0.elites if k in a1.elites]
+        err = np.array([abs(a0.elites[k].logL - a1.elites[k].logL) for k in keys])
+        z = np.array([0.5 * (a0.elites[k].z + a1.elites[k].z) for k in keys])
+        assert float(np.corrcoef(err, z)[0, 1]) > 0.2

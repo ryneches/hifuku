@@ -9,6 +9,16 @@ describe only what is current.
 
 ## [Unreleased]
 
+### Added
+- The elite-archive survey (`archive.py`, MAP-Elites), a CPU reference on an experiment
+  branch. The archive maps each niche of the barycentric chart to the best tree found there;
+  a survey selects an occupied niche, varies its elite with one tree move, and stores the
+  offspring when its niche is empty or it is better. No bias, temperature, or acceptance
+  ratio. The elite surface is spatially coherent, seed-reproducible, and its reliability
+  tracks the out-of-plane residual `z`. Built alongside the metadynamics engine; nothing is
+  removed yet. Plan: `PLAN_MAP_ELITES.md`.
+- The archive constants `ARCHIVE_N_GRID`, `ARCHIVE_LO`, `ARCHIVE_HI`, `ARCHIVE_N_ITERS`.
+
 ## [0.19.0] - 2026-07-29
 
 The cartographic redesign (Phase 8). The elevation of the map is the measured alignment

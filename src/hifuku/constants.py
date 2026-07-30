@@ -644,6 +644,15 @@ _N_MOVE_TYPES: int = 4
 DEFAULT_SIGMA_SLIDE: float = 0.01
 DEFAULT_SCALE_WIDTH: float = 0.2
 
+# ---- Elite-archive survey (MAP-Elites) ----
+# Niche grid over the barycentric chart.  Coarse to start; hierarchical
+# refinement is a later phase.  The variation operator reuses the P_MOVE_*
+# schedule and the proposal widths above.
+ARCHIVE_N_GRID: int = 24       # niches per chart axis
+ARCHIVE_LO: float = -0.5       # chart-window lower bound (both axes)
+ARCHIVE_HI: float = 1.5        # chart-window upper bound (both axes)
+ARCHIVE_N_ITERS: int = 20000   # default survey budget; auto-halt is added later
+
 # ---- Default bias grid geometry ----
 DEFAULT_S_MIN: float = 0.0
 DEFAULT_S_MAX: float = 5.0

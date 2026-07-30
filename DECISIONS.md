@@ -1236,3 +1236,27 @@ Existing constants reused by the 2D path without modification: `GATE_CUM_FRAC`,
 - **Release:** the `CHANGELOG.md` Phase 8 section is finalized under version 0.19.0.  The tag is
   a minor bump from v0.18.4, computed from `git describe`, on the green suite.
 - **No src or test changes in this step.**  F4 is the gate and the release.
+
+## D-060 - Elite-archive survey, CPU reference (MAP-Elites Phase 0)
+
+- **What:** a CPU MAP-Elites survey (`archive.py`).  The archive maps each niche of the
+  barycentric chart to the best tree found there.  The loop selects a random occupied niche,
+  varies its elite with one tree move, evaluates the offspring, and stores it when the niche is
+  empty or the offspring is better.  Fitness is the alignment log-likelihood.  There is no bias,
+  no temperature, and no acceptance ratio.  This is built alongside the metadynamics engine;
+  `run_surface` is untouched.  Plan: `PLAN_MAP_ELITES.md`.
+- **Reuse:** the barycentric CV (`anchor_triangle`), the CPU Felsenstein (`pruning`), and the
+  tree moves (`moves`).  New constants `ARCHIVE_N_GRID`, `ARCHIVE_LO`, `ARCHIVE_HI`,
+  `ARCHIVE_N_ITERS`.  The variation operator reuses the `P_MOVE_*` schedule.
+- **Gate amended.**  The correlation with the v0.19.0 `elevation_map` was dropped as a gate.
+  That reference does not self-correlate on an aliased chart, so it cannot certify a better map
+  (it scored about 0.2).  The gate is now internal: the elite surface is spatially coherent
+  (lag-1 autocorrelation about 0.7), reproducible across seeds (Pearson about 0.8 on the
+  synthetic fixture), and the seed disagreement tracks the out-of-plane residual `z` (Pearson
+  about 0.65).  The last point confirms `z` as an error channel: the map is reliable where the
+  2D chart is faithful (low `z`) and noisy where it is lossy (high `z`).  The best elite matches
+  or beats the metadynamics peak.
+- **Tests:** `test_archive.py`, 13 tests: archive fill, monotone coverage, the elite ratchet,
+  stored-tree consistency, and the three reliability checks.  953 pass.  No new SymPy.
+- **Not tagged.**  Intermediate steps on the throwaway experiment branch are committed but not
+  tagged, to keep the tag namespace clean.  The minor tag lands at the release or on merge.

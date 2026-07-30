@@ -195,3 +195,18 @@ deferred (Phase F): DONE D-058 - GPU in-loop map-fidelity monitor + auto-halt wi
 detours:
   - stale site-packages install under A3: resolved D-041 (pip install -e . relinked src)
 ```
+
+## MAP-Elites experiment progress
+
+Plan: `PLAN_MAP_ELITES.md`. Branch `coverage-driven-policy`, off `main` at `v0.19.0`.
+Replace the metadynamics engine with an elite archive; the metadynamics engine stays on
+`main` as the fallback. Steps are committed but not tagged until the release or a merge, to
+keep the tag namespace clean while the branch may be reverted.
+
+```
+current step: A (archive convergence)
+last green:   0 done D-060 (953 pass)
+
+steps:
+  0 done D-060   A todo   B todo   C todo   D todo   E todo
+```

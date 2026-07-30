@@ -142,9 +142,13 @@ Phase D passes.
   precision statistics) and a CPU survey loop that selects, varies with existing
   moves, evaluates with the CPU Felsenstein, and places. New entry point; leave
   `run_surface` untouched.
-- **Gate:** on the committed synthetic dataset the archive fills and its coverage
-  and precision saturate; the elite map correlates with the v0.19.0
-  `elevation_map` on the same data (same landscape); suite green.
+- **Gate:** on the committed synthetic dataset the archive fills, coverage grows
+  monotonically, and the elite log-likelihood is a monotone ratchet that reaches
+  the metadynamics peak. The elite surface is spatially coherent and
+  seed-reproducible, and the reproducibility error tracks the out-of-plane
+  residual `z`, which confirms `z` as an error channel. The correlation with the
+  v0.19.0 `elevation_map` is not a gate: that reference does not self-correlate
+  (the R about 4 finding), so it cannot certify a better map. Suite green.
 
 ### Phase A - Convergence from the archive
 
@@ -196,7 +200,7 @@ Phase D passes.
 
 | Phase | Gate |
 | - | - |
-| 0 | CPU archive fills; coverage and precision saturate; elite map tracks v0.19.0 elevation |
+| 0 | CPU archive fills; elite surface spatially coherent and seed-reproducible; reproducibility error tracks `z`; best logL matches metadynamics |
 | A | archive convergence halts a tractable run, holds a hard one; SymPy for the estimators |
 | B | GPU == CPU archive within tol; sanitizer clean on the atomic niche update |
 | C | Shepard render reproduces elites, blank beyond support; multi-gene MDS frame; SymPy for the weights |

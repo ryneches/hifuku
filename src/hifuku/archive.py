@@ -1,0 +1,236 @@
+"""Elite-archive survey over the two-dimensional chart (MAP-Elites).
+
+The archive maps each niche of the barycentric chart to the best tree found
+there.  A survey selects an occupied niche, varies its elite with one tree move,
+evaluates the offspring, and stores it when the offspring niche is empty or when
+the offspring beats the incumbent.  The elite log-likelihood is the map
+elevation.  There is no bias potential, no temperature, and no acceptance ratio.
+
+Ref: mouret2015mapelites (illumination by mapping elites).
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+
+import numpy as np
+
+from hifuku.anchor_triangle import AnchorTriangle, CBSMetric, TreeMetric, barycentric
+from hifuku.constants import (
+    ARCHIVE_HI,
+    ARCHIVE_LO,
+    ARCHIVE_N_GRID,
+    ARCHIVE_N_ITERS,
+    DEFAULT_SCALE_WIDTH,
+    DEFAULT_SIGMA_SLIDE,
+    P_MOVE_NNI,
+    P_MOVE_SLIDE,
+    P_MOVE_SPR,
+)
+from hifuku.moves import (
+    branch_scale_move,
+    branch_slide_move,
+    nni_move,
+    spr_move,
+)
+from hifuku.pruning import log_likelihood
+from hifuku.taxa import TaxonTable
+from hifuku.tree_io import HifukuTree
+
+
+def _set_global_leaf_indices(tree: HifukuTree, taxon_table: TaxonTable) -> None:
+    """Set global_leaf_indices on the tree in place, keyed by the taxon table."""
+    glidx = np.full(tree.n_nodes, -1, dtype=np.int32)
+    for i in range(tree.n_leaves):
+        glidx[i] = taxon_table.index_of(tree.names[i])
+    tree.global_leaf_indices = glidx
+
+
+@dataclass
+class Elite:
+    """The best tree found in one niche.  ``z`` is the out-of-plane residual."""
+
+    logL: float
+    tree: HifukuTree
+    z: float
+
+
+@dataclass
+class EliteArchive:
+    """A map from niche to elite over a fixed 2D chart grid.
+
+    A niche is a cell ``(i, j)`` of an ``n_grid`` by ``n_grid`` grid that tiles
+    the chart window ``[lo, hi]`` on both axes.
+    """
+
+    n_grid: int = ARCHIVE_N_GRID
+    lo: float = ARCHIVE_LO
+    hi: float = ARCHIVE_HI
+    elites: dict = field(default_factory=dict)   # (i, j) -> Elite
+    keys: list = field(default_factory=list)     # occupied niches, insertion order
+
+    @property
+    def cell(self) -> float:
+        return (self.hi - self.lo) / self.n_grid
+
+    @property
+    def n_filled(self) -> int:
+        return len(self.elites)
+
+    def niche_of(self, lam1: float, lam2: float):
+        """Return the ``(i, j)`` niche of a chart point, or None if off the grid."""
+        i = int((lam1 - self.lo) // self.cell)
+        j = int((lam2 - self.lo) // self.cell)
+        if 0 <= i < self.n_grid and 0 <= j < self.n_grid:
+            return (i, j)
+        return None
+
+    def place(self, key, elite: Elite) -> bool:
+        """Store the elite when its niche is empty or the elite is better."""
+        cur = self.elites.get(key)
+        if cur is None:
+            self.elites[key] = elite
+            self.keys.append(key)
+            return True
+        if elite.logL > cur.logL:
+            self.elites[key] = elite
+            return True
+        return False
+
+    def best_logL(self) -> float:
+        return max((e.logL for e in self.elites.values()), default=float("-inf"))
+
+    def elevation_grid(self) -> np.ma.MaskedArray:
+        """The elite log-likelihood per niche, a masked ``(n_grid, n_grid)`` array."""
+        g = np.full((self.n_grid, self.n_grid), np.nan)
+        for (i, j), e in self.elites.items():
+            g[i, j] = e.logL
+        return np.ma.masked_invalid(g)
+
+
+@dataclass
+class ArchiveResult:
+    """A completed survey: the archive and its coverage history.
+
+    ``history`` has one row per record of ``(iteration, n_filled, best_logL)``.
+    """
+
+    archive: EliteArchive
+    history: np.ndarray
+
+
+def _descriptor(tree, metric, anchors, taxon_table, triangle):
+    """Return ``(lam1, lam2, z)`` for a tree from its CBS distances to the anchors."""
+    _set_global_leaf_indices(tree, taxon_table)
+    s = [float(metric(tree, a)[0]) for a in anchors]
+    lam, z = barycentric(s[0], s[1], s[2], triangle)
+    return float(lam[0]), float(lam[1]), float(z)
+
+
+def _vary(tree, taxon_table, rng, sigma_slide, scale_width):
+    """Apply one tree move as the variation operator.  Returns a new tree or None.
+
+    The move mix reuses the ``P_MOVE_*`` schedule.  The moves return a copy, so
+    the parent elite is never modified.
+    """
+    u = float(rng.random())
+    if u < P_MOVE_SPR:
+        nt, _ = spr_move(tree, taxon_table, rng)
+    elif u < P_MOVE_SPR + P_MOVE_NNI:
+        nt, _ = nni_move(tree, taxon_table, rng)
+    elif u < P_MOVE_SPR + P_MOVE_NNI + P_MOVE_SLIDE:
+        nt, _ = branch_slide_move(tree, taxon_table, rng, sigma=sigma_slide)
+    else:
+        nt, _ = branch_scale_move(tree, taxon_table, rng, width=scale_width)
+    return nt
+
+
+def run_archive(
+    r1: HifukuTree,
+    r2: HifukuTree,
+    r3: HifukuTree,
+    alignment,
+    model,
+    start_trees,
+    triangle: AnchorTriangle,
+    taxon_table: TaxonTable,
+    metric: TreeMetric | None = None,
+    n_grid: int = ARCHIVE_N_GRID,
+    lo: float = ARCHIVE_LO,
+    hi: float = ARCHIVE_HI,
+    n_iters: int = ARCHIVE_N_ITERS,
+    seed: int = 0,
+    sigma_slide: float = DEFAULT_SIGMA_SLIDE,
+    scale_width: float = DEFAULT_SCALE_WIDTH,
+    record_every: int = 1000,
+) -> ArchiveResult:
+    """Run a CPU elite-archive survey for one alignment.
+
+    The three anchor trees fix the chart.  The archive is seeded with the anchors
+    and the start trees, then the survey iterates: select a random occupied
+    niche, vary its elite, evaluate the offspring fitness and niche, and place
+    it.  Fitness is the alignment log-likelihood.  The survey runs for a fixed
+    budget of ``n_iters`` variations; an auto-halt on coverage and precision is a
+    later phase.
+
+    Parameters
+    ----------
+    r1, r2, r3 : HifukuTree
+        Anchor trees that fix the chart.  Used only for CV distances.
+    alignment, model
+        The alignment surveyed and its substitution model.
+    start_trees : list[HifukuTree]
+        Extra seed trees, typically the anchors for the surveyed gene.
+    triangle : AnchorTriangle
+        Precomputed anchor geometry.
+    taxon_table : TaxonTable
+        Shared namespace.
+    metric : TreeMetric, optional
+        Tree-distance metric (default CBS).
+    n_grid, lo, hi : int, float, float
+        The niche grid and the chart window on both axes.
+    n_iters : int
+        Number of variations (the survey budget).
+    seed : int
+        RNG seed.
+    sigma_slide, scale_width : float
+        Proposal widths for the branch moves.
+    record_every : int
+        Coverage-history sampling interval.
+
+    Returns
+    -------
+    ArchiveResult
+        The filled archive and its coverage history.
+    """
+    if metric is None:
+        metric = CBSMetric()
+    anchors = (r1, r2, r3)
+    rng = np.random.default_rng(seed)
+    archive = EliteArchive(n_grid=n_grid, lo=lo, hi=hi)
+
+    def evaluate_and_place(tree):
+        lam1, lam2, z = _descriptor(tree, metric, anchors, taxon_table, triangle)
+        key = archive.niche_of(lam1, lam2)
+        if key is None:
+            return
+        logL = float(log_likelihood(tree, alignment, model))
+        archive.place(key, Elite(logL=logL, tree=tree, z=z))
+
+    for tree in (r1, r2, r3, *start_trees):
+        evaluate_and_place(tree)
+    if archive.n_filled == 0:
+        raise ValueError("no seed tree landed on the chart grid")
+
+    history = [(0, archive.n_filled, archive.best_logL())]
+    for it in range(1, n_iters + 1):
+        parent = archive.elites[archive.keys[int(rng.integers(len(archive.keys)))]]
+        child = _vary(parent.tree, taxon_table, rng, sigma_slide, scale_width)
+        if child is not None:
+            evaluate_and_place(child)
+        if it % record_every == 0:
+            history.append((it, archive.n_filled, archive.best_logL()))
+
+    return ArchiveResult(
+        archive=archive,
+        history=np.array(history, dtype=np.float64),
+    )
