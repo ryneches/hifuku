@@ -119,6 +119,45 @@ class TestRunArchive:
         assert geneA_result.archive.best_logL() >= seed_logL - 1e-6
 
 
+class TestLogLGate:
+    """The log-likelihood domain gate bounds exploration on a data-driven contour."""
+
+    def _run(self, s, **kw):
+        return run_archive(
+            r1=s["r1"], r2=s["r2"], r3=s["r3"], alignment=s["alns"]["A"], model=jc69(),
+            start_trees=[s["r1"]], triangle=s["triangle"], taxon_table=s["tt"],
+            n_grid=24, lo=-1.5, hi=2.5, n_iters=8000, seed=0, converge=False, **kw,
+        ).archive
+
+    def test_margin_shrinks_domain_and_lifts_floor(self, synthetic_setup):
+        s = synthetic_setup
+        ungated = self._run(s)
+        gated = self._run(s, logl_margin=30.0)
+        assert gated.n_filled < ungated.n_filled
+        ug = np.array([e.logL for e in ungated.elites.values()])
+        gd = np.array([e.logL for e in gated.elites.values()])
+        assert np.percentile(gd, 10) > np.percentile(ug, 10)
+
+    def test_absolute_floor_bounds_walk_niches(self, synthetic_setup):
+        s = synthetic_setup
+        base = self._run(s)
+        floor = base.best_logL() - 30.0
+        gated = self._run(s, logl_floor=floor)
+        assert gated.n_filled < base.n_filled
+        gd = np.array([e.logL for e in gated.elites.values()])
+        # Only the ungated seed anchors may sit below the floor.
+        assert int(np.sum(gd < floor - 1e-6)) <= 4
+
+    def test_margin_and_floor_mutually_exclusive(self, synthetic_setup):
+        s = synthetic_setup
+        with pytest.raises(ValueError):
+            run_archive(
+                r1=s["r1"], r2=s["r2"], r3=s["r3"], alignment=s["alns"]["A"],
+                model=jc69(), start_trees=[s["r1"]], triangle=s["triangle"],
+                taxon_table=s["tt"], logl_margin=30.0, logl_floor=-5000.0,
+            )
+
+
 # ---------------------------------------------------------------------------
 # Reliability: coherence, seed reproducibility, and z as an error channel
 

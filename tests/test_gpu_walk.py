@@ -207,6 +207,37 @@ class TestParity:
 
 
 # ---------------------------------------------------------------------------
+# Log-likelihood domain gate.
+
+@cuda_required
+class TestLogLGate:
+    def _run(self, s, **kw):
+        from hifuku.gpu_walk import run_archive_gpu
+        return run_archive_gpu(
+            s["r1"], s["r2"], s["r3"], s["aln"], s["model"], [s["r1"]],
+            s["triangle"], s["tt"], n_grid=48, lo=-1.5, hi=2.5,
+            seed=0, n_iters=300000, converge=True, **kw,
+        ).archive
+
+    def test_margin_shrinks_domain_and_lifts_floor(self, setup):
+        s = setup
+        ungated = self._run(s)
+        gated = self._run(s, logl_margin=30.0)
+        assert gated.n_filled < ungated.n_filled
+        ug = np.array([e.logL for e in ungated.elites.values()])
+        gd = np.array([e.logL for e in gated.elites.values()])
+        assert np.percentile(gd, 10) > np.percentile(ug, 10)
+
+    def test_margin_and_floor_mutually_exclusive(self, setup):
+        from hifuku.gpu_walk import run_archive_gpu
+        s = setup
+        with pytest.raises(ValueError):
+            run_archive_gpu(s["r1"], s["r2"], s["r3"], s["aln"], s["model"],
+                            [s["r1"]], s["triangle"], s["tt"],
+                            logl_margin=30.0, logl_floor=-5000.0)
+
+
+# ---------------------------------------------------------------------------
 # Auto-halt on discovery saturation.
 
 @cuda_required

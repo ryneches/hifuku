@@ -322,7 +322,7 @@ def _build_kernels(n_states: int):
         out_niche, out_fit, out_z, out_state,
         K, n_leaves, n_nodes, n_internal, n_patterns, n_ref,
         sigma_slide, scale_width,
-        grid_lo, grid_cell, n_grid, sink_niche, empty_fit,
+        grid_lo, grid_cell, n_grid, sink_niche, empty_fit, logl_floor,
     ):
         """One unconditional K-step walk per block, seeded from an occupied niche.
 
@@ -484,7 +484,9 @@ def _build_kernels(n_states: int):
                 niche = sflag[0]
                 out_niche[cand] = niche
                 out_z[cand] = sh[3]
-                if niche == numba.int32(sink_niche):
+                # Route off-grid and sub-floor candidates to the empty fitness so
+                # they never win a niche: the domain is the log-likelihood contour.
+                if niche == numba.int32(sink_niche) or sh[0] < logl_floor:
                     out_fit[cand] = numba.float32(empty_fit)
                 else:
                     out_fit[cand] = numba.float32(sh[0])
@@ -759,6 +761,8 @@ def run_archive_gpu(
     gate_window: int = ARCHIVE_GATE_WINDOW,
     coverage_eps: float = ARCHIVE_COVERAGE_EPS,
     precision_eps: float = ARCHIVE_PRECISION_EPS,
+    logl_margin: float | None = None,
+    logl_floor: float | None = None,
 ) -> ArchiveResult:
     """Run the GPU elite-archive survey for one alignment.
 
@@ -771,6 +775,8 @@ def run_archive_gpu(
     """
     if metric is None:
         metric = CBSMetric()
+    if logl_margin is not None and logl_floor is not None:
+        raise ValueError("pass logl_margin or logl_floor, not both")
     anchors = (r1, r2, r3)
     M = int(n_walkers)
     K = int(walk_steps)
@@ -886,6 +892,7 @@ def run_archive_gpu(
     converged = False
     halt_iter = -1
     total = 0
+    best_run = float(fit0[filled0].max()) if filled0.any() else -1.0e30
 
     for _ in range(n_batches):
         n_keys = int(archive_dev["n_keys"].copy_to_host()[0])
@@ -894,6 +901,14 @@ def run_archive_gpu(
         if keys_host.size == 0:
             break
         assign = keys_host[rng.integers(0, keys_host.size, size=M)].astype(np.int32)
+
+        # Log-likelihood gate floor from the running best (off => -1e30).
+        if logl_floor is not None:
+            floor = float(logl_floor)
+        elif logl_margin is not None:
+            floor = best_run - float(logl_margin)
+        else:
+            floor = -1.0e30
 
         before = archive_dev["fitness"].copy_to_host()[:n_niche]
         walk_kernel[M, _CUDA_BLOCK_SIZE](
@@ -916,7 +931,7 @@ def run_archive_gpu(
             np.int32(n_internal), np.int32(n_patterns), np.int32(n_ref),
             np.float64(sigma_slide), np.float64(scale_width),
             np.float64(lo), np.float64(cell), np.int32(n_grid),
-            np.int32(sink), np.float32(EMPTY_FITNESS),
+            np.int32(sink), np.float32(EMPTY_FITNESS), np.float64(floor),
         )
         cuda.synchronize()
         place_candidates(archive_dev, d_out_niche, d_out_fit, d_out_state)
@@ -932,6 +947,7 @@ def run_archive_gpu(
         batch_gain.append(gain)
 
         filled_vals = after[now_filled]
+        best_run = max(best_run, float(filled_vals.max()))
         elite_range = float(filled_vals.max() - filled_vals.min()) or 1.0
         cov, prec = _windowed_rates(batch_new, batch_gain, elite_range, gate_window)
         history.append((total, int(now_filled.sum()), float(filled_vals.max()),

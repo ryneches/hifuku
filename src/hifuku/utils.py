@@ -114,6 +114,29 @@ def out_of_plane_residual(s1, s2, s3, anchors):
     return np.sqrt(np.maximum(0.0, -c))
 
 
+def usable_mask(logL, z=None, *, logl_margin=None, logl_floor=None, z_max=None):
+    """Boolean mask of elites inside the usable domain, for offline clipping.
+
+    The survey explores a region safely larger than the usable one.  This clips it
+    to a closed contour: a log-likelihood floor (relative margin below the best
+    in ``logL``, or an absolute ``logl_floor``) and an optional out-of-plane
+    residual ceiling ``z_max``.  Any combination is allowed and is applied as a
+    conjunction.  Vectorized over arrays, lists, and pandas or polars columns;
+    returns a NumPy bool array.
+    """
+    logL = np.asarray(logL, dtype=float)
+    mask = np.ones(logL.shape, dtype=bool)
+    if logl_floor is not None:
+        mask &= logL >= logl_floor
+    if logl_margin is not None:
+        mask &= logL >= (logL.max() - logl_margin)
+    if z_max is not None:
+        if z is None:
+            raise ValueError("z_max requires z")
+        mask &= np.asarray(z, dtype=float) <= z_max
+    return mask
+
+
 def anchor_corners(anchors, space: str = "cartesian") -> np.ndarray:
     """The three anchor points as a ``(3, 2)`` array, rows ``r1, r2, r3``.
 

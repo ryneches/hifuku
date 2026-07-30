@@ -198,6 +198,8 @@ def run_archive(
     gate_window: int = ARCHIVE_GATE_WINDOW,
     coverage_eps: float = ARCHIVE_COVERAGE_EPS,
     precision_eps: float = ARCHIVE_PRECISION_EPS,
+    logl_margin: float | None = None,
+    logl_floor: float | None = None,
 ) -> ArchiveResult:
     """Run a CPU elite-archive survey for one alignment.
 
@@ -245,6 +247,14 @@ def run_archive(
         Trailing window (batches) for the halt rates.
     coverage_eps, precision_eps : float
         Halt thresholds on the windowed coverage and precision rates.
+    logl_margin : float, optional
+        Relative log-likelihood gate: a variation creates a niche only when its
+        tree is within this many nats of the best tree found.  The floor follows
+        the best.  Off when None.
+    logl_floor : float, optional
+        Absolute log-likelihood gate: a variation creates a niche only when its
+        tree scores at least this value.  Useful for a common domain across
+        genes.  Mutually exclusive with ``logl_margin``.
 
     Returns
     -------
@@ -253,17 +263,34 @@ def run_archive(
     """
     if metric is None:
         metric = CBSMetric()
+    if logl_margin is not None and logl_floor is not None:
+        raise ValueError("pass logl_margin or logl_floor, not both")
     anchors = (r1, r2, r3)
     rng = np.random.default_rng(seed)
     archive = EliteArchive(n_grid=n_grid, lo=lo, hi=hi)
 
-    def evaluate_and_place(tree):
-        """Return (is_new_niche, elite_gain) for a candidate tree."""
+    def _floor():
+        """Current log-likelihood gate floor, or -inf when the gate is off."""
+        if logl_floor is not None:
+            return logl_floor
+        if logl_margin is not None:
+            return archive.best_logL() - logl_margin
+        return float("-inf")
+
+    def evaluate_and_place(tree, gate=True):
+        """Return (is_new_niche, elite_gain) for a candidate tree.
+
+        When ``gate`` is set and the tree is more than the margin below the best,
+        it is not placed, so exploration cannot create a niche outside the
+        log-likelihood domain.  Seed trees are placed ungated.
+        """
         lam1, lam2, z = _descriptor(tree, metric, anchors, taxon_table, triangle)
         key = archive.niche_of(lam1, lam2)
         if key is None:
             return (False, 0.0)
         logL = float(log_likelihood(tree, alignment, model))
+        if gate and logL < _floor():
+            return (False, 0.0)
         prev = archive.elites.get(key)
         if prev is None:
             archive.place(key, Elite(logL=logL, tree=tree, z=z))
@@ -275,7 +302,7 @@ def run_archive(
         return (False, 0.0)
 
     for tree in (r1, r2, r3, *start_trees):
-        evaluate_and_place(tree)
+        evaluate_and_place(tree, gate=False)
     if archive.n_filled == 0:
         raise ValueError("no seed tree landed on the chart grid")
 

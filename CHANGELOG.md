@@ -58,6 +58,17 @@ describe only what is current.
   and residual identities are verified in
   `docs/theory/algebra/barycentric_cartesian.py`.
 
+- A log-likelihood domain gate for the elite survey (`run_archive`,
+  `run_archive_gpu`). A variation creates a niche only when its tree is within
+  `logl_margin` nats of the best (a relative floor that follows the best) or scores
+  at least `logl_floor` (an absolute floor, for a common domain across genes); the
+  two are mutually exclusive and the gate is off by default. Seed trees are placed
+  ungated. The gate bounds exploration on the data-driven log-likelihood contour
+  rather than an arbitrary coordinate window, so the survey overshoots the usable
+  region cheaply. `utils.usable_mask` clips an elite set to the usable domain
+  offline, on a log-likelihood floor and an optional `z` ceiling. New constant
+  `ARCHIVE_LOGL_MARGIN`.
+
 ## [0.19.0] - 2026-07-29
 
 The cartographic redesign (Phase 8). The elevation of the map is the measured alignment

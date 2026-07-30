@@ -1409,3 +1409,31 @@ Existing constants reused by the 2D path without modification: `GATE_CUM_FRAC`,
 - **Tests:** `test_utils.py`, 16 tests: round-trip identity, broadcasting, Series
   input, the raw-point-array anchor form, residual recovery, the overlay helpers,
   and the archive extractors on both dataframe backends.  1006 pass.
+
+## D-067 - Log-likelihood domain gate for the elite survey
+
+- **What:** `run_archive` and `run_archive_gpu` gain an optional log-likelihood
+  gate.  A variation creates a niche only when its tree is within `logl_margin`
+  nats of the best tree found (a relative floor that follows the best) or scores
+  at least `logl_floor` (an absolute floor).  The two are mutually exclusive.
+  Seed trees are placed ungated.  `utils.usable_mask` clips an elite set to the
+  usable domain offline, on a log-likelihood floor and an optional out-of-plane
+  residual ceiling.
+- **Why:** the rectangular niche window is an arbitrary domain that clips
+  exploration at a coordinate box.  The log-likelihood level set is the real,
+  data-driven domain, and it is a closed contour because the log-likelihood falls
+  monotonically away from the peak.  The gate lets the survey overshoot the usable
+  region with a generous margin, then the usable domain is clipped offline.  A
+  single margin overshoots both the usable log-likelihood band and the acceptable
+  `z` band, because a usable niche always has good log-likelihood.  The absolute
+  floor gives a common domain across genes.
+- **Measured:** on geneA (12 taxa) with a generous box, `logl_margin=100` cut the
+  survey from 57224 niches in 32 s to 13827 niches in 13 s, with the deepest
+  elite exactly at the -100 floor, against -1374 without the gate.
+- **Next:** the box still bounds the device allocation and can clip the contour on
+  one side (the run above still reached the box edge in one direction).  The
+  rectangular domain pathway is a design mistake and is removed next; the gate is
+  the sole domain, on an unbounded grid.
+- **Tests:** `test_archive.py::TestLogLGate` (margin shrinks the domain and lifts
+  the floor, absolute floor bounds the walk niches, mutual exclusion),
+  `test_gpu_walk.py::TestLogLGate`, and `test_utils.py::TestUsableMask`.  1016 pass.

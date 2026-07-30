@@ -674,6 +674,16 @@ ARCHIVE_PRECISION_EPS: float = 0.25 # halt when windowed gain / range per batch 
 ARCHIVE_WALK_M: int = 512         # device blocks (walkers) per batch
 ARCHIVE_WALK_K: int = 1           # unconditional steps per walker
 
+# Log-likelihood domain gate.  Exploration should map a region safely larger than
+# the usable one (good logL and acceptable out-of-plane residual z), then the
+# usable domain is clipped offline on a closed contour.  A candidate niche is
+# created only when its tree is within this many nats of the best tree found, a
+# relative floor that follows the best.  This is a suggested margin, chosen well
+# beyond the usable band so the survey overshoots without chasing the far fringe;
+# the survey also accepts an absolute floor instead.  The gate is off unless a
+# margin or floor is passed.
+ARCHIVE_LOGL_MARGIN: float = 100.0
+
 # ---- Default bias grid geometry ----
 DEFAULT_S_MIN: float = 0.0
 DEFAULT_S_MAX: float = 5.0
