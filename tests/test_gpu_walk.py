@@ -87,6 +87,33 @@ def test_reconstruct_roundtrip(setup):
                - log_likelihood(s["r1"], s["aln"], s["model"])) < 1e-2
 
 
+def test_relabel_preserves_tree(setup):
+    """Relabeling to the shared leaf order re-indexes nodes only; the tree is
+    unchanged.  A pure re-index keeps the log-likelihood and the split set; a
+    careless pointer remap (a rename in place) would change both.  Guards the
+    correctness of the leaf-order fix in the GPU survey.
+    """
+    from hifuku.gpu_walk import _canon_leaf_names, _relabel_to
+    from hifuku.split_embedding import build_split_ref
+    s = setup
+    canon = _canon_leaf_names(s["r1"], s["tt"])
+    checked_reordered = False
+    for t in (s["r1"], s["r2"], s["r3"]):
+        tc = _relabel_to(t, canon, s["tt"])
+        if list(t.names[:t.n_leaves]) != list(tc.names[:tc.n_leaves]):
+            checked_reordered = True
+        # Exact likelihood: invariant under re-index, off by tens of nats if the
+        # taxa were renamed in place instead.
+        assert abs(log_likelihood(t, s["aln"], s["model"])
+                   - log_likelihood(tc, s["aln"], s["model"])) < 1e-9
+        # The split set (bipartitions-by-taxon with branch lengths) is the tree.
+        so, sc = build_split_ref(t), build_split_ref(tc)
+        assert (dict(zip(so.ref_hashes.tolist(), so.ref_lengths.tolist()))
+                == dict(zip(sc.ref_hashes.tolist(), sc.ref_lengths.tolist())))
+    # At least one anchor's leaf order actually changed, so the check is not vacuous.
+    assert checked_reordered
+
+
 # ---------------------------------------------------------------------------
 # Seed-eval kernel oracle: device logL and niche match the CPU.
 
