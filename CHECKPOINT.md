@@ -223,7 +223,11 @@ B2: gpu_walk.py adds the walk kernel and run_archive_gpu.  Unconditional walk (b
 
 steps:
   0 done D-060   A done D-061   C1 done D-062   D done D-063
-  B1 done D-064  B2 done D-065  C2 todo   E todo
+  B1 done D-064  B2 done D-065  C2 deferred   E todo
 
 deferred (A2): hierarchical coarse-to-fine refinement; z-core reachable-set rule.
+deferred (C2): multi-gene MDS render.  A much larger problem than the plan implies:
+  cross-gene logL is not on one scale, the cross-gene tree metric is undefined when
+  taxon sets differ, and an N-point MDS of the non-Euclidean (CAT(0)) tree space is
+  not obviously stable.  Single-gene render (C1) stands.
 ```
