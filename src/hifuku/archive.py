@@ -132,6 +132,60 @@ class EliteArchive:
             g[i - i0, j - j0] = e.logL
         return np.ma.masked_invalid(g)
 
+    # -- accessors for downstream analysis and plotting -------------------
+    # hifuku computes; the caller plots.  These return plain arrays and
+    # dataframes in barycentric or Cartesian coordinates.
+
+    def points(self, coords: str = "barycentric", anchors=None):
+        """Scattered elite points as ``(x, y, logL, z)`` arrays.
+
+        ``coords="barycentric"`` returns the niche centers ``(lam1, lam2)``;
+        ``coords="cartesian"`` maps them through the anchor triangle (which
+        ``anchors`` must supply) into the Euclidean CBS plane.
+        """
+        from hifuku.utils import barycentric_to_cartesian
+        keys = list(self.elites)
+        lam1 = np.array([self.origin + (k[0] + 0.5) * self.cell for k in keys])
+        lam2 = np.array([self.origin + (k[1] + 0.5) * self.cell for k in keys])
+        logL = np.array([self.elites[k].logL for k in keys])
+        z = np.array([self.elites[k].z for k in keys])
+        if coords == "barycentric":
+            return lam1, lam2, logL, z
+        if coords == "cartesian":
+            if anchors is None:
+                raise ValueError("cartesian coords require anchors")
+            x, y = barycentric_to_cartesian(lam1, lam2, anchors)
+            return x, y, logL, z
+        raise ValueError(f"coords must be 'barycentric' or 'cartesian', got {coords!r}")
+
+    def frame(self, anchors=None, backend: str = "pandas"):
+        """Tidy dataframe of the elites (niche indices, coordinates, logL, z).
+
+        Includes Cartesian ``x``, ``y`` columns when ``anchors`` is given.
+        """
+        from hifuku.utils import elite_frame
+        return elite_frame(self, anchors=anchors, backend=backend)
+
+    def contour_grid(self, n: int = 200, coords: str = "barycentric",
+                     anchors=None, radius=None, z_scale=None):
+        """Interpolated elevation as ``(X, Y, Z)`` meshgrids for a contour plot.
+
+        Shepard-interpolates the elite log-likelihoods over a regular ``n`` by
+        ``n`` grid spanning the filled region, in barycentric or Cartesian
+        coordinates.  ``Z`` is masked beyond the support radius.  The result drops
+        straight into ``ax.contourf(X, Y, Z)`` or ``ax.pcolormesh(X, Y, Z)``.
+        """
+        from hifuku.utils import shepard_grid
+        if self.n_filled == 0:
+            raise ValueError("empty archive")
+        px, py, logL, z = self.points(coords=coords, anchors=anchors)
+        xs = np.linspace(px.min(), px.max(), n)
+        ys = np.linspace(py.min(), py.max(), n)
+        X, Y = np.meshgrid(xs, ys)
+        Z = shepard_grid(np.column_stack([px, py]), logL, X, Y,
+                         radius=radius, z=(z if z_scale else None), z_scale=z_scale)
+        return X, Y, Z
+
 
 @dataclass
 class ArchiveResult:

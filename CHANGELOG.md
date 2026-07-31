@@ -80,6 +80,15 @@ describe only what is current.
   `ARCHIVE_LO`, `ARCHIVE_HI` are replaced by `ARCHIVE_CELL` and
   `ARCHIVE_GPU_EXTENT`.
 
+- Reworked the elite-archive output for analysis.  `EliteArchive` gains
+  `points(coords)`, `frame(anchors, backend)`, and `contour_grid(n, coords,
+  anchors)`, which return scattered arrays, a pandas or polars dataframe, and
+  `(X, Y, Z)` meshgrids ready for `ax.contourf`, in barycentric or Cartesian
+  coordinates.  Shepard interpolation moves to `utils.shepard_grid` (with
+  `density_radius`), a standalone utility.  The image-rendering module
+  `archive_render.py` is removed: hifuku returns arrays and dataframes and leaves
+  plotting to the caller.
+
 ## [0.19.0] - 2026-07-29
 
 The cartographic redesign (Phase 8). The elevation of the map is the measured alignment

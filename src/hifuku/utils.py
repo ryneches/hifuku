@@ -137,6 +137,89 @@ def usable_mask(logL, z=None, *, logl_margin=None, logl_floor=None, z_max=None):
     return mask
 
 
+def _shepard_weight(d: np.ndarray, r: float) -> np.ndarray:
+    """Shepard's compact-support weight ``s(d)`` for radius ``r``.
+
+    ``1/d`` near the point, a smooth roll-off to zero at ``r``, and zero beyond.
+    The interpolation uses ``s(d) ** 2``.  Verified in
+    ``docs/theory/algebra/shepard1968-weight.py``.
+    """
+    w = np.zeros_like(d, dtype=np.float64)
+    inner = (d > 0.0) & (d <= r / 3.0)
+    mid = (d > r / 3.0) & (d <= r)
+    w[inner] = 1.0 / d[inner]
+    w[mid] = (27.0 / (4.0 * r)) * (d[mid] / r - 1.0) ** 2
+    return w
+
+
+def density_radius(n_points: int, area: float) -> float:
+    """Shepard's density radius: about seven points per neighborhood.
+
+    ``pi r^2 = 7 A / N`` with ``A`` the area and ``N`` the point count.
+    """
+    return float(np.sqrt(7.0 * area / (np.pi * max(int(n_points), 1))))
+
+
+def shepard_grid(points, values, grid_x, grid_y, *,
+                 radius=None, z=None, z_scale=None) -> np.ma.MaskedArray:
+    """Shepard inverse-distance interpolation of scattered values onto a grid.
+
+    This is a plain interpolation utility, independent of any archive or plot.
+
+    Parameters
+    ----------
+    points : (N, 2) array
+        Scattered sample coordinates.
+    values : (N,) array
+        Sample values.
+    grid_x, grid_y : (H, W) arrays
+        Query coordinate meshgrids, as from ``np.meshgrid(xs, ys)``.
+    radius : float, optional
+        Compact support radius; a query with no sample within it is masked.
+        Defaults to the density radius over the grid extent.
+    z, z_scale : optional
+        A per-sample fidelity down-weight ``exp(-z / z_scale)``; ``None`` disables it.
+
+    Returns
+    -------
+    np.ma.MaskedArray, shape (H, W)
+        The interpolated field, masked where no sample lies within ``radius``.
+    """
+    from scipy.spatial import cKDTree
+
+    points = np.asarray(points, dtype=float)
+    values = np.asarray(values, dtype=float)
+    gx = np.asarray(grid_x, dtype=float)
+    gy = np.asarray(grid_y, dtype=float)
+    if points.shape[0] == 0:
+        return np.ma.masked_all(gx.shape, dtype=float)
+    if radius is None:
+        area = (gx.max() - gx.min()) * (gy.max() - gy.min())
+        radius = density_radius(points.shape[0], area)
+    zfac = (
+        np.ones(points.shape[0])
+        if (z_scale is None or z is None)
+        else np.exp(-np.asarray(z, dtype=float) / max(float(z_scale), 1e-9))
+    )
+
+    tree = cKDTree(points)
+    out = np.full(gx.shape, np.nan)
+    fx = gx.ravel()
+    fy = gy.ravel()
+    for k in range(fx.size):
+        near = tree.query_ball_point((fx[k], fy[k]), radius)
+        if not near:
+            continue
+        near = np.asarray(near, dtype=np.int64)
+        d = np.hypot(points[near, 0] - fx[k], points[near, 1] - fy[k])
+        d = np.maximum(d, 1e-9)   # exact hits get a large finite weight
+        w = _shepard_weight(d, radius) ** 2 * zfac[near]
+        sw = w.sum()
+        if sw > 0.0:
+            out.flat[k] = float((w * values[near]).sum() / sw)
+    return np.ma.masked_invalid(out)
+
+
 def anchor_corners(anchors, space: str = "cartesian") -> np.ndarray:
     """The three anchor points as a ``(3, 2)`` array, rows ``r1, r2, r3``.
 

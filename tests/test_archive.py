@@ -8,6 +8,7 @@ checked in the validation notebook, not here.
 """
 from __future__ import annotations
 
+import types
 from pathlib import Path
 
 import numpy as np
@@ -76,6 +77,57 @@ class TestEliteArchive:
         assert g.shape == (4, 3)                # filled bounding box (i 0..3, j 0..2)
         assert g.count() == 2
         assert g[0, 0] == -10.0 and g[3, 2] == -5.0
+
+
+class TestAccessors:
+    """Plotting/analysis accessors return plain arrays and dataframes."""
+
+    _TRI = types.SimpleNamespace(
+        P1=np.array([0.0, 0.0]), P2=np.array([2.0, 0.0]), P3=np.array([0.5, 1.5]))
+
+    def _archive(self):
+        a = EliteArchive(cell=0.1)
+        a.place((1, 2), Elite(-100.0, object(), 0.1))
+        a.place((5, 5), Elite(-90.0, object(), 0.0))
+        a.place((7, 0), Elite(-110.0, object(), 0.3))
+        return a
+
+    def test_points_barycentric(self):
+        x, y, logL, z = self._archive().points("barycentric")
+        assert x.shape == y.shape == logL.shape == z.shape == (3,)
+        assert set(np.round(logL).tolist()) == {-100.0, -90.0, -110.0}
+
+    def test_points_cartesian_requires_anchors(self):
+        with pytest.raises(ValueError):
+            self._archive().points("cartesian")
+
+    def test_points_cartesian_is_affine_image(self):
+        from hifuku.utils import barycentric_to_cartesian
+        a = self._archive()
+        bx, by, _, _ = a.points("barycentric")
+        cx, cy, _, _ = a.points("cartesian", anchors=self._TRI)
+        ex, ey = barycentric_to_cartesian(bx, by, self._TRI)
+        assert np.allclose(cx, ex) and np.allclose(cy, ey)
+
+    def test_frame(self):
+        import pandas as pd
+        df = self._archive().frame(anchors=self._TRI)
+        assert isinstance(df, pd.DataFrame)
+        assert {"lam1", "lam2", "logL", "z", "x", "y"} <= set(df.columns)
+
+    def test_contour_grid_barycentric(self):
+        X, Y, Z = self._archive().contour_grid(n=40)
+        assert X.shape == Y.shape == Z.shape == (40, 40)
+        u = Z.compressed()
+        assert u.min() >= -110.0 - 1e-6 and u.max() <= -90.0 + 1e-6
+
+    def test_contour_grid_cartesian(self):
+        X, Y, Z = self._archive().contour_grid(n=40, coords="cartesian", anchors=self._TRI)
+        assert X.shape == (40, 40) and Z.count() > 0
+
+    def test_contour_grid_empty_raises(self):
+        with pytest.raises(ValueError):
+            EliteArchive(cell=0.1).contour_grid()
 
 
 # ---------------------------------------------------------------------------

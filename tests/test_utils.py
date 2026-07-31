@@ -16,15 +16,66 @@ import pytest
 
 from hifuku.archive import Elite, EliteArchive
 from hifuku.utils import (
+    _shepard_weight,
     anchor_corners,
     barycentric_to_cartesian,
     cartesian_to_barycentric,
+    density_radius,
     elite_arrays,
     elite_frame,
     out_of_plane_residual,
+    shepard_grid,
     triangle_path,
     usable_mask,
 )
+
+
+def _grid(ext, n):
+    xs = np.linspace(ext[0], ext[1], n)
+    ys = np.linspace(ext[2], ext[3], n)
+    return np.meshgrid(xs, ys)
+
+
+class TestShepard:
+    def test_weight_compact_support(self):
+        r = 0.3
+        w = _shepard_weight(np.array([0.05, r / 3, 0.2, r, 0.5]), r)
+        assert w[-1] == 0.0                        # beyond r
+        assert np.isclose(w[1], 3.0 / r)           # s(r/3) = 3/r
+        assert np.all(w[:2] > 0)
+
+    def test_density_radius_formula(self):
+        r = density_radius(7, 1.0)                  # 7 points over unit area
+        assert np.isclose(np.pi * r * r, 1.0)       # pi r^2 = 7 A / N
+
+    def test_single_value_is_constant(self):
+        X, Y = _grid((0, 1, 0, 1), 16)
+        Z = shepard_grid([[0.5, 0.5]], [-42.0], X, Y, radius=0.3)
+        assert np.allclose(Z.compressed(), -42.0)
+
+    def test_interpolation_bounded(self):
+        X, Y = _grid((0, 1, 0, 1), 24)
+        Z = shepard_grid([[0.25, 0.25], [0.75, 0.75]], [-100.0, -50.0], X, Y, radius=0.4)
+        u = Z.compressed()
+        assert u.min() >= -100.0 - 1e-6 and u.max() <= -50.0 + 1e-6
+
+    def test_blank_beyond_support(self):
+        X, Y = _grid((0, 1, 0, 1), 16)
+        Z = shepard_grid([[0.2, 0.2]], [-10.0], X, Y, radius=0.1)
+        assert Z.mask[15, 15]                       # far corner blank
+        assert Z.count() > 0
+
+    def test_z_downweight_leans_to_faithful(self):
+        X, Y = _grid((0, 1, 0, 1), 24)
+        pts, vals, z = [[0.25, 0.5], [0.75, 0.5]], [-100.0, -50.0], [0.0, 0.5]
+        plain = shepard_grid(pts, vals, X, Y, radius=0.5)
+        weighted = shepard_grid(pts, vals, X, Y, radius=0.5, z=z, z_scale=0.1)
+        assert weighted.mean() < plain.mean()       # pulled toward the low-z -100
+
+    def test_empty_all_masked(self):
+        X, Y = _grid((0, 1, 0, 1), 8)
+        Z = shepard_grid(np.empty((0, 2)), np.empty(0), X, Y)
+        assert Z.mask.all()
 
 # A scalene, non-right anchor triangle (rows r1, r2, r3).
 _PTS = np.array([[0.0, 0.0], [2.0, 0.0], [0.5, 1.5]])

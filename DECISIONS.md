@@ -1465,3 +1465,23 @@ Existing constants reused by the 2D path without modification: `GATE_CUM_FRAC`,
   gated domain so the soft contour boundary is a small fraction of the niches and
   the niche sets agree.  `compute-sanitizer` memcheck and racecheck clean on a
   cell-based gated run.  1016 pass.
+
+## D-069 - Plotting interface: archive accessors and Shepard as a utility
+
+- **What:** `EliteArchive` gains analysis accessors: `points(coords)` returns the
+  scattered elite `(x, y, logL, z)` arrays, `frame(anchors, backend)` returns a
+  tidy pandas or polars dataframe, and `contour_grid(n, coords, anchors)` returns
+  `(X, Y, Z)` meshgrids ready for `ax.contourf(X, Y, Z)`, in barycentric or
+  Cartesian coordinates, with one call.  The Shepard interpolation moves to
+  `utils.shepard_grid`, a standalone utility, with `density_radius` and the
+  compact-support weight.  The image-rendering module `archive_render.py`
+  (`render_elevation`, `elite_points`) is removed.
+- **Why:** hifuku should compute and return arrays and dataframes, not render
+  images.  Downstream plotting and analysis belong to conventional tools (polars,
+  pandas, matplotlib, seaborn).  A caller now gets a contour-ready grid in either
+  coordinate system from a single accessor, and the interpolation is a reusable
+  function rather than a baked-in raster.
+- **Tests:** `test_utils.py::TestShepard` (weight, density radius, single-value
+  constancy, boundedness, blank beyond support, `z` down-weight, empty) and
+  `test_archive.py::TestAccessors` (points in both frames, cartesian needs
+  anchors, frame, contour grid in both frames, empty raises).  1021 pass.
