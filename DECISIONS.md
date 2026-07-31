@@ -1470,7 +1470,7 @@ Existing constants reused by the 2D path without modification: `GATE_CUM_FRAC`,
 
 - **What:** `EliteArchive` gains analysis accessors: `points(coords)` returns the
   scattered elite `(x, y, logL, z)` arrays, `frame(anchors, backend)` returns a
-  tidy pandas or polars dataframe, and `contour_grid(n, coords, anchors)` returns
+  tidy pandas or polars dataframe, and `surface(n, coords, anchors)` returns
   `(X, Y, Z)` meshgrids ready for `ax.contourf(X, Y, Z)`, in barycentric or
   Cartesian coordinates, with one call.  The Shepard interpolation moves to
   `utils.shepard_grid`, a standalone utility, with `density_radius` and the

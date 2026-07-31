@@ -81,9 +81,10 @@ describe only what is current.
   `ARCHIVE_GPU_EXTENT`.
 
 - Reworked the elite-archive output for analysis.  `EliteArchive` gains
-  `points(coords)`, `frame(anchors, backend)`, and `contour_grid(n, coords,
+  `points(coords)`, `frame(anchors, backend)`, and `surface(n, coords,
   anchors)`, which return scattered arrays, a pandas or polars dataframe, and
-  `(X, Y, Z)` meshgrids ready for `ax.contourf`, in barycentric or Cartesian
+  `(X, Y, Z)` meshgrids for `contourf`/`pcolormesh`/`plot_surface`, in
+  barycentric or Cartesian
   coordinates.  Shepard interpolation moves to `utils.shepard_grid` (with
   `density_radius`), a standalone utility.  The image-rendering module
   `archive_render.py` is removed: hifuku returns arrays and dataframes and leaves

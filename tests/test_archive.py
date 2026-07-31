@@ -115,19 +115,19 @@ class TestAccessors:
         assert isinstance(df, pd.DataFrame)
         assert {"lam1", "lam2", "logL", "z", "x", "y"} <= set(df.columns)
 
-    def test_contour_grid_barycentric(self):
-        X, Y, Z = self._archive().contour_grid(n=40)
+    def test_surface_barycentric(self):
+        X, Y, Z = self._archive().surface(n=40)
         assert X.shape == Y.shape == Z.shape == (40, 40)
         u = Z.compressed()
         assert u.min() >= -110.0 - 1e-6 and u.max() <= -90.0 + 1e-6
 
-    def test_contour_grid_cartesian(self):
-        X, Y, Z = self._archive().contour_grid(n=40, coords="cartesian", anchors=self._TRI)
+    def test_surface_cartesian(self):
+        X, Y, Z = self._archive().surface(n=40, coords="cartesian", anchors=self._TRI)
         assert X.shape == (40, 40) and Z.count() > 0
 
-    def test_contour_grid_empty_raises(self):
+    def test_surface_empty_raises(self):
         with pytest.raises(ValueError):
-            EliteArchive(cell=0.1).contour_grid()
+            EliteArchive(cell=0.1).surface()
 
 
 # ---------------------------------------------------------------------------

@@ -166,14 +166,15 @@ class EliteArchive:
         from hifuku.utils import elite_frame
         return elite_frame(self, anchors=anchors, backend=backend)
 
-    def contour_grid(self, n: int = 200, coords: str = "barycentric",
-                     anchors=None, radius=None, z_scale=None):
-        """Interpolated elevation as ``(X, Y, Z)`` meshgrids for a contour plot.
+    def surface(self, n: int = 200, coords: str = "barycentric",
+                anchors=None, radius=None, z_scale=None):
+        """Interpolated elevation surface as ``(X, Y, Z)`` meshgrids.
 
         Shepard-interpolates the elite log-likelihoods over a regular ``n`` by
         ``n`` grid spanning the filled region, in barycentric or Cartesian
-        coordinates.  ``Z`` is masked beyond the support radius.  The result drops
-        straight into ``ax.contourf(X, Y, Z)`` or ``ax.pcolormesh(X, Y, Z)``.
+        coordinates.  ``Z`` is masked beyond the support radius.  The result is a
+        plain gridded field: it drops into ``ax.contourf(X, Y, Z)``,
+        ``ax.pcolormesh(X, Y, Z)``, ``ax.plot_surface(X, Y, Z)``, and the like.
         """
         from hifuku.utils import shepard_grid
         if self.n_filled == 0:
