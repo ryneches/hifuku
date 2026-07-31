@@ -20,7 +20,7 @@ from __future__ import annotations
 
 import numpy as np
 import numba.cuda.libdevice as _ld
-from numba import cuda, float32, int32, uint32, uint64
+from numba import cuda, float32, float64, int32, uint32, uint64
 
 # Empty niches hold this fitness; it is below any real log-likelihood.
 EMPTY_FITNESS = np.float32(-1.0e30)
@@ -67,25 +67,33 @@ def _reduce_winners(cand_niche, cand_fit, niche_best):
 @cuda.jit
 def _write_winners(
     cand_niche, cand_fit, cand_state, niche_best,
-    fitness, niche_state, keys, n_keys,
+    fitness, niche_state, keys, n_keys, stat_gain, stat_best,
 ):
     """The winning candidate for each niche writes its fitness and state.
 
     Exactly one candidate per niche passes the winner test, so the fitness and
     state writes do not race.  A niche that was empty is appended to the key list
-    with an atomic counter.
+    with an atomic counter.  A win to an occupied niche accumulates its gain over
+    the incumbent into ``stat_gain``, and every win updates the running maximum
+    fitness in ``stat_best``, so the host reads survey statistics as scalars
+    without copying the fitness array.
     """
     i = cuda.grid(1)
     if i < cand_niche.size:
         n = cand_niche[i]
         if uint32(niche_best[n] & uint64(0xFFFFFFFF)) == uint32(i):
             was_empty = fitness[n] < float32(-1.0e29)
-            fitness[n] = cand_fit[i]
+            old = fitness[n]
+            cf = cand_fit[i]
+            fitness[n] = cf
             for c in range(niche_state.shape[1]):
                 niche_state[n, c] = cand_state[i, c]
             if was_empty:
                 idx = cuda.atomic.add(n_keys, 0, int32(1))
                 keys[idx] = n
+            else:
+                cuda.atomic.add(stat_gain, 0, float64(cf) - float64(old))
+            cuda.atomic.max(stat_best, 0, float64(cf))
 
 
 def new_device_archive(n_niche: int, state_dim: int):
@@ -100,8 +108,10 @@ def new_device_archive(n_niche: int, state_dim: int):
     keys = cuda.to_device(np.full(n_niche, -1, dtype=np.int32))
     n_keys = cuda.to_device(np.zeros(1, dtype=np.int32))
     niche_best = cuda.device_array(n_niche, dtype=np.uint64)
+    stat_gain = cuda.to_device(np.zeros(1, dtype=np.float64))
+    stat_best = cuda.to_device(np.full(1, -1.0e30, dtype=np.float64))
     return {"fitness": fitness, "state": state, "keys": keys, "n_keys": n_keys,
-            "niche_best": niche_best}
+            "niche_best": niche_best, "stat_gain": stat_gain, "stat_best": stat_best}
 
 
 def place_candidates(archive: dict, cand_niche, cand_fit, cand_state) -> None:
@@ -128,4 +138,34 @@ def place_candidates(archive: dict, cand_niche, cand_fit, cand_state) -> None:
     _write_winners[_grid(n_cand), _THREADS](
         cand_niche, cand_fit, cand_state, niche_best,
         fitness, archive["state"], archive["keys"], archive["n_keys"],
+        archive["stat_gain"], archive["stat_best"],
     )
+
+
+@cuda.jit
+def _reduce_min_occupied(fitness, out_min):
+    """Smallest fitness over the occupied niches, accumulated into ``out_min[0]``.
+
+    Empty niches hold ``EMPTY_FITNESS``, so a niche counts as occupied when its
+    fitness is above ``-1e29``.  The running best is tracked on each placement,
+    but the smallest live elite can rise as low niches improve, so the driver
+    reduces the array for it rather than tracking it on placement.
+    """
+    i = cuda.grid(1)
+    if i < fitness.size:
+        f = fitness[i]
+        if f > float32(-1.0e29):
+            cuda.atomic.min(out_min, 0, float64(f))
+
+
+def min_occupied_fitness(archive: dict) -> float:
+    """Return the smallest elite fitness over the occupied niches as a host float.
+
+    The driver pairs this with the running best to size the elite range for the
+    halt.  The reduction keeps the read to one scalar instead of copying the
+    whole fitness array.
+    """
+    fitness = archive["fitness"]
+    out = cuda.to_device(np.full(1, 1.0e30, dtype=np.float64))
+    _reduce_min_occupied[_grid(fitness.size), _THREADS](fitness, out)
+    return float(out.copy_to_host()[0])

@@ -66,15 +66,18 @@ class EliteArchive:
     niche.  Exploration is bounded by the log-likelihood gate in the survey, not
     by the grid, and the filled niches form the map's footprint.
 
-    ``anchors`` is the ``AnchorTriangle`` the archive was built against, if known.
-    The accessors fall back to it when their ``anchors`` argument is omitted, and
-    a later re-anchoring step can use it to stitch archives on different anchor
-    planes into one frame.
+    ``anchors`` (an ``AnchorTriangle``), ``taxon_table``, and ``metric`` hold the
+    context the archive was built against.  The accessors fall back to ``anchors``
+    when their argument is omitted.  :meth:`locate` uses all three to place a new
+    tree in the same frame as the map.  A later re-anchoring step can use the
+    anchors to stitch archives on different anchor planes into one frame.
     """
 
     cell: float = ARCHIVE_CELL
     origin: float = 0.0
-    anchors: object = field(default=None, repr=False)  # the AnchorTriangle used
+    anchors: object = field(default=None, repr=False)      # the AnchorTriangle used
+    taxon_table: object = field(default=None, repr=False)  # namespace for locate()
+    metric: object = field(default=None, repr=False)       # tree metric used
     elites: dict = field(default_factory=dict)   # (i, j) -> Elite
     keys: list = field(default_factory=list)     # occupied niches, insertion order
 
@@ -180,6 +183,22 @@ class EliteArchive:
         c1, c2, logL, _z = self.points(coords=coords, anchors=anchors)
         return np.column_stack([c1, c2, logL])
 
+    def locate(self, tree, coords: str = "barycentric"):
+        """Return the chart coordinates of a tree as ``(x, y, z)``.
+
+        This method places ``tree`` in the same frame as the map.  It uses the
+        archive's own anchors, taxon table, and metric.  A feature tree, such as
+        the maximum-likelihood tree or a ufboot replicate, lands where it belongs
+        on the map.  ``coords`` is "barycentric" or "cartesian".  ``z`` is the
+        out-of-plane residual.
+        """
+        if self.anchors is None or self.taxon_table is None:
+            raise ValueError(
+                "archive lacks anchors or taxon_table; build it with "
+                "run_archive or run_archive_gpu"
+            )
+        return locate_tree(tree, self.taxon_table, self.anchors, coords, self.metric)
+
     def frame(self, anchors=None, backend: str = "pandas"):
         """Tidy dataframe of the elites (niche indices, coordinates, logL, z).
 
@@ -256,12 +275,36 @@ def _survey_converged(coverage_rate, precision_rate, coverage_eps, precision_eps
     return coverage_rate <= coverage_eps and precision_rate <= precision_eps
 
 
-def _descriptor(tree, metric, anchors, taxon_table, triangle):
-    """Return ``(lam1, lam2, z)`` for a tree from its CBS distances to the anchors."""
+def locate_tree(tree, taxon_table, triangle, coords="barycentric", metric=None):
+    """Return the chart coordinates of a tree as ``(x, y, z)``.
+
+    This function aligns the leaves of the tree to ``taxon_table``.  It measures
+    the distance from the tree to each anchor of ``triangle`` with ``metric``.
+    The default metric is CBS.  It then solves for the chart position.
+
+    ``coords="barycentric"`` returns ``(lambda1, lambda2, z)``.
+    ``coords="cartesian"`` returns the point in the Euclidean CBS plane.  ``z``
+    is the out-of-plane residual.  It measures how far the tree sits off the
+    anchor plane.
+
+    ``triangle`` provides both the anchor trees and their embedded geometry.
+    """
+    from hifuku.utils import barycentric_to_cartesian
+    if metric is None:
+        metric = CBSMetric()
+    anchors = (triangle.r1, triangle.r2, triangle.r3)
     _set_global_leaf_indices(tree, taxon_table)
+    for a in anchors:
+        _set_global_leaf_indices(a, taxon_table)
     s = [float(metric(tree, a)[0]) for a in anchors]
     lam, z = barycentric(s[0], s[1], s[2], triangle)
-    return float(lam[0]), float(lam[1]), float(z)
+    lam1, lam2 = float(lam[0]), float(lam[1])
+    if coords == "barycentric":
+        return lam1, lam2, float(z)
+    if coords == "cartesian":
+        x, y = barycentric_to_cartesian(lam1, lam2, triangle)
+        return float(x), float(y), float(z)
+    raise ValueError(f"coords must be 'barycentric' or 'cartesian', got {coords!r}")
 
 
 def _vary(tree, taxon_table, rng, sigma_slide, scale_width):
@@ -374,9 +417,9 @@ def run_archive(
         metric = CBSMetric()
     if logl_margin is not None and logl_floor is not None:
         raise ValueError("pass logl_margin or logl_floor, not both")
-    anchors = (r1, r2, r3)
     rng = np.random.default_rng(seed)
-    archive = EliteArchive(cell=cell, origin=origin, anchors=triangle)
+    archive = EliteArchive(cell=cell, origin=origin, anchors=triangle,
+                           taxon_table=taxon_table, metric=metric)
 
     def _floor():
         """Current log-likelihood gate floor, or -inf when the gate is off."""
@@ -393,7 +436,7 @@ def run_archive(
         it is not placed, so exploration cannot create a niche outside the
         log-likelihood domain.  Seed trees are placed ungated.
         """
-        lam1, lam2, z = _descriptor(tree, metric, anchors, taxon_table, triangle)
+        lam1, lam2, z = locate_tree(tree, taxon_table, triangle, metric=metric)
         key = archive.niche_of(lam1, lam2)
         logL = float(log_likelihood(tree, alignment, model))
         if gate and logL < _floor():

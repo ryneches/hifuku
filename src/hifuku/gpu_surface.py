@@ -306,7 +306,14 @@ def _barycentric_device(
     # Out-of-plane residual: c = |X|^2 - s1^2; z = sqrt(max(0, -c))
     # Measure-only (PLAN_2D_CV.md Section 4.11); no code may branch on z.
     c = Xu * Xu + Xv * Xv - s1_sq
-    z = math.sqrt(max(numba.float64(0.0), -c))
+    # WORKAROUND: on numba 0.66.0 the two-argument max and min builtins do not
+    # compile on the CUDA target (numba issue 10753,
+    # https://github.com/numba/numba/issues/10753; the cause is numba PR 10543).
+    # An operator clamp gives the same result until a fix lands.
+    # z = math.sqrt(max(numba.float64(0.0), -c))
+    neg_c = -c
+    z = math.sqrt(neg_c if neg_c > numba.float64(0.0) else numba.float64(0.0))
+    # END WORKAROUND
 
     return lam1, lam2, z
 

@@ -16,7 +16,7 @@ import pytest
 
 from hifuku.alignment import load_alignment
 from hifuku.anchor_triangle import AnchorTriangle, validate_anchors
-from hifuku.archive import Elite, EliteArchive, run_archive
+from hifuku.archive import Elite, EliteArchive, locate_tree, run_archive
 from hifuku.nj import nj_tree
 from hifuku.pruning import log_likelihood
 from hifuku.substitution import jc69
@@ -352,3 +352,51 @@ class TestArchiveConvergence:
             cell=0.125, logl_margin=15.0, n_iters=2000, seed=0,   # 4 batches, below the gate window
         )
         assert r.converged is False
+
+
+class TestLocate:
+    def test_anchor_maps_to_its_vertex_barycentric(self, synthetic_setup):
+        s = synthetic_setup
+        tri, tt = s["triangle"], s["tt"]
+        for tree, (e1, e2) in [(s["r1"], (1.0, 0.0)),
+                               (s["r2"], (0.0, 1.0)),
+                               (s["r3"], (0.0, 0.0))]:
+            lam1, lam2, z = locate_tree(tree, tt, tri)
+            assert lam1 == pytest.approx(e1, abs=1e-6)
+            assert lam2 == pytest.approx(e2, abs=1e-6)
+            assert z == pytest.approx(0.0, abs=1e-6)
+
+    def test_anchor_maps_to_its_vertex_cartesian(self, synthetic_setup):
+        s = synthetic_setup
+        tri, tt = s["triangle"], s["tt"]
+        for tree, P in [(s["r1"], tri.P1), (s["r2"], tri.P2), (s["r3"], tri.P3)]:
+            x, y, _z = locate_tree(tree, tt, tri, coords="cartesian")
+            assert (x, y) == pytest.approx((float(P[0]), float(P[1])), abs=1e-6)
+
+    def test_invalid_coords_raises(self, synthetic_setup):
+        s = synthetic_setup
+        with pytest.raises(ValueError):
+            locate_tree(s["r1"], s["tt"], s["triangle"], coords="polar")
+
+    def test_standalone_locate_needs_no_preset_indices(self, synthetic_setup):
+        # A fresh anchor tree has no global_leaf_indices; locate_tree sets them.
+        s = synthetic_setup
+        r2 = s["r2"]
+        r2.global_leaf_indices = None
+        lam1, lam2, _z = locate_tree(r2, s["tt"], s["triangle"])
+        assert (lam1, lam2) == pytest.approx((0.0, 1.0), abs=1e-6)
+
+    def test_survey_stores_taxon_table_and_metric(self, synthetic_setup, geneA_result):
+        arch = geneA_result.archive
+        assert arch.taxon_table is synthetic_setup["tt"]
+        assert arch.metric is not None
+
+    def test_archive_locate_matches_util(self, synthetic_setup, geneA_result):
+        s = synthetic_setup
+        got = geneA_result.archive.locate(s["r2"], coords="cartesian")
+        ref = locate_tree(s["r2"], s["tt"], s["triangle"], coords="cartesian")
+        assert got == pytest.approx(ref)
+
+    def test_locate_without_context_raises(self, synthetic_setup):
+        with pytest.raises(ValueError):
+            EliteArchive().locate(synthetic_setup["r1"])

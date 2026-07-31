@@ -24,7 +24,7 @@ cuda_required = pytest.mark.skipif(not _CUDA, reason="CUDA required")
 
 from hifuku.alignment import load_alignment
 from hifuku.anchor_triangle import AnchorTriangle, CBSMetric, validate_anchors
-from hifuku.archive import EliteArchive, _descriptor, run_archive
+from hifuku.archive import EliteArchive, locate_tree, run_archive
 from hifuku.nj import nj_tree
 from hifuku.pruning import log_likelihood
 from hifuku.substitution import jc69
@@ -133,10 +133,9 @@ def test_eval_kernel_matches_cpu(setup):
     # same unbounded grid evaluate_gpu uses.
     from hifuku.constants import ARCHIVE_CELL
     metric = CBSMetric()
-    anchors = (s["r1"], s["r2"], s["r3"])
     arch = EliteArchive(cell=ARCHIVE_CELL)
     for t, (gi, gj) in zip(trees, ij):
-        lam1, lam2, _ = _descriptor(t, metric, anchors, s["tt"], s["triangle"])
+        lam1, lam2, _ = locate_tree(t, s["tt"], s["triangle"], metric=metric)
         key = arch.niche_of(lam1, lam2)
         assert abs(int(gi) - key[0]) <= 1 and abs(int(gj) - key[1]) <= 1
 

@@ -41,8 +41,9 @@ from hifuku.archive import (
     ArchiveResult,
     Elite,
     EliteArchive,
-    _descriptor,
+    _set_global_leaf_indices,
     _survey_converged,
+    locate_tree,
 )
 from hifuku.chain_tree import (
     _rebuild_node_order_dfs_device,
@@ -56,6 +57,8 @@ from hifuku.chain_tree import (
 )
 from hifuku.constants import (
     _N_THREADS as _CUDA_BLOCK_SIZE,
+    _N_DNA,
+    _N_AA,
     _RESCALE_THRESHOLD,
     _SPR_THRESH,
     _NNI_THRESH,
@@ -75,7 +78,12 @@ from hifuku.constants import (
     DEFAULT_SCALE_WIDTH,
     DEFAULT_SIGMA_SLIDE,
 )
-from hifuku.gpu_archive import EMPTY_FITNESS, new_device_archive, place_candidates
+from hifuku.gpu_archive import (
+    EMPTY_FITNESS,
+    min_occupied_fitness,
+    new_device_archive,
+    place_candidates,
+)
 from hifuku.pruning import log_likelihood
 from hifuku.tree_io import HifukuTree
 
@@ -149,15 +157,32 @@ def _barycentric_device(s1_sq, s2_sq, s3_sq, A_inv, Mbary_inv, rhs_off, P3):
     lam1 = Mbary_inv[0] * dXu + Mbary_inv[1] * dXv
     lam2 = Mbary_inv[2] * dXu + Mbary_inv[3] * dXv
     c = Xu * Xu + Xv * Xv - s1_sq
-    z = math.sqrt(max(numba.float64(0.0), -c))
+    # WORKAROUND: on numba 0.66.0 the two-argument max and min builtins do not
+    # compile on the CUDA target (numba issue 10753,
+    # https://github.com/numba/numba/issues/10753; the cause is numba PR 10543).
+    # An operator clamp gives the same result until a fix lands.
+    # z = math.sqrt(max(numba.float64(0.0), -c))
+    neg_c = -c
+    z = math.sqrt(neg_c if neg_c > numba.float64(0.0) else numba.float64(0.0))
+    # END WORKAROUND
     return lam1, lam2, z
 
 
 # ---------------------------------------------------------------------------
-# Kernel factory (monomorphic in n_states so the local arrays size at compile).
+# Kernel factory.  The kernels close over the state count as ``N``, a Python int
+# in this scope.  numba bakes a closure integer as a compile-time constant, so
+# ``cuda.local.array(N, ...)`` and the peel loops size at compile time.  A state
+# count passed as a device-function argument is not a compile-time constant, so
+# the closure is the supported way to size the local arrays (numba issue 7314).
+# The factory runs once per state count at module load below, giving a stable
+# module-level dispatcher for each that numba compiles once.
 
-def _build_kernels(n_states: int):
-    """Build the walk kernel and the seed-eval kernel for a given state count."""
+def _compile_kernels(n_states: int):
+    """Build the walk kernel and the seed-eval kernel for a given state count.
+
+    The kernels close over ``N`` to size the local arrays and peel loops at
+    compile time.
+    """
     N = int(n_states)
 
     @cuda.jit(device=True)
@@ -569,6 +594,37 @@ def _build_kernels(n_states: int):
     return walk_kernel, eval_kernel
 
 
+# Build the walk and eval kernels once per state count at import.  numba compiles
+# each on its first launch and reuses it, so a survey never rebuilds a kernel.
+# DNA has four states, amino acids twenty.
+_WALK_KERNEL_DNA, _EVAL_KERNEL_DNA = _compile_kernels(_N_DNA)
+_WALK_KERNEL_AA, _EVAL_KERNEL_AA = _compile_kernels(_N_AA)
+
+
+def _walk_kernel_for(n_states):
+    """Return the walk kernel built for a state count (4 = DNA, 20 = AA)."""
+    n = int(n_states)
+    if n == _N_DNA:
+        return _WALK_KERNEL_DNA
+    if n == _N_AA:
+        return _WALK_KERNEL_AA
+    raise ValueError(
+        "no walk kernel for n_states=%d; expected %d or %d" % (n, _N_DNA, _N_AA)
+    )
+
+
+def _eval_kernel_for(n_states):
+    """Return the eval kernel built for a state count (4 = DNA, 20 = AA)."""
+    n = int(n_states)
+    if n == _N_DNA:
+        return _EVAL_KERNEL_DNA
+    if n == _N_AA:
+        return _EVAL_KERNEL_AA
+    raise ValueError(
+        "no eval kernel for n_states=%d; expected %d or %d" % (n, _N_DNA, _N_AA)
+    )
+
+
 # ---------------------------------------------------------------------------
 # Host helpers for the driver.
 
@@ -697,10 +753,9 @@ def evaluate_gpu(trees, r1, r2, r3, alignment, model, triangle, taxon_table,
     """
     if metric is None:
         metric = CBSMetric()
-    anchors = (r1, r2, r3)
     trees = list(trees)
     for t in (r1, r2, r3, *trees):
-        _descriptor(t, metric, anchors, taxon_table, triangle)
+        _set_global_leaf_indices(t, taxon_table)
     M = len(trees)
 
     canon = _canon_leaf_names(r1, taxon_table)
@@ -718,7 +773,7 @@ def evaluate_gpu(trees, r1, r2, r3, alignment, model, triangle, taxon_table,
     sdim = state_dim(n_nodes)
     n_off, n_side, grid_lo, sink = _device_grid(cell, origin, extent)
 
-    _walk, eval_kernel = _build_kernels(model.n_states)
+    eval_kernel = _eval_kernel_for(model.n_states)
     d_model_U = cuda.to_device(model.U.astype(np.float64))
     d_model_eigvals = cuda.to_device(model.eigvals.astype(np.float64))
     d_model_inv_sqrt_pi = cuda.to_device(model.inv_sqrt_pi.astype(np.float64))
@@ -805,13 +860,12 @@ def run_archive_gpu(
         metric = CBSMetric()
     if logl_margin is not None and logl_floor is not None:
         raise ValueError("pass logl_margin or logl_floor, not both")
-    anchors = (r1, r2, r3)
     M = int(n_walkers)
     K = int(walk_steps)
 
     seed_trees = [r1, r2, r3, *start_trees]
     for t in seed_trees:
-        _descriptor(t, metric, anchors, taxon_table, triangle)  # sets glidx
+        _set_global_leaf_indices(t, taxon_table)
 
     # Relabel every tree to one shared leaf order so the single tip-partials and
     # leaf-global-index arrays of ChainTrees2D are correct for every chain.
@@ -839,7 +893,7 @@ def run_archive_gpu(
     n_off, n_side, grid_lo, sink = _device_grid(cell, origin, extent)
     n_niche = n_side * n_side
 
-    walk_kernel, _eval_kernel = _build_kernels(model.n_states)
+    walk_kernel = _walk_kernel_for(model.n_states)
 
     # Device model and anchor-geometry arrays.
     d_model_U = cuda.to_device(model.U.astype(np.float64))
@@ -878,7 +932,7 @@ def run_archive_gpu(
     tmp = EliteArchive(cell=cell, origin=origin)
     seed_cn, seed_cf, seed_cs = [], [], []
     for mi, tree in enumerate(canon_seeds):
-        lam1, lam2, _z = _descriptor(tree, metric, anchors, taxon_table, triangle)
+        lam1, lam2, _z = locate_tree(tree, taxon_table, triangle, metric=metric)
         i, j = tmp.niche_of(lam1, lam2)
         ci, cj = i + n_off, j + n_off
         if not (0 <= ci < n_side and 0 <= cj < n_side):
@@ -920,13 +974,14 @@ def run_archive_gpu(
     total = 0
     best_run = float(fit0[filled0].max()) if filled0.any() else -1.0e30
 
-    # Host-side survey state, refreshed only at each checkpoint: the selectable
-    # occupied keys, the fitness snapshot for the interval stats, and the best.
+    # Host-side survey state, refreshed at each checkpoint from device scalars and
+    # the newly appended keys, with no per-interval fitness copy.
     _n_keys = int(archive_dev["n_keys"].copy_to_host()[0])
     host_keys = archive_dev["keys"][:_n_keys].copy_to_host()
     host_keys = host_keys[host_keys != sink]
-    fit_prev = fit0
-    n_filled_prev = int(filled0.sum())
+    n_keys_copied = _n_keys
+    n_filled_prev = _n_keys
+    gain_prev = float(archive_dev["stat_gain"].copy_to_host()[0])
     consec_below = 0
 
     def _floor_from(best):
@@ -975,27 +1030,36 @@ def run_archive_gpu(
         batches_done += chunk
         total = batches_done * n_per_batch
 
-        # Checkpoint: one sync and one fitness copy, then the interval stats,
-        # normalized per batch so the halt thresholds match the CPU survey.
+        # Checkpoint: one sync, then the interval stats read as device scalars
+        # (filled count, accumulated gain, running best), normalized per batch so
+        # the halt thresholds match the CPU survey.  The elite range is the spread
+        # of the live elites, best minus the smallest occupied fitness, matching
+        # the CPU ``max(vals) - min(vals)``.  A rising relative floor can leave
+        # early elites below it, so the smallest elite is reduced on the device
+        # rather than proxied by ``best - floor``.
         cuda.synchronize()
-        fit = archive_dev["fitness"].copy_to_host()[:n_niche]
-        occ = fit > -1.0e29
-        n_filled = int(occ.sum())
-        filled_vals = fit[occ]
-        best_run = max(best_run, float(filled_vals.max()))
-        elite_range = float(filled_vals.max() - filled_vals.min()) or 1.0
-        occ_prev = fit_prev > -1.0e29
+        n_keys_now = int(archive_dev["n_keys"].copy_to_host()[0])
+        gain_now = float(archive_dev["stat_gain"].copy_to_host()[0])
+        best_now = float(archive_dev["stat_best"].copy_to_host()[0])
+
+        n_filled = n_keys_now
         n_new = n_filled - n_filled_prev
-        gain = float(np.sum(np.maximum(0.0, fit[occ_prev] - fit_prev[occ_prev])))
+        gain = gain_now - gain_prev
+        best_run = max(best_run, best_now)
+        elite_range = (best_run - min_occupied_fitness(archive_dev)) or 1.0
         denom = chunk * max(n_filled, 1)
         cov = n_new / denom
         prec = gain / (denom * elite_range)
-        history.append((total, n_filled, float(filled_vals.max()), cov, prec))
+        history.append((total, n_filled, best_run, cov, prec))
 
-        _n_keys = int(archive_dev["n_keys"].copy_to_host()[0])
-        host_keys = archive_dev["keys"][:_n_keys].copy_to_host()
-        host_keys = host_keys[host_keys != sink]
-        fit_prev = fit
+        # Refresh the selectable keys by copying only the newly appended entries.
+        if n_keys_now > n_keys_copied:
+            new_keys = archive_dev["keys"][n_keys_copied:n_keys_now].copy_to_host()
+            new_keys = new_keys[new_keys != sink]
+            host_keys = (np.concatenate([host_keys, new_keys])
+                         if host_keys.size else new_keys)
+            n_keys_copied = n_keys_now
+        gain_prev = gain_now
         n_filled_prev = n_filled
 
         consec_below = (consec_below + 1
@@ -1010,7 +1074,8 @@ def run_archive_gpu(
     final_fit = archive_dev["fitness"].copy_to_host()[:n_niche]
     final_state = archive_dev["state"].copy_to_host()[:n_niche]
     leaf_names = list(canon)
-    archive = EliteArchive(cell=cell, origin=origin, anchors=triangle)
+    archive = EliteArchive(cell=cell, origin=origin, anchors=triangle,
+                           taxon_table=taxon_table, metric=metric)
     at_edge = False
     for idx in np.nonzero(final_fit > -1.0e29)[0]:
         ci, cj = int(idx) // n_side, int(idx) % n_side
