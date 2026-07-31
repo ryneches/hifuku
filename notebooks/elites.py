@@ -83,7 +83,27 @@ def _(
 
     mo.md(f"Loaded {len(GENES)} genes, {len(tt)} taxa.  "
           f"Anchor B_frac min = {_qual[_qual>0].min():.3f}.")
-    return GENES, alns, model, nj, r1, r2, r3, triangle, tt
+    return DATA_DIR, GENES, alns, model, nj, r1, r2, r3, triangle, tt
+
+
+@app.cell
+def _(DATA_DIR, GENES, mo, tt):
+    import subprocess as _sp
+    from hifuku.tree_io import read_tree as _read_tree
+
+    # ML reference trees (IQ-TREE, JC), built if absent, for marking on the maps.
+    ml_trees = {}
+    for _g in GENES:
+        _tf = DATA_DIR / f"{_g}_ml.treefile"
+        if not _tf.exists():
+            _sp.run(
+                ["iqtree", "-s", str(DATA_DIR / f"{_g}.fa"), "-m", "JC",
+                 "--prefix", str(DATA_DIR / f"{_g}_ml"), "-redo", "-T", "1"],
+                check=True, capture_output=True, text=True,
+            )
+        ml_trees[_g] = _read_tree(str(_tf), tt)
+    mo.md(f"ML reference trees for {len(ml_trees)} genes (IQ-TREE, JC).")
+    return (ml_trees,)
 
 
 @app.cell
@@ -165,7 +185,16 @@ def _(mo):
 
 
 @app.cell
-def _(GENES, anchor_corners, archives, np, plt, triangle, triangle_path):
+def _(
+    GENES,
+    anchor_corners,
+    archives,
+    ml_trees,
+    np,
+    plt,
+    triangle,
+    triangle_path,
+):
     _fig, _axes = plt.subplots(1, 3, figsize=(14, 4.8), squeeze=False)
     _cmap = plt.cm.viridis.copy(); _cmap.set_bad("white")
     _tx, _ty = triangle_path(triangle, "cartesian")
@@ -185,59 +214,72 @@ def _(GENES, anchor_corners, archives, np, plt, triangle, triangle_path):
         for _lbl, _P in zip(["r1", "r2", "r3"], _pts):
             _ax.scatter([_P[0]], [_P[1]], s=22, facecolor="white", edgecolor="black", zorder=5)
             _ax.annotate(_lbl, (_P[0], _P[1]), fontsize=7, xytext=(3, 3), textcoords="offset points")
+        _mx, _my, _mz = archives[_g].locate(ml_trees[_g], coords="cartesian")
+        _ax.scatter([_mx], [_my], marker="*", s=120, facecolor="red",
+                    edgecolor="black", linewidth=0.5, zorder=6)
+        _ax.annotate("ML", (_mx, _my), color="red", fontsize=8,
+                     xytext=(5, -2), textcoords="offset points")
         _ax.set_aspect("equal"); _ax.set_xlim(_xl); _ax.set_ylim(_yl)
         _ax.set_title(f"{_g}  ({archives[_g].n_filled} niches)", fontsize=9)
-    plt.suptitle("Elite maps in the true Euclidean CBS chart (contour_grid, logL-gated)", fontsize=11)
+    plt.suptitle("Elite maps in the Euclidean CBS chart; red star = ML tree (IQ-TREE, JC)", fontsize=11)
     plt.tight_layout(); _fig
     return
 
 
 @app.cell
-def _(archives, plt):
-    import scipy.ndimage as ndimage
-
-    #plt.contourf( ndimage.gaussian_filter( archives['geneC'].elevation_grid().data, sigma=2.0, order=0), 20 )
-
-    plt.contourf( ndimage.gaussian_filter( archives['geneC'].elevation_grid().data, sigma=2.0, order=0), 20 )
+def _(archives, ml_trees, polars):
+    _rows = []
+    for _gene, _a in archives.items():
+        _x, _y, _z = _a.locate(ml_trees[_gene], coords="cartesian")
+        _rows.append({"gene": _gene, "x": _x, "y": _y, "z": _z})
+    polars.DataFrame(_rows)
     return
 
 
-app._unparsable_cell(
-    r"""
-    a = archives['geneA']
+@app.cell
+def _(archives):
+    import scipy.ndimage as ndimage
+    import polars
+    import seaborn
 
-    a.
-    """,
-    name="_"
-)
+    data = []
+    for gene,a in archives.items() :
+
+        data.append( polars.DataFrame( a.records( coords='cartesian' ),
+                                       schema=['x','y','logL'] ).with_columns( polars.lit(gene).alias("gene") ) )
+
+
+
+    
+    
+    df = polars.concat( data, how="vertical" )
+    seaborn.kdeplot( data=df, x='x', y='y', hue='gene' )
+
+    #plt.contourf( ndimage.gaussian_filter( archives['geneC'].elevation_grid().data, sigma=2.0, order=0), 20 )
+    return (polars,)
 
 
 @app.cell
-def _(GENES, archives, elite_time, meta_time, mo, np, surfaces):
-
+def _(GENES, archives, elite_time, mo):
     _rows = []
     for _g in GENES:
-        _mb = float(np.max([s for s,gg in zip([np.max(s2.logL) for s2 in surfaces], GENES) if gg==_g][0]))
-    for _g, _s in zip(GENES, surfaces):
-        _e = archives[_g].best_logL(); _m = float(np.max(_s.logL))
-        _rows.append(f"| {_g} | {_e:.1f} | {_m:.1f} | {_e-_m:+.1f} |")
-    _tbl = ("| gene | elite best | metadynamics best | elite advantage |" + chr(10)
-            + "|------|-----------|-------------------|-----------------|" + chr(10)
+        _a = archives[_g]
+        _rows.append(f"| {_g} | {_a.n_filled:,} | {_a.best_logL():.1f} |")
+    _tbl = ("| gene | niches filled | best logL |" + chr(10)
+            + "|------|---------------|-----------|" + chr(10)
             + chr(10).join(_rows))
     mo.md(
-        "## 4. Verdict" + chr(10)+chr(10)
-        + "**Quality (best tree found):**" + chr(10)+chr(10) + _tbl + chr(10)+chr(10)
-        + f"The elite engine finds a better tree in every gene." + chr(10)+chr(10)
-        + "**Wall-time:** elite %.0f s (GPU, %dx%d niches, all three converged by auto-halt) vs " % (elite_time, archives[GENES[0]].n_grid, archives[GENES[0]].n_grid)
-        + "metadynamics %.0f s (GPU). " % meta_time
-        + "The GPU walk kernel (Phase B) surveys at a far finer grid than the CPU path in comparable wall-time." + chr(10)+chr(10)
-        + "**Simplicity:** the elite engine has no bias surface, no well-tempered schedule, no "
-        + "temperature, no acceptance ratio, no elevation bands, no move modes, and no map-fidelity "
-        + "gate.  Convergence and exploration are two reads of one archive.  The knob set collapses "
-        + "from dozens (delta_T, membrane tension, the interest and mode constants, the gate "
-        + "thresholds) to a handful (niche grid, batch, window, two halt thresholds, the move mix)." + chr(10)+chr(10)
-        + "**Map:** elevation is the best tree found near a point (a ratchet), rendered by Shepard "
-        + "interpolation, versus a sample-quantile that does not self-correlate on this aliased chart."
+        "## 3. Verdict" + chr(10) + chr(10)
+        + "**Elite quality (best tree found per niche):**" + chr(10) + chr(10) + _tbl + chr(10) + chr(10)
+        + "**Wall-time:** elite survey of %d genes in %.0f s (GPU, cell=0.01, all "
+          "converged by auto-halt)." % (len(GENES), elite_time) + chr(10) + chr(10)
+        + "**Simplicity:** the elite engine has no bias surface, no well-tempered schedule, "
+        + "no temperature, no acceptance ratio, no elevation bands, no move modes, and no "
+        + "map-fidelity gate.  Convergence and exploration are two reads of one archive.  The "
+        + "knob set collapses to a handful (niche grid, batch, window, two halt thresholds, "
+        + "the move mix)." + chr(10) + chr(10)
+        + "**Map:** elevation is the best tree found near a point (a ratchet), rendered by "
+        + "Shepard interpolation."
     )
     return
 
