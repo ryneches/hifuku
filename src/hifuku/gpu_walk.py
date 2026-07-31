@@ -43,7 +43,6 @@ from hifuku.archive import (
     EliteArchive,
     _descriptor,
     _survey_converged,
-    _windowed_rates,
 )
 from hifuku.chain_tree import (
     _rebuild_node_order_dfs_device,
@@ -69,6 +68,8 @@ from hifuku.constants import (
     ARCHIVE_LOGL_MARGIN,
     ARCHIVE_N_ITERS,
     ARCHIVE_PRECISION_EPS,
+    ARCHIVE_STREAM_CHECK,
+    ARCHIVE_STREAM_HALT,
     ARCHIVE_WALK_K,
     ARCHIVE_WALK_M,
     DEFAULT_SCALE_WIDTH,
@@ -914,74 +915,93 @@ def run_archive_gpu(
     history = [(0, int(filled0.sum()),
                 float(fit0[filled0].max()) if filled0.any() else float("-inf"),
                 float("nan"), float("nan"))]
-    batch_new, batch_gain = [], []
     converged = False
     halt_iter = -1
     total = 0
     best_run = float(fit0[filled0].max()) if filled0.any() else -1.0e30
 
-    for _ in range(n_batches):
-        n_keys = int(archive_dev["n_keys"].copy_to_host()[0])
-        keys_host = archive_dev["keys"].copy_to_host()[:n_keys]
-        keys_host = keys_host[keys_host != sink]
-        if keys_host.size == 0:
-            break
-        assign = keys_host[rng.integers(0, keys_host.size, size=M)].astype(np.int32)
+    # Host-side survey state, refreshed only at each checkpoint: the selectable
+    # occupied keys, the fitness snapshot for the interval stats, and the best.
+    _n_keys = int(archive_dev["n_keys"].copy_to_host()[0])
+    host_keys = archive_dev["keys"][:_n_keys].copy_to_host()
+    host_keys = host_keys[host_keys != sink]
+    fit_prev = fit0
+    n_filled_prev = int(filled0.sum())
+    consec_below = 0
 
-        # Log-likelihood gate floor from the running best (off => -1e30).
+    def _floor_from(best):
         if logl_floor is not None:
-            floor = float(logl_floor)
-        elif logl_margin is not None:
-            floor = best_run - float(logl_margin)
-        else:
-            floor = -1.0e30
+            return float(logl_floor)
+        if logl_margin is not None:
+            return best - float(logl_margin)
+        return -1.0e30
 
-        before = archive_dev["fitness"].copy_to_host()[:n_niche]
-        walk_kernel[M, _CUDA_BLOCK_SIZE](
-            cuda.to_device(assign), archive_dev["state"],
-            ct.parent, ct.left_child, ct.right_child, ct.edge_len,
-            ct.node_order, ct.node_order_pos, ct.subtree_leaf_cnt,
-            ct.A, ct.B1, ct.B2, ct.B3, ct.rng_state,
-            ct.ref_len_by_node_1, ct.ref_len_by_node_2, ct.ref_len_by_node_3,
-            ct.d_ref_hashes_1, ct.d_ref_lengths_1,
-            ct.d_ref_hashes_2, ct.d_ref_lengths_2,
-            ct.d_ref_hashes_3, ct.d_ref_lengths_3,
-            ct.partials, ct.P_mat, ct.scratch, ct.scratch_log_scale,
-            ct.leaf_global_idx,
-            d_model_U, d_model_eigvals, d_model_inv_sqrt_pi, d_model_sqrt_pi,
-            d_freqs, d_weights,
-            d_A_inv, d_Mbary_inv, d_rhs_off, d_P3,
-            np.float64(ct.C1), np.float64(ct.C2), np.float64(ct.C3),
-            d_out_niche, d_out_fit, d_out_z, d_out_state,
-            np.int32(K), np.int32(n_leaves), np.int32(n_nodes),
-            np.int32(n_internal), np.int32(n_patterns), np.int32(n_ref),
-            np.float64(sigma_slide), np.float64(scale_width),
-            np.float64(grid_lo), np.float64(cell), np.int32(n_side),
-            np.int32(sink), np.float32(EMPTY_FITNESS), np.float64(floor),
-        )
+    batches_done = 0
+    while batches_done < n_batches:
+        if host_keys.size == 0:
+            break
+        # Launch a checkpoint interval of walk-and-place pairs back to back on the
+        # default stream, with the assigns for the whole interval uploaded once
+        # and the floor held fixed.  No host sync inside the interval, so the GPU
+        # runs the pairs without waiting on the host.
+        chunk = min(ARCHIVE_STREAM_CHECK, n_batches - batches_done)
+        assigns = host_keys[rng.integers(0, host_keys.size, size=(chunk, M))].astype(np.int32)
+        d_assigns = cuda.to_device(assigns)
+        floor = _floor_from(best_run)
+        for bi in range(chunk):
+            walk_kernel[M, _CUDA_BLOCK_SIZE](
+                d_assigns[bi], archive_dev["state"],
+                ct.parent, ct.left_child, ct.right_child, ct.edge_len,
+                ct.node_order, ct.node_order_pos, ct.subtree_leaf_cnt,
+                ct.A, ct.B1, ct.B2, ct.B3, ct.rng_state,
+                ct.ref_len_by_node_1, ct.ref_len_by_node_2, ct.ref_len_by_node_3,
+                ct.d_ref_hashes_1, ct.d_ref_lengths_1,
+                ct.d_ref_hashes_2, ct.d_ref_lengths_2,
+                ct.d_ref_hashes_3, ct.d_ref_lengths_3,
+                ct.partials, ct.P_mat, ct.scratch, ct.scratch_log_scale,
+                ct.leaf_global_idx,
+                d_model_U, d_model_eigvals, d_model_inv_sqrt_pi, d_model_sqrt_pi,
+                d_freqs, d_weights,
+                d_A_inv, d_Mbary_inv, d_rhs_off, d_P3,
+                np.float64(ct.C1), np.float64(ct.C2), np.float64(ct.C3),
+                d_out_niche, d_out_fit, d_out_z, d_out_state,
+                np.int32(K), np.int32(n_leaves), np.int32(n_nodes),
+                np.int32(n_internal), np.int32(n_patterns), np.int32(n_ref),
+                np.float64(sigma_slide), np.float64(scale_width),
+                np.float64(grid_lo), np.float64(cell), np.int32(n_side),
+                np.int32(sink), np.float32(EMPTY_FITNESS), np.float64(floor),
+            )
+            place_candidates(archive_dev, d_out_niche, d_out_fit, d_out_state)
+        batches_done += chunk
+        total = batches_done * n_per_batch
+
+        # Checkpoint: one sync and one fitness copy, then the interval stats,
+        # normalized per batch so the halt thresholds match the CPU survey.
         cuda.synchronize()
-        place_candidates(archive_dev, d_out_niche, d_out_fit, d_out_state)
-
-        after = archive_dev["fitness"].copy_to_host()[:n_niche]
-        total += n_per_batch
-        was_empty = before < -1.0e29
-        now_filled = after > -1.0e29
-        n_new = int(np.sum(was_empty & now_filled))
-        improved = (~was_empty) & now_filled
-        gain = float(np.sum(np.maximum(0.0, after[improved] - before[improved])))
-        batch_new.append(n_new)
-        batch_gain.append(gain)
-
-        filled_vals = after[now_filled]
+        fit = archive_dev["fitness"].copy_to_host()[:n_niche]
+        occ = fit > -1.0e29
+        n_filled = int(occ.sum())
+        filled_vals = fit[occ]
         best_run = max(best_run, float(filled_vals.max()))
         elite_range = float(filled_vals.max() - filled_vals.min()) or 1.0
-        cov, prec = _windowed_rates(batch_new, batch_gain, elite_range, gate_window,
-                                    int(now_filled.sum()))
-        history.append((total, int(now_filled.sum()), float(filled_vals.max()),
-                        cov, prec))
+        occ_prev = fit_prev > -1.0e29
+        n_new = n_filled - n_filled_prev
+        gain = float(np.sum(np.maximum(0.0, fit[occ_prev] - fit_prev[occ_prev])))
+        denom = chunk * max(n_filled, 1)
+        cov = n_new / denom
+        prec = gain / (denom * elite_range)
+        history.append((total, n_filled, float(filled_vals.max()), cov, prec))
 
-        if (converge and not force_full_run
-                and _survey_converged(cov, prec, coverage_eps, precision_eps)):
+        _n_keys = int(archive_dev["n_keys"].copy_to_host()[0])
+        host_keys = archive_dev["keys"][:_n_keys].copy_to_host()
+        host_keys = host_keys[host_keys != sink]
+        fit_prev = fit
+        n_filled_prev = n_filled
+
+        consec_below = (consec_below + 1
+                        if _survey_converged(cov, prec, coverage_eps, precision_eps)
+                        else 0)
+        if converge and not force_full_run and consec_below >= ARCHIVE_STREAM_HALT:
             converged = True
             halt_iter = total
             break

@@ -679,6 +679,18 @@ ARCHIVE_PRECISION_EPS: float = 1.0e-4   # halt when the mean per-niche refinemen
 # archive.  K stays a knob for a future dirty-path Felsenstein.
 ARCHIVE_WALK_M: int = 512         # device blocks (walkers) per batch
 ARCHIVE_WALK_K: int = 1           # unconditional steps per walker
+# Batches launched back-to-back between host checkpoints.  The GPU runs this many
+# walk-and-place pairs without a host sync, then one checkpoint copies the fitness
+# array, updates the stats and the running best, refreshes the selectable keys,
+# and tests the halt.  Larger keeps the GPU busier but coarsens the halt and lets
+# selection use slightly older keys.
+ARCHIVE_STREAM_CHECK: int = 8
+# The streaming survey halts after this many consecutive checkpoints whose
+# scale-invariant coverage and precision rates are both below threshold.  The
+# gated domain has a soft boundary that trickles niches, so a debounce over
+# consecutive quiet checkpoints is steadier than one long windowed average: a
+# lone spike resets it, a sustained lull fires it.
+ARCHIVE_STREAM_HALT: int = 5
 
 # Log-likelihood domain gate.  Exploration should map a region safely larger than
 # the usable one (good logL and acceptable out-of-plane residual z), then the

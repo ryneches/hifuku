@@ -1505,3 +1505,31 @@ Existing constants reused by the 2D path without modification: `GATE_CUM_FRAC`,
   it ran the full budget without halting.
 - **Tests:** the CPU and GPU convergence tests and the reliability tests pass at
   both the small (8-taxon, margin 15) and large domains.  1021 pass.
+
+## D-071 - Streaming/checkpointed GPU survey loop
+
+- **What:** `run_archive_gpu` launches `ARCHIVE_STREAM_CHECK` walk-and-place pairs
+  back to back on the default stream with no host sync inside the interval, the
+  interval's assigns uploaded once and the gate floor held fixed.  It then does
+  one checkpoint: a single sync, one fitness copy, the per-batch-normalized
+  interval stats, a refresh of the selectable keys and the running best, and the
+  halt test.  The packed-placement scratch (`niche_best`) is preallocated in the
+  archive dict and reused.  The halt is a debounce: it converges after
+  `ARCHIVE_STREAM_HALT` consecutive checkpoints whose coverage and precision rates
+  are both below threshold.
+- **Why:** a profile (nsys) showed the walk kernel is 94.6% of GPU time but about
+  60% of the loop wall was per-batch host bookkeeping (a sync and three ~640KB
+  D2H copies for keys and the before/after fitness).  Moving the bookkeeping to
+  periodic checkpoints lets the interval's kernels run back to back.  Reusing
+  `niche_best` removes a `cudaMalloc` per placement that synchronized the device.
+  A debounce halt is steadier than one long windowed average on the gated
+  domain's trickling soft boundary: a lone spike resets it, a sustained lull fires
+  it.
+- **Measured:** host round-trips in the loop drop about eightfold (per batch to
+  per checkpoint) and the interval kernels overlap.  The total wall improves
+  modestly, since the per-checkpoint fitness copy and host stats, plus the
+  one-time chain setup and the final tree reconstruction, still bound it.
+- **Correctness:** CPU/GPU parity, convergence, and gate tests pass at small and
+  large domains; `compute-sanitizer` memcheck and racecheck are clean on the
+  back-to-back buffer reuse.  New constants `ARCHIVE_STREAM_CHECK`,
+  `ARCHIVE_STREAM_HALT`.  1026 pass.

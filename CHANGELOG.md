@@ -101,6 +101,14 @@ describe only what is current.
   growth is negligible.  `ARCHIVE_COVERAGE_EPS` and `ARCHIVE_PRECISION_EPS` are
   recalibrated to the relative scale.
 
+- The GPU survey runs as a streaming, checkpointed loop.  It launches
+  `ARCHIVE_STREAM_CHECK` walk-and-place pairs back to back on the default stream
+  with no host sync inside the interval, then does one checkpoint (sync, fitness
+  copy, stats, key and best refresh, halt test), cutting the loop's host
+  round-trips about eightfold.  The packed-placement scratch is reused rather than
+  reallocated each placement.  The halt debounces over consecutive quiet
+  checkpoints.  New constants `ARCHIVE_STREAM_CHECK`, `ARCHIVE_STREAM_HALT`.
+
 ## [0.19.0] - 2026-07-29
 
 The cartographic redesign (Phase 8). The elevation of the map is the measured alignment

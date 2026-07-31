@@ -92,13 +92,16 @@ def new_device_archive(n_niche: int, state_dim: int):
     """Allocate an empty device archive.
 
     Returns a dict of device arrays: ``fitness`` (float32, EMPTY_FITNESS),
-    ``state`` (float32, zeros), ``keys`` (int32), and ``n_keys`` (int32 scalar).
+    ``state`` (float32, zeros), ``keys`` (int32), ``n_keys`` (int32 scalar), and
+    ``niche_best`` (uint64 scratch for the packed reduction, reused each place).
     """
     fitness = cuda.to_device(np.full(n_niche, EMPTY_FITNESS, dtype=np.float32))
     state = cuda.to_device(np.zeros((n_niche, state_dim), dtype=np.float32))
     keys = cuda.to_device(np.full(n_niche, -1, dtype=np.int32))
     n_keys = cuda.to_device(np.zeros(1, dtype=np.int32))
-    return {"fitness": fitness, "state": state, "keys": keys, "n_keys": n_keys}
+    niche_best = cuda.device_array(n_niche, dtype=np.uint64)
+    return {"fitness": fitness, "state": state, "keys": keys, "n_keys": n_keys,
+            "niche_best": niche_best}
 
 
 def place_candidates(archive: dict, cand_niche, cand_fit, cand_state) -> None:
@@ -118,7 +121,7 @@ def place_candidates(archive: dict, cand_niche, cand_fit, cand_state) -> None:
     fitness = archive["fitness"]
     n_niche = fitness.size
     n_cand = cand_niche.size
-    niche_best = cuda.device_array(n_niche, dtype=np.uint64)
+    niche_best = archive["niche_best"]   # reused scratch; no per-call allocation
 
     _init_niche_best[_grid(n_niche), _THREADS](fitness, niche_best)
     _reduce_winners[_grid(n_cand), _THREADS](cand_niche, cand_fit, niche_best)
