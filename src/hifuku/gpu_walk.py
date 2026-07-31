@@ -981,7 +981,7 @@ def run_archive_gpu(
     final_fit = archive_dev["fitness"].copy_to_host()[:n_niche]
     final_state = archive_dev["state"].copy_to_host()[:n_niche]
     leaf_names = list(canon)
-    archive = EliteArchive(cell=cell, origin=origin)
+    archive = EliteArchive(cell=cell, origin=origin, anchors=triangle)
     at_edge = False
     for idx in np.nonzero(final_fit > -1.0e29)[0]:
         ci, cj = int(idx) // n_side, int(idx) % n_side

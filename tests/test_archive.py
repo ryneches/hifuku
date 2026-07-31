@@ -128,6 +128,17 @@ class TestAccessors:
         cx, cy, logL, _ = a.points("cartesian", anchors=self._TRI)
         assert np.allclose(r, np.column_stack([cx, cy, logL]))
 
+    def test_stored_anchors_default(self):
+        a = self._archive()
+        a.anchors = self._TRI
+        # cartesian accessors work with no anchors argument, using the stored ones
+        xs, ys, _, _ = a.points("cartesian")
+        ex, ey, _, _ = a.points("cartesian", anchors=self._TRI)
+        assert np.allclose(xs, ex) and np.allclose(ys, ey)
+        assert a.records("cartesian").shape == (3, 3)
+        assert a.surface(n=20, coords="cartesian")[0].shape == (20, 20)
+        assert {"x", "y"} <= set(a.frame().columns)
+
     def test_surface_barycentric(self):
         X, Y, Z = self._archive().surface(n=40)
         assert X.shape == Y.shape == Z.shape == (40, 40)
@@ -158,6 +169,10 @@ class TestRunArchive:
 
     def test_best_logL_finite(self, geneA_result):
         assert np.isfinite(geneA_result.archive.best_logL())
+
+    def test_archive_carries_anchors(self, synthetic_setup, geneA_result):
+        # The survey stores the triangle it was built against.
+        assert geneA_result.archive.anchors is synthetic_setup["triangle"]
 
     def test_coverage_monotone(self, geneA_result):
         n_filled = geneA_result.history[:, 1]

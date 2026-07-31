@@ -154,6 +154,9 @@ class TestRunArchiveGpu:
     def test_best_finite(self, gpu_result):
         assert np.isfinite(gpu_result.archive.best_logL())
 
+    def test_archive_carries_anchors(self, setup, gpu_result):
+        assert gpu_result.archive.anchors is setup["triangle"]
+
     def test_coverage_monotone(self, gpu_result):
         assert np.all(np.diff(gpu_result.history[:, 1]) >= 0)
 

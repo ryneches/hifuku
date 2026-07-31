@@ -86,10 +86,12 @@ describe only what is current.
   elevation-records array for `tricontourf` and the like, a pandas or polars
   dataframe, and `(X, Y, Z)` meshgrids for `contourf`/`pcolormesh`/`plot_surface`,
   in barycentric or Cartesian
-  coordinates.  Shepard interpolation moves to `utils.shepard_grid` (with
-  `density_radius`), a standalone utility.  The image-rendering module
-  `archive_render.py` is removed: hifuku returns arrays and dataframes and leaves
-  plotting to the caller.
+  coordinates.  The archive carries the anchor triangle it was built with (its
+  `anchors` field), so the Cartesian accessors need no `anchors` argument and a
+  later re-anchoring step can stitch archives on different anchor planes.  Shepard
+  interpolation moves to `utils.shepard_grid` (with `density_radius`), a standalone
+  utility.  The image-rendering module `archive_render.py` is removed: hifuku
+  returns arrays and dataframes and leaves plotting to the caller.
 
 - The elite-survey auto-halt is now scale-invariant.  Coverage is the fractional
   growth of the filled set per batch and precision is the mean per-niche elite

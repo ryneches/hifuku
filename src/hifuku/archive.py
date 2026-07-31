@@ -65,10 +65,16 @@ class EliteArchive:
     ``(i, j)`` from ``origin``.  The grid has no window: any chart point has a
     niche.  Exploration is bounded by the log-likelihood gate in the survey, not
     by the grid, and the filled niches form the map's footprint.
+
+    ``anchors`` is the ``AnchorTriangle`` the archive was built against, if known.
+    The accessors fall back to it when their ``anchors`` argument is omitted, and
+    a later re-anchoring step can use it to stitch archives on different anchor
+    planes into one frame.
     """
 
     cell: float = ARCHIVE_CELL
     origin: float = 0.0
+    anchors: object = field(default=None, repr=False)  # the AnchorTriangle used
     elites: dict = field(default_factory=dict)   # (i, j) -> Elite
     keys: list = field(default_factory=list)     # occupied niches, insertion order
 
@@ -140,10 +146,13 @@ class EliteArchive:
         """Scattered elite points as ``(x, y, logL, z)`` arrays.
 
         ``coords="barycentric"`` returns the niche centers ``(lam1, lam2)``;
-        ``coords="cartesian"`` maps them through the anchor triangle (which
-        ``anchors`` must supply) into the Euclidean CBS plane.
+        ``coords="cartesian"`` maps them through the anchor triangle into the
+        Euclidean CBS plane.  ``anchors`` defaults to the archive's stored
+        ``anchors``; a cartesian request with neither is an error.
         """
         from hifuku.utils import barycentric_to_cartesian
+        if anchors is None:
+            anchors = self.anchors
         keys = list(self.elites)
         lam1 = np.array([self.origin + (k[0] + 0.5) * self.cell for k in keys])
         lam2 = np.array([self.origin + (k[1] + 0.5) * self.cell for k in keys])
@@ -174,9 +183,12 @@ class EliteArchive:
     def frame(self, anchors=None, backend: str = "pandas"):
         """Tidy dataframe of the elites (niche indices, coordinates, logL, z).
 
-        Includes Cartesian ``x``, ``y`` columns when ``anchors`` is given.
+        Includes Cartesian ``x``, ``y`` columns when ``anchors`` is given or the
+        archive has stored ``anchors``.
         """
         from hifuku.utils import elite_frame
+        if anchors is None:
+            anchors = self.anchors
         return elite_frame(self, anchors=anchors, backend=backend)
 
     def surface(self, n: int = 200, coords: str = "barycentric",
@@ -364,7 +376,7 @@ def run_archive(
         raise ValueError("pass logl_margin or logl_floor, not both")
     anchors = (r1, r2, r3)
     rng = np.random.default_rng(seed)
-    archive = EliteArchive(cell=cell, origin=origin)
+    archive = EliteArchive(cell=cell, origin=origin, anchors=triangle)
 
     def _floor():
         """Current log-likelihood gate floor, or -inf when the gate is off."""
