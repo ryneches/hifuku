@@ -115,6 +115,19 @@ class TestAccessors:
         assert isinstance(df, pd.DataFrame)
         assert {"lam1", "lam2", "logL", "z", "x", "y"} <= set(df.columns)
 
+    def test_records_barycentric(self):
+        a = self._archive()
+        r = a.records()
+        assert r.shape == (3, 3)
+        c1, c2, logL, _ = a.points("barycentric")
+        assert np.allclose(r, np.column_stack([c1, c2, logL]))
+
+    def test_records_cartesian(self):
+        a = self._archive()
+        r = a.records("cartesian", anchors=self._TRI)
+        cx, cy, logL, _ = a.points("cartesian", anchors=self._TRI)
+        assert np.allclose(r, np.column_stack([cx, cy, logL]))
+
     def test_surface_barycentric(self):
         X, Y, Z = self._archive().surface(n=40)
         assert X.shape == Y.shape == Z.shape == (40, 40)

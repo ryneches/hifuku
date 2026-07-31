@@ -158,6 +158,19 @@ class EliteArchive:
             return x, y, logL, z
         raise ValueError(f"coords must be 'barycentric' or 'cartesian', got {coords!r}")
 
+    def records(self, coords: str = "barycentric", anchors=None) -> np.ndarray:
+        """Scattered elevation records as an ``(N, 3)`` array.
+
+        Each row is one elite ``(coord1, coord2, logL)``, in barycentric
+        ``(lam1, lam2, logL)`` or Cartesian ``(x, y, logL)`` coordinates per
+        ``coords``.  Unlike :meth:`surface`, this does no interpolation; it hands
+        the raw scattered records to a plotting utility that triangulates them,
+        for example ``ax.tricontourf(*archive.records(coords="cartesian",
+        anchors=tri).T)``.
+        """
+        c1, c2, logL, _z = self.points(coords=coords, anchors=anchors)
+        return np.column_stack([c1, c2, logL])
+
     def frame(self, anchors=None, backend: str = "pandas"):
         """Tidy dataframe of the elites (niche indices, coordinates, logL, z).
 
