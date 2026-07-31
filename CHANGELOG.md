@@ -90,6 +90,14 @@ describe only what is current.
   `archive_render.py` is removed: hifuku returns arrays and dataframes and leaves
   plotting to the caller.
 
+- The elite-survey auto-halt is now scale-invariant.  Coverage is the fractional
+  growth of the filled set per batch and precision is the mean per-niche elite
+  gain per batch as a fraction of the range, so the halt settles whether the
+  domain is tens or tens of thousands of niches.  On the log-likelihood-gated
+  grid the survey stopped returning "not converged" and now halts once the domain
+  growth is negligible.  `ARCHIVE_COVERAGE_EPS` and `ARCHIVE_PRECISION_EPS` are
+  recalibrated to the relative scale.
+
 ## [0.19.0] - 2026-07-29
 
 The cartographic redesign (Phase 8). The elevation of the map is the measured alignment

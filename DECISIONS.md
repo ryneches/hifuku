@@ -1485,3 +1485,23 @@ Existing constants reused by the 2D path without modification: `GATE_CUM_FRAC`,
   constancy, boundedness, blank beyond support, `z` down-weight, empty) and
   `test_archive.py::TestAccessors` (points in both frames, cartesian needs
   anchors, frame, contour grid in both frames, empty raises).  1021 pass.
+
+## D-070 - Scale-invariant halt for the log-likelihood-gated survey
+
+- **What:** the discovery-saturation halt now uses scale-invariant rates.
+  Coverage is the fractional growth of the filled set per batch (new niches
+  divided by the filled count); precision is the mean per-niche elite gain per
+  batch as a fraction of the elite range.  Both divide by the filled count, so
+  they settle toward zero on any domain size.  ``ARCHIVE_COVERAGE_EPS`` and
+  ``ARCHIVE_PRECISION_EPS`` are recalibrated to the relative scale (2e-4, 1e-4).
+- **Why:** the absolute new-niches-per-batch rate was calibrated for the old
+  rectangular box (about 130 niches).  On the unbounded log-likelihood-gated grid
+  (cell 0.02, margin 100, about 15000 niches) the domain has a long soft boundary
+  that trickles new niches indefinitely, so the absolute rate plateaued above the
+  threshold and the survey never halted (halt_iter -1).  A fractional rate settles
+  regardless of domain size, so one pair of thresholds fits any cell and margin.
+- **Measured:** on geneA (12 taxa, cell 0.02) the survey now halts at about 894k
+  variations with 10590 niches, the peak long since found at -4709.1, where before
+  it ran the full budget without halting.
+- **Tests:** the CPU and GPU convergence tests and the reliability tests pass at
+  both the small (8-taxon, margin 15) and large domains.  1021 pass.

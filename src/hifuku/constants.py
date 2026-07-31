@@ -661,8 +661,12 @@ ARCHIVE_N_ITERS: int = 60000   # survey budget cap (variations); the auto-halt u
 # loose threshold because within-niche refinement never fully stops.
 ARCHIVE_BATCH: int = 500          # variations per convergence batch
 ARCHIVE_GATE_WINDOW: int = 10     # trailing window (batches) for the rates
-ARCHIVE_COVERAGE_EPS: float = 0.5   # halt when windowed new niches per batch is below this
-ARCHIVE_PRECISION_EPS: float = 0.25 # halt when windowed gain / range per batch is below this
+# Halt thresholds on the scale-invariant rates (see archive._windowed_rates): the
+# fractional growth of the filled set per batch, and the mean per-niche elite gain
+# per batch as a fraction of the elite range.  Dividing by the filled count makes
+# these independent of the domain size, so one pair fits any cell and margin.
+ARCHIVE_COVERAGE_EPS: float = 2.0e-4    # halt when the domain grows < 0.02% per batch
+ARCHIVE_PRECISION_EPS: float = 1.0e-4   # halt when the mean per-niche refinement is tiny
 
 # GPU survey worker geometry.  Each batch runs ARCHIVE_WALK_M device blocks (one
 # per worker), each an unconditional walk of ARCHIVE_WALK_K steps, so a batch is

@@ -194,9 +194,10 @@ class ArchiveResult:
 
     ``history`` has one row per batch of
     ``(iteration, n_filled, best_logL, coverage_rate, precision_rate)``.  The two
-    rates are the trailing-window new niches per batch and the trailing-window
-    elite gain per batch as a fraction of the elite range.  They are NaN until a
-    full window of batches has run.
+    rates are scale-invariant (see ``_windowed_rates``): the fractional growth of
+    the filled set per batch and the mean per-niche elite gain per batch as a
+    fraction of the elite range.  They are NaN until a full window of batches has
+    run.
     """
 
     archive: EliteArchive
@@ -205,17 +206,21 @@ class ArchiveResult:
     halt_iter: int = -1
 
 
-def _windowed_rates(batch_new, batch_gain, elite_range, gate_window):
+def _windowed_rates(batch_new, batch_gain, elite_range, gate_window, n_filled):
     """Trailing-window coverage and precision rates for the discovery-saturation
-    halt.  ``coverage`` is new niches per batch; ``precision`` is elite gain per
-    batch as a fraction of the elite range.  Both are NaN until a full window of
-    ``gate_window`` batches exists.  Shared by the CPU and GPU surveys so the halt
-    reads one implementation.
+    halt, both scale-invariant in the domain size.  ``coverage`` is the fractional
+    growth of the filled set per batch (new niches per batch divided by the filled
+    count); ``precision`` is the mean per-niche elite gain per batch as a fraction
+    of the elite range.  Dividing by ``n_filled`` makes the rates settle toward
+    zero whether the domain is tens or tens of thousands of niches, so one pair of
+    thresholds fits any cell size and gate margin.  Both are NaN until a full
+    window of ``gate_window`` batches exists.  Shared by the CPU and GPU surveys.
     """
-    if len(batch_new) < gate_window:
+    if len(batch_new) < gate_window or n_filled == 0:
         return float("nan"), float("nan")
-    coverage_rate = sum(batch_new[-gate_window:]) / gate_window
-    precision_rate = sum(batch_gain[-gate_window:]) / (gate_window * elite_range)
+    denom = gate_window * n_filled
+    coverage_rate = sum(batch_new[-gate_window:]) / denom
+    precision_rate = sum(batch_gain[-gate_window:]) / (denom * elite_range)
     return coverage_rate, precision_rate
 
 
@@ -409,7 +414,7 @@ def run_archive(
         vals = [e.logL for e in archive.elites.values()]
         elite_range = (max(vals) - min(vals)) or 1.0
         coverage_rate, precision_rate = _windowed_rates(
-            batch_new, batch_gain, elite_range, gate_window)
+            batch_new, batch_gain, elite_range, gate_window, archive.n_filled)
         history.append((total, archive.n_filled, archive.best_logL(),
                         coverage_rate, precision_rate))
 

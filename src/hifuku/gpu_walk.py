@@ -966,7 +966,8 @@ def run_archive_gpu(
         filled_vals = after[now_filled]
         best_run = max(best_run, float(filled_vals.max()))
         elite_range = float(filled_vals.max() - filled_vals.min()) or 1.0
-        cov, prec = _windowed_rates(batch_new, batch_gain, elite_range, gate_window)
+        cov, prec = _windowed_rates(batch_new, batch_gain, elite_range, gate_window,
+                                    int(now_filled.sum()))
         history.append((total, int(now_filled.sum()), float(filled_vals.max()),
                         cov, prec))
 
