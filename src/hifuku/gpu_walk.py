@@ -76,7 +76,7 @@ from hifuku.constants import (
 )
 from hifuku.gpu_archive import EMPTY_FITNESS, new_device_archive, place_candidates
 from hifuku.pruning import log_likelihood
-from hifuku.tree_io import HifukuTree, read_tree
+from hifuku.tree_io import HifukuTree
 
 _RESCALE_THRESHOLD_F32 = numba.float32(_RESCALE_THRESHOLD)
 
@@ -632,20 +632,29 @@ def _relabel_to(tree, canon_names, taxon_table):
 
 
 def _tree_from_state(state, leaf_names, n_nodes, n_leaves, taxon_table):
-    """Rebuild a HifukuTree from a flat state via a Newick round-trip (which
-    restores the canonical quarimo layout)."""
+    """Rebuild a HifukuTree from a flat state.
+
+    Unpacks the topology and branch-length arrays into a HifukuTree, sets
+    ``node_order`` from ``compute_node_order`` (which reads the topology, so any
+    valid index order works), and fills ``global_leaf_indices`` from the taxon
+    table.
+    """
     parent = np.rint(state[0 * n_nodes:1 * n_nodes]).astype(np.int32)
     lc = np.rint(state[1 * n_nodes:2 * n_nodes]).astype(np.int32)
     rc = np.rint(state[2 * n_nodes:3 * n_nodes]).astype(np.int32)
     edge = state[3 * n_nodes:4 * n_nodes].astype(np.float64)
-    root = n_nodes - 1
-    edge[root] = np.nan
+    edge[n_nodes - 1] = np.nan
     names = [leaf_names[i] if i < n_leaves else "" for i in range(n_nodes)]
-    raw = HifukuTree(
+    tree = HifukuTree(
         parent=parent, left_child=lc, right_child=rc, edge_len=edge,
-        names=names, n_nodes=n_nodes, n_leaves=n_leaves, root=root,
+        names=names, n_nodes=n_nodes, n_leaves=n_leaves, root=n_nodes - 1,
     )
-    return read_tree(raw.as_newick(), taxon_table, from_string=True)
+    tree.node_order = tree.compute_node_order()
+    glidx = np.full(n_nodes, -1, dtype=np.int32)
+    for i in range(n_leaves):
+        glidx[i] = taxon_table.index_of(names[i])
+    tree.global_leaf_indices = glidx
+    return tree
 
 
 def _z_from_state(state, n_nodes, C1, C2, C3, triangle):
