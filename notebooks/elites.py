@@ -227,36 +227,31 @@ def _(
 
 
 @app.cell
-def _(archives, ml_trees, polars):
-    _rows = []
-    for _gene, _a in archives.items():
-        _x, _y, _z = _a.locate(ml_trees[_gene], coords="cartesian")
-        _rows.append({"gene": _gene, "x": _x, "y": _y, "z": _z})
-    polars.DataFrame(_rows)
-    return
-
-
-@app.cell
-def _(archives):
+def _(archives, ml_trees, plt):
     import scipy.ndimage as ndimage
     import polars
     import seaborn
 
-    data = []
-    for gene,a in archives.items() :
+    _fig, _ax = plt.subplots( 1,1 )
 
-        data.append( polars.DataFrame( a.records( coords='cartesian' ),
-                                       schema=['x','y','logL'] ).with_columns( polars.lit(gene).alias("gene") ) )
+    _fig.set_size_inches( 6, 6 )
 
+    _rows = []
+    _data = []
+    for _gene,_a in archives.items() :
 
-
+        _data.append( polars.DataFrame( _a.records( coords='cartesian' ),
+                                        schema=['x','y','logL'] ).with_columns( polars.lit(_gene).alias("gene") ) )
     
-    
-    df = polars.concat( data, how="vertical" )
-    seaborn.kdeplot( data=df, x='x', y='y', hue='gene' )
+        _x, _y, _z = _a.locate(ml_trees[_gene], coords="cartesian")
+        _rows.append({"gene": _gene, "x": _x, "y": _y, "z": _z})
 
-    #plt.contourf( ndimage.gaussian_filter( archives['geneC'].elevation_grid().data, sigma=2.0, order=0), 20 )
-    return (polars,)
+    seaborn.kdeplot( data=polars.concat( _data,
+                                         how="vertical" ),
+                     x='x', y='y', hue='gene', ax=_ax )
+    seaborn.scatterplot( data=polars.DataFrame(_rows),
+                         x='x', y='y', ax=_ax )
+    return
 
 
 @app.cell
