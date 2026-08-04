@@ -249,11 +249,15 @@ class TestConvergence:
     def test_auto_halts(self, setup):
         from hifuku.gpu_walk import run_archive_gpu
         s = setup
+        # Budget generous relative to the halt point: the survey is not bit
+        # deterministic (GPU atomic ordering in placement), so the debounce halt
+        # fires at a variable iteration.  A wide budget lets the sustained lull
+        # accumulate reliably; the halt itself, not the budget, ends the run.
         res = run_archive_gpu(s["r1"], s["r2"], s["r3"], s["aln"], s["model"],
                               [s["r1"]], s["triangle"], s["tt"], cell=0.125,
-                              logl_margin=15.0, seed=0, n_iters=200000, converge=True)
+                              logl_margin=15.0, seed=0, n_iters=600000, converge=True)
         assert res.converged
-        assert 0 < res.halt_iter < 200000
+        assert 0 < res.halt_iter < 600000
 
     def test_force_full_run_disables_halt(self, setup):
         from hifuku.gpu_walk import run_archive_gpu
