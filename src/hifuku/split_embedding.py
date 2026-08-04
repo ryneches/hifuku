@@ -230,6 +230,22 @@ def init_ref_len_by_node(tree: HifukuTree, ref: SplitRef) -> np.ndarray:
     return out
 
 
+def compute_shared(tree: HifukuTree, ref: SplitRef) -> int:
+    """Count the tree's splits that are also in the reference.
+
+    Counts the non-root nodes v of ``tree`` whose clade hash is found in ``ref``,
+    reusing the same lookup as ``init_ref_len_by_node``.  Leaf splits match for
+    any tree on the same taxa, so they cancel out of the Robinson-Foulds count
+    derived from this: RF = (n1 - 1) + (n2 - 1) - 2 * shared.
+    """
+    shared = 0
+    for v in range(tree.n_nodes - 1):
+        h = np.uint64(clade_hash(tree, v))
+        if _host_lookup(h, ref.ref_hashes) >= 0:
+            shared += 1
+    return shared
+
+
 def compute_A(tree: HifukuTree) -> float:
     """A = sum(edge_len[v]^2) for all non-root nodes v."""
     A = 0.0

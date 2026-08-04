@@ -405,6 +405,21 @@ DEFAULT_N_PARTICLES : int = 256
     Used in: kernel_particle.py, surface.py.
 
 ---------------------------------------------------------------------
+Tree metric (generalized branch score)
+---------------------------------------------------------------------
+
+METRIC_ALPHA : float = 0.0
+    Topology weight of the generalized branch score, in branch-length units.
+    The tree distance is d = sqrt(CBS^2 + METRIC_ALPHA^2 * RF), where CBS is the
+    clade branch score and RF is the Robinson-Foulds count of splits that differ
+    between the two trees.  METRIC_ALPHA is the metric cost of one topology flip,
+    in substitutions per site.  METRIC_ALPHA = 0 recovers the pure clade branch
+    score.  A larger value weights topological difference more heavily relative
+    to branch-length difference.
+    Used in: anchor_triangle.py.
+    Ref: kuhner1994branch (branch score), robinson1981rf (topological distance).
+
+---------------------------------------------------------------------
 2D CV: anchor validation thresholds
 ---------------------------------------------------------------------
 
@@ -761,6 +776,9 @@ _S_MAX_PROBE_FACTOR: float = 3.0
 # ---- 2D CV: kernel particle bias surface ----
 BIAS_MEMBRANE_TENSION: float = 2.0
 DEFAULT_N_PARTICLES: int = 256
+
+# ---- Tree metric (generalized branch score) ----
+METRIC_ALPHA: float = 0.0
 
 # ---- 2D CV: anchor validation thresholds ----
 B_FRAC_THRESHOLD: float = 0.35

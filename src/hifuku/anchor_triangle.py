@@ -37,43 +37,56 @@ from typing import Protocol, runtime_checkable
 import numpy as np
 
 from hifuku.tree_io import HifukuTree
-from hifuku.constants import B_FRAC_THRESHOLD, ANCHOR_Q_MIN
+from hifuku.constants import B_FRAC_THRESHOLD, ANCHOR_Q_MIN, METRIC_ALPHA
 from hifuku.split_embedding import (
     build_split_ref,
     init_ref_len_by_node,
     compute_A,
     compute_B,
-    cv_from_scalars,
+    compute_shared,
 )
 
 
 # ---------------------------------------------------------------------------
 # Part 1 - CBS distance and quality (private implementation detail)
 
-def _cbs_dist_quality(t1: HifukuTree, t2: HifukuTree) -> tuple[float, float]:
+def _cbs_dist_quality(
+    t1: HifukuTree, t2: HifukuTree, alpha: float = METRIC_ALPHA
+) -> tuple[float, float]:
     """
-    Compute the CBS distance and metric quality (B_frac) between two trees.
+    Compute the generalized branch-score distance and quality between two trees.
 
-    This is the CBS implementation of the TreeMetric contract (formalized in
-    Part 2 as the CBSMetric class).  Both trees must have ``global_leaf_indices``
-    set and share the same global taxon namespace.
+    The distance is d = sqrt(CBS^2 + alpha^2 * RF), where CBS^2 = A - 2B + C is
+    the clade branch score and RF is the Robinson-Foulds count of splits present
+    in exactly one tree.  ``alpha`` (branch-length units) weights a topology flip
+    against branch-length difference; ``alpha = 0`` gives the pure clade branch
+    score.  Both trees must have ``global_leaf_indices`` set and share the same
+    global taxon namespace.
 
     Returns
     -------
     (distance, quality) : (float, float)
-        ``distance`` = s = sqrt(A - 2B + C), the split branch score.
-        ``quality`` = B_frac = 2B / (A + C), in [0, 1].  Near 0 = metric
-        saturation (the CBS metric has lost resolution for this pair; distinct
+        ``distance`` = d >= 0, the generalized branch-score distance.
+        ``quality`` = B_frac = 2B / (A + C), in [0, 1].  Near 0 = length-metric
+        saturation (the branch-score has lost resolution for this pair; distinct
         from substitution saturation).  Near 1 = the two trees are similar.
 
-    Ref: kuhner1994branch (split branch score distance, B_frac quality score).
+    Ref: kuhner1994branch (branch score, B_frac), robinson1981rf (RF distance).
     """
     ref = build_split_ref(t2)
     ref_len = init_ref_len_by_node(t1, ref)
     A = compute_A(t1)
     B = compute_B(t1, ref_len)
     C = ref.C
-    s = cv_from_scalars(A, B, C)
+    cbs_sq = A - 2.0 * B + C
+    if cbs_sq < 0.0:
+        cbs_sq = 0.0
+    if alpha > 0.0:
+        shared = compute_shared(t1, ref)
+        rf = (t1.n_nodes - 1) + (ref.n_nodes - 1) - 2 * shared
+        s = math.sqrt(cbs_sq + alpha * alpha * rf)
+    else:
+        s = math.sqrt(cbs_sq)
     AC = A + C
     b_frac = (2.0 * B / AC) if AC > 0.0 else 1.0
     return float(s), float(b_frac)
@@ -383,23 +396,28 @@ class TreeMetric(Protocol):
         ...
 
 
+@dataclass
 class CBSMetric:
     """
-    CBS (split branch score) implementation of the TreeMetric protocol.
+    Generalized branch-score implementation of the TreeMetric protocol.
 
-    ``distance`` = s = sqrt(A - 2B + C_ref), the Kuhner-Felsenstein (1994)
-    branch score distance between two trees.
+    ``distance`` = d = sqrt(CBS^2 + alpha^2 * RF): the Kuhner-Felsenstein (1994)
+    clade branch score combined with the Robinson-Foulds topological distance.
+    ``alpha`` (branch-length units) is the metric cost of one topology flip;
+    ``alpha = 0`` gives the pure clade branch score.
     ``quality`` = B_frac = 2B / (A + C_ref) in [0, 1]; the fraction of the
-    branch-length product mass shared between the two trees.  Near 0 = metric
+    branch-length product mass shared between the two trees.  Near 0 = length
     saturation; near 1 = similar trees.
 
-    Ref: kuhner1994branch.
+    Ref: kuhner1994branch, robinson1981rf.
     """
+
+    alpha: float = METRIC_ALPHA
 
     def __call__(
         self, t1: HifukuTree, t2: HifukuTree
     ) -> tuple[float, float]:
-        return _cbs_dist_quality(t1, t2)
+        return _cbs_dist_quality(t1, t2, self.alpha)
 
 
 # ---------------------------------------------------------------------------

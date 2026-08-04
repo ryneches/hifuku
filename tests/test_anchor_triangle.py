@@ -472,3 +472,81 @@ class TestCBSMetric:
         s, q = CBSMetric()(t1, t2)
         assert s > 0.0
         assert 0.0 < q <= 1.0
+
+
+class TestGeneralizedCBS:
+    """d = sqrt(CBS^2 + alpha^2 * RF): topology term decoupled from length."""
+
+    def test_alpha_zero_is_pure_cbs(self):
+        from hifuku.split_embedding import (
+            build_split_ref, init_ref_len_by_node, compute_A, compute_B, cv_from_scalars,
+        )
+        t1, t2, _ = _three_trees()
+        ref = build_split_ref(t2)
+        A = compute_A(t1)
+        B = compute_B(t1, init_ref_len_by_node(t1, ref))
+        cbs = cv_from_scalars(A, B, ref.C)
+        assert _cbs_dist_quality(t1, t2, alpha=0.0)[0] == pytest.approx(cbs, rel=1e-8)
+
+    def test_same_topology_is_alpha_invariant(self):
+        # Same topology, different branch lengths: RF = 0, so alpha cannot move it.
+        tt = TaxonTable()
+        ta = _make_tree("((A:0.1,B:0.1):0.05,(C:0.1,D:0.1):0.05);", tt)
+        tb = _make_tree("((A:0.3,B:0.2):0.10,(C:0.15,D:0.25):0.07);", tt)
+        d0 = _cbs_dist_quality(ta, tb, alpha=0.0)[0]
+        d5 = _cbs_dist_quality(ta, tb, alpha=5.0)[0]
+        assert d0 > 0.0                       # the branch lengths differ
+        assert d5 == pytest.approx(d0, rel=1e-8)
+
+    def test_topology_flip_adds_alpha2_rf(self):
+        from hifuku.split_embedding import build_split_ref, compute_shared
+        t1, t2, _ = _three_trees()            # differ by one NNI, equal lengths
+        ref = build_split_ref(t2)
+        shared = compute_shared(t1, ref)
+        rf = (t1.n_nodes - 1) + (t2.n_nodes - 1) - 2 * shared
+        # Clade-based (rooted) count: the two clades {A,B},{C,D} both differ from
+        # {A,C},{B,D}, so the clade symmetric difference is 4 (RF reuses CBS's clades).
+        assert rf == 4
+        d0 = _cbs_dist_quality(t1, t2, alpha=0.0)[0]
+        alpha = 0.3
+        dA = _cbs_dist_quality(t1, t2, alpha=alpha)[0]
+        assert dA * dA == pytest.approx(d0 * d0 + alpha * alpha * rf, rel=1e-6)
+
+    def test_shared_self_is_every_split(self):
+        from hifuku.split_embedding import build_split_ref, compute_shared
+        t1, _, _ = _three_trees()
+        ref = build_split_ref(t1)
+        assert compute_shared(t1, ref) == t1.n_nodes - 1
+        assert _cbs_dist_quality(t1, t1, alpha=2.0)[0] == pytest.approx(0.0, abs=1e-6)
+
+    def test_alpha_never_decreases_distance(self):
+        t1, t2, _ = _three_trees()
+        d0 = _cbs_dist_quality(t1, t2, alpha=0.0)[0]
+        dA = _cbs_dist_quality(t1, t2, alpha=0.5)[0]
+        assert dA >= d0
+
+    def test_cbsmetric_carries_alpha(self):
+        t1, t2, _ = _three_trees()
+        assert CBSMetric().alpha == 0.0
+        got = CBSMetric(alpha=0.4)(t1, t2)[0]
+        assert got == pytest.approx(_cbs_dist_quality(t1, t2, 0.4)[0], rel=1e-8)
+
+
+class TestRootInvariance:
+    """Gate for PLAN_UNROOTED.md: the metric must not depend on the arbitrary root."""
+
+    @pytest.mark.xfail(strict=True,
+                       reason="clade-based metric is root-dependent; unrooted fix pending "
+                              "(PLAN_UNROOTED.md phases 2-3)")
+    def test_metric_is_root_invariant(self):
+        # Two rootings of ONE unrooted 4-taxon tree with identical unrooted branch
+        # lengths (A,B,C,D pendants 0.1, internal edge 0.2).  Rooting on the
+        # internal edge splits it 0.1+0.1; rooting on A's pendant splits it
+        # 0.05+0.05.  A correct unrooted metric gives distance 0 either way.
+        tt = TaxonTable()
+        r_internal = _make_tree("((A:0.1,B:0.1):0.1,(C:0.1,D:0.1):0.1);", tt)
+        r_pendant = _make_tree("(A:0.05,(B:0.1,(C:0.1,D:0.1):0.2):0.05);", tt)
+        d_len = _cbs_dist_quality(r_internal, r_pendant, alpha=0.0)[0]
+        d_gen = _cbs_dist_quality(r_internal, r_pendant, alpha=0.5)[0]
+        assert d_len == pytest.approx(0.0, abs=1e-4)   # length root-invariance
+        assert d_gen == pytest.approx(0.0, abs=1e-4)   # topology root-invariance (RF=0)
