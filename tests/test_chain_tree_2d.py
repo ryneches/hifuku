@@ -251,7 +251,7 @@ class TestChainTrees2DInit:
         assert self.ct.n_internal == 3
 
     def test_n_ref(self):
-        assert self.ct.n_ref == self.ct.n_nodes - 1
+        assert self.ct.n_ref == self.ct.n_nodes - 2   # merged: one per unrooted split
 
     def test_C1_matches_split_ref(self):
         sr = build_split_ref(self.a1)

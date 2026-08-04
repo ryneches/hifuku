@@ -478,14 +478,14 @@ class TestGeneralizedCBS:
     """d = sqrt(CBS^2 + alpha^2 * RF): topology term decoupled from length."""
 
     def test_alpha_zero_is_pure_cbs(self):
-        from hifuku.metric import (
-            build_split_ref, init_ref_len_by_node, compute_A, compute_B, cv_from_scalars,
-        )
+        import math
+        from hifuku.metric.splits import _split_lengths
         t1, t2, _ = _three_trees()
-        ref = build_split_ref(t2)
-        A = compute_A(t1)
-        B = compute_B(t1, init_ref_len_by_node(t1, ref))
-        cbs = cv_from_scalars(A, B, ref.C)
+        sl1, sl2 = _split_lengths(t1), _split_lengths(t2)
+        A = sum(l * l for l in sl1.values())
+        C = sum(l * l for l in sl2.values())
+        B = sum(sl1[k] * sl2[k] for k in sl1.keys() & sl2.keys())
+        cbs = math.sqrt(max(A - 2.0 * B + C, 0.0))
         assert _cbs_dist_quality(t1, t2, alpha=0.0)[0] == pytest.approx(cbs, rel=1e-8)
 
     def test_same_topology_is_alpha_invariant(self):
@@ -499,14 +499,11 @@ class TestGeneralizedCBS:
         assert d5 == pytest.approx(d0, rel=1e-8)
 
     def test_topology_flip_adds_alpha2_rf(self):
-        from hifuku.metric import build_split_ref, compute_shared
+        from hifuku.metric.splits import _split_lengths
         t1, t2, _ = _three_trees()            # differ by one NNI, equal lengths
-        ref = build_split_ref(t2)
-        shared = compute_shared(t1, ref)
-        rf = (t1.n_nodes - 1) + (t2.n_nodes - 1) - 2 * shared
-        # Clade-based (rooted) count: the two clades {A,B},{C,D} both differ from
-        # {A,C},{B,D}, so the clade symmetric difference is 4 (RF reuses CBS's clades).
-        assert rf == 4
+        sl1, sl2 = _split_lengths(t1), _split_lengths(t2)
+        rf = len(sl1) + len(sl2) - 2 * len(sl1.keys() & sl2.keys())
+        assert rf == 2                        # one unrooted split differs (bipartition)
         d0 = _cbs_dist_quality(t1, t2, alpha=0.0)[0]
         alpha = 0.3
         dA = _cbs_dist_quality(t1, t2, alpha=alpha)[0]
@@ -516,7 +513,7 @@ class TestGeneralizedCBS:
         from hifuku.metric import build_split_ref, compute_shared
         t1, _, _ = _three_trees()
         ref = build_split_ref(t1)
-        assert compute_shared(t1, ref) == t1.n_nodes - 1
+        assert compute_shared(t1, ref) == len(ref.ref_hashes)   # all its splits shared
         assert _cbs_dist_quality(t1, t1, alpha=2.0)[0] == pytest.approx(0.0, abs=1e-6)
 
     def test_alpha_never_decreases_distance(self):
@@ -535,9 +532,6 @@ class TestGeneralizedCBS:
 class TestRootInvariance:
     """Gate for PLAN_UNROOTED.md: the metric must not depend on the arbitrary root."""
 
-    @pytest.mark.xfail(strict=True,
-                       reason="clade-based metric is root-dependent; unrooted fix pending "
-                              "(PLAN_UNROOTED.md phases 2-3)")
     def test_metric_is_root_invariant(self):
         # Two rootings of ONE unrooted 4-taxon tree with identical unrooted branch
         # lengths (A,B,C,D pendants 0.1, internal edge 0.2).  Rooting on the

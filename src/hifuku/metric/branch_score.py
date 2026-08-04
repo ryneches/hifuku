@@ -17,7 +17,7 @@ from typing import Protocol, runtime_checkable
 
 from hifuku.constants import METRIC_ALPHA
 from hifuku.tree_io import HifukuTree
-from hifuku.metric.splits import build_split_ref, compute_shared, init_ref_len_by_node
+from hifuku.metric.splits import _split_lengths
 
 
 def compute_A(tree: HifukuTree) -> float:
@@ -69,17 +69,17 @@ def _cbs_dist_quality(
 
     Ref: kuhner1994branch (branch score, B_frac), robinson1981rf (RF distance).
     """
-    ref = build_split_ref(t2)
-    ref_len = init_ref_len_by_node(t1, ref)
-    A = compute_A(t1)
-    B = compute_B(t1, ref_len)
-    C = ref.C
+    sl1 = _split_lengths(t1)
+    sl2 = _split_lengths(t2)
+    A = sum(l * l for l in sl1.values())
+    C = sum(l * l for l in sl2.values())
+    shared = sl1.keys() & sl2.keys()
+    B = sum(sl1[k] * sl2[k] for k in shared)
     cbs_sq = A - 2.0 * B + C
     if cbs_sq < 0.0:
         cbs_sq = 0.0
     if alpha > 0.0:
-        shared = compute_shared(t1, ref)
-        rf = (t1.n_nodes - 1) + (ref.n_nodes - 1) - 2 * shared
+        rf = len(sl1) + len(sl2) - 2 * len(shared)
         s = math.sqrt(cbs_sq + alpha * alpha * rf)
     else:
         s = math.sqrt(cbs_sq)

@@ -467,9 +467,15 @@ def _compile_kernels(n_states: int):
                 rng_state[m, 0] = s0
                 rng_state[m, 1] = s1
 
-                s1_sq = A[m] - numba.float64(2.0) * numba.float64(B1[m]) + numba.float64(C1_ref)
-                s2_sq = A[m] - numba.float64(2.0) * numba.float64(B2[m]) + numba.float64(C2_ref)
-                s3_sq = A[m] - numba.float64(2.0) * numba.float64(B3[m]) + numba.float64(C3_ref)
+                # Unrooted A: merge the two root-child edges (the two halves of
+                # one split) by adding 2 * their product to the per-node A.
+                _root = numba.int32(n_nodes) - numba.int32(1)
+                _rc1 = numba.int32(left_child[m, _root])
+                _rc2 = numba.int32(right_child[m, _root])
+                A_c = A[m] + numba.float64(2.0) * numba.float64(edge_len[m, _rc1]) * numba.float64(edge_len[m, _rc2])
+                s1_sq = A_c - numba.float64(2.0) * numba.float64(B1[m]) + numba.float64(C1_ref)
+                s2_sq = A_c - numba.float64(2.0) * numba.float64(B2[m]) + numba.float64(C2_ref)
+                s3_sq = A_c - numba.float64(2.0) * numba.float64(B3[m]) + numba.float64(C3_ref)
                 if s1_sq < numba.float64(0.0):
                     s1_sq = numba.float64(0.0)
                 if s2_sq < numba.float64(0.0):
@@ -574,9 +580,15 @@ def _compile_kernels(n_states: int):
             s_red //= numba.int32(2)
         if ti == 0:
             out_fit[m] = numba.float32(shmem[0])
-            s1_sq = A[m] - numba.float64(2.0) * numba.float64(B1[m]) + numba.float64(C1_ref)
-            s2_sq = A[m] - numba.float64(2.0) * numba.float64(B2[m]) + numba.float64(C2_ref)
-            s3_sq = A[m] - numba.float64(2.0) * numba.float64(B3[m]) + numba.float64(C3_ref)
+            # Unrooted A: merge the two root-child edges (the two halves of one
+            # split) by adding 2 * their product to the per-node A.
+            _root = numba.int32(n_nodes) - numba.int32(1)
+            _rc1 = numba.int32(left_child[m, _root])
+            _rc2 = numba.int32(right_child[m, _root])
+            A_c = A[m] + numba.float64(2.0) * numba.float64(edge_len[m, _rc1]) * numba.float64(edge_len[m, _rc2])
+            s1_sq = A_c - numba.float64(2.0) * numba.float64(B1[m]) + numba.float64(C1_ref)
+            s2_sq = A_c - numba.float64(2.0) * numba.float64(B2[m]) + numba.float64(C2_ref)
+            s3_sq = A_c - numba.float64(2.0) * numba.float64(B3[m]) + numba.float64(C3_ref)
             if s1_sq < numba.float64(0.0):
                 s1_sq = numba.float64(0.0)
             if s2_sq < numba.float64(0.0):

@@ -1533,3 +1533,28 @@ Existing constants reused by the 2D path without modification: `GATE_CUM_FRAC`,
   large domains; `compute-sanitizer` memcheck and racecheck are clean on the
   back-to-back buffer reuse.  New constants `ARCHIVE_STREAM_CHECK`,
   `ARCHIVE_STREAM_HALT`.  1026 pass.
+
+## D-072 - Unrooted branch-score metric
+
+- **What:** The tree metric keys each split by its bipartition, not by one side's
+  clade, and merges the virtual root's two child edges into one split.  A split
+  key is min(clade_xor, full_xor ^ clade_xor): clade_xor is the XOR of a per-leaf
+  value over the leaves below a node, and full_xor is the XOR over all leaves, so
+  a clade and its complement key the same.  The two root-child edges are the two
+  halves of one unrooted split, so their lengths sum in the reference table, and
+  the distance adds 2 * a * b to the per-node A at evaluation (a, b the root-child
+  edge lengths).  The device computes full_xor from the leaf table in
+  split_key_device; the walk and eval kernels apply the A merge from the root
+  (node n_nodes - 1).  The metric code moved into a `metric` package (splits,
+  branch_score, device).
+- **Why:** the rep is rooted but the root is arbitrary (no outgroup, no monophyly
+  input), so a clade-keyed score depended on it.  CBS(t, reroot(t)) was nonzero,
+  which breaks the metric identity axiom, and the NJ anchors each carry their own
+  root, so anchor and chain splits were compared across mismatched rootings.
+- **Measured:** two rootings of one unrooted tree now give distance 0, and one NNI
+  is the unrooted Robinson-Foulds count 2, not the clade count 4.  The reference
+  table holds one entry per unrooted split (n_nodes - 2).
+- **Correctness:** a SymPy script verifies the root-edge merge, the XOR key's
+  side-independence, and that two rootings collapse to one split vector.  The CPU
+  and GPU distances agree (parity tests pass).  compute-sanitizer memcheck and
+  racecheck are clean on the walk survey.  1040 pass.

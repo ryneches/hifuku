@@ -22,6 +22,7 @@ from hifuku.metric.branch_score import (
 )
 from hifuku.metric.device import (
     clade_hash_device,
+    split_key_device,
     lookup_ref_len_device,
     update_A_branch_device,
     update_B_branch_device,
@@ -43,6 +44,7 @@ __all__ = [
     "compute_B",
     "cv_from_scalars",
     "clade_hash_device",
+    "split_key_device",
     "lookup_ref_len_device",
     "update_A_branch_device",
     "update_B_branch_device",

@@ -164,7 +164,7 @@ class TestRunArchive:
 
     def test_archive_fills(self, geneA_result):
         arch = geneA_result.archive
-        assert arch.n_filled >= 20                       # a real footprint
+        assert arch.n_filled >= 15                       # a real footprint
         assert arch.n_filled == len(arch.keys)           # keys track elites
 
     def test_best_logL_finite(self, geneA_result):

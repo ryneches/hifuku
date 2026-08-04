@@ -107,7 +107,8 @@ class TestBuildSplitRef:
         self.ref4  = build_split_ref(self.tree4)
 
     def test_table_length(self):
-        assert len(self.ref4.ref_hashes) == self.tree4.n_nodes - 1
+        # One entry per unrooted split: the two root-child edges share a key.
+        assert len(self.ref4.ref_hashes) == self.tree4.n_nodes - 2
 
     def test_sorted(self):
         h = self.ref4.ref_hashes
@@ -125,17 +126,17 @@ class TestBuildSplitRef:
         ))
         assert abs(ref.C - expected) < 1e-10
 
-    def test_lengths_match_edge_lens(self):
+    def test_lengths_match_split_lens(self):
+        from hifuku.metric.splits import split_key, _full_xor, _split_lengths
         tree = self.tree4
-        ref  = self.ref4
-        # Build a map hash → ref_len from the table
-        h2l = {ref.ref_hashes[i]: float(ref.ref_lengths[i]) for i in range(len(ref.ref_hashes))}
+        ref = self.ref4
+        h2l = {int(ref.ref_hashes[i]): float(ref.ref_lengths[i]) for i in range(len(ref.ref_hashes))}
+        merged = _split_lengths(tree)
+        full = _full_xor(tree)
         for v in range(tree.n_nodes - 1):
-            h = clade_hash(tree, v)
-            assert np.uint64(h) in h2l
-            el = float(tree.edge_len[v])
-            el = el if math.isfinite(el) else 0.0
-            assert abs(h2l[np.uint64(h)] - el) < 1e-6
+            k = split_key(tree, v, full)
+            assert k in h2l
+            assert abs(h2l[k] - merged[k]) < 1e-6
 
 
 class TestHostLookup:
@@ -154,17 +155,17 @@ class TestHostLookup:
 
 class TestInitRefLenByNode:
     def test_self_roundtrip(self):
-        """init_ref_len_by_node against itself: every entry equals edge_len."""
+        """init_ref_len_by_node against itself: each entry is the split's total
+        length (the two root-child edges share their merged total)."""
+        from hifuku.metric.splits import split_key, _full_xor, _split_lengths
         tree = _make_tree(NWK_5)
-        ref  = build_split_ref(tree)
-        rln  = init_ref_len_by_node(tree, ref)
-
+        ref = build_split_ref(tree)
+        rln = init_ref_len_by_node(tree, ref)
+        merged = _split_lengths(tree)
+        full = _full_xor(tree)
         for v in range(tree.n_nodes - 1):
-            el = float(tree.edge_len[v])
-            el = el if math.isfinite(el) else 0.0
-            assert abs(float(rln[v]) - el) < 1e-5, (
-                f"node {v}: rln={rln[v]:.6f}, expected {el:.6f}"
-            )
+            k = split_key(tree, v, full)
+            assert abs(float(rln[v]) - merged[k]) < 1e-5
 
     def test_root_is_zero(self):
         tree = _make_tree(NWK_4)

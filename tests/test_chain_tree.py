@@ -110,7 +110,7 @@ class TestChainTreesInit:
 
     def test_n_ref(self):
         ct, tree, _ = _make_chain_trees(NWK_4TAX)
-        assert ct.n_ref == ct.n_nodes - 1
+        assert ct.n_ref == ct.n_nodes - 2   # merged: one per unrooted split
 
 
 class TestChainTreesHostArrays:

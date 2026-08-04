@@ -106,6 +106,60 @@ def clade_hash_device(
 
 
 @cuda.jit(device=True)
+def _leaf_value_device(g: numba.int32) -> numba.uint64:
+    """FNV-64 of a single global leaf index; matches the host _leaf_value."""
+    h = numba.uint64(14695981039346656037)
+    prime = numba.uint64(1099511628211)
+    return numba.uint64((h ^ numba.uint64(g)) * prime)
+
+
+@cuda.jit(device=True)
+def split_key_device(
+    v: numba.int32,
+    m: numba.int32,
+    left_child,        # int32 (M, n_nodes)
+    right_child,       # int32 (M, n_nodes)
+    n_leaves: numba.int32,
+    leaf_global_idx,   # int32 (n_leaves,)
+) -> numba.uint64:
+    """
+    Bipartition key of the edge above node v: min(clade_xor, full_xor ^ clade_xor).
+
+    XOR of the per-leaf values over the leaves below v gives clade_xor; the XOR
+    over all leaves gives full_xor.  A clade and its complement key the same, so
+    the key does not depend on the root.  Thread 0 only.  Uses one
+    cuda.local.array DFS buffer of size _MAX_LEAVES.
+    """
+    full_xor = numba.uint64(0)
+    for i in range(n_leaves):
+        full_xor = full_xor ^ _leaf_value_device(numba.int32(leaf_global_idx[i]))
+
+    dfs_stack = cuda.local.array(_MAX_LEAVES, numba.int32)
+    top = numba.int32(0)
+    dfs_stack[0] = v
+    top = numba.int32(1)
+    clade_xor = numba.uint64(0)
+
+    while top > numba.int32(0):
+        top -= numba.int32(1)
+        node = numba.int32(dfs_stack[top])
+        if node < n_leaves:
+            clade_xor = clade_xor ^ _leaf_value_device(numba.int32(leaf_global_idx[node]))
+        else:
+            lc = numba.int32(left_child[m, node])
+            rc = numba.int32(right_child[m, node])
+            if lc >= numba.int32(0) and top < numba.int32(_MAX_LEAVES - 1):
+                dfs_stack[top] = lc
+                top += numba.int32(1)
+            if rc >= numba.int32(0) and top < numba.int32(_MAX_LEAVES - 1):
+                dfs_stack[top] = rc
+                top += numba.int32(1)
+
+    comp = numba.uint64(full_xor) ^ clade_xor
+    return clade_xor if clade_xor < comp else comp
+
+
+@cuda.jit(device=True)
 def update_A_branch_device(
     A: numba.float64,
     old_l: numba.float64,
@@ -157,10 +211,10 @@ def update_nni_b_device(
     """
     Update B and ref_len_by_node[m, u] after NNI at node u.
 
-    The clade at u changes; all other clades are unaffected.  Thread 0 only.
+    The split at u changes; all other splits are unaffected.  Thread 0 only.
     """
     old_r = numba.float32(ref_len_by_node[m, u])
-    h = clade_hash_device(u, m, left_child, right_child, n_leaves, leaf_global_idx)
+    h = split_key_device(u, m, left_child, right_child, n_leaves, leaf_global_idx)
     new_r = lookup_ref_len_device(h, ref_hashes, ref_lengths, n_ref)
     B[m] = B[m] + numba.float64(l_u) * (numba.float64(new_r) - numba.float64(old_r))
     ref_len_by_node[m, u] = new_r
@@ -190,14 +244,14 @@ def update_nni_b3_device(
     leaf_global_idx,        # int32   (n_leaves,)
 ):
     """
-    Fused NNI B update for three CBS anchors.  Thread 0 only.
+    Fused NNI B update for three anchors.  Thread 0 only.
 
     The split at node u changes after NNI; all other splits are unaffected.
-    Computes the clade hash at u once and looks it up in all three anchor
+    Computes the split key at u once and looks it up in all three anchor
     reference tables, updating B1, B2, B3 and ref_len_by_node_k in a single
-    pass.  Cost: one hash + three binary searches instead of three hashes.
+    pass.  Cost: one key + three binary searches instead of three keys.
     """
-    h = clade_hash_device(u, m, left_child, right_child, n_leaves, leaf_global_idx)
+    h = split_key_device(u, m, left_child, right_child, n_leaves, leaf_global_idx)
     l_u_f64 = numba.float64(l_u)
 
     old_r1 = numba.float32(ref_len_by_node_1[m, u])
