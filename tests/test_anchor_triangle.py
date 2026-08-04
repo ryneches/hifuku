@@ -478,7 +478,7 @@ class TestGeneralizedCBS:
     """d = sqrt(CBS^2 + alpha^2 * RF): topology term decoupled from length."""
 
     def test_alpha_zero_is_pure_cbs(self):
-        from hifuku.split_embedding import (
+        from hifuku.metric import (
             build_split_ref, init_ref_len_by_node, compute_A, compute_B, cv_from_scalars,
         )
         t1, t2, _ = _three_trees()
@@ -499,7 +499,7 @@ class TestGeneralizedCBS:
         assert d5 == pytest.approx(d0, rel=1e-8)
 
     def test_topology_flip_adds_alpha2_rf(self):
-        from hifuku.split_embedding import build_split_ref, compute_shared
+        from hifuku.metric import build_split_ref, compute_shared
         t1, t2, _ = _three_trees()            # differ by one NNI, equal lengths
         ref = build_split_ref(t2)
         shared = compute_shared(t1, ref)
@@ -513,7 +513,7 @@ class TestGeneralizedCBS:
         assert dA * dA == pytest.approx(d0 * d0 + alpha * alpha * rf, rel=1e-6)
 
     def test_shared_self_is_every_split(self):
-        from hifuku.split_embedding import build_split_ref, compute_shared
+        from hifuku.metric import build_split_ref, compute_shared
         t1, _, _ = _three_trees()
         ref = build_split_ref(t1)
         assert compute_shared(t1, ref) == t1.n_nodes - 1

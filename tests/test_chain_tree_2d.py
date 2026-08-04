@@ -17,7 +17,7 @@ import pytest
 
 from hifuku.taxa import TaxonTable
 from hifuku.tree_io import read_tree
-from hifuku.split_embedding import build_split_ref, init_ref_len_by_node, compute_A, compute_B
+from hifuku.metric import build_split_ref, init_ref_len_by_node, compute_A, compute_B
 
 NWK_CHAIN = "((A:0.1,B:0.2):0.3,(C:0.4,D:0.5):0.6)"
 NWK_A1 = "((A:0.1,B:0.2):0.3,(C:0.4,D:0.5):0.6)"

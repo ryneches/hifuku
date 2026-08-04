@@ -27,7 +27,7 @@ from hifuku.chain_tree import (
     branch_slide_device,
     branch_scale_device,
 )
-from hifuku.split_embedding import (
+from hifuku.metric import (
     build_split_ref, init_ref_len_by_node, compute_A, compute_B,
 )
 

@@ -10,7 +10,7 @@ Design notes
 - Collective variable: CBS (clade branch score), s = sqrt(A - 2B + C_ref).
   A = sum(l_v^2), B = sum(l_v * r_v) where r_v = reference branch length for
   clade at v (looked up from d_ref_hashes/d_ref_lengths at init; updated on
-  topology changes).  Ref: split_embedding.py, kuhner1994branch.
+  topology changes).  Ref: hifuku.metric, kuhner1994branch.
 - Incremental updates: branch_slide O(1), branch_scale O(1), NNI O(n) DFS,
   SPR O(n^2) full recompute.
 - node_order[m, i, :] = [node, lc, rc] in post-order.  Rebuilt by DFS after
@@ -37,7 +37,7 @@ from hifuku.alignment import Alignment
 from hifuku.anchor_tree import AnchorTree
 from hifuku.pruning import _tip_partials_dna, _tip_partials_aa
 from hifuku.constants import _MAX_LEAVES, _SPR_STACK
-from hifuku.split_embedding import (
+from hifuku.metric import (
     build_split_ref, init_ref_len_by_node, compute_A, compute_B,
     update_A_branch_device, update_B_branch_device, update_scale_device,
     update_nni_b_device, update_nni_b3_device,

@@ -23,17 +23,19 @@ import pytest
 
 from hifuku.tree_io import _parse_newick, read_tree
 from hifuku.taxa import TaxonTable
-from hifuku.split_embedding import (
+from hifuku.metric.splits import (
     SplitRef,
     _collect_subtree_leaves,
     _fnv64,
     clade_hash,
     build_split_ref,
     init_ref_len_by_node,
+    _host_lookup,
+)
+from hifuku.metric.branch_score import (
     compute_A,
     compute_B,
     cv_from_scalars,
-    _host_lookup,
 )
 
 # ---------------------------------------------------------------------------

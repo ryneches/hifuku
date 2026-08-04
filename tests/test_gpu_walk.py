@@ -94,7 +94,7 @@ def test_relabel_preserves_tree(setup):
     correctness of the leaf-order fix in the GPU survey.
     """
     from hifuku.gpu_walk import _canon_leaf_names, _relabel_to
-    from hifuku.split_embedding import build_split_ref
+    from hifuku.metric import build_split_ref
     s = setup
     canon = _canon_leaf_names(s["r1"], s["tt"])
     checked_reordered = False
