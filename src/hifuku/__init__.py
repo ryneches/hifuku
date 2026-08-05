@@ -1,11 +1,10 @@
 """
-Hifuku (被覆): phylogenetic likelihood field mapping over tree space.
+Hifuku (被覆): phylogenetic tree-space survey by likelihood.
 
-GPU-accelerated multiple-walker well-tempered metadynamics in tree space,
-biased along a restriction-invariant collective variable.
+An elite-archive (MAP-Elites) survey over tree space, charted on a three-anchor
+2D collective variable with a normalized branch-score metric.
 """
 
 from hifuku._version import __version__
-from hifuku.gpu_metadynamics import feathered_warmup
 
-__all__ = ["__version__", "feathered_warmup"]
+__all__ = ["__version__"]
