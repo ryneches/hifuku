@@ -50,10 +50,14 @@ def _set_global_leaf_indices(tree: HifukuTree, taxon_table: TaxonTable) -> None:
 
 @dataclass
 class Elite:
-    """The best tree found in one niche.  ``z`` is the out-of-plane residual."""
+    """The best tree found in one niche.  ``z`` is the out-of-plane residual.
+
+    ``tree`` is None for an elite loaded from disk until its niche is touched;
+    see ``EliteArchive.tree_at``.
+    """
 
     logL: float
-    tree: HifukuTree
+    tree: "HifukuTree | None"
     z: float
 
 
@@ -78,12 +82,33 @@ class EliteArchive:
     anchors: object = field(default=None, repr=False)      # the AnchorTriangle used
     taxon_table: object = field(default=None, repr=False)  # namespace for locate()
     metric: object = field(default=None, repr=False)       # tree metric used
+    tree_source: object = field(default=None, repr=False)   # dict (i,j) -> newick, for loaded archives
     elites: dict = field(default_factory=dict)   # (i, j) -> Elite
     keys: list = field(default_factory=list)     # occupied niches, insertion order
 
     @property
     def n_filled(self) -> int:
         return len(self.elites)
+
+    def tree_at(self, key):
+        """Return the elite tree at niche ``key``, parsing its stored newick on
+        first access.  For a live archive the tree is already present; for a
+        loaded archive it is materialized from ``tree_source`` and cached."""
+        elite = self.elites[key]
+        if elite.tree is not None:
+            return elite.tree
+        if self.tree_source is None or key not in self.tree_source:
+            raise KeyError(f"no tree available for niche {key}")
+        from hifuku.tree_io import read_tree
+        t = read_tree(self.tree_source[key], self.taxon_table, from_string=True)
+        _set_global_leaf_indices(t, self.taxon_table)
+        elite.tree = t
+        return t
+
+    def trees(self):
+        """Iterate ``((i, j), HifukuTree)`` over all elites, parsing lazily."""
+        for key in self.keys:
+            yield key, self.tree_at(key)
 
     def niche_of(self, lam1: float, lam2: float):
         """Return the ``(i, j)`` niche of a chart point.  Unbounded: never None."""
