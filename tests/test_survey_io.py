@@ -2,7 +2,8 @@ import h5py
 import numpy as np
 
 from hifuku import survey_io
-from hifuku.survey_io import save_survey, _SCHEMA_VERSION
+from hifuku.survey_io import save_survey, _SCHEMA_VERSION, load_survey
+from hifuku.archive import EliteArchive
 
 
 def _tiny_survey(tmp_path):
@@ -75,3 +76,41 @@ def test_sha256_of_file(tmp_path):
     f.write_bytes(b"hello")
     import hashlib
     assert survey_io._sha256(f) == hashlib.sha256(b"hello").hexdigest()
+
+
+def test_load_survey_round_trips_map_and_chart(tmp_path):
+    tt, tri, r, results = _tiny_survey(tmp_path)
+    out = tmp_path / "s.h5"
+    save_survey(out, taxon_table=tt, triangle=tri,
+                gene_labels=["gA", "gB", "gC"], alignment_paths=[None, None, None],
+                results=results, model_label="jc69", device="cpu", seed=0,
+                n_iters=100, description="# note", author="ada")
+
+    s = load_survey(out)
+    assert s.description == "# note"
+    assert s.provenance["author"] == "ada"
+    assert [g.label for g in s.genes] == ["gA", "gB", "gC"]
+    assert len(s.charts) == 1
+    chart = s.charts[0]
+    # chart reconstructed with the same metric
+    assert chart.triangle.tree_metric.w == tri.tree_metric.w
+    np.testing.assert_allclose(chart.triangle.dist, tri.dist)
+    arch = chart.archive("gA")
+    assert isinstance(arch, EliteArchive)
+    assert arch.n_filled == 1
+    # elite map restored
+    (key,) = list(arch.keys)
+    assert abs(arch.elites[key].logL - (-100.0)) < 1e-9
+    # lazy tree materializes and matches leaf count
+    assert arch.tree_at(key).n_leaves == 4
+
+
+def test_load_survey_frame(tmp_path):
+    tt, tri, r, results = _tiny_survey(tmp_path)
+    out = tmp_path / "s.h5"
+    save_survey(out, taxon_table=tt, triangle=tri, gene_labels=["gA", "gB", "gC"],
+                alignment_paths=[None, None, None], results=results,
+                model_label="jc69", device="cpu", seed=0, n_iters=100)
+    df = load_survey(out).frame()
+    assert set(["gene", "chart", "i", "j", "lam1", "lam2", "logL", "z"]).issubset(df.columns)
+    assert len(df) == 3          # one elite per gene
