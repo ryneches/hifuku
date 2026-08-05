@@ -1558,3 +1558,48 @@ Existing constants reused by the 2D path without modification: `GATE_CUM_FRAC`,
   side-independence, and that two rootings collapse to one split vector.  The CPU
   and GPU distances agree (parity tests pass).  compute-sanitizer memcheck and
   racecheck are clean on the walk survey.  1040 pass.
+
+## D-073 - Normalized branch-score metric on the chart and the GPU
+
+- The tree metric is `d^2 = (1-w) CBS^2/C_ref + w RF/R_ref`.  The weight `w` in
+  [0, 1] sets topology (Robinson-Foulds) against branch length (clade branch
+  score).  `C_ref` and `R_ref` are the mean CBS^2 and RF over the anchor set, so
+  `w` means the same across datasets.  The chart owns a metric instance:
+  `AnchorTriangle.from_anchors` builds and validates the chart and stores the
+  metric; the plain constructor stores precomputed geometry.  The former
+  `validate_anchors` function and the `metric=` override parameters are gone, so
+  a tree cannot be placed under a metric inconsistent with its chart.  The GPU
+  computes the RF term from a shared-split count with root-pair dedup, folded
+  into the squared distance in every kernel (archive walk, eval, and the surface
+  kernels before their removal).
+- **Why:** the additive generalized form left `alpha` an open-ended per-flip cost
+  that changed the absolute scale.  The normalized weight is bounded and portable.
+  A raw-versus-normalized fork would let a tree be charted under one metric and
+  measured under another.
+- **Measured:** at `w = 0` the metric is the pure branch score; at `w = 1` a
+  four-taxon chart collapses to the discrete Robinson-Foulds topology.  The GPU
+  niche matches the CPU oracle at `w = 0.5` for topologically varied trees.
+- **Correctness:** SymPy verifies the weighted-L2 form, the w-limits, portability
+  under branch rescaling, and the RF shared-split identity.  compute-sanitizer
+  memcheck is clean on the new device code.  1043 pass.
+
+## D-074 - Remove the two superseded survey engines
+
+- The elite-archive (MAP-Elites) survey replaces both earlier engines: the 1D
+  field metadynamics engine (field, embedding, reweighting, metadynamics,
+  convergence, diagnostics, gpu_metadynamics, anchor_tree) and the 2D
+  metadynamics surface engine (surface, gpu_surface, kernel_particle, interest,
+  modes, convergence2d).  Fourteen modules, twenty-one test files, nine API doc
+  pages, four completed plans, and three notebooks leave the tree.  `chain_tree`
+  loses its dead 1D functions; `analysis2d` loses its bias diagnostics; `cli`
+  reduces to a skeleton pending the survey command; the docs retarget the
+  archive engine.  Removed source and the surface HDF5 schema note are filed in
+  the untracked `attic/`, indexed by `attic/MANIFEST.md`.
+- **Why:** the two engines were dead or superseded, still wired to the CLI, the
+  docs, and the notebooks.  They were construction rubble around the shipped
+  engine.
+- **Measured:** `src/hifuku` goes from 34 to 20 modules; the branch removes about
+  20,000 lines net.  The keeper suite is green at every step.
+- **Correctness:** the current engine is independent of the removed lineage
+  (verified by import graph); the full suite passes and `mkdocs build` succeeds
+  with no broken references.  See PLAN_CLEANUP.md.

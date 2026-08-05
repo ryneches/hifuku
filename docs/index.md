@@ -20,6 +20,12 @@ measurement across the whole chart rather than concentrating near one maximum.
 All mutable state is GPU-resident on the device path; the CPU survey is the
 reference for parity.
 
+MAP-Elites is an illumination algorithm, not an optimizer (Mouret & Clune 2015).
+An optimizer returns the single best tree; an illumination algorithm returns the
+best tree in each region of a feature space, revealing how fitness varies across
+it. Hifuku applies this quality-diversity view to phylogenetics, so the output is
+a map of the likelihood landscape rather than a point estimate.
+
 ## Core concepts
 
 **Global taxon namespace.**
