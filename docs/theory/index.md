@@ -61,7 +61,7 @@ own gene-tree reference, are directly comparable once they share the same
     - Billera, L. J., Holmes, S. P., & Vogtmann, K. (2001). Geometry of the space of phylogenetic trees. *Advances in Applied Mathematics*, **27**(4), 733–767.
     - [:material-lock: DOI](https://doi.org/10.1006/aama.2001.0759)
     - [:material-note-text-outline: Billera et al. 2001](literature/billera2001.md)
-    - [:material-code-tags: `embed`][hifuku.embedding.embed] · [:material-code-tags: `masked_distance`][hifuku.embedding.masked_distance]
+    - :material-code-tags: `embed` · :material-code-tags: `masked_distance`
 
 ---
 
@@ -83,7 +83,7 @@ so the CV is well-defined even when gene trees differ in taxon coverage.
     - Billera, L. J., Holmes, S. P., & Vogtmann, K. (2001). *Advances in Applied Mathematics*, **27**(4), 733–767.
     - [:material-lock: DOI](https://doi.org/10.1006/aama.2001.0759)
     - [:material-note-text-outline: Billera et al. 2001](literature/billera2001.md)
-    - [:material-code-tags: `collective_variable`][hifuku.embedding.collective_variable]
+    - :material-code-tags: `collective_variable`
 
 ---
 
@@ -336,7 +336,7 @@ allows broad exploration at effective temperature \( \gamma \times kT \).
     - [:material-lock: DOI](https://doi.org/10.1103/PhysRevLett.100.020603)
     - [:material-file-document-outline: Preprint (arXiv)](https://arxiv.org/abs/0803.3861)
     - [:material-note-text-outline: Barducci et al. 2008](literature/barducci2008.md)
-    - [:material-code-tags: `BiasGrid.delta_T`][hifuku.metadynamics.BiasGrid]
+    - :material-code-tags: `BiasGrid.delta_T`
 
 ---
 
@@ -366,7 +366,7 @@ normalization ensures that the total deposited bias per round is always
     - Laio, A., & Parrinello, M. (2002). Escaping free-energy minima. *PNAS*, **99**(20), 12562–12566. — Eq. [2] (original Gaussian accumulation)
     - [:material-lock-open-variant: DOI](https://doi.org/10.1073/pnas.202427399)
     - [:material-note-text-outline: Barducci et al. 2008](literature/barducci2008.md) · [:material-note-text-outline: Laio & Parrinello 2002](literature/laio2002.md)
-    - [:material-code-tags: `BiasGrid.deposit`][hifuku.metadynamics.BiasGrid]
+    - :material-code-tags: `BiasGrid.deposit`
 
 ---
 
@@ -403,7 +403,7 @@ mobility).
     - Barducci, A., Bussi, G., & Parrinello, M. (2008). *Physical Review Letters*, **100**(2), 020603. — the MC extension follows directly from the biased quasi-equilibrium distribution in Eq. (4); the paper is MD-only and contains no Metropolis criterion
     - [:material-lock: DOI](https://doi.org/10.1103/PhysRevLett.100.020603)
     - [:material-note-text-outline: Barducci et al. 2008](literature/barducci2008.md)
-    - [:material-code-tags: `run_field`][hifuku.field.run_field] (CPU path); GPU: `kstep_kernel_{dna,aa}_{scalars,record}` in `src/hifuku/gpu_metadynamics.py`
+    - :material-code-tags: `run_field` (CPU path); GPU: the device metadynamics kernels (removed)
 
 ---
 
@@ -520,7 +520,7 @@ original Raiteri paper; it keeps the total deposited bias per round
     - Raiteri, P., Laio, A., Gervasio, F. L., Micheletti, C., & Parrinello, M. (2006). Efficient reconstruction of complex free energy landscapes by multiple walkers metadynamics. *The Journal of Physical Chemistry B*, **110**(8), 3533–3539. — Eq. (4), p. 3534: shared bias as sum over all walkers; Eq. (2): error independent of walker count
     - [:material-lock: DOI](https://doi.org/10.1021/jp054359r)
     - [:material-note-text-outline: Raiteri et al. 2006](literature/raiteri2006.md)
-    - [:material-code-tags: `run_field`][hifuku.field.run_field]
+    - :material-code-tags: `run_field`
 
 ---
 
@@ -565,7 +565,7 @@ be correct only for standard (non-well-tempered) metadynamics where
     - Tiwary, P., & Parrinello, M. (2015). A time-independent free energy estimator for metadynamics. *The Journal of Physical Chemistry B*, **119**(3), 736–742. — Eq. (2), p. 737 (reweighting form); Eq. (15), p. 738 ("Reweighting Free Energies")
     - [:material-lock: DOI](https://doi.org/10.1021/jp504920s)
     - [:material-note-text-outline: Tiwary & Parrinello 2015](literature/tiwary2015.md)
-    - [:material-code-tags: `tiwary_weights`][hifuku.reweighting.tiwary_weights]
+    - :material-code-tags: `tiwary_weights`
 
 ---
 
@@ -588,7 +588,7 @@ shifted so that \( \min_b F(s_b) = 0 \). Bins with no samples receive
     - Barducci, A., Bussi, G., & Parrinello, M. (2008). *Physical Review Letters*, **100**(2), 020603. — Eq. (1): \( F(s) = -T \ln N(s) \)
     - [:material-lock: DOI](https://doi.org/10.1103/PhysRevLett.100.020603)
     - [:material-note-text-outline: Tiwary & Parrinello 2015](literature/tiwary2015.md) · [:material-note-text-outline: Barducci et al. 2008](literature/barducci2008.md)
-    - [:material-code-tags: `free_energy_profile`][hifuku.reweighting.free_energy_profile]
+    - :material-code-tags: `free_energy_profile`
 
 ---
 
@@ -641,7 +641,7 @@ only. No decision inside the sampling loop reads it.
     - Kuhner, M. K., & Felsenstein, J. (1994). *Molecular Biology and Evolution*, **11**(3), 459–468. (branch-score distance)
     - [:material-lock: DOI](https://doi.org/10.1093/oxfordjournals.molbev.a040126)
     - [:material-note-text-outline: Saitou & Nei 1987](literature/saitou1987nj.md) · [:material-note-text-outline: Kuhner & Felsenstein 1994](literature/kuhner1994.md)
-    - [:material-code-tags: `barycentric`][hifuku.anchor_triangle.barycentric] · [:material-code-tags: `validate_anchors`][hifuku.anchor_triangle.validate_anchors] · [:material-code-tags: `nj_tree`][hifuku.nj.nj_tree]
+    - [:material-code-tags: `barycentric`][hifuku.anchor_triangle.barycentric] · [:material-code-tags: `AnchorTriangle.from_anchors`][hifuku.anchor_triangle.AnchorTriangle] · [:material-code-tags: `nj_tree`][hifuku.nj.nj_tree]
 
 ---
 
@@ -703,7 +703,7 @@ read as elevation.
     - Monaghan, J. J. (1992). Smoothed particle hydrodynamics. *Annual Review of Astronomy and Astrophysics*, **30**, 543–574. — cubic B-spline kernel
     - [:material-lock: DOI](https://doi.org/10.1146/annurev.aa.30.090192.002551)
     - [:material-note-text-outline: Monaghan 1992](literature/monaghan1992sph.md)
-    - [:material-code-tags: `KernelParticleSurface`][hifuku.kernel_particle.KernelParticleSurface]
+    - :material-code-tags: `KernelParticleSurface`
 
 ---
 
@@ -740,7 +740,7 @@ patience count forces Teleport, so no walker is lost in a filled basin.
     - Viswanathan, G. M., et al. (1999). Optimizing the success of random searches. *Nature*, **401**, 911–914. — Lévy exponent \( \mu = 2 \) optimum
     - [:material-lock: DOI](https://doi.org/10.1038/44831)
     - [:material-note-text-outline: Viswanathan et al. 1999](literature/viswanathan1999levy.md)
-    - [:material-code-tags: `ElevationBands`][hifuku.interest.ElevationBands] · [:material-code-tags: `select_mode`][hifuku.modes.select_mode]
+    - :material-code-tags: `ElevationBands` · :material-code-tags: `select_mode`
 
 ---
 
@@ -766,8 +766,7 @@ after every round. By default a converged run halts; a benchmarking override
 forces continuation to the full round count.
 
 !!! info "Sources"
-    - [:material-code-tags: `ConvergenceMonitor`][hifuku.convergence2d.ConvergenceMonitor] · [:material-code-tags: `map_fidelity`][hifuku.convergence2d.map_fidelity]
+    - :material-code-tags: `ConvergenceMonitor` · :material-code-tags: `map_fidelity`
 
-For the on-disk representation of a finished survey, including the anchor graph,
-per-sample records, and stored bias snapshots, see the
-[HDF5 schema technical note](hdf5_schema.md).
+The on-disk representation of a finished survey is defined with the elite-archive
+survey command (see PLAN_CLEANUP.md section 4).

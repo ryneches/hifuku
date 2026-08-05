@@ -48,22 +48,15 @@ nav:
     - Substitution Models: api/substitution.md
     - Likelihood (CPU): api/pruning.md
     - Likelihood (GPU): api/gpu_pruning.md
-    - Embedding: api/embedding.md
     - MCMC Moves: api/moves.md
-    - Metadynamics: api/metadynamics.md
-    - Reweighting: api/reweighting.md
-    - Field Assembly: api/field.md
     - Neighbor-Joining Anchors: api/nj.md
+    - Tree Metric: api/metric.md
     - Anchor Triangle & Chart: api/anchor_triangle.md
-    - Kernel Particle Bias: api/kernel_particle.md
-    - Interest State: api/interest.md
-    - Exploration Modes: api/modes.md
-    - Map-Fidelity Convergence: api/convergence2d.md
-    - Offline Surface Analysis: api/analysis2d.md
-    - Surface Assembly: api/surface.md
+    - Elite Archive (CPU): api/archive.md
+    - Elite Archive (GPU): api/gpu_walk.md
+    - Offline Chart Analysis: api/analysis2d.md
   - Theory:
     - theory/index.md
-    - HDF5 Surface Schema: theory/hdf5_schema.md
     - Phylogenetic Foundations:
       - Felsenstein 1981: theory/literature/felsenstein1981.md
       - Tavaré 1986: theory/literature/tavare1986.md
