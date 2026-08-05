@@ -27,3 +27,18 @@ def test_survey_requires_three_alignments(tmp_path, capsys):
     with pytest.raises(SystemExit):
         main(["survey", "a.fa", "b.fa", str(tmp_path / "o.h5"),
               "--device", "cpu"])
+
+
+def test_inspect_prints_summary(tmp_path, capsys):
+    from tests.test_survey_io import _tiny_survey
+    from hifuku.survey_io import save_survey
+    tt, tri, r, results = _tiny_survey(tmp_path)
+    out = tmp_path / "s.h5"
+    save_survey(out, taxon_table=tt, triangle=tri, gene_labels=["gA", "gB", "gC"],
+                alignment_paths=[None, None, None], results=results,
+                model_label="jc69", device="cpu", seed=0, n_iters=100,
+                description="hello", author="ada")
+    main(["inspect", str(out)])
+    text = capsys.readouterr().out
+    assert "hello" in text and "gA" in text and "author" in text.lower()
+    assert "n_filled" in text or "filled" in text.lower()

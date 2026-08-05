@@ -22,6 +22,28 @@ def _resolve_model(name, seq_type):
     raise SystemExit(f"error: unsupported --model {name!r}")
 
 
+def _cmd_inspect(args):
+    """Execute the inspect command: print a summary of a survey file."""
+    from hifuku.survey_io import load_survey
+    s = load_survey(args.file)
+    print(f"description: {s.description or '(none)'}")
+    print("provenance:")
+    for k in ("author", "hostname", "os", "python_version", "numba_version",
+              "cuda_version", "hifuku_version", "git_sha", "timestamp"):
+        print(f"  {k}: {s.provenance.get(k, '')}")
+    print(f"namespace: {len(s.genes[0].nj_tree.names) if s.genes else 0} taxa (per anchor)")
+    print("genes:")
+    for g in s.genes:
+        print(f"  {g.label}: {g.alignment_path or '(no path)'}  sha={g.alignment_sha256[:12]}")
+    for ci, chart in enumerate(s.charts):
+        tri = chart.triangle
+        m = tri.tree_metric
+        print(f"chart {ci}: w={m.w:g} c_ref={m.c_ref:.4g} r_ref={m.r_ref:.4g}")
+        for g in s.genes:
+            a = chart.archive(g.label)
+            print(f"  {g.label}: n_filled={a.n_filled}  best_logL={a.best_logL():.2f}")
+
+
 def _cmd_survey(args):
     """Execute the survey command: run elite-archive across three genes."""
     from hifuku.alignment import load_alignment, peek_seq_type
@@ -107,6 +129,10 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--author", default=None)
     p.add_argument("--description", default="")
     p.set_defaults(func=_cmd_survey)
+
+    pi = sub.add_parser("inspect", help="Print a summary of a survey file.")
+    pi.add_argument("file", help="survey HDF5 written by 'hifuku survey'")
+    pi.set_defaults(func=_cmd_inspect)
 
     return parser
 
