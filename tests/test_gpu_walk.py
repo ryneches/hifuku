@@ -23,7 +23,7 @@ except Exception:
 cuda_required = pytest.mark.skipif(not _CUDA, reason="CUDA required")
 
 from hifuku.alignment import load_alignment
-from hifuku.anchor_triangle import AnchorTriangle, CBSMetric, validate_anchors
+from hifuku.anchor_triangle import AnchorTriangle
 from hifuku.archive import EliteArchive, locate_tree, run_archive
 from hifuku.nj import nj_tree
 from hifuku.pruning import log_likelihood
@@ -38,8 +38,7 @@ def setup():
     tt = TaxonTable()
     alns = {g: load_alignment(str(_SYNTH / f"gene{g}.fasta"), tt) for g in ("A", "B", "C")}
     r1, r2, r3 = (nj_tree(alns[g], tt) for g in ("A", "B", "C"))
-    P1, P2, P3, dist, qual = validate_anchors(r1, r2, r3)
-    triangle = AnchorTriangle(P1=P1, P2=P2, P3=P3, r1=r1, r2=r2, r3=r3, dist=dist, qual=qual)
+    triangle = AnchorTriangle.from_anchors(r1, r2, r3)
     return {"tt": tt, "aln": alns["A"], "model": jc69(),
             "r1": r1, "r2": r2, "r3": r3, "triangle": triangle}
 
@@ -132,12 +131,52 @@ def test_eval_kernel_matches_cpu(setup):
     # barycentric can flip the cell.  Require agreement to within one cell, in the
     # same unbounded grid evaluate_gpu uses.
     from hifuku.constants import ARCHIVE_CELL
-    metric = CBSMetric()
     arch = EliteArchive(cell=ARCHIVE_CELL)
     for t, (gi, gj) in zip(trees, ij):
-        lam1, lam2, _ = locate_tree(t, s["tt"], s["triangle"], metric=metric)
+        lam1, lam2, _ = locate_tree(t, s["tt"], s["triangle"])
         key = arch.niche_of(lam1, lam2)
         assert abs(int(gi) - key[0]) <= 1 and abs(int(gj) - key[1]) <= 1
+
+
+@cuda_required
+def test_eval_kernel_rf_term_matches_cpu(setup):
+    """At w > 0 the device folds the Robinson-Foulds term into the distance, and
+    the resulting niche matches the CPU oracle for topologically varied trees."""
+    from hifuku.gpu_walk import evaluate_gpu
+    from hifuku.moves import nni_move, spr_move
+    s = setup
+    cell = 0.02   # fine grid: niche agreement within one cell is a tight check
+
+    # Trees that differ topologically from every anchor, so RF > 0 to each and
+    # the placement genuinely depends on w.  Anchors sit at their own vertices
+    # for any metric, so they cannot exercise the RF term.
+    rng = np.random.default_rng(3)
+    varied = []
+    t = s["r1"]
+    for _ in range(3):
+        t, _ = nni_move(t, s["tt"], rng)
+        varied.append(t)
+        t, _ = spr_move(t, s["tt"], rng)
+        varied.append(t)
+
+    tri_w = AnchorTriangle.from_anchors(s["r1"], s["r2"], s["r3"], w=0.5)
+    assert tri_w.tree_metric.w == 0.5
+
+    _, ij_w = evaluate_gpu(varied, s["r1"], s["r2"], s["r3"], s["aln"],
+                           s["model"], tri_w, s["tt"], cell=cell)
+
+    arch = EliteArchive(cell=cell)
+    moved = 0
+    for t, (gi, gj) in zip(varied, ij_w):
+        lam1_w, lam2_w, _ = locate_tree(t, s["tt"], tri_w)
+        key = arch.niche_of(lam1_w, lam2_w)
+        assert abs(int(gi) - key[0]) <= 1 and abs(int(gj) - key[1]) <= 1
+        # The topology weight must actually move the tree relative to w = 0,
+        # otherwise the w = 0.5 agreement above would not exercise the RF term.
+        lam1_0, lam2_0, _ = locate_tree(t, s["tt"], s["triangle"])
+        if abs(lam1_w - lam1_0) + abs(lam2_w - lam2_0) > 2.0 * cell:
+            moved += 1
+    assert moved > 0
 
 
 # ---------------------------------------------------------------------------

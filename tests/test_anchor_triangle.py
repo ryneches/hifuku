@@ -16,17 +16,16 @@ from hifuku.taxa import TaxonTable
 from hifuku.tree_io import HifukuTree, read_tree
 from hifuku.constants import B_FRAC_THRESHOLD, ANCHOR_Q_MIN
 from hifuku.anchor_triangle import (
-    _cbs_dist_quality,
     compute_anchor_distances,
     embed_anchor_triangle,
     triangle_quality,
-    validate_anchors,
     TreeMetric,
     CBSMetric,
     AnchorTriangle,
     barycentric,
     gdop,
 )
+from hifuku.metric import _cbs_dist_quality
 
 
 # ---------------------------------------------------------------------------
@@ -103,28 +102,28 @@ class TestCBSDistQuality:
 
 class TestComputeAnchorDistances:
     def test_shape(self):
-        dist, qual = compute_anchor_distances(*_three_trees())
+        dist, qual = compute_anchor_distances(*_three_trees(), CBSMetric())
         assert dist.shape == (3, 3)
         assert qual.shape == (3, 3)
 
     def test_dist_diagonal_zero(self):
-        dist, _ = compute_anchor_distances(*_three_trees())
+        dist, _ = compute_anchor_distances(*_three_trees(), CBSMetric())
         np.testing.assert_allclose(np.diag(dist), 0.0, atol=1e-10)
 
     def test_qual_diagonal_one(self):
-        _, qual = compute_anchor_distances(*_three_trees())
+        _, qual = compute_anchor_distances(*_three_trees(), CBSMetric())
         np.testing.assert_allclose(np.diag(qual), 1.0, atol=1e-10)
 
     def test_dist_symmetric(self):
-        dist, _ = compute_anchor_distances(*_three_trees())
+        dist, _ = compute_anchor_distances(*_three_trees(), CBSMetric())
         np.testing.assert_allclose(dist, dist.T, atol=1e-12)
 
     def test_qual_symmetric(self):
-        _, qual = compute_anchor_distances(*_three_trees())
+        _, qual = compute_anchor_distances(*_three_trees(), CBSMetric())
         np.testing.assert_allclose(qual, qual.T, atol=1e-12)
 
     def test_off_diagonal_positive(self):
-        dist, _ = compute_anchor_distances(*_three_trees())
+        dist, _ = compute_anchor_distances(*_three_trees(), CBSMetric())
         for i in range(3):
             for j in range(3):
                 if i != j:
@@ -375,78 +374,71 @@ class TestGDOP:
 
 
 # ---------------------------------------------------------------------------
-# TestValidateAnchors
+# TestFromAnchors
 
-class TestValidateAnchors:
-    def test_valid_returns_five_tuple(self):
-        result = validate_anchors(*_three_trees())
-        assert len(result) == 5
+def _dist_qual(d12, d13, d23, q12=0.9, q13=0.9, q23=0.9):
+    """Symmetric (dist, qual) pair from the three off-diagonal values."""
+    dist = np.array([[0.0, d12, d13], [d12, 0.0, d23], [d13, d23, 0.0]])
+    qual = np.array([[1.0, q12, q13], [q12, 1.0, q23], [q13, q23, 1.0]])
+    return dist, qual
+
+
+class TestFromAnchors:
+    def test_valid_returns_triangle(self):
+        tri = AnchorTriangle.from_anchors(*_three_trees())
+        assert isinstance(tri, AnchorTriangle)
+        assert tri.metric is not None
+        assert tri.r1 is not None and tri.r2 is not None and tri.r3 is not None
 
     def test_shapes(self):
-        P1, P2, P3, dist, qual = validate_anchors(*_three_trees())
-        assert P1.shape == (2,)
-        assert P2.shape == (2,)
-        assert P3.shape == (2,)
-        assert dist.shape == (3, 3)
-        assert qual.shape == (3, 3)
+        tri = AnchorTriangle.from_anchors(*_three_trees())
+        assert tri.P1.shape == (2,)
+        assert tri.P2.shape == (2,)
+        assert tri.P3.shape == (2,)
+        assert tri.dist.shape == (3, 3)
+        assert tri.qual.shape == (3, 3)
 
     def test_p1_at_origin(self):
-        P1, _, _, _, _ = validate_anchors(*_three_trees())
-        np.testing.assert_allclose(P1, [0.0, 0.0])
+        tri = AnchorTriangle.from_anchors(*_three_trees())
+        np.testing.assert_allclose(tri.P1, [0.0, 0.0])
 
     def test_p2_on_x_axis(self):
-        _, P2, _, _, _ = validate_anchors(*_three_trees())
-        assert P2[1] == pytest.approx(0.0, abs=1e-12)
+        tri = AnchorTriangle.from_anchors(*_three_trees())
+        assert tri.P2[1] == pytest.approx(0.0, abs=1e-12)
 
     def test_metric_saturation_raises(self):
-        def bad_q(ta, tb):
-            return (100.0, 0.1)  # B_frac < B_FRAC_THRESHOLD
-
-        with patch("hifuku.anchor_triangle._cbs_dist_quality", side_effect=bad_q):
+        bad = _dist_qual(1.0, 1.0, 1.0, q12=0.1)  # B_frac < B_FRAC_THRESHOLD
+        with patch("hifuku.anchor_triangle.compute_anchor_distances", return_value=bad):
             with pytest.raises(ValueError, match="Metric saturation"):
-                validate_anchors(*_three_trees())
+                AnchorTriangle.from_anchors(*_three_trees())
 
     def test_metric_saturation_error_names_pair(self):
-        def bad_q(ta, tb):
-            return (100.0, 0.1)
-
-        with patch("hifuku.anchor_triangle._cbs_dist_quality", side_effect=bad_q):
+        bad = _dist_qual(1.0, 1.0, 1.0, q12=0.1)
+        with patch("hifuku.anchor_triangle.compute_anchor_distances", return_value=bad):
             with pytest.raises(ValueError, match=r"r1.*r2|r2.*r1"):
-                validate_anchors(*_three_trees())
+                AnchorTriangle.from_anchors(*_three_trees())
 
     def test_chartability_failure_raises(self):
         # d12=0.5, d13=0.5, d23=5.0: 0.5+0.5 < 5.0 violates triangle inequality
-        calls = iter([(0.5, 0.9), (0.5, 0.9), (5.0, 0.9)])
-
-        def bad_dist(ta, tb):
-            return next(calls)
-
-        with patch("hifuku.anchor_triangle._cbs_dist_quality", side_effect=bad_dist):
+        bad = _dist_qual(0.5, 0.5, 5.0)
+        with patch("hifuku.anchor_triangle.compute_anchor_distances", return_value=bad):
             with pytest.raises(ValueError, match="radicand"):
-                validate_anchors(*_three_trees())
+                AnchorTriangle.from_anchors(*_three_trees())
 
     def test_triangle_quality_low_raises(self):
         # d12=1.0, d13=0.5, d23=0.5 → P3 at midpoint → collinear, Q=0
-        calls = iter([(1.0, 0.9), (0.5, 0.9), (0.5, 0.9)])
-
-        def collinear_dist(ta, tb):
-            return next(calls)
-
-        with patch("hifuku.anchor_triangle._cbs_dist_quality", side_effect=collinear_dist):
+        bad = _dist_qual(1.0, 0.5, 0.5)
+        with patch("hifuku.anchor_triangle.compute_anchor_distances", return_value=bad):
             with pytest.raises(ValueError, match="quality"):
-                validate_anchors(*_three_trees())
+                AnchorTriangle.from_anchors(*_three_trees())
 
     def test_error_order_saturation_before_chartability(self):
         """Metric saturation must be checked before chartability."""
-        # Return one bad B_frac and also non-embeddable distances.
-        calls = iter([(5.0, 0.1), (0.5, 0.9), (5.0, 0.9)])
-
-        def mixed(ta, tb):
-            return next(calls)
-
-        with patch("hifuku.anchor_triangle._cbs_dist_quality", side_effect=mixed):
+        # One bad B_frac and also non-embeddable distances: saturation wins.
+        bad = _dist_qual(5.0, 0.5, 5.0, q12=0.1)
+        with patch("hifuku.anchor_triangle.compute_anchor_distances", return_value=bad):
             with pytest.raises(ValueError, match="Metric saturation"):
-                validate_anchors(*_three_trees())
+                AnchorTriangle.from_anchors(*_three_trees())
 
 
 # ---------------------------------------------------------------------------
@@ -474,59 +466,76 @@ class TestCBSMetric:
         assert 0.0 < q <= 1.0
 
 
-class TestGeneralizedCBS:
-    """d = sqrt(CBS^2 + alpha^2 * RF): topology term decoupled from length."""
+class TestNormalizedBranchScore:
+    """d = sqrt((1-w)*CBS^2/C_ref + w*RF/R_ref): a normalized topology/length dial."""
 
-    def test_alpha_zero_is_pure_cbs(self):
+    def test_w_zero_is_raw_cbs(self):
         import math
-        from hifuku.metric.splits import _split_lengths
+        from hifuku.metric.branch_score import _raw_branch_score
         t1, t2, _ = _three_trees()
-        sl1, sl2 = _split_lengths(t1), _split_lengths(t2)
-        A = sum(l * l for l in sl1.values())
-        C = sum(l * l for l in sl2.values())
-        B = sum(sl1[k] * sl2[k] for k in sl1.keys() & sl2.keys())
-        cbs = math.sqrt(max(A - 2.0 * B + C, 0.0))
-        assert _cbs_dist_quality(t1, t2, alpha=0.0)[0] == pytest.approx(cbs, rel=1e-8)
+        cbs_sq, _, _ = _raw_branch_score(t1, t2)
+        assert _cbs_dist_quality(t1, t2, w=0.0)[0] == pytest.approx(math.sqrt(cbs_sq), rel=1e-8)
 
-    def test_same_topology_is_alpha_invariant(self):
-        # Same topology, different branch lengths: RF = 0, so alpha cannot move it.
+    def test_w_one_is_pure_topology(self):
+        import math
+        from hifuku.metric.branch_score import _raw_branch_score
+        t1, t2, _ = _three_trees()
+        _, rf, _ = _raw_branch_score(t1, t2)
+        assert rf == 2                                # one unrooted split differs
+        assert _cbs_dist_quality(t1, t2, w=1.0)[0] == pytest.approx(math.sqrt(rf), rel=1e-8)
+
+    def test_same_topology_vanishes_at_w_one(self):
+        # Same topology, different branch lengths: RF = 0, so at pure topology d = 0.
         tt = TaxonTable()
         ta = _make_tree("((A:0.1,B:0.1):0.05,(C:0.1,D:0.1):0.05);", tt)
         tb = _make_tree("((A:0.3,B:0.2):0.10,(C:0.15,D:0.25):0.07);", tt)
-        d0 = _cbs_dist_quality(ta, tb, alpha=0.0)[0]
-        d5 = _cbs_dist_quality(ta, tb, alpha=5.0)[0]
-        assert d0 > 0.0                       # the branch lengths differ
-        assert d5 == pytest.approx(d0, rel=1e-8)
+        assert _cbs_dist_quality(ta, tb, w=0.0)[0] > 0.0           # length differs
+        assert _cbs_dist_quality(ta, tb, w=1.0)[0] == pytest.approx(0.0, abs=1e-6)
 
-    def test_topology_flip_adds_alpha2_rf(self):
-        from hifuku.metric.splits import _split_lengths
-        t1, t2, _ = _three_trees()            # differ by one NNI, equal lengths
-        sl1, sl2 = _split_lengths(t1), _split_lengths(t2)
-        rf = len(sl1) + len(sl2) - 2 * len(sl1.keys() & sl2.keys())
-        assert rf == 2                        # one unrooted split differs (bipartition)
-        d0 = _cbs_dist_quality(t1, t2, alpha=0.0)[0]
-        alpha = 0.3
-        dA = _cbs_dist_quality(t1, t2, alpha=alpha)[0]
-        assert dA * dA == pytest.approx(d0 * d0 + alpha * alpha * rf, rel=1e-6)
-
-    def test_shared_self_is_every_split(self):
-        from hifuku.metric import build_split_ref, compute_shared
-        t1, _, _ = _three_trees()
-        ref = build_split_ref(t1)
-        assert compute_shared(t1, ref) == len(ref.ref_hashes)   # all its splits shared
-        assert _cbs_dist_quality(t1, t1, alpha=2.0)[0] == pytest.approx(0.0, abs=1e-6)
-
-    def test_alpha_never_decreases_distance(self):
+    def test_convex_combination(self):
+        from hifuku.metric.branch_score import _raw_branch_score
         t1, t2, _ = _three_trees()
-        d0 = _cbs_dist_quality(t1, t2, alpha=0.0)[0]
-        dA = _cbs_dist_quality(t1, t2, alpha=0.5)[0]
-        assert dA >= d0
+        cbs_sq, rf, _ = _raw_branch_score(t1, t2)
+        w, c_ref, r_ref = 0.3, 0.05, 2.0
+        d = _cbs_dist_quality(t1, t2, w=w, c_ref=c_ref, r_ref=r_ref)[0]
+        assert d * d == pytest.approx((1 - w) * cbs_sq / c_ref + w * rf / r_ref, rel=1e-8)
 
-    def test_cbsmetric_carries_alpha(self):
+    def test_normalizers_are_anchor_means(self):
+        import itertools
+        from hifuku.metric import compute_normalizers
+        from hifuku.metric.branch_score import _raw_branch_score
+        t1, t2, t3 = _three_trees()
+        c_ref, r_ref = compute_normalizers([t1, t2, t3])
+        raw = [_raw_branch_score(a, b) for a, b in itertools.combinations([t1, t2, t3], 2)]
+        assert c_ref == pytest.approx(sum(x[0] for x in raw) / 3, rel=1e-8)
+        assert r_ref == pytest.approx(max(sum(x[1] for x in raw) / 3, 1.0), rel=1e-8)
+
+    def test_portable_under_branch_scaling(self):
+        # Scaling all branch lengths by k scales CBS^2 by k^2 and C_ref by k^2, so
+        # with anchor normalizers the normalized distance is invariant to a uniform
+        # branch-length rescale (RF is topological, unchanged).
+        tt = TaxonTable()
+        a = _make_tree("((A:0.1,B:0.1):0.05,(C:0.1,D:0.1):0.05);", tt)
+        b = _make_tree("((A:0.1,C:0.1):0.05,(B:0.1,D:0.1):0.05);", tt)
+        ak = _make_tree("((A:1.0,B:1.0):0.5,(C:1.0,D:1.0):0.5);", tt)   # 10x lengths
+        bk = _make_tree("((A:1.0,C:1.0):0.5,(B:1.0,D:1.0):0.5);", tt)
+        m = CBSMetric.for_anchors([a, b], tt, w=0.5)
+        mk = CBSMetric.for_anchors([ak, bk], tt, w=0.5)
+        assert m(a, b)[0] == pytest.approx(mk(ak, bk)[0], rel=1e-5)
+
+    def test_default_is_raw_cbs(self):
         t1, t2, _ = _three_trees()
-        assert CBSMetric().alpha == 0.0
-        got = CBSMetric(alpha=0.4)(t1, t2)[0]
-        assert got == pytest.approx(_cbs_dist_quality(t1, t2, 0.4)[0], rel=1e-8)
+        assert (CBSMetric().w, CBSMetric().c_ref, CBSMetric().r_ref) == (0.0, 1.0, 1.0)
+        assert CBSMetric()(t1, t2)[0] == pytest.approx(_cbs_dist_quality(t1, t2, w=0.0)[0], rel=1e-8)
+
+    def test_for_anchors_metric(self):
+        from hifuku.metric import compute_normalizers
+        t1, t2, t3 = _three_trees()
+        m = CBSMetric.for_anchors([t1, t2, t3], w=0.4)
+        c_ref, r_ref = compute_normalizers([t1, t2, t3])
+        assert (m.w, m.c_ref, m.r_ref) == pytest.approx((0.4, c_ref, r_ref))
+        assert m(t1, t2)[0] == pytest.approx(
+            _cbs_dist_quality(t1, t2, 0.4, c_ref, r_ref)[0], rel=1e-8)
 
 
 class TestRootInvariance:
@@ -540,7 +549,7 @@ class TestRootInvariance:
         tt = TaxonTable()
         r_internal = _make_tree("((A:0.1,B:0.1):0.1,(C:0.1,D:0.1):0.1);", tt)
         r_pendant = _make_tree("(A:0.05,(B:0.1,(C:0.1,D:0.1):0.2):0.05);", tt)
-        d_len = _cbs_dist_quality(r_internal, r_pendant, alpha=0.0)[0]
-        d_gen = _cbs_dist_quality(r_internal, r_pendant, alpha=0.5)[0]
+        d_len = _cbs_dist_quality(r_internal, r_pendant, w=0.0)[0]
+        d_gen = _cbs_dist_quality(r_internal, r_pendant, w=0.5)[0]
         assert d_len == pytest.approx(0.0, abs=1e-4)   # length root-invariance
         assert d_gen == pytest.approx(0.0, abs=1e-4)   # topology root-invariance (RF=0)

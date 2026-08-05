@@ -6,22 +6,21 @@ distances and metric quality scores, the law-of-cosines triangle embedding,
 and the triangle quality Q.  It also provides the TreeMetric protocol and the
 CBS implementation of that protocol.
 
-All distances in this module are computed via the split branch score (CBS,
-Kuhner-Felsenstein 1994), which is the current TreeMetric implementation.
-Code outside the CBS helper ``_cbs_dist_quality`` must not assume CBS; it talks
-to distance and quality scalars, not to CBS internals.
+Distances come from a TreeMetric instance the chart owns, built from an anchor
+set (see ``validate_anchors``).  The current implementation is the normalized
+branch score (CBS + RF, Kuhner-Felsenstein 1994 and Robinson-Foulds 1981).
+Code here talks to distance and quality scalars, not to metric internals.
 
 Part 1 - anchor geometry:
-  _cbs_dist_quality   private CBS distance + B_frac helper
   compute_anchor_distances   3x3 pairwise (distance, quality) matrices
   embed_anchor_triangle      law-of-cosines triangle embedding
   triangle_quality           Q = lambda_min / lambda_max of anchor covariance
-  validate_anchors           full validation pipeline (metric sat., chartability, Q)
 
 Part 2 - barycentric solve + TreeMetric protocol:
   TreeMetric          Protocol: (HifukuTree, HifukuTree) -> (float, float)
   CBSMetric           CBS implementation of TreeMetric
-  AnchorTriangle      dataclass holding P1,P2,P3 and the three anchors
+  AnchorTriangle      dataclass holding P1,P2,P3 and the three anchors;
+                      AnchorTriangle.from_anchors builds+validates one from trees
   barycentric         (s1,s2,s3, triangle) -> (lambdas, z)
 
 Ref: kuhner1994branch (CBS split branch score, B_frac quality score).
@@ -36,8 +35,8 @@ from dataclasses import dataclass
 import numpy as np
 
 from hifuku.tree_io import HifukuTree
-from hifuku.constants import B_FRAC_THRESHOLD, ANCHOR_Q_MIN
-from hifuku.metric import CBSMetric, TreeMetric, _cbs_dist_quality
+from hifuku.constants import B_FRAC_THRESHOLD, ANCHOR_Q_MIN, METRIC_W
+from hifuku.metric import CBSMetric, TreeMetric
 
 
 # ---------------------------------------------------------------------------
@@ -47,20 +46,23 @@ def compute_anchor_distances(
     r1: HifukuTree,
     r2: HifukuTree,
     r3: HifukuTree,
+    metric: TreeMetric,
 ) -> tuple[np.ndarray, np.ndarray]:
     """
-    Compute pairwise CBS distances and quality scores for three anchor trees.
+    Compute pairwise distances and quality scores for three anchor trees.
 
     Parameters
     ----------
     r1, r2, r3 : HifukuTree
         Anchor trees, each restricted to the shared global taxon namespace
         with ``global_leaf_indices`` set.
+    metric : TreeMetric
+        The metric to use for the pairwise distances (see ``validate_anchors``).
 
     Returns
     -------
     (dist, qual) : two (3, 3) float64 arrays
-        ``dist[i,j]`` = CBS split branch score between anchor i and anchor j.
+        ``dist[i,j]`` = the metric distance between anchor i and anchor j.
         ``qual[i,j]`` = B_frac quality score in [0, 1]; 1 = identical trees,
         0 = metric saturation.  Both arrays are symmetric with zero diagonal.
     """
@@ -70,7 +72,7 @@ def compute_anchor_distances(
 
     for i in range(3):
         for j in range(i + 1, 3):
-            s, q = _cbs_dist_quality(anchors[i], anchors[j])
+            s, q = metric(anchors[i], anchors[j])
             dist[i, j] = dist[j, i] = s
             qual[i, j] = qual[j, i] = q
 
@@ -217,103 +219,17 @@ def triangle_quality(
 
 
 # ---------------------------------------------------------------------------
-# Part 1 - Full anchor validation pipeline
-
-def validate_anchors(
-    r1: HifukuTree,
-    r2: HifukuTree,
-    r3: HifukuTree,
-    *,
-    b_frac_threshold: float = B_FRAC_THRESHOLD,
-    anchor_q_min: float = ANCHOR_Q_MIN,
-) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
-    """
-    Validate three anchor trees and return the 2D triangle embedding.
-
-    Runs three checks in order (any failure raises ValueError and stops):
-
-    1. **Metric saturation** - CBS quality score B_frac for each of the three
-       anchor pairs must be >= b_frac_threshold.  Near-zero B_frac means the
-       split branch score metric has lost resolution for that pair (metric
-       saturation; distinct from substitution saturation, which is a property
-       of the sequence model).
-
-    2. **Chartability** (triangle inequality / Euclidean-embeddability) - the
-       three distances must form a valid planar triangle.  Equivalently, the
-       double-centered squared-distance matrix must be positive semidefinite
-       (Schoenberg's condition for 3 points).  Checked before the sqrt in
-       `embed_anchor_triangle`.
-
-    3. **Triangle quality** Q >= anchor_q_min - the anchor-position covariance
-       must be non-degenerate (the three anchors are not near-collinear).  The
-       second axis carries too little information to form a useful 2D CV when
-       Q is below this floor.
-
-    Parameters
-    ----------
-    r1, r2, r3 : HifukuTree
-        Anchor trees restricted to the shared global namespace, with
-        ``global_leaf_indices`` set.
-    b_frac_threshold : float
-        Minimum CBS B_frac quality score per anchor pair (default B_FRAC_THRESHOLD).
-    anchor_q_min : float
-        Minimum triangle quality Q (default ANCHOR_Q_MIN).
-
-    Returns
-    -------
-    (P1, P2, P3, dist, qual) : three (2,) arrays and two (3,3) arrays
-        Triangle embedding positions and the full distance/quality matrices.
-
-    Raises
-    ------
-    ValueError
-        On metric saturation, chartability failure, or insufficient triangle
-        quality.  The error message names the failing pair/triple and the
-        relevant diagnostic values.
-    """
-    dist, qual = compute_anchor_distances(r1, r2, r3)
-
-    # 1. Metric saturation check.
-    pair_names = [("r1", "r2"), ("r1", "r3"), ("r2", "r3")]
-    pair_indices = [(0, 1), (0, 2), (1, 2)]
-    for (i, j), (na, nb) in zip(pair_indices, pair_names):
-        q = qual[i, j]
-        if q < b_frac_threshold:
-            raise ValueError(
-                f"Metric saturation: anchor pair ({na}, {nb}) has B_frac = {q:.4f} "
-                f"< b_frac_threshold = {b_frac_threshold}.  "
-                f"The CBS split branch score metric has lost resolution for this "
-                f"pair (metric saturation; distinct from substitution saturation).  "
-                f"CBS distance d = {dist[i,j]:.4f}."
-            )
-
-    # 2. Chartability check (triangle inequality / Schoenberg condition).
-    d12 = float(dist[0, 1])
-    d13 = float(dist[0, 2])
-    d23 = float(dist[1, 2])
-    P1, P2, P3 = embed_anchor_triangle(d12, d13, d23)
-
-    # 3. Triangle quality check.
-    Q, lmin, lmax = triangle_quality(P1, P2, P3)
-    if Q < anchor_q_min:
-        raise ValueError(
-            f"Triangle quality Q = {Q:.4f} < anchor_q_min = {anchor_q_min}.  "
-            f"Anchor distances: d12={d12:.4g}, d13={d13:.4g}, d23={d23:.4g}.  "
-            f"Covariance eigenvalues: lambda_min={lmin:.4g}, lambda_max={lmax:.4g}.  "
-            f"The three anchors are near-collinear; the second CV axis carries "
-            f"too little information."
-        )
-
-    return P1, P2, P3, dist, qual
-
-
-# ---------------------------------------------------------------------------
 # Part 2 - AnchorTriangle and barycentric solve
 
 @dataclass
 class AnchorTriangle:
     """
     Geometry of the three-anchor 2D chart.
+
+    The plain constructor stores already-computed geometry.  To build a chart
+    from three anchor trees (deriving the metric, measuring distances, running
+    the validation checks, and solving the embedding), use
+    :meth:`from_anchors`.
 
     Attributes
     ----------
@@ -322,9 +238,13 @@ class AnchorTriangle:
     r1, r2, r3 : HifukuTree
         The three anchor trees.
     dist : np.ndarray, shape (3, 3)
-        Pairwise CBS distances.
+        Pairwise metric distances.
     qual : np.ndarray, shape (3, 3)
-        Pairwise CBS B_frac quality scores.
+        Pairwise B_frac quality scores.
+    metric : TreeMetric
+        The chart's metric instance, built from an anchor set (this triangle's
+        own anchors, or a global set when stitching several triplets into one
+        frame).  Required: a chart without a metric is broken.
     """
     P1: np.ndarray
     P2: np.ndarray
@@ -334,6 +254,144 @@ class AnchorTriangle:
     r3: HifukuTree
     dist: np.ndarray
     qual: np.ndarray
+    metric: object = None
+
+    @property
+    def tree_metric(self) -> TreeMetric:
+        """The chart's metric instance.  Raises if the chart is missing its
+        metric or its anchors, both of which a usable chart must have."""
+        if self.metric is None:
+            raise ValueError(
+                "AnchorTriangle has no metric; build the chart with validate_anchors."
+            )
+        if self.r1 is None or self.r2 is None or self.r3 is None:
+            raise ValueError("AnchorTriangle is missing anchor trees.")
+        return self.metric
+
+    @classmethod
+    def from_anchors(
+        cls,
+        r1: HifukuTree,
+        r2: HifukuTree,
+        r3: HifukuTree,
+        *,
+        w: float = METRIC_W,
+        stitch_anchors=None,
+        b_frac_threshold: float = B_FRAC_THRESHOLD,
+        anchor_q_min: float = ANCHOR_Q_MIN,
+    ) -> "AnchorTriangle":
+        """
+        Build a validated chart from three anchor trees.
+
+        This is the entry point that turns three anchor trees into a chart.  It
+        does the work the plain constructor does not: it derives the chart's
+        metric from the anchor set, measures the three pairwise distances,
+        checks that the anchors form a usable chart (any failure raises), solves
+        the triangle embedding, and returns a fully populated instance.  The
+        plain constructor is the low-level counterpart: it takes the already
+        computed fields (``P1``, ``P2``, ``P3``, ``dist``, ``qual``,
+        ``metric``, ...) and only stores them.  Use it when the geometry is
+        already known (loading a saved chart, or a test with fixed geometry);
+        use ``from_anchors`` when starting from trees.
+
+        Three checks run in order (any failure raises ValueError and stops):
+
+        1. **Metric saturation** - the B_frac quality score for each of the
+           three anchor pairs must be >= b_frac_threshold.  Near-zero B_frac
+           means the branch-score metric has lost resolution for that pair
+           (metric saturation; distinct from substitution saturation, which is
+           a property of the sequence model).
+
+        2. **Chartability** (triangle inequality / Euclidean-embeddability) -
+           the three distances must form a valid planar triangle.  Equivalently,
+           the double-centered squared-distance matrix must be positive
+           semidefinite (Schoenberg's condition for 3 points).  Checked before
+           the sqrt in ``embed_anchor_triangle``.
+
+        3. **Triangle quality** Q >= anchor_q_min - the anchor-position
+           covariance must be non-degenerate (the three anchors are not
+           near-collinear).  The second axis carries too little information to
+           form a useful 2D CV when Q is below this floor.
+
+        Parameters
+        ----------
+        r1, r2, r3 : HifukuTree
+            Anchor trees restricted to the shared global namespace, with
+            ``global_leaf_indices`` set.
+        w : float
+            Topology weight in [0, 1] for the chart's metric (default METRIC_W).
+        stitch_anchors : sequence of HifukuTree, optional
+            Anchor set the metric normalizers are derived from.  Default is the
+            triangle's own three anchors.  Pass the full global anchor set when
+            stitching several triplet charts into one common frame, so every
+            chart shares one metric.
+        b_frac_threshold : float
+            Minimum B_frac quality score per anchor pair (default
+            B_FRAC_THRESHOLD).
+        anchor_q_min : float
+            Minimum triangle quality Q (default ANCHOR_Q_MIN).
+
+        Returns
+        -------
+        AnchorTriangle
+            The fully-built chart: embedding positions, distance/quality
+            matrices, the three anchors, and the metric instance the chart owns.
+
+        Raises
+        ------
+        ValueError
+            On metric saturation, chartability failure, or insufficient triangle
+            quality.  The error message names the failing pair/triple and the
+            relevant diagnostic values.
+        """
+        metric = CBSMetric.for_anchors(
+            list(stitch_anchors) if stitch_anchors is not None else [r1, r2, r3],
+            w=w,
+        )
+        dist, qual = compute_anchor_distances(r1, r2, r3, metric)
+
+        # 1. Metric saturation check.
+        pair_names = [("r1", "r2"), ("r1", "r3"), ("r2", "r3")]
+        pair_indices = [(0, 1), (0, 2), (1, 2)]
+        for (i, j), (na, nb) in zip(pair_indices, pair_names):
+            q = qual[i, j]
+            if q < b_frac_threshold:
+                raise ValueError(
+                    f"Metric saturation: anchor pair ({na}, {nb}) has B_frac = "
+                    f"{q:.4f} < b_frac_threshold = {b_frac_threshold}.  "
+                    f"The branch-score metric has lost resolution for this pair "
+                    f"(metric saturation; distinct from substitution saturation).  "
+                    f"Distance d = {dist[i,j]:.4f}."
+                )
+
+        # 2. Chartability check (triangle inequality / Schoenberg condition).
+        d12 = float(dist[0, 1])
+        d13 = float(dist[0, 2])
+        d23 = float(dist[1, 2])
+        P1, P2, P3 = embed_anchor_triangle(d12, d13, d23)
+
+        # 3. Triangle quality check.
+        Q, lmin, lmax = triangle_quality(P1, P2, P3)
+        if Q < anchor_q_min:
+            raise ValueError(
+                f"Triangle quality Q = {Q:.4f} < anchor_q_min = {anchor_q_min}.  "
+                f"Anchor distances: d12={d12:.4g}, d13={d13:.4g}, d23={d23:.4g}.  "
+                f"Covariance eigenvalues: lambda_min={lmin:.4g}, lambda_max={lmax:.4g}.  "
+                f"The three anchors are near-collinear; the second CV axis carries "
+                f"too little information."
+            )
+
+        return cls(
+            P1=P1,
+            P2=P2,
+            P3=P3,
+            r1=r1,
+            r2=r2,
+            r3=r3,
+            dist=dist,
+            qual=qual,
+            metric=metric,
+        )
 
 
 def barycentric(

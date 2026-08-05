@@ -9,7 +9,7 @@ namespace:
   filamentous_growth      / Phy0002M28_CANAL  (80 taxa, ~80 AA sites)
 
 Sanity checks (all must pass):
-  1. Anchor validation (validate_anchors) completes without error.
+  1. Anchor validation (AnchorTriangle.from_anchors) completes without error.
   2. B_frac metric quality >= B_FRAC_THRESHOLD for all three anchor pairs.
   3. Triangle quality Q >= ANCHOR_Q_MIN.
   4. run_surface (CPU path) completes and returns three LikelihoodSurface objects.
@@ -51,7 +51,7 @@ def smoke_result(tmp_path_factory):
     Returns (surfaces, probe_result, triangle, h5_path, tt).
     """
     from hifuku.alignment import load_alignment
-    from hifuku.anchor_triangle import AnchorTriangle, validate_anchors
+    from hifuku.anchor_triangle import AnchorTriangle
     from hifuku.nj import nj_tree
     from hifuku.substitution import lg
     from hifuku.surface import run_surface, save_surface
@@ -68,9 +68,7 @@ def smoke_result(tmp_path_factory):
     anchor_trees = [nj_tree(aln, tt) for aln in alns]
     r1, r2, r3 = anchor_trees
 
-    P1, P2, P3, dist, qual = validate_anchors(r1, r2, r3)
-    triangle = AnchorTriangle(P1=P1, P2=P2, P3=P3, r1=r1, r2=r2, r3=r3,
-                              dist=dist, qual=qual)
+    triangle = AnchorTriangle.from_anchors(r1, r2, r3)
 
     surfaces, probe_result = run_surface(
         r1=r1, r2=r2, r3=r3,
@@ -98,9 +96,9 @@ def smoke_result(tmp_path_factory):
         gene_labels=["LZU", "N5C", "M28"],
         anchor_trees=anchor_trees,
         taxon_names=tt.labels,
-        anchor_distances=dist,
-        metric_quality=qual,
-        global_positions=np.stack([P1, P2, P3]),
+        anchor_distances=triangle.dist,
+        metric_quality=triangle.qual,
+        global_positions=np.stack([triangle.P1, triangle.P2, triangle.P3]),
         seed=0,
     )
 
@@ -108,8 +106,8 @@ def smoke_result(tmp_path_factory):
         surfaces=surfaces,
         probe_result=probe_result,
         triangle=triangle,
-        dist=dist,
-        qual=qual,
+        dist=triangle.dist,
+        qual=triangle.qual,
         h5_path=out_h5,
         tt=tt,
     )
@@ -120,9 +118,9 @@ def smoke_result(tmp_path_factory):
 
 @_datasets_present
 class TestAnchorQuality:
-    def test_validate_anchors_succeeds(self, smoke_result):
-        """validate_anchors must complete without raising."""
-        # If the fixture ran, it already called validate_anchors without error.
+    def test_from_anchors_succeeds(self, smoke_result):
+        """AnchorTriangle.from_anchors must complete without raising."""
+        # If the fixture ran, it already built the chart without error.
         assert smoke_result["triangle"] is not None
 
     def test_b_frac_pair_12(self, smoke_result):

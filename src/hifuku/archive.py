@@ -14,7 +14,7 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
-from hifuku.anchor_triangle import AnchorTriangle, CBSMetric, TreeMetric, barycentric
+from hifuku.anchor_triangle import AnchorTriangle, barycentric
 from hifuku.constants import (
     ARCHIVE_BATCH,
     ARCHIVE_CELL,
@@ -197,7 +197,7 @@ class EliteArchive:
                 "archive lacks anchors or taxon_table; build it with "
                 "run_archive or run_archive_gpu"
             )
-        return locate_tree(tree, self.taxon_table, self.anchors, coords, self.metric)
+        return locate_tree(tree, self.taxon_table, self.anchors, coords)
 
     def frame(self, anchors=None, backend: str = "pandas"):
         """Tidy dataframe of the elites (niche indices, coordinates, logL, z).
@@ -275,23 +275,24 @@ def _survey_converged(coverage_rate, precision_rate, coverage_eps, precision_eps
     return coverage_rate <= coverage_eps and precision_rate <= precision_eps
 
 
-def locate_tree(tree, taxon_table, triangle, coords="barycentric", metric=None):
+def locate_tree(tree, taxon_table, triangle, coords="barycentric"):
     """Return the chart coordinates of a tree as ``(x, y, z)``.
 
     This function aligns the leaves of the tree to ``taxon_table``.  It measures
-    the distance from the tree to each anchor of ``triangle`` with ``metric``.
-    The default metric is CBS.  It then solves for the chart position.
+    the distance from the tree to each anchor of ``triangle`` with the chart's
+    own metric, then solves for the chart position.
 
     ``coords="barycentric"`` returns ``(lambda1, lambda2, z)``.
-    ``coords="cartesian"`` returns the point in the Euclidean CBS plane.  ``z``
-    is the out-of-plane residual.  It measures how far the tree sits off the
-    anchor plane.
+    ``coords="cartesian"`` returns the point in the Euclidean metric plane.
+    ``z`` is the out-of-plane residual.  It measures how far the tree sits off
+    the anchor plane.
 
-    ``triangle`` provides both the anchor trees and their embedded geometry.
+    ``triangle`` provides the anchor trees, their embedded geometry, and the
+    metric.  The chart owns its metric so a tree cannot be placed under a metric
+    inconsistent with the chart it lands on.
     """
     from hifuku.utils import barycentric_to_cartesian
-    if metric is None:
-        metric = CBSMetric()
+    metric = triangle.tree_metric
     anchors = (triangle.r1, triangle.r2, triangle.r3)
     _set_global_leaf_indices(tree, taxon_table)
     for a in anchors:
@@ -334,7 +335,6 @@ def run_archive(
     start_trees,
     triangle: AnchorTriangle,
     taxon_table: TaxonTable,
-    metric: TreeMetric | None = None,
     cell: float = ARCHIVE_CELL,
     origin: float = 0.0,
     n_iters: int = ARCHIVE_N_ITERS,
@@ -373,11 +373,9 @@ def run_archive(
     start_trees : list[HifukuTree]
         Extra seed trees, typically the anchors for the surveyed gene.
     triangle : AnchorTriangle
-        Precomputed anchor geometry.
+        Precomputed anchor geometry, carrying the chart's metric.
     taxon_table : TaxonTable
         Shared namespace.
-    metric : TreeMetric, optional
-        Tree-distance metric (default CBS).
     cell : float
         Niche side in barycentric units (the grid is unbounded).
     origin : float
@@ -413,13 +411,11 @@ def run_archive(
     ArchiveResult
         The archive, its per-batch history, and the halt state.
     """
-    if metric is None:
-        metric = CBSMetric()
     if logl_margin is not None and logl_floor is not None:
         raise ValueError("pass logl_margin or logl_floor, not both")
     rng = np.random.default_rng(seed)
     archive = EliteArchive(cell=cell, origin=origin, anchors=triangle,
-                           taxon_table=taxon_table, metric=metric)
+                           taxon_table=taxon_table, metric=triangle.tree_metric)
 
     def _floor():
         """Current log-likelihood gate floor, or -inf when the gate is off."""
@@ -436,7 +432,7 @@ def run_archive(
         it is not placed, so exploration cannot create a niche outside the
         log-likelihood domain.  Seed trees are placed ungated.
         """
-        lam1, lam2, z = locate_tree(tree, taxon_table, triangle, metric=metric)
+        lam1, lam2, z = locate_tree(tree, taxon_table, triangle)
         key = archive.niche_of(lam1, lam2)
         logL = float(log_likelihood(tree, alignment, model))
         if gate and logL < _floor():

@@ -36,7 +36,7 @@ import numba
 import numpy as np
 from numba import cuda
 
-from hifuku.anchor_triangle import CBSMetric, barycentric
+from hifuku.anchor_triangle import barycentric
 from hifuku.archive import (
     ArchiveResult,
     Elite,
@@ -84,6 +84,7 @@ from hifuku.gpu_archive import (
     new_device_archive,
     place_candidates,
 )
+from hifuku.metric import normalized_s_sq_device, shared_counts_device
 from hifuku.pruning import log_likelihood
 from hifuku.tree_io import HifukuTree
 
@@ -345,6 +346,7 @@ def _compile_kernels(n_states: int):
         model_U, model_eigvals, model_inv_sqrt_pi, model_sqrt_pi, freqs, weights,
         d_A_inv, d_Mbary_inv, d_rhs_off, d_P3,
         C1_ref, C2_ref, C3_ref,
+        metric_w, metric_c_ref, metric_r_ref,
         out_niche, out_fit, out_z, out_state,
         K, n_leaves, n_nodes, n_internal, n_patterns, n_ref,
         sigma_slide, scale_width,
@@ -473,15 +475,20 @@ def _compile_kernels(n_states: int):
                 _rc1 = numba.int32(left_child[m, _root])
                 _rc2 = numba.int32(right_child[m, _root])
                 A_c = A[m] + numba.float64(2.0) * numba.float64(edge_len[m, _rc1]) * numba.float64(edge_len[m, _rc2])
-                s1_sq = A_c - numba.float64(2.0) * numba.float64(B1[m]) + numba.float64(C1_ref)
-                s2_sq = A_c - numba.float64(2.0) * numba.float64(B2[m]) + numba.float64(C2_ref)
-                s3_sq = A_c - numba.float64(2.0) * numba.float64(B3[m]) + numba.float64(C3_ref)
-                if s1_sq < numba.float64(0.0):
-                    s1_sq = numba.float64(0.0)
-                if s2_sq < numba.float64(0.0):
-                    s2_sq = numba.float64(0.0)
-                if s3_sq < numba.float64(0.0):
-                    s3_sq = numba.float64(0.0)
+                cbs1 = A_c - numba.float64(2.0) * numba.float64(B1[m]) + numba.float64(C1_ref)
+                cbs2 = A_c - numba.float64(2.0) * numba.float64(B2[m]) + numba.float64(C2_ref)
+                cbs3 = A_c - numba.float64(2.0) * numba.float64(B3[m]) + numba.float64(C3_ref)
+                sh1, sh2, sh3 = shared_counts_device(
+                    m, left_child, right_child, numba.int32(n_leaves),
+                    numba.int32(n_nodes), leaf_global_idx,
+                    d_ref_hashes_1, d_ref_hashes_2, d_ref_hashes_3, numba.int32(n_ref),
+                )
+                s1_sq = normalized_s_sq_device(
+                    cbs1, sh1, numba.int32(n_leaves), metric_w, metric_c_ref, metric_r_ref)
+                s2_sq = normalized_s_sq_device(
+                    cbs2, sh2, numba.int32(n_leaves), metric_w, metric_c_ref, metric_r_ref)
+                s3_sq = normalized_s_sq_device(
+                    cbs3, sh3, numba.int32(n_leaves), metric_w, metric_c_ref, metric_r_ref)
                 lam1, lam2, z = _barycentric_device(
                     s1_sq, s2_sq, s3_sq, d_A_inv, d_Mbary_inv, d_rhs_off, d_P3,
                 )
@@ -537,12 +544,15 @@ def _compile_kernels(n_states: int):
         node_order, node_order_pos, subtree_leaf_cnt,
         A, B1, B2, B3,
         ref_len_by_node_1, ref_len_by_node_2, ref_len_by_node_3,
+        d_ref_hashes_1, d_ref_hashes_2, d_ref_hashes_3,
+        leaf_global_idx,
         partials, P_mat, scratch, scratch_log_scale,
         model_U, model_eigvals, model_inv_sqrt_pi, model_sqrt_pi, freqs, weights,
         d_A_inv, d_Mbary_inv, d_rhs_off, d_P3,
         C1_ref, C2_ref, C3_ref,
+        metric_w, metric_c_ref, metric_r_ref,
         out_fit, out_niche,
-        n_leaves, n_nodes, n_internal, n_patterns,
+        n_leaves, n_nodes, n_internal, n_patterns, n_ref,
         grid_lo, grid_cell, n_grid, sink_niche,
     ):
         """Unflatten a niche's state and evaluate its log-likelihood and niche,
@@ -586,15 +596,20 @@ def _compile_kernels(n_states: int):
             _rc1 = numba.int32(left_child[m, _root])
             _rc2 = numba.int32(right_child[m, _root])
             A_c = A[m] + numba.float64(2.0) * numba.float64(edge_len[m, _rc1]) * numba.float64(edge_len[m, _rc2])
-            s1_sq = A_c - numba.float64(2.0) * numba.float64(B1[m]) + numba.float64(C1_ref)
-            s2_sq = A_c - numba.float64(2.0) * numba.float64(B2[m]) + numba.float64(C2_ref)
-            s3_sq = A_c - numba.float64(2.0) * numba.float64(B3[m]) + numba.float64(C3_ref)
-            if s1_sq < numba.float64(0.0):
-                s1_sq = numba.float64(0.0)
-            if s2_sq < numba.float64(0.0):
-                s2_sq = numba.float64(0.0)
-            if s3_sq < numba.float64(0.0):
-                s3_sq = numba.float64(0.0)
+            cbs1 = A_c - numba.float64(2.0) * numba.float64(B1[m]) + numba.float64(C1_ref)
+            cbs2 = A_c - numba.float64(2.0) * numba.float64(B2[m]) + numba.float64(C2_ref)
+            cbs3 = A_c - numba.float64(2.0) * numba.float64(B3[m]) + numba.float64(C3_ref)
+            sh1, sh2, sh3 = shared_counts_device(
+                m, left_child, right_child, numba.int32(n_leaves),
+                numba.int32(n_nodes), leaf_global_idx,
+                d_ref_hashes_1, d_ref_hashes_2, d_ref_hashes_3, numba.int32(n_ref),
+            )
+            s1_sq = normalized_s_sq_device(
+                cbs1, sh1, numba.int32(n_leaves), metric_w, metric_c_ref, metric_r_ref)
+            s2_sq = normalized_s_sq_device(
+                cbs2, sh2, numba.int32(n_leaves), metric_w, metric_c_ref, metric_r_ref)
+            s3_sq = normalized_s_sq_device(
+                cbs3, sh3, numba.int32(n_leaves), metric_w, metric_c_ref, metric_r_ref)
             lam1, lam2, z = _barycentric_device(
                 s1_sq, s2_sq, s3_sq, d_A_inv, d_Mbary_inv, d_rhs_off, d_P3,
             )
@@ -753,7 +768,7 @@ def _device_grid(cell, origin, extent):
 
 
 def evaluate_gpu(trees, r1, r2, r3, alignment, model, triangle, taxon_table,
-                 metric=None, cell: float = ARCHIVE_CELL, origin: float = 0.0,
+                 cell: float = ARCHIVE_CELL, origin: float = 0.0,
                  extent: float = ARCHIVE_GPU_EXTENT):
     """Evaluate each tree's log-likelihood and niche on the device.
 
@@ -763,8 +778,6 @@ def evaluate_gpu(trees, r1, r2, r3, alignment, model, triangle, taxon_table,
     ``(logL, ij)`` where ``ij`` is an ``(M, 2)`` array of archive niche indices;
     a tree outside the device allocation gets the sentinel ``INT_MIN`` niche.
     """
-    if metric is None:
-        metric = CBSMetric()
     trees = list(trees)
     for t in (r1, r2, r3, *trees):
         _set_global_leaf_indices(t, taxon_table)
@@ -784,6 +797,11 @@ def evaluate_gpu(trees, r1, r2, r3, alignment, model, triangle, taxon_table,
     n_patterns = ct.n_patterns
     sdim = state_dim(n_nodes)
     n_off, n_side, grid_lo, sink = _device_grid(cell, origin, extent)
+    tm = triangle.tree_metric
+    metric_w = np.float64(tm.w)
+    metric_c_ref = np.float64(tm.c_ref)
+    metric_r_ref = np.float64(tm.r_ref)
+    n_ref = int(ct.n_ref)
 
     eval_kernel = _eval_kernel_for(model.n_states)
     d_model_U = cuda.to_device(model.U.astype(np.float64))
@@ -821,15 +839,18 @@ def evaluate_gpu(trees, r1, r2, r3, alignment, model, triangle, taxon_table,
         ct.node_order, ct.node_order_pos, ct.subtree_leaf_cnt,
         ct.A, ct.B1, ct.B2, ct.B3,
         ct.ref_len_by_node_1, ct.ref_len_by_node_2, ct.ref_len_by_node_3,
+        ct.d_ref_hashes_1, ct.d_ref_hashes_2, ct.d_ref_hashes_3,
+        ct.leaf_global_idx,
         ct.partials, ct.P_mat, ct.scratch, ct.scratch_log_scale,
         d_model_U, d_model_eigvals, d_model_inv_sqrt_pi, d_model_sqrt_pi,
         d_freqs, d_weights,
         cuda.to_device(A_inv), cuda.to_device(Mbary_inv),
         cuda.to_device(rhs_off), cuda.to_device(P3_arr),
         np.float64(ct.C1), np.float64(ct.C2), np.float64(ct.C3),
+        metric_w, metric_c_ref, metric_r_ref,
         d_fit, d_niche,
         np.int32(n_leaves), np.int32(n_nodes), np.int32(n_internal),
-        np.int32(n_patterns),
+        np.int32(n_patterns), np.int32(n_ref),
         np.float64(grid_lo), np.float64(cell), np.int32(n_side), np.int32(sink),
     )
     cuda.synchronize()
@@ -841,7 +862,6 @@ def evaluate_gpu(trees, r1, r2, r3, alignment, model, triangle, taxon_table,
 
 def run_archive_gpu(
     r1, r2, r3, alignment, model, start_trees, triangle, taxon_table,
-    metric=None,
     cell: float = ARCHIVE_CELL,
     origin: float = 0.0,
     extent: float = ARCHIVE_GPU_EXTENT,
@@ -868,8 +888,6 @@ def run_archive_gpu(
     The returned ``EliteArchive`` and history match the CPU survey's shape, so the
     CPU archive is the reference for parity.
     """
-    if metric is None:
-        metric = CBSMetric()
     if logl_margin is not None and logl_floor is not None:
         raise ValueError("pass logl_margin or logl_floor, not both")
     M = int(n_walkers)
@@ -919,6 +937,10 @@ def run_archive_gpu(
     d_Mbary_inv = cuda.to_device(Mbary_inv)
     d_rhs_off = cuda.to_device(rhs_off)
     d_P3 = cuda.to_device(P3_arr)
+    tm = triangle.tree_metric
+    metric_w = np.float64(tm.w)
+    metric_c_ref = np.float64(tm.c_ref)
+    metric_r_ref = np.float64(tm.r_ref)
 
     archive_dev = new_device_archive(n_niche + 1, sdim)
 
@@ -944,7 +966,7 @@ def run_archive_gpu(
     tmp = EliteArchive(cell=cell, origin=origin)
     seed_cn, seed_cf, seed_cs = [], [], []
     for mi, tree in enumerate(canon_seeds):
-        lam1, lam2, _z = locate_tree(tree, taxon_table, triangle, metric=metric)
+        lam1, lam2, _z = locate_tree(tree, taxon_table, triangle)
         i, j = tmp.niche_of(lam1, lam2)
         ci, cj = i + n_off, j + n_off
         if not (0 <= ci < n_side and 0 <= cj < n_side):
@@ -1031,6 +1053,7 @@ def run_archive_gpu(
                 d_freqs, d_weights,
                 d_A_inv, d_Mbary_inv, d_rhs_off, d_P3,
                 np.float64(ct.C1), np.float64(ct.C2), np.float64(ct.C3),
+                metric_w, metric_c_ref, metric_r_ref,
                 d_out_niche, d_out_fit, d_out_z, d_out_state,
                 np.int32(K), np.int32(n_leaves), np.int32(n_nodes),
                 np.int32(n_internal), np.int32(n_patterns), np.int32(n_ref),
@@ -1087,7 +1110,7 @@ def run_archive_gpu(
     final_state = archive_dev["state"].copy_to_host()[:n_niche]
     leaf_names = list(canon)
     archive = EliteArchive(cell=cell, origin=origin, anchors=triangle,
-                           taxon_table=taxon_table, metric=metric)
+                           taxon_table=taxon_table, metric=triangle.tree_metric)
     at_edge = False
     for idx in np.nonzero(final_fit > -1.0e29)[0]:
         ci, cj = int(idx) // n_side, int(idx) % n_side

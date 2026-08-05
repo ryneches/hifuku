@@ -28,7 +28,7 @@ def _():
     import matplotlib.pyplot as plt
 
     from hifuku.alignment import load_alignment
-    from hifuku.anchor_triangle import AnchorTriangle, CBSMetric, validate_anchors
+    from hifuku.anchor_triangle import AnchorTriangle
     from hifuku.nj import nj_tree
     from hifuku.substitution import jc69
     from hifuku.taxa import TaxonTable
@@ -53,36 +53,28 @@ def _():
         run_archive_gpu,
         time,
         triangle_path,
-        validate_anchors,
     )
 
 
 @app.cell
-def _(
-    AnchorTriangle,
-    Path,
-    TaxonTable,
-    jc69,
-    load_alignment,
-    mo,
-    nj_tree,
-    validate_anchors,
-):
-
+def _(AnchorTriangle, Path, TaxonTable, jc69, load_alignment, mo, nj_tree):
     DATA_DIR = Path("notebooks/data/survey_v019")
     GENES = ["geneA", "geneB", "geneC"]
+    METRIC_W = 0.5   # topology weight in [0,1]: 0 = branch length, 1 = pure topology
 
     tt = TaxonTable()
     alns = {g: load_alignment(str(DATA_DIR / f"{g}.fa"), tt) for g in GENES}
     nj = {g: nj_tree(alns[g], tt) for g in GENES}
     r1, r2, r3 = (nj[g] for g in GENES)
-    _P1, _P2, _P3, _dist, _qual = validate_anchors(r1, r2, r3)
-    triangle = AnchorTriangle(P1=_P1, P2=_P2, P3=_P3, r1=r1, r2=r2, r3=r3, dist=_dist, qual=_qual)
+    triangle = AnchorTriangle.from_anchors(r1, r2, r3, w=METRIC_W)
     model = jc69()
     CHART_WIN = (-0.5, 1.5, -0.5, 1.5)
 
+    _qual = triangle.qual
+    _m = triangle.tree_metric
     mo.md(f"Loaded {len(GENES)} genes, {len(tt)} taxa.  "
-          f"Anchor B_frac min = {_qual[_qual>0].min():.3f}.")
+          f"Anchor B_frac min = {_qual[_qual>0].min():.3f}.  "
+          f"Metric: w={_m.w:g}, C_ref={_m.c_ref:.3g}, R_ref={_m.r_ref:.3g}.")
     return DATA_DIR, GENES, alns, model, nj, r1, r2, r3, triangle, tt
 
 
@@ -242,7 +234,7 @@ def _(archives, ml_trees, plt):
 
         _data.append( polars.DataFrame( _a.records( coords='cartesian' ),
                                         schema=['x','y','logL'] ).with_columns( polars.lit(_gene).alias("gene") ) )
-    
+
         _x, _y, _z = _a.locate(ml_trees[_gene], coords="cartesian")
         _rows.append({"gene": _gene, "x": _x, "y": _y, "z": _z})
 

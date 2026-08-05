@@ -1,21 +1,25 @@
-"""The tree-distance metric contract and its generalized branch-score implementation.
+"""The tree-distance metric contract and its normalized branch-score implementation.
 
-The distance is d = sqrt(CBS^2 + alpha^2 * RF), where CBS^2 = A - 2B + C is the
-clade branch score (kuhner1994branch) and RF is the Robinson-Foulds count of
-splits present in exactly one tree (robinson1981rf).  ``alpha`` (branch-length
-units) weights a topology flip against branch-length difference; ``alpha = 0``
-gives the pure clade branch score.
+The distance is d = sqrt((1 - w) * CBS^2 / C_ref + w * RF / R_ref), a weighted
+combination of the clade branch score CBS (kuhner1994branch) and the
+Robinson-Foulds count RF (robinson1981rf).  ``w`` in [0, 1] weights topology
+against branch length; ``w = 0`` is the pure branch score.  ``C_ref`` and
+``R_ref`` normalize the two terms to a common scale (the mean CBS^2 and mean RF
+over the anchor set), so ``w`` means the same across datasets and every chart
+built on those anchors shares one metric.  The metric does not encode where it
+saturates; z (the out-of-plane residual) and B_frac carry that separately.
 
 ``TreeMetric`` is the protocol the 2D chart consumes: a callable of two trees
 returning ``(distance, quality)``.  ``CBSMetric`` is the only implementation.
 """
 from __future__ import annotations
 
+import itertools
 import math
 from dataclasses import dataclass
 from typing import Protocol, runtime_checkable
 
-from hifuku.constants import METRIC_ALPHA
+from hifuku.constants import METRIC_W
 from hifuku.tree_io import HifukuTree
 from hifuku.metric.splits import _split_lengths
 
@@ -46,28 +50,13 @@ def cv_from_scalars(A: float, B: float, C: float) -> float:
     return math.sqrt(sq) if sq > 0.0 else 0.0
 
 
-def _cbs_dist_quality(
-    t1: HifukuTree, t2: HifukuTree, alpha: float = METRIC_ALPHA
-) -> tuple[float, float]:
-    """
-    Compute the generalized branch-score distance and quality between two trees.
+def _raw_branch_score(t1: HifukuTree, t2: HifukuTree) -> tuple[float, float, float]:
+    """Raw branch-score pieces: ``(cbs_sq, rf, b_frac)``.
 
-    The distance is d = sqrt(CBS^2 + alpha^2 * RF), where CBS^2 = A - 2B + C is
-    the clade branch score and RF is the Robinson-Foulds count of splits present
-    in exactly one tree.  ``alpha`` (branch-length units) weights a topology flip
-    against branch-length difference; ``alpha = 0`` gives the pure clade branch
-    score.  Both trees must have ``global_leaf_indices`` set and share the same
-    global taxon namespace.
-
-    Returns
-    -------
-    (distance, quality) : (float, float)
-        ``distance`` = d >= 0, the generalized branch-score distance.
-        ``quality`` = B_frac = 2B / (A + C), in [0, 1].  Near 0 = length-metric
-        saturation (the branch-score has lost resolution for this pair; distinct
-        from substitution saturation).  Near 1 = the two trees are similar.
-
-    Ref: kuhner1994branch (branch score, B_frac), robinson1981rf (RF distance).
+    ``cbs_sq`` = A - 2B + C is the squared clade branch score; ``rf`` is the
+    Robinson-Foulds count of splits present in exactly one tree; ``b_frac`` =
+    2B / (A + C) in [0, 1] is the length-overlap quality (near 0 = saturation).
+    Both trees must have ``global_leaf_indices`` set on a shared namespace.
     """
     sl1 = _split_lengths(t1)
     sl2 = _split_lengths(t2)
@@ -78,14 +67,67 @@ def _cbs_dist_quality(
     cbs_sq = A - 2.0 * B + C
     if cbs_sq < 0.0:
         cbs_sq = 0.0
-    if alpha > 0.0:
-        rf = len(sl1) + len(sl2) - 2 * len(shared)
-        s = math.sqrt(cbs_sq + alpha * alpha * rf)
-    else:
-        s = math.sqrt(cbs_sq)
+    rf = len(sl1) + len(sl2) - 2 * len(shared)
     AC = A + C
     b_frac = (2.0 * B / AC) if AC > 0.0 else 1.0
-    return float(s), float(b_frac)
+    return float(cbs_sq), float(rf), float(b_frac)
+
+
+def compute_normalizers(anchors, taxon_table=None) -> tuple[float, float]:
+    """
+    Metric normalization scales from an anchor set: ``(C_ref, R_ref)``.
+
+    ``C_ref`` is the mean raw CBS^2 over all anchor pairs; ``R_ref`` is the mean
+    RF over all anchor pairs, floored at 1.  Computed over the whole anchor set,
+    not one triplet, so every chart built on these anchors uses the same metric
+    and the charts stitch into one frame.  The anchors must have
+    ``global_leaf_indices`` set.  ``taxon_table`` is accepted for interface
+    symmetry; the anchors are expected to already share a namespace.
+    """
+    anchors = list(anchors)
+    cbs_sqs = []
+    rfs = []
+    for a, b in itertools.combinations(anchors, 2):
+        cbs_sq, rf, _ = _raw_branch_score(a, b)
+        cbs_sqs.append(cbs_sq)
+        rfs.append(rf)
+    if not cbs_sqs:
+        return 1.0, 1.0
+    c_ref = sum(cbs_sqs) / len(cbs_sqs)
+    r_ref = max(sum(rfs) / len(rfs), 1.0)
+    if c_ref <= 0.0:
+        c_ref = 1.0
+    return float(c_ref), float(r_ref)
+
+
+def _cbs_dist_quality(
+    t1: HifukuTree, t2: HifukuTree,
+    w: float = METRIC_W, c_ref: float = 1.0, r_ref: float = 1.0,
+) -> tuple[float, float]:
+    """
+    Normalized branch-score distance and quality between two trees.
+
+    d = sqrt((1 - w) * CBS^2 / c_ref + w * RF / r_ref).  ``w`` in [0, 1] weights
+    topology (RF) against branch length (CBS); ``w = 0`` is the pure branch score.
+    ``c_ref`` and ``r_ref`` normalize the two terms (see :func:`compute_normalizers`);
+    the defaults 1.0 give the raw branch score at ``w = 0``.  Both trees must have
+    ``global_leaf_indices`` set on a shared global taxon namespace.
+
+    Returns
+    -------
+    (distance, quality) : (float, float)
+        ``distance`` = d >= 0.
+        ``quality`` = B_frac in [0, 1].  Near 0 = branch-score saturation (the
+        metric has lost resolution for this pair; distinct from substitution
+        saturation).  Measure-only: it is not folded into the distance.
+
+    Ref: kuhner1994branch (branch score, B_frac), robinson1981rf (RF distance).
+    """
+    cbs_sq, rf, b_frac = _raw_branch_score(t1, t2)
+    d_sq = (1.0 - w) * cbs_sq / c_ref + w * rf / r_ref
+    if d_sq < 0.0:
+        d_sq = 0.0
+    return float(math.sqrt(d_sq)), float(b_frac)
 
 
 @runtime_checkable
@@ -125,22 +167,38 @@ class TreeMetric(Protocol):
 @dataclass
 class CBSMetric:
     """
-    Generalized branch-score implementation of the TreeMetric protocol.
+    Normalized branch-score implementation of the TreeMetric protocol.
 
-    ``distance`` = d = sqrt(CBS^2 + alpha^2 * RF): the Kuhner-Felsenstein (1994)
-    clade branch score combined with the Robinson-Foulds topological distance.
-    ``alpha`` (branch-length units) is the metric cost of one topology flip;
-    ``alpha = 0`` gives the pure clade branch score.
-    ``quality`` = B_frac = 2B / (A + C_ref) in [0, 1]; the fraction of the
-    branch-length product mass shared between the two trees.  Near 0 = length
-    saturation; near 1 = similar trees.
+    ``distance`` = d = sqrt((1 - w) * CBS^2 / c_ref + w * RF / r_ref): the
+    Kuhner-Felsenstein (1994) clade branch score combined with the Robinson-Foulds
+    topological distance, weighted by ``w`` in [0, 1] (0 = pure branch score,
+    1 = pure topology).  ``c_ref`` and ``r_ref`` normalize the two terms; the
+    defaults 1.0 give the raw branch score at ``w = 0``.  Use :meth:`for_anchors`
+    to derive the normalizers from an anchor set.
+    ``quality`` = B_frac in [0, 1]; the length-overlap fraction.  Near 0 = branch-
+    score saturation; near 1 = similar trees.
 
     Ref: kuhner1994branch, robinson1981rf.
     """
 
-    alpha: float = METRIC_ALPHA
+    w: float = METRIC_W
+    c_ref: float = 1.0
+    r_ref: float = 1.0
 
     def __call__(
         self, t1: HifukuTree, t2: HifukuTree
     ) -> tuple[float, float]:
-        return _cbs_dist_quality(t1, t2, self.alpha)
+        return _cbs_dist_quality(t1, t2, self.w, self.c_ref, self.r_ref)
+
+    @classmethod
+    def for_anchors(cls, anchors, taxon_table=None, w: float = METRIC_W) -> "CBSMetric":
+        """
+        Build a metric whose normalizers are the mean CBS^2 and mean RF over the
+        anchor set.
+
+        ``w`` then means the same across datasets, and every chart built on these
+        anchors shares one metric, so the charts stitch into one common frame.
+        The anchors must have ``global_leaf_indices`` set.
+        """
+        c_ref, r_ref = compute_normalizers(anchors, taxon_table)
+        return cls(w=w, c_ref=c_ref, r_ref=r_ref)

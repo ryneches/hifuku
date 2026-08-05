@@ -46,6 +46,34 @@ def lookup_ref_len_device(
 
 
 @cuda.jit(device=True)
+def ref_contains_device(
+    h: numba.uint64,
+    ref_hashes,       # uint64 (n_ref,)
+    n_ref: numba.int32,
+) -> numba.int32:
+    """
+    Membership test for hash h in ref_hashes: 1 if present, else 0.
+
+    Binary search over the sorted table.  Unlike ``lookup_ref_len_device``, the
+    result does not depend on the stored branch length, so a shared split with a
+    zero-length reference edge still counts.  Used for the Robinson-Foulds
+    shared-split count.  ref_hashes must be sorted ascending.  Thread 0 only.
+    """
+    lo = numba.int32(0)
+    hi = numba.int32(n_ref) - numba.int32(1)
+    while lo <= hi:
+        mid = numba.int32((numba.int32(lo) + numba.int32(hi)) >> numba.int32(1))
+        v = numba.uint64(ref_hashes[mid])
+        if v == h:
+            return numba.int32(1)
+        elif v < h:
+            lo = mid + numba.int32(1)
+        else:
+            hi = mid - numba.int32(1)
+    return numba.int32(0)
+
+
+@cuda.jit(device=True)
 def clade_hash_device(
     v: numba.int32,
     m: numba.int32,
@@ -274,3 +302,48 @@ def update_nni_b3_device(
         numba.float64(B3[m]) + l_u_f64 * (numba.float64(new_r3) - numba.float64(old_r3))
     )
     ref_len_by_node_3[m, u] = new_r3
+
+
+@cuda.jit(device=True)
+def shared_counts_device(m, left_child, right_child, n_leaves, n_nodes,
+                         leaf_global_idx, rh1, rh2, rh3, n_ref):
+    """Per-anchor shared-split counts for chain m: ``(shared1, shared2, shared3)``.
+
+    Loops the non-root edges, keys each by its root-independent split key, and
+    tests membership in each anchor's sorted hash table.  The two root-child
+    edges are the two halves of one unrooted split and share a key, so the
+    second root child is skipped (root-pair dedup); the distinct-split count is
+    then 2 n_leaves - 3, matching the reference tables.  Thread 0 only.
+    """
+    _root = numba.int32(n_nodes) - numba.int32(1)
+    _skip = numba.int32(right_child[m, _root])
+    c1 = numba.int32(0)
+    c2 = numba.int32(0)
+    c3 = numba.int32(0)
+    for v in range(numba.int32(n_nodes) - numba.int32(1)):
+        if numba.int32(v) == _skip:
+            continue
+        k = split_key_device(
+            numba.int32(v), m, left_child, right_child,
+            numba.int32(n_leaves), leaf_global_idx,
+        )
+        c1 += ref_contains_device(k, rh1, numba.int32(n_ref))
+        c2 += ref_contains_device(k, rh2, numba.int32(n_ref))
+        c3 += ref_contains_device(k, rh3, numba.int32(n_ref))
+    return c1, c2, c3
+
+
+@cuda.jit(device=True)
+def normalized_s_sq_device(cbs_sq, shared, n_leaves, w, c_ref, r_ref):
+    """Normalized squared distance ``(1-w) CBS^2 / c_ref + w RF / r_ref``.
+
+    ``cbs_sq`` is the raw squared clade branch score; ``shared`` is the count of
+    shared splits for this anchor.  A binary tree on ``n_leaves`` leaves has
+    ``2 n_leaves - 3`` splits, so ``RF = 2 (2 n_leaves - 3) - 2 shared``.  Mirrors
+    ``metric.branch_score._cbs_dist_quality``.  The result is clamped at zero.
+    """
+    cbs = cbs_sq if cbs_sq > numba.float64(0.0) else numba.float64(0.0)
+    s_count = numba.float64(2) * numba.float64(n_leaves) - numba.float64(3)
+    rf = numba.float64(2.0) * s_count - numba.float64(2.0) * numba.float64(shared)
+    s_sq = (numba.float64(1.0) - w) * cbs / c_ref + w * rf / r_ref
+    return s_sq if s_sq > numba.float64(0.0) else numba.float64(0.0)

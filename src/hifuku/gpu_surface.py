@@ -72,6 +72,7 @@ _MODE_TELEPORT = 3
 # The probe phase uses it so its statistics stay comparable to the CPU probe.
 _MODE_NEUTRAL = 4
 from hifuku.gpu_metadynamics import _recompute_p_mat_device
+from hifuku.metric import normalized_s_sq_device, shared_counts_device
 from hifuku.kernel_particle import evaluate_brute_device, _W_kernel_device
 from hifuku.constants import DEFAULT_N_PARTICLES as _MAX_PARTICLES, _N_THREADS
 
@@ -513,6 +514,8 @@ def kstep_kernel_2d_dna(
     d_P3,             # float64 (2,): anchor P3 coordinates
     # CBS anchor distance constants
     C1_ref, C2_ref, C3_ref,
+    # Normalized-metric scalars (topology weight and per-term normalizers)
+    metric_w, metric_c_ref, metric_r_ref,
     # Per-step outputs
     out_lam1,     # float64 (M, K)
     out_lam2,     # float64 (M, K)
@@ -582,15 +585,23 @@ def kstep_kernel_2d_dna(
             u_move, s0, s1 = _uniform_float(s0, s1)
 
             # Current CBS distances (pre-move)
-            s1_sq_curr = A[m] - numba.float64(2.0) * numba.float64(B1[m]) + numba.float64(C1_ref)
-            s2_sq_curr = A[m] - numba.float64(2.0) * numba.float64(B2[m]) + numba.float64(C2_ref)
-            s3_sq_curr = A[m] - numba.float64(2.0) * numba.float64(B3[m]) + numba.float64(C3_ref)
-            if s1_sq_curr < numba.float64(0.0):
-                s1_sq_curr = numba.float64(0.0)
-            if s2_sq_curr < numba.float64(0.0):
-                s2_sq_curr = numba.float64(0.0)
-            if s3_sq_curr < numba.float64(0.0):
-                s3_sq_curr = numba.float64(0.0)
+            _rc1c = numba.int32(left_child[m, numba.int32(n_nodes) - numba.int32(1)])
+            _rc2c = numba.int32(right_child[m, numba.int32(n_nodes) - numba.int32(1)])
+            A_cc = A[m] + numba.float64(2.0) * numba.float64(edge_len[m, _rc1c]) * numba.float64(edge_len[m, _rc2c])
+            cbs1_curr = A_cc - numba.float64(2.0) * numba.float64(B1[m]) + numba.float64(C1_ref)
+            cbs2_curr = A_cc - numba.float64(2.0) * numba.float64(B2[m]) + numba.float64(C2_ref)
+            cbs3_curr = A_cc - numba.float64(2.0) * numba.float64(B3[m]) + numba.float64(C3_ref)
+            shc1, shc2, shc3 = shared_counts_device(
+                m, left_child, right_child, numba.int32(n_leaves),
+                numba.int32(n_nodes), leaf_global_idx,
+                d_ref_hashes_1, d_ref_hashes_2, d_ref_hashes_3, numba.int32(n_ref),
+            )
+            s1_sq_curr = normalized_s_sq_device(
+                cbs1_curr, shc1, numba.int32(n_leaves), metric_w, metric_c_ref, metric_r_ref)
+            s2_sq_curr = normalized_s_sq_device(
+                cbs2_curr, shc2, numba.int32(n_leaves), metric_w, metric_c_ref, metric_r_ref)
+            s3_sq_curr = normalized_s_sq_device(
+                cbs3_curr, shc3, numba.int32(n_leaves), metric_w, metric_c_ref, metric_r_ref)
             lam1_c, lam2_c, z_c = _barycentric_device(
                 s1_sq_curr, s2_sq_curr, s3_sq_curr,
                 d_A_inv, d_Mbary_inv, d_rhs_off, d_P3,
@@ -754,15 +765,23 @@ def kstep_kernel_2d_dna(
             rng_state[m, 1] = s1
 
             # Proposed CBS distances (post-move)
-            s1_sq_prop = A[m] - numba.float64(2.0) * numba.float64(B1[m]) + numba.float64(C1_ref)
-            s2_sq_prop = A[m] - numba.float64(2.0) * numba.float64(B2[m]) + numba.float64(C2_ref)
-            s3_sq_prop = A[m] - numba.float64(2.0) * numba.float64(B3[m]) + numba.float64(C3_ref)
-            if s1_sq_prop < numba.float64(0.0):
-                s1_sq_prop = numba.float64(0.0)
-            if s2_sq_prop < numba.float64(0.0):
-                s2_sq_prop = numba.float64(0.0)
-            if s3_sq_prop < numba.float64(0.0):
-                s3_sq_prop = numba.float64(0.0)
+            _rc1p = numba.int32(left_child[m, numba.int32(n_nodes) - numba.int32(1)])
+            _rc2p = numba.int32(right_child[m, numba.int32(n_nodes) - numba.int32(1)])
+            A_cp = A[m] + numba.float64(2.0) * numba.float64(edge_len[m, _rc1p]) * numba.float64(edge_len[m, _rc2p])
+            cbs1_prop = A_cp - numba.float64(2.0) * numba.float64(B1[m]) + numba.float64(C1_ref)
+            cbs2_prop = A_cp - numba.float64(2.0) * numba.float64(B2[m]) + numba.float64(C2_ref)
+            cbs3_prop = A_cp - numba.float64(2.0) * numba.float64(B3[m]) + numba.float64(C3_ref)
+            shp1, shp2, shp3 = shared_counts_device(
+                m, left_child, right_child, numba.int32(n_leaves),
+                numba.int32(n_nodes), leaf_global_idx,
+                d_ref_hashes_1, d_ref_hashes_2, d_ref_hashes_3, numba.int32(n_ref),
+            )
+            s1_sq_prop = normalized_s_sq_device(
+                cbs1_prop, shp1, numba.int32(n_leaves), metric_w, metric_c_ref, metric_r_ref)
+            s2_sq_prop = normalized_s_sq_device(
+                cbs2_prop, shp2, numba.int32(n_leaves), metric_w, metric_c_ref, metric_r_ref)
+            s3_sq_prop = normalized_s_sq_device(
+                cbs3_prop, shp3, numba.int32(n_leaves), metric_w, metric_c_ref, metric_r_ref)
             lam1_p, lam2_p, z_p = _barycentric_device(
                 s1_sq_prop, s2_sq_prop, s3_sq_prop,
                 d_A_inv, d_Mbary_inv, d_rhs_off, d_P3,
@@ -1082,15 +1101,23 @@ def kstep_kernel_2d_aa(
             s1 = rng_state[m, 1]
             u_move, s0, s1 = _uniform_float(s0, s1)
 
-            s1_sq_curr = A[m] - numba.float64(2.0) * numba.float64(B1[m]) + numba.float64(C1_ref)
-            s2_sq_curr = A[m] - numba.float64(2.0) * numba.float64(B2[m]) + numba.float64(C2_ref)
-            s3_sq_curr = A[m] - numba.float64(2.0) * numba.float64(B3[m]) + numba.float64(C3_ref)
-            if s1_sq_curr < numba.float64(0.0):
-                s1_sq_curr = numba.float64(0.0)
-            if s2_sq_curr < numba.float64(0.0):
-                s2_sq_curr = numba.float64(0.0)
-            if s3_sq_curr < numba.float64(0.0):
-                s3_sq_curr = numba.float64(0.0)
+            _rc1c = numba.int32(left_child[m, numba.int32(n_nodes) - numba.int32(1)])
+            _rc2c = numba.int32(right_child[m, numba.int32(n_nodes) - numba.int32(1)])
+            A_cc = A[m] + numba.float64(2.0) * numba.float64(edge_len[m, _rc1c]) * numba.float64(edge_len[m, _rc2c])
+            cbs1_curr = A_cc - numba.float64(2.0) * numba.float64(B1[m]) + numba.float64(C1_ref)
+            cbs2_curr = A_cc - numba.float64(2.0) * numba.float64(B2[m]) + numba.float64(C2_ref)
+            cbs3_curr = A_cc - numba.float64(2.0) * numba.float64(B3[m]) + numba.float64(C3_ref)
+            shc1, shc2, shc3 = shared_counts_device(
+                m, left_child, right_child, numba.int32(n_leaves),
+                numba.int32(n_nodes), leaf_global_idx,
+                d_ref_hashes_1, d_ref_hashes_2, d_ref_hashes_3, numba.int32(n_ref),
+            )
+            s1_sq_curr = normalized_s_sq_device(
+                cbs1_curr, shc1, numba.int32(n_leaves), metric_w, metric_c_ref, metric_r_ref)
+            s2_sq_curr = normalized_s_sq_device(
+                cbs2_curr, shc2, numba.int32(n_leaves), metric_w, metric_c_ref, metric_r_ref)
+            s3_sq_curr = normalized_s_sq_device(
+                cbs3_curr, shc3, numba.int32(n_leaves), metric_w, metric_c_ref, metric_r_ref)
             lam1_c, lam2_c, z_c = _barycentric_device(
                 s1_sq_curr, s2_sq_curr, s3_sq_curr,
                 d_A_inv, d_Mbary_inv, d_rhs_off, d_P3,
@@ -1249,15 +1276,23 @@ def kstep_kernel_2d_aa(
             rng_state[m, 0] = s0
             rng_state[m, 1] = s1
 
-            s1_sq_prop = A[m] - numba.float64(2.0) * numba.float64(B1[m]) + numba.float64(C1_ref)
-            s2_sq_prop = A[m] - numba.float64(2.0) * numba.float64(B2[m]) + numba.float64(C2_ref)
-            s3_sq_prop = A[m] - numba.float64(2.0) * numba.float64(B3[m]) + numba.float64(C3_ref)
-            if s1_sq_prop < numba.float64(0.0):
-                s1_sq_prop = numba.float64(0.0)
-            if s2_sq_prop < numba.float64(0.0):
-                s2_sq_prop = numba.float64(0.0)
-            if s3_sq_prop < numba.float64(0.0):
-                s3_sq_prop = numba.float64(0.0)
+            _rc1p = numba.int32(left_child[m, numba.int32(n_nodes) - numba.int32(1)])
+            _rc2p = numba.int32(right_child[m, numba.int32(n_nodes) - numba.int32(1)])
+            A_cp = A[m] + numba.float64(2.0) * numba.float64(edge_len[m, _rc1p]) * numba.float64(edge_len[m, _rc2p])
+            cbs1_prop = A_cp - numba.float64(2.0) * numba.float64(B1[m]) + numba.float64(C1_ref)
+            cbs2_prop = A_cp - numba.float64(2.0) * numba.float64(B2[m]) + numba.float64(C2_ref)
+            cbs3_prop = A_cp - numba.float64(2.0) * numba.float64(B3[m]) + numba.float64(C3_ref)
+            shp1, shp2, shp3 = shared_counts_device(
+                m, left_child, right_child, numba.int32(n_leaves),
+                numba.int32(n_nodes), leaf_global_idx,
+                d_ref_hashes_1, d_ref_hashes_2, d_ref_hashes_3, numba.int32(n_ref),
+            )
+            s1_sq_prop = normalized_s_sq_device(
+                cbs1_prop, shp1, numba.int32(n_leaves), metric_w, metric_c_ref, metric_r_ref)
+            s2_sq_prop = normalized_s_sq_device(
+                cbs2_prop, shp2, numba.int32(n_leaves), metric_w, metric_c_ref, metric_r_ref)
+            s3_sq_prop = normalized_s_sq_device(
+                cbs3_prop, shp3, numba.int32(n_leaves), metric_w, metric_c_ref, metric_r_ref)
             lam1_p, lam2_p, z_p = _barycentric_device(
                 s1_sq_prop, s2_sq_prop, s3_sq_prop,
                 d_A_inv, d_Mbary_inv, d_rhs_off, d_P3,

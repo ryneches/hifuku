@@ -15,7 +15,7 @@ import numpy as np
 import pytest
 
 from hifuku.alignment import load_alignment
-from hifuku.anchor_triangle import AnchorTriangle, validate_anchors
+from hifuku.anchor_triangle import AnchorTriangle
 from hifuku.archive import Elite, EliteArchive, locate_tree, run_archive
 from hifuku.nj import nj_tree
 from hifuku.pruning import log_likelihood
@@ -31,8 +31,7 @@ def synthetic_setup():
     alns = {g: load_alignment(str(_SYNTH / f"gene{g}.fasta"), tt) for g in ("A", "B", "C")}
     anchors = {g: nj_tree(alns[g], tt) for g in ("A", "B", "C")}
     r1, r2, r3 = anchors["A"], anchors["B"], anchors["C"]
-    P1, P2, P3, dist, qual = validate_anchors(r1, r2, r3)
-    triangle = AnchorTriangle(P1=P1, P2=P2, P3=P3, r1=r1, r2=r2, r3=r3, dist=dist, qual=qual)
+    triangle = AnchorTriangle.from_anchors(r1, r2, r3)
     return {"tt": tt, "alns": alns, "r1": r1, "r2": r2, "r3": r3, "triangle": triangle}
 
 
