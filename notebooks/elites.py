@@ -7,13 +7,11 @@ app = marimo.App(width="medium")
 @app.cell
 def _(mo):
     mo.md(r"""
-    # MAP-Elites validation (Phase D)
+    # MAP-Elites survey
 
-    Does the elite-archive survey produce a good map, efficiently, and more
-    simply than the metadynamics engine?  This notebook runs the elite engine
-    end to end on three genes, renders the elite maps with Shepard interpolation,
-    and compares against the metadynamics baseline (`run_surface`, the v0.19.0
-    engine) on the same data: elite quality, coverage, wall-time, and knob count.
+    The elite-archive survey run end to end on three genes.  It fills the chart
+    niche by niche, keeps the best tree per niche, and renders the elite maps with
+    Shepard interpolation: elite quality, coverage, wall-time, and knob count.
     """)
     return
 
@@ -34,7 +32,6 @@ def _():
     from hifuku.taxa import TaxonTable
     from hifuku.archive import run_archive
     from hifuku.gpu_walk import run_archive_gpu
-    from hifuku.surface import run_surface
     from hifuku.analysis2d import elevation_map
     from hifuku.utils import anchor_corners, barycentric_to_cartesian, triangle_path
 
