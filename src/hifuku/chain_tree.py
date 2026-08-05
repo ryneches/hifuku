@@ -1,28 +1,25 @@
 """
-Mutable flat-packed chain trees for GPU-resident metadynamics sampling.
+Mutable flat-packed chain trees for the GPU-resident tree-space survey.
 
-Each of M chains holds its own tree topology and CBS embedding scalars as
-parallel arrays indexed [chain, node]. Device functions (NNI, branch_slide,
-branch_scale, SPR) mutate these arrays in-place from thread 0 of the kstep_kernel.
+Each of M chains holds its own tree topology and branch-score scalars as parallel
+arrays indexed [chain, node]. Device functions (NNI, branch_slide, branch_scale,
+SPR) mutate these arrays in-place from thread 0 of the walk kernel.
 
 Design notes
 ------------
-- Collective variable: CBS (clade branch score), s = sqrt(A - 2B + C_ref).
-  A = sum(l_v^2), B = sum(l_v * r_v) where r_v = reference branch length for
-  clade at v (looked up from d_ref_hashes/d_ref_lengths at init; updated on
-  topology changes).  Ref: hifuku.metric, kuhner1994branch.
+- Branch score: s = sqrt(A - 2B + C_ref).  A = sum(l_v^2), B = sum(l_v * r_v)
+  where r_v = reference branch length for the split at v (looked up from
+  d_ref_hashes/d_ref_lengths at init; updated on topology changes).
+  Ref: hifuku.metric, kuhner1994branch.
 - Incremental updates: branch_slide O(1), branch_scale O(1), NNI O(n) DFS,
   SPR O(n^2) full recompute.
-- node_order[m, i, :] = [node, lc, rc] in post-order.  Rebuilt by DFS after
-  NNI (to handle the case where C_node is internal) and SPR.
+- node_order[m, i, :] = [node, lc, rc] in post-order.  Rebuilt by DFS after NNI
+  (to handle the case where the changed node is internal) and SPR.
 - node_order_pos[m, v] = i such that node_order[m, i, 0] == v; O(1) lookup.
-- _MAX_LEAVES = 512 compile-time constant for cuda.local.array buffers.
+- _MAX_LEAVES compile-time constant for cuda.local.array buffers.
 
-Stage 2 adds: partials, P_mat, log_scale, log_L, scratch (full n_nodes depth),
-scratch_log_scale, proposal_log_L, and rollback-save arrays. The kstep_kernel
-runs a full Felsenstein into scratch each step and commits on accept.
-
-Ref: SCALEABLE_SPEC.md D-A2, D-A7, D-A11.
+The state also carries partials, P_mat, log_scale, log_L, and scratch arrays.
+The walk kernel runs a full Felsenstein into scratch each step.
 """
 from __future__ import annotations
 
@@ -113,18 +110,6 @@ def _build_subtree_leaf_cnt(tree: HifukuTree) -> np.ndarray:
 # ---------------------------------------------------------------------------
 # Felsenstein initialization helpers (host-side, used only during init)
 
-def _compute_max_depth(parent: np.ndarray, n_nodes: int) -> int:
-    """Max depth in edge count from root to any node."""
-    depth = 0
-    for k in range(n_nodes):
-        j, d = k, 0
-        while parent[j] != -1:
-            d += 1
-            j = int(parent[j])
-        if d > depth:
-            depth = d
-    return depth
-
 
 def _build_P_mat_chain(
     edge_len: np.ndarray,
@@ -199,107 +184,7 @@ def _init_partials(
 
 
 # ---------------------------------------------------------------------------
-# ChainTrees dataclass
-
-@dataclass
-class ChainTrees:
-    """
-    GPU-resident state for M independent chain trees.
-
-    All arrays are device arrays (numba DeviceNDArray).  Leaf indices match
-    those of the reference tree used for initialization.
-
-    Attributes
-    ----------
-    M            : int — number of chains
-    n_nodes      : int
-    n_leaves     : int
-    n_internal   : int — n_nodes - n_leaves
-    n_pairs      : int — n_leaves*(n_leaves-1)//2
-    C_ref        : float — sum(ref_lengths^2), constant CBS term
-    n_ref        : int — n_nodes - 1, number of clade reference entries
-    n_states     : int — 0 if Felsenstein state not initialized
-    n_patterns   : int — 0 if Felsenstein state not initialized
-
-    Device arrays (topology / metadynamics)
-    ----------------------------------------
-    parent           : int32  (M, n_nodes)
-    left_child       : int32  (M, n_nodes)
-    right_child      : int32  (M, n_nodes)
-    edge_len         : float32 (M, n_nodes)
-    node_order       : int32  (M, n_internal, 3)
-    node_order_pos   : int32  (M, n_nodes)
-    subtree_leaf_cnt : int32  (M, n_nodes)
-    A                : float64 (M,)
-    B                : float64 (M,)
-    rng_state        : uint64  (M, 2)
-
-    Device arrays (CBS embedding)
-    ------------------------------
-    ref_len_by_node : float32 (M, n_nodes) — per-chain ref branch length for clade at v
-    d_ref_hashes    : uint64  (n_ref,)     — sorted clade hashes from reference tree
-    d_ref_lengths   : float32 (n_ref,)     — ref branch lengths in hash order
-    leaf_global_idx : int32   (n_leaves,)  — global TaxonTable index per leaf
-
-    Device arrays (Felsenstein — None if not initialized)
-    -------------------------------------------------------
-    partials    : float32 (M, n_nodes, n_states, n_patterns)
-    P_mat       : float32 (M, n_nodes, n_states, n_states)
-    log_scale   : float64 (M, n_patterns)
-    log_L       : float64 (M,)
-    scratch     : float32 (M, n_nodes, n_states, n_patterns)
-    scratch_log_scale : float64 (M, n_patterns)
-    proposal_log_L    : float64 (M,)
-    """
-    M: int
-    n_nodes: int
-    n_leaves: int
-    n_internal: int
-    n_pairs: int
-    C_ref: float
-    n_ref: int
-
-    parent: object
-    left_child: object
-    right_child: object
-    edge_len: object
-    node_order: object
-    node_order_pos: object
-    subtree_leaf_cnt: object
-    A: object
-    B: object
-    rng_state: object
-
-    # CBS embedding arrays
-    ref_len_by_node: object   # float32 (M, n_nodes)
-    d_ref_hashes: object      # uint64  (n_ref,)
-    d_ref_lengths: object     # float32 (n_ref,)
-    leaf_global_idx: object   # int32   (n_leaves,) — global TaxonTable index per leaf
-
-    # Felsenstein state (optional; None if built without alignment/model)
-    n_states: int = 0
-    n_patterns: int = 0
-    # Main Felsenstein arrays (committed state)
-    partials: object = None        # float32 (M, n_nodes, n_states, n_patterns)
-    P_mat: object = None           # float32 (M, n_nodes, n_states, n_states)
-    log_scale: object = None       # float64 (M, n_patterns)
-    log_L: object = None           # float64 (M,)
-    # Proposal arrays (full Felsenstein into scratch each step; committed on accept)
-    scratch: object = None         # float32 (M, n_nodes, n_states, n_patterns)
-    scratch_log_scale: object = None  # float64 (M, n_patterns)
-    proposal_log_L: object = None  # float64 (M,)
-    # Rollback state (saved by thread 0 before each move; restored on reject)
-    save_parent: object = None     # int32  (M, n_nodes)
-    save_lc: object = None         # int32  (M, n_nodes)
-    save_rc: object = None         # int32  (M, n_nodes)
-    save_edge_len: object = None   # float32 (M, n_nodes)
-    save_rln: object = None        # float32 (M, n_nodes) — rollback for ref_len_by_node
-    save_AB: object = None         # float64 (M, 2)   [A, B]
-    save_P_mat_row: object = None  # float32 (M, n_states, n_states)  for branch_slide
-
-
-# ---------------------------------------------------------------------------
-# RNG device functions (xorshift128+, Ref: D-A8)
+# RNG device functions (xorshift128+)
 
 @cuda.jit(device=True)
 def _xorshift128plus(s0: numba.uint64, s1: numba.uint64):
@@ -713,7 +598,7 @@ class ChainTrees2D:
     """
     GPU-resident state for M independent chain trees with three CBS anchors.
 
-    Extends the single-anchor ChainTrees pattern to three anchor distances.
+    Holds three anchor distances per chain (A, B1, B2, B3, and per-anchor ref tables).
     B1, B2, B3 are stored as separate contiguous float32 arrays so that a
     round where all M chains update Bk is stride-1 coalesced (PLAN_2D_CV.md
     Section 4.7).  A remains float64 and is anchor-independent.
@@ -836,7 +721,7 @@ def init_chain_trees_2d(
     anchor_ref1,
     anchor_ref2,
     anchor_ref3 : Three HifukuTree reference (anchor) trees.
-    global_seed : reproducible RNG seed (per D-A8).
+    global_seed : reproducible RNG seed.
     alignment   : optional Alignment for Felsenstein initialization.
     model       : optional EigenDecomp for Felsenstein initialization.
     """

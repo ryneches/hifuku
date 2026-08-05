@@ -1,5 +1,5 @@
 """
-MCMC tree moves for metadynamics-accelerated phylogenetic likelihood mapping.
+Tree moves for the elite-archive tree-space survey.
 
 Each move returns (new_tree, log_hastings_ratio) where:
   new_tree           : HifukuTree with node_order set in DFS post-order
@@ -13,7 +13,6 @@ Available moves:
   levy_jump_move   : Heavy-tailed teleport, a Levy-distributed count of SPR moves
 
 - Ref: minh2020iqtree2 (NNI/SPR framework).
-- Ref: raiteri2006multiwalker (MCMC moves in metadynamics).
 - Ref: viswanathan1999levy (Levy-flight random search).
 """
 from __future__ import annotations
