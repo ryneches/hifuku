@@ -1236,3 +1236,325 @@ Existing constants reused by the 2D path without modification: `GATE_CUM_FRAC`,
 - **Release:** the `CHANGELOG.md` Phase 8 section is finalized under version 0.19.0.  The tag is
   a minor bump from v0.18.4, computed from `git describe`, on the green suite.
 - **No src or test changes in this step.**  F4 is the gate and the release.
+
+## D-060 - Elite-archive survey, CPU reference (MAP-Elites Phase 0)
+
+- **What:** a CPU MAP-Elites survey (`archive.py`).  The archive maps each niche of the
+  barycentric chart to the best tree found there.  The loop selects a random occupied niche,
+  varies its elite with one tree move, evaluates the offspring, and stores it when the niche is
+  empty or the offspring is better.  Fitness is the alignment log-likelihood.  There is no bias,
+  no temperature, and no acceptance ratio.  This is built alongside the metadynamics engine;
+  `run_surface` is untouched.  Plan: `PLAN_MAP_ELITES.md`.
+- **Reuse:** the barycentric CV (`anchor_triangle`), the CPU Felsenstein (`pruning`), and the
+  tree moves (`moves`).  New constants `ARCHIVE_N_GRID`, `ARCHIVE_LO`, `ARCHIVE_HI`,
+  `ARCHIVE_N_ITERS`.  The variation operator reuses the `P_MOVE_*` schedule.
+- **Gate amended.**  The correlation with the v0.19.0 `elevation_map` was dropped as a gate.
+  That reference does not self-correlate on an aliased chart, so it cannot certify a better map
+  (it scored about 0.2).  The gate is now internal: the elite surface is spatially coherent
+  (lag-1 autocorrelation about 0.7), reproducible across seeds (Pearson about 0.8 on the
+  synthetic fixture), and the seed disagreement tracks the out-of-plane residual `z` (Pearson
+  about 0.65).  The last point confirms `z` as an error channel: the map is reliable where the
+  2D chart is faithful (low `z`) and noisy where it is lossy (high `z`).  The best elite matches
+  or beats the metadynamics peak.
+- **Tests:** `test_archive.py`, 13 tests: archive fill, monotone coverage, the elite ratchet,
+  stored-tree consistency, and the three reliability checks.  953 pass.  No new SymPy.
+- **Not tagged.**  Intermediate steps on the throwaway experiment branch are committed but not
+  tagged, to keep the tag namespace clean.  The minor tag lands at the release or on merge.
+
+## D-061 - Archive auto-halt on discovery saturation (MAP-Elites Phase A)
+
+- **What:** `run_archive` runs in batches and auto-halts on discovery saturation.  The halt
+  reads two trailing-window rates: the coverage rate (new niches per batch) and the precision
+  rate (elite gain per batch as a fraction of the elite range).  It stops when both fall below
+  their thresholds.  A `force_full_run` override runs the full budget.  New constants
+  `ARCHIVE_BATCH`, `ARCHIVE_GATE_WINDOW`, `ARCHIVE_COVERAGE_EPS`, `ARCHIVE_PRECISION_EPS`.  On
+  the synthetic gene the survey halts near 29k variations.
+- **Why these signals:** prototyping showed coverage saturates crisply (new niches fall to zero
+  within a few batches), but the elite gain has a persistent within-niche-refinement tail that
+  never reaches zero.  So coverage is the crisp gate and precision uses a loose threshold on the
+  gain relative to the elite range, which is the effort-per-landscape normalization: a wider or
+  rougher landscape keeps gaining longer and runs longer.
+- **Fringe tolerated, not excluded.**  A `z`-core filter was tested and did not clean the tail,
+  because the tail is within-niche refinement everywhere, not the high-`z` fringe.  The trailing
+  window absorbs the sporadic late discoveries.  A formal reachable-set or `z`-core rule and the
+  hierarchical coarse-to-fine refinement are deferred to A2.
+- **No new SymPy.**  The estimators are counts and finite differences, not algebra.
+- **Tests:** `test_archive.py` gains five convergence tests: the survey auto-halts before the
+  budget, the halt rates sit below their thresholds, the windowed deficits decline,
+  `force_full_run` disables the halt, and a short budget reports not-converged.  958 pass.
+
+## D-062 - Shepard render of the elite archive (MAP-Elites Phase C, single gene)
+
+- **What:** `archive_render.py` paints the elite archive into a raster by Shepard
+  inverse-distance interpolation.  Each elite sits at its niche center with its elite logL; a
+  pixel value is the compact-support weighted average of the nearby elites.  A pixel with no
+  elite within the support radius is blank, so the render frame may extend past the sampled
+  region.  The out-of-plane residual `z` enters as a fidelity weight, `exp(-z / z_scale)`, that
+  down-weights elites where the 2D chart is lossy.  The render is offline and does not touch the
+  survey.
+- **Reorder honored.**  This is the CPU render, built before the GPU port (Phase B), so the
+  science can be validated first.
+- **SymPy:** `docs/theory/algebra/shepard1968-weight.py` verifies Shepard's compact-support
+  weight is continuous and C1 at both breakpoints, with `s(r/3) = 3/r`, `s'(r/3) = -9/r^2`,
+  joining the zero tail smoothly.  The radius is the density radius `pi r^2 = 7 A / N`.
+- **Tests:** `test_archive_render.py`, 9 tests: the weight support, the radius formula, render
+  shape, single-elite constancy, boundedness (a weighted average stays within the data range),
+  blank beyond support, empty archive, `z` down-weighting, and a survey-archive integration.
+  967 pass.
+- **Deferred to C2:** the multi-gene MDS projection of pooled elites into a unified frame.
+
+## D-063 - MAP-Elites validation and keep decision (Phase D)
+
+- **What:** `notebooks/elites.py` runs the elite engine end to end on the three 12-taxon genes,
+  renders the elite maps with Shepard interpolation, and compares head-to-head against the
+  metadynamics baseline (`run_surface`) on the same data.
+- **Result:** the elite engine finds a better tree in all three genes (geneA -4709.2 vs -4711.2,
+  geneB -4801.6 vs -4813.0, geneC -4727.7 vs -4735.4), all three auto-halt near 50k variations,
+  and it uses a fraction of the machinery: no bias surface, no well-tempered schedule, no
+  temperature, no acceptance ratio, no elevation bands, no move modes, no map-fidelity gate.
+  Wall-time is 72 s on CPU against 32 s on GPU for metadynamics; the elite engine has no GPU path
+  yet, which Phase B adds.
+- **Decision: keep.**  Proceed to the GPU port (Phase B), then the cleanup and release (Phase E,
+  `v0.20.0`).  None of the kill criteria were triggered: the archive fills and converges, the
+  map is better, and CPU-GPU parity is a Phase B target rather than a demonstrated failure.
+- **No src or test changes in this step.**  Phase D is the validation and the decision; the
+  notebook is the artifact.
+
+## D-064 - GPU archive placement primitive (MAP-Elites Phase B, part 1)
+
+- **What:** `gpu_archive.py` carries the device-resident archive placement.  A batch of
+  candidates (niche, fitness, state) is merged with three small kernels: seed each niche's
+  packed best from the incumbent fitness at a sentinel slot; reduce with a single packed
+  `atomicMax` over `(ordered_fitness << 32) | candidate_index`; then the winner per niche writes
+  its fitness and state and appends a newly filled niche to the key list with an atomic counter.
+  A candidate must strictly beat the incumbent to win; candidate ties break to the larger index.
+- **Why packed:** one atomic per candidate settles the winner deterministically, so the
+  expensive evaluation (part 2) stays race-free and the only racy work is this small isolated
+  pass.  `libdevice.float_as_int` gives the order-preserving float32-to-uint32 map (negatives
+  flip all bits, non-negatives set the sign bit), confirmed by round-trip.
+- **Isolation:** the placement runs on a generic float state buffer, so the logic is tested
+  without any Felsenstein or tree state.  Part 2 replaces the state buffer with the real tree
+  arrays and adds the walk kernel.
+- **Gate:** 7 tests match a CPU reference that mirrors the packed semantics (new niches,
+  candidate beats incumbent, incumbent holds, candidate tie break, winner-only state write, key
+  bookkeeping, and a 5000-candidate heavy-collision case).  `compute-sanitizer` memcheck reports
+  0 errors and racecheck reports 0 hazards on the atomics.  974 pass.
+
+## D-065 - GPU elite-archive survey: the walk kernel and its driver (MAP-Elites Phase B, part 2)
+
+- **What:** `gpu_walk.py` adds the device walk kernel and the host driver `run_archive_gpu`.
+  A batch selects an occupied niche for each of `M` blocks, copies that niche's elite tree into
+  the block's chain, and runs `K` unconditional tree moves. Each step writes one candidate
+  (niche, log-likelihood, flat tree state). The batch merges into the device archive by the B1
+  packed-atomicMax placement (D-064). The host loops walk then place. It halts on the same
+  discovery-saturation signal as the CPU survey. `archive.py` now exposes `_windowed_rates` and
+  `_survey_converged`, so the CPU and GPU loops read one halt implementation.
+- **Lean kernel.** The walk is unconditional (`beta=0`). It has no bias potential, no Metropolis
+  acceptance, and no move modes, so a step never rejects and the kernel needs no state save or
+  restore. A full Felsenstein runs each step, so the log-likelihood is a pure function of the tree
+  state. The forward device moves rebuild `node_order` and the leaf counts on their own, so the
+  walk relies on that each step. The module vendors `_barycentric_device` and
+  `_recompute_p_mat_device`, so it does not depend on the metadynamics modules that Phase E removes.
+- **Flat archive state.** A niche's elite is a float32 vector of length `7*n_nodes + 4`: the seven
+  per-node arrays (`parent`, `left_child`, `right_child`, `edge_len`, three `ref_len_by_node`) and
+  the four scalars `A, B1, B2, B3`. This is exactly B1's generic float `state` buffer, so the
+  placement is reused unchanged. An off-grid step routes to a sink niche with an empty fitness, so
+  it never wins and needs no host-side guard.
+- **Shared leaf order.** `init_chain_trees_2d` carries one tip-partials array and one
+  leaf-global-index array, both from `tree0`, so every chain must share one leaf order. The three
+  anchors have different leaf orders. `run_archive_gpu` relabels every seed tree to one shared
+  order before init. The relabel re-indexes leaf nodes only. The topology, the taxa, the branch
+  lengths, and the label-based CBS do not change. Without the relabel, a chain seeded from another
+  anchor reports the likelihood of a relabeled tree, off by tens of nats.
+- **K = 1 with large M, settled by measurement.** The design map assumed short K-step walks would
+  help GPU use through incremental Felsenstein reuse. The walk does a full Felsenstein each step,
+  so persistence amortizes nothing. Wall-time is flat in K (about 1.7 s for 120k variations at
+  every K on the 8-taxon synthetic). Large K starves occupancy and lets the unconditional walk
+  drift downhill off the elite set, so the per-niche elites degrade. The mean per-niche gap to the
+  CPU archive is -1.6 nats at K=1, -3 at K=4, -14 at K=8, and -21 at K=16. K=1 with M=512
+  reproduces the CPU archive and is vanilla batched MAP-Elites (mouret2015mapelites, Section 9.2).
+  K stays a knob for a future dirty-path Felsenstein. New constants `ARCHIVE_WALK_M`,
+  `ARCHIVE_WALK_K`.
+- **Gate:** `test_gpu_walk.py`, 15 tests. The seed-eval kernel log-likelihood matches the CPU
+  pruning to float32. The survey fills, ratchets, and matches the CPU archive on coverage, best
+  log-likelihood, and the per-niche elite envelope at K=1. It auto-halts on the synthetic data and
+  reports not-converged under a short budget or a forced full run. `compute-sanitizer` memcheck
+  reports 0 errors and racecheck reports 0 hazards over the whole walk-and-place loop. 989 pass.
+
+## D-066 - Chart coordinate helpers (utils.py)
+
+- **What:** `utils.py` adds vectorized coordinate helpers for chart data.
+  `barycentric_to_cartesian` and `cartesian_to_barycentric` map between the
+  barycentric chart pair `(lambda1, lambda2)` and the true Euclidean CBS plane
+  `(x, y)` through the affine map `(x, y) = lambda1 P1 + lambda2 P2 + lambda3 P3`.
+  `out_of_plane_residual` returns the residual `z` from the three CBS distances.
+  `anchor_corners` and `triangle_path` give the anchor-triangle overlay in either
+  coordinate system.  `elite_arrays` and `elite_frame` extract an `EliteArchive`
+  into aligned NumPy columns or a pandas or polars dataframe.
+- **Why:** barycentric coordinates plotted on orthogonal axes draw the anchor
+  triangle as a right isoceles triangle, which is a shear of the true scalene
+  shape.  The barycentric math (`anchor_triangle.barycentric`,
+  `gpu_walk._barycentric_device`) already uses the real anchor positions, so the
+  right-triangle form is only a display choice, never an assumption in the
+  survey, the CBS distances, the niche assignment, or the likelihoods.  These
+  helpers make the conversion one call for HDF5, matplotlib, and dataframe work.
+- **Vectorized and permissive inputs.**  Every coordinate argument accepts a
+  scalar, a list, a NumPy array, or a pandas or polars Series and returns NumPy
+  output.  The anchor argument accepts an `AnchorTriangle` or a `(3, 2)` array of
+  the three points, so data loaded from HDF5 needs no triangle object.
+- **SymPy:** `docs/theory/algebra/barycentric_cartesian.py` verifies the forward
+  corner map `(1,0)->P1, (0,1)->P2, (0,0)->P3`, that `cartesian_to_barycentric`
+  is the exact inverse, and that the trilateration residual satisfies `c = -h^2`,
+  so `z` recovers the perpendicular lift.
+- **Tests:** `test_utils.py`, 16 tests: round-trip identity, broadcasting, Series
+  input, the raw-point-array anchor form, residual recovery, the overlay helpers,
+  and the archive extractors on both dataframe backends.  1006 pass.
+
+## D-067 - Log-likelihood domain gate for the elite survey
+
+- **What:** `run_archive` and `run_archive_gpu` gain an optional log-likelihood
+  gate.  A variation creates a niche only when its tree is within `logl_margin`
+  nats of the best tree found (a relative floor that follows the best) or scores
+  at least `logl_floor` (an absolute floor).  The two are mutually exclusive.
+  Seed trees are placed ungated.  `utils.usable_mask` clips an elite set to the
+  usable domain offline, on a log-likelihood floor and an optional out-of-plane
+  residual ceiling.
+- **Why:** the rectangular niche window is an arbitrary domain that clips
+  exploration at a coordinate box.  The log-likelihood level set is the real,
+  data-driven domain, and it is a closed contour because the log-likelihood falls
+  monotonically away from the peak.  The gate lets the survey overshoot the usable
+  region with a generous margin, then the usable domain is clipped offline.  A
+  single margin overshoots both the usable log-likelihood band and the acceptable
+  `z` band, because a usable niche always has good log-likelihood.  The absolute
+  floor gives a common domain across genes.
+- **Measured:** on geneA (12 taxa) with a generous box, `logl_margin=100` cut the
+  survey from 57224 niches in 32 s to 13827 niches in 13 s, with the deepest
+  elite exactly at the -100 floor, against -1374 without the gate.
+- **Next:** the box still bounds the device allocation and can clip the contour on
+  one side (the run above still reached the box edge in one direction).  The
+  rectangular domain pathway is a design mistake and is removed next; the gate is
+  the sole domain, on an unbounded grid.
+- **Tests:** `test_archive.py::TestLogLGate` (margin shrinks the domain and lifts
+  the floor, absolute floor bounds the walk niches, mutual exclusion),
+  `test_gpu_walk.py::TestLogLGate`, and `test_utils.py::TestUsableMask`.  1016 pass.
+
+## D-068 - Remove the rectangular domain; the log-likelihood gate is the sole domain
+
+- **What:** the elite archive is now an unbounded grid.  `EliteArchive` is
+  parameterized by `cell` (niche side) and `origin`, and `niche_of` always
+  returns a key, so there is no chart window.  `run_archive` and `run_archive_gpu`
+  take `cell` instead of `n_grid/lo/hi`, and the log-likelihood gate defaults on
+  (`logl_margin = ARCHIVE_LOGL_MARGIN`), so the domain is always the data-driven
+  contour.  Render extents and `elevation_grid` come from the filled bounding box.
+- **Why:** the rectangular niche window was an arbitrary domain.  It clipped
+  exploration at a coordinate box, and no fixed box reliably contains the
+  log-likelihood contour: D-067 showed a generous box still clipped one side.  The
+  log-likelihood level set is the real domain.  It is closed, because the
+  log-likelihood falls away from the peak, and it is per-gene.
+- **GPU allocation.**  The device placement needs a dense array, so the GPU keeps
+  an internal allocation of half-width `ARCHIVE_GPU_EXTENT` around the origin.
+  This is a memory bound, not a domain: the gate stops the fill inside it, and the
+  survey warns if the filled region reaches the allocation edge (the contour
+  exceeds the extent).  The CPU archive is truly unbounded.
+- **Constants:** `ARCHIVE_N_GRID`, `ARCHIVE_LO`, `ARCHIVE_HI` removed;
+  `ARCHIVE_CELL` and `ARCHIVE_GPU_EXTENT` added.
+- **API:** `EliteArchive(cell, origin)` gains `niche_center`, `index_bounds`,
+  `filled_bounds`, and an `elevation_grid` over the filled bounding box.
+  `evaluate_gpu` returns `(logL, ij)` with archive niche indices.
+- **Tests:** the elite tests move to `cell`; the CPU/GPU parity uses a larger
+  gated domain so the soft contour boundary is a small fraction of the niches and
+  the niche sets agree.  `compute-sanitizer` memcheck and racecheck clean on a
+  cell-based gated run.  1016 pass.
+
+## D-069 - Plotting interface: archive accessors and Shepard as a utility
+
+- **What:** `EliteArchive` gains analysis accessors: `points(coords)` returns the
+  scattered elite `(x, y, logL, z)` arrays, `frame(anchors, backend)` returns a
+  tidy pandas or polars dataframe, and `surface(n, coords, anchors)` returns
+  `(X, Y, Z)` meshgrids ready for `ax.contourf(X, Y, Z)`, in barycentric or
+  Cartesian coordinates, with one call.  The Shepard interpolation moves to
+  `utils.shepard_grid`, a standalone utility, with `density_radius` and the
+  compact-support weight.  The image-rendering module `archive_render.py`
+  (`render_elevation`, `elite_points`) is removed.
+- **Why:** hifuku should compute and return arrays and dataframes, not render
+  images.  Downstream plotting and analysis belong to conventional tools (polars,
+  pandas, matplotlib, seaborn).  A caller now gets a contour-ready grid in either
+  coordinate system from a single accessor, and the interpolation is a reusable
+  function rather than a baked-in raster.
+- **Tests:** `test_utils.py::TestShepard` (weight, density radius, single-value
+  constancy, boundedness, blank beyond support, `z` down-weight, empty) and
+  `test_archive.py::TestAccessors` (points in both frames, cartesian needs
+  anchors, frame, contour grid in both frames, empty raises).  1021 pass.
+
+## D-070 - Scale-invariant halt for the log-likelihood-gated survey
+
+- **What:** the discovery-saturation halt now uses scale-invariant rates.
+  Coverage is the fractional growth of the filled set per batch (new niches
+  divided by the filled count); precision is the mean per-niche elite gain per
+  batch as a fraction of the elite range.  Both divide by the filled count, so
+  they settle toward zero on any domain size.  ``ARCHIVE_COVERAGE_EPS`` and
+  ``ARCHIVE_PRECISION_EPS`` are recalibrated to the relative scale (2e-4, 1e-4).
+- **Why:** the absolute new-niches-per-batch rate was calibrated for the old
+  rectangular box (about 130 niches).  On the unbounded log-likelihood-gated grid
+  (cell 0.02, margin 100, about 15000 niches) the domain has a long soft boundary
+  that trickles new niches indefinitely, so the absolute rate plateaued above the
+  threshold and the survey never halted (halt_iter -1).  A fractional rate settles
+  regardless of domain size, so one pair of thresholds fits any cell and margin.
+- **Measured:** on geneA (12 taxa, cell 0.02) the survey now halts at about 894k
+  variations with 10590 niches, the peak long since found at -4709.1, where before
+  it ran the full budget without halting.
+- **Tests:** the CPU and GPU convergence tests and the reliability tests pass at
+  both the small (8-taxon, margin 15) and large domains.  1021 pass.
+
+## D-071 - Streaming/checkpointed GPU survey loop
+
+- **What:** `run_archive_gpu` launches `ARCHIVE_STREAM_CHECK` walk-and-place pairs
+  back to back on the default stream with no host sync inside the interval, the
+  interval's assigns uploaded once and the gate floor held fixed.  It then does
+  one checkpoint: a single sync, one fitness copy, the per-batch-normalized
+  interval stats, a refresh of the selectable keys and the running best, and the
+  halt test.  The packed-placement scratch (`niche_best`) is preallocated in the
+  archive dict and reused.  The halt is a debounce: it converges after
+  `ARCHIVE_STREAM_HALT` consecutive checkpoints whose coverage and precision rates
+  are both below threshold.
+- **Why:** a profile (nsys) showed the walk kernel is 94.6% of GPU time but about
+  60% of the loop wall was per-batch host bookkeeping (a sync and three ~640KB
+  D2H copies for keys and the before/after fitness).  Moving the bookkeeping to
+  periodic checkpoints lets the interval's kernels run back to back.  Reusing
+  `niche_best` removes a `cudaMalloc` per placement that synchronized the device.
+  A debounce halt is steadier than one long windowed average on the gated
+  domain's trickling soft boundary: a lone spike resets it, a sustained lull fires
+  it.
+- **Measured:** host round-trips in the loop drop about eightfold (per batch to
+  per checkpoint) and the interval kernels overlap.  The total wall improves
+  modestly, since the per-checkpoint fitness copy and host stats, plus the
+  one-time chain setup and the final tree reconstruction, still bound it.
+- **Correctness:** CPU/GPU parity, convergence, and gate tests pass at small and
+  large domains; `compute-sanitizer` memcheck and racecheck are clean on the
+  back-to-back buffer reuse.  New constants `ARCHIVE_STREAM_CHECK`,
+  `ARCHIVE_STREAM_HALT`.  1026 pass.
+
+## D-072 - Unrooted branch-score metric
+
+- **What:** The tree metric keys each split by its bipartition, not by one side's
+  clade, and merges the virtual root's two child edges into one split.  A split
+  key is min(clade_xor, full_xor ^ clade_xor): clade_xor is the XOR of a per-leaf
+  value over the leaves below a node, and full_xor is the XOR over all leaves, so
+  a clade and its complement key the same.  The two root-child edges are the two
+  halves of one unrooted split, so their lengths sum in the reference table, and
+  the distance adds 2 * a * b to the per-node A at evaluation (a, b the root-child
+  edge lengths).  The device computes full_xor from the leaf table in
+  split_key_device; the walk and eval kernels apply the A merge from the root
+  (node n_nodes - 1).  The metric code moved into a `metric` package (splits,
+  branch_score, device).
+- **Why:** the rep is rooted but the root is arbitrary (no outgroup, no monophyly
+  input), so a clade-keyed score depended on it.  CBS(t, reroot(t)) was nonzero,
+  which breaks the metric identity axiom, and the NJ anchors each carry their own
+  root, so anchor and chain splits were compared across mismatched rootings.
+- **Measured:** two rootings of one unrooted tree now give distance 0, and one NNI
+  is the unrooted Robinson-Foulds count 2, not the clade count 4.  The reference
+  table holds one entry per unrooted split (n_nodes - 2).
+- **Correctness:** a SymPy script verifies the root-edge merge, the XOR key's
+  side-independence, and that two rootings collapse to one split vector.  The CPU
+  and GPU distances agree (parity tests pass).  compute-sanitizer memcheck and
+  racecheck are clean on the walk survey.  1040 pass.

@@ -195,3 +195,45 @@ deferred (Phase F): DONE D-058 - GPU in-loop map-fidelity monitor + auto-halt wi
 detours:
   - stale site-packages install under A3: resolved D-041 (pip install -e . relinked src)
 ```
+
+## MAP-Elites experiment progress
+
+Plan: `PLAN_MAP_ELITES.md`. Branch `coverage-driven-policy`, off `main` at `v0.19.0`.
+Replace the metadynamics engine with an elite archive; the metadynamics engine stays on
+`main` as the fallback. Steps are committed but not tagged until the release or a merge, to
+keep the tag namespace clean while the branch may be reverted.
+
+```
+current step: C2 (multi-gene MDS render) and E (delete metadynamics, release v0.20.0)
+last green:   B2 done D-065 (GPU walk kernel + driver; K=1 default; sanitizer clean; 989 pass)
+
+REORDER: validated the science on CPU (C1 render, D validation) before the GPU port (B).
+Phase D verdict: KEEP.  The elite engine finds better trees in all three genes, auto-halts,
+and is far simpler.
+
+B1: device archive + packed-atomicMax placement, tested in isolation, sanitizer clean.
+B2: gpu_walk.py adds the walk kernel and run_archive_gpu.  Unconditional walk (beta=0), no
+    bias/MH/modes/save-restore; full Felsenstein each step.  Tree state flattens to B1's float
+    buffer so placement is reused unchanged.  Every seed tree is relabeled to one shared leaf
+    order (init_chain_trees_2d carries one tip-partials array).  DEFAULT K=1 with large M, set
+    by measurement: a full Felsenstein per step gives no reuse to amortize, wall-time is flat in
+    K, and larger K drifts off the elite set (per-niche gap to CPU: K=1 -1.6 nats, K=16 -21).
+    K=1 == batched MAP-Elites and matches the CPU archive.  K stays a knob for a future
+    dirty-path Felsenstein.
+
+steps:
+  0 done D-060   A done D-061   C1 done D-062   D done D-063
+  B1 done D-064  B2 done D-065  C2 deferred   E todo
+
+deferred (A2): hierarchical coarse-to-fine refinement; z-core reachable-set rule.
+deferred (C2): multi-gene MDS render.  A much larger problem than the plan implies:
+  cross-gene logL is not on one scale, the cross-gene tree metric is undefined when
+  taxon sets differ, and an N-point MDS of the non-Euclidean (CAT(0)) tree space is
+  not obviously stable.  Single-gene render (C1) stands.
+
+post-B2 refinements (branch, not plan phases):
+  D-066 utils.py: barycentric<->Cartesian conversions, z accessor, elite dataframe.
+  D-067 log-likelihood domain gate (relative margin or absolute floor); usable_mask.
+  D-068 removed the rectangular domain: unbounded cell-based grid, gate is the sole
+    domain, GPU keeps an internal allocation as a memory bound only.  1016 pass.
+```

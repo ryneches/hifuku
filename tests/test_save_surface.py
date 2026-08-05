@@ -14,7 +14,7 @@ import numpy as np
 import pytest
 
 from hifuku.alignment import load_alignment
-from hifuku.anchor_triangle import AnchorTriangle, validate_anchors
+from hifuku.anchor_triangle import AnchorTriangle
 from hifuku.surface import LikelihoodSurface, load_surface, save_surface, _set_glidx
 from hifuku.taxa import TaxonTable
 from hifuku.tree_io import read_tree
@@ -119,9 +119,7 @@ def setup(tmp_path_factory):
     r2 = _build_tree("((A:0.1,C:0.1):0.05,(B:0.1,D:0.1):0.05);", tt)
     r3 = _build_tree("((A:0.1,D:0.1):0.05,(B:0.1,C:0.1):0.05);", tt)
 
-    P1, P2, P3, dist, qual = validate_anchors(r1, r2, r3)
-    triangle = AnchorTriangle(P1=P1, P2=P2, P3=P3, r1=r1, r2=r2, r3=r3,
-                              dist=dist, qual=qual)
+    triangle = AnchorTriangle.from_anchors(r1, r2, r3)
 
     rng = np.random.default_rng(42)
     surfs = [_make_surface(rng, i) for i in range(3)]
@@ -133,9 +131,9 @@ def setup(tmp_path_factory):
         p1=p1, p2=p2, p3=p3,
         triangle=triangle,
         surfs=surfs,
-        dist=dist,
-        qual=qual,
-        global_positions=np.stack([P1, P2, P3]),
+        dist=triangle.dist,
+        qual=triangle.qual,
+        global_positions=np.stack([triangle.P1, triangle.P2, triangle.P3]),
     )
 
 

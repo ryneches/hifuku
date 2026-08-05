@@ -32,7 +32,7 @@ import numpy as np
 import pytest
 
 from hifuku.alignment import load_alignment
-from hifuku.anchor_triangle import AnchorTriangle, validate_anchors
+from hifuku.anchor_triangle import AnchorTriangle
 from hifuku.constants import DEFAULT_N_PARTICLES
 from hifuku.kernel_particle import KernelParticleSurface
 from hifuku.substitution import jc69
@@ -135,9 +135,7 @@ def three_gene_setup(tmp_path_factory):
     r2 = _build_tree("((A:0.1,C:0.1):0.05,(B:0.1,D:0.1):0.05);", tt)
     r3 = _build_tree("((A:0.1,D:0.1):0.05,(B:0.1,C:0.1):0.05);", tt)
 
-    P1, P2, P3, dist, qual = validate_anchors(r1, r2, r3)
-    triangle = AnchorTriangle(P1=P1, P2=P2, P3=P3, r1=r1, r2=r2, r3=r3,
-                              dist=dist, qual=qual)
+    triangle = AnchorTriangle.from_anchors(r1, r2, r3)
 
     return dict(
         tt=tt,

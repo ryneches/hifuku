@@ -9,6 +9,106 @@ describe only what is current.
 
 ## [Unreleased]
 
+### Added
+- The elite-archive survey (`archive.py`, MAP-Elites), a CPU reference on an experiment
+  branch. The archive maps each niche of the barycentric chart to the best tree found there;
+  a survey selects an occupied niche, varies its elite with one tree move, and stores the
+  offspring when its niche is empty or it is better. No bias, temperature, or acceptance
+  ratio. The elite surface is spatially coherent, seed-reproducible, and its reliability
+  tracks the out-of-plane residual `z`. Built alongside the metadynamics engine; nothing is
+  removed yet. Plan: `PLAN_MAP_ELITES.md`.
+- The archive constants `ARCHIVE_N_GRID`, `ARCHIVE_LO`, `ARCHIVE_HI`, `ARCHIVE_N_ITERS`.
+- Auto-halt for the elite-archive survey on discovery saturation. The survey runs in batches
+  and stops when the trailing-window coverage rate (new niches per batch) and precision rate
+  (elite gain per batch as a fraction of the elite range) both fall below their thresholds. A
+  `force_full_run` override runs the full budget. New constants `ARCHIVE_BATCH`,
+  `ARCHIVE_GATE_WINDOW`, `ARCHIVE_COVERAGE_EPS`, `ARCHIVE_PRECISION_EPS`.
+- The offline Shepard render of the elite archive (`archive_render.py`). It paints the sparse
+  elite log-likelihoods into a raster by inverse-distance interpolation with a compact support
+  radius, so a pixel with no nearby elite is blank; the residual `z` down-weights lossy elites.
+  The render is an offline transform of the archive. The weight continuity is verified in
+  `docs/theory/algebra/shepard1968-weight.py`.
+- The GPU archive placement (`gpu_archive.py`, device-resident): three small kernels merge a
+  batch of candidate trees into the archive with a single packed `atomicMax` winner-take-all
+  per niche, then the winners write their state and append newly filled niches. Verified against
+  a CPU reference and `compute-sanitizer` clean (memcheck and racecheck). Part 2 wires the tree
+  state and the walk kernel.
+- The GPU elite-archive survey (`gpu_walk.py`): the device walk kernel and the host driver
+  `run_archive_gpu`. A batch selects an occupied niche for each block, copies its elite tree into
+  the chain, and runs `K` unconditional tree moves; each step is a candidate that the packed
+  placement merges into the device archive. The walk is unconditional, so the kernel has no bias,
+  no Metropolis acceptance, no move modes, and no state save or restore. A niche's elite is a flat
+  float32 vector of the tree state, so the placement is reused unchanged. Every seed tree is
+  relabeled to one shared leaf order, which the single tip-partials array requires. The default
+  `K` is 1 with large `M`, which is batched MAP-Elites and matches the CPU archive; a full
+  Felsenstein per step gives no reuse for a longer walk to amortize, and a longer walk drifts off
+  the elite set. The GPU archive matches the CPU archive on coverage, best log-likelihood, and the
+  per-niche elite envelope. `compute-sanitizer` memcheck and racecheck are clean over the whole
+  loop. New constants `ARCHIVE_WALK_M`, `ARCHIVE_WALK_K`.
+
+- Chart coordinate helpers (`utils.py`).  `barycentric_to_cartesian` and
+  `cartesian_to_barycentric` convert between the barycentric chart pair and the
+  true Euclidean CBS plane, where the anchor triangle has its real shape rather
+  than the right isoceles form that barycentric axes draw.  `out_of_plane_residual`
+  returns the residual `z` from CBS distances.  `anchor_corners` and
+  `triangle_path` give the anchor-triangle overlay in either coordinate system.
+  `elite_arrays` and `elite_frame` extract an elite archive into NumPy columns or
+  a pandas or polars dataframe.  The functions are vectorized over scalars, arrays,
+  and Series, and take an `AnchorTriangle` or a `(3, 2)` point array.  The affine
+  and residual identities are verified in
+  `docs/theory/algebra/barycentric_cartesian.py`.
+
+- A log-likelihood domain gate for the elite survey (`run_archive`,
+  `run_archive_gpu`). A variation creates a niche only when its tree is within
+  `logl_margin` nats of the best (a relative floor that follows the best) or scores
+  at least `logl_floor` (an absolute floor, for a common domain across genes); the
+  two are mutually exclusive and the gate is off by default. Seed trees are placed
+  ungated. The gate bounds exploration on the data-driven log-likelihood contour
+  rather than an arbitrary coordinate window, so the survey overshoots the usable
+  region cheaply. `utils.usable_mask` clips an elite set to the usable domain
+  offline, on a log-likelihood floor and an optional `z` ceiling. New constant
+  `ARCHIVE_LOGL_MARGIN`.
+
+- Removed the rectangular niche window from the elite archive.  The grid is now
+  unbounded: `EliteArchive` takes a `cell` size and `origin`, `niche_of` always
+  returns a key, and `run_archive`/`run_archive_gpu` take `cell` in place of
+  `n_grid`, `lo`, `hi`.  The log-likelihood gate defaults on, so the domain is the
+  data-driven contour rather than a coordinate box.  The GPU keeps an internal
+  dense allocation of half-width `ARCHIVE_GPU_EXTENT` as a memory bound only, and
+  warns if the filled region reaches its edge.  Render extents and
+  `elevation_grid` come from the filled bounding box.  Constants `ARCHIVE_N_GRID`,
+  `ARCHIVE_LO`, `ARCHIVE_HI` are replaced by `ARCHIVE_CELL` and
+  `ARCHIVE_GPU_EXTENT`.
+
+- Reworked the elite-archive output for analysis.  `EliteArchive` gains
+  `points(coords)`, `records(coords)`, `frame(anchors, backend)`, and
+  `surface(n, coords, anchors)`, which return scattered arrays, an `(N, 3)`
+  elevation-records array for `tricontourf` and the like, a pandas or polars
+  dataframe, and `(X, Y, Z)` meshgrids for `contourf`/`pcolormesh`/`plot_surface`,
+  in barycentric or Cartesian
+  coordinates.  The archive carries the anchor triangle it was built with (its
+  `anchors` field), so the Cartesian accessors need no `anchors` argument and a
+  later re-anchoring step can stitch archives on different anchor planes.  Shepard
+  interpolation moves to `utils.shepard_grid` (with `density_radius`), a standalone
+  utility.  The image-rendering module `archive_render.py` is removed: hifuku
+  returns arrays and dataframes and leaves plotting to the caller.
+
+- The elite-survey auto-halt is now scale-invariant.  Coverage is the fractional
+  growth of the filled set per batch and precision is the mean per-niche elite
+  gain per batch as a fraction of the range, so the halt settles whether the
+  domain is tens or tens of thousands of niches.  On the log-likelihood-gated
+  grid the survey stopped returning "not converged" and now halts once the domain
+  growth is negligible.  `ARCHIVE_COVERAGE_EPS` and `ARCHIVE_PRECISION_EPS` are
+  recalibrated to the relative scale.
+
+- The GPU survey runs as a streaming, checkpointed loop.  It launches
+  `ARCHIVE_STREAM_CHECK` walk-and-place pairs back to back on the default stream
+  with no host sync inside the interval, then does one checkpoint (sync, fitness
+  copy, stats, key and best refresh, halt test), cutting the loop's host
+  round-trips about eightfold.  The packed-placement scratch is reused rather than
+  reallocated each placement.  The halt debounces over consecutive quiet
+  checkpoints.  New constants `ARCHIVE_STREAM_CHECK`, `ARCHIVE_STREAM_HALT`.
+
 ## [0.19.0] - 2026-07-29
 
 The cartographic redesign (Phase 8). The elevation of the map is the measured alignment

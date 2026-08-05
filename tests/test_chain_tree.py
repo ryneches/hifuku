@@ -27,7 +27,7 @@ from hifuku.chain_tree import (
     branch_slide_device,
     branch_scale_device,
 )
-from hifuku.split_embedding import (
+from hifuku.metric import (
     build_split_ref, init_ref_len_by_node, compute_A, compute_B,
 )
 
@@ -110,7 +110,7 @@ class TestChainTreesInit:
 
     def test_n_ref(self):
         ct, tree, _ = _make_chain_trees(NWK_4TAX)
-        assert ct.n_ref == ct.n_nodes - 1
+        assert ct.n_ref == ct.n_nodes - 2   # merged: one per unrooted split
 
 
 class TestChainTreesHostArrays:

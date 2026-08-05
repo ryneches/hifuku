@@ -26,10 +26,8 @@ import numpy as np
 
 from hifuku.anchor_triangle import (
     AnchorTriangle,
-    CBSMetric,
     TreeMetric,
     barycentric,
-    validate_anchors,
 )
 from hifuku.constants import (
     BIAS_MEMBRANE_TENSION,
@@ -139,11 +137,11 @@ def probe_and_seed(
     models : list[EigenDecomp], length 3
         One substitution model per alignment.
     triangle : AnchorTriangle
-        Anchor geometry from validate_anchors.
+        Anchor geometry from AnchorTriangle.from_anchors.
     taxon_table : TaxonTable
         Global taxon namespace.
     metric : TreeMetric or None
-        Distance metric. Defaults to CBSMetric().
+        Distance metric. Defaults to the chart's own metric (triangle.tree_metric).
     n_probe : int
         MCMC steps per anchor probe (default 200).
     n_max : int
@@ -166,7 +164,7 @@ def probe_and_seed(
     from hifuku.pruning import log_likelihood as _cpu_ll
 
     if metric is None:
-        metric = CBSMetric()
+        metric = triangle.tree_metric
 
     # Cumulative move-type thresholds - matches 1D field.py walker proportions:
     # SPR 10%, NNI 25%, branch_slide 60%, branch_scale 5%.
@@ -449,11 +447,11 @@ def _run_surface_cpu(
         cloud (typically via ``probe_and_seed`` + copy of positions).
         Modified in place during the run.
     triangle : AnchorTriangle
-        Anchor geometry computed by ``validate_anchors``.
+        Anchor geometry computed by ``AnchorTriangle.from_anchors``.
     taxon_table : TaxonTable
         Global taxon namespace.
     metric : TreeMetric or None
-        Distance metric for the CV (default: CBSMetric).
+        Distance metric for the CV (default: the chart's triangle.tree_metric).
     n_chains : int
         Number of parallel MCMC chains (default 2).
     n_rounds : int
@@ -502,7 +500,7 @@ def _run_surface_cpu(
     from hifuku.pruning import log_likelihood as _cpu_ll
 
     if metric is None:
-        metric = CBSMetric()
+        metric = triangle.tree_metric
 
     anchors = [r1, r2, r3]
     n_total = n_chains * n_rounds * steps_per_round
@@ -850,6 +848,12 @@ def _run_surface_gpu(
     C2_ref = np.float64(ct.C2)
     C3_ref = np.float64(ct.C3)
 
+    # Normalized-metric scalars from the chart's own metric.
+    _tm = triangle.tree_metric
+    metric_w = np.float64(_tm.w)
+    metric_c_ref = np.float64(_tm.c_ref)
+    metric_r_ref = np.float64(_tm.r_ref)
+
     # Bias surface constants
     h_f32 = np.float32(surface.h)
     d_h_arr = cuda.to_device(np.array([h_f32], dtype=np.float32))
@@ -924,6 +928,7 @@ def _run_surface_gpu(
             d_surf_pos, d_surf_wts, d_h_arr, d_N_max_arr,
             d_A_inv, d_Mbary_inv, d_rhs_off, d_P3,
             C1_ref, C2_ref, C3_ref,
+            metric_w, metric_c_ref, metric_r_ref,
             d_out_lam1, d_out_lam2, d_out_z, d_out_vn, d_out_logL, d_out_acc,
             d_move_accept, d_move_total,
             np.int32(_K_PROBE), np.int32(n_leaves), np.int32(n_nodes),
@@ -1045,6 +1050,7 @@ def _run_surface_gpu(
             d_surf_pos, d_surf_wts, d_h_arr, d_N_max_arr,
             d_A_inv, d_Mbary_inv, d_rhs_off, d_P3,
             C1_ref, C2_ref, C3_ref,
+            metric_w, metric_c_ref, metric_r_ref,
             d_out_lam1, d_out_lam2, d_out_z, d_out_vn, d_out_logL, d_out_acc,
             d_move_accept, d_move_total,
             np.int32(K), np.int32(n_leaves), np.int32(n_nodes),
@@ -1256,7 +1262,7 @@ def run_surface(
         Initial trees for each run; start_trees[k] is used for alignments[k].
         Typically [r1, r2, r3] when the anchor genes and target genes coincide.
     triangle : AnchorTriangle
-        Anchor geometry from validate_anchors.
+        Anchor geometry from AnchorTriangle.from_anchors.
     taxon_table : TaxonTable
         Global taxon namespace.
     probe_alignments : list[Alignment] or None
@@ -1266,7 +1272,7 @@ def run_surface(
     probe_models : list[EigenDecomp] or None
         Models for the probe walk.  Defaults to ``models[:3]`` when None.
     metric : TreeMetric or None
-        Distance metric (default: CBSMetric).
+        Distance metric (default: the chart's triangle.tree_metric).
     n_chains : int
         Number of parallel MCMC chains per MSA run (default 2).
     n_rounds : int

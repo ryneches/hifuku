@@ -405,6 +405,24 @@ DEFAULT_N_PARTICLES : int = 256
     Used in: kernel_particle.py, surface.py.
 
 ---------------------------------------------------------------------
+Tree metric (normalized branch score)
+---------------------------------------------------------------------
+
+METRIC_W : float = 0.0
+    Topology weight of the normalized branch-score metric, in [0, 1].  The tree
+    distance is d = sqrt((1 - w) * CBS^2 / C_ref + w * RF / R_ref), a weighted
+    combination of the clade branch score CBS and the Robinson-Foulds count RF.
+    w = 0 is the pure branch score; w = 1 is pure topology.  C_ref and R_ref
+    normalize the two terms to a common scale (the mean CBS^2 and mean RF over the
+    anchor set), so w means the same across datasets with different branch-length
+    magnitudes.  The normalizers are computed once over the full anchor set, so
+    every chart built on those anchors uses the same metric and can be stitched
+    into one frame.  The metric does not encode where it saturates; z (the
+    out-of-plane residual) and B_frac carry that separately.
+    Used in: metric/branch_score.py.
+    Ref: kuhner1994branch (branch score), robinson1981rf (topological distance).
+
+---------------------------------------------------------------------
 2D CV: anchor validation thresholds
 ---------------------------------------------------------------------
 
@@ -644,6 +662,64 @@ _N_MOVE_TYPES: int = 4
 DEFAULT_SIGMA_SLIDE: float = 0.01
 DEFAULT_SCALE_WIDTH: float = 0.2
 
+# ---- Elite-archive survey (MAP-Elites) ----
+# Niche grid over the barycentric chart.  The grid is unbounded: a niche is a
+# square cell of side ARCHIVE_CELL, indexed by integer coordinates from the
+# origin, and exploration is bounded by the log-likelihood gate, not a chart
+# window.  ARCHIVE_GPU_EXTENT is the half-width of the device's dense niche
+# allocation (a memory bound, not a domain); the gate stops the fill inside it,
+# and the survey warns if the filled region ever reaches the allocation edge.
+ARCHIVE_CELL: float = 0.02        # niche side in barycentric units
+ARCHIVE_GPU_EXTENT: float = 4.0   # device allocation half-width (both axes)
+ARCHIVE_N_ITERS: int = 60000   # survey budget cap (variations); the auto-halt usually stops first
+
+# Auto-halt on discovery saturation.  The survey runs in batches; the halt reads
+# trailing-window rates.  Coverage is the crisp signal (new niches per batch);
+# precision is the elite gain per batch as a fraction of the elite range, with a
+# loose threshold because within-niche refinement never fully stops.
+ARCHIVE_BATCH: int = 500          # variations per convergence batch
+ARCHIVE_GATE_WINDOW: int = 10     # trailing window (batches) for the rates
+# Halt thresholds on the scale-invariant rates (see archive._windowed_rates): the
+# fractional growth of the filled set per batch, and the mean per-niche elite gain
+# per batch as a fraction of the elite range.  Dividing by the filled count makes
+# these independent of the domain size, so one pair fits any cell and margin.
+ARCHIVE_COVERAGE_EPS: float = 2.0e-4    # halt when the domain grows < 0.02% per batch
+ARCHIVE_PRECISION_EPS: float = 1.0e-4   # halt when the mean per-niche refinement is tiny
+
+# GPU survey worker geometry.  Each batch runs ARCHIVE_WALK_M device blocks (one
+# per worker), each an unconditional walk of ARCHIVE_WALK_K steps, so a batch is
+# ARCHIVE_WALK_M * ARCHIVE_WALK_K variations, chosen near ARCHIVE_BATCH so the
+# trailing-window halt reads the same rate scale as the CPU survey.  The default
+# is K = 1: with a full Felsenstein per step there is no incremental reuse to
+# amortize, so worker persistence gives no wall-time gain, while K > 1 both
+# starves occupancy and lets the unconditional walk drift downhill off the elite
+# set.  K = 1 with large M is vanilla batched MAP-Elites and matches the CPU
+# archive.  K stays a knob for a future dirty-path Felsenstein.
+ARCHIVE_WALK_M: int = 512         # device blocks (walkers) per batch
+ARCHIVE_WALK_K: int = 1           # unconditional steps per walker
+# Batches launched back-to-back between host checkpoints.  The GPU runs this many
+# walk-and-place pairs without a host sync, then one checkpoint copies the fitness
+# array, updates the stats and the running best, refreshes the selectable keys,
+# and tests the halt.  Larger keeps the GPU busier but coarsens the halt and lets
+# selection use slightly older keys.
+ARCHIVE_STREAM_CHECK: int = 8
+# The streaming survey halts after this many consecutive checkpoints whose
+# scale-invariant coverage and precision rates are both below threshold.  The
+# gated domain has a soft boundary that trickles niches, so a debounce over
+# consecutive quiet checkpoints is steadier than one long windowed average: a
+# lone spike resets it, a sustained lull fires it.
+ARCHIVE_STREAM_HALT: int = 5
+
+# Log-likelihood domain gate.  Exploration should map a region safely larger than
+# the usable one (good logL and acceptable out-of-plane residual z), then the
+# usable domain is clipped offline on a closed contour.  A candidate niche is
+# created only when its tree is within this many nats of the best tree found, a
+# relative floor that follows the best.  This is a suggested margin, chosen well
+# beyond the usable band so the survey overshoots without chasing the far fringe;
+# the survey also accepts an absolute floor instead.  The gate is off unless a
+# margin or floor is passed.
+ARCHIVE_LOGL_MARGIN: float = 100.0
+
 # ---- Default bias grid geometry ----
 DEFAULT_S_MIN: float = 0.0
 DEFAULT_S_MAX: float = 5.0
@@ -703,6 +779,9 @@ _S_MAX_PROBE_FACTOR: float = 3.0
 # ---- 2D CV: kernel particle bias surface ----
 BIAS_MEMBRANE_TENSION: float = 2.0
 DEFAULT_N_PARTICLES: int = 256
+
+# ---- Tree metric (normalized branch score) ----
+METRIC_W: float = 0.0
 
 # ---- 2D CV: anchor validation thresholds ----
 B_FRAC_THRESHOLD: float = 0.35

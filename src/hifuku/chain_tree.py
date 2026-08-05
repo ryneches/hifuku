@@ -10,7 +10,7 @@ Design notes
 - Collective variable: CBS (clade branch score), s = sqrt(A - 2B + C_ref).
   A = sum(l_v^2), B = sum(l_v * r_v) where r_v = reference branch length for
   clade at v (looked up from d_ref_hashes/d_ref_lengths at init; updated on
-  topology changes).  Ref: split_embedding.py, kuhner1994branch.
+  topology changes).  Ref: hifuku.metric, kuhner1994branch.
 - Incremental updates: branch_slide O(1), branch_scale O(1), NNI O(n) DFS,
   SPR O(n^2) full recompute.
 - node_order[m, i, :] = [node, lc, rc] in post-order.  Rebuilt by DFS after
@@ -37,11 +37,11 @@ from hifuku.alignment import Alignment
 from hifuku.anchor_tree import AnchorTree
 from hifuku.pruning import _tip_partials_dna, _tip_partials_aa
 from hifuku.constants import _MAX_LEAVES, _SPR_STACK
-from hifuku.split_embedding import (
+from hifuku.metric import (
     build_split_ref, init_ref_len_by_node, compute_A, compute_B,
     update_A_branch_device, update_B_branch_device, update_scale_device,
     update_nni_b_device, update_nni_b3_device,
-    clade_hash_device, lookup_ref_len_device,
+    split_key_device, lookup_ref_len_device,
 )
 from hifuku.substitution import EigenDecomp
 from hifuku.tree_io import HifukuTree
@@ -343,7 +343,7 @@ def init_chain_trees(
 
     # Build CBS reference table from tree0 (shared across all chains)
     split_ref = build_split_ref(tree0)
-    n_ref = split_ref.n_nodes - 1
+    n_ref = len(split_ref.ref_hashes)  # merged: one per unrooted split
 
     # Per-chain topology arrays (float32 edge_len as required by spec)
     h_parent = np.empty((M, n_nodes), dtype=np.int32)
@@ -850,7 +850,7 @@ def spr_device(
     for v in range(n_nm1):
         l_v = numba.float64(edge_len[m, v])
         A_new = A_new + l_v * l_v
-        h_v = clade_hash_device(v, m, left_child, right_child, n_leaves, leaf_global_idx)
+        h_v = split_key_device(v, m, left_child, right_child, n_leaves, leaf_global_idx)
         r_v = lookup_ref_len_device(h_v, d_ref_hashes, d_ref_lengths, n_ref)
         ref_len_by_node[m, v] = r_v
         B_new = B_new + l_v * numba.float64(r_v)
@@ -1140,7 +1140,7 @@ def spr_device_2d(
     for v in range(n_nm1):
         l_v = numba.float64(edge_len[m, v])
         A_new = A_new + l_v * l_v
-        h_v = clade_hash_device(v, m, left_child, right_child, n_leaves, leaf_global_idx)
+        h_v = split_key_device(v, m, left_child, right_child, n_leaves, leaf_global_idx)
         r1 = lookup_ref_len_device(h_v, d_ref_hashes_1, d_ref_lengths_1, n_ref)
         r2 = lookup_ref_len_device(h_v, d_ref_hashes_2, d_ref_lengths_2, n_ref)
         r3 = lookup_ref_len_device(h_v, d_ref_hashes_3, d_ref_lengths_3, n_ref)
@@ -1316,7 +1316,7 @@ def init_chain_trees_2d(
     split_ref1 = build_split_ref(anchor_ref1)
     split_ref2 = build_split_ref(anchor_ref2)
     split_ref3 = build_split_ref(anchor_ref3)
-    n_ref = n_nodes - 1
+    n_ref = len(split_ref1.ref_hashes)  # merged: one per unrooted split
 
     h_parent = np.empty((M, n_nodes), dtype=np.int32)
     h_lc = np.empty((M, n_nodes), dtype=np.int32)

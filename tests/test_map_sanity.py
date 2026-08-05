@@ -79,7 +79,7 @@ def check_all(surf):
 @pytest.fixture(scope="module")
 def synthetic_surfaces():
     from hifuku.alignment import load_alignment
-    from hifuku.anchor_triangle import AnchorTriangle, validate_anchors
+    from hifuku.anchor_triangle import AnchorTriangle
     from hifuku.nj import nj_tree
     from hifuku.substitution import jc69
     from hifuku.surface import run_surface
@@ -90,9 +90,7 @@ def synthetic_surfaces():
     model = jc69()
     anchors = [nj_tree(a, tt) for a in alns]
     r1, r2, r3 = anchors
-    P1, P2, P3, dist, qual = validate_anchors(r1, r2, r3)
-    triangle = AnchorTriangle(P1=P1, P2=P2, P3=P3, r1=r1, r2=r2, r3=r3,
-                              dist=dist, qual=qual)
+    triangle = AnchorTriangle.from_anchors(r1, r2, r3)
     surfaces, _ = run_surface(
         r1=r1, r2=r2, r3=r3, alignments=alns, models=[model] * 3,
         start_trees=anchors, triangle=triangle, taxon_table=tt,

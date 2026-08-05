@@ -54,7 +54,8 @@ def weighted_pearson(x, y, w) -> float:
     denom = np.sqrt(vx * vy)
     if denom <= _TINY:
         return float("nan")
-    return float(cov / denom)
+    # Cauchy-Schwarz bounds the coefficient to [-1, 1]; clamp the float rounding.
+    return float(min(1.0, max(-1.0, cov / denom)))
 
 
 def weighted_jaccard(a, b) -> float:

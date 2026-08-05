@@ -249,7 +249,7 @@ def _cmd_surface(args: argparse.Namespace) -> None:
     import numpy as np
 
     from hifuku.alignment import load_alignment, peek_seq_type
-    from hifuku.anchor_triangle import AnchorTriangle, validate_anchors
+    from hifuku.anchor_triangle import AnchorTriangle
     from hifuku.nj import nj_tree
     from hifuku.substitution import jc69, jtt, lg, wag
     from hifuku.surface import _set_glidx, run_surface, save_surface
@@ -311,17 +311,13 @@ def _cmd_surface(args: argparse.Namespace) -> None:
 
     # Anchor validation
     try:
-        P1, P2, P3, dist, qual = validate_anchors(r1, r2, r3)
+        triangle = AnchorTriangle.from_anchors(r1, r2, r3)
     except ValueError as exc:
         print(f"error: anchor validation failed:\n  {exc}", file=sys.stderr)
         sys.exit(1)
 
-    triangle = AnchorTriangle(
-        P1=P1, P2=P2, P3=P3,
-        r1=r1, r2=r2, r3=r3,
-        dist=dist, qual=qual,
-    )
-    global_positions = np.stack([P1, P2, P3])
+    qual = triangle.qual
+    global_positions = np.stack([triangle.P1, triangle.P2, triangle.P3])
 
     print(
         f"  anchor Q={qual[0,1]:.3f}/{qual[0,2]:.3f}/{qual[1,2]:.3f} (B_frac pairs 12/13/23)",
@@ -356,8 +352,8 @@ def _cmd_surface(args: argparse.Namespace) -> None:
         gene_labels=labels,
         anchor_trees=anchor_trees,
         taxon_names=tt.labels,
-        anchor_distances=dist,
-        metric_quality=qual,
+        anchor_distances=triangle.dist,
+        metric_quality=triangle.qual,
         global_positions=global_positions,
         seed=args.seed,
     )
