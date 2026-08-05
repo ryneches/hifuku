@@ -47,6 +47,5 @@ project.
 ## 6. Checkpoint discipline
 
 Do not rely on context auto-compaction. When context use approaches ~150k tokens,
-stop feature work, finalize a checkpoint, commit, and request/perform a reset. See
-`HIFUKU_AGENT_PROMPT.md` §4 for full protocol. `CHECKPOINT.md` is the mutable single
-source of truth for intent and progress; `DECISIONS.md` is append-only.
+stop feature work, commit, and request/perform a reset. `DECISIONS.md` is the
+append-only record of intent and progress.
