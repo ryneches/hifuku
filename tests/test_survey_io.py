@@ -103,6 +103,9 @@ def test_load_survey_round_trips_map_and_chart(tmp_path):
     assert abs(arch.elites[key].logL - (-100.0)) < 1e-9
     # lazy tree materializes and matches leaf count
     assert arch.tree_at(key).n_leaves == 4
+    # the materialized elite tree round-trips exactly to the saved original
+    gi = key[0]
+    assert arch.tree_at(key).as_newick() == r[gi].as_newick()
 
 
 def test_load_survey_frame(tmp_path):

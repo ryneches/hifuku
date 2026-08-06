@@ -13,7 +13,7 @@ from pathlib import Path
 
 def _resolve_model(name, seq_type):
     """Resolve a model name to a model object and human-readable label."""
-    from hifuku.substitution import jc69, lg, wag, jtt, gtr
+    from hifuku.substitution import jc69, lg, wag, jtt
     if name == "auto":
         return (jc69(), "jc69 (auto)") if seq_type == "DNA" else (lg(), "lg (auto)")
     table = {"jc69": jc69, "lg": lg, "wag": wag, "jtt": jtt}
@@ -24,6 +24,7 @@ def _resolve_model(name, seq_type):
 
 def _cmd_inspect(args):
     """Execute the inspect command: print a summary of a survey file."""
+    from hifuku.anchor_triangle import triangle_quality
     from hifuku.survey_io import load_survey
     s = load_survey(args.file)
     print(f"description: {s.description or '(none)'}")
@@ -31,17 +32,23 @@ def _cmd_inspect(args):
     for k in ("author", "hostname", "os", "python_version", "numba_version",
               "cuda_version", "hifuku_version", "git_sha", "timestamp"):
         print(f"  {k}: {s.provenance.get(k, '')}")
-    print(f"namespace: {s.genes[0].nj_tree.n_leaves if s.genes else 0} taxa (per anchor)")
+    print(f"namespace: {s.n_taxa} taxa")
     print("genes:")
     for g in s.genes:
-        print(f"  {g.label}: {g.alignment_path or '(no path)'}  sha={g.alignment_sha256[:12]}")
+        print(f"  {g.label}: {g.alignment_path or '(no path)'}  "
+              f"taxa-present={g.nj_tree.n_leaves}  sha={g.alignment_sha256[:12]}")
     for ci, chart in enumerate(s.charts):
         tri = chart.triangle
         m = tri.tree_metric
-        print(f"chart {ci}: w={m.w:g} c_ref={m.c_ref:.4g} r_ref={m.r_ref:.4g}")
+        Q, _, _ = triangle_quality(tri.P1, tri.P2, tri.P3)
+        b01, b02, b12 = tri.qual[0, 1], tri.qual[0, 2], tri.qual[1, 2]
+        print(f"chart {ci}: w={m.w:g} c_ref={m.c_ref:.4g} r_ref={m.r_ref:.4g}  Q={Q:.4g}")
+        print(f"  anchor B_frac: (0,1)={b01:.4g}  (0,2)={b02:.4g}  (1,2)={b12:.4g}")
         for g in s.genes:
             a = chart.archive(g.label)
-            print(f"  {g.label}: n_filled={a.n_filled}  best_logL={a.best_logL():.2f}")
+            meta = chart.gene_meta(g.label)
+            print(f"  {g.label}: n_filled={a.n_filled}  best_logL={a.best_logL():.2f}  "
+                  f"converged={meta['converged']}  halt_iter={meta['halt_iter']}")
 
 
 def _cmd_survey(args):

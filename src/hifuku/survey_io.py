@@ -173,10 +173,11 @@ class GeneInfo:
 class Chart:
     """One reconstructed chart: its AnchorTriangle and per-gene archives."""
 
-    def __init__(self, triangle, archives, labels):
+    def __init__(self, triangle, archives, labels, meta):
         self.triangle = triangle
         self._archives = archives          # list[EliteArchive], gene order
         self._labels = labels              # list[str], gene order
+        self._meta = meta                  # list[dict], gene order
 
     def archive(self, gene):
         """EliteArchive for a gene by label or integer index."""
@@ -184,15 +185,22 @@ class Chart:
             return self._archives[gene]
         return self._archives[self._labels.index(gene)]
 
+    def gene_meta(self, gene):
+        """``{"converged": bool, "halt_iter": int}`` for a gene by label or index."""
+        if isinstance(gene, int):
+            return self._meta[gene]
+        return self._meta[self._labels.index(gene)]
+
 
 class Survey:
     """A loaded survey: genes, charts, provenance, and a tidy frame."""
 
-    def __init__(self, description, provenance, genes, charts):
+    def __init__(self, description, provenance, genes, charts, n_taxa):
         self.description = description
         self.provenance = provenance
         self.genes = genes                 # list[GeneInfo]
         self.charts = charts               # list[Chart]
+        self.n_taxa = n_taxa                # global namespace size
 
     def frame(self, backend="pandas"):
         """Tidy frame of all elite niches across all genes and charts."""
@@ -226,8 +234,10 @@ def load_survey(path) -> Survey:
         description = _s(f.attrs.get("description", ""))
         provenance = {k: _s(v) for k, v in f["provenance"].attrs.items()}
 
+        taxa_labels = f["namespace/taxa"][:]
+        n_taxa = len(taxa_labels)
         tt = TaxonTable()
-        for label in f["namespace/taxa"][:]:
+        for label in taxa_labels:
             tt.require(_s(label))
 
         genes = []
@@ -258,6 +268,7 @@ def load_survey(path) -> Survey:
             cell = float(c.attrs["cell"])
             origin = float(c.attrs["origin"])
             archives = []
+            meta = []
             for k in range(len(gene_labels)):
                 gk = c[f"genes/{k}"]
                 niche = gk["niche_ij"][:]
@@ -273,6 +284,8 @@ def load_survey(path) -> Survey:
                     arch.keys.append(key)
                     src[key] = _s(newick[row])
                 archives.append(arch)
-            charts.append(Chart(tri, archives, gene_labels))
+                meta.append({"converged": bool(gk.attrs["converged"]),
+                            "halt_iter": int(gk.attrs["halt_iter"])})
+            charts.append(Chart(tri, archives, gene_labels, meta))
 
-    return Survey(description, provenance, genes, charts)
+    return Survey(description, provenance, genes, charts, n_taxa)

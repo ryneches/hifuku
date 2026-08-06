@@ -1,7 +1,7 @@
 site_name: Hifuku (被覆)
 site_description: >-
-  GPU-accelerated phylogenetic likelihood field mapping over tree space
-  using multiple-walker well-tempered metadynamics.
+  GPU-accelerated phylogenetic likelihood mapping over tree space by an
+  elite-archive (MAP-Elites) survey.
 
 theme:
   name: material
