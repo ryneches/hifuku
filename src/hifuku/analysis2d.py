@@ -1,38 +1,22 @@
 """
-analysis2d.py - Offline analysis for 2D surface results.
+analysis2d.py - Offline analysis for 2D chart results.
 
-The map elevation comes from the measured log-likelihood, not from the bias.
-elevation_map renders it, and z_fidelity_map flags projection aliasing.  The
-remaining functions summarize the deposited bias.  They are exploration
-diagnostics, not the map.  See docs/naming.md for the vocabulary.
+The map elevation comes from the measured log-likelihood.  elevation_map renders
+it, and z_fidelity_map flags projection aliasing.  See docs/naming.md for the
+vocabulary.
 
 Map
-    elevation_map(surface, ...)
+    elevation_map(result, ...)
         Map elevation from a per-cell quantile of the measured log-likelihood.
-    z_fidelity_map(surface, ...)
+    z_fidelity_map(result, ...)
         Per-cell aliasing indicator from the variance of the residual z.
 
-Exploration diagnostics (bias-derived)
-    bias_frames(surface, n_grid=DEFAULT_MOVIE_N_GRID)
-        The scaled deposited bias -(gamma/(gamma-1)) * V on a fixed grid, one
-        frame per stored round.  Masked where the bias kernel has no support.
-    bias_frames_from_cache(path, gene_index=0)
-        The same frames read from the postprocess cache.  This is faster for
-        large runs.
-    reweighted_coverage(surface, n_grid=DEFAULT_MOVIE_N_GRID, bandwidth=None)
-        A Tiwary-Parrinello reweighted Gaussian KDE of the sample positions,
-        with per-sample weight exp(v_now_j / delta_T).  It shows the coverage
-        the walkers reached, not the map elevation.
-
 Grid layout
-    The bounds are data-driven, not fixed to [0, 1].  A margin of surface.h is
-    added on each side, so the grid covers the region of chain activity.
+    The bounds are data-driven, not fixed to [0, 1].  A margin is added on each
+    side, so the grid covers the region of sampled activity.
 
 Masking
-    A cell is masked on data coverage only, no bias support or no samples,
-    never on geometry.
-
-Ref: tiwary2015reweighting, Eq. (15).
+    A cell is masked on data coverage only, no samples, never on geometry.
 """
 from __future__ import annotations
 
@@ -43,9 +27,6 @@ from hifuku.constants import DEFAULT_ELEVATION_QUANTILE, DEFAULT_MOVIE_N_GRID
 __all__ = [
     "elevation_map",
     "z_fidelity_map",
-    "bias_frames",
-    "bias_frames_from_cache",
-    "reweighted_coverage",
     "grid_extent",
 ]
 
@@ -134,8 +115,8 @@ def elevation_map(
 
     Parameters
     ----------
-    surface : LikelihoodSurface
-        A completed surface.  The function reads only ``lambda1``, ``lambda2``,
+    surface : chart result
+        A completed survey result (duck-typed).  The function reads only ``lambda1``, ``lambda2``,
         ``logL``, and ``h``.
     n_grid : int
         Grid resolution along each axis.
@@ -210,8 +191,8 @@ def z_fidelity_map(
 
     Parameters
     ----------
-    surface : LikelihoodSurface
-        A completed surface.  The function reads only ``lambda1``, ``lambda2``,
+    surface : chart result
+        A completed survey result (duck-typed).  The function reads only ``lambda1``, ``lambda2``,
         ``z_residual``, ``chain_id``, ``n_chains``, and ``h``.
     n_grid : int
         Grid resolution along each axis.
@@ -286,232 +267,3 @@ def z_fidelity_map(
     eps = 1e-12
     mask = (N_c < min_samples) | ~(total_var > eps) | np.isnan(aliasing)
     return np.ma.array(aliasing, mask=mask)
-
-
-def bias_frames(
-    surface,
-    n_grid: int = DEFAULT_MOVIE_N_GRID,
-) -> np.ma.MaskedArray:
-    """
-    Evaluate the scaled deposited bias from each stored round snapshot.
-
-    This is an exploration diagnostic of the bias over rounds, not the map.
-
-    Parameters
-    ----------
-    surface : LikelihoodSurface
-        Completed surface result from run_surface or load_surface.
-    n_grid : int
-        Grid resolution along each axis (default DEFAULT_MOVIE_N_GRID).
-
-    Returns
-    -------
-    np.ma.MaskedArray, shape (n_rounds+1, n_grid, n_grid), float64
-        Value[r, i, j] = -(gamma/(gamma-1)) * V_r(lam1_i, lam2_j).
-        Masked where V == 0 (no kernel support).
-    """
-    from hifuku.kernel_particle import KernelParticleSurface
-
-    kT = float(surface.kT)
-    delta_T = float(surface.delta_T)
-    gamma = (kT + delta_T) / kT
-    f_scale = -(gamma / (gamma - 1.0))
-
-    n_snapshots = surface.bias_round_positions.shape[0]   # n_rounds + 1
-    h = float(surface.h)
-
-    # Build grid bounds from all particle positions across all snapshots.
-    all_pos = surface.bias_round_positions.reshape(-1, 2)   # (n_snapshots*N_max, 2)
-    lam1_min, lam1_max, lam2_min, lam2_max = _data_bounds(all_pos, margin=h)
-    pts, L1, L2 = _grid(n_grid, lam1_min, lam1_max, lam2_min, lam2_max)
-
-    frames = np.empty((n_snapshots, n_grid, n_grid), dtype=np.float64)
-    mask = np.zeros((n_snapshots, n_grid, n_grid), dtype=bool)
-
-    for r in range(n_snapshots):
-        pos_r = surface.bias_round_positions[r]    # (N_max, 2)
-        wgt_r = surface.bias_round_weights[r]      # (N_max,)
-
-        kps = KernelParticleSurface(pos_r, h)
-        kps._weights[:] = wgt_r                    # weights are independent of hash
-
-        v_flat = kps.evaluate_batch(pts)           # (n_grid*n_grid,)
-        V = v_flat.reshape(n_grid, n_grid)
-
-        frames[r] = f_scale * V
-        mask[r] = (V == 0.0)
-
-    return np.ma.array(frames, mask=mask)
-
-
-def bias_frames_from_cache(
-    path,
-    gene_index: int = 0,
-) -> "tuple[np.ma.MaskedArray, np.ndarray, np.ndarray, np.ndarray]":
-    """Read precomputed bias frames from the postprocess cache in an HDF5 surface file.
-
-    Reads the V_grid written by postprocess_surface and scales it by
-    -(gamma/(gamma-1)).  Much faster than bias_frames for large runs because no
-    kernel evaluation is needed.  This is an exploration diagnostic, not the map.
-
-    Parameters
-    ----------
-    path : path-like
-        HDF5 surface file that has been processed by postprocess_surface.
-    gene_index : int
-        Index of the gene whose cache to read (default 0).
-
-    Returns
-    -------
-    (frames, snap_rounds, grid_lam1, grid_lam2)
-        frames      : np.ma.MaskedArray, shape (n_snap, n_grid, n_grid), float64.
-                      Value[i, row, col] = -(gamma/(gamma-1)) * V at snapshot
-                      snap_rounds[i], at lam1=grid_lam1[col], lam2=grid_lam2[row].
-                      Masked where V == 0.
-        snap_rounds : np.ndarray int32, shape (n_snap,) — round indices.
-        grid_lam1   : np.ndarray float32, shape (n_grid,) — lambda1 axis.
-        grid_lam2   : np.ndarray float32, shape (n_grid,) — lambda2 axis.
-
-    Raises
-    ------
-    KeyError
-        If the cache group is absent.  Run ``hifuku postprocess`` first.
-    """
-    import h5py
-
-    with h5py.File(path, "r") as f:
-        cache_key = f"triplets/0/genes/{gene_index}/cache"
-        if cache_key not in f:
-            raise KeyError(
-                f"{cache_key} not found in {path}. "
-                "Run 'hifuku postprocess <file>' to build the cache."
-            )
-        cg = f[cache_key]
-        V_grid     = cg["V_grid"][:]        # (n_snap, n_grid, n_grid) float32
-        snap_rounds = cg["snap_rounds"][:]  # (n_snap,) int32
-        grid_lam1  = cg["grid_lam1"][:]    # (n_grid,) float32
-        grid_lam2  = cg["grid_lam2"][:]    # (n_grid,) float32
-        br = f[f"triplets/0/genes/{gene_index}/bias_rounds"]
-        kT      = float(br.attrs["kT"])
-        delta_T = float(br.attrs["delta_T"])
-
-    gamma   = (kT + delta_T) / kT
-    f_scale = -(gamma / (gamma - 1.0))
-    F = (f_scale * V_grid).astype(np.float64)
-    mask = V_grid == 0.0
-    return np.ma.array(F, mask=mask), snap_rounds, grid_lam1, grid_lam2
-
-
-def reweighted_coverage(
-    surface,
-    n_grid: int = DEFAULT_MOVIE_N_GRID,
-    bandwidth=None,
-) -> np.ma.MaskedArray:
-    """
-    Tiwary-Parrinello reweighted Gaussian KDE of the sample positions.
-
-    This is an exploration diagnostic.  It shows the coverage the walkers reached
-    once the bias is removed, not the map elevation.
-
-    The walkers sample from pi*(x) proportional to exp(logL/kT - V/delta_T), so
-    the reweighting factor that removes the bias is w_j = exp(v_now_j / delta_T).
-    This is Eq. (15) of tiwary2015reweighting with beta replaced by 1/delta_T,
-    because the bias enters the Hifuku MH criterion as V/delta_T.  The function
-    fits a Gaussian KDE to the (lambda1, lambda2) samples with those weights,
-    which gives the reweighted density rho.  The returned surface is
-    -kT * log(rho) + const, shifted so its minimum is 0.  A low value marks a
-    well-covered region.
-
-    Parameters
-    ----------
-    surface : LikelihoodSurface
-        Completed surface result from run_surface or load_surface.
-    n_grid : int
-        Grid resolution along each axis (default DEFAULT_MOVIE_N_GRID).
-    bandwidth : float or str or None
-        Bandwidth for scipy.stats.gaussian_kde.  None uses Scott's rule
-        on the weighted sample set.
-
-    Returns
-    -------
-    np.ma.MaskedArray, shape (n_grid, n_grid), float64
-        Value[i, j] = -kT * log rho(lam1_i, lam2_j) + const.
-        Masked where the reweighted density is zero.
-        The minimum over unmasked cells is 0.
-
-    Ref: tiwary2015reweighting, Eq. (15).
-    """
-    from scipy.stats import gaussian_kde
-
-    kT      = float(surface.kT)
-    delta_T = float(surface.delta_T)
-
-    lam1 = np.asarray(surface.lambda1, dtype=np.float64)
-    lam2 = np.asarray(surface.lambda2, dtype=np.float64)
-    v_now = np.asarray(surface.v_now, dtype=np.float64)
-
-    # Subtract max before exp to avoid overflow (cancels in normalization).
-    _log_w = v_now / delta_T
-    _log_w = _log_w - _log_w.max()
-    raw_w = np.exp(_log_w)
-    w_sum = raw_w.sum()
-    if w_sum == 0.0 or not np.isfinite(w_sum):
-        raw_w = np.ones_like(raw_w)
-        w_sum = float(len(raw_w))
-    w = raw_w / w_sum
-
-    # Kish ESS = 1 / sum(w_i^2).  When ESS < 2 the weighted covariance has
-    # zero degrees of freedom and produces NaN regardless of bandwidth choice.
-    # Fall back to uniform weights so the KDE shows sampling coverage instead.
-    _ess = 1.0 / float(np.dot(w, w))
-    if _ess < 2.0:
-        w = np.ones(len(w), dtype=np.float64) / len(w)
-
-    pts_samples = np.stack([lam1, lam2])    # (2, N) for gaussian_kde
-
-    _KDE_EXC = (np.linalg.LinAlgError, ValueError)
-
-    bw = "scott" if bandwidth is None else bandwidth
-    try:
-        kde = gaussian_kde(pts_samples, bw_method=bw, weights=w)
-    except _KDE_EXC:
-        try:
-            kde = gaussian_kde(pts_samples, bw_method=0.15, weights=w)
-        except _KDE_EXC:
-            # Samples collapsed onto a truly degenerate subspace (zero variance
-            # in one or both axes, or weights produce NaN covariance).  Add a
-            # tiny isotropic jitter to break the degeneracy; jitter is << h so
-            # it does not meaningfully shift the density estimate.
-            _jitter = np.random.default_rng(0).normal(0.0, 1e-4, pts_samples.shape)
-            try:
-                kde = gaussian_kde(pts_samples + _jitter, bw_method=0.15, weights=w)
-            except _KDE_EXC:
-                import warnings
-                warnings.warn(
-                    "reweighted_coverage: gaussian_kde failed even with jitter "
-                    "(samples fully degenerate). Returning all-masked array.",
-                    RuntimeWarning,
-                    stacklevel=2,
-                )
-                return np.ma.masked_all((n_grid, n_grid), dtype=np.float64)
-
-    # Build grid bounds from particle positions AND MCMC sample positions.
-    h = float(surface.h)
-    all_pos = surface.bias_round_positions.reshape(-1, 2)   # (n_snapshots*N_max, 2)
-    sample_pos = np.stack([lam1, lam2], axis=1)             # (N_samples, 2)
-    combined = np.concatenate([all_pos, sample_pos], axis=0)
-    lam1_min, lam1_max, lam2_min, lam2_max = _data_bounds(combined, margin=h)
-    pts_grid, L1, L2 = _grid(n_grid, lam1_min, lam1_max, lam2_min, lam2_max)
-
-    rho_flat = kde(pts_grid.T)              # (n_grid*n_grid,)
-    rho = rho_flat.reshape(n_grid, n_grid)
-
-    tiny = np.finfo(np.float64).tiny
-    F = -kT * np.log(np.maximum(rho, tiny))
-
-    no_density = rho <= 0.0
-    active = ~no_density
-    if active.any():
-        F -= F[active].min()
-
-    return np.ma.array(F, mask=no_density)

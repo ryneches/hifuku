@@ -49,3 +49,6 @@ notebooks/data/demo_2d/
 # editor swap files
 *.swp
 *.swo
+
+# Untracked historical-artifacts attic (see PLAN_CLEANUP.md §0)
+attic/

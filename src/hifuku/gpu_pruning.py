@@ -12,12 +12,8 @@ parallel sum, which is accumulated via a single atomic add per block.
 Stateless path
 --------------
 ``log_likelihood_gpu`` allocates device arrays per call; use it for one-off
-calls and tests.  Hot-loop GPU sampling is handled by the three-kernel
-metadynamics loop in gpu_metadynamics.py (kstep_kernel keeps all state
-GPU-resident across K steps).
-
-GPULikelihoodEvaluator and BatchedGPUEvaluator were removed in Stage 3 of
-the scaleable-GPU migration (SCALEABLE_SPEC.md).
+calls and tests.  Hot-loop GPU sampling keeps all state GPU-resident across K
+steps in the survey walk kernel (gpu_walk.py).
 
 Ref: felsenstein1981pruning (peeling recursion).
 Ref: ayres2019beagle3 (rescaling; 4-bit tip encoding).

@@ -1558,3 +1558,76 @@ Existing constants reused by the 2D path without modification: `GATE_CUM_FRAC`,
   side-independence, and that two rootings collapse to one split vector.  The CPU
   and GPU distances agree (parity tests pass).  compute-sanitizer memcheck and
   racecheck are clean on the walk survey.  1040 pass.
+
+## D-073 - Normalized branch-score metric on the chart and the GPU
+
+- The tree metric is `d^2 = (1-w) CBS^2/C_ref + w RF/R_ref`.  The weight `w` in
+  [0, 1] sets topology (Robinson-Foulds) against branch length (clade branch
+  score).  `C_ref` and `R_ref` are the mean CBS^2 and RF over the anchor set, so
+  `w` means the same across datasets.  The chart owns a metric instance:
+  `AnchorTriangle.from_anchors` builds and validates the chart and stores the
+  metric; the plain constructor stores precomputed geometry.  The former
+  `validate_anchors` function and the `metric=` override parameters are gone, so
+  a tree cannot be placed under a metric inconsistent with its chart.  The GPU
+  computes the RF term from a shared-split count with root-pair dedup, folded
+  into the squared distance in every kernel (archive walk, eval, and the surface
+  kernels before their removal).
+- **Why:** the additive generalized form left `alpha` an open-ended per-flip cost
+  that changed the absolute scale.  The normalized weight is bounded and portable.
+  A raw-versus-normalized fork would let a tree be charted under one metric and
+  measured under another.
+- **Measured:** at `w = 0` the metric is the pure branch score; at `w = 1` a
+  four-taxon chart collapses to the discrete Robinson-Foulds topology.  The GPU
+  niche matches the CPU oracle at `w = 0.5` for topologically varied trees.
+- **Correctness:** SymPy verifies the weighted-L2 form, the w-limits, portability
+  under branch rescaling, and the RF shared-split identity.  compute-sanitizer
+  memcheck is clean on the new device code.  1043 pass.
+
+## D-074 - Remove the two superseded survey engines
+
+- The elite-archive (MAP-Elites) survey replaces both earlier engines: the 1D
+  field metadynamics engine (field, embedding, reweighting, metadynamics,
+  convergence, diagnostics, gpu_metadynamics, anchor_tree) and the 2D
+  metadynamics surface engine (surface, gpu_surface, kernel_particle, interest,
+  modes, convergence2d).  Fourteen modules, twenty-one test files, nine API doc
+  pages, four completed plans, and three notebooks leave the tree.  `chain_tree`
+  loses its dead 1D functions; `analysis2d` loses its bias diagnostics; `cli`
+  reduces to a skeleton pending the survey command; the docs retarget the
+  archive engine.  Removed source and the surface HDF5 schema note are filed in
+  the untracked `attic/`, indexed by `attic/MANIFEST.md`.
+- **Why:** the two engines were dead or superseded, still wired to the CLI, the
+  docs, and the notebooks.  They were construction rubble around the shipped
+  engine.
+- **Measured:** `src/hifuku` goes from 34 to 20 modules; the branch removes about
+  20,000 lines net.  The keeper suite is green at every step.
+- **Correctness:** the current engine is independent of the removed lineage
+  (verified by import graph); the full suite passes and `mkdocs build` succeeds
+  with no broken references.  See PLAN_CLEANUP.md.
+
+## D-075 - Survey command and the archive HDF5 schema
+
+- The elite-archive engine gains a `survey` command, an `inspect` command, and a
+  self-contained HDF5 format read and written by `survey_io.py`.  `survey` takes
+  three alignments, builds one chart from their NJ anchors, surveys each gene on
+  it, and writes one file.  The schema (`field_type="survey"`, `schema_version=1`)
+  is tiered: a global namespace, a gene tier, an anchor graph, and a chart tier,
+  so more than three genes and more than one chart fit later without a schema
+  break.  Every niche's elite tree is stored as newick, so any elite is a real
+  tree offline.  `load_survey` rebuilds the namespace, the chart and its metric,
+  and one `EliteArchive` per gene; `EliteArchive.tree_at` parses an elite's tree
+  on first access, so a large survey opens fast.  Provenance records the author
+  (or the system user), the host, the os, the Python, numba, and cuda versions,
+  the git SHA, and the input checksums.  A `description` field takes a free-form
+  note.
+- **Why:** the archive engine had no entry point and no on-disk format.  The
+  earlier surface schema was tied to the removed engine and was filed in the
+  attic.  A fresh format organized around the science (genes, a chart, per-gene
+  maps) serves analysis better than one organized around the engine.
+- **Measured:** a three-gene survey on the synthetic dataset writes a file that
+  `inspect` reads and `load_survey` round-trips: the niches, log-likelihoods,
+  out-of-plane residuals, chart geometry, metric, and elite trees all match.
+- **Correctness:** each task was reviewed against its brief.  A review found that
+  `len(tree.names)` is the node count, not the taxon count; the `inspect` taxa
+  line now uses `n_leaves`, and a `test_tree_semantics.py` suite locks the tree
+  invariants so the footgun is caught.  The full suite passes (489).  See
+  PLAN_SURVEY_IO.md.

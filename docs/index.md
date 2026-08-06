@@ -3,81 +3,71 @@
 GPU-accelerated mapping of the phylogenetic likelihood landscape over tree space.
 
 Hifuku measures how the alignment log-likelihood varies across tree space, rather
-than returning only the single most likely tree. Each sampled tree is given a
-position in a two-dimensional coordinate system built from three anchor trees and
-a height equal to its alignment log-likelihood, computed exactly by the
-Felsenstein pruning recursion. The result is a sampled surface of log-likelihood
-over that coordinate system. The height is a directly computed likelihood, not a
-free-energy estimate and not a posterior density, so Hifuku is a mapping tool
-rather than an optimizer or a posterior estimator.
+than returning only the single most likely tree. Each tree is given a position in
+a two-dimensional coordinate system built from three anchor trees and a height
+equal to its alignment log-likelihood, computed exactly by the Felsenstein
+pruning recursion. The result is a map of log-likelihood over that coordinate
+system. The height is a directly computed likelihood, not a free-energy estimate
+and not a posterior density, so Hifuku is a mapping tool rather than an optimizer
+or a posterior estimator.
 
-**M-chain well-tempered metadynamics** distributes the samples. An adaptive bias
-accumulates where walkers have already been and pushes them toward unsampled
-regions, so the log-likelihood is measured across the whole coordinate system and
-not only near a likelihood maximum. The bias controls where the walkers go; it
-does not enter the recorded height. All mutable state is GPU-resident; the CPU is
-involved only at initialization and at infrequent synchronization points.
+**An elite-archive (MAP-Elites) survey** fills the map. The chart is partitioned
+into niches, and the survey keeps the best (highest log-likelihood) tree found in
+each niche. Each step selects an occupied niche, varies its elite with a tree
+move, evaluates the offspring, and places it. The survey halts on discovery
+saturation, when new niches and elite gains both fall off. This spreads the
+measurement across the whole chart rather than concentrating near one maximum.
+All mutable state is GPU-resident on the device path; the CPU survey is the
+reference for parity.
+
+MAP-Elites is an illumination algorithm, not an optimizer (Mouret & Clune 2015).
+An optimizer returns the single best tree; an illumination algorithm returns the
+best tree in each region of a feature space, revealing how fitness varies across
+it. Hifuku applies this quality-diversity view to phylogenetics, so the output is
+a map of the likelihood landscape rather than a point estimate.
 
 ## Core concepts
 
 **Global taxon namespace.**
 All alignments share a single taxon table. Coordinates are indexed in the global
-namespace and masked for taxa absent from a given tree, so surfaces from
-different genes are directly comparable once produced from the same shared table.
+namespace and masked for taxa absent from a given tree, so maps from different
+genes are directly comparable once produced from the same shared table.
 
 **Two-dimensional coordinate system.**
 Three anchor trees, one neighbor-joining tree per gene, fix a triangle in the
-plane through their pairwise clade-branch-score distances. Any tree is located in
-the triangle by its barycentric coordinates (lambda1, lambda2, lambda3), computed
-from its distances to the three anchors. Two coordinates resolve saddles and
-mixed topologies that a single distance from one reference tree collapses onto
-the same value.
+plane through their pairwise distances. Any tree is located in the triangle by its
+barycentric coordinates (lambda1, lambda2, lambda3), computed from its distances
+to the three anchors. Two coordinates resolve saddles and mixed topologies that a
+single distance from one reference tree collapses onto the same value.
+
+**Normalized branch-score metric.**
+The distance is `d^2 = (1-w) CBS^2/C_ref + w RF/R_ref`: the clade branch score
+(kuhner1994branch) combined with the Robinson-Foulds count (robinson1981rf),
+weighted by `w` in [0, 1] from pure branch length to pure topology. The chart owns
+a metric instance whose normalizers are the mean CBS^2 and RF over the anchor set,
+so `w` means the same across datasets.
 
 **Height from the log-likelihood.**
-The height of the surface is the alignment log-likelihood, evaluated at each
-sampled tree by the Felsenstein pruning recursion. It is read directly from the
-likelihood and is not reconstructed from the bias, so it does not depend on the
-metadynamics temperature or deposition parameters.
+The height of the map is the alignment log-likelihood, evaluated at each tree by
+the Felsenstein pruning recursion. It is read directly from the likelihood and
+does not depend on the survey parameters.
 
-**Adaptive coverage bias.**
-The well-tempered bias is a sum of smoothed-particle kernels whose centers move
-toward the regions the walkers are sampling. Deposition height decays as a region
-fills. An interest-state controller selects among four move types (small
-branch-length steps, balanced moves, larger frontier moves, and a heavy-tailed
-relocation) so that sampling effort reaches regions the coverage has not yet
-resolved.
-
-**Map-fidelity convergence.**
-A run is judged converged when the sampled surface stops changing between trailing
-time windows: a count-weighted Pearson correlation of per-cell mean log-likelihood
-and a weighted Jaccard overlap of per-cell sample counts. Both statistics use only
-the log-likelihood and the sample counts, not the bias.
-
-**Per-gene LikelihoodSurface.**
-Each run returns one surface per gene: the walker samples in barycentric
-coordinates, the log-likelihood at each sample, the stored bias snapshots per
-round, and the convergence trace, serialized to HDF5 (schema v8) with the global
-namespace stored for joint analysis. See the
-[HDF5 surface schema](theory/hdf5_schema.md).
+**Elite archive.**
+The archive keeps the best tree per niche. Coverage grows as the survey discovers
+new niches, and elevation improves as it refines the elite within a niche. The
+archive renders the map elevation, an interpolated surface, and per-elite
+coordinates for joint analysis.
 
 ## Quick start
 
-The command-line interface maps three gene alignments and writes the surface
-file:
-
-```bash
-hifuku surface geneA.fasta geneB.fasta geneC.fasta out.h5 \
-    --model jc69 --n-chains 4 --n-rounds 200 --device cuda
-```
-
-The Python API runs the same calculation and exposes the intermediate objects:
+The Python API runs a survey and exposes the intermediate objects:
 
 ```python
 from hifuku.alignment import load_alignment
-from hifuku.anchor_triangle import AnchorTriangle, validate_anchors
+from hifuku.anchor_triangle import AnchorTriangle
 from hifuku.nj import nj_tree
 from hifuku.substitution import jc69
-from hifuku.surface import run_surface
+from hifuku.gpu_walk import run_archive_gpu
 from hifuku.taxa import TaxonTable
 
 taxa = TaxonTable()
@@ -86,21 +76,20 @@ alignments = [load_alignment(p, taxa) for p in paths]
 anchors = [nj_tree(a, taxa) for a in alignments]      # one NJ anchor per gene
 r1, r2, r3 = anchors
 
-P1, P2, P3, dist, qual = validate_anchors(r1, r2, r3)
-triangle = AnchorTriangle(P1=P1, P2=P2, P3=P3, r1=r1, r2=r2, r3=r3,
-                          dist=dist, qual=qual)
+triangle = AnchorTriangle.from_anchors(r1, r2, r3)    # chart + owned metric
+model = jc69()
 
-surfaces, probe = run_surface(
-    r1=r1, r2=r2, r3=r3,
-    alignments=alignments, models=[jc69()] * 3,
-    start_trees=anchors, triangle=triangle, taxon_table=taxa,
-    n_chains=4, n_rounds=200, device="cuda",
+result = run_archive_gpu(
+    r1, r2, r3, alignments[0], model, start_trees=[r1],
+    triangle=triangle, taxon_table=taxa, seed=0,
 )
+archive = result.archive                              # EliteArchive
 ```
 
-`surfaces` is one `LikelihoodSurface` per gene. Write them to HDF5 with
-`hifuku.surface.save_surface`; see the [Surface Assembly](api/surface.md)
-reference.
+`archive` is an `EliteArchive`. Read its elites, coordinates, and surface with
+the accessors in the [Elite Archive (CPU)](api/archive.md) reference. The
+neighbor-joining anchors and the chart are shared across genes, so per-gene
+archives land in one common frame.
 
 ## Requirements
 

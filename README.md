@@ -1,54 +1,62 @@
 # Hifuku (被覆)
 
-GPU-accelerated mapping of the phylogenetic likelihood field over tree space,
-using multiple-walker well-tempered metadynamics biased along a restriction-invariant
-tree embedding.
-
-**Status**: Scaleable GPU implementation complete (371 tests passing, v0.8.0).
+GPU-accelerated mapping of the phylogenetic likelihood landscape over tree space,
+by an elite-archive (MAP-Elites) survey on a three-anchor 2D chart.
 
 ## What it does
 
-Hifuku estimates how the phylogenetic likelihood is distributed across tree
-space, not just the single best tree. It runs **M-chain well-tempered
-metadynamics** biased along a low-dimensional collective variable (CV): the
-Euclidean embedding distance from a fixed reference tree, computed
-incrementally from running scalars A and B (no O(n^2) distance matrix in
-the hot loop).
+Hifuku measures how the alignment log-likelihood varies across tree space, not
+just the single best tree. Each tree gets a position on a two-dimensional chart
+built from three neighbor-joining anchor trees and a height equal to its
+alignment log-likelihood, computed exactly by Felsenstein pruning. The height is
+a directly computed likelihood, not a free-energy estimate and not a posterior
+density, so Hifuku is a mapping tool rather than an optimizer or a posterior
+estimator.
+
+An **elite-archive (MAP-Elites) survey** fills the map. The chart is partitioned
+into niches; the survey keeps the best (highest log-likelihood) tree per niche,
+and iterates select-vary-evaluate-place until discovery saturates. The chart is
+a normalized branch-score metric `d^2 = (1-w) CBS^2/C_ref + w RF/R_ref` combining
+the clade branch score with the Robinson-Foulds count.
+
+MAP-Elites is an **illumination algorithm**, not an optimizer (Mouret & Clune
+2015). An optimizer returns the single best solution and discards the search it
+passed through. An illumination algorithm returns the best solution in each
+region of a feature space, so it reveals how fitness varies across that space.
+This is the quality-diversity view of search: keep a diverse archive of high
+performers rather than one winner. Hifuku applies it to phylogenetics, with the
+2D chart as the feature space and the alignment log-likelihood as the fitness, so
+the output is a map of the likelihood landscape rather than a point estimate.
 
 ### Architecture
 
-All mutable state is GPU-resident. The CPU is involved only at initialization
-and at infrequent global synchronization points (every K steps).
+The device survey holds all mutable state on the GPU; the CPU survey is the
+reference for parity.
 
 ```
 Initialization (CPU):
-  FASTA alignment + IQ-TREE ML tree
+  FASTA alignments (one per gene)
         │                 │
-   load_alignment    read_tree ──► AnchorTree (RMQ-CSR, d_ref, R_ref, C)
-        │                 │
-        └──────────────── ▼
-                    ChainTrees (M chains, GPU-resident flat-packed arrays:
-                      topology · partials · subtree_depth_sum · A · B · rng)
+   load_alignment    nj_tree ──► three anchors ──► AnchorTriangle.from_anchors
+        │                                            (chart + owned CBS/RF metric)
+        └──────────────────────────────► ChainTrees2D (GPU-resident state)
 
-Per-round loop (GPU):
-  snapshot_kernel  ──► freeze bias_grid → bias_snapshot (shared mem)
-  kstep_kernel     ──► M blocks × K MCMC steps; NNI · SPR · branch-slide ·
-                       branch-scale; incremental A,B; Felsenstein into scratch;
-                       MH accept/reject; commit or discard scratch; record (s, logL)
-  deposit_kernel   ──► M×K atomic well-tempered Gaussian deposits
+Survey loop:
+  select an occupied niche ──► vary its elite (NNI · SPR · branch-slide ·
+    branch-scale) ──► Felsenstein log-likelihood ──► locate on the chart ──►
+    place best-per-niche.  Halt on discovery saturation.
 
-Post-processing (CPU):
-  tiwary_weights + free_energy_profile ──► LikelihoodField ──► save_field (HDF5 v2)
-  (full embeddings reconstructed on demand from saved tree states)
+Result:
+  EliteArchive ──► elevation_map / z_fidelity_map / interpolated surface
 ```
 
-### Per-alignment deliverable
+### Per-gene deliverable
 
-Each `LikelihoodField` stores sampled scalars (s, logL, bias), accepted tree
-states, Tiwary-Parrinello reweighted free-energy profile F(s), and run
-provenance. HDF5 schema v2 bakes in the global taxon namespace so that fields
-from different genes are directly comparable once produced from the same shared
-`TaxonTable`.
+Each survey returns an `EliteArchive`: the best tree per niche, its chart
+coordinates and log-likelihood, and the accessors that render the map elevation,
+an interpolated surface, and per-elite dataframes. The neighbor-joining anchors
+and the chart are shared across genes, so per-gene archives land in one common
+frame.
 
 ## Requirements
 
@@ -99,6 +107,8 @@ All prior-art references used in this project. Keys match `references/refs.bib`.
 - **sukumaran2010dendropy**: Sukumaran, J. & Holder, M.T. (2010). DendroPy: a Python library for phylogenetic computing. *Bioinformatics*, 26(12), 1569–1571. https://doi.org/10.1093/bioinformatics/btq228
 
 - **fourment2025torchtree**: Fourment, M. et al. (2025). torchtree: Flexible Phylogenetic Model Development and Inference Using PyTorch. *Systematic Biology*, 75(1), 39–51. https://doi.org/10.1093/sysbio/syaf047
+
+- **mouret2015mapelites**: Mouret, J.-B. & Clune, J. (2015). Illuminating search spaces by mapping elites. *arXiv preprint* arXiv:1504.04909. https://doi.org/10.48550/arXiv.1504.04909
 
 - **billera2001bhv**: Billera, L.J., Holmes, S.P., & Vogtmann, K. (2001). Geometry of the Space of Phylogenetic Trees. *Advances in Applied Mathematics*, 27(4), 733–767. https://doi.org/10.1006/aama.2001.0759
 

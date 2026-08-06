@@ -23,7 +23,7 @@ function. Phase numbers, step IDs, and similar build-process labels (for example
 `phase8`, `Step B2`) may be used temporarily as wayfinding while a construction phase
 is in progress, but remove them from code, comments, docstrings, and filenames before
 that phase reaches its green gate. Phase and step IDs belong permanently only in the
-plan, the ledger (`CHECKPOINT.md`), and the decision log (`DECISIONS.md`).
+decision log (`DECISIONS.md`) and any active plan.
 
 ## Citations
 

@@ -17,8 +17,6 @@ places a query tree in barycentric coordinates. See
 
 ::: hifuku.anchor_triangle.triangle_quality
 
-::: hifuku.anchor_triangle.validate_anchors
-
 ::: hifuku.anchor_triangle.barycentric
 
 ::: hifuku.anchor_triangle.gdop
