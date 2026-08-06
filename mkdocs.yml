@@ -55,6 +55,7 @@ nav:
     - Elite Archive (CPU): api/archive.md
     - Elite Archive (GPU): api/gpu_walk.md
     - Offline Chart Analysis: api/analysis2d.md
+    - Survey IO: api/survey_io.md
   - Theory:
     - theory/index.md
     - Phylogenetic Foundations:
