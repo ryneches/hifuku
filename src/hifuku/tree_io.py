@@ -15,7 +15,7 @@ Per-node arrays (all length n_nodes):
   right_child int32   right child;  -1 for leaves
   edge_len    float64 edge from node to parent; NaN for root
 
-Multifurcation convention: a k-ary node (k>2) is binarised with
+Multifurcation convention: a k-ary node (k>2) is binarized with
 zero-length internal edges; had_multifurcations is set True.
 
 - Ref: quarimo (iterative parser pattern and array layout).
@@ -328,7 +328,7 @@ def _parse_to_nbuf(newick: str) -> _NBuf:
 
 def _resolve_multifurcations_iterative(root: _NBuf) -> bool:
     """
-    Binarise all polytomies using an explicit stack (no Python recursion).
+    Binarize all polytomies using an explicit stack (no Python recursion).
     Returns True if any polytomy was found.
 
     Ref: minh2020iqtree2 (zero-length branch convention).
@@ -352,7 +352,7 @@ def _resolve_multifurcations_iterative(root: _NBuf) -> bool:
 
 def _nbuf_to_arrays(root: _NBuf) -> HifukuTree:
     """
-    Convert a binarised _NBuf tree to flat parallel arrays.
+    Convert a binarized _NBuf tree to flat parallel arrays.
 
     Leaves 0 … n_leaves-1 in DFS left-first order.
     Internal non-root nodes n_leaves … n_nodes-2.
@@ -425,7 +425,7 @@ def _parse_newick(newick: str) -> HifukuTree:
 
 def _arrays_to_newick(tree: HifukuTree) -> str:
     """
-    Serialise a HifukuTree to a Newick string (no trailing semicolon).
+    Serialize a HifukuTree to a Newick string (no trailing semicolon).
 
     Uses an explicit stack with a state counter so Python's recursion
     limit is not a constraint.
