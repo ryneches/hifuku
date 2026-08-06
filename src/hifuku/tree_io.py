@@ -42,39 +42,49 @@ from hifuku.taxa import TaxonTable
 @dataclass
 class HifukuTree:
     """
-    Unrooted binary phylogenetic tree stored as parallel numpy arrays.
+    Unrooted binary phylogenetic tree, stored as parallel numpy arrays.
 
-    Node indices follow the quarimo layout: leaves ``0…n_leaves-1`` in DFS
-    left-first order, non-root internals ``n_leaves…n_nodes-2``, root
-    ``n_nodes-1``. Multifurcations are binarised with zero-length internal
-    edges.
+    Node indices follow the quarimo layout:
+
+    - Leaves occupy indices ``0`` to ``n_leaves - 1``, in left-first DFS
+      order.
+    - Non-root internal nodes occupy indices ``n_leaves`` to ``n_nodes - 2``.
+    - The root occupies index ``n_nodes - 1``.
+
+    Parsing binarizes every multifurcation. Each k-ary node (k > 2) becomes
+    a chain of binary nodes, joined by zero-length edges.
 
     Attributes
     ----------
     parent : np.ndarray
-        int32, shape (n_nodes,). Parent index of each node; -1 for root.
+        int32, shape (n_nodes,). Parent index of each node. The root has -1.
     left_child : np.ndarray
-        int32, shape (n_nodes,). Left child index; -1 for leaf nodes.
+        int32, shape (n_nodes,). Left child index. Leaf nodes have -1.
     right_child : np.ndarray
-        int32, shape (n_nodes,). Right child index; -1 for leaf nodes.
+        int32, shape (n_nodes,). Right child index. Leaf nodes have -1.
     edge_len : np.ndarray
-        float64, shape (n_nodes,). Length of edge from node to parent;
-        NaN for the root node.
+        float64, shape (n_nodes,). Length of the edge from the node to its
+        parent. The root has NaN, because it has no parent edge.
     names : list[str]
-        Length n_nodes. Taxon label for leaves; empty string for internals.
+        Length n_nodes, one entry per node. Leaf entries hold the taxon
+        label. Internal entries hold the empty string. This length equals
+        n_nodes, not n_leaves. To get the taxon count, use n_leaves,
+        n_taxa, or leaf_labels, not len(names).
     n_nodes : int
-        Total number of nodes.
+        Total number of nodes: leaves, plus internal nodes, plus the root.
     n_leaves : int
-        Number of leaf (tip) nodes.
+        Number of leaf (tip) nodes. This is the taxon count.
     root : int
-        Index of the root/seed node (always ``n_nodes - 1``).
+        Index of the root node. This index always equals n_nodes - 1.
     had_multifurcations : bool
-        True if the input Newick contained polytomies.
+        True if the input Newick string had a polytomy. Parsing binarizes
+        every polytomy, so this flag is the only record that one existed.
     global_leaf_indices : np.ndarray or None
-        int32, shape (n_nodes,). For leaf nodes 0..n_leaves-1, the global
-        TaxonTable index of that taxon; -1 for internal nodes and root.
-        Populated by ``read_tree`` and propagated by ``restrict``.
-        Required for globally consistent CBS clade hashes.
+        int32, shape (n_nodes,). For leaf nodes 0 to n_leaves - 1, the
+        global TaxonTable index of that leaf's taxon. Internal nodes and
+        the root hold -1. ``read_tree`` sets this field, and ``restrict``
+        carries it forward. Globally consistent CBS clade hashes need this
+        field.
 
     Notes
     -----
@@ -94,15 +104,23 @@ class HifukuTree:
     had_multifurcations: bool = False
     global_leaf_indices: Optional[np.ndarray] = None
     node_order: Optional[np.ndarray] = None
-    """int32 (n_nodes - n_leaves - 1,): non-root internal nodes in DFS post-order
-    (children before parents).  Drives the Felsenstein peeling traversal."""
+    """int32, shape (n_nodes - n_leaves - 1,). Holds the non-root internal
+    nodes in DFS post-order, with each child listed before its parent. The
+    Felsenstein peeling traversal uses this order."""
 
     def compute_node_order(self) -> np.ndarray:
         """
-        Compute non-root internal nodes in DFS post-order (children before parents).
+        Compute the non-root internal nodes in DFS post-order.
 
-        Walks the tree structure via left_child/right_child pointers; the result
-        is correct regardless of how node indices were assigned.
+        This method lists each child before its parent. It walks the tree
+        using the left_child and right_child pointers, so the result is
+        correct for any node index assignment.
+
+        Returns
+        -------
+        np.ndarray
+            int32, shape (n_nodes - n_leaves - 1,). Non-root internal nodes
+            in DFS post-order.
         """
         result: list[int] = []
         stack: list[tuple[int, bool]] = [(self.root, False)]
@@ -123,24 +141,44 @@ class HifukuTree:
 
     @property
     def leaf_labels(self) -> list[str]:
+        """Taxon labels for the leaf nodes, in index order 0 to n_leaves - 1."""
         return [self.names[i] for i in range(self.n_leaves)]
 
     @property
     def n_taxa(self) -> int:
+        """Number of taxa in the tree. This equals n_leaves."""
         return self.n_leaves
 
     def as_newick(self) -> str:
+        """Serialize the tree to a Newick string, with a trailing semicolon."""
         return _arrays_to_newick(self) + ";"
 
     def write_newick(self, path: Union[str, Path]) -> None:
+        """Write the tree to *path* as a UTF-8 Newick file."""
         Path(path).write_text(self.as_newick() + "\n", encoding="utf-8")
 
     def restrict(self, labels: list[str]) -> "HifukuTree":
         """
         Return a new HifukuTree pruned to the taxa in *labels*.
 
-        Degree-2 internal nodes produced by pruning are collapsed
-        (their edge lengths are summed into the surviving child's edge).
+        Pruning can leave degree-2 internal nodes. This method removes each
+        one and adds its edge length to the surviving child's edge.
+
+        Parameters
+        ----------
+        labels : list[str]
+            Taxon labels to keep. Every label must already be a leaf label
+            in this tree.
+
+        Returns
+        -------
+        HifukuTree
+            A new, independent tree that contains only the given taxa.
+
+        Raises
+        ------
+        ValueError
+            If a label in *labels* is not a leaf label in this tree.
 
         Notes
         -----
