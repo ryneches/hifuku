@@ -250,9 +250,11 @@ def read_tree(
 # Tokeniser
 
 _TOKEN_RE = re.compile(
+    r"('(?:[^']|'')*')"      # single-quoted label; may hold any char, '' escapes '
+    r"|"
     r"(\(|\)|,|;)"           # structural characters
     r"|"
-    r"([^(),;:\[\]]+)"       # label / support value (no whitespace filtering here)
+    r"([^(),;:\[\]]+)"       # unquoted label / support value (whitespace kept here)
     r"|"
     r":[+-]?[\d]*\.?[\d]+(?:[eE][+-]?\d+)?"   # :length, including scientific notation
     r"|"
@@ -268,13 +270,32 @@ def _tokenise(s: str) -> list[tuple[str, str]]:
         raw = m.group()
         if raw.startswith("["):
             continue
-        if raw.startswith(":"):
+        if raw.startswith("'"):
+            # Quoted label: strip the delimiters and unescape a doubled '' to '.
+            # The content is literal, so an underscore stays an underscore.  Tools
+            # such as DendroPy quote any label that contains an underscore.
+            tokens.append(("L", raw[1:-1].replace("''", "'")))
+        elif raw.startswith(":"):
             tokens.append((_COLON, raw[1:].strip()))
         elif raw in ("(", ")", ",", ";"):
             tokens.append((raw, raw))
         else:
             tokens.append(("L", raw.strip()))
     return tokens
+
+
+# Characters that force a label to be single-quoted on output: the structural
+# characters, the comment brackets, the quote itself, and any whitespace.
+_QUOTE_CHARS = frozenset("()[],:;'") | frozenset(" \t\n\r")
+
+
+def _quote_label(name: str) -> str:
+    """Return *name* as a Newick label, single-quoted when it holds a character
+    the reader would misparse.  A single quote is escaped by doubling it, so the
+    result round-trips through ``read_tree``."""
+    if name and any(c in _QUOTE_CHARS for c in name):
+        return "'" + name.replace("'", "''") + "'"
+    return name
 
 
 # ---------------------------------------------------------------------------
@@ -441,7 +462,7 @@ def _arrays_to_newick(tree: HifukuTree) -> str:
 
         if is_leaf:
             stack.pop()
-            name = tree.names[node]
+            name = _quote_label(tree.names[node])
             el = tree.edge_len[node]
             result.append(f"{name}:{el:.10g}" if math.isfinite(el) else name)
 
@@ -458,7 +479,7 @@ def _arrays_to_newick(tree: HifukuTree) -> str:
         else:
             stack.pop()
             result.append(")")
-            name = tree.names[node]
+            name = _quote_label(tree.names[node])
             el = tree.edge_len[node]
             if name:
                 result.append(name)
