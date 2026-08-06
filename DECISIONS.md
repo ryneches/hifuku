@@ -1603,3 +1603,31 @@ Existing constants reused by the 2D path without modification: `GATE_CUM_FRAC`,
 - **Correctness:** the current engine is independent of the removed lineage
   (verified by import graph); the full suite passes and `mkdocs build` succeeds
   with no broken references.  See PLAN_CLEANUP.md.
+
+## D-075 - Survey command and the archive HDF5 schema
+
+- The elite-archive engine gains a `survey` command, an `inspect` command, and a
+  self-contained HDF5 format read and written by `survey_io.py`.  `survey` takes
+  three alignments, builds one chart from their NJ anchors, surveys each gene on
+  it, and writes one file.  The schema (`field_type="survey"`, `schema_version=1`)
+  is tiered: a global namespace, a gene tier, an anchor graph, and a chart tier,
+  so more than three genes and more than one chart fit later without a schema
+  break.  Every niche's elite tree is stored as newick, so any elite is a real
+  tree offline.  `load_survey` rebuilds the namespace, the chart and its metric,
+  and one `EliteArchive` per gene; `EliteArchive.tree_at` parses an elite's tree
+  on first access, so a large survey opens fast.  Provenance records the author
+  (or the system user), the host, the os, the Python, numba, and cuda versions,
+  the git SHA, and the input checksums.  A `description` field takes a free-form
+  note.
+- **Why:** the archive engine had no entry point and no on-disk format.  The
+  earlier surface schema was tied to the removed engine and was filed in the
+  attic.  A fresh format organized around the science (genes, a chart, per-gene
+  maps) serves analysis better than one organized around the engine.
+- **Measured:** a three-gene survey on the synthetic dataset writes a file that
+  `inspect` reads and `load_survey` round-trips: the niches, log-likelihoods,
+  out-of-plane residuals, chart geometry, metric, and elite trees all match.
+- **Correctness:** each task was reviewed against its brief.  A review found that
+  `len(tree.names)` is the node count, not the taxon count; the `inspect` taxa
+  line now uses `n_leaves`, and a `test_tree_semantics.py` suite locks the tree
+  invariants so the footgun is caught.  The full suite passes (489).  See
+  PLAN_SURVEY_IO.md.

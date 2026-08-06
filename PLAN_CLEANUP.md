@@ -133,7 +133,11 @@ Gate: full suite green after removal.
 
 ---
 
-## 4. Retarget the CLI at the current engine
+## 4. Retarget the CLI at the current engine  (DONE, D-075)
+
+Done: the `survey` and `inspect` commands and the survey HDF5 format are built
+(see PLAN_SURVEY_IO.md and D-075).  The old-engine commands were already removed
+in sections 2 and 3.
 
 The CLI exposes only the two removed engines. The archive engine has no command.
 
