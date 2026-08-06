@@ -31,7 +31,7 @@ def _cmd_inspect(args):
     for k in ("author", "hostname", "os", "python_version", "numba_version",
               "cuda_version", "hifuku_version", "git_sha", "timestamp"):
         print(f"  {k}: {s.provenance.get(k, '')}")
-    print(f"namespace: {len(s.genes[0].nj_tree.names) if s.genes else 0} taxa (per anchor)")
+    print(f"namespace: {s.genes[0].nj_tree.n_leaves if s.genes else 0} taxa (per anchor)")
     print("genes:")
     for g in s.genes:
         print(f"  {g.label}: {g.alignment_path or '(no path)'}  sha={g.alignment_sha256[:12]}")

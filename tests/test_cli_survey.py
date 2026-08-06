@@ -42,3 +42,4 @@ def test_inspect_prints_summary(tmp_path, capsys):
     text = capsys.readouterr().out
     assert "hello" in text and "gA" in text and "author" in text.lower()
     assert "n_filled" in text or "filled" in text.lower()
+    assert "4 taxa" in text
