@@ -2,6 +2,13 @@
 
 import numpy as np
 import pytest
+from numba import cuda
+
+# The day-zero GPU-proof tests require a CUDA device.  They skip where none is
+# present (for example a CPU-only CI runner), matching the rest of the suite.
+requires_cuda = pytest.mark.skipif(
+    not cuda.is_available(), reason="CUDA GPU not available"
+)
 
 
 def test_version_importable():
@@ -21,11 +28,13 @@ def test_version_pep440():
     assert v >= Version("0.0.1"), f"Version {v} is below expected minimum"
 
 
+@requires_cuda
 def test_gpu_available():
     from numba import cuda
     assert cuda.is_available(), "CUDA must be available on this machine"
 
 
+@requires_cuda
 def test_gpu_compute_capability():
     """GB10 must be sm_12x (Blackwell)."""
     from numba import cuda
@@ -34,6 +43,7 @@ def test_gpu_compute_capability():
     assert major == 12, f"Expected sm_12x, got sm_{major}{minor}"
 
 
+@requires_cuda
 def test_vec_add_kernel():
     """Vector-add kernel must produce correct float32 results on the GPU."""
     from hifuku._cuda_probe import vec_add
@@ -46,6 +56,7 @@ def test_vec_add_kernel():
     assert max_err < 1e-6, f"GPU vec_add max error {max_err:.2e} exceeds tolerance"
 
 
+@requires_cuda
 def test_probe_gpu_returns_info():
     from hifuku._cuda_probe import probe_gpu
     info = probe_gpu()
