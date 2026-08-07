@@ -65,3 +65,22 @@ markers = [
 filterwarnings = [
     "ignore::numba.core.errors.NumbaPerformanceWarning",
 ]
+
+[tool.coverage.run]
+source = ["hifuku"]
+branch = true
+# The default config measures every module, including the GPU device code, so a
+# run on a machine with a CUDA GPU reports coverage of the host-side device code
+# too (the @cuda.jit kernel bodies are compiled, not interpreted, so coverage
+# cannot see inside them).  See scripts/coverage.sh.  CI on a GPU-less runner
+# uses .coveragerc.ci, which omits the device modules it cannot execute.
+omit = ["*/_version.py"]
+
+[tool.coverage.report]
+show_missing = true
+exclude_lines = [
+    "pragma: no cover",
+    "if TYPE_CHECKING:",
+    "raise NotImplementedError",
+    "if __name__ == .__main__.:",
+]

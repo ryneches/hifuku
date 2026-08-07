@@ -39,6 +39,19 @@ jobs:
           python -m pip install --upgrade pip
           pip install -e ".[dev]"
 
-      - name: Run the test suite
+      - name: Run the test suite with coverage
         # The GPU tests skip on a runner without CUDA.  The CPU tests run.
-        run: pytest -q
+        # .coveragerc.ci omits the device modules the runner cannot execute.
+        run: pytest -q --cov=hifuku --cov-config=.coveragerc.ci --cov-report=xml --cov-report=term-missing
+
+      - name: Upload coverage to Codecov
+        # Upload once, from a single matrix entry, to avoid duplicate reports.
+        # The "cpu" flag keeps this separate from the "gpu" flag that
+        # scripts/coverage.sh uploads from a machine with a GPU.
+        if: matrix.python-version == '3.13'
+        uses: codecov/codecov-action@v7
+        with:
+          files: coverage.xml
+          flags: cpu
+          token: ${{ secrets.CODECOV_TOKEN }}
+          fail_ci_if_error: false

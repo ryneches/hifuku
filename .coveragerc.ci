@@ -1,0 +1,24 @@
+# Coverage configuration for CI on GPU-less hosted runners.
+#
+# The device modules run only on a CUDA GPU, so this config omits them, and the
+# reported number reflects the CPU reference code the runner can execute.  For
+# full coverage on a machine with a GPU, use the default config in pyproject.toml
+# (for example through scripts/coverage.sh).
+[run]
+source = hifuku
+branch = true
+omit =
+    */_version.py
+    */_cuda_probe.py
+    */gpu_pruning.py
+    */gpu_walk.py
+    */gpu_archive.py
+    */metric/device.py
+
+[report]
+show_missing = true
+exclude_lines =
+    pragma: no cover
+    if TYPE_CHECKING:
+    raise NotImplementedError
+    if __name__ == .__main__.:
