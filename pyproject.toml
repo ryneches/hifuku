@@ -71,7 +71,11 @@ version-file = "src/hifuku/_version.py"
 packages = ["src/hifuku"]
 
 [tool.pytest.ini_options]
-pythonpath = ["src"]
+# "src" puts the package on the path; "." puts the repo root on it so tests can
+# import shared helpers from the tests package (for example
+# `from tests.test_survey_io import _tiny_survey`) under the plain `pytest`
+# console script, not only under `python -m pytest`.
+pythonpath = ["src", "."]
 testpaths = ["tests"]
 markers = [
     "slow: marks tests as slow (deselect with '-m \"not slow\"')",
