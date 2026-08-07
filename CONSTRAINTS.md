@@ -12,7 +12,7 @@ copyrightable; expression is. Specifically:
   project would have to become AGPLv3.
 - If you ever need to borrow actual code expression (e.g., a tricky scaling loop),
   borrow from **beagle-lib (MIT)** and preserve its MIT notice. MIT code may live in
-  a GPLv3 project.
+  projects with other licenses.
 - IQ-TREE 2 (GPLv2+) and torchtree (GPLv3) are GPL-family; still prefer
   reimplementation, and never copy without preserving GPL notices.
 
