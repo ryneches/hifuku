@@ -1631,3 +1631,31 @@ Existing constants reused by the 2D path without modification: `GATE_CUM_FRAC`,
   line now uses `n_leaves`, and a `test_tree_semantics.py` suite locks the tree
   invariants so the footgun is caught.  The full suite passes (489).  See
   PLAN_SURVEY_IO.md.
+
+## D-076 - Retarget the theory documentation to the elite-archive engine
+
+- The theory documentation still described the removed metadynamics engines.  The
+  old `docs/theory/index.md` moves to the attic.  A new theory index describes the
+  current design: illumination (MAP-Elites) search, the elite-archive survey and
+  its discovery-saturation halt, the likelihood as the map elevation, the
+  substitution models, the normalized branch-score metric, the three-anchor chart
+  with barycentric trilateration, the out-of-plane residual, and Shepard
+  rendering.  Twenty removed-engine literature mini-reviews and three bias-surface
+  SymPy scripts move to the attic.  Six surviving mini-reviews lose their
+  removed-engine framing.  Eleven new mini-reviews come from their source papers,
+  including the MAP-Elites paper with a quality-diversity context section.
+  `naming.md` now connects phylogenetics and quality-diversity, and adds a table
+  for the words that carry two meanings.  The README and the documentation
+  bibliographies lose the stale removed-engine citations.  The reference database
+  stays unchanged.
+- **Why:** the code and the CLI already use the elite-archive engine.  The
+  scientific narrative still described the removed metadynamics engine.  Quality-
+  diversity search borrows biology's words, so the narrative must mark which
+  meaning it uses.
+- **Measured:** `mkdocs build` is clean, with no broken cross-references.  The
+  literature set drops from 52 mini-reviews to 32.  No document cites a removed
+  engine.
+- **Correctness:** every rewritten mini-review comes from its source paper, read
+  before the writing, per the CLAUDE.md literature rule.  The two book sources
+  (Jukes and Cantor 1969, Kimura 1983) use a PubMed secondary source for the
+  narrow result the code uses.  See PLAN_THEORY_CLEANUP.md (atticked).
