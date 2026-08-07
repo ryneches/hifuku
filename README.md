@@ -116,27 +116,17 @@ All prior-art references used in this project. Keys match `references/refs.bib`.
 
 - **kuhner1994branch**: Kuhner, M.K. & Felsenstein, J. (1994). A simulation comparison of phylogeny algorithms under equal and unequal evolutionary rates. *Molecular Biology and Evolution*, 11(3), 459–468. https://doi.org/10.1093/oxfordjournals.molbev.a040126
 
-- **laio2002metadynamics**: Laio, A. & Parrinello, M. (2002). Escaping free-energy minima. *PNAS*, 99(20), 12562–12566. https://doi.org/10.1073/pnas.202427399
 
-- **barducci2008welltempered**: Barducci, A., Bussi, G., & Parrinello, M. (2008). Well-Tempered Metadynamics: A Smoothly Converging and Tunable Free-Energy Method. *Physical Review Letters*, 100(2). https://doi.org/10.1103/PhysRevLett.100.020603
 
-- **raiteri2006multiwalker**: Raiteri, P. et al. (2006). Efficient Reconstruction of Complex Free Energy Landscapes by Multiple Walkers Metadynamics. *J. Phys. Chem. B*, 110(8), 3533–3539. https://doi.org/10.1021/jp054359r
 
-- **tiwary2015reweighting**: Tiwary, P. & Parrinello, M. (2015). A Time-Independent Free Energy Estimator for Metadynamics. *J. Phys. Chem. B*, 119(3), 736–742. https://doi.org/10.1021/jp504920s
 
-- **tribello2014plumed2**: Tribello, G.A. et al. (2014). PLUMED 2: New feathers for an old bird. *Computer Physics Communications*, 185(2), 604–613. https://doi.org/10.1016/j.cpc.2013.09.018
 
-- **kumar1992wham**: Kumar, S. et al. (1992). The weighted histogram analysis method for free-energy calculations on biomolecules. I. The method. *Journal of Computational Chemistry*, 13(8), 1011–1021. https://doi.org/10.1002/jcc.540130812
 
-- **shirts2008mbar**: Shirts, M.R. & Chodera, J.D. (2008). Statistically optimal analysis of samples from multiple equilibrium states. *Journal of Chemical Physics*, 129(12). https://doi.org/10.1063/1.2978177
 
 - **tavare1986gtr**: Tavaré, S. (1986). Some probabilistic and statistical problems in the analysis of DNA sequences. *Lectures on Mathematics in the Life Sciences*, 17, 57–86.
 
-- **skilling2006nested**: Skilling, J. (2006). Nested sampling for general Bayesian computation. *Bayesian Analysis*, 1(4). https://doi.org/10.1214/06-BA127
 
-- **roberts1997scaling**: Roberts, G.O., Gelman, A., & Gilks, W.R. (1997). Weak convergence and optimal scaling of random walk Metropolis algorithms. *Annals of Applied Probability*, 7(1), 110–120. https://doi.org/10.1214/aoap/1034625254
 
-- **atchade2005adaptive**: Atchadé, Y.F. & Rosenthal, J.S. (2005). On adaptive Markov chain Monte Carlo algorithms. *Bernoulli*, 11(5), 815–840. https://doi.org/10.3150/bj/1130077595
 
 - **jukes1969**: Jukes, T.H. & Cantor, C.R. (1969). Evolution of Protein Molecules. In H.N. Munro (Ed.), *Mammalian Protein Metabolism*, Vol. 3, pp. 21–132. Academic Press. https://doi.org/10.1016/B978-1-4832-3211-9.50009-7
 
@@ -144,6 +134,5 @@ All prior-art references used in this project. Keys match `references/refs.bib`.
 
 - **saitou1987nj**: Saitou, N. & Nei, M. (1987). The neighbor-joining method: A new method for reconstructing phylogenetic trees. *Molecular Biology and Evolution*, 4(4), 406–425. https://doi.org/10.1093/oxfordjournals.molbev.a040454
 
-- **monaghan1992sph**: Monaghan, J.J. (1992). Smoothed particle hydrodynamics. *Annual Review of Astronomy and Astrophysics*, 30, 543–574. https://doi.org/10.1146/annurev.aa.30.090192.002551
 
 - **parkinson1996gdop**: Parkinson, B.W. & Spilker, J.J. Jr. (Eds.) (1996). *Global Positioning System: Theory and Applications, Vol. I*. American Institute of Aeronautics and Astronautics.

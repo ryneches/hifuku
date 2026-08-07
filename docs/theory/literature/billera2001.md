@@ -39,19 +39,22 @@ an algorithm for doing so explicitly, and shows that this metric coincides with
 the natural sense in which two trees that differ by a small NNI or branch-length
 perturbation are "close."
 
-Hifuku uses a simpler embedding rather than the full BHV geodesic: the
-collective variable \( s(T) \) is the Euclidean distance in the *patristic
-embedding* (all pairwise leaf distances in one vector), which is a Euclidean
-approximation to BHV distance. This is computationally much cheaper and is
-sufficient for defining a one-dimensional CV for metadynamics. The incremental
-\( O(1) \) update via A and B scalars
-([Section 1.3](../index.md#13-incremental-a-and-b-scalars)) is possible precisely
-because this embedding is Euclidean.
+Hifuku does not compute the full BHV geodesic. Its tree metric is the normalized
+clade branch score combined with the Robinson-Foulds count
+([Section 5](../index.md#5-the-tree-metric)), a Euclidean-embeddable
+approximation to tree-space distance that is much cheaper to evaluate. The three
+pairwise anchor distances are embedded in a local Euclidean plane by classical
+multidimensional scaling, which gives the two-dimensional chart
+([Section 6](../index.md#6-the-three-anchor-2d-chart)). BHV geometry is what makes
+that plane only a *local* chart: tree space is non-positively curved (CAT(0)) and
+globally non-Euclidean, so the flat chart is faithful only where the sampled
+region is approximately flat, and the out-of-plane residual \( z \)
+([Section 7](../index.md#7-the-out-of-plane-residual)) measures the departure.
 
-The BHV paper is also referenced in `embedding.py` for the Robinson-Foulds
-interpretation of orthant adjacencies: NNI moves correspond exactly to moving
-from one orthant to an adjacent one through a codimension-1 face, which is why
-NNI moves are the natural topology-changing move in tree space MCMC.
+BHV geometry also gives the Robinson-Foulds reading of orthant adjacencies: an
+NNI move corresponds to crossing from one orthant to an adjacent one through a
+codimension-1 face, which is why NNI is a natural topology-changing move in tree
+space.
 
 ## Key result
 

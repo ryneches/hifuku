@@ -6,7 +6,7 @@
 
 ## Relevance to Hifuku
 
-The Teleport move relocates a stagnated walker by a heavy-tailed jump. Its length
+Hifuku's `levy_jump_move` relocates a tree by a heavy-tailed jump. Its length
 is drawn from the Lévy flight-length distribution
 \( P(l) \sim l^{-\mu} \) of Viswanathan et al. (1999), who show that a searcher
 looking for sparse targets whose locations are unknown maximizes its search

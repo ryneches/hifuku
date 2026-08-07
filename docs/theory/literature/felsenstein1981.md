@@ -59,12 +59,12 @@ likelihood is identical regardless of where the root is placed on the unrooted
 tree. This makes the root an irrelevant nuisance parameter, and Hifuku follows
 standard practice by working with unrooted trees throughout. All of Hifuku's
 substitution models satisfy this condition (see
-[Section 3.1](../index.md#31-reversible-rate-matrix) of the theory document).
+[Section 4.1](../index.md#41-the-reversible-rate-matrix) of the theory document).
 
 Hifuku's pruning recursion in `log_likelihood` and `log_likelihood_gpu` is a
 direct implementation of Eq. (4) and Eq. (5), generalized to arbitrary GTR
 matrices and extended with per-node float32 rescaling (see
-[Section 2.2](../index.md#22-per-node-rescaling)) to prevent underflow on long
+[Section 3.2](../index.md#32-per-node-rescaling)) to prevent underflow on long
 branches.
 
 ## In-document navigation

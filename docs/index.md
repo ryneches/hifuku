@@ -41,11 +41,16 @@ to the three anchors. Two coordinates resolve saddles and mixed topologies that 
 single distance from one reference tree collapses onto the same value.
 
 **Normalized branch-score metric.**
-The distance is `d^2 = (1-w) CBS^2/C_ref + w RF/R_ref`: the clade branch score
-(kuhner1994branch) combined with the Robinson-Foulds count (robinson1981rf),
-weighted by `w` in [0, 1] from pure branch length to pure topology. The chart owns
-a metric instance whose normalizers are the mean CBS^2 and RF over the anchor set,
-so `w` means the same across datasets.
+The distance is defined as
+
+$$ d^2 = (1-w) \frac{\mathrm{CBS}^2}{C_{\mathrm{ref}}} 
+           + w \frac{\mathrm{RF}   }{\mathrm{R}_{\mathrm{ref}}} $$
+
+This is the clade branch score (kuhner1994branch) combined with the
+Robinson-Foulds count (robinson1981rf), weighted by `w` in [0, 1] from pure
+branch length to pure topology. The chart owns a metric instance whose
+normalizers are the mean CBS^2 and RF over the anchor set, so `w` means the
+same across datasets.
 
 **Height from the log-likelihood.**
 The height of the map is the alignment log-likelihood, evaluated at each tree by
@@ -118,20 +123,9 @@ All prior-art references used in this project. Keys match `references/refs.bib`.
 - **billera2001bhv**: Billera, L.J., Holmes, S.P., & Vogtmann, K. (2001). Geometry of the Space of Phylogenetic Trees. *Adv. Appl. Math.*, 27(4), 733–767. <https://doi.org/10.1006/aama.2001.0759>
 - **robinson1981rf**: Robinson, D.F. & Foulds, L.R. (1981). Comparison of phylogenetic trees. *Math. Biosci.*, 53(1–2), 131–147. <https://doi.org/10.1016/0025-5564(81)90043-2>
 - **kuhner1994branch**: Kuhner, M.K. & Felsenstein, J. (1994). A simulation comparison of phylogeny algorithms under equal and unequal evolutionary rates. *Mol. Biol. Evol.*, 11(3), 459–468. <https://doi.org/10.1093/oxfordjournals.molbev.a040126>
-- **laio2002metadynamics**: Laio, A. & Parrinello, M. (2002). Escaping free-energy minima. *PNAS*, 99(20), 12562–12566. <https://doi.org/10.1073/pnas.202427399>
-- **barducci2008welltempered**: Barducci, A., Bussi, G., & Parrinello, M. (2008). Well-Tempered Metadynamics. *PRL*, 100(2). <https://doi.org/10.1103/PhysRevLett.100.020603>
-- **raiteri2006multiwalker**: Raiteri, P. et al. (2006). Efficient Reconstruction of Complex Free Energy Landscapes by Multiple Walkers Metadynamics. *J. Phys. Chem. B*, 110(8), 3533–3539. <https://doi.org/10.1021/jp054359r>
-- **tiwary2015reweighting**: Tiwary, P. & Parrinello, M. (2015). A Time-Independent Free Energy Estimator for Metadynamics. *J. Phys. Chem. B*, 119(3), 736–742. <https://doi.org/10.1021/jp504920s>
-- **tribello2014plumed2**: Tribello, G.A. et al. (2014). PLUMED 2. *Comput. Phys. Commun.*, 185(2), 604–613. <https://doi.org/10.1016/j.cpc.2013.09.018>
-- **kumar1992wham**: Kumar, S. et al. (1992). The weighted histogram analysis method. *J. Comput. Chem.*, 13(8), 1011–1021. <https://doi.org/10.1002/jcc.540130812>
-- **shirts2008mbar**: Shirts, M.R. & Chodera, J.D. (2008). Statistically optimal analysis of samples from multiple equilibrium states. *J. Chem. Phys.*, 129(12). <https://doi.org/10.1063/1.2978177>
-- **skilling2006nested**: Skilling, J. (2006). Nested sampling for general Bayesian computation. *Bayesian Analysis*, 1(4). <https://doi.org/10.1214/06-BA127>
 - **kalyaanamoorthy2017modelfinder**: Kalyaanamoorthy, S. et al. (2017). ModelFinder. *Nat. Methods*, 14(6), 587–589. <https://doi.org/10.1038/nmeth.4285>
 - **lytrong2022alisim**: Ly-Trong, N. et al. (2022). AliSim. *Mol. Biol. Evol.*, 39(5). <https://doi.org/10.1093/molbev/msac092>
-- **roberts1997scaling**: Roberts, G.O., Gelman, A., & Gilks, W.R. (1997). Weak convergence and optimal scaling of random walk Metropolis algorithms. *Ann. Appl. Probab.*, 7(1), 110–120. <https://doi.org/10.1214/aoap/1034625254>
-- **atchade2005adaptive**: Atchadé, Y.F. & Rosenthal, J.S. (2005). On adaptive Markov chain Monte Carlo algorithms. *Bernoulli*, 11(5), 815–840. <https://doi.org/10.3150/bj/1130077595>
 - **jukes1969**: Jukes, T.H. & Cantor, C.R. (1969). Evolution of Protein Molecules. In H.N. Munro (Ed.), *Mammalian Protein Metabolism*, Vol. 3, pp. 21–132. Academic Press. <https://doi.org/10.1016/B978-1-4832-3211-9.50009-7>
 - **kimura1983**: Kimura, M. (1983). *The Neutral Theory of Molecular Evolution*. Cambridge University Press. <https://doi.org/10.1017/CBO9780511623486>
 - **saitou1987nj**: Saitou, N. & Nei, M. (1987). The neighbor-joining method: A new method for reconstructing phylogenetic trees. *Mol. Biol. Evol.*, 4(4), 406–425. <https://doi.org/10.1093/oxfordjournals.molbev.a040454>
-- **monaghan1992sph**: Monaghan, J.J. (1992). Smoothed particle hydrodynamics. *Annu. Rev. Astron. Astrophys.*, 30, 543–574. <https://doi.org/10.1146/annurev.aa.30.090192.002551>
 - **parkinson1996gdop**: Parkinson, B.W. & Spilker, J.J. Jr. (Eds.) (1996). *Global Positioning System: Theory and Applications, Vol. I*. American Institute of Aeronautics and Astronautics.

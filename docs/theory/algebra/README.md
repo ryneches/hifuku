@@ -7,9 +7,10 @@ reasoning".
 
 Naming: `<bibtex-key>[-<bibtex-key>...]-<concept>.py`. The keys identify the source
 paper or papers in `references/refs.bib`; the concept is a short label. For example,
-`berger1989amr-mesh.py` verifies mesh-refinement algebra from Berger and Colella 1989,
-and `vacondio2013splitmerge-moments.py` would verify the moment conservation of a
-particle split or merge.
+`shepard1968-weight.py` verifies the compact-support interpolation weight from
+Shepard 1968, and `kuhner1994-robinson1981-normalized-weight.py` verifies the
+normalized branch-score metric that combines the clade branch score with the
+Robinson-Foulds count.
 
 Each script runs directly with Python and either asserts its results or prints the exact
 symbolic forms, so a reader can confirm the derivation without rerunning the original

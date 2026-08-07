@@ -63,7 +63,7 @@ branch score, as its tree-distance metric,
 distance. The chart is fixed by three anchor trees, and a tree is located by its
 CBS distances \( s_1, s_2, s_3 \) to the three anchors, which give its barycentric
 coordinates in the
-[two-dimensional chart](../index.md#9-the-two-dimensional-chart). The metric also
+[two-dimensional chart](../index.md#6-the-three-anchor-2d-chart). The metric also
 reports a saturation score \( B_\mathrm{frac} = 2B/(A + C) \in [0, 1] \) used to
 reject anchor pairs that share too few splits.
 

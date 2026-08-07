@@ -37,12 +37,16 @@ The paper proves that \( d_\mathrm{RF} \) is a metric: it satisfies
 non-negativity, symmetry, the identity of indiscernibles, and the triangle
 inequality. It also gives an efficient algorithm for computing it.
 
-In Hifuku, the RF distance appears in `embedding.py` as a reference point for
-understanding what the patristic CV measures. Unlike the RF distance, which is
-purely topological and ignores branch lengths, the patristic distance embedding
-integrates both topology and branch lengths into the CV. The two metrics agree
-on the qualitative ordering of trees in many cases but can disagree significantly
-when branch lengths are highly variable.
+In Hifuku, the RF distance is the topological term of the tree metric
+([Section 5](../index.md#5-the-tree-metric)). The normalized branch score
+\( d^2 = (1 - w)\,\mathrm{CBS}^2/C_\mathrm{ref} + w\,\mathrm{RF}/R_\mathrm{ref} \)
+mixes the Robinson-Foulds count against the clade branch score under a weight
+\( w \in [0, 1] \), moving the metric from pure branch length (\( w = 0 \)) to
+pure topology (\( w = 1 \)). RF is purely topological and ignores branch lengths,
+while the clade branch score integrates both. On the GPU the RF term is computed
+from a shared-split count with a root-pair deduplication. The two ends of the
+weight agree on the qualitative ordering of trees in many cases but can disagree
+significantly when branch lengths are highly variable.
 
 The RF distance is also used by IQ-TREE 2 (see
 [:material-note-text-outline: Minh et al. 2020](minh2020.md)) to assess convergence

@@ -379,10 +379,6 @@ def branch_scale_move(
     new_tree : HifukuTree
     log_hastings_ratio : float
         ``n_branches * U`` (Jacobian term).
-
-    Notes
-    -----
-    - Ref: raiteri2006multiwalker (branch scaling context).
     """
     finite_mask = np.isfinite(tree.edge_len)
     n_branches = int(finite_mask.sum())

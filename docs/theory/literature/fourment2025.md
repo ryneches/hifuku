@@ -17,8 +17,8 @@
 
 TorchTree represents an alternative architectural approach to GPU-accelerated
 phylogenetics compared to Hifuku. Where Hifuku writes custom CUDA kernels for
-the pruning recursion and runs MCMC with a custom well-tempered metadynamics
-engine, TorchTree expresses the entire likelihood computation as a PyTorch
+the pruning recursion and fills an elite-archive (MAP-Elites) survey with them,
+TorchTree expresses the entire likelihood computation as a PyTorch
 computational graph and uses automatic differentiation for gradient-based
 inference (variational Bayes, Hamiltonian Monte Carlo, or MAP optimization).
 
@@ -27,8 +27,8 @@ differentiation enables methods that require gradients with respect to branch
 lengths (HMC, ADVI), which are difficult to implement in hand-written CUDA
 kernels. Hifuku's hand-written kernels achieve tighter control over memory
 layout and floating-point precision (enforcing float32 partials with float64
-accumulators exactly as specified in `CONSTRAINTS.md`) and integrate naturally
-with the metadynamics bias computation in the same CUDA kernel without framework
+accumulators exactly as specified in `CONSTRAINTS.md`) and integrate the tree
+metric and the log-likelihood in the same CUDA kernel without framework
 overhead.
 
 TorchTree is referenced in Hifuku's documentation as a related approach in the
