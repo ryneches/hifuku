@@ -5,10 +5,24 @@ build-backend = "hatchling.build"
 [project]
 name = "hifuku"
 dynamic = ["version"]
-description = "GPU-accelerated phylogenetic likelihood field mapping over tree space"
+description = "GPU-accelerated phylogenetic likelihood landscape mapping over tree space"
 readme = "README.md"
-license = { text = "GPL-3.0-or-later" }
+license = "BSD-3-Clause"
+license-files = ["LICENSE"]
 requires-python = ">=3.11"
+authors = [
+    { name = "Russell Neches", email = "ryneches@gmail.com" },
+]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Science/Research",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Scientific/Engineering :: Bio-Informatics",
+    "Operating System :: POSIX :: Linux",
+]
 dependencies = [
     "numpy",
     "scipy",
@@ -18,6 +32,12 @@ dependencies = [
 
 [project.scripts]
 hifuku = "hifuku.cli:main"
+
+[project.urls]
+Homepage = "https://ryneches.github.io/hifuku/"
+Documentation = "https://ryneches.github.io/hifuku/"
+Repository = "https://github.com/ryneches/hifuku"
+Issues = "https://github.com/ryneches/hifuku/issues"
 
 [project.optional-dependencies]
 dev = ["pytest", "pytest-cov"]

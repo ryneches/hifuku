@@ -1,5 +1,11 @@
 # Hifuku (被覆)
 
+[![CI](https://github.com/ryneches/hifuku/actions/workflows/ci.yml/badge.svg)](https://github.com/ryneches/hifuku/actions/workflows/ci.yml)
+[![Docs](https://github.com/ryneches/hifuku/actions/workflows/docs.yml/badge.svg)](https://ryneches.github.io/hifuku/)
+[![PyPI](https://img.shields.io/pypi/v/hifuku.svg)](https://pypi.org/project/hifuku/)
+[![Python](https://img.shields.io/badge/python-3.11%2B-blue.svg)](https://www.python.org)
+[![License: BSD-3-Clause](https://img.shields.io/badge/License-BSD--3--Clause-blue.svg)](LICENSE)
+
 GPU-accelerated mapping of the phylogenetic likelihood landscape over tree space,
 by an elite-archive (MAP-Elites) survey on a three-anchor 2D chart.
 
@@ -80,7 +86,8 @@ mkdocs build          # static site → site/
 
 ## License
 
-GPLv3. See `CONSTRAINTS.md` for licensing notes on prior art and dependencies.
+BSD 3-Clause. See [`LICENSE`](LICENSE), and `CONSTRAINTS.md` for licensing notes
+on prior art and dependencies.
 
 ---
 
