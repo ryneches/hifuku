@@ -35,6 +35,8 @@ notebooks/data/**/*.h5
 notebooks/data/**/*_ml.*
 notebooks/data/shared/
 notebooks/__marimo__/
+# notebook-generated processed alignments (regenerated from the ncldv inputs)
+notebooks/data/ncldv_markers/core/
 
 # large dataset directories (downloaded/generated data, not source)
 datasets/phylome205/
