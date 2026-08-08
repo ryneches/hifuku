@@ -30,7 +30,7 @@ partial likelihoods remain representable in float32 while the exact log
 probability is recovered at the root by adding the accumulated log-scalars.
 
 This is exactly the pattern implemented in Hifuku. The constraint of using
-float32 for partial likelihoods (documented in `CONSTRAINTS.md`) is motivated
+float32 for partial likelihoods is motivated
 by GPU memory bandwidth: float32 is twice as compact as float64 and loads twice
 as fast from GPU global memory. The per-node rescaling makes float32 viable
 for arbitrarily deep trees without loss of mathematical correctness.

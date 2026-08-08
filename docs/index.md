@@ -105,8 +105,7 @@ archives land in one common frame.
 
 ## License
 
-BSD 3-Clause. See `LICENSE`, and `CONSTRAINTS.md` for licensing notes on prior
-art and dependencies.
+BSD 3-Clause. See `LICENSE`.
 
 ## Bibliography
 

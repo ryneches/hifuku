@@ -87,8 +87,7 @@ mkdocs build          # static site → site/
 
 ## License
 
-BSD 3-Clause. See [`LICENSE`](LICENSE), and `CONSTRAINTS.md` for licensing notes
-on prior art and dependencies.
+BSD 3-Clause. See [`LICENSE`](LICENSE).
 
 ---
 

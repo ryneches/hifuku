@@ -210,7 +210,7 @@ M_p = \max_x \mathcal{L}_k(x,\,p), \qquad
 
 The site log-likelihood at the root is then
 \( \ell_p^{\mathrm{site}} = \log\!\left(\sum_x \pi_x \mathcal{L}_r^*(x,\,p)\right) + \ell_p \).
-Hifuku holds the partials in float32 (see `CONSTRAINTS.md`) and accumulates
+Hifuku holds the partials in float32 and accumulates
 \( \ell_p \) in float64, so the dynamic range of the final sum is preserved
 without float64 partials.
 

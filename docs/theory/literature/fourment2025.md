@@ -27,7 +27,7 @@ differentiation enables methods that require gradients with respect to branch
 lengths (HMC, ADVI), which are difficult to implement in hand-written CUDA
 kernels. Hifuku's hand-written kernels achieve tighter control over memory
 layout and floating-point precision (enforcing float32 partials with float64
-accumulators exactly as specified in `CONSTRAINTS.md`) and integrate the tree
+accumulators) and integrate the tree
 metric and the log-likelihood in the same CUDA kernel without framework
 overhead.
 

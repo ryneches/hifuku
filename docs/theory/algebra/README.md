@@ -2,8 +2,7 @@
 
 SymPy scripts that verify the mathematical derivations used in the code and the
 documentation. Each script tests one concept from the literature before that concept is
-committed to source or prose, per the `CLAUDE.md` rule "Literature and mathematical
-reasoning".
+committed to source or prose.
 
 Naming: `<bibtex-key>[-<bibtex-key>...]-<concept>.py`. The keys identify the source
 paper or papers in `references/refs.bib`; the concept is a short label. For example,
