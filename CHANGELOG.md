@@ -9,14 +9,33 @@ describe only what is current.
 
 ## [Unreleased]
 
+## [0.20.2] - 2026-08-08
+
+### Fixed
+- The `tests` package now imports under the plain `pytest` console script, not only under
+  `python -m pytest`. The repo root is on the pytest path (`pythonpath = ["src", "."]`), so
+  the shared helper `from tests.test_survey_io import _tiny_survey` resolves in continuous
+  integration.
+
+## [0.20.1] - 2026-08-07
+
+### Fixed
+- Declared the runtime dependency `h5py` (imported by `survey_io`) and the test and analysis
+  extras `pandas`, `polars`, `hypothesis`, and `packaging`. The local environment already had
+  these, so they were missing from the package metadata and a clean install failed.
+
+## [0.20.0] - 2026-08-07
+
+The elite-archive (MAP-Elites) survey replaces the metadynamics engines. The elevation of
+the map is the measured alignment log-likelihood; the search only chooses which trees to
+evaluate.
+
 ### Added
-- The elite-archive survey (`archive.py`, MAP-Elites), a CPU reference on an experiment
-  branch. The archive maps each niche of the barycentric chart to the best tree found there;
-  a survey selects an occupied niche, varies its elite with one tree move, and stores the
-  offspring when its niche is empty or it is better. No bias, temperature, or acceptance
-  ratio. The elite surface is spatially coherent, seed-reproducible, and its reliability
-  tracks the out-of-plane residual `z`. Built alongside the metadynamics engine; nothing is
-  removed yet. Plan: `PLAN_MAP_ELITES.md`.
+- The elite-archive survey (`archive.py`, MAP-Elites). The archive maps each niche of the
+  barycentric chart to the best tree found there; a survey selects an occupied niche, varies
+  its elite with one tree move, and stores the offspring when its niche is empty or it is
+  better. No bias, temperature, or acceptance ratio. The elite surface is spatially coherent,
+  seed-reproducible, and its reliability tracks the out-of-plane residual `z`.
 - The archive constants `ARCHIVE_N_GRID`, `ARCHIVE_LO`, `ARCHIVE_HI`, `ARCHIVE_N_ITERS`.
 - Auto-halt for the elite-archive survey on discovery saturation. The survey runs in batches
   and stops when the trailing-window coverage rate (new niches per batch) and precision rate
@@ -108,6 +127,36 @@ describe only what is current.
   round-trips about eightfold.  The packed-placement scratch is reused rather than
   reallocated each placement.  The halt debounces over consecutive quiet
   checkpoints.  New constants `ARCHIVE_STREAM_CHECK`, `ARCHIVE_STREAM_HALT`.
+- The normalized branch-score tree metric `d^2 = (1 - w) CBS^2 / C_ref + w RF / R_ref`,
+  combining the clade branch score with the Robinson-Foulds count under a weight `w` in
+  `[0, 1]`. The chart owns one metric instance (`AnchorTriangle.from_anchors`), so a tree
+  cannot be placed under a metric inconsistent with its chart. The GPU computes the RF term
+  from a shared-split count and matches the CPU reference.
+- The `survey` and `inspect` commands and a self-contained HDF5 format (`survey_io.py`,
+  `field_type="survey"`, `schema_version=1`). `survey` charts several genes on one frame from
+  their neighbor-joining anchors and writes one file; every niche's elite is stored as
+  newick, so any elite is a real tree offline. `load_survey` rebuilds the namespace, the
+  chart and its metric, and one `EliteArchive` per gene, and records provenance.
+- The theory documentation, retargeted to the elite-archive engine. The theory overview
+  covers illumination search, the survey and its discovery-saturation halt, the likelihood
+  elevation, the metric, the three-anchor chart, the out-of-plane residual, and Shepard
+  rendering. `naming.md` connects phylogenetics and quality-diversity, with a table for the
+  words the two fields share. Each literature mini-review is written from its source.
+- Continuous integration and packaging: GitHub Actions runs the test suite on aarch64 for
+  Python 3.11 to 3.13, deploys the documentation to GitHub Pages, and provides a PyPI release
+  workflow that uses trusted publishing. Coverage is measured with `pytest-cov`;
+  `scripts/coverage.sh` uploads a full local run that includes the host-side device code.
+
+### Changed
+- The project license is BSD 3-Clause (`LICENSE`, and the SPDX `license` field in
+  `pyproject.toml`), in place of the earlier GPL-3.0 declaration. The project reimplements
+  algorithms from the primary literature and includes no GPL code.
+
+### Removed
+- The two superseded survey engines: the one-dimensional field metadynamics engine and the
+  two-dimensional metadynamics surface engine, with their modules, tests, API pages, and
+  demonstration notebooks. The elite-archive survey replaces both. The removed sources and
+  the obsolete theory material are filed in the untracked `attic/`.
 
 ## [0.19.0] - 2026-07-29
 
