@@ -81,6 +81,22 @@ def _s(x) -> str:
     return x.decode("utf-8") if isinstance(x, (bytes, bytearray)) else str(x)
 
 
+def _resolve_runner(device):
+    """Map a device name to its survey engine.
+
+    ``"cuda"`` and ``"gpu"`` select the GPU survey; ``"cpu"`` selects the CPU
+    survey.  An unknown name raises, so a typo never falls through to the CPU
+    engine without notice.
+    """
+    if device in ("cuda", "gpu"):
+        from hifuku.gpu_walk import run_archive_gpu
+        return run_archive_gpu
+    if device == "cpu":
+        from hifuku.archive import run_archive
+        return run_archive
+    raise ValueError(f"unknown device {device!r}; use 'cuda'/'gpu' or 'cpu'")
+
+
 @dataclass
 class ChartSpec:
     """One chart to survey: three anchor labels and the genes to drop onto it.
@@ -210,10 +226,7 @@ class Survey:
         from hifuku.cli import _resolve_model
 
         if runner is None:
-            if device == "cuda":
-                from hifuku.gpu_walk import run_archive_gpu as runner
-            else:
-                from hifuku.archive import run_archive as runner
+            runner = _resolve_runner(device)
 
         tt = TaxonTable()
         labels = list(plan.sequence_alignments)

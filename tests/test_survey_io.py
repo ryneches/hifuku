@@ -149,6 +149,25 @@ def test_cloud_unions_elite_trees_with_provenance():
     assert all(p.tree.n_leaves == 4 for p in pts)   # trees materialize
 
 
+def test_resolve_runner_rejects_unknown_device():
+    from hifuku.survey_io import _resolve_runner
+    with pytest.raises(ValueError):
+        _resolve_runner("gpi")          # a typo must fail loudly, not run on CPU
+
+
+def test_resolve_runner_gpu_aliases_cuda():
+    from hifuku.survey_io import _resolve_runner
+    from hifuku.gpu_walk import run_archive_gpu
+    assert _resolve_runner("gpu") is run_archive_gpu
+    assert _resolve_runner("cuda") is run_archive_gpu
+
+
+def test_resolve_runner_cpu_selects_cpu_engine():
+    from hifuku.survey_io import _resolve_runner
+    from hifuku.archive import run_archive
+    assert _resolve_runner("cpu") is run_archive
+
+
 @pytest.mark.skipif(not (_SYNTH / "geneA.fasta").exists(),
                     reason="synthetic dataset absent")
 def test_run_surveys_pool_on_cpu_engine(tmp_path):
