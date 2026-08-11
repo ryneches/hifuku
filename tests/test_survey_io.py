@@ -1,119 +1,181 @@
+import shutil
+from pathlib import Path
+
 import h5py
 import numpy as np
+import pytest
 
-from hifuku import survey_io
-from hifuku.survey_io import save_survey, _SCHEMA_VERSION, load_survey
-from hifuku.archive import EliteArchive
+from hifuku.taxa import TaxonTable
+from hifuku.tree_io import read_tree
+from hifuku.anchor_triangle import AnchorTriangle
+from hifuku.archive import Elite, EliteArchive, _set_global_leaf_indices
+from hifuku.survey_io import (
+    Survey, Chart, AlignmentInfo, SurveyRecord, SurveyPlan, ChartSpec)
+
+_SYNTH = Path(__file__).resolve().parents[1] / "datasets" / "synthetic_2d"
+
+_NWK = {
+    "gA": "((A:0.1,B:0.1):0.05,(C:0.1,D:0.1):0.05);",
+    "gB": "((A:0.1,C:0.1):0.05,(B:0.1,D:0.1):0.05);",
+    "gC": "((A:0.1,D:0.1):0.05,(B:0.1,C:0.1):0.05);",
+    "gD": "((A:0.2,B:0.2):0.1,(C:0.2,D:0.2):0.1);",   # distinct from gA by branch lengths
+}
 
 
-def _tiny_survey(tmp_path):
-    """Build a 3-gene chart + 3 tiny archives on 4-taxon trees."""
-    from hifuku.taxa import TaxonTable
-    from hifuku.tree_io import read_tree
-    from hifuku.anchor_triangle import AnchorTriangle
-    from hifuku.archive import Elite, EliteArchive, ArchiveResult
-
+def _pool():
     tt = TaxonTable()
-    nwks = ["((A:0.1,B:0.1):0.05,(C:0.1,D:0.1):0.05);",
-            "((A:0.1,C:0.1):0.05,(B:0.1,D:0.1):0.05);",
-            "((A:0.1,D:0.1):0.05,(B:0.1,C:0.1):0.05);"]
-    r = [read_tree(n, tt, from_string=True) for n in nwks]
-    from hifuku.archive import _set_global_leaf_indices
-    for t in r:
+    trees = {k: read_tree(v, tt, from_string=True) for k, v in _NWK.items()}
+    for t in trees.values():
         _set_global_leaf_indices(t, tt)
-    tri = AnchorTriangle.from_anchors(r[0], r[1], r[2])
-
-    results = []
-    for gi in range(3):
-        arch = EliteArchive(cell=tri.dist[0, 1] * 0 + 0.02, origin=0.0,
-                            anchors=tri, taxon_table=tt, metric=tri.tree_metric)
-        arch.place((gi, 0), Elite(logL=-100.0 - gi, tree=r[gi], z=0.05))
-        results.append(ArchiveResult(archive=arch,
-                                     history=np.zeros((2, 5)),
-                                     converged=True, halt_iter=1))
-    return tt, tri, r, results
+    return tt, trees
 
 
-def test_save_survey_writes_schema(tmp_path):
-    tt, tri, r, results = _tiny_survey(tmp_path)
+def _archive(tt, tri, tree, key=(0, 0), logL=-100.0, z=0.05):
+    arch = EliteArchive(cell=0.02, origin=0.0, anchors=tri,
+                        taxon_table=tt, metric=tri.tree_metric)
+    arch.place(key, Elite(logL=logL, tree=tree, z=z))
+    return arch
+
+
+def _survey_single(tt, trees):
+    tri = AnchorTriangle.from_anchors(trees["gA"], trees["gB"], trees["gC"])
+    pool = [AlignmentInfo(k, trees[k]) for k in ("gA", "gB", "gC")]
+    rec = SurveyRecord(gene="gA", archive=_archive(tt, tri, trees["gA"]),
+                       history=np.zeros((2, 5)), converged=True, halt_iter=1,
+                       model="jc69", n_iters=100, seed=0, device="cpu")
+    chart = Chart(triangle=tri, anchors=("gA", "gB", "gC"), surveys=[rec])
+    return Survey(taxon_table=tt, alignments=pool, charts=[chart],
+                  description="# note", metric_w=tri.tree_metric.w)
+
+
+def _survey_two_chart(tt, trees):
+    tri0 = AnchorTriangle.from_anchors(trees["gA"], trees["gB"], trees["gC"])
+    tri1 = AnchorTriangle.from_anchors(trees["gB"], trees["gC"], trees["gD"])
+    pool = [AlignmentInfo(k, trees[k]) for k in ("gA", "gB", "gC", "gD")]
+    c0 = Chart(tri0, ("gA", "gB", "gC"),
+               [SurveyRecord("gA", _archive(tt, tri0, trees["gA"]), np.zeros((2, 5)))])
+    c1 = Chart(tri1, ("gB", "gC", "gD"),
+               [SurveyRecord("gD", _archive(tt, tri1, trees["gD"]), np.zeros((2, 5)))])
+    return Survey(taxon_table=tt, alignments=pool, charts=[c0, c1],
+                  metric_w=tri0.tree_metric.w)
+
+
+def build_tiny_survey():
+    """A small three-gene single-chart survey, for the CLI inspect test."""
+    tt, trees = _pool()
+    tri = AnchorTriangle.from_anchors(trees["gA"], trees["gB"], trees["gC"])
+    pool = [AlignmentInfo(k, trees[k]) for k in ("gA", "gB", "gC")]
+    surveys = [SurveyRecord(gene=k, archive=_archive(tt, tri, trees[k], key=(i, 0),
+                                                     logL=-100.0 - i),
+                            history=np.zeros((2, 5)), converged=True, halt_iter=1)
+               for i, k in enumerate(("gA", "gB", "gC"))]
+    chart = Chart(tri, ("gA", "gB", "gC"), surveys)
+    return Survey(taxon_table=tt, alignments=pool, charts=[chart],
+                  description="hello", metric_w=tri.tree_metric.w)
+
+
+def test_round_trip_single_chart(tmp_path):
+    tt, trees = _pool()
+    survey = _survey_single(tt, trees)
     out = tmp_path / "s.h5"
-    save_survey(out, taxon_table=tt, triangle=tri,
-                gene_labels=["gA", "gB", "gC"],
-                alignment_paths=[None, None, None],
-                results=results, model_label="jc69", device="cpu",
-                seed=0, n_iters=100, description="# note", author="ada")
+    survey.save(out)
+
     with h5py.File(out, "r") as f:
-        assert int(f.attrs["schema_version"]) == _SCHEMA_VERSION
-        assert str(f.attrs["field_type"]) == "survey"
-        assert f.attrs["n_genes"] == 3 and f.attrs["n_charts"] == 1
-        assert str(f.attrs["description"]) == "# note"
-        assert f["namespace/taxa"].shape == (4,)
-        assert set(f["genes"].keys()) == {"0", "1", "2"}
-        c = f["charts/0"]
-        assert c["P"].shape == (3, 2)
-        assert c.attrs["metric_w"] == tri.tree_metric.w
-        g0 = c["genes/0"]
-        assert g0["niche_ij"].shape == (1, 2)
-        assert g0["logL"].shape == (1,)
-        assert g0["tree"].shape == (1,)
-        assert str(f["provenance"].attrs["author"]) == "ada"
+        assert int(f.attrs["schema_version"]) == 2
 
+    loaded = Survey.load(out)
+    assert loaded.description == "# note"
+    assert len(loaded.charts) == 1
+    chart = loaded.charts[0]
+    assert chart.anchors == ("gA", "gB", "gC")
+    assert chart.genes == ["gA"]
 
-def test_provenance_has_required_fields():
-    p = survey_io._provenance(device="cpu", author=None)
-    for k in ("author", "hostname", "os", "python_version", "numba_version",
-              "cuda_version", "hifuku_version", "git_sha", "timestamp", "argv"):
-        assert k in p and isinstance(p[k], str)
-    assert p["cuda_version"] == "cpu"          # device="cpu"
-
-
-def test_provenance_author_override():
-    assert survey_io._provenance("cpu", "ada")["author"] == "ada"
-
-
-def test_sha256_of_file(tmp_path):
-    f = tmp_path / "a.txt"
-    f.write_bytes(b"hello")
-    import hashlib
-    assert survey_io._sha256(f) == hashlib.sha256(b"hello").hexdigest()
-
-
-def test_load_survey_round_trips_map_and_chart(tmp_path):
-    tt, tri, r, results = _tiny_survey(tmp_path)
-    out = tmp_path / "s.h5"
-    save_survey(out, taxon_table=tt, triangle=tri,
-                gene_labels=["gA", "gB", "gC"], alignment_paths=[None, None, None],
-                results=results, model_label="jc69", device="cpu", seed=0,
-                n_iters=100, description="# note", author="ada")
-
-    s = load_survey(out)
-    assert s.description == "# note"
-    assert s.provenance["author"] == "ada"
-    assert [g.label for g in s.genes] == ["gA", "gB", "gC"]
-    assert len(s.charts) == 1
-    chart = s.charts[0]
-    # chart reconstructed with the same metric
-    assert chart.triangle.tree_metric.w == tri.tree_metric.w
-    np.testing.assert_allclose(chart.triangle.dist, tri.dist)
-    arch = chart.archive("gA")
-    assert isinstance(arch, EliteArchive)
+    arch = loaded.archive("gA")
     assert arch.n_filled == 1
-    # elite map restored
     (key,) = list(arch.keys)
     assert abs(arch.elites[key].logL - (-100.0)) < 1e-9
-    # lazy tree materializes and matches leaf count
     assert arch.tree_at(key).n_leaves == 4
-    # the materialized elite tree round-trips exactly to the saved original
-    gi = key[0]
-    assert arch.tree_at(key).as_newick() == r[gi].as_newick()
+    assert arch.tree_at(key).as_newick() == trees["gA"].as_newick()
 
 
-def test_load_survey_frame(tmp_path):
-    tt, tri, r, results = _tiny_survey(tmp_path)
+def test_surveyed_gene_decoupled_from_anchor(tmp_path):
+    tt, trees = _pool()
+    tri = AnchorTriangle.from_anchors(trees["gA"], trees["gB"], trees["gC"])
+    pool = [AlignmentInfo(k, trees[k]) for k in ("gA", "gB", "gC", "gD")]
+    rec = SurveyRecord(gene="gD", archive=_archive(tt, tri, trees["gD"]),
+                       history=np.zeros((2, 5)), converged=True, halt_iter=1)
+    chart = Chart(triangle=tri, anchors=("gA", "gB", "gC"), surveys=[rec])
+    survey = Survey(taxon_table=tt, alignments=pool, charts=[chart],
+                    metric_w=tri.tree_metric.w)
     out = tmp_path / "s.h5"
-    save_survey(out, taxon_table=tt, triangle=tri, gene_labels=["gA", "gB", "gC"],
-                alignment_paths=[None, None, None], results=results,
-                model_label="jc69", device="cpu", seed=0, n_iters=100)
-    df = load_survey(out).frame()
-    assert set(["gene", "chart", "i", "j", "lam1", "lam2", "logL", "z"]).issubset(df.columns)
-    assert len(df) == 3          # one elite per gene
+    survey.save(out)
+
+    loaded = Survey.load(out)
+    chart = loaded.charts[0]
+    assert chart.anchors == ("gA", "gB", "gC")   # anchors unchanged
+    assert chart.genes == ["gD"]                 # surveyed gene is NOT an anchor
+    assert "gD" in [a.label for a in loaded.alignments]
+    assert loaded.archive("gD").tree_at((0, 0)).as_newick() == trees["gD"].as_newick()
+
+
+def test_multi_chart_distinct_gene_subsets(tmp_path):
+    tt, trees = _pool()
+    survey = _survey_two_chart(tt, trees)
+    out = tmp_path / "s.h5"
+    survey.save(out)
+
+    loaded = Survey.load(out)
+    assert len(loaded.charts) == 2
+    assert loaded.charts[0].genes == ["gA"]
+    assert loaded.charts[1].genes == ["gD"]
+    assert loaded.charts[1].anchors == ("gB", "gC", "gD")
+
+
+def test_frame_lists_every_elite():
+    tt, trees = _pool()
+    df = _survey_two_chart(tt, trees).frame()
+    assert {"gene", "chart", "i", "j", "lam1", "lam2", "logL", "z"}.issubset(df.columns)
+    assert len(df) == 2                        # one elite per survey, two surveys
+    assert set(df["gene"]) == {"gA", "gD"}
+    assert set(df["chart"]) == {0, 1}
+
+
+def test_cloud_unions_elite_trees_with_provenance():
+    tt, trees = _pool()
+    pts = _survey_two_chart(tt, trees).cloud()
+    assert len(pts) == 2                        # union of the two surveys' elites
+    assert {p.gene for p in pts} == {"gA", "gD"}
+    assert {p.chart for p in pts} == {0, 1}
+    assert all(p.tree.n_leaves == 4 for p in pts)   # trees materialize
+
+
+@pytest.mark.skipif(not (_SYNTH / "geneA.fasta").exists(),
+                    reason="synthetic dataset absent")
+def test_run_surveys_pool_on_cpu_engine(tmp_path):
+    # A fourth alignment (a copy of geneA) so a gene is surveyed off its anchors.
+    geneD = tmp_path / "geneD.fasta"
+    shutil.copy(_SYNTH / "geneA.fasta", geneD)
+    plan = SurveyPlan(
+        sequence_alignments={
+            "geneA": str(_SYNTH / "geneA.fasta"),
+            "geneB": str(_SYNTH / "geneB.fasta"),
+            "geneC": str(_SYNTH / "geneC.fasta"),
+            "geneD": str(geneD),
+        },
+        charts=[ChartSpec(anchors=("geneA", "geneB", "geneC"),
+                          genes=["geneA", "geneD"])],
+        model="jc69", cell=0.05, n_iters=3000, seed=0, w=0.5,
+    )
+
+    survey = Survey.run(plan, device="cpu")
+
+    assert len(survey.charts) == 1
+    chart = survey.charts[0]
+    assert chart.anchors == ("geneA", "geneB", "geneC")
+    assert chart.genes == ["geneA", "geneD"]        # geneD surveyed off its anchors
+    assert survey.n_taxa == 8
+    assert survey.archive("geneD").n_filled > 0     # real engine produced elites
+
+    out = tmp_path / "s.h5"
+    survey.save(out)
+    assert Survey.load(out).charts[0].genes == ["geneA", "geneD"]

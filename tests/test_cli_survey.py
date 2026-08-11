@@ -16,11 +16,12 @@ def test_survey_writes_loadable_file(tmp_path):
           "--device", "cpu", "--model", "jc69", "--seed", "0",
           "--n-iters", "3000", "--description", "smoke", "--author", "t"])
     assert out.exists()
-    from hifuku.survey_io import load_survey
-    s = load_survey(out)
-    assert len(s.genes) == 3 and len(s.charts) == 1
+    from hifuku.survey_io import Survey
+    s = Survey.load(out)
+    assert len(s.alignments) == 3 and len(s.charts) == 1
     assert s.description == "smoke"
-    assert all(c.archive(g.label).n_filled > 0 for c in s.charts for g in s.genes)
+    chart = s.charts[0]
+    assert all(chart.archive(g).n_filled > 0 for g in chart.genes)
 
 
 def test_survey_requires_three_alignments(tmp_path, capsys):
@@ -30,14 +31,10 @@ def test_survey_requires_three_alignments(tmp_path, capsys):
 
 
 def test_inspect_prints_summary(tmp_path, capsys):
-    from tests.test_survey_io import _tiny_survey
-    from hifuku.survey_io import save_survey
-    tt, tri, r, results = _tiny_survey(tmp_path)
+    from tests.test_survey_io import build_tiny_survey
+    survey = build_tiny_survey()
     out = tmp_path / "s.h5"
-    save_survey(out, taxon_table=tt, triangle=tri, gene_labels=["gA", "gB", "gC"],
-                alignment_paths=[None, None, None], results=results,
-                model_label="jc69", device="cpu", seed=0, n_iters=100,
-                description="hello", author="ada")
+    survey.save(out, device="cpu", author="ada")
     main(["inspect", str(out)])
     text = capsys.readouterr().out
     assert "hello" in text and "gA" in text and "author" in text.lower()

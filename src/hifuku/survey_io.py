@@ -1,7 +1,13 @@
-"""Read and write elite-archive survey files (HDF5) and their containers.
+"""Read and write elite-archive survey files (HDF5) and their container.
 
-The file is self-contained: it stores every niche's elite tree, the chart and
-its metric, the shared taxon namespace, and provenance.  See PLAN_SURVEY_IO.md.
+A survey bundles one shared taxon namespace, a pool of sequence alignments (each
+with its NJ tree), and a set of charts.  Each chart is an anchor triangle plus the
+per-gene elite archives surveyed on it.  A surveyed gene is independent of the
+chart's anchors: a gene may be surveyed on a chart it is not a vertex of.
+
+The file is self-contained (schema v2): namespace, alignment pool, the charts and
+their surveys with every niche's elite tree, and provenance.  See
+PLAN_SURVEY_IO.md.
 """
 from __future__ import annotations
 
@@ -12,13 +18,13 @@ import platform
 import socket
 import subprocess
 import sys
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 import h5py
 import numpy as np
 
-_SCHEMA_VERSION = 1
+_SCHEMA_VERSION = 2
 _FIELD_TYPE = "survey"
 _STR_DTYPE = h5py.string_dtype(encoding="utf-8")
 
@@ -70,148 +76,197 @@ def _provenance(device: str, author: str | None) -> dict:
     }
 
 
-def save_survey(path, *, taxon_table, triangle, gene_labels, alignment_paths,
-                results, model_label, device, seed, n_iters,
-                description="", author=None) -> None:
-    """Write a survey file: namespace, genes, anchor graph, one chart, the
-    per-gene archives (with elite newick trees), and provenance.
-
-    ``results`` is one ``ArchiveResult`` per gene, aligned with ``gene_labels``.
-    """
-    n_genes = len(gene_labels)
-    m = triangle.tree_metric
-    with h5py.File(path, "w") as f:
-        f.attrs["schema_version"] = _SCHEMA_VERSION
-        f.attrs["field_type"] = _FIELD_TYPE
-        f.attrs["metric"] = "normalized_branch_score"
-        f.attrs["seed"] = seed
-        f.attrs["n_genes"] = n_genes
-        f.attrs["n_charts"] = 1
-        f.attrs["created"] = datetime.datetime.now(datetime.timezone.utc).isoformat()
-        f.attrs["description"] = description
-
-        f.create_dataset("namespace/taxa",
-                         data=np.array(taxon_table.labels, dtype=object),
-                         dtype=_STR_DTYPE)
-
-        anchors = (triangle.r1, triangle.r2, triangle.r3)
-        for i, (label, apath) in enumerate(zip(gene_labels, alignment_paths)):
-            g = f.create_group(f"genes/{i}")
-            g.attrs["label"] = label
-            g.attrs["alignment_path"] = str(apath) if apath else ""
-            g.attrs["alignment_sha256"] = _sha256(apath) if apath else ""
-            g.create_dataset("nj_newick", data=anchors[i].as_newick(),
-                             dtype=_STR_DTYPE)
-
-        ag = f.create_group("anchor_graph")
-        ag.attrs["anchor_gene_indices"] = np.arange(3, dtype=np.int32)
-        ag.create_dataset("dist", data=triangle.dist.astype(np.float64))
-        ag.create_dataset("qual", data=triangle.qual.astype(np.float64))
-
-        c = f.create_group("charts/0")
-        c.attrs["anchor_gene_indices"] = np.arange(3, dtype=np.int32)
-        c.attrs["metric_w"] = float(m.w)
-        c.attrs["c_ref"] = float(m.c_ref)
-        c.attrs["r_ref"] = float(m.r_ref)
-        c.attrs["cell"] = float(results[0].archive.cell)
-        c.attrs["origin"] = float(results[0].archive.origin)
-        from hifuku.anchor_triangle import triangle_quality
-        Q, _, _ = triangle_quality(triangle.P1, triangle.P2, triangle.P3)
-        c.attrs["Q"] = float(Q)
-        c.create_dataset("P", data=np.stack(
-            [triangle.P1, triangle.P2, triangle.P3]).astype(np.float64))
-
-        for k, res in enumerate(results):
-            arch = res.archive
-            gk = c.create_group(f"genes/{k}")
-            keys = list(arch.keys)
-            gk.attrs["gene_index"] = k
-            gk.attrs["n_filled"] = arch.n_filled
-            gk.attrs["best_logL"] = arch.best_logL()
-            gk.attrs["converged"] = int(res.converged)
-            gk.attrs["halt_iter"] = int(res.halt_iter)
-            gk.attrs["device"] = device
-            gk.attrs["model"] = model_label
-            gk.attrs["n_iters"] = int(n_iters)
-            gk.attrs["seed"] = int(seed)
-            niche = np.array(keys, dtype=np.int32).reshape(-1, 2)
-            logL = np.array([arch.elites[key].logL for key in keys], dtype=np.float64)
-            z = np.array([arch.elites[key].z for key in keys], dtype=np.float64)
-            newick = np.array([arch.tree_at(key).as_newick() for key in keys],
-                              dtype=object)
-            gk.create_dataset("niche_ij", data=niche)
-            gk.create_dataset("logL", data=logL)
-            gk.create_dataset("z", data=z)
-            gk.create_dataset("tree", data=newick, dtype=_STR_DTYPE,
-                              compression="gzip")
-            gk.create_dataset("history", data=res.history.astype(np.float64))
-
-        prov = f.create_group("provenance")
-        for key, val in _provenance(device, author).items():
-            prov.attrs[key] = val
-        rows = [[str(p) if p else "", _sha256(p) if p else ""]
-                for p in alignment_paths]
-        prov.create_dataset("inputs", data=np.array(rows, dtype=object),
-                            dtype=_STR_DTYPE)
-
-
 def _s(x) -> str:
     """Convert bytes to string; pass through str."""
     return x.decode("utf-8") if isinstance(x, (bytes, bytearray)) else str(x)
 
 
 @dataclass
-class GeneInfo:
-    """One gene in a survey: label, NJ tree, and alignment metadata."""
+class ChartSpec:
+    """One chart to survey: three anchor labels and the genes to drop onto it.
+
+    ``genes`` may include labels that are not among ``anchors``: a gene can be
+    surveyed on a chart it is not a vertex of.
+    """
+
+    anchors: tuple
+    genes: list
+
+
+@dataclass
+class SurveyPlan:
+    """A declarative survey collection: the alignment pool, the charts, and the
+    shared run parameters.  Consumed by :meth:`Survey.run`."""
+
+    sequence_alignments: dict          # label -> alignment path
+    charts: list                       # list[ChartSpec]
+    model: str = "LG"
+    cell: float = 0.02
+    n_iters: int = 1_000_000
+    seed: int = 0
+    w: float = 0.5
+
+
+@dataclass
+class CloudPoint:
+    """One elite tree in the survey cloud, with its provenance."""
+
+    tree: object                    # HifukuTree (materialized)
+    gene: str
+    chart: int
+    key: tuple
+    logL: float
+    z: float
+
+
+@dataclass
+class AlignmentInfo:
+    """One member of a survey's alignment pool: a label, its NJ tree, and the
+    alignment file it came from."""
 
     label: str
-    nj_tree: object            # HifukuTree
-    alignment_path: str
-    alignment_sha256: str
+    nj_tree: object                 # HifukuTree
+    alignment_path: str = ""
+    alignment_sha256: str = ""
+
+
+@dataclass
+class SurveyRecord:
+    """One gene surveyed on one chart: the elite archive and the run's metadata.
+
+    ``gene`` is the surveyed alignment's label, independent of the chart anchors.
+    """
+
+    gene: str
+    archive: object                 # EliteArchive
+    history: np.ndarray = field(default_factory=lambda: np.zeros((0, 5)))
+    converged: bool = False
+    halt_iter: int = -1
+    model: str = ""
+    n_iters: int = 0
+    seed: int = 0
+    device: str = "cpu"
 
 
 class Chart:
-    """One reconstructed chart: its AnchorTriangle and per-gene archives."""
+    """One chart: its ``AnchorTriangle``, the three anchor labels, and the surveys
+    (one per surveyed gene) run on it."""
 
-    def __init__(self, triangle, archives, labels, meta):
+    def __init__(self, triangle, anchors, surveys):
         self.triangle = triangle
-        self._archives = archives          # list[EliteArchive], gene order
-        self._labels = labels              # list[str], gene order
-        self._meta = meta                  # list[dict], gene order
+        self.anchors = tuple(anchors)          # three alignment labels
+        self.surveys = list(surveys)           # list[SurveyRecord]
+        self._by_gene = {r.gene: r for r in self.surveys}
+
+    @property
+    def genes(self):
+        """Surveyed gene labels, in survey order."""
+        return [r.gene for r in self.surveys]
 
     def archive(self, gene):
-        """EliteArchive for a gene by label or integer index."""
-        if isinstance(gene, int):
-            return self._archives[gene]
-        return self._archives[self._labels.index(gene)]
+        """EliteArchive for a surveyed gene by label."""
+        return self._by_gene[gene].archive
 
-    def gene_meta(self, gene):
-        """``{"converged": bool, "halt_iter": int}`` for a gene by label or index."""
-        if isinstance(gene, int):
-            return self._meta[gene]
-        return self._meta[self._labels.index(gene)]
+    def record(self, gene):
+        """SurveyRecord for a surveyed gene by label."""
+        return self._by_gene[gene]
 
 
 class Survey:
-    """A loaded survey: genes, charts, provenance, and a tidy frame."""
+    """A survey: a shared taxon namespace, an alignment pool, and charts.
 
-    def __init__(self, description, provenance, genes, charts, n_taxa):
+    Construct one directly, or with :meth:`run`.  ``save`` and ``load`` are a
+    plain, predictable round trip; they always do the same thing and hold no
+    resume or caching logic (that lives in the caller).
+    """
+
+    def __init__(self, taxon_table, alignments, charts, *, description="",
+                 metric_w=0.5, provenance=None):
+        self.taxon_table = taxon_table
+        self.alignments = list(alignments)     # list[AlignmentInfo], the pool
+        self.charts = list(charts)             # list[Chart]
         self.description = description
-        self.provenance = provenance
-        self.genes = genes                 # list[GeneInfo]
-        self.charts = charts               # list[Chart]
-        self.n_taxa = n_taxa                # global namespace size
+        self.metric_w = metric_w
+        self.provenance = provenance or {}
+        self._by_label = {a.label: a for a in self.alignments}
+
+    @property
+    def n_taxa(self):
+        return len(self.taxon_table)
+
+    @classmethod
+    def run(cls, plan, *, device="gpu", runner=None, description="") -> "Survey":
+        """Run every (chart, gene) survey in ``plan`` and return the Survey.
+
+        Builds one shared namespace and an NJ tree per alignment, an
+        ``AnchorTriangle`` per chart, then dispatches the engine for each gene on
+        each chart.  ``runner`` defaults to the CPU or GPU survey per ``device``;
+        inject one to exercise the orchestration without the engine.
+        """
+        from hifuku.taxa import TaxonTable
+        from hifuku.alignment import load_alignment, peek_seq_type
+        from hifuku.nj import nj_tree
+        from hifuku.anchor_triangle import AnchorTriangle
+        from hifuku.cli import _resolve_model
+
+        if runner is None:
+            if device == "cuda":
+                from hifuku.gpu_walk import run_archive_gpu as runner
+            else:
+                from hifuku.archive import run_archive as runner
+
+        tt = TaxonTable()
+        labels = list(plan.sequence_alignments)
+        paths = {l: plan.sequence_alignments[l] for l in labels}
+        alns = {l: load_alignment(str(paths[l]), tt) for l in labels}
+        model, model_label = _resolve_model(
+            plan.model, peek_seq_type(str(paths[labels[0]])))
+        njs = {l: nj_tree(alns[l], tt) for l in labels}
+        alignments = [AlignmentInfo(l, njs[l], str(paths[l]), _sha256(paths[l]))
+                      for l in labels]
+
+        charts = []
+        for spec in plan.charts:
+            r = [njs[a] for a in spec.anchors]
+            tri = AnchorTriangle.from_anchors(r[0], r[1], r[2], w=plan.w)
+            surveys = []
+            for gene in spec.genes:
+                res = runner(r[0], r[1], r[2], alns[gene], model, [njs[gene]],
+                             tri, tt, cell=plan.cell, seed=plan.seed,
+                             n_iters=plan.n_iters)
+                surveys.append(SurveyRecord(
+                    gene=gene, archive=res.archive, history=res.history,
+                    converged=res.converged, halt_iter=res.halt_iter,
+                    model=model_label, n_iters=plan.n_iters, seed=plan.seed,
+                    device=device))
+            charts.append(Chart(triangle=tri, anchors=spec.anchors,
+                                surveys=surveys))
+
+        return cls(taxon_table=tt, alignments=alignments, charts=charts,
+                   description=description, metric_w=plan.w)
+
+    def alignment(self, label):
+        """AlignmentInfo for a pool label."""
+        return self._by_label[label]
+
+    def archive(self, gene, chart=0):
+        """EliteArchive for a surveyed gene on a chart (index or Chart)."""
+        c = chart if isinstance(chart, Chart) else self.charts[chart]
+        return c.archive(gene)
 
     def frame(self, backend="pandas"):
-        """Tidy frame of all elite niches across all genes and charts."""
+        """Tidy frame of every elite niche across all charts and surveys.
+
+        Columns: ``gene, chart, i, j, lam1, lam2, logL, z``.
+        """
         rows = []
         for ci, chart in enumerate(self.charts):
-            for gi, gene in enumerate(self.genes):
-                arch = chart._archives[gi]
+            for rec in chart.surveys:
+                arch = rec.archive
                 for key in arch.keys:
                     lam1, lam2 = arch.niche_center(key)
                     e = arch.elites[key]
-                    rows.append((gene.label, ci, key[0], key[1],
+                    rows.append((rec.gene, ci, key[0], key[1],
                                  lam1, lam2, e.logL, e.z))
         cols = ["gene", "chart", "i", "j", "lam1", "lam2", "logL", "z"]
         if backend == "polars":
@@ -220,72 +275,174 @@ class Survey:
         import pandas as pd
         return pd.DataFrame(rows, columns=cols)
 
+    def cloud(self):
+        """Union of every elite tree across all charts, each with ``(gene, chart)``
+        provenance.  Returns a list of :class:`CloudPoint`."""
+        pts = []
+        for ci, chart in enumerate(self.charts):
+            for rec in chart.surveys:
+                arch = rec.archive
+                for key in arch.keys:
+                    e = arch.elites[key]
+                    pts.append(CloudPoint(tree=arch.tree_at(key), gene=rec.gene,
+                                          chart=ci, key=key, logL=e.logL, z=e.z))
+        return pts
 
-def load_survey(path) -> Survey:
-    """Reconstruct a Survey from a survey HDF5 file (schema v1)."""
-    from hifuku.taxa import TaxonTable
-    from hifuku.tree_io import read_tree
-    from hifuku.anchor_triangle import AnchorTriangle, CBSMetric
-    from hifuku.archive import Elite, EliteArchive, _set_global_leaf_indices
+    def save(self, path, *, device="cpu", author=None) -> None:
+        """Write the survey to a schema-v2 HDF5 file."""
+        from hifuku.anchor_triangle import triangle_quality
 
-    with h5py.File(path, "r") as f:
-        if int(f.attrs.get("schema_version", 0)) != _SCHEMA_VERSION:
-            raise ValueError(f"unsupported schema_version in {path}")
-        description = _s(f.attrs.get("description", ""))
-        provenance = {k: _s(v) for k, v in f["provenance"].attrs.items()}
+        label_to_idx = {a.label: i for i, a in enumerate(self.alignments)}
+        with h5py.File(path, "w") as f:
+            f.attrs["schema_version"] = _SCHEMA_VERSION
+            f.attrs["field_type"] = _FIELD_TYPE
+            f.attrs["metric"] = "normalized_branch_score"
+            f.attrs["metric_w"] = float(self.metric_w)
+            f.attrs["n_alignments"] = len(self.alignments)
+            f.attrs["n_charts"] = len(self.charts)
+            f.attrs["created"] = datetime.datetime.now(
+                datetime.timezone.utc).isoformat()
+            f.attrs["description"] = self.description
 
-        taxa_labels = f["namespace/taxa"][:]
-        n_taxa = len(taxa_labels)
-        tt = TaxonTable()
-        for label in taxa_labels:
-            tt.require(_s(label))
+            f.create_dataset("namespace/taxa",
+                             data=np.array(self.taxon_table.labels, dtype=object),
+                             dtype=_STR_DTYPE)
 
-        genes = []
-        gene_labels = []
-        for i in range(int(f.attrs["n_genes"])):
-            g = f[f"genes/{i}"]
-            nj = read_tree(_s(g["nj_newick"][()]), tt, from_string=True)
-            _set_global_leaf_indices(nj, tt)
-            label = _s(g.attrs["label"])
-            gene_labels.append(label)
-            genes.append(GeneInfo(label, nj, _s(g.attrs["alignment_path"]),
-                                  _s(g.attrs["alignment_sha256"])))
+            for i, a in enumerate(self.alignments):
+                g = f.create_group(f"sequence_alignments/{i}")
+                g.attrs["label"] = a.label
+                g.attrs["alignment_path"] = str(a.alignment_path or "")
+                g.attrs["alignment_sha256"] = a.alignment_sha256 or ""
+                g.create_dataset("nj_newick", data=a.nj_tree.as_newick(),
+                                 dtype=_STR_DTYPE)
 
-        charts = []
-        for ci in range(int(f.attrs["n_charts"])):
-            c = f[f"charts/{ci}"]
-            idx = np.asarray(c.attrs["anchor_gene_indices"])
-            r = [genes[int(j)].nj_tree for j in idx]
-            metric = CBSMetric(w=float(c.attrs["metric_w"]),
-                               c_ref=float(c.attrs["c_ref"]),
-                               r_ref=float(c.attrs["r_ref"]))
-            P = c["P"][:]
-            tri = AnchorTriangle(P1=P[0], P2=P[1], P3=P[2],
-                                 r1=r[0], r2=r[1], r3=r[2],
-                                 dist=f["anchor_graph/dist"][:],
-                                 qual=f["anchor_graph/qual"][:],
-                                 metric=metric)
-            cell = float(c.attrs["cell"])
-            origin = float(c.attrs["origin"])
-            archives = []
-            meta = []
-            for k in range(len(gene_labels)):
-                gk = c[f"genes/{k}"]
-                niche = gk["niche_ij"][:]
-                logL = gk["logL"][:]
-                z = gk["z"][:]
-                newick = gk["tree"][:]
-                src = {}
-                arch = EliteArchive(cell=cell, origin=origin, anchors=tri,
-                                    taxon_table=tt, metric=metric, tree_source=src)
-                for row in range(niche.shape[0]):
-                    key = (int(niche[row, 0]), int(niche[row, 1]))
-                    arch.elites[key] = Elite(float(logL[row]), None, float(z[row]))
-                    arch.keys.append(key)
-                    src[key] = _s(newick[row])
-                archives.append(arch)
-                meta.append({"converged": bool(gk.attrs["converged"]),
-                            "halt_iter": int(gk.attrs["halt_iter"])})
-            charts.append(Chart(tri, archives, gene_labels, meta))
+            for ci, chart in enumerate(self.charts):
+                tri = chart.triangle
+                m = tri.tree_metric
+                c = f.create_group(f"charts/{ci}")
+                c.attrs["anchor_alignment_indices"] = np.array(
+                    [label_to_idx[l] for l in chart.anchors], dtype=np.int32)
+                c.attrs["metric_w"] = float(m.w)
+                c.attrs["c_ref"] = float(m.c_ref)
+                c.attrs["r_ref"] = float(m.r_ref)
+                arch0 = chart.surveys[0].archive
+                c.attrs["cell"] = float(arch0.cell)
+                c.attrs["origin"] = float(arch0.origin)
+                Q, _, _ = triangle_quality(tri.P1, tri.P2, tri.P3)
+                c.attrs["Q"] = float(Q)
+                c.create_dataset("P", data=np.stack(
+                    [tri.P1, tri.P2, tri.P3]).astype(np.float64))
+                c.create_dataset("dist", data=tri.dist.astype(np.float64))
+                c.create_dataset("qual", data=tri.qual.astype(np.float64))
 
-    return Survey(description, provenance, genes, charts, n_taxa)
+                for si, rec in enumerate(chart.surveys):
+                    arch = rec.archive
+                    keys = list(arch.keys)
+                    s = c.create_group(f"surveys/{si}")
+                    s.attrs["alignment_index"] = label_to_idx[rec.gene]
+                    s.attrs["gene"] = rec.gene
+                    s.attrs["n_filled"] = arch.n_filled
+                    s.attrs["best_logL"] = arch.best_logL()
+                    s.attrs["converged"] = int(rec.converged)
+                    s.attrs["halt_iter"] = int(rec.halt_iter)
+                    s.attrs["device"] = rec.device
+                    s.attrs["model"] = rec.model
+                    s.attrs["n_iters"] = int(rec.n_iters)
+                    s.attrs["seed"] = int(rec.seed)
+                    niche = np.array(keys, dtype=np.int32).reshape(-1, 2)
+                    logL = np.array([arch.elites[k].logL for k in keys],
+                                    dtype=np.float64)
+                    z = np.array([arch.elites[k].z for k in keys],
+                                 dtype=np.float64)
+                    newick = np.array([arch.tree_at(k).as_newick() for k in keys],
+                                      dtype=object)
+                    s.create_dataset("niche_ij", data=niche)
+                    s.create_dataset("logL", data=logL)
+                    s.create_dataset("z", data=z)
+                    s.create_dataset("tree", data=newick, dtype=_STR_DTYPE,
+                                     compression="gzip")
+                    s.create_dataset("history",
+                                     data=rec.history.astype(np.float64))
+
+            prov = f.create_group("provenance")
+            for key, val in _provenance(device, author).items():
+                prov.attrs[key] = val
+
+    @classmethod
+    def load(cls, path) -> "Survey":
+        """Reconstruct a Survey from a schema-v2 file (inverse of :meth:`save`)."""
+        from hifuku.taxa import TaxonTable
+        from hifuku.tree_io import read_tree
+        from hifuku.anchor_triangle import AnchorTriangle, CBSMetric
+        from hifuku.archive import Elite, EliteArchive, _set_global_leaf_indices
+
+        with h5py.File(path, "r") as f:
+            if int(f.attrs.get("schema_version", 0)) != _SCHEMA_VERSION:
+                raise ValueError(f"unsupported schema_version in {path}")
+            description = _s(f.attrs.get("description", ""))
+            metric_w = float(f.attrs["metric_w"])
+            provenance = {k: _s(v) for k, v in f["provenance"].attrs.items()}
+
+            tt = TaxonTable()
+            for label in f["namespace/taxa"][:]:
+                tt.require(_s(label))
+
+            alignments = []
+            for i in range(int(f.attrs["n_alignments"])):
+                g = f[f"sequence_alignments/{i}"]
+                nj = read_tree(_s(g["nj_newick"][()]), tt, from_string=True)
+                _set_global_leaf_indices(nj, tt)
+                alignments.append(AlignmentInfo(
+                    _s(g.attrs["label"]), nj,
+                    _s(g.attrs["alignment_path"]),
+                    _s(g.attrs["alignment_sha256"])))
+
+            charts = []
+            for ci in range(int(f.attrs["n_charts"])):
+                c = f[f"charts/{ci}"]
+                aidx = np.asarray(c.attrs["anchor_alignment_indices"])
+                anchors = tuple(alignments[int(j)].label for j in aidx)
+                r = [alignments[int(j)].nj_tree for j in aidx]
+                metric = CBSMetric(w=float(c.attrs["metric_w"]),
+                                   c_ref=float(c.attrs["c_ref"]),
+                                   r_ref=float(c.attrs["r_ref"]))
+                P = c["P"][:]
+                tri = AnchorTriangle(P1=P[0], P2=P[1], P3=P[2],
+                                     r1=r[0], r2=r[1], r3=r[2],
+                                     dist=c["dist"][:], qual=c["qual"][:],
+                                     metric=metric)
+                cell = float(c.attrs["cell"])
+                origin = float(c.attrs["origin"])
+                surveys = []
+                sgroup = c["surveys"]
+                for si in range(len(sgroup)):
+                    s = sgroup[str(si)]
+                    niche = s["niche_ij"][:]
+                    logL = s["logL"][:]
+                    z = s["z"][:]
+                    newick = s["tree"][:]
+                    src = {}
+                    arch = EliteArchive(cell=cell, origin=origin, anchors=tri,
+                                        taxon_table=tt, metric=metric,
+                                        tree_source=src)
+                    for row in range(niche.shape[0]):
+                        key = (int(niche[row, 0]), int(niche[row, 1]))
+                        arch.elites[key] = Elite(float(logL[row]), None,
+                                                 float(z[row]))
+                        arch.keys.append(key)
+                        src[key] = _s(newick[row])
+                    surveys.append(SurveyRecord(
+                        gene=_s(s.attrs["gene"]), archive=arch,
+                        history=s["history"][:],
+                        converged=bool(s.attrs["converged"]),
+                        halt_iter=int(s.attrs["halt_iter"]),
+                        model=_s(s.attrs["model"]),
+                        n_iters=int(s.attrs["n_iters"]),
+                        seed=int(s.attrs["seed"]),
+                        device=_s(s.attrs["device"])))
+                charts.append(Chart(triangle=tri, anchors=anchors,
+                                    surveys=surveys))
+
+        return cls(taxon_table=tt, alignments=alignments, charts=charts,
+                   description=description, metric_w=metric_w,
+                   provenance=provenance)

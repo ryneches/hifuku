@@ -25,30 +25,30 @@ def _resolve_model(name, seq_type):
 def _cmd_inspect(args):
     """Execute the inspect command: print a summary of a survey file."""
     from hifuku.anchor_triangle import triangle_quality
-    from hifuku.survey_io import load_survey
-    s = load_survey(args.file)
+    from hifuku.survey_io import Survey
+    s = Survey.load(args.file)
     print(f"description: {s.description or '(none)'}")
     print("provenance:")
     for k in ("author", "hostname", "os", "python_version", "numba_version",
               "cuda_version", "hifuku_version", "git_sha", "timestamp"):
         print(f"  {k}: {s.provenance.get(k, '')}")
     print(f"namespace: {s.n_taxa} taxa")
-    print("genes:")
-    for g in s.genes:
-        print(f"  {g.label}: {g.alignment_path or '(no path)'}  "
-              f"taxa-present={g.nj_tree.n_leaves}  sha={g.alignment_sha256[:12]}")
+    print("sequence alignments:")
+    for a in s.alignments:
+        print(f"  {a.label}: {a.alignment_path or '(no path)'}  "
+              f"taxa-present={a.nj_tree.n_leaves}  sha={a.alignment_sha256[:12]}")
     for ci, chart in enumerate(s.charts):
         tri = chart.triangle
         m = tri.tree_metric
         Q, _, _ = triangle_quality(tri.P1, tri.P2, tri.P3)
         b01, b02, b12 = tri.qual[0, 1], tri.qual[0, 2], tri.qual[1, 2]
-        print(f"chart {ci}: w={m.w:g} c_ref={m.c_ref:.4g} r_ref={m.r_ref:.4g}  Q={Q:.4g}")
+        print(f"chart {ci}: anchors={'/'.join(chart.anchors)}  "
+              f"w={m.w:g} c_ref={m.c_ref:.4g} r_ref={m.r_ref:.4g}  Q={Q:.4g}")
         print(f"  anchor B_frac: (0,1)={b01:.4g}  (0,2)={b02:.4g}  (1,2)={b12:.4g}")
-        for g in s.genes:
-            a = chart.archive(g.label)
-            meta = chart.gene_meta(g.label)
-            print(f"  {g.label}: n_filled={a.n_filled}  best_logL={a.best_logL():.2f}  "
-                  f"converged={meta['converged']}  halt_iter={meta['halt_iter']}")
+        for rec in chart.surveys:
+            a = rec.archive
+            print(f"  {rec.gene}: n_filled={a.n_filled}  best_logL={a.best_logL():.2f}  "
+                  f"converged={rec.converged}  halt_iter={rec.halt_iter}")
 
 
 def _cmd_survey(args):
@@ -57,7 +57,8 @@ def _cmd_survey(args):
     from hifuku.anchor_triangle import AnchorTriangle
     from hifuku.nj import nj_tree
     from hifuku.taxa import TaxonTable
-    from hifuku.survey_io import save_survey
+    from hifuku.survey_io import (
+        Survey, Chart, AlignmentInfo, SurveyRecord, _sha256)
 
     paths = args.alignments
     if len(paths) != 3:
@@ -102,11 +103,19 @@ def _cmd_survey(args):
                               logl_margin=args.logl_margin)
         results.append(res)
 
-    save_survey(args.output, taxon_table=tt, triangle=triangle,
-                gene_labels=labels, alignment_paths=paths, results=results,
-                model_label=model_label, device=device, seed=args.seed,
-                n_iters=args.n_iters, description=args.description,
-                author=args.author)
+    alignments = [AlignmentInfo(labels[i], anchors[i], str(paths[i]),
+                                _sha256(paths[i])) for i in range(3)]
+    surveys = [SurveyRecord(gene=labels[i], archive=results[i].archive,
+                            history=results[i].history,
+                            converged=results[i].converged,
+                            halt_iter=results[i].halt_iter, model=model_label,
+                            n_iters=args.n_iters, seed=args.seed, device=device)
+               for i in range(3)]
+    chart = Chart(triangle=triangle, anchors=tuple(labels), surveys=surveys)
+    survey = Survey(taxon_table=tt, alignments=alignments, charts=[chart],
+                    description=args.description,
+                    metric_w=triangle.tree_metric.w)
+    survey.save(args.output, device=device, author=args.author)
     print(f"wrote {args.output}: 3 genes, 1 chart, "
           f"{sum(r.archive.n_filled for r in results)} elites.")
 
