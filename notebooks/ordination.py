@@ -245,7 +245,7 @@ def _(Path, mo, time):
         + "| gene | niches filled | best logL (nats) |" + chr(10) + "|---|---|---|" + chr(10) + _rows
     )
 
-    return demo_cloud, demo_survey
+    return Survey, demo_cloud, demo_survey
 
 
 @app.cell(hide_code=True)
@@ -301,7 +301,7 @@ def _(demo_cloud, demo_survey, mo, np, time):
             float(D_demo[D_demo > 0].min()), float(D_demo.max()))
     )
 
-    return D_demo, demo_metric, sub_trees
+    return CBSMetric, D_demo, demo_metric, sub_trees
 
 
 @app.cell(hide_code=True)
@@ -445,6 +445,101 @@ def _(D_demo, isomap_2d, mo, np, overlay_fields, plt):
         + "- Tearing: a true neighbor lands on average at map rank %.0f (worst %.0f): "
           "genuine neighbors flung apart." % (tear.mean(), tear.max())
     ), _fig])
+
+    return
+
+
+@app.cell(hide_code=True)
+def _(mo):
+    mo.md(r"""
+    ## The NCLDV marker cloud
+
+    The demo confirmed the pipeline.  Here is the real object: ten nucleocytoplasmic
+    large DNA virus marker genes, each surveyed on a good anchor chart and restricted to
+    the 49 taxa they share.  The union of their elite trees is the cloud we set out to
+    map, read back from the cached survey rather than recomputed.
+    """)
+    return
+
+
+@app.cell
+def _(Path, Survey, mo):
+
+    nc_path = Path("notebooks/data/ncldv_markers/core/ncldv_ordination.h5")
+    nc_survey = Survey.load(nc_path)
+    nc_cloud = nc_survey.cloud()
+
+    _rows = []
+    for _c in nc_survey.charts:
+        for _g in _c.genes:
+            _a = _c.archive(_g)
+            _rows.append("| %s | %s | %d | %.0f |" % (
+                _g, "+".join(_c.anchors), _a.n_filled, _a.best_logL()))
+    mo.md(
+        "Loaded from `%s`.  Ten surveys on four charts; the union is the marker cloud: "
+        "**%d** elite trees." % (nc_path.name, len(nc_cloud)) + chr(10) + chr(10)
+        + "| gene | chart | niches | best logL |" + chr(10)
+        + "|---|---|---|---|" + chr(10) + chr(10).join(_rows)
+    )
+
+    return nc_cloud, nc_survey
+
+
+@app.cell
+def _(CBSMetric, mo, nc_cloud, nc_survey, np, time):
+
+    from hifuku.metric.splits import _split_lengths
+    from scipy.spatial.distance import pdist, squareform
+
+    _rng = np.random.default_rng(0)
+    _by = {}
+    for _pt in nc_cloud:
+        _by.setdefault(_pt.gene, []).append(_pt)
+    _total = len(nc_cloud)
+    _target = 2000
+    nc_sub = []
+    for _g, _pts in _by.items():
+        _prop = round(_target * len(_pts) / _total)
+        _keep = min(len(_pts), max(_prop, min(len(_pts), 40)))   # keep small genes whole
+        for _i in _rng.choice(len(_pts), size=_keep, replace=False):
+            nc_sub.append(_pts[_i])
+    nc_sub_trees = [_q.tree for _q in nc_sub]
+    nc_sub_gene = np.array([_q.gene for _q in nc_sub])
+
+    nc_metric = CBSMetric.for_anchors([_a.nj_tree for _a in nc_survey.alignments], w=0.5)
+
+    # d^2 is squared Euclidean, so build D exactly from the split-coordinate embedding
+    # rather than an O(N^2) metric loop (0.44 ms/pair is ~15 min at this N).
+    _allsplits = sorted({_sk for _tr in nc_sub_trees for _sk in _split_lengths(_tr)})
+    _idx = {_s: _n for _n, _s in enumerate(_allsplits)}
+    _bl = np.zeros((len(nc_sub_trees), len(_allsplits)))
+    _sp = np.zeros((len(nc_sub_trees), len(_allsplits)))
+    for _rr, _tr in enumerate(nc_sub_trees):
+        for _sk, _Lv in _split_lengths(_tr).items():
+            _bl[_rr, _idx[_sk]] = _Lv
+            _sp[_rr, _idx[_sk]] = 1.0
+    _wm = 0.5
+    _coords = np.hstack([np.sqrt((1 - _wm) / nc_metric.c_ref) * _bl,
+                         np.sqrt(_wm / nc_metric.r_ref) * _sp])
+    _t0 = time.perf_counter()
+    D_ncldv = squareform(pdist(_coords))
+    D_ncldv_secs = time.perf_counter() - _t0
+
+    _ii = _rng.integers(0, len(nc_sub_trees), 200)
+    _jj = _rng.integers(0, len(nc_sub_trees), 200)
+    _maxerr = max(abs(D_ncldv[_p, _r2] - nc_metric(nc_sub_trees[_p], nc_sub_trees[_r2])[0])
+                  for _p, _r2 in zip(_ii, _jj))
+
+    _counts = {str(_kk): int(_vv) for _kk, _vv in zip(*np.unique(nc_sub_gene, return_counts=True))}
+    mo.md(
+        "Subsample **%d** of %d trees, stratified by gene, keeping small genes whole: %s."
+        % (len(nc_sub_trees), _total, _counts) + chr(10) + chr(10)
+        + "Because $d^2$ is squared Euclidean, the matrix is an exact Euclidean distance on "
+        "the %d-dimensional split-coordinate embedding, built in **%.1f s** instead of an "
+        "O(N^2) metric loop." % (_coords.shape[1], D_ncldv_secs) + chr(10) + chr(10)
+        + "Agreement with the metric on 200 sampled pairs: max error **%.1e**.  Distances "
+        "span %.3f to %.3f." % (_maxerr, float(D_ncldv[D_ncldv > 0].min()), float(D_ncldv.max()))
+    )
 
     return
 
