@@ -30,6 +30,18 @@ def test_survey_requires_three_alignments(tmp_path, capsys):
               "--device", "cpu"])
 
 
+def test_resolve_model_accepts_uppercase():
+    from hifuku.cli import _resolve_model
+    model, label = _resolve_model("LG", "protein")
+    assert model is not None and label == "lg"
+
+
+def test_resolve_model_unknown_raises_valueerror():
+    from hifuku.cli import _resolve_model
+    with pytest.raises(ValueError):
+        _resolve_model("nope", "DNA")
+
+
 def test_inspect_prints_summary(tmp_path, capsys):
     from tests.test_survey_io import build_tiny_survey
     survey = build_tiny_survey()

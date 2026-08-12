@@ -12,14 +12,19 @@ from pathlib import Path
 
 
 def _resolve_model(name, seq_type):
-    """Resolve a model name to a model object and human-readable label."""
+    """Resolve a model name to a model object and human-readable label.
+
+    The name is case-insensitive.  An unknown name raises ``ValueError``, so a
+    library caller gets an ordinary exception rather than a process exit.
+    """
     from hifuku.substitution import jc69, lg, wag, jtt
-    if name == "auto":
+    key = name.lower()
+    if key == "auto":
         return (jc69(), "jc69 (auto)") if seq_type == "DNA" else (lg(), "lg (auto)")
     table = {"jc69": jc69, "lg": lg, "wag": wag, "jtt": jtt}
-    if name in table:
-        return table[name](), name
-    raise SystemExit(f"error: unsupported --model {name!r}")
+    if key in table:
+        return table[key](), key
+    raise ValueError(f"unsupported model {name!r}; use one of {sorted(table)} or 'auto'")
 
 
 def _cmd_inspect(args):
