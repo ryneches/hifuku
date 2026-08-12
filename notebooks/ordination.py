@@ -1,0 +1,453 @@
+import marimo
+
+__generated_with = "0.23.15"
+app = marimo.App(width="medium")
+
+
+@app.cell
+def _():
+
+    import marimo as mo
+    import time
+    from pathlib import Path
+
+    import numpy as np
+    import matplotlib.pyplot as plt
+
+
+    return Path, mo, np, plt, time
+
+
+@app.cell
+def _(mo):
+    mo.md(r"""
+    # A cartographic projection of tree space
+
+    A phylogenetic survey fills a two-dimensional chart with trees, one per niche, but
+    tree space is not two-dimensional.  Projecting it onto a plane must distort
+    something.  This notebook asks what a single shared map can and cannot preserve.
+
+    The goal is topological, not metric.  Nearby trees on the map should be genuine
+    neighbors in tree space, and genuine neighbors should stay close.  Where the map
+    must distort scale or area we measure that distortion and draw it, the way a map
+    projection draws a graticule, rather than hide it.  The one thing a map may not do
+    is stack unrelated trees on the same spot, which would invent agreement between
+    separate results.
+
+    We first assemble a small, cheap cloud of real trees, validate the measurements
+    against data of known shape, and only then read the map.
+    """)
+    return
+
+
+@app.cell(hide_code=True)
+def _(mo):
+    mo.md(r"""
+    ## Measuring a projection
+
+    Two questions recur, both answered from a matrix of pairwise tree distances: how
+    many dimensions the cloud really occupies, and how faithfully a given 2D map
+    preserves neighborhoods.
+
+    **Intrinsic dimension (two-NN).**  The estimator of Facco et al. reads the
+    dimension from the ratio $\mu_i = r_{i2}/r_{i1}$ of each point's two nearest
+    distances.  For a locally uniform $d$-dimensional cloud, $\mu$ has the CDF
+    $F(\mu)=1-\mu^{-d}$, so $d$ is the slope of $-\log(1-F)$ against $\log\mu$.  It uses
+    no embedding and no choice of neighborhood size.
+
+    **Isomap residual variance.**  Take shortest-path distances on a neighbor graph,
+    embed them in $d$ dimensions, and report $1-r^2$ between geodesic and embedded
+    distances.  The dimension at which this stops falling is the manifold dimension.
+    See [scikit-learn Isomap](https://scikit-learn.org/stable/modules/manifold.html#isomap).
+
+    **Trustworthiness and continuity.**  For a neighborhood size $k$, trustworthiness
+    $T(k)\in[0,1]$ penalizes trees that sit close on the map but far in tree space
+    (false neighbors); continuity penalizes the reverse (missed neighbors).  See
+    [sklearn.manifold.trustworthiness](https://scikit-learn.org/stable/modules/generated/sklearn.manifold.trustworthiness.html).
+
+    The two scalars average over the whole map.  To see *where* it distorts, we keep a
+    per-point field: the mean tree-space rank of the $k$ neighbors the map assigns a
+    tree.  A faithful map returns about $(k{+}1)/2$; a large rank marks a fold that
+    pulls distant trees together.
+    """)
+    return
+
+
+@app.cell
+def _(np):
+
+    # Shared measurement functions, each taking a precomputed distance matrix D.
+    def mds_spectrum(D):
+        _N = len(D); _J = np.eye(_N) - 1.0 / _N
+        _B = -0.5 * _J @ (D ** 2) @ _J; _B = 0.5 * (_B + _B.T)
+        _eig = np.sort(np.linalg.eigvalsh(_B))[::-1]
+        _pos = np.clip(_eig, 0, None)
+        return _eig, np.cumsum(_pos) / _pos.sum()
+
+    def two_nn_dim(D):
+        _srt = np.sort(D, axis=1)
+        _r1, _r2 = _srt[:, 1], _srt[:, 2]
+        _ok = _r1 > 0
+        _mu = np.sort(_r2[_ok] / _r1[_ok])
+        _Nm = len(_mu); _F = (np.arange(_Nm) + 1.0) / _Nm
+        _keep = (_F < 0.9) & (_mu > 1.0)
+        _x = np.log(_mu[_keep]); _y = -np.log(1.0 - _F[_keep])
+        return float((_x @ _y) / (_x @ _x))
+
+    def geodesic_matrix(D, k=12):
+        from scipy.sparse.csgraph import shortest_path
+        from scipy.sparse import csr_matrix
+        _N = len(D); _knn = np.zeros_like(D)
+        for _i in range(_N):
+            _nb = np.argsort(D[_i])[1:k + 1]; _knn[_i, _nb] = D[_i, _nb]
+        _knn = np.maximum(_knn, _knn.T)
+        _g = shortest_path(csr_matrix(_knn), method="D", directed=False)
+        if not np.isfinite(_g).all():
+            _g = _g.copy(); _g[~np.isfinite(_g)] = _g[np.isfinite(_g)].max() * 1.5
+        return _g
+
+    def isomap_residual_variance(D, dmax=8, k=12):
+        _g = geodesic_matrix(D, k)
+        _N = len(_g); _J = np.eye(_N) - 1.0 / _N
+        _B = -0.5 * _J @ (_g ** 2) @ _J; _B = 0.5 * (_B + _B.T)
+        _w, _V = np.linalg.eigh(_B); _o = np.argsort(_w)[::-1]
+        _iu = np.triu_indices(_N, 1); _gf = _g[_iu]
+        _out = []
+        for _d in range(1, dmax + 1):
+            _X = _V[:, _o[:_d]] * np.sqrt(np.clip(_w[_o[:_d]], 0, None))
+            _Dx = np.sqrt(((_X[:, None] - _X[None]) ** 2).sum(-1))[_iu]
+            _out.append(1.0 - np.corrcoef(_gf, _Dx)[0, 1] ** 2)
+        return np.array(_out)
+
+    def isomap_2d(D, n_neighbors=12):
+        from sklearn.manifold import Isomap
+        return Isomap(n_neighbors=n_neighbors, n_components=2,
+                      metric="precomputed").fit_transform(D)
+
+    def overlay_fields(D, X2d, k=15):
+        from sklearn.manifold import trustworthiness
+        _Dx = np.sqrt(((X2d[:, None] - X2d[None]) ** 2).sum(-1))
+        _rk_hi = np.argsort(np.argsort(D, axis=1), axis=1)
+        _rk_lo = np.argsort(np.argsort(_Dx, axis=1), axis=1)
+        _nn_hi = np.argsort(D, axis=1)[:, 1:k + 1]
+        _nn_lo = np.argsort(_Dx, axis=1)[:, 1:k + 1]
+        _N = len(D)
+        _shadow = np.array([_rk_hi[_i, _nn_lo[_i]].mean() for _i in range(_N)])
+        _tear = np.array([_rk_lo[_i, _nn_hi[_i]].mean() for _i in range(_N)])
+        _norm = 2.0 / (_N * k * (2 * _N - 3 * k - 1))
+        _cont = 1.0 - _norm * sum(int(_rk_lo[_i, j]) - k
+                                  for _i in range(_N) for j in _nn_hi[_i] if _rk_lo[_i, j] > k)
+        return {"X2d": X2d, "shadow": _shadow, "tear": _tear, "ideal_rank": (k + 1) / 2.0,
+                "trust": float(trustworthiness(D, X2d, n_neighbors=k, metric="precomputed")),
+                "cont": float(_cont)}
+
+
+    return (
+        isomap_2d,
+        isomap_residual_variance,
+        mds_spectrum,
+        overlay_fields,
+        two_nn_dim,
+    )
+
+
+@app.cell(hide_code=True)
+def _(mo):
+    mo.md(r"""
+    ## Do the measurements work?
+
+    Before trusting these tools on trees, run them on data of known dimension.  A swiss
+    roll is a two-dimensional sheet curled through three-space; a Gaussian sample in
+    five dimensions is genuinely five-dimensional.  A sound estimator returns two and
+    five, and a sound shadowing field stays small for the sheet but grows for the blob,
+    which cannot lie flat in a plane.
+    """)
+    return
+
+
+@app.cell
+def _(isomap_2d, isomap_residual_variance, mo, np, overlay_fields, two_nn_dim):
+
+    from sklearn.datasets import make_swiss_roll
+
+    _rng2 = np.random.default_rng(1)
+    _Nsyn = 400
+    _Xsr, _ = make_swiss_roll(_Nsyn, noise=0.0, random_state=1)
+    _Dsr = np.sqrt(((_Xsr[:, None] - _Xsr[None]) ** 2).sum(-1))
+    _Xg = _rng2.standard_normal((_Nsyn, 5))
+    _Dg = np.sqrt(((_Xg[:, None] - _Xg[None]) ** 2).sum(-1))
+
+    syn_rows = []
+    for _name, _D, _expect in [("swiss roll (2-manifold in R^3)", _Dsr, "2"),
+                               ("5-D Gaussian blob", _Dg, "5")]:
+        _rv = isomap_residual_variance(_D)
+        _ov = overlay_fields(_D, isomap_2d(_D), 15)
+        syn_rows.append((_name, _expect, two_nn_dim(_D), _rv[1], _ov["trust"], _ov["shadow"].mean()))
+
+    mo.md(
+        "The same estimators on data with known structure.  Neighbor rank counts position "
+        "in the true nearest-neighbor ordering (ideal 8 for k=15)." + chr(10) + chr(10)
+        + "| dataset | true dim | two-NN dim | Isomap R(2) | trustworthiness | mean shadow rank |"
+        + chr(10) + "|---|---|---|---|---|---|" + chr(10)
+        + chr(10).join("| %s | %s | %.2f | %.3f | %.3f | %.0f |" % r for r in syn_rows) + chr(10) + chr(10)
+        + "The two-NN dimension recovers 2 versus 5 cleanly.  The 5-D blob cannot fit the "
+        "plane, so its shadow rank and residual variance run far higher: the detectors work."
+    )
+
+    return
+
+
+@app.cell
+def _(mo):
+    mo.md(r"""
+    ## A cheap cloud of real trees
+
+    Three genes surveyed on one anchor triangle give a few thousand elite trees at
+    little cost.  They are the same kind of object as a full marker survey, so they let
+    us exercise the whole chain, distances, intrinsic dimension, and map faithfulness,
+    before spending on the larger run.
+    """)
+    return
+
+
+@app.cell
+def _(Path, mo, time):
+
+    from hifuku.survey_io import Survey, SurveyPlan, ChartSpec
+
+    demo_dir = Path("notebooks/data/survey_v019")
+    demo_path = demo_dir / "demo_ordination.h5"
+    demo_genes = ("geneA", "geneB", "geneC")
+    demo_plan = SurveyPlan(
+        sequence_alignments={g: str(demo_dir / (g + ".fa")) for g in demo_genes},
+        charts=[ChartSpec(anchors=demo_genes, genes=list(demo_genes))],
+        model="jc69", cell=0.05, n_iters=300_000, seed=0, w=0.5,
+    )
+    if demo_path.exists():
+        demo_survey = Survey.load(demo_path)
+        demo_secs = 0.0
+    else:
+        _t0 = time.perf_counter()
+        demo_survey = Survey.run(demo_plan, device="cuda")
+        demo_secs = time.perf_counter() - _t0
+        demo_survey.save(demo_path)
+
+    demo_cloud = demo_survey.cloud()
+    _rows = chr(10).join(
+        "| %s | %d | %.1f |" % (g, demo_survey.archive(g).n_filled, demo_survey.archive(g).best_logL())
+        for g in demo_genes)
+    mo.md(
+        "Three genes surveyed on one anchor triangle (jc69, cell=%g), keeping the best "
+        "tree per niche.  " % demo_plan.cell
+        + "Cache load in **%.1f s** (a fresh GPU run when the cache is absent).  " % demo_secs
+        + "The elite trees are the cloud: **%d** trees." % len(demo_cloud)
+        + chr(10) + chr(10)
+        + "| gene | niches filled | best logL (nats) |" + chr(10) + "|---|---|---|" + chr(10) + _rows
+    )
+
+    return demo_cloud, demo_survey
+
+
+@app.cell(hide_code=True)
+def _(mo):
+    mo.md(r"""
+    ### From trees to distances
+
+    Every measurement starts from pairwise tree distances.  The chart coordinate is a
+    search device only; distance is taken in the full tree space.
+    """)
+    return
+
+
+@app.cell
+def _(demo_cloud, demo_survey, mo, np, time):
+
+    from hifuku.metric import CBSMetric
+
+    _rng = np.random.default_rng(0)
+    N_sub = 400
+    _by_gene = {}
+    for p in demo_cloud:
+        _by_gene.setdefault(p.gene, []).append(p)
+    _total = len(demo_cloud)
+    sub_points = []
+    for _g, _pts in _by_gene.items():
+        _k = min(len(_pts), max(1, round(N_sub * len(_pts) / _total)))
+        for _i in _rng.choice(len(_pts), size=_k, replace=False):
+            sub_points.append(_pts[_i])
+    sub_trees = [p.tree for p in sub_points]
+    sub_gene = np.array([p.gene for p in sub_points])
+    demo_anchor_trees = [a.nj_tree for a in demo_survey.alignments]
+    demo_metric = CBSMetric.for_anchors(demo_anchor_trees, w=0.5)
+
+    _t0 = time.perf_counter()
+    _n = len(sub_trees)
+    D_demo = np.zeros((_n, _n))
+    for _i in range(_n):
+        for _j in range(_i + 1, _n):
+            D_demo[_i, _j] = D_demo[_j, _i] = demo_metric(sub_trees[_i], sub_trees[_j])[0]
+    D_secs = time.perf_counter() - _t0
+
+    _counts = {str(k): int(v) for k, v in zip(*np.unique(sub_gene, return_counts=True))}
+    mo.md(
+        "Distance is measured in the full tree space, not on the chart: the combined "
+        "branch-score and Robinson-Foulds metric (topology weight w=0.5), normalized "
+        "over the three anchors." + chr(10) + chr(10)
+        + "Subsample **%d** trees, stratified by gene %s.  " % (_n, _counts)
+        + "Matrix built in **%.1f s** (%d pairs, %.3f ms per pair)." % (
+            D_secs, _n * (_n - 1) // 2, 1000 * D_secs / max(1, _n * (_n - 1) // 2))
+        + chr(10) + chr(10)
+        + "Distances span %.3f to %.3f (normalized, dimensionless)." % (
+            float(D_demo[D_demo > 0].min()), float(D_demo.max()))
+    )
+
+    return D_demo, demo_metric, sub_trees
+
+
+@app.cell(hide_code=True)
+def _(mo):
+    mo.md(r"""
+    ### How many dimensions?
+
+    A single flat map can be faithful only if the cloud is close to two-dimensional.
+    The three estimators either agree on a low number or they do not, and disagreement
+    is itself the finding.
+    """)
+    return
+
+
+@app.cell
+def _(D_demo, isomap_residual_variance, mds_spectrum, mo, np, plt, two_nn_dim):
+
+    _eig, id_cum = mds_spectrum(D_demo)
+    twonn_dim = two_nn_dim(D_demo)
+    id_resvar = isomap_residual_variance(D_demo)
+    id_negmass = float(np.abs(np.clip(_eig, None, 0).sum()) / np.abs(_eig).sum())
+
+    _Np = len(D_demo)
+    _fig, _ax = plt.subplots(1, 2, figsize=(11, 4))
+    _ax[0].plot(np.arange(1, _Np + 1), id_cum, "-o", ms=3, color="0.2")
+    _ax[0].axhline(0.9, color="0.6", ls=":")
+    _ax[0].set_xlim(1, 10); _ax[0].set_ylim(0, 1.02)
+    _ax[0].set_xlabel("dimensions kept"); _ax[0].set_ylabel("cumulative variance")
+    _ax[0].set_title("Classical-MDS spectrum")
+    _ax[1].plot(np.arange(1, 9), id_resvar, "-o", ms=4, color="steelblue")
+    _ax[1].set_ylim(0, max(0.05, float(id_resvar.max()) * 1.1))
+    _ax[1].set_xlabel("Isomap target dimension d")
+    _ax[1].set_ylabel("residual variance 1 - r^2")
+    _ax[1].set_title("Isomap residual variance")
+    plt.tight_layout()
+
+    mo.vstack([mo.md(
+        "- **Two-NN estimate: %.2f dimensions.**  " % twonn_dim
+        + "Non-Euclidean mass %.1f%%: " % (100 * id_negmass)
+        + ("the metric is Euclidean-embeddable, so the shortfall is a dimensional limit, not curvature."
+           if id_negmass < 0.01 else "part of the distortion is genuine non-Euclidean structure.")
+        + chr(10)
+        + "- Cumulative variance: 2D %.0f%%, 3D %.0f%%, 4D %.0f%%, 5D %.0f%%." % (
+            100 * id_cum[1], 100 * id_cum[2], 100 * id_cum[3], 100 * id_cum[4]) + chr(10)
+        + "- Isomap residual variance is %.2f at 2D and %.2f at 3D; the elbow marks the "
+          "manifold dimension." % (id_resvar[1], id_resvar[2])
+    ), _fig])
+
+    return
+
+
+@app.cell(hide_code=True)
+def _(mo):
+    mo.md(r"""
+    ### Is the flatness a finding?
+
+    The spectrum shows no non-Euclidean mass.  That deserves a second look, because it
+    could be telling us about tree space or merely about the metric.  It is the metric:
+    $d^2$ is assembled from squared Euclidean pieces, so it cannot be anything but flat.
+    The dimension, not the flatness, is the result.
+    """)
+    return
+
+
+@app.cell
+def _(D_demo, demo_metric, mo, np, sub_trees):
+
+    from hifuku.metric.splits import _split_lengths
+
+    _allsplits = sorted({k for t in sub_trees for k in _split_lengths(t)})
+    _idx = {k: i for i, k in enumerate(_allsplits)}
+    _bl = np.zeros((len(sub_trees), len(_allsplits)))
+    _sp = np.zeros((len(sub_trees), len(_allsplits)))
+    for _r, t in enumerate(sub_trees):
+        for k, L in _split_lengths(t).items():
+            _bl[_r, _idx[k]] = L; _sp[_r, _idx[k]] = 1.0
+    _wm = 0.5
+    emb_coords = np.hstack([np.sqrt((1 - _wm) / demo_metric.c_ref) * _bl,
+                            np.sqrt(_wm / demo_metric.r_ref) * _sp])
+    _Deuc = np.sqrt(((emb_coords[:, None] - emb_coords[None]) ** 2).sum(-1))
+    emb_resid = float(np.abs(_Deuc - D_demo).max())
+
+    mo.md(
+        "Each tree is a point: its branch lengths (one coordinate per split) and its "
+        "split indicators, scaled by the metric weights.  Placed this way in **%d** "
+        "explicit dimensions, the trees reproduce the metric exactly, "
+        "max |Euclidean - metric distance| = **%.1e**." % (emb_coords.shape[1], emb_resid)
+        + chr(10) + chr(10)
+        + "So the zero non-Euclidean mass is not a property of these trees.  The branch "
+        "score is $\\sum_s(\\ell_{is}-\\ell_{js})^2$ over splits, and Robinson-Foulds is "
+        "the Hamming distance on split-indicator vectors, which equals "
+        "$\\sum_s(x_{is}-x_{js})^2$ for binary $x$.  A non-negative sum of squared "
+        "Euclidean distances is squared Euclidean, so the metric can never produce "
+        "curvature.  What the cloud can still have, and does, is **dimension**: the "
+        "question is how many of these axes it actually fills."
+    )
+
+    return
+
+
+@app.cell(hide_code=True)
+def _(mo):
+    mo.md(r"""
+    ### Where does the map lie?
+
+    Any 2D map of a higher-dimensional cloud distorts some neighborhoods.  The scalars
+    say how much on average; the fields say where, and in which direction, so a reader
+    knows which regions of the map to trust and which merely look close.
+    """)
+    return
+
+
+@app.cell
+def _(D_demo, isomap_2d, mo, np, overlay_fields, plt):
+
+    ov_k = 15
+    X2d = isomap_2d(D_demo)
+    _ov = overlay_fields(D_demo, X2d, ov_k)
+    trust, cont = _ov["trust"], _ov["cont"]
+    shadow, tear = _ov["shadow"], _ov["tear"]
+    _ideal = _ov["ideal_rank"]
+
+    _fig, _ax = plt.subplots(1, 2, figsize=(12, 5))
+    for _a, _fld, _ttl in [(_ax[0], shadow, "shadowing: mean tree rank of map neighbors"),
+                           (_ax[1], tear, "tearing: mean map rank of tree neighbors")]:
+        _sc = _a.scatter(X2d[:, 0], X2d[:, 1], c=_fld, cmap="magma_r", s=18,
+                         vmin=_ideal, vmax=float(np.percentile(_fld, 98)),
+                         edgecolor="0.4", linewidth=0.2)
+        plt.colorbar(_sc, ax=_a, shrink=0.8, label="neighbor rank")
+        _a.set_title(_ttl, fontsize=9); _a.set_aspect("equal")
+        _a.set_xticks([]); _a.set_yticks([])
+    plt.suptitle("Isomap 2D map, per-point faithfulness (k=%d; ideal rank %.1f)" % (ov_k, _ideal))
+    plt.tight_layout()
+
+    mo.vstack([mo.md(
+        "- **Trustworthiness %.3f, continuity %.3f** (1 = a perfectly faithful map)." % (trust, cont)
+        + chr(10)
+        + "- Shadowing: a map neighbor is on average the %.0f-th nearest tree (worst point "
+          "%.0f-th; ideal %.1f).  Hot points fold distant trees together." % (
+            shadow.mean(), shadow.max(), _ideal) + chr(10)
+        + "- Tearing: a true neighbor lands on average at map rank %.0f (worst %.0f): "
+          "genuine neighbors flung apart." % (tear.mean(), tear.max())
+    ), _fig])
+
+    return
+
+
+if __name__ == "__main__":
+    app.run()
