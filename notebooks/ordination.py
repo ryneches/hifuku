@@ -541,6 +541,73 @@ def _(CBSMetric, mo, nc_cloud, nc_survey, np, time):
         "span %.3f to %.3f." % (_maxerr, float(D_ncldv[D_ncldv > 0].min()), float(D_ncldv.max()))
     )
 
+    return D_ncldv, nc_sub_gene
+
+
+@app.cell
+def _(
+    D_ncldv,
+    isomap_residual_variance,
+    mds_spectrum,
+    mo,
+    nc_sub_gene,
+    np,
+    plt,
+    two_nn_dim,
+):
+
+    nc_eig, nc_id_cum = mds_spectrum(D_ncldv)
+    nc_twonn = two_nn_dim(D_ncldv)
+    nc_id_resvar = isomap_residual_variance(D_ncldv)
+    nc_id_negmass = float(np.abs(np.clip(nc_eig, None, 0).sum()) / np.abs(nc_eig).sum())
+
+    # Is the cloud clustered by gene?
+    _kk = 10
+    _nn = np.argsort(D_ncldv, axis=1)[:, 1:_kk + 1]
+    nc_same_gene = float(np.mean([(nc_sub_gene[_nn[_i]] == nc_sub_gene[_i]).mean()
+                                  for _i in range(len(D_ncldv))]))
+    _iu = np.triu_indices(len(D_ncldv), 1)
+    _gi, _gj = nc_sub_gene[_iu[0]], nc_sub_gene[_iu[1]]
+    nc_within = float(np.median(D_ncldv[_iu][_gi == _gj]))
+    nc_between = float(np.median(D_ncldv[_iu][_gi != _gj]))
+
+    _Np = len(D_ncldv)
+    _fig, _ax = plt.subplots(1, 2, figsize=(11, 4))
+    _ax[0].plot(np.arange(1, _Np + 1), nc_id_cum, "-", color="0.2")
+    _ax[0].axhline(0.9, color="0.6", ls=":")
+    _ax[0].set_xlim(1, 15); _ax[0].set_ylim(0, 1.02)
+    _ax[0].set_xlabel("dimensions kept"); _ax[0].set_ylabel("cumulative variance")
+    _ax[0].set_title("Classical-MDS spectrum")
+    _ax[1].plot(np.arange(1, 9), nc_id_resvar, "-o", ms=4, color="steelblue")
+    _ax[1].set_ylim(0, max(0.05, float(nc_id_resvar.max()) * 1.1))
+    _ax[1].set_xlabel(r"Isomap target dimension $d$")
+    _ax[1].set_ylabel(r"residual variance $1-r^2$")
+    _ax[1].set_title("Isomap residual variance")
+    plt.tight_layout()
+
+    mo.vstack([mo.md(
+        "The estimators disagree, and the disagreement is the finding." + chr(10) + chr(10)
+        + "- **Two-NN (local) dimension %.2f**, yet the linear spectrum needs many axes: "
+          "2D %.0f%%, 5D %.0f%%, 8D %.0f%% of variance." % (
+            nc_twonn, 100 * nc_id_cum[1], 100 * nc_id_cum[4], 100 * nc_id_cum[7]) + chr(10)
+        + "- **The cloud is clustered by gene.**  %.0f%% of a tree's %d nearest neighbors share "
+          "its gene, and the median within-gene distance %.2f is below the between-gene %.2f." % (
+            100 * nc_same_gene, _kk, nc_within, nc_between) + chr(10)
+        + "- Isomap residual variance %.2f at 2D and %.2f at 3D: a curved low-dimensional "
+          "embedding still captures the geodesic structure." % (nc_id_resvar[1], nc_id_resvar[2])
+        + chr(10) + "- Non-Euclidean mass %.1f%% (zero by construction)." % (100 * nc_id_negmass)
+        + chr(10) + chr(10)
+        + "So the cloud is not one low-dimensional manifold but ten tight per-gene filaments, "
+          "each locally near one-dimensional, spread across many global directions.  A single map "
+          "must arrange those clusters; whether it keeps them apart or folds some together is what "
+          "the overlay shows next."
+    ), _fig])
+
+    return
+
+
+@app.cell
+def _():
     return
 
 
