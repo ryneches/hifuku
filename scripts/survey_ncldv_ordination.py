@@ -1,10 +1,11 @@
 #!/usr/bin/env python
 """Survey the NCLDV markers for the ordination cloud and cache to HDF5.
 
-Ten gene surveys across four anchor charts.  Each gene is surveyed on a good
-anchor triangle, its own where it is a vertex, otherwise the nearby high-quality
-triangle its NJ tree sits closest to.  ``primase`` is kept on its best available
-chart even though its tree lies far off that plane, as a deliberately hard case.
+The chart set comes from ``notebooks/chart-selection.py``, section 2
+(``consolidated_charts``): the fewest high-quality anchor triangles whose
+vertices cover every gene.  Each gene is surveyed on the chart it fits best.
+``primase`` anchors no good triangle, so it rides its best-fitting chart as the
+off-plane hard case.
 
 The run is idempotent at the file level: it skips when the cache already exists.
 Delete the cache to re-survey.  Run this standalone; the ordination notebook loads
@@ -26,16 +27,16 @@ MARKERS = ["capsid", "capsid-polinto", "dnapol", "pATPase", "pATPase-polinto",
 
 CHARTS = [
     ChartSpec(anchors=("capsid-polinto", "tf2s", "vltf3"),
-              genes=["capsid-polinto", "tf2s", "vltf3"]),
-    ChartSpec(anchors=("capsid", "tf2s", "vltf3"),
-              genes=["capsid", "rnapol1", "primase"]),      # rnapol1, primase off their anchors
-    ChartSpec(anchors=("pATPase", "rnapol2", "tf2s"),
-              genes=["pATPase", "rnapol2", "pATPase-polinto"]),   # pATPase-polinto off its anchors
-    ChartSpec(anchors=("dnapol", "pATPase", "tf2s"),
-              genes=["dnapol"]),
+              genes=["capsid-polinto", "primase", "tf2s", "vltf3"]),  # primase off-plane
+    ChartSpec(anchors=("dnapol", "pATPase", "rnapol2"),
+              genes=["dnapol", "pATPase", "rnapol2"]),
+    ChartSpec(anchors=("capsid", "pATPase-polinto", "vltf3"),
+              genes=["capsid", "pATPase-polinto"]),
+    ChartSpec(anchors=("capsid-polinto", "rnapol1", "vltf3"),
+              genes=["rnapol1"]),
 ]
 
-PARAMS = dict(model="lg", cell=0.03, n_iters=1_000_000, seed=0, w=0.5)
+PARAMS = dict(model="lg", cell=0.02, n_iters=2_500_000, seed=0, w=0.5)
 
 
 def main():
