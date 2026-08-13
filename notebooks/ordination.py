@@ -491,57 +491,40 @@ def _(CBSMetric, mo, nc_cloud, nc_survey, np, time):
     from hifuku.metric.splits import _split_lengths
     from scipy.spatial.distance import pdist, squareform
 
-    _rng = np.random.default_rng(0)
-    _by = {}
-    for _pt in nc_cloud:
-        _by.setdefault(_pt.gene, []).append(_pt)
-    _total = len(nc_cloud)
-    _target = 2000
-    nc_sub = []
-    for _g, _pts in _by.items():
-        _prop = round(_target * len(_pts) / _total)
-        _keep = min(len(_pts), max(_prop, min(len(_pts), 40)))   # keep small genes whole
-        for _i in _rng.choice(len(_pts), size=_keep, replace=False):
-            nc_sub.append(_pts[_i])
+    nc_sub = list(nc_cloud)
     nc_sub_trees = [_q.tree for _q in nc_sub]
     nc_sub_gene = np.array([_q.gene for _q in nc_sub])
-
     nc_metric = CBSMetric.for_anchors([_a.nj_tree for _a in nc_survey.alignments], w=0.5)
 
-    # d^2 is squared Euclidean, so build D exactly from the split-coordinate embedding
-    # rather than an O(N^2) metric loop (0.44 ms/pair is ~15 min at this N).
-    _allsplits = sorted({_sk for _tr in nc_sub_trees for _sk in _split_lengths(_tr)})
-    _idx = {_s: _n for _n, _s in enumerate(_allsplits)}
-    _bl = np.zeros((len(nc_sub_trees), len(_allsplits)))
-    _sp = np.zeros((len(nc_sub_trees), len(_allsplits)))
+    _all = sorted({_sk for _tr in nc_sub_trees for _sk in _split_lengths(_tr)})
+    _idx = {_s: _n for _n, _s in enumerate(_all)}
+    _bl = np.zeros((len(nc_sub_trees), len(_all)))
+    _sp = np.zeros((len(nc_sub_trees), len(_all)))
     for _rr, _tr in enumerate(nc_sub_trees):
         for _sk, _Lv in _split_lengths(_tr).items():
             _bl[_rr, _idx[_sk]] = _Lv
             _sp[_rr, _idx[_sk]] = 1.0
-    _wm = 0.5
-    _coords = np.hstack([np.sqrt((1 - _wm) / nc_metric.c_ref) * _bl,
-                         np.sqrt(_wm / nc_metric.r_ref) * _sp])
+    _coords = np.hstack([np.sqrt(0.5 / nc_metric.c_ref) * _bl, np.sqrt(0.5 / nc_metric.r_ref) * _sp])
     _t0 = time.perf_counter()
     D_ncldv = squareform(pdist(_coords))
     D_ncldv_secs = time.perf_counter() - _t0
 
-    _ii = _rng.integers(0, len(nc_sub_trees), 200)
-    _jj = _rng.integers(0, len(nc_sub_trees), 200)
+    _rng = np.random.default_rng(0)
+    _ii = _rng.integers(0, len(nc_sub_trees), 200); _jj = _rng.integers(0, len(nc_sub_trees), 200)
     _maxerr = max(abs(D_ncldv[_p, _r2] - nc_metric(nc_sub_trees[_p], nc_sub_trees[_r2])[0])
                   for _p, _r2 in zip(_ii, _jj))
-
     _counts = {str(_kk): int(_vv) for _kk, _vv in zip(*np.unique(nc_sub_gene, return_counts=True))}
     mo.md(
-        "Subsample **%d** of %d trees, stratified by gene, keeping small genes whole: %s."
-        % (len(nc_sub_trees), _total, _counts) + chr(10) + chr(10)
-        + "Because $d^2$ is squared Euclidean, the matrix is an exact Euclidean distance on "
-        "the %d-dimensional split-coordinate embedding, built in **%.1f s** instead of an "
-        "O(N^2) metric loop." % (_coords.shape[1], D_ncldv_secs) + chr(10) + chr(10)
-        + "Agreement with the metric on 200 sampled pairs: max error **%.1e**.  Distances "
-        "span %.3f to %.3f." % (_maxerr, float(D_ncldv[D_ncldv > 0].min()), float(D_ncldv.max()))
+        "The complete cloud: **%d** elite trees (every niche of the ten surveys), per gene %s."
+        % (len(nc_sub_trees), _counts) + chr(10) + chr(10)
+        + "Because $d^2$ is squared Euclidean, the %d x %d matrix is an exact Euclidean distance on "
+        "the %d-dimensional split-coordinate embedding, built in **%.1f s** (no subsampling needed)."
+        % (len(nc_sub_trees), len(nc_sub_trees), _coords.shape[1], D_ncldv_secs) + chr(10) + chr(10)
+        + "Agreement with the metric on 200 sampled pairs: max error **%.1e**.  Distances span "
+        "%.3f to %.3f." % (_maxerr, float(D_ncldv[D_ncldv > 0].min()), float(D_ncldv.max()))
     )
 
-    return D_ncldv, nc_metric, nc_sub_gene, nc_sub_trees, pdist
+    return D_ncldv, nc_metric, nc_sub, nc_sub_gene, nc_sub_trees, pdist
 
 
 @app.cell
@@ -627,8 +610,8 @@ def _(D_ncldv, mo, nc_metric, nc_sub_trees, np, pdist):
     from hifuku.metric.splits import _split_lengths
 
     # The map we keep: t-SNE on the full cloud.
-    nc_tsne = TSNE(n_components=2, metric="precomputed", init="random", perplexity=30,
-                   random_state=0).fit_transform(D_ncldv)
+    nc_tsne = TSNE(n_components=2, metric="precomputed", init="random", perplexity=50,
+                   random_state=1).fit_transform(D_ncldv)
 
     # Full-cloud feature coordinates for methods that need them.
     _all = sorted({_q for _t in nc_sub_trees for _q in _split_lengths(_t)})
@@ -710,6 +693,176 @@ def _(D_ncldv, mo, nc_sub_gene, nc_tsne, np, overlay_fields, plt):
         "by giving up this local fidelity, and no 2D map holds both, because the cloud is roughly "
         "eight-dimensional."
     ), _fig])
+
+    return
+
+
+@app.cell(hide_code=True)
+def _(mo):
+    mo.md(r"""
+    ### Key figure: reading the distortion
+
+    The right panel is the t-SNE map of the whole marker cloud.  The left column shows each
+    gene's elite survey in its own anchor-plane chart, undistorted.  The same anchor triangles
+    are drawn on both, in the same per-chart color and with dashes at equal true-distance
+    intervals (`SEGMENTS_PER_UNIT` segments per unit of anchor-plane distance).  In an anchor
+    plane the dashes are evenly spaced; on the t-SNE map they bunch where it compresses and
+    spread where it stretches.  Flicking between a small chart and the map builds an intuition
+    for the warp.  Marker color is the gene, opacity is the log-likelihood.
+    """)
+    return
+
+
+@app.cell
+def _(
+    nc_metric,
+    nc_sub,
+    nc_sub_gene,
+    nc_sub_trees,
+    nc_survey,
+    nc_tsne,
+    np,
+    plt,
+):
+
+    from hifuku.metric.splits import _split_lengths
+
+    SEGMENTS_PER_UNIT = 48.0
+    _REF = 0.5   # metric units shown in the scale legend
+
+    _charts = nc_survey.charts
+    _genes = sorted({_g for _ch in _charts for _g in _ch.genes},
+                    key=lambda _g: (next(_ci for _ci, _ch in enumerate(_charts) if _g in _ch.genes), _g))
+    _gene_chart = {_g: _ci for _ci, _ch in enumerate(_charts) for _g in _ch.genes}
+    _gcol = {_g: plt.cm.tab10(_i % 10) for _i, _g in enumerate(sorted(_gene_chart))}
+    _tcol = {_ci: plt.cm.Dark2(_ci / 7.0) for _ci in range(len(_charts))}
+    _fr = nc_survey.frame()
+
+    def _alpha(_ll):
+        _ll = np.asarray(_ll, float); _lo, _hi = _ll.min(), _ll.max()
+        return np.full(len(_ll), 0.5) if _hi - _lo < 1e-9 else 0.05 + 0.75 * (_ll - _lo) / (_hi - _lo)
+    def _rgba(_g, _ll):
+        _c = _gcol[_g][:3]
+        return np.array([(_c[0], _c[1], _c[2], _a) for _a in _alpha(_ll)])
+    def _scatter_sorted(_ax, _xy, _g, _ll, _s):
+        _o = np.argsort(_ll)
+        _ax.scatter(_xy[_o, 0], _xy[_o, 1], s=_s, c=_rgba(_g, np.asarray(_ll)[_o]),
+                    edgecolor="none", zorder=1)
+
+    _atrees = {_a.label: _a.nj_tree for _a in nc_survey.alignments}
+    _allsp = sorted({_s for _t in (nc_sub_trees + list(_atrees.values())) for _s in _split_lengths(_t)})
+    _ixs = {_s: _i for _i, _s in enumerate(_allsp)}
+    def _cv(_t):
+        _v = np.zeros(2 * len(_allsp))
+        for _k, _L in _split_lengths(_t).items():
+            _v[_ixs[_k]] = np.sqrt(0.5 / nc_metric.c_ref) * _L
+            _v[len(_allsp) + _ixs[_k]] = np.sqrt(0.5 / nc_metric.r_ref)
+        return _v
+    _cloudC = np.array([_cv(_t) for _t in nc_sub_trees])
+    _anchC = {_l: _cv(_t) for _l, _t in _atrees.items()}
+    _SIGMA = 0.3
+    def _place(_c):
+        _d = np.sqrt(((_cloudC - _c) ** 2).sum(1)); _w = np.exp(-(_d / _SIGMA) ** 2); _w /= _w.sum()
+        return (_w[:, None] * nc_tsne).sum(0)
+    anchor_xy = {_l: _place(_c) for _l, _c in _anchC.items()}
+    _sub_logL = np.array([_p.logL for _p in nc_sub])
+
+    def _dist(_a, _b):
+        return float(np.sqrt(((_anchC[_a] - _anchC[_b]) ** 2).sum()))
+    def _nseg(_a, _b):
+        return max(2, 2 * max(1, round(_dist(_a, _b) * SEGMENTS_PER_UNIT / 2)))
+    def _dash(_ax, _poly, _ns, _subd, _col, _lw=1.0, _al=0.8):
+        for _si in range(0, _ns, 2):
+            _seg = _poly[_si * _subd:(_si + 1) * _subd + 1]
+            _ax.plot(_seg[:, 0], _seg[:, 1], color=_col, lw=_lw, alpha=_al,
+                     solid_capstyle="round", zorder=4)
+
+    # global-metric 2D embedding of each chart triangle (size matches the dash count)
+    def _embed(_lbls):
+        _a, _b, _c = _lbls
+        _dab, _dac, _dbc = _dist(_a, _b), _dist(_a, _c), _dist(_b, _c)
+        _x = (_dab ** 2 + _dac ** 2 - _dbc ** 2) / (2 * _dab)
+        _y = np.sqrt(max(0.0, _dac ** 2 - _x ** 2))
+        return {_a: np.array([0.0, 0.0]), _b: np.array([_dab, 0.0]), _c: np.array([_x, _y])}
+    _triP = {_ci: _embed(_ch.anchors) for _ci, _ch in enumerate(_charts)}
+    _cent = {_ci: np.mean(list(_P.values()), axis=0) for _ci, _P in _triP.items()}
+    _hw = 1.4 * max(float(np.abs(np.array(list(_P.values())) - _cent[_ci]).max())
+                    for _ci, _P in _triP.items())
+
+    _fig = plt.figure(figsize=(14, 10))
+    _gs = _fig.add_gridspec(5, 7, wspace=0.06, hspace=0.24,
+                            left=0.02, right=0.99, top=0.95, bottom=0.05)
+    _ax_t = _fig.add_subplot(_gs[:, 2:])
+
+    for _g in sorted(_gene_chart):
+        _m = nc_sub_gene == _g
+        _scatter_sorted(_ax_t, nc_tsne[_m], _g, _sub_logL[_m], 7)
+    for _ci, _ch in enumerate(_charts):
+        _a = _ch.anchors
+        for _i in range(3):
+            _e0, _e1 = _a[_i], _a[(_i + 1) % 3]
+            _ns = _nseg(_e0, _e1); _subd = 2
+            _cA, _cB = _anchC[_e0], _anchC[_e1]
+            _poly = np.array([_place((1 - _tt) * _cA + _tt * _cB)
+                              for _tt in np.linspace(0, 1, _ns * _subd + 1)])
+            _dash(_ax_t, _poly, _ns, _subd, _tcol[_ci], _lw=1.0, _al=0.75)
+    for _l in _atrees:
+        _pt = anchor_xy[_l]
+        _ax_t.scatter([_pt[0]], [_pt[1]], s=24, marker="o", color="white", edgecolor="0.1", lw=0.7, zorder=5)
+        _ax_t.annotate(_l, _pt, fontsize=6, xytext=(3, 3), textcoords="offset points", zorder=6, color="0.1")
+    _ax_t.set_title("t-SNE map of the marker cloud", fontsize=11)
+    _ax_t.set_aspect("equal"); _ax_t.set_xticks([]); _ax_t.set_yticks([])
+    for _sp in _ax_t.spines.values():
+        _sp.set_visible(False)
+
+    # custom scale legend (compact)
+    _leg = _ax_t.inset_axes([0.73, 0.02, 0.26, 0.16])
+    _leg.set_xlim(0, 1); _leg.set_ylim(0, 1); _leg.set_xticks([]); _leg.set_yticks([])
+    _leg.patch.set_facecolor("white"); _leg.patch.set_alpha(0.9)
+    for _sp in _leg.spines.values():
+        _sp.set_edgecolor("0.75"); _sp.set_linewidth(0.5)
+    _refseg = int(_REF * SEGMENTS_PER_UNIT)
+    _x0, _x1 = 0.06, 0.44
+    _xs = np.linspace(_x0, _x1, _refseg + 1)
+    _lblx = _x1 + 0.04
+    for _ci, _ch in enumerate(_charts):
+        _y = 0.90 - 0.16 * _ci
+        for _si in range(0, _refseg, 2):
+            _leg.plot([_xs[_si], _xs[_si + 1]], [_y, _y], color=_tcol[_ci], lw=1.6,
+                      alpha=0.9, solid_capstyle="butt")
+        _leg.text(_lblx, _y, "/".join(_ch.anchors), fontsize=5.5, va="center", color="0.2")
+    _yc = 0.20
+    _leg.plot([_x0, _x1], [_yc, _yc], color="0.15", lw=1.1)
+    for _xx in (_x0, _x1):
+        _leg.plot([_xx, _xx], [_yc, _yc + 0.02], color="0.15", lw=1.1)
+    _leg.text((_x0 + _x1) / 2, _yc + 0.02, "%g metric units" % _REF, fontsize=6,
+              ha="center", va="bottom", color="0.15")
+    _leg.text(_lblx, _yc, r"1 $=\sqrt{\frac{1}{2}\mathrm{CBS}^2/C_{ref}+\frac{1}{2}\mathrm{RF}/R_{ref}}$",
+              fontsize=5.5, va="center", ha="left", color="0.25")
+
+    # ten anchor-plane charts on a shared global-metric scale
+    for _idx, _g in enumerate(_genes):
+        _ax = _fig.add_subplot(_gs[_idx % 5, _idx // 5])
+        _ci = _gene_chart[_g]; _ch = _charts[_ci]; _P = _triP[_ci]
+        _a = _ch.anchors
+        _s = _fr[_fr.gene == _g]
+        _l1 = _s.lam1.values; _l2 = _s.lam2.values; _l3 = 1 - _l1 - _l2
+        _xy = _l1[:, None] * _P[_a[0]] + _l2[:, None] * _P[_a[1]] + _l3[:, None] * _P[_a[2]]
+        _scatter_sorted(_ax, _xy, _g, _s.logL.values, 5)
+        for _i in range(3):
+            _e0, _e1 = _a[_i], _a[(_i + 1) % 3]
+            _poly = np.linspace(_P[_e0], _P[_e1], _nseg(_e0, _e1) * 2 + 1)
+            _dash(_ax, _poly, _nseg(_e0, _e1), 2, _tcol[_ci], _lw=0.9, _al=0.85)
+        for _pp in _P.values():
+            _ax.scatter([_pp[0]], [_pp[1]], s=12, marker="o", color="white", edgecolor="0.1", lw=0.5, zorder=5)
+        _cx, _cy = _cent[_ci]
+        _ax.set_xlim(_cx - _hw, _cx + _hw); _ax.set_ylim(_cy - _hw, _cy + _hw)
+        _ax.set_aspect("equal"); _ax.set_xticks([]); _ax.set_yticks([])
+        for _sp in _ax.spines.values():
+            _sp.set_visible(False)
+        _ax.set_title(_g, fontsize=7.5, color=_gcol[_g], pad=1)
+
+    _fig
 
     return
 
