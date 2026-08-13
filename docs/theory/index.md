@@ -484,4 +484,4 @@ real tree offline, and reloaded into one archive per gene on the shared chart.
     - Billera, L. J., Holmes, S. P., & Vogtmann, K. (2001). Geometry of the space of phylogenetic trees. *Advances in Applied Mathematics*, **27**(4), 733-767. (tree-space geometry underlying the metric)
     - [:material-lock: DOI](https://doi.org/10.1006/aama.2001.0759)
     - [:material-note-text-outline: Billera et al. 2001](literature/billera2001.md)
-    - [:material-code-tags: `TaxonTable`][hifuku.taxa.TaxonTable] · [:material-code-tags: `save_survey`][hifuku.survey_io.save_survey] · [:material-code-tags: `load_survey`][hifuku.survey_io.load_survey]
+    - [:material-code-tags: `TaxonTable`][hifuku.taxa.TaxonTable] · [:material-code-tags: `Survey.save`][hifuku.survey_io.Survey.save] · [:material-code-tags: `Survey.load`][hifuku.survey_io.Survey.load]

@@ -1,8 +1,14 @@
 # Survey IO
 
-Read and write survey files, the self-contained HDF5 output of `hifuku survey`.
-The `--description` field takes a free-form note; markdown is recommended.
+A survey is the self-contained HDF5 output of a run: the taxon namespace, the
+shared alignment pool, and the per-chart elite archives, bundled in one file.
+`SurveyPlan` describes what to run; `Survey` runs it, saves it, and reloads it,
+and `frame`/`cloud` unpack the elites for downstream analysis.
 
-::: hifuku.survey_io.save_survey
+::: hifuku.survey_io.SurveyPlan
 
-::: hifuku.survey_io.load_survey
+::: hifuku.survey_io.ChartSpec
+
+::: hifuku.survey_io.Survey
+
+::: hifuku.survey_io.Chart
