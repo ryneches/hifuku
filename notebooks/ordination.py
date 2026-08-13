@@ -14,8 +14,11 @@ def _():
     import numpy as np
     import matplotlib.pyplot as plt
 
+    from hifuku.metric import CBSMetric
+    from hifuku.survey_io import Survey
 
-    return Path, mo, np, plt, time
+
+    return CBSMetric, Path, Survey, mo, np, plt, time
 
 
 @app.cell
@@ -23,19 +26,39 @@ def _(mo):
     mo.md(r"""
     # A cartographic projection of tree space
 
-    A phylogenetic survey fills a two-dimensional chart with trees, one per niche, but
-    tree space is not two-dimensional.  Projecting it onto a plane must distort
-    something.  This notebook asks what a single shared map can and cannot preserve.
+    A phylogenetic survey fills a two-dimensional chart with trees, one per niche, but tree
+    space is not two-dimensional.  Projecting it onto a plane must distort something.  This
+    notebook asks what a single shared map can and cannot preserve.
 
     The goal is topological, not metric.  Nearby trees on the map should be genuine
-    neighbors in tree space, and genuine neighbors should stay close.  Where the map
-    must distort scale or area we measure that distortion and draw it, the way a map
-    projection draws a graticule, rather than hide it.  The one thing a map may not do
-    is stack unrelated trees on the same spot, which would invent agreement between
-    separate results.
+    neighbors in tree space, and genuine neighbors should stay close.  Where the map must
+    distort scale or area we measure that distortion and draw it, the way a map projection
+    draws a graticule, rather than hide it.  The one thing a map may not do is stack
+    unrelated trees on the same spot, which would invent agreement between separate results.
 
-    We first assemble a small, cheap cloud of real trees, validate the measurements
-    against data of known shape, and only then read the map.
+    This is the last of three steps.  `chart-selection.py` chooses the anchor charts,
+    `illumination.py` surveys each gene on its chart, and here we assemble those surveys
+    into one map of the ten NCLDV marker genes and test how faithful it is.
+    """)
+    return
+
+
+@app.cell(hide_code=True)
+def _(mo):
+    mo.md(r"""
+    ## The metric is flat by construction
+
+    One property of the distance matters before any measurement.  The metric is
+    $d^2=(1-w)\,\mathrm{CBS}^2/C_{ref}+w\,\mathrm{RF}/R_{ref}$.  Its branch-score term
+    $\mathrm{CBS}^2=\sum_s(\ell_{is}-\ell_{js})^2$ is a squared Euclidean distance on
+    branch-length vectors, and Robinson-Foulds is the Hamming distance on split-indicator
+    vectors, $\sum_s(x_{is}-x_{js})^2$ for binary $x$, which is also squared Euclidean.  A
+    non-negative sum of squared Euclidean distances is squared Euclidean, so $d^2$ is of
+    negative type for *any* set of trees (checked in `docs/theory/algebra/`).
+
+    Classical MDS of these distances therefore can never carry non-Euclidean mass.  When a
+    spectrum below reads zero there, it confirms the metric, not the data.  What a cloud of
+    trees can still have is dimension, and that is what the tools below measure.
     """)
     return
 
@@ -197,267 +220,14 @@ def _(isomap_2d, isomap_residual_variance, mo, np, overlay_fields, two_nn_dim):
     return
 
 
-@app.cell
-def _(mo):
-    mo.md(r"""
-    ## A cheap cloud of real trees
-
-    Three genes surveyed on one anchor triangle give a few thousand elite trees at
-    little cost.  They are the same kind of object as a full marker survey, so they let
-    us exercise the whole chain, distances, intrinsic dimension, and map faithfulness,
-    before spending on the larger run.
-    """)
-    return
-
-
-@app.cell
-def _(Path, mo, time):
-
-    from hifuku.survey_io import Survey, SurveyPlan, ChartSpec
-
-    demo_dir = Path("notebooks/data/survey_v019")
-    demo_path = demo_dir / "demo_ordination.h5"
-    demo_genes = ("geneA", "geneB", "geneC")
-    demo_plan = SurveyPlan(
-        sequence_alignments={g: str(demo_dir / (g + ".fa")) for g in demo_genes},
-        charts=[ChartSpec(anchors=demo_genes, genes=list(demo_genes))],
-        model="jc69", cell=0.05, n_iters=300_000, seed=0, w=0.5,
-    )
-    if demo_path.exists():
-        demo_survey = Survey.load(demo_path)
-        demo_secs = 0.0
-    else:
-        _t0 = time.perf_counter()
-        demo_survey = Survey.run(demo_plan, device="cuda")
-        demo_secs = time.perf_counter() - _t0
-        demo_survey.save(demo_path)
-
-    demo_cloud = demo_survey.cloud()
-    _rows = chr(10).join(
-        "| %s | %d | %.1f |" % (g, demo_survey.archive(g).n_filled, demo_survey.archive(g).best_logL())
-        for g in demo_genes)
-    mo.md(
-        "Three genes surveyed on one anchor triangle (jc69, cell=%g), keeping the best "
-        "tree per niche.  " % demo_plan.cell
-        + "Cache load in **%.1f s** (a fresh GPU run when the cache is absent).  " % demo_secs
-        + "The elite trees are the cloud: **%d** trees." % len(demo_cloud)
-        + chr(10) + chr(10)
-        + "| gene | niches filled | best logL (nats) |" + chr(10) + "|---|---|---|" + chr(10) + _rows
-    )
-
-    return Survey, demo_cloud, demo_survey
-
-
 @app.cell(hide_code=True)
 def _(mo):
     mo.md(r"""
-    ### From trees to distances
+    ## The marker cloud
 
-    Every measurement starts from pairwise tree distances.  The chart coordinate is a
-    search device only; distance is taken in the full tree space.
-    """)
-    return
-
-
-@app.cell
-def _(demo_cloud, demo_survey, mo, np, time):
-
-    from hifuku.metric import CBSMetric
-
-    _rng = np.random.default_rng(0)
-    N_sub = 400
-    _by_gene = {}
-    for p in demo_cloud:
-        _by_gene.setdefault(p.gene, []).append(p)
-    _total = len(demo_cloud)
-    sub_points = []
-    for _g, _pts in _by_gene.items():
-        _k = min(len(_pts), max(1, round(N_sub * len(_pts) / _total)))
-        for _i in _rng.choice(len(_pts), size=_k, replace=False):
-            sub_points.append(_pts[_i])
-    sub_trees = [p.tree for p in sub_points]
-    sub_gene = np.array([p.gene for p in sub_points])
-    demo_anchor_trees = [a.nj_tree for a in demo_survey.alignments]
-    demo_metric = CBSMetric.for_anchors(demo_anchor_trees, w=0.5)
-
-    _t0 = time.perf_counter()
-    _n = len(sub_trees)
-    D_demo = np.zeros((_n, _n))
-    for _i in range(_n):
-        for _j in range(_i + 1, _n):
-            D_demo[_i, _j] = D_demo[_j, _i] = demo_metric(sub_trees[_i], sub_trees[_j])[0]
-    D_secs = time.perf_counter() - _t0
-
-    _counts = {str(k): int(v) for k, v in zip(*np.unique(sub_gene, return_counts=True))}
-    mo.md(
-        "Distance is measured in the full tree space, not on the chart: the combined "
-        "branch-score and Robinson-Foulds metric (topology weight w=0.5), normalized "
-        "over the three anchors." + chr(10) + chr(10)
-        + "Subsample **%d** trees, stratified by gene %s.  " % (_n, _counts)
-        + "Matrix built in **%.1f s** (%d pairs, %.3f ms per pair)." % (
-            D_secs, _n * (_n - 1) // 2, 1000 * D_secs / max(1, _n * (_n - 1) // 2))
-        + chr(10) + chr(10)
-        + "Distances span %.3f to %.3f (normalized, dimensionless)." % (
-            float(D_demo[D_demo > 0].min()), float(D_demo.max()))
-    )
-
-    return CBSMetric, D_demo, demo_metric, sub_trees
-
-
-@app.cell(hide_code=True)
-def _(mo):
-    mo.md(r"""
-    ### How many dimensions?
-
-    A single flat map can be faithful only if the cloud is close to two-dimensional.
-    The three estimators either agree on a low number or they do not, and disagreement
-    is itself the finding.
-    """)
-    return
-
-
-@app.cell
-def _(D_demo, isomap_residual_variance, mds_spectrum, mo, np, plt, two_nn_dim):
-
-    _eig, id_cum = mds_spectrum(D_demo)
-    twonn_dim = two_nn_dim(D_demo)
-    id_resvar = isomap_residual_variance(D_demo)
-    id_negmass = float(np.abs(np.clip(_eig, None, 0).sum()) / np.abs(_eig).sum())
-
-    _Np = len(D_demo)
-    _fig, _ax = plt.subplots(1, 2, figsize=(11, 4))
-    _ax[0].plot(np.arange(1, _Np + 1), id_cum, "-o", ms=3, color="0.2")
-    _ax[0].axhline(0.9, color="0.6", ls=":")
-    _ax[0].set_xlim(1, 10); _ax[0].set_ylim(0, 1.02)
-    _ax[0].set_xlabel("dimensions kept"); _ax[0].set_ylabel("cumulative variance")
-    _ax[0].set_title("Classical-MDS spectrum")
-    _ax[1].plot(np.arange(1, 9), id_resvar, "-o", ms=4, color="steelblue")
-    _ax[1].set_ylim(0, max(0.05, float(id_resvar.max()) * 1.1))
-    _ax[1].set_xlabel("Isomap target dimension d")
-    _ax[1].set_ylabel("residual variance 1 - r^2")
-    _ax[1].set_title("Isomap residual variance")
-    plt.tight_layout()
-
-    mo.vstack([mo.md(
-        "- **Two-NN estimate: %.2f dimensions.**  " % twonn_dim
-        + "Non-Euclidean mass %.1f%%: " % (100 * id_negmass)
-        + ("the metric is Euclidean-embeddable, so the shortfall is a dimensional limit, not curvature."
-           if id_negmass < 0.01 else "part of the distortion is genuine non-Euclidean structure.")
-        + chr(10)
-        + "- Cumulative variance: 2D %.0f%%, 3D %.0f%%, 4D %.0f%%, 5D %.0f%%." % (
-            100 * id_cum[1], 100 * id_cum[2], 100 * id_cum[3], 100 * id_cum[4]) + chr(10)
-        + "- Isomap residual variance is %.2f at 2D and %.2f at 3D; the elbow marks the "
-          "manifold dimension." % (id_resvar[1], id_resvar[2])
-    ), _fig])
-
-    return
-
-
-@app.cell(hide_code=True)
-def _(mo):
-    mo.md(r"""
-    ### Is the flatness a finding?
-
-    The spectrum shows no non-Euclidean mass.  That deserves a second look, because it
-    could be telling us about tree space or merely about the metric.  It is the metric:
-    $d^2$ is assembled from squared Euclidean pieces, so it cannot be anything but flat.
-    The dimension, not the flatness, is the result.
-    """)
-    return
-
-
-@app.cell
-def _(D_demo, demo_metric, mo, np, sub_trees):
-
-    from hifuku.metric.splits import _split_lengths
-
-    _allsplits = sorted({k for t in sub_trees for k in _split_lengths(t)})
-    _idx = {k: i for i, k in enumerate(_allsplits)}
-    _bl = np.zeros((len(sub_trees), len(_allsplits)))
-    _sp = np.zeros((len(sub_trees), len(_allsplits)))
-    for _r, t in enumerate(sub_trees):
-        for k, L in _split_lengths(t).items():
-            _bl[_r, _idx[k]] = L; _sp[_r, _idx[k]] = 1.0
-    _wm = 0.5
-    emb_coords = np.hstack([np.sqrt((1 - _wm) / demo_metric.c_ref) * _bl,
-                            np.sqrt(_wm / demo_metric.r_ref) * _sp])
-    _Deuc = np.sqrt(((emb_coords[:, None] - emb_coords[None]) ** 2).sum(-1))
-    emb_resid = float(np.abs(_Deuc - D_demo).max())
-
-    mo.md(
-        "Each tree is a point: its branch lengths (one coordinate per split) and its "
-        "split indicators, scaled by the metric weights.  Placed this way in **%d** "
-        "explicit dimensions, the trees reproduce the metric exactly, "
-        "max |Euclidean - metric distance| = **%.1e**." % (emb_coords.shape[1], emb_resid)
-        + chr(10) + chr(10)
-        + "So the zero non-Euclidean mass is not a property of these trees.  The branch "
-        "score is $\\sum_s(\\ell_{is}-\\ell_{js})^2$ over splits, and Robinson-Foulds is "
-        "the Hamming distance on split-indicator vectors, which equals "
-        "$\\sum_s(x_{is}-x_{js})^2$ for binary $x$.  A non-negative sum of squared "
-        "Euclidean distances is squared Euclidean, so the metric can never produce "
-        "curvature.  What the cloud can still have, and does, is **dimension**: the "
-        "question is how many of these axes it actually fills."
-    )
-
-    return
-
-
-@app.cell(hide_code=True)
-def _(mo):
-    mo.md(r"""
-    ### Where does the map lie?
-
-    Any 2D map of a higher-dimensional cloud distorts some neighborhoods.  The scalars
-    say how much on average; the fields say where, and in which direction, so a reader
-    knows which regions of the map to trust and which merely look close.
-    """)
-    return
-
-
-@app.cell
-def _(D_demo, isomap_2d, mo, np, overlay_fields, plt):
-
-    ov_k = 15
-    X2d = isomap_2d(D_demo)
-    _ov = overlay_fields(D_demo, X2d, ov_k)
-    trust, cont = _ov["trust"], _ov["cont"]
-    shadow, tear = _ov["shadow"], _ov["tear"]
-    _ideal = _ov["ideal_rank"]
-
-    _fig, _ax = plt.subplots(1, 2, figsize=(12, 5))
-    for _a, _fld, _ttl in [(_ax[0], shadow, "shadowing: mean tree rank of map neighbors"),
-                           (_ax[1], tear, "tearing: mean map rank of tree neighbors")]:
-        _sc = _a.scatter(X2d[:, 0], X2d[:, 1], c=_fld, cmap="magma_r", s=18,
-                         vmin=_ideal, vmax=float(np.percentile(_fld, 98)),
-                         edgecolor="0.4", linewidth=0.2)
-        plt.colorbar(_sc, ax=_a, shrink=0.8, label="neighbor rank")
-        _a.set_title(_ttl, fontsize=9); _a.set_aspect("equal")
-        _a.set_xticks([]); _a.set_yticks([])
-    plt.suptitle("Isomap 2D map, per-point faithfulness (k=%d; ideal rank %.1f)" % (ov_k, _ideal))
-    plt.tight_layout()
-
-    mo.vstack([mo.md(
-        "- **Trustworthiness %.3f, continuity %.3f** (1 = a perfectly faithful map)." % (trust, cont)
-        + chr(10)
-        + "- Shadowing: a map neighbor is on average the %.0f-th nearest tree (worst point "
-          "%.0f-th; ideal %.1f).  Hot points fold distant trees together." % (
-            shadow.mean(), shadow.max(), _ideal) + chr(10)
-        + "- Tearing: a true neighbor lands on average at map rank %.0f (worst %.0f): "
-          "genuine neighbors flung apart." % (tear.mean(), tear.max())
-    ), _fig])
-
-    return
-
-
-@app.cell(hide_code=True)
-def _(mo):
-    mo.md(r"""
-    ## The NCLDV marker cloud
-
-    The demo confirmed the pipeline.  Here is the real object: ten nucleocytoplasmic
-    large DNA virus marker genes, each surveyed on a good anchor chart and restricted to
-    the 49 taxa they share.  The union of their elite trees is the cloud we set out to
-    map, read back from the cached survey rather than recomputed.
+    The object to map: ten nucleocytoplasmic large DNA virus marker genes, each surveyed on
+    a good anchor chart and restricted to the 49 taxa they share.  The union of their elite
+    trees is the cloud, read back from the cached survey rather than recomputed.
     """)
     return
 
@@ -816,7 +586,7 @@ def _(
         _sp.set_visible(False)
 
     # custom scale legend (compact)
-    _leg = _ax_t.inset_axes([0.73, 0.02, 0.26, 0.16])
+    _leg = _ax_t.inset_axes([0.73, 0.00, 0.26, 0.16])
     _leg.set_xlim(0, 1); _leg.set_ylim(0, 1); _leg.set_xticks([]); _leg.set_yticks([])
     _leg.patch.set_facecolor("white"); _leg.patch.set_alpha(0.9)
     for _sp in _leg.spines.values():
@@ -864,11 +634,6 @@ def _(
 
     _fig
 
-    return
-
-
-@app.cell
-def _():
     return
 
 
