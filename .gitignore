@@ -61,3 +61,9 @@ notebooks/data/demo_2d/
 
 # Untracked historical-artifacts attic (see PLAN_CLEANUP.md §0)
 attic/
+
+# LaTeX build intermediates and scratch previews (poster; the PDF is committed)
+docs/poster/*.aux
+docs/poster/*.log
+docs/poster/*.out
+docs/poster/*.png

@@ -99,6 +99,10 @@ nav:
       - Coevolution (Hafner & Nadler 1988): theory/literature/hafner1988coevolution.md
       - Cospeciation (Hafner et al. 1994): theory/literature/hafner1994cospeciating.md
       - Fine-Scale Cophylogeny (Demastes et al. 2012): theory/literature/demastes2012cophylogeny.md
+      - NCLDV Core Genes (Guglielmini et al. 2019): theory/literature/guglielmini2019.md
+      - Tree Space Visualization (Hillis et al. 2005): theory/literature/hillis2005treespace.md
+      - treespace (Jombart et al. 2017): theory/literature/jombart2017treespace.md
+      - t-SNE (van der Maaten & Hinton 2008): theory/literature/van2008visualizing.md
 
 hooks:
   - docs/hooks.py

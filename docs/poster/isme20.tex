@@ -1,0 +1,212 @@
+% ISME20 poster -- A0 portrait -- tikzposter -- compile with xelatex
+% Biology-led, evolution-section audience (theory/algorithms welcome).
+% Modern sans body (Lato); light background, dark text, 2-3 muted colors.
+% Figure boxes are placeholders; drop in the notebook renders where marked.
+\documentclass[25pt, a0paper, portrait, margin=15mm, innermargin=16mm,
+               blockverticalspace=12mm, colspace=14mm, subcolspace=8mm]{tikzposter}
+
+\usepackage{amsmath, amssymb}
+\usepackage{graphicx}
+\usepackage{fontspec}
+\setmainfont{Lato}   % resolved by family name via fontconfig (xelatex)
+\usetikzlibrary{positioning, arrows.meta}
+
+% --- font sizes: modern posters use smaller body than the strict guideline.
+%     Body ~28pt; \LARGE (bold) is the block-title size. ---
+\makeatletter
+\renewcommand\normalsize{\@setfontsize\normalsize{28}{35}}
+\renewcommand\small{\@setfontsize\small{24}{30}}
+\renewcommand\footnotesize{\@setfontsize\footnotesize{22}{27}}
+\renewcommand\large{\@setfontsize\large{32}{39}}
+\renewcommand\Large{\@setfontsize\Large{38}{46}}
+\renewcommand\LARGE{\@setfontsize\LARGE{46}{54}}
+\renewcommand\huge{\@setfontsize\huge{60}{72}}
+\makeatother
+\normalsize
+
+% --- muted palette: light paper, dark ink, one cool + one warm accent ---
+\definecolor{ink}{HTML}{1D2A32}
+\definecolor{teal}{HTML}{2B6F77}
+\definecolor{clay}{HTML}{9C5A3C}
+\definecolor{paper}{HTML}{F7F5EF}
+
+\definecolorstyle{isme}{}{
+  \colorlet{backgroundcolor}{paper}
+  \colorlet{framecolor}{teal}
+  \colorlet{titlefgcolor}{ink}
+  \colorlet{titlebgcolor}{paper}
+  \colorlet{blocktitlebgcolor}{teal}
+  \colorlet{blocktitlefgcolor}{paper}
+  \colorlet{blockbodybgcolor}{white}
+  \colorlet{blockbodyfgcolor}{ink}
+  \colorlet{innerblocktitlebgcolor}{clay}
+  \colorlet{innerblocktitlefgcolor}{white}
+  \colorlet{innerblockbodybgcolor}{white}
+  \colorlet{innerblockbodyfgcolor}{ink}
+  \colorlet{notebgcolor}{paper}
+  \colorlet{notefgcolor}{ink}
+  \colorlet{noteframecolor}{teal}
+}
+
+% --- custom block style: thin border, padding = 2x border, compact title band ---
+\defineblockstyle{isme}{
+    titlewidthscale=1, bodywidthscale=1, titlecenter,
+    titleoffsetx=0pt, titleoffsety=0pt, bodyoffsetx=0pt, bodyoffsety=0pt,
+    bodyverticalshift=0pt, roundedcorners=12, linewidth=0.18cm,
+    titleinnersep=0.40cm, bodyinnersep=0.85cm
+}{
+    \begin{scope}[line width=\blocklinewidth, rounded corners=\blockroundedcorners]
+        \ifBlockHasTitle
+           \draw[color=blocktitlebgcolor, fill=blocktitlebgcolor]
+                (blockbody.south west) rectangle (blocktitle.north east);
+           \draw[color=blocktitlebgcolor, fill=blockbodybgcolor]
+                (blockbody.south west) rectangle (blockbody.north east);
+        \else
+           \draw[color=blocktitlebgcolor, fill=blockbodybgcolor]
+                (blockbody.south west) rectangle (blockbody.north east);
+        \fi
+    \end{scope}
+}
+
+\usetheme{Default}
+\usecolorstyle{isme}
+\usetitlestyle{Empty}
+\useblockstyle{isme}
+\tikzposterlatexaffectionproofoff   % remove the tikzposter watermark
+
+% tighter list spacing inside blocks
+\newcommand{\tightlist}{\setlength{\itemsep}{4pt}\setlength{\parskip}{0pt}\setlength{\topsep}{4pt}}
+
+% framed placeholder box of a given height; replace with \includegraphics.
+\newcommand{\figph}[2]{%
+  \setlength{\fboxsep}{0pt}%
+  \fcolorbox{teal}{paper}{%
+    \begin{minipage}[c][#1][c]{\linewidth}\centering
+      \itshape\color{teal} #2
+    \end{minipage}}}
+
+% reading-order badge for block titles: a cream disc with a teal digit
+\newcommand{\stepnum}[1]{\tikz[baseline=(sn.base)]{%
+  \node[circle, fill=paper, text=teal, inner sep=0pt, minimum size=1.15em,
+        font=\bfseries] (sn) {#1};}\ }
+
+\title{\parbox{0.98\linewidth}{\centering
+  {\fontsize{78}{86}\selectfont\bfseries Shedding light on the dark landscape of tree space}\\[0.2em]
+  {\fontsize{34}{42}\selectfont\itshape
+   quality-diversity illumination visualizes phylogenomic tree incongruence}}}
+\author{\fontsize{34}{42}\selectfont Russell Y. Neches}
+\institute{\normalsize Institute for Chemical Research, Kyoto University \qquad
+           \texttt{russell@vort.org} \qquad code: \texttt{hifuku.vort.org}}
+
+\begin{document}
+\maketitle[titletextscale=1.0]
+
+% ------------------------------------------------------------------ row 1
+\begin{columns}
+\column{0.5}
+
+\block{Abstract : Look at trees, not summaries}{
+  The premise of exploratory data analysis is that a picture can surface
+  relevant structure that no summary was designed to report. Hillis \textit{et
+  al.}\ (2005) brought this to phylogenetics: a two-dimensional layout of a tree
+  collection reveals tree islands, posterior spread, and gene-to-gene
+  disagreement; treespace generalized it to any tree metric. Here we develop
+  this further, with fully realized likelihood landscapes illuminated on
+  reusable, embeddable charts. Hifuku, the implementation, is written in pure
+  Python with JIT-compiled CUDA kernels, and renders realistic phylogenomic
+  problems in minutes.}
+
+\block{\stepnum{1} Worked example : The NCLDV core genes}{
+  Guglielmini \textit{et al.}\ (2019) asked whether the conserved NCLDV genes
+  record a single vertically-inherited core, or several discordant histories. To
+  answer, they measured congruence by scoring each single-gene tree against the
+  concatenated reference, tabulating by hand how many reference clades each tree
+  recovered. Here we show how quality-diversity (QD) illumination on an
+  anchor-plane projection offers a geometric alternative to that tabulation.}
+
+\block{\stepnum{2} QD Illumination}{
+  Three anchor trees fix a two-dimensional chart. A normalized branch-score and
+  Robinson--Foulds metric places every tree by its distances to the anchors;
+  both terms are squared-Euclidean, so the chart is flat by construction, and an
+  out-of-plane residual $z$ measures where it no longer fits.
+  \[ d^{2}=(1-w)\,\dfrac{\mathrm{CBS}^{2}}{C_{\mathrm{ref}}}
+          +w\,\dfrac{\mathrm{RF}}{R_{\mathrm{ref}}}
+     \qquad z=\sqrt{\max(0,-c)} \]
+  Quality-diversity illumination then fills the chart, keeping the best tree in
+  every niche. Its output is a map of likelihood, not one optimum.
+  \vspace{0.4em}
+  \begin{center}
+  \begin{tikzpicture}
+    \node[rounded corners=5pt, fill=teal!7, draw=teal!45, line width=1pt,
+          inner sep=10pt, font=\ttfamily\small, align=left,
+          text width=0.9\linewidth] {%
+      loop:\\
+      \quad pick a filled niche; copy and vary its tree\\
+      \quad score the variant: its niche, its logL\\
+      \quad keep it if the niche is empty or logL improves};
+  \end{tikzpicture}
+  \end{center}}
+
+\column{0.5}
+
+\block{\stepnum{3} Three illuminated landscapes}{
+  \begin{tikzfigure}[One good illumination and two failure modes. \emph{capsid}
+      fills the chart cleanly. \emph{rnapol1} fills few niches (weak signal).
+      \emph{primase} sits off the chart plane (lossy fit).]
+    \includegraphics[width=\linewidth]{figures/fig1_illumination.png}
+  \end{tikzfigure}
+  The three corners are the anchor trees (capsid, tf2s, vltf3), and each dot sits
+  at the barycentric combination $X=\lambda_1 P_1+\lambda_2 P_2+\lambda_3 P_3$ of
+  the corners, so a tree near a corner resembles that anchor. The filled region
+  shows where a gene's likely trees lie: capsid's is broad, and rnapol1's
+  collapses to a few niches. primase also fills the chart, but its trees lie far
+  off the plane ($z=5.4$), so the plotted points are projections and the flat
+  chart is a lossy picture.}
+
+\block{\stepnum{4} Projecting charts together}{
+  No single flat map of ten genes is faithful: the anchor distances span about
+  five dimensions. Hifuku covers the genes with overlapping high-quality charts
+  and stitches them into one frame.
+  \begin{tikzfigure}[The distance spectrum. Two axes hold 62\% of the variance;
+      five are needed for 90\%.]
+    \includegraphics[width=\linewidth]{figures/fig2_spectrum.png}
+  \end{tikzfigure}}
+
+\end{columns}
+
+% ------------------------------------------------ key figure + conclusions
+\begin{columns}
+\column{0.62}
+\block{\stepnum{5} Ten gene likelihood landscape map}{
+  \begin{tikzfigure}[Ten NCLDV core genes on one map. Nearby genes share
+      phylogenetic signal; distant genes conflict. \emph{primase} sits apart,
+      the divergent gene. Left: the illuminated surveys in their anchor frames.
+      Right: all surveys projected into common coordinates by t-SNE, the anchor
+      frames drawn as a graticule that shows the projection distortion. Opacity
+      encodes log-likelihood.]
+    \includegraphics[width=\linewidth]{figures/keymap.png}
+  \end{tikzfigure}}
+\column{0.38}
+\block{\stepnum{6} New ideas}{
+  \begin{itemize}\tightlist
+    \item illumination applied to phylogenetics: survey a gene's likelihood landscape
+    \item a shared 2D chart, flat by construction, with an out-of-plane fidelity measure
+    \item many charts stitched into one map, its projection distortion drawn as a legible graticule
+  \end{itemize}}
+\block{References}{
+  \small
+  \begin{tabular}{@{}l@{\hspace{1.2em}}l@{}}
+  \textbf{QD illumination}        & Mouret \& Clune 2015\\
+  \textbf{tree likelihood}        & Felsenstein 1981\\
+  \textbf{branch-score distance}  & Kuhner \& Felsenstein 1994\\
+  \textbf{topological distance}   & Robinson \& Foulds 1981\\
+  \textbf{NJ anchors}             & Saitou \& Nei 1987\\
+  \textbf{tree-space geometry}    & Billera \textit{et al.}\ 2001\\
+  \textbf{visualizing tree space} & Hillis \textit{et al.}\ 2005\\
+  \textbf{tree landscapes}        & Jombart \textit{et al.}\ 2017\\
+  \textbf{nonlinear embedding}    & van der Maaten \& Hinton 2008\\
+  \textbf{NCLDV core genes}       & Guglielmini \textit{et al.}\ 2019\\
+  \end{tabular}}
+\end{columns}
+
+\end{document}

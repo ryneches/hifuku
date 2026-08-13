@@ -61,6 +61,17 @@ def _():
     from hifuku.utils import anchor_corners, barycentric_to_cartesian, triangle_path
 
     plt.rcParams["figure.dpi"] = 130
+
+    # use Lato (matches the poster) for every figure in this notebook
+    from matplotlib import font_manager as _fm
+    for _fp in _fm.findSystemFonts():
+        if "lato-" in _fp.rsplit("/", 1)[-1].lower():
+            try:
+                _fm.fontManager.addfont(_fp)
+            except Exception:
+                pass
+    plt.rcParams["font.family"] = "Lato"
+
     return (
         AnchorTriangle,
         Path,
@@ -406,33 +417,63 @@ def _(Path, mo, time):
         + chr(10).join("| %s | %s | %d | %.0f |" % (_g, _f, _c.archive(_g).n_filled, _c.archive(_g).best_logL())
                        for _g, _f in zip(ill_genes, ill_fit))
     )
-
     return ill_fit, ill_genes, ill_survey
 
 
 @app.cell
-def _(ill_fit, ill_genes, ill_survey, plt):
+def _(ill_fit, ill_genes, ill_survey, np, plt):
+    DASHES_PER_UNIT = 32.0   # triangle-edge dashes per metric unit (matches the hero scale)
+    _SCALE_REF = 0.5        # metric units drawn in the scale bar
 
     _c = ill_survey.charts[0]
-    _tri = _c.triangle
-    _P = [_tri.P1, _tri.P2, _tri.P3]
+    _P = [_c.triangle.P1, _c.triangle.P2, _c.triangle.P3]
     _fr = ill_survey.frame()
-    _fig, _axes = plt.subplots(1, 3, figsize=(13, 4.4))
-    for _ax, _g, _lab in zip(_axes, ill_genes, ill_fit):
+
+    def _xy_of(_g):
         _s = _fr[_fr.gene == _g]
         _l1 = _s.lam1.values; _l2 = _s.lam2.values; _l3 = 1 - _l1 - _l2
-        _xy = _l1[:, None] * _P[0] + _l2[:, None] * _P[1] + _l3[:, None] * _P[2]
-        _sc = _ax.scatter(_xy[:, 0], _xy[:, 1], c=_s.logL.values, cmap="viridis", s=8, edgecolor="none")
-        for _a in range(3):
-            _p, _q = _P[_a], _P[(_a + 1) % 3]
-            _ax.plot([_p[0], _q[0]], [_p[1], _q[1]], color="0.55", lw=0.8, ls="--")
-        plt.colorbar(_sc, ax=_ax, shrink=0.7, label="logL")
-        _ax.set_title("%s  (%s, %d niches)" % (_g, _lab.split()[0], _c.archive(_g).n_filled), fontsize=9)
-        _ax.set_aspect("equal"); _ax.set_xticks([]); _ax.set_yticks([])
-    plt.suptitle("Illumination on capsid/tf2s/vltf3: quality tracks chart fit", fontsize=11)
-    plt.tight_layout()
-    _fig
+        return (_l1[:, None] * _P[0] + _l2[:, None] * _P[1] + _l3[:, None] * _P[2]), _s.logL.values
 
+    _allxy = np.vstack([np.array(_P)] + [_xy_of(_g)[0] for _g in ill_genes])
+    _pad = 0.06 * max(np.ptp(_allxy[:, 0]), np.ptp(_allxy[:, 1]))
+    _xlim = (_allxy[:, 0].min() - _pad, _allxy[:, 0].max() + _pad)
+    _ylim = (_allxy[:, 1].min() - _pad, _allxy[:, 1].max() + _pad)
+
+    def _dash_edge(_ax, _p, _q):
+        _p = np.array(_p); _q = np.array(_q)
+        _L = float(np.hypot(*(_q - _p)))
+        _n = max(2, 2 * max(1, round(_L * DASHES_PER_UNIT / 2)))
+        _t = np.linspace(0, 1, _n + 1)[:, None]
+        _pts = _p[None, :] * (1 - _t) + _q[None, :] * _t
+        for _si in range(0, _n, 2):
+            _ax.plot(_pts[_si:_si + 2, 0], _pts[_si:_si + 2, 1], color="0.35", lw=1.1,
+                     solid_capstyle="round")
+
+    _fig, _axes = plt.subplots(1, 3, figsize=(13, 4.6))
+    for _ax, _g, _lab in zip(_axes, ill_genes, ill_fit):
+        _xy, _ll = _xy_of(_g)
+        _sc = _ax.scatter(_xy[:, 0], _xy[:, 1], c=_ll, cmap="viridis", s=18, edgecolor="none")
+        for _a in range(3):
+            _dash_edge(_ax, _P[_a], _P[(_a + 1) % 3])
+        plt.colorbar(_sc, ax=_ax, shrink=0.4, label="logL")
+        _zmed = float(np.median(_fr[_fr.gene == _g].z.values))
+        _ax.set_title("%s  (%s)\n%d niches,  z = %.2f"
+                      % (_g, _lab.split()[0], _c.archive(_g).n_filled, _zmed), fontsize=12)
+        _ax.set_xlim(_xlim); _ax.set_ylim(_ylim)
+        _ax.set_aspect("equal"); _ax.set_xticks([]); _ax.set_yticks([])
+        for _sp in _ax.spines.values():
+            _sp.set_visible(False)
+
+    _sx = _xlim[0] + 0.06 * (_xlim[1] - _xlim[0]); _sy = _ylim[1] - 0.10 * (_ylim[1] - _ylim[0])
+    _dash_edge(_axes[0], (_sx, _sy), (_sx + _SCALE_REF, _sy))
+    for _xx in (_sx, _sx + _SCALE_REF):
+        _axes[0].plot([_xx, _xx], [_sy, _sy + 0.02 * (_ylim[1] - _ylim[0])], color="0.35", lw=1.1, solid_capstyle="round")
+    _axes[0].text(_sx + _SCALE_REF / 2, _sy + 0.03 * (_ylim[1] - _ylim[0]),
+                  "%g metric units" % _SCALE_REF, ha="center", va="bottom", fontsize=10)
+
+    plt.tight_layout()
+    _fig.savefig("notebooks/figures/fig1_illumination.png", dpi=200, bbox_inches="tight", facecolor="white")
+    _fig
     return
 
 

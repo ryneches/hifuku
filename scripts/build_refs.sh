@@ -75,6 +75,9 @@ KEYS=(
   lourenco2003ils
   huang2011movingmesh
   shahriari2016bayesopt
+  guglielmini2019ncldv
+  hillis2005treespace
+  jombart2017treespace
 )
 
 declare -A DOI=(
@@ -123,6 +126,9 @@ declare -A DOI=(
   [lourenco2003ils]="10.1007/0-306-48056-5_11"
   [huang2011movingmesh]="10.1007/978-1-4419-7916-2"
   [shahriari2016bayesopt]="10.1109/JPROC.2015.2494218"
+  [guglielmini2019ncldv]="10.1073/pnas.1912006116"
+  [hillis2005treespace]="10.1080/10635150590946961"
+  [jombart2017treespace]="10.1111/1755-0998.12676"
 )
 
 TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
@@ -255,6 +261,15 @@ cat >> "$OUT" <<'EOF'
   journal   = {arXiv preprint arXiv:1504.04909},
   doi       = {10.48550/arXiv.1504.04909}
   year      = {2015}
+}
+
+@article{van2008visualizing,
+  title={Visualizing data using t-SNE.},
+  author={Van der Maaten, Laurens and Hinton, Geoffrey},
+  journal={Journal of machine learning research},
+  volume={9},
+  number={11},
+  year={2008}
 }
 EOF
 

@@ -17,6 +17,15 @@ def _():
     from hifuku.metric import CBSMetric
     from hifuku.survey_io import Survey
 
+    # use Lato (matches the poster) for every figure in this notebook
+    from matplotlib import font_manager as _fm
+    for _fp in _fm.findSystemFonts():
+        if "lato-" in _fp.rsplit("/", 1)[-1].lower():
+            try:
+                _fm.fontManager.addfont(_fp)
+            except Exception:
+                pass
+    plt.rcParams["font.family"] = "Lato"
 
     return CBSMetric, Path, Survey, mo, np, plt, time
 
@@ -566,7 +575,7 @@ def _(
 
     for _g in sorted(_gene_chart):
         _m = nc_sub_gene == _g
-        _scatter_sorted(_ax_t, nc_tsne[_m], _g, _sub_logL[_m], 7)
+        _scatter_sorted(_ax_t, nc_tsne[_m], _g, _sub_logL[_m], 15)
     for _ci, _ch in enumerate(_charts):
         _a = _ch.anchors
         for _i in range(3):
@@ -578,15 +587,15 @@ def _(
             _dash(_ax_t, _poly, _ns, _subd, _tcol[_ci], _lw=1.0, _al=0.75)
     for _l in _atrees:
         _pt = anchor_xy[_l]
-        _ax_t.scatter([_pt[0]], [_pt[1]], s=24, marker="o", color="white", edgecolor="0.1", lw=0.7, zorder=5)
-        _ax_t.annotate(_l, _pt, fontsize=6, xytext=(3, 3), textcoords="offset points", zorder=6, color="0.1")
-    _ax_t.set_title("t-SNE map of the marker cloud", fontsize=11)
+        _ax_t.scatter([_pt[0]], [_pt[1]], s=36, marker="o", color="white", edgecolor="0.1", lw=0.7, zorder=5)
+        _ax_t.annotate(_l, _pt, fontsize=11, xytext=(3, 3), textcoords="offset points", zorder=6, color="0.1")
+    #_ax_t.set_title("t-SNE map of the marker cloud", fontsize=11)
     _ax_t.set_aspect("equal"); _ax_t.set_xticks([]); _ax_t.set_yticks([])
     for _sp in _ax_t.spines.values():
         _sp.set_visible(False)
 
     # custom scale legend (compact)
-    _leg = _ax_t.inset_axes([0.73, 0.00, 0.26, 0.16])
+    _leg = _ax_t.inset_axes([0.73, 0.00, 0.36, 0.16])
     _leg.set_xlim(0, 1); _leg.set_ylim(0, 1); _leg.set_xticks([]); _leg.set_yticks([])
     _leg.patch.set_facecolor("white"); _leg.patch.set_alpha(0.9)
     for _sp in _leg.spines.values():
@@ -600,15 +609,15 @@ def _(
         for _si in range(0, _refseg, 2):
             _leg.plot([_xs[_si], _xs[_si + 1]], [_y, _y], color=_tcol[_ci], lw=1.6,
                       alpha=0.9, solid_capstyle="butt")
-        _leg.text(_lblx, _y, "/".join(_ch.anchors), fontsize=5.5, va="center", color="0.2")
+        _leg.text(_lblx, _y, "/".join(_ch.anchors), fontsize=8, va="center", color="0.2")
     _yc = 0.20
     _leg.plot([_x0, _x1], [_yc, _yc], color="0.15", lw=1.1)
     for _xx in (_x0, _x1):
         _leg.plot([_xx, _xx], [_yc, _yc + 0.02], color="0.15", lw=1.1)
-    _leg.text((_x0 + _x1) / 2, _yc + 0.02, "%g metric units" % _REF, fontsize=6,
+    _leg.text((_x0 + _x1) / 2, _yc + 0.02, "%g metric units" % _REF, fontsize=8,
               ha="center", va="bottom", color="0.15")
     _leg.text(_lblx, _yc, r"1 $=\sqrt{\frac{1}{2}\mathrm{CBS}^2/C_{ref}+\frac{1}{2}\mathrm{RF}/R_{ref}}$",
-              fontsize=5.5, va="center", ha="left", color="0.25")
+              fontsize=8, va="center", ha="left", color="0.25")
 
     # ten anchor-plane charts on a shared global-metric scale
     for _idx, _g in enumerate(_genes):
@@ -618,7 +627,7 @@ def _(
         _s = _fr[_fr.gene == _g]
         _l1 = _s.lam1.values; _l2 = _s.lam2.values; _l3 = 1 - _l1 - _l2
         _xy = _l1[:, None] * _P[_a[0]] + _l2[:, None] * _P[_a[1]] + _l3[:, None] * _P[_a[2]]
-        _scatter_sorted(_ax, _xy, _g, _s.logL.values, 5)
+        _scatter_sorted(_ax, _xy, _g, _s.logL.values, 1)
         for _i in range(3):
             _e0, _e1 = _a[_i], _a[(_i + 1) % 3]
             _poly = np.linspace(_P[_e0], _P[_e1], _nseg(_e0, _e1) * 2 + 1)
@@ -630,10 +639,16 @@ def _(
         _ax.set_aspect("equal"); _ax.set_xticks([]); _ax.set_yticks([])
         for _sp in _ax.spines.values():
             _sp.set_visible(False)
-        _ax.set_title(_g, fontsize=7.5, color=_gcol[_g], pad=1)
+        _ax.set_title(_g, fontsize=11, color=_gcol[_g], pad=1)
 
+    _fig.savefig("notebooks/figures/keymap.png", dpi=200, bbox_inches="tight", facecolor="white")
     _fig
 
+    return
+
+
+@app.cell
+def _():
     return
 
 

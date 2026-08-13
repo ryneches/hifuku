@@ -53,6 +53,17 @@ def _():
     from hifuku.utils import anchor_corners, barycentric_to_cartesian, triangle_path
 
     plt.rcParams["figure.dpi"] = 130
+
+    # use Lato (matches the poster) for every figure in this notebook
+    from matplotlib import font_manager as _fm
+    for _fp in _fm.findSystemFonts():
+        if "lato-" in _fp.rsplit("/", 1)[-1].lower():
+            try:
+                _fm.fontManager.addfont(_fp)
+            except Exception:
+                pass
+    plt.rcParams["font.family"] = "Lato"
+
     return (
         AnchorTriangle,
         Path,
@@ -296,75 +307,70 @@ def _(np):
 
 @app.cell
 def _(ag_D, ag_n, ag_smacof, mo, np, plt):
-
-    # CLASSICAL MDS (Torgerson/Gower) eigenvalue spectrum of the anchor-distance
-    # matrix.  Double-center B = -1/2 J (D^2) J; its eigenvalues are the squared MDS
-    # axis scales.  A PSD B (all eigenvalues >= 0) means D is a Euclidean distance
-    # matrix (Schoenberg 1935); negative eigenvalues would measure non-Euclidean
-    # (negative-type) content.  Either way the top-2 positive eigenvalues are all a
-    # 2D chart can keep, so the spectrum sets the flattening floor without any solver.
+    # Classical MDS (Torgerson/Gower) of the anchor distances.  d^2 is squared-
+    # Euclidean by construction, so every eigenvalue is >= 0: there is no non-
+    # Euclidean content to test.  The spectrum shows dimensionality -- how many
+    # independent axes the distances occupy, hence how much a flat 2D map discards.
     def _norm_stress(X, D, W):
         _Dx = np.sqrt(((X[:, None] - X[None]) ** 2).sum(-1))
         return np.sqrt((W * (_Dx - D) ** 2).sum() / (W * D ** 2).sum())
 
     _J = np.eye(ag_n) - 1.0 / ag_n
     _B = -0.5 * _J @ (ag_D ** 2) @ _J
-    _B = 0.5 * (_B + _B.T)                        # symmetrize against round-off
+    _B = 0.5 * (_B + _B.T)
     _w, _V = np.linalg.eigh(_B)
     _order = np.argsort(_w)[::-1]
-    mds_eig = _w[_order]                           # eigenvalues, descending
-    _Vd = _V[:, _order]
-
+    mds_eig = _w[_order]; _Vd = _V[:, _order]
     _pos_mass = np.clip(mds_eig, 0, None).sum()
-    _absni = np.abs(mds_eig).sum()
-    mds_negmass = float(np.abs(np.clip(mds_eig, None, 0).sum()) / _absni)   # non-Euclidean share
-    mds_cum = np.cumsum(np.clip(mds_eig, 0, None)) / _pos_mass              # variance explained by k dims
+    mds_negmass = float(np.abs(np.clip(mds_eig, None, 0).sum()) / np.abs(mds_eig).sum())
+    mds_cum = np.cumsum(np.clip(mds_eig, 0, None)) / _pos_mass
     mds_frac2d = float(mds_cum[1])
-
-    # Classical-MDS 2D coordinates (strain-optimal) vs SMACOF 2D (stress-optimal).
     mds_X = _Vd[:, :2] * np.sqrt(np.clip(mds_eig[:2], 0, None))
     _Wfull = 1.0 - np.eye(ag_n)
-    mds_err = float(_norm_stress(mds_X, ag_D, _Wfull))              # classical MDS, distance stress
+    mds_err = float(_norm_stress(mds_X, ag_D, _Wfull))
     _smacof_floor = float(_norm_stress(ag_smacof(ag_D, _Wfull)[0], ag_D, _Wfull))
+    _dims_line = ", ".join("%dD %.0f%%" % (_k + 1, 100 * mds_cum[_k]) for _k in range(1, 6))
 
+    _teal = "#2B6F77"; _clay = "#9C5A3C"
     _fig, _ax = plt.subplots(1, 2, figsize=(12, 4.4))
     _idx = np.arange(1, ag_n + 1)
-    _col = ["steelblue" if v >= 0 else "firebrick" for v in mds_eig]
-    _ax[0].bar(_idx, mds_eig, color=_col, edgecolor="k", linewidth=0.4)
-    _ax[0].axhline(0, color="k", lw=0.6)
-    _ax[0].axvspan(0.5, 2.5, color="gold", alpha=0.25, zorder=0, label="kept (2D)")
-    _ax[0].set_xlabel("eigenvalue rank"); _ax[0].set_ylabel("eigenvalue")
-    _ax[0].set_title("Classical-MDS spectrum of ag_D\n(blue >= 0 Euclidean, red < 0 non-Euclidean)", fontsize=10)
-    _ax[0].legend(fontsize=8)
 
-    _ax[1].plot(_idx, mds_cum, "-o", ms=4, color="0.2")
-    _ax[1].axvline(2, color="goldenrod", lw=6, alpha=0.4)
-    _ax[1].axhline(0.9, color="0.6", ls=":", lw=1); _ax[1].text(ag_n, 0.905, "90%", ha="right", fontsize=8, color="0.4")
-    _ax[1].axhline(mds_frac2d, color="steelblue", ls=":", lw=1)
+    _ax[0].bar(_idx, mds_eig, color=[_teal if _k < 2 else "0.72" for _k in range(ag_n)],
+               edgecolor="0.35", linewidth=0.4)
+    _ax[0].set_xlabel("MDS dimension (rank)")
+    _ax[0].set_ylabel("eigenvalue (distance variance)")
+    _ax[0].set_title("variance is spread across many dimensions")
+    _ax[0].annotate("a flat map keeps\nonly these two", (1.6, 1.25),
+                    xytext=(3.0, mds_eig[0] * 0.80), fontsize=11, color=_teal,
+                    arrowprops=dict(arrowstyle="->", color=_teal, lw=1))
+
+    _ax[1].fill_between(_idx, mds_cum, 1.0, color="0.88", zorder=0)
+    _ax[1].plot(_idx, mds_cum, "-o", ms=5, color="0.2")
+    _ax[1].axhline(0.9, color="0.6", ls=":", lw=1)
+    _ax[1].text(ag_n, 0.905, "90%", ha="right", va="bottom", fontsize=10, color="0.45")
+    _ax[1].scatter([2], [mds_frac2d], s=70, color=_clay, zorder=5)
+    _ax[1].annotate("2D keeps %.0f%%\n(shaded = lost)" % (100 * mds_frac2d),
+                    (2, mds_frac2d), xytext=(2.5, mds_frac2d - 0.30), fontsize=11, color=_clay)
     _ax[1].set_ylim(0, 1.02); _ax[1].set_xlabel("dimensions kept")
-    _ax[1].set_ylabel("cumulative variance explained")
-    _ax[1].set_title("Euclidean mass captured by a k-D chart", fontsize=10)
+    _ax[1].set_ylabel("cumulative distance variance")
+    _ax[1].set_title("a flat map is a lossy projection")
     plt.tight_layout()
+    _fig.savefig("notebooks/figures/fig2_spectrum.png", dpi=200, bbox_inches="tight", facecolor="white")
 
-    _dims_line = ", ".join("%dD %.0f%%" % (_k + 1, 100 * mds_cum[_k]) for _k in range(1, 5))
-    _euclid = ("PSD: **ag_D is Euclidean-embeddable**, Schoenberg satisfied; non-Euclidean mass %.1f%%."
-               % (100 * mds_negmass)) if mds_negmass < 1e-6 else \
-              ("non-Euclidean mass **%.1f%%** (negative eigenvalues present)." % (100 * mds_negmass))
     mds_summary = mo.md(
-        "### Classical-MDS spectrum: what actually limits the 2D chart\n\n"
-        "- **Sign of the spectrum.** " + _euclid + " The obstruction here is *dimensional*, "
-        "not curvature.\n"
-        "- **Dimensionality floor.** Cumulative variance explained: " + _dims_line
-        + ". Two axes hold only %.1f%%; a faithful embedding wants ~5 dimensions, so the "
-          "plane discards several independent axes of tree disagreement.\n"
-        "- **Strain vs stress.** The eigenvalue ratio is the classical-MDS (strain) floor; its "
-        "2D map scores norm@ALL 45 = **%.3f**. SMACOF optimizes distances directly and reaches "
-        "**%.3f**. Read the plane's inadequacy from the spectrum's rank, but take the achievable "
-        "distance error from SMACOF, not from 1 - variance-explained."
-        % (100 * mds_frac2d, mds_err, _smacof_floor)
+        "### The 2D chart is limited by dimension, not curvature\n\n"
+        "- **All eigenvalues are non-negative.** The metric is squared-Euclidean by "
+        "construction, so the anchor distances embed in Euclidean space with zero "
+        "non-Euclidean mass (%.1f%%). There is nothing to test; the spectrum only "
+        "reports dimensionality.\n"
+        "- **The distances occupy about five dimensions.** Cumulative variance: %s. "
+        "Two axes hold only %.0f%%, so a flat map drops several independent axes of "
+        "tree disagreement.\n"
+        "- **A flat map is lossy, not distorted.** The achievable 2D distance error "
+        "(SMACOF) is %.3f; the strain-optimal classical-MDS map scores %.3f."
+        % (100 * mds_negmass, _dims_line, 100 * mds_frac2d, _smacof_floor, mds_err)
     )
     mo.vstack([mds_summary, _fig])
-
     return mds_cum, mds_frac2d, mds_negmass
 
 
