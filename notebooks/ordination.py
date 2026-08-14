@@ -652,5 +652,101 @@ def _():
     return
 
 
+@app.cell
+def _(D_ncldv, nc_tsne, np, plt):
+
+    # Poster box 4: a flat map must give something up, and the choice is which.
+    # Both panels show the same cloud.  Color is the honesty of the drawing: for
+    # each tree, the median true rank of the 15 neighbors the map places next to
+    # it.  A faithful map returns about (k+1)/2 = 8; a large rank means the map
+    # has drawn an adjacency between trees that are not neighbors at all.
+    #
+    # The figure is laid out wide and short on purpose: it sits in a half-column
+    # poster block, where height is the scarce direction.
+    from scipy.sparse.linalg import eigsh as _eigsh
+    from scipy.spatial import cKDTree as _cKDTree
+    from matplotlib.colors import LinearSegmentedColormap as _LSC, LogNorm as _LogNorm
+
+    # Classical MDS, the top two principal coordinates of the double-centered Gram
+    # matrix.  Reproduces the "Classical MDS" row of nc_method_rows with a two-
+    # vector Lanczos solve in place of a full eigendecomposition.
+    _D2 = D_ncldv ** 2
+    _rm = _D2.mean(axis=1, keepdims=True)
+    _B4 = -0.5 * (_D2 - _rm - _rm.T + _D2.mean())
+    _B4 = 0.5 * (_B4 + _B4.T)
+    _wv, _Vv = _eigsh(_B4, k=2, which="LA")
+    _ov = np.argsort(_wv)[::-1]
+    nc_cmds = _Vv[:, _ov] * np.sqrt(np.clip(_wv[_ov], 0, None))
+
+    NC_RANK_K = 15
+    NC_IDEAL_RANK = (NC_RANK_K + 1) / 2.0
+    def _true_ranks(_X):
+        # true tree-space rank of each of the K neighbors the map assigns a tree
+        _, _nn = _cKDTree(_X).query(_X, k=NC_RANK_K + 1)
+        _nn = _nn[:, 1:]
+        _out = np.empty((len(_X), NC_RANK_K), dtype=np.int32)
+        for _a in range(0, len(_X), 256):
+            _b = min(_a + 256, len(_X))
+            _Dc = D_ncldv[_a:_b]
+            _dj = np.take_along_axis(_Dc, _nn[_a:_b], axis=1)
+            _out[_a:_b] = (_Dc[:, None, :] < _dj[:, :, None]).sum(-1)
+        return _out
+    nc_rank = {"Classical MDS": _true_ranks(nc_cmds), "t-SNE": _true_ranks(nc_tsne)}
+
+    def _ordinal(_n):
+        _n = int(_n)
+        _s = "th" if _n % 100 in (11, 12, 13) else {1: "st", 2: "nd", 3: "rd"}.get(_n % 10, "th")
+        return "%d%s" % (_n, _s)
+
+    _INK, _CLAY = "#1D2A32", "#9C5A3C"
+    _PAD4 = 0.04
+    _ramp4 = _LSC.from_list("clay", ["#E4D3BE", "#CFA97F", "#B8794F", _CLAY, "#4A2415"])
+    _norm4 = _LogNorm(vmin=NC_IDEAL_RANK, vmax=1000)
+
+    _panels = [(nc_cmds, "distance-faithful : classical MDS", "Classical MDS"),
+               (nc_tsne, "neighborhood-faithful : t-SNE", "t-SNE")]
+    # each panel keeps a true (equal-aspect) scale; equal heights, widths from the
+    # data aspect, so no panel carries dead margin
+    _lim4 = []
+    for _X4, _, _ in _panels:
+        _xr, _yr = np.ptp(_X4[:, 0]), np.ptp(_X4[:, 1])
+        _px, _py = _PAD4 * _xr, _PAD4 * _yr
+        _lim4.append((_X4[:, 0].min() - _px, _X4[:, 0].max() + _px,
+                      _X4[:, 1].min() - _py, _X4[:, 1].max() + _py))
+    _asp4 = [(_l[1] - _l[0]) / (_l[3] - _l[2]) for _l in _lim4]
+
+    _fig4 = plt.figure(figsize=(15.0, 6.0))
+    _gs4 = _fig4.add_gridspec(1, 3, width_ratios=_asp4 + [0.055], wspace=0.06)
+    _ax4 = [_fig4.add_subplot(_gs4[0, _i]) for _i in range(2)]
+    _cax4 = _fig4.add_subplot(_gs4[0, 2])
+    for _a4, (_X4, _ttl4, _key4), _l4, _ap4 in zip(_ax4, _panels, _lim4, _asp4):
+        _v4 = np.median(nc_rank[_key4], axis=1)
+        _o4 = np.argsort(_v4)          # worst drawn on top, never hidden
+        _sc4 = _a4.scatter(_X4[_o4, 0], _X4[_o4, 1], c=_v4[_o4], cmap=_ramp4,
+                           norm=_norm4, s=7, edgecolor="none", alpha=0.9)
+        _a4.set_xlim(_l4[0], _l4[1]); _a4.set_ylim(_l4[2], _l4[3])
+        _a4.set_aspect("equal"); _a4.set_box_aspect(1.0 / _ap4)
+        _a4.set_xticks([]); _a4.set_yticks([])
+        for _sp4 in _a4.spines.values():
+            _sp4.set_visible(False)
+        _a4.set_title("%s\nthe median map neighbor is the %s nearest tree"
+                      % (_ttl4, _ordinal(np.median(nc_rank[_key4]))),
+                      fontsize=16, color=_INK, pad=12, linespacing=1.8)
+
+    _cb4 = _fig4.colorbar(_sc4, cax=_cax4, extend="max")
+    _cb4.set_label("true rank of a map neighbor\n(a faithful map returns %.0f)" % NC_IDEAL_RANK,
+                   fontsize=14, color="0.35", linespacing=1.6)
+    _cb4.set_ticks([8, 20, 50, 100, 300, 1000])
+    _cb4.ax.set_yticklabels(["8", "20", "50", "100", "300", "1000"])
+    _cb4.ax.tick_params(labelsize=13, colors="0.35")
+    _cb4.outline.set_visible(False)
+
+    _fig4.savefig("notebooks/figures/fig2_ordination.png", dpi=200,
+                  bbox_inches="tight", facecolor="white")
+    _fig4
+
+    return
+
+
 if __name__ == "__main__":
     app.run()

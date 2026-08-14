@@ -125,20 +125,26 @@
   anchor-plane projection offers a geometric alternative to that tabulation.}
 
 \block{\stepnum{2} QD Illumination}{
-  Three anchor trees fix a two-dimensional chart. A normalized branch-score and
-  Robinson--Foulds metric places every tree by its distances to the anchors;
-  both terms are squared-Euclidean, so the chart is flat by construction, and an
-  out-of-plane residual $z$ measures where it no longer fits.
-  \[ d^{2}=(1-w)\,\dfrac{\mathrm{CBS}^{2}}{C_{\mathrm{ref}}}
+  Three anchor trees fix a two-dimensional chart. A normalized distance metric
+  $d$ constructed from the clade branch-score ($\mathrm{CBS}$) and
+  Robinson--Foulds metric ($\mathrm{RF}$) places every tree by its distances to
+  the anchors; both terms are squared-Euclidean, so the chart is flat by construction.
+  A paramter $w$ weights the distance metric between topology and branch scores.
+  We use an equal weighting ($w=\frac{1}{2}$) here. An out-of-plane residual $z$
+  measures divergence from the chart.
+  
+	\[ d^{2}=(1-w)\,\dfrac{\mathrm{CBS}^{2}}{C_{\mathrm{ref}}}
           +w\,\dfrac{\mathrm{RF}}{R_{\mathrm{ref}}}
      \qquad z=\sqrt{\max(0,-c)} \]
+  
+  \vspace{0.8em}
   Quality-diversity illumination then fills the chart, keeping the best tree in
   every niche. Its output is a map of likelihood, not one optimum.
-  \vspace{0.4em}
+  \vspace{0.8em}
   \begin{center}
   \begin{tikzpicture}
     \node[rounded corners=5pt, fill=teal!7, draw=teal!45, line width=1pt,
-          inner sep=10pt, font=\ttfamily\small, align=left,
+          inner sep=10pt, font=\ttfamily\large, align=left,
           text width=0.9\linewidth] {%
       loop:\\
       \quad pick a filled niche; copy and vary its tree\\
@@ -150,28 +156,35 @@
 \column{0.5}
 
 \block{\stepnum{3} Three illuminated landscapes}{
-  \begin{tikzfigure}[One good illumination and two failure modes. \emph{capsid}
-      fills the chart cleanly. \emph{rnapol1} fills few niches (weak signal).
-      \emph{primase} sits off the chart plane (lossy fit).]
+  \begin{tikzfigure}[\emph{capsid} fills the chart. \emph{rnapol1} has weak signal.
+      \emph{primase} sits off the chart plane.]
     \includegraphics[width=\linewidth]{figures/fig1_illumination.png}
   \end{tikzfigure}
-  The three corners are the anchor trees (capsid, tf2s, vltf3), and each dot sits
-  at the barycentric combination $X=\lambda_1 P_1+\lambda_2 P_2+\lambda_3 P_3$ of
-  the corners, so a tree near a corner resembles that anchor. The filled region
-  shows where a gene's likely trees lie: capsid's is broad, and rnapol1's
-  collapses to a few niches. primase also fills the chart, but its trees lie far
-  off the plane ($z=5.4$), so the plotted points are projections and the flat
-  chart is a lossy picture.}
+  
+	The three corners of the anchor frame are the NJ trees for \emph{capsid}, \emph{tf2s} and
+	\emph{vltf3}. Each marker is a ``niche'' that sits at the barycentric
+	combination $X=\lambda_1 P_1+\lambda_2 P_2+\lambda_3 P_3$ of the
+	anchors; a tree near a corner resembles that anchor. The filled region
+	shows where a gene's likely trees lie. For \emph{capsid}, illumination
+	reveals a broad landscape, but not for \emph{rnapol1}. \emph{primase}
+	is well explored, but its trees lie far off the plane ($z=5.4$).  Its
+	niches are projections; the flat chart is lossy. The full set of anchor
+	distances span about five dimensions, and so it is important to select
+	the best chart for each gene.}
 
-\block{\stepnum{4} Projecting charts together}{
-  No single flat map of ten genes is faithful: the anchor distances span about
-  five dimensions. Hifuku covers the genes with overlapping high-quality charts
-  and stitches them into one frame.
-  \begin{tikzfigure}[The distance spectrum. Two axes hold 62\% of the variance;
-      five are needed for 90\%.]
-    \includegraphics[width=\linewidth]{figures/fig2_spectrum.png}
+\block{\stepnum{4} Assembling a multi-gene map}{
+  No plane holds both the distances and the neighborhoods of a high-dimensional cloud.
+  We choose to preserve neighborhoods; nearby points represent trees with similar
+  topologies. Highly dissimilar trees will have distorted distances, but will never be
+  neighbors.
+  
+  \begin{tikzfigure}[5772 trees, colored by the true tree-space
+      rank of the neighbors each map draws (faithful $=8$). MDS keeps the largest
+      distances (0.82) but a quarter of its adjacencies join trees ranked beyond
+      1000. t-SNE sacrifices global distance fidelity, but preserves neighborhoods.]
+    \includegraphics[width=\linewidth]{figures/fig2_ordination.png}
   \end{tikzfigure}}
-
+   
 \end{columns}
 
 % ------------------------------------------------ key figure + conclusions
@@ -204,7 +217,7 @@
   \textbf{tree-space geometry}    & Billera \textit{et al.}\ 2001\\
   \textbf{visualizing tree space} & Hillis \textit{et al.}\ 2005\\
   \textbf{tree landscapes}        & Jombart \textit{et al.}\ 2017\\
-  \textbf{nonlinear embedding}    & van der Maaten \& Hinton 2008\\
+  \textbf{t-SNE}                  & van der Maaten \& Hinton 2008\\
   \textbf{NCLDV core genes}       & Guglielmini \textit{et al.}\ 2019\\
   \end{tabular}}
 \end{columns}
