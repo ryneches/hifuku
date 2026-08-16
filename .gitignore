@@ -67,3 +67,6 @@ docs/poster/*.aux
 docs/poster/*.log
 docs/poster/*.out
 docs/poster/*.png
+# the seal is a source asset, not a scratch preview; the poster will not build
+# without it
+!docs/poster/kyoto-university_logo*.png

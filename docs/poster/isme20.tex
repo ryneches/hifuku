@@ -94,25 +94,35 @@
   {\fontsize{78}{86}\selectfont\bfseries Shedding light on the dark landscape of tree space}\\[0.2em]
   {\fontsize{34}{42}\selectfont\itshape
    quality-diversity illumination visualizes phylogenomic tree incongruence}}}
-\author{\fontsize{34}{42}\selectfont Russell Y. Neches}
+\author{\fontsize{34}{42}\selectfont Russell Y. Neches and Motomu Matsui}
 \institute{\normalsize Institute for Chemical Research, Kyoto University \qquad
            \texttt{russell@vort.org} \qquad code: \texttt{hifuku.vort.org}}
 
 \begin{document}
 \maketitle[titletextscale=1.0]
 
+% university seal, pinned to the upper-left corner of the text area; the title
+% text is narrower than the column span, so the seal clears it
+\node[anchor=north west, inner sep=0pt] at (-0.5\textwidth, 0.5\textheight)
+  {\includegraphics[height=8cm]{kyoto-university_logo-alpha.png}};
+
+% project page QR, mirroring the seal; smaller than the seal because a filled
+% dark square carries more optical weight than the open line-art circle
+\node[anchor=north east, inner sep=0pt] at (0.5\textwidth, 0.5\textheight)
+  {\includegraphics[height=6cm]{qr-hifuku.pdf}};
+
 % ------------------------------------------------------------------ row 1
 \begin{columns}
 \column{0.5}
 
-\block{Abstract : Look at trees, not summaries}{
+\block{Abstract : Visualizing likelihood landscapes}{
   The premise of exploratory data analysis is that a picture can surface
   relevant structure that no summary was designed to report. Hillis \textit{et
   al.}\ (2005) brought this to phylogenetics: a two-dimensional layout of a tree
   collection reveals tree islands, posterior spread, and gene-to-gene
   disagreement; treespace generalized it to any tree metric. Here we develop
   this further, with fully realized likelihood landscapes illuminated on
-  reusable, embeddable charts. Hifuku, the implementation, is written in pure
+  reusable, embeddable charts. The software is written in pure
   Python with JIT-compiled CUDA kernels, and renders realistic phylogenomic
   problems in minutes.}
 
@@ -122,9 +132,10 @@
   answer, they measured congruence by scoring each single-gene tree against the
   concatenated reference, tabulating by hand how many reference clades each tree
   recovered. Here we show how quality-diversity (QD) illumination on an
-  anchor-plane projection offers a geometric alternative to that tabulation.}
+  anchor-plane projection offers a geometric alternative; tree congruence and likelihood
+  distributions can be compared simultaniusly for all candidate marker genes.}
 
-\block{\stepnum{2} QD Illumination}{
+\block{\stepnum{2} Quality-Diversity Illumination}{
   Three anchor trees fix a two-dimensional chart. A normalized distance metric
   $d$ constructed from the clade branch-score ($\mathrm{CBS}$) and
   Robinson--Foulds metric ($\mathrm{RF}$) places every tree by its distances to
@@ -137,10 +148,10 @@
           +w\,\dfrac{\mathrm{RF}}{R_{\mathrm{ref}}}
      \qquad z=\sqrt{\max(0,-c)} \]
   
-  \vspace{0.8em}
+  \vspace{0.6em}
   Quality-diversity illumination then fills the chart, keeping the best tree in
   every niche. Its output is a map of likelihood, not one optimum.
-  \vspace{0.8em}
+  \vspace{0.6em}
   \begin{center}
   \begin{tikzpicture}
     \node[rounded corners=5pt, fill=teal!7, draw=teal!45, line width=1pt,
@@ -202,9 +213,9 @@
 \column{0.38}
 \block{\stepnum{6} New ideas}{
   \begin{itemize}\tightlist
-    \item illumination applied to phylogenetics: survey a gene's likelihood landscape
-    \item a shared 2D chart, flat by construction, with an out-of-plane fidelity measure
-    \item many charts stitched into one map, its projection distortion drawn as a legible graticule
+    \item Quality-Diversity Illumination applied to phylogenetic inference
+    \item A shared 2D chart, flat by construction, with an out-of-plane fidelity measure
+    \item Many charts stitched into one map with projection distortion drawn as a legible graticule
   \end{itemize}}
 \block{References}{
   \small
@@ -220,6 +231,11 @@
   \textbf{t-SNE}                  & van der Maaten \& Hinton 2008\\
   \textbf{NCLDV core genes}       & Guglielmini \textit{et al.}\ 2019\\
   \end{tabular}}
+\block{Acknowledgements}{
+  \small
+  This work was supported by JST DICP Grant Number JPMJND2206, GteX Grant
+  Number JPMJGX23B2, and JSPS KAKENHI Grant Numbers 23KK0122, 24K01889, and
+  25K09119 to M.M.}
 \end{columns}
 
 \end{document}
