@@ -6,8 +6,7 @@ per-gene elite archives surveyed on it.  A surveyed gene is independent of the
 chart's anchors: a gene may be surveyed on a chart it is not a vertex of.
 
 The file is self-contained (schema v2): namespace, alignment pool, the charts and
-their surveys with every niche's elite tree, and provenance.  See
-PLAN_SURVEY_IO.md.
+their surveys with every niche's elite tree, and provenance.
 """
 from __future__ import annotations
 

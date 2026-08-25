@@ -123,6 +123,14 @@ All prior-art references used in this project. Keys match `references/refs.bib`.
 
 - **kuhner1994branch**: Kuhner, M.K. & Felsenstein, J. (1994). A simulation comparison of phylogeny algorithms under equal and unequal evolutionary rates. *Molecular Biology and Evolution*, 11(3), 459–468. https://doi.org/10.1093/oxfordjournals.molbev.a040126
 
+- **gower1966pcoa**: Gower, J.C. (1966). Some distance properties of latent root and vector methods used in multivariate analysis. *Biometrika*, 53(3–4), 325–338. https://doi.org/10.1093/biomet/53.3-4.325
+
+- **venna2001neighborhood**: Venna, J. & Kaski, S. (2001). Neighborhood preservation in nonlinear projection methods: An experimental study. In *Artificial Neural Networks — ICANN 2001*, LNCS 2130, 485–491. Springer. https://doi.org/10.1007/3-540-44668-0_68
+
+- **facco2017twonn**: Facco, E., d'Errico, M., Rodriguez, A. & Laio, A. (2017). Estimating the intrinsic dimension of datasets by a minimal neighborhood information. *Scientific Reports*, 7, 12140. https://doi.org/10.1038/s41598-017-11873-y
+
+- **deleeuw2009smacof**: de Leeuw, J. & Mair, P. (2009). Multidimensional scaling using majorization: SMACOF in R. *Journal of Statistical Software*, 31(3), 1–30. https://doi.org/10.18637/jss.v031.i03
+
 
 
 
@@ -138,6 +146,14 @@ All prior-art references used in this project. Keys match `references/refs.bib`.
 - **jukes1969**: Jukes, T.H. & Cantor, C.R. (1969). Evolution of Protein Molecules. In H.N. Munro (Ed.), *Mammalian Protein Metabolism*, Vol. 3, pp. 21–132. Academic Press. https://doi.org/10.1016/B978-1-4832-3211-9.50009-7
 
 - **kimura1983**: Kimura, M. (1983). *The Neutral Theory of Molecular Evolution*. Cambridge University Press. https://doi.org/10.1017/CBO9780511623486
+
+- **jones1992jtt**: Jones, D.T., Taylor, W.R. & Thornton, J.M. (1992). The rapid generation of mutation data matrices from protein sequences. *Bioinformatics*, 8(3), 275–282. https://doi.org/10.1093/bioinformatics/8.3.275
+
+- **whelan2001wag**: Whelan, S. & Goldman, N. (2001). A General Empirical Model of Protein Evolution Derived from Multiple Protein Families Using a Maximum-Likelihood Approach. *Molecular Biology and Evolution*, 18(5), 691–699. https://doi.org/10.1093/oxfordjournals.molbev.a003851
+
+- **le2008lg**: Le, S.Q. & Gascuel, O. (2008). An Improved General Amino Acid Replacement Matrix. *Molecular Biology and Evolution*, 25(7), 1307–1320. https://doi.org/10.1093/molbev/msn067
+
+- **viswanathan1999levy**: Viswanathan, G.M., Buldyrev, S.V., Havlin, S., da Luz, M.G.E., Raposo, E.P. & Stanley, H.E. (1999). Optimizing the success of random searches. *Nature*, 401(6756), 911–914. https://doi.org/10.1038/44831
 
 - **saitou1987nj**: Saitou, N. & Nei, M. (1987). The neighbor-joining method: A new method for reconstructing phylogenetic trees. *Molecular Biology and Evolution*, 4(4), 406–425. https://doi.org/10.1093/oxfordjournals.molbev.a040454
 

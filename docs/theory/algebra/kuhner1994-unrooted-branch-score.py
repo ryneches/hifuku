@@ -20,8 +20,8 @@ The branch score over the merged split-length vectors is the L2 distance:
    d^2 = sum_K (l1[K] - l2[K])^2 = A - 2B + C, with A, C the squared-length sums
    and B the shared-split cross term.
 
-Ref: kuhner1994 (branch score), robinson1981 (bipartition topology).  Implements
-the fix in metric/splits.py and metric/branch_score.py (PLAN_UNROOTED.md).
+Ref: kuhner1994 (branch score), robinson1981 (bipartition topology).  The
+implementation is in metric/splits.py and metric/branch_score.py.
 """
 import sympy as sp
 

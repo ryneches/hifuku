@@ -9,8 +9,22 @@ over the anchor set), so ``w`` means the same across datasets and every chart
 built on those anchors shares one metric.  The metric does not encode where it
 saturates; z (the out-of-plane residual) and B_frac carry that separately.
 
+``d^2`` is squared Euclidean for any set of trees.  CBS^2 is a squared Euclidean
+distance on split-length vectors, RF is the Hamming distance on binary
+split-indicator vectors and therefore also squared Euclidean, and a non-negative
+combination of squared Euclidean distances is squared Euclidean.  By the
+condition of gower1966pcoa the double-centered matrix is then positive
+semi-definite, so classical multidimensional scaling of these distances can
+carry no negative eigenvalue mass.  A measured value of zero confirms the metric
+and this implementation; it is not a property of the data.  Verified in
+``docs/theory/algebra/kuhner1994-robinson1981-euclidean-embedding.py``.
+
 ``TreeMetric`` is the protocol the 2D chart consumes: a callable of two trees
 returning ``(distance, quality)``.  ``CBSMetric`` is the only implementation.
+
+Ref: kuhner1994branch (clade branch score).
+Ref: robinson1981rf (topological distance).
+Ref: gower1966pcoa (Euclidean embeddability of a distance matrix).
 """
 from __future__ import annotations
 

@@ -90,7 +90,8 @@ def embed_anchor_triangle(
     """
     Embed three anchor trees in a 2D plane from their pairwise tree distances.
 
-    This is the law-of-cosines (classical MDS for three points) embedding:
+    This is the law-of-cosines embedding, which is classical multidimensional
+    scaling specialized to three points:
 
         P1 = (0, 0)
         P2 = (d12, 0)
@@ -116,16 +117,19 @@ def embed_anchor_triangle(
     ValueError
         If d12 == 0 (degenerate anchors 1 and 2), or if the three distances
         violate the triangle inequality (the square inside the sqrt is negative,
-        indicating the distances are not Euclidean-embeddable).  The latter is
-        the Euclidean-embeddability (Schoenberg) condition for 3 points.
+        indicating the distances are not Euclidean-embeddable).  This is the
+        condition for a real configuration, specialized to three points: the
+        double-centered squared-distance matrix must be positive semi-definite.
 
     Notes
     -----
     The 2D plane is a **local Euclidean chart** of tree space, which is
     CAT(0) / non-Euclidean.  This chart is valid only where the sampled region
-    is approximately flat.  The out-of-plane residual z (Section 4.3/4.11)
-    quantifies the a-posteriori deviation from flatness per sample.
+    is approximately flat.  The out-of-plane residual z, computed by
+    ``barycentric``, measures the deviation from flatness per sample.
 
+    Ref: gower1966pcoa (classical multidimensional scaling; the positive
+    semi-definite condition for a real configuration).
     Ref: kuhner1994branch (CBS split branch score; distances used here).
     """
     if d12 == 0.0:
@@ -305,8 +309,8 @@ class AnchorTriangle:
         2. **Chartability** (triangle inequality / Euclidean-embeddability) -
            the three distances must form a valid planar triangle.  Equivalently,
            the double-centered squared-distance matrix must be positive
-           semidefinite (Schoenberg's condition for 3 points).  Checked before
-           the sqrt in ``embed_anchor_triangle``.
+           semidefinite (gower1966pcoa, specialized to 3 points).  Checked
+           before the sqrt in ``embed_anchor_triangle``.
 
         3. **Triangle quality** Q >= anchor_q_min - the anchor-position
            covariance must be non-degenerate (the three anchors are not

@@ -539,7 +539,7 @@ class TestNormalizedBranchScore:
 
 
 class TestRootInvariance:
-    """Gate for PLAN_UNROOTED.md: the metric must not depend on the arbitrary root."""
+    """The metric must not depend on the arbitrary root."""
 
     def test_metric_is_root_invariant(self):
         # Two rootings of ONE unrooted 4-taxon tree with identical unrooted branch

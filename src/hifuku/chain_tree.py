@@ -298,7 +298,6 @@ def _rebuild_node_order_dfs_device(
 # These parallel the 1D functions above but maintain B1, B2, B3 (float32,
 # one per CBS anchor) instead of a single B (float64).  The fused traversal
 # computes each node's clade hash once and looks it up in all three tables.
-# See PLAN_2D_CV.md Section 4.7.
 
 @cuda.jit(device=True)
 def nni_device_2d(
@@ -600,8 +599,8 @@ class ChainTrees2D:
 
     Holds three anchor distances per chain (A, B1, B2, B3, and per-anchor ref tables).
     B1, B2, B3 are stored as separate contiguous float32 arrays so that a
-    round where all M chains update Bk is stride-1 coalesced (PLAN_2D_CV.md
-    Section 4.7).  A remains float64 and is anchor-independent.
+    round where all M chains update Bk is stride-1 coalesced.  A remains
+    float64 and is anchor-independent.
 
     Attributes
     ----------

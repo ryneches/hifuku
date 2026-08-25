@@ -146,9 +146,9 @@ def _recompute_p_mat_device(m, k, edge_len, P_mat, U, eigvals,
 @cuda.jit(device=True)
 def _barycentric_device(s1_sq, s2_sq, s3_sq, A_inv, Mbary_inv, rhs_off, P3):
     """Barycentric coordinates and the out-of-plane residual from squared CBS
-    distances.  Mirrors ``anchor_triangle.barycentric``; derived in
-    PLAN_2D_CV.md Section 4.3.  P1 = (0, 0) by construction, so the residual is
-    ``z = sqrt(max(0, s1^2 - |X|^2))``."""
+    distances.  Mirrors ``anchor_triangle.barycentric``, verified in
+    ``docs/theory/algebra/barycentric_cartesian.py``.  P1 = (0, 0) by
+    construction, so the residual is ``z = sqrt(max(0, s1^2 - |X|^2))``."""
     rhs0 = rhs_off[0] - (s2_sq - s1_sq)
     rhs1 = rhs_off[1] - (s3_sq - s1_sq)
     Xu = A_inv[0] * rhs0 + A_inv[1] * rhs1
@@ -656,7 +656,8 @@ def _eval_kernel_for(n_states):
 # Host helpers for the driver.
 
 def _precompute_triangle_arrays(triangle):
-    """Anchor geometry for the device barycentric solve (see PLAN_2D_CV.md 4.3)."""
+    """Anchor geometry for the device barycentric solve (see
+    ``_barycentric_device``)."""
     P1, P2, P3 = triangle.P1, triangle.P2, triangle.P3
     A_mat = 2.0 * np.array([P2 - P1, P3 - P1])
     A_inv = np.linalg.inv(A_mat).ravel().astype(np.float64)

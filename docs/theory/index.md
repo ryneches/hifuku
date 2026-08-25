@@ -333,8 +333,10 @@ per-call metric override, and the normalizers travel with the chart.
     - [:material-lock: DOI](https://doi.org/10.1093/oxfordjournals.molbev.a040126)
     - Robinson, D. F., & Foulds, L. R. (1981). Comparison of phylogenetic trees. *Mathematical Biosciences*, **53**(1-2), 131-147. (topological distance)
     - [:material-lock: DOI](https://doi.org/10.1016/0025-5564(81)90043-2)
-    - [:material-note-text-outline: Kuhner & Felsenstein 1994](literature/kuhner1994.md) · [:material-note-text-outline: Robinson & Foulds 1981](literature/robinson1981.md)
-    - The weighted form, its `w`-limits, portability under branch rescaling, and the RF shared-split identity are verified in `docs/theory/algebra/kuhner1994-robinson1981-normalized-weight.py` and `docs/theory/algebra/robinson1981rf-shared-count.py`.
+    - Gower, J. C. (1966). Some distance properties of latent root and vector methods used in multivariate analysis. *Biometrika*, **53**(3-4), 325-338. (necessary and sufficient condition for a distance matrix to embed in real Euclidean space)
+    - [:material-lock: DOI](https://doi.org/10.1093/biomet/53.3-4.325)
+    - [:material-note-text-outline: Kuhner & Felsenstein 1994](literature/kuhner1994.md) · [:material-note-text-outline: Robinson & Foulds 1981](literature/robinson1981.md) · [:material-note-text-outline: Gower 1966](literature/gower1966pcoa.md)
+    - The weighted form, its `w`-limits, portability under branch rescaling, and the RF shared-split identity are verified in `docs/theory/algebra/kuhner1994-robinson1981-normalized-weight.py` and `docs/theory/algebra/robinson1981rf-shared-count.py`.  Both terms are squared Euclidean distances, so `d^2` is of negative type for any set of trees and the centered matrix is positive semi-definite by Gower's condition; this is verified in `docs/theory/algebra/kuhner1994-robinson1981-euclidean-embedding.py`.
     - [:material-code-tags: `CBSMetric`][hifuku.metric.CBSMetric] · [:material-code-tags: `compute_normalizers`][hifuku.metric.compute_normalizers]
 
 ---
@@ -483,5 +485,11 @@ real tree offline, and reloaded into one archive per gene on the shared chart.
 !!! info "Sources"
     - Billera, L. J., Holmes, S. P., & Vogtmann, K. (2001). Geometry of the space of phylogenetic trees. *Advances in Applied Mathematics*, **27**(4), 733-767. (tree-space geometry underlying the metric)
     - [:material-lock: DOI](https://doi.org/10.1006/aama.2001.0759)
-    - [:material-note-text-outline: Billera et al. 2001](literature/billera2001.md)
+    - Venna, J., & Kaski, S. (2001). Neighborhood preservation in nonlinear projection methods: An experimental study. *ICANN 2001*, LNCS **2130**, 485-491. (trustworthiness and continuity of a projection)
+    - [:material-lock: DOI](https://doi.org/10.1007/3-540-44668-0_68)
+    - Facco, E., d'Errico, M., Rodriguez, A., & Laio, A. (2017). Estimating the intrinsic dimension of datasets by a minimal neighborhood information. *Scientific Reports*, **7**, 12140. (how many dimensions a cloud of trees occupies)
+    - [:material-lock: DOI](https://doi.org/10.1038/s41598-017-11873-y)
+    - de Leeuw, J., & Mair, P. (2009). Multidimensional scaling using majorization: SMACOF in R. *Journal of Statistical Software*, **31**(3), 1-30. (weighted stress, used to score a candidate set of anchor charts)
+    - [:material-lock: DOI](https://doi.org/10.18637/jss.v031.i03)
+    - [:material-note-text-outline: Billera et al. 2001](literature/billera2001.md) · [:material-note-text-outline: Venna & Kaski 2001](literature/venna2001neighborhood.md) · [:material-note-text-outline: Facco et al. 2017](literature/facco2017twonn.md) · [:material-note-text-outline: de Leeuw & Mair 2009](literature/deleeuw2009smacof.md)
     - [:material-code-tags: `TaxonTable`][hifuku.taxa.TaxonTable] · [:material-code-tags: `Survey.save`][hifuku.survey_io.Survey.save] · [:material-code-tags: `Survey.load`][hifuku.survey_io.Survey.load]

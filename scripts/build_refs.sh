@@ -78,6 +78,10 @@ KEYS=(
   guglielmini2019ncldv
   hillis2005treespace
   jombart2017treespace
+  gower1966pcoa
+  venna2001neighborhood
+  facco2017twonn
+  deleeuw2009smacof
 )
 
 declare -A DOI=(
@@ -129,6 +133,10 @@ declare -A DOI=(
   [guglielmini2019ncldv]="10.1073/pnas.1912006116"
   [hillis2005treespace]="10.1080/10635150590946961"
   [jombart2017treespace]="10.1111/1755-0998.12676"
+  [gower1966pcoa]="10.1093/biomet/53.3-4.325"
+  [venna2001neighborhood]="10.1007/3-540-44668-0_68"
+  [facco2017twonn]="10.1038/s41598-017-11873-y"
+  [deleeuw2009smacof]="10.18637/jss.v031.i03"
 )
 
 TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
