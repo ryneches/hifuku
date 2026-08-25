@@ -30,8 +30,8 @@ and is not used here.
 
 ## Two classes of projection error
 
-Section 2 defines a neighborhood as the set of the `k` closest data vectors, for
-small `k`. A projection can fail in two ways. A vector that was not a neighbor may
+Section 2 defines a neighborhood as the set of the \( k \) closest data vectors, for
+small \( k \). A projection can fail in two ways. A vector that was not a neighbor may
 enter the neighborhood on the display, so that points which appear close are in fact
 dissimilar. Alternatively, a vector that was a neighbor may be projected away, which
 introduces a discontinuity in the mapping.
@@ -44,28 +44,36 @@ distinguish an introduced proximity from a genuine one.
 
 ## Definition of the measures
 
-Let `C_k(x_i)` denote the `k` nearest vectors in the original space, `Ĉ_k(x_i)` the
-`k` nearest after projection, `r(x_i, x_j)` the rank of `x_j` from `x_i` in the
-original space, and `r̂(x_i, x_j)` that rank after projection.
+Let \( C_k(\mathbf{x}_i) \) denote the \( k \) nearest vectors in the original
+space, \( \hat{C}_k(\mathbf{x}_i) \) the \( k \) nearest after projection,
+\( r(\mathbf{x}_i, \mathbf{x}_j) \) the rank of \( \mathbf{x}_j \) from
+\( \mathbf{x}_i \) in the original space, and
+\( \hat{r}(\mathbf{x}_i, \mathbf{x}_j) \) that rank after projection.
 
-With `U_k(x_i)` the set of vectors that entered the neighborhood, trustworthiness is
+With \( U_k(\mathbf{x}_i) \) the set of vectors that entered the neighborhood,
+trustworthiness is
 
-    M_1(k) = 1 - (2 / (N k (2N - 3k - 1))) * sum_i sum_{x_j in U_k(x_i)} (r(x_i, x_j) - k)
+$$M_1(k) = 1 - \frac{2}{Nk(2N - 3k - 1)}
+  \sum_{i=1}^{N} \sum_{\mathbf{x}_j \in U_k(\mathbf{x}_i)}
+  \bigl(r(\mathbf{x}_i, \mathbf{x}_j) - k\bigr)$$
 
-With `V_k(x_i)` the set of vectors that left it, preservation of the original
-neighborhoods, elsewhere termed continuity, is
+With \( V_k(\mathbf{x}_i) \) the set of vectors that left it, preservation of the
+original neighborhoods, elsewhere termed continuity, is
 
-    M_2(k) = 1 - (2 / (N k (2N - 3k - 1))) * sum_i sum_{x_j in V_k(x_i)} (r̂(x_i, x_j) - k)
+$$M_2(k) = 1 - \frac{2}{Nk(2N - 3k - 1)}
+  \sum_{i=1}^{N} \sum_{\mathbf{x}_j \in V_k(\mathbf{x}_i)}
+  \bigl(\hat{r}(\mathbf{x}_i, \mathbf{x}_j) - k\bigr)$$
 
 Two properties of these definitions govern their implementation. First, the penalty
-is weighted by rank rather than counted: each offending vector contributes `r - k`,
-the amount by which its true rank exceeds the neighborhood size. A false neighbor
-whose true rank is 16 therefore contributes little, while one whose true rank is
-1000 contributes heavily. A measure based on counts would treat the two alike.
-Second, the scaling term `2 / (N k (2N - 3k - 1))`, which maps each measure onto
-[0, 1], is stated in footnote 1 for neighborhoods of size `k < N/2` only. Hifuku's
-default of `k = 15` against clouds of several thousand trees lies well inside that
-range, but the restriction is recorded in the implementation.
+is weighted by rank rather than counted: each offending vector contributes
+\( r - k \), the amount by which its true rank exceeds the neighborhood size. A
+false neighbor whose true rank is 16 therefore contributes little, while one whose
+true rank is 1000 contributes heavily. A measure based on counts would treat the two
+alike. Second, the scaling term \( 2 / \bigl(Nk(2N - 3k - 1)\bigr) \), which maps
+each measure onto \( [0, 1] \), is stated in footnote 1 for neighborhoods of size
+\( k < N/2 \) only. Hifuku's default of \( k = 15 \) against clouds of several
+thousand trees lies well inside that range, but the restriction is recorded in the
+implementation.
 
 ## Relevance to Hifuku
 
@@ -80,7 +88,7 @@ purpose of the map. Hifuku preserves neighborhoods, on the grounds that two tree
 drawn together are read as agreement, and a projection that introduces proximity
 therefore asserts a relationship the trees do not support.
 
-`M_1` and `M_2` render that choice measurable. Hifuku reports both, together with a
+\( M_1 \) and \( M_2 \) render that choice measurable. Hifuku reports both, together with a
 per-point quantity the paper does not define: the mean true rank of the neighbors a
 map places around each tree, which identifies where a projection is untrustworthy in
 addition to the degree.

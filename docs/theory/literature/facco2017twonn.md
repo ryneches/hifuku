@@ -35,37 +35,38 @@ it can characterize a tree cloud without first committing to a projection of it.
 
 ## The estimator
 
-For a point `i`, let `r_1` and `r_2` be the distances to its first and second
-nearest neighbors, and define the ratio
+For a point \( i \), let \( r_1 \) and \( r_2 \) be the distances to its first and
+second nearest neighbors, and define the ratio
 
-    mu = r_2 / r_1,   mu in [1, infinity)
+$$\mu = \frac{r_2}{r_1}, \qquad \mu \in [1, \infty)$$
 
 Under the assumption that the density is approximately constant on the lengthscale
 of the second neighbor, the paper derives the probability density and cumulative
 distribution of this ratio (equations 5 and 6):
 
-    f(mu) = d * mu^(-d-1)
-    F(mu) = 1 - mu^(-d)
+$$f(\mu) = d\,\mu^{-d-1}, \qquad F(\mu) = 1 - \mu^{-d}$$
 
 The result that makes the estimator useful is that both depend on the intrinsic
-dimension `d` but not on the density `rho`, which cancels. Rearranging the
+dimension \( d \) but not on the density \( \rho \), which cancels. Rearranging the
 cumulative distribution gives equation 7:
 
-    -log(1 - F(mu)) / log(mu) = d
+$$\frac{-\log\bigl(1 - F(\mu)\bigr)}{\log \mu} = d$$
 
-so `d` is the slope of `-log(1 - F)` against `log(mu)`, fitted through the origin.
+so \( d \) is the slope of \( -\log(1 - F) \) against \( \log \mu \), fitted through
+the origin.
 
 The algorithm given in the paper has five steps: compute pairwise distances, take
-the two shortest for each point, form `mu_i`, build the empirical cumulate by
-sorting `mu` in ascending order and setting `F_emp(mu_sigma(i)) = i / N`, then fit a
-straight line through the origin.
+the two shortest for each point, form \( \mu_i \), build the empirical cumulate by
+sorting \( \mu \) in ascending order and setting
+\( F^{\mathrm{emp}}(\mu_{\sigma(i)}) = i / N \), then fit a straight line through the
+origin.
 
 ## Robustness and the discard threshold
 
 The paper reports that heavy-tailed distributions destabilize the fit. A small
-number of points with very large `mu` dominate the slope, because a large ratio
-`r_2 / r_1` is significant in such distributions. The authors therefore discard the
-10 percent of points with the highest `mu` before fitting.
+number of points with very large \( \mu \) dominate the slope, because a large ratio
+\( r_2 / r_1 \) is significant in such distributions. The authors therefore discard
+the 10 percent of points with the highest \( \mu \) before fitting.
 
 The effect is asymmetric and instructive. Fitting all points gives slopes of 14.09,
 2.01 and 6.05 for a uniform hypercube of dimension 14, a Swiss roll, and a Cauchy

@@ -29,37 +29,38 @@ quadratic-surface scaling, which are not used.
 
 ## Majorization
 
-Section 2 states the principle. To minimize an awkward function `f(x)`, construct a
-simpler surrogate `g(x, y)` that majorizes it, meaning `g(x, y) >= f(x)` for all `x`,
-and that touches it at the supporting point, `f(y) = g(y, y)`. Minimizing the
-surrogate then yields the sandwich inequality
+Section 2 states the principle. To minimize an awkward function \( f(x) \),
+construct a simpler surrogate \( g(x, y) \) that majorizes it, meaning
+\( g(x, y) \ge f(x) \) for all \( x \), and that touches it at the supporting point,
+\( f(y) = g(y, y) \). Minimizing the surrogate then yields the sandwich inequality
 
-    f(x*) <= g(x*, y) <= g(y, y) = f(y)
+$$f(x^\star) \le g(x^\star, y) \le g(y, y) = f(y)$$
 
-so each iteration cannot increase `f`. The procedure is to choose a starting value,
+so each iteration cannot increase \( f \). The procedure is to choose a starting value,
 minimize the surrogate, and stop when the decrease falls below a tolerance. The
 paper notes that majorization is a prescription for constructing algorithms rather
 than an algorithm itself, and is related to EM and to MM methods more generally.
 
 ## Stress, and the role of the weights
 
-Section 3.1 defines stress for an `n × p` configuration `X` against a dissimilarity
-matrix `Δ`:
+Section 3.1 defines stress for an \( n \times p \) configuration \( X \) against a
+dissimilarity matrix \( \Delta \):
 
-    sigma(X) = sum_{i<j} w_ij (delta_ij - d_ij(X))^2
+$$\sigma(X) = \sum_{i<j} w_{ij}\,\bigl(\delta_{ij} - d_{ij}(X)\bigr)^2$$
 
-The weight matrix `W` is symmetric, non-negative and hollow. Two of its stated
+The weight matrix \( W \) is symmetric, non-negative and hollow. Two of its stated
 properties matter here.
 
-The first is its documented use: the paper notes that `W` can impose a missing-value
-structure, with `w_ij = 1` where `delta_ij` is known and `w_ij = 0` where it is
-missing. This is exactly how Hifuku uses it in chart selection. A candidate set of
-anchor triangles retains some pairs of anchors and omits others, and the retained
-set is expressed as a weight matrix rather than as a reduced problem.
+The first is its documented use: the paper notes that \( W \) can impose a
+missing-value structure, with \( w_{ij} = 1 \) where \( \delta_{ij} \) is known and
+\( w_{ij} = 0 \) where it is missing. This is exactly how Hifuku uses it in chart
+selection. A candidate set of anchor triangles retains some pairs of anchors and
+omits others, and the retained set is expressed as a weight matrix rather than as a
+reduced problem.
 
 The second is the normalization, equation 5:
 
-    sum_{i<j} w_ij delta_ij^2 = n(n-1)/2
+$$\sum_{i<j} w_{ij}\,\delta_{ij}^2 = \frac{n(n-1)}{2}$$
 
 Together these explain a result that is easy to misread. Because stress sums only
 over pairs with positive weight, removing edges removes terms, so raw stress falls
@@ -71,20 +72,26 @@ candidate set dropped, and normalizes so that sets of different size are compara
 ## The Guttman transform
 
 The derivation decomposes stress into a constant, a convex quadratic, and a concave
-term. With `A_ij = (e_i - e_j)(e_i - e_j)'`, the paper defines
+term. With \( A_{ij} = (e_i - e_j)(e_i - e_j)' \), the paper defines
 
-    V = sum_{i<j} w_ij A_ij
-    B(X) = sum_{i<j} w_ij s_ij(X) A_ij,   s_ij(X) = delta_ij / d_ij(X) if d_ij(X) > 0, else 0
+$$V = \sum_{i<j} w_{ij} A_{ij}, \qquad
+  B(X) = \sum_{i<j} w_{ij}\,s_{ij}(X)\,A_{ij}$$
 
-giving `sigma(X) = n(n-1)/2 + tr X'VX - 2 tr X'B(X)X`. The Cauchy-Schwarz inequality
-supplies `rho(X) >= tr X'B(Y)Y`, which linearizes the concave term and produces a
-quadratic majorizer. Setting its derivative to zero and solving with the
-Moore-Penrose inverse of `V` gives the update
+where \( s_{ij}(X) = \delta_{ij} / d_{ij}(X) \) when \( d_{ij}(X) > 0 \) and zero
+otherwise, giving
 
-    Xbar = V^+ B(Y) Y
+$$\sigma(X) = \frac{n(n-1)}{2} + \operatorname{tr} X'VX - 2\operatorname{tr} X'B(X)X$$
 
-known as the Guttman transform (Guttman 1968). Where all weights are one, `V`
-reduces to `2n(I - n^-1 11')` and the update simplifies to `Xbar = n^-1 B(Y) Y`.
+The Cauchy-Schwarz inequality supplies
+\( \rho(X) \ge \operatorname{tr} X'B(Y)Y \), which linearizes the concave term and
+produces a quadratic majorizer. Setting its derivative to zero and solving with the
+Moore-Penrose inverse of \( V \) gives the update
+
+$$\bar{X} = V^{+} B(Y)\,Y$$
+
+known as the Guttman transform. Where all weights are one, \( V \) reduces to
+\( 2n(I - n^{-1}\mathbf{11}') \) and the update simplifies to
+\( \bar{X} = n^{-1} B(Y) Y \).
 
 Majorization guarantees a non-increasing sequence of stress values, at a linear
 convergence rate.
