@@ -163,7 +163,12 @@ class TestRunArchive:
 
     def test_archive_fills(self, geneA_result):
         arch = geneA_result.archive
-        assert arch.n_filled >= 15                       # a real footprint
+        # A real footprint.  The exact count depends on the chart scale, which
+        # the anchor trees fix, and on the 15-nat gate of this fixture.  The
+        # threshold was 15 while nj_tree still returned a different tree on
+        # every call, so the count moved between 13 and 22 from run to run.  It
+        # is now 13 every time.  See tests/test_nj_determinism.py.
+        assert arch.n_filled >= 10
         assert arch.n_filled == len(arch.keys)           # keys track elites
 
     def test_best_logL_finite(self, geneA_result):

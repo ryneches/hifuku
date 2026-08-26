@@ -1,9 +1,9 @@
 """
 Neighbor-joining anchor tree computation.
 
-Computes a corrected pairwise distance matrix from a compressed alignment and
-calls DendroPy's neighbor-joining implementation to produce a HifukuTree
-restricted to the global taxon namespace.
+Computes a corrected pairwise distance matrix from a compressed alignment, then
+joins neighbors to produce a HifukuTree restricted to the global taxon
+namespace.
 
 Distance corrections
 --------------------
@@ -26,12 +26,15 @@ Both corrections are analytic single-parameter formulas appropriate for NJ
 anchor seeds, which need only reliable relative distances, not a model-based
 ML pairwise distance.
 
-Negative branch lengths produced by DendroPy's NJ (an artifact of the
-NJ algorithm on non-tree-metric input) are clamped to zero before the tree is
-returned.
+Negative branch lengths (an artifact of the NJ algorithm on non-tree-metric
+input) are clamped to zero before the tree is returned.
+
+``_neighbor_join`` builds the tree.  It is a function of the labels and the
+distance matrix alone, so two runs on one alignment give one tree.  The anchor
+trees fix the chart, and a chart that moves between runs makes two surveys
+impossible to compare.
 
 Ref: saitou1987nj (neighbor-joining algorithm).
-Ref: sukumaran2010dendropy (DendroPy PhylogeneticDistanceMatrix and nj_tree).
 """
 
 from __future__ import annotations
@@ -41,7 +44,6 @@ import warnings
 from typing import TYPE_CHECKING
 
 import numpy as np
-import dendropy
 
 from hifuku.taxa import TaxonTable
 from hifuku.tree_io import HifukuTree, read_tree
@@ -173,25 +175,119 @@ def _kimura83_correct(p_dist: np.ndarray) -> np.ndarray:
 
 
 # ---------------------------------------------------------------------------
-# DendroPy PDM construction
+# Neighbor joining
 
-def _build_pdm(
-    labels: list[str],
-    dist_matrix: np.ndarray,
-) -> dendropy.PhylogeneticDistanceMatrix:
-    """
-    Build a DendroPy PhylogeneticDistanceMatrix from a numpy distance matrix.
+def _fmt(x: float) -> str:
+    """Format a branch length so that a parse returns the same float."""
+    return repr(float(x))
 
-    Uses compile_from_dict, which requires Taxon objects as keys in DendroPy 5.
-    Ref: sukumaran2010dendropy.
+
+def _neighbor_join(labels: list[str], dist_matrix: np.ndarray) -> str:
+    """Build a neighbor-joining tree and return it as a newick string.
+
+    The result is a function of ``labels`` and ``dist_matrix`` alone.  Repeated
+    calls give the same string, and a permutation of the input order gives the
+    same string, because every choice below breaks ties on the label and every
+    sum runs over a fixed order.  Determinism is a requirement, not a
+    convenience: the anchor trees fix the chart, and a chart that moves between
+    runs makes two surveys incomparable.
+
+    The algorithm is the standard one.  With ``m`` active units and row sums
+    ``r_i = sum_k D_ik``, join the pair that minimizes
+
+        Q_ij = (m - 2) D_ij - r_i - r_j
+
+    which is the pair that minimizes the total length of the resulting tree.
+    The new node ``u`` gets
+
+        L_iu = D_ij / 2 + (r_i - r_j) / (2 (m - 2)),  L_ju = D_ij - L_iu
+
+    and the matrix reduces by ``D_uk = (D_ik + D_jk - D_ij) / 2``, which is the
+    distance from ``u`` to ``k``.  Three units remain at the end and fix one
+    unrooted tree.
+
+    Ref: saitou1987nj.  Each identity is verified in
+    ``docs/theory/algebra/saitou1987nj-neighbor-joining.py``.
+
+    Parameters
+    ----------
+    labels : list[str]
+        Taxon labels, one per row of ``dist_matrix``.
+    dist_matrix : numpy.ndarray
+        Square symmetric matrix of pairwise distances.
+
+    Returns
+    -------
+    str
+        Newick string with a bifurcating root.  The root sits at the middle of
+        one edge of the unrooted tree, so the two root edges are the two halves
+        of one split.
     """
-    ns = dendropy.TaxonNamespace(labels)
-    taxa = list(ns)
-    taxon_dist: dict = {ti: {tj: float(dist_matrix[i, j]) for j, tj in enumerate(taxa)}
-                        for i, ti in enumerate(taxa)}
-    pdm = dendropy.PhylogeneticDistanceMatrix()
-    pdm.compile_from_dict(taxon_dist, ns)
-    return pdm
+    m = len(labels)
+    if m < 3:
+        raise ValueError(f"neighbor joining needs at least 3 taxa, got {m}")
+
+    D = np.array(dist_matrix, dtype=np.float64, copy=True)
+    # Each active unit carries its newick fragment and its canonical key.  The
+    # key is the smallest label in the subtree, which orders children and breaks
+    # ties without reference to the input order.
+    frag = list(labels)
+    key = list(labels)
+
+    while len(frag) > 3:
+        n = len(frag)
+        # Sum each row from the smallest distance upward.  Sorting first makes
+        # the sum a function of the multiset of distances, so a permutation of
+        # the input gives the identical float, and adding small terms first
+        # keeps the rounding error low.
+        r = np.sort(D, axis=1).sum(axis=1)
+        Q = (n - 2) * D - r[:, None] - r[None, :]
+        # Search the strict upper triangle so a pair is considered once.  The
+        # tie break is the first pair in canonical key order.
+        iu = np.triu_indices(n, k=1)
+        order = np.lexsort((
+            [key[b] for b in iu[1]], [key[a] for a in iu[0]], Q[iu]))
+        pick = order[0]
+        i, j = int(iu[0][pick]), int(iu[1][pick])
+
+        d_ij = D[i, j]
+        L_iu = d_ij / 2.0 + (r[i] - r[j]) / (2.0 * (n - 2))
+        L_ju = d_ij - L_iu
+
+        left, right = (i, L_iu), (j, L_ju)
+        if key[j] < key[i]:
+            left, right = right, left
+        new_frag = (f"({frag[left[0]]}:{_fmt(left[1])},"
+                    f"{frag[right[0]]}:{_fmt(right[1])})")
+        new_key = min(key[i], key[j])
+
+        # Distances from the new node to every remaining unit.
+        d_u = (D[i, :] + D[j, :] - d_ij) / 2.0
+        keep = [k for k in range(n) if k not in (i, j)]
+        D_next = np.empty((len(keep) + 1, len(keep) + 1), dtype=np.float64)
+        D_next[:-1, :-1] = D[np.ix_(keep, keep)]
+        D_next[-1, :-1] = d_u[keep]
+        D_next[:-1, -1] = d_u[keep]
+        D_next[-1, -1] = 0.0
+
+        D = D_next
+        frag = [frag[k] for k in keep] + [new_frag]
+        key = [key[k] for k in keep] + [new_key]
+
+    # Three units remain around one internal node.  Their branch lengths to that
+    # node follow from the three pairwise distances.
+    lengths = [
+        (D[0, 1] + D[0, 2] - D[1, 2]) / 2.0,
+        (D[0, 1] + D[1, 2] - D[0, 2]) / 2.0,
+        (D[0, 2] + D[1, 2] - D[0, 1]) / 2.0,
+    ]
+    a, b, c = sorted(range(3), key=lambda k: key[k])
+    # Root at the middle of the edge to the last unit in key order.  The other
+    # two stay joined under the internal node, which keeps the tree binary and
+    # puts the root on a fixed edge.
+    half = lengths[c] / 2.0
+    inner = (f"({frag[a]}:{_fmt(lengths[a])},{frag[b]}:{_fmt(lengths[b])})")
+    return f"({inner}:{_fmt(half)},{frag[c]}:{_fmt(half)});"
 
 
 # ---------------------------------------------------------------------------
@@ -234,7 +330,6 @@ def nj_tree(alignment: "Alignment", taxon_table: TaxonTable) -> HifukuTree:
     Saturated pairs are capped at a large finite distance; see _SATURATED_DIST.
 
     Neighbor-joining: Ref: saitou1987nj.
-    DendroPy NJ: Ref: sukumaran2010dendropy.
     """
     labels = alignment.index.labels
     if len(labels) < 3:
@@ -249,13 +344,9 @@ def nj_tree(alignment: "Alignment", taxon_table: TaxonTable) -> HifukuTree:
     else:
         d_corr = _kimura83_correct(p_dist)
 
-    # Run DendroPy NJ.
-    pdm = _build_pdm(labels, d_corr)
-    dp_tree = pdm.nj_tree()
-
-    # Parse the DendroPy NJ Newick into a temporary local TaxonTable.
-    # DendroPy 5 prepends '[&U]' (unrooted marker); tree_io silently drops it.
-    newick = dp_tree.as_string(schema="newick").strip()
+    # Run neighbor joining and parse the newick into a temporary local
+    # TaxonTable, so that pruned taxa never reach the global namespace.
+    newick = _neighbor_join(list(labels), d_corr)
     local_tt = TaxonTable()
     tree = read_tree(newick, local_tt, from_string=True)
 

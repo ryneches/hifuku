@@ -74,14 +74,24 @@ def _raw_branch_score(t1: HifukuTree, t2: HifukuTree) -> tuple[float, float, flo
     """
     sl1 = _split_lengths(t1)
     sl2 = _split_lengths(t2)
+    # ``_split_lengths`` returns its keys in ascending order, so iterating the
+    # mappings adds the terms in split-key order and not in node order.  The
+    # sums are then a function of the unrooted tree alone.  Walking ``sl1`` and
+    # testing membership in ``sl2`` also avoids building a set, whose iteration
+    # order is hash order.
     A = sum(l * l for l in sl1.values())
     C = sum(l * l for l in sl2.values())
-    shared = sl1.keys() & sl2.keys()
-    B = sum(sl1[k] * sl2[k] for k in shared)
+    B = 0.0
+    n_shared = 0
+    for k, l1 in sl1.items():
+        l2 = sl2.get(k)
+        if l2 is not None:
+            B += l1 * l2
+            n_shared += 1
     cbs_sq = A - 2.0 * B + C
     if cbs_sq < 0.0:
         cbs_sq = 0.0
-    rf = len(sl1) + len(sl2) - 2 * len(shared)
+    rf = len(sl1) + len(sl2) - 2 * n_shared
     AC = A + C
     b_frac = (2.0 * B / AC) if AC > 0.0 else 1.0
     return float(cbs_sq), float(rf), float(b_frac)
