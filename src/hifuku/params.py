@@ -1,0 +1,173 @@
+"""Run parameters for the elite-archive survey.
+
+Two dataclasses hold every value that controls a survey.  ``ArchiveParams``
+holds the values that have the same meaning on every backend.  ``GpuParams``
+holds the values that only a device backend can use.  The two classes stay
+separate so that a device value on a CPU run is an error and not a silent
+no-effect setting.
+
+Each field is one TOML key and one command-line flag.  The command-line surface
+is generated from ``dataclasses.fields()``, so a new field costs one line here
+and reaches all three surfaces.
+
+A caller does not set the fields directly.  A caller gives ordered override
+layers to :meth:`ArchiveParams.resolve`.  The layer order is the backend
+capability defaults, then the plan file, then the command-line flags.  A field
+that no layer names keeps the default that this module declares from
+``constants.py``.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass, fields
+from typing import Any, Mapping
+
+from hifuku.constants import (
+    ARCHIVE_CELL,
+    ARCHIVE_CHECKPOINT_EVERY,
+    ARCHIVE_COVERAGE_EPS,
+    ARCHIVE_GATE_WINDOW,
+    ARCHIVE_GPU_EXTENT,
+    ARCHIVE_LOGL_MARGIN,
+    ARCHIVE_N_ITERS,
+    ARCHIVE_PRECISION_EPS,
+    ARCHIVE_WALK_K,
+    ARCHIVE_WALK_M,
+    DEFAULT_SCALE_WIDTH,
+    DEFAULT_SIGMA_SLIDE,
+)
+
+_POSITIVE = ("n_walkers", "walk_steps", "checkpoint_every", "gate_window")
+
+
+def _merge(cls, layers) -> dict:
+    """Merge override layers left to right and check every key.
+
+    A layer value of ``None`` means that the layer does not set the field.  A
+    command-line layer holds ``None`` for each flag that the user did not give.
+    """
+    known = {f.name for f in fields(cls)}
+    merged: dict[str, Any] = {}
+    for layer in layers:
+        for key, value in layer.items():
+            if key not in known:
+                raise ValueError(
+                    f"unknown {cls.__name__} field {key!r}; "
+                    f"use one of {sorted(known)}")
+            if value is not None:
+                merged[key] = value
+    return merged
+
+
+@dataclass(frozen=True)
+class ArchiveParams:
+    """Survey parameters with the same meaning on every backend.
+
+    Attributes
+    ----------
+    cell : float
+        Niche side in barycentric units.  The grid is unbounded.
+    origin : float
+        Grid origin on both axes.
+    n_iters : int
+        The survey budget cap in variations.
+    seed : int
+        RNG seed.
+    sigma_slide, scale_width : float
+        Proposal widths for the branch moves.
+    logl_margin : float, optional
+        Relative log-likelihood gate in nats below the best tree found.  Pass
+        None for a survey that only the budget limits.
+    logl_floor : float, optional
+        Absolute log-likelihood gate.  Not permitted together with
+        ``logl_margin``.
+    converge : bool
+        Halt on discovery saturation when set.
+    force_full_run : bool
+        Run the full budget and ignore the halt.
+    gate_window : int
+        Trailing window in checkpoints for the halt rates.
+    coverage_eps, precision_eps : float
+        Halt thresholds on the windowed coverage and precision rates.
+    checkpoint_every : int
+        Variations between two checkpoints.  This sets the halt granularity and
+        the monitor resolution on both engines.
+    n_walkers : int
+        Parents drawn per pass.  The GPU runs the walkers in parallel.  The CPU
+        runs them in a loop.
+    walk_steps : int
+        Moves each walker makes per pass.  Each move writes one candidate.
+    """
+
+    cell: float = ARCHIVE_CELL
+    origin: float = 0.0
+    n_iters: int = ARCHIVE_N_ITERS
+    seed: int = 0
+    sigma_slide: float = DEFAULT_SIGMA_SLIDE
+    scale_width: float = DEFAULT_SCALE_WIDTH
+    logl_margin: float | None = ARCHIVE_LOGL_MARGIN
+    logl_floor: float | None = None
+    converge: bool = True
+    force_full_run: bool = False
+    gate_window: int = ARCHIVE_GATE_WINDOW
+    coverage_eps: float = ARCHIVE_COVERAGE_EPS
+    precision_eps: float = ARCHIVE_PRECISION_EPS
+    checkpoint_every: int = ARCHIVE_CHECKPOINT_EVERY
+    n_walkers: int = ARCHIVE_WALK_M
+    walk_steps: int = ARCHIVE_WALK_K
+
+    def __post_init__(self) -> None:
+        if self.logl_margin is not None and self.logl_floor is not None:
+            raise ValueError(
+                "set logl_margin or logl_floor, not both; "
+                "to use a floor, set logl_margin to None")
+        for name in _POSITIVE:
+            if getattr(self, name) < 1:
+                raise ValueError(f"{name} must be 1 or more")
+
+    @classmethod
+    def resolve(cls, *layers: Mapping[str, Any]) -> "ArchiveParams":
+        """Build the parameters from ordered override layers.
+
+        A later layer wins over an earlier one.  Give the layers in this order:
+        the backend capability defaults, the plan file, then the command-line
+        flags.  An unknown field name raises ``ValueError``.
+        """
+        return cls(**_merge(cls, layers))
+
+    @property
+    def variations_per_pass(self) -> int:
+        """Candidates that one pass makes."""
+        return self.n_walkers * self.walk_steps
+
+    @property
+    def passes_per_checkpoint(self) -> int:
+        """Passes that run between two checkpoints.
+
+        A backend submits this many passes and then lets the driver read the
+        statistics.  The count is 1 or more, so a checkpoint cadence smaller
+        than one pass still makes progress.
+        """
+        return max(1, self.checkpoint_every // self.variations_per_pass)
+
+
+@dataclass(frozen=True)
+class GpuParams:
+    """Survey parameters that only a device backend can use.
+
+    Attributes
+    ----------
+    extent : float
+        Half-extent of the device niche allocation.  This is a memory bound and
+        not a limit on the chart domain.
+    """
+
+    extent: float = ARCHIVE_GPU_EXTENT
+
+    @classmethod
+    def resolve(cls, *layers: Mapping[str, Any]) -> "GpuParams":
+        """Build the parameters from ordered override layers.
+
+        A later layer wins over an earlier one.  An unknown field name raises
+        ``ValueError``.
+        """
+        return cls(**_merge(cls, layers))
