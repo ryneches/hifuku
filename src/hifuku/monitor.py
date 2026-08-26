@@ -1,0 +1,188 @@
+"""Checkpoint reporting for a running survey.
+
+A monitor is a plain callable.  It states what it needs by the names of its
+parameters.  The driver reads the signature once, at setup, and after that it
+calls the monitor by keyword with exactly those values.  A value that costs a
+device read is only read when a monitor names it.
+
+    def watch(iters, n_filled, best_logL):    # free
+        bar.update(iters)
+
+    def watch(iters, logL_map):               # one bounded transfer
+        queue.put((iters, logL_map))
+
+    def watch(iters, trees):                  # state read and rebuild
+        popup.update(iters, trees)
+
+Every snapshot is a copy and can be pickled, so a monitor that sends checkpoints
+to another process is one line.
+
+Four rules govern the vocabulary.
+
+1. An unknown parameter name raises at setup, before any survey work starts.  A
+   typo must not appear twenty minutes into a run.
+2. A ``**kwargs`` monitor gets the free values only.  A debug callback must not
+   turn on tree rebuilding at every checkpoint.  Name an expensive value to get
+   it.
+3. The driver calls the monitor by keyword, so parameter order does not matter.
+4. An exception from a monitor propagates and stops the run.  Silent failure in
+   a long run is worse than a traceback.
+"""
+from __future__ import annotations
+
+import inspect
+import sys
+import warnings
+from dataclasses import dataclass
+from typing import Any
+
+import numpy as np
+
+#: Values already on the host for the halt test.  These cost nothing.
+FREE_NAMES = frozenset({
+    "task", "iters", "n_filled", "best_logL", "coverage", "precision",
+    "converged", "final", "elapsed",
+})
+
+#: Values that cost a device read.  A monitor must name one to get it.
+COSTLY_NAMES = frozenset({"logL_map", "trees"})
+
+MONITOR_NAMES = FREE_NAMES | COSTLY_NAMES
+
+#: Reports the default monitor writes over a whole run.
+_DEFAULT_REPORTS = 8
+
+
+@dataclass(frozen=True)
+class Checkpoint:
+    """One checkpoint of a running survey.
+
+    ``logL_map`` and ``trees`` are None unless a monitor named them.
+    """
+
+    task: Any
+    iters: int
+    n_filled: int
+    best_logL: float
+    coverage: float
+    precision: float
+    converged: bool
+    final: bool
+    elapsed: float
+    logL_map: np.ndarray | None = None
+    trees: dict | None = None
+
+
+@dataclass(frozen=True)
+class BoundMonitor:
+    """A monitor with its parameter names resolved.
+
+    Attributes
+    ----------
+    fn : callable
+        The monitor.
+    names : frozenset[str]
+        The values to pass.  A ``**kwargs`` monitor gets ``FREE_NAMES``.
+    wants_map : bool
+        True when the driver must read the log-likelihood grid.
+    wants_trees : bool
+        True when the driver must read the archive state and rebuild the trees.
+    """
+
+    fn: Any
+    names: frozenset
+    wants_map: bool
+    wants_trees: bool
+
+    def __call__(self, checkpoint: Checkpoint) -> None:
+        self.fn(**{name: getattr(checkpoint, name) for name in self.names})
+
+
+def _requested_names(fn) -> frozenset:
+    """The checkpoint values a callable asks for.
+
+    A ``**kwargs`` parameter gives the free set.  A named parameter gives that
+    name, whether or not the callable also takes ``**kwargs``.
+    """
+    sig = inspect.signature(fn)
+    named, has_kwargs = set(), False
+    for param in sig.parameters.values():
+        if param.kind is inspect.Parameter.VAR_KEYWORD:
+            has_kwargs = True
+        elif param.kind is inspect.Parameter.VAR_POSITIONAL:
+            continue
+        else:
+            named.add(param.name)
+    if has_kwargs:
+        return frozenset(named | FREE_NAMES)
+    return frozenset(named)
+
+
+def bind_monitor(monitor, *, caps, n_checkpoints: int) -> BoundMonitor | None:
+    """Resolve a monitor against the vocabulary and the backend.
+
+    ``monitor=None`` selects the default reporter.  ``monitor=False`` gives
+    None, and the driver then calls nothing.  Any other value must be a
+    callable.
+
+    Raises
+    ------
+    ValueError
+        An unknown parameter name, or a ``trees`` request that the backend
+        cannot serve.
+    """
+    if monitor is False:
+        return None
+    if monitor is None:
+        monitor = default_reporter(n_checkpoints)
+    if not callable(monitor):
+        raise TypeError(
+            f"monitor must be callable, None or False, got {type(monitor).__name__}")
+
+    names = _requested_names(monitor)
+    unknown = names - MONITOR_NAMES
+    if unknown:
+        raise ValueError(
+            f"unknown monitor parameter {sorted(unknown)}; "
+            f"use one of {sorted(MONITOR_NAMES)}")
+
+    wants_trees = "trees" in names
+    if wants_trees and not caps.can_read_trees:
+        raise ValueError(
+            f"the {caps.name} backend cannot serve 'trees' to a monitor")
+    if wants_trees and not caps.unified_memory:
+        warnings.warn(
+            f"the {caps.name} backend has no unified memory, so a 'trees' "
+            "monitor copies the archive state at every checkpoint.  Lower "
+            "checkpoint_every or drop 'trees' if the run slows down.",
+            RuntimeWarning, stacklevel=3)
+
+    return BoundMonitor(fn=monitor, names=names, wants_map="logL_map" in names,
+                        wants_trees=wants_trees)
+
+
+def default_reporter(n_checkpoints: int, stream=None):
+    """Build the monitor that runs when the caller gives none.
+
+    The reporter writes survey statistics to stderr.  It is an ordinary monitor
+    that names free values only, so it goes through the same signature check as
+    any other monitor.
+
+    The cadence comes from the budget.  The reporter writes one line every
+    ``max(1, n_checkpoints // 8)`` checkpoints and always writes the last one.
+    A run of any size therefore gives about five to ten lines per gene.  Output
+    goes to stderr so that stdout stays clean.
+    """
+    every = max(1, n_checkpoints // _DEFAULT_REPORTS)
+    seen = [0]
+
+    def report(iters, n_filled, best_logL, coverage, precision, final):
+        seen[0] += 1
+        if not final and seen[0] % every:
+            return
+        out = sys.stderr if stream is None else stream
+        print(f"  iters={iters:>10d}  niches={n_filled:>7d}  "
+              f"best={best_logL:>14.3f}  coverage={coverage:.3e}  "
+              f"precision={precision:.3e}", file=out)
+
+    return report

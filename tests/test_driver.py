@@ -1,0 +1,390 @@
+"""Tests for the shared survey driver, the backend protocol, and the monitor.
+
+A fake backend stands in for a device.  It replays a scripted statistics stream
+and records every protocol call, so the driver's halt rule, its read accounting,
+and its call order are testable without a GPU and without an alignment.
+"""
+import numpy as np
+import pytest
+
+from hifuku.backend import Capabilities, Stats
+from hifuku.driver import run_survey
+from hifuku.monitor import Checkpoint, bind_monitor
+from hifuku.params import ArchiveParams
+
+
+class FakeBackend:
+    """A backend that replays a scripted ``(n_new, gain)`` stream per checkpoint.
+
+    Every protocol call appends its name to ``calls``.  A monitor under test
+    appends ``"monitor"`` to the same list, so call order is one flat sequence.
+    """
+
+    def __init__(self, script, *, unified_memory=True, can_read_trees=True):
+        self.script = list(script)
+        self.caps = Capabilities(name="fake", unified_memory=unified_memory,
+                                 can_read_trees=can_read_trees)
+        self.calls = []
+        self.submitted = []           # (n_variations, floor) per submit
+        self._queue = []
+        self._n_keys = 1
+        self._gain = 0.0
+        self._best = -100.0
+        self._pass = 0
+
+    def prepare(self, ctx, params):
+        self.calls.append("prepare")
+        return {"params": params}
+
+    def seed(self, handle):
+        self.calls.append("seed")
+
+    def submit_batch(self, handle, keys, n_variations, floor):
+        self.calls.append("submit")
+        self.submitted.append((n_variations, float(floor)))
+        step = (self.script[self._pass] if self._pass < len(self.script)
+                else (0, 0.0))
+        self._pass += 1
+        self._queue.append(step)
+
+    def sync(self):
+        self.calls.append("sync")
+        for n_new, gain in self._queue:
+            self._n_keys += n_new
+            self._gain += gain
+            self._best += gain
+        self._queue.clear()
+
+    def read_stats(self, handle):
+        self.calls.append("stats")
+        return Stats(n_keys=self._n_keys, gain=self._gain, best=self._best,
+                     elite_range=10.0)
+
+    def read_keys(self, handle, since):
+        self.calls.append("keys")
+        return np.arange(since, self._n_keys, dtype=np.int64)
+
+    def read_map(self, handle):
+        self.calls.append("map")
+        return np.full((4, 4), np.nan)
+
+    def read_trees(self, handle):
+        self.calls.append("trees")
+        return {(0, 0): "tree"}
+
+    def finalize(self, handle):
+        self.calls.append("finalize")
+        return "archive"
+
+
+def _params(**kw):
+    base = dict(n_iters=1000, checkpoint_every=100, n_walkers=1, walk_steps=1,
+                gate_window=3, coverage_eps=1e-3, precision_eps=1e-3,
+                logl_margin=100.0)
+    base.update(kw)
+    return ArchiveParams(**base)
+
+
+def _submits_before_each_monitor(calls):
+    """Number of submit calls that precede each monitor call."""
+    counts, n = [], 0
+    for name in calls:
+        if name == "submit":
+            n += 1
+        elif name == "monitor":
+            counts.append(n)
+    return counts
+
+
+# ---- halt rule -------------------------------------------------------------
+
+def test_halt_fires_when_both_windowed_rates_fall_below_threshold():
+    """Four productive checkpoints, then quiet ones until the window is clean."""
+    script = [(50, 5.0)] * 4 + [(0, 0.0)] * 8
+    backend = FakeBackend(script)
+    result = run_survey(backend, ctx=None, params=_params(), monitor=False)
+    assert result.converged
+    assert result.halt_iter == 7 * 100
+
+
+def test_no_halt_while_discovery_continues():
+    backend = FakeBackend([(50, 5.0)] * 20)
+    result = run_survey(backend, ctx=None, params=_params(), monitor=False)
+    assert not result.converged
+    assert result.halt_iter == -1
+
+
+def test_force_full_run_ignores_the_halt():
+    script = [(50, 5.0)] * 4 + [(0, 0.0)] * 8
+    backend = FakeBackend(script)
+    result = run_survey(backend, ctx=None, params=_params(force_full_run=True),
+                        monitor=False)
+    assert not result.converged
+    assert result.history[-1][0] == 1000
+
+
+def test_rates_are_nan_until_the_window_is_full():
+    backend = FakeBackend([(50, 5.0)] * 20)
+    result = run_survey(backend, ctx=None, params=_params(gate_window=5),
+                        monitor=False)
+    # Row 0 is the seed row; the window needs gate_window checkpoints.
+    assert np.isnan(result.history[1:5, 3]).all()
+    assert not np.isnan(result.history[5, 3])
+
+
+def test_history_has_one_row_per_checkpoint_plus_the_seed_row():
+    backend = FakeBackend([(50, 5.0)] * 20)
+    result = run_survey(backend, ctx=None, params=_params(), monitor=False)
+    assert result.history.shape == (11, 5)
+    assert result.history[0][0] == 0
+
+
+def test_gate_window_changes_the_halt_iteration():
+    """F3: gate_window must have an effect on every backend."""
+    script = [(50, 5.0)] * 4 + [(0, 0.0)] * 12
+    short = run_survey(FakeBackend(script), ctx=None,
+                       params=_params(gate_window=2), monitor=False)
+    long = run_survey(FakeBackend(script), ctx=None,
+                      params=_params(gate_window=6), monitor=False)
+    assert short.halt_iter < long.halt_iter
+
+
+# ---- driver bookkeeping ----------------------------------------------------
+
+def test_each_submit_asks_for_one_checkpoint_of_variations():
+    backend = FakeBackend([(50, 5.0)] * 20)
+    run_survey(backend, ctx=None, params=_params(checkpoint_every=100),
+               monitor=False)
+    assert {n for n, _ in backend.submitted} == {100}
+
+
+def test_the_floor_follows_the_best_by_the_margin():
+    backend = FakeBackend([(0, 1.0)] * 6)
+    run_survey(backend, ctx=None, params=_params(logl_margin=20.0),
+               monitor=False)
+    # The fake starts at best = -100.0 and gains 1.0 per checkpoint.
+    assert backend.submitted[0][1] == pytest.approx(-120.0)
+    assert backend.submitted[1][1] == pytest.approx(-119.0)
+
+
+def test_an_absolute_floor_is_passed_unchanged():
+    backend = FakeBackend([(0, 1.0)] * 6)
+    run_survey(backend, ctx=None,
+               params=_params(logl_margin=None, logl_floor=-5000.0),
+               monitor=False)
+    assert {floor for _, floor in backend.submitted} == {-5000.0}
+
+
+def test_finalize_supplies_the_archive():
+    backend = FakeBackend([(50, 5.0)] * 20)
+    result = run_survey(backend, ctx=None, params=_params(), monitor=False)
+    assert result.archive == "archive"
+    assert backend.calls[-1] == "finalize"
+
+
+# ---- monitor introspection -------------------------------------------------
+
+def test_free_names_trigger_no_extra_read():
+    backend = FakeBackend([(50, 5.0)] * 20)
+
+    def watch(iters, n_filled, best_logL):
+        backend.calls.append("monitor")
+
+    run_survey(backend, ctx=None, params=_params(), monitor=watch)
+    assert "map" not in backend.calls
+    assert "trees" not in backend.calls
+
+
+def test_logl_map_triggers_exactly_one_map_read_per_checkpoint():
+    backend = FakeBackend([(50, 5.0)] * 20)
+    seen = []
+
+    def watch(iters, logL_map):
+        backend.calls.append("monitor")
+        seen.append(logL_map)
+
+    run_survey(backend, ctx=None, params=_params(), monitor=watch)
+    assert backend.calls.count("map") == 10
+    assert backend.calls.count("monitor") == 10
+    assert "trees" not in backend.calls
+    assert all(m.shape == (4, 4) for m in seen)
+
+
+def test_trees_triggers_exactly_one_state_read_per_checkpoint():
+    backend = FakeBackend([(50, 5.0)] * 20)
+
+    def watch(iters, trees):
+        backend.calls.append("monitor")
+
+    run_survey(backend, ctx=None, params=_params(), monitor=watch)
+    assert backend.calls.count("trees") == 10
+    assert "map" not in backend.calls
+
+
+def test_kwargs_monitor_buys_the_free_set_only():
+    backend = FakeBackend([(50, 5.0)] * 20)
+    seen = {}
+
+    def watch(**kw):
+        backend.calls.append("monitor")
+        seen.update(kw)
+
+    run_survey(backend, ctx=None, params=_params(), monitor=watch)
+    assert "map" not in backend.calls
+    assert "trees" not in backend.calls
+    assert "logL_map" not in seen
+    assert "iters" in seen and "n_filled" in seen
+
+
+def test_an_unknown_monitor_name_raises_before_any_batch_is_submitted():
+    backend = FakeBackend([(50, 5.0)] * 20)
+
+    def watch(iters, n_fillled):        # typo
+        pass
+
+    with pytest.raises(ValueError, match="n_fillled"):
+        run_survey(backend, ctx=None, params=_params(), monitor=watch)
+    assert "submit" not in backend.calls
+
+
+def test_trees_on_a_backend_that_cannot_serve_them_raises_at_setup():
+    backend = FakeBackend([(50, 5.0)] * 20, can_read_trees=False)
+
+    def watch(iters, trees):
+        pass
+
+    with pytest.raises(ValueError, match="trees"):
+        run_survey(backend, ctx=None, params=_params(), monitor=watch)
+    assert "submit" not in backend.calls
+
+
+def test_trees_on_a_discrete_device_warns_once_and_still_runs():
+    backend = FakeBackend([(50, 5.0)] * 20, unified_memory=False)
+
+    def watch(iters, trees):
+        pass
+
+    with pytest.warns(RuntimeWarning, match="unified memory"):
+        run_survey(backend, ctx=None, params=_params(), monitor=watch)
+    assert backend.calls.count("trees") == 10
+
+
+def test_monitor_is_called_by_keyword_so_order_does_not_matter():
+    backend = FakeBackend([(50, 5.0)] * 20)
+    seen = []
+
+    def watch(best_logL, iters):        # reversed relative to the vocabulary
+        seen.append((iters, best_logL))
+
+    run_survey(backend, ctx=None, params=_params(), monitor=watch)
+    assert [i for i, _ in seen] == [100 * (k + 1) for k in range(10)]
+
+
+def test_a_raising_monitor_stops_the_run():
+    backend = FakeBackend([(50, 5.0)] * 20)
+
+    def watch(iters):
+        raise KeyboardInterrupt("stop")
+
+    with pytest.raises(KeyboardInterrupt):
+        run_survey(backend, ctx=None, params=_params(), monitor=watch)
+
+
+def test_the_final_checkpoint_is_flagged():
+    backend = FakeBackend([(50, 5.0)] * 20)
+    flags = []
+
+    def watch(iters, final):
+        flags.append(final)
+
+    run_survey(backend, ctx=None, params=_params(), monitor=watch)
+    assert flags == [False] * 9 + [True]
+
+
+# ---- monitor ordering ------------------------------------------------------
+
+def test_the_next_batch_is_submitted_before_the_monitor_is_called():
+    """The device stays busy while the host runs monitor work."""
+    backend = FakeBackend([(50, 5.0)] * 20)
+
+    def watch(iters):
+        backend.calls.append("monitor")
+
+    run_survey(backend, ctx=None, params=_params(), monitor=watch)
+    counts = _submits_before_each_monitor(backend.calls)
+    # Checkpoint k sees k+2 submits: its own and the one just queued.  The last
+    # checkpoint queues nothing, so its count repeats the previous one.
+    assert counts == [2, 3, 4, 5, 6, 7, 8, 9, 10, 10]
+
+
+def test_the_map_is_read_before_the_next_batch_is_submitted():
+    """The next batch mutates the archive, so the read must come first."""
+    backend = FakeBackend([(50, 5.0)] * 20)
+
+    def watch(iters, logL_map):
+        backend.calls.append("monitor")
+
+    run_survey(backend, ctx=None, params=_params(), monitor=watch)
+    for i, name in enumerate(backend.calls):
+        if name == "map":
+            assert backend.calls[i + 1] in ("submit", "monitor")
+
+
+# ---- default reporter ------------------------------------------------------
+
+def test_the_default_monitor_writes_to_stderr(capsys):
+    backend = FakeBackend([(50, 5.0)] * 20)
+    run_survey(backend, ctx=None, params=_params())
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert captured.err.strip()
+
+
+def test_the_default_monitor_reports_a_handful_of_lines(capsys):
+    backend = FakeBackend([(50, 5.0)] * 60)
+    run_survey(backend, ctx=None, params=_params(n_iters=5000))
+    lines = capsys.readouterr().err.strip().splitlines()
+    assert 5 <= len(lines) <= 10
+
+
+def test_the_default_monitor_always_reports_the_last_checkpoint(capsys):
+    backend = FakeBackend([(50, 5.0)] * 60)
+    result = run_survey(backend, ctx=None, params=_params(n_iters=5000))
+    lines = capsys.readouterr().err.strip().splitlines()
+    assert str(int(result.history[-1][0])) in lines[-1]
+
+
+def test_monitor_false_is_silent(capsys):
+    backend = FakeBackend([(50, 5.0)] * 20)
+    run_survey(backend, ctx=None, params=_params(), monitor=False)
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert captured.err == ""
+
+
+def test_the_default_monitor_reads_nothing_expensive():
+    backend = FakeBackend([(50, 5.0)] * 20)
+    run_survey(backend, ctx=None, params=_params())
+    assert "map" not in backend.calls
+    assert "trees" not in backend.calls
+
+
+# ---- binding ---------------------------------------------------------------
+
+def test_bind_monitor_reports_what_the_callback_wants():
+    caps = Capabilities(name="fake", unified_memory=True)
+
+    def watch(iters, logL_map):
+        pass
+
+    bound = bind_monitor(watch, caps=caps, n_checkpoints=10)
+    assert bound.wants_map
+    assert not bound.wants_trees
+
+
+def test_a_checkpoint_carries_every_free_value():
+    cp = Checkpoint(task=None, iters=1, n_filled=2, best_logL=-3.0,
+                    coverage=0.1, precision=0.2, converged=False, final=False,
+                    elapsed=0.5)
+    assert cp.logL_map is None
+    assert cp.trees is None

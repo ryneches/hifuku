@@ -1,0 +1,178 @@
+"""The device interface that the survey driver runs against.
+
+One driver holds the survey loop.  Each device supplies a backend that obeys the
+protocol in this module.  The kernels stay as they are.  The backend is the thin
+layer that starts them and reads the archive.
+
+The design follows BEAGLE, which solves the same problem in the same field.
+BEAGLE has a ``Plugin`` interface with CPU, SSE, CUDA and OpenCL siblings, a
+selection function, and implementations that advertise what they can do while
+the caller states what it needs.  Ref: ayres2019beagle3.
+
+Two rules make the protocol work.
+
+1. ``submit_batch`` must not synchronize.  This rule lets the driver queue the
+   next chunk of work before it calls the monitor, so host work overlaps device
+   work.
+2. A backend draws its own parent niches.  The driver owns the key list, the
+   checkpoint cadence and the halt rule.  It does not own the search.  The CPU
+   engine draws a fresh parent at every step and the GPU engine draws one parent
+   per walker per pass.  Both are correct MAP-Elites.  A driver that drew the
+   parents would force one of the two engines to change how it searches.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from typing import Any, Mapping, Protocol, runtime_checkable
+
+import numpy as np
+
+
+@dataclass(frozen=True)
+class Capabilities:
+    """What a backend is and what it can do.
+
+    Attributes
+    ----------
+    name : str
+        Backend name, for example ``"numba-cuda"`` or ``"cpu"``.
+    unified_memory : bool
+        True when a state read is pointer arithmetic.  On a discrete device this
+        is False and the driver gives one warning for a ``trees`` monitor.  The
+        driver never refuses the request.
+    defaults : Mapping[str, Any]
+        ``ArchiveParams`` field overrides that suit this device.  The mapping
+        holds only the fields the backend wants to change, because a full
+        parameter object cannot show which values the backend meant to set.
+        This is the first layer of ``ArchiveParams.resolve``.
+    can_read_trees : bool
+        True when ``read_trees`` works.  A backend that cannot rebuild trees
+        sets this False, and a ``trees`` monitor then raises at setup.
+    """
+
+    name: str
+    unified_memory: bool
+    defaults: Mapping[str, Any] = field(default_factory=dict)
+    can_read_trees: bool = True
+
+
+@dataclass(frozen=True)
+class Stats:
+    """Survey statistics read at one checkpoint.
+
+    Every value is cumulative from the start of the run.  The driver takes the
+    difference between two checkpoints to get the coverage and precision rates,
+    which is why a backend must not reset these counters.
+
+    Attributes
+    ----------
+    n_keys : int
+        Occupied niches.
+    gain : float
+        Total elite gain, summed over every replacement of an elite.
+    best : float
+        Best log-likelihood found.
+    elite_range : float
+        ``best`` minus the smallest occupied log-likelihood.  This normalizes
+        the precision rate.  Only the backend can measure it cheaply, because on
+        a device it is a reduction over the fitness array.
+    """
+
+    n_keys: int
+    gain: float
+    best: float
+    elite_range: float
+
+
+@dataclass(frozen=True)
+class RunContext:
+    """The live objects that one survey runs against.
+
+    A backend gets this once, in ``prepare``.  The context holds trees, an
+    alignment and a model, so it does not travel between hosts.  A
+    ``SurveyTask`` holds labels and indices instead, and a worker rebuilds the
+    context from the plan.
+
+    Attributes
+    ----------
+    anchors : tuple
+        The three anchor trees that fix the chart.
+    alignment, model
+        The alignment under survey and its substitution model.
+    start_trees : list
+        Extra seed trees, normally the NJ tree of the surveyed gene.
+    triangle : AnchorTriangle
+        Anchor geometry.  It carries the chart metric.
+    taxon_table : TaxonTable
+        The shared namespace.
+    """
+
+    anchors: tuple
+    alignment: Any
+    model: Any
+    start_trees: list
+    triangle: Any
+    taxon_table: Any
+
+
+@runtime_checkable
+class Backend(Protocol):
+    """The device interface.
+
+    A handle is opaque to the driver.  A backend returns one from ``prepare``
+    and gets it back on every later call.
+    """
+
+    caps: Capabilities
+
+    def prepare(self, ctx: RunContext, params) -> Any:
+        """Allocate the run and return its handle.  This does no survey work."""
+
+    def seed(self, handle) -> None:
+        """Place the anchor trees and the start trees in the archive.
+
+        A seed tree is placed without the log-likelihood gate.  Raise
+        ``ValueError`` when no seed tree lands on the chart grid.
+        """
+
+    def submit_batch(self, handle, keys, n_variations: int,
+                     floor: float) -> None:
+        """Queue ``n_variations`` variations.  Do not synchronize.
+
+        Draw the parents from ``keys``, which holds the niche keys the driver
+        knows about.  Apply ``floor`` as the log-likelihood gate: a variation
+        below the floor does not make a niche.  Place every candidate before
+        this call returns control to the driver, or queue the placement on the
+        same stream.
+        """
+
+    def sync(self) -> None:
+        """Wait for the queued work to finish."""
+
+    def read_stats(self, handle) -> Stats:
+        """Read the cumulative survey statistics.  Call after ``sync``."""
+
+    def read_keys(self, handle, since: int) -> np.ndarray:
+        """Return the niche keys added at or after index ``since``.
+
+        The driver holds the full list and asks only for the new entries, so a
+        device backend copies a small slice and not the whole array.  The key
+        values are opaque to the driver, which gives them back to
+        ``submit_batch``.
+        """
+
+    def read_map(self, handle) -> np.ndarray:
+        """Return the dense log-likelihood grid, ``NaN`` where unoccupied.
+
+        This is one bounded transfer.  The array is a copy, never a live buffer.
+        """
+
+    def read_trees(self, handle) -> dict:
+        """Return ``{(i, j): HifukuTree}`` for every occupied niche.
+
+        The trees are copies.  The CPU archive changes during a run, so a
+        reference to a live tree would show a later state than the checkpoint.
+        """
+
+    def finalize(self, handle) -> Any:
+        """Return the completed ``EliteArchive``."""

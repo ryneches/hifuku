@@ -29,6 +29,7 @@ from hifuku.constants import (
     P_MOVE_SLIDE,
     P_MOVE_SPR,
 )
+from hifuku.driver import ArchiveResult, survey_converged, windowed_rates
 from hifuku.moves import (
     branch_scale_move,
     branch_slide_move,
@@ -257,49 +258,6 @@ class EliteArchive:
         return X, Y, Z
 
 
-@dataclass
-class ArchiveResult:
-    """A completed survey: the archive, its history, and the halt state.
-
-    ``history`` has one row per batch of
-    ``(iteration, n_filled, best_logL, coverage_rate, precision_rate)``.  The two
-    rates are scale-invariant (see ``_windowed_rates``): the fractional growth of
-    the filled set per batch and the mean per-niche elite gain per batch as a
-    fraction of the elite range.  They are NaN until a full window of batches has
-    run.
-    """
-
-    archive: EliteArchive
-    history: np.ndarray
-    converged: bool = False
-    halt_iter: int = -1
-
-
-def _windowed_rates(batch_new, batch_gain, elite_range, gate_window, n_filled):
-    """Trailing-window coverage and precision rates for the discovery-saturation
-    halt, both scale-invariant in the domain size.  ``coverage`` is the fractional
-    growth of the filled set per batch (new niches per batch divided by the filled
-    count); ``precision`` is the mean per-niche elite gain per batch as a fraction
-    of the elite range.  Dividing by ``n_filled`` makes the rates settle toward
-    zero whether the domain is tens or tens of thousands of niches, so one pair of
-    thresholds fits any cell size and gate margin.  Both are NaN until a full
-    window of ``gate_window`` batches exists.  Shared by the CPU and GPU surveys.
-    """
-    if len(batch_new) < gate_window or n_filled == 0:
-        return float("nan"), float("nan")
-    denom = gate_window * n_filled
-    coverage_rate = sum(batch_new[-gate_window:]) / denom
-    precision_rate = sum(batch_gain[-gate_window:]) / (denom * elite_range)
-    return coverage_rate, precision_rate
-
-
-def _survey_converged(coverage_rate, precision_rate, coverage_eps, precision_eps):
-    """Discovery-saturation halt: both windowed rates at or below threshold.  A
-    NaN rate (window not yet full) compares False, so the survey is not converged.
-    """
-    return coverage_rate <= coverage_eps and precision_rate <= precision_eps
-
-
 def locate_tree(tree, taxon_table, triangle, coords="barycentric"):
     """Return the chart coordinates of a tree as ``(x, y, z)``.
 
@@ -502,13 +460,13 @@ def run_archive(
 
         vals = [e.logL for e in archive.elites.values()]
         elite_range = (max(vals) - min(vals)) or 1.0
-        coverage_rate, precision_rate = _windowed_rates(
+        coverage_rate, precision_rate = windowed_rates(
             batch_new, batch_gain, elite_range, gate_window, archive.n_filled)
         history.append((total, archive.n_filled, archive.best_logL(),
                         coverage_rate, precision_rate))
 
         if (converge and not force_full_run
-                and _survey_converged(coverage_rate, precision_rate,
+                and survey_converged(coverage_rate, precision_rate,
                                       coverage_eps, precision_eps)):
             converged = True
             halt_iter = total

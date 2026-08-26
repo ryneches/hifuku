@@ -38,13 +38,12 @@ from numba import cuda
 
 from hifuku.anchor_triangle import barycentric
 from hifuku.archive import (
-    ArchiveResult,
     Elite,
     EliteArchive,
     _set_global_leaf_indices,
-    _survey_converged,
     locate_tree,
 )
+from hifuku.driver import ArchiveResult, survey_converged
 from hifuku.chain_tree import (
     _rebuild_node_order_dfs_device,
     _uniform_float,
@@ -1099,7 +1098,7 @@ def run_archive_gpu(
         n_filled_prev = n_filled
 
         consec_below = (consec_below + 1
-                        if _survey_converged(cov, prec, coverage_eps, precision_eps)
+                        if survey_converged(cov, prec, coverage_eps, precision_eps)
                         else 0)
         if converge and not force_full_run and consec_below >= ARCHIVE_STREAM_HALT:
             converged = True
