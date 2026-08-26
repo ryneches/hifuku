@@ -4,7 +4,7 @@ import dataclasses
 import pytest
 
 from hifuku import constants
-from hifuku.params import ArchiveParams, GpuParams
+from hifuku.params import UNSET, ArchiveParams, GpuParams
 
 
 def test_defaults_come_from_constants():
@@ -52,10 +52,16 @@ def test_a_flag_layer_overrides_a_plan_layer():
     assert p.n_walkers == 1
 
 
-def test_resolve_ignores_a_none_value_in_a_layer():
-    """A command-line layer holds None for each flag the user did not give."""
-    p = ArchiveParams.resolve({"n_iters": 1000}, {"n_iters": None})
+def test_resolve_ignores_an_unset_value_in_a_layer():
+    """A command-line layer holds UNSET for each flag the user did not give."""
+    p = ArchiveParams.resolve({"n_iters": 1000}, {"n_iters": UNSET})
     assert p.n_iters == 1000
+
+
+def test_resolve_treats_none_as_a_real_value():
+    """None turns the log-likelihood gate off, so a layer must be able to set it."""
+    p = ArchiveParams.resolve({"logl_margin": 100.0}, {"logl_margin": None})
+    assert p.logl_margin is None
 
 
 def test_resolve_rejects_an_unknown_field_name():

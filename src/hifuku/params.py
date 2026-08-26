@@ -39,11 +39,32 @@ from hifuku.constants import (
 _POSITIVE = ("n_walkers", "walk_steps", "checkpoint_every", "gate_window")
 
 
+class _Unset:
+    """The type of :data:`UNSET`."""
+
+    __slots__ = ()
+
+    def __repr__(self) -> str:
+        return "UNSET"
+
+    def __bool__(self) -> bool:
+        return False
+
+
+#: Marker for a layer that does not set a field.
+#:
+#: ``None`` cannot do this work.  ``None`` is a valid value of ``logl_margin``
+#: and of ``logl_floor``, where it turns the gate off.  A command-line layer
+#: therefore holds ``UNSET`` for each flag the user did not give, and a caller
+#: that wants no gate passes ``None``.
+UNSET = _Unset()
+
+
 def _merge(cls, layers) -> dict:
     """Merge override layers left to right and check every key.
 
-    A layer value of ``None`` means that the layer does not set the field.  A
-    command-line layer holds ``None`` for each flag that the user did not give.
+    A layer value of :data:`UNSET` means that the layer does not set the field.
+    Every other value, ``None`` included, sets the field.
     """
     known = {f.name for f in fields(cls)}
     merged: dict[str, Any] = {}
@@ -53,7 +74,7 @@ def _merge(cls, layers) -> dict:
                 raise ValueError(
                     f"unknown {cls.__name__} field {key!r}; "
                     f"use one of {sorted(known)}")
-            if value is not None:
+            if value is not UNSET:
                 merged[key] = value
     return merged
 

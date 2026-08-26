@@ -1,0 +1,185 @@
+"""The host backend for the elite-archive survey.
+
+The backend runs the same pass structure as the device backend.  One pass draws
+``n_walkers`` parents, moves each parent ``walk_steps`` times, and places every
+candidate together.  The GPU runs the walkers in parallel blocks.  This module
+runs them in a loop.
+
+At ``n_walkers = 1`` and ``walk_steps = 1`` a pass is one parent, one move and
+one place, which is the sequential MAP-Elites survey.  This is the default for a
+CPU run, and it is also the mode that compares the two engines walker by walker.
+
+The walk is unconditional.  A move applies whether or not it improves the tree,
+and each move writes one candidate.  Selection happens at the place, not during
+the walk.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from typing import Any
+
+import numpy as np
+
+from hifuku.archive import (
+    Elite,
+    EliteArchive,
+    _set_global_leaf_indices,
+    _vary,
+    locate_tree,
+)
+from hifuku.backend import Capabilities, RunContext, Stats
+from hifuku.constants import ARCHIVE_BATCH
+from hifuku.pruning import log_likelihood
+
+_CPU_DEFAULTS = {
+    # One parent and one move per pass: the sequential survey.
+    "n_walkers": 1,
+    "walk_steps": 1,
+    # The checkpoint cadence of the host survey.
+    "checkpoint_every": ARCHIVE_BATCH,
+}
+
+
+@dataclass
+class CpuHandle:
+    """The live state of one host survey.
+
+    Attributes
+    ----------
+    ctx : RunContext
+        Trees, alignment, model and chart geometry.
+    params : ArchiveParams
+        The resolved run parameters.
+    archive : EliteArchive
+        The map from niche to elite.
+    rng : numpy.random.Generator
+        The move and parent-selection source.
+    gain : float
+        Total elite gain over the run.  The driver differences this between
+        checkpoints.
+    on_candidates : callable, optional
+        Called with the candidate list of each pass.  Used by the tests to
+        observe the pass structure.
+    """
+
+    ctx: RunContext
+    params: Any
+    archive: EliteArchive
+    rng: Any
+    gain: float = 0.0
+    on_candidates: Any = field(default=None, repr=False)
+
+
+class CpuBackend:
+    """Run the survey on the host.
+
+    A state read is a dictionary lookup, so ``unified_memory`` is True and a
+    ``trees`` monitor costs nothing beyond building the mapping.
+    """
+
+    def __init__(self):
+        self.caps = Capabilities(name="cpu", unified_memory=True,
+                                 defaults=dict(_CPU_DEFAULTS),
+                                 can_read_trees=True)
+
+    def prepare(self, ctx: RunContext, params) -> CpuHandle:
+        """Allocate the archive and the generator.  This does no survey work."""
+        archive = EliteArchive(cell=params.cell, origin=params.origin,
+                               anchors=ctx.triangle,
+                               taxon_table=ctx.taxon_table,
+                               metric=ctx.triangle.tree_metric)
+        return CpuHandle(ctx=ctx, params=params, archive=archive,
+                         rng=np.random.default_rng(params.seed))
+
+    def seed(self, handle: CpuHandle) -> None:
+        """Place the anchor trees and the start trees without the gate."""
+        ctx = handle.ctx
+        for tree in (*ctx.anchors, *ctx.start_trees):
+            key, elite = self._evaluate(handle, tree)
+            handle.archive.place(key, elite)
+        if handle.archive.n_filled == 0:
+            raise ValueError("no seed tree landed on the chart grid")
+
+    def submit_batch(self, handle: CpuHandle, keys, n_variations: int,
+                     floor: float) -> None:
+        """Run ``n_variations`` variations as whole passes.
+
+        ``keys`` is the key list the driver holds.  This backend reads its own
+        archive instead, because a host archive is always current.  A parent
+        therefore comes from the niches that exist at the moment of the draw,
+        which is the behavior of the sequential survey.
+        """
+        params = handle.params
+        n_walkers, walk_steps = params.n_walkers, params.walk_steps
+        passes = max(1, n_variations // (n_walkers * walk_steps))
+        for _ in range(passes):
+            self._one_pass(handle, n_walkers, walk_steps, floor)
+
+    def _one_pass(self, handle, n_walkers, walk_steps, floor) -> None:
+        """Draw the parents, walk them, then place every candidate together."""
+        ctx, params, archive = handle.ctx, handle.params, handle.archive
+        candidates = []
+        for _ in range(n_walkers):
+            if not archive.keys:
+                break
+            parent = archive.keys[int(handle.rng.integers(len(archive.keys)))]
+            tree = archive.elites[parent].tree
+            for _ in range(walk_steps):
+                child = _vary(tree, ctx.taxon_table, handle.rng,
+                              params.sigma_slide, params.scale_width)
+                if child is None:
+                    continue
+                tree = child
+                key, elite = self._evaluate(handle, child)
+                if elite.logL >= floor:
+                    candidates.append((key, elite))
+        if handle.on_candidates is not None:
+            handle.on_candidates(candidates)
+        _, gain = archive.place_batch(candidates)
+        handle.gain += gain
+
+    def _evaluate(self, handle, tree):
+        """Return the ``(key, Elite)`` of one tree on this chart."""
+        ctx = handle.ctx
+        lam1, lam2, z = locate_tree(tree, ctx.taxon_table, ctx.triangle)
+        logL = float(log_likelihood(tree, ctx.alignment, ctx.model))
+        return handle.archive.niche_of(lam1, lam2), Elite(logL=logL, tree=tree,
+                                                          z=z)
+
+    def sync(self) -> None:
+        """Return at once.  Host work is finished when it returns."""
+
+    def read_stats(self, handle: CpuHandle) -> Stats:
+        """Read the cumulative survey statistics."""
+        vals = [e.logL for e in handle.archive.elites.values()]
+        if not vals:
+            return Stats(n_keys=0, gain=handle.gain, best=float("-inf"),
+                         elite_range=0.0)
+        return Stats(n_keys=len(handle.archive.keys), gain=handle.gain,
+                     best=max(vals), elite_range=max(vals) - min(vals))
+
+    def read_keys(self, handle: CpuHandle, since: int) -> np.ndarray:
+        """Return the positions of the keys added at or after ``since``.
+
+        The values index ``archive.keys``, which only grows.  They are opaque to
+        the driver.
+        """
+        return np.arange(since, len(handle.archive.keys), dtype=np.int64)
+
+    def read_map(self, handle: CpuHandle) -> np.ndarray:
+        """Return the elite log-likelihood grid, ``NaN`` where unoccupied."""
+        return np.ma.filled(handle.archive.elevation_grid().astype(np.float64),
+                            np.nan)
+
+    def read_trees(self, handle: CpuHandle) -> dict:
+        """Return ``{(i, j): HifukuTree}`` for every occupied niche.
+
+        The mapping is a new dictionary.  A move returns a new tree and never
+        changes its parent, so the tree objects of a snapshot stay as they were
+        at the checkpoint.
+        """
+        return {key: handle.archive.tree_at(key) for key in handle.archive.keys}
+
+    def finalize(self, handle: CpuHandle) -> EliteArchive:
+        """Return the completed archive."""
+        return handle.archive

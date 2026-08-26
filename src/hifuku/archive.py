@@ -29,7 +29,8 @@ from hifuku.constants import (
     P_MOVE_SLIDE,
     P_MOVE_SPR,
 )
-from hifuku.driver import ArchiveResult, survey_converged, windowed_rates
+from hifuku.backend import RunContext
+from hifuku.driver import ArchiveResult
 from hifuku.moves import (
     branch_scale_move,
     branch_slide_move,
@@ -134,6 +135,42 @@ class EliteArchive:
             self.elites[key] = elite
             return True
         return False
+
+    def place_batch(self, items) -> tuple:
+        """Merge a batch of candidates and return ``(n_new, gain)``.
+
+        ``items`` is a sequence of ``(key, Elite)``.  The method reduces the
+        batch to one winner per niche, then compares each winner against the
+        incumbent.  ``n_new`` counts the niches that were empty.  ``gain`` sums
+        the improvement of each winner over its incumbent.  A new niche adds no
+        gain.
+
+        The tie rules follow the device place in ``gpu_archive``, which packs a
+        fitness in the high bits and a slot index in the low bits, then takes an
+        atomic maximum.  The incumbent holds the largest slot, so it wins a tie
+        against a candidate.  Among candidates of equal fitness, the last one
+        wins.
+
+        One call with one candidate gives the same result as :meth:`place`, so
+        a one-walker run reproduces a sequential run.
+        """
+        winners: dict = {}
+        for key, elite in items:
+            best = winners.get(key)
+            if best is None or elite.logL >= best.logL:
+                winners[key] = elite
+
+        n_new, gain = 0, 0.0
+        for key, elite in winners.items():
+            cur = self.elites.get(key)
+            if cur is None:
+                self.elites[key] = elite
+                self.keys.append(key)
+                n_new += 1
+            elif elite.logL > cur.logL:
+                gain += elite.logL - cur.logL
+                self.elites[key] = elite
+        return n_new, gain
 
     def best_logL(self) -> float:
         return max((e.logL for e in self.elites.values()), default=float("-inf"))
@@ -332,20 +369,26 @@ def run_archive(
     precision_eps: float = ARCHIVE_PRECISION_EPS,
     logl_margin: float | None = ARCHIVE_LOGL_MARGIN,
     logl_floor: float | None = None,
+    monitor=False,
 ) -> ArchiveResult:
     """Run a CPU elite-archive survey for one alignment.
 
     The three anchor trees fix the chart.  The archive is seeded with the anchors
-    and the start trees, then the survey iterates: select a random occupied
-    niche, vary its elite, evaluate the offspring fitness and niche, and place
-    it.  Fitness is the alignment log-likelihood.
+    and the start trees.  The survey then repeats a pass: select a random
+    occupied niche, vary its elite, evaluate the offspring fitness and niche, and
+    place it.  Fitness is the alignment log-likelihood.
 
-    The survey runs in batches of ``batch`` variations up to ``n_iters``.  When
-    ``converge`` is set, it halts on discovery saturation: the trailing-window
-    coverage rate (new niches per batch) and precision rate (elite gain per batch
-    as a fraction of the elite range) both fall below their thresholds.  Coverage
-    is the crisp signal; precision uses a loose threshold because within-niche
-    refinement never fully stops.  ``force_full_run`` disables the halt.
+    This function builds a :class:`~hifuku.cpu_backend.CpuBackend` and gives it
+    to :func:`~hifuku.driver.run_survey`.  The loop and the halt rule are in the
+    driver, which the GPU survey also uses.  One rule then has one
+    implementation.
+
+    The survey runs ``batch`` variations between two checkpoints, up to
+    ``n_iters``.  When ``converge`` is set, it halts on discovery saturation: the
+    trailing-window coverage rate and precision rate both fall to or below their
+    thresholds.  Coverage is the crisp signal.  Precision uses a loose threshold
+    because refinement inside a niche never fully stops.  ``force_full_run``
+    turns the halt off.
 
     Parameters
     ----------
@@ -354,13 +397,13 @@ def run_archive(
     alignment, model
         The alignment surveyed and its substitution model.
     start_trees : list[HifukuTree]
-        Extra seed trees, typically the anchors for the surveyed gene.
+        Extra seed trees, normally the anchor tree for the surveyed gene.
     triangle : AnchorTriangle
-        Precomputed anchor geometry, carrying the chart's metric.
+        Anchor geometry.  It carries the chart metric.
     taxon_table : TaxonTable
         Shared namespace.
     cell : float
-        Niche side in barycentric units (the grid is unbounded).
+        Niche side in barycentric units.  The grid is unbounded.
     origin : float
         Grid origin on both axes.
     n_iters : int
@@ -370,111 +413,54 @@ def run_archive(
     sigma_slide, scale_width : float
         Proposal widths for the branch moves.
     batch : int
-        Variations per convergence batch.
+        Variations between two checkpoints.
     converge : bool
         Halt on discovery saturation when set.
     force_full_run : bool
-        Run the full budget regardless of the halt.
+        Run the full budget and ignore the halt.
     gate_window : int
-        Trailing window (batches) for the halt rates.
+        Trailing window in checkpoints for the halt rates.
     coverage_eps, precision_eps : float
         Halt thresholds on the windowed coverage and precision rates.
     logl_margin : float, optional
-        Relative log-likelihood gate: a variation creates a niche only when its
+        Relative log-likelihood gate: a variation makes a niche only when its
         tree is within this many nats of the best tree found.  The floor follows
-        the best.  Defaults to ``ARCHIVE_LOGL_MARGIN``; pass None for an unbounded
-        survey limited only by the budget.
+        the best, and the driver reads it once per checkpoint.  Pass None for a
+        survey that only the budget limits.
     logl_floor : float, optional
-        Absolute log-likelihood gate: a variation creates a niche only when its
-        tree scores at least this value.  Useful for a common domain across
-        genes.  Mutually exclusive with ``logl_margin``.
+        Absolute log-likelihood gate.  Useful for a common domain across genes.
+        Not permitted together with ``logl_margin``.
+    monitor : callable, None or False
+        A checkpoint callback.  False, the default, reports nothing.  None
+        selects the default reporter.  See :mod:`hifuku.monitor`.
 
     Returns
     -------
     ArchiveResult
-        The archive, its per-batch history, and the halt state.
+        The archive, its per-checkpoint history, and the halt state.
     """
-    if logl_margin is not None and logl_floor is not None:
-        raise ValueError("pass logl_margin or logl_floor, not both")
-    rng = np.random.default_rng(seed)
-    archive = EliteArchive(cell=cell, origin=origin, anchors=triangle,
-                           taxon_table=taxon_table, metric=triangle.tree_metric)
+    from hifuku.cpu_backend import CpuBackend
+    from hifuku.driver import run_survey
+    from hifuku.params import ArchiveParams
 
-    def _floor():
-        """Current log-likelihood gate floor, or -inf when the gate is off."""
-        if logl_floor is not None:
-            return logl_floor
-        if logl_margin is not None:
-            return archive.best_logL() - logl_margin
-        return float("-inf")
-
-    def evaluate_and_place(tree, gate=True):
-        """Return (is_new_niche, elite_gain) for a candidate tree.
-
-        When ``gate`` is set and the tree is more than the margin below the best,
-        it is not placed, so exploration cannot create a niche outside the
-        log-likelihood domain.  Seed trees are placed ungated.
-        """
-        lam1, lam2, z = locate_tree(tree, taxon_table, triangle)
-        key = archive.niche_of(lam1, lam2)
-        logL = float(log_likelihood(tree, alignment, model))
-        if gate and logL < _floor():
-            return (False, 0.0)
-        prev = archive.elites.get(key)
-        if prev is None:
-            archive.place(key, Elite(logL=logL, tree=tree, z=z))
-            return (True, 0.0)
-        if logL > prev.logL:
-            gain = logL - prev.logL
-            archive.place(key, Elite(logL=logL, tree=tree, z=z))
-            return (False, gain)
-        return (False, 0.0)
-
-    for tree in (r1, r2, r3, *start_trees):
-        evaluate_and_place(tree, gate=False)
-    if archive.n_filled == 0:
-        raise ValueError("no seed tree landed on the chart grid")
-
-    n_batches = max(1, n_iters // batch)
-    batch_new: list[int] = []
-    batch_gain: list[float] = []
-    history = [(0, archive.n_filled, archive.best_logL(), np.nan, np.nan)]
-    converged = False
-    halt_iter = -1
-    total = 0
-
-    for _ in range(n_batches):
-        n_new = 0
-        gain = 0.0
-        for _ in range(batch):
-            parent = archive.elites[archive.keys[int(rng.integers(len(archive.keys)))]]
-            child = _vary(parent.tree, taxon_table, rng, sigma_slide, scale_width)
-            if child is None:
-                continue
-            is_new, g = evaluate_and_place(child)
-            n_new += int(is_new)
-            gain += g
-        total += batch
-        batch_new.append(n_new)
-        batch_gain.append(gain)
-
-        vals = [e.logL for e in archive.elites.values()]
-        elite_range = (max(vals) - min(vals)) or 1.0
-        coverage_rate, precision_rate = windowed_rates(
-            batch_new, batch_gain, elite_range, gate_window, archive.n_filled)
-        history.append((total, archive.n_filled, archive.best_logL(),
-                        coverage_rate, precision_rate))
-
-        if (converge and not force_full_run
-                and survey_converged(coverage_rate, precision_rate,
-                                      coverage_eps, precision_eps)):
-            converged = True
-            halt_iter = total
-            break
-
-    return ArchiveResult(
-        archive=archive,
-        history=np.array(history, dtype=np.float64),
-        converged=converged,
-        halt_iter=halt_iter,
-    )
+    backend = CpuBackend()
+    params = ArchiveParams.resolve(backend.caps.defaults, {
+        "cell": cell,
+        "origin": origin,
+        "n_iters": n_iters,
+        "seed": seed,
+        "sigma_slide": sigma_slide,
+        "scale_width": scale_width,
+        "checkpoint_every": batch,
+        "converge": converge,
+        "force_full_run": force_full_run,
+        "gate_window": gate_window,
+        "coverage_eps": coverage_eps,
+        "precision_eps": precision_eps,
+        "logl_margin": logl_margin,
+        "logl_floor": logl_floor,
+    })
+    ctx = RunContext(anchors=(r1, r2, r3), alignment=alignment, model=model,
+                     start_trees=list(start_trees), triangle=triangle,
+                     taxon_table=taxon_table)
+    return run_survey(backend, ctx, params, monitor=monitor)
