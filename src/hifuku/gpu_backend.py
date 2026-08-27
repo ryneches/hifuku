@@ -291,11 +291,19 @@ class CudaBackend:
                      elite_range=max(elite_range, 0.0))
 
     def read_keys(self, handle: CudaHandle, since: int) -> np.ndarray:
-        """Copy the niche keys appended at or after ``since``.
+        """Copy the niche keys appended at or after ``since``, in niche order.
 
         Only the new slice moves, so a checkpoint does not copy the whole key
         array.  A key equal to the sink is dropped: it marks a candidate that
         fell outside the allocation.
+
+        The slice is sorted before it is returned.  A winning thread claims its
+        slot in the key array with an atomic counter, so the device stores the
+        keys of one pass in the order the threads finish.  The driver hands this
+        list back for parent selection, so an unsorted list would feed the
+        thread schedule into the search and a survey would differ from run to
+        run.  The set of keys a pass adds is fixed, so sorting each slice makes
+        the whole key list a function of the run parameters.
         """
         dev = handle.archive_dev
         n_keys = int(dev["n_keys"].copy_to_host()[0])
@@ -303,7 +311,7 @@ class CudaBackend:
             return np.empty(0, dtype=np.int32)
         _n_off, _n_side, _grid_lo, sink = handle.grid
         fresh = dev["keys"][since:n_keys].copy_to_host()
-        return fresh[fresh != sink]
+        return np.sort(fresh[fresh != sink])
 
     def _occupied(self, handle: CudaHandle):
         """``(flat_indices, fitness)`` for the occupied niches."""
