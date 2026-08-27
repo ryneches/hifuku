@@ -158,16 +158,16 @@ def test_the_metric_is_symmetric(setup):
 
 def test_split_lengths_are_keyed_in_ascending_order(setup):
     """The metric adds the values in this order, so the order is the contract."""
-    from hifuku.metric.splits import _split_lengths
+    from hifuku.metric.splits import split_lengths
     for gene in ("A", "B", "C"):
-        keys = list(_split_lengths(setup["anchors"][gene]))
+        keys = list(split_lengths(setup["anchors"][gene]))
         assert keys == sorted(keys)
 
 
 def test_the_branch_score_is_bit_identical_across_rooted_representations(setup):
     """Rerooting must not move the branch score by even one ulp.
 
-    This is the contract that ascending key order in ``_split_lengths`` buys.
+    This is the contract that ascending key order in ``split_lengths`` buys.
     The node order changes with the rooting, so a sum in node order would drift
     here, and the drift is what moves a boundary tree into another niche.
     """
