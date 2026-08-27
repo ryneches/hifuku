@@ -64,6 +64,17 @@ def test_resolve_treats_none_as_a_real_value():
     assert p.logl_margin is None
 
 
+def test_an_optional_field_accepts_the_string_none():
+    """TOML has no null, so a plan file spells the gate off as "none"."""
+    p = ArchiveParams.resolve({"logl_margin": "none", "logl_floor": -5000.0})
+    assert p.logl_margin is None
+    assert p.logl_floor == -5000.0
+
+
+def test_an_optional_field_still_accepts_a_number_as_a_string():
+    assert ArchiveParams.resolve({"logl_margin": "42.5"}).logl_margin == 42.5
+
+
 def test_resolve_rejects_an_unknown_field_name():
     with pytest.raises(ValueError, match="n_walker"):
         ArchiveParams.resolve({"n_walker": 4})

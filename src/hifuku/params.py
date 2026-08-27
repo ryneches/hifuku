@@ -65,8 +65,14 @@ def _merge(cls, layers) -> dict:
 
     A layer value of :data:`UNSET` means that the layer does not set the field.
     Every other value, ``None`` included, sets the field.
+
+    A field that accepts ``None`` also accepts the string ``"none"``.  TOML has
+    no null, so a plan file writes ``logl_margin = "none"`` to turn the
+    log-likelihood gate off and to make room for ``logl_floor``.  The command
+    line takes the same word, so one spelling works on every surface.
     """
     known = {f.name for f in fields(cls)}
+    optional = {f.name for f in fields(cls) if f.type == "float | None"}
     merged: dict[str, Any] = {}
     for layer in layers:
         for key, value in layer.items():
@@ -74,8 +80,12 @@ def _merge(cls, layers) -> dict:
                 raise ValueError(
                     f"unknown {cls.__name__} field {key!r}; "
                     f"use one of {sorted(known)}")
-            if value is not UNSET:
-                merged[key] = value
+            if value is UNSET:
+                continue
+            if key in optional and isinstance(value, str):
+                value = None if value.lower() in ("none", "null", "") \
+                    else float(value)
+            merged[key] = value
     return merged
 
 

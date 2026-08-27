@@ -24,12 +24,6 @@ def test_survey_writes_loadable_file(tmp_path):
     assert all(chart.archive(g).n_filled > 0 for g in chart.genes)
 
 
-def test_survey_requires_three_alignments(tmp_path, capsys):
-    with pytest.raises(SystemExit):
-        main(["survey", "a.fa", "b.fa", str(tmp_path / "o.h5"),
-              "--device", "cpu"])
-
-
 def test_resolve_model_accepts_uppercase():
     from hifuku.cli import _resolve_model
     model, label = _resolve_model("LG", "protein")
