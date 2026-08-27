@@ -24,7 +24,10 @@ from pathlib import Path
 import h5py
 import numpy as np
 
-_SCHEMA_VERSION = 2
+_SCHEMA_VERSION = 3
+#: Versions :meth:`Survey.load` reads.  A v2 file holds no ordinations, and the
+#: notebooks read cached v2 files, so refusing them would break that work.
+_READABLE_SCHEMA_VERSIONS = (2, 3)
 _FIELD_TYPE = "survey"
 _STR_DTYPE = h5py.string_dtype(encoding="utf-8")
 
@@ -280,6 +283,46 @@ class CloudPoint:
     z: float
 
 
+@dataclass(frozen=True)
+class Ordination:
+    """One stored embedding of a survey's cloud, with its provenance.
+
+    ``X[i]`` belongs to ``survey.cloud()[i]``.  That correspondence is by
+    position alone, so the record carries ``n_points`` and ``cloud_digest``,
+    a digest of the ``(gene, chart, i, j)`` identity of every point.
+    :meth:`Survey.load` checks both, which turns a survey that gained a chart
+    into a raised error rather than a figure with the labels shuffled.
+
+    Attributes
+    ----------
+    label : str
+        Name the caller gave this embedding, unique within a survey.
+    method : str
+        How it was produced, for example ``"tsne"`` or ``"mds"``.
+    params : dict
+        Whatever the method was given: a seed, a perplexity, and so on.
+    X : numpy.ndarray
+        ``(n, dim)`` coordinates.
+    faithfulness : Faithfulness or None
+        The score of this embedding, when one was measured.
+    created : str
+        UTC timestamp.
+    n_points : int
+        Rows of ``X``, and points in the cloud it came from.
+    cloud_digest : str
+        SHA-256 over the identities of those points.
+    """
+
+    label: str
+    method: str
+    params: dict
+    X: np.ndarray
+    faithfulness: object
+    created: str
+    n_points: int
+    cloud_digest: str
+
+
 @dataclass
 class AlignmentInfo:
     """One member of a survey's alignment pool: a label, its NJ tree, and the
@@ -342,13 +385,14 @@ class Survey:
     """
 
     def __init__(self, taxon_table, alignments, charts, *, description="",
-                 metric_w=0.5, provenance=None):
+                 metric_w=0.5, provenance=None, ordinations=None):
         self.taxon_table = taxon_table
         self.alignments = list(alignments)     # list[AlignmentInfo], the pool
         self.charts = list(charts)             # list[Chart]
         self.description = description
         self.metric_w = metric_w
         self.provenance = provenance or {}
+        self.ordinations = list(ordinations or [])   # list[Ordination]
         self._by_label = {a.label: a for a in self.alignments}
 
     @property
@@ -424,6 +468,78 @@ class Survey:
                     pts.append(CloudPoint(tree=arch.tree_at(key), gene=rec.gene,
                                           chart=ci, key=key, logL=e.logL, z=e.z))
         return pts
+
+    def cloud_identity(self) -> list:
+        """The ``(gene, chart, i, j)`` of every cloud point, in cloud order.
+
+        This is what an embedding's rows line up with.  :meth:`cloud` builds the
+        points in the same order, charts then surveys then niches, so the two
+        agree by construction.
+        """
+        return [(rec.gene, ci, int(key[0]), int(key[1]))
+                for ci, chart in enumerate(self.charts)
+                for rec in chart.surveys
+                for key in rec.archive.keys]
+
+    def cloud_digest(self) -> str:
+        """SHA-256 over :meth:`cloud_identity`.
+
+        Two runs of one plan give one digest, because the digest covers which
+        niches were filled and not what landed in them.  Adding a chart changes
+        it, which is the case that would otherwise misalign a stored embedding.
+        """
+        blob = json.dumps(self.cloud_identity(), separators=(",", ":"))
+        return hashlib.sha256(blob.encode("utf-8")).hexdigest()
+
+    def ordination(self, label: str):
+        """The stored embedding with this label."""
+        for o in self.ordinations:
+            if o.label == label:
+                return o
+        raise KeyError(
+            f"no ordination labelled {label!r}; this survey holds "
+            f"{[o.label for o in self.ordinations]}")
+
+    def add_ordination(self, X, *, label: str, method: str, params=None,
+                       faithfulness=None):
+        """Keep an embedding of this survey's cloud.
+
+        Fills in the point count and the cloud digest, so a later load can tell
+        whether the survey still matches the embedding.
+
+        Parameters
+        ----------
+        X : numpy.ndarray
+            ``(n, dim)`` coordinates, one row per cloud point in cloud order.
+        label : str
+            A name, unique within this survey.
+        method : str
+            How the embedding was produced.
+        params : dict, optional
+            What the method was given.
+        faithfulness : Faithfulness, optional
+            The score of this embedding.
+
+        Returns
+        -------
+        Ordination
+        """
+        X = np.asarray(X, dtype=np.float64)
+        n = len(self.cloud_identity())
+        if X.ndim != 2 or X.shape[0] != n:
+            raise ValueError(
+                f"the embedding has {X.shape[0]} rows and the cloud holds {n} "
+                "points; they line up by position")
+        if any(o.label == label for o in self.ordinations):
+            raise ValueError(f"this survey already holds an ordination "
+                             f"labelled {label!r}")
+        record = Ordination(
+            label=label, method=method, params=dict(params or {}), X=X,
+            faithfulness=faithfulness,
+            created=datetime.datetime.now(datetime.timezone.utc).isoformat(),
+            n_points=n, cloud_digest=self.cloud_digest())
+        self.ordinations.append(record)
+        return record
 
     def save(self, path, *, device="cpu", author=None) -> None:
         """Write the survey to a schema-v2 HDF5 file."""
@@ -501,6 +617,27 @@ class Survey:
                     s.create_dataset("history",
                                      data=rec.history.astype(np.float64))
 
+            group = f.create_group("ordinations")
+            for oi, o in enumerate(self.ordinations):
+                g = group.create_group(str(oi))
+                g.attrs["label"] = o.label
+                g.attrs["method"] = o.method
+                g.attrs["created"] = o.created
+                g.attrs["n_points"] = int(o.n_points)
+                g.attrs["cloud_digest"] = o.cloud_digest
+                g.attrs["params"] = json.dumps(o.params, sort_keys=True)
+                g.create_dataset("X", data=np.asarray(o.X, dtype=np.float64))
+                if o.faithfulness is not None:
+                    fg = g.create_group("faithfulness")
+                    fg.attrs["k"] = int(o.faithfulness.k)
+                    fg.attrs["trustworthiness"] = float(o.faithfulness.trustworthiness)
+                    fg.attrs["continuity"] = float(o.faithfulness.continuity)
+                    fg.attrs["ideal_rank"] = float(o.faithfulness.ideal_rank)
+                    fg.attrs["false_neighbor_rate"] = float(
+                        o.faithfulness.false_neighbor_rate)
+                    fg.create_dataset("neighbor_rank", data=np.asarray(
+                        o.faithfulness.neighbor_rank, dtype=np.float64))
+
             prov = f.create_group("provenance")
             for key, val in _provenance(device, author).items():
                 prov.attrs[key] = val
@@ -514,8 +651,11 @@ class Survey:
         from hifuku.archive import Elite, EliteArchive, _set_global_leaf_indices
 
         with h5py.File(path, "r") as f:
-            if int(f.attrs.get("schema_version", 0)) != _SCHEMA_VERSION:
-                raise ValueError(f"unsupported schema_version in {path}")
+            version = int(f.attrs.get("schema_version", 0))
+            if version not in _READABLE_SCHEMA_VERSIONS:
+                raise ValueError(
+                    f"unsupported schema_version {version} in {path}; this "
+                    f"build reads {list(_READABLE_SCHEMA_VERSIONS)}")
             description = _s(f.attrs.get("description", ""))
             metric_w = float(f.attrs["metric_w"])
             provenance = {k: _s(v) for k, v in f["provenance"].attrs.items()}
@@ -580,9 +720,11 @@ class Survey:
                 charts.append(Chart(triangle=tri, anchors=anchors,
                                     surveys=surveys))
 
-        return cls(taxon_table=tt, alignments=alignments, charts=charts,
-                   description=description, metric_w=metric_w,
-                   provenance=provenance)
+        survey = cls(taxon_table=tt, alignments=alignments, charts=charts,
+                     description=description, metric_w=metric_w,
+                     provenance=provenance)
+        survey.ordinations = _read_ordinations(path, survey)
+        return survey
 
 
 class SurveyRun:
@@ -726,3 +868,57 @@ class SurveyRun:
                       charts=charts,
                       description=description or self.plan.description,
                       metric_w=self.plan.w)
+
+
+def _read_ordinations(path, survey) -> list:
+    """Read the stored embeddings and check they still fit the cloud.
+
+    A v2 file holds no ordinations and returns an empty list.  A v3 file records
+    how many points each embedding had and a digest of their identities, and a
+    mismatch raises: a survey that gained a chart would otherwise return an
+    embedding whose rows belong to different trees.
+    """
+    from hifuku.ordination import Faithfulness
+
+    out = []
+    with h5py.File(path, "r") as f:
+        if "ordinations" not in f:
+            return out
+        group = f["ordinations"]
+        digest = survey.cloud_digest()
+        n_points = len(survey.cloud_identity())
+        for key in sorted(group, key=int):
+            g = group[key]
+            label = _s(g.attrs["label"])
+            stored_points = int(g.attrs["n_points"])
+            stored_digest = _s(g.attrs["cloud_digest"])
+            if stored_points != n_points or stored_digest != digest:
+                raise ValueError(
+                    f"the ordination {label!r} in {path} was built against a "
+                    f"cloud of {stored_points} points with digest "
+                    f"{stored_digest[:12]}, and this survey holds {n_points} "
+                    f"points with digest {digest[:12]}; its rows would not line "
+                    "up with the cloud")
+
+            scored = None
+            if "faithfulness" in g:
+                fg = g["faithfulness"]
+                scored = Faithfulness(
+                    k=int(fg.attrs["k"]),
+                    trustworthiness=float(fg.attrs["trustworthiness"]),
+                    continuity=float(fg.attrs["continuity"]),
+                    neighbor_rank=fg["neighbor_rank"][:],
+                    ideal_rank=float(fg.attrs["ideal_rank"]),
+                    false_neighbor_rate=float(fg.attrs["false_neighbor_rate"]),
+                )
+            out.append(Ordination(
+                label=label,
+                method=_s(g.attrs["method"]),
+                params=json.loads(_s(g.attrs["params"])),
+                X=g["X"][:],
+                faithfulness=scored,
+                created=_s(g.attrs["created"]),
+                n_points=stored_points,
+                cloud_digest=stored_digest,
+            ))
+    return out

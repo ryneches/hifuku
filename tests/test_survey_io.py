@@ -81,7 +81,8 @@ def test_round_trip_single_chart(tmp_path):
     survey.save(out)
 
     with h5py.File(out, "r") as f:
-        assert int(f.attrs["schema_version"]) == 2
+        assert int(f.attrs["schema_version"]) == 3
+        assert "ordinations" in f          # present and empty
 
     loaded = Survey.load(out)
     assert loaded.description == "# note"
