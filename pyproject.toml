@@ -41,11 +41,15 @@ Repository = "https://github.com/ryneches/hifuku"
 Issues = "https://github.com/ryneches/hifuku/issues"
 
 [project.optional-dependencies]
-# Optional dataframe backends for the .frame() / elite_frame() accessors, which
-# import pandas or polars lazily.
+# Optional analysis backends, all imported lazily: pandas or polars for the
+# .frame() / elite_frame() accessors, and scikit-learn for
+# hifuku.ordination.ordinate.  A caller may instead embed with any tool and
+# score the result with faithfulness(), which needs nothing beyond the hard
+# dependencies.
 analysis = [
     "pandas",
     "polars",
+    "scikit-learn",
 ]
 dev = [
     "pytest",

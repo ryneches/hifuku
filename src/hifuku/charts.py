@@ -238,7 +238,8 @@ class ChartTable:
             return 0.0
         return float(np.sqrt(((self.D[upper] - d[upper]) ** 2).sum() / total))
 
-    def select(self, *, tol: float = 0.01, q_min: float = 0.0) -> np.ndarray:
+    def select(self, *, tol: float = 0.01, q_min: float = None,
+               b_frac_min: float = None) -> np.ndarray:
         """Choose a covering set of charts, then add while it pays.
 
         The policy has two stages.  Cover every anchor, so that each one can
@@ -256,18 +257,40 @@ class ChartTable:
             The least error a further chart must remove to earn its place.
         q_min : float
             Discard a triple whose triangle quality falls below this.  A triple
-            with no quality at all is always discarded.
+            with no quality at all is always discarded.  Defaults to the
+            threshold the survey itself enforces.
+        b_frac_min : float
+            Discard a triple with a pair whose length overlap falls below this.
+            Defaults to the threshold the survey itself enforces.
 
         Returns
         -------
         numpy.ndarray
             Row indices into :attr:`triples`.
+
+        Notes
+        -----
+        The two defaults are the thresholds ``AnchorTriangle.from_anchors``
+        applies, so a chart this policy chooses is one the survey will accept.
+        A looser setting here emits a plan the survey then refuses.
         """
-        usable = np.nonzero(np.isfinite(self.Q) & (self.Q >= q_min))[0]
+        from hifuku.params import SelectionParams
+
+        defaults = SelectionParams()
+        q_min = defaults.q_min if q_min is None else q_min
+        b_frac_min = defaults.b_frac_min if b_frac_min is None else b_frac_min
+
+        keeps_quality = np.isfinite(self.Q) & (self.Q >= q_min)
+        rows = np.arange(self.triples.shape[0])
+        keeps_overlap = np.array([
+            min(self.B[a, b], self.B[a, c], self.B[b, c]) >= b_frac_min
+            for a, b, c in self.triples])
+        usable = rows[keeps_quality & keeps_overlap]
         if usable.size == 0:
             raise ValueError(
-                "no triple of these anchors makes a usable chart; every one is "
-                "degenerate or below q_min")
+                "no triple of these anchors makes a usable chart: none has "
+                f"triangle quality at least {q_min} with every pair overlapping "
+                f"at least {b_frac_min}")
 
         n = len(self.labels)
         chosen: list[int] = []

@@ -117,6 +117,60 @@ def _gpu_params_cls():
     return GpuParams
 
 
+def _selection_params_cls():
+    from hifuku.params import SelectionParams
+    return SelectionParams
+
+
+def _labels_for(paths, relabel):
+    """One label per alignment: the file stem, or gene-N."""
+    if relabel == "gene-N":
+        return [f"gene-{i}" for i in range(len(paths))]
+    return [Path(p).stem for p in paths]
+
+
+def _load_pool(paths, labels, model_name):
+    """Load alignments into one namespace and build an NJ tree for each.
+
+    The same step ``SurveyRun.prepare`` performs.  Chart selection needs trees
+    and not paths, so that ``hifuku.charts`` stays a pure function of trees and
+    distances.
+    """
+    from hifuku.alignment import load_alignment, peek_seq_type
+    from hifuku.nj import nj_tree
+    from hifuku.taxa import TaxonTable
+
+    tt = TaxonTable()
+    alignments = [load_alignment(str(p), tt) for p in paths]
+    _model, model_label = _resolve_model(model_name, peek_seq_type(str(paths[0])))
+    trees = [nj_tree(a, tt) for a in alignments]
+    return tt, trees, model_label
+
+
+def _select_plan(args, paths, labels):
+    """Measure every candidate chart, choose a set, and build the plan."""
+    from hifuku.charts import assign_genes, chart_table
+    from hifuku.metric import CBSMetric
+    from hifuku.survey_io import SurveyPlan
+
+    _tt, trees, _model_label = _load_pool(paths, labels, args.model)
+    metric = CBSMetric.for_anchors(trees, w=args.w)
+    table = chart_table(trees, labels, metric)
+    selection = _selection_params_cls().resolve(
+        _param_overrides(args, _selection_params_cls()))
+    chosen = table.select(tol=selection.tol, q_min=selection.q_min,
+                          b_frac_min=selection.b_frac_min)
+    specs = assign_genes(table, chosen)
+
+    plan = SurveyPlan(
+        sequence_alignments=dict(zip(labels, (str(p) for p in paths))),
+        charts=specs, model=args.model, w=args.w,
+        description=args.description,
+        params=_param_overrides(args, _archive_params_cls()),
+        gpu_params=_param_overrides(args, _gpu_params_cls()))
+    return plan, table, chosen
+
+
 def _cmd_survey(args):
     """Execute the survey command from a plan file or from alignment paths."""
     from hifuku.survey_io import SurveyPlan, SurveyRun
@@ -172,7 +226,7 @@ def _optional_float(text):
     return float(text)
 
 
-def _add_parameter_flags(parser) -> None:
+def _add_parameter_flags(parser, classes=None) -> None:
     """Generate one flag per field of the parameter classes.
 
     The flag name is the field name with each underscore written as a dash, so
@@ -186,11 +240,14 @@ def _add_parameter_flags(parser) -> None:
     """
     import dataclasses
 
-    from hifuku.params import UNSET, ArchiveParams, GpuParams
+    from hifuku.params import UNSET, ArchiveParams, GpuParams, SelectionParams
+
+    if classes is None:
+        classes = ((ArchiveParams, "survey parameters"),
+                   (GpuParams, "device parameters"))
 
     readers = {"int": int, "float": float, "float | None": _optional_float}
-    for cls, group_name in ((ArchiveParams, "survey parameters"),
-                            (GpuParams, "device parameters")):
+    for cls, group_name in classes:
         group = parser.add_argument_group(group_name)
         for f in dataclasses.fields(cls):
             flag = "--" + f.name.replace("_", "-")
@@ -204,6 +261,67 @@ def _add_parameter_flags(parser) -> None:
                     flag, dest=f.name, default=UNSET, type=readers[f.type],
                     metavar=f.type.split(" ")[0].upper(),
                     help=f"default {getattr(cls(), f.name)}")
+
+
+def _cmd_charts(args):
+    """Execute the charts command: choose charts and write a plan file."""
+    paths = args.alignments
+    labels = _labels_for(paths, args.relabel)
+    try:
+        plan, table, chosen = _select_plan(args, paths, labels)
+    except (ValueError, KeyError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        sys.exit(1)
+
+    plan.to_toml(args.out)
+    error = table.reconstruction_error(chosen)
+    print(f"wrote {args.out}: {len(plan.charts)} charts over {len(labels)} "
+          f"alignments, reconstruction error {error:.4f}.")
+    for spec in plan.charts:
+        print(f"  chart {'/'.join(spec.anchors)}: {', '.join(spec.genes)}")
+
+
+def _cmd_run(args):
+    """Execute the run command: choose charts, then survey them."""
+    from hifuku.survey_io import SurveyRun
+
+    device = _resolve_device(args.device)
+    paths = args.alignments
+    labels = _labels_for(paths, args.relabel)
+    try:
+        plan, _table, _chosen = _select_plan(args, paths, labels)
+        if device == "cpu":
+            plan.gpu_params = {}
+        if args.save_plan:
+            plan.to_toml(args.save_plan)
+            print(f"wrote {args.save_plan}: {len(plan.charts)} charts.")
+        run = SurveyRun.prepare(plan, device=device)
+    except (ValueError, KeyError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        sys.exit(1)
+
+    for task in run.tasks:
+        run.execute(task, monitor=None if args.progress else False)
+    survey = run.survey()
+    survey.save(args.output, device=device, author=args.author)
+    n_elites = sum(rec.archive.n_filled
+                   for chart in survey.charts for rec in chart.surveys)
+    print(f"wrote {args.output}: {len(run.tasks)} surveys, "
+          f"{len(survey.charts)} charts, {n_elites} elites.")
+    if not args.save_plan:
+        print("  (pass --save-plan to record which charts were chosen)",
+              file=sys.stderr)
+
+
+def _resolve_device(name):
+    """Fall back to the host engine when the device is not there."""
+    if name == "cuda":
+        from numba import cuda
+        if not cuda.is_available():
+            print("warning: CUDA unavailable; falling back to CPU.",
+                  file=sys.stderr)
+            return "cpu"
+    return name
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -237,6 +355,45 @@ def build_parser() -> argparse.ArgumentParser:
                    help="report survey statistics to stderr while running")
     _add_parameter_flags(p)
     p.set_defaults(func=_cmd_survey)
+
+    from hifuku.params import ArchiveParams, GpuParams, SelectionParams
+
+    pc = sub.add_parser(
+        "charts",
+        help="Choose anchor charts from a pool of alignments and write a plan.")
+    pc.add_argument("alignments", nargs="+", help="the FASTA alignments to pool")
+    pc.add_argument("--out", required=True, metavar="PLAN.toml",
+                    help="plan file to write, which 'hifuku survey' consumes")
+    pc.add_argument("--model", default="auto",
+                    choices=["auto", "jc69", "lg", "wag", "jtt"])
+    pc.add_argument("--w", type=float, default=METRIC_W,
+                    help="topology weight of the tree metric, in [0, 1]")
+    pc.add_argument("--relabel", default="stems", choices=["stems", "gene-N"])
+    pc.add_argument("--description", default="")
+    _add_parameter_flags(pc, ((SelectionParams, "selection thresholds"),))
+    pc.set_defaults(func=_cmd_charts)
+
+    pr = sub.add_parser(
+        "run", help="Choose charts and survey them in one step.")
+    pr.add_argument("alignments", nargs="+", help="the FASTA alignments to pool")
+    pr.add_argument("output", help="output survey file (.h5)")
+    pr.add_argument("--model", default="auto",
+                    choices=["auto", "jc69", "lg", "wag", "jtt"])
+    pr.add_argument("--device", default="cuda", choices=["cpu", "cuda"])
+    pr.add_argument("--w", type=float, default=METRIC_W,
+                    help="topology weight of the tree metric, in [0, 1]")
+    pr.add_argument("--relabel", default="stems", choices=["stems", "gene-N"])
+    pr.add_argument("--author", default=None)
+    pr.add_argument("--description", default="")
+    pr.add_argument("--progress", action="store_true",
+                    help="report survey statistics to stderr while running")
+    pr.add_argument("--save-plan", default=None, metavar="PLAN.toml",
+                    dest="save_plan",
+                    help="write the chosen charts, so the run can be repeated")
+    _add_parameter_flags(pr, ((ArchiveParams, "survey parameters"),
+                              (GpuParams, "device parameters"),
+                              (SelectionParams, "selection thresholds")))
+    pr.set_defaults(func=_cmd_run)
 
     pi = sub.add_parser("inspect", help="Print a summary of a survey file.")
     pi.add_argument("file", help="survey HDF5 written by 'hifuku survey'")
