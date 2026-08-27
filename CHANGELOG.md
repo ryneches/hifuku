@@ -9,6 +9,83 @@ describe only what is current.
 
 ## [Unreleased]
 
+### Added
+- One survey driver (`driver.py`) for every engine. It owns the checkpoint cadence, the
+  halt rule and the monitor. It queues the next chunk of work before it calls the
+  monitor, so host work overlaps device work.
+- The `Backend` protocol (`backend.py`) with `Capabilities`, `Stats` and `RunContext`.
+  `cpu_backend.py` and `gpu_backend.py` implement it. A backend draws its own parent
+  niches; the driver owns the cadence and the halt.
+- Checkpoint monitors (`monitor.py`). A monitor names the values it wants as its
+  parameters, and the driver passes exactly those. `iters`, `n_filled`, `best_logL`,
+  `coverage`, `precision`, `converged`, `final`, `elapsed` and `task` are free.
+  `logL_map` costs one bounded transfer and `trees` costs a state read, so each is read
+  only when a monitor names it. An unknown name raises before the run starts. A
+  `**kwargs` monitor receives the free values alone. `monitor=None` selects a reporter
+  on stderr and `monitor=False` is silent.
+- `ArchiveParams` and `GpuParams` (`params.py`). Every value that controls a survey is a
+  field, a TOML key and a command-line flag. `resolve` merges ordered override layers:
+  the backend defaults, then the plan file, then the flags. A field that admits `None`
+  also accepts the string `"none"`, which turns the log-likelihood gate off from a plan
+  file.
+- `SurveyPlan.from_toml` and `SurveyPlan.to_toml`. A run is reproducible and shareable
+  as one small text file. The plan validates its own labels: every anchor and gene names
+  an entry of the alignment pool, and a chart names three distinct anchors.
+- `SurveyRun` and `SurveyTask`. `prepare` builds every anchor triangle before any survey
+  runs, so an unusable chart reports in seconds. A task holds a chart index, a gene label
+  and a content digest, so it round-trips through JSON and travels to another host as
+  data. Resume is `if task.key() in done: continue` in caller code.
+- `Survey.metric`, the tree metric of the whole alignment pool. A chart normalizes
+  against its own three anchors, so this is not the metric of any one chart.
+- `hifuku.nj._neighbor_join`, a neighbor-joining implementation that is a function of the
+  labels and the distance matrix. Ties break on the taxon label, row sums add from the
+  smallest distance upward, and children are written in label order, so repeated calls,
+  separate processes and permuted inputs all give one tree. Ref: saitou1987nj, with the
+  identities verified in `docs/theory/algebra/saitou1987nj-neighbor-joining.py`.
+- `EliteArchive.place_batch`, which merges a batch of candidates with the tie rules of
+  the device place.
+- `ARCHIVE_CHECKPOINT_EVERY`, the variations between two checkpoints.
+- `--chart`, `--gene` and `--progress` flags, and a generated flag for every parameter
+  field.
+
+### Changed
+- The `survey` command takes a plan file, or alignment paths with `--chart` and `--gene`.
+  It surveys any number of alignments over any number of charts, and a gene may be
+  surveyed on a chart it is not a vertex of.
+- Both engines halt on the same rule: the trailing window of `gate_window` checkpoints.
+  `gate_window`, `coverage_eps` and `precision_eps` therefore carry one meaning on either
+  engine. GPU runs halt at different iteration counts than they did under the earlier
+  two-rule arrangement.
+- `gate_window` controls the halt on the GPU path.
+- `SurveyPlan` carries one `params` mapping in place of the `cell`, `n_iters` and `seed`
+  keywords, and gains `gpu_params` and `description`.
+- `run_archive` and `run_archive_gpu` run through the shared driver. Their signatures are
+  unchanged, and both take a `monitor` argument.
+- The log-likelihood gate floor holds for a whole checkpoint on both engines.
+- `_split_lengths` stores its keys in ascending order, so the branch score is a function
+  of the unrooted tree and does not move when a tree is rooted on another edge or its
+  children are written in another order.
+- A device parameter given for a host run raises rather than being ignored.
+- A survey whose budget holds fewer checkpoints than `gate_window` warns at setup, since
+  its halt cannot fire. The default reporter shows progress toward the halt until the
+  window fills.
+
+### Fixed
+- `nj_tree` returns one tree for one alignment. Twelve calls in one process returned two
+  distinct trees before, because DendroPy iterates a set of identity-hashed taxa. The
+  rooted representation sets the node order of the tree arrays, which set the order of
+  the floating-point sums in the metric, so a tree sitting on a niche boundary moved to
+  another niche and a whole survey was not reproducible.
+- A device survey returns one archive for one seed at any walker count. The device stored
+  the keys of a pass in the order its threads finished, and the driver hands that list
+  back for parent selection, so the thread schedule reached the search.
+
+### Removed
+- `ARCHIVE_STREAM_CHECK` and `ARCHIVE_STREAM_HALT`. The cadence comes from
+  `ArchiveParams.passes_per_checkpoint`, whose default gives the same eight passes per
+  interval.
+- The three-alignment guard of the `survey` command.
+
 ## [0.20.2] - 2026-08-08
 
 ### Fixed

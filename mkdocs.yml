@@ -57,6 +57,10 @@ nav:
     - Anchor Triangle & Chart: api/anchor_triangle.md
     - Elite Archive (CPU): api/archive.md
     - Elite Archive (GPU): api/gpu_walk.md
+    - Run Parameters: api/params.md
+    - Backend Protocol: api/backend.md
+    - Survey Driver: api/driver.md
+    - Checkpoint Monitors: api/monitor.md
     - Offline Chart Analysis: api/analysis2d.md
     - Survey IO: api/survey_io.md
   - Theory:
