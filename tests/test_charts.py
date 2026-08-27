@@ -1,0 +1,336 @@
+"""Tests for the chart candidate table and the selection policy.
+
+Measurement is separated from policy.  ``chart_table`` measures every triple a
+pool of anchors admits, once, and ``select`` is one policy over that table.  A
+caller may filter Q, read a fit row, or choose by eye instead, and the expensive
+measurement is already done.
+
+Ref: deleeuw2009smacof for the weighted re-embedding, verified in
+``docs/theory/algebra/deleeuw2009smacof-majorization.py``.
+"""
+from __future__ import annotations
+
+import itertools
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+from hifuku.alignment import load_alignment
+from hifuku.archive import _set_global_leaf_indices, _vary
+from hifuku.charts import ChartTable, assign_genes, chart_table, smacof
+from hifuku.metric import CBSMetric
+from hifuku.nj import nj_tree
+from hifuku.ordination import mds
+from hifuku.taxa import TaxonTable
+
+_SYNTH = Path(__file__).resolve().parents[1] / "datasets" / "synthetic_2d"
+
+pytestmark = pytest.mark.skipif(not (_SYNTH / "geneA.fasta").exists(),
+                                reason="synthetic dataset absent")
+
+
+@pytest.fixture(scope="module")
+def pool():
+    """Six anchors on one namespace: three genes and three variants."""
+    tt = TaxonTable()
+    trees, labels = [], []
+    for gene in ("A", "B", "C"):
+        aln = load_alignment(str(_SYNTH / f"gene{gene}.fasta"), tt)
+        trees.append(nj_tree(aln, tt))
+        labels.append(gene)
+    rng = np.random.default_rng(0)
+    while len(trees) < 6:
+        child = _vary(trees[len(trees) % 3], tt, rng, 0.3, 0.5)
+        if child is not None:
+            _set_global_leaf_indices(child, tt)
+            trees.append(child)
+            labels.append(f"v{len(trees)}")
+    return trees, labels, CBSMetric.for_anchors(trees, w=0.5)
+
+
+@pytest.fixture(scope="module")
+def table(pool):
+    trees, labels, metric = pool
+    return chart_table(trees, labels, metric)
+
+
+# ---- the table -------------------------------------------------------------
+
+def test_the_table_measures_every_triple(table):
+    n = len(table.labels)
+    assert table.triples.shape == (n * (n - 1) * (n - 2) // 6, 3)
+    assert table.Q.shape == (table.triples.shape[0],)
+
+
+def test_the_triples_are_canonical(table):
+    """Stored a < b < c, not as a dense tensor six times over."""
+    assert np.all(table.triples[:, 0] < table.triples[:, 1])
+    assert np.all(table.triples[:, 1] < table.triples[:, 2])
+
+
+def test_the_graph_is_square_over_the_labels(table):
+    n = len(table.labels)
+    assert table.D.shape == (n, n)
+    assert table.B.shape == (n, n)
+
+
+def test_the_fit_has_one_row_per_gene(table):
+    assert table.fit.shape == (len(table.genes), table.triples.shape[0])
+
+
+def test_the_dense_view_agrees_on_every_permutation(table):
+    """as_tensor is a convenience for small N; it must not disagree."""
+    dense = table.as_tensor()
+    n = len(table.labels)
+    assert dense.shape == (n, n, n)
+    for row, (a, b, c) in enumerate(table.triples):
+        for p in itertools.permutations((a, b, c)):
+            assert dense[p] == pytest.approx(table.Q[row], nan_ok=True)
+
+
+def test_the_dense_view_is_undefined_on_a_repeated_index(table):
+    dense = table.as_tensor()
+    for i in range(len(table.labels)):
+        assert np.isnan(dense[i, i, 0])
+        assert np.isnan(dense[i, 0, i])
+
+
+def test_quality_does_not_depend_on_the_order_within_a_triple(table):
+    """Q belongs to the triangle, not to which anchor was written first."""
+    from hifuku.anchor_triangle import triple_quality
+    for row, (a, b, c) in enumerate(table.triples):
+        for p in itertools.permutations((a, b, c)):
+            got = triple_quality(table.D, *p)
+            if np.isnan(table.Q[row]):
+                assert np.isnan(got)
+            else:
+                assert got == pytest.approx(table.Q[row], abs=1e-9)
+
+
+def test_containing_finds_the_triples_that_use_an_anchor(table):
+    for index, label in enumerate(table.labels):
+        rows = table.containing(label)
+        assert rows.size > 0
+        assert np.all(np.any(table.triples[rows] == index, axis=1))
+
+
+# ---- the weighted re-embedding ---------------------------------------------
+
+def test_smacof_never_increases_stress():
+    """The sandwich inequality: each majorization step cannot go uphill."""
+    rng = np.random.default_rng(0)
+    pts = rng.normal(size=(30, 4))
+    from scipy.spatial.distance import pdist, squareform
+    D = squareform(pdist(pts))
+    W = np.ones_like(D)
+    np.fill_diagonal(W, 0.0)
+    _X, history = smacof(D, W, dim=2, seed=0, history=True)
+    assert len(history) > 1
+    assert all(b <= a + 1e-12 for a, b in zip(history, history[1:]))
+
+
+def test_smacof_recovers_an_exact_two_dimensional_configuration():
+    rng = np.random.default_rng(1)
+    truth = rng.normal(size=(25, 2))
+    from scipy.spatial.distance import pdist, squareform
+    D = squareform(pdist(truth))
+    W = np.ones_like(D)
+    np.fill_diagonal(W, 0.0)
+    X = smacof(D, W, dim=2, seed=0)
+    assert np.allclose(squareform(pdist(X)), D, atol=1e-6)
+
+
+def test_smacof_ignores_a_pair_whose_weight_is_zero():
+    """A zero weight is the missing-value structure the paper describes."""
+    rng = np.random.default_rng(2)
+    truth = rng.normal(size=(20, 2))
+    from scipy.spatial.distance import pdist, squareform
+    D = squareform(pdist(truth))
+    W = np.ones_like(D)
+    np.fill_diagonal(W, 0.0)
+    broken = D.copy()
+    broken[0, 1] = broken[1, 0] = 99.0          # a wildly wrong dissimilarity
+    W[0, 1] = W[1, 0] = 0.0                     # which the weight excludes
+    X = smacof(broken, W, dim=2, seed=0)
+    got = squareform(pdist(X))
+    kept = ~np.eye(20, dtype=bool)
+    kept[0, 1] = kept[1, 0] = False
+    assert np.allclose(got[kept], D[kept], atol=1e-5)
+
+
+# ---- reconstruction error --------------------------------------------------
+
+def test_the_complete_edge_set_is_at_least_as_good_as_classical_scaling(table):
+    """SMACOF minimizes stress; classical scaling minimizes a different loss."""
+    every = np.arange(table.triples.shape[0])
+    score = table.reconstruction_error(every)
+    classical = _stress_of(table.D, mds(table.D, dim=2))
+    assert score <= classical + 1e-9
+
+
+def _stress_of(D, X):
+    from scipy.spatial.distance import pdist, squareform
+    d = squareform(pdist(X))
+    upper = np.triu_indices_from(D, k=1)
+    return float(np.sqrt(((D[upper] - d[upper]) ** 2).sum()
+                         / (D[upper] ** 2).sum()))
+
+
+def test_the_error_is_scored_over_every_pair_not_only_the_kept_ones(table):
+    """A thin set must not score well merely for having fewer edges."""
+    one = table.reconstruction_error(np.array([0]))
+    every = table.reconstruction_error(np.arange(table.triples.shape[0]))
+    assert every < one
+
+
+def test_the_error_is_non_negative(table):
+    assert table.reconstruction_error(np.array([0, 1])) >= 0.0
+
+
+# ---- selection -------------------------------------------------------------
+
+def test_selection_covers_every_anchor(table):
+    """Every label must appear, so every anchor can host a chart."""
+    chosen = table.select()
+    used = set(table.triples[chosen].ravel().tolist())
+    assert used == set(range(len(table.labels)))
+
+
+def test_selection_returns_canonical_triples(table):
+    chosen = table.select()
+    assert chosen.ndim == 1
+    assert np.all(chosen < table.triples.shape[0])
+    assert len(set(chosen.tolist())) == len(chosen)
+
+
+def test_a_looser_tolerance_selects_no_more_charts(table):
+    """tol is the least error a chart must remove to earn its place."""
+    tight = table.select(tol=1e-6)
+    loose = table.select(tol=0.5)
+    assert len(loose) <= len(tight)
+
+
+def test_selection_skips_a_triple_with_no_quality(pool):
+    """A triple that admits no planar triangle is not a chart."""
+    trees, labels, metric = pool
+    t = chart_table(trees, labels, metric)
+    chosen = t.select()
+    assert not np.any(np.isnan(t.Q[chosen]))
+
+
+# ---- assigning genes to charts ---------------------------------------------
+
+def test_assign_genes_returns_chart_specs(table):
+    from hifuku.survey_io import ChartSpec
+    specs = assign_genes(table, table.select())
+    assert specs
+    assert all(isinstance(s, ChartSpec) for s in specs)
+
+
+def test_every_gene_is_assigned_exactly_once(table):
+    specs = assign_genes(table, table.select())
+    placed = [g for s in specs for g in s.genes]
+    assert sorted(placed) == sorted(table.genes)
+
+
+def test_a_gene_goes_to_the_chart_it_fits_best(table):
+    specs = assign_genes(table, table.select())
+    chosen = table.select()
+    by_label = {s.anchors: s for s in specs}
+    for gene_index, gene in enumerate(table.genes):
+        best = chosen[np.nanargmin(table.fit[gene_index, chosen])]
+        anchors = tuple(table.labels[i] for i in table.triples[best])
+        assert gene in by_label[anchors].genes
+
+
+def test_the_specs_name_labels_that_exist(table):
+    specs = assign_genes(table, table.select())
+    known = set(table.labels)
+    for spec in specs:
+        assert set(spec.anchors) <= known
+        assert set(spec.genes) <= set(table.genes)
+
+
+# ---- the package computes, the caller plots --------------------------------
+
+def test_importing_charts_does_not_import_matplotlib():
+    import subprocess
+    import sys
+    import textwrap
+    code = textwrap.dedent(f"""
+        import sys
+        sys.path[:0] = {sys.path!r}
+        import hifuku.charts
+        sys.exit(1 if 'matplotlib' in sys.modules else 0)
+    """)
+    done = subprocess.run([sys.executable, "-c", code], capture_output=True,
+                          text=True)
+    assert done.returncode == 0, done.stderr
+
+
+# ---- degenerate triples in a larger pool -----------------------------------
+
+@pytest.fixture(scope="module")
+def wide_pool():
+    """Seven anchors, which admits triples that embed but cannot be solved."""
+    tt = TaxonTable()
+    trees, labels = [], []
+    for gene in ("A", "B", "C"):
+        aln = load_alignment(str(_SYNTH / f"gene{gene}.fasta"), tt)
+        trees.append(nj_tree(aln, tt))
+        labels.append(gene)
+    rng = np.random.default_rng(0)
+    while len(trees) < 7:
+        child = _vary(trees[len(trees) % 3], tt, rng, 0.3, 0.5)
+        if child is not None:
+            _set_global_leaf_indices(child, tt)
+            trees.append(child)
+            labels.append(f"v{len(trees)}")
+    return trees, labels, CBSMetric.for_anchors(trees, w=0.5)
+
+
+def test_a_nearly_collinear_triple_does_not_raise(wide_pool):
+    """A finite Q does not promise the barycentric solve will succeed."""
+    trees, labels, metric = wide_pool
+    t = chart_table(trees, labels, metric)          # must not raise
+    assert t.fit.shape == (len(t.genes), t.triples.shape[0])
+
+
+def test_an_unsolvable_triple_is_marked_rather_than_crashing(wide_pool):
+    trees, labels, metric = wide_pool
+    t = chart_table(trees, labels, metric)
+    finite_q = np.isfinite(t.Q)
+    assert finite_q.any()
+    # Some triple embeds yet leaves no gene with a position; that is recorded
+    # as NaN, in the same way a triple with no quality is.
+    assert np.isnan(t.fit).any()
+
+
+def test_selection_still_covers_every_anchor_in_a_wider_pool(wide_pool):
+    trees, labels, metric = wide_pool
+    t = chart_table(trees, labels, metric)
+    used = set(t.triples[t.select()].ravel().tolist())
+    assert used == set(range(len(labels)))
+
+
+def test_genes_are_assigned_from_a_wider_pool(wide_pool):
+    trees, labels, metric = wide_pool
+    t = chart_table(trees, labels, metric)
+    specs = assign_genes(t, t.select())
+    placed = [g for s in specs for g in s.genes]
+    assert sorted(placed) == sorted(t.genes)
+
+
+def test_selection_terminates_although_the_score_is_not_monotone(wide_pool):
+    """select stops on the size of the improvement, not on it being positive.
+
+    Adding a triangle can raise the reconstruction error: the re-embedding
+    minimizes stress over the retained pairs while the score measures every
+    pair.  A policy that assumed each step helps could loop or stop early.
+    """
+    trees, labels, metric = wide_pool
+    t = chart_table(trees, labels, metric)
+    chosen = t.select(tol=0.01)
+    assert 0 < len(chosen) <= t.triples.shape[0]
+    assert set(t.triples[chosen].ravel().tolist()) == set(range(len(labels)))
