@@ -15,10 +15,10 @@ Two rules make the protocol work.
    next chunk of work before it calls the monitor, so host work overlaps device
    work.
 2. A backend draws its own parent niches.  The driver owns the key list, the
-   checkpoint cadence and the halt rule.  It does not own the search.  The CPU
-   engine draws a fresh parent at every step and the GPU engine draws one parent
-   per walker per pass.  Both are correct MAP-Elites.  A driver that drew the
-   parents would force one of the two engines to change how it searches.
+   checkpoint cadence and the halt rule.  Each backend owns its search: the CPU
+   engine draws a fresh parent at every step, and the GPU engine draws one
+   parent per walker per pass.  Both are correct MAP-Elites, and each engine
+   keeps the sampling its kernels are built around.
 """
 from __future__ import annotations
 

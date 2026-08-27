@@ -104,10 +104,10 @@ class CpuBackend:
                      floor: float) -> None:
         """Run ``n_variations`` variations as whole passes.
 
-        ``keys`` is the key list the driver holds.  This backend reads its own
-        archive instead, because a host archive is always current.  A parent
-        therefore comes from the niches that exist at the moment of the draw,
-        which is the behavior of the sequential survey.
+        A host archive is always current, so this backend draws its parents
+        from its own key list rather than from the ``keys`` the driver holds.  A
+        parent therefore comes from the niches that exist at the moment of the
+        draw, which is the sampling of the sequential survey.
         """
         params = handle.params
         n_walkers, walk_steps = params.n_walkers, params.walk_steps

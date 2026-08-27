@@ -152,7 +152,7 @@ def test_neighbor_join_is_a_function_of_its_inputs():
 
 
 def test_nj_tree_repeats_exactly_within_one_process():
-    """Twelve calls on one alignment gave two distinct trees before this fix."""
+    """Repeated calls on one alignment give one tree."""
     tt = TaxonTable()
     aln = load_alignment(str(_SYNTH / "geneA.fasta"), tt)
     assert len({nj_tree(aln, tt).as_newick() for _ in range(12)}) == 1

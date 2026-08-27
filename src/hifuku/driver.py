@@ -20,12 +20,12 @@ The next chunk goes to the device before the monitor runs, so host work in the
 monitor overlaps device work and costs no device idle time.  Only the map read
 and the tree read must come first, because the next chunk changes the archive.
 
-One driver means one convergence rule.  Before this module the CPU survey halted
-on trailing-window rates and the GPU survey halted on instantaneous rates after
-a count of quiet intervals.  The two engines applied the same thresholds to
-differently smoothed values, so their halt decisions were not comparable.  The
-CPU survey is the parity oracle for the GPU survey, which made that a
-correctness gap.  The windowed rule below is now the only rule.
+One driver means one convergence rule.  Every backend halts on the trailing
+window of ``gate_window`` checkpoints that :func:`windowed_rates` measures, so
+``gate_window``, ``coverage_eps`` and ``precision_eps`` carry one meaning on
+every engine and a halt on one engine is comparable with a halt on another.  The
+CPU survey is the parity oracle for the GPU survey, so one rule with one
+implementation is a correctness requirement.
 """
 from __future__ import annotations
 

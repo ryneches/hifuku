@@ -53,10 +53,10 @@ class _Unset:
 
 #: Marker for a layer that does not set a field.
 #:
-#: ``None`` cannot do this work.  ``None`` is a valid value of ``logl_margin``
-#: and of ``logl_floor``, where it turns the gate off.  A command-line layer
-#: therefore holds ``UNSET`` for each flag the user did not give, and a caller
-#: that wants no gate passes ``None``.
+#: A command-line layer holds ``UNSET`` for each flag the user did not give.
+#: ``None`` carries its own meaning here: it is a valid value of ``logl_margin``
+#: and of ``logl_floor``, where it turns the log-likelihood gate off.  A caller
+#: that wants no gate therefore passes ``None``.
 UNSET = _Unset()
 
 

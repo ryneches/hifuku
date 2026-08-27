@@ -109,13 +109,13 @@ def _split_lengths(tree: HifukuTree) -> dict[int, float]:
     The two root-child edges share a key (they are the two halves of one split),
     so their lengths sum.  Every other split maps to one edge.
 
-    The keys are inserted in ascending order, so iteration follows the split key
-    and not the node order of the tree.  A consumer can therefore add the values
-    in a fixed order without sorting them again.  This is what makes the branch
-    score a function of the unrooted tree: the same tree rooted on a different
-    edge, or written with its children the other way round, visits the nodes in
-    a different order, and a floating-point sum in node order would move by an
-    ulp.  A tree on a niche boundary would then change niche.
+    The keys are inserted in ascending order, so iteration follows the split key.
+    A consumer adds the values in that fixed order without sorting them again,
+    which makes the branch score a function of the unrooted tree.  Rooting the
+    same tree on another edge, or writing its children the other way round,
+    visits the nodes in another order, and floating-point addition is not
+    associative.  Ascending key order holds the sum steady to the last bit, which
+    keeps a tree that sits on a niche boundary in one niche.
     """
     full = _full_xor(tree)
     totals: dict[int, float] = {}

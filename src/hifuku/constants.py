@@ -71,10 +71,6 @@ ARCHIVE_WALK_K: int = 1
 # tests the halt, and calls the monitor.  The value divides by the pass size to
 # give the number of passes per checkpoint on either engine.
 ARCHIVE_CHECKPOINT_EVERY: int = 4096
-# Streaming loop: walk-place pairs per device interval, and consecutive quiet
-# intervals that trigger the halt.
-ARCHIVE_STREAM_CHECK: int = 8
-ARCHIVE_STREAM_HALT: int = 5
 # Relative log-likelihood gate: a variation makes a niche only within this many
 # nats of the best tree found.
 ARCHIVE_LOGL_MARGIN: float = 100.0
