@@ -35,7 +35,7 @@ from typing import Protocol, runtime_checkable
 
 from hifuku.constants import METRIC_W
 from hifuku.tree_io import HifukuTree
-from hifuku.metric.splits import _split_lengths
+from hifuku.metric.splits import split_lengths
 
 
 def compute_A(tree: HifukuTree) -> float:
@@ -72,9 +72,9 @@ def _raw_branch_score(t1: HifukuTree, t2: HifukuTree) -> tuple[float, float, flo
     2B / (A + C) in [0, 1] is the length-overlap quality (near 0 = saturation).
     Both trees must have ``global_leaf_indices`` set on a shared namespace.
     """
-    sl1 = _split_lengths(t1)
-    sl2 = _split_lengths(t2)
-    # ``_split_lengths`` returns its keys in ascending order, so iterating the
+    sl1 = split_lengths(t1)
+    sl2 = split_lengths(t2)
+    # ``split_lengths`` returns its keys in ascending order, so iterating the
     # mappings adds the terms in split-key order and not in node order.  The
     # sums are then a function of the unrooted tree alone.  Walking ``sl1`` and
     # testing membership in ``sl2`` also avoids building a set, whose iteration
