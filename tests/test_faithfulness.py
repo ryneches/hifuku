@@ -1,0 +1,166 @@
+"""Tests for the projection quality measures and the intrinsic dimension.
+
+The targets come from the source papers.  Facco et al. report 2.01 for a Swiss
+roll, a two-dimensional sheet embedded in three dimensions, so a correct TWO-NN
+returns about 2 there.  Venna and Kaski define trustworthiness so that a
+projection which moves nothing scores 1 and the worst possible one scores 0,
+which the scaling verification in
+``docs/theory/algebra/venna2001neighborhood-trustworthiness.py`` derives.
+
+Ref: venna2001neighborhood, facco2017twonn.
+"""
+from __future__ import annotations
+
+import numpy as np
+import pytest
+from scipy.spatial.distance import pdist, squareform
+
+from hifuku.ordination import (
+    Faithfulness,
+    faithfulness,
+    intrinsic_dimension,
+    mds,
+    project_landmarks,
+)
+
+
+def _swiss_roll(n=800, seed=0):
+    """A two-dimensional sheet rolled into three dimensions."""
+    rng = np.random.default_rng(seed)
+    t = 1.5 * np.pi * (1 + 2 * rng.random(n))
+    height = 21.0 * rng.random(n)
+    X = np.column_stack([t * np.cos(t), height, t * np.sin(t)])
+    return X, np.column_stack([t, height])          # the true 2-D parameters
+
+
+def _gaussian(n=800, dim=5, seed=0):
+    return np.random.default_rng(seed).normal(size=(n, dim))
+
+
+# ---- intrinsic dimension ---------------------------------------------------
+
+def test_two_nn_returns_about_two_for_a_swiss_roll():
+    """Facco et al. report 2.01 for this construction."""
+    X, _ = _swiss_roll(1500, seed=0)
+    d = intrinsic_dimension(squareform(pdist(X)))
+    assert 1.7 < d < 2.4, d
+
+
+def test_two_nn_returns_about_five_for_a_five_dimensional_gaussian():
+    X = _gaussian(1500, dim=5, seed=1)
+    d = intrinsic_dimension(squareform(pdist(X)))
+    assert 4.0 < d < 6.0, d
+
+
+def test_two_nn_separates_a_plane_from_a_volume():
+    flat = intrinsic_dimension(squareform(pdist(_gaussian(1200, dim=2, seed=2))))
+    solid = intrinsic_dimension(squareform(pdist(_gaussian(1200, dim=8, seed=2))))
+    assert flat < solid
+
+
+def test_the_discard_threshold_changes_a_heavy_tailed_estimate():
+    """The paper discards the top decile because a heavy tail wrecks the fit."""
+    rng = np.random.default_rng(0)
+    heavy = rng.standard_cauchy(size=(1200, 6))
+    D = squareform(pdist(heavy))
+    assert intrinsic_dimension(D, discard=0.0) != intrinsic_dimension(D, discard=0.1)
+
+
+def test_intrinsic_dimension_is_positive():
+    d = intrinsic_dimension(squareform(pdist(_gaussian(400, dim=3, seed=3))))
+    assert d > 0.0
+
+
+# ---- faithfulness ----------------------------------------------------------
+
+def test_an_exact_embedding_is_perfectly_trustworthy():
+    """Nothing enters and nothing leaves, so both measures are 1."""
+    X = _gaussian(200, dim=2, seed=4)
+    D = squareform(pdist(X))
+    f = faithfulness(D, X, k=10)
+    assert f.trustworthiness == pytest.approx(1.0, abs=1e-12)
+    assert f.continuity == pytest.approx(1.0, abs=1e-12)
+
+
+def test_an_exact_embedding_returns_the_ideal_mean_rank():
+    X = _gaussian(200, dim=2, seed=5)
+    D = squareform(pdist(X))
+    f = faithfulness(D, X, k=10)
+    assert f.ideal_rank == pytest.approx(5.5)          # (k + 1) / 2
+    assert np.allclose(f.neighbor_rank, f.ideal_rank)
+    assert f.false_neighbor_rate == pytest.approx(0.0)
+
+
+def test_a_faithful_projection_scores_higher_than_a_random_one():
+    X, _ = _swiss_roll(500, seed=6)
+    D = squareform(pdist(X))
+    good = faithfulness(D, mds(D, dim=2), k=15)
+    rubbish = faithfulness(D, np.random.default_rng(7).normal(size=(500, 2)), k=15)
+    assert good.trustworthiness > rubbish.trustworthiness
+    assert good.continuity > rubbish.continuity
+
+
+def test_a_random_projection_puts_false_neighbors_on_the_map():
+    X = _gaussian(400, dim=5, seed=8)
+    D = squareform(pdist(X))
+    f = faithfulness(D, np.random.default_rng(9).normal(size=(400, 2)), k=15)
+    assert f.false_neighbor_rate > 0.5
+    assert f.neighbor_rank.mean() > 10 * f.ideal_rank
+
+
+def test_a_five_dimensional_cloud_cannot_be_flattened_faithfully():
+    """The plan's claim: a 5-D Gaussian has no trustworthy 2-D map."""
+    X = _gaussian(600, dim=5, seed=10)
+    D = squareform(pdist(X))
+    flat = faithfulness(D, mds(D, dim=2), k=15)
+    assert flat.trustworthiness < 0.95
+    assert flat.neighbor_rank.mean() > flat.ideal_rank
+
+
+def test_the_measures_lie_between_zero_and_one():
+    X = _gaussian(300, dim=6, seed=11)
+    D = squareform(pdist(X))
+    for embedding in (mds(D, dim=2), np.random.default_rng(12).normal(size=(300, 2))):
+        f = faithfulness(D, embedding, k=12)
+        assert 0.0 <= f.trustworthiness <= 1.0
+        assert 0.0 <= f.continuity <= 1.0
+
+
+def test_faithfulness_reports_one_rank_per_point():
+    X = _gaussian(150, dim=4, seed=13)
+    D = squareform(pdist(X))
+    f = faithfulness(D, mds(D, dim=2), k=10)
+    assert isinstance(f, Faithfulness)
+    assert f.neighbor_rank.shape == (150,)
+    assert f.k == 10
+
+
+def test_a_neighborhood_of_half_the_cloud_is_refused():
+    """Venna and Kaski state the scaling for k < N / 2 only."""
+    X = _gaussian(40, dim=3, seed=14)
+    D = squareform(pdist(X))
+    with pytest.raises(ValueError, match="k"):
+        faithfulness(D, mds(D, dim=2), k=20)
+
+
+# ---- landmarks -------------------------------------------------------------
+
+def test_a_landmark_at_a_cloud_point_lands_on_that_point():
+    X = _gaussian(200, dim=4, seed=15)
+    coords = mds(squareform(pdist(X)), dim=2)
+    placed = project_landmarks(coords, X, X[:3], sigma=1e-6)
+    assert np.allclose(placed, coords[:3], atol=1e-6)
+
+
+def test_landmarks_return_one_row_each():
+    X = _gaussian(200, dim=4, seed=16)
+    coords = mds(squareform(pdist(X)), dim=2)
+    placed = project_landmarks(coords, X, X[:5] + 0.1)
+    assert placed.shape == (5, 2)
+
+
+def test_a_wide_kernel_pulls_a_landmark_toward_the_centroid():
+    X = _gaussian(200, dim=4, seed=17)
+    coords = mds(squareform(pdist(X)), dim=2)
+    placed = project_landmarks(coords, X, X[:1] + 0.1, sigma=1e6)
+    assert np.allclose(placed[0], coords.mean(axis=0), atol=1e-6)
