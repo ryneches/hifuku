@@ -42,6 +42,48 @@ from hifuku.metric import CBSMetric, TreeMetric
 # ---------------------------------------------------------------------------
 # Part 1 - Pairwise anchor distances
 
+def anchor_distances(
+    trees,
+    metric: TreeMetric,
+) -> tuple[np.ndarray, np.ndarray]:
+    """
+    Pairwise distances and quality scores over a pool of anchor trees.
+
+    A chart rests on three anchors, but choosing charts means measuring every
+    triple a pool admits, which needs the whole graph.  ``chart_table`` reads
+    both arrays: the distances place each triple in the plane, and the quality
+    scores say which pairs the metric can still tell apart.
+
+    Parameters
+    ----------
+    trees : sequence of HifukuTree
+        Anchor trees, each restricted to the shared global taxon namespace
+        with ``global_leaf_indices`` set.
+    metric : TreeMetric
+        The metric to use for the pairwise distances (see ``validate_anchors``).
+
+    Returns
+    -------
+    (dist, qual) : two (N, N) float64 arrays
+        ``dist[i,j]`` = the metric distance between anchor i and anchor j.
+        ``qual[i,j]`` = B_frac quality score in [0, 1]; 1 = identical trees,
+        0 = metric saturation.  Both are symmetric.  ``dist`` has a zero
+        diagonal and ``qual`` has a diagonal of 1, the self-quality.
+    """
+    anchors = list(trees)
+    n = len(anchors)
+    dist = np.zeros((n, n), dtype=np.float64)
+    qual = np.ones((n, n), dtype=np.float64)  # diagonal = 1 (self-quality)
+
+    for i in range(n):
+        for j in range(i + 1, n):
+            s, q = metric(anchors[i], anchors[j])
+            dist[i, j] = dist[j, i] = s
+            qual[i, j] = qual[j, i] = q
+
+    return dist, qual
+
+
 def compute_anchor_distances(
     r1: HifukuTree,
     r2: HifukuTree,
@@ -50,6 +92,8 @@ def compute_anchor_distances(
 ) -> tuple[np.ndarray, np.ndarray]:
     """
     Compute pairwise distances and quality scores for three anchor trees.
+
+    The three-anchor form of :func:`anchor_distances`, which one chart uses.
 
     Parameters
     ----------
@@ -66,17 +110,7 @@ def compute_anchor_distances(
         ``qual[i,j]`` = B_frac quality score in [0, 1]; 1 = identical trees,
         0 = metric saturation.  Both arrays are symmetric with zero diagonal.
     """
-    anchors = [r1, r2, r3]
-    dist = np.zeros((3, 3), dtype=np.float64)
-    qual = np.ones((3, 3), dtype=np.float64)  # diagonal = 1 (self-quality)
-
-    for i in range(3):
-        for j in range(i + 1, 3):
-            s, q = metric(anchors[i], anchors[j])
-            dist[i, j] = dist[j, i] = s
-            qual[i, j] = qual[j, i] = q
-
-    return dist, qual
+    return anchor_distances((r1, r2, r3), metric)
 
 
 # ---------------------------------------------------------------------------
@@ -220,6 +254,42 @@ def triangle_quality(
 
     Q = lambda_min / lambda_max
     return Q, lambda_min, lambda_max
+
+
+def triple_quality(dist: np.ndarray, i: int, j: int, k: int) -> float:
+    """
+    Triangle quality Q for one triple of a pairwise distance graph.
+
+    Embeds the three anchors from their pairwise distances and measures the
+    quality of the triangle, which is what ``chart_table`` scores every
+    candidate triple with.
+
+    Q does not depend on the order of the three indices.  The embedding places
+    the first anchor at the origin and the second on the x-axis, so a
+    permutation gives a rotated and reflected triangle, and Q is the ratio of
+    the covariance eigenvalues, which no rotation or reflection changes.
+
+    Parameters
+    ----------
+    dist : np.ndarray
+        ``(N, N)`` pairwise anchor distances from :func:`anchor_distances`.
+    i, j, k : int
+        Indices of the three anchors.
+
+    Returns
+    -------
+    float
+        Q in (0, 1], or NaN when the three distances admit no planar triangle
+        or two of the anchors coincide.  A triple that returns NaN is not a
+        chart, and a caller filters it out rather than treating it as poor.
+    """
+    try:
+        P1, P2, P3 = embed_anchor_triangle(
+            float(dist[i, j]), float(dist[i, k]), float(dist[j, k]))
+        Q, _lo, _hi = triangle_quality(P1, P2, P3)
+    except ValueError:
+        return float("nan")
+    return Q
 
 
 # ---------------------------------------------------------------------------
