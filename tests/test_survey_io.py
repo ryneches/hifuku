@@ -192,7 +192,7 @@ def test_run_surveys_pool_on_cpu_engine(tmp_path):
         charts=[ChartSpec(anchors=("geneA", "geneB", "geneC"),
                           genes=["geneA", "geneD"])],
         model="jc69", w=0.5,
-        params={"cell": 0.05, "n_iters": 3000, "seed": 0},
+        params={"cell": 0.05, "n_iters": 3000, "seed": 0, "converge": False},
     )
 
     survey = Survey.run(plan, device="cpu")

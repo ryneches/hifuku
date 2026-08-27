@@ -31,6 +31,7 @@ Four rules govern the vocabulary.
 from __future__ import annotations
 
 import inspect
+import math
 import sys
 import warnings
 from dataclasses import dataclass
@@ -118,7 +119,8 @@ def _requested_names(fn) -> frozenset:
     return frozenset(named)
 
 
-def bind_monitor(monitor, *, caps, n_checkpoints: int) -> BoundMonitor | None:
+def bind_monitor(monitor, *, caps, n_checkpoints: int,
+                 gate_window: int = 1) -> BoundMonitor | None:
     """Resolve a monitor against the vocabulary and the backend.
 
     ``monitor=None`` selects the default reporter.  ``monitor=False`` gives
@@ -134,7 +136,7 @@ def bind_monitor(monitor, *, caps, n_checkpoints: int) -> BoundMonitor | None:
     if monitor is False:
         return None
     if monitor is None:
-        monitor = default_reporter(n_checkpoints)
+        monitor = default_reporter(n_checkpoints, gate_window)
     if not callable(monitor):
         raise TypeError(
             f"monitor must be callable, None or False, got {type(monitor).__name__}")
@@ -161,7 +163,7 @@ def bind_monitor(monitor, *, caps, n_checkpoints: int) -> BoundMonitor | None:
                         wants_trees=wants_trees)
 
 
-def default_reporter(n_checkpoints: int, stream=None):
+def default_reporter(n_checkpoints: int, gate_window: int = 1, stream=None):
     """Build the monitor that runs when the caller gives none.
 
     The reporter writes survey statistics to stderr.  It is an ordinary monitor
@@ -172,6 +174,11 @@ def default_reporter(n_checkpoints: int, stream=None):
     ``max(1, n_checkpoints // 8)`` checkpoints and always writes the last one.
     A run of any size therefore gives about five to ten lines per gene.  Output
     goes to stderr so that stdout stays clean.
+
+    The halt rates need a trailing window of ``gate_window`` checkpoints.  Until
+    that many exist the rates have no value, and the line reports how much of
+    the window has filled instead.  A reader then sees progress toward a halt
+    rather than a column of ``nan``.
     """
     every = max(1, n_checkpoints // _DEFAULT_REPORTS)
     seen = [0]
@@ -181,8 +188,12 @@ def default_reporter(n_checkpoints: int, stream=None):
         if not final and seen[0] % every:
             return
         out = sys.stderr if stream is None else stream
-        print(f"  iters={iters:>10d}  niches={n_filled:>7d}  "
-              f"best={best_logL:>14.3f}  coverage={coverage:.3e}  "
-              f"precision={precision:.3e}", file=out)
+        line = (f"  iters={iters:>10d}  niches={n_filled:>7d}  "
+                f"best={best_logL:>14.3f}")
+        if math.isnan(coverage) or math.isnan(precision):
+            line += f"  halt window {min(seen[0], gate_window)}/{gate_window}"
+        else:
+            line += f"  coverage={coverage:.3e}  precision={precision:.3e}"
+        print(line, file=out)
 
     return report

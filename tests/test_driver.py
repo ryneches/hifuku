@@ -388,3 +388,64 @@ def test_a_checkpoint_carries_every_free_value():
                     elapsed=0.5)
     assert cp.logL_map is None
     assert cp.trees is None
+
+
+# ---- a budget too short to halt --------------------------------------------
+
+def test_a_budget_shorter_than_the_window_warns():
+    """The halt cannot fire, so converge=True would quietly do nothing."""
+    backend = FakeBackend([(50, 5.0)] * 20)
+    with pytest.warns(RuntimeWarning, match="gate_window"):
+        run_survey(backend, ctx=None,
+                   params=_params(n_iters=400, gate_window=10), monitor=False)
+
+
+def test_no_warning_when_the_budget_covers_the_window():
+    backend = FakeBackend([(50, 5.0)] * 20)
+    import warnings
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        run_survey(backend, ctx=None,
+                   params=_params(n_iters=1000, gate_window=10), monitor=False)
+
+
+def test_no_warning_when_convergence_is_off():
+    """A caller who turned the halt off is not asking for saturation."""
+    backend = FakeBackend([(50, 5.0)] * 20)
+    import warnings
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        run_survey(backend, ctx=None,
+                   params=_params(n_iters=400, gate_window=10, converge=False),
+                   monitor=False)
+
+
+def test_the_warning_names_the_three_ways_out():
+    backend = FakeBackend([(50, 5.0)] * 20)
+    with pytest.warns(RuntimeWarning) as caught:
+        run_survey(backend, ctx=None,
+                   params=_params(n_iters=400, gate_window=10), monitor=False)
+    message = str(caught[0].message)
+    assert "n_iters" in message
+    assert "checkpoint_every" in message
+    assert "gate_window" in message
+
+
+def test_the_default_monitor_shows_the_window_filling(capsys):
+    """A rate that is not measurable yet reads as progress, not as nan."""
+    backend = FakeBackend([(50, 5.0)] * 20)
+    with pytest.warns(RuntimeWarning):
+        run_survey(backend, ctx=None, params=_params(n_iters=400,
+                                                     gate_window=10))
+    err = capsys.readouterr().err
+    assert "nan" not in err
+    assert "halt window" in err
+    assert "/10" in err
+
+
+def test_the_default_monitor_shows_the_rates_once_they_exist(capsys):
+    backend = FakeBackend([(50, 5.0)] * 20)
+    run_survey(backend, ctx=None, params=_params(n_iters=1000, gate_window=3))
+    err = capsys.readouterr().err
+    assert "coverage=" in err
+    assert "precision=" in err

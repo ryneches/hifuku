@@ -348,13 +348,16 @@ class TestArchiveConvergence:
         assert int(r.history[-1, 0]) == 6000
 
     def test_short_budget_not_converged(self, synthetic_setup):
+        """A budget below the gate window cannot halt, and says so."""
         s = synthetic_setup
-        r = run_archive(
-            r1=s["r1"], r2=s["r2"], r3=s["r3"],
-            alignment=s["alns"]["A"], model=jc69(),
-            start_trees=[s["r1"]], triangle=s["triangle"], taxon_table=s["tt"],
-            cell=0.125, logl_margin=15.0, n_iters=2000, seed=0,   # 4 batches, below the gate window
-        )
+        with pytest.warns(RuntimeWarning, match="gate_window"):
+            r = run_archive(
+                r1=s["r1"], r2=s["r2"], r3=s["r3"],
+                alignment=s["alns"]["A"], model=jc69(),
+                start_trees=[s["r1"]], triangle=s["triangle"],
+                taxon_table=s["tt"], cell=0.125, logl_margin=15.0,
+                n_iters=2000, seed=0,   # 4 checkpoints, below the gate window
+            )
         assert r.converged is False
 
 

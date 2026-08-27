@@ -37,7 +37,8 @@ def _plan(**kw):
         sequence_alignments=_pool(),
         charts=[ChartSpec(anchors=("A", "B", "C"), genes=["A", "B"])],
         model="jc69",
-        params={"cell": 0.125, "n_iters": 2000, "seed": 0, "logl_margin": 15.0},
+        params={"cell": 0.125, "n_iters": 2000, "seed": 0, "logl_margin": 15.0,
+                "converge": False},
     )
     base.update(kw)
     return SurveyPlan(**base)
@@ -208,7 +209,7 @@ def test_a_task_key_is_stable_across_processes():
             charts=[ChartSpec(anchors=("A", "B", "C"), genes=["A", "B"])],
             model="jc69",
             params={{"cell": 0.125, "n_iters": 2000, "seed": 0,
-                     "logl_margin": 15.0}})
+                     "logl_margin": 15.0, "converge": False}})
         run = SurveyRun.prepare(plan, device="cpu")
         print(" ".join(t.key() for t in run.tasks))
     """)

@@ -83,7 +83,7 @@ def backend(request):
 
 def _params(backend, **kw):
     base = dict(cell=0.125, n_iters=4096, seed=0, logl_margin=15.0,
-                checkpoint_every=512)
+                checkpoint_every=512, converge=False)
     base.update(kw)
     return ArchiveParams.resolve(backend.caps.defaults, base)
 

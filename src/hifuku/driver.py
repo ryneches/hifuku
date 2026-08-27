@@ -30,6 +30,7 @@ implementation is a correctness requirement.
 from __future__ import annotations
 
 import time
+import warnings
 from dataclasses import dataclass
 
 import numpy as np
@@ -125,9 +126,22 @@ def run_survey(backend, ctx, params, *, monitor=None, task=None) -> ArchiveResul
     per_checkpoint = params.passes_per_checkpoint * params.variations_per_pass
     n_checkpoints = max(1, params.n_iters // per_checkpoint)
 
+    # The halt reads a trailing window of gate_window checkpoints, so a budget
+    # that holds fewer can never fire it.  Say so before the run, because the
+    # caller asked for a halt and would otherwise wait for one that cannot come.
+    if (params.converge and not params.force_full_run
+            and n_checkpoints < params.gate_window):
+        warnings.warn(
+            f"this budget gives {n_checkpoints} checkpoints and the halt needs "
+            f"a window of {params.gate_window}, so the survey cannot halt on "
+            f"saturation and will run the full budget.  Raise n_iters, lower "
+            f"checkpoint_every, or lower gate_window.",
+            RuntimeWarning, stacklevel=2)
+
     # Validate the monitor before the run starts.  A typo must not surface
     # twenty minutes into a survey.
-    bound = bind_monitor(monitor, caps=backend.caps, n_checkpoints=n_checkpoints)
+    bound = bind_monitor(monitor, caps=backend.caps, n_checkpoints=n_checkpoints,
+                         gate_window=params.gate_window)
 
     handle = backend.prepare(ctx, params)
     backend.seed(handle)
