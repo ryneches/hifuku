@@ -17,7 +17,8 @@ import platform
 import socket
 import subprocess
 import sys
-from dataclasses import dataclass, field
+import json
+from dataclasses import dataclass, field, fields
 from pathlib import Path
 
 import h5py
@@ -80,19 +81,25 @@ def _s(x) -> str:
     return x.decode("utf-8") if isinstance(x, (bytes, bytearray)) else str(x)
 
 
-def _resolve_runner(device):
-    """Map a device name to its survey engine.
+def _resolve_backend(device, gpu_params=None):
+    """Map a device name to its backend.
 
-    ``"cuda"`` and ``"gpu"`` select the GPU survey; ``"cpu"`` selects the CPU
-    survey.  An unknown name raises, so a typo never falls through to the CPU
-    engine without notice.
+    ``"cuda"`` and ``"gpu"`` select the device backend; ``"cpu"`` selects the
+    host backend.  An unknown name raises, so a typo never falls through to the
+    host engine without notice.  A device parameter on a host run raises for the
+    same reason: a setting that does nothing is worse than an error.
     """
+    from hifuku.params import GpuParams
     if device in ("cuda", "gpu"):
-        from hifuku.gpu_walk import run_archive_gpu
-        return run_archive_gpu
+        from hifuku.gpu_backend import CudaBackend
+        return CudaBackend(GpuParams.resolve(gpu_params or {}))
     if device == "cpu":
-        from hifuku.archive import run_archive
-        return run_archive
+        from hifuku.cpu_backend import CpuBackend
+        if gpu_params:
+            raise ValueError(
+                f"gpu_params {sorted(gpu_params)} were given for a cpu run; "
+                "they would have no effect")
+        return CpuBackend()
     raise ValueError(f"unknown device {device!r}; use 'cuda'/'gpu' or 'cpu'")
 
 
@@ -107,19 +114,158 @@ class ChartSpec:
     anchors: tuple
     genes: list
 
+    def __post_init__(self):
+        self.anchors = tuple(self.anchors)
+        self.genes = list(self.genes)
+        if len(self.anchors) != 3:
+            raise ValueError(
+                f"a chart needs three anchors, got {len(self.anchors)}: "
+                f"{list(self.anchors)}")
+        if len(set(self.anchors)) != 3:
+            raise ValueError(
+                f"a chart needs three distinct anchors, got {list(self.anchors)}")
+
 
 @dataclass
 class SurveyPlan:
-    """A declarative survey collection: the alignment pool, the charts, and the
-    shared run parameters.  Consumed by :meth:`Survey.run`."""
+    """A declarative survey: the alignment pool, the charts, and the parameters.
+
+    The plan is the same object as the plan file.  :meth:`from_toml` and
+    :meth:`to_toml` round-trip it, so a run is reproducible and shareable as one
+    small text file.
+
+    The plan validates its own labels at construction.  Every anchor and every
+    gene must name an entry of ``sequence_alignments``, and a chart must name
+    three distinct anchors, so a typo raises where the user wrote it.
+
+    Attributes
+    ----------
+    sequence_alignments : dict
+        Label to alignment path.  The ``[alignments]`` table of the plan file.
+    charts : list[ChartSpec]
+        The charts to survey.
+    model : str
+        Substitution model name, or ``"auto"``.
+    w : float
+        Topology weight of the tree metric, in [0, 1].
+    description : str
+        Free text stored with the survey.
+    params : dict
+        Overrides for :class:`~hifuku.params.ArchiveParams`, keyed by field
+        name.  A field that no layer names keeps its default.
+    gpu_params : dict
+        Overrides for :class:`~hifuku.params.GpuParams`.  A device value on a
+        host run raises, so a setting cannot be quietly ignored.
+    """
 
     sequence_alignments: dict          # label -> alignment path
     charts: list                       # list[ChartSpec]
     model: str = "LG"
-    cell: float = 0.02
-    n_iters: int = 1_000_000
-    seed: int = 0
     w: float = 0.5
+    description: str = ""
+    params: dict = field(default_factory=dict)
+    gpu_params: dict = field(default_factory=dict)
+
+    def __post_init__(self):
+        from hifuku.params import ArchiveParams, GpuParams
+        self.charts = [c if isinstance(c, ChartSpec) else ChartSpec(**c)
+                       for c in self.charts]
+        known = set(self.sequence_alignments)
+        for i, chart in enumerate(self.charts):
+            for label in chart.anchors:
+                if label not in known:
+                    raise ValueError(
+                        f"chart {i} names anchor {label!r}, which is not in "
+                        f"alignments; known labels are {sorted(known)}")
+            for label in chart.genes:
+                if label not in known:
+                    raise ValueError(
+                        f"chart {i} names gene {label!r}, which is not in "
+                        f"alignments; known labels are {sorted(known)}")
+        # Reject an unknown parameter name here, where the user wrote it.
+        ArchiveParams.resolve(self.params)
+        GpuParams.resolve(self.gpu_params)
+
+    @classmethod
+    def from_toml(cls, path) -> "SurveyPlan":
+        """Read a plan file.
+
+        The file holds ``description``, ``model`` and ``w`` at the top level, an
+        ``[alignments]`` table of label to path, optional ``[params]`` and
+        ``[gpu]`` tables, and one ``[[charts]]`` table per chart.
+        """
+        import tomllib
+        with open(path, "rb") as fh:
+            raw = tomllib.load(fh)
+        return cls(
+            sequence_alignments=dict(raw.get("alignments", {})),
+            charts=[ChartSpec(anchors=tuple(c["anchors"]), genes=list(c["genes"]))
+                    for c in raw.get("charts", [])],
+            model=raw.get("model", "LG"),
+            w=float(raw.get("w", 0.5)),
+            description=raw.get("description", ""),
+            params=dict(raw.get("params", {})),
+            gpu_params=dict(raw.get("gpu", {})),
+        )
+
+    def to_toml(self, path) -> None:
+        """Write the plan file that :meth:`from_toml` reads."""
+        def fmt(value):
+            if isinstance(value, bool):
+                return "true" if value else "false"
+            if isinstance(value, str):
+                return json.dumps(value)
+            if value is None:
+                raise ValueError(
+                    "a plan file cannot store None; omit the key instead")
+            return repr(value)
+
+        lines = [f"description = {json.dumps(self.description)}",
+                 f"model = {json.dumps(self.model)}",
+                 f"w = {self.w!r}", ""]
+        if self.params:
+            lines.append("[params]")
+            lines += [f"{k} = {fmt(v)}" for k, v in sorted(self.params.items())]
+            lines.append("")
+        if self.gpu_params:
+            lines.append("[gpu]")
+            lines += [f"{k} = {fmt(v)}" for k, v in sorted(self.gpu_params.items())]
+            lines.append("")
+        lines.append("[alignments]")
+        lines += [f"{k} = {json.dumps(str(v))}"
+                  for k, v in self.sequence_alignments.items()]
+        for chart in self.charts:
+            lines += ["", "[[charts]]",
+                      f"anchors = {json.dumps(list(chart.anchors))}",
+                      f"genes   = {json.dumps(list(chart.genes))}"]
+        Path(path).write_text("\n".join(lines) + "\n")
+
+
+@dataclass(frozen=True)
+class SurveyTask:
+    """One gene surveyed on one chart: the unit of work.
+
+    The task holds a chart index, a gene label and a digest.  Every field is a
+    string or an integer, so the task round-trips through JSON and travels to
+    another host as data.
+
+    ``digest`` covers the anchor labels, the gene, its alignment SHA-256, the
+    model, the metric weight and every run parameter.  Two runs that would
+    produce the same result therefore carry the same key, and a caller resumes
+    with ``if task.key() in done: continue``.
+    """
+
+    chart: int
+    gene: str
+    digest: str
+
+    def key(self) -> str:
+        """The content digest of this unit of work."""
+        return self.digest
+
+    def as_dict(self) -> dict:
+        """A plain mapping, ready for JSON."""
+        return {"chart": self.chart, "gene": self.gene, "digest": self.digest}
 
 
 @dataclass
@@ -210,52 +356,31 @@ class Survey:
         return len(self.taxon_table)
 
     @classmethod
-    def run(cls, plan, *, device="gpu", runner=None, description="") -> "Survey":
+    def run(cls, plan, *, device="gpu", backend=None, description="",
+            monitor=False) -> "Survey":
         """Run every (chart, gene) survey in ``plan`` and return the Survey.
 
-        Builds one shared namespace and an NJ tree per alignment, an
-        ``AnchorTriangle`` per chart, then dispatches the engine for each gene on
-        each chart.  ``runner`` defaults to the CPU or GPU survey per ``device``;
-        inject one to exercise the orchestration without the engine.
+        This is :class:`SurveyRun` with the loop written out.  Call
+        ``SurveyRun`` directly to watch a run, to skip finished work, or to send
+        a task to another host.
         """
-        from hifuku.taxa import TaxonTable
-        from hifuku.alignment import load_alignment, peek_seq_type
-        from hifuku.nj import nj_tree
-        from hifuku.anchor_triangle import AnchorTriangle
-        from hifuku.cli import _resolve_model
+        run = SurveyRun.prepare(plan, device=device, backend=backend)
+        for task in run.tasks:
+            run.execute(task, monitor=monitor)
+        return run.survey(description=description)
 
-        if runner is None:
-            runner = _resolve_runner(device)
+    @property
+    def metric(self):
+        """The cloud-wide tree metric of this survey.
 
-        tt = TaxonTable()
-        labels = list(plan.sequence_alignments)
-        paths = {l: plan.sequence_alignments[l] for l in labels}
-        alns = {l: load_alignment(str(paths[l]), tt) for l in labels}
-        model, model_label = _resolve_model(
-            plan.model, peek_seq_type(str(paths[labels[0]])))
-        njs = {l: nj_tree(alns[l], tt) for l in labels}
-        alignments = [AlignmentInfo(l, njs[l], str(paths[l]), _sha256(paths[l]))
-                      for l in labels]
-
-        charts = []
-        for spec in plan.charts:
-            r = [njs[a] for a in spec.anchors]
-            tri = AnchorTriangle.from_anchors(r[0], r[1], r[2], w=plan.w)
-            surveys = []
-            for gene in spec.genes:
-                res = runner(r[0], r[1], r[2], alns[gene], model, [njs[gene]],
-                             tri, tt, cell=plan.cell, seed=plan.seed,
-                             n_iters=plan.n_iters)
-                surveys.append(SurveyRecord(
-                    gene=gene, archive=res.archive, history=res.history,
-                    converged=res.converged, halt_iter=res.halt_iter,
-                    model=model_label, n_iters=plan.n_iters, seed=plan.seed,
-                    device=device))
-            charts.append(Chart(triangle=tri, anchors=spec.anchors,
-                                surveys=surveys))
-
-        return cls(taxon_table=tt, alignments=alignments, charts=charts,
-                   description=description, metric_w=plan.w)
+        Built from the NJ tree of every alignment in the pool, so analysis over
+        the whole cloud uses one normalization.  A chart carries its own
+        ``CBSMetric``, whose ``c_ref`` and ``r_ref`` come from the anchors of
+        that chart alone, so this is not the metric of any one chart.
+        """
+        from hifuku.anchor_triangle import CBSMetric
+        return CBSMetric.for_anchors([a.nj_tree for a in self.alignments],
+                                     w=self.metric_w)
 
     def alignment(self, label):
         """AlignmentInfo for a pool label."""
@@ -458,3 +583,146 @@ class Survey:
         return cls(taxon_table=tt, alignments=alignments, charts=charts,
                    description=description, metric_w=metric_w,
                    provenance=provenance)
+
+
+class SurveyRun:
+    """One prepared survey: the shared context, the work units, and the results.
+
+    :meth:`prepare` builds the namespace, the NJ tree of every alignment and the
+    ``AnchorTriangle`` of every chart before any survey runs, so a bad triangle
+    on the fourth chart raises in seconds.
+
+    ``prepare`` is a function of the plan.  A worker on another host rebuilds
+    the same context from the same paths, which ``AlignmentInfo`` records with a
+    SHA-256 digest.
+
+        plan = SurveyPlan.from_toml("ncldv.toml")
+        run  = SurveyRun.prepare(plan, device="cuda")
+        for task in run.tasks:
+            run.execute(task)
+        run.survey().save("ncldv.h5")
+    """
+
+    def __init__(self, plan, device, backend, taxon_table, alignments,
+                 alns, njs, model, model_label, triangles, params):
+        self.plan = plan
+        self.device = device
+        self.backend = backend
+        self.taxon_table = taxon_table
+        self.alignments = alignments        # list[AlignmentInfo]
+        self.params = params
+        self._alns = alns
+        self._njs = njs
+        self._model = model
+        self._model_label = model_label
+        self._triangles = triangles         # list[AnchorTriangle], one per chart
+        self._records = {}                  # (chart, gene) -> SurveyRecord
+        self.tasks = [SurveyTask(chart=ci, gene=gene,
+                                 digest=self._digest(ci, gene))
+                      for ci, spec in enumerate(plan.charts)
+                      for gene in spec.genes]
+
+    @classmethod
+    def prepare(cls, plan, *, device="gpu", backend=None) -> "SurveyRun":
+        """Build the shared context and validate every chart.
+
+        ``backend`` defaults to the host or device backend that ``device``
+        names.  Inject one to run the orchestration against another engine.
+        """
+        from hifuku.alignment import load_alignment, peek_seq_type
+        from hifuku.anchor_triangle import AnchorTriangle
+        from hifuku.cli import _resolve_model
+        from hifuku.nj import nj_tree
+        from hifuku.params import ArchiveParams, GpuParams
+        from hifuku.taxa import TaxonTable
+
+        if backend is None:
+            backend = _resolve_backend(device, plan.gpu_params)
+        elif plan.gpu_params:
+            GpuParams.resolve(plan.gpu_params)
+
+        tt = TaxonTable()
+        labels = list(plan.sequence_alignments)
+        paths = {l: plan.sequence_alignments[l] for l in labels}
+        alns = {l: load_alignment(str(paths[l]), tt) for l in labels}
+        model, model_label = _resolve_model(
+            plan.model, peek_seq_type(str(paths[labels[0]])))
+        njs = {l: nj_tree(alns[l], tt) for l in labels}
+        alignments = [AlignmentInfo(l, njs[l], str(paths[l]), _sha256(paths[l]))
+                      for l in labels]
+
+        # Every triangle before any survey, so a bad chart reports at once.
+        triangles = []
+        for ci, spec in enumerate(plan.charts):
+            r = [njs[a] for a in spec.anchors]
+            try:
+                triangles.append(
+                    AnchorTriangle.from_anchors(r[0], r[1], r[2], w=plan.w))
+            except ValueError as exc:
+                raise ValueError(
+                    f"chart {ci} with anchors {list(spec.anchors)} is not a "
+                    f"usable chart:\n  {exc}") from exc
+
+        params = ArchiveParams.resolve(backend.caps.defaults, plan.params)
+        return cls(plan, device, backend, tt, alignments, alns, njs, model,
+                   model_label, triangles, params)
+
+    def _digest(self, chart: int, gene: str) -> str:
+        """SHA-256 over everything that decides the result of one work unit."""
+        spec = self.plan.charts[chart]
+        by_label = {a.label: a for a in self.alignments}
+        payload = {
+            "anchors": [[a, by_label[a].alignment_sha256] for a in spec.anchors],
+            "gene": [gene, by_label[gene].alignment_sha256],
+            "model": self._model_label,
+            "w": self.plan.w,
+            "params": {k: getattr(self.params, k) for k in
+                       sorted(f.name for f in fields(self.params))},
+        }
+        blob = json.dumps(payload, sort_keys=True, separators=(",", ":"))
+        return hashlib.sha256(blob.encode("utf-8")).hexdigest()
+
+    def context(self, task: SurveyTask):
+        """The :class:`~hifuku.backend.RunContext` for one work unit."""
+        from hifuku.backend import RunContext
+        spec = self.plan.charts[task.chart]
+        r = [self._njs[a] for a in spec.anchors]
+        return RunContext(anchors=(r[0], r[1], r[2]),
+                          alignment=self._alns[task.gene], model=self._model,
+                          start_trees=[self._njs[task.gene]],
+                          triangle=self._triangles[task.chart],
+                          taxon_table=self.taxon_table)
+
+    def execute(self, task: SurveyTask, *, monitor=False) -> SurveyRecord:
+        """Survey one gene on one chart and keep the record.
+
+        ``monitor`` reaches :func:`~hifuku.driver.run_survey`, which calls it at
+        every checkpoint.  A monitor that names ``task`` receives this task.
+        """
+        from hifuku.driver import run_survey
+        result = run_survey(self.backend, self.context(task), self.params,
+                            monitor=monitor, task=task)
+        record = SurveyRecord(
+            gene=task.gene, archive=result.archive, history=result.history,
+            converged=result.converged, halt_iter=result.halt_iter,
+            model=self._model_label, n_iters=self.params.n_iters,
+            seed=self.params.seed, device=self.device)
+        self._records[(task.chart, task.gene)] = record
+        return record
+
+    def survey(self, *, description="") -> Survey:
+        """Assemble the executed records into a :class:`Survey`.
+
+        A chart holds the genes that ran on it, in the order the plan names
+        them.  A gene that no call executed is left out.
+        """
+        charts = []
+        for ci, spec in enumerate(self.plan.charts):
+            surveys = [self._records[(ci, g)] for g in spec.genes
+                       if (ci, g) in self._records]
+            charts.append(Chart(triangle=self._triangles[ci],
+                                anchors=spec.anchors, surveys=surveys))
+        return Survey(taxon_table=self.taxon_table, alignments=self.alignments,
+                      charts=charts,
+                      description=description or self.plan.description,
+                      metric_w=self.plan.w)
