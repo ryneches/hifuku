@@ -149,23 +149,31 @@ def test_cloud_unions_elite_trees_with_provenance():
     assert all(p.tree.n_leaves == 4 for p in pts)   # trees materialize
 
 
-def test_resolve_runner_rejects_unknown_device():
-    from hifuku.survey_io import _resolve_runner
+def test_resolve_backend_rejects_unknown_device():
+    from hifuku.survey_io import _resolve_backend
     with pytest.raises(ValueError):
-        _resolve_runner("gpi")          # a typo must fail loudly, not run on CPU
+        _resolve_backend("gpi")         # a typo must fail loudly, not run on CPU
 
 
-def test_resolve_runner_gpu_aliases_cuda():
-    from hifuku.survey_io import _resolve_runner
-    from hifuku.gpu_walk import run_archive_gpu
-    assert _resolve_runner("gpu") is run_archive_gpu
-    assert _resolve_runner("cuda") is run_archive_gpu
+def test_resolve_backend_gpu_aliases_cuda():
+    from hifuku.survey_io import _resolve_backend
+    pytest.importorskip("numba.cuda")
+    from hifuku.gpu_backend import CudaBackend
+    assert isinstance(_resolve_backend("gpu"), CudaBackend)
+    assert isinstance(_resolve_backend("cuda"), CudaBackend)
 
 
-def test_resolve_runner_cpu_selects_cpu_engine():
-    from hifuku.survey_io import _resolve_runner
-    from hifuku.archive import run_archive
-    assert _resolve_runner("cpu") is run_archive
+def test_resolve_backend_cpu_selects_the_host_engine():
+    from hifuku.survey_io import _resolve_backend
+    from hifuku.cpu_backend import CpuBackend
+    assert isinstance(_resolve_backend("cpu"), CpuBackend)
+
+
+def test_a_device_parameter_on_a_cpu_run_raises():
+    """A setting that would do nothing is an error, not a silent no-op."""
+    from hifuku.survey_io import _resolve_backend
+    with pytest.raises(ValueError, match="extent"):
+        _resolve_backend("cpu", {"extent": 6.0})
 
 
 @pytest.mark.skipif(not (_SYNTH / "geneA.fasta").exists(),
@@ -183,7 +191,8 @@ def test_run_surveys_pool_on_cpu_engine(tmp_path):
         },
         charts=[ChartSpec(anchors=("geneA", "geneB", "geneC"),
                           genes=["geneA", "geneD"])],
-        model="jc69", cell=0.05, n_iters=3000, seed=0, w=0.5,
+        model="jc69", w=0.5,
+        params={"cell": 0.05, "n_iters": 3000, "seed": 0, "converge": False},
     )
 
     survey = Survey.run(plan, device="cpu")

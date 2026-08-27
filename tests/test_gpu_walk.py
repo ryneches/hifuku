@@ -311,7 +311,9 @@ class TestConvergence:
     def test_short_budget_not_converged(self, setup):
         from hifuku.gpu_walk import run_archive_gpu
         s = setup
-        res = run_archive_gpu(s["r1"], s["r2"], s["r3"], s["aln"], s["model"],
-                              [s["r1"]], s["triangle"], s["tt"], cell=0.125,
-                              logl_margin=15.0, seed=0, n_iters=512 * 3, converge=True)
+        with pytest.warns(RuntimeWarning, match="gate_window"):
+            res = run_archive_gpu(s["r1"], s["r2"], s["r3"], s["aln"],
+                                  s["model"], [s["r1"]], s["triangle"], s["tt"],
+                                  cell=0.125, logl_margin=15.0, seed=0,
+                                  n_iters=512 * 3, converge=True)
         assert not res.converged

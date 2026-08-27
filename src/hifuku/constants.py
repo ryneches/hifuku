@@ -60,13 +60,17 @@ ARCHIVE_GATE_WINDOW: int = 10
 # Halt thresholds on the windowed coverage and precision rates.
 ARCHIVE_COVERAGE_EPS: float = 2.0e-4
 ARCHIVE_PRECISION_EPS: float = 1.0e-4
-# GPU survey: walkers per batch and walk steps per block.
+# Walkers per pass and walk steps per walker.  One pass draws ARCHIVE_WALK_M
+# parents, moves each of them ARCHIVE_WALK_K times, and places every candidate
+# together.  The GPU runs the walkers in parallel blocks.  The CPU runs them in
+# a loop.  ARCHIVE_WALK_M = 1 gives one parent and one move per pass, which is
+# the mode that compares the two engines walker by walker.
 ARCHIVE_WALK_M: int = 512
 ARCHIVE_WALK_K: int = 1
-# Streaming loop: walk-place pairs per device interval, and consecutive quiet
-# intervals that trigger the halt.
-ARCHIVE_STREAM_CHECK: int = 8
-ARCHIVE_STREAM_HALT: int = 5
+# Variations between two checkpoints.  A checkpoint reads the survey statistics,
+# tests the halt, and calls the monitor.  The value divides by the pass size to
+# give the number of passes per checkpoint on either engine.
+ARCHIVE_CHECKPOINT_EVERY: int = 4096
 # Relative log-likelihood gate: a variation makes a niche only within this many
 # nats of the best tree found.
 ARCHIVE_LOGL_MARGIN: float = 100.0

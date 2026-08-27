@@ -9,8 +9,12 @@ TaxonTable ──► read_tree ──► nj_tree ──► AnchorTriangle.from_a
                 │                                   │
                 └──► load_alignment                 │  (chart + CBS/RF metric)
                            │                        ▼
-                     log_likelihood ◄────── run_archive / run_archive_gpu
+                     log_likelihood ◄────── SurveyRun.execute
                      (CPU or GPU)                    │
+                                              run_survey (driver)
+                                                     │
+                                        CpuBackend / CudaBackend
+                                                     │
                                               EliteArchive
                                                      │
                                         elevation_map / z_fidelity_map
@@ -32,4 +36,9 @@ TaxonTable ──► read_tree ──► nj_tree ──► AnchorTriangle.from_a
 | [`hifuku.anchor_triangle`](anchor_triangle.md) | `AnchorTriangle`, `TreeMetric`, `barycentric` |
 | [`hifuku.archive`](archive.md) | `run_archive`, `EliteArchive`, `locate_tree` |
 | [`hifuku.gpu_walk`](gpu_walk.md) | `run_archive_gpu`, `evaluate_gpu` |
+| [`hifuku.params`](params.md) | `ArchiveParams`, `GpuParams` |
+| [`hifuku.backend`](backend.md) | `Backend`, `Capabilities`, `Stats`, `RunContext` |
+| [`hifuku.driver`](driver.md) | `run_survey`, `ArchiveResult` |
+| [`hifuku.monitor`](monitor.md) | `bind_monitor`, `Checkpoint` |
 | [`hifuku.analysis2d`](analysis2d.md) | `elevation_map`, `z_fidelity_map` |
+| [`hifuku.survey_io`](survey_io.md) | `SurveyPlan`, `SurveyRun`, `SurveyTask`, `Survey` |

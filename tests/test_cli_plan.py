@@ -1,0 +1,243 @@
+"""Tests for the plan-file entry point and the generated parameter flags.
+
+Every field of :class:`~hifuku.params.ArchiveParams` and
+:class:`~hifuku.params.GpuParams` is one TOML key and one command-line flag, and
+the flags are generated from ``dataclasses.fields()``.  A hand-written flag list
+drifts from the dataclass, and the result is a parameter that exists, accepts a
+value, and changes nothing.  The surface test below is what stops that.
+"""
+from __future__ import annotations
+
+import dataclasses
+import textwrap
+from pathlib import Path
+
+import pytest
+
+from hifuku.cli import build_parser, main
+from hifuku.params import UNSET, ArchiveParams, GpuParams
+from hifuku.survey_io import Survey, SurveyPlan
+
+_SYNTH = Path(__file__).resolve().parents[1] / "datasets" / "synthetic_2d"
+
+pytestmark = pytest.mark.skipif(not (_SYNTH / "geneA.fasta").exists(),
+                                reason="synthetic dataset absent")
+
+
+def _flag(name):
+    return "--" + name.replace("_", "-")
+
+
+def _plan_file(tmp_path, extra_params="", charts=None):
+    charts = charts or textwrap.dedent("""
+        [[charts]]
+        anchors = ["geneA", "geneB", "geneC"]
+        genes   = ["geneA", "geneD"]
+
+        [[charts]]
+        anchors = ["geneB", "geneC", "geneD"]
+        genes   = ["geneB"]
+    """)
+    path = tmp_path / "plan.toml"
+    path.write_text(textwrap.dedent(f"""
+        description = "four genes, two charts"
+        model = "jc69"
+
+        [params]
+        cell = 0.125
+        n_iters = 2000
+        seed = 0
+        logl_margin = 15.0
+        {extra_params}
+
+        [alignments]
+        geneA = "{_SYNTH / 'geneA.fasta'}"
+        geneB = "{_SYNTH / 'geneB.fasta'}"
+        geneC = "{_SYNTH / 'geneC.fasta'}"
+        geneD = "{tmp_path / 'geneD.fasta'}"
+    """) + charts)
+    import shutil
+    shutil.copy(_SYNTH / "geneA.fasta", tmp_path / "geneD.fasta")
+    return path
+
+
+# ---- surface parity --------------------------------------------------------
+
+def test_every_archive_parameter_has_a_flag():
+    """This test is what stops a parameter from existing without doing anything."""
+    parser = build_parser()
+    survey = parser._subparsers._group_actions[0].choices["survey"]
+    flags = {opt for action in survey._actions for opt in action.option_strings}
+    for f in dataclasses.fields(ArchiveParams):
+        assert _flag(f.name) in flags, f.name
+
+
+def test_every_device_parameter_has_a_flag():
+    parser = build_parser()
+    survey = parser._subparsers._group_actions[0].choices["survey"]
+    flags = {opt for action in survey._actions for opt in action.option_strings}
+    for f in dataclasses.fields(GpuParams):
+        assert _flag(f.name) in flags, f.name
+
+
+def test_every_archive_parameter_is_a_toml_key(tmp_path):
+    """The same name reaches the plan file and the command line."""
+    for f in dataclasses.fields(ArchiveParams):
+        value = {"int": "3", "float": "0.5", "bool": "true",
+                 "float | None": "0.5"}[f.type]
+        # logl_floor and logl_margin exclude each other, and TOML has no null,
+        # so a plan file turns the other one off with the string "none".
+        extra = ('logl_margin = "none"' if f.name == "logl_floor" else "")
+        path = tmp_path / "p.toml"
+        path.write_text(textwrap.dedent(f"""
+            model = "jc69"
+            [params]
+            {extra}
+            {f.name} = {value}
+            [alignments]
+            geneA = "{_SYNTH / 'geneA.fasta'}"
+            geneB = "{_SYNTH / 'geneB.fasta'}"
+            geneC = "{_SYNTH / 'geneC.fasta'}"
+            [[charts]]
+            anchors = ["geneA", "geneB", "geneC"]
+            genes = ["geneA"]
+        """))
+        plan = SurveyPlan.from_toml(path)
+        assert f.name in plan.params
+
+
+def test_an_unsupplied_flag_does_not_override_the_plan():
+    parser = build_parser()
+    args = parser.parse_args(["survey", "plan.toml", "out.h5"])
+    assert args.n_iters is UNSET
+    assert args.cell is UNSET
+
+
+def test_a_supplied_flag_is_read():
+    parser = build_parser()
+    args = parser.parse_args(["survey", "plan.toml", "out.h5",
+                              "--n-iters", "1234"])
+    assert args.n_iters == 1234
+
+
+def test_a_boolean_parameter_has_a_negative_flag():
+    parser = build_parser()
+    on = parser.parse_args(["survey", "p.toml", "o.h5", "--converge"])
+    off = parser.parse_args(["survey", "p.toml", "o.h5", "--no-converge"])
+    assert on.converge is True
+    assert off.converge is False
+
+
+def test_an_optional_float_accepts_none():
+    """logl_margin = None turns the log-likelihood gate off."""
+    parser = build_parser()
+    args = parser.parse_args(["survey", "p.toml", "o.h5",
+                              "--logl-margin", "none"])
+    assert args.logl_margin is None
+
+
+# ---- precedence ------------------------------------------------------------
+
+def test_a_flag_overrides_a_plan_file_value(tmp_path):
+    path = _plan_file(tmp_path)
+    out = tmp_path / "out.h5"
+    main(["survey", str(path), str(out), "--device", "cpu",
+          "--n-iters", "1000"])
+    survey = Survey.load(out)
+    assert survey.charts[0].surveys[0].n_iters == 1000
+
+
+def test_the_plan_file_value_is_used_without_a_flag(tmp_path):
+    path = _plan_file(tmp_path)
+    out = tmp_path / "out.h5"
+    main(["survey", str(path), str(out), "--device", "cpu"])
+    survey = Survey.load(out)
+    assert survey.charts[0].surveys[0].n_iters == 2000
+
+
+# ---- the plan-file entry point ---------------------------------------------
+
+def test_a_plan_file_with_two_charts_produces_both(tmp_path):
+    path = _plan_file(tmp_path)
+    out = tmp_path / "out.h5"
+    main(["survey", str(path), str(out), "--device", "cpu"])
+    survey = Survey.load(out)
+    assert len(survey.alignments) == 4
+    assert len(survey.charts) == 2
+    assert survey.charts[0].genes == ["geneA", "geneD"]
+    assert survey.charts[1].genes == ["geneB"]
+    assert survey.description == "four genes, two charts"
+
+
+def test_inspect_lists_both_charts(tmp_path, capsys):
+    path = _plan_file(tmp_path)
+    out = tmp_path / "out.h5"
+    main(["survey", str(path), str(out), "--device", "cpu"])
+    capsys.readouterr()
+    main(["inspect", str(out)])
+    printed = capsys.readouterr().out
+    assert "chart 0:" in printed
+    assert "chart 1:" in printed
+
+
+# ---- the flag form ---------------------------------------------------------
+
+def test_four_alignments_are_accepted(tmp_path):
+    """The three-alignment guard is gone."""
+    import shutil
+    d = tmp_path / "geneD.fasta"
+    shutil.copy(_SYNTH / "geneA.fasta", d)
+    out = tmp_path / "out.h5"
+    main(["survey",
+          str(_SYNTH / "geneA.fasta"), str(_SYNTH / "geneB.fasta"),
+          str(_SYNTH / "geneC.fasta"), str(d), str(out),
+          "--device", "cpu", "--model", "jc69", "--cell", "0.125",
+          "--n-iters", "2000", "--chart", "geneA,geneB,geneC"])
+    survey = Survey.load(out)
+    assert len(survey.alignments) == 4
+    assert len(survey.charts) == 1
+
+
+def test_the_chart_flag_repeats_for_more_charts(tmp_path):
+    import shutil
+    d = tmp_path / "geneD.fasta"
+    shutil.copy(_SYNTH / "geneA.fasta", d)
+    out = tmp_path / "out.h5"
+    main(["survey",
+          str(_SYNTH / "geneA.fasta"), str(_SYNTH / "geneB.fasta"),
+          str(_SYNTH / "geneC.fasta"), str(d), str(out),
+          "--device", "cpu", "--model", "jc69", "--cell", "0.125",
+          "--n-iters", "2000",
+          "--chart", "geneA,geneB,geneC", "--chart", "geneB,geneC,geneD",
+          "--gene", "geneA"])
+    survey = Survey.load(out)
+    assert len(survey.charts) == 2
+    assert survey.charts[0].genes == ["geneA"]
+    assert survey.charts[1].genes == ["geneA"]
+
+
+def test_a_bad_chart_label_exits(tmp_path, capsys):
+    out = tmp_path / "out.h5"
+    with pytest.raises(SystemExit):
+        main(["survey",
+              str(_SYNTH / "geneA.fasta"), str(_SYNTH / "geneB.fasta"),
+              str(_SYNTH / "geneC.fasta"), str(out),
+              "--device", "cpu", "--chart", "geneA,geneB,MISSING"])
+    assert "MISSING" in capsys.readouterr().err
+
+
+def test_a_plan_file_with_a_bad_label_exits(tmp_path, capsys):
+    path = tmp_path / "bad.toml"
+    path.write_text(textwrap.dedent(f"""
+        model = "jc69"
+        [alignments]
+        geneA = "{_SYNTH / 'geneA.fasta'}"
+        geneB = "{_SYNTH / 'geneB.fasta'}"
+        geneC = "{_SYNTH / 'geneC.fasta'}"
+        [[charts]]
+        anchors = ["geneA", "geneB", "NOPE"]
+        genes = ["geneA"]
+    """))
+    with pytest.raises(SystemExit):
+        main(["survey", str(path), str(tmp_path / "o.h5"), "--device", "cpu"])
+    assert "NOPE" in capsys.readouterr().err
