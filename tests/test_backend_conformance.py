@@ -256,7 +256,15 @@ def test_an_unknown_monitor_name_raises_on_every_backend(backend, ctx):
 # ---- reproducibility -------------------------------------------------------
 
 def _archive_digest(archive):
-    return sorted((k, round(e.logL, 6)) for k, e in archive.elites.items())
+    """Every elite, keyed by niche, compared bit for bit.
+
+    The log-likelihood is not rounded.  Both engines reduce their per-block
+    sums with a floating-point atomic add, whose order the scheduler picks, and
+    reordering a sum of this magnitude moves it by about 1e-12.  Rounding to six
+    decimals would hide exactly the nondeterminism this digest exists to find.
+    """
+    return sorted((k, e.logL.hex() if isinstance(e.logL, float) else float(e.logL).hex())
+                  for k, e in archive.elites.items())
 
 
 def test_the_same_seed_gives_the_same_archive(backend, ctx):
