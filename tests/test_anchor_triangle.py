@@ -14,7 +14,7 @@ import hypothesis.strategies as st
 
 from hifuku.taxa import TaxonTable
 from hifuku.tree_io import HifukuTree, read_tree
-from hifuku.constants import B_FRAC_THRESHOLD, ANCHOR_Q_MIN
+from hifuku.constants import B_FRAC_THRESHOLD, ANCHOR_Q_MIN, METRIC_W
 from hifuku.anchor_triangle import (
     compute_anchor_distances,
     embed_anchor_triangle,
@@ -523,10 +523,16 @@ class TestNormalizedBranchScore:
         mk = CBSMetric.for_anchors([ak, bk], tt, w=0.5)
         assert m(a, b)[0] == pytest.approx(mk(ak, bk)[0], rel=1e-5)
 
-    def test_default_is_raw_cbs(self):
+    def test_default_weight_and_unit_normalizers(self):
         t1, t2, _ = _three_trees()
-        assert (CBSMetric().w, CBSMetric().c_ref, CBSMetric().r_ref) == (0.0, 1.0, 1.0)
-        assert CBSMetric()(t1, t2)[0] == pytest.approx(_cbs_dist_quality(t1, t2, w=0.0)[0], rel=1e-8)
+        assert (CBSMetric().w, CBSMetric().c_ref, CBSMetric().r_ref) == (METRIC_W, 1.0, 1.0)
+        assert CBSMetric()(t1, t2)[0] == pytest.approx(
+            _cbs_dist_quality(t1, t2, w=METRIC_W)[0], rel=1e-8)
+
+    def test_zero_weight_is_raw_cbs(self):
+        t1, t2, _ = _three_trees()
+        assert CBSMetric(w=0.0)(t1, t2)[0] == pytest.approx(
+            _cbs_dist_quality(t1, t2, w=0.0)[0], rel=1e-8)
 
     def test_for_anchors_metric(self):
         from hifuku.metric import compute_normalizers

@@ -38,7 +38,9 @@ def setup():
     tt = TaxonTable()
     alns = {g: load_alignment(str(_SYNTH / f"gene{g}.fasta"), tt) for g in ("A", "B", "C")}
     r1, r2, r3 = (nj_tree(alns[g], tt) for g in ("A", "B", "C"))
-    triangle = AnchorTriangle.from_anchors(r1, r2, r3)
+    # Pure branch length, so these tests describe one fixed chart scale rather
+    # than whatever the default weight happens to be.
+    triangle = AnchorTriangle.from_anchors(r1, r2, r3, w=0.0)
     return {"tt": tt, "aln": alns["A"], "model": jc69(),
             "r1": r1, "r2": r2, "r3": r3, "triangle": triangle}
 
@@ -161,6 +163,9 @@ def test_eval_kernel_rf_term_matches_cpu(setup):
 
     tri_w = AnchorTriangle.from_anchors(s["r1"], s["r2"], s["r3"], w=0.5)
     assert tri_w.tree_metric.w == 0.5
+    # The w = 0 control, built here rather than taken from the fixture, so the
+    # comparison below holds whatever the default weight is.
+    tri_0 = AnchorTriangle.from_anchors(s["r1"], s["r2"], s["r3"], w=0.0)
 
     _, ij_w = evaluate_gpu(varied, s["r1"], s["r2"], s["r3"], s["aln"],
                            s["model"], tri_w, s["tt"], cell=cell)
@@ -173,7 +178,7 @@ def test_eval_kernel_rf_term_matches_cpu(setup):
         assert abs(int(gi) - key[0]) <= 1 and abs(int(gj) - key[1]) <= 1
         # The topology weight must actually move the tree relative to w = 0,
         # otherwise the w = 0.5 agreement above would not exercise the RF term.
-        lam1_0, lam2_0, _ = locate_tree(t, s["tt"], s["triangle"])
+        lam1_0, lam2_0, _ = locate_tree(t, s["tt"], tri_0)
         if abs(lam1_w - lam1_0) + abs(lam2_w - lam2_0) > 2.0 * cell:
             moved += 1
     assert moved > 0

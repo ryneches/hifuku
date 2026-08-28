@@ -77,7 +77,9 @@ ARCHIVE_LOGL_MARGIN: float = 100.0
 
 # ---- Tree metric (normalized branch score) ----
 # Topology weight in [0, 1]: 0 = branch length (CBS), 1 = topology (RF).
-METRIC_W: float = 0.0
+# The default gives the two terms equal weight.  Branch length alone makes some
+# anchor triples near-collinear, and the topology term separates them.
+METRIC_W: float = 0.5
 
 # ---- Anchor validation thresholds ----
 # Minimum per-pair B_frac quality (metric-saturation guard) and minimum triangle
