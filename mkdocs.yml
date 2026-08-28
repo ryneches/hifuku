@@ -76,6 +76,10 @@ nav:
       - Yang 1994: theory/literature/yang1994.md
       - Ayres et al. 2019: theory/literature/ayres2019.md
       - Neighbor-Joining (Saitou & Nei 1987): theory/literature/saitou1987nj.md
+    - Tree Selection and Confidence:
+      - Kishino & Hasegawa 1989: theory/literature/kishino1989logl.md
+      - Shimodaira & Hasegawa 1999: theory/literature/shimodaira1999logl.md
+      - Shimodaira 2002 (AU test): theory/literature/shimodaira2002au-test.md
     - Substitution Models:
       - JC69 (Jukes & Cantor 1969): theory/literature/jukes1969.md
       - Kimura 1983 (protein distance): theory/literature/kimura1983.md

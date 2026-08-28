@@ -134,6 +134,26 @@ at or above a fixed floor (an absolute gate, useful for holding a common domain
 across genes). The gate bounds exploration by likelihood rather than by the grid,
 so the filled footprint is the reasonably-likely region and not the whole chart.
 
+A log likelihood is a sum over sites, so the margin scales with the square root
+of the site count. Kishino and Hasegawa estimate the variance of a difference of
+log likelihoods as the site count times the per-site variance of the
+log-likelihood ratio, which puts its standard error on that scale. The
+coefficient sits well above the width of a confidence interval, because the gate
+bounds where a survey may go rather than reporting which trees the data can
+separate. An archive compares thousands of topologies at once, and the selection
+bias that follows from taking a maximum over them is the reason the archive is
+read as a map of the region reached rather than as a confidence set.
+
+!!! info "Sources"
+    - Kishino, H., & Hasegawa, M. (1989). Evaluation of the maximum likelihood estimate of the evolutionary tree topologies from DNA sequence data, and the branching order in Hominoidea. *Journal of Molecular Evolution*, **29**(2), 170-179.
+    - [:material-lock: DOI](https://doi.org/10.1007/BF02100115)
+    - Shimodaira, H., & Hasegawa, M. (1999). Multiple comparisons of log-likelihoods with applications to phylogenetic inference. *Molecular Biology and Evolution*, **16**(8), 1114-1116.
+    - [:material-lock: DOI](https://doi.org/10.1093/oxfordjournals.molbev.a026201)
+    - Shimodaira, H. (2002). An approximately unbiased test of phylogenetic tree selection. *Systematic Biology*, **51**(3), 492-508.
+    - [:material-lock: DOI](https://doi.org/10.1080/10635150290069913)
+    - [:material-note-text-outline: Kishino & Hasegawa 1989](literature/kishino1989logl.md) · [:material-note-text-outline: Shimodaira & Hasegawa 1999](literature/shimodaira1999logl.md) · [:material-note-text-outline: Shimodaira 2002](literature/shimodaira2002au-test.md)
+    - The square-root scaling of the margin, and its size against the standard errors the source reports, are verified in `docs/theory/algebra/kishino1989logl-margin-scaling.py`.
+
 ### 2.2 Discovery-saturation halt
 
 Mouret and Clune measure an illumination run by its **coverage**, the fraction of
@@ -431,9 +451,21 @@ regions together. \( z \) is a scalar probe of a high-dimensional orthogonal
 complement, so it is a cheap and partial diagnostic, not a full account of the
 missing dimensions.
 
+The residual also chooses which chart a gene is surveyed on, paired with a second
+length. A gene that anchors a chart lies in the plane it helps define, so its
+residual there is zero whatever the shape of the triangle. The anchor covariance
+supplies the missing term: its eigenvalues are variances, so the difference of
+their square roots, \( \sqrt{\lambda_{\max}} - \sqrt{\lambda_{\min}} \), is the
+anisotropy of the chart written as a length. It vanishes for an equilateral
+triangle and reaches the whole semi-extent for collinear anchors. The two
+lengths combine as \( \sqrt{z^2 + (\sqrt{\lambda_{\max}} - \sqrt{\lambda_{\min}})^2} \),
+so a gene whose anchoring triangles are all near-collinear is surveyed instead on
+a well-formed chart it does not anchor.
+
 !!! info "Sources"
     - The residual identity \( c = -z^2 \) and the variance decomposition are verified in `docs/theory/algebra/zfidelity-variance-decomposition.py`.
-    - [:material-code-tags: `barycentric`][hifuku.anchor_triangle.barycentric] · [:material-code-tags: `z_fidelity_map`][hifuku.analysis2d.z_fidelity_map]
+    - The anisotropy penalty, its two limits, and its relation to the triangle quality \( Q \) are verified in `docs/theory/algebra/parkinson1996gdop-chart-anisotropy.py`.
+    - [:material-code-tags: `barycentric`][hifuku.anchor_triangle.barycentric] · [:material-code-tags: `z_fidelity_map`][hifuku.analysis2d.z_fidelity_map] · [:material-code-tags: `chart_table`][hifuku.charts.chart_table] · [:material-code-tags: `assign_genes`][hifuku.charts.assign_genes]
 
 ---
 
