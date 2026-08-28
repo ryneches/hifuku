@@ -37,7 +37,16 @@ def _grid(n: int) -> int:
 
 @cuda.jit(device=True, inline=True)
 def _ordered_u32(f):
-    """Monotone float32 to uint32: order-preserving over all floats."""
+    """Monotone float32 to uint32: order-preserving over all floats.
+
+    A NaN maps to zero, below every real value including -inf.  The bit pattern
+    of a positive NaN sits above +inf, so the order-preserving map alone would
+    rank it top and an atomic maximum would select it as a niche winner.  The
+    host drops a NaN instead, because it loses every comparison, and the two
+    engines have to agree.  ``f != f`` is true only for a NaN.
+    """
+    if f != f:
+        return uint32(0)
     b = uint32(_ld.float_as_int(f))
     mask = uint32(0xFFFFFFFF) if (b >> uint32(31)) else uint32(0x80000000)
     return b ^ mask

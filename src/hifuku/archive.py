@@ -10,6 +10,7 @@ Ref: mouret2015mapelites (illumination by mapping elites).
 """
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass, field
 
 import numpy as np
@@ -173,7 +174,15 @@ class EliteArchive:
         return n_new, gain
 
     def best_logL(self) -> float:
-        return max((e.logL for e in self.elites.values()), default=float("-inf"))
+        """The largest finite log-likelihood held, or -inf if none is.
+
+        Non-finite values are skipped rather than compared.  ``max`` keeps the
+        first item a comparison cannot beat, so a NaN in the sequence returns
+        either itself or its neighbor depending on where it sits, which would
+        make the answer a function of insertion order.
+        """
+        return max((e.logL for e in self.elites.values() if math.isfinite(e.logL)),
+                   default=float("-inf"))
 
     def index_bounds(self):
         """``(i_min, i_max, j_min, j_max)`` over filled niches, or None if empty."""

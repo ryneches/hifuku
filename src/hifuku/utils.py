@@ -127,11 +127,15 @@ def usable_mask(logL, z=None, *, logl_margin=None, logl_floor=None, z_max=None):
     returns a NumPy bool array.
     """
     logL = np.asarray(logL, dtype=float)
-    mask = np.ones(logL.shape, dtype=bool)
+    # A non-finite elite is outside the domain by itself, and it must not carry
+    # the others out with it.  The margin is measured against the best finite
+    # value, because plain max() returns NaN if any entry is NaN and would then
+    # empty the whole mask.
+    mask = np.isfinite(logL)
     if logl_floor is not None:
         mask &= logL >= logl_floor
-    if logl_margin is not None:
-        mask &= logL >= (logL.max() - logl_margin)
+    if logl_margin is not None and mask.any():
+        mask &= logL >= (logL[mask].max() - logl_margin)
     if z_max is not None:
         if z is None:
             raise ValueError("z_max requires z")

@@ -239,3 +239,83 @@ class TestEveryTransitionMatrixBuilder:
         for i, t in enumerate(times):
             expected = np.maximum(m.p_t(float(t)), 0.0)
             assert np.allclose(P_mat[i], expected.astype(np.float32), atol=1e-5)
+
+
+# ---------------------------------------------------------------------------
+# Reductions must not be poisoned by a NaN
+#
+# A NaN loses every comparison, so a reduction written with `>` drops it in
+# silence rather than reporting it.  Worse, a reduction written on a packed
+# integer key can rank it above every real value.  Each check below feeds one
+# NaN into one reduction and asks whether the result still describes the data.
+
+
+class TestNaNPoisonedReductions:
+
+    def test_usable_mask_margin_survives_a_nan(self):
+        """One NaN must not empty the mask for every other elite."""
+        from hifuku.utils import usable_mask
+
+        logL = np.array([-100.0, -101.0, np.nan, -103.0])
+        mask = usable_mask(logL, logl_margin=5.0)
+        assert not bool(mask[2]), "a NaN elite is not usable"
+        assert mask[:2].all(), "a NaN must not drop the elites near the best"
+        assert bool(mask[3]), "-103 is within 5 nats of -100"
+
+    def test_best_logL_does_not_depend_on_elite_order(self):
+        """max() over a generator returns the NaN or not, by position alone."""
+        from hifuku.archive import Elite, EliteArchive
+
+        def build(order):
+            arch = EliteArchive(cell=0.5, origin=0.0)
+            for i, value in enumerate(order):
+                arch.elites[(i, 0)] = Elite(logL=value, tree=None, z=0.0)
+            return arch.best_logL()
+
+        assert build([-100.0, float("nan"), -102.0]) == build(
+            [float("nan"), -100.0, -102.0])
+
+    def test_classical_scaling_rejects_a_non_finite_distance(self):
+        """A NaN eigenvalue sorts to the front and becomes the top coordinate."""
+        from hifuku.ordination import mds
+
+        D = np.array([[0.0, 1.0, 2.0],
+                      [1.0, 0.0, np.nan],
+                      [2.0, np.nan, 0.0]])
+        with pytest.raises(ValueError, match="finite"):
+            mds(D, dim=2)
+
+
+@pytest.mark.skipif(not _CUDA, reason="CUDA required")
+def test_a_nan_candidate_does_not_win_its_niche():
+    """The device ranks a NaN fitness above every real one.
+
+    ``gpu_archive`` selects a niche winner with an atomic maximum over a packed
+    key, whose high word is ``_ordered_u32(fitness)``.  That map is
+    order-preserving over the floats, and a positive NaN has a bit pattern above
+    ``+inf``, so it packs to 0xFFC00000 and wins.  The host does the opposite: a
+    NaN loses every ``>`` and is dropped.  The two engines therefore disagree on
+    the same input.
+
+    A NaN fitness cannot currently reach here, because the P clamp and the
+    site_L floor make every likelihood finite.  The guard keeps the two engines
+    agreeing if one ever does.
+    """
+    from numba import cuda
+
+    from hifuku.gpu_archive import _ordered_u32
+
+    @cuda.jit
+    def _k(vals, out):
+        i = cuda.grid(1)
+        if i < vals.size:
+            out[i] = _ordered_u32(vals[i])
+
+    vals = np.array([np.nan, np.inf, 1e30, 0.0, -1e30, -np.inf], dtype=np.float32)
+    out = np.zeros(vals.size, dtype=np.uint32)
+    d_out = cuda.to_device(out)
+    _k[1, 32](cuda.to_device(vals), d_out)
+    packed = d_out.copy_to_host()
+
+    assert packed[0] < packed[1:].max(), (
+        f"NaN packs to 0x{packed[0]:08X}, above every real value")

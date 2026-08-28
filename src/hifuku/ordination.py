@@ -395,16 +395,24 @@ def intrinsic_dimension(D, discard: float = 0.1) -> float:
     part = np.partition(D + np.diag(np.full(n, np.inf)), 1, axis=1)[:, :2]
     r1, r2 = part[:, 0], part[:, 1]
     usable = r1 > 0.0                       # coincident points give no ratio
-    mu = r2[usable] / r1[usable]
-    mu = np.sort(mu[mu > 1.0])              # log(1) = 0 carries no information
+    mu = np.sort(r2[usable] / r1[usable])
     if mu.size < 2:
         raise ValueError("too few distinct neighbor ratios to fit a dimension")
 
+    # The cumulate runs over every ratio, which is what fixes its scale.  Points
+    # with mu of exactly 1 are dropped from the fit below and not from here:
+    # removing them first would change the count and shift F for all the rest.
     F = np.arange(1, mu.size + 1, dtype=np.float64) / mu.size
     keep = max(2, int(round(mu.size * (1.0 - discard))))
     keep = min(keep, mu.size - 1)           # F = 1 makes -log(1 - F) infinite
     x = np.log(mu[:keep])
     y = -np.log1p(-F[:keep])
+
+    # A ratio of 1 sits at the origin of the fit and says nothing about a slope.
+    on_the_line = x > 0.0
+    if on_the_line.sum() < 2:
+        raise ValueError("too few distinct neighbor ratios to fit a dimension")
+    x, y = x[on_the_line], y[on_the_line]
 
     return float((x @ y) / (x @ x))
 

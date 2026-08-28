@@ -164,3 +164,45 @@ def test_a_wide_kernel_pulls_a_landmark_toward_the_centroid():
     coords = mds(squareform(pdist(X)), dim=2)
     placed = project_landmarks(coords, X, X[:1] + 0.1, sigma=1e6)
     assert np.allclose(placed[0], coords.mean(axis=0), atol=1e-6)
+
+
+def test_the_cumulate_runs_over_every_ratio():
+    """Facco step 4 builds F over all N ratios, before the decile is discarded.
+
+    Dropping the ratios of exactly 1 first would change N and shift F for every
+    remaining point, which moves the fitted slope.  Those points are dropped
+    from the fit instead, where they sit at the origin and say nothing.
+    """
+    rng = np.random.default_rng(0)
+    X = rng.normal(size=(300, 3))
+    D = squareform(pdist(X))
+    # Duplicate a few points, which makes r1 == r2 for their neighbors and so
+    # puts ratios of exactly 1 into the sample.
+    X_dup = np.vstack([X, X[:20]])
+    D_dup = squareform(pdist(X_dup))
+
+    def cumulate_over_survivors_only(D, discard=0.1):
+        """The rejected form: filter to mu > 1, then build F."""
+        n = D.shape[0]
+        part = np.partition(D + np.diag(np.full(n, np.inf)), 1, axis=1)[:, :2]
+        r1, r2 = part[:, 0], part[:, 1]
+        mu = r2[r1 > 0] / r1[r1 > 0]
+        mu = np.sort(mu[mu > 1.0])
+        F = np.arange(1, mu.size + 1) / mu.size
+        keep = min(max(2, int(round(mu.size * (1 - discard)))), mu.size - 1)
+        x, y = np.log(mu[:keep]), -np.log1p(-F[:keep])
+        return float((x @ y) / (x @ x))
+
+    # With no tied ratios the two agree; with them, the order matters.
+    assert intrinsic_dimension(D) == pytest.approx(
+        cumulate_over_survivors_only(D), rel=1e-12)
+    assert intrinsic_dimension(D_dup) != pytest.approx(
+        cumulate_over_survivors_only(D_dup), rel=1e-9)
+
+
+def test_coincident_points_do_not_break_the_estimate():
+    rng = np.random.default_rng(1)
+    X = rng.normal(size=(200, 4))
+    X = np.vstack([X, X[:30]])          # thirty exact duplicates
+    d = intrinsic_dimension(squareform(pdist(X)))
+    assert np.isfinite(d) and d > 0
