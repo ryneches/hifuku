@@ -144,10 +144,6 @@ def split_lengths(tree: HifukuTree) -> dict[int, float]:
     return {k: totals[k] for k in sorted(totals)}
 
 
-#: The former private name of :func:`split_lengths`.  Kept so that existing
-#: analysis code keeps working; new code uses the public name.
-_split_lengths = split_lengths
-
 
 def clade_hash(tree: HifukuTree, v: int) -> int:
     """64-bit FNV hash of the clade at node v (one side of the split).

@@ -41,12 +41,6 @@ def test_split_lengths_is_public_on_the_splits_module():
     assert direct is split_lengths
 
 
-def test_the_private_name_still_resolves(tree):
-    """notebooks/ordination.py imports the private name until it is rewritten."""
-    from hifuku.metric.splits import _split_lengths
-    t, _tt = tree
-    assert _split_lengths(t) == split_lengths(t)
-
 
 def test_the_keys_are_in_ascending_order(tree):
     t, _tt = tree
