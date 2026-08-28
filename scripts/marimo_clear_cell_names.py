@@ -1,10 +1,14 @@
 #!/usr/bin/env python
 """Clear the cell names of a live marimo notebook.
 
-Cell names are how a person and an agent refer to the same cell during a
-pairing session: marimo shows the name in the cell header, so "the cell named
-cloud_distances" points at one place for both of them.  The names are working
-scaffolding, and this removes them when the session ends.
+Cell names are how a person and an agent refer to the same cell: marimo shows
+the name in the cell header, so "the cell named cloud_distances" points at one
+place for both of them, where a cell id points at one place for only one of
+them.  A named code cell also reads as a labeled step, so the names usually
+stay.
+
+This is for the times they should not: a notebook being published as a figure,
+or one where a naming pass went wrong and the simplest repair is to start over.
 
 This runs inside a marimo kernel, not as a standalone program.  It uses
 ``marimo._code_mode``, which is a private agent API available only in the
