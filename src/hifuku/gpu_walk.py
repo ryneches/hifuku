@@ -88,6 +88,9 @@ from hifuku.tree_io import HifukuTree
 
 _RESCALE_THRESHOLD_F32 = numba.float32(_RESCALE_THRESHOLD)
 _SITE_L_FLOOR_F64 = numba.float64(_SITE_L_FLOOR)
+# The device sites below floor site_L with an explicit conditional rather
+# than max().  Two-argument max() and min() fail to resolve under
+# @cuda.jit.  Workaround for https://github.com/numba/numba/issues/10753
 
 
 # ---------------------------------------------------------------------------
@@ -139,7 +142,12 @@ def _recompute_p_mat_device(m, k, edge_len, P_mat, U, eigvals,
             acc = numba.float64(0.0)
             for ll in range(n_states):
                 acc += U[i, ll] * tmp[ll] * U[j, ll]
-            P_mat[m, k, i, j] = numba.float32(acc * inv_sqrt_pi[i] * sqrt_pi[j])
+            entry = acc * inv_sqrt_pi[i] * sqrt_pi[j]
+            # Clamped as p_t() clamps.  A negative probability becomes NaN at
+            # log() in the root reduction, and a NaN loses every comparison.
+            if entry < numba.float64(0.0):
+                entry = numba.float64(0.0)
+            P_mat[m, k, i, j] = numba.float32(entry)
 
 
 @cuda.jit(device=True)
@@ -255,7 +263,8 @@ def _compile_kernels(n_states: int):
             for s_idx in range(N):
                 site_L += freqs[s_idx] * numba.float64(root_pk[s_idx])
             local_logL += (
-                math.log(site_L + _SITE_L_FLOOR_F64)
+                math.log(site_L if site_L > _SITE_L_FLOOR_F64
+                         else _SITE_L_FLOOR_F64)
                 + scratch_log_scale[m, p]
             ) * numba.float64(weights[p])
         return local_logL

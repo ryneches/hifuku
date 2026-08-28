@@ -139,7 +139,9 @@ def _build_P_mat_chain(
         * model.sqrt_pi[np.newaxis, np.newaxis, :]
     )
     P_mat = np.zeros((n_nodes, model.n_states, model.n_states), dtype=np.float32)
-    P_mat[:n_branches] = P_all.astype(np.float32)
+    # Clamped as p_t() clamps: the reconstruction can round an entry whose exact
+    # value is zero below it, and a negative probability becomes NaN at log().
+    P_mat[:n_branches] = np.maximum(P_all, 0.0).astype(np.float32)
     return P_mat
 
 
@@ -184,7 +186,7 @@ def _init_partials(
     root_pk = (P_mat[lc] @ partials[lc]) * (P_mat[rc] @ partials[rc])
     partials[k] = root_pk
     site_L = freqs.astype(np.float32) @ root_pk  # (n_patterns,)
-    site_logL = np.log(site_L.astype(np.float64) + _SITE_L_FLOOR) + log_scale
+    site_logL = np.log(np.maximum(site_L.astype(np.float64), _SITE_L_FLOOR)) + log_scale
     log_L = float(np.dot(weights.astype(np.float64), site_logL))
 
     return partials, log_scale, log_L

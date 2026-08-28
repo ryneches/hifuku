@@ -24,7 +24,10 @@ from __future__ import annotations
 import numpy as np
 
 from hifuku.alignment import Alignment
-from hifuku.constants import _RESCALE_THRESHOLD as _RESCALE_THRESHOLD_F64
+from hifuku.constants import (
+    _RESCALE_THRESHOLD as _RESCALE_THRESHOLD_F64,
+    _SITE_L_FLOOR,
+)
 from hifuku.substitution import EigenDecomp
 from hifuku.tree_io import HifukuTree
 
@@ -190,6 +193,8 @@ def log_likelihood(
     freqs_f32 = model.freqs.astype(np.float32)
     site_L = freqs_f32 @ root_partial  # (n_patterns,) float32
 
-    site_logL = np.log(site_L.astype(np.float64)) + log_scale  # float64
+    # Floored, not offset: an additive guard leaves a negative negative, and
+    # an underflowed pattern would otherwise send the whole tree to -inf.
+    site_logL = np.log(np.maximum(site_L.astype(np.float64), _SITE_L_FLOOR)) + log_scale
 
     return float(np.dot(alignment.weights.astype(np.float64), site_logL))

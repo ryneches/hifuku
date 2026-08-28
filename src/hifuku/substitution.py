@@ -84,7 +84,7 @@ class EigenDecomp:
         Return the transition probability matrix P(t) as float64 (n_states, n_states).
 
         P(t)[i,j] = probability of transitioning from state i to state j in time t.
-        Rows sum to 1.  P(0) = identity.
+        Rows sum to 1.  P(0) = identity.  Every entry is at least zero.
 
         Notes
         -----
@@ -94,7 +94,13 @@ class EigenDecomp:
         exp_lt = np.exp(self.eigvals * t)                   # (n_states,)
         M = (self.U * exp_lt) @ self.U.T                    # (n_states, n_states)
         # Ref: tavare1986gtr (P = D_inv_sqrt M D_sqrt)
-        return self.inv_sqrt_pi[:, None] * M * self.sqrt_pi[None, :]
+        P = self.inv_sqrt_pi[:, None] * M * self.sqrt_pi[None, :]
+        # The reconstruction builds each entry as a sum of terms of both signs,
+        # so an entry whose exact value is zero can round below it.  At t = 0
+        # every off-diagonal entry is such a value.  A probability below zero
+        # reaches log() through the root reduction and yields NaN, which loses
+        # every comparison and so is discarded without a trace.
+        return np.maximum(P, 0.0)
 
 
 # ---------------------------------------------------------------------------

@@ -37,6 +37,9 @@ from hifuku.pruning import _tip_partials_dna, _tip_partials_aa
 
 _RESCALE_THRESHOLD_F32 = numba.float32(_RESCALE_THRESHOLD)
 _SITE_L_FLOOR_F64 = numba.float64(_SITE_L_FLOOR)
+# The device sites below floor site_L with an explicit conditional rather
+# than max().  Two-argument max() and min() fail to resolve under
+# @cuda.jit.  Workaround for https://github.com/numba/numba/issues/10753
 # Sizes the shared-memory reduction of every kernel in this module.
 _THREADS_PER_BLOCK = _N_THREADS
 
@@ -79,7 +82,9 @@ def _build_P_mat_batch(tree: HifukuTree, model: EigenDecomp) -> np.ndarray:
         * model.sqrt_pi[np.newaxis, np.newaxis, :]
     )
     P_mat = np.zeros((tree.n_nodes, model.n_states, model.n_states), dtype=np.float32)
-    P_mat[:n_branches] = P_all.astype(np.float32)
+    # Clamped as p_t() clamps: the reconstruction can round an entry whose exact
+    # value is zero below it, and a negative probability becomes NaN at log().
+    P_mat[:n_branches] = np.maximum(P_all, 0.0).astype(np.float32)
     return P_mat
 
 
@@ -151,7 +156,8 @@ def _pruning_fused_dna_root(
                 pr += P_mat[root_rc, s, x] * partials[root_rc, x, p]
             site_L += freqs[s] * numba.float64(pl * pr)
 
-        contrib = (math.log(site_L + _SITE_L_FLOOR_F64) + log_scale[p]) * weights[p]
+        floored = site_L if site_L > _SITE_L_FLOOR_F64 else _SITE_L_FLOOR_F64
+        contrib = (math.log(floored) + log_scale[p]) * weights[p]
     else:
         contrib = numba.float64(0.0)
 
@@ -232,7 +238,8 @@ def _pruning_fused_aa_root(
                 pr += P_mat[root_rc, s, x] * partials[root_rc, x, p]
             site_L += freqs[s] * numba.float64(pl * pr)
 
-        contrib = (math.log(site_L + _SITE_L_FLOOR_F64) + log_scale[p]) * weights[p]
+        floored = site_L if site_L > _SITE_L_FLOOR_F64 else _SITE_L_FLOOR_F64
+        contrib = (math.log(floored) + log_scale[p]) * weights[p]
     else:
         contrib = numba.float64(0.0)
 
@@ -321,7 +328,8 @@ def _pruning_batched_dna_root(
                 pl += P_mat[wi, lc, s, x] * partials[wi, lc, x, p]
                 pr += P_mat[wi, rc, s, x] * partials[wi, rc, x, p]
             site_L += freqs[s] * numba.float64(pl * pr)
-        contrib = (math.log(site_L + _SITE_L_FLOOR_F64) + log_scale[wi, p]) * weights[p]
+        floored = site_L if site_L > _SITE_L_FLOOR_F64 else _SITE_L_FLOOR_F64
+        contrib = (math.log(floored) + log_scale[wi, p]) * weights[p]
     else:
         contrib = numba.float64(0.0)
 
@@ -397,7 +405,8 @@ def _pruning_batched_aa_root(
                 pl += P_mat[wi, lc, s, x] * partials[wi, lc, x, p]
                 pr += P_mat[wi, rc, s, x] * partials[wi, rc, x, p]
             site_L += freqs[s] * numba.float64(pl * pr)
-        contrib = (math.log(site_L + _SITE_L_FLOOR_F64) + log_scale[wi, p]) * weights[p]
+        floored = site_L if site_L > _SITE_L_FLOOR_F64 else _SITE_L_FLOOR_F64
+        contrib = (math.log(floored) + log_scale[wi, p]) * weights[p]
     else:
         contrib = numba.float64(0.0)
 
