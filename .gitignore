@@ -59,6 +59,10 @@ notebooks/data/demo_2d/
 *.swp
 *.swo
 
+# Harness worktrees and session state.  A worktree here is a git repository,
+# and committing one embeds a repository inside this one.
+.claude/
+
 # Untracked historical-artifacts attic (see PLAN_CLEANUP.md §0)
 attic/
 

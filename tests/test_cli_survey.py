@@ -14,7 +14,8 @@ def test_survey_writes_loadable_file(tmp_path):
           str(_SYNTH / "geneA.fasta"), str(_SYNTH / "geneB.fasta"),
           str(_SYNTH / "geneC.fasta"), str(out),
           "--device", "cpu", "--model", "jc69", "--seed", "0",
-          "--n-iters", "3000", "--description", "smoke", "--author", "t"])
+          "--n-iters", "3000", "--no-converge",
+          "--description", "smoke", "--author", "t"])
     assert out.exists()
     from hifuku.survey_io import Survey
     s = Survey.load(out)

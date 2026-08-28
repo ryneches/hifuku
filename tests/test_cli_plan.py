@@ -48,6 +48,7 @@ def _plan_file(tmp_path, extra_params="", charts=None):
         n_iters = 2000
         seed = 0
         logl_margin = 15.0
+        converge = false
         {extra_params}
 
         [alignments]
@@ -192,7 +193,8 @@ def test_four_alignments_are_accepted(tmp_path):
           str(_SYNTH / "geneA.fasta"), str(_SYNTH / "geneB.fasta"),
           str(_SYNTH / "geneC.fasta"), str(d), str(out),
           "--device", "cpu", "--model", "jc69", "--cell", "0.125",
-          "--n-iters", "2000", "--chart", "geneA,geneB,geneC"])
+          "--n-iters", "2000", "--no-converge",
+          "--chart", "geneA,geneB,geneC"])
     survey = Survey.load(out)
     assert len(survey.alignments) == 4
     assert len(survey.charts) == 1
@@ -207,7 +209,7 @@ def test_the_chart_flag_repeats_for_more_charts(tmp_path):
           str(_SYNTH / "geneA.fasta"), str(_SYNTH / "geneB.fasta"),
           str(_SYNTH / "geneC.fasta"), str(d), str(out),
           "--device", "cpu", "--model", "jc69", "--cell", "0.125",
-          "--n-iters", "2000",
+          "--n-iters", "2000", "--no-converge",
           "--chart", "geneA,geneB,geneC", "--chart", "geneB,geneC,geneD",
           "--gene", "geneA"])
     survey = Survey.load(out)
