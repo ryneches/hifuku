@@ -35,7 +35,10 @@ from dataclasses import dataclass
 import numpy as np
 
 from hifuku.tree_io import HifukuTree
-from hifuku.constants import B_FRAC_THRESHOLD, ANCHOR_Q_MIN, METRIC_W
+from hifuku.constants import (
+    B_FRAC_THRESHOLD, ANCHOR_Q_MIN, METRIC_W,
+    _GDOP_DET_FLOOR, _GDOP_NORM_FLOOR,
+)
 from hifuku.metric import CBSMetric, TreeMetric
 
 
@@ -589,13 +592,13 @@ def gdop(X: np.ndarray, triangle: AnchorTriangle) -> float:
     for P in (triangle.P1, triangle.P2, triangle.P3):
         diff = X - P
         norm = float(np.linalg.norm(diff))
-        if norm < 1e-12:
+        if norm < _GDOP_NORM_FLOOR:
             return float("inf")
         H_rows.append(diff / norm)
     H = np.array(H_rows)  # (3, 2)
     HtH = H.T @ H         # (2, 2)
     det = float(HtH[0, 0] * HtH[1, 1] - HtH[0, 1] * HtH[1, 0])
-    if abs(det) < 1e-30:
+    if abs(det) < _GDOP_DET_FLOOR:
         return float("inf")
     # Trace of (H^T H)^{-1}
     inv_trace = (HtH[1, 1] + HtH[0, 0]) / det

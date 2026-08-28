@@ -22,6 +22,48 @@ _SPR_STACK: int = 2 * _MAX_LEAVES
 # Per-node rescaling floor for float32 partials (never switch partials to f64).
 _RESCALE_THRESHOLD: float = 1e-20
 
+# ---- Numerical floors ----
+# Each floor is the smallest input one operation accepts, not a tolerance on a
+# result.  A floor and a threshold that share a magnitude are still separate
+# values: they guard different operations and move independently.
+#
+# Smallest uniform draw passed to log() in the Box-Muller transform.
+_BOX_MULLER_U_FLOOR: float = 1e-20
+# Smallest uniform draw passed to the Levy inverse transform v**(-1/(mu-1)).
+_LEVY_U_FLOOR: float = 1e-12
+# Smallest site likelihood passed to log() in the Felsenstein root reduction.
+_SITE_L_FLOOR: float = 1e-300
+# Smallest half-edge written when an SPR splits a graft edge in two.
+_MIN_SPLIT_EDGE: float = 1e-6
+# Smallest distance used in a Shepard weight, so a grid point that coincides
+# with a sample gets a large finite weight.
+_SHEPARD_DIST_FLOOR: float = 1e-9
+# Smallest out-of-plane scale that attenuates a Shepard weight.
+_Z_SCALE_FLOOR: float = 1e-9
+# Below either of these the GDOP of a placement is reported as infinite: the
+# first when the placement sits on an anchor vertex, the second when the
+# geometry matrix is singular.
+_GDOP_NORM_FLOOR: float = 1e-12
+_GDOP_DET_FLOOR: float = 1e-30
+# Smallest total variance a grid cell needs before its aliasing indicator is
+# reported rather than masked.
+_ALIASING_VAR_EPS: float = 1e-12
+
+# ---- Neighbor joining ----
+# Distance assigned to a saturated pair, where the correction has no finite
+# value.
+_SATURATED_DIST: float = 10.0
+
+# ---- Weighted re-embedding (SMACOF) ----
+# Iteration cap and the stress change that stops the majorization.
+_SMACOF_ITERS: int = 300
+_SMACOF_TOL: float = 1e-9
+
+# ---- Progress reporting ----
+# Checkpoint reports a monitor emits over a survey when it is given no explicit
+# count.
+_DEFAULT_REPORTS: int = 8
+
 # ---- Move mix ----
 # Proposal probabilities: SPR 10%, NNI 25%, branch-slide 60%, branch-scale 5%.
 # One Uniform(0,1) draw is compared against the cumulative thresholds below.

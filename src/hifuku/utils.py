@@ -24,6 +24,8 @@ from __future__ import annotations
 
 import numpy as np
 
+from hifuku.constants import _SHEPARD_DIST_FLOOR, _Z_SCALE_FLOOR
+
 _BARY_CORNERS = np.array([[1.0, 0.0], [0.0, 1.0], [0.0, 0.0]])
 
 
@@ -199,7 +201,7 @@ def shepard_grid(points, values, grid_x, grid_y, *,
     zfac = (
         np.ones(points.shape[0])
         if (z_scale is None or z is None)
-        else np.exp(-np.asarray(z, dtype=float) / max(float(z_scale), 1e-9))
+        else np.exp(-np.asarray(z, dtype=float) / max(float(z_scale), _Z_SCALE_FLOOR))
     )
 
     tree = cKDTree(points)
@@ -212,7 +214,7 @@ def shepard_grid(points, values, grid_x, grid_y, *,
             continue
         near = np.asarray(near, dtype=np.int64)
         d = np.hypot(points[near, 0] - fx[k], points[near, 1] - fy[k])
-        d = np.maximum(d, 1e-9)   # exact hits get a large finite weight
+        d = np.maximum(d, _SHEPARD_DIST_FLOOR)  # exact hits get a large finite weight
         w = _shepard_weight(d, radius) ** 2 * zfac[near]
         sw = w.sum()
         if sw > 0.0:

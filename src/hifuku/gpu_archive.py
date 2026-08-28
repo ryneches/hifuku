@@ -22,11 +22,13 @@ import numpy as np
 import numba.cuda.libdevice as _ld
 from numba import cuda, float32, float64, int32, uint32, uint64
 
+from hifuku.constants import _N_THREADS
+
 # Empty niches hold this fitness; it is below any real log-likelihood.
 EMPTY_FITNESS = np.float32(-1.0e30)
 # The incumbent's slot in the packed reduction, larger than any candidate index.
 _SENTINEL_SLOT = uint32(0xFFFFFFFF)
-_THREADS = 128
+_THREADS = _N_THREADS
 
 
 def _grid(n: int) -> int:

@@ -30,12 +30,15 @@ import numba
 from numba import cuda
 
 from hifuku.alignment import Alignment
+from hifuku.constants import _N_THREADS, _RESCALE_THRESHOLD, _SITE_L_FLOOR
 from hifuku.substitution import EigenDecomp
 from hifuku.tree_io import HifukuTree
 from hifuku.pruning import _tip_partials_dna, _tip_partials_aa
 
-_RESCALE_THRESHOLD_F32 = numba.float32(1e-20)
-_THREADS_PER_BLOCK = 128  # must match the literal 128 in shared-memory kernels
+_RESCALE_THRESHOLD_F32 = numba.float32(_RESCALE_THRESHOLD)
+_SITE_L_FLOOR_F64 = numba.float64(_SITE_L_FLOOR)
+# Sizes the shared-memory reduction of every kernel in this module.
+_THREADS_PER_BLOCK = _N_THREADS
 
 
 def _cuda_grid_1d(n: int, threads: int) -> int:
@@ -109,7 +112,7 @@ def _pruning_fused_dna_root(
     """
     p = cuda.grid(1)
     tx = cuda.threadIdx.x
-    shmem = cuda.shared.array(128, numba.float64)
+    shmem = cuda.shared.array(_THREADS_PER_BLOCK, numba.float64)
 
     # --- Post-order traversal ---
     if p < n_patterns:
@@ -148,14 +151,14 @@ def _pruning_fused_dna_root(
                 pr += P_mat[root_rc, s, x] * partials[root_rc, x, p]
             site_L += freqs[s] * numba.float64(pl * pr)
 
-        contrib = (math.log(site_L + numba.float64(1e-300)) + log_scale[p]) * weights[p]
+        contrib = (math.log(site_L + _SITE_L_FLOOR_F64) + log_scale[p]) * weights[p]
     else:
         contrib = numba.float64(0.0)
 
     # --- Parallel block reduction into shared memory ---
     shmem[tx] = contrib
     cuda.syncthreads()
-    s = 64
+    s = _THREADS_PER_BLOCK // 2
     while s >= 1:
         if tx < s:
             shmem[tx] += shmem[tx + s]
@@ -191,7 +194,7 @@ def _pruning_fused_aa_root(
     """
     p = cuda.grid(1)
     tx = cuda.threadIdx.x
-    shmem = cuda.shared.array(128, numba.float64)
+    shmem = cuda.shared.array(_THREADS_PER_BLOCK, numba.float64)
 
     if p < n_patterns:
         for i in range(n_internal):
@@ -229,13 +232,13 @@ def _pruning_fused_aa_root(
                 pr += P_mat[root_rc, s, x] * partials[root_rc, x, p]
             site_L += freqs[s] * numba.float64(pl * pr)
 
-        contrib = (math.log(site_L + numba.float64(1e-300)) + log_scale[p]) * weights[p]
+        contrib = (math.log(site_L + _SITE_L_FLOOR_F64) + log_scale[p]) * weights[p]
     else:
         contrib = numba.float64(0.0)
 
     shmem[tx] = contrib
     cuda.syncthreads()
-    s = 64
+    s = _THREADS_PER_BLOCK // 2
     while s >= 1:
         if tx < s:
             shmem[tx] += shmem[tx + s]
@@ -280,7 +283,7 @@ def _pruning_batched_dna_root(
     wi = bx // n_blocks_pw
     bi = bx %  n_blocks_pw
     p  = bi * cuda.blockDim.x + tx
-    shmem = cuda.shared.array(128, numba.float64)
+    shmem = cuda.shared.array(_THREADS_PER_BLOCK, numba.float64)
 
     if wi < n_walkers and p < n_patterns:
         for i in range(n_internal):
@@ -318,13 +321,13 @@ def _pruning_batched_dna_root(
                 pl += P_mat[wi, lc, s, x] * partials[wi, lc, x, p]
                 pr += P_mat[wi, rc, s, x] * partials[wi, rc, x, p]
             site_L += freqs[s] * numba.float64(pl * pr)
-        contrib = (math.log(site_L + numba.float64(1e-300)) + log_scale[wi, p]) * weights[p]
+        contrib = (math.log(site_L + _SITE_L_FLOOR_F64) + log_scale[wi, p]) * weights[p]
     else:
         contrib = numba.float64(0.0)
 
     shmem[tx] = contrib
     cuda.syncthreads()
-    s = 64
+    s = _THREADS_PER_BLOCK // 2
     while s >= 1:
         if tx < s:
             shmem[tx] += shmem[tx + s]
@@ -356,7 +359,7 @@ def _pruning_batched_aa_root(
     wi = bx // n_blocks_pw
     bi = bx %  n_blocks_pw
     p  = bi * cuda.blockDim.x + tx
-    shmem = cuda.shared.array(128, numba.float64)
+    shmem = cuda.shared.array(_THREADS_PER_BLOCK, numba.float64)
 
     if wi < n_walkers and p < n_patterns:
         for i in range(n_internal):
@@ -394,13 +397,13 @@ def _pruning_batched_aa_root(
                 pl += P_mat[wi, lc, s, x] * partials[wi, lc, x, p]
                 pr += P_mat[wi, rc, s, x] * partials[wi, rc, x, p]
             site_L += freqs[s] * numba.float64(pl * pr)
-        contrib = (math.log(site_L + numba.float64(1e-300)) + log_scale[wi, p]) * weights[p]
+        contrib = (math.log(site_L + _SITE_L_FLOOR_F64) + log_scale[wi, p]) * weights[p]
     else:
         contrib = numba.float64(0.0)
 
     shmem[tx] = contrib
     cuda.syncthreads()
-    s = 64
+    s = _THREADS_PER_BLOCK // 2
     while s >= 1:
         if tx < s:
             shmem[tx] += shmem[tx + s]

@@ -59,6 +59,7 @@ from hifuku.constants import (
     _N_DNA,
     _N_AA,
     _RESCALE_THRESHOLD,
+    _SITE_L_FLOOR,
     _SPR_THRESH,
     _NNI_THRESH,
     _SLIDE_THRESH,
@@ -86,6 +87,7 @@ from hifuku.pruning import log_likelihood
 from hifuku.tree_io import HifukuTree
 
 _RESCALE_THRESHOLD_F32 = numba.float32(_RESCALE_THRESHOLD)
+_SITE_L_FLOOR_F64 = numba.float64(_SITE_L_FLOOR)
 
 
 # ---------------------------------------------------------------------------
@@ -253,7 +255,7 @@ def _compile_kernels(n_states: int):
             for s_idx in range(N):
                 site_L += freqs[s_idx] * numba.float64(root_pk[s_idx])
             local_logL += (
-                math.log(site_L + numba.float64(1e-300))
+                math.log(site_L + _SITE_L_FLOOR_F64)
                 + scratch_log_scale[m, p]
             ) * numba.float64(weights[p])
         return local_logL

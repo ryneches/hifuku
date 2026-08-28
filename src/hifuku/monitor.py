@@ -39,6 +39,8 @@ from typing import Any
 
 import numpy as np
 
+from hifuku.constants import _DEFAULT_REPORTS
+
 #: Values already on the host for the halt test.  These cost nothing.
 FREE_NAMES = frozenset({
     "task", "iters", "n_filled", "best_logL", "coverage", "precision",
@@ -50,8 +52,6 @@ COSTLY_NAMES = frozenset({"logL_map", "trees"})
 
 MONITOR_NAMES = FREE_NAMES | COSTLY_NAMES
 
-#: Reports the default monitor writes over a whole run.
-_DEFAULT_REPORTS = 8
 
 
 @dataclass(frozen=True)

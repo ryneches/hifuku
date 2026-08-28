@@ -24,6 +24,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from hifuku.constants import _SMACOF_ITERS, _SMACOF_TOL
 from hifuku.anchor_triangle import (
     AnchorTriangle,
     anchor_distances,
@@ -33,9 +34,6 @@ from hifuku.anchor_triangle import (
 
 __all__ = ["ChartTable", "chart_table", "assign_genes", "smacof"]
 
-#: Iterations and tolerance for the weighted re-embedding.
-_SMACOF_ITERS = 300
-_SMACOF_TOL = 1e-9
 
 
 def smacof(D, W, dim: int = 2, *, seed: int = 0, iters: int = _SMACOF_ITERS,

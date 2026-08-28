@@ -23,7 +23,9 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
-from hifuku.constants import INTEREST_LEVY_MAX_MOVES, INTEREST_LEVY_MU
+from hifuku.constants import (
+    INTEREST_LEVY_MAX_MOVES, INTEREST_LEVY_MU, _LEVY_U_FLOOR,
+)
 from hifuku.taxa import TaxonTable
 from hifuku.tree_io import HifukuTree
 
@@ -466,7 +468,7 @@ def _levy_length(rng: np.random.Generator, mu: float, max_moves: int) -> int:
     gives l = V^(-1/(mu - 1)) with V ~ Uniform(0, 1).  The count is round(l),
     clamped to the cap.  Verified in docs/theory/algebra/viswanathan1999levy-flight-length.py.
     """
-    v = min(max(float(rng.random()), 1e-12), 1.0)
+    v = min(max(float(rng.random()), _LEVY_U_FLOOR), 1.0)
     length = v ** (-1.0 / (mu - 1.0))
     return max(1, min(int(round(length)), int(max_moves)))
 

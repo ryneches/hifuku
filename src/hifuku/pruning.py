@@ -24,10 +24,11 @@ from __future__ import annotations
 import numpy as np
 
 from hifuku.alignment import Alignment
+from hifuku.constants import _RESCALE_THRESHOLD as _RESCALE_THRESHOLD_F64
 from hifuku.substitution import EigenDecomp
 from hifuku.tree_io import HifukuTree
 
-_RESCALE_THRESHOLD = np.float32(1e-20)
+_RESCALE_THRESHOLD = np.float32(_RESCALE_THRESHOLD_F64)
 
 
 # ---------------------------------------------------------------------------

@@ -22,7 +22,9 @@ from __future__ import annotations
 
 import numpy as np
 
-from hifuku.constants import DEFAULT_ELEVATION_QUANTILE, DEFAULT_MOVIE_N_GRID
+from hifuku.constants import (
+    DEFAULT_ELEVATION_QUANTILE, DEFAULT_MOVIE_N_GRID, _ALIASING_VAR_EPS,
+)
 
 __all__ = [
     "elevation_map",
@@ -264,6 +266,5 @@ def z_fidelity_map(
     total_var = total_var.reshape(n_grid, n_grid)
     N_c = N_c.reshape(n_grid, n_grid)
 
-    eps = 1e-12
-    mask = (N_c < min_samples) | ~(total_var > eps) | np.isnan(aliasing)
+    mask = (N_c < min_samples) | ~(total_var > _ALIASING_VAR_EPS) | np.isnan(aliasing)
     return np.ma.array(aliasing, mask=mask)

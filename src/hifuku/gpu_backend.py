@@ -45,7 +45,9 @@ _GPU_DEFAULTS = {
     "checkpoint_every": ARCHIVE_CHECKPOINT_EVERY,
 }
 
-#: An occupied niche holds a fitness above this value.
+#: An occupied niche holds a fitness above this value.  It sits one decade
+#: above gpu_archive.EMPTY_FITNESS, which every empty niche holds, so the
+#: two must move together.
 _OCCUPIED = -1.0e29
 
 

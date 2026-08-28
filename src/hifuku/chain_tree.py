@@ -32,7 +32,14 @@ from numba import cuda
 
 from hifuku.alignment import Alignment
 from hifuku.pruning import _tip_partials_dna, _tip_partials_aa
-from hifuku.constants import _MAX_LEAVES, _SPR_STACK
+from hifuku.constants import (
+    _BOX_MULLER_U_FLOOR,
+    _MAX_LEAVES,
+    _MIN_SPLIT_EDGE,
+    _RESCALE_THRESHOLD,
+    _SITE_L_FLOOR,
+    _SPR_STACK,
+)
 from hifuku.metric import (
     build_split_ref, init_ref_len_by_node, compute_A, compute_B,
     update_A_branch_device, update_B_branch_device, update_scale_device,
@@ -155,7 +162,7 @@ def _init_partials(
     n_nodes = P_mat.shape[0]
     n_leaves, n_states, n_patterns = tip_partials.shape
     n_internal = node_order.shape[0]
-    threshold = np.float32(1e-20)
+    threshold = np.float32(_RESCALE_THRESHOLD)
 
     partials = np.zeros((n_nodes, n_states, n_patterns), dtype=np.float32)
     partials[:n_leaves] = tip_partials
@@ -177,7 +184,7 @@ def _init_partials(
     root_pk = (P_mat[lc] @ partials[lc]) * (P_mat[rc] @ partials[rc])
     partials[k] = root_pk
     site_L = freqs.astype(np.float32) @ root_pk  # (n_patterns,)
-    site_logL = np.log(site_L.astype(np.float64) + 1e-300) + log_scale
+    site_logL = np.log(site_L.astype(np.float64) + _SITE_L_FLOOR) + log_scale
     log_L = float(np.dot(weights.astype(np.float64), site_logL))
 
     return partials, log_scale, log_L
@@ -214,8 +221,8 @@ def _normal_float(s0: numba.uint64, s1: numba.uint64):
     u1, s0, s1 = _uniform_float(s0, s1)
     u2, s0, s1 = _uniform_float(s0, s1)
     # Guard against log(0)
-    if u1 < numba.float32(1e-20):
-        u1 = numba.float32(1e-20)
+    if u1 < numba.float32(_BOX_MULLER_U_FLOOR):
+        u1 = numba.float32(_BOX_MULLER_U_FLOOR)
     r = math.sqrt(-2.0 * math.log(numba.float64(u1)))
     z = numba.float32(r) * numba.float32(math.cos(2.0 * math.pi * numba.float64(u2)))
     return z, s0, s1
@@ -536,8 +543,8 @@ def spr_device_2d(
     else:
         e_gc_split = e_gc
     half = e_gc_split * numba.float64(0.5)
-    if half < numba.float64(1e-6):
-        half = numba.float64(1e-6)
+    if half < numba.float64(_MIN_SPLIT_EDGE):
+        half = numba.float64(_MIN_SPLIT_EDGE)
     edge_len[m, graft_child] = numba.float32(half)
     edge_len[m, prune_par] = numba.float32(half)
     left_child[m, prune_par] = graft_child

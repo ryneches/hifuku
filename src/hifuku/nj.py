@@ -45,6 +45,7 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 
+from hifuku.constants import _SATURATED_DIST
 from hifuku.taxa import TaxonTable
 from hifuku.tree_io import HifukuTree, read_tree
 
@@ -53,7 +54,6 @@ if TYPE_CHECKING:
 
 
 # Large finite distance substituted when the correction formula saturates.
-_SATURATED_DIST: float = 10.0
 
 # DNA: 4-bit state encoding (Ref: ayres2019beagle3).
 # A=1, C=2, G=4, T=8. Unambiguous iff exactly one bit is set.
