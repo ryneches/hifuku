@@ -194,6 +194,11 @@ def mds(D, dim: int = 2, *, report: bool = False):
     n = D.shape[0]
     if dim < 1:
         raise ValueError(f"dim must be 1 or more, got {dim}")
+    if not np.isfinite(D).all():
+        # A non-finite entry propagates through the centering into the roots.
+        # Sorting then puts it first, because a NaN compares below everything
+        # and the order is reversed, so it would become the leading coordinate.
+        raise ValueError("D must be finite; it holds a NaN or an infinity")
 
     # Gower equation 7: center a_ij = -d_ij^2 / 2 by rows and columns.  Equation
     # 8 shows this leaves every squared distance unchanged.
