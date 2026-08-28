@@ -9,7 +9,7 @@ same, so the key does not depend on where the root sits.
 
 The virtual root sits on one edge and halves it, so the two root-child edges are
 the two halves of one unrooted split.  Their lengths are summed for that split
-(the root-edge merge), which ``build_split_ref`` and ``_split_lengths`` do by
+(the root-edge merge), which ``build_split_ref`` and ``split_lengths`` do by
 accumulating edge lengths into a per-key total.
 
 Ref: kuhner1994branch (branch score), robinson1981rf (bipartition topology).
@@ -103,19 +103,37 @@ def split_key(tree: HifukuTree, v: int, full_xor: int) -> int:
     return c if c < comp else comp
 
 
-def _split_lengths(tree: HifukuTree) -> dict[int, float]:
+def split_lengths(tree: HifukuTree) -> dict[int, float]:
     """Map each unrooted split of ``tree`` to its total branch length.
 
-    The two root-child edges share a key (they are the two halves of one split),
-    so their lengths sum.  Every other split maps to one edge.
+    This is the vector form of a tree under the branch score: a tree is the
+    lengths it assigns to its splits, and two trees are compared by comparing
+    those lengths split by split.  :func:`hifuku.ordination.split_coordinates`
+    builds its coordinate matrix from this map, and
+    :func:`hifuku.metric.branch_score.compute_normalizers` sums over it.
 
-    The keys are inserted in ascending order, so iteration follows the split key.
-    A consumer adds the values in that fixed order without sorting them again,
-    which makes the branch score a function of the unrooted tree.  Rooting the
-    same tree on another edge, or writing its children the other way round,
+    The two root-child edges share a key, because they are the two halves of one
+    split, so their lengths sum.  Every other split maps to one edge.  The map
+    therefore holds ``n_nodes - 2`` entries and describes the unrooted tree.
+
+    **The keys are in ascending order, and that order is part of the contract.**
+    A consumer adds the values in the order given, without sorting them again,
+    and gets a result that does not depend on the rooting.  Rooting the same tree
+    on another edge, or writing the children of a node the other way round,
     visits the nodes in another order, and floating-point addition is not
-    associative.  Ascending key order holds the sum steady to the last bit, which
+    associative.  Ascending key order holds a sum steady to the last bit, which
     keeps a tree that sits on a niche boundary in one niche.
+
+    Parameters
+    ----------
+    tree : HifukuTree
+        A tree with ``global_leaf_indices`` set, so its splits key against the
+        shared namespace.
+
+    Returns
+    -------
+    dict[int, float]
+        Split key to total branch length, in ascending key order.
     """
     full = _full_xor(tree)
     totals: dict[int, float] = {}
@@ -124,6 +142,11 @@ def _split_lengths(tree: HifukuTree) -> dict[int, float]:
         el = float(tree.edge_len[v])
         totals[k] = totals.get(k, 0.0) + (el if math.isfinite(el) else 0.0)
     return {k: totals[k] for k in sorted(totals)}
+
+
+#: The former private name of :func:`split_lengths`.  Kept so that existing
+#: analysis code keeps working; new code uses the public name.
+_split_lengths = split_lengths
 
 
 def clade_hash(tree: HifukuTree, v: int) -> int:
@@ -174,8 +197,8 @@ def build_split_ref(tree: HifukuTree) -> SplitRef:
     Returns a ``SplitRef``: a sorted table of (split_key, total_length) over the
     reference tree's unrooted splits, with the root-child edges merged.
     """
-    acc = _split_lengths(tree)
-    keys = sorted(acc.keys())
+    acc = split_lengths(tree)          # already in ascending key order
+    keys = list(acc)
     ref_hashes = np.array(keys, dtype=np.uint64)
     ref_lengths = np.array([acc[k] for k in keys], dtype=np.float32)
     C = float(np.dot(ref_lengths.astype(np.float64), ref_lengths.astype(np.float64)))

@@ -127,11 +127,11 @@ class TestBuildSplitRef:
         assert abs(ref.C - expected) < 1e-10
 
     def test_lengths_match_split_lens(self):
-        from hifuku.metric.splits import split_key, _full_xor, _split_lengths
+        from hifuku.metric.splits import split_key, _full_xor, split_lengths
         tree = self.tree4
         ref = self.ref4
         h2l = {int(ref.ref_hashes[i]): float(ref.ref_lengths[i]) for i in range(len(ref.ref_hashes))}
-        merged = _split_lengths(tree)
+        merged = split_lengths(tree)
         full = _full_xor(tree)
         for v in range(tree.n_nodes - 1):
             k = split_key(tree, v, full)
@@ -157,11 +157,11 @@ class TestInitRefLenByNode:
     def test_self_roundtrip(self):
         """init_ref_len_by_node against itself: each entry is the split's total
         length (the two root-child edges share their merged total)."""
-        from hifuku.metric.splits import split_key, _full_xor, _split_lengths
+        from hifuku.metric.splits import split_key, _full_xor, split_lengths
         tree = _make_tree(NWK_5)
         ref = build_split_ref(tree)
         rln = init_ref_len_by_node(tree, ref)
-        merged = _split_lengths(tree)
+        merged = split_lengths(tree)
         full = _full_xor(tree)
         for v in range(tree.n_nodes - 1):
             k = split_key(tree, v, full)

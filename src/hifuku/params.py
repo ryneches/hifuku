@@ -22,6 +22,7 @@ from dataclasses import dataclass, fields
 from typing import Any, Mapping
 
 from hifuku.constants import (
+    ANCHOR_Q_MIN,
     ARCHIVE_CELL,
     ARCHIVE_CHECKPOINT_EVERY,
     ARCHIVE_COVERAGE_EPS,
@@ -32,6 +33,7 @@ from hifuku.constants import (
     ARCHIVE_PRECISION_EPS,
     ARCHIVE_WALK_K,
     ARCHIVE_WALK_M,
+    B_FRAC_THRESHOLD,
     DEFAULT_SCALE_WIDTH,
     DEFAULT_SIGMA_SLIDE,
 )
@@ -179,6 +181,45 @@ class ArchiveParams:
         than one pass still makes progress.
         """
         return max(1, self.checkpoint_every // self.variations_per_pass)
+
+
+@dataclass(frozen=True)
+class SelectionParams:
+    """Thresholds the chart-selection policy applies.
+
+    These reach the command line the same way the survey parameters do, from
+    ``dataclasses.fields()``, so the selection surface cannot drift from the
+    policy either.
+
+    Attributes
+    ----------
+    tol : float
+        The least reconstruction error a further chart must remove to earn its
+        place.  Selection first covers every anchor, then keeps adding while
+        each chart pays this much.
+    q_min : float
+        Least triangle quality a candidate chart may have.  Defaults to the
+        threshold ``AnchorTriangle.from_anchors`` enforces, so a chart this
+        policy chooses is one the survey will accept.  A triple that admits no
+        planar triangle is discarded whatever this is set to.
+    b_frac_min : float
+        Least per-pair length overlap a candidate chart may have, on the same
+        reasoning.  A pair below it has saturated the metric, which can no
+        longer tell those two anchors apart.
+    """
+
+    tol: float = 0.01
+    q_min: float = ANCHOR_Q_MIN
+    b_frac_min: float = B_FRAC_THRESHOLD
+
+    @classmethod
+    def resolve(cls, *layers: Mapping[str, Any]) -> "SelectionParams":
+        """Build the thresholds from ordered override layers.
+
+        A later layer wins over an earlier one.  An unknown field name raises
+        ``ValueError``.
+        """
+        return cls(**_merge(cls, layers))
 
 
 @dataclass(frozen=True)

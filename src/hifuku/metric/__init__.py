@@ -11,6 +11,7 @@ from hifuku.metric.splits import (
     clade_hash,
     compute_shared,
     init_ref_len_by_node,
+    split_lengths,
 )
 from hifuku.metric.branch_score import (
     CBSMetric,
@@ -41,6 +42,7 @@ __all__ = [
     "clade_hash",
     "compute_shared",
     "init_ref_len_by_node",
+    "split_lengths",
     "CBSMetric",
     "TreeMetric",
     "_cbs_dist_quality",
