@@ -122,6 +122,14 @@ ARCHIVE_LOGL_MARGIN: float = 100.0
 # The default gives the two terms equal weight.  Branch length alone makes some
 # anchor triples near-collinear, and the topology term separates them.
 METRIC_W: float = 0.5
+# The squared branch score is formed as A - 2B + C, a difference of three terms
+# near A, so a result far below their magnitude is rounding and not distance.
+# Below this fraction of (A + C) it reads as zero, which makes the distance from
+# a tree to itself exactly zero.  The measured residual is about one unit in the
+# last place, 1.4e-16 of (A + C).  The smallest branch change the walk proposes,
+# one standard deviation of a slide, sits at 2.5e-7 of it, so the two are
+# separated by seven orders of magnitude.
+_BRANCH_SCORE_SNAP: float = 1e-14
 
 # ---- Anchor validation thresholds ----
 # Minimum per-pair B_frac quality (metric-saturation guard) and minimum triangle

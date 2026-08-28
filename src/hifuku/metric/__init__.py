@@ -25,6 +25,7 @@ from hifuku.metric.branch_score import (
 from hifuku.metric.device import (
     clade_hash_device,
     normalized_s_sq_device,
+    snap_cbs_device,
     shared_counts_device,
     split_key_device,
     lookup_ref_len_device,
@@ -52,6 +53,7 @@ __all__ = [
     "cv_from_scalars",
     "clade_hash_device",
     "normalized_s_sq_device",
+    "snap_cbs_device",
     "shared_counts_device",
     "split_key_device",
     "lookup_ref_len_device",

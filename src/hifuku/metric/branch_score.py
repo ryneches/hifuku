@@ -33,7 +33,7 @@ import math
 from dataclasses import dataclass
 from typing import Protocol, runtime_checkable
 
-from hifuku.constants import METRIC_W
+from hifuku.constants import METRIC_W, _BRANCH_SCORE_SNAP
 from hifuku.tree_io import HifukuTree
 from hifuku.metric.splits import split_lengths
 
@@ -59,9 +59,11 @@ def compute_B(tree: HifukuTree, ref_len_by_node) -> float:
 
 
 def cv_from_scalars(A: float, B: float, C: float) -> float:
-    """s = sqrt(max(0, A - 2B + C))."""
+    """s = sqrt(A - 2B + C), zero when that is rounding rather than distance."""
     sq = A - 2.0 * B + C
-    return math.sqrt(sq) if sq > 0.0 else 0.0
+    if sq <= _BRANCH_SCORE_SNAP * (A + C):
+        return 0.0
+    return math.sqrt(sq)
 
 
 def _raw_branch_score(t1: HifukuTree, t2: HifukuTree) -> tuple[float, float, float]:
@@ -79,20 +81,21 @@ def _raw_branch_score(t1: HifukuTree, t2: HifukuTree) -> tuple[float, float, flo
     # sums are then a function of the unrooted tree alone.  Walking ``sl1`` and
     # testing membership in ``sl2`` also avoids building a set, whose iteration
     # order is hash order.
+    # All three sums go through ``sum``, which compensates its rounding for
+    # floats.  Accumulating B in a plain loop instead made it disagree with A by
+    # the compensation term even when the two trees are the same tree, and
+    # A - 2B + C then read about 1e-13 rather than zero.
     A = sum(l * l for l in sl1.values())
     C = sum(l * l for l in sl2.values())
-    B = 0.0
-    n_shared = 0
-    for k, l1 in sl1.items():
-        l2 = sl2.get(k)
-        if l2 is not None:
-            B += l1 * l2
-            n_shared += 1
+    shared = [(l1, l2) for k, l1 in sl1.items()
+              if (l2 := sl2.get(k)) is not None]
+    B = sum(l1 * l2 for l1, l2 in shared)
+    n_shared = len(shared)
+    AC = A + C
     cbs_sq = A - 2.0 * B + C
-    if cbs_sq < 0.0:
+    if cbs_sq <= _BRANCH_SCORE_SNAP * AC:
         cbs_sq = 0.0
     rf = len(sl1) + len(sl2) - 2 * n_shared
-    AC = A + C
     b_frac = (2.0 * B / AC) if AC > 0.0 else 1.0
     return float(cbs_sq), float(rf), float(b_frac)
 

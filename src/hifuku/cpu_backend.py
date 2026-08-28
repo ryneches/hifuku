@@ -15,6 +15,7 @@ the walk.
 """
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -150,11 +151,18 @@ class CpuBackend:
         """Return at once.  Host work is finished when it returns."""
 
     def read_stats(self, handle: CpuHandle) -> Stats:
-        """Read the cumulative survey statistics."""
-        vals = [e.logL for e in handle.archive.elites.values()]
+        """Read the cumulative survey statistics.
+
+        Non-finite elites are skipped, as they are in ``best_logL`` and in the
+        device reduction.  ``max`` keeps the first item a comparison cannot
+        beat, so a NaN among the values would set the best and the range by its
+        position in the dictionary rather than by its magnitude.
+        """
+        vals = [e.logL for e in handle.archive.elites.values()
+                if math.isfinite(e.logL)]
         if not vals:
-            return Stats(n_keys=0, gain=handle.gain, best=float("-inf"),
-                         elite_range=0.0)
+            return Stats(n_keys=len(handle.archive.keys), gain=handle.gain,
+                         best=float("-inf"), elite_range=0.0)
         return Stats(n_keys=len(handle.archive.keys), gain=handle.gain,
                      best=max(vals), elite_range=max(vals) - min(vals))
 

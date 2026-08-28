@@ -298,13 +298,42 @@ def test_a_nearly_collinear_triple_does_not_raise(wide_pool):
 
 
 def test_an_unsolvable_triple_is_marked_rather_than_crashing(wide_pool):
+    """A triple that embeds can still leave the solve singular, and says so.
+
+    The three anchors are placed on a line, by giving the far side the exact sum
+    of the other two.  The triple embeds, so it has a quality, but the matrix the
+    barycentric solve inverts loses rank and there is no position to report.
+
+    The geometry is constructed rather than searched for.  This test used to look
+    for such a triple among randomly perturbed trees, which made it depend on a
+    floating-point coincidence: a change of 1e-13 in the distances moved every
+    triple to the solvable side and the assertion silently lost its subject.
+    """
+    from hifuku.anchor_triangle import AnchorTriangle, embed_anchor_triangle
+    from hifuku.charts import _out_of_plane
+
+    trees, labels, metric = wide_pool
+    d12, d13 = 1.0, 2.0
+    P1, P2, P3 = embed_anchor_triangle(d12, d13, d12 + d13)
+    assert P3[1] == pytest.approx(0.0, abs=1e-12), "the three points are collinear"
+
+    dist = np.array([[0.0, d12, d13],
+                     [d12, 0.0, d12 + d13],
+                     [d13, d12 + d13, 0.0]])
+    triangle = AnchorTriangle(P1=P1, P2=P2, P3=P3,
+                              r1=trees[0], r2=trees[1], r3=trees[2],
+                              dist=dist, qual=np.ones((3, 3)), metric=metric)
+
+    assert np.isnan(_out_of_plane(trees[3], triangle, metric))
+
+
+def test_a_solvable_triple_reports_a_number(wide_pool):
+    """The companion of the case above: a real triple gives a real residual."""
     trees, labels, metric = wide_pool
     t = chart_table(trees, labels, metric)
-    finite_q = np.isfinite(t.Q)
-    assert finite_q.any()
-    # Some triple embeds yet leaves no gene with a position; that is recorded
-    # as NaN, in the same way a triple with no quality is.
-    assert np.isnan(t.fit).any()
+    finite = t.fit[np.isfinite(t.fit)]
+    assert finite.size > 0
+    assert (finite >= 0.0).all()
 
 
 def test_selection_still_covers_every_anchor_in_a_wider_pool(wide_pool):

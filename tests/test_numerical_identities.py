@@ -162,20 +162,20 @@ def _caterpillar(n_taxa: int, seed: int):
     return _make_tree(newick + ";", TaxonTable())
 
 
-@pytest.mark.xfail(strict=True, reason="PLAN_BUG_SQUASH.md D.5 is undecided")
 @pytest.mark.parametrize("w", [0.0, 0.5])
 def test_distance_to_self_is_zero_on_a_large_tree(w):
-    """The self-distance stops being exactly zero once a tree has enough splits.
+    """A tree is at distance zero from itself however many splits it has.
 
     ``d^2`` is computed in the expanded form ``A - 2B + C``, which builds a
     result that should be zero as the difference of three terms near ``A``.  Few
-    splits cancel exactly.  Past roughly 60 splits the residual survives, and
-    ``d(t, t)`` reads about 2.4e-07, which is a float32 quantum rather than a
-    distance.  Anchors sit at their own chart vertices, so this is the reading a
-    gene surveyed on a chart it anchors receives.
+    splits cancel exactly, but past roughly 60 the residual survives and read
+    about 2.4e-07, a float32 quantum rather than a distance.  Anchors sit at
+    their own chart vertices, so that was the reading a gene surveyed on a chart
+    it anchors received.
 
-    The expanded form buys the device an O(1) update per move, so the fix is a
-    tolerance rather than a restructure.  Decision D.5 chooses it.
+    The expanded form buys the device an O(1) update per move and is kept.  A
+    squared score below ``_BRANCH_SCORE_SNAP`` of ``A + C`` is rounding and
+    reads as zero.
     """
     tree = _caterpillar(64, seed=64)
     assert CBSMetric(w=w)(tree, tree)[0] == 0.0
@@ -273,6 +273,23 @@ class TestNaNPoisonedReductions:
             return arch.best_logL()
 
         assert build([-100.0, float("nan"), -102.0]) == build(
+            [float("nan"), -100.0, -102.0])
+
+    def test_read_stats_does_not_depend_on_elite_order(self):
+        """The driver reads best and range from here, so it needs the same rule."""
+        from hifuku.archive import Elite, EliteArchive
+        from hifuku.cpu_backend import CpuBackend, CpuHandle
+
+        def stats(order):
+            arch = EliteArchive(cell=0.5, origin=0.0)
+            for i, value in enumerate(order):
+                arch.elites[(i, 0)] = Elite(logL=value, tree=None, z=0.0)
+                arch.keys.append((i, 0))
+            handle = CpuHandle(ctx=None, params=None, archive=arch, rng=None)
+            s = CpuBackend().read_stats(handle)
+            return s.best, s.elite_range
+
+        assert stats([-100.0, float("nan"), -102.0]) == stats(
             [float("nan"), -100.0, -102.0])
 
     def test_classical_scaling_rejects_a_non_finite_distance(self):

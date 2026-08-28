@@ -16,7 +16,7 @@ from __future__ import annotations
 import numba
 from numba import cuda
 
-from hifuku.constants import _MAX_LEAVES
+from hifuku.constants import _MAX_LEAVES, _BRANCH_SCORE_SNAP
 
 
 @cuda.jit(device=True)
@@ -331,6 +331,18 @@ def shared_counts_device(m, left_child, right_child, n_leaves, n_nodes,
         c2 += ref_contains_device(k, rh2, numba.int32(n_ref))
         c3 += ref_contains_device(k, rh3, numba.int32(n_ref))
     return c1, c2, c3
+
+
+@cuda.jit(device=True, inline=True)
+def snap_cbs_device(cbs_sq, scale):
+    """Zero a squared branch score that is rounding rather than distance.
+
+    ``scale`` is ``A + C``, the magnitude of the terms the difference is taken
+    between.  Mirrors ``metric.branch_score.cv_from_scalars``.
+    """
+    if cbs_sq <= _BRANCH_SCORE_SNAP * scale:
+        return numba.float64(0.0)
+    return cbs_sq
 
 
 @cuda.jit(device=True)

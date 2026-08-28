@@ -82,7 +82,11 @@ from hifuku.gpu_archive import (
     new_device_archive,
     place_candidates,
 )
-from hifuku.metric import normalized_s_sq_device, shared_counts_device
+from hifuku.metric import (
+    normalized_s_sq_device,
+    shared_counts_device,
+    snap_cbs_device,
+)
 from hifuku.pruning import log_likelihood
 from hifuku.tree_io import HifukuTree
 
@@ -483,9 +487,15 @@ def _compile_kernels(n_states: int):
                 _rc1 = numba.int32(left_child[m, _root])
                 _rc2 = numba.int32(right_child[m, _root])
                 A_c = A[m] + numba.float64(2.0) * numba.float64(edge_len[m, _rc1]) * numba.float64(edge_len[m, _rc2])
-                cbs1 = A_c - numba.float64(2.0) * numba.float64(B1[m]) + numba.float64(C1_ref)
-                cbs2 = A_c - numba.float64(2.0) * numba.float64(B2[m]) + numba.float64(C2_ref)
-                cbs3 = A_c - numba.float64(2.0) * numba.float64(B3[m]) + numba.float64(C3_ref)
+                cbs1 = snap_cbs_device(
+                    A_c - numba.float64(2.0) * numba.float64(B1[m]) + numba.float64(C1_ref),
+                    A_c + numba.float64(C1_ref))
+                cbs2 = snap_cbs_device(
+                    A_c - numba.float64(2.0) * numba.float64(B2[m]) + numba.float64(C2_ref),
+                    A_c + numba.float64(C2_ref))
+                cbs3 = snap_cbs_device(
+                    A_c - numba.float64(2.0) * numba.float64(B3[m]) + numba.float64(C3_ref),
+                    A_c + numba.float64(C3_ref))
                 sh1, sh2, sh3 = shared_counts_device(
                     m, left_child, right_child, numba.int32(n_leaves),
                     numba.int32(n_nodes), leaf_global_idx,
@@ -604,9 +614,15 @@ def _compile_kernels(n_states: int):
             _rc1 = numba.int32(left_child[m, _root])
             _rc2 = numba.int32(right_child[m, _root])
             A_c = A[m] + numba.float64(2.0) * numba.float64(edge_len[m, _rc1]) * numba.float64(edge_len[m, _rc2])
-            cbs1 = A_c - numba.float64(2.0) * numba.float64(B1[m]) + numba.float64(C1_ref)
-            cbs2 = A_c - numba.float64(2.0) * numba.float64(B2[m]) + numba.float64(C2_ref)
-            cbs3 = A_c - numba.float64(2.0) * numba.float64(B3[m]) + numba.float64(C3_ref)
+            cbs1 = snap_cbs_device(
+                A_c - numba.float64(2.0) * numba.float64(B1[m]) + numba.float64(C1_ref),
+                A_c + numba.float64(C1_ref))
+            cbs2 = snap_cbs_device(
+                A_c - numba.float64(2.0) * numba.float64(B2[m]) + numba.float64(C2_ref),
+                A_c + numba.float64(C2_ref))
+            cbs3 = snap_cbs_device(
+                A_c - numba.float64(2.0) * numba.float64(B3[m]) + numba.float64(C3_ref),
+                A_c + numba.float64(C3_ref))
             sh1, sh2, sh3 = shared_counts_device(
                 m, left_child, right_child, numba.int32(n_leaves),
                 numba.int32(n_nodes), leaf_global_idx,
