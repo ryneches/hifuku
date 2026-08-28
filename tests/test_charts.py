@@ -310,7 +310,7 @@ def test_an_unsolvable_triple_is_marked_rather_than_crashing(wide_pool):
     triple to the solvable side and the assertion silently lost its subject.
     """
     from hifuku.anchor_triangle import AnchorTriangle, embed_anchor_triangle
-    from hifuku.charts import _out_of_plane
+    from hifuku.charts import _chart_misfit
 
     trees, labels, metric = wide_pool
     d12, d13 = 1.0, 2.0
@@ -324,7 +324,7 @@ def test_an_unsolvable_triple_is_marked_rather_than_crashing(wide_pool):
                               r1=trees[0], r2=trees[1], r3=trees[2],
                               dist=dist, qual=np.ones((3, 3)), metric=metric)
 
-    assert np.isnan(_out_of_plane(trees[3], triangle, metric))
+    assert np.isnan(_chart_misfit(trees[3], triangle, metric))
 
 
 def test_a_solvable_triple_reports_a_number(wide_pool):
@@ -363,3 +363,74 @@ def test_selection_terminates_although_the_score_is_not_monotone(wide_pool):
     chosen = t.select(tol=0.01)
     assert 0 < len(chosen) <= t.triples.shape[0]
     assert set(t.triples[chosen].ravel().tolist()) == set(range(len(labels)))
+
+
+# ---------------------------------------------------------------------------
+# The misfit criterion weighs triangle shape as well as flatness
+
+
+def _triangle_at(P1, P2, P3, r1, r2, r3, metric):
+    """An AnchorTriangle with chosen geometry, for testing the criterion."""
+    from hifuku.anchor_triangle import AnchorTriangle
+
+    pts = [np.asarray(P, dtype=float) for P in (P1, P2, P3)]
+    dist = np.array([[float(np.hypot(*(b - a))) for b in pts] for a in pts])
+    return AnchorTriangle(P1=pts[0], P2=pts[1], P3=pts[2],
+                          r1=r1, r2=r2, r3=r3,
+                          dist=dist, qual=np.ones((3, 3)), metric=metric)
+
+
+class TestChartMisfit:
+    """A gene anchors a chart, so its residual there is zero whatever the shape.
+
+    The criterion has to see the shape too, or a gene whose only anchoring
+    triangles are near-collinear stays on one of them when a well-formed chart
+    it does not anchor would serve it better.
+    """
+
+    def test_a_gene_on_a_chart_it_anchors_has_no_residual(self, wide_pool):
+        """The residual is zero, so the shape term is the whole score."""
+        from hifuku.anchor_triangle import barycentric
+        from hifuku.charts import _chart_misfit
+
+        trees, _labels, metric = wide_pool
+        tri = _triangle_at((0, 0), (1, 0), (0.5, 0.866),
+                           trees[0], trees[1], trees[2], metric)
+        s = [float(metric(trees[0], r)[0]) for r in (tri.r1, tri.r2, tri.r3)]
+        _lam, z = barycentric(s[0], s[1], s[2], tri)
+        assert abs(float(z)) == 0.0
+        # An equilateral chart is isotropic, so the score is near zero.
+        assert _chart_misfit(trees[0], tri, metric) < 0.15
+
+    def test_a_flat_triangle_costs_the_gene_that_anchors_it(self, wide_pool):
+        """Same gene, same zero residual, worse shape, higher score."""
+        from hifuku.charts import _chart_misfit
+
+        trees, _labels, metric = wide_pool
+        round_tri = _triangle_at((0, 0), (1, 0), (0.5, 0.866),
+                                 trees[0], trees[1], trees[2], metric)
+        flat_tri = _triangle_at((0, 0), (1, 0), (0.5, 0.02),
+                                trees[0], trees[1], trees[2], metric)
+        assert _chart_misfit(trees[0], flat_tri, metric) > \
+            _chart_misfit(trees[0], round_tri, metric)
+
+    def test_a_well_formed_chart_can_beat_a_flat_one_the_gene_anchors(self, wide_pool):
+        """The property the criterion exists for.
+
+        The gene anchors the flat chart and sits off the plane of the round one.
+        Its residual is zero on the flat chart and positive on the round one, so
+        flatness alone would always choose the flat chart.  Shape reverses it.
+        """
+        from hifuku.charts import _chart_misfit
+
+        trees, _labels, metric = wide_pool
+        flat_anchoring = _triangle_at((0, 0), (1, 0), (0.5, 0.001),
+                                      trees[0], trees[1], trees[2], metric)
+        round_other = _triangle_at((0, 0), (1, 0), (0.5, 0.866),
+                                   trees[1], trees[2], trees[3], metric)
+
+        flat_score = _chart_misfit(trees[0], flat_anchoring, metric)
+        round_score = _chart_misfit(trees[0], round_other, metric)
+        assert flat_score > round_score, (
+            f"a near-collinear chart the gene anchors ({flat_score:.4f}) must "
+            f"lose to a well-formed chart it does not ({round_score:.4f})")

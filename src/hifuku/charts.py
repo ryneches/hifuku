@@ -20,6 +20,7 @@ holds no device code.
 from __future__ import annotations
 
 import itertools
+import math
 from dataclasses import dataclass
 
 import numpy as np
@@ -142,8 +143,10 @@ class ChartTable:
     genes : list[str]
         The ``M`` gene labels.
     fit : numpy.ndarray
-        ``(M, T)`` out-of-plane residual of gene ``m`` on triple ``t``.  Small
-        is flat.  NaN where the triple is not a chart.
+        ``(M, T)`` misfit of gene ``m`` on triple ``t``, as a length in the
+        units of the metric: the out-of-plane residual and the anisotropy of
+        the triangle combined.  Small is good.  NaN where the triple is not a
+        chart.  See :func:`_chart_misfit`.
 
     Notes
     -----
@@ -371,7 +374,7 @@ def chart_table(trees, labels, metric, genes=None, gene_trees=None) -> ChartTabl
             continue
         triangle = _triangle_for(trees, D, B, a, b, c, metric)
         for row, tree in enumerate(gene_trees):
-            fit[row, column] = _out_of_plane(tree, triangle, metric)
+            fit[row, column] = _chart_misfit(tree, triangle, metric)
 
     return ChartTable(labels=labels, D=D, B=B, triples=triples, Q=Q,
                       genes=genes, fit=fit)
@@ -390,27 +393,59 @@ def _triangle_for(trees, D, B, a, b, c, metric) -> AnchorTriangle:
     )
 
 
-def _out_of_plane(tree, triangle, metric) -> float:
-    """How far a tree sits off the plane of one chart, or NaN if it cannot sit.
+def _chart_misfit(tree, triangle, metric) -> float:
+    """How poorly one chart serves one gene, or NaN if it cannot serve it.
 
-    The chart is a local Euclidean picture of a space that is not Euclidean.
-    A gene whose own tree lands far off the plane is being measured through a
-    frame that does not fit it.
+    Two things make a chart a poor frame for a gene, and the measure holds both
+    as lengths in the units of the metric, so their sum needs no weight.
+
+    The first is the out-of-plane residual ``z``.  The chart is a Euclidean
+    picture of a space that is not Euclidean, and a gene whose own tree lands
+    far off the plane is being measured through a frame that does not fit it.
+
+    The second is the shape of the triangle, which carries the ranking wherever
+    the residual is zero.  A gene that anchors a chart lies in the plane it
+    helps define, so its residual there is exactly zero, and with a covering set
+    of charts every gene anchors one.
+
+    This term reads the triangle alone, so it stays finite at an anchor's own
+    vertex.  The anchor covariance has eigenvalues that are variances, so their
+    square roots are the semi-axes of the anchor spread.  Their difference,
+
+        sqrt(lambda_max) - sqrt(lambda_min) = sqrt(lambda_max) (1 - sqrt(Q)),
+
+    is the anisotropy of the chart written as a length: zero for an equilateral
+    triangle, the whole semi-extent for collinear anchors, and proportional to
+    the chart throughout.  ``Q`` is the a-priori proxy for GDOP, and the major
+    semi-axis puts it in the units the residual already uses.
+
+    A gene whose anchoring triangles are all near-collinear therefore scores
+    worse on them than on a well-formed chart it does not anchor, and moves to
+    the chart that places it best.
+
+    The two combine as the length of their right-angled sum, so a chart is poor
+    when either part is large and good only when both are small.
 
     A finite triangle quality is not enough to guarantee a position.  A triple
     can embed in the plane and still leave the barycentric solve singular, when
     the three anchors are nearly collinear and the matrix the solve inverts
     loses rank.  Such a triple is not a chart, and NaN says so in the same way
     a triple with no quality does.
+
+    Ref: parkinson1996gdop.  Verified in
+    docs/theory/algebra/parkinson1996gdop-chart-anisotropy.py.
     """
-    from hifuku.anchor_triangle import barycentric
+    from hifuku.anchor_triangle import barycentric, triangle_quality
 
     s = [float(metric(tree, r)[0]) for r in (triangle.r1, triangle.r2, triangle.r3)]
     try:
         _lam, z = barycentric(s[0], s[1], s[2], triangle)
     except np.linalg.LinAlgError:
         return float("nan")
-    return abs(float(z))
+
+    _q, lam_min, lam_max = triangle_quality(triangle.P1, triangle.P2, triangle.P3)
+    anisotropy = math.sqrt(max(lam_max, 0.0)) - math.sqrt(max(lam_min, 0.0))
+    return float(math.hypot(abs(float(z)), anisotropy))
 
 
 def assign_genes(table: ChartTable, triples) -> list:
