@@ -62,6 +62,8 @@ nav:
     - Survey Driver: api/driver.md
     - Checkpoint Monitors: api/monitor.md
     - Offline Chart Analysis: api/analysis2d.md
+    - Chart Selection: api/charts.md
+    - Ordination: api/ordination.md
     - Survey IO: api/survey_io.md
   - Theory:
     - theory/index.md

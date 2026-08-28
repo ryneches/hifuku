@@ -10,6 +10,63 @@ describe only what is current.
 ## [Unreleased]
 
 ### Added
+- `hifuku.ordination`. `split_coordinates` writes each tree as a point whose ordinary
+  distance to another point is the tree distance, which makes `distances` exact rather
+  than an approximation and lets a whole cloud be handled without subsampling. The
+  coordinate width follows the number of distinct splits, which the taxon set bounds,
+  so it does not grow with the number of trees. `mds` recovers a configuration by the
+  classical construction, and `ScalingReport` carries the latent roots, the positive
+  and negative mass, and the residual. Ref: gower1966pcoa.
+- `faithfulness`, which scores an embedding against the distances it came from.
+  `trustworthiness` penalizes a point the map drew in from far away, weighted by its
+  true rank; `continuity` penalizes a true neighbor the map pushed away. A map that
+  moves nothing scores 1 and the worst possible map scores 0. `neighbor_rank` reports,
+  per point, the mean true rank of its map neighbors, so a reader sees where a map is
+  untrustworthy and not only how much. Ref: venna2001neighborhood.
+- `intrinsic_dimension`, the TWO-NN estimator. It uses only the first and second
+  neighbor distances, so it needs local uniformity only at the scale of the second
+  neighbor. Ref: facco2017twonn.
+- `project_landmarks`, which places a tree that is not in the cloud into an existing
+  embedding by distance-weighted interpolation, and `ordinate`, a convenience over
+  t-SNE behind a lazy import.
+- `hifuku.charts`. `chart_table` measures every triple a pool of anchors admits: the
+  pairwise graph, the quality of each triple, and how flat each gene sits on it.
+  Measurement needs no survey. `ChartTable.select` is one policy over that table, and
+  a caller may filter `Q`, read a `fit` row, or choose by eye instead. Triples are
+  stored canonically rather than as a dense tensor, which is six times redundant.
+- `smacof`, weighted multidimensional scaling by majorization, where a weight of zero
+  drops a pair. `ChartTable.reconstruction_error` re-embeds the pairs a candidate set
+  covers and scores the result against every pair, including the uncovered ones.
+  Ref: deleeuw2009smacof.
+- `hifuku charts`, which selects charts and writes the plan file `hifuku survey`
+  consumes, and `hifuku run`, which collapses the two with `--save-plan` to record the
+  selection. `SelectionParams` gives the selection thresholds the same generated flag
+  surface the survey parameters have.
+- `anchor_distances`, the pairwise graph over any number of anchors, and
+  `triple_quality`, which scores one triple of that graph.
+- `split_lengths`, the public form of the split-to-length map, with its ascending key
+  order stated as a contract.
+- Schema v3: an `/ordinations` group holding stored embeddings with their parameters
+  and faithfulness. `Survey.ordinations`, `Survey.ordination(label)` and
+  `Survey.add_ordination` read and write it. An empty collection is valid output.
+- `Survey.cloud_identity` and `Survey.cloud_digest`, which identify the points an
+  embedding's rows line up with.
+- `scikit-learn` in the `analysis` extra, imported lazily by `ordinate`.
+
+### Changed
+- `Survey.save` writes schema v3. `Survey.load` reads v2 and v3, and a v2 file loads
+  with an empty ordination collection.
+- Loading a survey checks each stored ordination against the cloud it was built for,
+  by point count and by a digest of the `(gene, chart, i, j)` identities, and raises
+  when either disagrees. Rows line up by position alone, so a survey that gained a
+  chart would otherwise return an embedding belonging to different trees.
+- Chart selection applies the quality and overlap thresholds
+  `AnchorTriangle.from_anchors` enforces, so a chart it chooses is one the survey
+  accepts.
+- `chart_table` records NaN for a triple that embeds in the plane but leaves the
+  barycentric solve singular, in the same way it records a triple with no quality.
+
+### Added
 - One survey driver (`driver.py`) for every engine. It owns the checkpoint cadence, the
   halt rule and the monitor. It queues the next chunk of work before it calls the
   monitor, so host work overlaps device work.

@@ -17,7 +17,14 @@ TaxonTable ──► read_tree ──► nj_tree ──► AnchorTriangle.from_a
                                                      │
                                               EliteArchive
                                                      │
-                                        elevation_map / z_fidelity_map
+                        ┌────────────────────────────┴───────────────┐
+                        │                                            │
+          elevation_map / z_fidelity_map              split_coordinates ──► distances
+                                                                     │
+                                                    mds / ordinate ──► faithfulness
+
+    chart_table ──► ChartTable.select ──► assign_genes ──► SurveyPlan
+    (before a survey)
 ```
 
 ## Modules
@@ -41,4 +48,6 @@ TaxonTable ──► read_tree ──► nj_tree ──► AnchorTriangle.from_a
 | [`hifuku.driver`](driver.md) | `run_survey`, `ArchiveResult` |
 | [`hifuku.monitor`](monitor.md) | `bind_monitor`, `Checkpoint` |
 | [`hifuku.analysis2d`](analysis2d.md) | `elevation_map`, `z_fidelity_map` |
-| [`hifuku.survey_io`](survey_io.md) | `SurveyPlan`, `SurveyRun`, `SurveyTask`, `Survey` |
+| [`hifuku.charts`](charts.md) | `ChartTable`, `chart_table`, `assign_genes`, `smacof` |
+| [`hifuku.ordination`](ordination.md) | `split_coordinates`, `distances`, `mds`, `faithfulness` |
+| [`hifuku.survey_io`](survey_io.md) | `SurveyPlan`, `SurveyRun`, `SurveyTask`, `Survey`, `Ordination` |
