@@ -54,6 +54,7 @@ analysis = [
 dev = [
     "pytest",
     "pytest-cov",
+    "pytest-xdist",
     "hypothesis",
     "packaging",
     "pandas",
@@ -81,6 +82,14 @@ packages = ["src/hifuku"]
 # console script, not only under `python -m pytest`.
 pythonpath = ["src", "."]
 testpaths = ["tests"]
+# Four workers, grouped by file.  The heavy fixtures run each engine to
+# discovery saturation, so they cost seconds and are module or class scoped;
+# "loadfile" keeps a file on one worker and builds each fixture once.  Measured
+# on 20 cores against one GPU: 168 s serial, 69 s at -n 4, 66 s at -n 8, 71 s at
+# -n auto.  The single GPU bounds the gain, so four workers take it.  Pass
+# "-n 0" for a serial run when reading interleaved output would be worse than
+# waiting.
+addopts = ["-n", "4", "--dist", "loadfile"]
 markers = [
     "slow: marks tests as slow (deselect with '-m \"not slow\"')",
 ]

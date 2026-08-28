@@ -63,7 +63,9 @@ def setup():
     alns = {g: load_alignment(str(_SYNTH / f"gene{g}.fasta"), tt)
             for g in ("A", "B", "C")}
     r1, r2, r3 = (nj_tree(alns[g], tt) for g in ("A", "B", "C"))
-    triangle = AnchorTriangle.from_anchors(r1, r2, r3)
+    # Pure branch length, so these comparisons describe one fixed chart scale
+    # rather than whatever the default weight happens to be.
+    triangle = AnchorTriangle.from_anchors(r1, r2, r3, w=0.0)
     return {"tt": tt, "aln": alns["A"], "r1": r1, "r2": r2, "r3": r3,
             "triangle": triangle, "model": jc69()}
 
