@@ -52,6 +52,8 @@ from hifuku.chain_tree import (
     branch_slide_device_2d,
     init_chain_trees_2d,
     nni_device_2d,
+    _select_graft_device,
+    _select_prune_device,
     spr_device_2d,
 )
 from hifuku.constants import (
@@ -398,25 +400,32 @@ def _compile_kernels(n_states: int):
                 if u_move < numba.float32(_SPR_THRESH):
                     u_prune, s0, s1 = _uniform_float(s0, s1)
                     u_graft, s0, s1 = _uniform_float(s0, s1)
-                    n_non_root = numba.int32(n_nodes) - numba.int32(1)
-                    prune_nd = numba.int32(numba.float32(n_non_root) * u_prune)
-                    if prune_nd >= n_non_root:
-                        prune_nd = n_non_root - numba.int32(1)
-                    graft_nd = numba.int32(numba.float32(n_non_root) * u_graft)
-                    if graft_nd >= n_non_root:
-                        graft_nd = n_non_root - numba.int32(1)
-                    spr_device_2d(
-                        m, prune_nd, graft_nd,
-                        parent, left_child, right_child, edge_len,
-                        node_order, node_order_pos, subtree_leaf_cnt,
-                        A, B1, B2, B3,
-                        ref_len_by_node_1, ref_len_by_node_2, ref_len_by_node_3,
-                        d_ref_hashes_1, d_ref_lengths_1,
-                        d_ref_hashes_2, d_ref_lengths_2,
-                        d_ref_hashes_3, d_ref_lengths_3,
-                        numba.int32(n_ref), numba.int32(n_leaves), numba.int32(n_nodes),
-                        leaf_global_idx,
-                    )
+                    # Select among the valid prunes and then among the graft
+                    # edges of what is left, as the host does.  Drawing a node
+                    # index and rejecting an invalid pair instead weights a
+                    # prune by the number of grafts it admits and leaves the
+                    # walker in place when the pair is dead.
+                    prune_nd = _select_prune_device(
+                        m, u_prune, parent, numba.int32(n_nodes))
+                    graft_nd = numba.int32(-1)
+                    if prune_nd >= numba.int32(0):
+                        graft_nd = _select_graft_device(
+                            m, u_graft, prune_nd, parent, numba.int32(n_nodes))
+                    if graft_nd >= numba.int32(0):
+                        spr_device_2d(
+                            m, prune_nd, graft_nd,
+                            parent, left_child, right_child, edge_len,
+                            node_order, node_order_pos, subtree_leaf_cnt,
+                            A, B1, B2, B3,
+                            ref_len_by_node_1, ref_len_by_node_2,
+                            ref_len_by_node_3,
+                            d_ref_hashes_1, d_ref_lengths_1,
+                            d_ref_hashes_2, d_ref_lengths_2,
+                            d_ref_hashes_3, d_ref_lengths_3,
+                            numba.int32(n_ref), numba.int32(n_leaves),
+                            numba.int32(n_nodes),
+                            leaf_global_idx,
+                        )
                     for kk in range(n_nodes - 1):
                         _recompute_p_mat_device(
                             m, numba.int32(kk), edge_len, P_mat,

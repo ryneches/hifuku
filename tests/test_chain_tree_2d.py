@@ -467,3 +467,112 @@ class TestChainTrees2DSPR:
         _launch_nni(self.ct, 0, u, True)
         _check_B_consistent(self.ct, "SPR+NNI")
         _check_A_consistent(self.ct, "SPR+NNI")
+
+
+# ---------------------------------------------------------------------------
+# SPR proposal selection
+
+
+def _draw_prunes(parent, n_nodes, us):
+    """Run ``_select_prune_device`` once per uniform draw."""
+    from numba import cuda
+    import numba
+    from hifuku.chain_tree import _select_prune_device
+
+    @cuda.jit
+    def _k(par, nn, u_arr, out):
+        i = cuda.grid(1)
+        if i < u_arr.size:
+            out[i] = _select_prune_device(0, u_arr[i], par, nn)
+
+    d_out = cuda.to_device(np.zeros(us.size, dtype=np.int32))
+    _k[(us.size + 127) // 128, 128](
+        cuda.to_device(parent), numba.int32(n_nodes), cuda.to_device(us), d_out)
+    return d_out.copy_to_host()
+
+
+def _draw_grafts(parent, n_nodes, prune, us):
+    """Run ``_select_graft_device`` once per uniform draw."""
+    from numba import cuda
+    import numba
+    from hifuku.chain_tree import _select_graft_device
+
+    @cuda.jit
+    def _k(par, nn, pr, u_arr, out):
+        i = cuda.grid(1)
+        if i < u_arr.size:
+            out[i] = _select_graft_device(0, u_arr[i], pr, par, nn)
+
+    d_out = cuda.to_device(np.zeros(us.size, dtype=np.int32))
+    _k[(us.size + 127) // 128, 128](
+        cuda.to_device(parent), numba.int32(n_nodes), numba.int32(prune),
+        cuda.to_device(us), d_out)
+    return d_out.copy_to_host()
+
+
+def _parent_row():
+    """The parent array of one chain, on the host."""
+    return _make_ct2d(M=1)[0].parent.copy_to_host()[:1]
+
+
+def _below(parent, v, ancestor):
+    k = parent[0, v]
+    while k != -1:
+        if k == ancestor:
+            return True
+        k = parent[0, k]
+    return False
+
+
+@pytest.mark.skipif(not _cuda_available(), reason="CUDA required")
+class TestSPRProposalSelection:
+    """The device draws the same proposal the host draws.
+
+    The host picks a prune uniformly from the valid ones, then a graft uniformly
+    from the edges of what is left.  The device used to draw a node index for
+    each and reject the pair when it was not a legal move, which weighted a
+    prune by the number of grafts it admits and wasted the rejected proposals.
+    On a 49-taxon marker that left 14.9 percent of pairs dead and pruned a
+    47-leaf subtree 42 times less often than the host prunes it.
+    """
+
+    def test_every_selected_prune_is_one_the_move_accepts(self):
+        parent = _parent_row()
+        n_nodes = parent.shape[1]
+        us = np.linspace(0.0, 1.0, 4096, endpoint=False).astype(np.float32)
+        sel = _draw_prunes(parent, n_nodes, us)
+
+        assert (sel >= 0).all(), "a binary tree always has a prunable edge"
+        for v in np.unique(sel):
+            p = parent[0, v]
+            assert p != -1, f"node {v} is the root"
+            assert parent[0, p] != -1, f"node {v} hangs from the root"
+
+    def test_the_prune_draw_is_uniform_over_the_valid_nodes(self):
+        parent = _parent_row()
+        n_nodes = parent.shape[1]
+        valid = [v for v in range(n_nodes)
+                 if parent[0, v] != -1 and parent[0, parent[0, v]] != -1]
+
+        us = np.linspace(0.0, 1.0, 40000, endpoint=False).astype(np.float32)
+        sel = _draw_prunes(parent, n_nodes, us)
+
+        assert set(np.unique(sel).tolist()) == set(valid)
+        share = np.bincount(sel, minlength=n_nodes)[valid] / sel.size
+        assert np.abs(share - 1.0 / len(valid)).max() < 1e-3
+
+    def test_every_selected_graft_is_one_the_move_accepts(self):
+        parent = _parent_row()
+        n_nodes = parent.shape[1]
+        us = np.linspace(0.0, 1.0, 2048, endpoint=False).astype(np.float32)
+
+        for prune in range(n_nodes):
+            p = parent[0, prune]
+            if p == -1 or parent[0, p] == -1:
+                continue
+            sel = _draw_grafts(parent, n_nodes, prune, us)
+            assert (sel >= 0).all()
+            for g in np.unique(sel):
+                assert parent[0, g] != -1
+                assert g != prune and g != p
+                assert not _below(parent, g, prune)

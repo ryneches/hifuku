@@ -462,6 +462,100 @@ def branch_scale_device_2d(
 
 
 @cuda.jit(device=True)
+def _is_below_device(m, node, ancestor, parent) -> bool:
+    """True when ``node`` lies in the subtree rooted at ``ancestor``."""
+    k = parent[m, node]
+    while k != numba.int32(-1):
+        if k == ancestor:
+            return True
+        k = parent[m, k]
+    return False
+
+
+@cuda.jit(device=True)
+def _prunable_device(m, v, parent) -> bool:
+    """True when ``v`` names an edge this representation can detach.
+
+    The node needs a parent, which excludes the root, and a grandparent.  A
+    node whose parent is the root cannot be detached without leaving the root
+    with one child, which the fixed-size rooted arrays have no way to hold.
+    Such a node also carries at most ``n_leaves - 2`` leaves, so this set sits
+    inside the host's valid-prune set rather than beside it.
+    """
+    p = parent[m, v]
+    if p == numba.int32(-1):
+        return False
+    return parent[m, p] != numba.int32(-1)
+
+
+@cuda.jit(device=True)
+def _select_prune_device(m, u, parent, n_nodes) -> numba.int32:
+    """Return the ``u``-th prunable node, drawn uniformly.  -1 when none is.
+
+    Two passes: one to count, one to reach the chosen index.  Selecting among
+    the valid nodes is what makes the draw uniform over them.  Drawing a node
+    index and rejecting an invalid one instead weights each prune by the number
+    of grafts it admits, which favors a small pruned subtree.
+    """
+    n_valid = numba.int32(0)
+    for v in range(n_nodes):
+        if _prunable_device(m, numba.int32(v), parent):
+            n_valid += numba.int32(1)
+    if n_valid == numba.int32(0):
+        return numba.int32(-1)
+    target = numba.int32(numba.float32(n_valid) * u)
+    if target >= n_valid:
+        target = n_valid - numba.int32(1)
+    seen = numba.int32(0)
+    for v in range(n_nodes):
+        if _prunable_device(m, numba.int32(v), parent):
+            if seen == target:
+                return numba.int32(v)
+            seen += numba.int32(1)
+    return numba.int32(-1)
+
+
+@cuda.jit(device=True)
+def _select_graft_device(m, u, prune_node, parent, n_nodes) -> numba.int32:
+    """Return the ``u``-th graft edge of the tree left after the prune.
+
+    An edge is available when its child is not the root, is neither the pruned
+    node nor its parent, and does not lie inside the pruned subtree.  These are
+    the conditions ``spr_device_2d`` tests, so every selection it returns is one
+    that move accepts.
+    """
+    prune_par = parent[m, prune_node]
+    n_valid = numba.int32(0)
+    for g in range(n_nodes):
+        gi = numba.int32(g)
+        if parent[m, gi] == numba.int32(-1):
+            continue
+        if gi == prune_node or gi == prune_par:
+            continue
+        if _is_below_device(m, gi, prune_node, parent):
+            continue
+        n_valid += numba.int32(1)
+    if n_valid == numba.int32(0):
+        return numba.int32(-1)
+    target = numba.int32(numba.float32(n_valid) * u)
+    if target >= n_valid:
+        target = n_valid - numba.int32(1)
+    seen = numba.int32(0)
+    for g in range(n_nodes):
+        gi = numba.int32(g)
+        if parent[m, gi] == numba.int32(-1):
+            continue
+        if gi == prune_node or gi == prune_par:
+            continue
+        if _is_below_device(m, gi, prune_node, parent):
+            continue
+        if seen == target:
+            return gi
+        seen += numba.int32(1)
+    return numba.int32(-1)
+
+
+@cuda.jit(device=True)
 def spr_device_2d(
     m: numba.int32,
     prune_node: numba.int32,
