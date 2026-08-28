@@ -5,6 +5,8 @@ and records every protocol call, so the driver's halt rule, its read accounting,
 and its call order are testable without a GPU and without an alignment.
 """
 import numpy as np
+
+from hifuku import constants
 import pytest
 
 from hifuku.backend import Capabilities, Stats
@@ -449,3 +451,79 @@ def test_the_default_monitor_shows_the_rates_once_they_exist(capsys):
     err = capsys.readouterr().err
     assert "coverage=" in err
     assert "precision=" in err
+
+
+# ---------------------------------------------------------------------------
+# The log-likelihood gate scales with the alignment
+
+
+class _Aln:
+    """The one attribute the gate reads from an alignment."""
+
+    def __init__(self, weights):
+        self.weights = np.asarray(weights)
+
+
+class _Ctx:
+    def __init__(self, weights):
+        self.alignment = _Aln(weights)
+
+
+class TestScaledGate:
+    """A fixed margin is a loose gate on a short alignment and a tight one on a
+    long alignment, so the default scales with the square root of the sites.
+
+    These build ArchiveParams directly.  The ``_params`` helper above pins a
+    fixed ``logl_margin`` for the other driver tests, which is the setting these
+    exist to compare against.
+
+    Ref: kishino1989logl equation 12, verified in
+    docs/theory/algebra/kishino1989logl-margin-scaling.py.
+    """
+
+    def test_the_margin_grows_as_the_square_root_of_the_sites(self):
+        from hifuku.driver import _floor
+
+        p = ArchiveParams()
+        margins = {n: -_floor(p, 0.0, n) for n in (100, 400, 1600)}
+        # Four times the sites is twice the margin.
+        assert margins[400] == pytest.approx(2 * margins[100])
+        assert margins[1600] == pytest.approx(2 * margins[400])
+
+    def test_the_default_reproduces_the_old_fixed_margin_at_400_sites(self):
+        from hifuku.driver import _floor
+
+        assert -_floor(ArchiveParams(), 0.0, 400) == pytest.approx(
+            constants.ARCHIVE_LOGL_MARGIN)
+
+    def test_an_explicit_margin_overrides_the_scaling(self):
+        from hifuku.driver import _floor
+
+        p = ArchiveParams(logl_margin=100.0)
+        assert -_floor(p, 0.0, 75) == pytest.approx(100.0)
+        assert -_floor(p, 0.0, 5000) == pytest.approx(100.0)
+
+    def test_a_floor_overrides_both(self):
+        from hifuku.driver import _floor
+
+        p = ArchiveParams(logl_margin_coeff=None, logl_floor=-500.0)
+        assert _floor(p, 0.0, 5000) == pytest.approx(-500.0)
+
+    def test_the_gate_turns_off_when_nothing_is_set(self):
+        from hifuku.driver import _floor
+
+        p = ArchiveParams(logl_margin_coeff=None)
+        assert _floor(p, 0.0, 5000) == float("-inf")
+
+    def test_the_site_count_comes_from_the_alignment(self):
+        from hifuku.driver import _site_count
+
+        assert _site_count(_Ctx([1, 1, 3])) == 5
+
+    def test_a_context_without_an_alignment_reports_one_site(self):
+        """The driver holds the context only to pass it on, so it tolerates one
+        that carries no alignment.  Tests drive scripted backends that evaluate
+        no likelihood, where no gate can bind."""
+        from hifuku.driver import _site_count
+
+        assert _site_count(None) == 1

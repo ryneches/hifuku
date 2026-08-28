@@ -17,7 +17,10 @@ def test_defaults_come_from_constants():
     assert p.checkpoint_every == constants.ARCHIVE_CHECKPOINT_EVERY
     assert p.n_walkers == constants.ARCHIVE_WALK_M
     assert p.walk_steps == constants.ARCHIVE_WALK_K
-    assert p.logl_margin == constants.ARCHIVE_LOGL_MARGIN
+    # The gate scales with the alignment by default, so the fixed margin is
+    # unset and the coefficient carries it.
+    assert p.logl_margin is None
+    assert p.logl_margin_coeff == constants.ARCHIVE_LOGL_MARGIN_COEFF
 
 
 def test_gpu_defaults_come_from_constants():

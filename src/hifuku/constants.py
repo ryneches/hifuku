@@ -114,8 +114,30 @@ ARCHIVE_WALK_K: int = 1
 # give the number of passes per checkpoint on either engine.
 ARCHIVE_CHECKPOINT_EVERY: int = 4096
 # Relative log-likelihood gate: a variation makes a niche only within this many
-# nats of the best tree found.
+# nats of the best tree found.  Set explicitly, this is a fixed number of nats
+# whatever the alignment.
 ARCHIVE_LOGL_MARGIN: float = 100.0
+# The default gate instead scales with the alignment, as this coefficient times
+# the square root of the site count.  A log-likelihood is a sum over sites, so a
+# fixed margin is a loose gate on a short alignment and a tight one on a long
+# alignment: over the ten NCLDV markers, 73 to 1128 patterns, a flat 100 nats
+# spans 2.1% of the total log-likelihood at one end and 0.15% at the other.
+#
+# The square root is the scale a difference of log-likelihoods varies on.
+# Kishino and Hasegawa estimate the variance of that difference as n times the
+# per-site variance of the log-likelihood ratio (their equation 12), so its
+# standard error grows as sqrt(n).  Their Table 1 bears this out: over seven
+# data sets spanning 232 to 5198 sites, the standard error divided by sqrt(n)
+# varies by 2.4x where the same error divided by n varies by 6.6x.
+#
+# The value is an exploration bound rather than a significance threshold.  It
+# reproduces the 100-nat default at a 400-site alignment, which makes the gate
+# about seven times the 95% half-width of their equation 13, so the survey can
+# cross the region between competing topologies instead of stopping at the edge
+# of the set it would report.
+# Ref: kishino1989logl.  Verified in
+# docs/theory/algebra/kishino1989logl-margin-scaling.py.
+ARCHIVE_LOGL_MARGIN_COEFF: float = 5.0
 
 # ---- Tree metric (normalized branch score) ----
 # Topology weight in [0, 1]: 0 = branch length (CBS), 1 = topology (RF).

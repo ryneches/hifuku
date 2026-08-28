@@ -29,6 +29,7 @@ implementation is a correctness requirement.
 """
 from __future__ import annotations
 
+import math
 import time
 import warnings
 from dataclasses import dataclass
@@ -87,16 +88,40 @@ def survey_converged(coverage_rate, precision_rate, coverage_eps, precision_eps)
     return coverage_rate <= coverage_eps and precision_rate <= precision_eps
 
 
-def _floor(params, best):
+def _site_count(ctx) -> int:
+    """Sites in the surveyed alignment, for the gate that scales with them.
+
+    The driver holds the context only to hand it to the backend, so it does not
+    require one that carries an alignment.  A context without one reports a
+    single site, which reduces the scaled gate to its coefficient.  Every
+    context a survey builds carries an alignment; the ones that do not belong to
+    tests driving a scripted backend, where no likelihood is evaluated and no
+    gate can bind.
+    """
+    weights = getattr(getattr(ctx, "alignment", None), "weights", None)
+    if weights is None:
+        return 1
+    return int(np.asarray(weights).sum())
+
+
+def _floor(params, best, n_sites):
     """The current log-likelihood gate floor.
 
-    An absolute floor is fixed.  A relative margin follows the best tree found.
-    With neither, the gate is off and the budget alone limits the survey.
+    An absolute floor is fixed.  ``logl_margin`` holds a fixed number of nats
+    below the best tree found.  Failing both, the margin scales with the
+    alignment, as ``logl_margin_coeff`` times the square root of ``n_sites``:
+    a log-likelihood is a sum over sites, so a fixed margin admits a wide
+    region of tree space for a short alignment and a narrow one for a long
+    alignment.  With none of the three, the gate is off and the budget alone
+    limits the survey.
     """
     if params.logl_floor is not None:
         return float(params.logl_floor)
     if params.logl_margin is not None:
         return float(best) - float(params.logl_margin)
+    coeff = getattr(params, "logl_margin_coeff", None)
+    if coeff is not None:
+        return float(best) - float(coeff) * math.sqrt(max(int(n_sites), 1))
     return float("-inf")
 
 
@@ -143,6 +168,10 @@ def run_survey(backend, ctx, params, *, monitor=None, task=None) -> ArchiveResul
     bound = bind_monitor(monitor, caps=backend.caps, n_checkpoints=n_checkpoints,
                          gate_window=params.gate_window)
 
+    # The gate scales with the alignment, so the site count is read once here
+    # rather than at every checkpoint.
+    n_sites = _site_count(ctx)
+
     handle = backend.prepare(ctx, params)
     backend.seed(handle)
     backend.sync()
@@ -159,7 +188,7 @@ def run_survey(backend, ctx, params, *, monitor=None, task=None) -> ArchiveResul
     started = time.perf_counter()
 
     if keys.size:
-        backend.submit_batch(handle, keys, per_checkpoint, _floor(params, stats.best))
+        backend.submit_batch(handle, keys, per_checkpoint, _floor(params, stats.best, n_sites))
 
         for cp in range(n_checkpoints):
             backend.sync()
@@ -194,7 +223,7 @@ def run_survey(backend, ctx, params, *, monitor=None, task=None) -> ArchiveResul
             more = (cp + 1 < n_checkpoints) and not halting and keys.size > 0
             if more:
                 backend.submit_batch(handle, keys, per_checkpoint,
-                                     _floor(params, stats.best))
+                                     _floor(params, stats.best, n_sites))
 
             if bound is not None:
                 bound(Checkpoint(

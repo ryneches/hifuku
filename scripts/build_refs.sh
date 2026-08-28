@@ -82,6 +82,9 @@ KEYS=(
   venna2001neighborhood
   facco2017twonn
   deleeuw2009smacof
+  kishino1989logl
+  shimodaira1999logl
+  shimodaira2002au-test.pdf
 )
 
 declare -A DOI=(
@@ -137,6 +140,9 @@ declare -A DOI=(
   [venna2001neighborhood]="10.1007/3-540-44668-0_68"
   [facco2017twonn]="10.1038/s41598-017-11873-y"
   [deleeuw2009smacof]="10.18637/jss.v031.i03"
+  [kishino1989logl]="10.1007/BF02100115"
+  [shimodaira1999logl]="10.1093/oxfordjournals.molbev.a026201"
+  [shimodaira2002au-test]="10.1080/10635150290069913"
 )
 
 TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT

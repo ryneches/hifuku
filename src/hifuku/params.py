@@ -29,6 +29,7 @@ from hifuku.constants import (
     ARCHIVE_GATE_WINDOW,
     ARCHIVE_GPU_EXTENT,
     ARCHIVE_LOGL_MARGIN,
+    ARCHIVE_LOGL_MARGIN_COEFF,
     ARCHIVE_N_ITERS,
     ARCHIVE_PRECISION_EPS,
     ARCHIVE_WALK_K,
@@ -108,8 +109,12 @@ class ArchiveParams:
     sigma_slide, scale_width : float
         Proposal widths for the branch moves.
     logl_margin : float, optional
-        Relative log-likelihood gate in nats below the best tree found.  Pass
-        None for a survey that only the budget limits.
+        Relative log-likelihood gate as a fixed number of nats below the best
+        tree found.  None leaves the gate to ``logl_margin_coeff``.
+    logl_margin_coeff : float, optional
+        Relative log-likelihood gate as this coefficient times the square root
+        of the site count, used when ``logl_margin`` is None.  None as well
+        turns the gate off and leaves the budget as the only limit.
     logl_floor : float, optional
         Absolute log-likelihood gate.  Not permitted together with
         ``logl_margin``.
@@ -137,7 +142,8 @@ class ArchiveParams:
     seed: int = 0
     sigma_slide: float = DEFAULT_SIGMA_SLIDE
     scale_width: float = DEFAULT_SCALE_WIDTH
-    logl_margin: float | None = ARCHIVE_LOGL_MARGIN
+    logl_margin: float | None = None
+    logl_margin_coeff: float | None = ARCHIVE_LOGL_MARGIN_COEFF
     logl_floor: float | None = None
     converge: bool = True
     force_full_run: bool = False
