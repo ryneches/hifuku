@@ -36,7 +36,11 @@ CHARTS = [
               genes=["rnapol1"]),
 ]
 
-PARAMS = dict(model="lg", cell=0.02, n_iters=2_500_000, seed=0, w=0.5)
+MODEL = "lg"
+METRIC_W = 0.5
+# Every value that controls the survey, in one mapping.  A field the mapping
+# does not name keeps the default the backend and constants.py supply.
+PARAMS = dict(cell=0.02, n_iters=2_500_000, seed=0)
 
 
 def main():
@@ -49,14 +53,15 @@ def main():
 
     plan = SurveyPlan(
         sequence_alignments={m: str(CORE / f"{m}.faa") for m in MARKERS},
-        charts=CHARTS, **PARAMS,
+        charts=CHARTS, model=MODEL, w=METRIC_W, params=PARAMS,
+        description="NCLDV core markers, the ordination cloud",
     )
     n_surveys = sum(len(c.genes) for c in CHARTS)
     print(f"surveying {n_surveys} genes on {len(CHARTS)} charts "
-          f"(model={PARAMS['model']}, cell={PARAMS['cell']}) ...")
+          f"(model={MODEL}, cell={PARAMS['cell']}) ...")
 
     t0 = time.perf_counter()
-    survey = Survey.run(plan, device="cuda")
+    survey = Survey.run(plan, device="cuda", monitor=None)
     minutes = (time.perf_counter() - t0) / 60.0
     survey.save(OUT, device="cuda")
 
