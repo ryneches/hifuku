@@ -1,20 +1,26 @@
 import marimo
 
-__generated_with = "0.23.15"
+__generated_with = "0.24.0"
 app = marimo.App(width="medium")
 
 
 @app.cell
-def _():
-
+def imports():
     import marimo as mo
     import time
+    import warnings
     from pathlib import Path
 
     import numpy as np
     import matplotlib.pyplot as plt
 
-    from hifuku.metric import CBSMetric
+    from scipy.spatial.distance import squareform
+    from scipy.sparse import csr_matrix
+    from scipy.sparse.csgraph import connected_components
+
+    from hifuku.ordination import (
+        distances, faithfulness, intrinsic_dimension, mds, split_coordinates,
+    )
     from hifuku.survey_io import Survey
 
     # use Lato (matches the poster) for every figure in this notebook
@@ -26,28 +32,43 @@ def _():
             except Exception:
                 pass
     plt.rcParams["font.family"] = "Lato"
-
-    return CBSMetric, Path, Survey, mo, np, plt, time
+    return (
+        Path,
+        Survey,
+        connected_components,
+        csr_matrix,
+        distances,
+        faithfulness,
+        intrinsic_dimension,
+        mds,
+        mo,
+        np,
+        plt,
+        split_coordinates,
+        squareform,
+        time,
+        warnings,
+    )
 
 
 @app.cell
 def _(mo):
     mo.md(r"""
-    # A cartographic projection of tree space
+    # Projecting tree space onto a plane
 
     A phylogenetic survey fills a two-dimensional chart with trees, one per niche, but tree
-    space is not two-dimensional.  Projecting it onto a plane must distort something.  This
-    notebook asks what a single shared map can and cannot preserve.
+    space is not two-dimensional.  Any projection onto a plane must distort something.  This
+    notebook measures what one shared projection preserves and what it does not.
 
-    The goal is topological, not metric.  Nearby trees on the map should be genuine
-    neighbors in tree space, and genuine neighbors should stay close.  Where the map must
-    distort scale or area we measure that distortion and draw it, the way a map projection
-    draws a graticule, rather than hide it.  The one thing a map may not do is stack
-    unrelated trees on the same spot, which would invent agreement between separate results.
+    The objective is topological rather than metric.  Trees close together on the plane
+    should be neighbors in tree space, and neighbors in tree space should stay close on the
+    plane.  Where the projection distorts scale or area, the distortion is measured and
+    plotted rather than left implicit.  The one error it may not make is placing unrelated
+    trees at the same position, which would present separate results as though they agreed.
 
-    This is the last of three steps.  `chart-selection.py` chooses the anchor charts,
-    `illumination.py` surveys each gene on its chart, and here we assemble those surveys
-    into one map of the ten NCLDV marker genes and test how faithful it is.
+    This is the third of three steps.  `chart-selection.py` chooses the anchor charts,
+    `illumination.py` surveys each gene on its chart, and this notebook assembles those
+    surveys into one projection of the ten NCLDV marker genes and measures its fidelity.
     """)
     return
 
@@ -55,7 +76,7 @@ def _(mo):
 @app.cell(hide_code=True)
 def _(mo):
     mo.md(r"""
-    ## The metric is flat by construction
+    ## The metric is Euclidean by construction
 
     One property of the distance matters before any measurement.  The metric is
     $d^2=(1-w)\,\mathrm{CBS}^2/C_{ref}+w\,\mathrm{RF}/R_{ref}$.  Its branch-score term
@@ -63,11 +84,12 @@ def _(mo):
     branch-length vectors, and Robinson-Foulds is the Hamming distance on split-indicator
     vectors, $\sum_s(x_{is}-x_{js})^2$ for binary $x$, which is also squared Euclidean.  A
     non-negative sum of squared Euclidean distances is squared Euclidean, so $d^2$ is of
-    negative type for *any* set of trees (checked in `docs/theory/algebra/`).
+    negative type for *any* set of trees (verified in `docs/theory/algebra/`).
 
-    Classical MDS of these distances therefore can never carry non-Euclidean mass.  When a
-    spectrum below reads zero there, it confirms the metric, not the data.  What a cloud of
-    trees can still have is dimension, and that is what the tools below measure.
+    Classical scaling of these distances therefore cannot return negative eigenvalues above
+    rounding error.  A spectrum that reads zero there confirms the metric and says nothing
+    about the data.  What a set of trees can still have is dimension, and that is what the
+    estimators below measure.
     """)
     return
 
@@ -78,55 +100,48 @@ def _(mo):
     ## Measuring a projection
 
     Two questions recur, both answered from a matrix of pairwise tree distances: how
-    many dimensions the cloud really occupies, and how faithfully a given 2D map
-    preserves neighborhoods.
+    many dimensions the cloud occupies, and how faithfully a given two-dimensional
+    projection preserves neighborhoods.
 
     **Intrinsic dimension (two-NN).**  The estimator of Facco et al. reads the
     dimension from the ratio $\mu_i = r_{i2}/r_{i1}$ of each point's two nearest
-    distances.  For a locally uniform $d$-dimensional cloud, $\mu$ has the CDF
-    $F(\mu)=1-\mu^{-d}$, so $d$ is the slope of $-\log(1-F)$ against $\log\mu$.  It uses
+    distances.  For a locally uniform $d$-dimensional sample, $\mu$ has the CDF
+    $F(\mu)=1-\mu^{-d}$, so $d$ is the slope of $-\log(1-F)$ against $\log\mu$.  It requires
     no embedding and no choice of neighborhood size.
 
     **Isomap residual variance.**  Take shortest-path distances on a neighbor graph,
     embed them in $d$ dimensions, and report $1-r^2$ between geodesic and embedded
-    distances.  The dimension at which this stops falling is the manifold dimension.
-    See [scikit-learn Isomap](https://scikit-learn.org/stable/modules/manifold.html#isomap).
+    distances.  The dimension at which this stops falling estimates the manifold
+    dimension.  See [scikit-learn Isomap](https://scikit-learn.org/stable/modules/manifold.html#isomap).
 
     **Trustworthiness and continuity.**  For a neighborhood size $k$, trustworthiness
-    $T(k)\in[0,1]$ penalizes trees that sit close on the map but far in tree space
+    $T(k)\in[0,1]$ penalizes trees that sit close on the plane but far apart in tree space
     (false neighbors); continuity penalizes the reverse (missed neighbors).  See
     [sklearn.manifold.trustworthiness](https://scikit-learn.org/stable/modules/generated/sklearn.manifold.trustworthiness.html).
 
-    The two scalars average over the whole map.  To see *where* it distorts, we keep a
-    per-point field: the mean tree-space rank of the $k$ neighbors the map assigns a
-    tree.  A faithful map returns about $(k{+}1)/2$; a large rank marks a fold that
-    pulls distant trees together.
+    Those two scalars average over the whole projection.  To locate the distortion rather
+    than summarize it, we also retain a per-point value, the neighbor rank: the mean
+    tree-space rank of the $k$ neighbors the projection assigns a tree.  A faithful
+    projection returns about $(k{+}1)/2$; a large value marks a region where distant trees
+    have been placed together.
     """)
     return
 
 
 @app.cell
-def _(np):
-
-    # Shared measurement functions, each taking a precomputed distance matrix D.
-    def mds_spectrum(D):
-        _N = len(D); _J = np.eye(_N) - 1.0 / _N
-        _B = -0.5 * _J @ (D ** 2) @ _J; _B = 0.5 * (_B + _B.T)
-        _eig = np.sort(np.linalg.eigvalsh(_B))[::-1]
-        _pos = np.clip(_eig, 0, None)
-        return _eig, np.cumsum(_pos) / _pos.sum()
-
-    def two_nn_dim(D):
-        _srt = np.sort(D, axis=1)
-        _r1, _r2 = _srt[:, 1], _srt[:, 2]
-        _ok = _r1 > 0
-        _mu = np.sort(_r2[_ok] / _r1[_ok])
-        _Nm = len(_mu); _F = (np.arange(_Nm) + 1.0) / _Nm
-        _keep = (_F < 0.9) & (_mu > 1.0)
-        _x = np.log(_mu[_keep]); _y = -np.log(1.0 - _F[_keep])
-        return float((_x @ _y) / (_x @ _x))
-
+def spectrum_helpers(np):
+    # Isomap diagnostics, which hifuku.ordination does not provide.  Dimension,
+    # trustworthiness, continuity and neighbor rank all come from the package, so
+    # they are not repeated here: a second copy of an estimator is a second thing to
+    # keep correct, and this cell previously held one that filtered the ratios
+    # before forming their cumulative distribution, which biases the fit low.
     def geodesic_matrix(D, k=12):
+        """Shortest-path distances on the k-nearest-neighbor graph of ``D``.
+
+        A graph that falls into several components leaves infinite entries.  They
+        are replaced by half again the largest finite distance, which keeps the
+        embedding finite and marks the pairs the graph cannot reach.
+        """
         from scipy.sparse.csgraph import shortest_path
         from scipy.sparse import csr_matrix
         _N = len(D); _knn = np.zeros_like(D)
@@ -138,7 +153,13 @@ def _(np):
             _g = _g.copy(); _g[~np.isfinite(_g)] = _g[np.isfinite(_g)].max() * 1.5
         return _g
 
+
     def isomap_residual_variance(D, dmax=8, k=12):
+        """``1 - r^2`` between geodesic and embedded distances, for 1 to ``dmax``.
+
+        The dimension at which the sequence stops falling estimates the dimension
+        of the manifold the geodesics describe.
+        """
         _g = geodesic_matrix(D, k)
         _N = len(_g); _J = np.eye(_N) - 1.0 / _N
         _B = -0.5 * _J @ (_g ** 2) @ _J; _B = 0.5 * (_B + _B.T)
@@ -151,54 +172,41 @@ def _(np):
             _out.append(1.0 - np.corrcoef(_gf, _Dx)[0, 1] ** 2)
         return np.array(_out)
 
+
     def isomap_2d(D, n_neighbors=12):
+        """The two-dimensional Isomap embedding of a precomputed distance matrix."""
         from sklearn.manifold import Isomap
         return Isomap(n_neighbors=n_neighbors, n_components=2,
                       metric="precomputed").fit_transform(D)
 
-    def overlay_fields(D, X2d, k=15):
-        from sklearn.manifold import trustworthiness
-        _Dx = np.sqrt(((X2d[:, None] - X2d[None]) ** 2).sum(-1))
-        _rk_hi = np.argsort(np.argsort(D, axis=1), axis=1)
-        _rk_lo = np.argsort(np.argsort(_Dx, axis=1), axis=1)
-        _nn_hi = np.argsort(D, axis=1)[:, 1:k + 1]
-        _nn_lo = np.argsort(_Dx, axis=1)[:, 1:k + 1]
-        _N = len(D)
-        _shadow = np.array([_rk_hi[_i, _nn_lo[_i]].mean() for _i in range(_N)])
-        _tear = np.array([_rk_lo[_i, _nn_hi[_i]].mean() for _i in range(_N)])
-        _norm = 2.0 / (_N * k * (2 * _N - 3 * k - 1))
-        _cont = 1.0 - _norm * sum(int(_rk_lo[_i, j]) - k
-                                  for _i in range(_N) for j in _nn_hi[_i] if _rk_lo[_i, j] > k)
-        return {"X2d": X2d, "shadow": _shadow, "tear": _tear, "ideal_rank": (k + 1) / 2.0,
-                "trust": float(trustworthiness(D, X2d, n_neighbors=k, metric="precomputed")),
-                "cont": float(_cont)}
 
-
-    return (
-        isomap_2d,
-        isomap_residual_variance,
-        mds_spectrum,
-        overlay_fields,
-        two_nn_dim,
-    )
+    return isomap_2d, isomap_residual_variance
 
 
 @app.cell(hide_code=True)
 def _(mo):
     mo.md(r"""
-    ## Do the measurements work?
+    ## Validation on data of known dimension
 
-    Before trusting these tools on trees, run them on data of known dimension.  A swiss
-    roll is a two-dimensional sheet curled through three-space; a Gaussian sample in
-    five dimensions is genuinely five-dimensional.  A sound estimator returns two and
-    five, and a sound shadowing field stays small for the sheet but grows for the blob,
-    which cannot lie flat in a plane.
+    Before applying these estimators to trees, they are run on data whose dimension is
+    known.  A swiss roll is a two-dimensional sheet embedded in three dimensions; a Gaussian
+    sample in five dimensions is five-dimensional.  A correct estimator returns two and five
+    respectively.  Neighbor rank should then order the two the same way, staying lower for
+    the sheet, which a plane distorts but can lay out, than for the Gaussian sample, which
+    it cannot.
     """)
     return
 
 
 @app.cell
-def _(isomap_2d, isomap_residual_variance, mo, np, overlay_fields, two_nn_dim):
+def validate_on_swiss_roll(
+    faithfulness,
+    intrinsic_dimension,
+    isomap_2d,
+    isomap_residual_variance,
+    mo,
+    np,
+):
 
     from sklearn.datasets import make_swiss_roll
 
@@ -210,22 +218,31 @@ def _(isomap_2d, isomap_residual_variance, mo, np, overlay_fields, two_nn_dim):
     _Dg = np.sqrt(((_Xg[:, None] - _Xg[None]) ** 2).sum(-1))
 
     syn_rows = []
+    syn_ideal = None
     for _name, _D, _expect in [("swiss roll (2-manifold in R^3)", _Dsr, "2"),
-                               ("5-D Gaussian blob", _Dg, "5")]:
+                               ("5-D Gaussian sample", _Dg, "5")]:
         _rv = isomap_residual_variance(_D)
-        _ov = overlay_fields(_D, isomap_2d(_D), 15)
-        syn_rows.append((_name, _expect, two_nn_dim(_D), _rv[1], _ov["trust"], _ov["shadow"].mean()))
+        _f = faithfulness(_D, isomap_2d(_D), k=15)
+        syn_ideal = _f.ideal_rank
+        syn_rows.append((_name, _expect, intrinsic_dimension(_D), _rv[1],
+                         _f.trustworthiness, float(_f.neighbor_rank.mean())))
 
     mo.md(
-        "The same estimators on data with known structure.  Neighbor rank counts position "
-        "in the true nearest-neighbor ordering (ideal 8 for k=15)." + chr(10) + chr(10)
-        + "| dataset | true dim | two-NN dim | Isomap R(2) | trustworthiness | mean shadow rank |"
+        "The same estimators on data of known structure.  Neighbor rank is a position in "
+        "the true nearest-neighbor ordering, and a faithful embedding returns %.1f at "
+        "k = 15." % syn_ideal + chr(10) + chr(10)
+        + "| dataset | true dim | two-NN dim | Isomap R(2) | trustworthiness | mean neighbor rank |"
         + chr(10) + "|---|---|---|---|---|---|" + chr(10)
         + chr(10).join("| %s | %s | %.2f | %.3f | %.3f | %.0f |" % r for r in syn_rows) + chr(10) + chr(10)
-        + "The two-NN dimension recovers 2 versus 5 cleanly.  The 5-D blob cannot fit the "
-        "plane, so its shadow rank and residual variance run far higher: the detectors work."
+        + "The two-NN estimate separates the two cases, returning %.2f for the sheet and "
+        "%.2f for the Gaussian sample against true dimensions of 2 and 5; the estimator "
+        "runs slightly high on the Gaussian sample, as it does on a finite sample of any "
+        "dimension.  Neither embedding reaches the ideal neighbor rank of %.1f, because "
+        "a plane cannot hold either sheet or sample without distortion, but the sheet "
+        "costs %.0f against %.0f for the sample, and the residual variance orders them "
+        "the same way."
+        % (syn_rows[0][2], syn_rows[1][2], syn_ideal, syn_rows[0][5], syn_rows[1][5])
     )
-
     return
 
 
@@ -234,17 +251,18 @@ def _(mo):
     mo.md(r"""
     ## The marker cloud
 
-    The object to map: ten nucleocytoplasmic large DNA virus marker genes, each surveyed on
-    a good anchor chart and restricted to the 49 taxa they share.  The union of their elite
-    trees is the cloud, read back from the cached survey rather than recomputed.
+    The object to project: ten nucleocytoplasmic large DNA virus marker genes, each surveyed
+    on an anchor chart that passes the quality thresholds, and restricted to the 49 taxa the
+    alignments share.  The union of their elite trees is the cloud, read from the stored
+    survey rather than recomputed.
     """)
     return
 
 
 @app.cell
-def _(Path, Survey, mo):
+def load_marker_cloud(Path, Survey, mo):
 
-    nc_path = Path("notebooks/data/ncldv_markers/core/ncldv_ordination.h5")
+    nc_path = Path("notebooks/data/ncldv_markers/core/ncldv_illumination.h5")
     nc_survey = Survey.load(nc_path)
     nc_cloud = nc_survey.cloud()
 
@@ -255,73 +273,133 @@ def _(Path, Survey, mo):
             _rows.append("| %s | %s | %d | %.0f |" % (
                 _g, "+".join(_c.anchors), _a.n_filled, _a.best_logL()))
     mo.md(
-        "Loaded from `%s`.  Ten surveys on four charts; the union is the marker cloud: "
-        "**%d** elite trees." % (nc_path.name, len(nc_cloud)) + chr(10) + chr(10)
+        "Loaded from `%s`.  %d surveys on %d charts, each gene on the chart that places "
+        "it best; the union of their elites is the marker cloud, **%d** trees."
+        % (nc_path.name, len(_rows), len(nc_survey.charts), len(nc_cloud)) + chr(10) + chr(10)
         + "| gene | chart | niches | best logL |" + chr(10)
         + "|---|---|---|---|" + chr(10) + chr(10).join(_rows)
     )
-
     return nc_cloud, nc_survey
 
 
 @app.cell
-def _(CBSMetric, mo, nc_cloud, nc_survey, np, time):
+def cloud_distances(
+    distances,
+    mo,
+    nc_cloud,
+    nc_survey,
+    np,
+    split_coordinates,
+    time,
+):
 
-    from hifuku.metric.splits import _split_lengths
-    from scipy.spatial.distance import pdist, squareform
+    from scipy.spatial.distance import pdist
 
     nc_sub = list(nc_cloud)
-    nc_sub_trees = [_q.tree for _q in nc_sub]
-    nc_sub_gene = np.array([_q.gene for _q in nc_sub])
-    nc_metric = CBSMetric.for_anchors([_a.nj_tree for _a in nc_survey.alignments], w=0.5)
+    nc_sub_trees = [_pt.tree for _pt in nc_sub]
+    nc_sub_gene = np.array([_pt.gene for _pt in nc_sub])
+    nc_metric = nc_survey.metric
 
-    _all = sorted({_sk for _tr in nc_sub_trees for _sk in _split_lengths(_tr)})
-    _idx = {_s: _n for _n, _s in enumerate(_all)}
-    _bl = np.zeros((len(nc_sub_trees), len(_all)))
-    _sp = np.zeros((len(nc_sub_trees), len(_all)))
-    for _rr, _tr in enumerate(nc_sub_trees):
-        for _sk, _Lv in _split_lengths(_tr).items():
-            _bl[_rr, _idx[_sk]] = _Lv
-            _sp[_rr, _idx[_sk]] = 1.0
-    _coords = np.hstack([np.sqrt(0.5 / nc_metric.c_ref) * _bl, np.sqrt(0.5 / nc_metric.r_ref) * _sp])
     _t0 = time.perf_counter()
-    D_ncldv = squareform(pdist(_coords))
+    nc_coords = split_coordinates(nc_sub_trees, nc_metric)
+    D_ncldv = distances(nc_sub_trees, nc_metric)
     D_ncldv_secs = time.perf_counter() - _t0
 
     _rng = np.random.default_rng(0)
-    _ii = _rng.integers(0, len(nc_sub_trees), 200); _jj = _rng.integers(0, len(nc_sub_trees), 200)
-    _maxerr = max(abs(D_ncldv[_p, _r2] - nc_metric(nc_sub_trees[_p], nc_sub_trees[_r2])[0])
-                  for _p, _r2 in zip(_ii, _jj))
-    _counts = {str(_kk): int(_vv) for _kk, _vv in zip(*np.unique(nc_sub_gene, return_counts=True))}
+    _ii = _rng.integers(0, len(nc_sub_trees), 200)
+    _jj = _rng.integers(0, len(nc_sub_trees), 200)
+    _maxerr = max(abs(D_ncldv[_a, _b] - nc_metric(nc_sub_trees[_a], nc_sub_trees[_b])[0])
+                  for _a, _b in zip(_ii, _jj))
+    _counts = {str(_k): int(_v) for _k, _v in zip(*np.unique(nc_sub_gene, return_counts=True))}
+    _n_surveys = sum(len(_c.surveys) for _c in nc_survey.charts)
     mo.md(
-        "The complete cloud: **%d** elite trees (every niche of the ten surveys), per gene %s."
-        % (len(nc_sub_trees), _counts) + chr(10) + chr(10)
-        + "Because $d^2$ is squared Euclidean, the %d x %d matrix is an exact Euclidean distance on "
-        "the %d-dimensional split-coordinate embedding, built in **%.1f s** (no subsampling needed)."
-        % (len(nc_sub_trees), len(nc_sub_trees), _coords.shape[1], D_ncldv_secs) + chr(10) + chr(10)
+        "The complete cloud: **%d** elite trees (every niche of the %d surveys), per gene %s."
+        % (len(nc_sub_trees), _n_surveys, _counts) + chr(10) + chr(10)
+        + "`split_coordinates` writes each tree as a point whose ordinary distance to another "
+        "point is the tree distance, because $d^2$ is squared Euclidean.  The %d x %d matrix is "
+        "therefore exact rather than approximate, built from a %d-column embedding in **%.1f s**, "
+        "and no subsampling is needed."
+        % (len(nc_sub_trees), len(nc_sub_trees), nc_coords.shape[1], D_ncldv_secs)
+        + chr(10) + chr(10)
+        + "The metric comes from `nc_survey.metric`, the normalization the survey itself "
+        "determined (w=%g, c_ref=%.3f, r_ref=%.3f), so the map is scored under the metric the "
+        "charts were built with."
+        % (nc_metric.w, nc_metric.c_ref, nc_metric.r_ref) + chr(10) + chr(10)
         + "Agreement with the metric on 200 sampled pairs: max error **%.1e**.  Distances span "
         "%.3f to %.3f." % (_maxerr, float(D_ncldv[D_ncldv > 0].min()), float(D_ncldv.max()))
     )
-
-    return D_ncldv, nc_metric, nc_sub, nc_sub_gene, nc_sub_trees, pdist
+    return (
+        D_ncldv,
+        nc_coords,
+        nc_metric,
+        nc_sub,
+        nc_sub_gene,
+        nc_sub_trees,
+        pdist,
+    )
 
 
 @app.cell
-def _(
+def cloud_dimension(
     D_ncldv,
+    connected_components,
+    csr_matrix,
+    intrinsic_dimension,
     isomap_residual_variance,
-    mds_spectrum,
+    mds,
     mo,
     nc_sub_gene,
     np,
     plt,
-    two_nn_dim,
 ):
 
-    nc_eig, nc_id_cum = mds_spectrum(D_ncldv)
-    nc_twonn = two_nn_dim(D_ncldv)
-    nc_id_resvar = isomap_residual_variance(D_ncldv)
-    nc_id_negmass = float(np.abs(np.clip(nc_eig, None, 0).sum()) / np.abs(nc_eig).sum())
+
+    # Neighbors per point, for every graph-based method below.
+    nc_knn_k = 12
+
+    _X2, nc_scaling = mds(D_ncldv, dim=2, report=True)
+    nc_eig = nc_scaling.eigenvalues
+    _pos = np.clip(nc_eig, 0, None)
+    nc_id_cum = np.cumsum(_pos) / _pos.sum()
+    nc_twonn = intrinsic_dimension(D_ncldv)
+    nc_id_resvar = isomap_residual_variance(D_ncldv, k=nc_knn_k)
+    nc_id_negmass = nc_scaling.negative_mass / max(
+        nc_scaling.positive_mass + nc_scaling.negative_mass, np.finfo(float).tiny)
+
+    # Connectivity of the neighbor graph.  Isomap builds its geodesics on this
+    # graph, so its connectivity bounds what a geodesic method can measure.
+    _order = np.argsort(D_ncldv, axis=1)
+
+    def _knn_components(k):
+        _g = np.zeros_like(D_ncldv)
+        _nb = _order[:, 1:k + 1]
+        _rows = np.repeat(np.arange(len(D_ncldv)), k)
+        _g[_rows, _nb.ravel()] = D_ncldv[_rows, _nb.ravel()]
+        return connected_components(csr_matrix(np.maximum(_g, _g.T)), directed=False)
+
+    nc_components, _labels = _knn_components(nc_knn_k)
+    nc_component_sizes = np.sort(np.bincount(_labels))[::-1]
+
+    # What each component is made of, largest first.
+    nc_component_makeup = []
+    for _c in np.argsort(np.bincount(_labels))[::-1]:
+        _m = _labels == _c
+        _g2, _ct = np.unique(nc_sub_gene[_m], return_counts=True)
+        _o = np.argsort(_ct)[::-1]
+        nc_component_makeup.append((int(_m.sum()),
+                                    ", ".join(f"{_g2[_i]} {_ct[_i]}" for _i in _o)))
+
+    # Components each gene is spread over, and the genes sharing a component.
+    nc_gene_fragments = {_gn: int(len(set(_labels[nc_sub_gene == _gn].tolist())))
+                         for _gn in sorted(set(nc_sub_gene.tolist()))}
+    nc_most_split = max(nc_gene_fragments, key=nc_gene_fragments.get)
+
+    # The smallest neighborhood that joins the cloud into one piece.
+    nc_knn_connected = None
+    for _k in (25, 50, 100, 200, 300, 400, 500, 700, 1000):
+        if _knn_components(_k)[0] == 1:
+            nc_knn_connected = _k
+            break
 
     # Is the cloud clustered by gene?
     _kk = 10
@@ -332,6 +410,7 @@ def _(
     _gi, _gj = nc_sub_gene[_iu[0]], nc_sub_gene[_iu[1]]
     nc_within = float(np.median(D_ncldv[_iu][_gi == _gj]))
     nc_between = float(np.median(D_ncldv[_iu][_gi != _gj]))
+    _n_genes = len(set(nc_sub_gene.tolist()))
 
     _Np = len(D_ncldv)
     _fig, _ax = plt.subplots(1, 2, figsize=(11, 4))
@@ -348,65 +427,115 @@ def _(
     plt.tight_layout()
 
     mo.vstack([mo.md(
-        "The estimators disagree, and the disagreement is the finding." + chr(10) + chr(10)
+        "The local and the global estimates of dimension disagree.  That difference is what the measurements below describe." + chr(10) + chr(10)
         + "- **Two-NN (local) dimension %.2f**, yet the linear spectrum needs many axes: "
           "2D %.0f%%, 5D %.0f%%, 8D %.0f%% of variance." % (
             nc_twonn, 100 * nc_id_cum[1], 100 * nc_id_cum[4], 100 * nc_id_cum[7]) + chr(10)
-        + "- **The cloud is clustered by gene.**  %.0f%% of a tree's %d nearest neighbors share "
+        + "- The cloud is clustered by gene: %.0f%% of a tree's %d nearest neighbors share "
           "its gene, and the median within-gene distance %.2f is below the between-gene %.2f." % (
             100 * nc_same_gene, _kk, nc_within, nc_between) + chr(10)
         + "- Isomap residual variance %.2f at 2D and %.2f at 3D: a curved low-dimensional "
           "embedding still captures the geodesic structure." % (nc_id_resvar[1], nc_id_resvar[2])
-        + chr(10) + "- Non-Euclidean mass %.1f%% (zero by construction)." % (100 * nc_id_negmass)
+        + chr(10)
+        + "- The %d-nearest-neighbor graph has %d components rather than one.  The three "
+          "largest are %s.  Each paralog pair holds together and the three polymerases share "
+          "a component, while %s is spread over %d.  The graph does not join into one piece "
+          "until k = %s, which is %.0f%% of the cloud." % (
+            nc_knn_k, nc_components,
+            "; ".join("%d points (%s)" % _r for _r in nc_component_makeup[:3]),
+            nc_most_split, nc_gene_fragments[nc_most_split],
+            nc_knn_connected, 100 * nc_knn_connected / len(D_ncldv))
+        + chr(10)
+        + "- Non-Euclidean mass %.1e, zero by construction: the metric is squared Euclidean, "
+          "so classical scaling can carry no negative eigenvalue mass and a measured zero "
+          "confirms the implementation." % nc_id_negmass
         + chr(10) + chr(10)
-        + "So the cloud is not one low-dimensional manifold but ten tight per-gene filaments, "
-          "each locally near one-dimensional, spread across many global directions.  A single map "
-          "must arrange those clusters; whether it keeps them apart or folds some together is what "
-          "the overlay shows next."
+        + "The cloud is therefore not one low-dimensional manifold.  It is %d compact per-gene "
+          "clusters, each locally about %.1f-dimensional, separated from one another along many "
+          "independent directions.  A single projection has to place those clusters relative to "
+          "one another, and the next section measures whether it keeps them separate or places "
+          "some of them together." % (_n_genes, nc_twonn)
     ), _fig])
-
-    return
+    return nc_components, nc_id_cum, nc_knn_connected, nc_knn_k, nc_twonn
 
 
 @app.cell(hide_code=True)
 def _(mo):
     mo.md(r"""
-    ### Which ordination?
+    ### Choosing among ordinations
 
-    Isomap needs one connected manifold, but this cloud is disconnected clusters, so it
-    folds.  Other methods handle clustered data differently.  The honest comparison scores
-    two things at once: local faithfulness (trustworthiness, no false neighbors) and global
-    metric fidelity (the Shepard correlation of all pairwise distances).
+    The methods below differ in what they assume and therefore in how they fail on this
+    cloud.  Each is scored on two axes at once: local fidelity, as trustworthiness, which
+    asks whether the plane introduces neighbors the data does not hold; and global fidelity,
+    as the correlation between all pairwise distances in the plane and in tree space.  No
+    single method leads on both, and the comparison is meant to show the trade rather than
+    to rank them.
     """)
     return
 
 
 @app.cell
-def _(D_ncldv, mo, nc_metric, nc_sub_trees, np, pdist):
+def embeddings(
+    D_ncldv,
+    mds,
+    mo,
+    nc_components,
+    nc_coords,
+    nc_id_cum,
+    nc_knn_connected,
+    nc_knn_k,
+    nc_sub_gene,
+    np,
+    pdist,
+    squareform,
+    warnings,
+):
 
     from sklearn.manifold import Isomap, LocallyLinearEmbedding, TSNE, trustworthiness
     from scipy.stats import pearsonr
-    from hifuku.metric.splits import _split_lengths
 
-    # The map we keep: t-SNE on the full cloud.
+    # The map retained for the synthesis: t-SNE on the full cloud.
     nc_tsne = TSNE(n_components=2, metric="precomputed", init="random", perplexity=50,
                    random_state=1).fit_transform(D_ncldv)
 
-    # Full-cloud feature coordinates for methods that need them.
-    _all = sorted({_q for _t in nc_sub_trees for _q in _split_lengths(_t)})
-    _ix = {_q: _i for _i, _q in enumerate(_all)}
-    _C = np.zeros((len(nc_sub_trees), 2 * len(_all)))
-    for _rr, _t in enumerate(nc_sub_trees):
-        for _kk, _Lv in _split_lengths(_t).items():
-            _C[_rr, _ix[_kk]] = np.sqrt(0.5 / nc_metric.c_ref) * _Lv
-            _C[_rr, len(_all) + _ix[_kk]] = np.sqrt(0.5 / nc_metric.r_ref)
+    # Classical scaling: deterministic top-2 principal coordinates.  Metric SMACOF
+    # is unstable on this disconnected, high-dimensional cloud.
+    _Xcmds = mds(D_ncldv, dim=2)
 
-    # Classical MDS (PCoA): deterministic top-2 principal coordinates (metric SMACOF
-    # is unstable on this disconnected, high-dimensional cloud).
-    _Jc = np.eye(len(D_ncldv)) - 1.0 / len(D_ncldv)
-    _Bc = -0.5 * _Jc @ (D_ncldv ** 2) @ _Jc; _Bc = 0.5 * (_Bc + _Bc.T)
-    _wc, _Vc = np.linalg.eigh(_Bc); _oc = np.argsort(_wc)[::-1][:2]
-    _Xcmds = _Vc[:, _oc] * np.sqrt(np.clip(_wc[_oc], 0, None))
+    # Record what each fit reports instead of writing it to the console, and
+    # account for it in the text below.  The two fits are captured separately so
+    # that a warning can be attributed to the method that raised it.
+    def _fit_recording(build):
+        with warnings.catch_warnings(record=True) as _caught:
+            warnings.simplefilter("always")
+            _X = build()
+        return _X, sorted({_w.category.__name__ for _w in _caught})
+
+    _Xiso, _iso_warnings = _fit_recording(
+        lambda: Isomap(n_neighbors=nc_knn_k, n_components=2,
+                       metric="precomputed").fit_transform(D_ncldv))
+    _Xlle, _lle_warnings = _fit_recording(
+        lambda: LocallyLinearEmbedding(n_neighbors=15,
+                                       n_components=2).fit_transform(nc_coords))
+    nc_fit_warnings = {"Isomap": _iso_warnings, "LLE": _lle_warnings}
+    nc_warning_methods = [_m for _m, _w in nc_fit_warnings.items() if _w]
+
+    # Whether the plane invents the paralog intermixing or reports it.  Each
+    # reading is the share of a point's 15 nearest neighbors that belong to the
+    # sibling gene, measured once in the plane and once in tree space.  The
+    # reading runs from the smaller gene of the pair toward the larger, because
+    # the reverse direction is bounded by the size ratio rather than by geometry.
+    _NBR_K = 15
+    _nbr_map = np.argsort(squareform(pdist(nc_tsne)), axis=1)[:, 1:_NBR_K + 1]
+    _nbr_tree = np.argsort(D_ncldv, axis=1)[:, 1:_NBR_K + 1]
+
+    nc_paralog_pairs = (("capsid-polinto", "capsid"), ("pATPase-polinto", "pATPase"))
+
+    def _sibling_share(small, large, nbr):
+        return float((nc_sub_gene[nbr[nc_sub_gene == small]] == large).mean())
+
+    nc_pair_map = {_s: _sibling_share(_s, _l, _nbr_map) for _s, _l in nc_paralog_pairs}
+    nc_pair_tree = {_s: _sibling_share(_s, _l, _nbr_tree) for _s, _l in nc_paralog_pairs}
 
     _triu = np.triu_indices(len(D_ncldv), 1)
     _dd = D_ncldv[_triu]
@@ -415,85 +544,169 @@ def _(D_ncldv, mo, nc_metric, nc_sub_trees, np, pdist):
         return (float(trustworthiness(D_ncldv, X, n_neighbors=15, metric="precomputed")),
                 float(pearsonr(pdist(X), _dd)[0]))
 
+    # LLE reads feature vectors rather than distances, so it takes the
+    # split-coordinate embedding directly.
     nc_method_rows = [
-        ("Isomap", *_ev(Isomap(n_neighbors=12, n_components=2, metric="precomputed").fit_transform(D_ncldv))),
-        ("LLE", *_ev(LocallyLinearEmbedding(n_neighbors=15, n_components=2).fit_transform(_C))),
-        ("Classical MDS", *_ev(_Xcmds)),
+        ("Isomap", *_ev(_Xiso)),
+        ("LLE", *_ev(_Xlle)),
+        ("Classical scaling", *_ev(_Xcmds)),
         ("t-SNE", *_ev(nc_tsne)),
     ]
+    _d90 = int(np.searchsorted(nc_id_cum, 0.9) + 1)
+    _warns = ("%s warns" if len(nc_warning_methods) == 1 else "%s warn")
+    _warns = _warns % ", ".join(nc_warning_methods)
     mo.md(
         "| method | trustworthiness (local) | global R |" + chr(10) + "|---|---|---|" + chr(10)
         + chr(10).join("| %s | %.3f | %.3f |" % r for r in nc_method_rows) + chr(10) + chr(10)
-        + "The axes trade off and no 2D map wins both, because the cloud is roughly "
-        "eight-dimensional.  t-SNE, built for clustered data, dominates the local axis; classical "
-        "MDS preserves the largest between-cluster distances and dominates the global axis.  Our "
-        "objective is topology, so t-SNE is the map."
+        + "No plane preserves both the local and the global structure of this cloud.  Two axes "
+        "hold %.0f%% of the variance and %d axes are needed for 90%%.  t-SNE scores highest on "
+        "the local measure and classical scaling on the global one, which is the trade-off the "
+        "two columns record.  The objective here is topology, so the t-SNE map is the one "
+        "retained." % (100 * nc_id_cum[1], _d90) + chr(10) + chr(10)
+        + "Of the %d methods in the table, %s on this cloud.  Each method assumes something "
+        "about the data, so a method that fails identifies an assumption the cloud does not "
+        "satisfy." % (len(nc_method_rows), _warns)
+        + chr(10) + chr(10)
+        + "Isomap assumes the points sample one connected manifold, and rebuilds distance "
+        "by walking a k-nearest-neighbor graph.  Whether that graph is connected is a "
+        "property of the cloud and is testable on its own: at k = %d it has %d components, "
+        "and it joins into one piece only at k = %d, which is %.0f%% of the cloud and no "
+        "longer a neighborhood.  No k is both local and connected, so the assumption fails "
+        "at every scale rather than at the one chosen here.  scikit-learn completes the "
+        "graph before fitting and raises %s, which makes both numbers in the Isomap row "
+        "describe the completed graph rather than the data.  The cloud is a set of separated "
+        "regions rather than one sampled manifold, and the component composition above shows "
+        "that those regions do not correspond one to a gene."
+        % (nc_knn_k, nc_components, nc_knn_connected,
+           100 * nc_knn_connected / len(D_ncldv), " and ".join(nc_fit_warnings["Isomap"]))
+        + chr(10) + chr(10)
+        + "t-SNE makes the opposite assumption.  It requires only that near points stay "
+        "near, places every point in the plane whether or not a path to it exists, and "
+        "therefore cannot report the disconnection Isomap encountered.  That limits what it "
+        "can be read for.  It does preserve the neighborhoods it optimizes: among the %d "
+        "nearest neighbors of a %s point, %.1f%% are %s in the plane against %.1f%% in tree "
+        "space, and for %s and %s the values are %.1f%% and %.1f%%.  The paralog pairs are "
+        "therefore as close in tree space as they appear in the plane, so the intermixing is "
+        "a property of the data and not of the projection.  What the projection does distort "
+        "is the separation between groups, which it exaggerates by an amount it does not "
+        "report."
+        % (_NBR_K, nc_paralog_pairs[0][0], 100 * nc_pair_map[nc_paralog_pairs[0][0]],
+           nc_paralog_pairs[0][1], 100 * nc_pair_tree[nc_paralog_pairs[0][0]],
+           nc_paralog_pairs[1][0], nc_paralog_pairs[1][1],
+           100 * nc_pair_map[nc_paralog_pairs[1][0]],
+           100 * nc_pair_tree[nc_paralog_pairs[1][0]])
     )
-
-    return (nc_tsne,)
+    return nc_method_rows, nc_tsne
 
 
 @app.cell
-def _(D_ncldv, mo, nc_sub_gene, nc_tsne, np, overlay_fields, plt):
+def tsne_faithfulness(
+    D_ncldv,
+    faithfulness,
+    mo,
+    nc_id_cum,
+    nc_method_rows,
+    nc_sub_gene,
+    nc_tsne,
+    nc_twonn,
+    np,
+    plt,
+):
+    # How much of the cloud's neighborhood structure the retained map keeps, and
+    # where it fails.  neighbor_rank is the per-point mean true rank of the
+    # neighbors the map puts around a point: ideal_rank where the map is faithful,
+    # large where it has folded distant trees together.  Ref: venna2001neighborhood.
+    nc_faith = faithfulness(D_ncldv, nc_tsne, k=15)
 
-    nc_ov_k = 15
-    _ov = overlay_fields(D_ncldv, nc_tsne, nc_ov_k)
-    nc_trust, nc_cont = _ov["trust"], _ov["cont"]
-    nc_shadow, nc_tear = _ov["shadow"], _ov["tear"]
-    _ideal = _ov["ideal_rank"]
-
+    _rank = nc_faith.neighbor_rank
+    _ideal = nc_faith.ideal_rank
+    _trust = {_r[0]: _r[1] for _r in nc_method_rows}
     _genes = sorted(set(nc_sub_gene.tolist()))
-    _gcol = {_gg: plt.cm.tab10(_n % 10) for _n, _gg in enumerate(_genes)}
+    _gcol = {_g: plt.cm.tab10(_n % 10) for _n, _g in enumerate(_genes)}
+    _by_gene = {_g: float(_rank[nc_sub_gene == _g].mean()) for _g in _genes}
+    _worst = max(_by_gene, key=_by_gene.get)
+    _best = min(_by_gene, key=_by_gene.get)
+    _spread = _by_gene[_worst] / max(_by_gene[_best], 1e-9)
+    _weaker = ("trustworthiness" if nc_faith.trustworthiness <= nc_faith.continuity
+               else "continuity")
+
     _fig, _ax = plt.subplots(1, 2, figsize=(13, 5.5))
-    for _gg in _genes:
-        _m = nc_sub_gene == _gg
-        _ax[0].scatter(nc_tsne[_m, 0], nc_tsne[_m, 1], s=9, color=_gcol[_gg],
-                       label=_gg, edgecolor="none")
+    for _g in _genes:
+        _m = nc_sub_gene == _g
+        _ax[0].scatter(nc_tsne[_m, 0], nc_tsne[_m, 1], s=9, color=_gcol[_g],
+                       label=_g, edgecolor="none")
     _ax[0].legend(fontsize=6, markerscale=1.6, ncol=2, loc="best", framealpha=0.6)
     _ax[0].set_title("t-SNE map, colored by gene", fontsize=10)
-    _ax[0].set_aspect("equal"); _ax[0].set_xticks([]); _ax[0].set_yticks([])
-    _sc = _ax[1].scatter(nc_tsne[:, 0], nc_tsne[:, 1], c=nc_shadow, cmap="magma_r", s=9,
-                         vmin=_ideal, vmax=float(np.percentile(nc_shadow, 98)))
-    plt.colorbar(_sc, ax=_ax[1], shrink=0.8, label="mean tree rank of map neighbors")
-    _ax[1].set_title("shadowing (fold risk)", fontsize=10)
-    _ax[1].set_aspect("equal"); _ax[1].set_xticks([]); _ax[1].set_yticks([])
+
+    _sc = _ax[1].scatter(nc_tsne[:, 0], nc_tsne[:, 1], c=_rank, cmap="magma_r", s=9,
+                         vmin=_ideal, vmax=float(np.percentile(_rank, 98)))
+    plt.colorbar(_sc, ax=_ax[1], shrink=0.8,
+                 label="mean tree rank of map neighbors")
+    _ax[1].set_title("where the map folds distant trees together", fontsize=10)
+    for _a in _ax:
+        _a.set_aspect("equal")
+        _a.set_xticks([])
+        _a.set_yticks([])
     plt.tight_layout()
 
     mo.vstack([mo.md(
-        "- **Trustworthiness %.3f, continuity %.3f** (Isomap on this cloud reached only "
-        "0.893 / 0.970)." % (nc_trust, nc_cont) + chr(10)
-        + "- Shadowing mean %.0f, max %.0f, against Isomap's 225: the map neither folds distant "
-        "trees together nor tears neighbors apart." % (nc_shadow.mean(), nc_shadow.max()) + chr(10)
-        + "- Every gene cluster stays clean (per-gene mean shadow 9-16, ideal %.1f)." % _ideal
+        "The projection preserves neighborhood structure: **trustworthiness %.3f, "
+        "continuity %.3f** at k = %d.  The %s score is the lower of the two, so the larger "
+        "error is %s.  "
+        "Of the four methods in the table above, t-SNE scores highest on "
+        "trustworthiness at %.3f, against %.3f for the next best."
+        % (nc_faith.trustworthiness, nc_faith.continuity, nc_faith.k,
+           _weaker,
+           "the introduction of proximities the data does not hold, which a reader has no "
+           "way to distinguish from real ones"
+           if _weaker == "trustworthiness" else
+           "the separation of neighbors the data does hold",
+           _trust["t-SNE"], max(_v for _k2, _v in _trust.items() if _k2 != "t-SNE"))
         + chr(10) + chr(10)
-        + "A single t-SNE map satisfies the topology objective: the ten gene clusters lie in the "
-        "plane without false overlap.  It is a topology map, not a metric one, so its distances "
-        "are not to be read quantitatively.  A distance-faithful layout (MDS) buys global fidelity "
-        "by giving up this local fidelity, and no 2D map holds both, because the cloud is roughly "
-        "eight-dimensional."
+        + "The right panel locates the distortion rather than summarizing it.  A faithful "
+        "point reads %.1f, the mean rank of a true neighborhood.  The cloud reads "
+        "%.1f on average and %.0f at worst, and %.1f%% of map neighbors come from "
+        "beyond true rank %d.  Per gene the mean runs from %.1f (%s) to %.1f (%s), "
+        "a factor of %.1f, %s."
+        % (_ideal, float(_rank.mean()), float(_rank.max()),
+           100 * nc_faith.false_neighbor_rate, nc_faith.k,
+           _by_gene[_best], _best, _by_gene[_worst], _worst, _spread,
+           "so the distortion is distributed evenly across the genes"
+           if _spread < 2.0 else
+           "so most of it is concentrated in %s" % _worst)
+        + chr(10) + chr(10)
+        + "The projection preserves neighborhoods and not distances, so separations on it "
+        "carry no quantitative reading: the global correlation is %.3f, which is what the "
+        "local fidelity above costs.  Classical scaling reverses the two, at %.3f global "
+        "against %.3f local.  Neither plane holds both, because the cloud carries about "
+        "%.1f dimensions by the two-NN estimate and two axes account for %.0f%% of its "
+        "variance."
+        % (dict((_r[0], _r[2]) for _r in nc_method_rows)["t-SNE"],
+           dict((_r[0], _r[2]) for _r in nc_method_rows)["Classical scaling"],
+           _trust["Classical scaling"], nc_twonn, 100 * nc_id_cum[1])
     ), _fig])
-
     return
 
 
 @app.cell(hide_code=True)
 def _(mo):
     mo.md(r"""
-    ### Key figure: reading the distortion
+    ### Reading the distortion
 
-    The right panel is the t-SNE map of the whole marker cloud.  The left column shows each
-    gene's elite survey in its own anchor-plane chart, undistorted.  The same anchor triangles
-    are drawn on both, in the same per-chart color and with dashes at equal true-distance
-    intervals (`SEGMENTS_PER_UNIT` segments per unit of anchor-plane distance).  In an anchor
-    plane the dashes are evenly spaced; on the t-SNE map they bunch where it compresses and
-    spread where it stretches.  Flicking between a small chart and the map builds an intuition
-    for the warp.  Marker color is the gene, opacity is the log-likelihood.
+    The right panel is the t-SNE projection of the whole marker cloud.  The left column
+    shows each gene's elite survey in its own anchor-plane chart, where distances are
+    undistorted.  The same anchor triangles appear in both, in one color per chart, with
+    dashes marking equal intervals of true distance (`SEGMENTS_PER_UNIT` segments per unit
+    of anchor-plane distance).  In an anchor plane the dashes are evenly spaced; on the
+    projection they crowd where it compresses and separate where it stretches, which gives a
+    direct reading of the local scale factor.  Marker color is the gene and opacity is the
+    log-likelihood.
     """)
     return
 
 
 @app.cell
-def _(
+def chart_landmark_map(
     nc_metric,
     nc_sub,
     nc_sub_gene,
@@ -502,9 +715,8 @@ def _(
     nc_tsne,
     np,
     plt,
+    split_coordinates,
 ):
-
-    from hifuku.metric.splits import _split_lengths
 
     SEGMENTS_PER_UNIT = 48.0
     _REF = 0.5   # metric units shown in the scale legend
@@ -529,16 +741,15 @@ def _(
                     edgecolor="none", zorder=1)
 
     _atrees = {_a.label: _a.nj_tree for _a in nc_survey.alignments}
-    _allsp = sorted({_s for _t in (nc_sub_trees + list(_atrees.values())) for _s in _split_lengths(_t)})
-    _ixs = {_s: _i for _i, _s in enumerate(_allsp)}
-    def _cv(_t):
-        _v = np.zeros(2 * len(_allsp))
-        for _k, _L in _split_lengths(_t).items():
-            _v[_ixs[_k]] = np.sqrt(0.5 / nc_metric.c_ref) * _L
-            _v[len(_allsp) + _ixs[_k]] = np.sqrt(0.5 / nc_metric.r_ref)
-        return _v
-    _cloudC = np.array([_cv(_t) for _t in nc_sub_trees])
-    _anchC = {_l: _cv(_t) for _l, _t in _atrees.items()}
+    _alabels = list(_atrees)
+    # Cloud and anchors in one call, so both land in the same basis: the columns
+    # run over the union of their splits.  split_coordinates reads the topology
+    # weight from the metric, where writing the concatenation out by hand fixes it
+    # at one value.
+    _coords = split_coordinates(
+        nc_sub_trees + [_atrees[_l] for _l in _alabels], nc_metric)
+    _cloudC = _coords[:len(nc_sub_trees)]
+    _anchC = {_l: _coords[len(nc_sub_trees) + _i] for _i, _l in enumerate(_alabels)}
     _SIGMA = 0.3
     def _place(_c):
         _d = np.sqrt(((_cloudC - _c) ** 2).sum(1)); _w = np.exp(-(_d / _SIGMA) ** 2); _w /= _w.sum()
@@ -643,26 +854,21 @@ def _(
 
     _fig.savefig("notebooks/figures/keymap.png", dpi=200, bbox_inches="tight", facecolor="white")
     _fig
-
     return
 
 
 @app.cell
-def _():
-    return
+def spectrum_detail(D_ncldv, nc_tsne, np, plt):
 
-
-@app.cell
-def _(D_ncldv, nc_tsne, np, plt):
-
-    # Poster box 4: a flat map must give something up, and the choice is which.
-    # Both panels show the same cloud.  Color is the honesty of the drawing: for
-    # each tree, the median true rank of the 15 neighbors the map places next to
-    # it.  A faithful map returns about (k+1)/2 = 8; a large rank means the map
-    # has drawn an adjacency between trees that are not neighbors at all.
+    # Poster box 4: a two-dimensional projection cannot preserve both local and
+    # global structure, and the two panels show the same cloud under the two
+    # choices.  Color is the neighbor rank: for each tree, the median true rank of
+    # the 15 neighbors the projection places next to it.  A faithful projection
+    # returns about (k+1)/2 = 8, and a large rank marks a pair of trees placed
+    # together that are not neighbors in tree space.
     #
-    # The figure is laid out wide and short on purpose: it sits in a half-column
-    # poster block, where height is the scarce direction.
+    # The figure is wide and short because it occupies a half-column poster block,
+    # where vertical space is limited.
     from scipy.sparse.linalg import eigsh as _eigsh
     from scipy.spatial import cKDTree as _cKDTree
     from matplotlib.colors import LinearSegmentedColormap as _LSC, LogNorm as _LogNorm
@@ -744,7 +950,6 @@ def _(D_ncldv, nc_tsne, np, plt):
     _fig4.savefig("notebooks/figures/fig2_ordination.png", dpi=200,
                   bbox_inches="tight", facecolor="white")
     _fig4
-
     return
 
 
