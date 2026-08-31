@@ -404,7 +404,8 @@ def _compile_kernels(n_states: int):
                     # prune by the number of grafts it admits and leaves the
                     # walker in place when the pair is dead.
                     prune_nd = _select_prune_device(
-                        m, u_prune, parent, numba.int32(n_nodes))
+                        m, u_prune, parent, subtree_leaf_cnt,
+                        numba.int32(n_leaves), numba.int32(n_nodes))
                     graft_nd = numba.int32(-1)
                     if prune_nd >= numba.int32(0):
                         graft_nd = _select_graft_device(

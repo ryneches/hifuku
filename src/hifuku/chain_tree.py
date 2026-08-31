@@ -477,33 +477,40 @@ def _is_below_device(m, node, ancestor, parent) -> bool:
 
 
 @cuda.jit(device=True)
-def _prunable_device(m, v, parent) -> bool:
+def _prunable_device(m, v, parent, subtree_leaf_cnt, n_leaves) -> bool:
     """True when ``v`` names an edge this representation can detach.
 
-    The node needs a parent, which excludes the root, and a grandparent.  A
-    node whose parent is the root cannot be detached without leaving the root
-    with one child, which the fixed-size rooted arrays have no way to hold.
-    Such a node also carries at most ``n_leaves - 2`` leaves, so this set sits
-    inside the host's valid-prune set rather than beside it.
+    The rule is the host's: the node needs a parent, which excludes the root,
+    and its subtree must leave at least two leaves behind.  What remains has to
+    hold a graft edge, and a single leaf holds none.
+
+    A child of the root satisfies this, and detaching one leaves the root with
+    a single child.  ``spr_device_2d`` handles that by promoting the sibling
+    into the root slot, so the two engines offer the same prune edges.
     """
     p = parent[m, v]
     if p == numba.int32(-1):
         return False
-    return parent[m, p] != numba.int32(-1)
+    return subtree_leaf_cnt[m, v] <= n_leaves - numba.int32(2)
 
 
 @cuda.jit(device=True)
-def _select_prune_device(m, u, parent, n_nodes) -> numba.int32:
+def _select_prune_device(m, u, parent, subtree_leaf_cnt, n_leaves,
+                         n_nodes) -> numba.int32:
     """Return the ``u``-th prunable node, drawn uniformly.  -1 when none is.
 
     Two passes: one to count, one to reach the chosen index.  Selecting among
     the valid nodes is what makes the draw uniform over them.  Drawing a node
     index and rejecting an invalid one instead weights each prune by the number
     of grafts it admits, which favors a small pruned subtree.
+
+    The scan runs in ascending node index, so that is the order an index names.
+    The host scans its edges in DFS pre-order, so one draw names a different
+    edge on each engine.  Only the distribution has to agree.
     """
     n_valid = numba.int32(0)
     for v in range(n_nodes):
-        if _prunable_device(m, numba.int32(v), parent):
+        if _prunable_device(m, numba.int32(v), parent, subtree_leaf_cnt, n_leaves):
             n_valid += numba.int32(1)
     if n_valid == numba.int32(0):
         return numba.int32(-1)
@@ -512,7 +519,7 @@ def _select_prune_device(m, u, parent, n_nodes) -> numba.int32:
         target = n_valid - numba.int32(1)
     seen = numba.int32(0)
     for v in range(n_nodes):
-        if _prunable_device(m, numba.int32(v), parent):
+        if _prunable_device(m, numba.int32(v), parent, subtree_leaf_cnt, n_leaves):
             if seen == target:
                 return numba.int32(v)
             seen += numba.int32(1)
@@ -527,14 +534,22 @@ def _select_graft_device(m, u, prune_node, parent, n_nodes) -> numba.int32:
     node nor its parent, and does not lie inside the pruned subtree.  These are
     the conditions ``spr_device_2d`` tests, so every selection it returns is one
     that move accepts.
+
+    Pruning a child of the root is the one case that needs more.  The sibling
+    is promoted to root, and a root has no edge above it, so the sibling is not
+    a graft target.  The host reaches the same set, because it collects graft
+    edges from the promoted survivor and no edge names the survivor.
     """
     prune_par = parent[m, prune_node]
+    prune_par_is_root = parent[m, prune_par] == numba.int32(-1)
     n_valid = numba.int32(0)
     for g in range(n_nodes):
         gi = numba.int32(g)
         if parent[m, gi] == numba.int32(-1):
             continue
         if gi == prune_node or gi == prune_par:
+            continue
+        if prune_par_is_root and parent[m, gi] == prune_par:
             continue
         if _is_below_device(m, gi, prune_node, parent):
             continue
@@ -550,6 +565,8 @@ def _select_graft_device(m, u, prune_node, parent, n_nodes) -> numba.int32:
         if parent[m, gi] == numba.int32(-1):
             continue
         if gi == prune_node or gi == prune_par:
+            continue
+        if prune_par_is_root and parent[m, gi] == prune_par:
             continue
         if _is_below_device(m, gi, prune_node, parent):
             continue
@@ -602,8 +619,6 @@ def spr_device_2d(
     if prune_par == numba.int32(-1):
         return numba.float64(-math.inf)
     prune_gpar = parent[m, prune_par]
-    if prune_gpar == numba.int32(-1):
-        return numba.float64(-math.inf)
     if parent[m, graft_child] == numba.int32(-1):
         return numba.float64(-math.inf)
     if graft_child == prune_node:
@@ -621,40 +636,69 @@ def spr_device_2d(
     else:
         prune_sib = left_child[m, prune_par]
 
+    prune_par_is_root = prune_gpar == numba.int32(-1)
+    if prune_par_is_root:
+        # Detaching leaves the root holding one child, so the sibling is
+        # promoted.  It needs two leaves of its own to hold a graft edge, and
+        # it has no edge above it once it is the root.
+        if prune_sib < n_leaves:
+            return numba.float64(-math.inf)
+        if graft_child == prune_sib:
+            return numba.float64(-math.inf)
+
     e_pp = numba.float64(edge_len[m, prune_par])
     e_ps = numba.float64(edge_len[m, prune_sib])
     graft_par = parent[m, graft_child]
     e_gc = numba.float64(edge_len[m, graft_child])
 
-    if left_child[m, prune_gpar] == prune_par:
-        left_child[m, prune_gpar] = prune_sib
-    else:
-        right_child[m, prune_gpar] = prune_sib
-    parent[m, prune_sib] = prune_gpar
-    edge_len[m, prune_sib] = numba.float32(e_pp + e_ps)
-
-    if graft_par == prune_par:
-        actual_graft_par = prune_gpar
-    else:
-        actual_graft_par = graft_par
-
-    if graft_child == prune_sib:
-        e_gc_split = e_pp + e_ps
-    else:
+    if prune_par_is_root:
+        # The root keeps its slot, which every loop over non-root nodes
+        # depends on, so the sibling is moved into it and the slot the
+        # sibling leaves becomes the node the graft edge splits into.
+        sib_l = left_child[m, prune_sib]
+        sib_r = right_child[m, prune_sib]
+        left_child[m, prune_par] = sib_l
+        right_child[m, prune_par] = sib_r
+        parent[m, sib_l] = prune_par
+        parent[m, sib_r] = prune_par
+        edge_len[m, prune_par] = numba.float32(0.0)
+        new_node = prune_sib
+        if graft_par == prune_sib:
+            actual_graft_par = prune_par
+        else:
+            actual_graft_par = graft_par
         e_gc_split = e_gc
+    else:
+        if left_child[m, prune_gpar] == prune_par:
+            left_child[m, prune_gpar] = prune_sib
+        else:
+            right_child[m, prune_gpar] = prune_sib
+        parent[m, prune_sib] = prune_gpar
+        edge_len[m, prune_sib] = numba.float32(e_pp + e_ps)
+        new_node = prune_par
+        if graft_par == prune_par:
+            actual_graft_par = prune_gpar
+        else:
+            actual_graft_par = graft_par
+        if graft_child == prune_sib:
+            e_gc_split = e_pp + e_ps
+        else:
+            e_gc_split = e_gc
+
     half = e_gc_split * numba.float64(0.5)
     if half < numba.float64(_MIN_SPLIT_EDGE):
         half = numba.float64(_MIN_SPLIT_EDGE)
     edge_len[m, graft_child] = numba.float32(half)
-    edge_len[m, prune_par] = numba.float32(half)
-    left_child[m, prune_par] = graft_child
-    right_child[m, prune_par] = prune_node
-    parent[m, prune_par] = actual_graft_par
-    parent[m, graft_child] = prune_par
+    edge_len[m, new_node] = numba.float32(half)
+    left_child[m, new_node] = graft_child
+    right_child[m, new_node] = prune_node
+    parent[m, new_node] = actual_graft_par
+    parent[m, graft_child] = new_node
+    parent[m, prune_node] = new_node
     if left_child[m, actual_graft_par] == graft_child:
-        left_child[m, actual_graft_par] = prune_par
+        left_child[m, actual_graft_par] = new_node
     else:
-        right_child[m, actual_graft_par] = prune_par
+        right_child[m, actual_graft_par] = new_node
 
     _rebuild_node_order_dfs_device(
         m, left_child, right_child, node_order, node_order_pos, n_leaves, n_nodes,
