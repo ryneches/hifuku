@@ -29,11 +29,16 @@ from dataclasses import dataclass, field
 import numba
 import numpy as np
 from numba import cuda
+from numba.cuda.random import (
+    create_xoroshiro128p_states,
+    xoroshiro128p_next,
+)
 
 from hifuku.alignment import Alignment
 from hifuku.pruning import _tip_partials_dna, _tip_partials_aa
 from hifuku.constants import (
     _BOX_MULLER_U_FLOOR,
+    _UNIT_FLOAT32_SCALE,
     _MAX_LEAVES,
     _MIN_SPLIT_EDGE,
     _RESCALE_THRESHOLD,
@@ -193,41 +198,40 @@ def _init_partials(
 
 
 # ---------------------------------------------------------------------------
-# RNG device functions (xorshift128+)
+# RNG device functions
+#
+# The generator is xoroshiro128+ from numba.cuda.random, which advances the
+# state in place: a draw reads and writes ``states[m]`` rather than carrying
+# the pair of words through the call.  create_xoroshiro128p_states seeds walker
+# m with the state of walker m-1 advanced 2**64 steps, so the walkers hold
+# disjoint stretches of one sequence and no two of them repeat each other's
+# draws.  Ref: blackman2021scrambled.
+#
+# The conversion to float32 is written here rather than taken from
+# xoroshiro128p_uniform_float32, which converts through float64 and then
+# narrows, and returns exactly 1.0 for a draw at or above 2**64 - 2**39, about
+# one in 3.4e7.  Taking the top 24 bits, the width of a float32 significand,
+# gives a largest value of (2**24 - 1) * 2**-24, the largest float32 below one,
+# so the half-open range holds for every draw.  The high bits are also the ones
+# to take from an additive scrambler, whose low bits are weak.
+# Ref: goualard2022drawing, blackman2021scrambled.
 
 @cuda.jit(device=True)
-def _xorshift128plus(s0: numba.uint64, s1: numba.uint64):
-    """One xorshift128+ step. Returns (result, new_s0, new_s1)."""
-    x = s0
-    y = s1
-    s0 = y
-    x ^= x << numba.uint64(23)
-    x ^= x >> numba.uint64(17)
-    x ^= y
-    x ^= y >> numba.uint64(26)
-    s1 = x
-    return (s0 + s1), s0, s1
+def _uniform_float(states, m):
+    """Draw a float32 uniform in [0, 1) and advance walker ``m``."""
+    r = xoroshiro128p_next(states, m)
+    return numba.float32(r >> numba.uint64(40)) * numba.float32(_UNIT_FLOAT32_SCALE)
 
 
 @cuda.jit(device=True)
-def _uniform_float(s0: numba.uint64, s1: numba.uint64):
-    """Draw float32 uniform in [0, 1). Returns (u, new_s0, new_s1)."""
-    r, s0, s1 = _xorshift128plus(s0, s1)
-    u = numba.float32(r >> numba.uint64(11)) * numba.float32(1.0 / 9007199254740992.0)
-    return u, s0, s1
-
-
-@cuda.jit(device=True)
-def _normal_float(s0: numba.uint64, s1: numba.uint64):
-    """Draw float32 Normal(0,1) via Box-Muller. Returns (z, new_s0, new_s1)."""
-    u1, s0, s1 = _uniform_float(s0, s1)
-    u2, s0, s1 = _uniform_float(s0, s1)
-    # Guard against log(0)
+def _normal_float(states, m):
+    """Draw a float32 Normal(0, 1) by Box-Muller and advance walker ``m``."""
+    u1 = _uniform_float(states, m)
+    u2 = _uniform_float(states, m)
     if u1 < numba.float32(_BOX_MULLER_U_FLOOR):
         u1 = numba.float32(_BOX_MULLER_U_FLOOR)
     r = math.sqrt(-2.0 * math.log(numba.float64(u1)))
-    z = numba.float32(r) * numba.float32(math.cos(2.0 * math.pi * numba.float64(u2)))
-    return z, s0, s1
+    return numba.float32(r) * numba.float32(math.cos(2.0 * math.pi * numba.float64(u2)))
 
 
 # ---------------------------------------------------------------------------
@@ -775,7 +779,7 @@ class ChainTrees2D:
     d_ref_hashes_3: object
     d_ref_lengths_3: object
 
-    rng_state: object           # uint64  (M, 2)
+    rng_state: object           # xoroshiro128p_dtype (M,)
     leaf_global_idx: object     # int32   (n_leaves,)
 
     n_states: int = 0
@@ -886,9 +890,9 @@ def init_chain_trees_2d(
         h_B2[m] = np.float32(compute_B(tree, h_rln2[m]))
         h_B3[m] = np.float32(compute_B(tree, h_rln3[m]))
 
-    ss = np.random.SeedSequence(global_seed)
-    seed_arr = ss.generate_state(M * 2, dtype=np.uint64)
-    h_rng = seed_arr.reshape(M, 2)
+    # One state per walker, each 2**64 steps ahead of the last, so the walkers
+    # cannot draw into one another however long the survey runs.
+    d_rng = create_xoroshiro128p_states(M, seed=global_seed)
 
     fels_kwargs: dict = dict(
         n_states=0, n_patterns=0,
@@ -1001,7 +1005,7 @@ def init_chain_trees_2d(
         d_ref_lengths_2=cuda.to_device(split_ref2.ref_lengths),
         d_ref_hashes_3=cuda.to_device(split_ref3.ref_hashes),
         d_ref_lengths_3=cuda.to_device(split_ref3.ref_lengths),
-        rng_state=cuda.to_device(h_rng),
+        rng_state=d_rng,
         leaf_global_idx=cuda.to_device(glidx),
         **fels_kwargs,
     )

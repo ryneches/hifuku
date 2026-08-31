@@ -105,6 +105,8 @@ nav:
       - Levy Flights (Viswanathan et al. 1999): theory/literature/viswanathan1999levy.md
       - MAP-Elites (Mouret & Clune 2015): theory/literature/mouret2015mapelites.md
       - Bayesian Optimization (Shahriari et al. 2016): theory/literature/shahriari2016bayesopt.md
+    - Random Number Generation:
+      - Generators, Draws and Testing (Blackman & Vigna 2021; Goualard 2022; L'Ecuyer & Simard 2007): theory/literature/random-number-generation.md
     - Coevolution and Cophylogeny:
       - Coevolution (Hafner & Nadler 1988): theory/literature/hafner1988coevolution.md
       - Cospeciation (Hafner et al. 1994): theory/literature/hafner1994cospeciating.md

@@ -22,6 +22,15 @@ _SPR_STACK: int = 2 * _MAX_LEAVES
 # Per-node rescaling floor for float32 partials (never switch partials to f64).
 _RESCALE_THRESHOLD: float = 1e-20
 
+# ---- Random draws ----
+# Scale that turns the top 24 bits of a 64-bit draw into a float32 in [0, 1).
+# A float32 significand holds 24 bits, so taking 24 gives a largest value of
+# (2**24 - 1) * 2**-24, the largest float32 below one, and both operands of the
+# product are exactly representable.  Keeping more bits than the significand
+# holds rounds the top of the range up to exactly 1.0.
+# Ref: goualard2022drawing.
+_UNIT_FLOAT32_SCALE: float = 2.0 ** -24
+
 # ---- Numerical floors ----
 # Each floor is the smallest input one operation accepts, not a tolerance on a
 # result.  A floor and a threshold that share a magnitude are still separate

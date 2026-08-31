@@ -393,13 +393,11 @@ def _compile_kernels(n_states: int):
 
         for step in range(K):
             if ti == 0:
-                s0 = rng_state[m, 0]
-                s1 = rng_state[m, 1]
-                u_move, s0, s1 = _uniform_float(s0, s1)
+                u_move = _uniform_float(rng_state, m)
 
                 if u_move < numba.float32(_SPR_THRESH):
-                    u_prune, s0, s1 = _uniform_float(s0, s1)
-                    u_graft, s0, s1 = _uniform_float(s0, s1)
+                    u_prune = _uniform_float(rng_state, m)
+                    u_graft = _uniform_float(rng_state, m)
                     # Select among the valid prunes and then among the graft
                     # edges of what is left, as the host does.  Drawing a node
                     # index and rejecting an invalid pair instead weights a
@@ -433,14 +431,14 @@ def _compile_kernels(n_states: int):
                             model_sqrt_pi, N,
                         )
                 elif u_move < numba.float32(_NNI_THRESH):
-                    u_idx, s0, s1 = _uniform_float(s0, s1)
+                    u_idx = _uniform_float(rng_state, m)
                     n_non_root = numba.int32(n_internal) - numba.int32(1)
                     u_node = numba.int32(n_leaves) + numba.int32(
                         numba.float32(n_non_root) * u_idx
                     )
                     if u_node >= numba.int32(n_nodes) - numba.int32(1):
                         u_node = numba.int32(n_nodes) - numba.int32(2)
-                    u_swap, s0, s1 = _uniform_float(s0, s1)
+                    u_swap = _uniform_float(rng_state, m)
                     swap_left = u_swap < numba.float32(_P_NNI_SWAP_LEFT)
                     nni_device_2d(
                         m, u_node, swap_left,
@@ -456,12 +454,12 @@ def _compile_kernels(n_states: int):
                     )
                     # NNI leaves all edge lengths fixed, so P_mat stays valid.
                 elif u_move < numba.float32(_SLIDE_THRESH):
-                    u_idx, s0, s1 = _uniform_float(s0, s1)
+                    u_idx = _uniform_float(rng_state, m)
                     n_non_root = numba.int32(n_nodes) - numba.int32(1)
                     slide_k = numba.int32(numba.float32(n_non_root) * u_idx)
                     if slide_k >= n_non_root:
                         slide_k = n_non_root - numba.int32(1)
-                    z_rng, s0, s1 = _normal_float(s0, s1)
+                    z_rng = _normal_float(rng_state, m)
                     delta = numba.float32(z_rng) * numba.float32(sigma_slide)
                     branch_slide_device_2d(
                         m, slide_k, delta,
@@ -473,7 +471,7 @@ def _compile_kernels(n_states: int):
                         model_U, model_eigvals, model_inv_sqrt_pi, model_sqrt_pi, N,
                     )
                 else:
-                    u_sc, s0, s1 = _uniform_float(s0, s1)
+                    u_sc = _uniform_float(rng_state, m)
                     U_sc = (numba.float64(u_sc) - numba.float64(0.5)) * numba.float64(scale_width)
                     c_scale = math.exp(U_sc)
                     branch_scale_device_2d(
@@ -487,8 +485,6 @@ def _compile_kernels(n_states: int):
                             model_sqrt_pi, N,
                         )
 
-                rng_state[m, 0] = s0
-                rng_state[m, 1] = s1
 
                 # Unrooted A: merge the two root-child edges (the two halves of
                 # one split) by adding 2 * their product to the per-node A.

@@ -84,7 +84,10 @@ KEYS=(
   deleeuw2009smacof
   kishino1989logl
   shimodaira1999logl
-  shimodaira2002au-test.pdf
+  shimodaira2002au-test
+  lecuyer2007testu01
+  goualard2022drawing
+  blackman2021scrambled
 )
 
 declare -A DOI=(
@@ -143,6 +146,9 @@ declare -A DOI=(
   [kishino1989logl]="10.1007/BF02100115"
   [shimodaira1999logl]="10.1093/oxfordjournals.molbev.a026201"
   [shimodaira2002au-test]="10.1080/10635150290069913"
+  [lecuyer2007testu01]="10.1145/1268776.1268777"
+  [goualard2022drawing]="10.1145/3503512"
+  [blackman2021scrambled]="10.1145/3460772"
 )
 
 TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
