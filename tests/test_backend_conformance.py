@@ -305,10 +305,30 @@ def test_the_key_list_the_driver_holds_is_ordered(backend, ctx):
 class TestSingleWalkerComparison:
     """Both engines at one walker and one step per pass.
 
-    The pass structure matches, so batching is removed as a variable.  The
-    engines still draw from different proposal distributions, so the comparison
-    is distributional and the tolerances are wide on purpose.
+    Two things have to match for this comparison to be about the engines.  The
+    pass structure is one of them, and one walker taking one step removes it.
+
+    The other is how fresh each engine's parent niche is.  The host draws a
+    parent per variation from a key list that has already grown.  The device
+    draws every pass's parent up front in ``submit_batch``, from the key list as
+    it stood when the batch began, and a batch runs
+    ``checkpoint_every / (n_walkers * walk_steps)`` passes.  At one walker the
+    default of 4096 freezes the device's parent pool for 4096 consecutive
+    variations while the host refreshes every one, and the device then fills
+    about three quarters of the niches the host fills.  The checkpoint below
+    puts the two cadences within a factor of a few hundred rather than four
+    thousand.  The production shape, 512 walkers, is not sensitive to this:
+    changing the checkpoint there moves the niche count by about 3 percent in
+    either direction.  See D-087.
+
+    The tolerances come from ten seeds measured at this setting, quoted per
+    test.  They are wide because the engines draw from different generators and
+    consume a different count of uniforms per move, so the walks diverge
+    immediately and only the distribution is expected to agree.
     """
+
+    #: One checkpoint per 256 variations, against the default 4096.
+    CHECKPOINT_EVERY = 256
 
     @pytest.fixture(scope="class")
     def both(self, setup):
@@ -322,29 +342,33 @@ class TestSingleWalkerComparison:
                           batch=500, **common)
         gpu = run_archive_gpu(s["r1"], s["r2"], s["r3"], s["aln"], s["model"],
                               [s["r1"]], s["triangle"], s["tt"],
-                              n_walkers=1, walk_steps=1, **common)
+                              n_walkers=1, walk_steps=1,
+                              checkpoint_every=self.CHECKPOINT_EVERY, **common)
         return cpu.archive, gpu.archive
 
     def test_coverage_is_comparable(self, both):
+        # Ten seeds: 0.75 to 1.10, mean 0.94, sd 0.10.
         cpu, gpu = both
-        assert 0.5 < gpu.n_filled / cpu.n_filled < 2.0
+        assert 0.6 < gpu.n_filled / cpu.n_filled < 1.4
 
     def test_the_best_tree_is_comparable(self, both):
-        # The measured gap is about 0.01 nats.  Both engines find the same peak.
+        # Ten seeds: at most 0.0071 nats.  Both engines find the same peak.
         cpu, gpu = both
-        assert abs(cpu.best_logL() - gpu.best_logL()) < 1.0
+        assert abs(cpu.best_logL() - gpu.best_logL()) < 0.05
 
     def test_the_niche_sets_overlap(self, both):
+        # Ten seeds: 0.69 to 0.87, mean 0.79, sd 0.05.
         cpu, gpu = both
         ck, gk = set(cpu.elites), set(gpu.elites)
-        assert len(ck & gk) / len(ck | gk) > 0.4
+        assert len(ck & gk) / len(ck | gk) > 0.55
 
     def test_the_shared_niches_agree_on_elevation(self, both):
+        # Ten seeds: median |delta| 1.17 to 2.11 nats, sd 0.33.
         cpu, gpu = both
         common = set(cpu.elites) & set(gpu.elites)
-        assert len(common) > 5
+        assert len(common) > 100
         d = np.array([gpu.elites[k].logL - cpu.elites[k].logL for k in common])
-        assert np.median(np.abs(d)) < 5.0
+        assert np.median(np.abs(d)) < 3.5
 
 
 # ---- parallelism, asked separately -----------------------------------------

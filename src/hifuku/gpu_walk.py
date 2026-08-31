@@ -57,6 +57,7 @@ from hifuku.chain_tree import (
     spr_device_2d,
 )
 from hifuku.constants import (
+    ARCHIVE_CHECKPOINT_EVERY,
     _N_THREADS as _CUDA_BLOCK_SIZE,
     _N_DNA,
     _N_AA,
@@ -902,6 +903,7 @@ def run_archive_gpu(
     scale_width: float = DEFAULT_SCALE_WIDTH,
     n_walkers: int = ARCHIVE_WALK_M,
     walk_steps: int = ARCHIVE_WALK_K,
+    checkpoint_every: int = ARCHIVE_CHECKPOINT_EVERY,
     converge: bool = True,
     force_full_run: bool = False,
     gate_window: int = ARCHIVE_GATE_WINDOW,
@@ -989,6 +991,7 @@ def run_archive_gpu(
         "scale_width": scale_width,
         "n_walkers": n_walkers,
         "walk_steps": walk_steps,
+        "checkpoint_every": checkpoint_every,
         "converge": converge,
         "force_full_run": force_full_run,
         "gate_window": gate_window,
