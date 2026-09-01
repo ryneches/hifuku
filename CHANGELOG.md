@@ -9,6 +9,8 @@ describe only what is current.
 
 ## [Unreleased]
 
+## [0.21.0] - 2026-09-01
+
 ### Added
 - `hifuku.ordination`. `split_coordinates` writes each tree as a point whose ordinary
   distance to another point is the tree distance, which makes `distances` exact rather
@@ -104,6 +106,24 @@ describe only what is current.
 - `ARCHIVE_CHECKPOINT_EVERY`, the variations between two checkpoints.
 - `--chart`, `--gene` and `--progress` flags, and a generated flag for every parameter
   field.
+- `ARCHIVE_LOGL_MARGIN_COEFF`, the coefficient of the default log-likelihood gate.
+  The gate is this many nats times the square root of the site count, because a
+  log-likelihood is a sum over sites and a fixed margin is loose on a short alignment
+  and tight on a long one. Over the ten NCLDV markers, 73 to 1128 patterns, a flat 100
+  nats spans 2.1 percent of the total log-likelihood at one end and 0.15 percent at the
+  other. Ref: kishino1989logl, verified in
+  `docs/theory/algebra/kishino1989logl-margin-scaling.py`.
+- `checkpoint_every` on `run_archive_gpu`, so a caller can set how often the device
+  refreshes its parent niches.
+- A warning at device setup when too many passes share one parent assignment. The
+  message gives the measured cost and names three ways out: raise `n_walkers`, lower
+  `checkpoint_every`, or run that shape on the CPU backend, which picks a parent per
+  variation. `_MAX_PASSES_PER_SNAPSHOT` sets the threshold.
+- `_UNIT_FLOAT32_SCALE`, and named floors for each operation that needs one:
+  `_BOX_MULLER_U_FLOOR`, `_LEVY_U_FLOOR`, `_SITE_L_FLOOR`, `_MIN_SPLIT_EDGE`,
+  `_SHEPARD_DIST_FLOOR`, `_Z_SCALE_FLOOR`, `_GDOP_NORM_FLOOR`, `_GDOP_DET_FLOOR` and
+  `_ALIASING_VAR_EPS`. A floor is the smallest input one operation accepts, so two that
+  share a magnitude are still separate values.
 
 ### Changed
 - The `survey` command takes a plan file, or alignment paths with `--chart` and `--gene`.
@@ -126,6 +146,30 @@ describe only what is current.
 - A survey whose budget holds fewer checkpoints than `gate_window` warns at setup, since
   its halt cannot fire. The default reporter shows progress toward the halt until the
   window fills.
+- `METRIC_W` defaults to 0.5, giving the branch-score and topology terms equal weight.
+  Branch length alone leaves some anchor triples near-collinear, and the topology term
+  separates them.
+- The log-likelihood gate scales with the alignment by default. Passing `logl_margin`
+  explicitly still fixes it at that many nats.
+- Chart selection scores a gene against a triple by `_chart_misfit`, which combines the
+  out-of-plane residual with the anisotropy of the triangle. The residual alone is
+  exactly zero on any chart a gene anchors, so it could not separate those.
+- Both engines draw from published generators: `numpy.random.Generator` on the host and
+  xoroshiro128+ from `numba.cuda.random` on the device. Neither implements a generator.
+  The two agree in distribution rather than in stream, which `tests/test_random_draws.py`
+  holds them to. Ref: blackman2021scrambled, lecuyer2007testu01.
+- The device turns a draw into a float32 by keeping the top 24 bits, the width of a
+  float32 significand, so the half-open range holds for every draw and the weak low bits
+  of an additive scrambler are discarded. Ref: goualard2022drawing, verified in
+  `docs/theory/algebra/goualard2022drawing-unit-float32.py`.
+- Walkers separate by jump rather than by chance. Each is seeded 2**64 steps beyond the
+  last, so no two can draw into one another however long a survey runs.
+- The device selects among the valid prunes and then among the graft edges of what is
+  left, as the host does. Drawing an index and rejecting an invalid pair instead
+  weighted a prune by the number of grafts it admits and left the walker in place when
+  the pair was dead: on the ten NCLDV markers that killed 12.8 percent of SPR proposals.
+- The backend conformance tolerances are set from measured spread over eight seeds
+  rather than by eye, and each test records what was measured.
 
 ### Fixed
 - `nj_tree` returns one tree for one alignment. Twelve calls in one process returned two
@@ -136,6 +180,22 @@ describe only what is current.
 - A device survey returns one archive for one seed at any walker count. The device stored
   the keys of a pass in the order its threads finished, and the driver hands that list
   back for parent selection, so the thread schedule reached the search.
+- Transition probabilities are non-negative. `p_t` returned small negative entries at
+  short branch lengths for every model, worst -6.79e-14 under WAG, and `log` of a
+  negative site likelihood is NaN, which loses every comparison and so silently drops a
+  candidate. 34.7 percent of likelihood calls on one marker returned NaN before; the
+  rate is now zero and the same budget fills 334 niches against 245.
+- The distance from a tree to itself is exactly zero on the host. The squared branch
+  score is formed as `A - 2B + C`, and `A` and `C` were summed with `sum`, which
+  compensates its rounding, while `B` accumulated in a plain loop, which does not. The
+  device keeps a relative tolerance instead, because it maintains `A` and `B`
+  incrementally and cannot compensate.
+- The device offers the same prune edges as the host, including the two children of the
+  root. It required a prune to have a grandparent, which is the host's rule everywhere
+  else, and over the ten NCLDV markers that left it 940 of the host's 955 edges. The
+  root keeps its array slot: the promoted sibling moves into it, and the slot the
+  sibling leaves becomes the node the graft edge splits into.
+- Reductions over elite values ignore NaN rather than propagating it.
 
 ### Removed
 - `ARCHIVE_STREAM_CHECK` and `ARCHIVE_STREAM_HALT`. The cadence comes from
