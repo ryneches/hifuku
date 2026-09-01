@@ -122,6 +122,14 @@ ARCHIVE_WALK_K: int = 1
 # tests the halt, and calls the monitor.  The value divides by the pass size to
 # give the number of passes per checkpoint on either engine.
 ARCHIVE_CHECKPOINT_EVERY: int = 4096
+# Sequential device passes that may share one parent snapshot before the survey
+# loses reach.  The device draws every pass's parent niche when the batch
+# begins, so a niche found during the batch cannot be walked from until the next
+# one, and the walk cannot chain outward.  Measured at one walker on the
+# synthetic triple over three seeds, as the niche count against the host survey:
+# 0.98 at 128 passes, 0.95 at 256, 0.94 at 512 and at 1024, 0.88 at 2048, and
+# 0.74 at 4096.  The production shape, 512 walkers, runs 8 passes per snapshot.
+_MAX_PASSES_PER_SNAPSHOT: int = 1024
 # Relative log-likelihood gate: a variation makes a niche only within this many
 # nats of the best tree found.  Set explicitly, this is a fixed number of nats
 # whatever the alignment.

@@ -322,3 +322,59 @@ class TestConvergence:
                                   cell=0.125, logl_margin=15.0, seed=0,
                                   n_iters=512 * 3, converge=True)
         assert not res.converged
+
+
+class TestTheStaleParentWarning:
+    """A device run whose parent pool refreshes too rarely says so.
+
+    ``submit_batch`` draws every pass's parent niche when the batch begins, so a
+    niche the batch finds cannot be walked from until the next batch.  How many
+    passes share a snapshot is ``checkpoint_every`` over the pass size, so a
+    small walker count at the default checkpoint is the shape that suffers.
+    """
+
+    @staticmethod
+    def _params(**kw):
+        from hifuku.params import ArchiveParams
+        base = dict(cell=0.08, logl_margin=40.0, seed=0, n_iters=60000,
+                    n_walkers=512, walk_steps=1, converge=False)
+        base.update(kw)
+        return ArchiveParams.resolve({}, base)
+
+    def _warn(self, params):
+        from hifuku.gpu_backend import _warn_if_parents_go_stale
+        with pytest.warns(RuntimeWarning, match="parent niche assignment"):
+            _warn_if_parents_go_stale(params)
+
+    def _no_warn(self, params):
+        import warnings as _w
+        from hifuku.gpu_backend import _warn_if_parents_go_stale
+        with _w.catch_warnings():
+            _w.simplefilter("error")
+            _warn_if_parents_go_stale(params)
+
+    def test_the_production_shape_is_quiet(self):
+        """512 walkers at the default checkpoint runs 8 passes per snapshot."""
+        p = self._params()
+        assert p.passes_per_checkpoint == 8
+        self._no_warn(p)
+
+    def test_one_walker_at_the_default_checkpoint_warns(self):
+        """The shape that measured 0.74 of the host's niche count."""
+        p = self._params(n_walkers=1)
+        assert p.passes_per_checkpoint == 4096
+        self._warn(p)
+
+    def test_one_walker_with_a_short_checkpoint_is_quiet(self):
+        """Refreshing often enough is the fix the warning asks for."""
+        self._no_warn(self._params(n_walkers=1, checkpoint_every=256))
+
+    def test_the_warning_names_a_way_out(self):
+        import warnings as _w
+        from hifuku.gpu_backend import _warn_if_parents_go_stale
+        with _w.catch_warnings(record=True) as caught:
+            _w.simplefilter("always")
+            _warn_if_parents_go_stale(self._params(n_walkers=1))
+        text = str(caught[0].message)
+        for hint in ("n_walkers", "checkpoint_every", "CPU backend"):
+            assert hint in text

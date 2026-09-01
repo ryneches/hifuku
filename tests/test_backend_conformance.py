@@ -7,12 +7,15 @@ against each available backend.
 
 Two further questions are separated on purpose.
 
-The walker comparison runs both engines with one walker and one step per pass.
-The pass structure is then identical on either side, so a difference in the
-result comes from the moves or the likelihood, and not from batching.  The
-comparison is distributional: the engines draw from different proposal
-distributions, because the device kernel draws a node index uniformly and clamps
-it while the host moves draw from a filtered candidate list.
+The walker comparison runs both engines with one walker and one step per pass,
+and gives the device a checkpoint short enough that its parent niches stay as
+fresh as the host's.  Pass structure and parent age are then matched on either
+side, so a difference in the result comes from the moves or the likelihood.
+
+The comparison is still distributional.  Both engines now offer the same four
+moves over the same candidate sets, but they draw from different generators and
+consume a different count of uniforms per move, so the two walks diverge from
+the first step and only their distributions are expected to agree.
 
 The parallelism comparison runs one engine against itself at one walker and at
 many.  A difference that appears only with many walkers points at the batched
@@ -381,6 +384,23 @@ class TestWalkerCountOnOneEngine:
     A difference that shows up only with many walkers points at the batched
     place, at the age of the key list, or at the per-walker generator state,
     and not at the walk itself.
+
+    The device draws its parent niches once per batch, and the number of passes
+    sharing a draw is ``checkpoint_every`` over the pass size.  At the default
+    checkpoint the one-walker arm would run 4096 passes per draw against the
+    many-walker arm's 8, which costs it about a quarter of its niches, so the
+    one-walker arm sets a checkpoint of its own.  See D-087.
+
+    The two arms still differ in that respect, 1024 passes per draw against 8.
+    Matching them would need a checkpoint of 8 on the one-walker arm, and the
+    halt reads a trailing window of ``gate_window`` checkpoints, so that arm
+    would then halt after about 80 variations.  1024 is the largest value that
+    neither starves the halt nor reaches the staleness warning.
+
+    The rest of the difference is inherent to running in parallel.  At a fixed
+    budget of variations, 512 walkers take about 117 sequential passes where one
+    walker takes 60000, so the many-walker arm chains outward far less.  The
+    bounds below are measured over eight seeds, not aspirational.
     """
 
     @pytest.fixture(scope="class")
@@ -391,10 +411,10 @@ class TestWalkerCountOnOneEngine:
                       walk_steps=1)
         one = run_archive_gpu(s["r1"], s["r2"], s["r3"], s["aln"], s["model"],
                               [s["r1"]], s["triangle"], s["tt"],
-                              n_walkers=1, **common)
+                              n_walkers=1, checkpoint_every=1024, **common)
         many = run_archive_gpu(s["r1"], s["r2"], s["r3"], s["aln"], s["model"],
                                [s["r1"]], s["triangle"], s["tt"],
-                               n_walkers=512, **common)
+                               n_walkers=512, checkpoint_every=4096, **common)
         return one.archive, many.archive
 
     def test_both_fill_the_chart(self, pair):
@@ -402,18 +422,22 @@ class TestWalkerCountOnOneEngine:
         assert one.n_filled > 5 and many.n_filled > 5
 
     def test_coverage_is_comparable(self, pair):
-        """A batched place that dropped candidates would show up here."""
+        """A batched place that dropped candidates would show up here.
+
+        Eight seeds: 0.69 to 1.01, mean 0.84, sd 0.09.
+        """
         one, many = pair
-        assert 0.4 < many.n_filled / one.n_filled < 2.5
+        assert 0.5 < many.n_filled / one.n_filled < 1.3
 
     def test_the_best_tree_is_comparable(self, pair):
-        # The measured gap is about 0.01 nats.
+        # Eight seeds: at most 0.0116 nats.
         one, many = pair
-        assert abs(one.best_logL() - many.best_logL()) < 1.0
+        assert abs(one.best_logL() - many.best_logL()) < 0.05
 
     def test_the_shared_niches_agree_on_elevation(self, pair):
+        # Eight seeds: median |delta| 1.06 to 1.95 nats, at least 170 shared.
         one, many = pair
         common = set(one.elites) & set(many.elites)
-        assert len(common) > 5
+        assert len(common) > 100
         d = np.array([many.elites[k].logL - one.elites[k].logL for k in common])
-        assert np.median(np.abs(d)) < 5.0
+        assert np.median(np.abs(d)) < 3.5

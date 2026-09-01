@@ -15,6 +15,7 @@ values, so a checkpoint costs one synchronize and a few bytes.
 """
 from __future__ import annotations
 
+import warnings
 from dataclasses import dataclass
 from typing import Any
 
@@ -25,6 +26,7 @@ from hifuku.archive import Elite, EliteArchive, _set_global_leaf_indices, locate
 from hifuku.backend import Capabilities, RunContext, Stats
 from hifuku.chain_tree import init_chain_trees_2d
 from hifuku.constants import (
+    _MAX_PASSES_PER_SNAPSHOT,
     _N_THREADS as _CUDA_BLOCK_SIZE,
     ARCHIVE_CHECKPOINT_EVERY,
     ARCHIVE_WALK_K,
@@ -81,6 +83,36 @@ class CudaHandle:
     candidates: dict
 
 
+def _warn_if_parents_go_stale(params) -> None:
+    """Warn when too many device passes share one parent snapshot.
+
+    ``submit_batch`` draws every pass's parent niche when the batch begins, so
+    that no pass waits on the host.  A niche the batch discovers cannot be
+    walked from until the next batch, which stops the walk chaining outward and
+    costs the survey reach.  The host picks a parent per variation from a list
+    that has already grown, so it does not pay this.
+
+    How many passes share a snapshot is ``checkpoint_every`` over the pass size,
+    so a small walker count at the default checkpoint is the case that suffers.
+    At that point the device is doing parallel work one walker at a time and
+    losing coverage for it, and the host survey is the better tool.
+    """
+    passes = params.passes_per_checkpoint
+    if passes <= _MAX_PASSES_PER_SNAPSHOT:
+        return
+    pass_size = params.variations_per_pass
+    warnings.warn(
+        f"this run has {passes} device passes sharing one parent niche "
+        f"assignment ({params.checkpoint_every} variations per checkpoint over "
+        f"{pass_size} per pass), and the device draws those parents once per "
+        f"batch.  A niche found during a batch cannot be walked from until the "
+        f"next one, so the survey reaches less far: measured at one walker, "
+        f"the niche count falls to 0.94 of the host survey at 1024 passes and "
+        f"0.74 at 4096.  Raise n_walkers, lower checkpoint_every, or run this "
+        f"shape on the CPU backend, which picks a parent per variation.",
+        RuntimeWarning, stacklevel=3)
+
+
 class CudaBackend:
     """Run the survey on a CUDA device through the shared driver."""
 
@@ -99,6 +131,8 @@ class CudaBackend:
         This compiles the walk kernel for the model's state count and lays out
         the niche allocation.  It runs no survey work.
         """
+        _warn_if_parents_go_stale(params)
+
         from hifuku.gpu_walk import (
             _canon_leaf_names,
             _device_grid,
