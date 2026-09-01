@@ -9,6 +9,14 @@ describe only what is current.
 
 ## [Unreleased]
 
+## [0.21.1] - 2026-09-01
+
+### Removed
+- Four upstream report files from the distribution: the text of the two DendroPy
+  issues as filed and the body of each pull request. They record work done on
+  another project and are kept in the attic, as the numba reports are. Nothing in
+  the package referenced them and no behavior changes.
+
 ## [0.21.0] - 2026-09-01
 
 ### Added
