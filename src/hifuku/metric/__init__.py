@@ -23,19 +23,15 @@ from hifuku.metric.branch_score import (
     cv_from_scalars,
 )
 from hifuku.metric.device import (
-    clade_hash_device,
     fill_clade_xor_device,
     shared_counts_sweep_device,
     normalized_s_sq_device,
     snap_cbs_device,
-    shared_counts_device,
-    split_key_device,
     lookup_ref_len_device,
     ref_contains_device,
     update_A_branch_device,
     update_B_branch_device,
     update_nni_b3_device,
-    update_nni_b_device,
     update_scale_device,
 )
 
@@ -53,18 +49,14 @@ __all__ = [
     "compute_A",
     "compute_B",
     "cv_from_scalars",
-    "clade_hash_device",
     "fill_clade_xor_device",
     "shared_counts_sweep_device",
     "normalized_s_sq_device",
     "snap_cbs_device",
-    "shared_counts_device",
-    "split_key_device",
     "lookup_ref_len_device",
     "ref_contains_device",
     "update_A_branch_device",
     "update_B_branch_device",
     "update_nni_b3_device",
-    "update_nni_b_device",
     "update_scale_device",
 ]

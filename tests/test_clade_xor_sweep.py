@@ -58,22 +58,57 @@ def device_arrays(tree, M):
     )
 
 
-def _compare_kernel():
-    """Both implementations, side by side, one block per walker."""
+def host_shared_counts(tree, glidx, tables):
+    """The counts, worked out on the host by descending each subtree.
+
+    This is an independent reading of the same definition: collect the leaves
+    below each edge, XOR their values, canonicalize against the whole taxon set,
+    and look the key up. The two root-child edges are the two halves of one
+    unrooted split, so the second one is skipped.
+    """
+    from hifuku.metric.splits import _leaf_value
+
+    n_leaves, n_nodes = tree.n_leaves, tree.n_nodes
+
+    def leaves_below(v):
+        out, stack = [], [v]
+        while stack:
+            k = stack.pop()
+            if k < n_leaves:
+                out.append(k)
+            else:
+                stack.append(int(tree.left_child[k]))
+                stack.append(int(tree.right_child[k]))
+        return out
+
+    full = 0
+    for i in range(n_leaves):
+        full ^= _leaf_value(int(glidx[i]))
+    skip = int(tree.right_child[tree.root])
+    counts = [0, 0, 0]
+    for v in range(n_nodes - 1):
+        if v == skip:
+            continue
+        cx = 0
+        for leaf in leaves_below(v):
+            cx ^= _leaf_value(int(glidx[leaf]))
+        key = min(cx, full ^ cx)
+        for t, table in enumerate(tables):
+            if key in table:
+                counts[t] += 1
+    return counts
+
+
+def _sweep_kernel():
     import numba
-    from hifuku.metric.device import (shared_counts_device,
-                                      shared_counts_sweep_device)
+    from hifuku.metric.device import shared_counts_sweep_device
 
     @cuda.jit
     def kernel(lc, rc, order, n_leaves, n_nodes, glidx, clade,
-               rh1, rh2, rh3, n_ref, out_old, out_new):
+               rh1, rh2, rh3, n_ref, out_new):
         m = cuda.blockIdx.x
         if cuda.threadIdx.x != 0:
             return
-        a1, a2, a3 = shared_counts_device(
-            m, lc, rc, numba.int32(n_leaves), numba.int32(n_nodes), glidx,
-            rh1, rh2, rh3, numba.int32(n_ref))
-        out_old[m, 0] = a1; out_old[m, 1] = a2; out_old[m, 2] = a3
         b1, b2, b3 = shared_counts_sweep_device(
             m, order, lc, rc, numba.int32(n_leaves), numba.int32(n_nodes),
             glidx, clade, rh1, rh2, rh3, numba.int32(n_ref))
@@ -92,15 +127,18 @@ def _refs(n_nodes, seed):
 class TestSharedCountsSweep:
 
     def _both(self, tree, M=4, seed=1):
+        """Device sweep against the host descent, on the same tree and tables."""
         d = device_arrays(tree, M)
         rh = _refs(d["n_nodes"], seed)
-        old = cuda.to_device(np.zeros((M, 3), dtype=np.int32))
         new = cuda.to_device(np.zeros((M, 3), dtype=np.int32))
-        _compare_kernel()[M, 128](
+        _sweep_kernel()[M, 128](
             d["lc"], d["rc"], d["order"], d["n_leaves"], d["n_nodes"],
-            d["glidx"], d["clade"], *rh, d["n_nodes"], old, new)
+            d["glidx"], d["clade"], *rh, d["n_nodes"], new)
         cuda.synchronize()
-        return old.copy_to_host(), new.copy_to_host()
+        tables = [set(int(x) for x in t.copy_to_host()) for t in rh]
+        want = host_shared_counts(tree, np.arange(tree.n_leaves), tables)
+        got = new.copy_to_host()
+        return np.tile(np.array(want, dtype=np.int32), (M, 1)), got
 
     def test_counts_match_on_a_balanced_tree(self):
         old, new = self._both(balanced(64))
@@ -122,14 +160,15 @@ class TestSharedCountsSweep:
         M = 2
         d = device_arrays(tree, M)
         rh = [cuda.to_device(ref.ref_hashes)] * 3
-        old = cuda.to_device(np.zeros((M, 3), dtype=np.int32))
         new = cuda.to_device(np.zeros((M, 3), dtype=np.int32))
-        _compare_kernel()[M, 128](
+        _sweep_kernel()[M, 128](
             d["lc"], d["rc"], d["order"], d["n_leaves"], d["n_nodes"],
-            d["glidx"], d["clade"], *rh, len(ref.ref_hashes), old, new)
+            d["glidx"], d["clade"], *rh, len(ref.ref_hashes), new)
         cuda.synchronize()
-        got_old, got_new = old.copy_to_host(), new.copy_to_host()
-        assert np.array_equal(got_old, got_new)
+        got_new = new.copy_to_host()
+        tables = [set(int(x) for x in ref.ref_hashes)] * 3
+        want = host_shared_counts(tree, np.arange(tree.n_leaves), tables)
+        assert np.array_equal(got_new[0], np.array(want, dtype=np.int32))
         assert got_new[0, 0] > 0, "the tree should share splits with its own table"
 
     def test_counts_match_across_many_walkers(self):

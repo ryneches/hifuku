@@ -16,7 +16,7 @@ from __future__ import annotations
 import numba
 from numba import cuda
 
-from hifuku.constants import _MAX_LEAVES, _BRANCH_SCORE_SNAP
+from hifuku.constants import _BRANCH_SCORE_SNAP
 
 
 @cuda.jit(device=True)
@@ -74,117 +74,11 @@ def ref_contains_device(
 
 
 @cuda.jit(device=True)
-def clade_hash_device(
-    v: numba.int32,
-    m: numba.int32,
-    left_child,        # int32 (M, n_nodes)
-    right_child,       # int32 (M, n_nodes)
-    n_leaves: numba.int32,
-    leaf_global_idx,   # int32 (n_leaves,) — global TaxonTable index per leaf
-) -> numba.uint64:
-    """
-    Compute the clade hash for non-root node v in chain m.
-
-    Performs an iterative DFS to collect the sorted global-taxon-index set of
-    subtree(v), then hashes with FNV-64.  Uses ``leaf_global_idx`` so the
-    same biological clade always produces the same hash regardless of which
-    gene's local leaf numbering is in use.  Thread 0 only.
-
-    Uses two cuda.local.array buffers of size _MAX_LEAVES.
-    """
-    dfs_stack = cuda.local.array(_MAX_LEAVES, numba.int32)
-    leaf_buf  = cuda.local.array(_MAX_LEAVES, numba.int32)
-
-    leaf_cnt = numba.int32(0)
-    top = numba.int32(0)
-    dfs_stack[0] = v
-    top = numba.int32(1)
-
-    while top > numba.int32(0):
-        top -= numba.int32(1)
-        node = numba.int32(dfs_stack[top])
-        if node < n_leaves:
-            leaf_buf[leaf_cnt] = leaf_global_idx[node]
-            leaf_cnt += numba.int32(1)
-        else:
-            lc = numba.int32(left_child[m, node])
-            rc = numba.int32(right_child[m, node])
-            if lc >= numba.int32(0) and top < numba.int32(_MAX_LEAVES - 1):
-                dfs_stack[top] = lc
-                top += numba.int32(1)
-            if rc >= numba.int32(0) and top < numba.int32(_MAX_LEAVES - 1):
-                dfs_stack[top] = rc
-                top += numba.int32(1)
-
-    # Insertion sort (fast for small n, in-place)
-    for i in range(numba.int32(1), leaf_cnt):
-        key = numba.int32(leaf_buf[i])
-        j = i - numba.int32(1)
-        while j >= numba.int32(0) and leaf_buf[j] > key:
-            leaf_buf[j + numba.int32(1)] = leaf_buf[j]
-            j -= numba.int32(1)
-        leaf_buf[j + numba.int32(1)] = key
-
-    # FNV-1a 64-bit hash
-    h = numba.uint64(14695981039346656037)
-    prime = numba.uint64(1099511628211)
-    for i in range(leaf_cnt):
-        h = numba.uint64((h ^ numba.uint64(leaf_buf[i])) * prime)
-    return h
-
-
-@cuda.jit(device=True)
 def _leaf_value_device(g: numba.int32) -> numba.uint64:
     """FNV-64 of a single global leaf index; matches the host _leaf_value."""
     h = numba.uint64(14695981039346656037)
     prime = numba.uint64(1099511628211)
     return numba.uint64((h ^ numba.uint64(g)) * prime)
-
-
-@cuda.jit(device=True)
-def split_key_device(
-    v: numba.int32,
-    m: numba.int32,
-    left_child,        # int32 (M, n_nodes)
-    right_child,       # int32 (M, n_nodes)
-    n_leaves: numba.int32,
-    leaf_global_idx,   # int32 (n_leaves,)
-) -> numba.uint64:
-    """
-    Bipartition key of the edge above node v: min(clade_xor, full_xor ^ clade_xor).
-
-    XOR of the per-leaf values over the leaves below v gives clade_xor; the XOR
-    over all leaves gives full_xor.  A clade and its complement key the same, so
-    the key does not depend on the root.  Thread 0 only.  Uses one
-    cuda.local.array DFS buffer of size _MAX_LEAVES.
-    """
-    full_xor = numba.uint64(0)
-    for i in range(n_leaves):
-        full_xor = full_xor ^ _leaf_value_device(numba.int32(leaf_global_idx[i]))
-
-    dfs_stack = cuda.local.array(_MAX_LEAVES, numba.int32)
-    top = numba.int32(0)
-    dfs_stack[0] = v
-    top = numba.int32(1)
-    clade_xor = numba.uint64(0)
-
-    while top > numba.int32(0):
-        top -= numba.int32(1)
-        node = numba.int32(dfs_stack[top])
-        if node < n_leaves:
-            clade_xor = clade_xor ^ _leaf_value_device(numba.int32(leaf_global_idx[node]))
-        else:
-            lc = numba.int32(left_child[m, node])
-            rc = numba.int32(right_child[m, node])
-            if lc >= numba.int32(0) and top < numba.int32(_MAX_LEAVES - 1):
-                dfs_stack[top] = lc
-                top += numba.int32(1)
-            if rc >= numba.int32(0) and top < numba.int32(_MAX_LEAVES - 1):
-                dfs_stack[top] = rc
-                top += numba.int32(1)
-
-    comp = numba.uint64(full_xor) ^ clade_xor
-    return clade_xor if clade_xor < comp else comp
 
 
 @cuda.jit(device=True)
@@ -222,33 +116,6 @@ def update_scale_device(
 
 
 @cuda.jit(device=True)
-def update_nni_b_device(
-    m: numba.int32,
-    u: numba.int32,             # rearranged node
-    l_u: numba.float32,         # current edge length at u (unchanged by NNI)
-    B,                          # float64 (M,) — updated in-place
-    ref_len_by_node,            # float32 (M, n_nodes) — updated in-place
-    left_child,                 # int32 (M, n_nodes)
-    right_child,                # int32 (M, n_nodes)
-    ref_hashes,                 # uint64 (n_ref,)
-    ref_lengths,                # float32 (n_ref,)
-    n_ref: numba.int32,
-    n_leaves: numba.int32,
-    leaf_global_idx,            # int32 (n_leaves,) — global TaxonTable index per leaf
-):
-    """
-    Update B and ref_len_by_node[m, u] after NNI at node u.
-
-    The split at u changes; all other splits are unaffected.  Thread 0 only.
-    """
-    old_r = numba.float32(ref_len_by_node[m, u])
-    h = split_key_device(u, m, left_child, right_child, n_leaves, leaf_global_idx)
-    new_r = lookup_ref_len_device(h, ref_hashes, ref_lengths, n_ref)
-    B[m] = B[m] + numba.float64(l_u) * (numba.float64(new_r) - numba.float64(old_r))
-    ref_len_by_node[m, u] = new_r
-
-
-@cuda.jit(device=True)
 def update_nni_b3_device(
     m: numba.int32,
     u: numba.int32,
@@ -259,8 +126,7 @@ def update_nni_b3_device(
     ref_len_by_node_1,      # float32 (M, n_nodes)
     ref_len_by_node_2,      # float32 (M, n_nodes)
     ref_len_by_node_3,      # float32 (M, n_nodes)
-    left_child,             # int32   (M, n_nodes)
-    right_child,            # int32   (M, n_nodes)
+    h: numba.uint64,        # split key of the edge above u
     d_ref_hashes_1,         # uint64  (n_ref,)
     d_ref_lengths_1,        # float32 (n_ref,)
     d_ref_hashes_2,         # uint64  (n_ref,)
@@ -268,18 +134,16 @@ def update_nni_b3_device(
     d_ref_hashes_3,         # uint64  (n_ref,)
     d_ref_lengths_3,        # float32 (n_ref,)
     n_ref: numba.int32,
-    n_leaves: numba.int32,
-    leaf_global_idx,        # int32   (n_leaves,)
 ):
     """
     Fused NNI B update for three anchors.  Thread 0 only.
 
     The split at node u changes after NNI; all other splits are unaffected.
-    Computes the split key at u once and looks it up in all three anchor
-    reference tables, updating B1, B2, B3 and ref_len_by_node_k in a single
-    pass.  Cost: one key + three binary searches instead of three keys.
+    The caller supplies that split's key, which it reads from the clade sweep,
+    and this looks the key up in all three anchor reference tables, updating
+    B1, B2, B3 and ref_len_by_node_k in a single pass.  Cost: three binary
+    searches.
     """
-    h = split_key_device(u, m, left_child, right_child, n_leaves, leaf_global_idx)
     l_u_f64 = numba.float64(l_u)
 
     old_r1 = numba.float32(ref_len_by_node_1[m, u])
@@ -302,35 +166,6 @@ def update_nni_b3_device(
         numba.float64(B3[m]) + l_u_f64 * (numba.float64(new_r3) - numba.float64(old_r3))
     )
     ref_len_by_node_3[m, u] = new_r3
-
-
-@cuda.jit(device=True)
-def shared_counts_device(m, left_child, right_child, n_leaves, n_nodes,
-                         leaf_global_idx, rh1, rh2, rh3, n_ref):
-    """Per-anchor shared-split counts for chain m: ``(shared1, shared2, shared3)``.
-
-    Loops the non-root edges, keys each by its root-independent split key, and
-    tests membership in each anchor's sorted hash table.  The two root-child
-    edges are the two halves of one unrooted split and share a key, so the
-    second root child is skipped (root-pair dedup); the distinct-split count is
-    then 2 n_leaves - 3, matching the reference tables.  Thread 0 only.
-    """
-    _root = numba.int32(n_nodes) - numba.int32(1)
-    _skip = numba.int32(right_child[m, _root])
-    c1 = numba.int32(0)
-    c2 = numba.int32(0)
-    c3 = numba.int32(0)
-    for v in range(numba.int32(n_nodes) - numba.int32(1)):
-        if numba.int32(v) == _skip:
-            continue
-        k = split_key_device(
-            numba.int32(v), m, left_child, right_child,
-            numba.int32(n_leaves), leaf_global_idx,
-        )
-        c1 += ref_contains_device(k, rh1, numba.int32(n_ref))
-        c2 += ref_contains_device(k, rh2, numba.int32(n_ref))
-        c3 += ref_contains_device(k, rh3, numba.int32(n_ref))
-    return c1, c2, c3
 
 
 @cuda.jit(device=True)

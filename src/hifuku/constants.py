@@ -13,10 +13,6 @@ _N_THREADS: int = 128
 # Substitution-model state counts.
 _N_DNA: int = 4
 _N_AA: int = 20
-# Compile-time upper bound on leaves, sizing cuda.local.array DFS buffers.
-_MAX_LEAVES: int = 512
-# Two-phase DFS stack depth used by spr_device_2d.
-_SPR_STACK: int = 2 * _MAX_LEAVES
 
 # ---- Felsenstein pruning ----
 # Per-node rescaling floor for float32 partials (never switch partials to f64).

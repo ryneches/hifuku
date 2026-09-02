@@ -16,7 +16,8 @@ Design notes
 - node_order[m, i, :] = [node, lc, rc] in post-order.  Rebuilt by DFS after NNI
   (to handle the case where the changed node is internal) and SPR.
 - node_order_pos[m, v] = i such that node_order[m, i, 0] == v; O(1) lookup.
-- _MAX_LEAVES compile-time constant for cuda.local.array buffers.
+- Per-walker scratch arrays in device global memory for the tree walks,
+  sized with the tree rather than at compile time.
 
 The state also carries partials, P_mat, log_scale, log_L, and scratch arrays.
 The walk kernel runs a full Felsenstein into scratch each step.
@@ -39,17 +40,15 @@ from hifuku.pruning import _tip_partials_dna, _tip_partials_aa
 from hifuku.constants import (
     _BOX_MULLER_U_FLOOR,
     _UNIT_FLOAT32_SCALE,
-    _MAX_LEAVES,
     _MIN_SPLIT_EDGE,
     _RESCALE_THRESHOLD,
     _SITE_L_FLOOR,
-    _SPR_STACK,
 )
 from hifuku.metric import (
     build_split_ref, init_ref_len_by_node, compute_A, compute_B,
     update_A_branch_device, update_B_branch_device, update_scale_device,
-    update_nni_b_device, update_nni_b3_device,
-    split_key_device, lookup_ref_len_device, fill_clade_xor_device,
+    update_nni_b3_device,
+    lookup_ref_len_device, fill_clade_xor_device,
 )
 from hifuku.substitution import EigenDecomp
 from hifuku.tree_io import HifukuTree
@@ -58,32 +57,78 @@ from hifuku.tree_io import HifukuTree
 # ---------------------------------------------------------------------------
 # Host-side helpers (used only during initialization)
 
-def require_supported_leaf_count(n_leaves: int) -> None:
-    """
-    Check that the device kernels can hold a tree of this leaf count.
+def chain_bytes_per_walker(n_leaves: int, n_patterns: int, n_states: int) -> int:
+    """Device memory one walker needs for a tree of this size.
 
-    The kernels size their per-thread buffers at compile time, from
-    ``_MAX_LEAVES``. The clade-hash walk fills a buffer of that size, and it
-    stops pushing when the buffer is full. A larger tree therefore hashes a
-    part of itself, and the branch score it returns belongs to no tree. This
-    check turns that quiet result into an error.
+    The Felsenstein partials dominate. A walker holds them twice, once for the
+    tree it carries and once as scratch for the tree it proposes, and each copy
+    holds one float32 per node, state and pattern. The transition matrices add
+    one float32 per node and state pair. The per-node index and scratch arrays
+    are small beside those.
+    """
+    n_nodes = 2 * n_leaves - 1
+    partials = 2 * n_nodes * n_states * n_patterns * 4
+    p_mat = n_nodes * n_states * n_states * 4
+    per_node = n_nodes * 64          # index, reference-length and scratch rows
+    return partials + p_mat + per_node
+
+
+def max_supported_leaf_count(free_bytes: int, n_walkers: int, n_patterns: int,
+                             n_states: int, headroom: float = 0.8) -> int:
+    """Largest leaf count that fits in *free_bytes* of device memory.
+
+    The cost of a walker grows with the leaf count, so this inverts
+    :func:`chain_bytes_per_walker`. ``headroom`` leaves room for the archive and
+    the candidate buffers, which do not grow with the tree.
+    """
+    budget = int(free_bytes * headroom) // max(1, n_walkers)
+    lo, hi = 4, 1 << 22
+    while lo < hi:
+        mid = (lo + hi + 1) // 2
+        if chain_bytes_per_walker(mid, n_patterns, n_states) <= budget:
+            lo = mid
+        else:
+            hi = mid - 1
+    return lo
+
+
+def require_supported_leaf_count(n_leaves: int, free_bytes: int, n_walkers: int,
+                                 n_patterns: int, n_states: int) -> None:
+    """
+    Check that the device holds this many walkers over a tree of this size.
+
+    The limit is the memory of the device the survey runs on. Nothing in the
+    kernels fixes a leaf count, because every per-walker buffer is allocated
+    with the tree.
 
     Parameters
     ----------
     n_leaves : int
         Leaf count of the tree the caller wants to survey.
+    free_bytes : int
+        Free device memory at the time of the call.
+    n_walkers, n_patterns, n_states : int
+        Shape of the run, which sets what one walker costs.
 
     Raises
     ------
     ValueError
-        If *n_leaves* is above ``_MAX_LEAVES``.
+        If the run does not fit, with the leaf count and the walker count that
+        would.
     """
-    if n_leaves > _MAX_LEAVES:
-        raise ValueError(
-            f"the device engine holds {_MAX_LEAVES} leaves, and this tree has "
-            f"{n_leaves}. Above that count the clade-hash walk reads a part of "
-            f"the tree and the branch score is wrong. Use fewer taxa, or run "
-            f"the survey on the host engine with device='cpu'.")
+    need = chain_bytes_per_walker(n_leaves, n_patterns, n_states) * n_walkers
+    if need <= int(free_bytes * 0.8):
+        return
+    fits = max_supported_leaf_count(free_bytes, n_walkers, n_patterns, n_states)
+    per = chain_bytes_per_walker(n_leaves, n_patterns, n_states)
+    walkers_that_fit = max(1, int(free_bytes * 0.8) // max(1, per))
+    raise ValueError(
+        f"this run needs {need / 2**30:.1f} GiB of device memory and the device "
+        f"has {free_bytes / 2**30:.1f} GiB free. The run is {n_walkers} walkers "
+        f"over {n_leaves} taxa at {n_patterns} patterns. This device holds "
+        f"{fits} taxa at that walker count, or {walkers_that_fit} walkers at "
+        f"this taxon count. Lower n_walkers, use fewer taxa, or run the survey "
+        f"on the host engine with device='cpu'.")
 
 
 def _patristic(parent: np.ndarray, edge_len: np.ndarray, i: int, j: int) -> float:
@@ -286,25 +331,29 @@ def _rebuild_node_order_dfs_device(
     node_order_pos,  # int32 (M, n_nodes)
     n_leaves: numba.int32,
     n_nodes: numba.int32,
+    nd_stack,               # int32 (M, n_nodes) scratch
+    ph_stack,               # int32 (M, n_nodes) scratch
 ) -> None:
     """
     Rebuild node_order and node_order_pos for chain m by iterative DFS post-order.
     Thread 0 only. Required after an accepted SPR because SPR breaks the quarimo
     index property (parent_index > child_index) by repurposing prune_par's slot.
-    """
-    nd_stack = cuda.local.array(_SPR_STACK, numba.int32)
-    ph_stack = cuda.local.array(_SPR_STACK, numba.int32)
 
+    The two stacks are scratch of shape ``(M, n_nodes)``, one row per walker.
+    A binary tree pushes each node once to descend and once to emit, so the
+    stack never holds more entries than the tree holds nodes. Sizing the rows
+    with the tree lets the walk take a tree of any size the device can store.
+    """
     root = numba.int32(n_nodes - 1)
-    nd_stack[0] = root
-    ph_stack[0] = numba.int32(0)
+    nd_stack[m, 0] = root
+    ph_stack[m, 0] = numba.int32(0)
     sp = numba.int32(1)
     row = numba.int32(0)
 
     while sp > numba.int32(0):
         sp -= numba.int32(1)
-        nd = nd_stack[sp]
-        ph = ph_stack[sp]
+        nd = nd_stack[m, sp]
+        ph = ph_stack[m, sp]
         if ph == numba.int32(1):
             node_order[m, row, 0] = nd
             node_order[m, row, 1] = left_child[m, nd]
@@ -314,18 +363,18 @@ def _rebuild_node_order_dfs_device(
         else:
             # Push self back as ready-to-emit, then children (right before left
             # so that left is popped first, giving left-first post-order).
-            nd_stack[sp] = nd
-            ph_stack[sp] = numba.int32(1)
+            nd_stack[m, sp] = nd
+            ph_stack[m, sp] = numba.int32(1)
             sp += numba.int32(1)
             rc_nd = right_child[m, nd]
             lc_nd = left_child[m, nd]
             if rc_nd >= n_leaves:
-                nd_stack[sp] = rc_nd
-                ph_stack[sp] = numba.int32(0)
+                nd_stack[m, sp] = rc_nd
+                ph_stack[m, sp] = numba.int32(0)
                 sp += numba.int32(1)
             if lc_nd >= n_leaves:
-                nd_stack[sp] = lc_nd
-                ph_stack[sp] = numba.int32(0)
+                nd_stack[m, sp] = lc_nd
+                ph_stack[m, sp] = numba.int32(0)
                 sp += numba.int32(1)
 
 
@@ -368,6 +417,9 @@ def nni_device_2d(
     n_ref: numba.int32,
     n_leaves: numba.int32,
     leaf_global_idx,        # int32   (n_leaves,)
+    dfs_nd,                 # int32   (M, n_nodes) scratch
+    dfs_ph,                 # int32   (M, n_nodes) scratch
+    clade_xor,              # uint64  (M, n_nodes) scratch
 ) -> numba.float64:
     """
     Apply NNI to chain m with three-anchor CBS update.  Thread 0 only.
@@ -399,7 +451,7 @@ def nni_device_2d(
     n_nodes_2d = numba.int32(2 * n_leaves - 1)
     _rebuild_node_order_dfs_device(
         m, left_child, right_child, node_order, node_order_pos,
-        n_leaves, n_nodes_2d,
+        n_leaves, n_nodes_2d, dfs_nd, dfs_ph,
     )
 
     n_internal = n_leaves - numba.int32(1)
@@ -411,16 +463,25 @@ def nni_device_2d(
         rc = numba.int32(node_order[m, ii, 2])
         subtree_leaf_cnt[m, nd] = subtree_leaf_cnt[m, lc] + subtree_leaf_cnt[m, rc]
 
+    # One sweep gives every clade XOR, and the edge above u keys its split from
+    # that table.  The order was rebuilt above, so the sweep reads a fresh tree.
+    fill_clade_xor_device(m, node_order, n_leaves, n_nodes_2d, leaf_global_idx,
+                          clade_xor)
+    full_xor = clade_xor[m, n_nodes_2d - numba.int32(1)]
+    cx_u = clade_xor[m, u]
+    comp_u = numba.uint64(full_xor) ^ cx_u
+    h_u = cx_u if cx_u < comp_u else comp_u
+
     l_u = numba.float32(edge_len[m, u])
     update_nni_b3_device(
         m, u, l_u,
         B1, B2, B3,
         ref_len_by_node_1, ref_len_by_node_2, ref_len_by_node_3,
-        left_child, right_child,
+        h_u,
         d_ref_hashes_1, d_ref_lengths_1,
         d_ref_hashes_2, d_ref_lengths_2,
         d_ref_hashes_3, d_ref_lengths_3,
-        n_ref, n_leaves, leaf_global_idx,
+        n_ref,
     )
 
     return numba.float64(0.0)
@@ -711,6 +772,8 @@ def spr_device_2d(
     n_nodes: numba.int32,
     leaf_global_idx,        # int32   (n_leaves,)
     clade_xor,              # uint64  (M, n_nodes) scratch
+    dfs_nd,                 # int32   (M, n_nodes) scratch
+    dfs_ph,                 # int32   (M, n_nodes) scratch
 ) -> numba.float64:
     """
     Apply SPR to chain m with three-anchor CBS update.  Thread 0 only.
@@ -808,6 +871,7 @@ def spr_device_2d(
 
     _rebuild_node_order_dfs_device(
         m, left_child, right_child, node_order, node_order_pos, n_leaves, n_nodes,
+        dfs_nd, dfs_ph,
     )
 
     n_internal = numba.int32(n_nodes - n_leaves)
@@ -945,6 +1009,10 @@ class ChainTrees2D:
     # Scratch marking the subtree a prune-regraft detached, one row per walker.
     # The graft selection reads it to skip the edges inside that subtree.
     graft_below: object         # int32   (M, n_nodes)
+    # Two stacks for the post-order rebuild, one row per walker.  A binary tree
+    # never stacks more entries than it holds nodes.
+    dfs_nd: object              # int32   (M, n_nodes)
+    dfs_ph: object              # int32   (M, n_nodes)
 
     n_states: int = 0
     n_patterns: int = 0
@@ -1173,5 +1241,7 @@ def init_chain_trees_2d(
         leaf_global_idx=cuda.to_device(glidx),
         clade_xor=cuda.to_device(np.zeros((M, n_nodes), dtype=np.uint64)),
         graft_below=cuda.to_device(np.zeros((M, n_nodes), dtype=np.int32)),
+        dfs_nd=cuda.to_device(np.zeros((M, n_nodes), dtype=np.int32)),
+        dfs_ph=cuda.to_device(np.zeros((M, n_nodes), dtype=np.int32)),
         **fels_kwargs,
     )

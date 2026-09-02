@@ -120,7 +120,7 @@ try:
         A, B1, B2, B3,
         rln1, rln2, rln3,
         h1, l1, h2, l2, h3, l3,
-        n_ref, n_leaves, leaf_gidx,
+        n_ref, n_leaves, leaf_gidx, dfs_nd, dfs_ph, clade_xor,
     ):
         m = numba.int32(cuda.blockIdx.x)
         if m != m_target or cuda.threadIdx.x != 0:
@@ -132,7 +132,7 @@ try:
             A, B1, B2, B3,
             rln1, rln2, rln3,
             h1, l1, h2, l2, h3, l3,
-            n_ref, n_leaves, leaf_gidx,
+            n_ref, n_leaves, leaf_gidx, dfs_nd, dfs_ph, clade_xor,
         )
 
     @cuda.jit
@@ -166,7 +166,7 @@ try:
         A, B1, B2, B3,
         rln1, rln2, rln3,
         h1, l1, h2, l2, h3, l3,
-        n_ref, n_leaves, n_nodes, leaf_gidx, clade_xor,
+        n_ref, n_leaves, n_nodes, leaf_gidx, clade_xor, dfs_nd, dfs_ph,
     ):
         m = numba.int32(cuda.blockIdx.x)
         if m != m_target or cuda.threadIdx.x != 0:
@@ -178,7 +178,7 @@ try:
             A, B1, B2, B3,
             rln1, rln2, rln3,
             h1, l1, h2, l2, h3, l3,
-            n_ref, n_leaves, n_nodes, leaf_gidx, clade_xor,
+            n_ref, n_leaves, n_nodes, leaf_gidx, clade_xor, dfs_nd, dfs_ph,
         )
 
     _KERNELS_OK = True
@@ -201,6 +201,7 @@ def _launch_nni(ct, m_target, u, swap_left):
         ct.d_ref_hashes_2, ct.d_ref_lengths_2,
         ct.d_ref_hashes_3, ct.d_ref_lengths_3,
         numba.int32(ct.n_ref), numba.int32(ct.n_leaves), ct.leaf_global_idx,
+        ct.dfs_nd, ct.dfs_ph, ct.clade_xor,
     )
 
 
@@ -232,6 +233,7 @@ def _launch_spr(ct, m_target, prune_node, graft_child):
         ct.d_ref_hashes_3, ct.d_ref_lengths_3,
         numba.int32(ct.n_ref), numba.int32(ct.n_leaves),
         numba.int32(ct.n_nodes), ct.leaf_global_idx, ct.clade_xor,
+        ct.dfs_nd, ct.dfs_ph,
     )
 
 

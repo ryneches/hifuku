@@ -146,7 +146,10 @@ class CudaBackend:
         model, triangle = ctx.model, ctx.triangle
         M, K = params.n_walkers, params.walk_steps
 
-        require_supported_leaf_count(r1.n_leaves)
+        free_bytes, _total = cuda.current_context().get_memory_info()
+        require_supported_leaf_count(
+            r1.n_leaves, free_bytes, M,
+            int(ctx.alignment.patterns.shape[1]), int(model.n_states))
 
         seed_trees = [r1, r2, r3, *ctx.start_trees]
         for t in seed_trees:
@@ -288,7 +291,7 @@ class CudaBackend:
                 ct.d_ref_hashes_2, ct.d_ref_lengths_2,
                 ct.d_ref_hashes_3, ct.d_ref_lengths_3,
                 ct.partials, ct.P_mat, ct.scratch, ct.scratch_log_scale,
-                ct.leaf_global_idx, ct.clade_xor, ct.graft_below,
+                ct.leaf_global_idx, ct.clade_xor, ct.graft_below, ct.dfs_nd, ct.dfs_ph,
                 da["model_U"], da["model_eigvals"], da["model_inv_sqrt_pi"],
                 da["model_sqrt_pi"], da["freqs"], da["weights"],
                 da["A_inv"], da["Mbary_inv"], da["rhs_off"], da["P3"],

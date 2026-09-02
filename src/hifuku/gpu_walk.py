@@ -321,7 +321,7 @@ def _compile_kernels(n_states: int):
                                node_order, node_order_pos, subtree_leaf_cnt,
                                A, B1, B2, B3,
                                ref_len_by_node_1, ref_len_by_node_2, ref_len_by_node_3,
-                               n_leaves, n_nodes, n_internal):
+                               n_leaves, n_nodes, n_internal, dfs_nd, dfs_ph):
         """Copy a niche's flat state into chain ``m`` and rebuild the traversal
         order and the leaf counts.  Thread 0.
 
@@ -342,7 +342,7 @@ def _compile_kernels(n_states: int):
         B3[m] = archive_state[key, sc + 3]
         _rebuild_node_order_dfs_device(
             m, left_child, right_child, node_order, node_order_pos,
-            n_leaves, n_nodes,
+            n_leaves, n_nodes, dfs_nd, dfs_ph,
         )
         for kk in range(n_leaves):
             subtree_leaf_cnt[m, kk] = numba.int32(1)
@@ -392,7 +392,7 @@ def _compile_kernels(n_states: int):
         d_ref_hashes_2, d_ref_lengths_2,
         d_ref_hashes_3, d_ref_lengths_3,
         partials, P_mat, scratch, scratch_log_scale,
-        leaf_global_idx, clade_xor, graft_below,
+        leaf_global_idx, clade_xor, graft_below, dfs_nd, dfs_ph,
         model_U, model_eigvals, model_inv_sqrt_pi, model_sqrt_pi, freqs, weights,
         d_A_inv, d_Mbary_inv, d_rhs_off, d_P3,
         C1_ref, C2_ref, C3_ref,
@@ -426,6 +426,7 @@ def _compile_kernels(n_states: int):
                 A, B1, B2, B3,
                 ref_len_by_node_1, ref_len_by_node_2, ref_len_by_node_3,
                 numba.int32(n_leaves), numba.int32(n_nodes), numba.int32(n_internal),
+                dfs_nd, dfs_ph,
             )
         cuda.syncthreads()
 
@@ -477,7 +478,7 @@ def _compile_kernels(n_states: int):
                             d_ref_hashes_3, d_ref_lengths_3,
                             numba.int32(n_ref), numba.int32(n_leaves),
                             numba.int32(n_nodes),
-                            leaf_global_idx, clade_xor,
+                            leaf_global_idx, clade_xor, dfs_nd, dfs_ph,
                         )
                     # The graft moved a subtree, so many edges hold new lengths.
                     sfull[0] = numba.int32(1)
@@ -501,7 +502,7 @@ def _compile_kernels(n_states: int):
                         d_ref_hashes_2, d_ref_lengths_2,
                         d_ref_hashes_3, d_ref_lengths_3,
                         numba.int32(n_ref), numba.int32(n_leaves),
-                        leaf_global_idx,
+                        leaf_global_idx, dfs_nd, dfs_ph, clade_xor,
                     )
                     # NNI leaves all edge lengths fixed, so P_mat stays valid.
                 elif u_move < numba.float32(_SLIDE_THRESH):
@@ -626,7 +627,7 @@ def _compile_kernels(n_states: int):
         A, B1, B2, B3,
         ref_len_by_node_1, ref_len_by_node_2, ref_len_by_node_3,
         d_ref_hashes_1, d_ref_hashes_2, d_ref_hashes_3,
-        leaf_global_idx, clade_xor, graft_below,
+        leaf_global_idx, clade_xor, graft_below, dfs_nd, dfs_ph,
         partials, P_mat, scratch, scratch_log_scale,
         model_U, model_eigvals, model_inv_sqrt_pi, model_sqrt_pi, freqs, weights,
         d_A_inv, d_Mbary_inv, d_rhs_off, d_P3,
@@ -652,6 +653,7 @@ def _compile_kernels(n_states: int):
                 A, B1, B2, B3,
                 ref_len_by_node_1, ref_len_by_node_2, ref_len_by_node_3,
                 numba.int32(n_leaves), numba.int32(n_nodes), numba.int32(n_internal),
+                dfs_nd, dfs_ph,
             )
         cuda.syncthreads()
 
@@ -937,7 +939,7 @@ def evaluate_gpu(trees, r1, r2, r3, alignment, model, triangle, taxon_table,
         ct.A, ct.B1, ct.B2, ct.B3,
         ct.ref_len_by_node_1, ct.ref_len_by_node_2, ct.ref_len_by_node_3,
         ct.d_ref_hashes_1, ct.d_ref_hashes_2, ct.d_ref_hashes_3,
-        ct.leaf_global_idx, ct.clade_xor, ct.graft_below,
+        ct.leaf_global_idx, ct.clade_xor, ct.graft_below, ct.dfs_nd, ct.dfs_ph,
         ct.partials, ct.P_mat, ct.scratch, ct.scratch_log_scale,
         d_model_U, d_model_eigvals, d_model_inv_sqrt_pi, d_model_sqrt_pi,
         d_freqs, d_weights,
