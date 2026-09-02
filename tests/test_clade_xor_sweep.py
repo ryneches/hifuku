@@ -1,0 +1,170 @@
+"""Split keys come from one post-order sweep, not one descent per node.
+
+A split key names the bipartition of an edge. The key is built from the XOR of
+the leaf values below the edge. Reading that XOR by descending the subtree costs
+the size of the subtree, and the survey needs a key for every edge, so keying a
+whole tree that way costs the square of the taxon count.
+
+The XOR of a node is the XOR of its two children. One post-order sweep therefore
+fills every node in time linear in the taxon count. The keys do not change.
+"""
+from __future__ import annotations
+
+import time
+
+import numpy as np
+import pytest
+
+try:
+    from numba import cuda
+    _CUDA = cuda.is_available()
+except Exception:
+    _CUDA = False
+
+cuda_required = pytest.mark.skipif(not _CUDA, reason="CUDA required")
+
+from hifuku.chain_tree import _build_node_order
+from hifuku.tree_io import _parse_newick
+
+
+def caterpillar(n):
+    nw = "t0:0.1"
+    for i in range(1, n):
+        nw = f"({nw},t{i}:0.1)"
+    return _parse_newick(nw + ";")
+
+
+def balanced(n):
+    nodes = [f"t{i}:0.1" for i in range(n)]
+    while len(nodes) > 1:
+        nxt = [f"({nodes[i]},{nodes[i+1]}):0.1" for i in range(0, len(nodes) - 1, 2)]
+        if len(nodes) % 2:
+            nxt.append(nodes[-1])
+        nodes = nxt
+    return _parse_newick(nodes[0].rsplit(":", 1)[0] + ";")
+
+
+def device_arrays(tree, M):
+    """The (M, ...) chain layout the kernels read, one tree repeated."""
+    order, _pos = _build_node_order(tree)
+    n_nodes, n_leaves = tree.n_nodes, tree.n_leaves
+    return dict(
+        lc=cuda.to_device(np.tile(tree.left_child.astype(np.int32), (M, 1))),
+        rc=cuda.to_device(np.tile(tree.right_child.astype(np.int32), (M, 1))),
+        order=cuda.to_device(np.tile(order, (M, 1, 1))),
+        glidx=cuda.to_device(np.arange(n_leaves, dtype=np.int32)),
+        clade=cuda.to_device(np.zeros((M, n_nodes), dtype=np.uint64)),
+        n_nodes=n_nodes, n_leaves=n_leaves,
+    )
+
+
+def _compare_kernel():
+    """Both implementations, side by side, one block per walker."""
+    import numba
+    from hifuku.metric.device import (shared_counts_device,
+                                      shared_counts_sweep_device)
+
+    @cuda.jit
+    def kernel(lc, rc, order, n_leaves, n_nodes, glidx, clade,
+               rh1, rh2, rh3, n_ref, out_old, out_new):
+        m = cuda.blockIdx.x
+        if cuda.threadIdx.x != 0:
+            return
+        a1, a2, a3 = shared_counts_device(
+            m, lc, rc, numba.int32(n_leaves), numba.int32(n_nodes), glidx,
+            rh1, rh2, rh3, numba.int32(n_ref))
+        out_old[m, 0] = a1; out_old[m, 1] = a2; out_old[m, 2] = a3
+        b1, b2, b3 = shared_counts_sweep_device(
+            m, order, lc, rc, numba.int32(n_leaves), numba.int32(n_nodes),
+            glidx, clade, rh1, rh2, rh3, numba.int32(n_ref))
+        out_new[m, 0] = b1; out_new[m, 1] = b2; out_new[m, 2] = b3
+
+    return kernel
+
+
+def _refs(n_nodes, seed):
+    rng = np.random.default_rng(seed)
+    return [cuda.to_device(np.sort(rng.integers(0, 2**63, n_nodes).astype(np.uint64)))
+            for _ in range(3)]
+
+
+@cuda_required
+class TestSharedCountsSweep:
+
+    def _both(self, tree, M=4, seed=1):
+        d = device_arrays(tree, M)
+        rh = _refs(d["n_nodes"], seed)
+        old = cuda.to_device(np.zeros((M, 3), dtype=np.int32))
+        new = cuda.to_device(np.zeros((M, 3), dtype=np.int32))
+        _compare_kernel()[M, 128](
+            d["lc"], d["rc"], d["order"], d["n_leaves"], d["n_nodes"],
+            d["glidx"], d["clade"], *rh, d["n_nodes"], old, new)
+        cuda.synchronize()
+        return old.copy_to_host(), new.copy_to_host()
+
+    def test_counts_match_on_a_balanced_tree(self):
+        old, new = self._both(balanced(64))
+        assert np.array_equal(old, new)
+
+    def test_counts_match_on_a_caterpillar(self):
+        old, new = self._both(caterpillar(64))
+        assert np.array_equal(old, new)
+
+    def test_counts_match_when_the_tables_hold_real_keys(self):
+        """A random table matches almost nothing; this one matches most keys."""
+        from hifuku.metric.splits import build_split_ref
+        from hifuku.taxa import TaxonTable
+        from hifuku.tree_io import read_tree
+        nw = balanced(32).as_newick()
+        tt = TaxonTable()
+        tree = read_tree(nw, tt, from_string=True)
+        ref = build_split_ref(tree)
+        M = 2
+        d = device_arrays(tree, M)
+        rh = [cuda.to_device(ref.ref_hashes)] * 3
+        old = cuda.to_device(np.zeros((M, 3), dtype=np.int32))
+        new = cuda.to_device(np.zeros((M, 3), dtype=np.int32))
+        _compare_kernel()[M, 128](
+            d["lc"], d["rc"], d["order"], d["n_leaves"], d["n_nodes"],
+            d["glidx"], d["clade"], *rh, len(ref.ref_hashes), old, new)
+        cuda.synchronize()
+        got_old, got_new = old.copy_to_host(), new.copy_to_host()
+        assert np.array_equal(got_old, got_new)
+        assert got_new[0, 0] > 0, "the tree should share splits with its own table"
+
+    def test_counts_match_across_many_walkers(self):
+        old, new = self._both(caterpillar(96), M=16, seed=7)
+        assert np.array_equal(old, new)
+
+    def test_a_large_tree_counts_quickly(self):
+        """Descending per node takes about 137 ms for this shape.
+
+        The sweep takes about 5 ms. The bound of 40 ms sits well below the
+        descent and well above the sweep.
+        """
+        import numba
+        from hifuku.metric.device import shared_counts_sweep_device
+
+        @cuda.jit
+        def sweep_only(lc, rc, order, n_leaves, n_nodes, glidx, clade,
+                       rh1, rh2, rh3, n_ref, out):
+            m = cuda.blockIdx.x
+            if cuda.threadIdx.x != 0:
+                return
+            c1, c2, c3 = shared_counts_sweep_device(
+                m, order, lc, rc, numba.int32(n_leaves), numba.int32(n_nodes),
+                glidx, clade, rh1, rh2, rh3, numba.int32(n_ref))
+            out[m, 0] = c1; out[m, 1] = c2; out[m, 2] = c3
+
+        M = 64
+        d = device_arrays(caterpillar(512), M)
+        rh = _refs(d["n_nodes"], 2)
+        out = cuda.to_device(np.zeros((M, 3), dtype=np.int32))
+        args = (d["lc"], d["rc"], d["order"], d["n_leaves"], d["n_nodes"],
+                d["glidx"], d["clade"], *rh, d["n_nodes"], out)
+        sweep_only[M, 128](*args); cuda.synchronize()
+        start = time.perf_counter()
+        sweep_only[M, 128](*args)
+        cuda.synchronize()
+        elapsed = time.perf_counter() - start
+        assert elapsed < 0.04, f"the sweep took {elapsed*1e3:.0f} ms"

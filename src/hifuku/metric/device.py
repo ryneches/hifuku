@@ -333,6 +333,73 @@ def shared_counts_device(m, left_child, right_child, n_leaves, n_nodes,
     return c1, c2, c3
 
 
+@cuda.jit(device=True)
+def fill_clade_xor_device(m, node_order, n_leaves, n_nodes, leaf_global_idx,
+                         clade_xor):
+    """Fill ``clade_xor[m, v]`` for every node of chain ``m``.
+
+    The entry of a node is the XOR of the per-leaf values below it.  A leaf
+    holds its own value, and an internal node holds the XOR of its two
+    children, so one post-order pass fills the tree.  ``node_order`` lists the
+    internal nodes with each child before its parent and the root last, which
+    is that order.
+
+    The cost is linear in the node count.  Reading the same quantity by
+    descending each subtree costs the subtree size, which over a whole tree is
+    the square of the taxon count.
+
+    The root covers every leaf, so ``clade_xor[m, n_nodes - 1]`` is the whole
+    taxon set, the value a split key needs to name a bipartition.
+
+    Thread 0 only.
+    """
+    for i in range(n_leaves):
+        clade_xor[m, i] = _leaf_value_device(numba.int32(leaf_global_idx[i]))
+    for i in range(node_order.shape[1]):
+        v = numba.int32(node_order[m, i, 0])
+        lc = numba.int32(node_order[m, i, 1])
+        rc = numba.int32(node_order[m, i, 2])
+        clade_xor[m, v] = clade_xor[m, lc] ^ clade_xor[m, rc]
+
+
+@cuda.jit(device=True)
+def shared_counts_sweep_device(m, node_order, left_child, right_child,
+                               n_leaves, n_nodes, leaf_global_idx, clade_xor,
+                               rh1, rh2, rh3, n_ref):
+    """Per-anchor shared-split counts for chain m: ``(shared1, shared2, shared3)``.
+
+    One post-order sweep fills every clade XOR, then each non-root edge keys its
+    split from that table and the key is looked up in each anchor's sorted hash
+    table.  The counts are those of :func:`shared_counts_device`, which reads
+    the same keys by descending each subtree in turn.
+
+    The two root-child edges are the two halves of one unrooted split and share
+    a key, so the second root child is skipped (root-pair dedup); the
+    distinct-split count is then 2 n_leaves - 3, matching the reference tables.
+
+    ``clade_xor`` is scratch of shape ``(M, n_nodes)``, one row per walker.
+    Thread 0 only.
+    """
+    fill_clade_xor_device(m, node_order, n_leaves, n_nodes, leaf_global_idx,
+                          clade_xor)
+    _root = numba.int32(n_nodes) - numba.int32(1)
+    full_xor = clade_xor[m, _root]
+    _skip = numba.int32(right_child[m, _root])
+    c1 = numba.int32(0)
+    c2 = numba.int32(0)
+    c3 = numba.int32(0)
+    for v in range(numba.int32(n_nodes) - numba.int32(1)):
+        if numba.int32(v) == _skip:
+            continue
+        cx = clade_xor[m, v]
+        comp = numba.uint64(full_xor) ^ cx
+        k = cx if cx < comp else comp
+        c1 += ref_contains_device(k, rh1, numba.int32(n_ref))
+        c2 += ref_contains_device(k, rh2, numba.int32(n_ref))
+        c3 += ref_contains_device(k, rh3, numba.int32(n_ref))
+    return c1, c2, c3
+
+
 @cuda.jit(device=True, inline=True)
 def snap_cbs_device(cbs_sq, scale):
     """Zero a squared branch score that is rounding rather than distance.

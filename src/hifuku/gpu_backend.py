@@ -288,7 +288,7 @@ class CudaBackend:
                 ct.d_ref_hashes_2, ct.d_ref_lengths_2,
                 ct.d_ref_hashes_3, ct.d_ref_lengths_3,
                 ct.partials, ct.P_mat, ct.scratch, ct.scratch_log_scale,
-                ct.leaf_global_idx,
+                ct.leaf_global_idx, ct.clade_xor,
                 da["model_U"], da["model_eigvals"], da["model_inv_sqrt_pi"],
                 da["model_sqrt_pi"], da["freqs"], da["weights"],
                 da["A_inv"], da["Mbary_inv"], da["rhs_off"], da["P3"],

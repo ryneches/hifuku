@@ -87,7 +87,7 @@ from hifuku.gpu_archive import (
 )
 from hifuku.metric import (
     normalized_s_sq_device,
-    shared_counts_device,
+    shared_counts_sweep_device,
     snap_cbs_device,
 )
 from hifuku.pruning import log_likelihood
@@ -391,7 +391,7 @@ def _compile_kernels(n_states: int):
         d_ref_hashes_2, d_ref_lengths_2,
         d_ref_hashes_3, d_ref_lengths_3,
         partials, P_mat, scratch, scratch_log_scale,
-        leaf_global_idx,
+        leaf_global_idx, clade_xor,
         model_U, model_eigvals, model_inv_sqrt_pi, model_sqrt_pi, freqs, weights,
         d_A_inv, d_Mbary_inv, d_rhs_off, d_P3,
         C1_ref, C2_ref, C3_ref,
@@ -470,7 +470,7 @@ def _compile_kernels(n_states: int):
                             d_ref_hashes_3, d_ref_lengths_3,
                             numba.int32(n_ref), numba.int32(n_leaves),
                             numba.int32(n_nodes),
-                            leaf_global_idx,
+                            leaf_global_idx, clade_xor,
                         )
                     # The graft moved a subtree, so many edges hold new lengths.
                     sfull[0] = numba.int32(1)
@@ -541,9 +541,10 @@ def _compile_kernels(n_states: int):
                 cbs3 = snap_cbs_device(
                     A_c - numba.float64(2.0) * numba.float64(B3[m]) + numba.float64(C3_ref),
                     A_c + numba.float64(C3_ref))
-                sh1, sh2, sh3 = shared_counts_device(
-                    m, left_child, right_child, numba.int32(n_leaves),
-                    numba.int32(n_nodes), leaf_global_idx,
+                sh1, sh2, sh3 = shared_counts_sweep_device(
+                    m, node_order, left_child, right_child,
+                    numba.int32(n_leaves), numba.int32(n_nodes),
+                    leaf_global_idx, clade_xor,
                     d_ref_hashes_1, d_ref_hashes_2, d_ref_hashes_3, numba.int32(n_ref),
                 )
                 s1_sq = normalized_s_sq_device(
@@ -618,7 +619,7 @@ def _compile_kernels(n_states: int):
         A, B1, B2, B3,
         ref_len_by_node_1, ref_len_by_node_2, ref_len_by_node_3,
         d_ref_hashes_1, d_ref_hashes_2, d_ref_hashes_3,
-        leaf_global_idx,
+        leaf_global_idx, clade_xor,
         partials, P_mat, scratch, scratch_log_scale,
         model_U, model_eigvals, model_inv_sqrt_pi, model_sqrt_pi, freqs, weights,
         d_A_inv, d_Mbary_inv, d_rhs_off, d_P3,
@@ -686,9 +687,10 @@ def _compile_kernels(n_states: int):
             cbs3 = snap_cbs_device(
                 A_c - numba.float64(2.0) * numba.float64(B3[m]) + numba.float64(C3_ref),
                 A_c + numba.float64(C3_ref))
-            sh1, sh2, sh3 = shared_counts_device(
-                m, left_child, right_child, numba.int32(n_leaves),
-                numba.int32(n_nodes), leaf_global_idx,
+            sh1, sh2, sh3 = shared_counts_sweep_device(
+                m, node_order, left_child, right_child,
+                numba.int32(n_leaves), numba.int32(n_nodes),
+                leaf_global_idx, clade_xor,
                 d_ref_hashes_1, d_ref_hashes_2, d_ref_hashes_3, numba.int32(n_ref),
             )
             s1_sq = normalized_s_sq_device(
@@ -928,7 +930,7 @@ def evaluate_gpu(trees, r1, r2, r3, alignment, model, triangle, taxon_table,
         ct.A, ct.B1, ct.B2, ct.B3,
         ct.ref_len_by_node_1, ct.ref_len_by_node_2, ct.ref_len_by_node_3,
         ct.d_ref_hashes_1, ct.d_ref_hashes_2, ct.d_ref_hashes_3,
-        ct.leaf_global_idx,
+        ct.leaf_global_idx, ct.clade_xor,
         ct.partials, ct.P_mat, ct.scratch, ct.scratch_log_scale,
         d_model_U, d_model_eigvals, d_model_inv_sqrt_pi, d_model_sqrt_pi,
         d_freqs, d_weights,

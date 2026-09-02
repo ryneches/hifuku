@@ -49,7 +49,7 @@ from hifuku.metric import (
     build_split_ref, init_ref_len_by_node, compute_A, compute_B,
     update_A_branch_device, update_B_branch_device, update_scale_device,
     update_nni_b_device, update_nni_b3_device,
-    split_key_device, lookup_ref_len_device,
+    split_key_device, lookup_ref_len_device, fill_clade_xor_device,
 )
 from hifuku.substitution import EigenDecomp
 from hifuku.tree_io import HifukuTree
@@ -633,6 +633,7 @@ def spr_device_2d(
     n_leaves: numba.int32,
     n_nodes: numba.int32,
     leaf_global_idx,        # int32   (n_leaves,)
+    clade_xor,              # uint64  (M, n_nodes) scratch
 ) -> numba.float64:
     """
     Apply SPR to chain m with three-anchor CBS update.  Thread 0 only.
@@ -741,7 +742,13 @@ def spr_device_2d(
         rc = numba.int32(node_order[m, ii, 2])
         subtree_leaf_cnt[m, nd] = subtree_leaf_cnt[m, lc] + subtree_leaf_cnt[m, rc]
 
-    # Fused full recompute: one clade hash per node, three anchor lookups.
+    # One post-order sweep gives every node's clade XOR, so each split key below
+    # is a table read rather than a descent of that node's subtree.
+    fill_clade_xor_device(m, node_order, n_leaves, n_nodes, leaf_global_idx,
+                          clade_xor)
+    full_xor = clade_xor[m, numba.int32(n_nodes) - numba.int32(1)]
+
+    # Fused full recompute: one split key per node, three anchor lookups.
     A_new = numba.float64(0.0)
     B1_new = numba.float64(0.0)
     B2_new = numba.float64(0.0)
@@ -750,7 +757,9 @@ def spr_device_2d(
     for v in range(n_nm1):
         l_v = numba.float64(edge_len[m, v])
         A_new = A_new + l_v * l_v
-        h_v = split_key_device(v, m, left_child, right_child, n_leaves, leaf_global_idx)
+        _cx = clade_xor[m, v]
+        _comp = numba.uint64(full_xor) ^ _cx
+        h_v = _cx if _cx < _comp else _comp
         r1 = lookup_ref_len_device(h_v, d_ref_hashes_1, d_ref_lengths_1, n_ref)
         r2 = lookup_ref_len_device(h_v, d_ref_hashes_2, d_ref_lengths_2, n_ref)
         r3 = lookup_ref_len_device(h_v, d_ref_hashes_3, d_ref_lengths_3, n_ref)
@@ -853,6 +862,9 @@ class ChainTrees2D:
 
     rng_state: object           # xoroshiro128p_dtype (M,)
     leaf_global_idx: object     # int32   (n_leaves,)
+    # Scratch for the post-order clade sweep, one row per walker.  The sweep
+    # fills it, and the split keys of that chain read it.
+    clade_xor: object           # uint64  (M, n_nodes)
 
     n_states: int = 0
     n_patterns: int = 0
@@ -1079,5 +1091,6 @@ def init_chain_trees_2d(
         d_ref_lengths_3=cuda.to_device(split_ref3.ref_lengths),
         rng_state=d_rng,
         leaf_global_idx=cuda.to_device(glidx),
+        clade_xor=cuda.to_device(np.zeros((M, n_nodes), dtype=np.uint64)),
         **fels_kwargs,
     )
