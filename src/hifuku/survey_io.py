@@ -350,6 +350,15 @@ class SurveyRecord:
     n_iters: int = 0
     seed: int = 0
     device: str = "cpu"
+    #: Elapsed seconds this gene took.
+    wall_seconds: float = 0.0
+    #: Seconds this gene held a processor, user and system together.  Read
+    #: against ``wall_seconds``: a gene that holds a processor for as long as it
+    #: runs is held up by the host, and a gene whose processor time falls well
+    #: below its elapsed time waits on something else.
+    cpu_seconds: float = 0.0
+    #: Seconds between the first and last device call, and zero on a host run.
+    device_seconds: float = 0.0
 
 
 class Chart:
@@ -385,7 +394,7 @@ class Survey:
     """
 
     def __init__(self, taxon_table, alignments, charts, *, description="",
-                 metric_w=0.5, provenance=None, ordinations=None):
+                 metric_w=0.5, provenance=None, ordinations=None, timing=None):
         self.taxon_table = taxon_table
         self.alignments = list(alignments)     # list[AlignmentInfo], the pool
         self.charts = list(charts)             # list[Chart]
@@ -393,7 +402,71 @@ class Survey:
         self.metric_w = metric_w
         self.provenance = provenance or {}
         self.ordinations = list(ordinations or [])   # list[Ordination]
+        #: What each step of the run cost, keyed ``<step>/<clock>``.  A survey
+        #: written before the run carried a clock holds an empty mapping, so a
+        #: reader gets zero rather than an error.
+        self.timing = dict(timing or {})
         self._by_label = {a.label: a for a in self.alignments}
+
+    @property
+    def started(self) -> str:
+        """When the run began, or the empty string on a survey without timing."""
+        return str(self.timing.get("started", ""))
+
+    @property
+    def finished(self) -> str:
+        """When the run ended, or the empty string on a survey without timing."""
+        return str(self.timing.get("finished", ""))
+
+    @property
+    def wall_seconds(self) -> float:
+        """Elapsed seconds the whole run took, preparation included."""
+        return float(self.timing.get("total/wall", 0.0))
+
+    @property
+    def cpu_seconds(self) -> float:
+        """Processor seconds the whole run held, user and system together.
+
+        Read against :attr:`wall_seconds`.  A run holding a processor for as
+        long as it ran is limited by the host.
+        """
+        return float(self.timing.get("total/cpu", 0.0))
+
+    @property
+    def device_seconds(self) -> float:
+        """Seconds spent inside the device engine, and zero on a host run."""
+        return float(self.timing.get("total/device", 0.0))
+
+    def variations_per_second(self) -> float:
+        """Variations the surveys made for each elapsed second of surveying.
+
+        This counts the surveying alone.  Building the charts is left out, so
+        the rate compares one engine against another rather than one whole
+        command against another.
+        """
+        records = [rec for chart in self.charts for rec in chart.surveys]
+        seconds = sum(rec.wall_seconds for rec in records)
+        # A survey that halted made halt_iter variations.  One that ran to its
+        # budget never set a halt, and made the whole budget.
+        variations = sum(rec.halt_iter if rec.halt_iter > 0 else rec.n_iters
+                         for rec in records)
+        return (variations / seconds) if seconds > 0.0 else 0.0
+
+    def timing_report(self) -> str:
+        """The recorded steps as a table, longest first, for a person to read."""
+        steps = sorted(
+            {k.rsplit("/", 1)[0] for k in self.timing if k.endswith("/wall")},
+            key=lambda s: -float(self.timing.get(f"{s}/wall", 0.0)))
+        if not steps:
+            return "this survey carries no timing"
+        width = max(len(s) for s in steps)
+        lines = [f"{'step':>{width}}  {'wall s':>9} {'cpu s':>9} {'device s':>9}"]
+        for step in steps:
+            lines.append(
+                f"{step:>{width}}  {self.timing.get(f'{step}/wall', 0.0):9.2f} "
+                f"{self.timing.get(f'{step}/cpu', 0.0):9.2f} "
+                f"{self.timing.get(f'{step}/device', 0.0):9.2f}")
+        return "\n".join(lines)
 
     @property
     def n_taxa(self):
@@ -600,6 +673,9 @@ class Survey:
                     s.attrs["model"] = rec.model
                     s.attrs["n_iters"] = int(rec.n_iters)
                     s.attrs["seed"] = int(rec.seed)
+                    s.attrs["wall_seconds"] = float(rec.wall_seconds)
+                    s.attrs["cpu_seconds"] = float(rec.cpu_seconds)
+                    s.attrs["device_seconds"] = float(rec.device_seconds)
                     niche = np.array(keys, dtype=np.int32).reshape(-1, 2)
                     logL = np.array([arch.elites[k].logL for k in keys],
                                     dtype=np.float64)
@@ -639,6 +715,13 @@ class Survey:
             prov = f.create_group("provenance")
             for key, val in _provenance(device, author).items():
                 prov.attrs[key] = val
+
+            # What the run cost, one attribute per step and clock.  A survey
+            # assembled before the run carried a clock writes nothing here, and
+            # a reader of such a file gets zero rather than an error.
+            timing = f.create_group("timing")
+            for key, val in self.timing.items():
+                timing.attrs[key] = val
 
     @classmethod
     def load(cls, path) -> "Survey":
@@ -712,13 +795,24 @@ class Survey:
                         model=_s(s.attrs["model"]),
                         n_iters=int(s.attrs["n_iters"]),
                         seed=int(s.attrs["seed"]),
-                        device=_s(s.attrs["device"])))
+                        device=_s(s.attrs["device"]),
+                        wall_seconds=float(s.attrs.get("wall_seconds", 0.0)),
+                        cpu_seconds=float(s.attrs.get("cpu_seconds", 0.0)),
+                        device_seconds=float(
+                            s.attrs.get("device_seconds", 0.0))))
                 charts.append(Chart(triangle=tri, anchors=anchors,
                                     surveys=surveys))
 
+        timing = {}
+        with h5py.File(path, "r") as f:
+            if "timing" in f:
+                timing = {k: (f["timing"].attrs[k].item()
+                              if hasattr(f["timing"].attrs[k], "item")
+                              else f["timing"].attrs[k])
+                          for k in f["timing"].attrs}
         survey = cls(taxon_table=tt, alignments=alignments, charts=charts,
                      description=description, metric_w=metric_w,
-                     provenance=provenance)
+                     provenance=provenance, timing=timing)
         survey.ordinations = _read_ordinations(path, survey)
         return survey
 
@@ -742,7 +836,13 @@ class SurveyRun:
     """
 
     def __init__(self, plan, device, backend, taxon_table, alignments,
-                 alns, njs, model, model_label, triangles, params):
+                 alns, njs, model, model_label, triangles, params, clock=None):
+        from hifuku.timing import RunClock
+        #: What each step of the run cost.  :meth:`prepare` fills the spans that
+        #: build the charts, and :meth:`execute` adds one span per gene.
+        self.clock = clock if clock is not None else RunClock(device=device)
+        self._started = datetime.datetime.now(
+            datetime.timezone.utc).isoformat()
         self.plan = plan
         self.device = device
         self.backend = backend
@@ -779,31 +879,51 @@ class SurveyRun:
         elif plan.gpu_params:
             GpuParams.resolve(plan.gpu_params)
 
+        from hifuku.timing import RunClock
+
+        # The three steps that build the charts scale differently, so each one
+        # gets its own span.  Neighbor joining costs the cube of the taxon count
+        # and takes over on a large namespace, where reading the alignments and
+        # embedding the triangles do not.
+        # The engine wraps its own device work in a timer, and the clock reads
+        # it.  An engine without one reports no device time, which is right for
+        # the host engine.
+        clock = RunClock(device=device,
+                         device_work=getattr(backend, "device_work", None)
+                         or RunClock().device_work)
         tt = TaxonTable()
         labels = list(plan.sequence_alignments)
         paths = {l: plan.sequence_alignments[l] for l in labels}
-        alns = {l: load_alignment(str(paths[l]), tt) for l in labels}
-        model, model_label = _resolve_model(
-            plan.model, peek_seq_type(str(paths[labels[0]])))
-        njs = {l: nj_tree(alns[l], tt) for l in labels}
-        alignments = [AlignmentInfo(l, njs[l], str(paths[l]), _sha256(paths[l]))
-                      for l in labels]
+
+        with clock.span("prepare/alignments"):
+            alns = {l: load_alignment(str(paths[l]), tt) for l in labels}
+            model, model_label = _resolve_model(
+                plan.model, peek_seq_type(str(paths[labels[0]])))
+
+        with clock.span("prepare/trees"):
+            njs = {l: nj_tree(alns[l], tt) for l in labels}
+
+        with clock.span("prepare/digests"):
+            alignments = [AlignmentInfo(l, njs[l], str(paths[l]),
+                                        _sha256(paths[l]))
+                          for l in labels]
 
         # Every triangle before any survey, so a bad chart reports at once.
-        triangles = []
-        for ci, spec in enumerate(plan.charts):
-            r = [njs[a] for a in spec.anchors]
-            try:
-                triangles.append(
-                    AnchorTriangle.from_anchors(r[0], r[1], r[2], w=plan.w))
-            except ValueError as exc:
-                raise ValueError(
-                    f"chart {ci} with anchors {list(spec.anchors)} is not a "
-                    f"usable chart:\n  {exc}") from exc
+        with clock.span("prepare/charts"):
+            triangles = []
+            for ci, spec in enumerate(plan.charts):
+                r = [njs[a] for a in spec.anchors]
+                try:
+                    triangles.append(
+                        AnchorTriangle.from_anchors(r[0], r[1], r[2], w=plan.w))
+                except ValueError as exc:
+                    raise ValueError(
+                        f"chart {ci} with anchors {list(spec.anchors)} is not a "
+                        f"usable chart:\n  {exc}") from exc
 
         params = ArchiveParams.resolve(backend.caps.defaults, plan.params)
         return cls(plan, device, backend, tt, alignments, alns, njs, model,
-                   model_label, triangles, params)
+                   model_label, triangles, params, clock=clock)
 
     def _digest(self, chart: int, gene: str) -> str:
         """SHA-256 over everything that decides the result of one work unit."""
@@ -838,13 +958,16 @@ class SurveyRun:
         every checkpoint.  A monitor that names ``task`` receives this task.
         """
         from hifuku.driver import run_survey
-        result = run_survey(self.backend, self.context(task), self.params,
-                            monitor=monitor, task=task)
+        with self.clock.span(f"survey/{task.chart}/{task.gene}") as span:
+            result = run_survey(self.backend, self.context(task), self.params,
+                                monitor=monitor, task=task)
         record = SurveyRecord(
             gene=task.gene, archive=result.archive, history=result.history,
             converged=result.converged, halt_iter=result.halt_iter,
             model=self._model_label, n_iters=self.params.n_iters,
-            seed=self.params.seed, device=self.device)
+            seed=self.params.seed, device=self.device,
+            wall_seconds=span.wall, cpu_seconds=span.cpu,
+            device_seconds=span.device)
         self._records[(task.chart, task.gene)] = record
         return record
 
@@ -863,7 +986,31 @@ class SurveyRun:
         return Survey(taxon_table=self.taxon_table, alignments=self.alignments,
                       charts=charts,
                       description=description or self.plan.description,
-                      metric_w=self.plan.w)
+                      metric_w=self.plan.w, timing=self.timing())
+
+    def timing(self) -> dict:
+        """What the run cost, keyed ``<step>/<clock>``.
+
+        Every span the clock gathered is here, and a ``total`` that adds the
+        top-level steps.  Preparation and surveying do not overlap, so adding
+        them is meaningful.
+        """
+        out = {name: float(value) if not name.endswith("/count") else int(value)
+               for name, value in self.clock.as_attrs(prefix="").items()}
+        out = {name.lstrip("/"): value for name, value in out.items()}
+        prepare = self.clock.total("prepare/")
+        survey = self.clock.total("survey/")
+        for label, span in (("prepare", prepare), ("survey", survey)):
+            out[f"{label}/wall"] = float(span.wall)
+            out[f"{label}/cpu"] = float(span.cpu)
+            out[f"{label}/device"] = float(span.device)
+        out["total/wall"] = float(prepare.wall + survey.wall)
+        out["total/cpu"] = float(prepare.cpu + survey.cpu)
+        out["total/device"] = float(prepare.device + survey.device)
+        out["started"] = self._started
+        out["finished"] = datetime.datetime.now(
+            datetime.timezone.utc).isoformat()
+        return out
 
 
 def _read_ordinations(path, survey) -> list:

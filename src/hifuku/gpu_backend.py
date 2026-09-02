@@ -122,6 +122,12 @@ class CudaBackend:
                                  unified_memory=_unified_memory(),
                                  defaults=dict(_GPU_DEFAULTS),
                                  can_read_trees=True)
+        from hifuku.timing import CudaWork
+        #: Adds up how long the device worked.  ``submit_batch`` wraps its
+        #: launches in this and nothing else, so the total is the device's own
+        #: rather than the host's wait for it.  A clock given this timer reports
+        #: device time per survey.
+        self.device_work = CudaWork()
 
     # -- setup ------------------------------------------------------------
 
@@ -278,33 +284,42 @@ class CudaBackend:
         _n_off, n_side, grid_lo, sink = handle.grid
         from hifuku.gpu_archive import EMPTY_FITNESS
 
-        for bi in range(passes):
-            handle.walk_kernel[M, _CUDA_BLOCK_SIZE](
-                d_assigns[bi], handle.archive_dev["state"],
-                ct.parent, ct.left_child, ct.right_child, ct.edge_len,
-                ct.node_order, ct.node_order_pos, ct.subtree_leaf_cnt,
-                ct.A, ct.B1, ct.B2, ct.B3, ct.rng_state,
-                ct.ref_len_by_node_1, ct.ref_len_by_node_2, ct.ref_len_by_node_3,
-                ct.d_ref_hashes_1, ct.d_ref_lengths_1,
-                ct.d_ref_hashes_2, ct.d_ref_lengths_2,
-                ct.d_ref_hashes_3, ct.d_ref_lengths_3,
-                ct.partials, ct.P_mat, ct.scratch, ct.scratch_log_scale,
-                ct.leaf_global_idx, ct.clade_xor, ct.graft_below, ct.dfs_nd, ct.dfs_ph,
-                da["model_U"], da["model_eigvals"], da["model_inv_sqrt_pi"],
-                da["model_sqrt_pi"], da["freqs"], da["weights"],
-                da["A_inv"], da["Mbary_inv"], da["rhs_off"], da["P3"],
-                np.float64(ct.C1), np.float64(ct.C2), np.float64(ct.C3),
-                da["metric_w"],
-                cand["niche"], cand["fit"], cand["z"], cand["state"],
-                np.int32(K), np.int32(ct.n_leaves), np.int32(ct.n_nodes),
-                np.int32(ct.n_internal), np.int32(ct.n_patterns),
-                np.int32(ct.n_ref),
-                np.float64(params.sigma_slide), np.float64(params.scale_width),
-                np.float64(grid_lo), np.float64(params.cell), np.int32(n_side),
-                np.int32(sink), np.float32(EMPTY_FITNESS), np.float64(logl_floor),
-            )
-            place_candidates(handle.archive_dev, cand["niche"], cand["fit"],
-                             cand["state"])
+        # The timer wraps the launches and nothing else.  An event takes its
+        # timestamp when the device reaches it, so including host work here
+        # would measure the device sitting idle between launches.
+        with self.device_work:
+            for bi in range(passes):
+                handle.walk_kernel[M, _CUDA_BLOCK_SIZE](
+                    d_assigns[bi], handle.archive_dev["state"],
+                    ct.parent, ct.left_child, ct.right_child, ct.edge_len,
+                    ct.node_order, ct.node_order_pos, ct.subtree_leaf_cnt,
+                    ct.A, ct.B1, ct.B2, ct.B3, ct.rng_state,
+                    ct.ref_len_by_node_1, ct.ref_len_by_node_2,
+                    ct.ref_len_by_node_3,
+                    ct.d_ref_hashes_1, ct.d_ref_lengths_1,
+                    ct.d_ref_hashes_2, ct.d_ref_lengths_2,
+                    ct.d_ref_hashes_3, ct.d_ref_lengths_3,
+                    ct.partials, ct.P_mat, ct.scratch, ct.scratch_log_scale,
+                    ct.leaf_global_idx, ct.clade_xor, ct.graft_below,
+                    ct.dfs_nd, ct.dfs_ph,
+                    da["model_U"], da["model_eigvals"], da["model_inv_sqrt_pi"],
+                    da["model_sqrt_pi"], da["freqs"], da["weights"],
+                    da["A_inv"], da["Mbary_inv"], da["rhs_off"], da["P3"],
+                    np.float64(ct.C1), np.float64(ct.C2), np.float64(ct.C3),
+                    da["metric_w"],
+                    cand["niche"], cand["fit"], cand["z"], cand["state"],
+                    np.int32(K), np.int32(ct.n_leaves), np.int32(ct.n_nodes),
+                    np.int32(ct.n_internal), np.int32(ct.n_patterns),
+                    np.int32(ct.n_ref),
+                    np.float64(params.sigma_slide),
+                    np.float64(params.scale_width),
+                    np.float64(grid_lo), np.float64(params.cell),
+                    np.int32(n_side),
+                    np.int32(sink), np.float32(EMPTY_FITNESS),
+                    np.float64(logl_floor),
+                )
+                place_candidates(handle.archive_dev, cand["niche"],
+                                 cand["fit"], cand["state"])
 
     def sync(self) -> None:
         """Wait for the queued passes to finish."""
