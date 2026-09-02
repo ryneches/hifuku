@@ -46,35 +46,72 @@ class _N:
         return not self.children
 
     def leaf_count(self) -> int:
-        if self.is_leaf:
-            return 1
-        return sum(c.leaf_count() for c in self.children)
+        """The number of leaves below this node.
 
-    def to_newick(self) -> str:
-        if self.is_leaf:
-            el = f":{self.edge_len:.10g}" if math.isfinite(self.edge_len) else ""
-            return f"{self.name}{el}"
-        inner = ",".join(c.to_newick() for c in self.children)
-        el = f":{self.edge_len:.10g}" if math.isfinite(self.edge_len) else ""
-        return f"({inner}){el}"
+        The walk keeps its own stack, so it holds for a tree of any depth.
+        """
+        total = 0
+        stack: list["_N"] = [self]
+        while stack:
+            node = stack.pop()
+            if not node.children:
+                total += 1
+            else:
+                stack.extend(node.children)
+        return total
+
+
+def _copy_tree(root: _N) -> _N:
+    """Copy an _N tree into new nodes.
+
+    The walk keeps its own stack and makes each node after its children, so it
+    holds for a tree of any depth.
+    """
+    made: dict[int, _N] = {}
+    stack: list[tuple[_N, bool]] = [(root, False)]
+    while stack:
+        node, ready = stack.pop()
+        if not node.children:
+            made[id(node)] = _N(nid=node.nid, name=node.name,
+                                edge_len=node.edge_len)
+            continue
+        if ready:
+            made[id(node)] = _N(nid=node.nid, name=node.name,
+                                edge_len=node.edge_len,
+                                children=[made[id(c)] for c in node.children])
+        else:
+            stack.append((node, True))
+            for child in node.children:
+                stack.append((child, False))
+    return made[id(root)]
 
 
 def _from_tree(tree: HifukuTree) -> _N:
-    """Build mutable _N recursive tree from HifukuTree (root-down traversal)."""
-    def _build(k: int) -> _N:
-        el = float(tree.edge_len[k])
+    """Build the mutable _N tree from a HifukuTree.
+
+    The walk keeps its own stack and makes each node after its children, so it
+    holds for a tree of any depth.
+    """
+    root = tree.root
+    made: dict[int, _N] = {}
+    stack: list[tuple[int, bool]] = [(root, False)]
+    while stack:
+        k, ready = stack.pop()
         lc = int(tree.left_child[k])
         if lc == -1:
-            return _N(nid=k, name=tree.names[k], edge_len=el)
+            made[k] = _N(nid=k, name=tree.names[k],
+                         edge_len=float(tree.edge_len[k]))
+            continue
         rc = int(tree.right_child[k])
-        return _N(nid=k, name="", edge_len=el,
-                  children=[_build(lc), _build(rc)])
-
-    r = tree.root
-    lc = int(tree.left_child[r])
-    rc = int(tree.right_child[r])
-    return _N(nid=r, name="", edge_len=float("nan"),
-              children=[_build(lc), _build(rc)])
+        if ready:
+            el = float("nan") if k == root else float(tree.edge_len[k])
+            made[k] = _N(nid=k, name="", edge_len=el,
+                         children=[made[lc], made[rc]])
+        else:
+            stack.append((k, True))
+            stack.append((lc, False))
+            stack.append((rc, False))
+    return made[root]
 
 
 def _all_edges(node: _N) -> list[tuple[_N, _N]]:
@@ -300,7 +337,7 @@ def spr_move(
     n_fwd_prune = len(valid_prune)
 
     # Deep copy for mutation
-    root_copy = deepcopy(root_n)
+    root_copy = _copy_tree(root_n)
     all_e_copy = _all_edges(root_copy)
     valid_copy = [(p, c) for p, c in all_e_copy if c.leaf_count() <= total_leaves - 2]
 

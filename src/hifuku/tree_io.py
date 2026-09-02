@@ -188,8 +188,7 @@ class HifukuTree:
         missing = keep - set(self.leaf_labels)
         if missing:
             raise ValueError(f"Labels not in tree: {sorted(missing)}")
-        newick = _restrict_to_newick(self, keep)
-        new_tree = _parse_newick(newick)
+        new_tree = _restrict_to_arrays(self, keep)
         if self.global_leaf_indices is not None:
             label_to_global = {
                 self.names[i]: int(self.global_leaf_indices[i])
@@ -492,78 +491,182 @@ def _arrays_to_newick(tree: HifukuTree) -> str:
 # ---------------------------------------------------------------------------
 # Restriction
 
-def _restrict_to_newick(tree: HifukuTree, keep: set[str]) -> str:
+def _restrict_to_arrays(tree: HifukuTree, keep: set[str]) -> HifukuTree:
     """
-    Build a Newick string for the subtree spanning only the taxa in *keep*.
+    Build the subtree that spans only the taxa in *keep*.
 
-    Internal design: _subtree(node) returns (fragment, edge_to_parent) where
-    *fragment* never includes its own edge-to-parent token.  The caller
-    decides whether and how to attach the edge.
+    The walk keeps its own stack and writes the node arrays directly, so it
+    holds for a tree of any depth and keeps every edge length exact.
 
-    Single-survivor case: if one of root's two children is entirely pruned,
-    we return the surviving subtree directly (the root itself disappears).
+    Pruning leaves some internal nodes with one child. This function removes
+    each one and adds its edge length to the surviving child.
 
-    Ref: sukumaran2010dendropy (restriction / extract_tree_with_taxa_labels).
-    Ref: minh2020iqtree2 (collapsing zero-length branches during restriction).
+    Ref: sukumaran2010dendropy (restriction semantics).
+    Ref: minh2020iqtree2 (edge lengths add when a node collapses).
     """
+    n_leaves = tree.n_leaves
+    lc_in, rc_in = tree.left_child, tree.right_child
+    el_in = tree.edge_len
 
-    def _subtree(node: int) -> tuple[str | None, float]:
-        """
-        (fragment_no_edge, edge_to_parent)  or  (None, 0.0) if entirely pruned.
+    # Pass 1: kept[v] is the number of kept leaves below v. Post-order stack.
+    kept = np.zeros(tree.n_nodes, dtype=np.int64)
+    stack: list[tuple[int, bool]] = [(tree.root, False)]
+    while stack:
+        v, ready = stack.pop()
+        if v < n_leaves:
+            kept[v] = 1 if tree.names[v] in keep else 0
+            continue
+        if ready:
+            kept[v] = kept[lc_in[v]] + kept[rc_in[v]]
+        else:
+            stack.append((v, True))
+            stack.append((int(lc_in[v]), False))
+            stack.append((int(rc_in[v]), False))
 
-        For internal nodes that become degree-1 after pruning, the surviving
-        child passes through with the edge lengths summed.
-        """
-        lc = int(tree.left_child[node])
-        my_el = tree.edge_len[node]
-        if not math.isfinite(my_el):
-            my_el = 0.0
-
-        if lc == -1:  # leaf
-            name = tree.names[node]
-            return (name, my_el) if name in keep else (None, 0.0)
-
-        rc = int(tree.right_child[node])
-        l_frag, l_el = _subtree(lc)
-        r_frag, r_el = _subtree(rc)
-
-        if l_frag is None and r_frag is None:
-            return None, 0.0
-
-        # One side pruned: collapse this node, accumulate edge length
-        if l_frag is None:
-            return r_frag, my_el + r_el
-        if r_frag is None:
-            return l_frag, my_el + l_el
-
-        # Both sides survive: build internal node fragment
-        l_tok = f"{l_frag}:{l_el:.10g}" if math.isfinite(l_el) else l_frag
-        r_tok = f"{r_frag}:{r_el:.10g}" if math.isfinite(r_el) else r_frag
-        label = tree.names[node]
-        return f"({l_tok},{r_tok}){label}", my_el
-
-    root = tree.root
-    l_frag, l_el = _subtree(int(tree.left_child[root]))
-    r_frag, r_el = _subtree(int(tree.right_child[root]))
-
-    # Attach edges for root-level children and collect surviving tokens
-    def _tok(frag: str, el: float) -> str:
-        return f"{frag}:{el:.10g}" if math.isfinite(el) and el != 0.0 else frag
-
-    surviving_frags = []
-    surviving_tokens = []
-    if l_frag is not None:
-        surviving_frags.append(l_frag)
-        surviving_tokens.append(_tok(l_frag, l_el))
-    if r_frag is not None:
-        surviving_frags.append(r_frag)
-        surviving_tokens.append(_tok(r_frag, r_el))
-
-    if len(surviving_tokens) == 0:
+    if kept[tree.root] == 0:
         raise ValueError("Restriction produced an empty tree")
-    if len(surviving_tokens) == 1:
-        # One side of root was entirely pruned; return surviving fragment
-        # without the edge to the now-gone root (edge is meaningless).
-        return surviving_frags[0]
+    if kept[tree.root] < 2:
+        raise ValueError(
+            f"Restriction kept {int(kept[tree.root])} taxon; a tree needs 2 or more")
 
-    return f"({','.join(surviving_tokens)})"
+    def _edge(v: int) -> float:
+        e = float(el_in[v])
+        return e if math.isfinite(e) else 0.0
+
+    def _resolve(v: int) -> tuple[int, float]:
+        """Descend past each one-child node. Return the node and the summed edge."""
+        total = _edge(v)
+        while v >= n_leaves:
+            lc, rc = int(lc_in[v]), int(rc_in[v])
+            l_ok, r_ok = kept[lc] > 0, kept[rc] > 0
+            if l_ok and r_ok:
+                break
+            v = lc if l_ok else rc
+            total += _edge(v)
+        return v, total
+
+    # Pass 2: the children of each surviving branch point, by old node index.
+    root_l, root_r = int(lc_in[tree.root]), int(rc_in[tree.root])
+    sides = [s for s in (root_l, root_r) if kept[s] > 0]
+    if len(sides) == 1:
+        # One side of the root is gone, so the root goes with it. The edge to
+        # the absent root has no meaning, so this drops it.
+        new_root, _drop = _resolve(sides[0])
+    else:
+        new_root = tree.root
+
+    children: dict[int, tuple[int, float, int, float]] = {}
+    stack2: list[int] = [new_root]
+    while stack2:
+        v = stack2.pop()
+        if v < n_leaves:
+            continue
+        cl, el = _resolve(int(lc_in[v]))
+        cr, er = _resolve(int(rc_in[v]))
+        children[v] = (cl, el, cr, er)
+        stack2.append(cl)
+        stack2.append(cr)
+
+    # Pass 3: quarimo order. Leaves first in left-first DFS order, then the
+    # other internal nodes in that same order, then the root.
+    leaves: list[int] = []
+    internals: list[int] = []
+    stack3: list[int] = [new_root]
+    while stack3:
+        v = stack3.pop()
+        if v not in children:
+            leaves.append(v)
+            continue
+        if v != new_root:
+            internals.append(v)
+        cl, _el, cr, _er = children[v]
+        stack3.append(cr)
+        stack3.append(cl)
+
+    ordered = leaves + internals + [new_root]
+    n_nodes = len(ordered)
+    idx = {v: i for i, v in enumerate(ordered)}
+
+    parent = np.full(n_nodes, -1, dtype=np.int32)
+    left_child = np.full(n_nodes, -1, dtype=np.int32)
+    right_child = np.full(n_nodes, -1, dtype=np.int32)
+    edge_len = np.full(n_nodes, math.nan)
+    names: list[str] = [""] * n_nodes
+
+    for v in ordered:
+        i = idx[v]
+        names[i] = tree.names[v].strip()
+        if v in children:
+            cl, el, cr, er = children[v]
+            left_child[i] = idx[cl]
+            right_child[i] = idx[cr]
+            parent[idx[cl]] = i
+            parent[idx[cr]] = i
+            edge_len[idx[cl]] = el
+            edge_len[idx[cr]] = er
+
+    edge_len[n_nodes - 1] = math.nan  # the root has no parent edge
+
+    out = HifukuTree(
+        parent=parent,
+        left_child=left_child,
+        right_child=right_child,
+        edge_len=edge_len,
+        names=names,
+        n_nodes=n_nodes,
+        n_leaves=len(leaves),
+        root=n_nodes - 1,
+    )
+    out.node_order = out.compute_node_order()
+    return out
+
+
+def restrict_to_common(trees) -> list[HifukuTree]:
+    """
+    Cut a group of trees down to the taxa that all of them hold.
+
+    A split key covers the whole taxon set of the tree that holds it, so two
+    trees key the same bipartition differently when their taxon sets differ.
+    The trees this function returns all hold one taxon set, so their keys agree
+    and the branch score reads the agreement between them.
+
+    Give this function every tree that one comparison uses, and give it them
+    together. A chart compares a gene against three anchors, so the chart
+    passes all four trees in one call. All four then sit in one space, which is
+    what the barycentric solve needs.
+
+    Parameters
+    ----------
+    trees : sequence of HifukuTree
+        Two or more trees over one global taxon namespace.
+
+    Returns
+    -------
+    list of HifukuTree
+        One tree per input, in the order given. A tree that already holds the
+        common taxon set passes through unchanged.
+
+    Raises
+    ------
+    ValueError
+        If fewer than two trees are given, or if the common taxon set holds
+        fewer than two taxa.
+
+    Notes
+    -----
+    - Ref: kuhner1994branch (branch score over shared splits).
+    """
+    trees = list(trees)
+    if len(trees) < 2:
+        raise ValueError(f"need 2 or more trees to compare, got {len(trees)}")
+
+    common = set(trees[0].leaf_labels)
+    for tree in trees[1:]:
+        common &= set(tree.leaf_labels)
+    if len(common) < 2:
+        raise ValueError(
+            f"the trees share {len(common)} taxa; a comparison needs 2 or more")
+
+    keep = sorted(common)
+    return [tree if set(tree.leaf_labels) == common else tree.restrict(keep)
+            for tree in trees]

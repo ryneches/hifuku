@@ -58,6 +58,34 @@ from hifuku.tree_io import HifukuTree
 # ---------------------------------------------------------------------------
 # Host-side helpers (used only during initialization)
 
+def require_supported_leaf_count(n_leaves: int) -> None:
+    """
+    Check that the device kernels can hold a tree of this leaf count.
+
+    The kernels size their per-thread buffers at compile time, from
+    ``_MAX_LEAVES``. The clade-hash walk fills a buffer of that size, and it
+    stops pushing when the buffer is full. A larger tree therefore hashes a
+    part of itself, and the branch score it returns belongs to no tree. This
+    check turns that quiet result into an error.
+
+    Parameters
+    ----------
+    n_leaves : int
+        Leaf count of the tree the caller wants to survey.
+
+    Raises
+    ------
+    ValueError
+        If *n_leaves* is above ``_MAX_LEAVES``.
+    """
+    if n_leaves > _MAX_LEAVES:
+        raise ValueError(
+            f"the device engine holds {_MAX_LEAVES} leaves, and this tree has "
+            f"{n_leaves}. Above that count the clade-hash walk reads a part of "
+            f"the tree and the branch score is wrong. Use fewer taxa, or run "
+            f"the survey on the host engine with device='cpu'.")
+
+
 def _patristic(parent: np.ndarray, edge_len: np.ndarray, i: int, j: int) -> float:
     """Patristic distance between leaves i and j via parent-path walk."""
     anc: dict[int, float] = {}

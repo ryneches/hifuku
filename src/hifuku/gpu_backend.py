@@ -24,7 +24,7 @@ from numba import cuda
 
 from hifuku.archive import Elite, EliteArchive, _set_global_leaf_indices, locate_tree
 from hifuku.backend import Capabilities, RunContext, Stats
-from hifuku.chain_tree import init_chain_trees_2d
+from hifuku.chain_tree import init_chain_trees_2d, require_supported_leaf_count
 from hifuku.constants import (
     _MAX_PASSES_PER_SNAPSHOT,
     _N_THREADS as _CUDA_BLOCK_SIZE,
@@ -145,6 +145,8 @@ class CudaBackend:
         r1, r2, r3 = ctx.anchors
         model, triangle = ctx.model, ctx.triangle
         M, K = params.n_walkers, params.walk_steps
+
+        require_supported_leaf_count(r1.n_leaves)
 
         seed_trees = [r1, r2, r3, *ctx.start_trees]
         for t in seed_trees:
