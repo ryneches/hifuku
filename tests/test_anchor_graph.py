@@ -51,7 +51,7 @@ def anchors():
             _set_global_leaf_indices(child, tt)
             trees.append(child)
             labels.append(f"v{len(trees)}")
-    return trees, labels, CBSMetric.for_anchors(trees, w=0.5)
+    return trees, labels, CBSMetric(w=0.5)
 
 
 # ---- the N-anchor graph ----------------------------------------------------

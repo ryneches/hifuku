@@ -13,6 +13,8 @@ Ref: kuhner1994branch (branch score; equation 1 and rooted extension).
 """
 from __future__ import annotations
 
+import math
+
 import numba
 from numba import cuda
 
@@ -235,29 +237,37 @@ def shared_counts_sweep_device(m, node_order, left_child, right_child,
     return c1, c2, c3
 
 
-@cuda.jit(device=True, inline=True)
-def snap_cbs_device(cbs_sq, scale):
-    """Zero a squared branch score that is rounding rather than distance.
-
-    ``scale`` is ``A + C``, the magnitude of the terms the difference is taken
-    between.  Mirrors ``metric.branch_score.cv_from_scalars``.
-    """
-    if cbs_sq <= _BRANCH_SCORE_SNAP * scale:
-        return numba.float64(0.0)
-    return cbs_sq
-
-
 @cuda.jit(device=True)
-def normalized_s_sq_device(cbs_sq, shared, n_leaves, w, c_ref, r_ref):
-    """Normalized squared distance ``(1-w) CBS^2 / c_ref + w RF / r_ref``.
+def normalized_s_sq_device(A, B, C_ref, shared, n_leaves, w):
+    """Squared distance ``(1-w) (1 - B / sqrt(A C)) + w RF / (2 m - 6)``.
 
-    ``cbs_sq`` is the raw squared clade branch score; ``shared`` is the count of
-    shared splits for this anchor.  A binary tree on ``n_leaves`` leaves has
-    ``2 n_leaves - 3`` splits, so ``RF = 2 (2 n_leaves - 3) - 2 shared``.  Mirrors
+    ``A`` and ``C_ref`` are the squared lengths of the walking tree's and the
+    anchor's split-length vectors, and ``B`` is their inner product.  ``shared``
+    is the count of splits the two hold in common.
+
+    A binary tree on ``n_leaves`` leaves holds ``2 n_leaves - 3`` splits, so
+    ``RF = 2 (2 n_leaves - 3) - 2 shared``.  The ``n_leaves`` terminal splits
+    always agree, so ``RF`` reaches ``2 n_leaves - 6``.
+
+    Both terms are ratios of sums over the same splits, so the taxon count
+    cancels and the distance reads dissimilarity alone.  Mirrors
     ``metric.branch_score._cbs_dist_quality``.  The result is clamped at zero.
+
+    Ref: kuhner1994branch, robinson1981rf.
     """
-    cbs = cbs_sq if cbs_sq > numba.float64(0.0) else numba.float64(0.0)
+    denom = A * C_ref
+    if denom > numba.float64(0.0):
+        cosine_similarity = B / math.sqrt(denom)
+    else:
+        cosine_similarity = numba.float64(0.0)
+    if cosine_similarity > numba.float64(1.0):
+        cosine_similarity = numba.float64(1.0)
+    length_term = numba.float64(1.0) - cosine_similarity
+
     s_count = numba.float64(2) * numba.float64(n_leaves) - numba.float64(3)
     rf = numba.float64(2.0) * s_count - numba.float64(2.0) * numba.float64(shared)
-    s_sq = (numba.float64(1.0) - w) * cbs / c_ref + w * rf / r_ref
+    rf_max = numba.float64(2.0) * numba.float64(n_leaves) - numba.float64(6.0)
+    topology_term = rf / rf_max if rf_max > numba.float64(0.0) else numba.float64(0.0)
+
+    s_sq = (numba.float64(1.0) - w) * length_term + w * topology_term
     return s_sq if s_sq > numba.float64(0.0) else numba.float64(0.0)

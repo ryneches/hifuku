@@ -341,8 +341,8 @@ def spr_move(
     all_e_copy = _all_edges(root_copy)
     valid_copy = [(p, c) for p, c in all_e_copy if c.leaf_count() <= total_leaves - 2]
 
-    pi = int(rng.integers(0, n_fwd_prune))
-    prune_par, prune_node = valid_copy[pi]
+    prune_index = int(rng.integers(0, n_fwd_prune))
+    prune_par, prune_node = valid_copy[prune_index]
 
     # Detach prune_node from its parent
     prune_par.children = [c for c in prune_par.children if c.nid != prune_node.nid]

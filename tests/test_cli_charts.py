@@ -196,7 +196,7 @@ def test_selection_refuses_a_collapsed_triangle(tmp_path):
     paths = [*_ALNS, str(duplicate)]
     labels = ["geneA", "geneB", "geneC", "geneD"]
     _tt, trees, _m = _load_pool(paths, labels, "jc69")
-    table = chart_table(trees, labels, CBSMetric.for_anchors(trees, w=0.0))
+    table = chart_table(trees, labels, CBSMetric(w=0.0))
 
     collapsed = [row for row, (a, b, c) in enumerate(table.triples)
                  if table.Q[row] == 0.0]

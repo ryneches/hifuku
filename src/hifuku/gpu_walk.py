@@ -89,7 +89,6 @@ from hifuku.gpu_archive import (
 from hifuku.metric import (
     normalized_s_sq_device,
     shared_counts_sweep_device,
-    snap_cbs_device,
 )
 from hifuku.pruning import log_likelihood
 from hifuku.tree_io import HifukuTree
@@ -396,7 +395,7 @@ def _compile_kernels(n_states: int):
         model_U, model_eigvals, model_inv_sqrt_pi, model_sqrt_pi, freqs, weights,
         d_A_inv, d_Mbary_inv, d_rhs_off, d_P3,
         C1_ref, C2_ref, C3_ref,
-        metric_w, metric_c_ref, metric_r_ref,
+        metric_w,
         out_niche, out_fit, out_z, out_state,
         K, n_leaves, n_nodes, n_internal, n_patterns, n_ref,
         sigma_slide, scale_width,
@@ -540,15 +539,6 @@ def _compile_kernels(n_states: int):
                 _rc1 = numba.int32(left_child[m, _root])
                 _rc2 = numba.int32(right_child[m, _root])
                 A_c = A[m] + numba.float64(2.0) * numba.float64(edge_len[m, _rc1]) * numba.float64(edge_len[m, _rc2])
-                cbs1 = snap_cbs_device(
-                    A_c - numba.float64(2.0) * numba.float64(B1[m]) + numba.float64(C1_ref),
-                    A_c + numba.float64(C1_ref))
-                cbs2 = snap_cbs_device(
-                    A_c - numba.float64(2.0) * numba.float64(B2[m]) + numba.float64(C2_ref),
-                    A_c + numba.float64(C2_ref))
-                cbs3 = snap_cbs_device(
-                    A_c - numba.float64(2.0) * numba.float64(B3[m]) + numba.float64(C3_ref),
-                    A_c + numba.float64(C3_ref))
                 sh1, sh2, sh3 = shared_counts_sweep_device(
                     m, node_order, left_child, right_child,
                     numba.int32(n_leaves), numba.int32(n_nodes),
@@ -556,11 +546,14 @@ def _compile_kernels(n_states: int):
                     d_ref_hashes_1, d_ref_hashes_2, d_ref_hashes_3, numba.int32(n_ref),
                 )
                 s1_sq = normalized_s_sq_device(
-                    cbs1, sh1, numba.int32(n_leaves), metric_w, metric_c_ref, metric_r_ref)
+                    A_c, numba.float64(B1[m]), numba.float64(C1_ref),
+                    sh1, numba.int32(n_leaves), metric_w)
                 s2_sq = normalized_s_sq_device(
-                    cbs2, sh2, numba.int32(n_leaves), metric_w, metric_c_ref, metric_r_ref)
+                    A_c, numba.float64(B2[m]), numba.float64(C2_ref),
+                    sh2, numba.int32(n_leaves), metric_w)
                 s3_sq = normalized_s_sq_device(
-                    cbs3, sh3, numba.int32(n_leaves), metric_w, metric_c_ref, metric_r_ref)
+                    A_c, numba.float64(B3[m]), numba.float64(C3_ref),
+                    sh3, numba.int32(n_leaves), metric_w)
                 lam1, lam2, z = _barycentric_device(
                     s1_sq, s2_sq, s3_sq, d_A_inv, d_Mbary_inv, d_rhs_off, d_P3,
                 )
@@ -632,7 +625,7 @@ def _compile_kernels(n_states: int):
         model_U, model_eigvals, model_inv_sqrt_pi, model_sqrt_pi, freqs, weights,
         d_A_inv, d_Mbary_inv, d_rhs_off, d_P3,
         C1_ref, C2_ref, C3_ref,
-        metric_w, metric_c_ref, metric_r_ref,
+        metric_w,
         out_fit, out_niche,
         n_leaves, n_nodes, n_internal, n_patterns, n_ref,
         grid_lo, grid_cell, n_grid, sink_niche,
@@ -687,15 +680,6 @@ def _compile_kernels(n_states: int):
             _rc1 = numba.int32(left_child[m, _root])
             _rc2 = numba.int32(right_child[m, _root])
             A_c = A[m] + numba.float64(2.0) * numba.float64(edge_len[m, _rc1]) * numba.float64(edge_len[m, _rc2])
-            cbs1 = snap_cbs_device(
-                A_c - numba.float64(2.0) * numba.float64(B1[m]) + numba.float64(C1_ref),
-                A_c + numba.float64(C1_ref))
-            cbs2 = snap_cbs_device(
-                A_c - numba.float64(2.0) * numba.float64(B2[m]) + numba.float64(C2_ref),
-                A_c + numba.float64(C2_ref))
-            cbs3 = snap_cbs_device(
-                A_c - numba.float64(2.0) * numba.float64(B3[m]) + numba.float64(C3_ref),
-                A_c + numba.float64(C3_ref))
             sh1, sh2, sh3 = shared_counts_sweep_device(
                 m, node_order, left_child, right_child,
                 numba.int32(n_leaves), numba.int32(n_nodes),
@@ -703,11 +687,14 @@ def _compile_kernels(n_states: int):
                 d_ref_hashes_1, d_ref_hashes_2, d_ref_hashes_3, numba.int32(n_ref),
             )
             s1_sq = normalized_s_sq_device(
-                cbs1, sh1, numba.int32(n_leaves), metric_w, metric_c_ref, metric_r_ref)
+                A_c, numba.float64(B1[m]), numba.float64(C1_ref),
+                sh1, numba.int32(n_leaves), metric_w)
             s2_sq = normalized_s_sq_device(
-                cbs2, sh2, numba.int32(n_leaves), metric_w, metric_c_ref, metric_r_ref)
+                A_c, numba.float64(B2[m]), numba.float64(C2_ref),
+                sh2, numba.int32(n_leaves), metric_w)
             s3_sq = normalized_s_sq_device(
-                cbs3, sh3, numba.int32(n_leaves), metric_w, metric_c_ref, metric_r_ref)
+                A_c, numba.float64(B3[m]), numba.float64(C3_ref),
+                sh3, numba.int32(n_leaves), metric_w)
             lam1, lam2, z = _barycentric_device(
                 s1_sq, s2_sq, s3_sq, d_A_inv, d_Mbary_inv, d_rhs_off, d_P3,
             )
@@ -898,8 +885,6 @@ def evaluate_gpu(trees, r1, r2, r3, alignment, model, triangle, taxon_table,
     n_off, n_side, grid_lo, sink = _device_grid(cell, origin, extent)
     tm = triangle.tree_metric
     metric_w = np.float64(tm.w)
-    metric_c_ref = np.float64(tm.c_ref)
-    metric_r_ref = np.float64(tm.r_ref)
     n_ref = int(ct.n_ref)
 
     eval_kernel = _eval_kernel_for(model.n_states)
@@ -946,7 +931,7 @@ def evaluate_gpu(trees, r1, r2, r3, alignment, model, triangle, taxon_table,
         cuda.to_device(A_inv), cuda.to_device(Mbary_inv),
         cuda.to_device(rhs_off), cuda.to_device(P3_arr),
         np.float64(ct.C1), np.float64(ct.C2), np.float64(ct.C3),
-        metric_w, metric_c_ref, metric_r_ref,
+        metric_w,
         d_fit, d_niche,
         np.int32(n_leaves), np.int32(n_nodes), np.int32(n_internal),
         np.int32(n_patterns), np.int32(n_ref),

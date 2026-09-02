@@ -189,8 +189,6 @@ class CudaBackend:
             "rhs_off": cuda.to_device(rhs_off),
             "P3": cuda.to_device(P3_arr),
             "metric_w": np.float64(tm.w),
-            "metric_c_ref": np.float64(tm.c_ref),
-            "metric_r_ref": np.float64(tm.r_ref),
         }
 
         n_cand = M * K
@@ -296,7 +294,7 @@ class CudaBackend:
                 da["model_sqrt_pi"], da["freqs"], da["weights"],
                 da["A_inv"], da["Mbary_inv"], da["rhs_off"], da["P3"],
                 np.float64(ct.C1), np.float64(ct.C2), np.float64(ct.C3),
-                da["metric_w"], da["metric_c_ref"], da["metric_r_ref"],
+                da["metric_w"],
                 cand["niche"], cand["fit"], cand["z"], cand["state"],
                 np.int32(K), np.int32(ct.n_leaves), np.int32(ct.n_nodes),
                 np.int32(ct.n_internal), np.int32(ct.n_patterns),

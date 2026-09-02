@@ -421,10 +421,7 @@ class AnchorTriangle:
             quality.  The error message names the failing pair/triple and the
             relevant diagnostic values.
         """
-        metric = CBSMetric.for_anchors(
-            list(stitch_anchors) if stitch_anchors is not None else [r1, r2, r3],
-            w=w,
-        )
+        metric = CBSMetric(w=w)
         dist, qual = compute_anchor_distances(r1, r2, r3, metric)
 
         # 1. Metric saturation check.

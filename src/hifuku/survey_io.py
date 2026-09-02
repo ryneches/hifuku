@@ -419,12 +419,11 @@ class Survey:
 
         Built from the NJ tree of every alignment in the pool, so analysis over
         the whole cloud uses one normalization.  A chart carries its own
-        ``CBSMetric``, whose ``c_ref`` and ``r_ref`` come from the anchors of
+        ``CBSMetric``, whose weight ``w`` comes from
         that chart alone, so this is not the metric of any one chart.
         """
         from hifuku.anchor_triangle import CBSMetric
-        return CBSMetric.for_anchors([a.nj_tree for a in self.alignments],
-                                     w=self.metric_w)
+        return CBSMetric(w=self.metric_w)
 
     def alignment(self, label):
         """AlignmentInfo for a pool label."""
@@ -576,8 +575,6 @@ class Survey:
                 c.attrs["anchor_alignment_indices"] = np.array(
                     [label_to_idx[l] for l in chart.anchors], dtype=np.int32)
                 c.attrs["metric_w"] = float(m.w)
-                c.attrs["c_ref"] = float(m.c_ref)
-                c.attrs["r_ref"] = float(m.r_ref)
                 arch0 = chart.surveys[0].archive
                 c.attrs["cell"] = float(arch0.cell)
                 c.attrs["origin"] = float(arch0.origin)
@@ -680,9 +677,7 @@ class Survey:
                 aidx = np.asarray(c.attrs["anchor_alignment_indices"])
                 anchors = tuple(alignments[int(j)].label for j in aidx)
                 r = [alignments[int(j)].nj_tree for j in aidx]
-                metric = CBSMetric(w=float(c.attrs["metric_w"]),
-                                   c_ref=float(c.attrs["c_ref"]),
-                                   r_ref=float(c.attrs["r_ref"]))
+                metric = CBSMetric(w=float(c.attrs["metric_w"]))
                 P = c["P"][:]
                 tri = AnchorTriangle(P1=P[0], P2=P[1], P3=P[2],
                                      r1=r[0], r2=r[1], r3=r[2],

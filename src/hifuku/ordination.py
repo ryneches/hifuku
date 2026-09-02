@@ -65,18 +65,28 @@ def split_coordinates(trees, metric) -> np.ndarray:
 
     The metric is
 
-        d^2 = (1 - w) * CBS^2 / c_ref + w * RF / r_ref
+        d^2 = (1 - w) * (1 - B / sqrt(A C)) + w * RF / (2 m - 6)
 
-    and both terms are squared Euclidean.  The clade branch score is a squared
-    Euclidean distance on the vector of split lengths, and the Robinson-Foulds
-    count is the Hamming distance on the vector of split indicators, which is
-    squared Euclidean because a binary difference squares to itself.  A
-    non-negative combination of squared Euclidean distances is squared Euclidean
-    with the coordinates written side by side, each scaled by the square root of
-    its weight:
+    over ``m`` taxa, and both terms are squared Euclidean.
 
-        x = concat( sqrt((1 - w) / c_ref) * lengths,
-                    sqrt(w / r_ref)       * indicators )
+    Scale each tree's split-length vector to unit length and call the results
+    ``p`` and ``q``.  Then
+
+        |p - q|^2 = |p|^2 + |q|^2 - 2 <p, q> = 1 + 1 - 2 cos = 2 (1 - cos)
+
+    so the branch term ``1 - cos`` is exactly ``|p - q|^2 / 2``.  The two comes
+    from the two unit norms, not from the weight, so the factor holds for every
+    ``w``.  The coordinate for that block is therefore ``p`` itself, carrying
+    ``sqrt((1 - w) / 2)``.
+
+    The Robinson-Foulds count is the Hamming distance on the vector of split
+    indicators, which is squared Euclidean because a binary difference squares to
+    itself.  A non-negative combination of squared Euclidean distances is squared
+    Euclidean with the coordinates written side by side, each scaled by the
+    square root of its weight:
+
+        x = concat( sqrt((1 - w) / 2)      * lengths / |lengths|,
+                    sqrt(w / (2 m - 6))    * indicators )
 
     The columns run over the union of the splits of every tree, in ascending key
     order.  A split absent from a tree contributes a length of zero and an
@@ -88,7 +98,7 @@ def split_coordinates(trees, metric) -> np.ndarray:
     trees : sequence of HifukuTree
         Trees on one namespace, each with ``global_leaf_indices`` set.
     metric : CBSMetric
-        The metric whose ``w``, ``c_ref`` and ``r_ref`` scale the two blocks.
+        The metric whose weight ``w`` scales the two blocks.
         Use :attr:`hifuku.survey_io.Survey.metric` to score a survey under the
         metric its charts were normalized against.
 
@@ -111,14 +121,21 @@ def split_coordinates(trees, metric) -> np.ndarray:
     n, s = len(maps), len(union)
 
     w = float(metric.w)
-    length_scale = np.sqrt((1.0 - w) / float(metric.c_ref)) if w < 1.0 else 0.0
-    indicator_scale = np.sqrt(w / float(metric.r_ref)) if w > 0.0 else 0.0
+    n_taxa = trees[0].n_leaves
+    rf_max = 2.0 * n_taxa - 6.0
+    length_scale = np.sqrt((1.0 - w) / 2.0) if w < 1.0 else 0.0
+    indicator_scale = np.sqrt(w / rf_max) if (w > 0.0 and rf_max > 0.0) else 0.0
 
     X = np.zeros((n, 2 * s), dtype=np.float64)
     for row, m in enumerate(maps):
+        # The branch block carries the tree's split-length vector at unit
+        # length, which is what makes the ordinary distance read the angle
+        # between two trees rather than their size.
+        norm = np.sqrt(sum(length * length for length in m.values()))
+        scale = (length_scale / norm) if norm > 0.0 else 0.0
         for key, length in m.items():
             col = index[key]
-            X[row, col] = length_scale * length
+            X[row, col] = scale * length
             X[row, s + col] = indicator_scale
     return X
 

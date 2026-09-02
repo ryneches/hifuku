@@ -46,7 +46,7 @@ def pool():
             _set_global_leaf_indices(child, tt)
             trees.append(child)
             labels.append(f"v{len(trees)}")
-    return trees, labels, CBSMetric.for_anchors(trees, w=0.5)
+    return trees, labels, CBSMetric(w=0.5)
 
 
 @pytest.fixture(scope="module")
@@ -287,7 +287,7 @@ def wide_pool():
             _set_global_leaf_indices(child, tt)
             trees.append(child)
             labels.append(f"v{len(trees)}")
-    return trees, labels, CBSMetric.for_anchors(trees, w=0.5)
+    return trees, labels, CBSMetric(w=0.5)
 
 
 def test_a_nearly_collinear_triple_does_not_raise(wide_pool):

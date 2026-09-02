@@ -153,6 +153,21 @@ ARCHIVE_LOGL_MARGIN: float = 100.0
 ARCHIVE_LOGL_MARGIN_COEFF: float = 5.0
 
 # ---- Tree metric (normalized branch score) ----
+# Least taxa two trees must share before the distance between them is reported.
+#
+# The distance is read from the splits of the subtree the two trees induce on
+# the taxa they share.  That subtree carries 2 m - 3 splits over m shared taxa,
+# so the distance is an estimate from that many coordinates and its error falls
+# as one over the square root of that count: about 0.09 at 10 shared taxa, 0.045
+# at 35, and 0.013 at 400.  Error in a distance matrix buys negative eigenvalue
+# mass of about a tenth of its size, which the plane embedding cannot hold.
+#
+# Measured over six-tree configurations drawn from eight GTDB archaeal markers:
+# below 10 shared taxa 51% of configurations carried negative mass, 14% between
+# 10 and 20, 5% between 20 and 35, and none of 154 configurations above 35.  The
+# overlap fraction does not predict it, and holding every tree under 90 taxa
+# gives the same bands, so the count is what matters rather than the proportion.
+METRIC_MIN_SHARED_TAXA: int = 35
 # Topology weight in [0, 1]: 0 = branch length (CBS), 1 = topology (RF).
 # The default gives the two terms equal weight.  Branch length alone makes some
 # anchor triples near-collinear, and the topology term separates them.

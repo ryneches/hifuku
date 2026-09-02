@@ -56,7 +56,7 @@ def _random_trees(n, n_taxa=8, seed=0):
 @pytest.fixture(scope="module")
 def cloud():
     trees, tt = _random_trees(40, seed=0)
-    metric = CBSMetric.for_anchors(trees[:6], w=0.5)
+    metric = CBSMetric(w=0.5)
     return trees, tt, metric
 
 
@@ -76,7 +76,7 @@ def test_the_coordinate_distance_reproduces_the_metric(cloud):
 
 def test_the_coordinates_are_exact_at_pure_branch_length(cloud):
     trees, _tt, _m = cloud
-    metric = CBSMetric.for_anchors(trees[:6], w=0.0)
+    metric = CBSMetric(w=0.0)
     X = split_coordinates(trees, metric)
     for i, j in itertools.islice(itertools.combinations(range(len(trees)), 2), 30):
         want = float(metric(trees[i], trees[j])[0])
@@ -86,7 +86,7 @@ def test_the_coordinates_are_exact_at_pure_branch_length(cloud):
 
 def test_the_coordinates_are_exact_at_pure_topology(cloud):
     trees, _tt, _m = cloud
-    metric = CBSMetric.for_anchors(trees[:6], w=1.0)
+    metric = CBSMetric(w=1.0)
     X = split_coordinates(trees, metric)
     for i, j in itertools.islice(itertools.combinations(range(len(trees)), 2), 30):
         want = float(metric(trees[i], trees[j])[0])
@@ -152,12 +152,21 @@ def test_mds_returns_the_requested_dimension(cloud):
 
 
 def test_mds_reproduces_the_distances_at_full_rank(cloud):
-    """With every positive root kept, the configuration is exact."""
+    """With every positive root kept, the configuration is exact.
+
+    The rank is the count of positive roots, not the tree count. Asking for more
+    dimensions than that takes square roots of eigenvalues that are rounding, and
+    the square root of rounding is about 1e-8, which is noise rather than signal.
+    """
     trees, _tt, metric = cloud
     D = distances(trees, metric)
-    X = mds(D, dim=len(trees) - 1)
+    n = len(trees)
+    centering = np.eye(n) - np.ones((n, n)) / n
+    roots = np.linalg.eigvalsh(-0.5 * centering @ (D ** 2) @ centering)
+    rank = int((roots > 1e-12).sum())
+    X = mds(D, dim=rank)
     from scipy.spatial.distance import squareform, pdist
-    assert np.allclose(squareform(pdist(X)), D, atol=1e-8)
+    assert np.allclose(squareform(pdist(X)), D, atol=1e-10)
 
 
 def test_classical_scaling_carries_no_negative_eigenvalue_mass():
@@ -168,7 +177,7 @@ def test_classical_scaling_carries_no_negative_eigenvalue_mass():
     """
     for seed in (0, 1, 2):
         trees, _tt = _random_trees(25, seed=seed)
-        metric = CBSMetric.for_anchors(trees[:6], w=0.5)
+        metric = CBSMetric(w=0.5)
         D = distances(trees, metric)
         _X, info = mds(D, dim=2, report=True)
         assert info.negative_mass <= 1e-8 * max(info.positive_mass, 1.0), seed

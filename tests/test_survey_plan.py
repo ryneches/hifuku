@@ -299,7 +299,7 @@ def test_survey_metric_is_built_from_the_pool():
     metric = survey.metric
     assert isinstance(metric, CBSMetric)
     assert metric.w == survey.metric_w
-    assert metric.c_ref > 0.0
+    assert 0.0 <= metric.w <= 1.0
 
 
 def test_survey_metric_survives_a_round_trip(tmp_path):
@@ -309,7 +309,7 @@ def test_survey_metric_survives_a_round_trip(tmp_path):
     out = tmp_path / "s.h5"
     run.survey().save(out)
     loaded = Survey.load(out)
-    assert loaded.metric.c_ref == pytest.approx(run.survey().metric.c_ref)
+    assert loaded.metric.w == pytest.approx(run.survey().metric.w)
 
 
 # ---- Survey.run over the same machinery ------------------------------------

@@ -63,15 +63,25 @@ class TestRestrictToCommon:
             assert t.global_leaf_indices is not None
             assert (t.global_leaf_indices[:t.n_leaves] >= 0).all()
 
-    def test_quality_recovers_on_the_common_leaf_set(self, variants):
+    def test_restricting_a_pair_first_does_not_move_the_answer(self, variants):
+        """The metric cuts a pair to its shared taxa on its own.
+
+        A caller that restricts the pair beforehand must therefore read the same
+        distance and the same quality. This function earns its place on groups
+        larger than a pair, where every tree is cut to one taxon set and the
+        whole group then sits in one space.
+        """
+        direct = _cbs_dist_quality(variants[0], variants[1])
+        pair = restrict_to_common([variants[0], variants[1]])
+        prerestricted = _cbs_dist_quality(pair[0], pair[1])
+        assert direct[0] == pytest.approx(prerestricted[0], abs=1e-12)
+        assert direct[1] == pytest.approx(prerestricted[1], abs=1e-12)
+
+    def test_cuts_of_one_tree_agree_on_what_they_share(self, variants):
         """The four trees are one tree, so on shared taxa they agree exactly."""
-        naive = _cbs_dist_quality(variants[0], variants[1])[1]
-        result = restrict_to_common(variants)
-        fixed = _cbs_dist_quality(result[0], result[1])[1]
-        # The true quality is 1.0: both trees are cuts of one tree, so they
-        # agree on every taxon they share.  Different leaf sets hide that.
-        assert naive < 0.5, f"expected the unrestricted pair to lose the agreement, got {naive}"
-        assert fixed > 0.99, f"expected agreement on the shared taxa, got {fixed}"
+        distance, quality = _cbs_dist_quality(variants[0], variants[1])
+        assert distance == pytest.approx(0.0, abs=1e-9)
+        assert quality > 0.99
 
     def test_distance_is_zero_between_cuts_of_one_tree(self, variants):
         result = restrict_to_common(variants)
