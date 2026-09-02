@@ -243,12 +243,17 @@ def _neighbor_join(labels: list[str], dist_matrix: np.ndarray) -> str:
         r = np.sort(D, axis=1).sum(axis=1)
         Q = (n - 2) * D - r[:, None] - r[None, :]
         # Search the strict upper triangle so a pair is considered once.  The
-        # tie break is the first pair in canonical key order.
-        iu = np.triu_indices(n, k=1)
-        order = np.lexsort((
-            [key[b] for b in iu[1]], [key[a] for a in iu[0]], Q[iu]))
-        pick = order[0]
-        i, j = int(iu[0][pick]), int(iu[1][pick])
+        # tie break is the first pair in canonical key order.  Ranking every
+        # pair by key costs more than the join, and all but the least Q is
+        # thrown away, so this ranks only the pairs that hold the least Q.
+        col = np.arange(n)
+        Q_upper = np.where(col[:, None] < col[None, :], Q, np.inf)
+        rows, cols = np.nonzero(Q_upper == Q_upper.min())
+        if len(rows) == 1:
+            i, j = int(rows[0]), int(cols[0])
+        else:
+            i, j = min(((int(a), int(b)) for a, b in zip(rows, cols)),
+                       key=lambda pair: (key[pair[0]], key[pair[1]]))
 
         d_ij = D[i, j]
         L_iu = d_ij / 2.0 + (r[i] - r[j]) / (2.0 * (n - 2))
