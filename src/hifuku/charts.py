@@ -97,9 +97,7 @@ def smacof(D, W, dim: int = 2, *, seed: int = 0, iters: int = _SMACOF_ITERS,
     V = np.diag(W.sum(axis=1)) - W
     V_pinv = np.linalg.pinv(V)
 
-    X = mds(D, dim=dim)
-    if not np.all(np.isfinite(X)) or np.allclose(X, 0.0):
-        X = np.random.default_rng(seed).normal(size=(n, dim))
+    X = _starting_configuration(D, W, dim, seed)
 
     trace = [stress(X)]
     for _ in range(iters):
@@ -115,6 +113,71 @@ def smacof(D, W, dim: int = 2, *, seed: int = 0, iters: int = _SMACOF_ITERS,
             break
 
     return (X, trace) if history else X
+
+
+def _starting_configuration(D, W, dim: int, seed: int) -> np.ndarray:
+    """A configuration to start the majorization from, built from the weights.
+
+    A pair carrying no weight holds no distance, so its entry in ``D`` says
+    nothing.  Classical scaling of the whole matrix would read that entry, and
+    stress never moves such a pair afterwards, so whatever the entry held would
+    survive into the result.
+
+    The distance between two such points is instead the shortest path through
+    the pairs that do carry weight.  That is the transitive step the whole
+    scheme rests on: two markers that share no taxon are placed through the
+    markers that share taxa with both.
+
+    A group that no weighted pair joins to the rest has no position relative to
+    it. Such a pair starts at a separation wider than any path in the graph, so
+    the starting configuration is defined and the groups do not sit on top of
+    one another. Stress never reads those pairs, so where they end up says
+    nothing: a caller that needs a meaningful frame over every point has to
+    check first that the weighted pairs join them all. Chart selection does not
+    need that, because it scores a candidate set by the pairs the set covers.
+
+    Parameters
+    ----------
+    D : numpy.ndarray
+        ``(n, n)`` dissimilarities.  An entry whose weight is zero is not read.
+    W : numpy.ndarray
+        ``(n, n)`` weights, symmetric, non-negative and hollow.
+    dim : int
+        Dimensions of the configuration.
+    seed : int
+        Seed for the fallback, used when classical scaling supplies nothing.
+
+    Returns
+    -------
+    numpy.ndarray
+        ``(n, dim)`` starting configuration.
+    """
+    from scipy.sparse.csgraph import csgraph_from_dense, shortest_path
+
+    from hifuku.ordination import mds
+
+    n = D.shape[0]
+    off_diagonal = ~np.eye(n, dtype=bool)
+    if np.all(W[off_diagonal] > 0.0):
+        filled = D
+    else:
+        # inf marks a pair that carries no distance.  An observed distance may
+        # be exactly zero, so zero cannot mark it.
+        dense = np.where(W > 0.0, D, np.inf)
+        np.fill_diagonal(dense, 0.0)
+        filled = shortest_path(csgraph_from_dense(dense, null_value=np.inf),
+                               directed=False)
+        unreachable = ~np.isfinite(filled)
+        if unreachable.any():
+            reachable = filled[~unreachable]
+            widest = float(reachable.max()) if reachable.size else 1.0
+            filled = np.where(unreachable, 2.0 * widest + 1.0, filled)
+            np.fill_diagonal(filled, 0.0)
+
+    X = mds(filled, dim=dim)
+    if not np.all(np.isfinite(X)) or np.allclose(X, 0.0):
+        X = np.random.default_rng(seed).normal(size=(n, dim))
+    return X
 
 
 def _pairwise(X):
