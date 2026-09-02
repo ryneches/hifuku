@@ -52,7 +52,8 @@ from hifuku.chain_tree import (
     branch_slide_device_2d,
     init_chain_trees_2d,
     nni_device_2d,
-    _select_graft_device,
+    _mark_pruned_subtree_device,
+    _select_graft_marked_device,
     _select_prune_device,
     spr_device_2d,
 )
@@ -391,7 +392,7 @@ def _compile_kernels(n_states: int):
         d_ref_hashes_2, d_ref_lengths_2,
         d_ref_hashes_3, d_ref_lengths_3,
         partials, P_mat, scratch, scratch_log_scale,
-        leaf_global_idx, clade_xor,
+        leaf_global_idx, clade_xor, graft_below,
         model_U, model_eigvals, model_inv_sqrt_pi, model_sqrt_pi, freqs, weights,
         d_A_inv, d_Mbary_inv, d_rhs_off, d_P3,
         C1_ref, C2_ref, C3_ref,
@@ -455,8 +456,14 @@ def _compile_kernels(n_states: int):
                         numba.int32(n_leaves), numba.int32(n_nodes))
                     graft_nd = numba.int32(-1)
                     if prune_nd >= numba.int32(0):
-                        graft_nd = _select_graft_device(
-                            m, u_graft, prune_nd, parent, numba.int32(n_nodes))
+                        # Mark the detached subtree once, so the selection skips
+                        # its edges by a table read.
+                        _mark_pruned_subtree_device(
+                            m, prune_nd, node_order, left_child, right_child,
+                            numba.int32(n_nodes), graft_below)
+                        graft_nd = _select_graft_marked_device(
+                            m, u_graft, prune_nd, parent, graft_below,
+                            numba.int32(n_nodes))
                     if graft_nd >= numba.int32(0):
                         spr_device_2d(
                             m, prune_nd, graft_nd,
@@ -619,7 +626,7 @@ def _compile_kernels(n_states: int):
         A, B1, B2, B3,
         ref_len_by_node_1, ref_len_by_node_2, ref_len_by_node_3,
         d_ref_hashes_1, d_ref_hashes_2, d_ref_hashes_3,
-        leaf_global_idx, clade_xor,
+        leaf_global_idx, clade_xor, graft_below,
         partials, P_mat, scratch, scratch_log_scale,
         model_U, model_eigvals, model_inv_sqrt_pi, model_sqrt_pi, freqs, weights,
         d_A_inv, d_Mbary_inv, d_rhs_off, d_P3,
@@ -930,7 +937,7 @@ def evaluate_gpu(trees, r1, r2, r3, alignment, model, triangle, taxon_table,
         ct.A, ct.B1, ct.B2, ct.B3,
         ct.ref_len_by_node_1, ct.ref_len_by_node_2, ct.ref_len_by_node_3,
         ct.d_ref_hashes_1, ct.d_ref_hashes_2, ct.d_ref_hashes_3,
-        ct.leaf_global_idx, ct.clade_xor,
+        ct.leaf_global_idx, ct.clade_xor, ct.graft_below,
         ct.partials, ct.P_mat, ct.scratch, ct.scratch_log_scale,
         d_model_U, d_model_eigvals, d_model_inv_sqrt_pi, d_model_sqrt_pi,
         d_freqs, d_weights,

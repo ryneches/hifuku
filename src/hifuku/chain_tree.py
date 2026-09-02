@@ -555,6 +555,83 @@ def _select_prune_device(m, u, parent, subtree_leaf_cnt, n_leaves,
 
 
 @cuda.jit(device=True)
+def _mark_pruned_subtree_device(m, prune_node, node_order, left_child,
+                                right_child, n_nodes, below) -> None:
+    """Set ``below[m, v]`` to 1 for each node inside the subtree of *prune_node*.
+
+    A node lies inside that subtree when its parent is *prune_node* or when its
+    parent lies inside it.  Reading ``node_order`` backward gives the internal
+    nodes with each parent before its children, so one pass carries the answer
+    from the root down to every node.  ``prune_node`` itself holds 0, because
+    the test asks which nodes it holds rather than whether it holds itself.
+
+    The cost is the node count.  Testing each node on its own by walking up to
+    the root costs the depth of the tree, which over every node is the node
+    count times the depth.
+
+    ``below`` is scratch of shape ``(M, n_nodes)``, one row per walker.
+    Thread 0 only.
+    """
+    for v in range(n_nodes):
+        below[m, v] = numba.int32(0)
+    for i in range(node_order.shape[1] - 1, -1, -1):
+        v = numba.int32(node_order[m, i, 0])
+        lc = numba.int32(node_order[m, i, 1])
+        rc = numba.int32(node_order[m, i, 2])
+        if v == prune_node or below[m, v] == numba.int32(1):
+            flag = numba.int32(1)
+        else:
+            flag = numba.int32(0)
+        below[m, lc] = flag
+        below[m, rc] = flag
+
+
+@cuda.jit(device=True)
+def _select_graft_marked_device(m, u, prune_node, parent, below,
+                                n_nodes) -> numba.int32:
+    """Return the ``u``-th graft edge, reading a marked pruned subtree.
+
+    The edges this accepts are those of :func:`_select_graft_device`, and the
+    scan runs in the same ascending node order, so one draw names the same
+    edge.  ``below`` comes from :func:`_mark_pruned_subtree_device`.
+    """
+    prune_par = parent[m, prune_node]
+    prune_par_is_root = parent[m, prune_par] == numba.int32(-1)
+    n_valid = numba.int32(0)
+    for g in range(n_nodes):
+        gi = numba.int32(g)
+        if parent[m, gi] == numba.int32(-1):
+            continue
+        if gi == prune_node or gi == prune_par:
+            continue
+        if prune_par_is_root and parent[m, gi] == prune_par:
+            continue
+        if below[m, gi] == numba.int32(1):
+            continue
+        n_valid += numba.int32(1)
+    if n_valid == numba.int32(0):
+        return numba.int32(-1)
+    target = numba.int32(numba.float32(n_valid) * u)
+    if target >= n_valid:
+        target = n_valid - numba.int32(1)
+    seen = numba.int32(0)
+    for g in range(n_nodes):
+        gi = numba.int32(g)
+        if parent[m, gi] == numba.int32(-1):
+            continue
+        if gi == prune_node or gi == prune_par:
+            continue
+        if prune_par_is_root and parent[m, gi] == prune_par:
+            continue
+        if below[m, gi] == numba.int32(1):
+            continue
+        if seen == target:
+            return gi
+        seen += numba.int32(1)
+    return numba.int32(-1)
+
+
+@cuda.jit(device=True)
 def _select_graft_device(m, u, prune_node, parent, n_nodes) -> numba.int32:
     """Return the ``u``-th graft edge of the tree left after the prune.
 
@@ -865,6 +942,9 @@ class ChainTrees2D:
     # Scratch for the post-order clade sweep, one row per walker.  The sweep
     # fills it, and the split keys of that chain read it.
     clade_xor: object           # uint64  (M, n_nodes)
+    # Scratch marking the subtree a prune-regraft detached, one row per walker.
+    # The graft selection reads it to skip the edges inside that subtree.
+    graft_below: object         # int32   (M, n_nodes)
 
     n_states: int = 0
     n_patterns: int = 0
@@ -1092,5 +1172,6 @@ def init_chain_trees_2d(
         rng_state=d_rng,
         leaf_global_idx=cuda.to_device(glidx),
         clade_xor=cuda.to_device(np.zeros((M, n_nodes), dtype=np.uint64)),
+        graft_below=cuda.to_device(np.zeros((M, n_nodes), dtype=np.int32)),
         **fels_kwargs,
     )
