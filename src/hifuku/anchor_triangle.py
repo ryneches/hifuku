@@ -75,16 +75,16 @@ def anchor_distances(
     """
     anchors = list(trees)
     n = len(anchors)
-    dist = np.zeros((n, n), dtype=np.float64)
+    dist_matrix = np.zeros((n, n), dtype=np.float64)
     qual = np.ones((n, n), dtype=np.float64)  # diagonal = 1 (self-quality)
 
     for i in range(n):
         for j in range(i + 1, n):
             s, q = metric(anchors[i], anchors[j])
-            dist[i, j] = dist[j, i] = s
+            dist_matrix[i, j] = dist_matrix[j, i] = s
             qual[i, j] = qual[j, i] = q
 
-    return dist, qual
+    return dist_matrix, qual
 
 
 def compute_anchor_distances(
@@ -259,7 +259,7 @@ def triangle_quality(
     return Q, lambda_min, lambda_max
 
 
-def triple_quality(dist: np.ndarray, i: int, j: int, k: int) -> float:
+def triple_quality(dist_matrix: np.ndarray, i: int, j: int, k: int) -> float:
     """
     Triangle quality Q for one triple of a pairwise distance graph.
 
@@ -288,7 +288,8 @@ def triple_quality(dist: np.ndarray, i: int, j: int, k: int) -> float:
     """
     try:
         P1, P2, P3 = embed_anchor_triangle(
-            float(dist[i, j]), float(dist[i, k]), float(dist[j, k]))
+            float(dist_matrix[i, j]), float(dist_matrix[i, k]),
+            float(dist_matrix[j, k]))
         Q, _lo, _hi = triangle_quality(P1, P2, P3)
     except ValueError:
         return float("nan")
@@ -422,7 +423,7 @@ class AnchorTriangle:
             relevant diagnostic values.
         """
         metric = CBSMetric(w=w)
-        dist, qual = compute_anchor_distances(r1, r2, r3, metric)
+        dist_matrix, qual = compute_anchor_distances(r1, r2, r3, metric)
 
         # 1. Metric saturation check.
         pair_names = [("r1", "r2"), ("r1", "r3"), ("r2", "r3")]
@@ -435,13 +436,13 @@ class AnchorTriangle:
                     f"{q:.4f} < b_frac_threshold = {b_frac_threshold}.  "
                     f"The branch-score metric has lost resolution for this pair "
                     f"(metric saturation; distinct from substitution saturation).  "
-                    f"Distance d = {dist[i,j]:.4f}."
+                    f"Distance d = {dist_matrix[i,j]:.4f}."
                 )
 
         # 2. Chartability check (triangle inequality / Schoenberg condition).
-        d12 = float(dist[0, 1])
-        d13 = float(dist[0, 2])
-        d23 = float(dist[1, 2])
+        d12 = float(dist_matrix[0, 1])
+        d13 = float(dist_matrix[0, 2])
+        d23 = float(dist_matrix[1, 2])
         P1, P2, P3 = embed_anchor_triangle(d12, d13, d23)
 
         # 3. Triangle quality check.
@@ -462,7 +463,7 @@ class AnchorTriangle:
             r1=r1,
             r2=r2,
             r3=r3,
-            dist=dist,
+            dist=dist_matrix,
             qual=qual,
             metric=metric,
         )

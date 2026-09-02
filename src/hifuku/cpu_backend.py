@@ -102,7 +102,7 @@ class CpuBackend:
             raise ValueError("no seed tree landed on the chart grid")
 
     def submit_batch(self, handle: CpuHandle, keys, n_variations: int,
-                     floor: float) -> None:
+                     logl_floor: float) -> None:
         """Run ``n_variations`` variations as whole passes.
 
         A host archive is always current, so this backend draws its parents
@@ -114,9 +114,9 @@ class CpuBackend:
         n_walkers, walk_steps = params.n_walkers, params.walk_steps
         passes = max(1, n_variations // (n_walkers * walk_steps))
         for _ in range(passes):
-            self._one_pass(handle, n_walkers, walk_steps, floor)
+            self._one_pass(handle, n_walkers, walk_steps, logl_floor)
 
-    def _one_pass(self, handle, n_walkers, walk_steps, floor) -> None:
+    def _one_pass(self, handle, n_walkers, walk_steps, logl_floor) -> None:
         """Draw the parents, walk them, then place every candidate together."""
         ctx, params, archive = handle.ctx, handle.params, handle.archive
         candidates = []
@@ -132,7 +132,7 @@ class CpuBackend:
                     continue
                 tree = child
                 key, elite = self._evaluate(handle, child)
-                if elite.logL >= floor:
+                if elite.logL >= logl_floor:
                     candidates.append((key, elite))
         if handle.on_candidates is not None:
             handle.on_candidates(candidates)
@@ -158,8 +158,8 @@ class CpuBackend:
         beat, so a NaN among the values would set the best and the range by its
         position in the dictionary rather than by its magnitude.
         """
-        vals = [e.logL for e in handle.archive.elites.values()
-                if math.isfinite(e.logL)]
+        vals = [elite.logL for elite in handle.archive.elites.values()
+                if math.isfinite(elite.logL)]
         if not vals:
             return Stats(n_keys=len(handle.archive.keys), gain=handle.gain,
                          best=float("-inf"), elite_range=0.0)

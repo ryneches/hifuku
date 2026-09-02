@@ -445,9 +445,9 @@ class Survey:
                 arch = rec.archive
                 for key in arch.keys:
                     lam1, lam2 = arch.niche_center(key)
-                    e = arch.elites[key]
+                    elite = arch.elites[key]
                     rows.append((rec.gene, ci, key[0], key[1],
-                                 lam1, lam2, e.logL, e.z))
+                                 lam1, lam2, elite.logL, elite.z))
         cols = ["gene", "chart", "i", "j", "lam1", "lam2", "logL", "z"]
         if backend == "polars":
             import polars as pl
@@ -463,9 +463,10 @@ class Survey:
             for rec in chart.surveys:
                 arch = rec.archive
                 for key in arch.keys:
-                    e = arch.elites[key]
+                    elite = arch.elites[key]
                     pts.append(CloudPoint(tree=arch.tree_at(key), gene=rec.gene,
-                                          chart=ci, key=key, logL=e.logL, z=e.z))
+                                          chart=ci, key=key,
+                                          logL=elite.logL, z=elite.z))
         return pts
 
     def cloud_identity(self) -> list:

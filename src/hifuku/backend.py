@@ -136,12 +136,12 @@ class Backend(Protocol):
         """
 
     def submit_batch(self, handle, keys, n_variations: int,
-                     floor: float) -> None:
+                     logl_floor: float) -> None:
         """Queue ``n_variations`` variations.  Do not synchronize.
 
         Draw the parents from ``keys``, which holds the niche keys the driver
-        knows about.  Apply ``floor`` as the log-likelihood gate: a variation
-        below the floor does not make a niche.  Place every candidate before
+        knows about.  Apply ``logl_floor`` as the log-likelihood gate: a
+        variation below it does not make a niche.  Place every candidate before
         this call returns control to the driver, or queue the placement on the
         same stream.
         """

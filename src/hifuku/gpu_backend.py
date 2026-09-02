@@ -257,10 +257,10 @@ class CudaBackend:
     # -- the survey loop --------------------------------------------------
 
     def submit_batch(self, handle: CudaHandle, keys, n_variations: int,
-                     floor: float) -> None:
+                     logl_floor: float) -> None:
         """Queue whole passes of walk and place.  Do not synchronize.
 
-        The assignments for the whole chunk upload once and the floor holds for
+        The assignments for the whole chunk upload once and the gate holds for
         the chunk, so no pass waits on the host.
         """
         params = handle.params
@@ -301,7 +301,7 @@ class CudaBackend:
                 np.int32(ct.n_ref),
                 np.float64(params.sigma_slide), np.float64(params.scale_width),
                 np.float64(grid_lo), np.float64(params.cell), np.int32(n_side),
-                np.int32(sink), np.float32(EMPTY_FITNESS), np.float64(floor),
+                np.int32(sink), np.float32(EMPTY_FITNESS), np.float64(logl_floor),
             )
             place_candidates(handle.archive_dev, cand["niche"], cand["fit"],
                              cand["state"])

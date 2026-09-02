@@ -530,8 +530,8 @@ def _restrict_to_arrays(tree: HifukuTree, keep: set[str]) -> HifukuTree:
             f"Restriction kept {int(kept[tree.root])} taxon; a tree needs 2 or more")
 
     def _edge(v: int) -> float:
-        e = float(el_in[v])
-        return e if math.isfinite(e) else 0.0
+        length = float(el_in[v])
+        return length if math.isfinite(length) else 0.0
 
     def _resolve(v: int) -> tuple[int, float]:
         """Descend past each one-child node. Return the node and the summed edge."""
@@ -621,52 +621,3 @@ def _restrict_to_arrays(tree: HifukuTree, keep: set[str]) -> HifukuTree:
     return out
 
 
-def restrict_to_common(trees) -> list[HifukuTree]:
-    """
-    Cut a group of trees down to the taxa that all of them hold.
-
-    A split key covers the whole taxon set of the tree that holds it, so two
-    trees key the same bipartition differently when their taxon sets differ.
-    The trees this function returns all hold one taxon set, so their keys agree
-    and the branch score reads the agreement between them.
-
-    Give this function every tree that one comparison uses, and give it them
-    together. A chart compares a gene against three anchors, so the chart
-    passes all four trees in one call. All four then sit in one space, which is
-    what the barycentric solve needs.
-
-    Parameters
-    ----------
-    trees : sequence of HifukuTree
-        Two or more trees over one global taxon namespace.
-
-    Returns
-    -------
-    list of HifukuTree
-        One tree per input, in the order given. A tree that already holds the
-        common taxon set passes through unchanged.
-
-    Raises
-    ------
-    ValueError
-        If fewer than two trees are given, or if the common taxon set holds
-        fewer than two taxa.
-
-    Notes
-    -----
-    - Ref: kuhner1994branch (branch score over shared splits).
-    """
-    trees = list(trees)
-    if len(trees) < 2:
-        raise ValueError(f"need 2 or more trees to compare, got {len(trees)}")
-
-    common = set(trees[0].leaf_labels)
-    for tree in trees[1:]:
-        common &= set(tree.leaf_labels)
-    if len(common) < 2:
-        raise ValueError(
-            f"the trees share {len(common)} taxa; a comparison needs 2 or more")
-
-    keep = sorted(common)
-    return [tree if set(tree.leaf_labels) == common else tree.restrict(keep)
-            for tree in trees]

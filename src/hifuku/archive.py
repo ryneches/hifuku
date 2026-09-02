@@ -181,7 +181,8 @@ class EliteArchive:
         either itself or its neighbor depending on where it sits, which would
         make the answer a function of insertion order.
         """
-        return max((e.logL for e in self.elites.values() if math.isfinite(e.logL)),
+        return max((elite.logL for elite in self.elites.values()
+                    if math.isfinite(elite.logL)),
                    default=float("-inf"))
 
     def index_bounds(self):
@@ -209,8 +210,8 @@ class EliteArchive:
             return np.ma.masked_all((1, 1))
         i0, i1, j0, j1 = b
         g = np.full((i1 - i0 + 1, j1 - j0 + 1), np.nan)
-        for (i, j), e in self.elites.items():
-            g[i - i0, j - j0] = e.logL
+        for (i, j), elite in self.elites.items():
+            g[i - i0, j - j0] = elite.logL
         return np.ma.masked_invalid(g)
 
     # -- accessors for downstream analysis and plotting -------------------

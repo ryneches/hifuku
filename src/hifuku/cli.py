@@ -395,9 +395,10 @@ def build_parser() -> argparse.ArgumentParser:
                               (SelectionParams, "selection thresholds")))
     pr.set_defaults(func=_cmd_run)
 
-    pi = sub.add_parser("inspect", help="Print a summary of a survey file.")
-    pi.add_argument("file", help="survey HDF5 written by 'hifuku survey'")
-    pi.set_defaults(func=_cmd_inspect)
+    p_inspect = sub.add_parser(
+        "inspect", help="Print a summary of a survey file.")
+    p_inspect.add_argument("file", help="survey HDF5 written by 'hifuku survey'")
+    p_inspect.set_defaults(func=_cmd_inspect)
 
     return parser
 
