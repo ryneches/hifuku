@@ -638,8 +638,13 @@ def _(mo):
     `hifuku run` chooses the charts and surveys them in one step.  It measures every
     anchor triple in the pool, keeps a covering set, assigns each gene to the chart
     that places it best, and writes the elite trees of all ten genes to
-    `ncldv_illumination.h5`.  `ordination.py` reads that file and assembles the ten
-    surveys into a single map of the marker cloud.
+    `ncldv_illumination.h5`, which is the file this notebook reads.
+
+    `ordination.py` maps a cloud of the same ten genes, but from its own survey,
+    `ncldv_ordination.h5`.  That one is built on the consolidated charts of
+    `chart-selection.py`: the fewest high-quality anchor triangles whose vertices
+    cover every gene.  The two surveys therefore place a gene on different charts,
+    and their clouds are different sizes.
     """)
     return
 

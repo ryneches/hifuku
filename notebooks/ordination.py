@@ -262,7 +262,7 @@ def _(mo):
 @app.cell
 def load_marker_cloud(Path, Survey, mo):
 
-    nc_path = Path("notebooks/data/ncldv_markers/core/ncldv_illumination.h5")
+    nc_path = Path("notebooks/data/ncldv_markers/core/ncldv_ordination.h5")
     nc_survey = Survey.load(nc_path)
     nc_cloud = nc_survey.cloud()
 
@@ -321,10 +321,11 @@ def cloud_distances(
         "and no subsampling is needed."
         % (len(nc_sub_trees), len(nc_sub_trees), nc_coords.shape[1], D_ncldv_secs)
         + chr(10) + chr(10)
-        + "The metric comes from `nc_survey.metric`, the normalization the survey itself "
-        "determined (w=%g, c_ref=%.3f, r_ref=%.3f), so the map is scored under the metric the "
-        "charts were built with."
-        % (nc_metric.w, nc_metric.c_ref, nc_metric.r_ref) + chr(10) + chr(10)
+        + "The metric comes from `nc_survey.metric`, the one the charts were built with "
+        "(w=%g, weighting the topology term against the branch-length term).  Both terms are "
+        "ratios of sums over the splits of the taxa a pair shares, so the count of those taxa "
+        "cancels and pairs read on different taxon sets land on one scale."
+        % (nc_metric.w,) + chr(10) + chr(10)
         + "Agreement with the metric on 200 sampled pairs: max error **%.1e**.  Distances span "
         "%.3f to %.3f." % (_maxerr, float(D_ncldv[D_ncldv > 0].min()), float(D_ncldv.max()))
     )
