@@ -57,39 +57,57 @@ are indexed by clade rather than bipartition.
 
 ## Hifuku's Tree-Distance Metric
 
-Hifuku uses the clade branch score (CBS), the square root of the clade-indexed
-branch score, as its tree-distance metric,
-\( s(T, T') = \sqrt{Bs(T, T')} \). The map is not built from a single such
-distance. The chart is fixed by three anchor trees, and a tree is located by its
-CBS distances \( s_1, s_2, s_3 \) to the three anchors, which give its barycentric
-coordinates in the
-[two-dimensional chart](../index.md#6-the-three-anchor-2d-chart). The metric also
-reports a saturation score \( B_\mathrm{frac} = 2B/(A + C) \in [0, 1] \) used to
-reject anchor pairs that share too few splits.
+Hifuku's tree distance is a normalized form of the clade-indexed branch score.
+The chart is fixed by three anchor trees, and a tree is located by its three
+distances \( s_1, s_2, s_3 \) to them, which give its barycentric coordinates in
+the [two-dimensional chart](../index.md#6-the-three-anchor-2d-chart).
 
-Each CBS distance is maintained incrementally. Writing \( s^2 = A - 2B + C \) for
-the distance to one anchor:
+Equation 1 is extensive in two respects. It tracks the absolute size of branch
+lengths, as Kuhner and Felsenstein note, and it sums over the \( 2m-3 \) splits
+of an \( m \)-taxon leaf set, so it also tracks the taxon count. A chart
+compares distances measured over different taxon sets, which requires an
+intensive quantity.
+
+Writing the three sums over the splits of one leaf set as
 
 $$A = \sum_v l_v(T)^2, \quad
-B = \sum_{v:\,\mathrm{clade\ match}} l_v(T)\,l_v(T_{\mathrm{anchor}}), \quad
-C = \sum_v l_v(T_{\mathrm{anchor}})^2$$
+B = \sum_{v:\,\mathrm{clade\ match}} l_v(T)\,l_v(T'), \quad
+C = \sum_v l_v(T')^2$$
 
-where the sums are over all non-root nodes and clades are the indexing scheme
-(the rooted variant of equation 1). \( C \) is constant per anchor. \( A \) and
-\( B \) are running scalars updated after each MCMC move:
+the distance is
 
-| Move | A update | B update |
-|------|----------|----------|
-| branch\_slide (leaf \( k \), \( \Delta l \)) | \( A \mathrel{+}= (l_{\mathrm{new}}^2 - l_{\mathrm{old}}^2) \) | \( B \mathrel{+}= \Delta l \cdot r_k \) |
-| branch\_scale (\( \times c \)) | \( A \mathrel{\times}= c^2 \) | \( B \mathrel{\times}= c \) |
-| NNI (node \( u \)) | unchanged | \( B \mathrel{+}= l_u(r_{\mathrm{new}} - r_{\mathrm{old}}) \); update \( r_u \) |
+$$d^2 = (1 - w)\left(1 - \frac{B}{\sqrt{AC}}\right)
+      + w\,\frac{\mathrm{RF}}{2m - 6}$$
 
-Here \( r_k \) is the anchor branch length for node \( k \)'s clade (looked up
-once at initialization and refreshed after topology-changing moves). All three
-updates are \( O(1) \) in branch-length operations; the NNI update also requires
-an \( O(n) \) DFS to reidentify the clade at the rearranged node. The sampler
-carries one \( (A, B) \) pair per anchor, so a single fused traversal updates all
-three distances a step needs.
+with \( w \in [0, 1] \) weighting topology against branch length; the default is
+\( w = 0.5 \) (`METRIC_W`). Both terms are ratios of sums over the same splits,
+so the taxon count cancels and each lies in \( [0, 1] \). The first is one minus
+the cosine of the angle between the two split-length vectors; a branch length is
+non-negative, so that angle stays within a right angle and the term stays within
+\( [0, 1] \). The second is the Robinson-Foulds count over its maximum
+\( 2m - 6 \), the \( m \) terminal splits being common to any two trees on one
+taxon set. The distance reduces to
+the normalized branch score at \( w = 0 \) and to \( dT \) at \( w = 1 \).
+
+A gene tree holds the taxa that carry that gene, so two gene trees over one set
+of genomes hold different taxa. A split key is canonicalized against the whole
+taxon set of the tree that holds it, so two trees agree on a key when they carry
+the same set. Each pair is therefore restricted to the taxa both hold before the
+sums are taken, and \( m \) is that shared count.
+`METRIC_MIN_SHARED_TAXA` (35) is the floor below which the distance is
+undefined.
+
+The metric also reports a saturation score
+\( B_\mathrm{frac} = 2B/(A + C) \in [0, 1] \), the fraction of split length the
+two trees hold in common. It approaches 1 for similar trees and 0 where the
+branch score has lost resolution for that pair, a condition of the metric on a
+pair rather than of the alignment. Chart selection rejects an anchor pair below
+`B_FRAC_THRESHOLD`.
+
+\( C \) is constant per anchor and computed once. \( A \), \( B \) and the
+shared-split count are read from the tree in the sweep that walks every node to
+count shared splits, so a walker carries the tree as its whole state and the
+scalars agree with it by construction.
 
 ## Simulation Results (summary)
 
@@ -111,6 +129,7 @@ accuracy, consistent with the metric being dominated by the longest branches.
 (Ref: robinson1981rf) and the BHV geodesic (Ref: billera2001bhv). RF ignores
 branch lengths entirely; BHV measures the true geodesic through tree space, which
 may pass through multiple topology orthants. The branch score is the Euclidean
-distance in the *ambient* bipartition space, a Euclidean approximation that is
-cheap to compute and maintain incrementally. That makes it a good choice for the
-CBS distances that fix the chart coordinates.
+distance in the *ambient* bipartition space, a Euclidean approximation whose
+three sums a single post-order traversal reads in time linear in the node count.
+That cost makes it a good choice for the distances that fix the chart
+coordinates.
