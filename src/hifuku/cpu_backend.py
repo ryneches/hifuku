@@ -93,9 +93,16 @@ class CpuBackend:
                          rng=np.random.default_rng(params.seed))
 
     def seed(self, handle: CpuHandle) -> None:
-        """Place the anchor trees and the start trees without the gate."""
-        ctx = handle.ctx
-        for tree in (*ctx.anchors, *ctx.start_trees):
+        """Place the start trees without the gate.
+
+        The seeds are trees over the surveyed gene's taxa.  An anchor tree
+        carries its own taxa, so its likelihood covers a different number of
+        them, and a likelihood over fewer taxa is larger for that reason alone.
+        The archive ranks a niche by likelihood, so an anchor seed would hold
+        the niche it lands in against every candidate that covers the gene.
+        The anchors fix the chart's coordinates and are not candidates on it.
+        """
+        for tree in handle.ctx.start_trees:
             key, elite = self._evaluate(handle, tree)
             handle.archive.place(key, elite)
         if handle.archive.n_filled == 0:

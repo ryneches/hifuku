@@ -24,7 +24,7 @@ import pytest
 
 from hifuku.alignment import load_alignment
 from hifuku.archive import _set_global_leaf_indices
-from hifuku.metric import CBSMetric, split_lengths
+from hifuku.metric import CBSMetric
 from hifuku.nj import nj_tree
 from hifuku.ordination import distances, mds, split_coordinates
 from hifuku.taxa import TaxonTable
@@ -103,7 +103,7 @@ def test_a_tree_is_at_no_distance_from_itself(cloud):
 def test_the_coordinate_block_width_is_twice_the_split_count(cloud):
     """One block of branch lengths and one of split indicators."""
     trees, _tt, metric = cloud
-    union = sorted({k for t in trees for k in split_lengths(t)})
+    union = sorted({k for t in trees for k in t.split_lengths()})
     X = split_coordinates(trees, metric)
     assert X.shape == (len(trees), 2 * len(union))
 

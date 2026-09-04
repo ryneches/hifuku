@@ -78,6 +78,10 @@ class CudaHandle:
     walk_kernel: Any
     canon: list
     canon_seeds: list
+    #: The three anchor trees in the shared leaf order.  They fix the chart's
+    #: coordinates and are not seeded, but the reference split tables a seed is
+    #: measured against come from them.
+    canon_anchors: tuple
     grid: tuple                      # (n_off, n_side, grid_lo, sink)
     rng: Any
     candidates: dict
@@ -152,27 +156,36 @@ class CudaBackend:
         model, triangle = ctx.model, ctx.triangle
         M, K = params.n_walkers, params.walk_steps
 
+        # The seeds are trees over the surveyed gene's taxa.  An anchor tree
+        # carries its own taxa, so its likelihood covers a different number of
+        # them and cannot be ranked against a candidate that covers the gene.
+        # The host engine seeds the same way, and the two are compared.
+        seed_trees = list(ctx.start_trees)
+        if not seed_trees:
+            raise ValueError("a survey needs at least one start tree to seed")
+
         free_bytes, _total = cuda.current_context().get_memory_info()
         require_supported_leaf_count(
-            r1.n_leaves, free_bytes, M,
+            seed_trees[0].n_leaves, free_bytes, M,
             int(ctx.alignment.patterns.shape[1]), int(model.n_states))
 
-        seed_trees = [r1, r2, r3, *ctx.start_trees]
-        for t in seed_trees:
+        for t in (*seed_trees, r1, r2, r3):
             _set_global_leaf_indices(t, ctx.taxon_table)
 
         # One shared leaf order, so the single tip-partials and leaf-index
-        # arrays of the chains are correct for every walker.
-        canon = _canon_leaf_names(r1, ctx.taxon_table)
+        # arrays of the chains are correct for every walker.  It comes from a
+        # seed rather than from an anchor, because the walkers carry the gene's
+        # taxa and the alignment is read in that order.
+        canon = _canon_leaf_names(seed_trees[0], ctx.taxon_table)
         cr1, cr2, cr3 = (_relabel_to(t, canon, ctx.taxon_table)
                          for t in (r1, r2, r3))
         canon_seeds = [_relabel_to(t, canon, ctx.taxon_table) for t in seed_trees]
 
-        n1 = (M + 2) // 3
-        n2 = (M + 1) // 3
-        n3 = M - n1 - n2
+        # Every walker is overwritten from the archive at the head of each pass,
+        # so these starting trees fix the array shapes rather than the search.
+        start = [canon_seeds[i % len(canon_seeds)] for i in range(M)]
         chains = init_chain_trees_2d(
-            [cr1] * n1 + [cr2] * n2 + [cr3] * n3,
+            start,
             anchor_ref1=cr1, anchor_ref2=cr2, anchor_ref3=cr3,
             global_seed=params.seed, alignment=ctx.alignment, model=model,
         )
@@ -210,31 +223,32 @@ class CudaBackend:
             archive_dev=new_device_archive(n_side * n_side + 1, sdim),
             device_arrays=device_arrays,
             walk_kernel=_walk_kernel_for(model.n_states),
-            canon=list(canon), canon_seeds=canon_seeds, grid=grid,
+            canon=list(canon), canon_seeds=canon_seeds,
+            canon_anchors=(cr1, cr2, cr3), grid=grid,
             rng=np.random.default_rng(params.seed), candidates=candidates,
         )
 
     def seed(self, handle: CudaHandle) -> None:
-        """Place the anchor trees and the start trees without the gate.
+        """Place the start trees without the gate.
 
         The descriptor and the log-likelihood come from the host, so the seeded
-        archive matches the CPU survey exactly.
+        archive matches the CPU survey exactly.  That includes which trees are
+        seeded: the anchors fix the chart's coordinates and are not candidates
+        on it, so neither engine places them.
         """
         from hifuku.gpu_walk import flatten_host
 
         ctx, params = handle.ctx, handle.params
         n_off, n_side, _grid_lo, _sink = handle.grid
+        cr1, cr2, cr3 = handle.canon_anchors
         chains = init_chain_trees_2d(
             handle.canon_seeds,
-            anchor_ref1=handle.canon_seeds[0], anchor_ref2=handle.canon_seeds[1],
-            anchor_ref3=handle.canon_seeds[2],
+            anchor_ref1=cr1, anchor_ref2=cr2, anchor_ref3=cr3,
             global_seed=params.seed, alignment=ctx.alignment, model=ctx.model,
         )
         host = {name: getattr(chains, attr).copy_to_host() for name, attr in (
             ("parent", "parent"), ("lc", "left_child"), ("rc", "right_child"),
-            ("edge", "edge_len"), ("r1", "ref_len_by_node_1"),
-            ("r2", "ref_len_by_node_2"), ("r3", "ref_len_by_node_3"),
-            ("A", "A"), ("B1", "B1"), ("B2", "B2"), ("B3", "B3"))}
+            ("edge", "edge_len"))}
 
         scratch = EliteArchive(cell=params.cell, origin=params.origin)
         niches, fits, states = [], [], []
@@ -248,9 +262,7 @@ class CudaBackend:
             fits.append(float(log_likelihood(tree, ctx.alignment, ctx.model)))
             states.append(flatten_host(
                 host["parent"][mi], host["lc"][mi], host["rc"][mi],
-                host["edge"][mi], host["r1"][mi], host["r2"][mi], host["r3"][mi],
-                host["A"][mi], host["B1"][mi], host["B2"][mi], host["B3"][mi],
-                chains.n_nodes))
+                host["edge"][mi], chains.n_nodes))
         if not niches:
             raise ValueError("no seed tree landed on the device allocation")
         place_candidates(
@@ -293,14 +305,12 @@ class CudaBackend:
                     d_assigns[bi], handle.archive_dev["state"],
                     ct.parent, ct.left_child, ct.right_child, ct.edge_len,
                     ct.node_order, ct.node_order_pos, ct.subtree_leaf_cnt,
-                    ct.A, ct.B1, ct.B2, ct.B3, ct.rng_state,
-                    ct.ref_len_by_node_1, ct.ref_len_by_node_2,
-                    ct.ref_len_by_node_3,
+                    ct.rng_state,
                     ct.d_ref_hashes_1, ct.d_ref_lengths_1,
                     ct.d_ref_hashes_2, ct.d_ref_lengths_2,
                     ct.d_ref_hashes_3, ct.d_ref_lengths_3,
                     ct.partials, ct.P_mat, ct.scratch, ct.scratch_log_scale,
-                    ct.leaf_global_idx, ct.clade_xor, ct.graft_below,
+                    ct.leaf_global_idx, ct.clade_value, ct.graft_below,
                     ct.dfs_nd, ct.dfs_ph,
                     da["model_U"], da["model_eigvals"], da["model_inv_sqrt_pi"],
                     da["model_sqrt_pi"], da["freqs"], da["weights"],
@@ -407,7 +417,8 @@ class CudaBackend:
 
     def finalize(self, handle: CudaHandle) -> EliteArchive:
         """Rebuild the host archive from the device fitness and state."""
-        from hifuku.gpu_walk import _tree_from_state, _z_from_state
+        from hifuku.archive import locate_tree
+        from hifuku.gpu_walk import _tree_from_state
 
         ctx, params = handle.ctx, handle.params
         n_off, n_side, _grid_lo, _sink = handle.grid
@@ -425,9 +436,10 @@ class CudaBackend:
             tree = _tree_from_state(state[flat], handle.canon,
                                     handle.chains.n_nodes,
                                     handle.chains.n_leaves, ctx.taxon_table)
-            z = _z_from_state(state[flat], handle.chains.n_nodes,
-                              handle.chains.C1, handle.chains.C2,
-                              handle.chains.C3, ctx.triangle)
+            # The residual comes from the rebuilt tree through the chart's own
+            # metric, so a stored elite is placed by the same reading the host
+            # engine uses.
+            _lam1, _lam2, z = locate_tree(tree, ctx.taxon_table, ctx.triangle)
             archive.place((ci - n_off, cj - n_off),
                           Elite(logL=float(fitness[flat]), tree=tree, z=z))
         if at_edge:

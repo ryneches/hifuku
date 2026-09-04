@@ -59,8 +59,9 @@ def gpu_result(setup):
 # Flatten and reconstruct (host).
 
 def test_state_dim():
+    """Four numbers per node: a parent, two children, and one branch length."""
     from hifuku.gpu_walk import state_dim
-    assert state_dim(15) == 7 * 15 + 4
+    assert state_dim(15) == 4 * 15
 
 
 @cuda_required
@@ -77,11 +78,7 @@ def test_reconstruct_roundtrip(setup):
     n = ct.n_nodes
     state = flatten_host(
         ct.parent.copy_to_host()[0], ct.left_child.copy_to_host()[0],
-        ct.right_child.copy_to_host()[0], ct.edge_len.copy_to_host()[0],
-        ct.ref_len_by_node_1.copy_to_host()[0], ct.ref_len_by_node_2.copy_to_host()[0],
-        ct.ref_len_by_node_3.copy_to_host()[0],
-        ct.A.copy_to_host()[0], ct.B1.copy_to_host()[0],
-        ct.B2.copy_to_host()[0], ct.B3.copy_to_host()[0], n,
+        ct.right_child.copy_to_host()[0], ct.edge_len.copy_to_host()[0], n,
     )
     rebuilt = _tree_from_state(state, canon, n, ct.n_leaves, s["tt"])
     assert abs(log_likelihood(rebuilt, s["aln"], s["model"])

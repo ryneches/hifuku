@@ -25,7 +25,6 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from hifuku.metric import split_lengths
 
 __all__ = [
     "split_coordinates", "distances", "mds", "ScalingReport",
@@ -115,7 +114,7 @@ def split_coordinates(trees, metric) -> np.ndarray:
     the cloud rather than with the number of trees.  A cloud whose trees share
     most of their splits stays narrow.
     """
-    maps = [split_lengths(t) for t in trees]
+    maps = [t.split_lengths() for t in trees]
     union = sorted({key for m in maps for key in m})
     index = {key: col for col, key in enumerate(union)}
     n, s = len(maps), len(union)

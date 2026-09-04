@@ -44,14 +44,131 @@ from hifuku.constants import (
     _RESCALE_THRESHOLD,
     _SITE_L_FLOOR,
 )
-from hifuku.metric import (
-    build_split_ref, init_ref_len_by_node, compute_A, compute_B,
-    update_A_branch_device, update_B_branch_device, update_scale_device,
-    update_nni_b3_device,
-    lookup_ref_len_device, fill_clade_xor_device,
-)
+# From the module rather than the package, so that the package's device half
+# can import the tree's own sweep without closing a cycle.
+from hifuku.metric.splits import build_split_ref
 from hifuku.substitution import EigenDecomp
 from hifuku.tree_io import HifukuTree
+
+
+# ---------------------------------------------------------------------------
+# Split identity, on the device.
+#
+# An edge cuts the taxa in two, and that bipartition is what a tree is compared
+# by.  A chain names its own splits, as ``HifukuTree`` does on the host, and
+# these mirror the host functions of the same name in ``tree_io``: the host and
+# the device key the same splits, so a change to one is a change to both.  The
+# metric reads these values against a reference table; it does not decide what
+# they are.
+
+@cuda.jit(device=True)
+def leaf_value_device(g: numba.int32) -> numba.uint64:
+    """Split value of one global leaf index; matches ``tree_io.leaf_value``.
+
+    The SplitMix64 finalizer.  Taxon indices are small and consecutive, and one
+    round of arithmetic over such an index leaves the results in a narrow band,
+    where clades built from them collide.
+    """
+    z = numba.uint64(g) + numba.uint64(0x9E3779B97F4A7C15)
+    z = (z ^ (z >> numba.uint64(30))) * numba.uint64(0xBF58476D1CE4E5B9)
+    z = (z ^ (z >> numba.uint64(27))) * numba.uint64(0x94D049BB133111EB)
+    return z ^ (z >> numba.uint64(31))
+
+
+@cuda.jit(device=True)
+def combine_leaf_values_device(accumulated: numba.uint64,
+                               value: numba.uint64) -> numba.uint64:
+    """Add one leaf's value into a clade's; matches ``combine_leaf_values``.
+
+    Addition modulo 2**64 rather than exclusive-or.  Exclusive-or is addition
+    without carry and so is linear over GF(2), which lets two distinct clades
+    reach the same value.  Zero is the identity either way, which is what lets a
+    leaf outside a shared taxon set contribute nothing.
+
+    Ref: clarke2003incremental (Corollary 1 for the exclusive-or construction
+         and the collisions it admits; Corollary 2 for the additive one).
+    """
+    return accumulated + value
+
+
+@cuda.jit(device=True)
+def complement_value_device(full: numba.uint64,
+                            part: numba.uint64) -> numba.uint64:
+    """The value of the taxa a clade leaves out; matches ``complement_value``."""
+    return full - part
+
+
+@cuda.jit(device=True)
+def fill_clade_value_device(m, node_order, n_leaves, n_nodes, leaf_global_idx,
+                            clade_value):
+    """Fill ``clade_value[m, v]`` for every node of chain ``m``.
+
+    The entry of a node combines the per-leaf values below it.  A leaf holds its
+    own value, and an internal node combines the two below it, so one post-order
+    pass fills the tree.  ``node_order`` lists the internal nodes with each
+    child before its parent and the root last, which is that order.
+
+    The cost is linear in the node count.  Reading the same quantity by
+    descending each subtree costs the subtree size, which over a whole tree is
+    the square of the taxon count.
+
+    The root covers every leaf, so ``clade_value[m, n_nodes - 1]`` is the whole
+    taxon set, the value a split key needs to name a bipartition.
+
+    Thread 0 only.
+    """
+    for i in range(n_leaves):
+        clade_value[m, i] = leaf_value_device(numba.int32(leaf_global_idx[i]))
+    for i in range(node_order.shape[1]):
+        v = numba.int32(node_order[m, i, 0])
+        lc = numba.int32(node_order[m, i, 1])
+        rc = numba.int32(node_order[m, i, 2])
+        clade_value[m, v] = combine_leaf_values_device(clade_value[m, lc],
+                                                       clade_value[m, rc])
+
+
+@cuda.jit(device=True)
+def masked_sweep_device(m, node_order, edge_len, leaf_value, n_leaves,
+                        clade_value, run_len):
+    """Fill the masked clade value and the run length of chain ``m``.  Thread 0.
+
+    ``leaf_value`` holds a leaf's split value, or zero for a leaf outside the
+    taxa a reference shares with the tree.  Zero is the identity of the
+    combining rule, so ``clade_value[m, v]`` comes out equal to the value below
+    the matching node of the restricted tree.  That is what lets one tree be
+    read against three references that each share a different subset of its
+    taxa, without building three subtrees.
+
+    Restriction removes a node of degree two and adds its length to the
+    survivor, so several edges of the whole tree carry one split of the
+    restricted tree.  Those edges are exactly a run of nodes whose masked value
+    does not change: a node continues the run of the one child whose value
+    matches its own, and the other child holds none of the shared taxa.
+    ``run_len[m, v]`` is the total length from the foot of the run up to ``v``,
+    so the node that heads a run carries the restricted split's whole length.
+
+    One post-order pass fills both.  ``node_order`` lists the internal nodes
+    with each child before its parent and the root last, which is that order.
+
+    Ref: kuhner1994branch (the split-length vector a branch score compares).
+    """
+    for i in range(n_leaves):
+        clade_value[m, i] = leaf_value[i]
+        run_len[m, i] = edge_len[m, i]
+    for i in range(node_order.shape[1]):
+        v = numba.int32(node_order[m, i, 0])
+        lc = numba.int32(node_order[m, i, 1])
+        rc = numba.int32(node_order[m, i, 2])
+        x_l = clade_value[m, lc]
+        x_r = clade_value[m, rc]
+        x = combine_leaf_values_device(x_l, x_r)
+        clade_value[m, v] = x
+        run = numba.float32(0.0)
+        if x_l != numba.uint64(0) and x_l == x:
+            run = run_len[m, lc]
+        elif x_r != numba.uint64(0) and x_r == x:
+            run = run_len[m, rc]
+        run_len[m, v] = edge_len[m, v] + run
 
 
 # ---------------------------------------------------------------------------
@@ -401,33 +518,20 @@ def nni_device_2d(
     node_order,             # int32  (M, n_internal, 3)
     node_order_pos,         # int32  (M, n_nodes)
     subtree_leaf_cnt,       # int32  (M, n_nodes)
-    A,                      # float64 (M,)
-    B1,                     # float32 (M,)
-    B2,                     # float32 (M,)
-    B3,                     # float32 (M,)
-    ref_len_by_node_1,      # float32 (M, n_nodes)
-    ref_len_by_node_2,      # float32 (M, n_nodes)
-    ref_len_by_node_3,      # float32 (M, n_nodes)
-    d_ref_hashes_1,         # uint64  (n_ref,)
-    d_ref_lengths_1,        # float32 (n_ref,)
-    d_ref_hashes_2,         # uint64  (n_ref,)
-    d_ref_lengths_2,        # float32 (n_ref,)
-    d_ref_hashes_3,         # uint64  (n_ref,)
-    d_ref_lengths_3,        # float32 (n_ref,)
-    n_ref: numba.int32,
     n_leaves: numba.int32,
-    leaf_global_idx,        # int32   (n_leaves,)
     dfs_nd,                 # int32   (M, n_nodes) scratch
     dfs_ph,                 # int32   (M, n_nodes) scratch
-    clade_xor,              # uint64  (M, n_nodes) scratch
 ) -> numba.float64:
     """
-    Apply NNI to chain m with three-anchor CBS update.  Thread 0 only.
+    Apply a nearest-neighbor interchange to chain m.  Thread 0 only.
     Returns log_hastings = 0.0.
 
-    Topology change is identical to nni_device.  B1, B2, B3 are updated in a
-    single fused pass (one clade hash, three lookups) via update_nni_b3_device.
-    A is unchanged by NNI (branch lengths at u do not move).
+    The move restructures the tree at node u and rebuilds the traversal order
+    and the leaf counts, which every later pass reads.  It writes no branch
+    length: the two subtrees change places and keep the edges above them.
+
+    The branch-score scalars are read from the tree by
+    ``metric.device.branch_score_parts_device`` after the move.
     """
     p = parent[m, u]
     lc_u = left_child[m, u]
@@ -463,27 +567,6 @@ def nni_device_2d(
         rc = numba.int32(node_order[m, ii, 2])
         subtree_leaf_cnt[m, nd] = subtree_leaf_cnt[m, lc] + subtree_leaf_cnt[m, rc]
 
-    # One sweep gives every clade XOR, and the edge above u keys its split from
-    # that table.  The order was rebuilt above, so the sweep reads a fresh tree.
-    fill_clade_xor_device(m, node_order, n_leaves, n_nodes_2d, leaf_global_idx,
-                          clade_xor)
-    full_xor = clade_xor[m, n_nodes_2d - numba.int32(1)]
-    cx_u = clade_xor[m, u]
-    comp_u = numba.uint64(full_xor) ^ cx_u
-    h_u = cx_u if cx_u < comp_u else comp_u
-
-    l_u = numba.float32(edge_len[m, u])
-    update_nni_b3_device(
-        m, u, l_u,
-        B1, B2, B3,
-        ref_len_by_node_1, ref_len_by_node_2, ref_len_by_node_3,
-        h_u,
-        d_ref_hashes_1, d_ref_lengths_1,
-        d_ref_hashes_2, d_ref_lengths_2,
-        d_ref_hashes_3, d_ref_lengths_3,
-        n_ref,
-    )
-
     return numba.float64(0.0)
 
 
@@ -493,35 +576,19 @@ def branch_slide_device_2d(
     k: numba.int32,
     delta: numba.float32,
     edge_len,               # float32 (M, n_nodes)
-    A,                      # float64 (M,)
-    B1,                     # float32 (M,)
-    B2,                     # float32 (M,)
-    B3,                     # float32 (M,)
-    ref_len_by_node_1,      # float32 (M, n_nodes)
-    ref_len_by_node_2,      # float32 (M, n_nodes)
-    ref_len_by_node_3,      # float32 (M, n_nodes)
 ) -> numba.float64:
     """
-    Add delta to leaf k edge length (reflect at 0).  Thread 0 only.
+    Add delta to the edge above node k, reflecting at 0.  Thread 0 only.
     Returns log_hastings = 0.0 (symmetric proposal).
-    Updates A once and B1, B2, B3 independently via their per-node ref lengths.
+
+    The branch-score scalars are read from the tree by
+    ``metric.device.branch_score_parts_device`` after the move, so the move
+    writes the length and nothing else.
     """
-    old_len = numba.float64(edge_len[m, k])
-    new_len = old_len + numba.float64(delta)
+    new_len = numba.float64(edge_len[m, k]) + numba.float64(delta)
     if new_len < numba.float64(0.0):
         new_len = -new_len
     edge_len[m, k] = numba.float32(new_len)
-    A[m] = update_A_branch_device(A[m], old_len, new_len)
-    delta_l = new_len - old_len
-    B1[m] = numba.float32(
-        numba.float64(B1[m]) + delta_l * numba.float64(ref_len_by_node_1[m, k])
-    )
-    B2[m] = numba.float32(
-        numba.float64(B2[m]) + delta_l * numba.float64(ref_len_by_node_2[m, k])
-    )
-    B3[m] = numba.float32(
-        numba.float64(B3[m]) + delta_l * numba.float64(ref_len_by_node_3[m, k])
-    )
     return numba.float64(0.0)
 
 
@@ -531,26 +598,21 @@ def branch_scale_device_2d(
     c: numba.float64,
     log_hr: numba.float64,
     edge_len,               # float32 (M, n_nodes)
-    A,                      # float64 (M,)
-    B1,                     # float32 (M,)
-    B2,                     # float32 (M,)
-    B3,                     # float32 (M,)
     n_nodes: numba.int32,
 ) -> numba.float64:
     """
     Multiply all finite edge lengths by c.  Thread 0 only.
     Returns log_hastings = log_hr.
-    A *= c^2; B1, B2, B3 each multiply by c.
+
+    The branch-score scalars are read from the tree by
+    ``metric.device.branch_score_parts_device`` after the move, so the move
+    writes the lengths and nothing else.
     """
     c32 = numba.float32(c)
     for k in range(n_nodes):
         el = edge_len[m, k]
         if el > numba.float32(0.0):
             edge_len[m, k] = el * c32
-    A[m] = A[m] * c * c
-    B1[m] = numba.float32(numba.float64(B1[m]) * c)
-    B2[m] = numba.float32(numba.float64(B2[m]) * c)
-    B3[m] = numba.float32(numba.float64(B3[m]) * c)
     return log_hr
 
 
@@ -754,36 +816,35 @@ def spr_device_2d(
     node_order,             # int32  (M, n_internal, 3)
     node_order_pos,         # int32  (M, n_nodes)
     subtree_leaf_cnt,       # int32  (M, n_nodes)
-    A,                      # float64 (M,)
-    B1,                     # float32 (M,)
-    B2,                     # float32 (M,)
-    B3,                     # float32 (M,)
-    ref_len_by_node_1,      # float32 (M, n_nodes)
-    ref_len_by_node_2,      # float32 (M, n_nodes)
-    ref_len_by_node_3,      # float32 (M, n_nodes)
-    d_ref_hashes_1,         # uint64  (n_ref,)
-    d_ref_lengths_1,        # float32 (n_ref,)
-    d_ref_hashes_2,         # uint64  (n_ref,)
-    d_ref_lengths_2,        # float32 (n_ref,)
-    d_ref_hashes_3,         # uint64  (n_ref,)
-    d_ref_lengths_3,        # float32 (n_ref,)
-    n_ref: numba.int32,
     n_leaves: numba.int32,
     n_nodes: numba.int32,
-    leaf_global_idx,        # int32   (n_leaves,)
-    clade_xor,              # uint64  (M, n_nodes) scratch
     dfs_nd,                 # int32   (M, n_nodes) scratch
     dfs_ph,                 # int32   (M, n_nodes) scratch
+    changed,                # int32   (3,) out, block-local
 ) -> numba.float64:
     """
-    Apply SPR to chain m with three-anchor CBS update.  Thread 0 only.
-    Returns log_hastings = 0.0.
+    Detach the subtree at ``prune_node`` and graft it onto the edge above
+    ``graft_child``.  Thread 0 only.  Returns log_hastings = 0.0.
 
-    Topology change and validity guards are identical to spr_device.  The CBS
-    recompute iterates once over all non-root nodes, computing each node's
-    clade hash once and looking it up in all three anchor tables (fused single
-    pass).
+    The move rewrites the topology, sets the four branch lengths the graft
+    changes, and rebuilds the traversal order and the leaf counts.  A pair it
+    will not apply leaves the tree untouched and returns negative infinity.
+
+    The branch-score scalars are read from the tree by
+    ``metric.device.branch_score_parts_device`` after the move.
+
+    ``changed`` reports the nodes whose parent edge holds a new length: the
+    former sibling of the pruned subtree, the graft point, and the node the
+    graft edge splits into.  A transition matrix depends only on the length of
+    the edge above its node, so every other matrix stays correct and the caller
+    rebuilds these three rather than all of them.  A refused move reports -1 in
+    every slot, matching the tree it leaves untouched.  Unlike the other arrays
+    here, ``changed`` holds one entry per slot rather than one per chain,
+    because a block works one chain at a time.
     """
+    changed[0] = numba.int32(-1)
+    changed[1] = numba.int32(-1)
+    changed[2] = numba.int32(-1)
     prune_par = parent[m, prune_node]
     if prune_par == numba.int32(-1):
         return numba.float64(-math.inf)
@@ -869,6 +930,13 @@ def spr_device_2d(
     else:
         right_child[m, actual_graft_par] = new_node
 
+    # The three edges that now hold a new length.  On the branch that promotes
+    # the sibling into the root slot, the sibling becomes ``new_node`` and the
+    # first two entries name the same node, which rebuilds it once either way.
+    changed[0] = numba.int32(prune_sib)
+    changed[1] = numba.int32(graft_child)
+    changed[2] = numba.int32(new_node)
+
     _rebuild_node_order_dfs_device(
         m, left_child, right_child, node_order, node_order_pos, n_leaves, n_nodes,
         dfs_nd, dfs_ph,
@@ -882,38 +950,6 @@ def spr_device_2d(
         lc = numba.int32(node_order[m, ii, 1])
         rc = numba.int32(node_order[m, ii, 2])
         subtree_leaf_cnt[m, nd] = subtree_leaf_cnt[m, lc] + subtree_leaf_cnt[m, rc]
-
-    # One post-order sweep gives every node's clade XOR, so each split key below
-    # is a table read rather than a descent of that node's subtree.
-    fill_clade_xor_device(m, node_order, n_leaves, n_nodes, leaf_global_idx,
-                          clade_xor)
-    full_xor = clade_xor[m, numba.int32(n_nodes) - numba.int32(1)]
-
-    # Fused full recompute: one split key per node, three anchor lookups.
-    A_new = numba.float64(0.0)
-    B1_new = numba.float64(0.0)
-    B2_new = numba.float64(0.0)
-    B3_new = numba.float64(0.0)
-    n_nm1 = numba.int32(n_nodes - numba.int32(1))
-    for v in range(n_nm1):
-        l_v = numba.float64(edge_len[m, v])
-        A_new = A_new + l_v * l_v
-        _cx = clade_xor[m, v]
-        _comp = numba.uint64(full_xor) ^ _cx
-        h_v = _cx if _cx < _comp else _comp
-        r1 = lookup_ref_len_device(h_v, d_ref_hashes_1, d_ref_lengths_1, n_ref)
-        r2 = lookup_ref_len_device(h_v, d_ref_hashes_2, d_ref_lengths_2, n_ref)
-        r3 = lookup_ref_len_device(h_v, d_ref_hashes_3, d_ref_lengths_3, n_ref)
-        ref_len_by_node_1[m, v] = r1
-        ref_len_by_node_2[m, v] = r2
-        ref_len_by_node_3[m, v] = r3
-        B1_new = B1_new + l_v * numba.float64(r1)
-        B2_new = B2_new + l_v * numba.float64(r2)
-        B3_new = B3_new + l_v * numba.float64(r3)
-    A[m] = A_new
-    B1[m] = numba.float32(B1_new)
-    B2[m] = numba.float32(B2_new)
-    B3[m] = numba.float32(B3_new)
 
     return numba.float64(0.0)
 
@@ -951,21 +987,19 @@ class ChainTrees2D:
 
     Device arrays (CBS embedding)
     ------------------------------
-    A                  : float64 (M,) — anchor-independent
-    B1, B2, B3         : float32 (M,) — per-anchor
-    ref_len_by_node_1,
-    ref_len_by_node_2,
-    ref_len_by_node_3  : float32 (M, n_nodes) — per-chain per-anchor ref lengths
     d_ref_hashes_k     : uint64  (n_ref,) — sorted split hashes for anchor k
     d_ref_lengths_k    : float32 (n_ref,) — ref branch lengths for anchor k
     leaf_global_idx    : int32   (n_leaves,)
+
+    The reference tables are per anchor and fixed for a run.  The branch-score
+    scalars are not held: ``metric.device.branch_score_parts_device`` reads them
+    off the tree in the sweep that counts shared splits.
 
     Device arrays (Felsenstein — None if not initialized)
     -------------------------------------------------------
     partials, P_mat, log_scale, log_L, scratch, scratch_log_scale,
     proposal_log_L, save_parent, save_lc, save_rc, save_edge_len,
-    save_rln_1, save_rln_2, save_rln_3, save_A, save_B1, save_B2,
-    save_B3, save_P_mat_row
+    save_P_mat_row
     """
     M: int
     n_nodes: int
@@ -985,15 +1019,6 @@ class ChainTrees2D:
     node_order_pos: object
     subtree_leaf_cnt: object
 
-    A: object    # float64 (M,)
-    B1: object   # float32 (M,)
-    B2: object   # float32 (M,)
-    B3: object   # float32 (M,)
-
-    ref_len_by_node_1: object   # float32 (M, n_nodes)
-    ref_len_by_node_2: object   # float32 (M, n_nodes)
-    ref_len_by_node_3: object   # float32 (M, n_nodes)
-
     d_ref_hashes_1: object      # uint64  (n_ref,)
     d_ref_lengths_1: object     # float32 (n_ref,)
     d_ref_hashes_2: object
@@ -1005,7 +1030,7 @@ class ChainTrees2D:
     leaf_global_idx: object     # int32   (n_leaves,)
     # Scratch for the post-order clade sweep, one row per walker.  The sweep
     # fills it, and the split keys of that chain read it.
-    clade_xor: object           # uint64  (M, n_nodes)
+    clade_value: object         # uint64  (M, n_nodes)
     # Scratch marking the subtree a prune-regraft detached, one row per walker.
     # The graft selection reads it to skip the edges inside that subtree.
     graft_below: object         # int32   (M, n_nodes)
@@ -1027,13 +1052,6 @@ class ChainTrees2D:
     save_lc: object = None
     save_rc: object = None
     save_edge_len: object = None
-    save_rln_1: object = None
-    save_rln_2: object = None
-    save_rln_3: object = None
-    save_A: object = None
-    save_B1: object = None
-    save_B2: object = None
-    save_B3: object = None
     save_P_mat_row: object = None
 
 
@@ -1095,13 +1113,6 @@ def init_chain_trees_2d(
     h_node_order = np.empty((M, n_internal, 3), dtype=np.int32)
     h_node_order_pos = np.empty((M, n_nodes), dtype=np.int32)
     h_lcnt = np.empty((M, n_nodes), dtype=np.int32)
-    h_rln1 = np.empty((M, n_nodes), dtype=np.float32)
-    h_rln2 = np.empty((M, n_nodes), dtype=np.float32)
-    h_rln3 = np.empty((M, n_nodes), dtype=np.float32)
-    h_A = np.empty(M, dtype=np.float64)
-    h_B1 = np.empty(M, dtype=np.float32)
-    h_B2 = np.empty(M, dtype=np.float32)
-    h_B3 = np.empty(M, dtype=np.float32)
 
     for m, tree in enumerate(trees):
         h_parent[m] = tree.parent.astype(np.int32)
@@ -1114,13 +1125,6 @@ def init_chain_trees_2d(
         )
         h_node_order[m], h_node_order_pos[m] = _build_node_order(tree)
         h_lcnt[m] = _build_subtree_leaf_cnt(tree)
-        h_rln1[m] = init_ref_len_by_node(tree, split_ref1)
-        h_rln2[m] = init_ref_len_by_node(tree, split_ref2)
-        h_rln3[m] = init_ref_len_by_node(tree, split_ref3)
-        h_A[m] = compute_A(tree)
-        h_B1[m] = np.float32(compute_B(tree, h_rln1[m]))
-        h_B2[m] = np.float32(compute_B(tree, h_rln2[m]))
-        h_B3[m] = np.float32(compute_B(tree, h_rln3[m]))
 
     # One state per walker, each 2**64 steps ahead of the last, so the walkers
     # cannot draw into one another however long the survey runs.
@@ -1131,9 +1135,7 @@ def init_chain_trees_2d(
         partials=None, P_mat=None, log_scale=None, log_L=None,
         scratch=None, scratch_log_scale=None, proposal_log_L=None,
         save_parent=None, save_lc=None, save_rc=None,
-        save_edge_len=None, save_rln_1=None, save_rln_2=None, save_rln_3=None,
-        save_A=None, save_B1=None, save_B2=None, save_B3=None,
-        save_P_mat_row=None,
+        save_edge_len=None, save_P_mat_row=None,
     )
 
     if alignment is not None and model is not None:
@@ -1172,13 +1174,6 @@ def init_chain_trees_2d(
         h_save_lc = np.empty((M, n_nodes), dtype=np.int32)
         h_save_rc = np.empty((M, n_nodes), dtype=np.int32)
         h_save_edge_len = np.empty((M, n_nodes), dtype=np.float32)
-        h_save_rln1 = np.empty((M, n_nodes), dtype=np.float32)
-        h_save_rln2 = np.empty((M, n_nodes), dtype=np.float32)
-        h_save_rln3 = np.empty((M, n_nodes), dtype=np.float32)
-        h_save_A = np.zeros(M, dtype=np.float64)
-        h_save_B1 = np.zeros(M, dtype=np.float32)
-        h_save_B2 = np.zeros(M, dtype=np.float32)
-        h_save_B3 = np.zeros(M, dtype=np.float32)
         h_save_P_mat_row = np.zeros((M, n_states, n_states), dtype=np.float32)
 
         fels_kwargs = dict(
@@ -1195,13 +1190,6 @@ def init_chain_trees_2d(
             save_lc=cuda.to_device(h_save_lc),
             save_rc=cuda.to_device(h_save_rc),
             save_edge_len=cuda.to_device(h_save_edge_len),
-            save_rln_1=cuda.to_device(h_save_rln1),
-            save_rln_2=cuda.to_device(h_save_rln2),
-            save_rln_3=cuda.to_device(h_save_rln3),
-            save_A=cuda.to_device(h_save_A),
-            save_B1=cuda.to_device(h_save_B1),
-            save_B2=cuda.to_device(h_save_B2),
-            save_B3=cuda.to_device(h_save_B3),
             save_P_mat_row=cuda.to_device(h_save_P_mat_row),
         )
 
@@ -1224,13 +1212,6 @@ def init_chain_trees_2d(
         node_order=cuda.to_device(h_node_order),
         node_order_pos=cuda.to_device(h_node_order_pos),
         subtree_leaf_cnt=cuda.to_device(h_lcnt),
-        A=cuda.to_device(h_A),
-        B1=cuda.to_device(h_B1),
-        B2=cuda.to_device(h_B2),
-        B3=cuda.to_device(h_B3),
-        ref_len_by_node_1=cuda.to_device(h_rln1),
-        ref_len_by_node_2=cuda.to_device(h_rln2),
-        ref_len_by_node_3=cuda.to_device(h_rln3),
         d_ref_hashes_1=cuda.to_device(split_ref1.ref_hashes),
         d_ref_lengths_1=cuda.to_device(split_ref1.ref_lengths),
         d_ref_hashes_2=cuda.to_device(split_ref2.ref_hashes),
@@ -1239,7 +1220,7 @@ def init_chain_trees_2d(
         d_ref_lengths_3=cuda.to_device(split_ref3.ref_lengths),
         rng_state=d_rng,
         leaf_global_idx=cuda.to_device(glidx),
-        clade_xor=cuda.to_device(np.zeros((M, n_nodes), dtype=np.uint64)),
+        clade_value=cuda.to_device(np.zeros((M, n_nodes), dtype=np.uint64)),
         graft_below=cuda.to_device(np.zeros((M, n_nodes), dtype=np.int32)),
         dfs_nd=cuda.to_device(np.zeros((M, n_nodes), dtype=np.int32)),
         dfs_ph=cuda.to_device(np.zeros((M, n_nodes), dtype=np.int32)),

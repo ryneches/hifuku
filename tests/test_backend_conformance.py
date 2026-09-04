@@ -366,10 +366,24 @@ class TestSingleWalkerComparison:
         assert len(ck & gk) / len(ck | gk) > 0.55
 
     def test_the_shared_niches_agree_on_elevation(self, both):
-        # Ten seeds: median |delta| 1.17 to 2.11 nats, sd 0.33.
+        """Five seeds: median |delta| 0.69 to 1.17 nats, and the two engines
+        share 88 to 96 percent of the smaller archive.
+
+        The guard is a fraction rather than a count.  How many niches a run of
+        this length covers depends on the seeds it starts from and on the search
+        budget, neither of which this test is about, and an absolute count turns
+        a change in either into a failure here.
+
+        Provisional.  Comparing two whole surveys under a statistical tolerance
+        is what remains available while the two engines cannot be held to the
+        same answer piece by piece.  Once the host implementation is the
+        definition and the device is checked against it component by component,
+        as ``test_masked_sweep`` checks the branch-score parts, this test has
+        nothing left to say and should go.
+        """
         cpu, gpu = both
         common = set(cpu.elites) & set(gpu.elites)
-        assert len(common) > 100
+        assert len(common) / min(cpu.n_filled, gpu.n_filled) > 0.7
         d = np.array([gpu.elites[k].logL - cpu.elites[k].logL for k in common])
         assert np.median(np.abs(d)) < 3.5
 
@@ -435,9 +449,15 @@ class TestWalkerCountOnOneEngine:
         assert abs(one.best_logL() - many.best_logL()) < 0.05
 
     def test_the_shared_niches_agree_on_elevation(self, pair):
-        # Eight seeds: median |delta| 1.06 to 1.95 nats, at least 170 shared.
+        """Eight seeds: median |delta| 1.06 to 1.95 nats.
+
+        The guard is a fraction of the smaller archive rather than a count, so
+        that a change in seeding or in the search budget does not read as a
+        disagreement between the two walker counts.  Provisional, for the reason
+        given on the same test in ``TestSingleWalkerComparison``.
+        """
         one, many = pair
         common = set(one.elites) & set(many.elites)
-        assert len(common) > 100
+        assert len(common) / min(one.n_filled, many.n_filled) > 0.7
         d = np.array([many.elites[k].logL - one.elites[k].logL for k in common])
         assert np.median(np.abs(d)) < 3.5

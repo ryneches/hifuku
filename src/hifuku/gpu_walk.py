@@ -18,12 +18,12 @@ losing candidates and re-anchors to an elite at the next batch.  This is the
 two share the move mix, the placement rule, and the halt, so the CPU archive is
 the reference for the GPU archive.
 
-A niche's elite tree is stored as a flat float32 vector of the restorable chain
-state: the seven per-node arrays ``parent, left_child, right_child, edge_len``
-and the three per-anchor ``ref_len_by_node`` tables, followed by the four scalars
-``A, B1, B2, B3``.  Node indices are exact in float32; ``A`` loses about 1e-6,
-negligible on a coarse chart.  This is exactly the generic float ``state`` buffer
-of ``gpu_archive``, so the placement is reused unchanged.
+A niche's elite tree is stored as a flat float32 vector of the four per-node
+arrays ``parent, left_child, right_child, edge_len``.  The tree is the whole
+state: the branch-score scalars follow from it and are read in the sweep that
+counts shared splits, so they are not carried.  Node indices are exact in
+float32.  This is exactly the generic float ``state`` buffer of ``gpu_archive``,
+so the placement is reused unchanged.
 
 Ref: mouret2015mapelites (the archive, the empty-or-better placement, and the
 batched, parallel variant of Section 9.2).
@@ -50,6 +50,7 @@ from hifuku.chain_tree import (
     _normal_float,
     branch_scale_device_2d,
     branch_slide_device_2d,
+    fill_clade_value_device,
     init_chain_trees_2d,
     nni_device_2d,
     _mark_pruned_subtree_device,
@@ -67,7 +68,9 @@ from hifuku.constants import (
     _SPR_THRESH,
     _NNI_THRESH,
     _SLIDE_THRESH,
+    _N_CHANGED_EDGES,
     _P_NNI_SWAP_LEFT,
+    _WALK_MAX_REGISTERS,
     ARCHIVE_CELL,
     ARCHIVE_COVERAGE_EPS,
     ARCHIVE_GATE_WINDOW,
@@ -88,7 +91,7 @@ from hifuku.gpu_archive import (
 )
 from hifuku.metric import (
     normalized_s_sq_device,
-    shared_counts_sweep_device,
+    branch_score_parts_device,
 )
 from hifuku.pruning import log_likelihood
 from hifuku.tree_io import HifukuTree
@@ -101,28 +104,21 @@ _SITE_L_FLOOR_F64 = numba.float64(_SITE_L_FLOOR)
 
 
 # ---------------------------------------------------------------------------
-# Flattened archive state: 7 per-node arrays + 4 scalars.
+# Flattened archive state: four per-node arrays.
 
 def state_dim(n_nodes: int) -> int:
     """Length of the flat float32 state vector for a tree with ``n_nodes`` nodes."""
-    return 7 * n_nodes + 4
+    return 4 * n_nodes
 
 
 def flatten_host(parent, left_child, right_child, edge_len,
-                 rln1, rln2, rln3, A, B1, B2, B3, n_nodes: int) -> np.ndarray:
+                 n_nodes: int) -> np.ndarray:
     """Pack one chain's host arrays into the flat float32 state vector."""
     out = np.empty(state_dim(n_nodes), dtype=np.float32)
     out[0 * n_nodes:1 * n_nodes] = parent
     out[1 * n_nodes:2 * n_nodes] = left_child
     out[2 * n_nodes:3 * n_nodes] = right_child
     out[3 * n_nodes:4 * n_nodes] = edge_len
-    out[4 * n_nodes:5 * n_nodes] = rln1
-    out[5 * n_nodes:6 * n_nodes] = rln2
-    out[6 * n_nodes:7 * n_nodes] = rln3
-    out[7 * n_nodes + 0] = A
-    out[7 * n_nodes + 1] = B1
-    out[7 * n_nodes + 2] = B2
-    out[7 * n_nodes + 3] = B3
     return out
 
 
@@ -159,22 +155,62 @@ def _recompute_p_mat_device(m, k, edge_len, P_mat, U, eigvals,
 
 @cuda.jit(device=True)
 def _recompute_all_p_mat_device(ti, n_threads, m, edge_len, P_mat, U, eigvals,
-                                inv_sqrt_pi, sqrt_pi, n_states, n_nodes):
-    """Recompute every transition matrix of chain ``m``, across the block.
+                                inv_sqrt_pi, sqrt_pi, n_states, n_nodes,
+                                changed, n_changed):
+    """Recompute the transition matrices of chain ``m``, across the block.
 
-    A prune-regraft and a branch scale both change many edge lengths, so every
-    matrix has to be built again.  Each one costs ``n_states ** 3``, and the
-    tree holds ``n_nodes - 1`` of them.  The nodes are independent, so each
-    thread takes a stride of them.
+    A matrix depends only on the length of the edge above its node, so a move
+    leaves every matrix whose edge it did not write still correct.  ``changed``
+    names the nodes whose edge the move wrote and ``n_changed`` says how many
+    slots to read.  A branch scale multiplies every edge, which ``n_changed``
+    below zero asks for.
 
-    The root holds no parent edge, so its row keeps whatever it held.
+    Each matrix costs ``n_states ** 3`` and the tree holds ``n_nodes - 1`` of
+    them, so naming three instead of all of them is most of the saving.  The
+    nodes are independent, so each thread takes a stride of them.
+
+    A slot holding -1 names no node and is skipped, which is what a refused move
+    leaves behind.  The root holds no parent edge, so its row keeps whatever it
+    held and a slot naming it is skipped as well.  Two slots naming one node
+    rebuild it twice and agree.
 
     The caller synchronizes the block before this, so that every edge length is
     written, and after it, so that the peel reads finished matrices.
     """
-    for k in range(ti, n_nodes - 1, n_threads):
-        _recompute_p_mat_device(m, numba.int32(k), edge_len, P_mat,
+    if n_changed < numba.int32(0):
+        first, last, step = ti, n_nodes - numba.int32(1), n_threads
+    else:
+        first, last, step = ti, n_changed, n_threads
+    for slot in range(first, last, step):
+        if n_changed < numba.int32(0):
+            k = numba.int32(slot)
+        else:
+            k = numba.int32(changed[slot])
+            if k < numba.int32(0) or k >= n_nodes - numba.int32(1):
+                continue
+        _recompute_p_mat_device(m, k, edge_len, P_mat,
                                 U, eigvals, inv_sqrt_pi, sqrt_pi, n_states)
+
+
+def _recompute_p_mat_rows_kernel_for(n_states: int):
+    """A kernel that rebuilds the listed matrices for one block each.
+
+    The walk kernel reaches the same work through
+    :func:`_recompute_all_p_mat_device` with a node list.  This wrapper gives it
+    a launchable form, so a test can compare it against a rebuild of every node.
+    """
+    N = n_states
+
+    @cuda.jit
+    def kernel(changed, n_changed, edge_len, P_mat, U, eigvals,
+               inv_sqrt_pi, sqrt_pi, n_nodes):
+        m = cuda.blockIdx.x
+        _recompute_all_p_mat_device(
+            cuda.threadIdx.x, cuda.blockDim.x, m, edge_len, P_mat,
+            U, eigvals, inv_sqrt_pi, sqrt_pi, N, numba.int32(n_nodes),
+            changed[m], numba.int32(n_changed))
+
+    return kernel
 
 
 def _recompute_all_p_mat_kernel_for(n_states: int):
@@ -188,9 +224,11 @@ def _recompute_all_p_mat_kernel_for(n_states: int):
     @cuda.jit
     def kernel(edge_len, P_mat, U, eigvals, inv_sqrt_pi, sqrt_pi, n_nodes):
         m = cuda.blockIdx.x
+        empty = cuda.local.array(1, numba.int32)
         _recompute_all_p_mat_device(
             cuda.threadIdx.x, cuda.blockDim.x, m, edge_len, P_mat,
-            U, eigvals, inv_sqrt_pi, sqrt_pi, N, numba.int32(n_nodes))
+            U, eigvals, inv_sqrt_pi, sqrt_pi, N, numba.int32(n_nodes),
+            empty, numba.int32(-1))
 
     return kernel
 
@@ -243,108 +281,117 @@ def _compile_kernels(n_states: int):
                          node_order, partials, scratch, scratch_log_scale,
                          P_mat, freqs, weights,
                          n_leaves, n_internal, n_patterns):
-        """One thread's share of the Felsenstein log-likelihood.  Internals are
-        written to ``scratch``; tips read from ``partials``.  Full peel each call
-        (no dirty-path reuse), so the tree state alone determines the result."""
+        """One thread's share of the Felsenstein log-likelihood.
+
+        The traversal writes internal partials to ``scratch`` and reads tips from
+        ``partials``.  Every call peels the whole tree, so the tree state alone
+        determines the result.
+
+        Each node reads its two child partials once into ``pl`` and ``pr``, and
+        the inner product over parent states reuses them.  The state count then
+        multiplies the arithmetic but not the reads, which is what the traversal
+        is limited by.  The running log scale stays in a local variable and
+        reaches ``scratch_log_scale`` once per pattern.
+        """
         local_logL = numba.float64(0.0)
+        pl = cuda.local.array(N, numba.float32)
+        pr = cuda.local.array(N, numba.float32)
+        pk = cuda.local.array(N, numba.float32)
+        last_row = numba.int32(n_internal) - numba.int32(1)
         for p in range(ti, n_patterns, n_threads):
-            scratch_log_scale[m, p] = numba.float64(0.0)
-            for i in range(n_internal - 1):
+            log_scale = numba.float64(0.0)
+            for i in range(n_internal):
                 k = numba.int32(node_order[m, i, 0])
                 lc = numba.int32(node_order[m, i, 1])
                 rc = numba.int32(node_order[m, i, 2])
-                pk = cuda.local.array(N, numba.float32)
+                # A node is a tip or an internal, the same for every state, so
+                # the choice of source is made once per child.
+                if lc < n_leaves:
+                    for x in range(N):
+                        pl[x] = partials[m, lc, x, p]
+                else:
+                    for x in range(N):
+                        pl[x] = scratch[m, lc, x, p]
+                if rc < n_leaves:
+                    for x in range(N):
+                        pr[x] = partials[m, rc, x, p]
+                else:
+                    for x in range(N):
+                        pr[x] = scratch[m, rc, x, p]
                 for s_idx in range(N):
                     acc_l = numba.float32(0.0)
                     acc_r = numba.float32(0.0)
                     for x in range(N):
-                        if lc < n_leaves:
-                            pl = partials[m, lc, x, p]
-                        else:
-                            pl = scratch[m, lc, x, p]
-                        if rc < n_leaves:
-                            pr = partials[m, rc, x, p]
-                        else:
-                            pr = scratch[m, rc, x, p]
-                        acc_l += P_mat[m, lc, s_idx, x] * pl
-                        acc_r += P_mat[m, rc, s_idx, x] * pr
+                        acc_l += P_mat[m, lc, s_idx, x] * pl[x]
+                        acc_r += P_mat[m, rc, s_idx, x] * pr[x]
                     pk[s_idx] = acc_l * acc_r
-                max_val = pk[0]
-                for s_idx in range(1, N):
-                    if pk[s_idx] > max_val:
-                        max_val = pk[s_idx]
+                # The root keeps its scale, so that the site likelihood below
+                # reads the same numbers the host computes.
+                max_val = numba.float32(0.0)
+                if i < last_row:
+                    max_val = pk[0]
+                    for s_idx in range(1, N):
+                        if pk[s_idx] > max_val:
+                            max_val = pk[s_idx]
                 if max_val > _RESCALE_THRESHOLD_F32:
                     inv_max = numba.float32(1.0) / max_val
                     for s_idx in range(N):
                         scratch[m, k, s_idx, p] = pk[s_idx] * inv_max
-                    scratch_log_scale[m, p] += math.log(numba.float64(max_val))
+                    log_scale += math.log(numba.float64(max_val))
                 else:
                     for s_idx in range(N):
                         scratch[m, k, s_idx, p] = pk[s_idx]
 
-            root_row = numba.int32(n_internal) - numba.int32(1)
-            lc_r = numba.int32(node_order[m, root_row, 1])
-            rc_r = numba.int32(node_order[m, root_row, 2])
-            k_r = numba.int32(node_order[m, root_row, 0])
-            root_pk = cuda.local.array(N, numba.float32)
-            for s_idx in range(N):
-                acc_l = numba.float32(0.0)
-                acc_r = numba.float32(0.0)
-                for x in range(N):
-                    if lc_r < n_leaves:
-                        pl = partials[m, lc_r, x, p]
-                    else:
-                        pl = scratch[m, lc_r, x, p]
-                    if rc_r < n_leaves:
-                        pr = partials[m, rc_r, x, p]
-                    else:
-                        pr = scratch[m, rc_r, x, p]
-                    acc_l += P_mat[m, lc_r, s_idx, x] * pl
-                    acc_r += P_mat[m, rc_r, s_idx, x] * pr
-                root_pk[s_idx] = acc_l * acc_r
-            for s_idx in range(N):
-                scratch[m, k_r, s_idx, p] = root_pk[s_idx]
+            # ``pk`` holds the root after the traversal.
             site_L = numba.float64(0.0)
             for s_idx in range(N):
-                site_L += freqs[s_idx] * numba.float64(root_pk[s_idx])
+                site_L += freqs[s_idx] * numba.float64(pk[s_idx])
+            scratch_log_scale[m, p] = log_scale
             local_logL += (
                 math.log(site_L if site_L > _SITE_L_FLOOR_F64
                          else _SITE_L_FLOOR_F64)
-                + scratch_log_scale[m, p]
+                + log_scale
             ) * numba.float64(weights[p])
         return local_logL
 
     @cuda.jit(device=True)
-    def _unflatten_and_prepare(m, key, archive_state,
-                               parent, left_child, right_child, edge_len,
-                               node_order, node_order_pos, subtree_leaf_cnt,
-                               A, B1, B2, B3,
-                               ref_len_by_node_1, ref_len_by_node_2, ref_len_by_node_3,
-                               n_leaves, n_nodes, n_internal, dfs_nd, dfs_ph):
-        """Copy a niche's flat state into chain ``m`` and rebuild the traversal
-        order and the leaf counts.  Thread 0.
+    def _unflatten_state_device(ti, n_threads, m, key, archive_state,
+                                parent, left_child, right_child, edge_len,
+                                subtree_leaf_cnt, n_leaves, n_nodes):
+        """Copy a niche's flat state into chain ``m``, across the block.
 
-        The caller builds the transition matrices, which it does across the
-        whole block."""
-        sc = numba.int32(7) * n_nodes
-        for k in range(n_nodes):
+        Each node holds four numbers, and the nodes are independent, so each
+        thread takes a stride of them.  Every leaf subtree holds one leaf, which
+        is where the leaf counts start.
+
+        The caller synchronizes the block after this, so that
+        :func:`_prepare_traversal_device` reads a finished tree.
+        """
+        for k in range(ti, n_nodes, n_threads):
             parent[m, k] = _f2i(archive_state[key, 0 * n_nodes + k])
             left_child[m, k] = _f2i(archive_state[key, 1 * n_nodes + k])
             right_child[m, k] = _f2i(archive_state[key, 2 * n_nodes + k])
             edge_len[m, k] = archive_state[key, 3 * n_nodes + k]
-            ref_len_by_node_1[m, k] = archive_state[key, 4 * n_nodes + k]
-            ref_len_by_node_2[m, k] = archive_state[key, 5 * n_nodes + k]
-            ref_len_by_node_3[m, k] = archive_state[key, 6 * n_nodes + k]
-        A[m] = numba.float64(archive_state[key, sc + 0])
-        B1[m] = archive_state[key, sc + 1]
-        B2[m] = archive_state[key, sc + 2]
-        B3[m] = archive_state[key, sc + 3]
+        for kk in range(ti, n_leaves, n_threads):
+            subtree_leaf_cnt[m, kk] = numba.int32(1)
+
+    @cuda.jit(device=True)
+    def _prepare_traversal_device(m, left_child, right_child,
+                                  node_order, node_order_pos, subtree_leaf_cnt,
+                                  n_leaves, n_nodes, n_internal, dfs_nd, dfs_ph):
+        """Rebuild the traversal order and the leaf counts of chain ``m``.
+        Thread 0.
+
+        A depth-first walk visits a node only after its children, and a leaf
+        count sums the two counts below it, so both run in an order the tree
+        fixes rather than across the block.
+
+        The caller copies the state across the block first, and builds the
+        transition matrices after."""
         _rebuild_node_order_dfs_device(
             m, left_child, right_child, node_order, node_order_pos,
             n_leaves, n_nodes, dfs_nd, dfs_ph,
         )
-        for kk in range(n_leaves):
-            subtree_leaf_cnt[m, kk] = numba.int32(1)
         for ii in range(n_internal):
             nd = numba.int32(node_order[m, ii, 0])
             lc = numba.int32(node_order[m, ii, 1])
@@ -361,37 +408,31 @@ def _compile_kernels(n_states: int):
         return sink
 
     @cuda.jit(device=True)
-    def _write_flat(cand, m, out_state,
-                    parent, left_child, right_child, edge_len,
-                    ref_len_by_node_1, ref_len_by_node_2, ref_len_by_node_3,
-                    A, B1, B2, B3, n_nodes):
-        """Flatten chain ``m`` into candidate row ``cand`` of ``out_state``."""
-        sc = numba.int32(7) * n_nodes
-        for k in range(n_nodes):
+    def _write_flat(ti, n_threads, cand, m, out_state,
+                    parent, left_child, right_child, edge_len, n_nodes):
+        """Flatten chain ``m`` into candidate row ``cand`` of ``out_state``,
+        across the block.
+
+        Each node holds four numbers, and the nodes are independent, so each
+        thread takes a stride of them.
+        """
+        for k in range(ti, n_nodes, n_threads):
             out_state[cand, 0 * n_nodes + k] = numba.float32(parent[m, k])
             out_state[cand, 1 * n_nodes + k] = numba.float32(left_child[m, k])
             out_state[cand, 2 * n_nodes + k] = numba.float32(right_child[m, k])
             out_state[cand, 3 * n_nodes + k] = edge_len[m, k]
-            out_state[cand, 4 * n_nodes + k] = ref_len_by_node_1[m, k]
-            out_state[cand, 5 * n_nodes + k] = ref_len_by_node_2[m, k]
-            out_state[cand, 6 * n_nodes + k] = ref_len_by_node_3[m, k]
-        out_state[cand, sc + 0] = numba.float32(A[m])
-        out_state[cand, sc + 1] = B1[m]
-        out_state[cand, sc + 2] = B2[m]
-        out_state[cand, sc + 3] = B3[m]
 
-    @cuda.jit
+    @cuda.jit(max_registers=_WALK_MAX_REGISTERS)
     def walk_kernel(
         assign_key, archive_state,
         parent, left_child, right_child, edge_len,
         node_order, node_order_pos, subtree_leaf_cnt,
-        A, B1, B2, B3, rng_state,
-        ref_len_by_node_1, ref_len_by_node_2, ref_len_by_node_3,
+        rng_state,
         d_ref_hashes_1, d_ref_lengths_1,
         d_ref_hashes_2, d_ref_lengths_2,
         d_ref_hashes_3, d_ref_lengths_3,
         partials, P_mat, scratch, scratch_log_scale,
-        leaf_global_idx, clade_xor, graft_below, dfs_nd, dfs_ph,
+        leaf_global_idx, clade_value, graft_below, dfs_nd, dfs_ph,
         model_U, model_eigvals, model_inv_sqrt_pi, model_sqrt_pi, freqs, weights,
         d_A_inv, d_Mbary_inv, d_rhs_off, d_P3,
         C1_ref, C2_ref, C3_ref,
@@ -413,19 +454,38 @@ def _compile_kernels(n_states: int):
         shmem = cuda.shared.array(_CUDA_BLOCK_SIZE, numba.float64)
         sh = cuda.shared.array(4, numba.float64)   # [0]=logL [1]=lam1 [2]=lam2 [3]=z
         sflag = cuda.shared.array(1, numba.int32)   # [0]=niche
-        # [0]=1 when the move changed many edges and every transition matrix
-        # has to be built again.  Thread 0 sets it; the whole block reads it.
-        sfull = cuda.shared.array(1, numba.int32)
+        # How many slots of ``schanged`` the rebuild reads, or -1 when the move
+        # changed every edge and every matrix has to be built again.  Thread 0
+        # sets it; the whole block reads it.
+        sn_changed = cuda.shared.array(1, numba.int32)
+        # The shared-split count against each of the three anchors.  Every
+        # thread adds its own share into one counter apiece.  A count is a small
+        # integer and the order of the additions does not change it, so an
+        # atomic add reaches the total in one pass.  A tree reduction over the
+        # block costs seven more barriers and measures slower.
+        scount = cuda.shared.array(3, numba.int32)
+        # Each thread's share of A and of B against the three anchors.  These
+        # are sums of floating-point terms, so they are added in thread order
+        # rather than by atomic, which would let the rounding depend on the
+        # order the threads happen to arrive in and make a run irreproducible.
+        sparts = cuda.shared.array((4, _CUDA_BLOCK_SIZE), numba.float64)
+        # The nodes whose parent edge the move rewrote.  Thread 0 fills these
+        # and the whole block rebuilds their transition matrices.  A slot of -1
+        # names no node.
+        schanged = cuda.shared.array(_N_CHANGED_EDGES, numba.int32)
 
+        _unflatten_state_device(
+            ti, n_threads, m, numba.int32(assign_key[m]), archive_state,
+            parent, left_child, right_child, edge_len,
+            subtree_leaf_cnt, numba.int32(n_leaves), numba.int32(n_nodes),
+        )
+        cuda.syncthreads()
         if ti == 0:
-            _unflatten_and_prepare(
-                m, numba.int32(assign_key[m]), archive_state,
-                parent, left_child, right_child, edge_len,
+            _prepare_traversal_device(
+                m, left_child, right_child,
                 node_order, node_order_pos, subtree_leaf_cnt,
-                A, B1, B2, B3,
-                ref_len_by_node_1, ref_len_by_node_2, ref_len_by_node_3,
-                numba.int32(n_leaves), numba.int32(n_nodes), numba.int32(n_internal),
-                dfs_nd, dfs_ph,
+                numba.int32(n_leaves), numba.int32(n_nodes),
+                numba.int32(n_internal), dfs_nd, dfs_ph,
             )
         cuda.syncthreads()
 
@@ -434,13 +494,18 @@ def _compile_kernels(n_states: int):
         _recompute_all_p_mat_device(
             ti, n_threads, m, edge_len, P_mat,
             model_U, model_eigvals, model_inv_sqrt_pi, model_sqrt_pi,
-            N, numba.int32(n_nodes),
+            N, numba.int32(n_nodes), schanged, numba.int32(-1),
         )
         cuda.syncthreads()
 
         for step in range(K):
             if ti == 0:
-                sfull[0] = numba.int32(0)
+                sn_changed[0] = numba.int32(_N_CHANGED_EDGES)
+                scount[0] = numba.int32(0)
+                scount[1] = numba.int32(0)
+                scount[2] = numba.int32(0)
+                for _slot in range(_N_CHANGED_EDGES):
+                    schanged[_slot] = numba.int32(-1)
                 u_move = _uniform_float(rng_state, m)
 
                 if u_move < numba.float32(_SPR_THRESH):
@@ -469,18 +534,11 @@ def _compile_kernels(n_states: int):
                             m, prune_nd, graft_nd,
                             parent, left_child, right_child, edge_len,
                             node_order, node_order_pos, subtree_leaf_cnt,
-                            A, B1, B2, B3,
-                            ref_len_by_node_1, ref_len_by_node_2,
-                            ref_len_by_node_3,
-                            d_ref_hashes_1, d_ref_lengths_1,
-                            d_ref_hashes_2, d_ref_lengths_2,
-                            d_ref_hashes_3, d_ref_lengths_3,
-                            numba.int32(n_ref), numba.int32(n_leaves),
-                            numba.int32(n_nodes),
-                            leaf_global_idx, clade_xor, dfs_nd, dfs_ph,
+                            numba.int32(n_leaves), numba.int32(n_nodes),
+                            dfs_nd, dfs_ph, schanged,
                         )
-                    # The graft moved a subtree, so many edges hold new lengths.
-                    sfull[0] = numba.int32(1)
+                        # The graft rewrote three edges and reported them, so
+                        # only their matrices are stale.
                 elif u_move < numba.float32(_NNI_THRESH):
                     u_idx = _uniform_float(rng_state, m)
                     n_non_root = numba.int32(n_internal) - numba.int32(1)
@@ -495,13 +553,7 @@ def _compile_kernels(n_states: int):
                         m, u_node, swap_left,
                         parent, left_child, right_child, edge_len,
                         node_order, node_order_pos, subtree_leaf_cnt,
-                        A, B1, B2, B3,
-                        ref_len_by_node_1, ref_len_by_node_2, ref_len_by_node_3,
-                        d_ref_hashes_1, d_ref_lengths_1,
-                        d_ref_hashes_2, d_ref_lengths_2,
-                        d_ref_hashes_3, d_ref_lengths_3,
-                        numba.int32(n_ref), numba.int32(n_leaves),
-                        leaf_global_idx, dfs_nd, dfs_ph, clade_xor,
+                        numba.int32(n_leaves), dfs_nd, dfs_ph,
                     )
                     # NNI leaves all edge lengths fixed, so P_mat stays valid.
                 elif u_move < numba.float32(_SLIDE_THRESH):
@@ -512,47 +564,75 @@ def _compile_kernels(n_states: int):
                         slide_k = n_non_root - numba.int32(1)
                     z_rng = _normal_float(rng_state, m)
                     delta = numba.float32(z_rng) * numba.float32(sigma_slide)
-                    branch_slide_device_2d(
-                        m, slide_k, delta,
-                        edge_len, A, B1, B2, B3,
-                        ref_len_by_node_1, ref_len_by_node_2, ref_len_by_node_3,
-                    )
-                    _recompute_p_mat_device(
-                        m, slide_k, edge_len, P_mat,
-                        model_U, model_eigvals, model_inv_sqrt_pi, model_sqrt_pi, N,
-                    )
+                    branch_slide_device_2d(m, slide_k, delta, edge_len)
+                    # The slide moved one edge, so one matrix is stale.
+                    schanged[0] = slide_k
                 else:
                     u_sc = _uniform_float(rng_state, m)
                     U_sc = (numba.float64(u_sc) - numba.float64(0.5)) * numba.float64(scale_width)
                     c_scale = math.exp(U_sc)
                     branch_scale_device_2d(
                         m, c_scale, numba.float64(0.0),
-                        edge_len, A, B1, B2, B3, numba.int32(n_nodes),
+                        edge_len, numba.int32(n_nodes),
                     )
                     # The scale multiplied every edge, so every matrix moves.
-                    sfull[0] = numba.int32(1)
+                    sn_changed[0] = numba.int32(-1)
 
 
-                # Unrooted A: merge the two root-child edges (the two halves of
-                # one split) by adding 2 * their product to the per-node A.
-                _root = numba.int32(n_nodes) - numba.int32(1)
-                _rc1 = numba.int32(left_child[m, _root])
-                _rc2 = numba.int32(right_child[m, _root])
-                A_c = A[m] + numba.float64(2.0) * numba.float64(edge_len[m, _rc1]) * numba.float64(edge_len[m, _rc2])
-                sh1, sh2, sh3 = shared_counts_sweep_device(
-                    m, node_order, left_child, right_child,
-                    numba.int32(n_leaves), numba.int32(n_nodes),
-                    leaf_global_idx, clade_xor,
-                    d_ref_hashes_1, d_ref_hashes_2, d_ref_hashes_3, numba.int32(n_ref),
+                # A node's clade value combines the two below it, so the fill
+                # runs in the order the tree fixes and stays on thread 0.
+                fill_clade_value_device(
+                    m, node_order, numba.int32(n_leaves), numba.int32(n_nodes),
+                    leaf_global_idx, clade_value,
                 )
+            cuda.syncthreads()
+
+            # Every edge keys its own split, so the lookups run across the block.
+            # Each thread reads the parts of the edges it took, and the parts
+            # add up in shared memory.
+            a_part, b1_part, b2_part, b3_part, c1, c2, c3 = \
+                branch_score_parts_device(
+                    ti, n_threads, m, left_child, right_child, edge_len,
+                    numba.int32(n_nodes), clade_value,
+                    d_ref_hashes_1, d_ref_lengths_1,
+                    d_ref_hashes_2, d_ref_lengths_2,
+                    d_ref_hashes_3, d_ref_lengths_3,
+                    numba.int32(n_ref),
+                )
+            sparts[0, ti] = a_part
+            sparts[1, ti] = b1_part
+            sparts[2, ti] = b2_part
+            sparts[3, ti] = b3_part
+            cuda.atomic.add(scount, 0, c1)
+            cuda.atomic.add(scount, 1, c2)
+            cuda.atomic.add(scount, 2, c3)
+            cuda.syncthreads()
+
+            if ti == 0:
+                # A count is an integer, so the atomic above reaches the total
+                # whatever order the threads arrive in.  A sum of floating-point
+                # parts does depend on that order, so thread 0 adds them in
+                # thread order and every run reaches the same number.
+                A_c = numba.float64(0.0)
+                B1_c = numba.float64(0.0)
+                B2_c = numba.float64(0.0)
+                B3_c = numba.float64(0.0)
+                for _t in range(_CUDA_BLOCK_SIZE):
+                    A_c += sparts[0, _t]
+                    B1_c += sparts[1, _t]
+                    B2_c += sparts[2, _t]
+                    B3_c += sparts[3, _t]
+                sh1 = scount[0]
+                sh2 = scount[1]
+                sh3 = scount[2]
                 s1_sq = normalized_s_sq_device(
-                    A_c, numba.float64(B1[m]), numba.float64(C1_ref),
+                    A_c, B1_c, numba.float64(C1_ref),
                     sh1, numba.int32(n_leaves), metric_w)
                 s2_sq = normalized_s_sq_device(
-                    A_c, numba.float64(B2[m]), numba.float64(C2_ref),
+                    A_c, B2_c, numba.float64(C2_ref),
                     sh2, numba.int32(n_leaves), metric_w)
                 s3_sq = normalized_s_sq_device(
-                    A_c, numba.float64(B3[m]), numba.float64(C3_ref),
+                    A_c, B3_c, numba.float64(C3_ref),
                     sh3, numba.int32(n_leaves), metric_w)
                 lam1, lam2, z = _barycentric_device(
                     s1_sq, s2_sq, s3_sq, d_A_inv, d_Mbary_inv, d_rhs_off, d_P3,
@@ -566,14 +646,16 @@ def _compile_kernels(n_states: int):
                 )
             cuda.syncthreads()
 
-            # Every edge length is written by now.  The whole block reads one
-            # shared flag, so each thread takes the same branch.
-            if sfull[0] == numba.int32(1):
-                _recompute_all_p_mat_device(
-                    ti, n_threads, m, edge_len, P_mat,
-                    model_U, model_eigvals, model_inv_sqrt_pi, model_sqrt_pi,
-                    N, numba.int32(n_nodes),
-                )
+            # Every edge length is written by now.  A branch scale multiplies
+            # every edge, which it asks for with a count below zero; the other
+            # moves name the nodes whose edge they wrote, and an NNI writes
+            # none.  The count is one shared value, so the whole block agrees on
+            # the work.
+            _recompute_all_p_mat_device(
+                ti, n_threads, m, edge_len, P_mat,
+                model_U, model_eigvals, model_inv_sqrt_pi, model_sqrt_pi,
+                N, numba.int32(n_nodes), schanged, sn_changed[0],
+            )
             cuda.syncthreads()
 
             local = _peel_local_logL(
@@ -593,8 +675,10 @@ def _compile_kernels(n_states: int):
                 sh[0] = shmem[0]
             cuda.syncthreads()
 
+            # Every thread reaches the same candidate row, so the flat write
+            # runs across the block.
+            cand = m * numba.int32(K) + numba.int32(step)
             if ti == 0:
-                cand = m * numba.int32(K) + numba.int32(step)
                 niche = sflag[0]
                 out_niche[cand] = niche
                 out_z[cand] = sh[3]
@@ -604,12 +688,11 @@ def _compile_kernels(n_states: int):
                     out_fit[cand] = numba.float32(empty_fit)
                 else:
                     out_fit[cand] = numba.float32(sh[0])
-                _write_flat(
-                    cand, m, out_state,
-                    parent, left_child, right_child, edge_len,
-                    ref_len_by_node_1, ref_len_by_node_2, ref_len_by_node_3,
-                    A, B1, B2, B3, numba.int32(n_nodes),
-                )
+            _write_flat(
+                ti, n_threads, cand, m, out_state,
+                parent, left_child, right_child, edge_len,
+                numba.int32(n_nodes),
+            )
             cuda.syncthreads()
 
     @cuda.jit
@@ -617,10 +700,10 @@ def _compile_kernels(n_states: int):
         assign_key, archive_state,
         parent, left_child, right_child, edge_len,
         node_order, node_order_pos, subtree_leaf_cnt,
-        A, B1, B2, B3,
-        ref_len_by_node_1, ref_len_by_node_2, ref_len_by_node_3,
-        d_ref_hashes_1, d_ref_hashes_2, d_ref_hashes_3,
-        leaf_global_idx, clade_xor, graft_below, dfs_nd, dfs_ph,
+        d_ref_hashes_1, d_ref_lengths_1,
+        d_ref_hashes_2, d_ref_lengths_2,
+        d_ref_hashes_3, d_ref_lengths_3,
+        leaf_global_idx, clade_value, graft_below, dfs_nd, dfs_ph,
         partials, P_mat, scratch, scratch_log_scale,
         model_U, model_eigvals, model_inv_sqrt_pi, model_sqrt_pi, freqs, weights,
         d_A_inv, d_Mbary_inv, d_rhs_off, d_P3,
@@ -637,16 +720,22 @@ def _compile_kernels(n_states: int):
         ti = numba.int32(cuda.threadIdx.x)
         n_threads = numba.int32(cuda.blockDim.x)
         shmem = cuda.shared.array(_CUDA_BLOCK_SIZE, numba.float64)
+        # This kernel applies no move, so it rebuilds every matrix and the node
+        # list goes unread.
+        schanged = cuda.shared.array(_N_CHANGED_EDGES, numba.int32)
 
+        _unflatten_state_device(
+            ti, n_threads, m, numba.int32(assign_key[m]), archive_state,
+            parent, left_child, right_child, edge_len,
+            subtree_leaf_cnt, numba.int32(n_leaves), numba.int32(n_nodes),
+        )
+        cuda.syncthreads()
         if ti == 0:
-            _unflatten_and_prepare(
-                m, numba.int32(assign_key[m]), archive_state,
-                parent, left_child, right_child, edge_len,
+            _prepare_traversal_device(
+                m, left_child, right_child,
                 node_order, node_order_pos, subtree_leaf_cnt,
-                A, B1, B2, B3,
-                ref_len_by_node_1, ref_len_by_node_2, ref_len_by_node_3,
-                numba.int32(n_leaves), numba.int32(n_nodes), numba.int32(n_internal),
-                dfs_nd, dfs_ph,
+                numba.int32(n_leaves), numba.int32(n_nodes),
+                numba.int32(n_internal), dfs_nd, dfs_ph,
             )
         cuda.syncthreads()
 
@@ -655,7 +744,7 @@ def _compile_kernels(n_states: int):
         _recompute_all_p_mat_device(
             ti, n_threads, m, edge_len, P_mat,
             model_U, model_eigvals, model_inv_sqrt_pi, model_sqrt_pi,
-            N, numba.int32(n_nodes),
+            N, numba.int32(n_nodes), schanged, numba.int32(-1),
         )
         cuda.syncthreads()
 
@@ -674,26 +763,28 @@ def _compile_kernels(n_states: int):
             s_red //= numba.int32(2)
         if ti == 0:
             out_fit[m] = numba.float32(shmem[0])
-            # Unrooted A: merge the two root-child edges (the two halves of one
-            # split) by adding 2 * their product to the per-node A.
-            _root = numba.int32(n_nodes) - numba.int32(1)
-            _rc1 = numba.int32(left_child[m, _root])
-            _rc2 = numba.int32(right_child[m, _root])
-            A_c = A[m] + numba.float64(2.0) * numba.float64(edge_len[m, _rc1]) * numba.float64(edge_len[m, _rc2])
-            sh1, sh2, sh3 = shared_counts_sweep_device(
-                m, node_order, left_child, right_child,
-                numba.int32(n_leaves), numba.int32(n_nodes),
-                leaf_global_idx, clade_xor,
-                d_ref_hashes_1, d_ref_hashes_2, d_ref_hashes_3, numba.int32(n_ref),
+            fill_clade_value_device(
+                m, node_order, numba.int32(n_leaves), numba.int32(n_nodes),
+                leaf_global_idx, clade_value,
+            )
+            # One thread reads the whole tree, which is what a stride of one
+            # over one thread does.
+            A_c, B1_c, B2_c, B3_c, sh1, sh2, sh3 = branch_score_parts_device(
+                numba.int32(0), numba.int32(1), m, left_child, right_child,
+                edge_len, numba.int32(n_nodes), clade_value,
+                d_ref_hashes_1, d_ref_lengths_1,
+                d_ref_hashes_2, d_ref_lengths_2,
+                d_ref_hashes_3, d_ref_lengths_3,
+                numba.int32(n_ref),
             )
             s1_sq = normalized_s_sq_device(
-                A_c, numba.float64(B1[m]), numba.float64(C1_ref),
+                A_c, B1_c, numba.float64(C1_ref),
                 sh1, numba.int32(n_leaves), metric_w)
             s2_sq = normalized_s_sq_device(
-                A_c, numba.float64(B2[m]), numba.float64(C2_ref),
+                A_c, B2_c, numba.float64(C2_ref),
                 sh2, numba.int32(n_leaves), metric_w)
             s3_sq = normalized_s_sq_device(
-                A_c, numba.float64(B3[m]), numba.float64(C3_ref),
+                A_c, B3_c, numba.float64(C3_ref),
                 sh3, numba.int32(n_leaves), metric_w)
             lam1, lam2, z = _barycentric_device(
                 s1_sq, s2_sq, s3_sq, d_A_inv, d_Mbary_inv, d_rhs_off, d_P3,
@@ -827,17 +918,6 @@ def _tree_from_state(state, leaf_names, n_nodes, n_leaves, taxon_table):
     return tree
 
 
-def _z_from_state(state, n_nodes, C1, C2, C3, triangle):
-    """Out-of-plane residual for a stored elite, from its A, B1, B2, B3 scalars."""
-    sc = 7 * n_nodes
-    A = float(state[sc + 0])
-    s1 = math.sqrt(max(0.0, A - 2.0 * float(state[sc + 1]) + C1))
-    s2 = math.sqrt(max(0.0, A - 2.0 * float(state[sc + 2]) + C2))
-    s3 = math.sqrt(max(0.0, A - 2.0 * float(state[sc + 3]) + C3))
-    _, z = barycentric(s1, s2, s3, triangle)
-    return float(z)
-
-
 def _device_grid(cell, origin, extent):
     """Dense device allocation for the unbounded niche map.
 
@@ -900,16 +980,8 @@ def evaluate_gpu(trees, r1, r2, r3, alignment, model, triangle, taxon_table,
     hlc = ct.left_child.copy_to_host()
     hrc = ct.right_child.copy_to_host()
     hedge = ct.edge_len.copy_to_host()
-    hr1 = ct.ref_len_by_node_1.copy_to_host()
-    hr2 = ct.ref_len_by_node_2.copy_to_host()
-    hr3 = ct.ref_len_by_node_3.copy_to_host()
-    hA = ct.A.copy_to_host()
-    hB1 = ct.B1.copy_to_host()
-    hB2 = ct.B2.copy_to_host()
-    hB3 = ct.B3.copy_to_host()
     states = np.stack([
-        flatten_host(hp[m], hlc[m], hrc[m], hedge[m], hr1[m], hr2[m], hr3[m],
-                     hA[m], hB1[m], hB2[m], hB3[m], n_nodes)
+        flatten_host(hp[m], hlc[m], hrc[m], hedge[m], n_nodes)
         for m in range(M)
     ])
     d_state = cuda.to_device(states)
@@ -921,10 +993,10 @@ def evaluate_gpu(trees, r1, r2, r3, alignment, model, triangle, taxon_table,
         d_assign, d_state,
         ct.parent, ct.left_child, ct.right_child, ct.edge_len,
         ct.node_order, ct.node_order_pos, ct.subtree_leaf_cnt,
-        ct.A, ct.B1, ct.B2, ct.B3,
-        ct.ref_len_by_node_1, ct.ref_len_by_node_2, ct.ref_len_by_node_3,
-        ct.d_ref_hashes_1, ct.d_ref_hashes_2, ct.d_ref_hashes_3,
-        ct.leaf_global_idx, ct.clade_xor, ct.graft_below, ct.dfs_nd, ct.dfs_ph,
+        ct.d_ref_hashes_1, ct.d_ref_lengths_1,
+        ct.d_ref_hashes_2, ct.d_ref_lengths_2,
+        ct.d_ref_hashes_3, ct.d_ref_lengths_3,
+        ct.leaf_global_idx, ct.clade_value, ct.graft_below, ct.dfs_nd, ct.dfs_ph,
         ct.partials, ct.P_mat, ct.scratch, ct.scratch_log_scale,
         d_model_U, d_model_eigvals, d_model_inv_sqrt_pi, d_model_sqrt_pi,
         d_freqs, d_weights,

@@ -39,7 +39,6 @@ from hifuku.constants import (
     _BRANCH_SCORE_SNAP,
 )
 from hifuku.tree_io import HifukuTree
-from hifuku.metric.splits import split_lengths
 
 
 def compute_A(tree: HifukuTree) -> float:
@@ -104,8 +103,8 @@ def _shared_parts(t1: HifukuTree, t2: HifukuTree):
 def _parts_of(a: HifukuTree, b: HifukuTree, n_shared: int):
     """``(A, B, C, rf, n_shared)`` for two trees that already share their taxa."""
 
-    sl1 = split_lengths(a)
-    sl2 = split_lengths(b)
+    sl1 = a.split_lengths()
+    sl2 = b.split_lengths()
     A = sum(l * l for l in sl1.values())
     C = sum(l * l for l in sl2.values())
     shared_pairs = [(l1, l2) for k, l1 in sl1.items()
@@ -123,8 +122,8 @@ def _raw_branch_score(t1: HifukuTree, t2: HifukuTree) -> tuple[float, float, flo
     2B / (A + C) in [0, 1] is the length-overlap quality (near 0 = saturation).
     Both trees must have ``global_leaf_indices`` set on a shared namespace.
     """
-    sl1 = split_lengths(t1)
-    sl2 = split_lengths(t2)
+    sl1 = t1.split_lengths()
+    sl2 = t2.split_lengths()
     # ``split_lengths`` returns its keys in ascending order, so iterating the
     # mappings adds the terms in split-key order and not in node order.  The
     # sums are then a function of the unrooted tree alone.  Walking ``sl1`` and

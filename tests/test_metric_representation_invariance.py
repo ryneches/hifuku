@@ -158,9 +158,8 @@ def test_the_metric_is_symmetric(setup):
 
 def test_split_lengths_are_keyed_in_ascending_order(setup):
     """The metric adds the values in this order, so the order is the contract."""
-    from hifuku.metric.splits import split_lengths
     for gene in ("A", "B", "C"):
-        keys = list(split_lengths(setup["anchors"][gene]))
+        keys = list(setup["anchors"][gene].split_lengths())
         assert keys == sorted(keys)
 
 

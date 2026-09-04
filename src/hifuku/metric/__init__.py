@@ -1,9 +1,14 @@
-"""Tree-distance metric bundle: split identity, branch-score scalars, and the
-``TreeMetric`` contract with its ``CBSMetric`` implementation.
+"""Tree-distance metric bundle: reference matching, branch-score scalars, and
+the ``TreeMetric`` contract with its ``CBSMetric`` implementation.
 
-The 2D chart consumes a ``TreeMetric``; everything the metric needs (split
-hashing, reference tables, the A/B/C scalars, and the device update helpers)
-lives in this package.
+The 2D chart consumes a ``TreeMetric``; the reference tables, the A/B/C scalars
+and the device helpers that compare two trees live in this package.
+
+Split identity does not.  A tree names its own splits, so the key, the value
+algebra behind it, and the split-length map are methods and module functions of
+``HifukuTree`` in ``hifuku.tree_io``, and the device functions that mirror them
+belong to the device tree in ``hifuku.chain_tree``.  This package reads those
+keys against an anchor's table; it does not decide what they are.
 """
 from hifuku.metric.splits import (
     SplitRef,
@@ -11,7 +16,6 @@ from hifuku.metric.splits import (
     clade_hash,
     compute_shared,
     init_ref_len_by_node,
-    split_lengths,
 )
 from hifuku.metric.branch_score import (
     CBSMetric,
@@ -22,15 +26,12 @@ from hifuku.metric.branch_score import (
     cv_from_scalars,
 )
 from hifuku.metric.device import (
-    fill_clade_xor_device,
-    shared_counts_sweep_device,
+    branch_score_parts_device,
+    masked_parts_device,
     normalized_s_sq_device,
     lookup_ref_len_device,
     ref_contains_device,
-    update_A_branch_device,
-    update_B_branch_device,
-    update_nni_b3_device,
-    update_scale_device,
+    ref_index_device,
 )
 
 __all__ = [
@@ -39,20 +40,16 @@ __all__ = [
     "clade_hash",
     "compute_shared",
     "init_ref_len_by_node",
-    "split_lengths",
     "CBSMetric",
     "TreeMetric",
     "_cbs_dist_quality",
     "compute_A",
     "compute_B",
     "cv_from_scalars",
-    "fill_clade_xor_device",
-    "shared_counts_sweep_device",
+    "branch_score_parts_device",
+    "masked_parts_device",
     "normalized_s_sq_device",
     "lookup_ref_len_device",
     "ref_contains_device",
-    "update_A_branch_device",
-    "update_B_branch_device",
-    "update_nni_b3_device",
-    "update_scale_device",
+    "ref_index_device",
 ]

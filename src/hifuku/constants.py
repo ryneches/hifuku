@@ -80,6 +80,22 @@ _NNI_THRESH: float = P_MOVE_SPR + P_MOVE_NNI
 _SLIDE_THRESH: float = P_MOVE_SPR + P_MOVE_NNI + P_MOVE_SLIDE
 # Probability an NNI swaps the left (vs right) child.
 _P_NNI_SWAP_LEFT: float = 0.5
+# How many branch lengths one move can rewrite, apart from a branch scale.  A
+# prune-regraft sets the edge above the pruned subtree's former sibling, the
+# edge above the graft point, and the edge above the node the graft edge splits
+# into.  A branch slide sets one.  An NNI sets none.  A transition matrix
+# depends only on the length of the edge above its node, so a move reports the
+# nodes it wrote and only those matrices are rebuilt.  A branch scale multiplies
+# every edge and is handled by rebuilding all of them.
+_N_CHANGED_EDGES: int = 3
+
+# Registers the walk kernel may use per thread.  The kernel is limited by how
+# many blocks an SM holds at once, not by its arithmetic, so trading registers
+# for blocks pays: a block of 128 threads at 128 registers each fills a quarter
+# of the 65536 registers an SM holds, which puts four blocks on an SM instead of
+# the three that 150 registers allow.  The spill this causes is cheaper than the
+# latency the extra block hides.  Measured on a GB10.
+_WALK_MAX_REGISTERS: int = 128
 
 # ---- Proposal widths ----
 # Branch-slide step std (log-scale) and branch-scale half-width.

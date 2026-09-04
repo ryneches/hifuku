@@ -112,13 +112,17 @@ def test_the_faithfulness_of_an_ordination_survives(tmp_path):
     s = Survey.run(_plan(), device="cpu")
     D = distances(s)
     X = mds(D, dim=2)
+    # The neighborhood size is scaled to how many elites the survey found, which
+    # is incidental here.  This checks that the score survives storage, not that
+    # a search of this length covers a given number of niches.
+    k = max(1, D.shape[0] // 3)
     s.add_ordination(X, label="classical", method="mds",
-                     faithfulness=faithfulness(D, X, k=5))
+                     faithfulness=faithfulness(D, X, k=k))
     out = tmp_path / "s.h5"
     s.save(out)
 
     f = Survey.load(out).ordination("classical").faithfulness
-    want = faithfulness(D, X, k=5)
+    want = faithfulness(D, X, k=k)
     assert f.k == want.k
     assert f.trustworthiness == pytest.approx(want.trustworthiness)
     assert f.continuity == pytest.approx(want.continuity)

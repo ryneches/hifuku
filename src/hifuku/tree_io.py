@@ -35,6 +35,100 @@ import numpy as np
 
 from hifuku.taxa import TaxonTable
 
+_MASK64: int = 0xFFFFFFFFFFFFFFFF
+
+
+# ---------------------------------------------------------------------------
+# Split identity.
+#
+# An edge cuts the taxa in two, and that bipartition is what a tree is compared
+# by.  A tree names its own splits: the value of a clade is built from the
+# values of the leaves below it, and the key of a split is that value read the
+# same from either side.  The metric compares two trees by their keys but does
+# not decide what a key is.
+
+def _collect_subtree_leaves(v, left_child, right_child, n_leaves) -> list[int]:
+    """Sorted leaf indices in the subtree of node ``v``."""
+    stack = [int(v)]
+    leaves: list[int] = []
+    while stack:
+        node = stack.pop()
+        if node < n_leaves:
+            leaves.append(node)
+        else:
+            lc = int(left_child[node])
+            rc = int(right_child[node])
+            if lc >= 0:
+                stack.append(lc)
+            if rc >= 0:
+                stack.append(rc)
+    return sorted(leaves)
+
+
+def leaf_value(global_index: int) -> int:
+    """Well-mixed 64-bit value for a leaf, keyed by its global taxon index.
+
+    Taxon indices are small and consecutive, which is the hardest input for a
+    hash to spread.  One round of arithmetic over such an index leaves the
+    results in a narrow band: values for neighboring indices then differ by
+    small multiples of one constant, and clades built from them collide.  This
+    is the SplitMix64 finalizer, three mix rounds of shift, exclusive-or and
+    multiply, which spreads consecutive integers over the whole word.
+
+    ntHash draws its per-symbol values from a table of random 64-bit integers
+    for the same reason.  A finalizer over the index gives the same spread and
+    keeps a run reproducible without carrying a table.
+
+    Ref: mohamadi2016nthash (equation 2, per-symbol values drawn from a seed
+         table of random 64-bit integers).
+    """
+    z = (int(global_index) + 0x9E3779B97F4A7C15) & _MASK64
+    z = ((z ^ (z >> 30)) * 0xBF58476D1CE4E5B9) & _MASK64
+    z = ((z ^ (z >> 27)) * 0x94D049BB133111EB) & _MASK64
+    return (z ^ (z >> 31)) & _MASK64
+
+
+def combine_leaf_values(accumulated: int, value: int) -> int:
+    """Add one leaf's value into a clade's, as addition modulo 2**64.
+
+    A clade's value has to be built one leaf at a time so that a post-order pass
+    fills a whole tree in linear time, which makes it an incremental multiset
+    hash: the value of a union is the combination of the two values.
+
+    Addition carries between bit positions, and exclusive-or does not.  Without
+    the carry the combination is linear over GF(2), so any 65 leaf values in a
+    64-bit word are linearly dependent, sets of leaves whose combined value is
+    zero exist, and adding such a set to a clade gives a different clade with
+    the same value.  Clarke et al. construct that collision and give the
+    additive form as the stronger one: their two constructions differ only in
+    carrying or not carrying, which is what separates set-collision resistance
+    from multiset-collision resistance.
+
+    Zero is the identity, which is what lets a leaf outside a shared taxon set
+    contribute nothing and so restricts a tree without rebuilding it.
+
+    Ref: clarke2003incremental (Definition 1 for the union property; Corollary 1
+         and the paragraph after it for the exclusive-or construction and the
+         collisions it admits; Corollary 2 for the additive construction).
+    """
+    return (accumulated + value) & _MASK64
+
+
+def complement_value(full: int, part: int) -> int:
+    """The value of the taxa a clade leaves out.
+
+    An unrooted split names two sides and the key has to read the same from
+    either, so a clade is canonicalized against its complement.  Subtraction
+    modulo 2**64 undoes :func:`combine_leaf_values` and is its own inverse in
+    the sense the canonicalization needs: applying it twice returns the clade.
+
+    ntHash canonicalizes a k-mer the same way, against its reverse complement,
+    so that one sequence and its reverse reach one key.
+
+    Ref: mohamadi2016nthash (equation 4, the canonical form of a k-mer).
+    """
+    return (full - part) & _MASK64
+
 
 # ---------------------------------------------------------------------------
 # Public tree structure
@@ -148,6 +242,110 @@ class HifukuTree:
     def n_taxa(self) -> int:
         """Number of taxa in the tree. This equals n_leaves."""
         return self.n_leaves
+
+    # -- split identity ---------------------------------------------------
+    #
+    # A split is a property of the tree, so the tree reads its own.  Comparing
+    # two trees by their splits belongs to the metric; deciding what a split is
+    # does not.
+
+    def _require_global_indices(self) -> np.ndarray:
+        if self.global_leaf_indices is None:
+            raise ValueError(
+                "split identity requires global_leaf_indices; use read_tree to "
+                "build the tree.")
+        return self.global_leaf_indices
+
+    def full_value(self) -> int:
+        """The leaf values of the whole taxon set, combined."""
+        g = self._require_global_indices()
+        out = 0
+        for i in range(self.n_leaves):
+            out = combine_leaf_values(out, leaf_value(int(g[i])))
+        return out
+
+    def clade_value(self, v: int) -> int:
+        """The leaf values below node ``v``, combined.
+
+        Collects the subtree, so the cost is the subtree's size.  A caller that
+        wants every node's value sweeps the tree once instead, which
+        :meth:`split_lengths` does.
+        """
+        g = self._require_global_indices()
+        if v < self.n_leaves:
+            return leaf_value(int(g[v]))
+        out = 0
+        for leaf in _collect_subtree_leaves(v, self.left_child,
+                                            self.right_child, self.n_leaves):
+            out = combine_leaf_values(out, leaf_value(int(g[leaf])))
+        return out
+
+    def split_key(self, v: int, full: Optional[int] = None) -> int:
+        """Bipartition key of the edge above node ``v``.
+
+        The same for a clade and its complement, so it does not depend on where
+        the tree is rooted.  ``full`` is :meth:`full_value`, which a caller
+        keying many edges computes once.
+        """
+        if full is None:
+            full = self.full_value()
+        clade = self.clade_value(v)
+        other = complement_value(full, clade)
+        return clade if clade < other else other
+
+    def masked_leaf_values(self, shared_labels) -> np.ndarray:
+        """Per-leaf values, zero for a leaf outside ``shared_labels``.
+
+        Two trees over different taxon sets are compared on the taxa they share,
+        and the comparison reads the subtree each induces on that set.  Zero is
+        the identity of :func:`combine_leaf_values`, so a leaf given zero adds
+        nothing to any clade above it and the value below a node comes out equal
+        to the value below the matching node of ``self.restrict(shared_labels)``.
+
+        Returns
+        -------
+        np.ndarray
+            uint64, shape ``(n_leaves,)``, indexed by leaf position.
+        """
+        keep = set(shared_labels)
+        g = self._require_global_indices()
+        out = np.zeros(self.n_leaves, dtype=np.uint64)
+        for i in range(self.n_leaves):
+            if self.names[i] in keep:
+                out[i] = np.uint64(leaf_value(int(g[i])))
+        return out
+
+    def split_lengths(self) -> dict[int, float]:
+        """Map each unrooted split of the tree to its total branch length.
+
+        This is the vector form of a tree under the branch score: a tree is the
+        lengths it assigns to its splits, and two trees are compared by
+        comparing those lengths split by split.
+
+        The two root-child edges share a key, because they are the two halves of
+        one split, so their lengths sum.  Every other split maps to one edge.
+        The map therefore holds ``n_nodes - 2`` entries and describes the
+        unrooted tree.
+
+        **The keys are in ascending order, and that order is part of the
+        contract.**  A consumer adds the values in the order given, without
+        sorting them again, and gets a result that does not depend on the
+        rooting.  Rooting the same tree on another edge, or writing the children
+        of a node the other way round, visits the nodes in another order, and
+        floating-point addition is not associative.  Ascending key order holds a
+        sum steady to the last bit, which keeps a tree that sits on a niche
+        boundary in one niche.
+
+        Ref: kuhner1994branch (the split-length vector a branch score compares).
+        """
+        full = self.full_value()
+        totals: dict[int, float] = {}
+        for v in range(self.n_nodes - 1):
+            key = self.split_key(v, full)
+            length = float(self.edge_len[v])
+            totals[key] = totals.get(key, 0.0) + (
+                length if math.isfinite(length) else 0.0)
+        return {k: totals[k] for k in sorted(totals)}
 
     def as_newick(self) -> str:
         """Serialize the tree to a Newick string, with a trailing semicolon."""
