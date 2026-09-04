@@ -99,40 +99,22 @@ def ref_contains_device(
 
 
 @cuda.jit(device=True)
-def masked_parts_device(m, node_order, parent, left_child, right_child,
-                        edge_len, leaf_value, clade_value, run_len,
-                        ref_hashes, ref_lengths, n_ref, n_leaves, n_nodes):
-    """Branch-score parts of chain ``m`` against one reference.  Thread 0.
+def restricted_root_children_device(m, left_child, right_child, clade_value,
+                                    n_leaves, n_nodes):
+    """The two edges either side of where the restricted tree is rooted.
 
-    Returns ``(A, B, shared, n_split)``, all read on the taxa the two hold in
-    common.  ``A`` is the squared length of the tree's split-length vector,
-    ``B`` its inner product with the reference's, ``shared`` the count of splits
-    they agree on, and ``n_split`` the number of splits the restricted tree
-    holds.  These are the numbers ``branch_score._shared_parts`` reads from the
-    restricted pair, and the reference table comes from the reference tree
-    restricted to the same taxa.
+    One split of the restricted tree is named twice, by the two edges either
+    side of its root, and those two runs join and count once.  That place is not
+    always the walking tree's own root: when one side of the root holds none of
+    the shared taxa, restriction removes it and the restricted tree is rooted
+    further down.  The descent finds the node that carries the whole shared set
+    and still has both sides of it below.
 
-    An edge carries a split of the restricted tree when its masked value is
-    neither empty nor the whole shared set, and it heads its run when its
-    parent's value differs from its own.
-
-    One split is named twice, by the two edges either side of where the
-    restricted tree is rooted, and those two runs join and count once.  That
-    place is not always the tree's own root: when one side of the root holds
-    none of the shared taxa, restriction removes it, and the restricted tree is
-    rooted further down.  The descent below finds the node that carries the
-    whole shared set and still has both sides of it below, which is where the
-    restricted tree roots.
-
-    Ref: kuhner1994branch (clade branch score), robinson1981rf (shared splits).
+    Reads the masked clade values, so a sweep must have filled them.  Runs on
+    one thread; the walk down a tree is short beside the parts loop below.
     """
-    masked_sweep_device(m, node_order, edge_len, leaf_value, n_leaves,
-                        clade_value, run_len)
     root = numba.int32(n_nodes) - numba.int32(1)
     full = clade_value[m, root]
-
-    # Descend past every node with an empty side; those edges are not splits of
-    # the restricted tree and their lengths go with the side that is removed.
     seat = root
     while seat >= numba.int32(n_leaves):
         lc = numba.int32(left_child[m, seat])
@@ -143,14 +125,38 @@ def masked_parts_device(m, node_order, parent, left_child, right_child,
             seat = rc
         else:
             break
-    rc1 = numba.int32(left_child[m, seat])
-    rc2 = numba.int32(right_child[m, seat])
+    return numba.int32(left_child[m, seat]), numba.int32(right_child[m, seat])
 
+
+@cuda.jit(device=True)
+def masked_parts_strided_device(ti, n_threads, m, parent, clade_value, run_len,
+                                full, rc1, rc2, ref_hashes, ref_lengths, n_ref,
+                                n_nodes):
+    """One thread's share of the branch-score parts against one reference.
+
+    Returns ``(A, B, shared, n_split)`` summed over the edges this thread took.
+    The edges are independent once the sweep has filled the masked values, so
+    each thread takes a stride of them and the caller adds the parts across the
+    block.  A single thread reads them all by passing ``ti = 0, n_threads = 1``.
+
+    Each edge keys its own split and looks it up once, which gives both whether
+    the reference holds that split and what length it gives it.  That lookup is
+    a binary search over the reference table and is what the stride is for.
+
+    An edge carries a split of the restricted tree when its masked value is
+    neither empty nor the whole shared set, and it heads its run when its
+    parent's value differs from its own.  ``rc1`` and ``rc2`` come from
+    :func:`restricted_root_children_device`: the length of the second is added
+    onto the first and the second is skipped, so their shared split counts once
+    and carries its whole length.
+
+    Ref: kuhner1994branch (clade branch score), robinson1981rf (shared splits).
+    """
     A = numba.float64(0.0)
     B = numba.float64(0.0)
     shared = numba.int32(0)
     n_split = numba.int32(0)
-    for v in range(numba.int32(n_nodes) - numba.int32(1)):
+    for v in range(ti, numba.int32(n_nodes) - numba.int32(1), n_threads):
         x = clade_value[m, v]
         if x == numba.uint64(0) or x == full:
             continue
@@ -171,6 +177,37 @@ def masked_parts_device(m, node_order, parent, left_child, right_child,
             B += length * numba.float64(ref_lengths[idx])
             shared += numba.int32(1)
     return A, B, shared, n_split
+
+
+@cuda.jit(device=True)
+def masked_parts_device(m, node_order, parent, left_child, right_child,
+                        edge_len, leaf_value, clade_value, run_len,
+                        ref_hashes, ref_lengths, n_ref, n_leaves, n_nodes):
+    """Branch-score parts of chain ``m`` against one reference.  One thread.
+
+    Returns ``(A, B, shared, n_split)``, all read on the taxa the two hold in
+    common.  ``A`` is the squared length of the tree's split-length vector,
+    ``B`` its inner product with the reference's, ``shared`` the count of splits
+    they agree on, and ``n_split`` the number of splits the restricted tree
+    holds.  These are the numbers ``branch_score._shared_parts`` reads from the
+    restricted pair, and the reference table comes from the reference tree
+    restricted to the same taxa.
+
+    The three phases run here in order on one thread, which is what a caller
+    wants when it holds one tree and no block to spread the work over.  A kernel
+    with a block calls them separately, so that the parts loop takes a stride
+    per thread.
+
+    Ref: kuhner1994branch (clade branch score), robinson1981rf (shared splits).
+    """
+    masked_sweep_device(m, node_order, edge_len, leaf_value, n_leaves,
+                        clade_value, run_len)
+    rc1, rc2 = restricted_root_children_device(
+        m, left_child, right_child, clade_value, n_leaves, n_nodes)
+    full = clade_value[m, numba.int32(n_nodes) - numba.int32(1)]
+    return masked_parts_strided_device(
+        numba.int32(0), numba.int32(1), m, parent, clade_value, run_len,
+        full, rc1, rc2, ref_hashes, ref_lengths, n_ref, n_nodes)
 
 
 @cuda.jit(device=True)

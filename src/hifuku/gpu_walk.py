@@ -51,6 +51,7 @@ from hifuku.chain_tree import (
     branch_scale_device_2d,
     branch_slide_device_2d,
     init_chain_trees_2d,
+    masked_sweep_device,
     nni_device_2d,
     _mark_pruned_subtree_device,
     _select_graft_marked_device,
@@ -91,6 +92,8 @@ from hifuku.gpu_archive import (
 from hifuku.metric import (
     normalized_s_sq_device,
     masked_parts_device,
+    masked_parts_strided_device,
+    restricted_root_children_device,
 )
 from hifuku.pruning import log_likelihood
 from hifuku.tree_io import HifukuTree
@@ -463,6 +466,19 @@ def _compile_kernels(n_states: int):
         # and the whole block rebuilds their transition matrices.  A slot of -1
         # names no node.
         schanged = cuda.shared.array(_N_CHANGED_EDGES, numba.int32)
+        # Each thread's share of A and of B against the anchor being read.
+        # These are sums of floating-point terms, so thread 0 adds them in
+        # thread order rather than by atomic, which would let the rounding
+        # depend on the order the threads happen to arrive in.
+        sparts = cuda.shared.array((2, _CUDA_BLOCK_SIZE), numba.float64)
+        # The shared-split count against that anchor.  A count is a small
+        # integer, so an atomic add reaches the total in one pass.
+        scount = cuda.shared.array(1, numba.int32)
+        # The two edges either side of where the restricted tree is rooted.
+        # Thread 0 finds them after its sweep; the whole block reads them.
+        sseat = cuda.shared.array(2, numba.int32)
+        # The squared distance to each of the three anchors.
+        ssq = cuda.shared.array(3, numba.float64)
 
         _unflatten_state_device(
             ti, n_threads, m, numba.int32(assign_key[m]), archive_state,
@@ -564,44 +580,92 @@ def _compile_kernels(n_states: int):
                     )
                     # The scale multiplied every edge, so every matrix moves.
                     sn_changed[0] = numba.int32(-1)
+            cuda.syncthreads()
 
+            # Each anchor covers a different subset of the walking tree's taxa,
+            # so each is read on its own restricted tree.  The three run one
+            # after another and share one pair of scratch buffers, because a
+            # sweep's values are consumed before the next sweep overwrites them.
+            #
+            # The sweep is a post-order recurrence and stays on thread 0.  The
+            # parts loop is not: once the masked values are filled the edges are
+            # independent, and each edge keys its own split and pays a binary
+            # search over the reference table for it.  That loop therefore takes
+            # a stride per thread and adds up across the block.
+            for k in range(3):
+                if ti == 0:
+                    if k == 0:
+                        masked_sweep_device(
+                            m, node_order, edge_len, d_leaf_value_1,
+                            numba.int32(n_leaves), clade_value, run_len)
+                    elif k == 1:
+                        masked_sweep_device(
+                            m, node_order, edge_len, d_leaf_value_2,
+                            numba.int32(n_leaves), clade_value, run_len)
+                    else:
+                        masked_sweep_device(
+                            m, node_order, edge_len, d_leaf_value_3,
+                            numba.int32(n_leaves), clade_value, run_len)
+                    r1, r2 = restricted_root_children_device(
+                        m, left_child, right_child, clade_value,
+                        numba.int32(n_leaves), numba.int32(n_nodes))
+                    sseat[0] = r1
+                    sseat[1] = r2
+                    scount[0] = numba.int32(0)
+                cuda.syncthreads()
 
-                # Each anchor covers a different subset of the walking tree's
-                # taxa, so each is read on its own restricted tree.  One sweep
-                # per anchor fills the clade values and run lengths for that
-                # subset, and its parts are read out before the next sweep
-                # overwrites the buffers.  A is per anchor for the same reason:
-                # restricting the walking tree three ways gives three different
-                # split-length vectors.
-                A1_c, B1_c, sh1, _ns1 = masked_parts_device(
-                    m, node_order, parent, left_child, right_child, edge_len,
-                    d_leaf_value_1, clade_value, run_len,
-                    d_ref_hashes_1, d_ref_lengths_1, numba.int32(n_ref1),
-                    numba.int32(n_leaves), numba.int32(n_nodes),
-                )
-                A2_c, B2_c, sh2, _ns2 = masked_parts_device(
-                    m, node_order, parent, left_child, right_child, edge_len,
-                    d_leaf_value_2, clade_value, run_len,
-                    d_ref_hashes_2, d_ref_lengths_2, numba.int32(n_ref2),
-                    numba.int32(n_leaves), numba.int32(n_nodes),
-                )
-                A3_c, B3_c, sh3, _ns3 = masked_parts_device(
-                    m, node_order, parent, left_child, right_child, edge_len,
-                    d_leaf_value_3, clade_value, run_len,
-                    d_ref_hashes_3, d_ref_lengths_3, numba.int32(n_ref3),
-                    numba.int32(n_leaves), numba.int32(n_nodes),
-                )
-                s1_sq = normalized_s_sq_device(
-                    A1_c, B1_c, numba.float64(C1_ref),
-                    sh1, numba.int32(n_shared1), metric_w)
-                s2_sq = normalized_s_sq_device(
-                    A2_c, B2_c, numba.float64(C2_ref),
-                    sh2, numba.int32(n_shared2), metric_w)
-                s3_sq = normalized_s_sq_device(
-                    A3_c, B3_c, numba.float64(C3_ref),
-                    sh3, numba.int32(n_shared3), metric_w)
+                full_k = clade_value[m, numba.int32(n_nodes) - numba.int32(1)]
+                if k == 0:
+                    a_p, b_p, c_p, _n = masked_parts_strided_device(
+                        ti, n_threads, m, parent, clade_value, run_len,
+                        full_k, sseat[0], sseat[1],
+                        d_ref_hashes_1, d_ref_lengths_1, numba.int32(n_ref1),
+                        numba.int32(n_nodes))
+                elif k == 1:
+                    a_p, b_p, c_p, _n = masked_parts_strided_device(
+                        ti, n_threads, m, parent, clade_value, run_len,
+                        full_k, sseat[0], sseat[1],
+                        d_ref_hashes_2, d_ref_lengths_2, numba.int32(n_ref2),
+                        numba.int32(n_nodes))
+                else:
+                    a_p, b_p, c_p, _n = masked_parts_strided_device(
+                        ti, n_threads, m, parent, clade_value, run_len,
+                        full_k, sseat[0], sseat[1],
+                        d_ref_hashes_3, d_ref_lengths_3, numba.int32(n_ref3),
+                        numba.int32(n_nodes))
+                sparts[0, ti] = a_p
+                sparts[1, ti] = b_p
+                cuda.atomic.add(scount, 0, c_p)
+                cuda.syncthreads()
+
+                if ti == 0:
+                    # A count is an integer, so the atomic reaches the total
+                    # whatever order the threads arrive in.  A sum of
+                    # floating-point parts does depend on that order, so thread
+                    # 0 adds them in thread order and every run agrees.
+                    A_k = numba.float64(0.0)
+                    B_k = numba.float64(0.0)
+                    for _t in range(_CUDA_BLOCK_SIZE):
+                        A_k += sparts[0, _t]
+                        B_k += sparts[1, _t]
+                    if k == 0:
+                        ssq[0] = normalized_s_sq_device(
+                            A_k, B_k, numba.float64(C1_ref), scount[0],
+                            numba.int32(n_shared1), metric_w)
+                    elif k == 1:
+                        ssq[1] = normalized_s_sq_device(
+                            A_k, B_k, numba.float64(C2_ref), scount[0],
+                            numba.int32(n_shared2), metric_w)
+                    else:
+                        ssq[2] = normalized_s_sq_device(
+                            A_k, B_k, numba.float64(C3_ref), scount[0],
+                            numba.int32(n_shared3), metric_w)
+                cuda.syncthreads()
+
+            if ti == 0:
                 lam1, lam2, z = _barycentric_device(
-                    s1_sq, s2_sq, s3_sq, d_A_inv, d_Mbary_inv, d_rhs_off, d_P3,
+                    ssq[0], ssq[1], ssq[2],
+                    d_A_inv, d_Mbary_inv, d_rhs_off, d_P3,
                 )
                 sh[1] = lam1
                 sh[2] = lam2

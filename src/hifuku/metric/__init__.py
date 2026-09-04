@@ -30,10 +30,12 @@ from hifuku.metric.branch_score import (
 from hifuku.metric.device import (
     branch_score_parts_device,
     masked_parts_device,
+    masked_parts_strided_device,
     normalized_s_sq_device,
     lookup_ref_len_device,
     ref_contains_device,
     ref_index_device,
+    restricted_root_children_device,
 )
 
 __all__ = [
@@ -52,8 +54,10 @@ __all__ = [
     "require_measurable_anchors",
     "branch_score_parts_device",
     "masked_parts_device",
+    "masked_parts_strided_device",
     "normalized_s_sq_device",
     "lookup_ref_len_device",
     "ref_contains_device",
     "ref_index_device",
+    "restricted_root_children_device",
 ]
