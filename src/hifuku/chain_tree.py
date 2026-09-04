@@ -44,10 +44,6 @@ from hifuku.constants import (
     _RESCALE_THRESHOLD,
     _SITE_L_FLOOR,
 )
-# From the modules rather than the package, so that the package's device half
-# can import the tree's own sweep without closing a cycle.
-from hifuku.metric.branch_score import require_measurable_anchors
-from hifuku.metric.splits import build_split_ref
 from hifuku.substitution import EigenDecomp
 from hifuku.tree_io import HifukuTree
 
@@ -1118,6 +1114,16 @@ def _anchor_reference(walk: HifukuTree, anchor: HifukuTree):
 
     Ref: kuhner1994branch (the branch score over a shared taxon set).
     """
+    # Imported here rather than at module scope.  The metric package reads the
+    # split values this module defines, so ``metric.device`` imports from here
+    # and the dependency runs one way.  A module-scope import back into the
+    # package closes that loop: importing ``hifuku.chain_tree`` first would run
+    # ``hifuku.metric.__init__``, which imports ``metric.device``, which asks a
+    # half-built ``chain_tree`` for values it has yet to define.  Nothing here
+    # is needed until a survey is prepared, which is long after import.
+    from hifuku.metric.branch_score import require_measurable_anchors
+    from hifuku.metric.splits import build_split_ref
+
     require_measurable_anchors(walk, (anchor,))
     walk_set = set(walk.leaf_labels)
     anchor_set = set(anchor.leaf_labels)
