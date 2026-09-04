@@ -47,7 +47,13 @@ import pytest
 
 from hifuku.taxa import TaxonTable
 from hifuku.alignment import load_alignment
-from hifuku.nj import nj_tree, _p_distances, _jc69_correct, _kimura83_correct
+from hifuku.nj import (
+    SaturatedDistanceWarning,
+    nj_tree,
+    _p_distances,
+    _jc69_correct,
+    _kimura83_correct,
+)
 
 
 # ---------------------------------------------------------------------------
@@ -447,7 +453,14 @@ class TestNJProtein:
 
 
 class TestNJSaturation:
-    """Saturated pairs produce a warning, not inf/nan; NJ proceeds."""
+    """Saturated pairs produce a warning, not inf/nan; NJ proceeds.
+
+    The warning carries its own category, so a caller working with deeply
+    divergent sequences can quiet it without silencing every other
+    ``UserWarning``.  ``pytest.warns`` names that category here, which also
+    means these tests see the warning although the suite's configuration
+    ignores it elsewhere.
+    """
 
     def test_saturated_dna_no_nan(self, tmp_path):
         # All-A vs all-T: p=1.0, saturated.
@@ -456,12 +469,40 @@ class TestNJSaturation:
         p.write_text(fasta)
         tt = TaxonTable()
         aln = load_alignment(p, tt)
-        with warnings.catch_warnings(record=True) as w:
-            warnings.simplefilter("always")
+        with pytest.warns(SaturatedDistanceWarning, match="JC69"):
             tree = nj_tree(aln, tt)
         assert tree is not None
         assert np.isfinite(tree.edge_len[~np.isnan(tree.edge_len)]).all()
-        assert any("JC69" in str(x.message) for x in w)
+
+    def test_saturated_protein_no_nan(self, tmp_path):
+        """The protein correction saturates on its own term, not on p >= 3/4."""
+        # E, F and P are residues no DNA alphabet holds, ambiguity codes
+        # included, so the alignment reads as protein.
+        fasta = (">A\n" + "E" * 30 + "\n>B\n" + "F" * 30
+                 + "\n>C\n" + "P" * 30 + "\n")
+        p = tmp_path / "aln.faa"
+        p.write_text(fasta)
+        tt = TaxonTable()
+        aln = load_alignment(p, tt)
+        with pytest.warns(SaturatedDistanceWarning, match="Kimura 1983"):
+            tree = nj_tree(aln, tt)
+        assert tree is not None
+        assert np.isfinite(tree.edge_len[~np.isnan(tree.edge_len)]).all()
+
+    def test_an_unsaturated_alignment_is_quiet(self, tmp_path):
+        """The warning reports a real condition, so similar sequences raise none."""
+        fasta = (">A\nACGTACGTACGTACGTACGT\n"
+                 ">B\nACGTACGTACGTACGTACGA\n"
+                 ">C\nACGTACGTACGTACGTACAA\n")
+        p = tmp_path / "aln.fasta"
+        p.write_text(fasta)
+        tt = TaxonTable()
+        aln = load_alignment(p, tt)
+        with warnings.catch_warnings(record=True) as seen:
+            warnings.simplefilter("always")
+            nj_tree(aln, tt)
+        assert [w for w in seen
+                if issubclass(w.category, SaturatedDistanceWarning)] == []
 
     def test_too_few_taxa_raises(self, tmp_path):
         fasta = ">A\nACGT\n>B\nACGA\n"

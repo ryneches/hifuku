@@ -22,6 +22,8 @@ Ref: jacobs1997pebble (the pebble game of section 2.2).
 """
 from __future__ import annotations
 
+import warnings
+
 import numpy as np
 import pytest
 
@@ -140,6 +142,38 @@ class TestWhatAChartSetHolds:
         """Anchor 5 appears in no chart, so nothing says where it sits."""
         t = self.table([(0, 1, 2), (1, 2, 3), (2, 3, 4)])
         assert not t.frame_holds([0, 1, 2])
+
+    def test_selection_warns_when_the_frame_it_returns_does_not_hold(self):
+        """A caller who stitches charts has to be told the frame is loose.
+
+        ``select`` returns the charts it chose whether or not they hold the
+        anchors, because a caller reading each chart on its own needs no frame.
+        The warning is what tells a caller who stitches them that some anchors
+        sit where the starting configuration put them.
+
+        It carries its own category so that such a caller can quiet it without
+        silencing every other ``RuntimeWarning``.  The suite's configuration
+        ignores it, because several fixtures trip it incidentally;
+        ``pytest.warns`` names it here and so sees it regardless.
+        """
+        from hifuku.charts import LooseAnchorFrameWarning
+
+        t = self.table([(0, 1, 2), (2, 3, 4)])
+        with pytest.warns(LooseAnchorFrameWarning, match="free to turn"):
+            chosen = t.select()
+        assert not t.frame_holds(chosen)
+
+    def test_selection_is_quiet_when_the_frame_holds(self):
+        """The warning reports a real condition, so a held frame raises none."""
+        from hifuku.charts import LooseAnchorFrameWarning
+
+        t = self.table([(0, 1, 2), (1, 2, 3), (2, 3, 4), (3, 4, 5)])
+        with warnings.catch_warnings(record=True) as seen:
+            warnings.simplefilter("always")
+            chosen = t.select()
+        if t.frame_holds(chosen):
+            assert [w for w in seen
+                    if issubclass(w.category, LooseAnchorFrameWarning)] == []
 
 
 class TestSmallInputs:

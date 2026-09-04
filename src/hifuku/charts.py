@@ -35,7 +35,23 @@ from hifuku.anchor_triangle import (
 )
 
 __all__ = ["ChartTable", "chart_table", "assign_genes", "smacof",
-           "rigid_in_plane", "independent_edge_count"]
+           "rigid_in_plane", "independent_edge_count",
+           "LooseAnchorFrameWarning"]
+
+
+class LooseAnchorFrameWarning(RuntimeWarning):
+    """The chosen charts leave part of the anchor set free to turn.
+
+    Stitching charts into one frame places every anchor by the distances the
+    chosen charts measure.  Where those distances do not fix the whole set, a
+    part of it can rotate without changing any measured distance, and its
+    position in the stitched frame comes from the starting configuration.
+
+    A category of its own, because a caller has to be able to answer this
+    warning without silencing every other ``RuntimeWarning`` a run might raise.
+    A caller reading each chart on its own rather than stitched has no frame to
+    hold, and wants to quiet this one warning alone.
+    """
 
 
 
@@ -558,7 +574,7 @@ class ChartTable:
                 f"starting configuration rather than from the data. Add a chart "
                 f"that measures a pair across the loose part, or read each chart "
                 f"on its own rather than stitched.",
-                RuntimeWarning, stacklevel=2)
+                LooseAnchorFrameWarning, stacklevel=2)
         return result
 
 

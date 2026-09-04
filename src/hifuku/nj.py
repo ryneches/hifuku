@@ -49,6 +49,29 @@ from hifuku.constants import _SATURATED_DIST
 from hifuku.taxa import TaxonTable
 from hifuku.tree_io import HifukuTree, read_tree
 
+
+class SaturatedDistanceWarning(UserWarning):
+    """A pair of sequences is too divergent for the correction to invert.
+
+    Both corrections take a logarithm of a term that falls to zero as the
+    observed difference grows.  Past that point the correction has no value to
+    return, and the pair is capped at ``_SATURATED_DIST``.  The capped distance
+    is finite and neighbor joining proceeds, but it is a floor on that pair's
+    divergence rather than a measurement of it.
+
+    A category of its own, because a caller has to be able to answer this
+    warning without silencing every other ``UserWarning`` the run might raise.
+    A caller who knows an alignment holds such pairs wants to quiet this one
+    warning alone.
+
+    This is saturation of the sequence distance, and it says nothing about
+    whether the tree metric has lost resolution.  The metric reports that
+    separately as ``B_frac``, the fraction of split length two trees hold in
+    common, which chart selection rejects an anchor pair below.  A marker whose
+    alignment carries saturated pairs can still give a tree the metric reads
+    with room to spare, and the two readings have to be quoted separately.
+    """
+
 if TYPE_CHECKING:
     from hifuku.alignment import Alignment
 
@@ -137,6 +160,7 @@ def _jc69_correct(p_dist: np.ndarray) -> np.ndarray:
         warnings.warn(
             f"JC69: {len(sat)} pair(s) saturated (p >= 3/4); "
             f"capped at {_SATURATED_DIST}. First pairs: {sat[:3]}",
+            SaturatedDistanceWarning,
             stacklevel=3,
         )
     return d
@@ -169,6 +193,7 @@ def _kimura83_correct(p_dist: np.ndarray) -> np.ndarray:
         warnings.warn(
             f"Kimura 1983: {len(sat)} pair(s) saturated; "
             f"capped at {_SATURATED_DIST}. First pairs: {sat[:3]}",
+            SaturatedDistanceWarning,
             stacklevel=3,
         )
     return d
