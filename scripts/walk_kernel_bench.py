@@ -38,6 +38,7 @@ from numba import cuda
 from hifuku.alignment import Alignment, AlignmentIndex
 from hifuku.anchor_triangle import AnchorTriangle
 from hifuku.backend import RunContext
+from hifuku.constants import _WALK_MAX_REGISTERS
 from hifuku.gpu_backend import CudaBackend
 from hifuku.nj import nj_tree
 from hifuku.params import ArchiveParams
@@ -127,6 +128,8 @@ def main():
                         help="timed regions, one measurement each")
     parser.add_argument("--restricted", action="store_true",
                         help="give each anchor its own taxon subset")
+    parser.add_argument("--resources", action="store_true",
+                        help="also report registers, shared memory and spill")
     args = parser.parse_args()
 
     times, params, anchors = measure(
@@ -142,6 +145,19 @@ def main():
     print(f"  min    {np.min(times):8.2f}   max {np.max(times):8.2f}")
     spread = (np.max(times) - np.min(times)) / np.median(times) * 100
     print(f"  spread {spread:.1f}% of the median")
+
+    if args.resources:
+        # What ptxas gave the kernel.  A change that moves the time without
+        # moving these is not an allocation effect, which is worth knowing
+        # before reaching for the register cap.
+        from hifuku.gpu_walk import _walk_kernel_for
+        k = _walk_kernel_for(20)
+        one = lambda d: next(iter(d.values()))          # noqa: E731
+        print(f"  registers/thread {one(k.get_regs_per_thread()):6d}"
+              f"   (capped at {_WALK_MAX_REGISTERS})")
+        print(f"  shared/block     {one(k.get_shared_mem_per_block()):6d} bytes")
+        print(f"  local/thread     {one(k.get_local_mem_per_thread()):6d} bytes"
+              f"   (spill)")
 
 
 if __name__ == "__main__":
