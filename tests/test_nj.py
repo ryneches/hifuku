@@ -560,6 +560,19 @@ class TestNJSaturation:
         with pytest.warns(SaturatedDistanceWarning, match="four-point"):
             nj_tree(aln, tt)
 
+    def test_the_warning_names_the_gene_when_it_is_given_one(self):
+        """A caller building several trees needs to know which one warned.
+
+        Without a name the message says a tree is not supported by its data
+        without saying whose tree, which a reader cannot act on.
+        """
+        if not (_MARKERS / "primase.faa").exists():
+            pytest.skip("NCLDV alignments absent")
+        tt = TaxonTable()
+        aln = load_alignment(str(_MARKERS / "primase.faa"), tt)
+        with pytest.warns(SaturatedDistanceWarning, match=r"^primase: "):
+            nj_tree(aln, tt, label="primase")
+
 
 class TestDistanceCorrectionStats:
     """What the correction reports about itself."""

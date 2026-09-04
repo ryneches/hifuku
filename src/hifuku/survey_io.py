@@ -957,7 +957,7 @@ class SurveyRun:
             # ``corrected_distances`` is the one place the matrix is built, so
             # these statistics describe the matrix the tree came from.
             corrections = {l: corrected_distances(alns[l])[1] for l in labels}
-            njs = {l: nj_tree(alns[l], tt) for l in labels}
+            njs = {l: nj_tree(alns[l], tt, label=l) for l in labels}
 
         with clock.span("prepare/digests"):
             alignments = [AlignmentInfo(l, njs[l], str(paths[l]),

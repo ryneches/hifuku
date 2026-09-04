@@ -444,7 +444,8 @@ def _neighbor_join(labels: list[str], dist_matrix: np.ndarray) -> str:
 # ---------------------------------------------------------------------------
 # Public API
 
-def nj_tree(alignment: "Alignment", taxon_table: TaxonTable) -> HifukuTree:
+def nj_tree(alignment: "Alignment", taxon_table: TaxonTable,
+            label: str = "") -> HifukuTree:
     """
     Compute a neighbor-joining anchor tree from a compressed alignment.
 
@@ -463,6 +464,10 @@ def nj_tree(alignment: "Alignment", taxon_table: TaxonTable) -> HifukuTree:
         Shared global TaxonTable.  Leaf taxa from the NJ tree that are in
         this table are kept; the rest are pruned.  Any kept taxa not already
         in the table are registered via ``require``.
+    label :
+        The gene this alignment holds, named in the warning the distance
+        correction may raise.  A caller building several trees at once passes
+        it so that a reader can tell which gene the warning is about.
 
     Returns
     -------
@@ -496,8 +501,9 @@ def nj_tree(alignment: "Alignment", taxon_table: TaxonTable) -> HifukuTree:
         else:
             against = (f"against a median of {stats.d_median:.2f} over the "
                        f"pairs it could invert")
+        who = f"{label}: " if label else ""
         warnings.warn(
-            f"{stats.model}: {stats.n_saturated} of {stats.n_pairs} pairs "
+            f"{who}{stats.model}: {stats.n_saturated} of {stats.n_pairs} pairs "
             f"({stats.saturated_fraction:.1%}) are too divergent for the "
             f"correction to invert and are capped at {stats.cap}, {against}. "
             f"About {stats.quartets_with_two_caps:.0%} of quartets then hold "

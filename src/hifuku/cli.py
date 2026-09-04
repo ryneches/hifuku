@@ -143,7 +143,10 @@ def _load_pool(paths, labels, model_name):
     tt = TaxonTable()
     alignments = [load_alignment(str(p), tt) for p in paths]
     _model, model_label = _resolve_model(model_name, peek_seq_type(str(paths[0])))
-    trees = [nj_tree(a, tt) for a in alignments]
+    # The file name names the gene here, so a warning about one alignment says
+    # which of them it came from.
+    trees = [nj_tree(a, tt, label=Path(p).stem)
+             for a, p in zip(alignments, paths)]
     return tt, trees, model_label
 
 
