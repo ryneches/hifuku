@@ -410,17 +410,35 @@ class TestFromAnchors:
         np.testing.assert_allclose(tri.P1, [0.0, 0.0])
         assert tri.P2[1] == pytest.approx(0.0, abs=1e-12)
 
+    #: A pair the metric genuinely cannot read.  Neighbor-joining trees from
+    #: 20-site alignments give B_frac near 0.007; real trees over the
+    #: nucleocytoplasmic large DNA virus genes give 0.304 at the lowest.  The
+    #: floor sits between those, so this fixture has to be down among the
+    #: degenerate values rather than merely low.
+    _UNREADABLE_B_FRAC = 0.01
+
     def test_metric_saturation_raises(self):
-        bad = _dist_qual(1.0, 1.0, 1.0, q12=0.1)  # B_frac < B_FRAC_THRESHOLD
+        bad = _dist_qual(1.0, 1.0, 1.0, q12=self._UNREADABLE_B_FRAC)
         with patch("hifuku.anchor_triangle.compute_anchor_distances", return_value=bad):
             with pytest.raises(ValueError, match="Metric saturation"):
                 AnchorTriangle.from_anchors(*_three_trees())
 
     def test_metric_saturation_error_names_pair(self):
-        bad = _dist_qual(1.0, 1.0, 1.0, q12=0.1)
+        bad = _dist_qual(1.0, 1.0, 1.0, q12=self._UNREADABLE_B_FRAC)
         with patch("hifuku.anchor_triangle.compute_anchor_distances", return_value=bad):
             with pytest.raises(ValueError, match=r"r1.*r2|r2.*r1"):
                 AnchorTriangle.from_anchors(*_three_trees())
+
+    def test_a_low_but_readable_pair_is_admitted(self):
+        """The floor catches a degenerate pair, not merely a distant one.
+
+        The lowest B_frac among real anchor pairs measured here is 0.304, at a
+        distance of 0.655 against a ceiling of 1.0.  A floor that rejected it
+        would be refusing pairs for being far apart.
+        """
+        ok = _dist_qual(1.0, 1.0, 1.0, q12=0.304)
+        with patch("hifuku.anchor_triangle.compute_anchor_distances", return_value=ok):
+            AnchorTriangle.from_anchors(*_three_trees())
 
     def test_chartability_failure_raises(self):
         # d12=0.5, d13=0.5, d23=5.0: 0.5+0.5 < 5.0 violates triangle inequality
@@ -439,7 +457,7 @@ class TestFromAnchors:
     def test_error_order_saturation_before_chartability(self):
         """Metric saturation must be checked before chartability."""
         # One bad B_frac and also non-embeddable distances: saturation wins.
-        bad = _dist_qual(5.0, 0.5, 5.0, q12=0.1)
+        bad = _dist_qual(5.0, 0.5, 5.0, q12=self._UNREADABLE_B_FRAC)
         with patch("hifuku.anchor_triangle.compute_anchor_distances", return_value=bad):
             with pytest.raises(ValueError, match="Metric saturation"):
                 AnchorTriangle.from_anchors(*_three_trees())

@@ -24,10 +24,13 @@ from pathlib import Path
 import h5py
 import numpy as np
 
-_SCHEMA_VERSION = 3
+_SCHEMA_VERSION = 4
 #: Versions :meth:`Survey.load` reads.  A v2 file holds no ordinations, and the
-#: notebooks read cached v2 files, so refusing them would break that work.
-_READABLE_SCHEMA_VERSIONS = (2, 3)
+#: notebooks read cached v2 files, so refusing them would break that work.  A v3
+#: file holds no distance-correction statistics, and an alignment read from one
+#: carries ``correction = None`` rather than a count of nothing, so that a
+#: reader can tell an unrecorded run from one that capped no pairs.
+_READABLE_SCHEMA_VERSIONS = (2, 3, 4)
 _FIELD_TYPE = "survey"
 _STR_DTYPE = h5py.string_dtype(encoding="utf-8")
 
@@ -325,13 +328,21 @@ class Ordination:
 
 @dataclass
 class AlignmentInfo:
-    """One member of a survey's alignment pool: a label, its NJ tree, and the
-    alignment file it came from."""
+    """One member of a survey's alignment pool: a label, its NJ tree, the
+    alignment file it came from, and what the distance correction did.
+
+    ``correction`` is a :class:`~hifuku.nj.DistanceCorrectionStats`, or None for
+    a record read from a file written before the statistics were kept.  A pair
+    the correction could not invert was capped, and the capped value is neither
+    that pair's distance nor an additive estimate of it, so the count and the
+    distances it sits among are what a reader needs to judge the tree.
+    """
 
     label: str
     nj_tree: object                 # HifukuTree
     alignment_path: str = ""
     alignment_sha256: str = ""
+    correction: object = None       # DistanceCorrectionStats | None
 
 
 @dataclass
@@ -641,6 +652,26 @@ class Survey:
                 g.attrs["alignment_sha256"] = a.alignment_sha256 or ""
                 g.create_dataset("nj_newick", data=a.nj_tree.as_newick(),
                                  dtype=_STR_DTYPE)
+                # What the distance correction did before neighbor joining ran.
+                # A capped pair is neither its own distance nor an additive
+                # estimate of it, so the count, the pairs, and the distances the
+                # cap sits among are recorded for a reader to judge.
+                s = a.correction
+                if s is not None:
+                    k = g.create_group("distance_correction")
+                    k.attrs["model"] = s.model
+                    k.attrs["p_saturating"] = float(s.p_saturating)
+                    k.attrs["n_taxa"] = int(s.n_taxa)
+                    k.attrs["n_pairs"] = int(s.n_pairs)
+                    k.attrs["n_saturated"] = int(s.n_saturated)
+                    k.attrs["cap"] = float(s.cap)
+                    k.attrs["d_median"] = float(s.d_median)
+                    k.attrs["d_p95"] = float(s.d_p95)
+                    k.attrs["d_max"] = float(s.d_max)
+                    k.create_dataset(
+                        "saturated_pairs",
+                        data=np.asarray(s.saturated_pairs, dtype=np.int32)
+                        .reshape(-1, 2))
 
             for ci, chart in enumerate(self.charts):
                 tri = chart.triangle
@@ -750,10 +781,31 @@ class Survey:
                 g = f[f"sequence_alignments/{i}"]
                 nj = read_tree(_s(g["nj_newick"][()]), tt, from_string=True)
                 _set_global_leaf_indices(nj, tt)
+                # Absent from a file written before version 4, where None
+                # distinguishes a run that did not record this from one that
+                # capped no pairs.
+                corr = None
+                if "distance_correction" in g:
+                    from hifuku.nj import DistanceCorrectionStats
+                    k = g["distance_correction"]
+                    corr = DistanceCorrectionStats(
+                        model=_s(k.attrs["model"]),
+                        p_saturating=float(k.attrs["p_saturating"]),
+                        n_taxa=int(k.attrs["n_taxa"]),
+                        n_pairs=int(k.attrs["n_pairs"]),
+                        n_saturated=int(k.attrs["n_saturated"]),
+                        saturated_pairs=np.asarray(k["saturated_pairs"][()],
+                                                   dtype=np.int32)
+                        .reshape(-1, 2),
+                        cap=float(k.attrs["cap"]),
+                        d_median=float(k.attrs["d_median"]),
+                        d_p95=float(k.attrs["d_p95"]),
+                        d_max=float(k.attrs["d_max"]))
                 alignments.append(AlignmentInfo(
                     _s(g.attrs["label"]), nj,
                     _s(g.attrs["alignment_path"]),
-                    _s(g.attrs["alignment_sha256"])))
+                    _s(g.attrs["alignment_sha256"]),
+                    corr))
 
             charts = []
             for ci in range(int(f.attrs["n_charts"])):
@@ -870,7 +922,7 @@ class SurveyRun:
         from hifuku.alignment import load_alignment, peek_seq_type
         from hifuku.anchor_triangle import AnchorTriangle
         from hifuku.cli import _resolve_model
-        from hifuku.nj import nj_tree
+        from hifuku.nj import corrected_distances, nj_tree
         from hifuku.params import ArchiveParams, GpuParams
         from hifuku.taxa import TaxonTable
 
@@ -901,11 +953,15 @@ class SurveyRun:
                 plan.model, peek_seq_type(str(paths[labels[0]])))
 
         with clock.span("prepare/trees"):
+            # The correction reports what it capped, and the survey records it.
+            # ``corrected_distances`` is the one place the matrix is built, so
+            # these statistics describe the matrix the tree came from.
+            corrections = {l: corrected_distances(alns[l])[1] for l in labels}
             njs = {l: nj_tree(alns[l], tt) for l in labels}
 
         with clock.span("prepare/digests"):
             alignments = [AlignmentInfo(l, njs[l], str(paths[l]),
-                                        _sha256(paths[l]))
+                                        _sha256(paths[l]), corrections[l])
                           for l in labels]
 
         # Every triangle before any survey, so a bad chart reports at once.

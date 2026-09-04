@@ -200,8 +200,47 @@ _BRANCH_SCORE_SNAP: float = 1e-14
 # ---- Anchor validation thresholds ----
 # Minimum per-pair B_frac quality (metric-saturation guard) and minimum triangle
 # quality Q (near-collinear-anchor guard).
-B_FRAC_THRESHOLD: float = 0.35
+#
+# B_frac = 2B/(A+C) is what the metric reports about its own resolution, and the
+# floor exists to refuse a pair the metric cannot read.  It is a floor rather
+# than a working threshold: B_frac is written to every survey file as the
+# per-pair "qual" matrix, so a reader judges a marginal pair from the recorded
+# value, and this constant only has to catch the degenerate case.
+#
+# Measured over the 28 pairs of the eight nucleocytoplasmic large DNA virus
+# genes, B_frac runs 0.304 to 0.939 with a median of 0.661, and the distance
+# it corresponds to runs 0.376 to 0.795 against a ceiling of 1.0.  A pair at the
+# bottom of that range is far from saturated, and its distance overlaps the
+# range of pairs well above it.  B_frac also ranks those pairs at Spearman
+# -0.919 against the distance itself, so a high floor rejects pairs for being
+# far apart rather than for being unreadable.  Degenerate pairs read far lower:
+# neighbor-joining trees from 20-site alignments give B_frac near 0.007.
+B_FRAC_THRESHOLD: float = 0.05
 ANCHOR_Q_MIN: float = 0.05
+
+# ---- Distance correction ----
+# The fraction of capped pairs above which a distance matrix should not be
+# trusted as an additive one.
+#
+# Neighbor joining recovers the correct topology from an additive matrix
+# (saitou1987nj), and the model correction is what restores additivity to an
+# observed proportion of differences.  A pair the correction cannot invert is
+# capped at _SATURATED_DIST, which is neither its distance nor an additive
+# estimate of it.
+#
+# One capped pair in a quartet moves one of the three four-point sums off the
+# data.  Two capped pairs in one quartet is worse: both carry the same constant,
+# so two sums agree because the constant equals itself, and the four-point
+# condition reports additivity without consulting the sequences.  A quartet
+# holds six pairs, so a capped fraction f puts
+# 1 - (1-f)^6 - 6f(1-f)^5 of quartets in that state.  This constant is the f at
+# which that reaches one in ten, derived in
+# docs/theory/algebra/saitou1987nj-capped-pair-additivity.py.
+#
+# Below it the capped pairs are recorded in the survey file and the reader
+# judges them; above it the run warns, because the check that would catch the
+# damage is the one the caps defeat.
+SATURATED_PAIR_WARN_FRAC: float = 0.0926
 
 # ---- Offline chart analysis ----
 # Grid resolution for rendered maps and the elevation quantile per cell.

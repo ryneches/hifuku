@@ -141,13 +141,19 @@ def test_an_ordination_without_faithfulness_survives(tmp_path):
 
 # ---- the version -----------------------------------------------------------
 
-def test_save_writes_version_three(tmp_path):
+def test_save_writes_the_current_version(tmp_path):
+    """A writer stamps the version it writes, and reads it back.
+
+    Named for the claim rather than for the number, so that a version bump
+    changes one constant instead of a test name that then lies.
+    """
     import h5py
+    from hifuku.survey_io import _SCHEMA_VERSION
     s = Survey.run(_plan(), device="cpu")
     out = tmp_path / "s.h5"
     s.save(out)
     with h5py.File(out, "r") as f:
-        assert int(f.attrs["schema_version"]) == 3
+        assert int(f.attrs["schema_version"]) == _SCHEMA_VERSION
 
 
 def test_a_version_two_file_loads_with_an_empty_collection(tmp_path):

@@ -41,9 +41,16 @@ DNA fixture topology derivation (stored as DNA_FASTA_4TAX):
 import math
 import textwrap
 import warnings
+from pathlib import Path
 
 import numpy as np
 import pytest
+
+#: Real alignments, for the cases that are about how much a real correction
+#: caps.  A synthetic alignment can be made to cap any fraction, which says
+#: nothing about where the threshold should sit.
+_MARKERS = Path(__file__).resolve().parents[1] / "notebooks" / "data" / \
+    "ncldv_markers"
 
 from hifuku.taxa import TaxonTable
 from hifuku.alignment import load_alignment
@@ -194,17 +201,23 @@ class TestPDistances:
 
 
 class TestJC69Correct:
+    """A correction returns the matrix and the pairs it could not invert.
+
+    It raises nothing and decides nothing.  Whether a capped pair matters is a
+    property of how many there are, which the caller weighs.
+    """
 
     def test_zero_distance(self):
         p = np.zeros((3, 3))
-        d = _jc69_correct(p)
+        d, sat = _jc69_correct(p)
         assert np.allclose(d, 0.0)
+        assert sat == []
 
     def test_known_value(self):
         p = np.array([[0.0, 0.1, 0.1],
                       [0.1, 0.0, 0.1],
                       [0.1, 0.1, 0.0]])
-        d = _jc69_correct(p)
+        d, _sat = _jc69_correct(p)
         expected = -(3.0 / 4.0) * math.log(1.0 - (4.0 / 3.0) * 0.1)
         assert abs(d[0, 1] - expected) < 1e-12
 
@@ -213,18 +226,19 @@ class TestJC69Correct:
         p = np.array([[0.0, 0.8, 0.2],
                       [0.8, 0.0, 0.2],
                       [0.2, 0.2, 0.0]])
-        with warnings.catch_warnings(record=True) as w:
+        with warnings.catch_warnings(record=True) as seen:
             warnings.simplefilter("always")
-            d = _jc69_correct(p)
+            d, sat = _jc69_correct(p)
         assert np.isfinite(d).all()
         assert d[0, 1] == _SATURATED_DIST
-        assert any("JC69" in str(x.message) for x in w)
+        assert sat == [(0, 1)]
+        assert seen == []
 
     def test_symmetric(self):
         p = np.array([[0.0, 0.3, 0.5],
                       [0.3, 0.0, 0.4],
                       [0.5, 0.4, 0.0]])
-        d = _jc69_correct(p)
+        d, _sat = _jc69_correct(p)
         assert np.allclose(d, d.T)
 
 
@@ -232,14 +246,15 @@ class TestKimura83Correct:
 
     def test_zero_distance(self):
         p = np.zeros((3, 3))
-        d = _kimura83_correct(p)
+        d, sat = _kimura83_correct(p)
         assert np.allclose(d, 0.0)
+        assert sat == []
 
     def test_known_value(self):
         p = np.array([[0.0, 0.1, 0.1],
                       [0.1, 0.0, 0.1],
                       [0.1, 0.1, 0.0]])
-        d = _kimura83_correct(p)
+        d, _sat = _kimura83_correct(p)
         expected = -math.log(1.0 - 0.1 - 0.2 * 0.1 * 0.1)
         assert abs(d[0, 1] - expected) < 1e-12
 
@@ -249,18 +264,19 @@ class TestKimura83Correct:
         p = np.array([[0.0, 0.9, 0.2],
                       [0.9, 0.0, 0.2],
                       [0.2, 0.2, 0.0]])
-        with warnings.catch_warnings(record=True) as w:
+        with warnings.catch_warnings(record=True) as seen:
             warnings.simplefilter("always")
-            d = _kimura83_correct(p)
+            d, sat = _kimura83_correct(p)
         assert np.isfinite(d).all()
         assert d[0, 1] == _SATURATED_DIST
-        assert any("Kimura" in str(x.message) for x in w)
+        assert sat == [(0, 1)]
+        assert seen == []
 
     def test_symmetric(self):
         p = np.array([[0.0, 0.3, 0.5],
                       [0.3, 0.0, 0.4],
                       [0.5, 0.4, 0.0]])
-        d = _kimura83_correct(p)
+        d, _sat = _kimura83_correct(p)
         assert np.allclose(d, d.T)
 
 
@@ -453,13 +469,16 @@ class TestNJProtein:
 
 
 class TestNJSaturation:
-    """Saturated pairs produce a warning, not inf/nan; NJ proceeds.
+    """Capped pairs are recorded always, and warned about only when they matter.
 
-    The warning carries its own category, so a caller working with deeply
-    divergent sequences can quiet it without silencing every other
-    ``UserWarning``.  ``pytest.warns`` names that category here, which also
-    means these tests see the warning although the suite's configuration
-    ignores it elsewhere.
+    A capped pair is neither its own distance nor an additive estimate of it,
+    and neighbor joining wants an additive matrix (saitou1987nj).  A few capped
+    pairs is a property of divergent sequences; enough of them that a quartet
+    commonly holds two is a reason to distrust the tree, because two caps carry
+    the same constant and satisfy the four-point condition by themselves.
+
+    ``pytest.warns`` names the category, so these tests see the warning although
+    the suite's configuration ignores it elsewhere.
     """
 
     def test_saturated_dna_no_nan(self, tmp_path):
@@ -469,7 +488,7 @@ class TestNJSaturation:
         p.write_text(fasta)
         tt = TaxonTable()
         aln = load_alignment(p, tt)
-        with pytest.warns(SaturatedDistanceWarning, match="JC69"):
+        with pytest.warns(SaturatedDistanceWarning, match="jukes_cantor_1969"):
             tree = nj_tree(aln, tt)
         assert tree is not None
         assert np.isfinite(tree.edge_len[~np.isnan(tree.edge_len)]).all()
@@ -484,7 +503,7 @@ class TestNJSaturation:
         p.write_text(fasta)
         tt = TaxonTable()
         aln = load_alignment(p, tt)
-        with pytest.warns(SaturatedDistanceWarning, match="Kimura 1983"):
+        with pytest.warns(SaturatedDistanceWarning, match="kimura_1983"):
             tree = nj_tree(aln, tt)
         assert tree is not None
         assert np.isfinite(tree.edge_len[~np.isnan(tree.edge_len)]).all()
@@ -503,6 +522,78 @@ class TestNJSaturation:
             nj_tree(aln, tt)
         assert [w for w in seen
                 if issubclass(w.category, SaturatedDistanceWarning)] == []
+
+    def test_a_few_capped_pairs_are_recorded_without_a_warning(self):
+        """Below the threshold the caps are data for the reader, not an alarm.
+
+        Real divergent alignments cap some pairs as a matter of course.  The
+        run records them and says nothing, because a warning that fires on
+        ordinary data teaches a reader to ignore it.
+        """
+        from hifuku.constants import SATURATED_PAIR_WARN_FRAC
+        from hifuku.nj import corrected_distances
+
+        if not (_MARKERS / "pATPase-polinto.faa").exists():
+            pytest.skip("NCLDV alignments absent")
+        tt = TaxonTable()
+        aln = load_alignment(str(_MARKERS / "pATPase-polinto.faa"), tt)
+        _d, stats = corrected_distances(aln)
+        assert 0 < stats.n_saturated
+        assert stats.saturated_fraction < SATURATED_PAIR_WARN_FRAC
+        with warnings.catch_warnings(record=True) as seen:
+            warnings.simplefilter("always")
+            nj_tree(aln, tt)
+        assert [w for w in seen
+                if issubclass(w.category, SaturatedDistanceWarning)] == []
+
+    def test_enough_capped_pairs_warns(self):
+        """Past the threshold the four-point condition answers itself."""
+        from hifuku.constants import SATURATED_PAIR_WARN_FRAC
+        from hifuku.nj import corrected_distances
+
+        if not (_MARKERS / "primase.faa").exists():
+            pytest.skip("NCLDV alignments absent")
+        tt = TaxonTable()
+        aln = load_alignment(str(_MARKERS / "primase.faa"), tt)
+        _d, stats = corrected_distances(aln)
+        assert stats.saturated_fraction > SATURATED_PAIR_WARN_FRAC
+        with pytest.warns(SaturatedDistanceWarning, match="four-point"):
+            nj_tree(aln, tt)
+
+
+class TestDistanceCorrectionStats:
+    """What the correction reports about itself."""
+
+    def test_it_counts_every_pair_of_the_matrix(self, tmp_path):
+        from hifuku.nj import corrected_distances
+        fasta = "".join(f">t{i}\n" + "ACGT" * 5 + "\n" for i in range(6))
+        p = tmp_path / "aln.fasta"
+        p.write_text(fasta)
+        tt = TaxonTable()
+        _d, s = corrected_distances(load_alignment(p, tt))
+        assert s.n_taxa == 6
+        assert s.n_pairs == 15
+        assert s.n_saturated == 0
+        assert s.saturated_pairs.shape == (0, 2)
+        assert s.saturated_fraction == 0.0
+        assert s.quartets_with_two_caps == 0.0
+
+    def test_it_names_the_model_and_where_it_stops_inverting(self, tmp_path):
+        from hifuku.nj import corrected_distances
+        fasta = "".join(f">t{i}\n" + "ACGT" * 5 + "\n" for i in range(4))
+        p = tmp_path / "aln.fasta"
+        p.write_text(fasta)
+        tt = TaxonTable()
+        _d, s = corrected_distances(load_alignment(p, tt))
+        assert s.model == "jukes_cantor_1969"
+        assert s.p_saturating == pytest.approx(0.75)
+
+    def test_the_protein_threshold_is_the_root_of_the_kimura_term(self):
+        """1 - p - p**2/5 = 0 at p = (3 sqrt(5) - 5) / 2."""
+        from hifuku.nj import _KIMURA_P_SATURATING
+        p = _KIMURA_P_SATURATING
+        assert 1.0 - p - 0.2 * p * p == pytest.approx(0.0, abs=1e-12)
+        assert p == pytest.approx(0.8541019662496846)
 
     def test_too_few_taxa_raises(self, tmp_path):
         fasta = ">A\nACGT\n>B\nACGA\n"

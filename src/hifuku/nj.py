@@ -41,13 +41,18 @@ from __future__ import annotations
 
 import math
 import warnings
+from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 import numpy as np
 
-from hifuku.constants import _SATURATED_DIST
+from hifuku.constants import _SATURATED_DIST, SATURATED_PAIR_WARN_FRAC
 from hifuku.taxa import TaxonTable
 from hifuku.tree_io import HifukuTree, read_tree
+
+#: The observed proportion of differences at which the Kimura (1983)
+#: correction stops inverting, the positive root of 1 - p - p**2/5.
+_KIMURA_P_SATURATING: float = (3.0 * math.sqrt(5.0) - 5.0) / 2.0
 
 
 class SaturatedDistanceWarning(UserWarning):
@@ -59,17 +64,24 @@ class SaturatedDistanceWarning(UserWarning):
     is finite and neighbor joining proceeds, but it is a floor on that pair's
     divergence rather than a measurement of it.
 
-    A category of its own, because a caller has to be able to answer this
-    warning without silencing every other ``UserWarning`` the run might raise.
-    A caller who knows an alignment holds such pairs wants to quiet this one
-    warning alone.
+    Raised only when the capped pairs are numerous enough that the tree should
+    not be trusted, which is when a quartet commonly holds two of them.  Two
+    capped pairs in a quartet carry the same constant, so two of the three
+    four-point sums agree because the constant equals itself, and the condition
+    neighbor joining relies on is met without consulting the sequences.
+    ``SATURATED_PAIR_WARN_FRAC`` fixes where that begins.
+
+    Below that fraction the capped pairs are recorded rather than announced:
+    ``DistanceCorrectionStats`` carries them, and a survey writes them to its
+    file, so a reader judges the tree from the record.  A handful of capped
+    pairs is a property of divergent data rather than a fault in the run.
 
     This is saturation of the sequence distance, and it says nothing about
     whether the tree metric has lost resolution.  The metric reports that
     separately as ``B_frac``, the fraction of split length two trees hold in
-    common, which chart selection rejects an anchor pair below.  A marker whose
-    alignment carries saturated pairs can still give a tree the metric reads
-    with room to spare, and the two readings have to be quoted separately.
+    common.  A gene whose alignment carries saturated pairs can still give a
+    tree the metric reads with room to spare, and the two are quoted
+    separately.
     """
 
 if TYPE_CHECKING:
@@ -133,9 +145,13 @@ def _p_distances(alignment: "Alignment") -> np.ndarray:
 # ---------------------------------------------------------------------------
 # Distance corrections
 
-def _jc69_correct(p_dist: np.ndarray) -> np.ndarray:
+def _jc69_correct(p_dist: np.ndarray) -> tuple[np.ndarray, list]:
     """
     Apply the Jukes-Cantor (1969) DNA distance correction.
+
+    Returns the matrix and the list of pairs the correction could not invert,
+    which the caller records and judges.  A correction reports what it did and
+    decides nothing.
 
     d = -(3/4) * ln(1 - (4/3) * p)
 
@@ -156,19 +172,16 @@ def _jc69_correct(p_dist: np.ndarray) -> np.ndarray:
                 v = -(3.0 / 4.0) * math.log(1.0 - (4.0 / 3.0) * p)
                 d[i, j] = d[j, i] = v
 
-    if sat:
-        warnings.warn(
-            f"JC69: {len(sat)} pair(s) saturated (p >= 3/4); "
-            f"capped at {_SATURATED_DIST}. First pairs: {sat[:3]}",
-            SaturatedDistanceWarning,
-            stacklevel=3,
-        )
-    return d
+    return d, sat
 
 
-def _kimura83_correct(p_dist: np.ndarray) -> np.ndarray:
+def _kimura83_correct(p_dist: np.ndarray) -> tuple[np.ndarray, list]:
     """
     Apply the Kimura (1983) protein distance correction.
+
+    Returns the matrix and the list of pairs the correction could not invert,
+    which the caller records and judges.  A correction reports what it did and
+    decides nothing.
 
     d = -ln(1 - p - 0.2 * p^2)
 
@@ -189,14 +202,122 @@ def _kimura83_correct(p_dist: np.ndarray) -> np.ndarray:
             else:
                 d[i, j] = d[j, i] = -math.log(arg)
 
-    if sat:
-        warnings.warn(
-            f"Kimura 1983: {len(sat)} pair(s) saturated; "
-            f"capped at {_SATURATED_DIST}. First pairs: {sat[:3]}",
-            SaturatedDistanceWarning,
-            stacklevel=3,
-        )
-    return d
+    return d, sat
+
+
+@dataclass(frozen=True)
+class DistanceCorrectionStats:
+    """What the distance correction did to one alignment.
+
+    Neighbor joining recovers a topology from an additive matrix
+    (saitou1987nj), and the correction is what restores additivity to an
+    observed proportion of differences.  A pair the correction cannot invert is
+    capped, and the capped value is neither that pair's distance nor an additive
+    estimate of it.  How many pairs that happened to, and how far the cap sits
+    above the distances it sits among, are what a reader needs to judge the tree
+    that came out.
+
+    Attributes
+    ----------
+    model : str
+        The correction applied, ``"jukes_cantor_1969"`` or ``"kimura_1983"``.
+    p_saturating : float
+        The observed proportion of differences at which the correction stops
+        inverting.  3/4 for Jukes-Cantor, ``(3 sqrt(5) - 5) / 2`` for Kimura.
+    n_taxa, n_pairs : int
+        The size of the matrix and the count of pairs in its upper triangle.
+    n_saturated : int
+        Pairs capped at ``_SATURATED_DIST``.
+    saturated_pairs : np.ndarray
+        ``(n_saturated, 2)`` int32 local taxon indices, in upper-triangle order.
+    cap : float
+        The value a capped pair received.
+    d_median, d_p95, d_max : float
+        The corrected distances the correction could invert.  The cap is read
+        against these: a cap far above ``d_max`` puts a capped pair outside the
+        range of everything measured, and a cap close to it does not.
+    """
+
+    model: str
+    p_saturating: float
+    n_taxa: int
+    n_pairs: int
+    n_saturated: int
+    saturated_pairs: np.ndarray
+    cap: float
+    d_median: float
+    d_p95: float
+    d_max: float
+
+    @property
+    def saturated_fraction(self) -> float:
+        """Capped pairs over all pairs."""
+        return self.n_saturated / self.n_pairs if self.n_pairs else 0.0
+
+    @property
+    def quartets_with_two_caps(self) -> float:
+        """The share of quartets holding two or more capped pairs.
+
+        A quartet holds six pairs, so with the capped pairs spread evenly this
+        is ``1 - (1-f)^6 - 6 f (1-f)^5``.  Two caps in one quartet carry the
+        same constant, so two of the three four-point sums agree because the
+        constant equals itself and the condition reports additivity without
+        consulting the sequences.
+
+        Ref: saitou1987nj (the four-point condition).
+        """
+        f = self.saturated_fraction
+        return 1.0 - (1.0 - f) ** 6 - 6.0 * f * (1.0 - f) ** 5
+
+
+def corrected_distances(
+    alignment: "Alignment",
+) -> tuple[np.ndarray, DistanceCorrectionStats]:
+    """The corrected pairwise distance matrix, and what the correction did.
+
+    The model follows the sequence type: Jukes-Cantor (1969) for DNA and
+    Kimura (1983) for protein.  Both turn an observed proportion of differing
+    sites into an additive distance, and both stop inverting once that
+    proportion passes a threshold the formula fixes.
+
+    This is the one place the distances are built, so ``nj_tree`` and a caller
+    recording the statistics read the same numbers.
+
+    Ref: jukes1969, kimura1983 (the corrections), saitou1987nj (what neighbor
+    joining asks of the matrix).
+    """
+    p_dist = _p_distances(alignment)
+    if alignment.seq_type == "DNA":
+        d_corr, sat = _jc69_correct(p_dist)
+        model, p_sat = "jukes_cantor_1969", 0.75
+    else:
+        d_corr, sat = _kimura83_correct(p_dist)
+        model, p_sat = "kimura_1983", _KIMURA_P_SATURATING
+
+    n = d_corr.shape[0]
+    upper = np.triu_indices(n, 1)
+    vals = d_corr[upper]
+    invertible = vals[vals < _SATURATED_DIST]
+    if invertible.size == 0:
+        median = p95 = dmax = float("nan")
+    else:
+        median = float(np.median(invertible))
+        p95 = float(np.percentile(invertible, 95))
+        dmax = float(invertible.max())
+
+    stats = DistanceCorrectionStats(
+        model=model,
+        p_saturating=float(p_sat),
+        n_taxa=int(n),
+        n_pairs=int(n * (n - 1) // 2),
+        n_saturated=len(sat),
+        saturated_pairs=np.array(sat, dtype=np.int32).reshape(-1, 2),
+        cap=float(_SATURATED_DIST),
+        d_median=median,
+        d_p95=p95,
+        d_max=dmax,
+    )
+    return d_corr, stats
 
 
 # ---------------------------------------------------------------------------
@@ -368,11 +489,25 @@ def nj_tree(alignment: "Alignment", taxon_table: TaxonTable) -> HifukuTree:
         )
 
     # Build the corrected pairwise distance matrix.
-    p_dist = _p_distances(alignment)
-    if alignment.seq_type == "DNA":
-        d_corr = _jc69_correct(p_dist)
-    else:
-        d_corr = _kimura83_correct(p_dist)
+    d_corr, stats = corrected_distances(alignment)
+    if stats.saturated_fraction > SATURATED_PAIR_WARN_FRAC:
+        if math.isnan(stats.d_median):
+            against = "and no pair was near enough for it to invert at all"
+        else:
+            against = (f"against a median of {stats.d_median:.2f} over the "
+                       f"pairs it could invert")
+        warnings.warn(
+            f"{stats.model}: {stats.n_saturated} of {stats.n_pairs} pairs "
+            f"({stats.saturated_fraction:.1%}) are too divergent for the "
+            f"correction to invert and are capped at {stats.cap}, {against}. "
+            f"About {stats.quartets_with_two_caps:.0%} of quartets then hold "
+            f"two capped pairs, which carry the same value, so the four-point "
+            f"condition neighbor joining relies on is met by that value rather "
+            f"than by the sequences. Read this tree as one whose topology is "
+            f"not supported by the data on that fraction of its quartets.",
+            SaturatedDistanceWarning,
+            stacklevel=2,
+        )
 
     # Run neighbor joining and parse the newick into a temporary local
     # TaxonTable, so that pruned taxa never reach the global namespace.
