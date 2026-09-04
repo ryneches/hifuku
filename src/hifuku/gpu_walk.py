@@ -50,7 +50,6 @@ from hifuku.chain_tree import (
     _normal_float,
     branch_scale_device_2d,
     branch_slide_device_2d,
-    fill_clade_value_device,
     init_chain_trees_2d,
     nni_device_2d,
     _mark_pruned_subtree_device,
@@ -91,7 +90,7 @@ from hifuku.gpu_archive import (
 )
 from hifuku.metric import (
     normalized_s_sq_device,
-    branch_score_parts_device,
+    masked_parts_device,
 )
 from hifuku.pruning import log_likelihood
 from hifuku.tree_io import HifukuTree
@@ -431,14 +430,16 @@ def _compile_kernels(n_states: int):
         d_ref_hashes_1, d_ref_lengths_1,
         d_ref_hashes_2, d_ref_lengths_2,
         d_ref_hashes_3, d_ref_lengths_3,
+        d_leaf_value_1, d_leaf_value_2, d_leaf_value_3,
         partials, P_mat, scratch, scratch_log_scale,
-        leaf_global_idx, clade_value, graft_below, dfs_nd, dfs_ph,
+        leaf_global_idx, clade_value, run_len, graft_below, dfs_nd, dfs_ph,
         model_U, model_eigvals, model_inv_sqrt_pi, model_sqrt_pi, freqs, weights,
         d_A_inv, d_Mbary_inv, d_rhs_off, d_P3,
         C1_ref, C2_ref, C3_ref,
         metric_w,
         out_niche, out_fit, out_z, out_state,
-        K, n_leaves, n_nodes, n_internal, n_patterns, n_ref,
+        K, n_leaves, n_nodes, n_internal, n_patterns,
+        n_ref1, n_ref2, n_ref3, n_shared1, n_shared2, n_shared3,
         sigma_slide, scale_width,
         grid_lo, grid_cell, n_grid, sink_niche, empty_fit, logl_floor,
     ):
@@ -458,17 +459,6 @@ def _compile_kernels(n_states: int):
         # changed every edge and every matrix has to be built again.  Thread 0
         # sets it; the whole block reads it.
         sn_changed = cuda.shared.array(1, numba.int32)
-        # The shared-split count against each of the three anchors.  Every
-        # thread adds its own share into one counter apiece.  A count is a small
-        # integer and the order of the additions does not change it, so an
-        # atomic add reaches the total in one pass.  A tree reduction over the
-        # block costs seven more barriers and measures slower.
-        scount = cuda.shared.array(3, numba.int32)
-        # Each thread's share of A and of B against the three anchors.  These
-        # are sums of floating-point terms, so they are added in thread order
-        # rather than by atomic, which would let the rounding depend on the
-        # order the threads happen to arrive in and make a run irreproducible.
-        sparts = cuda.shared.array((4, _CUDA_BLOCK_SIZE), numba.float64)
         # The nodes whose parent edge the move rewrote.  Thread 0 fills these
         # and the whole block rebuilds their transition matrices.  A slot of -1
         # names no node.
@@ -501,9 +491,6 @@ def _compile_kernels(n_states: int):
         for step in range(K):
             if ti == 0:
                 sn_changed[0] = numba.int32(_N_CHANGED_EDGES)
-                scount[0] = numba.int32(0)
-                scount[1] = numba.int32(0)
-                scount[2] = numba.int32(0)
                 for _slot in range(_N_CHANGED_EDGES):
                     schanged[_slot] = numba.int32(-1)
                 u_move = _uniform_float(rng_state, m)
@@ -579,61 +566,40 @@ def _compile_kernels(n_states: int):
                     sn_changed[0] = numba.int32(-1)
 
 
-                # A node's clade value combines the two below it, so the fill
-                # runs in the order the tree fixes and stays on thread 0.
-                fill_clade_value_device(
-                    m, node_order, numba.int32(n_leaves), numba.int32(n_nodes),
-                    leaf_global_idx, clade_value,
+                # Each anchor covers a different subset of the walking tree's
+                # taxa, so each is read on its own restricted tree.  One sweep
+                # per anchor fills the clade values and run lengths for that
+                # subset, and its parts are read out before the next sweep
+                # overwrites the buffers.  A is per anchor for the same reason:
+                # restricting the walking tree three ways gives three different
+                # split-length vectors.
+                A1_c, B1_c, sh1, _ns1 = masked_parts_device(
+                    m, node_order, parent, left_child, right_child, edge_len,
+                    d_leaf_value_1, clade_value, run_len,
+                    d_ref_hashes_1, d_ref_lengths_1, numba.int32(n_ref1),
+                    numba.int32(n_leaves), numba.int32(n_nodes),
                 )
-            cuda.syncthreads()
-
-            # Every edge keys its own split, so the lookups run across the block.
-            # Each thread reads the parts of the edges it took, and the parts
-            # add up in shared memory.
-            a_part, b1_part, b2_part, b3_part, c1, c2, c3 = \
-                branch_score_parts_device(
-                    ti, n_threads, m, left_child, right_child, edge_len,
-                    numba.int32(n_nodes), clade_value,
-                    d_ref_hashes_1, d_ref_lengths_1,
-                    d_ref_hashes_2, d_ref_lengths_2,
-                    d_ref_hashes_3, d_ref_lengths_3,
-                    numba.int32(n_ref),
+                A2_c, B2_c, sh2, _ns2 = masked_parts_device(
+                    m, node_order, parent, left_child, right_child, edge_len,
+                    d_leaf_value_2, clade_value, run_len,
+                    d_ref_hashes_2, d_ref_lengths_2, numba.int32(n_ref2),
+                    numba.int32(n_leaves), numba.int32(n_nodes),
                 )
-            sparts[0, ti] = a_part
-            sparts[1, ti] = b1_part
-            sparts[2, ti] = b2_part
-            sparts[3, ti] = b3_part
-            cuda.atomic.add(scount, 0, c1)
-            cuda.atomic.add(scount, 1, c2)
-            cuda.atomic.add(scount, 2, c3)
-            cuda.syncthreads()
-
-            if ti == 0:
-                # A count is an integer, so the atomic above reaches the total
-                # whatever order the threads arrive in.  A sum of floating-point
-                # parts does depend on that order, so thread 0 adds them in
-                # thread order and every run reaches the same number.
-                A_c = numba.float64(0.0)
-                B1_c = numba.float64(0.0)
-                B2_c = numba.float64(0.0)
-                B3_c = numba.float64(0.0)
-                for _t in range(_CUDA_BLOCK_SIZE):
-                    A_c += sparts[0, _t]
-                    B1_c += sparts[1, _t]
-                    B2_c += sparts[2, _t]
-                    B3_c += sparts[3, _t]
-                sh1 = scount[0]
-                sh2 = scount[1]
-                sh3 = scount[2]
+                A3_c, B3_c, sh3, _ns3 = masked_parts_device(
+                    m, node_order, parent, left_child, right_child, edge_len,
+                    d_leaf_value_3, clade_value, run_len,
+                    d_ref_hashes_3, d_ref_lengths_3, numba.int32(n_ref3),
+                    numba.int32(n_leaves), numba.int32(n_nodes),
+                )
                 s1_sq = normalized_s_sq_device(
-                    A_c, B1_c, numba.float64(C1_ref),
-                    sh1, numba.int32(n_leaves), metric_w)
+                    A1_c, B1_c, numba.float64(C1_ref),
+                    sh1, numba.int32(n_shared1), metric_w)
                 s2_sq = normalized_s_sq_device(
-                    A_c, B2_c, numba.float64(C2_ref),
-                    sh2, numba.int32(n_leaves), metric_w)
+                    A2_c, B2_c, numba.float64(C2_ref),
+                    sh2, numba.int32(n_shared2), metric_w)
                 s3_sq = normalized_s_sq_device(
-                    A_c, B3_c, numba.float64(C3_ref),
-                    sh3, numba.int32(n_leaves), metric_w)
+                    A3_c, B3_c, numba.float64(C3_ref),
+                    sh3, numba.int32(n_shared3), metric_w)
                 lam1, lam2, z = _barycentric_device(
                     s1_sq, s2_sq, s3_sq, d_A_inv, d_Mbary_inv, d_rhs_off, d_P3,
                 )
@@ -703,14 +669,16 @@ def _compile_kernels(n_states: int):
         d_ref_hashes_1, d_ref_lengths_1,
         d_ref_hashes_2, d_ref_lengths_2,
         d_ref_hashes_3, d_ref_lengths_3,
-        leaf_global_idx, clade_value, graft_below, dfs_nd, dfs_ph,
+        d_leaf_value_1, d_leaf_value_2, d_leaf_value_3,
+        leaf_global_idx, clade_value, run_len, graft_below, dfs_nd, dfs_ph,
         partials, P_mat, scratch, scratch_log_scale,
         model_U, model_eigvals, model_inv_sqrt_pi, model_sqrt_pi, freqs, weights,
         d_A_inv, d_Mbary_inv, d_rhs_off, d_P3,
         C1_ref, C2_ref, C3_ref,
         metric_w,
         out_fit, out_niche,
-        n_leaves, n_nodes, n_internal, n_patterns, n_ref,
+        n_leaves, n_nodes, n_internal, n_patterns,
+        n_ref1, n_ref2, n_ref3, n_shared1, n_shared2, n_shared3,
         grid_lo, grid_cell, n_grid, sink_niche,
     ):
         """Unflatten a niche's state and evaluate its log-likelihood and niche,
@@ -763,29 +731,36 @@ def _compile_kernels(n_states: int):
             s_red //= numba.int32(2)
         if ti == 0:
             out_fit[m] = numba.float32(shmem[0])
-            fill_clade_value_device(
-                m, node_order, numba.int32(n_leaves), numba.int32(n_nodes),
-                leaf_global_idx, clade_value,
+            # One sweep per anchor, each on the taxa that anchor shares with the
+            # walking tree.  The three read different restricted trees, so each
+            # carries its own A as well as its own B.
+            A1_c, B1_c, sh1, _ns1 = masked_parts_device(
+                m, node_order, parent, left_child, right_child, edge_len,
+                d_leaf_value_1, clade_value, run_len,
+                d_ref_hashes_1, d_ref_lengths_1, numba.int32(n_ref1),
+                numba.int32(n_leaves), numba.int32(n_nodes),
             )
-            # One thread reads the whole tree, which is what a stride of one
-            # over one thread does.
-            A_c, B1_c, B2_c, B3_c, sh1, sh2, sh3 = branch_score_parts_device(
-                numba.int32(0), numba.int32(1), m, left_child, right_child,
-                edge_len, numba.int32(n_nodes), clade_value,
-                d_ref_hashes_1, d_ref_lengths_1,
-                d_ref_hashes_2, d_ref_lengths_2,
-                d_ref_hashes_3, d_ref_lengths_3,
-                numba.int32(n_ref),
+            A2_c, B2_c, sh2, _ns2 = masked_parts_device(
+                m, node_order, parent, left_child, right_child, edge_len,
+                d_leaf_value_2, clade_value, run_len,
+                d_ref_hashes_2, d_ref_lengths_2, numba.int32(n_ref2),
+                numba.int32(n_leaves), numba.int32(n_nodes),
+            )
+            A3_c, B3_c, sh3, _ns3 = masked_parts_device(
+                m, node_order, parent, left_child, right_child, edge_len,
+                d_leaf_value_3, clade_value, run_len,
+                d_ref_hashes_3, d_ref_lengths_3, numba.int32(n_ref3),
+                numba.int32(n_leaves), numba.int32(n_nodes),
             )
             s1_sq = normalized_s_sq_device(
-                A_c, B1_c, numba.float64(C1_ref),
-                sh1, numba.int32(n_leaves), metric_w)
+                A1_c, B1_c, numba.float64(C1_ref),
+                sh1, numba.int32(n_shared1), metric_w)
             s2_sq = normalized_s_sq_device(
-                A_c, B2_c, numba.float64(C2_ref),
-                sh2, numba.int32(n_leaves), metric_w)
+                A2_c, B2_c, numba.float64(C2_ref),
+                sh2, numba.int32(n_shared2), metric_w)
             s3_sq = normalized_s_sq_device(
-                A_c, B3_c, numba.float64(C3_ref),
-                sh3, numba.int32(n_leaves), metric_w)
+                A3_c, B3_c, numba.float64(C3_ref),
+                sh3, numba.int32(n_shared3), metric_w)
             lam1, lam2, z = _barycentric_device(
                 s1_sq, s2_sq, s3_sq, d_A_inv, d_Mbary_inv, d_rhs_off, d_P3,
             )
@@ -949,12 +924,15 @@ def evaluate_gpu(trees, r1, r2, r3, alignment, model, triangle, taxon_table,
         _set_global_leaf_indices(t, taxon_table)
     M = len(trees)
 
-    canon = _canon_leaf_names(r1, taxon_table)
-    cr1, cr2, cr3 = (_relabel_to(t, canon, taxon_table) for t in (r1, r2, r3))
+    # The leaf order comes from a tree being evaluated, not from an anchor: the
+    # alignment is read in that order, and an anchor need not carry the same
+    # taxa.  The anchors keep their own order and enter only as reference
+    # tables, which key on global taxon indices.
+    canon = _canon_leaf_names(trees[0], taxon_table)
     ctrees = [_relabel_to(t, canon, taxon_table) for t in trees]
 
     ct = init_chain_trees_2d(
-        ctrees, anchor_ref1=cr1, anchor_ref2=cr2, anchor_ref3=cr3,
+        ctrees, anchor_ref1=r1, anchor_ref2=r2, anchor_ref3=r3,
         global_seed=0, alignment=alignment, model=model,
     )
     n_nodes = ct.n_nodes
@@ -965,7 +943,6 @@ def evaluate_gpu(trees, r1, r2, r3, alignment, model, triangle, taxon_table,
     n_off, n_side, grid_lo, sink = _device_grid(cell, origin, extent)
     tm = triangle.tree_metric
     metric_w = np.float64(tm.w)
-    n_ref = int(ct.n_ref)
 
     eval_kernel = _eval_kernel_for(model.n_states)
     d_model_U = cuda.to_device(model.U.astype(np.float64))
@@ -996,7 +973,9 @@ def evaluate_gpu(trees, r1, r2, r3, alignment, model, triangle, taxon_table,
         ct.d_ref_hashes_1, ct.d_ref_lengths_1,
         ct.d_ref_hashes_2, ct.d_ref_lengths_2,
         ct.d_ref_hashes_3, ct.d_ref_lengths_3,
-        ct.leaf_global_idx, ct.clade_value, ct.graft_below, ct.dfs_nd, ct.dfs_ph,
+        ct.d_leaf_value_1, ct.d_leaf_value_2, ct.d_leaf_value_3,
+        ct.leaf_global_idx, ct.clade_value, ct.run_len,
+        ct.graft_below, ct.dfs_nd, ct.dfs_ph,
         ct.partials, ct.P_mat, ct.scratch, ct.scratch_log_scale,
         d_model_U, d_model_eigvals, d_model_inv_sqrt_pi, d_model_sqrt_pi,
         d_freqs, d_weights,
@@ -1006,7 +985,9 @@ def evaluate_gpu(trees, r1, r2, r3, alignment, model, triangle, taxon_table,
         metric_w,
         d_fit, d_niche,
         np.int32(n_leaves), np.int32(n_nodes), np.int32(n_internal),
-        np.int32(n_patterns), np.int32(n_ref),
+        np.int32(n_patterns),
+        np.int32(ct.n_ref1), np.int32(ct.n_ref2), np.int32(ct.n_ref3),
+        np.int32(ct.n_shared1), np.int32(ct.n_shared2), np.int32(ct.n_shared3),
         np.float64(grid_lo), np.float64(cell), np.int32(n_side), np.int32(sink),
     )
     cuda.synchronize()

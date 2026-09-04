@@ -69,6 +69,49 @@ def cv_from_scalars(A: float, B: float, C: float) -> float:
     return math.sqrt(sq)
 
 
+def pair_is_measurable(t1: HifukuTree, t2: HifukuTree) -> bool:
+    """Whether a distance between these two trees is defined.
+
+    Two trees over one taxon set read the same splits with no restriction, so
+    the distance is exact and no floor applies however few taxa they carry.
+    Two trees over different sets are read on the taxa they share, and a
+    restriction to fewer than ``METRIC_MIN_SHARED_TAXA`` of them leaves too
+    little topology for the distance to mean anything.
+
+    This is the one definition of the condition.  ``_shared_parts`` returns
+    ``None`` exactly when this returns ``False``, and both engines refuse such a
+    combination when they prepare a survey rather than meeting it as a NaN part
+    way through one.
+    """
+    set1 = set(t1.leaf_labels)
+    set2 = set(t2.leaf_labels)
+    if set1 == set2:
+        return True
+    return len(set1 & set2) >= METRIC_MIN_SHARED_TAXA
+
+
+def require_measurable_anchors(walk_tree: HifukuTree, anchors) -> None:
+    """Raise when the chart cannot measure ``walk_tree`` against an anchor.
+
+    A walker only ever changes its topology and its branch lengths, never which
+    taxa it holds, so whether a distance is defined is fixed once the chart and
+    the surveyed gene are chosen.  Both backends call this while they prepare,
+    so neither reaches the undefined path and the two agree by construction
+    rather than by matching two error paths.
+
+    Ref: kuhner1994branch (the branch score over a shared taxon set).
+    """
+    for k, anchor in enumerate(anchors, 1):
+        if pair_is_measurable(walk_tree, anchor):
+            continue
+        shared = len(set(walk_tree.leaf_labels) & set(anchor.leaf_labels))
+        raise ValueError(
+            f"anchor {k} shares {shared} taxa with the surveyed gene, below "
+            f"the {METRIC_MIN_SHARED_TAXA} a distance needs; the chart cannot "
+            "measure this gene against this anchor"
+        )
+
+
 def _shared_parts(t1: HifukuTree, t2: HifukuTree):
     """Branch-score pieces over the taxa the two trees share.
 
@@ -94,7 +137,7 @@ def _shared_parts(t1: HifukuTree, t2: HifukuTree):
 
     shared = set1 & set2
     n_shared = len(shared)
-    if n_shared < METRIC_MIN_SHARED_TAXA:
+    if not pair_is_measurable(t1, t2):
         return None
     keep = sorted(shared)
     return _parts_of(t1.restrict(keep), t2.restrict(keep), n_shared)

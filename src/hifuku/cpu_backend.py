@@ -30,6 +30,7 @@ from hifuku.archive import (
 )
 from hifuku.backend import Capabilities, RunContext, Stats
 from hifuku.constants import ARCHIVE_BATCH
+from hifuku.metric.branch_score import require_measurable_anchors
 from hifuku.pruning import log_likelihood
 
 _CPU_DEFAULTS = {
@@ -84,7 +85,17 @@ class CpuBackend:
                                  can_read_trees=True)
 
     def prepare(self, ctx: RunContext, params) -> CpuHandle:
-        """Allocate the archive and the generator.  This does no survey work."""
+        """Allocate the archive and the generator.  This does no survey work.
+
+        Refuses a chart that cannot measure the surveyed gene.  A walker holds
+        the gene's taxa for the whole survey, so an anchor sharing too few of
+        them yields an undefined distance for every candidate rather than for
+        some of them.  The device backend refuses the same combination in its
+        own ``prepare``, so neither engine reaches the undefined path.
+        """
+        if not ctx.start_trees:
+            raise ValueError("a survey needs at least one start tree to seed")
+        require_measurable_anchors(ctx.start_trees[0], ctx.anchors)
         archive = EliteArchive(cell=params.cell, origin=params.origin,
                                anchors=ctx.triangle,
                                taxon_table=ctx.taxon_table,

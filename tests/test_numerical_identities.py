@@ -21,7 +21,6 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from hifuku.metric import CBSMetric
 from hifuku.pruning import log_likelihood
 from hifuku.substitution import jc69, jtt, lg, wag
 from hifuku.taxa import TaxonTable
@@ -102,83 +101,10 @@ class TestZeroLengthBranch:
         assert np.isfinite(value), f"log-likelihood is {value}"
 
 
-# ---------------------------------------------------------------------------
-# Metric axioms
-
-
-def _make_tree(newick: str, tt: TaxonTable):
-    local = TaxonTable()
-    tree = read_tree(newick, local, from_string=True)
-    for label in tree.leaf_labels:
-        tt.require(label)
-    idx = np.full(tree.n_nodes, -1, dtype=np.int32)
-    for i in range(tree.n_leaves):
-        idx[i] = tt.index_of(tree.names[i])
-    tree.global_leaf_indices = idx
-    return tree
-
-
-@pytest.fixture
-def four_trees():
-    tt = TaxonTable()
-    return [
-        _make_tree("((A:0.1,B:0.1):0.05,(C:0.1,D:0.1):0.05);", tt),
-        _make_tree("((A:0.2,C:0.3):0.05,(B:0.1,D:0.4):0.05);", tt),
-        _make_tree("((A:0.9,D:0.1):0.25,(B:0.7,C:0.2):0.15);", tt),
-        _make_tree("((A:0.4,B:0.6):0.30,(C:0.5,D:0.1):0.20);", tt),
-    ]
-
-
-@pytest.mark.parametrize("w", [0.0, 0.5, 1.0])
-class TestMetricAxioms:
-    """The tree metric is a metric."""
-
-    def test_symmetric(self, four_trees, w):
-        m = CBSMetric(w=w)
-        for a in four_trees:
-            for b in four_trees:
-                assert m(a, b)[0] == pytest.approx(m(b, a)[0], abs=0.0)
-
-    def test_triangle_inequality(self, four_trees, w):
-        m = CBSMetric(w=w)
-        for a in four_trees:
-            for b in four_trees:
-                for c in four_trees:
-                    assert m(a, c)[0] <= m(a, b)[0] + m(b, c)[0] + 1e-9
-
-    def test_distance_to_self_is_zero(self, four_trees, w):
-        m = CBSMetric(w=w)
-        for t in four_trees:
-            assert m(t, t)[0] == 0.0
-
-
-def _caterpillar(n_taxa: int, seed: int):
-    """A caterpillar on ``n_taxa`` tips with varied branch lengths."""
-    rng = np.random.default_rng(seed)
-    newick = "(T0:%.6f,T1:%.6f)" % (rng.uniform(0.05, 2), rng.uniform(0.05, 2))
-    for i in range(2, n_taxa):
-        newick = "(%s:%.6f,T%d:%.6f)" % (
-            newick, rng.uniform(0.05, 2), i, rng.uniform(0.05, 2))
-    return _make_tree(newick + ";", TaxonTable())
-
-
-@pytest.mark.parametrize("w", [0.0, 0.5])
-def test_distance_to_self_is_zero_on_a_large_tree(w):
-    """A tree is at distance zero from itself however many splits it has.
-
-    ``d^2`` is computed in the expanded form ``A - 2B + C``, which builds a
-    result that should be zero as the difference of three terms near ``A``.  Few
-    splits cancel exactly, but past roughly 60 the residual survives and read
-    about 2.4e-07, a float32 quantum rather than a distance.  Anchors sit at
-    their own chart vertices, so that was the reading a gene surveyed on a chart
-    it anchors received.
-
-    The expanded form buys the device an O(1) update per move and is kept.  A
-    squared score below ``_BRANCH_SCORE_SNAP`` of ``A + C`` is rounding and
-    reads as zero.
-    """
-    tree = _caterpillar(64, seed=64)
-    assert CBSMetric(w=w)(tree, tree)[0] == 0.0
+# The metric axioms are stated in ``test_metric_properties``, which reads them
+# off a distance matrix built for each of three regimes at each of three
+# weights.  They were also asserted here, over four small trees, which is a
+# strictly weaker case of the same claim.
 
 
 # ---------------------------------------------------------------------------

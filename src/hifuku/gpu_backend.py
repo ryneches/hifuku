@@ -37,6 +37,7 @@ from hifuku.gpu_archive import (
     new_device_archive,
     place_candidates,
 )
+from hifuku.metric.branch_score import require_measurable_anchors
 from hifuku.params import GpuParams
 from hifuku.pruning import log_likelihood
 
@@ -78,10 +79,12 @@ class CudaHandle:
     walk_kernel: Any
     canon: list
     canon_seeds: list
-    #: The three anchor trees in the shared leaf order.  They fix the chart's
+    #: The three anchor trees, each in its own leaf order.  They fix the chart's
     #: coordinates and are not seeded, but the reference split tables a seed is
-    #: measured against come from them.
-    canon_anchors: tuple
+    #: measured against come from them.  An anchor covers its own taxa, which
+    #: need be neither the gene's nor another anchor's, so there is no one leaf
+    #: order to put them in.
+    anchors: tuple
     grid: tuple                      # (n_off, n_side, grid_lo, sink)
     rng: Any
     candidates: dict
@@ -164,6 +167,13 @@ class CudaBackend:
         if not seed_trees:
             raise ValueError("a survey needs at least one start tree to seed")
 
+        # A walker holds the gene's taxa for the whole survey, so an anchor
+        # sharing too few of them gives an undefined distance for every
+        # candidate rather than for some.  The host backend refuses the same
+        # combination in its own prepare, so neither engine reaches the
+        # undefined path and the two agree by construction.
+        require_measurable_anchors(seed_trees[0], (r1, r2, r3))
+
         free_bytes, _total = cuda.current_context().get_memory_info()
         require_supported_leaf_count(
             seed_trees[0].n_leaves, free_bytes, M,
@@ -176,9 +186,15 @@ class CudaBackend:
         # arrays of the chains are correct for every walker.  It comes from a
         # seed rather than from an anchor, because the walkers carry the gene's
         # taxa and the alignment is read in that order.
+        #
+        # The anchors are not relabeled into that order.  An anchor is not a
+        # walking tree: it never enters a chain, and an anchor holding a taxon
+        # the gene lacks has no position in the gene's leaf order at all.  Its
+        # only use is the per-anchor reference table and masked leaf values,
+        # which ``init_chain_trees_2d`` builds from the anchor restricted to the
+        # taxa it shares with the gene.  Those key on global taxon indices, so
+        # they need no shared leaf order.
         canon = _canon_leaf_names(seed_trees[0], ctx.taxon_table)
-        cr1, cr2, cr3 = (_relabel_to(t, canon, ctx.taxon_table)
-                         for t in (r1, r2, r3))
         canon_seeds = [_relabel_to(t, canon, ctx.taxon_table) for t in seed_trees]
 
         # Every walker is overwritten from the archive at the head of each pass,
@@ -186,7 +202,7 @@ class CudaBackend:
         start = [canon_seeds[i % len(canon_seeds)] for i in range(M)]
         chains = init_chain_trees_2d(
             start,
-            anchor_ref1=cr1, anchor_ref2=cr2, anchor_ref3=cr3,
+            anchor_ref1=r1, anchor_ref2=r2, anchor_ref3=r3,
             global_seed=params.seed, alignment=ctx.alignment, model=model,
         )
 
@@ -224,7 +240,7 @@ class CudaBackend:
             device_arrays=device_arrays,
             walk_kernel=_walk_kernel_for(model.n_states),
             canon=list(canon), canon_seeds=canon_seeds,
-            canon_anchors=(cr1, cr2, cr3), grid=grid,
+            anchors=(r1, r2, r3), grid=grid,
             rng=np.random.default_rng(params.seed), candidates=candidates,
         )
 
@@ -240,10 +256,10 @@ class CudaBackend:
 
         ctx, params = handle.ctx, handle.params
         n_off, n_side, _grid_lo, _sink = handle.grid
-        cr1, cr2, cr3 = handle.canon_anchors
+        r1, r2, r3 = handle.anchors
         chains = init_chain_trees_2d(
             handle.canon_seeds,
-            anchor_ref1=cr1, anchor_ref2=cr2, anchor_ref3=cr3,
+            anchor_ref1=r1, anchor_ref2=r2, anchor_ref3=r3,
             global_seed=params.seed, alignment=ctx.alignment, model=ctx.model,
         )
         host = {name: getattr(chains, attr).copy_to_host() for name, attr in (
@@ -309,9 +325,10 @@ class CudaBackend:
                     ct.d_ref_hashes_1, ct.d_ref_lengths_1,
                     ct.d_ref_hashes_2, ct.d_ref_lengths_2,
                     ct.d_ref_hashes_3, ct.d_ref_lengths_3,
+                    ct.d_leaf_value_1, ct.d_leaf_value_2, ct.d_leaf_value_3,
                     ct.partials, ct.P_mat, ct.scratch, ct.scratch_log_scale,
-                    ct.leaf_global_idx, ct.clade_value, ct.graft_below,
-                    ct.dfs_nd, ct.dfs_ph,
+                    ct.leaf_global_idx, ct.clade_value, ct.run_len,
+                    ct.graft_below, ct.dfs_nd, ct.dfs_ph,
                     da["model_U"], da["model_eigvals"], da["model_inv_sqrt_pi"],
                     da["model_sqrt_pi"], da["freqs"], da["weights"],
                     da["A_inv"], da["Mbary_inv"], da["rhs_off"], da["P3"],
@@ -320,7 +337,10 @@ class CudaBackend:
                     cand["niche"], cand["fit"], cand["z"], cand["state"],
                     np.int32(K), np.int32(ct.n_leaves), np.int32(ct.n_nodes),
                     np.int32(ct.n_internal), np.int32(ct.n_patterns),
-                    np.int32(ct.n_ref),
+                    np.int32(ct.n_ref1), np.int32(ct.n_ref2),
+                    np.int32(ct.n_ref3),
+                    np.int32(ct.n_shared1), np.int32(ct.n_shared2),
+                    np.int32(ct.n_shared3),
                     np.float64(params.sigma_slide),
                     np.float64(params.scale_width),
                     np.float64(grid_lo), np.float64(params.cell),

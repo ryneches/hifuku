@@ -249,7 +249,20 @@ class TestChainTrees2DInit:
         assert self.ct.n_internal == 3
 
     def test_n_ref(self):
-        assert self.ct.n_ref == self.ct.n_nodes - 2   # merged: one per unrooted split
+        """One entry per unrooted split, per anchor.
+
+        These three anchors cover the same taxa as the chains, so each table
+        holds ``n_nodes - 2`` entries, the two root-child edges having merged
+        into one split.  An anchor covering a different set is read on the taxa
+        it shares, and its table is then shorter than this.
+        """
+        for k in (1, 2, 3):
+            assert getattr(self.ct, f"n_ref{k}") == self.ct.n_nodes - 2
+
+    def test_n_shared_is_the_whole_leaf_set(self):
+        """Every anchor here carries the chains' taxa, so nothing is dropped."""
+        for k in (1, 2, 3):
+            assert getattr(self.ct, f"n_shared{k}") == self.ct.n_leaves
 
     def test_C1_matches_split_ref(self):
         sr = build_split_ref(self.a1)

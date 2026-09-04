@@ -44,8 +44,9 @@ from hifuku.constants import (
     _RESCALE_THRESHOLD,
     _SITE_L_FLOOR,
 )
-# From the module rather than the package, so that the package's device half
+# From the modules rather than the package, so that the package's device half
 # can import the tree's own sweep without closing a cycle.
+from hifuku.metric.branch_score import require_measurable_anchors
 from hifuku.metric.splits import build_split_ref
 from hifuku.substitution import EigenDecomp
 from hifuku.tree_io import HifukuTree
@@ -974,8 +975,19 @@ class ChainTrees2D:
     n_leaves     : int
     n_internal   : int
     n_pairs      : int — n_leaves*(n_leaves-1)//2
-    C1, C2, C3  : float — sum(ref_lengths_k^2), constant CBS terms per anchor
-    n_ref        : int — n_nodes - 1 (same for all anchors; same taxon set)
+    C1, C2, C3  : float — sum(ref_lengths_k^2), constant CBS terms per anchor,
+                   each read from anchor k restricted to the taxa it shares
+                   with the walking trees
+    n_ref1,
+    n_ref2,
+    n_ref3       : int — length of anchor k's reference table, 2 s_k - 3 for
+                   s_k shared taxa.  The three differ whenever the anchors
+                   cover different taxa.
+    n_shared1,
+    n_shared2,
+    n_shared3    : int — s_k, the count of taxa the walking trees share with
+                   anchor k.  The distance against anchor k is read on those
+                   taxa alone, so its Robinson-Foulds maximum is 2 s_k - 6.
 
     Device arrays (topology)
     ------------------------
@@ -987,13 +999,21 @@ class ChainTrees2D:
 
     Device arrays (CBS embedding)
     ------------------------------
-    d_ref_hashes_k     : uint64  (n_ref,) — sorted split hashes for anchor k
-    d_ref_lengths_k    : float32 (n_ref,) — ref branch lengths for anchor k
+    d_ref_hashes_k     : uint64  (n_ref_k,) — sorted split hashes for anchor k
+    d_ref_lengths_k    : float32 (n_ref_k,) — ref branch lengths for anchor k
+    d_leaf_value_k     : uint64  (n_leaves,) — the walking tree's per-leaf split
+                         value, zero at a leaf anchor k does not carry
     leaf_global_idx    : int32   (n_leaves,)
 
-    The reference tables are per anchor and fixed for a run.  The branch-score
-    scalars are not held: ``metric.device.branch_score_parts_device`` reads them
-    off the tree in the sweep that counts shared splits.
+    The reference tables are per anchor and fixed for a run.  Anchor k's table
+    is built from anchor k restricted to the taxa it shares with the walking
+    trees, and ``d_leaf_value_k`` masks the walking tree to the same set.  The
+    two together let one walking tree be read against three anchors that each
+    cover a different subset of its taxa, without building three subtrees.
+
+    The branch-score scalars are not held:
+    ``metric.device.masked_parts_device`` reads them off the tree in the sweep
+    that counts shared splits.
 
     Device arrays (Felsenstein — None if not initialized)
     -------------------------------------------------------
@@ -1009,7 +1029,12 @@ class ChainTrees2D:
     C1: float
     C2: float
     C3: float
-    n_ref: int
+    n_ref1: int
+    n_ref2: int
+    n_ref3: int
+    n_shared1: int
+    n_shared2: int
+    n_shared3: int
 
     parent: object
     left_child: object
@@ -1019,18 +1044,30 @@ class ChainTrees2D:
     node_order_pos: object
     subtree_leaf_cnt: object
 
-    d_ref_hashes_1: object      # uint64  (n_ref,)
-    d_ref_lengths_1: object     # float32 (n_ref,)
+    d_ref_hashes_1: object      # uint64  (n_ref1,)
+    d_ref_lengths_1: object     # float32 (n_ref1,)
     d_ref_hashes_2: object
     d_ref_lengths_2: object
     d_ref_hashes_3: object
     d_ref_lengths_3: object
 
+    # The walking tree's per-leaf split value, masked to the taxa each anchor
+    # carries.  Zero is the identity of the combining rule, so a leaf the anchor
+    # lacks adds nothing to any clade above it.
+    d_leaf_value_1: object      # uint64  (n_leaves,)
+    d_leaf_value_2: object
+    d_leaf_value_3: object
+
     rng_state: object           # xoroshiro128p_dtype (M,)
     leaf_global_idx: object     # int32   (n_leaves,)
     # Scratch for the post-order clade sweep, one row per walker.  The sweep
-    # fills it, and the split keys of that chain read it.
+    # fills it, and the split keys of that chain read it.  One anchor's sweep
+    # is read out before the next overwrites it, so the three share one buffer.
     clade_value: object         # uint64  (M, n_nodes)
+    # Scratch for the same sweep, holding the total length from the foot of a
+    # run of masked-equal nodes up to each node.  Restriction merges those edges
+    # into one split, and the node heading a run carries the whole length.
+    run_len: object             # float32 (M, n_nodes)
     # Scratch marking the subtree a prune-regraft detached, one row per walker.
     # The graft selection reads it to skip the edges inside that subtree.
     graft_below: object         # int32   (M, n_nodes)
@@ -1053,6 +1090,45 @@ class ChainTrees2D:
     save_rc: object = None
     save_edge_len: object = None
     save_P_mat_row: object = None
+
+
+def _anchor_reference(walk: HifukuTree, anchor: HifukuTree):
+    """Anchor ``anchor`` prepared for the walking trees ``walk`` stands for.
+
+    Returns ``(split_ref, leaf_value, n_shared)``.  ``split_ref`` is the
+    reference table of the anchor restricted to the taxa the two share, so its
+    keys are the keys the restricted walking tree makes.  ``leaf_value`` is the
+    walking tree's per-leaf split value with a zero at every leaf the anchor
+    does not carry, which restricts the walking tree to the same set without
+    building a subtree.  ``n_shared`` is the size of that set.
+
+    A walker only ever changes its topology and its branch lengths, never which
+    taxa it holds, so all three are fixed for a run.
+
+    Two trees over one taxon set read the same splits with no restriction, and
+    the distance between them is exact rather than estimated over a subset, so
+    the floor below has nothing to guard against and does not apply.  This is
+    the case ``branch_score._shared_parts`` returns early on, and the two
+    engines have to agree about which pairs they refuse.
+
+    Raises when the two cover different taxa and share too few for a distance
+    to be defined.  ``require_measurable_anchors`` holds that condition for both
+    engines, and a backend calls it as it prepares, so this raise guards a
+    caller that builds chains directly rather than reporting a survey's fault.
+
+    Ref: kuhner1994branch (the branch score over a shared taxon set).
+    """
+    require_measurable_anchors(walk, (anchor,))
+    walk_set = set(walk.leaf_labels)
+    anchor_set = set(anchor.leaf_labels)
+    shared = sorted(walk_set & anchor_set)
+    if walk_set == anchor_set:
+        return (build_split_ref(anchor),
+                walk.masked_leaf_values(shared),
+                len(shared))
+    return (build_split_ref(anchor.restrict(shared)),
+            walk.masked_leaf_values(shared),
+            len(shared))
 
 
 def init_chain_trees_2d(
@@ -1088,23 +1164,16 @@ def init_chain_trees_2d(
     n_internal = n_nodes - n_leaves
     n_pairs = n_leaves * (n_leaves - 1) // 2
 
-    if n_leaves != anchor_ref1.n_leaves:
-        raise ValueError(
-            f"chain trees have {n_leaves} leaves but anchor 1 has {anchor_ref1.n_leaves}"
-        )
-    if n_leaves != anchor_ref2.n_leaves:
-        raise ValueError(
-            f"chain trees have {n_leaves} leaves but anchor 2 has {anchor_ref2.n_leaves}"
-        )
-    if n_leaves != anchor_ref3.n_leaves:
-        raise ValueError(
-            f"chain trees have {n_leaves} leaves but anchor 3 has {anchor_ref3.n_leaves}"
-        )
-
-    split_ref1 = build_split_ref(anchor_ref1)
-    split_ref2 = build_split_ref(anchor_ref2)
-    split_ref3 = build_split_ref(anchor_ref3)
-    n_ref = len(split_ref1.ref_hashes)  # merged: one per unrooted split
+    # Each anchor is read on the taxa it shares with the walking trees, which is
+    # a different set for each of the three.  The anchor keeps its own leaf
+    # order: it is not a walking tree, and its only use here is the reference
+    # table, which keys on global taxon indices.
+    split_ref1, leafval1, n_shared1 = _anchor_reference(tree0, anchor_ref1)
+    split_ref2, leafval2, n_shared2 = _anchor_reference(tree0, anchor_ref2)
+    split_ref3, leafval3, n_shared3 = _anchor_reference(tree0, anchor_ref3)
+    n_ref1 = len(split_ref1.ref_hashes)  # merged: one per unrooted split
+    n_ref2 = len(split_ref2.ref_hashes)
+    n_ref3 = len(split_ref3.ref_hashes)
 
     h_parent = np.empty((M, n_nodes), dtype=np.int32)
     h_lc = np.empty((M, n_nodes), dtype=np.int32)
@@ -1204,7 +1273,12 @@ def init_chain_trees_2d(
         C1=split_ref1.C,
         C2=split_ref2.C,
         C3=split_ref3.C,
-        n_ref=n_ref,
+        n_ref1=n_ref1,
+        n_ref2=n_ref2,
+        n_ref3=n_ref3,
+        n_shared1=n_shared1,
+        n_shared2=n_shared2,
+        n_shared3=n_shared3,
         parent=cuda.to_device(h_parent),
         left_child=cuda.to_device(h_lc),
         right_child=cuda.to_device(h_rc),
@@ -1218,9 +1292,13 @@ def init_chain_trees_2d(
         d_ref_lengths_2=cuda.to_device(split_ref2.ref_lengths),
         d_ref_hashes_3=cuda.to_device(split_ref3.ref_hashes),
         d_ref_lengths_3=cuda.to_device(split_ref3.ref_lengths),
+        d_leaf_value_1=cuda.to_device(leafval1),
+        d_leaf_value_2=cuda.to_device(leafval2),
+        d_leaf_value_3=cuda.to_device(leafval3),
         rng_state=d_rng,
         leaf_global_idx=cuda.to_device(glidx),
         clade_value=cuda.to_device(np.zeros((M, n_nodes), dtype=np.uint64)),
+        run_len=cuda.to_device(np.zeros((M, n_nodes), dtype=np.float32)),
         graft_below=cuda.to_device(np.zeros((M, n_nodes), dtype=np.int32)),
         dfs_nd=cuda.to_device(np.zeros((M, n_nodes), dtype=np.int32)),
         dfs_ph=cuda.to_device(np.zeros((M, n_nodes), dtype=np.int32)),

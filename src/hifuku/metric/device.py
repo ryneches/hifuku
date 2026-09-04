@@ -241,16 +241,20 @@ def branch_score_parts_device(ti, n_threads, m, left_child, right_child,
 
 
 @cuda.jit(device=True)
-def normalized_s_sq_device(A, B, C_ref, shared, n_leaves, w):
+def normalized_s_sq_device(A, B, C_ref, shared, n_shared, w):
     """Squared distance ``(1-w) (1 - B / sqrt(A C)) + w RF / (2 m - 6)``.
 
     ``A`` and ``C_ref`` are the squared lengths of the walking tree's and the
     anchor's split-length vectors, and ``B`` is their inner product.  ``shared``
-    is the count of splits the two hold in common.
+    is the count of splits the two hold in common.  All three are read on the
+    ``n_shared`` taxa the walking tree and the anchor both carry, which is the
+    taxon set the two restricted trees have in common rather than the walking
+    tree's own leaf count.
 
-    A binary tree on ``n_leaves`` leaves holds ``2 n_leaves - 3`` splits, so
-    ``RF = 2 (2 n_leaves - 3) - 2 shared``.  The ``n_leaves`` terminal splits
-    always agree, so ``RF`` reaches ``2 n_leaves - 6``.
+    Restricting a binary tree to a subset of its taxa gives a binary tree, so
+    each restricted tree holds ``2 n_shared - 3`` splits and
+    ``RF = 2 (2 n_shared - 3) - 2 shared``.  The ``n_shared`` terminal splits
+    always agree, so ``RF`` reaches ``2 n_shared - 6``.
 
     Both terms are ratios of sums over the same splits, so the taxon count
     cancels and the distance reads dissimilarity alone.  Mirrors
@@ -267,9 +271,9 @@ def normalized_s_sq_device(A, B, C_ref, shared, n_leaves, w):
         cosine_similarity = numba.float64(1.0)
     length_term = numba.float64(1.0) - cosine_similarity
 
-    s_count = numba.float64(2) * numba.float64(n_leaves) - numba.float64(3)
+    s_count = numba.float64(2) * numba.float64(n_shared) - numba.float64(3)
     rf = numba.float64(2.0) * s_count - numba.float64(2.0) * numba.float64(shared)
-    rf_max = numba.float64(2.0) * numba.float64(n_leaves) - numba.float64(6.0)
+    rf_max = numba.float64(2.0) * numba.float64(n_shared) - numba.float64(6.0)
     topology_term = rf / rf_max if rf_max > numba.float64(0.0) else numba.float64(0.0)
 
     s_sq = (numba.float64(1.0) - w) * length_term + w * topology_term

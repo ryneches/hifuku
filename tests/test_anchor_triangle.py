@@ -398,12 +398,16 @@ class TestFromAnchors:
         assert tri.dist.shape == (3, 3)
         assert tri.qual.shape == (3, 3)
 
-    def test_p1_at_origin(self):
+    def test_it_carries_through_the_embedding_frame(self):
+        """The frame ``embed_anchor_triangle`` fixes reaches the triangle.
+
+        ``TestEmbedAnchorTriangle`` states what that frame is, over chosen
+        distances.  This asks the narrower question of whether the coordinates
+        built from three real trees arrive in it, which is a wiring check on
+        ``from_anchors`` rather than a second statement of the convention.
+        """
         tri = AnchorTriangle.from_anchors(*_three_trees())
         np.testing.assert_allclose(tri.P1, [0.0, 0.0])
-
-    def test_p2_on_x_axis(self):
-        tri = AnchorTriangle.from_anchors(*_three_trees())
         assert tri.P2[1] == pytest.approx(0.0, abs=1e-12)
 
     def test_metric_saturation_raises(self):

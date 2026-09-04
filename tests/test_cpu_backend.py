@@ -1,22 +1,30 @@
-"""Tests for the batched place and the CPU backend.
+"""What is true of the host backend and not of the device one.
 
-The batched place must match the device place in ``gpu_archive``.  That routine
-reduces the candidates of one batch to one winner per niche, compares the winner
-against the incumbent, and counts a new niche or accumulates a gain.  The two
-implementations must agree, because the CPU survey is the parity oracle for the
-GPU survey.
+``test_backend`` holds the protocol, and runs every test in it against both
+backends.  This file is the host's halo: the capabilities it declares, the
+structures only it has, and the claims only it can make.
+
+The batched place is the largest of those.  It must match the device place in
+``gpu_archive``: reduce the candidates of one batch to one winner per niche,
+compare that winner against the incumbent, and either count a new niche or
+accumulate a gain.  The two are separate implementations of one rule, so each is
+tested against the rule rather than against the other.
+
+The rest is what unified memory buys.  The host holds one archive and writes it
+in place, so the statistics it reports and the archive it finalizes are that
+object rather than a copy of it.  A device can only promise an equal archive,
+which is what the core suite asks of both.
 """
 from __future__ import annotations
 
 from pathlib import Path
 
-import numpy as np
 import pytest
 
 from hifuku.alignment import load_alignment
 from hifuku.anchor_triangle import AnchorTriangle
 from hifuku.archive import Elite, EliteArchive
-from hifuku.backend import Backend, Capabilities, RunContext, Stats
+from hifuku.backend import Capabilities, RunContext
 from hifuku.cpu_backend import CpuBackend
 from hifuku.nj import nj_tree
 from hifuku.params import ArchiveParams
@@ -151,10 +159,10 @@ def test_place_batch_of_one_matches_place():
 
 
 # ---- backend protocol ------------------------------------------------------
-
-def test_cpu_backend_satisfies_the_protocol():
-    assert isinstance(CpuBackend(), Backend)
-
+#
+# That this backend satisfies the protocol is asserted in ``test_backend``,
+# which runs the protocol suite over every backend.  What is left here is what
+# only the host backend claims.
 
 def test_cpu_capabilities_describe_a_host_backend():
     caps = CpuBackend().caps
@@ -171,90 +179,28 @@ def test_cpu_defaults_ask_for_one_walker():
     assert defaults["walk_steps"] == 1
 
 
-def test_seed_places_the_anchors_and_the_start_trees(ctx):
-    backend = CpuBackend()
-    handle = backend.prepare(ctx, _params())
-    backend.seed(handle)
-    stats = backend.read_stats(handle)
-    assert stats.n_keys >= 1
-    assert np.isfinite(stats.best)
+def test_the_stats_best_is_the_archive_it_holds(ctx):
+    """The host reports from the archive object it is still writing.
 
-
-def test_prepare_does_no_survey_work(ctx):
-    backend = CpuBackend()
-    handle = backend.prepare(ctx, _params())
-    assert backend.read_stats(handle).n_keys == 0
-
-
-def test_submit_batch_runs_the_requested_number_of_variations(ctx):
-    backend = CpuBackend()
-    handle = backend.prepare(ctx, _params())
-    backend.seed(handle)
-    before = backend.read_stats(handle)
-    keys = backend.read_keys(handle, 0)
-    backend.submit_batch(handle, keys, 200, float("-inf"))
-    after = backend.read_stats(handle)
-    assert after.n_keys > before.n_keys
-
-
-def test_read_keys_returns_only_the_new_entries(ctx):
-    backend = CpuBackend()
-    handle = backend.prepare(ctx, _params())
-    backend.seed(handle)
-    first = backend.read_keys(handle, 0)
-    backend.submit_batch(handle, first, 200, float("-inf"))
-    since = backend.read_keys(handle, first.size)
-    assert since.size == backend.read_stats(handle).n_keys - first.size
-
-
-def test_read_stats_reports_the_elite_range(ctx):
+    A device copies its statistics back and cannot be asked this, so the claim
+    is host-only: the number ``read_stats`` gives is the maximum over the very
+    elites the handle carries, rather than a snapshot that has drifted.
+    """
     backend = CpuBackend()
     handle = backend.prepare(ctx, _params())
     backend.seed(handle)
     backend.submit_batch(handle, backend.read_keys(handle, 0), 300,
                          float("-inf"))
-    stats = backend.read_stats(handle)
-    assert isinstance(stats, Stats)
-    assert stats.elite_range >= 0.0
-    assert stats.best == pytest.approx(
+    assert backend.read_stats(handle).best == pytest.approx(
         max(e.logL for e in handle.archive.elites.values()))
 
 
-def test_read_map_is_nan_where_unoccupied(ctx):
-    backend = CpuBackend()
-    handle = backend.prepare(ctx, _params())
-    backend.seed(handle)
-    backend.submit_batch(handle, backend.read_keys(handle, 0), 300,
-                         float("-inf"))
-    grid = backend.read_map(handle)
-    assert grid.ndim == 2
-    assert np.isnan(grid).any() or np.isfinite(grid).all()
-    assert np.nanmax(grid) == pytest.approx(backend.read_stats(handle).best)
+def test_finalize_hands_back_the_live_archive(ctx):
+    """The host has one archive, so finalizing returns that object itself.
 
-
-def test_read_trees_is_a_snapshot_that_later_work_does_not_change(ctx):
-    backend = CpuBackend()
-    handle = backend.prepare(ctx, _params())
-    backend.seed(handle)
-    snapshot = backend.read_trees(handle)
-    n_before = len(snapshot)
-    backend.submit_batch(handle, backend.read_keys(handle, 0), 300,
-                         float("-inf"))
-    assert len(snapshot) == n_before
-    assert len(backend.read_trees(handle)) > n_before
-
-
-def test_the_floor_stops_a_candidate_from_making_a_niche(ctx):
-    """A floor above every reachable tree admits nothing new."""
-    backend = CpuBackend()
-    handle = backend.prepare(ctx, _params())
-    backend.seed(handle)
-    before = backend.read_stats(handle).n_keys
-    backend.submit_batch(handle, backend.read_keys(handle, 0), 300, 1.0e9)
-    assert backend.read_stats(handle).n_keys == before
-
-
-def test_finalize_returns_the_archive(ctx):
+    A device builds an archive from what it copies back, and can only promise
+    an equal one.  This identity is what host unified memory buys.
+    """
     backend = CpuBackend()
     handle = backend.prepare(ctx, _params())
     backend.seed(handle)
@@ -262,6 +208,19 @@ def test_finalize_returns_the_archive(ctx):
 
 
 # ---- walk structure --------------------------------------------------------
+#
+# These two sit here for a reason worth naming, because it is a gap in the
+# protocol rather than a property of the host.
+#
+# ``n_walkers`` and ``walk_steps`` say that a pass draws one parent per walker
+# and writes one candidate per step, so a pass produces ``n_walkers *
+# walk_steps`` candidates.  That is a claim about every backend.  Only the host
+# can be watched making them: ``CpuHandle`` carries an ``on_candidates`` hook
+# and the protocol defines none, so the device's pass structure is visible only
+# through the niches it happens to fill.
+#
+# Giving the protocol a way to observe candidates would move both tests into
+# ``test_backend`` and let the device answer for the same claim.
 
 def test_a_walk_step_of_two_makes_two_candidates_per_walker(ctx):
     """Each move of an unconditional walk writes one candidate."""
@@ -286,14 +245,3 @@ def test_a_pass_draws_one_parent_per_walker(ctx):
     assert [len(batch) for batch in seen] == [4, 4, 4]
 
 
-def test_the_same_seed_gives_the_same_archive(ctx):
-    def run():
-        backend = CpuBackend()
-        handle = backend.prepare(ctx, _params())
-        backend.seed(handle)
-        backend.submit_batch(handle, backend.read_keys(handle, 0), 400,
-                             float("-inf"))
-        return sorted((k, round(e.logL, 9))
-                      for k, e in handle.archive.elites.items())
-
-    assert run() == run()

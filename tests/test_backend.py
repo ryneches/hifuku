@@ -1,25 +1,22 @@
-"""One protocol suite run against every backend.
+"""What a backend is, asked of every backend.
 
 The driver is written once against the :class:`~hifuku.backend.Backend`
-protocol, so a backend that meets the protocol runs correctly and a backend that
-does not is a defect in the backend and not in the driver.  Every test here runs
-against each available backend.
+protocol.  A backend that meets the protocol therefore runs correctly, and one
+that does not is a defect in the backend rather than in the driver.  This file
+states what the protocol requires, and the ``backend`` fixture runs every test
+in it against each available backend.
 
-Two further questions are separated on purpose.
+This is the core.  ``test_cpu_backend`` and ``test_gpu_backend`` hold only what
+is true of one backend and not the other: the capabilities each declares, the
+structures only one of them has, and the failure modes only one of them can
+reach.  A test that would read the same on both belongs here, where it runs on
+both, rather than in either of those.
 
-The walker comparison runs both engines with one walker and one step per pass,
-and gives the device a checkpoint short enough that its parent niches stay as
-fresh as the host's.  Pass structure and parent age are then matched on either
-side, so a difference in the result comes from the moves or the likelihood.
-
-The comparison is still distributional.  Both engines now offer the same four
-moves over the same candidate sets, but they draw from different generators and
-consume a different count of uniforms per move, so the two walks diverge from
-the first step and only their distributions are expected to agree.
-
-The parallelism comparison runs one engine against itself at one walker and at
-many.  A difference that appears only with many walkers points at the batched
-place, at the age of the key list, or at the per-walker generator state.
+That division is a statement about the API as much as about the tests.  A
+behavior that can only be asked of one backend is either genuinely particular to
+it, such as a device synchronizing, or a place where the protocol has not
+settled what it promises.  Adding a test to one of the halo files is worth a
+moment's thought about which of the two it is.
 """
 from __future__ import annotations
 
@@ -182,10 +179,24 @@ def test_read_stats_reports_cumulative_values(backend, ctx):
 
 
 def test_read_keys_returns_the_new_slice_only(backend, ctx):
+    """The driver appends what this returns to the list it already holds.
+
+    A key returned twice would be drawn from twice as often as its neighbors,
+    which biases parent selection.  A key never returned is a niche the search
+    cannot start from.  So the slice has to be exactly what is new, and it has
+    to be disjoint from what the caller already has.
+    """
     handle = _started(backend, ctx)
-    n_keys = backend.read_stats(handle).n_keys
-    assert backend.read_keys(handle, n_keys).size == 0
-    assert backend.read_keys(handle, 0).size <= n_keys
+    first = backend.read_keys(handle, 0)
+    n_first = backend.read_stats(handle).n_keys
+    assert backend.read_keys(handle, n_first).size == 0
+
+    backend.submit_batch(handle, first, 512, float("-inf"))
+    backend.sync()
+    fresh = backend.read_keys(handle, n_first)
+    n_now = backend.read_stats(handle).n_keys
+    assert fresh.size == n_now - n_first
+    assert not np.intersect1d(fresh, first).size
 
 
 def test_read_map_is_two_dimensional_with_nan_holes(backend, ctx):
@@ -207,11 +218,33 @@ def test_read_map_peaks_at_the_best(backend, ctx):
 def test_read_trees_is_keyed_by_niche(backend, ctx):
     handle = _started(backend, ctx)
     trees = backend.read_trees(handle)
+    want_leaves = len(ctx.start_trees[0].leaf_labels)
     assert len(trees) == backend.read_stats(handle).n_keys
     for key, tree in trees.items():
         assert isinstance(key, tuple) and len(key) == 2
         assert all(isinstance(v, (int, np.integer)) for v in key)
         assert isinstance(tree, HifukuTree)
+        # Every elite covers the surveyed gene.  A tree over fewer taxa would
+        # carry a larger likelihood for that reason alone and hold its niche
+        # without deserving it.
+        assert tree.n_leaves == want_leaves
+
+
+def test_read_trees_is_a_snapshot(backend, ctx):
+    """Later work does not reach back into a mapping already handed out.
+
+    The driver reads the trees at a checkpoint and keeps them while the next
+    chunk runs.  A mapping that grew underneath it would report a state that
+    never existed at any one moment.
+    """
+    handle = _started(backend, ctx)
+    snapshot = backend.read_trees(handle)
+    n_before = len(snapshot)
+    backend.submit_batch(handle, backend.read_keys(handle, 0), 512,
+                         float("-inf"))
+    backend.sync()
+    assert len(snapshot) == n_before
+    assert len(backend.read_trees(handle)) >= n_before
 
 
 def test_finalize_returns_the_archive(backend, ctx):
@@ -301,163 +334,33 @@ def test_the_key_list_the_driver_holds_is_ordered(backend, ctx):
     assert np.array_equal(keys, np.sort(keys))
 
 
-# ---- walker-level comparison of the two engines ----------------------------
-
-@pytest.mark.skipif(not _CUDA, reason="CUDA required")
-@pytest.mark.slow
-class TestSingleWalkerComparison:
-    """Both engines at one walker and one step per pass.
-
-    Two things have to match for this comparison to be about the engines.  The
-    pass structure is one of them, and one walker taking one step removes it.
-
-    The other is how fresh each engine's parent niche is.  The host draws a
-    parent per variation from a key list that has already grown.  The device
-    draws every pass's parent up front in ``submit_batch``, from the key list as
-    it stood when the batch began, and a batch runs
-    ``checkpoint_every / (n_walkers * walk_steps)`` passes.  At one walker the
-    default of 4096 freezes the device's parent pool for 4096 consecutive
-    variations while the host refreshes every one, and the device then fills
-    about three quarters of the niches the host fills.  The checkpoint below
-    puts the two cadences within a factor of a few hundred rather than four
-    thousand.  The production shape, 512 walkers, is not sensitive to this:
-    changing the checkpoint there moves the niche count by about 3 percent in
-    either direction.  See D-087.
-
-    The tolerances come from ten seeds measured at this setting, quoted per
-    test.  They are wide because the engines draw from different generators and
-    consume a different count of uniforms per move, so the walks diverge
-    immediately and only the distribution is expected to agree.
-    """
-
-    #: One checkpoint per 256 variations, against the default 4096.
-    CHECKPOINT_EVERY = 256
-
-    @pytest.fixture(scope="class")
-    def both(self, setup):
-        from hifuku.archive import run_archive
-        from hifuku.gpu_walk import run_archive_gpu
-        s = setup
-        common = dict(cell=0.08, logl_margin=40.0, seed=0, n_iters=60000)
-        cpu = run_archive(r1=s["r1"], r2=s["r2"], r3=s["r3"], alignment=s["aln"],
-                          model=s["model"], start_trees=[s["r1"]],
-                          triangle=s["triangle"], taxon_table=s["tt"],
-                          batch=500, **common)
-        gpu = run_archive_gpu(s["r1"], s["r2"], s["r3"], s["aln"], s["model"],
-                              [s["r1"]], s["triangle"], s["tt"],
-                              n_walkers=1, walk_steps=1,
-                              checkpoint_every=self.CHECKPOINT_EVERY, **common)
-        return cpu.archive, gpu.archive
-
-    def test_coverage_is_comparable(self, both):
-        # Ten seeds: 0.75 to 1.10, mean 0.94, sd 0.10.
-        cpu, gpu = both
-        assert 0.6 < gpu.n_filled / cpu.n_filled < 1.4
-
-    def test_the_best_tree_is_comparable(self, both):
-        # Ten seeds: at most 0.0071 nats.  Both engines find the same peak.
-        cpu, gpu = both
-        assert abs(cpu.best_logL() - gpu.best_logL()) < 0.05
-
-    def test_the_niche_sets_overlap(self, both):
-        # Ten seeds: 0.69 to 0.87, mean 0.79, sd 0.05.
-        cpu, gpu = both
-        ck, gk = set(cpu.elites), set(gpu.elites)
-        assert len(ck & gk) / len(ck | gk) > 0.55
-
-    def test_the_shared_niches_agree_on_elevation(self, both):
-        """Five seeds: median |delta| 0.69 to 1.17 nats, and the two engines
-        share 88 to 96 percent of the smaller archive.
-
-        The guard is a fraction rather than a count.  How many niches a run of
-        this length covers depends on the seeds it starts from and on the search
-        budget, neither of which this test is about, and an absolute count turns
-        a change in either into a failure here.
-
-        Provisional.  Comparing two whole surveys under a statistical tolerance
-        is what remains available while the two engines cannot be held to the
-        same answer piece by piece.  Once the host implementation is the
-        definition and the device is checked against it component by component,
-        as ``test_masked_sweep`` checks the branch-score parts, this test has
-        nothing left to say and should go.
-        """
-        cpu, gpu = both
-        common = set(cpu.elites) & set(gpu.elites)
-        assert len(common) / min(cpu.n_filled, gpu.n_filled) > 0.7
-        d = np.array([gpu.elites[k].logL - cpu.elites[k].logL for k in common])
-        assert np.median(np.abs(d)) < 3.5
-
-
-# ---- parallelism, asked separately -----------------------------------------
-
-@pytest.mark.skipif(not _CUDA, reason="CUDA required")
-@pytest.mark.slow
-class TestWalkerCountOnOneEngine:
-    """One engine at one walker against the same engine at many.
-
-    A difference that shows up only with many walkers points at the batched
-    place, at the age of the key list, or at the per-walker generator state,
-    and not at the walk itself.
-
-    The device draws its parent niches once per batch, and the number of passes
-    sharing a draw is ``checkpoint_every`` over the pass size.  At the default
-    checkpoint the one-walker arm would run 4096 passes per draw against the
-    many-walker arm's 8, which costs it about a quarter of its niches, so the
-    one-walker arm sets a checkpoint of its own.  See D-087.
-
-    The two arms still differ in that respect, 1024 passes per draw against 8.
-    Matching them would need a checkpoint of 8 on the one-walker arm, and the
-    halt reads a trailing window of ``gate_window`` checkpoints, so that arm
-    would then halt after about 80 variations.  1024 is the largest value that
-    neither starves the halt nor reaches the staleness warning.
-
-    The rest of the difference is inherent to running in parallel.  At a fixed
-    budget of variations, 512 walkers take about 117 sequential passes where one
-    walker takes 60000, so the many-walker arm chains outward far less.  The
-    bounds below are measured over eight seeds, not aspirational.
-    """
-
-    @pytest.fixture(scope="class")
-    def pair(self, setup):
-        from hifuku.gpu_walk import run_archive_gpu
-        s = setup
-        common = dict(cell=0.08, logl_margin=40.0, seed=0, n_iters=60000,
-                      walk_steps=1)
-        one = run_archive_gpu(s["r1"], s["r2"], s["r3"], s["aln"], s["model"],
-                              [s["r1"]], s["triangle"], s["tt"],
-                              n_walkers=1, checkpoint_every=1024, **common)
-        many = run_archive_gpu(s["r1"], s["r2"], s["r3"], s["aln"], s["model"],
-                               [s["r1"]], s["triangle"], s["tt"],
-                               n_walkers=512, checkpoint_every=4096, **common)
-        return one.archive, many.archive
-
-    def test_both_fill_the_chart(self, pair):
-        one, many = pair
-        assert one.n_filled > 5 and many.n_filled > 5
-
-    def test_coverage_is_comparable(self, pair):
-        """A batched place that dropped candidates would show up here.
-
-        Eight seeds: 0.69 to 1.01, mean 0.84, sd 0.09.
-        """
-        one, many = pair
-        assert 0.5 < many.n_filled / one.n_filled < 1.3
-
-    def test_the_best_tree_is_comparable(self, pair):
-        # Eight seeds: at most 0.0116 nats.
-        one, many = pair
-        assert abs(one.best_logL() - many.best_logL()) < 0.05
-
-    def test_the_shared_niches_agree_on_elevation(self, pair):
-        """Eight seeds: median |delta| 1.06 to 1.95 nats.
-
-        The guard is a fraction of the smaller archive rather than a count, so
-        that a change in seeding or in the search budget does not read as a
-        disagreement between the two walker counts.  Provisional, for the reason
-        given on the same test in ``TestSingleWalkerComparison``.
-        """
-        one, many = pair
-        common = set(one.elites) & set(many.elites)
-        assert len(common) / min(one.n_filled, many.n_filled) > 0.7
-        d = np.array([many.elites[k].logL - one.elites[k].logL for k in common])
-        assert np.median(np.abs(d)) < 3.5
+# ---- what replaced the whole-survey comparison -----------------------------
+#
+# Two classes here compared whole surveys under statistical tolerance bands:
+# both engines at one walker, and one engine at one walker against many.  They
+# existed while the device could not be held to the host's answer piece by
+# piece, so a distribution over a whole survey was the only thing left to
+# compare.
+#
+# The device is now checked component by component against the host, which is a
+# stronger statement and a much narrower one:
+#
+#   test_masked_sweep                 the branch-score parts of one tree against
+#                                     one anchor, on every ordered NCLDV marker
+#                                     pair, to float64 round-off
+#   test_branch_score_from_scratch    the scalars a sweep reads equal the ones
+#                                     the host computes from the same tree
+#   test_clade_value_sweep            the clade values those parts are keyed by
+#   test_pairwise_leaf_sets           placement and log-likelihood against the
+#                                     host on a chart with no core taxon set
+#   test_gpu_archive                  the batched place under contention, which
+#                                     is what the walker-count comparison
+#                                     watched for
+#
+# The protocol tests above run on both backends and cover determinism under a
+# seed and the order of the key list.  A tolerance band that admits a 40 percent
+# difference in coverage cannot fail for a reason these do not already name,
+# and it fails for reasons that are not defects: a change in seeding or in the
+# search budget moves it.
+#
+# Ref: kuhner1994branch (the parts those component tests compare).

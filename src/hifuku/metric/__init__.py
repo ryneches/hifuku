@@ -24,6 +24,8 @@ from hifuku.metric.branch_score import (
     compute_A,
     compute_B,
     cv_from_scalars,
+    pair_is_measurable,
+    require_measurable_anchors,
 )
 from hifuku.metric.device import (
     branch_score_parts_device,
@@ -46,6 +48,8 @@ __all__ = [
     "compute_A",
     "compute_B",
     "cv_from_scalars",
+    "pair_is_measurable",
+    "require_measurable_anchors",
     "branch_score_parts_device",
     "masked_parts_device",
     "normalized_s_sq_device",

@@ -126,11 +126,6 @@ class TestTheHostEngine:
 
 
 @cuda_required
-@pytest.mark.xfail(strict=True, reason=(
-    "the device keeps one leaf order for the walking tree and all three "
-    "anchors, so an anchor holding a taxon the gene lacks cannot be relabeled "
-    "into it.  The host reads these charts; the device is being brought to that "
-    "spec.  Strict, so these turn into failures the moment it is."))
 class TestTheDeviceReadsTheSameChart:
 
     def test_it_places_trees_where_the_host_places_them(self, chart):
@@ -143,10 +138,14 @@ class TestTheDeviceReadsTheSameChart:
             t, _ = nni_move(t, chart["tt"], rng)
             trees.append(t)
 
+        # One cell size for both engines.  A niche index means nothing without
+        # the grid that produced it, so comparing an index read at one cell
+        # against an index read at another compares two different questions.
+        cell = 0.1
         fit, ij = evaluate_gpu(trees, *(chart["trees"][g] for g in ANCHORS),
                                chart["aln"], chart["model"], chart["triangle"],
-                               chart["tt"])
-        arch = EliteArchive(cell=0.1)
+                               chart["tt"], cell=cell)
+        arch = EliteArchive(cell=cell)
         for tree, (gi, gj) in zip(trees, ij):
             lam1, lam2, _z = locate_tree(tree, chart["tt"], chart["triangle"])
             want = arch.niche_of(lam1, lam2)
