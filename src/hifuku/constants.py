@@ -149,7 +149,7 @@ ARCHIVE_LOGL_MARGIN: float = 100.0
 # The default gate instead scales with the alignment, as this coefficient times
 # the square root of the site count.  A log-likelihood is a sum over sites, so a
 # fixed margin is a loose gate on a short alignment and a tight one on a long
-# alignment: over the ten NCLDV markers, 73 to 1128 patterns, a flat 100 nats
+# alignment: over the ten NCLDV genes, 73 to 1128 patterns, a flat 100 nats
 # spans 2.1% of the total log-likelihood at one end and 0.15% at the other.
 #
 # The square root is the scale a difference of log-likelihoods varies on.
@@ -178,7 +178,7 @@ ARCHIVE_LOGL_MARGIN_COEFF: float = 5.0
 # at 35, and 0.013 at 400.  Error in a distance matrix buys negative eigenvalue
 # mass of about a tenth of its size, which the plane embedding cannot hold.
 #
-# Measured over six-tree configurations drawn from eight GTDB archaeal markers:
+# Measured over six-tree configurations drawn from eight GTDB archaeal genes:
 # below 10 shared taxa 51% of configurations carried negative mass, 14% between
 # 10 and 20, 5% between 20 and 35, and none of 154 configurations above 35.  The
 # overlap fraction does not predict it, and holding every tree under 90 taxa

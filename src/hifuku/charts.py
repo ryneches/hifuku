@@ -264,8 +264,8 @@ def _starting_configuration(D, W, dim: int, seed: int) -> np.ndarray:
 
     The distance between two such points is instead the shortest path through
     the pairs that do carry weight.  That is the transitive step the whole
-    scheme rests on: two markers that share no taxon are placed through the
-    markers that share taxa with both.
+    scheme rests on: two genes that share no taxon are placed through the genes
+    that share taxa with both.
 
     A group that no weighted pair joins to the rest has no position relative to
     it. Such a pair starts at a separation wider than any path in the graph, so
