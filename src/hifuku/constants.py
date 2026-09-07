@@ -283,3 +283,10 @@ SATURATED_PAIR_WARN_FRAC: float = 0.0926
 # Grid resolution for rendered maps and the elevation quantile per cell.
 DEFAULT_MOVIE_N_GRID: int = 64
 DEFAULT_ELEVATION_QUANTILE: float = 0.9
+
+# ---- Provenance digests ----
+# The digest scheme's own version, mixed into every digest this package makes.
+# A change to what a digest covers, or to how the bytes are laid out, changes
+# this, so that a digest from an older scheme is recognizably different rather
+# than quietly incomparable.
+DIGEST_SCHEME: str = "hifuku-digest-1"

@@ -18,7 +18,7 @@ that no layer names keeps the default that this module declares from
 """
 from __future__ import annotations
 
-from dataclasses import dataclass, fields
+from dataclasses import dataclass, field, fields
 from typing import Any, Mapping
 
 from hifuku.constants import (
@@ -40,6 +40,36 @@ from hifuku.constants import (
 )
 
 _POSITIVE = ("n_walkers", "walk_steps", "checkpoint_every", "gate_window")
+
+
+def _asked(default):
+    """A field that decides what a survey is looking for."""
+    return field(default=default, metadata={"digested": True})
+
+
+def _tuning(default):
+    """A field that decides how the engine goes about looking.
+
+    Each backend sets these from its own capabilities, so their value says which
+    machine ran the survey rather than what the survey asked.
+    """
+    return field(default=default, metadata={"digested": False})
+
+
+def digested_fields(cls) -> list:
+    """Field names that decide what a survey asked, in name order.
+
+    A parameter is digested when it changes the question and left out when it
+    only changes how the machine goes about answering it.  The three that are
+    left out, ``n_walkers``, ``walk_steps`` and ``checkpoint_every``, are the
+    three each backend sets from its own capabilities, so digesting them would
+    give one batch two identities depending on where it ran.
+
+    The lookup has no default.  A field declared with a plain value rather than
+    with :func:`_asked` or :func:`_tuning` raises here, so a parameter added
+    without a decision stops the digest rather than silently falling out of it.
+    """
+    return sorted(f.name for f in fields(cls) if f.metadata["digested"])
 
 
 class _Unset:
@@ -96,10 +126,19 @@ def _merge(cls, layers) -> dict:
 class ArchiveParams:
     """Survey parameters with the same meaning on every backend.
 
+    Every field is declared with :func:`_asked` or :func:`_tuning`, which says
+    whether it decides what the survey is looking for or only how the engine
+    goes about looking.  :func:`digested_fields` reads that back, and the task
+    digest covers the first group alone, so one batch keeps one identity
+    wherever it runs.
+
     Attributes
     ----------
     cell : float
-        Niche side in barycentric units.  The grid is unbounded.
+        Niche side in barycentric units.  The grid is unbounded.  Two runs may
+        set it differently inside one framework: it bins the plane the charts
+        define rather than moving that plane, so a coarse sketch and a fine
+        survey stay commensurable.
     origin : float
         Grid origin on both axes.
     n_iters : int
@@ -136,23 +175,23 @@ class ArchiveParams:
         Moves each walker makes per pass.  Each move writes one candidate.
     """
 
-    cell: float = ARCHIVE_CELL
-    origin: float = 0.0
-    n_iters: int = ARCHIVE_N_ITERS
-    seed: int = 0
-    sigma_slide: float = DEFAULT_SIGMA_SLIDE
-    scale_width: float = DEFAULT_SCALE_WIDTH
-    logl_margin: float | None = None
-    logl_margin_coeff: float | None = ARCHIVE_LOGL_MARGIN_COEFF
-    logl_floor: float | None = None
-    converge: bool = True
-    force_full_run: bool = False
-    gate_window: int = ARCHIVE_GATE_WINDOW
-    coverage_eps: float = ARCHIVE_COVERAGE_EPS
-    precision_eps: float = ARCHIVE_PRECISION_EPS
-    checkpoint_every: int = ARCHIVE_CHECKPOINT_EVERY
-    n_walkers: int = ARCHIVE_WALK_M
-    walk_steps: int = ARCHIVE_WALK_K
+    cell: float = _asked(ARCHIVE_CELL)
+    origin: float = _asked(0.0)
+    n_iters: int = _asked(ARCHIVE_N_ITERS)
+    seed: int = _asked(0)
+    sigma_slide: float = _asked(DEFAULT_SIGMA_SLIDE)
+    scale_width: float = _asked(DEFAULT_SCALE_WIDTH)
+    logl_margin: float | None = _asked(None)
+    logl_margin_coeff: float | None = _asked(ARCHIVE_LOGL_MARGIN_COEFF)
+    logl_floor: float | None = _asked(None)
+    converge: bool = _asked(True)
+    force_full_run: bool = _asked(False)
+    gate_window: int = _asked(ARCHIVE_GATE_WINDOW)
+    coverage_eps: float = _asked(ARCHIVE_COVERAGE_EPS)
+    precision_eps: float = _asked(ARCHIVE_PRECISION_EPS)
+    checkpoint_every: int = _tuning(ARCHIVE_CHECKPOINT_EVERY)
+    n_walkers: int = _tuning(ARCHIVE_WALK_M)
+    walk_steps: int = _tuning(ARCHIVE_WALK_K)
 
     def __post_init__(self) -> None:
         if self.logl_margin is not None and self.logl_floor is not None:
