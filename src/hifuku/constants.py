@@ -298,4 +298,4 @@ TREE_COMPRESSION_LEVEL: int = 4
 # A change to what a digest covers, or to how the bytes are laid out, changes
 # this, so that a digest from an older scheme is recognizably different rather
 # than quietly incomparable.
-DIGEST_SCHEME: str = "hifuku-digest-1"
+DIGEST_SCHEME: str = "hifuku-digest-2"

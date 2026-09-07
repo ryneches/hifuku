@@ -56,6 +56,15 @@ def framework_digest(*, taxa, alignments, charts, model, metric_w) -> str:
     ``taxa`` is hashed as a set, so an ordering of the namespace does not enter.
     Split keys use a taxon's global index only to match one tree's splits
     against another's, so a distance has the same value under any assignment.
+    The alignments are hashed sorted by label for the same reason: the pool is a
+    set and nothing refers to a position in it.
+
+    The charts are hashed in the order they are given, and are not sorted.  A
+    chart is referred to by position, from a batch that says ``chart = 0`` and
+    from every stored niche, so two frameworks holding one set of charts in two
+    orders are not interchangeable.  Sorting them here would let a run made
+    against one be appended to the other, pass this check, and have every survey
+    read against the wrong chart.
 
     The niche size and origin are absent.  They decide how a run bins the plane
     the charts define, not where that plane is, so a coarse run and a fine run
@@ -68,9 +77,10 @@ def framework_digest(*, taxa, alignments, charts, model, metric_w) -> str:
     alignments : iterable of tuple
         ``(label, sha256, newick)`` for each alignment.
     charts : iterable of tuple
-        ``(anchors, P, dist, qual)`` for each chart, with ``anchors`` a triple
-        of labels in the order the chart was built with, since that order fixes
-        which corner is which, and ``P`` the ``(3, 2)`` corner coordinates.
+        ``(anchors, P, dist, qual)`` for each chart, in the framework's own
+        chart order, with ``anchors`` a triple of labels in the order the chart
+        was built with, since that order fixes which corner is which, and ``P``
+        the ``(3, 2)`` corner coordinates.
     model : str
         Substitution model label.
     metric_w : float
@@ -81,8 +91,8 @@ def framework_digest(*, taxa, alignments, charts, model, metric_w) -> str:
         parts += [label.encode("utf-8"), sha256.encode("utf-8"),
                   newick.encode("utf-8")]
     parts.append(b"charts")
-    for anchors, P, dist, qual in sorted(charts, key=lambda c: tuple(c[0])):
-        parts.append("\0".join(anchors).encode("utf-8"))
+    for position, (anchors, P, dist, qual) in enumerate(charts):
+        parts.append(f"{position}\0{chr(0).join(anchors)}".encode("utf-8"))
         parts += [_f8(P), _f8(dist), _f8(qual)]
     parts += [b"settings", model.encode("utf-8"), _f8([metric_w])]
     return canonical_digest(*parts)

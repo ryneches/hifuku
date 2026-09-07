@@ -221,6 +221,27 @@ def test_a_sketch_run_and_a_deep_run_share_a_framework(tmp_path, framework):
     assert index["task_digest"].n_unique() == 2
 
 
+def test_a_run_holds_its_records_in_one_order(tmp_path, framework):
+    """Built in any order, a run lists its records the way a file does.
+
+    Without this the index comes back in a different row order than it went in,
+    and a cloud derived after a reload disagrees with one derived before. The
+    cloud digest sorts its identities and would report neither.
+    """
+    made = [make_record(framework, "gC", task="c" * 64),
+            make_record(framework, "gA", task="a" * 64)]
+    survey = Survey(framework=framework,
+                    runs=[make_run(framework, "one", made)])
+    assert list(survey.index()["gene"]) == ["gA", "gC"]
+
+    path = tmp_path / "s.h5"
+    survey.save(path)
+    back = Survey.load(path)
+    assert list(back.index()["gene"]) == list(survey.index()["gene"])
+    assert [i[1] for i in back.cloud().identity] == \
+        [i[1] for i in survey.cloud().identity]
+
+
 def test_the_records_survive_the_round_trip(tmp_path, two_run_survey):
     path = tmp_path / "s.h5"
     two_run_survey.save(path)

@@ -48,6 +48,37 @@ def test_the_framework_digest_follows_a_branch_length():
     assert first != second
 
 
+def test_the_framework_digest_follows_the_chart_order():
+    """A chart is referred to by position, so the order is part of the identity.
+
+    Two frameworks holding one set of charts in two orders are not
+    interchangeable: a batch that says chart 0 means a different chart in each.
+    Sorting the charts here would let a run made against one be appended to the
+    other and have every survey read against the wrong chart.
+    """
+    args = dict(taxa=["x", "y"],
+                alignments=[("a", "0" * 64, "(x:1,y:1);"),
+                            ("b", "1" * 64, "(x:1,y:2);")],
+                model="lg", metric_w=0.5)
+    first = (("a", "b", "a"), np.zeros((3, 2)), np.zeros((3, 3)),
+             np.ones((3, 3)))
+    second = (("b", "a", "b"), np.zeros((3, 2)), np.zeros((3, 3)),
+              np.ones((3, 3)))
+    assert framework_digest(charts=[first, second], **args) != \
+        framework_digest(charts=[second, first], **args)
+
+
+def test_the_framework_digest_ignores_the_alignment_order():
+    """The pool is a set: nothing refers to a position in it."""
+    args = dict(taxa=["x", "y"],
+                charts=[(("a", "a", "a"), np.zeros((3, 2)),
+                         np.zeros((3, 3)), np.ones((3, 3)))],
+                model="lg", metric_w=0.5)
+    one = [("a", "0" * 64, "(x:1,y:1);"), ("b", "1" * 64, "(x:1,y:2);")]
+    assert framework_digest(alignments=one, **args) == \
+        framework_digest(alignments=one[::-1], **args)
+
+
 def _task(**overrides):
     return task_digest(
         framework_digest="f" * 64,

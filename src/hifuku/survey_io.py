@@ -353,6 +353,11 @@ class Run:
     run_id: str = ""
 
     def __post_init__(self):
+        # Records are held in one canonical order, the order a file lists them
+        # in, so that a run and the same run reloaded agree row for row.  The
+        # order work happened to be executed in is not that order and is not
+        # recorded anywhere.
+        self.surveys = sorted(self.surveys, key=lambda r: (r.chart, r.gene))
         for record in self.surveys:
             if not record.result_digest:
                 record.stamp_result()
@@ -1243,7 +1248,13 @@ def _read_run(g, framework) -> Run:
               for k, v in g.attrs.items() if k.startswith("timing/")}
 
     surveys = []
-    for name in sorted(g["surveys"]):
+    # Sorted on the chart and the gene rather than on the group name, which is
+    # text: "10-gA" sorts before "2-gA" and would put chart 10 first.  Run
+    # orders its records the same way, so the two agree.
+    names = sorted(g["surveys"],
+                   key=lambda n: (int(g["surveys"][n].attrs["chart"]),
+                                  _s(g["surveys"][n].attrs["gene"])))
+    for name in names:
         s = g["surveys"][name]
         chart = int(s.attrs["chart"])
         tri = framework.charts[chart].triangle
