@@ -284,6 +284,14 @@ SATURATED_PAIR_WARN_FRAC: float = 0.0926
 DEFAULT_MOVIE_N_GRID: int = 64
 DEFAULT_ELEVATION_QUANTILE: float = 0.9
 
+# ---- Survey file ----
+# gzip level for the stored elite trees.  A newick is highly repetitive text and
+# compresses by roughly ten to one at this level, while level 9 gains a few more
+# percent for several times the write cost.  At a few thousand taxa and a few
+# thousand niches a gene, this is the difference between a file that fits on a
+# workstation and one that does not.
+TREE_COMPRESSION_LEVEL: int = 4
+
 # ---- Provenance digests ----
 # The digest scheme's own version, mixed into every digest this package makes.
 # A change to what a digest covers, or to how the bytes are laid out, changes

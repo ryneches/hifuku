@@ -1,12 +1,19 @@
 """Read and write elite-archive survey files (HDF5) and their container.
 
-A survey bundles one shared taxon namespace, a pool of sequence alignments (each
-with its NJ tree), and a set of charts.  Each chart is an anchor triangle plus the
-per-gene elite archives surveyed on it.  A surveyed gene is independent of the
-chart's anchors: a gene may be surveyed on a chart it is not a vertex of.
+A survey file holds one framework and the work done inside it.  The framework is
+the coordinate system: the taxon namespace, the alignments with their trees, and
+the charts.  A run is one batch of work, with the provenance of the process that
+produced it, and a file holds any number of runs.
 
-The file is self-contained (schema v2): namespace, alignment pool, the charts and
-their surveys with every niche's elite tree, and provenance.
+The file is filled in over time rather than written once.  It may hold a
+framework and no runs, which is a coordinate system nobody has surveyed in yet
+rather than a damaged file, and a run is appended in place without rewriting
+what is already there.  That is what lets one framework be built once, copied to
+several machines, surveyed on each, and merged back.
+
+Every run is kept.  Two runs of one gene are two answers to one question, or two
+questions, and :meth:`Survey.index` is the table that tells them apart.  Nothing
+here chooses between them, because that choice is a research question.
 """
 from __future__ import annotations
 
@@ -25,18 +32,39 @@ import h5py
 import numpy as np
 
 from hifuku.batch import SurveyTask
-from hifuku.constants import MIN_TAXON_OCCUPANCY
-from hifuku.framework import AlignmentInfo, _sha256, toml_value
+from hifuku.constants import MIN_TAXON_OCCUPANCY, TREE_COMPRESSION_LEVEL
+from hifuku.digest import cloud_digest, result_digest, run_digest
+from hifuku.framework import (
+    AlignmentInfo, Framework, _sha256, explain_mismatch, toml_value)
 
-_SCHEMA_VERSION = 5
-#: Versions :meth:`Survey.load` reads.  A v2 file holds no ordinations, and the
-#: notebooks read cached v2 files, so refusing them would break that work.  A v3
-#: file holds no distance-correction statistics, and an alignment read from one
-#: carries ``correction = None`` rather than a count of nothing, so that a
-#: reader can tell an unrecorded run from one that capped no pairs.
-_READABLE_SCHEMA_VERSIONS = (2, 3, 4, 5)
+#: The only version :meth:`Survey.load` reads.  Versions 2 to 5 held one run
+#: under a chart and had no way to say which framework it belonged to, so a file
+#: written under them cannot be read as a framework and a set of runs.
+_SCHEMA_VERSION = 6
 _FIELD_TYPE = "survey"
 _STR_DTYPE = h5py.string_dtype(encoding="utf-8")
+
+#: One row per survey across every run.  A researcher reads this in one call and
+#: sorts or filters it without opening a payload, which is what makes two runs of
+#: one gene easy to see and to tell apart.
+_INDEX_DTYPE = np.dtype([
+    ("run", _STR_DTYPE),
+    ("label", _STR_DTYPE),
+    ("chart", "<i4"),
+    ("gene", _STR_DTYPE),
+    ("task_digest", "S64"),
+    ("result_digest", "S64"),
+    ("n_filled", "<i8"),
+    ("best_logL", "<f8"),
+    ("converged", "?"),
+    ("halt_iter", "<i8"),
+    ("n_iters", "<i8"),
+    ("seed", "<i8"),
+    ("cell", "<f8"),
+    ("origin", "<f8"),
+    ("device", _STR_DTYPE),
+    ("wall_seconds", "<f8"),
+])
 
 
 def _git_sha() -> str:
@@ -249,7 +277,11 @@ class SurveyPlan:
 
 @dataclass
 class CloudPoint:
-    """One elite tree in the survey cloud, with its provenance."""
+    """One elite tree in the survey cloud, with its provenance.
+
+    ``run_id`` is part of the provenance because one gene may have been surveyed
+    by more than one run, and the niche alone does not say which tree this is.
+    """
 
     tree: object                    # HifukuTree (materialized)
     gene: str
@@ -257,6 +289,7 @@ class CloudPoint:
     key: tuple
     logL: float
     z: float
+    run_id: str = ""
 
 
 @dataclass(frozen=True)
@@ -301,13 +334,27 @@ class Ordination:
 
 @dataclass
 class SurveyRecord:
-    """One gene surveyed on one chart: the elite archive and the run's metadata.
+    """One gene surveyed on one chart: the elite archive and its metadata.
 
-    ``gene`` is the surveyed alignment's label, independent of the chart anchors.
+    ``gene`` is the surveyed alignment's label, independent of the chart anchors:
+    a gene may be surveyed on a chart it is not a vertex of.
+
+    The two digests are what let a reader tell duplicates apart.  ``task_digest``
+    says what was asked and ``result_digest`` says what came back, so two records
+    of one gene fall into one of three cases: the same question and the same
+    answer, which is a deterministic re-run; the same question and a different
+    answer, which is nondeterminism or a different engine; or two questions,
+    which both belong.
+
+    ``cell`` and ``origin`` are read from the archive rather than stored beside
+    it, so the record cannot disagree with the grid its niches are on.
     """
 
     gene: str
     archive: object                 # EliteArchive
+    chart: int = 0
+    task_digest: str = ""
+    result_digest: str = ""
     history: np.ndarray = field(default_factory=lambda: np.zeros((0, 5)))
     converged: bool = False
     halt_iter: int = -1
@@ -325,72 +372,184 @@ class SurveyRecord:
     #: Seconds between the first and last device call, and zero on a host run.
     device_seconds: float = 0.0
 
-
-class Chart:
-    """One chart: its ``AnchorTriangle``, the three anchor labels, and the surveys
-    (one per surveyed gene) run on it."""
-
-    def __init__(self, triangle, anchors, surveys):
-        self.triangle = triangle
-        self.anchors = tuple(anchors)          # three alignment labels
-        self.surveys = list(surveys)           # list[SurveyRecord]
-        self._by_gene = {r.gene: r for r in self.surveys}
+    @property
+    def cell(self) -> float:
+        """Niche side of the grid this survey filled."""
+        return float(self.archive.cell)
 
     @property
-    def genes(self):
-        """Surveyed gene labels, in survey order."""
-        return [r.gene for r in self.surveys]
+    def origin(self) -> float:
+        """Grid origin of the archive this survey filled."""
+        return float(self.archive.origin)
 
-    def archive(self, gene):
-        """EliteArchive for a surveyed gene by label."""
-        return self._by_gene[gene].archive
+    def stamp_result(self) -> str:
+        """Record what this survey produced, and return the digest.
 
-    def record(self, gene):
-        """SurveyRecord for a surveyed gene by label."""
-        return self._by_gene[gene]
+        Called once the archive is final.  Two runs of one task that landed on
+        the same elites get one digest, which is what makes a true duplicate
+        recognizable as such.
+        """
+        arch = self.archive
+        keys = sorted(arch.keys)
+        self.result_digest = result_digest(
+            niche_ij=keys,
+            newicks=[arch.tree_at(k).as_newick() for k in keys],
+            logL=[arch.elites[k].logL for k in keys])
+        return self.result_digest
+
+
+@dataclass
+class Run:
+    """One batch of work done inside one framework.
+
+    A run carries the provenance of the process that produced it, including the
+    digest of the framework it ran in, so that a run separated from its file
+    still says which coordinate system it belongs to.
+
+    ``run_id`` is a digest over the framework, the work and the provenance.  Two
+    runs of one batch on one host at different times differ, because the
+    provenance carries the time.  That is deliberate: they are two runs and the
+    file keeps both.
+    """
+
+    label: str = ""
+    surveys: list = field(default_factory=list)     # list[SurveyRecord]
+    provenance: dict = field(default_factory=dict)
+    timing: dict = field(default_factory=dict)
+    run_id: str = ""
+
+    def __post_init__(self):
+        for record in self.surveys:
+            if not record.result_digest:
+                record.stamp_result()
+        if not self.run_id:
+            self.run_id = run_digest(
+                framework_digest=self.framework_digest,
+                task_digests=[r.task_digest for r in self.surveys],
+                provenance=self.provenance)
+
+    @property
+    def framework_digest(self) -> str:
+        """The framework this run happened in."""
+        return str(self.provenance.get("framework_digest", ""))
+
+    @property
+    def group_name(self) -> str:
+        """What this run is called in the file.
+
+        The label makes ``h5ls`` readable and the digest makes two runs of one
+        batch on one host distinct.
+        """
+        return f"{self.label or 'run'}-{self.run_id[:12]}"
+
+    def record(self, gene: str, chart: int = 0) -> SurveyRecord:
+        """The record for one gene on one chart of this run."""
+        for r in self.surveys:
+            if r.gene == gene and r.chart == chart:
+                return r
+        raise KeyError(
+            f"this run holds no survey of {gene!r} on chart {chart}; it holds "
+            f"{[(r.chart, r.gene) for r in self.surveys]}")
 
 
 class Survey:
-    """A survey: a shared taxon namespace, an alignment pool, and charts.
+    """One framework and the work done inside it.
 
-    Construct one directly, or with :meth:`run`.  ``save`` and ``load`` are a
-    plain, predictable round trip; they always do the same thing and hold no
-    resume or caching logic (that lives in the caller).
+    Construct one directly, or with :meth:`run`.  A survey may hold no runs at
+    all, which is a coordinate system nobody has surveyed in yet.
+
+    ``save`` and ``load`` are a plain, predictable round trip, and
+    :meth:`append_run` adds one run to a file already on disk without rewriting
+    what is there.  None of the three holds resume or caching logic; that lives
+    in the caller.
     """
 
-    def __init__(self, taxon_table, alignments, charts, *, description="",
-                 metric_w=0.5, provenance=None, ordinations=None, timing=None):
-        self.taxon_table = taxon_table
-        self.alignments = list(alignments)     # list[AlignmentInfo], the pool
-        self.charts = list(charts)             # list[Chart]
+    def __init__(self, framework, runs=None, *, description="",
+                 ordinations=None, provenance=None):
+        self.framework = framework
+        self.runs = list(runs or [])                 # list[Run]
         self.description = description
-        self.metric_w = metric_w
-        self.provenance = provenance or {}
         self.ordinations = list(ordinations or [])   # list[Ordination]
-        #: What each step of the run cost, keyed ``<step>/<clock>``.  A survey
-        #: written before the run carried a clock holds an empty mapping, so a
-        #: reader gets zero rather than an error.
-        self.timing = dict(timing or {})
-        self._by_label = {a.label: a for a in self.alignments}
+        #: How this file itself came to be, as distinct from how a run did.
+        self.provenance = dict(provenance or {})
+
+    # -- the framework, reached through the survey --------------------------
+
+    @property
+    def taxon_table(self):
+        return self.framework.taxon_table
+
+    @property
+    def alignments(self) -> list:
+        """The alignment pool, as :class:`~hifuku.framework.AlignmentInfo`."""
+        return self.framework.alignments
+
+    @property
+    def charts(self) -> list:
+        """The framework's charts, each an anchor triple and its triangle."""
+        return self.framework.charts
+
+    @property
+    def metric_w(self) -> float:
+        return self.framework.metric_w
+
+    def alignment(self, label):
+        """AlignmentInfo for a pool label."""
+        return self.framework.alignment(label)
+
+    # -- the runs -----------------------------------------------------------
+
+    def run_by_id(self, run_id: str):
+        """The run with this id."""
+        for run in self.runs:
+            if run.run_id == run_id:
+                return run
+        raise KeyError(
+            f"this survey holds no run {run_id!r}; it holds "
+            f"{[r.run_id for r in self.runs]}")
+
+    def records(self) -> list:
+        """Every ``(run, record)`` pair, in run order then survey order."""
+        return [(run, rec) for run in self.runs for rec in run.surveys]
 
     @property
     def started(self) -> str:
-        """When the run began, or the empty string on a survey without timing."""
-        return str(self.timing.get("started", ""))
+        """When the earliest run began, or the empty string if none did."""
+        stamps = [str(r.timing.get("started", "")) for r in self.runs]
+        stamps = [s for s in stamps if s]
+        return min(stamps) if stamps else ""
 
     @property
     def finished(self) -> str:
-        """When the run ended, or the empty string on a survey without timing."""
-        return str(self.timing.get("finished", ""))
+        """When the latest run ended, or the empty string if none did."""
+        stamps = [str(r.timing.get("finished", "")) for r in self.runs]
+        stamps = [s for s in stamps if s]
+        return max(stamps) if stamps else ""
+
+    @property
+    def timing(self) -> dict:
+        """What the runs cost together, keyed ``<step>/<clock>``.
+
+        A file holding several runs adds their spans, because the runs happened
+        one after another from the file's point of view even when they happened
+        on different machines.  Read one run's own ``timing`` to compare
+        machines.
+        """
+        total: dict = {}
+        for run in self.runs:
+            for key, value in run.timing.items():
+                if isinstance(value, (int, float)) and not isinstance(value, bool):
+                    total[key] = total.get(key, 0.0) + float(value)
+        return total
 
     @property
     def wall_seconds(self) -> float:
-        """Elapsed seconds the whole run took, preparation included."""
+        """Elapsed seconds the runs took, preparation included."""
         return float(self.timing.get("total/wall", 0.0))
 
     @property
     def cpu_seconds(self) -> float:
-        """Processor seconds the whole run held, user and system together.
+        """Processor seconds the runs held, user and system together.
 
         Read against :attr:`wall_seconds`.  A run holding a processor for as
         long as it ran is limited by the host.
@@ -409,7 +568,7 @@ class Survey:
         the rate compares one engine against another rather than one whole
         command against another.
         """
-        records = [rec for chart in self.charts for rec in chart.surveys]
+        records = [rec for _run, rec in self.records()]
         seconds = sum(rec.wall_seconds for rec in records)
         # A survey that halted made halt_iter variations.  One that ran to its
         # budget never set a halt, and made the whole budget.
@@ -419,18 +578,19 @@ class Survey:
 
     def timing_report(self) -> str:
         """The recorded steps as a table, longest first, for a person to read."""
+        timing = self.timing
         steps = sorted(
-            {k.rsplit("/", 1)[0] for k in self.timing if k.endswith("/wall")},
-            key=lambda s: -float(self.timing.get(f"{s}/wall", 0.0)))
+            {k.rsplit("/", 1)[0] for k in timing if k.endswith("/wall")},
+            key=lambda s: -float(timing.get(f"{s}/wall", 0.0)))
         if not steps:
             return "this survey carries no timing"
         width = max(len(s) for s in steps)
         lines = [f"{'step':>{width}}  {'wall s':>9} {'cpu s':>9} {'device s':>9}"]
         for step in steps:
             lines.append(
-                f"{step:>{width}}  {self.timing.get(f'{step}/wall', 0.0):9.2f} "
-                f"{self.timing.get(f'{step}/cpu', 0.0):9.2f} "
-                f"{self.timing.get(f'{step}/device', 0.0):9.2f}")
+                f"{step:>{width}}  {timing.get(f'{step}/wall', 0.0):9.2f} "
+                f"{timing.get(f'{step}/cpu', 0.0):9.2f} "
+                f"{timing.get(f'{step}/device', 0.0):9.2f}")
         return "\n".join(lines)
 
     @property
@@ -438,18 +598,20 @@ class Survey:
         return len(self.taxon_table)
 
     @classmethod
-    def run(cls, plan, *, device="gpu", backend=None, description="",
-            monitor=False) -> "Survey":
-        """Run every (chart, gene) survey in ``plan`` and return the Survey.
+    def run(cls, batch, framework, *, device="gpu", backend=None,
+            description="", monitor=False) -> "Survey":
+        """Run every gene of ``batch`` in ``framework`` and return the Survey.
 
         This is :class:`SurveyRun` with the loop written out.  Call
         ``SurveyRun`` directly to watch a run, to skip finished work, or to send
         a task to another host.
         """
-        run = SurveyRun.prepare(plan, device=device, backend=backend)
+        run = SurveyRun.prepare(batch, framework, device=device,
+                                backend=backend)
         for task in run.tasks:
             run.execute(task, monitor=monitor)
-        return run.survey(description=description)
+        return cls(framework=framework, runs=[run.finish()],
+                   description=description)
 
     @property
     def metric(self):
@@ -463,30 +625,43 @@ class Survey:
         from hifuku.anchor_triangle import CBSMetric
         return CBSMetric(w=self.metric_w)
 
-    def alignment(self, label):
-        """AlignmentInfo for a pool label."""
-        return self._by_label[label]
+    def archive(self, gene, chart=0, run=None):
+        """EliteArchive for a surveyed gene on a chart.
 
-    def archive(self, gene, chart=0):
-        """EliteArchive for a surveyed gene on a chart (index or Chart)."""
-        c = chart if isinstance(chart, Chart) else self.charts[chart]
-        return c.archive(gene)
+        ``run`` picks between two runs that both surveyed this gene.  Without
+        it, a gene surveyed twice raises rather than returning whichever came
+        first: choosing between two runs is the reader's question, and the error
+        names both so it can be answered.
+        """
+        found = [(r, rec) for r, rec in self.records()
+                 if rec.gene == gene and rec.chart == chart
+                 and (run is None or r.run_id == run or r.label == run)]
+        if not found:
+            raise KeyError(
+                f"no survey of {gene!r} on chart {chart}"
+                + (f" in run {run!r}" if run is not None else ""))
+        if len(found) > 1:
+            raise ValueError(
+                f"{len(found)} runs surveyed {gene!r} on chart {chart}: "
+                f"{[r.group_name for r, _ in found]}; name one with run=")
+        return found[0][1].archive
 
     def frame(self, backend="pandas"):
-        """Tidy frame of every elite niche across all charts and surveys.
+        """Tidy frame of every elite niche across every run.
 
-        Columns: ``gene, chart, i, j, lam1, lam2, logL, z``.
+        Columns: ``run, gene, chart, i, j, lam1, lam2, logL, z``.  The run is a
+        column because two runs of one gene fill the same niches with different
+        trees, and a frame without it would silently stack them.
         """
         rows = []
-        for ci, chart in enumerate(self.charts):
-            for rec in chart.surveys:
-                arch = rec.archive
-                for key in arch.keys:
-                    lam1, lam2 = arch.niche_center(key)
-                    elite = arch.elites[key]
-                    rows.append((rec.gene, ci, key[0], key[1],
-                                 lam1, lam2, elite.logL, elite.z))
-        cols = ["gene", "chart", "i", "j", "lam1", "lam2", "logL", "z"]
+        for run, rec in self.records():
+            arch = rec.archive
+            for key in arch.keys:
+                lam1, lam2 = arch.niche_center(key)
+                elite = arch.elites[key]
+                rows.append((run.run_id, rec.gene, rec.chart, key[0], key[1],
+                             lam1, lam2, elite.logL, elite.z))
+        cols = ["run", "gene", "chart", "i", "j", "lam1", "lam2", "logL", "z"]
         if backend == "polars":
             import polars as pl
             return pl.DataFrame(rows, schema=cols, orient="row")
@@ -494,40 +669,46 @@ class Survey:
         return pd.DataFrame(rows, columns=cols)
 
     def cloud(self):
-        """Union of every elite tree across all charts, each with ``(gene, chart)``
-        provenance.  Returns a list of :class:`CloudPoint`."""
+        """Union of every elite tree across every run, each with its provenance.
+
+        Returns a list of :class:`CloudPoint`.
+        """
         pts = []
-        for ci, chart in enumerate(self.charts):
-            for rec in chart.surveys:
-                arch = rec.archive
-                for key in arch.keys:
-                    elite = arch.elites[key]
-                    pts.append(CloudPoint(tree=arch.tree_at(key), gene=rec.gene,
-                                          chart=ci, key=key,
-                                          logL=elite.logL, z=elite.z))
+        for run, rec in self.records():
+            arch = rec.archive
+            for key in arch.keys:
+                elite = arch.elites[key]
+                pts.append(CloudPoint(tree=arch.tree_at(key), gene=rec.gene,
+                                      chart=rec.chart, key=key,
+                                      logL=elite.logL, z=elite.z,
+                                      run_id=run.run_id))
         return pts
 
     def cloud_identity(self) -> list:
-        """The ``(gene, chart, i, j)`` of every cloud point, in cloud order.
+        """The ``(run, gene, chart, i, j)`` of every cloud point, in cloud order.
 
         This is what an embedding's rows line up with.  :meth:`cloud` builds the
-        points in the same order, charts then surveys then niches, so the two
+        points in the same order, runs then surveys then niches, so the two
         agree by construction.
+
+        The run is part of the identity.  Two runs of one gene fill the same
+        niches with different trees, so without it a cloud of n points would
+        carry the same identity as one that dropped a duplicate.
         """
-        return [(rec.gene, ci, int(key[0]), int(key[1]))
-                for ci, chart in enumerate(self.charts)
-                for rec in chart.surveys
+        return [(run.run_id, rec.gene, rec.chart, int(key[0]), int(key[1]))
+                for run, rec in self.records()
                 for key in rec.archive.keys]
 
     def cloud_digest(self) -> str:
-        """SHA-256 over :meth:`cloud_identity`.
+        """A digest over the runs this survey holds and the points in them.
 
-        Two runs of one plan give one digest, because the digest covers which
-        niches were filled and not what landed in them.  Adding a chart changes
-        it, which is the case that would otherwise misalign a stored embedding.
+        Two runs of one batch that filled the same niches give one digest,
+        because the digest covers which niches were filled and not what landed
+        in them.  Adding a chart or a run changes it, which is the case that
+        would otherwise misalign a stored embedding.
         """
-        blob = json.dumps(self.cloud_identity(), separators=(",", ":"))
-        return hashlib.sha256(blob.encode("utf-8")).hexdigest()
+        return cloud_digest(run_ids=[r.run_id for r in self.runs],
+                            identities=self.cloud_identity())
 
     def ordination(self, label: str):
         """The stored embedding with this label."""
@@ -580,250 +761,100 @@ class Survey:
         return record
 
     def save(self, path, *, device="cpu", author=None) -> None:
-        """Write the survey to a schema-v2 HDF5 file."""
-        from hifuku.anchor_triangle import triangle_quality
+        """Write the whole survey to an HDF5 file, replacing what is there.
 
-        label_to_idx = {a.label: i for i, a in enumerate(self.alignments)}
+        Use :meth:`append_run` to add one run to a file that already holds this
+        framework.  This rewrites every payload, which at GTDB scale is tens of
+        gigabytes, so the cheap path is asked for by name rather than guessed
+        at.
+        """
         with h5py.File(path, "w") as f:
             f.attrs["schema_version"] = _SCHEMA_VERSION
             f.attrs["field_type"] = _FIELD_TYPE
             f.attrs["metric"] = "normalized_branch_score"
-            f.attrs["metric_w"] = float(self.metric_w)
-            f.attrs["n_alignments"] = len(self.alignments)
-            f.attrs["n_charts"] = len(self.charts)
+            f.attrs["self_contained"] = True
             f.attrs["created"] = datetime.datetime.now(
                 datetime.timezone.utc).isoformat()
             f.attrs["description"] = self.description
 
-            f.create_dataset("namespace/taxa",
-                             data=np.array(self.taxon_table.labels, dtype=object),
-                             dtype=_STR_DTYPE)
-
-            for i, a in enumerate(self.alignments):
-                g = f.create_group(f"sequence_alignments/{i}")
-                g.attrs["label"] = a.label
-                g.attrs["alignment_path"] = str(a.alignment_path or "")
-                g.attrs["alignment_sha256"] = a.alignment_sha256 or ""
-                g.create_dataset("nj_newick", data=a.nj_tree.as_newick(),
-                                 dtype=_STR_DTYPE)
-                # What the distance correction did before neighbor joining ran.
-                # A capped pair is neither its own distance nor an additive
-                # estimate of it, so the count, the pairs, and the distances the
-                # cap sits among are recorded for a reader to judge.
-                s = a.correction
-                if s is not None:
-                    k = g.create_group("distance_correction")
-                    k.attrs["model"] = s.model
-                    k.attrs["p_saturating"] = float(s.p_saturating)
-                    k.attrs["n_taxa"] = int(s.n_taxa)
-                    k.attrs["n_taxa_dropped"] = int(s.n_taxa_dropped)
-                    k.attrs["n_pairs"] = int(s.n_pairs)
-                    k.attrs["n_saturated"] = int(s.n_saturated)
-                    k.attrs["cap"] = float(s.cap)
-                    k.attrs["d_median"] = float(s.d_median)
-                    k.attrs["d_p95"] = float(s.d_p95)
-                    k.attrs["d_max"] = float(s.d_max)
-                    k.create_dataset(
-                        "saturated_pairs",
-                        data=np.asarray(s.saturated_pairs, dtype=np.int32)
-                        .reshape(-1, 2))
-
-            for ci, chart in enumerate(self.charts):
-                tri = chart.triangle
-                m = tri.tree_metric
-                c = f.create_group(f"charts/{ci}")
-                c.attrs["anchor_alignment_indices"] = np.array(
-                    [label_to_idx[l] for l in chart.anchors], dtype=np.int32)
-                c.attrs["metric_w"] = float(m.w)
-                arch0 = chart.surveys[0].archive
-                c.attrs["cell"] = float(arch0.cell)
-                c.attrs["origin"] = float(arch0.origin)
-                Q, _, _ = triangle_quality(tri.P1, tri.P2, tri.P3)
-                c.attrs["Q"] = float(Q)
-                c.create_dataset("P", data=np.stack(
-                    [tri.P1, tri.P2, tri.P3]).astype(np.float64))
-                c.create_dataset("dist", data=tri.dist.astype(np.float64))
-                c.create_dataset("qual", data=tri.qual.astype(np.float64))
-
-                for si, rec in enumerate(chart.surveys):
-                    arch = rec.archive
-                    keys = list(arch.keys)
-                    s = c.create_group(f"surveys/{si}")
-                    s.attrs["alignment_index"] = label_to_idx[rec.gene]
-                    s.attrs["gene"] = rec.gene
-                    s.attrs["n_filled"] = arch.n_filled
-                    s.attrs["best_logL"] = arch.best_logL()
-                    s.attrs["converged"] = int(rec.converged)
-                    s.attrs["halt_iter"] = int(rec.halt_iter)
-                    s.attrs["device"] = rec.device
-                    s.attrs["model"] = rec.model
-                    s.attrs["n_iters"] = int(rec.n_iters)
-                    s.attrs["seed"] = int(rec.seed)
-                    s.attrs["wall_seconds"] = float(rec.wall_seconds)
-                    s.attrs["cpu_seconds"] = float(rec.cpu_seconds)
-                    s.attrs["device_seconds"] = float(rec.device_seconds)
-                    niche = np.array(keys, dtype=np.int32).reshape(-1, 2)
-                    logL = np.array([arch.elites[k].logL for k in keys],
-                                    dtype=np.float64)
-                    z = np.array([arch.elites[k].z for k in keys],
-                                 dtype=np.float64)
-                    newick = np.array([arch.tree_at(k).as_newick() for k in keys],
-                                      dtype=object)
-                    s.create_dataset("niche_ij", data=niche)
-                    s.create_dataset("logL", data=logL)
-                    s.create_dataset("z", data=z)
-                    s.create_dataset("tree", data=newick, dtype=_STR_DTYPE,
-                                     compression="gzip")
-                    s.create_dataset("history",
-                                     data=rec.history.astype(np.float64))
-
-            group = f.create_group("ordinations")
-            for oi, o in enumerate(self.ordinations):
-                g = group.create_group(str(oi))
-                g.attrs["label"] = o.label
-                g.attrs["method"] = o.method
-                g.attrs["created"] = o.created
-                g.attrs["n_points"] = int(o.n_points)
-                g.attrs["cloud_digest"] = o.cloud_digest
-                g.attrs["params"] = json.dumps(o.params, sort_keys=True)
-                g.create_dataset("X", data=np.asarray(o.X, dtype=np.float64))
-                if o.faithfulness is not None:
-                    fg = g.create_group("faithfulness")
-                    fg.attrs["k"] = int(o.faithfulness.k)
-                    fg.attrs["trustworthiness"] = float(o.faithfulness.trustworthiness)
-                    fg.attrs["continuity"] = float(o.faithfulness.continuity)
-                    fg.attrs["ideal_rank"] = float(o.faithfulness.ideal_rank)
-                    fg.attrs["false_neighbor_rate"] = float(
-                        o.faithfulness.false_neighbor_rate)
-                    fg.create_dataset("neighbor_rank", data=np.asarray(
-                        o.faithfulness.neighbor_rank, dtype=np.float64))
-
             prov = f.create_group("provenance")
-            for key, val in _provenance(device, author).items():
+            for key, val in (self.provenance
+                             or _provenance(device, author)).items():
                 prov.attrs[key] = val
 
-            # What the run cost, one attribute per step and clock.  A survey
-            # assembled before the run carried a clock writes nothing here, and
-            # a reader of such a file gets zero rather than an error.
-            timing = f.create_group("timing")
-            for key, val in self.timing.items():
-                timing.attrs[key] = val
+            self.framework.write(f.create_group("framework"))
+
+            runs = f.create_group("runs")
+            for run in self.runs:
+                _write_run(runs, run)
+            _write_index(f, self.runs)
+            _write_ordinations(f, self.ordinations)
+
+    def append_run(self, path, run) -> None:
+        """Add one run to a file that already holds this framework.
+
+        The framework in the file is authoritative.  A run made in another
+        framework is refused, with the diagnosis rather than the two digests,
+        because that is the check the framework digest exists to make.
+
+        Nothing already in the file is read or rewritten.  A project file grown
+        over months stays cheap to add a gene to.
+        """
+        with h5py.File(path, "a") as f:
+            stored = _s(f["framework"].attrs["digest"])
+            if run.framework_digest != stored:
+                raise ValueError(
+                    "this run was made in a different framework:\n"
+                    + explain_mismatch(Framework.read(f["framework"]),
+                                       self.framework))
+            runs = f["runs"]
+            if run.group_name in runs:
+                raise ValueError(
+                    f"{path} already holds a run named {run.group_name!r}; a "
+                    "run identifies itself by its framework, its work and its "
+                    "provenance, so this is the same run twice")
+            _write_run(runs, run)
+            self.runs.append(run)
+            del f["index"]
+            _write_index(f, self.runs)
+
+    def index(self) -> np.ndarray:
+        """One row per survey across every run, as a structured array.
+
+        Columns: run, label, chart, gene, both digests, ``n_filled``,
+        ``best_logL``, ``converged``, ``halt_iter``, ``n_iters``, ``seed``,
+        ``cell``, ``origin``, ``device`` and ``wall_seconds``.
+
+        This is how a reader tells two runs of one gene apart without opening a
+        payload.  ``cell`` is here so that a coarse sketch is recognizable at a
+        glance beside a fine survey of the same gene.
+        """
+        return _index_of(self.runs)
 
     @classmethod
     def load(cls, path) -> "Survey":
-        """Reconstruct a Survey from a schema-v2 file (inverse of :meth:`save`)."""
-        from hifuku.taxa import TaxonTable
-        from hifuku.tree_io import read_tree
-        from hifuku.anchor_triangle import AnchorTriangle, CBSMetric
-        from hifuku.archive import Elite, EliteArchive, _set_global_leaf_indices
+        """Reconstruct a Survey from a file (the inverse of :meth:`save`).
 
+        A file holding a framework and no runs loads to a survey with no runs.
+        That is a coordinate system nobody has surveyed in yet, which is a
+        normal state of a project file rather than an error.
+        """
         with h5py.File(path, "r") as f:
             version = int(f.attrs.get("schema_version", 0))
-            if version not in _READABLE_SCHEMA_VERSIONS:
+            if version != _SCHEMA_VERSION:
                 raise ValueError(
                     f"unsupported schema_version {version} in {path}; this "
-                    f"build reads {list(_READABLE_SCHEMA_VERSIONS)}")
+                    f"build reads version {_SCHEMA_VERSION}. Versions 2 to 5 "
+                    "held one run under a chart and recorded no framework, so "
+                    "a file written under them has to be surveyed again")
             description = _s(f.attrs.get("description", ""))
-            metric_w = float(f.attrs["metric_w"])
             provenance = {k: _s(v) for k, v in f["provenance"].attrs.items()}
+            framework = Framework.read(f["framework"])
+            runs = [_read_run(f["runs"][name], framework)
+                    for name in sorted(f["runs"])]
 
-            tt = TaxonTable()
-            for label in f["namespace/taxa"][:]:
-                tt.require(_s(label))
-
-            alignments = []
-            for i in range(int(f.attrs["n_alignments"])):
-                g = f[f"sequence_alignments/{i}"]
-                nj = read_tree(_s(g["nj_newick"][()]), tt, from_string=True)
-                _set_global_leaf_indices(nj, tt)
-                # Absent from a file written before version 4, where None
-                # distinguishes a run that did not record this from one that
-                # capped no pairs.
-                corr = None
-                if "distance_correction" in g:
-                    from hifuku.nj import DistanceCorrectionStats
-                    k = g["distance_correction"]
-                    corr = DistanceCorrectionStats(
-                        model=_s(k.attrs["model"]),
-                        p_saturating=float(k.attrs["p_saturating"]),
-                        n_taxa=int(k.attrs["n_taxa"]),
-                        # Absent before version 5, where no taxon
-                        # was dropped because none were filtered.
-                        n_taxa_dropped=int(
-                            k.attrs.get("n_taxa_dropped", 0)),
-                        n_pairs=int(k.attrs["n_pairs"]),
-                        n_saturated=int(k.attrs["n_saturated"]),
-                        saturated_pairs=np.asarray(k["saturated_pairs"][()],
-                                                   dtype=np.int32)
-                        .reshape(-1, 2),
-                        cap=float(k.attrs["cap"]),
-                        d_median=float(k.attrs["d_median"]),
-                        d_p95=float(k.attrs["d_p95"]),
-                        d_max=float(k.attrs["d_max"]))
-                alignments.append(AlignmentInfo(
-                    _s(g.attrs["label"]), nj,
-                    _s(g.attrs["alignment_path"]),
-                    _s(g.attrs["alignment_sha256"]),
-                    corr))
-
-            charts = []
-            for ci in range(int(f.attrs["n_charts"])):
-                c = f[f"charts/{ci}"]
-                aidx = np.asarray(c.attrs["anchor_alignment_indices"])
-                anchors = tuple(alignments[int(j)].label for j in aidx)
-                r = [alignments[int(j)].nj_tree for j in aidx]
-                metric = CBSMetric(w=float(c.attrs["metric_w"]))
-                P = c["P"][:]
-                tri = AnchorTriangle(P1=P[0], P2=P[1], P3=P[2],
-                                     r1=r[0], r2=r[1], r3=r[2],
-                                     dist=c["dist"][:], qual=c["qual"][:],
-                                     metric=metric)
-                cell = float(c.attrs["cell"])
-                origin = float(c.attrs["origin"])
-                surveys = []
-                sgroup = c["surveys"]
-                for si in range(len(sgroup)):
-                    s = sgroup[str(si)]
-                    niche = s["niche_ij"][:]
-                    logL = s["logL"][:]
-                    z = s["z"][:]
-                    newick = s["tree"][:]
-                    src = {}
-                    arch = EliteArchive(cell=cell, origin=origin, anchors=tri,
-                                        taxon_table=tt, metric=metric,
-                                        tree_source=src)
-                    for row in range(niche.shape[0]):
-                        key = (int(niche[row, 0]), int(niche[row, 1]))
-                        arch.elites[key] = Elite(float(logL[row]), None,
-                                                 float(z[row]))
-                        arch.keys.append(key)
-                        src[key] = _s(newick[row])
-                    surveys.append(SurveyRecord(
-                        gene=_s(s.attrs["gene"]), archive=arch,
-                        history=s["history"][:],
-                        converged=bool(s.attrs["converged"]),
-                        halt_iter=int(s.attrs["halt_iter"]),
-                        model=_s(s.attrs["model"]),
-                        n_iters=int(s.attrs["n_iters"]),
-                        seed=int(s.attrs["seed"]),
-                        device=_s(s.attrs["device"]),
-                        wall_seconds=float(s.attrs.get("wall_seconds", 0.0)),
-                        cpu_seconds=float(s.attrs.get("cpu_seconds", 0.0)),
-                        device_seconds=float(
-                            s.attrs.get("device_seconds", 0.0))))
-                charts.append(Chart(triangle=tri, anchors=anchors,
-                                    surveys=surveys))
-
-        timing = {}
-        with h5py.File(path, "r") as f:
-            if "timing" in f:
-                timing = {k: (f["timing"].attrs[k].item()
-                              if hasattr(f["timing"].attrs[k], "item")
-                              else f["timing"].attrs[k])
-                          for k in f["timing"].attrs}
-        survey = cls(taxon_table=tt, alignments=alignments, charts=charts,
-                     description=description, metric_w=metric_w,
-                     provenance=provenance, timing=timing)
+        survey = cls(framework=framework, runs=runs, description=description,
+                     provenance=provenance)
         survey.ordinations = _read_ordinations(path, survey)
         return survey
 
@@ -1031,13 +1062,152 @@ class SurveyRun:
         return out
 
 
+def _write_run(runs, run) -> None:
+    """Write one run as a group under ``/runs``.
+
+    The elite trees are compressed.  A newick is highly repetitive text and
+    compresses by roughly ten to one, which at a few thousand taxa and a few
+    thousand niches a gene decides whether the file fits on a workstation.
+    """
+    g = runs.create_group(run.group_name)
+    g.attrs["run_id"] = run.run_id
+    g.attrs["label"] = run.label
+    for key, val in run.provenance.items():
+        g.attrs[key] = val
+    for key, val in run.timing.items():
+        g.attrs[f"timing/{key}"] = val
+
+    for rec in run.surveys:
+        arch = rec.archive
+        keys = list(arch.keys)
+        s = g.create_group(f"surveys/{rec.chart}-{rec.gene}")
+        s.attrs["chart"] = int(rec.chart)
+        s.attrs["gene"] = rec.gene
+        s.attrs["task_digest"] = rec.task_digest
+        s.attrs["result_digest"] = rec.result_digest
+        s.attrs["cell"] = rec.cell
+        s.attrs["origin"] = rec.origin
+        s.attrs["n_filled"] = arch.n_filled
+        s.attrs["best_logL"] = arch.best_logL()
+        s.attrs["converged"] = int(rec.converged)
+        s.attrs["halt_iter"] = int(rec.halt_iter)
+        s.attrs["device"] = rec.device
+        s.attrs["model"] = rec.model
+        s.attrs["n_iters"] = int(rec.n_iters)
+        s.attrs["seed"] = int(rec.seed)
+        s.attrs["wall_seconds"] = float(rec.wall_seconds)
+        s.attrs["cpu_seconds"] = float(rec.cpu_seconds)
+        s.attrs["device_seconds"] = float(rec.device_seconds)
+        s.create_dataset("niche_ij",
+                         data=np.array(keys, dtype=np.int32).reshape(-1, 2))
+        s.create_dataset("logL", data=np.array(
+            [arch.elites[k].logL for k in keys], dtype=np.float64))
+        s.create_dataset("z", data=np.array(
+            [arch.elites[k].z for k in keys], dtype=np.float64))
+        s.create_dataset("tree", data=np.array(
+            [arch.tree_at(k).as_newick() for k in keys], dtype=object),
+            dtype=_STR_DTYPE, compression="gzip",
+            compression_opts=TREE_COMPRESSION_LEVEL)
+        s.create_dataset("history", data=rec.history.astype(np.float64))
+
+
+def _read_run(g, framework) -> Run:
+    """Read one run group, with its archives laid on the framework's charts."""
+    from hifuku.archive import Elite, EliteArchive
+
+    provenance = {k: _s(v) for k, v in g.attrs.items()
+                  if k not in ("run_id", "label") and not k.startswith("timing/")}
+    timing = {k[len("timing/"):]: (v.item() if hasattr(v, "item") else v)
+              for k, v in g.attrs.items() if k.startswith("timing/")}
+
+    surveys = []
+    for name in sorted(g["surveys"]):
+        s = g["surveys"][name]
+        chart = int(s.attrs["chart"])
+        tri = framework.charts[chart].triangle
+        niche = s["niche_ij"][:]
+        logL = s["logL"][:]
+        z = s["z"][:]
+        newick = s["tree"][:]
+        source = {}
+        arch = EliteArchive(cell=float(s.attrs["cell"]),
+                            origin=float(s.attrs["origin"]), anchors=tri,
+                            taxon_table=framework.taxon_table,
+                            metric=tri.tree_metric, tree_source=source)
+        for row in range(niche.shape[0]):
+            key = (int(niche[row, 0]), int(niche[row, 1]))
+            arch.elites[key] = Elite(float(logL[row]), None, float(z[row]))
+            arch.keys.append(key)
+            source[key] = _s(newick[row])
+        surveys.append(SurveyRecord(
+            gene=_s(s.attrs["gene"]), archive=arch, chart=chart,
+            task_digest=_s(s.attrs["task_digest"]),
+            result_digest=_s(s.attrs["result_digest"]),
+            history=s["history"][:],
+            converged=bool(s.attrs["converged"]),
+            halt_iter=int(s.attrs["halt_iter"]),
+            model=_s(s.attrs["model"]),
+            n_iters=int(s.attrs["n_iters"]),
+            seed=int(s.attrs["seed"]),
+            device=_s(s.attrs["device"]),
+            wall_seconds=float(s.attrs["wall_seconds"]),
+            cpu_seconds=float(s.attrs["cpu_seconds"]),
+            device_seconds=float(s.attrs["device_seconds"])))
+
+    return Run(label=_s(g.attrs["label"]), surveys=surveys,
+               provenance=provenance, timing=timing,
+               run_id=_s(g.attrs["run_id"]))
+
+
+def _index_of(runs) -> np.ndarray:
+    """The index table for a list of runs."""
+    rows = []
+    for run in runs:
+        for rec in run.surveys:
+            arch = rec.archive
+            rows.append((run.run_id, run.label, rec.chart, rec.gene,
+                         rec.task_digest.encode(), rec.result_digest.encode(),
+                         arch.n_filled, arch.best_logL(), rec.converged,
+                         rec.halt_iter, rec.n_iters, rec.seed, rec.cell,
+                         rec.origin, rec.device, rec.wall_seconds))
+    return np.array(rows, dtype=_INDEX_DTYPE)
+
+
+def _write_index(f, runs) -> None:
+    """Write ``/index``, one row per survey across every run."""
+    f.create_dataset("index", data=_index_of(runs), dtype=_INDEX_DTYPE)
+
+
+def _write_ordinations(f, ordinations) -> None:
+    """Write the stored embeddings."""
+    group = f.create_group("ordinations")
+    for i, o in enumerate(ordinations):
+        g = group.create_group(str(i))
+        g.attrs["label"] = o.label
+        g.attrs["method"] = o.method
+        g.attrs["created"] = o.created
+        g.attrs["n_points"] = int(o.n_points)
+        g.attrs["cloud_digest"] = o.cloud_digest
+        g.attrs["params"] = json.dumps(o.params, sort_keys=True)
+        g.create_dataset("X", data=np.asarray(o.X, dtype=np.float64))
+        if o.faithfulness is not None:
+            fg = g.create_group("faithfulness")
+            fg.attrs["k"] = int(o.faithfulness.k)
+            fg.attrs["trustworthiness"] = float(o.faithfulness.trustworthiness)
+            fg.attrs["continuity"] = float(o.faithfulness.continuity)
+            fg.attrs["ideal_rank"] = float(o.faithfulness.ideal_rank)
+            fg.attrs["false_neighbor_rate"] = float(
+                o.faithfulness.false_neighbor_rate)
+            fg.create_dataset("neighbor_rank", data=np.asarray(
+                o.faithfulness.neighbor_rank, dtype=np.float64))
+
+
 def _read_ordinations(path, survey) -> list:
     """Read the stored embeddings and check they still fit the cloud.
 
-    A v2 file holds no ordinations and returns an empty list.  A v3 file records
-    how many points each embedding had and a digest of their identities, and a
-    mismatch raises: a survey that gained a chart would otherwise return an
-    embedding whose rows belong to different trees.
+    Each embedding records how many points it had and a digest of their
+    identities, and a mismatch raises: a survey that gained a chart would
+    otherwise return an embedding whose rows belong to different trees.
     """
     from hifuku.ordination import Faithfulness
 
