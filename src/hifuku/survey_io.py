@@ -25,6 +25,7 @@ import h5py
 import numpy as np
 
 from hifuku.constants import MIN_TAXON_OCCUPANCY
+from hifuku.framework import AlignmentInfo, _sha256, toml_value
 
 _SCHEMA_VERSION = 5
 #: Versions :meth:`Survey.load` reads.  A v2 file holds no ordinations, and the
@@ -35,11 +36,6 @@ _SCHEMA_VERSION = 5
 _READABLE_SCHEMA_VERSIONS = (2, 3, 4, 5)
 _FIELD_TYPE = "survey"
 _STR_DTYPE = h5py.string_dtype(encoding="utf-8")
-
-
-def _sha256(path) -> str:
-    """SHA-256 hex digest of a file's bytes."""
-    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
 
 
 def _git_sha() -> str:
@@ -226,15 +222,7 @@ class SurveyPlan:
 
     def to_toml(self, path) -> None:
         """Write the plan file that :meth:`from_toml` reads."""
-        def fmt(value):
-            if isinstance(value, bool):
-                return "true" if value else "false"
-            if isinstance(value, str):
-                return json.dumps(value)
-            if value is None:
-                raise ValueError(
-                    "a plan file cannot store None; omit the key instead")
-            return repr(value)
+        fmt = toml_value
 
         lines = [f"description = {json.dumps(self.description)}",
                  f"model = {json.dumps(self.model)}",
@@ -335,25 +323,6 @@ class Ordination:
     created: str
     n_points: int
     cloud_digest: str
-
-
-@dataclass
-class AlignmentInfo:
-    """One member of a survey's alignment pool: a label, its NJ tree, the
-    alignment file it came from, and what the distance correction did.
-
-    ``correction`` is a :class:`~hifuku.nj.DistanceCorrectionStats`, or None for
-    a record read from a file written before the statistics were kept.  A pair
-    the correction could not invert was capped, and the capped value is neither
-    that pair's distance nor an additive estimate of it, so the count and the
-    distances it sits among are what a reader needs to judge the tree.
-    """
-
-    label: str
-    nj_tree: object                 # HifukuTree
-    alignment_path: str = ""
-    alignment_sha256: str = ""
-    correction: object = None       # DistanceCorrectionStats | None
 
 
 @dataclass
