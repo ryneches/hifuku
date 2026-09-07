@@ -24,6 +24,8 @@ from pathlib import Path
 import h5py
 import numpy as np
 
+from hifuku.constants import MIN_TAXON_OCCUPANCY
+
 _SCHEMA_VERSION = 5
 #: Versions :meth:`Survey.load` reads.  A v2 file holds no ordinations, and the
 #: notebooks read cached v2 files, so refusing them would break that work.  A v3
@@ -154,6 +156,11 @@ class SurveyPlan:
         Substitution model name, or ``"auto"``.
     w : float
         Topology weight of the tree metric, in [0, 1].
+    min_occupancy : float
+        The fraction of a gene's alignment a taxon must carry to enter that
+        gene's tree.  A taxon carrying nothing is left out whatever this says.
+        Raise it when a gene warns that its distances are capped, which usually
+        means some taxa overlap the rest on too little of the alignment.
     description : str
         Free text stored with the survey.
     params : dict
@@ -168,6 +175,7 @@ class SurveyPlan:
     charts: list                       # list[ChartSpec]
     model: str = "LG"
     w: float = 0.5
+    min_occupancy: float = MIN_TAXON_OCCUPANCY
     description: str = ""
     params: dict = field(default_factory=dict)
     gpu_params: dict = field(default_factory=dict)
@@ -209,6 +217,8 @@ class SurveyPlan:
                     for c in raw.get("charts", [])],
             model=raw.get("model", "LG"),
             w=float(raw.get("w", 0.5)),
+            min_occupancy=float(raw.get("min_occupancy",
+                                        MIN_TAXON_OCCUPANCY)),
             description=raw.get("description", ""),
             params=dict(raw.get("params", {})),
             gpu_params=dict(raw.get("gpu", {})),
@@ -228,7 +238,8 @@ class SurveyPlan:
 
         lines = [f"description = {json.dumps(self.description)}",
                  f"model = {json.dumps(self.model)}",
-                 f"w = {self.w!r}", ""]
+                 f"w = {self.w!r}",
+                 f"min_occupancy = {self.min_occupancy!r}", ""]
         if self.params:
             lines.append("[params]")
             lines += [f"{k} = {fmt(v)}" for k, v in sorted(self.params.items())]
@@ -961,8 +972,11 @@ class SurveyRun:
             # The correction reports what it capped, and the survey records it.
             # ``corrected_distances`` is the one place the matrix is built, so
             # these statistics describe the matrix the tree came from.
-            corrections = {l: tree_distances(alns[l])[2] for l in labels}
-            njs = {l: nj_tree(alns[l], tt, label=l) for l in labels}
+            occ = plan.min_occupancy
+            corrections = {l: tree_distances(alns[l], min_occupancy=occ)[2]
+                           for l in labels}
+            njs = {l: nj_tree(alns[l], tt, label=l, min_occupancy=occ)
+                   for l in labels}
 
         with clock.span("prepare/digests"):
             alignments = [AlignmentInfo(l, njs[l], str(paths[l]),

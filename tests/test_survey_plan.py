@@ -92,10 +92,33 @@ def test_the_plan_round_trips_through_toml(tmp_path):
     assert back.sequence_alignments == plan.sequence_alignments
     assert back.model == plan.model
     assert back.w == plan.w
+    assert back.min_occupancy == plan.min_occupancy
     assert back.description == plan.description
     assert back.params == plan.params
     assert [c.anchors for c in back.charts] == [c.anchors for c in plan.charts]
     assert [c.genes for c in back.charts] == [c.genes for c in plan.charts]
+
+
+def test_the_occupancy_floor_round_trips_and_defaults(tmp_path):
+    """A plan carries the floor, and a plan file written before it reads.
+
+    A gene that reports capped distances usually wants this raised, so a plan
+    has to be able to say so and to say it again on a re-run.
+    """
+    from hifuku.constants import MIN_TAXON_OCCUPANCY
+
+    assert _plan().min_occupancy == MIN_TAXON_OCCUPANCY
+    plan = _plan()
+    plan.min_occupancy = 0.25
+    path = tmp_path / "plan.toml"
+    plan.to_toml(path)
+    assert SurveyPlan.from_toml(path).min_occupancy == 0.25
+
+    older = tmp_path / "older.toml"
+    older.write_text("\n".join(
+        line for line in path.read_text().splitlines()
+        if not line.startswith("min_occupancy")))
+    assert SurveyPlan.from_toml(older).min_occupancy == MIN_TAXON_OCCUPANCY
 
 
 def test_a_hand_written_plan_file_reads(tmp_path):

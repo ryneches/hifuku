@@ -638,7 +638,8 @@ def _neighbor_join_reference(labels: list[str], dist_matrix: np.ndarray) -> str:
 # Public API
 
 def nj_tree(alignment: "Alignment", taxon_table: TaxonTable,
-            label: str = "") -> HifukuTree:
+            label: str = "",
+            min_occupancy: float = MIN_TAXON_OCCUPANCY) -> HifukuTree:
     """
     Compute a neighbor-joining anchor tree from a compressed alignment.
 
@@ -661,6 +662,12 @@ def nj_tree(alignment: "Alignment", taxon_table: TaxonTable,
         The gene this alignment holds, named in the warning the distance
         correction may raise.  A caller building several trees at once passes
         it so that a reader can tell which gene the warning is about.
+    min_occupancy :
+        The fraction of the alignment's sites a taxon must carry to be placed.
+        A taxon carrying nothing is dropped whatever this says.  Raise it for a
+        fragmentary alignment, where taxa that carry a little of the gene leave
+        pairs the correction cannot read; see ``tree_distances`` for what the
+        trade costs and ``MIN_TAXON_OCCUPANCY`` for the default.
 
     Returns
     -------
@@ -683,7 +690,8 @@ def nj_tree(alignment: "Alignment", taxon_table: TaxonTable,
     # The matrix, and the taxa it covers.  A taxon carrying no residue is left
     # out: nothing in it can be compared, so every distance from it would be
     # capped and it would enter the tree wherever the cap put it.
-    d_corr, labels, stats = tree_distances(alignment)
+    d_corr, labels, stats = tree_distances(alignment,
+                                           min_occupancy=min_occupancy)
     if len(labels) < 3:
         n_all = len(alignment.index.labels)
         raise ValueError(
@@ -698,6 +706,13 @@ def nj_tree(alignment: "Alignment", taxon_table: TaxonTable,
             against = (f"against a median of {stats.d_median:.2f} over the "
                        f"pairs it could invert")
         who = f"{label}: " if label else ""
+        # Point at the lever.  A capped pair usually means the two sequences
+        # overlap on too little of the alignment rather than that they are
+        # genuinely that far apart, and asking for more of the gene removes
+        # those pairs by removing the taxa that cannot supply them.
+        held = (f"at min_occupancy {min_occupancy:g}"
+                if min_occupancy > 0.0 else
+                "with only the taxa carrying nothing left out")
         warnings.warn(
             f"{who}{stats.model}: {stats.n_saturated} of {stats.n_pairs} pairs "
             f"({stats.saturated_fraction:.1%}) are too divergent for the "
@@ -706,7 +721,13 @@ def nj_tree(alignment: "Alignment", taxon_table: TaxonTable,
             f"two capped pairs, which carry the same value, so the four-point "
             f"condition neighbor joining relies on is met by that value rather "
             f"than by the sequences. Read this tree as one whose topology is "
-            f"not supported by the data on that fraction of its quartets.",
+            f"not supported by the data on that fraction of its quartets. "
+            f"This tree keeps {stats.n_taxa} taxa {held} and leaves out "
+            f"{stats.n_taxa_dropped}. A pair is usually capped for overlapping "
+            f"on too little of the alignment rather than for being that far "
+            f"apart, so raising min_occupancy, which asks each taxon to carry "
+            f"more of the gene, is what removes these pairs; it trades taxa for "
+            f"that, and how many depends on the alignment.",
             SaturatedDistanceWarning,
             stacklevel=2,
         )

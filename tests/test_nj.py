@@ -635,6 +635,17 @@ class TestTaxonOccupancy:
         _D, labels, _s = tree_distances(aln, min_occupancy=0.75)
         assert labels == ["t0", "t1", "t2"]
 
+    def test_nj_tree_takes_the_floor_too(self, tmp_path):
+        """The caller reaches it without going through ``tree_distances``."""
+        aln = self._aln(tmp_path, ["EEEEFFFFPP", "EEEEFFFFPW", "EEEEFFFFWW",
+                                   "EEEEF-----"])
+        tt = TaxonTable()
+        for lbl in ("t0", "t1", "t2", "t3"):
+            tt.require(lbl)
+        assert set(nj_tree(aln, tt).leaf_labels) == {"t0", "t1", "t2", "t3"}
+        assert set(nj_tree(aln, tt, min_occupancy=0.75).leaf_labels) == \
+            {"t0", "t1", "t2"}
+
     def test_too_few_covered_taxa_says_so(self, tmp_path):
         """The count that matters is the covered one, so the error reports it."""
         aln = self._aln(tmp_path, ["EEEEFFFFPP", "EEEEFFFFPW",

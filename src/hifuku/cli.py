@@ -10,6 +10,19 @@ import argparse
 import sys
 from pathlib import Path
 
+from hifuku.constants import MIN_TAXON_OCCUPANCY
+
+#: Shared by the three commands that build a plan.  The flag exists because a
+#: run that warns about capped distances usually wants it raised, and the
+#: warning says so.
+_OCCUPANCY_HELP = (
+    "fraction of a gene's alignment a taxon must carry to enter that gene's "
+    "tree (default %(default)g). A taxon carrying none of the gene is left out "
+    "whatever this is set to. Raise it when a gene reports capped distances: "
+    "those usually come from taxa that overlap the rest on too little of the "
+    "alignment, and this drops them, at the cost of the taxa it drops."
+)
+
 
 def _resolve_model(name, seq_type):
     """Resolve a model name to a model object and human-readable label.
@@ -101,7 +114,9 @@ def _plan_from_flags(args):
     return SurveyPlan(
         sequence_alignments=pool,
         charts=[ChartSpec(anchors=a, genes=genes) for a in anchor_sets],
-        model=args.model, w=args.w, description=args.description,
+        model=args.model, w=args.w,
+        min_occupancy=getattr(args, "min_occupancy", MIN_TAXON_OCCUPANCY),
+        description=args.description,
         params=_param_overrides(args, _archive_params_cls()),
         gpu_params=_param_overrides(args, _gpu_params_cls()),
     )
@@ -168,6 +183,7 @@ def _select_plan(args, paths, labels):
     plan = SurveyPlan(
         sequence_alignments=dict(zip(labels, (str(p) for p in paths))),
         charts=specs, model=args.model, w=args.w,
+        min_occupancy=getattr(args, "min_occupancy", MIN_TAXON_OCCUPANCY),
         description=args.description,
         params=_param_overrides(args, _archive_params_cls()),
         gpu_params=_param_overrides(args, _gpu_params_cls()))
@@ -335,7 +351,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     sub = parser.add_subparsers(dest="command", metavar="<command>")
 
-    from hifuku.constants import METRIC_W
+    from hifuku.constants import METRIC_W, MIN_TAXON_OCCUPANCY
     p = sub.add_parser(
         "survey",
         help="Survey genes onto charts, from a plan file or from alignments.")
@@ -347,6 +363,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--device", default="cuda", choices=["cpu", "cuda"])
     p.add_argument("--w", type=float, default=METRIC_W,
                    help="topology weight of the tree metric, in [0, 1]")
+    p.add_argument("--min-occupancy", type=float, default=MIN_TAXON_OCCUPANCY,
+                   metavar="FRAC", help=_OCCUPANCY_HELP)
     p.add_argument("--chart", action="append", default=[], metavar="A,B,C",
                    help="three anchor labels for one chart; repeat for more")
     p.add_argument("--gene", action="append", default=[], metavar="LABEL",
@@ -371,6 +389,9 @@ def build_parser() -> argparse.ArgumentParser:
                     choices=["auto", "jc69", "lg", "wag", "jtt"])
     pc.add_argument("--w", type=float, default=METRIC_W,
                     help="topology weight of the tree metric, in [0, 1]")
+    pc.add_argument("--min-occupancy", type=float,
+                    default=MIN_TAXON_OCCUPANCY, metavar="FRAC",
+                    help=_OCCUPANCY_HELP)
     pc.add_argument("--relabel", default="stems", choices=["stems", "gene-N"])
     pc.add_argument("--description", default="")
     _add_parameter_flags(pc, ((SelectionParams, "selection thresholds"),))
@@ -385,6 +406,9 @@ def build_parser() -> argparse.ArgumentParser:
     pr.add_argument("--device", default="cuda", choices=["cpu", "cuda"])
     pr.add_argument("--w", type=float, default=METRIC_W,
                     help="topology weight of the tree metric, in [0, 1]")
+    pr.add_argument("--min-occupancy", type=float,
+                    default=MIN_TAXON_OCCUPANCY, metavar="FRAC",
+                    help=_OCCUPANCY_HELP)
     pr.add_argument("--relabel", default="stems", choices=["stems", "gene-N"])
     pr.add_argument("--author", default=None)
     pr.add_argument("--description", default="")
