@@ -31,10 +31,24 @@ import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
 
+import h5py
 import numpy as np
 
-from hifuku.constants import MIN_TAXON_OCCUPANCY
+from hifuku.constants import DIGEST_SCHEME, MIN_TAXON_OCCUPANCY
 from hifuku.digest import framework_digest
+
+_STR_DTYPE = h5py.string_dtype(encoding="utf-8")
+
+#: Provenance fields a mismatch report reads, in the order it names them.  Each
+#: is a plausible cause of two frameworks disagreeing on the numbers, ordered by
+#: how often it is the one that did.
+_MISMATCH_KEYS = ("hifuku_version", "git_sha", "host", "device_arch",
+                  "numba_version", "cuda_version", "python_version")
+
+
+def _s(x) -> str:
+    """Convert bytes to string; pass through str."""
+    return x.decode("utf-8") if isinstance(x, (bytes, bytearray)) else str(x)
 
 
 def _sha256(path) -> str:
@@ -363,6 +377,147 @@ class Framework:
                     for c in self.charts],
             model=self.model, metric_w=self.metric_w)
 
+    def write(self, group) -> None:
+        """Write this framework into one HDF5 group.
+
+        The digest is stored beside the parts it covers, so a reader can check
+        what it was handed against what it was told.  Each alignment gets a
+        group named for it, because ``framework/alignments/PF00410`` is what a
+        reader wants to type.
+        """
+        from hifuku.anchor_triangle import triangle_quality
+
+        group.attrs["digest"] = self.digest()
+        group.attrs["digest_scheme"] = DIGEST_SCHEME
+        group.attrs["model"] = self.model
+        group.attrs["metric_w"] = float(self.metric_w)
+        group.attrs["min_occupancy"] = float(self.min_occupancy)
+        for key, value in self.provenance.items():
+            group.attrs[key] = value
+
+        group.create_dataset(
+            "namespace/taxa",
+            data=np.array(sorted(self.taxon_table.labels), dtype=object),
+            dtype=_STR_DTYPE)
+
+        for info in self.alignments:
+            g = group.create_group(f"alignments/{info.label}")
+            g.attrs["label"] = info.label
+            g.attrs["path"] = str(info.alignment_path or "")
+            g.attrs["sha256"] = info.alignment_sha256 or ""
+            g.create_dataset("nj_newick", data=info.nj_tree.as_newick(),
+                             dtype=_STR_DTYPE)
+            # What the distance correction did before neighbor joining ran.  A
+            # capped pair is neither its own distance nor an additive estimate
+            # of it, so the count, the pairs, and the distances the cap sits
+            # among are recorded for a reader to judge.
+            stats = info.correction
+            if stats is not None:
+                k = g.create_group("distance_correction")
+                k.attrs["model"] = stats.model
+                k.attrs["p_saturating"] = float(stats.p_saturating)
+                k.attrs["n_taxa"] = int(stats.n_taxa)
+                k.attrs["n_taxa_dropped"] = int(stats.n_taxa_dropped)
+                k.attrs["n_pairs"] = int(stats.n_pairs)
+                k.attrs["n_saturated"] = int(stats.n_saturated)
+                k.attrs["cap"] = float(stats.cap)
+                k.attrs["d_median"] = float(stats.d_median)
+                k.attrs["d_p95"] = float(stats.d_p95)
+                k.attrs["d_max"] = float(stats.d_max)
+                k.create_dataset(
+                    "saturated_pairs",
+                    data=np.asarray(stats.saturated_pairs,
+                                    dtype=np.int32).reshape(-1, 2))
+
+        for i, chart in enumerate(self.charts):
+            tri = chart.triangle
+            c = group.create_group(f"charts/{i}")
+            c.attrs["anchors"] = np.array(list(chart.anchors), dtype=object)
+            Q, _lam_min, _lam_max = triangle_quality(tri.P1, tri.P2, tri.P3)
+            c.attrs["Q"] = float(Q)
+            c.create_dataset("P", data=np.stack(
+                [tri.P1, tri.P2, tri.P3]).astype(np.float64))
+            c.create_dataset("dist", data=tri.dist.astype(np.float64))
+            c.create_dataset("qual", data=tri.qual.astype(np.float64))
+
+    @classmethod
+    def read(cls, group) -> "Framework":
+        """Rebuild a framework from one HDF5 group.
+
+        The digest is recomputed from what was read and checked against the
+        stored one.  A file truncated in transit, or edited by hand, is refused
+        here rather than becoming a framework that later runs are checked
+        against.
+        """
+        from hifuku.anchor_triangle import AnchorTriangle
+        from hifuku.archive import _set_global_leaf_indices
+        from hifuku.metric import CBSMetric
+        from hifuku.nj import DistanceCorrectionStats
+        from hifuku.taxa import TaxonTable
+        from hifuku.tree_io import read_tree
+
+        metric_w = float(group.attrs["metric_w"])
+        provenance = {k: _s(v) for k, v in group.attrs.items()
+                      if k not in ("digest", "digest_scheme", "model",
+                                   "metric_w", "min_occupancy")}
+
+        tt = TaxonTable()
+        for label in group["namespace/taxa"][:]:
+            tt.require(_s(label))
+
+        alignments = []
+        for label in sorted(group["alignments"]):
+            g = group[f"alignments/{label}"]
+            tree = read_tree(_s(g["nj_newick"][()]), tt, from_string=True)
+            _set_global_leaf_indices(tree, tt)
+            correction = None
+            if "distance_correction" in g:
+                k = g["distance_correction"]
+                correction = DistanceCorrectionStats(
+                    model=_s(k.attrs["model"]),
+                    p_saturating=float(k.attrs["p_saturating"]),
+                    n_taxa=int(k.attrs["n_taxa"]),
+                    n_taxa_dropped=int(k.attrs["n_taxa_dropped"]),
+                    n_pairs=int(k.attrs["n_pairs"]),
+                    n_saturated=int(k.attrs["n_saturated"]),
+                    saturated_pairs=np.asarray(k["saturated_pairs"][()],
+                                               dtype=np.int32).reshape(-1, 2),
+                    cap=float(k.attrs["cap"]),
+                    d_median=float(k.attrs["d_median"]),
+                    d_p95=float(k.attrs["d_p95"]),
+                    d_max=float(k.attrs["d_max"]))
+            alignments.append(AlignmentInfo(
+                _s(g.attrs["label"]), tree, _s(g.attrs["path"]),
+                _s(g.attrs["sha256"]), correction))
+
+        by_label = {a.label: a.nj_tree for a in alignments}
+        charts = []
+        for key in sorted(group["charts"], key=int):
+            c = group[f"charts/{key}"]
+            anchors = tuple(_s(a) for a in c.attrs["anchors"])
+            P = c["P"][:]
+            charts.append(FrameworkChart(
+                anchors=anchors,
+                triangle=AnchorTriangle(
+                    P1=P[0], P2=P[1], P3=P[2],
+                    r1=by_label[anchors[0]], r2=by_label[anchors[1]],
+                    r3=by_label[anchors[2]],
+                    dist=c["dist"][:], qual=c["qual"][:],
+                    metric=CBSMetric(w=metric_w))))
+
+        framework = cls(taxon_table=tt, alignments=alignments, charts=charts,
+                        model=_s(group.attrs["model"]), metric_w=metric_w,
+                        min_occupancy=float(group.attrs["min_occupancy"]),
+                        provenance=provenance)
+        stored = _s(group.attrs["digest"])
+        if framework.digest() != stored:
+            raise ValueError(
+                f"this framework does not match its own digest: it records "
+                f"{stored[:12]} and what was read digests to "
+                f"{framework.digest()[:12]}; the file has been edited or "
+                "damaged, and nothing can be checked against it")
+        return framework
+
     def alignment(self, label: str) -> "AlignmentInfo":
         """The pool entry with this label."""
         try:
@@ -380,3 +535,30 @@ class Framework:
     @property
     def n_taxa(self) -> int:
         return len(self.taxon_table)
+
+
+def explain_mismatch(a: "Framework", b: "Framework") -> str:
+    """Why two frameworks that should agree do not.
+
+    A digest says that two frameworks differ and nothing about why.  The
+    provenance of each says where it was built, and a difference there is
+    usually the cause: a package version that moved the numerics, a different
+    host, a different device architecture.  This names those before it reports
+    the digests, because the digests are the part a reader can do nothing with.
+
+    Two frameworks built in one environment differ because their inputs differ,
+    and the report says so rather than listing nothing.
+    """
+    lines = []
+    for key in _MISMATCH_KEYS:
+        first, second = a.provenance.get(key), b.provenance.get(key)
+        if first != second:
+            lines.append(f"  {key}: {first} against {second}")
+    head = (f"these frameworks define different coordinates: "
+            f"{a.digest()[:12]} against {b.digest()[:12]}")
+    if not lines:
+        return (head + "\nThe two were built in the same environment, so the "
+                "difference is in the inputs: an alignment, a chart, or a "
+                "setting that fixes the coordinates.")
+    return (head + "\nThey were built in different environments, which is the "
+            "likely cause:\n" + "\n".join(lines))

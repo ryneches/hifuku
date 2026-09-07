@@ -5,9 +5,10 @@ compared. These tests fix the two properties that makes possible: the recipe
 survives a round trip through a text file, and building it twice from one recipe
 gives one digest.
 """
+import h5py
 import pytest
 
-from hifuku.framework import Framework, FrameworkSpec
+from hifuku.framework import Framework, FrameworkSpec, explain_mismatch
 
 
 def test_the_spec_round_trips_through_toml(tmp_path):
@@ -48,3 +49,114 @@ def test_a_different_metric_weight_is_a_different_framework(synthetic_spec):
     other = FrameworkSpec(**{**synthetic_spec.__dict__, "w": 0.25})
     assert Framework.build(synthetic_spec).digest() != \
         Framework.build(other).digest()
+
+
+def test_the_framework_round_trips_through_hdf5(tmp_path, synthetic_spec):
+    """The digest survives the file, or the file cannot carry the claim."""
+    fw = Framework.build(synthetic_spec)
+    path = tmp_path / "f.h5"
+    with h5py.File(path, "w") as f:
+        fw.write(f.create_group("framework"))
+    with h5py.File(path, "r") as f:
+        back = Framework.read(f["framework"])
+    assert back.digest() == fw.digest()
+    assert [a.label for a in back.alignments] == [a.label for a in fw.alignments]
+    assert back.charts[0].anchors == fw.charts[0].anchors
+    assert back.min_occupancy == fw.min_occupancy
+    assert back.provenance == fw.provenance
+
+
+def test_the_digest_survives_a_reordered_namespace(tmp_path):
+    """The file stores the taxa sorted, which renumbers them.
+
+    A taxon's global index only matches one tree's splits against another's, so
+    every tree in a framework moves together and no distance changes. This
+    builds a framework whose taxa arrive in the reverse of sorted order, so the
+    round trip renumbers every one of them.
+    """
+    names = ["zeta", "yank", "xray", "whim"]
+    rows = {
+        "gA": ["EEEEFFFFPP", "EEEEFFFFPW", "EEEEFFFFWW", "EEEEFFWWWW"],
+        "gB": ["EEFFFFPPPP", "EEFFFFPPWW", "EEFFFFWWWW", "EEFFWWWWWW"],
+        "gC": ["EFFFFPPPPP", "EFFFFPPWWW", "EFFFFWWWWW", "EFFWWWWWWW"],
+    }
+    paths = {}
+    for label, seqs in rows.items():
+        p = tmp_path / f"{label}.faa"
+        p.write_text("".join(f">{names[i]}\n{s}\n"
+                             for i, s in enumerate(seqs)))
+        paths[label] = str(p)
+    fw = Framework.build(FrameworkSpec(
+        alignments=paths, charts=[("gA", "gB", "gC")], model="lg", w=0.5,
+        min_occupancy=0.0))
+    assert fw.taxon_table.labels != sorted(fw.taxon_table.labels)
+
+    path = tmp_path / "f.h5"
+    with h5py.File(path, "w") as f:
+        fw.write(f.create_group("framework"))
+    with h5py.File(path, "r") as f:
+        back = Framework.read(f["framework"])
+    assert back.taxon_table.labels == sorted(fw.taxon_table.labels)
+    assert back.digest() == fw.digest()
+
+
+def test_an_alignment_is_reached_by_its_label(tmp_path, synthetic_spec):
+    """A reader types the gene, not an index into a list."""
+    fw = Framework.build(synthetic_spec)
+    path = tmp_path / "f.h5"
+    with h5py.File(path, "w") as f:
+        fw.write(f.create_group("framework"))
+    with h5py.File(path, "r") as f:
+        assert "framework/alignments/gA" in f
+
+
+def test_the_distance_correction_survives_the_round_trip(tmp_path,
+                                                         synthetic_spec):
+    """A capped pair is neither a distance nor an estimate of one, so the count
+    travels with the tree it damaged."""
+    fw = Framework.build(synthetic_spec)
+    path = tmp_path / "f.h5"
+    with h5py.File(path, "w") as f:
+        fw.write(f.create_group("framework"))
+    with h5py.File(path, "r") as f:
+        back = Framework.read(f["framework"])
+    before = fw.alignment("gA").correction
+    after = back.alignment("gA").correction
+    assert after.n_saturated == before.n_saturated
+    assert after.n_taxa == before.n_taxa
+    assert after.cap == before.cap
+
+
+def test_a_framework_edited_by_hand_is_refused(tmp_path, synthetic_spec):
+    """The stored digest is checked against what was read.
+
+    A file truncated in transit, or edited to move a chart, would otherwise be
+    read as a framework that runs could be checked against.
+    """
+    fw = Framework.build(synthetic_spec)
+    path = tmp_path / "f.h5"
+    with h5py.File(path, "w") as f:
+        fw.write(f.create_group("framework"))
+    with h5py.File(path, "a") as f:
+        f["framework/charts/0/P"][1, 0] += 0.5
+    with h5py.File(path, "r") as f:
+        with pytest.raises(ValueError, match="digest"):
+            Framework.read(f["framework"])
+
+
+def test_a_mismatch_names_what_differs(synthetic_spec):
+    """A hex mismatch is not a diagnosis. The likely cause is named."""
+    a = Framework.build(synthetic_spec)
+    b = Framework.build(synthetic_spec)
+    b.provenance = dict(b.provenance, hifuku_version="9.9.9")
+    report = explain_mismatch(a, b)
+    assert "hifuku_version" in report
+    assert "9.9.9" in report
+
+
+def test_a_mismatch_in_one_environment_says_the_inputs_differ(synthetic_spec):
+    """Two frameworks built here disagree only if what went in disagreed."""
+    a = Framework.build(synthetic_spec)
+    b = Framework.build(FrameworkSpec(**{**synthetic_spec.__dict__, "w": 0.25}))
+    report = explain_mismatch(a, b)
+    assert "same environment" in report
