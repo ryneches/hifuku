@@ -371,9 +371,9 @@ def tree_distances(alignment: "Alignment",
     holds, and its default of zero asks for nothing further.
 
     Raising it trades taxa for reliability, and where that trade falls is a
-    property of the alignment.  Over the GTDB archaeal representatives most
-    genes are close to bimodal, with a taxon either absent or nearly complete,
-    so any floor from nothing up to most of the sites keeps the same taxa; a
+    property of the alignment.  A marker-gene set drawn from whole genomes is
+    usually close to bimodal, with a taxon either absent or nearly complete, so
+    any floor from nothing up to most of the sites keeps the same taxa; a
     fragmentary alignment has no such plateau and gives up most of its taxa for
     the same gain.  ``MIN_TAXON_OCCUPANCY`` records both readings.
 

@@ -19,9 +19,10 @@ that points at its neighbors survives none of it, and fails silently, producing
 a missing key or a truncated cloud rather than an error a reader can act on.
 Provenance that depends on the directory layout being intact is not provenance.
 
-At GTDB scale a merged file runs to tens of gigabytes.  That is the cost of the
-property and it is the right trade: storage is cheap and a survey that cannot be
-trusted after being moved is worthless.  ``link`` writes external links instead,
+A merged file over a large pool runs to tens of gigabytes, since it holds one
+tree per filled niche per gene per run.  That is the cost of the property and it
+is the right trade: storage is cheap and a survey that cannot be trusted after
+being moved is worthless.  ``link`` writes external links instead,
 for a working set on one machine where the sources are known to stay put.  It is
 opt-in and the merged file records that it was made that way, so a later reader
 is not misled by a file that looks whole.

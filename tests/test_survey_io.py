@@ -18,10 +18,86 @@ def test_the_index_is_one_sortable_table(tmp_path, two_run_survey):
     path = tmp_path / "s.h5"
     two_run_survey.save(path)
     index = Survey.load(path).index()
-    assert index.dtype.names[:4] == ("run", "label", "chart", "gene")
+    assert index.dtype.names[:5] == ("run", "label", "chart", "chart_label",
+                                     "gene")
     assert len(index) == 4
     order = np.argsort(index["best_logL"])
     assert index["best_logL"][order[0]] <= index["best_logL"][order[-1]]
+
+
+def test_the_index_carries_the_names_a_reader_selects_by(tmp_path,
+                                                         two_run_survey):
+    """A run and a chart are picked out by name, not by digest or position."""
+    path = tmp_path / "s.h5"
+    two_run_survey.save(path)
+    index = Survey.load(path).index()
+    labels = {b.decode() if isinstance(b, bytes) else b
+              for b in index["label"]}
+    charts = {b.decode() if isinstance(b, bytes) else b
+              for b in index["chart_label"]}
+    assert labels == {"first", "second"}
+    assert charts == {"gA+gB+gC"}
+
+
+def test_a_survey_is_named_after_its_file(tmp_path, framework):
+    """Everything gets a name, so nothing has to be selected by a digest."""
+    path = tmp_path / "archaea-markers.h5"
+    survey = Survey(framework=framework,
+                    runs=[make_run(framework, "", [make_record(framework,
+                                                               "gA")])])
+    survey.save(path)
+    assert survey.label == "archaea-markers"
+    back = Survey.load(path)
+    assert back.label == "archaea-markers"
+    # A run given no label of its own falls back to the project's.
+    assert back.runs[0].label == "archaea-markers"
+
+
+def test_a_given_label_wins_over_the_derived_one(tmp_path, framework):
+    path = tmp_path / "out.h5"
+    survey = Survey(framework=framework, label="ncldv-cores",
+                    runs=[make_run(framework, "pass1",
+                                   [make_record(framework, "gA")])])
+    survey.save(path)
+    back = Survey.load(path)
+    assert back.label == "ncldv-cores"
+    assert back.runs[0].label == "pass1"
+
+
+def test_renaming_a_chart_does_not_move_anything(synthetic_spec):
+    """A label is a name, so the coordinates it names are unchanged by it."""
+    from hifuku.framework import Framework, FrameworkSpec
+    plain = Framework.build(synthetic_spec)
+    named = Framework.build(FrameworkSpec(
+        **{**synthetic_spec.__dict__, "chart_labels": ["the-good-one"]}))
+    assert plain.charts[0].label == "gA+gB+gC"
+    assert named.charts[0].label == "the-good-one"
+    assert plain.digest() == named.digest()
+
+
+def test_a_chart_is_reached_by_label_or_by_position(framework):
+    assert framework.chart("gA+gB+gC") is framework.charts[0]
+    assert framework.chart(0) is framework.charts[0]
+    assert framework.chart_index("gA+gB+gC") == 0
+    with pytest.raises(KeyError, match="nosuchchart"):
+        framework.chart("nosuchchart")
+
+
+def test_a_run_is_reached_by_label(two_run_survey):
+    assert two_run_survey.run_by_label("first").label == "first"
+    with pytest.raises(KeyError, match="nosuchrun"):
+        two_run_survey.run_by_label("nosuchrun")
+
+
+def test_two_runs_sharing_a_label_raise_when_selected(framework):
+    """Two people on two machines may pick the same word."""
+    survey = Survey(framework=framework, runs=[
+        make_run(framework, "pass1", [make_record(framework, "gA")]),
+        make_run(framework, "pass1", [make_record(framework, "gB")],
+                 when="2026-05-05T00:00:00+00:00")])
+    with pytest.raises(ValueError, match="2 runs are labelled"):
+        survey.run_by_label("pass1")
+    assert survey.run_by_id(survey.runs[0].run_id).surveys[0].gene == "gA"
 
 
 def test_two_runs_of_one_gene_are_both_kept(tmp_path, two_run_survey):
@@ -54,7 +130,7 @@ def test_asking_for_a_gene_two_runs_hold_raises(two_run_survey):
 
 def test_the_tree_dataset_is_compressed(tmp_path, two_run_survey):
     """Newick compresses by roughly ten to one, which decides whether a
-    GTDB-scale file fits anywhere."""
+    large survey fits anywhere."""
     path = tmp_path / "s.h5"
     two_run_survey.save(path)
     with h5py.File(path, "r") as f:

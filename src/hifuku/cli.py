@@ -250,11 +250,12 @@ def _cmd_survey(args):
     for task in run.tasks:
         run.execute(task, monitor=None if args.progress else False)
     survey = Survey(framework=framework, runs=[run.finish(author=args.author)],
-                    description=args.description)
+                    label=args.project or "", description=args.description)
     survey.save(args.output, device=device, author=args.author)
     n_elites = sum(rec.archive.n_filled for _run, rec in survey.records())
     print(f"wrote {args.output}: {len(run.tasks)} surveys, "
           f"{len(framework.charts)} charts, {n_elites} elites.")
+    print(f"  project {survey.label!r}, run {survey.runs[0].label!r}")
 
 
 def _optional_float(text):
@@ -361,11 +362,12 @@ def _cmd_run(args):
     for task in run.tasks:
         run.execute(task, monitor=None if args.progress else False)
     survey = Survey(framework=framework, runs=[run.finish(author=args.author)],
-                    description=args.description)
+                    label=args.project or "", description=args.description)
     survey.save(args.output, device=device, author=args.author)
     n_elites = sum(rec.archive.n_filled for _run, rec in survey.records())
     print(f"wrote {args.output}: {len(run.tasks)} surveys, "
           f"{len(framework.charts)} charts, {n_elites} elites.")
+    print(f"  project {survey.label!r}, run {survey.runs[0].label!r}")
     if not args.save_plan:
         print("  (pass --save-plan to record which charts were chosen)",
               file=sys.stderr)
@@ -411,7 +413,11 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--relabel", default="stems", choices=["stems", "gene-N"])
     p.add_argument("--author", default=None)
     p.add_argument("--label", default=None,
-                   help="a name for this run inside the survey file")
+                   help="a name for this run inside the survey file; "
+                        "defaults to the batch file's name, or the project's")
+    p.add_argument("--project", default=None,
+                   help="a name for the survey file as a whole; "
+                        "defaults to the output file's name")
     p.add_argument("--description", default="")
     p.add_argument("--progress", action="store_true",
                    help="report survey statistics to stderr while running")
@@ -456,6 +462,11 @@ def build_parser() -> argparse.ArgumentParser:
                     help=_OCCUPANCY_HELP)
     pr.add_argument("--relabel", default="stems", choices=["stems", "gene-N"])
     pr.add_argument("--author", default=None)
+    pr.add_argument("--label", default=None,
+                    help="a name for this run inside the survey file")
+    pr.add_argument("--project", default=None,
+                    help="a name for the survey file as a whole; "
+                         "defaults to the output file's name")
     pr.add_argument("--description", default="")
     pr.add_argument("--progress", action="store_true",
                     help="report survey statistics to stderr while running")

@@ -33,7 +33,8 @@ import numpy as np
 from hifuku.batch import SurveyTask
 from hifuku.constants import TREE_COMPRESSION_LEVEL
 from hifuku.digest import cloud_digest, result_digest, run_digest
-from hifuku.framework import Framework, _sha256, explain_mismatch
+from hifuku.framework import (
+    Framework, _sha256, check_label, explain_mismatch)
 
 #: The only version :meth:`Survey.load` reads.  Versions 2 to 5 held one run
 #: under a chart and had no way to say which framework it belonged to, so a file
@@ -49,6 +50,7 @@ _INDEX_DTYPE = np.dtype([
     ("run", _STR_DTYPE),
     ("label", _STR_DTYPE),
     ("chart", "<i4"),
+    ("chart_label", _STR_DTYPE),
     ("gene", _STR_DTYPE),
     ("task_digest", "S64"),
     ("result_digest", "S64"),
@@ -373,10 +375,15 @@ class Survey:
     in the caller.
     """
 
-    def __init__(self, framework, runs=None, *, description="",
+    def __init__(self, framework, runs=None, *, label="", description="",
                  clouds=None, ordinations=None, provenance=None):
         self.framework = framework
         self.runs = list(runs or [])                 # list[Run]
+        #: What this project is called.  Left unset, :meth:`save` takes the
+        #: output file's stem, so a file is named after itself rather than
+        #: carrying nothing.  A run that is given no label of its own falls
+        #: back to this.
+        self.label = label
         self.description = description
         #: The named run sets embeddings are built over.  A cloud is made when
         #: one is first asked for, so a survey nobody has embedded holds none.
@@ -419,6 +426,40 @@ class Survey:
         raise KeyError(
             f"this survey holds no run {run_id!r}; it holds "
             f"{[r.run_id for r in self.runs]}")
+
+    def run_by_label(self, label: str):
+        """Return the run carrying this label.
+
+        A label is set by whoever ran the batch, so two runs can carry the same
+        one: two people working on two machines may pick the same word, and
+        merging their files brings both into view.  A run id cannot collide,
+        because it is a digest over the framework, the work and the provenance,
+        so :meth:`run_by_id` is the way to name one of an ambiguous pair.
+
+        Parameters
+        ----------
+        label : str
+            A run label.
+
+        Raises
+        ------
+        KeyError
+            No run carries this label.
+        ValueError
+            More than one run carries it.  The message lists them by group
+            name, which ends in the run id, so the call can be repeated with
+            :meth:`run_by_id`.
+        """
+        found = [r for r in self.runs if r.label == label]
+        if not found:
+            raise KeyError(
+                f"this survey holds no run labelled {label!r}; it holds "
+                f"{[r.label for r in self.runs]}")
+        if len(found) > 1:
+            raise ValueError(
+                f"{len(found)} runs are labelled {label!r}: "
+                f"{[r.group_name for r in found]}; name one by its id")
+        return found[0]
 
     def records(self) -> list:
         """Every ``(run, record)`` pair, in run order then survey order."""
@@ -595,9 +636,9 @@ class Survey:
         set is returned rather than duplicated, so a notebook cell that reruns
         does not fill the file with copies of one cloud.
 
-        There is no reserved label and no special case for "everything".  The
-        default label is derived from the digest, and ``label`` names it
-        something a person would rather read.
+        There is no reserved label and no special case for "everything".  A
+        cloud given no label is named after the runs it spans, so a reader sees
+        which work an embedding covers without opening anything.
 
         Parameters
         ----------
@@ -605,8 +646,8 @@ class Survey:
             The runs to span.  Defaults to every run in this survey.
         label : str, optional
             A name for a cloud that has to be created.  Ignored when one is
-            already stored for this run set, whose name does not change under a
-            reader.
+            already stored for this run set, since a stored cloud keeps the
+            name it was given.
         """
         wanted = tuple(r.run_id for r in self.runs) if run_ids is None \
             else tuple(run_ids)
@@ -618,13 +659,13 @@ class Survey:
 
         identity = tuple(self._identities(wanted))
         digest = cloud_digest(run_ids=wanted, identities=identity)
-        if label is not None and "/" in label:
-            raise ValueError(
-                f"the cloud label {label!r} contains a slash, and a label names "
-                "a group in the survey file")
+        if label is not None:
+            check_label(label, "cloud")
+        else:
+            label = self._derived_cloud_label(wanted, digest)
         cloud = Cloud(
-            label=label if label is not None else f"cloud-{digest[:12]}",
-            run_ids=wanted, identity=identity, cloud_digest=digest,
+            label=label, run_ids=wanted, identity=identity,
+            cloud_digest=digest,
             content_digest=self._content_digest(wanted),
             created=datetime.datetime.now(datetime.timezone.utc).isoformat())
         if any(c.label == cloud.label for c in self.clouds):
@@ -633,6 +674,22 @@ class Survey:
                 "spanning other runs; give this one a different label")
         self.clouds.append(cloud)
         return cloud
+
+    def _derived_cloud_label(self, run_ids, digest: str) -> str:
+        """Name a cloud after the runs it spans.
+
+        Up to three run labels joined, and a count for the rest, so that a name
+        stays short over a file holding many runs.  A name already taken by
+        another cloud falls back to the digest, which cannot collide.
+        """
+        labels = [self.run_by_id(r).label or "run" for r in run_ids]
+        if len(labels) > 3:
+            name = "+".join(labels[:3]) + f"+{len(labels) - 3}more"
+        else:
+            name = "+".join(labels) or "empty"
+        if any(c.label == name for c in self.clouds):
+            return f"{name}-{digest[:12]}"
+        return name
 
     def _records_of(self, run_ids) -> list:
         """Every ``(run, record)`` of the named runs, in cloud order."""
@@ -784,15 +841,23 @@ class Survey:
         """Write the whole survey to an HDF5 file, replacing what is there.
 
         Use :meth:`append_run` to add one run to a file that already holds this
-        framework.  This rewrites every payload, which at GTDB scale is tens of
-        gigabytes, so the cheap path is asked for by name rather than guessed
+        framework.  This rewrites every payload, which over a large pool is tens
+        of gigabytes, so the cheap path is asked for by name rather than guessed
         at.
+
+        A survey with no label of its own takes the output file's stem, and any
+        run with no label takes the survey's.  Naming happens here because this
+        is the first point at which the file has a name to borrow.
         """
+        self.label = self.label or Path(path).stem
+        for run in self.runs:
+            run.label = run.label or self.label
         with h5py.File(path, "w") as f:
             f.attrs["schema_version"] = _SCHEMA_VERSION
             f.attrs["field_type"] = _FIELD_TYPE
             f.attrs["metric"] = "normalized_branch_score"
             f.attrs["self_contained"] = True
+            f.attrs["label"] = self.label
             f.attrs["created"] = datetime.datetime.now(
                 datetime.timezone.utc).isoformat()
             f.attrs["description"] = self.description
@@ -807,7 +872,7 @@ class Survey:
             runs = f.create_group("runs")
             for run in self.runs:
                 _write_run(runs, run)
-            _write_index(f, self.runs)
+            _write_index(f, self.runs, self.framework)
             _write_clouds(f, self.clouds)
             _write_ordinations(f, self.ordinations)
 
@@ -834,23 +899,27 @@ class Survey:
                     f"{path} already holds a run named {run.group_name!r}; a "
                     "run identifies itself by its framework, its work and its "
                     "provenance, so this is the same run twice")
+            run.label = run.label or self.label or Path(path).stem
             _write_run(runs, run)
             self.runs.append(run)
             del f["index"]
-            _write_index(f, self.runs)
+            _write_index(f, self.runs, self.framework)
 
     def index(self) -> np.ndarray:
         """One row per survey across every run, as a structured array.
 
-        Columns: run, label, chart, gene, both digests, ``n_filled``,
-        ``best_logL``, ``converged``, ``halt_iter``, ``n_iters``, ``seed``,
-        ``cell``, ``origin``, ``device`` and ``wall_seconds``.
+        Columns: ``run``, ``label``, ``chart``, ``chart_label``, ``gene``, both
+        digests, ``n_filled``, ``best_logL``, ``converged``, ``halt_iter``,
+        ``n_iters``, ``seed``, ``cell``, ``origin``, ``device`` and
+        ``wall_seconds``.
 
         This is how a reader tells two runs of one gene apart without opening a
-        payload.  ``cell`` is here so that a coarse sketch is recognizable at a
-        glance beside a fine survey of the same gene.
+        payload.  ``label`` and ``chart_label`` are the names a person selects
+        by, and ``run`` and ``chart`` are the identities those names point at.
+        ``cell`` is here so that a coarse sketch is recognizable at a glance
+        beside a fine survey of the same gene.
         """
-        return _index_of(self.runs)
+        return _index_of(self.runs, self.framework)
 
     @classmethod
     def load(cls, path) -> "Survey":
@@ -868,6 +937,7 @@ class Survey:
                     f"build reads version {_SCHEMA_VERSION}. Versions 2 to 5 "
                     "held one run under a chart and recorded no framework, so "
                     "a file written under them has to be surveyed again")
+            label = _s(f.attrs.get("label", ""))
             description = _s(f.attrs.get("description", ""))
             provenance = {k: _s(v) for k, v in f["provenance"].attrs.items()}
             framework = Framework.read(f["framework"])
@@ -875,8 +945,9 @@ class Survey:
                     for name in sorted(f["runs"])]
             clouds = _read_clouds(f)
 
-        survey = cls(framework=framework, runs=runs, description=description,
-                     clouds=clouds, provenance=provenance)
+        survey = cls(framework=framework, runs=runs, label=label,
+                     description=description, clouds=clouds,
+                     provenance=provenance)
         survey.ordinations = _read_ordinations(path)
         return survey
 
@@ -889,12 +960,12 @@ class SurveyRun:
     the framework already holds all three.  That is what lets a framework be
     built once and surveyed by many batches, on one machine or several.
 
-        framework = Framework.build(FrameworkSpec.from_toml("gtdb.toml"))
+        framework = Framework.build(FrameworkSpec.from_toml("markers.toml"))
         batch     = Batch.from_toml("pass1.toml")
         run       = SurveyRun.prepare(batch, framework, device="cuda")
         for task in run.tasks:
             run.execute(task)
-        Survey(framework, [run.finish()]).save("gtdb.h5")
+        Survey(framework, [run.finish()]).save("markers.h5")
     """
 
     def __init__(self, batch, framework, device, backend, params, tasks,
@@ -1159,13 +1230,20 @@ def _read_run(g, framework) -> Run:
                run_id=_s(g.attrs["run_id"]))
 
 
-def _index_of(runs) -> np.ndarray:
-    """The index table for a list of runs."""
+def _index_of(runs, framework) -> np.ndarray:
+    """The index table for a list of runs.
+
+    The chart label comes from the framework rather than from the record, so
+    that renaming a chart renames it everywhere at once and no stored row can
+    disagree with the framework about what a chart is called.
+    """
+    labels = framework.chart_labels
     rows = []
     for run in runs:
         for rec in run.surveys:
             arch = rec.archive
-            rows.append((run.run_id, run.label, rec.chart, rec.gene,
+            rows.append((run.run_id, run.label, rec.chart,
+                         labels[rec.chart], rec.gene,
                          rec.task_digest.encode(), rec.result_digest.encode(),
                          arch.n_filled, arch.best_logL(), rec.converged,
                          rec.halt_iter, rec.n_iters, rec.seed, rec.cell,
@@ -1173,9 +1251,10 @@ def _index_of(runs) -> np.ndarray:
     return np.array(rows, dtype=_INDEX_DTYPE)
 
 
-def _write_index(f, runs) -> None:
+def _write_index(f, runs, framework) -> None:
     """Write ``/index``, one row per survey across every run."""
-    f.create_dataset("index", data=_index_of(runs), dtype=_INDEX_DTYPE)
+    f.create_dataset("index", data=_index_of(runs, framework),
+                     dtype=_INDEX_DTYPE)
 
 
 _IDENTITY_DTYPE = np.dtype([

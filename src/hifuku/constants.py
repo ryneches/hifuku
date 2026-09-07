@@ -76,9 +76,10 @@ _SATURATED_DIST: float = 10.0
 #
 # All-gap is the extreme of a continuous problem, and this constant is where the
 # rest of that problem is answered.  A truncated gene carries some sites without
-# carrying enough to place reliably.  Over the 122 GTDB archaeal representative
-# alignments, 2339 taxa each, most genes are close to bimodal: a taxon is either
-# absent or above three quarters occupancy, with under 10 percent in between.
+# carrying enough to place reliably.  Measured over 122 archaeal marker-gene
+# alignments of 2339 taxa each, most genes are close to bimodal: a taxon is
+# either absent or above three quarters occupancy, with under 10 percent in
+# between.
 # Dropping the empty rows alone takes the capped fraction of pairs from between
 # 18 and 41 percent to between 0.0 and 0.3, and asking for 0.75 on top removes a
 # further 3 to 11 percent of taxa for no further gain.  On such a gene this
@@ -215,7 +216,7 @@ ARCHIVE_LOGL_MARGIN_COEFF: float = 5.0
 # at 35, and 0.013 at 400.  Error in a distance matrix buys negative eigenvalue
 # mass of about a tenth of its size, which the plane embedding cannot hold.
 #
-# Measured over six-tree configurations drawn from eight GTDB archaeal genes:
+# Measured over six-tree configurations drawn from eight archaeal marker genes:
 # below 10 shared taxa 51% of configurations carried negative mass, 14% between
 # 10 and 20, 5% between 20 and 35, and none of 154 configurations above 35.  The
 # overlap fraction does not predict it, and holding every tree under 90 taxa

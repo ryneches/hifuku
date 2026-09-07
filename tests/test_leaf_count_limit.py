@@ -75,9 +75,10 @@ class TestTheRefusalIsActionable:
 
 
     def test_a_large_device_admits_a_whole_marker(self):
-        """The full GTDB archaeal marker set is 2339 taxa.
+        """A marker-gene set over whole genomes reaches a few thousand taxa.
 
-        It fits on a 90 GiB device at a modest walker count, which the previous
-        compile-time bound of 512 leaves refused whatever the device held.
+        At 2339, the size of one archaeal representative set, it fits on a
+        90 GiB device at a modest walker count, which the previous compile-time
+        bound of 512 leaves refused whatever the device held.
         """
         assert max_supported_leaf_count(90 * GIB, 64, 200, 20) >= 2339

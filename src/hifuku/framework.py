@@ -15,9 +15,9 @@ lets a short sketch and a deep survey share a framework and meet in one file.
 
 :class:`FrameworkSpec` is the recipe and :class:`Framework` is what building it
 produces.  The recipe is small enough to write by hand and to keep beside the
-data; the built form costs one neighbor-joining pass per alignment, which is
-minutes at GTDB scale, so a batch is handed the built form rather than rebuilding
-it.
+data; the built form costs one neighbor-joining pass per alignment, which runs
+to minutes once a pool holds a few thousand taxa, so a batch is handed the built
+form rather than rebuilding it.
 """
 from __future__ import annotations
 
@@ -101,6 +101,34 @@ def _device_arch() -> str:
     return platform.machine()
 
 
+def check_label(label: str, kind: str) -> str:
+    """A label that can name a group in the survey file, or a refusal.
+
+    Every label in a survey is a name a person reads and a name HDF5 stores, so
+    the same two rules apply to all of them: it must not be empty, and it must
+    not contain a slash, which would make a subgroup rather than a name.
+    """
+    if not label:
+        raise ValueError(f"a {kind} needs a label; pass one or leave it unset "
+                         "so that one is derived")
+    if "/" in label:
+        raise ValueError(
+            f"the {kind} label {label!r} contains a slash, and a label names a "
+            "group in the survey file; rename it or pass an explicit label")
+    return label
+
+
+def chart_label(anchors) -> str:
+    """The name a chart carries when its caller gives it none.
+
+    Three anchors joined, which is what a reader recognizes a chart by and what
+    they would have written themselves.  It is a name and nothing more: the
+    framework digest does not cover it, so renaming a chart leaves the
+    coordinates it defines unchanged.
+    """
+    return "+".join(anchors)
+
+
 def _timing_attrs(clock) -> dict:
     """What each step cost, keyed ``<step>/<clock>``, with a total.
 
@@ -177,13 +205,21 @@ class FrameworkChart:
 
     The anchor order is kept as the chart was built with, because that order
     fixes which corner of the triangle is which.
+
+    ``label`` is what a reader selects the chart by.  Unset, it is the three
+    anchors joined.  It names the chart and nothing else: a chart is identified
+    within a framework by its position, which is what a batch and every stored
+    niche refer to, so renaming one moves nothing.
     """
 
     anchors: tuple
     triangle: object                # AnchorTriangle
+    label: str = ""
 
     def __post_init__(self):
         self.anchors = tuple(self.anchors)
+        self.label = check_label(self.label or chart_label(self.anchors),
+                                 "chart")
 
 
 @dataclass(frozen=True)
@@ -201,6 +237,12 @@ class FrameworkSpec:
     charts : list of tuple
         Each chart as three distinct anchor labels, in the order that fixes
         which corner is which.
+    chart_labels : list of str
+        A name per chart, in the same order.  Shorter than ``charts``, or
+        holding an empty string, means the rest are derived from the anchors,
+        so a caller who wants to name one chart need not name them all.  After
+        construction this is always as long as ``charts`` and every entry is
+        filled.
     model : str
         Substitution model name, or ``"auto"``.
     w : float
@@ -215,11 +257,21 @@ class FrameworkSpec:
     model: str = "LG"
     w: float = 0.5
     min_occupancy: float = MIN_TAXON_OCCUPANCY
+    chart_labels: list = field(default_factory=list)
 
     def __post_init__(self):
         object.__setattr__(self, "alignments", dict(self.alignments))
         object.__setattr__(self, "charts",
                            [tuple(c) for c in self.charts])
+        given = list(self.chart_labels)
+        given += [""] * (len(self.charts) - len(given))
+        resolved = [check_label(given[i] or chart_label(anchors), "chart")
+                    for i, anchors in enumerate(self.charts)]
+        if len(set(resolved)) != len(resolved):
+            raise ValueError(
+                f"two charts share the label {sorted(resolved)}; a label picks "
+                "one chart out of a framework, so it has to name one")
+        object.__setattr__(self, "chart_labels", resolved)
         for label in self.alignments:
             if "/" in label:
                 raise ValueError(
@@ -248,7 +300,7 @@ class FrameworkSpec:
 
         The file holds a ``[framework]`` table of settings, an ``[alignments]``
         table of label to path, and one ``[[charts]]`` table per chart holding
-        ``anchors``.
+        ``anchors`` and an optional ``label``.
         """
         import tomllib
         with open(path, "rb") as fh:
@@ -263,9 +315,11 @@ class FrameworkSpec:
         are read by one function and the two forms cannot drift apart.
         """
         settings = dict(raw.get("framework", {}))
+        charts = list(raw.get("charts", []))
         return cls(
             alignments=dict(raw.get("alignments", {})),
-            charts=[tuple(c["anchors"]) for c in raw.get("charts", [])],
+            charts=[tuple(c["anchors"]) for c in charts],
+            chart_labels=[c.get("label", "") for c in charts],
             model=settings.get("model", "LG"),
             w=float(settings.get("w", 0.5)),
             min_occupancy=float(settings.get("min_occupancy",
@@ -286,9 +340,14 @@ class FrameworkSpec:
                  "[alignments]"]
         lines += [f"{label} = {toml_value(str(path))}"
                   for label, path in self.alignments.items()]
-        for anchors in self.charts:
+        for anchors, label in zip(self.charts, self.chart_labels):
             lines += ["", "[[charts]]",
                       f"anchors = {json.dumps(list(anchors))}"]
+            # A derived label is not written back.  Writing it would freeze a
+            # name that follows the anchors, so a chart whose anchors changed
+            # would keep a label describing the ones it no longer has.
+            if label != chart_label(anchors):
+                lines.append(f"label = {toml_value(label)}")
         return lines
 
 
@@ -377,7 +436,8 @@ class Framework:
                         f"chart {i} with anchors {list(anchors)} is not a "
                         f"usable chart:\n  {exc}") from exc
                 charts.append(FrameworkChart(anchors=anchors,
-                                             triangle=triangle))
+                                             triangle=triangle,
+                                             label=spec.chart_labels[i]))
 
         return cls(taxon_table=tt, alignments=infos, charts=charts,
                    model=model_label, metric_w=spec.w,
@@ -463,6 +523,10 @@ class Framework:
             tri = chart.triangle
             c = group.create_group(f"charts/{i}")
             c.attrs["anchors"] = np.array(list(chart.anchors), dtype=object)
+            # A name, not an identity.  The group stays numbered because a
+            # chart is referred to by position from a batch and from every
+            # stored niche, and a name a reader may change cannot be that.
+            c.attrs["label"] = chart.label
             Q, _lam_min, _lam_max = triangle_quality(tri.P1, tri.P2, tri.P3)
             c.attrs["Q"] = float(Q)
             c.create_dataset("P", data=np.stack(
@@ -531,6 +595,7 @@ class Framework:
             P = c["P"][:]
             charts.append(FrameworkChart(
                 anchors=anchors,
+                label=_s(c.attrs["label"]) if "label" in c.attrs else "",
                 triangle=AnchorTriangle(
                     P1=P[0], P2=P[1], P3=P[2],
                     r1=by_label[anchors[0]], r2=by_label[anchors[1]],
@@ -564,6 +629,53 @@ class Framework:
     def labels(self) -> list:
         """The alignment labels, in the order the framework stores them."""
         return [a.label for a in self.alignments]
+
+    @property
+    def chart_labels(self) -> list:
+        """The chart labels, in chart order."""
+        return [c.label for c in self.charts]
+
+    def chart(self, key) -> "FrameworkChart":
+        """Return one chart, given either its label or its position.
+
+        A chart can be named two ways.  Its position is the integer a batch
+        file writes as ``chart = 0``, and it is stored with every surveyed
+        niche.  Its label is the text a person reads, ``capsid+tf2s+vltf3`` by
+        default, and a caller may set it to anything.
+
+        Both are accepted here so that analysis code can select by the name a
+        reader knows, while stored data keeps referring to the position.  The
+        position is used for storage because a label may be changed and a
+        stored reference must not move when it is.
+
+        Parameters
+        ----------
+        key : int or str
+            A position in ``charts``, or a chart label.
+
+        Raises
+        ------
+        KeyError
+            No chart carries this label.
+        IndexError
+            This position is past the end of ``charts``.
+        """
+        return self.charts[self.chart_index(key)]
+
+    def chart_index(self, key) -> int:
+        """Return the position of a chart, given its label or its position.
+
+        A batch and a survey record refer to a chart by position, so code that
+        takes a label from a user converts it here before storing anything.
+        """
+        if isinstance(key, (int, np.integer)):
+            return int(key)
+        for i, chart in enumerate(self.charts):
+            if chart.label == key:
+                return i
+        raise KeyError(
+            f"this framework holds no chart labelled {key!r}; it holds "
+            f"{self.chart_labels}")
 
     @property
     def n_taxa(self) -> int:

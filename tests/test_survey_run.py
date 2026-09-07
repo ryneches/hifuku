@@ -34,7 +34,8 @@ def test_the_runner_does_not_rebuild_the_trees(batch, framework, monkeypatch):
     """The framework is built once and every batch inherits it.
 
     Rebuilding here would put a second neighbor-joining pass on every batch, and
-    at GTDB scale that is minutes a batch for trees the framework already holds.
+    over a few thousand taxa that is minutes a batch for trees the framework
+    already holds.
     """
     import hifuku.nj
 

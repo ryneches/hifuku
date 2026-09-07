@@ -61,11 +61,23 @@ def test_a_caller_can_name_a_cloud(two_run_survey):
     assert two_run_survey.cloud() is cloud
 
 
-def test_an_unnamed_cloud_is_named_from_its_digest(two_run_survey):
-    """There is no reserved label, so the default is derived rather than
-    special."""
-    cloud = two_run_survey.cloud()
-    assert cloud.cloud_digest[:12] in cloud.label
+def test_an_unnamed_cloud_is_named_after_its_runs(two_run_survey):
+    """The default is derived rather than reserved, and it is readable.
+
+    A reader should be able to see which work an embedding covers from the name
+    alone, without opening the cloud.
+    """
+    assert two_run_survey.cloud().label == "first+second"
+
+
+def test_a_cloud_over_many_runs_keeps_a_short_name(framework):
+    """Joining every label would give a name nobody can read."""
+    from hifuku.survey_io import Survey
+    runs = [make_run(framework, f"pass{i}", [make_record(framework, "gA")],
+                     when=f"2026-01-0{i}T00:00:00+00:00")
+            for i in range(1, 6)]
+    survey = Survey(framework=framework, runs=runs)
+    assert survey.cloud().label == "pass1+pass2+pass3+2more"
 
 
 def test_naming_a_run_that_is_not_here_raises(two_run_survey):
