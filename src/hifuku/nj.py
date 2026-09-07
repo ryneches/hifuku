@@ -130,19 +130,45 @@ def _p_distances(alignment: "Alignment") -> np.ndarray:
         unambig = (patterns < _AA_AMBIG_CODE)  # (n_local, n_patterns), bool
         sat_p = 1.0
 
-    p_dist = np.zeros((n, n), dtype=np.float64)
+    # Both counts this needs are matrix products, so the whole matrix is two
+    # of them rather than a loop over the pairs.  A pair contributes to
+    # ``n_comp`` at a column where both carry a state, and to ``n_same`` where
+    # both carry the same one, so
+    #
+    #     n_comp = (U * w) U^T,    n_same = sum_s (A_s * w) A_s^T,
+    #
+    # with ``U`` the indicator of an unambiguous state and ``A_s`` the indicator
+    # of state ``s``.  Stacking the ``A_s`` along the column axis makes the sum
+    # over states one product as well.  The differing count is the difference of
+    # the two, which avoids comparing the sequences pair by pair.
+    unambig_w = unambig * weights
+    n_comp = unambig_w @ unambig.T.astype(np.float64)
 
-    for i in range(n):
-        for j in range(i + 1, n):
-            comp = unambig[i] & unambig[j]       # (n_patterns,)
-            n_comp = float(np.dot(comp, weights))
-            if n_comp == 0.0:
-                p = sat_p
-            else:
-                diff = comp & (patterns[i] != patterns[j])
-                p = float(np.dot(diff, weights)) / n_comp
-            p_dist[i, j] = p_dist[j, i] = p
+    n_states = 4 if alignment.seq_type == "DNA" else 20
+    if alignment.seq_type == "DNA":
+        # 1, 2, 4, 8 are the unambiguous codes; map them onto 0..3.
+        code = np.full(patterns.shape, -1, dtype=np.int64)
+        for slot, bit in enumerate((1, 2, 4, 8)):
+            code[patterns == bit] = slot
+    else:
+        code = np.where(unambig, patterns.astype(np.int64), -1)
 
+    n_patterns = patterns.shape[1]
+    onehot = np.zeros((n, n_patterns * n_states), dtype=np.float64)
+    rows, cols = np.nonzero(unambig)
+    onehot[rows, cols * n_states + code[rows, cols]] = 1.0
+    n_same = (onehot * np.repeat(weights, n_states)) @ onehot.T
+
+    with np.errstate(invalid="ignore", divide="ignore"):
+        p_dist = (n_comp - n_same) / n_comp
+    # A pair with no comparable column has nothing to divide.  It takes the
+    # value that puts it in the saturated regime of the correction, which is
+    # where a pair with nothing in common belongs.
+    p_dist[n_comp == 0.0] = sat_p
+    np.fill_diagonal(p_dist, 0.0)
+    # The product is symmetric in exact arithmetic and can differ in the last
+    # bit, and the join reads the matrix as symmetric.
+    p_dist = (p_dist + p_dist.T) / 2.0
     return p_dist
 
 
@@ -476,6 +502,65 @@ def _neighbor_join(labels: list[str], dist_matrix: np.ndarray) -> str:
         Newick string with a bifurcating root.  The root sits at the middle of
         one edge of the unrooted tree, so the two root edges are the two halves
         of one split.
+    """
+    m = len(labels)
+    if m < 3:
+        raise ValueError(f"neighbor joining needs at least 3 taxa, got {m}")
+
+    # The rows go into label order before anything is summed.  Every sum below
+    # then runs over one fixed order whatever order the caller passed, which is
+    # what makes the result a function of the labels and the distances alone.
+    order = sorted(range(m), key=lambda k: labels[k])
+    labels = [labels[k] for k in order]
+    D = np.array(dist_matrix, dtype=np.float64, copy=True)[np.ix_(order, order)]
+    return _newick_from_joins(labels, D)
+
+
+def _newick_from_joins(labels: list[str], D: np.ndarray) -> str:
+    """Assemble the newick from the compiled search over ``D``.
+
+    ``labels`` is in canonical order and ``D`` matches it.  The search reports
+    which units it joined and what branch length each took; this turns that into
+    the string, which keeps the text handling out of the compiled code.
+    """
+    from hifuku.nj_core import nj_joins
+
+    m = len(labels)
+    key_rank = np.arange(m, dtype=np.int64)
+    joins_i, joins_j, len_i, len_j, tail_units, tail_len, tail_keys = nj_joins(
+        D, key_rank)
+
+    # Unit 0..m-1 are the leaves; a join makes the next unit above those.
+    frag: dict[int, str] = {u: labels[u] for u in range(m)}
+    key: dict[int, str] = {u: labels[u] for u in range(m)}
+    next_unit = m
+    for a, b, la, lb in zip(joins_i, joins_j, len_i, len_j):
+        a, b = int(a), int(b)
+        left, right = (a, la), (b, lb)
+        if key[b] < key[a]:
+            left, right = right, left
+        frag[next_unit] = (f"({frag[left[0]]}:{_fmt(left[1])},"
+                           f"{frag[right[0]]}:{_fmt(right[1])})")
+        key[next_unit] = min(key[a], key[b])
+        next_unit += 1
+
+    # Three units remain around one internal node.  Root at the middle of the
+    # edge to the last of them in key order, which keeps the tree binary and
+    # puts the root on a fixed edge.
+    units = [int(u) for u in tail_units]
+    a, b, c = sorted(range(3), key=lambda k: key[units[k]])
+    half = tail_len[c] / 2.0
+    inner = (f"({frag[units[a]]}:{_fmt(tail_len[a])},"
+             f"{frag[units[b]]}:{_fmt(tail_len[b])})")
+    return f"({inner}:{_fmt(half)},{frag[units[c]]}:{_fmt(half)});"
+
+
+def _neighbor_join_reference(labels: list[str], dist_matrix: np.ndarray) -> str:
+    """The join, written plainly, as the reference the compiled search matches.
+
+    Kept because the compiled search reads nothing like the algorithm it runs:
+    it holds the matrix at full size, maintains the row sums, and reuses slots.
+    This is what those optimizations are checked against.
     """
     m = len(labels)
     if m < 3:

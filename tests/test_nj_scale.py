@@ -23,11 +23,19 @@ TIE_HEAVY_D = [
     [3, 1, 2, 3, 1, 2, 0, 2, 3], [1, 3, 2, 2, 1, 3, 2, 0, 1],
     [2, 3, 3, 2, 1, 1, 3, 1, 0],
 ]
+#: The tree the join returns on that matrix, to the last digit.
+#:
+#: Two of these branch lengths moved by one unit in the last place when the row
+#: sums stopped being rebuilt from the matrix on every step and started being
+#: carried and corrected, which sums the same values in a different order.  The
+#: topology and every tie break are unchanged, and the largest difference over
+#: the whole tree was 1.1e-16.  The string is pinned because a change to it
+#: should be noticed and explained, not because the last digit means anything.
 TIE_HEAVY_NEWICK = (
     "(((s0:0.625,s7:0.375):0.28125,((s1:0.4285714285714286,"
     "s6:0.5714285714285714):0.53125,(s2:0.95,s4:0.050000000000000044)"
     ":0.21875):0.46875):0.171875,((s3:0.5416666666666666,"
-    "s5:0.45833333333333337):0.47916666666666663,s8:0.5208333333333334)"
+    "s5:0.45833333333333337):0.4791666666666667,s8:0.5208333333333333)"
     ":0.171875);"
 )
 
