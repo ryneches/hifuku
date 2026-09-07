@@ -46,7 +46,11 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 
-from hifuku.constants import _SATURATED_DIST, SATURATED_PAIR_WARN_FRAC
+from hifuku.constants import (
+    MIN_TAXON_OCCUPANCY,
+    SATURATED_PAIR_WARN_FRAC,
+    _SATURATED_DIST,
+)
 from hifuku.taxa import TaxonTable
 from hifuku.tree_io import HifukuTree, read_tree
 
@@ -226,6 +230,9 @@ class DistanceCorrectionStats:
         inverting.  3/4 for Jukes-Cantor, ``(3 sqrt(5) - 5) / 2`` for Kimura.
     n_taxa, n_pairs : int
         The size of the matrix and the count of pairs in its upper triangle.
+    n_taxa_dropped : int
+        Taxa of the alignment the matrix leaves out, for holding no residue or
+        for falling below the occupancy floor.  See ``tree_distances``.
     n_saturated : int
         Pairs capped at ``_SATURATED_DIST``.
     saturated_pairs : np.ndarray
@@ -241,6 +248,7 @@ class DistanceCorrectionStats:
     model: str
     p_saturating: float
     n_taxa: int
+    n_taxa_dropped: int
     n_pairs: int
     n_saturated: int
     saturated_pairs: np.ndarray
@@ -270,10 +278,105 @@ class DistanceCorrectionStats:
         return 1.0 - (1.0 - f) ** 6 - 6.0 * f * (1.0 - f) ** 5
 
 
+def taxon_occupancy(alignment: "Alignment") -> np.ndarray:
+    """The fraction of alignment sites at which each taxon carries a residue.
+
+    A set of alignments is often taxon-matched: one alignment per gene, each
+    holding a row for every taxon in the study, so that the set can be
+    concatenated and analyzed as one partitioned matrix.  A taxon that lacks a
+    gene is then an all-gap row in that gene's alignment.  That is a correct
+    alignment and the right shape for a concatenated species tree, where the
+    other partitions place the taxon.
+
+    A per-gene tree is a different use, and there the row cannot be placed at
+    all: nothing in it can be compared with anything, so every distance from it
+    is capped and it enters the tree wherever the cap puts it.
+
+    An all-gap row is the extreme of a continuous problem. A taxon whose gene is
+    truncated or fragmentary carries some sites, and how few is too few to place
+    it reliably is a matter of degree. This reports the degree and leaves the
+    threshold to the caller.
+
+    Returns
+    -------
+    np.ndarray
+        float64, shape ``(n_local,)``, in [0, 1], indexed by local taxon
+        position. Sites are counted with their pattern weights.
+
+    See Also
+    --------
+    tree_distances : applies ``MIN_TAXON_OCCUPANCY`` and drops the rest.
+
+    Notes
+    -----
+    trimAl removes a sequence on a related but distinct reading. Its residue
+    overlap score asks, for each residue, what fraction of the other sequences
+    hold the same element type at that column, counting a gap that meets other
+    gaps as agreement; its sequence overlap score is the percentage of a
+    sequence's residues passing that, and a sequence below ``-seqoverlap`` is
+    removed. The worked example deploys ``-resoverlap 0.75`` with
+    ``-seqoverlap 75``. That score measures how well a sequence agrees with the
+    others, which is what an alignment trimmer wants. Occupancy measures how
+    much of the sequence there is to compare, which is what decides whether a
+    distance from it can be estimated.
+
+    Ref: capella2009trimal (section 1.2.5, 1.2.6 and 1.3.6 of the supplement).
+    """
+    patterns = alignment.patterns
+    weights = alignment.weights.astype(np.float64)
+    if alignment.seq_type == "DNA":
+        unambig = np.isin(patterns, list(_DNA_UNAMBIG))
+    else:
+        unambig = patterns < _AA_AMBIG_CODE
+    total = weights.sum()
+    if total <= 0.0:
+        return np.zeros(patterns.shape[0], dtype=np.float64)
+    return (unambig * weights).sum(axis=1) / total
+
+
+def tree_distances(alignment: "Alignment",
+                   min_occupancy: float = MIN_TAXON_OCCUPANCY):
+    """The matrix neighbor joining should use, its labels, and the statistics.
+
+    Two things decide which taxa the matrix covers.  A taxon carrying no residue
+    is always dropped, whatever ``min_occupancy`` says, because nothing in it
+    can be compared and every distance from it would be capped.  Beyond that,
+    ``min_occupancy`` is an inclusive floor on the fraction of sites a taxon
+    holds, and its default of zero asks for nothing further.
+
+    Raising it trades taxa for reliability, and where that trade falls is a
+    property of the alignment.  Over the GTDB archaeal representatives most
+    genes are close to bimodal, with a taxon either absent or nearly complete,
+    so any floor from nothing up to most of the sites keeps the same taxa; a
+    fragmentary alignment has no such plateau and gives up most of its taxa for
+    the same gain.  ``MIN_TAXON_OCCUPANCY`` records both readings.
+
+    ``nj_tree`` builds its tree from this, and a caller recording what the
+    correction did records the same numbers, so the record describes the matrix
+    the tree came from rather than one nobody used.
+
+    Returns
+    -------
+    (np.ndarray, list[str], DistanceCorrectionStats)
+        The matrix, the labels it is indexed by, and what the correction did to
+        it.  ``stats.n_taxa_dropped`` says how many taxa were left out.
+    """
+    occupancy = taxon_occupancy(alignment)
+    rows = np.flatnonzero((occupancy > 0.0) & (occupancy >= min_occupancy))
+    labels = [alignment.index.labels[int(i)] for i in rows]
+    d_corr, stats = corrected_distances(alignment, rows=rows)
+    return d_corr, labels, stats
+
+
 def corrected_distances(
     alignment: "Alignment",
+    rows: np.ndarray | None = None,
 ) -> tuple[np.ndarray, DistanceCorrectionStats]:
     """The corrected pairwise distance matrix, and what the correction did.
+
+    ``rows`` selects local taxa, and the matrix is over those in the order
+    given.  Passing None reads every taxon of the alignment, including any that
+    carries no residue; ``tree_distances`` is the entry point that drops those.
 
     The model follows the sequence type: Jukes-Cantor (1969) for DNA and
     Kimura (1983) for protein.  Both turn an observed proportion of differing
@@ -287,6 +390,10 @@ def corrected_distances(
     joining asks of the matrix).
     """
     p_dist = _p_distances(alignment)
+    n_all = p_dist.shape[0]
+    if rows is not None:
+        rows = np.asarray(rows, dtype=np.int64)
+        p_dist = p_dist[np.ix_(rows, rows)]
     if alignment.seq_type == "DNA":
         d_corr, sat = _jc69_correct(p_dist)
         model, p_sat = "jukes_cantor_1969", 0.75
@@ -309,6 +416,7 @@ def corrected_distances(
         model=model,
         p_saturating=float(p_sat),
         n_taxa=int(n),
+        n_taxa_dropped=int(n_all - n),
         n_pairs=int(n * (n - 1) // 2),
         n_saturated=len(sat),
         saturated_pairs=np.array(sat, dtype=np.int32).reshape(-1, 2),
@@ -487,14 +595,17 @@ def nj_tree(alignment: "Alignment", taxon_table: TaxonTable,
 
     Neighbor-joining: Ref: saitou1987nj.
     """
-    labels = alignment.index.labels
+    # The matrix, and the taxa it covers.  A taxon carrying no residue is left
+    # out: nothing in it can be compared, so every distance from it would be
+    # capped and it would enter the tree wherever the cap put it.
+    d_corr, labels, stats = tree_distances(alignment)
     if len(labels) < 3:
+        n_all = len(alignment.index.labels)
         raise ValueError(
-            f"Alignment has only {len(labels)} taxa; NJ requires at least 3."
+            f"Alignment has {n_all} taxa, of which {len(labels)} carry enough "
+            f"of the gene to be placed; NJ requires at least 3."
         )
 
-    # Build the corrected pairwise distance matrix.
-    d_corr, stats = corrected_distances(alignment)
     if stats.saturated_fraction > SATURATED_PAIR_WARN_FRAC:
         if math.isnan(stats.d_median):
             against = "and no pair was near enough for it to invert at all"

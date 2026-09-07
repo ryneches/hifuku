@@ -96,6 +96,7 @@ KEYS=(
   bloom1970space-time
   cruesoe2015khmer
   mohamadi2016nthash
+  capella2009trimal
 )
 
 declare -A DOI=(
@@ -165,6 +166,7 @@ declare -A DOI=(
   [bloom1970space-time]="10.1145/362686.362692"
   [cruesoe2015khmer]="10.12688/f1000research.6924.1"
   [mohamadi2016nthash]="10.1093/bioinformatics/btw397"
+  [capella2009trimal]="10.1093/bioinformatics/btp348"
 )
 
 TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT

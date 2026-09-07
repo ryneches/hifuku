@@ -10,7 +10,8 @@ from hifuku.tree_io import read_tree
 from hifuku.anchor_triangle import AnchorTriangle
 from hifuku.archive import Elite, EliteArchive, _set_global_leaf_indices
 from hifuku.survey_io import (
-    Survey, Chart, AlignmentInfo, SurveyRecord, SurveyPlan, ChartSpec)
+    Survey, Chart, AlignmentInfo, SurveyRecord, SurveyPlan, ChartSpec,
+    _SCHEMA_VERSION)
 
 _SYNTH = Path(__file__).resolve().parents[1] / "datasets" / "synthetic_2d"
 
@@ -88,7 +89,7 @@ def test_the_distance_correction_survives_a_round_trip(tmp_path):
     survey = _survey_single(tt, trees)
     survey.alignments[0].correction = DistanceCorrectionStats(
         model="kimura_1983", p_saturating=0.8541019662496846,
-        n_taxa=61, n_pairs=1830, n_saturated=448,
+        n_taxa=61, n_taxa_dropped=7, n_pairs=1830, n_saturated=448,
         saturated_pairs=np.array([[0, 1], [2, 7], [3, 9]], dtype=np.int32),
         cap=10.0, d_median=1.91, d_p95=3.90, d_max=9.45)
     out = tmp_path / "s.h5"
@@ -97,6 +98,7 @@ def test_the_distance_correction_survives_a_round_trip(tmp_path):
     got = Survey.load(out).alignments[0].correction
     assert got.model == "kimura_1983"
     assert (got.n_taxa, got.n_pairs, got.n_saturated) == (61, 1830, 448)
+    assert got.n_taxa_dropped == 7
     assert got.cap == 10.0
     assert (got.d_median, got.d_p95, got.d_max) == (1.91, 3.90, 9.45)
     assert got.p_saturating == pytest.approx(0.8541019662496846)
@@ -128,7 +130,7 @@ def test_round_trip_single_chart(tmp_path):
     survey.save(out)
 
     with h5py.File(out, "r") as f:
-        assert int(f.attrs["schema_version"]) == 4
+        assert int(f.attrs["schema_version"]) == _SCHEMA_VERSION
         assert "ordinations" in f          # present and empty
 
     loaded = Survey.load(out)

@@ -574,6 +574,78 @@ class TestNJSaturation:
             nj_tree(aln, tt, label="primase")
 
 
+class TestTaxonOccupancy:
+    """A taxon carrying nothing is not a taxon of that gene.
+
+    A taxon-matched set of alignments holds a row for every taxon in every gene,
+    so a taxon lacking a gene is an all-gap row there. That is the right shape
+    for a concatenated species tree and unusable in a tree of that gene alone:
+    nothing in the row can be compared, so every distance from it is capped and
+    it enters the tree wherever the cap puts it.
+    """
+
+    def _aln(self, tmp_path, rows):
+        p = tmp_path / "aln.faa"
+        p.write_text("".join(f">t{i}\n{s}\n" for i, s in enumerate(rows)))
+        return load_alignment(p, TaxonTable())
+
+    def test_it_reads_the_fraction_of_sites_a_taxon_holds(self, tmp_path):
+        from hifuku.nj import taxon_occupancy
+        aln = self._aln(tmp_path, ["EEEEFFFFPP", "EEEEF-----", "----------"])
+        occ = taxon_occupancy(aln)
+        assert occ[0] == pytest.approx(1.0)
+        assert occ[1] == pytest.approx(0.5)
+        assert occ[2] == pytest.approx(0.0)
+
+    def test_an_all_gap_taxon_is_left_out_of_the_matrix(self, tmp_path):
+        from hifuku.nj import tree_distances
+        aln = self._aln(tmp_path, ["EEEEFFFFPP", "EEEEFFFFPW", "EEEEFFFFWW",
+                                   "----------"])
+        D, labels, stats = tree_distances(aln)
+        assert labels == ["t0", "t1", "t2"]
+        assert (stats.n_taxa, stats.n_taxa_dropped) == (3, 1)
+        assert D.shape == (3, 3)
+
+    def test_the_all_gap_taxon_is_absent_from_the_tree(self, tmp_path):
+        """It would otherwise be a leaf placed by the cap rather than the data."""
+        aln = self._aln(tmp_path, ["EEEEFFFFPP", "EEEEFFFFPW", "EEEEFFFFWW",
+                                   "----------"])
+        tt = TaxonTable()
+        for lbl in ("t0", "t1", "t2", "t3"):
+            tt.require(lbl)
+        tree = nj_tree(aln, tt)
+        assert set(tree.leaf_labels) == {"t0", "t1", "t2"}
+
+    def test_the_floor_is_inclusive_and_zero_asks_for_nothing_further(self, tmp_path):
+        """0.0 admits every taxon that carries anything, which is the default.
+
+        The name would otherwise suggest that a floor of zero admits an all-gap
+        row, which it must not: that requirement is separate from the floor and
+        is not tunable.
+        """
+        from hifuku.constants import MIN_TAXON_OCCUPANCY
+        from hifuku.nj import tree_distances
+        aln = self._aln(tmp_path, ["EEEEFFFFPP", "EEEEFFFFPW", "EEEEFFFFWW",
+                                   "EEEEF-----", "----------"])
+        assert MIN_TAXON_OCCUPANCY == 0.0
+        _D, labels, _s = tree_distances(aln)
+        assert labels == ["t0", "t1", "t2", "t3"]      # the half-covered one stays
+        _D, labels, _s = tree_distances(aln, min_occupancy=0.5)
+        assert labels == ["t0", "t1", "t2", "t3"]      # inclusive at exactly 0.5
+        _D, labels, _s = tree_distances(aln, min_occupancy=0.75)
+        assert labels == ["t0", "t1", "t2"]
+
+    def test_too_few_covered_taxa_says_so(self, tmp_path):
+        """The count that matters is the covered one, so the error reports it."""
+        aln = self._aln(tmp_path, ["EEEEFFFFPP", "EEEEFFFFPW",
+                                   "----------", "----------"])
+        tt = TaxonTable()
+        for lbl in ("t0", "t1", "t2", "t3"):
+            tt.require(lbl)
+        with pytest.raises(ValueError, match="4 taxa, of which 2 carry"):
+            nj_tree(aln, tt)
+
+
 class TestDistanceCorrectionStats:
     """What the correction reports about itself."""
 

@@ -59,6 +59,43 @@ _ALIASING_VAR_EPS: float = 1e-12
 # value.
 _SATURATED_DIST: float = 10.0
 
+# The occupancy a taxon needs to enter a gene tree, over and above carrying
+# anything at all: the fraction of the alignment's sites at which it holds a
+# residue.  Zero asks for nothing further, which is the default.
+#
+# Two separate things decide whether a taxon is placed, and only the second is
+# tunable.
+#
+# A taxon carrying no residue is always dropped, whatever this is set to.  A
+# taxon-matched set of alignments holds a row for every taxon in every gene, so
+# the set concatenates into one partitioned matrix, and a taxon lacking a gene
+# is an all-gap row.  That is right for a concatenated species tree and unusable
+# in a tree of that gene alone: nothing in the row can be compared, so every
+# distance from it is capped and it lands wherever the cap puts it.  Refusing it
+# is validation of the input rather than a choice about it.
+#
+# All-gap is the extreme of a continuous problem, and this constant is where the
+# rest of that problem is answered.  A truncated gene carries some sites without
+# carrying enough to place reliably.  Over the 122 GTDB archaeal representative
+# alignments, 2339 taxa each, most genes are close to bimodal: a taxon is either
+# absent or above three quarters occupancy, with under 10 percent in between.
+# Dropping the empty rows alone takes the capped fraction of pairs from between
+# 18 and 41 percent to between 0.0 and 0.3, and asking for 0.75 on top removes a
+# further 3 to 11 percent of taxa for no further gain.  On such a gene this
+# value hardly matters.
+#
+# It matters where an alignment is fragmentary throughout.  One of the 122 holds
+# 68 percent of its taxa below half occupancy; dropping the empty rows leaves
+# 14.1 percent of its pairs capped, which is above SATURATED_PAIR_WARN_FRAC, and
+# clearing it needs 0.25 here, which costs 59 percent of the taxa.  The default
+# does not make that trade silently: it leaves the pairs capped, the correction
+# records them, and the run warns, so the choice stays with the caller.
+#
+# trimAl removes a sequence on a different reading, its overlap with the rest of
+# the alignment rather than its own completeness; see ``taxon_occupancy``.
+# Ref: capella2009trimal.
+MIN_TAXON_OCCUPANCY: float = 0.0
+
 # ---- Weighted re-embedding (SMACOF) ----
 # Iteration cap and the stress change that stops the majorization.
 _SMACOF_ITERS: int = 300

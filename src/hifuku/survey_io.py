@@ -24,13 +24,13 @@ from pathlib import Path
 import h5py
 import numpy as np
 
-_SCHEMA_VERSION = 4
+_SCHEMA_VERSION = 5
 #: Versions :meth:`Survey.load` reads.  A v2 file holds no ordinations, and the
 #: notebooks read cached v2 files, so refusing them would break that work.  A v3
 #: file holds no distance-correction statistics, and an alignment read from one
 #: carries ``correction = None`` rather than a count of nothing, so that a
 #: reader can tell an unrecorded run from one that capped no pairs.
-_READABLE_SCHEMA_VERSIONS = (2, 3, 4)
+_READABLE_SCHEMA_VERSIONS = (2, 3, 4, 5)
 _FIELD_TYPE = "survey"
 _STR_DTYPE = h5py.string_dtype(encoding="utf-8")
 
@@ -662,6 +662,7 @@ class Survey:
                     k.attrs["model"] = s.model
                     k.attrs["p_saturating"] = float(s.p_saturating)
                     k.attrs["n_taxa"] = int(s.n_taxa)
+                    k.attrs["n_taxa_dropped"] = int(s.n_taxa_dropped)
                     k.attrs["n_pairs"] = int(s.n_pairs)
                     k.attrs["n_saturated"] = int(s.n_saturated)
                     k.attrs["cap"] = float(s.cap)
@@ -792,6 +793,10 @@ class Survey:
                         model=_s(k.attrs["model"]),
                         p_saturating=float(k.attrs["p_saturating"]),
                         n_taxa=int(k.attrs["n_taxa"]),
+                        # Absent before version 5, where no taxon
+                        # was dropped because none were filtered.
+                        n_taxa_dropped=int(
+                            k.attrs.get("n_taxa_dropped", 0)),
                         n_pairs=int(k.attrs["n_pairs"]),
                         n_saturated=int(k.attrs["n_saturated"]),
                         saturated_pairs=np.asarray(k["saturated_pairs"][()],
@@ -922,7 +927,7 @@ class SurveyRun:
         from hifuku.alignment import load_alignment, peek_seq_type
         from hifuku.anchor_triangle import AnchorTriangle
         from hifuku.cli import _resolve_model
-        from hifuku.nj import corrected_distances, nj_tree
+        from hifuku.nj import nj_tree, tree_distances
         from hifuku.params import ArchiveParams, GpuParams
         from hifuku.taxa import TaxonTable
 
@@ -956,7 +961,7 @@ class SurveyRun:
             # The correction reports what it capped, and the survey records it.
             # ``corrected_distances`` is the one place the matrix is built, so
             # these statistics describe the matrix the tree came from.
-            corrections = {l: corrected_distances(alns[l])[1] for l in labels}
+            corrections = {l: tree_distances(alns[l])[2] for l in labels}
             njs = {l: nj_tree(alns[l], tt, label=l) for l in labels}
 
         with clock.span("prepare/digests"):
