@@ -11,14 +11,13 @@ an anchor into the neighboring niche.
 """
 from __future__ import annotations
 
-import itertools
 from pathlib import Path
 
 import numpy as np
 import pytest
 
 from hifuku.alignment import load_alignment
-from hifuku.anchor_triangle import AnchorTriangle, CBSMetric
+from hifuku.anchor_triangle import AnchorTriangle
 from hifuku.archive import EliteArchive, _set_global_leaf_indices, locate_tree
 from hifuku.nj import nj_tree
 from hifuku.taxa import TaxonTable
@@ -148,19 +147,15 @@ def test_an_anchor_sits_exactly_on_its_own_corner(setup):
         assert (lam1, lam2) == pytest.approx(want, abs=1e-12)
 
 
-def test_the_metric_is_symmetric(setup):
-    s = setup
-    m = s["triangle"].tree_metric
-    for g1, g2 in itertools.combinations("ABC", 2):
-        t1, t2 = s["anchors"][g1], s["anchors"][g2]
-        assert float(m(t1, t2)[0]) == float(m(t2, t1)[0])
+# Symmetry is a metric axiom rather than a fact about representation, and
+# ``test_metric_properties`` asserts it bit for bit over every defined pair of
+# three regimes at three weights.
 
 
 def test_split_lengths_are_keyed_in_ascending_order(setup):
     """The metric adds the values in this order, so the order is the contract."""
-    from hifuku.metric.splits import split_lengths
     for gene in ("A", "B", "C"):
-        keys = list(split_lengths(setup["anchors"][gene]))
+        keys = list(setup["anchors"][gene].split_lengths())
         assert keys == sorted(keys)
 
 

@@ -48,7 +48,7 @@ def _cmd_inspect(args):
         Q, _, _ = triangle_quality(tri.P1, tri.P2, tri.P3)
         b01, b02, b12 = tri.qual[0, 1], tri.qual[0, 2], tri.qual[1, 2]
         print(f"chart {ci}: anchors={'/'.join(chart.anchors)}  "
-              f"w={m.w:g} c_ref={m.c_ref:.4g} r_ref={m.r_ref:.4g}  Q={Q:.4g}")
+              f"w={m.w:g}  Q={Q:.4g}")
         print(f"  anchor B_frac: (0,1)={b01:.4g}  (0,2)={b02:.4g}  (1,2)={b12:.4g}")
         for rec in chart.surveys:
             a = rec.archive
@@ -143,7 +143,10 @@ def _load_pool(paths, labels, model_name):
     tt = TaxonTable()
     alignments = [load_alignment(str(p), tt) for p in paths]
     _model, model_label = _resolve_model(model_name, peek_seq_type(str(paths[0])))
-    trees = [nj_tree(a, tt) for a in alignments]
+    # The file name names the gene here, so a warning about one alignment says
+    # which of them it came from.
+    trees = [nj_tree(a, tt, label=Path(p).stem)
+             for a, p in zip(alignments, paths)]
     return tt, trees, model_label
 
 
@@ -154,7 +157,7 @@ def _select_plan(args, paths, labels):
     from hifuku.survey_io import SurveyPlan
 
     _tt, trees, _model_label = _load_pool(paths, labels, args.model)
-    metric = CBSMetric.for_anchors(trees, w=args.w)
+    metric = CBSMetric(w=args.w)
     table = chart_table(trees, labels, metric)
     selection = _selection_params_cls().resolve(
         _param_overrides(args, _selection_params_cls()))
@@ -395,9 +398,10 @@ def build_parser() -> argparse.ArgumentParser:
                               (SelectionParams, "selection thresholds")))
     pr.set_defaults(func=_cmd_run)
 
-    pi = sub.add_parser("inspect", help="Print a summary of a survey file.")
-    pi.add_argument("file", help="survey HDF5 written by 'hifuku survey'")
-    pi.set_defaults(func=_cmd_inspect)
+    p_inspect = sub.add_parser(
+        "inspect", help="Print a summary of a survey file.")
+    p_inspect.add_argument("file", help="survey HDF5 written by 'hifuku survey'")
+    p_inspect.set_defaults(func=_cmd_inspect)
 
     return parser
 

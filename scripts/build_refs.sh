@@ -88,6 +88,14 @@ KEYS=(
   lecuyer2007testu01
   goualard2022drawing
   blackman2021scrambled
+  laman1970rigidity
+  jacobs1997pebble
+  felsenstein1985bootstrap
+  clarke2003incremental
+  amenta2003linear-time
+  bloom1970space-time
+  cruesoe2015khmer
+  mohamadi2016nthash
 )
 
 declare -A DOI=(
@@ -149,6 +157,14 @@ declare -A DOI=(
   [lecuyer2007testu01]="10.1145/1268776.1268777"
   [goualard2022drawing]="10.1145/3503512"
   [blackman2021scrambled]="10.1145/3460772"
+  [laman1970rigidity]="10.1007/BF01534980"
+  [jacobs1997pebble]="10.1006/jcph.1997.5809"
+  [felsenstein1985bootstrap]="10.1111/j.1558-5646.1985.tb00420.x"
+  [clarke2003incremental]="10.1007/978-3-540-40061-5_12"
+  [amenta2003linear-time]="10.1007/978-3-540-39763-2_17"
+  [bloom1970space-time]="10.1145/362686.362692"
+  [cruesoe2015khmer]="10.12688/f1000research.6924.1"
+  [mohamadi2016nthash]="10.1093/bioinformatics/btw397"
 )
 
 TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT

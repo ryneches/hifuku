@@ -74,6 +74,53 @@ def build_tiny_survey():
                   description="hello", metric_w=tri.tree_metric.w)
 
 
+def test_the_distance_correction_survives_a_round_trip(tmp_path):
+    """A capped pair is recorded, so a reader can judge the tree that came out.
+
+    Neighbor joining wants an additive matrix, and a capped pair is neither its
+    own distance nor an additive estimate of it.  How many were capped, which
+    ones, and what the distances around them looked like are properties of the
+    analysis rather than of the run, so they belong in the file.
+    """
+    from hifuku.nj import DistanceCorrectionStats
+
+    tt, trees = _pool()
+    survey = _survey_single(tt, trees)
+    survey.alignments[0].correction = DistanceCorrectionStats(
+        model="kimura_1983", p_saturating=0.8541019662496846,
+        n_taxa=61, n_pairs=1830, n_saturated=448,
+        saturated_pairs=np.array([[0, 1], [2, 7], [3, 9]], dtype=np.int32),
+        cap=10.0, d_median=1.91, d_p95=3.90, d_max=9.45)
+    out = tmp_path / "s.h5"
+    survey.save(out)
+
+    got = Survey.load(out).alignments[0].correction
+    assert got.model == "kimura_1983"
+    assert (got.n_taxa, got.n_pairs, got.n_saturated) == (61, 1830, 448)
+    assert got.cap == 10.0
+    assert (got.d_median, got.d_p95, got.d_max) == (1.91, 3.90, 9.45)
+    assert got.p_saturating == pytest.approx(0.8541019662496846)
+    np.testing.assert_array_equal(got.saturated_pairs,
+                                  [[0, 1], [2, 7], [3, 9]])
+    assert got.saturated_fraction == pytest.approx(448 / 1830)
+
+
+def test_an_alignment_with_no_correction_recorded_reads_as_none(tmp_path):
+    """None separates a run that did not record this from one that capped none.
+
+    A file written before the statistics existed carries no group, and a zero
+    count would claim the correction inverted every pair.
+    """
+    tt, trees = _pool()
+    survey = _survey_single(tt, trees)
+    assert survey.alignments[0].correction is None
+    out = tmp_path / "s.h5"
+    survey.save(out)
+    with h5py.File(out, "r") as f:
+        assert "distance_correction" not in f["sequence_alignments/0"]
+    assert Survey.load(out).alignments[0].correction is None
+
+
 def test_round_trip_single_chart(tmp_path):
     tt, trees = _pool()
     survey = _survey_single(tt, trees)
@@ -81,7 +128,7 @@ def test_round_trip_single_chart(tmp_path):
     survey.save(out)
 
     with h5py.File(out, "r") as f:
-        assert int(f.attrs["schema_version"]) == 3
+        assert int(f.attrs["schema_version"]) == 4
         assert "ordinations" in f          # present and empty
 
     loaded = Survey.load(out)

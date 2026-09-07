@@ -112,13 +112,17 @@ def test_the_faithfulness_of_an_ordination_survives(tmp_path):
     s = Survey.run(_plan(), device="cpu")
     D = distances(s)
     X = mds(D, dim=2)
+    # The neighborhood size is scaled to how many elites the survey found, which
+    # is incidental here.  This checks that the score survives storage, not that
+    # a search of this length covers a given number of niches.
+    k = max(1, D.shape[0] // 3)
     s.add_ordination(X, label="classical", method="mds",
-                     faithfulness=faithfulness(D, X, k=5))
+                     faithfulness=faithfulness(D, X, k=k))
     out = tmp_path / "s.h5"
     s.save(out)
 
     f = Survey.load(out).ordination("classical").faithfulness
-    want = faithfulness(D, X, k=5)
+    want = faithfulness(D, X, k=k)
     assert f.k == want.k
     assert f.trustworthiness == pytest.approx(want.trustworthiness)
     assert f.continuity == pytest.approx(want.continuity)
@@ -137,13 +141,19 @@ def test_an_ordination_without_faithfulness_survives(tmp_path):
 
 # ---- the version -----------------------------------------------------------
 
-def test_save_writes_version_three(tmp_path):
+def test_save_writes_the_current_version(tmp_path):
+    """A writer stamps the version it writes, and reads it back.
+
+    Named for the claim rather than for the number, so that a version bump
+    changes one constant instead of a test name that then lies.
+    """
     import h5py
+    from hifuku.survey_io import _SCHEMA_VERSION
     s = Survey.run(_plan(), device="cpu")
     out = tmp_path / "s.h5"
     s.save(out)
     with h5py.File(out, "r") as f:
-        assert int(f.attrs["schema_version"]) == 3
+        assert int(f.attrs["schema_version"]) == _SCHEMA_VERSION
 
 
 def test_a_version_two_file_loads_with_an_empty_collection(tmp_path):

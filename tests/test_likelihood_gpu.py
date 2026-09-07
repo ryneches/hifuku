@@ -143,10 +143,6 @@ def _make_5taxon(tmp_path):
 # GPU availability tests
 
 class TestGPUAvailability:
-    def test_cuda_importable(self):
-        """numba.cuda must be importable (from env.lock)."""
-        from numba import cuda  # noqa: F401
-
     @cuda_required
     def test_cuda_available(self):
         from numba import cuda

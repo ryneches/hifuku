@@ -13,10 +13,6 @@ _N_THREADS: int = 128
 # Substitution-model state counts.
 _N_DNA: int = 4
 _N_AA: int = 20
-# Compile-time upper bound on leaves, sizing cuda.local.array DFS buffers.
-_MAX_LEAVES: int = 512
-# Two-phase DFS stack depth used by spr_device_2d.
-_SPR_STACK: int = 2 * _MAX_LEAVES
 
 # ---- Felsenstein pruning ----
 # Per-node rescaling floor for float32 partials (never switch partials to f64).
@@ -84,6 +80,22 @@ _NNI_THRESH: float = P_MOVE_SPR + P_MOVE_NNI
 _SLIDE_THRESH: float = P_MOVE_SPR + P_MOVE_NNI + P_MOVE_SLIDE
 # Probability an NNI swaps the left (vs right) child.
 _P_NNI_SWAP_LEFT: float = 0.5
+# How many branch lengths one move can rewrite, apart from a branch scale.  A
+# prune-regraft sets the edge above the pruned subtree's former sibling, the
+# edge above the graft point, and the edge above the node the graft edge splits
+# into.  A branch slide sets one.  An NNI sets none.  A transition matrix
+# depends only on the length of the edge above its node, so a move reports the
+# nodes it wrote and only those matrices are rebuilt.  A branch scale multiplies
+# every edge and is handled by rebuilding all of them.
+_N_CHANGED_EDGES: int = 3
+
+# Registers the walk kernel may use per thread.  The kernel is limited by how
+# many blocks an SM holds at once, not by its arithmetic, so trading registers
+# for blocks pays: a block of 128 threads at 128 registers each fills a quarter
+# of the 65536 registers an SM holds, which puts four blocks on an SM instead of
+# the three that 150 registers allow.  The spill this causes is cheaper than the
+# latency the extra block hides.  Measured on a GB10.
+_WALK_MAX_REGISTERS: int = 128
 
 # ---- Proposal widths ----
 # Branch-slide step std (log-scale) and branch-scale half-width.
@@ -137,7 +149,7 @@ ARCHIVE_LOGL_MARGIN: float = 100.0
 # The default gate instead scales with the alignment, as this coefficient times
 # the square root of the site count.  A log-likelihood is a sum over sites, so a
 # fixed margin is a loose gate on a short alignment and a tight one on a long
-# alignment: over the ten NCLDV markers, 73 to 1128 patterns, a flat 100 nats
+# alignment: over the ten NCLDV genes, 73 to 1128 patterns, a flat 100 nats
 # spans 2.1% of the total log-likelihood at one end and 0.15% at the other.
 #
 # The square root is the scale a difference of log-likelihoods varies on.
@@ -157,6 +169,21 @@ ARCHIVE_LOGL_MARGIN: float = 100.0
 ARCHIVE_LOGL_MARGIN_COEFF: float = 5.0
 
 # ---- Tree metric (normalized branch score) ----
+# Least taxa two trees must share before the distance between them is reported.
+#
+# The distance is read from the splits of the subtree the two trees induce on
+# the taxa they share.  That subtree carries 2 m - 3 splits over m shared taxa,
+# so the distance is an estimate from that many coordinates and its error falls
+# as one over the square root of that count: about 0.09 at 10 shared taxa, 0.045
+# at 35, and 0.013 at 400.  Error in a distance matrix buys negative eigenvalue
+# mass of about a tenth of its size, which the plane embedding cannot hold.
+#
+# Measured over six-tree configurations drawn from eight GTDB archaeal genes:
+# below 10 shared taxa 51% of configurations carried negative mass, 14% between
+# 10 and 20, 5% between 20 and 35, and none of 154 configurations above 35.  The
+# overlap fraction does not predict it, and holding every tree under 90 taxa
+# gives the same bands, so the count is what matters rather than the proportion.
+METRIC_MIN_SHARED_TAXA: int = 35
 # Topology weight in [0, 1]: 0 = branch length (CBS), 1 = topology (RF).
 # The default gives the two terms equal weight.  Branch length alone makes some
 # anchor triples near-collinear, and the topology term separates them.
@@ -173,8 +200,47 @@ _BRANCH_SCORE_SNAP: float = 1e-14
 # ---- Anchor validation thresholds ----
 # Minimum per-pair B_frac quality (metric-saturation guard) and minimum triangle
 # quality Q (near-collinear-anchor guard).
-B_FRAC_THRESHOLD: float = 0.35
+#
+# B_frac = 2B/(A+C) is what the metric reports about its own resolution, and the
+# floor exists to refuse a pair the metric cannot read.  It is a floor rather
+# than a working threshold: B_frac is written to every survey file as the
+# per-pair "qual" matrix, so a reader judges a marginal pair from the recorded
+# value, and this constant only has to catch the degenerate case.
+#
+# Measured over the 28 pairs of the eight nucleocytoplasmic large DNA virus
+# genes, B_frac runs 0.304 to 0.939 with a median of 0.661, and the distance
+# it corresponds to runs 0.376 to 0.795 against a ceiling of 1.0.  A pair at the
+# bottom of that range is far from saturated, and its distance overlaps the
+# range of pairs well above it.  B_frac also ranks those pairs at Spearman
+# -0.919 against the distance itself, so a high floor rejects pairs for being
+# far apart rather than for being unreadable.  Degenerate pairs read far lower:
+# neighbor-joining trees from 20-site alignments give B_frac near 0.007.
+B_FRAC_THRESHOLD: float = 0.05
 ANCHOR_Q_MIN: float = 0.05
+
+# ---- Distance correction ----
+# The fraction of capped pairs above which a distance matrix should not be
+# trusted as an additive one.
+#
+# Neighbor joining recovers the correct topology from an additive matrix
+# (saitou1987nj), and the model correction is what restores additivity to an
+# observed proportion of differences.  A pair the correction cannot invert is
+# capped at _SATURATED_DIST, which is neither its distance nor an additive
+# estimate of it.
+#
+# One capped pair in a quartet moves one of the three four-point sums off the
+# data.  Two capped pairs in one quartet is worse: both carry the same constant,
+# so two sums agree because the constant equals itself, and the four-point
+# condition reports additivity without consulting the sequences.  A quartet
+# holds six pairs, so a capped fraction f puts
+# 1 - (1-f)^6 - 6f(1-f)^5 of quartets in that state.  This constant is the f at
+# which that reaches one in ten, derived in
+# docs/theory/algebra/saitou1987nj-capped-pair-additivity.py.
+#
+# Below it the capped pairs are recorded in the survey file and the reader
+# judges them; above it the run warns, because the check that would catch the
+# damage is the one the caps defeat.
+SATURATED_PAIR_WARN_FRAC: float = 0.0926
 
 # ---- Offline chart analysis ----
 # Grid resolution for rendered maps and the elevation quantile per cell.

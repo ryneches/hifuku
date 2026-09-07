@@ -398,25 +398,47 @@ class TestFromAnchors:
         assert tri.dist.shape == (3, 3)
         assert tri.qual.shape == (3, 3)
 
-    def test_p1_at_origin(self):
+    def test_it_carries_through_the_embedding_frame(self):
+        """The frame ``embed_anchor_triangle`` fixes reaches the triangle.
+
+        ``TestEmbedAnchorTriangle`` states what that frame is, over chosen
+        distances.  This asks the narrower question of whether the coordinates
+        built from three real trees arrive in it, which is a wiring check on
+        ``from_anchors`` rather than a second statement of the convention.
+        """
         tri = AnchorTriangle.from_anchors(*_three_trees())
         np.testing.assert_allclose(tri.P1, [0.0, 0.0])
-
-    def test_p2_on_x_axis(self):
-        tri = AnchorTriangle.from_anchors(*_three_trees())
         assert tri.P2[1] == pytest.approx(0.0, abs=1e-12)
 
+    #: A pair the metric genuinely cannot read.  Neighbor-joining trees from
+    #: 20-site alignments give B_frac near 0.007; real trees over the
+    #: nucleocytoplasmic large DNA virus genes give 0.304 at the lowest.  The
+    #: floor sits between those, so this fixture has to be down among the
+    #: degenerate values rather than merely low.
+    _UNREADABLE_B_FRAC = 0.01
+
     def test_metric_saturation_raises(self):
-        bad = _dist_qual(1.0, 1.0, 1.0, q12=0.1)  # B_frac < B_FRAC_THRESHOLD
+        bad = _dist_qual(1.0, 1.0, 1.0, q12=self._UNREADABLE_B_FRAC)
         with patch("hifuku.anchor_triangle.compute_anchor_distances", return_value=bad):
             with pytest.raises(ValueError, match="Metric saturation"):
                 AnchorTriangle.from_anchors(*_three_trees())
 
     def test_metric_saturation_error_names_pair(self):
-        bad = _dist_qual(1.0, 1.0, 1.0, q12=0.1)
+        bad = _dist_qual(1.0, 1.0, 1.0, q12=self._UNREADABLE_B_FRAC)
         with patch("hifuku.anchor_triangle.compute_anchor_distances", return_value=bad):
             with pytest.raises(ValueError, match=r"r1.*r2|r2.*r1"):
                 AnchorTriangle.from_anchors(*_three_trees())
+
+    def test_a_low_but_readable_pair_is_admitted(self):
+        """The floor catches a degenerate pair, not merely a distant one.
+
+        The lowest B_frac among real anchor pairs measured here is 0.304, at a
+        distance of 0.655 against a ceiling of 1.0.  A floor that rejected it
+        would be refusing pairs for being far apart.
+        """
+        ok = _dist_qual(1.0, 1.0, 1.0, q12=0.304)
+        with patch("hifuku.anchor_triangle.compute_anchor_distances", return_value=ok):
+            AnchorTriangle.from_anchors(*_three_trees())
 
     def test_chartability_failure_raises(self):
         # d12=0.5, d13=0.5, d23=5.0: 0.5+0.5 < 5.0 violates triangle inequality
@@ -435,7 +457,7 @@ class TestFromAnchors:
     def test_error_order_saturation_before_chartability(self):
         """Metric saturation must be checked before chartability."""
         # One bad B_frac and also non-embeddable distances: saturation wins.
-        bad = _dist_qual(5.0, 0.5, 5.0, q12=0.1)
+        bad = _dist_qual(5.0, 0.5, 5.0, q12=self._UNREADABLE_B_FRAC)
         with patch("hifuku.anchor_triangle.compute_anchor_distances", return_value=bad):
             with pytest.raises(ValueError, match="Metric saturation"):
                 AnchorTriangle.from_anchors(*_three_trees())
@@ -467,22 +489,28 @@ class TestCBSMetric:
 
 
 class TestNormalizedBranchScore:
-    """d = sqrt((1-w)*CBS^2/C_ref + w*RF/R_ref): a normalized topology/length dial."""
+    """d^2 = (1-w)(1 - B/sqrt(A C)) + w RF/(2m-6): a topology/length dial.
 
-    def test_w_zero_is_raw_cbs(self):
-        import math
-        from hifuku.metric.branch_score import _raw_branch_score
-        t1, t2, _ = _three_trees()
-        cbs_sq, _, _ = _raw_branch_score(t1, t2)
-        assert _cbs_dist_quality(t1, t2, w=0.0)[0] == pytest.approx(math.sqrt(cbs_sq), rel=1e-8)
+    Each term is a ratio of sums over the same splits, so the taxon count
+    cancels and both land in [0, 1].
+    """
 
-    def test_w_one_is_pure_topology(self):
+    def test_w_zero_is_the_angle_between_the_split_lengths(self):
         import math
-        from hifuku.metric.branch_score import _raw_branch_score
+        from hifuku.metric.branch_score import _shared_parts
         t1, t2, _ = _three_trees()
-        _, rf, _ = _raw_branch_score(t1, t2)
+        A, B, C, _rf, _m = _shared_parts(t1, t2)
+        want = math.sqrt(1.0 - B / math.sqrt(A * C))
+        assert _cbs_dist_quality(t1, t2, w=0.0)[0] == pytest.approx(want, rel=1e-8)
+
+    def test_w_one_is_the_fraction_of_splits_that_differ(self):
+        import math
+        from hifuku.metric.branch_score import _shared_parts
+        t1, t2, _ = _three_trees()
+        _A, _B, _C, rf, m = _shared_parts(t1, t2)
         assert rf == 2                                # one unrooted split differs
-        assert _cbs_dist_quality(t1, t2, w=1.0)[0] == pytest.approx(math.sqrt(rf), rel=1e-8)
+        want = math.sqrt(rf / (2 * m - 6))
+        assert _cbs_dist_quality(t1, t2, w=1.0)[0] == pytest.approx(want, rel=1e-8)
 
     def test_same_topology_vanishes_at_w_one(self):
         # Same topology, different branch lengths: RF = 0, so at pure topology d = 0.
@@ -493,22 +521,22 @@ class TestNormalizedBranchScore:
         assert _cbs_dist_quality(ta, tb, w=1.0)[0] == pytest.approx(0.0, abs=1e-6)
 
     def test_convex_combination(self):
-        from hifuku.metric.branch_score import _raw_branch_score
+        import math
+        from hifuku.metric.branch_score import _shared_parts
         t1, t2, _ = _three_trees()
-        cbs_sq, rf, _ = _raw_branch_score(t1, t2)
-        w, c_ref, r_ref = 0.3, 0.05, 2.0
-        d = _cbs_dist_quality(t1, t2, w=w, c_ref=c_ref, r_ref=r_ref)[0]
-        assert d * d == pytest.approx((1 - w) * cbs_sq / c_ref + w * rf / r_ref, rel=1e-8)
+        A, B, C, rf, m = _shared_parts(t1, t2)
+        w = 0.3
+        d = _cbs_dist_quality(t1, t2, w=w)[0]
+        want = ((1 - w) * (1.0 - B / math.sqrt(A * C))
+                + w * rf / (2 * m - 6))
+        assert d * d == pytest.approx(want, rel=1e-8)
 
-    def test_normalizers_are_anchor_means(self):
-        import itertools
-        from hifuku.metric import compute_normalizers
-        from hifuku.metric.branch_score import _raw_branch_score
-        t1, t2, t3 = _three_trees()
-        c_ref, r_ref = compute_normalizers([t1, t2, t3])
-        raw = [_raw_branch_score(a, b) for a, b in itertools.combinations([t1, t2, t3], 2)]
-        assert c_ref == pytest.approx(sum(x[0] for x in raw) / 3, rel=1e-8)
-        assert r_ref == pytest.approx(max(sum(x[1] for x in raw) / 3, 1.0), rel=1e-8)
+    def test_both_terms_lie_within_one(self):
+        """w then interpolates two quantities on one scale, on any data set."""
+        t1, t2, _ = _three_trees()
+        for w in (0.0, 0.25, 0.5, 0.75, 1.0):
+            d = _cbs_dist_quality(t1, t2, w=w)[0]
+            assert 0.0 <= d <= 1.0
 
     def test_portable_under_branch_scaling(self):
         # Scaling all branch lengths by k scales CBS^2 by k^2 and C_ref by k^2, so
@@ -519,13 +547,13 @@ class TestNormalizedBranchScore:
         b = _make_tree("((A:0.1,C:0.1):0.05,(B:0.1,D:0.1):0.05);", tt)
         ak = _make_tree("((A:1.0,B:1.0):0.5,(C:1.0,D:1.0):0.5);", tt)   # 10x lengths
         bk = _make_tree("((A:1.0,C:1.0):0.5,(B:1.0,D:1.0):0.5);", tt)
-        m = CBSMetric.for_anchors([a, b], tt, w=0.5)
-        mk = CBSMetric.for_anchors([ak, bk], tt, w=0.5)
+        m = CBSMetric(w=0.5)
+        mk = CBSMetric(w=0.5)
         assert m(a, b)[0] == pytest.approx(mk(ak, bk)[0], rel=1e-5)
 
     def test_default_weight_and_unit_normalizers(self):
         t1, t2, _ = _three_trees()
-        assert (CBSMetric().w, CBSMetric().c_ref, CBSMetric().r_ref) == (METRIC_W, 1.0, 1.0)
+        assert CBSMetric().w == METRIC_W
         assert CBSMetric()(t1, t2)[0] == pytest.approx(
             _cbs_dist_quality(t1, t2, w=METRIC_W)[0], rel=1e-8)
 
@@ -533,16 +561,6 @@ class TestNormalizedBranchScore:
         t1, t2, _ = _three_trees()
         assert CBSMetric(w=0.0)(t1, t2)[0] == pytest.approx(
             _cbs_dist_quality(t1, t2, w=0.0)[0], rel=1e-8)
-
-    def test_for_anchors_metric(self):
-        from hifuku.metric import compute_normalizers
-        t1, t2, t3 = _three_trees()
-        m = CBSMetric.for_anchors([t1, t2, t3], w=0.4)
-        c_ref, r_ref = compute_normalizers([t1, t2, t3])
-        assert (m.w, m.c_ref, m.r_ref) == pytest.approx((0.4, c_ref, r_ref))
-        assert m(t1, t2)[0] == pytest.approx(
-            _cbs_dist_quality(t1, t2, 0.4, c_ref, r_ref)[0], rel=1e-8)
-
 
 class TestRootInvariance:
     """The metric must not depend on the arbitrary root."""

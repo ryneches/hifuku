@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import itertools
 import math
+import warnings
 from dataclasses import dataclass
 
 import numpy as np
@@ -33,7 +34,24 @@ from hifuku.anchor_triangle import (
     triple_quality,
 )
 
-__all__ = ["ChartTable", "chart_table", "assign_genes", "smacof"]
+__all__ = ["ChartTable", "chart_table", "assign_genes", "smacof",
+           "rigid_in_plane", "independent_edge_count",
+           "LooseAnchorFrameWarning"]
+
+
+class LooseAnchorFrameWarning(RuntimeWarning):
+    """The chosen charts leave part of the anchor set free to turn.
+
+    Stitching charts into one frame places every anchor by the distances the
+    chosen charts measure.  Where those distances do not fix the whole set, a
+    part of it can rotate without changing any measured distance, and its
+    position in the stitched frame comes from the starting configuration.
+
+    A category of its own, because a caller has to be able to answer this
+    warning without silencing every other ``RuntimeWarning`` a run might raise.
+    A caller reading each chart on its own rather than stitched has no frame to
+    hold, and wants to quiet this one warning alone.
+    """
 
 
 
@@ -97,9 +115,7 @@ def smacof(D, W, dim: int = 2, *, seed: int = 0, iters: int = _SMACOF_ITERS,
     V = np.diag(W.sum(axis=1)) - W
     V_pinv = np.linalg.pinv(V)
 
-    X = mds(D, dim=dim)
-    if not np.all(np.isfinite(X)) or np.allclose(X, 0.0):
-        X = np.random.default_rng(seed).normal(size=(n, dim))
+    X = _starting_configuration(D, W, dim, seed)
 
     trace = [stress(X)]
     for _ in range(iters):
@@ -115,6 +131,192 @@ def smacof(D, W, dim: int = 2, *, seed: int = 0, iters: int = _SMACOF_ITERS,
             break
 
     return (X, trace) if history else X
+
+
+def independent_edge_count(W) -> int:
+    """How many of the measured pairs constrain the shape independently.
+
+    A pair whose distance repeats what the other pairs already fix adds nothing,
+    and this counts only the pairs that add something. Laman's theorem 5.6 gives
+    the condition: a set of edges is independent in the plane when no subgraph on
+    n' points carries more than 2n' - 3 of them.
+
+    Testing every subgraph is not practical, so this plays the pebble game of
+    Jacobs and Hendrickson. Each point starts with two pebbles, and a pebble
+    covers one edge at the point that holds it. Their lemma 2.5 and theorem 2.8
+    say an edge is independent exactly when four copies of it can be covered, so
+    each edge here asks for four free pebbles across its two points. A pebble
+    that is not free reaches the search along the edges it covers, and reversing
+    that path frees it, which is their Find_Pebble and Rearrange_Pebbles of
+    figure 1.
+
+    The cost is the point count times the edge count.
+
+    Parameters
+    ----------
+    W : numpy.ndarray
+        ``(n, n)`` weights, symmetric and hollow. A pair carrying a positive
+        weight holds a distance; the value of the weight does not matter here.
+
+    Returns
+    -------
+    int
+        The count of independent pairs, at most ``2 n - 3``.
+
+    Ref: laman1970rigidity (theorem 5.6, property E).
+    Ref: jacobs1997pebble (lemma 2.5, theorem 2.8, and the algorithm of figure 1).
+    """
+    W = np.asarray(W, dtype=np.float64)
+    n = W.shape[0]
+    if n < 2:
+        return 0
+
+    # covers[v] holds the points whose shared edge a pebble of v covers, so a
+    # point holds 2 - len(covers[v]) free pebbles.
+    covers: list[list[int]] = [[] for _ in range(n)]
+    free = [2] * n
+
+    def bring_pebble(start: int, blocked: int) -> bool:
+        """Free one more pebble at *start*, leaving *blocked* alone.
+
+        A point holds two pebbles at most, so a point already holding both can
+        take no more. Every other call that returns True raises the free count
+        of *start* by exactly one, which is what lets the caller's loop finish.
+        """
+        if free[start] >= 2:
+            return False
+        came_from = {start: -1}
+        stack = [start]
+        while stack:
+            point = stack.pop()
+            for nxt in covers[point]:
+                if nxt in came_from or nxt == blocked:
+                    continue
+                came_from[nxt] = point
+                if free[nxt] > 0:
+                    # Reverse every edge along the path, which hands the free
+                    # pebble back down the trail to `start`.
+                    node = nxt
+                    while came_from[node] != -1:
+                        prev = came_from[node]
+                        covers[prev].remove(node)
+                        covers[node].append(prev)
+                        node = prev
+                    free[nxt] -= 1
+                    free[start] += 1
+                    return True
+                stack.append(nxt)
+        return False
+
+    count = 0
+    rows, cols = np.nonzero(np.triu(W, 1) > 0.0)
+    for u, v in zip(rows.tolist(), cols.tolist()):
+        while free[u] + free[v] < 4:
+            if not (bring_pebble(u, v) or bring_pebble(v, u)):
+                break
+        if free[u] + free[v] >= 4:
+            covers[u].append(v)
+            free[u] -= 1
+            count += 1
+    return count
+
+
+def rigid_in_plane(W) -> bool:
+    """Whether the measured pairs hold the shape still in the plane.
+
+    A configuration of n points in the plane carries 2n degrees of freedom, and
+    three of them move the whole picture without changing any distance. The
+    measured pairs hold the shape when they remove the rest, which asks for
+    2n - 3 independent distances.
+
+    This decides the graph and not one placement of it. Laman's example 3.1 shows
+    a triangle whose three points lie on a line, which the three distances do not
+    hold still; his theorem 6.5 says a graph meeting the condition holds still for
+    a general placement of its points, which is the case here.
+
+    Parameters
+    ----------
+    W : numpy.ndarray
+        ``(n, n)`` weights, symmetric and hollow.
+
+    Returns
+    -------
+    bool
+        True when the measured pairs fix the configuration up to a rotation, a
+        reflection and a shift.
+
+    Ref: laman1970rigidity (theorem 5.6 and theorem 6.5).
+    Ref: jacobs1997pebble (corollary 2.3).
+    """
+    n = np.asarray(W).shape[0]
+    if n < 2:
+        return True
+    return independent_edge_count(W) == 2 * n - 3
+
+
+def _starting_configuration(D, W, dim: int, seed: int) -> np.ndarray:
+    """A configuration to start the majorization from, built from the weights.
+
+    A pair carrying no weight holds no distance, so its entry in ``D`` says
+    nothing.  Classical scaling of the whole matrix would read that entry, and
+    stress never moves such a pair afterwards, so whatever the entry held would
+    survive into the result.
+
+    The distance between two such points is instead the shortest path through
+    the pairs that do carry weight.  That is the transitive step the whole
+    scheme rests on: two genes that share no taxon are placed through the genes
+    that share taxa with both.
+
+    A group that no weighted pair joins to the rest has no position relative to
+    it. Such a pair starts at a separation wider than any path in the graph, so
+    the starting configuration is defined and the groups do not sit on top of
+    one another. Stress never reads those pairs, so where they end up says
+    nothing: a caller that needs a meaningful frame over every point has to
+    check first that the weighted pairs join them all. Chart selection does not
+    need that, because it scores a candidate set by the pairs the set covers.
+
+    Parameters
+    ----------
+    D : numpy.ndarray
+        ``(n, n)`` dissimilarities.  An entry whose weight is zero is not read.
+    W : numpy.ndarray
+        ``(n, n)`` weights, symmetric, non-negative and hollow.
+    dim : int
+        Dimensions of the configuration.
+    seed : int
+        Seed for the fallback, used when classical scaling supplies nothing.
+
+    Returns
+    -------
+    numpy.ndarray
+        ``(n, dim)`` starting configuration.
+    """
+    from scipy.sparse.csgraph import csgraph_from_dense, shortest_path
+
+    from hifuku.ordination import mds
+
+    n = D.shape[0]
+    off_diagonal = ~np.eye(n, dtype=bool)
+    if np.all(W[off_diagonal] > 0.0):
+        filled = D
+    else:
+        # inf marks a pair that carries no distance.  An observed distance may
+        # be exactly zero, so zero cannot mark it.
+        dense = np.where(W > 0.0, D, np.inf)
+        np.fill_diagonal(dense, 0.0)
+        filled = shortest_path(csgraph_from_dense(dense, null_value=np.inf),
+                               directed=False)
+        unreachable = ~np.isfinite(filled)
+        if unreachable.any():
+            reachable = filled[~unreachable]
+            widest = float(reachable.max()) if reachable.size else 1.0
+            filled = np.where(unreachable, 2.0 * widest + 1.0, filled)
+            np.fill_diagonal(filled, 0.0)
+
+    X = mds(filled, dim=dim)
+    if not np.all(np.isfinite(X)) or np.allclose(X, 0.0):
+        X = np.random.default_rng(seed).normal(size=(n, dim))
+    return X
 
 
 def _pairwise(X):
@@ -185,6 +387,48 @@ class ChartTable:
         index = self.labels.index(label) if isinstance(label, str) else int(label)
         return np.nonzero(np.any(self.triples == index, axis=1))[0]
 
+    def covered_pairs(self, triples) -> np.ndarray:
+        """Which anchor pairs a candidate set of charts measures.
+
+        Each chart is a triangle and measures its own three pairs. A pair that
+        no chosen chart names carries no distance in the stitched frame.
+
+        Parameters
+        ----------
+        triples : array-like of int
+            Row indices into :attr:`triples`.
+
+        Returns
+        -------
+        numpy.ndarray
+            ``(n, n)`` weights, 1 where a chart measures the pair and 0 where
+            none does.
+        """
+        rows = np.atleast_1d(np.asarray(triples, dtype=int))
+        n = len(self.labels)
+        W = np.zeros((n, n), dtype=np.float64)
+        for a, b, c in self.triples[rows]:
+            for i, j in ((a, b), (a, c), (b, c)):
+                W[i, j] = W[j, i] = 1.0
+        return W
+
+    def frame_holds(self, triples) -> bool:
+        """Whether a candidate set of charts fixes where every anchor sits.
+
+        The charts stitch into one frame by re-embedding the anchors from the
+        pairs the charts measure. That frame means something only when those
+        pairs hold the anchors still. Charts that join every anchor to the rest
+        but leave some part free to turn give a frame that changes with nothing
+        but the starting configuration.
+
+        The pair count does not answer this. A set can measure the 2n-3 pairs a
+        plane configuration needs, spend a spare one bracing a part that is
+        already held, and leave an anchor swinging.
+
+        Ref: laman1970rigidity, jacobs1997pebble.
+        """
+        return rigid_in_plane(self.covered_pairs(triples))
+
     def reconstruction_error(self, triples) -> float:
         """How much of the anchor geometry a candidate set of charts keeps.
 
@@ -224,13 +468,8 @@ class ChartTable:
             Normalized error over all pairs, zero when the retained set
             reproduces the whole geometry.
         """
-        rows = np.atleast_1d(np.asarray(triples, dtype=int))
+        W = self.covered_pairs(triples)
         n = len(self.labels)
-        W = np.zeros((n, n), dtype=np.float64)
-        for a, b, c in self.triples[rows]:
-            for i, j in ((a, b), (a, c), (b, c)):
-                W[i, j] = W[j, i] = 1.0
-
         X = smacof(self.D, W, dim=2)
         d = _pairwise(X)
         upper = np.triu_indices(n, k=1)
@@ -321,7 +560,22 @@ class ChartTable:
             chosen.append(best_row)
             error = best_error
 
-        return np.array(sorted(chosen), dtype=int)
+        result = np.array(sorted(chosen), dtype=int)
+        if len(chosen) and not self.frame_holds(result):
+            W = self.covered_pairs(result)
+            n = len(self.labels)
+            held = independent_edge_count(W)
+            warnings.warn(
+                f"the {len(chosen)} chosen charts measure {int(W.sum() // 2)} "
+                f"anchor pairs, of which {held} hold the frame independently, "
+                f"and {n} anchors need {2 * n - 3}. Some part of the anchor set "
+                f"is free to turn without changing any measured distance, so "
+                f"where those anchors sit in the stitched frame follows from the "
+                f"starting configuration rather than from the data. Add a chart "
+                f"that measures a pair across the loose part, or read each chart "
+                f"on its own rather than stitched.",
+                LooseAnchorFrameWarning, stacklevel=2)
+        return result
 
 
 def chart_table(trees, labels, metric, genes=None, gene_trees=None) -> ChartTable:

@@ -1,13 +1,10 @@
 """
 Global taxon namespace and per-alignment index/mask.
-
-- Ref: sukumaran2010dendropy (TaxonNamespace and CharacterMatrix API).
 """
 
 from __future__ import annotations
 
 import numpy as np
-import dendropy
 
 
 class TaxonTable:
@@ -15,69 +12,59 @@ class TaxonTable:
     Global taxon namespace: maps taxon label (str) to a stable integer index.
 
     Indices are assigned in order of first registration and never change.
-    Backed by a ``dendropy.TaxonNamespace`` so trees parsed into this
-    namespace share the same ``Taxon`` objects.
+    A dict holds the label-to-index map, so a lookup costs the same at any
+    table size, and the order of the table follows the order of registration.
 
     Attributes
     ----------
     n_taxa : int
         Number of registered taxa.
     labels : list[str]
-        Taxon labels in registration order (index 0, 1, …).
-    dendropy_namespace : dendropy.TaxonNamespace
-        Underlying DendroPy namespace; pass to DendroPy tree-reading calls.
-
-    Notes
-    -----
-    - Ref: sukumaran2010dendropy (TaxonNamespace API; taxon objects backed by DendroPy).
+        Taxon labels in registration order (index 0, 1, ...).
     """
 
     def __init__(self) -> None:
-        self._ns = dendropy.TaxonNamespace()
+        self._index: dict[str, int] = {}
+        self._labels: list[str] = []
 
     # ------------------------------------------------------------------
     # Registration & lookup
 
     def require(self, label: str) -> int:
         """Register *label* if absent; return its global index."""
-        # dendropy.TaxonNamespace.require_taxon: add-if-absent, return Taxon
-        # sukumaran2010dendropy
-        taxon = self._ns.require_taxon(label)
-        return self._ns.accession_index(taxon)
+        idx = self._index.get(label)
+        if idx is None:
+            idx = len(self._labels)
+            self._index[label] = idx
+            self._labels.append(label)
+        return idx
 
     def index_of(self, label: str) -> int:
         """Return the global index of *label*; raise KeyError if absent."""
-        taxon = self._ns.get_taxon(label)
-        if taxon is None:
-            raise KeyError(label)
-        return self._ns.accession_index(taxon)
+        return self._index[label]
 
     def label_of(self, idx: int) -> str:
-        return self._ns[idx].label
+        """Return the label registered at *idx*."""
+        return self._labels[idx]
 
     # ------------------------------------------------------------------
     # Properties
 
     @property
     def n_taxa(self) -> int:
-        return len(self._ns)
+        return len(self._labels)
 
     @property
     def labels(self) -> list[str]:
-        return [t.label for t in self._ns]
-
-    @property
-    def dendropy_namespace(self) -> dendropy.TaxonNamespace:
-        """Underlying DendroPy namespace; use when reading trees."""
-        return self._ns
+        return list(self._labels)
 
     # ------------------------------------------------------------------
 
     def __len__(self) -> int:
-        return len(self._ns)
+        return len(self._labels)
 
     def __contains__(self, label: str) -> bool:
-        return self._ns.get_taxon(label) is not None
+        return label in self._index
 
     def __repr__(self) -> str:
         return f"TaxonTable({self.n_taxa} taxa)"
@@ -101,8 +88,6 @@ class AlignmentIndex:
     The presence mask depends on the total number of global taxa, which
     may grow after construction. Use :meth:`build_mask` and pass the
     current ``taxon_table.n_taxa`` to get a correctly-sized mask.
-
-    - Ref: sukumaran2010dendropy (taxon namespace restriction semantics).
     """
 
     def __init__(self, taxon_table: TaxonTable, labels: list[str]) -> None:

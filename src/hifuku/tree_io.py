@@ -35,6 +35,100 @@ import numpy as np
 
 from hifuku.taxa import TaxonTable
 
+_MASK64: int = 0xFFFFFFFFFFFFFFFF
+
+
+# ---------------------------------------------------------------------------
+# Split identity.
+#
+# An edge cuts the taxa in two, and that bipartition is what a tree is compared
+# by.  A tree names its own splits: the value of a clade is built from the
+# values of the leaves below it, and the key of a split is that value read the
+# same from either side.  The metric compares two trees by their keys but does
+# not decide what a key is.
+
+def _collect_subtree_leaves(v, left_child, right_child, n_leaves) -> list[int]:
+    """Sorted leaf indices in the subtree of node ``v``."""
+    stack = [int(v)]
+    leaves: list[int] = []
+    while stack:
+        node = stack.pop()
+        if node < n_leaves:
+            leaves.append(node)
+        else:
+            lc = int(left_child[node])
+            rc = int(right_child[node])
+            if lc >= 0:
+                stack.append(lc)
+            if rc >= 0:
+                stack.append(rc)
+    return sorted(leaves)
+
+
+def leaf_value(global_index: int) -> int:
+    """Well-mixed 64-bit value for a leaf, keyed by its global taxon index.
+
+    Taxon indices are small and consecutive, which is the hardest input for a
+    hash to spread.  One round of arithmetic over such an index leaves the
+    results in a narrow band: values for neighboring indices then differ by
+    small multiples of one constant, and clades built from them collide.  This
+    is the SplitMix64 finalizer, three mix rounds of shift, exclusive-or and
+    multiply, which spreads consecutive integers over the whole word.
+
+    ntHash draws its per-symbol values from a table of random 64-bit integers
+    for the same reason.  A finalizer over the index gives the same spread and
+    keeps a run reproducible without carrying a table.
+
+    Ref: mohamadi2016nthash (equation 2, per-symbol values drawn from a seed
+         table of random 64-bit integers).
+    """
+    z = (int(global_index) + 0x9E3779B97F4A7C15) & _MASK64
+    z = ((z ^ (z >> 30)) * 0xBF58476D1CE4E5B9) & _MASK64
+    z = ((z ^ (z >> 27)) * 0x94D049BB133111EB) & _MASK64
+    return (z ^ (z >> 31)) & _MASK64
+
+
+def combine_leaf_values(accumulated: int, value: int) -> int:
+    """Add one leaf's value into a clade's, as addition modulo 2**64.
+
+    A clade's value has to be built one leaf at a time so that a post-order pass
+    fills a whole tree in linear time, which makes it an incremental multiset
+    hash: the value of a union is the combination of the two values.
+
+    Addition carries between bit positions, and exclusive-or does not.  Without
+    the carry the combination is linear over GF(2), so any 65 leaf values in a
+    64-bit word are linearly dependent, sets of leaves whose combined value is
+    zero exist, and adding such a set to a clade gives a different clade with
+    the same value.  Clarke et al. construct that collision and give the
+    additive form as the stronger one: their two constructions differ only in
+    carrying or not carrying, which is what separates set-collision resistance
+    from multiset-collision resistance.
+
+    Zero is the identity, which is what lets a leaf outside a shared taxon set
+    contribute nothing and so restricts a tree without rebuilding it.
+
+    Ref: clarke2003incremental (Definition 1 for the union property; Corollary 1
+         and the paragraph after it for the exclusive-or construction and the
+         collisions it admits; Corollary 2 for the additive construction).
+    """
+    return (accumulated + value) & _MASK64
+
+
+def complement_value(full: int, part: int) -> int:
+    """The value of the taxa a clade leaves out.
+
+    An unrooted split names two sides and the key has to read the same from
+    either, so a clade is canonicalized against its complement.  Subtraction
+    modulo 2**64 undoes :func:`combine_leaf_values` and is its own inverse in
+    the sense the canonicalization needs: applying it twice returns the clade.
+
+    ntHash canonicalizes a k-mer the same way, against its reverse complement,
+    so that one sequence and its reverse reach one key.
+
+    Ref: mohamadi2016nthash (equation 4, the canonical form of a k-mer).
+    """
+    return (full - part) & _MASK64
+
 
 # ---------------------------------------------------------------------------
 # Public tree structure
@@ -149,6 +243,110 @@ class HifukuTree:
         """Number of taxa in the tree. This equals n_leaves."""
         return self.n_leaves
 
+    # -- split identity ---------------------------------------------------
+    #
+    # A split is a property of the tree, so the tree reads its own.  Comparing
+    # two trees by their splits belongs to the metric; deciding what a split is
+    # does not.
+
+    def _require_global_indices(self) -> np.ndarray:
+        if self.global_leaf_indices is None:
+            raise ValueError(
+                "split identity requires global_leaf_indices; use read_tree to "
+                "build the tree.")
+        return self.global_leaf_indices
+
+    def full_value(self) -> int:
+        """The leaf values of the whole taxon set, combined."""
+        g = self._require_global_indices()
+        out = 0
+        for i in range(self.n_leaves):
+            out = combine_leaf_values(out, leaf_value(int(g[i])))
+        return out
+
+    def clade_value(self, v: int) -> int:
+        """The leaf values below node ``v``, combined.
+
+        Collects the subtree, so the cost is the subtree's size.  A caller that
+        wants every node's value sweeps the tree once instead, which
+        :meth:`split_lengths` does.
+        """
+        g = self._require_global_indices()
+        if v < self.n_leaves:
+            return leaf_value(int(g[v]))
+        out = 0
+        for leaf in _collect_subtree_leaves(v, self.left_child,
+                                            self.right_child, self.n_leaves):
+            out = combine_leaf_values(out, leaf_value(int(g[leaf])))
+        return out
+
+    def split_key(self, v: int, full: Optional[int] = None) -> int:
+        """Bipartition key of the edge above node ``v``.
+
+        The same for a clade and its complement, so it does not depend on where
+        the tree is rooted.  ``full`` is :meth:`full_value`, which a caller
+        keying many edges computes once.
+        """
+        if full is None:
+            full = self.full_value()
+        clade = self.clade_value(v)
+        other = complement_value(full, clade)
+        return clade if clade < other else other
+
+    def masked_leaf_values(self, shared_labels) -> np.ndarray:
+        """Per-leaf values, zero for a leaf outside ``shared_labels``.
+
+        Two trees over different taxon sets are compared on the taxa they share,
+        and the comparison reads the subtree each induces on that set.  Zero is
+        the identity of :func:`combine_leaf_values`, so a leaf given zero adds
+        nothing to any clade above it and the value below a node comes out equal
+        to the value below the matching node of ``self.restrict(shared_labels)``.
+
+        Returns
+        -------
+        np.ndarray
+            uint64, shape ``(n_leaves,)``, indexed by leaf position.
+        """
+        keep = set(shared_labels)
+        g = self._require_global_indices()
+        out = np.zeros(self.n_leaves, dtype=np.uint64)
+        for i in range(self.n_leaves):
+            if self.names[i] in keep:
+                out[i] = np.uint64(leaf_value(int(g[i])))
+        return out
+
+    def split_lengths(self) -> dict[int, float]:
+        """Map each unrooted split of the tree to its total branch length.
+
+        This is the vector form of a tree under the branch score: a tree is the
+        lengths it assigns to its splits, and two trees are compared by
+        comparing those lengths split by split.
+
+        The two root-child edges share a key, because they are the two halves of
+        one split, so their lengths sum.  Every other split maps to one edge.
+        The map therefore holds ``n_nodes - 2`` entries and describes the
+        unrooted tree.
+
+        **The keys are in ascending order, and that order is part of the
+        contract.**  A consumer adds the values in the order given, without
+        sorting them again, and gets a result that does not depend on the
+        rooting.  Rooting the same tree on another edge, or writing the children
+        of a node the other way round, visits the nodes in another order, and
+        floating-point addition is not associative.  Ascending key order holds a
+        sum steady to the last bit, which keeps a tree that sits on a niche
+        boundary in one niche.
+
+        Ref: kuhner1994branch (the split-length vector a branch score compares).
+        """
+        full = self.full_value()
+        totals: dict[int, float] = {}
+        for v in range(self.n_nodes - 1):
+            key = self.split_key(v, full)
+            length = float(self.edge_len[v])
+            totals[key] = totals.get(key, 0.0) + (
+                length if math.isfinite(length) else 0.0)
+        return {k: totals[k] for k in sorted(totals)}
+
     def as_newick(self) -> str:
         """Serialize the tree to a Newick string, with a trailing semicolon."""
         return _arrays_to_newick(self) + ";"
@@ -188,8 +386,7 @@ class HifukuTree:
         missing = keep - set(self.leaf_labels)
         if missing:
             raise ValueError(f"Labels not in tree: {sorted(missing)}")
-        newick = _restrict_to_newick(self, keep)
-        new_tree = _parse_newick(newick)
+        new_tree = _restrict_to_arrays(self, keep)
         if self.global_leaf_indices is not None:
             label_to_global = {
                 self.names[i]: int(self.global_leaf_indices[i])
@@ -492,78 +689,133 @@ def _arrays_to_newick(tree: HifukuTree) -> str:
 # ---------------------------------------------------------------------------
 # Restriction
 
-def _restrict_to_newick(tree: HifukuTree, keep: set[str]) -> str:
+def _restrict_to_arrays(tree: HifukuTree, keep: set[str]) -> HifukuTree:
     """
-    Build a Newick string for the subtree spanning only the taxa in *keep*.
+    Build the subtree that spans only the taxa in *keep*.
 
-    Internal design: _subtree(node) returns (fragment, edge_to_parent) where
-    *fragment* never includes its own edge-to-parent token.  The caller
-    decides whether and how to attach the edge.
+    The walk keeps its own stack and writes the node arrays directly, so it
+    holds for a tree of any depth and keeps every edge length exact.
 
-    Single-survivor case: if one of root's two children is entirely pruned,
-    we return the surviving subtree directly (the root itself disappears).
+    Pruning leaves some internal nodes with one child. This function removes
+    each one and adds its edge length to the surviving child.
 
-    Ref: sukumaran2010dendropy (restriction / extract_tree_with_taxa_labels).
-    Ref: minh2020iqtree2 (collapsing zero-length branches during restriction).
+    Ref: sukumaran2010dendropy (restriction semantics).
+    Ref: minh2020iqtree2 (edge lengths add when a node collapses).
     """
+    n_leaves = tree.n_leaves
+    lc_in, rc_in = tree.left_child, tree.right_child
+    el_in = tree.edge_len
 
-    def _subtree(node: int) -> tuple[str | None, float]:
-        """
-        (fragment_no_edge, edge_to_parent)  or  (None, 0.0) if entirely pruned.
+    # Pass 1: kept[v] is the number of kept leaves below v. Post-order stack.
+    kept = np.zeros(tree.n_nodes, dtype=np.int64)
+    stack: list[tuple[int, bool]] = [(tree.root, False)]
+    while stack:
+        v, ready = stack.pop()
+        if v < n_leaves:
+            kept[v] = 1 if tree.names[v] in keep else 0
+            continue
+        if ready:
+            kept[v] = kept[lc_in[v]] + kept[rc_in[v]]
+        else:
+            stack.append((v, True))
+            stack.append((int(lc_in[v]), False))
+            stack.append((int(rc_in[v]), False))
 
-        For internal nodes that become degree-1 after pruning, the surviving
-        child passes through with the edge lengths summed.
-        """
-        lc = int(tree.left_child[node])
-        my_el = tree.edge_len[node]
-        if not math.isfinite(my_el):
-            my_el = 0.0
-
-        if lc == -1:  # leaf
-            name = tree.names[node]
-            return (name, my_el) if name in keep else (None, 0.0)
-
-        rc = int(tree.right_child[node])
-        l_frag, l_el = _subtree(lc)
-        r_frag, r_el = _subtree(rc)
-
-        if l_frag is None and r_frag is None:
-            return None, 0.0
-
-        # One side pruned: collapse this node, accumulate edge length
-        if l_frag is None:
-            return r_frag, my_el + r_el
-        if r_frag is None:
-            return l_frag, my_el + l_el
-
-        # Both sides survive: build internal node fragment
-        l_tok = f"{l_frag}:{l_el:.10g}" if math.isfinite(l_el) else l_frag
-        r_tok = f"{r_frag}:{r_el:.10g}" if math.isfinite(r_el) else r_frag
-        label = tree.names[node]
-        return f"({l_tok},{r_tok}){label}", my_el
-
-    root = tree.root
-    l_frag, l_el = _subtree(int(tree.left_child[root]))
-    r_frag, r_el = _subtree(int(tree.right_child[root]))
-
-    # Attach edges for root-level children and collect surviving tokens
-    def _tok(frag: str, el: float) -> str:
-        return f"{frag}:{el:.10g}" if math.isfinite(el) and el != 0.0 else frag
-
-    surviving_frags = []
-    surviving_tokens = []
-    if l_frag is not None:
-        surviving_frags.append(l_frag)
-        surviving_tokens.append(_tok(l_frag, l_el))
-    if r_frag is not None:
-        surviving_frags.append(r_frag)
-        surviving_tokens.append(_tok(r_frag, r_el))
-
-    if len(surviving_tokens) == 0:
+    if kept[tree.root] == 0:
         raise ValueError("Restriction produced an empty tree")
-    if len(surviving_tokens) == 1:
-        # One side of root was entirely pruned; return surviving fragment
-        # without the edge to the now-gone root (edge is meaningless).
-        return surviving_frags[0]
+    if kept[tree.root] < 2:
+        raise ValueError(
+            f"Restriction kept {int(kept[tree.root])} taxon; a tree needs 2 or more")
 
-    return f"({','.join(surviving_tokens)})"
+    def _edge(v: int) -> float:
+        length = float(el_in[v])
+        return length if math.isfinite(length) else 0.0
+
+    def _resolve(v: int) -> tuple[int, float]:
+        """Descend past each one-child node. Return the node and the summed edge."""
+        total = _edge(v)
+        while v >= n_leaves:
+            lc, rc = int(lc_in[v]), int(rc_in[v])
+            l_ok, r_ok = kept[lc] > 0, kept[rc] > 0
+            if l_ok and r_ok:
+                break
+            v = lc if l_ok else rc
+            total += _edge(v)
+        return v, total
+
+    # Pass 2: the children of each surviving branch point, by old node index.
+    root_l, root_r = int(lc_in[tree.root]), int(rc_in[tree.root])
+    sides = [s for s in (root_l, root_r) if kept[s] > 0]
+    if len(sides) == 1:
+        # One side of the root is gone, so the root goes with it. The edge to
+        # the absent root has no meaning, so this drops it.
+        new_root, _drop = _resolve(sides[0])
+    else:
+        new_root = tree.root
+
+    children: dict[int, tuple[int, float, int, float]] = {}
+    stack2: list[int] = [new_root]
+    while stack2:
+        v = stack2.pop()
+        if v < n_leaves:
+            continue
+        cl, el = _resolve(int(lc_in[v]))
+        cr, er = _resolve(int(rc_in[v]))
+        children[v] = (cl, el, cr, er)
+        stack2.append(cl)
+        stack2.append(cr)
+
+    # Pass 3: quarimo order. Leaves first in left-first DFS order, then the
+    # other internal nodes in that same order, then the root.
+    leaves: list[int] = []
+    internals: list[int] = []
+    stack3: list[int] = [new_root]
+    while stack3:
+        v = stack3.pop()
+        if v not in children:
+            leaves.append(v)
+            continue
+        if v != new_root:
+            internals.append(v)
+        cl, _el, cr, _er = children[v]
+        stack3.append(cr)
+        stack3.append(cl)
+
+    ordered = leaves + internals + [new_root]
+    n_nodes = len(ordered)
+    idx = {v: i for i, v in enumerate(ordered)}
+
+    parent = np.full(n_nodes, -1, dtype=np.int32)
+    left_child = np.full(n_nodes, -1, dtype=np.int32)
+    right_child = np.full(n_nodes, -1, dtype=np.int32)
+    edge_len = np.full(n_nodes, math.nan)
+    names: list[str] = [""] * n_nodes
+
+    for v in ordered:
+        i = idx[v]
+        names[i] = tree.names[v].strip()
+        if v in children:
+            cl, el, cr, er = children[v]
+            left_child[i] = idx[cl]
+            right_child[i] = idx[cr]
+            parent[idx[cl]] = i
+            parent[idx[cr]] = i
+            edge_len[idx[cl]] = el
+            edge_len[idx[cr]] = er
+
+    edge_len[n_nodes - 1] = math.nan  # the root has no parent edge
+
+    out = HifukuTree(
+        parent=parent,
+        left_child=left_child,
+        right_child=right_child,
+        edge_len=edge_len,
+        names=names,
+        n_nodes=n_nodes,
+        n_leaves=len(leaves),
+        root=n_nodes - 1,
+    )
+    out.node_order = out.compute_node_order()
+    return out
+
+

@@ -1,22 +1,64 @@
-"""Device-side split identity and incremental branch-score updates.
+"""Reading a walking tree against an anchor's split table, on the device.
 
-The walk kernel maintains the branch-score scalars A and B, and the per-node
-reference lengths, incrementally as moves change the tree.  These device helpers
-compute the clade hash on the GPU, look it up in the sorted reference table, and
-apply the update rules:
+A chain names its own splits.  ``chain_tree`` holds the value a leaf carries,
+the rule that combines two clades, the complement that canonicalizes a split
+against its other side, and the post-order sweeps that fill a whole chain.  This
+module reads those values against a reference table.
 
-    branch_slide (edge k, delta = new_l - old_l):  A += new_l^2 - old_l^2;  B += delta * ref_len[k]
-    branch_scale (all edges * c):                  A *= c^2;  B *= c
-    NNI (node u, edge l_u):                         B += l_u * (new_ref_u - old_ref_u)
+    ``branch_score_parts_device``  A, the three B values and the three shared
+                                   counts of one chain against three anchors
+    ``masked_parts_device``        the same parts against one anchor, on the
+                                   taxa that anchor shares with the tree
+    ``normalized_s_sq_device``     the squared distance those parts give
+    ``ref_index_device``           where a key sits in a sorted anchor table
+
+The scalars are read whenever they are wanted rather than carried alongside the
+tree, so a move writes the tree and nothing else and the two cannot disagree.
 
 Ref: kuhner1994branch (branch score; equation 1 and rooted extension).
 """
 from __future__ import annotations
 
+import math
+
 import numba
 from numba import cuda
 
-from hifuku.constants import _MAX_LEAVES, _BRANCH_SCORE_SNAP
+from hifuku.chain_tree import (
+    combine_leaf_values_device,
+    complement_value_device,
+    fill_clade_value_device,
+    leaf_value_device,
+    masked_sweep_device,
+)
+from hifuku.constants import _BRANCH_SCORE_SNAP
+
+
+@cuda.jit(device=True)
+def ref_index_device(
+    h: numba.uint64,
+    ref_hashes,       # uint64 (n_ref,)
+    n_ref: numba.int32,
+) -> numba.int32:
+    """
+    Position of hash h in ref_hashes, or -1 when the table does not hold it.
+
+    Binary search; ref_hashes must be sorted ascending.  A caller that wants
+    both whether the split is shared and what length the reference gives it
+    reads the position once rather than searching twice.
+    """
+    lo = numba.int32(0)
+    hi = numba.int32(n_ref) - numba.int32(1)
+    while lo <= hi:
+        mid = numba.int32((numba.int32(lo) + numba.int32(hi)) >> numba.int32(1))
+        v = numba.uint64(ref_hashes[mid])
+        if v == h:
+            return mid
+        elif v < h:
+            lo = mid + numba.int32(1)
+        else:
+            hi = mid - numba.int32(1)
+    return numba.int32(-1)
 
 
 @cuda.jit(device=True)
@@ -31,18 +73,10 @@ def lookup_ref_len_device(
 
     ref_hashes must be sorted ascending.  Thread 0 only.
     """
-    lo = numba.int32(0)
-    hi = numba.int32(n_ref) - numba.int32(1)
-    while lo <= hi:
-        mid = numba.int32((numba.int32(lo) + numba.int32(hi)) >> numba.int32(1))
-        v = numba.uint64(ref_hashes[mid])
-        if v == h:
-            return ref_lengths[mid]
-        elif v < h:
-            lo = mid + numba.int32(1)
-        else:
-            hi = mid - numba.int32(1)
-    return numba.float32(0.0)
+    idx = ref_index_device(h, ref_hashes, n_ref)
+    if idx < numba.int32(0):
+        return numba.float32(0.0)
+    return ref_lengths[idx]
 
 
 @cuda.jit(device=True)
@@ -54,308 +88,230 @@ def ref_contains_device(
     """
     Membership test for hash h in ref_hashes: 1 if present, else 0.
 
-    Binary search over the sorted table.  Unlike ``lookup_ref_len_device``, the
-    result does not depend on the stored branch length, so a shared split with a
-    zero-length reference edge still counts.  Used for the Robinson-Foulds
-    shared-split count.  ref_hashes must be sorted ascending.  Thread 0 only.
+    Unlike ``lookup_ref_len_device``, the result does not depend on the stored
+    branch length, so a shared split with a zero-length reference edge still
+    counts.  Used for the Robinson-Foulds shared-split count.  ref_hashes must
+    be sorted ascending.
     """
-    lo = numba.int32(0)
-    hi = numba.int32(n_ref) - numba.int32(1)
-    while lo <= hi:
-        mid = numba.int32((numba.int32(lo) + numba.int32(hi)) >> numba.int32(1))
-        v = numba.uint64(ref_hashes[mid])
-        if v == h:
-            return numba.int32(1)
-        elif v < h:
-            lo = mid + numba.int32(1)
+    if ref_index_device(h, ref_hashes, n_ref) < numba.int32(0):
+        return numba.int32(0)
+    return numba.int32(1)
+
+
+@cuda.jit(device=True)
+def restricted_root_children_device(m, left_child, right_child, clade_value,
+                                    n_leaves, n_nodes):
+    """The two edges either side of where the restricted tree is rooted.
+
+    One split of the restricted tree is named twice, by the two edges either
+    side of its root, and those two runs join and count once.  That place is not
+    always the walking tree's own root: when one side of the root holds none of
+    the shared taxa, restriction removes it and the restricted tree is rooted
+    further down.  The descent finds the node that carries the whole shared set
+    and still has both sides of it below.
+
+    Reads the masked clade values, so a sweep must have filled them.  Runs on
+    one thread; the walk down a tree is short beside the parts loop below.
+    """
+    root = numba.int32(n_nodes) - numba.int32(1)
+    full = clade_value[m, root]
+    seat = root
+    while seat >= numba.int32(n_leaves):
+        lc = numba.int32(left_child[m, seat])
+        rc = numba.int32(right_child[m, seat])
+        if clade_value[m, lc] == full:
+            seat = lc
+        elif clade_value[m, rc] == full:
+            seat = rc
         else:
-            hi = mid - numba.int32(1)
-    return numba.int32(0)
+            break
+    return numba.int32(left_child[m, seat]), numba.int32(right_child[m, seat])
 
 
 @cuda.jit(device=True)
-def clade_hash_device(
-    v: numba.int32,
-    m: numba.int32,
-    left_child,        # int32 (M, n_nodes)
-    right_child,       # int32 (M, n_nodes)
-    n_leaves: numba.int32,
-    leaf_global_idx,   # int32 (n_leaves,) — global TaxonTable index per leaf
-) -> numba.uint64:
+def masked_parts_strided_device(ti, n_threads, m, parent, clade_value, run_len,
+                                full, rc1, rc2, ref_hashes, ref_lengths, n_ref,
+                                n_nodes):
+    """One thread's share of the branch-score parts against one reference.
+
+    Returns ``(A, B, shared, n_split)`` summed over the edges this thread took.
+    The edges are independent once the sweep has filled the masked values, so
+    each thread takes a stride of them and the caller adds the parts across the
+    block.  A single thread reads them all by passing ``ti = 0, n_threads = 1``.
+
+    Each edge keys its own split and looks it up once, which gives both whether
+    the reference holds that split and what length it gives it.  That lookup is
+    a binary search over the reference table and is what the stride is for.
+
+    An edge carries a split of the restricted tree when its masked value is
+    neither empty nor the whole shared set, and it heads its run when its
+    parent's value differs from its own.  ``rc1`` and ``rc2`` come from
+    :func:`restricted_root_children_device`: the length of the second is added
+    onto the first and the second is skipped, so their shared split counts once
+    and carries its whole length.
+
+    Ref: kuhner1994branch (clade branch score), robinson1981rf (shared splits).
     """
-    Compute the clade hash for non-root node v in chain m.
-
-    Performs an iterative DFS to collect the sorted global-taxon-index set of
-    subtree(v), then hashes with FNV-64.  Uses ``leaf_global_idx`` so the
-    same biological clade always produces the same hash regardless of which
-    gene's local leaf numbering is in use.  Thread 0 only.
-
-    Uses two cuda.local.array buffers of size _MAX_LEAVES.
-    """
-    dfs_stack = cuda.local.array(_MAX_LEAVES, numba.int32)
-    leaf_buf  = cuda.local.array(_MAX_LEAVES, numba.int32)
-
-    leaf_cnt = numba.int32(0)
-    top = numba.int32(0)
-    dfs_stack[0] = v
-    top = numba.int32(1)
-
-    while top > numba.int32(0):
-        top -= numba.int32(1)
-        node = numba.int32(dfs_stack[top])
-        if node < n_leaves:
-            leaf_buf[leaf_cnt] = leaf_global_idx[node]
-            leaf_cnt += numba.int32(1)
-        else:
-            lc = numba.int32(left_child[m, node])
-            rc = numba.int32(right_child[m, node])
-            if lc >= numba.int32(0) and top < numba.int32(_MAX_LEAVES - 1):
-                dfs_stack[top] = lc
-                top += numba.int32(1)
-            if rc >= numba.int32(0) and top < numba.int32(_MAX_LEAVES - 1):
-                dfs_stack[top] = rc
-                top += numba.int32(1)
-
-    # Insertion sort (fast for small n, in-place)
-    for i in range(numba.int32(1), leaf_cnt):
-        key = numba.int32(leaf_buf[i])
-        j = i - numba.int32(1)
-        while j >= numba.int32(0) and leaf_buf[j] > key:
-            leaf_buf[j + numba.int32(1)] = leaf_buf[j]
-            j -= numba.int32(1)
-        leaf_buf[j + numba.int32(1)] = key
-
-    # FNV-1a 64-bit hash
-    h = numba.uint64(14695981039346656037)
-    prime = numba.uint64(1099511628211)
-    for i in range(leaf_cnt):
-        h = numba.uint64((h ^ numba.uint64(leaf_buf[i])) * prime)
-    return h
+    A = numba.float64(0.0)
+    B = numba.float64(0.0)
+    shared = numba.int32(0)
+    n_split = numba.int32(0)
+    for v in range(ti, numba.int32(n_nodes) - numba.int32(1), n_threads):
+        x = clade_value[m, v]
+        if x == numba.uint64(0) or x == full:
+            continue
+        p = numba.int32(parent[m, v])
+        if p >= numba.int32(0) and clade_value[m, p] == x:
+            continue                      # the run continues above this node
+        if numba.int32(v) == rc2:
+            continue                      # merged into the other root child
+        length = numba.float64(run_len[m, v])
+        if numba.int32(v) == rc1:
+            length += numba.float64(run_len[m, rc2])
+        comp = complement_value_device(numba.uint64(full), x)
+        key = x if x < comp else comp
+        A += length * length
+        n_split += numba.int32(1)
+        idx = ref_index_device(key, ref_hashes, numba.int32(n_ref))
+        if idx >= numba.int32(0):
+            B += length * numba.float64(ref_lengths[idx])
+            shared += numba.int32(1)
+    return A, B, shared, n_split
 
 
 @cuda.jit(device=True)
-def _leaf_value_device(g: numba.int32) -> numba.uint64:
-    """FNV-64 of a single global leaf index; matches the host _leaf_value."""
-    h = numba.uint64(14695981039346656037)
-    prime = numba.uint64(1099511628211)
-    return numba.uint64((h ^ numba.uint64(g)) * prime)
+def masked_parts_device(m, node_order, parent, left_child, right_child,
+                        edge_len, leaf_value, clade_value, run_len,
+                        ref_hashes, ref_lengths, n_ref, n_leaves, n_nodes):
+    """Branch-score parts of chain ``m`` against one reference.  One thread.
+
+    Returns ``(A, B, shared, n_split)``, all read on the taxa the two hold in
+    common.  ``A`` is the squared length of the tree's split-length vector,
+    ``B`` its inner product with the reference's, ``shared`` the count of splits
+    they agree on, and ``n_split`` the number of splits the restricted tree
+    holds.  These are the numbers ``branch_score._shared_parts`` reads from the
+    restricted pair, and the reference table comes from the reference tree
+    restricted to the same taxa.
+
+    The three phases run here in order on one thread, which is what a caller
+    wants when it holds one tree and no block to spread the work over.  A kernel
+    with a block calls them separately, so that the parts loop takes a stride
+    per thread.
+
+    Ref: kuhner1994branch (clade branch score), robinson1981rf (shared splits).
+    """
+    masked_sweep_device(m, node_order, edge_len, leaf_value, n_leaves,
+                        clade_value, run_len)
+    rc1, rc2 = restricted_root_children_device(
+        m, left_child, right_child, clade_value, n_leaves, n_nodes)
+    full = clade_value[m, numba.int32(n_nodes) - numba.int32(1)]
+    return masked_parts_strided_device(
+        numba.int32(0), numba.int32(1), m, parent, clade_value, run_len,
+        full, rc1, rc2, ref_hashes, ref_lengths, n_ref, n_nodes)
 
 
 @cuda.jit(device=True)
-def split_key_device(
-    v: numba.int32,
-    m: numba.int32,
-    left_child,        # int32 (M, n_nodes)
-    right_child,       # int32 (M, n_nodes)
-    n_leaves: numba.int32,
-    leaf_global_idx,   # int32 (n_leaves,)
-) -> numba.uint64:
+def branch_score_parts_device(ti, n_threads, m, left_child, right_child,
+                              edge_len, n_nodes, clade_value,
+                              rh1, rl1, rh2, rl2, rh3, rl3, n_ref):
+    """One thread's share of the branch-score parts of chain ``m``.
+
+    Returns ``(A, B1, B2, B3, shared1, shared2, shared3)`` summed over the edges
+    this thread took.  ``A`` is the squared length of the tree's split-length
+    vector, ``Bk`` its inner product with anchor ``k``'s, and ``sharedk`` the
+    count of splits the two hold in common.  The edges are independent, so each
+    thread takes a stride of them and the caller adds the parts across the
+    block.  A single thread reads the whole tree by passing
+    ``ti = 0, n_threads = 1``.
+
+    Each non-root edge keys its split from the clade table and the key is looked
+    up once per anchor, which gives both whether the split is shared and what
+    length the anchor gives it.
+
+    The two root-child edges are the two halves of one unrooted split.  Their
+    lengths are summed onto the first of them and the second is skipped, so the
+    split counts once and carries its whole length.  The distinct-split count is
+    then 2 n_leaves - 3, matching the reference tables.
+
+    ``clade_value`` is scratch of shape ``(M, n_nodes)``, one row per walker.  The
+    caller fills it with :func:`fill_clade_value_device` and synchronizes the
+    block first.
+
+    Ref: kuhner1994branch (the branch score and its A, B and C terms).
     """
-    Bipartition key of the edge above node v: min(clade_xor, full_xor ^ clade_xor).
+    root = numba.int32(n_nodes) - numba.int32(1)
+    full = clade_value[m, root]
+    keep = numba.int32(left_child[m, root])
+    skip = numba.int32(right_child[m, root])
+    other = numba.float64(edge_len[m, skip])
 
-    XOR of the per-leaf values over the leaves below v gives clade_xor; the XOR
-    over all leaves gives full_xor.  A clade and its complement key the same, so
-    the key does not depend on the root.  Thread 0 only.  Uses one
-    cuda.local.array DFS buffer of size _MAX_LEAVES.
-    """
-    full_xor = numba.uint64(0)
-    for i in range(n_leaves):
-        full_xor = full_xor ^ _leaf_value_device(numba.int32(leaf_global_idx[i]))
-
-    dfs_stack = cuda.local.array(_MAX_LEAVES, numba.int32)
-    top = numba.int32(0)
-    dfs_stack[0] = v
-    top = numba.int32(1)
-    clade_xor = numba.uint64(0)
-
-    while top > numba.int32(0):
-        top -= numba.int32(1)
-        node = numba.int32(dfs_stack[top])
-        if node < n_leaves:
-            clade_xor = clade_xor ^ _leaf_value_device(numba.int32(leaf_global_idx[node]))
-        else:
-            lc = numba.int32(left_child[m, node])
-            rc = numba.int32(right_child[m, node])
-            if lc >= numba.int32(0) and top < numba.int32(_MAX_LEAVES - 1):
-                dfs_stack[top] = lc
-                top += numba.int32(1)
-            if rc >= numba.int32(0) and top < numba.int32(_MAX_LEAVES - 1):
-                dfs_stack[top] = rc
-                top += numba.int32(1)
-
-    comp = numba.uint64(full_xor) ^ clade_xor
-    return clade_xor if clade_xor < comp else comp
-
-
-@cuda.jit(device=True)
-def update_A_branch_device(
-    A: numba.float64,
-    old_l: numba.float64,
-    new_l: numba.float64,
-) -> numba.float64:
-    """Update A after a single branch length changes from old_l to new_l."""
-    return A + new_l * new_l - old_l * old_l
-
-
-@cuda.jit(device=True)
-def update_B_branch_device(
-    B: numba.float64,
-    delta_l: numba.float64,
-    ref_l: numba.float32,
-) -> numba.float64:
-    """Update B after a branch changes by delta_l = new_l - old_l."""
-    return B + delta_l * numba.float64(ref_l)
-
-
-@cuda.jit(device=True)
-def update_scale_device(
-    A: numba.float64,
-    B: numba.float64,
-    c: numba.float64,
-) -> tuple:
-    """
-    Update A and B after all branch lengths scale by factor c.
-
-    Returns (new_A, new_B).
-    """
-    return A * c * c, B * c
-
-
-@cuda.jit(device=True)
-def update_nni_b_device(
-    m: numba.int32,
-    u: numba.int32,             # rearranged node
-    l_u: numba.float32,         # current edge length at u (unchanged by NNI)
-    B,                          # float64 (M,) — updated in-place
-    ref_len_by_node,            # float32 (M, n_nodes) — updated in-place
-    left_child,                 # int32 (M, n_nodes)
-    right_child,                # int32 (M, n_nodes)
-    ref_hashes,                 # uint64 (n_ref,)
-    ref_lengths,                # float32 (n_ref,)
-    n_ref: numba.int32,
-    n_leaves: numba.int32,
-    leaf_global_idx,            # int32 (n_leaves,) — global TaxonTable index per leaf
-):
-    """
-    Update B and ref_len_by_node[m, u] after NNI at node u.
-
-    The split at u changes; all other splits are unaffected.  Thread 0 only.
-    """
-    old_r = numba.float32(ref_len_by_node[m, u])
-    h = split_key_device(u, m, left_child, right_child, n_leaves, leaf_global_idx)
-    new_r = lookup_ref_len_device(h, ref_hashes, ref_lengths, n_ref)
-    B[m] = B[m] + numba.float64(l_u) * (numba.float64(new_r) - numba.float64(old_r))
-    ref_len_by_node[m, u] = new_r
-
-
-@cuda.jit(device=True)
-def update_nni_b3_device(
-    m: numba.int32,
-    u: numba.int32,
-    l_u: numba.float32,
-    B1,                     # float32 (M,)
-    B2,                     # float32 (M,)
-    B3,                     # float32 (M,)
-    ref_len_by_node_1,      # float32 (M, n_nodes)
-    ref_len_by_node_2,      # float32 (M, n_nodes)
-    ref_len_by_node_3,      # float32 (M, n_nodes)
-    left_child,             # int32   (M, n_nodes)
-    right_child,            # int32   (M, n_nodes)
-    d_ref_hashes_1,         # uint64  (n_ref,)
-    d_ref_lengths_1,        # float32 (n_ref,)
-    d_ref_hashes_2,         # uint64  (n_ref,)
-    d_ref_lengths_2,        # float32 (n_ref,)
-    d_ref_hashes_3,         # uint64  (n_ref,)
-    d_ref_lengths_3,        # float32 (n_ref,)
-    n_ref: numba.int32,
-    n_leaves: numba.int32,
-    leaf_global_idx,        # int32   (n_leaves,)
-):
-    """
-    Fused NNI B update for three anchors.  Thread 0 only.
-
-    The split at node u changes after NNI; all other splits are unaffected.
-    Computes the split key at u once and looks it up in all three anchor
-    reference tables, updating B1, B2, B3 and ref_len_by_node_k in a single
-    pass.  Cost: one key + three binary searches instead of three keys.
-    """
-    h = split_key_device(u, m, left_child, right_child, n_leaves, leaf_global_idx)
-    l_u_f64 = numba.float64(l_u)
-
-    old_r1 = numba.float32(ref_len_by_node_1[m, u])
-    new_r1 = lookup_ref_len_device(h, d_ref_hashes_1, d_ref_lengths_1, n_ref)
-    B1[m] = numba.float32(
-        numba.float64(B1[m]) + l_u_f64 * (numba.float64(new_r1) - numba.float64(old_r1))
-    )
-    ref_len_by_node_1[m, u] = new_r1
-
-    old_r2 = numba.float32(ref_len_by_node_2[m, u])
-    new_r2 = lookup_ref_len_device(h, d_ref_hashes_2, d_ref_lengths_2, n_ref)
-    B2[m] = numba.float32(
-        numba.float64(B2[m]) + l_u_f64 * (numba.float64(new_r2) - numba.float64(old_r2))
-    )
-    ref_len_by_node_2[m, u] = new_r2
-
-    old_r3 = numba.float32(ref_len_by_node_3[m, u])
-    new_r3 = lookup_ref_len_device(h, d_ref_hashes_3, d_ref_lengths_3, n_ref)
-    B3[m] = numba.float32(
-        numba.float64(B3[m]) + l_u_f64 * (numba.float64(new_r3) - numba.float64(old_r3))
-    )
-    ref_len_by_node_3[m, u] = new_r3
-
-
-@cuda.jit(device=True)
-def shared_counts_device(m, left_child, right_child, n_leaves, n_nodes,
-                         leaf_global_idx, rh1, rh2, rh3, n_ref):
-    """Per-anchor shared-split counts for chain m: ``(shared1, shared2, shared3)``.
-
-    Loops the non-root edges, keys each by its root-independent split key, and
-    tests membership in each anchor's sorted hash table.  The two root-child
-    edges are the two halves of one unrooted split and share a key, so the
-    second root child is skipped (root-pair dedup); the distinct-split count is
-    then 2 n_leaves - 3, matching the reference tables.  Thread 0 only.
-    """
-    _root = numba.int32(n_nodes) - numba.int32(1)
-    _skip = numba.int32(right_child[m, _root])
+    A = numba.float64(0.0)
+    B1 = numba.float64(0.0)
+    B2 = numba.float64(0.0)
+    B3 = numba.float64(0.0)
     c1 = numba.int32(0)
     c2 = numba.int32(0)
     c3 = numba.int32(0)
-    for v in range(numba.int32(n_nodes) - numba.int32(1)):
-        if numba.int32(v) == _skip:
+    for v in range(ti, numba.int32(n_nodes) - numba.int32(1), n_threads):
+        if numba.int32(v) == skip:
             continue
-        k = split_key_device(
-            numba.int32(v), m, left_child, right_child,
-            numba.int32(n_leaves), leaf_global_idx,
-        )
-        c1 += ref_contains_device(k, rh1, numba.int32(n_ref))
-        c2 += ref_contains_device(k, rh2, numba.int32(n_ref))
-        c3 += ref_contains_device(k, rh3, numba.int32(n_ref))
-    return c1, c2, c3
-
-
-@cuda.jit(device=True, inline=True)
-def snap_cbs_device(cbs_sq, scale):
-    """Zero a squared branch score that is rounding rather than distance.
-
-    ``scale`` is ``A + C``, the magnitude of the terms the difference is taken
-    between.  Mirrors ``metric.branch_score.cv_from_scalars``.
-    """
-    if cbs_sq <= _BRANCH_SCORE_SNAP * scale:
-        return numba.float64(0.0)
-    return cbs_sq
+        length = numba.float64(edge_len[m, v])
+        if numba.int32(v) == keep:
+            length += other
+        cx = clade_value[m, v]
+        comp = complement_value_device(numba.uint64(full), cx)
+        key = cx if cx < comp else comp
+        A += length * length
+        i1 = ref_index_device(key, rh1, numba.int32(n_ref))
+        if i1 >= numba.int32(0):
+            B1 += length * numba.float64(rl1[i1])
+            c1 += numba.int32(1)
+        i2 = ref_index_device(key, rh2, numba.int32(n_ref))
+        if i2 >= numba.int32(0):
+            B2 += length * numba.float64(rl2[i2])
+            c2 += numba.int32(1)
+        i3 = ref_index_device(key, rh3, numba.int32(n_ref))
+        if i3 >= numba.int32(0):
+            B3 += length * numba.float64(rl3[i3])
+            c3 += numba.int32(1)
+    return A, B1, B2, B3, c1, c2, c3
 
 
 @cuda.jit(device=True)
-def normalized_s_sq_device(cbs_sq, shared, n_leaves, w, c_ref, r_ref):
-    """Normalized squared distance ``(1-w) CBS^2 / c_ref + w RF / r_ref``.
+def normalized_s_sq_device(A, B, C_ref, shared, n_shared, w):
+    """Squared distance ``(1-w) (1 - B / sqrt(A C)) + w RF / (2 m - 6)``.
 
-    ``cbs_sq`` is the raw squared clade branch score; ``shared`` is the count of
-    shared splits for this anchor.  A binary tree on ``n_leaves`` leaves has
-    ``2 n_leaves - 3`` splits, so ``RF = 2 (2 n_leaves - 3) - 2 shared``.  Mirrors
+    ``A`` and ``C_ref`` are the squared lengths of the walking tree's and the
+    anchor's split-length vectors, and ``B`` is their inner product.  ``shared``
+    is the count of splits the two hold in common.  All three are read on the
+    ``n_shared`` taxa the walking tree and the anchor both carry, which is the
+    taxon set the two restricted trees have in common rather than the walking
+    tree's own leaf count.
+
+    Restricting a binary tree to a subset of its taxa gives a binary tree, so
+    each restricted tree holds ``2 n_shared - 3`` splits and
+    ``RF = 2 (2 n_shared - 3) - 2 shared``.  The ``n_shared`` terminal splits
+    always agree, so ``RF`` reaches ``2 n_shared - 6``.
+
+    Both terms are ratios of sums over the same splits, so the taxon count
+    cancels and the distance reads dissimilarity alone.  Mirrors
     ``metric.branch_score._cbs_dist_quality``.  The result is clamped at zero.
+
+    Ref: kuhner1994branch, robinson1981rf.
     """
-    cbs = cbs_sq if cbs_sq > numba.float64(0.0) else numba.float64(0.0)
-    s_count = numba.float64(2) * numba.float64(n_leaves) - numba.float64(3)
+    denom = A * C_ref
+    if denom > numba.float64(0.0):
+        cosine_similarity = B / math.sqrt(denom)
+    else:
+        cosine_similarity = numba.float64(0.0)
+    if cosine_similarity > numba.float64(1.0):
+        cosine_similarity = numba.float64(1.0)
+    length_term = numba.float64(1.0) - cosine_similarity
+
+    s_count = numba.float64(2) * numba.float64(n_shared) - numba.float64(3)
     rf = numba.float64(2.0) * s_count - numba.float64(2.0) * numba.float64(shared)
-    s_sq = (numba.float64(1.0) - w) * cbs / c_ref + w * rf / r_ref
+    rf_max = numba.float64(2.0) * numba.float64(n_shared) - numba.float64(6.0)
+    topology_term = rf / rf_max if rf_max > numba.float64(0.0) else numba.float64(0.0)
+
+    s_sq = (numba.float64(1.0) - w) * length_term + w * topology_term
     return s_sq if s_sq > numba.float64(0.0) else numba.float64(0.0)

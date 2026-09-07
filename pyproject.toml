@@ -95,6 +95,21 @@ markers = [
 ]
 filterwarnings = [
     "ignore::numba.core.errors.NumbaPerformanceWarning",
+    # Four of the eight nucleocytoplasmic large DNA virus genes the suite
+    # reads carry pairs the Kimura correction cannot invert: pATPase-polinto
+    # 153 pairs of 2278, capsid 58 of 1711, vltf3 72 of 1830 and primase 448 of
+    # 1830.  The other four carry none.  Those pairs are measured over 200 to
+    # 500 comparable sites, so the reading is the data rather than a shortage of
+    # it.  The message carries the pair count, so no two instances look alike to
+    # the warning registry and every one is reported.  The tests that are about
+    # saturation use pytest.warns, which sees the warning whatever this filter
+    # says.
+    "ignore::hifuku.nj.SaturatedDistanceWarning",
+    # Several chart-selection fixtures use small anchor pools that the chosen
+    # charts do not hold rigidly.  That is what those fixtures are, and the
+    # message carries the pair counts, so each instance is reported afresh.
+    # ``test_charts`` asserts the warning where it is the subject.
+    "ignore::hifuku.charts.LooseAnchorFrameWarning",
 ]
 
 [tool.coverage.run]

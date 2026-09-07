@@ -24,7 +24,7 @@ from numba import cuda
 
 from hifuku.archive import Elite, EliteArchive, _set_global_leaf_indices, locate_tree
 from hifuku.backend import Capabilities, RunContext, Stats
-from hifuku.chain_tree import init_chain_trees_2d
+from hifuku.chain_tree import init_chain_trees_2d, require_supported_leaf_count
 from hifuku.constants import (
     _MAX_PASSES_PER_SNAPSHOT,
     _N_THREADS as _CUDA_BLOCK_SIZE,
@@ -37,6 +37,7 @@ from hifuku.gpu_archive import (
     new_device_archive,
     place_candidates,
 )
+from hifuku.metric.branch_score import require_measurable_anchors
 from hifuku.params import GpuParams
 from hifuku.pruning import log_likelihood
 
@@ -78,6 +79,12 @@ class CudaHandle:
     walk_kernel: Any
     canon: list
     canon_seeds: list
+    #: The three anchor trees, each in its own leaf order.  They fix the chart's
+    #: coordinates and are not seeded, but the reference split tables a seed is
+    #: measured against come from them.  An anchor covers its own taxa, which
+    #: need be neither the gene's nor another anchor's, so there is no one leaf
+    #: order to put them in.
+    anchors: tuple
     grid: tuple                      # (n_off, n_side, grid_lo, sink)
     rng: Any
     candidates: dict
@@ -122,6 +129,12 @@ class CudaBackend:
                                  unified_memory=_unified_memory(),
                                  defaults=dict(_GPU_DEFAULTS),
                                  can_read_trees=True)
+        from hifuku.timing import CudaWork
+        #: Adds up how long the device worked.  ``submit_batch`` wraps its
+        #: launches in this and nothing else, so the total is the device's own
+        #: rather than the host's wait for it.  A clock given this timer reports
+        #: device time per survey.
+        self.device_work = CudaWork()
 
     # -- setup ------------------------------------------------------------
 
@@ -146,23 +159,50 @@ class CudaBackend:
         model, triangle = ctx.model, ctx.triangle
         M, K = params.n_walkers, params.walk_steps
 
-        seed_trees = [r1, r2, r3, *ctx.start_trees]
-        for t in seed_trees:
+        # The seeds are trees over the surveyed gene's taxa.  An anchor tree
+        # carries its own taxa, so its likelihood covers a different number of
+        # them and cannot be ranked against a candidate that covers the gene.
+        # The host engine seeds the same way, and the two are compared.
+        seed_trees = list(ctx.start_trees)
+        if not seed_trees:
+            raise ValueError("a survey needs at least one start tree to seed")
+
+        # A walker holds the gene's taxa for the whole survey, so an anchor
+        # sharing too few of them gives an undefined distance for every
+        # candidate rather than for some.  The host backend refuses the same
+        # combination in its own prepare, so neither engine reaches the
+        # undefined path and the two agree by construction.
+        require_measurable_anchors(seed_trees[0], (r1, r2, r3))
+
+        free_bytes, _total = cuda.current_context().get_memory_info()
+        require_supported_leaf_count(
+            seed_trees[0].n_leaves, free_bytes, M,
+            int(ctx.alignment.patterns.shape[1]), int(model.n_states))
+
+        for t in (*seed_trees, r1, r2, r3):
             _set_global_leaf_indices(t, ctx.taxon_table)
 
         # One shared leaf order, so the single tip-partials and leaf-index
-        # arrays of the chains are correct for every walker.
-        canon = _canon_leaf_names(r1, ctx.taxon_table)
-        cr1, cr2, cr3 = (_relabel_to(t, canon, ctx.taxon_table)
-                         for t in (r1, r2, r3))
+        # arrays of the chains are correct for every walker.  It comes from a
+        # seed rather than from an anchor, because the walkers carry the gene's
+        # taxa and the alignment is read in that order.
+        #
+        # The anchors are not relabeled into that order.  An anchor is not a
+        # walking tree: it never enters a chain, and an anchor holding a taxon
+        # the gene lacks has no position in the gene's leaf order at all.  Its
+        # only use is the per-anchor reference table and masked leaf values,
+        # which ``init_chain_trees_2d`` builds from the anchor restricted to the
+        # taxa it shares with the gene.  Those key on global taxon indices, so
+        # they need no shared leaf order.
+        canon = _canon_leaf_names(seed_trees[0], ctx.taxon_table)
         canon_seeds = [_relabel_to(t, canon, ctx.taxon_table) for t in seed_trees]
 
-        n1 = (M + 2) // 3
-        n2 = (M + 1) // 3
-        n3 = M - n1 - n2
+        # Every walker is overwritten from the archive at the head of each pass,
+        # so these starting trees fix the array shapes rather than the search.
+        start = [canon_seeds[i % len(canon_seeds)] for i in range(M)]
         chains = init_chain_trees_2d(
-            [cr1] * n1 + [cr2] * n2 + [cr3] * n3,
-            anchor_ref1=cr1, anchor_ref2=cr2, anchor_ref3=cr3,
+            start,
+            anchor_ref1=r1, anchor_ref2=r2, anchor_ref3=r3,
             global_seed=params.seed, alignment=ctx.alignment, model=model,
         )
 
@@ -184,8 +224,6 @@ class CudaBackend:
             "rhs_off": cuda.to_device(rhs_off),
             "P3": cuda.to_device(P3_arr),
             "metric_w": np.float64(tm.w),
-            "metric_c_ref": np.float64(tm.c_ref),
-            "metric_r_ref": np.float64(tm.r_ref),
         }
 
         n_cand = M * K
@@ -201,31 +239,32 @@ class CudaBackend:
             archive_dev=new_device_archive(n_side * n_side + 1, sdim),
             device_arrays=device_arrays,
             walk_kernel=_walk_kernel_for(model.n_states),
-            canon=list(canon), canon_seeds=canon_seeds, grid=grid,
+            canon=list(canon), canon_seeds=canon_seeds,
+            anchors=(r1, r2, r3), grid=grid,
             rng=np.random.default_rng(params.seed), candidates=candidates,
         )
 
     def seed(self, handle: CudaHandle) -> None:
-        """Place the anchor trees and the start trees without the gate.
+        """Place the start trees without the gate.
 
         The descriptor and the log-likelihood come from the host, so the seeded
-        archive matches the CPU survey exactly.
+        archive matches the CPU survey exactly.  That includes which trees are
+        seeded: the anchors fix the chart's coordinates and are not candidates
+        on it, so neither engine places them.
         """
         from hifuku.gpu_walk import flatten_host
 
         ctx, params = handle.ctx, handle.params
         n_off, n_side, _grid_lo, _sink = handle.grid
+        r1, r2, r3 = handle.anchors
         chains = init_chain_trees_2d(
             handle.canon_seeds,
-            anchor_ref1=handle.canon_seeds[0], anchor_ref2=handle.canon_seeds[1],
-            anchor_ref3=handle.canon_seeds[2],
+            anchor_ref1=r1, anchor_ref2=r2, anchor_ref3=r3,
             global_seed=params.seed, alignment=ctx.alignment, model=ctx.model,
         )
         host = {name: getattr(chains, attr).copy_to_host() for name, attr in (
             ("parent", "parent"), ("lc", "left_child"), ("rc", "right_child"),
-            ("edge", "edge_len"), ("r1", "ref_len_by_node_1"),
-            ("r2", "ref_len_by_node_2"), ("r3", "ref_len_by_node_3"),
-            ("A", "A"), ("B1", "B1"), ("B2", "B2"), ("B3", "B3"))}
+            ("edge", "edge_len"))}
 
         scratch = EliteArchive(cell=params.cell, origin=params.origin)
         niches, fits, states = [], [], []
@@ -239,9 +278,7 @@ class CudaBackend:
             fits.append(float(log_likelihood(tree, ctx.alignment, ctx.model)))
             states.append(flatten_host(
                 host["parent"][mi], host["lc"][mi], host["rc"][mi],
-                host["edge"][mi], host["r1"][mi], host["r2"][mi], host["r3"][mi],
-                host["A"][mi], host["B1"][mi], host["B2"][mi], host["B3"][mi],
-                chains.n_nodes))
+                host["edge"][mi], chains.n_nodes))
         if not niches:
             raise ValueError("no seed tree landed on the device allocation")
         place_candidates(
@@ -254,10 +291,10 @@ class CudaBackend:
     # -- the survey loop --------------------------------------------------
 
     def submit_batch(self, handle: CudaHandle, keys, n_variations: int,
-                     floor: float) -> None:
+                     logl_floor: float) -> None:
         """Queue whole passes of walk and place.  Do not synchronize.
 
-        The assignments for the whole chunk upload once and the floor holds for
+        The assignments for the whole chunk upload once and the gate holds for
         the chunk, so no pass waits on the host.
         """
         params = handle.params
@@ -275,33 +312,44 @@ class CudaBackend:
         _n_off, n_side, grid_lo, sink = handle.grid
         from hifuku.gpu_archive import EMPTY_FITNESS
 
-        for bi in range(passes):
-            handle.walk_kernel[M, _CUDA_BLOCK_SIZE](
-                d_assigns[bi], handle.archive_dev["state"],
-                ct.parent, ct.left_child, ct.right_child, ct.edge_len,
-                ct.node_order, ct.node_order_pos, ct.subtree_leaf_cnt,
-                ct.A, ct.B1, ct.B2, ct.B3, ct.rng_state,
-                ct.ref_len_by_node_1, ct.ref_len_by_node_2, ct.ref_len_by_node_3,
-                ct.d_ref_hashes_1, ct.d_ref_lengths_1,
-                ct.d_ref_hashes_2, ct.d_ref_lengths_2,
-                ct.d_ref_hashes_3, ct.d_ref_lengths_3,
-                ct.partials, ct.P_mat, ct.scratch, ct.scratch_log_scale,
-                ct.leaf_global_idx,
-                da["model_U"], da["model_eigvals"], da["model_inv_sqrt_pi"],
-                da["model_sqrt_pi"], da["freqs"], da["weights"],
-                da["A_inv"], da["Mbary_inv"], da["rhs_off"], da["P3"],
-                np.float64(ct.C1), np.float64(ct.C2), np.float64(ct.C3),
-                da["metric_w"], da["metric_c_ref"], da["metric_r_ref"],
-                cand["niche"], cand["fit"], cand["z"], cand["state"],
-                np.int32(K), np.int32(ct.n_leaves), np.int32(ct.n_nodes),
-                np.int32(ct.n_internal), np.int32(ct.n_patterns),
-                np.int32(ct.n_ref),
-                np.float64(params.sigma_slide), np.float64(params.scale_width),
-                np.float64(grid_lo), np.float64(params.cell), np.int32(n_side),
-                np.int32(sink), np.float32(EMPTY_FITNESS), np.float64(floor),
-            )
-            place_candidates(handle.archive_dev, cand["niche"], cand["fit"],
-                             cand["state"])
+        # The timer wraps the launches and nothing else.  An event takes its
+        # timestamp when the device reaches it, so including host work here
+        # would measure the device sitting idle between launches.
+        with self.device_work:
+            for bi in range(passes):
+                handle.walk_kernel[M, _CUDA_BLOCK_SIZE](
+                    d_assigns[bi], handle.archive_dev["state"],
+                    ct.parent, ct.left_child, ct.right_child, ct.edge_len,
+                    ct.node_order, ct.node_order_pos, ct.subtree_leaf_cnt,
+                    ct.rng_state,
+                    ct.d_ref_hashes_1, ct.d_ref_lengths_1,
+                    ct.d_ref_hashes_2, ct.d_ref_lengths_2,
+                    ct.d_ref_hashes_3, ct.d_ref_lengths_3,
+                    ct.d_leaf_value_1, ct.d_leaf_value_2, ct.d_leaf_value_3,
+                    ct.partials, ct.P_mat, ct.scratch, ct.scratch_log_scale,
+                    ct.leaf_global_idx, ct.clade_value, ct.run_len,
+                    ct.graft_below, ct.dfs_nd, ct.dfs_ph,
+                    da["model_U"], da["model_eigvals"], da["model_inv_sqrt_pi"],
+                    da["model_sqrt_pi"], da["freqs"], da["weights"],
+                    da["A_inv"], da["Mbary_inv"], da["rhs_off"], da["P3"],
+                    np.float64(ct.C1), np.float64(ct.C2), np.float64(ct.C3),
+                    da["metric_w"],
+                    cand["niche"], cand["fit"], cand["z"], cand["state"],
+                    np.int32(K), np.int32(ct.n_leaves), np.int32(ct.n_nodes),
+                    np.int32(ct.n_internal), np.int32(ct.n_patterns),
+                    np.int32(ct.n_ref1), np.int32(ct.n_ref2),
+                    np.int32(ct.n_ref3),
+                    np.int32(ct.n_shared1), np.int32(ct.n_shared2),
+                    np.int32(ct.n_shared3),
+                    np.float64(params.sigma_slide),
+                    np.float64(params.scale_width),
+                    np.float64(grid_lo), np.float64(params.cell),
+                    np.int32(n_side),
+                    np.int32(sink), np.float32(EMPTY_FITNESS),
+                    np.float64(logl_floor),
+                )
+                place_candidates(handle.archive_dev, cand["niche"],
+                                 cand["fit"], cand["state"])
 
     def sync(self) -> None:
         """Wait for the queued passes to finish."""
@@ -389,7 +437,8 @@ class CudaBackend:
 
     def finalize(self, handle: CudaHandle) -> EliteArchive:
         """Rebuild the host archive from the device fitness and state."""
-        from hifuku.gpu_walk import _tree_from_state, _z_from_state
+        from hifuku.archive import locate_tree
+        from hifuku.gpu_walk import _tree_from_state
 
         ctx, params = handle.ctx, handle.params
         n_off, n_side, _grid_lo, _sink = handle.grid
@@ -407,9 +456,10 @@ class CudaBackend:
             tree = _tree_from_state(state[flat], handle.canon,
                                     handle.chains.n_nodes,
                                     handle.chains.n_leaves, ctx.taxon_table)
-            z = _z_from_state(state[flat], handle.chains.n_nodes,
-                              handle.chains.C1, handle.chains.C2,
-                              handle.chains.C3, ctx.triangle)
+            # The residual comes from the rebuilt tree through the chart's own
+            # metric, so a stored elite is placed by the same reading the host
+            # engine uses.
+            _lam1, _lam2, z = locate_tree(tree, ctx.taxon_table, ctx.triangle)
             archive.place((ci - n_off, cj - n_off),
                           Elite(logL=float(fitness[flat]), tree=tree, z=z))
         if at_edge:

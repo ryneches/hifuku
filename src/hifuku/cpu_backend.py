@@ -30,6 +30,7 @@ from hifuku.archive import (
 )
 from hifuku.backend import Capabilities, RunContext, Stats
 from hifuku.constants import ARCHIVE_BATCH
+from hifuku.metric.branch_score import require_measurable_anchors
 from hifuku.pruning import log_likelihood
 
 _CPU_DEFAULTS = {
@@ -84,7 +85,17 @@ class CpuBackend:
                                  can_read_trees=True)
 
     def prepare(self, ctx: RunContext, params) -> CpuHandle:
-        """Allocate the archive and the generator.  This does no survey work."""
+        """Allocate the archive and the generator.  This does no survey work.
+
+        Refuses a chart that cannot measure the surveyed gene.  A walker holds
+        the gene's taxa for the whole survey, so an anchor sharing too few of
+        them yields an undefined distance for every candidate rather than for
+        some of them.  The device backend refuses the same combination in its
+        own ``prepare``, so neither engine reaches the undefined path.
+        """
+        if not ctx.start_trees:
+            raise ValueError("a survey needs at least one start tree to seed")
+        require_measurable_anchors(ctx.start_trees[0], ctx.anchors)
         archive = EliteArchive(cell=params.cell, origin=params.origin,
                                anchors=ctx.triangle,
                                taxon_table=ctx.taxon_table,
@@ -93,16 +104,23 @@ class CpuBackend:
                          rng=np.random.default_rng(params.seed))
 
     def seed(self, handle: CpuHandle) -> None:
-        """Place the anchor trees and the start trees without the gate."""
-        ctx = handle.ctx
-        for tree in (*ctx.anchors, *ctx.start_trees):
+        """Place the start trees without the gate.
+
+        The seeds are trees over the surveyed gene's taxa.  An anchor tree
+        carries its own taxa, so its likelihood covers a different number of
+        them, and a likelihood over fewer taxa is larger for that reason alone.
+        The archive ranks a niche by likelihood, so an anchor seed would hold
+        the niche it lands in against every candidate that covers the gene.
+        The anchors fix the chart's coordinates and are not candidates on it.
+        """
+        for tree in handle.ctx.start_trees:
             key, elite = self._evaluate(handle, tree)
             handle.archive.place(key, elite)
         if handle.archive.n_filled == 0:
             raise ValueError("no seed tree landed on the chart grid")
 
     def submit_batch(self, handle: CpuHandle, keys, n_variations: int,
-                     floor: float) -> None:
+                     logl_floor: float) -> None:
         """Run ``n_variations`` variations as whole passes.
 
         A host archive is always current, so this backend draws its parents
@@ -114,9 +132,9 @@ class CpuBackend:
         n_walkers, walk_steps = params.n_walkers, params.walk_steps
         passes = max(1, n_variations // (n_walkers * walk_steps))
         for _ in range(passes):
-            self._one_pass(handle, n_walkers, walk_steps, floor)
+            self._one_pass(handle, n_walkers, walk_steps, logl_floor)
 
-    def _one_pass(self, handle, n_walkers, walk_steps, floor) -> None:
+    def _one_pass(self, handle, n_walkers, walk_steps, logl_floor) -> None:
         """Draw the parents, walk them, then place every candidate together."""
         ctx, params, archive = handle.ctx, handle.params, handle.archive
         candidates = []
@@ -132,7 +150,7 @@ class CpuBackend:
                     continue
                 tree = child
                 key, elite = self._evaluate(handle, child)
-                if elite.logL >= floor:
+                if elite.logL >= logl_floor:
                     candidates.append((key, elite))
         if handle.on_candidates is not None:
             handle.on_candidates(candidates)
@@ -158,8 +176,8 @@ class CpuBackend:
         beat, so a NaN among the values would set the best and the range by its
         position in the dictionary rather than by its magnitude.
         """
-        vals = [e.logL for e in handle.archive.elites.values()
-                if math.isfinite(e.logL)]
+        vals = [elite.logL for elite in handle.archive.elites.values()
+                if math.isfinite(elite.logL)]
         if not vals:
             return Stats(n_keys=len(handle.archive.keys), gain=handle.gain,
                          best=float("-inf"), elite_range=0.0)
