@@ -24,6 +24,7 @@ from pathlib import Path
 import h5py
 import numpy as np
 
+from hifuku.batch import SurveyTask
 from hifuku.constants import MIN_TAXON_OCCUPANCY
 from hifuku.framework import AlignmentInfo, _sha256, toml_value
 
@@ -244,33 +245,6 @@ class SurveyPlan:
                       f"anchors = {json.dumps(list(chart.anchors))}",
                       f"genes   = {json.dumps(list(chart.genes))}"]
         Path(path).write_text("\n".join(lines) + "\n")
-
-
-@dataclass(frozen=True)
-class SurveyTask:
-    """One gene surveyed on one chart: the unit of work.
-
-    The task holds a chart index, a gene label and a digest.  Every field is a
-    string or an integer, so the task round-trips through JSON and travels to
-    another host as data.
-
-    ``digest`` covers the anchor labels, the gene, its alignment SHA-256, the
-    model, the metric weight and every run parameter.  Two runs that would
-    produce the same result therefore carry the same key, and a caller resumes
-    with ``if task.key() in done: continue``.
-    """
-
-    chart: int
-    gene: str
-    digest: str
-
-    def key(self) -> str:
-        """The content digest of this unit of work."""
-        return self.digest
-
-    def as_dict(self) -> dict:
-        """A plain mapping, ready for JSON."""
-        return {"chart": self.chart, "gene": self.gene, "digest": self.digest}
 
 
 @dataclass

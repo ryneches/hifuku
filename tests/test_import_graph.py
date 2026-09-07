@@ -36,6 +36,7 @@ MODULES = [
     "hifuku.anchor_triangle",
     "hifuku.archive",
     "hifuku.backend",
+    "hifuku.batch",
     "hifuku.chain_tree",
     "hifuku.constants",
     "hifuku.cpu_backend",
