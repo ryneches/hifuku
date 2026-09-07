@@ -62,7 +62,7 @@ def _cmd_inspect(args):
         m = tri.tree_metric
         Q, _, _ = triangle_quality(tri.P1, tri.P2, tri.P3)
         b01, b02, b12 = tri.qual[0, 1], tri.qual[0, 2], tri.qual[1, 2]
-        print(f"chart {ci}: anchors={'/'.join(chart.anchors)}  "
+        print(f"chart {ci} {chart.label}: anchors={'/'.join(chart.anchors)}  "
               f"w={m.w:g}  Q={Q:.4g}")
         print(f"  anchor B_frac: (0,1)={b01:.4g}  (0,2)={b02:.4g}  (1,2)={b12:.4g}")
     # One block per run rather than per chart.  Two runs may hold the same gene
@@ -213,6 +213,85 @@ def _select_charts(args, paths, labels):
     return spec, batch, table, chosen
 
 
+def _cmd_framework_write(args):
+    """Write a framework recipe from alignment paths and the chart flags.
+
+    Nothing is read and no tree is built.  A recipe is text, and turning it into
+    a coordinate system is what ``framework build`` does, which is the step that
+    costs minutes.
+    """
+    from hifuku.framework import FrameworkSpec
+
+    paths = args.alignments
+    labels = _labels_for(paths, args.relabel)
+    if args.chart:
+        anchor_sets = [tuple(c.split(",")) for c in args.chart]
+    else:
+        if len(labels) < 3:
+            raise SystemExit(
+                f"error: a chart needs three anchors, and only {len(labels)} "
+                "alignments were given")
+        anchor_sets = [tuple(labels[:3])]
+    if args.chart_label and len(args.chart_label) != len(anchor_sets):
+        raise SystemExit(
+            f"error: {len(args.chart_label)} chart labels were given for "
+            f"{len(anchor_sets)} charts; give one for each or none at all")
+    try:
+        spec = FrameworkSpec(
+            alignments=dict(zip(labels, (str(p) for p in paths))),
+            charts=anchor_sets, chart_labels=list(args.chart_label),
+            model=args.model, w=args.w, min_occupancy=args.min_occupancy)
+    except (ValueError, KeyError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        sys.exit(1)
+    spec.to_toml(args.out)
+    print(f"wrote {args.out}: {len(spec.charts)} charts over "
+          f"{len(labels)} alignments.")
+    for anchors, label in zip(spec.charts, spec.chart_labels):
+        print(f"  {label}: {'/'.join(anchors)}")
+
+
+def _cmd_framework_build(args):
+    """Build a framework recipe into a project file that holds no runs yet."""
+    from hifuku.framework import Framework, FrameworkSpec
+    from hifuku.survey_io import Survey
+
+    try:
+        framework = Framework.build(FrameworkSpec.from_toml(args.spec))
+    except (ValueError, KeyError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        sys.exit(1)
+    survey = Survey(framework=framework, label=args.project or "",
+                    description=args.description)
+    survey.save(args.out, device="cpu", author=args.author)
+    print(f"wrote {args.out}: framework {framework.digest()[:12]}, "
+          f"{len(framework.charts)} charts, {framework.n_taxa} taxa, no runs.")
+    print(f"  built in {framework.wall_seconds:.1f} s; "
+          f"survey into it with 'hifuku survey BATCH.toml {args.out}'")
+
+
+def _cmd_merge(args):
+    """Combine survey files that share a framework."""
+    from hifuku.merge import duplicate_report, merge
+    from hifuku.survey_io import Survey
+
+    try:
+        merge(args.inputs, args.output, link=args.link, label=args.project)
+    except (ValueError, KeyError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        sys.exit(1)
+
+    survey = Survey.load(args.output)
+    print(f"wrote {args.output}: {len(survey.runs)} runs, "
+          f"{survey.index().height} surveys.")
+    if args.link:
+        print("  not self-contained: the runs are links, so this file reads "
+              "only while every source stays where it is.")
+    if args.report:
+        print()
+        print(duplicate_report(survey.index()))
+
+
 def _cmd_survey(args):
     """Execute the survey command from a batch file or from alignment paths."""
     from hifuku.batch import Batch
@@ -237,25 +316,50 @@ def _cmd_survey(args):
                             **_param_overrides(args, _archive_params_cls())}
             batch.gpu_params = {**batch.gpu_params,
                                 **_param_overrides(args, _gpu_params_cls())}
+            if args.label:
+                batch.label = args.label
         else:
             spec, batch = _spec_and_batch_from_flags(args)
         if device == "cpu":
             batch.gpu_params = {}
-        framework = Framework.build(spec)
+        # An output file that already exists is authoritative about the
+        # coordinates.  Its framework is read rather than rebuilt, which saves
+        # a neighbor-joining pass per alignment, and the batch is checked
+        # against it so that the saving cannot quietly substitute one
+        # coordinate system for another.
+        existing = Path(args.output).exists()
+        survey = Survey.load(args.output) if existing else None
+        if existing:
+            survey.framework.check_spec(spec)
+            framework = survey.framework
+        else:
+            framework = Framework.build(spec)
         run = SurveyRun.prepare(batch, framework, device=device)
-    except (ValueError, KeyError) as exc:
+    except (ValueError, KeyError, OSError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         sys.exit(1)
 
     for task in run.tasks:
         run.execute(task, monitor=None if args.progress else False)
-    survey = Survey(framework=framework, runs=[run.finish(author=args.author)],
-                    label=args.project or "", description=args.description)
-    survey.save(args.output, device=device, author=args.author)
-    n_elites = sum(rec.archive.n_filled for _run, rec in survey.records())
-    print(f"wrote {args.output}: {len(run.tasks)} surveys, "
-          f"{len(framework.charts)} charts, {n_elites} elites.")
-    print(f"  project {survey.label!r}, run {survey.runs[0].label!r}")
+    finished = run.finish(author=args.author)
+    try:
+        if existing:
+            survey.append_run(args.output, finished)
+        else:
+            survey = Survey(framework=framework, runs=[finished],
+                            label=args.project or "",
+                            description=args.description)
+            survey.save(args.output, device=device, author=args.author)
+    except ValueError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        sys.exit(1)
+
+    n_elites = sum(rec.archive.n_filled for rec in finished.surveys)
+    print(f"{'appended to' if existing else 'wrote'} {args.output}: "
+          f"{len(run.tasks)} surveys, {len(framework.charts)} charts, "
+          f"{n_elites} elites.")
+    print(f"  project {survey.label!r}, run {finished.label!r}; "
+          f"the file now holds {len(survey.runs)} runs")
 
 
 def _optional_float(text):
@@ -477,6 +581,64 @@ def build_parser() -> argparse.ArgumentParser:
                               (GpuParams, "device parameters"),
                               (SelectionParams, "selection thresholds")))
     pr.set_defaults(func=_cmd_run)
+
+    # The framework command has two verbs, 'write' and 'build', rather than a
+    # bare form that takes alignments directly.  A bare form would have to
+    # accept a list of file names, and the parser would then have no way to
+    # tell whether the word "build" was the second verb or the name of the
+    # first alignment.  Naming both verbs removes the guess.
+    pf = sub.add_parser(
+        "framework",
+        help="Write a coordinate system, or build one into a project file.")
+    pf_sub = pf.add_subparsers(dest="framework_command", metavar="<verb>")
+
+    pfw = pf_sub.add_parser(
+        "write", help="Write a framework recipe from a pool of alignments.")
+    pfw.add_argument("alignments", nargs="+",
+                     help="the FASTA alignments to pool")
+    pfw.add_argument("--out", required=True, metavar="FRAMEWORK.toml")
+    pfw.add_argument("--chart", action="append", default=[], metavar="A,B,C",
+                     help="three anchor labels for one chart; repeat for more")
+    pfw.add_argument("--chart-label", action="append", default=[],
+                     metavar="NAME", dest="chart_label",
+                     help="a name for one chart, in the order the charts are "
+                          "given; without one a chart is named for its anchors")
+    pfw.add_argument("--model", default="auto",
+                     choices=["auto", "jc69", "lg", "wag", "jtt"])
+    pfw.add_argument("--w", type=float, default=METRIC_W,
+                     help="topology weight of the tree metric, in [0, 1]")
+    pfw.add_argument("--min-occupancy", type=float,
+                     default=MIN_TAXON_OCCUPANCY, metavar="FRAC",
+                     help=_OCCUPANCY_HELP)
+    pfw.add_argument("--relabel", default="stems",
+                     choices=["stems", "gene-N"])
+    pfw.set_defaults(func=_cmd_framework_write)
+
+    pfb = pf_sub.add_parser(
+        "build",
+        help="Build a framework recipe into a project file holding no runs.")
+    pfb.add_argument("spec", metavar="FRAMEWORK.toml")
+    pfb.add_argument("--out", required=True, metavar="PROJECT.h5")
+    pfb.add_argument("--project", default=None,
+                     help="a name for the project file; "
+                          "defaults to the output file's name")
+    pfb.add_argument("--description", default="")
+    pfb.add_argument("--author", default=None)
+    pfb.set_defaults(func=_cmd_framework_build)
+
+    pm = sub.add_parser(
+        "merge", help="Combine survey files that share a framework.")
+    pm.add_argument("output", metavar="OUT.h5")
+    pm.add_argument("inputs", nargs="+", metavar="IN.h5")
+    pm.add_argument("--link", action="store_true",
+                    help="link the runs instead of copying them; the result is "
+                         "not self-contained and reads only while every source "
+                         "stays where it is")
+    pm.add_argument("--report", action="store_true",
+                    help="print what was surveyed more than once")
+    pm.add_argument("--project", default=None,
+                    help="a description for the merged file")
+    pm.set_defaults(func=_cmd_merge)
 
     p_inspect = sub.add_parser(
         "inspect", help="Print a summary of a survey file.")

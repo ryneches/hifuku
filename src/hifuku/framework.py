@@ -616,6 +616,61 @@ class Framework:
                 "damaged, and nothing can be checked against it")
         return framework
 
+    def check_spec(self, spec: "FrameworkSpec") -> None:
+        """Raise unless this framework is what ``spec`` asks for.
+
+        Appending to a project file uses the framework the file already holds,
+        which saves rebuilding every tree.  That saving is only safe if the
+        batch was asking for those coordinates, so this compares the inputs a
+        framework is built from: the alignment files and their contents, the
+        chart anchors and their order, the substitution model, the metric
+        weight and the occupancy floor.
+
+        Every one of those is recorded, so the check costs a file digest per
+        alignment rather than a neighbor-joining pass.
+
+        Raises
+        ------
+        ValueError
+            The spec asks for different coordinates.  The message names the
+            first thing that differs.
+        """
+        from hifuku.cli import _resolve_model
+        from hifuku.alignment import peek_seq_type
+
+        labels = sorted(spec.alignments)
+        if labels != sorted(self.labels):
+            raise ValueError(
+                f"this framework pools {sorted(self.labels)} and the batch "
+                f"asks for {labels}")
+        for label in labels:
+            path = str(spec.alignments[label])
+            found = _sha256(path)
+            recorded = self.alignment(label).alignment_sha256
+            if recorded and found != recorded:
+                raise ValueError(
+                    f"the alignment for {label!r} at {path} is not the one "
+                    f"this framework was built from: it records "
+                    f"{recorded[:12]} and the file digests to {found[:12]}")
+
+        anchors = [tuple(c.anchors) for c in self.charts]
+        if [tuple(c) for c in spec.charts] != anchors:
+            raise ValueError(
+                f"this framework holds the charts {anchors} and the batch "
+                f"asks for {[tuple(c) for c in spec.charts]}; a chart is "
+                "referred to by position, so the order has to agree too")
+
+        _model, model_label = _resolve_model(
+            spec.model, peek_seq_type(str(spec.alignments[labels[0]])))
+        for name, mine, theirs in (("model", self.model, model_label),
+                                   ("metric weight", self.metric_w, spec.w),
+                                   ("occupancy floor", self.min_occupancy,
+                                    spec.min_occupancy)):
+            if mine != theirs:
+                raise ValueError(
+                    f"this framework was built with {name} {mine!r} and the "
+                    f"batch asks for {theirs!r}")
+
     def alignment(self, label: str) -> "AlignmentInfo":
         """The pool entry with this label."""
         try:

@@ -5,6 +5,8 @@ compared. These tests fix the two properties that makes possible: the recipe
 survives a round trip through a text file, and building it twice from one recipe
 gives one digest.
 """
+from pathlib import Path
+
 import h5py
 import pytest
 
@@ -199,6 +201,51 @@ def test_a_framework_edited_by_hand_is_refused(tmp_path, synthetic_spec):
     with h5py.File(path, "r") as f:
         with pytest.raises(ValueError, match="digest"):
             Framework.read(f["framework"])
+
+
+def test_a_spec_asking_for_these_coordinates_passes(synthetic_spec):
+    """Appending reuses a built framework, so the batch is checked against it.
+
+    The check reads the inputs a framework is built from rather than building
+    one, which is what makes appending cheap.
+    """
+    Framework.build(synthetic_spec).check_spec(synthetic_spec)
+
+
+@pytest.mark.parametrize("field,value", [
+    ("w", 0.25),
+    ("min_occupancy", 0.5),
+    ("model", "wag"),
+])
+def test_a_spec_asking_for_other_coordinates_is_refused(synthetic_spec, field,
+                                                        value):
+    framework = Framework.build(synthetic_spec)
+    other = FrameworkSpec(**{**synthetic_spec.__dict__, field: value})
+    with pytest.raises(ValueError):
+        framework.check_spec(other)
+
+
+def test_a_spec_whose_charts_are_reordered_is_refused(tmp_path,
+                                                      synthetic_spec):
+    """A chart is referred to by position, so the order has to agree."""
+    spec = FrameworkSpec(**{**synthetic_spec.__dict__,
+                            "charts": [("gA", "gB", "gC"), ("gC", "gB", "gA")],
+                            "chart_labels": []})
+    framework = Framework.build(spec)
+    swapped = FrameworkSpec(**{**spec.__dict__,
+                               "charts": [("gC", "gB", "gA"),
+                                          ("gA", "gB", "gC")],
+                               "chart_labels": []})
+    with pytest.raises(ValueError, match="referred to by position"):
+        framework.check_spec(swapped)
+
+
+def test_a_spec_whose_alignment_changed_is_refused(tmp_path, synthetic_spec):
+    framework = Framework.build(synthetic_spec)
+    path = Path(synthetic_spec.alignments["gA"])
+    path.write_text(path.read_text().replace("EEEEFFFFPP", "EEEEFFFFPY"))
+    with pytest.raises(ValueError, match="not the one this framework"):
+        framework.check_spec(synthetic_spec)
 
 
 def test_a_mismatch_names_what_differs(synthetic_spec):

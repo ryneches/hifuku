@@ -203,8 +203,9 @@ def test_inspect_lists_both_charts(tmp_path, capsys):
     capsys.readouterr()
     main(["inspect", str(out)])
     printed = capsys.readouterr().out
-    assert "chart 0:" in printed
-    assert "chart 1:" in printed
+    # Each chart is listed by position and by the name it is selected by.
+    assert "chart 0 geneA+geneB+geneC:" in printed
+    assert "chart 1 geneB+geneC+geneD:" in printed
 
 
 # ---- the flag form ---------------------------------------------------------
