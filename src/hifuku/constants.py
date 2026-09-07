@@ -293,6 +293,13 @@ DEFAULT_ELEVATION_QUANTILE: float = 0.9
 # workstation and one that does not.
 TREE_COMPRESSION_LEVEL: int = 4
 
+# Longest derived label for a cloud, in characters.  A cloud with no name of
+# its own is named after the runs it spans, which reads well while those runs
+# have short names and badly once they do not: three joined chart labels run to
+# eighty characters and read as one run rather than three.  Past this the count
+# is what a person can actually use, so the name becomes one.
+CLOUD_LABEL_MAX_CHARS: int = 48
+
 # ---- Provenance digests ----
 # The digest scheme's own version, mixed into every digest this package makes.
 # A change to what a digest covers, or to how the bytes are laid out, changes

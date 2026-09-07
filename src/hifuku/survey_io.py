@@ -32,7 +32,7 @@ import numpy as np
 import polars as pl
 
 from hifuku.batch import SurveyTask
-from hifuku.constants import TREE_COMPRESSION_LEVEL
+from hifuku.constants import CLOUD_LABEL_MAX_CHARS, TREE_COMPRESSION_LEVEL
 from hifuku.digest import cloud_digest, result_digest, run_digest
 from hifuku.framework import (
     Framework, _sha256, check_label, explain_mismatch)
@@ -720,14 +720,20 @@ class Survey:
         """Name a cloud after the runs it spans.
 
         Up to three run labels joined, and a count for the rest, so that a name
-        stays short over a file holding many runs.  A name already taken by
-        another cloud falls back to the digest, which cannot collide.
+        stays short over a file holding many runs.  Run labels can themselves be
+        long, and three of those joined reads as one long name rather than as
+        three, so past ``CLOUD_LABEL_MAX_CHARS`` the count is what a person can
+        use and the name becomes one.
+
+        A name already taken by another cloud falls back to the digest, which
+        cannot collide.
         """
         labels = [self.run_by_id(r).label or "run" for r in run_ids]
+        name = "+".join(labels[:3])
         if len(labels) > 3:
-            name = "+".join(labels[:3]) + f"+{len(labels) - 3}more"
-        else:
-            name = "+".join(labels) or "empty"
+            name += f"+{len(labels) - 3}more"
+        if not name or len(name) > CLOUD_LABEL_MAX_CHARS:
+            name = f"{len(labels)}-runs-{digest[:8]}"
         if any(c.label == name for c in self.clouds):
             return f"{name}-{digest[:12]}"
         return name

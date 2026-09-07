@@ -80,6 +80,23 @@ def test_a_cloud_over_many_runs_keeps_a_short_name(framework):
     assert survey.cloud().label == "pass1+pass2+pass3+2more"
 
 
+def test_a_cloud_over_long_run_names_says_how_many_instead(framework):
+    """Three long labels joined read as one long name rather than as three.
+
+    Run labels are often chart labels, which are three gene names joined, so
+    this is the ordinary case rather than a contrived one.
+    """
+    from hifuku.constants import CLOUD_LABEL_MAX_CHARS
+    from hifuku.survey_io import Survey
+    runs = [make_run(framework, f"capsid-polinto+rnapol{i}+vltf3",
+                     [make_record(framework, "gA")],
+                     when=f"2026-01-0{i}T00:00:00+00:00")
+            for i in range(1, 4)]
+    label = Survey(framework=framework, runs=runs).cloud().label
+    assert len(label) <= CLOUD_LABEL_MAX_CHARS
+    assert label.startswith("3-runs-")
+
+
 def test_naming_a_run_that_is_not_here_raises(two_run_survey):
     with pytest.raises(KeyError, match="nosuchrun"):
         two_run_survey.cloud(["nosuchrun"])

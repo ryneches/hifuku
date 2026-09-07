@@ -123,6 +123,23 @@ def test_a_linked_merge_loses_its_runs_when_a_source_moves(tmp_path,
         Survey.load(out)
 
 
+def test_a_merged_file_is_named(tmp_path, two_files):
+    """A merged file is a project like any other, so it carries a name.
+
+    Without one, everything downstream selects it by its path.
+    """
+    a, b = two_files
+    out = tmp_path / "merged.h5"
+    merge([a, b], out)
+    assert Survey.load(out).label == "merged"
+
+    named = tmp_path / "other.h5"
+    merge([a, b], named, label="ncldv-cores", description="ten markers")
+    survey = Survey.load(named)
+    assert survey.label == "ncldv-cores"
+    assert survey.description == "ten markers"
+
+
 def test_merging_one_file_twice_refuses(tmp_path, two_files):
     a, _b = two_files
     with pytest.raises(ValueError, match="run named"):

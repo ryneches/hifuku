@@ -276,7 +276,8 @@ def _cmd_merge(args):
     from hifuku.survey_io import Survey
 
     try:
-        merge(args.inputs, args.output, link=args.link, label=args.project)
+        merge(args.inputs, args.output, link=args.link, label=args.project,
+              description=args.description)
     except (ValueError, KeyError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         sys.exit(1)
@@ -637,7 +638,9 @@ def build_parser() -> argparse.ArgumentParser:
     pm.add_argument("--report", action="store_true",
                     help="print what was surveyed more than once")
     pm.add_argument("--project", default=None,
-                    help="a description for the merged file")
+                    help="a name for the merged file; "
+                         "defaults to the output file's name")
+    pm.add_argument("--description", default="")
     pm.set_defaults(func=_cmd_merge)
 
     p_inspect = sub.add_parser(

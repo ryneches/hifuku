@@ -167,7 +167,8 @@ def _copy_named(src, dst, kind, path, seen, *, link=False, out_parent=None):
             src.copy(src[f"{kind}/{name}"], dst, name=name)
 
 
-def merge(paths, out, *, link: bool = False, label: str | None = None) -> None:
+def merge(paths, out, *, link: bool = False, label: str | None = None,
+          description: str = "") -> None:
     """Combine survey files that share a framework into one.
 
     Parameters
@@ -181,7 +182,10 @@ def merge(paths, out, *, link: bool = False, label: str | None = None) -> None:
         is not self-contained: it reads only while every source stays where it
         is.  The merged file records that it was made this way.
     label : str, optional
-        A description for the merged file.
+        A name for the merged project, defaulting to the output file's stem, as
+        it does when a survey writes itself.
+    description : str, optional
+        Free text stored with the merged file.
     """
     paths = [Path(p) for p in paths]
     out = Path(out)
@@ -194,7 +198,8 @@ def merge(paths, out, *, link: bool = False, label: str | None = None) -> None:
         dst.attrs["self_contained"] = not link
         dst.attrs["created"] = datetime.datetime.now(
             datetime.timezone.utc).isoformat()
-        dst.attrs["description"] = label or ""
+        dst.attrs["label"] = label or out.stem
+        dst.attrs["description"] = description
 
         prov = dst.create_group("provenance")
         for key, value in _provenance("cpu", None).items():
