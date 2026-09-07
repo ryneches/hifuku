@@ -43,6 +43,7 @@ MODULES = [
     "hifuku.digest",
     "hifuku.driver",
     "hifuku.framework",
+    "hifuku.merge",
     "hifuku.metric",
     "hifuku.metric.branch_score",
     "hifuku.metric.device",
