@@ -19,23 +19,21 @@ from __future__ import annotations
 
 import datetime
 import getpass
-import hashlib
 import platform
 import socket
 import subprocess
 import sys
 import json
-from dataclasses import dataclass, field, fields
+from dataclasses import dataclass, field
 from pathlib import Path
 
 import h5py
 import numpy as np
 
 from hifuku.batch import SurveyTask
-from hifuku.constants import MIN_TAXON_OCCUPANCY, TREE_COMPRESSION_LEVEL
+from hifuku.constants import TREE_COMPRESSION_LEVEL
 from hifuku.digest import cloud_digest, result_digest, run_digest
-from hifuku.framework import (
-    AlignmentInfo, Framework, _sha256, explain_mismatch, toml_value)
+from hifuku.framework import Framework, _sha256, explain_mismatch
 
 #: The only version :meth:`Survey.load` reads.  Versions 2 to 5 held one run
 #: under a chart and had no way to say which framework it belonged to, so a file
@@ -134,145 +132,6 @@ def _resolve_backend(device, gpu_params=None):
                 "they would have no effect")
         return CpuBackend()
     raise ValueError(f"unknown device {device!r}; use 'cuda'/'gpu' or 'cpu'")
-
-
-@dataclass
-class ChartSpec:
-    """One chart to survey: three anchor labels and the genes to drop onto it.
-
-    ``genes`` may include labels that are not among ``anchors``: a gene can be
-    surveyed on a chart it is not a vertex of.
-    """
-
-    anchors: tuple
-    genes: list
-
-    def __post_init__(self):
-        self.anchors = tuple(self.anchors)
-        self.genes = list(self.genes)
-        if len(self.anchors) != 3:
-            raise ValueError(
-                f"a chart needs three anchors, got {len(self.anchors)}: "
-                f"{list(self.anchors)}")
-        if len(set(self.anchors)) != 3:
-            raise ValueError(
-                f"a chart needs three distinct anchors, got {list(self.anchors)}")
-
-
-@dataclass
-class SurveyPlan:
-    """A declarative survey: the alignment pool, the charts, and the parameters.
-
-    The plan is the same object as the plan file.  :meth:`from_toml` and
-    :meth:`to_toml` round-trip it, so a run is reproducible and shareable as one
-    small text file.
-
-    The plan validates its own labels at construction.  Every anchor and every
-    gene must name an entry of ``sequence_alignments``, and a chart must name
-    three distinct anchors, so a typo raises where the user wrote it.
-
-    Attributes
-    ----------
-    sequence_alignments : dict
-        Label to alignment path.  The ``[alignments]`` table of the plan file.
-    charts : list[ChartSpec]
-        The charts to survey.
-    model : str
-        Substitution model name, or ``"auto"``.
-    w : float
-        Topology weight of the tree metric, in [0, 1].
-    min_occupancy : float
-        The fraction of a gene's alignment a taxon must carry to enter that
-        gene's tree.  A taxon carrying nothing is left out whatever this says.
-        Raise it when a gene warns that its distances are capped, which usually
-        means some taxa overlap the rest on too little of the alignment.
-    description : str
-        Free text stored with the survey.
-    params : dict
-        Overrides for :class:`~hifuku.params.ArchiveParams`, keyed by field
-        name.  A field that no layer names keeps its default.
-    gpu_params : dict
-        Overrides for :class:`~hifuku.params.GpuParams`.  A device value on a
-        host run raises, so a setting cannot be quietly ignored.
-    """
-
-    sequence_alignments: dict          # label -> alignment path
-    charts: list                       # list[ChartSpec]
-    model: str = "LG"
-    w: float = 0.5
-    min_occupancy: float = MIN_TAXON_OCCUPANCY
-    description: str = ""
-    params: dict = field(default_factory=dict)
-    gpu_params: dict = field(default_factory=dict)
-
-    def __post_init__(self):
-        from hifuku.params import ArchiveParams, GpuParams
-        self.charts = [c if isinstance(c, ChartSpec) else ChartSpec(**c)
-                       for c in self.charts]
-        known = set(self.sequence_alignments)
-        for i, chart in enumerate(self.charts):
-            for label in chart.anchors:
-                if label not in known:
-                    raise ValueError(
-                        f"chart {i} names anchor {label!r}, which is not in "
-                        f"alignments; known labels are {sorted(known)}")
-            for label in chart.genes:
-                if label not in known:
-                    raise ValueError(
-                        f"chart {i} names gene {label!r}, which is not in "
-                        f"alignments; known labels are {sorted(known)}")
-        # Reject an unknown parameter name here, where the user wrote it.
-        ArchiveParams.resolve(self.params)
-        GpuParams.resolve(self.gpu_params)
-
-    @classmethod
-    def from_toml(cls, path) -> "SurveyPlan":
-        """Read a plan file.
-
-        The file holds ``description``, ``model`` and ``w`` at the top level, an
-        ``[alignments]`` table of label to path, optional ``[params]`` and
-        ``[gpu]`` tables, and one ``[[charts]]`` table per chart.
-        """
-        import tomllib
-        with open(path, "rb") as fh:
-            raw = tomllib.load(fh)
-        return cls(
-            sequence_alignments=dict(raw.get("alignments", {})),
-            charts=[ChartSpec(anchors=tuple(c["anchors"]), genes=list(c["genes"]))
-                    for c in raw.get("charts", [])],
-            model=raw.get("model", "LG"),
-            w=float(raw.get("w", 0.5)),
-            min_occupancy=float(raw.get("min_occupancy",
-                                        MIN_TAXON_OCCUPANCY)),
-            description=raw.get("description", ""),
-            params=dict(raw.get("params", {})),
-            gpu_params=dict(raw.get("gpu", {})),
-        )
-
-    def to_toml(self, path) -> None:
-        """Write the plan file that :meth:`from_toml` reads."""
-        fmt = toml_value
-
-        lines = [f"description = {json.dumps(self.description)}",
-                 f"model = {json.dumps(self.model)}",
-                 f"w = {self.w!r}",
-                 f"min_occupancy = {self.min_occupancy!r}", ""]
-        if self.params:
-            lines.append("[params]")
-            lines += [f"{k} = {fmt(v)}" for k, v in sorted(self.params.items())]
-            lines.append("")
-        if self.gpu_params:
-            lines.append("[gpu]")
-            lines += [f"{k} = {fmt(v)}" for k, v in sorted(self.gpu_params.items())]
-            lines.append("")
-        lines.append("[alignments]")
-        lines += [f"{k} = {json.dumps(str(v))}"
-                  for k, v in self.sequence_alignments.items()]
-        for chart in self.charts:
-            lines += ["", "[[charts]]",
-                      f"anchors = {json.dumps(list(chart.anchors))}",
-                      f"genes   = {json.dumps(list(chart.genes))}"]
-        Path(path).write_text("\n".join(lines) + "\n")
 
 
 @dataclass
@@ -577,8 +436,15 @@ class Survey:
         return (variations / seconds) if seconds > 0.0 else 0.0
 
     def timing_report(self) -> str:
-        """The recorded steps as a table, longest first, for a person to read."""
-        timing = self.timing
+        """The recorded steps as a table, longest first, for a person to read.
+
+        The framework's steps are named apart from the runs', because building
+        the charts is paid once and surveying is paid per batch.  Adding the two
+        would hide that.
+        """
+        timing = {f"framework/{k}": v
+                  for k, v in self.framework.timing.items()}
+        timing.update(self.timing)
         steps = sorted(
             {k.rsplit("/", 1)[0] for k in timing if k.endswith("/wall")},
             key=lambda s: -float(timing.get(f"{s}/wall", 0.0)))
@@ -860,145 +726,119 @@ class Survey:
 
 
 class SurveyRun:
-    """One prepared survey: the shared context, the work units, and the results.
+    """One batch of work, run inside a framework somebody else built.
 
-    :meth:`prepare` builds the namespace, the NJ tree of every alignment and the
-    ``AnchorTriangle`` of every chart before any survey runs, so a bad triangle
-    on the fourth chart raises in seconds.
+    :meth:`prepare` resolves the backend and the parameters and enumerates the
+    work; it does not read alignments, build trees or embed triangles, because
+    the framework already holds all three.  That is what lets a framework be
+    built once and surveyed by many batches, on one machine or several.
 
-    ``prepare`` is a function of the plan.  A worker on another host rebuilds
-    the same context from the same paths, which ``AlignmentInfo`` records with a
-    SHA-256 digest.
-
-        plan = SurveyPlan.from_toml("ncldv.toml")
-        run  = SurveyRun.prepare(plan, device="cuda")
+        framework = Framework.build(FrameworkSpec.from_toml("gtdb.toml"))
+        batch     = Batch.from_toml("pass1.toml")
+        run       = SurveyRun.prepare(batch, framework, device="cuda")
         for task in run.tasks:
             run.execute(task)
-        run.survey().save("ncldv.h5")
+        Survey(framework, [run.finish()]).save("gtdb.h5")
     """
 
-    def __init__(self, plan, device, backend, taxon_table, alignments,
-                 alns, njs, model, model_label, triangles, params, clock=None):
+    def __init__(self, batch, framework, device, backend, params, tasks,
+                 clock=None):
         from hifuku.timing import RunClock
-        #: What each step of the run cost.  :meth:`prepare` fills the spans that
-        #: build the charts, and :meth:`execute` adds one span per gene.
+        #: What each gene of this run cost.  :meth:`execute` adds one span per
+        #: gene.  Building the charts is the framework's cost, not the run's.
         self.clock = clock if clock is not None else RunClock(device=device)
         self._started = datetime.datetime.now(
             datetime.timezone.utc).isoformat()
-        self.plan = plan
+        self.batch = batch
+        self.framework = framework
         self.device = device
         self.backend = backend
-        self.taxon_table = taxon_table
-        self.alignments = alignments        # list[AlignmentInfo]
         self.params = params
-        self._alns = alns
-        self._njs = njs
-        self._model = model
-        self._model_label = model_label
-        self._triangles = triangles         # list[AnchorTriangle], one per chart
+        self.tasks = tasks
         self._records = {}                  # (chart, gene) -> SurveyRecord
-        self.tasks = [SurveyTask(chart=ci, gene=gene,
-                                 digest=self._digest(ci, gene))
-                      for ci, spec in enumerate(plan.charts)
-                      for gene in spec.genes]
+        self._alignments = {}               # gene -> Alignment, read on demand
 
     @classmethod
-    def prepare(cls, plan, *, device="gpu", backend=None) -> "SurveyRun":
-        """Build the shared context and validate every chart.
+    def prepare(cls, batch, framework, *, device="gpu",
+                backend=None) -> "SurveyRun":
+        """Resolve the engine and the parameters, and enumerate the work.
 
         ``backend`` defaults to the host or device backend that ``device``
         names.  Inject one to run the orchestration against another engine.
+
+        The parameters the survey executes with are resolved against the
+        backend's capability defaults, so each engine runs with the walker count
+        and checkpoint cadence it wants.  The task digests come from the batch
+        and never see those defaults, so one batch keeps one identity wherever
+        it runs.
         """
-        from hifuku.alignment import load_alignment, peek_seq_type
-        from hifuku.anchor_triangle import AnchorTriangle
-        from hifuku.cli import _resolve_model
-        from hifuku.nj import nj_tree, tree_distances
         from hifuku.params import ArchiveParams, GpuParams
-        from hifuku.taxa import TaxonTable
-
-        if backend is None:
-            backend = _resolve_backend(device, plan.gpu_params)
-        elif plan.gpu_params:
-            GpuParams.resolve(plan.gpu_params)
-
         from hifuku.timing import RunClock
 
-        # The three steps that build the charts scale differently, so each one
-        # gets its own span.  Neighbor joining costs the cube of the taxon count
-        # and takes over on a large namespace, where reading the alignments and
-        # embedding the triangles do not.
+        if backend is None:
+            backend = _resolve_backend(device, batch.gpu_params)
+        elif batch.gpu_params:
+            GpuParams.resolve(batch.gpu_params)
+
         # The engine wraps its own device work in a timer, and the clock reads
         # it.  An engine without one reports no device time, which is right for
         # the host engine.
         clock = RunClock(device=device,
                          device_work=getattr(backend, "device_work", None)
                          or RunClock().device_work)
-        tt = TaxonTable()
-        labels = list(plan.sequence_alignments)
-        paths = {l: plan.sequence_alignments[l] for l in labels}
+        tasks = batch.tasks(framework)
+        params = ArchiveParams.resolve(backend.caps.defaults, batch.params)
+        return cls(batch, framework, device, backend, params, tasks,
+                   clock=clock)
 
-        with clock.span("prepare/alignments"):
-            alns = {l: load_alignment(str(paths[l]), tt) for l in labels}
-            model, model_label = _resolve_model(
-                plan.model, peek_seq_type(str(paths[labels[0]])))
+    def alignment(self, gene: str):
+        """The compressed alignment for one gene, read once and kept.
 
-        with clock.span("prepare/trees"):
-            # The correction reports what it capped, and the survey records it.
-            # ``corrected_distances`` is the one place the matrix is built, so
-            # these statistics describe the matrix the tree came from.
-            occ = plan.min_occupancy
-            corrections = {l: tree_distances(alns[l], min_occupancy=occ)[2]
-                           for l in labels}
-            njs = {l: nj_tree(alns[l], tt, label=l, min_occupancy=occ)
-                   for l in labels}
-
-        with clock.span("prepare/digests"):
-            alignments = [AlignmentInfo(l, njs[l], str(paths[l]),
-                                        _sha256(paths[l]), corrections[l])
-                          for l in labels]
-
-        # Every triangle before any survey, so a bad chart reports at once.
-        with clock.span("prepare/charts"):
-            triangles = []
-            for ci, spec in enumerate(plan.charts):
-                r = [njs[a] for a in spec.anchors]
-                try:
-                    triangles.append(
-                        AnchorTriangle.from_anchors(r[0], r[1], r[2], w=plan.w))
-                except ValueError as exc:
-                    raise ValueError(
-                        f"chart {ci} with anchors {list(spec.anchors)} is not a "
-                        f"usable chart:\n  {exc}") from exc
-
-        params = ArchiveParams.resolve(backend.caps.defaults, plan.params)
-        return cls(plan, device, backend, tt, alignments, alns, njs, model,
-                   model_label, triangles, params, clock=clock)
-
-    def _digest(self, chart: int, gene: str) -> str:
-        """SHA-256 over everything that decides the result of one work unit."""
-        spec = self.plan.charts[chart]
-        by_label = {a.label: a for a in self.alignments}
-        payload = {
-            "anchors": [[a, by_label[a].alignment_sha256] for a in spec.anchors],
-            "gene": [gene, by_label[gene].alignment_sha256],
-            "model": self._model_label,
-            "w": self.plan.w,
-            "params": {k: getattr(self.params, k) for k in
-                       sorted(f.name for f in fields(self.params))},
-        }
-        blob = json.dumps(payload, sort_keys=True, separators=(",", ":"))
-        return hashlib.sha256(blob.encode("utf-8")).hexdigest()
+        The framework stores a path and a digest rather than the sequences, so
+        the run reads them.  The digest is checked, because an alignment that
+        moved under the framework would put a survey on coordinates that no
+        longer describe it.
+        """
+        if gene not in self._alignments:
+            from hifuku.alignment import load_alignment
+            info = self.framework.alignment(gene)
+            found = _sha256(info.alignment_path)
+            if info.alignment_sha256 and found != info.alignment_sha256:
+                raise ValueError(
+                    f"the alignment for {gene!r} at {info.alignment_path} has "
+                    f"changed since the framework was built: the framework "
+                    f"records {info.alignment_sha256[:12]} and the file digests "
+                    f"to {found[:12]}")
+            self._alignments[gene] = load_alignment(
+                info.alignment_path, self.framework.taxon_table)
+        return self._alignments[gene]
 
     def context(self, task: SurveyTask):
         """The :class:`~hifuku.backend.RunContext` for one work unit."""
         from hifuku.backend import RunContext
-        spec = self.plan.charts[task.chart]
-        r = [self._njs[a] for a in spec.anchors]
+        chart = self.framework.charts[task.chart]
+        r = [self.framework.alignment(a).nj_tree for a in chart.anchors]
         return RunContext(anchors=(r[0], r[1], r[2]),
-                          alignment=self._alns[task.gene], model=self._model,
-                          start_trees=[self._njs[task.gene]],
-                          triangle=self._triangles[task.chart],
-                          taxon_table=self.taxon_table)
+                          alignment=self.alignment(task.gene),
+                          model=self._model(),
+                          start_trees=[self.framework.alignment(
+                              task.gene).nj_tree],
+                          triangle=chart.triangle,
+                          taxon_table=self.framework.taxon_table)
+
+    def _model(self):
+        """The substitution model object the framework's label names.
+
+        The framework records a label, because the model object does not
+        serialize.  A label reads ``"lg"`` or ``"lg (auto)"``, where the
+        parenthetical records that the model was chosen from the sequence type
+        rather than named, and the key is the first word either way.  The
+        sequence type is not consulted here: the choice was made when the
+        framework was built and is not made again.
+        """
+        from hifuku.cli import _resolve_model
+        model, _label = _resolve_model(self.framework.model.split()[0], None)
+        return model
 
     def execute(self, task: SurveyTask, *, monitor=False) -> SurveyRecord:
         """Survey one gene on one chart and keep the record.
@@ -1011,51 +851,55 @@ class SurveyRun:
             result = run_survey(self.backend, self.context(task), self.params,
                                 monitor=monitor, task=task)
         record = SurveyRecord(
-            gene=task.gene, archive=result.archive, history=result.history,
+            gene=task.gene, archive=result.archive, chart=task.chart,
+            task_digest=task.digest, history=result.history,
             converged=result.converged, halt_iter=result.halt_iter,
-            model=self._model_label, n_iters=self.params.n_iters,
+            model=self.framework.model, n_iters=self.params.n_iters,
             seed=self.params.seed, device=self.device,
             wall_seconds=span.wall, cpu_seconds=span.cpu,
             device_seconds=span.device)
+        record.stamp_result()
         self._records[(task.chart, task.gene)] = record
         return record
 
-    def survey(self, *, description="") -> Survey:
-        """Assemble the executed records into a :class:`Survey`.
+    def finish(self, *, author=None) -> Run:
+        """Assemble the executed records into a :class:`Run`.
 
-        A chart holds the genes that ran on it, in the order the plan names
-        them.  A gene that no call executed is left out.
+        A task that no call executed is left out, so a run holds what was done
+        rather than what was asked.
         """
-        charts = []
-        for ci, spec in enumerate(self.plan.charts):
-            surveys = [self._records[(ci, g)] for g in spec.genes
-                       if (ci, g) in self._records]
-            charts.append(Chart(triangle=self._triangles[ci],
-                                anchors=spec.anchors, surveys=surveys))
-        return Survey(taxon_table=self.taxon_table, alignments=self.alignments,
-                      charts=charts,
-                      description=description or self.plan.description,
-                      metric_w=self.plan.w, timing=self.timing())
+        from hifuku.framework import _device_arch
+
+        records = [self._records[(t.chart, t.gene)] for t in self.tasks
+                   if (t.chart, t.gene) in self._records]
+        # The architecture is the run's own, not the framework's.  A framework
+        # built on a workstation and surveyed on a cluster node records both,
+        # which is what a later mismatch report reads.
+        provenance = dict(_provenance(self.device, author),
+                          framework_digest=self.framework.digest(),
+                          device=self.device, device_arch=_device_arch())
+        return Run(label=self.batch.label, surveys=records,
+                   provenance=provenance, timing=self.timing())
 
     def timing(self) -> dict:
-        """What the run cost, keyed ``<step>/<clock>``.
+        """What this run cost, keyed ``<step>/<clock>``.
 
-        Every span the clock gathered is here, and a ``total`` that adds the
-        top-level steps.  Preparation and surveying do not overlap, so adding
-        them is meaningful.
+        One span per gene, and a ``total`` that adds them.  The genes do not
+        overlap, so adding them is meaningful.
+
+        Building the charts is not here.  It is the framework's cost, paid once
+        however many batches run inside it, and
+        :attr:`~hifuku.framework.Framework.timing` carries it.  Adding it to
+        each run would count one neighbor-joining pass once per batch.
         """
         out = {name: float(value) if not name.endswith("/count") else int(value)
                for name, value in self.clock.as_attrs(prefix="").items()}
         out = {name.lstrip("/"): value for name, value in out.items()}
-        prepare = self.clock.total("prepare/")
         survey = self.clock.total("survey/")
-        for label, span in (("prepare", prepare), ("survey", survey)):
-            out[f"{label}/wall"] = float(span.wall)
-            out[f"{label}/cpu"] = float(span.cpu)
-            out[f"{label}/device"] = float(span.device)
-        out["total/wall"] = float(prepare.wall + survey.wall)
-        out["total/cpu"] = float(prepare.cpu + survey.cpu)
-        out["total/device"] = float(prepare.device + survey.device)
+        for label in ("survey", "total"):
+            out[f"{label}/wall"] = float(survey.wall)
+            out[f"{label}/cpu"] = float(survey.cpu)
+            out[f"{label}/device"] = float(survey.device)
         out["started"] = self._started
         out["finished"] = datetime.datetime.now(
             datetime.timezone.utc).isoformat()

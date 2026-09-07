@@ -129,15 +129,18 @@ def test_distances_agrees_with_the_metric(cloud):
 
 def test_distances_accepts_a_survey(tmp_path):
     """A Survey carries its own metric and its own cloud order."""
-    from hifuku.survey_io import ChartSpec, Survey, SurveyPlan
+    from hifuku.batch import Batch, WorkSpec
+    from hifuku.framework import Framework, FrameworkSpec
+    from hifuku.survey_io import Survey
     pool = {g: str(_SYNTH / f"gene{g}.fasta") for g in ("A", "B", "C")}
-    plan = SurveyPlan(
-        sequence_alignments=pool,
-        charts=[ChartSpec(anchors=("A", "B", "C"), genes=["A"])],
-        model="jc69",
-        params={"cell": 0.125, "n_iters": 2000, "seed": 0, "logl_margin": 15.0,
-                "converge": False})
-    survey = Survey.run(plan, device="cpu")
+    spec = FrameworkSpec(alignments=pool, charts=[("A", "B", "C")],
+                         model="jc69", w=0.5, min_occupancy=0.0)
+    batch = Batch(framework=spec, label="one",
+                  work=[WorkSpec(chart=0, genes=["A"])],
+                  params={"cell": 0.125, "n_iters": 2000, "seed": 0,
+                          "logl_margin": 15.0, "converge": False},
+                  gpu_params={})
+    survey = Survey.run(batch, Framework.build(spec), device="cpu")
     D = distances(survey)
     assert D.shape[0] == len(survey.cloud())
     assert np.allclose(D, D.T, atol=0.0)

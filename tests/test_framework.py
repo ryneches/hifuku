@@ -51,6 +51,63 @@ def test_a_different_metric_weight_is_a_different_framework(synthetic_spec):
         Framework.build(other).digest()
 
 
+def test_building_records_what_each_step_cost(synthetic_spec):
+    """Neighbor joining is the expensive step and it is paid once.
+
+    A framework is built once and surveyed by many batches, so its cost belongs
+    to it rather than to whichever run happened to be first. Reading the
+    alignments, building the trees, digesting the files and embedding the
+    charts scale differently, so each is recorded apart from the others.
+    """
+    fw = Framework.build(synthetic_spec)
+    for step in ("prepare/alignments", "prepare/trees", "prepare/digests",
+                 "prepare/charts"):
+        assert f"{step}/wall" in fw.timing, step
+    assert fw.wall_seconds > 0.0
+    assert fw.wall_seconds == pytest.approx(
+        sum(fw.timing[f"{s}/wall"] for s in
+            ("prepare/alignments", "prepare/trees", "prepare/digests",
+             "prepare/charts")))
+    assert "prepare/trees" in fw.timing_report()
+
+
+def test_the_build_cost_is_not_part_of_the_digest(synthetic_spec):
+    """Two frameworks that define the same coordinates are the same framework,
+    however long each one took to build."""
+    fw = Framework.build(synthetic_spec)
+    before = fw.digest()
+    fw.timing = dict(fw.timing, **{"prepare/trees/wall": 999.0})
+    assert fw.digest() == before
+
+
+def test_the_build_cost_survives_the_round_trip(tmp_path, synthetic_spec):
+    fw = Framework.build(synthetic_spec)
+    path = tmp_path / "f.h5"
+    with h5py.File(path, "w") as f:
+        fw.write(f.create_group("framework"))
+    with h5py.File(path, "r") as f:
+        back = Framework.read(f["framework"])
+    assert back.timing == fw.timing
+    assert back.wall_seconds == pytest.approx(fw.wall_seconds)
+
+
+def test_a_framework_recording_no_timing_reads_as_zero(tmp_path,
+                                                       synthetic_spec):
+    """A reader gets zero rather than an error."""
+    fw = Framework.build(synthetic_spec)
+    path = tmp_path / "f.h5"
+    with h5py.File(path, "w") as f:
+        fw.write(f.create_group("framework"))
+    with h5py.File(path, "a") as f:
+        for key in [k for k in f["framework"].attrs if k.startswith("timing/")]:
+            del f["framework"].attrs[key]
+    with h5py.File(path, "r") as f:
+        back = Framework.read(f["framework"])
+    assert back.timing == {}
+    assert back.wall_seconds == 0.0
+    assert "carries no timing" in back.timing_report()
+
+
 def test_the_framework_round_trips_through_hdf5(tmp_path, synthetic_spec):
     """The digest survives the file, or the file cannot carry the claim."""
     fw = Framework.build(synthetic_spec)

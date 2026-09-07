@@ -1,4 +1,4 @@
-"""Tests for the plan-file entry point and the generated parameter flags.
+"""Tests for the batch-file entry point and the generated parameter flags.
 
 Every field of :class:`~hifuku.params.ArchiveParams` and
 :class:`~hifuku.params.GpuParams` is one TOML key and one command-line flag, and
@@ -14,9 +14,10 @@ from pathlib import Path
 
 import pytest
 
+from hifuku.batch import Batch
 from hifuku.cli import build_parser, main
 from hifuku.params import UNSET, ArchiveParams, GpuParams
-from hifuku.survey_io import Survey, SurveyPlan
+from hifuku.survey_io import Survey
 
 _SYNTH = Path(__file__).resolve().parents[1] / "datasets" / "synthetic_2d"
 
@@ -28,21 +29,28 @@ def _flag(name):
     return "--" + name.replace("_", "-")
 
 
-def _plan_file(tmp_path, extra_params="", charts=None):
+def _batch_file(tmp_path, extra_params="", work=None, charts=None):
+    """A batch with its framework written inline: four genes, two charts."""
+    work = work or textwrap.dedent("""
+        [[work]]
+        chart = 0
+        genes = ["geneA", "geneD"]
+
+        [[work]]
+        chart = 1
+        genes = ["geneB"]
+    """)
     charts = charts or textwrap.dedent("""
         [[charts]]
         anchors = ["geneA", "geneB", "geneC"]
-        genes   = ["geneA", "geneD"]
 
         [[charts]]
         anchors = ["geneB", "geneC", "geneD"]
-        genes   = ["geneB"]
     """)
-    path = tmp_path / "plan.toml"
+    path = tmp_path / "batch.toml"
     path.write_text(textwrap.dedent(f"""
-        description = "four genes, two charts"
-        model = "jc69"
-
+        label = "two-charts"
+    """) + work + textwrap.dedent(f"""
         [params]
         cell = 0.125
         n_iters = 2000
@@ -50,6 +58,10 @@ def _plan_file(tmp_path, extra_params="", charts=None):
         logl_margin = 15.0
         converge = false
         {extra_params}
+
+        [framework]
+        model = "jc69"
+        w = 0.5
 
         [alignments]
         geneA = "{_SYNTH / 'geneA.fasta'}"
@@ -87,24 +99,27 @@ def test_every_archive_parameter_is_a_toml_key(tmp_path):
         value = {"int": "3", "float": "0.5", "bool": "true",
                  "float | None": "0.5"}[f.type]
         # logl_floor and logl_margin exclude each other, and TOML has no null,
-        # so a plan file turns the other one off with the string "none".
+        # so a batch file turns the other one off with the string "none".
         extra = ('logl_margin = "none"' if f.name == "logl_floor" else "")
         path = tmp_path / "p.toml"
         path.write_text(textwrap.dedent(f"""
-            model = "jc69"
+            label = "one"
+            [[work]]
+            chart = 0
+            genes = ["geneA"]
             [params]
             {extra}
             {f.name} = {value}
+            [framework]
+            model = "jc69"
             [alignments]
             geneA = "{_SYNTH / 'geneA.fasta'}"
             geneB = "{_SYNTH / 'geneB.fasta'}"
             geneC = "{_SYNTH / 'geneC.fasta'}"
             [[charts]]
             anchors = ["geneA", "geneB", "geneC"]
-            genes = ["geneA"]
         """))
-        plan = SurveyPlan.from_toml(path)
-        assert f.name in plan.params
+        assert f.name in Batch.from_toml(path).params
 
 
 def test_an_unsupplied_flag_does_not_override_the_plan():
@@ -139,39 +154,50 @@ def test_an_optional_float_accepts_none():
 
 # ---- precedence ------------------------------------------------------------
 
-def test_a_flag_overrides_a_plan_file_value(tmp_path):
-    path = _plan_file(tmp_path)
+def test_a_flag_overrides_a_batch_file_value(tmp_path):
+    path = _batch_file(tmp_path)
     out = tmp_path / "out.h5"
     main(["survey", str(path), str(out), "--device", "cpu",
           "--n-iters", "1000"])
     survey = Survey.load(out)
-    assert survey.charts[0].surveys[0].n_iters == 1000
+    assert survey.runs[0].surveys[0].n_iters == 1000
 
 
-def test_the_plan_file_value_is_used_without_a_flag(tmp_path):
-    path = _plan_file(tmp_path)
+def test_the_batch_file_value_is_used_without_a_flag(tmp_path):
+    path = _batch_file(tmp_path)
     out = tmp_path / "out.h5"
     main(["survey", str(path), str(out), "--device", "cpu"])
     survey = Survey.load(out)
-    assert survey.charts[0].surveys[0].n_iters == 2000
+    assert survey.runs[0].surveys[0].n_iters == 2000
 
 
-# ---- the plan-file entry point ---------------------------------------------
+# ---- the batch-file entry point --------------------------------------------
 
-def test_a_plan_file_with_two_charts_produces_both(tmp_path):
-    path = _plan_file(tmp_path)
+def test_a_batch_file_with_two_charts_produces_both(tmp_path):
+    path = _batch_file(tmp_path)
     out = tmp_path / "out.h5"
-    main(["survey", str(path), str(out), "--device", "cpu"])
+    main(["survey", str(path), str(out), "--device", "cpu",
+          "--description", "four genes, two charts"])
     survey = Survey.load(out)
     assert len(survey.alignments) == 4
     assert len(survey.charts) == 2
-    assert survey.charts[0].genes == ["geneA", "geneD"]
-    assert survey.charts[1].genes == ["geneB"]
+    placed = {(rec.chart, rec.gene) for _run, rec in survey.records()}
+    assert placed == {(0, "geneA"), (0, "geneD"), (1, "geneB")}
     assert survey.description == "four genes, two charts"
 
 
+def test_the_run_is_named_by_the_batch(tmp_path):
+    """The label is what makes two runs in one file readable."""
+    path = _batch_file(tmp_path)
+    out = tmp_path / "out.h5"
+    main(["survey", str(path), str(out), "--device", "cpu"])
+    survey = Survey.load(out)
+    assert survey.runs[0].label == "two-charts"
+    assert survey.runs[0].group_name.startswith("two-charts-")
+
+
 def test_inspect_lists_both_charts(tmp_path, capsys):
-    path = _plan_file(tmp_path)
+    path = _batch_file(tmp_path)
     out = tmp_path / "out.h5"
     main(["survey", str(path), str(out), "--device", "cpu"])
     capsys.readouterr()
@@ -214,8 +240,8 @@ def test_the_chart_flag_repeats_for_more_charts(tmp_path):
           "--gene", "geneA"])
     survey = Survey.load(out)
     assert len(survey.charts) == 2
-    assert survey.charts[0].genes == ["geneA"]
-    assert survey.charts[1].genes == ["geneA"]
+    placed = {(rec.chart, rec.gene) for _run, rec in survey.records()}
+    assert placed == {(0, "geneA"), (1, "geneA")}
 
 
 def test_a_bad_chart_label_exits(tmp_path, capsys):
@@ -228,9 +254,14 @@ def test_a_bad_chart_label_exits(tmp_path, capsys):
     assert "MISSING" in capsys.readouterr().err
 
 
-def test_a_plan_file_with_a_bad_label_exits(tmp_path, capsys):
+def test_a_batch_file_with_a_bad_anchor_exits(tmp_path, capsys):
     path = tmp_path / "bad.toml"
     path.write_text(textwrap.dedent(f"""
+        label = "bad"
+        [[work]]
+        chart = 0
+        genes = ["geneA"]
+        [framework]
         model = "jc69"
         [alignments]
         geneA = "{_SYNTH / 'geneA.fasta'}"
@@ -238,8 +269,29 @@ def test_a_plan_file_with_a_bad_label_exits(tmp_path, capsys):
         geneC = "{_SYNTH / 'geneC.fasta'}"
         [[charts]]
         anchors = ["geneA", "geneB", "NOPE"]
-        genes = ["geneA"]
     """))
     with pytest.raises(SystemExit):
         main(["survey", str(path), str(tmp_path / "o.h5"), "--device", "cpu"])
     assert "NOPE" in capsys.readouterr().err
+
+
+def test_a_batch_file_naming_a_missing_gene_exits(tmp_path, capsys):
+    """A gene is checked against the framework, not against the chart."""
+    path = tmp_path / "bad.toml"
+    path.write_text(textwrap.dedent(f"""
+        label = "bad"
+        [[work]]
+        chart = 0
+        genes = ["geneZ"]
+        [framework]
+        model = "jc69"
+        [alignments]
+        geneA = "{_SYNTH / 'geneA.fasta'}"
+        geneB = "{_SYNTH / 'geneB.fasta'}"
+        geneC = "{_SYNTH / 'geneC.fasta'}"
+        [[charts]]
+        anchors = ["geneA", "geneB", "geneC"]
+    """))
+    with pytest.raises(SystemExit):
+        main(["survey", str(path), str(tmp_path / "o.h5"), "--device", "cpu"])
+    assert "geneZ" in capsys.readouterr().err

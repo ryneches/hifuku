@@ -221,35 +221,40 @@ def test_selection_skips_a_triple_with_no_quality(pool):
 
 # ---- assigning genes to charts ---------------------------------------------
 
-def test_assign_genes_returns_chart_specs(table):
-    from hifuku.survey_io import ChartSpec
-    specs = assign_genes(table, table.select())
-    assert specs
-    assert all(isinstance(s, ChartSpec) for s in specs)
+def test_assign_genes_separates_the_anchors_from_the_genes(table):
+    """One returns a coordinate system, the other work done inside one.
+
+    The anchors become a framework and the genes become a batch, which is what
+    lets a second batch be run later on the same charts.
+    """
+    anchors, genes = assign_genes(table, table.select())
+    assert anchors and len(anchors) == len(genes)
+    assert all(len(a) == 3 for a in anchors)
+    assert all(isinstance(names, list) for names in genes)
 
 
 def test_every_gene_is_assigned_exactly_once(table):
-    specs = assign_genes(table, table.select())
-    placed = [g for s in specs for g in s.genes]
+    _anchors, genes = assign_genes(table, table.select())
+    placed = [g for names in genes for g in names]
     assert sorted(placed) == sorted(table.genes)
 
 
 def test_a_gene_goes_to_the_chart_it_fits_best(table):
-    specs = assign_genes(table, table.select())
+    anchors, genes = assign_genes(table, table.select())
     chosen = table.select()
-    by_label = {s.anchors: s for s in specs}
+    by_label = dict(zip(anchors, genes))
     for gene_index, gene in enumerate(table.genes):
         best = chosen[np.nanargmin(table.fit[gene_index, chosen])]
-        anchors = tuple(table.labels[i] for i in table.triples[best])
-        assert gene in by_label[anchors].genes
+        triple = tuple(table.labels[i] for i in table.triples[best])
+        assert gene in by_label[triple]
 
 
-def test_the_specs_name_labels_that_exist(table):
-    specs = assign_genes(table, table.select())
+def test_the_result_names_labels_that_exist(table):
+    anchors, genes = assign_genes(table, table.select())
     known = set(table.labels)
-    for spec in specs:
-        assert set(spec.anchors) <= known
-        assert set(spec.genes) <= set(table.genes)
+    for triple, names in zip(anchors, genes):
+        assert set(triple) <= known
+        assert set(names) <= set(table.genes)
 
 
 # ---- the package computes, the caller plots --------------------------------
@@ -346,8 +351,8 @@ def test_selection_still_covers_every_anchor_in_a_wider_pool(wide_pool):
 def test_genes_are_assigned_from_a_wider_pool(wide_pool):
     trees, labels, metric = wide_pool
     t = chart_table(trees, labels, metric)
-    specs = assign_genes(t, t.select())
-    placed = [g for s in specs for g in s.genes]
+    _anchors, genes = assign_genes(t, t.select())
+    placed = [g for names in genes for g in names]
     assert sorted(placed) == sorted(t.genes)
 
 

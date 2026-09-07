@@ -17,14 +17,10 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+from hifuku.batch import Batch, WorkSpec
+from hifuku.framework import Framework, FrameworkSpec
 from hifuku.ordination import distances, faithfulness, mds
-from hifuku.survey_io import (
-    ChartSpec,
-    Ordination,
-    Survey,
-    SurveyPlan,
-    SurveyRun,
-)
+from hifuku.survey_io import Ordination, Survey, SurveyRun
 
 _SYNTH = Path(__file__).resolve().parents[1] / "datasets" / "synthetic_2d"
 
@@ -32,19 +28,28 @@ pytestmark = pytest.mark.skipif(not (_SYNTH / "geneA.fasta").exists(),
                                 reason="synthetic dataset absent")
 
 
-def _plan(genes=("A", "B")):
+def _spec():
     pool = {g: str(_SYNTH / f"gene{g}.fasta") for g in ("A", "B", "C")}
-    return SurveyPlan(
-        sequence_alignments=pool,
-        charts=[ChartSpec(anchors=("A", "B", "C"), genes=list(genes))],
-        model="jc69",
-        params={"cell": 0.2, "n_iters": 1500, "seed": 0, "logl_margin": 12.0,
-                "converge": False})
+    return FrameworkSpec(alignments=pool, charts=[("A", "B", "C")],
+                         model="jc69", w=0.5, min_occupancy=0.0)
+
+
+def _batch(genes=("A", "B"), spec=None):
+    return Batch(framework=spec or _spec(), label="one",
+                 work=[WorkSpec(chart=0, genes=list(genes))],
+                 params={"cell": 0.2, "n_iters": 1500, "seed": 0,
+                         "logl_margin": 12.0, "converge": False},
+                 gpu_params={})
+
+
+def _survey(genes=("A", "B")):
+    spec = _spec()
+    return Survey.run(_batch(genes, spec), Framework.build(spec), device="cpu")
 
 
 @pytest.fixture(scope="module")
 def survey():
-    return Survey.run(_plan(), device="cpu")
+    return _survey()
 
 
 # ---- the collection --------------------------------------------------------
@@ -55,7 +60,7 @@ def test_a_fresh_survey_has_no_ordinations(survey):
 
 
 def test_an_ordination_can_be_added_and_looked_up(survey):
-    s = Survey.run(_plan(), device="cpu")
+    s = _survey()
     X = mds(distances(s), dim=2)
     s.add_ordination(X, label="classical", method="mds")
     assert len(s.ordinations) == 1
@@ -68,7 +73,7 @@ def test_a_missing_label_raises(survey):
 
 
 def test_the_added_ordination_records_the_cloud_it_came_from():
-    s = Survey.run(_plan(), device="cpu")
+    s = _survey()
     X = mds(distances(s), dim=2)
     o = s.add_ordination(X, label="a", method="mds")
     assert isinstance(o, Ordination)
@@ -77,7 +82,7 @@ def test_the_added_ordination_records_the_cloud_it_came_from():
 
 
 def test_an_embedding_of_the_wrong_length_is_refused():
-    s = Survey.run(_plan(), device="cpu")
+    s = _survey()
     with pytest.raises(ValueError, match="rows"):
         s.add_ordination(np.zeros((3, 2)), label="a", method="mds")
 
@@ -85,7 +90,7 @@ def test_an_embedding_of_the_wrong_length_is_refused():
 # ---- the round trip --------------------------------------------------------
 
 def test_two_ordinations_survive_a_round_trip(tmp_path):
-    s = Survey.run(_plan(), device="cpu")
+    s = _survey()
     D = distances(s)
     s.add_ordination(mds(D, dim=2), label="classical", method="mds",
                      params={"dim": 2})
@@ -102,14 +107,14 @@ def test_two_ordinations_survive_a_round_trip(tmp_path):
 
 
 def test_a_survey_with_no_ordinations_survives_a_round_trip(tmp_path):
-    s = Survey.run(_plan(), device="cpu")
+    s = _survey()
     out = tmp_path / "s.h5"
     s.save(out)
     assert Survey.load(out).ordinations == []
 
 
 def test_the_faithfulness_of_an_ordination_survives(tmp_path):
-    s = Survey.run(_plan(), device="cpu")
+    s = _survey()
     D = distances(s)
     X = mds(D, dim=2)
     # The neighborhood size is scaled to how many elites the survey found, which
@@ -132,7 +137,7 @@ def test_the_faithfulness_of_an_ordination_survives(tmp_path):
 
 
 def test_an_ordination_without_faithfulness_survives(tmp_path):
-    s = Survey.run(_plan(), device="cpu")
+    s = _survey()
     s.add_ordination(mds(distances(s), dim=2), label="bare", method="mds")
     out = tmp_path / "s.h5"
     s.save(out)
@@ -149,31 +154,42 @@ def test_save_writes_the_current_version(tmp_path):
     """
     import h5py
     from hifuku.survey_io import _SCHEMA_VERSION
-    s = Survey.run(_plan(), device="cpu")
+    s = _survey()
     out = tmp_path / "s.h5"
     s.save(out)
     with h5py.File(out, "r") as f:
         assert int(f.attrs["schema_version"]) == _SCHEMA_VERSION
 
 
-def test_a_version_two_file_loads_with_an_empty_collection(tmp_path):
-    """The cached files the notebooks read are v2; breaking them breaks the work."""
+def test_a_file_holding_no_ordinations_loads(tmp_path):
+    """Running none is a normal result, so the group may be empty."""
     import h5py
-    s = Survey.run(_plan(), device="cpu")
-    out = tmp_path / "v2.h5"
+    s = _survey()
+    out = tmp_path / "bare.h5"
     s.save(out)
     with h5py.File(out, "r+") as f:
-        f.attrs["schema_version"] = 2
         del f["ordinations"]
 
     back = Survey.load(out)
     assert back.ordinations == []
-    assert back.charts[0].genes == ["A", "B"]
+    assert {rec.gene for _run, rec in back.records()} == {"A", "B"}
+
+
+def test_an_earlier_version_is_refused_by_number(tmp_path):
+    """A file written before the framework existed cannot be read as one."""
+    import h5py
+    s = _survey()
+    out = tmp_path / "v2.h5"
+    s.save(out)
+    with h5py.File(out, "r+") as f:
+        f.attrs["schema_version"] = 2
+    with pytest.raises(ValueError, match="schema_version 2"):
+        Survey.load(out)
 
 
 def test_an_unknown_version_still_raises(tmp_path):
     import h5py
-    s = Survey.run(_plan(), device="cpu")
+    s = _survey()
     out = tmp_path / "s.h5"
     s.save(out)
     with h5py.File(out, "r+") as f:
@@ -186,7 +202,7 @@ def test_an_unknown_version_still_raises(tmp_path):
 
 def test_an_ordination_stored_against_a_different_cloud_raises(tmp_path):
     """A survey that gains a chart must not return misaligned rows."""
-    s = Survey.run(_plan(), device="cpu")
+    s = _survey()
     s.add_ordination(mds(distances(s), dim=2), label="classical", method="mds")
     out = tmp_path / "s.h5"
     s.save(out)
@@ -202,7 +218,7 @@ def test_an_ordination_stored_against_a_different_cloud_raises(tmp_path):
 
 def test_a_point_count_that_does_not_match_raises(tmp_path):
     import h5py
-    s = Survey.run(_plan(), device="cpu")
+    s = _survey()
     s.add_ordination(mds(distances(s), dim=2), label="classical", method="mds")
     out = tmp_path / "s.h5"
     s.save(out)
@@ -212,23 +228,34 @@ def test_a_point_count_that_does_not_match_raises(tmp_path):
         Survey.load(out)
 
 
-def test_the_digest_follows_the_cloud_identities_not_the_values():
-    """Two runs of one plan give one digest, because the niches are the same."""
-    a = Survey.run(_plan(), device="cpu")
-    b = Survey.run(_plan(), device="cpu")
-    assert a.cloud_digest() == b.cloud_digest()
+def test_the_digest_is_stable_for_one_survey():
+    """It covers which niches were filled, not what landed in them."""
+    s = _survey()
+    assert s.cloud_digest() == s.cloud_digest()
+
+
+def test_two_runs_of_one_batch_give_different_digests():
+    """A cloud is a set of runs, so two runs are two clouds.
+
+    This is the case that used to collide. Two runs of one batch fill the same
+    niches with different trees, and an embedding built over one of them does
+    not describe the other.
+    """
+    assert _survey().cloud_digest() != _survey().cloud_digest()
 
 
 def test_the_digest_changes_when_a_chart_is_added():
-    one = Survey.run(_plan(), device="cpu")
-    two = Survey.run(
-        SurveyPlan(
-            sequence_alignments={g: str(_SYNTH / f"gene{g}.fasta")
-                                 for g in ("A", "B", "C")},
-            charts=[ChartSpec(anchors=("A", "B", "C"), genes=["A", "B"]),
-                    ChartSpec(anchors=("B", "C", "A"), genes=["C"])],
-            model="jc69",
-            params={"cell": 0.2, "n_iters": 1500, "seed": 0,
-                    "logl_margin": 12.0, "converge": False}),
-        device="cpu")
+    one = _survey()
+    spec = FrameworkSpec(
+        alignments={g: str(_SYNTH / f"gene{g}.fasta") for g in ("A", "B", "C")},
+        charts=[("A", "B", "C"), ("B", "C", "A")],
+        model="jc69", w=0.5, min_occupancy=0.0)
+    batch = Batch(framework=spec, label="two",
+                  work=[WorkSpec(chart=0, genes=["A", "B"]),
+                        WorkSpec(chart=1, genes=["C"])],
+                  params={"cell": 0.2, "n_iters": 1500, "seed": 0,
+                          "logl_margin": 12.0, "converge": False},
+                  gpu_params={})
+    two = Survey.run(batch, Framework.build(spec), device="cpu")
     assert one.cloud_digest() != two.cloud_digest()
+    assert len(two.cloud()) > len(one.cloud())

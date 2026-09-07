@@ -21,8 +21,8 @@ def test_survey_writes_loadable_file(tmp_path):
     s = Survey.load(out)
     assert len(s.alignments) == 3 and len(s.charts) == 1
     assert s.description == "smoke"
-    chart = s.charts[0]
-    assert all(chart.archive(g).n_filled > 0 for g in chart.genes)
+    assert len(s.runs) == 1
+    assert all(rec.archive.n_filled > 0 for _run, rec in s.records())
 
 
 def test_resolve_model_accepts_uppercase():
@@ -37,13 +37,35 @@ def test_resolve_model_unknown_raises_valueerror():
         _resolve_model("nope", "DNA")
 
 
-def test_inspect_prints_summary(tmp_path, capsys):
-    from tests.test_survey_io import build_tiny_survey
-    survey = build_tiny_survey()
+def test_inspect_prints_summary(tmp_path, capsys, synthetic_spec):
+    from hifuku.batch import Batch, WorkSpec
+    from hifuku.framework import Framework
+    from hifuku.survey_io import Survey
+
+    framework = Framework.build(synthetic_spec)
+    batch = Batch(framework=synthetic_spec, label="tiny",
+                  work=[WorkSpec(chart=0, genes=["gA"])],
+                  params={"n_iters": 200, "converge": False}, gpu_params={})
+    survey = Survey.run(batch, framework, device="cpu", description="hello")
     out = tmp_path / "s.h5"
     survey.save(out, device="cpu", author="ada")
+
     main(["inspect", str(out)])
     text = capsys.readouterr().out
-    assert "hello" in text and "gA" in text and "author" in text.lower()
+    assert "hello" in text and "gA" in text
+    assert "framework" in text and "digest" in text
     assert "n_filled" in text or "filled" in text.lower()
     assert "4 taxa" in text
+    assert "tiny-" in text          # the run is named, so two runs are distinct
+
+
+def test_inspect_reports_a_framework_with_no_runs(tmp_path, capsys,
+                                                  synthetic_spec):
+    """A project file before anything has been surveyed in it."""
+    from hifuku.framework import Framework
+    from hifuku.survey_io import Survey
+
+    out = tmp_path / "project.h5"
+    Survey(framework=Framework.build(synthetic_spec)).save(out, device="cpu")
+    main(["inspect", str(out)])
+    assert "no runs" in capsys.readouterr().out

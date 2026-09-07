@@ -1,9 +1,14 @@
 """Tests for the chart-selection command and the one-step run.
 
-``hifuku charts`` closes the loop between the two specs: it writes exactly the
-plan file ``hifuku survey`` consumes, so the explicit path is three commands and
-nothing is hidden between them.  ``hifuku run`` collapses the first two, and
-``--save-plan`` keeps the selection a caller can reproduce.
+``hifuku charts`` closes the loop between the specs: it writes exactly the
+framework file and the batch file ``hifuku survey`` consumes, so the explicit
+path is three commands and nothing is hidden between them.  ``hifuku run``
+collapses the first two, and ``--save-plan`` keeps the selection a caller can
+reproduce.
+
+The two files are written together because chart selection produces both halves
+at once: the anchors it chose, which are a coordinate system, and the gene it
+put on each, which is work done inside one.
 """
 from __future__ import annotations
 
@@ -12,9 +17,11 @@ from pathlib import Path
 
 import pytest
 
+from hifuku.batch import Batch
 from hifuku.cli import build_parser, main
+from hifuku.framework import FrameworkSpec
 from hifuku.params import SelectionParams
-from hifuku.survey_io import Survey, SurveyPlan
+from hifuku.survey_io import Survey
 
 _SYNTH = Path(__file__).resolve().parents[1] / "datasets" / "synthetic_2d"
 
@@ -57,40 +64,59 @@ def test_charts_does_not_take_the_survey_parameters():
     assert "--checkpoint-every" not in flags
 
 
-# ---- charts writes a runnable plan -----------------------------------------
+# ---- charts writes a runnable pair of files ---------------------------------
 
-def test_charts_writes_a_plan_that_loads(tmp_path):
-    out = tmp_path / "plan.toml"
+def _batch_beside(framework_path):
+    """The batch file ``hifuku charts`` writes beside its framework."""
+    return framework_path.with_name(
+        f"{framework_path.stem}-batch{framework_path.suffix}")
+
+
+def test_charts_writes_a_framework_that_loads(tmp_path):
+    out = tmp_path / "f.toml"
     main(["charts", *_ALNS, "--out", str(out), "--model", "jc69"])
-    plan = SurveyPlan.from_toml(out)          # validates its own labels
-    assert plan.charts
-    assert set(plan.sequence_alignments) == {"geneA", "geneB", "geneC"}
+    spec = FrameworkSpec.from_toml(out)       # validates its own labels
+    assert spec.charts
+    assert set(spec.alignments) == {"geneA", "geneB", "geneC"}
 
 
-def test_the_written_plan_needs_no_edits(tmp_path):
+def test_charts_writes_a_batch_beside_it(tmp_path):
+    out = tmp_path / "f.toml"
+    main(["charts", *_ALNS, "--out", str(out), "--model", "jc69"])
+    batch = Batch.from_toml(_batch_beside(out))
+    assert batch.work
+    # The batch names its framework by path, so a second batch can be written
+    # later against the same coordinates.
+    assert batch.framework == "f.toml"
+    assert batch.resolve_framework() == FrameworkSpec.from_toml(out)
+
+
+def test_the_written_files_need_no_edits(tmp_path):
     """The point of the loop: charts emits what survey consumes."""
-    plan_path = tmp_path / "plan.toml"
-    main(["charts", *_ALNS, "--out", str(plan_path), "--model", "jc69"])
+    fpath = tmp_path / "f.toml"
+    main(["charts", *_ALNS, "--out", str(fpath), "--model", "jc69"])
     out = tmp_path / "s.h5"
-    main(["survey", str(plan_path), str(out), "--device", "cpu",
+    main(["survey", str(_batch_beside(fpath)), str(out), "--device", "cpu",
           "--n-iters", "1500", "--cell", "0.2", "--no-converge"])
     assert Survey.load(out).charts
 
 
 def test_every_gene_reaches_a_chart(tmp_path):
-    out = tmp_path / "plan.toml"
+    out = tmp_path / "f.toml"
     main(["charts", *_ALNS, "--out", str(out), "--model", "jc69"])
-    plan = SurveyPlan.from_toml(out)
-    placed = {g for c in plan.charts for g in c.genes}
-    assert placed == set(plan.sequence_alignments)
+    spec = FrameworkSpec.from_toml(out)
+    batch = Batch.from_toml(_batch_beside(out))
+    placed = {g for unit in batch.work for g in unit.genes}
+    assert placed == set(spec.alignments)
 
 
 def test_charts_reports_what_it_chose(tmp_path, capsys):
-    out = tmp_path / "plan.toml"
+    out = tmp_path / "f.toml"
     main(["charts", *_ALNS, "--out", str(out), "--model", "jc69"])
     printed = capsys.readouterr().out
     assert "chart" in printed.lower()
     assert str(out) in printed
+    assert str(_batch_beside(out)) in printed
 
 
 def test_a_pool_of_two_alignments_exits(tmp_path, capsys):
@@ -107,7 +133,7 @@ def test_run_produces_a_survey(tmp_path):
           "--n-iters", "1500", "--cell", "0.2", "--no-converge"])
     survey = Survey.load(out)
     assert survey.charts
-    assert survey.charts[0].surveys
+    assert survey.runs[0].surveys
 
 
 def test_save_plan_records_the_selection(tmp_path):
@@ -117,8 +143,8 @@ def test_save_plan_records_the_selection(tmp_path):
           "--n-iters", "1500", "--cell", "0.2", "--no-converge",
           "--save-plan", str(plan_path)])
     assert plan_path.exists()
-    plan = SurveyPlan.from_toml(plan_path)
-    assert plan.charts
+    assert FrameworkSpec.from_toml(plan_path).charts
+    assert Batch.from_toml(_batch_beside(plan_path)).work
 
 
 def test_the_saved_plan_reproduces_the_same_charts(tmp_path):
@@ -129,11 +155,19 @@ def test_the_saved_plan_reproduces_the_same_charts(tmp_path):
           "--n-iters", "1500", "--cell", "0.2", "--no-converge",
           "--save-plan", str(plan_path)])
     second = tmp_path / "b.h5"
-    main(["survey", str(plan_path), str(second), "--device", "cpu"])
+    main(["survey", str(_batch_beside(plan_path)), str(second),
+          "--device", "cpu"])
 
     a, b = Survey.load(first), Survey.load(second)
     assert [c.anchors for c in a.charts] == [c.anchors for c in b.charts]
-    assert [c.genes for c in a.charts] == [c.genes for c in b.charts]
+    assert _placed(a) == _placed(b)
+    # The charts are the same charts, not merely the same anchors.
+    assert a.framework.digest() == b.framework.digest()
+
+
+def _placed(survey):
+    """Which gene ran on which chart, as a set."""
+    return {(rec.chart, rec.gene) for _run, rec in survey.records()}
 
 
 def test_run_equals_the_two_step_path(tmp_path):
@@ -146,18 +180,39 @@ def test_run_equals_the_two_step_path(tmp_path):
     plan_path = tmp_path / "plan.toml"
     main(["charts", *_ALNS, "--out", str(plan_path), "--model", "jc69"])
     two = tmp_path / "two.h5"
-    main(["survey", str(plan_path), str(two), "--device", "cpu",
+    main(["survey", str(_batch_beside(plan_path)), str(two), "--device", "cpu",
           "--n-iters", "1500", "--cell", "0.2", "--seed", "0",
           "--no-converge"])
 
     a, b = Survey.load(one), Survey.load(two)
-    assert [c.anchors for c in a.charts] == [c.anchors for c in b.charts]
-    for ca, cb in zip(a.charts, b.charts):
-        assert ca.genes == cb.genes
-        for gene in ca.genes:
-            ea, eb = ca.archive(gene), cb.archive(gene)
-            assert sorted(ea.elites) == sorted(eb.elites)
-            assert ea.best_logL() == pytest.approx(eb.best_logL())
+    assert a.framework.digest() == b.framework.digest()
+    assert _placed(a) == _placed(b)
+    for chart, gene in _placed(a):
+        ea, eb = a.archive(gene, chart), b.archive(gene, chart)
+        assert sorted(ea.elites) == sorted(eb.elites)
+        assert ea.best_logL() == pytest.approx(eb.best_logL())
+
+
+def test_the_two_paths_agree_on_the_task_digest(tmp_path):
+    """One command and two commands ask the same questions.
+
+    The framework digests agree, the parameters agree, so the task digests
+    agree. That is what makes the two archives comparable rather than merely
+    similar.
+    """
+    one = tmp_path / "one.h5"
+    main(["run", *_ALNS, str(one), "--device", "cpu", "--model", "jc69",
+          "--n-iters", "1500", "--cell", "0.2", "--seed", "0",
+          "--no-converge"])
+    plan_path = tmp_path / "plan.toml"
+    main(["charts", *_ALNS, "--out", str(plan_path), "--model", "jc69"])
+    two = tmp_path / "two.h5"
+    main(["survey", str(_batch_beside(plan_path)), str(two), "--device", "cpu",
+          "--n-iters", "1500", "--cell", "0.2", "--seed", "0",
+          "--no-converge"])
+
+    a, b = Survey.load(one), Survey.load(two)
+    assert sorted(a.index()["task_digest"]) == sorted(b.index()["task_digest"])
 
 
 def test_run_accepts_a_selection_threshold(tmp_path):
@@ -168,22 +223,24 @@ def test_run_accepts_a_selection_threshold(tmp_path):
     assert Survey.load(out).charts
 
 
-# ---- the emitted plan must be one the survey accepts -----------------------
+# ---- the emitted files must be ones the survey accepts ---------------------
 
-def test_the_written_plan_survives_preparation(tmp_path):
-    """Label validation is not enough: every chosen triangle must validate too.
+def test_the_written_framework_survives_being_built(tmp_path):
+    """Label validation is not enough: every chosen triangle must embed too.
 
     ``AnchorTriangle.from_anchors`` refuses a chart below the quality and
     overlap thresholds, so a selection policy that ignored them would emit a
-    plan ``hifuku survey`` then refuses.
+    framework that ``hifuku survey`` then refuses to build.
     """
+    from hifuku.framework import Framework
     from hifuku.survey_io import SurveyRun
     duplicate = tmp_path / "geneD.fasta"
     duplicate.write_bytes(Path(_ALNS[0]).read_bytes())   # a copy of geneA
-    out = tmp_path / "plan.toml"
+    out = tmp_path / "f.toml"
     main(["charts", *_ALNS, str(duplicate), "--out", str(out), "--model", "jc69"])
-    plan = SurveyPlan.from_toml(out)
-    SurveyRun.prepare(plan, device="cpu")                # must not raise
+    framework = Framework.build(FrameworkSpec.from_toml(out))   # must not raise
+    SurveyRun.prepare(Batch.from_toml(_batch_beside(out)), framework,
+                      device="cpu")                             # nor this
 
 
 def test_selection_refuses_a_collapsed_triangle(tmp_path):

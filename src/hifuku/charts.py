@@ -713,12 +713,18 @@ def assign_genes(table: ChartTable, triples) -> list:
 
     Returns
     -------
-    list[ChartSpec]
-        Ready for :class:`~hifuku.survey_io.SurveyPlan`.  A chart that no gene
-        chose is left out, so the plan holds no chart with nothing to survey.
-    """
-    from hifuku.survey_io import ChartSpec
+    anchors : list[tuple[str, str, str]]
+        The chosen charts, as anchor triples, ready for a
+        :class:`~hifuku.framework.FrameworkSpec`.
+    genes : list[list[str]]
+        The genes assigned to each of those charts, in the same order, ready for
+        a :class:`~hifuku.batch.Batch`.
 
+    The two are returned separately because they belong to different objects: an
+    anchor triple defines a coordinate system, and the genes put on it are work
+    done inside one.  A chart that no gene chose is left out of both, so no
+    chart is built with nothing to survey.
+    """
     rows = np.atleast_1d(np.asarray(triples, dtype=int))
     if rows.size == 0:
         raise ValueError("no charts were given to assign genes to")
@@ -731,6 +737,8 @@ def assign_genes(table: ChartTable, triples) -> list:
                 f"gene {gene!r} does not fit any of the chosen charts")
         placed[int(rows[int(np.nanargmin(candidates))])].append(gene)
 
-    return [ChartSpec(anchors=tuple(table.labels[i] for i in table.triples[row]),
-                      genes=names)
-            for row, names in placed.items() if names]
+    chosen = [(row, names) for row, names in placed.items() if names]
+    anchors = [tuple(table.labels[i] for i in table.triples[row])
+               for row, _names in chosen]
+    genes = [names for _row, names in chosen]
+    return anchors, genes

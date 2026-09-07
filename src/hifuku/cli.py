@@ -45,11 +45,13 @@ def _cmd_inspect(args):
     from hifuku.anchor_triangle import triangle_quality
     from hifuku.survey_io import Survey
     s = Survey.load(args.file)
+    fw = s.framework
     print(f"description: {s.description or '(none)'}")
-    print("provenance:")
-    for k in ("author", "hostname", "os", "python_version", "numba_version",
-              "cuda_version", "hifuku_version", "git_sha", "timestamp"):
-        print(f"  {k}: {s.provenance.get(k, '')}")
+    print("framework:")
+    print(f"  digest: {fw.digest()[:12]}")
+    for k in ("built", "host", "os", "python_version", "numba_version",
+              "cuda_version", "device_arch", "hifuku_version", "git_sha"):
+        print(f"  {k}: {fw.provenance.get(k, '')}")
     print(f"namespace: {s.n_taxa} taxa")
     print("sequence alignments:")
     for a in s.alignments:
@@ -63,10 +65,20 @@ def _cmd_inspect(args):
         print(f"chart {ci}: anchors={'/'.join(chart.anchors)}  "
               f"w={m.w:g}  Q={Q:.4g}")
         print(f"  anchor B_frac: (0,1)={b01:.4g}  (0,2)={b02:.4g}  (1,2)={b12:.4g}")
-        for rec in chart.surveys:
+    # One block per run rather than per chart.  Two runs may hold the same gene
+    # on the same chart, and printing them under the chart would stack two
+    # answers with nothing to tell them apart.
+    for run in s.runs:
+        print(f"run {run.group_name}: {run.provenance.get('device', '')} on "
+              f"{run.provenance.get('hostname', '')}, "
+              f"{run.provenance.get('timestamp', '')}")
+        for rec in run.surveys:
             a = rec.archive
-            print(f"  {rec.gene}: n_filled={a.n_filled}  best_logL={a.best_logL():.2f}  "
+            print(f"  chart {rec.chart} {rec.gene}: n_filled={a.n_filled}  "
+                  f"best_logL={a.best_logL():.2f}  cell={rec.cell:g}  "
                   f"converged={rec.converged}  halt_iter={rec.halt_iter}")
+    if not s.runs:
+        print("no runs: this file holds a framework nobody has surveyed in yet")
 
 
 def _param_overrides(args, cls) -> dict:
@@ -84,15 +96,16 @@ def _param_overrides(args, cls) -> dict:
             if getattr(args, f.name, UNSET) is not UNSET}
 
 
-def _plan_from_flags(args):
-    """Build a plan from alignment paths and the chart flags.
+def _spec_and_batch_from_flags(args):
+    """Build a framework spec and a batch from alignment paths and flags.
 
     A label is the file stem, or ``gene-N`` under ``--relabel gene-N``.  Each
     ``--chart`` names three anchor labels, separated by commas.  Without one,
     the first three labels make a single chart.  ``--gene`` names the genes to
     survey on every chart, and defaults to the whole pool.
     """
-    from hifuku.survey_io import ChartSpec, SurveyPlan
+    from hifuku.batch import Batch, WorkSpec
+    from hifuku.framework import FrameworkSpec
 
     paths = args.alignments
     if args.relabel == "gene-N":
@@ -107,19 +120,20 @@ def _plan_from_flags(args):
         if len(labels) < 3:
             raise ValueError(
                 f"a chart needs three anchors, and only {len(labels)} "
-                "alignments were given; add more or name a plan file")
+                "alignments were given; add more or name a batch file")
         anchor_sets = [tuple(labels[:3])]
     genes = list(args.gene) if args.gene else list(labels)
 
-    return SurveyPlan(
-        sequence_alignments=pool,
-        charts=[ChartSpec(anchors=a, genes=genes) for a in anchor_sets],
-        model=args.model, w=args.w,
-        min_occupancy=getattr(args, "min_occupancy", MIN_TAXON_OCCUPANCY),
-        description=args.description,
+    spec = FrameworkSpec(
+        alignments=pool, charts=anchor_sets, model=args.model, w=args.w,
+        min_occupancy=getattr(args, "min_occupancy", MIN_TAXON_OCCUPANCY))
+    batch = Batch(
+        framework=spec, label=getattr(args, "label", None) or "",
+        work=[WorkSpec(chart=i, genes=genes)
+              for i in range(len(anchor_sets))],
         params=_param_overrides(args, _archive_params_cls()),
-        gpu_params=_param_overrides(args, _gpu_params_cls()),
-    )
+        gpu_params=_param_overrides(args, _gpu_params_cls()))
+    return spec, batch
 
 
 def _archive_params_cls():
@@ -165,11 +179,17 @@ def _load_pool(paths, labels, model_name):
     return tt, trees, model_label
 
 
-def _select_plan(args, paths, labels):
-    """Measure every candidate chart, choose a set, and build the plan."""
+def _select_charts(args, paths, labels):
+    """Measure every candidate chart, choose a set, and split the result.
+
+    The anchors become a framework spec and the gene assignment becomes a batch,
+    because a chart is a coordinate system and the genes put on it are work done
+    inside one.
+    """
+    from hifuku.batch import Batch, WorkSpec
     from hifuku.charts import assign_genes, chart_table
+    from hifuku.framework import FrameworkSpec
     from hifuku.metric import CBSMetric
-    from hifuku.survey_io import SurveyPlan
 
     _tt, trees, _model_label = _load_pool(paths, labels, args.model)
     metric = CBSMetric(w=args.w)
@@ -178,21 +198,26 @@ def _select_plan(args, paths, labels):
         _param_overrides(args, _selection_params_cls()))
     chosen = table.select(tol=selection.tol, q_min=selection.q_min,
                           b_frac_min=selection.b_frac_min)
-    specs = assign_genes(table, chosen)
+    anchor_sets, gene_sets = assign_genes(table, chosen)
 
-    plan = SurveyPlan(
-        sequence_alignments=dict(zip(labels, (str(p) for p in paths))),
-        charts=specs, model=args.model, w=args.w,
-        min_occupancy=getattr(args, "min_occupancy", MIN_TAXON_OCCUPANCY),
-        description=args.description,
+    spec = FrameworkSpec(
+        alignments=dict(zip(labels, (str(p) for p in paths))),
+        charts=anchor_sets, model=args.model, w=args.w,
+        min_occupancy=getattr(args, "min_occupancy", MIN_TAXON_OCCUPANCY))
+    batch = Batch(
+        framework=spec, label=getattr(args, "label", None) or "",
+        work=[WorkSpec(chart=i, genes=names)
+              for i, names in enumerate(gene_sets)],
         params=_param_overrides(args, _archive_params_cls()),
         gpu_params=_param_overrides(args, _gpu_params_cls()))
-    return plan, table, chosen
+    return spec, batch, table, chosen
 
 
 def _cmd_survey(args):
-    """Execute the survey command from a plan file or from alignment paths."""
-    from hifuku.survey_io import SurveyPlan, SurveyRun
+    """Execute the survey command from a batch file or from alignment paths."""
+    from hifuku.batch import Batch
+    from hifuku.framework import Framework
+    from hifuku.survey_io import Survey, SurveyRun
 
     device = args.device
     if device == "cuda":
@@ -205,37 +230,31 @@ def _cmd_survey(args):
     inputs = args.alignments
     try:
         if len(inputs) == 1 and str(inputs[0]).endswith(".toml"):
-            plan = SurveyPlan.from_toml(inputs[0])
-            # A flag wins over the plan file.
-            plan.params = {**plan.params,
-                           **_param_overrides(args, _archive_params_cls())}
-            plan.gpu_params = {**plan.gpu_params,
-                               **_param_overrides(args, _gpu_params_cls())}
-            if args.description:
-                plan.description = args.description
+            batch = Batch.from_toml(inputs[0])
+            spec = batch.resolve_framework()
+            # A flag wins over the batch file.
+            batch.params = {**batch.params,
+                            **_param_overrides(args, _archive_params_cls())}
+            batch.gpu_params = {**batch.gpu_params,
+                                **_param_overrides(args, _gpu_params_cls())}
         else:
-            plan = _plan_from_flags(args)
+            spec, batch = _spec_and_batch_from_flags(args)
+        if device == "cpu":
+            batch.gpu_params = {}
+        framework = Framework.build(spec)
+        run = SurveyRun.prepare(batch, framework, device=device)
     except (ValueError, KeyError) as exc:
-        print(f"error: {exc}", file=sys.stderr)
-        sys.exit(1)
-
-    if device == "cpu":
-        plan.gpu_params = {}
-
-    try:
-        run = SurveyRun.prepare(plan, device=device)
-    except ValueError as exc:
         print(f"error: {exc}", file=sys.stderr)
         sys.exit(1)
 
     for task in run.tasks:
         run.execute(task, monitor=None if args.progress else False)
-    survey = run.survey()
+    survey = Survey(framework=framework, runs=[run.finish(author=args.author)],
+                    description=args.description)
     survey.save(args.output, device=device, author=args.author)
-    n_elites = sum(rec.archive.n_filled
-                   for chart in survey.charts for rec in chart.surveys)
+    n_elites = sum(rec.archive.n_filled for _run, rec in survey.records())
     print(f"wrote {args.output}: {len(run.tasks)} surveys, "
-          f"{len(survey.charts)} charts, {n_elites} elites.")
+          f"{len(framework.charts)} charts, {n_elites} elites.")
 
 
 def _optional_float(text):
@@ -283,50 +302,70 @@ def _add_parameter_flags(parser, classes=None) -> None:
 
 
 def _cmd_charts(args):
-    """Execute the charts command: choose charts and write a plan file."""
+    """Execute the charts command: choose charts and write the two files.
+
+    The framework file holds the anchors and the settings that fix the
+    coordinates; the batch file holds which genes go on which chart.  Splitting
+    them is what lets a second batch be run later on the same coordinates.
+    """
     paths = args.alignments
     labels = _labels_for(paths, args.relabel)
     try:
-        plan, table, chosen = _select_plan(args, paths, labels)
+        spec, batch, table, chosen = _select_charts(args, paths, labels)
     except (ValueError, KeyError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         sys.exit(1)
 
-    plan.to_toml(args.out)
+    out = Path(args.out)
+    batch_path = Path(args.batch) if getattr(args, "batch", None) \
+        else out.with_name(f"{out.stem}-batch{out.suffix}")
+    spec.to_toml(out)
+    batch.framework = out.name
+    batch.label = batch.label or out.stem
+    batch.to_toml(batch_path)
+
     error = table.reconstruction_error(chosen)
-    print(f"wrote {args.out}: {len(plan.charts)} charts over {len(labels)} "
-          f"alignments, reconstruction error {error:.4f}.")
-    for spec in plan.charts:
-        print(f"  chart {'/'.join(spec.anchors)}: {', '.join(spec.genes)}")
+    print(f"wrote {out} and {batch_path}: {len(spec.charts)} charts over "
+          f"{len(labels)} alignments, reconstruction error {error:.4f}.")
+    for unit in batch.work:
+        anchors = spec.charts[unit.chart]
+        print(f"  chart {'/'.join(anchors)}: {', '.join(unit.genes)}")
 
 
 def _cmd_run(args):
     """Execute the run command: choose charts, then survey them."""
-    from hifuku.survey_io import SurveyRun
+    from hifuku.framework import Framework
+    from hifuku.survey_io import Survey, SurveyRun
 
     device = _resolve_device(args.device)
     paths = args.alignments
     labels = _labels_for(paths, args.relabel)
     try:
-        plan, _table, _chosen = _select_plan(args, paths, labels)
+        spec, batch, _table, _chosen = _select_charts(args, paths, labels)
         if device == "cpu":
-            plan.gpu_params = {}
+            batch.gpu_params = {}
         if args.save_plan:
-            plan.to_toml(args.save_plan)
-            print(f"wrote {args.save_plan}: {len(plan.charts)} charts.")
-        run = SurveyRun.prepare(plan, device=device)
+            out = Path(args.save_plan)
+            batch_path = out.with_name(f"{out.stem}-batch{out.suffix}")
+            spec.to_toml(out)
+            batch.framework = out.name
+            batch.label = batch.label or out.stem
+            batch.to_toml(batch_path)
+            print(f"wrote {out} and {batch_path}: {len(spec.charts)} charts.")
+        framework = Framework.build(spec)
+        run = SurveyRun.prepare(batch, framework, device=device)
     except (ValueError, KeyError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         sys.exit(1)
 
     for task in run.tasks:
         run.execute(task, monitor=None if args.progress else False)
-    survey = run.survey()
+    survey = Survey(framework=framework, runs=[run.finish(author=args.author)],
+                    description=args.description)
     survey.save(args.output, device=device, author=args.author)
-    n_elites = sum(rec.archive.n_filled
-                   for chart in survey.charts for rec in chart.surveys)
+    n_elites = sum(rec.archive.n_filled for _run, rec in survey.records())
     print(f"wrote {args.output}: {len(run.tasks)} surveys, "
-          f"{len(survey.charts)} charts, {n_elites} elites.")
+          f"{len(framework.charts)} charts, {n_elites} elites.")
     if not args.save_plan:
         print("  (pass --save-plan to record which charts were chosen)",
               file=sys.stderr)
@@ -356,7 +395,7 @@ def build_parser() -> argparse.ArgumentParser:
         "survey",
         help="Survey genes onto charts, from a plan file or from alignments.")
     p.add_argument("alignments", nargs="+",
-                   help="a plan file (.toml), or the FASTA alignments to pool")
+                   help="a batch file (.toml), or the FASTA alignments to pool")
     p.add_argument("output", help="output survey file (.h5)")
     p.add_argument("--model", default="auto",
                    choices=["auto", "jc69", "lg", "wag", "jtt"])
@@ -371,6 +410,8 @@ def build_parser() -> argparse.ArgumentParser:
                    help="a gene to survey on every chart; repeat for more")
     p.add_argument("--relabel", default="stems", choices=["stems", "gene-N"])
     p.add_argument("--author", default=None)
+    p.add_argument("--label", default=None,
+                   help="a name for this run inside the survey file")
     p.add_argument("--description", default="")
     p.add_argument("--progress", action="store_true",
                    help="report survey statistics to stderr while running")
@@ -383,8 +424,12 @@ def build_parser() -> argparse.ArgumentParser:
         "charts",
         help="Choose anchor charts from a pool of alignments and write a plan.")
     pc.add_argument("alignments", nargs="+", help="the FASTA alignments to pool")
-    pc.add_argument("--out", required=True, metavar="PLAN.toml",
-                    help="plan file to write, which 'hifuku survey' consumes")
+    pc.add_argument("--out", required=True, metavar="FRAMEWORK.toml",
+                    help="framework file to write, holding the chosen anchors")
+    pc.add_argument("--batch", default=None, metavar="BATCH.toml",
+                    help="batch file to write, holding the gene assignment; "
+                         "defaults to the framework name with '-batch' added, "
+                         "and 'hifuku survey' consumes it")
     pc.add_argument("--model", default="auto",
                     choices=["auto", "jc69", "lg", "wag", "jtt"])
     pc.add_argument("--w", type=float, default=METRIC_W,

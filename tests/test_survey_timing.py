@@ -22,7 +22,9 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from hifuku.survey_io import ChartSpec, Survey, SurveyPlan
+from hifuku.batch import Batch, WorkSpec
+from hifuku.framework import Framework, FrameworkSpec
+from hifuku.survey_io import Survey
 
 _SYNTH = Path(__file__).resolve().parents[1] / "datasets" / "synthetic_2d"
 
@@ -33,43 +35,44 @@ pytestmark = pytest.mark.skipif(not (_SYNTH / "geneA.fasta").exists(),
 @pytest.fixture(scope="module")
 def survey():
     pool = {g: str(_SYNTH / f"gene{g}.fasta") for g in ("A", "B", "C")}
-    plan = SurveyPlan(
-        sequence_alignments=pool,
-        charts=[ChartSpec(anchors=("A", "B", "C"), genes=["A", "B"])],
-        model="jc69",
-        params={"cell": 0.125, "n_iters": 3000, "seed": 0, "converge": False})
-    return Survey.run(plan, device="cpu")
+    spec = FrameworkSpec(alignments=pool, charts=[("A", "B", "C")],
+                         model="jc69", w=0.5, min_occupancy=0.0)
+    batch = Batch(framework=spec, label="timed",
+                  work=[WorkSpec(chart=0, genes=["A", "B"])],
+                  params={"cell": 0.125, "n_iters": 3000, "seed": 0,
+                          "converge": False},
+                  gpu_params={})
+    return Survey.run(batch, Framework.build(spec), device="cpu")
 
 
 class TestEachGeneRecordsItsCost:
 
     def test_every_record_carries_a_wall_time(self, survey):
-        for chart in survey.charts:
-            for rec in chart.surveys:
-                assert rec.wall_seconds > 0.0, rec.gene
+        for _run, rec in survey.records():
+            assert rec.wall_seconds > 0.0, rec.gene
 
     def test_every_record_carries_a_cpu_time(self, survey):
-        for chart in survey.charts:
-            for rec in chart.surveys:
-                assert rec.cpu_seconds > 0.0, rec.gene
+        for _run, rec in survey.records():
+            assert rec.cpu_seconds > 0.0, rec.gene
 
     def test_a_host_run_spends_no_time_on_a_device(self, survey):
-        for chart in survey.charts:
-            for rec in chart.surveys:
-                assert rec.device_seconds == 0.0, rec.gene
+        for _run, rec in survey.records():
+            assert rec.device_seconds == 0.0, rec.gene
 
 
 class TestTheRunRecordsItsOwnTotal:
 
     def test_the_total_wall_time_covers_the_genes(self, survey):
-        per_gene = sum(rec.wall_seconds
-                       for chart in survey.charts for rec in chart.surveys)
+        per_gene = sum(rec.wall_seconds for _run, rec in survey.records())
         assert survey.wall_seconds >= per_gene * 0.99
 
     def test_the_total_is_not_wildly_above_the_genes(self, survey):
-        """Preparation and writing sit outside the per-gene times."""
-        per_gene = sum(rec.wall_seconds
-                       for chart in survey.charts for rec in chart.surveys)
+        """Writing the file sits outside the per-gene times.
+
+        Building the charts sits outside the run altogether: it is the
+        framework's cost, paid once however many batches run inside it.
+        """
+        per_gene = sum(rec.wall_seconds for _run, rec in survey.records())
         assert survey.wall_seconds < per_gene + 600.0
 
     def test_the_start_and_finish_are_recorded(self, survey):
@@ -85,22 +88,32 @@ class TestTheTimingSurvivesTheFile:
         loaded = Survey.load(path)
         assert loaded.wall_seconds == pytest.approx(survey.wall_seconds, rel=1e-6)
         assert loaded.cpu_seconds == pytest.approx(survey.cpu_seconds, rel=1e-6)
-        for got, want in zip(loaded.charts[0].surveys, survey.charts[0].surveys):
+        for (_r0, got), (_r1, want) in zip(loaded.records(), survey.records()):
             assert got.wall_seconds == pytest.approx(want.wall_seconds, rel=1e-6)
             assert got.cpu_seconds == pytest.approx(want.cpu_seconds, rel=1e-6)
 
-    def test_a_file_written_before_timing_existed_still_loads(self, survey,
-                                                              tmp_path):
-        """An older survey carries no timing, and reads back as zero."""
-        import h5py
-        path = tmp_path / "untimed.h5"
-        survey.save(path, device="cpu")
-        with h5py.File(path, "r+") as f:
-            del f["timing"]
-        loaded = Survey.load(path)
-        assert loaded.wall_seconds == 0.0
-        assert loaded.started == ""
-        assert "carries no timing" in loaded.timing_report()
+    def test_a_survey_with_no_runs_still_reports_the_build(self, survey):
+        """A framework nobody has surveyed in still cost something to build."""
+        bare = Survey(framework=survey.framework)
+        assert bare.wall_seconds == 0.0
+        assert bare.started == ""
+        assert "framework/prepare/trees" in bare.timing_report()
+
+    def test_the_report_names_the_build_apart_from_the_surveys(self, survey):
+        """Building the charts is paid once and surveying is paid per batch.
+
+        Adding the two would hide that, so the report names them separately.
+        """
+        report = survey.timing_report()
+        assert "framework/prepare/trees" in report
+        assert "survey/" in report
+
+    def test_the_timing_of_two_runs_adds_up(self, survey):
+        """A file holding several runs reports what they cost together."""
+        doubled = Survey(framework=survey.framework,
+                         runs=list(survey.runs) * 2)
+        assert doubled.wall_seconds == pytest.approx(
+            2.0 * survey.wall_seconds, rel=1e-9)
 
 
 class TestTheRateIsReadable:

@@ -101,6 +101,25 @@ def _device_arch() -> str:
     return platform.machine()
 
 
+def _timing_attrs(clock) -> dict:
+    """What each step cost, keyed ``<step>/<clock>``, with a total.
+
+    The four steps scale differently: neighbor joining costs the cube of the
+    taxon count and takes over on a large namespace, where reading the
+    alignments and embedding the triangles do not.  Recording them separately is
+    what lets a reader say where the minutes went rather than only how many
+    there were.  The steps do not overlap, so the total is their sum.
+    """
+    out = {name.lstrip("/"): (int(value) if name.endswith("/count")
+                              else float(value))
+           for name, value in clock.as_attrs(prefix="").items()}
+    total = clock.total("prepare/")
+    out["total/wall"] = float(total.wall)
+    out["total/cpu"] = float(total.cpu)
+    out["total/device"] = float(total.device)
+    return out
+
+
 def _framework_provenance() -> dict:
     """Where and when this framework was built.
 
@@ -290,6 +309,12 @@ class Framework:
     metric_w: float = 0.5
     min_occupancy: float = MIN_TAXON_OCCUPANCY
     provenance: dict = field(default_factory=dict)
+    #: What building this framework cost, keyed ``<step>/<clock>``.  Neighbor
+    #: joining is the expensive step and it is paid once however many batches
+    #: run inside the framework, so its cost belongs here rather than in any one
+    #: run.  A framework read from a file written without it holds an empty
+    #: mapping, so a reader gets zero rather than an error.
+    timing: dict = field(default_factory=dict)
 
     def __post_init__(self):
         self._by_label = {a.label: a for a in self.alignments}
@@ -357,7 +382,8 @@ class Framework:
         return cls(taxon_table=tt, alignments=infos, charts=charts,
                    model=model_label, metric_w=spec.w,
                    min_occupancy=spec.min_occupancy,
-                   provenance=_framework_provenance())
+                   provenance=_framework_provenance(),
+                   timing=_timing_attrs(clock))
 
     def digest(self) -> str:
         """The key two frameworks are compared on.
@@ -394,6 +420,10 @@ class Framework:
         group.attrs["min_occupancy"] = float(self.min_occupancy)
         for key, value in self.provenance.items():
             group.attrs[key] = value
+        # What the build cost.  This is not digested: two frameworks that define
+        # the same coordinates are the same framework however long each took.
+        for key, value in self.timing.items():
+            group.attrs[f"timing/{key}"] = value
 
         group.create_dataset(
             "namespace/taxa",
@@ -459,7 +489,10 @@ class Framework:
         metric_w = float(group.attrs["metric_w"])
         provenance = {k: _s(v) for k, v in group.attrs.items()
                       if k not in ("digest", "digest_scheme", "model",
-                                   "metric_w", "min_occupancy")}
+                                   "metric_w", "min_occupancy")
+                      and not k.startswith("timing/")}
+        timing = {k[len("timing/"):]: (v.item() if hasattr(v, "item") else v)
+                  for k, v in group.attrs.items() if k.startswith("timing/")}
 
         tt = TaxonTable()
         for label in group["namespace/taxa"][:]:
@@ -508,7 +541,7 @@ class Framework:
         framework = cls(taxon_table=tt, alignments=alignments, charts=charts,
                         model=_s(group.attrs["model"]), metric_w=metric_w,
                         min_occupancy=float(group.attrs["min_occupancy"]),
-                        provenance=provenance)
+                        provenance=provenance, timing=timing)
         stored = _s(group.attrs["digest"])
         if framework.digest() != stored:
             raise ValueError(
@@ -535,6 +568,35 @@ class Framework:
     @property
     def n_taxa(self) -> int:
         return len(self.taxon_table)
+
+    @property
+    def wall_seconds(self) -> float:
+        """Elapsed seconds this framework took to build.
+
+        Paid once, however many batches then run inside it.  A framework read
+        from a file that recorded no timing reports zero.
+        """
+        return float(self.timing.get("total/wall", 0.0))
+
+    @property
+    def cpu_seconds(self) -> float:
+        """Processor seconds the build held, user and system together."""
+        return float(self.timing.get("total/cpu", 0.0))
+
+    def timing_report(self) -> str:
+        """What the build cost, step by step, longest first."""
+        steps = sorted(
+            {k.rsplit("/", 1)[0] for k in self.timing if k.endswith("/wall")},
+            key=lambda s: -float(self.timing.get(f"{s}/wall", 0.0)))
+        if not steps:
+            return "this framework carries no timing"
+        width = max(len(s) for s in steps)
+        lines = [f"{'step':>{width}}  {'wall s':>9} {'cpu s':>9}"]
+        for step in steps:
+            lines.append(
+                f"{step:>{width}}  {self.timing.get(f'{step}/wall', 0.0):9.2f} "
+                f"{self.timing.get(f'{step}/cpu', 0.0):9.2f}")
+        return "\n".join(lines)
 
 
 def explain_mismatch(a: "Framework", b: "Framework") -> str:
