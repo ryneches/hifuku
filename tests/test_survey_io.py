@@ -6,6 +6,7 @@ gene, which is the case worth testing, are expensive to produce for real.
 """
 import h5py
 import numpy as np
+import polars as pl
 import pytest
 
 from hifuku.survey_io import Survey, _SCHEMA_VERSION
@@ -18,11 +19,10 @@ def test_the_index_is_one_sortable_table(tmp_path, two_run_survey):
     path = tmp_path / "s.h5"
     two_run_survey.save(path)
     index = Survey.load(path).index()
-    assert index.dtype.names[:5] == ("run", "label", "chart", "chart_label",
-                                     "gene")
-    assert len(index) == 4
-    order = np.argsort(index["best_logL"])
-    assert index["best_logL"][order[0]] <= index["best_logL"][order[-1]]
+    assert index.columns[:5] == ["run", "label", "chart", "chart_label",
+                                 "gene"]
+    assert index.height == 4
+    assert index.sort("best_logL")["best_logL"].is_sorted()
 
 
 def test_the_index_carries_the_names_a_reader_selects_by(tmp_path,
@@ -31,12 +31,24 @@ def test_the_index_carries_the_names_a_reader_selects_by(tmp_path,
     path = tmp_path / "s.h5"
     two_run_survey.save(path)
     index = Survey.load(path).index()
-    labels = {b.decode() if isinstance(b, bytes) else b
-              for b in index["label"]}
-    charts = {b.decode() if isinstance(b, bytes) else b
-              for b in index["chart_label"]}
-    assert labels == {"first", "second"}
-    assert charts == {"gA+gB+gC"}
+    assert set(index["label"]) == {"first", "second"}
+    assert set(index["chart_label"]) == {"gA+gB+gC"}
+
+
+def test_the_index_is_a_dataframe_a_reader_can_filter(tmp_path,
+                                                      two_run_survey):
+    """Selecting one run's work is one expression, and the text is text.
+
+    The stored table holds bytes, because that is what HDF5 stores. Handing
+    those to a reader would make every question about a label start with a
+    decode.
+    """
+    path = tmp_path / "s.h5"
+    two_run_survey.save(path)
+    index = Survey.load(path).index()
+    assert index.filter(pl.col("label") == "first").height == 2
+    assert index["label"].dtype == pl.Utf8
+    assert index["task_digest"].dtype == pl.Utf8
 
 
 def test_a_survey_is_named_after_its_file(tmp_path, framework):
@@ -97,7 +109,9 @@ def test_two_runs_sharing_a_label_raise_when_selected(framework):
                  when="2026-05-05T00:00:00+00:00")])
     with pytest.raises(ValueError, match="2 runs are labelled"):
         survey.run_by_label("pass1")
-    assert survey.run_by_id(survey.runs[0].run_id).surveys[0].gene == "gA"
+    # The id is what separates them, so it is what a caller falls back to.
+    wanted = next(r for r in survey.runs if r.surveys[0].gene == "gA")
+    assert survey.run_by_id(wanted.run_id).surveys[0].gene == "gA"
 
 
 def test_two_runs_of_one_gene_are_both_kept(tmp_path, two_run_survey):
@@ -105,8 +119,7 @@ def test_two_runs_of_one_gene_are_both_kept(tmp_path, two_run_survey):
     path = tmp_path / "s.h5"
     two_run_survey.save(path)
     index = Survey.load(path).index()
-    genes = [g.decode() if isinstance(g, bytes) else g for g in index["gene"]]
-    assert genes.count("gA") == 2
+    assert index.filter(pl.col("gene") == "gA").height == 2
 
 
 def test_one_question_two_answers_is_visible_in_the_index(tmp_path,
@@ -115,9 +128,9 @@ def test_one_question_two_answers_is_visible_in_the_index(tmp_path,
     path = tmp_path / "s.h5"
     two_run_survey.save(path)
     index = Survey.load(path).index()
-    rows = index[index["task_digest"] == b"a" * 64]
-    assert len(rows) == 2
-    assert len(set(rows["result_digest"])) == 2
+    rows = index.filter(pl.col("task_digest") == "a" * 64)
+    assert rows.height == 2
+    assert rows["result_digest"].n_unique() == 2
 
 
 def test_asking_for_a_gene_two_runs_hold_raises(two_run_survey):
@@ -205,7 +218,7 @@ def test_a_sketch_run_and_a_deep_run_share_a_framework(tmp_path, framework):
     Survey(framework=framework, runs=[sketch, deep]).save(path)
     index = Survey.load(path).index()
     assert sorted(index["cell"]) == [0.01, 0.05]
-    assert len(set(index["task_digest"])) == 2
+    assert index["task_digest"].n_unique() == 2
 
 
 def test_the_records_survive_the_round_trip(tmp_path, two_run_survey):
@@ -255,7 +268,10 @@ def test_the_cloud_names_the_run_each_point_came_from(two_run_survey):
 def test_the_frame_carries_the_run(two_run_survey):
     frame = two_run_survey.frame()
     assert "run" in frame.columns
-    assert frame["run"].nunique() == 2
+    assert frame["run"].n_unique() == 2
+    # A row per niche, where the index has a row per survey.
+    assert frame.height >= two_run_survey.index().height
+    assert set(frame["label"]) == {"first", "second"}
 
 
 def test_the_schema_version_is_written(tmp_path, two_run_survey):

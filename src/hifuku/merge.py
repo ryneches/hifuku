@@ -35,6 +35,7 @@ from pathlib import Path
 
 import h5py
 import numpy as np
+import polars as pl
 
 from hifuku.framework import Framework, explain_mismatch
 from hifuku.survey_io import (
@@ -81,56 +82,62 @@ def duplicate_report(index) -> str:
     reports rather than resolves.  Each row carries the niche count, the best
     log-likelihood, the engine and the cost, so a reader can judge without
     opening a payload.
+
+    Parameters
+    ----------
+    index : polars.DataFrame
+        A survey's :meth:`~hifuku.survey_io.Survey.index`, or any selection of
+        its rows.  Reporting on part of a file is reporting on that part, so a
+        caller may filter first.
     """
-    groups: dict = {}
-    for row in index:
-        groups.setdefault((int(row["chart"]), _s(row["gene"])), []).append(row)
-    repeated = {key: rows for key, rows in groups.items() if len(rows) > 1}
-    if not repeated:
+    if index.height == 0:
+        return "no gene was surveyed twice in this file"
+
+    repeated = index.filter(
+        pl.len().over("chart", "gene") > 1
+    ).sort("chart", "gene", "task_digest", "result_digest",
+           pl.col("best_logL"), descending=[False] * 4 + [True])
+    if repeated.height == 0:
         return "no gene was surveyed twice in this file"
 
     lines = []
-    for (chart, gene), rows in sorted(repeated.items()):
-        by_task: dict = {}
-        for row in rows:
-            by_task.setdefault(_s(row["task_digest"]), []).append(row)
+    for (chart, gene), rows in repeated.group_by(
+            ["chart", "gene"], maintain_order=True):
+        tasks = rows["task_digest"].unique()
         lines.append(f"chart {chart}, gene {gene}: "
-                     f"{_plural(len(rows), 'survey')}")
-        if len(by_task) > 1:
+                     f"{_plural(rows.height, 'survey')}")
+        if len(tasks) > 1:
             lines.append(f"  different questions "
-                         f"({_plural(len(by_task), 'task')}); both belong")
-        for task, task_rows in sorted(by_task.items()):
-            by_result: dict = {}
-            for row in task_rows:
-                by_result.setdefault(_s(row["result_digest"]), []).append(row)
+                         f"({_plural(len(tasks), 'task')}); both belong")
+        for (task,), task_rows in rows.group_by(["task_digest"],
+                                                maintain_order=True):
+            results = task_rows["result_digest"].unique()
             lines.append(f"  task {task[:12]}: "
-                         f"{_plural(len(task_rows), 'survey')}, "
-                         f"{_plural(len(by_result), 'distinct result')}")
+                         f"{_plural(task_rows.height, 'survey')}, "
+                         f"{_plural(len(results), 'distinct result')}")
             # A task can hold both readings at once: two runs that agree and a
             # third that does not.  Each is named where it applies, rather than
             # one verdict standing for the whole group.
-            if len(by_result) > 1:
+            if len(results) > 1:
                 lines.append("    same task, different result: "
                              "nondeterminism, or a different engine")
-            for result, result_rows in sorted(by_result.items()):
-                if len(result_rows) > 1:
+            for result, count in (task_rows["result_digest"]
+                                  .value_counts().iter_rows()):
+                if count > 1:
                     lines.append(
                         f"    result {result[:12]}: same task, same result, "
                         "a deterministic re-run")
             lines.append(f"    {'run':<22} {'result':<14} {'n_filled':>8} "
                          f"{'best_logL':>12} {'cell':>7} {'device':>7} "
                          f"{'wall_seconds':>12}")
-            ordered = sorted(task_rows,
-                             key=lambda r: (_s(r["result_digest"]),
-                                            -float(r["best_logL"])))
-            for row in ordered:
+            for row in task_rows.iter_rows(named=True):
                 lines.append(
-                    f"    {_s(row['label'])[:22]:<22} "
-                    f"{_s(row['result_digest'])[:12]:<14} "
-                    f"{int(row['n_filled']):>8} "
-                    f"{float(row['best_logL']):>12.2f} "
-                    f"{float(row['cell']):>7g} {_s(row['device']):>7} "
-                    f"{float(row['wall_seconds']):>12.2f}")
+                    f"    {row['label'][:22]:<22} "
+                    f"{row['result_digest'][:12]:<14} "
+                    f"{row['n_filled']:>8} "
+                    f"{row['best_logL']:>12.2f} "
+                    f"{row['cell']:>7g} {row['device']:>7} "
+                    f"{row['wall_seconds']:>12.2f}")
     return "\n".join(lines)
 
 

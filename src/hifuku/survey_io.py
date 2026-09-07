@@ -29,6 +29,7 @@ from pathlib import Path
 
 import h5py
 import numpy as np
+import polars as pl
 
 from hifuku.batch import SurveyTask
 from hifuku.constants import TREE_COMPRESSION_LEVEL
@@ -46,24 +47,46 @@ _STR_DTYPE = h5py.string_dtype(encoding="utf-8")
 #: One row per survey across every run.  A researcher reads this in one call and
 #: sorts or filters it without opening a payload, which is what makes two runs of
 #: one gene easy to see and to tell apart.
+#:
+#: The columns, in order, with the type each carries in a dataframe.  One
+#: declaration serves both forms the index takes: the dataframe a caller reads
+#: and the compound dataset the file stores.  The two cannot drift apart,
+#: because :data:`_INDEX_DTYPE` is derived from this rather than written beside
+#: it.
+_INDEX_SCHEMA = {
+    "run": pl.Utf8,
+    "label": pl.Utf8,
+    "chart": pl.Int32,
+    "chart_label": pl.Utf8,
+    "gene": pl.Utf8,
+    "task_digest": pl.Utf8,
+    "result_digest": pl.Utf8,
+    "n_filled": pl.Int64,
+    "best_logL": pl.Float64,
+    "converged": pl.Boolean,
+    "halt_iter": pl.Int64,
+    "n_iters": pl.Int64,
+    "seed": pl.Int64,
+    "cell": pl.Float64,
+    "origin": pl.Float64,
+    "device": pl.Utf8,
+    "wall_seconds": pl.Float64,
+}
+
+#: How a dataframe column is stored in the file.  Text becomes a variable-length
+#: string so that a label of any length fits, and a digest becomes fixed-width
+#: bytes because every one of them is 64 characters.
+_H5_OF_POLARS = {
+    pl.Utf8: _STR_DTYPE,
+    pl.Int32: "<i4",
+    pl.Int64: "<i8",
+    pl.Float64: "<f8",
+    pl.Boolean: "?",
+}
+
 _INDEX_DTYPE = np.dtype([
-    ("run", _STR_DTYPE),
-    ("label", _STR_DTYPE),
-    ("chart", "<i4"),
-    ("chart_label", _STR_DTYPE),
-    ("gene", _STR_DTYPE),
-    ("task_digest", "S64"),
-    ("result_digest", "S64"),
-    ("n_filled", "<i8"),
-    ("best_logL", "<f8"),
-    ("converged", "?"),
-    ("halt_iter", "<i8"),
-    ("n_iters", "<i8"),
-    ("seed", "<i8"),
-    ("cell", "<f8"),
-    ("origin", "<f8"),
-    ("device", _STR_DTYPE),
-    ("wall_seconds", "<f8"),
+    (name, "S64" if name.endswith("_digest") else _H5_OF_POLARS[kind])
+    for name, kind in _INDEX_SCHEMA.items()
 ])
 
 
@@ -378,7 +401,10 @@ class Survey:
     def __init__(self, framework, runs=None, *, label="", description="",
                  clouds=None, ordinations=None, provenance=None):
         self.framework = framework
-        self.runs = list(runs or [])                 # list[Run]
+        # Runs are held in one canonical order, the order a file lists them in,
+        # so that a survey and the same survey reloaded agree row for row.  A
+        # caller may build a survey in any order and gets the same table.
+        self.runs = sorted(runs or [], key=lambda r: r.group_name)
         #: What this project is called.  Left unset, :meth:`save` takes the
         #: output file's stem, so a file is named after itself rather than
         #: carrying nothing.  A run that is given no label of its own falls
@@ -606,27 +632,37 @@ class Survey:
                 f"{[r.group_name for r, _ in found]}; name one with run=")
         return found[0][1].archive
 
-    def frame(self, backend="pandas"):
-        """Tidy frame of every elite niche across every run.
+    def frame(self) -> pl.DataFrame:
+        """Every elite niche across every run, one row each.
 
-        Columns: ``run, gene, chart, i, j, lam1, lam2, logL, z``.  The run is a
-        column because two runs of one gene fill the same niches with different
-        trees, and a frame without it would silently stack them.
+        Columns: ``run``, ``label``, ``gene``, ``chart``, ``chart_label``,
+        ``i``, ``j``, ``lam1``, ``lam2``, ``logL`` and ``z``.  Where
+        :meth:`index` has a row per survey, this has a row per niche, so it is
+        the table to reach for when the question is about where the elites sit
+        rather than about which surveys are here.
+
+        The run is a column because two runs of one gene fill the same niches
+        with different trees, and a table without it would stack them silently.
+
+        Call ``.to_pandas()`` on the result for callers who want that form.
         """
+        labels = self.framework.chart_labels
         rows = []
         for run, rec in self.records():
             arch = rec.archive
             for key in arch.keys:
                 lam1, lam2 = arch.niche_center(key)
                 elite = arch.elites[key]
-                rows.append((run.run_id, rec.gene, rec.chart, key[0], key[1],
+                rows.append((run.run_id, run.label, rec.gene, rec.chart,
+                             labels[rec.chart], key[0], key[1],
                              lam1, lam2, elite.logL, elite.z))
-        cols = ["run", "gene", "chart", "i", "j", "lam1", "lam2", "logL", "z"]
-        if backend == "polars":
-            import polars as pl
-            return pl.DataFrame(rows, schema=cols, orient="row")
-        import pandas as pd
-        return pd.DataFrame(rows, columns=cols)
+        return pl.DataFrame(rows, orient="row", schema={
+            "run": pl.Utf8, "label": pl.Utf8, "gene": pl.Utf8,
+            "chart": pl.Int32, "chart_label": pl.Utf8,
+            "i": pl.Int64, "j": pl.Int64,
+            "lam1": pl.Float64, "lam2": pl.Float64,
+            "logL": pl.Float64, "z": pl.Float64,
+        })
 
     def cloud(self, run_ids=None, *, label=None) -> Cloud:
         """The stored cloud spanning these runs, made and kept if there is none.
@@ -716,17 +752,29 @@ class Survey:
         Returns a list of :class:`CloudPoint`.  An embedding's rows line up with
         this list and with nothing else.  Without a cloud, the whole survey is
         meant, which materializes the default cloud.
+
+        The order comes from the cloud's own stored identity rather than from
+        walking the runs again.  A cloud is written once and read back many
+        times, and the two walks would have to agree on the order of the runs
+        forever for the rows of an embedding to keep meaning what they meant.
+        Reading the order the cloud recorded makes that agreement unnecessary.
         """
         cloud = cloud if cloud is not None else self.cloud()
+        archives = {(run.run_id, rec.chart, rec.gene): rec.archive
+                    for run, rec in self._records_of(cloud.run_ids)}
         pts = []
-        for run, rec in self._records_of(cloud.run_ids):
-            arch = rec.archive
-            for key in arch.keys:
-                elite = arch.elites[key]
-                pts.append(CloudPoint(tree=arch.tree_at(key), gene=rec.gene,
-                                      chart=rec.chart, key=key,
-                                      logL=elite.logL, z=elite.z,
-                                      run_id=run.run_id))
+        for run_id, gene, chart, i, j in cloud.identity:
+            try:
+                arch = archives[(run_id, chart, gene)]
+                elite = arch.elites[(i, j)]
+            except KeyError:
+                raise ValueError(
+                    f"the cloud {cloud.label!r} names a point this survey does "
+                    f"not hold: {gene!r} on chart {chart} at niche ({i}, {j}) "
+                    f"of run {run_id[:12]}") from None
+            pts.append(CloudPoint(tree=arch.tree_at((i, j)), gene=gene,
+                                  chart=chart, key=(i, j), logL=elite.logL,
+                                  z=elite.z, run_id=run_id))
         return pts
 
     def ordination(self, label: str):
@@ -901,12 +949,12 @@ class Survey:
                     "provenance, so this is the same run twice")
             run.label = run.label or self.label or Path(path).stem
             _write_run(runs, run)
-            self.runs.append(run)
+            self.runs = sorted(self.runs + [run], key=lambda r: r.group_name)
             del f["index"]
             _write_index(f, self.runs, self.framework)
 
-    def index(self) -> np.ndarray:
-        """One row per survey across every run, as a structured array.
+    def index(self) -> pl.DataFrame:
+        """One row per survey across every run.
 
         Columns: ``run``, ``label``, ``chart``, ``chart_label``, ``gene``, both
         digests, ``n_filled``, ``best_logL``, ``converged``, ``halt_iter``,
@@ -918,6 +966,9 @@ class Survey:
         by, and ``run`` and ``chart`` are the identities those names point at.
         ``cell`` is here so that a coarse sketch is recognizable at a glance
         beside a fine survey of the same gene.
+
+        >>> index = survey.index()
+        >>> index.filter(pl.col("label") == "pass1").sort("best_logL")
         """
         return _index_of(self.runs, self.framework)
 
@@ -1230,7 +1281,7 @@ def _read_run(g, framework) -> Run:
                run_id=_s(g.attrs["run_id"]))
 
 
-def _index_of(runs, framework) -> np.ndarray:
+def _index_of(runs, framework) -> pl.DataFrame:
     """The index table for a list of runs.
 
     The chart label comes from the framework rather than from the record, so
@@ -1244,16 +1295,41 @@ def _index_of(runs, framework) -> np.ndarray:
             arch = rec.archive
             rows.append((run.run_id, run.label, rec.chart,
                          labels[rec.chart], rec.gene,
-                         rec.task_digest.encode(), rec.result_digest.encode(),
+                         rec.task_digest, rec.result_digest,
                          arch.n_filled, arch.best_logL(), rec.converged,
                          rec.halt_iter, rec.n_iters, rec.seed, rec.cell,
                          rec.origin, rec.device, rec.wall_seconds))
-    return np.array(rows, dtype=_INDEX_DTYPE)
+    return pl.DataFrame(rows, schema=_INDEX_SCHEMA, orient="row")
+
+
+def _index_array(frame: pl.DataFrame) -> np.ndarray:
+    """One index table as the compound array the file stores.
+
+    The stored form is plain HDF5 rather than a dataframe on disk, so a reader
+    with h5py and nothing else can still open the table.
+    """
+    out = np.empty(frame.height, dtype=_INDEX_DTYPE)
+    for name in _INDEX_SCHEMA:
+        column = frame[name].to_numpy()
+        out[name] = (column.astype("S64") if name.endswith("_digest")
+                     else column)
+    return out
+
+
+def _index_frame(array: np.ndarray) -> pl.DataFrame:
+    """One stored index table as a dataframe, the inverse of :func:`_index_array`."""
+    columns = {}
+    for name, kind in _INDEX_SCHEMA.items():
+        values = array[name]
+        if kind == pl.Utf8:
+            values = [_s(v) for v in values]
+        columns[name] = pl.Series(name, values, dtype=kind)
+    return pl.DataFrame(columns)
 
 
 def _write_index(f, runs, framework) -> None:
     """Write ``/index``, one row per survey across every run."""
-    f.create_dataset("index", data=_index_of(runs, framework),
+    f.create_dataset("index", data=_index_array(_index_of(runs, framework)),
                      dtype=_INDEX_DTYPE)
 
 

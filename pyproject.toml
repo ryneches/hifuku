@@ -29,6 +29,7 @@ dependencies = [
     "dendropy",
     "numba",
     "h5py",
+    "polars",
 ]
 
 [project.scripts]
@@ -41,14 +42,14 @@ Repository = "https://github.com/ryneches/hifuku"
 Issues = "https://github.com/ryneches/hifuku/issues"
 
 [project.optional-dependencies]
-# Optional analysis backends, all imported lazily: pandas or polars for the
-# .frame() / elite_frame() accessors, and scikit-learn for
+# Optional analysis backends, all imported lazily: pandas for callers who want
+# a survey's tables in that form, and scikit-learn for
 # hifuku.ordination.ordinate.  A caller may instead embed with any tool and
 # score the result with faithfulness(), which needs nothing beyond the hard
-# dependencies.
+# dependencies.  Polars is a hard dependency: a survey file's index and its
+# elite table are dataframes, and reading one should not need an extra install.
 analysis = [
     "pandas",
-    "polars",
     "scikit-learn",
 ]
 dev = [

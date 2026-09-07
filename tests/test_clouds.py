@@ -178,6 +178,45 @@ def test_an_embedding_of_the_wrong_length_is_refused(two_run_survey):
 
 # ---- the round trip --------------------------------------------------------
 
+def test_the_points_keep_the_cloud_s_order_across_a_reload(tmp_path,
+                                                           framework):
+    """An embedding's rows must mean the same thing after the file is reopened.
+
+    A file lists its runs in name order, so a survey built in another order is
+    permuted when it is read back. The cloud digest sorts its identities and
+    cannot see that, so nothing else catches a cloud whose points come back
+    shuffled against the rows of the embedding built over them.
+    """
+    from hifuku.survey_io import Survey
+    survey = Survey(framework=framework, runs=[
+        make_run(framework, "zebra", [make_record(framework, "gA")]),
+        make_run(framework, "apple", [make_record(framework, "gB")],
+                 when="2026-02-02T00:00:00+00:00")])
+    cloud = survey.cloud()
+    before = [(p.run_id, p.gene) for p in survey.points(cloud)]
+    survey.add_ordination(np.zeros((cloud.n_points, 2)), cloud=cloud,
+                          label="mds", method="mds")
+    path = tmp_path / "s.h5"
+    survey.save(path)
+
+    back = Survey.load(path)
+    stored = back.cloud_by_label(cloud.label)
+    after = [(p.run_id, p.gene) for p in back.points(stored)]
+    assert after == before
+    assert after == [(r, g) for r, g, _c, _i, _j in stored.identity]
+
+
+def test_a_survey_holds_its_runs_in_one_order(framework):
+    """Built in any order, a survey lists its runs the way a file does."""
+    from hifuku.survey_io import Survey
+    made = [make_run(framework, "zebra", [make_record(framework, "gA")]),
+            make_run(framework, "apple", [make_record(framework, "gB")],
+                     when="2026-02-02T00:00:00+00:00")]
+    assert [r.label for r in Survey(framework=framework, runs=made).runs] == \
+        [r.label for r in Survey(framework=framework,
+                                 runs=made[::-1]).runs] == ["apple", "zebra"]
+
+
 def test_a_cloud_round_trips_through_hdf5(tmp_path, two_run_survey):
     path = tmp_path / "s.h5"
     cloud = two_run_survey.cloud(label="everything")
