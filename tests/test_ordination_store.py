@@ -77,7 +77,8 @@ def test_the_added_ordination_records_the_cloud_it_came_from():
     X = mds(distances(s), dim=2)
     o = s.add_ordination(X, label="a", method="mds")
     assert isinstance(o, Ordination)
-    assert o.n_points == len(s.cloud())
+    assert o.n_points == s.cloud().n_points
+    assert o.cloud == s.cloud().label
     assert o.cloud_digest
 
 
@@ -201,50 +202,52 @@ def test_an_unknown_version_still_raises(tmp_path):
 # ---- row alignment ---------------------------------------------------------
 
 def test_an_ordination_stored_against_a_different_cloud_raises(tmp_path):
-    """A survey that gains a chart must not return misaligned rows."""
+    """Rows must not be read against points they do not describe."""
+    import h5py
     s = _survey()
     s.add_ordination(mds(distances(s), dim=2), label="classical", method="mds")
     out = tmp_path / "s.h5"
     s.save(out)
 
     # Rewrite the digest to something the cloud cannot produce.
-    import h5py
     with h5py.File(out, "r+") as f:
-        f["ordinations/0"].attrs["cloud_digest"] = "0" * 64
+        label = list(f["clouds"])[0]
+        f[f"clouds/{label}"].attrs["cloud_digest"] = "0" * 64
 
-    with pytest.raises(ValueError, match="cloud"):
-        Survey.load(out)
+    back = Survey.load(out)                       # the file still opens
+    with pytest.raises(ValueError, match="points have moved"):
+        back.ordination_matrix("classical")
 
 
-def test_a_point_count_that_does_not_match_raises(tmp_path):
+def test_an_ordination_naming_a_cloud_that_is_gone_raises(tmp_path):
     import h5py
     s = _survey()
     s.add_ordination(mds(distances(s), dim=2), label="classical", method="mds")
     out = tmp_path / "s.h5"
     s.save(out)
     with h5py.File(out, "r+") as f:
-        f["ordinations/0"].attrs["n_points"] = 7
-    with pytest.raises(ValueError, match="cloud"):
-        Survey.load(out)
+        del f["clouds"][list(f["clouds"])[0]]
+    with pytest.raises(ValueError, match="does not hold"):
+        Survey.load(out).ordination_matrix("classical")
 
 
 def test_the_digest_is_stable_for_one_survey():
     """It covers which niches were filled, not what landed in them."""
     s = _survey()
-    assert s.cloud_digest() == s.cloud_digest()
+    assert s.cloud().cloud_digest == s.cloud().cloud_digest
 
 
-def test_two_runs_of_one_batch_give_different_digests():
+def test_two_runs_of_one_batch_give_different_clouds():
     """A cloud is a set of runs, so two runs are two clouds.
 
     This is the case that used to collide. Two runs of one batch fill the same
     niches with different trees, and an embedding built over one of them does
     not describe the other.
     """
-    assert _survey().cloud_digest() != _survey().cloud_digest()
+    assert _survey().cloud().cloud_digest != _survey().cloud().cloud_digest
 
 
-def test_the_digest_changes_when_a_chart_is_added():
+def test_the_cloud_grows_when_a_chart_is_added():
     one = _survey()
     spec = FrameworkSpec(
         alignments={g: str(_SYNTH / f"gene{g}.fasta") for g in ("A", "B", "C")},
@@ -257,5 +260,5 @@ def test_the_digest_changes_when_a_chart_is_added():
                           "logl_margin": 12.0, "converge": False},
                   gpu_params={})
     two = Survey.run(batch, Framework.build(spec), device="cpu")
-    assert one.cloud_digest() != two.cloud_digest()
-    assert len(two.cloud()) > len(one.cloud())
+    assert one.cloud().cloud_digest != two.cloud().cloud_digest
+    assert two.cloud().n_points > one.cloud().n_points

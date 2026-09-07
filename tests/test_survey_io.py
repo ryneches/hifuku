@@ -1,77 +1,16 @@
 """A survey file holds one framework and the work done inside it.
 
-The runs here are built by hand rather than surveyed, because the container has
-to be readable before anything can fill it, and because two runs of one gene are
-the case worth testing and are expensive to produce for real.
+The runs come from ``conftest.py``, built by hand rather than surveyed: the
+container has to be readable before anything can fill it, and two runs of one
+gene, which is the case worth testing, are expensive to produce for real.
 """
 import h5py
 import numpy as np
 import pytest
 
-from hifuku.archive import Elite, EliteArchive
-from hifuku.framework import Framework
-from hifuku.survey_io import Run, Survey, SurveyRecord, _SCHEMA_VERSION
+from hifuku.survey_io import Survey, _SCHEMA_VERSION
 
-
-def _archive(framework, tree, cell=0.02, keys=((0, 0),), logL=-100.0):
-    tri = framework.charts[0].triangle
-    arch = EliteArchive(cell=cell, origin=0.0, anchors=tri,
-                        taxon_table=framework.taxon_table,
-                        metric=tri.tree_metric)
-    for offset, key in enumerate(keys):
-        arch.place(key, Elite(logL=logL - offset, tree=tree, z=0.05))
-    return arch
-
-
-def _record(framework, gene, *, cell=0.02, logL=-100.0, keys=((0, 0),),
-            task="a" * 64):
-    return SurveyRecord(
-        gene=gene, archive=_archive(framework, framework.alignment(gene).nj_tree,
-                                    cell=cell, keys=keys, logL=logL),
-        chart=0, task_digest=task, history=np.zeros((2, 5)), converged=True,
-        halt_iter=1, model="lg", n_iters=100, seed=0, device="cpu",
-        wall_seconds=1.0, cpu_seconds=1.0)
-
-
-def _run(framework, label, records, when="2026-01-01T00:00:00+00:00"):
-    return Run(label=label, surveys=records,
-               provenance={"framework_digest": framework.digest(),
-                           "host": "testhost", "started": when},
-               timing={"total/wall": 2.0, "total/cpu": 2.0,
-                       "started": when, "finished": when})
-
-
-@pytest.fixture
-def framework(synthetic_spec):
-    return Framework.build(synthetic_spec)
-
-
-@pytest.fixture
-def two_run_survey(framework):
-    """Two runs, each surveying two genes, and gA surveyed by both."""
-    first = _run(framework, "first",
-                 [_record(framework, "gA", task="a" * 64),
-                  _record(framework, "gB", task="b" * 64)])
-    second = _run(framework, "second",
-                  [_record(framework, "gA", task="a" * 64, logL=-90.0),
-                   _record(framework, "gC", task="c" * 64)],
-                  when="2026-02-02T00:00:00+00:00")
-    return Survey(framework=framework, runs=[first, second],
-                  description="# note")
-
-
-@pytest.fixture
-def extra_run(framework):
-    return _run(framework, "third", [_record(framework, "gB", task="d" * 64)],
-                when="2026-03-03T00:00:00+00:00")
-
-
-@pytest.fixture
-def foreign_run(synthetic_spec):
-    from hifuku.framework import FrameworkSpec
-    other = Framework.build(
-        FrameworkSpec(**{**synthetic_spec.__dict__, "w": 0.25}))
-    return _run(other, "elsewhere", [_record(other, "gA")])
+from conftest import make_record, make_run
 
 
 def test_the_index_is_one_sortable_table(tmp_path, two_run_survey):
@@ -181,10 +120,10 @@ def test_a_sketch_run_and_a_deep_run_share_a_framework(tmp_path, framework):
     Two runs at different resolutions describe one coordinate system and belong
     in one file, and the index says which is which.
     """
-    sketch = _run(framework, "sketch",
-                  [_record(framework, "gA", cell=0.05, task="e" * 64)])
-    deep = _run(framework, "deep",
-                [_record(framework, "gA", cell=0.01, task="f" * 64)],
+    sketch = make_run(framework, "sketch",
+                      [make_record(framework, "gA", cell=0.05, task="e" * 64)])
+    deep = make_run(framework, "deep",
+                    [make_record(framework, "gA", cell=0.01, task="f" * 64)],
                 when="2026-02-02T00:00:00+00:00")
     path = tmp_path / "s.h5"
     Survey(framework=framework, runs=[sketch, deep]).save(path)
@@ -211,10 +150,10 @@ def test_the_records_survive_the_round_trip(tmp_path, two_run_survey):
 
 def test_a_run_id_follows_the_framework_the_work_and_the_provenance(framework):
     """A run separated from its file still says where it belongs."""
-    a = _run(framework, "x", [_record(framework, "gA")])
-    b = _run(framework, "x", [_record(framework, "gA")])
-    c = _run(framework, "x", [_record(framework, "gA")],
-             when="2026-09-09T00:00:00+00:00")
+    a = make_run(framework, "x", [make_record(framework, "gA")])
+    b = make_run(framework, "x", [make_record(framework, "gA")])
+    c = make_run(framework, "x", [make_record(framework, "gA")],
+                 when="2026-09-09T00:00:00+00:00")
     assert a.run_id == b.run_id
     assert a.run_id != c.run_id
     assert a.framework_digest == framework.digest()
@@ -231,9 +170,9 @@ def test_an_older_schema_is_refused_by_number(tmp_path, two_run_survey):
 
 def test_the_cloud_names_the_run_each_point_came_from(two_run_survey):
     """Two runs of one gene fill the same niches with different trees."""
-    identity = two_run_survey.cloud_identity()
+    identity = two_run_survey.cloud().identity
     assert len(set(identity)) == len(identity)
-    assert {p.run_id for p in two_run_survey.cloud()} == \
+    assert {p.run_id for p in two_run_survey.points()} == \
         {r.run_id for r in two_run_survey.runs}
 
 

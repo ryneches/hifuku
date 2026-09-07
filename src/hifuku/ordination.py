@@ -161,8 +161,10 @@ def distances(source, metric=None) -> np.ndarray:
     """
     from scipy.spatial.distance import pdist, squareform
 
-    if hasattr(source, "cloud"):
-        trees = [point.tree for point in source.cloud()]
+    if hasattr(source, "points"):
+        # A Survey holds several runs, so the points come from one named cloud
+        # and the rows of anything built on them line up with that cloud.
+        trees = [point.tree for point in source.points()]
         if metric is None:
             metric = source.metric
     else:

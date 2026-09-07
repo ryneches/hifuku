@@ -142,7 +142,7 @@ def test_distances_accepts_a_survey(tmp_path):
                   gpu_params={})
     survey = Survey.run(batch, Framework.build(spec), device="cpu")
     D = distances(survey)
-    assert D.shape[0] == len(survey.cloud())
+    assert D.shape[0] == survey.cloud().n_points
     assert np.allclose(D, D.T, atol=0.0)
 
 

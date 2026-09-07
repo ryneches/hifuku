@@ -152,14 +152,60 @@ class CloudPoint:
 
 
 @dataclass(frozen=True)
-class Ordination:
-    """One stored embedding of a survey's cloud, with its provenance.
+class Cloud:
+    """A named set of runs, and the points they hold.
 
-    ``X[i]`` belongs to ``survey.cloud()[i]``.  That correspondence is by
-    position alone, so the record carries ``n_points`` and ``cloud_digest``,
-    a digest of the ``(gene, chart, i, j)`` identity of every point.
-    :meth:`Survey.load` checks both, which turns a survey that gained a chart
-    into a raised error rather than a figure with the labels shuffled.
+    Once one file holds two runs of a gene, "the cloud" names nothing: a point
+    is a gene, a chart and a niche, and two runs supply that identity with
+    different trees.  A cloud fixes which runs are meant, so an embedding built
+    over it keeps describing the same points after the file grows.
+
+    Attributes
+    ----------
+    label : str
+        A name, unique within a survey, which also names the group in the file.
+    run_ids : tuple of str
+        The runs this cloud spans.
+    identity : tuple of tuple
+        ``(run_id, gene, chart, i, j)`` for every point, in cloud order.  The
+        run is part of the identity because two runs of one gene fill the same
+        niches, and without it a cloud would carry the same digest as one that
+        dropped a duplicate.
+    cloud_digest : str
+        Over the runs and the point identities: which points are here.
+    content_digest : str
+        Over the result digest of every survey the cloud spans: what is in them.
+        Kept apart from ``cloud_digest`` so that a reader of a refusal can tell
+        a cloud that lost a run from one whose trees moved.
+    created : str
+        UTC timestamp.
+    """
+
+    label: str
+    run_ids: tuple
+    identity: tuple
+    cloud_digest: str
+    content_digest: str
+    created: str
+
+    @property
+    def n_points(self) -> int:
+        return len(self.identity)
+
+
+@dataclass(frozen=True)
+class Ordination:
+    """One stored embedding of a cloud, with its provenance.
+
+    ``X[i]`` belongs to ``survey.points(cloud)[i]``.  That correspondence is by
+    position alone, so the record names the cloud it was built over and carries
+    that cloud's digests.  :meth:`Survey.ordination_matrix` checks them, which
+    turns a survey whose runs have moved into a raised error rather than a
+    figure with the labels shuffled.
+
+    The check is at the point of use rather than at load.  A file whose runs
+    were split off elsewhere still opens and still reports what it holds, so a
+    reader can see what an old embedding covered.
 
     Attributes
     ----------
@@ -177,8 +223,10 @@ class Ordination:
         UTC timestamp.
     n_points : int
         Rows of ``X``, and points in the cloud it came from.
-    cloud_digest : str
-        SHA-256 over the identities of those points.
+    cloud : str
+        The label of that cloud.
+    cloud_digest, content_digest : str
+        The cloud's digests as they stood when the embedding was made.
     """
 
     label: str
@@ -188,7 +236,9 @@ class Ordination:
     faithfulness: object
     created: str
     n_points: int
+    cloud: str
     cloud_digest: str
+    content_digest: str
 
 
 @dataclass
@@ -324,10 +374,13 @@ class Survey:
     """
 
     def __init__(self, framework, runs=None, *, description="",
-                 ordinations=None, provenance=None):
+                 clouds=None, ordinations=None, provenance=None):
         self.framework = framework
         self.runs = list(runs or [])                 # list[Run]
         self.description = description
+        #: The named run sets embeddings are built over.  A cloud is made when
+        #: one is first asked for, so a survey nobody has embedded holds none.
+        self.clouds = list(clouds or [])             # list[Cloud]
         self.ordinations = list(ordinations or [])   # list[Ordination]
         #: How this file itself came to be, as distinct from how a run did.
         self.provenance = dict(provenance or {})
@@ -534,13 +587,82 @@ class Survey:
         import pandas as pd
         return pd.DataFrame(rows, columns=cols)
 
-    def cloud(self):
-        """Union of every elite tree across every run, each with its provenance.
+    def cloud(self, run_ids=None, *, label=None) -> Cloud:
+        """The stored cloud spanning these runs, made and kept if there is none.
 
-        Returns a list of :class:`CloudPoint`.
+        Called bare it means every run in this survey as it stands.  It is a
+        fetcher first and a factory second: a cloud spanning exactly this run
+        set is returned rather than duplicated, so a notebook cell that reruns
+        does not fill the file with copies of one cloud.
+
+        There is no reserved label and no special case for "everything".  The
+        default label is derived from the digest, and ``label`` names it
+        something a person would rather read.
+
+        Parameters
+        ----------
+        run_ids : iterable of str, optional
+            The runs to span.  Defaults to every run in this survey.
+        label : str, optional
+            A name for a cloud that has to be created.  Ignored when one is
+            already stored for this run set, whose name does not change under a
+            reader.
         """
+        wanted = tuple(r.run_id for r in self.runs) if run_ids is None \
+            else tuple(run_ids)
+        for run_id in wanted:
+            self.run_by_id(run_id)
+        for stored in self.clouds:
+            if set(stored.run_ids) == set(wanted):
+                return stored
+
+        identity = tuple(self._identities(wanted))
+        digest = cloud_digest(run_ids=wanted, identities=identity)
+        if label is not None and "/" in label:
+            raise ValueError(
+                f"the cloud label {label!r} contains a slash, and a label names "
+                "a group in the survey file")
+        cloud = Cloud(
+            label=label if label is not None else f"cloud-{digest[:12]}",
+            run_ids=wanted, identity=identity, cloud_digest=digest,
+            content_digest=self._content_digest(wanted),
+            created=datetime.datetime.now(datetime.timezone.utc).isoformat())
+        if any(c.label == cloud.label for c in self.clouds):
+            raise ValueError(
+                f"this survey already holds a cloud labelled {cloud.label!r} "
+                "spanning other runs; give this one a different label")
+        self.clouds.append(cloud)
+        return cloud
+
+    def _records_of(self, run_ids) -> list:
+        """Every ``(run, record)`` of the named runs, in cloud order."""
+        wanted = set(run_ids)
+        return [(run, rec) for run, rec in self.records()
+                if run.run_id in wanted]
+
+    def _identities(self, run_ids) -> list:
+        """The ``(run, gene, chart, i, j)`` of every point of these runs."""
+        return [(run.run_id, rec.gene, rec.chart, int(key[0]), int(key[1]))
+                for run, rec in self._records_of(run_ids)
+                for key in rec.archive.keys]
+
+    def _content_digest(self, run_ids) -> str:
+        """A digest over what the named runs found, rather than where."""
+        from hifuku.digest import canonical_digest
+        return canonical_digest(b"content", *sorted(
+            rec.result_digest.encode("utf-8")
+            for _run, rec in self._records_of(run_ids)))
+
+    def points(self, cloud: "Cloud | None" = None) -> list:
+        """The elite trees of a cloud, in the cloud's order.
+
+        Returns a list of :class:`CloudPoint`.  An embedding's rows line up with
+        this list and with nothing else.  Without a cloud, the whole survey is
+        meant, which materializes the default cloud.
+        """
+        cloud = cloud if cloud is not None else self.cloud()
         pts = []
-        for run, rec in self.records():
+        for run, rec in self._records_of(cloud.run_ids):
             arch = rec.archive
             for key in arch.keys:
                 elite = arch.elites[key]
@@ -549,32 +671,6 @@ class Survey:
                                       logL=elite.logL, z=elite.z,
                                       run_id=run.run_id))
         return pts
-
-    def cloud_identity(self) -> list:
-        """The ``(run, gene, chart, i, j)`` of every cloud point, in cloud order.
-
-        This is what an embedding's rows line up with.  :meth:`cloud` builds the
-        points in the same order, runs then surveys then niches, so the two
-        agree by construction.
-
-        The run is part of the identity.  Two runs of one gene fill the same
-        niches with different trees, so without it a cloud of n points would
-        carry the same identity as one that dropped a duplicate.
-        """
-        return [(run.run_id, rec.gene, rec.chart, int(key[0]), int(key[1]))
-                for run, rec in self.records()
-                for key in rec.archive.keys]
-
-    def cloud_digest(self) -> str:
-        """A digest over the runs this survey holds and the points in them.
-
-        Two runs of one batch that filled the same niches give one digest,
-        because the digest covers which niches were filled and not what landed
-        in them.  Adding a chart or a run changes it, which is the case that
-        would otherwise misalign a stored embedding.
-        """
-        return cloud_digest(run_ids=[r.run_id for r in self.runs],
-                            identities=self.cloud_identity())
 
     def ordination(self, label: str):
         """The stored embedding with this label."""
@@ -585,21 +681,25 @@ class Survey:
             f"no ordination labelled {label!r}; this survey holds "
             f"{[o.label for o in self.ordinations]}")
 
-    def add_ordination(self, X, *, label: str, method: str, params=None,
-                       faithfulness=None):
-        """Keep an embedding of this survey's cloud.
+    def add_ordination(self, X, *, label: str, method: str, cloud=None,
+                       params=None, faithfulness=None):
+        """Keep an embedding of one cloud.
 
-        Fills in the point count and the cloud digest, so a later load can tell
-        whether the survey still matches the embedding.
+        The embedding names the cloud it was built over and records that
+        cloud's digests, so a later reader can tell whether the runs it
+        describes are still here and still hold what they held.
 
         Parameters
         ----------
         X : numpy.ndarray
-            ``(n, dim)`` coordinates, one row per cloud point in cloud order.
+            ``(n, dim)`` coordinates, one row per point in cloud order.
         label : str
             A name, unique within this survey.
         method : str
             How the embedding was produced.
+        cloud : Cloud, optional
+            The cloud the rows belong to.  Defaults to the whole survey, which
+            materializes the default cloud.
         params : dict, optional
             What the method was given.
         faithfulness : Faithfulness, optional
@@ -609,12 +709,13 @@ class Survey:
         -------
         Ordination
         """
+        cloud = cloud if cloud is not None else self.cloud()
         X = np.asarray(X, dtype=np.float64)
-        n = len(self.cloud_identity())
-        if X.ndim != 2 or X.shape[0] != n:
+        if X.ndim != 2 or X.shape[0] != cloud.n_points:
             raise ValueError(
-                f"the embedding has {X.shape[0]} rows and the cloud holds {n} "
-                "points; they line up by position")
+                f"the embedding has {X.shape[0]} rows and the cloud "
+                f"{cloud.label!r} holds {cloud.n_points} points; they line up "
+                "by position")
         if any(o.label == label for o in self.ordinations):
             raise ValueError(f"this survey already holds an ordination "
                              f"labelled {label!r}")
@@ -622,9 +723,62 @@ class Survey:
             label=label, method=method, params=dict(params or {}), X=X,
             faithfulness=faithfulness,
             created=datetime.datetime.now(datetime.timezone.utc).isoformat(),
-            n_points=n, cloud_digest=self.cloud_digest())
+            n_points=cloud.n_points, cloud=cloud.label,
+            cloud_digest=cloud.cloud_digest,
+            content_digest=cloud.content_digest)
         self.ordinations.append(record)
         return record
+
+    def cloud_by_label(self, label: str) -> Cloud:
+        """The stored cloud with this label."""
+        for cloud in self.clouds:
+            if cloud.label == label:
+                return cloud
+        raise KeyError(
+            f"no cloud labelled {label!r}; this survey holds "
+            f"{[c.label for c in self.clouds]}")
+
+    def ordination_matrix(self, label: str) -> np.ndarray:
+        """The coordinates of a stored embedding, checked against its cloud.
+
+        An embedding describes the points of one cloud, and the cloud names its
+        runs.  Adding a run to the file therefore leaves this valid: the points
+        it describes are still here and still hold what they held.  A run that
+        has gone, or one whose surveys now hold other trees, is the case this
+        refuses, because the rows would then be read against points they do not
+        describe.
+        """
+        record = self.ordination(label)
+        try:
+            cloud = self.cloud_by_label(record.cloud)
+        except KeyError:
+            raise ValueError(
+                f"the ordination {label!r} was built over the cloud "
+                f"{record.cloud!r}, which this survey does not hold") from None
+
+        missing = [r for r in cloud.run_ids
+                   if not any(run.run_id == r for run in self.runs)]
+        if missing:
+            raise ValueError(
+                f"the ordination {label!r} was built over {len(cloud.run_ids)} "
+                f"runs, and {len(missing)} of them are not in this survey: "
+                f"{missing}; its rows describe points that are no longer here")
+
+        now = cloud_digest(run_ids=cloud.run_ids,
+                           identities=self._identities(cloud.run_ids))
+        if now != cloud.cloud_digest:
+            raise ValueError(
+                f"the ordination {label!r} was built over a cloud digesting to "
+                f"{cloud.cloud_digest[:12]}, and those runs now digest to "
+                f"{now[:12]}; the points have moved under it")
+        content = self._content_digest(cloud.run_ids)
+        if content != cloud.content_digest:
+            raise ValueError(
+                f"the ordination {label!r} was built over surveys whose results "
+                f"digested to {cloud.content_digest[:12]}, and they now digest "
+                f"to {content[:12]}; the niches are the same and the trees in "
+                "them are not")
+        return record.X
 
     def save(self, path, *, device="cpu", author=None) -> None:
         """Write the whole survey to an HDF5 file, replacing what is there.
@@ -654,6 +808,7 @@ class Survey:
             for run in self.runs:
                 _write_run(runs, run)
             _write_index(f, self.runs)
+            _write_clouds(f, self.clouds)
             _write_ordinations(f, self.ordinations)
 
     def append_run(self, path, run) -> None:
@@ -718,10 +873,11 @@ class Survey:
             framework = Framework.read(f["framework"])
             runs = [_read_run(f["runs"][name], framework)
                     for name in sorted(f["runs"])]
+            clouds = _read_clouds(f)
 
         survey = cls(framework=framework, runs=runs, description=description,
-                     provenance=provenance)
-        survey.ordinations = _read_ordinations(path, survey)
+                     clouds=clouds, provenance=provenance)
+        survey.ordinations = _read_ordinations(path)
         return survey
 
 
@@ -1022,6 +1178,58 @@ def _write_index(f, runs) -> None:
     f.create_dataset("index", data=_index_of(runs), dtype=_INDEX_DTYPE)
 
 
+_IDENTITY_DTYPE = np.dtype([
+    ("run", _STR_DTYPE),
+    ("gene", _STR_DTYPE),
+    ("chart", "<i4"),
+    ("i", "<i8"),
+    ("j", "<i8"),
+])
+
+
+def _write_clouds(f, clouds) -> None:
+    """Write the named run sets, each under its own label.
+
+    The point identities are stored, not only their digest.  A reader who wants
+    to know which points an old embedding covered should be able to read them
+    rather than reconstruct them from a hash.
+    """
+    group = f.create_group("clouds")
+    for cloud in clouds:
+        g = group.create_group(cloud.label)
+        g.attrs["label"] = cloud.label
+        g.attrs["created"] = cloud.created
+        g.attrs["cloud_digest"] = cloud.cloud_digest
+        g.attrs["content_digest"] = cloud.content_digest
+        g.attrs["n_points"] = int(cloud.n_points)
+        g.create_dataset("run_ids",
+                         data=np.array(list(cloud.run_ids), dtype=object),
+                         dtype=_STR_DTYPE)
+        g.create_dataset("identity",
+                         data=np.array(list(cloud.identity),
+                                       dtype=_IDENTITY_DTYPE),
+                         dtype=_IDENTITY_DTYPE)
+
+
+def _read_clouds(f) -> list:
+    """Read the stored clouds, in the order they were labelled."""
+    if "clouds" not in f:
+        return []
+    out = []
+    for label in sorted(f["clouds"]):
+        g = f["clouds"][label]
+        rows = g["identity"][()]
+        out.append(Cloud(
+            label=_s(g.attrs["label"]),
+            run_ids=tuple(_s(r) for r in g["run_ids"][()]),
+            identity=tuple((_s(r["run"]), _s(r["gene"]), int(r["chart"]),
+                            int(r["i"]), int(r["j"])) for r in rows),
+            cloud_digest=_s(g.attrs["cloud_digest"]),
+            content_digest=_s(g.attrs["content_digest"]),
+            created=_s(g.attrs["created"])))
+    return out
+
+
 def _write_ordinations(f, ordinations) -> None:
     """Write the stored embeddings."""
     group = f.create_group("ordinations")
@@ -1031,7 +1239,9 @@ def _write_ordinations(f, ordinations) -> None:
         g.attrs["method"] = o.method
         g.attrs["created"] = o.created
         g.attrs["n_points"] = int(o.n_points)
+        g.attrs["cloud"] = o.cloud
         g.attrs["cloud_digest"] = o.cloud_digest
+        g.attrs["content_digest"] = o.content_digest
         g.attrs["params"] = json.dumps(o.params, sort_keys=True)
         g.create_dataset("X", data=np.asarray(o.X, dtype=np.float64))
         if o.faithfulness is not None:
@@ -1046,12 +1256,15 @@ def _write_ordinations(f, ordinations) -> None:
                 o.faithfulness.neighbor_rank, dtype=np.float64))
 
 
-def _read_ordinations(path, survey) -> list:
-    """Read the stored embeddings and check they still fit the cloud.
+def _read_ordinations(path) -> list:
+    """Read the stored embeddings.
 
-    Each embedding records how many points it had and a digest of their
-    identities, and a mismatch raises: a survey that gained a chart would
-    otherwise return an embedding whose rows belong to different trees.
+    Nothing is checked here.  An embedding describes the points of one named
+    cloud, and whether those points are still present is a question about the
+    survey rather than about the file, so
+    :meth:`Survey.ordination_matrix` asks it at the point of use.  Refusing at
+    load would stop a reader opening a file to see what an old embedding
+    covered.
     """
     from hifuku.ordination import Faithfulness
 
@@ -1060,20 +1273,11 @@ def _read_ordinations(path, survey) -> list:
         if "ordinations" not in f:
             return out
         group = f["ordinations"]
-        digest = survey.cloud_digest()
-        n_points = len(survey.cloud_identity())
         for key in sorted(group, key=int):
             g = group[key]
             label = _s(g.attrs["label"])
             stored_points = int(g.attrs["n_points"])
             stored_digest = _s(g.attrs["cloud_digest"])
-            if stored_points != n_points or stored_digest != digest:
-                raise ValueError(
-                    f"the ordination {label!r} in {path} was built against a "
-                    f"cloud of {stored_points} points with digest "
-                    f"{stored_digest[:12]}, and this survey holds {n_points} "
-                    f"points with digest {digest[:12]}; its rows would not line "
-                    "up with the cloud")
 
             scored = None
             if "faithfulness" in g:
@@ -1094,6 +1298,8 @@ def _read_ordinations(path, survey) -> list:
                 faithfulness=scored,
                 created=_s(g.attrs["created"]),
                 n_points=stored_points,
+                cloud=_s(g.attrs["cloud"]),
                 cloud_digest=stored_digest,
+                content_digest=_s(g.attrs["content_digest"]),
             ))
     return out
