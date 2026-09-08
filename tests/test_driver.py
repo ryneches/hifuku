@@ -22,10 +22,14 @@ class FakeBackend:
     appends ``"monitor"`` to the same list, so call order is one flat sequence.
     """
 
-    def __init__(self, script, *, unified_memory=True, can_read_trees=True):
+    def __init__(self, script, *, unified_memory=True, can_read_trees=True,
+                 fits_to=1):
         self.script = list(script)
         self.caps = Capabilities(name="fake", unified_memory=unified_memory,
                                  can_read_trees=can_read_trees)
+        #: The walker count this fake reports that it holds.
+        self.fits_to = fits_to
+        self.prepared_with = None
         self.calls = []
         self.submitted = []           # (n_variations, floor) per submit
         self._queue = []
@@ -34,8 +38,13 @@ class FakeBackend:
         self._best = -100.0
         self._pass = 0
 
+    def fit(self, ctx, params):
+        self.calls.append("fit")
+        return params.fitted(self.fits_to)
+
     def prepare(self, ctx, params):
         self.calls.append("prepare")
+        self.prepared_with = params
         return {"params": params}
 
     def seed(self, handle):
@@ -390,6 +399,59 @@ def test_a_checkpoint_carries_every_free_value():
                     elapsed=0.5)
     assert cp.logL_map is None
     assert cp.trees is None
+
+
+# ---- the engine sizes the run before the driver counts on it ---------------
+
+def _auto_params(**kw):
+    """Parameters that leave the shape to the engine."""
+    base = dict(n_iters=1000, gate_window=3, coverage_eps=1e-3,
+                precision_eps=1e-3, logl_margin=100.0)
+    base.update(kw)
+    return ArchiveParams.resolve({"n_walkers": "auto",
+                                  "checkpoint_every": "auto"}, base)
+
+
+def test_the_engine_is_asked_for_the_shape_before_anything_is_allocated():
+    backend = FakeBackend([(50, 5.0)] * 40, fits_to=4)
+    run_survey(backend, ctx=None, params=_auto_params(), monitor=False)
+    assert backend.calls.index("fit") < backend.calls.index("prepare")
+
+
+def test_the_backend_is_prepared_with_the_fitted_shape():
+    """Every later call reads the shape, so prepare must not see the word."""
+    backend = FakeBackend([(50, 5.0)] * 40, fits_to=4)
+    run_survey(backend, ctx=None, params=_auto_params(), monitor=False)
+    assert backend.prepared_with.n_walkers == 4
+    assert not backend.prepared_with.needs_fitting
+
+
+def test_the_checkpoint_size_follows_the_fitted_shape():
+    """The driver's accounting and the backend's launches must agree.
+
+    A driver that sized its chunks from the unfitted parameters would ask for a
+    number of variations the backend cannot make in whole passes.
+    """
+    backend = FakeBackend([(50, 5.0)] * 40, fits_to=4)
+    run_survey(backend, ctx=None, params=_auto_params(), monitor=False)
+    fitted = backend.prepared_with
+    expected = fitted.passes_per_checkpoint * fitted.variations_per_pass
+    assert {n for n, _ in backend.submitted} == {expected}
+
+
+def test_the_result_reports_the_shape_the_run_actually_had():
+    backend = FakeBackend([(50, 5.0)] * 40, fits_to=7)
+    result = run_survey(backend, ctx=None, params=_auto_params(),
+                        monitor=False)
+    assert result.params.n_walkers == 7
+    assert result.params.checkpoint_every == backend.prepared_with.checkpoint_every
+
+
+def test_a_stated_shape_reaches_the_backend_unchanged():
+    backend = FakeBackend([(50, 5.0)] * 20, fits_to=4)
+    result = run_survey(backend, ctx=None, params=_params(), monitor=False)
+    assert result.params.n_walkers == 1
+    assert result.params.checkpoint_every == 100
 
 
 # ---- a budget too short to halt --------------------------------------------

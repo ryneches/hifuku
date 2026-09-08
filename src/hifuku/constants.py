@@ -180,6 +180,21 @@ ARCHIVE_CHECKPOINT_EVERY: int = 4096
 # 0.98 at 128 passes, 0.95 at 256, 0.94 at 512 and at 1024, 0.88 at 2048, and
 # 0.74 at 4096.  The production shape, 512 walkers, runs 8 passes per snapshot.
 _MAX_PASSES_PER_SNAPSHOT: int = 1024
+# Fraction of free device memory a run may allocate.  The niche allocation, the
+# walkers, the candidate buffers, the chain set seeding builds and the host
+# buffers the initializer stages are all counted against it by name, so what
+# this covers is the part that has no name: the CUDA context, the allocator's
+# rounding, and the local memory a kernel launch reserves.  Measured on an
+# NVIDIA GB10 over the widest archaeal RNA polymerase marker, 1958 taxa at 867
+# patterns, the named total runs 2% below what the device gives out, and a run
+# sized under this fraction peaked at 82% of free memory with 21 GiB to spare.
+DEVICE_MEMORY_HEADROOM: float = 0.8
+# Device passes between two checkpoints when the survey sizes itself.  The
+# checkpoint cadence follows the walker count so that this holds whatever the
+# gene costs, which keeps a fitted run clear of _MAX_PASSES_PER_SNAPSHOT.  The
+# value is the ratio the tuned constants above give: 4096 over 512 walkers.
+DEVICE_PASSES_PER_CHECKPOINT: int = ARCHIVE_CHECKPOINT_EVERY // (
+    ARCHIVE_WALK_M * ARCHIVE_WALK_K)
 # Relative log-likelihood gate: a variation makes a niche only within this many
 # nats of the best tree found.  Set explicitly, this is a fixed number of nats
 # whatever the alignment.

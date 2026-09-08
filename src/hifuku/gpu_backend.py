@@ -24,11 +24,14 @@ from numba import cuda
 
 from hifuku.archive import Elite, EliteArchive, _set_global_leaf_indices, locate_tree
 from hifuku.backend import Capabilities, RunContext, Stats
-from hifuku.chain_tree import init_chain_trees_2d, require_supported_leaf_count
+from hifuku.chain_tree import (
+    fit_walker_count,
+    init_chain_trees_2d,
+    require_supported_leaf_count,
+)
 from hifuku.constants import (
     _MAX_PASSES_PER_SNAPSHOT,
     _N_THREADS as _CUDA_BLOCK_SIZE,
-    ARCHIVE_CHECKPOINT_EVERY,
     ARCHIVE_WALK_K,
     ARCHIVE_WALK_M,
 )
@@ -38,14 +41,20 @@ from hifuku.gpu_archive import (
     place_candidates,
 )
 from hifuku.metric.branch_score import require_measurable_anchors
-from hifuku.params import GpuParams
+from hifuku.params import AUTO, GpuParams
 from hifuku.pruning import log_likelihood
 
 _GPU_DEFAULTS = {
-    "n_walkers": ARCHIVE_WALK_M,
+    # Sized to the device and the gene by ``CudaBackend.fit``.  A walker holds
+    # the Felsenstein partials twice, so what one costs runs from tens of
+    # megabytes on a short alignment to half a gigabyte on a wide one over a few
+    # thousand taxa, and no single count suits every gene in a batch.  The fit
+    # never exceeds ARCHIVE_WALK_M, so a gene that fits keeps the tuned shape.
+    "n_walkers": AUTO,
     "walk_steps": ARCHIVE_WALK_K,
-    # 4096 variations over 512 walkers gives eight passes per checkpoint.
-    "checkpoint_every": ARCHIVE_CHECKPOINT_EVERY,
+    # Follows the walker count, to hold the passes per checkpoint where the
+    # tuned pair put them: 4096 variations over 512 walkers is eight passes.
+    "checkpoint_every": AUTO,
 }
 
 #: An occupied niche holds a fitness above this value.  It sits one decade
@@ -60,6 +69,14 @@ def _unified_memory() -> bool:
     An integrated device reads archive state without a transfer, so a ``trees``
     monitor is close to free.  A discrete device copies, and the driver gives
     one warning.
+
+    The sharing also runs the other way, which is what sizing a run reads it
+    for.  On an integrated part a host array is drawn from the memory the device
+    allocates out of: measured on an NVIDIA GB10, a 4 GiB numpy array lowers the
+    free memory ``get_memory_info`` reports by 4.02 GiB.  So the buffers the
+    chain initializer stages on the host are not free there, and
+    ``fit_walker_count`` subtracts them before it divides what is left among the
+    walkers.
     """
     try:
         return bool(cuda.get_current_device().INTEGRATED)
@@ -88,6 +105,23 @@ class CudaHandle:
     grid: tuple                      # (n_off, n_side, grid_lo, sink)
     rng: Any
     candidates: dict
+
+
+def _each_state(d_state, flats):
+    """Yield ``(flat, row)`` of the archive state, one occupied niche at a time.
+
+    The state array holds one flat tree per niche over the whole device
+    allocation.  At the default cell and extent over a few thousand taxa that is
+    several gibibytes, and a survey occupies a small part of it, so copying the
+    array whole to read the occupied part costs the run that much again.  On a
+    device that shares the host's memory the copy comes out of the same pool the
+    survey has already filled, and a ``trees`` monitor would pay it at every
+    checkpoint.
+
+    Each row is a fresh array, so a caller may keep one.
+    """
+    for flat in flats:
+        yield int(flat), d_state[int(flat)].copy_to_host()
 
 
 def _warn_if_parents_go_stale(params) -> None:
@@ -138,14 +172,52 @@ class CudaBackend:
 
     # -- setup ------------------------------------------------------------
 
+    def fit(self, ctx: RunContext, params):
+        """Size the run to this device and to this gene.
+
+        What a survey allocates has two parts.  The niche allocation is fixed:
+        it holds one flat tree state per niche whatever the walker count, and at
+        the default cell and extent over a few thousand taxa it reaches several
+        gibibytes.  The walkers are the variable part, and one of them carries
+        the Felsenstein partials twice, so its cost runs with the taxon count
+        and with the alignment width.
+
+        Across nine markers of one gene family the alignment width can span more
+        than a decade, which puts the same walker count anywhere from a tenth of
+        the device to several times it.  A batch therefore cannot state one
+        count that suits every gene in it, and this measures each one instead.
+
+        A count that a layer stated is not measured.  It goes to ``prepare``,
+        which refuses it if the device cannot hold it, so a caller who named a
+        shape is told rather than quietly given another.
+        """
+        if not params.needs_fitting:
+            return params
+        if not ctx.start_trees:
+            raise ValueError("a survey needs at least one start tree to seed")
+
+        from hifuku.gpu_walk import _device_grid
+
+        free_bytes, _total = cuda.current_context().get_memory_info()
+        _n_off, n_side, _grid_lo, _sink = _device_grid(
+            params.cell, params.origin, self.gpu_params.extent)
+        walkers = fit_walker_count(
+            free_bytes,
+            ctx.start_trees[0].n_leaves,
+            int(ctx.alignment.patterns.shape[1]),
+            int(ctx.model.n_states),
+            n_niche=n_side * n_side + 1,
+            walk_steps=params.walk_steps,
+            ceiling=ARCHIVE_WALK_M,
+            unified=self.caps.unified_memory)
+        return params.fitted(walkers)
+
     def prepare(self, ctx: RunContext, params) -> CudaHandle:
         """Allocate the chains, the device archive and the buffers.
 
         This compiles the walk kernel for the model's state count and lays out
         the niche allocation.  It runs no survey work.
         """
-        _warn_if_parents_go_stale(params)
-
         from hifuku.gpu_walk import (
             _canon_leaf_names,
             _device_grid,
@@ -157,7 +229,6 @@ class CudaBackend:
 
         r1, r2, r3 = ctx.anchors
         model, triangle = ctx.model, ctx.triangle
-        M, K = params.n_walkers, params.walk_steps
 
         # The seeds are trees over the surveyed gene's taxa.  An anchor tree
         # carries its own taxa, so its likelihood covers a different number of
@@ -174,10 +245,37 @@ class CudaBackend:
         # undefined path and the two agree by construction.
         require_measurable_anchors(seed_trees[0], (r1, r2, r3))
 
+        # Whether the chart can measure the gene is a property of the question,
+        # so it is settled above, before anything about the machine.  The shape
+        # of the run comes next.  ``fit`` settles any part of it the caller left
+        # open, and the driver calls that before this, so a shape still holding
+        # the word would allocate against a word rather than a count.
+        if params.needs_fitting:
+            raise ValueError(
+                "these parameters leave the shape of the run to the engine and "
+                "have not been sized yet; call backend.fit(ctx, params) first, "
+                "as the driver does, and prepare with what it returns")
+        M, K = params.n_walkers, params.walk_steps
+
+        # How many passes share one parent snapshot is a property of the settled
+        # shape, so this reads the fitted cadence.  A sized run holds the passes
+        # per checkpoint where the tuned pair put them and never trips this; a
+        # run whose shape the caller stated can.
+        _warn_if_parents_go_stale(params)
+
+        # The niche allocation and the candidate buffers are counted alongside
+        # the walkers, so this check and the fit in ``fit`` agree about what
+        # this run costs.  A shape that reaches here unfitted was stated by the
+        # caller, and a stated shape that does not fit is refused rather than
+        # lowered.
+        grid = _device_grid(params.cell, params.origin, self.gpu_params.extent)
+        n_off, n_side, grid_lo, sink = grid
         free_bytes, _total = cuda.current_context().get_memory_info()
         require_supported_leaf_count(
             seed_trees[0].n_leaves, free_bytes, M,
-            int(ctx.alignment.patterns.shape[1]), int(model.n_states))
+            int(ctx.alignment.patterns.shape[1]), int(model.n_states),
+            n_niche=n_side * n_side + 1, walk_steps=K,
+            unified=self.caps.unified_memory)
 
         for t in (*seed_trees, r1, r2, r3):
             _set_global_leaf_indices(t, ctx.taxon_table)
@@ -207,8 +305,6 @@ class CudaBackend:
         )
 
         sdim = state_dim(chains.n_nodes)
-        grid = _device_grid(params.cell, params.origin, self.gpu_params.extent)
-        n_off, n_side, grid_lo, sink = grid
 
         A_inv, Mbary_inv, rhs_off, P3_arr = _precompute_triangle_arrays(triangle)
         tm = triangle.tree_metric
@@ -426,12 +522,11 @@ class CudaBackend:
 
         n_off, n_side, _grid_lo, _sink = handle.grid
         idx, _fitness = self._occupied(handle)
-        state = handle.archive_dev["state"].copy_to_host()[:n_side * n_side]
         out = {}
-        for flat in idx:
-            ci, cj = int(flat) // n_side, int(flat) % n_side
+        for flat, row in _each_state(handle.archive_dev["state"], idx):
+            ci, cj = flat // n_side, flat % n_side
             out[(ci - n_off, cj - n_off)] = _tree_from_state(
-                state[flat], handle.canon, handle.chains.n_nodes,
+                row, handle.canon, handle.chains.n_nodes,
                 handle.chains.n_leaves, handle.ctx.taxon_table)
         return out
 
@@ -443,17 +538,16 @@ class CudaBackend:
         ctx, params = handle.ctx, handle.params
         n_off, n_side, _grid_lo, _sink = handle.grid
         idx, fitness = self._occupied(handle)
-        state = handle.archive_dev["state"].copy_to_host()[:n_side * n_side]
 
         archive = EliteArchive(cell=params.cell, origin=params.origin,
                                anchors=ctx.triangle, taxon_table=ctx.taxon_table,
                                metric=ctx.triangle.tree_metric)
         at_edge = False
-        for flat in idx:
-            ci, cj = int(flat) // n_side, int(flat) % n_side
+        for flat, row in _each_state(handle.archive_dev["state"], idx):
+            ci, cj = flat // n_side, flat % n_side
             if ci in (0, n_side - 1) or cj in (0, n_side - 1):
                 at_edge = True
-            tree = _tree_from_state(state[flat], handle.canon,
+            tree = _tree_from_state(row, handle.canon,
                                     handle.chains.n_nodes,
                                     handle.chains.n_leaves, ctx.taxon_table)
             # The residual comes from the rebuilt tree through the chart's own

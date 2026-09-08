@@ -9,6 +9,36 @@ describe only what is current.
 
 ## [Unreleased]
 
+### Added
+- `n_walkers` and `checkpoint_every` take the word `auto`, which leaves the value to
+  the engine. `Backend.fit` settles such a value before the driver allocates anything
+  or counts a checkpoint, so the shape the driver plans against and the shape the
+  backend launches are the same numbers. The device engine measures free memory and
+  what one walker of the surveyed gene costs. The host engine has one shape and
+  returns its parameters unchanged. A count that a plan file or a flag states is used
+  as given, and a stated count the device cannot hold is refused rather than lowered.
+  The fit never returns more than the tuned walker count, so a gene that already fits
+  keeps the shape it has always run at. Neither field enters the task digest.
+- A survey record carries the `n_walkers` and `checkpoint_every` each gene ran at, in
+  the file and in `Survey.index()`. Two genes of one run may differ, because what one
+  walker costs runs with the taxon count and the alignment width.
+
+### Changed
+- The checkpoint cadence follows the walker count. It holds the passes per checkpoint
+  at the ratio the tuned constants give, and, when a halt is asked for, it is capped so
+  that the budget holds a full `gate_window` of checkpoints.
+- `init_chain_trees_2d` fills the device arrays one walker at a time and runs one
+  Felsenstein pass for each distinct seed tree rather than one for each walker. What it
+  holds on the host does not grow with the walker count.
+- `finalize` and `read_trees` read the occupied niches. `new_device_archive` fills the
+  archive on the device. Neither copies the whole niche allocation to the host.
+- Sizing a run subtracts the costs that no walker count reduces before it divides what
+  is left: the niche allocation, the chain set that seeding builds, and, on a device
+  that shares the host's memory, the buffers the initializer stages there. The niche
+  allocation reaches several gibibytes over a few thousand taxa.
+- The survey file schema is version 7. Version 6 still reads, with the two shape fields
+  reported as zero.
+
 ## [0.21.1] - 2026-09-01
 
 ### Removed

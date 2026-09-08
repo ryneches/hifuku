@@ -84,6 +84,16 @@ class CpuBackend:
                                  defaults=dict(_CPU_DEFAULTS),
                                  can_read_trees=True)
 
+    def fit(self, ctx: RunContext, params):
+        """Return the parameters unchanged: the host survey has one shape.
+
+        This engine holds one walker and one move per pass, which is the
+        sequential survey, and it allocates a tree at a time rather than a whole
+        population.  There is nothing here for a memory measurement to size, so
+        its capability defaults name numbers and no field is left open.
+        """
+        return params
+
     def prepare(self, ctx: RunContext, params) -> CpuHandle:
         """Allocate the archive and the generator.  This does no survey work.
 

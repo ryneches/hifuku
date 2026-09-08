@@ -57,6 +57,7 @@ from hifuku.chain_tree import (
     _select_graft_marked_device,
     _select_prune_device,
     spr_device_2d,
+    state_dim,
 )
 from hifuku.constants import (
     ARCHIVE_CHECKPOINT_EVERY,
@@ -107,11 +108,6 @@ _SITE_L_FLOOR_F64 = numba.float64(_SITE_L_FLOOR)
 
 # ---------------------------------------------------------------------------
 # Flattened archive state: four per-node arrays.
-
-def state_dim(n_nodes: int) -> int:
-    """Length of the flat float32 state vector for a tree with ``n_nodes`` nodes."""
-    return 4 * n_nodes
-
 
 def flatten_host(parent, left_child, right_child, edge_len,
                  n_nodes: int) -> np.ndarray:

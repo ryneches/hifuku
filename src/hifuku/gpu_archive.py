@@ -35,6 +35,21 @@ def _grid(n: int) -> int:
     return (int(n) + _THREADS - 1) // _THREADS
 
 
+@cuda.jit
+def _fill_float32(out, value):
+    """Set every element of a device array, without a host array to copy from."""
+    i = cuda.grid(1)
+    if i < out.size:
+        out[i] = value
+
+
+@cuda.jit
+def _fill_int32(out, value):
+    i = cuda.grid(1)
+    if i < out.size:
+        out[i] = value
+
+
 @cuda.jit(device=True, inline=True)
 def _ordered_u32(f):
     """Monotone float32 to uint32: order-preserving over all floats.
@@ -113,10 +128,20 @@ def new_device_archive(n_niche: int, state_dim: int):
     Returns a dict of device arrays: ``fitness`` (float32, EMPTY_FITNESS),
     ``state`` (float32, zeros), ``keys`` (int32), ``n_keys`` (int32 scalar), and
     ``niche_best`` (uint64 scratch for the packed reduction, reused each place).
+
+    The state array is one flat tree per niche and is the second largest thing a
+    survey allocates: at the default cell and extent over a few thousand taxa it
+    reaches several gibibytes.  It is filled on the device rather than built on
+    the host and copied, because the copy would hold it twice, and on a device
+    that shares the host's memory both halves come from one pool.
     """
-    fitness = cuda.to_device(np.full(n_niche, EMPTY_FITNESS, dtype=np.float32))
-    state = cuda.to_device(np.zeros((n_niche, state_dim), dtype=np.float32))
-    keys = cuda.to_device(np.full(n_niche, -1, dtype=np.int32))
+    fitness = cuda.device_array(n_niche, dtype=np.float32)
+    _fill_float32[_grid(n_niche), _THREADS](fitness, float32(EMPTY_FITNESS))
+    state = cuda.device_array((n_niche, state_dim), dtype=np.float32)
+    _fill_float32[_grid(state.size), _THREADS](
+        state.reshape(state.size), float32(0.0))
+    keys = cuda.device_array(n_niche, dtype=np.int32)
+    _fill_int32[_grid(n_niche), _THREADS](keys, int32(-1))
     n_keys = cuda.to_device(np.zeros(1, dtype=np.int32))
     niche_best = cuda.device_array(n_niche, dtype=np.uint64)
     stat_gain = cuda.to_device(np.zeros(1, dtype=np.float64))

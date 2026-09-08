@@ -15,16 +15,23 @@ layers to :meth:`ArchiveParams.resolve`.  The layer order is the backend
 capability defaults, then the plan file, then the command-line flags.  A field
 that no layer names keeps the default that this module declares from
 ``constants.py``.
+
+Two fields accept the word ``"auto"`` in place of a number, which asks the
+engine to size them to the machine and the gene.  A layer that names a number
+instead is law and no engine overrides it.  Between :meth:`ArchiveParams.resolve`
+and :meth:`ArchiveParams.fitted` such a field holds the word, so the shape
+properties refuse to answer rather than compute a pass size from it.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass, field, fields
+from dataclasses import dataclass, field, fields, replace
 from typing import Any, Mapping
 
 from hifuku.constants import (
     ANCHOR_Q_MIN,
     ARCHIVE_CELL,
     ARCHIVE_CHECKPOINT_EVERY,
+    DEVICE_PASSES_PER_CHECKPOINT,
     ARCHIVE_COVERAGE_EPS,
     ARCHIVE_GATE_WINDOW,
     ARCHIVE_GPU_EXTENT,
@@ -40,6 +47,13 @@ from hifuku.constants import (
 )
 
 _POSITIVE = ("n_walkers", "walk_steps", "checkpoint_every", "gate_window")
+
+#: A field left for the engine to size to the machine and the gene.
+#:
+#: The two fields that accept it, ``n_walkers`` and ``checkpoint_every``, are
+#: both ``_tuning`` fields, so a value the engine chooses does not enter the task
+#: digest and one batch keeps one identity wherever it runs.
+AUTO = "auto"
 
 
 def _asked(default):
@@ -103,9 +117,14 @@ def _merge(cls, layers) -> dict:
     no null, so a plan file writes ``logl_margin = "none"`` to turn the
     log-likelihood gate off and to make room for ``logl_floor``.  The command
     line takes the same word, so one spelling works on every surface.
+
+    A field the engine can size accepts the string ``"auto"`` the same way, and
+    any other word for it is refused here rather than at the point where a pass
+    size is computed from it.
     """
     known = {f.name for f in fields(cls)}
     optional = {f.name for f in fields(cls) if f.type == "float | None"}
+    sizable = {f.name for f in fields(cls) if f.type == "int | str"}
     merged: dict[str, Any] = {}
     for layer in layers:
         for key, value in layer.items():
@@ -118,6 +137,13 @@ def _merge(cls, layers) -> dict:
             if key in optional and isinstance(value, str):
                 value = None if value.lower() in ("none", "null", "") \
                     else float(value)
+            if key in sizable and isinstance(value, str):
+                if value.lower() != AUTO:
+                    raise ValueError(
+                        f"{cls.__name__} field {key!r} takes a count or the "
+                        f"word {AUTO!r}, which leaves the value to the engine; "
+                        f"{value!r} is neither")
+                value = AUTO
             merged[key] = value
     return merged
 
@@ -165,12 +191,14 @@ class ArchiveParams:
         Trailing window in checkpoints for the halt rates.
     coverage_eps, precision_eps : float
         Halt thresholds on the windowed coverage and precision rates.
-    checkpoint_every : int
+    checkpoint_every : int or "auto"
         Variations between two checkpoints.  This sets the halt granularity and
-        the monitor resolution on both engines.
-    n_walkers : int
+        the monitor resolution on both engines.  ``"auto"`` leaves it to
+        :meth:`fitted`, which sets it from the walker count.
+    n_walkers : int or "auto"
         Parents drawn per pass.  The GPU runs the walkers in parallel.  The CPU
-        runs them in a loop.
+        runs them in a loop.  ``"auto"`` leaves it to the engine, which sizes it
+        to the memory the machine has and to the gene under survey.
     walk_steps : int
         Moves each walker makes per pass.  Each move writes one candidate.
     """
@@ -189,8 +217,8 @@ class ArchiveParams:
     gate_window: int = _asked(ARCHIVE_GATE_WINDOW)
     coverage_eps: float = _asked(ARCHIVE_COVERAGE_EPS)
     precision_eps: float = _asked(ARCHIVE_PRECISION_EPS)
-    checkpoint_every: int = _tuning(ARCHIVE_CHECKPOINT_EVERY)
-    n_walkers: int = _tuning(ARCHIVE_WALK_M)
+    checkpoint_every: int | str = _tuning(ARCHIVE_CHECKPOINT_EVERY)
+    n_walkers: int | str = _tuning(ARCHIVE_WALK_M)
     walk_steps: int = _tuning(ARCHIVE_WALK_K)
 
     def __post_init__(self) -> None:
@@ -199,7 +227,8 @@ class ArchiveParams:
                 "set logl_margin or logl_floor, not both; "
                 "to use a floor, set logl_margin to None")
         for name in _POSITIVE:
-            if getattr(self, name) < 1:
+            value = getattr(self, name)
+            if value != AUTO and value < 1:
                 raise ValueError(f"{name} must be 1 or more")
 
     @classmethod
@@ -213,9 +242,28 @@ class ArchiveParams:
         return cls(**_merge(cls, layers))
 
     @property
+    def needs_fitting(self) -> bool:
+        """True while a field is still the word ``"auto"``.
+
+        The driver asks the engine to size such a run before it starts, so a
+        backend and a monitor never see parameters for which this is True.
+        """
+        return AUTO in (self.n_walkers, self.checkpoint_every)
+
+    def _sized(self, name: str) -> int:
+        """One shape field, or a refusal if the engine has yet to set it."""
+        value = getattr(self, name)
+        if value == AUTO:
+            raise ValueError(
+                f"{name} is {AUTO!r} and has not been sized yet, so the shape "
+                f"of this run is not decided; call ArchiveParams.fitted with "
+                f"the walker count the engine holds before reading it")
+        return int(value)
+
+    @property
     def variations_per_pass(self) -> int:
         """Candidates that one pass makes."""
-        return self.n_walkers * self.walk_steps
+        return self._sized("n_walkers") * self.walk_steps
 
     @property
     def passes_per_checkpoint(self) -> int:
@@ -225,7 +273,41 @@ class ArchiveParams:
         statistics.  The count is 1 or more, so a checkpoint cadence smaller
         than one pass still makes progress.
         """
-        return max(1, self.checkpoint_every // self.variations_per_pass)
+        return max(1, self._sized("checkpoint_every") // self.variations_per_pass)
+
+    def fitted(self, n_walkers: int) -> "ArchiveParams":
+        """These parameters with the sizable fields settled on a walker count.
+
+        ``n_walkers`` is what the engine measured that it holds.  It is taken
+        only where the parameters asked for it: a layer that named a count keeps
+        that count, because a stated shape is what the caller wanted and no
+        measurement overrides it.
+
+        The cadence follows the walkers.  It is set so that
+        ``passes_per_checkpoint`` holds at
+        ``DEVICE_PASSES_PER_CHECKPOINT`` whatever the walker count, which keeps
+        a sized run the same distance from the point where too many device
+        passes share one parent snapshot.  When a halt is asked for, the cadence
+        is then capped so that the budget holds a full ``gate_window`` of
+        checkpoints: a halt reads a trailing window, and a budget with fewer
+        checkpoints than that can never fire it.  The cap never takes the
+        cadence below one pass, which would report a cadence no engine keeps.
+
+        Returns these parameters unchanged when nothing asked to be sized.
+        """
+        if not self.needs_fitting:
+            return self
+
+        walkers = (int(n_walkers) if self.n_walkers == AUTO
+                   else int(self.n_walkers))
+        cadence = self.checkpoint_every
+        if cadence == AUTO:
+            pass_size = walkers * self.walk_steps
+            cadence = DEVICE_PASSES_PER_CHECKPOINT * pass_size
+            if self.converge and not self.force_full_run:
+                for_a_window = self.n_iters // max(1, self.gate_window)
+                cadence = max(pass_size, min(cadence, for_a_window))
+        return replace(self, n_walkers=walkers, checkpoint_every=int(cadence))
 
 
 @dataclass(frozen=True)

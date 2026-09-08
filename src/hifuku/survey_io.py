@@ -37,10 +37,16 @@ from hifuku.digest import cloud_digest, result_digest, run_digest
 from hifuku.framework import (
     Framework, _sha256, check_label, explain_mismatch)
 
-#: The only version :meth:`Survey.load` reads.  Versions 2 to 5 held one run
-#: under a chart and had no way to say which framework it belonged to, so a file
-#: written under them cannot be read as a framework and a set of runs.
-_SCHEMA_VERSION = 6
+#: The version :meth:`Survey.save` writes.  Versions 2 to 5 held one run under a
+#: chart and had no way to say which framework it belonged to, so a file written
+#: under them cannot be read as a framework and a set of runs.
+_SCHEMA_VERSION = 7
+
+#: The versions :meth:`Survey.load` reads.  Version 6 is version 7 without the
+#: two attributes that record the shape each gene ran at.  Nothing else about
+#: the layout differs, so such a file reads with those two reported as zero and
+#: does not have to be surveyed again to be opened.
+_READABLE_VERSIONS = (6, 7)
 _FIELD_TYPE = "survey"
 _STR_DTYPE = h5py.string_dtype(encoding="utf-8")
 
@@ -67,6 +73,8 @@ _INDEX_SCHEMA = {
     "halt_iter": pl.Int64,
     "n_iters": pl.Int64,
     "seed": pl.Int64,
+    "n_walkers": pl.Int64,
+    "checkpoint_every": pl.Int64,
     "cell": pl.Float64,
     "origin": pl.Float64,
     "device": pl.Utf8,
@@ -282,6 +290,13 @@ class SurveyRecord:
 
     ``cell`` and ``origin`` are read from the archive rather than stored beside
     it, so the record cannot disagree with the grid its niches are on.
+
+    ``n_walkers`` and ``checkpoint_every`` are the shape the engine ran this
+    gene at, which is not always the shape the batch named: an engine that sizes
+    itself to the device gives a wide alignment fewer walkers than a narrow one,
+    so two genes of one run may differ.  Neither is part of the task digest,
+    because neither changes what the survey asked.  Zero means a file written
+    before the shape was recorded.
     """
 
     gene: str
@@ -295,6 +310,8 @@ class SurveyRecord:
     model: str = ""
     n_iters: int = 0
     seed: int = 0
+    n_walkers: int = 0
+    checkpoint_every: int = 0
     device: str = "cpu"
     #: Elapsed seconds this gene took.
     wall_seconds: float = 0.0
@@ -963,20 +980,26 @@ class Survey:
             self.runs = sorted(self.runs + [run], key=lambda r: r.group_name)
             del f["index"]
             _write_index(f, self.runs, self.framework)
+            # The index is rewritten whole in the current layout, and the run
+            # just added records what an older one did not, so the file is
+            # stamped for what it now holds rather than for how it began.
+            f.attrs["schema_version"] = _SCHEMA_VERSION
 
     def index(self) -> pl.DataFrame:
         """One row per survey across every run.
 
         Columns: ``run``, ``label``, ``chart``, ``chart_label``, ``gene``, both
         digests, ``n_filled``, ``best_logL``, ``converged``, ``halt_iter``,
-        ``n_iters``, ``seed``, ``cell``, ``origin``, ``device`` and
-        ``wall_seconds``.
+        ``n_iters``, ``seed``, ``n_walkers``, ``checkpoint_every``, ``cell``,
+        ``origin``, ``device`` and ``wall_seconds``.
 
         This is how a reader tells two runs of one gene apart without opening a
         payload.  ``label`` and ``chart_label`` are the names a person selects
         by, and ``run`` and ``chart`` are the identities those names point at.
         ``cell`` is here so that a coarse sketch is recognizable at a glance
-        beside a fine survey of the same gene.
+        beside a fine survey of the same gene.  ``n_walkers`` is the shape the
+        engine ran each gene at, which on a device that sizes itself is a
+        property of the gene and the machine rather than of the batch.
 
         >>> index = survey.index()
         >>> index.filter(pl.col("label") == "pass1").sort("best_logL")
@@ -993,10 +1016,11 @@ class Survey:
         """
         with h5py.File(path, "r") as f:
             version = int(f.attrs.get("schema_version", 0))
-            if version != _SCHEMA_VERSION:
+            if version not in _READABLE_VERSIONS:
                 raise ValueError(
                     f"unsupported schema_version {version} in {path}; this "
-                    f"build reads version {_SCHEMA_VERSION}. Versions 2 to 5 "
+                    f"build reads versions {_READABLE_VERSIONS}. "
+                    "Versions 2 to 5 "
                     "held one run under a chart and recorded no framework, so "
                     "a file written under them has to be surveyed again")
             label = _s(f.attrs.get("label", ""))
@@ -1139,12 +1163,17 @@ class SurveyRun:
         with self.clock.span(f"survey/{task.chart}/{task.gene}") as span:
             result = run_survey(self.backend, self.context(task), self.params,
                                 monitor=monitor, task=task)
+        # The shape comes from the result rather than from ``self.params``,
+        # because an engine that sizes itself to the device settles the walker
+        # count and the cadence per gene.  The record says what ran.
+        shape = result.params if result.params is not None else self.params
         record = SurveyRecord(
             gene=task.gene, archive=result.archive, chart=task.chart,
             task_digest=task.digest, history=result.history,
             converged=result.converged, halt_iter=result.halt_iter,
             model=self.framework.model, n_iters=self.params.n_iters,
-            seed=self.params.seed, device=self.device,
+            seed=self.params.seed, n_walkers=int(shape.n_walkers),
+            checkpoint_every=int(shape.checkpoint_every), device=self.device,
             wall_seconds=span.wall, cpu_seconds=span.cpu,
             device_seconds=span.device)
         record.stamp_result()
@@ -1228,6 +1257,8 @@ def _write_run(runs, run) -> None:
         s.attrs["model"] = rec.model
         s.attrs["n_iters"] = int(rec.n_iters)
         s.attrs["seed"] = int(rec.seed)
+        s.attrs["n_walkers"] = int(rec.n_walkers)
+        s.attrs["checkpoint_every"] = int(rec.checkpoint_every)
         s.attrs["wall_seconds"] = float(rec.wall_seconds)
         s.attrs["cpu_seconds"] = float(rec.cpu_seconds)
         s.attrs["device_seconds"] = float(rec.device_seconds)
@@ -1288,6 +1319,9 @@ def _read_run(g, framework) -> Run:
             model=_s(s.attrs["model"]),
             n_iters=int(s.attrs["n_iters"]),
             seed=int(s.attrs["seed"]),
+            # Absent in a version 6 file, which recorded no shape.
+            n_walkers=int(s.attrs.get("n_walkers", 0)),
+            checkpoint_every=int(s.attrs.get("checkpoint_every", 0)),
             device=_s(s.attrs["device"]),
             wall_seconds=float(s.attrs["wall_seconds"]),
             cpu_seconds=float(s.attrs["cpu_seconds"]),
@@ -1314,7 +1348,8 @@ def _index_of(runs, framework) -> pl.DataFrame:
                          labels[rec.chart], rec.gene,
                          rec.task_digest, rec.result_digest,
                          arch.n_filled, arch.best_logL(), rec.converged,
-                         rec.halt_iter, rec.n_iters, rec.seed, rec.cell,
+                         rec.halt_iter, rec.n_iters, rec.seed,
+                         rec.n_walkers, rec.checkpoint_every, rec.cell,
                          rec.origin, rec.device, rec.wall_seconds))
     return pl.DataFrame(rows, schema=_INDEX_SCHEMA, orient="row")
 

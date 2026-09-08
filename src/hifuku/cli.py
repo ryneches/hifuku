@@ -341,7 +341,13 @@ def _cmd_survey(args):
         sys.exit(1)
 
     for task in run.tasks:
-        run.execute(task, monitor=None if args.progress else False)
+        record = run.execute(task, monitor=None if args.progress else False)
+        # The engine may have sized this gene to the device, so say what it ran
+        # at.  Two genes of one batch can differ, and a reader comparing their
+        # elite counts needs to know which shape produced each.
+        print(f"  {task.gene}: {record.n_walkers} walkers, checkpoint every "
+              f"{record.checkpoint_every}, {record.archive.n_filled} elites "
+              f"in {record.wall_seconds:.0f} s")
     finished = run.finish(author=args.author)
     try:
         if existing:
@@ -370,6 +376,19 @@ def _optional_float(text):
     return float(text)
 
 
+def _count_or_auto(text):
+    """Parse a count, or ``auto`` to leave the value to the engine.
+
+    An engine that can measure what it holds sizes such a value to the machine
+    and to the gene under survey.  A count given here is law, and a run that
+    cannot hold it is refused rather than quietly given a smaller one.
+    """
+    from hifuku.params import AUTO
+    if text.lower() == AUTO:
+        return AUTO
+    return int(text)
+
+
 def _add_parameter_flags(parser, classes=None) -> None:
     """Generate one flag per field of the parameter classes.
 
@@ -390,7 +409,8 @@ def _add_parameter_flags(parser, classes=None) -> None:
         classes = ((ArchiveParams, "survey parameters"),
                    (GpuParams, "device parameters"))
 
-    readers = {"int": int, "float": float, "float | None": _optional_float}
+    readers = {"int": int, "float": float, "float | None": _optional_float,
+               "int | str": _count_or_auto}
     for cls, group_name in classes:
         group = parser.add_argument_group(group_name)
         for f in dataclasses.fields(cls):

@@ -6,6 +6,7 @@ own parents and applies its own moves.
 
 The order of the loop carries the design.
 
+    ask the backend for the shape it holds
     seed the archive
     submit the first chunk
     at each checkpoint:
@@ -48,12 +49,18 @@ class ArchiveResult:
     first row that records the seeded archive.  The two rates are scale
     invariant.  See :func:`windowed_rates`.  They are NaN until a full window of
     checkpoints has run.
+
+    ``params`` is the shape the run actually had, which is not always the shape
+    the caller passed: a parameter left as ``"auto"`` is settled by the engine
+    against the memory it holds and the gene under survey.  A caller that
+    records what a survey cost records these rather than its own.
     """
 
     archive: object
     history: np.ndarray
     converged: bool = False
     halt_iter: int = -1
+    params: object = None
 
 
 def windowed_rates(cp_new, cp_gain, elite_range, gate_window, n_filled):
@@ -133,9 +140,13 @@ def run_survey(backend, ctx, params, *, monitor=None, task=None) -> ArchiveResul
     backend
         An object that obeys the :class:`~hifuku.backend.Backend` protocol.
     ctx : RunContext
-        The trees, alignment, model and chart geometry for this survey.
+        The trees, alignment, model and chart geometry for this survey.  It is
+        also what an engine sizes the run against.
     params : ArchiveParams
-        The resolved run parameters.
+        The resolved run parameters.  A field left as ``"auto"`` is settled by
+        ``backend.fit`` before anything reads a pass size from it, so the
+        driver's checkpoint accounting and the backend's launch geometry are
+        the same numbers.
     monitor : callable, None or False
         A checkpoint callback.  None selects the default reporter and False
         turns reporting off.  See :mod:`hifuku.monitor`.
@@ -148,6 +159,12 @@ def run_survey(backend, ctx, params, *, monitor=None, task=None) -> ArchiveResul
         The monitor names an unknown value, or a value this backend cannot
         serve.  The check runs before any survey work starts.
     """
+    # The engine settles any parameter left as "auto" before anything counts on
+    # it.  A walker count is bounded by the memory the machine has and by what
+    # the gene costs, and both are known only here, so the driver asks rather
+    # than assumes.  Every line below reads the answer.
+    params = backend.fit(ctx, params)
+
     per_checkpoint = params.passes_per_checkpoint * params.variations_per_pass
     n_checkpoints = max(1, params.n_iters // per_checkpoint)
 
@@ -241,4 +258,5 @@ def run_survey(backend, ctx, params, *, monitor=None, task=None) -> ArchiveResul
         history=np.array(history, dtype=np.float64),
         converged=converged,
         halt_iter=halt_iter,
+        params=params,
     )

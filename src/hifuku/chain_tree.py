@@ -43,6 +43,8 @@ from hifuku.constants import (
     _MIN_SPLIT_EDGE,
     _RESCALE_THRESHOLD,
     _SITE_L_FLOOR,
+    ARCHIVE_WALK_M,
+    DEVICE_MEMORY_HEADROOM,
 )
 from hifuku.substitution import EigenDecomp
 from hifuku.tree_io import HifukuTree
@@ -187,19 +189,93 @@ def chain_bytes_per_walker(n_leaves: int, n_patterns: int, n_states: int) -> int
     return partials + p_mat + per_node
 
 
+def state_dim(n_nodes: int) -> int:
+    """Length of the flat float32 state vector for a tree with ``n_nodes`` nodes.
+
+    The vector holds the parent, both children and the edge length of every
+    node. It is the form a tree takes in an archive niche and in a candidate
+    buffer, so it also fixes what those cost.
+    """
+    return 4 * n_nodes
+
+
+def archive_slot_bytes(n_leaves: int) -> int:
+    """Device memory one archive niche or one candidate takes.
+
+    A niche holds the flat tree state and the scalars beside it: the fitness,
+    the key, and the packed reduction scratch. A candidate holds the same state
+    and its own three scalars, the niche index, the fitness and the out-of-plane
+    residual. The two come to the same size, so one figure serves both.
+    """
+    return 4 * state_dim(2 * n_leaves - 1) + 16
+
+
+def init_staging_bytes(n_leaves: int, n_patterns: int, n_states: int) -> int:
+    """Host memory the initializer holds while it fills the device arrays.
+
+    :func:`init_chain_trees_2d` writes the partials to the device one walker at
+    a time. What it holds on the host is one walker's partials, one zeroed
+    buffer it fills the proposal scratch from, the tip partials both are built
+    over, and one transition-matrix set. The figure does not grow with the
+    walker count, which is what lets a survey be sized to the device.
+
+    On a device that shares the host's memory this is drawn from the same pool
+    as the device arrays. On a discrete card it is not.
+    """
+    n_nodes = 2 * n_leaves - 1
+    one_copy = n_nodes * n_states * n_patterns * 4
+    tips = n_leaves * n_states * n_patterns * 4
+    p_mat = n_nodes * n_states * n_states * 4
+    return 2 * one_copy + tips + p_mat
+
+
+def device_bytes_needed(n_leaves: int, n_patterns: int, n_states: int,
+                        n_walkers: int, walk_steps: int, n_niche: int,
+                        *, unified: bool = False) -> int:
+    """Device memory a survey of this shape allocates.
+
+    Three costs, of different kinds. The niche allocation is fixed: it holds one
+    flat tree state per niche whatever the walker count, and at the default cell
+    and extent over a few thousand taxa it reaches several gibibytes. Seeding
+    the archive builds a second chain set over the seed trees, which is one more
+    walker alive beside the rest. The walkers themselves are the variable cost,
+    each carrying its Felsenstein partials and ``walk_steps`` candidate slots.
+    ``unified`` adds what the initializer holds on the host, which counts
+    against the same pool on a device that shares the host's memory. See
+    :func:`init_staging_bytes`.
+
+    The total is the named allocations and nothing else. Measured against a run
+    on an NVIDIA GB10 it is 2% below what the device actually gives out, which
+    ``DEVICE_MEMORY_HEADROOM`` covers along with the CUDA context and the
+    allocator's own rounding.
+    """
+    slot = archive_slot_bytes(n_leaves)
+    one_walker = chain_bytes_per_walker(n_leaves, n_patterns, n_states)
+    per_walker = one_walker + walk_steps * slot
+    staging = (init_staging_bytes(n_leaves, n_patterns, n_states)
+               if unified else 0)
+    return n_niche * slot + one_walker + n_walkers * per_walker + staging
+
+
 def max_supported_leaf_count(free_bytes: int, n_walkers: int, n_patterns: int,
-                             n_states: int, headroom: float = 0.8) -> int:
+                             n_states: int,
+                             headroom: float = DEVICE_MEMORY_HEADROOM,
+                             *, n_niche: int = 0, walk_steps: int = 1,
+                             unified: bool = False) -> int:
     """Largest leaf count that fits in *free_bytes* of device memory.
 
-    The cost of a walker grows with the leaf count, so this inverts
-    :func:`chain_bytes_per_walker`. ``headroom`` leaves room for the archive and
-    the candidate buffers, which do not grow with the tree.
+    The cost of a run grows with the leaf count, so this inverts
+    :func:`device_bytes_needed`. ``n_niche`` at its default of zero leaves the
+    archive out and counts the walkers alone, which answers the question a
+    caller asks when it wants the taxon count a walker budget admits.
     """
-    budget = int(free_bytes * headroom) // max(1, n_walkers)
+    budget = int(free_bytes * headroom)
     lo, hi = 4, 1 << 22
     while lo < hi:
         mid = (lo + hi + 1) // 2
-        if chain_bytes_per_walker(mid, n_patterns, n_states) <= budget:
+        need = device_bytes_needed(mid, n_patterns, n_states, n_walkers,
+                                   walk_steps, n_niche, unified=unified)
+        if need <= budget:
             lo = mid
         else:
             hi = mid - 1
@@ -207,13 +283,19 @@ def max_supported_leaf_count(free_bytes: int, n_walkers: int, n_patterns: int,
 
 
 def require_supported_leaf_count(n_leaves: int, free_bytes: int, n_walkers: int,
-                                 n_patterns: int, n_states: int) -> None:
+                                 n_patterns: int, n_states: int,
+                                 *, n_niche: int = 0, walk_steps: int = 1,
+                                 unified: bool = False) -> None:
     """
     Check that the device holds this many walkers over a tree of this size.
 
     The limit is the memory of the device the survey runs on. Nothing in the
     kernels fixes a leaf count, because every per-walker buffer is allocated
     with the tree.
+
+    This is the path a caller reaches by naming a walker count. A caller that
+    leaves the count to the device calls :func:`fit_walker_count` instead, which
+    answers with a count rather than a refusal.
 
     Parameters
     ----------
@@ -223,6 +305,12 @@ def require_supported_leaf_count(n_leaves: int, free_bytes: int, n_walkers: int,
         Free device memory at the time of the call.
     n_walkers, n_patterns, n_states : int
         Shape of the run, which sets what one walker costs.
+    n_niche, walk_steps : int
+        Niches in the device allocation and moves each walker makes per pass.
+        Zero niches counts the walkers alone.
+    unified : bool
+        True when the device shares the host's memory, so that what the
+        initializer stages on the host counts against the same pool.
 
     Raises
     ------
@@ -230,12 +318,20 @@ def require_supported_leaf_count(n_leaves: int, free_bytes: int, n_walkers: int,
         If the run does not fit, with the leaf count and the walker count that
         would.
     """
-    need = chain_bytes_per_walker(n_leaves, n_patterns, n_states) * n_walkers
-    if need <= int(free_bytes * 0.8):
+    need = device_bytes_needed(n_leaves, n_patterns, n_states, n_walkers,
+                               walk_steps, n_niche, unified=unified)
+    budget = int(free_bytes * DEVICE_MEMORY_HEADROOM)
+    if need <= budget:
         return
-    fits = max_supported_leaf_count(free_bytes, n_walkers, n_patterns, n_states)
-    per = chain_bytes_per_walker(n_leaves, n_patterns, n_states)
-    walkers_that_fit = max(1, int(free_bytes * 0.8) // max(1, per))
+    fits = max_supported_leaf_count(free_bytes, n_walkers, n_patterns, n_states,
+                                    n_niche=n_niche, walk_steps=walk_steps,
+                                    unified=unified)
+    one_walker = chain_bytes_per_walker(n_leaves, n_patterns, n_states)
+    fixed = n_niche * archive_slot_bytes(n_leaves) + one_walker
+    if unified:
+        fixed += init_staging_bytes(n_leaves, n_patterns, n_states)
+    per = one_walker + walk_steps * archive_slot_bytes(n_leaves)
+    walkers_that_fit = max(1, (budget - fixed) // max(1, per))
     raise ValueError(
         f"this run needs {need / 2**30:.1f} GiB of device memory and the device "
         f"has {free_bytes / 2**30:.1f} GiB free. The run is {n_walkers} walkers "
@@ -243,6 +339,72 @@ def require_supported_leaf_count(n_leaves: int, free_bytes: int, n_walkers: int,
         f"{fits} taxa at that walker count, or {walkers_that_fit} walkers at "
         f"this taxon count. Lower n_walkers, use fewer taxa, or run the survey "
         f"on the host engine with device='cpu'.")
+
+
+def fit_walker_count(free_bytes: int, n_leaves: int, n_patterns: int,
+                     n_states: int, *, n_niche: int, walk_steps: int = 1,
+                     ceiling: int = ARCHIVE_WALK_M,
+                     headroom: float = DEVICE_MEMORY_HEADROOM,
+                     unified: bool = False) -> int:
+    """Walkers this device holds for a gene of this shape.
+
+    The costs that no walker count reduces are subtracted first: the niche
+    allocation, and on a device that shares the host's memory what the
+    initializer stages there. What is left divides by the cost of one walker.
+
+    The result never exceeds ``ceiling``, the tuned walker count. A device with
+    room for more still runs the tuned count, so a gene that already fits keeps
+    the shape it has always run at and its results stay comparable with earlier
+    surveys. The fit only ever scales down.
+
+    Parameters
+    ----------
+    free_bytes : int
+        Free device memory at the time of the call.
+    n_leaves, n_patterns, n_states : int
+        Shape of the gene under survey.
+    n_niche : int
+        Niches in the device allocation, from the cell size and the extent.
+    walk_steps : int
+        Moves each walker makes per pass. Each move holds a candidate slot.
+    ceiling : int
+        Largest count to return.
+    headroom : float
+        Fraction of free memory the run may allocate.
+    unified : bool
+        True when the device shares the host's memory.
+
+    Raises
+    ------
+    ValueError
+        If the device holds neither the niche allocation nor one walker beside
+        it, naming both costs so that a caller can see which one to lower.
+    """
+    budget = int(free_bytes * headroom)
+    slot = archive_slot_bytes(n_leaves)
+    staging = (init_staging_bytes(n_leaves, n_patterns, n_states)
+               if unified else 0)
+    one_walker = chain_bytes_per_walker(n_leaves, n_patterns, n_states)
+    # The niche allocation, the host staging, and the chain set that seeding
+    # builds over the seed trees: none of the three falls as walkers are dropped.
+    fixed = n_niche * slot + staging + one_walker
+    per_walker = one_walker + walk_steps * slot
+
+    if fixed + per_walker > budget:
+        shared = (" The device shares the host's memory, so the buffers the "
+                  f"initializer stages there, {staging / 2**30:.1f} GiB, come "
+                  "out of the same pool." if unified else "")
+        raise ValueError(
+            f"this run does not fit on a device with "
+            f"{free_bytes / 2**30:.1f} GiB free, at any walker count. Over "
+            f"{n_leaves} taxa at {n_patterns} patterns the fixed costs need "
+            f"{fixed / 2**30:.1f} GiB and one walker needs a further "
+            f"{per_walker / 2**30:.1f} GiB, against a budget of "
+            f"{budget / 2**30:.1f} GiB.{shared} Raise cell or lower extent to "
+            f"shrink the niche allocation, use fewer taxa, or run the survey "
+            f"on the host engine with device='cpu'.")
+
+    return max(1, min(ceiling, (budget - fixed) // per_walker))
 
 
 def _patristic(parent: np.ndarray, edge_len: np.ndarray, i: int, j: int) -> float:
@@ -1226,23 +1388,55 @@ def init_chain_trees_2d(
         for i in range(n_leaves):
             tip_partials[i] = raw_tip[aln_row[tree0.names[i]]]
 
-        # P_mat and initial partials: computed per-chain so each chain has
-        # the correct logL for its starting topology and edge lengths.
-        h_partials = np.empty((M, n_nodes, n_states, n_patterns), dtype=np.float32)
-        h_P_mat = np.empty((M, n_nodes, n_states, n_states), dtype=np.float32)
+        # The partials are the largest thing a survey allocates: one float32
+        # per node, state and pattern, and a walker holds them twice.  They are
+        # written to the device a walker at a time rather than assembled for
+        # every walker on the host and copied afterward, because the assembled
+        # form is a second copy of the whole population.  On a device that
+        # shares the host's memory that copy comes from the same pool as the
+        # device arrays, so a survey sized to what the device holds would run
+        # out of memory before it finished starting.  What the host holds here
+        # is one walker's worth, whatever M is.
+        #
+        # Walkers are grouped by the tree they start from.  ``prepare`` seeds M
+        # walkers by repeating a short list of seed trees, usually one, and
+        # walkers that start from the same tree have the same partials, the
+        # same transition matrices and the same likelihood.  Grouping computes
+        # each distinct seed once instead of once per walker.
+        d_partials = cuda.device_array((M, n_nodes, n_states, n_patterns),
+                                       dtype=np.float32)
+        d_P_mat = cuda.device_array((M, n_nodes, n_states, n_states),
+                                    dtype=np.float32)
+        d_scratch = cuda.device_array((M, n_nodes, n_states, n_patterns),
+                                      dtype=np.float32)
         h_log_scale = np.empty((M, n_patterns), dtype=np.float64)
         h_log_L = np.empty(M, dtype=np.float64)
-        for m in range(M):
-            P_mat_m = _build_P_mat_chain(h_edge_len[m], n_nodes, model)
+
+        # The walk writes a full Felsenstein into the proposal scratch before it
+        # reads any of it, but it starts empty so that a partially written pass
+        # cannot be read as a stale one.  One zeroed walker fills every slot.
+        empty_walker = np.zeros((n_nodes, n_states, n_patterns),
+                                dtype=np.float32)
+        weights = alignment.weights.astype(np.float64)
+
+        by_seed: dict[int, list[int]] = {}
+        for m, tree in enumerate(trees):
+            by_seed.setdefault(id(tree), []).append(m)
+
+        for slots in by_seed.values():
+            first = slots[0]
+            P_mat_m = _build_P_mat_chain(h_edge_len[first], n_nodes, model)
             partials_m, log_scale_m, log_L_m = _init_partials(
-                tip_partials, P_mat_m, h_node_order[m],
-                model.freqs, alignment.weights.astype(np.float64),
+                tip_partials, P_mat_m, h_node_order[first],
+                model.freqs, weights,
             )
-            h_partials[m] = partials_m
-            h_P_mat[m] = P_mat_m
-            h_log_scale[m] = log_scale_m
-            h_log_L[m] = log_L_m
-        h_scratch = np.zeros((M, n_nodes, n_states, n_patterns), dtype=np.float32)
+            for m in slots:
+                d_partials[m].copy_to_device(partials_m)
+                d_P_mat[m].copy_to_device(P_mat_m)
+                d_scratch[m].copy_to_device(empty_walker)
+                h_log_scale[m] = log_scale_m
+                h_log_L[m] = log_L_m
+
         h_scratch_log_scale = np.zeros((M, n_patterns), dtype=np.float64)
         h_proposal_log_L = np.zeros(M, dtype=np.float64)
         h_save_parent = np.empty((M, n_nodes), dtype=np.int32)
@@ -1254,11 +1448,11 @@ def init_chain_trees_2d(
         fels_kwargs = dict(
             n_states=n_states,
             n_patterns=n_patterns,
-            partials=cuda.to_device(h_partials),
-            P_mat=cuda.to_device(h_P_mat),
+            partials=d_partials,
+            P_mat=d_P_mat,
             log_scale=cuda.to_device(h_log_scale),
             log_L=cuda.to_device(h_log_L),
-            scratch=cuda.to_device(h_scratch),
+            scratch=d_scratch,
             scratch_log_scale=cuda.to_device(h_scratch_log_scale),
             proposal_log_L=cuda.to_device(h_proposal_log_L),
             save_parent=cuda.to_device(h_save_parent),

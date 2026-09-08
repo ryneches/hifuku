@@ -92,18 +92,125 @@ def test_cuda_capabilities_name_the_device():
     assert isinstance(caps.unified_memory, bool)
 
 
-def test_cuda_defaults_ask_for_many_walkers():
-    from hifuku.constants import ARCHIVE_WALK_K, ARCHIVE_WALK_M
+def test_cuda_defaults_leave_the_walker_count_to_the_device():
+    """What one walker costs runs with the gene, so no one count suits a batch."""
+    from hifuku.constants import ARCHIVE_WALK_K
+    from hifuku.params import AUTO
     defaults = _backend().caps.defaults
-    assert defaults["n_walkers"] == ARCHIVE_WALK_M
+    assert defaults["n_walkers"] == AUTO
+    assert defaults["checkpoint_every"] == AUTO
     assert defaults["walk_steps"] == ARCHIVE_WALK_K
 
 
-def test_the_default_cadence_is_eight_passes_per_checkpoint():
-    """4096 variations over 512 walkers gives eight passes between checkpoints."""
+def test_the_fitted_cadence_is_eight_passes_per_checkpoint():
+    """Eight passes between checkpoints, whatever the device turns out to hold."""
     from hifuku.params import ArchiveParams
     p = ArchiveParams.resolve(_backend().caps.defaults)
-    assert p.passes_per_checkpoint == 8
+    for walkers in (17, 161, 512):
+        assert p.fitted(walkers).passes_per_checkpoint == 8
+
+
+def test_the_tuned_walker_count_reproduces_the_tuned_cadence():
+    """A gene that fits keeps the shape the constants describe."""
+    from hifuku.constants import ARCHIVE_CHECKPOINT_EVERY, ARCHIVE_WALK_M
+    from hifuku.params import ArchiveParams
+    p = ArchiveParams.resolve(_backend().caps.defaults).fitted(ARCHIVE_WALK_M)
+    assert p.n_walkers == ARCHIVE_WALK_M
+    assert p.checkpoint_every == ARCHIVE_CHECKPOINT_EVERY
+
+
+# ---- the device sizes the run to itself ------------------------------------
+
+def test_the_fit_answers_with_a_count(ctx):
+    """A small gene on a real device: the fit reaches the tuned ceiling."""
+    from hifuku.constants import ARCHIVE_WALK_M
+    from hifuku.params import ArchiveParams
+    backend = _backend()
+    fitted = backend.fit(ctx, ArchiveParams.resolve(backend.caps.defaults))
+    assert not fitted.needs_fitting
+    assert fitted.n_walkers == ARCHIVE_WALK_M
+
+
+def test_the_fit_leaves_a_stated_count_alone(ctx):
+    """Explicit is law: a count the caller named is not measured away."""
+    from hifuku.params import ArchiveParams
+    backend = _backend()
+    stated = ArchiveParams.resolve(backend.caps.defaults, {"n_walkers": 7})
+    assert backend.fit(ctx, stated).n_walkers == 7
+
+
+def test_a_taxon_count_the_device_cannot_hold_is_refused(ctx):
+    """A gene too large for the device at any shape is named, not fitted."""
+    from hifuku.chain_tree import fit_walker_count
+    with pytest.raises(ValueError, match="niche allocation"):
+        fit_walker_count(1 << 30, 200000, 5000, 20, n_niche=400 * 400)
+
+
+def test_preparing_an_unsized_run_is_refused(ctx):
+    """The shape must be settled before anything is allocated against it."""
+    from hifuku.params import ArchiveParams
+    backend = _backend()
+    unsized = ArchiveParams.resolve(backend.caps.defaults)
+    with pytest.raises(ValueError, match="backend.fit"):
+        backend.prepare(ctx, unsized)
+
+
+# ---- reading the archive back ----------------------------------------------
+#
+# The device archive holds one flat tree per niche over the whole allocation,
+# which at the default cell and extent over a few thousand taxa is several
+# gibibytes.  A survey occupies a small part of it.  Copying the whole thing to
+# read the occupied part costs that much again, and on a device that shares the
+# host's memory it comes from the pool the run is already filling.  A ``trees``
+# monitor would pay it at every checkpoint.
+
+
+class _RecordingState:
+    """A device state array that records which rows were asked for."""
+
+    def __init__(self, rows):
+        self._rows = np.asarray(rows, dtype=np.float32)
+        self.asked = []
+
+    def __getitem__(self, flat):
+        self.asked.append(int(flat))
+        return _RecordingRow(self._rows[flat])
+
+    def copy_to_host(self):
+        self.asked.append("all")
+        return self._rows.copy()
+
+
+class _RecordingRow:
+    def __init__(self, row):
+        self._row = row
+
+    def copy_to_host(self):
+        return self._row.copy()
+
+
+def test_only_the_occupied_rows_are_read_back():
+    from hifuku.gpu_backend import _each_state
+    state = _RecordingState(np.arange(40 * 6, dtype=np.float32).reshape(40, 6))
+    got = list(_each_state(state, [3, 17, 31]))
+    assert [flat for flat, _row in got] == [3, 17, 31]
+    assert state.asked == [3, 17, 31]
+    assert "all" not in state.asked
+
+
+def test_the_rows_read_back_are_the_rows_asked_for():
+    from hifuku.gpu_backend import _each_state
+    rows = np.arange(40 * 6, dtype=np.float32).reshape(40, 6)
+    state = _RecordingState(rows)
+    for flat, row in _each_state(state, [3, 17, 31]):
+        assert np.array_equal(row, rows[flat])
+
+
+def test_reading_nothing_back_touches_nothing():
+    from hifuku.gpu_backend import _each_state
+    state = _RecordingState(np.zeros((40, 6), dtype=np.float32))
+    assert list(_each_state(state, [])) == []
+    assert state.asked == []
 
 
 def test_submit_batch_does_not_synchronize_the_device(ctx, monkeypatch):

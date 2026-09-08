@@ -83,16 +83,22 @@ def backend(request):
     return _make_backend(request.param)
 
 
-def _params(backend, **kw):
+def _params(backend, ctx, **kw):
+    """Resolved parameters, then sized by the engine as the driver sizes them.
+
+    A backend that leaves its walker count to the device answers with a number
+    only once it has a gene to measure against, so a test that drives the
+    protocol by hand asks in the same order the driver does.
+    """
     base = dict(cell=0.125, n_iters=4096, seed=0, logl_margin=15.0,
                 checkpoint_every=512, converge=False)
     base.update(kw)
-    return ArchiveParams.resolve(backend.caps.defaults, base)
+    return backend.fit(ctx, ArchiveParams.resolve(backend.caps.defaults, base))
 
 
 def _started(backend, ctx, **kw):
     """A handle with the archive seeded and one batch placed."""
-    handle = backend.prepare(ctx, _params(backend, **kw))
+    handle = backend.prepare(ctx, _params(backend, ctx, **kw))
     backend.seed(handle)
     backend.sync()
     backend.submit_batch(handle, backend.read_keys(handle, 0), 512,
@@ -124,12 +130,12 @@ def test_capability_defaults_name_real_parameters(backend):
 
 
 def test_prepare_runs_no_survey_work(backend, ctx):
-    handle = backend.prepare(ctx, _params(backend))
+    handle = backend.prepare(ctx, _params(backend, ctx))
     assert backend.read_stats(handle).n_keys == 0
 
 
 def test_seed_fills_at_least_one_niche(backend, ctx):
-    handle = backend.prepare(ctx, _params(backend))
+    handle = backend.prepare(ctx, _params(backend, ctx))
     backend.seed(handle)
     backend.sync()
     stats = backend.read_stats(handle)
@@ -138,7 +144,7 @@ def test_seed_fills_at_least_one_niche(backend, ctx):
 
 
 def test_submit_batch_makes_progress(backend, ctx):
-    handle = backend.prepare(ctx, _params(backend))
+    handle = backend.prepare(ctx, _params(backend, ctx))
     backend.seed(handle)
     backend.sync()
     before = backend.read_stats(handle).n_keys
@@ -153,7 +159,7 @@ def test_submit_batch_does_not_synchronize(backend, ctx, monkeypatch):
 
     A submit that waits would give that ordering away.
     """
-    handle = backend.prepare(ctx, _params(backend))
+    handle = backend.prepare(ctx, _params(backend, ctx))
     backend.seed(handle)
     backend.sync()
     calls = []
@@ -256,7 +262,7 @@ def test_finalize_returns_the_archive(backend, ctx):
 
 
 def test_the_floor_admits_nothing_new(backend, ctx):
-    handle = backend.prepare(ctx, _params(backend))
+    handle = backend.prepare(ctx, _params(backend, ctx))
     backend.seed(handle)
     backend.sync()
     before = backend.read_stats(handle).n_keys
@@ -268,7 +274,7 @@ def test_the_floor_admits_nothing_new(backend, ctx):
 # ---- the driver over each backend ------------------------------------------
 
 def test_the_driver_runs_the_backend_end_to_end(backend, ctx):
-    result = run_survey(backend, ctx, _params(backend), monitor=False)
+    result = run_survey(backend, ctx, _params(backend, ctx), monitor=False)
     assert isinstance(result, ArchiveResult)
     assert result.archive.n_filled > 0
     assert result.history.shape[1] == 5
@@ -277,7 +283,7 @@ def test_the_driver_runs_the_backend_end_to_end(backend, ctx):
 
 def test_a_monitor_sees_every_checkpoint(backend, ctx):
     seen = []
-    run_survey(backend, ctx, _params(backend, n_iters=2048),
+    run_survey(backend, ctx, _params(backend, ctx, n_iters=2048),
                monitor=lambda iters, n_filled: seen.append((iters, n_filled)))
     assert seen
     assert [i for i, _ in seen] == sorted(i for i, _ in seen)
@@ -286,7 +292,7 @@ def test_a_monitor_sees_every_checkpoint(backend, ctx):
 
 def test_an_unknown_monitor_name_raises_on_every_backend(backend, ctx):
     with pytest.raises(ValueError, match="nope"):
-        run_survey(backend, ctx, _params(backend), monitor=lambda nope: None)
+        run_survey(backend, ctx, _params(backend, ctx), monitor=lambda nope: None)
 
 
 # ---- reproducibility -------------------------------------------------------
@@ -315,7 +321,7 @@ def test_the_same_seed_gives_the_same_archive(backend, ctx):
     def run():
         fresh = type(backend)()
         result = run_survey(fresh, ctx,
-                            _params(fresh, cell=0.08, logl_margin=40.0,
+                            _params(fresh, ctx, cell=0.08, logl_margin=40.0,
                                     n_iters=20000), monitor=False)
         return _archive_digest(result.archive)
 

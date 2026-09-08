@@ -303,5 +303,100 @@ def test_the_schema_version_is_written(tmp_path, two_run_survey):
         assert bool(f.attrs["self_contained"]) is True
 
 
+class TestTheFileRecordsTheShapeEachGeneRanAt:
+    """A survey that sizes itself to the device runs each gene at its own shape.
+
+    The walker count and the checkpoint cadence are not part of what a batch
+    asked, so they do not enter the task digest.  They are part of what the
+    machine did, so a file that holds a survey says what they were.
+    """
+
+    def test_the_index_names_the_shape(self, framework):
+        from tests.conftest import make_record, make_run
+        survey = Survey(framework=framework, runs=[make_run(
+            framework, "sized",
+            [make_record(framework, "gA", n_walkers=161,
+                         checkpoint_every=1288)])])
+        row = survey.index().row(0, named=True)
+        assert row["n_walkers"] == 161
+        assert row["checkpoint_every"] == 1288
+
+    def test_the_shape_survives_a_round_trip(self, tmp_path, framework):
+        from tests.conftest import make_record, make_run
+        path = tmp_path / "s.h5"
+        Survey(framework=framework, runs=[make_run(
+            framework, "sized",
+            [make_record(framework, "gA", n_walkers=161,
+                         checkpoint_every=1288)])]).save(path)
+        record = Survey.load(path).runs[0].surveys[0]
+        assert record.n_walkers == 161
+        assert record.checkpoint_every == 1288
+
+    def test_two_genes_of_one_run_may_have_different_shapes(self, tmp_path,
+                                                            framework):
+        """A wide alignment fits fewer walkers than a narrow one on one device."""
+        from tests.conftest import make_record, make_run
+        path = tmp_path / "s.h5"
+        Survey(framework=framework, runs=[make_run(framework, "sized", [
+            make_record(framework, "gA", task="a" * 64, n_walkers=161),
+            make_record(framework, "gB", task="b" * 64, n_walkers=512),
+        ])]).save(path)
+        index = Survey.load(path).index().sort("gene")
+        assert list(index["n_walkers"]) == [161, 512]
+
+
+class TestAFileFromBeforeTheShapeWasRecorded:
+    """Version 6 is version 7 without the two shape fields.
+
+    Nothing else about the layout moved, so such a file still reads.  The two
+    fields report zero, which is how a reader tells "ran at a shape nobody
+    wrote down" from any real walker count.
+    """
+
+    def _as_version_six(self, path):
+        """Strip a saved file back to what the previous build would have written."""
+        with h5py.File(path, "a") as f:
+            f.attrs["schema_version"] = 6
+            for run in f["runs"].values():
+                for survey in run["surveys"].values():
+                    del survey.attrs["n_walkers"]
+                    del survey.attrs["checkpoint_every"]
+
+    def test_it_still_loads(self, tmp_path, two_run_survey):
+        path = tmp_path / "s.h5"
+        two_run_survey.save(path)
+        self._as_version_six(path)
+        assert len(Survey.load(path).runs) == 2
+
+    def test_the_unrecorded_shape_reads_as_zero(self, tmp_path, two_run_survey):
+        path = tmp_path / "s.h5"
+        two_run_survey.save(path)
+        self._as_version_six(path)
+        record = Survey.load(path).runs[0].surveys[0]
+        assert record.n_walkers == 0
+        assert record.checkpoint_every == 0
+
+    def test_the_elites_are_unaffected(self, tmp_path, two_run_survey):
+        path = tmp_path / "s.h5"
+        two_run_survey.save(path)
+        self._as_version_six(path)
+        before = two_run_survey.runs[0].surveys[0].archive
+        after = Survey.load(path).runs[0].surveys[0].archive
+        assert sorted(after.keys) == sorted(before.keys)
+        assert after.best_logL() == before.best_logL()
+
+    def test_appending_a_run_stamps_the_file_for_what_it_now_holds(
+            self, tmp_path, two_run_survey, extra_run):
+        """The index is rewritten whole, so the stamp must not stay behind."""
+        path = tmp_path / "s.h5"
+        two_run_survey.save(path)
+        self._as_version_six(path)
+        survey = Survey.load(path)
+        survey.append_run(path, extra_run)
+        with h5py.File(path, "r") as f:
+            assert int(f.attrs["schema_version"]) == _SCHEMA_VERSION
+        assert len(Survey.load(path).runs) == 3
+
+
 def _bytes(value):
     return value.encode() if isinstance(value, str) else value

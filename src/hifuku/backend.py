@@ -125,6 +125,26 @@ class Backend(Protocol):
 
     caps: Capabilities
 
+    def fit(self, ctx: RunContext, params):
+        """Settle any parameter left to the engine, and return the parameters.
+
+        The driver calls this before it allocates anything or counts a
+        checkpoint, so the shape it plans against and the shape the backend
+        launches are the same numbers.
+
+        A backend that can measure what it holds asks for ``"auto"`` in its
+        capability defaults and answers here, sizing the run to the memory of
+        the machine and to the gene in ``ctx``.  A backend that cannot returns
+        the parameters unchanged.  Either way the returned parameters must have
+        nothing left as ``"auto"``.
+
+        A parameter a layer named as a number is not fitted.  Only the fields
+        the caller left open may be set here, which is what
+        ``ArchiveParams.fitted`` enforces.
+
+        Raise ``ValueError`` when the run does not fit at any shape.
+        """
+
     def prepare(self, ctx: RunContext, params) -> Any:
         """Allocate the run and return its handle.  This does no survey work."""
 

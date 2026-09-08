@@ -4,7 +4,7 @@ import dataclasses
 import pytest
 
 from hifuku import constants
-from hifuku.params import UNSET, ArchiveParams, GpuParams
+from hifuku.params import AUTO, UNSET, ArchiveParams, GpuParams
 
 
 def test_defaults_come_from_constants():
@@ -136,4 +136,115 @@ def test_every_field_is_a_plain_data_field():
     """
     for f in dataclasses.fields(ArchiveParams):
         assert not f.name.startswith("_")
-        assert f.type in ("float", "int", "bool", "float | None")
+        assert f.type in ("float", "int", "bool", "float | None", "int | str")
+
+
+class TestASurveySizesItselfToTheDevice:
+    """``n_walkers`` and ``checkpoint_every`` may be left to the engine.
+
+    A backend that can measure what it holds writes ``"auto"`` into its capability
+    defaults, and the driver asks it for a count before the run starts.  Until
+    then the parameters carry the word rather than a number, so anything that
+    reads a pass size from unfitted parameters is a mistake the object reports.
+    """
+
+    def test_auto_survives_resolve(self):
+        p = ArchiveParams.resolve({"n_walkers": "auto",
+                                   "checkpoint_every": "auto"})
+        assert p.n_walkers == AUTO
+        assert p.checkpoint_every == AUTO
+
+    def test_the_word_is_read_whatever_its_case(self):
+        assert ArchiveParams.resolve({"n_walkers": "AUTO"}).n_walkers == AUTO
+
+    def test_an_explicit_count_wins_over_the_backend_default(self):
+        """A plan file that names a count is law; the engine does not fit it."""
+        p = ArchiveParams.resolve({"n_walkers": "auto"}, {"n_walkers": 512})
+        assert p.n_walkers == 512
+        assert not p.needs_fitting
+
+    def test_a_word_that_is_not_auto_is_refused(self):
+        with pytest.raises(ValueError, match="n_walkers"):
+            ArchiveParams.resolve({"n_walkers": "many"})
+
+    def test_unfitted_parameters_need_fitting(self):
+        assert ArchiveParams.resolve({"n_walkers": "auto"}).needs_fitting
+        assert ArchiveParams.resolve({"checkpoint_every": "auto"}).needs_fitting
+        assert not ArchiveParams().needs_fitting
+
+    def test_a_pass_size_read_before_the_fit_is_refused(self):
+        """Reading a shape that has not been decided would be a silent wrong answer."""
+        p = ArchiveParams.resolve({"n_walkers": "auto"})
+        with pytest.raises(ValueError, match="n_walkers"):
+            p.variations_per_pass
+
+    def test_a_cadence_read_before_the_fit_is_refused(self):
+        p = ArchiveParams.resolve({"checkpoint_every": "auto"})
+        with pytest.raises(ValueError, match="checkpoint_every"):
+            p.passes_per_checkpoint
+
+
+class TestTheCadenceFollowsTheWalkerCount:
+
+    def _auto(self, **kw):
+        return ArchiveParams.resolve(
+            {"n_walkers": "auto", "checkpoint_every": "auto"}, kw)
+
+    def test_fitting_replaces_both_words_with_numbers(self):
+        p = self._auto().fitted(161)
+        assert p.n_walkers == 161
+        assert isinstance(p.checkpoint_every, int)
+        assert not p.needs_fitting
+
+    def test_the_cadence_holds_the_passes_per_checkpoint(self):
+        """A fitted run keeps clear of the stale-parent limit at any size."""
+        for walkers in (1, 7, 161, 512):
+            p = self._auto().fitted(walkers)
+            assert p.passes_per_checkpoint == constants.DEVICE_PASSES_PER_CHECKPOINT
+
+    def test_the_tuned_count_reproduces_the_tuned_cadence(self):
+        """Fitting a gene that fits gives it exactly the shape it always had."""
+        p = self._auto().fitted(constants.ARCHIVE_WALK_M)
+        assert p.checkpoint_every == constants.ARCHIVE_CHECKPOINT_EVERY
+
+    def test_a_budget_too_short_to_halt_gets_a_finer_cadence(self):
+        """A halt reads a trailing window, so the budget must hold one.
+
+        At 20000 variations the tuned cadence of 4096 gives four checkpoints
+        against a window of ten, and the survey cannot halt on saturation.
+        """
+        p = self._auto(n_iters=20000).fitted(512)
+        assert p.checkpoint_every < constants.ARCHIVE_CHECKPOINT_EVERY
+        assert p.n_iters // p.checkpoint_every >= p.gate_window
+
+    def test_a_long_budget_keeps_the_walker_cadence(self):
+        p = self._auto(n_iters=500000).fitted(161)
+        assert p.checkpoint_every == 161 * constants.DEVICE_PASSES_PER_CHECKPOINT
+
+    def test_the_cadence_never_falls_below_one_pass(self):
+        """A checkpoint shorter than a pass would report a cadence it never keeps."""
+        p = self._auto(n_iters=10).fitted(512)
+        assert p.checkpoint_every >= p.variations_per_pass
+        assert p.passes_per_checkpoint >= 1
+
+    def test_a_full_run_keeps_the_walker_cadence(self):
+        """Without a halt there is no window to fit, so only the walkers count."""
+        p = self._auto(n_iters=20000, force_full_run=True).fitted(512)
+        assert p.checkpoint_every == constants.ARCHIVE_CHECKPOINT_EVERY
+
+    def test_an_explicit_cadence_is_left_alone(self):
+        """Explicit is law: fitting the walkers does not overwrite a stated cadence."""
+        p = ArchiveParams.resolve({"n_walkers": "auto"},
+                                  {"checkpoint_every": 999}).fitted(161)
+        assert p.checkpoint_every == 999
+        assert p.n_walkers == 161
+
+    def test_an_explicit_walker_count_is_left_alone(self):
+        p = ArchiveParams.resolve({"checkpoint_every": "auto"},
+                                  {"n_walkers": 64}).fitted(161)
+        assert p.n_walkers == 64
+        assert p.checkpoint_every == 64 * constants.DEVICE_PASSES_PER_CHECKPOINT
+
+    def test_fitting_settled_parameters_changes_nothing(self):
+        p = ArchiveParams()
+        assert p.fitted(161) == p
