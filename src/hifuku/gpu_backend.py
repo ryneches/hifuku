@@ -16,7 +16,7 @@ values, so a checkpoint costs one synchronize and a few bytes.
 from __future__ import annotations
 
 import warnings
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 import numpy as np
@@ -25,6 +25,7 @@ from numba import cuda
 from hifuku.archive import Elite, EliteArchive, _set_global_leaf_indices, locate_tree
 from hifuku.backend import Capabilities, RunContext, Stats
 from hifuku.chain_tree import (
+    fit_archive_capacity,
     fit_walker_count,
     init_chain_trees_2d,
     require_supported_leaf_count,
@@ -38,7 +39,9 @@ from hifuku.constants import (
 from hifuku.gpu_archive import (
     min_occupied_fitness,
     new_device_archive,
+    occupied_slots,
     place_candidates,
+    saturated,
 )
 from hifuku.metric.branch_score import require_measurable_anchors
 from hifuku.params import AUTO, GpuParams
@@ -105,6 +108,12 @@ class CudaHandle:
     grid: tuple                      # (n_off, n_side, grid_lo, sink)
     rng: Any
     candidates: dict
+    #: Every niche the driver has been given, sorted, and the pool slot each one
+    #: lives in.  The driver draws parents by niche, because a niche is a
+    #: function of the run parameters and a slot is not, so ``submit_batch``
+    #: turns the niches it drew back into slots for the kernel.
+    known_niche: Any = field(default_factory=lambda: np.empty(0, dtype=np.int32))
+    known_slot: Any = field(default_factory=lambda: np.empty(0, dtype=np.int32))
 
 
 def _each_state(d_state, flats):
@@ -328,11 +337,23 @@ class CudaBackend:
             "fit": cuda.device_array(n_cand, dtype=np.float32),
             "z": cuda.device_array(n_cand, dtype=np.float64),
             "state": cuda.device_array((n_cand, sdim), dtype=np.float32),
+            # Where placement resolves each candidate's cell to a pool slot.
+            "slot": cuda.device_array(n_cand, dtype=np.int32),
         }
+
+        # The elite pool takes what the walkers, the grid index and the staging
+        # leave.  The grid says which cells are occupied and costs four bytes a
+        # cell; the pool holds the trees and is what a large archive costs.
+        n_niche = n_side * n_side + 1
+        capacity = fit_archive_capacity(
+            free_bytes, seed_trees[0].n_leaves,
+            int(ctx.alignment.patterns.shape[1]), int(model.n_states),
+            n_walkers=M, n_niche=n_niche, walk_steps=K,
+            unified=self.caps.unified_memory)
 
         return CudaHandle(
             ctx=ctx, params=params, chains=chains,
-            archive_dev=new_device_archive(n_side * n_side + 1, sdim),
+            archive_dev=new_device_archive(n_niche, capacity, sdim),
             device_arrays=device_arrays,
             walk_kernel=_walk_kernel_for(model.n_states),
             canon=list(canon), canon_seeds=canon_seeds,
@@ -351,7 +372,7 @@ class CudaBackend:
         from hifuku.gpu_walk import flatten_host
 
         ctx, params = handle.ctx, handle.params
-        n_off, n_side, _grid_lo, _sink = handle.grid
+        n_off, n_side, _grid_lo, sink = handle.grid
         r1, r2, r3 = handle.anchors
         chains = init_chain_trees_2d(
             handle.canon_seeds,
@@ -382,6 +403,7 @@ class CudaBackend:
             cuda.to_device(np.asarray(niches, dtype=np.int32)),
             cuda.to_device(np.asarray(fits, dtype=np.float32)),
             cuda.to_device(np.asarray(states, dtype=np.float32)),
+            cuda.device_array(len(niches), dtype=np.int32), sink,
         )
 
     # -- the survey loop --------------------------------------------------
@@ -399,8 +421,14 @@ class CudaBackend:
         if keys.size == 0:
             return
 
+        # The driver's list holds niches.  The kernel loads a parent straight
+        # out of the pool, so each drawn niche is turned into the slot it lives
+        # in.  The draw stays over niches, which is what keeps the parent
+        # selection a function of the run parameters.
         assigns = keys[handle.rng.integers(0, keys.size, size=(passes, M))]
-        d_assigns = cuda.to_device(np.ascontiguousarray(assigns, dtype=np.int32))
+        slots = handle.known_slot[
+            np.searchsorted(handle.known_niche, assigns)]
+        d_assigns = cuda.to_device(np.ascontiguousarray(slots, dtype=np.int32))
 
         ct = handle.chains
         da = handle.device_arrays
@@ -445,7 +473,8 @@ class CudaBackend:
                     np.float64(logl_floor),
                 )
                 place_candidates(handle.archive_dev, cand["niche"],
-                                 cand["fit"], cand["state"])
+                                 cand["fit"], cand["state"], cand["slot"],
+                                 sink)
 
     def sync(self) -> None:
         """Wait for the queued passes to finish."""
@@ -461,7 +490,7 @@ class CudaBackend:
         reduced on the device rather than taken as ``best - floor``.
         """
         dev = handle.archive_dev
-        n_keys = int(dev["n_keys"].copy_to_host()[0])
+        n_keys = occupied_slots(dev)
         gain = float(dev["stat_gain"].copy_to_host()[0])
         best = float(dev["stat_best"].copy_to_host()[0])
         if n_keys == 0:
@@ -477,27 +506,51 @@ class CudaBackend:
         array.  A key equal to the sink is dropped: it marks a candidate that
         fell outside the allocation.
 
-        The slice is sorted before it is returned.  A winning thread claims its
-        slot in the key array with an atomic counter, so the device stores the
-        keys of one pass in the order the threads finish.  The driver hands this
-        list back for parent selection, so an unsorted list would feed the
-        thread schedule into the search and a survey would differ from run to
-        run.  The set of keys a pass adds is fixed, so sorting each slice makes
-        the whole key list a function of the run parameters.
+        The slice is sorted before it is returned.  A cell is given its pool
+        slot by whichever thread wins the claim, so the pool holds the niches of
+        one pass in the order the threads finished.  The driver hands this list
+        back for parent selection, so an unsorted list would feed the thread
+        schedule into the search and a survey would differ from run to run.  The
+        set of niches a pass adds is fixed, so sorting each slice makes the whole
+        key list a function of the run parameters.
+
+        The slot each niche lives in is remembered here rather than returned.
+        Slots are handed out by an atomic counter and are therefore not a
+        function of the run parameters, so they must not reach the driver;
+        ``submit_batch`` turns the niches it draws back into slots for the
+        kernel.
         """
         dev = handle.archive_dev
-        n_keys = int(dev["n_keys"].copy_to_host()[0])
-        if n_keys <= since:
+        n_slots = occupied_slots(dev)
+        if n_slots <= since:
             return np.empty(0, dtype=np.int32)
-        _n_off, _n_side, _grid_lo, sink = handle.grid
-        fresh = dev["keys"][since:n_keys].copy_to_host()
-        return np.sort(fresh[fresh != sink])
+        fresh_niche = dev["niche"].copy_to_host()[since:n_slots]
+        fresh_slot = np.arange(since, n_slots, dtype=np.int32)
+        order = np.argsort(fresh_niche, kind="stable")
+        fresh_niche, fresh_slot = fresh_niche[order], fresh_slot[order]
+
+        merged_niche = np.concatenate([handle.known_niche, fresh_niche])
+        merged_slot = np.concatenate([handle.known_slot, fresh_slot])
+        keep = np.argsort(merged_niche, kind="stable")
+        handle.known_niche = merged_niche[keep]
+        handle.known_slot = merged_slot[keep]
+        return fresh_niche
 
     def _occupied(self, handle: CudaHandle):
-        """``(flat_indices, fitness)`` for the occupied niches."""
-        _n_off, n_side, _grid_lo, _sink = handle.grid
-        fitness = handle.archive_dev["fitness"].copy_to_host()[:n_side * n_side]
-        return np.nonzero(fitness > _OCCUPIED)[0], fitness
+        """``(slots, niches, fitness)`` for the niches that hold an elite.
+
+        Read from the pool, so the cost follows what the survey found and not
+        the resolution it was run at.
+        """
+        dev = handle.archive_dev
+        n_slots = occupied_slots(dev)
+        if n_slots == 0:
+            empty = np.empty(0, dtype=np.int32)
+            return empty, empty, np.empty(0, dtype=np.float32)
+        niches = dev["niche"].copy_to_host()[:n_slots]
+        fits = dev["fitness"].copy_to_host()[:n_slots]
+        live = fits > _OCCUPIED
+        return (np.nonzero(live)[0].astype(np.int32), niches[live], fits[live])
 
     def read_map(self, handle: CudaHandle) -> np.ndarray:
         """Return the elite log-likelihood grid, ``NaN`` where unoccupied.
@@ -506,14 +559,14 @@ class CudaBackend:
         window the host backend reports.
         """
         n_off, n_side, _grid_lo, _sink = handle.grid
-        idx, fitness = self._occupied(handle)
-        if idx.size == 0:
+        _slots, niches, fits = self._occupied(handle)
+        if niches.size == 0:
             return np.full((1, 1), np.nan)
-        rows, cols = idx // n_side, idx % n_side
+        rows, cols = niches // n_side, niches % n_side
         r0, r1 = int(rows.min()), int(rows.max())
         c0, c1 = int(cols.min()), int(cols.max())
         grid = np.full((r1 - r0 + 1, c1 - c0 + 1), np.nan, dtype=np.float64)
-        grid[rows - r0, cols - c0] = fitness[idx]
+        grid[rows - r0, cols - c0] = fits
         return grid
 
     def read_trees(self, handle: CudaHandle) -> dict:
@@ -521,10 +574,11 @@ class CudaBackend:
         from hifuku.gpu_walk import _tree_from_state
 
         n_off, n_side, _grid_lo, _sink = handle.grid
-        idx, _fitness = self._occupied(handle)
+        slots, niches, _fits = self._occupied(handle)
         out = {}
-        for flat, row in _each_state(handle.archive_dev["state"], idx):
-            ci, cj = flat // n_side, flat % n_side
+        rows = _each_state(handle.archive_dev["state"], slots)
+        for (_slot, row), flat in zip(rows, niches):
+            ci, cj = int(flat) // n_side, int(flat) % n_side
             out[(ci - n_off, cj - n_off)] = _tree_from_state(
                 row, handle.canon, handle.chains.n_nodes,
                 handle.chains.n_leaves, handle.ctx.taxon_table)
@@ -537,14 +591,27 @@ class CudaBackend:
 
         ctx, params = handle.ctx, handle.params
         n_off, n_side, _grid_lo, _sink = handle.grid
-        idx, fitness = self._occupied(handle)
+        slots, niches, fits = self._occupied(handle)
 
+        dropped = saturated(handle.archive_dev)
+        capacity = handle.archive_dev["capacity"]
         archive = EliteArchive(cell=params.cell, origin=params.origin,
                                anchors=ctx.triangle, taxon_table=ctx.taxon_table,
-                               metric=ctx.triangle.tree_metric)
+                               metric=ctx.triangle.tree_metric,
+                               n_dropped=dropped, capacity=capacity)
+        if dropped:
+            warnings.warn(
+                f"the elite archive filled: it holds {capacity} niches and the "
+                f"survey reached {dropped} more, which were dropped.  What it "
+                f"holds is still a survey of the region it covered, and the "
+                f"record says how much was lost.  The capacity is what the "
+                f"device had left after the walkers and the grid index, so "
+                f"lower n_walkers or raise cell to grow it.",
+                RuntimeWarning, stacklevel=2)
         at_edge = False
-        for flat, row in _each_state(handle.archive_dev["state"], idx):
-            ci, cj = flat // n_side, flat % n_side
+        rows = _each_state(handle.archive_dev["state"], slots)
+        for (_slot, row), flat, fit in zip(rows, niches, fits):
+            ci, cj = int(flat) // n_side, int(flat) % n_side
             if ci in (0, n_side - 1) or cj in (0, n_side - 1):
                 at_edge = True
             tree = _tree_from_state(row, handle.canon,
@@ -555,7 +622,7 @@ class CudaBackend:
             # engine uses.
             _lam1, _lam2, z = locate_tree(tree, ctx.taxon_table, ctx.triangle)
             archive.place((ci - n_off, cj - n_off),
-                          Elite(logL=float(fitness[flat]), tree=tree, z=z))
+                          Elite(logL=float(fit), tree=tree, z=z))
         if at_edge:
             import warnings
             warnings.warn(

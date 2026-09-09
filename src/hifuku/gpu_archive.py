@@ -73,122 +73,243 @@ def _pack(f, slot):
     return (uint64(_ordered_u32(f)) << uint64(32)) | uint64(slot)
 
 
-@cuda.jit
-def _init_niche_best(fitness, niche_best):
-    """Seed each niche's packed best with the incumbent fitness at the sentinel."""
-    n = cuda.grid(1)
-    if n < fitness.size:
-        niche_best[n] = _pack(fitness[n], _SENTINEL_SLOT)
+#: A grid cell nothing has landed in yet.
+_EMPTY_CELL = -1
+#: A grid cell that wanted a slot when the pool was already full.  It is left
+#: this way rather than released, so later passes do not keep retrying a cell
+#: the archive has no room for.
+_NO_ROOM = -2
 
 
 @cuda.jit
-def _reduce_winners(cand_niche, cand_fit, niche_best):
-    """Packed atomicMax: the surviving low 32 bits name the winning candidate."""
+def _claim_slots(cand_niche, cand_fit, slot_map, niche_of_slot, n_slots,
+                 capacity, sink, dropped):
+    """Give each newly reached cell one slot of the elite pool.
+
+    The grid holds a slot id per cell, so a cell reached for the first time has
+    to be given one.  A cell is claimed with a compare-and-swap from empty to
+    ``_NO_ROOM``, and only the thread that wins the swap draws a slot from the
+    counter.  Drawing before the swap instead would burn one slot per candidate
+    that wanted the cell rather than one per cell, which at a few hundred
+    candidates a pass would exhaust the pool on the first crowded niche.
+
+    The thread that wins publishes the slot with a plain store.  The kernel that
+    reads it back is a separate launch, which is the barrier that makes the
+    store visible; no thread here reads another's claim.
+
+    A candidate the log-likelihood gate rejected carries ``EMPTY_FITNESS`` and
+    claims nothing.  Such a candidate ties with the empty incumbent, and the
+    incumbent's sentinel outranks every candidate index, so it can never win the
+    slot it would have created.  The cell would then be counted as occupied
+    while its state was never written, and the next pass that drew it as a
+    parent would unflatten an all-zero tree and walk it.
+    """
+    i = cuda.grid(1)
+    if i >= cand_niche.size:
+        return
+    if cand_fit[i] <= float32(-1.0e29):
+        return                       # gated out; cannot win a niche
+    n = cand_niche[i]
+    if n == sink:
+        return                       # outside the allocation; never stored
+    if slot_map[n] != int32(_EMPTY_CELL):
+        return                       # already has a slot, or has been refused
+    old = cuda.atomic.cas(slot_map, n, int32(_EMPTY_CELL), int32(_NO_ROOM))
+    if old != int32(_EMPTY_CELL):
+        return                       # another candidate is creating this cell
+    r = cuda.atomic.add(n_slots, 0, int32(1))
+    if r < capacity:
+        niche_of_slot[r] = n
+        slot_map[n] = int32(r)
+    else:
+        cuda.atomic.add(dropped, 0, int32(1))
+
+
+@cuda.jit
+def _resolve_slots(cand_niche, slot_map, cand_slot, sink):
+    """Read each candidate's slot back, after every claim has been published."""
     i = cuda.grid(1)
     if i < cand_niche.size:
         n = cand_niche[i]
-        cuda.atomic.max(niche_best, n, _pack(cand_fit[i], uint32(i)))
+        cand_slot[i] = int32(-1) if n == sink else slot_map[n]
+
+
+@cuda.jit
+def _init_slot_best(cand_slot, fitness, slot_best):
+    """Seed the packed best of every slot this batch touches.
+
+    Only the touched slots, rather than a sweep of the whole pool: a pass writes
+    a few hundred candidates into an archive that may hold a hundred thousand
+    elites, and the sweep was the larger of the two by far.
+
+    Several candidates for one slot write here, and they all write the same
+    value, because the incumbent fitness cannot change until ``_write_winners``.
+    """
+    i = cuda.grid(1)
+    if i < cand_slot.size:
+        s = cand_slot[i]
+        if s >= 0:
+            slot_best[s] = _pack(fitness[s], _SENTINEL_SLOT)
+
+
+@cuda.jit
+def _reduce_winners(cand_slot, cand_fit, slot_best):
+    """Packed atomicMax: the surviving low 32 bits name the winning candidate."""
+    i = cuda.grid(1)
+    if i < cand_slot.size:
+        s = cand_slot[i]
+        if s >= 0:
+            cuda.atomic.max(slot_best, s, _pack(cand_fit[i], uint32(i)))
 
 
 @cuda.jit
 def _write_winners(
-    cand_niche, cand_fit, cand_state, niche_best,
-    fitness, niche_state, keys, n_keys, stat_gain, stat_best,
+    cand_slot, cand_fit, cand_state, slot_best,
+    fitness, pool_state, stat_gain, stat_best,
 ):
-    """The winning candidate for each niche writes its fitness and state.
+    """The winning candidate for each slot writes its fitness and state.
 
-    Exactly one candidate per niche passes the winner test, so the fitness and
-    state writes do not race.  A niche that was empty is appended to the key list
-    with an atomic counter.  A win to an occupied niche accumulates its gain over
-    the incumbent into ``stat_gain``, and every win updates the running maximum
-    fitness in ``stat_best``, so the host reads survey statistics as scalars
-    without copying the fitness array.
+    Exactly one candidate per slot passes the winner test, so the fitness and
+    state writes do not race.  A win to an occupied slot accumulates its gain
+    over the incumbent into ``stat_gain``, and every win updates the running
+    maximum fitness in ``stat_best``, so the host reads survey statistics as
+    scalars without copying the fitness array.
+
+    The occupied niches are not appended here.  A slot carries the cell it was
+    claimed for, so the list of them is ``niche_of_slot`` up to the slot count.
     """
     i = cuda.grid(1)
-    if i < cand_niche.size:
-        n = cand_niche[i]
-        if uint32(niche_best[n] & uint64(0xFFFFFFFF)) == uint32(i):
-            was_empty = fitness[n] < float32(-1.0e29)
-            old = fitness[n]
+    if i < cand_slot.size:
+        s = cand_slot[i]
+        if s >= 0 and uint32(slot_best[s] & uint64(0xFFFFFFFF)) == uint32(i):
+            was_empty = fitness[s] < float32(-1.0e29)
+            old = fitness[s]
             cf = cand_fit[i]
-            fitness[n] = cf
-            for c in range(niche_state.shape[1]):
-                niche_state[n, c] = cand_state[i, c]
-            if was_empty:
-                idx = cuda.atomic.add(n_keys, 0, int32(1))
-                keys[idx] = n
-            else:
+            fitness[s] = cf
+            for c in range(pool_state.shape[1]):
+                pool_state[s, c] = cand_state[i, c]
+            if not was_empty:
                 cuda.atomic.add(stat_gain, 0, float64(cf) - float64(old))
             cuda.atomic.max(stat_best, 0, float64(cf))
 
 
-def new_device_archive(n_niche: int, state_dim: int):
+def new_device_archive(n_niche: int, capacity: int, state_dim: int):
     """Allocate an empty device archive.
 
-    Returns a dict of device arrays: ``fitness`` (float32, EMPTY_FITNESS),
-    ``state`` (float32, zeros), ``keys`` (int32), ``n_keys`` (int32 scalar), and
-    ``niche_best`` (uint64 scratch for the packed reduction, reused each place).
+    The grid is an index and the pool is the store.  ``slot`` holds one int32 a
+    cell, the slot its elite lives in or ``-1`` for a cell nothing has reached,
+    so a cell costs four bytes whatever the taxon count.  The pool holds
+    ``capacity`` elites: ``fitness``, ``state``, the ``niche`` each slot was
+    claimed for, and ``slot_best``, the scratch the packed reduction reuses.
 
-    The state array is one flat tree per niche and is the second largest thing a
-    survey allocates: at the default cell and extent over a few thousand taxa it
-    reaches several gibibytes.  It is filled on the device rather than built on
-    the host and copied, because the copy would hold it twice, and on a device
-    that shares the host's memory both halves come from one pool.
+    Storing a tree per cell instead would cost 64.9 KB a cell over a few
+    thousand taxa, and that cost is what used to fix how fine the grid could be.
+    The trees now cost occupancy rather than grid, and refining the grid costs
+    the index alone.
+
+    Every array is filled on the device rather than built on the host and
+    copied, because the copy would hold it twice, and on a device that shares
+    the host's memory both halves come from one pool.
     """
-    fitness = cuda.device_array(n_niche, dtype=np.float32)
-    _fill_float32[_grid(n_niche), _THREADS](fitness, float32(EMPTY_FITNESS))
-    state = cuda.device_array((n_niche, state_dim), dtype=np.float32)
+    slot = cuda.device_array(n_niche, dtype=np.int32)
+    _fill_int32[_grid(n_niche), _THREADS](slot, int32(_EMPTY_CELL))
+    fitness = cuda.device_array(capacity, dtype=np.float32)
+    _fill_float32[_grid(capacity), _THREADS](fitness, float32(EMPTY_FITNESS))
+    state = cuda.device_array((capacity, state_dim), dtype=np.float32)
     _fill_float32[_grid(state.size), _THREADS](
         state.reshape(state.size), float32(0.0))
-    keys = cuda.device_array(n_niche, dtype=np.int32)
-    _fill_int32[_grid(n_niche), _THREADS](keys, int32(-1))
-    n_keys = cuda.to_device(np.zeros(1, dtype=np.int32))
-    niche_best = cuda.device_array(n_niche, dtype=np.uint64)
+    niche = cuda.device_array(capacity, dtype=np.int32)
+    _fill_int32[_grid(capacity), _THREADS](niche, int32(-1))
+    slot_best = cuda.device_array(capacity, dtype=np.uint64)
+    n_slots = cuda.to_device(np.zeros(1, dtype=np.int32))
+    dropped = cuda.to_device(np.zeros(1, dtype=np.int32))
     stat_gain = cuda.to_device(np.zeros(1, dtype=np.float64))
     stat_best = cuda.to_device(np.full(1, -1.0e30, dtype=np.float64))
-    return {"fitness": fitness, "state": state, "keys": keys, "n_keys": n_keys,
-            "niche_best": niche_best, "stat_gain": stat_gain, "stat_best": stat_best}
+    return {"slot": slot, "fitness": fitness, "state": state, "niche": niche,
+            "slot_best": slot_best, "n_slots": n_slots, "dropped": dropped,
+            "capacity": int(capacity),
+            "stat_gain": stat_gain, "stat_best": stat_best}
 
 
-def place_candidates(archive: dict, cand_niche, cand_fit, cand_state) -> None:
+def occupied_slots(archive: dict) -> int:
+    """How many slots of the pool hold an elite.
+
+    The counter runs past the capacity when the pool fills, because a thread
+    draws its slot before it learns there is no room, so the count is clamped
+    here rather than at every reader.
+    """
+    n = int(archive["n_slots"].copy_to_host()[0])
+    return min(n, archive["capacity"])
+
+
+def saturated(archive: dict) -> int:
+    """Niches the archive had no room for.
+
+    Above zero, the survey reached more niches than the pool holds and the ones
+    past that point were dropped.  What it found is still a survey of the region
+    it covered, so a run reports this rather than failing on it.
+    """
+    return int(archive["dropped"].copy_to_host()[0])
+
+
+def place_candidates(archive: dict, cand_niche, cand_fit, cand_state,
+                     cand_slot, sink: int = -1) -> None:
     """Merge a batch of candidates into the device archive in place.
+
+    Four launches.  The first gives a slot to each cell the batch reaches for
+    the first time; the second reads every candidate's slot back, and being a
+    separate launch it is the barrier that makes the first one's stores visible.
+    The last two are the packed winner-take-all, unchanged except that they are
+    indexed by slot rather than by cell.
 
     Parameters
     ----------
     archive : dict
         Device arrays from ``new_device_archive``.
     cand_niche : device int32 (n_cand,)
-        The niche index of each candidate.
+        The grid cell of each candidate.
     cand_fit : device float32 (n_cand,)
         The candidate fitnesses.
     cand_state : device float32 (n_cand, state_dim)
-        The candidate states, written into the niche slot on a win.
+        The candidate states, written into the pool slot on a win.
+    cand_slot : device int32 (n_cand,)
+        Scratch for the resolved slot of each candidate, reused each call.
+    sink : int
+        The cell that collects candidates outside the allocation.  These are
+        never stored and never claim a slot.
     """
-    fitness = archive["fitness"]
-    n_niche = fitness.size
     n_cand = cand_niche.size
-    niche_best = archive["niche_best"]   # reused scratch; no per-call allocation
+    blocks = _grid(n_cand)
 
-    _init_niche_best[_grid(n_niche), _THREADS](fitness, niche_best)
-    _reduce_winners[_grid(n_cand), _THREADS](cand_niche, cand_fit, niche_best)
-    _write_winners[_grid(n_cand), _THREADS](
-        cand_niche, cand_fit, cand_state, niche_best,
-        fitness, archive["state"], archive["keys"], archive["n_keys"],
+    _claim_slots[blocks, _THREADS](
+        cand_niche, cand_fit, archive["slot"], archive["niche"],
+        archive["n_slots"], int32(archive["capacity"]), int32(sink),
+        archive["dropped"])
+    _resolve_slots[blocks, _THREADS](
+        cand_niche, archive["slot"], cand_slot, int32(sink))
+    _init_slot_best[blocks, _THREADS](
+        cand_slot, archive["fitness"], archive["slot_best"])
+    _reduce_winners[blocks, _THREADS](
+        cand_slot, cand_fit, archive["slot_best"])
+    _write_winners[blocks, _THREADS](
+        cand_slot, cand_fit, cand_state, archive["slot_best"],
+        archive["fitness"], archive["state"],
         archive["stat_gain"], archive["stat_best"],
     )
 
 
 @cuda.jit
-def _reduce_min_occupied(fitness, out_min):
-    """Smallest fitness over the occupied niches, accumulated into ``out_min[0]``.
+def _reduce_min_occupied(fitness, n_occupied, out_min):
+    """Smallest fitness over the occupied slots, accumulated into ``out_min[0]``.
 
-    Empty niches hold ``EMPTY_FITNESS``, so a niche counts as occupied when its
-    fitness is above ``-1e29``.  The running best is tracked on each placement,
-    but the smallest live elite can rise as low niches improve, so the driver
-    reduces the array for it rather than tracking it on placement.
+    A slot past the occupied count has never been claimed, and one inside it
+    still reads ``EMPTY_FITNESS`` between its claim and its first write, so the
+    fitness is tested as well as the bound.  The running best is tracked on each
+    placement, but the smallest live elite can rise as low niches improve, so
+    the driver reduces the array for it rather than tracking it on placement.
     """
     i = cuda.grid(1)
-    if i < fitness.size:
+    if i < n_occupied:
         f = fitness[i]
         if f > float32(-1.0e29):
             cuda.atomic.min(out_min, 0, float64(f))
@@ -198,10 +319,12 @@ def min_occupied_fitness(archive: dict) -> float:
     """Return the smallest elite fitness over the occupied niches as a host float.
 
     The driver pairs this with the running best to size the elite range for the
-    halt.  The reduction keeps the read to one scalar instead of copying the
-    whole fitness array.
+    halt.  The reduction runs over the occupied slots rather than the grid, so
+    it costs the survey's own size and not the resolution it was run at.
     """
-    fitness = archive["fitness"]
+    n_occupied = occupied_slots(archive)
     out = cuda.to_device(np.full(1, 1.0e30, dtype=np.float64))
-    _reduce_min_occupied[_grid(fitness.size), _THREADS](fitness, out)
+    if n_occupied:
+        _reduce_min_occupied[_grid(n_occupied), _THREADS](
+            archive["fitness"], int32(n_occupied), out)
     return float(out.copy_to_host()[0])

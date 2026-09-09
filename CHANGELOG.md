@@ -10,6 +10,20 @@ describe only what is current.
 ## [Unreleased]
 
 ### Added
+- The device archive is a grid index over an elite pool. The grid holds one `int32`
+  slot id a cell, so an empty cell costs four bytes rather than a whole tree, and the
+  trees cost occupancy rather than grid. Refining the grid now costs the index alone,
+  which is what lets the cell follow the step one tree move makes. `chain_tree.index_bytes`
+  gives the index cost and `chain_tree.fit_archive_capacity` sizes the pool from what the
+  walkers, the index and the staging leave.
+- A survey record carries the archive's `capacity` and the niches it dropped, in the file
+  and in `Survey.index()`. An archive that fills drops further niches, warns once, and
+  finishes: what it holds is still a survey of the region it covered.
+- `docs/theory/algebra/kuhner1994-robinson1981-cell-resonance.py` derives the step one
+  topological move makes in chart coordinates, `w / (2 d h (m - 3))`, and the ratio of it
+  to the cell that decides whether a survey explores.
+  `docs/theory/algebra/kuhner1994-robinson1981-chart-domain-bound.py` derives the bound on
+  the chart domain, `d <= sqrt(2 - w)`, and the grid the two bounds imply.
 - `n_walkers` and `checkpoint_every` take the word `auto`, which leaves the value to
   the engine. `Backend.fit` settles such a value before the driver allocates anything
   or counts a checkpoint, so the shape the driver plans against and the shape the
@@ -36,8 +50,14 @@ describe only what is current.
   is left: the niche allocation, the chain set that seeding builds, and, on a device
   that shares the host's memory, the buffers the initializer stages there. The niche
   allocation reaches several gibibytes over a few thousand taxa.
-- The survey file schema is version 7. Version 6 still reads, with the two shape fields
-  reported as zero.
+- The archive places by slot rather than by cell. Placement resolves each candidate to a
+  pool slot first, and a cell reached for the first time is given one slot by whichever
+  candidate wins a compare-and-swap. A candidate the log-likelihood gate rejected claims
+  nothing, because it cannot win the niche it would create. Seeding the packed reduction
+  now touches the slots of the batch rather than sweeping the whole grid every pass.
+- The survey file schema is version 8. Versions 6 and 7 still read, with the fields they
+  predate reported as zero: 6 lacks the shape each gene ran at, and 7 lacks the archive's
+  capacity and what it dropped.
 
 ## [0.21.1] - 2026-09-01
 

@@ -40,13 +40,16 @@ from hifuku.framework import (
 #: The version :meth:`Survey.save` writes.  Versions 2 to 5 held one run under a
 #: chart and had no way to say which framework it belonged to, so a file written
 #: under them cannot be read as a framework and a set of runs.
-_SCHEMA_VERSION = 7
+_SCHEMA_VERSION = 8
 
-#: The versions :meth:`Survey.load` reads.  Version 6 is version 7 without the
-#: two attributes that record the shape each gene ran at.  Nothing else about
-#: the layout differs, so such a file reads with those two reported as zero and
-#: does not have to be surveyed again to be opened.
-_READABLE_VERSIONS = (6, 7)
+#: The versions :meth:`Survey.load` reads.  Each of 6 and 7 is version 8 without
+#: some of the attributes that record what the engine did: 6 lacks the shape
+#: each gene ran at, and 7 lacks how much the archive had room for and how much
+#: it dropped.  Nothing else about the layout differs, so such a file reads with
+#: the missing ones reported as zero and does not have to be surveyed again to
+#: be opened.  A capacity of zero means nobody recorded one, which is how a
+#: reader tells an older file from an archive that never filled.
+_READABLE_VERSIONS = (6, 7, 8)
 _FIELD_TYPE = "survey"
 _STR_DTYPE = h5py.string_dtype(encoding="utf-8")
 
@@ -75,6 +78,8 @@ _INDEX_SCHEMA = {
     "seed": pl.Int64,
     "n_walkers": pl.Int64,
     "checkpoint_every": pl.Int64,
+    "capacity": pl.Int64,
+    "n_dropped": pl.Int64,
     "cell": pl.Float64,
     "origin": pl.Float64,
     "device": pl.Utf8,
@@ -332,6 +337,25 @@ class SurveyRecord:
     def origin(self) -> float:
         """Grid origin of the archive this survey filled."""
         return float(self.archive.origin)
+
+    @property
+    def n_dropped(self) -> int:
+        """Niches the archive had no room for.
+
+        Read from the archive rather than stored beside it, on the same grounds
+        as ``cell``: the record cannot then disagree with what it holds.
+        """
+        return int(getattr(self.archive, "n_dropped", 0))
+
+    @property
+    def capacity(self) -> int:
+        """Niches the archive had room for, or zero if nobody recorded one."""
+        return int(getattr(self.archive, "capacity", 0))
+
+    @property
+    def saturated(self) -> bool:
+        """True when the archive filled and dropped what it could not hold."""
+        return self.n_dropped > 0
 
     def stamp_result(self) -> str:
         """Record what this survey produced, and return the digest.
@@ -990,8 +1014,14 @@ class Survey:
 
         Columns: ``run``, ``label``, ``chart``, ``chart_label``, ``gene``, both
         digests, ``n_filled``, ``best_logL``, ``converged``, ``halt_iter``,
-        ``n_iters``, ``seed``, ``n_walkers``, ``checkpoint_every``, ``cell``,
-        ``origin``, ``device`` and ``wall_seconds``.
+        ``n_iters``, ``seed``, ``n_walkers``, ``checkpoint_every``,
+        ``capacity``, ``n_dropped``, ``cell``, ``origin``, ``device`` and
+        ``wall_seconds``.
+
+        ``n_dropped`` above zero marks a survey whose archive filled: it holds
+        the region it covered and lost the rest, so it is not comparable with a
+        run of the same gene that had room.  ``capacity`` is the room it had, and
+        reads zero for a file written before either was recorded.
 
         This is how a reader tells two runs of one gene apart without opening a
         payload.  ``label`` and ``chart_label`` are the names a person selects
@@ -1259,6 +1289,8 @@ def _write_run(runs, run) -> None:
         s.attrs["seed"] = int(rec.seed)
         s.attrs["n_walkers"] = int(rec.n_walkers)
         s.attrs["checkpoint_every"] = int(rec.checkpoint_every)
+        s.attrs["capacity"] = int(rec.capacity)
+        s.attrs["n_dropped"] = int(rec.n_dropped)
         s.attrs["wall_seconds"] = float(rec.wall_seconds)
         s.attrs["cpu_seconds"] = float(rec.cpu_seconds)
         s.attrs["device_seconds"] = float(rec.device_seconds)
@@ -1303,7 +1335,11 @@ def _read_run(g, framework) -> Run:
         arch = EliteArchive(cell=float(s.attrs["cell"]),
                             origin=float(s.attrs["origin"]), anchors=tri,
                             taxon_table=framework.taxon_table,
-                            metric=tri.tree_metric, tree_source=source)
+                            metric=tri.tree_metric, tree_source=source,
+                            # Absent in a file from before the archive had a
+                            # capacity to run out of.
+                            n_dropped=int(s.attrs.get("n_dropped", 0)),
+                            capacity=int(s.attrs.get("capacity", 0)))
         for row in range(niche.shape[0]):
             key = (int(niche[row, 0]), int(niche[row, 1]))
             arch.elites[key] = Elite(float(logL[row]), None, float(z[row]))
@@ -1349,7 +1385,8 @@ def _index_of(runs, framework) -> pl.DataFrame:
                          rec.task_digest, rec.result_digest,
                          arch.n_filled, arch.best_logL(), rec.converged,
                          rec.halt_iter, rec.n_iters, rec.seed,
-                         rec.n_walkers, rec.checkpoint_every, rec.cell,
+                         rec.n_walkers, rec.checkpoint_every,
+                         rec.capacity, rec.n_dropped, rec.cell,
                          rec.origin, rec.device, rec.wall_seconds))
     return pl.DataFrame(rows, schema=_INDEX_SCHEMA, orient="row")
 

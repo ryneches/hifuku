@@ -142,7 +142,7 @@ def test_the_fit_leaves_a_stated_count_alone(ctx):
 def test_a_taxon_count_the_device_cannot_hold_is_refused(ctx):
     """A gene too large for the device at any shape is named, not fitted."""
     from hifuku.chain_tree import fit_walker_count
-    with pytest.raises(ValueError, match="niche allocation"):
+    with pytest.raises(ValueError, match="at any walker count"):
         fit_walker_count(1 << 30, 200000, 5000, 20, n_niche=400 * 400)
 
 

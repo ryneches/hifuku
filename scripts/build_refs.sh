@@ -97,6 +97,9 @@ KEYS=(
   cruesoe2015khmer
   mohamadi2016nthash
   capella2009trimal
+  ashkiani2018slabhash
+  junger2020warpcore
+  alcantara2009cuckoo
 )
 
 declare -A DOI=(
@@ -167,6 +170,9 @@ declare -A DOI=(
   [cruesoe2015khmer]="10.12688/f1000research.6924.1"
   [mohamadi2016nthash]="10.1093/bioinformatics/btw397"
   [capella2009trimal]="10.1093/bioinformatics/btp348"
+  [ashkiani2018slabhash]="10.1109/IPDPS.2018.00052"
+  [junger2020warpcore]="10.1109/HiPC50609.2020.00015"
+  [alcantara2009cuckoo]="10.1145/1661412.1618500"
 )
 
 TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT

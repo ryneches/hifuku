@@ -88,10 +88,24 @@ class EliteArchive:
     tree_source: object = field(default=None, repr=False)   # dict (i,j) -> newick, for loaded archives
     elites: dict = field(default_factory=dict)   # (i, j) -> Elite
     keys: list = field(default_factory=list)     # occupied niches, insertion order
+    #: Niches the archive had no room for, and the room it had.  A device
+    #: archive holds its elites in a pool of fixed capacity, and a survey that
+    #: reaches more niches than that drops the rest rather than failing: what it
+    #: found is still a survey of the region it covered, and losing hours of run
+    #: to an exception is worse than finishing with the limit recorded.  The
+    #: host archive is a dictionary and never fills, so both stay zero there.
+    #: A capacity of zero means nobody recorded one.
+    n_dropped: int = 0
+    capacity: int = 0
 
     @property
     def n_filled(self) -> int:
         return len(self.elites)
+
+    @property
+    def saturated(self) -> bool:
+        """True when the archive ran out of room and dropped niches."""
+        return self.n_dropped > 0
 
     def tree_at(self, key):
         """Return the elite tree at niche ``key``, parsing its stored newick on

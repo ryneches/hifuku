@@ -200,14 +200,40 @@ def state_dim(n_nodes: int) -> int:
 
 
 def archive_slot_bytes(n_leaves: int) -> int:
-    """Device memory one archive niche or one candidate takes.
+    """Device memory one occupied niche or one candidate takes.
 
-    A niche holds the flat tree state and the scalars beside it: the fitness,
-    the key, and the packed reduction scratch. A candidate holds the same state
-    and its own three scalars, the niche index, the fitness and the out-of-plane
-    residual. The two come to the same size, so one figure serves both.
+    A slot of the elite pool holds the flat tree state and the scalars beside
+    it: the fitness, the niche it belongs to, and the packed reduction scratch.
+    A candidate holds the same state and its own three scalars, the niche index,
+    the fitness and the out-of-plane residual. The two come to the same size, so
+    one figure serves both.
+
+    This is the cost of a niche that something is in. What an empty cell of the
+    grid costs is :func:`index_bytes`, which is smaller by four orders of
+    magnitude, and the difference between the two is what decides how fine the
+    grid can be.
     """
     return 4 * state_dim(2 * n_leaves - 1) + 16
+
+
+#: Bytes one cell of the grid index takes: an int32 slot id, or -1 when empty.
+_INDEX_BYTES_PER_CELL = 4
+
+
+def index_bytes(n_cells: int) -> int:
+    """Device memory the grid index takes for this many cells.
+
+    The grid says which cells are occupied and where each one's elite lives. It
+    holds a slot id and not a tree, so a cell costs four bytes whatever the
+    taxon count, and refining the grid costs the index alone.
+
+    This is the whole reason a survey can be run at a cell fine enough to
+    explore. One nearest-neighbor interchange moves a tree by ``w / (2 d h
+    (m - 3))`` in chart coordinates, which falls as one over the taxon count, so
+    the cell has to follow it down. A cell that stored a tree would cost 64.9 KB
+    over a few thousand taxa and put that refinement out of reach.
+    """
+    return int(n_cells) * _INDEX_BYTES_PER_CELL
 
 
 def init_staging_bytes(n_leaves: int, n_patterns: int, n_states: int) -> int:
@@ -231,18 +257,25 @@ def init_staging_bytes(n_leaves: int, n_patterns: int, n_states: int) -> int:
 
 def device_bytes_needed(n_leaves: int, n_patterns: int, n_states: int,
                         n_walkers: int, walk_steps: int, n_niche: int,
-                        *, unified: bool = False) -> int:
+                        capacity: int, *, unified: bool = False) -> int:
     """Device memory a survey of this shape allocates.
 
-    Three costs, of different kinds. The niche allocation is fixed: it holds one
-    flat tree state per niche whatever the walker count, and at the default cell
-    and extent over a few thousand taxa it reaches several gibibytes. Seeding
-    the archive builds a second chain set over the seed trees, which is one more
-    walker alive beside the rest. The walkers themselves are the variable cost,
-    each carrying its Felsenstein partials and ``walk_steps`` candidate slots.
-    ``unified`` adds what the initializer holds on the host, which counts
-    against the same pool on a device that shares the host's memory. See
-    :func:`init_staging_bytes`.
+    Four costs, of different kinds.
+
+    The grid index follows the cell count and nothing else: four bytes a cell,
+    whatever the taxon count and whatever the survey finds.
+
+    The elite pool follows ``capacity``, the occupied niches the archive can
+    hold. This is where the trees live, so it is the large term, and it is
+    bounded by a count rather than by the size of the grid.
+
+    Seeding the archive builds a second chain set over the seed trees, which is
+    one more walker alive beside the rest.
+
+    The walkers are the variable cost, each carrying its Felsenstein partials
+    and ``walk_steps`` candidate slots. ``unified`` adds what the initializer
+    holds on the host, which counts against the same pool on a device that
+    shares the host's memory. See :func:`init_staging_bytes`.
 
     The total is the named allocations and nothing else. Measured against a run
     on an NVIDIA GB10 it is 2% below what the device actually gives out, which
@@ -254,7 +287,46 @@ def device_bytes_needed(n_leaves: int, n_patterns: int, n_states: int,
     per_walker = one_walker + walk_steps * slot
     staging = (init_staging_bytes(n_leaves, n_patterns, n_states)
                if unified else 0)
-    return n_niche * slot + one_walker + n_walkers * per_walker + staging
+    return (index_bytes(n_niche) + int(capacity) * slot
+            + one_walker + n_walkers * per_walker + staging)
+
+
+def fit_archive_capacity(free_bytes: int, n_leaves: int, n_patterns: int,
+                         n_states: int, *, n_walkers: int, n_niche: int,
+                         walk_steps: int = 1, unified: bool = False,
+                         headroom: float = DEVICE_MEMORY_HEADROOM) -> int:
+    """Occupied niches the archive can hold once everything else is placed.
+
+    The walkers are sized first, because a survey with no walkers finds nothing
+    to store. What is left after them, the grid index and the staging goes to
+    the elite pool.
+
+    The result never exceeds ``n_niche``: a survey cannot occupy more niches
+    than the grid has cells.
+
+    Raises
+    ------
+    ValueError
+        If nothing is left for even one elite, naming the costs that consumed
+        the budget so a caller can see which one to lower.
+    """
+    budget = int(free_bytes * headroom)
+    spent = device_bytes_needed(n_leaves, n_patterns, n_states, n_walkers,
+                                walk_steps, n_niche, 0, unified=unified)
+    slot = archive_slot_bytes(n_leaves)
+    room = budget - spent
+
+    if room < slot:
+        raise ValueError(
+            f"this run leaves no capacity for the elite archive on a device "
+            f"with {free_bytes / 2**30:.1f} GiB free. Over {n_leaves} taxa at "
+            f"{n_patterns} patterns, {n_walkers} walkers and a grid of "
+            f"{n_niche} cells already need {spent / 2**30:.1f} GiB against a "
+            f"budget of {budget / 2**30:.1f} GiB, and one elite needs a "
+            f"further {slot / 2**20:.1f} MiB. Lower n_walkers, raise cell to "
+            f"shrink the grid, or use fewer taxa.")
+
+    return int(min(n_niche, room // slot))
 
 
 def max_supported_leaf_count(free_bytes: int, n_walkers: int, n_patterns: int,
@@ -273,8 +345,9 @@ def max_supported_leaf_count(free_bytes: int, n_walkers: int, n_patterns: int,
     lo, hi = 4, 1 << 22
     while lo < hi:
         mid = (lo + hi + 1) // 2
+        # The pool is sized after the walkers, so it is left out here.
         need = device_bytes_needed(mid, n_patterns, n_states, n_walkers,
-                                   walk_steps, n_niche, unified=unified)
+                                   walk_steps, n_niche, 0, unified=unified)
         if need <= budget:
             lo = mid
         else:
@@ -319,7 +392,7 @@ def require_supported_leaf_count(n_leaves: int, free_bytes: int, n_walkers: int,
         would.
     """
     need = device_bytes_needed(n_leaves, n_patterns, n_states, n_walkers,
-                               walk_steps, n_niche, unified=unified)
+                               walk_steps, n_niche, 0, unified=unified)
     budget = int(free_bytes * DEVICE_MEMORY_HEADROOM)
     if need <= budget:
         return
@@ -327,7 +400,7 @@ def require_supported_leaf_count(n_leaves: int, free_bytes: int, n_walkers: int,
                                     n_niche=n_niche, walk_steps=walk_steps,
                                     unified=unified)
     one_walker = chain_bytes_per_walker(n_leaves, n_patterns, n_states)
-    fixed = n_niche * archive_slot_bytes(n_leaves) + one_walker
+    fixed = index_bytes(n_niche) + one_walker
     if unified:
         fixed += init_staging_bytes(n_leaves, n_patterns, n_states)
     per = one_walker + walk_steps * archive_slot_bytes(n_leaves)
@@ -385,9 +458,10 @@ def fit_walker_count(free_bytes: int, n_leaves: int, n_patterns: int,
     staging = (init_staging_bytes(n_leaves, n_patterns, n_states)
                if unified else 0)
     one_walker = chain_bytes_per_walker(n_leaves, n_patterns, n_states)
-    # The niche allocation, the host staging, and the chain set that seeding
-    # builds over the seed trees: none of the three falls as walkers are dropped.
-    fixed = n_niche * slot + staging + one_walker
+    # The grid index, the host staging, and the chain set that seeding builds
+    # over the seed trees: none of the three falls as walkers are dropped.  The
+    # elite pool is not here, because it is sized from what the walkers leave.
+    fixed = index_bytes(n_niche) + staging + one_walker
     per_walker = one_walker + walk_steps * slot
 
     if fixed + per_walker > budget:
@@ -401,8 +475,8 @@ def fit_walker_count(free_bytes: int, n_leaves: int, n_patterns: int,
             f"{fixed / 2**30:.1f} GiB and one walker needs a further "
             f"{per_walker / 2**30:.1f} GiB, against a budget of "
             f"{budget / 2**30:.1f} GiB.{shared} Raise cell or lower extent to "
-            f"shrink the niche allocation, use fewer taxa, or run the survey "
-            f"on the host engine with device='cpu'.")
+            f"shrink the grid index, use fewer taxa, or run the survey on the "
+            f"host engine with device='cpu'.")
 
     return max(1, min(ceiling, (budget - fixed) // per_walker))
 

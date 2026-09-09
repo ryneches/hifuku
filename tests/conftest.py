@@ -48,11 +48,14 @@ def make_archive(framework, tree, cell=0.02, keys=((0, 0),), logL=-100.0):
 
 
 def make_record(framework, gene, *, cell=0.02, logL=-100.0, keys=((0, 0),),
-                task="a" * 64, n_walkers=1, checkpoint_every=500):
+                task="a" * 64, n_walkers=1, checkpoint_every=500,
+                n_dropped=0, capacity=0):
+    archive = make_archive(framework, framework.alignment(gene).nj_tree,
+                           cell=cell, keys=keys, logL=logL)
+    archive.n_dropped = n_dropped
+    archive.capacity = capacity
     return SurveyRecord(
-        gene=gene,
-        archive=make_archive(framework, framework.alignment(gene).nj_tree,
-                             cell=cell, keys=keys, logL=logL),
+        gene=gene, archive=archive,
         chart=0, task_digest=task, history=np.zeros((2, 5)), converged=True,
         halt_iter=1, model="lg", n_iters=100, seed=0, device="cpu",
         n_walkers=n_walkers, checkpoint_every=checkpoint_every,

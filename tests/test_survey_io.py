@@ -345,6 +345,54 @@ class TestTheFileRecordsTheShapeEachGeneRanAt:
         assert list(index["n_walkers"]) == [161, 512]
 
 
+class TestTheFileSaysWhenAnArchiveFilled:
+    """A device archive holds its elites in a pool of fixed capacity.
+
+    A survey that reaches more niches than that drops the rest and finishes,
+    because what it found is still a survey of the region it covered.  A reader
+    has to be able to tell that from a survey that found everything there was,
+    so the file records how much was lost and how much room there was.
+    """
+
+    def _survey(self, framework, **kw):
+        from tests.conftest import make_record, make_run
+        return Survey(framework=framework, runs=[make_run(
+            framework, "filled", [make_record(framework, "gA", **kw)])])
+
+    def test_a_full_archive_is_recorded(self, tmp_path, framework):
+        path = tmp_path / "s.h5"
+        self._survey(framework, n_dropped=1200, capacity=4096).save(path)
+        record = Survey.load(path).runs[0].surveys[0]
+        assert record.n_dropped == 1200
+        assert record.capacity == 4096
+        assert record.saturated
+
+    def test_an_archive_with_room_is_recorded_too(self, tmp_path, framework):
+        path = tmp_path / "s.h5"
+        self._survey(framework, n_dropped=0, capacity=4096).save(path)
+        record = Survey.load(path).runs[0].surveys[0]
+        assert record.n_dropped == 0
+        assert not record.saturated
+
+    def test_the_index_names_what_was_lost(self, framework):
+        row = self._survey(framework, n_dropped=7,
+                           capacity=64).index().row(0, named=True)
+        assert row["n_dropped"] == 7
+        assert row["capacity"] == 64
+
+    def test_a_reader_can_sort_the_saturated_runs_out(self, tmp_path,
+                                                      framework):
+        """The point of recording it: telling a full archive from a complete one."""
+        from tests.conftest import make_record, make_run
+        path = tmp_path / "s.h5"
+        Survey(framework=framework, runs=[make_run(framework, "mixed", [
+            make_record(framework, "gA", task="a" * 64, n_dropped=0),
+            make_record(framework, "gB", task="b" * 64, n_dropped=99),
+        ])]).save(path)
+        index = Survey.load(path).index().sort("gene")
+        assert list(index["n_dropped"]) == [0, 99]
+
+
 class TestAFileFromBeforeTheShapeWasRecorded:
     """Version 6 is version 7 without the two shape fields.
 
@@ -384,6 +432,38 @@ class TestAFileFromBeforeTheShapeWasRecorded:
         after = Survey.load(path).runs[0].surveys[0].archive
         assert sorted(after.keys) == sorted(before.keys)
         assert after.best_logL() == before.best_logL()
+
+    def _as_version_seven(self, path):
+        """Strip a saved file back to before the archive had a capacity.
+
+        Version 7 records the shape each gene ran at but not how much room the
+        archive had or how much it dropped, because the archive of that build
+        held a tree in every cell of the grid and could not run out.
+        """
+        with h5py.File(path, "a") as f:
+            f.attrs["schema_version"] = 7
+            for run in f["runs"].values():
+                for survey in run["surveys"].values():
+                    del survey.attrs["capacity"]
+                    del survey.attrs["n_dropped"]
+
+    def test_a_version_seven_file_still_loads(self, tmp_path, two_run_survey):
+        path = tmp_path / "s.h5"
+        two_run_survey.save(path)
+        self._as_version_seven(path)
+        assert len(Survey.load(path).runs) == 2
+
+    def test_a_version_seven_file_keeps_its_shape_fields(self, tmp_path,
+                                                         two_run_survey):
+        """Only the capacity fields are missing at 7, not the ones added at 7."""
+        path = tmp_path / "s.h5"
+        two_run_survey.save(path)
+        self._as_version_seven(path)
+        record = Survey.load(path).runs[0].surveys[0]
+        assert record.n_walkers == 1
+        assert record.checkpoint_every == 500
+        assert record.capacity == 0
+        assert not record.saturated
 
     def test_appending_a_run_stamps_the_file_for_what_it_now_holds(
             self, tmp_path, two_run_survey, extra_run):

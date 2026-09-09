@@ -309,6 +309,39 @@ def _archive_digest(archive):
                   for k, e in archive.elites.items())
 
 
+#: Niche side for the reproducibility runs.  These tests exist to catch a survey
+#: that depends on the order a device happens to append its keys, so the run
+#: wants many niches claimed at once rather than a few.  This cell fills 564 on
+#: the synthetic triple where 0.08 fills 29, and it runs faster, because the
+#: variation count is what costs and not the niche count.
+#:
+#: Both cells were measured against the regression these tests guard: with the
+#: sort removed from ``read_keys``, the key list, the slice order and the
+#: archive digest all differ between runs at either cell.  The finer one is not
+#: what makes the tests bite.  It races several hundred first insertions instead
+#: of a couple of dozen, which is the condition the tests describe.
+_CONCURRENT_CELL = 0.01
+
+#: Fewest niches a reproducibility run must fill to be worth believing.  The
+#: assertion guards the guard: if a later change to the moves or the gate makes
+#: these runs fill fewer niches, the tests below would keep passing while
+#: testing almost nothing, and this fails instead.
+_MIN_NICHES_TO_RACE = 200
+
+
+#: Budget each engine needs to fill enough niches to race.  The host draws a
+#: parent for every variation and the device draws one per pass, so the host
+#: reaches several hundred niches on a fifth of the budget.  Giving both the
+#: larger figure spends twelve seconds a survey on the host to reach a count it
+#: passed long before.
+_RACING_BUDGET = {"cpu": 4000, "numba-cuda": 20000}
+
+
+def _reproducibility_params(backend, ctx):
+    return _params(backend, ctx, cell=_CONCURRENT_CELL, logl_margin=40.0,
+                   n_iters=_RACING_BUDGET[backend.caps.name])
+
+
 def test_the_same_seed_gives_the_same_archive(backend, ctx):
     """A survey is a function of its inputs.
 
@@ -316,28 +349,82 @@ def test_the_same_seed_gives_the_same_archive(backend, ctx):
     another host to rebuild the same result from the same plan.  A survey that
     varies between runs cannot support that.
     """
-    # A wide gated domain, so the run has room to diverge if anything in it
-    # depends on the order the device happens to append its keys.
     def run():
         fresh = type(backend)()
-        result = run_survey(fresh, ctx,
-                            _params(fresh, ctx, cell=0.08, logl_margin=40.0,
-                                    n_iters=20000), monitor=False)
-        return _archive_digest(result.archive)
+        result = run_survey(fresh, ctx, _reproducibility_params(fresh, ctx),
+                            monitor=False)
+        return result.archive, _archive_digest(result.archive)
 
-    assert run() == run()
+    first, first_digest = run()
+    _second, second_digest = run()
+    assert first.n_filled >= _MIN_NICHES_TO_RACE, first.n_filled
+    assert first_digest == second_digest
+
+
+class _RecordsKeys:
+    """A backend that remembers every key slice it handed the driver.
+
+    The driver keeps the key list to itself, so the only way to see what parent
+    selection actually indexed is to record the slices as they are returned.
+    Everything else is delegated to the real backend.
+    """
+
+    def __init__(self, inner):
+        self._inner = inner
+        self.slices = []
+
+    def __getattr__(self, name):
+        return getattr(self._inner, name)
+
+    def read_keys(self, handle, since):
+        out = self._inner.read_keys(handle, since)
+        self.slices.append(np.asarray(out).copy())
+        return out
+
+    @property
+    def key_list(self):
+        """The keys in the order the driver accumulated them."""
+        present = [s for s in self.slices if s.size]
+        return np.concatenate(present) if present else np.empty(0)
+
+
+def _record_a_survey(backend, ctx):
+    recorder = _RecordsKeys(type(backend)())
+    result = run_survey(recorder, ctx,
+                        _reproducibility_params(recorder, ctx), monitor=False)
+    return recorder, result
 
 
 def test_the_key_list_the_driver_holds_is_ordered(backend, ctx):
     """Parent selection indexes this list, so its order steers the search.
 
     A device appends a key from whichever thread wins the slot counter, so the
-    order it stores is not the order it stores next time.  The backend returns
-    the keys in a fixed order, which keeps the draw reproducible.
+    order it stores is not the order it stores next time.  ``read_keys`` sorts
+    each slice before returning it, which is what keeps the draw reproducible.
+    Every slice of a whole run is checked, not only the first: the first slice
+    of a survey holds the seed alone, and one key is sorted whatever the device
+    did.
     """
-    handle = _started(backend, ctx)
-    keys = backend.read_keys(handle, 0)
-    assert np.array_equal(keys, np.sort(keys))
+    recorder, result = _record_a_survey(backend, ctx)
+    assert result.archive.n_filled >= _MIN_NICHES_TO_RACE
+    for i, keys in enumerate(recorder.slices):
+        assert np.array_equal(keys, np.sort(keys)), f"slice {i} is unsorted"
+
+
+def test_the_key_list_is_the_same_on_every_run(backend, ctx):
+    """The list parent selection indexes is a function of the run parameters.
+
+    The archive digest sorts before it compares, so two runs can agree on it
+    while having drawn different parents and taken different paths there.  This
+    compares the list itself, position by position, which is what the driver
+    indexes with its own generator.  A change to how the archive stores or
+    returns keys has to keep this true or the search stops being reproducible,
+    whatever the final archive looks like.
+    """
+    first, first_result = _record_a_survey(backend, ctx)
+    second, _second_result = _record_a_survey(backend, ctx)
+    assert first_result.archive.n_filled >= _MIN_NICHES_TO_RACE
+    assert np.array_equal(first.key_list, second.key_list)
 
 
 # ---- what replaced the whole-survey comparison -----------------------------

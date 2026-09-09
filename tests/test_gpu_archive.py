@@ -19,7 +19,9 @@ except Exception:
 cuda_required = pytest.mark.skipif(not _CUDA, reason="CUDA required")
 
 if _CUDA:
-    from hifuku.gpu_archive import EMPTY_FITNESS, new_device_archive, place_candidates
+    from hifuku.gpu_archive import (EMPTY_FITNESS, new_device_archive,
+                                    occupied_slots, place_candidates,
+                                    saturated)
 
 
 class _CpuArchive:
@@ -53,23 +55,47 @@ class _CpuArchive:
                     self.keys.append(n)
 
 
-def _apply(n_niche, state_dim, batches):
+def _place(gpu, cn, cf, cs, sink=-1):
+    """One placement, allocating the per-call slot scratch the archive needs."""
+    cand_slot = cuda.device_array(len(cn), dtype=np.int32)
+    place_candidates(gpu, cuda.to_device(cn), cuda.to_device(cf),
+                     cuda.to_device(cs), cand_slot, sink)
+
+
+def _as_grid(gpu, n_niche, state_dim):
+    """The pool read back as though it were indexed by cell.
+
+    The archive stores an elite per occupied niche and the grid holds only a
+    slot id, so this rebuilds the dense view the reference archive keeps.  It is
+    what lets the reference stay as it was and go on pinning the placement
+    semantics through a change to where the elites live.
+    """
+    n_occupied = occupied_slots(gpu)
+    niche = gpu["niche"].copy_to_host()[:n_occupied]
+    fit = gpu["fitness"].copy_to_host()[:n_occupied]
+    state = gpu["state"].copy_to_host()[:n_occupied]
+    grid_fit = np.full(n_niche, EMPTY_FITNESS, dtype=np.float32)
+    grid_state = np.zeros((n_niche, state_dim), dtype=np.float32)
+    for s in range(n_occupied):
+        grid_fit[niche[s]] = fit[s]
+        grid_state[niche[s]] = state[s]
+    return grid_fit, grid_state, sorted(int(n) for n in niche)
+
+
+def _apply(n_niche, state_dim, batches, capacity=None):
     """Apply the same batches to a GPU and a CPU archive; return both read-outs."""
-    gpu = new_device_archive(n_niche, state_dim)
+    gpu = new_device_archive(n_niche, capacity or n_niche, state_dim)
     cpu = _CpuArchive(n_niche, state_dim)
     for cn, cf, cs in batches:
         cn = np.asarray(cn, dtype=np.int32)
         cf = np.asarray(cf, dtype=np.float32)
         cs = np.asarray(cs, dtype=np.float32).reshape(len(cn), state_dim)
-        place_candidates(
-            gpu, cuda.to_device(cn), cuda.to_device(cf), cuda.to_device(cs)
-        )
+        _place(gpu, cn, cf, cs)
         cpu.place(cn, cf, cs)
-    n_keys = int(gpu["n_keys"].copy_to_host()[0])
-    g_keys = sorted(gpu["keys"].copy_to_host()[:n_keys].tolist())
+    g_fit, g_state, g_keys = _as_grid(gpu, n_niche, state_dim)
     return {
-        "g_fit": gpu["fitness"].copy_to_host(),
-        "g_state": gpu["state"].copy_to_host(),
+        "g_fit": g_fit,
+        "g_state": g_state,
         "g_keys": g_keys,
     }, {
         "c_fit": cpu.fit,
@@ -140,3 +166,154 @@ class TestHeavyCollision:
         assert np.allclose(g["g_fit"], c["c_fit"])
         assert np.allclose(g["g_state"], c["c_state"])
         assert g["g_keys"] == c["c_keys"]
+
+
+@cuda_required
+class TestOneCellGetsOneSlot:
+    """A cell reached for the first time is given exactly one slot.
+
+    Many candidates of one pass can reach the same new cell at once.  If each of
+    them drew a slot before finding out whether it was the one that created the
+    cell, the pool would lose a slot per candidate rather than per cell, and a
+    crowded niche would drain it on the first pass.  If two of them each got a
+    slot, the archive would hold one cell twice and the elite in it would depend
+    on which slot a later reader happened to see.
+    """
+
+    def test_a_crowded_new_cell_costs_one_slot(self):
+        n_cand, dim = 2000, 4
+        cn = np.zeros(n_cand, dtype=np.int32)          # every candidate, one cell
+        cf = np.arange(n_cand, dtype=np.float32) * -1.0
+        cs = np.repeat(np.arange(n_cand, dtype=np.float32)[:, None], dim, axis=1)
+        gpu = new_device_archive(16, 16, dim)
+        _place(gpu, cn, cf, cs)
+        assert occupied_slots(gpu) == 1
+
+    def test_every_occupied_cell_appears_once(self):
+        rng = np.random.default_rng(3)
+        n_cand, n_niche, dim = 4000, 32, 4
+        cn = rng.integers(0, n_niche, n_cand).astype(np.int32)
+        cf = rng.uniform(-1000.0, -1.0, n_cand).astype(np.float32)
+        cs = np.repeat(np.arange(n_cand, dtype=np.float32)[:, None], dim, axis=1)
+        gpu = new_device_archive(n_niche, n_niche, dim)
+        _place(gpu, cn, cf, cs)
+        n_occupied = occupied_slots(gpu)
+        niche = gpu["niche"].copy_to_host()[:n_occupied]
+        assert len(set(niche.tolist())) == len(niche)
+        assert sorted(niche.tolist()) == sorted(set(cn.tolist()))
+
+    def test_slots_are_reused_across_passes(self):
+        """A cell claimed once is not claimed again by a later pass."""
+        dim = 4
+        cn = np.array([3, 3, 5], dtype=np.int32)
+        cf = np.array([-10.0, -20.0, -30.0], dtype=np.float32)
+        cs = np.zeros((3, dim), dtype=np.float32)
+        gpu = new_device_archive(16, 16, dim)
+        _place(gpu, cn, cf, cs)
+        first = occupied_slots(gpu)
+        _place(gpu, cn, cf - 1.0, cs)
+        assert occupied_slots(gpu) == first == 2
+
+    def test_a_gated_out_candidate_never_creates_a_niche(self):
+        """A rejected candidate carries EMPTY_FITNESS and claims nothing.
+
+        It would tie with the empty incumbent, and the incumbent's sentinel
+        outranks every candidate index, so it could never win the slot it had
+        created.  The cell would count as occupied with its state never written,
+        and the next pass to draw it as a parent would unflatten an all-zero
+        tree and walk it, which does not terminate.
+        """
+        dim = 4
+        cn = np.array([1, 2, 3], dtype=np.int32)
+        cf = np.full(3, EMPTY_FITNESS, dtype=np.float32)
+        cs = np.zeros((3, dim), dtype=np.float32)
+        gpu = new_device_archive(16, 16, dim)
+        _place(gpu, cn, cf, cs)
+        assert occupied_slots(gpu) == 0
+
+    def test_a_real_candidate_beside_gated_ones_still_lands(self):
+        dim = 4
+        cn = np.array([1, 2, 3], dtype=np.int32)
+        cf = np.array([EMPTY_FITNESS, -5.0, EMPTY_FITNESS], dtype=np.float32)
+        cs = np.zeros((3, dim), dtype=np.float32)
+        gpu = new_device_archive(16, 16, dim)
+        _place(gpu, cn, cf, cs)
+        assert occupied_slots(gpu) == 1
+        assert gpu["niche"].copy_to_host()[0] == 2
+        assert gpu["fitness"].copy_to_host()[0] == pytest.approx(-5.0)
+
+    def test_every_occupied_slot_has_been_written(self):
+        """No slot may be counted while its state is still the fill value.
+
+        This is the invariant the walk kernel depends on: a parent it is handed
+        has to be a tree somebody stored.
+        """
+        rng = np.random.default_rng(11)
+        n_cand, n_niche, dim = 3000, 64, 4
+        cn = rng.integers(0, n_niche, n_cand).astype(np.int32)
+        cf = rng.uniform(-100.0, -1.0, n_cand).astype(np.float32)
+        # Two thirds of the batch is gated out, as a live survey's is.
+        cf[rng.random(n_cand) < 0.66] = EMPTY_FITNESS
+        cs = np.repeat(np.arange(1, n_cand + 1, dtype=np.float32)[:, None],
+                       dim, axis=1)
+        gpu = new_device_archive(n_niche, n_niche, dim)
+        _place(gpu, cn, cf, cs)
+        n = occupied_slots(gpu)
+        fit = gpu["fitness"].copy_to_host()[:n]
+        state = gpu["state"].copy_to_host()[:n]
+        assert n > 0
+        assert (fit > EMPTY_FITNESS).all()
+        assert (state != 0.0).all()          # every slot holds a real state
+
+    def test_the_sink_never_takes_a_slot(self):
+        """Candidates outside the allocation are dropped, not stored."""
+        dim = 4
+        sink = 15
+        cn = np.array([sink, sink, 2], dtype=np.int32)
+        cf = np.array([-1.0, -2.0, -3.0], dtype=np.float32)
+        cs = np.zeros((3, dim), dtype=np.float32)
+        gpu = new_device_archive(16, 16, dim)
+        _place(gpu, cn, cf, cs, sink=sink)
+        assert occupied_slots(gpu) == 1
+        assert gpu["niche"].copy_to_host()[0] == 2
+
+
+@cuda_required
+class TestThePoolCanFill:
+    """A full pool drops new niches and goes on improving the ones it holds.
+
+    A survey that reaches more niches than the archive can hold has still
+    surveyed the region it covered.  Losing hours of run to an exception is
+    worse than finishing with the limit recorded, so the run continues.
+    """
+
+    def _fill(self, capacity, n_niche=64, dim=4):
+        cn = np.arange(n_niche, dtype=np.int32)
+        cf = -np.arange(1, n_niche + 1, dtype=np.float32)
+        cs = np.repeat(np.arange(n_niche, dtype=np.float32)[:, None], dim, axis=1)
+        gpu = new_device_archive(n_niche, capacity, dim)
+        _place(gpu, cn, cf, cs)
+        return gpu, cn, cf, cs
+
+    def test_no_more_slots_than_the_capacity_are_handed_out(self):
+        gpu, *_ = self._fill(capacity=10)
+        assert occupied_slots(gpu) == 10
+
+    def test_the_overflow_is_counted(self):
+        gpu, *_ = self._fill(capacity=10)
+        assert saturated(gpu) == 64 - 10
+
+    def test_an_archive_with_room_reports_no_overflow(self):
+        gpu, *_ = self._fill(capacity=64)
+        assert saturated(gpu) == 0
+        assert occupied_slots(gpu) == 64
+
+    def test_a_full_pool_still_improves_the_niches_it_holds(self):
+        gpu, cn, cf, cs = self._fill(capacity=10)
+        held = gpu["niche"].copy_to_host()[:10].copy()
+        _place(gpu, cn, cf + 100.0, cs)          # every candidate improves
+        assert occupied_slots(gpu) == 10
+        assert np.array_equal(gpu["niche"].copy_to_host()[:10], held)
+        fit = gpu["fitness"].copy_to_host()[:10]
+        for s in range(10):
+            assert fit[s] == pytest.approx(-float(held[s]) - 1.0 + 100.0)
