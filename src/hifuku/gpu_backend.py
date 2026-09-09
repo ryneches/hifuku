@@ -25,10 +25,13 @@ from numba import cuda
 from hifuku.archive import Elite, EliteArchive, _set_global_leaf_indices, locate_tree
 from hifuku.backend import Capabilities, RunContext, Stats
 from hifuku.chain_tree import (
+    archive_slot_bytes,
     fit_archive_capacity,
     fit_walker_count,
     init_chain_trees_2d,
+    pool_reserve_slots,
     require_supported_leaf_count,
+    walker_wave,
 )
 from hifuku.constants import (
     _MAX_PASSES_PER_SNAPSHOT,
@@ -246,16 +249,51 @@ class CudaBackend:
         free_bytes, _total = cuda.current_context().get_memory_info()
         _n_off, n_side, _grid_lo, _sink = _device_grid(
             params.cell, params.origin, self._extent(ctx, params.origin))
+        n_niche = n_side * n_side + 1
+        n_leaves = ctx.start_trees[0].n_leaves
+
+        # Room for the elites comes out of the budget before the walkers do.
+        # Both come from one pool of memory, and a gene whose walkers are
+        # expensive will otherwise take all of it and leave the survey nowhere to
+        # put what it finds: the widest archaeal RNA polymerase marker, 1958 taxa
+        # at 867 patterns, gave its walkers 93 of 94 GiB and had room for 2787
+        # elites, having found 3352 by 24576 variations of a 500000 budget.
+        #
+        # The reserve is taken from the budget the caller asked for rather than
+        # from the count the run will make, which is that budget rounded to whole
+        # passes and so depends on the walker count this call is about to settle.
+        # The two differ only for a budget shorter than one checkpoint, and this
+        # is a floor rather than a bound, so the difference costs nothing.
+        reserve = pool_reserve_slots(
+            params.n_iters + len(ctx.start_trees), n_niche)
+
         walkers = fit_walker_count(
             free_bytes,
-            ctx.start_trees[0].n_leaves,
+            n_leaves,
             int(ctx.alignment.patterns.shape[1]),
             int(ctx.model.n_states),
-            n_niche=n_side * n_side + 1,
+            n_niche=n_niche,
             walk_steps=params.walk_steps,
             ceiling=ARCHIVE_WALK_M,
-            unified=self.caps.unified_memory)
+            unified=self.caps.unified_memory,
+            wave=self._walker_wave(),
+            reserve_bytes=reserve * archive_slot_bytes(n_leaves))
         return params.fitted(walkers)
+
+    @staticmethod
+    def _walker_wave() -> int:
+        """Walkers this device holds resident at once.
+
+        One walker is one block, and throughput rises with the walker count only
+        until every walker is resident, so the count a survey is fitted to is
+        rounded to this.  The figure comes from the multiprocessor count and the
+        register file, both read off the device here, against the block size and
+        the register count the walk kernel is pinned to.
+        """
+        device = cuda.get_current_device()
+        return walker_wave(device.MULTIPROCESSOR_COUNT,
+                           device.MAX_REGISTERS_PER_MULTIPROCESSOR,
+                           device.MAX_THREADS_PER_MULTI_PROCESSOR)
 
     def prepare(self, ctx: RunContext, params) -> CudaHandle:
         """Allocate the chains, the device archive and the buffers.
@@ -377,14 +415,18 @@ class CudaBackend:
             "slot": cuda.device_array(n_cand, dtype=np.int32),
         }
 
-        # The elite pool takes what the walkers, the grid index and the staging
-        # leave.  The grid says which cells are occupied and costs four bytes a
-        # cell; the pool holds the trees and is what a large archive costs.
+        # The grid says which cells are occupied and costs four bytes a cell.
+        # The pool holds the trees, so it is what a large archive costs, and it
+        # is sized to what this run can reach: one niche for each seed and one
+        # for each variation the budget makes, since a variation writes one
+        # candidate and a candidate occupies at most one niche that was empty.
+        # The grid and what the walkers leave bound it from above.
         n_niche = n_side * n_side + 1
         capacity = fit_archive_capacity(
             free_bytes, seed_trees[0].n_leaves,
             int(ctx.alignment.patterns.shape[1]), int(model.n_states),
             n_walkers=M, n_niche=n_niche, walk_steps=K,
+            n_reachable=params.variation_budget + len(seed_trees),
             unified=self.caps.unified_memory)
 
         return CudaHandle(

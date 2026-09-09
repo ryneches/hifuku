@@ -17,8 +17,13 @@ from hifuku.chain_tree import (archive_slot_bytes,
                                index_bytes,
                                init_staging_bytes,
                                max_supported_leaf_count,
-                               require_supported_leaf_count)
-from hifuku.constants import ARCHIVE_WALK_M, DEVICE_MEMORY_HEADROOM
+                               pool_reserve_slots,
+                               require_supported_leaf_count,
+                               resident_blocks_per_sm,
+                               walker_wave,
+                               whole_waves)
+from hifuku.constants import (ARCHIVE_WALK_M, DEVICE_MEMORY_HEADROOM,
+                              DEVICE_POOL_RESERVE, DEVICE_WALK_WAVES)
 
 GIB = 2 ** 30
 
@@ -310,3 +315,209 @@ class TestTheFitSizesTheRunToTheDevice:
             self._fit(GIB // 2)
         message = str(excinfo.value)
         assert "one walker" in message and "cpu" in message.lower()
+
+
+#: The NVIDIA GB10 the measurements in this file were taken on: 48
+#: multiprocessors, a 65536 register file each, and 1536 thread slots each.
+GB10 = dict(sm_count=48, regs_per_sm=65536, threads_per_sm=1536)
+
+#: Walkers that device holds resident at once, which every wave test is written
+#: against.  See the docstring of TestTheWalkerCountIsAWholeNumberOfWaves.
+GB10_WAVE = 192
+
+
+class TestBlocksResidentOnOneMultiprocessor:
+    """How many walkers a multiprocessor runs at once, from its two limits."""
+
+    def test_the_registers_bind_on_the_measured_device(self):
+        """65536 registers over 128 a thread and 128 threads gives four."""
+        assert resident_blocks_per_sm(65536, 1536) == 4
+
+    def test_the_thread_slots_bind_when_they_are_the_smaller_limit(self):
+        """A device with room for one block of threads runs one block."""
+        assert resident_blocks_per_sm(1 << 30, 128) == 1
+
+    def test_a_device_that_fits_no_whole_block_still_reports_one(self):
+        """The arithmetic never answers zero, which would size nothing."""
+        assert resident_blocks_per_sm(1, 1) == 1
+
+
+class TestTheWalkerCountIsAWholeNumberOfWaves:
+    """Throughput is quantized by what the device holds resident.
+
+    One walker is one block. The walkers of a wave run concurrently, so a
+    walker past the wave waits for a place and drags a second wave behind it
+    whatever else is in that wave. Measured on an NVIDIA GB10, whose wave is
+    192: 192 walkers take 1.086 s a pass and 193 take 1.339 s, a fifth more
+    time for a two-hundredth more work. Three markers each peaked at exactly
+    192 and each lost throughput at 240 and at 288.
+    """
+
+    def test_the_wave_is_the_multiprocessors_times_their_blocks(self):
+        assert walker_wave(**GB10) == GB10_WAVE
+
+    def test_the_measured_device_gives_the_measured_wave(self):
+        """The arithmetic reproduces the count the timings peaked at."""
+        assert walker_wave(**GB10) == 48 * 4
+
+    def test_a_count_over_a_wave_rounds_down_to_it(self):
+        assert whole_waves(GB10_WAVE + 1, GB10_WAVE) == GB10_WAVE
+        assert whole_waves(240, GB10_WAVE) == GB10_WAVE
+        assert whole_waves(2 * GB10_WAVE - 1, GB10_WAVE) == GB10_WAVE
+
+    def test_a_whole_number_of_waves_is_left_alone(self):
+        for waves in (1, 2, 3, 7):
+            assert whole_waves(waves * GB10_WAVE, GB10_WAVE) == waves * GB10_WAVE
+
+    def test_a_count_under_one_wave_is_left_alone(self):
+        """Every one of those walkers is resident, so there is nothing to round.
+
+        Rounding here would throw away walkers that cost the device no extra
+        wave. Measured on the GB10, 48 walkers take 0.595 s a pass against
+        1.100 s for 192, so filling a partial wave is close to free.
+        """
+        assert whole_waves(GB10_WAVE - 1, GB10_WAVE) == GB10_WAVE - 1
+        assert whole_waves(1, GB10_WAVE) == 1
+
+    def test_the_fit_rounds_a_count_that_lands_between_waves(self):
+        """The budget here holds 247 walkers, which is 1.29 waves, so it runs 192.
+
+        Sized so that the rounding is what produces the answer. A budget that
+        holds more than the stated number of waves would be capped to a whole
+        number of them whether or not anything rounded.
+        """
+        free = 60 * GIB
+        unquantized = fit_walker_count(free, 1719, 367, 20, n_niche=N_NICHE)
+        assert GB10_WAVE < unquantized < 2 * GB10_WAVE
+        assert fit_walker_count(free, 1719, 367, 20, n_niche=N_NICHE,
+                                wave=GB10_WAVE) == GB10_WAVE
+
+    def test_the_fit_stops_at_the_stated_number_of_waves(self):
+        """Room for more waves does not buy more, because the gain is spent.
+
+        Filling further waves amortizes the launch and gains 9.5% from one wave
+        to two, then 3.4% and 1.7%. The memory the later waves would take is
+        left unallocated for the elite pool instead.
+        """
+        walkers = fit_walker_count(4000 * GIB, 50, 10, 20, n_niche=N_NICHE,
+                                   wave=GB10_WAVE, ceiling=1 << 20)
+        assert walkers == DEVICE_WALK_WAVES * GB10_WAVE
+
+    def test_a_gene_that_cannot_fill_one_wave_keeps_what_it_can_hold(self):
+        """The widest marker holds 164 walkers, and 164 is what it runs.
+
+        Below a wave there is no second wave to avoid, so the largest count the
+        memory allows is also the fastest the device can run.
+        """
+        free = 40 * GIB
+        walkers = fit_walker_count(free, 1958, 867, 20, n_niche=N_NICHE,
+                                   wave=GB10_WAVE)
+        assert 0 < walkers < GB10_WAVE
+        unquantized = fit_walker_count(free, 1958, 867, 20, n_niche=N_NICHE)
+        assert walkers == min(unquantized, GB10_WAVE)
+
+    def test_the_default_leaves_the_count_unquantized(self):
+        """A caller that does not know the device is not given a wave.
+
+        The host engine and every caller that states no device get the count
+        memory allows, because a wave is a property of the device.
+        """
+        free = 115 * GIB
+        assert (fit_walker_count(free, 1719, 367, 20, n_niche=N_NICHE)
+                == fit_walker_count(free, 1719, 367, 20, n_niche=N_NICHE,
+                                    wave=0))
+
+    def test_the_ceiling_is_honored_even_when_it_is_not_a_wave(self):
+        """A stated count is what the caller asked for, so it is not rounded up."""
+        walkers = fit_walker_count(4000 * GIB, 50, 10, 20, n_niche=N_NICHE,
+                                   wave=GB10_WAVE, ceiling=100)
+        assert walkers <= 100
+
+
+class TestThePoolIsReservedRoomBeforeTheWalkers:
+    """A gene must not starve the archive its own search fills.
+
+    Walkers and elites come out of one pool of memory. Fitted with no reserve,
+    the widest archaeal RNA polymerase marker gave its walkers 93 of 94 GiB and
+    had room for 2787 elites, having found 3352 by 24576 variations of a 500000
+    variation budget.
+    """
+
+    def test_the_reserve_is_a_share_of_what_the_run_can_reach(self):
+        assert pool_reserve_slots(100000, 1 << 30) == int(100000
+                                                          * DEVICE_POOL_RESERVE)
+
+    def test_the_reserve_never_exceeds_the_grid(self):
+        assert pool_reserve_slots(100000, 40) == 40
+
+    def test_the_reserve_never_exceeds_what_the_run_can_occupy(self):
+        """A share above one would promise more niches than there are variations."""
+        assert pool_reserve_slots(3, 1 << 30, share=5.0) == 3
+
+    def test_no_budget_asks_for_no_reserve(self):
+        assert pool_reserve_slots(0, 1 << 30) == 0
+
+    def test_the_reserve_costs_the_walkers_something(self):
+        free = 115 * GIB
+        reserve = 100000 * archive_slot_bytes(1958)
+        with_reserve = fit_walker_count(free, 1958, 867, 20, n_niche=N_NICHE,
+                                        reserve_bytes=reserve)
+        without = fit_walker_count(free, 1958, 867, 20, n_niche=N_NICHE)
+        assert with_reserve < without
+
+    def test_the_room_it_asks_for_is_still_there_afterwards(self):
+        """What the reserve holds back is what the pool can then be given."""
+        free = 115 * GIB
+        slots = 100000
+        walkers = fit_walker_count(free, 1958, 867, 20, n_niche=N_NICHE_FINE,
+                                   reserve_bytes=slots * archive_slot_bytes(1958))
+        capacity = fit_archive_capacity(free, 1958, 867, 20, n_walkers=walkers,
+                                        n_niche=N_NICHE_FINE)
+        assert capacity >= slots
+
+    def test_a_reserve_is_dropped_before_the_run_is(self):
+        """A device that holds the reserve or a walker, but not both, walks.
+
+        A survey that cannot walk finds nothing to keep room for, so the reserve
+        is the cost that gives way. The refusal is for a device that cannot hold
+        one walker even with no reserve at all.
+        """
+        free = 4 * GIB
+        walkers = fit_walker_count(free, 1958, 867, 20, n_niche=N_NICHE,
+                                   reserve_bytes=1000 * GIB)
+        assert walkers >= 1
+
+
+class TestTheCapacityIsBoundedByTheWorkNotTheGrid:
+    """A run can occupy no more niches than it makes variations.
+
+    A variation writes one candidate and a candidate occupies at most one niche
+    that was empty, so the budget bounds the pool. Elites grow more slowly than
+    that: measured over eight of the nine markers the count went as the
+    variations to an exponent between 0.82 and 0.93, which puts a 500000
+    variation budget at between 16000 and 50000 elites.
+    """
+
+    def _fit(self, reachable, walkers=64, free=115 * GIB):
+        return fit_archive_capacity(free, 1958, 867, 20, n_walkers=walkers,
+                                    n_niche=N_NICHE_FINE,
+                                    n_reachable=reachable)
+
+    def test_the_budget_binds_before_the_grid_does(self):
+        """The grid here holds 92 million cells and the run can fill 50001."""
+        assert self._fit(50001) == 50001
+
+    def test_a_shorter_budget_allocates_a_smaller_pool(self):
+        assert self._fit(20000) < self._fit(200000)
+
+    def test_memory_still_binds_when_the_budget_is_larger_than_it(self):
+        capacity = self._fit(1 << 40)
+        need = device_bytes_needed(1958, 867, 20, 64, 1, N_NICHE_FINE, capacity)
+        assert need <= int(115 * GIB * DEVICE_MEMORY_HEADROOM)
+        assert capacity < (1 << 40)
+
+    def test_no_budget_leaves_the_grid_as_the_bound(self):
+        """A caller that does not state a budget gets what it got before."""
+        assert (self._fit(0)
+                == fit_archive_capacity(115 * GIB, 1958, 867, 20, n_walkers=64,
+                                        n_niche=N_NICHE_FINE))

@@ -122,8 +122,15 @@ def test_the_tuned_walker_count_reproduces_the_tuned_cadence():
 # ---- the device sizes the run to itself ------------------------------------
 
 def test_the_fit_answers_with_a_count(ctx):
-    """A small gene on a real device: the fit reaches the tuned ceiling."""
-    from hifuku.constants import ARCHIVE_WALK_M
+    """A small gene on a real device: the fit reaches the stated waves.
+
+    One walker is one block, and throughput rises with the walker count only
+    until the device holds every walker at once.  A gene small enough that
+    memory never binds is therefore given a whole number of those waves rather
+    than the largest count that fits, and this reads back the wave the device
+    reports.
+    """
+    from hifuku.constants import ARCHIVE_WALK_M, DEVICE_WALK_WAVES
     from hifuku.params import ArchiveParams
     backend = _backend()
     # The driver settles the cell before it asks an engine for anything, so a
@@ -131,7 +138,8 @@ def test_the_fit_answers_with_a_count(ctx):
     fitted = backend.fit(ctx, ArchiveParams.resolve(backend.caps.defaults,
                                                     {"cell": 0.125}))
     assert not fitted.needs_fitting
-    assert fitted.n_walkers == ARCHIVE_WALK_M
+    wave = backend._walker_wave()
+    assert fitted.n_walkers == min(ARCHIVE_WALK_M, DEVICE_WALK_WAVES * wave)
 
 
 def test_the_fit_leaves_a_stated_count_alone(ctx):

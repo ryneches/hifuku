@@ -189,6 +189,34 @@ _MAX_PASSES_PER_SNAPSHOT: int = 1024
 # patterns, the named total runs 2% below what the device gives out, and a run
 # sized under this fraction peaked at 82% of free memory with 21 GiB to spare.
 DEVICE_MEMORY_HEADROOM: float = 0.8
+# Waves of walkers a fitted run aims for.  One walker is one block, and a wave
+# is the walkers the device holds resident at once: the multiprocessor count
+# times the blocks one multiprocessor has registers for.  A walker count above
+# a whole number of waves leaves a second wave nearly empty and pays its full
+# cost, so a fitted count is rounded down to a wave.  Measured on an NVIDIA
+# GB10, 48 multiprocessors and a wave of 192, over three archaeal RNA
+# polymerase markers: one wave against one wave and one walker is 1.086 s
+# against 1.339 s for 0.5% more work, and 1.25 waves costs 1.68 times one wave
+# for 1.25 times the work.  Filling further waves amortizes the launch and
+# gains 9.5% from the first wave to the second, 3.4% to the third and 1.7% to
+# the fourth, so two waves take 95% of the rate four reach and the memory the
+# further waves would take is left unallocated.
+DEVICE_WALK_WAVES: int = 2
+# Share of the variation budget the elite pool is reserved room for, before the
+# walkers are fitted to what is left.  Without a reserve the walkers are fitted
+# first and take everything, which costs a gene nothing when its walkers are
+# cheap and costs it the result when they are not: over the archaeal RNA
+# polymerase markers the widest gene, 1958 taxa at 867 patterns, gave its
+# walkers 93 of 94 GiB and had room for 2787 elites.  The reserve is a floor and
+# not a cap, so a gene with memory to spare still gets a pool sized to what it
+# could reach.  Elites grow more slowly than the variations that find them,
+# measured over eight of the nine markers at 192 walkers as an exponent between
+# 0.82 and 0.93 on the variation count, so the ratio of elites to variations
+# falls as a survey runs and its highest value is early.  At 24576 variations
+# that ratio ran from 0.055 to 0.136, and the same fits put a 500000 variation
+# budget at between 16000 and 50000 elites, a tenth of the budget at the most.
+# This is twice the highest ratio measured at the point where it is highest.
+DEVICE_POOL_RESERVE: float = 0.25
 # Device passes between two checkpoints when the survey sizes itself.  The
 # checkpoint cadence follows the walker count so that this holds whatever the
 # gene costs, which keeps a fitted run clear of _MAX_PASSES_PER_SNAPSHOT.  The

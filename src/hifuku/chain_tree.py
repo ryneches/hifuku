@@ -43,8 +43,12 @@ from hifuku.constants import (
     _MIN_SPLIT_EDGE,
     _RESCALE_THRESHOLD,
     _SITE_L_FLOOR,
+    _N_THREADS,
+    _WALK_MAX_REGISTERS,
     ARCHIVE_WALK_M,
     DEVICE_MEMORY_HEADROOM,
+    DEVICE_POOL_RESERVE,
+    DEVICE_WALK_WAVES,
 )
 from hifuku.substitution import EigenDecomp
 from hifuku.tree_io import HifukuTree
@@ -216,6 +220,59 @@ def archive_slot_bytes(n_leaves: int) -> int:
     return 4 * state_dim(2 * n_leaves - 1) + 16
 
 
+def resident_blocks_per_sm(regs_per_sm: int, threads_per_sm: int,
+                           block_size: int = _N_THREADS,
+                           regs_per_thread: int = _WALK_MAX_REGISTERS) -> int:
+    """Walk-kernel blocks one multiprocessor holds at once.
+
+    A multiprocessor runs a block only when it has registers and thread slots
+    for all of it, so two limits apply and the smaller one binds. The walk
+    kernel is compiled with its register count pinned, which is what makes this
+    arithmetic rather than a measurement: the pinned count and the block size
+    are known before any kernel is compiled, so a survey can be sized before it
+    allocates anything.
+
+    On an NVIDIA GB10 the registers bind. 65536 registers a multiprocessor over
+    128 registers a thread and 128 threads a block give four blocks, against the
+    twelve the 1536 thread slots would allow.
+    """
+    by_registers = regs_per_sm // max(1, regs_per_thread * block_size)
+    by_threads = threads_per_sm // max(1, block_size)
+    return max(1, min(by_registers, by_threads))
+
+
+def walker_wave(sm_count: int, regs_per_sm: int, threads_per_sm: int,
+                block_size: int = _N_THREADS,
+                regs_per_thread: int = _WALK_MAX_REGISTERS) -> int:
+    """Walkers the device holds resident at once.
+
+    One walker is one block, so this is the multiprocessor count times the
+    blocks one multiprocessor holds. It is the quantum of walk throughput: the
+    walkers of one wave run concurrently, and a walker beyond the wave waits for
+    a place, which costs a second wave however few walkers are in it.
+
+    Measured on an NVIDIA GB10, whose wave is 192, over the archaeal RNA
+    polymerase markers: 192 walkers take 1.086 s a pass and 193 take 1.339 s,
+    a fifth more time for a two-hundredth more work. Within a wave the cost is
+    far from proportional, 48 walkers taking 0.595 s against 1.100 s for 192,
+    so a partial wave is worth filling and is never worth crossing.
+    """
+    return max(1, int(sm_count)) * resident_blocks_per_sm(
+        regs_per_sm, threads_per_sm, block_size, regs_per_thread)
+
+
+def whole_waves(n_walkers: int, wave: int) -> int:
+    """*n_walkers* rounded down to a whole number of waves.
+
+    A count below one wave is returned unchanged. Every one of those walkers is
+    resident, so there is no second wave to avoid and the largest count the
+    memory allows is the fastest one the device can run.
+    """
+    if wave <= 0 or n_walkers < wave:
+        return int(n_walkers)
+    return (int(n_walkers) // wave) * wave
+
+
 #: Bytes one cell of the grid index takes: an int32 slot id, or -1 when empty.
 _INDEX_BYTES_PER_CELL = 4
 
@@ -291,18 +348,50 @@ def device_bytes_needed(n_leaves: int, n_patterns: int, n_states: int,
             + one_walker + n_walkers * per_walker + staging)
 
 
+def pool_reserve_slots(n_reachable: int, n_niche: int,
+                       share: float = DEVICE_POOL_RESERVE) -> int:
+    """Elite slots to hold back for the pool before the walkers are fitted.
+
+    A share of what the run could reach, and never more than the grid holds or
+    the run can occupy. The share is below one because a survey finds fewer
+    elites than it makes variations, and by a margin that widens as it runs. See
+    ``DEVICE_POOL_RESERVE``.
+
+    This is a floor. A gene whose walkers are cheap still ends with a pool sized
+    to what :func:`fit_archive_capacity` finds room for, which is larger.
+    """
+    if n_reachable <= 0:
+        return 0
+    return max(1, min(int(n_niche), int(n_reachable),
+                      int(n_reachable * share)))
+
+
 def fit_archive_capacity(free_bytes: int, n_leaves: int, n_patterns: int,
                          n_states: int, *, n_walkers: int, n_niche: int,
                          walk_steps: int = 1, unified: bool = False,
+                         n_reachable: int = 0,
                          headroom: float = DEVICE_MEMORY_HEADROOM) -> int:
     """Occupied niches the archive can hold once everything else is placed.
 
-    The walkers are sized first, because a survey with no walkers finds nothing
-    to store. What is left after them, the grid index and the staging goes to
-    the elite pool.
+    Three bounds apply, and the smallest one is the answer.
 
-    The result never exceeds ``n_niche``: a survey cannot occupy more niches
-    than the grid has cells.
+    ``n_reachable`` is how many niches this run could occupy at the very most:
+    one for each seed, and one for each variation it is budgeted to make, since
+    a variation writes one candidate and a candidate occupies at most one niche
+    that was empty. It is a bound on the survey rather than on the machine, and
+    at survey scale it is the one that binds. Elite counts grow very nearly in
+    proportion to the variations made, measured over the archaeal RNA polymerase
+    markers as an exponent of 0.94 and 0.98 on the variation count, so a pool
+    sized to the grid instead would be allocated some four orders of magnitude
+    larger than anything the run can fill. A ``n_reachable`` of zero leaves this
+    bound out, which is what a caller that does not know the budget passes.
+
+    ``n_niche`` is the grid: a survey cannot occupy more niches than there are
+    cells.
+
+    What memory allows is the third. The walkers are sized before this, because
+    a survey with no walkers finds nothing to store, so what is left after them,
+    the grid index and the staging is what the pool may take.
 
     Raises
     ------
@@ -326,7 +415,8 @@ def fit_archive_capacity(free_bytes: int, n_leaves: int, n_patterns: int,
             f"further {slot / 2**20:.1f} MiB. Lower n_walkers, raise cell to "
             f"shrink the grid, or use fewer taxa.")
 
-    return int(min(n_niche, room // slot))
+    wanted = n_niche if n_reachable <= 0 else min(n_niche, n_reachable)
+    return int(max(1, min(wanted, room // slot)))
 
 
 def max_supported_leaf_count(free_bytes: int, n_walkers: int, n_patterns: int,
@@ -418,17 +508,41 @@ def fit_walker_count(free_bytes: int, n_leaves: int, n_patterns: int,
                      n_states: int, *, n_niche: int, walk_steps: int = 1,
                      ceiling: int = ARCHIVE_WALK_M,
                      headroom: float = DEVICE_MEMORY_HEADROOM,
-                     unified: bool = False) -> int:
+                     unified: bool = False, wave: int = 0,
+                     waves: int = DEVICE_WALK_WAVES,
+                     reserve_bytes: int = 0) -> int:
     """Walkers this device holds for a gene of this shape.
 
     The costs that no walker count reduces are subtracted first: the niche
-    allocation, and on a device that shares the host's memory what the
-    initializer stages there. What is left divides by the cost of one walker.
+    allocation, on a device that shares the host's memory what the initializer
+    stages there, and ``reserve_bytes``, the room the elite pool is to be left.
+    What remains divides by the cost of one walker.
 
-    The result never exceeds ``ceiling``, the tuned walker count. A device with
-    room for more still runs the tuned count, so a gene that already fits keeps
-    the shape it has always run at and its results stay comparable with earlier
+    The reserve is what keeps a gene from starving its own output. Walkers and
+    elites come from one pool of memory, and a gene whose walkers are expensive
+    will take all of it and leave the survey nowhere to put what it finds. See
+    ``DEVICE_POOL_RESERVE`` for the share of a budget this is set from and the
+    measurements behind it.
+
+    Two limits then apply to what memory allows, and the smaller one binds.
+
+    The first is the wave. Walk throughput rises with the walker count only
+    until the device is holding every walker at once, and a walker past that
+    point waits for a place and drags a second wave behind it. A count is
+    therefore capped at ``waves`` whole waves and rounded down to a wave, so no
+    run pays for a wave it has almost nothing to put in. See :func:`walker_wave`
+    for the measurements and :func:`whole_waves` for the rounding, which leaves
+    a count below one wave alone. A ``wave`` of zero turns this off, which is
+    what a caller that does not know the device passes.
+
+    The second is ``ceiling``, a stated count that no measurement raises. A
+    device with room for more still runs it, so a gene that already fits keeps
+    the shape it has run at and its results stay comparable with earlier
     surveys. The fit only ever scales down.
+
+    Memory left over after both limits is not spent on walkers. It is left
+    unallocated, which shortens the allocation the run makes before its first
+    pass and leaves the elite pool the room it is bounded to need.
 
     Parameters
     ----------
@@ -446,6 +560,15 @@ def fit_walker_count(free_bytes: int, n_leaves: int, n_patterns: int,
         Fraction of free memory the run may allocate.
     unified : bool
         True when the device shares the host's memory.
+    wave : int
+        Walkers the device holds resident at once, from :func:`walker_wave`.
+        Zero leaves the count unquantized.
+    waves : int
+        Whole waves to aim for when ``wave`` is given.
+    reserve_bytes : int
+        Room to leave the elite pool. Zero fits the walkers to everything the
+        budget holds, which is what a caller that does not know the pool's size
+        passes.
 
     Raises
     ------
@@ -460,7 +583,8 @@ def fit_walker_count(free_bytes: int, n_leaves: int, n_patterns: int,
     one_walker = chain_bytes_per_walker(n_leaves, n_patterns, n_states)
     # The grid index, the host staging, and the chain set that seeding builds
     # over the seed trees: none of the three falls as walkers are dropped.  The
-    # elite pool is not here, because it is sized from what the walkers leave.
+    # pool's reserve is held out below rather than here, because it is the one
+    # cost that gives way when the alternative is a run with no walkers.
     fixed = index_bytes(n_niche) + staging + one_walker
     per_walker = one_walker + walk_steps * slot
 
@@ -478,7 +602,22 @@ def fit_walker_count(free_bytes: int, n_leaves: int, n_patterns: int,
             f"shrink the grid index, use fewer taxa, or run the survey on the "
             f"host engine with device='cpu'.")
 
-    return max(1, min(ceiling, (budget - fixed) // per_walker))
+    # The reserve yields to the run.  A device that cannot hold the reserve and
+    # a walker beside it keeps the walker, because a survey that cannot walk
+    # finds nothing to keep room for.  The refusal above has already ruled out
+    # the case where not even one walker fits.
+    reserve = max(0, int(reserve_bytes))
+    if fixed + reserve + per_walker > budget:
+        reserve = budget - fixed - per_walker
+
+    # The ceiling applies before the rounding, so that what the rounding sees is
+    # the count this run may actually reach and the answer stays a whole number
+    # of waves.  Rounding first and then capping would give back a count that is
+    # neither the ceiling's nor a wave's.
+    affordable = min(ceiling, (budget - fixed - reserve) // per_walker)
+    if wave > 0:
+        affordable = whole_waves(min(affordable, wave * max(1, waves)), wave)
+    return max(1, affordable)
 
 
 def _patristic(parent: np.ndarray, edge_len: np.ndarray, i: int, j: int) -> float:

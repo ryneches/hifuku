@@ -304,6 +304,22 @@ class ArchiveParams:
         """
         return max(1, self._sized("checkpoint_every") // self.variations_per_pass)
 
+    @property
+    def variation_budget(self) -> int:
+        """Variations the full budget makes, counted as the driver runs them.
+
+        ``n_iters`` is the budget a caller asks for.  What a run makes is a whole
+        number of checkpoints of a whole number of passes, so the count lands on
+        a multiple of the pass size and a short budget still buys one checkpoint.
+        This reads that count rather than ``n_iters``, so that a caller sizing an
+        allocation against it is never given a figure the run can pass.
+
+        A halt can stop a survey early.  This is the budget, so it is an upper
+        bound on the variations made and on the niches they can occupy.
+        """
+        per_checkpoint = self.passes_per_checkpoint * self.variations_per_pass
+        return max(1, self.n_iters // per_checkpoint) * per_checkpoint
+
     def fitted(self, n_walkers: int) -> "ArchiveParams":
         """These parameters with the sizable fields settled on a walker count.
 
