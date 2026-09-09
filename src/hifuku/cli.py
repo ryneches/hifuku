@@ -376,6 +376,20 @@ def _optional_float(text):
     return float(text)
 
 
+def _width_or_auto(text):
+    """Parse a width, or ``auto`` to take it from the chart and the gene.
+
+    The cell, the origin and the extent are set by the metric rather than by
+    the caller: a cell wider than the step one topological move makes is a cell
+    the survey cannot leave, and the reachable part of the chart is bounded.  A
+    width given here overrides that.
+    """
+    from hifuku.params import AUTO
+    if text.lower() == AUTO:
+        return AUTO
+    return float(text)
+
+
 def _count_or_auto(text):
     """Parse a count, or ``auto`` to leave the value to the engine.
 
@@ -410,7 +424,7 @@ def _add_parameter_flags(parser, classes=None) -> None:
                    (GpuParams, "device parameters"))
 
     readers = {"int": int, "float": float, "float | None": _optional_float,
-               "int | str": _count_or_auto}
+               "int | str": _count_or_auto, "float | str": _width_or_auto}
     for cls, group_name in classes:
         group = parser.add_argument_group(group_name)
         for f in dataclasses.fields(cls):

@@ -88,10 +88,17 @@ class FakeBackend:
         return "archive"
 
 
+#: A cell and an origin given rather than derived.  A real survey leaves both at
+#: "auto" and the driver reads them off the chart and the gene, but the backend
+#: these tests script measures no tree and carries no chart, so there is nothing
+#: for it to read and it has to say.
+_STATED_GRID = dict(cell=0.125, origin=0.0)
+
+
 def _params(**kw):
     base = dict(n_iters=1000, checkpoint_every=100, n_walkers=1, walk_steps=1,
                 gate_window=3, coverage_eps=1e-3, precision_eps=1e-3,
-                logl_margin=100.0)
+                logl_margin=100.0, **_STATED_GRID)
     base.update(kw)
     return ArchiveParams(**base)
 
@@ -406,7 +413,7 @@ def test_a_checkpoint_carries_every_free_value():
 def _auto_params(**kw):
     """Parameters that leave the shape to the engine."""
     base = dict(n_iters=1000, gate_window=3, coverage_eps=1e-3,
-                precision_eps=1e-3, logl_margin=100.0)
+                precision_eps=1e-3, logl_margin=100.0, **_STATED_GRID)
     base.update(kw)
     return ArchiveParams.resolve({"n_walkers": "auto",
                                   "checkpoint_every": "auto"}, base)

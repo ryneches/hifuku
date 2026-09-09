@@ -9,7 +9,11 @@ from hifuku.params import AUTO, UNSET, ArchiveParams, GpuParams
 
 def test_defaults_come_from_constants():
     p = ArchiveParams()
-    assert p.cell == constants.ARCHIVE_CELL
+    # The cell is not among them: the width a survey needs falls as one over the
+    # taxon count, so it comes from the chart and the gene rather than from a
+    # constant.  See test_grid_bounds.
+    assert p.cell == AUTO
+    assert p.origin == 0.0
     assert p.n_iters == constants.ARCHIVE_N_ITERS
     assert p.gate_window == constants.ARCHIVE_GATE_WINDOW
     assert p.coverage_eps == constants.ARCHIVE_COVERAGE_EPS
@@ -23,8 +27,9 @@ def test_defaults_come_from_constants():
     assert p.logl_margin_coeff == constants.ARCHIVE_LOGL_MARGIN_COEFF
 
 
-def test_gpu_defaults_come_from_constants():
-    assert GpuParams().extent == constants.ARCHIVE_GPU_EXTENT
+def test_the_gpu_extent_comes_from_the_chart():
+    """The reachable part of a chart is bounded, so the allocation follows it."""
+    assert GpuParams().extent == AUTO
 
 
 def test_resolve_without_layers_gives_the_defaults():
@@ -136,7 +141,8 @@ def test_every_field_is_a_plain_data_field():
     """
     for f in dataclasses.fields(ArchiveParams):
         assert not f.name.startswith("_")
-        assert f.type in ("float", "int", "bool", "float | None", "int | str")
+        assert f.type in ("float", "int", "bool", "float | None", "int | str",
+                          "float | str")
 
 
 class TestASurveySizesItselfToTheDevice:
@@ -159,7 +165,8 @@ class TestASurveySizesItselfToTheDevice:
 
     def test_an_explicit_count_wins_over_the_backend_default(self):
         """A plan file that names a count is law; the engine does not fit it."""
-        p = ArchiveParams.resolve({"n_walkers": "auto"}, {"n_walkers": 512})
+        p = ArchiveParams.resolve({"n_walkers": "auto"},
+                                  {"n_walkers": 512, "cell": 0.02})
         assert p.n_walkers == 512
         assert not p.needs_fitting
 
@@ -170,7 +177,10 @@ class TestASurveySizesItselfToTheDevice:
     def test_unfitted_parameters_need_fitting(self):
         assert ArchiveParams.resolve({"n_walkers": "auto"}).needs_fitting
         assert ArchiveParams.resolve({"checkpoint_every": "auto"}).needs_fitting
-        assert not ArchiveParams().needs_fitting
+        # The cell counts too, though the driver settles it rather than an
+        # engine, because nothing may read a grid that is not decided.
+        assert ArchiveParams().needs_fitting
+        assert not ArchiveParams(cell=0.02).needs_fitting
 
     def test_a_pass_size_read_before_the_fit_is_refused(self):
         """Reading a shape that has not been decided would be a silent wrong answer."""
@@ -187,8 +197,12 @@ class TestASurveySizesItselfToTheDevice:
 class TestTheCadenceFollowsTheWalkerCount:
 
     def _auto(self, **kw):
+        # The cell is stated, because these tests are about what an engine
+        # settles and the driver settles the cell before an engine sees it.
+        base = dict(cell=0.02)
+        base.update(kw)
         return ArchiveParams.resolve(
-            {"n_walkers": "auto", "checkpoint_every": "auto"}, kw)
+            {"n_walkers": "auto", "checkpoint_every": "auto"}, base)
 
     def test_fitting_replaces_both_words_with_numbers(self):
         p = self._auto().fitted(161)

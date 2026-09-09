@@ -927,29 +927,51 @@ def _relabel_to(tree, canon_names, taxon_table):
     return out
 
 
-def _tree_from_state(state, leaf_names, n_nodes, n_leaves, taxon_table):
+def leaf_layout(leaf_names, n_nodes, n_leaves, taxon_table):
+    """``(names, global_indices)`` that every tree of one leaf order shares.
+
+    A walker carries the gene's taxa for the whole survey and every elite it
+    leaves behind is written in the same leaf order, so the node names and the
+    global index of each leaf are the same for all of them.  Reading them once
+    saves the taxon table a lookup per leaf per tree, which over a full archive
+    is millions of them.
+    """
+    names = [leaf_names[i] if i < n_leaves else "" for i in range(n_nodes)]
+    glidx = np.full(n_nodes, -1, dtype=np.int32)
+    for i in range(n_leaves):
+        glidx[i] = taxon_table.index_of(names[i])
+    return names, glidx
+
+
+def _tree_from_state(state, leaf_names, n_nodes, n_leaves, taxon_table,
+                     layout=None):
     """Rebuild a HifukuTree from a flat state.
 
     Unpacks the topology and branch-length arrays into a HifukuTree, sets
     ``node_order`` from ``compute_node_order`` (which reads the topology, so any
     valid index order works), and fills ``global_leaf_indices`` from the taxon
     table.
+
+    ``layout`` is what :func:`leaf_layout` returns, for a caller rebuilding many
+    trees of one leaf order.  The names are shared between them, which is safe
+    because a tree does not rename its nodes; the index array is copied, so
+    anything that writes into one tree's cannot reach another's.
     """
     parent = np.rint(state[0 * n_nodes:1 * n_nodes]).astype(np.int32)
     lc = np.rint(state[1 * n_nodes:2 * n_nodes]).astype(np.int32)
     rc = np.rint(state[2 * n_nodes:3 * n_nodes]).astype(np.int32)
     edge = state[3 * n_nodes:4 * n_nodes].astype(np.float64)
     edge[n_nodes - 1] = np.nan
-    names = [leaf_names[i] if i < n_leaves else "" for i in range(n_nodes)]
+    if layout is None:
+        layout = leaf_layout(leaf_names, n_nodes, n_leaves, taxon_table)
+    names, glidx = layout
     tree = HifukuTree(
         parent=parent, left_child=lc, right_child=rc, edge_len=edge,
         names=names, n_nodes=n_nodes, n_leaves=n_leaves, root=n_nodes - 1,
     )
     tree.node_order = tree.compute_node_order()
-    glidx = np.full(n_nodes, -1, dtype=np.int32)
-    for i in range(n_leaves):
-        glidx[i] = taxon_table.index_of(names[i])
-    tree.global_leaf_indices = glidx
+    tree.global_leaf_indices = glidx.copy()
+    tree._keyed_by = taxon_table
     return tree
 
 

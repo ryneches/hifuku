@@ -97,7 +97,8 @@ def test_every_archive_parameter_is_a_toml_key(tmp_path):
     """The same name reaches the plan file and the command line."""
     for f in dataclasses.fields(ArchiveParams):
         value = {"int": "3", "float": "0.5", "bool": "true",
-                 "float | None": "0.5", "int | str": "3"}[f.type]
+                 "float | None": "0.5", "int | str": "3",
+                 "float | str": "0.5"}[f.type]
         # logl_floor and logl_margin exclude each other, and TOML has no null,
         # so a batch file turns the other one off with the string "none".
         extra = ('logl_margin = "none"' if f.name == "logl_floor" else "")

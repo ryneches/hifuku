@@ -30,7 +30,7 @@ from __future__ import annotations
 
 import itertools
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Protocol, runtime_checkable
 
 from hifuku.constants import (
@@ -112,7 +112,84 @@ def require_measurable_anchors(walk_tree: HifukuTree, anchors) -> None:
         )
 
 
-def _shared_parts(t1: HifukuTree, t2: HifukuTree):
+def _masked_split_arrays(t1: HifukuTree, shared: set):
+    """``(keys, lengths)`` of ``t1`` read on ``shared``, sorted by key.
+
+    The same map that ``t1.restrict(sorted(shared)).split_lengths()`` gives, from
+    one sweep over the whole tree rather than a rebuilt one, and as arrays rather
+    than as a dictionary.  Restriction is the larger half of what measuring a
+    pair costs at a few thousand taxa, and the device already avoids it this way
+    over its three anchors.
+
+    Arrays rather than a dictionary because the caller then finds the shared
+    splits by searching two sorted lists instead of looking every key up, which
+    over an archive is millions of lookups.
+
+    Ref: kuhner1994branch (the split-length vector a branch score compares).
+    """
+    import numpy as np
+
+    from hifuku.split_core import masked_split_keys_and_lengths, sort_and_group
+
+    g = t1._require_global_indices()
+    names = t1.names
+    is_shared = np.fromiter((names[i] in shared for i in range(t1.n_leaves)),
+                            dtype=np.bool_, count=t1.n_leaves)
+    keys, lengths, count = masked_split_keys_and_lengths(
+        np.ascontiguousarray(t1.parent, dtype=np.int64),
+        np.ascontiguousarray(t1.left_child, dtype=np.int64),
+        np.ascontiguousarray(t1.right_child, dtype=np.int64),
+        np.ascontiguousarray(t1.edge_len, dtype=np.float64),
+        np.ascontiguousarray(g, dtype=np.int64),
+        is_shared, int(t1.n_leaves), int(t1.n_nodes))
+    keys, lengths, n = sort_and_group(keys, lengths, count)
+    return keys[:n], lengths[:n]
+
+
+def _masked_split_lengths(t1: HifukuTree, shared: set) -> dict[int, float]:
+    """The split-length map of ``t1`` read on the taxa in ``shared``.
+
+    The dictionary form of :func:`_masked_split_arrays`, in ascending key order.
+    Kept for readers that want a map; the metric itself works on the arrays.
+    """
+    keys, lengths = _masked_split_arrays(t1, shared)
+    return dict(zip(keys.tolist(), lengths.tolist()))
+
+
+def _reference_parts(t2: HifukuTree, keep, cache):
+    """``(split_lengths, C)`` for the second tree, cut to ``keep``, remembered.
+
+    Locating a tree measures it against the same three anchors, and every tree
+    of one gene carries that gene's taxa, so the taxa an anchor shares with them
+    are the same every time.  Cutting the anchor to those taxa and reading its
+    splits therefore gives the same answer for every tree placed on the chart,
+    and at a few thousand taxa that is most of what placing one costs.
+
+    Only the second tree is remembered.  The first is the tree being placed,
+    which is a different tree each time and is kept by whatever archive it lands
+    in, so a map held against it would grow with the survey rather than with the
+    chart.
+
+    The cache holds the tree beside its parts, which keeps the object alive and
+    so keeps its ``id`` from being handed to another tree.  It assumes an anchor
+    does not change under it, which holds because a move returns a copy and a
+    reference tree is built once.
+    """
+    key = (id(t2), None if keep is None else tuple(keep))
+    if cache is not None:
+        hit = cache.get(key)
+        if hit is not None:
+            return hit[1], hit[2], hit[3]
+
+    b = t2 if keep is None else t2.restrict(keep)
+    keys2, lengths2 = b.split_arrays()
+    C = sum(length * length for length in lengths2.tolist())
+    if cache is not None:
+        cache[key] = (t2, keys2, lengths2, C)
+    return keys2, lengths2, C
+
+
+def _shared_parts(t1: HifukuTree, t2: HifukuTree, cache=None):
     """Branch-score pieces over the taxa the two trees share.
 
     Returns ``(A, B, C, rf, n_shared)``, all read from the subtree each tree
@@ -133,27 +210,56 @@ def _shared_parts(t1: HifukuTree, t2: HifukuTree):
         # No restriction, so the two read the same splits and the distance is
         # exact rather than estimated.  Every pair over one taxon set shares one
         # space, so the floor below has nothing to guard against here.
-        return _parts_of(t1, t2, len(set1))
+        return _parts_of(t1.split_arrays(), t2, len(set1), None, cache)
 
     shared = set1 & set2
     n_shared = len(shared)
     if not pair_is_measurable(t1, t2):
         return None
     keep = sorted(shared)
-    return _parts_of(t1.restrict(keep), t2.restrict(keep), n_shared)
+    # The first tree is read on the shared taxa by one masked sweep rather than
+    # by building the subtree it induces on them.  It is a different tree every
+    # time, so nothing about it can be remembered between calls, and building
+    # the subtree was the larger half of what a pair cost.
+    return _parts_of(_masked_split_arrays(t1, shared), t2, n_shared, keep,
+                     cache)
 
 
-def _parts_of(a: HifukuTree, b: HifukuTree, n_shared: int):
-    """``(A, B, C, rf, n_shared)`` for two trees that already share their taxa."""
+def _parts_of(split1, t2: HifukuTree, n_shared: int, keep, cache):
+    """``(A, B, C, rf, n_shared)`` for two trees over the taxa they share.
 
-    sl1 = a.split_lengths()
-    sl2 = b.split_lengths()
-    A = sum(l * l for l in sl1.values())
-    C = sum(l * l for l in sl2.values())
-    shared_pairs = [(l1, l2) for k, l1 in sl1.items()
-                    if (l2 := sl2.get(k)) is not None]
-    B = sum(l1 * l2 for l1, l2 in shared_pairs)
-    rf = len(sl1) + len(sl2) - 2 * len(shared_pairs)
+    ``split1`` is the first tree's ``(keys, lengths)``, already read on those
+    taxa and sorted by key.  ``t2`` is the second one uncut, with ``keep``
+    naming the cut to make, because its cut parts are remembered between calls.
+    See :func:`_reference_parts`.
+
+    The two sorted key lists are matched by searching rather than by looking
+    each key up in a map, which is one pass over two arrays instead of a hash
+    lookup per split.
+
+    Every sum still goes through ``sum``, which compensates its rounding for
+    floats, and still adds in ascending key order.  Accumulating in a plain loop
+    instead makes B disagree with A by the compensation term even when the two
+    trees are the same tree, and ``A - 2B + C`` then reads about 1e-13 rather
+    than zero.
+    """
+    import numpy as np
+
+    keys1, lengths1 = split1
+    keys2, lengths2, C = _reference_parts(t2, keep, cache)
+
+    A = sum(l * l for l in lengths1.tolist())
+
+    # Where each of the first tree's keys would sit in the second's.  Both lists
+    # are sorted, so this finds every shared split in one pass and keeps them in
+    # ascending key order, which is the order the sums are defined in.
+    pos = np.searchsorted(keys2, keys1)
+    pos_clipped = np.minimum(pos, max(keys2.size - 1, 0))
+    matched = (keys2.size > 0) & (pos < keys2.size) & (keys2[pos_clipped] == keys1)
+    B = sum(l1 * l2 for l1, l2 in zip(lengths1[matched].tolist(),
+                                      lengths2[pos[matched]].tolist()))
+    n_pairs = int(matched.sum())
+    rf = keys1.size + keys2.size - 2 * n_pairs
     return float(A), float(B), float(C), float(rf), n_shared
 
 
@@ -194,6 +300,7 @@ def _raw_branch_score(t1: HifukuTree, t2: HifukuTree) -> tuple[float, float, flo
 def _cbs_dist_quality(
     t1: HifukuTree, t2: HifukuTree,
     w: float = METRIC_W,
+    cache=None,
 ) -> tuple[float, float]:
     """
     Normalized branch-score distance and quality between two trees.
@@ -214,7 +321,7 @@ def _cbs_dist_quality(
 
     Ref: kuhner1994branch (branch score, B_frac), robinson1981rf (RF distance).
     """
-    parts = _shared_parts(t1, t2)
+    parts = _shared_parts(t1, t2, cache)
     if parts is None:
         return float("nan"), 0.0
     A, B, C, rf, n_shared = parts
@@ -315,11 +422,17 @@ class CBSMetric:
     """
 
     w: float = METRIC_W
+    #: What the second tree of a pair contributes, kept between calls.  A chart
+    #: measures every tree against the same three anchors, so the anchor side of
+    #: the work repeats and the tree side does not.  Left out of equality and of
+    #: the repr: it is a saving, not part of what the metric is.
+    _reference_cache: dict = field(default_factory=dict, compare=False,
+                                   repr=False)
 
     def __call__(
         self, t1: HifukuTree, t2: HifukuTree
     ) -> tuple[float, float]:
-        return _cbs_dist_quality(t1, t2, self.w)
+        return _cbs_dist_quality(t1, t2, self.w, self._reference_cache)
 
     @staticmethod
     def shared_taxa(t1: HifukuTree, t2: HifukuTree) -> int:

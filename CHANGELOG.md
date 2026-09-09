@@ -10,6 +10,17 @@ describe only what is current.
 ## [Unreleased]
 
 ### Added
+- The niche side takes the word `auto`, which is now its default, and the driver sets it
+  from the chart and the gene as the step one topological move makes across the chart.
+  A cell wider than that step is a cell the survey cannot leave, and the step falls as
+  one over the taxon count, so no fixed width serves trees of every size. The device
+  extent takes `auto` as well and covers the part of the chart the metric can reach.
+  `anchor_triangle` gains `chart_altitudes`, `chart_window`, `grid_extent` and
+  `resonant_cell` for the two bounds.
+- `hifuku.split_core`, a compiled post-order sweep that maps every edge of a tree to its
+  split key and length, and a masked form that reads a tree on a subset of its taxa
+  without building the subtree they induce. `HifukuTree.split_arrays` returns the same
+  pairs `split_lengths` holds, sorted, as arrays.
 - The device archive is a grid index over an elite pool. The grid holds one `int32`
   slot id a cell, so an empty cell costs four bytes rather than a whole tree, and the
   trees cost occupancy rather than grid. Refining the grid now costs the index alone,
@@ -38,6 +49,19 @@ describe only what is current.
   walker costs runs with the taxon count and the alignment width.
 
 ### Changed
+- The host metric reads a pair on the taxa it shares by one masked sweep over each tree
+  rather than by building the subtree the shared taxa induce. What the second tree of a
+  pair contributes is remembered between calls, because a chart measures every tree
+  against the same three anchors. The split maps are matched by searching two sorted key
+  arrays rather than by looking each key up in a map. Every sum still goes through
+  `sum`, in ascending key order, so the arithmetic is unchanged. Placing one tree of a
+  few thousand taxa went from 182 ms to 3 ms.
+- `split_lengths` reads its keys from one post-order sweep. Asking each edge for the leaf
+  set below it collected that subtree, so the work summed to the tree's total path
+  length.
+- The archive readback copies a block of slots at a time rather than one row per
+  transfer, and the node names and leaf indices every elite of a gene shares are read
+  once rather than per tree.
 - The checkpoint cadence follows the walker count. It holds the passes per checkpoint
   at the ratio the tuned constants give, and, when a halt is asked for, it is capped so
   that the budget holds a full `gate_window` of checkpoints.

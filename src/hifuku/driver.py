@@ -132,6 +132,38 @@ def _floor(params, best, n_sites):
     return float("-inf")
 
 
+def _resolve_cell(ctx, params):
+    """Settle the niche side from the chart and the gene.
+
+    A cell wider than the step one topological move makes is a cell the survey
+    cannot leave, and that step falls as one over the taxon count, so no fixed
+    width serves trees of every size.
+
+    The cell is a function of the data and not of the machine, so this runs once
+    in the driver rather than in each engine, and both engines are given the
+    same grid.  That is what keeps the host survey a parity oracle for the
+    device survey.
+
+    A context without a chart or a seed tree cannot answer, and is refused. That
+    is the scripted backend of the tests, which measures no tree and so has to
+    state its cell rather than ask for one.
+    """
+    if not params.needs_a_cell:
+        return params
+
+    from hifuku.anchor_triangle import resonant_cell
+
+    triangle = getattr(ctx, "triangle", None)
+    seeds = getattr(ctx, "start_trees", None)
+    if triangle is None or not seeds:
+        raise ValueError(
+            "the niche side is set from the chart and the gene, and this run "
+            "context carries no chart or no seed tree to read it from; give "
+            "cell explicitly")
+
+    return params.with_cell(resonant_cell(triangle, seeds[0], ctx.taxon_table))
+
+
 def run_survey(backend, ctx, params, *, monitor=None, task=None) -> ArchiveResult:
     """Run one survey on one backend and return the result.
 
@@ -159,10 +191,15 @@ def run_survey(backend, ctx, params, *, monitor=None, task=None) -> ArchiveResul
         The monitor names an unknown value, or a value this backend cannot
         serve.  The check runs before any survey work starts.
     """
-    # The engine settles any parameter left as "auto" before anything counts on
-    # it.  A walker count is bounded by the memory the machine has and by what
-    # the gene costs, and both are known only here, so the driver asks rather
-    # than assumes.  Every line below reads the answer.
+    # The cell comes first, and it comes from the data rather than from the
+    # engine: it is the step one topological move makes across this chart for
+    # this gene.  Both engines are then given the same grid, which is what keeps
+    # the host survey a parity oracle for the device survey.
+    params = _resolve_cell(ctx, params)
+
+    # The engine settles what is left.  A walker count is bounded by the memory
+    # the machine has and by what the gene costs, and both are known only here,
+    # so the driver asks rather than assumes.  Every line below reads the answer.
     params = backend.fit(ctx, params)
 
     per_checkpoint = params.passes_per_checkpoint * params.variations_per_pass

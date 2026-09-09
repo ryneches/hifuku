@@ -44,11 +44,25 @@ from hifuku.tree_io import HifukuTree
 
 
 def _set_global_leaf_indices(tree: HifukuTree, taxon_table: TaxonTable) -> None:
-    """Set global_leaf_indices on the tree in place, keyed by the taxon table."""
+    """Set global_leaf_indices on the tree in place, keyed by the taxon table.
+
+    Returns at once when the tree already carries indices from this same table.
+    Placing a tree on a chart keys it and the chart's three anchors, and the
+    anchors do not change from one tree to the next, so the table would
+    otherwise be read four times a tree and three of those would be the same
+    answer as last time.
+
+    The table is remembered by identity, and by holding the object rather than
+    its ``id``, so it stays alive and cannot be confused with a later one.
+    """
+    if (tree.global_leaf_indices is not None
+            and getattr(tree, "_keyed_by", None) is taxon_table):
+        return
     glidx = np.full(tree.n_nodes, -1, dtype=np.int32)
     for i in range(tree.n_leaves):
         glidx[i] = taxon_table.index_of(tree.names[i])
     tree.global_leaf_indices = glidx
+    tree._keyed_by = taxon_table
 
 
 @dataclass

@@ -18,7 +18,16 @@
 # 237 and 441 walkers and the six riders at the tuned 512.  The count follows
 # the memory that is free at the time, so it moves a little between runs.
 #
-# Throughput on that machine, measured as the slope of wall time against the
+# Throughput.  The table below was measured with the niche side pinned at 0.02,
+# which is about fifty times coarser than this chart and these genes ask for. At
+# the width the metric asks for, a survey fills tens of times more niches and
+# allocates a grid index of about a gigabyte a gene, so both the rate and the
+# per-gene setup are different and these figures no longer size a run. Two
+# single points, each over 20000 variations and including setup: PF01194 took 60
+# seconds against 18, and TIGR02389 85 against 32. Those are not slopes and
+# should not be extrapolated; the table wants measuring again.
+#
+# Throughput at cell 0.02, measured as the slope of wall time against the
 # variations actually run, with the halt turned off:
 #
 #     marker      columns  taxa  walkers  variations a second
@@ -58,7 +67,11 @@ WORK="$ROOT/datasets/gtdb/rnapol"
 PROJECT="GTDB-archaea"
 RUN_LABEL="RNApol"
 N_ITERS="${1:-500000}"
-CELL=0.02
+# The niche side is taken from the chart and the gene: a cell wider than the
+# step one topological move makes is a cell the survey cannot leave, and that
+# step falls as one over the taxon count.  A number here would pin it and, at
+# this taxon count, pin it about fifty times too coarse.
+CELL='"auto"'
 SEED=0
 MODEL=lg
 

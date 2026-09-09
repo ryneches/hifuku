@@ -378,8 +378,12 @@ class TestRestrictionIsWhatItClaims:
                 continue
             shared = sorted(set(trees[a].leaf_labels)
                             & set(trees[b].leaf_labels))
-            direct = _parts_of(trees[a].restrict(shared),
-                               trees[b].restrict(shared), len(shared))
+            # Both are cut by hand here, so the first is handed its own map and
+            # the second needs no further cut, with nothing remembered between
+            # pairs.
+            direct = _parts_of(trees[a].restrict(shared).split_arrays(),
+                               trees[b].restrict(shared), len(shared),
+                               None, None)
             assert parts == pytest.approx(direct, rel=1e-12, abs=1e-15), (a, b)
             checked += 1
         assert checked > 0

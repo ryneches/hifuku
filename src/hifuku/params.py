@@ -124,7 +124,7 @@ def _merge(cls, layers) -> dict:
     """
     known = {f.name for f in fields(cls)}
     optional = {f.name for f in fields(cls) if f.type == "float | None"}
-    sizable = {f.name for f in fields(cls) if f.type == "int | str"}
+    sizable = {f.name for f in fields(cls) if f.type.endswith("| str")}
     merged: dict[str, Any] = {}
     for layer in layers:
         for key, value in layer.items():
@@ -160,13 +160,23 @@ class ArchiveParams:
 
     Attributes
     ----------
-    cell : float
+    cell : float or "auto"
         Niche side in barycentric units.  The grid is unbounded.  Two runs may
         set it differently inside one framework: it bins the plane the charts
         define rather than moving that plane, so a coarse sketch and a fine
         survey stay commensurable.
+
+        ``"auto"`` takes it from the chart and the gene, as the step one
+        topological move makes across the chart.  A cell wider than that step is
+        a cell the survey cannot leave, and the width that satisfies it falls as
+        one over the taxon count, so no fixed number serves trees of every size.
+        Unlike the walker count this is a function of the data and not of the
+        machine, so the driver settles it and both engines get the same grid.
     origin : float
-        Grid origin on both axes.
+        Grid origin on both axes.  The niche lattice is anchored here, so zero
+        puts the corner of niche ``(0, 0)`` on an anchor vertex.  The reachable
+        part of the chart is not centered on it, and the device extent covers
+        the difference.
     n_iters : int
         The survey budget cap in variations.
     seed : int
@@ -203,7 +213,7 @@ class ArchiveParams:
         Moves each walker makes per pass.  Each move writes one candidate.
     """
 
-    cell: float = _asked(ARCHIVE_CELL)
+    cell: float | str = _asked(AUTO)
     origin: float = _asked(0.0)
     n_iters: int = _asked(ARCHIVE_N_ITERS)
     seed: int = _asked(0)
@@ -245,10 +255,29 @@ class ArchiveParams:
     def needs_fitting(self) -> bool:
         """True while a field is still the word ``"auto"``.
 
-        The driver asks the engine to size such a run before it starts, so a
-        backend and a monitor never see parameters for which this is True.
+        The driver settles such a run before it starts, so a backend and a
+        monitor never see parameters for which this is True.
         """
-        return AUTO in (self.n_walkers, self.checkpoint_every)
+        return AUTO in (self.n_walkers, self.checkpoint_every, self.cell)
+
+    @property
+    def needs_a_cell(self) -> bool:
+        """True while the cell is still the word ``"auto"``.
+
+        The cell comes from the chart and the gene rather than from the engine,
+        so the driver reads it off the run context and both engines are then
+        given the same grid.  See :meth:`with_cell`.
+        """
+        return self.cell == AUTO
+
+    def with_cell(self, cell: float) -> "ArchiveParams":
+        """These parameters with the niche side settled.
+
+        Returns them unchanged when the caller stated a cell of its own.
+        """
+        if not self.needs_a_cell:
+            return self
+        return replace(self, cell=float(cell))
 
     def _sized(self, name: str) -> int:
         """One shape field, or a refusal if the engine has yet to set it."""
@@ -292,6 +321,11 @@ class ArchiveParams:
         checkpoints: a halt reads a trailing window, and a budget with fewer
         checkpoints than that can never fire it.  The cap never takes the
         cadence below one pass, which would report a cadence no engine keeps.
+
+        The grid is not settled here.  The cell and the origin come from the
+        chart and the gene rather than from the machine, so the driver reads
+        them off the run context with :meth:`on_grid` before it asks an engine
+        for anything.
 
         Returns these parameters unchanged when nothing asked to be sized.
         """
@@ -355,12 +389,20 @@ class GpuParams:
 
     Attributes
     ----------
-    extent : float
-        Half-extent of the device niche allocation.  This is a memory bound and
-        not a limit on the chart domain.
+    extent : float or "auto"
+        Half-extent of the device niche allocation, measured from ``origin``.
+
+        ``"auto"`` takes it from the chart, as the half-width of the part of the
+        chart the metric can reach.  Both terms of the metric are bounded, so no
+        two trees are further apart than ``sqrt(2 - w)`` and a barycentric
+        coordinate is confined to ``[1 - R/h, R/h]`` about a midpoint of one
+        half.  A grid wider than that holds cells no survey can occupy.
+
+        A number instead is a memory bound and not a limit on the chart domain:
+        a tree outside it is placed in the sink and dropped.
     """
 
-    extent: float = ARCHIVE_GPU_EXTENT
+    extent: float | str = AUTO
 
     @classmethod
     def resolve(cls, *layers: Mapping[str, Any]) -> "GpuParams":

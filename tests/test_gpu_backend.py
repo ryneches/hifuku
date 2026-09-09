@@ -126,7 +126,10 @@ def test_the_fit_answers_with_a_count(ctx):
     from hifuku.constants import ARCHIVE_WALK_M
     from hifuku.params import ArchiveParams
     backend = _backend()
-    fitted = backend.fit(ctx, ArchiveParams.resolve(backend.caps.defaults))
+    # The driver settles the cell before it asks an engine for anything, so a
+    # test that calls the engine straight has to do the same.
+    fitted = backend.fit(ctx, ArchiveParams.resolve(backend.caps.defaults,
+                                                    {"cell": 0.125}))
     assert not fitted.needs_fitting
     assert fitted.n_walkers == ARCHIVE_WALK_M
 
@@ -135,7 +138,8 @@ def test_the_fit_leaves_a_stated_count_alone(ctx):
     """Explicit is law: a count the caller named is not measured away."""
     from hifuku.params import ArchiveParams
     backend = _backend()
-    stated = ArchiveParams.resolve(backend.caps.defaults, {"n_walkers": 7})
+    stated = ArchiveParams.resolve(backend.caps.defaults,
+                                   {"n_walkers": 7, "cell": 0.125})
     assert backend.fit(ctx, stated).n_walkers == 7
 
 
@@ -173,6 +177,9 @@ class _RecordingState:
         self.asked = []
 
     def __getitem__(self, flat):
+        if isinstance(flat, slice):
+            self.asked.append(("block", flat.start, flat.stop))
+            return _RecordingRow(self._rows[flat])
         self.asked.append(int(flat))
         return _RecordingRow(self._rows[flat])
 
@@ -190,12 +197,39 @@ class _RecordingRow:
 
 
 def test_only_the_occupied_rows_are_read_back():
+    """Scattered slots: the span between them is not worth dragging in."""
     from hifuku.gpu_backend import _each_state
     state = _RecordingState(np.arange(40 * 6, dtype=np.float32).reshape(40, 6))
     got = list(_each_state(state, [3, 17, 31]))
     assert [flat for flat, _row in got] == [3, 17, 31]
     assert state.asked == [3, 17, 31]
     assert "all" not in state.asked
+
+
+def test_slots_in_a_run_are_read_back_in_one_copy():
+    """The usual case: slots are handed out in order and read back in order.
+
+    One transfer a row is most of what a readback of thousands costs, so a run
+    of them is copied together.
+    """
+    from hifuku.gpu_backend import _each_state
+    state = _RecordingState(np.arange(40 * 6, dtype=np.float32).reshape(40, 6))
+    slots = list(range(12))
+    got = list(_each_state(state, slots))
+    assert [flat for flat, _row in got] == slots
+    assert state.asked == [("block", 0, 12)]
+
+
+def test_a_long_run_is_read_back_in_blocks():
+    from hifuku.gpu_backend import _each_state
+    rows = np.arange(300 * 4, dtype=np.float32).reshape(300, 4)
+    state = _RecordingState(rows)
+    got = list(_each_state(state, list(range(300)), block=100))
+    assert [flat for flat, _row in got] == list(range(300))
+    assert state.asked == [("block", 0, 100), ("block", 100, 200),
+                           ("block", 200, 300)]
+    for flat, row in got:
+        assert np.array_equal(row, rows[flat])
 
 
 def test_the_rows_read_back_are_the_rows_asked_for():
@@ -312,3 +346,40 @@ def test_run_archive_gpu_still_returns_an_archive_result():
     assert isinstance(res, ArchiveResult)
     assert res.archive.n_filled > 0
     assert res.history.shape[1] == 5
+
+
+def test_a_full_archive_warns_and_still_finalizes(ctx, monkeypatch):
+    """An archive that fills reports it and hands back what it holds.
+
+    The warning is raised from ``finalize``, which also warns about reaching the
+    allocation edge.  A function-local import of ``warnings`` for that second
+    warning once made the module-level name local to the whole function, so this
+    path raised UnboundLocalError instead of warning, and no test reached it
+    because none of them filled an archive.
+    """
+    from hifuku.params import ArchiveParams
+
+    backend = _backend()
+    params = backend.fit(ctx, ArchiveParams.resolve(
+        backend.caps.defaults,
+        {"cell": 0.02, "n_iters": 4096, "logl_margin": 40.0,
+         "converge": False}))
+    handle = backend.prepare(ctx, params)
+    # Leave room for a couple of niches and no more.
+    handle.archive_dev["capacity"] = 2
+
+    backend.seed(handle)
+    backend.sync()
+    keys = backend.read_keys(handle, 0)
+    backend.submit_batch(handle, keys, 2048, float("-inf"))
+    backend.sync()
+
+    from hifuku.gpu_archive import saturated
+    if saturated(handle.archive_dev) == 0:
+        pytest.skip("this run did not reach more niches than the pool holds")
+
+    with pytest.warns(RuntimeWarning, match="elite archive filled"):
+        archive = backend.finalize(handle)
+    assert archive.n_dropped > 0
+    assert archive.saturated
+    assert archive.n_filled > 0

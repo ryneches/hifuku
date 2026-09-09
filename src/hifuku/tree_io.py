@@ -336,16 +336,38 @@ class HifukuTree:
         sum steady to the last bit, which keeps a tree that sits on a niche
         boundary in one niche.
 
+        The keys come from one compiled post-order sweep, which carries each
+        clade's value up to its parent.  Asking each edge for the leaf set below
+        it instead collects that subtree, so the work summed to the tree's total
+        path length: O(n log n) on a balanced tree and O(n squared) on a
+        caterpillar, against O(n) here.  The two agree bit for bit, which
+        ``tests/test_split_core.py`` holds them to.
+
         Ref: kuhner1994branch (the split-length vector a branch score compares).
         """
-        full = self.full_value()
-        totals: dict[int, float] = {}
-        for v in range(self.n_nodes - 1):
-            key = self.split_key(v, full)
-            length = float(self.edge_len[v])
-            totals[key] = totals.get(key, 0.0) + (
-                length if math.isfinite(length) else 0.0)
-        return {k: totals[k] for k in sorted(totals)}
+        keys, lengths = self.split_arrays()
+        return dict(zip(keys.tolist(), lengths.tolist()))
+
+    def split_arrays(self):
+        """``(keys, lengths)`` of the unrooted splits, sorted by key.
+
+        The array form of :meth:`split_lengths`, holding the same pairs in the
+        same order.  A caller comparing two trees matches their keys by
+        searching two sorted lists rather than looking each one up in a map.
+        """
+        from hifuku.split_core import sort_and_group, split_keys_and_lengths
+
+        g = self._require_global_indices()
+        # One dtype for each argument, so the sweep compiles once rather than
+        # once for every combination a caller happens to hold.
+        keys, lengths = split_keys_and_lengths(
+            np.ascontiguousarray(self.left_child, dtype=np.int64),
+            np.ascontiguousarray(self.right_child, dtype=np.int64),
+            np.ascontiguousarray(self.edge_len, dtype=np.float64),
+            np.ascontiguousarray(g, dtype=np.int64),
+            int(self.n_leaves), int(self.n_nodes))
+        keys, lengths, n = sort_and_group(keys, lengths, keys.size)
+        return keys[:n], lengths[:n]
 
     def as_newick(self) -> str:
         """Serialize the tree to a Newick string, with a trailing semicolon."""

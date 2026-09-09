@@ -601,3 +601,125 @@ def gdop(X: np.ndarray, triangle: AnchorTriangle) -> float:
     # Trace of (H^T H)^{-1}
     inv_trace = (HtH[1, 1] + HtH[0, 0]) / det
     return math.sqrt(max(0.0, inv_trace))
+
+
+# ---------------------------------------------------------------------------
+# The grid the metric implies
+#
+# The niche grid has two free parameters, the cell width and the window it
+# covers, and both follow from the metric rather than from what memory allows.
+# Derived and asserted in
+# docs/theory/algebra/kuhner1994-robinson1981-cell-resonance.py and
+# docs/theory/algebra/kuhner1994-robinson1981-chart-domain-bound.py.
+
+
+def chart_altitudes(triangle: AnchorTriangle) -> np.ndarray:
+    """The altitude from each anchor to the side opposite it.
+
+    A barycentric coordinate is affine with a gradient of size one over the
+    matching altitude, so an altitude converts a distance in the chart into a
+    step in that coordinate.  Both grid bounds are stated in those steps.
+    """
+    P = (np.asarray(triangle.P1, dtype=float),
+         np.asarray(triangle.P2, dtype=float),
+         np.asarray(triangle.P3, dtype=float))
+    # Twice the area, as the determinant of the two edge vectors.  Written out
+    # rather than taken from a cross product, which NumPy 2 deprecates in two
+    # dimensions.
+    a, b = P[1] - P[0], P[2] - P[0]
+    twice_area = abs(float(a[0] * b[1] - a[1] * b[0]))
+    out = np.empty(3, dtype=float)
+    for i in range(3):
+        j, k = (i + 1) % 3, (i + 2) % 3
+        opposite = float(np.linalg.norm(P[k] - P[j]))
+        out[i] = twice_area / opposite if opposite > 0.0 else float("inf")
+    return out
+
+
+def chart_window(triangle: AnchorTriangle) -> tuple[float, float]:
+    """``(lo, hi)``: the barycentric interval the metric can reach.
+
+    Both terms of the metric are bounded.  Branch lengths are non-negative, so
+    ``B / sqrt(A C)`` lies in [0, 1] and the length term is at most 2, and the
+    Robinson-Foulds count is at most ``2(m - 3)``, which is what the topology
+    term divides by, so that term is at most 1.  No two trees are therefore
+    further apart than ``R = sqrt(2 - w)``, whatever the taxon count.
+
+    Every tree lies within ``R`` of all three anchors, so a barycentric
+    coordinate is confined to ``[1 - R/h, R/h]``.  Its midpoint is one half
+    whatever the anchors are, which is a property of the three coordinates
+    summing to one rather than of any particular chart.  The narrowest altitude
+    gives the widest interval, so it is the one that has to fit.
+
+    Nothing outside this interval can be reached, so a grid wider than it holds
+    cells no survey can occupy.
+    """
+    w = float(triangle.tree_metric.w)
+    reach = math.sqrt(max(0.0, 2.0 - w))
+    h = float(np.min(chart_altitudes(triangle)))
+    return 1.0 - reach / h, reach / h
+
+
+def grid_extent(triangle: AnchorTriangle, origin: float = 0.0) -> float:
+    """Half-width of a grid anchored at ``origin`` that covers the whole window.
+
+    The device grid runs from ``origin - extent`` to ``origin + extent``, and
+    the reachable interval is not centered on the origin, so the extent is the
+    further of the two ends.  Anchoring the lattice at zero rather than at the
+    middle of the window puts the corner of niche ``(0, 0)`` on an anchor
+    vertex, and costs the cells between the origin and the nearer end.
+    """
+    lo, hi = chart_window(triangle)
+    return max(abs(hi - origin), abs(origin - lo))
+
+
+def resonant_cell(triangle: AnchorTriangle, tree: HifukuTree, taxon_table,
+                  resonance: float = 1.0,
+                  taxa_override: int | None = None) -> float:
+    """Niche side at which one topological move crosses about one cell.
+
+    One nearest-neighbor interchange replaces a single split, so the
+    Robinson-Foulds count against a fixed anchor changes by exactly -2, 0 or +2
+    and the topology term moves in quanta of ``w / (m - 3)``.  Through the
+    distance and the barycentric solve that is a step of
+
+        w / (2 d h (m - 3))
+
+    where ``d`` is the distance from this tree to the anchor, ``h`` the altitude
+    at that anchor, and ``m`` the taxa the two share.  A cell wider than the step
+    is a cell a move cannot leave, and the survey then fills the niche it starts
+    in and stops.
+
+    The three anchors give three steps and the smallest is the one that binds,
+    so the cell is taken from the largest ``d h (m - 3)``.
+
+    ``resonance`` scales the result.  At one a move crosses about one cell, which
+    is as coarse as the grid may be.  Below one the survey resolves more finely
+    and takes more moves to cross a cell.
+
+    ``taxa_override`` replaces the measured shared count, for asking what the
+    same geometry would ask for over a larger tree.
+    """
+    from hifuku.archive import _set_global_leaf_indices
+
+    metric = triangle.tree_metric
+    anchors = (triangle.r1, triangle.r2, triangle.r3)
+    for t in (tree, *anchors):
+        _set_global_leaf_indices(t, taxon_table)
+
+    binding = 0.0
+    for anchor, h in zip(anchors, chart_altitudes(triangle)):
+        d, _quality = metric(tree, anchor)
+        if not math.isfinite(d) or d <= 0.0 or not math.isfinite(h):
+            continue
+        m = (taxa_override if taxa_override is not None
+             else type(metric).shared_taxa(tree, anchor))
+        if m <= 3:
+            continue
+        binding = max(binding, 2.0 * d * h * (m - 3))
+
+    if binding <= 0.0:
+        raise ValueError(
+            "no anchor of this chart can measure this tree, so the cell the "
+            "metric asks for is undefined; the chart cannot survey the gene")
+    return float(resonance) * float(metric.w) / binding

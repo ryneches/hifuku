@@ -116,21 +116,41 @@ class CudaHandle:
     known_slot: Any = field(default_factory=lambda: np.empty(0, dtype=np.int32))
 
 
-def _each_state(d_state, flats):
-    """Yield ``(flat, row)`` of the archive state, one occupied niche at a time.
+#: Slots one readback copies at a time.  Large enough that the per-transfer
+#: cost stops showing, small enough that the block is a few tens of megabytes
+#: at survey scale and does not double the archive on the host.
+_READBACK_SLOTS = 256
 
-    The state array holds one flat tree per niche over the whole device
-    allocation.  At the default cell and extent over a few thousand taxa that is
-    several gibibytes, and a survey occupies a small part of it, so copying the
-    array whole to read the occupied part costs the run that much again.  On a
-    device that shares the host's memory the copy comes out of the same pool the
-    survey has already filled, and a ``trees`` monitor would pay it at every
-    checkpoint.
 
-    Each row is a fresh array, so a caller may keep one.
+def _each_state(d_state, flats, block: int = _READBACK_SLOTS):
+    """Yield ``(flat, row)`` of the archive state, in blocks.
+
+    The state array holds one flat tree per occupied niche, and a survey reads
+    every one of them back when it finishes.  Copying the array whole would cost
+    the run its own size again, and on a device that shares the host's memory
+    that comes out of the pool the survey has already filled.  Copying one row
+    at a time instead pays a transfer for each, which over an archive of
+    thousands is most of what the readback costs.
+
+    So it copies a block at a time.  The slots of an archive are handed out in
+    order and read back in order, so a block of them is a contiguous range and
+    one copy serves it.  A scattered block falls back to a copy per row rather
+    than dragging in the span between.
+
+    A row is a view into the block that holds it, so a caller that keeps one
+    keeps the block.  Both readers here unpack it into new arrays at once.
     """
-    for flat in flats:
-        yield int(flat), d_state[int(flat)].copy_to_host()
+    flats = np.asarray(flats, dtype=np.int64)
+    for start in range(0, flats.size, block):
+        chunk = flats[start:start + block]
+        lo, hi = int(chunk[0]), int(chunk[-1]) + 1
+        if hi - lo > 4 * chunk.size:
+            for flat in chunk:            # scattered; the span is not worth it
+                yield int(flat), d_state[int(flat)].copy_to_host()
+            continue
+        rows = d_state[lo:hi].copy_to_host()
+        for flat in chunk:
+            yield int(flat), rows[int(flat) - lo]
 
 
 def _warn_if_parents_go_stale(params) -> None:
@@ -181,6 +201,22 @@ class CudaBackend:
 
     # -- setup ------------------------------------------------------------
 
+    def _extent(self, ctx: RunContext, origin: float) -> float:
+        """Half-width of the device allocation, from the chart or from the caller.
+
+        ``"auto"`` reads it off the chart: no two trees are further apart than
+        ``sqrt(2 - w)``, so a barycentric coordinate cannot leave
+        ``[1 - R/h, R/h]`` and a wider allocation holds cells no survey can
+        occupy.  A number given instead is a memory bound, and a tree outside it
+        goes to the sink.
+        """
+        from hifuku.anchor_triangle import grid_extent
+
+        extent = self.gpu_params.extent
+        if extent != AUTO:
+            return float(extent)
+        return float(grid_extent(ctx.triangle, origin))
+
     def fit(self, ctx: RunContext, params):
         """Size the run to this device and to this gene.
 
@@ -209,7 +245,7 @@ class CudaBackend:
 
         free_bytes, _total = cuda.current_context().get_memory_info()
         _n_off, n_side, _grid_lo, _sink = _device_grid(
-            params.cell, params.origin, self.gpu_params.extent)
+            params.cell, params.origin, self._extent(ctx, params.origin))
         walkers = fit_walker_count(
             free_bytes,
             ctx.start_trees[0].n_leaves,
@@ -277,7 +313,7 @@ class CudaBackend:
         # this run costs.  A shape that reaches here unfitted was stated by the
         # caller, and a stated shape that does not fit is refused rather than
         # lowered.
-        grid = _device_grid(params.cell, params.origin, self.gpu_params.extent)
+        grid = _device_grid(params.cell, params.origin, self._extent(ctx, params.origin))
         n_off, n_side, grid_lo, sink = grid
         free_bytes, _total = cuda.current_context().get_memory_info()
         require_supported_leaf_count(
@@ -571,23 +607,27 @@ class CudaBackend:
 
     def read_trees(self, handle: CudaHandle) -> dict:
         """Rebuild ``{(i, j): HifukuTree}`` from the device archive state."""
-        from hifuku.gpu_walk import _tree_from_state
+        from hifuku.gpu_walk import _tree_from_state, leaf_layout
 
         n_off, n_side, _grid_lo, _sink = handle.grid
         slots, niches, _fits = self._occupied(handle)
+        # Every elite is written in the same leaf order, so the node names and
+        # the global index of each leaf are read once rather than per tree.
+        layout = leaf_layout(handle.canon, handle.chains.n_nodes,
+                             handle.chains.n_leaves, handle.ctx.taxon_table)
         out = {}
         rows = _each_state(handle.archive_dev["state"], slots)
         for (_slot, row), flat in zip(rows, niches):
             ci, cj = int(flat) // n_side, int(flat) % n_side
             out[(ci - n_off, cj - n_off)] = _tree_from_state(
                 row, handle.canon, handle.chains.n_nodes,
-                handle.chains.n_leaves, handle.ctx.taxon_table)
+                handle.chains.n_leaves, handle.ctx.taxon_table, layout)
         return out
 
     def finalize(self, handle: CudaHandle) -> EliteArchive:
         """Rebuild the host archive from the device fitness and state."""
-        from hifuku.archive import locate_tree
-        from hifuku.gpu_walk import _tree_from_state
+        from hifuku.archive import _set_global_leaf_indices, locate_tree
+        from hifuku.gpu_walk import _tree_from_state, leaf_layout
 
         ctx, params = handle.ctx, handle.params
         n_off, n_side, _grid_lo, _sink = handle.grid
@@ -608,6 +648,13 @@ class CudaBackend:
                 f"device had left after the walkers and the grid index, so "
                 f"lower n_walkers or raise cell to grow it.",
                 RuntimeWarning, stacklevel=2)
+        # Read once, not once a tree: every elite shares the leaf order, and the
+        # three anchors are the same for all of them.
+        layout = leaf_layout(handle.canon, handle.chains.n_nodes,
+                             handle.chains.n_leaves, ctx.taxon_table)
+        for anchor in (ctx.triangle.r1, ctx.triangle.r2, ctx.triangle.r3):
+            _set_global_leaf_indices(anchor, ctx.taxon_table)
+
         at_edge = False
         rows = _each_state(handle.archive_dev["state"], slots)
         for (_slot, row), flat, fit in zip(rows, niches, fits):
@@ -616,7 +663,8 @@ class CudaBackend:
                 at_edge = True
             tree = _tree_from_state(row, handle.canon,
                                     handle.chains.n_nodes,
-                                    handle.chains.n_leaves, ctx.taxon_table)
+                                    handle.chains.n_leaves, ctx.taxon_table,
+                                    layout)
             # The residual comes from the rebuilt tree through the chart's own
             # metric, so a stored elite is placed by the same reading the host
             # engine uses.
@@ -624,7 +672,6 @@ class CudaBackend:
             archive.place((ci - n_off, cj - n_off),
                           Elite(logL=float(fit), tree=tree, z=z))
         if at_edge:
-            import warnings
             warnings.warn(
                 "elite archive reached the device allocation edge; the "
                 "log-likelihood contour exceeds `extent` and was clipped.  "
