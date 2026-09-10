@@ -345,9 +345,13 @@ def _cmd_survey(args):
         # The engine may have sized this gene to the device, so say what it ran
         # at.  Two genes of one batch can differ, and a reader comparing their
         # elite counts needs to know which shape produced each.
+        # Flushed, because a log that holds both streams otherwise collects
+        # every one of these at the end.  Redirected to a file, stdout is block
+        # buffered and stderr is not, so the progress lines arrive as they happen
+        # and the summaries wait for the buffer to fill or the process to exit.
         print(f"  {task.gene}: {record.n_walkers} walkers, checkpoint every "
               f"{record.checkpoint_every}, {record.archive.n_filled} elites "
-              f"in {record.wall_seconds:.0f} s")
+              f"in {record.wall_seconds:.0f} s", flush=True)
     finished = run.finish(author=args.author)
     try:
         if existing:

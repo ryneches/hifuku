@@ -163,12 +163,35 @@ def bind_monitor(monitor, *, caps, n_checkpoints: int,
                         wants_trees=wants_trees)
 
 
+def _survey_heading(task) -> str:
+    """The line that names which survey the statistics below it belong to.
+
+    A batch writes every gene's statistics to one stream, and this marks where
+    one gene's block begins. It names the gene and the chart, which together are
+    what a record is keyed by, so a reader can match a block of numbers to the
+    survey that produced it.
+
+    A caller that drives one survey directly passes no task, and the heading then
+    marks the start without naming anything.
+    """
+    gene = getattr(task, "gene", None)
+    if gene is None:
+        return "surveying:"
+    chart = getattr(task, "chart", None)
+    where = "" if chart is None else f" on chart {chart}"
+    return f"surveying {gene}{where}:"
+
+
 def default_reporter(n_checkpoints: int, gate_window: int = 1, stream=None):
     """Build the monitor that runs when the caller gives none.
 
     The reporter writes survey statistics to stderr.  It is an ordinary monitor
     that names free values only, so it goes through the same signature check as
     any other monitor.
+
+    Each run's lines are headed by the gene and the chart they measure, so a
+    batch that surveys nine markers into one log says which block is which.  See
+    :func:`_survey_heading`.
 
     The cadence comes from the budget.  The reporter writes one line every
     ``max(1, n_checkpoints // 8)`` checkpoints and always writes the last one.
@@ -183,11 +206,17 @@ def default_reporter(n_checkpoints: int, gate_window: int = 1, stream=None):
     every = max(1, n_checkpoints // _DEFAULT_REPORTS)
     seen = [0]
 
-    def report(iters, n_filled, best_logL, coverage, precision, final):
+    def report(task, iters, n_filled, best_logL, coverage, precision, final):
         seen[0] += 1
+        out = sys.stderr if stream is None else stream
+        # A batch surveys one gene after another through one reporter each, so
+        # the first checkpoint of a run is where its block of lines begins.  The
+        # heading goes to the same stream as the lines it heads, which is what
+        # keeps the two together in a log that holds both streams.
+        if seen[0] == 1:
+            print(_survey_heading(task), file=out, flush=True)
         if not final and seen[0] % every:
             return
-        out = sys.stderr if stream is None else stream
         line = (f"  iters={iters:>10d}  niches={n_filled:>7d}  "
                 f"best={best_logL:>14.3f}")
         if math.isnan(coverage) or math.isnan(precision):

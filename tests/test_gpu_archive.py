@@ -317,3 +317,35 @@ class TestThePoolCanFill:
         fit = gpu["fitness"].copy_to_host()[:10]
         for s in range(10):
             assert fit[s] == pytest.approx(-float(held[s]) - 1.0 + 100.0)
+
+
+class TestPlacementDoesNotWarnAboutItsGridSize:
+    """A placement grid follows the candidate count, which is a few blocks.
+
+    Numba warns at any launch of fewer than 128 blocks. A pass makes a few
+    hundred candidates, so placement launches two or three blocks and seeding
+    launches one. Those are the right shapes for the work, and the warning would
+    fire on every survey and name nothing to change.
+    """
+
+    def test_the_low_occupancy_warning_is_off(self):
+        from numba import config
+
+        assert not config.CUDA_LOW_OCCUPANCY_WARNINGS
+
+    @cuda_required
+    def test_placing_one_candidate_warns_nothing(self):
+        """One seed tree is one block, which is what seeding launches."""
+        import warnings
+
+        from numba.core.errors import NumbaPerformanceWarning
+
+        gpu = new_device_archive(64, 8, 4)
+        cn = np.array([3], dtype=np.int32)
+        cf = np.array([-1.0], dtype=np.float32)
+        cs = np.zeros((1, 4), dtype=np.float32)
+        _place(gpu, cn, cf, cs)                  # compile before the filter
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", NumbaPerformanceWarning)
+            _place(gpu, cn, cf, cs)
+        assert occupied_slots(gpu) == 1

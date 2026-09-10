@@ -20,9 +20,21 @@ from __future__ import annotations
 
 import numpy as np
 import numba.cuda.libdevice as _ld
-from numba import cuda, float32, float64, int32, uint32, uint64
+from numba import config, cuda, float32, float64, int32, uint32, uint64
 
 from hifuku.constants import _N_THREADS
+
+# Numba warns at every launch of fewer than 128 blocks, on the reasoning that a
+# small grid is usually a beginner's mistake.  Here it is not.  The launches in
+# this module are sized by the candidates one pass makes, a few hundred at the
+# most, so a few blocks is the right shape and not a symptom.  Seeding places one
+# tree and correctly uses one block.  Numba's own threshold is a stand-in for
+# twice the multiprocessor count, which it does not read; the survey does read
+# it, and the walk kernel, whose grid is the one that decides throughput, is
+# sized to whole waves of it.  See chain_tree.walker_wave.  Left on, the warning
+# puts several screens of text through every survey log and reports nothing a
+# reader can act on.
+config.CUDA_LOW_OCCUPANCY_WARNINGS = False
 
 # Empty niches hold this fitness; it is below any real log-likelihood.
 EMPTY_FITNESS = np.float32(-1.0e30)
