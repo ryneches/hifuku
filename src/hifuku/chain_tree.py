@@ -25,7 +25,7 @@ The walk kernel runs a full Felsenstein into scratch each step.
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 
 import numba
 import numpy as np
@@ -47,7 +47,7 @@ from hifuku.constants import (
     _WALK_MAX_REGISTERS,
     ARCHIVE_WALK_M,
     DEVICE_MEMORY_HEADROOM,
-    DEVICE_POOL_RESERVE,
+    DEVICE_POOL_RESERVE_FRACTION,
     DEVICE_WALK_WAVES,
 )
 from hifuku.substitution import EigenDecomp
@@ -261,7 +261,7 @@ def walker_wave(sm_count: int, regs_per_sm: int, threads_per_sm: int,
         regs_per_sm, threads_per_sm, block_size, regs_per_thread)
 
 
-def whole_waves(n_walkers: int, wave: int) -> int:
+def round_down_to_wave(n_walkers: int, wave: int) -> int:
     """*n_walkers* rounded down to a whole number of waves.
 
     A count below one wave is returned unchanged. Every one of those walkers is
@@ -348,14 +348,15 @@ def device_bytes_needed(n_leaves: int, n_patterns: int, n_states: int,
             + one_walker + n_walkers * per_walker + staging)
 
 
-def pool_reserve_slots(n_reachable: int, n_niche: int,
-                       share: float = DEVICE_POOL_RESERVE) -> int:
+def pool_reserve_slots(
+        n_reachable: int, n_niche: int,
+        fraction: float = DEVICE_POOL_RESERVE_FRACTION) -> int:
     """Elite slots to hold back for the pool before the walkers are fitted.
 
-    A share of what the run could reach, and never more than the grid holds or
-    the run can occupy. The share is below one because a survey finds fewer
-    elites than it makes variations, and by a margin that widens as it runs. See
-    ``DEVICE_POOL_RESERVE``.
+    A fraction of what the run could reach, and never more than the grid holds
+    or the run can occupy. The fraction is below one because a survey finds
+    fewer elites than it makes variations, by a margin that widens as it runs.
+    See ``DEVICE_POOL_RESERVE_FRACTION``.
 
     This is a floor. A gene whose walkers are cheap still ends with a pool sized
     to what :func:`fit_archive_capacity` finds room for, which is larger.
@@ -363,7 +364,7 @@ def pool_reserve_slots(n_reachable: int, n_niche: int,
     if n_reachable <= 0:
         return 0
     return max(1, min(int(n_niche), int(n_reachable),
-                      int(n_reachable * share)))
+                      int(n_reachable * fraction)))
 
 
 def fit_archive_capacity(free_bytes: int, n_leaves: int, n_patterns: int,
@@ -521,8 +522,8 @@ def fit_walker_count(free_bytes: int, n_leaves: int, n_patterns: int,
     The reserve is what keeps a gene from starving its own output. Walkers and
     elites come from one pool of memory, and a gene whose walkers are expensive
     will take all of it and leave the survey nowhere to put what it finds. See
-    ``DEVICE_POOL_RESERVE`` for the share of a budget this is set from and the
-    measurements behind it.
+    ``DEVICE_POOL_RESERVE_FRACTION`` for the part of a budget this is set from
+    and the measurements behind it.
 
     Two limits then apply to what memory allows, and the smaller one binds.
 
@@ -531,7 +532,7 @@ def fit_walker_count(free_bytes: int, n_leaves: int, n_patterns: int,
     point waits for a place and drags a second wave behind it. A count is
     therefore capped at ``waves`` whole waves and rounded down to a wave, so no
     run pays for a wave it has almost nothing to put in. See :func:`walker_wave`
-    for the measurements and :func:`whole_waves` for the rounding, which leaves
+    for the measurements and :func:`round_down_to_wave` for the rounding, which leaves
     a count below one wave alone. A ``wave`` of zero turns this off, which is
     what a caller that does not know the device passes.
 
@@ -616,7 +617,8 @@ def fit_walker_count(free_bytes: int, n_leaves: int, n_patterns: int,
     # neither the ceiling's nor a wave's.
     affordable = min(ceiling, (budget - fixed - reserve) // per_walker)
     if wave > 0:
-        affordable = whole_waves(min(affordable, wave * max(1, waves)), wave)
+        affordable = round_down_to_wave(
+            min(affordable, wave * max(1, waves)), wave)
     return max(1, affordable)
 
 

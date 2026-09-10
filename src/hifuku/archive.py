@@ -16,20 +16,7 @@ from dataclasses import dataclass, field
 import numpy as np
 
 from hifuku.anchor_triangle import AnchorTriangle, barycentric
-from hifuku.constants import (
-    ARCHIVE_BATCH,
-    ARCHIVE_CELL,
-    ARCHIVE_COVERAGE_EPS,
-    ARCHIVE_GATE_WINDOW,
-    ARCHIVE_LOGL_MARGIN,
-    ARCHIVE_N_ITERS,
-    ARCHIVE_PRECISION_EPS,
-    DEFAULT_SCALE_WIDTH,
-    DEFAULT_SIGMA_SLIDE,
-    P_MOVE_NNI,
-    P_MOVE_SLIDE,
-    P_MOVE_SPR,
-)
+from hifuku.constants import ARCHIVE_CELL
 from hifuku.backend import RunContext
 from hifuku.driver import ArchiveResult
 from hifuku.moves import (
@@ -38,7 +25,6 @@ from hifuku.moves import (
     nni_move,
     spr_move,
 )
-from hifuku.pruning import log_likelihood
 from hifuku.taxa import TaxonTable
 from hifuku.tree_io import HifukuTree
 
@@ -366,18 +352,21 @@ def locate_tree(tree, taxon_table, triangle, coords="barycentric"):
     raise ValueError(f"coords must be 'barycentric' or 'cartesian', got {coords!r}")
 
 
-def _vary(tree, taxon_table, rng, sigma_slide, scale_width):
+def _vary(tree, taxon_table, rng, sigma_slide, scale_width, thresholds):
     """Apply one tree move as the variation operator.  Returns a new tree or None.
 
-    The move mix reuses the ``P_MOVE_*`` schedule.  The moves return a copy, so
+    ``thresholds`` is the running total of the move frequencies, from
+    ``ArchiveParams.move_thresholds``, which the device kernel reads as well, so
+    one survey walks the same way on either engine.  The moves return a copy, so
     the parent elite is never modified.
     """
+    spr_thresh, nni_thresh, slide_thresh = thresholds
     u = float(rng.random())
-    if u < P_MOVE_SPR:
+    if u < spr_thresh:
         nt, _ = spr_move(tree, taxon_table, rng)
-    elif u < P_MOVE_SPR + P_MOVE_NNI:
+    elif u < nni_thresh:
         nt, _ = nni_move(tree, taxon_table, rng)
-    elif u < P_MOVE_SPR + P_MOVE_NNI + P_MOVE_SLIDE:
+    elif u < slide_thresh:
         nt, _ = branch_slide_move(tree, taxon_table, rng, sigma=sigma_slide)
     else:
         nt, _ = branch_scale_move(tree, taxon_table, rng, width=scale_width)
@@ -393,21 +382,9 @@ def run_archive(
     start_trees,
     triangle: AnchorTriangle,
     taxon_table: TaxonTable,
-    cell: float = ARCHIVE_CELL,
-    origin: float = 0.0,
-    n_iters: int = ARCHIVE_N_ITERS,
-    seed: int = 0,
-    sigma_slide: float = DEFAULT_SIGMA_SLIDE,
-    scale_width: float = DEFAULT_SCALE_WIDTH,
-    batch: int = ARCHIVE_BATCH,
-    converge: bool = True,
-    force_full_run: bool = False,
-    gate_window: int = ARCHIVE_GATE_WINDOW,
-    coverage_eps: float = ARCHIVE_COVERAGE_EPS,
-    precision_eps: float = ARCHIVE_PRECISION_EPS,
-    logl_margin: float | None = ARCHIVE_LOGL_MARGIN,
-    logl_floor: float | None = None,
+    *,
     monitor=False,
+    **overrides,
 ) -> ArchiveResult:
     """Run a CPU elite-archive survey for one alignment.
 
@@ -440,37 +417,15 @@ def run_archive(
         Anchor geometry.  It carries the chart metric.
     taxon_table : TaxonTable
         Shared namespace.
-    cell : float
-        Niche side in barycentric units.  The grid is unbounded.
-    origin : float
-        Grid origin on both axes.
-    n_iters : int
-        The survey budget cap in variations.
-    seed : int
-        RNG seed.
-    sigma_slide, scale_width : float
-        Proposal widths for the branch moves.
-    batch : int
-        Variations between two checkpoints.
-    converge : bool
-        Halt on discovery saturation when set.
-    force_full_run : bool
-        Run the full budget and ignore the halt.
-    gate_window : int
-        Trailing window in checkpoints for the halt rates.
-    coverage_eps, precision_eps : float
-        Halt thresholds on the windowed coverage and precision rates.
-    logl_margin : float, optional
-        Relative log-likelihood gate: a variation makes a niche only when its
-        tree is within this many nats of the best tree found.  The floor follows
-        the best, and the driver reads it once per checkpoint.  Pass None for a
-        survey that only the budget limits.
-    logl_floor : float, optional
-        Absolute log-likelihood gate.  Useful for a common domain across genes.
-        Not permitted together with ``logl_margin``.
     monitor : callable, None or False
         A checkpoint callback.  False, the default, reports nothing.  None
         selects the default reporter.  See :mod:`hifuku.monitor`.
+    **overrides
+        Any field of :class:`~hifuku.params.ArchiveParams`, which documents
+        them.  They are stated here rather than redeclared, so this entry point
+        carries no second copy of a default that could disagree with the first.
+        A name no parameter class declares raises, naming what is accepted.
+        See :func:`~hifuku.params.split_overrides`.
 
     Returns
     -------
@@ -479,25 +434,16 @@ def run_archive(
     """
     from hifuku.cpu_backend import CpuBackend
     from hifuku.driver import run_survey
-    from hifuku.params import ArchiveParams
+    from hifuku.params import ArchiveParams, split_overrides
 
     backend = CpuBackend()
-    params = ArchiveParams.resolve(backend.caps.defaults, {
-        "cell": cell,
-        "origin": origin,
-        "n_iters": n_iters,
-        "seed": seed,
-        "sigma_slide": sigma_slide,
-        "scale_width": scale_width,
-        "checkpoint_every": batch,
-        "converge": converge,
-        "force_full_run": force_full_run,
-        "gate_window": gate_window,
-        "coverage_eps": coverage_eps,
-        "precision_eps": precision_eps,
-        "logl_margin": logl_margin,
-        "logl_floor": logl_floor,
-    })
+    survey_overrides, device_overrides = split_overrides(overrides)
+    if device_overrides:
+        named = ", ".join(sorted(device_overrides))
+        raise ValueError(
+            f"{named} sizes a device allocation, and this is the host survey. "
+            f"Use run_archive_gpu to run on a device.")
+    params = ArchiveParams.resolve(backend.caps.defaults, survey_overrides)
     ctx = RunContext(anchors=(r1, r2, r3), alignment=alignment, model=model,
                      start_trees=list(start_trees), triangle=triangle,
                      taxon_table=taxon_table)

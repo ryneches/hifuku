@@ -24,7 +24,6 @@ import numpy as np
 from hifuku.archive import (
     Elite,
     EliteArchive,
-    _set_global_leaf_indices,
     _vary,
     locate_tree,
 )
@@ -155,7 +154,8 @@ class CpuBackend:
             tree = archive.elites[parent].tree
             for _ in range(walk_steps):
                 child = _vary(tree, ctx.taxon_table, handle.rng,
-                              params.sigma_slide, params.scale_width)
+                              params.sigma_slide, params.scale_width,
+                              params.move_thresholds)
                 if child is None:
                     continue
                 tree = child

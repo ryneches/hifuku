@@ -39,14 +39,16 @@ pytestmark = pytest.mark.skipif(not (_SYNTH / "geneA.fasta").exists(),
 def _random_trees(n, n_taxa=8, seed=0):
     """A cloud of random trees on one namespace, by varying a starting tree."""
     from hifuku.archive import _vary
+    from hifuku.params import ArchiveParams
 
+    mix = ArchiveParams().move_thresholds
     rng = np.random.default_rng(seed)
     tt = TaxonTable()
     aln = load_alignment(str(_SYNTH / "geneA.fasta"), tt)
     tree = nj_tree(aln, tt)
     out = [tree]
     while len(out) < n:
-        child = _vary(out[-1], tt, rng, 0.05, 0.2)
+        child = _vary(out[-1], tt, rng, 0.05, 0.2, mix)
         if child is not None:
             _set_global_leaf_indices(child, tt)
             out.append(child)

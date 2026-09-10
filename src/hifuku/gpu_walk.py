@@ -36,13 +36,7 @@ import numba
 import numpy as np
 from numba import cuda
 
-from hifuku.anchor_triangle import barycentric
-from hifuku.archive import (
-    Elite,
-    EliteArchive,
-    _set_global_leaf_indices,
-    locate_tree,
-)
+from hifuku.archive import _set_global_leaf_indices
 from hifuku.driver import ArchiveResult
 from hifuku.chain_tree import (
     _rebuild_node_order_dfs_device,
@@ -60,35 +54,16 @@ from hifuku.chain_tree import (
     state_dim,
 )
 from hifuku.constants import (
-    ARCHIVE_CHECKPOINT_EVERY,
     _N_THREADS as _CUDA_BLOCK_SIZE,
     _N_DNA,
     _N_AA,
     _RESCALE_THRESHOLD,
     _SITE_L_FLOOR,
-    _SPR_THRESH,
-    _NNI_THRESH,
-    _SLIDE_THRESH,
     _N_CHANGED_EDGES,
     _P_NNI_SWAP_LEFT,
     _WALK_MAX_REGISTERS,
     ARCHIVE_CELL,
-    ARCHIVE_COVERAGE_EPS,
-    ARCHIVE_GATE_WINDOW,
     ARCHIVE_GPU_EXTENT,
-    ARCHIVE_LOGL_MARGIN,
-    ARCHIVE_N_ITERS,
-    ARCHIVE_PRECISION_EPS,
-    ARCHIVE_WALK_K,
-    ARCHIVE_WALK_M,
-    DEFAULT_SCALE_WIDTH,
-    DEFAULT_SIGMA_SLIDE,
-)
-from hifuku.gpu_archive import (
-    EMPTY_FITNESS,
-    min_occupied_fitness,
-    new_device_archive,
-    place_candidates,
 )
 from hifuku.metric import (
     normalized_s_sq_device,
@@ -96,7 +71,6 @@ from hifuku.metric import (
     masked_parts_strided_device,
     restricted_root_children_device,
 )
-from hifuku.pruning import log_likelihood
 from hifuku.tree_io import HifukuTree
 
 _RESCALE_THRESHOLD_F32 = numba.float32(_RESCALE_THRESHOLD)
@@ -440,6 +414,7 @@ def _compile_kernels(n_states: int):
         K, n_leaves, n_nodes, n_internal, n_patterns,
         n_ref1, n_ref2, n_ref3, n_shared1, n_shared2, n_shared3,
         sigma_slide, scale_width,
+        spr_thresh, nni_thresh, slide_thresh,
         grid_lo, grid_cell, n_grid, sink_niche, empty_fit, logl_floor,
     ):
         """One unconditional K-step walk per block, seeded from an occupied niche.
@@ -507,7 +482,7 @@ def _compile_kernels(n_states: int):
                     schanged[_slot] = numba.int32(-1)
                 u_move = _uniform_float(rng_state, m)
 
-                if u_move < numba.float32(_SPR_THRESH):
+                if u_move < numba.float32(spr_thresh):
                     u_prune = _uniform_float(rng_state, m)
                     u_graft = _uniform_float(rng_state, m)
                     # Select among the valid prunes and then among the graft
@@ -538,7 +513,7 @@ def _compile_kernels(n_states: int):
                         )
                         # The graft rewrote three edges and reported them, so
                         # only their matrices are stale.
-                elif u_move < numba.float32(_NNI_THRESH):
+                elif u_move < numba.float32(nni_thresh):
                     u_idx = _uniform_float(rng_state, m)
                     n_non_root = numba.int32(n_internal) - numba.int32(1)
                     u_node = numba.int32(n_leaves) + numba.int32(
@@ -555,7 +530,7 @@ def _compile_kernels(n_states: int):
                         numba.int32(n_leaves), dfs_nd, dfs_ph,
                     )
                     # NNI leaves all edge lengths fixed, so P_mat stays valid.
-                elif u_move < numba.float32(_SLIDE_THRESH):
+                elif u_move < numba.float32(slide_thresh):
                     u_idx = _uniform_float(rng_state, m)
                     n_non_root = numba.int32(n_nodes) - numba.int32(1)
                     slide_k = numba.int32(numba.float32(n_non_root) * u_idx)
@@ -1081,24 +1056,9 @@ def evaluate_gpu(trees, r1, r2, r3, alignment, model, triangle, taxon_table,
 
 def run_archive_gpu(
     r1, r2, r3, alignment, model, start_trees, triangle, taxon_table,
-    cell: float = ARCHIVE_CELL,
-    origin: float = 0.0,
-    extent: float = ARCHIVE_GPU_EXTENT,
-    n_iters: int = ARCHIVE_N_ITERS,
-    seed: int = 0,
-    sigma_slide: float = DEFAULT_SIGMA_SLIDE,
-    scale_width: float = DEFAULT_SCALE_WIDTH,
-    n_walkers: int = ARCHIVE_WALK_M,
-    walk_steps: int = ARCHIVE_WALK_K,
-    checkpoint_every: int = ARCHIVE_CHECKPOINT_EVERY,
-    converge: bool = True,
-    force_full_run: bool = False,
-    gate_window: int = ARCHIVE_GATE_WINDOW,
-    coverage_eps: float = ARCHIVE_COVERAGE_EPS,
-    precision_eps: float = ARCHIVE_PRECISION_EPS,
-    logl_margin: float | None = ARCHIVE_LOGL_MARGIN,
-    logl_floor: float | None = None,
+    *,
     monitor=False,
+    **overrides,
 ) -> ArchiveResult:
     """Run the GPU elite-archive survey for one alignment.
 
@@ -1127,36 +1087,14 @@ def run_archive_gpu(
         Anchor geometry.  It carries the chart metric.
     taxon_table : TaxonTable
         Shared namespace.
-    cell, origin : float
-        Niche side and grid origin in barycentric units.
-    extent : float
-        Half-extent of the device niche allocation.  A memory bound, not a
-        limit on the chart domain.
-    n_iters : int
-        The survey budget cap in variations.
-    seed : int
-        RNG seed.
-    sigma_slide, scale_width : float
-        Proposal widths for the branch moves.
-    n_walkers, walk_steps : int
-        Blocks per pass, and moves per block per pass.
-    converge : bool
-        Halt on discovery saturation when set.
-    force_full_run : bool
-        Run the full budget and ignore the halt.
-    gate_window : int
-        Trailing window in checkpoints for the halt rates.
-    coverage_eps, precision_eps : float
-        Halt thresholds on the windowed coverage and precision rates.
-    logl_margin : float, optional
-        Relative log-likelihood gate in nats below the best tree found.  The
-        driver reads the floor once per checkpoint.  Pass None for a survey that
-        only the budget limits.
-    logl_floor : float, optional
-        Absolute log-likelihood gate.  Not permitted with ``logl_margin``.
     monitor : callable, None or False
         A checkpoint callback.  False, the default, reports nothing.  None
         selects the default reporter.  See :mod:`hifuku.monitor`.
+    **overrides
+        Any field of :class:`~hifuku.params.ArchiveParams` or of
+        :class:`~hifuku.params.GpuParams`, both of which document them.  A name
+        is routed to whichever class declares it, and a name neither declares
+        raises.  See :func:`~hifuku.params.split_overrides`.
 
     Returns
     -------
@@ -1166,27 +1104,11 @@ def run_archive_gpu(
     from hifuku.backend import RunContext
     from hifuku.driver import run_survey
     from hifuku.gpu_backend import CudaBackend
-    from hifuku.params import ArchiveParams, GpuParams
+    from hifuku.params import ArchiveParams, GpuParams, split_overrides
 
-    backend = CudaBackend(GpuParams(extent=extent))
-    params = ArchiveParams.resolve(backend.caps.defaults, {
-        "cell": cell,
-        "origin": origin,
-        "n_iters": n_iters,
-        "seed": seed,
-        "sigma_slide": sigma_slide,
-        "scale_width": scale_width,
-        "n_walkers": n_walkers,
-        "walk_steps": walk_steps,
-        "checkpoint_every": checkpoint_every,
-        "converge": converge,
-        "force_full_run": force_full_run,
-        "gate_window": gate_window,
-        "coverage_eps": coverage_eps,
-        "precision_eps": precision_eps,
-        "logl_margin": logl_margin,
-        "logl_floor": logl_floor,
-    })
+    survey_overrides, device_overrides = split_overrides(overrides)
+    backend = CudaBackend(GpuParams.resolve(device_overrides))
+    params = ArchiveParams.resolve(backend.caps.defaults, survey_overrides)
     ctx = RunContext(anchors=(r1, r2, r3), alignment=alignment, model=model,
                      start_trees=list(start_trees), triangle=triangle,
                      taxon_table=taxon_table)

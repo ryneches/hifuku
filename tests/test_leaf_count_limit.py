@@ -20,10 +20,10 @@ from hifuku.chain_tree import (archive_slot_bytes,
                                pool_reserve_slots,
                                require_supported_leaf_count,
                                resident_blocks_per_sm,
-                               walker_wave,
-                               whole_waves)
+                               round_down_to_wave,
+                               walker_wave)
 from hifuku.constants import (ARCHIVE_WALK_M, DEVICE_MEMORY_HEADROOM,
-                              DEVICE_POOL_RESERVE, DEVICE_WALK_WAVES)
+                              DEVICE_POOL_RESERVE_FRACTION, DEVICE_WALK_WAVES)
 
 GIB = 2 ** 30
 
@@ -361,13 +361,13 @@ class TestTheWalkerCountIsAWholeNumberOfWaves:
         assert walker_wave(**GB10) == 48 * 4
 
     def test_a_count_over_a_wave_rounds_down_to_it(self):
-        assert whole_waves(GB10_WAVE + 1, GB10_WAVE) == GB10_WAVE
-        assert whole_waves(240, GB10_WAVE) == GB10_WAVE
-        assert whole_waves(2 * GB10_WAVE - 1, GB10_WAVE) == GB10_WAVE
+        assert round_down_to_wave(GB10_WAVE + 1, GB10_WAVE) == GB10_WAVE
+        assert round_down_to_wave(240, GB10_WAVE) == GB10_WAVE
+        assert round_down_to_wave(2 * GB10_WAVE - 1, GB10_WAVE) == GB10_WAVE
 
     def test_a_whole_number_of_waves_is_left_alone(self):
         for waves in (1, 2, 3, 7):
-            assert whole_waves(waves * GB10_WAVE, GB10_WAVE) == waves * GB10_WAVE
+            assert round_down_to_wave(waves * GB10_WAVE, GB10_WAVE) == waves * GB10_WAVE
 
     def test_a_count_under_one_wave_is_left_alone(self):
         """Every one of those walkers is resident, so there is nothing to round.
@@ -376,8 +376,8 @@ class TestTheWalkerCountIsAWholeNumberOfWaves:
         wave. Measured on the GB10, 48 walkers take 0.595 s a pass against
         1.100 s for 192, so filling a partial wave is close to free.
         """
-        assert whole_waves(GB10_WAVE - 1, GB10_WAVE) == GB10_WAVE - 1
-        assert whole_waves(1, GB10_WAVE) == 1
+        assert round_down_to_wave(GB10_WAVE - 1, GB10_WAVE) == GB10_WAVE - 1
+        assert round_down_to_wave(1, GB10_WAVE) == 1
 
     def test_the_fit_rounds_a_count_that_lands_between_waves(self):
         """The budget here holds 247 walkers, which is 1.29 waves, so it runs 192.
@@ -443,16 +443,16 @@ class TestThePoolIsReservedRoomBeforeTheWalkers:
     variation budget.
     """
 
-    def test_the_reserve_is_a_share_of_what_the_run_can_reach(self):
-        assert pool_reserve_slots(100000, 1 << 30) == int(100000
-                                                          * DEVICE_POOL_RESERVE)
+    def test_the_reserve_is_a_fraction_of_what_the_run_can_reach(self):
+        assert pool_reserve_slots(100000, 1 << 30) == int(
+            100000 * DEVICE_POOL_RESERVE_FRACTION)
 
     def test_the_reserve_never_exceeds_the_grid(self):
         assert pool_reserve_slots(100000, 40) == 40
 
     def test_the_reserve_never_exceeds_what_the_run_can_occupy(self):
-        """A share above one would promise more niches than there are variations."""
-        assert pool_reserve_slots(3, 1 << 30, share=5.0) == 3
+        """A fraction above one would promise more niches than there are variations."""
+        assert pool_reserve_slots(3, 1 << 30, fraction=5.0) == 3
 
     def test_no_budget_asks_for_no_reserve(self):
         assert pool_reserve_slots(0, 1 << 30) == 0

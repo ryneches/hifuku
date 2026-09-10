@@ -25,17 +25,15 @@ properties refuse to answer rather than compute a pass size from it.
 from __future__ import annotations
 
 from dataclasses import dataclass, field, fields, replace
+from difflib import get_close_matches
 from typing import Any, Mapping
 
 from hifuku.constants import (
     ANCHOR_Q_MIN,
-    ARCHIVE_CELL,
     ARCHIVE_CHECKPOINT_EVERY,
     DEVICE_PASSES_PER_CHECKPOINT,
     ARCHIVE_COVERAGE_EPS,
     ARCHIVE_GATE_WINDOW,
-    ARCHIVE_GPU_EXTENT,
-    ARCHIVE_LOGL_MARGIN,
     ARCHIVE_LOGL_MARGIN_COEFF,
     ARCHIVE_N_ITERS,
     ARCHIVE_PRECISION_EPS,
@@ -44,9 +42,30 @@ from hifuku.constants import (
     B_FRAC_THRESHOLD,
     DEFAULT_SCALE_WIDTH,
     DEFAULT_SIGMA_SLIDE,
+    P_MOVE_NNI,
+    P_MOVE_SCALE,
+    P_MOVE_SLIDE,
+    P_MOVE_SPR,
 )
 
 _POSITIVE = ("n_walkers", "walk_steps", "checkpoint_every", "gate_window")
+
+#: The four move frequencies, in the order a draw is tested against them.
+_MOVE_FREQUENCIES = ("p_move_spr", "p_move_nni", "p_move_slide", "p_move_scale")
+
+#: Decimal places a move frequency may carry.  A thousandth is finer than any
+#: reason to prefer one mix to another, so this is a cap and not a rounding: a
+#: frequency stated more finely is refused rather than trimmed.
+#:
+#: The cap is what lets the sum be checked exactly.  Frequencies at this
+#: precision scale to whole numbers of thousandths, and whole numbers sum
+#: without error, so "these sum to 1" is decided by integer arithmetic and never
+#: by a tolerance.  Without the cap a tolerance is unavoidable, because a mix
+#: computed by normalizing four weights misses one by a unit in the last place
+#: about a quarter of the time, and any tolerance wide enough to admit that also
+#: admits mixes that are wrong by that much.
+_MOVE_FREQUENCY_DECIMALS = 3
+_MOVE_FREQUENCY_SCALE = 10 ** _MOVE_FREQUENCY_DECIMALS
 
 #: A field left for the engine to size to the machine and the gene.
 #:
@@ -183,6 +202,20 @@ class ArchiveParams:
         RNG seed.
     sigma_slide, scale_width : float
         Proposal widths for the branch moves.
+    p_move_spr, p_move_nni, p_move_slide, p_move_scale : float
+        How often a walk step takes each move: a prune-regraft, a
+        nearest-neighbor interchange, a branch slide, and a branch scale.  The
+        four are one distribution over the moves and must sum to 1, which is
+        checked and refused rather than corrected.  Each carries at most three
+        decimal places, and a finer one is refused as well, so the sum is
+        checked in whole thousandths rather than against a tolerance.
+        ``move_thresholds`` turns them into the bounds both engines test a draw
+        against.
+
+        The two topological moves are what carry a walk across the chart, since
+        the niche side is set to the step one interchange makes.  The defaults
+        are measured rather than assumed, and the measurement is written up in
+        ``notebooks/move_mix.py``.
     logl_margin : float, optional
         Relative log-likelihood gate as a fixed number of nats below the best
         tree found.  None leaves the gate to ``logl_margin_coeff``.
@@ -219,6 +252,10 @@ class ArchiveParams:
     seed: int = _asked(0)
     sigma_slide: float = _asked(DEFAULT_SIGMA_SLIDE)
     scale_width: float = _asked(DEFAULT_SCALE_WIDTH)
+    p_move_spr: float = _asked(P_MOVE_SPR)
+    p_move_nni: float = _asked(P_MOVE_NNI)
+    p_move_slide: float = _asked(P_MOVE_SLIDE)
+    p_move_scale: float = _asked(P_MOVE_SCALE)
     logl_margin: float | None = _asked(None)
     logl_margin_coeff: float | None = _asked(ARCHIVE_LOGL_MARGIN_COEFF)
     logl_floor: float | None = _asked(None)
@@ -240,6 +277,47 @@ class ArchiveParams:
             value = getattr(self, name)
             if value != AUTO and value < 1:
                 raise ValueError(f"{name} must be 1 or more")
+        freqs = [float(getattr(self, name)) for name in _MOVE_FREQUENCIES]
+        for name, freq in zip(_MOVE_FREQUENCIES, freqs):
+            if freq < 0.0:
+                raise ValueError(
+                    f"{name} is {freq}. A move frequency is how often a walk "
+                    f"step takes that move, so it cannot be negative.")
+            if round(freq, _MOVE_FREQUENCY_DECIMALS) != freq:
+                raise ValueError(
+                    f"{name} is {freq!r}, which is finer than the "
+                    f"{_MOVE_FREQUENCY_DECIMALS} decimal places a move "
+                    f"frequency carries. State it as "
+                    f"{round(freq, _MOVE_FREQUENCY_DECIMALS)}. A thousandth is "
+                    f"finer than any reason to prefer one mix to another, and "
+                    f"capping the precision is what lets the four be checked "
+                    f"against 1 exactly.")
+        thousandths = [round(f * _MOVE_FREQUENCY_SCALE) for f in freqs]
+        if sum(thousandths) != _MOVE_FREQUENCY_SCALE:
+            stated = ", ".join(f"{n}={f}"
+                               for n, f in zip(_MOVE_FREQUENCIES, freqs))
+            raise ValueError(
+                f"the move frequencies must sum to 1, but they sum to "
+                f"{sum(thousandths) / _MOVE_FREQUENCY_SCALE}: {stated}. A walk "
+                f"step draws one of these four moves, so the four are one "
+                f"distribution over them. Set all four together.")
+
+    @property
+    def move_thresholds(self) -> tuple[float, float, float]:
+        """The move frequencies as the bounds a single draw is tested against.
+
+        The running total of the four, which is what turns one Uniform(0,1) draw
+        into a move: below the first bound is a prune-regraft, below the second a
+        nearest-neighbor interchange, below the third a branch slide, and at or
+        above it a branch scale. The fourth bound is 1 and needs no test, so
+        three are returned.
+
+        Both engines read the mix here and nowhere else, so the host and the
+        device cannot drift apart on what a walk step does.
+        """
+        spr = float(self.p_move_spr)
+        nni = spr + float(self.p_move_nni)
+        return spr, nni, nni + float(self.p_move_slide)
 
     @classmethod
     def resolve(cls, *layers: Mapping[str, Any]) -> "ArchiveParams":
@@ -428,3 +506,49 @@ class GpuParams:
         ``ValueError``.
         """
         return cls(**_merge(cls, layers))
+
+
+def split_overrides(overrides: Mapping[str, Any]) -> tuple[dict, dict]:
+    """Route stated parameters to the class that declares each one.
+
+    A caller states one set of parameters and does not have to know which class
+    holds which. Every name goes to the class that declares it, and a name
+    neither declares is refused.
+
+    The refusal is what lets an entry point accept parameters this broadly. An
+    entry point that instead redeclares every parameter in its own signature
+    must repeat every default, and a default written in two places can disagree
+    with itself.
+
+    Returns
+    -------
+    tuple[dict, dict]
+        Overrides for :class:`ArchiveParams` and for :class:`GpuParams`.
+
+    Raises
+    ------
+    ValueError
+        A name that neither class declares, listing what is accepted.
+    """
+    survey_names = {f.name for f in fields(ArchiveParams)}
+    device_names = {f.name for f in fields(GpuParams)}
+    survey, device = {}, {}
+    for name, value in overrides.items():
+        if name in survey_names:
+            survey[name] = value
+        elif name in device_names:
+            device[name] = value
+        else:
+            known = sorted(survey_names | device_names)
+            # A near miss is nearly always a typo, so name the one parameter the
+            # caller meant.  The full list is the fallback, and reading 21 names
+            # to find a doubled letter is not how anyone wants to be told.
+            close = get_close_matches(name, known, n=1)
+            if close:
+                raise ValueError(
+                    f"{name!r} is not a survey parameter. Did you mean "
+                    f"{close[0]!r}?")
+            raise ValueError(
+                f"{name!r} is not a survey parameter. Use one of: "
+                f"{', '.join(known)}.")
+    return survey, device

@@ -108,14 +108,14 @@ _SMACOF_TOL: float = 1e-9
 _DEFAULT_REPORTS: int = 8
 
 # ---- Move mix ----
-# Proposal probabilities: SPR 10%, NNI 25%, branch-slide 60%, branch-scale 5%.
-# One Uniform(0,1) draw is compared against the cumulative thresholds below.
+# Proposal frequencies: prune-regraft, nearest-neighbor interchange, branch
+# slide, branch scale.  One Uniform(0,1) draw picks the move, compared against
+# the running total of these four.  They are one distribution over the moves and
+# must sum to exactly 1.
 P_MOVE_SPR: float = 0.10
 P_MOVE_NNI: float = 0.25
 P_MOVE_SLIDE: float = 0.60
-_SPR_THRESH: float = P_MOVE_SPR
-_NNI_THRESH: float = P_MOVE_SPR + P_MOVE_NNI
-_SLIDE_THRESH: float = P_MOVE_SPR + P_MOVE_NNI + P_MOVE_SLIDE
+P_MOVE_SCALE: float = 0.05
 # Probability an NNI swaps the left (vs right) child.
 _P_NNI_SWAP_LEFT: float = 0.5
 # How many branch lengths one move can rewrite, apart from a branch scale.  A
@@ -202,8 +202,8 @@ DEVICE_MEMORY_HEADROOM: float = 0.8
 # the fourth, so two waves take 95% of the rate four reach and the memory the
 # further waves would take is left unallocated.
 DEVICE_WALK_WAVES: int = 2
-# Share of the variation budget the elite pool is reserved room for, before the
-# walkers are fitted to what is left.  Without a reserve the walkers are fitted
+# Fraction of the variation budget the elite pool is reserved room for, before
+# the walkers are fitted to what is left.  Without a reserve the walkers are fitted
 # first and take everything, which costs a gene nothing when its walkers are
 # cheap and costs it the result when they are not: over the archaeal RNA
 # polymerase markers the widest gene, 1958 taxa at 867 patterns, gave its
@@ -216,7 +216,7 @@ DEVICE_WALK_WAVES: int = 2
 # that ratio ran from 0.055 to 0.136, and the same fits put a 500000 variation
 # budget at between 16000 and 50000 elites, a tenth of the budget at the most.
 # This is twice the highest ratio measured at the point where it is highest.
-DEVICE_POOL_RESERVE: float = 0.25
+DEVICE_POOL_RESERVE_FRACTION: float = 0.25
 # Device passes between two checkpoints when the survey sizes itself.  The
 # checkpoint cadence follows the walker count so that this holds whatever the
 # gene costs, which keeps a fitted run clear of _MAX_PASSES_PER_SNAPSHOT.  The

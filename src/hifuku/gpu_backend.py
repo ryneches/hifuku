@@ -545,6 +545,7 @@ class CudaBackend:
                     np.int32(ct.n_shared3),
                     np.float64(params.sigma_slide),
                     np.float64(params.scale_width),
+                    *(np.float64(t) for t in params.move_thresholds),
                     np.float64(grid_lo), np.float64(params.cell),
                     np.int32(n_side),
                     np.int32(sink), np.float32(EMPTY_FITNESS),

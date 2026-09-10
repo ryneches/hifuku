@@ -22,6 +22,7 @@ from hifuku.charts import ChartTable, assign_genes, chart_table, smacof
 from hifuku.metric import CBSMetric
 from hifuku.nj import nj_tree
 from hifuku.ordination import mds
+from hifuku.params import ArchiveParams
 from hifuku.taxa import TaxonTable
 
 _SYNTH = Path(__file__).resolve().parents[1] / "datasets" / "synthetic_2d"
@@ -41,7 +42,8 @@ def pool():
         labels.append(gene)
     rng = np.random.default_rng(0)
     while len(trees) < 6:
-        child = _vary(trees[len(trees) % 3], tt, rng, 0.3, 0.5)
+        child = _vary(trees[len(trees) % 3], tt, rng, 0.3, 0.5,
+                      ArchiveParams().move_thresholds)
         if child is not None:
             _set_global_leaf_indices(child, tt)
             trees.append(child)
@@ -287,7 +289,8 @@ def wide_pool():
         labels.append(gene)
     rng = np.random.default_rng(0)
     while len(trees) < 7:
-        child = _vary(trees[len(trees) % 3], tt, rng, 0.3, 0.5)
+        child = _vary(trees[len(trees) % 3], tt, rng, 0.3, 0.5,
+                      ArchiveParams().move_thresholds)
         if child is not None:
             _set_global_leaf_indices(child, tt)
             trees.append(child)

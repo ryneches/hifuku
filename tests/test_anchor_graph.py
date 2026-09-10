@@ -44,9 +44,11 @@ def anchors():
         labels.append(gene)
     # Two more anchors by varying, so the pool is bigger than one triple.
     from hifuku.archive import _set_global_leaf_indices, _vary
+    from hifuku.params import ArchiveParams
+    mix = ArchiveParams().move_thresholds
     rng = np.random.default_rng(0)
     while len(trees) < 6:
-        child = _vary(trees[len(trees) % 3], tt, rng, 0.2, 0.4)
+        child = _vary(trees[len(trees) % 3], tt, rng, 0.2, 0.4, mix)
         if child is not None:
             _set_global_leaf_indices(child, tt)
             trees.append(child)
