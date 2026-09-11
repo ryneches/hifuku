@@ -186,9 +186,11 @@ class ArchiveParams:
         survey stay commensurable.
 
         ``"auto"`` takes it from the chart and the gene, as the step one
-        topological move makes across the chart.  A cell wider than that step is
-        a cell the survey cannot leave, and the width that satisfies it falls as
-        one over the taxon count, so no fixed number serves trees of every size.
+        nearest-neighbor interchange makes across the chart.  A cell wider than
+        that step is a cell the survey cannot leave, and the width that satisfies
+        it falls as one over the taxon count, so no fixed number serves trees of
+        every size.  A prune-regraft crosses many cells at once, so no width
+        resolves both topological moves and this resolves the interchange.
         Unlike the walker count this is a function of the data and not of the
         machine, so the driver settles it and both engines get the same grid.
     origin : float

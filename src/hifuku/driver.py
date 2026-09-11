@@ -135,9 +135,12 @@ def _floor(params, best, n_sites):
 def _resolve_cell(ctx, params):
     """Settle the niche side from the chart and the gene.
 
-    A cell wider than the step one topological move makes is a cell the survey
-    cannot leave, and that step falls as one over the taxon count, so no fixed
-    width serves trees of every size.
+    A cell wider than the step one nearest-neighbor interchange makes is a cell
+    the survey cannot leave, and that step falls as one over the taxon count, so
+    no fixed width serves trees of every size.  The interchange and not any
+    topological move: a prune-regraft replaces a path of splits rather than one,
+    so it crosses many cells at once and no width resolves both.  See
+    :func:`~hifuku.anchor_triangle.resonant_cell`.
 
     The cell is a function of the data and not of the machine, so this runs once
     in the driver rather than in each engine, and both engines are given the
@@ -192,9 +195,9 @@ def run_survey(backend, ctx, params, *, monitor=None, task=None) -> ArchiveResul
         serve.  The check runs before any survey work starts.
     """
     # The cell comes first, and it comes from the data rather than from the
-    # engine: it is the step one topological move makes across this chart for
-    # this gene.  Both engines are then given the same grid, which is what keeps
-    # the host survey a parity oracle for the device survey.
+    # engine: it is the step one nearest-neighbor interchange makes across this
+    # chart for this gene.  Both engines are then given the same grid, which is
+    # what keeps the host survey a parity oracle for the device survey.
     params = _resolve_cell(ctx, params)
 
     # The engine settles what is left.  A walker count is bounded by the memory

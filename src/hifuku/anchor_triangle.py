@@ -676,12 +676,12 @@ def grid_extent(triangle: AnchorTriangle, origin: float = 0.0) -> float:
 def resonant_cell(triangle: AnchorTriangle, tree: HifukuTree, taxon_table,
                   resonance: float = 1.0,
                   taxa_override: int | None = None) -> float:
-    """Niche side at which one topological move crosses about one cell.
+    """Niche side at which one nearest-neighbor interchange crosses about one cell.
 
-    One nearest-neighbor interchange replaces a single split, so the
-    Robinson-Foulds count against a fixed anchor changes by exactly -2, 0 or +2
-    and the topology term moves in quanta of ``w / (m - 3)``.  Through the
-    distance and the barycentric solve that is a step of
+    One interchange replaces a single split, so the Robinson-Foulds count
+    against a fixed anchor changes by exactly -2, 0 or +2 and the topology term
+    moves in quanta of ``w / (m - 3)``.  Through the distance and the barycentric
+    solve that is a step of
 
         w / (2 d h (m - 3))
 
@@ -693,12 +693,35 @@ def resonant_cell(triangle: AnchorTriangle, tree: HifukuTree, taxon_table,
     The three anchors give three steps and the smallest is the one that binds,
     so the cell is taken from the largest ``d h (m - 3)``.
 
-    ``resonance`` scales the result.  At one a move crosses about one cell, which
-    is as coarse as the grid may be.  Below one the survey resolves more finely
-    and takes more moves to cross a cell.
+    The interchange, and not any topological move.  A prune-regraft is
+    topological too and replaces every split on the path between where it
+    detaches and where it reattaches, so it takes as many quanta as that path is
+    long and crosses that many cells at once.  No cell is resonant with both, so
+    this resolves the interchange and leaves the prune-regraft as a jump that
+    relocates the walk rather than extending it.  A survey whose mix is mostly
+    prune-regraft is therefore not resolved by this cell, whatever its width.
+
+    Two further things this width does not buy.  A move that acts on a split
+    which vanishes when the tree is restricted to the taxa it shares with the
+    anchor changes no distance, so it makes no step at all and no cell can catch
+    it.  And the map from a tree to its coordinates is many-to-one: a distance
+    reads only the splits two trees share and the lengths on them, so trees
+    agreeing on those against all three anchors land on one point however they
+    differ elsewhere, and a fiber of them sits over every point of the chart.
+    Sharing a taxon set is necessary for that comparison and is not sufficient.
+    A niche still holds one tree, the best of its fiber the survey has found.
+    Narrowing the cell does not separate a fiber, because the metric does not
+    measure the direction it runs along.
+
+    ``resonance`` scales the result.  At one an interchange crosses about one
+    cell, which is as coarse as the grid may be.  Below one the survey resolves
+    more finely and takes more interchanges to cross a cell.
 
     ``taxa_override`` replaces the measured shared count, for asking what the
     same geometry would ask for over a larger tree.
+
+    Derived in docs/theory/algebra/kuhner1994-robinson1981-cell-resonance.py,
+    steps 6 through 9.
     """
     from hifuku.archive import _set_global_leaf_indices
 

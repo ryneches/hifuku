@@ -384,9 +384,9 @@ def _width_or_auto(text):
     """Parse a width, or ``auto`` to take it from the chart and the gene.
 
     The cell, the origin and the extent are set by the metric rather than by
-    the caller: a cell wider than the step one topological move makes is a cell
-    the survey cannot leave, and the reachable part of the chart is bounded.  A
-    width given here overrides that.
+    the caller: a cell wider than the step one nearest-neighbor interchange
+    makes is a cell the survey cannot leave, and the reachable part of the chart
+    is bounded.  A width given here overrides that.
     """
     from hifuku.params import AUTO
     if text.lower() == AUTO:

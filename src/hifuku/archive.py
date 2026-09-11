@@ -73,6 +73,30 @@ class EliteArchive:
     niche.  Exploration is bounded by the log-likelihood gate in the survey, not
     by the grid, and the filled niches form the map's footprint.
 
+    A niche holds one tree.  Its coordinates hold a fiber.  A distance reads only
+    the splits two trees share and the lengths on them, so two trees land on one
+    chart point when those agree against all three anchors, however the trees
+    differ elsewhere.  Sharing a taxon set is necessary for the comparison to be
+    defined and is not sufficient: two trees over the same taxa separate as soon
+    as a shared split or one of its lengths differs.
+
+    The map from a tree to its coordinates is therefore many-to-one.  One family
+    that sits over a single point is the placements of the taxa an anchor does
+    not carry, when the placement leaves the paths between shared taxa alone:
+    ``2 ** k`` times a rising factorial in the shared count, for ``k`` unshared
+    taxa.  That direction is one the metric does not measure, so no cell width
+    separates a fiber and narrowing the grid does not help.
+
+    The one tree a niche keeps is the best member of its fiber the survey has
+    found, because the log-likelihood reads every taxon and does separate them.
+    Two consequences for reading a survey.  A coverage count counts occupied
+    coordinates, not distinct trees.  And a variation that moves a tree along its
+    fiber can improve the elite without filling a niche, so it shows in the
+    precision rate and not in the coverage rate.
+
+    Derived in docs/theory/algebra/kuhner1994-robinson1981-cell-resonance.py,
+    step 9.
+
     ``anchors`` (an ``AnchorTriangle``), ``taxon_table``, and ``metric`` hold the
     context the archive was built against.  The accessors fall back to ``anchors``
     when their argument is omitted.  :meth:`locate` uses all three to place a new
