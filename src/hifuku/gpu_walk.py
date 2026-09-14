@@ -856,9 +856,23 @@ def _precompute_triangle_arrays(triangle):
     return A_inv, Mbary_inv, rhs_off, P3.astype(np.float64).copy()
 
 
-def _canon_leaf_names(tree, taxon_table):
-    """The shared leaf order for a survey: the tree's taxa sorted by global index."""
-    return sorted(tree.names[:tree.n_leaves], key=taxon_table.index_of)
+def _canon_leaf_names(tree, taxon_table=None):
+    """The shared leaf order for a survey.
+
+    One definition, in :func:`~hifuku.tree_io.reference_leaf_order`, because
+    both engines have to number their trees alike for the host survey to be a
+    reference for the device survey.
+
+    This used to sort the taxa by global index.  The device is served equally
+    well by any fixed order, but a global index is handed out when a taxon is
+    first seen, so that order made one gene's leaf order depend on which other
+    genes shared its framework and on which of them was read first.
+    ``taxon_table`` is accepted and unused, so that a caller that has one need
+    not know this changed.
+    """
+    from hifuku.tree_io import reference_leaf_order
+
+    return reference_leaf_order(tree)
 
 
 def _relabel_to(tree, canon_names, taxon_table):

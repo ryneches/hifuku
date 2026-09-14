@@ -32,6 +32,7 @@ from pathlib import Path
 from typing import Optional, Union
 
 import numpy as np
+from numba import njit
 
 from hifuku.taxa import TaxonTable
 
@@ -140,10 +141,17 @@ class HifukuTree:
 
     Node indices follow the quarimo layout:
 
-    - Leaves occupy indices ``0`` to ``n_leaves - 1``, in left-first DFS
-      order.
+    - Leaves occupy indices ``0`` to ``n_leaves - 1``.
     - Non-root internal nodes occupy indices ``n_leaves`` to ``n_nodes - 2``.
     - The root occupies index ``n_nodes - 1``.
+
+    Which leaf holds which index, and which internal node holds which, is not
+    fixed by the layout.  Parsing puts the leaves in left-first depth-first
+    order and numbers the internal nodes as it goes.  A survey renumbers to one
+    shared order instead, because its trees have to be numbered alike to be
+    compared, stored and continued, and because a walk rewires nodes in place
+    and leaves them wherever its moves put them.  See
+    :func:`reference_leaf_order` and :func:`canonical`.
 
     Parsing binarizes every multifurcation. Each k-ary node (k > 2) becomes
     a chain of binary nodes, joined by zero-length edges.
@@ -683,7 +691,7 @@ def _arrays_to_newick(tree: HifukuTree) -> str:
             stack.pop()
             name = _quote_label(tree.names[node])
             el = tree.edge_len[node]
-            result.append(f"{name}:{el:.10g}" if math.isfinite(el) else name)
+            result.append(f"{name}:{el:.17g}" if math.isfinite(el) else name)
 
         elif emitted == 0:
             result.append("(")
@@ -703,7 +711,7 @@ def _arrays_to_newick(tree: HifukuTree) -> str:
             if name:
                 result.append(name)
             if math.isfinite(el):
-                result.append(f":{el:.10g}")
+                result.append(f":{el:.17g}")
 
     return "".join(result)
 
@@ -841,3 +849,127 @@ def _restrict_to_arrays(tree: HifukuTree, keep: set[str]) -> HifukuTree:
     return out
 
 
+
+
+@njit(cache=True)
+def _canonical_permutation(left_child, right_child, root, n_leaves, n_nodes):
+    """New index of every node, given that leaves keep theirs.
+
+    Internal nodes are numbered in post-order from ``n_leaves``, and the root
+    takes the last index.  The walk follows the child pointers, so the answer is
+    a function of the topology and of nothing else.
+
+    Compiled because it runs once per elite when an archive is finalized, and an
+    archive holds as many elites as the survey found.
+    """
+    new_of = np.arange(n_nodes).astype(np.int64)
+    stack_node = np.empty(n_nodes, np.int64)
+    stack_done = np.empty(n_nodes, np.uint8)
+    stack_node[0], stack_done[0] = root, 0
+    top = 1
+    nxt = n_leaves
+    while top > 0:
+        top -= 1
+        node, done = stack_node[top], stack_done[top]
+        if done:
+            if node != root:
+                new_of[node] = nxt
+                nxt += 1
+            continue
+        stack_node[top], stack_done[top] = node, 1
+        top += 1
+        for child in (left_child[node], right_child[node]):
+            if child >= n_leaves:
+                stack_node[top], stack_done[top] = child, 0
+                top += 1
+    new_of[root] = n_nodes - 1
+    return new_of
+
+
+def renumber(tree, new_of):
+    """The same tree with node ``old`` moved to index ``new_of[old]``.
+
+    A pure re-indexing: the topology, the taxa and the branch lengths are
+    unchanged, and so is every split and every distance.  What changes is which
+    integer names which node.
+    """
+    n_nodes = tree.n_nodes
+    parent = np.full(n_nodes, -1, dtype=np.int32)
+    lc = np.full(n_nodes, -1, dtype=np.int32)
+    rc = np.full(n_nodes, -1, dtype=np.int32)
+    edge = np.empty(n_nodes, dtype=np.float64)
+    names = [""] * n_nodes
+    for old in range(n_nodes):
+        new = int(new_of[old])
+        p = int(tree.parent[old])
+        parent[new] = int(new_of[p]) if p >= 0 else -1
+        cl = int(tree.left_child[old])
+        lc[new] = int(new_of[cl]) if cl >= 0 else -1
+        cr = int(tree.right_child[old])
+        rc[new] = int(new_of[cr]) if cr >= 0 else -1
+        edge[new] = float(tree.edge_len[old])
+        names[new] = tree.names[old]
+    out = HifukuTree(parent=parent, left_child=lc, right_child=rc,
+                     edge_len=edge, names=names, n_nodes=n_nodes,
+                     n_leaves=tree.n_leaves, root=int(new_of[tree.root]))
+    glidx = np.asarray(tree.global_leaf_indices)
+    if glidx is not None and len(glidx) == n_nodes:
+        moved = np.full(n_nodes, -1, dtype=np.int32)
+        for old in range(n_nodes):
+            moved[int(new_of[old])] = glidx[old]
+        out.global_leaf_indices = moved
+    out.node_order = out.compute_node_order()
+    return out
+
+
+def reference_leaf_order(tree) -> list:
+    """The leaf order every tree of one survey is numbered in.
+
+    A survey needs one leaf order, because the tip partials of a walker are laid
+    down once and never re-indexed, so leaf position has to mean the same taxon
+    in every tree the survey touches.  The order is the reference tree's own,
+    which is the surveyed gene's neighbor-joining tree: parsing puts its leaves
+    in left-first depth-first order, the framework stores it, and it does not
+    change while a survey runs.
+
+    So the order is a function of the alignment.  It does not depend on which
+    alignment a program read first, which is what decides a taxon's global
+    index, and it does not depend on which other genes share the framework.
+    """
+    return list(tree.names[:tree.n_leaves])
+
+
+def canonical(tree, leaf_names):
+    """The same tree under the one numbering every part of the system uses.
+
+    A tree is a topology and a set of branch lengths.  Nothing in that says
+    which node is index 0, so an ordering has to be chosen, and every component
+    has to choose the same one or two of them will hold one tree and disagree
+    about it.  A walk picks a node by drawing an index, so a tree numbered two
+    ways walks two ways.
+
+    The form has two halves.  Leaf ``i`` holds ``leaf_names[i]``, which is the
+    survey's shared leaf order: every walker's tip partials are laid down once
+    in that order and never re-indexed, so leaf position has to mean the same
+    taxon in every tree of a survey.  Internal nodes are then numbered in
+    post-order with the root last, which is a function of the topology alone.
+
+    Both halves are needed and neither is enough.  Reading a tree back from a
+    file gives its leaves in the order the file happened to list them, and a
+    walk leaves its internal nodes wherever its moves put them, because
+    renumbering after every move would mean a traversal per move.
+
+    This is what an archive holds.  Putting a tree into canonical form when the
+    archive is built is what lets that archive be written to a file, read back,
+    and continued: the numbering survives because it is derived from the tree
+    rather than stored beside it.
+    """
+    position = {name: i for i, name in enumerate(leaf_names)}
+    to_canonical_leaves = np.arange(tree.n_nodes, dtype=np.int64)
+    for leaf in range(tree.n_leaves):
+        to_canonical_leaves[leaf] = position[tree.names[leaf]]
+    placed = renumber(tree, to_canonical_leaves)
+    return renumber(placed, _canonical_permutation(
+        np.asarray(placed.left_child, dtype=np.int64),
+        np.asarray(placed.right_child, dtype=np.int64),
+        int(placed.root), int(placed.n_leaves), int(placed.n_nodes)))

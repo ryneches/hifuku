@@ -348,4 +348,10 @@ CLOUD_LABEL_MAX_CHARS: int = 48
 # A change to what a digest covers, or to how the bytes are laid out, changes
 # this, so that a digest from an older scheme is recognizably different rather
 # than quietly incomparable.
-DIGEST_SCHEME: str = "hifuku-digest-2"
+#
+# Scheme 3 covers two changes to what a framework digest reads.  The taxon
+# namespace is hashed in its own order rather than as a set, because a taxon's
+# position is its global index and the index decides how every tree is
+# numbered.  And a branch length is written at the precision that reads back
+# exactly rather than truncated, which changes the newick a digest covers.
+DIGEST_SCHEME: str = "hifuku-digest-3"

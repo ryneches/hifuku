@@ -484,6 +484,85 @@ class CudaBackend:
             cuda.device_array(len(niches), dtype=np.int32), sink,
         )
 
+    def resume(self, handle: CudaHandle, archive, rng_state) -> None:
+        """Place a saved archive and restore both random states.
+
+        The same path ``seed`` takes, over the saved elites instead of the start
+        trees.  A tree already carries the four per-node arrays the device state
+        is packed from, so this relabels each to the shared leaf order and packs
+        it, rather than rebuilding chains it would then throw away.
+
+        The elites keep the log-likelihoods they were saved with.  Recomputing
+        them would cost one Felsenstein pass per elite, and would silently
+        rewrite a snapshot taken under a different model rather than showing it.
+        """
+        from hifuku.gpu_walk import _relabel_to, flatten_host
+
+        ctx = handle.ctx
+        n_off, n_side, _grid_lo, sink = handle.grid
+        n_nodes = handle.chains.n_nodes
+
+        niches, fits, states = [], [], []
+        for key in archive.keys:
+            elite = archive.elites[key]
+            ci, cj = key[0] + n_off, key[1] + n_off
+            if not (0 <= ci < n_side and 0 <= cj < n_side):
+                continue          # outside this allocation; extreme, so skip
+            # Through the accessor, not the elite: an archive read back from a
+            # file holds its trees as newick and parses them on first touch.
+            tree = _relabel_to(archive.tree_at(key), handle.canon,
+                               ctx.taxon_table)
+            niches.append(ci * n_side + cj)
+            fits.append(float(elite.logL))
+            states.append(flatten_host(tree.parent, tree.left_child,
+                                       tree.right_child, tree.edge_len,
+                                       n_nodes))
+        if not niches:
+            raise ValueError(
+                "no elite of the snapshot lands on this device allocation, so "
+                "there is nothing to resume from; the grid or the extent must "
+                "differ from the run that wrote it")
+        place_candidates(
+            handle.archive_dev,
+            cuda.to_device(np.asarray(niches, dtype=np.int32)),
+            cuda.to_device(np.asarray(fits, dtype=np.float32)),
+            cuda.to_device(np.asarray(states, dtype=np.float32)),
+            cuda.device_array(len(niches), dtype=np.int32), sink,
+        )
+
+        # Record where each restored niche landed.  ``submit_batch`` turns the
+        # niches the driver draws back into pool slots through this table, and
+        # it is filled as a side effect of reading keys out, which a resumed run
+        # does not do: the driver takes its key list from the snapshot instead,
+        # to keep the order the parent draw indexes into.
+        self.read_keys(handle, 0)
+
+        handle.rng.bit_generator.state = rng_state["host"]
+        # The per-walker states the kernel advances.  A resumed run allocates
+        # its own walkers, and a walker count fitted to the device can differ
+        # between runs, so the saved states are laid over as many walkers as
+        # this run has and any shortfall keeps what seeding gave it.
+        device = np.asarray(rng_state["device"])
+        live = handle.chains.rng_state.copy_to_host()
+        n = min(len(device), len(live))
+        live[:n]["s0"] = device[:n, 0]
+        live[:n]["s1"] = device[:n, 1]
+        handle.chains.rng_state.copy_to_device(live)
+
+    def rng_state(self, handle: CudaHandle) -> dict:
+        """The host generator, and the per-walker states the kernel advances.
+
+        The device states come back as an ``(M, 2)`` array of unsigned 64-bit
+        words rather than the structured type the kernel uses, so that the value
+        stores as a plain array.
+        """
+        device = handle.chains.rng_state.copy_to_host()
+        return {
+            "engine": self.caps.name,
+            "host": handle.rng.bit_generator.state,
+            "device": np.stack([device["s0"], device["s1"]], axis=1),
+        }
+
     # -- the survey loop --------------------------------------------------
 
     def submit_batch(self, handle: CudaHandle, keys, n_variations: int,
@@ -681,7 +760,12 @@ class CudaBackend:
         archive = EliteArchive(cell=params.cell, origin=params.origin,
                                anchors=ctx.triangle, taxon_table=ctx.taxon_table,
                                metric=ctx.triangle.tree_metric,
-                               n_dropped=dropped, capacity=capacity)
+                               n_dropped=dropped, capacity=capacity,
+                               # The device writes every elite in one shared
+                               # leaf order, so the archive settles the internal
+                               # numbering as it places them.  See
+                               # hifuku.tree_io.canonical.
+                               leaf_order=list(handle.canon))
         if dropped:
             warnings.warn(
                 f"the elite archive filled: it holds {capacity} niches and the "
@@ -704,6 +788,12 @@ class CudaBackend:
             ci, cj = int(flat) // n_side, int(flat) % n_side
             if ci in (0, n_side - 1) or cj in (0, n_side - 1):
                 at_edge = True
+            # Canonical, because a walk rewires nodes in place and never
+            # renumbers them: the device state carries whatever numbering its
+            # moves produced.  An archive about to be written to a file or
+            # continued needs one numbering that follows from the tree.  The
+            # leaves are already in the shared order the device writes every
+            # elite in, so this settles the internal nodes.
             tree = _tree_from_state(row, handle.canon,
                                     handle.chains.n_nodes,
                                     handle.chains.n_leaves, ctx.taxon_table,

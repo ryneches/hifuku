@@ -121,6 +121,11 @@ class EliteArchive:
     #: A capacity of zero means nobody recorded one.
     n_dropped: int = 0
     capacity: int = 0
+    #: The leaf order every tree this archive holds is numbered in, which is the
+    #: survey's shared order: the seed tree's own.  ``None`` leaves trees as
+    #: they arrive, which is what an archive assembled by hand in a test wants.
+    #: See :func:`~hifuku.tree_io.canonical`.
+    leaf_order: object = None
 
     @property
     def n_filled(self) -> int:
@@ -140,8 +145,14 @@ class EliteArchive:
             return elite.tree
         if self.tree_source is None or key not in self.tree_source:
             raise KeyError(f"no tree available for niche {key}")
-        from hifuku.tree_io import read_tree
+        from hifuku.tree_io import canonical, read_tree
         t = read_tree(self.tree_source[key], self.taxon_table, from_string=True)
+        # Newick records names and not indices, so the reader numbers the tree
+        # as it parses.  Canonical form is what the archive holds, so a tree
+        # materialized from storage is put back into it rather than arriving in
+        # whatever order the text implied.
+        if self.leaf_order is not None:
+            t = canonical(t, self.leaf_order)
         _set_global_leaf_indices(t, self.taxon_table)
         elite.tree = t
         return t
@@ -164,14 +175,21 @@ class EliteArchive:
                 self.origin + (j + 0.5) * self.cell)
 
     def place(self, key, elite: Elite) -> bool:
-        """Store the elite when its niche is empty or the elite is better."""
+        """Store the elite when its niche is empty or the elite is better.
+
+        A stored tree is put into canonical form first, when the archive knows
+        the leaf order to use.  That is the archive's invariant: what it holds
+        is numbered as a function of the tree, so it can be written to a file,
+        read back and continued.  A walk numbers nodes however its moves leave
+        them, which is a property of the path taken rather than of the tree.
+        """
         cur = self.elites.get(key)
         if cur is None:
-            self.elites[key] = elite
+            self._store(key, elite)
             self.keys.append(key)
             return True
         if elite.logL > cur.logL:
-            self.elites[key] = elite
+            self._store(key, elite)
             return True
         return False
 
@@ -203,13 +221,30 @@ class EliteArchive:
         for key, elite in winners.items():
             cur = self.elites.get(key)
             if cur is None:
-                self.elites[key] = elite
+                self._store(key, elite)
                 self.keys.append(key)
                 n_new += 1
             elif elite.logL > cur.logL:
                 gain += elite.logL - cur.logL
-                self.elites[key] = elite
+                self._store(key, elite)
         return n_new, gain
+
+    def _store(self, key, elite: Elite) -> None:
+        """Put one elite in a niche, in canonical form.
+
+        Every route into the archive goes through here, so that what the archive
+        holds is numbered as a function of the tree and not of the path the walk
+        took to reach it.  A survey draws its next parent from what this stored,
+        so the canonical form is what the walk continues from, and a survey
+        carried on from a saved archive walks from the same trees as one that
+        was never stopped.
+        """
+        if self.leaf_order is not None and elite.tree is not None:
+            from hifuku.tree_io import canonical
+            elite = Elite(logL=elite.logL,
+                          tree=canonical(elite.tree, self.leaf_order),
+                          z=elite.z)
+        self.elites[key] = elite
 
     def best_logL(self) -> float:
         """The largest finite log-likelihood held, or -inf if none is.

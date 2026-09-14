@@ -155,6 +155,33 @@ class Backend(Protocol):
         ``ValueError`` when no seed tree lands on the chart grid.
         """
 
+    def resume(self, handle, archive, rng_state) -> None:
+        """Place a saved archive and restore the random state, in place of a seed.
+
+        This is what makes a survey continuable.  A run is determined by the
+        archive it walks from and the random state it draws with, because every
+        pass draws its parents out of the archive and keeps no walker between
+        passes, so restoring those two continues the survey rather than starting
+        a similar one.
+
+        The archive arrives as trees, which is how it is stored, so a device
+        backend places them the way ``seed`` places the start trees.  Unlike a
+        seed they carry their own log-likelihoods and are placed without
+        recomputing one.
+
+        ``rng_state`` is whatever ``rng_state`` returned, and is opaque to the
+        driver.
+        """
+
+    def rng_state(self, handle) -> dict:
+        """Return the random state of this handle, for a later ``resume``.
+
+        The contents are the backend's own.  A host backend has one generator; a
+        device backend has that and the per-walker state the kernel advances.
+        The value must survive a round trip through storage, so it holds arrays
+        and plain numbers rather than live objects.
+        """
+
     def submit_batch(self, handle, keys, n_variations: int,
                      logl_floor: float) -> None:
         """Queue ``n_variations`` variations.  Do not synchronize.

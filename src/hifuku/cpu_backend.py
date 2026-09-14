@@ -105,10 +105,14 @@ class CpuBackend:
         if not ctx.start_trees:
             raise ValueError("a survey needs at least one start tree to seed")
         require_measurable_anchors(ctx.start_trees[0], ctx.anchors)
+        from hifuku.tree_io import reference_leaf_order
+
         archive = EliteArchive(cell=params.cell, origin=params.origin,
                                anchors=ctx.triangle,
                                taxon_table=ctx.taxon_table,
-                               metric=ctx.triangle.tree_metric)
+                               metric=ctx.triangle.tree_metric,
+                               leaf_order=reference_leaf_order(
+                                   ctx.start_trees[0]))
         return CpuHandle(ctx=ctx, params=params, archive=archive,
                          rng=np.random.default_rng(params.seed))
 
@@ -127,6 +131,37 @@ class CpuBackend:
             handle.archive.place(key, elite)
         if handle.archive.n_filled == 0:
             raise ValueError("no seed tree landed on the chart grid")
+
+    def resume(self, handle: CpuHandle, archive, rng_state) -> None:
+        """Adopt a saved archive and generator, in place of seeding.
+
+        The elites are placed with the log-likelihoods they were saved with,
+        rather than evaluated again.  Re-evaluating would give the same numbers
+        at more cost, and would quietly hide a snapshot written under a
+        different model.
+        """
+        from hifuku.archive import Elite, _set_global_leaf_indices
+
+        for key in archive.keys:
+            elite = archive.elites[key]
+            # Through the accessor, not the elite: an archive read back from a
+            # file holds its trees as newick and parses them on first touch.
+            tree = archive.tree_at(key)
+            _set_global_leaf_indices(tree, handle.ctx.taxon_table)
+            handle.archive.place(key, Elite(logL=elite.logL, tree=tree,
+                                            z=elite.z))
+        if handle.archive.n_filled == 0:
+            raise ValueError("the snapshot holds no elite to resume from")
+        handle.rng.bit_generator.state = rng_state["host"]
+
+    def rng_state(self, handle: CpuHandle) -> dict:
+        """The generator state, which is all the random state a host run has.
+
+        The engine's name travels with it, because a survey continues on the
+        engine that wrote it and the state is what says which that was.
+        """
+        return {"engine": self.caps.name,
+                "host": handle.rng.bit_generator.state}
 
     def submit_batch(self, handle: CpuHandle, keys, n_variations: int,
                      logl_floor: float) -> None:
@@ -217,5 +252,11 @@ class CpuBackend:
         return {key: handle.archive.tree_at(key) for key in handle.archive.keys}
 
     def finalize(self, handle: CpuHandle) -> EliteArchive:
-        """Return the completed archive."""
+        """Return the completed archive.
+
+        Its trees are already in canonical form: the archive puts them there as
+        they are placed, so a walk always draws its next parent from a tree
+        numbered the same way a resumed survey would find it.  That is what
+        makes carrying a survey on reach the same place as never stopping.
+        """
         return handle.archive
