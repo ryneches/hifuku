@@ -53,11 +53,19 @@ def framework_digest(*, taxa, alignments, charts, model, metric_w) -> str:
     two frameworks agree when their coordinates agree, whatever route reached
     them.
 
-    ``taxa`` is hashed as a set, so an ordering of the namespace does not enter.
-    Split keys use a taxon's global index only to match one tree's splits
-    against another's, so a distance has the same value under any assignment.
-    The alignments are hashed sorted by label for the same reason: the pool is a
-    set and nothing refers to a position in it.
+    ``taxa`` is hashed in the order it is given, and that order is part of the
+    framework.  It fixes each taxon's global index, the index fixes the leaf
+    order every tree is numbered in, and a walk picks a node by drawing an
+    index, so two frameworks that number one namespace two ways send a survey
+    to two different places.
+
+    This used to hash the namespace as a set, on the reasoning that a taxon's
+    global index only matches one tree's splits against another's and so cannot
+    move a distance.  That is true of the metric and false of the search, and
+    hashing it as a set reported two coordinate systems as one.
+
+    The alignments are hashed sorted by label, which is a different case and
+    stays: the pool is a set and nothing refers to a position in it.
 
     The charts are hashed in the order they are given, and are not sorted.  A
     chart is referred to by position, from a batch that says ``chart = 0`` and
@@ -73,7 +81,7 @@ def framework_digest(*, taxa, alignments, charts, model, metric_w) -> str:
     Parameters
     ----------
     taxa : iterable of str
-        The namespace, in any order.
+        The namespace, in the order that fixes each taxon's global index.
     alignments : iterable of tuple
         ``(label, sha256, newick)`` for each alignment.
     charts : iterable of tuple
@@ -86,7 +94,7 @@ def framework_digest(*, taxa, alignments, charts, model, metric_w) -> str:
     metric_w : float
         Topology weight of the tree metric.
     """
-    parts = [b"taxa", "\0".join(sorted(taxa)).encode("utf-8"), b"alignments"]
+    parts = [b"taxa", "\0".join(taxa).encode("utf-8"), b"alignments"]
     for label, sha256, newick in sorted(alignments):
         parts += [label.encode("utf-8"), sha256.encode("utf-8"),
                   newick.encode("utf-8")]
@@ -98,8 +106,13 @@ def framework_digest(*, taxa, alignments, charts, model, metric_w) -> str:
     return canonical_digest(*parts)
 
 
+#: What the parent field holds for an illumination that started from nothing.
+AB_INITIO = "ab initio"
+
+
 def task_digest(*, framework_digest: str, anchors, gene, model, metric_w,
-                params) -> str:
+                params, parent: str = AB_INITIO,
+                parent_result: str = "") -> str:
     """One gene on one chart, under one set of run parameters, hashed.
 
     The framework digest is the first part, so a task means nothing outside the
@@ -127,6 +140,19 @@ def task_digest(*, framework_digest: str, anchors, gene, model, metric_w,
         Topology weight of the tree metric.
     params : ArchiveParams
         The run parameters as the caller asked for them.
+    parent : str
+        The run that holds the illumination this one continues, or
+        ``AB_INITIO`` when it starts from nothing.
+    parent_result : str
+        The ``result_digest`` of that illumination, empty for ``AB_INITIO``.
+
+        Both enter the hash, because continuing from a given archive is a
+        different question than starting fresh, whatever the parameters say, and
+        continuing from a different archive is a different question again.  They
+        enter here and not in :func:`result_digest`, which stays a hash of what
+        a survey found: two illuminations that land on the same elites are the
+        same finding however each of them got there, and that is what makes a
+        duplicate recognizable.
     """
     from hifuku.params import digested_fields
 
@@ -138,6 +164,10 @@ def task_digest(*, framework_digest: str, anchors, gene, model, metric_w,
         "params": {name: getattr(params, name)
                    for name in digested_fields(type(params))},
     }
+    # Left out when there is no parent, so that an ab initio task keeps the
+    # digest it had before illuminations could be continued at all.
+    if parent != AB_INITIO or parent_result:
+        payload["parent"] = [parent, parent_result]
     blob = json.dumps(payload, sort_keys=True, separators=(",", ":"))
     return canonical_digest(b"task", framework_digest.encode("utf-8"),
                             blob.encode("utf-8"))

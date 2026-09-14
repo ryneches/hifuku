@@ -485,9 +485,15 @@ class Framework:
         for key, value in self.timing.items():
             group.attrs[f"timing/{key}"] = value
 
+        # In the table's own order, not sorted.  A taxon's position here is its
+        # global index, the index fixes the leaf order every tree is numbered
+        # in, and a walk picks a node by drawing an index.  Sorting on the way
+        # out renumbered every taxon, so a framework read back from a file
+        # numbered its trees differently from the one that wrote it and sent an
+        # otherwise identical survey somewhere else.
         group.create_dataset(
             "namespace/taxa",
-            data=np.array(sorted(self.taxon_table.labels), dtype=object),
+            data=np.array(self.taxon_table.labels, dtype=object),
             dtype=_STR_DTYPE)
 
         for info in self.alignments:

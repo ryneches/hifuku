@@ -25,16 +25,31 @@ def test_it_is_stable_across_calls():
     assert canonical_digest(b"x", b"y") == canonical_digest(b"x", b"y")
 
 
-def test_the_framework_digest_ignores_taxon_order():
-    """Split keys match trees against each other, so an ordering is not a
-    coordinate system. Two namespaces holding one set agree."""
+def test_the_framework_digest_follows_the_taxon_order():
+    """An ordering of the namespace is a coordinate system, so it is hashed.
+
+    A taxon's position is its global index, the index fixes the leaf order every
+    tree is numbered in, and a walk picks a node by drawing an index.  Two
+    namespaces holding one set in two orders send an otherwise identical survey
+    to two different places, so they are two frameworks.
+    """
     args = dict(alignments=[("a", "0" * 64, "(x:1,y:1);")],
                 charts=[(("a", "a", "a"), np.zeros((3, 2)),
                          np.zeros((3, 3)), np.ones((3, 3)))],
                 model="lg", metric_w=0.5)
     first = framework_digest(taxa=["x", "y", "z"], **args)
     second = framework_digest(taxa=["z", "x", "y"], **args)
-    assert first == second
+    assert first != second
+
+
+def test_one_taxon_order_is_one_framework():
+    """The order is what is hashed, so repeating it agrees."""
+    args = dict(alignments=[("a", "0" * 64, "(x:1,y:1);")],
+                charts=[(("a", "a", "a"), np.zeros((3, 2)),
+                         np.zeros((3, 3)), np.ones((3, 3)))],
+                model="lg", metric_w=0.5)
+    assert framework_digest(taxa=["x", "y", "z"], **args) == \
+        framework_digest(taxa=["x", "y", "z"], **args)
 
 
 def test_the_framework_digest_follows_a_branch_length():
