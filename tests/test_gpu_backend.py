@@ -420,6 +420,41 @@ def test_a_short_leg_resumed_from_a_long_one_keeps_every_elite(ctx):
     assert set(long_leg.archive.keys) <= set(short_leg.archive.keys)
 
 
+def test_a_resumed_pool_holds_each_restored_elite_in_canonical_form(ctx):
+    """A resume packs each stored tree into the pool as the kernel writes one.
+
+    An unbroken survey walks from the pool rows the kernel wrote, which are
+    canonical.  A resumed survey walks from the rows that ``resume`` packs from
+    the snapshot archive, so each of those rows must be the canonical state of
+    the tree the archive holds in that niche.
+    """
+    from hifuku.driver import run_survey
+    from hifuku.gpu_walk import flatten_host
+    from hifuku.tree_io import canonical
+
+    b = _backend()
+    first = run_survey(b, ctx, _params(n_iters=2048, walk_steps=2,
+                                       force_full_run=True),
+                       monitor=False)
+    arch = first.archive
+    h = b.prepare(ctx, first.params, n_restored=arch.n_filled)
+    b.resume(h, arch, first.snapshot.rng)
+    b.sync()
+
+    n_nodes = h.chains.n_nodes
+    n_off, n_side, _grid_lo, _sink = h.grid
+    slots, niches, _fits = b._occupied(h)
+    rows = h.archive_dev["state"].copy_to_host()[slots]
+    assert len(rows) == arch.n_filled > 1
+    for row, flat in zip(rows, niches):
+        key = (int(flat) // n_side - n_off, int(flat) % n_side - n_off)
+        tree = canonical(arch.tree_at(key), h.canon)
+        want = flatten_host(tree.parent, tree.left_child, tree.right_child,
+                            tree.edge_len, n_nodes)
+        # The root carries no edge, so its length slot is left out.
+        assert np.array_equal(row[:4 * n_nodes - 1], want[:4 * n_nodes - 1])
+
+
 def test_every_tree_in_the_device_pool_is_in_canonical_form(ctx):
     """The pool holds each elite under the numbering a stored archive gives it.
 

@@ -512,6 +512,12 @@ class CudaBackend:
         n_off, n_side, _grid_lo, sink = handle.grid
         n_nodes = handle.chains.n_nodes
 
+        # An archive that a survey wrote holds every tree in that survey's leaf
+        # order already, because the archive puts each tree it places into that
+        # order.  Only an archive in another order is relabeled, which costs a
+        # pass over every node of every tree.
+        in_order = (archive.leaf_order is not None
+                    and list(archive.leaf_order) == list(handle.canon))
         niches, fits, states = [], [], []
         for key in archive.keys:
             elite = archive.elites[key]
@@ -520,8 +526,9 @@ class CudaBackend:
                 continue          # outside this allocation; extreme, so skip
             # Through the accessor, not the elite: an archive read back from a
             # file holds its trees as newick and parses them on first touch.
-            tree = _relabel_to(archive.tree_at(key), handle.canon,
-                               ctx.taxon_table)
+            tree = archive.tree_at(key)
+            if not in_order:
+                tree = _relabel_to(tree, handle.canon, ctx.taxon_table)
             niches.append(ci * n_side + cj)
             fits.append(float(elite.logL))
             states.append(flatten_host(tree.parent, tree.left_child,
