@@ -66,6 +66,10 @@ describe only what is current.
   residual of one tree can differ, from Higham's model of floating-point arithmetic.
 - `split_core.longest_masked_run` counts the most edges of a tree that restriction to a
   subset of its taxa merges into one edge.
+- `EliteArchive.newick_at` returns the newick text of the elite in a niche. It writes a
+  live tree once and keeps the text, and for an archive read from a file it returns the
+  stored text without parsing the tree. The result digest and the survey file read
+  through it.
 
 ### Changed
 - The host metric reads a pair on the taxa it shares by one masked sweep over each tree
@@ -137,6 +141,16 @@ describe only what is current.
 - The device elite pool keeps the residual `z` of each elite, and `finalize` reads it back
   rather than measuring each elite again on the host. The stored residual is the device's
   reading, at float32 precision. A pool slot counts 24 bytes of scalars, up from 16.
+- `tree_io.renumber` and `HifukuTree.compute_node_order` are compiled. Putting a tree of
+  1957 taxa into canonical form takes 0.5 ms, where it took 4.8 ms.
+- Newick is written from a compiled walk, and each taxon label is quoted once and kept.
+  The text does not change, so no result digest changes. A tree of 1957 taxa is written
+  in 1.8 ms, where it took 3.5 ms.
+- Newick is read in one compiled pass over its bytes. The reader keeps every behavior of
+  the previous one, including how it reads malformed text, and parses a tree of 1957 taxa
+  in 1.3 ms, where it took 5.9 ms.
+- `CudaBackend.resume` does not relabel a tree that is already in the leaf order of the
+  survey, which is every tree of a snapshot.
 
 ### Fixed
 - A resumed device survey sizes its elite pool for the elites it restores as well as for
