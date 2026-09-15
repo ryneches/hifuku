@@ -258,6 +258,25 @@ def test_the_records_survive_the_round_trip(tmp_path, two_run_survey):
         assert after.wall_seconds == pytest.approx(before.wall_seconds)
 
 
+def test_a_reloaded_record_stamps_the_digest_it_was_saved_with(tmp_path,
+                                                               framework):
+    """The result digest reads each elite as newick text.
+
+    A record read back from a file gives that text as the file stores it and
+    does not write the tree again.  The two must agree, or a survey that was
+    stored and read back would claim a different result from the same elites.
+    """
+    rec = make_record(framework, "gA", keys=((0, 0), (1, 0), (0, 1)))
+    before = rec.stamp_result()
+    path = tmp_path / "s.h5"
+    Survey(framework=framework, runs=[make_run(framework, "r", [rec])]).save(path)
+    loaded = Survey.load(path).runs[0].surveys[0]
+    assert loaded.stamp_result() == before
+    for key in loaded.archive.keys:
+        assert loaded.archive.newick_at(key) == \
+            loaded.archive.tree_at(key).as_newick()
+
+
 def test_a_run_id_follows_the_framework_the_work_and_the_provenance(framework):
     """A run separated from its file still says where it belongs."""
     a = make_run(framework, "x", [make_record(framework, "gA")])

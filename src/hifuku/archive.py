@@ -126,6 +126,11 @@ class EliteArchive:
     #: they arrive, which is what an archive assembled by hand in a test wants.
     #: See :func:`~hifuku.tree_io.canonical`.
     leaf_order: object = None
+    #: The newick text of each elite that has been written, by niche.  The
+    #: result digest and the survey file both read every elite as text, and
+    #: writing a tree of a few thousand taxa costs a few milliseconds.
+    _newick: dict = field(default_factory=dict, init=False, repr=False,
+                          compare=False)
 
     @property
     def n_filled(self) -> int:
@@ -156,6 +161,28 @@ class EliteArchive:
         _set_global_leaf_indices(t, self.taxon_table)
         elite.tree = t
         return t
+
+    def newick_at(self, key) -> str:
+        """Return the newick text of the elite at niche ``key``.
+
+        An archive read from a file holds the text of each elite, so this
+        returns that text and does not parse the tree.  For a live elite, this
+        writes the tree once and keeps the text.  Placing a new elite in the
+        niche removes both, so the text always describes the elite that the
+        niche holds.
+
+        The text of a tree does not depend on its node numbering, because the
+        writer follows the child links from the root.  So the stored text and
+        the text of the tree parsed from it are the same.
+        """
+        text = self._newick.get(key)
+        if text is not None:
+            return text
+        if self.tree_source is not None and key in self.tree_source:
+            return self.tree_source[key]
+        text = self.tree_at(key).as_newick()
+        self._newick[key] = text
+        return text
 
     def trees(self):
         """Iterate ``((i, j), HifukuTree)`` over all elites, parsing lazily."""
@@ -244,6 +271,11 @@ class EliteArchive:
             elite = Elite(logL=elite.logL,
                           tree=canonical(elite.tree, self.leaf_order),
                           z=elite.z)
+        # The text of the elite this one displaces no longer describes the
+        # niche, whether it was written here or read from a file.
+        self._newick.pop(key, None)
+        if self.tree_source is not None:
+            self.tree_source.pop(key, None)
         self.elites[key] = elite
 
     def best_logL(self) -> float:

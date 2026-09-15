@@ -399,7 +399,7 @@ class SurveyRecord:
         keys = sorted(arch.keys)
         self.result_digest = result_digest(
             niche_ij=keys,
-            newicks=[arch.tree_at(k).as_newick() for k in keys],
+            newicks=[arch.newick_at(k) for k in keys],
             logL=[arch.elites[k].logL for k in keys])
         return self.result_digest
 
@@ -1412,7 +1412,7 @@ def _write_run(runs, run) -> None:
         s.create_dataset("z", data=np.array(
             [arch.elites[k].z for k in keys], dtype=np.float64))
         s.create_dataset("tree", data=np.array(
-            [arch.tree_at(k).as_newick() for k in keys], dtype=object),
+            [arch.newick_at(k) for k in keys], dtype=object),
             dtype=_STR_DTYPE, compression="gzip",
             compression_opts=TREE_COMPRESSION_LEVEL)
         s.create_dataset("history", data=rec.history.astype(np.float64))
