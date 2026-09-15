@@ -26,7 +26,6 @@ zero-length internal edges; had_multifurcations is set True.
 from __future__ import annotations
 
 import math
-import re
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
@@ -463,41 +462,7 @@ def read_tree(
 
 
 # ---------------------------------------------------------------------------
-# Tokeniser
-
-_TOKEN_RE = re.compile(
-    r"('(?:[^']|'')*')"      # single-quoted label; may hold any char, '' escapes '
-    r"|"
-    r"(\(|\)|,|;)"           # structural characters
-    r"|"
-    r"([^(),;:\[\]]+)"       # unquoted label / support value (whitespace kept here)
-    r"|"
-    r":[+-]?[\d]*\.?[\d]+(?:[eE][+-]?\d+)?"   # :length, including scientific notation
-    r"|"
-    r"\[[^\]]*\]"            # NHX / BEAST comment - dropped silently
-)
-
-_COLON = ":"
-
-
-def _tokenise(s: str) -> list[tuple[str, str]]:
-    tokens: list[tuple[str, str]] = []
-    for m in _TOKEN_RE.finditer(s):
-        raw = m.group()
-        if raw.startswith("["):
-            continue
-        if raw.startswith("'"):
-            # Quoted label: strip the delimiters and unescape a doubled '' to '.
-            # The content is literal, so an underscore stays an underscore.  Tools
-            # such as DendroPy quote any label that contains an underscore.
-            tokens.append(("L", raw[1:-1].replace("''", "'")))
-        elif raw.startswith(":"):
-            tokens.append((_COLON, raw[1:].strip()))
-        elif raw in ("(", ")", ",", ";"):
-            tokens.append((raw, raw))
-        else:
-            tokens.append(("L", raw.strip()))
-    return tokens
+# Label quoting
 
 
 # Characters that force a label to be single-quoted on output: the structural
@@ -520,145 +485,323 @@ def _quote_label(name: str) -> str:
 
 
 # ---------------------------------------------------------------------------
-# NBuf: mutable scratch node for parsing
+# Newick reader
 
-class _NBuf:
-    __slots__ = ("name", "edge_len", "children")
-
-    def __init__(self) -> None:
-        self.name: str = ""
-        self.edge_len: float = float("nan")
-        self.children: list[_NBuf] = []
+# Byte values the compiled reader tests for.
+_B_QUOTE, _B_OPEN, _B_CLOSE, _B_COMMA, _B_SEMI = 39, 40, 41, 44, 59
+_B_COLON, _B_LBRACKET, _B_RBRACKET = 58, 91, 93
+_B_PLUS, _B_MINUS, _B_POINT, _B_UPPER_E, _B_LOWER_E = 43, 45, 46, 69, 101
 
 
-# ---------------------------------------------------------------------------
-# Iterative Newick parser (Ref: quarimo)
+@njit(cache=True)
+def _is_digit(c):
+    return 48 <= c <= 57
 
-def _parse_to_nbuf(newick: str) -> _NBuf:
+
+@njit(cache=True)
+def _stops_unquoted_label(c):
+    """True for a byte an unquoted label cannot hold: ``(),;:[]``."""
+    return (c == _B_OPEN or c == _B_CLOSE or c == _B_COMMA or c == _B_SEMI
+            or c == _B_COLON or c == _B_LBRACKET or c == _B_RBRACKET)
+
+
+@njit(cache=True)
+def _quoted_label_end(buf, p):
+    """Index of the quote that closes a quoted label opened at ``p``, or -1.
+
+    The label is ``'(?:[^']|'')*'``: inside it, two quotes stand for one.  A
+    run of an odd number of quotes ends the label at its last quote.  A run of
+    an even number is read as escaped quotes, and reading goes on.  When the
+    text ends before an odd run, the label ends inside the last even run
+    instead, one quote before its end, which is where a backtracking regular
+    expression finds its match.  With no such run the label is not quoted.
     """
-    Iterative stack-based Newick parser.
-    Returns the root _NBuf node.
+    n = buf.shape[0]
+    fallback = -1
+    q = p + 1
+    while q < n:
+        if buf[q] != _B_QUOTE:
+            q += 1
+            continue
+        r = q
+        while r < n and buf[r] == _B_QUOTE:
+            r += 1
+        run = r - q
+        if run % 2 == 1:
+            return q + run - 1
+        fallback = q + run - 2
+        q = r
+    return fallback
 
-    Ref: quarimo (iterative parser pattern).
+
+@njit(cache=True)
+def _length_end(buf, p):
+    """End of the length whose colon is at ``p``, or -1 when none follows.
+
+    The length is ``:[+-]?\\d*\\.?\\d+(?:[eE][+-]?\\d+)?``.  A point that no
+    digit follows is not part of it, and neither is an exponent marker that no
+    digit follows.  Only ASCII digits are read.
     """
-    tokens = _tokenise(newick)
-    root = _NBuf()
-    stack: list[_NBuf] = []
-    current = root
+    n = buf.shape[0]
+    q = p + 1
+    if q < n and (buf[q] == _B_PLUS or buf[q] == _B_MINUS):
+        q += 1
+    start = q
+    while q < n and _is_digit(buf[q]):
+        q += 1
+    if q + 1 < n and buf[q] == _B_POINT and _is_digit(buf[q + 1]):
+        q += 1
+        while q < n and _is_digit(buf[q]):
+            q += 1
+    elif q == start:
+        return -1
+    if q < n and (buf[q] == _B_UPPER_E or buf[q] == _B_LOWER_E):
+        e = q + 1
+        if e < n and (buf[e] == _B_PLUS or buf[e] == _B_MINUS):
+            e += 1
+        if e < n and _is_digit(buf[e]):
+            while e < n and _is_digit(buf[e]):
+                e += 1
+            q = e
+    return q
 
-    for kind, val in tokens:
-        if kind == "(":
-            stack.append(current)
-            child = _NBuf()
-            current.children.append(child)
+
+@njit(cache=True)
+def _read_newick_arrays(buf):
+    """Read newick bytes into node arrays, and spans for the labels and lengths.
+
+    One pass reads the text, in the order a regular expression with these
+    alternatives would: a quoted label, a structural character, an unquoted
+    label, a length, and a bracketed comment.  A byte that none of them matches
+    is skipped.  An open bracket starts a child of the current node, a comma
+    starts a sibling, and a close bracket returns to the parent.  A label or a
+    length replaces any earlier one on the same node.
+
+    A node with more than two children is then split into a chain that nests to
+    the right, with zero-length edges.  The nodes are numbered in left-first
+    pre-order: leaves first, then internal nodes, then the root last.
+
+    Returns the parent and child links, the byte span and quoted flag of each
+    label, the byte span of each length, a flag for each zero-length edge that a
+    split made, the leaf count, whether a polytomy was split, and 1 when a node
+    has exactly one child, which the layout cannot hold.
+
+    Ref: quarimo (iterative parser pattern; leaves-first array layout).
+    Ref: minh2020iqtree2 (zero-length branch convention for polytomies).
+    """
+    n = buf.shape[0]
+    cap = 1
+    for i in range(n):
+        if buf[i] == _B_OPEN or buf[i] == _B_COMMA:
+            cap += 2
+    first_child = np.full(cap, -1, np.int64)
+    next_sibling = np.full(cap, -1, np.int64)
+    last_child = np.full(cap, -1, np.int64)
+    n_children = np.zeros(cap, np.int64)
+    label_a = np.full(cap, -1, np.int64)
+    label_b = np.full(cap, -1, np.int64)
+    label_quoted = np.zeros(cap, np.uint8)
+    length_a = np.full(cap, -1, np.int64)
+    length_b = np.full(cap, -1, np.int64)
+    zero_edge = np.zeros(cap, np.uint8)
+    stack = np.empty(cap, np.int64)
+
+    count = 1
+    current = 0
+    top = 0
+    p = 0
+    while p < n:
+        c = buf[p]
+        if c == _B_QUOTE:
+            e = _quoted_label_end(buf, p)
+            if e >= 0:
+                label_a[current], label_b[current] = p, e + 1
+                label_quoted[current] = 1
+                p = e + 1
+                continue
+        if c == _B_OPEN:
+            stack[top] = current
+            top += 1
+            child = count
+            count += 1
+            if n_children[current] == 0:
+                first_child[current] = child
+            else:
+                next_sibling[last_child[current]] = child
+            last_child[current] = child
+            n_children[current] += 1
             current = child
-        elif kind == ")":
-            if stack:
-                current = stack.pop()
-        elif kind == ",":
-            if stack:
-                sibling = _NBuf()
-                stack[-1].children.append(sibling)
+            p += 1
+        elif c == _B_CLOSE:
+            if top > 0:
+                top -= 1
+                current = stack[top]
+            p += 1
+        elif c == _B_COMMA:
+            if top > 0:
+                owner = stack[top - 1]
+                sibling = count
+                count += 1
+                next_sibling[last_child[owner]] = sibling
+                last_child[owner] = sibling
+                n_children[owner] += 1
                 current = sibling
-        elif kind == _COLON:
-            current.edge_len = float(val)
-        elif kind == "L":
-            current.name = val
+            p += 1
+        elif c == _B_SEMI:
+            p += 1
+        elif not _stops_unquoted_label(c):
+            q = p
+            while q < n and not _stops_unquoted_label(buf[q]):
+                q += 1
+            label_a[current], label_b[current] = p, q
+            label_quoted[current] = 1 if c == _B_QUOTE else 0
+            p = q
+        elif c == _B_COLON:
+            e = _length_end(buf, p)
+            if e >= 0:
+                length_a[current], length_b[current] = p + 1, e
+                p = e
+            else:
+                p += 1
+        elif c == _B_LBRACKET:
+            q = p + 1
+            while q < n and buf[q] != _B_RBRACKET:
+                q += 1
+            p = q + 1 if q < n else p + 1
+        else:
+            p += 1
 
-    return root
-
-
-def _resolve_multifurcations_iterative(root: _NBuf) -> bool:
-    """
-    Binarize all polytomies using an explicit stack (no Python recursion).
-    Returns True if any polytomy was found.
-
-    Ref: minh2020iqtree2 (zero-length branch convention).
-    Ref: quarimo (had_multifurcations flag).
-    """
+    # Split each polytomy.  Children c0 to ck become c0 and N(c1, N(c2, ...)).
     had_poly = False
-    stack: list[_NBuf] = [root]
-    while stack:
-        node = stack.pop()
-        while len(node.children) > 2:
-            had_poly = True
-            right = node.children.pop()
-            second = node.children.pop()
-            new_int = _NBuf()
-            new_int.edge_len = 0.0
-            new_int.children = [second, right]
-            node.children.append(new_int)
-        stack.extend(node.children)
-    return had_poly
+    kids = np.empty(cap, np.int64)
+    n_parsed = count
+    for v in range(n_parsed):
+        k = n_children[v]
+        if k <= 2:
+            continue
+        had_poly = True
+        c = first_child[v]
+        for i in range(k):
+            kids[i] = c
+            c = next_sibling[c]
+        right = kids[k - 1]
+        for i in range(k - 2, 0, -1):
+            node = count
+            count += 1
+            zero_edge[node] = 1
+            first_child[node] = kids[i]
+            next_sibling[kids[i]] = right
+            next_sibling[right] = -1
+            last_child[node] = right
+            n_children[node] = 2
+            right = node
+        first_child[v] = kids[0]
+        next_sibling[kids[0]] = right
+        next_sibling[right] = -1
+        last_child[v] = right
+        n_children[v] = 2
 
+    # Left-first pre-order: leaves in the order met, internal nodes likewise.
+    leaves = np.empty(count, np.int64)
+    internals = np.empty(count, np.int64)
+    n_leaves = 0
+    n_internal = 0
+    walk = np.empty(count, np.int64)
+    walk[0] = 0
+    t = 1
+    while t > 0:
+        t -= 1
+        v = walk[t]
+        if n_children[v] == 0:
+            leaves[n_leaves] = v
+            n_leaves += 1
+        elif v != 0:
+            internals[n_internal] = v
+            n_internal += 1
+        k = n_children[v]
+        c = first_child[v]
+        for i in range(k):
+            kids[i] = c
+            c = next_sibling[c]
+        for i in range(k - 1, -1, -1):
+            walk[t] = kids[i]
+            t += 1
 
-def _nbuf_to_arrays(root: _NBuf) -> HifukuTree:
-    """
-    Convert a binarized _NBuf tree to flat parallel arrays.
+    n_nodes = n_leaves + n_internal + 1
+    index = np.full(count, -1, np.int64)
+    for i in range(n_leaves):
+        index[leaves[i]] = i
+    for i in range(n_internal):
+        index[internals[i]] = n_leaves + i
+    index[0] = n_nodes - 1
 
-    Leaves 0 … n_leaves-1 in DFS left-first order.
-    Internal non-root nodes n_leaves … n_nodes-2.
-    Root at n_nodes-1.
-
-    Ref: quarimo (leaves-first array layout).
-    """
-    leaves: list[_NBuf] = []
-    internals: list[_NBuf] = []
-    stack: list[_NBuf] = [root]
-    while stack:
-        n = stack.pop()
-        if not n.children:
-            leaves.append(n)
-        elif n is not root:
-            internals.append(n)
-        # Push right first so left is processed first in the DFS
-        for c in reversed(n.children):
-            stack.append(c)
-
-    ordered = leaves + internals + [root]
-    n_nodes = len(ordered)
-    n_leaves = len(leaves)
-    idx: dict[int, int] = {id(n): i for i, n in enumerate(ordered)}
-
-    parent = np.full(n_nodes, -1, dtype=np.int32)
-    left_child = np.full(n_nodes, -1, dtype=np.int32)
-    right_child = np.full(n_nodes, -1, dtype=np.int32)
-    edge_len = np.full(n_nodes, math.nan)
-    names: list[str] = [""] * n_nodes
-
-    for n in ordered:
-        i = idx[id(n)]
-        names[i] = n.name.strip()
-        edge_len[i] = n.edge_len
-        if n.children:
-            lc = idx[id(n.children[0])]
-            rc = idx[id(n.children[1])]
-            left_child[i] = lc
-            right_child[i] = rc
-            parent[lc] = i
-            parent[rc] = i
-
-    edge_len[n_nodes - 1] = math.nan  # root has no parent edge
-
-    tree = HifukuTree(
-        parent=parent,
-        left_child=left_child,
-        right_child=right_child,
-        edge_len=edge_len,
-        names=names,
-        n_nodes=n_nodes,
-        n_leaves=n_leaves,
-        root=n_nodes - 1,
-    )
-    tree.node_order = tree.compute_node_order()
-    return tree
+    parent = np.full(n_nodes, -1, np.int32)
+    left = np.full(n_nodes, -1, np.int32)
+    right_out = np.full(n_nodes, -1, np.int32)
+    out_label_a = np.full(n_nodes, -1, np.int64)
+    out_label_b = np.full(n_nodes, -1, np.int64)
+    out_quoted = np.zeros(n_nodes, np.uint8)
+    out_length_a = np.full(n_nodes, -1, np.int64)
+    out_length_b = np.full(n_nodes, -1, np.int64)
+    out_zero = np.zeros(n_nodes, np.uint8)
+    error = 0
+    # The root is placed last.  A root with no children is also a leaf, so it is
+    # placed twice, and the second placement is the one that holds.
+    for part in range(3):
+        m = n_leaves if part == 0 else (n_internal if part == 1 else 1)
+        for j in range(m):
+            v = leaves[j] if part == 0 else (internals[j] if part == 1 else 0)
+            i = index[v]
+            out_label_a[i], out_label_b[i] = label_a[v], label_b[v]
+            out_quoted[i] = label_quoted[v]
+            out_length_a[i], out_length_b[i] = length_a[v], length_b[v]
+            out_zero[i] = zero_edge[v]
+            if n_children[v] == 0:
+                continue
+            if n_children[v] == 1:
+                error = 1
+                continue
+            lc = index[first_child[v]]
+            rc = index[next_sibling[first_child[v]]]
+            left[i], right_out[i] = lc, rc
+            parent[lc], parent[rc] = i, i
+    return (parent, left, right_out, out_label_a, out_label_b, out_quoted,
+            out_length_a, out_length_b, out_zero, n_leaves, had_poly, error)
 
 
 def _parse_newick(newick: str) -> HifukuTree:
-    root_buf = _parse_to_nbuf(newick.strip().rstrip(";"))
-    had_poly = _resolve_multifurcations_iterative(root_buf)
-    tree = _nbuf_to_arrays(root_buf)
-    tree.had_multifurcations = had_poly
+    """Parse a newick string into a HifukuTree.
+
+    The compiled reader in :func:`_read_newick_arrays` builds the node arrays.
+    The labels and the lengths are then read from the byte spans it returns:
+    a quoted label loses its quotes and has each doubled quote made single, a
+    label loses the whitespace at its ends, and a length is converted with
+    Python's ``float``, which rounds a decimal to the nearest double.
+    """
+    text = newick.strip().rstrip(";").encode("utf-8")
+    (parent, left, right, label_a, label_b, label_quoted, length_a, length_b,
+     zero_edge, n_leaves, had_poly, error) = _read_newick_arrays(
+        np.frombuffer(text, dtype=np.uint8))
+    if error:
+        raise IndexError("a newick node has one child, and a node in this "
+                         "layout has none or two")
+    n_nodes = parent.shape[0]
+    names = [""] * n_nodes
+    for i in np.flatnonzero(label_a >= 0).tolist():
+        label = text[label_a[i]:label_b[i]].decode("utf-8")
+        if label_quoted[i]:
+            label = label[1:-1].replace("''", "'")
+        names[i] = label.strip()
+    edge_len = np.full(n_nodes, math.nan)
+    edge_len[zero_edge.astype(bool)] = 0.0
+    for i in np.flatnonzero(length_a >= 0).tolist():
+        edge_len[i] = float(text[length_a[i]:length_b[i]])
+    edge_len[n_nodes - 1] = math.nan    # the root has no parent edge
+    tree = HifukuTree(parent=parent, left_child=left, right_child=right,
+                      edge_len=edge_len, names=names, n_nodes=n_nodes,
+                      n_leaves=int(n_leaves), root=n_nodes - 1)
+    tree.node_order = tree.compute_node_order()
+    tree.had_multifurcations = bool(had_poly)
     return tree
 
 
