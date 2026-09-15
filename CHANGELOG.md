@@ -47,6 +47,17 @@ describe only what is current.
 - A survey record carries the `n_walkers` and `checkpoint_every` each gene ran at, in
   the file and in `Survey.index()`. Two genes of one run may differ, because what one
   walker costs runs with the taxon count and the alignment width.
+- A survey can stop and continue. `run_survey(resume=snapshot)` restores the elite
+  archive and the random state in place of seeding, and continues the history and the
+  halt window. Every illumination is written with a `RunSnapshot`, which holds the random
+  state of the engine, the niche list in its draw order, and the counters of the driver.
+  A resumed survey takes its own budget and not a total. It inherits the walker count and
+  the checkpoint cadence of the leg it continues, and it runs only on the engine that
+  wrote the snapshot.
+- A batch work unit names a run to continue with `resume`. Each task records the parent
+  run and the result digest of the illumination it continues, and both enter the task
+  digest. `Survey.check_lineage` returns a `BrokenLink` for each illumination whose parent
+  changed, is missing, or has an ancestor that is not sound.
 
 ### Changed
 - The host metric reads a pair on the taxa it shares by one masked sweep over each tree
@@ -79,9 +90,34 @@ describe only what is current.
   candidate wins a compare-and-swap. A candidate the log-likelihood gate rejected claims
   nothing, because it cannot win the niche it would create. Seeding the packed reduction
   now touches the slots of the batch rather than sweeping the whole grid every pass.
-- The survey file schema is version 8. Versions 6 and 7 still read, with the fields they
-  predate reported as zero: 6 lacks the shape each gene ran at, and 7 lacks the archive's
-  capacity and what it dropped.
+- The survey file schema is version 9. Versions 6, 7 and 8 still read, with the fields
+  they predate reported as zero, absent, or `AB_INITIO`: 6 lacks the shape each gene ran
+  at, 7 lacks the archive's capacity and what it dropped, and 8 lacks the snapshot and
+  the parent. An illumination with no snapshot cannot be continued.
+- Both engines use the leaf order of the neighbor-joining tree of the surveyed gene. The
+  device used the gene's taxa sorted by global taxon index, which depended on which
+  alignment a program read first.
+- The elite archive holds every tree in canonical form: leaves in the shared leaf order,
+  internal nodes in a left-first post-order, root last. The internal order is the order of
+  `HifukuTree.compute_node_order` and of the device. `tree_io.canonical` gives the form,
+  and a tree read back from newick is put into it.
+- Newick branch lengths are written at 17 significant digits, the width at which a 64-bit
+  float reads back exactly.
+- The digest scheme is `hifuku-digest-3`. A framework written under an older scheme reads
+  with a warning. Its digest cannot be checked, so a new run does not append to it and an
+  illumination in it cannot be continued.
+- The device engine writes every tree it places in its elite pool in canonical form. The
+  walk kernel reads the post-order it keeps for each walker into `canon_of`, one `int32`
+  row per walker, and writes each candidate under that numbering. Seeds are renumbered on
+  the host by `gpu_walk.canonical_flat`. A device survey resumed from a snapshot now
+  reaches the elites of an unbroken survey of the same total length, from a snapshot in
+  memory or from a file, as a host survey does. The kernel throughput does not change.
+
+### Fixed
+- A resumed device survey sizes its elite pool for the elites it restores as well as for
+  the niches its budget can reach. `Backend.prepare` takes `n_restored`, and the driver
+  passes the number of elites in the snapshot. A short leg that continued a long one got
+  a pool sized by its own budget, and dropped most of the elites it restored.
 
 ## [0.21.1] - 2026-09-01
 
