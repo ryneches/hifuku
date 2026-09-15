@@ -42,7 +42,7 @@ class FakeBackend:
         self.calls.append("fit")
         return params.fitted(self.fits_to)
 
-    def prepare(self, ctx, params):
+    def prepare(self, ctx, params, *, n_restored=0):
         self.calls.append("prepare")
         self.prepared_with = params
         return {"params": params}

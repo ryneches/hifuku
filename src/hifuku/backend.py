@@ -145,8 +145,13 @@ class Backend(Protocol):
         Raise ``ValueError`` when the run does not fit at any shape.
         """
 
-    def prepare(self, ctx: RunContext, params) -> Any:
-        """Allocate the run and return its handle.  This does no survey work."""
+    def prepare(self, ctx: RunContext, params, *, n_restored: int = 0) -> Any:
+        """Allocate the run and return its handle.  This does no survey work.
+
+        ``n_restored`` is the number of elites that ``resume`` will place.  A
+        backend with a fixed archive capacity must hold these elites as well as
+        the niches that the budget can reach.  A fresh run gives zero.
+        """
 
     def seed(self, handle) -> None:
         """Place the anchor trees and the start trees in the archive.

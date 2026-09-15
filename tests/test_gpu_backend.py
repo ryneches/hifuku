@@ -391,3 +391,30 @@ def test_a_full_archive_warns_and_still_finalizes(ctx, monkeypatch):
     assert archive.n_dropped > 0
     assert archive.saturated
     assert archive.n_filled > 0
+
+
+def test_a_short_leg_resumed_from_a_long_one_keeps_every_elite(ctx):
+    """The pool of a resumed survey holds what it restores as well as what it finds.
+
+    A pool is sized to the niches a run can reach, which a fresh run bounds by
+    its budget.  A resumed run also places every elite of the leg it continues,
+    and a leg can be given a budget far smaller than what the earlier legs found.
+    Sized by the budget alone, a one-checkpoint leg after a forty-checkpoint one
+    held 257 of 4930 elites and dropped the rest.
+    """
+    import warnings
+
+    from hifuku.driver import run_survey
+
+    backend = _backend()
+    shape = dict(cell=0.002, n_walkers=32, walk_steps=1, checkpoint_every=256,
+                 logl_margin=200.0, force_full_run=True)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        long_leg = run_survey(backend, ctx, _params(n_iters=20 * 256, **shape),
+                              monitor=False)
+        short_leg = run_survey(backend, ctx, _params(n_iters=256, **shape),
+                               monitor=False, resume=long_leg.snapshot)
+    assert long_leg.archive.n_filled > 2 * 256
+    assert short_leg.archive.n_dropped == 0
+    assert set(long_leg.archive.keys) <= set(short_leg.archive.keys)

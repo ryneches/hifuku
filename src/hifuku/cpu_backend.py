@@ -93,8 +93,12 @@ class CpuBackend:
         """
         return params
 
-    def prepare(self, ctx: RunContext, params) -> CpuHandle:
+    def prepare(self, ctx: RunContext, params, *,
+                n_restored: int = 0) -> CpuHandle:
         """Allocate the archive and the generator.  This does no survey work.
+
+        The host archive grows as it fills, so ``n_restored`` changes nothing
+        here.
 
         Refuses a chart that cannot measure the surveyed gene.  A walker holds
         the gene's taxa for the whole survey, so an anchor sharing too few of

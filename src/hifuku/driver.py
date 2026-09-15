@@ -337,9 +337,11 @@ def run_survey(backend, ctx, params, *, monitor=None, task=None,
     # rather than at every checkpoint.
     n_sites = _site_count(ctx)
 
+    n_restored = 0
     if resume is not None:
         params = _shape_of(resume, params, backend)
-    handle = backend.prepare(ctx, params)
+        n_restored = resume.archive.n_filled
+    handle = backend.prepare(ctx, params, n_restored=n_restored)
     if resume is None:
         backend.seed(handle)
     else:

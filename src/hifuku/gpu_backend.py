@@ -295,11 +295,15 @@ class CudaBackend:
                            device.MAX_REGISTERS_PER_MULTIPROCESSOR,
                            device.MAX_THREADS_PER_MULTI_PROCESSOR)
 
-    def prepare(self, ctx: RunContext, params) -> CudaHandle:
+    def prepare(self, ctx: RunContext, params, *,
+                n_restored: int = 0) -> CudaHandle:
         """Allocate the chains, the device archive and the buffers.
 
         This compiles the walk kernel for the model's state count and lays out
         the niche allocation.  It runs no survey work.
+
+        ``n_restored`` is the number of elites that ``resume`` will place.  The
+        pool holds these elites and the niches that the budget can reach.
         """
         from hifuku.gpu_walk import (
             _canon_leaf_names,
@@ -417,16 +421,19 @@ class CudaBackend:
 
         # The grid says which cells are occupied and costs four bytes a cell.
         # The pool holds the trees, so it is what a large archive costs, and it
-        # is sized to what this run can reach: one niche for each seed and one
-        # for each variation the budget makes, since a variation writes one
-        # candidate and a candidate occupies at most one niche that was empty.
-        # The grid and what the walkers leave bound it from above.
+        # is sized to what this run can reach: one niche for each seed, one for
+        # each elite a resume restores, and one for each variation the budget
+        # makes, since a variation writes one candidate and a candidate occupies
+        # at most one niche that was empty.  A leg's budget can be far smaller
+        # than what the legs before it found, so the restored elites are counted
+        # on their own.  The grid and what the walkers leave bound it from above.
         n_niche = n_side * n_side + 1
         capacity = fit_archive_capacity(
             free_bytes, seed_trees[0].n_leaves,
             int(ctx.alignment.patterns.shape[1]), int(model.n_states),
             n_walkers=M, n_niche=n_niche, walk_steps=K,
-            n_reachable=params.variation_budget + len(seed_trees),
+            n_reachable=(params.variation_budget + len(seed_trees)
+                         + n_restored),
             unified=self.caps.unified_memory)
 
         return CudaHandle(
