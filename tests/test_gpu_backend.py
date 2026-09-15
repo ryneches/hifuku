@@ -84,6 +84,13 @@ def _backend():
 # which runs the protocol suite over every backend.  What is left here is what
 # only the device backend claims.
 
+def test_the_device_declares_float32_for_everything_it_stores():
+    """The pool holds each fitness as float32, the packed state holds float32
+    branch lengths, and the residual is read from those lengths."""
+    assert dict(_backend().caps.precision) == {
+        "logL": "float32", "z": "float32", "edge_len": "float32"}
+
+
 def test_cuda_capabilities_name_the_device():
     caps = _backend().caps
     assert isinstance(caps, Capabilities)
@@ -418,6 +425,77 @@ def test_a_short_leg_resumed_from_a_long_one_keeps_every_elite(ctx):
     assert long_leg.archive.n_filled > 2 * 256
     assert short_leg.archive.n_dropped == 0
     assert set(long_leg.archive.keys) <= set(short_leg.archive.keys)
+
+
+def test_finalize_reads_each_residual_from_the_device(ctx, monkeypatch):
+    """The kernel measures the residual of every candidate it writes.
+
+    So finalize reads each residual back from the pool and measures no elite on
+    the host.  Measuring 2882 elites of 1957 taxa again on the host took about
+    6 s, most of a finalize, to recompute numbers the device already held.
+    """
+    import hifuku.archive as archive_module
+    import hifuku.gpu_backend as backend_module
+
+    def refuse(*_args, **_kwargs):
+        raise AssertionError("finalize measured an elite on the host")
+
+    b = _backend()
+    h = b.prepare(ctx, _params(walk_steps=4))
+    b.seed(h)
+    b.sync()
+    b.submit_batch(h, b.read_keys(h, 0), 16 * 64 * 4, float("-inf"))
+    b.sync()
+    # Both names, because the backend may hold its own binding of the function.
+    monkeypatch.setattr(archive_module, "locate_tree", refuse)
+    monkeypatch.setattr(backend_module, "locate_tree", refuse, raising=False)
+    assert b.finalize(h).n_filled > 1
+
+
+def test_a_device_residual_agrees_with_the_host_reading_of_its_tree(ctx):
+    """The two engines read one tree at the precisions their capabilities declare.
+
+    The device adds runs of edges and reads the anchors' split lengths at
+    float32, and the host works at float64, so the two residuals differ in the
+    last places.  The tolerance comes from those two declared precisions, through
+    the bound in ``hifuku.precision.z_squared_tolerance``.
+    """
+    from hifuku.cpu_backend import CpuBackend
+    from hifuku.precision import z_squared_tolerance
+
+    b = _backend()
+    h = b.prepare(ctx, _params(walk_steps=4))
+    b.seed(h)
+    b.sync()
+    b.submit_batch(h, b.read_keys(h, 0), 16 * 64 * 4, float("-inf"))
+    b.sync()
+    archive = b.finalize(h)
+    assert archive.n_filled > 1
+    device = b.caps.precision["z"]
+    host = CpuBackend().caps.precision["z"]
+    for key in archive.keys:
+        z2, bound = z_squared_tolerance(archive.tree_at(key), ctx.triangle,
+                                        ctx.taxon_table, device, host)
+        z_device = archive.elites[key].z
+        assert abs(z_device * z_device - z2) <= bound
+
+
+def test_a_resumed_elite_keeps_the_residual_it_was_saved_with(ctx):
+    """A resume places the residual each elite carries, and finalize returns it."""
+    from hifuku.driver import run_survey
+
+    b = _backend()
+    first = run_survey(b, ctx, _params(n_iters=2048, walk_steps=2,
+                                       force_full_run=True),
+                       monitor=False)
+    arch = first.archive
+    h = b.prepare(ctx, first.params, n_restored=arch.n_filled)
+    b.resume(h, arch, first.snapshot.rng)
+    b.sync()
+    back = b.finalize(h)
+    assert set(back.keys) == set(arch.keys)
+    for key in arch.keys:
+        assert back.elites[key].z == arch.elites[key].z
 
 
 def test_a_resumed_pool_holds_each_restored_elite_in_canonical_form(ctx):

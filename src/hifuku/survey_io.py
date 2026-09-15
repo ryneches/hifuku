@@ -40,18 +40,19 @@ from hifuku.framework import (
 #: The version :meth:`Survey.save` writes.  Versions 2 to 5 held one run under a
 #: chart and had no way to say which framework it belonged to, so a file written
 #: under them cannot be read as a framework and a set of runs.
-_SCHEMA_VERSION = 9
+_SCHEMA_VERSION = 10
 
-#: The versions :meth:`Survey.load` reads.  Each earlier one is version 9
+#: The versions :meth:`Survey.load` reads.  Each earlier one is version 10
 #: without some of what a later one records: 6 lacks the shape each gene ran at,
-#: 7 lacks how much the archive had room for and how much it dropped, and 8
-#: lacks the state an illumination is continued from and the parent it names.
+#: 7 lacks how much the archive had room for and how much it dropped, 8 lacks
+#: the state an illumination is continued from and the parent it names, and 9
+#: lacks the precision each stored quantity was computed at.
 #: Nothing else about the layout differs, so such a file reads with the missing
 #: ones reported as zero, absent, or ``AB_INITIO``, and does not have to be
 #: surveyed again to be opened.  A capacity of zero means nobody recorded one,
 #: which is how a reader tells an older file from an archive that never filled,
 #: and an illumination with no snapshot cannot be continued.
-_READABLE_VERSIONS = (6, 7, 8, 9)
+_READABLE_VERSIONS = (6, 7, 8, 9, 10)
 _FIELD_TYPE = "survey"
 _STR_DTYPE = h5py.string_dtype(encoding="utf-8")
 
@@ -358,6 +359,11 @@ class SurveyRecord:
     #: when the illumination was not written with it.  See
     #: :class:`~hifuku.driver.RunSnapshot`.
     snapshot: object = None
+    #: The precision of each stored quantity, by name: the narrowest float type
+    #: in the arithmetic that produced it, storage included.  It is copied from
+    #: the engine's ``Capabilities.precision``.  It is empty for a record from a
+    #: file that did not record it, and a comparison refuses such a record.
+    precision: dict = field(default_factory=dict)
 
     @property
     def cell(self) -> float:
@@ -1314,7 +1320,8 @@ class SurveyRun:
             wall_seconds=span.wall, cpu_seconds=span.cpu,
             device_seconds=span.device,
             parent=task.parent, parent_result=task.parent_result,
-            snapshot=result.snapshot)
+            snapshot=result.snapshot,
+            precision=dict(self.backend.caps.precision))
         record.stamp_result()
         self._records[(task.chart, task.gene)] = record
         return record
@@ -1405,6 +1412,8 @@ def _write_run(runs, run) -> None:
         s.attrs["device_seconds"] = float(rec.device_seconds)
         s.attrs["parent"] = rec.parent
         s.attrs["parent_result"] = rec.parent_result
+        for quantity, kind in rec.precision.items():
+            s.attrs[f"precision/{quantity}"] = kind
         s.create_dataset("niche_ij",
                          data=np.array(keys, dtype=np.int32).reshape(-1, 2))
         s.create_dataset("logL", data=np.array(
@@ -1557,6 +1566,11 @@ def _read_run(g, framework) -> Run:
             # Absent in a file from before an illumination could continue one.
             parent=_s(s.attrs.get("parent", AB_INITIO)),
             parent_result=_s(s.attrs.get("parent_result", "")),
+            # Absent in a file from before the precision was recorded, which
+            # then reads as unrecorded rather than as a guess.
+            precision={name[len("precision/"):]: _s(value)
+                       for name, value in s.attrs.items()
+                       if name.startswith("precision/")},
             snapshot=(_read_snapshot(
                 s["snapshot"], arch, s["history"][:],
                 _Shape(n_walkers=int(s.attrs.get("n_walkers", 0)),

@@ -164,6 +164,15 @@ def test_place_batch_of_one_matches_place():
 # which runs the protocol suite over every backend.  What is left here is what
 # only the host backend claims.
 
+def test_the_host_declares_float32_likelihoods_and_float64_geometry():
+    """The partials are float32 on both engines, and the host keeps float64
+    branch lengths, so its residual is read at float64."""
+    from hifuku.cpu_backend import CpuBackend
+
+    assert dict(CpuBackend().caps.precision) == {
+        "logL": "float32", "z": "float64", "edge_len": "float64"}
+
+
 def test_cpu_capabilities_describe_a_host_backend():
     caps = CpuBackend().caps
     assert isinstance(caps, Capabilities)

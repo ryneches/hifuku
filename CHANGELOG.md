@@ -58,6 +58,14 @@ describe only what is current.
   run and the result digest of the illumination it continues, and both enter the task
   digest. `Survey.check_lineage` returns a `BrokenLink` for each illumination whose parent
   changed, is missing, or has an ancestor that is not sound.
+- Each stored quantity carries the precision it was computed at. `Capabilities.precision`
+  names the narrowest float type in the arithmetic behind `logL`, `z` and `edge_len`, each
+  `SurveyRecord` copies it, and the survey file writes it. `hifuku.precision` compares two
+  quantities at the coarser of their precisions and refuses a precision that was not
+  recorded. `hifuku.precision.z_squared_tolerance` bounds how far two readings of the
+  residual of one tree can differ, from Higham's model of floating-point arithmetic.
+- `split_core.longest_masked_run` counts the most edges of a tree that restriction to a
+  subset of its taxa merges into one edge.
 
 ### Changed
 - The host metric reads a pair on the taxa it shares by one masked sweep over each tree
@@ -90,10 +98,11 @@ describe only what is current.
   candidate wins a compare-and-swap. A candidate the log-likelihood gate rejected claims
   nothing, because it cannot win the niche it would create. Seeding the packed reduction
   now touches the slots of the batch rather than sweeping the whole grid every pass.
-- The survey file schema is version 9. Versions 6, 7 and 8 still read, with the fields
-  they predate reported as zero, absent, or `AB_INITIO`: 6 lacks the shape each gene ran
-  at, 7 lacks the archive's capacity and what it dropped, and 8 lacks the snapshot and
-  the parent. An illumination with no snapshot cannot be continued.
+- The survey file schema is version 10. Versions 6 to 9 still read, with the fields they
+  predate reported as zero, absent, `AB_INITIO`, or unrecorded: 6 lacks the shape each
+  gene ran at, 7 lacks the archive's capacity and what it dropped, 8 lacks the snapshot
+  and the parent, and 9 lacks the precision of each quantity. An illumination with no
+  snapshot cannot be continued.
 - Both engines use the leaf order of the neighbor-joining tree of the surveyed gene. The
   device used the gene's taxa sorted by global taxon index, which depended on which
   alignment a program read first.
@@ -125,6 +134,9 @@ describe only what is current.
   `anchor_triangle.trilateration_arrays`, and `barycentric` squares its distances and calls
   it. Both engines map equal squared distances to equal positions and residuals, bit for
   bit. Host positions and residuals move in the last places.
+- The device elite pool keeps the residual `z` of each elite, and `finalize` reads it back
+  rather than measuring each elite again on the host. The stored residual is the device's
+  reading, at float32 precision. A pool slot counts 24 bytes of scalars, up from 16.
 
 ### Fixed
 - A resumed device survey sizes its elite pool for the elites it restores as well as for

@@ -207,17 +207,18 @@ def archive_slot_bytes(n_leaves: int) -> int:
     """Device memory one occupied niche or one candidate takes.
 
     A slot of the elite pool holds the flat tree state and the scalars beside
-    it: the fitness, the niche it belongs to, and the packed reduction scratch.
-    A candidate holds the same state and its own three scalars, the niche index,
-    the fitness and the out-of-plane residual. The two come to the same size, so
-    one figure serves both.
+    it: the fitness and the niche it belongs to at four bytes each, and the
+    packed reduction scratch and the out-of-plane residual at eight bytes each.
+    A candidate holds the same state with its niche index, fitness, residual and
+    resolved slot, which come to 20 bytes. One figure serves both, and it is
+    the larger one.
 
     This is the cost of a niche that something is in. What an empty cell of the
     grid costs is :func:`index_bytes`, which is smaller by four orders of
     magnitude, and the difference between the two is what decides how fine the
     grid can be.
     """
-    return 4 * state_dim(2 * n_leaves - 1) + 16
+    return 4 * state_dim(2 * n_leaves - 1) + 24
 
 
 def resident_blocks_per_sm(regs_per_sm: int, threads_per_sm: int,

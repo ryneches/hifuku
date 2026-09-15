@@ -81,7 +81,12 @@ class CpuBackend:
     def __init__(self):
         self.caps = Capabilities(name="cpu", unified_memory=True,
                                  defaults=dict(_CPU_DEFAULTS),
-                                 can_read_trees=True)
+                                 can_read_trees=True,
+                                 # The partials are float32 on both engines.
+                                 # The host keeps float64 branch lengths, and
+                                 # its metric reads them at float64.
+                                 precision={"logL": "float32", "z": "float64",
+                                            "edge_len": "float64"})
 
     def fit(self, ctx: RunContext, params):
         """Return the parameters unchanged: the host survey has one shape.

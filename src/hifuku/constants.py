@@ -27,6 +27,22 @@ _RESCALE_THRESHOLD: float = 1e-20
 # Ref: goualard2022drawing.
 _UNIT_FLOAT32_SCALE: float = 2.0 ** -24
 
+# ---- Rounding error ----
+# The float types that a recorded precision can name, coarsest first.
+FLOAT_TYPES: tuple = ("float32", "float64")
+# The unit roundoff of each float type: half its machine epsilon, and the largest
+# relative error of rounding a real number in range to the nearest float.  It
+# shares a magnitude with _UNIT_FLOAT32_SCALE, which is a draw scale and moves
+# independently.
+# Ref: hingham2002accuracy (Theorem 2.2).
+UNIT_ROUNDOFF: dict = {"float32": 2.0 ** -24, "float64": 2.0 ** -53}
+# Neumaier's compensated sum, which Python uses for floats, keeps each term within
+# this many unit roundoffs of its exact value, provided that n^2 u is at most the
+# limit.
+# Ref: hingham2002accuracy (4.10).
+_COMPENSATED_SUM_TERM: float = 2.1
+_COMPENSATED_SUM_LIMIT: float = 0.1
+
 # ---- Numerical floors ----
 # Each floor is the smallest input one operation accepts, not a tolerance on a
 # result.  A floor and a threshold that share a magnitude are still separate

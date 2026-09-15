@@ -204,6 +204,67 @@ def masked_split_keys_and_lengths(parent, left_child, right_child, edge_len,
 
 
 @njit(cache=True)
+def longest_masked_run(left_child, right_child, leaf_is_shared, n_leaves,
+                       n_nodes):
+    """The most edges of the whole tree that restriction merges into one edge.
+
+    Restricting a tree to the taxa in ``leaf_is_shared`` removes each node of
+    degree two and adds its edge onto the one below.  A node continues the run of
+    the one child that holds every shared taxon below it, as in
+    :func:`masked_split_keys_and_lengths`, and the run through a node counts the
+    edges from the foot of the run up to that node.  The count of shared taxa
+    below a node decides the run as well as the split value does, so this reads
+    no taxon indices.
+
+    The device adds each run in float32, and the rounding error of that sum grows
+    with the number of edges in it, which is what a tolerance on the residual
+    needs from here.  Every run counts, including one that carries no split of
+    the restricted tree, so the result can only be larger than the longest run
+    that carries one.
+    """
+    below = np.zeros(n_nodes, dtype=np.int64)
+    run = np.ones(n_nodes, dtype=np.int64)
+    for i in range(n_leaves):
+        below[i] = 1 if leaf_is_shared[i] else 0
+
+    stack = np.empty(2 * n_nodes, dtype=np.int64)
+    seen = np.zeros(n_nodes, dtype=np.uint8)
+    top = 0
+    stack[top] = n_nodes - 1
+    top += 1
+    longest = 1
+    while top > 0:
+        top -= 1
+        v = stack[top]
+        if v < n_leaves:
+            continue
+        lc = left_child[v]
+        rc = right_child[v]
+        if seen[v] == 0:
+            seen[v] = 1
+            stack[top] = v
+            top += 1
+            if lc >= 0:
+                stack[top] = lc
+                top += 1
+            if rc >= 0:
+                stack[top] = rc
+                top += 1
+        else:
+            bl = below[lc] if lc >= 0 else 0
+            br = below[rc] if rc >= 0 else 0
+            total = bl + br
+            below[v] = total
+            if lc >= 0 and bl != 0 and bl == total:
+                run[v] = run[lc] + 1
+            elif rc >= 0 and br != 0 and br == total:
+                run[v] = run[rc] + 1
+            if run[v] > longest:
+                longest = run[v]
+    return longest
+
+
+@njit(cache=True)
 def sort_and_group(keys, lengths, count):
     """``(keys, lengths, n)`` sorted by key, with equal keys added together.
 

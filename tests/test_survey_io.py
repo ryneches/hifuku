@@ -412,6 +412,45 @@ class TestTheFileSaysWhenAnArchiveFilled:
         assert list(index["n_dropped"]) == [0, 99]
 
 
+class TestEachQuantityCarriesItsPrecision:
+    """A record says how precisely each stored quantity was computed.
+
+    The device and the host compute the log-likelihood, the residual and the
+    branch lengths at different precisions, so a comparison between two records
+    needs the precision of each side.  A file written before the precision was
+    recorded reads with none, and a comparison refuses it rather than guessing.
+    """
+
+    PRECISION = {"logL": "float32", "z": "float32", "edge_len": "float32"}
+
+    def _saved(self, tmp_path, framework):
+        rec = make_record(framework, "gA")
+        rec.precision = dict(self.PRECISION)
+        path = tmp_path / "s.h5"
+        Survey(framework=framework,
+               runs=[make_run(framework, "r", [rec])]).save(path)
+        return path
+
+    def test_the_precision_survives_the_round_trip(self, tmp_path, framework):
+        path = self._saved(tmp_path, framework)
+        assert Survey.load(path).runs[0].surveys[0].precision == self.PRECISION
+
+    def test_a_version_nine_file_reads_with_no_precision(self, tmp_path,
+                                                         framework):
+        path = self._saved(tmp_path, framework)
+        with h5py.File(path, "a") as f:
+            f.attrs["schema_version"] = 9
+            for run in f["runs"].values():
+                for survey in run["surveys"].values():
+                    for name in [k for k in survey.attrs
+                                 if k.startswith("precision/")]:
+                        del survey.attrs[name]
+        assert Survey.load(path).runs[0].surveys[0].precision == {}
+
+    def test_this_build_writes_version_ten(self):
+        assert _SCHEMA_VERSION == 10
+
+
 class TestAFileFromBeforeTheShapeWasRecorded:
     """Version 6 is version 7 without the two shape fields.
 

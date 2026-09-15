@@ -1,0 +1,288 @@
+"""The precision of a stored quantity, and the precision two quantities share.
+
+The device and the host compute some quantities at different precisions.  A
+survey record carries the precision of each quantity it stores, copied from the
+``Capabilities.precision`` of its engine.  Two quantities are compared at the
+coarser of their two precisions, because neither engine can resolve a
+difference that the coarser precision cannot resolve.
+
+A precision that was not recorded is refused.  A guessed precision gives a
+guessed tolerance, and a file written before precision was recorded cannot say
+what its engine did at the time.
+"""
+from __future__ import annotations
+
+import math
+
+import numpy as np
+
+from hifuku.constants import (
+    FLOAT_TYPES,
+    UNIT_ROUNDOFF,
+    _COMPENSATED_SUM_LIMIT,
+    _COMPENSATED_SUM_TERM,
+)
+
+
+def coarser(a, b) -> str:
+    """Return the coarser of two recorded precisions.
+
+    Raises
+    ------
+    ValueError
+        If either precision is unrecorded, which is an empty value, or names a
+        type that is not in :data:`FLOAT_TYPES`.
+    """
+    for kind in (a, b):
+        if not kind:
+            raise ValueError(
+                "a precision is unrecorded, so no tolerance follows from it.  "
+                "The record comes from a file written before precision was "
+                "recorded, or from an engine that declares none.")
+        if kind not in FLOAT_TYPES:
+            raise ValueError(
+                f"{kind!r} is not a precision that this package records.  It "
+                f"records {', '.join(FLOAT_TYPES)}.")
+    return FLOAT_TYPES[min(FLOAT_TYPES.index(a), FLOAT_TYPES.index(b))]
+
+
+def shared_precision(first, second, quantity: str) -> str:
+    """Return the precision at which ``quantity`` of two survey records compares.
+
+    Raises
+    ------
+    ValueError
+        If either record has no precision for ``quantity``.  The message names
+        the record, so a reader knows which file to write again.
+    """
+    kinds = []
+    for record in (first, second):
+        kind = record.precision.get(quantity)
+        if not kind:
+            raise ValueError(
+                f"the {quantity} of {record.gene} on chart {record.chart}, "
+                f"surveyed on {record.device!r}, has no recorded precision, so "
+                f"it cannot be compared.  Survey files record precision from "
+                f"schema version 10.")
+        kinds.append(kind)
+    return coarser(*kinds)
+
+
+def z_squared_tolerance(tree, triangle, taxon_table, first: str,
+                        second: str) -> tuple[float, float]:
+    """Return a float64 reading of ``z^2`` for ``tree``, and a bound on how far
+    two readings made at the precisions ``first`` and ``second`` can differ.
+
+    A float32 reading is the device engine's.  It adds each run of merged edges
+    in float32 and reads the anchors' split lengths rounded to float32.  A
+    float64 reading is the host engine's.  It works in float64 and forms its
+    sums with Python's compensated ``sum``.  Both engines then place the tree
+    with the closed form in :func:`hifuku.anchor_triangle.barycentric_from_squared`.
+
+    The bound is the sum of the two readings' distances from the exact value, so
+    it also bounds the distance of either reading from the returned one.  Each
+    step follows the derivation in
+    ``docs/theory/algebra/hingham2002accuracy-kuhner1994-residual-rounding.py``.
+    Such a bound usually exceeds the actual difference by orders of magnitude,
+    so a test on it detects a disagreement that rounding cannot explain.
+
+    Parameters
+    ----------
+    tree : HifukuTree
+        The tree both readings are of.
+    triangle : AnchorTriangle
+        The chart, with its anchors and its metric weight.
+    taxon_table : TaxonTable
+        The namespace the tree and the anchors are read in.
+    first, second : str
+        The recorded precisions of the two readings.
+
+    Returns
+    -------
+    (z2, bound) : (float, float)
+
+    Raises
+    ------
+    ValueError
+        If a precision is unrecorded or unknown, if the tree cannot be measured
+        against an anchor, or if a sum is too long for the compensated-sum bound.
+
+    Ref: hingham2002accuracy, kuhner1994branch, robinson1981rf.
+    """
+    from hifuku.anchor_triangle import barycentric_from_squared
+    from hifuku.archive import _set_global_leaf_indices
+
+    coarser(first, second)
+    _set_global_leaf_indices(tree, taxon_table)
+    anchors = (triangle.r1, triangle.r2, triangle.r3)
+    for anchor in anchors:
+        _set_global_leaf_indices(anchor, taxon_table)
+    w = float(triangle.tree_metric.w)
+    readings = [_anchor_reading(tree, anchor, w) for anchor in anchors]
+
+    errors = {kind: [_squared_distance_error(r, kind) for r in readings]
+              for kind in FLOAT_TYPES}
+    _lambdas, z = barycentric_from_squared(
+        *(r["s2"] for r in readings), triangle)
+    bound = sum(_residual_squared_error(readings, triangle, errors[kind],
+                                        errors["float64"])
+                for kind in (first, second))
+    return z * z, bound
+
+
+def _gamma(k, unit):
+    """``gamma_k = k u / (1 - k u)``.  Ref: hingham2002accuracy (Lemma 3.1)."""
+    k = max(k, 0)
+    if k * unit >= 1.0:
+        raise ValueError(
+            f"a sum of {k} terms at unit roundoff {unit} has no rounding "
+            f"bound of this form, because k u reaches 1.")
+    return k * unit / (1.0 - k * unit)
+
+
+def _anchor_reading(tree, anchor, w):
+    """The host's float64 reading of ``tree`` against one anchor, with the counts
+    the rounding bound needs."""
+    from hifuku.metric.branch_score import _shared_parts
+    from hifuku.split_core import longest_masked_run
+
+    parts = _shared_parts(tree, anchor)
+    if parts is None:
+        raise ValueError("the tree shares too few taxa with an anchor for the "
+                         "distance to be defined, so no residual follows")
+    A, B, C, rf, n_shared = parts
+    if A <= 0.0 or C <= 0.0:
+        raise ValueError("a tree or an anchor has no branch length on the "
+                         "shared taxa, so the distance is not defined")
+    cosine = B / math.sqrt(A * C)
+    clamped = 1.0 if cosine > 1.0 else cosine
+    rf_max = 2.0 * n_shared - 6.0
+    topology = (rf / rf_max) if rf_max > 0.0 else 0.0
+    s2 = (1.0 - w) * (1.0 - clamped) + w * topology
+    shared = set(tree.leaf_labels) & set(anchor.leaf_labels)
+    is_shared = np.fromiter(
+        (tree.names[i] in shared for i in range(tree.n_leaves)),
+        dtype=np.bool_, count=tree.n_leaves)
+    run = int(longest_masked_run(
+        np.ascontiguousarray(tree.left_child, dtype=np.int64),
+        np.ascontiguousarray(tree.right_child, dtype=np.int64),
+        is_shared, int(tree.n_leaves), int(tree.n_nodes)))
+    return {"cosine": cosine, "clamped": clamped, "topology": topology,
+            "s2": s2 if s2 > 0.0 else 0.0, "w": w, "run": run,
+            "terms": int(tree.n_nodes + anchor.n_nodes)}
+
+
+def _cosine_factor(kind, run, terms):
+    """``(rho, F_lo)``: the computed cosine lies within a relative ``rho`` of the
+    exact one, and is at least ``F_lo`` times it.
+
+    Each of A, B and C is off by a relative factor in an interval, and the
+    cosine ``B / sqrt(A C)`` is monotone in each factor, so its extremes lie at
+    the corners.  Sections 2 and 3 of the derivation.
+    """
+    u32 = UNIT_ROUNDOFF["float32"]
+    v = UNIT_ROUNDOFF["float64"]
+    if kind == "float32":
+        g = _gamma(run - 1, u32)
+        ga, gb, gc = (_gamma(terms + 2, v), _gamma(terms + 1, v),
+                      _gamma(terms - 1, v))
+        a = ((1 - g) ** 2 * (1 - ga), (1 + g) ** 2 * (1 + ga))
+        b = ((1 - g) * (1 - u32) * (1 - gb), (1 + g) * (1 + u32) * (1 + gb))
+        c = ((1 - u32) ** 2 * (1 - gc), (1 + u32) ** 2 * (1 + gc))
+    else:
+        if terms * terms * v > _COMPENSATED_SUM_LIMIT:
+            raise ValueError(
+                f"a compensated sum of {terms} terms is past the length at "
+                f"which its rounding bound holds")
+        g = _gamma(run, v)
+        comp = _COMPENSATED_SUM_TERM * v
+        a = ((1 - g) ** 2 * (1 - v) * (1 - comp),
+             (1 + g) ** 2 * (1 + v) * (1 + comp))
+        b = ((1 - g) * (1 - v) * (1 - comp), (1 + g) * (1 + v) * (1 + comp))
+        c = ((1 - v) * (1 - comp), (1 + v) * (1 + comp))
+    f_hi = b[1] * (1 + v) / (math.sqrt(a[0] * c[0] * (1 - v)) * (1 - v))
+    f_lo = b[0] * (1 - v) / (math.sqrt(a[1] * c[1] * (1 + v)) * (1 + v))
+    return max(f_hi - 1.0, 1.0 - f_lo), f_lo
+
+
+def _squared_distance_error(reading, kind):
+    """A bound on how far a reading at ``kind`` puts one squared distance from
+    the exact one.  Sections 4 and 5 of the derivation.
+
+    A float64 reading is the host engine's, whose metric returns a distance that
+    the chart squares again, which adds a relative ``gamma_3``.
+    """
+    v = UNIT_ROUNDOFF["float64"]
+    g3 = _gamma(3, v)
+    rho, _f_lo = _cosine_factor(kind, reading["run"], reading["terms"])
+    rho_ref, f_lo_ref = _cosine_factor("float64", reading["run"],
+                                       reading["terms"])
+    # Bounds on the exact cosine and on one minus its clamped value, from the
+    # float64 reading and its own interval.
+    cosine = abs(reading["cosine"]) / f_lo_ref
+    one_minus = abs(1.0 - reading["clamped"]) + cosine * rho_ref
+    d_length = cosine * rho + v * (one_minus + cosine * rho)
+    weight = 1.0 - reading["w"]
+    topology = reading["w"] * reading["topology"] / (1.0 - g3)
+    error = weight * d_length + g3 * (weight * (one_minus + d_length) + topology)
+    if kind == "float64":
+        error += g3 * (reading["s2"] + 2.0 * error)
+    return error
+
+
+def _residual_squared_error(readings, triangle, errors, reference_errors):
+    """A bound on how far a reading whose squared distances are within
+    ``errors`` of the exact ones puts ``z^2``.  Sections 6 to 8 of the
+    derivation.
+
+    The float64 closed form is bounded by running error analysis.  The magnitude
+    of each intermediate is taken at the reference squared distances and
+    inflated by how far the reading's inputs can lie from them.
+    """
+    from hifuku.anchor_triangle import trilateration_arrays
+
+    v = UNIT_ROUNDOFF["float64"]
+    g3 = _gamma(3, v)
+    A_inv, _mbary, rhs_off, _p3 = trilateration_arrays(triangle)
+    P1 = triangle.P1
+    s = [r["s2"] for r in readings]
+    D = list(errors)
+    spread = [e + e_ref for e, e_ref in zip(errors, reference_errors)]
+
+    def rounded(magnitude, operand_error):
+        """err <= v (magnitude + err) + operand_error, solved for err."""
+        return (v * magnitude + operand_error) / (1.0 - v)
+
+    d_mag = [abs(s[1] - s[0]) + spread[1] + spread[0],
+             abs(s[2] - s[0]) + spread[2] + spread[0]]
+    d_err = [rounded(d_mag[0], 0.0), rounded(d_mag[1], 0.0)]
+    r_mag = [abs(rhs_off[0] - (s[1] - s[0])) + spread[1] + spread[0],
+             abs(rhs_off[1] - (s[2] - s[0])) + spread[2] + spread[0]]
+    r_err = [rounded(r_mag[0], d_err[0]), rounded(r_mag[1], d_err[1])]
+
+    x_mag, x_err = [], []
+    for row in range(2):
+        m0, m1 = abs(A_inv[2 * row]), abs(A_inv[2 * row + 1])
+        p0_err = rounded(m0 * r_mag[0], m0 * r_err[0])
+        p1_err = rounded(m1 * r_mag[1], m1 * r_err[1])
+        magnitude = m0 * r_mag[0] + m1 * r_mag[1]
+        x_mag.append(magnitude)
+        x_err.append(rounded(magnitude, p0_err + p1_err))
+
+    q_mag, q_err = [], []
+    for row in range(2):
+        du_mag = x_mag[row] + abs(P1[row])
+        du_err = rounded(du_mag, x_err[row])
+        square = du_mag * du_mag
+        q_mag.append(square)
+        q_err.append(rounded(square, du_err * (2.0 * du_mag + du_err)))
+    sum_mag = q_mag[0] + q_mag[1]
+    sum_err = rounded(sum_mag, q_err[0] + q_err[1])
+    c_mag = sum_mag + s[0] + spread[0]
+    c_err = rounded(c_mag, sum_err)
+
+    frobenius = math.sqrt(float(np.dot(A_inv, A_inv)))
+    d_x = frobenius * math.hypot(D[1] + D[0], D[2] + D[0])
+    x_exact = math.sqrt(q_mag[0] + q_mag[1])
+    d_z2 = D[0] + 2.0 * x_exact * d_x + d_x * d_x
+    return c_err + d_z2 + g3 * (c_mag + c_err)

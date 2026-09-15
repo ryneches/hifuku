@@ -48,12 +48,20 @@ class Capabilities:
     can_read_trees : bool
         True when ``read_trees`` works.  A backend that cannot rebuild trees
         sets this False, and a ``trees`` monitor then raises at setup.
+    precision : Mapping[str, str]
+        The precision of each quantity the backend stores, by name: ``logL``,
+        ``z`` and ``edge_len``.  Each value names the narrowest float type in
+        the arithmetic that produced the stored value, storage included, as
+        ``"float32"`` or ``"float64"``.  A survey record copies this, and a
+        comparison between two records reads it.  An empty mapping records
+        nothing, and a comparison refuses it.
     """
 
     name: str
     unified_memory: bool
     defaults: Mapping[str, Any] = field(default_factory=dict)
     can_read_trees: bool = True
+    precision: Mapping[str, str] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
