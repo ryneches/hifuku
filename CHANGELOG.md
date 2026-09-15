@@ -103,6 +103,13 @@ describe only what is current.
   and a tree read back from newick is put into it.
 - Newick branch lengths are written at 17 significant digits, the width at which a 64-bit
   float reads back exactly.
+- The framework digest hashes the taxon namespace in its order, and a framework file
+  writes the namespace in the order of its taxon table. A position in the namespace is a
+  global taxon index, so a framework read back from its file numbers its taxa as the
+  framework that wrote it did, and two orders of one set of taxa give two digests. Every
+  stored framework digest changes, and with it every task digest and run id computed from
+  one. A file written before this holds the namespace sorted by label, and a run made
+  against a framework built again does not append to it.
 - The digest scheme is `hifuku-digest-3`. A framework written under an older scheme reads
   with a warning. Its digest cannot be checked, so a new run does not append to it and an
   illumination in it cannot be continued.
