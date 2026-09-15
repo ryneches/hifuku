@@ -529,29 +529,66 @@ def barycentric(
         ``z >= 0`` is the out-of-plane residual (measure-only, no code may
         branch on it in the loop).
     """
+    # The closed form is the device's, operation for operation, so the two
+    # engines map equal squared distances to equal results bit for bit.
+    return barycentric_from_squared(s1 * s1, s2 * s2, s3 * s3, triangle)
+
+
+def trilateration_arrays(triangle: AnchorTriangle):
+    """The constants of the closed form that places a point on the chart.
+
+    Returns ``(A_inv, Mbary_inv, rhs_off, P3)`` as float64 arrays: the inverse
+    of the 2x2 trilateration system, flattened; the inverse of the barycentric
+    basis ``[P1 - P3, P2 - P3]``, flattened; the constant part of the right-hand
+    side; and the third anchor.  Both engines place a point by multiplying by
+    these, so a tolerance on the residual needs to bound only the difference in
+    the squared distances that the two engines put in.
+    """
     P1, P2, P3 = triangle.P1, triangle.P2, triangle.P3
+    A_mat = 2.0 * np.array([P2 - P1, P3 - P1])
+    A_inv = np.linalg.inv(A_mat).ravel().astype(np.float64)
+    rhs_off = np.array([
+        float(np.dot(P2, P2) - np.dot(P1, P1)),
+        float(np.dot(P3, P3) - np.dot(P1, P1)),
+    ], dtype=np.float64)
+    M_bary = np.column_stack([P1 - P3, P2 - P3])
+    Mbary_inv = np.linalg.inv(M_bary).ravel().astype(np.float64)
+    return A_inv, Mbary_inv, rhs_off, np.asarray(P3, dtype=np.float64).copy()
 
-    # Set up the 2x2 linear system by subtracting the first sphere equation.
-    rhs1 = (np.dot(P2, P2) - np.dot(P1, P1)) - (s2 * s2 - s1 * s1)
-    rhs2 = (np.dot(P3, P3) - np.dot(P1, P1)) - (s3 * s3 - s1 * s1)
 
-    A_mat = 2.0 * np.array([P2 - P1, P3 - P1])   # (2, 2)
-    rhs = np.array([rhs1, rhs2])
+def barycentric_from_squared(
+    s1_sq: float,
+    s2_sq: float,
+    s3_sq: float,
+    triangle: AnchorTriangle,
+) -> tuple[np.ndarray, float]:
+    """``barycentric`` from squared distances, in the device's operation order.
 
-    X = np.linalg.solve(A_mat, rhs)  # in-plane position (2,)
+    The operations are those of ``gpu_walk._barycentric_device``, in the same
+    order, with the constants from :func:`trilateration_arrays`.  The residual
+    subtracts the first anchor from the position before squaring.  A chart puts
+    the first anchor at the origin, where that subtraction leaves the position
+    unchanged bit for bit and the result equals the device's.
 
-    # Barycentric coordinates: [P1-P3, P2-P3]^{-1} (X - P3).
-    M = np.column_stack([P1 - P3, P2 - P3])  # (2, 2)
-    lam12 = np.linalg.solve(M, X - P3)
-    lambda1 = float(lam12[0])
-    lambda2 = float(lam12[1])
+    Ref: parkinson1996gdop.
+    """
+    A_inv, Mbary_inv, rhs_off, P3 = trilateration_arrays(triangle)
+    P1 = triangle.P1
+    rhs0 = rhs_off[0] - (s2_sq - s1_sq)
+    rhs1 = rhs_off[1] - (s3_sq - s1_sq)
+    Xu = A_inv[0] * rhs0 + A_inv[1] * rhs1
+    Xv = A_inv[2] * rhs0 + A_inv[3] * rhs1
+    dXu = Xu - P3[0]
+    dXv = Xv - P3[1]
+    lambda1 = float(Mbary_inv[0] * dXu + Mbary_inv[1] * dXv)
+    lambda2 = float(Mbary_inv[2] * dXu + Mbary_inv[3] * dXv)
     lambda3 = 1.0 - lambda1 - lambda2
-
-    # Out-of-plane residual (measure-only).
-    c = np.dot(X - P1, X - P1) - s1 * s1   # = -z^2
-    z = math.sqrt(max(0.0, -c))
-
-    return np.array([lambda1, lambda2, lambda3]), z
+    du = Xu - P1[0]
+    dv = Xv - P1[1]
+    c = du * du + dv * dv - s1_sq         # = -z^2
+    neg_c = -c
+    z = math.sqrt(neg_c if neg_c > 0.0 else 0.0)
+    return np.array([lambda1, lambda2, lambda3]), float(z)
 
 
 def gdop(X: np.ndarray, triangle: AnchorTriangle) -> float:

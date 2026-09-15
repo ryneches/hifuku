@@ -119,6 +119,12 @@ describe only what is current.
   the host by `gpu_walk.canonical_flat`. A device survey resumed from a snapshot now
   reaches the elites of an unbroken survey of the same total length, from a snapshot in
   memory or from a file, as a host survey does. The kernel throughput does not change.
+- The host places a tree on the chart with the device's closed form.
+  `anchor_triangle.barycentric_from_squared` performs the operations of the device kernel
+  in the order the kernel performs them, with the inverse matrices from
+  `anchor_triangle.trilateration_arrays`, and `barycentric` squares its distances and calls
+  it. Both engines map equal squared distances to equal positions and residuals, bit for
+  bit. Host positions and residuals move in the last places.
 
 ### Fixed
 - A resumed device survey sizes its elite pool for the elites it restores as well as for

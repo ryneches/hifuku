@@ -896,16 +896,9 @@ def _eval_kernel_for(n_states):
 def _precompute_triangle_arrays(triangle):
     """Anchor geometry for the device barycentric solve (see
     ``_barycentric_device``)."""
-    P1, P2, P3 = triangle.P1, triangle.P2, triangle.P3
-    A_mat = 2.0 * np.array([P2 - P1, P3 - P1])
-    A_inv = np.linalg.inv(A_mat).ravel().astype(np.float64)
-    rhs_off = np.array([
-        float(np.dot(P2, P2) - np.dot(P1, P1)),
-        float(np.dot(P3, P3) - np.dot(P1, P1)),
-    ], dtype=np.float64)
-    M_bary = np.column_stack([P1 - P3, P2 - P3])
-    Mbary_inv = np.linalg.inv(M_bary).ravel().astype(np.float64)
-    return A_inv, Mbary_inv, rhs_off, P3.astype(np.float64).copy()
+    from hifuku.anchor_triangle import trilateration_arrays
+
+    return trilateration_arrays(triangle)
 
 
 def _canon_leaf_names(tree, taxon_table=None):
