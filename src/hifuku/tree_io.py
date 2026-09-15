@@ -28,6 +28,7 @@ from __future__ import annotations
 import math
 import re
 from dataclasses import dataclass
+from functools import lru_cache
 from pathlib import Path
 from typing import Optional, Union
 
@@ -504,10 +505,15 @@ def _tokenise(s: str) -> list[tuple[str, str]]:
 _QUOTE_CHARS = frozenset("()[],:;'") | frozenset(" \t\n\r")
 
 
+@lru_cache(maxsize=1 << 16)
 def _quote_label(name: str) -> str:
     """Return *name* as a Newick label, single-quoted when it holds a character
     the reader would misparse.  A single quote is escaped by doubling it, so the
-    result round-trips through ``read_tree``."""
+    result round-trips through ``read_tree``.
+
+    The result is kept for each name.  Every elite of a survey carries the same
+    taxon labels, so an archive asks for the same few thousand names once per
+    tree."""
     if name and any(c in _QUOTE_CHARS for c in name):
         return "'" + name.replace("'", "''") + "'"
     return name
@@ -659,48 +665,82 @@ def _parse_newick(newick: str) -> HifukuTree:
 # ---------------------------------------------------------------------------
 # Newick writer (iterative, avoids Python recursion limits)
 
+#: The kinds of event in the order a tree is written.
+_WRITE_LEAF, _WRITE_OPEN, _WRITE_COMMA, _WRITE_CLOSE = 0, 1, 2, 3
+
+
+@njit(cache=True)
+def _newick_events(left_child, right_child, root):
+    """The order in which a tree is written, as ``(node, kind)`` arrays.
+
+    A leaf writes its label and length.  An internal node writes an open
+    bracket, then a comma between its children, then a close bracket with its
+    own label and length.  The walk follows the child links from the root, left
+    child first, so the order depends on the topology and on nothing else.  A
+    node with no left child is a leaf.
+
+    A leaf gives one event and an internal node gives three, so three events per
+    node is a bound.  The stack holds at most one entry per level of the tree.
+    """
+    n_nodes = left_child.shape[0]
+    node = np.empty(3 * n_nodes, np.int32)
+    kind = np.empty(3 * n_nodes, np.int8)
+    stack_node = np.empty(n_nodes, np.int64)
+    stack_state = np.empty(n_nodes, np.int8)
+    stack_node[0], stack_state[0] = root, 0
+    top = 1
+    k = 0
+    while top > 0:
+        v = stack_node[top - 1]
+        state = stack_state[top - 1]
+        if left_child[v] == -1:
+            top -= 1
+            node[k], kind[k] = v, _WRITE_LEAF
+        elif state == 0:
+            node[k], kind[k] = v, _WRITE_OPEN
+            stack_state[top - 1] = 1
+            stack_node[top], stack_state[top] = left_child[v], 0
+            top += 1
+        elif state == 1:
+            node[k], kind[k] = v, _WRITE_COMMA
+            stack_state[top - 1] = 2
+            stack_node[top], stack_state[top] = right_child[v], 0
+            top += 1
+        else:
+            top -= 1
+            node[k], kind[k] = v, _WRITE_CLOSE
+        k += 1
+    return node[:k], kind[:k]
+
+
 def _arrays_to_newick(tree: HifukuTree) -> str:
     """
     Serialize a HifukuTree to a Newick string (no trailing semicolon).
 
-    Uses an explicit stack with a state counter so Python's recursion
-    limit is not a constraint.
+    The order of the text comes from the compiled walk in
+    :func:`_newick_events`.  The text is assembled in Python, because each
+    length is formatted with Python's ``.17g`` float formatting and a result
+    digest hashes the exact characters.  A length that is not finite, such as
+    the root's, is left out.
     """
+    node, kind = _newick_events(
+        np.ascontiguousarray(tree.left_child, dtype=np.int32),
+        np.ascontiguousarray(tree.right_child, dtype=np.int32),
+        int(tree.root))
+    names = tree.names
+    lengths = [f":{x:.17g}" if math.isfinite(x) else ""
+               for x in np.asarray(tree.edge_len, dtype=np.float64).tolist()]
     result: list[str] = []
-    # stack entries: (node_idx, n_children_emitted)
-    stack: list[tuple[int, int]] = [(tree.root, 0)]
-
-    while stack:
-        node, emitted = stack[-1]
-        lc = int(tree.left_child[node])
-        is_leaf = (lc == -1)
-
-        if is_leaf:
-            stack.pop()
-            name = _quote_label(tree.names[node])
-            el = tree.edge_len[node]
-            result.append(f"{name}:{el:.17g}" if math.isfinite(el) else name)
-
-        elif emitted == 0:
-            result.append("(")
-            stack[-1] = (node, 1)
-            stack.append((lc, 0))
-
-        elif emitted == 1:
-            result.append(",")
-            stack[-1] = (node, 2)
-            stack.append((int(tree.right_child[node]), 0))
-
+    append = result.append
+    for v, k in zip(node.tolist(), kind.tolist()):
+        if k == _WRITE_LEAF:
+            append(_quote_label(names[v]) + lengths[v])
+        elif k == _WRITE_OPEN:
+            append("(")
+        elif k == _WRITE_COMMA:
+            append(",")
         else:
-            stack.pop()
-            result.append(")")
-            name = _quote_label(tree.names[node])
-            el = tree.edge_len[node]
-            if name:
-                result.append(name)
-            if math.isfinite(el):
-                result.append(f":{el:.17g}")
-
+            append(")" + _quote_label(names[v]) + lengths[v])
     return "".join(result)
 
 
