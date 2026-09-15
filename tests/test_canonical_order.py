@@ -164,6 +164,57 @@ class TestNodeNumberingSurvivesBeingWrittenDown:
         for a, b in zip(self._arrays(was), self._arrays(is_)):
             assert np.array_equal(a, b) if isinstance(a, np.ndarray) else a == b
 
+    def test_renumber_moves_every_node_and_every_pointer_to_it(self, framework):
+        """Node ``old`` lands at ``new_of[old]``, and so does every link to it.
+
+        The permutation shuffles the leaves among themselves and the non-root
+        internal nodes among themselves, which is the freedom the layout leaves.
+        """
+        from hifuku.tree_io import renumber
+
+        tree, _order = self._walked(framework)
+        n_leaves, n_nodes = tree.n_leaves, tree.n_nodes
+        rng = np.random.default_rng(1)
+        new_of = np.arange(n_nodes)
+        new_of[:n_leaves] = rng.permutation(n_leaves)
+        new_of[n_leaves:n_nodes - 1] = (
+            n_leaves + rng.permutation(n_nodes - 1 - n_leaves))
+        out = renumber(tree, new_of)
+
+        def moved(v):
+            return -1 if v < 0 else int(new_of[v])
+
+        assert out.parent.dtype == np.int32
+        assert out.edge_len.dtype == np.float64
+        assert out.root == int(new_of[tree.root])
+        for old in range(n_nodes):
+            new = int(new_of[old])
+            assert out.parent[new] == moved(tree.parent[old])
+            assert out.left_child[new] == moved(tree.left_child[old])
+            assert out.right_child[new] == moved(tree.right_child[old])
+            assert out.names[new] == tree.names[old]
+            assert out.global_leaf_indices[new] == tree.global_leaf_indices[old]
+            was, is_ = tree.edge_len[old], out.edge_len[new]
+            assert (np.isnan(was) and np.isnan(is_)) or was == is_
+
+    def test_node_order_lists_each_non_root_internal_node_after_its_children(
+            self, framework):
+        """The Felsenstein traversal order: left subtree, right subtree, node."""
+        tree, _order = self._walked(framework)
+        expected = []
+
+        def visit(v):
+            for child in (tree.left_child[v], tree.right_child[v]):
+                if child >= tree.n_leaves:
+                    visit(child)
+            if v != tree.root:
+                expected.append(int(v))
+
+        visit(tree.root)
+        order = tree.compute_node_order()
+        assert order.dtype == np.int32
+        assert list(order) == expected
+
     def test_canonical_form_is_reached_in_one_step(self, framework):
         """Applying it twice changes nothing, so it is a form and not a shuffle."""
         from hifuku.tree_io import canonical

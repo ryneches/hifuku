@@ -224,22 +224,10 @@ class HifukuTree:
             int32, shape (n_nodes - n_leaves - 1,). Non-root internal nodes
             in DFS post-order.
         """
-        result: list[int] = []
-        stack: list[tuple[int, bool]] = [(self.root, False)]
-        while stack:
-            nd, ready = stack.pop()
-            if ready:
-                if nd != self.root:
-                    result.append(nd)
-            else:
-                lc = int(self.left_child[nd])
-                rc = int(self.right_child[nd])
-                stack.append((nd, True))
-                if rc >= self.n_leaves:
-                    stack.append((rc, False))
-                if lc >= self.n_leaves:
-                    stack.append((lc, False))
-        return np.array(result, dtype=np.int32)
+        return _post_order(
+            np.ascontiguousarray(self.left_child, dtype=np.int32),
+            np.ascontiguousarray(self.right_child, dtype=np.int32),
+            int(self.root), int(self.n_leaves), int(self.n_nodes))
 
     @property
     def leaf_labels(self) -> list[str]:
@@ -892,6 +880,66 @@ def _canonical_permutation(left_child, right_child, root, n_leaves, n_nodes):
     return new_of
 
 
+@njit(cache=True)
+def _post_order(left_child, right_child, root, n_leaves, n_nodes):
+    """The non-root internal nodes in left-first post-order.
+
+    The traversal uses an explicit stack, so a deep tree cannot reach a
+    recursion limit.  A node is on the stack at most once at a time, so the
+    stack never holds more entries than the tree has nodes.  This function is
+    compiled because a survey calls it once for each tree that it builds or
+    renumbers.
+    """
+    out = np.empty(max(n_nodes - n_leaves - 1, 0), np.int32)
+    stack_node = np.empty(max(n_nodes, 1), np.int64)
+    stack_done = np.empty(max(n_nodes, 1), np.uint8)
+    stack_node[0], stack_done[0] = root, 0
+    top = 1
+    k = 0
+    while top > 0:
+        top -= 1
+        node, done = stack_node[top], stack_done[top]
+        if done:
+            if node != root:
+                out[k] = node
+                k += 1
+            continue
+        stack_node[top], stack_done[top] = node, 1
+        top += 1
+        # Right is pushed first, so left is popped first.
+        if right_child[node] >= n_leaves:
+            stack_node[top], stack_done[top] = right_child[node], 0
+            top += 1
+        if left_child[node] >= n_leaves:
+            stack_node[top], stack_done[top] = left_child[node], 0
+            top += 1
+    return out[:k]
+
+
+@njit(cache=True)
+def _renumber_links(parent, left_child, right_child, edge_len, new_of):
+    """The four node arrays with node ``old`` moved to ``new_of[old]``.
+
+    Each link names a node, so each link is renamed through ``new_of`` as it
+    moves.  A link of -1 names no node and stays -1.
+    """
+    n_nodes = parent.shape[0]
+    p = np.full(n_nodes, -1, np.int32)
+    lc = np.full(n_nodes, -1, np.int32)
+    rc = np.full(n_nodes, -1, np.int32)
+    edge = np.empty(n_nodes, np.float64)
+    for old in range(n_nodes):
+        new = new_of[old]
+        if parent[old] >= 0:
+            p[new] = new_of[parent[old]]
+        if left_child[old] >= 0:
+            lc[new] = new_of[left_child[old]]
+        if right_child[old] >= 0:
+            rc[new] = new_of[right_child[old]]
+        edge[new] = edge_len[old]
+    return p, lc, rc, edge
+
+
 def renumber(tree, new_of):
     """The same tree with node ``old`` moved to index ``new_of[old]``.
 
@@ -900,29 +948,23 @@ def renumber(tree, new_of):
     integer names which node.
     """
     n_nodes = tree.n_nodes
-    parent = np.full(n_nodes, -1, dtype=np.int32)
-    lc = np.full(n_nodes, -1, dtype=np.int32)
-    rc = np.full(n_nodes, -1, dtype=np.int32)
-    edge = np.empty(n_nodes, dtype=np.float64)
-    names = [""] * n_nodes
-    for old in range(n_nodes):
-        new = int(new_of[old])
-        p = int(tree.parent[old])
-        parent[new] = int(new_of[p]) if p >= 0 else -1
-        cl = int(tree.left_child[old])
-        lc[new] = int(new_of[cl]) if cl >= 0 else -1
-        cr = int(tree.right_child[old])
-        rc[new] = int(new_of[cr]) if cr >= 0 else -1
-        edge[new] = float(tree.edge_len[old])
-        names[new] = tree.names[old]
+    new_of = np.ascontiguousarray(new_of, dtype=np.int64)
+    parent, lc, rc, edge = _renumber_links(
+        np.ascontiguousarray(tree.parent, dtype=np.int32),
+        np.ascontiguousarray(tree.left_child, dtype=np.int32),
+        np.ascontiguousarray(tree.right_child, dtype=np.int32),
+        np.ascontiguousarray(tree.edge_len, dtype=np.float64),
+        new_of)
+    old_of = np.empty(n_nodes, dtype=np.int64)
+    old_of[new_of] = np.arange(n_nodes)
+    names = [tree.names[old] for old in old_of]
     out = HifukuTree(parent=parent, left_child=lc, right_child=rc,
                      edge_len=edge, names=names, n_nodes=n_nodes,
                      n_leaves=tree.n_leaves, root=int(new_of[tree.root]))
-    glidx = np.asarray(tree.global_leaf_indices)
+    glidx = tree.global_leaf_indices
     if glidx is not None and len(glidx) == n_nodes:
         moved = np.full(n_nodes, -1, dtype=np.int32)
-        for old in range(n_nodes):
-            moved[int(new_of[old])] = glidx[old]
+        moved[new_of] = np.asarray(glidx)
         out.global_leaf_indices = moved
     out.node_order = out.compute_node_order()
     return out
