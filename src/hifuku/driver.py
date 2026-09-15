@@ -288,13 +288,11 @@ def run_survey(backend, ctx, params, *, monitor=None, task=None,
         the halt window continue across the break, so a resumed run reports one
         survey rather than two.
 
-        On the host engine a resumed survey reaches the elites an unbroken one
-        of the same length reaches.  On the device engine it does not, and is a
-        continuation rather than a replay: the device walks a pool of packed
-        trees whose node numbering its moves leave arbitrary, that numbering
-        never leaves the device, and a resume can only restore what was stored.
-        Both engines are reproducible, and on both a snapshot read back from a
-        file carries the survey to the same place the snapshot in hand does.
+        On both engines a resumed survey reaches the elites that an unbroken
+        survey of the same total length reaches.  This is true for a snapshot
+        in hand and for a snapshot read back from a file.  Both engines hold
+        every tree they walk from in canonical form, so a restored archive has
+        the numbering of the archive in the unbroken run.
 
     Raises
     ------

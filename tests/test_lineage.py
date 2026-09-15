@@ -219,12 +219,12 @@ class TestAResumeReachesTheSamePlaceByEveryRoute:
     file, read back, and carried on.  A survey that gives three answers to that
     is a survey whose result depends on when somebody interrupted it.
 
-    This holds on the host engine, whose archive is the state its walk reads: a
-    pass draws a parent out of the archive, so filling the archive in canonical
-    form puts an unbroken run on the same trees a resumed one finds.  The device
-    engine walks a pool of its own and reaches the same place by its two resume
-    routes but not by the third.  See
-    :class:`TestOnTheDeviceAResumeContinuesRatherThanReplays`.
+    This holds on the host engine because its archive is the state its walk
+    reads: a pass draws a parent out of the archive, so filling the archive in
+    canonical form puts an unbroken run on the same trees a resumed one finds.
+    The device engine walks a pool of its own, and holds the same three routes
+    to one answer by writing that pool in canonical form.  See
+    :class:`TestOnTheDeviceAResumeReachesTheSamePlaceByEveryRoute`.
     """
 
     @pytest.fixture
@@ -302,96 +302,93 @@ cuda_required = pytest.mark.skipif(not _CUDA_OK, reason="CUDA required")
 
 
 @cuda_required
-class TestOnTheDeviceAResumeContinuesRatherThanReplays:
-    """What carrying a survey on gives on the device, and what it does not.
-
-    The host engine's archive is the state its walk reads: a pass draws a parent
-    out of it and moves that tree.  So putting an archive into canonical form as
-    it is filled puts the trees an unbroken host run walks from into canonical
-    form too, and a host resume replays an unbroken host run exactly.  The
-    tests above cover that.
+class TestOnTheDeviceAResumeReachesTheSamePlaceByEveryRoute:
+    """The three routes of the host test, on the device engine.
 
     The device keeps its own pool of packed trees and mirrors it into a host
-    archive only when the survey finishes.  A walk rewires nodes in the pool and
-    never renumbers them, because renumbering after every move would cost a
-    traversal per move, and that numbering never leaves the device.  A resume
-    can only restore what was stored, which is canonical, so a continued device
-    survey walks from trees numbered as the file holds them rather than as the
-    pool had them.
+    archive only when the survey finishes.  A walk rewires nodes and never
+    renumbers them, and a walk picks a node by drawing an index, so a tree
+    numbered two ways walks two ways.  A resume can only restore the canonical
+    numbering a file holds.  The kernel therefore writes every candidate in
+    canonical form, and the pool an unbroken run walks from is numbered as the
+    pool a resumed run rebuilds.
 
-    It is therefore a continuation and not a replay.  It draws its parents from
-    the archive the earlier leg found, with the random state that leg ended on,
-    which is a survey of the same landscape carried on from the same place.
-    What these tests hold it to is that it is reproducible: one snapshot gives
-    one answer, and reading the snapshot back from a file changes nothing.
+    Four taxa leave almost no room for two numberings of one tree to differ, so
+    this runs on the eight-taxon synthetic set.  There, a pool in the numbering
+    a walk leaves made a resumed survey find 34 niches where an unbroken one
+    found 32.
     """
 
-    @pytest.fixture
-    def device_legs(self, synthetic_spec, framework, tmp_path):
+    @pytest.fixture(scope="class")
+    def three_ways(self, tmp_path_factory):
         from dataclasses import replace
+        from pathlib import Path
 
         from hifuku.batch import Batch, WorkSpec
-        from hifuku.driver import run_survey
-        from hifuku.survey_io import SurveyRun
+        from hifuku.driver import _resolve_cell, run_survey
+        from hifuku.framework import Framework, FrameworkSpec
+        from hifuku.survey_io import Run, Survey, SurveyRecord, SurveyRun
 
-        batch = Batch(framework=synthetic_spec, label="leg",
-                      work=[WorkSpec(chart=0, genes=["gA"])],
-                      params=dict(cell=0.05, seed=0, force_full_run=True,
-                                  logl_margin=50.0))
+        data = Path(__file__).resolve().parents[1] / "datasets" / "synthetic_2d"
+        genes = ("geneA", "geneB", "geneC")
+        spec = FrameworkSpec(
+            alignments={g: str(data / f"{g}.fasta") for g in genes},
+            charts=[genes], model="auto", min_occupancy=0.0)
+        framework = Framework.build(spec)
+        batch = Batch(framework=spec, label="leg",
+                      work=[WorkSpec(chart=0, genes=["geneB"])],
+                      params=dict(seed=0, force_full_run=True, logl_margin=50.0,
+                                  n_walkers=32, walk_steps=8))
         run = SurveyRun.prepare(batch, framework, device="cuda")
         ctx = run.context(run.tasks[0])
-        # The device sizes its own walker count and cadence against the memory
-        # it holds, so the shape is not decided until the engine has fitted it.
-        from hifuku.driver import _resolve_cell
-        base = run.backend.fit(ctx, _resolve_cell(ctx, run.params))
+        backend = run.backend
         # Whole checkpoints, so a leg is a round number of them.
+        base = backend.fit(ctx, _resolve_cell(ctx, run.params))
         step = base.passes_per_checkpoint * base.variations_per_pass
-        half = replace(base, n_iters=2 * step)
-        first = run_survey(run.backend, ctx, half, monitor=False)
-        return run, ctx, half, first, framework, tmp_path
+        half = replace(base, n_iters=20 * step)
 
-    @staticmethod
-    def _answer(result):
-        return (set(result.archive.keys),
-                round(float(result.archive.best_logL()), 6))
-
-    def test_the_device_survey_found_something_to_carry_on(self, device_legs):
-        first = device_legs[3]
-        assert first.archive.n_filled > 1
-
-    def test_one_snapshot_gives_one_answer(self, device_legs):
-        from hifuku.driver import run_survey
-
-        run, ctx, half, first, _fw, _tmp = device_legs
-        once = run_survey(run.backend, ctx, half, monitor=False,
-                          resume=first.snapshot)
-        again = run_survey(run.backend, ctx, half, monitor=False,
-                           resume=first.snapshot)
-        assert self._answer(once) == self._answer(again)
-
-    def test_the_file_changes_nothing_about_where_it_goes(self, device_legs):
-        """The case the host engine also holds: a snapshot survives storage.
-
-        A device archive is written as newick like any other, so this is what
-        says the renumbering on the way back out recovers what was put in.
-        """
-        from hifuku.driver import run_survey
-        from hifuku.survey_io import Run, Survey, SurveyRecord
-
-        run, ctx, half, first, framework, tmp = device_legs
-        in_memory = run_survey(run.backend, ctx, half, monitor=False,
+        whole = run_survey(backend, ctx, replace(base, n_iters=40 * step),
+                           monitor=False)
+        first = run_survey(backend, ctx, half, monitor=False)
+        in_memory = run_survey(backend, ctx, half, monitor=False,
                                resume=first.snapshot)
 
-        rec = SurveyRecord(gene="gA", archive=first.archive, chart=0,
-                           history=first.history, model="lg",
+        rec = SurveyRecord(gene="geneB", archive=first.archive, chart=0,
+                           history=first.history, model=framework.model,
                            n_walkers=int(first.params.n_walkers),
                            checkpoint_every=int(first.params.checkpoint_every),
                            device="cuda", snapshot=first.snapshot)
         rec.stamp_result()
-        path = tmp / "device-leg.h5"
+        path = tmp_path_factory.mktemp("device") / "leg.h5"
         Survey(framework=framework,
                runs=[Run(label="leg", surveys=[rec])]).save(path)
         from_disk = run_survey(
-            run.backend, ctx, half, monitor=False,
+            backend, ctx, half, monitor=False,
             resume=Survey.load(path).runs[0].surveys[0].snapshot)
-        assert self._answer(from_disk) == self._answer(in_memory)
+        return whole, in_memory, from_disk
+
+    def test_the_survey_actually_found_something(self, three_ways):
+        whole, _, _ = three_ways
+        assert whole.archive.n_filled > 1
+
+    def test_carrying_on_in_memory_lands_where_never_stopping_does(
+            self, three_ways):
+        whole, in_memory, _ = three_ways
+        assert set(in_memory.archive.keys) == set(whole.archive.keys)
+
+    def test_carrying_on_from_a_file_lands_there_too(self, three_ways):
+        whole, _, from_disk = three_ways
+        assert set(from_disk.archive.keys) == set(whole.archive.keys)
+
+    def test_every_route_agrees_on_every_elite(self, three_ways):
+        whole, in_memory, from_disk = three_ways
+        for key in whole.archive.keys:
+            assert in_memory.archive.elites[key].logL == \
+                whole.archive.elites[key].logL
+            assert from_disk.archive.elites[key].logL == \
+                whole.archive.elites[key].logL
+
+    def test_every_route_agrees_on_the_history(self, three_ways):
+        whole, in_memory, from_disk = three_ways
+        assert np.allclose(in_memory.history, whole.history, equal_nan=True)
+        assert np.allclose(from_disk.history, whole.history, equal_nan=True)

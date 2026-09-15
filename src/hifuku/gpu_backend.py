@@ -454,7 +454,7 @@ class CudaBackend:
         seeded: the anchors fix the chart's coordinates and are not candidates
         on it, so neither engine places them.
         """
-        from hifuku.gpu_walk import flatten_host
+        from hifuku.gpu_walk import canonical_flat, flatten_host
 
         ctx, params = handle.ctx, handle.params
         n_off, n_side, _grid_lo, sink = handle.grid
@@ -478,9 +478,12 @@ class CudaBackend:
                 continue          # outside the allocation; extreme, so skip
             niches.append(ci * n_side + cj)
             fits.append(float(log_likelihood(tree, ctx.alignment, ctx.model)))
-            states.append(flatten_host(
+            # The chains number a seed as they built it.  The pool holds every
+            # tree in canonical form, so the seed is renumbered before it goes in.
+            states.append(canonical_flat(flatten_host(
                 host["parent"][mi], host["lc"][mi], host["rc"][mi],
-                host["edge"][mi], chains.n_nodes))
+                host["edge"][mi], chains.n_nodes),
+                chains.n_nodes, chains.n_leaves))
         if not niches:
             raise ValueError("no seed tree landed on the device allocation")
         place_candidates(
@@ -616,7 +619,7 @@ class CudaBackend:
                     ct.d_leaf_value_1, ct.d_leaf_value_2, ct.d_leaf_value_3,
                     ct.partials, ct.P_mat, ct.scratch, ct.scratch_log_scale,
                     ct.leaf_global_idx, ct.clade_value, ct.run_len,
-                    ct.graft_below, ct.dfs_nd, ct.dfs_ph,
+                    ct.graft_below, ct.dfs_nd, ct.dfs_ph, ct.canon_of,
                     da["model_U"], da["model_eigvals"], da["model_inv_sqrt_pi"],
                     da["model_sqrt_pi"], da["freqs"], da["weights"],
                     da["A_inv"], da["Mbary_inv"], da["rhs_off"], da["P3"],
@@ -795,12 +798,9 @@ class CudaBackend:
             ci, cj = int(flat) // n_side, int(flat) % n_side
             if ci in (0, n_side - 1) or cj in (0, n_side - 1):
                 at_edge = True
-            # Canonical, because a walk rewires nodes in place and never
-            # renumbers them: the device state carries whatever numbering its
-            # moves produced.  An archive about to be written to a file or
-            # continued needs one numbering that follows from the tree.  The
-            # leaves are already in the shared order the device writes every
-            # elite in, so this settles the internal nodes.
+            # The kernel writes every elite in canonical form, and the archive
+            # puts every tree it places into that form.  The second pass
+            # changes nothing here, and it keeps one route into the archive.
             tree = _tree_from_state(row, handle.canon,
                                     handle.chains.n_nodes,
                                     handle.chains.n_leaves, ctx.taxon_table,

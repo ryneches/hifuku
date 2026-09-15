@@ -1448,6 +1448,11 @@ class ChainTrees2D:
     # never stacks more entries than it holds nodes.
     dfs_nd: object              # int32   (M, n_nodes)
     dfs_ph: object              # int32   (M, n_nodes)
+    # The canonical index of each node, one row per walker, which the kernel
+    # writes a candidate under.  A leaf keeps its index, so the leaf entries
+    # are the identity and never change.  An internal node takes its position
+    # in the post-order, which the kernel reads from ``node_order`` each step.
+    canon_of: object            # int32   (M, n_nodes)
 
     n_states: int = 0
     n_patterns: int = 0
@@ -1717,5 +1722,7 @@ def init_chain_trees_2d(
         graft_below=cuda.to_device(np.zeros((M, n_nodes), dtype=np.int32)),
         dfs_nd=cuda.to_device(np.zeros((M, n_nodes), dtype=np.int32)),
         dfs_ph=cuda.to_device(np.zeros((M, n_nodes), dtype=np.int32)),
+        canon_of=cuda.to_device(
+            np.tile(np.arange(n_nodes, dtype=np.int32), (M, 1))),
         **fels_kwargs,
     )

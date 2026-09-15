@@ -94,6 +94,30 @@ def flatten_host(parent, left_child, right_child, edge_len,
     return out
 
 
+def canonical_flat(state, n_nodes: int, n_leaves: int) -> np.ndarray:
+    """Return a flat state renumbered into canonical form.
+
+    This is the form of :func:`hifuku.tree_io.canonical`, for a tree whose
+    leaves are already in the shared leaf order.  The kernel writes every
+    candidate in this form.  A tree that enters the pool by another route, such
+    as a seed, goes through this function, so every tree in the pool has one
+    numbering.
+    """
+    from hifuku.tree_io import _canonical_permutation
+
+    parent = np.rint(state[0 * n_nodes:1 * n_nodes]).astype(np.int64)
+    lc = np.rint(state[1 * n_nodes:2 * n_nodes]).astype(np.int64)
+    rc = np.rint(state[2 * n_nodes:3 * n_nodes]).astype(np.int64)
+    root = int(np.flatnonzero(parent < 0)[0])
+    new_of = _canonical_permutation(lc, rc, root, n_leaves, n_nodes)
+    out = np.empty_like(state)
+    for block, links in enumerate((parent, lc, rc)):
+        out[block * n_nodes + new_of] = np.where(
+            links >= 0, new_of[np.maximum(links, 0)], -1)
+    out[3 * n_nodes + new_of] = state[3 * n_nodes:4 * n_nodes]
+    return out
+
+
 @cuda.jit(device=True, inline=True)
 def _f2i(x):
     """Round an exactly-stored integer float to int32 (handles the -1 sentinel)."""
@@ -381,18 +405,38 @@ def _compile_kernels(n_states: int):
 
     @cuda.jit(device=True)
     def _write_flat(ti, n_threads, cand, m, out_state,
-                    parent, left_child, right_child, edge_len, n_nodes):
-        """Flatten chain ``m`` into candidate row ``cand`` of ``out_state``,
-        across the block.
+                    parent, left_child, right_child, edge_len, canon_of,
+                    n_nodes):
+        """Flatten chain ``m`` into candidate row ``cand`` of ``out_state`` in
+        canonical form, across the block.
 
-        Each node holds four numbers, and the nodes are independent, so each
-        thread takes a stride of them.
+        Node ``k`` is written at ``canon_of[m, k]``, and every node it points to
+        is renamed the same way.  A walk leaves its nodes wherever its moves put
+        them.  A stored archive holds canonical numbering, so a pool written in
+        the walk's numbering would make a resumed survey walk other indices
+        than an unbroken one.  See :func:`hifuku.tree_io.canonical`.
+
+        Each node holds four numbers, and ``canon_of`` is a permutation, so
+        each thread takes a stride of nodes and no two threads write one slot.
         """
         for k in range(ti, n_nodes, n_threads):
-            out_state[cand, 0 * n_nodes + k] = numba.float32(parent[m, k])
-            out_state[cand, 1 * n_nodes + k] = numba.float32(left_child[m, k])
-            out_state[cand, 2 * n_nodes + k] = numba.float32(right_child[m, k])
-            out_state[cand, 3 * n_nodes + k] = edge_len[m, k]
+            c = canon_of[m, k]
+            p = parent[m, k]
+            lc = left_child[m, k]
+            rc = right_child[m, k]
+            if p >= 0:
+                out_state[cand, 0 * n_nodes + c] = numba.float32(canon_of[m, p])
+            else:
+                out_state[cand, 0 * n_nodes + c] = numba.float32(-1.0)
+            if lc >= 0:
+                out_state[cand, 1 * n_nodes + c] = numba.float32(canon_of[m, lc])
+            else:
+                out_state[cand, 1 * n_nodes + c] = numba.float32(-1.0)
+            if rc >= 0:
+                out_state[cand, 2 * n_nodes + c] = numba.float32(canon_of[m, rc])
+            else:
+                out_state[cand, 2 * n_nodes + c] = numba.float32(-1.0)
+            out_state[cand, 3 * n_nodes + c] = edge_len[m, k]
 
     @cuda.jit(max_registers=_WALK_MAX_REGISTERS)
     def walk_kernel(
@@ -406,6 +450,7 @@ def _compile_kernels(n_states: int):
         d_leaf_value_1, d_leaf_value_2, d_leaf_value_3,
         partials, P_mat, scratch, scratch_log_scale,
         leaf_global_idx, clade_value, run_len, graft_below, dfs_nd, dfs_ph,
+        canon_of,
         model_U, model_eigvals, model_inv_sqrt_pi, model_sqrt_pi, freqs, weights,
         d_A_inv, d_Mbary_inv, d_rhs_off, d_P3,
         C1_ref, C2_ref, C3_ref,
@@ -674,6 +719,13 @@ def _compile_kernels(n_states: int):
                 s_red //= numba.int32(2)
             if ti == 0:
                 sh[0] = shmem[0]
+            # The canonical index of each internal node is its row in the
+            # post-order, which this step's move left current.  The rows name
+            # distinct nodes, so the block fills them in strides.  The fill
+            # shares this region with the reduction, so it adds no barrier.
+            for ii in range(ti, n_internal, n_threads):
+                canon_of[m, node_order[m, ii, 0]] = (
+                    numba.int32(n_leaves) + numba.int32(ii))
             cuda.syncthreads()
 
             # Every thread reaches the same candidate row, so the flat write
@@ -691,7 +743,7 @@ def _compile_kernels(n_states: int):
                     out_fit[cand] = numba.float32(sh[0])
             _write_flat(
                 ti, n_threads, cand, m, out_state,
-                parent, left_child, right_child, edge_len,
+                parent, left_child, right_child, edge_len, canon_of,
                 numba.int32(n_nodes),
             )
             cuda.syncthreads()

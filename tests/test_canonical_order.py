@@ -191,3 +191,21 @@ class TestNodeNumberingSurvivesBeingWrittenDown:
         finite = lambda t: np.sort(np.asarray(t.edge_len)[
             np.isfinite(np.asarray(t.edge_len))])
         assert np.array_equal(finite(tree), finite(out))
+
+    def test_internal_nodes_are_numbered_as_a_left_first_post_order_visits(
+            self, framework):
+        """Internal node ``n_leaves + i`` is the ``i``-th node the traversal reaches.
+
+        The device writes an elite in canonical form by reading the post-order
+        it already keeps for the tree it walks, and that post-order visits the
+        left child first.  The host form and the device form are one form only
+        if the host also visits the left child first.  The root has two internal
+        children here, so the two directions give different numberings.
+        """
+        from hifuku.tree_io import canonical, read_tree
+
+        tree = read_tree("((t0:0.1,t1:0.2):0.3,(t2:0.4,t3:0.5):0.6);",
+                         framework.taxon_table, from_string=True)
+        out = canonical(tree, ["t0", "t1", "t2", "t3"])
+        assert np.array_equal(out.compute_node_order(),
+                              np.arange(out.n_leaves, out.n_nodes - 1))

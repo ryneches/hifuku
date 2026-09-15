@@ -859,6 +859,11 @@ def _canonical_permutation(left_child, right_child, root, n_leaves, n_nodes):
     takes the last index.  The walk follows the child pointers, so the answer is
     a function of the topology and of nothing else.
 
+    The traversal visits the left child first.  That is the order of
+    ``HifukuTree.compute_node_order`` and of the post-order the device keeps for
+    each walker, and the device writes every elite numbered by that post-order.
+    The host form and the device form are therefore one form.
+
     Compiled because it runs once per elite when an archive is finalized, and an
     archive holds as many elites as the survey found.
     """
@@ -878,7 +883,8 @@ def _canonical_permutation(left_child, right_child, root, n_leaves, n_nodes):
             continue
         stack_node[top], stack_done[top] = node, 1
         top += 1
-        for child in (left_child[node], right_child[node]):
+        # Right is pushed first, so left is popped first.
+        for child in (right_child[node], left_child[node]):
             if child >= n_leaves:
                 stack_node[top], stack_done[top] = child, 0
                 top += 1

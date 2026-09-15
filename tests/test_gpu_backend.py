@@ -418,3 +418,36 @@ def test_a_short_leg_resumed_from_a_long_one_keeps_every_elite(ctx):
     assert long_leg.archive.n_filled > 2 * 256
     assert short_leg.archive.n_dropped == 0
     assert set(long_leg.archive.keys) <= set(short_leg.archive.keys)
+
+
+def test_every_tree_in_the_device_pool_is_in_canonical_form(ctx):
+    """The pool holds each elite under the numbering a stored archive gives it.
+
+    A walk rewires nodes in place and never renumbers them.  A resume places
+    trees read back from storage, which are canonical.  If the pool held the
+    numbering a walk left, a resumed survey would walk other node indices than
+    an unbroken one and the two would diverge.  The seeds and every candidate
+    the kernel writes must both arrive in canonical form.
+    """
+    from hifuku.gpu_walk import _tree_from_state, flatten_host
+    from hifuku.tree_io import canonical
+
+    b = _backend()
+    h = b.prepare(ctx, _params(walk_steps=4))
+    b.seed(h)
+    b.sync()
+    b.submit_batch(h, b.read_keys(h, 0), 16 * 64 * 4, float("-inf"))
+    b.sync()
+
+    n_nodes, n_leaves = h.chains.n_nodes, h.chains.n_leaves
+    slots, _niches, _fits = b._occupied(h)
+    rows = h.archive_dev["state"].copy_to_host()[slots]
+    assert len(rows) > 1
+    for row in rows:
+        tree = _tree_from_state(row, h.canon, n_nodes, n_leaves,
+                                ctx.taxon_table)
+        form = canonical(tree, h.canon)
+        want = flatten_host(form.parent, form.left_child, form.right_child,
+                            form.edge_len, n_nodes)
+        # The root carries no edge, so its length slot is left out.
+        assert np.array_equal(row[:4 * n_nodes - 1], want[:4 * n_nodes - 1])
