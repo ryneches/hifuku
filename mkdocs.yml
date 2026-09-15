@@ -107,6 +107,8 @@ nav:
       - Bayesian Optimization (Shahriari et al. 2016): theory/literature/shahriari2016bayesopt.md
     - Random Number Generation:
       - Generators, Draws and Testing (Blackman & Vigna 2021; Goualard 2022; L'Ecuyer & Simard 2007): theory/literature/random-number-generation.md
+    - Numerical Methods:
+      - Rounding Error (Higham 2002): theory/literature/hingham2002.md
     - Coevolution and Cophylogeny:
       - Coevolution (Hafner & Nadler 1988): theory/literature/hafner1988coevolution.md
       - Cospeciation (Hafner et al. 1994): theory/literature/hafner1994cospeciating.md
