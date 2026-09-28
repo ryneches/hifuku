@@ -216,8 +216,7 @@ class ArchiveParams:
 
         The two topological moves are what carry a walk across the chart, since
         the niche side is set to the step one interchange makes.  The defaults
-        are measured rather than assumed, and the measurement is written up in
-        ``notebooks/move_mix.py``.
+        are not measured.  No measurement of the move mix is current.
     logl_margin : float, optional
         Relative log-likelihood gate as a fixed number of nats below the best
         tree found.  None leaves the gate to ``logl_margin_coeff``.
