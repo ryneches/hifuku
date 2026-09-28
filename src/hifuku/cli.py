@@ -263,7 +263,11 @@ def _cmd_framework_build(args):
         sys.exit(1)
     survey = Survey(framework=framework, label=args.project or "",
                     description=args.description)
-    survey.save(args.out, device="cpu", author=args.author)
+    try:
+        survey.save(args.out, device="cpu", author=args.author)
+    except (ValueError, OSError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        sys.exit(1)
     print(f"wrote {args.out}: framework {framework.digest()[:12]}, "
           f"{len(framework.charts)} charts, {framework.n_taxa} taxa, no runs.")
     print(f"  built in {framework.wall_seconds:.1f} s; "
@@ -278,7 +282,7 @@ def _cmd_merge(args):
     try:
         merge(args.inputs, args.output, link=args.link, label=args.project,
               description=args.description)
-    except (ValueError, KeyError) as exc:
+    except (ValueError, KeyError, OSError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         sys.exit(1)
 
@@ -335,7 +339,8 @@ def _cmd_survey(args):
             framework = survey.framework
         else:
             framework = Framework.build(spec)
-        run = SurveyRun.prepare(batch, framework, device=device)
+        # The project file is where a batch that resumes finds its parents.
+        run = SurveyRun.prepare(batch, framework, device=device, survey=survey)
     except (ValueError, KeyError, OSError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         sys.exit(1)
@@ -361,7 +366,7 @@ def _cmd_survey(args):
                             label=args.project or "",
                             description=args.description)
             survey.save(args.output, device=device, author=args.author)
-    except ValueError as exc:
+    except (ValueError, OSError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         sys.exit(1)
 
@@ -506,7 +511,11 @@ def _cmd_run(args):
         run.execute(task, monitor=None if args.progress else False)
     survey = Survey(framework=framework, runs=[run.finish(author=args.author)],
                     label=args.project or "", description=args.description)
-    survey.save(args.output, device=device, author=args.author)
+    try:
+        survey.save(args.output, device=device, author=args.author)
+    except (ValueError, OSError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        sys.exit(1)
     n_elites = sum(rec.archive.n_filled for _run, rec in survey.records())
     print(f"wrote {args.output}: {len(run.tasks)} surveys, "
           f"{len(framework.charts)} charts, {n_elites} elites.")

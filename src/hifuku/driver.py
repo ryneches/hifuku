@@ -64,6 +64,11 @@ class ArchiveResult:
     #: Everything a further call needs to carry this survey on.  See
     #: :class:`RunSnapshot`.
     snapshot: "RunSnapshot | None" = None
+    #: The state digest of the snapshot this survey resumed, or empty when it
+    #: seeded.  The driver computes it from the snapshot it was given, so a
+    #: record takes where it started from the engine and not from its caller.
+    #: See :func:`hifuku.seal.archive_state`.
+    start_state: str = ""
 
 
 @dataclass(frozen=True)
@@ -343,7 +348,15 @@ def run_survey(backend, ctx, params, *, monitor=None, task=None,
     n_sites = _site_count(ctx)
 
     n_restored = 0
+    start_state = ""
     if resume is not None:
+        from hifuku.seal import archive_state
+        # Before the engine reads the snapshot, so the digest is of the state
+        # as it was handed over.
+        start_state = archive_state(
+            resume.archive,
+            np.zeros((0, 5)) if resume.history is None else resume.history,
+            resume)
         params = _shape_of(resume, params, backend)
         n_restored = resume.archive.n_filled
     handle = backend.prepare(ctx, params, n_restored=n_restored)
@@ -362,13 +375,16 @@ def run_survey(backend, ctx, params, *, monitor=None, task=None,
         # places them all at once where the run that found them placed them a
         # pass at a time, and the order is what the parent draw indexes into.
         keys = np.asarray(resume.keys)
-        if keys.size != stats.n_keys:
-            warnings.warn(
-                f"the snapshot lists {keys.size} niches and the engine holds "
+        if len(keys) != stats.n_keys:
+            # Not a warning: a survey that continued from part of its snapshot
+            # would record a start state it did not have.
+            backend.finalize(handle)
+            raise ValueError(
+                f"the snapshot lists {len(keys)} niches and the engine holds "
                 f"{stats.n_keys} after restoring it, so some elite did not land "
-                f"on this run's grid.  The survey continues from what did.",
-                RuntimeWarning, stacklevel=2)
-            keys = backend.read_keys(handle, 0)
+                f"on this run's grid.  A continuation starts from the whole "
+                f"state of its parent, so the grid and the extent must be the "
+                f"ones the parent ran with")
     n_copied = stats.n_keys
 
     if resume is None:
@@ -464,4 +480,5 @@ def run_survey(backend, ctx, params, *, monitor=None, task=None,
         halt_iter=halt_iter,
         params=params,
         snapshot=snapshot,
+        start_state=start_state,
     )

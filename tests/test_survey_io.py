@@ -128,7 +128,8 @@ def test_one_question_two_answers_is_visible_in_the_index(tmp_path,
     path = tmp_path / "s.h5"
     two_run_survey.save(path)
     index = Survey.load(path).index()
-    rows = index.filter(pl.col("task_digest") == "a" * 64)
+    question = two_run_survey.runs[0].record("gA").task_digest
+    rows = index.filter(pl.col("task_digest") == question)
     assert rows.height == 2
     assert rows["result_digest"].n_unique() == 2
 
@@ -424,8 +425,7 @@ class TestEachQuantityCarriesItsPrecision:
     PRECISION = {"logL": "float32", "z": "float32", "edge_len": "float32"}
 
     def _saved(self, tmp_path, framework):
-        rec = make_record(framework, "gA")
-        rec.precision = dict(self.PRECISION)
+        rec = make_record(framework, "gA", precision=dict(self.PRECISION))
         path = tmp_path / "s.h5"
         Survey(framework=framework,
                runs=[make_run(framework, "r", [rec])]).save(path)
@@ -445,10 +445,22 @@ class TestEachQuantityCarriesItsPrecision:
                     for name in [k for k in survey.attrs
                                  if k.startswith("precision/")]:
                         del survey.attrs[name]
+                    _strip_seals(survey)
         assert Survey.load(path).runs[0].surveys[0].precision == {}
 
-    def test_this_build_writes_version_ten(self):
-        assert _SCHEMA_VERSION == 10
+    def test_this_build_writes_version_eleven(self):
+        assert _SCHEMA_VERSION == 11
+
+
+#: What a record of a file from before version 11 does not hold.
+_SEALED_ATTRS = ("parent_seal", "task_params", "params", "gpu_params",
+                 "engine", "start_state", "state_digest", "seal")
+
+
+def _strip_seals(survey):
+    """Take out of one stored record what a file before version 11 lacks."""
+    for name in _SEALED_ATTRS:
+        del survey.attrs[name]
 
 
 class TestAFileFromBeforeTheShapeWasRecorded:
@@ -467,6 +479,7 @@ class TestAFileFromBeforeTheShapeWasRecorded:
                 for survey in run["surveys"].values():
                     del survey.attrs["n_walkers"]
                     del survey.attrs["checkpoint_every"]
+                    _strip_seals(survey)
 
     def test_it_still_loads(self, tmp_path, two_run_survey):
         path = tmp_path / "s.h5"
@@ -504,6 +517,7 @@ class TestAFileFromBeforeTheShapeWasRecorded:
                 for survey in run["surveys"].values():
                     del survey.attrs["capacity"]
                     del survey.attrs["n_dropped"]
+                    _strip_seals(survey)
 
     def test_a_version_seven_file_still_loads(self, tmp_path, two_run_survey):
         path = tmp_path / "s.h5"

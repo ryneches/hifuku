@@ -12,11 +12,21 @@ labels are "a" and "bc".  Every digest also mixes in ``DIGEST_SCHEME``, so that
 changing what a digest covers changes every digest rather than leaving old and
 new quietly incomparable.
 
-There are five.  :func:`framework_digest` says whether two surveys share a
+There are eight.  :func:`framework_digest` says whether two surveys share a
 coordinate system, :func:`task_digest` says whether two surveys asked the same
 question, :func:`result_digest` says whether they got the same answer,
 :func:`run_digest` identifies one run, and :func:`cloud_digest` says which
 points an embedding was built over.
+
+The other three seal a survey record as one link of a chain.
+:func:`state_digest` covers the whole state a survey ended in, which is
+everything a continuation reads.  :func:`inputs_digest` covers what the engine
+was given, the state it started from included.  :func:`record_seal` joins the
+seal of the parent record, the inputs and the end state.  A child record names
+the seal of its parent, so a change anywhere upstream changes what the child
+names.  A seal shows that a record is unchanged since it was made and which
+state it started from.  It does not show that the end state follows from the
+inputs.  Only a replay of the survey shows that.
 """
 from __future__ import annotations
 
@@ -42,6 +52,22 @@ def canonical_digest(*parts: bytes) -> str:
 def _f8(array) -> bytes:
     """A float array as little-endian float64 bytes, C order."""
     return np.ascontiguousarray(array, dtype="<f8").tobytes()
+
+
+def _array(array, dtype: str) -> list:
+    """An array as its shape and its bytes in ``dtype``, as two digest parts.
+
+    The shape is a part of its own, so that one sequence of values in two
+    shapes gives two digests.
+    """
+    a = np.ascontiguousarray(array, dtype=dtype)
+    return ["x".join(str(n) for n in a.shape).encode("utf-8"), a.tobytes()]
+
+
+def _json(value) -> bytes:
+    """A mapping as JSON with sorted keys and no spaces."""
+    return json.dumps(value, sort_keys=True, separators=(",", ":")).encode(
+        "utf-8")
 
 
 def framework_digest(*, taxa, alignments, charts, model, metric_w) -> str:
@@ -112,7 +138,7 @@ AB_INITIO = "ab initio"
 
 def task_digest(*, framework_digest: str, anchors, gene, model, metric_w,
                 params, parent: str = AB_INITIO,
-                parent_result: str = "") -> str:
+                parent_seal: str = "") -> str:
     """One gene on one chart, under one set of run parameters, hashed.
 
     The framework digest is the first part, so a task means nothing outside the
@@ -143,12 +169,13 @@ def task_digest(*, framework_digest: str, anchors, gene, model, metric_w,
     parent : str
         The run that holds the illumination this one continues, or
         ``AB_INITIO`` when it starts from nothing.
-    parent_result : str
-        The ``result_digest`` of that illumination, empty for ``AB_INITIO``.
+    parent_seal : str
+        The seal of that illumination's record, empty for ``AB_INITIO``.  See
+        :func:`record_seal`.
 
-        Both enter the hash, because continuing from a given archive is a
+        Both enter the hash, because continuing from a given state is a
         different question than starting fresh, whatever the parameters say, and
-        continuing from a different archive is a different question again.  They
+        continuing from a different state is a different question again.  They
         enter here and not in :func:`result_digest`, which stays a hash of what
         a survey found: two illuminations that land on the same elites are the
         same finding however each of them got there, and that is what makes a
@@ -166,8 +193,8 @@ def task_digest(*, framework_digest: str, anchors, gene, model, metric_w,
     }
     # Left out when there is no parent, so that an ab initio task keeps the
     # digest it had before illuminations could be continued at all.
-    if parent != AB_INITIO or parent_result:
-        payload["parent"] = [parent, parent_result]
+    if parent != AB_INITIO or parent_seal:
+        payload["parent"] = [parent, parent_seal]
     blob = json.dumps(payload, sort_keys=True, separators=(",", ":"))
     return canonical_digest(b"task", framework_digest.encode("utf-8"),
                             blob.encode("utf-8"))
@@ -224,23 +251,111 @@ def cloud_digest(*, run_ids, identities) -> str:
     return canonical_digest(*parts)
 
 
-def run_digest(*, framework_digest: str, task_digests, provenance: dict) -> str:
-    """What identifies one run: its framework, its work, and who ran it.
+def run_digest(*, framework_digest: str, seals, provenance: dict) -> str:
+    """What identifies one run: its framework, its records, and who ran it.
 
     Two runs of one batch on one host at different times differ, because the
     provenance carries the time.  That is deliberate: they are two runs and the
     file keeps both.
 
+    The seals of the records enter, so a run id changes when anything a record
+    holds changes, its results included.
+
     Parameters
     ----------
     framework_digest : str
         The digest of the framework the run happened in.
-    task_digests : iterable of str
-        The digest of every task the run executed.
+    seals : iterable of str
+        The seal of every record the run holds.  See :func:`record_seal`.
     provenance : dict
-        The run's environment record, whose values must be JSON-serializable.
+        The run's environment record, with string values.
     """
-    blob = json.dumps(provenance, sort_keys=True, separators=(",", ":"))
     return canonical_digest(b"run", framework_digest.encode("utf-8"),
-                            "\0".join(sorted(task_digests)).encode("utf-8"),
-                            blob.encode("utf-8"))
+                            "\0".join(sorted(seals)).encode("utf-8"),
+                            _json(provenance))
+
+
+def state_digest(*, result_digest: str, z, history, snapshot) -> str:
+    """The whole state a survey ended in, hashed.
+
+    A continuation reads all of this, so all of it enters.  Two surveys that
+    agree here continue the same way, and a child record that started from this
+    digest started from this state and no other.
+
+    Parameters
+    ----------
+    result_digest : str
+        The digest of the elites.  See :func:`result_digest`.
+    z : iterable of float
+        The residual of each elite, in the order of the sorted niches.
+    history : numpy.ndarray
+        The history rows.  A NaN enters by its bits, so the digest repeats.
+    snapshot : mapping or None
+        What a continuation needs beside the archive, or None for an engine
+        that keeps no random state.  The keys are ``engine``, ``host_rng`` (the
+        host generator state as JSON with sorted keys), ``device_rng`` (the
+        per-walker states, or None), ``keys`` (the parent list, in its order),
+        ``variations``, ``cp_new``, ``cp_gain`` and ``gain``.
+    """
+    parts = [b"state", result_digest.encode("utf-8"), *_array(z, "<f8"),
+             *_array(history, "<f8")]
+    if snapshot is None:
+        parts.append(b"no snapshot")
+    else:
+        device = snapshot["device_rng"]
+        parts += [b"snapshot", str(snapshot["engine"]).encode("utf-8"),
+                  str(snapshot["host_rng"]).encode("utf-8"),
+                  *(_array(device, "<u8") if device is not None
+                    else [b"no device state"]),
+                  *_array(snapshot["keys"], "<i8"),
+                  str(int(snapshot["variations"])).encode("utf-8"),
+                  *_array(np.asarray(snapshot["cp_new"], dtype=np.int64),
+                          "<i8"),
+                  *_array(snapshot["cp_gain"], "<f8"),
+                  _f8([snapshot["gain"]])]
+    return canonical_digest(*parts)
+
+
+def inputs_digest(*, task_digest: str, params: dict, gpu_params: dict,
+                  engine: str, start_state: str) -> str:
+    """What an engine was given for one survey, hashed.
+
+    Parameters
+    ----------
+    task_digest : str
+        The question.  See :func:`task_digest`.  It names the parent.
+    params : dict
+        Every archive parameter the engine executed with, after the engine
+        settled the niche side and its shape.  This includes the budget of
+        this survey, which is not the total of a chain.
+    gpu_params : dict
+        The device parameters the engine executed with, empty on the host.
+    engine : str
+        The name of the engine.
+    start_state : str
+        The :func:`state_digest` of the state the engine resumed, or empty when
+        it seeded.  The engine reports this, not the caller.
+    """
+    return canonical_digest(b"inputs", task_digest.encode("utf-8"),
+                            _json(params), _json(gpu_params),
+                            engine.encode("utf-8"),
+                            start_state.encode("utf-8"))
+
+
+def record_seal(*, parent_seal: str, inputs_digest: str, state_digest: str,
+                facts: dict) -> str:
+    """One link of a chain: the parent's seal, the inputs, the end state, and
+    what the record states about itself.
+
+    A record that started from nothing has an empty parent seal.  A child
+    names the seal of its parent, so a change to any record upstream changes
+    the seal the child names, and the child no longer matches it.
+
+    ``facts`` holds every value the record states that is not in the inputs or
+    the end state: the budget, the seed and the shape as the index shows them,
+    the halt, the grid, the precision, the device, and the times.  They enter
+    as JSON with sorted keys.
+    """
+    return canonical_digest(b"seal", parent_seal.encode("utf-8"),
+                            inputs_digest.encode("utf-8"),
+                            state_digest.encode("utf-8"), _json(facts))

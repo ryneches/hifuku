@@ -44,9 +44,10 @@ class SurveyTask:
     gene: str
     digest: str
     #: The run holding the illumination this one continues, or ``AB_INITIO``.
-    parent: str = AB_INITIO
-    #: The ``result_digest`` of that illumination, empty when there is none.
-    parent_result: str = ""
+    #: It has no default, so a task says where it starts.
+    parent: str
+    #: The ``seal`` of that illumination's record, empty when there is none.
+    parent_seal: str = ""
 
     def key(self) -> str:
         """The content digest of this unit of work."""
@@ -60,7 +61,7 @@ class SurveyTask:
     def as_dict(self) -> dict:
         """A plain mapping, ready for JSON."""
         return {"chart": self.chart, "gene": self.gene, "digest": self.digest,
-                "parent": self.parent, "parent_result": self.parent_result}
+                "parent": self.parent, "parent_seal": self.parent_seal}
 
 
 @dataclass
@@ -189,26 +190,27 @@ class Batch:
                        for label in framework.charts[unit.chart].anchors]
             parents = self._parents_of(unit, survey)
             for gene in unit.genes:
-                parent, parent_result = parents[gene]
+                parent, parent_seal = parents[gene]
                 out.append(SurveyTask(
                     chart=unit.chart, gene=gene,
-                    parent=parent, parent_result=parent_result,
+                    parent=parent, parent_seal=parent_seal,
                     digest=task_digest(
                         framework_digest=digest, anchors=anchors,
                         gene=(gene,
                               framework.alignment(gene).alignment_sha256),
                         model=framework.model, metric_w=framework.metric_w,
                         params=params, parent=parent,
-                        parent_result=parent_result)))
+                        parent_seal=parent_seal)))
         return out
 
     @staticmethod
     def _parents_of(unit, survey) -> dict:
-        """``gene -> (parent, parent_result)`` for one work unit.
+        """``gene -> (parent, parent_seal)`` for one work unit.
 
         Every gene of a unit that names no run starts from nothing.  A unit that
-        names one must find that run, and must find the gene in it, on the chart
-        the unit surveys.
+        names one must find that run, by label or by id, and must find the gene
+        in it, on the chart the unit surveys.  The record found must be sealed,
+        because a continuation names its parent by the parent's seal.
         """
         if not unit.resume:
             return {gene: (AB_INITIO, "") for gene in unit.genes}
@@ -218,12 +220,17 @@ class Batch:
                 f"{unit.resume!r}, so it needs the project file that holds it; "
                 f"pass survey= to read the run from")
 
-        run = survey.run_by_label(unit.resume) or survey.run_by_id(unit.resume)
-        if run is None:
-            labels = sorted({r.label for r in survey.runs})
-            raise ValueError(
-                f"this batch resumes run {unit.resume!r}, which is not in the "
-                f"project file; it holds {', '.join(labels) or 'no runs'}")
+        try:
+            run = survey.run_by_label(unit.resume)
+        except KeyError:
+            try:
+                run = survey.run_by_id(unit.resume)
+            except KeyError:
+                labels = sorted({r.label for r in survey.runs})
+                raise ValueError(
+                    f"this batch resumes run {unit.resume!r}, which is not in "
+                    f"the project file; it holds "
+                    f"{', '.join(labels) or 'no runs'}") from None
 
         held = {(rec.chart, rec.gene): rec for rec in run.surveys}
         out = {}
@@ -240,7 +247,12 @@ class Batch:
                     f"the illumination of {gene!r} in run {unit.resume!r} was "
                     f"written without the state a survey continues from, so it "
                     f"cannot be resumed")
-            out[gene] = (run.run_id, rec.result_digest)
+            if not rec.sealed:
+                raise ValueError(
+                    f"the illumination of {gene!r} in run {unit.resume!r} has "
+                    f"no seal, so nothing binds a continuation to the state it "
+                    f"would start from, and it cannot be resumed")
+            out[gene] = (run.run_id, rec.seal)
         return out
 
     @classmethod
@@ -290,6 +302,10 @@ class Batch:
             lines += ["", "[[work]]",
                       f"chart = {unit.chart}",
                       f"genes = {json.dumps(list(unit.genes))}"]
+            # A unit that continues a run asks a different question from one
+            # that starts from nothing, so the file keeps which.
+            if unit.resume:
+                lines.append(f"resume = {toml_value(unit.resume)}")
         for table, values in (("params", self.params), ("gpu", self.gpu_params)):
             if values:
                 lines += ["", f"[{table}]"]

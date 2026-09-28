@@ -21,49 +21,48 @@ from hifuku.digest import AB_INITIO
 from hifuku.survey_io import Survey
 
 
-def _continuing(framework, gene, parent_run, *, logL=-100.0, keys=((0, 0),),
-                task=None):
-    """A record that continues ``gene`` as ``parent_run`` left it."""
-    parent = next(r for r in parent_run.surveys if r.gene == gene)
-    rec = make_record(framework, gene, logL=logL, keys=keys,
-                      task=task or ("c" * 64))
-    rec.parent = parent_run.run_id
-    rec.parent_result = parent.result_digest
-    return rec
-
-
 @pytest.fixture
 def chain(framework):
     """Four runs of one gene: one from nothing, then three continuations."""
-    runs = []
-    first = make_run(framework, "leg0", [make_record(framework, "gA")])
-    first.surveys[0].stamp_result()
-    runs.append(first)
+    runs = [make_run(framework, "leg0", [make_record(framework, "gA")])]
     for depth in range(1, 4):
-        rec = _continuing(framework, "gA", runs[-1],
-                          logL=-100.0 + depth, keys=tuple(
-                              (0, j) for j in range(depth + 1)),
-                          task=f"{depth}" * 64)
-        rec.stamp_result()
+        rec = make_record(framework, "gA", logL=-100.0 + depth,
+                          keys=tuple((0, j) for j in range(depth + 1)),
+                          task=f"{depth}" * 64, parent_run=runs[-1])
         runs.append(make_run(framework, f"leg{depth}", [rec],
                              when=f"2026-01-0{depth + 1}T00:00:00+00:00"))
     return Survey(framework=framework, runs=runs)
 
 
+def _by_leg(survey):
+    """The runs of a chain in the order they were made, not by name."""
+    return sorted(survey.runs, key=lambda r: r.label)
+
+
 class TestAChainIsRecorded:
 
     def test_the_first_illumination_began_from_nothing(self, chain):
-        assert chain.runs[0].surveys[0].parent == AB_INITIO
-        assert chain.runs[0].surveys[0].parent_result == ""
+        first = _by_leg(chain)[0].surveys[0]
+        assert first.parent == AB_INITIO
+        assert first.parent_seal == ""
+        assert first.start_state == ""
 
     def test_each_later_one_names_the_run_it_continues(self, chain):
-        for earlier, later in zip(chain.runs, chain.runs[1:]):
+        legs = _by_leg(chain)
+        for earlier, later in zip(legs, legs[1:]):
             assert later.surveys[0].parent == earlier.run_id
 
-    def test_each_later_one_carries_the_digest_it_continued_from(self, chain):
-        for earlier, later in zip(chain.runs, chain.runs[1:]):
-            assert later.surveys[0].parent_result == \
-                earlier.surveys[0].result_digest
+    def test_each_later_one_names_the_seal_it_continued_from(self, chain):
+        legs = _by_leg(chain)
+        for earlier, later in zip(legs, legs[1:]):
+            assert later.surveys[0].parent_seal == earlier.surveys[0].seal
+
+    def test_each_later_one_started_from_the_state_its_parent_ended_in(
+            self, chain):
+        legs = _by_leg(chain)
+        for earlier, later in zip(legs, legs[1:]):
+            assert later.surveys[0].start_state == \
+                earlier.surveys[0].state_digest
 
     def test_a_chain_of_four_survives_the_file(self, tmp_path, chain):
         path = tmp_path / "chain.h5"
@@ -71,8 +70,10 @@ class TestAChainIsRecorded:
         back = Survey.load(path)
         assert [r.surveys[0].parent for r in back.runs] == \
             [r.surveys[0].parent for r in chain.runs]
-        assert [r.surveys[0].parent_result for r in back.runs] == \
-            [r.surveys[0].parent_result for r in chain.runs]
+        assert [r.surveys[0].parent_seal for r in back.runs] == \
+            [r.surveys[0].parent_seal for r in chain.runs]
+        assert [r.surveys[0].seal for r in back.runs] == \
+            [r.surveys[0].seal for r in chain.runs]
 
 
 class TestAnIntactChainChecks:
@@ -94,25 +95,37 @@ class TestAnIntactChainChecks:
 
 
 class TestChangingWhatAnIlluminationFoundBreaksWhatFollows:
-    """The point of carrying the parent's digest: a changed archive is noticed.
+    """The point of carrying the parent's seal: a changed archive is noticed.
 
-    An illumination's digest is what it found.  Changing what it found and
-    stamping it again gives a different digest, and every illumination that
-    recorded the old one is then continuing from something that no longer
-    exists.
+    A record's seal covers what it found.  Changing what it found and sealing
+    it again gives a different seal, and every record that named the old one
+    is then continuing from something that no longer exists.  That holds even
+    for a change made with the library's own sealing, and a run id computed
+    again to match, which is the most a forger can do without the hash.
     """
 
     @staticmethod
-    def _alter(record, framework):
-        """Give an illumination a different archive, and re-stamp it."""
+    def _alter(run, framework, *, new_id=True):
+        """Give a run's illumination a different archive, and reseal it.
+
+        With ``new_id`` the run id is computed again as well, so the run
+        matches its id and the file accepts it.  The child then names a run
+        that is not there.  Without it, the child finds the run and a seal that
+        is not the one it named.
+        """
+        from hifuku.seal import seal_record
+        record = run.surveys[0]
         record.archive = make_archive(framework,
                                       framework.alignment(record.gene).nj_tree,
                                       cell=0.02, keys=((5, 5),), logL=-42.0)
-        record.stamp_result()
+        record.result_digest = ""
+        seal_record(record, framework)
+        if new_id:
+            run.run_id = run.expected_id()
 
     def test_altering_the_first_invalidates_the_whole_chain(self, chain,
                                                             framework):
-        self._alter(chain.runs[0].surveys[0], framework)
+        self._alter(chain.runs[0], framework)
         broken = chain.check_lineage()
         # Every continuation is downstream of the change, and the illumination
         # that was altered began from nothing so is not itself in question.
@@ -121,13 +134,20 @@ class TestChangingWhatAnIlluminationFoundBreaksWhatFollows:
 
     def test_altering_the_middle_invalidates_only_what_follows(self, chain,
                                                               framework):
-        self._alter(chain.runs[1].surveys[0], framework)
+        self._alter(chain.runs[1], framework)
         broken = {b.run for b in chain.check_lineage()}
         assert broken == {"leg2", "leg3"}
         assert "leg0" not in broken and "leg1" not in broken
 
+    def test_a_run_given_a_new_id_leaves_its_child_without_a_parent(
+            self, chain, framework):
+        self._alter(chain.runs[1], framework)
+        by_run = {b.run: b for b in chain.check_lineage()}
+        assert by_run["leg2"].reason == "missing"
+        assert by_run["leg3"].reason == "ancestor"
+
     def test_the_link_that_broke_is_named_as_broken(self, chain, framework):
-        self._alter(chain.runs[1].surveys[0], framework)
+        self._alter(chain.runs[1], framework, new_id=False)
         by_run = {b.run: b for b in chain.check_lineage()}
         assert by_run["leg2"].reason == "changed"
         # Further down the chain the recorded link still matches its parent, so
@@ -136,16 +156,24 @@ class TestChangingWhatAnIlluminationFoundBreaksWhatFollows:
         assert by_run["leg3"].reason == "ancestor"
 
     def test_altering_the_last_breaks_nothing(self, chain, framework):
-        self._alter(chain.runs[3].surveys[0], framework)
+        self._alter(chain.runs[3], framework)
         assert chain.check_lineage() == []
 
     def test_a_break_is_found_after_the_file_round_trip(self, tmp_path, chain,
                                                         framework):
-        self._alter(chain.runs[1].surveys[0], framework)
+        self._alter(chain.runs[1], framework)
         path = tmp_path / "broken.h5"
         chain.save(path)
         assert {b.run for b in Survey.load(path).check_lineage()} == \
             {"leg2", "leg3"}
+
+    def test_verify_names_the_broken_link_and_the_stale_id(self, chain,
+                                                           framework):
+        self._alter(chain.runs[1], framework, new_id=False)
+        problems = chain.verify()
+        assert any("leg2" in p and "changed" in p for p in problems)
+        assert any("leg1" in p and "its id does not match" in p
+                   for p in problems)
 
 
 class TestAMissingParentIsNotASilentOne:
@@ -186,12 +214,12 @@ class TestTheParentEntersTheQuestionAndNotTheAnswer:
 
     def test_a_continuation_asks_a_different_question(self, framework):
         assert self._digest(framework) != self._digest(
-            framework, parent="run-1", parent_result="d" * 64)
+            framework, parent="run-1", parent_seal="d" * 64)
 
-    def test_continuing_from_a_different_archive_asks_another(self, framework):
+    def test_continuing_from_a_different_state_asks_another(self, framework):
         assert self._digest(framework, parent="run-1",
-                            parent_result="d" * 64) != \
-            self._digest(framework, parent="run-1", parent_result="e" * 64)
+                            parent_seal="d" * 64) != \
+            self._digest(framework, parent="run-1", parent_seal="e" * 64)
 
     def test_a_fresh_task_hashes_as_it_always_did(self, framework):
         """An illumination that starts from nothing keeps the digest it had.
@@ -201,15 +229,17 @@ class TestTheParentEntersTheQuestionAndNotTheAnswer:
         """
         assert self._digest(framework) == self._digest(framework,
                                                        parent=AB_INITIO,
-                                                       parent_result="")
+                                                       parent_seal="")
 
     def test_two_illuminations_that_found_the_same_thing_still_match(
             self, framework):
         fresh = make_record(framework, "gA")
-        continued = make_record(framework, "gA")
-        continued.parent = "some-run"
-        continued.parent_result = "f" * 64
-        assert fresh.stamp_result() == continued.stamp_result()
+        continued = make_record(
+            framework, "gA",
+            parent_run=make_run(framework, "leg0",
+                                [make_record(framework, "gA")]))
+        assert fresh.result_digest == continued.result_digest
+        assert fresh.seal != continued.seal
 
 
 class TestAResumeReachesTheSamePlaceByEveryRoute:
@@ -249,20 +279,19 @@ class TestAResumeReachesTheSamePlaceByEveryRoute:
         first = run_survey(backend, ctx, half, monitor=False)
         in_memory = run_survey(backend, ctx, half, monitor=False,
                                resume=first.snapshot)
-
-        rec = SurveyRecord(gene="gA", archive=first.archive, chart=0,
-                           history=first.history, model="lg",
-                           n_walkers=int(first.params.n_walkers),
-                           checkpoint_every=int(first.params.checkpoint_every),
-                           device="cpu", snapshot=first.snapshot)
-        rec.stamp_result()
-        path = tmp_path / "leg.h5"
-        Survey(framework=framework,
-               runs=[Run(label="leg", surveys=[rec])]).save(path)
-        reloaded = Survey.load(path).runs[0].surveys[0].snapshot
-        from_disk = run_survey(backend, ctx, half, monitor=False,
-                               resume=reloaded)
+        _, from_disk = _two_sealed_legs(
+            synthetic_spec, framework, "gA", {**batch.params, "n_iters": 1000},
+            "cpu", tmp_path / "legs.h5")
         return whole, in_memory, from_disk
+
+    def test_the_second_leg_started_where_the_first_ended(
+            self, synthetic_spec, framework, tmp_path):
+        first, second = _two_sealed_legs(
+            synthetic_spec, framework, "gA",
+            dict(cell=0.05, seed=0, force_full_run=True, logl_margin=50.0,
+                 n_iters=1000), "cpu", tmp_path / "legs.h5")
+        assert second.start_state == first.state_digest
+        assert second.parent_seal == first.seal
 
     def test_the_survey_actually_found_something(self, three_ways):
         whole, _, _ = three_ways
@@ -301,6 +330,33 @@ class TestAResumeReachesTheSamePlaceByEveryRoute:
 
     def test_every_route_keeps_the_same_parent_list(self, three_ways):
         _assert_same_parent_list(*three_ways)
+
+
+def _two_sealed_legs(spec, framework, gene, params, device, path):
+    """Survey ``gene`` in two legs through the file, as a project does.
+
+    The first leg is surveyed, sealed and written.  The second is a batch that
+    names the first as the run it resumes, and is read from the file.  Returns
+    both records.
+    """
+    from hifuku.batch import Batch, WorkSpec
+    from hifuku.survey_io import Survey, SurveyRun
+
+    first_batch = Batch(framework=spec, label="leg1",
+                        work=[WorkSpec(chart=0, genes=[gene])], params=params)
+    run = SurveyRun.prepare(first_batch, framework, device=device)
+    run.execute(run.tasks[0], monitor=False)
+    Survey(framework=framework, runs=[run.finish()]).save(path)
+
+    project = Survey.load(path)
+    second_batch = Batch(framework=spec, label="leg2",
+                         work=[WorkSpec(chart=0, genes=[gene], resume="leg1")],
+                         params=params)
+    run = SurveyRun.prepare(second_batch, framework, device=device,
+                            survey=project)
+    second = run.execute(run.tasks[0], monitor=False)
+    project.append_run(path, run.finish())
+    return project.run_by_label("leg1").surveys[0], second
 
 
 # A replay of one leg is the only check that an outcome follows from its inputs,
@@ -406,18 +462,11 @@ class TestOnTheDeviceAResumeReachesTheSamePlaceByEveryRoute:
         in_memory = run_survey(backend, ctx, half, monitor=False,
                                resume=first.snapshot)
 
-        rec = SurveyRecord(gene="geneB", archive=first.archive, chart=0,
-                           history=first.history, model=framework.model,
-                           n_walkers=int(first.params.n_walkers),
-                           checkpoint_every=int(first.params.checkpoint_every),
-                           device="cuda", snapshot=first.snapshot)
-        rec.stamp_result()
-        path = tmp_path_factory.mktemp("device") / "leg.h5"
-        Survey(framework=framework,
-               runs=[Run(label="leg", surveys=[rec])]).save(path)
-        from_disk = run_survey(
-            backend, ctx, half, monitor=False,
-            resume=Survey.load(path).runs[0].surveys[0].snapshot)
+        _, from_disk = _two_sealed_legs(
+            spec, framework, "geneB",
+            {**batch.params, "n_iters": 20 * step,
+             "checkpoint_every": base.checkpoint_every},
+            "cuda", tmp_path_factory.mktemp("device") / "legs.h5")
         return whole, in_memory, from_disk
 
     def test_the_survey_actually_found_something(self, three_ways):

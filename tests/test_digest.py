@@ -7,8 +7,10 @@ decision as what it leaves out, and both are asserted.
 import dataclasses
 
 import numpy as np
+import pytest
 
-from hifuku.digest import canonical_digest, framework_digest, task_digest
+from hifuku.digest import (canonical_digest, framework_digest, inputs_digest,
+                           record_seal, run_digest, state_digest, task_digest)
 from hifuku.params import ArchiveParams
 
 
@@ -127,3 +129,122 @@ def test_every_archive_parameter_is_classified():
     unclassified = [f.name for f in dataclasses.fields(ArchiveParams)
                     if "digested" not in f.metadata]
     assert unclassified == []
+
+
+# ---------------------------------------------------------------------------
+# The digests of a sealed record
+#
+# A record is a link in a chain: seal = H(parent seal, inputs, end state).  Each
+# of the three has to change when any one of its parts changes, or a record
+# could claim that part falsely and keep its seal.
+
+def _snapshot(**overrides):
+    parts = dict(engine="cpu", host_rng='{"state": 1}', device_rng=None,
+                 keys=np.array([[0, 0], [0, 1]]), variations=200,
+                 cp_new=(1, 1), cp_gain=(0.5, 0.25), gain=0.75)
+    parts.update(overrides)
+    return parts
+
+
+def _state(**overrides):
+    parts = dict(result_digest="r" * 64, z=np.array([0.1, 0.2]),
+                 history=np.array([[0.0, 1, -5.0, np.nan, np.nan],
+                                   [100.0, 2, -4.0, 0.5, 0.1]]),
+                 snapshot=_snapshot())
+    parts.update(overrides)
+    return state_digest(**parts)
+
+
+@pytest.mark.parametrize("change", [
+    dict(result_digest="s" * 64),
+    dict(z=np.array([0.1, 0.3])),
+    dict(history=np.array([[0.0, 1, -5.0, np.nan, np.nan],
+                           [100.0, 3, -4.0, 0.5, 0.1]])),
+    dict(history=np.array([[0.0, 1, -5.0, np.nan, np.nan]])),
+    dict(snapshot=None),
+    dict(snapshot=_snapshot(engine="numba-cuda")),
+    dict(snapshot=_snapshot(host_rng='{"state": 2}')),
+    dict(snapshot=_snapshot(device_rng=np.zeros((2, 2), dtype=np.uint64))),
+    dict(snapshot=_snapshot(keys=np.array([[0, 1], [0, 0]]))),
+    dict(snapshot=_snapshot(variations=201)),
+    dict(snapshot=_snapshot(cp_new=(1, 2))),
+    dict(snapshot=_snapshot(cp_gain=(0.5, 0.26))),
+    dict(snapshot=_snapshot(gain=0.76)),
+], ids=lambda change: next(iter(change)))
+def test_the_state_digest_follows_every_part_of_the_end_state(change):
+    assert _state(**change) != _state()
+
+
+def test_the_state_digest_reads_a_nan_by_its_bits():
+    """A NaN never equals itself, and the digest still has to repeat."""
+    assert _state() == _state()
+    zeroed = np.array([[0.0, 1, -5.0, 0.0, 0.0], [100.0, 2, -4.0, 0.5, 0.1]])
+    assert _state(history=zeroed) != _state()
+
+
+def test_the_key_order_is_part_of_the_state():
+    """A pass draws an index into the key list, so the order is state."""
+    flipped = _snapshot(keys=np.array([[0, 1], [0, 0]]))
+    assert _state(snapshot=flipped) != _state()
+
+
+def _inputs(**overrides):
+    parts = dict(task_digest="t" * 64,
+                 params={"n_iters": 100, "p_move_nni": 0.25},
+                 gpu_params={}, engine="cpu", start_state="")
+    parts.update(overrides)
+    return inputs_digest(**parts)
+
+
+@pytest.mark.parametrize("change", [
+    dict(task_digest="u" * 64),
+    dict(params={"n_iters": 101, "p_move_nni": 0.25}),
+    dict(params={"n_iters": 100, "p_move_nni": 0.26}),
+    dict(gpu_params={"extent": "auto"}),
+    dict(engine="numba-cuda"),
+    dict(start_state="s" * 64),
+], ids=lambda change: next(iter(change)))
+def test_the_inputs_digest_follows_every_input(change):
+    assert _inputs(**change) != _inputs()
+
+
+def test_the_inputs_digest_ignores_the_order_parameters_are_named_in():
+    assert _inputs(params={"p_move_nni": 0.25, "n_iters": 100}) == _inputs()
+
+
+@pytest.mark.parametrize("change", [
+    dict(parent_seal="p" * 64),
+    dict(inputs_digest="j" * 64),
+    dict(state_digest="k" * 64),
+    dict(facts={"n_iters": 101}),
+], ids=lambda change: next(iter(change)))
+def test_the_seal_follows_the_parent_the_inputs_the_state_and_the_facts(
+        change):
+    base = dict(parent_seal="", inputs_digest="i" * 64, state_digest="s" * 64,
+                facts={"n_iters": 100})
+    assert record_seal(**{**base, **change}) != record_seal(**base)
+
+
+def test_the_run_id_follows_the_seals_of_its_records():
+    base = dict(framework_digest="f" * 64, provenance={"host": "h"})
+    one = run_digest(seals=["a" * 64, "b" * 64], **base)
+    assert run_digest(seals=["b" * 64, "a" * 64], **base) == one
+    assert run_digest(seals=["a" * 64, "c" * 64], **base) != one
+
+
+def test_a_fresh_task_digest_does_not_name_a_parent_seal():
+    """An ab initio task keeps the digest it had before records were sealed."""
+    assert _task() == task_digest(
+        framework_digest="f" * 64,
+        anchors=[("a", "0" * 64), ("b", "1" * 64), ("c", "2" * 64)],
+        gene=("a", "0" * 64), model="lg", metric_w=0.5,
+        params=ArchiveParams(), parent_seal="")
+
+
+def test_a_task_digest_follows_the_parent_seal():
+    kw = dict(framework_digest="f" * 64,
+              anchors=[("a", "0" * 64), ("b", "1" * 64), ("c", "2" * 64)],
+              gene=("a", "0" * 64), model="lg", metric_w=0.5,
+              params=ArchiveParams(), parent="run")
+    assert task_digest(parent_seal="p" * 64, **kw) != \
+        task_digest(parent_seal="q" * 64, **kw)
