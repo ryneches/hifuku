@@ -100,6 +100,12 @@ class RunSnapshot:
         Variations made before the snapshot.
     cp_new, cp_gain : tuple
         New niches and elite gain, per checkpoint, for the halt window.
+    gain : float
+        The engine's elite gain counter at the snapshot.  A resumed run starts
+        its counter at this value.  The halt window reads differences of this
+        counter, and a host sum of float64 gains rounds differently when it
+        starts from zero.  With the counter restored, a resumed run and an
+        unbroken run read the same differences to the last bit.
     history : np.ndarray
         The rows the run has written, so a resumed run extends them.
     params : ArchiveParams
@@ -113,6 +119,7 @@ class RunSnapshot:
     variations: int
     cp_new: tuple = ()
     cp_gain: tuple = ()
+    gain: float = 0.0
     history: np.ndarray = None
     params: object = None
 
@@ -343,7 +350,7 @@ def run_survey(backend, ctx, params, *, monitor=None, task=None,
     if resume is None:
         backend.seed(handle)
     else:
-        backend.resume(handle, resume.archive, resume.rng)
+        backend.resume(handle, resume.archive, resume.rng, gain=resume.gain)
     backend.sync()
 
     stats = backend.read_stats(handle)
@@ -378,8 +385,9 @@ def run_survey(backend, ctx, params, *, monitor=None, task=None,
         cp_new = list(resume.cp_new)
         cp_gain = list(resume.cp_gain)
         total = int(resume.variations)
-    # The gain counter starts again with the handle, and only its differences
-    # are read, so the baseline is what this leg starts from either way.
+    # Only the differences of the gain counter are read.  A resumed engine
+    # starts its counter where the snapshot left it, so these differences are
+    # the ones an unbroken run reads.
     prev_keys, prev_gain = stats.n_keys, stats.gain
     converged, halt_iter = False, -1
     started = time.perf_counter()
@@ -447,7 +455,7 @@ def run_survey(backend, ctx, params, *, monitor=None, task=None,
         snapshot = RunSnapshot(
             archive=archive, rng=rng, keys=np.asarray(keys),
             variations=total, cp_new=tuple(cp_new), cp_gain=tuple(cp_gain),
-            history=rows, params=params,
+            gain=float(prev_gain), history=rows, params=params,
         )
     return ArchiveResult(
         archive=archive,

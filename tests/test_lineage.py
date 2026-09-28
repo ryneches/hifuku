@@ -290,6 +290,59 @@ class TestAResumeReachesTheSamePlaceByEveryRoute:
         assert np.allclose(in_memory.history, whole.history, equal_nan=True)
         assert np.allclose(from_disk.history, whole.history, equal_nan=True)
 
+    def test_every_route_agrees_on_every_tree(self, three_ways):
+        _assert_same_trees(*three_ways)
+
+    def test_every_route_agrees_on_the_history_exactly(self, three_ways):
+        _assert_same_history(*three_ways)
+
+    def test_every_route_ends_in_the_same_random_state(self, three_ways):
+        _assert_same_random_state(*three_ways)
+
+    def test_every_route_keeps_the_same_parent_list(self, three_ways):
+        _assert_same_parent_list(*three_ways)
+
+
+# A replay of one leg is the only check that an outcome follows from its inputs,
+# and a replay compares every bit of the end state.  These helpers ask the three
+# routes for that exactness, not for a tolerance.
+
+def _trees_digest(result):
+    """The result digest of a survey: every niche, tree and log-likelihood."""
+    from hifuku.digest import result_digest
+    arch = result.archive
+    keys = sorted(arch.keys)
+    return result_digest(niche_ij=keys,
+                         newicks=[arch.newick_at(k) for k in keys],
+                         logL=[arch.elites[k].logL for k in keys])
+
+
+def _assert_same_trees(whole, *others):
+    for other in others:
+        assert _trees_digest(other) == _trees_digest(whole)
+
+
+def _assert_same_history(whole, *others):
+    for other in others:
+        assert np.array_equal(other.history, whole.history, equal_nan=True)
+
+
+def _assert_same_random_state(whole, *others):
+    for other in others:
+        assert other.snapshot.rng["host"] == whole.snapshot.rng["host"]
+        if "device" in whole.snapshot.rng:
+            assert np.array_equal(other.snapshot.rng["device"],
+                                  whole.snapshot.rng["device"])
+
+
+def _assert_same_parent_list(whole, *others):
+    for other in others:
+        assert np.array_equal(np.asarray(other.snapshot.keys),
+                              np.asarray(whole.snapshot.keys))
+        assert other.snapshot.variations == whole.snapshot.variations
+        assert other.snapshot.cp_new == whole.snapshot.cp_new
+        assert other.snapshot.cp_gain == whole.snapshot.cp_gain
+
 
 _CUDA_OK = False
 try:                                    # pragma: no cover - depends on the host
@@ -392,3 +445,15 @@ class TestOnTheDeviceAResumeReachesTheSamePlaceByEveryRoute:
         whole, in_memory, from_disk = three_ways
         assert np.allclose(in_memory.history, whole.history, equal_nan=True)
         assert np.allclose(from_disk.history, whole.history, equal_nan=True)
+
+    def test_every_route_agrees_on_every_tree(self, three_ways):
+        _assert_same_trees(*three_ways)
+
+    def test_every_route_agrees_on_the_history_exactly(self, three_ways):
+        _assert_same_history(*three_ways)
+
+    def test_every_route_ends_in_the_same_random_state(self, three_ways):
+        _assert_same_random_state(*three_ways)
+
+    def test_every_route_keeps_the_same_parent_list(self, three_ways):
+        _assert_same_parent_list(*three_ways)

@@ -1444,6 +1444,7 @@ def _write_snapshot(g, snapshot) -> None:
     import json
 
     g.attrs["variations"] = int(snapshot.variations)
+    g.attrs["gain"] = float(snapshot.gain)
     # The engine that wrote it.  A survey continues on the engine that wrote
     # it, and this is what a resume checks that against.
     g.attrs["engine"] = str(snapshot.rng.get("engine", ""))
@@ -1487,6 +1488,9 @@ def _read_snapshot(g, archive, history, shape):
         variations=int(g.attrs["variations"]),
         cp_new=tuple(int(v) for v in np.asarray(g["cp_new"])),
         cp_gain=tuple(float(v) for v in np.asarray(g["cp_gain"])),
+        # Absent in a file from before the counter was kept, which then resumes
+        # from zero.
+        gain=float(g.attrs.get("gain", 0.0)),
         history=np.asarray(history), params=shape,
     )
 

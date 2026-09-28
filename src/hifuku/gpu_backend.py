@@ -501,8 +501,9 @@ class CudaBackend:
             cuda.device_array(len(niches), dtype=np.int32), sink,
         )
 
-    def resume(self, handle: CudaHandle, archive, rng_state) -> None:
-        """Place a saved archive and restore both random states.
+    def resume(self, handle: CudaHandle, archive, rng_state,
+               gain: float = 0.0) -> None:
+        """Place a saved archive, restore both random states and the gain counter.
 
         The same path ``seed`` takes, over the saved elites instead of the start
         trees.  A tree already carries the four per-node arrays the device state
@@ -574,6 +575,10 @@ class CudaBackend:
         live[:n]["s0"] = device[:n, 0]
         live[:n]["s1"] = device[:n, 1]
         handle.chains.rng_state.copy_to_device(live)
+        # A restored elite fills an empty niche and adds no gain, so the counter
+        # is set after the placement.
+        handle.archive_dev["stat_gain"].copy_to_device(
+            np.array([gain], dtype=np.float64))
 
     def rng_state(self, handle: CudaHandle) -> dict:
         """The host generator, and the per-walker states the kernel advances.

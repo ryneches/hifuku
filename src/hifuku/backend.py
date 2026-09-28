@@ -168,7 +168,7 @@ class Backend(Protocol):
         ``ValueError`` when no seed tree lands on the chart grid.
         """
 
-    def resume(self, handle, archive, rng_state) -> None:
+    def resume(self, handle, archive, rng_state, gain: float = 0.0) -> None:
         """Place a saved archive and restore the random state, in place of a seed.
 
         This is what makes a survey continuable.  A run is determined by the
@@ -183,7 +183,8 @@ class Backend(Protocol):
         recomputing one.
 
         ``rng_state`` is whatever ``rng_state`` returned, and is opaque to the
-        driver.
+        driver.  ``gain`` is the value the elite gain counter had at the
+        snapshot, and the counter continues from it.
         """
 
     def rng_state(self, handle) -> dict:
