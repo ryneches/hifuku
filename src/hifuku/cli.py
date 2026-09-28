@@ -274,6 +274,51 @@ def _cmd_framework_build(args):
           f"survey into it with 'hifuku survey BATCH.toml {args.out}'")
 
 
+def _cmd_verify(args):
+    """Check every digest of a survey file, and replay the legs named."""
+    from hifuku.replay import replay_record
+    from hifuku.seal import ProvenanceError
+    from hifuku.survey_io import Survey
+
+    try:
+        survey = Survey.load(args.file, verify=False)
+    except (ValueError, KeyError, OSError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        sys.exit(1)
+    problems = survey.verify()
+    n_records = sum(len(run.surveys) for run in survey.runs)
+    for problem in problems:
+        print(f"  {problem}")
+    print(f"{args.file}: {len(survey.runs)} runs, {n_records} records, "
+          f"{len(problems)} problems")
+
+    failed = bool(problems)
+    for target in args.replay:
+        parts = target.split(":")
+        if len(parts) not in (2, 3):
+            print(f"error: give a replay as RUN:GENE or RUN:GENE:CHART, not "
+                  f"{target!r}", file=sys.stderr)
+            sys.exit(2)
+        chart = int(parts[2]) if len(parts) == 3 else 0
+        try:
+            replay = replay_record(survey, parts[0], parts[1], chart)
+        except (ProvenanceError, KeyError, ValueError) as exc:
+            print(f"  replay {target}: not replayed: {exc}")
+            failed = True
+            continue
+        if replay.matches:
+            print(f"  replay {target}: ends in the recorded state "
+                  f"{replay.recorded[:12]}")
+        else:
+            elites = ("the same elites" if
+                      replay.recorded_result == replay.replayed_result
+                      else "other elites")
+            print(f"  replay {target}: ends in state {replay.replayed[:12]}, "
+                  f"and the record holds {replay.recorded[:12]} ({elites})")
+            failed = True
+    sys.exit(1 if failed else 0)
+
+
 def _cmd_merge(args):
     """Combine survey files that share a framework."""
     from hifuku.merge import duplicate_report, merge
@@ -694,6 +739,18 @@ def build_parser() -> argparse.ArgumentParser:
         "inspect", help="Print a summary of a survey file.")
     p_inspect.add_argument("file", help="survey HDF5 written by 'hifuku survey'")
     p_inspect.set_defaults(func=_cmd_inspect)
+
+    p_verify = sub.add_parser(
+        "verify",
+        help="Check every seal, run id and link of a survey file, and replay "
+             "the legs named.")
+    p_verify.add_argument("file", help="survey HDF5 written by 'hifuku survey'")
+    p_verify.add_argument(
+        "--replay", action="append", default=[], metavar="RUN:GENE[:CHART]",
+        help="run this leg again from its parent's stored state, or from the "
+             "seed, and compare where it ends; RUN is a run label or id; "
+             "repeatable")
+    p_verify.set_defaults(func=_cmd_verify)
 
     return parser
 
