@@ -54,10 +54,27 @@ describe only what is current.
   A resumed survey takes its own budget and not a total. It inherits the walker count and
   the checkpoint cadence of the leg it continues, and it runs only on the engine that
   wrote the snapshot.
-- A batch work unit names a run to continue with `resume`. Each task records the parent
-  run and the result digest of the illumination it continues, and both enter the task
-  digest. `Survey.check_lineage` returns a `BrokenLink` for each illumination whose parent
-  changed, is missing, or has an ancestor that is not sound.
+- A batch work unit names a run to continue with `resume`, by label or by id. Each task
+  records the parent run and the seal of the record it continues, and both enter the task
+  digest. `Survey.check_lineage` returns a `BrokenLink` for each continuation whose
+  parent changed, is missing, has no seal, or has an ancestor that is not sound.
+- Every survey record is sealed as one link of a hash chain. The seal is a digest of the
+  parent's seal, the inputs, the end state, and every other value the record states.
+  The inputs are the task digest, every executed archive parameter, the device
+  parameters, the engine, and the digest of the state the engine started from. The end
+  state is every niche, tree, log-likelihood and residual, the history, the random
+  state, the parent key list and the halt counters. `run_survey` reports the start
+  state (`ArchiveResult.start_state`), so the origin of a record comes from the engine.
+  A record is ab initio only when it has no parent, no parent seal and no start state.
+  `hifuku.seal` computes and checks seals, and `Survey.verify` lists every problem.
+- `hifuku.replay.replay_record` runs one stored leg again, from its parent's stored
+  state or from the seed, and compares the state digest it ends in with the record. A
+  seal shows that a record is unchanged. Only a replay shows that the end state follows
+  from the inputs.
+- `hifuku verify FILE [--replay RUN:GENE[:CHART]]` checks every seal, run id and link,
+  runs the named replays, and exits 1 on any failure.
+- The run provenance records `git_dirty`, `entry_point` and `entry_sha256`, the digest
+  of the script that started the process.
 - Each stored quantity carries the precision it was computed at. `Capabilities.precision`
   names the narrowest float type in the arithmetic behind `logL`, `z` and `edge_len`, each
   `SurveyRecord` copies it, and the survey file writes it. `hifuku.precision` compares two
@@ -102,11 +119,24 @@ describe only what is current.
   candidate wins a compare-and-swap. A candidate the log-likelihood gate rejected claims
   nothing, because it cannot win the niche it would create. Seeding the packed reduction
   now touches the slots of the batch rather than sweeping the whole grid every pass.
-- The survey file schema is version 10. Versions 6 to 9 still read, with the fields they
+- The survey file schema is version 11. Versions 6 to 10 still read, with the fields they
   predate reported as zero, absent, `AB_INITIO`, or unrecorded: 6 lacks the shape each
   gene ran at, 7 lacks the archive's capacity and what it dropped, 8 lacks the snapshot
-  and the parent, and 9 lacks the precision of each quantity. An illumination with no
-  snapshot cannot be continued.
+  and the parent, 9 lacks the precision of each quantity, and 10 lacks the parameters,
+  digests and seal of each record. An illumination with no snapshot cannot be
+  continued. A record with no seal cannot be continued or written again.
+- A survey file is never overwritten. `Survey.save` and `merge` refuse an output that
+  exists. `save` and `append_run` refuse a record that is not sealed or does not match
+  its seal, and a run whose id does not match. `Survey.load` checks every seal and run
+  id and raises `ProvenanceError` on a mismatch. `load(path, verify=False)` reads a
+  damaged file for inspection, and such a survey cannot be saved.
+- `SurveyRecord` and `SurveyTask` have no default parent. A caller gives `AB_INITIO` or
+  the run a record continues. The field `parent_result` is replaced by `parent_seal`.
+- A run id is a digest over the framework, the seals of the run's records and the
+  provenance. The provenance values are stored as text.
+- The index has `seal` and `parent` columns.
+- A resume that does not restore every niche of its snapshot raises `ValueError`. It
+  continued with a warning from the niches that did land.
 - Both engines use the leaf order of the neighbor-joining tree of the surveyed gene. The
   device used the gene's taxa sorted by global taxon index, which depended on which
   alignment a program read first.
@@ -153,6 +183,14 @@ describe only what is current.
   survey, which is every tree of a snapshot.
 
 ### Fixed
+- A resumed host survey reads the same per-checkpoint elite gain as an unbroken survey,
+  to the last bit. The engine gain counter restarted at zero on resume, so the float64
+  sums rounded differently. `RunSnapshot.gain` records the counter, and
+  `Backend.resume` continues from it on both engines.
+- `Batch.to_toml` writes `resume`. A batch that continued a run was written as a batch
+  that started from nothing.
+- A batch that names a run to continue by its id finds it. The lookup by label raised
+  before the lookup by id ran.
 - A resumed device survey sizes its elite pool for the elites it restores as well as for
   the niches its budget can reach. `Backend.prepare` takes `n_restored`, and the driver
   passes the number of elites in the snapshot. A short leg that continued a long one got

@@ -289,6 +289,27 @@ def test_a_run_id_follows_the_framework_the_work_and_the_provenance(framework):
     assert a.framework_digest == framework.digest()
 
 
+def test_the_provenance_names_the_code_that_ran(tmp_path, monkeypatch):
+    """A commit, whether the tree differed from it, and the script's text.
+
+    A script outside version control can decide what a run does, so its
+    digest is recorded beside the commit.
+    """
+    import hashlib
+    import sys
+
+    from hifuku.survey_io import _provenance
+    script = tmp_path / "sweep.py"
+    script.write_text("print('a sweep')\n")
+    monkeypatch.setattr(sys, "argv", [str(script), "--rounds", "1"])
+    prov = _provenance("cpu", "tester")
+    assert prov["entry_point"] == str(script)
+    assert prov["entry_sha256"] == hashlib.sha256(
+        script.read_bytes()).hexdigest()
+    assert prov["git_dirty"] in ("true", "false", "unknown")
+    assert all(isinstance(v, str) for v in prov.values())
+
+
 def test_an_older_schema_is_refused_by_number(tmp_path, two_run_survey):
     path = tmp_path / "s.h5"
     two_run_survey.save(path)

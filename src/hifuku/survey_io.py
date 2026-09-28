@@ -127,6 +127,37 @@ def _git_sha() -> str:
         return "unknown"
 
 
+def _git_dirty() -> str:
+    """``"true"`` when a tracked file differs from the commit, else ``"false"``.
+
+    ``git_sha`` names a commit, and code that differs from it did the work.
+    ``"unknown"`` when this is not a git checkout.
+    """
+    try:
+        out = subprocess.run(
+            ["git", "status", "--porcelain", "--untracked-files=no"],
+            capture_output=True, text=True, cwd=Path(__file__).parent)
+        if out.returncode != 0:
+            return "unknown"
+        return "true" if out.stdout.strip() else "false"
+    except Exception:
+        return "unknown"
+
+
+def _entry_point() -> tuple:
+    """The script that started this process, and the SHA-256 of its text.
+
+    A script outside the package, and outside version control, can decide
+    what a run does.  Its digest records which text it was.  The digest is
+    empty when the entry point is not a file.
+    """
+    entry = sys.argv[0] if sys.argv else ""
+    try:
+        return entry, _sha256(entry) if Path(entry).is_file() else ""
+    except OSError:
+        return entry, ""
+
+
 def _provenance(device: str, author: str | None) -> dict:
     """Run-environment metadata for the ``/provenance`` group."""
     try:
@@ -134,6 +165,7 @@ def _provenance(device: str, author: str | None) -> dict:
     except Exception:
         hv = "unknown"
     import numba
+    entry, entry_sha = _entry_point()
     cuda_version = "cpu"
     if device != "cpu":
         try:
@@ -153,6 +185,9 @@ def _provenance(device: str, author: str | None) -> dict:
         "cuda_version": cuda_version,
         "hifuku_version": hv,
         "git_sha": _git_sha(),
+        "git_dirty": _git_dirty(),
+        "entry_point": entry,
+        "entry_sha256": entry_sha,
         "timestamp": datetime.datetime.now(datetime.timezone.utc).isoformat(),
         "argv": " ".join(sys.argv),
     }
