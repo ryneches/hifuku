@@ -105,6 +105,9 @@ nav:
       - Levy Flights (Viswanathan et al. 1999): theory/literature/viswanathan1999levy.md
       - MAP-Elites (Mouret & Clune 2015): theory/literature/mouret2015mapelites.md
       - Bayesian Optimization (Shahriari et al. 2016): theory/literature/shahriari2016bayesopt.md
+    - Sequential Stopping:
+      - Fixed-Width Intervals (Chow & Robbins 1965): theory/literature/chow1965asymptotic.md
+      - Stopping Rules for Simulation (Glynn & Whitt 1992): theory/literature/glynn1992asymptotic.md
     - Random Number Generation:
       - Generators, Draws and Testing (Blackman & Vigna 2021; Goualard 2022; L'Ecuyer & Simard 2007): theory/literature/random-number-generation.md
     - Numerical Methods:
