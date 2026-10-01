@@ -48,6 +48,7 @@ notebooks/data/ncldv_markers/core/
 # large dataset directories (downloaded/generated data, not source)
 datasets/phylome205/
 datasets/gtdb/
+datasets/move-mix/
 
 # generated knowledge graph (graphify output)
 graphify-out/
