@@ -109,9 +109,9 @@ only on the functional central limit theorem and a consistent scale estimate.
 
 ## Use in Hifuku
 
-This paper states what our stopping rule needs in order to answer Mayo's
-critique (task move-mix, C1 and Q9), and it supplies the language for the
-answer.
+A survey can be stopped on a property of its own dynamics, before it
+converges. This paper states what such a rule needs in order to keep the
+coverage of its confidence interval, and it supplies the language to say so.
 
 - **The estimand.** For a survey, \( \alpha \) is the variation count at which
   the halt rule would fire, or the parameters of the derived form of the
@@ -120,8 +120,8 @@ answer.
 - **The two conditions.** A valid rule needs a functional central limit theorem
   for \( Y(t) \), possibly at a rate \( \gamma \neq 1/2 \), and a scale
   estimator that is strongly consistent along the path. Neither comes from this
-  paper. They are what our own derivation of the dynamics has to establish, or
-  what our measurements have to support.
+  paper. They must come from a derivation of the dynamics of a survey, or be
+  supported by measurement.
 - **The rule's form.** "Stop when the interval for the convergence point is
   narrower than a stated fraction of it" is the relative-precision rule
   \( T_2 \). A guard term \( a(t) \) is a requirement of the theory. The
@@ -129,10 +129,11 @@ answer.
   the run length, as the authors propose.
 - **The failure to watch for.** If a survey's estimate of its convergence point
   and the width of that estimate are correlated, the rule stops early in the
-  runs whose estimates are worst. This is C1 in formal terms, and it can be
-  measured directly on synthetic surveys run past their stop.
+  runs whose estimates are worst. This is the formal form of the objection
+  that a rule stops on a chance calm stretch, and it can be measured directly
+  on synthetic surveys run past their stop.
 - **The limit of the theory.** Every result holds as \( \varepsilon \to 0 \),
-  that is, as the required precision becomes very fine. The task stops surveys
-  well before convergence, at a moderate precision. The coverage of the rule
-  at the precision we use is a measured quantity, not a consequence of these
+  that is, as the required precision becomes very fine. A survey stopped well
+  before convergence is stopped at a moderate precision. The coverage of the rule
+  at the precision used is a measured quantity, not a consequence of these
   theorems.

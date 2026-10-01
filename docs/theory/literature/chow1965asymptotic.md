@@ -74,17 +74,16 @@ does not cover a dependent or non-stationary sequence.
 
 ## Use in Hifuku
 
-The move-mix investigation stops a survey on a property of its own dynamics
-(task move-mix, Q3, Q9). Mayo's critique (C1) is that a data-dependent rule can
-stop on a chance calm stretch. This paper is the classical answer to the
-general form of that critique: such a rule is valid in the limit, if it guards
-against a variance estimate that is too small early on.
+A survey that stops on a property of its own dynamics, before it converges,
+stops on a rule that depends on the data. Such a rule can stop on a chance calm
+stretch of the run. This paper is the classical answer to the general form of
+that objection: the rule is valid in the limit, if it guards against a
+variance estimate that is too small early on.
 
 Two of its details transfer directly. A guard against the earliest stops is
 part of a valid rule, not an option. And the guarantee is asymptotic, so the
-coverage of a rule used at a finite precision must be measured, not assumed.
-That is the purpose of running some surveys past the point where the rule
-fired.
+coverage of a rule used at a finite precision must be measured, not assumed,
+for example by running surveys past the point where the rule fired.
 
 The independence assumption does not transfer. A survey's increments are
 dependent and their rates decay as it runs. The extension to such processes is

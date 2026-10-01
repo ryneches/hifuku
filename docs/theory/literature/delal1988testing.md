@@ -104,7 +104,8 @@ worked example fits \( K(t) \) as Poisson with mean
 A survey's niche count is a monotone discovery process of the same shape:
 \( K(t) \) is the number of niches filled after \( t \) variations, and each
 reachable niche has some depth at which a survey first fills it. This paper
-bears on the move-mix investigation (task move-mix, Q1 and Q9) in four ways.
+bears on how the coverage of a survey grows, and on how a survey is stopped,
+in four ways.
 
 - **A candidate form for the coverage curve.** If the niches are found at
   independent depths with a common distribution \( G \), the expected coverage
@@ -114,8 +115,9 @@ bears on the move-mix investigation (task move-mix, Q1 and Q9) in four ways.
   independently, since a walk reaches a niche from its neighbors, so the
   independence assumption needs its own check. Bickel's result suggests that a
   law of large numbers for \( K_N(t)/N \) may be enough.
-- **A warning about Q9.** Q9 asks for an estimate of the depth at which a
-  survey would converge. That is an estimate of a tail, which is the quantity
+- **A warning about predicted end points.** A rule that stops a survey once it
+  can predict the depth at which the survey would converge needs an estimate
+  of a tail, which is the quantity
   this paper says cannot be estimated precisely from a discovery curve. A rule
   stated in rates may be better determined than a rule stated as a predicted
   end point.
