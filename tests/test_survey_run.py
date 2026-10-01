@@ -136,6 +136,15 @@ def test_a_device_parameter_on_a_host_run_raises(synthetic_spec, framework):
         SurveyRun.prepare(batch, framework, device="cpu")
 
 
+def test_each_record_carries_the_precision_its_engine_computed_at(batch,
+                                                                  framework):
+    """The record says how precisely its engine computed what it stores."""
+    run = SurveyRun.prepare(batch, framework, device="cpu")
+    record = run.execute(run.tasks[0])
+    assert record.precision == dict(run.backend.caps.precision)
+    assert set(record.precision) == {"logL", "z", "edge_len"}
+
+
 def test_a_task_that_never_ran_is_left_out(batch, framework):
     """A run holds what was done, not what was asked."""
     run = SurveyRun.prepare(batch, framework, device="cpu")

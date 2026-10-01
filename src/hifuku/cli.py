@@ -263,11 +263,60 @@ def _cmd_framework_build(args):
         sys.exit(1)
     survey = Survey(framework=framework, label=args.project or "",
                     description=args.description)
-    survey.save(args.out, device="cpu", author=args.author)
+    try:
+        survey.save(args.out, device="cpu", author=args.author)
+    except (ValueError, OSError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        sys.exit(1)
     print(f"wrote {args.out}: framework {framework.digest()[:12]}, "
           f"{len(framework.charts)} charts, {framework.n_taxa} taxa, no runs.")
     print(f"  built in {framework.wall_seconds:.1f} s; "
           f"survey into it with 'hifuku survey BATCH.toml {args.out}'")
+
+
+def _cmd_verify(args):
+    """Check every digest of a survey file, and replay the legs named."""
+    from hifuku.replay import replay_record
+    from hifuku.seal import ProvenanceError
+    from hifuku.survey_io import Survey
+
+    try:
+        survey = Survey.load(args.file, verify=False)
+    except (ValueError, KeyError, OSError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        sys.exit(1)
+    problems = survey.verify()
+    n_records = sum(len(run.surveys) for run in survey.runs)
+    for problem in problems:
+        print(f"  {problem}")
+    print(f"{args.file}: {len(survey.runs)} runs, {n_records} records, "
+          f"{len(problems)} problems")
+
+    failed = bool(problems)
+    for target in args.replay:
+        parts = target.split(":")
+        if len(parts) not in (2, 3):
+            print(f"error: give a replay as RUN:GENE or RUN:GENE:CHART, not "
+                  f"{target!r}", file=sys.stderr)
+            sys.exit(2)
+        chart = int(parts[2]) if len(parts) == 3 else 0
+        try:
+            replay = replay_record(survey, parts[0], parts[1], chart)
+        except (ProvenanceError, KeyError, ValueError) as exc:
+            print(f"  replay {target}: not replayed: {exc}")
+            failed = True
+            continue
+        if replay.matches:
+            print(f"  replay {target}: ends in the recorded state "
+                  f"{replay.recorded[:12]}")
+        else:
+            elites = ("the same elites" if
+                      replay.recorded_result == replay.replayed_result
+                      else "other elites")
+            print(f"  replay {target}: ends in state {replay.replayed[:12]}, "
+                  f"and the record holds {replay.recorded[:12]} ({elites})")
+            failed = True
+    sys.exit(1 if failed else 0)
 
 
 def _cmd_merge(args):
@@ -278,7 +327,7 @@ def _cmd_merge(args):
     try:
         merge(args.inputs, args.output, link=args.link, label=args.project,
               description=args.description)
-    except (ValueError, KeyError) as exc:
+    except (ValueError, KeyError, OSError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         sys.exit(1)
 
@@ -335,7 +384,8 @@ def _cmd_survey(args):
             framework = survey.framework
         else:
             framework = Framework.build(spec)
-        run = SurveyRun.prepare(batch, framework, device=device)
+        # The project file is where a batch that resumes finds its parents.
+        run = SurveyRun.prepare(batch, framework, device=device, survey=survey)
     except (ValueError, KeyError, OSError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         sys.exit(1)
@@ -345,9 +395,13 @@ def _cmd_survey(args):
         # The engine may have sized this gene to the device, so say what it ran
         # at.  Two genes of one batch can differ, and a reader comparing their
         # elite counts needs to know which shape produced each.
+        # Flushed, because a log that holds both streams otherwise collects
+        # every one of these at the end.  Redirected to a file, stdout is block
+        # buffered and stderr is not, so the progress lines arrive as they happen
+        # and the summaries wait for the buffer to fill or the process to exit.
         print(f"  {task.gene}: {record.n_walkers} walkers, checkpoint every "
               f"{record.checkpoint_every}, {record.archive.n_filled} elites "
-              f"in {record.wall_seconds:.0f} s")
+              f"in {record.wall_seconds:.0f} s", flush=True)
     finished = run.finish(author=args.author)
     try:
         if existing:
@@ -357,7 +411,7 @@ def _cmd_survey(args):
                             label=args.project or "",
                             description=args.description)
             survey.save(args.output, device=device, author=args.author)
-    except ValueError as exc:
+    except (ValueError, OSError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         sys.exit(1)
 
@@ -380,9 +434,9 @@ def _width_or_auto(text):
     """Parse a width, or ``auto`` to take it from the chart and the gene.
 
     The cell, the origin and the extent are set by the metric rather than by
-    the caller: a cell wider than the step one topological move makes is a cell
-    the survey cannot leave, and the reachable part of the chart is bounded.  A
-    width given here overrides that.
+    the caller: a cell wider than the step one nearest-neighbor interchange
+    makes is a cell the survey cannot leave, and the reachable part of the chart
+    is bounded.  A width given here overrides that.
     """
     from hifuku.params import AUTO
     if text.lower() == AUTO:
@@ -502,7 +556,11 @@ def _cmd_run(args):
         run.execute(task, monitor=None if args.progress else False)
     survey = Survey(framework=framework, runs=[run.finish(author=args.author)],
                     label=args.project or "", description=args.description)
-    survey.save(args.output, device=device, author=args.author)
+    try:
+        survey.save(args.output, device=device, author=args.author)
+    except (ValueError, OSError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        sys.exit(1)
     n_elites = sum(rec.archive.n_filled for _run, rec in survey.records())
     print(f"wrote {args.output}: {len(run.tasks)} surveys, "
           f"{len(framework.charts)} charts, {n_elites} elites.")
@@ -681,6 +739,18 @@ def build_parser() -> argparse.ArgumentParser:
         "inspect", help="Print a summary of a survey file.")
     p_inspect.add_argument("file", help="survey HDF5 written by 'hifuku survey'")
     p_inspect.set_defaults(func=_cmd_inspect)
+
+    p_verify = sub.add_parser(
+        "verify",
+        help="Check every seal, run id and link of a survey file, and replay "
+             "the legs named.")
+    p_verify.add_argument("file", help="survey HDF5 written by 'hifuku survey'")
+    p_verify.add_argument(
+        "--replay", action="append", default=[], metavar="RUN:GENE[:CHART]",
+        help="run this leg again from its parent's stored state, or from the "
+             "seed, and compare where it ends; RUN is a run label or id; "
+             "repeatable")
+    p_verify.set_defaults(func=_cmd_verify)
 
     return parser
 

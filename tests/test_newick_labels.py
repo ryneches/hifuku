@@ -115,3 +115,22 @@ def test_plain_labels_are_not_quoted_on_output():
     tree = read_tree("(N_asco_dipuas:0.1,(B_2:0.1,C_3:0.1):0.05);",
                      TaxonTable(), from_string=True)
     assert "'" not in tree.as_newick()
+
+
+def test_the_writer_output_is_pinned_character_for_character():
+    """The exact text, because a result digest hashes it.
+
+    The tree holds a label with a space, a label with a quote, a plain label
+    with an underscore, named internal nodes, a length that needs all 17
+    significant digits, one in scientific notation, a zero length, and a root
+    with three children that the parser splits into two with a zero-length edge.
+    A writer that changes any character of this text changes every result
+    digest that a survey file records.
+    """
+    tree = read_tree(
+        "('a b':0.1,(B_2:1e-05,'it''s':0.30000000000000004)x:0.05,"
+        "((c:0,d:2.5)y:1,e:7):3);", TaxonTable(), from_string=True)
+    assert tree.as_newick() == (
+        "('a b':0.10000000000000001,((B_2:1.0000000000000001e-05,"
+        "'it''s':0.30000000000000004)x:0.050000000000000003,"
+        "((c:0,d:2.5)y:1,e:7):3):0);")

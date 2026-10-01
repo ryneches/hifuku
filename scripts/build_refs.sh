@@ -100,6 +100,7 @@ KEYS=(
   ashkiani2018slabhash
   junger2020warpcore
   alcantara2009cuckoo
+  hingham2002accuracy
 )
 
 declare -A DOI=(
@@ -173,6 +174,7 @@ declare -A DOI=(
   [ashkiani2018slabhash]="10.1109/IPDPS.2018.00052"
   [junger2020warpcore]="10.1109/HiPC50609.2020.00015"
   [alcantara2009cuckoo]="10.1145/1661412.1618500"
+  [hingham2002accuracy]="10.1137/1.9780898718027"
 )
 
 TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT

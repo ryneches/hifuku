@@ -16,20 +16,7 @@ from dataclasses import dataclass, field
 import numpy as np
 
 from hifuku.anchor_triangle import AnchorTriangle, barycentric
-from hifuku.constants import (
-    ARCHIVE_BATCH,
-    ARCHIVE_CELL,
-    ARCHIVE_COVERAGE_EPS,
-    ARCHIVE_GATE_WINDOW,
-    ARCHIVE_LOGL_MARGIN,
-    ARCHIVE_N_ITERS,
-    ARCHIVE_PRECISION_EPS,
-    DEFAULT_SCALE_WIDTH,
-    DEFAULT_SIGMA_SLIDE,
-    P_MOVE_NNI,
-    P_MOVE_SLIDE,
-    P_MOVE_SPR,
-)
+from hifuku.constants import ARCHIVE_CELL
 from hifuku.backend import RunContext
 from hifuku.driver import ArchiveResult
 from hifuku.moves import (
@@ -38,7 +25,6 @@ from hifuku.moves import (
     nni_move,
     spr_move,
 )
-from hifuku.pruning import log_likelihood
 from hifuku.taxa import TaxonTable
 from hifuku.tree_io import HifukuTree
 
@@ -87,6 +73,30 @@ class EliteArchive:
     niche.  Exploration is bounded by the log-likelihood gate in the survey, not
     by the grid, and the filled niches form the map's footprint.
 
+    A niche holds one tree.  Its coordinates hold a fiber.  A distance reads only
+    the splits two trees share and the lengths on them, so two trees land on one
+    chart point when those agree against all three anchors, however the trees
+    differ elsewhere.  Sharing a taxon set is necessary for the comparison to be
+    defined and is not sufficient: two trees over the same taxa separate as soon
+    as a shared split or one of its lengths differs.
+
+    The map from a tree to its coordinates is therefore many-to-one.  One family
+    that sits over a single point is the placements of the taxa an anchor does
+    not carry, when the placement leaves the paths between shared taxa alone:
+    ``2 ** k`` times a rising factorial in the shared count, for ``k`` unshared
+    taxa.  That direction is one the metric does not measure, so no cell width
+    separates a fiber and narrowing the grid does not help.
+
+    The one tree a niche keeps is the best member of its fiber the survey has
+    found, because the log-likelihood reads every taxon and does separate them.
+    Two consequences for reading a survey.  A coverage count counts occupied
+    coordinates, not distinct trees.  And a variation that moves a tree along its
+    fiber can improve the elite without filling a niche, so it shows in the
+    precision rate and not in the coverage rate.
+
+    Derived in docs/theory/algebra/kuhner1994-robinson1981-cell-resonance.py,
+    step 9.
+
     ``anchors`` (an ``AnchorTriangle``), ``taxon_table``, and ``metric`` hold the
     context the archive was built against.  The accessors fall back to ``anchors``
     when their argument is omitted.  :meth:`locate` uses all three to place a new
@@ -111,6 +121,16 @@ class EliteArchive:
     #: A capacity of zero means nobody recorded one.
     n_dropped: int = 0
     capacity: int = 0
+    #: The leaf order every tree this archive holds is numbered in, which is the
+    #: survey's shared order: the seed tree's own.  ``None`` leaves trees as
+    #: they arrive, which is what an archive assembled by hand in a test wants.
+    #: See :func:`~hifuku.tree_io.canonical`.
+    leaf_order: object = None
+    #: The newick text of each elite that has been written, by niche.  The
+    #: result digest and the survey file both read every elite as text, and
+    #: writing a tree of a few thousand taxa costs a few milliseconds.
+    _newick: dict = field(default_factory=dict, init=False, repr=False,
+                          compare=False)
 
     @property
     def n_filled(self) -> int:
@@ -130,11 +150,39 @@ class EliteArchive:
             return elite.tree
         if self.tree_source is None or key not in self.tree_source:
             raise KeyError(f"no tree available for niche {key}")
-        from hifuku.tree_io import read_tree
+        from hifuku.tree_io import canonical, read_tree
         t = read_tree(self.tree_source[key], self.taxon_table, from_string=True)
+        # Newick records names and not indices, so the reader numbers the tree
+        # as it parses.  Canonical form is what the archive holds, so a tree
+        # materialized from storage is put back into it rather than arriving in
+        # whatever order the text implied.
+        if self.leaf_order is not None:
+            t = canonical(t, self.leaf_order)
         _set_global_leaf_indices(t, self.taxon_table)
         elite.tree = t
         return t
+
+    def newick_at(self, key) -> str:
+        """Return the newick text of the elite at niche ``key``.
+
+        An archive read from a file holds the text of each elite, so this
+        returns that text and does not parse the tree.  For a live elite, this
+        writes the tree once and keeps the text.  Placing a new elite in the
+        niche removes both, so the text always describes the elite that the
+        niche holds.
+
+        The text of a tree does not depend on its node numbering, because the
+        writer follows the child links from the root.  So the stored text and
+        the text of the tree parsed from it are the same.
+        """
+        text = self._newick.get(key)
+        if text is not None:
+            return text
+        if self.tree_source is not None and key in self.tree_source:
+            return self.tree_source[key]
+        text = self.tree_at(key).as_newick()
+        self._newick[key] = text
+        return text
 
     def trees(self):
         """Iterate ``((i, j), HifukuTree)`` over all elites, parsing lazily."""
@@ -154,14 +202,21 @@ class EliteArchive:
                 self.origin + (j + 0.5) * self.cell)
 
     def place(self, key, elite: Elite) -> bool:
-        """Store the elite when its niche is empty or the elite is better."""
+        """Store the elite when its niche is empty or the elite is better.
+
+        A stored tree is put into canonical form first, when the archive knows
+        the leaf order to use.  That is the archive's invariant: what it holds
+        is numbered as a function of the tree, so it can be written to a file,
+        read back and continued.  A walk numbers nodes however its moves leave
+        them, which is a property of the path taken rather than of the tree.
+        """
         cur = self.elites.get(key)
         if cur is None:
-            self.elites[key] = elite
+            self._store(key, elite)
             self.keys.append(key)
             return True
         if elite.logL > cur.logL:
-            self.elites[key] = elite
+            self._store(key, elite)
             return True
         return False
 
@@ -193,13 +248,35 @@ class EliteArchive:
         for key, elite in winners.items():
             cur = self.elites.get(key)
             if cur is None:
-                self.elites[key] = elite
+                self._store(key, elite)
                 self.keys.append(key)
                 n_new += 1
             elif elite.logL > cur.logL:
                 gain += elite.logL - cur.logL
-                self.elites[key] = elite
+                self._store(key, elite)
         return n_new, gain
+
+    def _store(self, key, elite: Elite) -> None:
+        """Put one elite in a niche, in canonical form.
+
+        Every route into the archive goes through here, so that what the archive
+        holds is numbered as a function of the tree and not of the path the walk
+        took to reach it.  A survey draws its next parent from what this stored,
+        so the canonical form is what the walk continues from, and a survey
+        carried on from a saved archive walks from the same trees as one that
+        was never stopped.
+        """
+        if self.leaf_order is not None and elite.tree is not None:
+            from hifuku.tree_io import canonical
+            elite = Elite(logL=elite.logL,
+                          tree=canonical(elite.tree, self.leaf_order),
+                          z=elite.z)
+        # The text of the elite this one displaces no longer describes the
+        # niche, whether it was written here or read from a file.
+        self._newick.pop(key, None)
+        if self.tree_source is not None:
+            self.tree_source.pop(key, None)
+        self.elites[key] = elite
 
     def best_logL(self) -> float:
         """The largest finite log-likelihood held, or -inf if none is.
@@ -366,18 +443,21 @@ def locate_tree(tree, taxon_table, triangle, coords="barycentric"):
     raise ValueError(f"coords must be 'barycentric' or 'cartesian', got {coords!r}")
 
 
-def _vary(tree, taxon_table, rng, sigma_slide, scale_width):
+def _vary(tree, taxon_table, rng, sigma_slide, scale_width, thresholds):
     """Apply one tree move as the variation operator.  Returns a new tree or None.
 
-    The move mix reuses the ``P_MOVE_*`` schedule.  The moves return a copy, so
+    ``thresholds`` is the running total of the move frequencies, from
+    ``ArchiveParams.move_thresholds``, which the device kernel reads as well, so
+    one survey walks the same way on either engine.  The moves return a copy, so
     the parent elite is never modified.
     """
+    spr_thresh, nni_thresh, slide_thresh = thresholds
     u = float(rng.random())
-    if u < P_MOVE_SPR:
+    if u < spr_thresh:
         nt, _ = spr_move(tree, taxon_table, rng)
-    elif u < P_MOVE_SPR + P_MOVE_NNI:
+    elif u < nni_thresh:
         nt, _ = nni_move(tree, taxon_table, rng)
-    elif u < P_MOVE_SPR + P_MOVE_NNI + P_MOVE_SLIDE:
+    elif u < slide_thresh:
         nt, _ = branch_slide_move(tree, taxon_table, rng, sigma=sigma_slide)
     else:
         nt, _ = branch_scale_move(tree, taxon_table, rng, width=scale_width)
@@ -393,21 +473,9 @@ def run_archive(
     start_trees,
     triangle: AnchorTriangle,
     taxon_table: TaxonTable,
-    cell: float = ARCHIVE_CELL,
-    origin: float = 0.0,
-    n_iters: int = ARCHIVE_N_ITERS,
-    seed: int = 0,
-    sigma_slide: float = DEFAULT_SIGMA_SLIDE,
-    scale_width: float = DEFAULT_SCALE_WIDTH,
-    batch: int = ARCHIVE_BATCH,
-    converge: bool = True,
-    force_full_run: bool = False,
-    gate_window: int = ARCHIVE_GATE_WINDOW,
-    coverage_eps: float = ARCHIVE_COVERAGE_EPS,
-    precision_eps: float = ARCHIVE_PRECISION_EPS,
-    logl_margin: float | None = ARCHIVE_LOGL_MARGIN,
-    logl_floor: float | None = None,
+    *,
     monitor=False,
+    **overrides,
 ) -> ArchiveResult:
     """Run a CPU elite-archive survey for one alignment.
 
@@ -440,37 +508,15 @@ def run_archive(
         Anchor geometry.  It carries the chart metric.
     taxon_table : TaxonTable
         Shared namespace.
-    cell : float
-        Niche side in barycentric units.  The grid is unbounded.
-    origin : float
-        Grid origin on both axes.
-    n_iters : int
-        The survey budget cap in variations.
-    seed : int
-        RNG seed.
-    sigma_slide, scale_width : float
-        Proposal widths for the branch moves.
-    batch : int
-        Variations between two checkpoints.
-    converge : bool
-        Halt on discovery saturation when set.
-    force_full_run : bool
-        Run the full budget and ignore the halt.
-    gate_window : int
-        Trailing window in checkpoints for the halt rates.
-    coverage_eps, precision_eps : float
-        Halt thresholds on the windowed coverage and precision rates.
-    logl_margin : float, optional
-        Relative log-likelihood gate: a variation makes a niche only when its
-        tree is within this many nats of the best tree found.  The floor follows
-        the best, and the driver reads it once per checkpoint.  Pass None for a
-        survey that only the budget limits.
-    logl_floor : float, optional
-        Absolute log-likelihood gate.  Useful for a common domain across genes.
-        Not permitted together with ``logl_margin``.
     monitor : callable, None or False
         A checkpoint callback.  False, the default, reports nothing.  None
         selects the default reporter.  See :mod:`hifuku.monitor`.
+    **overrides
+        Any field of :class:`~hifuku.params.ArchiveParams`, which documents
+        them.  They are stated here rather than redeclared, so this entry point
+        carries no second copy of a default that could disagree with the first.
+        A name no parameter class declares raises, naming what is accepted.
+        See :func:`~hifuku.params.split_overrides`.
 
     Returns
     -------
@@ -479,25 +525,16 @@ def run_archive(
     """
     from hifuku.cpu_backend import CpuBackend
     from hifuku.driver import run_survey
-    from hifuku.params import ArchiveParams
+    from hifuku.params import ArchiveParams, split_overrides
 
     backend = CpuBackend()
-    params = ArchiveParams.resolve(backend.caps.defaults, {
-        "cell": cell,
-        "origin": origin,
-        "n_iters": n_iters,
-        "seed": seed,
-        "sigma_slide": sigma_slide,
-        "scale_width": scale_width,
-        "checkpoint_every": batch,
-        "converge": converge,
-        "force_full_run": force_full_run,
-        "gate_window": gate_window,
-        "coverage_eps": coverage_eps,
-        "precision_eps": precision_eps,
-        "logl_margin": logl_margin,
-        "logl_floor": logl_floor,
-    })
+    survey_overrides, device_overrides = split_overrides(overrides)
+    if device_overrides:
+        named = ", ".join(sorted(device_overrides))
+        raise ValueError(
+            f"{named} sizes a device allocation, and this is the host survey. "
+            f"Use run_archive_gpu to run on a device.")
+    params = ArchiveParams.resolve(backend.caps.defaults, survey_overrides)
     ctx = RunContext(anchors=(r1, r2, r3), alignment=alignment, model=model,
                      start_trees=list(start_trees), triangle=triangle,
                      taxon_table=taxon_table)

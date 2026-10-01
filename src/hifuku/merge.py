@@ -186,12 +186,29 @@ def merge(paths, out, *, link: bool = False, label: str | None = None,
         it does when a survey writes itself.
     description : str, optional
         Free text stored with the merged file.
+
+    Raises
+    ------
+    FileExistsError
+        ``out`` exists.  A survey file is never overwritten.
+    ProvenanceError
+        An input holds a run that does not match its id, or a sealed record
+        that does not match its seal.  The runs are copied as stored, so they
+        are checked before the copy.
     """
+    from hifuku.survey_io import Survey
+
     paths = [Path(p) for p in paths]
     out = Path(out)
+    if out.exists():
+        raise FileExistsError(
+            f"{out} exists.  A survey file is never overwritten; merge into a "
+            f"new path")
     framework = check_frameworks(paths)
+    for path in paths:
+        Survey.load(path)
 
-    with h5py.File(out, "w") as dst:
+    with h5py.File(out, "w-") as dst:
         dst.attrs["schema_version"] = _SCHEMA_VERSION
         dst.attrs["field_type"] = _FIELD_TYPE
         dst.attrs["metric"] = "normalized_branch_score"

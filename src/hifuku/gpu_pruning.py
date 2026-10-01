@@ -23,7 +23,6 @@ Ref: quarimo (numba.cuda kernel patterns).
 from __future__ import annotations
 
 import math
-from typing import Optional
 
 import numpy as np
 import numba

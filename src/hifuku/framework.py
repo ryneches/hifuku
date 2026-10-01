@@ -28,6 +28,7 @@ import json
 import platform
 import socket
 import subprocess
+import warnings
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -485,9 +486,15 @@ class Framework:
         for key, value in self.timing.items():
             group.attrs[f"timing/{key}"] = value
 
+        # In the table's own order, not sorted.  A taxon's position here is its
+        # global index, the index fixes the leaf order every tree is numbered
+        # in, and a walk picks a node by drawing an index.  Sorting on the way
+        # out renumbered every taxon, so a framework read back from a file
+        # numbered its trees differently from the one that wrote it and sent an
+        # otherwise identical survey somewhere else.
         group.create_dataset(
             "namespace/taxa",
-            data=np.array(sorted(self.taxon_table.labels), dtype=object),
+            data=np.array(self.taxon_table.labels, dtype=object),
             dtype=_STR_DTYPE)
 
         for info in self.alignments:
@@ -542,6 +549,13 @@ class Framework:
         stored one.  A file truncated in transit, or edited by hand, is refused
         here rather than becoming a framework that later runs are checked
         against.
+
+        A file written under an older digest scheme is read and not refused.
+        Its digest covers what a digest covered then, so it cannot match one
+        computed now, and refusing it would make a change to the scheme destroy
+        the files written before it.  Such a framework carries no identity a
+        later run can be checked against, so the reader is warned and told what
+        that costs.  See ``DIGEST_SCHEME``.
         """
         from hifuku.anchor_triangle import AnchorTriangle
         from hifuku.archive import _set_global_leaf_indices
@@ -607,8 +621,25 @@ class Framework:
                         model=_s(group.attrs["model"]), metric_w=metric_w,
                         min_occupancy=float(group.attrs["min_occupancy"]),
                         provenance=provenance, timing=timing)
+        scheme = _s(group.attrs.get("digest_scheme", ""))
         stored = _s(group.attrs["digest"])
-        if framework.digest() != stored:
+        if scheme != DIGEST_SCHEME:
+            # Written under different digest rules, so its digest reads what a
+            # digest read then and cannot match what one reads now.  The
+            # coordinates themselves are whatever the file says they are, so the
+            # framework is returned and the reader is told what it cannot do
+            # with it.
+            warnings.warn(
+                f"this framework was written under digest scheme "
+                f"{scheme or 'none'} and this is {DIGEST_SCHEME}, so its "
+                f"recorded digest {stored[:12]} cannot be checked.  What the "
+                f"file holds is readable and its coordinates are unchanged.  "
+                f"What it cannot do is identify itself to a framework built "
+                f"now, so a new run will not append to it and an illumination "
+                f"in it cannot be continued.  Build the framework again to do "
+                f"either.",
+                RuntimeWarning, stacklevel=2)
+        elif framework.digest() != stored:
             raise ValueError(
                 f"this framework does not match its own digest: it records "
                 f"{stored[:12]} and what was read digests to "

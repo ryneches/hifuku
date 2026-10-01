@@ -33,23 +33,29 @@ import polars as pl
 
 from hifuku.batch import SurveyTask
 from hifuku.constants import CLOUD_LABEL_MAX_CHARS, TREE_COMPRESSION_LEVEL
-from hifuku.digest import cloud_digest, result_digest, run_digest
+from hifuku.digest import AB_INITIO, cloud_digest, result_digest, run_digest
 from hifuku.framework import (
     Framework, _sha256, check_label, explain_mismatch)
 
 #: The version :meth:`Survey.save` writes.  Versions 2 to 5 held one run under a
 #: chart and had no way to say which framework it belonged to, so a file written
 #: under them cannot be read as a framework and a set of runs.
-_SCHEMA_VERSION = 8
+_SCHEMA_VERSION = 11
 
-#: The versions :meth:`Survey.load` reads.  Each of 6 and 7 is version 8 without
-#: some of the attributes that record what the engine did: 6 lacks the shape
-#: each gene ran at, and 7 lacks how much the archive had room for and how much
-#: it dropped.  Nothing else about the layout differs, so such a file reads with
-#: the missing ones reported as zero and does not have to be surveyed again to
-#: be opened.  A capacity of zero means nobody recorded one, which is how a
-#: reader tells an older file from an archive that never filled.
-_READABLE_VERSIONS = (6, 7, 8)
+#: The versions :meth:`Survey.load` reads.  Each earlier one is version 11
+#: without some of what a later one records: 6 lacks the shape each gene ran at,
+#: 7 lacks how much the archive had room for and how much it dropped, 8 lacks
+#: the state an illumination is continued from and the parent it names, 9
+#: lacks the precision each stored quantity was computed at, and 10 lacks the
+#: parameters, the digests and the seal of each record.
+#: Nothing else about the layout differs, so such a file reads with the missing
+#: ones reported as zero, absent, or ``AB_INITIO``, and does not have to be
+#: surveyed again to be opened.  A capacity of zero means nobody recorded one,
+#: which is how a reader tells an older file from an archive that never filled,
+#: and an illumination with no snapshot cannot be continued.  A record from a
+#: version before 11 has no seal, cannot be continued, and cannot be written
+#: again.
+_READABLE_VERSIONS = (6, 7, 8, 9, 10, 11)
 _FIELD_TYPE = "survey"
 _STR_DTYPE = h5py.string_dtype(encoding="utf-8")
 
@@ -70,6 +76,8 @@ _INDEX_SCHEMA = {
     "gene": pl.Utf8,
     "task_digest": pl.Utf8,
     "result_digest": pl.Utf8,
+    "seal": pl.Utf8,
+    "parent": pl.Utf8,
     "n_filled": pl.Int64,
     "best_logL": pl.Float64,
     "converged": pl.Boolean,
@@ -89,6 +97,11 @@ _INDEX_SCHEMA = {
 #: How a dataframe column is stored in the file.  Text becomes a variable-length
 #: string so that a label of any length fits, and a digest becomes fixed-width
 #: bytes because every one of them is 64 characters.
+def _is_digest(name: str) -> bool:
+    """True for an index column that holds a 64-character digest."""
+    return name.endswith("_digest") or name == "seal"
+
+
 _H5_OF_POLARS = {
     pl.Utf8: _STR_DTYPE,
     pl.Int32: "<i4",
@@ -98,7 +111,7 @@ _H5_OF_POLARS = {
 }
 
 _INDEX_DTYPE = np.dtype([
-    (name, "S64" if name.endswith("_digest") else _H5_OF_POLARS[kind])
+    (name, "S64" if _is_digest(name) else _H5_OF_POLARS[kind])
     for name, kind in _INDEX_SCHEMA.items()
 ])
 
@@ -114,6 +127,37 @@ def _git_sha() -> str:
         return "unknown"
 
 
+def _git_dirty() -> str:
+    """``"true"`` when a tracked file differs from the commit, else ``"false"``.
+
+    ``git_sha`` names a commit, and code that differs from it did the work.
+    ``"unknown"`` when this is not a git checkout.
+    """
+    try:
+        out = subprocess.run(
+            ["git", "status", "--porcelain", "--untracked-files=no"],
+            capture_output=True, text=True, cwd=Path(__file__).parent)
+        if out.returncode != 0:
+            return "unknown"
+        return "true" if out.stdout.strip() else "false"
+    except Exception:
+        return "unknown"
+
+
+def _entry_point() -> tuple:
+    """The script that started this process, and the SHA-256 of its text.
+
+    A script outside the package, and outside version control, can decide
+    what a run does.  Its digest records which text it was.  The digest is
+    empty when the entry point is not a file.
+    """
+    entry = sys.argv[0] if sys.argv else ""
+    try:
+        return entry, _sha256(entry) if Path(entry).is_file() else ""
+    except OSError:
+        return entry, ""
+
+
 def _provenance(device: str, author: str | None) -> dict:
     """Run-environment metadata for the ``/provenance`` group."""
     try:
@@ -121,6 +165,7 @@ def _provenance(device: str, author: str | None) -> dict:
     except Exception:
         hv = "unknown"
     import numba
+    entry, entry_sha = _entry_point()
     cuda_version = "cpu"
     if device != "cpu":
         try:
@@ -140,6 +185,9 @@ def _provenance(device: str, author: str | None) -> dict:
         "cuda_version": cuda_version,
         "hifuku_version": hv,
         "git_sha": _git_sha(),
+        "git_dirty": _git_dirty(),
+        "entry_point": entry,
+        "entry_sha256": entry_sha,
         "timestamp": datetime.datetime.now(datetime.timezone.utc).isoformat(),
         "argv": " ".join(sys.argv),
     }
@@ -170,6 +218,24 @@ def _resolve_backend(device, gpu_params=None):
                 "they would have no effect")
         return CpuBackend()
     raise ValueError(f"unknown device {device!r}; use 'cuda'/'gpu' or 'cpu'")
+
+
+@dataclass(frozen=True)
+class BrokenLink:
+    """One illumination whose ancestry no longer holds.
+
+    ``reason`` is ``"changed"`` when the parent's seal or end state is not the
+    one this recorded, ``"missing"`` when the parent is not in the file,
+    ``"unsealed"`` when this illumination has no seal, and ``"ancestor"`` when
+    this illumination's own link is sound but something above it is not.  See
+    :meth:`Survey.check_lineage`.
+    """
+
+    run: str
+    chart: int
+    gene: str
+    reason: str
+    parent: str
 
 
 @dataclass
@@ -327,6 +393,59 @@ class SurveyRecord:
     cpu_seconds: float = 0.0
     #: Seconds between the first and last device call, and zero on a host run.
     device_seconds: float = 0.0
+    #: The run holding the illumination this one continues, or ``AB_INITIO``.
+    #: It has no default.  A record says where it started, because a default
+    #: here would let a record that continued another one say that it started
+    #: from nothing.  Both this and ``parent_seal`` enter ``task_digest``, so a
+    #: continued illumination is a different question from a fresh one and
+    #: says which.
+    parent: str = None
+    #: The ``seal`` of the record this one continues, empty for ab initio.
+    parent_seal: str = ""
+    #: What a further run needs to carry this illumination on: the engine's
+    #: random state and the driver's bookkeeping.  The archive it walks from is
+    #: the record's own, so this holds only what the archive does not.  None
+    #: when the illumination was not written with it.  See
+    #: :class:`~hifuku.driver.RunSnapshot`.
+    snapshot: object = None
+    #: The precision of each stored quantity, by name: the narrowest float type
+    #: in the arithmetic that produced it, storage included.  It is copied from
+    #: the engine's ``Capabilities.precision``.  It is empty for a record from a
+    #: file that did not record it, and a comparison refuses such a record.
+    precision: dict = field(default_factory=dict)
+    #: Every archive parameter as the batch asked for it, before an engine
+    #: resolved anything.  The task digest is computed from these, so a reader
+    #: can compute it again.
+    task_params: dict = field(default_factory=dict)
+    #: Every archive parameter the engine executed with, after it settled the
+    #: niche side and its shape.  ``n_iters`` here is the budget of this
+    #: record, not the total of a chain of records.
+    params: dict = field(default_factory=dict)
+    #: The device parameters the engine executed with, empty on the host.
+    gpu_params: dict = field(default_factory=dict)
+    #: The name of the engine that ran the survey.
+    engine: str = ""
+    #: The state digest of the snapshot the engine resumed, or empty when it
+    #: seeded.  It comes from the engine.  See :func:`hifuku.seal.archive_state`.
+    start_state: str = ""
+    #: The state digest of the state the survey ended in.
+    state_digest: str = ""
+    #: The seal: the parent's seal, the inputs and the end state, hashed.
+    #: Empty for a record that was never sealed, which includes every record
+    #: of a file from before records were sealed.  See :mod:`hifuku.seal`.
+    seal: str = ""
+
+    def __post_init__(self):
+        if self.parent is None:
+            raise TypeError(
+                f"the record of {self.gene!r} does not say where it started. "
+                f"Give parent=AB_INITIO for a survey that seeded, or the run it "
+                f"continues")
+
+    @property
+    def sealed(self) -> bool:
+        """True when the record carries a seal.  See :mod:`hifuku.seal`."""
+        return bool(self.seal)
 
     @property
     def cell(self) -> float:
@@ -368,7 +487,7 @@ class SurveyRecord:
         keys = sorted(arch.keys)
         self.result_digest = result_digest(
             niche_ij=keys,
-            newicks=[arch.tree_at(k).as_newick() for k in keys],
+            newicks=[arch.newick_at(k) for k in keys],
             logL=[arch.elites[k].logL for k in keys])
         return self.result_digest
 
@@ -402,11 +521,18 @@ class Run:
         for record in self.surveys:
             if not record.result_digest:
                 record.stamp_result()
+        # A file stores each value as text, so the run id is computed over
+        # text.  A value of another type would give an id that no reader can
+        # compute again.
+        self.provenance = {str(k): str(v) for k, v in self.provenance.items()}
         if not self.run_id:
-            self.run_id = run_digest(
-                framework_digest=self.framework_digest,
-                task_digests=[r.task_digest for r in self.surveys],
-                provenance=self.provenance)
+            self.run_id = self.expected_id()
+
+    def expected_id(self) -> str:
+        """The run id that the framework, the seals and the provenance give."""
+        return run_digest(framework_digest=self.framework_digest,
+                          seals=[r.seal for r in self.surveys],
+                          provenance=self.provenance)
 
     @property
     def framework_digest(self) -> str:
@@ -487,6 +613,100 @@ class Survey:
     def alignment(self, label):
         """AlignmentInfo for a pool label."""
         return self.framework.alignment(label)
+
+    # -- lineage ------------------------------------------------------------
+
+    def check_lineage(self) -> list:
+        """Every illumination whose ancestry no longer holds, and why.
+
+        An illumination that continues another records the run it came from and
+        the digest of what that run produced.  The digest is what the parent
+        found, so a parent that has since been changed no longer matches what
+        its child recorded, and the child is continuing from an archive that is
+        not in the file any more.
+
+        Four faults, told apart because they need different answers.  A link is
+        ``"changed"`` when the parent is present and its seal or its end state
+        is not the one the child started from, or ``"missing"`` when the parent
+        is not in the file at all.  A continuation with no seal is
+        ``"unsealed"``, because it names a parent and nothing binds it to one.
+        Everything further down is ``"ancestor"``: its own link still matches,
+        and it is untrustworthy because something above it is not.  That
+        distinction is what sends a reader to where a problem started rather
+        than to the whole chain at once.
+
+        This compares the links only.  Whether each record still matches its
+        own seal is :meth:`verify`.
+
+        Returns
+        -------
+        list of BrokenLink
+            Empty when the file's ancestry holds.  An illumination that began
+            from nothing has no ancestry to check and never appears.
+        """
+        # Index every illumination by the run that holds it, so a parent can be
+        # found without scanning.  A run holds one illumination per chart and
+        # gene, which is what makes the parent link need no more than a run.
+        by_run = {run.run_id: {(rec.chart, rec.gene): rec for rec in run.surveys}
+                  for run in self.runs}
+        label_of = {run.run_id: run.label for run in self.runs}
+
+        def local_fault(rec):
+            if not rec.sealed:
+                return "unsealed"
+            parent = by_run.get(rec.parent, {}).get((rec.chart, rec.gene))
+            if parent is None:
+                return "missing"
+            if (parent.seal != rec.parent_seal
+                    or parent.state_digest != rec.start_state):
+                return "changed"
+            return None
+
+        continuations = [(run, rec) for run in self.runs for rec in run.surveys
+                         if rec.parent != AB_INITIO]
+        reasons = {}
+        for run, rec in continuations:
+            fault = local_fault(rec)
+            if fault is not None:
+                reasons[(run.run_id, rec.chart, rec.gene)] = fault
+        # The runs are listed by name, which is not the order they were made
+        # in, so a fault is carried down the chains until nothing changes.
+        spreading = True
+        while spreading:
+            spreading = False
+            for run, rec in continuations:
+                here = (run.run_id, rec.chart, rec.gene)
+                if here not in reasons and \
+                        (rec.parent, rec.chart, rec.gene) in reasons:
+                    reasons[here] = "ancestor"
+                    spreading = True
+        return [BrokenLink(run=run.label, chart=rec.chart, gene=rec.gene,
+                           reason=reasons[(run.run_id, rec.chart, rec.gene)],
+                           parent=label_of.get(rec.parent, rec.parent))
+                for run, rec in continuations
+                if (run.run_id, rec.chart, rec.gene) in reasons]
+
+    def verify(self) -> list:
+        """Every way this survey fails to match its own digests, as text.
+
+        Each record is checked against its seal, each run against its id, and
+        each link against its parent.  A record with no seal is listed, because
+        nothing it claims is bound to anything.
+
+        This shows that nothing changed after it was sealed, and which state
+        each record started from.  It does not show that an end state follows
+        from its inputs.  See :func:`hifuku.replay.replay_record` for that.
+
+        Returns
+        -------
+        list of str
+            Empty when every record is sealed and every digest holds.
+        """
+        problems = _digest_problems(self.runs, self.framework)
+        problems += [f"run {b.run}: the record of {b.gene!r} on chart "
+                     f"{b.chart} has a broken link to {b.parent}: {b.reason}"
+                     for b in self.check_lineage() if b.reason != "unsealed"]
+        return problems
 
     # -- the runs -----------------------------------------------------------
 
@@ -938,21 +1158,37 @@ class Survey:
         return record.X
 
     def save(self, path, *, device="cpu", author=None) -> None:
-        """Write the whole survey to an HDF5 file, replacing what is there.
+        """Write the whole survey to a new HDF5 file.
 
-        Use :meth:`append_run` to add one run to a file that already holds this
-        framework.  This rewrites every payload, which over a large pool is tens
-        of gigabytes, so the cheap path is asked for by name rather than guessed
-        at.
+        A file that exists is refused.  A survey file holds run data, and run
+        data is never overwritten.  Use :meth:`append_run` to add one run to a
+        file that already holds this framework.
+
+        Every record must be sealed and must match its seal, and every run must
+        match its id.  A survey read with ``verify=False`` that does not match
+        is therefore refused here.
 
         A survey with no label of its own takes the output file's stem, and any
         run with no label takes the survey's.  Naming happens here because this
         is the first point at which the file has a name to borrow.
+
+        Raises
+        ------
+        FileExistsError
+            ``path`` exists.
+        ProvenanceError
+            A record is not sealed, or a record or a run does not match its
+            digests.
         """
+        if Path(path).exists():
+            raise FileExistsError(
+                f"{path} exists.  A survey file is never overwritten; write to "
+                f"a new path, or add a run with append_run")
+        _refuse_unverified(self.runs, self.framework)
         self.label = self.label or Path(path).stem
         for run in self.runs:
             run.label = run.label or self.label
-        with h5py.File(path, "w") as f:
+        with h5py.File(path, "w-") as f:
             f.attrs["schema_version"] = _SCHEMA_VERSION
             f.attrs["field_type"] = _FIELD_TYPE
             f.attrs["metric"] = "normalized_branch_score"
@@ -983,16 +1219,22 @@ class Survey:
         framework is refused, with the diagnosis rather than the two digests,
         because that is the check the framework digest exists to make.
 
-        Nothing already in the file is read or rewritten.  A project file grown
-        over months stays cheap to add a gene to.
+        Nothing already in the file is read or rewritten, except the index,
+        which is a table computed from the runs.  A project file grown over
+        months stays cheap to add a gene to.
+
+        Every record of the run must be sealed and must match its seal, and the
+        run must match its id.
         """
-        with h5py.File(path, "a") as f:
+        with h5py.File(path, "r") as f:
             stored = _s(f["framework"].attrs["digest"])
             if run.framework_digest != stored:
                 raise ValueError(
                     "this run was made in a different framework:\n"
                     + explain_mismatch(Framework.read(f["framework"]),
                                        self.framework))
+        _refuse_unverified([run], self.framework)
+        with h5py.File(path, "r+") as f:
             runs = f["runs"]
             if run.group_name in runs:
                 raise ValueError(
@@ -1013,7 +1255,8 @@ class Survey:
         """One row per survey across every run.
 
         Columns: ``run``, ``label``, ``chart``, ``chart_label``, ``gene``, both
-        digests, ``n_filled``, ``best_logL``, ``converged``, ``halt_iter``,
+        digests, ``seal``, ``parent``, ``n_filled``, ``best_logL``,
+        ``converged``, ``halt_iter``,
         ``n_iters``, ``seed``, ``n_walkers``, ``checkpoint_every``,
         ``capacity``, ``n_dropped``, ``cell``, ``origin``, ``device`` and
         ``wall_seconds``.
@@ -1022,6 +1265,11 @@ class Survey:
         the region it covered and lost the rest, so it is not comparable with a
         run of the same gene that had room.  ``capacity`` is the room it had, and
         reads zero for a file written before either was recorded.
+
+        ``parent`` is ``AB_INITIO`` for a survey that started from nothing, and
+        otherwise the run it continues.  ``seal`` is empty for a record from a
+        file written before records were sealed, and nothing that record claims
+        is bound to anything.
 
         This is how a reader tells two runs of one gene apart without opening a
         payload.  ``label`` and ``chart_label`` are the names a person selects
@@ -1037,12 +1285,27 @@ class Survey:
         return _index_of(self.runs, self.framework)
 
     @classmethod
-    def load(cls, path) -> "Survey":
+    def load(cls, path, *, verify=True) -> "Survey":
         """Reconstruct a Survey from a file (the inverse of :meth:`save`).
 
         A file holding a framework and no runs loads to a survey with no runs.
         That is a coordinate system nobody has surveyed in yet, which is a
         normal state of a project file rather than an error.
+
+        Every sealed record is checked against its seal and every run against
+        its id.  A record from a file written before records were sealed has
+        no seal and loads, and :meth:`verify` lists it.
+
+        Parameters
+        ----------
+        verify : bool
+            False reads a file whose digests do not match, so that it can be
+            examined.  A survey read so cannot be saved unless it matches.
+
+        Raises
+        ------
+        ProvenanceError
+            A sealed record or a run does not match its digests.
         """
         with h5py.File(path, "r") as f:
             version = int(f.attrs.get("schema_version", 0))
@@ -1065,6 +1328,9 @@ class Survey:
                      description=description, clouds=clouds,
                      provenance=provenance)
         survey.ordinations = _read_ordinations(path)
+        if verify:
+            _refuse_unverified(survey.runs, framework, allow_unsealed=True,
+                               where=str(path))
         return survey
 
 
@@ -1085,7 +1351,7 @@ class SurveyRun:
     """
 
     def __init__(self, batch, framework, device, backend, params, tasks,
-                 clock=None):
+                 clock=None, resume=None):
         from hifuku.timing import RunClock
         #: What each gene of this run cost.  :meth:`execute` adds one span per
         #: gene.  Building the charts is the framework's cost, not the run's.
@@ -1100,10 +1366,18 @@ class SurveyRun:
         self.tasks = tasks
         self._records = {}                  # (chart, gene) -> SurveyRecord
         self._alignments = {}               # gene -> Alignment, read on demand
+        #: (chart, gene) -> (RunSnapshot, the parent's state digest) for each
+        #: task that continues one.
+        self._resume = dict(resume or {})
+        #: Every archive parameter as the batch asked for it.  The task digests
+        #: were computed from these.
+        from hifuku.params import ArchiveParams
+        self.asked = ArchiveParams.resolve(batch.params if batch else {})
+        self._framework_digest = None
 
     @classmethod
-    def prepare(cls, batch, framework, *, device="gpu",
-                backend=None) -> "SurveyRun":
+    def prepare(cls, batch, framework, *, device="gpu", backend=None,
+                survey=None) -> "SurveyRun":
         """Resolve the engine and the parameters, and enumerate the work.
 
         ``backend`` defaults to the host or device backend that ``device``
@@ -1114,6 +1388,11 @@ class SurveyRun:
         and checkpoint cadence it wants.  The task digests come from the batch
         and never see those defaults, so one batch keeps one identity wherever
         it runs.
+
+        ``survey`` is the project file that a work unit's ``resume`` names a run
+        in.  A batch that continues nothing does not need it.  The illuminations
+        to continue are read here, because what a task asks for includes where
+        it starts and that is hashed before any of it runs.
         """
         from hifuku.params import ArchiveParams, GpuParams
         from hifuku.timing import RunClock
@@ -1129,10 +1408,30 @@ class SurveyRun:
         clock = RunClock(device=device,
                          device_work=getattr(backend, "device_work", None)
                          or RunClock().device_work)
-        tasks = batch.tasks(framework)
+        tasks = batch.tasks(framework, survey=survey)
         params = ArchiveParams.resolve(backend.caps.defaults, batch.params)
+        # The batch resolved which record each task continues, as a run and a
+        # seal.  The state to continue from is in the same records, so it is
+        # collected here rather than read again at execution.  It is checked
+        # against the parent's state digest before any work: a snapshot that
+        # was changed after the parent was sealed is not the parent's state.
+        from hifuku.seal import ProvenanceError, archive_state
+        resume = {}
+        for task in tasks:
+            if not task.continues:
+                continue
+            run = survey.run_by_id(task.parent)
+            rec = next(r for r in run.surveys
+                       if r.chart == task.chart and r.gene == task.gene)
+            held = archive_state(rec.archive, rec.history, rec.snapshot)
+            if held != rec.state_digest or rec.seal != task.parent_seal:
+                raise ProvenanceError(
+                    f"the record of {task.gene!r} on chart {task.chart} in run "
+                    f"{run.group_name} no longer holds the state it was sealed "
+                    f"with, so it cannot be continued")
+            resume[(task.chart, task.gene)] = (rec.snapshot, rec.state_digest)
         return cls(batch, framework, device, backend, params, tasks,
-                   clock=clock)
+                   clock=clock, resume=resume)
 
     def alignment(self, gene: str):
         """The compressed alignment for one gene, read once and kept.
@@ -1190,9 +1489,22 @@ class SurveyRun:
         every checkpoint.  A monitor that names ``task`` receives this task.
         """
         from hifuku.driver import run_survey
+        from hifuku.seal import ProvenanceError, params_dict, seal_record
+
+        resume, parent_state = self._resume.get((task.chart, task.gene),
+                                                (None, ""))
         with self.clock.span(f"survey/{task.chart}/{task.gene}") as span:
             result = run_survey(self.backend, self.context(task), self.params,
-                                monitor=monitor, task=task)
+                                monitor=monitor, task=task, resume=resume)
+        # The start state comes from the engine.  A task that continues a
+        # record must have started from that record's end state, and a task
+        # that starts from nothing must have seeded.
+        if result.start_state != parent_state:
+            raise ProvenanceError(
+                f"the survey of {task.gene!r} on chart {task.chart} started "
+                f"from state {result.start_state[:12]!r}, and its task names "
+                f"parent {task.parent!r} whose end state is "
+                f"{parent_state[:12]!r}")
         # The shape comes from the result rather than from ``self.params``,
         # because an engine that sizes itself to the device settles the walker
         # count and the cadence per gene.  The record says what ran.
@@ -1201,12 +1513,21 @@ class SurveyRun:
             gene=task.gene, archive=result.archive, chart=task.chart,
             task_digest=task.digest, history=result.history,
             converged=result.converged, halt_iter=result.halt_iter,
-            model=self.framework.model, n_iters=self.params.n_iters,
-            seed=self.params.seed, n_walkers=int(shape.n_walkers),
+            model=self.framework.model, n_iters=int(shape.n_iters),
+            seed=int(shape.seed), n_walkers=int(shape.n_walkers),
             checkpoint_every=int(shape.checkpoint_every), device=self.device,
             wall_seconds=span.wall, cpu_seconds=span.cpu,
-            device_seconds=span.device)
-        record.stamp_result()
+            device_seconds=span.device,
+            parent=task.parent, parent_seal=task.parent_seal,
+            snapshot=result.snapshot,
+            precision=dict(self.backend.caps.precision),
+            task_params=params_dict(self.asked), params=params_dict(shape),
+            gpu_params=params_dict(getattr(self.backend, "gpu_params", None)),
+            engine=str(self.backend.caps.name),
+            start_state=result.start_state)
+        if self._framework_digest is None:
+            self._framework_digest = self.framework.digest()
+        seal_record(record, self.framework, self._framework_digest)
         self._records[(task.chart, task.gene)] = record
         return record
 
@@ -1254,6 +1575,46 @@ class SurveyRun:
         return out
 
 
+def _digest_problems(runs, framework, *, allow_unsealed=False) -> list:
+    """Every run that does not match its id and record that does not match its seal.
+
+    ``allow_unsealed`` leaves out a record with no seal, which is how a file
+    from before records were sealed stays readable.  Nothing writes such a
+    record.
+    """
+    from hifuku.seal import record_problems
+
+    digest = framework.digest()
+    problems = []
+    for run in runs:
+        # A run of a file from before records were sealed computed its id over
+        # its task digests, so that id cannot be computed again here.  Each of
+        # its records is reported as unsealed instead.
+        legacy = bool(run.surveys) and not any(r.sealed for r in run.surveys)
+        if not legacy and run.run_id != run.expected_id():
+            problems.append(f"run {run.group_name}: its id does not match its "
+                            f"framework, its seals and its provenance")
+        for rec in run.surveys:
+            if allow_unsealed and not rec.sealed:
+                continue
+            problems += [f"run {run.group_name}: {p}"
+                         for p in record_problems(rec, framework, digest)]
+    return problems
+
+
+def _refuse_unverified(runs, framework, *, allow_unsealed=False,
+                       where="") -> None:
+    """Raise ``ProvenanceError`` for any problem :func:`_digest_problems` finds."""
+    from hifuku.seal import ProvenanceError
+
+    problems = _digest_problems(runs, framework, allow_unsealed=allow_unsealed)
+    if problems:
+        raise ProvenanceError(
+            (f"{where}: " if where else "")
+            + f"{len(problems)} digest check(s) failed:\n  "
+            + "\n  ".join(problems))
+
+
 def _write_run(runs, run) -> None:
     """Write one run as a group under ``/runs``.
 
@@ -1294,6 +1655,17 @@ def _write_run(runs, run) -> None:
         s.attrs["wall_seconds"] = float(rec.wall_seconds)
         s.attrs["cpu_seconds"] = float(rec.cpu_seconds)
         s.attrs["device_seconds"] = float(rec.device_seconds)
+        s.attrs["parent"] = rec.parent
+        s.attrs["parent_seal"] = rec.parent_seal
+        s.attrs["task_params"] = json.dumps(rec.task_params, sort_keys=True)
+        s.attrs["params"] = json.dumps(rec.params, sort_keys=True)
+        s.attrs["gpu_params"] = json.dumps(rec.gpu_params, sort_keys=True)
+        s.attrs["engine"] = rec.engine
+        s.attrs["start_state"] = rec.start_state
+        s.attrs["state_digest"] = rec.state_digest
+        s.attrs["seal"] = rec.seal
+        for quantity, kind in rec.precision.items():
+            s.attrs[f"precision/{quantity}"] = kind
         s.create_dataset("niche_ij",
                          data=np.array(keys, dtype=np.int32).reshape(-1, 2))
         s.create_dataset("logL", data=np.array(
@@ -1301,15 +1673,92 @@ def _write_run(runs, run) -> None:
         s.create_dataset("z", data=np.array(
             [arch.elites[k].z for k in keys], dtype=np.float64))
         s.create_dataset("tree", data=np.array(
-            [arch.tree_at(k).as_newick() for k in keys], dtype=object),
+            [arch.newick_at(k) for k in keys], dtype=object),
             dtype=_STR_DTYPE, compression="gzip",
             compression_opts=TREE_COMPRESSION_LEVEL)
         s.create_dataset("history", data=rec.history.astype(np.float64))
+        if rec.snapshot is not None:
+            _write_snapshot(s.create_group("snapshot"), rec.snapshot)
+
+
+def _write_snapshot(g, snapshot) -> None:
+    """What a further run needs to carry this illumination on.
+
+    The archive is not repeated: it is the record's own trees, and a resume
+    rebuilds the snapshot around them.  What is left is the engine's random
+    state and the driver's bookkeeping, a few kilobytes against an archive of
+    megabytes, which is why every illumination is written with it.
+
+    The host generator's state holds integers wider than HDF5 carries, so it is
+    written as JSON.  The device states are one pair of 64-bit words per walker
+    and are written as an array.
+    """
+    import json
+
+    g.attrs["variations"] = int(snapshot.variations)
+    g.attrs["gain"] = float(snapshot.gain)
+    # The engine that wrote it.  A survey continues on the engine that wrote
+    # it, and this is what a resume checks that against.
+    g.attrs["engine"] = str(snapshot.rng.get("engine", ""))
+    g.attrs["host_rng"] = json.dumps(snapshot.rng.get("host", {}),
+                                     sort_keys=True)
+    device = snapshot.rng.get("device")
+    if device is not None:
+        g.create_dataset("device_rng", data=np.asarray(device, dtype=np.uint64))
+    g.create_dataset("keys", data=np.asarray(snapshot.keys))
+    g.create_dataset("cp_new", data=np.asarray(snapshot.cp_new,
+                                               dtype=np.int64))
+    g.create_dataset("cp_gain", data=np.asarray(snapshot.cp_gain,
+                                                dtype=np.float64))
+
+
+def _read_snapshot(g, archive, history, shape):
+    """Rebuild a snapshot around an archive already read from the file.
+
+    The archive and the history are the record's own and are not stored twice:
+    a snapshot holds only what the record does not, which is the engine's
+    random state and the driver's counters.  The history matters because a
+    continued illumination extends the rows of the one it continues rather than
+    starting a second set.
+
+    ``shape`` carries the walker count and cadence the illumination ran at,
+    which a continuation inherits rather than fitting again.  It is read off the
+    record's own attributes, so a file written before an engine recorded its
+    shape resumes at whatever the machine fits, which is the best such a file
+    supports.
+    """
+    import json
+
+    from hifuku.driver import RunSnapshot
+
+    rng = {"host": json.loads(_s(g.attrs["host_rng"])),
+           "engine": _s(g.attrs.get("engine", ""))}
+    if "device_rng" in g:
+        rng["device"] = np.asarray(g["device_rng"])
+    return RunSnapshot(
+        archive=archive, rng=rng, keys=np.asarray(g["keys"]),
+        variations=int(g.attrs["variations"]),
+        cp_new=tuple(int(v) for v in np.asarray(g["cp_new"])),
+        cp_gain=tuple(float(v) for v in np.asarray(g["cp_gain"])),
+        # Absent in a file from before the counter was kept, which then resumes
+        # from zero.
+        gain=float(g.attrs.get("gain", 0.0)),
+        history=np.asarray(history), params=shape,
+    )
+
+
+@dataclass(frozen=True)
+class _Shape:
+    """The two engine-set parameters a continued illumination inherits."""
+
+    n_walkers: int
+    checkpoint_every: int
 
 
 def _read_run(g, framework) -> Run:
     """Read one run group, with its archives laid on the framework's charts."""
     from hifuku.archive import Elite, EliteArchive
+    from hifuku.tree_io import reference_leaf_order
 
     provenance = {k: _s(v) for k, v in g.attrs.items()
                   if k not in ("run_id", "label") and not k.startswith("timing/")}
@@ -1326,6 +1775,7 @@ def _read_run(g, framework) -> Run:
     for name in names:
         s = g["surveys"][name]
         chart = int(s.attrs["chart"])
+        gene = _s(s.attrs["gene"])
         tri = framework.charts[chart].triangle
         niche = s["niche_ij"][:]
         logL = s["logL"][:]
@@ -1336,6 +1786,13 @@ def _read_run(g, framework) -> Run:
                             origin=float(s.attrs["origin"]), anchors=tri,
                             taxon_table=framework.taxon_table,
                             metric=tri.tree_metric, tree_source=source,
+                            # Newick records names and not indices, so a tree
+                            # read back has to be renumbered into the order the
+                            # survey wrote it in.  Without this an archive means
+                            # one thing in the engine that made it and another
+                            # after a round trip.
+                            leaf_order=reference_leaf_order(
+                                framework.alignment(gene).nj_tree),
                             # Absent in a file from before the archive had a
                             # capacity to run out of.
                             n_dropped=int(s.attrs.get("n_dropped", 0)),
@@ -1346,7 +1803,7 @@ def _read_run(g, framework) -> Run:
             arch.keys.append(key)
             source[key] = _s(newick[row])
         surveys.append(SurveyRecord(
-            gene=_s(s.attrs["gene"]), archive=arch, chart=chart,
+            gene=gene, archive=arch, chart=chart,
             task_digest=_s(s.attrs["task_digest"]),
             result_digest=_s(s.attrs["result_digest"]),
             history=s["history"][:],
@@ -1361,7 +1818,30 @@ def _read_run(g, framework) -> Run:
             device=_s(s.attrs["device"]),
             wall_seconds=float(s.attrs["wall_seconds"]),
             cpu_seconds=float(s.attrs["cpu_seconds"]),
-            device_seconds=float(s.attrs["device_seconds"])))
+            device_seconds=float(s.attrs["device_seconds"]),
+            # Absent in a file from before an illumination could continue one.
+            parent=_s(s.attrs.get("parent", AB_INITIO)),
+            # The rest are absent in a file from before records were sealed.
+            # Such a record reads with no seal, and nothing it claims is bound.
+            parent_seal=_s(s.attrs.get("parent_seal", "")),
+            task_params=json.loads(_s(s.attrs.get("task_params", "{}"))),
+            params=json.loads(_s(s.attrs.get("params", "{}"))),
+            gpu_params=json.loads(_s(s.attrs.get("gpu_params", "{}"))),
+            engine=_s(s.attrs.get("engine", "")),
+            start_state=_s(s.attrs.get("start_state", "")),
+            state_digest=_s(s.attrs.get("state_digest", "")),
+            seal=_s(s.attrs.get("seal", "")),
+            # Absent in a file from before the precision was recorded, which
+            # then reads as unrecorded rather than as a guess.
+            precision={name[len("precision/"):]: _s(value)
+                       for name, value in s.attrs.items()
+                       if name.startswith("precision/")},
+            snapshot=(_read_snapshot(
+                s["snapshot"], arch, s["history"][:],
+                _Shape(n_walkers=int(s.attrs.get("n_walkers", 0)),
+                       checkpoint_every=int(s.attrs.get("checkpoint_every", 0)))
+                if int(s.attrs.get("n_walkers", 0)) else None)
+                if "snapshot" in s else None)))
 
     return Run(label=_s(g.attrs["label"]), surveys=surveys,
                provenance=provenance, timing=timing,
@@ -1383,7 +1863,7 @@ def _index_of(runs, framework) -> pl.DataFrame:
             rows.append((run.run_id, run.label, rec.chart,
                          labels[rec.chart], rec.gene,
                          rec.task_digest, rec.result_digest,
-                         arch.n_filled, arch.best_logL(), rec.converged,
+                         rec.seal, rec.parent, arch.n_filled, arch.best_logL(), rec.converged,
                          rec.halt_iter, rec.n_iters, rec.seed,
                          rec.n_walkers, rec.checkpoint_every,
                          rec.capacity, rec.n_dropped, rec.cell,
@@ -1400,7 +1880,7 @@ def _index_array(frame: pl.DataFrame) -> np.ndarray:
     out = np.empty(frame.height, dtype=_INDEX_DTYPE)
     for name in _INDEX_SCHEMA:
         column = frame[name].to_numpy()
-        out[name] = (column.astype("S64") if name.endswith("_digest")
+        out[name] = (column.astype("S64") if _is_digest(name)
                      else column)
     return out
 

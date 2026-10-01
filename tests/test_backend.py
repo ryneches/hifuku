@@ -121,6 +121,13 @@ def test_capabilities_are_well_formed(backend):
     assert isinstance(caps.can_read_trees, bool)
 
 
+def test_every_engine_declares_the_precision_of_what_it_stores(backend):
+    """A record copies these, and a comparison between records reads them."""
+    precision = backend.caps.precision
+    assert set(precision) == {"logL", "z", "edge_len"}
+    assert set(precision.values()) <= {"float32", "float64"}
+
+
 def test_capability_defaults_name_real_parameters(backend):
     """A default that is not a field would silently control nothing."""
     import dataclasses

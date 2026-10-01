@@ -25,7 +25,7 @@ The walk kernel runs a full Felsenstein into scratch each step.
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 
 import numba
 import numpy as np
@@ -47,7 +47,7 @@ from hifuku.constants import (
     _WALK_MAX_REGISTERS,
     ARCHIVE_WALK_M,
     DEVICE_MEMORY_HEADROOM,
-    DEVICE_POOL_RESERVE,
+    DEVICE_POOL_RESERVE_FRACTION,
     DEVICE_WALK_WAVES,
 )
 from hifuku.substitution import EigenDecomp
@@ -207,17 +207,18 @@ def archive_slot_bytes(n_leaves: int) -> int:
     """Device memory one occupied niche or one candidate takes.
 
     A slot of the elite pool holds the flat tree state and the scalars beside
-    it: the fitness, the niche it belongs to, and the packed reduction scratch.
-    A candidate holds the same state and its own three scalars, the niche index,
-    the fitness and the out-of-plane residual. The two come to the same size, so
-    one figure serves both.
+    it: the fitness and the niche it belongs to at four bytes each, and the
+    packed reduction scratch and the out-of-plane residual at eight bytes each.
+    A candidate holds the same state with its niche index, fitness, residual and
+    resolved slot, which come to 20 bytes. One figure serves both, and it is
+    the larger one.
 
     This is the cost of a niche that something is in. What an empty cell of the
     grid costs is :func:`index_bytes`, which is smaller by four orders of
     magnitude, and the difference between the two is what decides how fine the
     grid can be.
     """
-    return 4 * state_dim(2 * n_leaves - 1) + 16
+    return 4 * state_dim(2 * n_leaves - 1) + 24
 
 
 def resident_blocks_per_sm(regs_per_sm: int, threads_per_sm: int,
@@ -261,7 +262,7 @@ def walker_wave(sm_count: int, regs_per_sm: int, threads_per_sm: int,
         regs_per_sm, threads_per_sm, block_size, regs_per_thread)
 
 
-def whole_waves(n_walkers: int, wave: int) -> int:
+def round_down_to_wave(n_walkers: int, wave: int) -> int:
     """*n_walkers* rounded down to a whole number of waves.
 
     A count below one wave is returned unchanged. Every one of those walkers is
@@ -348,14 +349,15 @@ def device_bytes_needed(n_leaves: int, n_patterns: int, n_states: int,
             + one_walker + n_walkers * per_walker + staging)
 
 
-def pool_reserve_slots(n_reachable: int, n_niche: int,
-                       share: float = DEVICE_POOL_RESERVE) -> int:
+def pool_reserve_slots(
+        n_reachable: int, n_niche: int,
+        fraction: float = DEVICE_POOL_RESERVE_FRACTION) -> int:
     """Elite slots to hold back for the pool before the walkers are fitted.
 
-    A share of what the run could reach, and never more than the grid holds or
-    the run can occupy. The share is below one because a survey finds fewer
-    elites than it makes variations, and by a margin that widens as it runs. See
-    ``DEVICE_POOL_RESERVE``.
+    A fraction of what the run could reach, and never more than the grid holds
+    or the run can occupy. The fraction is below one because a survey finds
+    fewer elites than it makes variations, by a margin that widens as it runs.
+    See ``DEVICE_POOL_RESERVE_FRACTION``.
 
     This is a floor. A gene whose walkers are cheap still ends with a pool sized
     to what :func:`fit_archive_capacity` finds room for, which is larger.
@@ -363,7 +365,7 @@ def pool_reserve_slots(n_reachable: int, n_niche: int,
     if n_reachable <= 0:
         return 0
     return max(1, min(int(n_niche), int(n_reachable),
-                      int(n_reachable * share)))
+                      int(n_reachable * fraction)))
 
 
 def fit_archive_capacity(free_bytes: int, n_leaves: int, n_patterns: int,
@@ -521,8 +523,8 @@ def fit_walker_count(free_bytes: int, n_leaves: int, n_patterns: int,
     The reserve is what keeps a gene from starving its own output. Walkers and
     elites come from one pool of memory, and a gene whose walkers are expensive
     will take all of it and leave the survey nowhere to put what it finds. See
-    ``DEVICE_POOL_RESERVE`` for the share of a budget this is set from and the
-    measurements behind it.
+    ``DEVICE_POOL_RESERVE_FRACTION`` for the part of a budget this is set from
+    and the measurements behind it.
 
     Two limits then apply to what memory allows, and the smaller one binds.
 
@@ -531,7 +533,7 @@ def fit_walker_count(free_bytes: int, n_leaves: int, n_patterns: int,
     point waits for a place and drags a second wave behind it. A count is
     therefore capped at ``waves`` whole waves and rounded down to a wave, so no
     run pays for a wave it has almost nothing to put in. See :func:`walker_wave`
-    for the measurements and :func:`whole_waves` for the rounding, which leaves
+    for the measurements and :func:`round_down_to_wave` for the rounding, which leaves
     a count below one wave alone. A ``wave`` of zero turns this off, which is
     what a caller that does not know the device passes.
 
@@ -616,7 +618,8 @@ def fit_walker_count(free_bytes: int, n_leaves: int, n_patterns: int,
     # neither the ceiling's nor a wave's.
     affordable = min(ceiling, (budget - fixed - reserve) // per_walker)
     if wave > 0:
-        affordable = whole_waves(min(affordable, wave * max(1, waves)), wave)
+        affordable = round_down_to_wave(
+            min(affordable, wave * max(1, waves)), wave)
     return max(1, affordable)
 
 
@@ -1446,6 +1449,11 @@ class ChainTrees2D:
     # never stacks more entries than it holds nodes.
     dfs_nd: object              # int32   (M, n_nodes)
     dfs_ph: object              # int32   (M, n_nodes)
+    # The canonical index of each node, one row per walker, which the kernel
+    # writes a candidate under.  A leaf keeps its index, so the leaf entries
+    # are the identity and never change.  An internal node takes its position
+    # in the post-order, which the kernel reads from ``node_order`` each step.
+    canon_of: object            # int32   (M, n_nodes)
 
     n_states: int = 0
     n_patterns: int = 0
@@ -1715,5 +1723,7 @@ def init_chain_trees_2d(
         graft_below=cuda.to_device(np.zeros((M, n_nodes), dtype=np.int32)),
         dfs_nd=cuda.to_device(np.zeros((M, n_nodes), dtype=np.int32)),
         dfs_ph=cuda.to_device(np.zeros((M, n_nodes), dtype=np.int32)),
+        canon_of=cuda.to_device(
+            np.tile(np.arange(n_nodes, dtype=np.int32), (M, 1))),
         **fels_kwargs,
     )

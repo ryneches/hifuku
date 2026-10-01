@@ -42,7 +42,7 @@ class FakeBackend:
         self.calls.append("fit")
         return params.fitted(self.fits_to)
 
-    def prepare(self, ctx, params):
+    def prepare(self, ctx, params, *, n_restored=0):
         self.calls.append("prepare")
         self.prepared_with = params
         return {"params": params}
@@ -596,3 +596,72 @@ class TestScaledGate:
         from hifuku.driver import _site_count
 
         assert _site_count(None) == 1
+
+
+class TestTheReporterSaysWhichSurveyItIsReporting:
+    """A batch writes many genes to one stream, and each block names its gene.
+
+    The statistics of one gene look like the statistics of any other. A reader of
+    a batch log matches a block of numbers to a survey by the heading above it.
+    """
+
+    class _Task:
+        def __init__(self, gene, chart):
+            self.gene, self.chart = gene, chart
+
+    def _lines(self, task, n_checkpoints=2):
+        """The reporter's output for a run, as a list of lines."""
+        import io
+
+        from hifuku.monitor import default_reporter
+
+        out = io.StringIO()
+        report = default_reporter(n_checkpoints, gate_window=1, stream=out)
+        for i in range(n_checkpoints):
+            report(task=task, iters=100 * (i + 1), n_filled=3, best_logL=-1.5,
+                   coverage=0.5, precision=0.25, final=i == n_checkpoints - 1)
+        return out.getvalue().splitlines()
+
+    def test_the_gene_and_the_chart_head_the_block(self):
+        lines = self._lines(self._Task("TIGR02390", 0))
+        assert lines[0] == "surveying TIGR02390 on chart 0:"
+
+    def test_the_heading_comes_before_any_statistics(self):
+        lines = self._lines(self._Task("PF01194", 2))
+        assert "PF01194" in lines[0]
+        assert all("iters=" in line for line in lines[1:])
+
+    def test_one_heading_a_run_and_no_more(self):
+        lines = self._lines(self._Task("PF01194", 0), n_checkpoints=8)
+        assert sum("surveying" in line for line in lines) == 1
+
+    def test_each_gene_of_a_batch_gets_its_own_heading(self):
+        """A batch builds one reporter a gene, so each run heads its own block."""
+        first = self._lines(self._Task("TIGR02390", 0))
+        second = self._lines(self._Task("PF01194", 0))
+        assert first[0] != second[0]
+        assert "TIGR02390" in first[0] and "PF01194" in second[0]
+
+    def test_a_run_with_no_task_is_still_headed(self):
+        """A caller driving one survey directly passes no task to name."""
+        lines = self._lines(None)
+        assert lines[0] == "surveying:"
+        assert "iters=" in lines[1]
+
+    def test_the_heading_reaches_a_reader_before_the_run_ends(self):
+        """It is flushed, so a log shows which gene is running while it runs."""
+        import io
+
+        from hifuku.monitor import default_reporter
+
+        flushes = []
+
+        class _Watched(io.StringIO):
+            def flush(self):
+                flushes.append(self.getvalue())
+
+        out = _Watched()
+        report = default_reporter(8, gate_window=1, stream=out)
+        report(task=self._Task("TIGR02390", 0), iters=1, n_filled=0,
+               best_logL=-1.0, coverage=0.5, precision=0.5, final=False)
+        assert flushes and "TIGR02390" in flushes[0]

@@ -48,12 +48,20 @@ class Capabilities:
     can_read_trees : bool
         True when ``read_trees`` works.  A backend that cannot rebuild trees
         sets this False, and a ``trees`` monitor then raises at setup.
+    precision : Mapping[str, str]
+        The precision of each quantity the backend stores, by name: ``logL``,
+        ``z`` and ``edge_len``.  Each value names the narrowest float type in
+        the arithmetic that produced the stored value, storage included, as
+        ``"float32"`` or ``"float64"``.  A survey record copies this, and a
+        comparison between two records reads it.  An empty mapping records
+        nothing, and a comparison refuses it.
     """
 
     name: str
     unified_memory: bool
     defaults: Mapping[str, Any] = field(default_factory=dict)
     can_read_trees: bool = True
+    precision: Mapping[str, str] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -145,14 +153,47 @@ class Backend(Protocol):
         Raise ``ValueError`` when the run does not fit at any shape.
         """
 
-    def prepare(self, ctx: RunContext, params) -> Any:
-        """Allocate the run and return its handle.  This does no survey work."""
+    def prepare(self, ctx: RunContext, params, *, n_restored: int = 0) -> Any:
+        """Allocate the run and return its handle.  This does no survey work.
+
+        ``n_restored`` is the number of elites that ``resume`` will place.  A
+        backend with a fixed archive capacity must hold these elites as well as
+        the niches that the budget can reach.  A fresh run gives zero.
+        """
 
     def seed(self, handle) -> None:
         """Place the anchor trees and the start trees in the archive.
 
         A seed tree is placed without the log-likelihood gate.  Raise
         ``ValueError`` when no seed tree lands on the chart grid.
+        """
+
+    def resume(self, handle, archive, rng_state, gain: float = 0.0) -> None:
+        """Place a saved archive and restore the random state, in place of a seed.
+
+        This is what makes a survey continuable.  A run is determined by the
+        archive it walks from and the random state it draws with, because every
+        pass draws its parents out of the archive and keeps no walker between
+        passes, so restoring those two continues the survey rather than starting
+        a similar one.
+
+        The archive arrives as trees, which is how it is stored, so a device
+        backend places them the way ``seed`` places the start trees.  Unlike a
+        seed they carry their own log-likelihoods and are placed without
+        recomputing one.
+
+        ``rng_state`` is whatever ``rng_state`` returned, and is opaque to the
+        driver.  ``gain`` is the value the elite gain counter had at the
+        snapshot, and the counter continues from it.
+        """
+
+    def rng_state(self, handle) -> dict:
+        """Return the random state of this handle, for a later ``resume``.
+
+        The contents are the backend's own.  A host backend has one generator; a
+        device backend has that and the per-walker state the kernel advances.
+        The value must survive a round trip through storage, so it holds arrays
+        and plain numbers rather than live objects.
         """
 
     def submit_batch(self, handle, keys, n_variations: int,

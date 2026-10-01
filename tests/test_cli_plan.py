@@ -99,6 +99,11 @@ def test_every_archive_parameter_is_a_toml_key(tmp_path):
         value = {"int": "3", "float": "0.5", "bool": "true",
                  "float | None": "0.5", "int | str": "3",
                  "float | str": "0.5"}[f.type]
+        # The four move shares are one probability and are refused unless they
+        # come to 1, so a share cannot take the generic value above on its own.
+        # Its own default keeps the mix whole and still proves the name travels.
+        if f.name.startswith("p_move_"):
+            value = repr(f.default)
         # logl_floor and logl_margin exclude each other, and TOML has no null,
         # so a batch file turns the other one off with the string "none".
         extra = ('logl_margin = "none"' if f.name == "logl_floor" else "")

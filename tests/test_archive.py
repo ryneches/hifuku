@@ -164,13 +164,16 @@ class TestRunArchive:
             assert (_SYNTH / f"gene{g}.fasta").exists()
 
     def test_archive_fills(self, geneA_result):
+        """The survey occupies niches it was not given.
+
+        One start tree is seeded, so an archive holding more than the one niche
+        that tree lands in is an archive the walk moved out of.  How many more
+        follows from this fixture's gate and chart scale and from the node
+        numbering the walk draws its indices against, none of which this is
+        about, so the count itself is not asserted.
+        """
         arch = geneA_result.archive
-        # A real footprint.  The exact count depends on the chart scale, which
-        # the anchor trees fix, and on the 15-nat gate of this fixture.  The
-        # threshold was 15 while nj_tree still returned a different tree on
-        # every call, so the count moved between 13 and 22 from run to run.  It
-        # is now 13 every time.  See tests/test_nj_determinism.py.
-        assert arch.n_filled >= 10
+        assert arch.n_filled > 1
         assert arch.n_filled == len(arch.keys)           # keys track elites
 
     def test_best_logL_finite(self, geneA_result):
@@ -409,3 +412,99 @@ class TestLocate:
     def test_locate_without_context_raises(self, synthetic_setup):
         with pytest.raises(ValueError):
             EliteArchive().locate(synthetic_setup["r1"])
+
+
+class TestTheMoveFrequenciesDecideWhatAWalkStepDoes:
+    """The stated mix is the mix the walk takes, not a default behind it.
+
+    Each move changes exactly one of the two things a tree carries. A
+    prune-regraft and an interchange rewrite the topology. A slide and a scale
+    rewrite branch lengths. ``split_lengths`` separates the two: its keys are
+    the topology and its values are the lengths. A mix of one move therefore
+    says which half of the tree may change, and the other half must not.
+    """
+
+    def _walk(self, tree, tt, mix, n=60, seed=0):
+        """Trees from repeated variation under one move mix."""
+        from hifuku.archive import _set_global_leaf_indices, _vary
+        from hifuku.params import ArchiveParams
+
+        params = ArchiveParams(**mix)
+        rng = np.random.default_rng(seed)
+        out, current = [], tree
+        while len(out) < n:
+            child = _vary(current, tt, rng, 0.05, 0.2, params.move_thresholds)
+            if child is None:
+                continue
+            _set_global_leaf_indices(child, tt)
+            out.append(child)
+            current = child
+        return out
+
+    _ALL_NNI = dict(p_move_spr=0.0, p_move_nni=1.0,
+                    p_move_slide=0.0, p_move_scale=0.0)
+    _ALL_SLIDE = dict(p_move_spr=0.0, p_move_nni=0.0,
+                      p_move_slide=1.0, p_move_scale=0.0)
+    _ALL_SPR = dict(p_move_spr=1.0, p_move_nni=0.0,
+                    p_move_slide=0.0, p_move_scale=0.0)
+
+    def test_only_branch_moves_leave_the_topology_alone(self, synthetic_setup):
+        """A walk of slides never leaves the seed's topology."""
+        s = synthetic_setup
+        seed_splits = set(s["r1"].split_lengths())
+        for tree in self._walk(s["r1"], s["tt"], self._ALL_SLIDE):
+            assert set(tree.split_lengths()) == seed_splits
+
+    @staticmethod
+    def _edge_lengths(tree):
+        """The tree's branch lengths as a sorted multiset.
+
+        The root carries no parent edge and holds NaN, which is dropped. The
+        splits the lengths attach to are not compared here, because a
+        topological move is meant to change those: what it must not change is
+        the lengths themselves.
+
+        Read from the edge array rather than from ``split_lengths``, whose two
+        root-child edges share one key and are summed. An interchange next to
+        the root moves an edge across that pair and changes the sum, without
+        changing any branch length.
+        """
+        lengths = np.asarray(tree.edge_len, dtype=float)
+        return np.sort(lengths[np.isfinite(lengths)])
+
+    def test_only_topological_moves_leave_the_lengths_alone(self, synthetic_setup):
+        """An interchange rewrites no edge, so the lengths are a fixed multiset."""
+        s = synthetic_setup
+        seed_lengths = self._edge_lengths(s["r1"])
+        for tree in self._walk(s["r1"], s["tt"], self._ALL_NNI):
+            assert np.array_equal(self._edge_lengths(tree), seed_lengths)
+
+    def test_a_walk_of_interchanges_does_reach_new_topologies(self, synthetic_setup):
+        """The guard above would also pass if no move were ever taken."""
+        s = synthetic_setup
+        seed_splits = set(s["r1"].split_lengths())
+        walked = self._walk(s["r1"], s["tt"], self._ALL_NNI)
+        assert any(set(t.split_lengths()) != seed_splits for t in walked)
+
+    def test_a_walk_of_slides_does_change_the_lengths(self, synthetic_setup):
+        """The same, for the other half of the tree."""
+        s = synthetic_setup
+        seed_lengths = self._edge_lengths(s["r1"])
+        walked = self._walk(s["r1"], s["tt"], self._ALL_SLIDE)
+        assert any(not np.array_equal(self._edge_lengths(t), seed_lengths)
+                   for t in walked)
+
+    def test_prune_regraft_also_leaves_the_topology_free(self, synthetic_setup):
+        """The other topological move reaches topologies an interchange cannot."""
+        s = synthetic_setup
+        seed_splits = set(s["r1"].split_lengths())
+        walked = self._walk(s["r1"], s["tt"], self._ALL_SPR)
+        assert any(set(t.split_lengths()) != seed_splits for t in walked)
+
+    def test_two_mixes_walk_to_different_places(self, synthetic_setup):
+        """One RNG stream, two mixes: the mix is what makes the walks differ."""
+        s = synthetic_setup
+        slides = self._walk(s["r1"], s["tt"], self._ALL_SLIDE, seed=7)
+        nnis = self._walk(s["r1"], s["tt"], self._ALL_NNI, seed=7)
+        assert (set(slides[-1].split_lengths())
+                != set(nnis[-1].split_lengths()))

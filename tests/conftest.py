@@ -7,12 +7,23 @@ digests, file layout and merging run on every commit.
 The runs are built by hand rather than surveyed. The container has to be
 readable before anything can fill it, and two runs of one gene, which is the
 case worth testing, are expensive to produce for real.
+
+A record built here is sealed as the library seals one, with a real task
+digest, because a file refuses a record that is not sealed.  Its archive is
+made up, so a replay of it would not reproduce it.  The tests that replay
+survey for real.
 """
+import dataclasses
+import hashlib
+
 import numpy as np
 import pytest
 
 from hifuku.archive import Elite, EliteArchive
+from hifuku.digest import AB_INITIO
 from hifuku.framework import Framework, FrameworkSpec
+from hifuku.params import ArchiveParams
+from hifuku.seal import params_dict, record_task_digest, seal_record
 from hifuku.survey_io import Run, Survey, SurveyRecord
 
 
@@ -47,19 +58,44 @@ def make_archive(framework, tree, cell=0.02, keys=((0, 0),), logL=-100.0):
     return arch
 
 
+def seed_of(task: str) -> int:
+    """The seed a task label stands for.
+
+    One label is one question and two labels are two, as with the literal
+    digests these labels once were.
+    """
+    return int(hashlib.sha256(task.encode("utf-8")).hexdigest()[:8], 16)
+
+
 def make_record(framework, gene, *, cell=0.02, logL=-100.0, keys=((0, 0),),
                 task="a" * 64, n_walkers=1, checkpoint_every=500,
-                n_dropped=0, capacity=0):
+                n_dropped=0, capacity=0, parent_run=None, precision=None):
+    """A sealed record of ``gene``, from nothing or continuing ``parent_run``."""
     archive = make_archive(framework, framework.alignment(gene).nj_tree,
                            cell=cell, keys=keys, logL=logL)
     archive.n_dropped = n_dropped
     archive.capacity = capacity
-    return SurveyRecord(
+    asked = ArchiveParams.resolve({"cell": cell, "seed": seed_of(task),
+                                   "n_iters": 100})
+    ran = dataclasses.replace(asked, n_walkers=n_walkers,
+                              checkpoint_every=checkpoint_every)
+    parent = None
+    if parent_run is not None:
+        parent = next(r for r in parent_run.surveys if r.gene == gene)
+    record = SurveyRecord(
         gene=gene, archive=archive,
-        chart=0, task_digest=task, history=np.zeros((2, 5)), converged=True,
-        halt_iter=1, model="lg", n_iters=100, seed=0, device="cpu",
+        chart=0, history=np.zeros((2, 5)), converged=True,
+        halt_iter=1, model="lg", n_iters=100, seed=asked.seed, device="cpu",
         n_walkers=n_walkers, checkpoint_every=checkpoint_every,
-        wall_seconds=1.0, cpu_seconds=1.0)
+        wall_seconds=1.0, cpu_seconds=1.0,
+        parent=AB_INITIO if parent is None else parent_run.run_id,
+        parent_seal="" if parent is None else parent.seal,
+        start_state="" if parent is None else parent.state_digest,
+        task_params=params_dict(asked), params=params_dict(ran),
+        engine="cpu", precision=dict(precision or {}))
+    record.task_digest = record_task_digest(record, framework)
+    seal_record(record, framework)
+    return record
 
 
 def make_run(framework, label, records, when="2026-01-01T00:00:00+00:00"):

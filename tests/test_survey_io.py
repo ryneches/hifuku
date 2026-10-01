@@ -128,7 +128,8 @@ def test_one_question_two_answers_is_visible_in_the_index(tmp_path,
     path = tmp_path / "s.h5"
     two_run_survey.save(path)
     index = Survey.load(path).index()
-    rows = index.filter(pl.col("task_digest") == "a" * 64)
+    question = two_run_survey.runs[0].record("gA").task_digest
+    rows = index.filter(pl.col("task_digest") == question)
     assert rows.height == 2
     assert rows["result_digest"].n_unique() == 2
 
@@ -258,6 +259,25 @@ def test_the_records_survive_the_round_trip(tmp_path, two_run_survey):
         assert after.wall_seconds == pytest.approx(before.wall_seconds)
 
 
+def test_a_reloaded_record_stamps_the_digest_it_was_saved_with(tmp_path,
+                                                               framework):
+    """The result digest reads each elite as newick text.
+
+    A record read back from a file gives that text as the file stores it and
+    does not write the tree again.  The two must agree, or a survey that was
+    stored and read back would claim a different result from the same elites.
+    """
+    rec = make_record(framework, "gA", keys=((0, 0), (1, 0), (0, 1)))
+    before = rec.stamp_result()
+    path = tmp_path / "s.h5"
+    Survey(framework=framework, runs=[make_run(framework, "r", [rec])]).save(path)
+    loaded = Survey.load(path).runs[0].surveys[0]
+    assert loaded.stamp_result() == before
+    for key in loaded.archive.keys:
+        assert loaded.archive.newick_at(key) == \
+            loaded.archive.tree_at(key).as_newick()
+
+
 def test_a_run_id_follows_the_framework_the_work_and_the_provenance(framework):
     """A run separated from its file still says where it belongs."""
     a = make_run(framework, "x", [make_record(framework, "gA")])
@@ -267,6 +287,27 @@ def test_a_run_id_follows_the_framework_the_work_and_the_provenance(framework):
     assert a.run_id == b.run_id
     assert a.run_id != c.run_id
     assert a.framework_digest == framework.digest()
+
+
+def test_the_provenance_names_the_code_that_ran(tmp_path, monkeypatch):
+    """A commit, whether the tree differed from it, and the script's text.
+
+    A script outside version control can decide what a run does, so its
+    digest is recorded beside the commit.
+    """
+    import hashlib
+    import sys
+
+    from hifuku.survey_io import _provenance
+    script = tmp_path / "sweep.py"
+    script.write_text("print('a sweep')\n")
+    monkeypatch.setattr(sys, "argv", [str(script), "--rounds", "1"])
+    prov = _provenance("cpu", "tester")
+    assert prov["entry_point"] == str(script)
+    assert prov["entry_sha256"] == hashlib.sha256(
+        script.read_bytes()).hexdigest()
+    assert prov["git_dirty"] in ("true", "false", "unknown")
+    assert all(isinstance(v, str) for v in prov.values())
 
 
 def test_an_older_schema_is_refused_by_number(tmp_path, two_run_survey):
@@ -393,6 +434,56 @@ class TestTheFileSaysWhenAnArchiveFilled:
         assert list(index["n_dropped"]) == [0, 99]
 
 
+class TestEachQuantityCarriesItsPrecision:
+    """A record says how precisely each stored quantity was computed.
+
+    The device and the host compute the log-likelihood, the residual and the
+    branch lengths at different precisions, so a comparison between two records
+    needs the precision of each side.  A file written before the precision was
+    recorded reads with none, and a comparison refuses it rather than guessing.
+    """
+
+    PRECISION = {"logL": "float32", "z": "float32", "edge_len": "float32"}
+
+    def _saved(self, tmp_path, framework):
+        rec = make_record(framework, "gA", precision=dict(self.PRECISION))
+        path = tmp_path / "s.h5"
+        Survey(framework=framework,
+               runs=[make_run(framework, "r", [rec])]).save(path)
+        return path
+
+    def test_the_precision_survives_the_round_trip(self, tmp_path, framework):
+        path = self._saved(tmp_path, framework)
+        assert Survey.load(path).runs[0].surveys[0].precision == self.PRECISION
+
+    def test_a_version_nine_file_reads_with_no_precision(self, tmp_path,
+                                                         framework):
+        path = self._saved(tmp_path, framework)
+        with h5py.File(path, "a") as f:
+            f.attrs["schema_version"] = 9
+            for run in f["runs"].values():
+                for survey in run["surveys"].values():
+                    for name in [k for k in survey.attrs
+                                 if k.startswith("precision/")]:
+                        del survey.attrs[name]
+                    _strip_seals(survey)
+        assert Survey.load(path).runs[0].surveys[0].precision == {}
+
+    def test_this_build_writes_version_eleven(self):
+        assert _SCHEMA_VERSION == 11
+
+
+#: What a record of a file from before version 11 does not hold.
+_SEALED_ATTRS = ("parent_seal", "task_params", "params", "gpu_params",
+                 "engine", "start_state", "state_digest", "seal")
+
+
+def _strip_seals(survey):
+    """Take out of one stored record what a file before version 11 lacks."""
+    for name in _SEALED_ATTRS:
+        del survey.attrs[name]
+
+
 class TestAFileFromBeforeTheShapeWasRecorded:
     """Version 6 is version 7 without the two shape fields.
 
@@ -409,6 +500,7 @@ class TestAFileFromBeforeTheShapeWasRecorded:
                 for survey in run["surveys"].values():
                     del survey.attrs["n_walkers"]
                     del survey.attrs["checkpoint_every"]
+                    _strip_seals(survey)
 
     def test_it_still_loads(self, tmp_path, two_run_survey):
         path = tmp_path / "s.h5"
@@ -446,6 +538,7 @@ class TestAFileFromBeforeTheShapeWasRecorded:
                 for survey in run["surveys"].values():
                     del survey.attrs["capacity"]
                     del survey.attrs["n_dropped"]
+                    _strip_seals(survey)
 
     def test_a_version_seven_file_still_loads(self, tmp_path, two_run_survey):
         path = tmp_path / "s.h5"

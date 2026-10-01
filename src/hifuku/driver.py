@@ -61,6 +61,72 @@ class ArchiveResult:
     converged: bool = False
     halt_iter: int = -1
     params: object = None
+    #: Everything a further call needs to carry this survey on.  See
+    #: :class:`RunSnapshot`.
+    snapshot: "RunSnapshot | None" = None
+    #: The state digest of the snapshot this survey resumed, or empty when it
+    #: seeded.  The driver computes it from the snapshot it was given, so a
+    #: record takes where it started from the engine and not from its caller.
+    #: See :func:`hifuku.seal.archive_state`.
+    start_state: str = ""
+
+
+@dataclass(frozen=True)
+class RunSnapshot:
+    """A survey stopped mid-flight, and everything needed to carry it on.
+
+    A survey is determined by the archive it walks from and the random state it
+    draws with.  Every pass draws its parents out of the archive and keeps no
+    walker afterwards, so those two are the whole of it: restoring them
+    continues the survey rather than starting a similar one.
+
+    The rest is the driver's own bookkeeping, which decides what a resumed run
+    reports rather than what it computes.  ``variations`` is the count made so
+    far, so the history of a resumed run continues on one axis.  ``cp_new`` and
+    ``cp_gain`` are the trailing window the halt reads, so a run that resumes
+    can halt on the checkpoints either side of the break rather than waiting for
+    a fresh window.
+
+    Attributes
+    ----------
+    archive : EliteArchive
+        The map as it stood, holding trees rather than device state, so a
+        snapshot survives a move to another machine.
+    rng : dict
+        The engine's random state, from ``Backend.rng_state``.  Opaque here.
+    keys : np.ndarray
+        The niche list the driver draws parents from, in its order.  The order
+        is part of the run and not a detail of it: a pass draws indices into
+        this list, so a list holding the same niches differently arranged walks
+        from different parents.  A device backend hands the driver one sorted
+        slice per pass, and a resumed run places every elite in a single pass,
+        so the order cannot be recovered from the archive and is carried here.
+    variations : int
+        Variations made before the snapshot.
+    cp_new, cp_gain : tuple
+        New niches and elite gain, per checkpoint, for the halt window.
+    gain : float
+        The engine's elite gain counter at the snapshot.  A resumed run starts
+        its counter at this value.  The halt window reads differences of this
+        counter, and a host sum of float64 gains rounds differently when it
+        starts from zero.  With the counter restored, a resumed run and an
+        unbroken run read the same differences to the last bit.
+    history : np.ndarray
+        The rows the run has written, so a resumed run extends them.
+    params : ArchiveParams
+        The shape the run had.  A resumed run is given its own budget, and this
+        records what the earlier leg used.
+    """
+
+    archive: object
+    rng: dict
+    keys: np.ndarray
+    variations: int
+    cp_new: tuple = ()
+    cp_gain: tuple = ()
+    gain: float = 0.0
+    history: np.ndarray = None
+    params: object = None
 
 
 def windowed_rates(cp_new, cp_gain, elite_range, gate_window, n_filled):
@@ -135,9 +201,12 @@ def _floor(params, best, n_sites):
 def _resolve_cell(ctx, params):
     """Settle the niche side from the chart and the gene.
 
-    A cell wider than the step one topological move makes is a cell the survey
-    cannot leave, and that step falls as one over the taxon count, so no fixed
-    width serves trees of every size.
+    A cell wider than the step one nearest-neighbor interchange makes is a cell
+    the survey cannot leave, and that step falls as one over the taxon count, so
+    no fixed width serves trees of every size.  The interchange and not any
+    topological move: a prune-regraft replaces a path of splits rather than one,
+    so it crosses many cells at once and no width resolves both.  See
+    :func:`~hifuku.anchor_triangle.resonant_cell`.
 
     The cell is a function of the data and not of the machine, so this runs once
     in the driver rather than in each engine, and both engines are given the
@@ -164,7 +233,44 @@ def _resolve_cell(ctx, params):
     return params.with_cell(resonant_cell(triangle, seeds[0], ctx.taxon_table))
 
 
-def run_survey(backend, ctx, params, *, monitor=None, task=None) -> ArchiveResult:
+def _shape_of(resume, params, backend):
+    """The parameters a continued survey runs at: the shape it is continuing.
+
+    A resumed survey inherits the walker count and the checkpoint cadence of the
+    run it carries on, rather than sizing itself to the machine again.  The
+    device holds one random state per walker, so a run that fitted a different
+    count could not restore them and would not be a continuation.  Inheriting
+    the shape makes that exact by construction, and a device that cannot hold it
+    refuses in ``prepare`` rather than quietly running something else.
+
+    A survey can only continue on the engine that wrote it.  Restoring a
+    device's per-walker states onto a host generator, or the reverse, is not a
+    continuation of anything.
+    """
+    from dataclasses import replace
+
+    was = resume.params
+    if was is None:
+        return params
+    engine = getattr(backend.caps, "name", "")
+    wrote = resume.rng.get("engine", engine)
+    if wrote != engine:
+        raise ValueError(
+            f"this survey was written by the {wrote!r} engine and is being "
+            f"resumed on {engine!r}. A survey continues on the engine that "
+            f"wrote it, because the random state it carries is that engine's.")
+    if params.n_walkers != was.n_walkers or (
+            params.checkpoint_every != was.checkpoint_every):
+        # Not a warning: a different shape is a different run, and silently
+        # running one would put a number in the record that no reader could tell
+        # from a true continuation.
+        params = replace(params, n_walkers=was.n_walkers,
+                         checkpoint_every=was.checkpoint_every)
+    return params
+
+
+def run_survey(backend, ctx, params, *, monitor=None, task=None,
+               resume=None) -> ArchiveResult:
     """Run one survey on one backend and return the result.
 
     Parameters
@@ -184,6 +290,21 @@ def run_survey(backend, ctx, params, *, monitor=None, task=None) -> ArchiveResul
         turns reporting off.  See :mod:`hifuku.monitor`.
     task : SurveyTask, optional
         Passed to the monitor so that a caller can tell surveys apart.
+    resume : RunSnapshot, optional
+        Carry on a survey that stopped.  The archive and the random state are
+        restored in place of seeding, so the run continues rather than starting
+        a similar one.
+
+        ``n_iters`` is the budget for this call, not a total: resuming with a
+        budget of a million makes a million more variations.  The history and
+        the halt window continue across the break, so a resumed run reports one
+        survey rather than two.
+
+        On both engines a resumed survey reaches the elites that an unbroken
+        survey of the same total length reaches.  This is true for a snapshot
+        in hand and for a snapshot read back from a file.  Both engines hold
+        every tree they walk from in canonical form, so a restored archive has
+        the numbering of the archive in the unbroken run.
 
     Raises
     ------
@@ -192,9 +313,9 @@ def run_survey(backend, ctx, params, *, monitor=None, task=None) -> ArchiveResul
         serve.  The check runs before any survey work starts.
     """
     # The cell comes first, and it comes from the data rather than from the
-    # engine: it is the step one topological move makes across this chart for
-    # this gene.  Both engines are then given the same grid, which is what keeps
-    # the host survey a parity oracle for the device survey.
+    # engine: it is the step one nearest-neighbor interchange makes across this
+    # chart for this gene.  Both engines are then given the same grid, which is
+    # what keeps the host survey a parity oracle for the device survey.
     params = _resolve_cell(ctx, params)
 
     # The engine settles what is left.  A walker count is bounded by the memory
@@ -226,19 +347,65 @@ def run_survey(backend, ctx, params, *, monitor=None, task=None) -> ArchiveResul
     # rather than at every checkpoint.
     n_sites = _site_count(ctx)
 
-    handle = backend.prepare(ctx, params)
-    backend.seed(handle)
+    n_restored = 0
+    start_state = ""
+    if resume is not None:
+        from hifuku.seal import archive_state
+        # Before the engine reads the snapshot, so the digest is of the state
+        # as it was handed over.
+        start_state = archive_state(
+            resume.archive,
+            np.zeros((0, 5)) if resume.history is None else resume.history,
+            resume)
+        params = _shape_of(resume, params, backend)
+        n_restored = resume.archive.n_filled
+    handle = backend.prepare(ctx, params, n_restored=n_restored)
+    if resume is None:
+        backend.seed(handle)
+    else:
+        backend.resume(handle, resume.archive, resume.rng, gain=resume.gain)
     backend.sync()
 
     stats = backend.read_stats(handle)
-    keys = backend.read_keys(handle, 0)
+    if resume is None:
+        keys = backend.read_keys(handle, 0)
+    else:
+        # The saved list, in its order.  Reading the engine back instead would
+        # give the same niches arranged as one sorted run, because a resume
+        # places them all at once where the run that found them placed them a
+        # pass at a time, and the order is what the parent draw indexes into.
+        keys = np.asarray(resume.keys)
+        if len(keys) != stats.n_keys:
+            # Not a warning: a survey that continued from part of its snapshot
+            # would record a start state it did not have.
+            backend.finalize(handle)
+            raise ValueError(
+                f"the snapshot lists {len(keys)} niches and the engine holds "
+                f"{stats.n_keys} after restoring it, so some elite did not land "
+                f"on this run's grid.  A continuation starts from the whole "
+                f"state of its parent, so the grid and the extent must be the "
+                f"ones the parent ran with")
     n_copied = stats.n_keys
 
-    history = [(0, stats.n_keys, stats.best, float("nan"), float("nan"))]
-    cp_new: list[int] = []
-    cp_gain: list[float] = []
+    if resume is None:
+        history = [(0, stats.n_keys, stats.best, float("nan"), float("nan"))]
+        cp_new: list[int] = []
+        cp_gain: list[float] = []
+        total = 0
+    else:
+        # The earlier legs' rows and halt window carry over, so a resumed survey
+        # reports one history rather than two and can halt on the checkpoints
+        # either side of the break.
+        history = ([] if resume.history is None
+                   else [tuple(row) for row in np.asarray(resume.history)])
+        cp_new = list(resume.cp_new)
+        cp_gain = list(resume.cp_gain)
+        total = int(resume.variations)
+    # Only the differences of the gain counter are read.  A resumed engine
+    # starts its counter where the snapshot left it, so these differences are
+    # the ones an unbroken run reads.
     prev_keys, prev_gain = stats.n_keys, stats.gain
-    converged, halt_iter, total = False, -1, 0
+    converged, halt_iter = False, -1
     started = time.perf_counter()
 
     if keys.size:
@@ -290,10 +457,28 @@ def run_survey(backend, ctx, params, *, monitor=None, task=None) -> ArchiveResul
             if not more:
                 break
 
+    # The random state is read before finalize, because finalize is what a
+    # backend is free to tear the handle down in.  An engine that keeps no
+    # random state a survey could continue from offers no snapshot, and this is
+    # the end of a run that may have taken an hour: refusing here would throw
+    # the survey away over a thing it never needed.
+    capture = getattr(backend, "rng_state", None)
+    rng = None if capture is None else capture(handle)
+    archive = backend.finalize(handle)
+    rows = np.array(history, dtype=np.float64)
+    snapshot = None
+    if rng is not None:
+        snapshot = RunSnapshot(
+            archive=archive, rng=rng, keys=np.asarray(keys),
+            variations=total, cp_new=tuple(cp_new), cp_gain=tuple(cp_gain),
+            gain=float(prev_gain), history=rows, params=params,
+        )
     return ArchiveResult(
-        archive=backend.finalize(handle),
-        history=np.array(history, dtype=np.float64),
+        archive=archive,
+        history=rows,
         converged=converged,
         halt_iter=halt_iter,
         params=params,
+        snapshot=snapshot,
+        start_state=start_state,
     )

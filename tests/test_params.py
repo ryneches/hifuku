@@ -262,3 +262,179 @@ class TestTheCadenceFollowsTheWalkerCount:
     def test_fitting_settled_parameters_changes_nothing(self):
         p = ArchiveParams()
         assert p.fitted(161) == p
+
+
+class TestTheMoveFrequenciesAreOneDistribution:
+    """The four moves a walk step can take, and how often it takes each.
+
+    They are refused unless they sum to one. A survey that walked under a mix
+    summing to something else would take one move less or more often than the
+    caller wrote, and nothing downstream would say so.
+    """
+
+    def test_the_defaults_come_from_the_constants(self):
+        p = ArchiveParams()
+        assert p.p_move_spr == constants.P_MOVE_SPR
+        assert p.p_move_nni == constants.P_MOVE_NNI
+        assert p.p_move_slide == constants.P_MOVE_SLIDE
+        assert p.p_move_scale == constants.P_MOVE_SCALE
+
+    def test_the_default_mix_sums_to_one(self):
+        p = ArchiveParams()
+        total = (p.p_move_spr + p.p_move_nni + p.p_move_slide + p.p_move_scale)
+        assert total == pytest.approx(1.0)
+
+    def test_a_mix_that_sums_high_is_refused(self):
+        with pytest.raises(ValueError, match="sum to 1"):
+            ArchiveParams(p_move_spr=0.5, p_move_nni=0.5, p_move_slide=0.5,
+                          p_move_scale=0.5)
+
+    def test_a_mix_that_sums_low_is_refused(self):
+        with pytest.raises(ValueError, match="sum to 1"):
+            ArchiveParams(p_move_spr=0.1, p_move_nni=0.1, p_move_slide=0.1,
+                          p_move_scale=0.1)
+
+    def test_setting_one_frequency_alone_is_refused(self):
+        """Raising one move means lowering another, and the caller says which.
+
+        This is the mistake the check exists for. Naming one frequency reads as
+        a complete instruction and is not one.
+        """
+        with pytest.raises(ValueError, match="sum to 1"):
+            ArchiveParams(p_move_nni=0.55)
+
+    def test_a_negative_frequency_is_refused(self):
+        """Negatives can cancel to one, so the sum alone does not catch them."""
+        with pytest.raises(ValueError, match="cannot be negative"):
+            ArchiveParams(p_move_spr=-0.1, p_move_nni=0.35, p_move_slide=0.6,
+                          p_move_scale=0.15)
+
+    def test_the_refusal_states_what_was_asked_for(self):
+        """A caller reading the message can see which number to change."""
+        with pytest.raises(ValueError) as excinfo:
+            ArchiveParams(p_move_nni=0.55)
+        message = str(excinfo.value)
+        assert "p_move_nni=0.55" in message
+        assert "p_move_slide=0.6" in message
+
+    def test_a_mix_stated_in_full_is_taken_as_stated(self):
+        """No normalizing: a caller who states four numbers gets those four."""
+        p = ArchiveParams(p_move_spr=0.20, p_move_nni=0.55, p_move_slide=0.20,
+                          p_move_scale=0.05)
+        assert (p.p_move_spr, p.p_move_nni) == (0.20, 0.55)
+        assert (p.p_move_slide, p.p_move_scale) == (0.20, 0.05)
+
+    def test_a_frequency_finer_than_a_thousandth_is_refused(self):
+        """The cap is what makes the sum check exact, so it is enforced.
+
+        A mix computed by normalizing weights lands here, and the message says
+        what to state instead.
+        """
+        with pytest.raises(ValueError, match="decimal places"):
+            ArchiveParams(p_move_spr=0.5216948895383938, p_move_nni=0.3536,
+                          p_move_slide=0.0223, p_move_scale=0.1024)
+
+    def test_the_precision_refusal_names_the_value_to_state(self):
+        with pytest.raises(ValueError) as excinfo:
+            ArchiveParams(p_move_spr=0.5216948895383938, p_move_nni=0.3536,
+                          p_move_slide=0.0223, p_move_scale=0.1024)
+        assert "0.522" in str(excinfo.value)
+
+    def test_every_three_decimal_value_is_accepted(self):
+        """The cap admits the whole grid it claims to, with nothing at its edge lost."""
+        for i in range(0, 1001, 7):
+            spr = i / 1000
+            rest = round(1.0 - spr, 3)
+            ArchiveParams(p_move_spr=spr, p_move_nni=rest,
+                          p_move_slide=0.0, p_move_scale=0.0)
+
+    def test_the_sum_is_checked_in_whole_thousandths(self):
+        """A mix off by a thousandth is refused, so the check is not slack.
+
+        The cap on precision buys an exact test. Nothing between these and a
+        valid mix is representable, so there is no tolerance to tune.
+        """
+        with pytest.raises(ValueError, match="sum to 1"):
+            ArchiveParams(p_move_spr=0.101, p_move_nni=0.25, p_move_slide=0.60,
+                          p_move_scale=0.05)
+        with pytest.raises(ValueError, match="sum to 1"):
+            ArchiveParams(p_move_spr=0.099, p_move_nni=0.25, p_move_slide=0.60,
+                          p_move_scale=0.05)
+
+    def test_the_thresholds_are_the_running_total(self):
+        p = ArchiveParams(p_move_spr=0.20, p_move_nni=0.55, p_move_slide=0.20,
+                          p_move_scale=0.05)
+        assert p.move_thresholds == pytest.approx((0.20, 0.75, 0.95))
+
+    def test_the_last_threshold_leaves_the_scale_the_remainder(self):
+        """The fourth bound is 1, so a draw at or above the third is a scale."""
+        p = ArchiveParams()
+        assert 1.0 - p.move_thresholds[-1] == pytest.approx(p.p_move_scale)
+
+    def test_a_single_move_mix_gives_degenerate_thresholds(self):
+        """All of one move is legal, and the bounds say which move it is."""
+        p = ArchiveParams(p_move_spr=0.0, p_move_nni=1.0, p_move_slide=0.0,
+                          p_move_scale=0.0)
+        assert p.move_thresholds == pytest.approx((0.0, 1.0, 1.0))
+
+
+class TestOverridesReachTheClassThatDeclaresThem:
+    """One front door for parameters that two classes divide between them.
+
+    A caller states parameters without knowing which class holds which, so an
+    entry point does not have to redeclare them and cannot carry a second copy
+    of a default that disagrees with the first.
+    """
+
+    def test_a_survey_parameter_goes_to_the_survey(self):
+        from hifuku.params import split_overrides
+        survey, device = split_overrides({"cell": 0.1, "n_iters": 5})
+        assert survey == {"cell": 0.1, "n_iters": 5}
+        assert device == {}
+
+    def test_a_device_parameter_goes_to_the_device(self):
+        from hifuku.params import split_overrides
+        survey, device = split_overrides({"extent": 2.0})
+        assert survey == {}
+        assert device == {"extent": 2.0}
+
+    def test_a_mixed_statement_is_split(self):
+        from hifuku.params import split_overrides
+        survey, device = split_overrides({"cell": 0.1, "extent": 2.0})
+        assert survey == {"cell": 0.1} and device == {"extent": 2.0}
+
+    def test_nothing_stated_splits_into_nothing(self):
+        from hifuku.params import split_overrides
+        assert split_overrides({}) == ({}, {})
+
+    def test_every_field_of_both_classes_is_routed(self):
+        """No parameter is left without a home, now or as fields are added."""
+        from hifuku.params import split_overrides
+        for cls in (ArchiveParams, GpuParams):
+            for f in dataclasses.fields(cls):
+                survey, device = split_overrides({f.name: f.default})
+                assert len(survey) + len(device) == 1
+
+    def test_an_unknown_name_is_refused(self):
+        from hifuku.params import split_overrides
+        with pytest.raises(ValueError, match="not a survey parameter"):
+            split_overrides({"zzzzzzzzzz": 1})
+
+    def test_an_unknown_name_lists_what_is_accepted(self):
+        from hifuku.params import split_overrides
+        with pytest.raises(ValueError) as excinfo:
+            split_overrides({"zzzzzzzzzz": 1})
+        assert "cell" in str(excinfo.value)
+
+    @pytest.mark.parametrize("typo,meant", [
+        ("p_move_nnni", "p_move_nni"),
+        ("cel", "cell"),
+        ("n_iter", "n_iters"),
+        ("extnt", "extent"),
+    ])
+    def test_a_near_miss_names_the_parameter_meant(self, typo, meant):
+        """A doubled or dropped letter is a typo, so say the name, not the list."""
+        from hifuku.params import split_overrides
+        with pytest.raises(ValueError) as excinfo:
+            split_overrides({typo: 1})
+        assert f"Did you mean {meant!r}?" in str(excinfo.value)

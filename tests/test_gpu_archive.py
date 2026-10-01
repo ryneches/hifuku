@@ -55,11 +55,58 @@ class _CpuArchive:
                     self.keys.append(n)
 
 
-def _place(gpu, cn, cf, cs, sink=-1):
-    """One placement, allocating the per-call slot scratch the archive needs."""
+def _place(gpu, cn, cf, cs, sink=-1, cz=None):
+    """One placement, allocating the per-call slot scratch the archive needs.
+
+    ``cz`` holds the residual of each candidate.  A test that does not read the
+    residuals leaves it out, and each candidate then carries zero.
+    """
     cand_slot = cuda.device_array(len(cn), dtype=np.int32)
+    if cz is None:
+        cz = np.zeros(len(cn), dtype=np.float64)
     place_candidates(gpu, cuda.to_device(cn), cuda.to_device(cf),
-                     cuda.to_device(cs), cand_slot, sink)
+                     cuda.to_device(cs),
+                     cuda.to_device(np.asarray(cz, dtype=np.float64)),
+                     cand_slot, sink)
+
+
+@cuda_required
+def test_a_pool_slot_costs_no_more_than_the_memory_fit_counts():
+    """Every array the pool holds per slot is inside ``archive_slot_bytes``.
+
+    The fit sizes the walkers and the pool from that figure, so an array added
+    to a slot without counting it would let a survey ask for more device memory
+    than it has.
+    """
+    from hifuku.chain_tree import archive_slot_bytes, state_dim
+
+    n_leaves, capacity = 40, 8
+    gpu = new_device_archive(4, capacity, state_dim(2 * n_leaves - 1))
+    per_slot = sum(v.nbytes for v in gpu.values()
+                   if hasattr(v, "shape") and v.shape[0] == capacity) // capacity
+    assert per_slot <= archive_slot_bytes(n_leaves)
+
+
+@cuda_required
+def test_a_winning_candidate_brings_its_residual_into_the_pool():
+    """The residual is stored with the elite it belongs to, and only a win moves it.
+
+    Two candidates compete for niche 3 and one takes niche 5.  A later candidate
+    that loses niche 3 must not replace the residual of the elite it lost to.
+    """
+    gpu = new_device_archive(16, 16, 4)
+    states = np.zeros((3, 4), dtype=np.float32)
+    _place(gpu, np.array([3, 3, 5], dtype=np.int32),
+           np.array([-10.0, -5.0, -7.0], dtype=np.float32), states,
+           cz=[0.1, 0.2, 0.3])
+    _place(gpu, np.array([3], dtype=np.int32),
+           np.array([-20.0], dtype=np.float32), states[:1], cz=[0.9])
+
+    n_occupied = occupied_slots(gpu)
+    niche = gpu["niche"].copy_to_host()[:n_occupied]
+    z = gpu["z"].copy_to_host()[:n_occupied]
+    held = {int(n): float(v) for n, v in zip(niche, z)}
+    assert held == {3: 0.2, 5: 0.3}
 
 
 def _as_grid(gpu, n_niche, state_dim):
@@ -317,3 +364,35 @@ class TestThePoolCanFill:
         fit = gpu["fitness"].copy_to_host()[:10]
         for s in range(10):
             assert fit[s] == pytest.approx(-float(held[s]) - 1.0 + 100.0)
+
+
+class TestPlacementDoesNotWarnAboutItsGridSize:
+    """A placement grid follows the candidate count, which is a few blocks.
+
+    Numba warns at any launch of fewer than 128 blocks. A pass makes a few
+    hundred candidates, so placement launches two or three blocks and seeding
+    launches one. Those are the right shapes for the work, and the warning would
+    fire on every survey and name nothing to change.
+    """
+
+    def test_the_low_occupancy_warning_is_off(self):
+        from numba import config
+
+        assert not config.CUDA_LOW_OCCUPANCY_WARNINGS
+
+    @cuda_required
+    def test_placing_one_candidate_warns_nothing(self):
+        """One seed tree is one block, which is what seeding launches."""
+        import warnings
+
+        from numba.core.errors import NumbaPerformanceWarning
+
+        gpu = new_device_archive(64, 8, 4)
+        cn = np.array([3], dtype=np.int32)
+        cf = np.array([-1.0], dtype=np.float32)
+        cs = np.zeros((1, 4), dtype=np.float32)
+        _place(gpu, cn, cf, cs)                  # compile before the filter
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", NumbaPerformanceWarning)
+            _place(gpu, cn, cf, cs)
+        assert occupied_slots(gpu) == 1

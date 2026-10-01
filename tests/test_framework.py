@@ -125,13 +125,16 @@ def test_the_framework_round_trips_through_hdf5(tmp_path, synthetic_spec):
     assert back.provenance == fw.provenance
 
 
-def test_the_digest_survives_a_reordered_namespace(tmp_path):
-    """The file stores the taxa sorted, which renumbers them.
+def test_the_namespace_order_survives_the_file(tmp_path):
+    """A framework read back numbers its taxa as the one that wrote it did.
 
-    A taxon's global index only matches one tree's splits against another's, so
-    every tree in a framework moves together and no distance changes. This
-    builds a framework whose taxa arrive in the reverse of sorted order, so the
-    round trip renumbers every one of them.
+    A taxon's position in the namespace is its global index, the index fixes the
+    leaf order every tree is numbered in, and a walk picks a node by drawing an
+    index.  A round trip that renumbered them would give the same framework two
+    numberings and send an otherwise identical survey to two places.
+
+    This builds a framework whose taxa arrive in the reverse of sorted order, so
+    a round trip that sorted them would be caught.
     """
     names = ["zeta", "yank", "xray", "whim"]
     rows = {
@@ -155,7 +158,7 @@ def test_the_digest_survives_a_reordered_namespace(tmp_path):
         fw.write(f.create_group("framework"))
     with h5py.File(path, "r") as f:
         back = Framework.read(f["framework"])
-    assert back.taxon_table.labels == sorted(fw.taxon_table.labels)
+    assert back.taxon_table.labels == fw.taxon_table.labels
     assert back.digest() == fw.digest()
 
 

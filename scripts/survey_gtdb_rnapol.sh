@@ -14,43 +14,56 @@
 # A walker carries the Felsenstein partials twice, so one costs 44 MiB on the
 # narrowest marker here and 524 MiB on the widest.  No single count suits the
 # whole batch, and the engine measures free memory before each gene instead of
-# taking one.  On an NVIDIA GB10 with 118 GiB free the three anchors ran at 163,
-# 237 and 441 walkers and the six riders at the tuned 512.  The count follows
-# the memory that is free at the time, so it moves a little between runs.
+# taking one.
 #
-# Throughput.  The table below was measured with the niche side pinned at 0.02,
-# which is about fifty times coarser than this chart and these genes ask for. At
-# the width the metric asks for, a survey fills tens of times more niches and
-# allocates a grid index of about a gigabyte a gene, so both the rate and the
-# per-gene setup are different and these figures no longer size a run. Two
-# single points, each over 20000 variations and including setup: PF01194 took 60
-# seconds against 18, and TIGR02389 85 against 32. Those are not slopes and
-# should not be extrapolated; the table wants measuring again.
+# The count is a whole number of waves.  One walker is one block, and a wave is
+# the walkers the device holds resident at once, which on an NVIDIA GB10 is 48
+# multiprocessors times four blocks, or 192.  A walker past a wave waits for a
+# place and brings a whole second wave with it, so a fitted count is rounded
+# down to a wave and capped at two of them.  With 118 GiB free, six riders and
+# the narrowest anchor run two waves.  TIGR03670 affords one wave, and TIGR02390
+# affords 177 walkers, which is under a wave and is left unrounded because every
+# one of those walkers is already resident.  The count follows the memory free
+# at the time, so the two widest markers move between runs.
 #
-# Throughput at cell 0.02, measured as the slope of wall time against the
-# variations actually run, with the halt turned off:
+# Throughput at the cell the metric asks for, measured as the slope of wall time
+# against the variations actually run, with the halt turned off.  Two budgets a
+# gene, about 9000 and about 34000 variations, so the wall time separates into a
+# setup cost and a rate.  The patterns column is the distinct site patterns,
+# which is what one Felsenstein pass walks.  Only TIGR03670 differs from its raw
+# width, at 597 against 599.
 #
-#     marker      columns  taxa  walkers  variations a second
-#     TIGR02390       867  1958      163                  326
-#     TIGR03670       599  1957      237                  417
-#     TIGR02389       367  1719      441                  787
-#     TIGR00448       179  2139      512                  973
-#     PF03874         123  1596      512                 1714
-#     PF01000         112  2147      512                 1300
-#     PF13656          75  2061      512                 1420
-#     PF01191          73  2050      512                 1418
-#     PF01194          59  2078      512                 1447
+#     marker     patterns  taxa  walkers      cell  variations a second
+#     TIGR02390       867  1958      177  5.08e-04                  347
+#     TIGR03670       597  1957      192  4.04e-04                  461
+#     TIGR02389       367  1719      384  4.58e-04                  831
+#     TIGR00448       179  2139      384  3.69e-04                  954
+#     PF03874         123  1596      384  4.13e-04                 1694
+#     PF01000         112  2147      384  3.36e-04                 1281
+#     PF13656          75  2061      384  3.39e-04                 1430
+#     PF01191          73  2050      384  3.24e-04                 1402
+#     PF01194          59  2078      384  3.32e-04                 1379
 #
-# The rate does not follow the column count alone.  The markers cover different
+# Every gene gets its own cell.  It is the step one nearest-neighbor interchange
+# makes across this chart for this gene, so it falls as the taxon count rises.
+# The nine ride one chart and so share one extent, 2.733, which puts their grids
+# between 10750 and 16858 cells a side.
+#
+# The rate does not follow the pattern count alone.  The markers cover different
 # numbers of genomes, and a variation costs one Felsenstein pass over the whole
 # tree, so the taxon count weighs as much as the width.  PF03874 is the fastest
-# of the nine on 123 columns because it carries the fewest taxa.  Reading the
-# alignment and building the chains costs a further 5 to 10 seconds a gene.
+# of the nine on 123 patterns because it carries the fewest taxa.  Setup runs
+# from 2.7 seconds on PF01194 to 12.7 on TIGR02390, and covers reading the
+# alignment, building the chains and allocating the archive.
 #
-# At 500000 variations a gene the nine total about 1.6 hours.  A full run of
-# PF01194 at that budget took 353 seconds against 351 predicted from the slope.
-# Convergence is left on, so a gene that saturates earlier stops earlier and the
-# whole run comes in under that.
+# At about 34000 variations the nine filled between 228 and 546 niches each.
+# The same markers at a cell of 0.02 filled between 2 and 23 over a budget of
+# 500000, so the chart now resolves the trees a survey finds rather than
+# collecting them into a handful of cells.
+#
+# At 500000 variations a gene the nine total about 1.5 hours.  Convergence is
+# left on, so a gene that saturates earlier stops earlier and the whole run
+# comes in under that.
 #
 # Usage:
 #     scripts/survey_gtdb_rnapol.sh [N_ITERS]

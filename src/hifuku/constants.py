@@ -27,6 +27,22 @@ _RESCALE_THRESHOLD: float = 1e-20
 # Ref: goualard2022drawing.
 _UNIT_FLOAT32_SCALE: float = 2.0 ** -24
 
+# ---- Rounding error ----
+# The float types that a recorded precision can name, coarsest first.
+FLOAT_TYPES: tuple = ("float32", "float64")
+# The unit roundoff of each float type: half its machine epsilon, and the largest
+# relative error of rounding a real number in range to the nearest float.  It
+# shares a magnitude with _UNIT_FLOAT32_SCALE, which is a draw scale and moves
+# independently.
+# Ref: hingham2002accuracy (Theorem 2.2).
+UNIT_ROUNDOFF: dict = {"float32": 2.0 ** -24, "float64": 2.0 ** -53}
+# Neumaier's compensated sum, which Python uses for floats, keeps each term within
+# this many unit roundoffs of its exact value, provided that n^2 u is at most the
+# limit.
+# Ref: hingham2002accuracy (4.10).
+_COMPENSATED_SUM_TERM: float = 2.1
+_COMPENSATED_SUM_LIMIT: float = 0.1
+
 # ---- Numerical floors ----
 # Each floor is the smallest input one operation accepts, not a tolerance on a
 # result.  A floor and a threshold that share a magnitude are still separate
@@ -108,14 +124,14 @@ _SMACOF_TOL: float = 1e-9
 _DEFAULT_REPORTS: int = 8
 
 # ---- Move mix ----
-# Proposal probabilities: SPR 10%, NNI 25%, branch-slide 60%, branch-scale 5%.
-# One Uniform(0,1) draw is compared against the cumulative thresholds below.
+# Proposal frequencies: prune-regraft, nearest-neighbor interchange, branch
+# slide, branch scale.  One Uniform(0,1) draw picks the move, compared against
+# the running total of these four.  They are one distribution over the moves and
+# must sum to exactly 1.
 P_MOVE_SPR: float = 0.10
 P_MOVE_NNI: float = 0.25
 P_MOVE_SLIDE: float = 0.60
-_SPR_THRESH: float = P_MOVE_SPR
-_NNI_THRESH: float = P_MOVE_SPR + P_MOVE_NNI
-_SLIDE_THRESH: float = P_MOVE_SPR + P_MOVE_NNI + P_MOVE_SLIDE
+P_MOVE_SCALE: float = 0.05
 # Probability an NNI swaps the left (vs right) child.
 _P_NNI_SWAP_LEFT: float = 0.5
 # How many branch lengths one move can rewrite, apart from a branch scale.  A
@@ -202,8 +218,8 @@ DEVICE_MEMORY_HEADROOM: float = 0.8
 # the fourth, so two waves take 95% of the rate four reach and the memory the
 # further waves would take is left unallocated.
 DEVICE_WALK_WAVES: int = 2
-# Share of the variation budget the elite pool is reserved room for, before the
-# walkers are fitted to what is left.  Without a reserve the walkers are fitted
+# Fraction of the variation budget the elite pool is reserved room for, before
+# the walkers are fitted to what is left.  Without a reserve the walkers are fitted
 # first and take everything, which costs a gene nothing when its walkers are
 # cheap and costs it the result when they are not: over the archaeal RNA
 # polymerase markers the widest gene, 1958 taxa at 867 patterns, gave its
@@ -216,7 +232,7 @@ DEVICE_WALK_WAVES: int = 2
 # that ratio ran from 0.055 to 0.136, and the same fits put a 500000 variation
 # budget at between 16000 and 50000 elites, a tenth of the budget at the most.
 # This is twice the highest ratio measured at the point where it is highest.
-DEVICE_POOL_RESERVE: float = 0.25
+DEVICE_POOL_RESERVE_FRACTION: float = 0.25
 # Device passes between two checkpoints when the survey sizes itself.  The
 # checkpoint cadence follows the walker count so that this holds whatever the
 # gene costs, which keeps a fitted run clear of _MAX_PASSES_PER_SNAPSHOT.  The
@@ -348,4 +364,10 @@ CLOUD_LABEL_MAX_CHARS: int = 48
 # A change to what a digest covers, or to how the bytes are laid out, changes
 # this, so that a digest from an older scheme is recognizably different rather
 # than quietly incomparable.
-DIGEST_SCHEME: str = "hifuku-digest-2"
+#
+# Scheme 3 covers two changes to what a framework digest reads.  The taxon
+# namespace is hashed in its own order rather than as a set, because a taxon's
+# position is its global index and the index decides how every tree is
+# numbered.  And a branch length is written at the precision that reads back
+# exactly rather than truncated, which changes the newick a digest covers.
+DIGEST_SCHEME: str = "hifuku-digest-3"

@@ -52,6 +52,9 @@ datasets/gtdb/
 # generated knowledge graph (graphify output)
 graphify-out/
 
+# question graphs of research tasks (gq); export one to keep it
+.inquiry/
+
 # generated artifacts, not source
 /hifuku_validation_v2.pdf
 notebooks/data/demo_2d/
