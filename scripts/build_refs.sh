@@ -101,6 +101,9 @@ KEYS=(
   junger2020warpcore
   alcantara2009cuckoo
   hingham2002accuracy
+  chow1965asymptotic
+  glynn1992asymptotic
+  dalal1988testing
 )
 
 declare -A DOI=(
@@ -175,6 +178,9 @@ declare -A DOI=(
   [junger2020warpcore]="10.1109/HiPC50609.2020.00015"
   [alcantara2009cuckoo]="10.1145/1661412.1618500"
   [hingham2002accuracy]="10.1137/1.9780898718027"
+  [chow1965asymptotic]="10.1214/aoms/1177700156"
+  [glynn1992asymptotic]="10.1214/aoap/1177005777"
+  [dalal1988testing]="10.2307/2289319"
 )
 
 TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
