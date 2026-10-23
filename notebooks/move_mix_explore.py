@@ -29,8 +29,11 @@ def _(mo):
     The work uses three datasets of increasing size, each for one purpose.
     Simulated alignments validate the survey protocol. Conserved core genes of the
     nucleocytoplasmic large DNA viruses (NCLDV) are used for exploratory analysis,
-    to suggest hypotheses about the dynamics. A larger, independent dataset is
-    reserved for testing those hypotheses, and is not part of this notebook.
+    to suggest hypotheses about the dynamics. Those hypotheses are then tested on
+    an independent and larger dataset: the nine RNA polymerase genes among the
+    122 conserved genes that the Genome Taxonomy Database (GTDB, release 202)
+    aligns over its archaeal species-representative genomes. That analysis will
+    be added to this notebook as a third section when its surveys are complete.
     """)
     return
 
