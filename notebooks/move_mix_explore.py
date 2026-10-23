@@ -328,37 +328,56 @@ def ncldv_results(
     _surveys = replicate_summary(ncldv_curves)
     _cells = cell_table(ncldv_curves)
     _seeds = _surveys["seed"].n_unique()
-    # Within each gene, the survey whose best tree is furthest below the median of
-    # the gene's surveys, and by how much.
-    _gaps = (_surveys.with_columns(
-                (pl.col("best_logL").median().over("gene") - pl.col("best_logL"))
-                .alias("gap"))
-             .sort("gap", descending=True))
-    _low = _gaps.row(0, named=True)
     _spread = (_surveys.group_by("gene")
                .agg((pl.col("best_logL").max() - pl.col("best_logL").min())
-                    .round(1).alias("range"))
-               .sort("gene"))
+                    .alias("range"),
+                    pl.corr("best_logL", "variations", method="spearman")
+                    .alias("rho"),
+                    pl.len().alias("n"))
+               .sort("range", descending=True))
+    _widest = _spread.row(0, named=True)
+    _unhalted = _surveys.filter(~pl.col("halted"))
     mo.vstack([mo.md(f"""
     **Results.** {_surveys.height} replicate surveys ({_surveys["gene"].n_unique()}
     genes, 3 mixes, {_seeds} seeds) in {ncldv_segments.height} segments;
     {_surveys["halted"].sum()} halted, between {_surveys["variations"].min():,}
-    and {_surveys["variations"].max():,} variations. The table gives, for each gene
-    and mix, the number of niches filled and the best log-likelihood when the
-    survey halted, as mean and standard deviation over seeds, and the earliest and
-    latest halt.
+    and {_surveys["variations"].max():,} variations.
+    {"" if _unhalted.is_empty() else "The surveys that did not halt by their last segment are " + "; ".join(f"{_r['gene']} at share {_r['topological']:.2f}, seed {_r['seed']}" for _r in _unhalted.iter_rows(named=True)) + "."}
+    The table gives, for each gene and mix, the number of niches filled when the
+    survey stopped, as mean and standard deviation over seeds; the best
+    log-likelihood, as median, lowest and highest; and the earliest and latest
+    stop.
 
     The genes differ from one another far more than the mixes differ within a
-    gene: niches at the halt range from {_surveys["n_filled"].min()} to
-    {_surveys["n_filled"].max()} across genes. The best log-likelihood found by
-    the replicate surveys of one gene spans
-    {", ".join(f"{_g} {_r:g}" for _g, _r in _spread.rows())} log-likelihood units.
-    The survey furthest below its gene's median is {_low["gene"]} at topological
-    share {_low["topological"]:.2f}, seed {_low["seed"]}: {_low["gap"]:.1f} units
-    below the median of its gene, after {_low["variations"]:,} variations. With
-    {_seeds} seeds per cell, these differences are leads for the next analysis,
-    not estimates of an effect.
+    gene: niches at the stop range from {_surveys["n_filled"].min()} to
+    {_surveys["n_filled"].max()} across genes. Over all the surveys of one gene,
+    the best log-likelihood spans
+    {", ".join(f"{_r['gene']} {_r['range']:.1f}" for _r in _spread.sort("gene").iter_rows(named=True))}
+    log-likelihood units. The spread of {_widest["gene"]} is the widest, and
+    Figure 2 shows each of its surveys. Across its {_widest["n"]} surveys, a lower
+    best log-likelihood goes with a longer survey (Spearman rank correlation
+    {_widest["rho"]:.2f} between best log-likelihood and variations at the stop).
+
+    These are {_seeds} technical replicates per gene and mix. They describe the
+    spread of outcomes; they cannot show whether it is divided into distinct
+    outcomes, nor estimate an effect of the mix. Whether the surveys that end
+    lower reach qualitatively different trees, and whether that falls within the
+    expected behavior of the search, is the next question.
     """), _cells])
+    return
+
+
+@app.cell(hide_code=True)
+def ncldv_best(mo, ncldv_curves, plot_best):
+    _fig = plot_best(ncldv_curves)
+    mo.vstack([
+        mo.md("**Figure 2.** NCLDV core genes. Best log-likelihood at the stop "
+              "of every replicate survey, against topological share, spread "
+              "sideways by seed. Filled points halted; open points reached their "
+              "last segment without a halt. Each panel has its own vertical "
+              "scale."),
+        _fig,
+    ])
     return
 
 
@@ -366,7 +385,7 @@ def ncldv_results(
 def ncldv_plots(mo, ncldv_curves, plot_curves):
     _fig, _halts, _total = plot_curves(ncldv_curves)
     mo.vstack([
-        mo.md("**Figure 2.** NCLDV core genes, one row per gene (anchor genes "
+        mo.md("**Figure 3.** NCLDV core genes, one row per gene (anchor genes "
               "first). Niches filled, growth rate and refinement rate against "
               "variations, one line per replicate survey, colored by topological "
               "share. Dotted vertical lines mark where each survey halted."),
@@ -545,22 +564,68 @@ def analysis_functions():
 
 
     def cell_table(curves):
-        """Per gene and mix, over seeds: niches and best tree at the halt."""
+        """Per gene and mix, over seeds: niches and best tree at the halt.
+
+        The best log-likelihood is given as median, lowest and highest.  Over a
+        few replicates these show the spread as it is, without the assumption of
+        a symmetric distribution that a mean and a standard deviation carry.
+        """
         return (replicate_summary(curves)
                 .group_by("gene", "role", "topological")
                 .agg(pl.len().alias("Seeds"),
                      pl.col("n_filled").mean().round(0).alias("Niches, mean"),
                      pl.col("n_filled").std().round(0).alias("Niches, sd"),
-                     pl.col("best_logL").mean().round(1)
-                     .alias("Best log-likelihood, mean"),
-                     pl.col("best_logL").std().round(1)
-                     .alias("Best log-likelihood, sd"),
+                     pl.col("best_logL").median().round(1)
+                     .alias("Best log-likelihood, median"),
+                     pl.col("best_logL").min().round(1)
+                     .alias("Best log-likelihood, lowest"),
+                     pl.col("best_logL").max().round(1)
+                     .alias("Best log-likelihood, highest"),
                      pl.col("variations").min().alias("Halt, earliest"),
                      pl.col("variations").max().alias("Halt, latest"))
                 .sort("role", "gene", "topological")
                 .rename({"gene": "Gene", "role": "Role",
                          "topological": "Topological share"}))
 
+
+    def plot_best(curves):
+        """Best log-likelihood at the stop of every replicate survey.
+
+        One panel per gene, because the genes' log-likelihoods differ by
+        thousands of units.  One point per survey, at its topological share,
+        spread sideways by seed so that equal values stay visible.  A filled
+        point is a survey that halted; an open point is one whose last segment
+        ended without a halt.
+        """
+        _summary = replicate_summary(curves)
+        _shares = sorted(_summary["topological"].unique().to_list())
+        _color = dict(zip(_shares,
+                          plt.cm.viridis([0.15, 0.5, 0.85][:len(_shares)])))
+        _genes = (_summary.select("gene", "role").unique()
+                  .sort("role", "gene").rows())
+        _seeds = sorted(_summary["seed"].unique().to_list())
+        _offset = {_s: 0.25 * (_i / max(1, len(_seeds) - 1) - 0.5)
+                   for _i, _s in enumerate(_seeds)}
+        _fig, _axes = plt.subplots(1, len(_genes),
+                                   figsize=(3.5 * len(_genes), 3.6),
+                                   squeeze=False)
+        for _ax, (_gene, _role) in zip(_axes[0], _genes):
+            for _r in _summary.filter(pl.col("gene") == _gene).iter_rows(
+                    named=True):
+                _x = _shares.index(_r["topological"]) + _offset[_r["seed"]]
+                _c = _color[_r["topological"]]
+                _ax.plot(_x, _r["best_logL"], "o", ms=6, mec=_c,
+                         mfc=_c if _r["halted"] else "none")
+            _ax.set_xticks(range(len(_shares)),
+                           [f"{_s:.2f}" for _s in _shares])
+            _ax.set_xlim(-0.5, len(_shares) - 0.5)
+            _ax.set_title(f"{_gene} ({_role})", fontsize=10)
+            _ax.set_xlabel("topological share")
+            for _side in ("top", "right"):
+                _ax.spines[_side].set_visible(False)
+        _axes[0][0].set_ylabel("best log-likelihood")
+        _fig.tight_layout()
+        return _fig
 
     def replicate_table(curves):
         """One row per replicate survey, with plain headings."""
@@ -690,6 +755,7 @@ def analysis_functions():
         halt_params,
         mix_table,
         pl,
+        plot_best,
         plot_curves,
         read_surveys,
         replay_record,
