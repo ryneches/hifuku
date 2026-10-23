@@ -89,22 +89,24 @@ def protocol(halt_params, mo, synthetic_projects):
     mo.md(rf"""
     ## Survey protocol
 
-    **Chains and legs.** Each combination of gene, mix and random seed is one
-    survey, run as a chain of legs. A leg is one hifuku run that continues the
-    survey from the state the previous leg ended in: the elite archive, the random
-    state, the list of parents and the counters of the halt rule. A chain of legs
-    therefore ends in the same state as one uninterrupted survey of the same
-    length, which the hifuku test suite checks for every part of that state. The
-    first leg makes two checkpoints and each later leg twice as many as the one
+    **Replicates and segments.** Each combination of gene, mix and random seed is
+    one replicate survey. A survey runs in segments by checkpoint and restart:
+    each segment is one hifuku run that restarts from the checkpoint written at
+    the end of the segment before it, which holds the elite archive, the random
+    state, the list of parents and the counters of the halt rule. A survey run in
+    segments therefore ends in the same state as one run without interruption,
+    which the hifuku test suite checks for every part of that state. The first
+    segment makes two checkpoints and each later segment twice as many as the one
     before, so the stored archives are evenly spaced on a logarithmic scale of
-    variations. A chain ends when the halt rule fires.
+    variations. A survey ends when the halt rule fires. In the run labels, `L`
+    numbers the segment.
 
     **Walkers and checkpoint cadence.** On the GPU engine, a walker draws its
     parent from the list of occupied niches as it stood at the last checkpoint,
     so the checkpoint cadence sets how soon a newly filled niche can become a
-    parent. Left to the engine, the cadence of a survey run in legs would follow
-    the budget of its first leg. Every survey here therefore pins the walker count
-    and the cadence, the same for every gene, mix and leg:
+    parent. Left to the engine, the cadence of a survey run in segments would
+    follow the budget of its first segment. Every survey here therefore pins the
+    walker count and the cadence, the same for every gene, mix and segment:
     {_p["n_walkers"]} walkers, one move per walker per pass, and a checkpoint
     every {_p["checkpoint_every"]} variations ({_p["checkpoint_every"] // _p["n_walkers"]}
     passes).
@@ -123,15 +125,16 @@ def protocol(halt_params, mo, synthetic_projects):
 
     Neither rate exists until a survey has made {_window} checkpoints. The
     thresholds are a fraction of a percent of the early rates, too small to draw
-    on the figures below, so each figure marks where each chain stopped instead.
+    on the figures below, so each figure marks where each survey stopped instead.
 
-    **Provenance.** Every leg is a sealed record. Its seal is a hash of the seal of
-    the leg it continues, its inputs (the start state reported by the engine
-    among them), its whole end state, and every value it states. Each chain is
-    kept in its own project file, and each run directory keeps the commit of the
-    code that made it and a copy of the run script. Reading a file checks every
-    seal. On reading, this notebook also checks that every leg continues the leg
-    before it and that its history begins with that leg's history.
+    **Provenance.** Every segment is a sealed record. Its seal is a hash of the
+    seal of the segment it restarts from, its inputs (the start state reported by
+    the engine among them), its whole end state, and every value it states. Each
+    replicate survey is kept in its own project file, and each run directory keeps
+    the commit of the code that made it and a copy of the run script. Reading a
+    file checks every seal. On reading, this notebook also checks that every
+    segment restarts from the segment before it and that its history begins with
+    that segment's history.
     """)
     return
 
@@ -151,59 +154,68 @@ def _(mo):
 
 
 @app.cell
-def synthetic_load(build_curves, leg_table, mo, read_chains):
+def synthetic_load(build_curves, mo, read_surveys, segment_table):
     SYNTHETIC_RUN = (mo.notebook_dir().parent
                      / "datasets/move-mix/explore-20261001T071003Z")
-    synthetic_projects = read_chains(SYNTHETIC_RUN)
-    synthetic_legs = leg_table(synthetic_projects)
+    synthetic_projects = read_surveys(SYNTHETIC_RUN)
+    synthetic_segments = segment_table(synthetic_projects)
     synthetic_curves = build_curves(synthetic_projects)
-    return SYNTHETIC_RUN, synthetic_curves, synthetic_legs, synthetic_projects
+    return (
+        SYNTHETIC_RUN,
+        synthetic_curves,
+        synthetic_projects,
+        synthetic_segments,
+    )
 
 
 @app.cell(hide_code=True)
 def synthetic_checks(
-    chain_summary,
     mo,
     pl,
     replay_record,
+    replicate_summary,
     synthetic_curves,
-    synthetic_legs,
     synthetic_projects,
+    synthetic_segments,
 ):
-    # The protocol's claims, checked on this run: the cadence holds on every leg,
-    # leg ends fall on the doubling schedule, and three legs (the first leg of a
-    # chain, a middle leg and a last leg) replay to the end state they recorded.
-    _cadences = synthetic_legs["checkpoint_every"].unique().to_list()
-    _first = int(synthetic_legs["n_iters"].min() // synthetic_legs["checkpoint_every"][0])
+    # The protocol's claims, checked on this run: the cadence holds in every
+    # segment, segment ends fall on the doubling schedule, and three segments (a
+    # first, a middle and a last segment) replay to the end state they recorded.
+    _cadences = synthetic_segments["checkpoint_every"].unique().to_list()
+    _first = int(synthetic_segments["n_iters"].min()
+                 // synthetic_segments["checkpoint_every"][0])
     _on_schedule = all(
         int(_run.surveys[0].snapshot.variations)
-        == _first * (2 ** _leg - 1) * int(_run.surveys[0].params["checkpoint_every"])
+        == _first * (2 ** _k - 1) * int(_run.surveys[0].params["checkpoint_every"])
         for _project in synthetic_projects.values()
         for _run in _project.runs
-        for _leg in [int(_run.label.rsplit("L", 1)[1])]
+        for _k in [int(_run.label.rsplit("L", 1)[1])]
         if not _run.surveys[0].converged)
     _project = next(iter(synthetic_projects.values()))
-    _by_leg = synthetic_legs.sort("leg")
-    _chosen = [_by_leg["label"][0],
-               _by_leg.filter(pl.col("leg") == _by_leg["leg"].max() // 2)["label"][0],
-               _by_leg.filter(pl.col("leg") == _by_leg["leg"].max())["label"][0]]
+    _by_segment = synthetic_segments.sort("segment")
+    _last_k = _by_segment["segment"].max()
+    _chosen = [_by_segment["label"][0],
+               _by_segment.filter(pl.col("segment") == _last_k // 2)["label"][0],
+               _by_segment.filter(pl.col("segment") == _last_k)["label"][0]]
     synthetic_replays = pl.DataFrame([
-        {"Leg": _label, "Replays to its recorded state":
+        {"Segment": _label, "Replays to its recorded state":
          replay_record(_project, _label, _project.run_by_label(_label)
                        .surveys[0].gene).matches}
         for _label in _chosen])
-    _summary = chain_summary(synthetic_curves)
+    _summary = replicate_summary(synthetic_curves)
     mo.vstack([
         mo.md(f"""
-    **Results.** {_summary.height} chains in {synthetic_legs.height} legs, every
-    one sealed, every file read with its seals checked, and every chain continuous
-    from leg to leg. Every leg ran with a checkpoint every
-    {", ".join(str(_c) for _c in _cadences)} variations, and every leg that did not
-    halt ended exactly on the doubling schedule ({"yes" if _on_schedule else "no"}).
-    {_summary["halted"].sum()} of {_summary.height} chains halted, between
-    {_summary["variations"].min():,} and {_summary["variations"].max():,}
-    variations, with {_summary["n_filled"].min()} to {_summary["n_filled"].max()}
-    niches filled. Three legs were run again from their stored start states:
+    **Results.** {_summary.height} replicate surveys in
+    {synthetic_segments.height} segments, every segment sealed, every file read
+    with its seals checked, and every survey continuous from segment to segment.
+    Every segment ran with a checkpoint every
+    {", ".join(str(_c) for _c in _cadences)} variations, and every segment that
+    did not halt ended exactly on the doubling schedule
+    ({"yes" if _on_schedule else "no"}). {_summary["halted"].sum()} of
+    {_summary.height} surveys halted, between {_summary["variations"].min():,} and
+    {_summary["variations"].max():,} variations, with
+    {_summary["n_filled"].min()} to {_summary["n_filled"].max()} niches filled.
+    Three segments were run again from their stored start states:
     """),
         synthetic_replays,
     ])
@@ -215,9 +227,9 @@ def synthetic_plots(mo, plot_curves, synthetic_curves):
     _fig, _halts, _total = plot_curves(synthetic_curves, tick_step=50000)
     mo.vstack([
         mo.md("**Figure 1.** Simulated data, second gene. Niches filled, growth "
-              "rate and refinement rate against variations, one line per chain, "
-              "colored by topological share. Dotted vertical lines mark where "
-              "each chain halted."),
+              "rate and refinement rate against variations, one line per "
+              "replicate survey, colored by topological share. Dotted vertical "
+              "lines mark where each survey halted."),
         _fig,
     ])
     return
@@ -225,24 +237,24 @@ def synthetic_plots(mo, plot_curves, synthetic_curves):
 
 @app.cell(hide_code=True)
 def synthetic_limits(
-    chain_summary,
     halt_params,
     mo,
     pl,
+    replicate_summary,
     synthetic_curves,
     synthetic_projects,
 ):
-    _summary = chain_summary(synthetic_curves)
+    _summary = replicate_summary(synthetic_curves)
     _rates = synthetic_curves.filter(pl.col("coverage_rate").is_not_nan())
     _zeros = (_rates["coverage_rate"] == 0).sum()
     _window = halt_params(synthetic_projects)["gate_window"]
     mo.md(f"""
     **What these runs show, and what they do not.** They show that the protocol
-    behaves as described: legs continue one another exactly, every record is
-    sealed and verifies, the schedule of legs does not change the cadence of the
-    walk, and a stored leg can be run again to the same end state. This makes a
-    survey run in legs as trustworthy as one run without interruption, and lets
-    any leg be checked independently.
+    behaves as described: each segment restarts exactly where the one before it
+    ended, every record is sealed and verifies, the schedule of segments does not
+    change the cadence of the walk, and a stored segment can be run again to the
+    same end state. This makes a survey run in segments as trustworthy as one run
+    without interruption, and lets any segment be checked independently.
 
     They do not bear on the move mix. With eight taxa a survey fills at most
     {_summary["n_filled"].max()} niches, too few for curves whose shape could be
@@ -293,47 +305,54 @@ def ncldv_data(alignment_width, mo, pl):
 
 
 @app.cell
-def ncldv_load(build_curves, leg_table, mo, read_chains):
+def ncldv_load(build_curves, mo, read_surveys, segment_table):
     NCLDV_RUNS = [
         mo.notebook_dir().parent / "datasets/move-mix/explore-20261023T023641Z",
     ]
-    ncldv_projects = read_chains(*NCLDV_RUNS)
-    ncldv_legs = leg_table(ncldv_projects)
+    ncldv_projects = read_surveys(*NCLDV_RUNS)
+    ncldv_segments = segment_table(ncldv_projects)
     ncldv_curves = build_curves(ncldv_projects)
-    return NCLDV_RUNS, ncldv_curves, ncldv_legs
+    return NCLDV_RUNS, ncldv_curves, ncldv_segments
 
 
 @app.cell(hide_code=True)
-def ncldv_results(cell_table, chain_summary, mo, ncldv_curves, ncldv_legs, pl):
-    _chains = chain_summary(ncldv_curves)
+def ncldv_results(
+    cell_table,
+    mo,
+    ncldv_curves,
+    ncldv_segments,
+    pl,
+    replicate_summary,
+):
+    _surveys = replicate_summary(ncldv_curves)
     _cells = cell_table(ncldv_curves)
-    _seeds = _chains["seed"].n_unique()
-    # Within each gene, the chain whose best tree is furthest below the median of
-    # the gene's chains, and by how much.
-    _gaps = (_chains.with_columns(
+    _seeds = _surveys["seed"].n_unique()
+    # Within each gene, the survey whose best tree is furthest below the median of
+    # the gene's surveys, and by how much.
+    _gaps = (_surveys.with_columns(
                 (pl.col("best_logL").median().over("gene") - pl.col("best_logL"))
                 .alias("gap"))
              .sort("gap", descending=True))
     _low = _gaps.row(0, named=True)
-    _spread = (_chains.group_by("gene")
+    _spread = (_surveys.group_by("gene")
                .agg((pl.col("best_logL").max() - pl.col("best_logL").min())
                     .round(1).alias("range"))
                .sort("gene"))
     mo.vstack([mo.md(f"""
-    **Results.** {_chains.height} chains ({_chains["gene"].n_unique()} genes, 3
-    mixes, {_seeds} seeds) in {ncldv_legs.height} legs; {_chains["halted"].sum()}
-    halted, between {_chains["variations"].min():,} and
-    {_chains["variations"].max():,} variations. The table gives, for each gene and
-    mix, the number of niches filled and the best log-likelihood when the survey
-    halted, as mean and standard deviation over seeds, and the earliest and latest
-    halt.
+    **Results.** {_surveys.height} replicate surveys ({_surveys["gene"].n_unique()}
+    genes, 3 mixes, {_seeds} seeds) in {ncldv_segments.height} segments;
+    {_surveys["halted"].sum()} halted, between {_surveys["variations"].min():,}
+    and {_surveys["variations"].max():,} variations. The table gives, for each gene
+    and mix, the number of niches filled and the best log-likelihood when the
+    survey halted, as mean and standard deviation over seeds, and the earliest and
+    latest halt.
 
     The genes differ from one another far more than the mixes differ within a
-    gene: niches at the halt range from {_chains["n_filled"].min()} to
-    {_chains["n_filled"].max()} across genes. The best log-likelihood found by
-    different chains of one gene spans
+    gene: niches at the halt range from {_surveys["n_filled"].min()} to
+    {_surveys["n_filled"].max()} across genes. The best log-likelihood found by
+    the replicate surveys of one gene spans
     {", ".join(f"{_g} {_r:g}" for _g, _r in _spread.rows())} log-likelihood units.
-    The chain furthest below its gene's median is {_low["gene"]} at topological
+    The survey furthest below its gene's median is {_low["gene"]} at topological
     share {_low["topological"]:.2f}, seed {_low["seed"]}: {_low["gap"]:.1f} units
     below the median of its gene, after {_low["variations"]:,} variations. With
     {_seeds} seeds per cell, these differences are leads for the next analysis,
@@ -348,8 +367,8 @@ def ncldv_plots(mo, ncldv_curves, plot_curves):
     mo.vstack([
         mo.md("**Figure 2.** NCLDV core genes, one row per gene (anchor genes "
               "first). Niches filled, growth rate and refinement rate against "
-              "variations, one line per chain, colored by topological share. "
-              "Dotted vertical lines mark where each chain halted."),
+              "variations, one line per replicate survey, colored by topological "
+              "share. Dotted vertical lines mark where each survey halted."),
         _fig,
     ])
     return
@@ -361,7 +380,8 @@ def _(mo):
     ## Appendix
 
     The run directories each analysis reads, with the commit of the code that
-    made them; every leg of every chain; and the functions this notebook uses.
+    made them; every segment of every replicate survey; and the functions this
+    notebook uses.
     """)
     return
 
@@ -370,22 +390,22 @@ def _(mo):
 def appendix_runs(
     NCLDV_RUNS,
     SYNTHETIC_RUN,
-    chain_table,
     mo,
     ncldv_curves,
-    ncldv_legs,
+    ncldv_segments,
+    replicate_table,
     run_commits,
-    synthetic_legs,
+    synthetic_segments,
 ):
     mo.vstack([
         mo.md("**Run directories.**"),
         run_commits([SYNTHETIC_RUN, *NCLDV_RUNS]),
-        mo.md("**Legs of the simulated-data chains.**"),
-        synthetic_legs,
-        mo.md("**Legs of the NCLDV chains.**"),
-        ncldv_legs,
-        mo.md("**Chains of the NCLDV analysis.**"),
-        chain_table(ncldv_curves),
+        mo.md("**Segments of the simulated-data surveys.**"),
+        synthetic_segments,
+        mo.md("**Segments of the NCLDV surveys.**"),
+        ncldv_segments,
+        mo.md("**Replicate surveys of the NCLDV analysis.**"),
+        replicate_table(ncldv_curves),
     ])
     return
 
@@ -407,19 +427,19 @@ def analysis_functions():
     # checked, summarized and drawn the same way.
 
 
-    def read_chains(*runs):
+    def read_surveys(*runs):
         """Every project file of the given run directories, by directory and stem.
 
-        A run directory holds one project file per chain, or one project.h5 that
-        holds every chain.  Every file is read with its seals checked, so a
+        A run directory holds one project file per replicate survey, or one
+        project.h5 that holds every survey.  Every file is read with its seals checked, so a
         damaged or edited file stops here.
         """
         return {f"{_run.name}/{_path.stem}": Survey.load(_path)
                 for _run in runs for _path in sorted(_run.glob("*.h5"))}
 
 
-    def leg_table(projects):
-        """One row per leg: its file, label, numeric leg, size and halt."""
+    def segment_table(projects):
+        """One row per segment: its file, label, segment number, size and halt."""
         return (pl.concat([
                     _project.index()
                     .select("label", "gene", "n_filled", "best_logL",
@@ -428,53 +448,56 @@ def analysis_functions():
                     .with_columns(pl.lit(_file).alias("file"))
                     for _file, _project in projects.items()])
                 .with_columns(pl.col("label").str.extract(r"L(\d+)$")
-                              .cast(pl.Int64).alias("leg"))
-                .sort("file", "leg"))
+                              .cast(pl.Int64).alias("segment"))
+                .sort("file", "segment"))
 
 
-    #: A label reads <gene>__m<mix>-s<seed>-L<leg>, or m<mix>-s<seed>-L<leg> in
-    #: runs made before labels carried the gene.
+    #: A label reads <gene>__m<mix>-s<seed>-L<segment>, or m<mix>-s<seed>-L<segment>
+    #: in runs made before labels carried the gene.  L numbers the segment.
     _LABEL = re.compile(r"(?:.+__)?m(\d+)-s(\d+)-L(\d+)$")
 
 
     def build_curves(projects):
-        """One row per checkpoint of every chain, after checking each chain.
+        """One row per checkpoint of every replicate survey, after checking each.
 
-        The gene is read from the record, and the mix, seed and leg from the
-        label; the leg becomes a number, so legs sort as numbers.  Each leg's
-        history carries its parent's rows, so the last leg holds the whole curve.
-        That is checked, not assumed: every leg must continue the leg before it,
-        and its history must begin with that leg's history.  Two files holding the
-        same gene, mix and seed are refused, not merged.
+        A survey runs in segments by checkpoint and restart.  The gene is read from
+        the record, and the mix, seed and segment from the label; the segment
+        becomes a number, so segments sort as numbers.  Each segment's history
+        carries the rows of the segment it restarted from, so the last segment
+        holds the whole curve.  That is checked, not assumed: every segment must
+        restart from the segment before it, and its history must begin with that
+        segment's history.  Two files holding the same gene, mix and seed are
+        refused, not merged.
         """
-        _chains, _anchors, _owner = {}, set(), {}
+        _surveys, _anchors, _owner = {}, set(), {}
         for _file, _project in projects.items():
             _anchors |= set(_project.framework.charts[0].anchors)
             for _run in _project.runs:
-                _mix, _seed, _leg = map(int, _LABEL.match(_run.label).groups())
+                _mix, _seed, _segment = map(int, _LABEL.match(_run.label).groups())
                 _key = (_run.surveys[0].gene, _mix, _seed)
                 if _owner.setdefault(_key, _file) != _file:
-                    raise ValueError(f"{_key} is a chain in both {_owner[_key]} "
-                                     f"and {_file}")
-                _chains.setdefault(_key, []).append((_leg, _run))
+                    raise ValueError(f"{_key} is a survey in both "
+                                     f"{_owner[_key]} and {_file}")
+                _surveys.setdefault(_key, []).append((_segment, _run))
 
         _rows = []
-        for (_gene, _mix, _seed), _chain in sorted(_chains.items()):
-            _chain.sort(key=lambda _pair: _pair[0])
+        for (_gene, _mix, _seed), _segments in sorted(_surveys.items()):
+            _segments.sort(key=lambda _pair: _pair[0])
             _name = f"{_gene}, mix {_mix}, seed {_seed}"
-            for (_k, _parent), (_next_k, _child) in zip(_chain, _chain[1:]):
+            for (_k, _parent), (_next_k, _child) in zip(_segments, _segments[1:]):
                 _prior = _parent.surveys[0].history
                 _later = _child.surveys[0].history
                 if _child.surveys[0].parent != _parent.run_id:
-                    raise ValueError(f"leg {_next_k} of {_name} does not "
-                                     f"continue leg {_k}")
+                    raise ValueError(f"segment {_next_k} of {_name} does not "
+                                     f"restart from segment {_k}")
                 if not np.array_equal(_later[:len(_prior)], _prior,
                                       equal_nan=True):
-                    raise ValueError(f"the history of leg {_next_k} of {_name} "
-                                     f"does not begin with leg {_k}'s")
+                    raise ValueError(f"the history of segment {_next_k} of "
+                                     f"{_name} does not begin with segment "
+                                     f"{_k}'s")
             _ends = [int(_run.surveys[0].snapshot.variations)
-                     for _k, _run in _chain]
-            _last = _chain[-1][1].surveys[0]
+                     for _k, _run in _segments]
+            _last = _segments[-1][1].surveys[0]
             _p = _last.params
             for _variations, _filled, _best, _coverage, _precision in \
                     _last.history:
@@ -483,7 +506,7 @@ def analysis_functions():
                     "role": "anchor" if _gene in _anchors else "non-anchor",
                     "mix": _mix, "seed": _seed,
                     "topological": round(_p["p_move_spr"] + _p["p_move_nni"], 3),
-                    "leg": 1 + int(np.searchsorted(_ends, _variations)),
+                    "segment": 1 + int(np.searchsorted(_ends, _variations)),
                     "halted": bool(_last.converged),
                     "p_spr": _p["p_move_spr"], "p_nni": _p["p_move_nni"],
                     "p_slide": _p["p_move_slide"], "p_scale": _p["p_move_scale"],
@@ -494,10 +517,10 @@ def analysis_functions():
         return pl.DataFrame(_rows)
 
 
-    def chain_summary(curves):
-        """One row per chain: legs, depth reached, niches, best tree, halt."""
+    def replicate_summary(curves):
+        """One row per replicate survey: segments, depth, niches, best tree, halt."""
         return (curves.group_by("gene", "role", "topological", "seed")
-                .agg(pl.col("leg").max().alias("legs"),
+                .agg(pl.col("segment").max().alias("segments"),
                      pl.col("variations").max().alias("variations"),
                      pl.col("n_filled").last().alias("n_filled"),
                      pl.col("best_logL").last().alias("best_logL"),
@@ -522,7 +545,7 @@ def analysis_functions():
 
     def cell_table(curves):
         """Per gene and mix, over seeds: niches and best tree at the halt."""
-        return (chain_summary(curves)
+        return (replicate_summary(curves)
                 .group_by("gene", "role", "topological")
                 .agg(pl.len().alias("Seeds"),
                      pl.col("n_filled").mean().round(0).alias("Niches, mean"),
@@ -538,11 +561,12 @@ def analysis_functions():
                          "topological": "Topological share"}))
 
 
-    def chain_table(curves):
-        """One row per chain, with plain headings."""
-        return chain_summary(curves).rename({
+    def replicate_table(curves):
+        """One row per replicate survey, with plain headings."""
+        return replicate_summary(curves).rename({
             "gene": "Gene", "role": "Role", "topological": "Topological share",
-            "seed": "Seed", "legs": "Legs", "variations": "Variations at stop",
+            "seed": "Seed", "segments": "Segments",
+            "variations": "Variations at stop",
             "n_filled": "Niches", "best_logL": "Best log-likelihood",
             "halted": "Halted"})
 
@@ -557,7 +581,7 @@ def analysis_functions():
         return pl.DataFrame([
             {"Run directory": _run.name,
              "Commit": (_run / "code.txt").read_text().split()[1][:12],
-             "Chain files": len(list(_run.glob("*.h5")))}
+             "Project files": len(list(_run.glob("*.h5")))}
             for _run in runs])
 
 
@@ -581,16 +605,16 @@ def analysis_functions():
     def plot_curves(curves, *, tick_step=None):
         """Niches filled and the two halt rates, one row per gene.
 
-        One line per chain, colored by mix.  Every axis is linear, which reads
+        One line per replicate survey, colored by mix.  Every axis is linear, which reads
         most easily; a rate of exactly zero (no new niche in the window) is
         common, and a logarithmic axis cannot show it.  A vertical line in a
-        chain's color marks where it stopped: dotted where the halt fired, dashed
-        where its last leg ended without one.  ``tick_step`` spaces the
+        survey's color marks where it stopped: dotted where the halt fired, dashed
+        where its last segment ended without one.  ``tick_step`` spaces the
         variations ticks; without it each axis carries about six, labelled in
         thousands or millions.
 
-        Returns the figure, the number of chains that halted, and the number of
-        chains.
+        Returns the figure, the number of surveys that halted, and the number of
+        surveys.
         """
         _shares = sorted(curves["topological"].unique().to_list())
         _color = dict(zip(_shares,
@@ -652,7 +676,7 @@ def analysis_functions():
         _names.append("where the halt fired")
         if _halts < _total:
             _handles.append(Line2D([], [], color="0.3", lw=0.9, ls=_end_style))
-            _names.append("last leg ended, no halt")
+            _names.append("last segment ended, no halt")
         _axes[0][0].legend(_handles, _names, frameon=False, fontsize=8,
                            loc="lower right")
         _fig.tight_layout()
@@ -662,16 +686,16 @@ def analysis_functions():
         alignment_width,
         build_curves,
         cell_table,
-        chain_summary,
-        chain_table,
         halt_params,
-        leg_table,
         mix_table,
         pl,
         plot_curves,
-        read_chains,
+        read_surveys,
         replay_record,
+        replicate_summary,
+        replicate_table,
         run_commits,
+        segment_table,
     )
 
 
