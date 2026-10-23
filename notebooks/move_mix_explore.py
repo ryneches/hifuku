@@ -11,6 +11,382 @@ def imports():
     return (mo,)
 
 
+@app.cell(hide_code=True)
+def _(mo):
+    mo.md(r"""
+    # How the move mix shapes a hifuku survey
+
+    A hifuku survey fills an elite archive over a chart of tree space. At each step
+    a walker takes a parent from the archive and changes it by one of four moves.
+    Two moves change the topology and two change only branch lengths. The **move
+    mix** is the probability of each move. This notebook asks how the mix changes
+    the way a survey fills its archive: how fast it reaches niches it has not
+    reached before, and how fast it improves the trees in niches it has already
+    reached, as the survey goes on. The question has a second part, which mix the
+    software should use by default, and that part depends on the answer to the
+    first.
+
+    The work uses three datasets of increasing size, each for one purpose.
+    Simulated alignments validate the survey protocol. Conserved core genes of the
+    nucleocytoplasmic large DNA viruses (NCLDV) are used for exploratory analysis,
+    to suggest hypotheses about the dynamics. A larger, independent dataset is
+    reserved for testing those hypotheses, and is not part of this notebook.
+    """)
+    return
+
+
+@app.cell(hide_code=True)
+def _(mo):
+    mo.md(r"""
+    ## The move mix
+
+    A move is applied to the parent tree to make one candidate, called a
+    variation. The four moves are:
+
+    - **Prune-regraft (SPR).** A subtree is detached and attached again on an edge
+      of the remaining tree, which splits that edge in two. The topology changes,
+      and every split on the path between the old and the new attachment point
+      can change with it.
+    - **Nearest-neighbor interchange (NNI).** For a non-root internal node, one of
+      its children is exchanged with the node's sibling across the edge above the
+      node. The topology changes by exactly one split, and no branch length
+      changes.
+    - **Branch slide.** One branch length is changed by a draw from a normal
+      distribution (standard deviation 0.01 by default), reflected at zero. The
+      topology does not change.
+    - **Branch scale.** Every branch length is multiplied by one factor
+      exp(U), with U uniform on [-0.1, 0.1] by default. The topology and the
+      proportions between branch lengths do not change.
+
+    A mix is set by three numbers. The **topological share** is the probability
+    of a move that changes the topology, prune-regraft or interchange. The
+    prune-regraft share of the topological moves is held fixed, at the ratio of
+    the default mix (0.10 prune-regraft to 0.25 interchange), because the two
+    topological moves change a tree by very different amounts and varying their
+    balance would confound the comparison. The branch-scale probability is held at
+    0.05, because the scale is the move that keeps branch lengths in proportion
+    as a topology changes. The branch slide takes the remainder. The frequencies
+    are kept in whole thousandths, as hifuku requires a mix to sum to exactly 1.
+    The default mix of the software is the middle row of the table below; it has
+    not been measured.
+    """)
+    return
+
+
+@app.cell(hide_code=True)
+def mix_table_view(mix_table, synthetic_curves):
+    mix_table(synthetic_curves)
+    return
+
+
+@app.cell(hide_code=True)
+def protocol(halt_params, mo, synthetic_projects):
+    _p = halt_params(synthetic_projects)
+    _window = _p["gate_window"]
+    mo.md(rf"""
+    ## Survey protocol
+
+    **Chains and legs.** Each combination of gene, mix and random seed is one
+    survey, run as a chain of legs. A leg is one hifuku run that continues the
+    survey from the state the previous leg ended in: the elite archive, the random
+    state, the list of parents and the counters of the halt rule. A chain of legs
+    therefore ends in the same state as one uninterrupted survey of the same
+    length, which the hifuku test suite checks for every part of that state. The
+    first leg makes two checkpoints and each later leg twice as many as the one
+    before, so the stored archives are evenly spaced on a logarithmic scale of
+    variations. A chain ends when the halt rule fires.
+
+    **Walkers and checkpoint cadence.** On the GPU engine, a walker draws its
+    parent from the list of occupied niches as it stood at the last checkpoint,
+    so the checkpoint cadence sets how soon a newly filled niche can become a
+    parent. Left to the engine, the cadence of a survey run in legs would follow
+    the budget of its first leg. Every survey here therefore pins the walker count
+    and the cadence, the same for every gene, mix and leg:
+    {_p["n_walkers"]} walkers, one move per walker per pass, and a checkpoint
+    every {_p["checkpoint_every"]} variations ({_p["checkpoint_every"] // _p["n_walkers"]}
+    passes).
+
+    **Halt rule.** A survey halts when two rates, each taken over the last
+    {_window} checkpoints, are both at or below a threshold.
+
+    - The **growth rate** is the number of new niches filled in the window,
+      divided by {_window} times the number of niches filled. It reads how fast the
+      archive is still growing, relative to its size. Threshold
+      {_p["coverage_eps"]:g}.
+    - The **refinement rate** is the log-likelihood the elites gained in the
+      window, divided by {_window} times the number of niches filled times the
+      range of elite log-likelihoods. It reads how fast existing elites are still
+      improving, relative to their spread. Threshold {_p["precision_eps"]:g}.
+
+    Neither rate exists until a survey has made {_window} checkpoints. The
+    thresholds are a fraction of a percent of the early rates, too small to draw
+    on the figures below, so each figure marks where each chain stopped instead.
+
+    **Provenance.** Every leg is a sealed record. Its seal is a hash of the seal of
+    the leg it continues, its inputs (the start state reported by the engine
+    among them), its whole end state, and every value it states. Each chain is
+    kept in its own project file, and each run directory keeps the commit of the
+    code that made it and a copy of the run script. Reading a file checks every
+    seal. On reading, this notebook also checks that every leg continues the leg
+    before it and that its history begins with that leg's history.
+    """)
+    return
+
+
+@app.cell(hide_code=True)
+def _(mo):
+    mo.md(r"""
+    ## Validation of the survey protocol
+
+    **Data.** Three simulated DNA alignments of 8 taxa and 250 sites, generated
+    under the Jukes-Cantor model. The first gene evolves on a base tree; the second
+    and third evolve on trees two and four nearest-neighbor interchanges away from
+    it. The three genes anchor one chart, and the second gene is surveyed under the
+    three mixes, each with three seeds.
+    """)
+    return
+
+
+@app.cell
+def synthetic_load(build_curves, leg_table, mo, read_chains):
+    SYNTHETIC_RUN = (mo.notebook_dir().parent
+                     / "datasets/move-mix/explore-20261001T071003Z")
+    synthetic_projects = read_chains(SYNTHETIC_RUN)
+    synthetic_legs = leg_table(synthetic_projects)
+    synthetic_curves = build_curves(synthetic_projects)
+    return SYNTHETIC_RUN, synthetic_curves, synthetic_legs, synthetic_projects
+
+
+@app.cell(hide_code=True)
+def synthetic_checks(
+    chain_summary,
+    mo,
+    pl,
+    replay_record,
+    synthetic_curves,
+    synthetic_legs,
+    synthetic_projects,
+):
+    # The protocol's claims, checked on this run: the cadence holds on every leg,
+    # leg ends fall on the doubling schedule, and three legs (the first leg of a
+    # chain, a middle leg and a last leg) replay to the end state they recorded.
+    _cadences = synthetic_legs["checkpoint_every"].unique().to_list()
+    _first = int(synthetic_legs["n_iters"].min() // synthetic_legs["checkpoint_every"][0])
+    _on_schedule = all(
+        int(_run.surveys[0].snapshot.variations)
+        == _first * (2 ** _leg - 1) * int(_run.surveys[0].params["checkpoint_every"])
+        for _project in synthetic_projects.values()
+        for _run in _project.runs
+        for _leg in [int(_run.label.rsplit("L", 1)[1])]
+        if not _run.surveys[0].converged)
+    _project = next(iter(synthetic_projects.values()))
+    _by_leg = synthetic_legs.sort("leg")
+    _chosen = [_by_leg["label"][0],
+               _by_leg.filter(pl.col("leg") == _by_leg["leg"].max() // 2)["label"][0],
+               _by_leg.filter(pl.col("leg") == _by_leg["leg"].max())["label"][0]]
+    synthetic_replays = pl.DataFrame([
+        {"Leg": _label, "Replays to its recorded state":
+         replay_record(_project, _label, _project.run_by_label(_label)
+                       .surveys[0].gene).matches}
+        for _label in _chosen])
+    _summary = chain_summary(synthetic_curves)
+    mo.vstack([
+        mo.md(f"""
+    **Results.** {_summary.height} chains in {synthetic_legs.height} legs, every
+    one sealed, every file read with its seals checked, and every chain continuous
+    from leg to leg. Every leg ran with a checkpoint every
+    {", ".join(str(_c) for _c in _cadences)} variations, and every leg that did not
+    halt ended exactly on the doubling schedule ({"yes" if _on_schedule else "no"}).
+    {_summary["halted"].sum()} of {_summary.height} chains halted, between
+    {_summary["variations"].min():,} and {_summary["variations"].max():,}
+    variations, with {_summary["n_filled"].min()} to {_summary["n_filled"].max()}
+    niches filled. Three legs were run again from their stored start states:
+    """),
+        synthetic_replays,
+    ])
+    return
+
+
+@app.cell
+def synthetic_plots(mo, plot_curves, synthetic_curves):
+    _fig, _halts, _total = plot_curves(synthetic_curves, tick_step=50000)
+    mo.vstack([
+        mo.md("**Figure 1.** Simulated data, second gene. Niches filled, growth "
+              "rate and refinement rate against variations, one line per chain, "
+              "colored by topological share. Dotted vertical lines mark where "
+              "each chain halted."),
+        _fig,
+    ])
+    return
+
+
+@app.cell(hide_code=True)
+def synthetic_limits(
+    chain_summary,
+    halt_params,
+    mo,
+    pl,
+    synthetic_curves,
+    synthetic_projects,
+):
+    _summary = chain_summary(synthetic_curves)
+    _rates = synthetic_curves.filter(pl.col("coverage_rate").is_not_nan())
+    _zeros = (_rates["coverage_rate"] == 0).sum()
+    _window = halt_params(synthetic_projects)["gate_window"]
+    mo.md(f"""
+    **What these runs show, and what they do not.** They show that the protocol
+    behaves as described: legs continue one another exactly, every record is
+    sealed and verifies, the schedule of legs does not change the cadence of the
+    walk, and a stored leg can be run again to the same end state. This makes a
+    survey run in legs as trustworthy as one run without interruption, and lets
+    any leg be checked independently.
+
+    They do not bear on the move mix. With eight taxa a survey fills at most
+    {_summary["n_filled"].max()} niches, too few for curves whose shape could be
+    compared between mixes. The growth rate is also a count in disguise: it is a
+    whole number of new niches in a window of {_window} checkpoints, divided by the
+    size of the archive. As growth slows, a window more and more often holds no
+    new niche at all ({_zeros} of {_rates.height} windows here). How often that
+    happens depends on the length of the window, not on the survey, so a model of
+    how the rates decay has to treat growth as a count.
+    """)
+    return
+
+
+@app.cell(hide_code=True)
+def ncldv_data(alignment_width, mo, pl):
+    _core = mo.notebook_dir() / "data/ncldv_markers/core"
+    _genes = [
+        ("capsid-polinto", "Polinton-encoded homolog of the major capsid protein", "anchor"),
+        ("vltf3", "VLTF3-like late transcription factor", "anchor"),
+        ("primase", "D5-like primase-helicase", "non-anchor"),
+        ("rnapol2", "one of the two largest subunits of the DNA-dependent RNA polymerase", "non-anchor"),
+    ]
+    ncldv_genes = pl.DataFrame([
+        {"Gene": _g, "Protein": _protein, "Role on the chart": _role,
+         "Alignment columns": alignment_width(_core / f"{_g}.faa")}
+        for _g, _protein, _role in _genes])
+    mo.vstack([mo.md(r"""
+    ## Exploratory analysis: NCLDV core genes
+
+    **Data.** Ten conserved genes used to infer the phylogeny of the NCLDV,
+    aligned over 49 taxa (Guglielmini et al. 2019, *PNAS* 116:19585). Eight are
+    the genes of the NCLDV core set; the other two are the Polinton-encoded
+    homologs of the major capsid protein and the packaging ATPase, which serve as
+    the outgroup that roots the viral tree. hifuku's
+    chart selection covers the ten genes with four anchor triangles. This analysis
+    uses one of them, anchored by the Polinton-encoded capsid homolog, the TFIIS
+    transcription elongation factor and the VLTF3-like transcription factor.
+
+    Four genes are surveyed on that chart. Two anchor it. Two do not: the D5-like
+    primase-helicase anchors no high-quality triangle of the set, and one of the
+    RNA polymerase large subunits anchors a different triangle. Whether a gene
+    anchors the chart it is surveyed on may change how its survey responds to the
+    mix. With two genes of each kind this is a lead to follow, not a factor that
+    can be estimated. Every gene is surveyed under the three mixes with the same
+    protocol.
+    """), ncldv_genes])
+    return
+
+
+@app.cell
+def ncldv_load(build_curves, leg_table, mo, read_chains):
+    NCLDV_RUNS = [
+        mo.notebook_dir().parent / "datasets/move-mix/explore-20261023T023641Z",
+    ]
+    ncldv_projects = read_chains(*NCLDV_RUNS)
+    ncldv_legs = leg_table(ncldv_projects)
+    ncldv_curves = build_curves(ncldv_projects)
+    return NCLDV_RUNS, ncldv_curves, ncldv_legs
+
+
+@app.cell(hide_code=True)
+def ncldv_results(cell_table, chain_summary, mo, ncldv_curves, ncldv_legs, pl):
+    _chains = chain_summary(ncldv_curves)
+    _cells = cell_table(ncldv_curves)
+    _seeds = _chains["seed"].n_unique()
+    # Within each gene, the chain whose best tree is furthest below the median of
+    # the gene's chains, and by how much.
+    _gaps = (_chains.with_columns(
+                (pl.col("best_logL").median().over("gene") - pl.col("best_logL"))
+                .alias("gap"))
+             .sort("gap", descending=True))
+    _low = _gaps.row(0, named=True)
+    _spread = (_chains.group_by("gene")
+               .agg((pl.col("best_logL").max() - pl.col("best_logL").min())
+                    .round(1).alias("range"))
+               .sort("gene"))
+    mo.vstack([mo.md(f"""
+    **Results.** {_chains.height} chains ({_chains["gene"].n_unique()} genes, 3
+    mixes, {_seeds} seeds) in {ncldv_legs.height} legs; {_chains["halted"].sum()}
+    halted, between {_chains["variations"].min():,} and
+    {_chains["variations"].max():,} variations. The table gives, for each gene and
+    mix, the number of niches filled and the best log-likelihood when the survey
+    halted, as mean and standard deviation over seeds, and the earliest and latest
+    halt.
+
+    The genes differ from one another far more than the mixes differ within a
+    gene: niches at the halt range from {_chains["n_filled"].min()} to
+    {_chains["n_filled"].max()} across genes. The best log-likelihood found by
+    different chains of one gene spans
+    {", ".join(f"{_g} {_r:g}" for _g, _r in _spread.rows())} log-likelihood units.
+    The chain furthest below its gene's median is {_low["gene"]} at topological
+    share {_low["topological"]:.2f}, seed {_low["seed"]}: {_low["gap"]:.1f} units
+    below the median of its gene, after {_low["variations"]:,} variations. With
+    {_seeds} seeds per cell, these differences are leads for the next analysis,
+    not estimates of an effect.
+    """), _cells])
+    return
+
+
+@app.cell
+def ncldv_plots(mo, ncldv_curves, plot_curves):
+    _fig, _halts, _total = plot_curves(ncldv_curves)
+    mo.vstack([
+        mo.md("**Figure 2.** NCLDV core genes, one row per gene (anchor genes "
+              "first). Niches filled, growth rate and refinement rate against "
+              "variations, one line per chain, colored by topological share. "
+              "Dotted vertical lines mark where each chain halted."),
+        _fig,
+    ])
+    return
+
+
+@app.cell(hide_code=True)
+def _(mo):
+    mo.md(r"""
+    ## Appendix
+
+    The run directories each analysis reads, with the commit of the code that
+    made them; every leg of every chain; and the functions this notebook uses.
+    """)
+    return
+
+
+@app.cell(hide_code=True)
+def appendix_runs(
+    NCLDV_RUNS,
+    SYNTHETIC_RUN,
+    chain_table,
+    mo,
+    ncldv_curves,
+    ncldv_legs,
+    run_commits,
+    synthetic_legs,
+):
+    mo.vstack([
+        mo.md("**Run directories.**"),
+        run_commits([SYNTHETIC_RUN, *NCLDV_RUNS]),
+        mo.md("**Legs of the simulated-data chains.**"),
+        synthetic_legs,
+        mo.md("**Legs of the NCLDV chains.**"),
+        ncldv_legs,
+        mo.md("**Chains of the NCLDV analysis.**"),
+        chain_table(ncldv_curves),
+    ])
+    return
+
+
 @app.cell
 def analysis_functions():
     import re
@@ -21,10 +397,11 @@ def analysis_functions():
     from matplotlib.lines import Line2D
     from matplotlib.ticker import (FuncFormatter, MaxNLocator,
                                    MultipleLocator)
+    from hifuku.replay import replay_record
     from hifuku.survey_io import Survey
 
-    # The analysis of a move-mix run, as functions, so that every dataset in the
-    # sequence is read, checked and drawn the same way.
+    # The analysis of a move-mix run, as functions, so that every dataset is read,
+    # checked, summarized and drawn the same way.
 
 
     def read_chains(*runs):
@@ -100,8 +477,9 @@ def analysis_functions():
                     _last.history:
                 _rows.append({
                     "gene": _gene,
-                    "role": "anchor" if _gene in _anchors else "rider",
+                    "role": "anchor" if _gene in _anchors else "non-anchor",
                     "mix": _mix, "seed": _seed,
+                    "topological": round(_p["p_move_spr"] + _p["p_move_nni"], 3),
                     "leg": 1 + int(np.searchsorted(_ends, _variations)),
                     "halted": bool(_last.converged),
                     "p_spr": _p["p_move_spr"], "p_nni": _p["p_move_nni"],
@@ -115,18 +493,82 @@ def analysis_functions():
 
     def chain_summary(curves):
         """One row per chain: legs, depth reached, niches, best tree, halt."""
-        return (curves.group_by("gene", "role", "mix", "seed")
+        return (curves.group_by("gene", "role", "topological", "seed")
                 .agg(pl.col("leg").max().alias("legs"),
                      pl.col("variations").max().alias("variations"),
                      pl.col("n_filled").last().alias("n_filled"),
                      pl.col("best_logL").last().alias("best_logL"),
                      pl.col("halted").first())
-                .sort("role", "gene", "mix", "seed"))
+                .sort("role", "gene", "topological", "seed"))
+
+
+    def mix_table(curves):
+        """The move frequencies of each mix, with plain headings."""
+        return (curves.select("topological", "p_spr", "p_nni", "p_slide",
+                              "p_scale").unique().sort("topological")
+                .with_columns((pl.col("p_spr") / pl.col("topological"))
+                              .round(3).alias("spr_share"))
+                .select(pl.col("topological").alias("Topological share"),
+                        pl.col("p_spr").alias("Prune-regraft"),
+                        pl.col("p_nni").alias("Interchange"),
+                        pl.col("p_slide").alias("Branch slide"),
+                        pl.col("p_scale").alias("Branch scale"),
+                        pl.col("spr_share")
+                        .alias("Prune-regraft share of topological moves")))
+
+
+    def cell_table(curves):
+        """Per gene and mix, over seeds: niches and best tree at the halt."""
+        return (chain_summary(curves)
+                .group_by("gene", "role", "topological")
+                .agg(pl.len().alias("Seeds"),
+                     pl.col("n_filled").mean().round(0).alias("Niches, mean"),
+                     pl.col("n_filled").std().round(0).alias("Niches, sd"),
+                     pl.col("best_logL").mean().round(1)
+                     .alias("Best log-likelihood, mean"),
+                     pl.col("best_logL").std().round(1)
+                     .alias("Best log-likelihood, sd"),
+                     pl.col("variations").min().alias("Halt, earliest"),
+                     pl.col("variations").max().alias("Halt, latest"))
+                .sort("role", "gene", "topological")
+                .rename({"gene": "Gene", "role": "Role",
+                         "topological": "Topological share"}))
+
+
+    def chain_table(curves):
+        """One row per chain, with plain headings."""
+        return chain_summary(curves).rename({
+            "gene": "Gene", "role": "Role", "topological": "Topological share",
+            "seed": "Seed", "legs": "Legs", "variations": "Variations at stop",
+            "n_filled": "Niches", "best_logL": "Best log-likelihood",
+            "halted": "Halted"})
 
 
     def halt_params(projects):
         """The parameters of the first survey, which carry the halt rule."""
         return next(iter(projects.values())).runs[0].surveys[0].params
+
+
+    def run_commits(runs):
+        """For each run directory: the commit that made it, as its code.txt says."""
+        return pl.DataFrame([
+            {"Run directory": _run.name,
+             "Commit": (_run / "code.txt").read_text().split()[1][:12],
+             "Chain files": len(list(_run.glob("*.h5")))}
+            for _run in runs])
+
+
+    def alignment_width(path):
+        """Columns in the first sequence of a FASTA alignment."""
+        _width, _seen = 0, 0
+        for _line in open(path):
+            if _line.startswith(">"):
+                _seen += 1
+                if _seen > 1:
+                    break
+            else:
+                _width += len(_line.strip())
+        return _width
 
 
     def _variations(_x, _pos):
@@ -147,12 +589,9 @@ def analysis_functions():
         Returns the figure, the number of chains that halted, and the number of
         chains.
         """
-        _mixes = sorted(curves["mix"].unique().to_list())
-        _color = dict(zip(_mixes, plt.cm.viridis([0.15, 0.5, 0.85][:len(_mixes)])))
-        _label = {m: (f"{_r['p_spr'] + _r['p_nni']:.2f} topological "
-                      f"({_r['p_spr']:.3f} SPR, {_r['p_nni']:.3f} NNI)")
-                  for m in _mixes
-                  for _r in [curves.filter(pl.col("mix") == m).row(0, named=True)]}
+        _shares = sorted(curves["topological"].unique().to_list())
+        _color = dict(zip(_shares,
+                          plt.cm.viridis([0.15, 0.5, 0.85][:len(_shares)])))
         _halt_style, _end_style = (0, (1, 2)), (0, (4, 2))
         _genes = (curves.select("gene", "role").unique()
                   .sort("role", "gene").rows())
@@ -164,25 +603,25 @@ def analysis_functions():
         for _row, (_gene, _role) in enumerate(_genes):
             _niches, _cover, _refine = _axes[_row]
             _shown = set()
-            for (_mix, _seed), _c in (curves
-                                      .filter(pl.col("gene") == _gene,
-                                              pl.col("variations") > 0)
-                                      .group_by("mix", "seed",
-                                                maintain_order=True)):
+            for (_share, _seed), _c in (curves
+                                        .filter(pl.col("gene") == _gene,
+                                                pl.col("variations") > 0)
+                                        .group_by("topological", "seed",
+                                                  maintain_order=True)):
                 _x = _c["variations"].to_numpy()
-                _name = None if _mix in _shown else _label[_mix]
-                _shown.add(_mix)
-                _niches.plot(_x, _c["n_filled"].to_numpy(), color=_color[_mix],
+                _name = None if _share in _shown else f"{_share:.0%} topological"
+                _shown.add(_share)
+                _niches.plot(_x, _c["n_filled"].to_numpy(), color=_color[_share],
                              lw=1.2, label=_name)
                 _cover.plot(_x, _c["coverage_rate"].to_numpy(),
-                            color=_color[_mix], lw=1.0)
+                            color=_color[_share], lw=1.0)
                 _refine.plot(_x, _c["precision_rate"].to_numpy(),
-                             color=_color[_mix], lw=1.0)
+                             color=_color[_share], lw=1.0)
                 _halted = _c["halted"][0]
                 _halts += int(_halted)
                 _total += 1
                 for _ax in (_niches, _cover, _refine):
-                    _ax.axvline(_x[-1], color=_color[_mix], lw=0.9, alpha=0.8,
+                    _ax.axvline(_x[-1], color=_color[_share], lw=0.9, alpha=0.8,
                                 ls=_halt_style if _halted else _end_style)
             _niches.set_ylabel(f"{_gene}\n({_role})", fontsize=10)
             for _ax in (_niches, _cover, _refine):
@@ -203,10 +642,8 @@ def analysis_functions():
         for _ax in _axes[-1]:
             _ax.set_xlabel("variations")
         _axes[0][0].set_title("Niches filled", fontsize=10)
-        _axes[0][1].set_title("Growth: new niches per checkpoint,\n"
-                              "per niche filled", fontsize=10)
-        _axes[0][2].set_title("Refinement: elite gain per checkpoint,\n"
-                              "per niche, per log-likelihood range", fontsize=10)
+        _axes[0][1].set_title("Growth rate", fontsize=10)
+        _axes[0][2].set_title("Refinement rate", fontsize=10)
         _handles, _names = _axes[0][0].get_legend_handles_labels()
         _handles.append(Line2D([], [], color="0.3", lw=0.9, ls=_halt_style))
         _names.append("where the halt fired")
@@ -218,164 +655,21 @@ def analysis_functions():
         _fig.tight_layout()
         return _fig, _halts, _total
 
-
-    def halt_note(params, halts, total):
-        """Markdown that says what the two rates are and how the halt reads them."""
-        _window = params["gate_window"]
-        return f"""
-    A survey halts when two rates, each taken over the last {_window} checkpoints,
-    are both at or below a threshold:
-
-    - **Growth** is the number of new niches found in the window, divided by
-      {_window} times the niches filled. It reads how fast the archive is still
-      growing, relative to its size. Threshold {params['coverage_eps']:g}.
-    - **Refinement** is the elite log-likelihood gained in the window, divided by
-      {_window} times the niches filled times the range of elite log-likelihoods.
-      It reads how fast existing elites are still improving, relative to their
-      spread. Threshold {params['precision_eps']:g}.
-
-    The thresholds are a fraction of a percent of the early rates, too small to
-    draw on these axes, so each chain's stop is marked instead: {halts} of
-    {total} chains halted. Neither rate exists until a survey has made
-    {_window} checkpoints, so both start late. The two rates measure different
-    things in different units, which is why they have separate panels.
-    """
-
     return (
+        alignment_width,
         build_curves,
+        cell_table,
         chain_summary,
-        halt_note,
+        chain_table,
         halt_params,
         leg_table,
+        mix_table,
+        pl,
         plot_curves,
         read_chains,
+        replay_record,
+        run_commits,
     )
-
-
-@app.cell(hide_code=True)
-def _(mo):
-    mo.md(r"""
-    ## Synthetic stage
-
-    Three move mixes, three seeds, on the synthetic three-gene set (8 taxa). This
-    stage tests the run script and this notebook: whether every leg resumes,
-    seals and verifies, and whether the analysis reads the project file and draws
-    it legibly. The dataset is too small to say anything about the move mix.
-    """)
-    return
-
-
-@app.cell
-def synthetic_load(leg_table, mo, read_chains):
-    SYNTHETIC_RUN = (mo.notebook_dir().parent
-                     / "datasets/move-mix/explore-20261001T071003Z")
-    synthetic_projects = read_chains(SYNTHETIC_RUN)
-    synthetic_legs = leg_table(synthetic_projects)
-    mo.vstack([
-        mo.md(f"{synthetic_legs.height} legs from `{SYNTHETIC_RUN.name}`, "
-              f"{synthetic_legs['converged'].sum()} of them converged."),
-        synthetic_legs,
-    ])
-    return (synthetic_projects,)
-
-
-@app.cell
-def synthetic_chains(build_curves, chain_summary, mo, synthetic_projects):
-    synthetic_curves = build_curves(synthetic_projects)
-    _summary = chain_summary(synthetic_curves)
-    mo.vstack([
-        mo.md(f"{_summary.height} chains, {synthetic_curves.height} checkpoint "
-              f"rows. Every leg continues the leg before it, and every history "
-              f"begins with its parent's."),
-        _summary,
-    ])
-    return (synthetic_curves,)
-
-
-@app.cell
-def synthetic_plots(
-    halt_note,
-    halt_params,
-    mo,
-    plot_curves,
-    synthetic_curves,
-    synthetic_projects,
-):
-    _fig, _halts, _total = plot_curves(synthetic_curves, tick_step=50000)
-    mo.vstack([
-        mo.md("**Synthetic data.** These curves test the pipeline from the "
-              "project file to a plot, and say nothing about the move mix.\n"
-              + halt_note(halt_params(synthetic_projects), _halts, _total)),
-        _fig,
-    ])
-    return
-
-
-@app.cell(hide_code=True)
-def _(mo):
-    mo.md(r"""
-    ## NCLDV, chart 0: first look
-
-    Chart 0 of the NCLDV chart set, anchored by capsid-polinto, tf2s and vltf3.
-    Four genes: capsid-polinto and vltf3 anchor the chart; primase and rnapol2
-    ride it. Three move mixes, the prune-regraft share of topological moves held
-    at 0.286. Every gene runs at 384 walkers and a checkpoint every 3072
-    variations, the same for every mix, and each chain runs in legs that double
-    from two checkpoints until the survey halts.
-
-    This dataset generates hypotheses. Nothing here is evidence for one; the
-    test of a hypothesis is the GTDB dataset.
-    """)
-    return
-
-
-@app.cell
-def ncldv_load(leg_table, mo, read_chains):
-    NCLDV_RUNS = [
-        mo.notebook_dir().parent / "datasets/move-mix/explore-20261023T023641Z",
-    ]
-    ncldv_projects = read_chains(*NCLDV_RUNS)
-    ncldv_legs = leg_table(ncldv_projects)
-    mo.vstack([
-        mo.md(f"{len(ncldv_projects)} chain files and {ncldv_legs.height} legs "
-              f"from {', '.join(f'`{_r.name}`' for _r in NCLDV_RUNS)}; "
-              f"{ncldv_legs['converged'].sum()} legs report a halt."),
-        ncldv_legs,
-    ])
-    return (ncldv_projects,)
-
-
-@app.cell
-def ncldv_chains(build_curves, chain_summary, mo, ncldv_projects):
-    ncldv_curves = build_curves(ncldv_projects)
-    _summary = chain_summary(ncldv_curves)
-    mo.vstack([
-        mo.md(f"{_summary.height} chains, {ncldv_curves.height} checkpoint "
-              f"rows. Every leg continues the leg before it, and every history "
-              f"begins with its parent's."),
-        _summary,
-    ])
-    return (ncldv_curves,)
-
-
-@app.cell
-def ncldv_plots(
-    halt_note,
-    halt_params,
-    mo,
-    ncldv_curves,
-    ncldv_projects,
-    plot_curves,
-):
-    _fig, _halts, _total = plot_curves(ncldv_curves)
-    mo.vstack([
-        mo.md("**NCLDV, chart 0: exploration.** These curves generate hypotheses "
-              "about the move mix. They are not evidence for one: the test of a "
-              "hypothesis is the GTDB dataset.\n"
-              + halt_note(halt_params(ncldv_projects), _halts, _total)),
-        _fig,
-    ])
-    return
 
 
 @app.cell
