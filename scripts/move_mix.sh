@@ -5,9 +5,12 @@
 # Survey genes under several move mixes, each gene, mix and seed as a chain of
 # legs.
 #
-# Every leg is one run in a single project file, made with the hifuku
+# Every leg is one run in the project file of its chain, made with the hifuku
 # command line, so every leg is sealed and every continuation names the leg it
-# resumes.  A run is labelled <gene>__m<mix>-s<seed>-L<leg>.  Each leg is twice
+# resumes.  Each chain has a project file of its own, <gene>__m<mix>-s<seed>.h5,
+# because each leg loads and verifies the whole file it is appended to, and a
+# file shared by every chain would make that cost grow with the whole run.  A
+# run is labelled <gene>__m<mix>-s<seed>-L<leg>.  Each leg is twice
 # as long as the one before, starting at FIRST_LEG checkpoints, so the archives
 # stored at leg ends are evenly spaced on a logarithmic axis.  A chain stops
 # when its survey converges or after MAX_LEGS legs.
@@ -24,7 +27,7 @@
 # shape it fits and what a leg costs can be read from the project file.
 #
 # Each invocation writes a new directory and never writes into an existing
-# one.  The directory holds the project file, the framework and batch files, a
+# one.  The directory holds the project files, the framework and batch files, a
 # copy of this script, the commit it ran from, and the log.
 #
 # Usage:
@@ -136,13 +139,11 @@ cp "${BASH_SOURCE[0]}" "$OUT/move_mix.sh"
   git -C "$ROOT" status --porcelain --untracked-files=no
 } > "$OUT/code.txt"
 
-PROJECT="$OUT/project.h5"
 echo "$FRAMEWORK" > "$OUT/framework.toml"
-hifuku framework build "$OUT/framework.toml" --out "$PROJECT"
 
-# Prints True when the survey of the named run converged.
+# Prints True when the survey of the named run, in the named file, converged.
 converged() {
-  python - "$PROJECT" "$1" <<'PY'
+  python - "$1" "$2" <<'PY'
 import sys
 from hifuku.survey_io import Survey
 run = Survey.load(sys.argv[1]).run_by_label(sys.argv[2])
@@ -160,6 +161,8 @@ for gene in $GENES; do
   for i in $MIX_INDEXES; do
     read -r spr nni slide scale <<< "${MIXES[$i]}"
     for seed in $SEEDS; do
+      project="$OUT/${gene}__m$i-s$seed.h5"
+      hifuku framework build "$OUT/framework.toml" --out "$project"
       previous=""
       for ((leg = 1; leg <= MAX_LEGS; leg++)); do
         label="${gene}__m$i-s$seed-L$leg"
@@ -198,9 +201,9 @@ for gene in $GENES; do
           echo "p_move_scale = $scale"
         } > "$batch"
         echo "== $label: mix $i ($spr $nni $slide $scale), seed $seed, leg $leg, $n_iters variations"
-        hifuku survey "$batch" "$PROJECT" --device "$DEVICE"
+        hifuku survey "$batch" "$project" --device "$DEVICE"
         previous="$label"
-        if [[ "$(converged "$label")" == "True" ]]; then
+        if [[ "$(converged "$project" "$label")" == "True" ]]; then
           echo "== $label converged"
           break
         fi
@@ -209,4 +212,6 @@ for gene in $GENES; do
   done
 done
 
-hifuku verify "$PROJECT"
+for project in "$OUT"/*.h5; do
+  hifuku verify "$project"
+done
