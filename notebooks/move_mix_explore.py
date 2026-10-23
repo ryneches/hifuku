@@ -308,6 +308,7 @@ def ncldv_data(alignment_width, mo, pl):
 def ncldv_load(build_curves, mo, read_surveys, segment_table):
     NCLDV_RUNS = [
         mo.notebook_dir().parent / "datasets/move-mix/explore-20261023T023641Z",
+        mo.notebook_dir().parent / "datasets/move-mix/explore-20261023T053316Z",
     ]
     ncldv_projects = read_surveys(*NCLDV_RUNS)
     ncldv_segments = segment_table(ncldv_projects)
