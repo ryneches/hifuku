@@ -394,6 +394,22 @@ def ncldv_plots(mo, ncldv_curves, plot_curves):
     return
 
 
+@app.cell(hide_code=True)
+def ncldv_extent(mo, ncldv_projects, plot_extent):
+    _fig = plot_extent(ncldv_projects)
+    mo.vstack([
+        mo.md("**Figure 4.** NCLDV core genes. The explored region of every "
+              "replicate survey at its stop, on the anchor plane in Cartesian "
+              "chart coordinates: each line is the edge of one survey's filled "
+              "niches, and each open circle the niche of its best tree, "
+              "colored by topological share. The gray triangle is the anchor "
+              "triangle of the chart, which fixes the coordinates. All panels "
+              "have one scale."),
+        _fig,
+    ])
+    return
+
+
 @app.cell
 def primase_founders(mo, ncldv_projects, pl):
     # Test of the founder-lineage account of the lower primase outcomes.  A split
@@ -520,8 +536,11 @@ def analysis_functions():
     from matplotlib.lines import Line2D
     from matplotlib.ticker import (FuncFormatter, MaxNLocator,
                                    MultipleLocator)
+    from contourpy import contour_generator
+    from scipy.ndimage import binary_fill_holes
     from hifuku.replay import replay_record
     from hifuku.survey_io import Survey
+    from hifuku.utils import barycentric_to_cartesian
 
     # The analysis of a move-mix run, as functions, so that every dataset is read,
     # checked, summarized and drawn the same way.
@@ -679,8 +698,7 @@ def analysis_functions():
         """
         _summary = replicate_summary(curves)
         _shares = sorted(_summary["topological"].unique().to_list())
-        _color = dict(zip(_shares,
-                          plt.cm.viridis([0.15, 0.5, 0.85][:len(_shares)])))
+        _color = share_colors(_shares)
         _genes = (_summary.select("gene", "role").unique()
                   .sort("role", "gene").rows())
         _seeds = sorted(_summary["seed"].unique().to_list())
@@ -704,7 +722,119 @@ def analysis_functions():
             for _side in ("top", "right"):
                 _ax.spines[_side].set_visible(False)
         _axes[0][0].set_ylabel("best log-likelihood")
-        _fig.tight_layout()
+        _handles = [Line2D([], [], ls="none", marker="o", ms=6, mec=_color[_s],
+                           mfc=_color[_s], label=f"{_s:.0%} topological")
+                    for _s in _shares]
+        if not _summary["halted"].all():
+            _handles.append(Line2D([], [], ls="none", marker="o", ms=6,
+                                   mec="0.3", mfc="none",
+                                   label="last segment ended, no halt"))
+        _fig.legend(handles=_handles, loc="lower center", ncol=len(_handles),
+                    frameon=False, fontsize=8)
+        _fig.tight_layout(rect=(0, 0.07, 1, 1))
+        return _fig
+
+
+    def last_archives(projects):
+        """The archive at the stop of every replicate survey.
+
+        One row per survey: gene, role on the chart, topological share, seed and
+        the archive of its last segment.  Segments are ordered by number, not by
+        label text, in which L10 sorts before L9.
+        """
+        _rows = []
+        for _project in projects.values():
+            _anchors = set(_project.framework.charts[0].anchors)
+            _last = max(_project.runs,
+                        key=lambda _r: int(_r.label.rsplit("L", 1)[1]))
+            _s = _last.surveys[0]
+            _rows.append({
+                "gene": _s.gene,
+                "role": "anchor" if _s.gene in _anchors else "non-anchor",
+                "topological": round(_s.params["p_move_spr"]
+                                     + _s.params["p_move_nni"], 3),
+                "seed": _s.seed, "archive": _s.archive})
+        return sorted(_rows, key=lambda _r: (_r["role"], _r["gene"],
+                                             _r["topological"], _r["seed"]))
+
+
+    def _extent_lines(archive):
+        """The edge of the filled niches, as Cartesian lines on the chart.
+
+        The niches form a grid in barycentric coordinates.  Holes inside the
+        filled region are filled first, so the lines trace its outer edge, and a
+        separate island of filled niches gets a line of its own.  The contour of
+        the occupancy grid at one half runs along the cell edges between filled
+        and empty niches.
+        """
+        _keys = np.array(list(archive.elites))
+        _lo, _hi = _keys.min(axis=0) - 1, _keys.max(axis=0) + 1
+        _occupied = np.zeros((_hi[1] - _lo[1] + 1, _hi[0] - _lo[0] + 1))
+        _occupied[_keys[:, 1] - _lo[1], _keys[:, 0] - _lo[0]] = 1.0
+        _occupied = binary_fill_holes(_occupied).astype(float)
+        _i, _j = np.meshgrid(np.arange(_lo[0], _hi[0] + 1),
+                             np.arange(_lo[1], _hi[1] + 1))
+        _lines = []
+        for _line in contour_generator(_i, _j, _occupied).lines(0.5):
+            _lam1 = archive.origin + (_line[:, 0] + 0.5) * archive.cell
+            _lam2 = archive.origin + (_line[:, 1] + 0.5) * archive.cell
+            _lines.append(barycentric_to_cartesian(_lam1, _lam2,
+                                                   archive.anchors))
+        return _lines
+
+
+    def plot_extent(projects):
+        """The explored region of every replicate survey, one panel per gene.
+
+        Each survey contributes the edge of its filled niches and an open circle
+        at the niche of its best tree, in Cartesian chart coordinates and in the
+        color of its topological share.  The anchor triangle of each gene's chart
+        fixes the coordinates, so the panels carry no axes.  Every panel has the
+        same size and one Cartesian scale, set so that the largest anchor
+        triangle fills its panel.
+        """
+        _surveys = last_archives(projects)
+        _color = share_colors({_r["topological"] for _r in _surveys})
+        _genes = list(dict.fromkeys((_r["gene"], _r["role"]) for _r in _surveys))
+        _corners = {_r["gene"]: np.array([_r["archive"].anchors.P1,
+                                          _r["archive"].anchors.P2,
+                                          _r["archive"].anchors.P3])
+                    for _r in _surveys}
+        _span = max(np.ptp(_c, axis=0).max() for _c in _corners.values())
+        _half = 0.54 * _span
+        _fig, _axes = plt.subplots(1, len(_genes),
+                                   figsize=(3.8 * len(_genes), 4.2),
+                                   squeeze=False)
+        for _ax, (_gene, _role) in zip(_axes[0], _genes):
+            for _r in _surveys:
+                if _r["gene"] != _gene:
+                    continue
+                _a, _c = _r["archive"], _color[_r["topological"]]
+                for _x, _y in _extent_lines(_a):
+                    _ax.plot(_x, _y, color=_c, lw=0.9, alpha=0.8)
+                _best = max(_a.elites, key=lambda _k: _a.elites[_k].logL)
+                _bx, _by = barycentric_to_cartesian(*_a.niche_center(_best),
+                                                    _a.anchors)
+                _ax.plot(_bx, _by, "o", ms=7, mfc="none", mec=_c, mew=1.2,
+                         zorder=3)
+            _triangle = np.vstack([_corners[_gene], _corners[_gene][:1]])
+            _ax.plot(_triangle[:, 0], _triangle[:, 1], color="0.6", lw=0.8)
+            _cx, _cy = (_corners[_gene].min(axis=0)
+                        + _corners[_gene].max(axis=0)) / 2
+            _ax.set_xlim(_cx - _half, _cx + _half)
+            _ax.set_ylim(_cy - _half, _cy + _half)
+            _ax.set_aspect("equal")
+            _ax.set_axis_off()
+            _ax.set_title(f"{_gene} ({_role})", fontsize=10)
+        _handles = [Line2D([], [], color=_color[_s], lw=1.2,
+                           label=f"{_s:.0%} topological")
+                    for _s in sorted(_color)]
+        _handles.append(Line2D([], [], ls="none", marker="o", ms=7,
+                               mfc="none", mec="0.3", mew=1.2,
+                               label="best tree"))
+        _fig.legend(handles=_handles, loc="lower center", ncol=len(_handles),
+                    frameon=False, fontsize=8)
+        _fig.tight_layout(rect=(0, 0.07, 1, 1))
         return _fig
 
     def replicate_table(curves):
@@ -744,6 +874,13 @@ def analysis_functions():
         return _width
 
 
+    def share_colors(shares):
+        """One color per topological share, the same in every figure."""
+        _shares = sorted(shares)
+        return dict(zip(_shares,
+                        plt.cm.viridis(np.linspace(0.15, 0.85, len(_shares)))))
+
+
     def _variations(_x, _pos):
         return f"{_x / 1e6:g}M" if _x >= 1e6 else f"{_x / 1e3:g}k"
 
@@ -763,8 +900,7 @@ def analysis_functions():
         surveys.
         """
         _shares = sorted(curves["topological"].unique().to_list())
-        _color = dict(zip(_shares,
-                          plt.cm.viridis([0.15, 0.5, 0.85][:len(_shares)])))
+        _color = share_colors(_shares)
         _halt_style, _end_style = (0, (1, 2)), (0, (4, 2))
         _genes = (curves.select("gene", "role").unique()
                   .sort("role", "gene").rows())
@@ -837,6 +973,7 @@ def analysis_functions():
         pl,
         plot_best,
         plot_curves,
+        plot_extent,
         read_surveys,
         replay_record,
         replicate_summary,
