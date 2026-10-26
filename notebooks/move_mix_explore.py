@@ -579,6 +579,118 @@ def consistency(
 
 
 @app.cell
+def primase_summit(
+    Line2D,
+    barycentric_to_cartesian,
+    mo,
+    ncldv_projects,
+    np,
+    pl,
+    plt,
+    share_colors,
+):
+    # Where the high region of each primase archive lies, and how it moves.  The
+    # high region of an archive is its highest tenth of niches by elite
+    # log-likelihood, and its location is the centroid of their centers in
+    # Cartesian chart coordinates.  The reference is the median location of the
+    # high regions of the nine surveys with the highest best log-likelihood, at
+    # their last segments.  Each of those nine is also measured against the median
+    # of the other eight, which gives the spread among surveys that do not lag.
+    # The segment-end archives trace each survey's distance from the reference as
+    # it ran.
+    _top_share = 0.1
+
+
+    def _high_region(_archive):
+        _ranked = sorted(_archive.elites, key=lambda _k: -_archive.elites[_k].logL)
+        _top = _ranked[:max(1, round(_top_share * len(_ranked)))]
+        _lam = np.array([_archive.niche_center(_k) for _k in _top])
+        _x, _y = barycentric_to_cartesian(_lam[:, 0], _lam[:, 1],
+                                          _archive.anchors)
+        return np.array([_x.mean(), _y.mean()]), _archive.best_logL()
+
+
+    _traces = {}
+    for _project in ncldv_projects.values():
+        _segments = sorted(_project.runs,
+                           key=lambda _r: int(_r.label.rsplit("L", 1)[1]))
+        _last = _segments[-1].surveys[0]
+        if _last.gene != "primase":
+            continue
+        _share = round(_last.params["p_move_spr"] + _last.params["p_move_nni"], 3)
+        _traces[(_share, _last.seed)] = [
+            (int(_run.surveys[0].snapshot.variations),
+             *_high_region(_run.surveys[0].archive)) for _run in _segments]
+    _order = sorted(_traces, key=lambda _k: _traces[_k][-1][2])
+    _lower, _upper = _order[:6], _order[6:]
+    _final = {_k: _traces[_k][-1][1] for _k in _traces}
+    _reference = np.median([_final[_k] for _k in _upper], axis=0)
+    _spread = {_k: float(np.linalg.norm(
+                   _final[_k] - np.median([_final[_u] for _u in _upper
+                                           if _u != _k], axis=0)))
+               for _k in _upper}
+    _triangle_side = float(np.linalg.norm(
+        next(iter(ncldv_projects.values())).runs[0].surveys[0].archive.anchors.P2
+        - next(iter(ncldv_projects.values())).runs[0].surveys[0].archive.anchors.P1))
+
+    primase_summit = pl.DataFrame([
+        {"Topological share": _k[0], "Seed": _k[1],
+         "Compared as": "lowest six" if _k in _lower else "other nine",
+         "Best log-likelihood": round(_traces[_k][-1][2], 1),
+         "Distance from reference": round(float(
+             np.linalg.norm(_final[_k] - _reference)), 4),
+         "Distance from the other eight": (round(_spread[_k], 4)
+                                           if _k in _spread else None)}
+        for _k in _order[::-1]])
+
+    _color = share_colors({_k[0] for _k in _traces})
+    _fig, (_ax_d, _ax_l) = plt.subplots(1, 2, figsize=(12, 4.2))
+    for _k, _trace in _traces.items():
+        _v = np.array([_t[0] for _t in _trace])
+        _d = np.array([np.linalg.norm(_t[1] - _reference) for _t in _trace])
+        _l = np.array([_t[2] for _t in _trace])
+        _style = dict(color=_color[_k[0]], lw=1.6 if _k in _lower else 0.8,
+                      ls="-" if _k in _lower else (0, (3, 2)), marker="o", ms=3)
+        _ax_d.plot(_v, _d, **_style)
+        _ax_l.plot(_v, _l, **_style)
+    _ax_d.axhline(max(_spread.values()), color="0.5", lw=0.8)
+    for _ax in (_ax_d, _ax_l):
+        _ax.set_xscale("log")
+        _ax.set_xlabel("variations at the end of the segment")
+        for _side in ("top", "right"):
+            _ax.spines[_side].set_visible(False)
+    _ax_d.set_ylabel("distance of high region from reference")
+    _ax_l.set_ylabel("best log-likelihood")
+    _ax_l.set_ylim(bottom=float(np.percentile(
+        [_t[2] for _tr in _traces.values() for _t in _tr], 25)))
+    _handles = [Line2D([], [], color=_color[_s], lw=1.2,
+                       label=f"{_s:.0%} topological") for _s in sorted(_color)]
+    _handles += [Line2D([], [], color="0.3", lw=1.6, label="lowest six"),
+                 Line2D([], [], color="0.3", lw=0.8, ls=(0, (3, 2)),
+                        label="other nine"),
+                 Line2D([], [], color="0.5", lw=0.8,
+                        label="largest distance among the other nine")]
+    _fig.legend(handles=_handles, loc="lower center", ncol=3, frameon=False,
+                fontsize=8)
+    _fig.tight_layout(rect=(0, 0.12, 1, 1))
+    mo.vstack([
+        mo.md(f"""
+    **Figure 6.** primase. Left: the distance, in chart coordinates, of each
+    survey's high region (its highest {_top_share:.0%} of niches) from the median
+    high region of the nine surveys with the highest best log-likelihood, at the
+    end of each segment. Right: the best log-likelihood at the end of each
+    segment, from the lower quartile of all values upward. Solid lines are the six
+    surveys with the lowest best log-likelihood. The gray line is the largest
+    distance of any of the other nine from the median of the remaining eight. The
+    anchor triangle's first side is {_triangle_side:.3f} chart units long.
+    """),
+        _fig,
+        primase_summit,
+    ])
+    return
+
+
+@app.cell
 def primase_founders(mo, ncldv_projects, pl):
     # Test of the founder-lineage account of the lower primase outcomes.  A split
     # is distinctive for a survey when it is in a majority of that survey's elites
@@ -1185,23 +1297,28 @@ def analysis_functions():
         return _fig, _halts, _total
 
     return (
+        Line2D,
         alignment_width,
+        barycentric_to_cartesian,
         build_curves,
         cell_table,
         halt_params,
         last_archives,
         mix_table,
+        np,
         pl,
         plot_best,
         plot_curves,
         plot_extent,
         plot_hypsometry,
+        plt,
         read_surveys,
         replay_record,
         replicate_summary,
         replicate_table,
         run_commits,
         segment_table,
+        share_colors,
     )
 
 
