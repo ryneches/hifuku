@@ -483,6 +483,98 @@ def gene_contrast(
         .sort("role", "gene")
         .rename({"gene": "Gene", "role": "Role"}))
     gene_contrast
+    return (gene_contrast,)
+
+
+@app.cell
+def consistency(
+    Counter,
+    gene_contrast,
+    last_archives,
+    mo,
+    ncldv_curves,
+    ncldv_projects,
+    pl,
+    replicate_summary,
+):
+    # Test of the account of summit sharpness by conflict among informative sites.
+    # Conflict is measured as the consistency index over parsimony-informative
+    # sites on each gene's highest-likelihood tree among all its surveys: the sum
+    # over those sites of the minimum number of changes (observed states minus
+    # one), divided by their Fitch parsimony length on the tree.  Gaps and every
+    # ambiguity code count as missing, so a site's states are the twenty amino
+    # acids only.  A site is informative when at least two states each occur in
+    # at least two taxa.  A higher index is less conflict.
+    import dendropy
+    from dendropy.calculate import treescore
+
+    _amino = set("ACDEFGHIKLMNPQRSTVWY")
+    _core = mo.notebook_dir() / "data/ncldv_markers/core"
+
+
+    def _read_fasta(_path):
+        _seqs, _name = {}, None
+        for _line in open(_path):
+            _line = _line.strip()
+            if _line.startswith(">"):
+                _name = _line[1:].split()[0]
+                _seqs[_name] = []
+            elif _line:
+                _seqs[_name].append(_line.upper())
+        return {_n: "".join(_s) for _n, _s in _seqs.items()}
+
+
+    def _consistency_index(_newick, _seqs):
+        _masked = {_n: "".join(_c if _c in _amino else "?" for _c in _s)
+                   for _n, _s in _seqs.items()}
+        _taxa = dendropy.TaxonNamespace()
+        _chars = dendropy.ProteinCharacterMatrix.from_dict(
+            _masked, taxon_namespace=_taxa)
+        _tree = dendropy.Tree.get(data=_newick, schema="newick",
+                                  taxon_namespace=_taxa,
+                                  preserve_underscores=True)
+        if {_t.label for _t in _tree.taxon_namespace} != set(_masked):
+            raise ValueError("the tree and the alignment name different taxa")
+        _steps = []
+        treescore.parsimony_score(_tree, _chars, gaps_as_missing=True,
+                                  score_by_character_list=_steps)
+        _minimum, _length, _informative = 0, 0, 0
+        for _site, _changes in enumerate(_steps):
+            _counts = Counter(_s[_site] for _s in _masked.values()
+                              if _s[_site] != "?")
+            if sum(1 for _n in _counts.values() if _n >= 2) < 2:
+                continue
+            _informative += 1
+            _minimum += len(_counts) - 1
+            _length += _changes
+        return _minimum / _length, _informative
+
+
+    _best = {}
+    for _r in last_archives(ncldv_projects):
+        _a = _r["archive"]
+        _key = max(_a.elites, key=lambda _k: _a.elites[_k].logL)
+        if _r["gene"] not in _best or _a.elites[_key].logL > _best[_r["gene"]][0]:
+            _best[_r["gene"]] = (_a.elites[_key].logL, _a.newick_at(_key))
+    _spread = {_g: _r for _g, _r in
+               replicate_summary(ncldv_curves).group_by("gene")
+               .agg((pl.col("best_logL").max() - pl.col("best_logL").min())
+                    .alias("spread")).iter_rows()}
+    _rows = []
+    for _gene, (_logL, _newick) in _best.items():
+        _ci, _informative = _consistency_index(
+            _newick, _read_fasta(_core / f"{_gene}.faa"))
+        _rows.append({"Gene": _gene, "Consistency index": round(_ci, 3),
+                      "Informative sites": _informative,
+                      "Best log-likelihood": round(_logL, 1),
+                      "Spread of replicates' best": round(_spread[_gene], 1)})
+    consistency = (pl.DataFrame(_rows)
+                   .join(gene_contrast.select(
+                             "Gene", "Alignment columns",
+                             pl.col("Distinct topologies in top 10%, median")),
+                         on="Gene")
+                   .sort("Consistency index", descending=True))
+    consistency
     return
 
 
@@ -563,7 +655,7 @@ def primase_founders(mo, ncldv_projects, pl):
     """),
         primase_founders,
     ])
-    return
+    return (Counter,)
 
 
 @app.cell(hide_code=True)
