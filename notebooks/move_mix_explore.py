@@ -313,7 +313,7 @@ def ncldv_load(build_curves, mo, read_surveys, segment_table):
     ncldv_projects = read_surveys(*NCLDV_RUNS)
     ncldv_segments = segment_table(ncldv_projects)
     ncldv_curves = build_curves(ncldv_projects)
-    return NCLDV_RUNS, ncldv_curves, ncldv_segments
+    return NCLDV_RUNS, ncldv_curves, ncldv_projects, ncldv_segments
 
 
 @app.cell(hide_code=True)
@@ -390,6 +390,86 @@ def ncldv_plots(mo, ncldv_curves, plot_curves):
               "variations, one line per replicate survey, colored by topological "
               "share. Dotted vertical lines mark where each survey halted."),
         _fig,
+    ])
+    return
+
+
+@app.cell
+def primase_founders(mo, ncldv_projects, pl):
+    # Test of the founder-lineage account of the lower primase outcomes.  A split
+    # is distinctive for a survey when it is in a majority of that survey's elites
+    # at its last segment and in a minority of the elites of every survey it is
+    # compared against.  The six primase surveys with the lowest best
+    # log-likelihood are compared against the other nine; each of those nine, as a
+    # control, against the other eight.  For a survey with a distinctive split, the
+    # segment-end archives give the first segment at whose end such a split held a
+    # majority of the survey's elites.
+    from collections import Counter
+
+
+    def _segments_of(_project):
+        return sorted(_project.runs,
+                      key=lambda _r: int(_r.label.rsplit("L", 1)[1]))
+
+
+    def _split_shares(_archive):
+        _counts = Counter()
+        for _key in _archive.elites:
+            _counts.update(_archive.tree_at(_key).split_lengths().keys())
+        return {_s: _n / _archive.n_filled for _s, _n in _counts.items()}
+
+
+    _primase = {}
+    for _project in ncldv_projects.values():
+        _segments = _segments_of(_project)
+        _last = _segments[-1].surveys[0]
+        if _last.gene == "primase":
+            _share = round(_last.params["p_move_spr"] + _last.params["p_move_nni"], 3)
+            _primase[(_share, _last.seed)] = _segments
+    _final = {_k: _split_shares(_v[-1].surveys[0].archive)
+              for _k, _v in _primase.items()}
+    _best = {_k: _v[-1].surveys[0].archive.best_logL()
+             for _k, _v in _primase.items()}
+    _order = sorted(_primase, key=lambda _k: _best[_k])
+    _lower, _upper = _order[:6], _order[6:]
+
+    _rows = []
+    for _k in _order:
+        _against = _upper if _k in _lower else [_u for _u in _upper if _u != _k]
+        _splits = [_s for _s, _f in _final[_k].items()
+                   if _f > 0.5 and all(_final[_u].get(_s, 0.0) < 0.5
+                                       for _u in _against)]
+        _first, _at, _share4 = None, None, None
+        for _n, _run in enumerate(_primase[_k], 1):
+            if not _splits:
+                break
+            _shares = _split_shares(_run.surveys[0].archive)
+            _top = max(_shares.get(_s, 0.0) for _s in _splits)
+            if _n == 4:
+                _share4 = round(_top, 3)
+            if _first is None and _top > 0.5:
+                _first = _n
+                _at = int(_run.surveys[0].snapshot.variations)
+        _rows.append({
+            "Topological share": _k[0], "Seed": _k[1],
+            "Best log-likelihood": round(_best[_k], 1),
+            "Compared as": "lowest six" if _k in _lower else "other nine",
+            "Distinctive splits": len(_splits),
+            "First segment with a majority": _first,
+            "Variations at that segment end": _at,
+            "Largest share at end of segment 4": _share4})
+    primase_founders = pl.DataFrame(_rows)
+    _low = primase_founders.filter(pl.col("Compared as") == "lowest six")
+    _high = primase_founders.filter(pl.col("Compared as") == "other nine")
+    mo.vstack([
+        mo.md(f"""
+    Of the six lowest primase surveys, {(_low["Distinctive splits"] > 0).sum()}
+    carry a distinctive split, and
+    {(_low["First segment with a majority"] <= 4).sum()} had one in a majority of
+    their elites by the end of segment 4. Of the other nine, compared among
+    themselves, {(_high["Distinctive splits"] > 0).sum()} carry a distinctive split.
+    """),
+        primase_founders,
     ])
     return
 
