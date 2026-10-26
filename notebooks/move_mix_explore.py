@@ -301,7 +301,7 @@ def ncldv_data(alignment_width, mo, pl):
     can be estimated. Every gene is surveyed under the three mixes with the same
     protocol.
     """), ncldv_genes])
-    return
+    return (ncldv_genes,)
 
 
 @app.cell
@@ -426,6 +426,63 @@ def ncldv_hypsometry(mo, ncldv_projects, plot_hypsometry):
               "panel has its own scales."),
         _fig,
     ])
+    return
+
+
+@app.cell
+def gene_contrast(
+    last_archives,
+    ncldv_curves,
+    ncldv_genes,
+    ncldv_projects,
+    pl,
+):
+    # The quantities that might set one gene apart from the others, for every
+    # replicate survey: the gain from the best tree of the seeded archive to the
+    # best tree found; the number of distinct topologies among all elites and
+    # among the highest tenth of them; and the niches filled (the genes share one
+    # chart, so this is the explored area).
+    _top_share = 0.1
+    _widths = dict(zip(ncldv_genes["Gene"], ncldv_genes["Alignment columns"]))
+    _rows = []
+    for _r in last_archives(ncldv_projects):
+        _a = _r["archive"]
+        _ranked = sorted(_a.elites, key=lambda _k: -_a.elites[_k].logL)
+        _top = _ranked[:max(1, round(_top_share * len(_ranked)))]
+        _topology = {_k: frozenset(_a.tree_at(_k).split_lengths()) for _k in _ranked}
+        _c = ncldv_curves.filter(pl.col("gene") == _r["gene"],
+                                 pl.col("topological") == _r["topological"],
+                                 pl.col("seed") == _r["seed"])
+        _best = _c["best_logL"].max()
+        _rows.append({
+            "gene": _r["gene"], "role": _r["role"],
+            "start_logL": _c["best_logL"][0], "best_logL": _best,
+            "topologies": len(set(_topology.values())),
+            "top_topologies": len({_topology[_k] for _k in _top}),
+            "niches": _a.n_filled})
+    _per_survey = pl.DataFrame(_rows)
+
+
+    def _span(_col, _digits=0):
+        return (pl.col(_col).min().round(_digits).cast(pl.String) + " to "
+                + pl.col(_col).max().round(_digits).cast(pl.String))
+
+
+    gene_contrast = (
+        _per_survey.group_by("gene", "role")
+        .agg(pl.len().alias("Surveys"),
+             (pl.col("best_logL") - pl.col("start_logL")).median().round(1)
+             .alias("Gain from seeded best, median"),
+             pl.col("topologies").median().alias("Distinct topologies, median"),
+             _span("topologies").alias("Distinct topologies, range"),
+             pl.col("top_topologies").median()
+             .alias(f"Distinct topologies in top {_top_share:.0%}, median"),
+             _span("niches").alias("Niches, range"))
+        .with_columns(pl.col("gene").replace_strict(_widths, default=None)
+                      .alias("Alignment columns"))
+        .sort("role", "gene")
+        .rename({"gene": "Gene", "role": "Role"}))
+    gene_contrast
     return
 
 
@@ -1040,6 +1097,7 @@ def analysis_functions():
         build_curves,
         cell_table,
         halt_params,
+        last_archives,
         mix_table,
         pl,
         plot_best,
