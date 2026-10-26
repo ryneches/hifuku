@@ -691,6 +691,104 @@ def primase_summit(
 
 
 @app.cell
+def halt_replay(
+    barycentric_to_cartesian,
+    mo,
+    ncldv_curves,
+    ncldv_genes,
+    ncldv_projects,
+    np,
+    pl,
+    replicate_summary,
+):
+    # Replay of two candidate halt rules over the stored segment ends.  Every
+    # survey that halted is evaluated between its last two segment ends: the
+    # archive where it halted, and the one at the end of the segment before.
+    #
+    # Location rule: continue when the high region (the centroid of the highest
+    # tenth of niches, Cartesian chart coordinates) moved more than one cell edge
+    # in chart units, the cell side times the length of the first anchor side.
+    #
+    # Summit-refinement rule: the niches whose elites lie within half the gate
+    # margin of the best tree at the halt, and that were filled at the earlier
+    # segment end, gained log-likelihood at some rate per niche, per checkpoint and
+    # per margin; continue when that rate exceeds the present refinement threshold.
+    #
+    # The lagging surveys are the six primase surveys with the lowest best
+    # log-likelihood, as in the cells above; five of them halted.
+
+
+    def _centroid(_archive, _share=0.1):
+        _ranked = sorted(_archive.elites, key=lambda _k: -_archive.elites[_k].logL)
+        _top = _ranked[:max(1, round(_share * len(_ranked)))]
+        _lam = np.array([_archive.niche_center(_k) for _k in _top])
+        _x, _y = barycentric_to_cartesian(_lam[:, 0], _lam[:, 1],
+                                          _archive.anchors)
+        return np.array([_x.mean(), _y.mean()])
+
+
+    _widths = dict(zip(ncldv_genes["Gene"], ncldv_genes["Alignment columns"]))
+    _rows = []
+    for _project in ncldv_projects.values():
+        _segments = sorted(_project.runs,
+                           key=lambda _r: int(_r.label.rsplit("L", 1)[1]))
+        _end, _before = _segments[-1].surveys[0], _segments[-2].surveys[0]
+        if not _end.converged:
+            continue
+        _a, _b = _end.archive, _before.archive
+        _p = _end.params
+        _delta = _a.cell * float(np.linalg.norm(_a.anchors.P2 - _a.anchors.P1))
+        _moved = float(np.linalg.norm(_centroid(_a) - _centroid(_b)))
+        _margin = _p["logl_margin_coeff"] * np.sqrt(_widths[_end.gene])
+        _best = _a.best_logL()
+        _high = [_k for _k, _e in _a.elites.items()
+                 if _e.logL >= _best - _margin / 2 and _k in _b.elites]
+        _checkpoints = ((int(_end.snapshot.variations)
+                         - int(_before.snapshot.variations))
+                        / _p["checkpoint_every"])
+        _gain = sum(_a.elites[_k].logL - _b.elites[_k].logL for _k in _high)
+        _rate = _gain / (len(_high) * _margin * _checkpoints)
+        _rows.append({
+            "gene": _end.gene,
+            "topological": round(_p["p_move_spr"] + _p["p_move_nni"], 3),
+            "seed": _end.seed, "best_logL": _best,
+            "moved": _moved, "delta": _delta,
+            "location_continue": bool(_moved > _delta),
+            "summit_rate": float(_rate),
+            "summit_continue": bool(_rate > _p["precision_eps"])})
+    _replay = pl.DataFrame(_rows)
+    _primase_order = (replicate_summary(ncldv_curves)
+                      .filter(pl.col("gene") == "primase")
+                      .sort("best_logL").head(6)
+                      .select("topological", "seed").rows())
+    halt_replay = _replay.with_columns(
+        pl.struct("gene", "topological", "seed").map_elements(
+            lambda _s: _s["gene"] == "primase"
+            and (_s["topological"], _s["seed"]) in _primase_order,
+            return_dtype=pl.Boolean).alias("lagging"))
+    _lag = halt_replay.filter(pl.col("lagging"))
+    _rest = halt_replay.filter(~pl.col("lagging"))
+    mo.vstack([
+        mo.md(f"""
+    Of the {_lag.height} lagging primase surveys that halted, the location rule
+    says continue for {_lag["location_continue"].sum()} and the summit-refinement
+    rule for {_lag["summit_continue"].sum()}. Of the other {_rest.height} surveys
+    that halted, the location rule says halt for
+    {(~_rest["location_continue"]).sum()} ({(~_rest["location_continue"]).mean():.0%})
+    and the summit-refinement rule for {(~_rest["summit_continue"]).sum()}
+    ({(~_rest["summit_continue"]).mean():.0%}).
+    """),
+        halt_replay.sort("lagging", "gene", "topological", "seed",
+                         descending=[True, False, False, False])
+        .with_columns(pl.col("moved").round(4), pl.col("delta").round(4),
+                      pl.col("best_logL").round(1),
+                      pl.col("summit_rate").map_elements(
+                          lambda _v: float(f"{_v:.3g}"), return_dtype=pl.Float64)),
+    ])
+    return
+
+
+@app.cell
 def primase_founders(mo, ncldv_projects, pl):
     # Test of the founder-lineage account of the lower primase outcomes.  A split
     # is distinctive for a survey when it is in a majority of that survey's elites
