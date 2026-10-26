@@ -410,6 +410,25 @@ def ncldv_extent(mo, ncldv_projects, plot_extent):
     return
 
 
+@app.cell(hide_code=True)
+def ncldv_hypsometry(mo, ncldv_projects, plot_hypsometry):
+    _fig, _common = plot_hypsometry(ncldv_projects)
+    mo.vstack([
+        mo.md("**Figure 5.** NCLDV core genes. The absolute hypsometric curve "
+              "(Strahler 1952) of every replicate survey's archive at its stop: "
+              "the log-likelihood of an elite against the number of filled niches "
+              "whose elites reach it, colored by topological share. Every niche "
+              "covers the same area of the chart. Top row: every filled niche of "
+              "each archive. Bottom row: only the niches that every survey of the "
+              "gene fills ("
+              + ", ".join(f"{_g} {_n}" for _g, _n in _common.items())
+              + "), so that the curves of one gene compare niche for niche. Each "
+              "panel has its own scales."),
+        _fig,
+    ])
+    return
+
+
 @app.cell
 def primase_founders(mo, ncldv_projects, pl):
     # Test of the founder-lineage account of the lower primase outcomes.  A split
@@ -837,6 +856,58 @@ def analysis_functions():
         _fig.tight_layout(rect=(0, 0.07, 1, 1))
         return _fig
 
+    def plot_hypsometry(projects):
+        """The absolute hypsometric curve of every replicate survey's archive.
+
+        The construction is Strahler's area-altitude curve (Ref:
+        strahler1952hypsometry), kept in absolute units.  Every niche covers the
+        same area of the chart, so the area above an elevation is a count of
+        niches: each curve plots the log-likelihood of an elite against the number
+        of filled niches whose elites reach it.  One column per gene.  The top row
+        uses every niche of each archive.  The bottom row uses only the niches
+        that every survey of the gene fills, so that its curves describe one
+        region of the chart and compare niche for niche.
+
+        Returns the figure and, for each gene, the number of niches its surveys
+        all fill.
+        """
+        _surveys = last_archives(projects)
+        _color = share_colors({_r["topological"] for _r in _surveys})
+        _genes = list(dict.fromkeys((_r["gene"], _r["role"]) for _r in _surveys))
+        _common = {}
+        for _gene, _role in _genes:
+            _keys = [set(_r["archive"].elites) for _r in _surveys
+                     if _r["gene"] == _gene]
+            _common[_gene] = set.intersection(*_keys)
+        _fig, _axes = plt.subplots(2, len(_genes),
+                                   figsize=(3.8 * len(_genes), 7.4),
+                                   squeeze=False)
+        for _col, (_gene, _role) in enumerate(_genes):
+            for _r in _surveys:
+                if _r["gene"] != _gene:
+                    continue
+                _elites = _r["archive"].elites
+                for _row, _keys in enumerate((list(_elites), _common[_gene])):
+                    _logL = np.sort([_elites[_k].logL for _k in _keys])[::-1]
+                    _axes[_row][_col].plot(np.arange(1, len(_logL) + 1), _logL,
+                                           color=_color[_r["topological"]],
+                                           lw=0.9, alpha=0.8)
+            _axes[0][_col].set_title(f"{_gene} ({_role})", fontsize=10)
+            _axes[1][_col].set_xlabel("niches at or above")
+            for _ax in _axes[:, _col]:
+                for _side in ("top", "right"):
+                    _ax.spines[_side].set_visible(False)
+        _axes[0][0].set_ylabel("log-likelihood\n(every filled niche)")
+        _axes[1][0].set_ylabel("log-likelihood\n(niches every survey fills)")
+        _handles = [Line2D([], [], color=_color[_s], lw=1.2,
+                           label=f"{_s:.0%} topological")
+                    for _s in sorted(_color)]
+        _fig.legend(handles=_handles, loc="lower center", ncol=len(_handles),
+                    frameon=False, fontsize=8)
+        _fig.tight_layout(rect=(0, 0.04, 1, 1))
+        return _fig, {_g: len(_k) for _g, _k in _common.items()}
+
+
     def replicate_table(curves):
         """One row per replicate survey, with plain headings."""
         return replicate_summary(curves).rename({
@@ -974,6 +1045,7 @@ def analysis_functions():
         plot_best,
         plot_curves,
         plot_extent,
+        plot_hypsometry,
         read_surveys,
         replay_record,
         replicate_summary,
