@@ -104,6 +104,7 @@ KEYS=(
   chow1965asymptotic
   glynn1992asymptotic
   dalal1988testing
+  strahler1952hypsometry
 )
 
 declare -A DOI=(
@@ -181,6 +182,7 @@ declare -A DOI=(
   [chow1965asymptotic]="10.1214/aoms/1177700156"
   [glynn1992asymptotic]="10.1214/aoap/1177005777"
   [dalal1988testing]="10.2307/2289319"
+  [strahler1952hypsometry]="10.1130/0016-7606(1952)63[1117:HAAOET]2.0.CO;2"
 )
 
 TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
@@ -205,7 +207,7 @@ for key in "${KEYS[@]}"; do
   printf "fetch  %-30s  <-  %s\n" "$key" "$doi"
 
   # Capture HTTP status separately; do NOT use -f so we can inspect error bodies.
-  http_status=$(curl -sL -A "$UA" \
+  http_status=$(curl -sL -g -A "$UA" \
     -o "$TMP/e.bib" \
     -w "%{http_code}" \
     "$url" 2>"$TMP/e.err")
