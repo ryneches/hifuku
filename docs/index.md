@@ -28,7 +28,7 @@ a map of the likelihood landscape rather than a point estimate.
 
 !!! note "Conference poster"
     A one-page overview of the approach: [*Shedding light on the dark landscape of
-    tree space*](poster/isme20.pdf).
+    tree space*](posters/isme2026/isme20.pdf).
 
 ## Core concepts
 

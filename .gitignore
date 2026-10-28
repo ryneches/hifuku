@@ -74,11 +74,19 @@ attic/
 # Planning and design docs are private development scaffolding, never committed
 PLAN_*.md
 
-# LaTeX build intermediates and scratch previews (poster; the PDF is committed)
-docs/poster/*.aux
-docs/poster/*.log
-docs/poster/*.out
-docs/poster/*.png
+# LaTeX build intermediates and scratch previews (posters and talks; the PDF is
+# committed)
+docs/posters/*/*.aux
+docs/posters/*/*.log
+docs/posters/*/*.out
+docs/posters/*/*.png
+docs/talks/*/*.aux
+docs/talks/*/*.dvi
+docs/talks/*/*.log
+docs/talks/*/*.nav
+docs/talks/*/*.out
+docs/talks/*/*.snm
+docs/talks/*/*.toc
 # the seal is a source asset, not a scratch preview; the poster will not build
 # without it
-!docs/poster/kyoto-university_logo*.png
+!docs/posters/isme2026/kyoto-university_logo*.png
