@@ -356,4 +356,38 @@
   \end{enumerate}
 \end{frame}
 
+\appendix
+
+% ---------------------------------------------------------------------------
+\begin{frame}{Backup: what the halt rule sees}
+  \begin{columns}[T]
+    \begin{column}{0.55\textwidth}
+      \centering
+      \includegraphics[height=0.82\textheight]{curves.pdf}
+    \end{column}
+    \begin{column}{0.42\textwidth}
+      \footnotesize
+      One row per gene, one line per survey, colored by topological share.
+
+      \smallskip
+      \begin{itemize}
+        \item \textbf{Niches filled} against variations.
+        \item \textbf{Growth rate}: new niches over the last 10 checkpoints,
+          per niche filled. Threshold $2\times10^{-4}$.
+        \item \textbf{Refinement rate}: elite gain over the last 10
+          checkpoints, per niche, per elite log-likelihood range. Threshold
+          $10^{-4}$.
+      \end{itemize}
+
+      \smallskip
+      Dotted lines mark where each survey halted; dashed, where its last
+      segment ended without a halt.
+
+      \smallskip
+      Both rates average over the whole archive; neither shows where the high
+      region is.
+    \end{column}
+  \end{columns}
+\end{frame}
+
 \end{document}
