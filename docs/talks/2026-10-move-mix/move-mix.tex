@@ -1,0 +1,393 @@
+\documentclass[aspectratio=169,11pt]{beamer}
+
+\usetheme{default}
+\usecolortheme{seahorse}
+\setbeamertemplate{navigation symbols}{}
+\setbeamertemplate{footline}[frame number]
+\setbeamerfont{caption}{size=\footnotesize}
+
+\usepackage{array}
+\usepackage{booktabs}
+\usepackage{graphicx}
+\graphicspath{{figures/}}
+
+\title{How the move mix shapes a hifuku survey}
+\subtitle{Exploratory results on the NCLDV core genes}
+\author{Russell Neches}
+\date{October 2026}
+
+\begin{document}
+
+\begin{frame}
+  \titlepage
+\end{frame}
+
+% ---------------------------------------------------------------------------
+\begin{frame}{The question}
+  A hifuku survey fills an elite archive over a chart of tree space. At each
+  step a walker takes an elite and changes it by one of four moves.
+
+  \bigskip
+  \begin{itemize}
+    \item \textbf{Prune-regraft} and \textbf{nearest-neighbor interchange}
+      change the topology.
+    \item \textbf{Branch slide} (one branch) and \textbf{branch scale} (all
+      branches) change only lengths.
+  \end{itemize}
+
+  \bigskip
+  The \textbf{move mix} is the probability of each move. It has never been
+  measured.
+
+  \bigskip
+  \begin{enumerate}
+    \item How does the mix change the way a survey fills its archive?
+    \item Which mix should be the default?
+  \end{enumerate}
+
+\end{frame}
+
+% ---------------------------------------------------------------------------
+\begin{frame}{The mixes and the design}
+  \begin{columns}[T]
+    \begin{column}{0.48\textwidth}
+      \small
+
+      The \textbf{topological share} : The prune-regraft share of topological
+      moves stays at the default ratio, branch scale stays at 0.05, and
+      branch slide takes the rest.
+
+      \medskip
+      \begin{tabular}{@{}lcccc@{}}
+        \toprule
+        Share & SPR & NNI & Slide & Scale \\
+        \midrule
+        0.15 & 0.043 & 0.107 & 0.80 & 0.05 \\
+        0.35 & 0.100 & 0.250 & 0.60 & 0.05 \\
+        0.65 & 0.186 & 0.464 & 0.30 & 0.05 \\
+        \bottomrule
+      \end{tabular}
+
+      \smallskip
+      \footnotesize The middle row is the current default.
+    \end{column}
+    \begin{column}{0.48\textwidth}
+      \small
+      Three datasets :
+      \begin{itemize}
+        \item \textbf{Simulated}, 8 taxa: validate the protocol.
+        \item \textbf{NCLDV}, 49 taxa: explore, form hypotheses.
+          \emph{(these results)}
+        \item \textbf{GTDB}, 2339 taxa: test at scale.
+      \end{itemize}
+
+      \medskip
+      Every survey is a sealed record. A replicate runs in segments by
+      checkpoint and restart, and any segment can be replayed to its
+      recorded end state. On the simulated data, three replayed segments
+      matched exactly.
+    \end{column}
+  \end{columns}
+\end{frame}
+
+% ---------------------------------------------------------------------------
+\begin{frame}{NCLDV: data and protocol}
+  \begin{columns}[T]
+    \begin{column}{0.52\textwidth}
+      \small
+      Guglielmini et al.\ (2019), 49 taxa. The chart is anchored by the
+      Polinton-encoded capsid homolog, TFIIS and the VLTF3-like factor.
+
+      \medskip
+      \begin{tabular}{@{}llr@{}}
+        \toprule
+        Gene & Role on chart & Columns \\
+        \midrule
+        capsid-polinto & anchor & 370 \\
+        vltf3 & anchor & 283 \\
+        primase & non-anchor & 744 \\
+        rnapol2 & non-anchor & 1022 \\
+        \bottomrule
+      \end{tabular}
+    \end{column}
+    \begin{column}{0.44\textwidth}
+      \small
+      \begin{itemize}
+        \item 4 genes $\times$ 3 mixes $\times$ 5 seeds = \textbf{60 surveys},
+          546 segments, all verified.
+        \item 384 walkers, a checkpoint every 3072 variations, pinned for
+          every survey.
+        \item Halt: growth and refinement rates over 10 checkpoints both
+          below threshold.
+        \item 59 of 60 halted, between 1.4\,M and 5.7\,M variations; one
+          ran all ten segments (6.3\,M).
+      \end{itemize}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+% ---------------------------------------------------------------------------
+\begin{frame}{Genes differ far more than mixes do}
+  \centering
+  \includegraphics[width=\textwidth]{best.pdf}
+
+  \small
+  Range of best log-likelihood over 15 surveys: rnapol2 \textbf{0.7},
+  capsid-polinto 10.1, vltf3 34.2, primase \textbf{109.7}. Five replicates
+  describe the spread; they cannot show distinct outcomes.
+\end{frame}
+
+% ---------------------------------------------------------------------------
+\begin{frame}{Where each survey went}
+  \centering
+  \includegraphics[width=\textwidth]{extent.pdf}
+
+  \small
+  The edge of every survey's filled niches, and its best tree. Each anchor
+  gene reaches toward its own vertex; rnapol2 holds a small, compact region.
+\end{frame}
+
+% ---------------------------------------------------------------------------
+\begin{frame}{Borrowed from geomorphology: the hypsometric curve}
+  \small
+  \textbf{A hypsometric curve gives, for every elevation, the area of a
+  surface that lies above it.}
+
+  \medskip
+  \centering
+  \begin{minipage}[b]{0.33\textwidth}
+    \centering
+    \includegraphics[height=0.38\textheight]{strahler-fig1.png}\\
+    \scriptsize Slice the land at height $h$; area $a$ lies above it.
+  \end{minipage}\hfill
+  \begin{minipage}[b]{0.33\textwidth}
+    \centering
+    \includegraphics[height=0.32\textheight]{strahler-fig2.png}\\
+    \scriptsize Plot height against the area above it.
+  \end{minipage}\hfill
+  \begin{minipage}[b]{0.22\textwidth}
+    \centering
+    \includegraphics[height=0.39\textheight]{strahler-fig15.png}\\
+    \scriptsize A real basin and its curve.
+  \end{minipage}
+
+  \medskip
+  \raggedright
+  Every niche covers the same area of the chart, so for an archive the area
+  above log-likelihood $L$ is a count of niches, with $\ell_n$ the elite's
+  log-likelihood in niche $n$:
+  \smallskip
+  \centerline{$a(L) = \bigl|\{\, n : \ell_n \ge L \,\}\bigr|$}
+  \smallskip
+  Strahler divides $a$ and $h$ by their totals to compare basins; we keep
+  absolute units, which carry the differences between surveys.
+
+  \smallskip
+  \hfill\tiny Figures 1, 2 and 15 of Strahler (1952), \emph{GSA Bulletin}
+  63:1117--1142.
+\end{frame}
+
+% ---------------------------------------------------------------------------
+\begin{frame}{The elevation of the archives}
+  \begin{columns}[T]
+    \begin{column}{0.62\textwidth}
+      \includegraphics[width=\textwidth]{hypsometry.pdf}
+    \end{column}
+    \begin{column}{0.36\textwidth}
+      \footnotesize
+      Area-altitude curves (Strahler 1952); bottom row: niches every survey
+      of the gene fills.
+
+      \smallskip
+      Three responses to the mix:
+      \begin{itemize}
+        \item \textbf{capsid-polinto}: same elevation, extent grows with
+          share (676--707, 725--786, 803--829 niches).
+        \item \textbf{vltf3}: share 0.65 sits 7--18 units lower.
+        \item \textbf{primase}: some surveys are depressed at the
+          \emph{summit}, not throughout.
+      \end{itemize}
+      \textbf{rnapol2} does not respond at all.
+    \end{column}
+  \end{columns}
+\end{frame}
+
+% ---------------------------------------------------------------------------
+\begin{frame}{The gate sets the extent of an archive}
+  A candidate below \textbf{best $-$ 5$\sqrt{\text{sites}}$} is not placed.
+
+  \bigskip
+  \begin{itemize}
+    \item The plateau of every curve ends at that floor: 96, 84, 136 and 160
+      units for the four genes.
+    \item Below it are relics, placed before the best tree rose: 0.3\% of an
+      rnapol2 archive, 19\% of a vltf3 archive.
+    \item So an archive is the region within the margin of the best tree,
+      and its size reflects how steeply the landscape falls from its summit.
+    \item A survey with a worse best tree has a lower floor, and admits
+      \emph{more} niches.
+  \end{itemize}
+\end{frame}
+
+% ---------------------------------------------------------------------------
+\begin{frame}{primase: the same summit, reached more slowly}
+  \centering
+  \includegraphics[width=\textwidth]{summit.pdf}
+
+  \small
+  Every survey's high region starts in one place and moves toward the same
+  location. Nine arrive by 1.6\,M variations. Six arrive slowly, including all
+  three at share 0.65, and \textbf{halt 0.037--0.060 away}, against at most
+  0.008 among the nine (triangle side 0.70).
+\end{frame}
+
+% ---------------------------------------------------------------------------
+\begin{frame}{The halt rule fires too early}
+  Five of the six slow primase surveys halted while their high region was
+  still moving. Why the rule misses it:
+
+  \bigskip
+  \begin{enumerate}
+    \item Both rates are averages over the whole archive; a high region is a
+      tenth of the niches.
+    \item Refinement is divided by the elite range, which the relics below the
+      floor inflate.
+    \item Growth falls when the floor rises, not only when the landscape is
+      covered.
+    \item Neither rate looks at what a survey reports: where the high region
+      is.
+  \end{enumerate}
+
+  \bigskip
+  A halted survey is not evidence that its reported summit has settled.
+\end{frame}
+
+% ---------------------------------------------------------------------------
+\begin{frame}{What did not survive}
+  Each idea was stated with its refutation before it was tested.
+
+  \medskip
+  \footnotesize
+  \begin{tabular}{@{}>{\raggedright\arraybackslash}p{0.30\textwidth}>{\raggedright\arraybackslash}p{0.30\textwidth}>{\raggedright\arraybackslash}p{0.33\textwidth}@{}}
+    \toprule
+    Idea & If true, we would see & What we saw \\
+    \midrule
+    The slow primase surveys inherited one wrong grouping early, and every
+    niche carried it &
+      A split in most of each slow survey's trees that the good surveys lack,
+      present from the first few segments &
+      Only 1 of 6 has such a split, and it appears only at the very end \\
+    \addlinespace[1pt]
+    Genes whose informative sites agree more have sharper summits &
+      rnapol2, the sharpest gene, ranks first by consistency index &
+      rnapol2 ranks third, and the index barely varies (0.57 to 0.63) \\
+    \addlinespace[1pt]
+    Halt only once the high region stops moving &
+      The 5 slow surveys keep running; most others stop &
+      4 of the 5 slow surveys stop: their drift between stored archives was
+      too small to see \\
+    \addlinespace[1pt]
+    Halt only once the summit stops improving &
+      The 5 slow surveys keep running; most others stop &
+      91\% of all surveys keep running, because summits improve almost
+      everywhere, by design \\
+    \bottomrule
+  \end{tabular}
+
+  \medskip
+  One pattern held: the more informative sites a gene has, the fewer distinct
+  topologies near its summit. With four genes, this cannot be told apart from
+  alignment length.
+\end{frame}
+
+% ---------------------------------------------------------------------------
+\begin{frame}{Findings}
+  \textbf{Hifuku surveys a landscape; it does not infer a tree.}
+  Accuracy is required; precision is what the user pays for.
+
+  \bigskip
+  \begin{itemize}
+    \item Refinement at the summit never ends. The ML tree is a mildly harmful
+      attractor, and a halt should not wait on it.
+    \item The move mix trades \textbf{coverage} (topological moves eject
+      walkers and extend the archive) against \textbf{approach} (branch moves
+      bring the high region in quickly).
+    \item In primase the mix costs \emph{precision}, not accuracy: no
+      survey headed elsewhere.
+    \item The halt turns that into an \emph{accuracy} problem by stopping
+      before the reported features settle.
+  \end{itemize}
+\end{frame}
+
+% ---------------------------------------------------------------------------
+\begin{frame}{Next: the GTDB test}
+  \small
+  Nine RNA polymerase genes, 59 to 867 columns, 2339 taxa. Predictions fixed
+  before any survey runs:
+
+  \medskip
+  \begin{enumerate}
+    \item A larger topological share increases archive extent.
+    \item A larger topological share slows the approach of the high region.
+    \item The present halt fires while the high region is still moving.
+    \item Summit diversity tracks informative sites; replicate spread does
+      not.
+    \item Archive size within the gate measures summit steepness.
+  \end{enumerate}
+
+  \medskip
+  Cost at an assumed 10\,M variations a survey: about 30 GPU hours per gene
+  set, so 7.5 to 19 days for the candidate designs. Probes come first.
+\end{frame}
+
+% ---------------------------------------------------------------------------
+\begin{frame}{For discussion}
+  \begin{enumerate}
+    \item Is ``locate the high regions to a precision the user sets'' the
+      right contract for a landscape survey?
+    \item What should a halt rule watch: location stability, agreement
+      between replicates, or something else?
+    \item Should every checkpoint record where the high region is, at the
+      cost of changing what a survey seals?
+    \item Is the GTDB design strong enough: which genes, how many seeds, which
+      mixes?
+    \item How should the conflict in the primase signal be measured, if not
+      by the consistency index?
+  \end{enumerate}
+\end{frame}
+
+\appendix
+
+% ---------------------------------------------------------------------------
+\begin{frame}{Backup: what the halt rule sees}
+  \begin{columns}[T]
+    \begin{column}{0.55\textwidth}
+      \centering
+      \includegraphics[height=0.82\textheight]{curves.pdf}
+    \end{column}
+    \begin{column}{0.42\textwidth}
+      \footnotesize
+      One row per gene, one line per survey, colored by topological share.
+
+      \smallskip
+      \begin{itemize}
+        \item \textbf{Niches filled} against variations.
+        \item \textbf{Growth rate}: new niches over the last 10 checkpoints,
+          per niche filled. Threshold $2\times10^{-4}$.
+        \item \textbf{Refinement rate}: elite gain over the last 10
+          checkpoints, per niche, per elite log-likelihood range. Threshold
+          $10^{-4}$.
+      \end{itemize}
+
+      \smallskip
+      Dotted lines mark where each survey halted; dashed, where its last
+      segment ended without a halt.
+
+      \smallskip
+      Both rates average over the whole archive; neither shows where the high
+      region is.
+    \end{column}
+  \end{columns}
+\end{frame}
+
+\end{document}
