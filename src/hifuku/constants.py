@@ -352,6 +352,12 @@ DEFAULT_ELEVATION_QUANTILE: float = 0.9
 LANDSCAPE_QUANTILES: int = 21
 # Local peaks of the elite map recorded at every checkpoint, highest first.
 LANDSCAPE_PEAKS: int = 3
+# The most cells of the dense grid that the peak search fills over the bounding
+# box of the occupied niches.  A larger box goes to the exact search over a
+# dict instead, so a sparse archive cannot claim a large grid.  At 2**24 cells
+# the grid of values and the grid of occupancy take about 150 MB.  A box of
+# 4096 by 4096 niches fits under the limit.
+LANDSCAPE_PEAK_GRID_CELLS: int = 2**24
 # Floor, best, niche count and volume, then the quantiles, then (i, j, logL)
 # per peak.
 LANDSCAPE_WIDTH: int = 4 + LANDSCAPE_QUANTILES + 3 * LANDSCAPE_PEAKS
