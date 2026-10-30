@@ -4,6 +4,8 @@ A fake backend stands in for a device.  It replays a scripted statistics stream
 and records every protocol call, so the driver's halt rule, its read accounting,
 and its call order are testable without a GPU and without an alignment.
 """
+from types import SimpleNamespace
+
 import numpy as np
 
 from hifuku import constants
@@ -13,6 +15,24 @@ from hifuku.backend import Capabilities, Stats
 from hifuku.driver import run_survey
 from hifuku.monitor import Checkpoint, bind_monitor
 from hifuku.params import ArchiveParams
+
+
+class _FakeArchive(str):
+    """What ``FakeBackend.finalize`` hands back: the literal string callers
+    compare against, carrying just enough shape for a resumed run's
+    bookkeeping to read.  Every niche shares one log-likelihood, matching
+    ``FakeBackend.read_elites``.
+    """
+
+    def __new__(cls, n_keys, best):
+        self = super().__new__(cls, "archive")
+        self.n_filled = n_keys
+        self.keys = [(i, 0) for i in range(n_keys)]
+        self.elites = {k: SimpleNamespace(logL=best, z=0.0) for k in self.keys}
+        return self
+
+    def newick_at(self, key):
+        return "fake"
 
 
 class FakeBackend:
@@ -89,9 +109,21 @@ class FakeBackend:
         self.calls.append("trees")
         return {(0, 0): "tree"}
 
+    def resume(self, handle, archive, rng_state, gain=0.0):
+        self.calls.append("resume")
+        self._pass = rng_state["pass_"]
+        self._n_keys = rng_state["n_keys"]
+        self._best = rng_state["best"]
+        self._gain = gain
+
+    def rng_state(self, handle):
+        self.calls.append("rng_state")
+        return {"engine": "fake", "pass_": self._pass, "n_keys": self._n_keys,
+                "gain": self._gain, "best": self._best}
+
     def finalize(self, handle):
         self.calls.append("finalize")
-        return "archive"
+        return _FakeArchive(self._n_keys, self._best)
 
 
 #: A cell and an origin given rather than derived.  A real survey leaves both at
@@ -204,6 +236,43 @@ def test_finalize_supplies_the_archive():
     result = run_survey(backend, ctx=None, params=_params(), monitor=False)
     assert result.archive == "archive"
     assert backend.calls[-1] == "finalize"
+
+
+# ---- landscape --------------------------------------------------------------
+
+def test_the_landscape_has_one_row_per_history_row():
+    backend = FakeBackend([(50, 5.0)] * 20)
+    result = run_survey(backend, ctx=None, params=_params(), monitor=False)
+    assert result.landscape.shape == (result.history.shape[0],
+                                      constants.LANDSCAPE_WIDTH)
+
+
+def test_the_landscape_floor_is_the_gate_floor_of_its_checkpoint():
+    backend = FakeBackend([(50, 5.0)] * 20)
+    result = run_survey(backend, ctx=None, params=_params(logl_margin=10.0),
+                        monitor=False)
+    best = result.history[1:, 2]
+    assert np.allclose(result.landscape[1:, 0], best - 10.0)
+
+
+def test_the_landscape_floor_with_no_gate_is_the_lowest_elite():
+    """With the gate off, the floor falls back to the lowest occupied elite."""
+    backend = FakeBackend([(50, 5.0)] * 20)
+    result = run_survey(backend, ctx=None,
+                        params=_params(logl_margin=None, logl_margin_coeff=None),
+                        monitor=False)
+    best = result.history[1:, 2]
+    assert np.allclose(result.landscape[1:, 0], best)
+
+
+def test_a_resumed_run_extends_the_landscape_of_its_parent():
+    first = run_survey(FakeBackend([(50, 5.0)] * 20), ctx=None,
+                       params=_params(n_iters=400), monitor=False)
+    second = run_survey(FakeBackend([(50, 5.0)] * 20), ctx=None,
+                        params=_params(n_iters=400), monitor=False,
+                        resume=first.snapshot)
+    n = first.landscape.shape[0]
+    assert np.array_equal(second.landscape[:n], first.landscape, equal_nan=True)
 
 
 # ---- monitor introspection -------------------------------------------------

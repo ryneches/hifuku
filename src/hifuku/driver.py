@@ -37,6 +37,8 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from hifuku.constants import LANDSCAPE_WIDTH
+from hifuku.landscape import landscape_row
 from hifuku.monitor import Checkpoint, bind_monitor
 
 
@@ -58,6 +60,8 @@ class ArchiveResult:
 
     archive: object
     history: np.ndarray
+    #: One landscape row per history row; see :mod:`hifuku.landscape`.
+    landscape: np.ndarray = None
     converged: bool = False
     halt_iter: int = -1
     params: object = None
@@ -113,6 +117,8 @@ class RunSnapshot:
         unbroken run read the same differences to the last bit.
     history : np.ndarray
         The rows the run has written, so a resumed run extends them.
+    landscape : np.ndarray
+        One landscape row per history row.  See :mod:`hifuku.landscape`.
     params : ArchiveParams
         The shape the run had.  A resumed run is given its own budget, and this
         records what the earlier leg used.
@@ -126,6 +132,8 @@ class RunSnapshot:
     cp_gain: tuple = ()
     gain: float = 0.0
     history: np.ndarray = None
+    #: One landscape row per history row; see :mod:`hifuku.landscape`.
+    landscape: np.ndarray = None
     params: object = None
 
 
@@ -196,6 +204,18 @@ def _floor(params, best, n_sites):
     if coeff is not None:
         return float(best) - float(coeff) * math.sqrt(max(int(n_sites), 1))
     return float("-inf")
+
+
+def _landscape(backend, handle, floor):
+    """The landscape row at this checkpoint.
+
+    With the gate off, the floor of the record is the lowest occupied
+    log-likelihood, so every elite counts.
+    """
+    ij, logl = backend.read_elites(handle)
+    if not np.isfinite(floor):
+        floor = float(np.min(logl)) if logl.size else 0.0
+    return landscape_row(ij, logl, floor)
 
 
 def _resolve_cell(ctx, params):
@@ -389,6 +409,8 @@ def run_survey(backend, ctx, params, *, monitor=None, task=None,
 
     if resume is None:
         history = [(0, stats.n_keys, stats.best, float("nan"), float("nan"))]
+        landscape = [_landscape(backend, handle,
+                                _floor(params, stats.best, n_sites))]
         cp_new: list[int] = []
         cp_gain: list[float] = []
         total = 0
@@ -398,6 +420,8 @@ def run_survey(backend, ctx, params, *, monitor=None, task=None,
         # either side of the break.
         history = ([] if resume.history is None
                    else [tuple(row) for row in np.asarray(resume.history)])
+        landscape = ([] if resume.landscape is None
+                     else [tuple(row) for row in np.asarray(resume.landscape)])
         cp_new = list(resume.cp_new)
         cp_gain = list(resume.cp_gain)
         total = int(resume.variations)
@@ -424,6 +448,8 @@ def run_survey(backend, ctx, params, *, monitor=None, task=None,
                 cp_new, cp_gain, stats.elite_range or 1.0, params.gate_window,
                 stats.n_keys)
             history.append((total, stats.n_keys, stats.best, coverage, precision))
+            landscape.append(_landscape(backend, handle,
+                                        _floor(params, stats.best, n_sites)))
 
             halting = (params.converge and not params.force_full_run
                        and survey_converged(coverage, precision,
@@ -466,16 +492,20 @@ def run_survey(backend, ctx, params, *, monitor=None, task=None,
     rng = None if capture is None else capture(handle)
     archive = backend.finalize(handle)
     rows = np.array(history, dtype=np.float64)
+    landscape_rows = np.array(landscape, dtype=np.float64).reshape(
+        -1, LANDSCAPE_WIDTH)
     snapshot = None
     if rng is not None:
         snapshot = RunSnapshot(
             archive=archive, rng=rng, keys=np.asarray(keys),
             variations=total, cp_new=tuple(cp_new), cp_gain=tuple(cp_gain),
-            gain=float(prev_gain), history=rows, params=params,
+            gain=float(prev_gain), history=rows, landscape=landscape_rows,
+            params=params,
         )
     return ArchiveResult(
         archive=archive,
         history=rows,
+        landscape=landscape_rows,
         converged=converged,
         halt_iter=halt_iter,
         params=params,
