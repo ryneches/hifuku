@@ -344,6 +344,18 @@ SATURATED_PAIR_WARN_FRAC: float = 0.0926
 DEFAULT_MOVIE_N_GRID: int = 64
 DEFAULT_ELEVATION_QUANTILE: float = 0.9
 
+# ---- Landscape record ----
+# Quantiles of elite log-likelihood above the gate floor, recorded at every
+# checkpoint.  Twenty-one levels put a quantile at every 5% of the niches, which
+# is fine enough to recompute the volume above a later floor to within one
+# twentieth of the elites' spread (see the halt evaluation).
+LANDSCAPE_QUANTILES: int = 21
+# Local peaks of the elite map recorded at every checkpoint, highest first.
+LANDSCAPE_PEAKS: int = 3
+# Floor, best, niche count and volume, then the quantiles, then (i, j, logL)
+# per peak.
+LANDSCAPE_WIDTH: int = 4 + LANDSCAPE_QUANTILES + 3 * LANDSCAPE_PEAKS
+
 # ---- Survey file ----
 # gzip level for the stored elite trees.  A newick is highly repetitive text and
 # compresses by roughly ten to one at this level, while level 9 gains a few more
