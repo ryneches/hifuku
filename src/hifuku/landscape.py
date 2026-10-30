@@ -9,6 +9,8 @@ docs/theory/algebra/strahler1952hypsometry-band.py.
 """
 from __future__ import annotations
 
+import math
+
 import numpy as np
 
 from hifuku.constants import LANDSCAPE_PEAKS, LANDSCAPE_QUANTILES, LANDSCAPE_WIDTH
@@ -48,7 +50,10 @@ def landscape_row(ij: np.ndarray, logl: np.ndarray, floor: float) -> np.ndarray:
     row[0] = floor
     above = np.sort(logl[logl >= floor])
     row[2] = above.size
-    row[3] = float(np.sum(above - floor)) if above.size else 0.0
+    # The volume is the one float sum in the row.  It is sealed state, so it
+    # uses the correctly rounded sum, which no summation order or machine
+    # changes.
+    row[3] = math.fsum(above - floor) if above.size else 0.0
     if logl.size:
         row[1] = float(np.max(logl))
     if above.size:

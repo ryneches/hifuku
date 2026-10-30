@@ -1,4 +1,6 @@
 """The landscape row: floor, best, volume, quantiles and peaks of an archive."""
+import math
+
 import numpy as np
 import pytest
 
@@ -18,6 +20,18 @@ def test_floor_best_count_and_volume():
     assert row[0] == -5.0 and row[1] == -2.0
     assert row[2] == 3                       # -4, -2, -3 are above -5
     assert row[3] == pytest.approx(1 + 3 + 2)
+
+
+def test_the_volume_is_the_correctly_rounded_sum():
+    # numpy's pairwise sum of 100 heights of 0.1 gives 9.999999999999998, and
+    # a loop in order gives 9.99999999999998.  The correctly rounded sum is
+    # 10.0, whatever the order of the niches.
+    ij = np.array([[i, 0] for i in range(100)])
+    logl = np.full(100, 0.1)
+    row = landscape_row(ij, logl, floor=0.0)
+    assert row[3] == math.fsum(logl) == 10.0
+    order = np.random.default_rng(0).permutation(100)
+    assert landscape_row(ij[order], logl[order], floor=0.0)[3] == row[3]
 
 
 def test_quantiles_run_from_the_lowest_above_the_floor_to_the_best():
