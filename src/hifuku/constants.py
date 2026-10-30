@@ -356,6 +356,14 @@ LANDSCAPE_PEAKS: int = 3
 # per peak.
 LANDSCAPE_WIDTH: int = 4 + LANDSCAPE_QUANTILES + 3 * LANDSCAPE_PEAKS
 
+# ---- Halt replay (offline evaluation) ----
+# The settings grid an offline replay of recorded landscapes evaluates by
+# default, read by ``hifuku halt-replay``.  This is not a halt the survey
+# applies: the halt rule the survey runs, and its defaults, are unchanged.
+HALT_REPLAY_EPS_SHARES: tuple = (0.05, 0.1, 0.2)
+HALT_REPLAY_ALPHAS: tuple = (0.03, 0.1, 0.2)
+HALT_REPLAY_RATIOS: tuple = (0.5, 0.75, 1.0)
+
 # ---- Move tally ----
 # The counters kept for each move type, in column order.  Every counter is an
 # integer so that device atomics sum it exactly in any order and a replayed

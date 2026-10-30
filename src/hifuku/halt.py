@@ -1,0 +1,200 @@
+"""Offline evaluation of candidate halt rules against recorded landscapes.
+
+A survey halts during the run, from the trailing-window rates of
+:func:`hifuku.driver.windowed_rates`.  This module does not change that rule.
+It reads the landscape rows a survey already recorded, through
+:func:`hifuku.landscape.landscape_row`.  It scores a grid of alternative
+settings against those rows, so a reader can judge a candidate rule from
+stored data, before the rule ever runs.
+
+The scoring rests on two identities.  Both are derived with no measured
+number, in ``docs/theory/algebra/strahler1952hypsometry-band.py``.  The
+volume above a floor is the sum of elite log-likelihood above that floor.
+The one-sided band condition compares a later archive's hypsometric curve
+with an earlier one, after a rank shift of ``K = floor(alpha * N)``.  The
+later curve stays within ``eps`` of the earlier one exactly when every rank
+beyond ``K`` gained at most ``eps`` over the rank ``K`` places back in the
+earlier archive.
+
+A landscape row holds twenty-one quantiles of elite log-likelihood above its
+own floor, not the elites themselves.  :func:`_values` rebuilds an
+approximate sorted list of ``N`` elites from those quantiles, by linear
+interpolation.  The rebuilt list is exact when ``N`` is at most the quantile
+count, and only approximate above it.
+"""
+from __future__ import annotations
+
+import numpy as np
+import polars as pl
+
+from hifuku.constants import LANDSCAPE_QUANTILES
+
+#: Quantile levels a landscape row stores, ascending.
+_LEVELS = np.linspace(0.0, 1.0, LANDSCAPE_QUANTILES)
+
+
+def _values(row) -> np.ndarray:
+    """An ascending, approximately sorted list of the elites a row summarizes.
+
+    The row holds ``N`` at column 2 and, from column 4, the elite
+    log-likelihoods above the row's floor at twenty-one evenly spaced
+    quantile levels.  This interpolates those quantiles at ``N`` evenly
+    spaced ranks, which reproduces the original sorted values exactly when
+    ``N`` does not exceed the quantile count.
+    """
+    n = int(row[2])
+    if n == 0:
+        return np.zeros(0)
+    quantiles = row[4:4 + LANDSCAPE_QUANTILES]
+    ranks = np.linspace(0.0, 1.0, n)
+    return np.interp(ranks, _LEVELS, quantiles)
+
+
+def band_distance(now, then, alpha: float) -> float:
+    """The smallest ``eps`` for which ``now`` stays within the band of ``then``.
+
+    ``K`` is ``floor(alpha * N_now)`` elites.  Rank ``r`` of ``now``, counted
+    from the best elite down, pairs with rank ``r - K`` of ``then``.  The
+    band holds when every rank of ``now`` beyond ``K`` gained at most ``eps``
+    over its paired rank.  The result is infinite when ``then`` is too short
+    to pair with every such rank.  Otherwise the result is the largest such
+    gain, floored at zero.
+    """
+    now_vals = _values(now)[::-1]
+    then_vals = _values(then)[::-1]
+    n_now, n_then = len(now_vals), len(then_vals)
+    k = int(np.floor(alpha * n_now))
+    if n_now - k > n_then:
+        return float("inf")
+    gains = [now_vals[r] - then_vals[r - k] for r in range(k, n_now)]
+    return max([0.0] + gains)
+
+
+def volume_above(row, floor: float) -> float:
+    """The sum of elite log-likelihood above ``floor``, read from ``row``.
+
+    ``row[3]`` holds this same sum for the row's own floor, computed from the
+    elites directly rather than from the interpolated quantiles here.  So
+    when ``floor`` equals the row's own floor, this matches ``row[3]`` within
+    one quantile spacing times ``N``.
+    """
+    values = _values(row)
+    return float(np.sum(np.maximum(values - floor, 0.0)))
+
+
+def gain_ratio(rows, i_now: int, i_half: int, i_quarter: int) -> float:
+    """How the latest volume gain compares with the one before it.
+
+    ``A1`` is the volume gained, above the current floor, between the
+    checkpoint at half the depth and the checkpoint under evaluation.  ``A0``
+    is the gain, above the same floor, between the checkpoint at a quarter
+    of the depth and the one at half.  A steady rate of discovery gives a
+    ratio near one.  A slowing rate gives one below it.  The ratio is zero
+    when both gains are zero, and infinite when only the earlier gain is.
+    """
+    floor = rows[i_now][0]
+    a1 = volume_above(rows[i_now], floor) - volume_above(rows[i_half], floor)
+    a0 = volume_above(rows[i_half], floor) - volume_above(rows[i_quarter], floor)
+    if a0 == 0.0 and a1 == 0.0:
+        return 0.0
+    if a0 == 0.0:
+        return float("inf")
+    return a1 / a0
+
+
+def _aligned(record):
+    """``record``'s history and landscape, trimmed to the same row count.
+
+    A child resumed from a schema-11 parent holds fewer landscape rows than
+    history rows: the missing rows are the ones its parent made before the
+    landscape was recorded.  Alignment takes the last ``len(landscape)``
+    history rows, which are the checkpoints the landscape does cover.
+    """
+    landscape = record.landscape
+    history = np.asarray(record.history)
+    if landscape is None or len(landscape) == 0:
+        return history[:0], np.zeros((0, 0))
+    landscape = np.asarray(landscape)
+    history = history[-len(landscape):]
+    return history, landscape
+
+
+def _nearest(variations: np.ndarray, target: float) -> int:
+    """The index whose variation count is closest to ``target``."""
+    return int(np.argmin(np.abs(variations - target)))
+
+
+#: Columns of the table :func:`evaluate` returns.
+_EVALUATE_SCHEMA = {
+    "checkpoint": pl.Int64, "variations": pl.Float64, "margin": pl.Float64,
+    "eps_share": pl.Float64, "alpha": pl.Float64, "r_star": pl.Float64,
+    "band_distance": pl.Float64, "gain_ratio": pl.Float64, "halt": pl.Boolean,
+}
+
+
+def evaluate(record, settings) -> pl.DataFrame:
+    """Score a grid of halt settings against every checkpoint of ``record``.
+
+    ``settings`` is an iterable of ``(eps_share, alpha, r_star)`` triples.
+    The gain ratio needs a checkpoint, the one at half its depth, and the one
+    at a quarter.  A record with fewer than four checkpoints gives an empty
+    table.
+
+    For each checkpoint and each setting, this finds the aligned checkpoint
+    nearest half its variation count, and the one nearest a quarter.  The
+    checkpoint's margin is its best log-likelihood above its floor.  The
+    rule halts when the band distance from the half checkpoint is at most
+    ``eps_share`` of that margin, and the gain ratio is at most ``r_star``.
+    """
+    history, landscape = _aligned(record)
+    n = len(landscape)
+    if n < 4:
+        return pl.DataFrame(schema=_EVALUATE_SCHEMA)
+    variations = history[:, 0]
+    rows = []
+    for i in range(n):
+        v = variations[i]
+        h = _nearest(variations, v / 2.0)
+        q = _nearest(variations, v / 4.0)
+        margin = landscape[i][1] - landscape[i][0]
+        for eps_share, alpha, r_star in settings:
+            bd = band_distance(landscape[i], landscape[h], alpha)
+            gr = gain_ratio(landscape, i, h, q)
+            halt = bool(bd <= eps_share * margin and gr <= r_star)
+            rows.append((i, float(v), float(margin), float(eps_share),
+                        float(alpha), float(r_star), float(bd),
+                        float(gr), halt))
+    return pl.DataFrame(rows, orient="row", schema=_EVALUATE_SCHEMA)
+
+
+def yardstick(record, continuation, eps: float, alpha: float) -> list:
+    """Whether ``continuation`` bears out each halt point of ``record``.
+
+    ``continuation`` is a record that continues ``record``.  It is a later
+    leg, or a forced-full run carried past where the present rule would
+    stop.  For each checkpoint of ``record`` at variation count ``v``, this
+    finds the row of ``continuation`` nearest ``4 * v`` by variation count.
+    It then asks whether that row stays within the band of the checkpoint's
+    own row, at the given ``eps`` and ``alpha``.
+
+    The result is a list with one entry per checkpoint of ``record``.  Each
+    entry is ``True`` when the band holds, and ``False`` when it does not.
+    An entry is ``None`` when ``continuation`` has not reached ``4 * v``.
+    That case is undecided, not a failure of the band.
+    """
+    history, landscape = _aligned(record)
+    cont_history, cont_landscape = _aligned(continuation)
+    if len(cont_landscape) == 0:
+        return [None] * len(landscape)
+    cont_variations = cont_history[:, 0]
+    reach = float(np.max(cont_variations))
+    verdicts = []
+    for i in range(len(landscape)):
+        target = 4.0 * history[i, 0]
+        if reach < target:
+            verdicts.append(None)
+            continue
+        j = _nearest(cont_variations, target)
+        bd = band_distance(cont_landscape[j], landscape[i], alpha)
+        verdicts.append(bool(bd <= eps))
+    return verdicts
