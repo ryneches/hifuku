@@ -60,12 +60,16 @@ class ArchiveResult:
 
     archive: object
     history: np.ndarray
-    #: One landscape row per history row; see :mod:`hifuku.landscape`.
+    #: One landscape row per history row; see :mod:`hifuku.landscape`.  A run
+    #: resumed from a parent with no landscape holds rows for its own
+    #: checkpoints only.  These rows match the last ``len(landscape)`` history
+    #: rows.
     landscape: np.ndarray = None
     #: The move tally of each checkpoint, one ``(4, len(MOVE_COUNTERS))``
-    #: int64 block per history row.  Each block is the difference of the
+    #: int64 block per landscape row.  Each block is the difference of the
     #: engine's cumulative counters since the previous row, and the seed row is
-    #: zero.  None when the engine keeps no tally.
+    #: zero.  A run resumed from a parent with no tally holds blocks for its
+    #: own checkpoints only.  None when the engine keeps no tally.
     moves: np.ndarray = None
     #: The seconds each checkpoint of this call took, one per checkpoint.  On
     #: a device engine this is device time; on the host it is the elapsed time
@@ -128,9 +132,12 @@ class RunSnapshot:
     history : np.ndarray
         The rows the run has written, so a resumed run extends them.
     landscape : np.ndarray
-        One landscape row per history row.  See :mod:`hifuku.landscape`.
+        One landscape row per history row.  See :mod:`hifuku.landscape`.  A
+        run resumed from a parent with no landscape holds rows for its own
+        checkpoints only, which match the last ``len(landscape)`` history
+        rows.
     moves : np.ndarray
-        The move tally of each checkpoint, one block per history row.  See
+        The move tally of each checkpoint, one block per landscape row.  See
         :attr:`ArchiveResult.moves`.  A resumed run extends it.
     moves_total : np.ndarray
         The engine's cumulative move tally at the snapshot, ``(4,
@@ -150,7 +157,8 @@ class RunSnapshot:
     cp_gain: tuple = ()
     gain: float = 0.0
     history: np.ndarray = None
-    #: One landscape row per history row; see :mod:`hifuku.landscape`.
+    #: The landscape row of each checkpoint; see
+    #: :attr:`ArchiveResult.landscape`.
     landscape: np.ndarray = None
     params: object = None
     #: The move tally of each checkpoint; see :attr:`ArchiveResult.moves`.

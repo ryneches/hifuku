@@ -300,9 +300,12 @@ def state_digest(*, result_digest: str, z, history, snapshot, landscape=None,
         ``moves_total`` holds the cumulative move tally.  When it is absent
         or None, it does not enter.
     landscape : numpy.ndarray, optional
-        One landscape row per history row.  A NaN enters by its bits.
+        The landscape row of each checkpoint.  A NaN enters by its bits.
+        Usually there is one row per history row.  A record that continues a
+        record with no landscape holds fewer rows, for its own checkpoints
+        only.
     moves : numpy.ndarray, optional
-        The move tally of each checkpoint, one row per history row.
+        The move tally of each checkpoint, one block per landscape row.
 
     Give ``landscape`` and ``moves`` together, or give neither.  A record
     written before records held them gives neither, and its digest does not

@@ -388,9 +388,11 @@ class SurveyRecord:
     result_digest: str = ""
     history: np.ndarray = field(default_factory=lambda: np.zeros((0, 5)))
     #: One landscape row per history row.  See :mod:`hifuku.landscape`.  None
-    #: for a record from a file of version 11 or before.
+    #: for a record from a file of version 11 or before.  A record that
+    #: continues a record with no landscape holds rows for its own checkpoints
+    #: only.  These rows match the last ``len(landscape)`` history rows.
     landscape: np.ndarray = None
-    #: The move tally of each checkpoint, one block per history row.  See
+    #: The move tally of each checkpoint, one block per landscape row.  See
     #: :attr:`hifuku.driver.ArchiveResult.moves`.  None for a record from a
     #: file of version 11 or before.
     moves: np.ndarray = None
