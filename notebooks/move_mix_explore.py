@@ -789,6 +789,75 @@ def halt_replay(
 
 
 @app.cell
+def halt_replay_stated(
+    barycentric_to_cartesian,
+    mo,
+    ncldv_curves,
+    ncldv_projects,
+    np,
+    pl,
+    replicate_summary,
+):
+    # The location rule replayed as it was stated: the high region at the halt is
+    # compared with the high region at the stored segment end nearest half the
+    # variations at the halt, not with the segment end just before the halt.  The
+    # segment ends are roughly geometric, so one lies near half.  The threshold is
+    # one cell edge in chart units, as before.
+
+
+    def _high_centroid(_archive, _share=0.1):
+        _ranked = sorted(_archive.elites, key=lambda _k: -_archive.elites[_k].logL)
+        _top = _ranked[:max(1, round(_share * len(_ranked)))]
+        _lam = np.array([_archive.niche_center(_k) for _k in _top])
+        _x, _y = barycentric_to_cartesian(_lam[:, 0], _lam[:, 1],
+                                          _archive.anchors)
+        return np.array([_x.mean(), _y.mean()])
+
+
+    _lagging = (replicate_summary(ncldv_curves).filter(pl.col("gene") == "primase")
+                .sort("best_logL").head(6).select("topological", "seed").rows())
+    _rows = []
+    for _project in ncldv_projects.values():
+        _segments = sorted(_project.runs,
+                           key=lambda _r: int(_r.label.rsplit("L", 1)[1]))
+        _end = _segments[-1].surveys[0]
+        if not _end.converged:
+            continue
+        _v_end = int(_end.snapshot.variations)
+        _earlier = min(_segments[:-1], key=lambda _r: abs(
+            int(_r.surveys[0].snapshot.variations) - _v_end / 2))
+        _v_then = int(_earlier.surveys[0].snapshot.variations)
+        _a = _end.archive
+        _delta = _a.cell * float(np.linalg.norm(_a.anchors.P2 - _a.anchors.P1))
+        _moved = float(np.linalg.norm(_high_centroid(_a)
+                                      - _high_centroid(_earlier.surveys[0].archive)))
+        _share = round(_end.params["p_move_spr"] + _end.params["p_move_nni"], 3)
+        _rows.append({
+            "gene": _end.gene, "topological": _share, "seed": _end.seed,
+            "lagging": _end.gene == "primase" and (_share, _end.seed) in _lagging,
+            "window_start_share": round(_v_then / _v_end, 3),
+            "moved": round(_moved, 4), "delta": round(_delta, 4),
+            "continue": bool(_moved > _delta)})
+    halt_replay_stated = pl.DataFrame(_rows)
+    _lag = halt_replay_stated.filter(pl.col("lagging"))
+    _rest = halt_replay_stated.filter(~pl.col("lagging"))
+    mo.vstack([
+        mo.md(f"""
+    Replayed as stated, over a window that starts at
+    {halt_replay_stated["window_start_share"].min():.2f} to
+    {halt_replay_stated["window_start_share"].max():.2f} of the variations at the
+    halt, the location rule says continue for {_lag["continue"].sum()} of the
+    {_lag.height} lagging primase surveys that halted, and halt for
+    {(~_rest["continue"]).sum()} of the other {_rest.height}
+    ({(~_rest["continue"]).mean():.0%}).
+    """),
+        halt_replay_stated.sort("lagging", "gene", "topological", "seed",
+                                descending=[True, False, False, False]),
+    ])
+    return
+
+
+@app.cell
 def primase_founders(mo, ncldv_projects, pl):
     # Test of the founder-lineage account of the lower primase outcomes.  A split
     # is distinctive for a survey when it is in a majority of that survey's elites
