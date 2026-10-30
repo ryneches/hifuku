@@ -235,6 +235,10 @@ class CpuBackend:
         Only a valid proposal goes to the archive.  Its outcome there adds to
         the new-niche, improved, or lost count.  The host archive has no chart
         boundary, so this pass never flags a proposal off-chart.
+
+        A non-finite proposal never goes to the archive, also when the gate is
+        off and the floor is ``-inf``.  Thus a ``-inf`` tree cannot fill an
+        empty niche.  The device engine also never places such a tree.
         """
         ctx, params, archive = handle.ctx, handle.params, handle.archive
         candidates = []
