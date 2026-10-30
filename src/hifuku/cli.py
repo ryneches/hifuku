@@ -313,6 +313,8 @@ def _cmd_verify(args):
             elites = ("the same elites" if
                       replay.recorded_result == replay.replayed_result
                       else "other elites")
+            if replay.differs:
+                elites += f"; a different {' and '.join(replay.differs)}"
             print(f"  replay {target}: ends in state {replay.replayed[:12]}, "
                   f"and the record holds {replay.recorded[:12]} ({elites})")
             failed = True

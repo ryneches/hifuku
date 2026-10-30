@@ -158,8 +158,11 @@ class CpuBackend:
             raise ValueError("no seed tree landed on the chart grid")
 
     def resume(self, handle: CpuHandle, archive, rng_state,
-               gain: float = 0.0) -> None:
-        """Adopt a saved archive, generator and gain counter, in place of seeding.
+               gain: float = 0.0, moves=None) -> None:
+        """Adopt a saved archive, generator, gain counter and move tally.
+
+        This is done in place of seeding.  With ``moves`` None, the tally
+        starts at zero.
 
         The elites are placed with the log-likelihoods they were saved with,
         rather than evaluated again.  Re-evaluating would give the same numbers
@@ -180,6 +183,9 @@ class CpuBackend:
             raise ValueError("the snapshot holds no elite to resume from")
         handle.rng.bit_generator.state = rng_state["host"]
         handle.gain = float(gain)
+        if moves is not None:
+            handle.moves = np.array(moves, dtype=np.int64).reshape(
+                handle.moves.shape)
 
     def rng_state(self, handle: CpuHandle) -> dict:
         """The generator state, which is all the random state a host run has.

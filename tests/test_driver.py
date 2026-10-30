@@ -57,6 +57,10 @@ class FakeBackend:
         self._gain = 0.0
         self._best = -100.0
         self._pass = 0
+        #: A cumulative tally: one proposal per synced pass, and the new niches
+        #: of the script as ``new_niche``.
+        self._moves = np.zeros((4, len(constants.MOVE_COUNTERS)),
+                               dtype=np.int64)
 
     def fit(self, ctx, params):
         self.calls.append("fit")
@@ -84,12 +88,14 @@ class FakeBackend:
             self._n_keys += n_new
             self._gain += gain
             self._best += gain
+            self._moves[0, 0] += 1
+            self._moves[0, 4] += n_new
         self._queue.clear()
 
     def read_stats(self, handle):
         self.calls.append("stats")
         return Stats(n_keys=self._n_keys, gain=self._gain, best=self._best,
-                     elite_range=10.0)
+                     elite_range=10.0, moves=self._moves.copy())
 
     def read_keys(self, handle, since):
         self.calls.append("keys")
@@ -109,12 +115,14 @@ class FakeBackend:
         self.calls.append("trees")
         return {(0, 0): "tree"}
 
-    def resume(self, handle, archive, rng_state, gain=0.0):
+    def resume(self, handle, archive, rng_state, gain=0.0, moves=None):
         self.calls.append("resume")
         self._pass = rng_state["pass_"]
         self._n_keys = rng_state["n_keys"]
         self._best = rng_state["best"]
         self._gain = gain
+        if moves is not None:
+            self._moves = np.array(moves, dtype=np.int64)
 
     def rng_state(self, handle):
         self.calls.append("rng_state")
@@ -273,6 +281,68 @@ def test_a_resumed_run_extends_the_landscape_of_its_parent():
                         resume=first.snapshot)
     n = first.landscape.shape[0]
     assert np.array_equal(second.landscape[:n], first.landscape, equal_nan=True)
+
+
+# ---- move tally -------------------------------------------------------------
+
+def test_the_tally_has_one_row_per_history_row():
+    backend = FakeBackend([(50, 5.0)] * 20)
+    result = run_survey(backend, ctx=None, params=_params(), monitor=False)
+    assert result.moves.shape == (result.history.shape[0], 4,
+                                  len(constants.MOVE_COUNTERS))
+    assert result.moves.dtype == np.int64
+
+
+def test_the_seed_row_of_the_tally_is_zero():
+    backend = FakeBackend([(50, 5.0)] * 20)
+    result = run_survey(backend, ctx=None, params=_params(), monitor=False)
+    assert not result.moves[0].any()
+
+
+def test_each_tally_row_is_the_difference_since_the_last_checkpoint():
+    """One proposal per checkpoint and the scripted new niches, not totals."""
+    backend = FakeBackend([(50, 5.0)] * 20)
+    result = run_survey(backend, ctx=None, params=_params(), monitor=False)
+    assert np.all(result.moves[1:, 0, 0] == 1)
+    assert np.all(result.moves[1:, 0, 4] == 50)
+
+
+def test_the_snapshot_carries_the_cumulative_tally():
+    backend = FakeBackend([(50, 5.0)] * 20)
+    result = run_survey(backend, ctx=None, params=_params(), monitor=False)
+    assert np.array_equal(result.snapshot.moves_total,
+                          result.moves.sum(axis=0))
+    assert np.array_equal(result.snapshot.moves, result.moves)
+
+
+def test_a_resumed_run_records_the_tally_of_an_unbroken_one():
+    script = [(50, 5.0)] * 20
+    whole = run_survey(FakeBackend(script), ctx=None,
+                       params=_params(n_iters=800), monitor=False)
+    first = run_survey(FakeBackend(script), ctx=None,
+                       params=_params(n_iters=400), monitor=False)
+    second = run_survey(FakeBackend(script), ctx=None,
+                        params=_params(n_iters=400), monitor=False,
+                        resume=first.snapshot)
+    assert np.array_equal(second.moves, whole.moves)
+    assert np.array_equal(second.snapshot.moves_total,
+                          whole.snapshot.moves_total)
+
+
+def test_a_resume_restores_the_tally_counters():
+    first = run_survey(FakeBackend([(50, 5.0)] * 20), ctx=None,
+                       params=_params(n_iters=400), monitor=False)
+    backend = FakeBackend([(50, 5.0)] * 20)
+    run_survey(backend, ctx=None, params=_params(n_iters=400), monitor=False,
+               resume=first.snapshot)
+    assert backend._moves[0, 0] == 8
+
+
+def test_each_checkpoint_records_its_seconds():
+    backend = FakeBackend([(50, 5.0)] * 20)
+    result = run_survey(backend, ctx=None, params=_params(), monitor=False)
+    assert len(result.checkpoint_seconds) == result.history.shape[0] - 1
+    assert all(s >= 0.0 for s in result.checkpoint_seconds)
 
 
 # ---- monitor introspection -------------------------------------------------

@@ -331,6 +331,10 @@ class TestAResumeReachesTheSamePlaceByEveryRoute:
     def test_every_route_keeps_the_same_parent_list(self, three_ways):
         _assert_same_parent_list(*three_ways)
 
+    def test_every_route_records_the_same_landscape_and_tally(
+            self, three_ways):
+        _assert_same_landscape_and_tally(*three_ways)
+
 
 def _two_sealed_legs(spec, framework, gene, params, device, path):
     """Survey ``gene`` in two legs through the file, as a project does.
@@ -398,6 +402,16 @@ def _assert_same_parent_list(whole, *others):
         assert other.snapshot.variations == whole.snapshot.variations
         assert other.snapshot.cp_new == whole.snapshot.cp_new
         assert other.snapshot.cp_gain == whole.snapshot.cp_gain
+
+
+def _assert_same_landscape_and_tally(whole, *others):
+    assert whole.moves[1:].sum() > 0
+    for other in others:
+        assert np.array_equal(other.landscape, whole.landscape,
+                              equal_nan=True)
+        assert np.array_equal(other.moves, whole.moves)
+        assert np.array_equal(other.snapshot.moves_total,
+                              whole.snapshot.moves_total)
 
 
 _CUDA_OK = False
@@ -506,3 +520,7 @@ class TestOnTheDeviceAResumeReachesTheSamePlaceByEveryRoute:
 
     def test_every_route_keeps_the_same_parent_list(self, three_ways):
         _assert_same_parent_list(*three_ways)
+
+    def test_every_route_records_the_same_landscape_and_tally(
+            self, three_ways):
+        _assert_same_landscape_and_tally(*three_ways)

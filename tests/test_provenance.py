@@ -90,7 +90,8 @@ class TestTheEngineSaysWhereASurveyStarted:
         second = run_survey(backend, ctx, params, monitor=False,
                             resume=first.snapshot)
         assert second.start_state == archive_state(
-            first.archive, first.history, first.snapshot)
+            first.archive, first.history, first.snapshot,
+            landscape=first.landscape, moves=first.moves)
         assert second.start_state != ""
 
     def test_a_resume_that_does_not_restore_every_niche_is_refused(

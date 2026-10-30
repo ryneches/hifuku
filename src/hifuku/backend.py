@@ -173,7 +173,8 @@ class Backend(Protocol):
         ``ValueError`` when no seed tree lands on the chart grid.
         """
 
-    def resume(self, handle, archive, rng_state, gain: float = 0.0) -> None:
+    def resume(self, handle, archive, rng_state, gain: float = 0.0,
+               moves=None) -> None:
         """Place a saved archive and restore the random state, in place of a seed.
 
         This is what makes a survey continuable.  A run is determined by the
@@ -189,7 +190,14 @@ class Backend(Protocol):
 
         ``rng_state`` is whatever ``rng_state`` returned, and is opaque to the
         driver.  ``gain`` is the value the elite gain counter had at the
-        snapshot, and the counter continues from it.
+        snapshot, and the counter continues from it.  ``moves`` is the
+        cumulative move tally at the snapshot, shape
+        ``(4, len(MOVE_COUNTERS))``.  The tally counters continue from it.
+        When it is None, the counters start at zero.
+
+        The driver reads the statistics directly after this call.  That read
+        sets the best log-likelihood the move tally compares against, so a
+        resumed run tallies against the best of the restored archive.
         """
 
     def rng_state(self, handle) -> dict:

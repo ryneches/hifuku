@@ -119,6 +119,37 @@ def test_a_chain_told_as_one_survey_replays_only_because_it_equals_one(
     assert replay_record(survey, run, "gA").matches
 
 
+def _with_tally_changed(framework, record):
+    """``record`` with one tally count changed, and sealed again."""
+    moves = record.moves.copy()
+    moves[-1, 0, 0] += 1
+    forged = dataclasses.replace(record, moves=moves,
+                                 precision=dict(record.precision))
+    seal_record(forged, framework)
+    return forged
+
+
+def test_a_leg_replays_its_landscape_and_tally(synthetic_spec, framework,
+                                              tmp_path):
+    project = _legs(synthetic_spec, framework, tmp_path / "p.h5", 2)
+    for leg in ("leg1", "leg2"):
+        replay = replay_record(project, leg, "gA")
+        assert replay.matches
+        assert replay.differs == ()
+
+
+def test_a_resealed_tally_does_not_replay_and_says_so(synthetic_spec,
+                                                     framework, tmp_path):
+    project = _legs(synthetic_spec, framework, tmp_path / "p.h5", 1)
+    forged = _with_tally_changed(
+        framework, project.run_by_label("leg1").surveys[0])
+    survey, run = _alone(framework, forged)
+    replay = replay_record(survey, run, "gA")
+    assert not replay.matches
+    assert replay.recorded_result == replay.replayed_result
+    assert replay.differs == ("moves",)
+
+
 def test_a_record_that_does_not_match_its_seal_is_not_replayed(
         synthetic_spec, framework, tmp_path):
     project = _legs(synthetic_spec, framework, tmp_path / "p.h5", 1)
@@ -165,8 +196,9 @@ except Exception:                       # pragma: no cover
     _CUDA_OK = False
 
 
-@pytest.mark.skipif(not _CUDA_OK, reason="CUDA required")
-def test_a_device_leg_replays(tmp_path):
+@pytest.fixture(scope="module")
+def device_project(tmp_path_factory):
+    """Two sealed device legs of geneB through the file, and the framework."""
     from pathlib import Path
 
     from hifuku.framework import Framework, FrameworkSpec
@@ -178,7 +210,7 @@ def test_a_device_leg_replays(tmp_path):
     framework = Framework.build(spec)
     params = dict(seed=0, force_full_run=True, logl_margin=50.0, n_walkers=32,
                   walk_steps=8, n_iters=20000)
-    path = tmp_path / "device.h5"
+    path = tmp_path_factory.mktemp("device") / "device.h5"
     for leg in (1, 2):
         survey = Survey.load(path) if path.exists() else None
         batch = Batch(framework=spec, label=f"leg{leg}",
@@ -191,6 +223,27 @@ def test_a_device_leg_replays(tmp_path):
             Survey(framework=framework, runs=[run.finish()]).save(path)
         else:
             survey.append_run(path, run.finish())
-    project = Survey.load(path)
+    return Survey.load(path), framework
+
+
+@pytest.mark.skipif(not _CUDA_OK, reason="CUDA required")
+def test_a_device_leg_replays(device_project):
+    project, _ = device_project
     assert replay_record(project, "leg1", "geneB").matches
     assert replay_record(project, "leg2", "geneB").matches
+
+
+@pytest.mark.skipif(not _CUDA_OK, reason="CUDA required")
+def test_a_device_leg_replays_its_landscape_and_tally(device_project):
+    project, framework = device_project
+    leg = project.run_by_label("leg2").surveys[0]
+    assert leg.moves[1:].sum() > 0
+    replay = replay_record(project, "leg2", "geneB")
+    assert replay.matches
+    assert replay.differs == ()
+    forged = _with_tally_changed(framework,
+                                 project.run_by_label("leg1").surveys[0])
+    survey, run = _alone(framework, forged)
+    replay = replay_record(survey, run, "geneB")
+    assert not replay.matches
+    assert replay.differs == ("moves",)

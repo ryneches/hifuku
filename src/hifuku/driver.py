@@ -62,6 +62,16 @@ class ArchiveResult:
     history: np.ndarray
     #: One landscape row per history row; see :mod:`hifuku.landscape`.
     landscape: np.ndarray = None
+    #: The move tally of each checkpoint, one ``(4, len(MOVE_COUNTERS))``
+    #: int64 block per history row.  Each block is the difference of the
+    #: engine's cumulative counters since the previous row, and the seed row is
+    #: zero.  None when the engine keeps no tally.
+    moves: np.ndarray = None
+    #: The seconds each checkpoint of this call took, one per checkpoint.  On
+    #: a device engine this is device time; on the host it is the elapsed time
+    #: of the chunk.  A resumed call lists its own checkpoints only.  This
+    #: varies between runs, so it is a fact of a record and not its state.
+    checkpoint_seconds: tuple = ()
     converged: bool = False
     halt_iter: int = -1
     params: object = None
@@ -119,6 +129,14 @@ class RunSnapshot:
         The rows the run has written, so a resumed run extends them.
     landscape : np.ndarray
         One landscape row per history row.  See :mod:`hifuku.landscape`.
+    moves : np.ndarray
+        The move tally of each checkpoint, one block per history row.  See
+        :attr:`ArchiveResult.moves`.  A resumed run extends it.
+    moves_total : np.ndarray
+        The engine's cumulative move tally at the snapshot, ``(4,
+        len(MOVE_COUNTERS))`` int64.  A resumed run starts its counters at
+        this value, so its differences are the ones an unbroken run reads.
+        None when the engine keeps no tally.
     params : ArchiveParams
         The shape the run had.  A resumed run is given its own budget, and this
         records what the earlier leg used.
@@ -135,6 +153,10 @@ class RunSnapshot:
     #: One landscape row per history row; see :mod:`hifuku.landscape`.
     landscape: np.ndarray = None
     params: object = None
+    #: The move tally of each checkpoint; see :attr:`ArchiveResult.moves`.
+    moves: np.ndarray = None
+    #: The cumulative move tally at the snapshot.
+    moves_total: np.ndarray = None
 
 
 def windowed_rates(cp_new, cp_gain, elite_range, gate_window, n_filled):
@@ -376,14 +398,15 @@ def run_survey(backend, ctx, params, *, monitor=None, task=None,
         start_state = archive_state(
             resume.archive,
             np.zeros((0, 5)) if resume.history is None else resume.history,
-            resume)
+            resume, landscape=resume.landscape, moves=resume.moves)
         params = _shape_of(resume, params, backend)
         n_restored = resume.archive.n_filled
     handle = backend.prepare(ctx, params, n_restored=n_restored)
     if resume is None:
         backend.seed(handle)
     else:
-        backend.resume(handle, resume.archive, resume.rng, gain=resume.gain)
+        backend.resume(handle, resume.archive, resume.rng, gain=resume.gain,
+                       moves=resume.moves_total)
     backend.sync()
 
     stats = backend.read_stats(handle)
@@ -411,6 +434,8 @@ def run_survey(backend, ctx, params, *, monitor=None, task=None,
         history = [(0, stats.n_keys, stats.best, float("nan"), float("nan"))]
         landscape = [_landscape(backend, handle,
                                 _floor(params, stats.best, n_sites))]
+        moves = (None if stats.moves is None
+                 else [np.zeros_like(stats.moves, dtype=np.int64)])
         cp_new: list[int] = []
         cp_gain: list[float] = []
         total = 0
@@ -422,6 +447,12 @@ def run_survey(backend, ctx, params, *, monitor=None, task=None,
                    else [tuple(row) for row in np.asarray(resume.history)])
         landscape = ([] if resume.landscape is None
                      else [tuple(row) for row in np.asarray(resume.landscape)])
+        if stats.moves is None:
+            moves = None
+        else:
+            moves = ([] if resume.moves is None
+                     else [np.asarray(block, dtype=np.int64)
+                           for block in np.asarray(resume.moves)])
         cp_new = list(resume.cp_new)
         cp_gain = list(resume.cp_gain)
         total = int(resume.variations)
@@ -429,20 +460,48 @@ def run_survey(backend, ctx, params, *, monitor=None, task=None,
     # starts its counter where the snapshot left it, so these differences are
     # the ones an unbroken run reads.
     prev_keys, prev_gain = stats.n_keys, stats.gain
+    # The tally is read the same way: a resumed engine starts its counters at
+    # the snapshot's tally, so these differences are the unbroken run's too.
+    prev_moves = stats.moves
     converged, halt_iter = False, -1
     started = time.perf_counter()
 
+    # A device engine times its own launches, and a checkpoint's seconds are
+    # how far that timer moved.  On the host a chunk runs inside the submit
+    # call, so the call is timed instead.
+    device_work = getattr(backend, "device_work", None)
+    device_seen = 0.0 if device_work is None else device_work.seconds
+    checkpoint_seconds: list[float] = []
+
+    def submit(floor):
+        nonlocal chunk_seconds
+        begun = time.perf_counter()
+        backend.submit_batch(handle, keys, per_checkpoint, floor)
+        chunk_seconds = time.perf_counter() - begun
+
+    chunk_seconds = 0.0
     if keys.size:
-        backend.submit_batch(handle, keys, per_checkpoint, _floor(params, stats.best, n_sites))
+        submit(_floor(params, stats.best, n_sites))
 
         for cp in range(n_checkpoints):
             backend.sync()
             stats = backend.read_stats(handle)
             total += per_checkpoint
 
+            if device_work is None:
+                checkpoint_seconds.append(chunk_seconds)
+            else:
+                seen = device_work.seconds
+                checkpoint_seconds.append(seen - device_seen)
+                device_seen = seen
+
             cp_new.append(stats.n_keys - prev_keys)
             cp_gain.append(stats.gain - prev_gain)
             prev_keys, prev_gain = stats.n_keys, stats.gain
+            if moves is not None:
+                moves.append(np.asarray(stats.moves - prev_moves,
+                                        dtype=np.int64))
+                prev_moves = stats.moves
 
             coverage, precision = windowed_rates(
                 cp_new, cp_gain, stats.elite_range or 1.0, params.gate_window,
@@ -469,8 +528,7 @@ def run_survey(backend, ctx, params, *, monitor=None, task=None,
 
             more = (cp + 1 < n_checkpoints) and not halting and keys.size > 0
             if more:
-                backend.submit_batch(handle, keys, per_checkpoint,
-                                     _floor(params, stats.best, n_sites))
+                submit(_floor(params, stats.best, n_sites))
 
             if bound is not None:
                 bound(Checkpoint(
@@ -494,18 +552,25 @@ def run_survey(backend, ctx, params, *, monitor=None, task=None,
     rows = np.array(history, dtype=np.float64)
     landscape_rows = np.array(landscape, dtype=np.float64).reshape(
         -1, LANDSCAPE_WIDTH)
+    moves_rows = moves_total = None
+    if moves is not None:
+        moves_total = np.array(prev_moves, dtype=np.int64)
+        moves_rows = np.array(moves, dtype=np.int64).reshape(
+            (-1,) + moves_total.shape)
     snapshot = None
     if rng is not None:
         snapshot = RunSnapshot(
             archive=archive, rng=rng, keys=np.asarray(keys),
             variations=total, cp_new=tuple(cp_new), cp_gain=tuple(cp_gain),
             gain=float(prev_gain), history=rows, landscape=landscape_rows,
-            params=params,
+            params=params, moves=moves_rows, moves_total=moves_total,
         )
     return ArchiveResult(
         archive=archive,
         history=rows,
         landscape=landscape_rows,
+        moves=moves_rows,
+        checkpoint_seconds=tuple(checkpoint_seconds),
         converged=converged,
         halt_iter=halt_iter,
         params=params,
