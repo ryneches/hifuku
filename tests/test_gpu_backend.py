@@ -236,6 +236,32 @@ def test_the_move_tally_accounts_for_every_proposal(ctx):
     assert (moves[:, 7] >= 0).all()     # gain is never negative
 
 
+def test_the_move_tally_is_consistent_per_move_under_a_finite_floor(ctx):
+    """Each move row of the tally is consistent with itself.
+
+    The floor is finite and each walker takes several steps, so the
+    below-floor count and the parent_top band both take part.
+    """
+    backend, handle = _seeded_cuda(ctx, walk_steps=4)
+    keys = _keys(backend, handle)
+    floor = backend.read_stats(handle).best - 5.0
+    for _ in range(2):
+        backend.submit_batch(handle, keys, 4 * handle.params.n_walkers,
+                             logl_floor=floor)
+    backend.sync()
+    moves = backend.read_stats(handle).moves
+    # Each step of a walk is one variation, so the count is the one asked for.
+    assert moves[:, 0].sum() == 2 * 4 * handle.params.n_walkers
+    assert moves[:, 2].sum() > 0          # the floor rejected some candidates
+    for row in moves.tolist():
+        proposals, parent_top = row[0], row[8]
+        assert 0 <= parent_top <= proposals
+        assert sum(row[1:7]) == proposals   # one outcome per proposal
+        sum_di2, sum_dj2, sum_didj = row[11], row[12], row[13]
+        assert sum_di2 >= 0 and sum_dj2 >= 0
+        assert sum_didj ** 2 <= sum_di2 * sum_dj2   # Cauchy-Schwarz
+
+
 def test_the_move_tally_repeats_under_the_same_seed(ctx):
     a = _tally_after_batches(ctx, seed=3)
     b = _tally_after_batches(ctx, seed=3)
