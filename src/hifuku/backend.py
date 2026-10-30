@@ -87,7 +87,10 @@ class Stats:
     moves : np.ndarray or None
         Cumulative int64 counters per move type, shape
         ``(4, len(MOVE_COUNTERS))``; see ``constants.MOVE_COUNTERS``.  A
-        backend that does not tally moves leaves this as ``None``.
+        backend that does not tally moves leaves this as ``None``.  The
+        records of such a backend cannot be sealed.  The driver records a
+        landscape, and ``digest.state_digest`` refuses a landscape without
+        a move tally.
     """
 
     n_keys: int

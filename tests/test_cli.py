@@ -72,6 +72,17 @@ def test_halt_replay_skips_a_record_with_too_few_checkpoints(
         in out
 
 
+def test_halt_replay_counts_a_record_with_no_landscape_on_its_own(capsys):
+    from pathlib import Path
+    path = Path(__file__).parent / "data" / "schema11_record.h5"
+
+    main(["halt-replay", str(path)])
+
+    out = capsys.readouterr().out
+    assert (f"{path}: 1 records, 0 scored, 0 with fewer than four "
+            f"checkpoints, 1 with no landscape") in out
+
+
 def test_halt_replay_uses_the_default_grid_when_no_flags_are_given(
         framework, tmp_path, capsys):
     from hifuku.constants import (HALT_REPLAY_ALPHAS, HALT_REPLAY_EPS_SHARES,

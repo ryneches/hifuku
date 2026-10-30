@@ -322,7 +322,13 @@ def _cmd_verify(args):
 
 
 def _cmd_halt_replay(args):
-    """Score a grid of halt settings against every record's stored landscape."""
+    """Score a grid of halt settings against every record's stored landscape.
+
+    This loads the file with ``verify=False``, so it does not check seals,
+    run ids or links.  Use ``hifuku verify`` for that.  The summary counts
+    the records with no landscape (schema 11 or before) apart from the
+    records with fewer than four checkpoints.
+    """
     import itertools
 
     from hifuku.constants import (HALT_REPLAY_ALPHAS, HALT_REPLAY_EPS_SHARES,
@@ -342,8 +348,11 @@ def _cmd_halt_replay(args):
     settings = list(itertools.product(eps_shares, alphas, ratios))
 
     records = survey.records()
-    n_scored = 0
+    n_scored = n_no_landscape = 0
     for run, rec in records:
+        if rec.landscape is None or len(rec.landscape) == 0:
+            n_no_landscape += 1
+            continue
         table = evaluate(rec, settings)
         if table.height == 0:
             continue
@@ -353,8 +362,10 @@ def _cmd_halt_replay(args):
               f"({n_checkpoints} checkpoints, {len(settings)} settings)")
         print(table)
         print()
+    n_short = len(records) - n_scored - n_no_landscape
     print(f"{args.file}: {len(records)} records, {n_scored} scored, "
-          f"{len(records) - n_scored} with fewer than four checkpoints, "
+          f"{n_short} with fewer than four checkpoints, "
+          f"{n_no_landscape} with no landscape, "
           f"{len(settings)} settings")
 
 
@@ -796,7 +807,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_halt = sub.add_parser(
         "halt-replay",
         help="Score a grid of halt settings against every record's stored "
-             "landscape, from its own checkpoints alone.")
+             "landscape, from its own checkpoints alone. The file is read "
+             "without a check of its seals; use 'hifuku verify' for that.")
     p_halt.add_argument("file", help="survey HDF5 written by 'hifuku survey'")
     p_halt.add_argument(
         "--eps", type=float, action="append", default=None, metavar="SHARE",

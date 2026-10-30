@@ -724,6 +724,13 @@ class CudaBackend:
         The elite range is ``best`` less the smallest occupied fitness.  A rising
         relative floor can leave early elites below it, so the smallest elite is
         reduced on the device rather than taken as ``best - floor``.
+
+        ``moves`` is the cumulative move tally.  It differs from the host
+        tally in two cases.  A valid candidate that finds no free pool slot
+        counts as lost, where the host archive places it.  A prune-regraft
+        step that finds no valid prune or graft leaves the tree unchanged.
+        It still writes a candidate and counts as one proposal, where the
+        host makes no proposal.
         """
         dev = handle.archive_dev
         n_keys = occupied_slots(dev)
