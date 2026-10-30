@@ -858,6 +858,120 @@ def halt_replay_stated(
 
 
 @app.cell
+def hypsometric_replay(
+    mo,
+    ncldv_curves,
+    ncldv_genes,
+    ncldv_projects,
+    np,
+    pl,
+    replicate_summary,
+):
+    # Replay of a halt rule conditioned on the hypsometric curve.  For an archive
+    # at v variations, the curve counts the niches above the gate floor whose
+    # elite reaches each log-likelihood.  The band distance eps_hat(v) is the
+    # smallest eps such that the curve at v lies within eps (in log-likelihood)
+    # of the curve at s, the stored segment end nearest v/2, beyond a share alpha
+    # of the niches.  In ranks: with k = floor(alpha N_v), eps_hat is the largest
+    # gain l_v(r) - l_s(r - k) over ranks r > k, and is infinite when the archive
+    # grew by more than k niches.  eps_prime is the slope of log eps_hat against
+    # log v over the last three segment ends.  A survey that halted may halt under
+    # the rule when eps_hat at the halt is at most eps (a share of the gate margin)
+    # and eps_prime is at most s_star.  The grid is fixed in the conjecture.
+    import itertools
+
+    _eps_shares = (0.05, 0.1, 0.2)
+    _alphas = (0.01, 0.03, 0.1)
+    _slopes = (-0.5, 0.0, 0.5, None)
+    _widths = dict(zip(ncldv_genes["Gene"], ncldv_genes["Alignment columns"]))
+
+
+    def _curve(_archive, _margin):
+        _l = np.sort([_e.logL for _e in _archive.elites.values()])[::-1]
+        return _l[_l >= _l[0] - _margin]
+
+
+    def _band(_now, _then, _alpha):
+        _k = int(np.floor(_alpha * len(_now)))
+        if len(_now) - _k > len(_then):
+            return np.inf
+        _gain = _now[_k:] - _then[:len(_now) - _k]
+        return max(float(_gain.max()), 0.0) if len(_gain) else 0.0
+
+
+    _lagging = (replicate_summary(ncldv_curves).filter(pl.col("gene") == "primase")
+                .sort("best_logL").head(6).select("topological", "seed").rows())
+    _surveys = []
+    for _project in ncldv_projects.values():
+        _segments = sorted(_project.runs,
+                           key=lambda _r: int(_r.label.rsplit("L", 1)[1]))
+        _end = _segments[-1].surveys[0]
+        if not _end.converged:
+            continue
+        _margin = _end.params["logl_margin_coeff"] * np.sqrt(_widths[_end.gene])
+        _v = [int(_r.surveys[0].snapshot.variations) for _r in _segments]
+        _curves = [_curve(_r.surveys[0].archive, _margin) for _r in _segments]
+        _band_at = {}
+        for _alpha in _alphas:
+            _points = []
+            for _j in range(len(_segments) - 3, len(_segments)):
+                _i = min(range(_j), key=lambda _i: abs(_v[_i] - _v[_j] / 2))
+                _points.append((_v[_j], _band(_curves[_j], _curves[_i], _alpha)))
+            _eps_end = _points[-1][1]
+            if any(np.isinf(_b) for _v_j, _b in _points):
+                _slope = np.inf
+            else:
+                _x = np.log([_v_j for _v_j, _b in _points])
+                _y = np.log([max(_b, 1e-6) for _v_j, _b in _points])
+                _slope = float(np.polyfit(_x, _y, 1)[0])
+            _band_at[_alpha] = (_eps_end, _slope)
+        _share = round(_end.params["p_move_spr"] + _end.params["p_move_nni"], 3)
+        _surveys.append({
+            "gene": _end.gene, "topological": _share, "seed": _end.seed,
+            "lagging": _end.gene == "primase" and (_share, _end.seed) in _lagging,
+            "margin": _margin, "band": _band_at})
+
+    _settings = []
+    for _f, _alpha, _s in itertools.product(_eps_shares, _alphas, _slopes):
+        _lag_continue, _rest_halt, _rest = 0, 0, 0
+        for _r in _surveys:
+            _eps_hat, _slope = _r["band"][_alpha]
+            _halt = _eps_hat <= _f * _r["margin"] and (_s is None
+                                                        or _slope <= _s)
+            if _r["lagging"]:
+                _lag_continue += not _halt
+            else:
+                _rest += 1
+                _rest_halt += _halt
+        _settings.append({
+            "eps (share of margin)": _f, "alpha": _alpha,
+            "s_star": "none" if _s is None else _s,
+            "lagging continue (of 5)": _lag_continue,
+            "others halt": _rest_halt, "others": _rest,
+            "others halt share": round(_rest_halt / _rest, 2),
+            "passes": bool(_lag_continue == 5 and _rest_halt >= 0.8 * _rest)})
+    hypsometric_replay = pl.DataFrame(_settings)
+    hypsometric_bands = pl.DataFrame([
+        {"gene": _r["gene"], "topological": _r["topological"], "seed": _r["seed"],
+         "lagging": _r["lagging"], "margin": round(_r["margin"], 1),
+         **{f"eps_hat a={_a}": round(_r["band"][_a][0], 1) for _a in _alphas},
+         **{f"eps_prime a={_a}": round(_r["band"][_a][1], 2) for _a in _alphas}}
+        for _r in _surveys])
+    _passing = hypsometric_replay.filter(pl.col("passes"))
+    mo.vstack([
+        mo.md(f"""
+    Of the {hypsometric_replay.height} settings, {_passing.height} pass both
+    clauses: continue for all 5 lagging primase surveys and halt for at least 80%
+    of the other {_settings[0]["others"]} surveys that halted.
+    """),
+        hypsometric_replay,
+        hypsometric_bands.sort("lagging", "gene", "topological", "seed",
+                               descending=[True, False, False, False]),
+    ])
+    return
+
+
+@app.cell
 def primase_founders(mo, ncldv_projects, pl):
     # Test of the founder-lineage account of the lower primase outcomes.  A split
     # is distinctive for a survey when it is in a majority of that survey's elites
