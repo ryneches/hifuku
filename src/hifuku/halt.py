@@ -128,9 +128,11 @@ def _nearest_before(variations: np.ndarray, target: float, limit: int):
     """The index below ``limit`` whose variation count is nearest ``target``.
 
     Only indices strictly below ``limit`` are candidates.  This returns
-    ``None`` when ``limit`` is zero, so that there is no such index.
+    ``None`` when ``limit`` is zero, so that there is no such index.  It also
+    returns ``None`` when ``target`` is below the first variation count.  The
+    rows then do not cover ``target``, and the nearest row can be far from it.
     """
-    if limit <= 0:
+    if limit <= 0 or target < variations[0]:
         return None
     return int(np.argmin(np.abs(variations[:limit] - target)))
 
@@ -159,6 +161,11 @@ def evaluate(record, settings) -> pl.DataFrame:
     ``gain_ratio`` are NaN, and its ``halt`` is ``None``, for every setting.
     This keeps an early checkpoint from pairing with itself, which would
     read as a trivial halt.
+
+    A checkpoint is also undecided when half or a quarter of its variation
+    count is below that of the first landscape row.  This occurs in a
+    record that continues a record with no landscape.  The nearest row is
+    then far from the half or the quarter.
 
     For a checkpoint with both, the checkpoint's margin is its best
     log-likelihood above its floor.  The rule halts when the band distance

@@ -130,6 +130,29 @@ def test_evaluate_aligns_a_shorter_landscape_to_the_last_history_rows():
     assert out.height == 4
 
 
+def test_evaluate_is_undecided_when_a_quarter_falls_before_the_landscape():
+    # A child of a schema-11 parent: the parent made the history rows at 0,
+    # 1000 and 2000 variations, and recorded no landscape for them.
+    variations = np.array([0.0, 1000.0, 2000.0,
+                           3000.0, 4000.0, 5000.0, 8000.0, 16000.0, 32000.0])
+    history = np.zeros((len(variations), 5))
+    history[:, 0] = variations
+    record = _Record(history=history, landscape=_settled_rows(6))
+    out = evaluate(record, [(0.1, 0.1, 1.0)])
+
+    # Checkpoint 3 is at 8000.  Its half, 4000, is recorded, but its quarter,
+    # 2000, falls before the first landscape row at 3000.  It is undecided,
+    # and does not pair with the row at 3000.
+    early = out.filter(out["checkpoint"] == 3)
+    assert early["halt"].to_list() == [None]
+    assert np.isnan(early["band_distance"].to_list()[0])
+    assert np.isnan(early["gain_ratio"].to_list()[0])
+
+    # Checkpoints 4 and 5 find their half and quarter among recorded rows.
+    decided = out.filter(out["checkpoint"].is_in([4, 5]))
+    assert decided["halt"].to_list() == [True, True]
+
+
 # ---- yardstick ----
 
 def test_yardstick_true_when_the_continuation_stays_in_band():
