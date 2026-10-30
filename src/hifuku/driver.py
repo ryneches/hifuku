@@ -12,14 +12,17 @@ The order of the loop carries the design.
     at each checkpoint:
         sync
         read the statistics
+        read the elites
         refresh the key list
         read the map and the trees, if a monitor asked for them
         submit the next chunk          <- the device is busy again
+        build the landscape row
         call the monitor
 
-The next chunk goes to the device before the monitor runs, so host work in the
-monitor overlaps device work and costs no device idle time.  Only the map read
-and the tree read must come first, because the next chunk changes the archive.
+The next chunk goes to the device before the landscape row is built and before
+the monitor runs.  Thus host work overlaps device work and costs no device idle
+time.  Only the reads must come first, because the next chunk changes the
+archive.
 
 One driver means one convergence rule.  Every backend halts on the trailing
 window of ``gate_window`` checkpoints that :func:`windowed_rates` measures, so
@@ -236,16 +239,18 @@ def _floor(params, best, n_sites):
     return float("-inf")
 
 
-def _landscape(backend, handle, floor):
-    """The landscape row at this checkpoint.
+def _elites(backend, handle, floor):
+    """Read what the landscape row of this checkpoint needs.
 
+    Return ``(ij, logl, floor)``, the arguments of :func:`landscape_row`.
     With the gate off, the floor of the record is the lowest occupied
-    log-likelihood, so every elite counts.
+    log-likelihood, so every elite counts.  The arrays are copies, so the
+    driver can build the row after the next chunk starts.
     """
     ij, logl = backend.read_elites(handle)
     if not np.isfinite(floor):
         floor = float(np.min(logl)) if logl.size else 0.0
-    return landscape_row(ij, logl, floor)
+    return ij, logl, floor
 
 
 def _resolve_cell(ctx, params):
@@ -440,8 +445,8 @@ def run_survey(backend, ctx, params, *, monitor=None, task=None,
 
     if resume is None:
         history = [(0, stats.n_keys, stats.best, float("nan"), float("nan"))]
-        landscape = [_landscape(backend, handle,
-                                _floor(params, stats.best, n_sites))]
+        landscape = [landscape_row(*_elites(
+            backend, handle, _floor(params, stats.best, n_sites)))]
         moves = (None if stats.moves is None
                  else [np.zeros_like(stats.moves, dtype=np.int64)])
         cp_new: list[int] = []
@@ -515,8 +520,7 @@ def run_survey(backend, ctx, params, *, monitor=None, task=None,
                 cp_new, cp_gain, stats.elite_range or 1.0, params.gate_window,
                 stats.n_keys)
             history.append((total, stats.n_keys, stats.best, coverage, precision))
-            landscape.append(_landscape(backend, handle,
-                                        _floor(params, stats.best, n_sites)))
+            elites = _elites(backend, handle, _floor(params, stats.best, n_sites))
 
             halting = (params.converge and not params.force_full_run
                        and survey_converged(coverage, precision,
@@ -530,13 +534,17 @@ def run_survey(backend, ctx, params, *, monitor=None, task=None,
                 keys = np.concatenate([keys, fresh]) if keys.size else fresh
                 n_copied = stats.n_keys
 
-            # The next chunk changes the archive, so both reads come first.
+            # The next chunk changes the archive, so every read comes first.
             logL_map = backend.read_map(handle) if bound and bound.wants_map else None
             trees = backend.read_trees(handle) if bound and bound.wants_trees else None
 
             more = (cp + 1 < n_checkpoints) and not halting and keys.size > 0
             if more:
                 submit(_floor(params, stats.best, n_sites))
+
+            # The row is built from the copies read above.  The host does this
+            # work while the device runs the next chunk.
+            landscape.append(landscape_row(*elites))
 
             if bound is not None:
                 bound(Checkpoint(

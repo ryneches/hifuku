@@ -250,6 +250,8 @@ class Backend(Protocol):
         ``ij`` is an int64 array of shape (n, 2) in the coordinates of the
         archive keys; ``logl`` is float64 of shape (n,).  Call after ``sync``.
         The driver builds the landscape record from these at every checkpoint.
+        Both arrays are copies.  The driver uses them after it submits the next
+        chunk, so a later change to the archive must not change them.
         """
 
     def read_trees(self, handle) -> dict:

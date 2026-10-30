@@ -273,6 +273,65 @@ def test_the_landscape_floor_with_no_gate_is_the_lowest_elite():
     assert np.allclose(result.landscape[1:, 0], best)
 
 
+def test_the_landscape_rows_are_the_rows_of_the_elites_read(monkeypatch):
+    """Each row is the row of the elites read at its checkpoint, in order."""
+    from hifuku.landscape import landscape_row
+
+    backend = FakeBackend([(50, 5.0)] * 20)
+    reads = []
+    real_read = backend.read_elites
+
+    def read_elites(handle):
+        ij, logl = real_read(handle)
+        reads.append((ij.copy(), logl.copy()))
+        return ij, logl
+
+    monkeypatch.setattr(backend, "read_elites", read_elites)
+    result = run_survey(backend, ctx=None, params=_params(logl_margin=10.0),
+                        monitor=False)
+    best = result.history[:, 2]
+    expected = [landscape_row(ij, logl, b - 10.0)
+                for (ij, logl), b in zip(reads, best)]
+    assert len(reads) == result.landscape.shape[0]
+    assert np.array_equal(result.landscape, np.array(expected), equal_nan=True)
+
+
+def test_the_landscape_row_is_built_after_the_next_submit(monkeypatch):
+    """The elites are read before the next chunk and summarized during it."""
+    import hifuku.driver as driver
+
+    backend = FakeBackend([(50, 5.0)] * 20)
+    real_row = driver.landscape_row
+
+    def landscape_row(ij, logl, floor):
+        backend.calls.append("row")
+        return real_row(ij, logl, floor)
+
+    def watch(iters):
+        backend.calls.append("monitor")
+
+    monkeypatch.setattr(driver, "landscape_row", landscape_row)
+    run_survey(backend, ctx=None, params=_params(), monitor=watch)
+    calls = backend.calls
+    # Split the calls at each sync.  The first part holds the seed row, and
+    # each later part is one checkpoint.
+    parts, part = [], []
+    for name in calls:
+        if name == "sync":
+            parts.append(part)
+            part = []
+        part.append(name)
+    parts.append(part)
+    checkpoints = parts[2:]
+    assert len(checkpoints) == 10
+    for k, part in enumerate(checkpoints):
+        assert part.count("elites") == 1 and part.count("row") == 1
+        elites, row = part.index("elites"), part.index("row")
+        assert elites < row < part.index("monitor")
+        if k < len(checkpoints) - 1:
+            assert elites < part.index("submit") < row
+
+
 def test_a_resumed_run_extends_the_landscape_of_its_parent():
     first = run_survey(FakeBackend([(50, 5.0)] * 20), ctx=None,
                        params=_params(n_iters=400), monitor=False)
