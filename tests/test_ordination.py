@@ -48,7 +48,7 @@ def _random_trees(n, n_taxa=8, seed=0):
     tree = nj_tree(aln, tt)
     out = [tree]
     while len(out) < n:
-        child = _vary(out[-1], tt, rng, 0.05, 0.2, mix)
+        child, _kind = _vary(out[-1], tt, rng, 0.05, 0.2, mix)
         if child is not None:
             _set_global_leaf_indices(child, tt)
             out.append(child)

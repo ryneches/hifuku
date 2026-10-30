@@ -220,7 +220,7 @@ class EliteArchive:
             return True
         return False
 
-    def place_batch(self, items) -> tuple:
+    def place_batch(self, items, outcomes: bool = False):
         """Merge a batch of candidates and return ``(n_new, gain)``.
 
         ``items`` is a sequence of ``(key, Elite)``.  The method reduces the
@@ -237,23 +237,45 @@ class EliteArchive:
 
         One call with one candidate gives the same result as :meth:`place`, so
         a one-walker run reproduces a sequential run.
+
+        When ``outcomes`` is true, the method returns ``(n_new, gain,
+        outcomes)`` instead.  ``outcomes`` is a list of ``(code, gain)``
+        pairs, one per item of ``items``, in input order.
+
+        - Code 0: the item placed nothing.  Another candidate won its niche
+          in this batch, or the batch winner did not beat the incumbent.
+        - Code 1: the item filled an empty niche.
+        - Code 2: the item improved an incumbent.  ``gain`` holds the
+          improvement.
         """
         winners: dict = {}
-        for key, elite in items:
+        winner_pos: dict = {}
+        for pos, (key, elite) in enumerate(items):
             best = winners.get(key)
             if best is None or elite.logL >= best.logL:
                 winners[key] = elite
+                winner_pos[key] = pos
 
         n_new, gain = 0, 0.0
+        codes = [0] * len(items) if outcomes else None
+        item_gains = [0.0] * len(items) if outcomes else None
         for key, elite in winners.items():
             cur = self.elites.get(key)
             if cur is None:
                 self._store(key, elite)
                 self.keys.append(key)
                 n_new += 1
+                if outcomes:
+                    codes[winner_pos[key]] = 1
             elif elite.logL > cur.logL:
-                gain += elite.logL - cur.logL
+                item_gain = elite.logL - cur.logL
+                gain += item_gain
                 self._store(key, elite)
+                if outcomes:
+                    codes[winner_pos[key]] = 2
+                    item_gains[winner_pos[key]] = item_gain
+        if outcomes:
+            return n_new, gain, list(zip(codes, item_gains))
         return n_new, gain
 
     def _store(self, key, elite: Elite) -> None:
@@ -444,7 +466,13 @@ def locate_tree(tree, taxon_table, triangle, coords="barycentric"):
 
 
 def _vary(tree, taxon_table, rng, sigma_slide, scale_width, thresholds):
-    """Apply one tree move as the variation operator.  Returns a new tree or None.
+    """Apply one tree move as the variation operator.  Returns ``(child, kind)``.
+
+    ``child`` is a new tree.  It is None when the drawn move finds nothing to
+    apply, such as a prune-regraft or an interchange on a tree too small for
+    it.  ``kind`` is the move drawn, 0 prune-regraft, 1 interchange, 2 branch
+    slide, 3 branch scale, in the column order ``gpu_archive.tally_moves``
+    reads on the device.
 
     ``thresholds`` is the running total of the move frequencies, from
     ``ArchiveParams.move_thresholds``, which the device kernel reads as well, so
@@ -455,13 +483,17 @@ def _vary(tree, taxon_table, rng, sigma_slide, scale_width, thresholds):
     u = float(rng.random())
     if u < spr_thresh:
         nt, _ = spr_move(tree, taxon_table, rng)
+        kind = 0
     elif u < nni_thresh:
         nt, _ = nni_move(tree, taxon_table, rng)
+        kind = 1
     elif u < slide_thresh:
         nt, _ = branch_slide_move(tree, taxon_table, rng, sigma=sigma_slide)
+        kind = 2
     else:
         nt, _ = branch_scale_move(tree, taxon_table, rng, width=scale_width)
-    return nt
+        kind = 3
+    return nt, kind
 
 
 def run_archive(

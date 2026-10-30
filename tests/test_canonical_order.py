@@ -141,7 +141,7 @@ class TestNodeNumberingSurvivesBeingWrittenDown:
         rng = np.random.default_rng(0)
         mix = ArchiveParams().move_thresholds
         for _ in range(moves):
-            child = _vary(tree, tt, rng, 0.05, 0.2, mix)
+            child, _kind = _vary(tree, tt, rng, 0.05, 0.2, mix)
             if child is not None:
                 _set_global_leaf_indices(child, tt)
                 tree = child

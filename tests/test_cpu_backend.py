@@ -19,6 +19,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import numpy as np
 import pytest
 
 from hifuku.alignment import load_alignment
@@ -271,5 +272,45 @@ def test_a_pass_draws_one_parent_per_walker(ctx):
     backend.submit_batch(handle, backend.read_keys(handle, 0), 12,
                          float("-inf"))
     assert [len(batch) for batch in seen] == [4, 4, 4]
+
+
+# ---- the move tally ---------------------------------------------------------
+#
+# ``CpuBackend.read_stats(handle).moves`` must carry the same shape and the
+# same meaning as the device's tally; see ``gpu_archive.tally_moves`` and
+# ``test_gpu_backend.test_the_move_tally_accounts_for_every_proposal``.  The
+# host's ``off_chart`` column is excluded here: the host archive has no chart
+# boundary, so that column stays zero on this engine and is not comparable to
+# the device's.
+
+def test_the_host_tally_accounts_for_every_proposal(ctx):
+    backend, handle = _seeded_cpu(ctx)
+    backend.submit_batch(handle, None, 2 * handle.params.n_walkers, -np.inf)
+    moves = backend.read_stats(handle).moves
+    assert moves[:, 0].sum() == 2 * handle.params.n_walkers * handle.params.walk_steps
+    assert moves[:, 1:7].sum() == moves[:, 0].sum()
+
+
+def test_the_host_never_flags_a_proposal_off_chart(ctx):
+    backend, handle = _seeded_cpu(ctx)
+    backend.submit_batch(handle, None, 20 * handle.params.n_walkers, -np.inf)
+    moves = backend.read_stats(handle).moves
+    assert moves[:, 1].sum() == 0
+
+
+def test_the_host_tally_gain_is_never_negative(ctx):
+    backend, handle = _seeded_cpu(ctx)
+    backend.submit_batch(handle, None, 20 * handle.params.n_walkers, -np.inf)
+    moves = backend.read_stats(handle).moves
+    assert (moves[:, 7] >= 0).all()
+
+
+def test_the_host_tally_repeats_under_the_same_seed(ctx):
+    def tally():
+        backend, handle = _seeded_cpu(ctx)
+        backend.submit_batch(handle, None, 20 * handle.params.n_walkers, -np.inf)
+        return backend.read_stats(handle).moves
+
+    assert np.array_equal(tally(), tally())
 
 
