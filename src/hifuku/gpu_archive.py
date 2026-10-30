@@ -18,11 +18,13 @@ packed winner-take-all reduction is exercised in tests/test_gpu_archive.py.
 """
 from __future__ import annotations
 
+import math
+
 import numpy as np
 import numba.cuda.libdevice as _ld
-from numba import config, cuda, float32, float64, int32, uint32, uint64
+from numba import config, cuda, float32, float64, int32, int64, uint32, uint64
 
-from hifuku.constants import _N_THREADS
+from hifuku.constants import _N_THREADS, GAIN_FIXED_BITS, MOVE_COUNTERS
 
 # Numba warns at every launch of fewer than 128 blocks, on the reasoning that a
 # small grid is usually a beginner's mistake.  Here it is not.  The launches in
@@ -41,6 +43,11 @@ EMPTY_FITNESS = np.float32(-1.0e30)
 # The incumbent's slot in the packed reduction, larger than any candidate index.
 _SENTINEL_SLOT = uint32(0xFFFFFFFF)
 _THREADS = _N_THREADS
+# One log-likelihood unit in the fixed-point gain of the move tally.
+_GAIN_SCALE = float(2.0 ** GAIN_FIXED_BITS)
+# The move types the walk kernel draws: prune-regraft, interchange, branch
+# slide and branch scale, in that order.
+N_MOVE_TYPES = 4
 
 
 def _grid(n: int) -> int:
@@ -178,6 +185,7 @@ def _reduce_winners(cand_slot, cand_fit, slot_best):
 def _write_winners(
     cand_slot, cand_fit, cand_state, cand_z, slot_best,
     fitness, pool_state, pool_z, stat_gain, stat_best,
+    cand_outcome, cand_gain,
 ):
     """The winning candidate for each slot writes its fitness, state and residual.
 
@@ -187,11 +195,19 @@ def _write_winners(
     maximum fitness in ``stat_best``, so the host reads survey statistics as
     scalars without copying the fitness array.
 
+    Every candidate also writes its outcome for the move tally.
+    ``cand_outcome`` is 0 when the candidate placed nothing, 1 when it filled
+    an empty slot and 2 when it improved an elite.  ``cand_gain`` holds the
+    improvement in units of ``2**-GAIN_FIXED_BITS`` log-likelihood, rounded
+    half up, and 0 for every other outcome.
+
     The occupied niches are not appended here.  A slot carries the cell it was
     claimed for, so the list of them is ``niche_of_slot`` up to the slot count.
     """
     i = cuda.grid(1)
     if i < cand_slot.size:
+        cand_outcome[i] = int32(0)
+        cand_gain[i] = int64(0)
         s = cand_slot[i]
         if s >= 0 and uint32(slot_best[s] & uint64(0xFFFFFFFF)) == uint32(i):
             was_empty = fitness[s] < float32(-1.0e29)
@@ -203,7 +219,56 @@ def _write_winners(
                 pool_state[s, c] = cand_state[i, c]
             if not was_empty:
                 cuda.atomic.add(stat_gain, 0, float64(cf) - float64(old))
+                cand_outcome[i] = int32(2)
+                x = (float64(cf) - float64(old)) * _GAIN_SCALE
+                cand_gain[i] = int64(math.floor(x + 0.5))
+            else:
+                cand_outcome[i] = int32(1)
             cuda.atomic.max(stat_best, 0, float64(cf))
+
+
+@cuda.jit
+def tally_moves(cand_move, cand_flag, cand_outcome, cand_gain,
+                cand_parent_fit, cand_niche, parent_niche, walk_steps,
+                n_side, best, top_band, stat_moves):
+    """Add each candidate's outcome to the counters of its move type.
+
+    ``parent_niche[m]`` is the niche of walker ``m``'s parent; candidate ``i``
+    belongs to walker ``i // walk_steps``.  Every counter is an int64 atomic
+    add, so the sums repeat exactly in any thread order.  The columns follow
+    ``constants.MOVE_COUNTERS``.
+    """
+    i = cuda.grid(1)
+    if i >= cand_move.size:
+        return
+    k = cand_move[i]
+    flag = cand_flag[i]
+    cuda.atomic.add(stat_moves, (k, 0), int64(1))
+    if flag == 1:
+        cuda.atomic.add(stat_moves, (k, 1), int64(1))
+    elif flag == 2:
+        cuda.atomic.add(stat_moves, (k, 2), int64(1))
+    elif flag == 3:
+        cuda.atomic.add(stat_moves, (k, 3), int64(1))
+    else:
+        out = cand_outcome[i]
+        if out == 1:
+            cuda.atomic.add(stat_moves, (k, 4), int64(1))
+        elif out == 2:
+            cuda.atomic.add(stat_moves, (k, 5), int64(1))
+            cuda.atomic.add(stat_moves, (k, 7), cand_gain[i])
+        else:
+            cuda.atomic.add(stat_moves, (k, 6), int64(1))
+        p = parent_niche[i // walk_steps]
+        di = int64(cand_niche[i] // n_side) - int64(p // n_side)
+        dj = int64(cand_niche[i] % n_side) - int64(p % n_side)
+        cuda.atomic.add(stat_moves, (k, 9), di)
+        cuda.atomic.add(stat_moves, (k, 10), dj)
+        cuda.atomic.add(stat_moves, (k, 11), di * di)
+        cuda.atomic.add(stat_moves, (k, 12), dj * dj)
+        cuda.atomic.add(stat_moves, (k, 13), di * dj)
+    if cand_parent_fit[i] >= best - top_band:
+        cuda.atomic.add(stat_moves, (k, 8), int64(1))
 
 
 def new_device_archive(n_niche: int, capacity: int, state_dim: int):
@@ -242,11 +307,15 @@ def new_device_archive(n_niche: int, capacity: int, state_dim: int):
     dropped = cuda.to_device(np.zeros(1, dtype=np.int32))
     stat_gain = cuda.to_device(np.zeros(1, dtype=np.float64))
     stat_best = cuda.to_device(np.full(1, -1.0e30, dtype=np.float64))
+    # The move tally: one row per move type, one column per counter.
+    stat_moves = cuda.to_device(
+        np.zeros((N_MOVE_TYPES, len(MOVE_COUNTERS)), dtype=np.int64))
     return {"slot": slot, "fitness": fitness, "state": state, "niche": niche,
             "z": z,
             "slot_best": slot_best, "n_slots": n_slots, "dropped": dropped,
             "capacity": int(capacity),
-            "stat_gain": stat_gain, "stat_best": stat_best}
+            "stat_gain": stat_gain, "stat_best": stat_best,
+            "stat_moves": stat_moves}
 
 
 def occupied_slots(archive: dict) -> int:
@@ -271,7 +340,8 @@ def saturated(archive: dict) -> int:
 
 
 def place_candidates(archive: dict, cand_niche, cand_fit, cand_state, cand_z,
-                     cand_slot, sink: int = -1) -> None:
+                     cand_slot, sink: int = -1, cand_outcome=None,
+                     cand_gain=None) -> None:
     """Merge a batch of candidates into the device archive in place.
 
     Four launches.  The first gives a slot to each cell the batch reaches for
@@ -298,9 +368,19 @@ def place_candidates(archive: dict, cand_niche, cand_fit, cand_state, cand_z,
     sink : int
         The cell that collects candidates outside the allocation.  These are
         never stored and never claim a slot.
+    cand_outcome : device int32 (n_cand,), optional
+        Receives the placement outcome of each candidate for the move tally;
+        see ``_write_winners``.  When omitted, a scratch array takes it.
+    cand_gain : device int64 (n_cand,), optional
+        Receives the fixed-point gain of each candidate for the move tally.
+        When omitted, a scratch array takes it.
     """
     n_cand = cand_niche.size
     blocks = _grid(n_cand)
+    if cand_outcome is None:
+        cand_outcome = cuda.device_array(n_cand, dtype=np.int32)
+    if cand_gain is None:
+        cand_gain = cuda.device_array(n_cand, dtype=np.int64)
 
     _claim_slots[blocks, _THREADS](
         cand_niche, cand_fit, archive["slot"], archive["niche"],
@@ -316,6 +396,7 @@ def place_candidates(archive: dict, cand_niche, cand_fit, cand_state, cand_z,
         cand_slot, cand_fit, cand_state, cand_z, archive["slot_best"],
         archive["fitness"], archive["state"], archive["z"],
         archive["stat_gain"], archive["stat_best"],
+        cand_outcome, cand_gain,
     )
 
 

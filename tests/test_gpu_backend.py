@@ -184,10 +184,10 @@ def test_preparing_an_unsized_run_is_refused(ctx):
 # monitor would pay it at every checkpoint.
 
 
-def _seeded_cuda(ctx):
+def _seeded_cuda(ctx, **kw):
     """Build, fit, prepare and seed a device backend for one short survey."""
     backend = _backend()
-    params = backend.fit(ctx, _params())
+    params = backend.fit(ctx, _params(**kw))
     handle = backend.prepare(ctx, params)
     backend.seed(handle)
     backend.sync()
@@ -201,6 +201,45 @@ def test_read_elites_matches_finalize(ctx):
     keys = sorted(archive.keys)
     assert [tuple(x) for x in ij] == keys
     assert np.allclose(logl, [archive.elites[k].logL for k in keys])
+
+
+# ---- the move tally ----------------------------------------------------------
+
+def _keys(backend, handle):
+    """The niche keys the driver would draw parents from after the seed."""
+    keys = backend.read_keys(handle, 0)
+    backend.read_stats(handle)
+    return keys
+
+
+def _tally_after_batches(ctx, seed):
+    """Seed a backend, submit two batches and return its move tally."""
+    backend, handle = _seeded_cuda(ctx, seed=seed)
+    keys = _keys(backend, handle)
+    for _ in range(2):
+        backend.submit_batch(handle, keys, 4 * handle.params.n_walkers,
+                             logl_floor=-np.inf)
+    backend.sync()
+    return backend.read_stats(handle).moves
+
+
+def test_the_move_tally_accounts_for_every_proposal(ctx):
+    backend, handle = _seeded_cuda(ctx)
+    backend.submit_batch(handle, _keys(backend, handle),
+                         4 * handle.params.n_walkers, logl_floor=-np.inf)
+    backend.sync()
+    moves = backend.read_stats(handle).moves
+    total = moves[:, 0].sum()
+    assert total == 4 * handle.params.n_walkers * handle.params.walk_steps
+    outcomes = moves[:, 1:7].sum()
+    assert outcomes == total            # each proposal has exactly one outcome
+    assert (moves[:, 7] >= 0).all()     # gain is never negative
+
+
+def test_the_move_tally_repeats_under_the_same_seed(ctx):
+    a = _tally_after_batches(ctx, seed=3)
+    b = _tally_after_batches(ctx, seed=3)
+    assert np.array_equal(a, b)
 
 
 class _RecordingState:

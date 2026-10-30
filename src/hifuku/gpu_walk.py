@@ -440,7 +440,7 @@ def _compile_kernels(n_states: int):
 
     @cuda.jit(max_registers=_WALK_MAX_REGISTERS)
     def walk_kernel(
-        assign_key, archive_state,
+        assign_key, archive_state, archive_fitness,
         parent, left_child, right_child, edge_len,
         node_order, node_order_pos, subtree_leaf_cnt,
         rng_state,
@@ -456,6 +456,7 @@ def _compile_kernels(n_states: int):
         C1_ref, C2_ref, C3_ref,
         metric_w,
         out_niche, out_fit, out_z, out_state,
+        out_move, out_flag, out_parent_fit,
         K, n_leaves, n_nodes, n_internal, n_patterns,
         n_ref1, n_ref2, n_ref3, n_shared1, n_shared2, n_shared3,
         sigma_slide, scale_width,
@@ -467,6 +468,11 @@ def _compile_kernels(n_states: int):
         blockIdx.x = worker m; threadIdx.x = pattern thread ti.  Block width must
         equal _CUDA_BLOCK_SIZE.  Each step applies one move, evaluates the tree,
         and writes it to the candidate buffer at row ``m*K + step``.
+
+        Each candidate row also records the move type, a validity flag and the
+        fitness of the walk's parent.  The move tally reads these three fields.
+        The flag is 0 for a valid candidate, 1 off chart, 2 below the floor and
+        3 for a non-finite log-likelihood.
         """
         m = numba.int32(cuda.blockIdx.x)
         ti = numba.int32(cuda.threadIdx.x)
@@ -520,6 +526,12 @@ def _compile_kernels(n_states: int):
         )
         cuda.syncthreads()
 
+        # The parent's fitness as the pool holds it before this pass places
+        # anything, and the move type of the current step.  Thread 0 alone
+        # chooses the move and writes the candidate fields.
+        parent_fit = archive_fitness[assign_key[m]]
+        move_kind = numba.int32(0)
+
         for step in range(K):
             if ti == 0:
                 sn_changed[0] = numba.int32(_N_CHANGED_EDGES)
@@ -528,6 +540,7 @@ def _compile_kernels(n_states: int):
                 u_move = _uniform_float(rng_state, m)
 
                 if u_move < numba.float32(spr_thresh):
+                    move_kind = numba.int32(0)
                     u_prune = _uniform_float(rng_state, m)
                     u_graft = _uniform_float(rng_state, m)
                     # Select among the valid prunes and then among the graft
@@ -559,6 +572,7 @@ def _compile_kernels(n_states: int):
                         # The graft rewrote three edges and reported them, so
                         # only their matrices are stale.
                 elif u_move < numba.float32(nni_thresh):
+                    move_kind = numba.int32(1)
                     u_idx = _uniform_float(rng_state, m)
                     n_non_root = numba.int32(n_internal) - numba.int32(1)
                     u_node = numba.int32(n_leaves) + numba.int32(
@@ -576,6 +590,7 @@ def _compile_kernels(n_states: int):
                     )
                     # NNI leaves all edge lengths fixed, so P_mat stays valid.
                 elif u_move < numba.float32(slide_thresh):
+                    move_kind = numba.int32(2)
                     u_idx = _uniform_float(rng_state, m)
                     n_non_root = numba.int32(n_nodes) - numba.int32(1)
                     slide_k = numba.int32(numba.float32(n_non_root) * u_idx)
@@ -587,6 +602,7 @@ def _compile_kernels(n_states: int):
                     # The slide moved one edge, so one matrix is stale.
                     schanged[0] = slide_k
                 else:
+                    move_kind = numba.int32(3)
                     u_sc = _uniform_float(rng_state, m)
                     U_sc = (numba.float64(u_sc) - numba.float64(0.5)) * numba.float64(scale_width)
                     c_scale = math.exp(U_sc)
@@ -741,6 +757,16 @@ def _compile_kernels(n_states: int):
                     out_fit[cand] = numba.float32(empty_fit)
                 else:
                     out_fit[cand] = numba.float32(sh[0])
+                out_move[cand] = move_kind
+                out_parent_fit[cand] = parent_fit
+                if niche == numba.int32(sink_niche):
+                    out_flag[cand] = numba.int32(1)          # off chart
+                elif not math.isfinite(sh[0]):
+                    out_flag[cand] = numba.int32(3)          # non-finite
+                elif sh[0] < logl_floor:
+                    out_flag[cand] = numba.int32(2)          # below floor
+                else:
+                    out_flag[cand] = numba.int32(0)          # valid
             _write_flat(
                 ti, n_threads, cand, m, out_state,
                 parent, left_child, right_child, edge_len, canon_of,

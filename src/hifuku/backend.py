@@ -84,12 +84,17 @@ class Stats:
         ``best`` minus the smallest occupied log-likelihood.  This normalizes
         the precision rate.  Only the backend can measure it cheaply, because on
         a device it is a reduction over the fitness array.
+    moves : np.ndarray or None
+        Cumulative int64 counters per move type, shape
+        ``(4, len(MOVE_COUNTERS))``; see ``constants.MOVE_COUNTERS``.  A
+        backend that does not tally moves leaves this as ``None``.
     """
 
     n_keys: int
     gain: float
     best: float
     elite_range: float
+    moves: np.ndarray = None
 
 
 @dataclass(frozen=True)

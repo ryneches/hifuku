@@ -11,7 +11,8 @@ the default stream and returns, which lets the driver hand the next chunk to the
 device before it calls the monitor.
 
 The archive statistics are device scalars.  ``read_stats`` copies four small
-values, so a checkpoint costs one synchronize and a few bytes.
+values and the move tally, so a checkpoint costs one synchronize and a few
+hundred bytes.
 """
 from __future__ import annotations
 
@@ -38,6 +39,7 @@ from hifuku.constants import (
     _N_THREADS as _CUDA_BLOCK_SIZE,
     ARCHIVE_WALK_K,
     ARCHIVE_WALK_M,
+    PARENT_TIER_TOP,
 )
 from hifuku.gpu_archive import (
     min_occupied_fitness,
@@ -45,6 +47,7 @@ from hifuku.gpu_archive import (
     occupied_slots,
     place_candidates,
     saturated,
+    tally_moves,
 )
 from hifuku.metric.branch_score import require_measurable_anchors
 from hifuku.params import AUTO, GpuParams
@@ -117,6 +120,10 @@ class CudaHandle:
     #: turns the niches it drew back into slots for the kernel.
     known_niche: Any = field(default_factory=lambda: np.empty(0, dtype=np.int32))
     known_slot: Any = field(default_factory=lambda: np.empty(0, dtype=np.int32))
+    #: The best log-likelihood at the last ``read_stats``.  The move tally
+    #: measures each parent against it.  The driver reads the statistics after
+    #: the seed and before every submit, so it is current at each draw.
+    last_best: float = float("-inf")
 
 
 #: Slots one readback copies at a time.  Large enough that the per-transfer
@@ -422,6 +429,14 @@ class CudaBackend:
             "state": cuda.device_array((n_cand, sdim), dtype=np.float32),
             # Where placement resolves each candidate's cell to a pool slot.
             "slot": cuda.device_array(n_cand, dtype=np.int32),
+            # The fields the move tally reads.  The walk writes the move type,
+            # the validity flag and the parent fitness; placement writes the
+            # outcome and the fixed-point gain.
+            "move": cuda.device_array(n_cand, dtype=np.int32),
+            "flag": cuda.device_array(n_cand, dtype=np.int32),
+            "parent_fit": cuda.device_array(n_cand, dtype=np.float32),
+            "outcome": cuda.device_array(n_cand, dtype=np.int32),
+            "gain": cuda.device_array(n_cand, dtype=np.int64),
         }
 
         # The grid says which cells are occupied and costs four bytes a cell.
@@ -449,6 +464,7 @@ class CudaBackend:
             canon=list(canon), canon_seeds=canon_seeds,
             anchors=(r1, r2, r3), grid=grid,
             rng=np.random.default_rng(params.seed), candidates=candidates,
+            last_best=float("-inf"),
         )
 
     def seed(self, handle: CudaHandle) -> None:
@@ -617,6 +633,17 @@ class CudaBackend:
         slots = handle.known_slot[
             np.searchsorted(handle.known_niche, assigns)]
         d_assigns = cuda.to_device(np.ascontiguousarray(slots, dtype=np.int32))
+        # The parent niche of each walker, which the move tally measures each
+        # step's displacement from.
+        d_parent_niche = cuda.to_device(
+            np.ascontiguousarray(assigns, dtype=np.int32))
+        # A parent within this band below the best counts as near the summit.
+        # With the gate off every parent counts, so the counter reads as not
+        # measured.
+        if np.isfinite(logl_floor):
+            top_band = PARENT_TIER_TOP * (handle.last_best - logl_floor)
+        else:
+            top_band = np.inf
 
         ct = handle.chains
         da = handle.device_arrays
@@ -631,6 +658,7 @@ class CudaBackend:
             for bi in range(passes):
                 handle.walk_kernel[M, _CUDA_BLOCK_SIZE](
                     d_assigns[bi], handle.archive_dev["state"],
+                    handle.archive_dev["fitness"],
                     ct.parent, ct.left_child, ct.right_child, ct.edge_len,
                     ct.node_order, ct.node_order_pos, ct.subtree_leaf_cnt,
                     ct.rng_state,
@@ -647,6 +675,7 @@ class CudaBackend:
                     np.float64(ct.C1), np.float64(ct.C2), np.float64(ct.C3),
                     da["metric_w"],
                     cand["niche"], cand["fit"], cand["z"], cand["state"],
+                    cand["move"], cand["flag"], cand["parent_fit"],
                     np.int32(K), np.int32(ct.n_leaves), np.int32(ct.n_nodes),
                     np.int32(ct.n_internal), np.int32(ct.n_patterns),
                     np.int32(ct.n_ref1), np.int32(ct.n_ref2),
@@ -663,7 +692,17 @@ class CudaBackend:
                 )
                 place_candidates(handle.archive_dev, cand["niche"],
                                  cand["fit"], cand["state"], cand["z"],
-                                 cand["slot"], sink)
+                                 cand["slot"], sink,
+                                 cand_outcome=cand["outcome"],
+                                 cand_gain=cand["gain"])
+                n_cand = cand["move"].size
+                tally_moves[(n_cand + _CUDA_BLOCK_SIZE - 1)
+                            // _CUDA_BLOCK_SIZE, _CUDA_BLOCK_SIZE](
+                    cand["move"], cand["flag"], cand["outcome"], cand["gain"],
+                    cand["parent_fit"], cand["niche"], d_parent_niche[bi],
+                    np.int32(K), np.int32(n_side),
+                    np.float64(handle.last_best), np.float64(top_band),
+                    handle.archive_dev["stat_moves"])
 
     def sync(self) -> None:
         """Wait for the queued passes to finish."""
@@ -682,11 +721,15 @@ class CudaBackend:
         n_keys = occupied_slots(dev)
         gain = float(dev["stat_gain"].copy_to_host()[0])
         best = float(dev["stat_best"].copy_to_host()[0])
+        moves = dev["stat_moves"].copy_to_host()
         if n_keys == 0:
-            return Stats(n_keys=0, gain=gain, best=float("-inf"), elite_range=0.0)
+            handle.last_best = float("-inf")
+            return Stats(n_keys=0, gain=gain, best=float("-inf"),
+                         elite_range=0.0, moves=moves)
+        handle.last_best = best
         elite_range = best - min_occupied_fitness(handle.archive_dev)
         return Stats(n_keys=n_keys, gain=gain, best=best,
-                     elite_range=max(elite_range, 0.0))
+                     elite_range=max(elite_range, 0.0), moves=moves)
 
     def read_keys(self, handle: CudaHandle, since: int) -> np.ndarray:
         """Copy the niche keys appended at or after ``since``, in niche order.
