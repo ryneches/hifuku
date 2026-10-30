@@ -97,6 +97,29 @@ def test_evaluate_does_not_halt_while_the_archive_keeps_growing():
     assert last["halt"].to_list() == [False]
 
 
+def test_evaluate_is_undecided_without_a_strictly_earlier_half_and_quarter():
+    variations = np.array([100.0, 200.0, 400.0, 800.0])
+    history = np.zeros((4, 5))
+    history[:, 0] = variations
+    record = _Record(history=history, landscape=_settled_rows(4))
+    out = evaluate(record, [(0.1, 0.1, 1.0)])
+
+    # Checkpoint 0 has no strictly earlier row at all, and checkpoint 1's
+    # only earlier row (checkpoint 0) leaves no row earlier still for the
+    # quarter. Both are undecided rather than compared against themselves.
+    early = out.filter(out["checkpoint"].is_in([0, 1]))
+    assert early["halt"].to_list() == [None, None]
+    assert all(np.isnan(x) for x in early["band_distance"].to_list())
+    assert all(np.isnan(x) for x in early["gain_ratio"].to_list())
+
+    # Checkpoint 2 is the first with a distinct, strictly earlier half
+    # (checkpoint 1) and quarter (checkpoint 0), so it is decided.
+    decided = out.filter(out["checkpoint"] == 2)
+    assert decided["halt"].to_list() == [True]
+    assert np.isfinite(decided["band_distance"].to_list()[0])
+    assert np.isfinite(decided["gain_ratio"].to_list()[0])
+
+
 def test_evaluate_aligns_a_shorter_landscape_to_the_last_history_rows():
     variations = np.array([0.0, 50.0, 100.0, 200.0, 400.0, 800.0])
     history = np.zeros((6, 5))

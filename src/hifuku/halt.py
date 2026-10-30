@@ -124,6 +124,17 @@ def _nearest(variations: np.ndarray, target: float) -> int:
     return int(np.argmin(np.abs(variations - target)))
 
 
+def _nearest_before(variations: np.ndarray, target: float, limit: int):
+    """The index below ``limit`` whose variation count is nearest ``target``.
+
+    Only indices strictly below ``limit`` are candidates.  This returns
+    ``None`` when ``limit`` is zero, so that there is no such index.
+    """
+    if limit <= 0:
+        return None
+    return int(np.argmin(np.abs(variations[:limit] - target)))
+
+
 #: Columns of the table :func:`evaluate` returns.
 _EVALUATE_SCHEMA = {
     "checkpoint": pl.Int64, "variations": pl.Float64, "margin": pl.Float64,
@@ -140,11 +151,19 @@ def evaluate(record, settings) -> pl.DataFrame:
     at a quarter.  A record with fewer than four checkpoints gives an empty
     table.
 
-    For each checkpoint and each setting, this finds the aligned checkpoint
-    nearest half its variation count, and the one nearest a quarter.  The
-    checkpoint's margin is its best log-likelihood above its floor.  The
-    rule halts when the band distance from the half checkpoint is at most
-    ``eps_share`` of that margin, and the gain ratio is at most ``r_star``.
+    For each checkpoint, the half checkpoint is the one, among those
+    strictly earlier, nearest half its variation count.  The quarter
+    checkpoint is the one, among those strictly earlier than the half
+    checkpoint, nearest a quarter of the variation count.  A checkpoint
+    without such a half or quarter is undecided.  Its ``band_distance`` and
+    ``gain_ratio`` are NaN, and its ``halt`` is ``None``, for every setting.
+    This keeps an early checkpoint from pairing with itself, which would
+    read as a trivial halt.
+
+    For a checkpoint with both, the checkpoint's margin is its best
+    log-likelihood above its floor.  The rule halts when the band distance
+    from the half checkpoint is at most ``eps_share`` of that margin.  The
+    gain ratio must also be at most ``r_star``.
     """
     history, landscape = _aligned(record)
     n = len(landscape)
@@ -154,16 +173,18 @@ def evaluate(record, settings) -> pl.DataFrame:
     rows = []
     for i in range(n):
         v = variations[i]
-        h = _nearest(variations, v / 2.0)
-        q = _nearest(variations, v / 4.0)
+        h = _nearest_before(variations, v / 2.0, i)
+        q = _nearest_before(variations, v / 4.0, h) if h is not None else None
         margin = landscape[i][1] - landscape[i][0]
         for eps_share, alpha, r_star in settings:
-            bd = band_distance(landscape[i], landscape[h], alpha)
-            gr = gain_ratio(landscape, i, h, q)
-            halt = bool(bd <= eps_share * margin and gr <= r_star)
+            if h is None or q is None:
+                bd, gr, halt = float("nan"), float("nan"), None
+            else:
+                bd = band_distance(landscape[i], landscape[h], alpha)
+                gr = gain_ratio(landscape, i, h, q)
+                halt = bool(bd <= eps_share * margin and gr <= r_star)
             rows.append((i, float(v), float(margin), float(eps_share),
-                        float(alpha), float(r_star), float(bd),
-                        float(gr), halt))
+                        float(alpha), float(r_star), bd, gr, halt))
     return pl.DataFrame(rows, orient="row", schema=_EVALUATE_SCHEMA)
 
 
