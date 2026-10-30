@@ -787,15 +787,17 @@ class CudaBackend:
         """``(slots, niches, fitness)`` for the niches that hold an elite.
 
         Read from the pool, so the cost follows what the survey found and not
-        the resolution it was run at.
+        the resolution it was run at.  The device arrays are sliced before the
+        copy, so only the occupied slots move to the host.  The driver calls
+        this at every checkpoint while the device is idle.
         """
         dev = handle.archive_dev
         n_slots = occupied_slots(dev)
         if n_slots == 0:
             empty = np.empty(0, dtype=np.int32)
             return empty, empty, np.empty(0, dtype=np.float32)
-        niches = dev["niche"].copy_to_host()[:n_slots]
-        fits = dev["fitness"].copy_to_host()[:n_slots]
+        niches = dev["niche"][:n_slots].copy_to_host()
+        fits = dev["fitness"][:n_slots].copy_to_host()
         live = fits > _OCCUPIED
         return (np.nonzero(live)[0].astype(np.int32), niches[live], fits[live])
 

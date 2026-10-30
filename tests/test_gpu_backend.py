@@ -203,6 +203,73 @@ def test_read_elites_matches_finalize(ctx):
     assert np.allclose(logl, [archive.elites[k].logL for k in keys])
 
 
+class _CopySpy:
+    """A device array that records the element count of each host copy."""
+
+    def __init__(self, array, sizes):
+        self._array, self._sizes = array, sizes
+
+    def __getitem__(self, key):
+        return _CopySpy(self._array[key], self._sizes)
+
+    def copy_to_host(self):
+        self._sizes.append(self._array.size)
+        return self._array.copy_to_host()
+
+
+def _searched_cuda(ctx):
+    """A device backend after the seed and two batches of variation."""
+    backend, handle = _seeded_cuda(ctx)
+    keys = _keys(backend, handle)
+    for _ in range(2):
+        backend.submit_batch(handle, keys, 4 * handle.params.n_walkers,
+                             logl_floor=-np.inf)
+    backend.sync()
+    return backend, handle
+
+
+def test_the_occupied_read_copies_only_the_occupied_slots(ctx):
+    """A checkpoint read moves the slots that hold an elite, not the pool."""
+    from hifuku.gpu_archive import occupied_slots
+    backend, handle = _searched_cuda(ctx)
+    dev = handle.archive_dev
+    n_slots = occupied_slots(dev)
+    assert 0 < n_slots < dev["capacity"]
+    sizes = []
+    saved = {name: dev[name] for name in ("niche", "fitness")}
+    try:
+        for name in saved:
+            dev[name] = _CopySpy(saved[name], sizes)
+        backend._occupied(handle)
+    finally:
+        dev.update(saved)
+    assert sizes == [n_slots, n_slots]
+    backend.finalize(handle)
+
+
+def test_the_occupied_read_equals_a_read_of_the_whole_pool(ctx):
+    """The slots, niches and fitness are those of a copy of the whole pool."""
+    from hifuku.gpu_archive import occupied_slots
+    from hifuku.gpu_backend import _OCCUPIED
+    backend, handle = _searched_cuda(ctx)
+    dev = handle.archive_dev
+    n_slots = occupied_slots(dev)
+    niches = dev["niche"].copy_to_host()[:n_slots]
+    fits = dev["fitness"].copy_to_host()[:n_slots]
+    live = fits > _OCCUPIED
+    slots, got_niches, got_fits = backend._occupied(handle)
+    assert np.array_equal(slots, np.nonzero(live)[0])
+    assert slots.dtype == np.int32
+    assert np.array_equal(got_niches, niches[live])
+    assert np.array_equal(got_fits, fits[live])
+    assert got_fits.dtype == np.float32
+    ij, logl = backend.read_elites(handle)
+    archive = backend.finalize(handle)
+    keys = sorted(archive.keys)
+    assert [tuple(x) for x in ij] == keys
+    assert np.array_equal(logl, [archive.elites[k].logL for k in keys])
+
+
 # ---- the move tally ----------------------------------------------------------
 
 def _keys(backend, handle):
