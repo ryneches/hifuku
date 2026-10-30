@@ -11,6 +11,12 @@ Every backend halts on the trailing window of `gate_window` checkpoints that
 `windowed_rates` measures, so `gate_window`, `coverage_eps` and `precision_eps`
 carry one meaning on every engine.
 
+Every checkpoint also records a landscape row and a move tally. Neither one
+feeds the halt rule above. The `hifuku halt-replay` command reads these
+rows from a finished survey file and scores candidate halt rules against
+them, offline, so a reader can judge a candidate rule from stored data
+before the rule ever runs.
+
 ::: hifuku.driver.run_survey
 
 ::: hifuku.driver.ArchiveResult
