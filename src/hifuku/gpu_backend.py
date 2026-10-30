@@ -758,6 +758,15 @@ class CudaBackend:
         grid[rows - r0, cols - c0] = fits
         return grid
 
+    def read_elites(self, handle: CudaHandle) -> tuple:
+        """Copy the occupied niches and their fitness to the host."""
+        n_off, n_side, _grid_lo, _sink = handle.grid
+        _slots, niches, fits = self._occupied(handle)
+        ij = np.stack([niches // n_side - n_off, niches % n_side - n_off],
+                      axis=1).astype(np.int64)
+        order = np.lexsort((ij[:, 1], ij[:, 0]))
+        return ij[order], np.asarray(fits, dtype=np.float64)[order]
+
     def read_trees(self, handle: CudaHandle) -> dict:
         """Rebuild ``{(i, j): HifukuTree}`` from the device archive state."""
         from hifuku.gpu_walk import _tree_from_state, leaf_layout

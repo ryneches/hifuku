@@ -216,6 +216,25 @@ def test_finalize_hands_back_the_live_archive(ctx):
     assert backend.finalize(handle) is handle.archive
 
 
+# ---- reading the elites -----------------------------------------------------
+
+def _seeded_cpu(ctx):
+    """Build, fit, prepare and seed a host backend for one short survey."""
+    backend = CpuBackend()
+    params = backend.fit(ctx, _params())
+    handle = backend.prepare(ctx, params)
+    backend.seed(handle)
+    return backend, handle
+
+
+def test_read_elites_matches_the_archive(ctx):
+    backend, handle = _seeded_cpu(ctx)
+    ij, logl = backend.read_elites(handle)
+    archive = handle.archive
+    assert [tuple(x) for x in ij] == sorted(archive.keys)
+    assert list(logl) == [archive.elites[k].logL for k in sorted(archive.keys)]
+
+
 # ---- walk structure --------------------------------------------------------
 #
 # These two sit here for a reason worth naming, because it is a gap in the

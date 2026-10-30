@@ -240,6 +240,14 @@ class CpuBackend:
         return Stats(n_keys=len(handle.archive.keys), gain=handle.gain,
                      best=max(vals), elite_range=max(vals) - min(vals))
 
+    def read_elites(self, handle: CpuHandle) -> tuple:
+        """The occupied niches and their log-likelihoods, in key order."""
+        keys = sorted(handle.archive.keys)
+        ij = np.array(keys, dtype=np.int64).reshape(-1, 2)
+        logl = np.array([handle.archive.elites[k].logL for k in keys],
+                        dtype=np.float64)
+        return ij, logl
+
     def read_keys(self, handle: CpuHandle, since: int) -> np.ndarray:
         """Return the positions of the keys added at or after ``since``.
 

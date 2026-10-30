@@ -228,6 +228,14 @@ class Backend(Protocol):
         This is one bounded transfer.  The array is a copy, never a live buffer.
         """
 
+    def read_elites(self, handle) -> tuple:
+        """Return ``(ij, logl)`` for every occupied niche, in ascending ``(i, j)``.
+
+        ``ij`` is an int64 array of shape (n, 2) in the coordinates of the
+        archive keys; ``logl`` is float64 of shape (n,).  Call after ``sync``.
+        The driver builds the landscape record from these at every checkpoint.
+        """
+
     def read_trees(self, handle) -> dict:
         """Return ``{(i, j): HifukuTree}`` for every occupied niche.
 

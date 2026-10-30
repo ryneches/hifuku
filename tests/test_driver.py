@@ -79,6 +79,12 @@ class FakeBackend:
         self.calls.append("map")
         return np.full((4, 4), np.nan)
 
+    def read_elites(self, handle):
+        self.calls.append("elites")
+        n = self._n_keys
+        ij = np.stack([np.arange(n), np.zeros(n, int)], axis=1)
+        return ij, np.full(n, self._best, dtype=np.float64)
+
     def read_trees(self, handle):
         self.calls.append("trees")
         return {(0, 0): "tree"}

@@ -184,6 +184,25 @@ def test_preparing_an_unsized_run_is_refused(ctx):
 # monitor would pay it at every checkpoint.
 
 
+def _seeded_cuda(ctx):
+    """Build, fit, prepare and seed a device backend for one short survey."""
+    backend = _backend()
+    params = backend.fit(ctx, _params())
+    handle = backend.prepare(ctx, params)
+    backend.seed(handle)
+    backend.sync()
+    return backend, handle
+
+
+def test_read_elites_matches_finalize(ctx):
+    backend, handle = _seeded_cuda(ctx)
+    ij, logl = backend.read_elites(handle)
+    archive = backend.finalize(handle)
+    keys = sorted(archive.keys)
+    assert [tuple(x) for x in ij] == keys
+    assert np.allclose(logl, [archive.elites[k].logL for k in keys])
+
+
 class _RecordingState:
     """A device state array that records which rows were asked for."""
 
