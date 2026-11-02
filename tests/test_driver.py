@@ -4,6 +4,8 @@ A fake backend stands in for a device.  It replays a scripted statistics stream
 and records every protocol call, so the driver's halt rule, its read accounting,
 and its call order are testable without a GPU and without an alignment.
 """
+from types import SimpleNamespace
+
 import numpy as np
 
 from hifuku import constants
@@ -13,6 +15,24 @@ from hifuku.backend import Capabilities, Stats
 from hifuku.driver import run_survey
 from hifuku.monitor import Checkpoint, bind_monitor
 from hifuku.params import ArchiveParams
+
+
+class _FakeArchive(str):
+    """What ``FakeBackend.finalize`` hands back: the literal string callers
+    compare against, carrying just enough shape for a resumed run's
+    bookkeeping to read.  Every niche shares one log-likelihood, matching
+    ``FakeBackend.read_elites``.
+    """
+
+    def __new__(cls, n_keys, best):
+        self = super().__new__(cls, "archive")
+        self.n_filled = n_keys
+        self.keys = [(i, 0) for i in range(n_keys)]
+        self.elites = {k: SimpleNamespace(logL=best, z=0.0) for k in self.keys}
+        return self
+
+    def newick_at(self, key):
+        return "fake"
 
 
 class FakeBackend:
@@ -37,6 +57,10 @@ class FakeBackend:
         self._gain = 0.0
         self._best = -100.0
         self._pass = 0
+        #: A cumulative tally: one proposal per synced pass, and the new niches
+        #: of the script as ``new_niche``.
+        self._moves = np.zeros((4, len(constants.MOVE_COUNTERS)),
+                               dtype=np.int64)
 
     def fit(self, ctx, params):
         self.calls.append("fit")
@@ -64,12 +88,14 @@ class FakeBackend:
             self._n_keys += n_new
             self._gain += gain
             self._best += gain
+            self._moves[0, 0] += 1
+            self._moves[0, 4] += n_new
         self._queue.clear()
 
     def read_stats(self, handle):
         self.calls.append("stats")
         return Stats(n_keys=self._n_keys, gain=self._gain, best=self._best,
-                     elite_range=10.0)
+                     elite_range=10.0, moves=self._moves.copy())
 
     def read_keys(self, handle, since):
         self.calls.append("keys")
@@ -79,13 +105,33 @@ class FakeBackend:
         self.calls.append("map")
         return np.full((4, 4), np.nan)
 
+    def read_elites(self, handle):
+        self.calls.append("elites")
+        n = self._n_keys
+        ij = np.stack([np.arange(n), np.zeros(n, int)], axis=1)
+        return ij, np.full(n, self._best, dtype=np.float64)
+
     def read_trees(self, handle):
         self.calls.append("trees")
         return {(0, 0): "tree"}
 
+    def resume(self, handle, archive, rng_state, gain=0.0, moves=None):
+        self.calls.append("resume")
+        self._pass = rng_state["pass_"]
+        self._n_keys = rng_state["n_keys"]
+        self._best = rng_state["best"]
+        self._gain = gain
+        if moves is not None:
+            self._moves = np.array(moves, dtype=np.int64)
+
+    def rng_state(self, handle):
+        self.calls.append("rng_state")
+        return {"engine": "fake", "pass_": self._pass, "n_keys": self._n_keys,
+                "gain": self._gain, "best": self._best}
+
     def finalize(self, handle):
         self.calls.append("finalize")
-        return "archive"
+        return _FakeArchive(self._n_keys, self._best)
 
 
 #: A cell and an origin given rather than derived.  A real survey leaves both at
@@ -198,6 +244,164 @@ def test_finalize_supplies_the_archive():
     result = run_survey(backend, ctx=None, params=_params(), monitor=False)
     assert result.archive == "archive"
     assert backend.calls[-1] == "finalize"
+
+
+# ---- landscape --------------------------------------------------------------
+
+def test_the_landscape_has_one_row_per_history_row():
+    backend = FakeBackend([(50, 5.0)] * 20)
+    result = run_survey(backend, ctx=None, params=_params(), monitor=False)
+    assert result.landscape.shape == (result.history.shape[0],
+                                      constants.LANDSCAPE_WIDTH)
+
+
+def test_the_landscape_floor_is_the_gate_floor_of_its_checkpoint():
+    backend = FakeBackend([(50, 5.0)] * 20)
+    result = run_survey(backend, ctx=None, params=_params(logl_margin=10.0),
+                        monitor=False)
+    best = result.history[1:, 2]
+    assert np.allclose(result.landscape[1:, 0], best - 10.0)
+
+
+def test_the_landscape_floor_with_no_gate_is_the_lowest_elite():
+    """With the gate off, the floor falls back to the lowest occupied elite."""
+    backend = FakeBackend([(50, 5.0)] * 20)
+    result = run_survey(backend, ctx=None,
+                        params=_params(logl_margin=None, logl_margin_coeff=None),
+                        monitor=False)
+    best = result.history[1:, 2]
+    assert np.allclose(result.landscape[1:, 0], best)
+
+
+def test_the_landscape_rows_are_the_rows_of_the_elites_read(monkeypatch):
+    """Each row is the row of the elites read at its checkpoint, in order."""
+    from hifuku.landscape import landscape_row
+
+    backend = FakeBackend([(50, 5.0)] * 20)
+    reads = []
+    real_read = backend.read_elites
+
+    def read_elites(handle):
+        ij, logl = real_read(handle)
+        reads.append((ij.copy(), logl.copy()))
+        return ij, logl
+
+    monkeypatch.setattr(backend, "read_elites", read_elites)
+    result = run_survey(backend, ctx=None, params=_params(logl_margin=10.0),
+                        monitor=False)
+    best = result.history[:, 2]
+    expected = [landscape_row(ij, logl, b - 10.0)
+                for (ij, logl), b in zip(reads, best)]
+    assert len(reads) == result.landscape.shape[0]
+    assert np.array_equal(result.landscape, np.array(expected), equal_nan=True)
+
+
+def test_the_landscape_row_is_built_after_the_next_submit(monkeypatch):
+    """The elites are read before the next chunk and summarized during it."""
+    import hifuku.driver as driver
+
+    backend = FakeBackend([(50, 5.0)] * 20)
+    real_row = driver.landscape_row
+
+    def landscape_row(ij, logl, floor):
+        backend.calls.append("row")
+        return real_row(ij, logl, floor)
+
+    def watch(iters):
+        backend.calls.append("monitor")
+
+    monkeypatch.setattr(driver, "landscape_row", landscape_row)
+    run_survey(backend, ctx=None, params=_params(), monitor=watch)
+    calls = backend.calls
+    # Split the calls at each sync.  The first part holds the seed row, and
+    # each later part is one checkpoint.
+    parts, part = [], []
+    for name in calls:
+        if name == "sync":
+            parts.append(part)
+            part = []
+        part.append(name)
+    parts.append(part)
+    checkpoints = parts[2:]
+    assert len(checkpoints) == 10
+    for k, part in enumerate(checkpoints):
+        assert part.count("elites") == 1 and part.count("row") == 1
+        elites, row = part.index("elites"), part.index("row")
+        assert elites < row < part.index("monitor")
+        if k < len(checkpoints) - 1:
+            assert elites < part.index("submit") < row
+
+
+def test_a_resumed_run_extends_the_landscape_of_its_parent():
+    first = run_survey(FakeBackend([(50, 5.0)] * 20), ctx=None,
+                       params=_params(n_iters=400), monitor=False)
+    second = run_survey(FakeBackend([(50, 5.0)] * 20), ctx=None,
+                        params=_params(n_iters=400), monitor=False,
+                        resume=first.snapshot)
+    n = first.landscape.shape[0]
+    assert np.array_equal(second.landscape[:n], first.landscape, equal_nan=True)
+
+
+# ---- move tally -------------------------------------------------------------
+
+def test_the_tally_has_one_row_per_history_row():
+    backend = FakeBackend([(50, 5.0)] * 20)
+    result = run_survey(backend, ctx=None, params=_params(), monitor=False)
+    assert result.moves.shape == (result.history.shape[0], 4,
+                                  len(constants.MOVE_COUNTERS))
+    assert result.moves.dtype == np.int64
+
+
+def test_the_seed_row_of_the_tally_is_zero():
+    backend = FakeBackend([(50, 5.0)] * 20)
+    result = run_survey(backend, ctx=None, params=_params(), monitor=False)
+    assert not result.moves[0].any()
+
+
+def test_each_tally_row_is_the_difference_since_the_last_checkpoint():
+    """One proposal per checkpoint and the scripted new niches, not totals."""
+    backend = FakeBackend([(50, 5.0)] * 20)
+    result = run_survey(backend, ctx=None, params=_params(), monitor=False)
+    assert np.all(result.moves[1:, 0, 0] == 1)
+    assert np.all(result.moves[1:, 0, 4] == 50)
+
+
+def test_the_snapshot_carries_the_cumulative_tally():
+    backend = FakeBackend([(50, 5.0)] * 20)
+    result = run_survey(backend, ctx=None, params=_params(), monitor=False)
+    assert np.array_equal(result.snapshot.moves_total,
+                          result.moves.sum(axis=0))
+    assert np.array_equal(result.snapshot.moves, result.moves)
+
+
+def test_a_resumed_run_records_the_tally_of_an_unbroken_one():
+    script = [(50, 5.0)] * 20
+    whole = run_survey(FakeBackend(script), ctx=None,
+                       params=_params(n_iters=800), monitor=False)
+    first = run_survey(FakeBackend(script), ctx=None,
+                       params=_params(n_iters=400), monitor=False)
+    second = run_survey(FakeBackend(script), ctx=None,
+                        params=_params(n_iters=400), monitor=False,
+                        resume=first.snapshot)
+    assert np.array_equal(second.moves, whole.moves)
+    assert np.array_equal(second.snapshot.moves_total,
+                          whole.snapshot.moves_total)
+
+
+def test_a_resume_restores_the_tally_counters():
+    first = run_survey(FakeBackend([(50, 5.0)] * 20), ctx=None,
+                       params=_params(n_iters=400), monitor=False)
+    backend = FakeBackend([(50, 5.0)] * 20)
+    run_survey(backend, ctx=None, params=_params(n_iters=400), monitor=False,
+               resume=first.snapshot)
+    assert backend._moves[0, 0] == 8
+
+
+def test_each_checkpoint_records_its_seconds():
+    backend = FakeBackend([(50, 5.0)] * 20)
+    result = run_survey(backend, ctx=None, params=_params(), monitor=False)
+    assert len(result.checkpoint_seconds) == result.history.shape[0] - 1
+    assert all(s >= 0.0 for s in result.checkpoint_seconds)
 
 
 # ---- monitor introspection -------------------------------------------------

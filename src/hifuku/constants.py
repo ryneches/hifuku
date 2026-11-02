@@ -344,6 +344,48 @@ SATURATED_PAIR_WARN_FRAC: float = 0.0926
 DEFAULT_MOVIE_N_GRID: int = 64
 DEFAULT_ELEVATION_QUANTILE: float = 0.9
 
+# ---- Landscape record ----
+# Quantiles of elite log-likelihood above the gate floor, recorded at every
+# checkpoint.  Twenty-one levels put a quantile at every 5% of the niches, which
+# is fine enough to recompute the volume above a later floor to within one
+# twentieth of the elites' spread (see the halt evaluation).
+LANDSCAPE_QUANTILES: int = 21
+# Local peaks of the elite map recorded at every checkpoint, highest first.
+LANDSCAPE_PEAKS: int = 3
+# The most cells of the dense grid that the peak search fills over the bounding
+# box of the occupied niches.  A larger box goes to the exact search over a
+# dict instead, so a sparse archive cannot claim a large grid.  At 2**24 cells
+# the grid of values and the grid of occupancy take about 150 MB.  A box of
+# 4096 by 4096 niches fits under the limit.
+LANDSCAPE_PEAK_GRID_CELLS: int = 2**24
+# Floor, best, niche count and volume, then the quantiles, then (i, j, logL)
+# per peak.
+LANDSCAPE_WIDTH: int = 4 + LANDSCAPE_QUANTILES + 3 * LANDSCAPE_PEAKS
+
+# ---- Halt replay (offline evaluation) ----
+# The settings grid an offline replay of recorded landscapes evaluates by
+# default, read by ``hifuku halt-replay``.  This is not a halt the survey
+# applies: the halt rule the survey runs, and its defaults, are unchanged.
+HALT_REPLAY_EPS_SHARES: tuple = (0.05, 0.1, 0.2)
+HALT_REPLAY_ALPHAS: tuple = (0.03, 0.1, 0.2)
+HALT_REPLAY_RATIOS: tuple = (0.5, 0.75, 1.0)
+
+# ---- Move tally ----
+# The counters kept for each move type, in column order.  Every counter is an
+# integer so that device atomics sum it exactly in any order and a replayed
+# segment reproduces it.
+MOVE_COUNTERS: tuple = (
+    "proposals", "off_chart", "below_floor", "nonfinite", "new_niche",
+    "improved", "lost", "gain_fixed", "parent_top",
+    "sum_di", "sum_dj", "sum_di2", "sum_dj2", "sum_didj")
+# Elite gain is summed in fixed point, in units of 2**-GAIN_FIXED_BITS
+# log-likelihood: 2**-20 is below float32 resolution at any log-likelihood the
+# surveys reach, and 2**43 units of headroom hold 8.4e6 log-likelihood.
+GAIN_FIXED_BITS: int = 20
+# A parent counts as near the summit when its elite lies within this share of
+# the gate margin below the best tree at the draw.
+PARENT_TIER_TOP: float = 0.1
+
 # ---- Survey file ----
 # gzip level for the stored elite trees.  A newick is highly repetitive text and
 # compresses by roughly ten to one at this level, while level 9 gains a few more

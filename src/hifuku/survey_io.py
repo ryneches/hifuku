@@ -40,10 +40,11 @@ from hifuku.framework import (
 #: The version :meth:`Survey.save` writes.  Versions 2 to 5 held one run under a
 #: chart and had no way to say which framework it belonged to, so a file written
 #: under them cannot be read as a framework and a set of runs.
-_SCHEMA_VERSION = 11
+_SCHEMA_VERSION = 12
 
-#: The versions :meth:`Survey.load` reads.  Each earlier one is version 11
-#: without some of what a later one records: 6 lacks the shape each gene ran at,
+#: The versions :meth:`Survey.load` reads.  Each earlier one is version 12
+#: without some of what a later one records: 11 lacks the landscape, the move
+#: tally and the seconds of each checkpoint, 6 lacks the shape each gene ran at,
 #: 7 lacks how much the archive had room for and how much it dropped, 8 lacks
 #: the state an illumination is continued from and the parent it names, 9
 #: lacks the precision each stored quantity was computed at, and 10 lacks the
@@ -54,8 +55,18 @@ _SCHEMA_VERSION = 11
 #: which is how a reader tells an older file from an archive that never filled,
 #: and an illumination with no snapshot cannot be continued.  A record from a
 #: version before 11 has no seal, cannot be continued, and cannot be written
-#: again.
-_READABLE_VERSIONS = (6, 7, 8, 9, 10, 11)
+#: again.  A record from version 11 keeps its seal, because its digests cover
+#: only what it holds.
+#:
+#: Each record states its own version as well, because appending a run stamps
+#: the file with the current version and leaves the older records as they
+#: were.  A record that states no version was written at version 11 or before.
+_READABLE_VERSIONS = (6, 7, 8, 9, 10, 11, 12)
+
+#: The first version whose records hold a landscape, a move tally and the
+#: seconds of each checkpoint.  A record of this version without one of them
+#: is refused.
+_TALLY_VERSION = 12
 _FIELD_TYPE = "survey"
 _STR_DTYPE = h5py.string_dtype(encoding="utf-8")
 
@@ -376,6 +387,20 @@ class SurveyRecord:
     task_digest: str = ""
     result_digest: str = ""
     history: np.ndarray = field(default_factory=lambda: np.zeros((0, 5)))
+    #: One landscape row per history row.  See :mod:`hifuku.landscape`.  None
+    #: for a record from a file of version 11 or before.  A record that
+    #: continues a record with no landscape holds rows for its own checkpoints
+    #: only.  These rows match the last ``len(landscape)`` history rows.
+    landscape: np.ndarray = None
+    #: The move tally of each checkpoint, one block per landscape row.  See
+    #: :attr:`hifuku.driver.ArchiveResult.moves`.  None for a record from a
+    #: file of version 11 or before.
+    moves: np.ndarray = None
+    #: The seconds each checkpoint of this record took.  See
+    #: :attr:`hifuku.driver.ArchiveResult.checkpoint_seconds`.  This is a
+    #: sealed fact and not part of the state, so a replay does not compare it.
+    #: None for a record from a file of version 11 or before.
+    checkpoint_seconds: tuple = None
     converged: bool = False
     halt_iter: int = -1
     model: str = ""
@@ -1320,7 +1345,7 @@ class Survey:
             description = _s(f.attrs.get("description", ""))
             provenance = {k: _s(v) for k, v in f["provenance"].attrs.items()}
             framework = Framework.read(f["framework"])
-            runs = [_read_run(f["runs"][name], framework)
+            runs = [_read_run(f["runs"][name], framework, version)
                     for name in sorted(f["runs"])]
             clouds = _read_clouds(f)
 
@@ -1415,7 +1440,7 @@ class SurveyRun:
         # collected here rather than read again at execution.  It is checked
         # against the parent's state digest before any work: a snapshot that
         # was changed after the parent was sealed is not the parent's state.
-        from hifuku.seal import ProvenanceError, archive_state
+        from hifuku.seal import ProvenanceError, record_state
         resume = {}
         for task in tasks:
             if not task.continues:
@@ -1423,7 +1448,7 @@ class SurveyRun:
             run = survey.run_by_id(task.parent)
             rec = next(r for r in run.surveys
                        if r.chart == task.chart and r.gene == task.gene)
-            held = archive_state(rec.archive, rec.history, rec.snapshot)
+            held = record_state(rec)
             if held != rec.state_digest or rec.seal != task.parent_seal:
                 raise ProvenanceError(
                     f"the record of {task.gene!r} on chart {task.chart} in run "
@@ -1512,6 +1537,8 @@ class SurveyRun:
         record = SurveyRecord(
             gene=task.gene, archive=result.archive, chart=task.chart,
             task_digest=task.digest, history=result.history,
+            landscape=result.landscape, moves=result.moves,
+            checkpoint_seconds=tuple(result.checkpoint_seconds),
             converged=result.converged, halt_iter=result.halt_iter,
             model=self.framework.model, n_iters=int(shape.n_iters),
             seed=int(shape.seed), n_walkers=int(shape.n_walkers),
@@ -1598,8 +1625,29 @@ def _digest_problems(runs, framework, *, allow_unsealed=False) -> list:
             if allow_unsealed and not rec.sealed:
                 continue
             problems += [f"run {run.group_name}: {p}"
-                         for p in record_problems(rec, framework, digest)]
+                         for p in _tally_problems(rec)
+                         + record_problems(rec, framework, digest)]
     return problems
+
+
+def _holds_tally(rec) -> bool:
+    """True when the record holds a landscape, a move tally and the seconds of
+    each checkpoint, which is what a record of ``_TALLY_VERSION`` holds."""
+    return (rec.landscape is not None and rec.moves is not None
+            and rec.checkpoint_seconds is not None)
+
+
+def _tally_problems(rec) -> list:
+    """A record that holds some of the landscape, the tally and the checkpoint
+    seconds and not all of them, which no version of the file can hold."""
+    held = [rec.landscape is not None, rec.moves is not None,
+            rec.checkpoint_seconds is not None]
+    if all(held) or not any(held):
+        return []
+    missing = [name for name, here in zip(
+        ("landscape", "moves", "checkpoint_seconds"), held) if not here]
+    return [f"the record of {rec.gene!r} on chart {rec.chart} holds part of "
+            f"its checkpoint record and lacks {', '.join(missing)}"]
 
 
 def _refuse_unverified(runs, framework, *, allow_unsealed=False,
@@ -1677,6 +1725,17 @@ def _write_run(runs, run) -> None:
             dtype=_STR_DTYPE, compression="gzip",
             compression_opts=TREE_COMPRESSION_LEVEL)
         s.create_dataset("history", data=rec.history.astype(np.float64))
+        # A record read from a file of version 11 holds none of the three, and
+        # is written as it was, so that it keeps its seal.
+        tally = _holds_tally(rec)
+        s.attrs["schema_version"] = _TALLY_VERSION if tally else 11
+        if tally:
+            s.create_dataset("landscape",
+                             data=np.asarray(rec.landscape, dtype=np.float64))
+            s.create_dataset("moves",
+                             data=np.asarray(rec.moves, dtype=np.int64))
+            s.create_dataset("checkpoint_seconds", data=np.asarray(
+                rec.checkpoint_seconds, dtype=np.float64))
         if rec.snapshot is not None:
             _write_snapshot(s.create_group("snapshot"), rec.snapshot)
 
@@ -1710,9 +1769,13 @@ def _write_snapshot(g, snapshot) -> None:
                                                dtype=np.int64))
     g.create_dataset("cp_gain", data=np.asarray(snapshot.cp_gain,
                                                 dtype=np.float64))
+    moves_total = getattr(snapshot, "moves_total", None)
+    if moves_total is not None:
+        g.create_dataset("moves_total",
+                         data=np.asarray(moves_total, dtype=np.int64))
 
 
-def _read_snapshot(g, archive, history, shape):
+def _read_snapshot(g, archive, history, shape, landscape=None, moves=None):
     """Rebuild a snapshot around an archive already read from the file.
 
     The archive and the history are the record's own and are not stored twice:
@@ -1726,6 +1789,10 @@ def _read_snapshot(g, archive, history, shape):
     record's own attributes, so a file written before an engine recorded its
     shape resumes at whatever the machine fits, which is the best such a file
     supports.
+
+    ``landscape`` and ``moves`` are the record's own as well, and a
+    continuation extends them.  The cumulative tally is read from the group,
+    and is None in a file of version 11 or before.
     """
     import json
 
@@ -1744,6 +1811,9 @@ def _read_snapshot(g, archive, history, shape):
         # from zero.
         gain=float(g.attrs.get("gain", 0.0)),
         history=np.asarray(history), params=shape,
+        landscape=landscape, moves=moves,
+        moves_total=(np.asarray(g["moves_total"]) if "moves_total" in g
+                     else None),
     )
 
 
@@ -1755,8 +1825,44 @@ class _Shape:
     checkpoint_every: int
 
 
-def _read_run(g, framework) -> Run:
-    """Read one run group, with its archives laid on the framework's charts."""
+def _checkpoint_record(s, file_version: int) -> tuple:
+    """The landscape, the move tally and the checkpoint seconds of one record.
+
+    Each is None when the record does not hold it.  A record of
+    ``_TALLY_VERSION`` or later holds all three.  The cumulative tally of its
+    snapshot is checked here too.
+
+    Raises
+    ------
+    ValueError
+        A record of ``_TALLY_VERSION`` or later lacks one of them.
+    """
+    version = min(int(file_version), int(s.attrs.get("schema_version", 11)))
+    names = ["landscape", "moves", "checkpoint_seconds"]
+    if "snapshot" in s:
+        names.append("snapshot/moves_total")
+    if version >= _TALLY_VERSION:
+        missing = [name for name in names if name not in s]
+        if missing:
+            raise ValueError(
+                f"the record {s.name} is of version {version} and has no "
+                f"{', '.join(missing)} dataset.  A record of version "
+                f"{_TALLY_VERSION} or later holds its landscape, its move "
+                f"tally and the seconds of each checkpoint, and its seal "
+                f"covers them, so it cannot be read without them")
+    landscape = s["landscape"][:] if "landscape" in s else None
+    moves = s["moves"][:] if "moves" in s else None
+    seconds = (tuple(float(v) for v in s["checkpoint_seconds"][:])
+               if "checkpoint_seconds" in s else None)
+    return landscape, moves, seconds
+
+
+def _read_run(g, framework, file_version: int = _SCHEMA_VERSION) -> Run:
+    """Read one run group, with its archives laid on the framework's charts.
+
+    ``file_version`` is the version the file is stamped with.  A record of an
+    older version than the file states its own version.
+    """
     from hifuku.archive import Elite, EliteArchive
     from hifuku.tree_io import reference_leaf_order
 
@@ -1802,11 +1908,13 @@ def _read_run(g, framework) -> Run:
             arch.elites[key] = Elite(float(logL[row]), None, float(z[row]))
             arch.keys.append(key)
             source[key] = _s(newick[row])
+        landscape, moves, seconds = _checkpoint_record(s, file_version)
         surveys.append(SurveyRecord(
             gene=gene, archive=arch, chart=chart,
             task_digest=_s(s.attrs["task_digest"]),
             result_digest=_s(s.attrs["result_digest"]),
             history=s["history"][:],
+            landscape=landscape, moves=moves, checkpoint_seconds=seconds,
             converged=bool(s.attrs["converged"]),
             halt_iter=int(s.attrs["halt_iter"]),
             model=_s(s.attrs["model"]),
@@ -1840,7 +1948,8 @@ def _read_run(g, framework) -> Run:
                 s["snapshot"], arch, s["history"][:],
                 _Shape(n_walkers=int(s.attrs.get("n_walkers", 0)),
                        checkpoint_every=int(s.attrs.get("checkpoint_every", 0)))
-                if int(s.attrs.get("n_walkers", 0)) else None)
+                if int(s.attrs.get("n_walkers", 0)) else None,
+                landscape=landscape, moves=moves)
                 if "snapshot" in s else None)))
 
     return Run(label=_s(g.attrs["label"]), surveys=surveys,

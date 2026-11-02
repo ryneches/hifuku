@@ -69,7 +69,10 @@ def snapshot_parts(snapshot):
     if snapshot is None:
         return None
     device = snapshot.rng.get("device")
+    moves_total = getattr(snapshot, "moves_total", None)
     return {
+        "moves_total": None if moves_total is None else np.asarray(
+            moves_total, dtype=np.int64),
         "engine": str(snapshot.rng.get("engine", "")),
         "host_rng": json.dumps(snapshot.rng.get("host", {}), sort_keys=True),
         "device_rng": None if device is None else np.asarray(device),
@@ -81,14 +84,29 @@ def snapshot_parts(snapshot):
     }
 
 
-def archive_state(archive, history, snapshot) -> str:
-    """The state digest of an archive, its history and its snapshot."""
+def archive_state(archive, history, snapshot, landscape=None,
+                  moves=None) -> str:
+    """The state digest of an archive, its history, its snapshot, its
+    landscape and its move tally.
+
+    A record from a file written before records held a landscape and a tally
+    gives neither, and its digest is the one it was sealed with.
+    """
     keys = sorted(archive.keys)
     return state_digest(
         result_digest=archive_digest(archive),
         z=np.asarray([archive.elites[k].z for k in keys], dtype=np.float64),
         history=np.asarray(history, dtype=np.float64),
-        snapshot=snapshot_parts(snapshot))
+        snapshot=snapshot_parts(snapshot),
+        landscape=None if landscape is None else np.asarray(
+            landscape, dtype=np.float64),
+        moves=None if moves is None else np.asarray(moves, dtype=np.int64))
+
+
+def record_state(record) -> str:
+    """The state digest of what a record holds."""
+    return archive_state(record.archive, record.history, record.snapshot,
+                         landscape=record.landscape, moves=record.moves)
 
 
 def record_task_digest(record, framework, framework_digest=None) -> str:
@@ -136,8 +154,11 @@ def record_facts(record) -> dict:
 
     These are what the index shows and what a reader compares records on, so
     each one is sealed.  A change to any of them changes the seal.
+
+    ``checkpoint_seconds`` enters only when the record holds it.  A record
+    from a file written before records held it keeps the seal it had.
     """
-    return plain({
+    facts = {
         "gene": record.gene, "chart": int(record.chart),
         "model": record.model, "device": record.device,
         "n_iters": int(record.n_iters), "seed": int(record.seed),
@@ -153,7 +174,11 @@ def record_facts(record) -> dict:
         "wall_seconds": float(record.wall_seconds),
         "cpu_seconds": float(record.cpu_seconds),
         "device_seconds": float(record.device_seconds),
-    })
+    }
+    if record.checkpoint_seconds is not None:
+        facts["checkpoint_seconds"] = [float(v)
+                                       for v in record.checkpoint_seconds]
+    return plain(facts)
 
 
 def _stated_problems(record) -> list:
@@ -204,8 +229,7 @@ def seal_record(record, framework, framework_digest=None) -> str:
             f"the record of {record.gene!r} on chart {record.chart} cannot be "
             "sealed: " + "; ".join(problems))
     record.result_digest = archive_digest(record.archive)
-    record.state_digest = archive_state(record.archive, record.history,
-                                        record.snapshot)
+    record.state_digest = record_state(record)
     record.seal = _seal_of(record, task, record.state_digest)
     return record.seal
 
@@ -236,7 +260,10 @@ def record_problems(record, framework, framework_digest=None) -> list:
     result = archive_digest(record.archive)
     if record.result_digest != result:
         problems.append("its result digest does not match its elites")
-    state = archive_state(record.archive, record.history, record.snapshot)
+    try:
+        state = record_state(record)
+    except ValueError as exc:
+        return [f"{where}: {exc}"] + [f"{where}: {p}" for p in problems]
     if record.state_digest != state:
         problems.append("its state digest does not match its end state")
     if record.seal != _seal_of(record, task, state):

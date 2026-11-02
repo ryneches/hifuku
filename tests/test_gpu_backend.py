@@ -184,6 +184,157 @@ def test_preparing_an_unsized_run_is_refused(ctx):
 # monitor would pay it at every checkpoint.
 
 
+def _seeded_cuda(ctx, **kw):
+    """Build, fit, prepare and seed a device backend for one short survey."""
+    backend = _backend()
+    params = backend.fit(ctx, _params(**kw))
+    handle = backend.prepare(ctx, params)
+    backend.seed(handle)
+    backend.sync()
+    return backend, handle
+
+
+def test_read_elites_matches_finalize(ctx):
+    backend, handle = _seeded_cuda(ctx)
+    ij, logl = backend.read_elites(handle)
+    archive = backend.finalize(handle)
+    keys = sorted(archive.keys)
+    assert [tuple(x) for x in ij] == keys
+    assert np.allclose(logl, [archive.elites[k].logL for k in keys])
+
+
+class _CopySpy:
+    """A device array that records the element count of each host copy."""
+
+    def __init__(self, array, sizes):
+        self._array, self._sizes = array, sizes
+
+    def __getitem__(self, key):
+        return _CopySpy(self._array[key], self._sizes)
+
+    def copy_to_host(self):
+        self._sizes.append(self._array.size)
+        return self._array.copy_to_host()
+
+
+def _searched_cuda(ctx):
+    """A device backend after the seed and two batches of variation."""
+    backend, handle = _seeded_cuda(ctx)
+    keys = _keys(backend, handle)
+    for _ in range(2):
+        backend.submit_batch(handle, keys, 4 * handle.params.n_walkers,
+                             logl_floor=-np.inf)
+    backend.sync()
+    return backend, handle
+
+
+def test_the_occupied_read_copies_only_the_occupied_slots(ctx):
+    """A checkpoint read moves the slots that hold an elite, not the pool."""
+    from hifuku.gpu_archive import occupied_slots
+    backend, handle = _searched_cuda(ctx)
+    dev = handle.archive_dev
+    n_slots = occupied_slots(dev)
+    assert 0 < n_slots < dev["capacity"]
+    sizes = []
+    saved = {name: dev[name] for name in ("niche", "fitness")}
+    try:
+        for name in saved:
+            dev[name] = _CopySpy(saved[name], sizes)
+        backend._occupied(handle)
+    finally:
+        dev.update(saved)
+    assert sizes == [n_slots, n_slots]
+    backend.finalize(handle)
+
+
+def test_the_occupied_read_equals_a_read_of_the_whole_pool(ctx):
+    """The slots, niches and fitness are those of a copy of the whole pool."""
+    from hifuku.gpu_archive import occupied_slots
+    from hifuku.gpu_backend import _OCCUPIED
+    backend, handle = _searched_cuda(ctx)
+    dev = handle.archive_dev
+    n_slots = occupied_slots(dev)
+    niches = dev["niche"].copy_to_host()[:n_slots]
+    fits = dev["fitness"].copy_to_host()[:n_slots]
+    live = fits > _OCCUPIED
+    slots, got_niches, got_fits = backend._occupied(handle)
+    assert np.array_equal(slots, np.nonzero(live)[0])
+    assert slots.dtype == np.int32
+    assert np.array_equal(got_niches, niches[live])
+    assert np.array_equal(got_fits, fits[live])
+    assert got_fits.dtype == np.float32
+    ij, logl = backend.read_elites(handle)
+    archive = backend.finalize(handle)
+    keys = sorted(archive.keys)
+    assert [tuple(x) for x in ij] == keys
+    assert np.array_equal(logl, [archive.elites[k].logL for k in keys])
+
+
+# ---- the move tally ----------------------------------------------------------
+
+def _keys(backend, handle):
+    """The niche keys the driver would draw parents from after the seed."""
+    keys = backend.read_keys(handle, 0)
+    backend.read_stats(handle)
+    return keys
+
+
+def _tally_after_batches(ctx, seed):
+    """Seed a backend, submit two batches and return its move tally."""
+    backend, handle = _seeded_cuda(ctx, seed=seed)
+    keys = _keys(backend, handle)
+    for _ in range(2):
+        backend.submit_batch(handle, keys, 4 * handle.params.n_walkers,
+                             logl_floor=-np.inf)
+    backend.sync()
+    return backend.read_stats(handle).moves
+
+
+def test_the_move_tally_accounts_for_every_proposal(ctx):
+    backend, handle = _seeded_cuda(ctx)
+    backend.submit_batch(handle, _keys(backend, handle),
+                         4 * handle.params.n_walkers, logl_floor=-np.inf)
+    backend.sync()
+    moves = backend.read_stats(handle).moves
+    total = moves[:, 0].sum()
+    assert total == 4 * handle.params.n_walkers * handle.params.walk_steps
+    outcomes = moves[:, 1:7].sum()
+    assert outcomes == total            # each proposal has exactly one outcome
+    assert (moves[:, 7] >= 0).all()     # gain is never negative
+
+
+def test_the_move_tally_is_consistent_per_move_under_a_finite_floor(ctx):
+    """Each move row of the tally is consistent with itself.
+
+    The floor is finite and each walker takes several steps, so the
+    below-floor count and the parent_top band both take part.
+    """
+    backend, handle = _seeded_cuda(ctx, walk_steps=4)
+    keys = _keys(backend, handle)
+    floor = backend.read_stats(handle).best - 5.0
+    for _ in range(2):
+        backend.submit_batch(handle, keys, 4 * handle.params.n_walkers,
+                             logl_floor=floor)
+    backend.sync()
+    moves = backend.read_stats(handle).moves
+    # Each step of a walk is one variation, so the count is the one asked for.
+    assert moves[:, 0].sum() == 2 * 4 * handle.params.n_walkers
+    assert moves[:, 2].sum() > 0          # the floor rejected some candidates
+    for row in moves.tolist():
+        proposals, parent_top = row[0], row[8]
+        assert 0 <= parent_top <= proposals
+        assert sum(row[1:7]) == proposals   # one outcome per proposal
+        sum_di2, sum_dj2, sum_didj = row[11], row[12], row[13]
+        assert sum_di2 >= 0 and sum_dj2 >= 0
+        assert sum_didj ** 2 <= sum_di2 * sum_dj2   # Cauchy-Schwarz
+
+
+def test_the_move_tally_repeats_under_the_same_seed(ctx):
+    a = _tally_after_batches(ctx, seed=3)
+    b = _tally_after_batches(ctx, seed=3)
+    assert np.array_equal(a, b)
+
+
 class _RecordingState:
     """A device state array that records which rows were asked for."""
 

@@ -4,6 +4,8 @@ The runs come from ``conftest.py``, built by hand rather than surveyed: the
 container has to be readable before anything can fill it, and two runs of one
 gene, which is the case worth testing, are expensive to produce for real.
 """
+from pathlib import Path
+
 import h5py
 import numpy as np
 import polars as pl
@@ -469,8 +471,8 @@ class TestEachQuantityCarriesItsPrecision:
                     _strip_seals(survey)
         assert Survey.load(path).runs[0].surveys[0].precision == {}
 
-    def test_this_build_writes_version_eleven(self):
-        assert _SCHEMA_VERSION == 11
+    def test_this_build_writes_version_twelve(self):
+        assert _SCHEMA_VERSION == 12
 
 
 #: What a record of a file from before version 11 does not hold.
@@ -573,3 +575,124 @@ class TestAFileFromBeforeTheShapeWasRecorded:
 
 def _bytes(value):
     return value.encode() if isinstance(value, str) else value
+
+
+# ---- the landscape and the move tally ----------------------------------------
+
+#: A file written by the build before records held a landscape and a move
+#: tally: one short host survey of gA on the four-taxon synthetic set.
+SCHEMA_11_FIXTURE = Path(__file__).resolve().parent / "data" / \
+    "schema11_record.h5"
+
+
+def _write_one_record(spec, framework, path):
+    """Survey gA briefly on the host, seal the record and write it to ``path``."""
+    from hifuku.batch import Batch, WorkSpec
+    from hifuku.survey_io import SurveyRun
+
+    batch = Batch(framework=spec, label="one",
+                  work=[WorkSpec(chart=0, genes=["gA"])],
+                  params=dict(cell=0.05, seed=0, force_full_run=True,
+                              logl_margin=50.0, n_iters=1000))
+    run = SurveyRun.prepare(batch, framework, device="cpu")
+    record = run.execute(run.tasks[0], monitor=False)
+    Survey(framework=framework, runs=[run.finish()]).save(path)
+    return record
+
+
+def _record_group(f):
+    run = next(iter(f["runs"].values()))
+    return next(iter(run["surveys"].values()))
+
+
+class TestARecordHoldsItsLandscapeAndTally:
+
+    def test_a_schema_12_record_round_trips_landscape_and_moves(
+            self, tmp_path, synthetic_spec, framework):
+        from hifuku.constants import LANDSCAPE_WIDTH, MOVE_COUNTERS
+        path = tmp_path / "one.h5"
+        written = _write_one_record(synthetic_spec, framework, path)
+        rec = Survey.load(path).runs[0].surveys[0]
+        assert rec.landscape.shape == (rec.history.shape[0], LANDSCAPE_WIDTH)
+        assert rec.moves.shape == (rec.history.shape[0], 4,
+                                   len(MOVE_COUNTERS))
+        assert np.array_equal(rec.landscape, written.landscape,
+                              equal_nan=True)
+        assert np.array_equal(rec.moves, written.moves)
+        assert np.array_equal(rec.snapshot.moves_total,
+                              written.snapshot.moves_total)
+        assert rec.checkpoint_seconds == written.checkpoint_seconds
+
+    def test_a_record_states_the_seconds_of_each_checkpoint(
+            self, tmp_path, synthetic_spec, framework):
+        rec = _write_one_record(synthetic_spec, framework, tmp_path / "one.h5")
+        assert len(rec.checkpoint_seconds) == rec.history.shape[0] - 1
+
+    def test_a_schema_11_record_still_verifies(self):
+        assert Survey.load(SCHEMA_11_FIXTURE).verify() == []
+
+    def test_a_schema_11_record_reads_with_no_landscape_or_tally(self):
+        rec = Survey.load(SCHEMA_11_FIXTURE).runs[0].surveys[0]
+        assert rec.landscape is None
+        assert rec.moves is None
+        assert rec.checkpoint_seconds is None
+
+    def test_changing_one_tally_count_breaks_the_seal(
+            self, tmp_path, synthetic_spec, framework):
+        path = tmp_path / "one.h5"
+        _write_one_record(synthetic_spec, framework, path)
+        with h5py.File(path, "r+") as f:
+            _record_group(f)["moves"][1, 0, 0] += 1
+        assert Survey.load(path, verify=False).verify() != []
+
+    def test_changing_one_landscape_value_breaks_the_seal(
+            self, tmp_path, synthetic_spec, framework):
+        path = tmp_path / "one.h5"
+        _write_one_record(synthetic_spec, framework, path)
+        with h5py.File(path, "r+") as f:
+            _record_group(f)["landscape"][1, 0] += 1.0
+        assert Survey.load(path, verify=False).verify() != []
+
+    def test_changing_the_cumulative_tally_breaks_the_seal(
+            self, tmp_path, synthetic_spec, framework):
+        path = tmp_path / "one.h5"
+        _write_one_record(synthetic_spec, framework, path)
+        with h5py.File(path, "r+") as f:
+            _record_group(f)["snapshot/moves_total"][0, 0] += 1
+        assert Survey.load(path, verify=False).verify() != []
+
+    def test_changing_a_checkpoint_time_breaks_the_seal(
+            self, tmp_path, synthetic_spec, framework):
+        path = tmp_path / "one.h5"
+        _write_one_record(synthetic_spec, framework, path)
+        with h5py.File(path, "r+") as f:
+            _record_group(f)["checkpoint_seconds"][0] += 1.0
+        assert Survey.load(path, verify=False).verify() != []
+
+    @pytest.mark.parametrize("name", ["landscape", "moves",
+                                      "checkpoint_seconds",
+                                      "snapshot/moves_total"])
+    def test_a_schema_12_record_without_a_dataset_is_refused(
+            self, tmp_path, synthetic_spec, framework, name):
+        path = tmp_path / "one.h5"
+        _write_one_record(synthetic_spec, framework, path)
+        with h5py.File(path, "r+") as f:
+            del _record_group(f)[name]
+        with pytest.raises(ValueError, match=name.split("/")[-1]):
+            Survey.load(path, verify=False)
+
+    def test_a_schema_11_record_keeps_its_seal_in_a_file_appended_to(
+            self, tmp_path, synthetic_spec, framework):
+        """Appending stamps the file 12, and the old record stays 11."""
+        import shutil
+        path = tmp_path / "old.h5"
+        shutil.copy(SCHEMA_11_FIXTURE, path)
+        old = Survey.load(path)
+        with h5py.File(path, "r") as f:
+            fixture_digest = f["framework"].attrs["digest"]
+        if framework.digest() != fixture_digest:
+            pytest.skip("the fixture framework is not this test's framework")
+        _write_one_record(synthetic_spec, framework, tmp_path / "new.h5")
+        new = Survey.load(tmp_path / "new.h5")
+        old.append_run(path, new.runs[0])
+        assert Survey.load(path).verify() == []

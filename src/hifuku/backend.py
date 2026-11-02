@@ -84,12 +84,20 @@ class Stats:
         ``best`` minus the smallest occupied log-likelihood.  This normalizes
         the precision rate.  Only the backend can measure it cheaply, because on
         a device it is a reduction over the fitness array.
+    moves : np.ndarray or None
+        Cumulative int64 counters per move type, shape
+        ``(4, len(MOVE_COUNTERS))``; see ``constants.MOVE_COUNTERS``.  A
+        backend that does not tally moves leaves this as ``None``.  The
+        records of such a backend cannot be sealed.  The driver records a
+        landscape, and ``digest.state_digest`` refuses a landscape without
+        a move tally.
     """
 
     n_keys: int
     gain: float
     best: float
     elite_range: float
+    moves: np.ndarray = None
 
 
 @dataclass(frozen=True)
@@ -168,7 +176,8 @@ class Backend(Protocol):
         ``ValueError`` when no seed tree lands on the chart grid.
         """
 
-    def resume(self, handle, archive, rng_state, gain: float = 0.0) -> None:
+    def resume(self, handle, archive, rng_state, gain: float = 0.0,
+               moves=None) -> None:
         """Place a saved archive and restore the random state, in place of a seed.
 
         This is what makes a survey continuable.  A run is determined by the
@@ -184,7 +193,14 @@ class Backend(Protocol):
 
         ``rng_state`` is whatever ``rng_state`` returned, and is opaque to the
         driver.  ``gain`` is the value the elite gain counter had at the
-        snapshot, and the counter continues from it.
+        snapshot, and the counter continues from it.  ``moves`` is the
+        cumulative move tally at the snapshot, shape
+        ``(4, len(MOVE_COUNTERS))``.  The tally counters continue from it.
+        When it is None, the counters start at zero.
+
+        The driver reads the statistics directly after this call.  That read
+        sets the best log-likelihood the move tally compares against, so a
+        resumed run tallies against the best of the restored archive.
         """
 
     def rng_state(self, handle) -> dict:
@@ -226,6 +242,16 @@ class Backend(Protocol):
         """Return the dense log-likelihood grid, ``NaN`` where unoccupied.
 
         This is one bounded transfer.  The array is a copy, never a live buffer.
+        """
+
+    def read_elites(self, handle) -> tuple:
+        """Return ``(ij, logl)`` for every occupied niche, in ascending ``(i, j)``.
+
+        ``ij`` is an int64 array of shape (n, 2) in the coordinates of the
+        archive keys; ``logl`` is float64 of shape (n,).  Call after ``sync``.
+        The driver builds the landscape record from these at every checkpoint.
+        Both arrays are copies.  The driver uses them after it submits the next
+        chunk, so a later change to the archive must not change them.
         """
 
     def read_trees(self, handle) -> dict:

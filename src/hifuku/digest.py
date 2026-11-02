@@ -275,7 +275,8 @@ def run_digest(*, framework_digest: str, seals, provenance: dict) -> str:
                             _json(provenance))
 
 
-def state_digest(*, result_digest: str, z, history, snapshot) -> str:
+def state_digest(*, result_digest: str, z, history, snapshot, landscape=None,
+                 moves=None) -> str:
     """The whole state a survey ended in, hashed.
 
     A continuation reads all of this, so all of it enters.  Two surveys that
@@ -295,10 +296,35 @@ def state_digest(*, result_digest: str, z, history, snapshot) -> str:
         that keeps no random state.  The keys are ``engine``, ``host_rng`` (the
         host generator state as JSON with sorted keys), ``device_rng`` (the
         per-walker states, or None), ``keys`` (the parent list, in its order),
-        ``variations``, ``cp_new``, ``cp_gain`` and ``gain``.
+        ``variations``, ``cp_new``, ``cp_gain`` and ``gain``.  An optional key
+        ``moves_total`` holds the cumulative move tally.  When it is absent
+        or None, it does not enter.
+    landscape : numpy.ndarray, optional
+        The landscape row of each checkpoint.  A NaN enters by its bits.
+        Usually there is one row per history row.  A record that continues a
+        record with no landscape holds fewer rows, for its own checkpoints
+        only.
+    moves : numpy.ndarray, optional
+        The move tally of each checkpoint, one block per landscape row.
+
+    Give ``landscape`` and ``moves`` together, or give neither.  A record
+    written before records held them gives neither, and its digest does not
+    change.
+
+    Raises
+    ------
+    ValueError
+        Only one of ``landscape`` and ``moves`` is given.
     """
+    if (landscape is None) != (moves is None):
+        raise ValueError(
+            "a state digest covers the landscape and the move tally together, "
+            "or neither; one of them was given without the other")
     parts = [b"state", result_digest.encode("utf-8"), *_array(z, "<f8"),
              *_array(history, "<f8")]
+    if landscape is not None:
+        parts += [b"landscape", *_array(landscape, "<f8"),
+                  b"moves", *_array(moves, "<i8")]
     if snapshot is None:
         parts.append(b"no snapshot")
     else:
@@ -313,6 +339,9 @@ def state_digest(*, result_digest: str, z, history, snapshot) -> str:
                           "<i8"),
                   *_array(snapshot["cp_gain"], "<f8"),
                   _f8([snapshot["gain"]])]
+        if snapshot.get("moves_total") is not None:
+            parts += [b"moves_total",
+                      *_array(snapshot["moves_total"], "<i8")]
     return canonical_digest(*parts)
 
 
