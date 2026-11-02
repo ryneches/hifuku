@@ -156,7 +156,7 @@ def _(mo):
 @app.cell
 def synthetic_load(build_curves, mo, read_surveys, segment_table):
     SYNTHETIC_RUN = (mo.notebook_dir().parent
-                     / "datasets/move-mix/explore-20261001T071003Z")
+                     / "datasets/move-mix/explore-20261102T060226Z")
     synthetic_projects = read_surveys(SYNTHETIC_RUN)
     synthetic_segments = segment_table(synthetic_projects)
     synthetic_curves = build_curves(synthetic_projects)
@@ -170,17 +170,21 @@ def synthetic_load(build_curves, mo, read_surveys, segment_table):
 
 @app.cell(hide_code=True)
 def synthetic_checks(
+    continuation_run,
     mo,
     pl,
     replay_record,
     replicate_summary,
+    segment_runs,
     synthetic_curves,
     synthetic_projects,
     synthetic_segments,
 ):
     # The protocol's claims, checked on this run: the cadence holds in every
-    # segment, segment ends fall on the doubling schedule, and three segments (a
-    # first, a middle and a last segment) replay to the end state they recorded.
+    # segment, segment ends fall on the doubling schedule, each continuation
+    # starts from the segment that halted, and a first, a middle and a last
+    # segment of one survey, with its continuation, replay to the end state they
+    # recorded.
     _cadences = synthetic_segments["checkpoint_every"].unique().to_list()
     _first = int(synthetic_segments["n_iters"].min()
                  // synthetic_segments["checkpoint_every"][0])
@@ -188,20 +192,28 @@ def synthetic_checks(
         int(_run.surveys[0].snapshot.variations)
         == _first * (2 ** _k - 1) * int(_run.surveys[0].params["checkpoint_every"])
         for _project in synthetic_projects.values()
-        for _run in _project.runs
-        for _k in [int(_run.label.rsplit("L", 1)[1])]
+        for _k, _run in enumerate(segment_runs(_project), start=1)
         if not _run.surveys[0].converged)
+    _continued = []
+    for _project in synthetic_projects.values():
+        _run = continuation_run(_project)
+        if _run is None:
+            continue
+        _halt = segment_runs(_project)[-1]
+        _continued.append({
+            "from_halt": (_halt.surveys[0].converged
+                          and _run.surveys[0].parent == _halt.run_id),
+            "factor": int(_run.label.rsplit("-C", 1)[1]),
+            "variations": int(_run.surveys[0].snapshot.variations)})
+    _factors = sorted({_c["factor"] for _c in _continued})
     _project = next(iter(synthetic_projects.values()))
-    _by_segment = synthetic_segments.sort("segment")
-    _last_k = _by_segment["segment"].max()
-    _chosen = [_by_segment["label"][0],
-               _by_segment.filter(pl.col("segment") == _last_k // 2)["label"][0],
-               _by_segment.filter(pl.col("segment") == _last_k)["label"][0]]
+    _segments = segment_runs(_project)
+    _chosen = [_segments[0], _segments[len(_segments) // 2], _segments[-1],
+               continuation_run(_project)]
     synthetic_replays = pl.DataFrame([
-        {"Segment": _label, "Replays to its recorded state":
-         replay_record(_project, _label, _project.run_by_label(_label)
-                       .surveys[0].gene).matches}
-        for _label in _chosen])
+        {"Run": _run.label, "Replays to its recorded state":
+         replay_record(_project, _run.label, _run.surveys[0].gene).matches}
+        for _run in _chosen])
     _summary = replicate_summary(synthetic_curves)
     mo.vstack([
         mo.md(f"""
@@ -215,7 +227,13 @@ def synthetic_checks(
     {_summary.height} surveys halted, between {_summary["variations"].min():,} and
     {_summary["variations"].max():,} variations, with
     {_summary["n_filled"].min()} to {_summary["n_filled"].max()} niches filled.
-    Three segments were run again from their stored start states:
+    {len(_continued)} surveys were continued with the halt off, to
+    {" or ".join(str(_f) for _f in _factors)} times their variations at the halt
+    (up to {max(_c["variations"] for _c in _continued):,} variations), and every
+    continuation starts from the segment that halted
+    ({"yes" if all(_c["from_halt"] for _c in _continued) else "no"}). Three
+    segments of one survey and its continuation were run again from their stored
+    start states:
     """),
         synthetic_replays,
     ])
@@ -265,6 +283,241 @@ def synthetic_limits(
     happens depends on the length of the window, not on the survey, so a model of
     how the rates decay has to treat growth as a count.
     """)
+    return
+
+
+@app.cell(hide_code=True)
+def _(mo):
+    mo.md(r"""
+    ### Halt rules judged by continued surveys
+
+    **Has the landscape stopped changing?**
+
+    At each checkpoint, a survey's archive holds one elite tree in each niche it
+    has filled. For any log-likelihood $L$, let $a(L)$ be the number of niches
+    whose elite reaches $L$. Plotted against $L$, this count is the archive's
+    hypsometric curve (Strahler 1952), kept in absolute units. It falls from $N$,
+    the number of niches above the gate floor, to 1 at the best tree.
+
+    As a survey continues, its curve changes in two ways: new niches add to the
+    count, and elites that improve move it to higher $L$. Two numbers set how much
+    change is tolerated between an earlier curve $a$ and a later curve $a'$:
+    $\varepsilon$, a log-likelihood, is how far an elite may improve, and
+    $\alpha$, a share, is the part of the later archive that may be new. The later
+    curve lies within the tolerance $(\varepsilon, \alpha)$ of the earlier curve
+    when, at every $L$ above the floor,
+
+    $$a'(L) \le a(L - \varepsilon) + \alpha N'.$$
+
+    The same condition can be read on ranks. Sort each archive's elites from
+    highest to lowest, and set aside the top $k = \lfloor \alpha N' \rfloor$
+    elites of the later archive. Each remaining elite, at rank $r$, may be at most
+    $\varepsilon$ above the elite at rank $r - k$ of the earlier archive. The
+    smallest $\varepsilon$ that satisfies this is the **band distance** between
+    the two curves. It is infinite when the later archive has more than $k$
+    niches beyond the size of the earlier one.
+
+    **The hypsometric rule.** At a checkpoint at $v$ variations, the rule
+    compares the curve with the curve at the earlier checkpoint nearest $v/2$. It also compares how
+    fast the curve is still changing. The volume $V$ above the floor $F$ is the
+    area under the curve, which is the sum over elites of $l - F$. Let
+    $A_1 = V(v) - V(v/2)$ and $A_0 = V(v/2) - V(v/4)$ be the gains in volume over
+    two successive doubling windows, and $R = A_1 / A_0$. The survey halts at $v$
+    when three things hold:
+
+    1. the rate rule is met: the growth and refinement rates over the trailing
+       window are both at or below their thresholds;
+    2. the band distance is at most $\varepsilon$;
+    3. $R$ is at most $R^*$.
+
+    **The yardstick.** A halt at $v$ is right if the survey would have found
+    little more had it continued. To judge that, each survey that halted was
+    continued to four times its variations at the halt. At each checkpoint at $v$,
+    the survey had **settled** if its curve at $4v$ lies within the tolerance
+    $(\varepsilon, \alpha)$ of its curve at $v$. The yardstick uses the same
+    $\varepsilon$ and $\alpha$ as the setting it judges, so each setting is held
+    to the precision it claims.
+
+    **Scoring.** A verdict agrees with the yardstick when the rule halts at a
+    settled checkpoint, or continues at one that had not settled. Each setting
+    $(\varepsilon, \alpha, R^*)$ is scored by its share of agreeing verdicts. The
+    share covers every checkpoint up to the halt where both the verdict and the
+    yardstick are defined.
+    """)
+    return
+
+
+@app.cell(hide_code=True)
+def synthetic_continuation(
+    continuation_run,
+    mo,
+    np,
+    pl,
+    synthetic_curves,
+    synthetic_projects,
+):
+    # The halt rule conditioned on the hypsometric curve, judged against what
+    # each survey found after its halt.  Each continuation record holds the
+    # whole survey, so the rule is evaluated at every checkpoint up to the halt,
+    # from rows strictly earlier than that checkpoint.  The yardstick at a
+    # checkpoint at v asks whether the curve near 4v stays within the band
+    # (eps, alpha) of the curve at v.  With the gate on, the margin is the same
+    # at every checkpoint, so eps as a share of it is one log-likelihood width.
+    # The rate rule halts when the growth and refinement rates over the trailing
+    # window are both at or below their thresholds.  The hypsometric rule halts on
+    # the band distance and the gain ratio.  What the survey found between v and
+    # 4v is read from the landscape rows: new niches above the floor, the gain of
+    # the best tree, and how far the highest peak moved.  The shift is in steps on
+    # the niche grid, a diagonal step counting as one, as in the peak search,
+    # divided by the square root of the niches above the floor at v, which is
+    # about the width of the region the halt would have reported.
+    from hifuku.constants import (HALT_REPLAY_ALPHAS, HALT_REPLAY_EPS_SHARES,
+                                  HALT_REPLAY_RATIOS)
+    from hifuku.driver import survey_converged
+    from hifuku.halt import evaluate, yardstick
+
+    _forms = {
+        "rate rule, band and gain ratio": (True, HALT_REPLAY_RATIOS),
+        "rate rule and band": (True, (np.inf,)),
+        "band and gain ratio": (False, HALT_REPLAY_RATIOS),
+    }
+    _settings = [(_e, _a, _r) for _e in HALT_REPLAY_EPS_SHARES
+                 for _a in HALT_REPLAY_ALPHAS
+                 for _r in HALT_REPLAY_RATIOS + (np.inf,)]
+    # The gain ratio depends on the checkpoint only.  It is read at the
+    # checkpoints that the yardstick at the center of the grid judges settled.
+    _center = (HALT_REPLAY_EPS_SHARES[1], HALT_REPLAY_ALPHAS[1])
+    _rows, _settled_ratios = [], []
+    for _file, _project in synthetic_projects.items():
+        _record = continuation_run(_project).surveys[0]
+        _history, _land = _record.history, _record.landscape
+        if len(_history) != len(_land):
+            raise ValueError(f"{_file}: history and landscape differ in length")
+        _p = _record.params
+        _rates_met = [bool(survey_converged(_c, _r, _p["coverage_eps"],
+                                            _p["precision_eps"]))
+                      for _c, _r in _history[:, 3:5]]
+        _v = _history[:, 0]
+        _later = {}
+        for _i in range(len(_v)):
+            if _v.max() >= 4 * _v[_i]:
+                _j = int(np.argmin(np.abs(_v - 4 * _v[_i])))
+                _later[_i] = {
+                    "new_niches": int(_land[_j, 2] - _land[_i, 2]),
+                    "best_gain": float(_land[_j, 1] - _land[_i, 1]),
+                    "summit_shift": float(
+                        np.max(np.abs(_land[_j, 25:27] - _land[_i, 25:27]))
+                        / np.sqrt(_land[_i, 2]))}
+        _table = evaluate(_record, _settings)
+        _margins = _table["margin"].unique().to_list()
+        if len(_margins) != 1:
+            raise ValueError(f"{_file}: the margin varies, {_margins}")
+        _settled = {(_e, _a): yardstick(_record, _record, _e * _margins[0], _a)
+                    for _e in HALT_REPLAY_EPS_SHARES for _a in HALT_REPLAY_ALPHAS}
+        for _r in _table.filter(pl.col("halt").is_not_null()).iter_rows(
+                named=True):
+            _i = _r["checkpoint"]
+            _truth = _settled[(_r["eps_share"], _r["alpha"])][_i]
+            if _truth is None:
+                continue
+            if (_truth and _r["r_star"] == HALT_REPLAY_RATIOS[0]
+                    and (_r["eps_share"], _r["alpha"]) == _center):
+                _settled_ratios.append(_r["gain_ratio"])
+            _rows.append({**_r, **_later[_i], "file": _file,
+                          "rates_met": _rates_met[_i], "settled": _truth})
+    _scored = pl.DataFrame(_rows)
+
+    _early = pl.col("verdict") & ~pl.col("settled")
+    _by_form = []
+    for _form, (_with_rates, _ratios) in _forms.items():
+        _verdict = ((pl.col("rates_met") & pl.col("halt")) if _with_rates
+                    else pl.col("halt"))
+        _by_form.append(
+            _scored.filter(pl.col("r_star").is_in(list(_ratios)))
+            .with_columns(_verdict.alias("verdict"))
+            .group_by("eps_share", "alpha", "r_star")
+            .agg(pl.len().alias("Checkpoints"),
+                 (pl.col("verdict") == pl.col("settled")).mean().round(3)
+                 .alias("Agreement"),
+                 _early.sum().alias("Halts, not settled"),
+                 (~pl.col("verdict") & pl.col("settled")).sum()
+                 .alias("Continues, settled"),
+                 pl.col("variations").filter(_early).min()
+                 .alias("Earliest unsettled halt"),
+                 pl.col("new_niches").filter(_early).max()
+                 .alias("Most niches missed"),
+                 pl.col("best_gain").filter(_early).max().round(2)
+                 .alias("Largest best gain missed"),
+                 pl.col("summit_shift").filter(_early).max().round(2)
+                 .alias("Largest summit shift missed"))
+            .with_columns(pl.lit(_form).alias("Rule")))
+    synthetic_halt_agreement = (
+        pl.concat(_by_form)
+        .rename({"eps_share": "eps (share of margin)", "r_star": "R_star"})
+        .select("Rule", "eps (share of margin)", "alpha", "R_star",
+                "Checkpoints", "Agreement", "Halts, not settled",
+                "Earliest unsettled halt", "Most niches missed",
+                "Largest best gain missed", "Largest summit shift missed",
+                "Continues, settled")
+        .sort("Rule", "eps (share of margin)", "alpha", "R_star"))
+    _missed = (synthetic_halt_agreement.group_by("Rule")
+               .agg(pl.col("Halts, not settled").sum().alias("halts"),
+                    pl.col("Most niches missed").max().alias("niches"),
+                    pl.col("Largest best gain missed").max().alias("gain"),
+                    pl.col("Largest summit shift missed").max().alias("shift"),
+                    pl.col("Agreement").max().alias("best"))
+               .sort("Rule"))
+
+
+    def _what_missed(_r):
+        if _r["halts"] == 0:
+            return (f"{_r['Rule']}: no halt, at any of its settings, before "
+                    f"the survey had settled")
+        _niches = "niche" if _r["niches"] == 1 else "niches"
+        return (f"{_r['Rule']}: {_r['halts']} halts, summed over its settings, "
+                f"before the survey had settled; after them it added at most "
+                f"{_r['niches']} {_niches}, "
+                f"improved its best tree by at most {_r['gain']:.2f} "
+                f"log-likelihood units, and moved its highest peak by at most "
+                f"{_r['shift']:.2f} of the width of its explored region")
+
+
+    _ratios = np.array(_settled_ratios)
+    _ratios = _ratios[np.isfinite(_ratios)]
+    _settled_share = (_scored.unique(["file", "checkpoint", "eps_share", "alpha"])
+                      .group_by("alpha").agg(pl.col("settled").mean())
+                      .sort("alpha"))
+    mo.vstack([
+        mo.md(f"""
+    **Does the hypsometric rule halt before the landscape is found?** The
+    question is whether a halt would hide landscape that changes the picture: a
+    higher best tree, a summit far from where it was, or many new niches. The
+    hypsometric rule was judged in three forms: with the rate rule also required,
+    the band with the rate rule but without the gain ratio, and the band and gain
+    ratio without the rate rule. Over all settings of the three forms,
+    {_scored.height:,} verdicts were judged:
+
+    {chr(10).join("- " + _what_missed(_r) + "." for _r in _missed.iter_rows(named=True))}
+
+    The highest agreement of each form over the grid is
+    {"; ".join(f"{_r['Rule']} {_r['best']:.1%}" for _r in _missed.iter_rows(named=True))}.
+    Most disagreement is the other way: the rule continues where the survey had
+    settled. The yardstick judges settled
+    {", ".join(f"{_r['settled']:.0%} of decided checkpoints at alpha {_r['alpha']}" for _r in _settled_share.iter_rows(named=True))},
+    because with a few dozen niches a share alpha of new niches is a few niches.
+    Continuing costs only variations; it hides nothing.
+
+    At the {_ratios.size} checkpoints that the yardstick with eps
+    {_center[0]} of the margin and alpha {_center[1]} judges settled, the ratio
+    of volume gains has a median of {np.median(_ratios):.2f}, and exceeds 1 at
+    {(_ratios > 1).mean():.0%} of them.
+
+    These surveys fill at most {synthetic_curves["n_filled"].max()} niches by
+    their halt and all reach the same best tree before it, so they check the
+    computation, not the rule. The test of the rule is on the NCLDV surveys.
+    """),
+        synthetic_halt_agreement,
+    ])
     return
 
 
@@ -1119,7 +1372,10 @@ def analysis_functions():
 
 
     def segment_table(projects):
-        """One row per segment: its file, label, segment number, size and halt."""
+        """One row per segment: its file, label, segment number, size and halt.
+
+        A continuation past the halt is not a segment, and has no row.
+        """
         return (pl.concat([
                     _project.index()
                     .select("label", "gene", "n_filled", "best_logL",
@@ -1129,12 +1385,30 @@ def analysis_functions():
                     for _file, _project in projects.items()])
                 .with_columns(pl.col("label").str.extract(r"L(\d+)$")
                               .cast(pl.Int64).alias("segment"))
+                .filter(pl.col("segment").is_not_null())
                 .sort("file", "segment"))
 
 
     #: A label reads <gene>__m<mix>-s<seed>-L<segment>, or m<mix>-s<seed>-L<segment>
     #: in runs made before labels carried the gene.  L numbers the segment.
     _LABEL = re.compile(r"(?:.+__)?m(\d+)-s(\d+)-L(\d+)$")
+
+    #: A continuation reads <gene>__m<mix>-s<seed>-C<factor>.  It is one run, made
+    #: with the halt off from the segment that halted, to <factor> times the
+    #: variations at the halt.
+    _CONTINUATION = re.compile(r"(?:.+__)?m(\d+)-s(\d+)-C(\d+)$")
+
+
+    def segment_runs(project):
+        """The segments of a survey's project file, in order of their numbers."""
+        return sorted((_r for _r in project.runs if _LABEL.match(_r.label)),
+                      key=lambda _r: int(_LABEL.match(_r.label).group(3)))
+
+
+    def continuation_run(project):
+        """The continuation of a survey past its halt, or None if it has none."""
+        return next((_r for _r in project.runs
+                     if _CONTINUATION.match(_r.label)), None)
 
 
     def build_curves(projects):
@@ -1144,7 +1418,8 @@ def analysis_functions():
         the record, and the mix, seed and segment from the label; the segment
         becomes a number, so segments sort as numbers.  Each segment's history
         carries the rows of the segment it restarted from, so the last segment
-        holds the whole curve.  That is checked, not assumed: every segment must
+        holds the whole curve.  A continuation past the halt is left out.  The
+        continuity of the segments is checked, not assumed: every segment must
         restart from the segment before it, and its history must begin with that
         segment's history.  Two files holding the same gene, mix and seed are
         refused, not merged.
@@ -1153,6 +1428,8 @@ def analysis_functions():
         for _file, _project in projects.items():
             _anchors |= set(_project.framework.charts[0].anchors)
             for _run in _project.runs:
+                if _CONTINUATION.match(_run.label):
+                    continue
                 _mix, _seed, _segment = map(int, _LABEL.match(_run.label).groups())
                 _key = (_run.surveys[0].gene, _mix, _seed)
                 if _owner.setdefault(_key, _file) != _file:
@@ -1301,14 +1578,13 @@ def analysis_functions():
 
         One row per survey: gene, role on the chart, topological share, seed and
         the archive of its last segment.  Segments are ordered by number, not by
-        label text, in which L10 sorts before L9.
+        label text, in which L10 sorts before L9.  A continuation past the halt
+        is not a segment, so the archive is the one at the stop.
         """
         _rows = []
         for _project in projects.values():
             _anchors = set(_project.framework.charts[0].anchors)
-            _last = max(_project.runs,
-                        key=lambda _r: int(_r.label.rsplit("L", 1)[1]))
-            _s = _last.surveys[0]
+            _s = segment_runs(_project)[-1].surveys[0]
             _rows.append({
                 "gene": _s.gene,
                 "role": "anchor" if _s.gene in _anchors else "non-anchor",
@@ -1583,6 +1859,7 @@ def analysis_functions():
         barycentric_to_cartesian,
         build_curves,
         cell_table,
+        continuation_run,
         halt_params,
         last_archives,
         mix_table,
@@ -1598,6 +1875,7 @@ def analysis_functions():
         replicate_summary,
         replicate_table,
         run_commits,
+        segment_runs,
         segment_table,
         share_colors,
     )
