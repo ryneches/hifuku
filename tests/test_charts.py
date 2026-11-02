@@ -42,8 +42,8 @@ def pool():
         labels.append(gene)
     rng = np.random.default_rng(0)
     while len(trees) < 6:
-        child = _vary(trees[len(trees) % 3], tt, rng, 0.3, 0.5,
-                      ArchiveParams().move_thresholds)
+        child, _kind = _vary(trees[len(trees) % 3], tt, rng, 0.3, 0.5,
+                             ArchiveParams().move_thresholds)
         if child is not None:
             _set_global_leaf_indices(child, tt)
             trees.append(child)
@@ -289,8 +289,8 @@ def wide_pool():
         labels.append(gene)
     rng = np.random.default_rng(0)
     while len(trees) < 7:
-        child = _vary(trees[len(trees) % 3], tt, rng, 0.3, 0.5,
-                      ArchiveParams().move_thresholds)
+        child, _kind = _vary(trees[len(trees) % 3], tt, rng, 0.3, 0.5,
+                             ArchiveParams().move_thresholds)
         if child is not None:
             _set_global_leaf_indices(child, tt)
             trees.append(child)

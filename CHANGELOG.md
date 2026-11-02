@@ -83,6 +83,26 @@ describe only what is current.
   residual of one tree can differ, from Higham's model of floating-point arithmetic.
 - `split_core.longest_masked_run` counts the most edges of a tree that restriction to a
   subset of its taxa merges into one edge.
+- Every survey checkpoint records a landscape row and a move tally. The landscape row
+  (`hifuku.landscape.landscape_row`, width 34) holds the gate floor, the best
+  log-likelihood, the niche count and the volume above the floor, 21 quantiles of elite
+  log-likelihood above the floor, and the three highest local peaks of the elite map.
+  The move tally is a `(4, 14)` int64 array per checkpoint: one row per move type, with
+  the columns of `constants.MOVE_COUNTERS`. Each checkpoint stores the change since the
+  checkpoint before it. Both engines count moves, and `Backend.read_elites` returns the
+  occupied niches and their log-likelihoods.
+- A survey record holds the `landscape` and `moves` datasets, and its snapshot holds
+  `moves_total`, the cumulative tally. A resumed survey restores its counters from
+  `moves_total`, so it records the tally of an unbroken survey. The state digest covers
+  all three, and a replay reports which of the landscape and the tally it did not
+  reproduce.
+- A survey record holds `checkpoint_seconds`, the seconds of each checkpoint. These
+  vary between runs, so they are sealed as a fact and not as state, and a replay does
+  not compare them.
+- `hifuku halt-replay FILE` scores a grid of candidate halt rules against the landscape
+  rows a survey file already holds, with `hifuku.halt.evaluate`. `--eps`, `--alpha` and
+  `--ratio` set the grid. The halt rule a survey runs, and its default parameters, do
+  not change.
 - `EliteArchive.newick_at` returns the newick text of the elite in a niche. It writes a
   live tree once and keeps the text, and for an archive read from a file it returns the
   stored text without parsing the tree. The result digest and the survey file read
@@ -119,12 +139,21 @@ describe only what is current.
   candidate wins a compare-and-swap. A candidate the log-likelihood gate rejected claims
   nothing, because it cannot win the niche it would create. Seeding the packed reduction
   now touches the slots of the batch rather than sweeping the whole grid every pass.
-- The survey file schema is version 11. Versions 6 to 10 still read, with the fields they
+- The survey file schema is version 12. Versions 6 to 11 still read, with the fields they
   predate reported as zero, absent, `AB_INITIO`, or unrecorded: 6 lacks the shape each
   gene ran at, 7 lacks the archive's capacity and what it dropped, 8 lacks the snapshot
-  and the parent, 9 lacks the precision of each quantity, and 10 lacks the parameters,
-  digests and seal of each record. An illumination with no snapshot cannot be
-  continued. A record with no seal cannot be continued or written again.
+  and the parent, 9 lacks the precision of each quantity, 10 lacks the parameters,
+  digests and seal of each record, and 11 lacks the landscape, the move tally and the
+  checkpoint seconds. An illumination with no snapshot cannot be continued. A record
+  with no seal cannot be continued or written again.
+- Each survey record states its own schema version, because `append_run` writes the
+  current version to the file and keeps older records as they are. A schema-11 record
+  still verifies, and its digests do not change. A schema-12 record that lacks its
+  landscape, moves, checkpoint seconds or `snapshot/moves_total` is refused, with a
+  message that names the dataset.
+- With the gate off, the host engine no longer places a non-finite candidate. The floor
+  is then `-inf`, and a `-inf` child could fill an empty niche before. The device engine
+  never places such a candidate, so the two engines now agree.
 - A survey file is never overwritten. `Survey.save` and `merge` refuse an output that
   exists. `save` and `append_run` refuse a record that is not sealed or does not match
   its seal, and a run whose id does not match. `Survey.load` checks every seal and run

@@ -20,6 +20,7 @@ import numpy as np
 import pytest
 
 from hifuku.archive import Elite, EliteArchive
+from hifuku.constants import LANDSCAPE_WIDTH, MOVE_COUNTERS
 from hifuku.digest import AB_INITIO
 from hifuku.framework import Framework, FrameworkSpec
 from hifuku.params import ArchiveParams
@@ -84,7 +85,10 @@ def make_record(framework, gene, *, cell=0.02, logL=-100.0, keys=((0, 0),),
         parent = next(r for r in parent_run.surveys if r.gene == gene)
     record = SurveyRecord(
         gene=gene, archive=archive,
-        chart=0, history=np.zeros((2, 5)), converged=True,
+        chart=0, history=np.zeros((2, 5)),
+        landscape=np.zeros((2, LANDSCAPE_WIDTH)),
+        moves=np.zeros((2, 4, len(MOVE_COUNTERS)), dtype=np.int64),
+        checkpoint_seconds=(1.0,), converged=True,
         halt_iter=1, model="lg", n_iters=100, seed=asked.seed, device="cpu",
         n_walkers=n_walkers, checkpoint_every=checkpoint_every,
         wall_seconds=1.0, cpu_seconds=1.0,

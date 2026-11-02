@@ -13,6 +13,7 @@ checkpoints are kept for.
 """
 from __future__ import annotations
 
+import dataclasses
 from dataclasses import dataclass
 
 from hifuku.digest import AB_INITIO
@@ -32,12 +33,16 @@ class Replay:
         The result digests of the two, which cover the elites alone.  When the
         states differ and these agree, the elites were reproduced and something
         else was not.
+    differs : tuple of str
+        Which of ``"landscape"`` and ``"moves"`` the replay did not
+        reproduce.  Empty when both agree, or when the record holds neither.
     """
 
     recorded: str
     replayed: str
     recorded_result: str
     replayed_result: str
+    differs: tuple = ()
 
     @property
     def matches(self) -> bool:
@@ -112,9 +117,35 @@ def replay_record(survey, run, gene: str, chart: int = 0, *,
                       parent=record.parent, parent_seal=record.parent_seal)
     result = run_survey(backend, session.context(task), params, monitor=False,
                         resume=resume)
+    # A record from a file of version 11 holds no landscape and no tally, and
+    # its state digest covers neither, so its replay is digested the same way.
+    held = record.landscape is not None
+    differs = ()
+    if held:
+        differs = tuple(
+            name for name, ours, theirs in (
+                ("landscape", record.landscape, result.landscape),
+                ("moves", record.moves, result.moves))
+            if not _same(ours, theirs))
+    snapshot = result.snapshot
+    if not held and snapshot is not None:
+        snapshot = dataclasses.replace(snapshot, moves_total=None)
     return Replay(
         recorded=record.state_digest,
-        replayed=archive_state(result.archive, result.history,
-                               result.snapshot),
+        replayed=archive_state(
+            result.archive, result.history, snapshot,
+            landscape=result.landscape if held else None,
+            moves=result.moves if held else None),
         recorded_result=record.result_digest,
-        replayed_result=archive_digest(result.archive))
+        replayed_result=archive_digest(result.archive),
+        differs=differs)
+
+
+def _same(recorded, replayed) -> bool:
+    """True when two arrays agree in shape and in every bit, NaN included."""
+    import numpy as np
+
+    if replayed is None:
+        return False
+    a, b = np.asarray(recorded), np.asarray(replayed)
+    return a.shape == b.shape and np.array_equal(a, b, equal_nan=True)

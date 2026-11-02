@@ -48,7 +48,7 @@ def anchors():
     mix = ArchiveParams().move_thresholds
     rng = np.random.default_rng(0)
     while len(trees) < 6:
-        child = _vary(trees[len(trees) % 3], tt, rng, 0.2, 0.4, mix)
+        child, _kind = _vary(trees[len(trees) % 3], tt, rng, 0.2, 0.4, mix)
         if child is not None:
             _set_global_leaf_indices(child, tt)
             trees.append(child)

@@ -80,6 +80,40 @@ class TestEliteArchive:
         assert g[0, 0] == -10.0 and g[3, 2] == -5.0
 
 
+def _empty_archive() -> EliteArchive:
+    return EliteArchive(cell=0.25)
+
+
+def _elite(logL: float) -> Elite:
+    return Elite(logL, object(), 0.0)
+
+
+class TestPlaceBatchOutcomes:
+    """``place_batch(..., outcomes=True)`` reports each candidate's fate."""
+
+    def test_place_batch_reports_each_candidates_outcome(self):
+        archive = _empty_archive()
+        out = archive.place_batch(
+            [((0, 0), _elite(-5.0)), ((0, 0), _elite(-4.0)),
+             ((1, 1), _elite(-3.0))], outcomes=True)
+        n_new, gain, outcomes = out
+        assert outcomes == [(0, 0.0), (1, 0.0), (1, 0.0)]   # loser, two new niches
+        assert (n_new, gain) == (2, 0.0)
+
+    def test_outcome_code_two_reports_the_improvement(self):
+        archive = _empty_archive()
+        archive.place_batch([((0, 0), _elite(-10.0))])
+        _, gain, outcomes = archive.place_batch(
+            [((0, 0), _elite(-9.0)), ((0, 0), _elite(-4.0))], outcomes=True)
+        assert outcomes == [(0, 0.0), (2, pytest.approx(6.0))]
+        assert gain == pytest.approx(6.0)
+
+    def test_without_outcomes_the_return_is_unchanged(self):
+        archive = _empty_archive()
+        out = archive.place_batch([((0, 0), _elite(-5.0))])
+        assert out == (1, 0.0)
+
+
 class TestAccessors:
     """Plotting/analysis accessors return plain arrays and dataframes."""
 
@@ -433,7 +467,7 @@ class TestTheMoveFrequenciesDecideWhatAWalkStepDoes:
         rng = np.random.default_rng(seed)
         out, current = [], tree
         while len(out) < n:
-            child = _vary(current, tt, rng, 0.05, 0.2, params.move_thresholds)
+            child, _kind = _vary(current, tt, rng, 0.05, 0.2, params.move_thresholds)
             if child is None:
                 continue
             _set_global_leaf_indices(child, tt)

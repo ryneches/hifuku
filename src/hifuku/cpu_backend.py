@@ -28,9 +28,13 @@ from hifuku.archive import (
     locate_tree,
 )
 from hifuku.backend import Capabilities, RunContext, Stats
-from hifuku.constants import ARCHIVE_BATCH
+from hifuku.constants import ARCHIVE_BATCH, GAIN_FIXED_BITS, MOVE_COUNTERS, PARENT_TIER_TOP
 from hifuku.metric.branch_score import require_measurable_anchors
 from hifuku.pruning import log_likelihood
+
+#: Elite gain in fixed point, in units of ``2**-GAIN_FIXED_BITS`` log-likelihood.
+#: See ``constants.GAIN_FIXED_BITS``.
+_GAIN_SCALE = float(2.0 ** GAIN_FIXED_BITS)
 
 _CPU_DEFAULTS = {
     # One parent and one move per pass: the sequential survey.
@@ -58,6 +62,14 @@ class CpuHandle:
     gain : float
         Total elite gain over the run.  The driver differences this between
         checkpoints.
+    last_best : float
+        The archive's best log-likelihood as of the last checkpoint.  The
+        move tally reads this value for every pass of a batch.  It uses the
+        same value for the whole batch, and does not refresh it pass by
+        pass.
+    moves : np.ndarray
+        Cumulative int64 move counters, shape ``(4, len(MOVE_COUNTERS))``.
+        See ``constants.MOVE_COUNTERS``.
     on_candidates : callable, optional
         Called with the candidate list of each pass.  Used by the tests to
         observe the pass structure.
@@ -68,6 +80,9 @@ class CpuHandle:
     archive: EliteArchive
     rng: Any
     gain: float = 0.0
+    last_best: float = float("-inf")
+    moves: np.ndarray = field(
+        default_factory=lambda: np.zeros((4, len(MOVE_COUNTERS)), dtype=np.int64))
     on_candidates: Any = field(default=None, repr=False)
 
 
@@ -123,7 +138,8 @@ class CpuBackend:
                                leaf_order=reference_leaf_order(
                                    ctx.start_trees[0]))
         return CpuHandle(ctx=ctx, params=params, archive=archive,
-                         rng=np.random.default_rng(params.seed))
+                         rng=np.random.default_rng(params.seed),
+                         moves=np.zeros((4, len(MOVE_COUNTERS)), dtype=np.int64))
 
     def seed(self, handle: CpuHandle) -> None:
         """Place the start trees without the gate.
@@ -142,8 +158,11 @@ class CpuBackend:
             raise ValueError("no seed tree landed on the chart grid")
 
     def resume(self, handle: CpuHandle, archive, rng_state,
-               gain: float = 0.0) -> None:
-        """Adopt a saved archive, generator and gain counter, in place of seeding.
+               gain: float = 0.0, moves=None) -> None:
+        """Adopt a saved archive, generator, gain counter and move tally.
+
+        This is done in place of seeding.  With ``moves`` None, the tally
+        starts at zero.
 
         The elites are placed with the log-likelihoods they were saved with,
         rather than evaluated again.  Re-evaluating would give the same numbers
@@ -164,6 +183,9 @@ class CpuBackend:
             raise ValueError("the snapshot holds no elite to resume from")
         handle.rng.bit_generator.state = rng_state["host"]
         handle.gain = float(gain)
+        if moves is not None:
+            handle.moves = np.array(moves, dtype=np.int64).reshape(
+                handle.moves.shape)
 
     def rng_state(self, handle: CpuHandle) -> dict:
         """The generator state, which is all the random state a host run has.
@@ -182,36 +204,107 @@ class CpuBackend:
         from its own key list rather than from the ``keys`` the driver holds.  A
         parent therefore comes from the niches that exist at the moment of the
         draw, which is the sampling of the sequential survey.
+
+        This method reads ``best`` and ``top_band`` once, from
+        ``handle.last_best`` at the last checkpoint.  Every pass of this call
+        uses the same two values.  The device does the same.  Its tally kernel
+        reads one archive-wide best and one band for a whole queued batch.
+        Neither engine refreshes them pass by pass.  A parent the batch itself
+        promotes to the summit is not counted as summit-adjacent until the next
+        checkpoint.
         """
         params = handle.params
         n_walkers, walk_steps = params.n_walkers, params.walk_steps
         passes = max(1, n_variations // (n_walkers * walk_steps))
+        best = handle.last_best
+        if math.isfinite(logl_floor):
+            top_band = PARENT_TIER_TOP * (best - logl_floor)
+        else:
+            top_band = float("inf")
         for _ in range(passes):
-            self._one_pass(handle, n_walkers, walk_steps, logl_floor)
+            self._one_pass(handle, n_walkers, walk_steps, logl_floor, best,
+                           top_band)
 
-    def _one_pass(self, handle, n_walkers, walk_steps, logl_floor) -> None:
-        """Draw the parents, walk them, then place every candidate together."""
+    def _one_pass(self, handle, n_walkers, walk_steps, logl_floor, best,
+                 top_band) -> None:
+        """Draw the parents, walk them, then place every candidate together.
+
+        Every move that returns a tree counts as one proposal.  A move that
+        returns no tree made no proposal, and the pass does not count it.
+        Each proposal gets a flag: non-finite, below the floor, or valid.
+        Only a valid proposal goes to the archive.  Its outcome there adds to
+        the new-niche, improved, or lost count.  The host archive has no chart
+        boundary, so this pass never flags a proposal off-chart.
+
+        A non-finite proposal never goes to the archive, also when the gate is
+        off and the floor is ``-inf``.  Thus a ``-inf`` tree cannot fill an
+        empty niche.  The device engine also never places such a tree.
+        """
         ctx, params, archive = handle.ctx, handle.params, handle.archive
         candidates = []
+        proposals = []   # (kind, flag, parent_key, parent_logL, key, cand_pos)
         for _ in range(n_walkers):
             if not archive.keys:
                 break
             parent = archive.keys[int(handle.rng.integers(len(archive.keys)))]
+            parent_logL = archive.elites[parent].logL
             tree = archive.elites[parent].tree
             for _ in range(walk_steps):
-                child = _vary(tree, ctx.taxon_table, handle.rng,
-                              params.sigma_slide, params.scale_width,
-                              params.move_thresholds)
+                child, kind = _vary(tree, ctx.taxon_table, handle.rng,
+                                    params.sigma_slide, params.scale_width,
+                                    params.move_thresholds)
                 if child is None:
                     continue
                 tree = child
                 key, elite = self._evaluate(handle, child)
-                if elite.logL >= logl_floor:
+                if not math.isfinite(elite.logL):
+                    flag, cand_pos = 3, None
+                elif elite.logL < logl_floor:
+                    flag, cand_pos = 2, None
+                else:
+                    flag, cand_pos = 0, len(candidates)
                     candidates.append((key, elite))
+                proposals.append((kind, flag, parent, parent_logL, key,
+                                  cand_pos))
         if handle.on_candidates is not None:
             handle.on_candidates(candidates)
-        _, gain = archive.place_batch(candidates)
+        _, gain, outcomes = archive.place_batch(candidates, outcomes=True)
         handle.gain += gain
+        self._tally(handle.moves, proposals, outcomes, best, top_band)
+
+    def _tally(self, moves, proposals, outcomes, best, top_band) -> None:
+        """Add each proposal's outcome to ``moves``, mirroring ``tally_moves``.
+
+        ``moves`` is the handle's ``(4, len(MOVE_COUNTERS))`` int64 array,
+        updated in place.  ``outcomes`` holds one ``(code, gain)`` pair per
+        valid proposal.  The order matches the order this method appended
+        them to the batch handed to ``place_batch``.
+        """
+        for kind, flag, parent, parent_logL, key, cand_pos in proposals:
+            row = moves[kind]
+            row[0] += 1   # proposals
+            if flag == 2:
+                row[2] += 1   # below_floor
+            elif flag == 3:
+                row[3] += 1   # nonfinite
+            else:
+                code, item_gain = outcomes[cand_pos]
+                if code == 1:
+                    row[4] += 1   # new_niche
+                elif code == 2:
+                    row[5] += 1   # improved
+                    row[7] += int(math.floor(item_gain * _GAIN_SCALE + 0.5))
+                else:
+                    row[6] += 1   # lost
+                di = key[0] - parent[0]
+                dj = key[1] - parent[1]
+                row[9] += di
+                row[10] += dj
+                row[11] += di * di
+                row[12] += dj * dj
+                row[13] += di * dj
+            if parent_logL >= best - top_band:
+                row[8] += 1   # parent_top
 
     def _evaluate(self, handle, tree):
         """Return the ``(key, Elite)`` of one tree on this chart."""
@@ -231,14 +324,38 @@ class CpuBackend:
         device reduction.  ``max`` keeps the first item a comparison cannot
         beat, so a NaN among the values would set the best and the range by its
         position in the dictionary rather than by its magnitude.
+
+        ``moves`` carries one counter set per move type.  See
+        ``constants.MOVE_COUNTERS``.  Its ``off_chart`` column, index 1, stays
+        zero.  The host archive's ``niche_of`` is unbounded, so no proposal
+        here is ever off the chart.  The device's ``off_chart`` column counts
+        proposals that landed outside its allocation.  A parity comparison of
+        the two tallies must leave that column out.
+
+        This also sets ``handle.last_best``, the reference the move tally reads
+        for the near-the-summit count over every pass up to the next
+        checkpoint.
         """
         vals = [elite.logL for elite in handle.archive.elites.values()
                 if math.isfinite(elite.logL)]
         if not vals:
+            handle.last_best = float("-inf")
             return Stats(n_keys=len(handle.archive.keys), gain=handle.gain,
-                         best=float("-inf"), elite_range=0.0)
+                         best=float("-inf"), elite_range=0.0,
+                         moves=handle.moves.copy())
+        best = max(vals)
+        handle.last_best = best
         return Stats(n_keys=len(handle.archive.keys), gain=handle.gain,
-                     best=max(vals), elite_range=max(vals) - min(vals))
+                     best=best, elite_range=best - min(vals),
+                     moves=handle.moves.copy())
+
+    def read_elites(self, handle: CpuHandle) -> tuple:
+        """The occupied niches and their log-likelihoods, in key order."""
+        keys = sorted(handle.archive.keys)
+        ij = np.array(keys, dtype=np.int64).reshape(-1, 2)
+        logl = np.array([handle.archive.elites[k].logL for k in keys],
+                        dtype=np.float64)
+        return ij, logl
 
     def read_keys(self, handle: CpuHandle, since: int) -> np.ndarray:
         """Return the positions of the keys added at or after ``since``.

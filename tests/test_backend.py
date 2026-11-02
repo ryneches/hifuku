@@ -260,6 +260,20 @@ def test_read_trees_is_a_snapshot(backend, ctx):
     assert len(backend.read_trees(handle)) >= n_before
 
 
+def test_read_elites_is_a_snapshot(backend, ctx):
+    """The driver builds the landscape row from the elites while the next
+    chunk runs, so later work must not change the arrays it holds."""
+    handle = _started(backend, ctx)
+    ij, logl = backend.read_elites(handle)
+    kept_ij, kept_logl = ij.copy(), logl.copy()
+    backend.submit_batch(handle, backend.read_keys(handle, 0), 512,
+                         float("-inf"))
+    backend.sync()
+    assert np.array_equal(ij, kept_ij)
+    assert np.array_equal(logl, kept_logl)
+    assert backend.read_elites(handle)[1].size >= kept_logl.size
+
+
 def test_finalize_returns_the_archive(backend, ctx):
     handle = _started(backend, ctx)
     archive = backend.finalize(handle)
