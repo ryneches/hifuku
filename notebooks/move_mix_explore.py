@@ -465,7 +465,7 @@ def synthetic_continuation(
         mo.accordion({"Every setting, under each yardstick":
                       synthetic_halt_summary}),
     ])
-    return
+    return HALT_SETTINGS, HALT_YARDSTICKS
 
 
 @app.cell(hide_code=True)
@@ -1166,6 +1166,149 @@ def hypsometric_replay(
         hypsometric_replay,
         hypsometric_bands.sort("lagging", "gene", "topological", "seed",
                                descending=[True, False, False, False]),
+    ])
+    return
+
+
+@app.cell
+def ncldv_halt_test(
+    HALT_SETTINGS,
+    HALT_YARDSTICKS,
+    judge_halt_rules,
+    lagging_primase,
+    mo,
+    ncldv_curves,
+    ncldv_projects,
+    pl,
+):
+    # The test of the hypsometric halt rule on the NCLDV surveys continued to four
+    # times their halt, with the settings, the yardsticks and the scoring fixed in
+    # the synthetic subsection.  Each clause of the expected result is reported as
+    # a number: no clause is judged here.  A clause about surveys that had
+    # settled cannot be tested when none had; it is then null, not false.
+    ncldv_halt_judged = judge_halt_rules(ncldv_projects, HALT_SETTINGS,
+                                         HALT_YARDSTICKS)
+    _lag = pl.DataFrame([("primase", _t, _s, True)
+                         for _t, _s in lagging_primase(ncldv_curves)],
+                        schema={"gene": pl.String, "topological": pl.Float64,
+                                "seed": pl.Int64, "lagging": pl.Boolean},
+                        orient="row")
+    _judged = (ncldv_halt_judged
+               .join(_lag, on=["gene", "topological", "seed"], how="left")
+               .with_columns(pl.col("lagging").fill_null(False)))
+    _yard = ["eps0_share", "alpha0"]
+    _setting = ["eps_share", "alpha", "r_star"]
+    _base = (_judged.filter(pl.col("form") == "rate rule alone")
+             .group_by(_yard)
+             .agg(pl.len().alias("surveys"),
+                  pl.col("settled").sum().alias("settled_at_halt"),
+                  (pl.col("outcome") == "early halt").sum().alias("rate_early"),
+                  pl.col("lagging").sum().alias("lagging"),
+                  (pl.col("lagging") & ~pl.col("settled")).sum()
+                  .alias("lagging_unsettled"),
+                  pl.col("new_niches").max().alias("rate_niches"),
+                  pl.col("best_gain").max().alias("rate_gain"),
+                  pl.col("summit_shift").max().alias("rate_shift")))
+    ncldv_halt_test = (
+        _judged.filter(pl.col("form") == "rate rule and hypsometric rule")
+        .group_by(_yard + _setting)
+        .agg((pl.col("outcome") == "early halt").sum().alias("Early halts"),
+             (pl.col("lagging") & (pl.col("outcome") == "sound continuation"))
+             .sum().alias("Unsettled lagging surveys kept"),
+             (pl.col("outcome") == "unneeded continuation").sum()
+             .alias("Unneeded continuations"),
+             (pl.col("extra_variations") / pl.col("v_h")).median().round(2)
+             .alias("Median extra, share of v_h"),
+             pl.col("new_niches").max().alias("Most niches hidden"),
+             pl.col("best_gain").max().round(2).alias("Largest best gain hidden"),
+             pl.col("summit_shift").max().round(2)
+             .alias("Largest summit shift hidden"))
+        .join(_base, on=_yard)
+        .with_columns(
+            pl.when(pl.col("rate_early") > 0)
+            .then(1 - pl.col("Early halts") / pl.col("rate_early")).round(2)
+            .alias("Rate-rule early halts removed"),
+            pl.when(pl.col("settled_at_halt") > 0)
+            .then(pl.col("Unneeded continuations") / pl.col("settled_at_halt"))
+            .round(2).alias("Settled surveys continued"))
+        .with_columns(
+            ((pl.col("Rate-rule early halts removed") >= 0.5)
+             & (pl.col("Unsettled lagging surveys kept")
+                == pl.col("lagging_unsettled"))
+             & (pl.col("Settled surveys continued") <= 0.2))
+            .alias("Meets the first two clauses"))
+        .sort(_yard + _setting))
+
+    # The gain-ratio clause: does a finite R_star change a verdict that the band
+    # alone gives, and does it remove early halts that the band alone allows?
+    _with = ncldv_halt_test.filter(pl.col("r_star").is_finite())
+    _alone = (ncldv_halt_test.filter(pl.col("r_star").is_infinite())
+              .select(_yard + ["eps_share", "alpha",
+                               pl.col("Early halts").alias("band_early")]))
+    _ratio = (_with.join(_alone, on=_yard + ["eps_share", "alpha"])
+              .group_by(_yard)
+              .agg((pl.col("Early halts") < pl.col("band_early")).sum()
+                   .alias("ratio_removes")))
+    _changed = (_judged.filter(pl.col("form") == "rate rule and hypsometric rule")
+                .group_by(_yard + ["file", "eps_share", "alpha"])
+                .agg(pl.col("halts").n_unique().alias("verdicts"))
+                .group_by(_yard).agg((pl.col("verdicts") > 1).sum()
+                                     .alias("ratio_changes")))
+    _passing = (ncldv_halt_test.group_by(_yard)
+                .agg(pl.col("Meets the first two clauses").sum().alias("passing"),
+                     pl.col("Meets the first two clauses").is_null().sum()
+                     .alias("untestable"),
+                     pl.len().alias("settings"))
+                .join(_ratio, on=_yard).join(_changed, on=_yard)
+                .join(_base, on=_yard))
+
+
+    def _yardstick(_y):
+        return _passing.filter(pl.col("eps0_share") == _y[0],
+                               pl.col("alpha0") == _y[1]).row(0, named=True)
+
+
+    _p = _yardstick(HALT_YARDSTICKS[0])
+    _meets = ncldv_halt_test.filter(
+        pl.col("eps0_share") == HALT_YARDSTICKS[0][0],
+        pl.col("alpha0") == HALT_YARDSTICKS[0][1],
+        pl.col("Meets the first two clauses").fill_null(False))
+    _hid = _meets.filter(pl.col("Early halts") > 0)
+    mo.vstack([
+        mo.md(f"""
+    **The hypsometric rule on the NCLDV surveys.** {_p["surveys"]} surveys halted
+    under the rate rule and were continued to four times their variations at the
+    halt. Under the primary yardstick ($\\varepsilon_0$ =
+    {HALT_YARDSTICKS[0][0]} of the margin, $\\alpha_0$ = {HALT_YARDSTICKS[0][1]}),
+    {_p["settled_at_halt"]} had settled at $v_h$. The rate rule alone made
+    {_p["rate_early"]} early halts, which hid at most {_p["rate_niches"]} niches, a
+    best-tree gain of at most {_p["rate_gain"]:.2f} and a summit shift of at most
+    {_p["rate_shift"]:.2f} of the region's width. Of the {_p["lagging"]} lagging
+    primase surveys that halted, {_p["lagging_unsettled"]} had not settled at
+    $v_h$.
+
+    - **Early halts removed, lagging surveys kept, settled surveys continued.**
+      {_p["passing"]} of the {_p["settings"]} settings of the rate rule with the
+      hypsometric rule remove at least half of the rate rule's early halts, keep
+      every unsettled lagging survey running, and continue no more than 20% of
+      the surveys that had settled.
+      {"" if _meets.is_empty() else ("Their remaining early halts hid at most " + str(_hid["Most niches hidden"].max()) + " niches, a best-tree gain of at most " + f"{_hid['Largest best gain hidden'].max():.2f}" + " and a summit shift of at most " + f"{_hid['Largest summit shift hidden'].max():.2f}" + " of the region's width." if not _hid.is_empty() else "They make no early halt.")}
+    - **The gain ratio.** A finite $R^*$ changes the decision of the band alone
+      for {_p["ratio_changes"]} pairs of survey and ($\\varepsilon$, $\\alpha$),
+      and removes early halts that the band alone allows for
+      {_p["ratio_removes"]} of the {_p["settings"] - _p["settings"] // 4}
+      settings with a finite $R^*$.
+    - **Sensitivity.** {"; ".join(f"at $\\alpha_0$ = {_y[1]}, {_r['settled_at_halt']} surveys had settled at $v_h$, the rate rule made {_r['rate_early']} early halts, and {_r['passing']} settings meet the first two clauses" + (f", while for {_r['untestable']} settings the clause on settled surveys cannot be tested, because no survey had settled" if _r['untestable'] else "") for _y in HALT_YARDSTICKS[1:] for _r in [_yardstick(_y)])}.
+
+    This evaluates the NCLDV part of the expected result. The GTDB part needs its
+    own surveys, with one setting chosen before they run.
+    """),
+        ncldv_halt_test.filter(pl.col("eps0_share") == HALT_YARDSTICKS[0][0],
+                               pl.col("alpha0") == HALT_YARDSTICKS[0][1])
+        .drop("eps0_share", "alpha0", "surveys", "settled_at_halt", "rate_early",
+              "lagging", "lagging_unsettled", "rate_niches", "rate_gain",
+              "rate_shift"),
+        mo.accordion({"Every setting, under each yardstick": ncldv_halt_test}),
     ])
     return
 
@@ -1957,6 +2100,19 @@ def analysis_functions():
                       "r_star"))
 
 
+    def lagging_primase(curves):
+        """The six primase surveys with the lowest best log-likelihood at the stop.
+
+        Returned as a set of ``(topological share, seed)`` pairs.  This is the
+        one definition for every cell that singles these surveys out.  It was
+        fixed when the gap between them and the other primase surveys was first
+        seen, before any halt rule was judged against them.
+        """
+        return set(replicate_summary(curves).filter(pl.col("gene") == "primase")
+                   .sort("best_logL").head(6).select("topological", "seed")
+                   .rows())
+
+
     return (
         Line2D,
         alignment_width,
@@ -1967,6 +2123,7 @@ def analysis_functions():
         halt_params,
         halt_rule_summary,
         judge_halt_rules,
+        lagging_primase,
         last_archives,
         mix_table,
         np,
