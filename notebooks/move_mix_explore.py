@@ -332,191 +332,138 @@ def _(mo):
 
     **The yardstick.** A halt at $v$ is right if the survey would have found
     little more had it continued. To judge that, each survey that halted was
-    continued to four times its variations at the halt. At each checkpoint at $v$,
+    continued to four times its variations at the halt. At a checkpoint at $v$,
     the survey had **settled** if its curve at $4v$ lies within the tolerance
-    $(\varepsilon, \alpha)$ of its curve at $v$. The yardstick uses the same
-    $\varepsilon$ and $\alpha$ as the setting it judges, so each setting is held
-    to the precision it claims.
+    $(\varepsilon_0, \alpha_0)$ of its curve at $v$.
 
-    **Scoring.** A verdict agrees with the yardstick when the rule halts at a
-    settled checkpoint, or continues at one that had not settled. Each setting
-    $(\varepsilon, \alpha, R^*)$ is scored by its share of agreeing verdicts. The
-    share covers every checkpoint up to the halt where both the verdict and the
-    yardstick are defined.
+    One yardstick judges every setting of the rule: $\varepsilon_0$ is 0.1 of the
+    gate margin, and $\alpha_0$ is 0.1. The value of $\varepsilon_0$ lies below
+    the typical 95% half-width of a log-likelihood difference between two trees,
+    which is about 0.14 of the margin for data like those of Kishino and Hasegawa
+    (1989). That half-width has not been measured for these alignments.
+    $\alpha_0$ is the precision in extent: a tenth of the region may be new.
+
+    The yardstick has two biases:
+
+    - It limits all growth, including growth at the basin floor, so it calls a
+      survey unsettled more readily than a reader of its peaks and plateaus would.
+    - It lets a new high region of fewer than $\alpha_0 N$ niches pass. This is
+      why each early halt reports what it hid.
+
+    Two more yardsticks, at $\alpha_0$ = 0.03 and 0.2 with the same
+    $\varepsilon_0$, show how far a conclusion depends on the choice. These values
+    are defaults for the common reading of a landscape, not a correct precision. A
+    user who needs another precision sets another yardstick.
+
+    **Scoring.** The rate rule halted each survey at $v_h$ variations. A setting
+    that requires the rate rule cannot halt before $v_h$, and the continuation
+    reaches only $4v_h$, so the yardstick can judge no later checkpoint. So each
+    setting is judged at one decision point per survey: the earlier of its first
+    halt and $v_h$.
+
+    There are four outcomes:
+
+    - A setting that halts where the survey had settled makes a **sound halt**.
+    - One that halts where the survey had not settled makes an **early halt**.
+      This is the error that can hide landscape from a reader. For each early
+      halt, the score reports what the survey found by $4v$:
+        - new niches above the floor;
+        - the gain of the best tree;
+        - the shift of the highest peak, in steps on the niche grid divided by
+          $\sqrt{N}$ at $v$ (about the width of the region).
+    - A setting that continues at $v_h$ where the survey had not settled makes a
+      **sound continuation**.
+    - One that continues where the survey had settled makes an **unneeded
+      continuation**. That costs only variations: those from $v_h$ to the
+      setting's first halt within the continuation.
+
+    The rate rule alone is scored the same way, as the baseline.
     """)
     return
 
 
 @app.cell(hide_code=True)
 def synthetic_continuation(
-    continuation_run,
+    halt_rule_summary,
+    judge_halt_rules,
     mo,
     np,
     pl,
     synthetic_curves,
     synthetic_projects,
 ):
-    # The halt rule conditioned on the hypsometric curve, judged against what
-    # each survey found after its halt.  Each continuation record holds the
-    # whole survey, so the rule is evaluated at every checkpoint up to the halt,
-    # from rows strictly earlier than that checkpoint.  The yardstick at a
-    # checkpoint at v asks whether the curve near 4v stays within the band
-    # (eps, alpha) of the curve at v.  With the gate on, the margin is the same
-    # at every checkpoint, so eps as a share of it is one log-likelihood width.
-    # The rate rule halts when the growth and refinement rates over the trailing
-    # window are both at or below their thresholds.  The hypsometric rule halts on
-    # the band distance and the gain ratio.  What the survey found between v and
-    # 4v is read from the landscape rows: new niches above the floor, the gain of
-    # the best tree, and how far the highest peak moved.  The shift is in steps on
-    # the niche grid, a diagonal step counting as one, as in the peak search,
-    # divided by the square root of the niches above the floor at v, which is
-    # about the width of the region the halt would have reported.
+    # The hypsometric rule judged at the decision it changes, by the surveys
+    # continued past their halt.  The grid of settings and the yardsticks were
+    # fixed before the NCLDV evaluation: the primary yardstick first, then the two
+    # sensitivity values of alpha0.  The NCLDV section uses the same names.
     from hifuku.constants import (HALT_REPLAY_ALPHAS, HALT_REPLAY_EPS_SHARES,
                                   HALT_REPLAY_RATIOS)
-    from hifuku.driver import survey_converged
-    from hifuku.halt import evaluate, yardstick
 
-    _forms = {
-        "rate rule, band and gain ratio": (True, HALT_REPLAY_RATIOS),
-        "rate rule and band": (True, (np.inf,)),
-        "band and gain ratio": (False, HALT_REPLAY_RATIOS),
-    }
-    _settings = [(_e, _a, _r) for _e in HALT_REPLAY_EPS_SHARES
-                 for _a in HALT_REPLAY_ALPHAS
-                 for _r in HALT_REPLAY_RATIOS + (np.inf,)]
-    # The gain ratio depends on the checkpoint only.  It is read at the
-    # checkpoints that the yardstick at the center of the grid judges settled.
-    _center = (HALT_REPLAY_EPS_SHARES[1], HALT_REPLAY_ALPHAS[1])
-    _rows, _settled_ratios = [], []
-    for _file, _project in synthetic_projects.items():
-        _record = continuation_run(_project).surveys[0]
-        _history, _land = _record.history, _record.landscape
-        if len(_history) != len(_land):
-            raise ValueError(f"{_file}: history and landscape differ in length")
-        _p = _record.params
-        _rates_met = [bool(survey_converged(_c, _r, _p["coverage_eps"],
-                                            _p["precision_eps"]))
-                      for _c, _r in _history[:, 3:5]]
-        _v = _history[:, 0]
-        _later = {}
-        for _i in range(len(_v)):
-            if _v.max() >= 4 * _v[_i]:
-                _j = int(np.argmin(np.abs(_v - 4 * _v[_i])))
-                _later[_i] = {
-                    "new_niches": int(_land[_j, 2] - _land[_i, 2]),
-                    "best_gain": float(_land[_j, 1] - _land[_i, 1]),
-                    "summit_shift": float(
-                        np.max(np.abs(_land[_j, 25:27] - _land[_i, 25:27]))
-                        / np.sqrt(_land[_i, 2]))}
-        _table = evaluate(_record, _settings)
-        _margins = _table["margin"].unique().to_list()
-        if len(_margins) != 1:
-            raise ValueError(f"{_file}: the margin varies, {_margins}")
-        _settled = {(_e, _a): yardstick(_record, _record, _e * _margins[0], _a)
-                    for _e in HALT_REPLAY_EPS_SHARES for _a in HALT_REPLAY_ALPHAS}
-        for _r in _table.filter(pl.col("halt").is_not_null()).iter_rows(
-                named=True):
-            _i = _r["checkpoint"]
-            _truth = _settled[(_r["eps_share"], _r["alpha"])][_i]
-            if _truth is None:
-                continue
-            if (_truth and _r["r_star"] == HALT_REPLAY_RATIOS[0]
-                    and (_r["eps_share"], _r["alpha"]) == _center):
-                _settled_ratios.append(_r["gain_ratio"])
-            _rows.append({**_r, **_later[_i], "file": _file,
-                          "rates_met": _rates_met[_i], "settled": _truth})
-    _scored = pl.DataFrame(_rows)
-
-    _early = pl.col("verdict") & ~pl.col("settled")
-    _by_form = []
-    for _form, (_with_rates, _ratios) in _forms.items():
-        _verdict = ((pl.col("rates_met") & pl.col("halt")) if _with_rates
-                    else pl.col("halt"))
-        _by_form.append(
-            _scored.filter(pl.col("r_star").is_in(list(_ratios)))
-            .with_columns(_verdict.alias("verdict"))
-            .group_by("eps_share", "alpha", "r_star")
-            .agg(pl.len().alias("Checkpoints"),
-                 (pl.col("verdict") == pl.col("settled")).mean().round(3)
-                 .alias("Agreement"),
-                 _early.sum().alias("Halts, not settled"),
-                 (~pl.col("verdict") & pl.col("settled")).sum()
-                 .alias("Continues, settled"),
-                 pl.col("variations").filter(_early).min()
-                 .alias("Earliest unsettled halt"),
-                 pl.col("new_niches").filter(_early).max()
-                 .alias("Most niches missed"),
-                 pl.col("best_gain").filter(_early).max().round(2)
-                 .alias("Largest best gain missed"),
-                 pl.col("summit_shift").filter(_early).max().round(2)
-                 .alias("Largest summit shift missed"))
-            .with_columns(pl.lit(_form).alias("Rule")))
-    synthetic_halt_agreement = (
-        pl.concat(_by_form)
-        .rename({"eps_share": "eps (share of margin)", "r_star": "R_star"})
-        .select("Rule", "eps (share of margin)", "alpha", "R_star",
-                "Checkpoints", "Agreement", "Halts, not settled",
-                "Earliest unsettled halt", "Most niches missed",
-                "Largest best gain missed", "Largest summit shift missed",
-                "Continues, settled")
-        .sort("Rule", "eps (share of margin)", "alpha", "R_star"))
-    _missed = (synthetic_halt_agreement.group_by("Rule")
-               .agg(pl.col("Halts, not settled").sum().alias("halts"),
-                    pl.col("Most niches missed").max().alias("niches"),
-                    pl.col("Largest best gain missed").max().alias("gain"),
-                    pl.col("Largest summit shift missed").max().alias("shift"),
-                    pl.col("Agreement").max().alias("best"))
-               .sort("Rule"))
+    HALT_SETTINGS = [(_e, _a, _r) for _e in HALT_REPLAY_EPS_SHARES
+                     for _a in HALT_REPLAY_ALPHAS
+                     for _r in HALT_REPLAY_RATIOS + (np.inf,)]
+    HALT_YARDSTICKS = [(0.1, 0.1), (0.1, 0.03), (0.1, 0.2)]
+    synthetic_halt_judged = judge_halt_rules(synthetic_projects, HALT_SETTINGS,
+                                             HALT_YARDSTICKS)
+    synthetic_halt_summary = halt_rule_summary(synthetic_halt_judged)
 
 
-    def _what_missed(_r):
-        if _r["halts"] == 0:
-            return (f"{_r['Rule']}: no halt, at any of its settings, before "
-                    f"the survey had settled")
-        _niches = "niche" if _r["niches"] == 1 else "niches"
-        return (f"{_r['Rule']}: {_r['halts']} halts, summed over its settings, "
-                f"before the survey had settled; after them it added at most "
-                f"{_r['niches']} {_niches}, "
-                f"improved its best tree by at most {_r['gain']:.2f} "
-                f"log-likelihood units, and moved its highest peak by at most "
-                f"{_r['shift']:.2f} of the width of its explored region")
+    def _at(_summary, _y):
+        return _summary.filter(pl.col("eps0_share") == _y[0],
+                               pl.col("alpha0") == _y[1])
 
 
-    _ratios = np.array(_settled_ratios)
-    _ratios = _ratios[np.isfinite(_ratios)]
-    _settled_share = (_scored.unique(["file", "checkpoint", "eps_share", "alpha"])
-                      .group_by("alpha").agg(pl.col("settled").mean())
-                      .sort("alpha"))
+    def _span(_column):
+        _lo, _hi = _column.min(), _column.max()
+        return f"{_lo}" if _lo == _hi else f"{_lo} to {_hi}"
+
+
+    def _form_line(_rows, _form):
+        _r = _rows.filter(pl.col("form") == _form)
+        _hid = _r.filter(pl.col("Early halts") > 0)
+        _hidden = ("none" if _hid.is_empty() else
+                   f"at most {_hid['Most niches hidden'].max()} niches, a best-tree "
+                   f"gain of at most {_hid['Largest best gain hidden'].max():.2f}, "
+                   f"and a summit shift of at most "
+                   f"{_hid['Largest summit shift hidden'].max():.2f} of the "
+                   f"region's width")
+        _extra = _r["Median extra, share of v_h"].drop_nulls()
+        _cost = ("" if _extra.is_empty() else
+                 f", at a median extra cost of {_extra.min():.2f} to "
+                 f"{_extra.max():.2f} times $v_h$")
+        return (f"- **{_form}**, over {_r.height} "
+                f"setting{'' if _r.height == 1 else 's'}: "
+                f"{_span(_r['Early halts'])} early halts, which hid {_hidden}; "
+                f"{_span(_r['Unneeded continuations'])} unneeded "
+                f"continuations{_cost}.")
+
+
+    _primary = _at(synthetic_halt_summary, HALT_YARDSTICKS[0])
+    _base = _primary.row(0, named=True)
+    _sensitivity = [(_y, _at(synthetic_halt_summary, _y).row(0, named=True))
+                    for _y in HALT_YARDSTICKS[1:]]
     mo.vstack([
         mo.md(f"""
-    **Does the hypsometric rule halt before the landscape is found?** The
-    question is whether a halt would hide landscape that changes the picture: a
-    higher best tree, a summit far from where it was, or many new niches. The
-    hypsometric rule was judged in three forms: with the rate rule also required,
-    the band with the rate rule but without the gain ratio, and the band and gain
-    ratio without the rate rule. Over all settings of the three forms,
-    {_scored.height:,} verdicts were judged:
+    **Does the hypsometric rule halt before the landscape is found?** Under the
+    primary yardstick ($\\varepsilon_0$ = {HALT_YARDSTICKS[0][0]} of the margin,
+    $\\alpha_0$ = {HALT_YARDSTICKS[0][1]}), {_base["Settled at the halt"]} of the
+    {_base["Surveys"]} surveys had settled at $v_h$, the variations at which the
+    rate rule halted them, so the rate rule alone made
+    {_base["Rate-rule early halts"]} early halts. Each form of the hypsometric
+    rule, over the grid:
 
-    {chr(10).join("- " + _what_missed(_r) + "." for _r in _missed.iter_rows(named=True))}
+    {chr(10).join(_form_line(_primary, _f) for _f in ("rate rule and hypsometric rule", "hypsometric rule alone"))}
 
-    The highest agreement of each form over the grid is
-    {"; ".join(f"{_r['Rule']} {_r['best']:.1%}" for _r in _missed.iter_rows(named=True))}.
-    Most disagreement is the other way: the rule continues where the survey had
-    settled. The yardstick judges settled
-    {", ".join(f"{_r['settled']:.0%} of decided checkpoints at alpha {_r['alpha']}" for _r in _settled_share.iter_rows(named=True))},
-    because with a few dozen niches a share alpha of new niches is a few niches.
-    Continuing costs only variations; it hides nothing.
-
-    At the {_ratios.size} checkpoints that the yardstick with eps
-    {_center[0]} of the margin and alpha {_center[1]} judges settled, the ratio
-    of volume gains has a median of {np.median(_ratios):.2f}, and exceeds 1 at
-    {(_ratios > 1).mean():.0%} of them.
+    With nothing for the hypsometric rule to remove, these surveys show only what
+    it costs. The sensitivity values of $\\alpha_0$ change the baseline:
+    {"; ".join(f"at $\\alpha_0$ = {_y[1]}, {_r['Settled at the halt']} of {_r['Surveys']} surveys had settled at the halt and the rate rule made {_r['Rate-rule early halts']} early halts" for _y, _r in _sensitivity)}.
 
     These surveys fill at most {synthetic_curves["n_filled"].max()} niches by
     their halt and all reach the same best tree before it, so they check the
     computation, not the rule. The test of the rule is on the NCLDV surveys.
     """),
-        synthetic_halt_agreement,
+        mo.accordion({"Every setting, under each yardstick":
+                      synthetic_halt_summary}),
     ])
     return
 
@@ -1853,6 +1800,165 @@ def analysis_functions():
         _fig.tight_layout()
         return _fig, _halts, _total
 
+
+    def judge_halt_rules(projects, settings, yardsticks):
+        """Judge halt settings at the decision each one changes.
+
+        Each survey that halted and was continued past its halt is judged.  The
+        rate rule halted it at v_h.  Each setting ``(eps_share, alpha, r_star)``
+        of the hypsometric rule is judged in two forms: with the rate rule
+        required, and alone.  An ``r_star`` of infinity is the band with no
+        gain-ratio condition.  The decision point of a setting is the earlier of
+        its first halt and v_h.  The rate rule alone halts at v_h.
+
+        ``yardsticks`` holds ``(eps0_share, alpha0)`` pairs.  Each one judges
+        every decision.  A survey had settled at a checkpoint at v when its curve
+        near 4v lies within the band (eps0 times the margin, alpha0) of its
+        curve at v.
+
+        The result has one row per survey, form, setting and yardstick.  The
+        outcome is one of four.  An early halt halts where the survey had not
+        settled.  A sound halt halts where it had settled.  A sound continuation
+        continues where it had not settled.  An unneeded continuation continues
+        where it had settled.  An early halt carries what the survey found by
+        4v: new niches above the floor, the gain of the best tree, and the
+        shift of the highest peak.  The shift is in steps on the niche grid, a
+        diagonal step counting as one, divided by the square root of the niches
+        above the floor at v.  An unneeded continuation carries the variations
+        from v_h to the first halt of the setting within the continuation.  It
+        is null when the setting does not halt there, and for every other
+        outcome.
+        """
+        from hifuku.driver import survey_converged
+        from hifuku.halt import evaluate, yardstick
+
+        _rows = []
+        for _file, _project in projects.items():
+            _run = continuation_run(_project)
+            if _run is None:
+                continue
+            _halted = segment_runs(_project)[-1].surveys[0]
+            _record = _run.surveys[0]
+            _history, _land = _record.history, _record.landscape
+            if len(_history) != len(_land):
+                raise ValueError(f"{_file}: history and landscape differ in length")
+            _v = _history[:, 0]
+            _at = np.flatnonzero(_v == _halted.snapshot.variations)
+            if not _halted.converged or _at.size != 1:
+                raise ValueError(f"{_file}: the continuation does not hold one "
+                                 f"checkpoint at the halt")
+            _h = int(_at[0])
+            _p = _record.params
+            _rates = np.array([bool(survey_converged(_c, _r, _p["coverage_eps"],
+                                                     _p["precision_eps"]))
+                               for _c, _r in _history[:, 3:5]])
+            if int(np.flatnonzero(_rates)[0]) != _h:
+                raise ValueError(f"{_file}: the rate rule is first met at a "
+                                 f"checkpoint other than the halt")
+            _table = evaluate(_record, settings).sort("checkpoint")
+            _margins = _table["margin"].unique().to_list()
+            if len(_margins) != 1:
+                raise ValueError(f"{_file}: the margin varies, {_margins}")
+            _settled = {_y: yardstick(_record, _record, _y[0] * _margins[0], _y[1])
+                        for _y in yardsticks}
+
+            def _found(_i):
+                _j = int(np.argmin(np.abs(_v - 4 * _v[_i])))
+                return {"new_niches": int(_land[_j, 2] - _land[_i, 2]),
+                        "best_gain": float(_land[_j, 1] - _land[_i, 1]),
+                        "summit_shift": float(
+                            np.max(np.abs(_land[_j, 25:27] - _land[_i, 25:27]))
+                            / np.sqrt(_land[_i, 2]))}
+
+            _survey = {"file": _file, "gene": _record.gene, "seed": _record.seed,
+                       "topological": round(_p["p_move_spr"] + _p["p_move_nni"], 3),
+                       "v_h": float(_v[_h])}
+
+            def _judge(_form, _setting, _halts):
+                _first = np.flatnonzero(_halts)
+                _f = int(_first[0]) if _first.size else None
+                _stops = _f is not None and _f <= _h
+                _d = _f if _stops else _h
+                for _y in yardsticks:
+                    _s = _settled[_y][_d]
+                    if _s is None:
+                        raise ValueError(f"{_file}: the continuation does not "
+                                         f"reach 4v at checkpoint {_d}")
+                    _extra = (float(_v[_f] - _v[_h])
+                              if not _stops and _s and _f is not None
+                              else None)
+                    _rows.append({
+                        **_survey, "form": _form, "eps_share": _setting[0],
+                        "alpha": _setting[1], "r_star": _setting[2],
+                        "eps0_share": _y[0], "alpha0": _y[1],
+                        "decision_v": float(_v[_d]), "halts": _stops,
+                        "settled": bool(_s),
+                        "outcome": ("early halt" if _stops and not _s
+                                    else "sound halt" if _stops
+                                    else "unneeded continuation" if _s
+                                    else "sound continuation"),
+                        "extra_variations": _extra,
+                        **(_found(_d) if _stops and not _s
+                           else {"new_niches": None, "best_gain": None,
+                                 "summit_shift": None})})
+
+            _judge("rate rule alone", (np.nan, np.nan, np.nan), _rates)
+            for _setting in settings:
+                _hyp = (_table.filter(pl.col("eps_share") == _setting[0],
+                                      pl.col("alpha") == _setting[1],
+                                      pl.col("r_star") == _setting[2])
+                        ["halt"].fill_null(False).to_numpy().astype(bool))
+                _judge("rate rule and hypsometric rule", _setting, _hyp & _rates)
+                _judge("hypsometric rule alone", _setting, _hyp)
+        return pl.DataFrame(_rows)
+
+
+    def halt_rule_summary(judged):
+        """Per form, setting and yardstick: the counts a halt rule is judged by.
+
+        Early halts are counted against those of the rate rule alone under the
+        same yardstick, and the share removed is null when the rate rule had
+        none to remove.  Unneeded continuations are counted against the surveys
+        that had settled at the halt.  The extra variations of an unneeded
+        continuation are given as a multiple of v_h.  What the early halts hid is
+        the largest over them.
+        """
+        _rate = (judged.filter(pl.col("form") == "rate rule alone")
+                 .group_by("eps0_share", "alpha0")
+                 .agg((pl.col("outcome") == "early halt").sum()
+                      .alias("rate_early"),
+                      pl.col("settled").sum().alias("settled_at_halt")))
+        return (judged.group_by("form", "eps_share", "alpha", "r_star",
+                                "eps0_share", "alpha0")
+                .agg(pl.len().alias("Surveys"),
+                     (pl.col("outcome") == "early halt").sum()
+                     .alias("Early halts"),
+                     (pl.col("outcome") == "unneeded continuation").sum()
+                     .alias("Unneeded continuations"),
+                     (pl.col("extra_variations") / pl.col("v_h")).median()
+                     .round(2).alias("Median extra, share of v_h"),
+                     ((pl.col("outcome") == "unneeded continuation")
+                      & pl.col("extra_variations").is_null()).sum()
+                     .alias("Never halts by 4 v_h"),
+                     pl.col("new_niches").max().alias("Most niches hidden"),
+                     pl.col("best_gain").max().round(2)
+                     .alias("Largest best gain hidden"),
+                     pl.col("summit_shift").max().round(2)
+                     .alias("Largest summit shift hidden"))
+                .join(_rate, on=["eps0_share", "alpha0"])
+                .with_columns(
+                    pl.when(pl.col("rate_early") > 0)
+                    .then(1 - pl.col("Early halts") / pl.col("rate_early"))
+                    .round(2).alias("Rate-rule early halts removed"),
+                    (pl.col("Unneeded continuations")
+                     / pl.col("settled_at_halt")).round(2)
+                    .alias("Settled surveys continued"))
+                .rename({"rate_early": "Rate-rule early halts",
+                         "settled_at_halt": "Settled at the halt"})
+                .sort("eps0_share", "alpha0", "form", "eps_share", "alpha",
+                      "r_star"))
+
+
     return (
         Line2D,
         alignment_width,
@@ -1861,6 +1967,8 @@ def analysis_functions():
         cell_table,
         continuation_run,
         halt_params,
+        halt_rule_summary,
+        judge_halt_rules,
         last_archives,
         mix_table,
         np,
