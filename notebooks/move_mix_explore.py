@@ -507,8 +507,7 @@ def ncldv_data(alignment_width, mo, pl):
 @app.cell
 def ncldv_load(build_curves, mo, read_surveys, segment_table):
     NCLDV_RUNS = [
-        mo.notebook_dir().parent / "datasets/move-mix/explore-20261023T023641Z",
-        mo.notebook_dir().parent / "datasets/move-mix/explore-20261023T053316Z",
+        mo.notebook_dir().parent / "datasets/move-mix/explore-20261102T065035Z",
     ]
     ncldv_projects = read_surveys(*NCLDV_RUNS)
     ncldv_segments = segment_table(ncldv_projects)
@@ -787,6 +786,7 @@ def primase_summit(
     np,
     pl,
     plt,
+    segment_runs,
     share_colors,
 ):
     # Where the high region of each primase archive lies, and how it moves.  The
@@ -812,8 +812,7 @@ def primase_summit(
 
     _traces = {}
     for _project in ncldv_projects.values():
-        _segments = sorted(_project.runs,
-                           key=lambda _r: int(_r.label.rsplit("L", 1)[1]))
+        _segments = segment_runs(_project)
         _last = _segments[-1].surveys[0]
         if _last.gene != "primase":
             continue
@@ -900,6 +899,7 @@ def halt_replay(
     np,
     pl,
     replicate_summary,
+    segment_runs,
 ):
     # Replay of two candidate halt rules over the stored segment ends.  Every
     # survey that halted is evaluated between its last two segment ends: the
@@ -930,8 +930,7 @@ def halt_replay(
     _widths = dict(zip(ncldv_genes["Gene"], ncldv_genes["Alignment columns"]))
     _rows = []
     for _project in ncldv_projects.values():
-        _segments = sorted(_project.runs,
-                           key=lambda _r: int(_r.label.rsplit("L", 1)[1]))
+        _segments = segment_runs(_project)
         _end, _before = _segments[-1].surveys[0], _segments[-2].surveys[0]
         if not _end.converged:
             continue
@@ -997,6 +996,7 @@ def halt_replay_stated(
     np,
     pl,
     replicate_summary,
+    segment_runs,
 ):
     # The location rule replayed as it was stated: the high region at the halt is
     # compared with the high region at the stored segment end nearest half the
@@ -1018,8 +1018,7 @@ def halt_replay_stated(
                 .sort("best_logL").head(6).select("topological", "seed").rows())
     _rows = []
     for _project in ncldv_projects.values():
-        _segments = sorted(_project.runs,
-                           key=lambda _r: int(_r.label.rsplit("L", 1)[1]))
+        _segments = segment_runs(_project)
         _end = _segments[-1].surveys[0]
         if not _end.converged:
             continue
@@ -1066,6 +1065,7 @@ def hypsometric_replay(
     np,
     pl,
     replicate_summary,
+    segment_runs,
 ):
     # Replay of a halt rule conditioned on the hypsometric curve.  For an archive
     # at v variations, the curve counts the niches above the gate floor whose
@@ -1103,8 +1103,7 @@ def hypsometric_replay(
                 .sort("best_logL").head(6).select("topological", "seed").rows())
     _surveys = []
     for _project in ncldv_projects.values():
-        _segments = sorted(_project.runs,
-                           key=lambda _r: int(_r.label.rsplit("L", 1)[1]))
+        _segments = segment_runs(_project)
         _end = _segments[-1].surveys[0]
         if not _end.converged:
             continue
@@ -1172,7 +1171,7 @@ def hypsometric_replay(
 
 
 @app.cell
-def primase_founders(mo, ncldv_projects, pl):
+def primase_founders(mo, ncldv_projects, pl, segment_runs):
     # Test of the founder-lineage account of the lower primase outcomes.  A split
     # is distinctive for a survey when it is in a majority of that survey's elites
     # at its last segment and in a minority of the elites of every survey it is
@@ -1185,8 +1184,7 @@ def primase_founders(mo, ncldv_projects, pl):
 
 
     def _segments_of(_project):
-        return sorted(_project.runs,
-                      key=lambda _r: int(_r.label.rsplit("L", 1)[1]))
+        return segment_runs(_project)
 
 
     def _split_shares(_archive):
