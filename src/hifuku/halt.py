@@ -60,14 +60,19 @@ def band_distance(now, then, alpha: float) -> float:
     to pair with every such rank.  Otherwise the result is the largest such
     gain, floored at zero.
     """
-    now_vals = _values(now)[::-1]
-    then_vals = _values(then)[::-1]
+    return _band(_values(now)[::-1], _values(then)[::-1], alpha)
+
+
+def _band(now_vals: np.ndarray, then_vals: np.ndarray, alpha: float) -> float:
+    """:func:`band_distance` of two value lists, each sorted best first."""
     n_now, n_then = len(now_vals), len(then_vals)
     k = int(np.floor(alpha * n_now))
     if n_now - k > n_then:
         return float("inf")
-    gains = [now_vals[r] - then_vals[r - k] for r in range(k, n_now)]
-    return max([0.0] + gains)
+    if k >= n_now:
+        return 0.0
+    gains = now_vals[k:] - then_vals[:n_now - k]
+    return max(0.0, float(np.max(gains)))
 
 
 def volume_above(row, floor: float) -> float:
@@ -78,7 +83,11 @@ def volume_above(row, floor: float) -> float:
     when ``floor`` equals the row's own floor, this matches ``row[3]`` within
     one quantile spacing times ``N``.
     """
-    values = _values(row)
+    return _volume(_values(row), floor)
+
+
+def _volume(values: np.ndarray, floor: float) -> float:
+    """:func:`volume_above` of an ascending value list."""
     return float(np.sum(np.maximum(values - floor, 0.0)))
 
 
@@ -92,9 +101,15 @@ def gain_ratio(rows, i_now: int, i_half: int, i_quarter: int) -> float:
     ratio near one.  A slowing rate gives one below it.  The ratio is zero
     when both gains are zero, and infinite when only the earlier gain is.
     """
-    floor = rows[i_now][0]
-    a1 = volume_above(rows[i_now], floor) - volume_above(rows[i_half], floor)
-    a0 = volume_above(rows[i_half], floor) - volume_above(rows[i_quarter], floor)
+    return _ratio(_values(rows[i_now]), _values(rows[i_half]),
+                  _values(rows[i_quarter]), rows[i_now][0])
+
+
+def _ratio(now: np.ndarray, half: np.ndarray, quarter: np.ndarray,
+           floor: float) -> float:
+    """:func:`gain_ratio` of three ascending value lists, above ``floor``."""
+    a1 = _volume(now, floor) - _volume(half, floor)
+    a0 = _volume(half, floor) - _volume(quarter, floor)
     if a0 == 0.0 and a1 == 0.0:
         return 0.0
     if a0 == 0.0:
@@ -171,11 +186,19 @@ def evaluate(record, settings) -> pl.DataFrame:
     log-likelihood above its floor.  The rule halts when the band distance
     from the half checkpoint is at most ``eps_share`` of that margin.  The
     gain ratio must also be at most ``r_star``.
+
+    The gain ratio depends on the checkpoint only, and the band distance on
+    the checkpoint and ``alpha`` only.  So each is computed once per
+    checkpoint, from values rebuilt once per row, and every setting reads
+    them.
     """
     history, landscape = _aligned(record)
     n = len(landscape)
     if n < 4:
         return pl.DataFrame(schema=_EVALUATE_SCHEMA)
+    settings = [tuple(float(x) for x in s) for s in settings]
+    alphas = sorted({alpha for _eps, alpha, _r in settings})
+    values = [_values(row) for row in landscape]
     variations = history[:, 0]
     rows = []
     for i in range(n):
@@ -183,15 +206,19 @@ def evaluate(record, settings) -> pl.DataFrame:
         h = _nearest_before(variations, v / 2.0, i)
         q = _nearest_before(variations, v / 4.0, h) if h is not None else None
         margin = landscape[i][1] - landscape[i][0]
+        if h is None or q is None:
+            for eps_share, alpha, r_star in settings:
+                rows.append((i, float(v), float(margin), eps_share, alpha,
+                             r_star, float("nan"), float("nan"), None))
+            continue
+        gr = _ratio(values[i], values[h], values[q], landscape[i][0])
+        bands = {alpha: _band(values[i][::-1], values[h][::-1], alpha)
+                 for alpha in alphas}
         for eps_share, alpha, r_star in settings:
-            if h is None or q is None:
-                bd, gr, halt = float("nan"), float("nan"), None
-            else:
-                bd = band_distance(landscape[i], landscape[h], alpha)
-                gr = gain_ratio(landscape, i, h, q)
-                halt = bool(bd <= eps_share * margin and gr <= r_star)
-            rows.append((i, float(v), float(margin), float(eps_share),
-                        float(alpha), float(r_star), bd, gr, halt))
+            bd = bands[alpha]
+            halt = bool(bd <= eps_share * margin and gr <= r_star)
+            rows.append((i, float(v), float(margin), eps_share, alpha,
+                         r_star, bd, gr, halt))
     return pl.DataFrame(rows, orient="row", schema=_EVALUATE_SCHEMA)
 
 

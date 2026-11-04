@@ -194,3 +194,129 @@ def test_yardstick_is_undecided_when_the_continuation_falls_short():
 
     verdicts = yardstick(record, continuation, eps=0.0, alpha=0.1)
     assert verdicts == [None]
+
+
+# ---- agreement with a reference evaluation ----
+#
+# The reference below computes every quantity again for every pair of
+# checkpoint and setting.  It is kept here, apart from the module, so that the
+# module can compute each quantity once and must still give the same table.
+
+def _reference_values(row):
+    n = int(row[2])
+    if n == 0:
+        return np.zeros(0)
+    levels = np.linspace(0.0, 1.0, LANDSCAPE_QUANTILES)
+    return np.interp(np.linspace(0.0, 1.0, n), levels,
+                     row[4:4 + LANDSCAPE_QUANTILES])
+
+
+def _reference_band(now, then, alpha):
+    now_vals = _reference_values(now)[::-1]
+    then_vals = _reference_values(then)[::-1]
+    k = int(np.floor(alpha * len(now_vals)))
+    if len(now_vals) - k > len(then_vals):
+        return float("inf")
+    return max([0.0] + [now_vals[r] - then_vals[r - k]
+                        for r in range(k, len(now_vals))])
+
+
+def _reference_volume(row, floor):
+    return float(np.sum(np.maximum(_reference_values(row) - floor, 0.0)))
+
+
+def _reference_ratio(rows, i, h, q):
+    floor = rows[i][0]
+    a1 = _reference_volume(rows[i], floor) - _reference_volume(rows[h], floor)
+    a0 = _reference_volume(rows[h], floor) - _reference_volume(rows[q], floor)
+    if a0 == 0.0 and a1 == 0.0:
+        return 0.0
+    if a0 == 0.0:
+        return float("inf")
+    return a1 / a0
+
+
+def _reference_before(variations, target, limit):
+    if limit <= 0 or target < variations[0]:
+        return None
+    return int(np.argmin(np.abs(variations[:limit] - target)))
+
+
+def _reference_evaluate(record, settings):
+    import polars as pl
+    from hifuku.halt import _EVALUATE_SCHEMA
+    history = np.asarray(record.history)[-len(record.landscape):]
+    landscape = np.asarray(record.landscape)
+    variations = history[:, 0]
+    rows = []
+    for i in range(len(landscape)):
+        v = variations[i]
+        h = _reference_before(variations, v / 2.0, i)
+        q = _reference_before(variations, v / 4.0, h) if h is not None else None
+        margin = landscape[i][1] - landscape[i][0]
+        for eps_share, alpha, r_star in settings:
+            if h is None or q is None:
+                bd, gr, halt = float("nan"), float("nan"), None
+            else:
+                bd = _reference_band(landscape[i], landscape[h], alpha)
+                gr = _reference_ratio(landscape, i, h, q)
+                halt = bool(bd <= eps_share * margin and gr <= r_star)
+            rows.append((i, float(v), float(margin), float(eps_share),
+                         float(alpha), float(r_star), bd, gr, halt))
+    return pl.DataFrame(rows, orient="row", schema=_EVALUATE_SCHEMA)
+
+
+def _random_record(rng, n_checkpoints):
+    """A survey record whose archive grows, stalls and improves at random.
+
+    The archive sizes cross the quantile count, so that some rows are exact
+    and some interpolated.  Elite values repeat, so that ties occur.  Now and
+    then a row has no elite above its floor.
+    """
+    elites = list(rng.choice([-30.0, -25.0, -20.0], size=3))
+    landscape, variations = [], []
+    v = 0.0
+    for c in range(n_checkpoints):
+        v += float(rng.integers(1, 4)) * 100.0
+        grow = int(rng.choice([0, 0, 1, 3, 12]))
+        elites += list(np.round(rng.normal(-25.0, 5.0, size=grow), 1))
+        if rng.random() < 0.3:
+            k = int(rng.integers(len(elites)))
+            elites[k] += float(rng.choice([0.5, 2.0, 10.0]))
+        values = np.asarray(elites)
+        floor = float(values.max()) - 15.0
+        if rng.random() < 0.05:
+            floor = float(values.max()) + 1.0
+        landscape.append(_row(floor, values))
+        variations.append(v)
+    history = np.zeros((n_checkpoints, 5))
+    history[:, 0] = variations
+    return _Record(history=history, landscape=np.asarray(landscape))
+
+
+_GRID = [(e, a, r) for e in (0.05, 0.1, 0.2) for a in (0.0, 0.03, 0.1, 0.2)
+         for r in (0.5, 0.75, 1.0, np.inf)]
+
+
+@pytest.mark.parametrize("seed", range(12))
+def test_evaluate_matches_the_reference_on_random_records(seed):
+    from polars.testing import assert_frame_equal
+    record = _random_record(np.random.default_rng(seed), 40)
+    assert_frame_equal(evaluate(record, _GRID),
+                       _reference_evaluate(record, _GRID), check_exact=True)
+
+
+@pytest.mark.parametrize("seed", range(6))
+def test_yardstick_matches_the_reference_band_on_random_records(seed):
+    record = _random_record(np.random.default_rng(100 + seed), 40)
+    variations = np.asarray(record.history)[:, 0]
+    for alpha in (0.03, 0.1, 0.2):
+        expected = []
+        for i in range(len(variations)):
+            if variations[-1] < 4.0 * variations[i]:
+                expected.append(None)
+                continue
+            j = int(np.argmin(np.abs(variations - 4.0 * variations[i])))
+            expected.append(bool(_reference_band(
+                record.landscape[j], record.landscape[i], alpha) <= 3.0))
+        assert yardstick(record, record, eps=3.0, alpha=alpha) == expected
