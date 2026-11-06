@@ -402,6 +402,23 @@ def test_zero_weight_at_the_floor_ignores_growth_there():
     assert np.isfinite(band_distance(now, then, alpha=0.0, weights=weights))
 
 
+@pytest.mark.parametrize("seed", range(16))
+def test_first_halt_is_the_first_halt_in_the_table(seed):
+    from hifuku.halt import first_halt
+    rng = np.random.default_rng(500 + seed)
+    record = _random_record(rng, 40)
+    weights = None if seed % 2 else rng.uniform(0.0, 1.0, LANDSCAPE_QUANTILES)
+    allowed = None if seed % 4 < 2 else rng.random(40) < 0.6
+    for setting in [(0.1, 0.1, 1.0), (0.2, 0.2, np.inf), (0.05, 0.03, 0.5)]:
+        table = evaluate(record, [setting], weights=weights).sort("checkpoint")
+        halts = table["halt"].fill_null(False).to_numpy().astype(bool)
+        if allowed is not None:
+            halts &= allowed
+        found = np.flatnonzero(halts)
+        expected = int(found[0]) if found.size else None
+        assert first_halt(record, setting, weights, allowed) == expected
+
+
 @pytest.mark.parametrize("seed", range(10))
 def test_lowering_a_weight_never_raises_the_band(seed):
     rng = np.random.default_rng(400 + seed)

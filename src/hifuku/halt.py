@@ -359,6 +359,57 @@ def evaluate(record, settings, weights=None) -> pl.DataFrame:
     return pl.DataFrame(rows, orient="row", schema=_EVALUATE_SCHEMA)
 
 
+def first_halt(record, setting, weights=None, allowed=None):
+    """The first checkpoint of ``record`` at which the rule halts, or None.
+
+    ``setting`` is one ``(eps_share, alpha, r_star)`` triple, and
+    ``weights`` are as :func:`evaluate` takes them.  ``allowed``, one boolean
+    per checkpoint, limits the halt to the checkpoints where it is true: for
+    example, the checkpoints where the rate rule is met.  The verdict at a
+    checkpoint is the one :func:`evaluate` gives.  The checkpoints are
+    visited in order, and the search stops at the first halt, so it costs
+    far less than a whole table when the halt comes early.
+    """
+    weights = _checked_weights(weights)
+    history, landscape = _aligned(record)
+    n = len(landscape)
+    if n < 4:
+        return None
+    eps_share, alpha, r_star = (float(x) for x in setting)
+    variations = history[:, 0]
+    cache = {}
+
+    def rebuilt(j):
+        if j not in cache:
+            best_first = _values(landscape[j])[::-1]
+            cache[j] = (best_first, None if weights is None
+                        else _position_weights(len(best_first), weights))
+        return cache[j]
+
+    for i in range(n):
+        if allowed is not None and not allowed[i]:
+            continue
+        v = variations[i]
+        h = _nearest_before(variations, v / 2.0, i)
+        q = _nearest_before(variations, v / 4.0, h) if h is not None else None
+        if h is None or q is None:
+            continue
+        floor = landscape[i][0]
+        margin = landscape[i][1] - floor
+        (now, now_w), (half, half_w), (quarter, _w) = (rebuilt(i), rebuilt(h),
+                                                       rebuilt(q))
+        if weights is None:
+            bd = _band(now, half, alpha)
+            gr = _ratio(now[::-1], half[::-1], quarter[::-1], floor)
+        else:
+            bd = _weighted_band(now, now_w, half, alpha, floor)
+            gr = _ratio_of(_area(now, now_w, half, floor, weights[0]),
+                           _area(half, half_w, quarter, floor, weights[0]))
+        if bd <= eps_share * margin and gr <= r_star:
+            return i
+    return None
+
+
 def yardstick(record, continuation, eps: float, alpha: float) -> list:
     """Whether ``continuation`` bears out each halt point of ``record``.
 
