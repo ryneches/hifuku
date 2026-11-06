@@ -1,150 +1,119 @@
-"""Weighted hypsometric volume and band identities used by the halt evaluation.
+"""Weighted shift between two hypsometric curves, used by the halt evaluation.
 
-An archive holds n elites with log-likelihoods l_1 >= ... >= l_n, and each
-elite carries a weight w_k >= 0.  The weighted hypsometric curve is
+Plot an archive's hypsometric curve as log-likelihood against the number of
+niches at or above it: the elite at position x = 1 is the best, and the curve
+falls to the floor at x = N.  As a survey runs, its curve moves up, as elites
+improve, and to the right, as niches fill.  The halt rule compares the curve
+at v, l'(x) for x = 1..N', with an earlier curve l(x), x = 1..N.  Both are
+read above the current floor F: an earlier value below F counts as F, and
+past its last niche the earlier curve is F.
 
-    a_w(L) = sum of w_k over the elites with l_k >= L.
+Each position x of the later curve carries a weight w_x >= 0.  The shift at x
+is multiplied by its weight before the shifts are combined.
 
-With every weight 1 it is the curve a(L) = #{k : l_k >= L} of
-``strahler1952hypsometry-band.py``.  Three identities are used.
-
-1. The weighted volume above a floor F, by Strahler's slab construction (his
-   Equation I and Figure 3).  The curve a_w(L) is W_k = w_1 + ... + w_k on the
-   interval (l_(k+1), l_k], with l_(n+1) = F.  Slab k has area W_k and
-   thickness l_k - l_(k+1).  The sum of the slabs equals the sum of
-   w_k (l_k - F).
-2. The weighted band.  For a later archive m_1 >= ... >= m_N with weights
-   v_j and total weight V, the condition
-
-       a'_w(L) <= a_w(L - eps) + alpha V   for every L
-
-   holds exactly when every later elite j satisfies m_j - eps <= T(c_j).
-   Here c_j = a'_w(m_j) - alpha V is the weighted count that the earlier
-   curve must reach at m_j - eps.  T(c) is the highest elevation at which
-   the earlier curve reaches c.  A later elite with c_j <= 0 asks nothing.
-   No elevation reaches a c_j above the earlier total weight, and then no eps
-   satisfies the condition.  The smallest eps >= 0 that satisfies the
-   condition is therefore the largest of 0 and the values m_j - T(c_j).
-3. With every weight 1, this smallest eps equals the rank form with
-   K = floor(alpha N): an integer count c satisfies c <= x + alpha N exactly
-   when c <= x + floor(alpha N), for an integer x.
+1. Weighted area.  A_w = sum over x of w_x (l'(x) - l(x)).  With unit
+   weights it equals V'(F) - V(F), the gain in the volume above F, which is
+   the area between the two curves by Strahler's slab construction (his
+   Equation I; see ``strahler1952hypsometry-band.py``).
+2. Weighted band.  The rightward shift is the sum of w_x over the later
+   positions past the earlier curve's end.  The band is infinite when it
+   exceeds alpha N'.  Otherwise it is the largest of 0 and the weighted rise
+   w_r (l'(r) - l(r - K)) over r > K, with K = floor(alpha N').  With unit
+   weights this is the present band distance.  The rightward shift N' - N
+   exceeds alpha N' exactly when it exceeds K, because N' - N is a whole
+   number.  When it does not, no rank past N + K remains.
+3. Lowering a weight never raises the weighted band, and never makes a finite
+   band infinite.  So a user who lowers a weight makes the band condition
+   easier to meet, never harder.
 
 Identity 1 is checked on symbols.  Identities 2 and 3 are statements about
 order, so they are checked exhaustively on small integer archives, with
 weights and alpha among small rationals.  No measured number enters.  The
-quantities eps, alpha, F and the weights are free: the theory does not fix
-them.
+quantities alpha, F and the weights are free: the theory does not fix them.
 """
 import itertools
 from fractions import Fraction
 
 import sympy as sp
 
-# 1. Weighted volume, by Strahler's slab construction.  Slab k has area
-#    W_k = w_1 + ... + w_k, the weighted count of the elites at or above the
-#    interval (l_(k+1), l_k], and thickness l_k - l_(k+1).
+# 1. With unit weights, the shift sum is the volume gain above F.  Past the
+#    end of either curve, the curve is F.
 F = sp.Symbol("F", real=True)
-for n in range(1, 7):
-    levels = list(sp.symbols(f"l1:{n + 1}", real=True)) + [F]
-    weights = list(sp.symbols(f"w1:{n + 1}", nonnegative=True))
-    cumulative = [sum(weights[:k + 1]) for k in range(n)]
-    slabs = sum(cumulative[k] * (levels[k] - levels[k + 1]) for k in range(n))
-    elites = sum(w * (level - F) for w, level in zip(weights, levels[:n]))
-    assert sp.expand(slabs - elites) == 0
-print("1. weighted slab sum = sum of w (l - F), n = 1..6, symbolic weights  ok")
+for n_then in range(0, 5):
+    for n_now in range(0, 5):
+        later = list(sp.symbols(f"m1:{n_now + 1}", real=True))
+        earlier = list(sp.symbols(f"l1:{n_then + 1}", real=True))
+        span = max(n_now, n_then)
+        at = lambda curve, x: curve[x] if x < len(curve) else F
+        shifts = sum(at(later, x) - at(earlier, x) for x in range(span))
+        gain = sum(m - F for m in later) - sum(l - F for l in earlier)
+        assert sp.expand(shifts - gain) == 0
+print("1. unit-weight shift sum = volume gain above F, sizes 0..4       ok")
 
 
-# 2. Weighted band.  The curve form is checked at every elevation where either
-#    side can change, and the smallest eps is searched among the differences
-#    that can bound it.
-
-def curve(archive, x):
-    """a_w(x) for an archive of (value, weight) pairs."""
-    return sum(w for v, w in archive if v >= x)
-
-
-def band_holds(now, then, eps, alpha):
-    total = sum(w for _v, w in now)
-    grid = {v for v, _w in now} | {v + eps for v, _w in then} | \
-        {v for v, _w in then}
-    return all(curve(now, x) <= curve(then, x - eps) + alpha * total
-               for x in grid)
+def weighted_band(now, then, weights, alpha, floor):
+    """The weighted band of two best-first value lists, or None if infinite."""
+    n_now, n_then = len(now), len(then)
+    rightward = sum(weights[x] for x in range(n_then, n_now))
+    if rightward > alpha * n_now:
+        return None
+    k = int(alpha * n_now)               # floor, for alpha >= 0
+    rises = [weights[r] * (now[r] - (then[r - k] if r - k < n_then
+                                      else floor))
+             for r in range(k, n_now)]
+    return max([Fraction(0)] + rises)
 
 
-def smallest_eps_by_curve(now, then, alpha):
-    """The smallest eps >= 0 for which the curve form holds, or None."""
-    candidates = sorted({Fraction(0)} | {Fraction(m - l) for m, _v in now
-                                         for l, _w in then if m - l > 0})
-    for eps in candidates:
-        if band_holds(now, then, eps, alpha):
-            return eps
-    return None
-
-
-def highest_reaching(then, c):
-    """T(c): the highest elevation at which the earlier curve reaches c."""
-    reaching = [l for l, _w in then if curve(then, l) >= c]
-    return max(reaching) if reaching else None
-
-
-def smallest_eps_by_elites(now, then, alpha):
-    """The largest of 0 and m_j - T(c_j) over the later elites, or None."""
-    total = sum(w for _v, w in now)
-    eps = Fraction(0)
-    for m, _v in now:
-        c = curve(now, m) - alpha * total
-        if c <= 0:
-            continue
-        t = highest_reaching(then, c)
-        if t is None:
-            return None
-        eps = max(eps, Fraction(m - t))
-    return eps
-
-
-VALUES = range(3)
-WEIGHTS = (Fraction(0), Fraction(1, 2), Fraction(1))
-ALPHAS = (Fraction(0), Fraction(1, 4), Fraction(1, 2))
-
-
-def archives(max_size):
-    for n in range(max_size + 1):
-        for values in itertools.product(VALUES, repeat=n):
-            for weights in itertools.product(WEIGHTS, repeat=n):
-                yield tuple(zip(values, weights))
-
-
-cases = 0
-for then in archives(2):
-    for now in archives(3):
-        for alpha in ALPHAS:
-            assert smallest_eps_by_curve(now, then, alpha) == \
-                smallest_eps_by_elites(now, then, alpha)
-            cases += 1
-print(f"2. curve form == maximum over later elites, {cases} cases           ok")
-
-
-# 3. Unit weights recover the rank form with K = floor(alpha N).
-
-def rank_form(now_values, then_values, alpha):
-    now = sorted(now_values, reverse=True)
-    then = sorted(then_values, reverse=True)
-    k = int(alpha * len(now))            # floor, for alpha >= 0
+def rank_form(now, then, alpha):
+    """The present band distance of two best-first value lists, or None."""
+    k = int(alpha * len(now))
     if len(now) - k > len(then):
         return None
     return max([Fraction(0)] + [Fraction(now[r] - then[r - k])
                                 for r in range(k, len(now))])
 
 
+def best_first(values):
+    return tuple(sorted(values, reverse=True))
+
+
+ALPHAS = (Fraction(0), Fraction(1, 4), Fraction(1, 3), Fraction(1, 2),
+          Fraction(3, 4))
+
+# 2. Unit weights recover the present band distance.
 cases = 0
 for n_then in range(4):
     for n_now in range(5):
-        for then_values in itertools.product(range(4), repeat=n_then):
-            for now_values in itertools.product(range(4), repeat=n_now):
-                for alpha in ALPHAS + (Fraction(1, 3), Fraction(3, 4)):
-                    now = tuple((v, Fraction(1)) for v in now_values)
-                    then = tuple((v, Fraction(1)) for v in then_values)
-                    assert smallest_eps_by_elites(now, then, alpha) == \
-                        rank_form(now_values, then_values, alpha)
+        for then in itertools.product(range(4), repeat=n_then):
+            for now in itertools.product(range(4), repeat=n_now):
+                now_s, then_s = best_first(now), best_first(then)
+                unit = [Fraction(1)] * n_now
+                for alpha in ALPHAS:
+                    assert weighted_band(now_s, then_s, unit, alpha, 0) == \
+                        rank_form(now_s, then_s, alpha)
                     cases += 1
-print(f"3. unit weights == rank form with K = floor(alpha N), {cases} cases ok")
+print(f"2. unit weights == present band distance, {cases} cases          ok")
+
+# 3. Lowering one weight never raises the band and never makes it infinite.
+WEIGHTS = (Fraction(0), Fraction(1, 2), Fraction(1))
+cases = 0
+for n_then in range(3):
+    for n_now in range(4):
+        for then in itertools.product(range(3), repeat=n_then):
+            for now in itertools.product(range(3), repeat=n_now):
+                now_s, then_s = best_first(now), best_first(then)
+                for weights in itertools.product(WEIGHTS, repeat=n_now):
+                    for alpha in ALPHAS:
+                        before = weighted_band(now_s, then_s, weights, alpha, 0)
+                        for x in range(n_now):
+                            for lower in WEIGHTS:
+                                if lower >= weights[x]:
+                                    continue
+                                changed = list(weights)
+                                changed[x] = lower
+                                after = weighted_band(now_s, then_s, changed,
+                                                      alpha, 0)
+                                if before is not None:
+                                    assert after is not None and after <= before
+                                cases += 1
+print(f"3. lowering a weight never raises the band, {cases} cases        ok")
