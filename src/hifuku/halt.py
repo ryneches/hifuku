@@ -19,8 +19,19 @@ earlier archive.
 A landscape row holds twenty-one quantiles of elite log-likelihood above its
 own floor, not the elites themselves.  :func:`_values` rebuilds an
 approximate sorted list of ``N`` elites from those quantiles, by linear
-interpolation.  The rebuilt list is exact when ``N`` is at most the quantile
-count, and only approximate above it.
+interpolation.  The rebuilt list is exact when every rank falls on a quantile
+level, which holds when ``N - 1`` divides the number of intervals between the
+levels.  Otherwise it is approximate.
+
+The rule can weight the parts of the curve.  Plot a curve as log-likelihood
+against the niches at or above it.  Between two checkpoints the curve moves up
+and to the right, and the rule reads that shift.  A weight array holds one
+weight per quantile level.  Each position of the later curve takes the weight
+interpolated at its level, and the shift at that position is scaled by its
+weight.  With unit weights the rule is unchanged, and lowering a weight only
+relaxes it.  Both statements are derived in
+``docs/theory/algebra/strahler1952hypsometry-weighted.py``.  With no weights,
+every function here takes its unweighted path.
 """
 from __future__ import annotations
 
@@ -39,8 +50,8 @@ def _values(row) -> np.ndarray:
     The row holds ``N`` at column 2 and, from column 4, the elite
     log-likelihoods above the row's floor at twenty-one evenly spaced
     quantile levels.  This interpolates those quantiles at ``N`` evenly
-    spaced ranks, which reproduces the original sorted values exactly when
-    ``N`` does not exceed the quantile count.
+    spaced ranks.  It reproduces the original sorted values exactly when
+    every rank falls on a quantile level.
     """
     n = int(row[2])
     if n == 0:
@@ -50,7 +61,36 @@ def _values(row) -> np.ndarray:
     return np.interp(ranks, _LEVELS, quantiles)
 
 
-def band_distance(now, then, alpha: float) -> float:
+def _position_weights(n: int, weights: np.ndarray) -> np.ndarray:
+    """The weight of each position of a curve of ``n`` elites, best first.
+
+    Each position sits at the quantile level of its elite, as :func:`_values`
+    places it.  So the last weight belongs to the best elite, and the first
+    to the elite nearest the floor.  Between levels, the weights are
+    interpolated linearly.
+    """
+    if n == 0:
+        return np.zeros(0)
+    return np.interp(np.linspace(0.0, 1.0, n), _LEVELS, weights)[::-1]
+
+
+def _checked_weights(weights) -> np.ndarray | None:
+    """``weights`` as an array of one weight per quantile level, or None.
+
+    A weight must be finite and not negative.
+    """
+    if weights is None:
+        return None
+    weights = np.asarray(weights, dtype=np.float64)
+    if weights.shape != (LANDSCAPE_QUANTILES,):
+        raise ValueError(f"weights holds {weights.size} values; the landscape "
+                         f"stores {LANDSCAPE_QUANTILES} quantile levels")
+    if not np.all(np.isfinite(weights)) or np.any(weights < 0.0):
+        raise ValueError("every weight must be finite and not negative")
+    return weights
+
+
+def band_distance(now, then, alpha: float, weights=None) -> float:
     """The smallest ``eps`` for which ``now`` stays within the band of ``then``.
 
     ``K`` is ``floor(alpha * N_now)`` elites.  Rank ``r`` of ``now``, counted
@@ -59,8 +99,16 @@ def band_distance(now, then, alpha: float) -> float:
     over its paired rank.  The result is infinite when ``then`` is too short
     to pair with every such rank.  Otherwise the result is the largest such
     gain, floored at zero.
+
+    With ``weights``, each shift is scaled by the weight of its position on
+    ``now``, as :func:`_weighted_band` describes.
     """
-    return _band(_values(now)[::-1], _values(then)[::-1], alpha)
+    weights = _checked_weights(weights)
+    now_vals, then_vals = _values(now)[::-1], _values(then)[::-1]
+    if weights is None:
+        return _band(now_vals, then_vals, alpha)
+    return _weighted_band(now_vals, _position_weights(len(now_vals), weights),
+                          then_vals, alpha, float(now[0]))
 
 
 def _band(now_vals: np.ndarray, then_vals: np.ndarray, alpha: float) -> float:
@@ -73,6 +121,31 @@ def _band(now_vals: np.ndarray, then_vals: np.ndarray, alpha: float) -> float:
         return 0.0
     gains = now_vals[k:] - then_vals[:n_now - k]
     return max(0.0, float(np.max(gains)))
+
+
+def _weighted_band(now_vals: np.ndarray, now_w: np.ndarray,
+                   then_vals: np.ndarray, alpha: float, floor: float) -> float:
+    """The band of two curves, with each shift scaled by its weight.
+
+    The value arrays are sorted best first, and ``now_w`` holds the weight of
+    each position of ``now``.  The rightward shift is the sum of the weights
+    of the positions of ``now`` past the end of ``then``.  The band is
+    infinite when that shift exceeds ``alpha`` times the length of ``now``.
+    Otherwise position ``r`` of ``now`` past ``K = floor(alpha * N_now)``
+    rises over position ``r - K`` of ``then``, or over ``floor`` past the end
+    of ``then``.  The band is the largest weighted rise, floored at zero.
+    """
+    n_now, n_then = len(now_vals), len(then_vals)
+    if float(np.sum(now_w[n_then:])) > alpha * n_now:
+        return float("inf")
+    k = int(np.floor(alpha * n_now))
+    if k >= n_now:
+        return 0.0
+    paired = np.full(n_now - k, floor)
+    reach = min(n_then, n_now - k)
+    paired[:reach] = then_vals[:reach]
+    rises = now_w[k:] * (now_vals[k:] - paired)
+    return max(0.0, float(np.max(rises)))
 
 
 def volume_above(row, floor: float) -> float:
@@ -91,7 +164,28 @@ def _volume(values: np.ndarray, floor: float) -> float:
     return float(np.sum(np.maximum(values - floor, 0.0)))
 
 
-def gain_ratio(rows, i_now: int, i_half: int, i_quarter: int) -> float:
+def _area(later: np.ndarray, later_w: np.ndarray, earlier: np.ndarray,
+          floor: float, edge_weight: float) -> float:
+    """The weighted shift between two curves, each sorted best first.
+
+    Both curves are read above ``floor``.  A value below it counts as
+    ``floor``, and past its last position a curve is ``floor``.  Position
+    ``x`` of ``later`` carries the weight ``later_w[x]``.  A position past
+    the end of ``later`` carries ``edge_weight``, the weight at the floor.
+    With unit weights, the result is the gain in volume above ``floor``.
+    """
+    span = max(len(later), len(earlier))
+    upper = np.full(span, floor)
+    upper[:len(later)] = np.maximum(later, floor)
+    lower = np.full(span, floor)
+    lower[:len(earlier)] = np.maximum(earlier, floor)
+    weight = np.full(span, edge_weight)
+    weight[:len(later_w)] = later_w
+    return float(np.sum(weight * (upper - lower)))
+
+
+def gain_ratio(rows, i_now: int, i_half: int, i_quarter: int,
+               weights=None) -> float:
     """How the latest volume gain compares with the one before it.
 
     ``A1`` is the volume gained, above the current floor, between the
@@ -100,9 +194,27 @@ def gain_ratio(rows, i_now: int, i_half: int, i_quarter: int) -> float:
     of the depth and the one at half.  A steady rate of discovery gives a
     ratio near one.  A slowing rate gives one below it.  The ratio is zero
     when both gains are zero, and infinite when only the earlier gain is.
+    With ``weights``, each gain is the weighted shift between its two curves,
+    weighted along the later one, as :func:`_area` describes.
     """
-    return _ratio(_values(rows[i_now]), _values(rows[i_half]),
-                  _values(rows[i_quarter]), rows[i_now][0])
+    weights = _checked_weights(weights)
+    floor = rows[i_now][0]
+    now, half, quarter = (_values(rows[i])
+                          for i in (i_now, i_half, i_quarter))
+    if weights is None:
+        return _ratio(now, half, quarter, floor)
+    return _weighted_ratio(now[::-1], half[::-1], quarter[::-1], floor,
+                           weights)
+
+
+def _weighted_ratio(now: np.ndarray, half: np.ndarray, quarter: np.ndarray,
+                    floor: float, weights: np.ndarray) -> float:
+    """:func:`gain_ratio` of three best-first value lists, with ``weights``."""
+    a1 = _area(now, _position_weights(len(now), weights), half, floor,
+               weights[0])
+    a0 = _area(half, _position_weights(len(half), weights), quarter, floor,
+               weights[0])
+    return _ratio_of(a1, a0)
 
 
 def _ratio(now: np.ndarray, half: np.ndarray, quarter: np.ndarray,
@@ -110,6 +222,11 @@ def _ratio(now: np.ndarray, half: np.ndarray, quarter: np.ndarray,
     """:func:`gain_ratio` of three ascending value lists, above ``floor``."""
     a1 = _volume(now, floor) - _volume(half, floor)
     a0 = _volume(half, floor) - _volume(quarter, floor)
+    return _ratio_of(a1, a0)
+
+
+def _ratio_of(a1: float, a0: float) -> float:
+    """``a1 / a0``, zero when both are zero, infinite when only ``a0`` is."""
     if a0 == 0.0 and a1 == 0.0:
         return 0.0
     if a0 == 0.0:
@@ -160,7 +277,7 @@ _EVALUATE_SCHEMA = {
 }
 
 
-def evaluate(record, settings) -> pl.DataFrame:
+def evaluate(record, settings, weights=None) -> pl.DataFrame:
     """Score a grid of halt settings against every checkpoint of ``record``.
 
     ``settings`` is an iterable of ``(eps_share, alpha, r_star)`` triples.
@@ -191,7 +308,13 @@ def evaluate(record, settings) -> pl.DataFrame:
     the checkpoint and ``alpha`` only.  So each is computed once per
     checkpoint, from values rebuilt once per row, and every setting reads
     them.
+
+    ``weights``, one per quantile level, scale the shift between two curves
+    position by position, in both the band and the gain ratio.  See
+    :data:`hifuku.constants.HALT_REPLAY_QUANTILE_WEIGHTS`.  The margin and the
+    choice of the half and quarter checkpoints do not depend on them.
     """
+    weights = _checked_weights(weights)
     history, landscape = _aligned(record)
     n = len(landscape)
     if n < 4:
@@ -199,6 +322,9 @@ def evaluate(record, settings) -> pl.DataFrame:
     settings = [tuple(float(x) for x in s) for s in settings]
     alphas = sorted({alpha for _eps, alpha, _r in settings})
     values = [_values(row) for row in landscape]
+    best_first = [v[::-1] for v in values]
+    position_w = (None if weights is None
+                  else [_position_weights(len(v), weights) for v in values])
     variations = history[:, 0]
     rows = []
     for i in range(n):
@@ -211,9 +337,20 @@ def evaluate(record, settings) -> pl.DataFrame:
                 rows.append((i, float(v), float(margin), eps_share, alpha,
                              r_star, float("nan"), float("nan"), None))
             continue
-        gr = _ratio(values[i], values[h], values[q], landscape[i][0])
-        bands = {alpha: _band(values[i][::-1], values[h][::-1], alpha)
-                 for alpha in alphas}
+        floor = landscape[i][0]
+        if position_w is None:
+            gr = _ratio(values[i], values[h], values[q], floor)
+            bands = {alpha: _band(best_first[i], best_first[h], alpha)
+                     for alpha in alphas}
+        else:
+            gr = _ratio_of(
+                _area(best_first[i], position_w[i], best_first[h], floor,
+                      weights[0]),
+                _area(best_first[h], position_w[h], best_first[q], floor,
+                      weights[0]))
+            bands = {alpha: _weighted_band(best_first[i], position_w[i],
+                                           best_first[h], alpha, floor)
+                     for alpha in alphas}
         for eps_share, alpha, r_star in settings:
             bd = bands[alpha]
             halt = bool(bd <= eps_share * margin and gr <= r_star)
@@ -226,8 +363,10 @@ def yardstick(record, continuation, eps: float, alpha: float) -> list:
     """Whether ``continuation`` bears out each halt point of ``record``.
 
     ``continuation`` is a record that continues ``record``.  It is a later
-    leg, or a forced-full run carried past where the present rule would
-    stop.  For each checkpoint of ``record`` at variation count ``v``, this
+    segment, or a run with the halt off, carried past where the rate rule
+    would stop.  The yardstick takes no weights: it judges every weighting of
+    a rule at the same precision.  For each checkpoint of ``record`` at
+    variation count ``v``, this
     finds the row of ``continuation`` nearest ``4 * v`` by variation count.
     It then asks whether that row stays within the band of the checkpoint's
     own row, at the given ``eps`` and ``alpha``.

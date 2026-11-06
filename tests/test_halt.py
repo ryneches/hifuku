@@ -320,3 +320,104 @@ def test_yardstick_matches_the_reference_band_on_random_records(seed):
             expected.append(bool(_reference_band(
                 record.landscape[j], record.landscape[i], alpha) <= 3.0))
         assert yardstick(record, record, eps=3.0, alpha=alpha) == expected
+
+
+# ---- quantile weights ----
+
+_UNIT = np.ones(LANDSCAPE_QUANTILES)
+
+
+@pytest.mark.parametrize("seed", range(12))
+def test_unit_weights_give_the_unweighted_table(seed):
+    from polars.testing import assert_frame_equal
+    record = _random_record(np.random.default_rng(200 + seed), 40)
+    weighted = evaluate(record, _GRID, weights=_UNIT)
+    plain = evaluate(record, _GRID)
+    # The band and every verdict agree exactly.  The gain ratio sums the same
+    # shifts in another order, so it agrees to rounding.
+    assert_frame_equal(weighted.drop("gain_ratio"), plain.drop("gain_ratio"),
+                       check_exact=True)
+    assert np.allclose(weighted["gain_ratio"].to_numpy(),
+                       plain["gain_ratio"].to_numpy(), rtol=1e-12,
+                       equal_nan=True)
+
+
+def _shift_band(now_vals, now_w, then_vals, alpha, floor):
+    """The weighted band, written out from its definition position by position."""
+    n_now, n_then = len(now_vals), len(then_vals)
+    if sum(now_w[x] for x in range(n_then, n_now)) > alpha * n_now:
+        return float("inf")
+    k = int(np.floor(alpha * n_now))
+    rises = [now_w[r] * (now_vals[r] - (then_vals[r - k] if r - k < n_then
+                                         else floor))
+             for r in range(k, n_now)]
+    return max([0.0] + rises)
+
+
+def _best_first(row):
+    n = int(row[2])
+    return np.interp(np.linspace(0, 1, n), np.linspace(0, 1, LANDSCAPE_QUANTILES),
+                     row[4:4 + LANDSCAPE_QUANTILES])[::-1]
+
+
+@pytest.mark.parametrize("seed", range(20))
+def test_the_weighted_band_scales_each_shift_by_its_position(seed):
+    from hifuku.halt import _position_weights
+    rng = np.random.default_rng(300 + seed)
+    weights = np.round(rng.uniform(0.0, 1.0, LANDSCAPE_QUANTILES), 1)
+    then = _row(-30.0, rng.integers(-25, -5, size=rng.integers(1, 15)))
+    now = _row(-30.0, rng.integers(-25, -2, size=rng.integers(1, 15)))
+    for alpha in (0.0, 0.1, 0.3):
+        expected = _shift_band(_best_first(now),
+                               _position_weights(int(now[2]), weights),
+                               _best_first(then), alpha, float(now[0]))
+        assert band_distance(now, then, alpha, weights=weights) == \
+            pytest.approx(expected, abs=1e-9)
+
+
+def test_the_last_weight_belongs_to_the_best_elite():
+    from hifuku.halt import _position_weights
+    weights = np.linspace(0.0, 1.0, LANDSCAPE_QUANTILES)
+    w = _position_weights(5, weights)
+    assert w[0] == 1.0 and w[-1] == 0.0
+
+
+def test_the_unit_weight_area_is_the_volume_gain():
+    from hifuku.halt import _area
+    earlier = _row(-20.0, [-12.0, -9.0, -6.0])
+    later = _row(-20.0, [-15.0, -11.0, -8.0, -5.0, -1.0])
+    floor = -18.0
+    area = _area(_best_first(later), np.ones(5), _best_first(earlier), floor,
+                 1.0)
+    assert area == pytest.approx(volume_above(later, floor)
+                                 - volume_above(earlier, floor))
+
+
+def test_zero_weight_at_the_floor_ignores_growth_there():
+    then = _row(-20.0, [-10.0, -9.0, -8.0, -7.0, -6.0])
+    now = _row(-20.0, [-19.9, -10.0, -9.0, -8.0, -7.0, -6.0])
+    weights = np.ones(LANDSCAPE_QUANTILES)
+    weights[0] = 0.0
+    assert band_distance(now, then, alpha=0.0) == np.inf
+    assert np.isfinite(band_distance(now, then, alpha=0.0, weights=weights))
+
+
+@pytest.mark.parametrize("seed", range(10))
+def test_lowering_a_weight_never_raises_the_band(seed):
+    rng = np.random.default_rng(400 + seed)
+    then = _row(-30.0, rng.integers(-25, -5, size=rng.integers(1, 12)))
+    now = _row(-30.0, rng.integers(-25, -2, size=rng.integers(1, 15)))
+    weights = rng.uniform(0.0, 1.0, LANDSCAPE_QUANTILES)
+    lower = weights.copy()
+    lower[rng.integers(LANDSCAPE_QUANTILES)] *= rng.uniform(0.0, 1.0)
+    for alpha in (0.0, 0.1, 0.3):
+        assert band_distance(now, then, alpha, weights=lower) <= \
+            band_distance(now, then, alpha, weights=weights) + 1e-12
+
+
+@pytest.mark.parametrize("bad", [np.ones(3), -_UNIT, np.full(
+    LANDSCAPE_QUANTILES, np.nan)])
+def test_weights_must_fit_the_quantiles_and_be_finite_and_not_negative(bad):
+    record = _random_record(np.random.default_rng(0), 10)
+    with pytest.raises(ValueError):
+        evaluate(record, _GRID, weights=bad)
