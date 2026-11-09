@@ -1,6 +1,6 @@
 import marimo
 
-__generated_with = "0.24.0"
+__generated_with = "0.25.2"
 app = marimo.App(width="medium")
 
 
@@ -1314,6 +1314,265 @@ def ncldv_halt_test(
 
 
 @app.cell
+def ncldv_weight_sweep(
+    HALT_YARDSTICKS,
+    continuation_run,
+    mo,
+    ncldv_projects,
+    np,
+    pl,
+    plt,
+    segment_runs,
+):
+    # Exploration: how the end weights of the hypsometric rule trade early halts
+    # against the variations a survey spends.  The rule is the one fixed in the
+    # review of the halt-rule test: the rate rule and the hypsometric rule at eps
+    # 0.1 of the margin, alpha 0.2 and R_star 0.75.  The first weight belongs to
+    # the edge of the archive, at the gate floor, and the last to the summit.
+    # Every other weight is 1.  The yardstick takes no weights, so every
+    # weighting is judged at the same precision.  No conjecture is tested here.
+    from hifuku.constants import LANDSCAPE_QUANTILES
+    from hifuku.driver import survey_converged
+    from hifuku.halt import first_halt, yardstick
+
+    _setting = (0.1, 0.2, 0.75)
+    _steps = np.round(np.linspace(0.0, 1.0, 11), 1)
+    _surveys = []
+    for _project in ncldv_projects.values():
+        _run = continuation_run(_project)
+        if _run is None:
+            continue
+        _record = _run.surveys[0]
+        _v, _land, _p = _record.history[:, 0], _record.landscape, _record.params
+        _h = int(np.flatnonzero(
+            _v == segment_runs(_project)[-1].surveys[0].snapshot.variations)[0])
+        _rates = np.array([bool(survey_converged(_c, _r, _p["coverage_eps"],
+                                                 _p["precision_eps"]))
+                           for _c, _r in _record.history[:, 3:5]])
+        _margin = float(_land[_h, 1] - _land[_h, 0])
+        _later = int(np.argmin(np.abs(_v - 4 * _v[_h])))
+        _surveys.append({
+            "record": _record, "v": _v, "h": _h, "rates": _rates,
+            "settled": {_y: yardstick(_record, _record, _y[0] * _margin,
+                                      _y[1])[_h] for _y in HALT_YARDSTICKS},
+            "gain": float(_land[_later, 1] - _land[_h, 1])})
+
+    _rows = []
+    for _edge in _steps:
+        for _summit in _steps:
+            _w = np.ones(LANDSCAPE_QUANTILES)
+            _w[0], _w[-1] = _edge, _summit
+            for _s in _surveys:
+                _f = first_halt(_s["record"], _setting, _w, _s["rates"])
+                for _y in HALT_YARDSTICKS:
+                    _early = _f == _s["h"] and not _s["settled"][_y]
+                    _rows.append({
+                        "w_edge": _edge, "w_summit": _summit, "alpha0": _y[1],
+                        "early": _early,
+                        "hidden_gain": _s["gain"] if _early else None,
+                        "spent": float(_s["v"][_f] if _f is not None
+                                       else _s["v"][-1]),
+                        "never": _f is None, "v_h": float(_s["v"][_s["h"]])})
+    ncldv_weight_sweep = (
+        pl.DataFrame(_rows)
+        .group_by("w_edge", "w_summit", "alpha0")
+        .agg(pl.col("early").sum().alias("early_halts"),
+             pl.col("hidden_gain").max().alias("largest_gain_hidden"),
+             (pl.col("spent").sum() / pl.col("v_h").sum()).alias("work"),
+             pl.col("never").sum().alias("never_halt"))
+        .sort("alpha0", "w_edge", "w_summit"))
+
+
+    def _grid(_column, _alpha0):
+        _t = ncldv_weight_sweep.filter(pl.col("alpha0") == _alpha0)
+        return (_t.pivot(on="w_edge", index="w_summit", values=_column)
+                .sort("w_summit").drop("w_summit").to_numpy().astype(float))
+
+
+    _panels = [
+        ("work", HALT_YARDSTICKS[0][1],
+         "Variations spent, as a multiple\nof the rate rule (a lower bound)", "{:.2f}"),
+        ("never_halt", HALT_YARDSTICKS[0][1],
+         "Surveys that do not halt\nby four times their rate-rule halt", "{:.0f}"),
+        ("largest_gain_hidden", HALT_YARDSTICKS[0][1],
+         "Largest best-tree gain hidden by\nan early halt (alpha0 = 0.1)", "{:.1f}"),
+    ] + [("early_halts", _y[1], f"Early halts, alpha0 = {_y[1]}", "{:.0f}")
+         for _y in sorted(HALT_YARDSTICKS, key=lambda _y: _y[1])]
+    _fig, _axes = plt.subplots(2, 3, figsize=(15, 9.6))
+    for _ax, (_column, _alpha0, _title, _fmt) in zip(_axes.ravel(), _panels):
+        _z = _grid(_column, _alpha0)
+        _im = _ax.imshow(_z, origin="lower", cmap="viridis", aspect="equal",
+                         extent=(-0.05, 1.05, -0.05, 1.05))
+        for (_r, _c), _val in np.ndenumerate(_z):
+            if np.isfinite(_val):
+                _ax.text(_steps[_c], _steps[_r], _fmt.format(_val), ha="center",
+                         va="center", fontsize=5.5,
+                         color="white" if _val < np.nanmean(_z) else "black")
+        _ax.set_title(_title, fontsize=10)
+        _ax.set_xlabel("edge weight, w[0]")
+        _ax.set_ylabel("summit weight, w[-1]")
+        _ax.set_xticks(_steps[::2])
+        _ax.set_yticks(_steps[::2])
+    _fig.tight_layout()
+    _rate = ncldv_weight_sweep.filter(pl.col("alpha0") == HALT_YARDSTICKS[0][1])
+    _corner = lambda _e, _s: _rate.filter(pl.col("w_edge") == _e,
+                                          pl.col("w_summit") == _s).row(0, named=True)
+    _full, _none = _corner(1.0, 1.0), _corner(0.0, 0.0)
+    mo.vstack([
+        mo.md(f"""
+    **Figure 7.** The end weights of the hypsometric rule on the
+    {len(_surveys)} NCLDV surveys that halted, at $\\varepsilon$ = 0.1 of the
+    margin, $\\alpha$ = 0.2 and $R^*$ = 0.75, with the rate rule required. Each
+    cell is one weighting: the edge weight $w_0$ across, the summit weight
+    $w_{{-1}}$ up, every other weight 1. The top right cell is the unweighted rule:
+    it spends {_full["work"]:.2f} times the variations of the rate rule alone,
+    with {_full["early_halts"]} early halts under the primary yardstick. The
+    bottom left cell, both end weights 0, spends {_none["work"]:.2f} times, with
+    {_none["early_halts"]} early halts. A survey that does not halt by four times
+    its rate-rule halt counts at four times, so the variations spent are a lower
+    bound.
+    """),
+        _fig,
+        mo.accordion({"Every weighting, under each yardstick":
+                      ncldv_weight_sweep}),
+    ])
+    return LANDSCAPE_QUANTILES, first_halt, survey_converged
+
+
+@app.cell
+def ncldv_hypsometric_evolution(
+    LANDSCAPE_QUANTILES,
+    continuation_run,
+    first_halt,
+    mo,
+    ncldv_curves,
+    ncldv_projects,
+    np,
+    plt,
+    replicate_summary,
+    segment_runs,
+    survey_converged,
+):
+    # The hypsometric curve of every NCLDV survey through the whole run, after
+    # the halt as well, from the exact archives a survey stores at each segment
+    # end and at the end of its continuation.  The segments double in length, so
+    # their ends are spaced about evenly in log variations.  Each curve plots the
+    # log-likelihood of every elite in the archive against the niches at or above
+    # it.  No niche is ever lost or worsened, so a survey's curve moves only up or
+    # to the right.  One figure per gene: a row per mix and a column per seed.
+    # The halt of the hypsometric rule, at the setting fixed for it (with the rate
+    # rule required), falls between segment ends, where no archive is stored.  Its
+    # curve is rebuilt from the landscape row at that checkpoint, by linear
+    # interpolation of the stored quantiles at evenly spaced ranks.  The row holds
+    # only the elites above that checkpoint's gate floor.
+    _hypsometric_setting = (0.1, 0.2, 0.75)
+    _levels = np.linspace(0.0, 1.0, LANDSCAPE_QUANTILES)
+    from matplotlib.cm import ScalarMappable
+    from matplotlib.colors import LogNorm
+
+    _surveys = {}
+    for _project in ncldv_projects.values():
+        _segments = segment_runs(_project)
+        _continued = continuation_run(_project)
+        _halt = _segments[-1].surveys[0]
+        _share = round(_halt.params["p_move_spr"] + _halt.params["p_move_nni"], 3)
+        _hyp = None
+        if _continued is not None:
+            _rec = _continued.surveys[0]
+            _p = _rec.params
+            _rates = np.array([bool(survey_converged(_a, _b, _p["coverage_eps"],
+                                                     _p["precision_eps"]))
+                               for _a, _b in _rec.history[:, 3:5]])
+            _f = first_halt(_rec, _hypsometric_setting, None, _rates)
+            if _f is not None:
+                _row = _rec.landscape[_f]
+                _hyp = np.interp(np.linspace(0.0, 1.0, int(_row[2])), _levels,
+                                 _row[4:4 + LANDSCAPE_QUANTILES])[::-1]
+        _surveys[(_halt.gene, _share, _halt.seed)] = {
+            "hypsometric": _hyp,
+            "ends": [(float(_run.surveys[0].snapshot.variations),
+                      np.sort([_e.logL for _e in
+                               _run.surveys[0].archive.elites.values()])[::-1])
+                     for _run in _segments + ([_continued] if _continued else [])],
+            "halted": bool(_halt.converged)}
+    _genes = (replicate_summary(ncldv_curves).select("gene", "role").unique()
+              .sort("role", "gene").rows())
+    _shares = sorted({_s for _g, _s, _seed in _surveys})
+    _seeds = sorted({_seed for _g, _s, _seed in _surveys})
+    _ends_all = [_v for _x in _surveys.values() for _v, _c in _x["ends"]]
+    _norm = LogNorm(vmin=min(_ends_all), vmax=max(_ends_all))
+    _cmap = plt.cm.Blues
+
+    _figures = []
+    for _gene, _role in _genes:
+        _fig, _axes = plt.subplots(len(_shares), len(_seeds),
+                                   figsize=(2.9 * len(_seeds),
+                                            2.4 * len(_shares) + 0.6),
+                                   sharex=True, sharey=True, squeeze=False)
+        for _r, _share in enumerate(_shares):
+            for _c, _seed in enumerate(_seeds):
+                _ax = _axes[_r][_c]
+                _x = _surveys.get((_gene, _share, _seed))
+                if _x is None:
+                    _ax.set_axis_off()
+                    continue
+                for _v, _curve in _x["ends"]:
+                    _ax.plot(np.arange(1, len(_curve) + 1), _curve,
+                             color=_cmap(0.25 + 0.75 * _norm(_v)), lw=0.9)
+                _n_segments = len(_x["ends"]) - (1 if _x["halted"] else 0)
+                if _x["halted"]:
+                    _v_h, _curve = _x["ends"][_n_segments - 1]
+                    _ax.plot(np.arange(1, len(_curve) + 1), _curve, color="0.1",
+                             lw=1.3, ls=(0, (4, 2)))
+                if _x["hypsometric"] is not None:
+                    _curve = _x["hypsometric"]
+                    _ax.plot(np.arange(1, len(_curve) + 1), _curve, color="0.1",
+                             lw=1.5, ls=(0, (1, 1.5)))
+                _note = ("" if _x["hypsometric"] is not None
+                         else ", no halt" if not _x["halted"]
+                         else ", no hypsometric halt")
+                _ax.set_title(f"{_share:.0%} topological, seed {_seed}{_note}",
+                              fontsize=8)
+                if _c == 0:
+                    _ax.set_ylabel("log-likelihood", fontsize=8)
+                if _r == len(_shares) - 1:
+                    _ax.set_xlabel("niches at or above", fontsize=8)
+                _ax.tick_params(labelsize=7)
+                for _side in ("top", "right"):
+                    _ax.spines[_side].set_visible(False)
+        _fig.suptitle(f"{_gene} ({_role})", fontsize=11)
+        _fig.tight_layout(rect=(0, 0, 0.94, 1))
+        _bar = _fig.colorbar(ScalarMappable(norm=_norm, cmap=_cmap),
+                             ax=_axes.ravel().tolist(), fraction=0.015, pad=0.01)
+        _bar.set_label("variations", fontsize=8)
+        _figures.append(_fig)
+
+    mo.vstack([
+        mo.md(f"""
+    **Figure 8.** The hypsometric curve of each of the {len(_surveys)} NCLDV
+    surveys through the whole run, the continuation past the halt included, from
+    the exact archives stored at each segment end: every elite in the archive,
+    against the niches at or above it. One figure per gene, with a row per mix
+    and a column per seed, and one vertical scale within a gene. Each panel holds
+    one curve per segment end, from light (early) to dark (late), on one color
+    scale for every survey. The segments double in length, so the curves are
+    spaced about evenly in log variations. The dashed black curve is the archive
+    at the survey's halt under the rate rule; the curves after it come from the
+    continuation with the halt off. The dotted black curve is where the
+    hypsometric rule ($\\varepsilon$ = {_hypsometric_setting[0]} of the margin,
+    $\\alpha$ = {_hypsometric_setting[1]}, $R^*$ = {_hypsometric_setting[2]},
+    with the rate rule required) halts. It is rebuilt from the 21 stored
+    quantiles of that checkpoint, so its shape is approximate, and it stops at
+    that checkpoint's gate floor. A panel marked "no hypsometric halt" is a
+    survey that rule does not halt within four times its rate-rule halt. Curves
+    bunched together mean the curve changes little per doubling of the run.
+    """),
+        *_figures,
+    ])
+    return
+
+
+@app.cell
 def primase_founders(mo, ncldv_projects, pl, segment_runs):
     # Test of the founder-lineage account of the lower primase outcomes.  A split
     # is distinctive for a survey when it is in a majority of that survey's elites
@@ -1942,7 +2201,7 @@ def analysis_functions():
         return _fig, _halts, _total
 
 
-    def judge_halt_rules(projects, settings, yardsticks):
+    def judge_halt_rules(projects, settings, yardsticks, weights=None):
         """Judge halt settings at the decision each one changes.
 
         Each survey that halted and was continued past its halt is judged.  The
@@ -1955,7 +2214,9 @@ def analysis_functions():
         ``yardsticks`` holds ``(eps0_share, alpha0)`` pairs.  Each one judges
         every decision.  A survey had settled at a checkpoint at v when its curve
         near 4v lies within the band (eps0 times the margin, alpha0) of its
-        curve at v.
+        curve at v.  ``weights``, one per quantile level, weight the hypsometric
+        rule as :func:`hifuku.halt.evaluate` describes.  They never weight the
+        yardstick.
 
         The result has one row per survey, form, setting and yardstick.  The
         outcome is one of four.  An early halt halts where the survey had not
@@ -1968,7 +2229,9 @@ def analysis_functions():
         above the floor at v.  An unneeded continuation carries the variations
         from v_h to the first halt of the setting within the continuation.  It
         is null when the setting does not halt there, and for every other
-        outcome.
+        outcome.  Every row also carries the variations at the setting's first
+        halt, null when it does not halt within the continuation, and the
+        variations the continuation reached.
         """
         from hifuku.driver import survey_converged
         from hifuku.halt import evaluate, yardstick
@@ -1996,7 +2259,7 @@ def analysis_functions():
             if int(np.flatnonzero(_rates)[0]) != _h:
                 raise ValueError(f"{_file}: the rate rule is first met at a "
                                  f"checkpoint other than the halt")
-            _table = evaluate(_record, settings).sort("checkpoint")
+            _table = evaluate(_record, settings, weights).sort("checkpoint")
             _margins = _table["margin"].unique().to_list()
             if len(_margins) != 1:
                 raise ValueError(f"{_file}: the margin varies, {_margins}")
@@ -2039,6 +2302,8 @@ def analysis_functions():
                                     else "unneeded continuation" if _s
                                     else "sound continuation"),
                         "extra_variations": _extra,
+                        "stop_v": None if _f is None else float(_v[_f]),
+                        "reach_v": float(_v[-1]),
                         **(_found(_d) if _stops and not _s
                            else {"new_niches": None, "best_gain": None,
                                  "summit_shift": None})})
