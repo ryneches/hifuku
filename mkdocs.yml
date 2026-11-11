@@ -111,6 +111,8 @@ nav:
       - Fixed-Width Intervals (Chow & Robbins 1965): theory/literature/chow1965asymptotic.md
       - Stopping Rules for Simulation (Glynn & Whitt 1992): theory/literature/glynn1992asymptotic.md
       - Stopping a Discovery Process (Dalal & Mallows 1988): theory/literature/dalal1988testing.md
+      - Species Accumulation Functions (Soberón & Llorente 1993): theory/literature/soberon1993accumulation.md
+      - Extrapolating Accumulation Curves (Colwell & Coddington 1994): theory/literature/colwell1994extrapolation.md
     - Random Number Generation:
       - Generators, Draws and Testing (Blackman & Vigna 2021; Goualard 2022; L'Ecuyer & Simard 2007): theory/literature/random-number-generation.md
     - Numerical Methods:
