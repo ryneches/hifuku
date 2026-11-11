@@ -1573,6 +1573,244 @@ def ncldv_hypsometric_evolution(
 
 
 @app.cell
+def ncldv_qd_halt(
+    Line2D,
+    continuation_run,
+    mo,
+    ncldv_projects,
+    np,
+    pl,
+    plt,
+    segment_runs,
+):
+    # A halt on the QD-score of the archive (Pugh et al. 2016): the sum over the
+    # filled niches of each elite's log-likelihood above the lowest elite the
+    # survey has held, so the whole archive counts.  Between two stored archives
+    # at v0 < v, the growth exponent is
+    #     beta = log2(Q(v) / Q(v0)) / log2(v / v0),
+    # the slope of Q against v on log axes of any base.  A doubling of effort
+    # multiplies Q by 2**beta.  A survey halts at the first stored archive where
+    # beta <= tau, counting only archives at least two doublings past its first
+    # stored archive, so that beta is never judged on the first stretch of a
+    # run.  Each survey was run on past its halt.  The three accumulation
+    # functions of Soberon and Llorente (1993) are fitted to the archives up to
+    # the halt and judged by how well they predict the last archive, as Colwell
+    # and Coddington (1994) advise.  Only exact archives at segment ends are read.
+    from matplotlib.ticker import FuncFormatter as _Formatter
+    from scipy.optimize import curve_fit as _curve_fit
+
+    _tau = 0.25
+    _taus = (0.4, 0.3, 0.25, 0.2, 0.15, 0.1)
+    _guard = 2.0
+    _gene_color = dict(zip(["capsid-polinto", "vltf3", "primase", "rnapol2"],
+                           ["#2a78d6", "#eb6834", "#1baf7a", "#eda100"]))
+    _mix_marker = {0.15: "o", 0.35: "s", 0.65: "^"}
+    _models = {
+        "negative exponential":
+            (lambda _v, _a, _b: _a * (1.0 - np.exp(-_b * _v)),
+             lambda _v, _q: (2.0 * _q[-1], 1.0 / _v[-1])),
+        "Clench (Michaelis-Menten)":
+            (lambda _v, _a, _b: _a * _v / (1.0 + _b * _v),
+             lambda _v, _q: (2.0 * _q[0] / _v[0], 1.0 / _v[-1])),
+        "logarithmic":
+            (lambda _v, _a, _z: np.log1p(_z * _a * _v) / _z,
+             lambda _v, _q: (2.0 * _q[0] / _v[0], 1.0 / _q[-1])),
+    }
+
+    _surveys = []
+    for _project in ncldv_projects.values():
+        _segments = segment_runs(_project)
+        _continued = continuation_run(_project)
+        _runs = _segments + ([_continued] if _continued else [])
+        _offset, _arch = np.inf, []
+        for _r in _runs:
+            _l = np.array([_e.logL for _e in _r.surveys[0].archive.elites.values()])
+            _offset = min(_offset, float(_l.min()))
+            _arch.append((float(_r.surveys[0].snapshot.variations), _l))
+        _q = [(_v, float(np.sum(_l - _offset))) for _v, _l in _arch]
+        _beta = [(_q[_k][0], np.log2(_q[_k][1] / _q[_k - 1][1])
+                  / np.log2(_q[_k][0] / _q[_k - 1][0]))
+                 for _k in range(1, len(_q))]
+        _first = _segments[0].surveys[0]
+        _surveys.append({"gene": _first.gene, "seed": _first.seed,
+                         "topological": round(_first.params["p_move_spr"]
+                                              + _first.params["p_move_nni"], 3),
+                         "q": _q, "beta": _beta})
+
+
+    def _halt(_s, _t):
+        """The variations at the halt under the guard, or None within the record."""
+        _start = _s["q"][0][0]
+        return next((_v for _v, _b in _s["beta"]
+                     if _b <= _t and np.log2(_v / _start) >= _guard), None)
+
+
+    _rows = []
+    for _s in _surveys:
+        for _t in _taus:
+            _rows.append({"gene": _s["gene"], "topological": _s["topological"],
+                          "seed": _s["seed"], "tau": _t,
+                          "variations_at_halt": _halt(_s, _t),
+                          "end_of_record": _s["q"][-1][0]})
+    ncldv_qd_halt = pl.DataFrame(_rows)
+
+    _checks = []
+    for _s in _surveys:
+        _h = _halt(_s, _tau)
+        if _h is None or _h >= _s["q"][-1][0]:
+            continue
+        _fit = [(_v, _qq) for _v, _qq in _s["q"] if _v <= _h]
+        _v_fit = np.array([_v for _v, _qq in _fit])
+        _q_fit = np.array([_qq for _v, _qq in _fit])
+        _v_end, _q_end = _s["q"][-1]
+        for _name, (_f, _p0) in _models.items():
+            # A trial step of the fit can leave the model's domain; such steps
+            # give NaN and are rejected, so their warnings are not reported.
+            try:
+                with np.errstate(invalid="ignore", divide="ignore",
+                                 over="ignore"):
+                    _p, _ = _curve_fit(
+                        lambda _v, _a, _b: np.log(_f(_v, _a, _b)), _v_fit,
+                        np.log(_q_fit), p0=_p0(_v_fit, _q_fit), maxfev=20000)
+                _pred = float(_f(_v_end, *_p))
+            except (RuntimeError, ValueError, FloatingPointError):
+                _pred = float("nan")
+            _checks.append({"gene": _s["gene"], "topological": _s["topological"],
+                            "seed": _s["seed"], "model": _name,
+                            "archives_fitted": len(_fit),
+                            "doublings_ahead": float(np.log2(_v_end / _h)),
+                            "predicted_over_observed": _pred / _q_end})
+    ncldv_qd_checks = pl.DataFrame(_checks)
+
+    _pow2 = _Formatter(lambda _x, _p: f"$2^{{{int(round(np.log2(_x)))}}}$")
+    _fig, _axes = plt.subplots(2, 2, figsize=(12, 9.6))
+    _a, _b, _c, _d = _axes.ravel()
+    for _s in _surveys:
+        _col = _gene_color[_s["gene"]]
+        _mk = _mix_marker[_s["topological"]]
+        _v, _qv = zip(*_s["q"])
+        _a.plot(_v, _qv, color=_col, lw=0.8, alpha=0.6)
+        _bv, _bb = zip(*_s["beta"])
+        _b.plot(_bv, _bb, color=_col, lw=0.8, alpha=0.6)
+        _h = _halt(_s, _tau)
+        if _h is not None:
+            _a.plot(_h, dict(_s["q"])[_h], _mk, ms=5, color=_col, mec="white",
+                    mew=0.6, zorder=3)
+            _b.plot(_h, dict(_s["beta"])[_h], _mk, ms=5, color=_col,
+                    mec="white", mew=0.6, zorder=3)
+    for _ax in (_a, _b):
+        _ax.set_xscale("log", base=2)
+        _ax.xaxis.set_major_formatter(_pow2)
+        _ax.set_xlabel("variations")
+    _a.set_yscale("log", base=2)
+    _a.yaxis.set_major_formatter(_pow2)
+    _a.set_ylabel("QD-score")
+    _a.set_title("(a) The QD-score grows ever more slowly", fontsize=10)
+    _b.axhline(_tau, color="0.25", lw=1.0)
+    _b.text(_b.get_xlim()[1], _tau, f"  $\\tau$ = {_tau}", va="center",
+            ha="left", fontsize=9, color="0.25")
+    _b.set_ylabel("growth exponent $\\beta$")
+    _b.set_title("(b) A survey halts when $\\beta$ falls to $\\tau$", fontsize=10)
+
+    _model_names = list(_models)
+    for _r in ncldv_qd_checks.iter_rows(named=True):
+        if not np.isfinite(_r["predicted_over_observed"]):
+            continue
+        _x = (_model_names.index(_r["model"])
+              + 0.07 * (list(_gene_color).index(_r["gene"]) - 1.5)
+              + 0.03 * (_r["seed"] - 2))
+        _c.plot(_x, _r["predicted_over_observed"], _mix_marker[_r["topological"]],
+                ms=4.5, color=_gene_color[_r["gene"]], alpha=0.85)
+    _c.axhline(1.0, color="0.25", lw=1.0)
+    _c.set_yscale("log", base=2)
+    _c.set_xticks(range(len(_model_names)),
+                  ["negative\nexponential", "Clench\n(Michaelis–Menten)",
+                   "logarithmic"], fontsize=9)
+    _c.set_ylabel("predicted / observed QD-score\nat the last archive")
+    _c.set_title("(c) Growth models fitted up to the halt, "
+                 "checked against later data", fontsize=10)
+
+    for _r in ncldv_qd_halt.iter_rows(named=True):
+        _x = (_taus.index(_r["tau"])
+              + 0.17 * (list(_gene_color).index(_r["gene"]) - 1.5)
+              + 0.05 * (list(_mix_marker).index(_r["topological"]) - 1))
+        _col = _gene_color[_r["gene"]]
+        _mk = _mix_marker[_r["topological"]]
+        if _r["variations_at_halt"] is not None:
+            _d.plot(_x, _r["variations_at_halt"], _mk, ms=4, color=_col,
+                    alpha=0.8)
+        else:
+            _d.plot(_x, _r["end_of_record"], _mk, ms=4, color=_col, mfc="none",
+                    alpha=0.8)
+    _d.set_yscale("log", base=2)
+    _d.yaxis.set_major_formatter(_pow2)
+    _d.set_xticks(range(len(_taus)), [f"{_t}" for _t in _taus])
+    _d.set_xlabel("$\\tau$")
+    _d.set_ylabel("variations at the halt")
+    _d.set_title("(d) Effort to halt, against $\\tau$", fontsize=10)
+    for _ax in _axes.ravel():
+        for _side in ("top", "right"):
+            _ax.spines[_side].set_visible(False)
+    _handles = [Line2D([], [], color=_col, lw=1.5, label=_g)
+                for _g, _col in _gene_color.items()]
+    _handles += [Line2D([], [], ls="none", marker=_mk, color="0.4", ms=5,
+                        label=f"{_share:.0%} topological moves")
+                 for _share, _mk in _mix_marker.items()]
+    _handles += [Line2D([], [], ls="none", marker="o", color="0.4", mfc="none",
+                        ms=5, label="record ended before a halt")]
+    _fig.legend(handles=_handles, loc="lower center", ncol=4, frameon=False,
+                fontsize=9)
+    _fig.tight_layout(rect=(0, 0.07, 1, 1))
+
+    _main = ncldv_qd_halt.filter(pl.col("tau") == _tau)
+    _halted = _main.filter(pl.col("variations_at_halt").is_not_null())
+    _spread = (ncldv_qd_checks.filter(pl.col("predicted_over_observed").is_finite())
+               .group_by("model")
+               .agg(pl.col("predicted_over_observed").median().alias("median"),
+                    pl.col("predicted_over_observed").min().alias("low"),
+                    pl.col("predicted_over_observed").max().alias("high"),
+                    pl.len().alias("n")))
+    _by_tau = (ncldv_qd_halt.group_by("tau")
+               .agg(pl.col("variations_at_halt").is_not_null().sum()
+                    .alias("Surveys that halt"),
+                    pl.col("variations_at_halt").median()
+                    .alias("Median variations at the halt"))
+               .sort("tau", descending=True)
+               .rename({"tau": "τ"}))
+    mo.vstack([
+        mo.md(f"""
+    **Figure 9.** A halt on the QD-score, on the {len(_surveys)} NCLDV surveys.
+    The QD-score $Q$ is the sum over the filled niches of each elite's
+    log-likelihood above the lowest elite the survey has held. Between two stored
+    archives, $\\beta = \\log_2[Q(v)/Q(v_0)]/\\log_2(v/v_0)$, so each doubling of
+    effort multiplies $Q$ by $2^\\beta$. A survey halts at the first archive where
+    $\\beta \\le \\tau$, here $\\tau$ = {_tau}, counting only archives at least
+    {_guard:.0f} doublings past its first. Marker shapes show the share of
+    topological moves in the move mix.
+
+    (a) $Q$ against variations, on doubling axes, so the slope of a curve is
+    $\\beta$; markers show the halts. (b) $\\beta$ at each stored archive; a
+    survey halts where its curve first reaches the line. (c) Three standard
+    accumulation functions (Soberón and Llorente 1993) fitted to each survey's
+    archives up to its halt, each predicting the survey's last archive, which was
+    not used in the fit; a point on the line is a correct prediction.
+    (d) Variations at the halt for each value of $\\tau$, one point per survey;
+    an open point is a survey whose record ended before it halted, drawn at the
+    end of its record, so it halts later than shown.
+
+    {_halted.height} of {_main.height} surveys halt within their records at
+    $\\tau$ = {_tau}. Predicted over observed $Q$ at the last archive, median and
+    range: {"; ".join(f"{_r['model']} {_r['median']:.2f} ({_r['low']:.2f} to {_r['high']:.2f}, {_r['n']} surveys)" for _r in _spread.sort("model").iter_rows(named=True))}.
+    """),
+        _fig,
+        mo.accordion({"Halts for each τ": _by_tau,
+                      "Predictive check, every survey and model": ncldv_qd_checks,
+                      "Every survey and τ": ncldv_qd_halt}),
+    ])
+    return
+
+
+@app.cell
 def primase_founders(mo, ncldv_projects, pl, segment_runs):
     # Test of the founder-lineage account of the lower primase outcomes.  A split
     # is distinctive for a survey when it is in a majority of that survey's elites
