@@ -85,7 +85,7 @@ def mix_table_view(mix_table, synthetic_curves):
 @app.cell(hide_code=True)
 def protocol(halt_params, mo, synthetic_projects):
     _p = halt_params(synthetic_projects)
-    _window = _p["gate_window"]
+    _window = _p.rate_window
     mo.md(rf"""
     ## Survey protocol
 
@@ -107,21 +107,22 @@ def protocol(halt_params, mo, synthetic_projects):
     parent. Left to the engine, the cadence of a survey run in segments would
     follow the budget of its first segment. Every survey here therefore pins the
     walker count and the cadence, the same for every gene, mix and segment:
-    {_p["n_walkers"]} walkers, one move per walker per pass, and a checkpoint
-    every {_p["checkpoint_every"]} variations ({_p["checkpoint_every"] // _p["n_walkers"]}
+    {_p.n_walkers} walkers, one move per walker per pass, and a checkpoint
+    every {_p.checkpoint_every} variations ({_p.checkpoint_every // _p.n_walkers}
     passes).
 
-    **Halt rule.** A survey halts when two rates, each taken over the last
+    **Halt rule.** These surveys ran under the rate rule. A survey halts when
+    two rates, each taken over the last
     {_window} checkpoints, are both at or below a threshold.
 
     - The **growth rate** is the number of new niches filled in the window,
       divided by {_window} times the number of niches filled. It reads how fast the
       archive is still growing, relative to its size. Threshold
-      {_p["coverage_eps"]:g}.
+      {_p.rate_coverage_eps:g}.
     - The **refinement rate** is the log-likelihood the elites gained in the
       window, divided by {_window} times the number of niches filled times the
       range of elite log-likelihoods. It reads how fast existing elites are still
-      improving, relative to their spread. Threshold {_p["precision_eps"]:g}.
+      improving, relative to their spread. Threshold {_p.rate_precision_eps:g}.
 
     Neither rate exists until a survey has made {_window} checkpoints. The
     thresholds are a fraction of a percent of the early rates, too small to draw
@@ -265,7 +266,7 @@ def synthetic_limits(
     _summary = replicate_summary(synthetic_curves)
     _rates = synthetic_curves.filter(pl.col("coverage_rate").is_not_nan())
     _zeros = (_rates["coverage_rate"] == 0).sum()
-    _window = halt_params(synthetic_projects)["gate_window"]
+    _window = halt_params(synthetic_projects).rate_window
     mo.md(f"""
     **What these runs show, and what they do not.** They show that the protocol
     behaves as described: each segment restarts exactly where the one before it
@@ -832,8 +833,8 @@ def analysis_functions():
     from matplotlib.lines import Line2D
     from matplotlib.ticker import (FuncFormatter, MaxNLocator,
                                    MultipleLocator)
-    from contourpy import contour_generator
-    from scipy.ndimage import binary_fill_holes
+    from hifuku.analysis import explored_edge
+    from hifuku.params import ArchiveParams
     from hifuku.replay import replay_record
     from hifuku.survey_io import Survey
     from hifuku.utils import barycentric_to_cartesian
@@ -1077,31 +1078,6 @@ def analysis_functions():
                                              _r["topological"], _r["seed"]))
 
 
-    def _extent_lines(archive):
-        """The edge of the filled niches, as Cartesian lines on the chart.
-
-        The niches form a grid in barycentric coordinates.  Holes inside the
-        filled region are filled first, so the lines trace its outer edge, and a
-        separate island of filled niches gets a line of its own.  The contour of
-        the occupancy grid at one half runs along the cell edges between filled
-        and empty niches.
-        """
-        _keys = np.array(list(archive.elites))
-        _lo, _hi = _keys.min(axis=0) - 1, _keys.max(axis=0) + 1
-        _occupied = np.zeros((_hi[1] - _lo[1] + 1, _hi[0] - _lo[0] + 1))
-        _occupied[_keys[:, 1] - _lo[1], _keys[:, 0] - _lo[0]] = 1.0
-        _occupied = binary_fill_holes(_occupied).astype(float)
-        _i, _j = np.meshgrid(np.arange(_lo[0], _hi[0] + 1),
-                             np.arange(_lo[1], _hi[1] + 1))
-        _lines = []
-        for _line in contour_generator(_i, _j, _occupied).lines(0.5):
-            _lam1 = archive.origin + (_line[:, 0] + 0.5) * archive.cell
-            _lam2 = archive.origin + (_line[:, 1] + 0.5) * archive.cell
-            _lines.append(barycentric_to_cartesian(_lam1, _lam2,
-                                                   archive.anchors))
-        return _lines
-
-
     def plot_extent(projects):
         """The explored region of every replicate survey, one panel per gene.
 
@@ -1129,7 +1105,7 @@ def analysis_functions():
                 if _r["gene"] != _gene:
                     continue
                 _a, _c = _r["archive"], _color[_r["topological"]]
-                for _x, _y in _extent_lines(_a):
+                for _x, _y in explored_edge(_a, _a.anchors):
                     _ax.plot(_x, _y, color=_c, lw=0.9, alpha=0.8)
                 _best = max(_a.elites, key=lambda _k: _a.elites[_k].logL)
                 _bx, _by = barycentric_to_cartesian(*_a.niche_center(_best),
@@ -1219,8 +1195,13 @@ def analysis_functions():
 
 
     def halt_params(projects):
-        """The parameters of the first survey, which carry the halt rule."""
-        return next(iter(projects.values())).runs[0].surveys[0].params
+        """The parameters of the first survey, which carry the halt rule.
+
+        The stored parameters are read under the record's own schema, so the
+        names are the current ones for every file.
+        """
+        _record = next(iter(projects.values())).runs[0].surveys[0]
+        return ArchiveParams.from_record(_record.params, _record.schema_version)
 
 
     def run_commits(runs):

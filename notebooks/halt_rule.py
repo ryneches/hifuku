@@ -1,7 +1,7 @@
 import marimo
 
 __generated_with = "0.25.2"
-app = marimo.App()
+app = marimo.App(width="medium")
 
 
 @app.cell
@@ -34,8 +34,8 @@ def analysis_functions():
     from matplotlib.lines import Line2D
     from matplotlib.ticker import (FuncFormatter, MaxNLocator,
                                    MultipleLocator)
-    from contourpy import contour_generator
-    from scipy.ndimage import binary_fill_holes
+    from hifuku.analysis import explored_edge
+    from hifuku.params import ArchiveParams
     from hifuku.replay import replay_record
     from hifuku.survey_io import Survey
     from hifuku.utils import barycentric_to_cartesian
@@ -279,31 +279,6 @@ def analysis_functions():
                                              _r["topological"], _r["seed"]))
 
 
-    def _extent_lines(archive):
-        """The edge of the filled niches, as Cartesian lines on the chart.
-
-        The niches form a grid in barycentric coordinates.  Holes inside the
-        filled region are filled first, so the lines trace its outer edge, and a
-        separate island of filled niches gets a line of its own.  The contour of
-        the occupancy grid at one half runs along the cell edges between filled
-        and empty niches.
-        """
-        _keys = np.array(list(archive.elites))
-        _lo, _hi = _keys.min(axis=0) - 1, _keys.max(axis=0) + 1
-        _occupied = np.zeros((_hi[1] - _lo[1] + 1, _hi[0] - _lo[0] + 1))
-        _occupied[_keys[:, 1] - _lo[1], _keys[:, 0] - _lo[0]] = 1.0
-        _occupied = binary_fill_holes(_occupied).astype(float)
-        _i, _j = np.meshgrid(np.arange(_lo[0], _hi[0] + 1),
-                             np.arange(_lo[1], _hi[1] + 1))
-        _lines = []
-        for _line in contour_generator(_i, _j, _occupied).lines(0.5):
-            _lam1 = archive.origin + (_line[:, 0] + 0.5) * archive.cell
-            _lam2 = archive.origin + (_line[:, 1] + 0.5) * archive.cell
-            _lines.append(barycentric_to_cartesian(_lam1, _lam2,
-                                                   archive.anchors))
-        return _lines
-
-
     def plot_extent(projects):
         """The explored region of every replicate survey, one panel per gene.
 
@@ -331,7 +306,7 @@ def analysis_functions():
                 if _r["gene"] != _gene:
                     continue
                 _a, _c = _r["archive"], _color[_r["topological"]]
-                for _x, _y in _extent_lines(_a):
+                for _x, _y in explored_edge(_a, _a.anchors):
                     _ax.plot(_x, _y, color=_c, lw=0.9, alpha=0.8)
                 _best = max(_a.elites, key=lambda _k: _a.elites[_k].logL)
                 _bx, _by = barycentric_to_cartesian(*_a.niche_center(_best),
@@ -421,8 +396,13 @@ def analysis_functions():
 
 
     def halt_params(projects):
-        """The parameters of the first survey, which carry the halt rule."""
-        return next(iter(projects.values())).runs[0].surveys[0].params
+        """The parameters of the first survey, which carry the halt rule.
+
+        The stored parameters are read under the record's own schema, so the
+        names are the current ones for every file.
+        """
+        _record = next(iter(projects.values())).runs[0].surveys[0]
+        return ArchiveParams.from_record(_record.params, _record.schema_version)
 
 
     def run_commits(runs):
@@ -540,6 +520,7 @@ def analysis_functions():
 
 
     return (
+        ArchiveParams,
         Line2D,
         alignment_width,
         barycentric_to_cartesian,
@@ -557,6 +538,7 @@ def analysis_functions():
 
 @app.cell(hide_code=True)
 def halt_rule_functions(
+    ArchiveParams,
     continuation_run,
     np,
     pl,
@@ -843,8 +825,7 @@ def halt_rule_functions(
         them.
 
         ``weights``, one per quantile level, scale the shift between two curves
-        position by position, in both the band and the gain ratio.  See
-        :data:`hifuku.constants.HALT_REPLAY_QUANTILE_WEIGHTS`.  The margin and the
+        position by position, in both the band and the gain ratio.  The margin and the
         choice of the half and quarter checkpoints do not depend on them.
         """
         weights = _checked_weights(weights)
@@ -992,7 +973,7 @@ def halt_rule_functions(
         every decision.  A survey had settled at a checkpoint at v when its curve
         near 4v lies within the band (eps0 times the margin, alpha0) of its
         curve at v.  ``weights``, one per quantile level, weight the hypsometric
-        rule as :func:`hifuku.halt.evaluate` describes.  They never weight the
+        rule as :func:`evaluate` describes.  They never weight the
         yardstick.
 
         The result has one row per survey, form, setting and yardstick.  The
@@ -1028,9 +1009,10 @@ def halt_rule_functions(
                 raise ValueError(f"{_file}: the continuation does not hold one "
                                  f"checkpoint at the halt")
             _h = int(_at[0])
-            _p = _record.params
-            _rates = np.array([bool(survey_converged(_c, _r, _p["coverage_eps"],
-                                                     _p["precision_eps"]))
+            _p = ArchiveParams.from_record(_record.params,
+                                            _record.schema_version)
+            _rates = np.array([bool(survey_converged(_c, _r, _p.rate_coverage_eps,
+                                                     _p.rate_precision_eps))
                                for _c, _r in _history[:, 3:5]])
             if int(np.flatnonzero(_rates)[0]) != _h:
                 raise ValueError(f"{_file}: the rate rule is first met at a "
@@ -1051,7 +1033,7 @@ def halt_rule_functions(
                             / np.sqrt(_land[_i, 2]))}
 
             _survey = {"file": _file, "gene": _record.gene, "seed": _record.seed,
-                       "topological": round(_p["p_move_spr"] + _p["p_move_nni"], 3),
+                       "topological": round(_p.p_move_spr + _p.p_move_nni, 3),
                        "v_h": float(_v[_h])}
 
             def _judge(_form, _setting, _halts):
@@ -1201,6 +1183,7 @@ def halt_data(
 
 @app.cell
 def halt_replay(
+    ArchiveParams,
     barycentric_to_cartesian,
     mo,
     ncldv_curves,
@@ -1245,26 +1228,26 @@ def halt_replay(
         if not _end.converged:
             continue
         _a, _b = _end.archive, _before.archive
-        _p = _end.params
+        _p = ArchiveParams.from_record(_end.params, _end.schema_version)
         _delta = _a.cell * float(np.linalg.norm(_a.anchors.P2 - _a.anchors.P1))
         _moved = float(np.linalg.norm(_centroid(_a) - _centroid(_b)))
-        _margin = _p["logl_margin_coeff"] * np.sqrt(_widths[_end.gene])
+        _margin = _p.logl_margin_coeff * np.sqrt(_widths[_end.gene])
         _best = _a.best_logL()
         _high = [_k for _k, _e in _a.elites.items()
                  if _e.logL >= _best - _margin / 2 and _k in _b.elites]
         _checkpoints = ((int(_end.snapshot.variations)
                          - int(_before.snapshot.variations))
-                        / _p["checkpoint_every"])
+                        / _p.checkpoint_every)
         _gain = sum(_a.elites[_k].logL - _b.elites[_k].logL for _k in _high)
         _rate = _gain / (len(_high) * _margin * _checkpoints)
         _rows.append({
             "gene": _end.gene,
-            "topological": round(_p["p_move_spr"] + _p["p_move_nni"], 3),
+            "topological": round(_p.p_move_spr + _p.p_move_nni, 3),
             "seed": _end.seed, "best_logL": _best,
             "moved": _moved, "delta": _delta,
             "location_continue": bool(_moved > _delta),
             "summit_rate": float(_rate),
-            "summit_continue": bool(_rate > _p["precision_eps"])})
+            "summit_continue": bool(_rate > _p.rate_precision_eps)})
     _replay = pl.DataFrame(_rows)
     _primase_order = (replicate_summary(ncldv_curves)
                       .filter(pl.col("gene") == "primase")
@@ -1808,6 +1791,7 @@ def ncldv_halt_test(
 
 @app.cell
 def ncldv_weight_sweep(
+    ArchiveParams,
     HALT_YARDSTICKS,
     continuation_run,
     first_halt,
@@ -1837,11 +1821,12 @@ def ncldv_weight_sweep(
         if _run is None:
             continue
         _record = _run.surveys[0]
-        _v, _land, _p = _record.history[:, 0], _record.landscape, _record.params
+        _v, _land, _p = _record.history[:, 0], _record.landscape, ArchiveParams.from_record(
+            _record.params, _record.schema_version)
         _h = int(np.flatnonzero(
             _v == segment_runs(_project)[-1].surveys[0].snapshot.variations)[0])
-        _rates = np.array([bool(survey_converged(_c, _r, _p["coverage_eps"],
-                                                 _p["precision_eps"]))
+        _rates = np.array([bool(survey_converged(_c, _r, _p.rate_coverage_eps,
+                                                 _p.rate_precision_eps))
                            for _c, _r in _record.history[:, 3:5]])
         _margin = float(_land[_h, 1] - _land[_h, 0])
         _later = int(np.argmin(np.abs(_v - 4 * _v[_h])))
@@ -1935,6 +1920,7 @@ def ncldv_weight_sweep(
 
 @app.cell
 def ncldv_hypsometric_evolution(
+    ArchiveParams,
     LANDSCAPE_QUANTILES,
     continuation_run,
     first_halt,
@@ -1973,9 +1959,9 @@ def ncldv_hypsometric_evolution(
         _hyp = None
         if _continued is not None:
             _rec = _continued.surveys[0]
-            _p = _rec.params
-            _rates = np.array([bool(survey_converged(_a, _b, _p["coverage_eps"],
-                                                     _p["precision_eps"]))
+            _p = ArchiveParams.from_record(_rec.params, _rec.schema_version)
+            _rates = np.array([bool(survey_converged(_a, _b, _p.rate_coverage_eps,
+                                                     _p.rate_precision_eps))
                                for _a, _b in _rec.history[:, 3:5]])
             _f = first_halt(_rec, _hypsometric_setting, None, _rates)
             if _f is not None:
