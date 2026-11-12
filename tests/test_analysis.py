@@ -64,3 +64,59 @@ def test_explored_edge_traces_a_square_and_fills_its_hole():
     assert np.isclose(x[0], x[-1]) and np.isclose(y[0], y[-1])
     # The empty middle niche is filled, so no line passes near it.
     assert np.hypot(x - 0.15, y - 0.15).min() > 0.1
+
+
+def _run(run_id, parent, qd=None, history=None, elites=None, variations=0):
+    rec = SimpleNamespace(
+        parent=parent, qd=qd, history=history,
+        snapshot=SimpleNamespace(variations=variations),
+        archive=SimpleNamespace(elites={
+            k: SimpleNamespace(logL=v) for k, v in (elites or {}).items()}))
+    return SimpleNamespace(run_id=run_id, surveys=[rec], label=run_id)
+
+
+def _survey(*runs):
+    return SimpleNamespace(
+        runs=list(runs),
+        run_by_label=lambda label: next(r for r in runs if r.label == label))
+
+
+def test_qd_history_reads_the_rows_of_a_record_with_fewer_rows_than_history():
+    history = np.zeros((6, 5))
+    history[:, 0] = [0, 100, 200, 400, 800, 1600]
+    # The record continues a parent with no rows, so it holds four rows.
+    sums = np.array([10.0, 20.0, 40.0, 80.0])
+    counts = np.array([2.0, 3.0, 4.0, 5.0])
+    minima = np.array([-3.0, -3.0, -3.0, -2.0])
+    qd = np.column_stack([sums, counts, minima])
+    survey = _survey(_run("a", "ab initio", qd=qd, history=history))
+    v, q, beta = analysis.qd_history(survey)
+    assert np.array_equal(v, [200, 400, 800, 1600])
+    assert np.allclose(q, sums - counts * -2.0)
+    # The guard is two doublings past the first positive variation count.
+    assert np.all(np.isnan(beta[:2])) and np.all(np.isfinite(beta[2:]))
+
+
+def test_qd_history_treats_an_empty_qd_array_as_absent():
+    elites = {(0, 0): -1.0, (0, 1): -3.0}
+    survey = _survey(_run("a", "ab initio", qd=np.zeros((0, 3)),
+                          history=np.zeros((0, 5)), elites=elites,
+                          variations=1000))
+    v, q, beta = analysis.qd_history(survey)
+    assert list(v) == [1000.0] and list(q) == [2.0]
+    assert np.isnan(beta[0])
+
+
+def test_run_chain_starts_at_the_earliest_run_present_when_a_parent_is_missing():
+    survey = _survey(_run("b", "gone"), _run("c", "b"))
+    assert [r.run_id for r in analysis.run_chain(survey)] == ["b", "c"]
+
+
+def test_run_chain_stops_on_a_cycle_given_an_explicit_label():
+    survey = _survey(_run("a", "b"), _run("b", "a"))
+    assert {r.run_id for r in analysis.run_chain(survey, "a")} == {"a", "b"}
+
+
+def test_explored_edge_of_an_empty_archive_is_an_empty_list():
+    arch = SimpleNamespace(elites={}, origin=0.0, cell=0.1)
+    assert analysis.explored_edge(arch, None) == []

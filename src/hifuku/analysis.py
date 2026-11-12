@@ -17,7 +17,7 @@ from contourpy import contour_generator
 from scipy.ndimage import binary_fill_holes
 
 from hifuku.analysis2d import elevation_map
-from hifuku.halt import (fit_models, growth_exponent, qd_scores,
+from hifuku.halt import (fit_models, growth_exponent, past_guard, qd_scores,
                          variations_to_tau)
 from hifuku.survey_io import Survey
 from hifuku.utils import (barycentric_to_cartesian, cartesian_to_barycentric,
@@ -58,7 +58,8 @@ def run_chain(survey, label=None) -> list:
 
     ``label`` names the last run of the chain.  By default the chain ends at
     the run that no other run continues.  A file that holds several chains
-    needs ``label``.
+    needs ``label``.  When the parent of a run is not in the file, the chain
+    starts at the earliest run that is present.
     """
     by_id = {run.run_id: run for run in survey.runs}
     children = {run.surveys[0].parent for run in survey.runs}
@@ -72,8 +73,11 @@ def run_chain(survey, label=None) -> list:
     else:
         end = survey.run_by_label(label)
     chain = [end]
-    while chain[-1].surveys[0].parent in by_id:
+    seen = {end.run_id}
+    while (chain[-1].surveys[0].parent in by_id
+           and chain[-1].surveys[0].parent not in seen):
         chain.append(by_id[chain[-1].surveys[0].parent])
+        seen.add(chain[-1].run_id)
     return chain[::-1]
 
 
@@ -82,12 +86,15 @@ def qd_history(survey, label=None):
 
     The values come from the per-checkpoint ``(S, N, m)`` rows where the last
     run holds them.  Otherwise they come from the archive stored at the end
-    of each run.  The offset is the lowest elite at the last row.  The growth
-    exponent is NaN where it is undecided.
+    of each run.  A ``qd`` array with no rows counts as absent.  The rows
+    cover the checkpoints of the last run only, and the variations are the
+    matching last rows of its history.  The offset is the lowest elite at the
+    last row.  The growth exponent is NaN where it is undecided and at every
+    checkpoint before the guard of :func:`hifuku.halt.past_guard`.
     """
     chain = run_chain(survey, label)
     last = chain[-1].surveys[0]
-    if getattr(last, "qd", None) is not None:
+    if getattr(last, "qd", None) is not None and len(last.qd) > 0:
         rows = np.asarray(last.qd, float)
         v = np.asarray(last.history, float)[-len(rows):, 0]
         q = qd_scores(rows[:, 0], rows[:, 1], rows[-1, 2])
@@ -99,7 +106,8 @@ def qd_history(survey, label=None):
         offset = min(float(l.min()) for _v, l in ends)
         v = np.array([x for x, _l in ends])
         q = np.array([float(np.sum(l - offset)) for _x, l in ends])
-    beta = [growth_exponent(v, q, i) for i in range(len(v))]
+    beta = [growth_exponent(v, q, i) if past_guard(v, i) else None
+            for i in range(len(v))]
     return v, q, np.array([np.nan if b is None else b for b in beta], float)
 
 
@@ -117,8 +125,11 @@ def explored_edge(archive, anchors) -> list:
     the occupancy grid at one half runs along the cell edges between filled
     and empty niches.  ``anchors`` fixes the Cartesian coordinates.
 
-    Returns a list of ``(x, y)`` array pairs, one per line.
+    Returns a list of ``(x, y)`` array pairs, one per line.  An archive with
+    no elites gives an empty list.
     """
+    if not archive.elites:
+        return []
     keys = np.array(list(archive.elites))
     lo, hi = keys.min(axis=0) - 1, keys.max(axis=0) + 1
     occupied = np.zeros((hi[1] - lo[1] + 1, hi[0] - lo[0] + 1))

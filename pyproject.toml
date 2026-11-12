@@ -26,6 +26,7 @@ classifiers = [
 dependencies = [
     "numpy",
     "scipy",
+    "contourpy",
     "dendropy",
     "numba",
     "h5py",
