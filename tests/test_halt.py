@@ -79,3 +79,21 @@ def test_the_budget_message_survives_undecided_beta_and_failed_fits():
     v = np.array([0.0, 100.0]); q = np.array([1.0, 1.0])
     msg = budget_message(v, q, None, 0.25)
     assert "not been measured" in msg
+
+
+@pytest.mark.parametrize("model,params", [
+    ("Clench (Michaelis-Menten)", (1.0, 1.0)),
+    ("negative exponential", (1.0, 1.0)),
+    ("logarithmic", (1.0, 1.0))])
+@pytest.mark.parametrize("tau", [0.05, 0.1, 0.2, 0.25, 0.3, 0.4, 0.5, 0.6,
+                                 0.8])
+def test_the_projection_exists_and_hits_tau_across_the_range(
+        model, params, tau):
+    from hifuku.halt import MODELS
+    v_tau = variations_to_tau(model, params, tau)
+    assert v_tau is not None and math.isfinite(v_tau)
+    f = MODELS[model]
+    eps = 1e-6
+    beta = (math.log(f(v_tau * (1 + eps), *params)) - math.log(
+        f(v_tau, *params))) / math.log(1 + eps)
+    assert beta == pytest.approx(tau, rel=1e-3)

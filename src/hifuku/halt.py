@@ -139,9 +139,12 @@ def variations_to_tau(model: str, params, tau: float) -> float | None:
         x = brentq(lambda s: s / math.expm1(s) - tau, 1e-12, 700.0)
         return x / b
     if model == "logarithmic":
-        u = brentq(lambda s: s / ((1.0 + s) * math.log1p(s)) - tau,
-                   1e-12, 1e300, maxiter=1000)
-        return u / (b * a)
+        # Solve in w = ln(u): the root spans many orders of magnitude.  At
+        # w = 690 the growth exponent is far below any tau in (0, 1).
+        w = brentq(lambda w: math.exp(w) / ((1.0 + math.exp(w))
+                                            * math.log1p(math.exp(w))) - tau,
+                   -27.0, 690.0)
+        return math.exp(w) / (b * a)
     return None
 
 
