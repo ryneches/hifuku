@@ -383,31 +383,6 @@ LANDSCAPE_PEAK_GRID_CELLS: int = 2**24
 # per peak.
 LANDSCAPE_WIDTH: int = 4 + LANDSCAPE_QUANTILES + 3 * LANDSCAPE_PEAKS
 
-# ---- Halt replay (offline evaluation) ----
-# The settings grid an offline replay of recorded landscapes evaluates by
-# default, read by ``hifuku halt-replay``.  This is not a halt the survey
-# applies: the halt rule the survey runs, and its defaults, are unchanged.
-HALT_REPLAY_EPS_SHARES: tuple = (0.05, 0.1, 0.2)
-HALT_REPLAY_ALPHAS: tuple = (0.03, 0.1, 0.2)
-HALT_REPLAY_RATIOS: tuple = (0.5, 0.75, 1.0)
-# How much each part of the hypsometric curve counts when the hypsometric rule
-# asks whether the curve has stopped changing.  One weight per stored quantile
-# level, lowest level first: the first weight belongs to the elites nearest
-# the gate floor, the last to the best tree.  Each elite takes the weight
-# interpolated linearly at its rank, as its value is.  None gives every elite
-# the weight 1.
-#
-# A lower weight makes the rule ignore change in that part of the curve, so
-# the survey halts sooner and spends fewer variations.  The cost is a risk:
-# landscape found later in that part goes unseen.  With weight 0 at the
-# floor, a survey can halt while its archive still grows at its edge.  With a
-# lower weight at the top, it can halt while its best trees still improve.
-# The risk never reaches zero, and how much of it to accept is the user's
-# choice.  The weights apply only to the rule, never to the yardstick that
-# judges it.  Ref: strahler1952hypsometry.  Verified in
-# docs/theory/algebra/strahler1952hypsometry-weighted.py.
-HALT_REPLAY_QUANTILE_WEIGHTS: tuple | None = None
-
 # ---- Move tally ----
 # The counters kept for each move type, in column order.  Every counter is an
 # integer so that device atomics sum it exactly in any order and a replayed

@@ -321,54 +321,6 @@ def _cmd_verify(args):
     sys.exit(1 if failed else 0)
 
 
-def _cmd_halt_replay(args):
-    """Score a grid of halt settings against every record's stored landscape.
-
-    This loads the file with ``verify=False``, so it does not check seals,
-    run ids or links.  Use ``hifuku verify`` for that.  The summary counts
-    the records with no landscape (schema 11 or before) apart from the
-    records with fewer than four checkpoints.
-    """
-    import itertools
-
-    from hifuku.constants import (HALT_REPLAY_ALPHAS, HALT_REPLAY_EPS_SHARES,
-                                  HALT_REPLAY_RATIOS)
-    from hifuku.halt import evaluate
-    from hifuku.survey_io import Survey
-
-    try:
-        survey = Survey.load(args.file, verify=False)
-    except (ValueError, KeyError, OSError) as exc:
-        print(f"error: {exc}", file=sys.stderr)
-        sys.exit(1)
-
-    eps_shares = args.eps or list(HALT_REPLAY_EPS_SHARES)
-    alphas = args.alpha or list(HALT_REPLAY_ALPHAS)
-    ratios = args.ratio or list(HALT_REPLAY_RATIOS)
-    settings = list(itertools.product(eps_shares, alphas, ratios))
-
-    records = survey.records()
-    n_scored = n_no_landscape = 0
-    for run, rec in records:
-        if rec.landscape is None or len(rec.landscape) == 0:
-            n_no_landscape += 1
-            continue
-        table = evaluate(rec, settings)
-        if table.height == 0:
-            continue
-        n_scored += 1
-        n_checkpoints = table["checkpoint"].n_unique()
-        print(f"{run.label}:{rec.gene}:{rec.chart} "
-              f"({n_checkpoints} checkpoints, {len(settings)} settings)")
-        print(table)
-        print()
-    n_short = len(records) - n_scored - n_no_landscape
-    print(f"{args.file}: {len(records)} records, {n_scored} scored, "
-          f"{n_short} with fewer than four checkpoints, "
-          f"{n_no_landscape} with no landscape, "
-          f"{len(settings)} settings")
-
-
 def _cmd_merge(args):
     """Combine survey files that share a framework."""
     from hifuku.merge import duplicate_report, merge
@@ -802,30 +754,6 @@ def build_parser() -> argparse.ArgumentParser:
              "seed, and compare where it ends; RUN is a run label or id; "
              "repeatable")
     p_verify.set_defaults(func=_cmd_verify)
-
-    from hifuku.constants import (HALT_REPLAY_ALPHAS, HALT_REPLAY_EPS_SHARES,
-                                  HALT_REPLAY_RATIOS)
-    p_halt = sub.add_parser(
-        "halt-replay",
-        help="Score a grid of halt settings against every record's stored "
-             "landscape, from its own checkpoints alone. The file is read "
-             "without a check of its seals; use 'hifuku verify' for that.")
-    p_halt.add_argument("file", help="survey HDF5 written by 'hifuku survey'")
-    p_halt.add_argument(
-        "--eps", type=float, action="append", default=None, metavar="SHARE",
-        help="share of a checkpoint's margin the band may not exceed. "
-             f"Repeat for more. Default {HALT_REPLAY_EPS_SHARES}")
-    p_halt.add_argument(
-        "--alpha", type=float, action="append", default=None,
-        metavar="FRACTION",
-        help="share of the archive the band's rank shift allows to be new. "
-             f"Repeat for more. Default {HALT_REPLAY_ALPHAS}")
-    p_halt.add_argument(
-        "--ratio", type=float, action="append", default=None,
-        metavar="R_STAR",
-        help="largest allowed ratio of the latest volume gain to the one "
-             f"before it. Repeat for more. Default {HALT_REPLAY_RATIOS}")
-    p_halt.set_defaults(func=_cmd_halt_replay)
 
     return parser
 
