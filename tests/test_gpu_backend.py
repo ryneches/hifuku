@@ -6,10 +6,12 @@ failure modes only a device can reach.
 
 Two claims carry most of the weight.
 
-``rate_window`` controls the halt on this engine, so a user who tunes it sees
-the halt move.  Both engines then halt on one rule, the trailing window of
-``rate_window`` checkpoints, which is what gives ``rate_window``,
-``rate_coverage_eps`` and ``rate_precision_eps`` one meaning on either engine.
+``rate_window`` controls the rate halt on this engine, so a user who tunes it
+sees the halt move.  The driver applies both halt rules, the trailing window of
+``rate_window`` checkpoints and the growth of the QD-score.  Each engine records
+the rows that each rule reads.  This gives ``rate_window``,
+``rate_coverage_eps``, ``rate_precision_eps`` and ``qd_tau`` one meaning on
+either engine.
 
 The other is that nothing in the submit path synchronizes the device.  The core
 suite asks whether the backend calls its own ``sync``; only here can the

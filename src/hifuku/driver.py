@@ -299,14 +299,19 @@ def _qd_decision(history, qd_rows, tau):
 
     The rows match the last ``len(qd_rows)`` history rows, which give their
     variation counts.  Return ``(halts, beta, variations, qd)``.  ``beta`` is
-    None before the guard and while the growth exponent is undecided.
-    ``qd`` holds the QD-score of each row under the offset of the last row.
+    None before the guard, while the growth exponent is undecided, and while
+    the last row counts no elites.  ``qd`` holds the QD-score of each row
+    under the offset of the last row.
     """
     variations = np.asarray([row[0] for row in history[-len(qd_rows):]],
                             dtype=np.float64)
     sums, counts, minima = (np.asarray(c, dtype=np.float64)
                             for c in zip(*qd_rows))
     i = len(qd_rows) - 1
+    # An archive with no elites has m = inf, so its QD-score is NaN.  The
+    # rule stays undecided until the archive holds an elite.
+    if counts[i] == 0.0:
+        return False, None, variations, np.full(len(qd_rows), np.nan)
     qd = qd_scores(sums, counts, minima[i])
     halts = qd_halts(variations, sums, counts, minima, i, tau)
     beta = (growth_exponent(variations, qd, i)
@@ -412,9 +417,9 @@ def run_survey(backend, ctx, params, *, monitor=None, task=None,
         a similar one.
 
         ``n_iters`` is the budget for this call, not a total: resuming with a
-        budget of a million makes a million more variations.  The history and
-        the halt window continue across the break, so a resumed run reports one
-        survey rather than two.
+        budget of a million makes a million more variations.  The history, the
+        halt window and the QD-score rows continue across the break, so a
+        resumed run reports one survey rather than two.
 
         On both engines a resumed survey reaches the elites that an unbroken
         survey of the same total length reaches.  This is true for a snapshot

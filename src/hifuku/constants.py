@@ -173,8 +173,8 @@ ARCHIVE_N_ITERS: int = 60000
 # Variations per convergence batch (CPU survey).
 ARCHIVE_BATCH: int = 500
 # The halt rule a survey runs when the caller names none.  The QD-score rule
-# halts when a doubling of effort multiplies the archive's QD-score by less
-# than 2**HALT_QD_TAU; see hifuku.halt.  The rate rule stays available.
+# halts when a doubling of effort multiplies the archive's QD-score by
+# 2**HALT_QD_TAU or less; see hifuku.halt.  The rate rule stays available.
 HALT_RULE_DEFAULT: str = "qd_score"
 # Growth exponent at which a survey halts under the QD-score rule.  On the
 # NCLDV surveys it reproduces the precision of the rate rule's halts, which

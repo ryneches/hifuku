@@ -185,6 +185,10 @@ def _merge(cls, layers) -> dict:
     merged: dict[str, Any] = {}
     for layer in layers:
         for key, value in layer.items():
+            if key not in known and key in _LEGACY_NAMES:
+                raise ValueError(
+                    f"unknown {cls.__name__} field {key!r}: {key} is "
+                    f"{_LEGACY_NAMES[key]}")
             if key not in known:
                 raise ValueError(
                     f"unknown {cls.__name__} field {key!r}; "
@@ -273,7 +277,7 @@ class ArchiveParams:
         The rule that decides when a survey halts: ``"qd_score"`` or
         ``"rate"``.  The default is ``"qd_score"``.  The QD-score rule halts
         when a doubling of effort multiplies the QD-score of the archive by
-        less than ``2**qd_tau``.  The rate rule halts when the windowed
+        ``2**qd_tau`` or less.  The rate rule halts when the windowed
         coverage and precision rates both fall to their thresholds.  A
         parameter of the rule not in use must keep its default.
     qd_tau : float

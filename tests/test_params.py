@@ -62,6 +62,15 @@ def test_a_flag_layer_overrides_a_plan_layer():
     assert p.n_walkers == 1
 
 
+@pytest.mark.parametrize("legacy,current", [
+    ("gate_window", "rate_window"),
+    ("coverage_eps", "rate_coverage_eps"),
+    ("precision_eps", "rate_precision_eps")])
+def test_resolve_names_the_current_field_of_a_legacy_name(legacy, current):
+    with pytest.raises(ValueError, match=f"{legacy} is {current}"):
+        ArchiveParams.resolve({legacy: 5})
+
+
 def test_resolve_ignores_an_unset_value_in_a_layer():
     """A command-line layer holds UNSET for each flag the user did not give."""
     p = ArchiveParams.resolve({"n_iters": 1000}, {"n_iters": UNSET})

@@ -1152,10 +1152,12 @@ def run_archive_gpu(
     from the anchors and the start trees.
 
     This function builds a :class:`~hifuku.gpu_backend.CudaBackend` and gives it
-    to :func:`~hifuku.driver.run_survey`.  The loop and the halt rule are in the
-    driver, which the CPU survey also uses, so both engines halt on the trailing
-    window of ``rate_window`` checkpoints and the CPU survey serves as the parity
-    oracle for this one.
+    to :func:`~hifuku.driver.run_survey`.  The loop and the halt rules are in
+    the driver, which the CPU survey also uses.  The engine records the rows
+    that each rule reads: the rate rows for the trailing window of
+    ``rate_window`` checkpoints, and the ``(S, N, m)`` rows for the QD-score
+    rule.  Thus each rule has one meaning on both engines, and the CPU survey
+    serves as the parity oracle for this one.
 
     The returned ``EliteArchive`` and history match the CPU survey's shape.
 

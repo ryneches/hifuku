@@ -36,6 +36,7 @@ import json
 import numpy as np
 
 from hifuku.constants import DIGEST_SCHEME
+from hifuku.params import _LEGACY_NAMES
 
 
 def canonical_digest(*parts: bytes) -> str:
@@ -136,13 +137,6 @@ def framework_digest(*, taxa, alignments, charts, model, metric_w) -> str:
 AB_INITIO = "ab initio"
 
 
-#: The current name of each field a schema-12 record digested under an
-#: earlier name.  A record hashes its own names with the values it holds.
-_CURRENT = {"coverage_eps": "rate_coverage_eps",
-            "precision_eps": "rate_precision_eps",
-            "gate_window": "rate_window"}
-
-
 def task_digest(*, framework_digest: str, anchors, gene, model, metric_w,
                 params, digested, parent: str = AB_INITIO,
                 parent_seal: str = "") -> str:
@@ -197,7 +191,9 @@ def task_digest(*, framework_digest: str, anchors, gene, model, metric_w,
         "gene": [gene[0], gene[1]],
         "model": model,
         "w": float(metric_w),
-        "params": {name: getattr(params, _CURRENT.get(name, name))
+        # A schema-12 record digested some fields under an earlier name.
+        # It hashes its own names with the values it holds.
+        "params": {name: getattr(params, _LEGACY_NAMES.get(name, name))
                    for name in digested},
     }
     # Left out when there is no parent, so that an ab initio task keeps the

@@ -865,6 +865,18 @@ def test_a_child_of_a_record_without_qd_rows_decides_on_its_own_rows(fake_survey
     assert child.qd.shape[0] == len(child.history) - 4
 
 
+def test_an_archive_with_no_elites_leaves_the_qd_rule_undecided():
+    import math
+    from hifuku.driver import _qd_decision, _qd_row
+    rows = [_qd_row(np.array([]), [])]
+    for _ in range(5):
+        rows.append(_qd_row(np.array([]), rows))
+    assert rows[-1] == (0.0, 0.0, math.inf)
+    history = [(100 * 2 ** k, 0, 0.0, 0.0, 0.0) for k in range(6)]
+    halts, beta, _, _ = _qd_decision(history, rows, 0.25)
+    assert halts is False and beta is None
+
+
 def test_the_snapshot_carries_the_qd_rows(fake_survey):
     result = fake_survey(halt_rule="qd_score")
     assert np.array_equal(result.snapshot.qd, result.qd)
