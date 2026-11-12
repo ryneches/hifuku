@@ -9,6 +9,8 @@ describe only what is current.
 
 ## [Unreleased]
 
+## [0.23.0] - 2026-11-12
+
 ### Added
 - A survey halts on the growth of its QD-score by default. At each checkpoint the
   driver records the sum `S`, the count `N` and the running minimum `m` of the elite
