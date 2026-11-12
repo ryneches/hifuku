@@ -40,7 +40,7 @@ from hifuku.framework import (
 #: The version :meth:`Survey.save` writes.  Versions 2 to 5 held one run under a
 #: chart and had no way to say which framework it belonged to, so a file written
 #: under them cannot be read as a framework and a set of runs.
-_SCHEMA_VERSION = 13
+_SCHEMA_VERSION = 14
 
 #: The versions :meth:`Survey.load` reads.  A record of version 12 or earlier
 #: names no halt rule and stores the rate-rule parameters as ``coverage_eps``,
@@ -48,7 +48,9 @@ _SCHEMA_VERSION = 13
 #: rule, and its task digest hashes the names it stores.  See
 #: :meth:`hifuku.params.ArchiveParams.from_record`.  A record of version 12
 #: or earlier holds no QD-score rows, and its state digest does not cover
-#: them.
+#: them.  A device record of version 13 or earlier was binned against the
+#: lower edge of its niche allocation, and replays only under
+#: :attr:`hifuku.params.GpuParams.legacy_binning`.
 #:
 #: Each version before 12 is version 12 without some of what a later one
 #: records: 11 lacks the landscape, the move
@@ -69,7 +71,7 @@ _SCHEMA_VERSION = 13
 #: Each record states its own version as well, because appending a run stamps
 #: the file with the current version and leaves the older records as they
 #: were.  A record that states no version was written at version 11 or before.
-_READABLE_VERSIONS = (6, 7, 8, 9, 10, 11, 12, 13)
+_READABLE_VERSIONS = (6, 7, 8, 9, 10, 11, 12, 13, 14)
 
 #: The first version whose records hold a landscape, a move tally and the
 #: seconds of each checkpoint.  A record of this version without one of them
@@ -79,6 +81,12 @@ _TALLY_VERSION = 12
 #: The first version whose records hold the QD-score rows.  A record of this
 #: version without them is refused.  See :attr:`SurveyRecord.qd`.
 _QD_VERSION = 13
+
+#: The first version whose device records bin each niche against the origin,
+#: so that the niche of a point does not depend on the device allocation.
+#: Replay reads an earlier device record with
+#: :attr:`hifuku.params.GpuParams.legacy_binning` set.
+_ORIGIN_BINNING_VERSION = 14
 _FIELD_TYPE = "survey"
 _STR_DTYPE = h5py.string_dtype(encoding="utf-8")
 

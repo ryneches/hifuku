@@ -670,7 +670,8 @@ def chart_altitudes(triangle: AnchorTriangle) -> np.ndarray:
     return out
 
 
-def chart_window(triangle: AnchorTriangle) -> tuple[float, float]:
+def chart_window(triangle: AnchorTriangle,
+                 reach: float = 1.0) -> tuple[float, float]:
     """``(lo, hi)``: the barycentric interval the metric can reach.
 
     Both terms of the metric are bounded.  Branch lengths are non-negative, so
@@ -678,8 +679,9 @@ def chart_window(triangle: AnchorTriangle) -> tuple[float, float]:
     ``1 - B / sqrt(A C)``.  The Robinson-Foulds count is at most ``2(m - 3)``,
     which is what the topology term divides by, so that term is at most 1.  The
     squared distance is a weighted mean of the two, so no two trees are further
-    apart than 1, whatever the weight ``w`` and the taxon count.  The window is
-    taken with the reach ``R = sqrt(2 - w)``, which contains that bound.
+    apart than ``R = 1``, whatever the weight ``w`` and the taxon count.
+    ``reach`` is that ``R``; a caller that needs the window of a wider reach
+    passes it.
 
     Every tree lies within ``R`` of all three anchors, so a barycentric
     coordinate is confined to ``[1 - R/h, R/h]``.  Its midpoint is one half
@@ -690,13 +692,12 @@ def chart_window(triangle: AnchorTriangle) -> tuple[float, float]:
     Nothing outside this interval can be reached, so a grid wider than it holds
     cells no survey can occupy.
     """
-    w = float(triangle.tree_metric.w)
-    reach = math.sqrt(max(0.0, 2.0 - w))
     h = float(np.min(chart_altitudes(triangle)))
     return 1.0 - reach / h, reach / h
 
 
-def grid_extent(triangle: AnchorTriangle, origin: float = 0.0) -> float:
+def grid_extent(triangle: AnchorTriangle, origin: float = 0.0,
+                reach: float = 1.0) -> float:
     """Half-width of a grid anchored at ``origin`` that covers the whole window.
 
     The device grid runs from ``origin - extent`` to ``origin + extent``, and
@@ -704,8 +705,9 @@ def grid_extent(triangle: AnchorTriangle, origin: float = 0.0) -> float:
     further of the two ends.  Anchoring the lattice at zero rather than at the
     middle of the window puts the corner of niche ``(0, 0)`` on an anchor
     vertex, and costs the cells between the origin and the nearer end.
+    ``reach`` is passed to :func:`chart_window`.
     """
-    lo, hi = chart_window(triangle)
+    lo, hi = chart_window(triangle, reach)
     return max(abs(hi - origin), abs(origin - lo))
 
 

@@ -67,8 +67,16 @@ class TestTheDomainIsBounded:
     def test_the_window_follows_the_altitude(self, chart):
         tri, _rider, _tt = chart
         lo, hi = chart_window(tri)
+        h = float(np.min(chart_altitudes(tri)))
+        assert hi == pytest.approx(1.0 / h)
+        assert lo == pytest.approx(1.0 - 1.0 / h)
+
+    def test_a_stated_reach_widens_the_window(self, chart):
+        """Legacy replays size their allocation from the reach sqrt(2 - w)."""
+        tri, _rider, _tt = chart
         w = tri.tree_metric.w
         h = float(np.min(chart_altitudes(tri)))
+        lo, hi = chart_window(tri, math.sqrt(2.0 - w))
         assert hi == pytest.approx(math.sqrt(2.0 - w) / h)
         assert lo == pytest.approx(1.0 - math.sqrt(2.0 - w) / h)
 
