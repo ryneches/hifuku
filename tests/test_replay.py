@@ -274,7 +274,11 @@ def test_a_schema_12_record_replays_under_the_rate_rule(tmp_path):
     run = next(r for r in survey.runs if r.label.endswith("-L1"))
     record = run.surveys[0]
     assert record.schema_version == 12
-    assert replay_record(survey, run.label, record.gene).matches
+    # The first segment has two checkpoints, fewer than the rate window, so
+    # the rate rule warns that it cannot halt.
+    with pytest.warns(RuntimeWarning, match="rate_window"):
+        replayed = replay_record(survey, run.label, record.gene)
+    assert replayed.matches
 
 
 @pytest.mark.skipif(not _CUDA_OK, reason="CUDA required")
