@@ -7,7 +7,7 @@
 # segment it continues.  Each survey has a project file of its own,
 # <gene>__m<mix>-s<seed>.h5, because each segment loads and verifies the whole
 # file it is appended to, and a file shared by every survey would make that
-# cost grow with the whole run.  A run is labelled
+# cost grow with the whole run.  A run is labeled
 # <gene>__m<mix>-s<seed>-L<segment>.  Each segment is twice as long as the one
 # before, starting at FIRST_SEGMENT checkpoints, so the archives stored at
 # segment ends are evenly spaced on a logarithmic axis.  A survey stops when it
@@ -16,7 +16,7 @@
 # CONTINUE_FACTOR, a whole number above 1, continues each survey that halted
 # with one more segment, with the halt turned off, until it reaches
 # CONTINUE_FACTOR times the variations at its halt.  The continuation is
-# labelled <gene>__m<mix>-s<seed>-C<factor>, apart from the L segments.  It
+# labeled <gene>__m<mix>-s<seed>-C<factor>, apart from the L segments.  It
 # shows whether the landscape the survey reported at its halt had settled,
 # which tests a halt rule against what the survey would have found had it run
 # on.

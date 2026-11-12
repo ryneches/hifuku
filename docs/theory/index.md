@@ -7,25 +7,25 @@ reasonably-likely trees lie and how they connect, with **elevation read from the
 directly-computed alignment log-likelihood**.
 
 The map joins two fields whose vocabularies overlap in a way that can mislead.
-Phylogenetics models how sequences evolve along a tree. The search that fills the
-map is a quality-diversity algorithm, MAP-Elites, which grew out of evolutionary
-computation and therefore borrows biology's own words: it has a population, it
-applies mutation and selection, it keeps the fittest, and it speaks of genomes,
-parents, offspring, and lineages. In Hifuku these are terms for a search over
-candidate trees, not claims about the biological evolution those trees describe.
-The likelihood the search maximizes is a statistical quantity, not an organism's
-reproductive success; a "mutation" in the search is an edit to a candidate tree,
-not a modeled substitution in a sequence. The danger here is the reverse of the
-usual cross-field problem: the two fields do not use different words for the same
-idea, they use the same words for different ideas. This page keeps the biological
-meaning as the default and marks the algorithmic meaning wherever a word could be
-read both ways.
+Phylogenetics models how sequences evolve along a tree. The search that fills
+the map is a quality-diversity algorithm, MAP-Elites, which grew out of
+evolutionary computation and therefore borrows biology's own words: it has a
+population, it applies mutation and selection, it keeps the fittest, and it
+speaks of genomes, parents, offspring, and lineages. In Hifuku these are terms
+for a search over candidate trees, not claims about the biological evolution
+those trees describe. The likelihood the search maximizes is a statistical
+quantity, not an organism's reproductive success; a "mutation" in the search is
+an edit to a candidate tree, not a modeled substitution in a sequence. The
+danger here is the reverse of the usual cross-field problem: the two fields do
+not use different words for the same idea, they use the same words for
+different ideas. This page keeps the biological meaning as the default and
+marks the algorithmic meaning wherever a word could be read both ways.
 
 !!! warning "The same words, two meanings"
-    Quality-diversity search descends from evolutionary computation, so it names
-    its parts after biology. In this page the biological meaning is the default;
-    the algorithmic meaning is used only for the mechanics of the search, and the
-    table below is the key.
+    Quality-diversity search descends from evolutionary computation, so it
+    names its parts after biology. In this page the biological meaning is the
+    default; the algorithmic meaning is used only for the mechanics of the
+    search, and the table below is the key.
 
     | Word | The science (default) | The search (MAP-Elites) |
     | - | - | - |
@@ -42,11 +42,11 @@ read both ways.
 
 The rest of this page develops the design from the top down. Section 1 states
 the search stance (illumination, not optimization). Section 2 gives the survey
-algorithm that fills the map and the rule that halts it. Sections 3 and 4 define the elevation: the
-alignment log-likelihood and the substitution model it rests on. Sections 5
-through 8 build the horizontal axes: the tree metric, the three-anchor chart, the
-out-of-plane residual, and the rendered surface. Section 9 explains how many
-genes share one frame.
+algorithm that fills the map and the rule that halts it. Sections 3 and 4
+define the elevation: the alignment log-likelihood and the substitution model
+it rests on. Sections 5 through 8 build the horizontal axes: the tree metric,
+the three-anchor chart, the out-of-plane residual, and the rendered surface.
+Section 9 explains how many genes share one frame.
 
 ---
 
@@ -210,8 +210,6 @@ a range.
     - [:material-code-tags: `run_archive`][hifuku.archive.run_archive] · [:material-code-tags: `EliteArchive`][hifuku.archive.EliteArchive] · [:material-code-tags: `run_archive_gpu`][hifuku.gpu_walk.run_archive_gpu]
     - [:material-code-tags: `nni_move`][hifuku.moves.nni_move] · [:material-code-tags: `spr_move`][hifuku.moves.spr_move] · [:material-code-tags: `branch_slide_move`][hifuku.moves.branch_slide_move] · [:material-code-tags: `branch_scale_move`][hifuku.moves.branch_scale_move]
     - [:material-code-tags: `qd_halts`][hifuku.halt.qd_halts] · [:material-code-tags: `budget_message`][hifuku.halt.budget_message] · [:material-code-tags: `windowed_rates`][hifuku.driver.windowed_rates]
-    - [:material-code-tags: `run_archive`][hifuku.archive.run_archive] · [:material-code-tags: `EliteArchive`][hifuku.archive.EliteArchive] · [:material-code-tags: `run_archive_gpu`][hifuku.gpu_walk.run_archive_gpu]
-    - [:material-code-tags: `nni_move`][hifuku.moves.nni_move] · [:material-code-tags: `spr_move`][hifuku.moves.spr_move] · [:material-code-tags: `branch_slide_move`][hifuku.moves.branch_slide_move] · [:material-code-tags: `branch_scale_move`][hifuku.moves.branch_scale_move]
 
 ---
 

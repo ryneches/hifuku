@@ -100,7 +100,14 @@ the survey halts when both conditions hold:
 
 The driver tests the rule at every checkpoint, so a survey can halt at any
 checkpoint and not only at a doubling. An undecided growth exponent does not
-halt. The rule is active when `converge` is set and `force_full_run` is not.
+halt. The rule is also undecided while the archive holds no elite. The rule is
+active when `converge` is set and `force_full_run` is not.
+
+A survey that resumes a record with QD-score rows continues those rows, and
+$v_1$ is the first checkpoint of the first run that recorded rows. A survey
+that resumes a record with no QD-score rows, a record of schema 12, starts
+rows of its own. Then $v_1$ is its first checkpoint after the resume, and the
+guard counts from there.
 
 The default $\tau$ is `HALT_QD_TAU` $= 0.25$. At this value a survey halts when
 a doubling of effort adds $2^{0.25} - 1 \approx 19\%$ or less to its
@@ -121,12 +128,12 @@ The growth exponent is an estimate from two checkpoints. A stopping rule that
 reads an estimate from the data can stop on a chance low value early in the
 run, when few checkpoints exist. Every stopping rule in the sequential
 literature has a guard against this. Chow and Robbins (1965) add a term
-$n^{-1}$ to the variance estimate of their fixed-width rule, so that the
-estimate cannot be zero at a small sample size, and their Remark 2 allows a
-fixed minimum sample size in its place. Dalal and Mallows (1988) "require a
-minimal time on test" so that their rule cannot stop before its asymptotic form
-holds. The guard of the QD-score rule is a minimum run of the same kind,
-stated in doublings of effort so that it has no unit.
+$n^{-1}$ to the variance estimate of their fixed-width rule. Thus the estimate
+cannot be zero at a small sample size. Their Remark 2 allows a fixed minimum
+sample size in its place. Dalal and Mallows (1988) "require a minimal time on
+test" so that their rule cannot stop before its asymptotic form holds. The
+guard of the QD-score rule is a minimum run of the same kind. It is stated in
+doublings of effort, so it has no unit.
 
 The automatic checkpoint cadence keeps room for the guard. Under the QD-score
 rule, the driver caps the cadence at `n_iters` divided by
@@ -146,9 +153,10 @@ and Llorente (1993). Colwell and Coddington (1994) discuss the first two for
 species accumulation curves as well. The driver fits each function to the
 survey's own history of $(v, Q)$, with the offset of the last checkpoint, by
 least squares on $\ln Q$ (`scipy.optimize.curve_fit`). The fit uses only
-checkpoints with $v > 0$ and $Q > 0$, and it needs at least three of them. The
-growth exponent of each function, and the variations at which it equals
-$\tau$, are:
+checkpoints with $v > 0$ and $Q > 0$, and it needs at least three of them. Of
+these, it uses the checkpoints at or past the guard. When fewer than three
+are past the guard, it uses all of them. The growth exponent of each function,
+and the variations at which it equals $\tau$, are:
 
 | Model | $Q(v)$ | $\beta(v)$ | Variations at $\beta = \tau$ |
 | - | - | - | - |
@@ -157,8 +165,16 @@ $\tau$, are:
 | logarithmic | $\ln(1 + zav) / z$ | $u / \left((1 + u) \ln(1 + u)\right)$, $u = zav$ | solve for $u$; then $v = u/(za)$ |
 
 A model whose fit fails, or whose fitted parameters are not finite and
-positive, is left out. The warning prints each count to two significant
-figures. An example of the text, with example numbers:
+positive, is left out. A fitted model can put $\beta = \tau$ at or below the
+variations spent. Such a model already has its growth exponent at or below
+$\tau$, so it does not describe the growth of this survey. The warning names
+it in a separate clause and gives no total for it. When no model gives a total
+above the variations spent, the warning says that no fitted model can project
+the cost.
+
+The warning prints each count to two significant figures. It rounds the count
+first and then selects the unit. A count of $10^{12}$ or more is in scientific
+notation. An example of the text, with example numbers:
 
 > The QD-score is still growing (beta = 0.41 per doubling at 4.2 million
 > variations); the landscape has not settled to tau = 0.25. Projected total
@@ -173,7 +189,9 @@ QD-score, which grows when filled niches improve as well as when new niches
 fill. The functions serve here as empirical curves of three shapes, and the
 shapes differ in their tails. The negative exponential approaches its
 asymptote exponentially, the Clench function approaches its asymptote as
-$1/v$, and the logarithmic function has no asymptote. The projections answer one question: whether the task is feasible at these
+$1/v$, and the logarithmic function has no asymptote.
+
+The projections answer one question: whether the task is feasible at these
 parameters. They are not results of the survey.
 
 ## 7. Restarts and the record
@@ -181,7 +199,9 @@ parameters. They are not results of the survey.
 The rows $(S, N, m)$ of every checkpoint form an array of the survey record,
 from schema 13. The state digest seals the array, and a replay compares it. A
 resumed survey continues the array of the record it resumes, so it decides its
-halt from the same rows as an unbroken survey. The growth exponent is derived
+halt from the same rows as an unbroken survey. A record of schema 12 has no
+such array. A survey that resumes it starts an array of its own, so its first
+checkpoint and its guard count from the resume. The growth exponent is derived
 from the rows and is not stored. `hifuku.analysis.qd_history` reads the
 QD-score and the growth exponent of a survey from a file.
 
