@@ -109,6 +109,7 @@ nav:
       - Levy Flights (Viswanathan et al. 1999): theory/literature/viswanathan1999levy.md
       - MAP-Elites (Mouret & Clune 2015): theory/literature/mouret2015mapelites.md
       - Quality Diversity and the QD-score (Pugh et al. 2016): theory/literature/pugh2016quality.md
+      - Quality-Diversity Optimization (Chatzilygeroudis et al. 2021): theory/literature/chatzilygeroudis2021qd.md
       - Bayesian Optimization (Shahriari et al. 2016): theory/literature/shahriari2016bayesopt.md
     - Sequential Stopping:
       - Fixed-Width Intervals (Chow & Robbins 1965): theory/literature/chow1965asymptotic.md
