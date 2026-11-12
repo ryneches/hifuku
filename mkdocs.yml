@@ -65,6 +65,8 @@ nav:
     - Offline Chart Analysis: api/analysis2d.md
     - Chart Selection: api/charts.md
     - Ordination: api/ordination.md
+    - Framework: api/framework.md
+    - Batch: api/batch.md
     - Survey IO: api/survey_io.md
     - Survey Analysis: api/analysis.md
   - Theory:

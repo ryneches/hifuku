@@ -1,9 +1,15 @@
 # Tree Metric
 
-The normalized branch-score metric: `d^2 = (1-w) CBS^2/C_ref + w RF/R_ref`,
-combining the clade branch score with the Robinson-Foulds count.  The chart owns
-a metric instance built from its anchor set.
+The normalized branch-score metric. Two trees are cut to the `m` taxa they
+share, and the squared distance is
+
+`d^2 = (1-w) * 2 * (1 - B / sqrt(A C)) + w * RF / (2m - 6)`,
+
+where `A` and `C` are the squared lengths of the two split-length vectors, `B`
+is their inner product, and `RF` is the Robinson-Foulds count. Both terms lie
+in [0, 1], so `w` weights topology against branch length in the same way on
+every data set. The chart owns a metric instance built from its anchor set.
 
 ::: hifuku.metric.CBSMetric
 
-::: hifuku.metric.compute_normalizers
+::: hifuku.metric.TreeMetric

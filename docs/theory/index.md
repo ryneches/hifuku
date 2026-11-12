@@ -388,7 +388,7 @@ per-call metric override, and the normalizers travel with the chart.
     - [:material-lock: DOI](https://doi.org/10.1093/biomet/53.3-4.325)
     - [:material-note-text-outline: Kuhner & Felsenstein 1994](literature/kuhner1994.md) · [:material-note-text-outline: Robinson & Foulds 1981](literature/robinson1981.md) · [:material-note-text-outline: Gower 1966](literature/gower1966pcoa.md)
     - The weighted form, its `w`-limits, portability under branch rescaling, and the RF shared-split identity are verified in `docs/theory/algebra/kuhner1994-robinson1981-normalized-weight.py` and `docs/theory/algebra/robinson1981rf-shared-count.py`.  Both terms are squared Euclidean distances, so `d^2` is of negative type for any set of trees and the centered matrix is positive semi-definite by Gower's condition; this is verified in `docs/theory/algebra/kuhner1994-robinson1981-euclidean-embedding.py`.
-    - [:material-code-tags: `CBSMetric`][hifuku.metric.CBSMetric] · [:material-code-tags: `compute_normalizers`][hifuku.metric.compute_normalizers]
+    - [:material-code-tags: `CBSMetric`][hifuku.metric.CBSMetric]
 
 ---
 
