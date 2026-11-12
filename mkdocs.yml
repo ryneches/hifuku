@@ -65,6 +65,7 @@ nav:
     - Chart Selection: api/charts.md
     - Ordination: api/ordination.md
     - Survey IO: api/survey_io.md
+    - Survey Analysis: api/analysis.md
   - Theory:
     - theory/index.md
     - Phylogenetic Foundations:
