@@ -97,7 +97,7 @@ def test_every_archive_parameter_is_a_toml_key(tmp_path):
     """The same name reaches the plan file and the command line."""
     for f in dataclasses.fields(ArchiveParams):
         value = {"int": "3", "float": "0.5", "bool": "true",
-                 "float | None": "0.5", "int | str": "3",
+                 "str": '"rate"', "float | None": "0.5", "int | str": "3",
                  "float | str": "0.5"}[f.type]
         # The four move shares are one probability and are refused unless they
         # come to 1, so a share cannot take the generic value above on its own.
@@ -107,6 +107,9 @@ def test_every_archive_parameter_is_a_toml_key(tmp_path):
         # logl_floor and logl_margin exclude each other, and TOML has no null,
         # so a batch file turns the other one off with the string "none".
         extra = ('logl_margin = "none"' if f.name == "logl_floor" else "")
+        # A parameter of the rate rule is refused unless the rate rule runs.
+        if f.name.startswith("rate_"):
+            extra = 'halt_rule = "rate"'
         path = tmp_path / "p.toml"
         path.write_text(textwrap.dedent(f"""
             label = "one"

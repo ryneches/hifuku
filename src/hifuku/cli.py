@@ -527,7 +527,8 @@ def _add_parameter_flags(parser, classes=None) -> None:
         classes = ((ArchiveParams, "survey parameters"),
                    (GpuParams, "device parameters"))
 
-    readers = {"int": int, "float": float, "float | None": _optional_float,
+    readers = {"int": int, "float": float, "str": str,
+               "float | None": _optional_float,
                "int | str": _count_or_auto, "float | str": _width_or_auto}
     for cls, group_name in classes:
         group = parser.add_argument_group(group_name)

@@ -25,9 +25,10 @@ time.  Only the reads must come first, because the next chunk changes the
 archive.
 
 One driver means one convergence rule.  Every backend halts on the trailing
-window of ``gate_window`` checkpoints that :func:`windowed_rates` measures, so
-``gate_window``, ``coverage_eps`` and ``precision_eps`` carry one meaning on
-every engine and a halt on one engine is comparable with a halt on another.  The
+window of ``rate_window`` checkpoints that :func:`windowed_rates` measures, so
+``rate_window``, ``rate_coverage_eps`` and ``rate_precision_eps`` carry one
+meaning on every engine and a halt on one engine is comparable with a halt on
+another.  The
 CPU survey is the parity oracle for the GPU survey, so one rule with one
 implementation is a correctness requirement.
 """
@@ -170,7 +171,7 @@ class RunSnapshot:
     moves_total: np.ndarray = None
 
 
-def windowed_rates(cp_new, cp_gain, elite_range, gate_window, n_filled):
+def windowed_rates(cp_new, cp_gain, elite_range, rate_window, n_filled):
     """Trailing-window coverage and precision rates for the halt.
 
     Both rates are scale invariant in the size of the domain.  ``coverage`` is
@@ -182,24 +183,26 @@ def windowed_rates(cp_new, cp_gain, elite_range, gate_window, n_filled):
     domain holds tens of niches or tens of thousands.  One pair of thresholds
     therefore fits any cell size and any gate margin.
 
-    Both rates are NaN until ``gate_window`` checkpoints exist.  A NaN compares
+    Both rates are NaN until ``rate_window`` checkpoints exist.  A NaN compares
     False against a threshold, so a short run does not halt by accident.
     """
-    if len(cp_new) < gate_window or n_filled == 0:
+    if len(cp_new) < rate_window or n_filled == 0:
         return float("nan"), float("nan")
-    denom = gate_window * n_filled
-    coverage_rate = sum(cp_new[-gate_window:]) / denom
-    precision_rate = sum(cp_gain[-gate_window:]) / (denom * elite_range)
+    denom = rate_window * n_filled
+    coverage_rate = sum(cp_new[-rate_window:]) / denom
+    precision_rate = sum(cp_gain[-rate_window:]) / (denom * elite_range)
     return coverage_rate, precision_rate
 
 
-def survey_converged(coverage_rate, precision_rate, coverage_eps, precision_eps):
+def survey_converged(coverage_rate, precision_rate, rate_coverage_eps,
+                     rate_precision_eps):
     """Discovery saturation: both windowed rates at or below their thresholds.
 
     Coverage is the crisp signal.  Precision uses a loose threshold because
     refinement inside a niche never fully stops.
     """
-    return coverage_rate <= coverage_eps and precision_rate <= precision_eps
+    return (coverage_rate <= rate_coverage_eps
+            and precision_rate <= rate_precision_eps)
 
 
 def _site_count(ctx) -> int:
@@ -381,22 +384,24 @@ def run_survey(backend, ctx, params, *, monitor=None, task=None,
     per_checkpoint = params.passes_per_checkpoint * params.variations_per_pass
     n_checkpoints = max(1, params.n_iters // per_checkpoint)
 
-    # The halt reads a trailing window of gate_window checkpoints, so a budget
-    # that holds fewer can never fire it.  Say so before the run, because the
-    # caller asked for a halt and would otherwise wait for one that cannot come.
+    # The rate rule reads a trailing window of rate_window checkpoints, so a
+    # budget that holds fewer can never fire it.  Say so before the run,
+    # because the caller asked for a halt and would otherwise wait for one that
+    # cannot come.
     if (params.converge and not params.force_full_run
-            and n_checkpoints < params.gate_window):
+            and params.halt_rule == "rate"
+            and n_checkpoints < params.rate_window):
         warnings.warn(
             f"this budget gives {n_checkpoints} checkpoints and the halt needs "
-            f"a window of {params.gate_window}, so the survey cannot halt on "
+            f"a window of {params.rate_window}, so the survey cannot halt on "
             f"saturation and will run the full budget.  Raise n_iters, lower "
-            f"checkpoint_every, or lower gate_window.",
+            f"checkpoint_every, or lower rate_window.",
             RuntimeWarning, stacklevel=2)
 
     # Validate the monitor before the run starts.  A typo must not surface
     # twenty minutes into a survey.
     bound = bind_monitor(monitor, caps=backend.caps, n_checkpoints=n_checkpoints,
-                         gate_window=params.gate_window)
+                         rate_window=params.rate_window)
 
     # The gate scales with the alignment, so the site count is read once here
     # rather than at every checkpoint.
@@ -517,15 +522,15 @@ def run_survey(backend, ctx, params, *, monitor=None, task=None,
                 prev_moves = stats.moves
 
             coverage, precision = windowed_rates(
-                cp_new, cp_gain, stats.elite_range or 1.0, params.gate_window,
+                cp_new, cp_gain, stats.elite_range or 1.0, params.rate_window,
                 stats.n_keys)
             history.append((total, stats.n_keys, stats.best, coverage, precision))
             elites = _elites(backend, handle, _floor(params, stats.best, n_sites))
 
             halting = (params.converge and not params.force_full_run
                        and survey_converged(coverage, precision,
-                                            params.coverage_eps,
-                                            params.precision_eps))
+                                            params.rate_coverage_eps,
+                                            params.rate_precision_eps))
             if halting:
                 converged, halt_iter = True, total
 

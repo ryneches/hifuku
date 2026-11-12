@@ -110,7 +110,7 @@ def replay_record(survey, run, gene: str, chart: int = 0, *,
     if backend is None:
         device = "cpu" if record.engine == "cpu" else "cuda"
         backend = _resolve_backend(device, record.gpu_params)
-    params = ArchiveParams(**record.params)
+    params = ArchiveParams.from_record(record.params, record.schema_version)
     session = SurveyRun(None, survey.framework, record.device, backend, params,
                         tasks=[])
     task = SurveyTask(chart=chart, gene=gene, digest=record.task_digest,

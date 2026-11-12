@@ -15,9 +15,11 @@ def test_defaults_come_from_constants():
     assert p.cell == AUTO
     assert p.origin == 0.0
     assert p.n_iters == constants.ARCHIVE_N_ITERS
-    assert p.gate_window == constants.ARCHIVE_GATE_WINDOW
-    assert p.coverage_eps == constants.ARCHIVE_COVERAGE_EPS
-    assert p.precision_eps == constants.ARCHIVE_PRECISION_EPS
+    assert p.halt_rule == constants.HALT_RULE_DEFAULT
+    assert p.qd_tau == constants.HALT_QD_TAU
+    assert p.rate_window == constants.HALT_RATE_WINDOW
+    assert p.rate_coverage_eps == constants.HALT_RATE_COVERAGE_EPS
+    assert p.rate_precision_eps == constants.HALT_RATE_PRECISION_EPS
     assert p.checkpoint_every == constants.ARCHIVE_CHECKPOINT_EVERY
     assert p.n_walkers == constants.ARCHIVE_WALK_M
     assert p.walk_steps == constants.ARCHIVE_WALK_K
@@ -99,7 +101,7 @@ def test_logl_floor_alone_is_accepted():
 
 
 @pytest.mark.parametrize(
-    "field", ["n_walkers", "walk_steps", "checkpoint_every", "gate_window"])
+    "field", ["n_walkers", "walk_steps", "checkpoint_every", "rate_window"])
 def test_count_fields_must_be_positive(field):
     with pytest.raises(ValueError, match=field):
         ArchiveParams(**{field: 0})
@@ -137,12 +139,12 @@ def test_every_field_is_a_plain_data_field():
     """The command-line surface is generated from ``fields()``.
 
     A bookkeeping field would become a flag that controls nothing.  This is the
-    failure that made ``gate_window`` dead on the GPU path.
+    failure that leaves a halt parameter with no effect on one engine.
     """
     for f in dataclasses.fields(ArchiveParams):
         assert not f.name.startswith("_")
-        assert f.type in ("float", "int", "bool", "float | None", "int | str",
-                          "float | str")
+        assert f.type in ("float", "int", "bool", "str", "float | None",
+                          "int | str", "float | str")
 
 
 class TestASurveySizesItselfToTheDevice:
@@ -227,9 +229,16 @@ class TestTheCadenceFollowsTheWalkerCount:
         At 20000 variations the tuned cadence of 4096 gives four checkpoints
         against a window of ten, and the survey cannot halt on saturation.
         """
-        p = self._auto(n_iters=20000).fitted(512)
+        p = self._auto(n_iters=20000, halt_rule="rate").fitted(512)
         assert p.checkpoint_every < constants.ARCHIVE_CHECKPOINT_EVERY
-        assert p.n_iters // p.checkpoint_every >= p.gate_window
+        assert p.n_iters // p.checkpoint_every >= p.rate_window
+
+    def test_the_qd_score_rule_leaves_room_for_its_checkpoints(self):
+        """Under the QD-score rule the budget holds a fixed count of checkpoints."""
+        p = self._auto(n_iters=20000).fitted(512)
+        assert p.halt_rule == "qd_score"
+        assert p.checkpoint_every == 20000 // constants.HALT_QD_MIN_CHECKPOINTS
+        assert p.n_iters // p.checkpoint_every >= constants.HALT_QD_MIN_CHECKPOINTS
 
     def test_a_long_budget_keeps_the_walker_cadence(self):
         p = self._auto(n_iters=500000).fitted(161)
@@ -438,3 +447,75 @@ class TestOverridesReachTheClassThatDeclaresThem:
         with pytest.raises(ValueError) as excinfo:
             split_overrides({typo: 1})
         assert f"Did you mean {meant!r}?" in str(excinfo.value)
+
+
+class TestTheHaltRule:
+    """A survey runs one of two halt rules, and its parameters follow the rule."""
+
+    def test_the_default_halt_rule_is_the_qd_score(self):
+        p = ArchiveParams()
+        assert p.halt_rule == "qd_score" and p.qd_tau == constants.HALT_QD_TAU
+
+    def test_an_unknown_halt_rule_is_refused(self):
+        with pytest.raises(ValueError, match="halt_rule"):
+            ArchiveParams(halt_rule="sometimes")
+
+    def test_a_changed_rate_parameter_under_the_qd_rule_is_refused(self):
+        with pytest.raises(ValueError, match="rate rule"):
+            ArchiveParams(rate_window=constants.HALT_RATE_WINDOW + 1)
+
+    def test_a_changed_qd_parameter_under_the_rate_rule_is_refused(self):
+        with pytest.raises(ValueError, match="QD-score rule"):
+            ArchiveParams(halt_rule="rate", qd_tau=0.1)
+
+    def test_parameters_of_the_other_rule_at_their_defaults_are_accepted(self):
+        # A batch file may name every parameter; defaults never raise.
+        ArchiveParams(halt_rule="rate", qd_tau=constants.HALT_QD_TAU)
+        ArchiveParams(rate_window=constants.HALT_RATE_WINDOW)
+
+    def test_qd_tau_must_lie_between_zero_and_one(self):
+        for bad in (0.0, 1.0, -0.1):
+            with pytest.raises(ValueError, match="qd_tau"):
+                ArchiveParams(qd_tau=bad)
+
+    def test_the_halt_rule_is_a_command_line_flag(self):
+        import argparse
+
+        from hifuku.cli import _add_parameter_flags
+        parser = argparse.ArgumentParser()
+        _add_parameter_flags(parser)
+        args = parser.parse_args(["--halt-rule", "rate"])
+        assert args.halt_rule == "rate"
+
+
+class TestDigestedFieldsFollowTheSchema:
+    """Each record schema hashes a frozen set of parameter names."""
+
+    def test_the_current_digested_set_is_the_schema_13_set(self):
+        from hifuku.params import DIGESTED_FIELDS_V13, digested_fields
+        assert tuple(digested_fields(ArchiveParams)) == DIGESTED_FIELDS_V13
+
+    def test_the_schema_12_set_is_frozen(self):
+        from hifuku.params import DIGESTED_FIELDS_V12
+        assert DIGESTED_FIELDS_V12 == (
+            "cell", "converge", "coverage_eps", "force_full_run",
+            "gate_window", "logl_floor", "logl_margin", "logl_margin_coeff",
+            "n_iters", "origin", "p_move_nni", "p_move_scale", "p_move_slide",
+            "p_move_spr", "precision_eps", "scale_width", "seed",
+            "sigma_slide")
+
+    def test_an_old_record_rebuilds_under_the_rate_rule_with_its_thresholds(
+            self):
+        old = dict(ArchiveParams(halt_rule="rate").__dict__)
+        for new, legacy in (("rate_coverage_eps", "coverage_eps"),
+                            ("rate_precision_eps", "precision_eps"),
+                            ("rate_window", "gate_window")):
+            old[legacy] = old.pop(new)
+        del old["halt_rule"], old["qd_tau"]
+        old["gate_window"] = 7
+        p = ArchiveParams.from_record(old, schema=12)
+        assert p.halt_rule == "rate" and p.rate_window == 7
+
+    def test_a_new_record_rebuilds_as_stored(self):
+        stored = dict(ArchiveParams(qd_tau=0.2).__dict__)
+        assert ArchiveParams.from_record(stored, schema=13).qd_tau == 0.2

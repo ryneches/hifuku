@@ -143,8 +143,8 @@ _STATED_GRID = dict(cell=0.125, origin=0.0)
 
 def _params(**kw):
     base = dict(n_iters=1000, checkpoint_every=100, n_walkers=1, walk_steps=1,
-                gate_window=3, coverage_eps=1e-3, precision_eps=1e-3,
-                logl_margin=100.0, **_STATED_GRID)
+                halt_rule="rate", rate_window=3, rate_coverage_eps=1e-3,
+                rate_precision_eps=1e-3, logl_margin=100.0, **_STATED_GRID)
     base.update(kw)
     return ArchiveParams(**base)
 
@@ -189,9 +189,9 @@ def test_force_full_run_ignores_the_halt():
 
 def test_rates_are_nan_until_the_window_is_full():
     backend = FakeBackend([(50, 5.0)] * 20)
-    result = run_survey(backend, ctx=None, params=_params(gate_window=5),
+    result = run_survey(backend, ctx=None, params=_params(rate_window=5),
                         monitor=False)
-    # Row 0 is the seed row; the window needs gate_window checkpoints.
+    # Row 0 is the seed row; the window needs rate_window checkpoints.
     assert np.isnan(result.history[1:5, 3]).all()
     assert not np.isnan(result.history[5, 3])
 
@@ -203,13 +203,13 @@ def test_history_has_one_row_per_checkpoint_plus_the_seed_row():
     assert result.history[0][0] == 0
 
 
-def test_gate_window_changes_the_halt_iteration():
-    """F3: gate_window must have an effect on every backend."""
+def test_rate_window_changes_the_halt_iteration():
+    """rate_window must have an effect on every backend."""
     script = [(50, 5.0)] * 4 + [(0, 0.0)] * 12
     short = run_survey(FakeBackend(script), ctx=None,
-                       params=_params(gate_window=2), monitor=False)
+                       params=_params(rate_window=2), monitor=False)
     long = run_survey(FakeBackend(script), ctx=None,
-                      params=_params(gate_window=6), monitor=False)
+                      params=_params(rate_window=6), monitor=False)
     assert short.halt_iter < long.halt_iter
 
 
@@ -616,8 +616,9 @@ def test_a_checkpoint_carries_every_free_value():
 
 def _auto_params(**kw):
     """Parameters that leave the shape to the engine."""
-    base = dict(n_iters=1000, gate_window=3, coverage_eps=1e-3,
-                precision_eps=1e-3, logl_margin=100.0, **_STATED_GRID)
+    base = dict(n_iters=1000, halt_rule="rate", rate_window=3,
+                rate_coverage_eps=1e-3, rate_precision_eps=1e-3,
+                logl_margin=100.0, **_STATED_GRID)
     base.update(kw)
     return ArchiveParams.resolve({"n_walkers": "auto",
                                   "checkpoint_every": "auto"}, base)
@@ -670,9 +671,9 @@ def test_a_stated_shape_reaches_the_backend_unchanged():
 def test_a_budget_shorter_than_the_window_warns():
     """The halt cannot fire, so converge=True would quietly do nothing."""
     backend = FakeBackend([(50, 5.0)] * 20)
-    with pytest.warns(RuntimeWarning, match="gate_window"):
+    with pytest.warns(RuntimeWarning, match="rate_window"):
         run_survey(backend, ctx=None,
-                   params=_params(n_iters=400, gate_window=10), monitor=False)
+                   params=_params(n_iters=400, rate_window=10), monitor=False)
 
 
 def test_no_warning_when_the_budget_covers_the_window():
@@ -681,7 +682,7 @@ def test_no_warning_when_the_budget_covers_the_window():
     with warnings.catch_warnings():
         warnings.simplefilter("error")
         run_survey(backend, ctx=None,
-                   params=_params(n_iters=1000, gate_window=10), monitor=False)
+                   params=_params(n_iters=1000, rate_window=10), monitor=False)
 
 
 def test_no_warning_when_convergence_is_off():
@@ -691,7 +692,7 @@ def test_no_warning_when_convergence_is_off():
     with warnings.catch_warnings():
         warnings.simplefilter("error")
         run_survey(backend, ctx=None,
-                   params=_params(n_iters=400, gate_window=10, converge=False),
+                   params=_params(n_iters=400, rate_window=10, converge=False),
                    monitor=False)
 
 
@@ -699,11 +700,11 @@ def test_the_warning_names_the_three_ways_out():
     backend = FakeBackend([(50, 5.0)] * 20)
     with pytest.warns(RuntimeWarning) as caught:
         run_survey(backend, ctx=None,
-                   params=_params(n_iters=400, gate_window=10), monitor=False)
+                   params=_params(n_iters=400, rate_window=10), monitor=False)
     message = str(caught[0].message)
     assert "n_iters" in message
     assert "checkpoint_every" in message
-    assert "gate_window" in message
+    assert "rate_window" in message
 
 
 def test_the_default_monitor_shows_the_window_filling(capsys):
@@ -711,7 +712,7 @@ def test_the_default_monitor_shows_the_window_filling(capsys):
     backend = FakeBackend([(50, 5.0)] * 20)
     with pytest.warns(RuntimeWarning):
         run_survey(backend, ctx=None, params=_params(n_iters=400,
-                                                     gate_window=10))
+                                                     rate_window=10))
     err = capsys.readouterr().err
     assert "nan" not in err
     assert "halt window" in err
@@ -720,7 +721,7 @@ def test_the_default_monitor_shows_the_window_filling(capsys):
 
 def test_the_default_monitor_shows_the_rates_once_they_exist(capsys):
     backend = FakeBackend([(50, 5.0)] * 20)
-    run_survey(backend, ctx=None, params=_params(n_iters=1000, gate_window=3))
+    run_survey(backend, ctx=None, params=_params(n_iters=1000, rate_window=3))
     err = capsys.readouterr().err
     assert "coverage=" in err
     assert "precision=" in err
@@ -820,7 +821,7 @@ class TestTheReporterSaysWhichSurveyItIsReporting:
         from hifuku.monitor import default_reporter
 
         out = io.StringIO()
-        report = default_reporter(n_checkpoints, gate_window=1, stream=out)
+        report = default_reporter(n_checkpoints, rate_window=1, stream=out)
         for i in range(n_checkpoints):
             report(task=task, iters=100 * (i + 1), n_filled=3, best_logL=-1.5,
                    coverage=0.5, precision=0.25, final=i == n_checkpoints - 1)
@@ -865,7 +866,7 @@ class TestTheReporterSaysWhichSurveyItIsReporting:
                 flushes.append(self.getvalue())
 
         out = _Watched()
-        report = default_reporter(8, gate_window=1, stream=out)
+        report = default_reporter(8, rate_window=1, stream=out)
         report(task=self._Task("TIGR02390", 0), iters=1, n_filled=0,
                best_logL=-1.0, coverage=0.5, precision=0.5, final=False)
         assert flushes and "TIGR02390" in flushes[0]

@@ -136,8 +136,15 @@ def framework_digest(*, taxa, alignments, charts, model, metric_w) -> str:
 AB_INITIO = "ab initio"
 
 
+#: The current name of each field a schema-12 record digested under an
+#: earlier name.  A record hashes its own names with the values it holds.
+_CURRENT = {"coverage_eps": "rate_coverage_eps",
+            "precision_eps": "rate_precision_eps",
+            "gate_window": "rate_window"}
+
+
 def task_digest(*, framework_digest: str, anchors, gene, model, metric_w,
-                params, parent: str = AB_INITIO,
+                params, digested, parent: str = AB_INITIO,
                 parent_seal: str = "") -> str:
     """One gene on one chart, under one set of run parameters, hashed.
 
@@ -145,7 +152,7 @@ def task_digest(*, framework_digest: str, anchors, gene, model, metric_w,
     framework it was made in and two tasks from different frameworks can never
     collide.
 
-    Of the archive parameters, only those marked ``digested`` enter.  The three
+    Of the archive parameters, only the names in ``digested`` enter.  The three
     that are not are the ones the backends set for themselves: a host run and a
     device run of one batch ask one question, and recording the machine here
     would make that pair look like two questions.  The parameters that decide
@@ -166,6 +173,10 @@ def task_digest(*, framework_digest: str, anchors, gene, model, metric_w,
         Topology weight of the tree metric.
     params : ArchiveParams
         The run parameters as the caller asked for them.
+    digested : tuple of str
+        The digested field names of the record's schema, from
+        :mod:`hifuku.params`.  A record hashes exactly these names, so it
+        hashes as it did when it was sealed.
     parent : str
         The run that holds the illumination this one continues, or
         ``AB_INITIO`` when it starts from nothing.
@@ -181,15 +192,13 @@ def task_digest(*, framework_digest: str, anchors, gene, model, metric_w,
         same finding however each of them got there, and that is what makes a
         duplicate recognizable.
     """
-    from hifuku.params import digested_fields
-
     payload = {
         "anchors": [[label, sha] for label, sha in anchors],
         "gene": [gene[0], gene[1]],
         "model": model,
         "w": float(metric_w),
-        "params": {name: getattr(params, name)
-                   for name in digested_fields(type(params))},
+        "params": {name: getattr(params, _CURRENT.get(name, name))
+                   for name in digested},
     }
     # Left out when there is no parent, so that an ab initio task keeps the
     # digest it had before illuminations could be continued at all.

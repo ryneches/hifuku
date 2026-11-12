@@ -13,6 +13,7 @@ replay of its own.
 from __future__ import annotations
 
 import dataclasses
+from pathlib import Path
 
 import pytest
 
@@ -247,3 +248,40 @@ def test_a_device_leg_replays_its_landscape_and_tally(device_project):
     replay = replay_record(survey, run, "geneB")
     assert not replay.matches
     assert replay.differs == ("moves",)
+
+
+# ---- records written at earlier schemas ---------------------------------------
+
+#: The synthetic move-mix run.  Its records are of schema 12.  A test copies a
+#: file to its own directory before it opens it, and never writes the original.
+SYNTHETIC_RUN = (Path(__file__).parents[1] / "datasets" / "move-mix"
+                 / "explore-20261102T060226Z")
+
+
+def _copied(name, tmp_path):
+    import shutil
+    source = SYNTHETIC_RUN / name
+    if not source.exists():
+        pytest.skip("the synthetic run is not present on this machine")
+    path = tmp_path / source.name
+    shutil.copy(source, path)
+    return Survey.load(path)
+
+
+@pytest.mark.skipif(not _CUDA_OK, reason="CUDA required")
+def test_a_schema_12_record_replays_under_the_rate_rule(tmp_path):
+    survey = _copied("geneB__m0-s0.h5", tmp_path)
+    run = next(r for r in survey.runs if r.label.endswith("-L1"))
+    record = run.surveys[0]
+    assert record.schema_version == 12
+    assert replay_record(survey, run.label, record.gene).matches
+
+
+@pytest.mark.skipif(not _CUDA_OK, reason="CUDA required")
+def test_a_schema_12_record_that_halted_replays_its_halt(tmp_path):
+    """The rate rule stops the replay at the checkpoint the record states."""
+    survey = _copied("geneB__m1-s0.h5", tmp_path)
+    run = survey.run_by_label("geneB__m1-s0-L5")
+    record = run.surveys[0]
+    assert record.converged
+    assert replay_record(survey, run.label, record.gene).matches

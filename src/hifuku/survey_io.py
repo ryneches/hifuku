@@ -40,10 +40,16 @@ from hifuku.framework import (
 #: The version :meth:`Survey.save` writes.  Versions 2 to 5 held one run under a
 #: chart and had no way to say which framework it belonged to, so a file written
 #: under them cannot be read as a framework and a set of runs.
-_SCHEMA_VERSION = 12
+_SCHEMA_VERSION = 13
 
-#: The versions :meth:`Survey.load` reads.  Each earlier one is version 12
-#: without some of what a later one records: 11 lacks the landscape, the move
+#: The versions :meth:`Survey.load` reads.  A record of version 12 or earlier
+#: names no halt rule and stores the rate-rule parameters as ``coverage_eps``,
+#: ``precision_eps`` and ``gate_window``.  Such a record reads under the rate
+#: rule, and its task digest hashes the names it stores.  See
+#: :meth:`hifuku.params.ArchiveParams.from_record`.
+#:
+#: Each version before 12 is version 12 without some of what a later one
+#: records: 11 lacks the landscape, the move
 #: tally and the seconds of each checkpoint, 6 lacks the shape each gene ran at,
 #: 7 lacks how much the archive had room for and how much it dropped, 8 lacks
 #: the state an illumination is continued from and the parent it names, 9
@@ -61,7 +67,7 @@ _SCHEMA_VERSION = 12
 #: Each record states its own version as well, because appending a run stamps
 #: the file with the current version and leaves the older records as they
 #: were.  A record that states no version was written at version 11 or before.
-_READABLE_VERSIONS = (6, 7, 8, 9, 10, 11, 12)
+_READABLE_VERSIONS = (6, 7, 8, 9, 10, 11, 12, 13)
 
 #: The first version whose records hold a landscape, a move tally and the
 #: seconds of each checkpoint.  A record of this version without one of them
@@ -459,6 +465,11 @@ class SurveyRecord:
     #: Empty for a record that was never sealed, which includes every record
     #: of a file from before records were sealed.  See :mod:`hifuku.seal`.
     seal: str = ""
+    #: The schema the record was written in.  It decides how the record's
+    #: parameters and its task digest are read.  See
+    #: :meth:`hifuku.params.ArchiveParams.from_record`.  A record is written
+    #: back at this schema, so it keeps its seal.
+    schema_version: int = _SCHEMA_VERSION
 
     def __post_init__(self):
         if self.parent is None:
@@ -1726,9 +1737,19 @@ def _write_run(runs, run) -> None:
             compression_opts=TREE_COMPRESSION_LEVEL)
         s.create_dataset("history", data=rec.history.astype(np.float64))
         # A record read from a file of version 11 holds none of the three, and
-        # is written as it was, so that it keeps its seal.
+        # is written as it was, so that it keeps its seal.  Every record is
+        # written at the schema it states, because that schema decides how
+        # its parameters and its task digest are read.
         tally = _holds_tally(rec)
-        s.attrs["schema_version"] = _TALLY_VERSION if tally else 11
+        if not tally and int(rec.schema_version) > 12:
+            raise ValueError(
+                f"the record of {rec.gene!r} is of schema "
+                f"{rec.schema_version} and holds no landscape, move tally and "
+                f"checkpoint seconds.  A record of schema "
+                f"{_TALLY_VERSION} or later holds all three, so it cannot be "
+                f"written without them")
+        s.attrs["schema_version"] = (int(rec.schema_version) if tally
+                                     else min(int(rec.schema_version), 11))
         if tally:
             s.create_dataset("landscape",
                              data=np.asarray(rec.landscape, dtype=np.float64))
@@ -1825,6 +1846,16 @@ class _Shape:
     checkpoint_every: int
 
 
+def _record_version(s, file_version: int) -> int:
+    """The schema one stored record was written in.
+
+    A record states its own version, and a record that states none was
+    written at version 11 or before.  A file of an earlier version than the
+    record states holds the record at the file's version.
+    """
+    return min(int(file_version), int(s.attrs.get("schema_version", 11)))
+
+
 def _checkpoint_record(s, file_version: int) -> tuple:
     """The landscape, the move tally and the checkpoint seconds of one record.
 
@@ -1837,7 +1868,7 @@ def _checkpoint_record(s, file_version: int) -> tuple:
     ValueError
         A record of ``_TALLY_VERSION`` or later lacks one of them.
     """
-    version = min(int(file_version), int(s.attrs.get("schema_version", 11)))
+    version = _record_version(s, file_version)
     names = ["landscape", "moves", "checkpoint_seconds"]
     if "snapshot" in s:
         names.append("snapshot/moves_total")
@@ -1939,6 +1970,7 @@ def _read_run(g, framework, file_version: int = _SCHEMA_VERSION) -> Run:
             start_state=_s(s.attrs.get("start_state", "")),
             state_digest=_s(s.attrs.get("state_digest", "")),
             seal=_s(s.attrs.get("seal", "")),
+            schema_version=_record_version(s, file_version),
             # Absent in a file from before the precision was recorded, which
             # then reads as unrecorded rather than as a guess.
             precision={name[len("precision/"):]: _s(value)
