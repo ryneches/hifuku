@@ -7,7 +7,7 @@ and the cell width at which one move covers one cell.
 
 The metric is
 
-    d^2 = (1 - w) * 2 * (1 - B / sqrt(A C)) + w * RF / (2 m - 6)
+    d^2 = (1 - w) * (1 - B / sqrt(A C)) + w * RF / (2 m - 6)
 
 over the taxa two trees share, where ``m`` is the shared taxon count, A and C
 are the squared lengths of the two split-length vectors, B is their inner
@@ -81,7 +81,7 @@ A, B, C = sp.symbols("A B C", positive=True)
 # ---------------------------------------------------------------------------
 _section(1, "The metric, and which term each move moves")
 
-length_term = (1 - w) * 2 * (1 - B / sp.sqrt(A * C))
+length_term = (1 - w) * (1 - B / sp.sqrt(A * C))
 topology_term = w * RF / (2 * m - 6)
 metric = length_term + topology_term
 _report("d^2", metric)

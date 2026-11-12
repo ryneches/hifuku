@@ -81,15 +81,19 @@ yet appear distant in any real model. Where the negative roots are small in modu
 the practical effect is slight. A large negative root is not recoverable.
 
 This is the reason Hifuku reports non-Euclidean mass at all. The tree metric
-combines a squared branch-score term with a Robinson-Foulds term, and both are
-squared Euclidean distances, so their non-negative combination is squared Euclidean
-for any set of trees. That property is verified independently in
-`docs/theory/algebra/kuhner1994-robinson1981-euclidean-embedding.py`. By Gower's
-condition the centered matrix is therefore positive semi-definite by construction,
-and the negative eigenvalue mass must be zero.
+combines a branch-score term with a Robinson-Foulds term, both computed over the
+taxa two trees share, and on one taxon set both are squared Euclidean distances,
+so their non-negative combination is squared Euclidean for any set of trees on
+that taxon set. That property is verified independently in
+`docs/theory/algebra/kuhner1994-robinson1981-shared-taxa-metric.py`. By Gower's
+condition the centered matrix of such a set is therefore positive semi-definite by
+construction, and the negative eigenvalue mass must be zero.
 
-A measured value of zero consequently confirms the metric and the implementation. It
-is not a finding about the data, and it should not be reported as one. What the
+For trees on one taxon set, a measured value of zero consequently confirms the
+metric and the implementation. It is not a finding about the data, and it should
+not be reported as one. Trees on different taxon sets, compared pair by pair on
+the taxa each pair shares, fall outside that guarantee and can carry negative mass
+(`docs/theory/algebra/kuhner1994-robinson1981-leaf-set-restriction.py`, result 3). What the
 spectrum does measure is dimension: how many axes the distances occupy, and
 therefore how much a flat map discards.
 

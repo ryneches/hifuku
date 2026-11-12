@@ -5,9 +5,10 @@ rarely hold the same taxa.  The branch score of kuhner1994branch is defined over
 all bipartitions of ONE leaf set, with an absent bipartition contributing a
 length of zero (their equation 1).  That fixed index set is what makes
 
-    d^2 = (1 - w) * CBS^2 / c_ref + w * RF / r_ref
+    d^2 = (1 - w) * (1 - B / sqrt(A C)) + w * RF / (2 m - 6)
 
-squared Euclidean, and hifuku relies on that: the anchor triangle embeds by the
+squared Euclidean (kuhner1994-robinson1981-shared-taxa-metric.py), and hifuku
+relies on that: the anchor triangle embeds by the
 law of cosines, the barycentric solve places a gene from three distances, and
 classical scaling of the anchor graph must carry no negative eigenvalue mass
 (gower1966pcoa).

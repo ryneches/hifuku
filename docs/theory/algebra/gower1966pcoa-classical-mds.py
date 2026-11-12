@@ -16,10 +16,12 @@ Each link is checked below.
         is why n points always fit in n - 1 dimensions.
 
 The condition for a real configuration is that the centered matrix is positive
-semi-definite.  ``hifuku.metric`` is squared Euclidean by construction, proved in
-``kuhner1994-robinson1981-euclidean-embedding.py``, so the condition holds for
-any set of trees and a measured negative eigenvalue mass of zero confirms the
-implementation rather than the data.
+semi-definite.  ``hifuku.metric`` is squared Euclidean on any set of trees over
+one taxon set, proved in ``kuhner1994-robinson1981-shared-taxa-metric.py``, so
+for such a set the condition holds and a measured negative eigenvalue mass of
+zero confirms the implementation rather than the data.  Trees on different taxon
+sets, each pair compared on the taxa it shares, are not covered and can carry
+negative mass (``kuhner1994-robinson1981-leaf-set-restriction.py``, result 3).
 """
 import itertools
 
