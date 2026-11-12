@@ -125,10 +125,9 @@ def test_no_projected_total_is_at_or_below_the_variations_spent():
     q = 100.0 * v ** 0.4
     assert v[-1] == 16000.0
     msg = budget_message(v, q, 0.40, 0.25)
-    assert all(total > v[-1] for total in _totals(msg))
-    if not _totals(msg):
-        assert "No fitted model can project the cost." in msg
-        assert "at or below tau already" in msg
+    assert _totals(msg) == []
+    assert "No fitted model can project the cost." in msg
+    assert "at or below tau already" in msg
 
 
 def test_a_model_below_the_spent_variations_is_named_without_a_total():
