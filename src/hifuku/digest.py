@@ -285,7 +285,7 @@ def run_digest(*, framework_digest: str, seals, provenance: dict) -> str:
 
 
 def state_digest(*, result_digest: str, z, history, snapshot, landscape=None,
-                 moves=None) -> str:
+                 moves=None, qd=None) -> str:
     """The whole state a survey ended in, hashed.
 
     A continuation reads all of this, so all of it enters.  Two surveys that
@@ -315,10 +315,14 @@ def state_digest(*, result_digest: str, z, history, snapshot, landscape=None,
         only.
     moves : numpy.ndarray, optional
         The move tally of each checkpoint, one block per landscape row.
+    qd : numpy.ndarray, optional
+        The sum, the count and the running minimum of the elite
+        log-likelihoods at each checkpoint, one ``(S, N, m)`` row per
+        checkpoint.  See :mod:`hifuku.halt`.  It enters only when given.
 
-    Give ``landscape`` and ``moves`` together, or give neither.  A record
-    written before records held them gives neither, and its digest does not
-    change.
+    Give ``landscape`` and ``moves`` together, or give neither.  A record of
+    schema 11 gives neither, and a record of schema 12 or earlier gives no
+    ``qd``.  Each part that is not given does not enter the digest.
 
     Raises
     ------
@@ -334,6 +338,8 @@ def state_digest(*, result_digest: str, z, history, snapshot, landscape=None,
     if landscape is not None:
         parts += [b"landscape", *_array(landscape, "<f8"),
                   b"moves", *_array(moves, "<i8")]
+    if qd is not None:
+        parts += [b"qd", *_array(qd, "<f8")]
     if snapshot is None:
         parts.append(b"no snapshot")
     else:

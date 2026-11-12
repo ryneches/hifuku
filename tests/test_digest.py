@@ -182,6 +182,16 @@ def test_the_state_digest_reads_a_nan_by_its_bits():
     assert _state(history=zeroed) != _state()
 
 
+def test_the_qd_rows_enter_the_state_only_when_given():
+    """A record with no QD-score rows hashes as the parts it holds give."""
+    rows = np.array([[-5.0, 1.0, -5.0], [-8.0, 2.0, -5.0]])
+    assert _state(qd=None) == _state()
+    assert _state(qd=rows) != _state()
+    changed = rows.copy()
+    changed[1, 0] = -8.5
+    assert _state(qd=changed) != _state(qd=rows)
+
+
 def test_the_key_order_is_part_of_the_state():
     """A pass draws an index into the key list, so the order is state."""
     flipped = _snapshot(keys=np.array([[0, 1], [0, 0]]))

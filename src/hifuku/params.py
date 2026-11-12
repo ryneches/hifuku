@@ -266,7 +266,7 @@ class ArchiveParams:
         Absolute log-likelihood gate.  Not permitted together with
         ``logl_margin``.
     converge : bool
-        Halt on discovery saturation when set.
+        Halt by ``halt_rule`` when set.
     force_full_run : bool
         Run the full budget and ignore the halt.
     halt_rule : str
@@ -369,22 +369,26 @@ class ArchiveParams:
                 continue
             changed = [n for n in owned if getattr(self, n) != defaults[n]]
             if changed:
+                one = len(changed) == 1
                 raise ValueError(
-                    f"{', '.join(changed)} belong to the {names[rule]}, and "
-                    f"this survey runs the {names[self.halt_rule]}, so they "
-                    f"would have no effect.  Set halt_rule={rule!r} to use "
-                    f"them, or leave them at their defaults")
+                    f"{', '.join(changed)} {'belongs' if one else 'belong'} "
+                    f"to the {names[rule]}, and this survey runs the "
+                    f"{names[self.halt_rule]}, so "
+                    f"{'it has' if one else 'they have'} no effect.  Set "
+                    f"halt_rule={rule!r} to use "
+                    f"{'it' if one else 'them'}, or leave "
+                    f"{'it at its default' if one else 'them at their defaults'}")
 
     @classmethod
     def from_record(cls, task_params: Mapping[str, Any],
                     schema: int) -> "ArchiveParams":
         """Rebuild the parameters a stored record names.
 
-        A record of schema 12 or earlier stores the rate rule's settings
-        under their earlier names and names no halt rule, because the rate
-        rule was the only one.  Those names are mapped to the current ones,
-        and the rule is set to the rate rule.  A record of schema 13 or
-        later is read as stored.
+        A record of schema 12 or earlier stores the rate-rule settings as
+        ``coverage_eps``, ``precision_eps`` and ``gate_window`` and names no
+        halt rule.  They are read as ``rate_coverage_eps``,
+        ``rate_precision_eps`` and ``rate_window``, under the rate rule.  A
+        record of schema 13 or later is read as stored.
         """
         stored = dict(task_params)
         if schema <= 12:

@@ -747,3 +747,50 @@ class TestARecordStatesItsSchema:
                       for s in run["surveys"].values()}
         assert stamps == {12}
         assert Survey.load(again).verify() == []
+
+
+# ---- the QD-score rows ---------------------------------------------------------
+
+class TestARecordHoldsItsQdRows:
+
+    def test_a_schema_13_record_round_trips_its_qd_rows(
+            self, tmp_path, synthetic_spec, framework):
+        path = tmp_path / "one.h5"
+        written = _write_one_record(synthetic_spec, framework, path)
+        rec = Survey.load(path).runs[0].surveys[0]
+        assert rec.qd.shape == (rec.landscape.shape[0], 3)
+        assert np.array_equal(rec.qd, written.qd)
+        assert np.array_equal(rec.snapshot.qd, written.qd)
+
+    def test_a_schema_13_record_without_qd_rows_is_refused(
+            self, tmp_path, synthetic_spec, framework):
+        path = tmp_path / "one.h5"
+        _write_one_record(synthetic_spec, framework, path)
+        with h5py.File(path, "r+") as f:
+            del _record_group(f)["qd"]
+        with pytest.raises(ValueError, match="qd"):
+            Survey.load(path, verify=False)
+
+    def test_changing_one_qd_value_breaks_the_seal(
+            self, tmp_path, synthetic_spec, framework):
+        path = tmp_path / "one.h5"
+        _write_one_record(synthetic_spec, framework, path)
+        with h5py.File(path, "r+") as f:
+            _record_group(f)["qd"][1, 0] += 1.0
+        assert Survey.load(path, verify=False).verify() != []
+
+    def test_a_schema_13_record_without_qd_rows_is_not_written(
+            self, tmp_path, synthetic_spec, framework):
+        import dataclasses
+        path = tmp_path / "one.h5"
+        _write_one_record(synthetic_spec, framework, path)
+        survey = Survey.load(path)
+        rec = survey.runs[0].surveys[0]
+        survey.runs[0].surveys[0] = dataclasses.replace(rec, qd=None)
+        with pytest.raises(ValueError):
+            survey.save(tmp_path / "again.h5")
+
+    def test_a_schema_12_record_holds_no_qd_rows_and_verifies(self, tmp_path):
+        survey = Survey.load(_schema_12_copy(tmp_path))
+        assert all(r.qd is None for run in survey.runs for r in run.surveys)
+        assert survey.verify() == []

@@ -24,13 +24,18 @@ the monitor runs.  Thus host work overlaps device work and costs no device idle
 time.  Only the reads must come first, because the next chunk changes the
 archive.
 
-One driver means one convergence rule.  Every backend halts on the trailing
-window of ``rate_window`` checkpoints that :func:`windowed_rates` measures, so
-``rate_window``, ``rate_coverage_eps`` and ``rate_precision_eps`` carry one
-meaning on every engine and a halt on one engine is comparable with a halt on
-another.  The
-CPU survey is the parity oracle for the GPU survey, so one rule with one
-implementation is a correctness requirement.
+One driver runs two halt rules, and ``halt_rule`` selects one.  The QD-score
+rule is the default.  At each checkpoint the driver records the sum, the count
+and the running minimum of the elite log-likelihoods it reads.  The survey
+halts when a doubling of effort multiplies the QD-score by ``2**qd_tau`` or
+less.  The code of this rule is in :mod:`hifuku.halt`.  The rate rule is the
+option.  It halts on the trailing window of ``rate_window`` checkpoints that
+:func:`windowed_rates` measures.
+
+The driver decides the halt for every engine, so each parameter of each rule
+has one meaning on every engine.  The CPU survey is the parity oracle for the
+GPU survey, so each rule must have one implementation.  This is a correctness
+requirement.
 """
 from __future__ import annotations
 
@@ -41,7 +46,9 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from hifuku.constants import LANDSCAPE_WIDTH
+from hifuku.constants import HALT_QD_GUARD_DOUBLINGS, LANDSCAPE_WIDTH
+from hifuku.halt import (budget_message, growth_exponent, past_guard,
+                         qd_halts, qd_scores)
 from hifuku.landscape import landscape_row
 from hifuku.monitor import Checkpoint, bind_monitor
 
@@ -75,6 +82,14 @@ class ArchiveResult:
     #: zero.  A run resumed from a parent with no tally holds blocks for its
     #: own checkpoints only.  None when the engine keeps no tally.
     moves: np.ndarray = None
+    #: The QD-score rows: float64 of shape ``(n_rows, 3)``, with columns
+    #: ``S, N, m``.  ``S`` is the exact sum of the elite log-likelihoods,
+    #: ``N`` their count and ``m`` the lowest elite the survey has held.
+    #: There is one row per landscape row, the seed row included.  A run
+    #: resumed from a parent with no QD-score rows holds rows for its own
+    #: checkpoints only.  These rows match the last ``len(qd)`` history rows.
+    #: See :mod:`hifuku.halt`.
+    qd: np.ndarray = None
     #: The seconds each checkpoint of this call took, one per checkpoint.  On
     #: a device engine this is device time; on the host it is the elapsed time
     #: of the chunk.  A resumed call lists its own checkpoints only.  This
@@ -105,9 +120,9 @@ class RunSnapshot:
     The rest is the driver's own bookkeeping, which decides what a resumed run
     reports rather than what it computes.  ``variations`` is the count made so
     far, so the history of a resumed run continues on one axis.  ``cp_new`` and
-    ``cp_gain`` are the trailing window the halt reads, so a run that resumes
-    can halt on the checkpoints either side of the break rather than waiting for
-    a fresh window.
+    ``cp_gain`` are the trailing window the rate rule reads, and ``qd`` holds
+    the rows the QD-score rule reads.  Thus a run that resumes can halt on the
+    checkpoints either side of the break, under either rule.
 
     Attributes
     ----------
@@ -126,7 +141,7 @@ class RunSnapshot:
     variations : int
         Variations made before the snapshot.
     cp_new, cp_gain : tuple
-        New niches and elite gain, per checkpoint, for the halt window.
+        New niches and elite gain, per checkpoint, for the rate-rule window.
     gain : float
         The engine's elite gain counter at the snapshot.  A resumed run starts
         its counter at this value.  The halt window reads differences of this
@@ -148,6 +163,11 @@ class RunSnapshot:
         len(MOVE_COUNTERS))`` int64.  A resumed run starts its counters at
         this value, so its differences are the ones an unbroken run reads.
         None when the engine keeps no tally.
+    qd : np.ndarray
+        The QD-score rows, columns ``S, N, m``, one row per landscape row.
+        See :attr:`ArchiveResult.qd`.  A resumed run extends them, so it
+        decides its halt as an unbroken run does.  None for a parent that
+        holds no QD-score rows.
     params : ArchiveParams
         The shape the run had.  A resumed run is given its own budget, and this
         records what the earlier leg used.
@@ -169,6 +189,8 @@ class RunSnapshot:
     moves: np.ndarray = None
     #: The cumulative move tally at the snapshot.
     moves_total: np.ndarray = None
+    #: The QD-score row of each checkpoint; see :attr:`ArchiveResult.qd`.
+    qd: np.ndarray = None
 
 
 def windowed_rates(cp_new, cp_gain, elite_range, rate_window, n_filled):
@@ -254,6 +276,42 @@ def _elites(backend, handle, floor):
     if not np.isfinite(floor):
         floor = float(np.min(logl)) if logl.size else 0.0
     return ij, logl, floor
+
+
+def _qd_row(logl, rows) -> tuple:
+    """The QD-score row ``(S, N, m)`` of one checkpoint.
+
+    ``logl`` holds the log-likelihood of every occupied niche, relics below
+    the gate floor included.  ``S`` is their sum by :func:`math.fsum`, so it
+    is exact and does not depend on the order of the elites or on the engine.
+    ``m`` is the lowest elite of this checkpoint and of every earlier row in
+    ``rows``.
+    """
+    logl = np.asarray(logl, dtype=np.float64)
+    lowest = float(logl.min()) if logl.size else math.inf
+    if rows:
+        lowest = min(rows[-1][2], lowest)
+    return (math.fsum(logl.tolist()), float(logl.size), lowest)
+
+
+def _qd_decision(history, qd_rows, tau):
+    """Apply the QD-score rule to the last of ``qd_rows``.
+
+    The rows match the last ``len(qd_rows)`` history rows, which give their
+    variation counts.  Return ``(halts, beta, variations, qd)``.  ``beta`` is
+    None before the guard and while the growth exponent is undecided.
+    ``qd`` holds the QD-score of each row under the offset of the last row.
+    """
+    variations = np.asarray([row[0] for row in history[-len(qd_rows):]],
+                            dtype=np.float64)
+    sums, counts, minima = (np.asarray(c, dtype=np.float64)
+                            for c in zip(*qd_rows))
+    i = len(qd_rows) - 1
+    qd = qd_scores(sums, counts, minima[i])
+    halts = qd_halts(variations, sums, counts, minima, i, tau)
+    beta = (growth_exponent(variations, qd, i)
+            if past_guard(variations, i) else None)
+    return halts, beta, variations, qd
 
 
 def _resolve_cell(ctx, params):
@@ -384,12 +442,12 @@ def run_survey(backend, ctx, params, *, monitor=None, task=None,
     per_checkpoint = params.passes_per_checkpoint * params.variations_per_pass
     n_checkpoints = max(1, params.n_iters // per_checkpoint)
 
-    # The rate rule reads a trailing window of rate_window checkpoints, so a
-    # budget that holds fewer can never fire it.  Say so before the run,
-    # because the caller asked for a halt and would otherwise wait for one that
-    # cannot come.
-    if (params.converge and not params.force_full_run
-            and params.halt_rule == "rate"
+    # Each rule needs a number of checkpoints before it can halt, and a budget
+    # that holds fewer cannot fire it.  Say so before the run, because the
+    # caller asked for a halt and would otherwise wait for one that cannot
+    # come.
+    asks_for_a_halt = params.converge and not params.force_full_run
+    if (asks_for_a_halt and params.halt_rule == "rate"
             and n_checkpoints < params.rate_window):
         warnings.warn(
             f"this budget gives {n_checkpoints} checkpoints and the halt needs "
@@ -397,11 +455,26 @@ def run_survey(backend, ctx, params, *, monitor=None, task=None,
             f"saturation and will run the full budget.  Raise n_iters, lower "
             f"checkpoint_every, or lower rate_window.",
             RuntimeWarning, stacklevel=2)
+    # The QD-score rule judges no checkpoint before the guard.  A resume that
+    # carries QD-score rows may be past the guard already.
+    guard = 2 ** HALT_QD_GUARD_DOUBLINGS
+    if (asks_for_a_halt and params.halt_rule == "qd_score"
+            and (resume is None or resume.qd is None)
+            and n_checkpoints < guard + 1):
+        warnings.warn(
+            f"this budget gives {n_checkpoints} checkpoints.  The QD-score "
+            f"rule judges a checkpoint only at {guard} or more times the "
+            f"variations of the first checkpoint, so this survey can halt at "
+            f"{max(0, n_checkpoints - guard + 1)} checkpoints at most and "
+            f"will probably run the full budget.  Raise n_iters or lower "
+            f"checkpoint_every.",
+            RuntimeWarning, stacklevel=2)
 
     # Validate the monitor before the run starts.  A typo must not surface
     # twenty minutes into a survey.
     bound = bind_monitor(monitor, caps=backend.caps, n_checkpoints=n_checkpoints,
-                         rate_window=params.rate_window)
+                         rate_window=params.rate_window,
+                         halt_rule=params.halt_rule)
 
     # The gate scales with the alignment, so the site count is read once here
     # rather than at every checkpoint.
@@ -416,7 +489,8 @@ def run_survey(backend, ctx, params, *, monitor=None, task=None,
         start_state = archive_state(
             resume.archive,
             np.zeros((0, 5)) if resume.history is None else resume.history,
-            resume, landscape=resume.landscape, moves=resume.moves)
+            resume, landscape=resume.landscape, moves=resume.moves,
+            qd=resume.qd)
         params = _shape_of(resume, params, backend)
         n_restored = resume.archive.n_filled
     handle = backend.prepare(ctx, params, n_restored=n_restored)
@@ -450,8 +524,9 @@ def run_survey(backend, ctx, params, *, monitor=None, task=None,
 
     if resume is None:
         history = [(0, stats.n_keys, stats.best, float("nan"), float("nan"))]
-        landscape = [landscape_row(*_elites(
-            backend, handle, _floor(params, stats.best, n_sites)))]
+        seeded = _elites(backend, handle, _floor(params, stats.best, n_sites))
+        landscape = [landscape_row(*seeded)]
+        qd_rows = [_qd_row(seeded[1], [])]
         moves = (None if stats.moves is None
                  else [np.zeros_like(stats.moves, dtype=np.int64)])
         cp_new: list[int] = []
@@ -465,6 +540,11 @@ def run_survey(backend, ctx, params, *, monitor=None, task=None,
                    else [tuple(row) for row in np.asarray(resume.history)])
         landscape = ([] if resume.landscape is None
                      else [tuple(row) for row in np.asarray(resume.landscape)])
+        # A parent with no QD-score rows gives none, and the rule then
+        # decides over this run's own rows only.
+        qd_rows = ([] if resume.qd is None
+                   else [tuple(float(v) for v in row)
+                         for row in np.asarray(resume.qd)])
         if stats.moves is None:
             moves = None
         else:
@@ -526,11 +606,17 @@ def run_survey(backend, ctx, params, *, monitor=None, task=None,
                 stats.n_keys)
             history.append((total, stats.n_keys, stats.best, coverage, precision))
             elites = _elites(backend, handle, _floor(params, stats.best, n_sites))
+            qd_rows.append(_qd_row(elites[1], qd_rows))
 
-            halting = (params.converge and not params.force_full_run
-                       and survey_converged(coverage, precision,
+            if params.halt_rule == "rate":
+                rule_met = survey_converged(coverage, precision,
                                             params.rate_coverage_eps,
-                                            params.rate_precision_eps))
+                                            params.rate_precision_eps)
+                beta = None
+            else:
+                rule_met, beta, _, _ = _qd_decision(history, qd_rows,
+                                                    params.qd_tau)
+            halting = asks_for_a_halt and rule_met
             if halting:
                 converged, halt_iter = True, total
 
@@ -557,10 +643,20 @@ def run_survey(backend, ctx, params, *, monitor=None, task=None,
                     best_logL=stats.best, coverage=coverage, precision=precision,
                     converged=converged, final=not more,
                     elapsed=time.perf_counter() - started,
-                    logL_map=logL_map, trees=trees))
+                    logL_map=logL_map, trees=trees, beta=beta))
 
             if not more:
                 break
+
+    # A budget that ends before the QD-score rule halts gets a warning.  It
+    # gives the growth exponent at the last checkpoint and what three
+    # accumulation functions fitted to this survey project.
+    if (asks_for_a_halt and not converged and params.halt_rule == "qd_score"
+            and qd_rows):
+        _, beta, variations, qd = _qd_decision(history, qd_rows,
+                                               params.qd_tau)
+        warnings.warn(budget_message(variations, qd, beta, params.qd_tau),
+                      RuntimeWarning, stacklevel=2)
 
     # The random state is read before finalize, because finalize is what a
     # backend is free to tear the handle down in.  An engine that keeps no
@@ -578,6 +674,7 @@ def run_survey(backend, ctx, params, *, monitor=None, task=None,
         moves_total = np.array(prev_moves, dtype=np.int64)
         moves_rows = np.array(moves, dtype=np.int64).reshape(
             (-1,) + moves_total.shape)
+    qd_array = np.array(qd_rows, dtype=np.float64).reshape(-1, 3)
     snapshot = None
     if rng is not None:
         snapshot = RunSnapshot(
@@ -585,12 +682,14 @@ def run_survey(backend, ctx, params, *, monitor=None, task=None,
             variations=total, cp_new=tuple(cp_new), cp_gain=tuple(cp_gain),
             gain=float(prev_gain), history=rows, landscape=landscape_rows,
             params=params, moves=moves_rows, moves_total=moves_total,
+            qd=qd_array,
         )
     return ArchiveResult(
         archive=archive,
         history=rows,
         landscape=landscape_rows,
         moves=moves_rows,
+        qd=qd_array,
         checkpoint_seconds=tuple(checkpoint_seconds),
         converged=converged,
         halt_iter=halt_iter,

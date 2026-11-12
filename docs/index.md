@@ -14,8 +14,9 @@ or a posterior estimator.
 **An elite-archive (MAP-Elites) survey** fills the map. The chart is partitioned
 into niches, and the survey keeps the best (highest log-likelihood) tree found in
 each niche. Each step selects an occupied niche, varies its elite with a tree
-move, evaluates the offspring, and places it. The survey halts on discovery
-saturation, when new niches and elite gains both fall off. This spreads the
+move, evaluates the offspring, and places it. By default, the survey halts when
+a doubling of effort multiplies the QD-score of the archive by a set factor or
+less. This spreads the
 measurement across the whole chart rather than concentrating near one maximum.
 All mutable state is GPU-resident on the device path; the CPU survey is the
 reference for parity.

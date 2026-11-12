@@ -522,11 +522,11 @@ def run_archive(
     implementation.
 
     The survey runs ``batch`` variations between two checkpoints, up to
-    ``n_iters``.  When ``converge`` is set, it halts on discovery saturation: the
-    trailing-window coverage rate and precision rate both fall to or below their
-    thresholds.  Coverage is the crisp signal.  Precision uses a loose threshold
-    because refinement inside a niche never fully stops.  ``force_full_run``
-    turns the halt off.
+    ``n_iters``.  When ``converge`` is set, it halts by ``halt_rule``.  The
+    QD-score rule, the default, halts when a doubling of effort multiplies
+    the QD-score of the archive by ``2**qd_tau`` or less.  The rate rule halts
+    when the trailing-window coverage rate and precision rate both fall to or
+    below their thresholds.  ``force_full_run`` turns the halt off.
 
     Parameters
     ----------

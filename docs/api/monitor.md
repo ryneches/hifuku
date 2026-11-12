@@ -20,6 +20,9 @@ unknown name raises before any survey work starts. Every snapshot is a copy and
 can be pickled, so a monitor that sends checkpoints to another process is one
 line.
 
+The default reporter shows the growth exponent `beta` under the QD-score rule,
+and the coverage and precision rates under the rate rule.
+
 ::: hifuku.monitor.bind_monitor
 
 ::: hifuku.monitor.Checkpoint

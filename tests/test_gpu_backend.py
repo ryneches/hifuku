@@ -716,3 +716,45 @@ def test_every_tree_in_the_device_pool_is_in_canonical_form(ctx):
                             form.edge_len, n_nodes)
         # The root carries no edge, so its length slot is left out.
         assert np.array_equal(row[:4 * n_nodes - 1], want[:4 * n_nodes - 1])
+
+
+def _qd_rows_and_elites_read(backend, ctx, monkeypatch):
+    """Run one short survey and return its QD-score rows and each elite read."""
+    from hifuku.driver import run_survey
+
+    seen = []
+    read = backend.read_elites
+
+    def spy(handle):
+        ij, logl = read(handle)
+        seen.append(np.array(logl, dtype=np.float64))
+        return ij, logl
+
+    monkeypatch.setattr(backend, "read_elites", spy)
+    result = run_survey(backend, ctx, _params(n_iters=4096, converge=False),
+                        monitor=False)
+    assert result.qd.shape == (len(result.landscape), 3)
+    return result.qd, seen
+
+
+def test_the_host_and_device_record_qd_rows_by_one_computation(ctx,
+                                                                monkeypatch):
+    """Both engines reduce the elites they report to ``(S, N, m)`` the same way.
+
+    The driver computes each row on the host, from the elite log-likelihoods
+    it reads at the checkpoint.  On either engine, each row is the exact sum,
+    the count and the running minimum of those values, to the last bit.  The
+    two engines walk differently, so their elites differ.  The computation
+    that turns elites into rows does not.
+    """
+    import math
+
+    from hifuku.cpu_backend import CpuBackend
+
+    for backend in (CpuBackend(), _backend()):
+        qd, seen = _qd_rows_and_elites_read(backend, ctx, monkeypatch)
+        assert len(seen) == len(qd)
+        lowest = math.inf
+        for row, logl in zip(qd, seen):
+            lowest = min(lowest, float(logl.min()))
+            assert tuple(row) == (math.fsum(logl), float(logl.size), lowest)

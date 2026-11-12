@@ -727,6 +727,193 @@ def test_the_default_monitor_shows_the_rates_once_they_exist(capsys):
     assert "precision=" in err
 
 
+# ---- the QD-score halt -----------------------------------------------------
+
+#: A stream whose elites improve more and more slowly: new niches and elite
+#: gain fall as one over the square of the checkpoint number.  Its QD-score
+#: grows ever more slowly and halts inside a budget of ten checkpoints.
+_SLOWING = [(int(round(40 / (k * k))), 8.0 / (k * k)) for k in range(1, 40)]
+
+#: The stream the rate-rule tests above halt on at 700 variations.
+_SATURATING = [(50, 5.0)] * 4 + [(0, 0.0)] * 8
+
+
+@pytest.fixture
+def fake_survey():
+    """Run a scripted survey under one halt rule and return its result.
+
+    ``split_at`` runs the budget as two calls, the second resuming the first
+    after that many checkpoints.  ``n_iters_small`` gives a budget that ends
+    while the QD-score still grows.  ``n_checkpoints`` sets the budget in
+    checkpoints.  ``parent_without_qd`` resumes from a snapshot that holds no
+    QD-score rows.
+    """
+    import dataclasses
+    import warnings
+
+    def run(halt_rule="qd_score", *, force_full_run=False, split_at=None,
+            n_iters_small=False, n_checkpoints=10, parent_without_qd=False):
+        script = _SATURATING if halt_rule == "rate" else _SLOWING
+        if n_iters_small:
+            n_checkpoints = 5
+        kw = dict(halt_rule=halt_rule, force_full_run=force_full_run)
+        if halt_rule == "qd_score":
+            kw.update(rate_window=constants.HALT_RATE_WINDOW,
+                      rate_coverage_eps=constants.HALT_RATE_COVERAGE_EPS,
+                      rate_precision_eps=constants.HALT_RATE_PRECISION_EPS)
+        if parent_without_qd and split_at is None:
+            split_at = 3
+        if split_at is None:
+            return run_survey(FakeBackend(script), ctx=None,
+                              params=_params(n_iters=100 * n_checkpoints, **kw),
+                              monitor=False)
+        with warnings.catch_warnings():
+            # The first leg is too short to halt, and says so.
+            warnings.simplefilter("ignore", RuntimeWarning)
+            first = run_survey(FakeBackend(script), ctx=None,
+                               params=_params(n_iters=100 * split_at, **kw),
+                               monitor=False)
+        snapshot = first.snapshot
+        if parent_without_qd:
+            snapshot = dataclasses.replace(snapshot, qd=None)
+        return run_survey(
+            FakeBackend(script), ctx=None,
+            params=_params(n_iters=100 * (n_checkpoints - split_at), **kw),
+            monitor=False, resume=snapshot)
+
+    return run
+
+
+def test_each_checkpoint_records_the_sum_count_and_running_minimum(fake_survey):
+    result = fake_survey(halt_rule="qd_score", force_full_run=True)
+    qd = result.qd
+    assert qd.shape == (len(result.landscape), 3)
+    assert np.all(np.diff(qd[:, 2]) <= 0.0)        # running minimum
+    assert np.all(qd[:, 1] >= 1)
+
+
+def test_the_sum_is_the_exact_sum_of_the_elites_read(monkeypatch):
+    """S, N and m come from the elites the driver reads at each checkpoint."""
+    import math
+    seen = []
+    backend = FakeBackend(_SLOWING)
+    read = backend.read_elites
+
+    def spy(handle):
+        ij, logl = read(handle)
+        seen.append(logl.copy())
+        return ij, logl
+
+    monkeypatch.setattr(backend, "read_elites", spy)
+    result = run_survey(backend, ctx=None,
+                        params=_params(halt_rule="qd_score",
+                                       rate_window=constants.HALT_RATE_WINDOW,
+                                       rate_coverage_eps=constants.HALT_RATE_COVERAGE_EPS,
+                                       rate_precision_eps=constants.HALT_RATE_PRECISION_EPS,
+                                       force_full_run=True),
+                        monitor=False)
+    lowest = math.inf
+    for row, logl in zip(result.qd, seen):
+        lowest = min(lowest, float(logl.min()))
+        assert tuple(row) == (math.fsum(logl), float(logl.size), lowest)
+
+
+def test_the_survey_halts_where_the_rule_names(fake_survey):
+    from hifuku.halt import qd_halts
+    result = fake_survey(halt_rule="qd_score")
+    v = result.history[:, 0]
+    S, N, m = result.qd.T
+    first = next(i for i in range(len(v))
+                 if qd_halts(v, S, N, m, i, result.params.qd_tau))
+    assert result.converged and result.halt_iter == int(v[first])
+
+
+def test_the_rate_rule_still_halts_as_it_did(fake_survey):
+    a = fake_survey(halt_rule="rate")
+    assert a.converged  # the existing rate-rule expectations, unchanged
+    assert a.halt_iter == 7 * 100
+
+
+def test_a_restarted_survey_halts_where_an_unbroken_one_does(fake_survey):
+    whole = fake_survey(halt_rule="qd_score")
+    split = fake_survey(halt_rule="qd_score", split_at=3)
+    assert split.halt_iter == whole.halt_iter
+    assert np.array_equal(split.qd, whole.qd)
+
+
+def test_a_budget_that_ends_first_warns_with_the_projections(fake_survey):
+    with pytest.warns(RuntimeWarning, match="range, not an estimate|could be fitted"):
+        result = fake_survey(halt_rule="qd_score", n_iters_small=True)
+    assert not result.converged
+
+
+def test_a_budget_too_short_for_the_guard_warns_sensibly(fake_survey):
+    with pytest.warns(RuntimeWarning) as caught:
+        result = fake_survey(halt_rule="qd_score", n_checkpoints=2)
+    assert not result.converged
+    text = " ".join(str(w.message) for w in caught)
+    assert "has not been measured past the guard" in text
+    assert "still growing" not in text
+
+
+def test_a_child_of_a_record_without_qd_rows_decides_on_its_own_rows(fake_survey):
+    # The child's first row is its first checkpoint, at 400 variations, so
+    # its guard lies past its budget and it warns that it could not halt.
+    with pytest.warns(RuntimeWarning, match="past the guard"):
+        child = fake_survey(halt_rule="qd_score", parent_without_qd=True)
+    assert child.qd.shape[0] < len(child.history)
+    assert child.qd.shape[0] == len(child.history) - 4
+
+
+def test_the_snapshot_carries_the_qd_rows(fake_survey):
+    result = fake_survey(halt_rule="qd_score")
+    assert np.array_equal(result.snapshot.qd, result.qd)
+
+
+def test_no_budget_warning_when_the_survey_halts():
+    import warnings
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        result = run_survey(FakeBackend(_SLOWING), ctx=None,
+                            params=_params(
+                                halt_rule="qd_score",
+                                rate_window=constants.HALT_RATE_WINDOW,
+                                rate_coverage_eps=constants.HALT_RATE_COVERAGE_EPS,
+                                rate_precision_eps=constants.HALT_RATE_PRECISION_EPS),
+                            monitor=False)
+    assert result.converged
+
+
+def test_the_default_monitor_reports_beta_under_the_qd_score_rule(capsys):
+    run_survey(FakeBackend(_SLOWING), ctx=None,
+               params=_params(halt_rule="qd_score",
+                              rate_window=constants.HALT_RATE_WINDOW,
+                              rate_coverage_eps=constants.HALT_RATE_COVERAGE_EPS,
+                              rate_precision_eps=constants.HALT_RATE_PRECISION_EPS,
+                              force_full_run=True))
+    err = capsys.readouterr().err
+    assert "beta=" in err
+    assert "beta (guard)" in err
+    assert "coverage=" not in err
+
+
+def test_a_monitor_can_name_beta():
+    seen = []
+
+    def watch(iters, beta):
+        seen.append(beta)
+
+    run_survey(FakeBackend(_SLOWING), ctx=None,
+               params=_params(halt_rule="qd_score",
+                              rate_window=constants.HALT_RATE_WINDOW,
+                              rate_coverage_eps=constants.HALT_RATE_COVERAGE_EPS,
+                              rate_precision_eps=constants.HALT_RATE_PRECISION_EPS,
+                              force_full_run=True),
+               monitor=watch)
+    assert seen[0] is None
+    assert all(isinstance(b, float) for b in seen[4:])
+
+
 # ---------------------------------------------------------------------------
 # The log-likelihood gate scales with the alignment
 

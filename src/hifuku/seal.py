@@ -86,12 +86,13 @@ def snapshot_parts(snapshot):
 
 
 def archive_state(archive, history, snapshot, landscape=None,
-                  moves=None) -> str:
+                  moves=None, qd=None) -> str:
     """The state digest of an archive, its history, its snapshot, its
-    landscape and its move tally.
+    landscape, its move tally and its QD-score rows.
 
-    A record from a file written before records held a landscape and a tally
-    gives neither, and its digest is the one it was sealed with.
+    A record of schema 11 gives no landscape and no tally, and a record of
+    schema 12 or earlier gives no QD-score rows.  Each part that is not given
+    does not enter, so the digest is the one the record was sealed with.
     """
     keys = sorted(archive.keys)
     return state_digest(
@@ -101,13 +102,15 @@ def archive_state(archive, history, snapshot, landscape=None,
         snapshot=snapshot_parts(snapshot),
         landscape=None if landscape is None else np.asarray(
             landscape, dtype=np.float64),
-        moves=None if moves is None else np.asarray(moves, dtype=np.int64))
+        moves=None if moves is None else np.asarray(moves, dtype=np.int64),
+        qd=None if qd is None else np.asarray(qd, dtype=np.float64))
 
 
 def record_state(record) -> str:
     """The state digest of what a record holds."""
     return archive_state(record.archive, record.history, record.snapshot,
-                         landscape=record.landscape, moves=record.moves)
+                         landscape=record.landscape, moves=record.moves,
+                         qd=getattr(record, "qd", None))
 
 
 def _digested_of(record) -> tuple:

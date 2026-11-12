@@ -6,8 +6,7 @@ block's chain, and runs an unconditional walk of ``K`` tree moves.  Every step's
 tree is a candidate: its niche and log-likelihood are written to a candidate
 buffer, and the batch is merged into the device archive by the packed
 winner-take-all placement (``gpu_archive.place_candidates``).  The host loops
-walk then place, halting on the same discovery-saturation signal as the CPU
-survey.
+walk then place, and halt by the same rule as the CPU survey.
 
 The walk is unconditional (free diffusion): there is no bias potential, no
 Metropolis acceptance, and no move modes, so a step never rejects and the kernel

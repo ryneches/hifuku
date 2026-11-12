@@ -46,7 +46,9 @@ _SCHEMA_VERSION = 13
 #: names no halt rule and stores the rate-rule parameters as ``coverage_eps``,
 #: ``precision_eps`` and ``gate_window``.  Such a record reads under the rate
 #: rule, and its task digest hashes the names it stores.  See
-#: :meth:`hifuku.params.ArchiveParams.from_record`.
+#: :meth:`hifuku.params.ArchiveParams.from_record`.  A record of version 12
+#: or earlier holds no QD-score rows, and its state digest does not cover
+#: them.
 #:
 #: Each version before 12 is version 12 without some of what a later one
 #: records: 11 lacks the landscape, the move
@@ -73,6 +75,10 @@ _READABLE_VERSIONS = (6, 7, 8, 9, 10, 11, 12, 13)
 #: seconds of each checkpoint.  A record of this version without one of them
 #: is refused.
 _TALLY_VERSION = 12
+
+#: The first version whose records hold the QD-score rows.  A record of this
+#: version without them is refused.  See :attr:`SurveyRecord.qd`.
+_QD_VERSION = 13
 _FIELD_TYPE = "survey"
 _STR_DTYPE = h5py.string_dtype(encoding="utf-8")
 
@@ -402,6 +408,11 @@ class SurveyRecord:
     #: :attr:`hifuku.driver.ArchiveResult.moves`.  None for a record from a
     #: file of version 11 or before.
     moves: np.ndarray = None
+    #: The QD-score rows: one ``(S, N, m)`` row per checkpoint, float64.  See
+    #: :attr:`hifuku.driver.ArchiveResult.qd`.  None for a record of version
+    #: 12 or before.  A record that continues a record with no QD-score rows
+    #: holds rows for its own checkpoints only.
+    qd: np.ndarray = None
     #: The seconds each checkpoint of this record took.  See
     #: :attr:`hifuku.driver.ArchiveResult.checkpoint_seconds`.  This is a
     #: sealed fact and not part of the state, so a replay does not compare it.
@@ -1548,7 +1559,7 @@ class SurveyRun:
         record = SurveyRecord(
             gene=task.gene, archive=result.archive, chart=task.chart,
             task_digest=task.digest, history=result.history,
-            landscape=result.landscape, moves=result.moves,
+            landscape=result.landscape, moves=result.moves, qd=result.qd,
             checkpoint_seconds=tuple(result.checkpoint_seconds),
             converged=result.converged, halt_iter=result.halt_iter,
             model=self.framework.model, n_iters=int(shape.n_iters),
@@ -1748,8 +1759,16 @@ def _write_run(runs, run) -> None:
                 f"checkpoint seconds.  A record of schema "
                 f"{_TALLY_VERSION} or later holds all three, so it cannot be "
                 f"written without them")
+        if rec.qd is None and int(rec.schema_version) >= _QD_VERSION:
+            raise ValueError(
+                f"the record of {rec.gene!r} is of schema "
+                f"{rec.schema_version} and holds no QD-score rows.  A record "
+                f"of schema {_QD_VERSION} or later holds them, and its seal "
+                f"covers them, so it cannot be written without them")
         s.attrs["schema_version"] = (int(rec.schema_version) if tally
                                      else min(int(rec.schema_version), 11))
+        if rec.qd is not None:
+            s.create_dataset("qd", data=np.asarray(rec.qd, dtype=np.float64))
         if tally:
             s.create_dataset("landscape",
                              data=np.asarray(rec.landscape, dtype=np.float64))
@@ -1796,7 +1815,8 @@ def _write_snapshot(g, snapshot) -> None:
                          data=np.asarray(moves_total, dtype=np.int64))
 
 
-def _read_snapshot(g, archive, history, shape, landscape=None, moves=None):
+def _read_snapshot(g, archive, history, shape, landscape=None, moves=None,
+                   qd=None):
     """Rebuild a snapshot around an archive already read from the file.
 
     The archive and the history are the record's own and are not stored twice:
@@ -1811,7 +1831,7 @@ def _read_snapshot(g, archive, history, shape, landscape=None, moves=None):
     shape resumes at whatever the machine fits, which is the best such a file
     supports.
 
-    ``landscape`` and ``moves`` are the record's own as well, and a
+    ``landscape``, ``moves`` and ``qd`` are the record's own as well, and a
     continuation extends them.  The cumulative tally is read from the group,
     and is None in a file of version 11 or before.
     """
@@ -1832,7 +1852,7 @@ def _read_snapshot(g, archive, history, shape, landscape=None, moves=None):
         # from zero.
         gain=float(g.attrs.get("gain", 0.0)),
         history=np.asarray(history), params=shape,
-        landscape=landscape, moves=moves,
+        landscape=landscape, moves=moves, qd=qd,
         moves_total=(np.asarray(g["moves_total"]) if "moves_total" in g
                      else None),
     )
@@ -1857,16 +1877,19 @@ def _record_version(s, file_version: int) -> int:
 
 
 def _checkpoint_record(s, file_version: int) -> tuple:
-    """The landscape, the move tally and the checkpoint seconds of one record.
+    """The landscape, the move tally, the checkpoint seconds and the QD-score
+    rows of one record.
 
     Each is None when the record does not hold it.  A record of
-    ``_TALLY_VERSION`` or later holds all three.  The cumulative tally of its
+    ``_TALLY_VERSION`` or later holds the first three, and a record of
+    ``_QD_VERSION`` or later holds all four.  The cumulative tally of its
     snapshot is checked here too.
 
     Raises
     ------
     ValueError
-        A record of ``_TALLY_VERSION`` or later lacks one of them.
+        A record of ``_TALLY_VERSION`` or later lacks one of the first three,
+        or a record of ``_QD_VERSION`` or later lacks its QD-score rows.
     """
     version = _record_version(s, file_version)
     names = ["landscape", "moves", "checkpoint_seconds"]
@@ -1881,11 +1904,18 @@ def _checkpoint_record(s, file_version: int) -> tuple:
                 f"{_TALLY_VERSION} or later holds its landscape, its move "
                 f"tally and the seconds of each checkpoint, and its seal "
                 f"covers them, so it cannot be read without them")
+    if version >= _QD_VERSION and "qd" not in s:
+        raise ValueError(
+            f"the record {s.name} is of version {version} and has no qd "
+            f"dataset.  A record of version {_QD_VERSION} or later holds its "
+            f"QD-score rows, and its seal covers them, so it cannot be read "
+            f"without them")
     landscape = s["landscape"][:] if "landscape" in s else None
     moves = s["moves"][:] if "moves" in s else None
     seconds = (tuple(float(v) for v in s["checkpoint_seconds"][:])
                if "checkpoint_seconds" in s else None)
-    return landscape, moves, seconds
+    qd = s["qd"][:] if "qd" in s else None
+    return landscape, moves, seconds, qd
 
 
 def _read_run(g, framework, file_version: int = _SCHEMA_VERSION) -> Run:
@@ -1939,13 +1969,14 @@ def _read_run(g, framework, file_version: int = _SCHEMA_VERSION) -> Run:
             arch.elites[key] = Elite(float(logL[row]), None, float(z[row]))
             arch.keys.append(key)
             source[key] = _s(newick[row])
-        landscape, moves, seconds = _checkpoint_record(s, file_version)
+        landscape, moves, seconds, qd = _checkpoint_record(s, file_version)
         surveys.append(SurveyRecord(
             gene=gene, archive=arch, chart=chart,
             task_digest=_s(s.attrs["task_digest"]),
             result_digest=_s(s.attrs["result_digest"]),
             history=s["history"][:],
-            landscape=landscape, moves=moves, checkpoint_seconds=seconds,
+            landscape=landscape, moves=moves, qd=qd,
+            checkpoint_seconds=seconds,
             converged=bool(s.attrs["converged"]),
             halt_iter=int(s.attrs["halt_iter"]),
             model=_s(s.attrs["model"]),
@@ -1981,7 +2012,7 @@ def _read_run(g, framework, file_version: int = _SCHEMA_VERSION) -> Run:
                 _Shape(n_walkers=int(s.attrs.get("n_walkers", 0)),
                        checkpoint_every=int(s.attrs.get("checkpoint_every", 0)))
                 if int(s.attrs.get("n_walkers", 0)) else None,
-                landscape=landscape, moves=moves)
+                landscape=landscape, moves=moves, qd=qd)
                 if "snapshot" in s else None)))
 
     return Run(label=_s(g.attrs["label"]), surveys=surveys,

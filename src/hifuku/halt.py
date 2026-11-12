@@ -57,6 +57,15 @@ def growth_exponent(variations, qd, i: int) -> float | None:
     return math.log2(qd[i] / qd[h]) / math.log2(variations[i] / variations[h])
 
 
+def past_guard(variations, i: int) -> bool:
+    """True when checkpoint ``i`` is at least ``HALT_QD_GUARD_DOUBLINGS``
+    doublings past the first checkpoint with positive variations."""
+    variations = np.asarray(variations, float)
+    positive = variations[variations > 0.0]
+    return bool(positive.size and variations[i] >= positive[0] * 2.0 ** (
+        HALT_QD_GUARD_DOUBLINGS))
+
+
 def qd_halts(variations, sums, counts, minima, i: int, tau: float) -> bool:
     """True when the survey halts at checkpoint ``i`` under the QD-score rule.
 
@@ -64,9 +73,7 @@ def qd_halts(variations, sums, counts, minima, i: int, tau: float) -> bool:
     guard, or with an undecided growth exponent, does not halt.
     """
     variations = np.asarray(variations, float)
-    positive = variations[variations > 0.0]
-    if positive.size == 0 or variations[i] < positive[0] * 2.0 ** (
-            HALT_QD_GUARD_DOUBLINGS):
+    if not past_guard(variations, i):
         return False
     qd = qd_scores(sums, counts, float(np.asarray(minima)[i]))
     beta = growth_exponent(variations, qd, i)
