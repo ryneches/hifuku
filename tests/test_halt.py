@@ -1,8 +1,11 @@
 import math
+import re
+import warnings
+
 import numpy as np
 import pytest
 from hifuku.constants import HALT_QD_GUARD_DOUBLINGS
-from hifuku.halt import (budget_message, fit_models, growth_exponent,
+from hifuku.halt import (_count, budget_message, fit_models, growth_exponent,
                          qd_halts, qd_scores, variations_to_tau)
 
 
@@ -68,10 +71,14 @@ def test_the_models_recover_their_own_curves():
 
 
 def test_the_budget_message_names_beta_tau_and_the_projections():
+    # The logarithmic curve with a = 3, z = 1e-6 reaches tau = 0.25 past
+    # the 4.2 million variations spent.
     v = np.geomspace(1e3, 4.2e6, 14)
-    q = np.log1p(1e-3 * 3.0 * v) / 1e-3
-    msg = budget_message(v, q, 0.41, 0.25)
-    assert "0.41" in msg and "0.25" in msg and "million" in msg
+    q = np.log1p(1e-6 * 3.0 * v) / 1e-6
+    msg = budget_message(v, q, 0.35, 0.25)
+    assert "0.35" in msg and "0.25" in msg and "million" in msg
+    assert "(logarithmic)" in msg
+    assert all(total > v[-1] for total in _totals(msg))
     assert "range, not an estimate" in msg
 
 
@@ -83,8 +90,11 @@ def test_the_budget_message_survives_undecided_beta_and_failed_fits():
 
 @pytest.mark.parametrize("model,params", [
     ("Clench (Michaelis-Menten)", (1.0, 1.0)),
+    ("Clench (Michaelis-Menten)", (2.0, 1e-4)),
     ("negative exponential", (1.0, 1.0)),
-    ("logarithmic", (1.0, 1.0))])
+    ("negative exponential", (100.0, 1e-4)),
+    ("logarithmic", (1.0, 1.0)),
+    ("logarithmic", (3.0, 1e-3))])
 @pytest.mark.parametrize("tau", [0.05, 0.1, 0.2, 0.25, 0.3, 0.4, 0.5, 0.6,
                                  0.8])
 def test_the_projection_exists_and_hits_tau_across_the_range(
@@ -97,3 +107,61 @@ def test_the_projection_exists_and_hits_tau_across_the_range(
     beta = (math.log(f(v_tau * (1 + eps), *params)) - math.log(
         f(v_tau, *params))) / math.log(1 + eps)
     assert beta == pytest.approx(tau, rel=1e-3)
+
+
+def _totals(msg):
+    """The projected totals in a budget message, as numbers."""
+    out = []
+    for number, million in re.findall(r"about ([0-9.,e+]+)( million)?", msg):
+        value = float(number.replace(",", ""))
+        out.append(value * 1e6 if million else value)
+    return out
+
+
+def test_no_projected_total_is_at_or_below_the_variations_spent():
+    # A pure power law has beta = 0.4 at every checkpoint, but each fitted
+    # model saturates, so its exponent can fall to tau before the end.
+    v = np.array([0.0] + [125.0 * 2 ** k for k in range(8)])
+    q = 100.0 * v ** 0.4
+    assert v[-1] == 16000.0
+    msg = budget_message(v, q, 0.40, 0.25)
+    assert all(total > v[-1] for total in _totals(msg))
+    if not _totals(msg):
+        assert "No fitted model can project the cost." in msg
+        assert "at or below tau already" in msg
+
+
+def test_a_model_below_the_spent_variations_is_named_without_a_total():
+    from hifuku.halt import MODELS
+    v = np.geomspace(1e3, 1e6, 12)
+    q = MODELS["Clench (Michaelis-Menten)"](v, 2.0, 1e-4)
+    # The Clench fit reaches tau = 0.25 at 3 / b = 30,000 variations.
+    msg = budget_message(v, q, 0.1, 0.25)
+    assert "(Clench (Michaelis-Menten))" not in msg
+    assert "Clench (Michaelis-Menten)" in msg
+    assert "at or below tau already" in msg
+
+
+def test_an_undecided_beta_names_tau_in_the_head():
+    v = np.array([0.0, 100.0]); q = np.array([1.0, 1.0])
+    msg = budget_message(v, q, None, 0.25)
+    assert "could not halt at tau = 0.25." in msg
+    assert "No fitted model can project the cost." in msg
+
+
+def test_the_fit_raises_no_optimize_warning():
+    from scipy.optimize import OptimizeWarning
+    v = np.array([0.0] + [125.0 * 2 ** k for k in range(8)])
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", OptimizeWarning)
+        fit_models(v, 100.0 * v ** 0.4)
+        fit_models(v, np.full_like(v, 5.0))
+
+
+@pytest.mark.parametrize("n,text", [
+    (5, "5"), (1234, "1,200"), (999_999, "1 million"),
+    (4.2e6, "4.2 million"), (9.4e7, "94 million"),
+    (1.2e11, "120,000 million"), (999.6e9, "1.0e+12"),
+    (2.1e15, "2.1e+15")])
+def test_counts_round_first_and_then_take_a_unit(n, text):
+    assert _count(n) == text

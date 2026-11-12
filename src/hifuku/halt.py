@@ -23,9 +23,10 @@ three disagree when extrapolated, so the message reports them as a range.
 from __future__ import annotations
 
 import math
+import warnings
 
 import numpy as np
-from scipy.optimize import brentq, curve_fit
+from scipy.optimize import OptimizeWarning, brentq, curve_fit
 
 from hifuku.constants import HALT_QD_GUARD_DOUBLINGS
 
@@ -111,12 +112,18 @@ def fit_models(variations, qd) -> dict:
     """Fit each accumulation function by least squares on ``log Q``.
 
     Only checkpoints with positive variations and positive QD-score are
-    used.  A model whose fit fails, or that has fewer than three points to
-    fit, is left out of the result.
+    used.  Of these, the fit uses the checkpoints at or past the guard of
+    :func:`past_guard`.  When fewer than three such checkpoints are past
+    the guard, the fit uses all of them.  A model whose fit fails, or that
+    has fewer than three points to fit, is left out of the result.
     """
     v = np.asarray(variations, float)
     q = np.asarray(qd, float)
     keep = (v > 0.0) & (q > 0.0)
+    guarded = keep & np.array([past_guard(v, i) for i in range(v.size)],
+                              dtype=bool)
+    if np.count_nonzero(guarded) >= 3:
+        keep = guarded
     v, q = v[keep], q[keep]
     out = {}
     if v.size < 3:
@@ -124,7 +131,8 @@ def fit_models(variations, qd) -> dict:
     for name, f in MODELS.items():
         try:
             with np.errstate(invalid="ignore", divide="ignore",
-                             over="ignore"):
+                             over="ignore"), warnings.catch_warnings():
+                warnings.simplefilter("ignore", OptimizeWarning)
                 p, _ = curve_fit(lambda x, a, b: np.log(f(x, a, b)), v,
                                  np.log(q), p0=_start(name, v, q),
                                  maxfev=20000)
@@ -156,34 +164,69 @@ def variations_to_tau(model: str, params, tau: float) -> float | None:
 
 
 def _count(n: float) -> str:
-    """A variation count to two significant figures, in words for millions."""
-    if n >= 1e6:
-        return f"{float(f'{n / 1e6:.2g}'):g} million"
-    return f"{float(f'{n:.2g}'):,.0f}"
+    """A variation count to two significant figures.
+
+    The count is rounded first, and the unit comes from the rounded value.
+    Counts from one million are in words for millions.  Counts from
+    ``10**12`` are in scientific notation.
+    """
+    r = float(f"{n:.2g}")
+    if r >= 1e12:
+        return f"{r:.1e}"
+    if r >= 1e6:
+        return f"{r / 1e6:,g} million"
+    return f"{r:,.0f}"
+
+
+def _names(names: list) -> str:
+    """Model names joined into one phrase."""
+    if len(names) == 1:
+        return names[0]
+    return ", ".join(names[:-1]) + " and " + names[-1]
 
 
 def budget_message(variations, qd, beta, tau: float) -> str:
-    """The warning for a survey whose budget ended before the halt."""
-    spent = _count(float(np.asarray(variations)[-1]))
+    """The warning for a survey whose budget ended before the halt.
+
+    A model that projects a total above the variations spent gives that
+    total.  A model that projects a total at or below the variations spent
+    puts the growth exponent at or below ``tau`` already.  The message names
+    such a model in a separate clause and gives no total for it.
+    """
+    used = float(np.asarray(variations, float)[-1])
+    spent = _count(used)
     if beta is None:
         head = (f"The growth of the QD-score has not been measured past the "
                 f"guard after {spent} variations, so the survey could not "
-                f"halt.")
+                f"halt at tau = {tau:g}.")
     else:
         head = (f"The QD-score is still growing (beta = {beta:.2f} per "
                 f"doubling at {spent} variations); the landscape has not "
                 f"settled to tau = {tau:g}.")
     fits = fit_models(variations, qd)
-    projected = []
+    projected, below = [], []
     for name, params in fits.items():
         try:
             target = variations_to_tau(name, params, tau)
         except (ValueError, ZeroDivisionError, OverflowError, RuntimeError):
             continue
-        if target is not None and math.isfinite(target):
+        if target is None or not math.isfinite(target):
+            continue
+        if target > used:
             projected.append(f"about {_count(target)} ({name})")
-    if not projected:
-        return head + " No growth model could be fitted to project the cost."
-    return (head + " Projected total variations to reach it: "
-            + ", ".join(projected) + ". The models disagree by design; "
-            "read them as a range, not an estimate.")
+        else:
+            below.append(name)
+    if projected:
+        message = (head + " Projected total variations to reach it: "
+                   + ", ".join(projected) + ". The models disagree by "
+                   "design; read them as a range, not an estimate.")
+    else:
+        message = head + " No fitted model can project the cost."
+    if below:
+        one = len(below) == 1
+        message += (f" The fitted {_names(below)} "
+                    f"{'model puts' if one else 'models put'} the growth "
+                    f"exponent at or below tau already, so "
+                    f"{'it does' if one else 'they do'} not describe the "
+                    f"growth of this survey.")
+    return message
