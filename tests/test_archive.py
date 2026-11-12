@@ -350,7 +350,7 @@ def converged_result(synthetic_setup):
         r1=s["r1"], r2=s["r2"], r3=s["r3"],
         alignment=s["alns"]["A"], model=jc69(),
         start_trees=[s["r1"]], triangle=s["triangle"], taxon_table=s["tt"],
-        cell=0.125, logl_margin=15.0, seed=0,
+        cell=0.125, logl_margin=15.0, seed=0, halt_rule="rate",
     )
 
 
@@ -361,10 +361,11 @@ class TestArchiveConvergence:
         assert 0 < r.halt_iter < 60000
 
     def test_halt_rates_below_thresholds(self, converged_result):
-        from hifuku.constants import ARCHIVE_COVERAGE_EPS, ARCHIVE_PRECISION_EPS
+        from hifuku.constants import (HALT_RATE_COVERAGE_EPS,
+                                      HALT_RATE_PRECISION_EPS)
         cov, prec = converged_result.history[-1, 3], converged_result.history[-1, 4]
-        assert cov <= ARCHIVE_COVERAGE_EPS
-        assert prec <= ARCHIVE_PRECISION_EPS
+        assert cov <= HALT_RATE_COVERAGE_EPS
+        assert prec <= HALT_RATE_PRECISION_EPS
 
     def test_deficits_decline(self, converged_result):
         # The windowed rates at the halt are below their first finite values.
@@ -387,15 +388,16 @@ class TestArchiveConvergence:
         assert int(r.history[-1, 0]) == 6000
 
     def test_short_budget_not_converged(self, synthetic_setup):
-        """A budget below the gate window cannot halt, and says so."""
+        """A budget below the rate window cannot halt, and says so."""
         s = synthetic_setup
-        with pytest.warns(RuntimeWarning, match="gate_window"):
+        with pytest.warns(RuntimeWarning, match="rate_window"):
             r = run_archive(
                 r1=s["r1"], r2=s["r2"], r3=s["r3"],
                 alignment=s["alns"]["A"], model=jc69(),
                 start_trees=[s["r1"]], triangle=s["triangle"],
                 taxon_table=s["tt"], cell=0.125, logl_margin=15.0,
-                n_iters=2000, seed=0,   # 4 checkpoints, below the gate window
+                n_iters=2000, seed=0,   # 4 checkpoints, below the rate window
+                halt_rule="rate",
             )
         assert r.converged is False
 

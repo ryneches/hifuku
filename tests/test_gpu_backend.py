@@ -6,10 +6,12 @@ failure modes only a device can reach.
 
 Two claims carry most of the weight.
 
-``gate_window`` controls the halt on this engine, so a user who tunes it sees
-the halt move.  Both engines then halt on one rule, the trailing window of
-``gate_window`` checkpoints, which is what gives ``gate_window``,
-``coverage_eps`` and ``precision_eps`` one meaning on either engine.
+``rate_window`` controls the rate halt on this engine, so a user who tunes it
+sees the halt move.  The driver applies both halt rules, the trailing window of
+``rate_window`` checkpoints and the growth of the QD-score.  Each engine records
+the rows that each rule reads.  This gives ``rate_window``,
+``rate_coverage_eps``, ``rate_precision_eps`` and ``qd_tau`` one meaning on
+either engine.
 
 The other is that nothing in the submit path synchronizes the device.  The core
 suite asks whether the backend calls its own ``sync``; only here can the
@@ -438,7 +440,7 @@ def test_submit_batch_does_not_synchronize_the_device(ctx, monkeypatch):
 
 # ---- the halt, and the parameters that steer it ----------------------------
 
-def test_gate_window_changes_the_gpu_halt():
+def test_rate_window_changes_the_gpu_halt():
     """A wider window requires more quiet checkpoints, so the halt moves."""
     from hifuku.gpu_walk import run_archive_gpu
     tt = TaxonTable()
@@ -447,11 +449,11 @@ def test_gate_window_changes_the_gpu_halt():
     r1, r2, r3 = (nj_tree(alns[g], tt) for g in ("A", "B", "C"))
     tri = AnchorTriangle.from_anchors(r1, r2, r3)
 
-    def run(gate_window):
+    def run(rate_window):
         return run_archive_gpu(
             r1, r2, r3, alns["A"], jc69(), [r1], tri, tt,
             cell=0.125, seed=0, n_iters=200_000, logl_margin=15.0,
-            gate_window=gate_window)
+            halt_rule="rate", rate_window=rate_window)
 
     short, long = run(2), run(12)
     # A longer window needs more quiet checkpoints in a row, so it halts later
@@ -468,7 +470,7 @@ def test_the_gpu_history_holds_windowed_rates():
     CPU survey stores the same quantity, and the thresholds are tuned against
     it, so the two engines can be read on one scale.
     """
-    from hifuku.constants import ARCHIVE_GATE_WINDOW
+    from hifuku.constants import HALT_RATE_WINDOW
     from hifuku.gpu_walk import run_archive_gpu
     tt = TaxonTable()
     alns = {g: load_alignment(str(_SYNTH / f"gene{g}.fasta"), tt)
@@ -476,14 +478,15 @@ def test_the_gpu_history_holds_windowed_rates():
     r1, r2, r3 = (nj_tree(alns[g], tt) for g in ("A", "B", "C"))
     tri = AnchorTriangle.from_anchors(r1, r2, r3)
     res = run_archive_gpu(r1, r2, r3, alns["A"], jc69(), [r1], tri, tt,
-                          cell=0.125, seed=0, n_iters=100_000, logl_margin=15.0)
+                          cell=0.125, seed=0, n_iters=100_000, logl_margin=15.0,
+                          halt_rule="rate")
 
     h = res.history
     n_filled = h[:, 1]
     cp_new = list(np.diff(n_filled))
     for row in range(1, h.shape[0]):
         want, _ = windowed_rates(cp_new[:row], [0.0] * row, 1.0,
-                                 ARCHIVE_GATE_WINDOW, n_filled[row])
+                                 HALT_RATE_WINDOW, n_filled[row])
         got = h[row, 3]
         if np.isnan(want):
             assert np.isnan(got), row
@@ -492,7 +495,7 @@ def test_the_gpu_history_holds_windowed_rates():
 
 
 def test_one_halt_rule_has_one_set_of_constants():
-    """The halt reads gate_window and the two epsilons, and nothing else."""
+    """The rate halt reads rate_window and the two epsilons, and nothing else."""
     from hifuku import constants
     assert not hasattr(constants, "ARCHIVE_STREAM_CHECK")
     assert not hasattr(constants, "ARCHIVE_STREAM_HALT")
@@ -715,3 +718,45 @@ def test_every_tree_in_the_device_pool_is_in_canonical_form(ctx):
                             form.edge_len, n_nodes)
         # The root carries no edge, so its length slot is left out.
         assert np.array_equal(row[:4 * n_nodes - 1], want[:4 * n_nodes - 1])
+
+
+def _qd_rows_and_elites_read(backend, ctx, monkeypatch):
+    """Run one short survey and return its QD-score rows and each elite read."""
+    from hifuku.driver import run_survey
+
+    seen = []
+    read = backend.read_elites
+
+    def spy(handle):
+        ij, logl = read(handle)
+        seen.append(np.array(logl, dtype=np.float64))
+        return ij, logl
+
+    monkeypatch.setattr(backend, "read_elites", spy)
+    result = run_survey(backend, ctx, _params(n_iters=4096, converge=False),
+                        monitor=False)
+    assert result.qd.shape == (len(result.landscape), 3)
+    return result.qd, seen
+
+
+def test_the_host_and_device_record_qd_rows_by_one_computation(ctx,
+                                                                monkeypatch):
+    """Both engines reduce the elites they report to ``(S, N, m)`` the same way.
+
+    The driver computes each row on the host, from the elite log-likelihoods
+    it reads at the checkpoint.  On either engine, each row is the exact sum,
+    the count and the running minimum of those values, to the last bit.  The
+    two engines walk differently, so their elites differ.  The computation
+    that turns elites into rows does not.
+    """
+    import math
+
+    from hifuku.cpu_backend import CpuBackend
+
+    for backend in (CpuBackend(), _backend()):
+        qd, seen = _qd_rows_and_elites_read(backend, ctx, monkeypatch)
+        assert len(seen) == len(qd)
+        lowest = math.inf
+        for row, logl in zip(qd, seen):
+            lowest = min(lowest, float(logl.min()))
+            assert tuple(row) == (math.fsum(logl), float(logl.size), lowest)

@@ -23,7 +23,8 @@ import numpy as np
 
 from hifuku.digest import (AB_INITIO, inputs_digest, record_seal,
                            result_digest, state_digest, task_digest)
-from hifuku.params import AUTO, ArchiveParams, digested_fields
+from hifuku.params import (AUTO, DIGESTED_FIELDS_V12, DIGESTED_FIELDS_V13,
+                           ArchiveParams)
 
 
 class ProvenanceError(ValueError):
@@ -85,12 +86,13 @@ def snapshot_parts(snapshot):
 
 
 def archive_state(archive, history, snapshot, landscape=None,
-                  moves=None) -> str:
+                  moves=None, qd=None) -> str:
     """The state digest of an archive, its history, its snapshot, its
-    landscape and its move tally.
+    landscape, its move tally and its QD-score rows.
 
-    A record from a file written before records held a landscape and a tally
-    gives neither, and its digest is the one it was sealed with.
+    A record of schema 11 gives no landscape and no tally, and a record of
+    schema 12 or earlier gives no QD-score rows.  Each part that is not given
+    does not enter, so the digest is the one the record was sealed with.
     """
     keys = sorted(archive.keys)
     return state_digest(
@@ -100,25 +102,39 @@ def archive_state(archive, history, snapshot, landscape=None,
         snapshot=snapshot_parts(snapshot),
         landscape=None if landscape is None else np.asarray(
             landscape, dtype=np.float64),
-        moves=None if moves is None else np.asarray(moves, dtype=np.int64))
+        moves=None if moves is None else np.asarray(moves, dtype=np.int64),
+        qd=None if qd is None else np.asarray(qd, dtype=np.float64))
 
 
 def record_state(record) -> str:
     """The state digest of what a record holds."""
     return archive_state(record.archive, record.history, record.snapshot,
-                         landscape=record.landscape, moves=record.moves)
+                         landscape=record.landscape, moves=record.moves,
+                         qd=getattr(record, "qd", None))
+
+
+def _digested_of(record) -> tuple:
+    """The digested parameter names of the record's schema."""
+    schema = getattr(record, "schema_version", 13)
+    return DIGESTED_FIELDS_V12 if schema <= 12 else DIGESTED_FIELDS_V13
 
 
 def record_task_digest(record, framework, framework_digest=None) -> str:
-    """The task digest that the record's framework, gene and asked parameters give."""
+    """The task digest that the record's framework, gene and asked parameters give.
+
+    The parameters are read, and their names hashed, by the schema the record
+    was written in.  See :meth:`~hifuku.params.ArchiveParams.from_record`.
+    """
     chart = framework.charts[record.chart]
+    schema = getattr(record, "schema_version", 13)
     return task_digest(
         framework_digest=framework_digest or framework.digest(),
         anchors=[(a, framework.alignment(a).alignment_sha256)
                  for a in chart.anchors],
         gene=(record.gene, framework.alignment(record.gene).alignment_sha256),
         model=framework.model, metric_w=framework.metric_w,
-        params=ArchiveParams(**record.task_params),
+        params=ArchiveParams.from_record(record.task_params, schema),
+        digested=_digested_of(record),
         parent=record.parent, parent_seal=record.parent_seal)
 
 
@@ -136,9 +152,13 @@ def _lineage_problems(record) -> list:
 
 
 def _params_problems(record) -> list:
-    """Asked parameters that the engine did not execute."""
+    """Asked parameters that the engine did not execute.
+
+    The names compared are the digested names of the record's schema, as the
+    record stores them.
+    """
     out = []
-    for name in digested_fields(ArchiveParams):
+    for name in _digested_of(record):
         asked = record.task_params.get(name)
         ran = record.params.get(name)
         if name == "cell" and asked == AUTO and isinstance(ran, (int, float)):

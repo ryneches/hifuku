@@ -1,196 +1,166 @@
-"""Tests for the offline halt evaluation (:mod:`hifuku.halt`).
-
-Every row here is hand-built with :func:`hifuku.landscape.landscape_row`, so
-the quantities the identities predict are known before the function under
-test runs.  The identities themselves are derived, with no measured number,
-in ``docs/theory/algebra/strahler1952hypsometry-band.py``.
-"""
-from __future__ import annotations
-
-from dataclasses import dataclass, field
+import math
+import re
+import warnings
 
 import numpy as np
 import pytest
-
-from hifuku.constants import LANDSCAPE_QUANTILES, LANDSCAPE_WIDTH
-from hifuku.halt import band_distance, evaluate, gain_ratio, volume_above, \
-    yardstick
-
-
-def _row(floor, values):
-    """A landscape row whose quantiles are those of ``values``."""
-    from hifuku.landscape import landscape_row
-    ij = np.stack([np.arange(len(values)), np.zeros(len(values), int)], axis=1)
-    return landscape_row(ij, np.asarray(values, float), floor)
+from hifuku.constants import HALT_QD_GUARD_DOUBLINGS
+from hifuku.halt import (_count, budget_message, fit_models, growth_exponent,
+                         qd_halts, qd_scores, variations_to_tau)
 
 
-@dataclass
-class _Record:
-    """The two arrays :mod:`hifuku.halt` reads from a survey record."""
-
-    history: np.ndarray
-    landscape: np.ndarray = None
+def test_qd_scores_are_sums_above_the_offset():
+    sums = np.array([-30.0, -50.0]); counts = np.array([2, 3])
+    assert np.allclose(qd_scores(sums, counts, -20.0), [10.0, 10.0])
 
 
-def test_band_distance_is_the_largest_rank_gain():
-    then = _row(-10.0, [-9.0, -6.0, -3.0])
-    now = _row(-10.0, [-8.0, -6.0, -1.0])
-    assert band_distance(now, then, alpha=0.0) == pytest.approx(2.0)
+def test_beta_is_the_slope_of_log_q_against_log_v():
+    v = np.array([0.0, 100.0, 200.0, 400.0, 800.0])
+    q = 5.0 * v ** 0.3; q[0] = 1.0
+    assert growth_exponent(v, q, 4) == pytest.approx(0.3)
 
 
-def test_growth_beyond_alpha_makes_the_band_infinite():
-    then = _row(-10.0, [-5.0] * 10)
-    now = _row(-10.0, [-5.0] * 20)
-    assert band_distance(now, then, alpha=0.1) == np.inf
-    assert np.isfinite(band_distance(now, then, alpha=0.6))
+def test_beta_is_undecided_without_an_earlier_half_or_with_zero_q():
+    v = np.array([0.0, 100.0, 200.0])
+    assert growth_exponent(v, np.array([1.0, 1.0, 2.0]), 0) is None
+    assert growth_exponent(v, np.array([0.0, 0.0, 2.0]), 2) is None
 
 
-def test_volume_above_a_higher_floor_counts_only_what_is_above_it():
-    row = _row(-10.0, [-9.0, -6.0, -3.0])
-    assert volume_above(row, -10.0) == pytest.approx(row[3])
-    assert volume_above(row, -5.0) == pytest.approx(2.0, abs=0.2)
+def _record(beta, n=12):
+    v = np.array([0.0] + [100.0 * 2 ** k for k in range(n)])
+    q = np.maximum(v, 1.0) ** beta
+    minima = np.zeros_like(v); counts = np.ones_like(v)
+    return v, q, counts, minima   # sums = q when counts = 1 and offset 0
 
 
-def test_the_gain_ratio_is_one_for_steady_and_below_one_for_slowing():
-    steady = [_row(-20.0, [-10.0 + s]) for s in (0, 1, 2)]
-    slowing = [_row(-20.0, [-10.0 + s]) for s in (0, 2, 3)]
-    assert gain_ratio(steady, 2, 1, 0) == pytest.approx(1.0, abs=0.05)
-    assert gain_ratio(slowing, 2, 1, 0) < 1.0
+def test_a_slow_survey_halts_after_the_guard_and_not_before():
+    v, q, counts, minima = _record(0.1)
+    first = next(i for i in range(len(v))
+                 if qd_halts(v, q, counts, minima, i, 0.25))
+    assert v[first] >= v[1] * 2 ** HALT_QD_GUARD_DOUBLINGS
+    assert not qd_halts(v, q, counts, minima, 2, 0.25)
 
 
-# ---- evaluate ----
-
-def _settled_rows(n_checkpoints, floor=-20.0, n_elites=5):
-    """Checkpoints whose elites stop changing: a converged archive."""
-    values = [-10.0 + 0.1 * k for k in range(n_elites)]
-    return [_row(floor, values) for _ in range(n_checkpoints)]
+def test_a_fast_survey_never_halts():
+    v, q, counts, minima = _record(0.6)
+    assert not any(qd_halts(v, q, counts, minima, i, 0.25)
+                   for i in range(len(v)))
 
 
-def _growing_rows(sizes, floor=-20.0):
-    """Checkpoints whose elite count keeps growing: a still-exploring archive."""
-    return [_row(floor, [-10.0 + 0.2 * i for i in range(n)]) for n in sizes]
+@pytest.mark.parametrize("model,params", [
+    ("Clench (Michaelis-Menten)", (2.0, 1e-4)),
+    ("negative exponential", (100.0, 1e-4)),
+    ("logarithmic", (3.0, 1e-3))])
+def test_the_projection_is_where_the_fitted_beta_reaches_tau(model, params):
+    from hifuku.halt import MODELS
+    v_tau = variations_to_tau(model, params, 0.25)
+    f = MODELS[model]
+    eps = 1e-6
+    beta = (math.log(f(v_tau * (1 + eps), *params)) - math.log(
+        f(v_tau, *params))) / math.log(1 + eps)
+    assert beta == pytest.approx(0.25, rel=1e-3)
 
 
-def test_evaluate_gives_no_rows_under_four_checkpoints():
-    record = _Record(history=np.zeros((2, 5)), landscape=_settled_rows(2))
-    out = evaluate(record, [(0.1, 0.1, 1.0)])
-    assert out.height == 0
+def test_the_models_recover_their_own_curves():
+    from hifuku.halt import MODELS
+    v = np.geomspace(1e3, 1e6, 12)
+    q = MODELS["Clench (Michaelis-Menten)"](v, 2.0, 1e-4)
+    fits = fit_models(v, q)
+    a, b = fits["Clench (Michaelis-Menten)"]
+    assert a == pytest.approx(2.0, rel=1e-3) and b == pytest.approx(1e-4, rel=1e-3)
 
 
-def test_evaluate_halts_once_the_archive_has_settled():
-    variations = np.array([100.0, 200.0, 400.0, 800.0])
-    history = np.zeros((4, 5))
-    history[:, 0] = variations
-    record = _Record(history=history, landscape=_settled_rows(4))
-    out = evaluate(record, [(0.1, 0.1, 1.0)])
-    last = out.filter(out["checkpoint"] == 3)
-    assert last["halt"].to_list() == [True]
+def test_the_budget_message_names_beta_tau_and_the_projections():
+    # The logarithmic curve with a = 3, z = 1e-6 reaches tau = 0.25 past
+    # the 4.2 million variations spent.
+    v = np.geomspace(1e3, 4.2e6, 14)
+    q = np.log1p(1e-6 * 3.0 * v) / 1e-6
+    msg = budget_message(v, q, 0.35, 0.25)
+    assert "0.35" in msg and "0.25" in msg and "million" in msg
+    assert "(logarithmic)" in msg
+    assert all(total > v[-1] for total in _totals(msg))
+    assert "range, not an estimate" in msg
 
 
-def test_evaluate_does_not_halt_while_the_archive_keeps_growing():
-    variations = np.array([100.0, 200.0, 400.0, 800.0])
-    history = np.zeros((4, 5))
-    history[:, 0] = variations
-    record = _Record(history=history, landscape=_growing_rows([2, 6, 14, 30]))
-    out = evaluate(record, [(0.1, 0.1, 1.0)])
-    last = out.filter(out["checkpoint"] == 3)
-    assert last["halt"].to_list() == [False]
+def test_the_budget_message_survives_undecided_beta_and_failed_fits():
+    v = np.array([0.0, 100.0]); q = np.array([1.0, 1.0])
+    msg = budget_message(v, q, None, 0.25)
+    assert "not been measured" in msg
 
 
-def test_evaluate_is_undecided_without_a_strictly_earlier_half_and_quarter():
-    variations = np.array([100.0, 200.0, 400.0, 800.0])
-    history = np.zeros((4, 5))
-    history[:, 0] = variations
-    record = _Record(history=history, landscape=_settled_rows(4))
-    out = evaluate(record, [(0.1, 0.1, 1.0)])
-
-    # Checkpoint 0 has no strictly earlier row at all, and checkpoint 1's
-    # only earlier row (checkpoint 0) leaves no row earlier still for the
-    # quarter. Both are undecided rather than compared against themselves.
-    early = out.filter(out["checkpoint"].is_in([0, 1]))
-    assert early["halt"].to_list() == [None, None]
-    assert all(np.isnan(x) for x in early["band_distance"].to_list())
-    assert all(np.isnan(x) for x in early["gain_ratio"].to_list())
-
-    # Checkpoint 2 is the first with a distinct, strictly earlier half
-    # (checkpoint 1) and quarter (checkpoint 0), so it is decided.
-    decided = out.filter(out["checkpoint"] == 2)
-    assert decided["halt"].to_list() == [True]
-    assert np.isfinite(decided["band_distance"].to_list()[0])
-    assert np.isfinite(decided["gain_ratio"].to_list()[0])
+@pytest.mark.parametrize("model,params", [
+    ("Clench (Michaelis-Menten)", (1.0, 1.0)),
+    ("Clench (Michaelis-Menten)", (2.0, 1e-4)),
+    ("negative exponential", (1.0, 1.0)),
+    ("negative exponential", (100.0, 1e-4)),
+    ("logarithmic", (1.0, 1.0)),
+    ("logarithmic", (3.0, 1e-3))])
+@pytest.mark.parametrize("tau", [0.05, 0.1, 0.2, 0.25, 0.3, 0.4, 0.5, 0.6,
+                                 0.8])
+def test_the_projection_exists_and_hits_tau_across_the_range(
+        model, params, tau):
+    from hifuku.halt import MODELS
+    v_tau = variations_to_tau(model, params, tau)
+    assert v_tau is not None and math.isfinite(v_tau)
+    f = MODELS[model]
+    eps = 1e-6
+    beta = (math.log(f(v_tau * (1 + eps), *params)) - math.log(
+        f(v_tau, *params))) / math.log(1 + eps)
+    assert beta == pytest.approx(tau, rel=1e-3)
 
 
-def test_evaluate_aligns_a_shorter_landscape_to_the_last_history_rows():
-    variations = np.array([0.0, 50.0, 100.0, 200.0, 400.0, 800.0])
-    history = np.zeros((6, 5))
-    history[:, 0] = variations
-    record = _Record(history=history, landscape=_settled_rows(4))
-    out = evaluate(record, [(0.1, 0.1, 1.0)])
-    assert sorted(out["checkpoint"].unique().to_list()) == [0, 1, 2, 3]
-    assert out.height == 4
+def _totals(msg):
+    """The projected totals in a budget message, as numbers."""
+    out = []
+    for number, million in re.findall(r"about ([0-9.,e+]+)( million)?", msg):
+        value = float(number.replace(",", ""))
+        out.append(value * 1e6 if million else value)
+    return out
 
 
-def test_evaluate_is_undecided_when_a_quarter_falls_before_the_landscape():
-    # A child of a schema-11 parent: the parent made the history rows at 0,
-    # 1000 and 2000 variations, and recorded no landscape for them.
-    variations = np.array([0.0, 1000.0, 2000.0,
-                           3000.0, 4000.0, 5000.0, 8000.0, 16000.0, 32000.0])
-    history = np.zeros((len(variations), 5))
-    history[:, 0] = variations
-    record = _Record(history=history, landscape=_settled_rows(6))
-    out = evaluate(record, [(0.1, 0.1, 1.0)])
-
-    # Checkpoint 3 is at 8000.  Its half, 4000, is recorded, but its quarter,
-    # 2000, falls before the first landscape row at 3000.  It is undecided,
-    # and does not pair with the row at 3000.
-    early = out.filter(out["checkpoint"] == 3)
-    assert early["halt"].to_list() == [None]
-    assert np.isnan(early["band_distance"].to_list()[0])
-    assert np.isnan(early["gain_ratio"].to_list()[0])
-
-    # Checkpoints 4 and 5 find their half and quarter among recorded rows.
-    decided = out.filter(out["checkpoint"].is_in([4, 5]))
-    assert decided["halt"].to_list() == [True, True]
+def test_no_projected_total_is_at_or_below_the_variations_spent():
+    # A pure power law has beta = 0.4 at every checkpoint, but each fitted
+    # model saturates, so its exponent can fall to tau before the end.
+    v = np.array([0.0] + [125.0 * 2 ** k for k in range(8)])
+    q = 100.0 * v ** 0.4
+    assert v[-1] == 16000.0
+    msg = budget_message(v, q, 0.40, 0.25)
+    assert _totals(msg) == []
+    assert "No fitted model can project the cost." in msg
+    assert "at or below tau already" in msg
 
 
-# ---- yardstick ----
-
-def test_yardstick_true_when_the_continuation_stays_in_band():
-    history = np.zeros((1, 5))
-    history[:, 0] = [100.0]
-    record = _Record(history=history, landscape=_settled_rows(1))
-
-    cont_history = np.zeros((4, 5))
-    cont_history[:, 0] = [100.0, 200.0, 300.0, 400.0]
-    continuation = _Record(history=cont_history, landscape=_settled_rows(4))
-
-    verdicts = yardstick(record, continuation, eps=0.0, alpha=0.1)
-    assert verdicts == [True]
+def test_a_model_below_the_spent_variations_is_named_without_a_total():
+    from hifuku.halt import MODELS
+    v = np.geomspace(1e3, 1e6, 12)
+    q = MODELS["Clench (Michaelis-Menten)"](v, 2.0, 1e-4)
+    # The Clench fit reaches tau = 0.25 at 3 / b = 30,000 variations.
+    msg = budget_message(v, q, 0.1, 0.25)
+    assert "(Clench (Michaelis-Menten))" not in msg
+    assert "Clench (Michaelis-Menten)" in msg
+    assert "at or below tau already" in msg
 
 
-def test_yardstick_false_when_the_continuation_grows_past_the_band():
-    history = np.zeros((1, 5))
-    history[:, 0] = [100.0]
-    record = _Record(history=history, landscape=_settled_rows(1))
-
-    cont_history = np.zeros((2, 5))
-    cont_history[:, 0] = [100.0, 400.0]
-    continuation = _Record(
-        history=cont_history,
-        landscape=[_settled_rows(1)[0], _growing_rows([30])[0]])
-
-    verdicts = yardstick(record, continuation, eps=0.0, alpha=0.1)
-    assert verdicts == [False]
+def test_an_undecided_beta_names_tau_in_the_head():
+    v = np.array([0.0, 100.0]); q = np.array([1.0, 1.0])
+    msg = budget_message(v, q, None, 0.25)
+    assert "could not halt at tau = 0.25." in msg
+    assert "No fitted model can project the cost." in msg
 
 
-def test_yardstick_is_undecided_when_the_continuation_falls_short():
-    history = np.zeros((1, 5))
-    history[:, 0] = [200.0]
-    record = _Record(history=history, landscape=_settled_rows(1))
+def test_the_fit_raises_no_optimize_warning():
+    from scipy.optimize import OptimizeWarning
+    v = np.array([0.0] + [125.0 * 2 ** k for k in range(8)])
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", OptimizeWarning)
+        fit_models(v, 100.0 * v ** 0.4)
+        fit_models(v, np.full_like(v, 5.0))
 
-    cont_history = np.zeros((3, 5))
-    cont_history[:, 0] = [100.0, 200.0, 300.0]
-    continuation = _Record(history=cont_history, landscape=_settled_rows(3))
 
-    verdicts = yardstick(record, continuation, eps=0.0, alpha=0.1)
-    assert verdicts == [None]
+@pytest.mark.parametrize("n,text", [
+    (5, "5"), (1234, "1,200"), (999_999, "1 million"),
+    (4.2e6, "4.2 million"), (9.4e7, "94 million"),
+    (1.2e11, "120,000 million"), (999.6e9, "1.0e+12"),
+    (2.1e15, "2.1e+15")])
+def test_counts_round_first_and_then_take_a_unit(n, text):
+    assert _count(n) == text

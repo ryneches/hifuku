@@ -44,7 +44,7 @@ from hifuku.constants import _DEFAULT_REPORTS
 #: Values already on the host for the halt test.  These cost nothing.
 FREE_NAMES = frozenset({
     "task", "iters", "n_filled", "best_logL", "coverage", "precision",
-    "converged", "final", "elapsed",
+    "beta", "converged", "final", "elapsed",
 })
 
 #: Values that cost a device read.  A monitor must name one to get it.
@@ -59,6 +59,10 @@ class Checkpoint:
     """One checkpoint of a running survey.
 
     ``logL_map`` and ``trees`` are None unless a monitor named them.
+
+    ``beta`` is the growth exponent of the QD-score at this checkpoint.  See
+    :mod:`hifuku.halt`.  It is None under the rate rule, before the guard,
+    and when the exponent is undecided.
     """
 
     task: Any
@@ -72,6 +76,7 @@ class Checkpoint:
     elapsed: float
     logL_map: np.ndarray | None = None
     trees: dict | None = None
+    beta: float | None = None
 
 
 @dataclass(frozen=True)
@@ -120,12 +125,13 @@ def _requested_names(fn) -> frozenset:
 
 
 def bind_monitor(monitor, *, caps, n_checkpoints: int,
-                 gate_window: int = 1) -> BoundMonitor | None:
+                 rate_window: int = 1,
+                 halt_rule: str = "qd_score") -> BoundMonitor | None:
     """Resolve a monitor against the vocabulary and the backend.
 
-    ``monitor=None`` selects the default reporter.  ``monitor=False`` gives
-    None, and the driver then calls nothing.  Any other value must be a
-    callable.
+    ``monitor=None`` selects the default reporter for ``halt_rule``.
+    ``monitor=False`` gives None, and the driver then calls nothing.  Any
+    other value must be a callable.
 
     Raises
     ------
@@ -136,7 +142,8 @@ def bind_monitor(monitor, *, caps, n_checkpoints: int,
     if monitor is False:
         return None
     if monitor is None:
-        monitor = default_reporter(n_checkpoints, gate_window)
+        monitor = default_reporter(n_checkpoints, rate_window,
+                                   halt_rule=halt_rule)
     if not callable(monitor):
         raise TypeError(
             f"monitor must be callable, None or False, got {type(monitor).__name__}")
@@ -182,7 +189,8 @@ def _survey_heading(task) -> str:
     return f"surveying {gene}{where}:"
 
 
-def default_reporter(n_checkpoints: int, gate_window: int = 1, stream=None):
+def default_reporter(n_checkpoints: int, rate_window: int = 1, stream=None,
+                     halt_rule: str = "qd_score"):
     """Build the monitor that runs when the caller gives none.
 
     The reporter writes survey statistics to stderr.  It is an ordinary monitor
@@ -198,15 +206,21 @@ def default_reporter(n_checkpoints: int, gate_window: int = 1, stream=None):
     A run of any size therefore gives about five to ten lines per gene.  Output
     goes to stderr so that stdout stays clean.
 
-    The halt rates need a trailing window of ``gate_window`` checkpoints.  Until
-    that many exist the rates have no value, and the line reports how much of
-    the window has filled instead.  A reader then sees progress toward a halt
-    rather than a column of ``nan``.
+    Each line also reports the quantity the halt rule reads.  Under the
+    QD-score rule this is the growth exponent ``beta``.  Before the guard, or
+    while the exponent is undecided, the line shows ``beta (guard)``.
+
+    Under the rate rule the line shows the two rates.  The rates need a
+    trailing window of ``rate_window`` checkpoints.  Until that many exist the
+    rates have no value, and the line reports how much of the window has
+    filled instead.  A reader then sees progress toward a halt rather than a
+    column of ``nan``.
     """
     every = max(1, n_checkpoints // _DEFAULT_REPORTS)
     seen = [0]
 
-    def report(task, iters, n_filled, best_logL, coverage, precision, final):
+    def report(task, iters, n_filled, best_logL, coverage, precision, final,
+               beta=None):
         seen[0] += 1
         out = sys.stderr if stream is None else stream
         # A batch surveys one gene after another through one reporter each, so
@@ -219,8 +233,11 @@ def default_reporter(n_checkpoints: int, gate_window: int = 1, stream=None):
             return
         line = (f"  iters={iters:>10d}  niches={n_filled:>7d}  "
                 f"best={best_logL:>14.3f}")
-        if math.isnan(coverage) or math.isnan(precision):
-            line += f"  halt window {min(seen[0], gate_window)}/{gate_window}"
+        if halt_rule == "qd_score":
+            line += ("  beta (guard)" if beta is None
+                     else f"  beta={beta:.3f}")
+        elif math.isnan(coverage) or math.isnan(precision):
+            line += f"  halt window {min(seen[0], rate_window)}/{rate_window}"
         else:
             line += f"  coverage={coverage:.3e}  precision={precision:.3e}"
         print(line, file=out)

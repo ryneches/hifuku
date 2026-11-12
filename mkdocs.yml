@@ -60,13 +60,16 @@ nav:
     - Run Parameters: api/params.md
     - Backend Protocol: api/backend.md
     - Survey Driver: api/driver.md
+    - Halt Rule: api/halt.md
     - Checkpoint Monitors: api/monitor.md
     - Offline Chart Analysis: api/analysis2d.md
     - Chart Selection: api/charts.md
     - Ordination: api/ordination.md
     - Survey IO: api/survey_io.md
+    - Survey Analysis: api/analysis.md
   - Theory:
     - theory/index.md
+    - The QD-score Halt: theory/halt.md
     - Phylogenetic Foundations:
       - Felsenstein 1981: theory/literature/felsenstein1981.md
       - Tavaré 1986: theory/literature/tavare1986.md
@@ -105,11 +108,14 @@ nav:
       - Iterated Local Search (Lourenco et al. 2003): theory/literature/lourenco2003ils.md
       - Levy Flights (Viswanathan et al. 1999): theory/literature/viswanathan1999levy.md
       - MAP-Elites (Mouret & Clune 2015): theory/literature/mouret2015mapelites.md
+      - Quality Diversity and the QD-score (Pugh et al. 2016): theory/literature/pugh2016quality.md
       - Bayesian Optimization (Shahriari et al. 2016): theory/literature/shahriari2016bayesopt.md
     - Sequential Stopping:
       - Fixed-Width Intervals (Chow & Robbins 1965): theory/literature/chow1965asymptotic.md
       - Stopping Rules for Simulation (Glynn & Whitt 1992): theory/literature/glynn1992asymptotic.md
       - Stopping a Discovery Process (Dalal & Mallows 1988): theory/literature/dalal1988testing.md
+      - Species Accumulation Functions (Soberón & Llorente 1993): theory/literature/soberon1993accumulation.md
+      - Extrapolating Accumulation Curves (Colwell & Coddington 1994): theory/literature/colwell1994extrapolation.md
     - Random Number Generation:
       - Generators, Draws and Testing (Blackman & Vigna 2021; Goualard 2022; L'Ecuyer & Simard 2007): theory/literature/random-number-generation.md
     - Numerical Methods:

@@ -1,228 +1,232 @@
-"""Offline evaluation of candidate halt rules against recorded landscapes.
+"""The QD-score halt rule.
 
-A survey halts during the run, from the trailing-window rates of
-:func:`hifuku.driver.windowed_rates`.  This module does not change that rule.
-It reads the landscape rows a survey already recorded, through
-:func:`hifuku.landscape.landscape_row`.  It scores a grid of alternative
-settings against those rows, so a reader can judge a candidate rule from
-stored data, before the rule ever runs.
+The QD-score of an archive (Pugh et al. 2016) is the sum over its filled
+niches of each elite's log-likelihood above an offset.  Here the offset is
+the lowest elite the survey has held, so the whole archive counts.  The
+driver records, at every checkpoint, the sum ``S`` and the count ``N`` of
+the elite log-likelihoods and the running minimum ``m``, so the QD-score of
+any checkpoint under any later offset is ``S - N * m`` exactly.
 
-The scoring rests on two identities.  Both are derived with no measured
-number, in ``docs/theory/algebra/strahler1952hypsometry-band.py``.  The
-volume above a floor is the sum of elite log-likelihood above that floor.
-The one-sided band condition compares a later archive's hypsometric curve
-with an earlier one, after a rank shift of ``K = floor(alpha * N)``.  The
-later curve stays within ``eps`` of the earlier one exactly when every rank
-beyond ``K`` gained at most ``eps`` over the rank ``K`` places back in the
-earlier archive.
+The growth exponent at a checkpoint at ``v`` variations, against the half
+checkpoint ``h``, is ``beta = log2(Q_v / Q_h) / log2(v / v_h)``: a doubling
+of effort multiplies the QD-score by ``2**beta``.  A survey halts when
+``beta <= tau``, counting only checkpoints at least
+``HALT_QD_GUARD_DOUBLINGS`` doublings past its first.
 
-A landscape row holds twenty-one quantiles of elite log-likelihood above its
-own floor, not the elites themselves.  :func:`_values` rebuilds an
-approximate sorted list of ``N`` elites from those quantiles, by linear
-interpolation.  The rebuilt list is exact when ``N`` is at most the quantile
-count, and only approximate above it.
+When a budget ends before the halt, three accumulation functions (Soberon
+and Llorente 1993) are fitted to the survey's QD-score history and each
+gives the variations at which its growth exponent reaches ``tau``.  The
+forms are derived in
+``docs/theory/algebra/soberon1993accumulation-growth-exponent.py``.  The
+three disagree when extrapolated, so the message reports them as a range.
 """
 from __future__ import annotations
 
+import math
+import warnings
+
 import numpy as np
-import polars as pl
+from scipy.optimize import OptimizeWarning, brentq, curve_fit
 
-from hifuku.constants import LANDSCAPE_QUANTILES
-
-#: Quantile levels a landscape row stores, ascending.
-_LEVELS = np.linspace(0.0, 1.0, LANDSCAPE_QUANTILES)
+from hifuku.constants import HALT_QD_GUARD_DOUBLINGS
 
 
-def _values(row) -> np.ndarray:
-    """An ascending, approximately sorted list of the elites a row summarizes.
-
-    The row holds ``N`` at column 2 and, from column 4, the elite
-    log-likelihoods above the row's floor at twenty-one evenly spaced
-    quantile levels.  This interpolates those quantiles at ``N`` evenly
-    spaced ranks, which reproduces the original sorted values exactly when
-    ``N`` does not exceed the quantile count.
-    """
-    n = int(row[2])
-    if n == 0:
-        return np.zeros(0)
-    quantiles = row[4:4 + LANDSCAPE_QUANTILES]
-    ranks = np.linspace(0.0, 1.0, n)
-    return np.interp(ranks, _LEVELS, quantiles)
+def qd_scores(sums, counts, offset: float) -> np.ndarray:
+    """The QD-score of each checkpoint, read with one offset."""
+    return np.asarray(sums, float) - np.asarray(counts, float) * float(offset)
 
 
-def band_distance(now, then, alpha: float) -> float:
-    """The smallest ``eps`` for which ``now`` stays within the band of ``then``.
-
-    ``K`` is ``floor(alpha * N_now)`` elites.  Rank ``r`` of ``now``, counted
-    from the best elite down, pairs with rank ``r - K`` of ``then``.  The
-    band holds when every rank of ``now`` beyond ``K`` gained at most ``eps``
-    over its paired rank.  The result is infinite when ``then`` is too short
-    to pair with every such rank.  Otherwise the result is the largest such
-    gain, floored at zero.
-    """
-    now_vals = _values(now)[::-1]
-    then_vals = _values(then)[::-1]
-    n_now, n_then = len(now_vals), len(then_vals)
-    k = int(np.floor(alpha * n_now))
-    if n_now - k > n_then:
-        return float("inf")
-    gains = [now_vals[r] - then_vals[r - k] for r in range(k, n_now)]
-    return max([0.0] + gains)
-
-
-def volume_above(row, floor: float) -> float:
-    """The sum of elite log-likelihood above ``floor``, read from ``row``.
-
-    ``row[3]`` holds this same sum for the row's own floor, computed from the
-    elites directly rather than from the interpolated quantiles here.  So
-    when ``floor`` equals the row's own floor, this matches ``row[3]`` within
-    one quantile spacing times ``N``.
-    """
-    values = _values(row)
-    return float(np.sum(np.maximum(values - floor, 0.0)))
-
-
-def gain_ratio(rows, i_now: int, i_half: int, i_quarter: int) -> float:
-    """How the latest volume gain compares with the one before it.
-
-    ``A1`` is the volume gained, above the current floor, between the
-    checkpoint at half the depth and the checkpoint under evaluation.  ``A0``
-    is the gain, above the same floor, between the checkpoint at a quarter
-    of the depth and the one at half.  A steady rate of discovery gives a
-    ratio near one.  A slowing rate gives one below it.  The ratio is zero
-    when both gains are zero, and infinite when only the earlier gain is.
-    """
-    floor = rows[i_now][0]
-    a1 = volume_above(rows[i_now], floor) - volume_above(rows[i_half], floor)
-    a0 = volume_above(rows[i_half], floor) - volume_above(rows[i_quarter], floor)
-    if a0 == 0.0 and a1 == 0.0:
-        return 0.0
-    if a0 == 0.0:
-        return float("inf")
-    return a1 / a0
-
-
-def _aligned(record):
-    """``record``'s history and landscape, trimmed to the same row count.
-
-    A child resumed from a schema-11 parent holds fewer landscape rows than
-    history rows: the missing rows are the ones its parent made before the
-    landscape was recorded.  Alignment takes the last ``len(landscape)``
-    history rows, which are the checkpoints the landscape does cover.
-    """
-    landscape = record.landscape
-    history = np.asarray(record.history)
-    if landscape is None or len(landscape) == 0:
-        return history[:0], np.zeros((0, 0))
-    landscape = np.asarray(landscape)
-    history = history[-len(landscape):]
-    return history, landscape
-
-
-def _nearest(variations: np.ndarray, target: float) -> int:
-    """The index whose variation count is closest to ``target``."""
-    return int(np.argmin(np.abs(variations - target)))
-
-
-def _nearest_before(variations: np.ndarray, target: float, limit: int):
-    """The index below ``limit`` whose variation count is nearest ``target``.
-
-    Only indices strictly below ``limit`` are candidates.  This returns
-    ``None`` when ``limit`` is zero, so that there is no such index.  It also
-    returns ``None`` when ``target`` is below the first variation count.  The
-    rows then do not cover ``target``, and the nearest row can be far from it.
-    """
-    if limit <= 0 or target < variations[0]:
+def _half(variations: np.ndarray, i: int) -> int | None:
+    """The strictly earlier checkpoint whose variation count is nearest half
+    of checkpoint ``i``'s, or None when there is none."""
+    if i <= 0:
         return None
-    return int(np.argmin(np.abs(variations[:limit] - target)))
+    return int(np.argmin(np.abs(variations[:i] - variations[i] / 2.0)))
 
 
-#: Columns of the table :func:`evaluate` returns.
-_EVALUATE_SCHEMA = {
-    "checkpoint": pl.Int64, "variations": pl.Float64, "margin": pl.Float64,
-    "eps_share": pl.Float64, "alpha": pl.Float64, "r_star": pl.Float64,
-    "band_distance": pl.Float64, "gain_ratio": pl.Float64, "halt": pl.Boolean,
-}
+def growth_exponent(variations, qd, i: int) -> float | None:
+    """The growth exponent at checkpoint ``i``, or None when undecided.
 
-
-def evaluate(record, settings) -> pl.DataFrame:
-    """Score a grid of halt settings against every checkpoint of ``record``.
-
-    ``settings`` is an iterable of ``(eps_share, alpha, r_star)`` triples.
-    The gain ratio needs a checkpoint, the one at half its depth, and the one
-    at a quarter.  A record with fewer than four checkpoints gives an empty
-    table.
-
-    For each checkpoint, the half checkpoint is the one, among those
-    strictly earlier, nearest half its variation count.  The quarter
-    checkpoint is the one, among those strictly earlier than the half
-    checkpoint, nearest a quarter of the variation count.  A checkpoint
-    without such a half or quarter is undecided.  Its ``band_distance`` and
-    ``gain_ratio`` are NaN, and its ``halt`` is ``None``, for every setting.
-    This keeps an early checkpoint from pairing with itself, which would
-    read as a trivial halt.
-
-    A checkpoint is also undecided when half or a quarter of its variation
-    count is below that of the first landscape row.  This occurs in a
-    record that continues a record with no landscape.  The nearest row is
-    then far from the half or the quarter.
-
-    For a checkpoint with both, the checkpoint's margin is its best
-    log-likelihood above its floor.  The rule halts when the band distance
-    from the half checkpoint is at most ``eps_share`` of that margin.  The
-    gain ratio must also be at most ``r_star``.
+    Undecided when there is no earlier checkpoint, when the half checkpoint
+    has no variations, or when either QD-score is not positive.
     """
-    history, landscape = _aligned(record)
-    n = len(landscape)
-    if n < 4:
-        return pl.DataFrame(schema=_EVALUATE_SCHEMA)
-    variations = history[:, 0]
-    rows = []
-    for i in range(n):
-        v = variations[i]
-        h = _nearest_before(variations, v / 2.0, i)
-        q = _nearest_before(variations, v / 4.0, h) if h is not None else None
-        margin = landscape[i][1] - landscape[i][0]
-        for eps_share, alpha, r_star in settings:
-            if h is None or q is None:
-                bd, gr, halt = float("nan"), float("nan"), None
-            else:
-                bd = band_distance(landscape[i], landscape[h], alpha)
-                gr = gain_ratio(landscape, i, h, q)
-                halt = bool(bd <= eps_share * margin and gr <= r_star)
-            rows.append((i, float(v), float(margin), float(eps_share),
-                        float(alpha), float(r_star), bd, gr, halt))
-    return pl.DataFrame(rows, orient="row", schema=_EVALUATE_SCHEMA)
+    variations = np.asarray(variations, float)
+    qd = np.asarray(qd, float)
+    h = _half(variations, i)
+    if h is None or variations[h] <= 0.0 or qd[h] <= 0.0 or qd[i] <= 0.0:
+        return None
+    return math.log2(qd[i] / qd[h]) / math.log2(variations[i] / variations[h])
 
 
-def yardstick(record, continuation, eps: float, alpha: float) -> list:
-    """Whether ``continuation`` bears out each halt point of ``record``.
+def past_guard(variations, i: int) -> bool:
+    """True when checkpoint ``i`` is at least ``HALT_QD_GUARD_DOUBLINGS``
+    doublings past the first checkpoint with positive variations."""
+    variations = np.asarray(variations, float)
+    positive = variations[variations > 0.0]
+    return bool(positive.size and variations[i] >= positive[0] * 2.0 ** (
+        HALT_QD_GUARD_DOUBLINGS))
 
-    ``continuation`` is a record that continues ``record``.  It is a later
-    leg, or a forced-full run carried past where the present rule would
-    stop.  For each checkpoint of ``record`` at variation count ``v``, this
-    finds the row of ``continuation`` nearest ``4 * v`` by variation count.
-    It then asks whether that row stays within the band of the checkpoint's
-    own row, at the given ``eps`` and ``alpha``.
 
-    The result is a list with one entry per checkpoint of ``record``.  Each
-    entry is ``True`` when the band holds, and ``False`` when it does not.
-    An entry is ``None`` when ``continuation`` has not reached ``4 * v``.
-    That case is undecided, not a failure of the band.
+def qd_halts(variations, sums, counts, minima, i: int, tau: float) -> bool:
+    """True when the survey halts at checkpoint ``i`` under the QD-score rule.
+
+    The offset is the running minimum at ``i``.  A checkpoint before the
+    guard, or with an undecided growth exponent, does not halt.
     """
-    history, landscape = _aligned(record)
-    cont_history, cont_landscape = _aligned(continuation)
-    if len(cont_landscape) == 0:
-        return [None] * len(landscape)
-    cont_variations = cont_history[:, 0]
-    reach = float(np.max(cont_variations))
-    verdicts = []
-    for i in range(len(landscape)):
-        target = 4.0 * history[i, 0]
-        if reach < target:
-            verdicts.append(None)
+    variations = np.asarray(variations, float)
+    if not past_guard(variations, i):
+        return False
+    qd = qd_scores(sums, counts, float(np.asarray(minima)[i]))
+    beta = growth_exponent(variations, qd, i)
+    return beta is not None and beta <= tau
+
+
+def _exponential(v, a, b):
+    return a * (1.0 - np.exp(-b * v))
+
+
+def _clench(v, a, b):
+    return a * v / (1.0 + b * v)
+
+
+def _logarithmic(v, a, z):
+    return np.log1p(z * a * v) / z
+
+
+#: The three accumulation functions, by name.  Each takes ``(v, p0, p1)``.
+MODELS = {"negative exponential": _exponential,
+          "Clench (Michaelis-Menten)": _clench,
+          "logarithmic": _logarithmic}
+
+
+def _start(name, v, q):
+    """A starting point for the fit, from the first and last points."""
+    if name == "negative exponential":
+        return 2.0 * q[-1], 1.0 / v[-1]
+    if name == "Clench (Michaelis-Menten)":
+        return 2.0 * q[0] / v[0], 1.0 / v[-1]
+    return 2.0 * q[0] / v[0], 1.0 / q[-1]
+
+
+def fit_models(variations, qd) -> dict:
+    """Fit each accumulation function by least squares on ``log Q``.
+
+    Only checkpoints with positive variations and positive QD-score are
+    used.  Of these, the fit uses the checkpoints at or past the guard of
+    :func:`past_guard`.  When fewer than three such checkpoints are past
+    the guard, the fit uses all of them.  A model whose fit fails, or that
+    has fewer than three points to fit, is left out of the result.
+    """
+    v = np.asarray(variations, float)
+    q = np.asarray(qd, float)
+    keep = (v > 0.0) & (q > 0.0)
+    guarded = keep & np.array([past_guard(v, i) for i in range(v.size)],
+                              dtype=bool)
+    if np.count_nonzero(guarded) >= 3:
+        keep = guarded
+    v, q = v[keep], q[keep]
+    out = {}
+    if v.size < 3:
+        return out
+    for name, f in MODELS.items():
+        try:
+            with np.errstate(invalid="ignore", divide="ignore",
+                             over="ignore"), warnings.catch_warnings():
+                warnings.simplefilter("ignore", OptimizeWarning)
+                p, _ = curve_fit(lambda x, a, b: np.log(f(x, a, b)), v,
+                                 np.log(q), p0=_start(name, v, q),
+                                 maxfev=20000)
+            if np.all(np.isfinite(p)) and np.all(p > 0.0):
+                out[name] = (float(p[0]), float(p[1]))
+        except (RuntimeError, ValueError, FloatingPointError):
             continue
-        j = _nearest(cont_variations, target)
-        bd = band_distance(cont_landscape[j], landscape[i], alpha)
-        verdicts.append(bool(bd <= eps))
-    return verdicts
+    return out
+
+
+def variations_to_tau(model: str, params, tau: float) -> float | None:
+    """Variations at which a fitted model's growth exponent reaches ``tau``."""
+    a, b = params
+    if model == "Clench (Michaelis-Menten)":
+        return (1.0 / tau - 1.0) / b
+    if model == "negative exponential":
+        # math.expm1 overflows above about 709; s/expm1(s) is far below any
+        # tau by 700, so the bracket holds the root.
+        x = brentq(lambda s: s / math.expm1(s) - tau, 1e-12, 700.0)
+        return x / b
+    if model == "logarithmic":
+        # Solve in w = ln(u): the root spans many orders of magnitude.  At
+        # w = 690 the growth exponent is far below any tau in (0, 1).
+        w = brentq(lambda w: math.exp(w) / ((1.0 + math.exp(w))
+                                            * math.log1p(math.exp(w))) - tau,
+                   -27.0, 690.0)
+        return math.exp(w) / (b * a)
+    return None
+
+
+def _count(n: float) -> str:
+    """A variation count to two significant figures.
+
+    The count is rounded first, and the unit comes from the rounded value.
+    Counts from one million are in words for millions.  Counts from
+    ``10**12`` are in scientific notation.
+    """
+    r = float(f"{n:.2g}")
+    if r >= 1e12:
+        return f"{r:.1e}"
+    if r >= 1e6:
+        return f"{r / 1e6:,g} million"
+    return f"{r:,.0f}"
+
+
+def _names(names: list) -> str:
+    """Model names joined into one phrase."""
+    if len(names) == 1:
+        return names[0]
+    return ", ".join(names[:-1]) + " and " + names[-1]
+
+
+def budget_message(variations, qd, beta, tau: float) -> str:
+    """The warning for a survey whose budget ended before the halt.
+
+    A model that projects a total above the variations spent gives that
+    total.  A model that projects a total at or below the variations spent
+    puts the growth exponent at or below ``tau`` already.  The message names
+    such a model in a separate clause and gives no total for it.
+    """
+    used = float(np.asarray(variations, float)[-1])
+    spent = _count(used)
+    if beta is None:
+        head = (f"The growth of the QD-score has not been measured past the "
+                f"guard after {spent} variations, so the survey could not "
+                f"halt at tau = {tau:g}.")
+    else:
+        head = (f"The QD-score is still growing (beta = {beta:.2f} per "
+                f"doubling at {spent} variations); the landscape has not "
+                f"settled to tau = {tau:g}.")
+    fits = fit_models(variations, qd)
+    projected, below = [], []
+    for name, params in fits.items():
+        try:
+            target = variations_to_tau(name, params, tau)
+        except (ValueError, ZeroDivisionError, OverflowError, RuntimeError):
+            continue
+        if target is None or not math.isfinite(target):
+            continue
+        if target > used:
+            projected.append(f"about {_count(target)} ({name})")
+        else:
+            below.append(name)
+    if projected:
+        message = (head + " Projected total variations to reach it: "
+                   + ", ".join(projected) + ". The models disagree by "
+                   "design; read them as a range, not an estimate.")
+    else:
+        message = head + " No fitted model can project the cost."
+    if below:
+        one = len(below) == 1
+        message += (f" The fitted {_names(below)} "
+                    f"{'model puts' if one else 'models put'} the growth "
+                    f"exponent at or below tau already, so "
+                    f"{'it does' if one else 'they do'} not describe the "
+                    f"growth of this survey.")
+    return message

@@ -105,6 +105,9 @@ KEYS=(
   glynn1992asymptotic
   dalal1988testing
   strahler1952hypsometry
+  pugh2016quality
+  colwell1994extrapolation
+  soberon1993accumulation
 )
 
 declare -A DOI=(
@@ -183,6 +186,9 @@ declare -A DOI=(
   [glynn1992asymptotic]="10.1214/aoap/1177005777"
   [dalal1988testing]="10.2307/2289319"
   [strahler1952hypsometry]="10.1130/0016-7606(1952)63[1117:HAAOET]2.0.CO;2"
+  [pugh2016quality]="10.3389/frobt.2016.00040"
+  [colwell1994extrapolation]="10.1098/rstb.1994.0091"
+  [soberon1993accumulation]="10.1046/j.1523-1739.1993.07030480.x"
 )
 
 TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT

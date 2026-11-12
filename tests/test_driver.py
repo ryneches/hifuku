@@ -143,8 +143,8 @@ _STATED_GRID = dict(cell=0.125, origin=0.0)
 
 def _params(**kw):
     base = dict(n_iters=1000, checkpoint_every=100, n_walkers=1, walk_steps=1,
-                gate_window=3, coverage_eps=1e-3, precision_eps=1e-3,
-                logl_margin=100.0, **_STATED_GRID)
+                halt_rule="rate", rate_window=3, rate_coverage_eps=1e-3,
+                rate_precision_eps=1e-3, logl_margin=100.0, **_STATED_GRID)
     base.update(kw)
     return ArchiveParams(**base)
 
@@ -189,9 +189,9 @@ def test_force_full_run_ignores_the_halt():
 
 def test_rates_are_nan_until_the_window_is_full():
     backend = FakeBackend([(50, 5.0)] * 20)
-    result = run_survey(backend, ctx=None, params=_params(gate_window=5),
+    result = run_survey(backend, ctx=None, params=_params(rate_window=5),
                         monitor=False)
-    # Row 0 is the seed row; the window needs gate_window checkpoints.
+    # Row 0 is the seed row; the window needs rate_window checkpoints.
     assert np.isnan(result.history[1:5, 3]).all()
     assert not np.isnan(result.history[5, 3])
 
@@ -203,13 +203,13 @@ def test_history_has_one_row_per_checkpoint_plus_the_seed_row():
     assert result.history[0][0] == 0
 
 
-def test_gate_window_changes_the_halt_iteration():
-    """F3: gate_window must have an effect on every backend."""
+def test_rate_window_changes_the_halt_iteration():
+    """rate_window must have an effect on every backend."""
     script = [(50, 5.0)] * 4 + [(0, 0.0)] * 12
     short = run_survey(FakeBackend(script), ctx=None,
-                       params=_params(gate_window=2), monitor=False)
+                       params=_params(rate_window=2), monitor=False)
     long = run_survey(FakeBackend(script), ctx=None,
-                      params=_params(gate_window=6), monitor=False)
+                      params=_params(rate_window=6), monitor=False)
     assert short.halt_iter < long.halt_iter
 
 
@@ -616,8 +616,9 @@ def test_a_checkpoint_carries_every_free_value():
 
 def _auto_params(**kw):
     """Parameters that leave the shape to the engine."""
-    base = dict(n_iters=1000, gate_window=3, coverage_eps=1e-3,
-                precision_eps=1e-3, logl_margin=100.0, **_STATED_GRID)
+    base = dict(n_iters=1000, halt_rule="rate", rate_window=3,
+                rate_coverage_eps=1e-3, rate_precision_eps=1e-3,
+                logl_margin=100.0, **_STATED_GRID)
     base.update(kw)
     return ArchiveParams.resolve({"n_walkers": "auto",
                                   "checkpoint_every": "auto"}, base)
@@ -670,9 +671,9 @@ def test_a_stated_shape_reaches_the_backend_unchanged():
 def test_a_budget_shorter_than_the_window_warns():
     """The halt cannot fire, so converge=True would quietly do nothing."""
     backend = FakeBackend([(50, 5.0)] * 20)
-    with pytest.warns(RuntimeWarning, match="gate_window"):
+    with pytest.warns(RuntimeWarning, match="rate_window"):
         run_survey(backend, ctx=None,
-                   params=_params(n_iters=400, gate_window=10), monitor=False)
+                   params=_params(n_iters=400, rate_window=10), monitor=False)
 
 
 def test_no_warning_when_the_budget_covers_the_window():
@@ -681,7 +682,7 @@ def test_no_warning_when_the_budget_covers_the_window():
     with warnings.catch_warnings():
         warnings.simplefilter("error")
         run_survey(backend, ctx=None,
-                   params=_params(n_iters=1000, gate_window=10), monitor=False)
+                   params=_params(n_iters=1000, rate_window=10), monitor=False)
 
 
 def test_no_warning_when_convergence_is_off():
@@ -691,7 +692,7 @@ def test_no_warning_when_convergence_is_off():
     with warnings.catch_warnings():
         warnings.simplefilter("error")
         run_survey(backend, ctx=None,
-                   params=_params(n_iters=400, gate_window=10, converge=False),
+                   params=_params(n_iters=400, rate_window=10, converge=False),
                    monitor=False)
 
 
@@ -699,11 +700,11 @@ def test_the_warning_names_the_three_ways_out():
     backend = FakeBackend([(50, 5.0)] * 20)
     with pytest.warns(RuntimeWarning) as caught:
         run_survey(backend, ctx=None,
-                   params=_params(n_iters=400, gate_window=10), monitor=False)
+                   params=_params(n_iters=400, rate_window=10), monitor=False)
     message = str(caught[0].message)
     assert "n_iters" in message
     assert "checkpoint_every" in message
-    assert "gate_window" in message
+    assert "rate_window" in message
 
 
 def test_the_default_monitor_shows_the_window_filling(capsys):
@@ -711,7 +712,7 @@ def test_the_default_monitor_shows_the_window_filling(capsys):
     backend = FakeBackend([(50, 5.0)] * 20)
     with pytest.warns(RuntimeWarning):
         run_survey(backend, ctx=None, params=_params(n_iters=400,
-                                                     gate_window=10))
+                                                     rate_window=10))
     err = capsys.readouterr().err
     assert "nan" not in err
     assert "halt window" in err
@@ -720,10 +721,209 @@ def test_the_default_monitor_shows_the_window_filling(capsys):
 
 def test_the_default_monitor_shows_the_rates_once_they_exist(capsys):
     backend = FakeBackend([(50, 5.0)] * 20)
-    run_survey(backend, ctx=None, params=_params(n_iters=1000, gate_window=3))
+    run_survey(backend, ctx=None, params=_params(n_iters=1000, rate_window=3))
     err = capsys.readouterr().err
     assert "coverage=" in err
     assert "precision=" in err
+
+
+# ---- the QD-score halt -----------------------------------------------------
+
+#: A stream whose elites improve more and more slowly: new niches and elite
+#: gain fall as one over the square of the checkpoint number.  Its QD-score
+#: grows ever more slowly and halts inside a budget of ten checkpoints.
+_SLOWING = [(int(round(40 / (k * k))), 8.0 / (k * k)) for k in range(1, 40)]
+
+#: The stream the rate-rule tests above halt on at 700 variations.
+_SATURATING = [(50, 5.0)] * 4 + [(0, 0.0)] * 8
+
+
+@pytest.fixture
+def fake_survey():
+    """Run a scripted survey under one halt rule and return its result.
+
+    ``split_at`` runs the budget as two calls, the second resuming the first
+    after that many checkpoints.  ``n_iters_small`` gives a budget that ends
+    while the QD-score still grows.  ``n_checkpoints`` sets the budget in
+    checkpoints.  ``parent_without_qd`` resumes from a snapshot that holds no
+    QD-score rows.
+    """
+    import dataclasses
+    import warnings
+
+    def run(halt_rule="qd_score", *, force_full_run=False, split_at=None,
+            n_iters_small=False, n_checkpoints=10, parent_without_qd=False):
+        script = _SATURATING if halt_rule == "rate" else _SLOWING
+        if n_iters_small:
+            n_checkpoints = 5
+        kw = dict(halt_rule=halt_rule, force_full_run=force_full_run)
+        if halt_rule == "qd_score":
+            kw.update(rate_window=constants.HALT_RATE_WINDOW,
+                      rate_coverage_eps=constants.HALT_RATE_COVERAGE_EPS,
+                      rate_precision_eps=constants.HALT_RATE_PRECISION_EPS)
+        if parent_without_qd and split_at is None:
+            split_at = 3
+        if split_at is None:
+            return run_survey(FakeBackend(script), ctx=None,
+                              params=_params(n_iters=100 * n_checkpoints, **kw),
+                              monitor=False)
+        with warnings.catch_warnings():
+            # The first leg is too short to halt, and says so.
+            warnings.simplefilter("ignore", RuntimeWarning)
+            first = run_survey(FakeBackend(script), ctx=None,
+                               params=_params(n_iters=100 * split_at, **kw),
+                               monitor=False)
+        snapshot = first.snapshot
+        if parent_without_qd:
+            snapshot = dataclasses.replace(snapshot, qd=None)
+        return run_survey(
+            FakeBackend(script), ctx=None,
+            params=_params(n_iters=100 * (n_checkpoints - split_at), **kw),
+            monitor=False, resume=snapshot)
+
+    return run
+
+
+def test_each_checkpoint_records_the_sum_count_and_running_minimum(fake_survey):
+    result = fake_survey(halt_rule="qd_score", force_full_run=True)
+    qd = result.qd
+    assert qd.shape == (len(result.landscape), 3)
+    assert np.all(np.diff(qd[:, 2]) <= 0.0)        # running minimum
+    assert np.all(qd[:, 1] >= 1)
+
+
+def test_the_sum_is_the_exact_sum_of_the_elites_read(monkeypatch):
+    """S, N and m come from the elites the driver reads at each checkpoint."""
+    import math
+    seen = []
+    backend = FakeBackend(_SLOWING)
+    read = backend.read_elites
+
+    def spy(handle):
+        ij, logl = read(handle)
+        seen.append(logl.copy())
+        return ij, logl
+
+    monkeypatch.setattr(backend, "read_elites", spy)
+    result = run_survey(backend, ctx=None,
+                        params=_params(halt_rule="qd_score",
+                                       rate_window=constants.HALT_RATE_WINDOW,
+                                       rate_coverage_eps=constants.HALT_RATE_COVERAGE_EPS,
+                                       rate_precision_eps=constants.HALT_RATE_PRECISION_EPS,
+                                       force_full_run=True),
+                        monitor=False)
+    lowest = math.inf
+    for row, logl in zip(result.qd, seen):
+        lowest = min(lowest, float(logl.min()))
+        assert tuple(row) == (math.fsum(logl), float(logl.size), lowest)
+
+
+def test_the_survey_halts_where_the_rule_names(fake_survey):
+    from hifuku.halt import qd_halts
+    result = fake_survey(halt_rule="qd_score")
+    v = result.history[:, 0]
+    S, N, m = result.qd.T
+    first = next(i for i in range(len(v))
+                 if qd_halts(v, S, N, m, i, result.params.qd_tau))
+    assert result.converged and result.halt_iter == int(v[first])
+
+
+def test_the_rate_rule_still_halts_as_it_did(fake_survey):
+    a = fake_survey(halt_rule="rate")
+    assert a.converged  # the existing rate-rule expectations, unchanged
+    assert a.halt_iter == 7 * 100
+
+
+def test_a_restarted_survey_halts_where_an_unbroken_one_does(fake_survey):
+    whole = fake_survey(halt_rule="qd_score")
+    split = fake_survey(halt_rule="qd_score", split_at=3)
+    assert split.halt_iter == whole.halt_iter
+    assert np.array_equal(split.qd, whole.qd)
+
+
+def test_a_budget_that_ends_first_warns_with_the_projections(fake_survey):
+    with pytest.warns(RuntimeWarning, match="range, not an estimate|could be fitted"):
+        result = fake_survey(halt_rule="qd_score", n_iters_small=True)
+    assert not result.converged
+
+
+def test_a_budget_too_short_for_the_guard_warns_sensibly(fake_survey):
+    with pytest.warns(RuntimeWarning) as caught:
+        result = fake_survey(halt_rule="qd_score", n_checkpoints=2)
+    assert not result.converged
+    text = " ".join(str(w.message) for w in caught)
+    assert "has not been measured past the guard" in text
+    assert "still growing" not in text
+
+
+def test_a_child_of_a_record_without_qd_rows_decides_on_its_own_rows(fake_survey):
+    # The child's first row is its first checkpoint, at 400 variations, so
+    # its guard lies past its budget and it warns that it could not halt.
+    with pytest.warns(RuntimeWarning, match="past the guard"):
+        child = fake_survey(halt_rule="qd_score", parent_without_qd=True)
+    assert child.qd.shape[0] < len(child.history)
+    assert child.qd.shape[0] == len(child.history) - 4
+
+
+def test_an_archive_with_no_elites_leaves_the_qd_rule_undecided():
+    import math
+    from hifuku.driver import _qd_decision, _qd_row
+    rows = [_qd_row(np.array([]), [])]
+    for _ in range(5):
+        rows.append(_qd_row(np.array([]), rows))
+    assert rows[-1] == (0.0, 0.0, math.inf)
+    history = [(100 * 2 ** k, 0, 0.0, 0.0, 0.0) for k in range(6)]
+    halts, beta, _, _ = _qd_decision(history, rows, 0.25)
+    assert halts is False and beta is None
+
+
+def test_the_snapshot_carries_the_qd_rows(fake_survey):
+    result = fake_survey(halt_rule="qd_score")
+    assert np.array_equal(result.snapshot.qd, result.qd)
+
+
+def test_no_budget_warning_when_the_survey_halts():
+    import warnings
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        result = run_survey(FakeBackend(_SLOWING), ctx=None,
+                            params=_params(
+                                halt_rule="qd_score",
+                                rate_window=constants.HALT_RATE_WINDOW,
+                                rate_coverage_eps=constants.HALT_RATE_COVERAGE_EPS,
+                                rate_precision_eps=constants.HALT_RATE_PRECISION_EPS),
+                            monitor=False)
+    assert result.converged
+
+
+def test_the_default_monitor_reports_beta_under_the_qd_score_rule(capsys):
+    run_survey(FakeBackend(_SLOWING), ctx=None,
+               params=_params(halt_rule="qd_score",
+                              rate_window=constants.HALT_RATE_WINDOW,
+                              rate_coverage_eps=constants.HALT_RATE_COVERAGE_EPS,
+                              rate_precision_eps=constants.HALT_RATE_PRECISION_EPS,
+                              force_full_run=True))
+    err = capsys.readouterr().err
+    assert "beta=" in err
+    assert "beta (guard)" in err
+    assert "coverage=" not in err
+
+
+def test_a_monitor_can_name_beta():
+    seen = []
+
+    def watch(iters, beta):
+        seen.append(beta)
+
+    run_survey(FakeBackend(_SLOWING), ctx=None,
+               params=_params(halt_rule="qd_score",
+                              rate_window=constants.HALT_RATE_WINDOW,
+                              rate_coverage_eps=constants.HALT_RATE_COVERAGE_EPS,
+                              rate_precision_eps=constants.HALT_RATE_PRECISION_EPS,
+                              force_full_run=True),
+               monitor=watch)
+    assert seen[0] is None
+    assert all(isinstance(b, float) for b in seen[4:])
 
 
 # ---------------------------------------------------------------------------
@@ -820,7 +1020,7 @@ class TestTheReporterSaysWhichSurveyItIsReporting:
         from hifuku.monitor import default_reporter
 
         out = io.StringIO()
-        report = default_reporter(n_checkpoints, gate_window=1, stream=out)
+        report = default_reporter(n_checkpoints, rate_window=1, stream=out)
         for i in range(n_checkpoints):
             report(task=task, iters=100 * (i + 1), n_filled=3, best_logL=-1.5,
                    coverage=0.5, precision=0.25, final=i == n_checkpoints - 1)
@@ -865,7 +1065,7 @@ class TestTheReporterSaysWhichSurveyItIsReporting:
                 flushes.append(self.getvalue())
 
         out = _Watched()
-        report = default_reporter(8, gate_window=1, stream=out)
+        report = default_reporter(8, rate_window=1, stream=out)
         report(task=self._Task("TIGR02390", 0), iters=1, n_filled=0,
                best_logL=-1.0, coverage=0.5, precision=0.5, final=False)
         assert flushes and "TIGR02390" in flushes[0]

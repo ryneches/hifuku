@@ -7,25 +7,25 @@ reasonably-likely trees lie and how they connect, with **elevation read from the
 directly-computed alignment log-likelihood**.
 
 The map joins two fields whose vocabularies overlap in a way that can mislead.
-Phylogenetics models how sequences evolve along a tree. The search that fills the
-map is a quality-diversity algorithm, MAP-Elites, which grew out of evolutionary
-computation and therefore borrows biology's own words: it has a population, it
-applies mutation and selection, it keeps the fittest, and it speaks of genomes,
-parents, offspring, and lineages. In Hifuku these are terms for a search over
-candidate trees, not claims about the biological evolution those trees describe.
-The likelihood the search maximizes is a statistical quantity, not an organism's
-reproductive success; a "mutation" in the search is an edit to a candidate tree,
-not a modeled substitution in a sequence. The danger here is the reverse of the
-usual cross-field problem: the two fields do not use different words for the same
-idea, they use the same words for different ideas. This page keeps the biological
-meaning as the default and marks the algorithmic meaning wherever a word could be
-read both ways.
+Phylogenetics models how sequences evolve along a tree. The search that fills
+the map is a quality-diversity algorithm, MAP-Elites, which grew out of
+evolutionary computation and therefore borrows biology's own words: it has a
+population, it applies mutation and selection, it keeps the fittest, and it
+speaks of genomes, parents, offspring, and lineages. In Hifuku these are terms
+for a search over candidate trees, not claims about the biological evolution
+those trees describe. The likelihood the search maximizes is a statistical
+quantity, not an organism's reproductive success; a "mutation" in the search is
+an edit to a candidate tree, not a modeled substitution in a sequence. The
+danger here is the reverse of the usual cross-field problem: the two fields do
+not use different words for the same idea, they use the same words for
+different ideas. This page keeps the biological meaning as the default and
+marks the algorithmic meaning wherever a word could be read both ways.
 
 !!! warning "The same words, two meanings"
-    Quality-diversity search descends from evolutionary computation, so it names
-    its parts after biology. In this page the biological meaning is the default;
-    the algorithmic meaning is used only for the mechanics of the search, and the
-    table below is the key.
+    Quality-diversity search descends from evolutionary computation, so it
+    names its parts after biology. In this page the biological meaning is the
+    default; the algorithmic meaning is used only for the mechanics of the
+    search, and the table below is the key.
 
     | Word | The science (default) | The search (MAP-Elites) |
     | - | - | - |
@@ -42,11 +42,11 @@ read both ways.
 
 The rest of this page develops the design from the top down. Section 1 states
 the search stance (illumination, not optimization). Section 2 gives the survey
-algorithm that fills the map. Sections 3 and 4 define the elevation: the
-alignment log-likelihood and the substitution model it rests on. Sections 5
-through 8 build the horizontal axes: the tree metric, the three-anchor chart, the
-out-of-plane residual, and the rendered surface. Section 9 explains how many
-genes share one frame.
+algorithm that fills the map and the rule that halts it. Sections 3 and 4
+define the elevation: the alignment log-likelihood and the substitution model
+it rests on. Sections 5 through 8 build the horizontal axes: the tree metric,
+the three-anchor chart, the out-of-plane residual, and the rendered surface.
+Section 9 explains how many genes share one frame.
 
 ---
 
@@ -154,31 +154,62 @@ read as a map of the region reached rather than as a confidence set.
     - [:material-note-text-outline: Kishino & Hasegawa 1989](literature/kishino1989logl.md) · [:material-note-text-outline: Shimodaira & Hasegawa 1999](literature/shimodaira1999logl.md) · [:material-note-text-outline: Shimodaira 2002](literature/shimodaira2002au-test.md)
     - The square-root scaling of the margin, and its size against the standard errors the source reports, are verified in `docs/theory/algebra/kishino1989logl-margin-scaling.py`.
 
-### 2.2 Discovery-saturation halt
+### 2.2 The halt
 
-Mouret and Clune measure an illumination run by its **coverage**, the fraction of
-fillable cells filled, and its **precision**, the performance in filled cells
-relative to the best possible there. Hifuku turns the same two quantities into a
-stopping rule. After each batch of variations the survey forms two
-trailing-window rates, both made scale-invariant by dividing by the filled count:
+Pugh, Soros and Stanley (2016) measure a quality-diversity run by its
+**QD-score**, the sum over all niches of the best performance in each, with
+every niche of equal weight. Hifuku measures each elite log-likelihood above
+the lowest elite the survey has held, so every term is zero or more. At each
+checkpoint the survey records the sum $S$ and the count $N$ of the elite
+log-likelihoods, and their running minimum $m$. The QD-score is
+$Q = S - N m$, with $m$ taken from the later of any two checkpoints compared.
 
-- a **coverage rate**, the number of new niches per batch as a fraction of the
-  filled set, and
-- a **precision rate**, the mean per-niche elite gain per batch as a fraction of
-  the elite log-likelihood range.
+The survey halts on the growth of the QD-score. At a checkpoint at $v$
+variations, let $h$ be the earlier checkpoint whose variation count $v_h$ is
+nearest $v/2$. The survey halts when
 
-The survey halts on discovery saturation, when both rates fall to or below their
-thresholds: new niches have stopped appearing and the elites have stopped
-improving. Coverage is the crisp signal; precision uses a looser threshold
-because within-niche refinement never fully stops. A benchmarking override runs
-the full budget regardless.
+$$
+\beta(v) = \frac{\log_2 \left( Q_v / Q_h \right)}{\log_2 \left( v / v_h \right)} \leq \tau ,
+$$
+
+so that a doubling of effort multiplies the QD-score by $2^{\tau}$ or less. The
+growth exponent $\beta$ has no unit, so one threshold `qd_tau` serves every
+gene. The default is $\tau = 0.25$.
+
+A guard keeps the rule from a chance early stop. The rule judges no checkpoint
+before four times the variations of the first checkpoint, which is two
+doublings of effort. A benchmarking override runs the full budget regardless.
+
+When the budget ends before the halt, the survey stops with
+`converged = False` and issues a `RuntimeWarning`. The warning gives $\beta$,
+$\tau$ and the variations spent. It also gives the variations at which $\beta$
+would reach $\tau$ under each of three accumulation functions fitted to the
+survey's own history. The three disagree when extrapolated, so the warning
+reports them as a range and not as an estimate.
+
+The rate rule is an option (`halt_rule = "rate"`). It halts when two
+trailing-window rates fall to or below their thresholds. The coverage rate is
+the new niches per checkpoint as a fraction of the filled count. The precision
+rate is the mean elite gain per niche per checkpoint as a fraction of the
+elite log-likelihood range. These follow the coverage and precision measures
+of Mouret and Clune.
+
+The [halt page](halt.md) gives the reasons for each part of the rule: why a
+rate and not a predicted end point, why the guard, and why the projections are
+a range.
 
 !!! info "Sources"
+    - Pugh, J. K., Soros, L. B., & Stanley, K. O. (2016). Quality diversity: A new frontier for evolutionary computation. *Frontiers in Robotics and AI*, **3**, 40. Section 1; the QD-score.
+    - [:material-lock-open-variant: DOI](https://doi.org/10.3389/frobt.2016.00040)
+    - Soberón M., J., & Llorente B., J. (1993). The use of species accumulation functions for the prediction of species richness. *Conservation Biology*, **7**(3), 480-488.
+    - [:material-lock-open-variant: DOI](https://doi.org/10.1046/j.1523-1739.1993.07030480.x)
     - Mouret, J.-B., & Clune, J. (2015). *arXiv:1504.04909*. Figure 2 (the MAP-Elites pseudocode); Section 5 (global performance, reliability, precision, coverage).
     - [:material-lock-open-variant: DOI](https://doi.org/10.48550/arXiv.1504.04909)
-    - [:material-note-text-outline: Mouret & Clune 2015](literature/mouret2015mapelites.md)
+    - [:material-note-text-outline: Pugh et al. 2016](literature/pugh2016quality.md) · [:material-note-text-outline: Soberón & Llorente 1993](literature/soberon1993accumulation.md) · [:material-note-text-outline: Mouret & Clune 2015](literature/mouret2015mapelites.md) · [:material-note-text-outline: The QD-score halt](halt.md)
+    - The growth exponent of the three accumulation functions is verified in `docs/theory/algebra/soberon1993accumulation-growth-exponent.py`.
     - [:material-code-tags: `run_archive`][hifuku.archive.run_archive] · [:material-code-tags: `EliteArchive`][hifuku.archive.EliteArchive] · [:material-code-tags: `run_archive_gpu`][hifuku.gpu_walk.run_archive_gpu]
     - [:material-code-tags: `nni_move`][hifuku.moves.nni_move] · [:material-code-tags: `spr_move`][hifuku.moves.spr_move] · [:material-code-tags: `branch_slide_move`][hifuku.moves.branch_slide_move] · [:material-code-tags: `branch_scale_move`][hifuku.moves.branch_scale_move]
+    - [:material-code-tags: `qd_halts`][hifuku.halt.qd_halts] · [:material-code-tags: `budget_message`][hifuku.halt.budget_message] · [:material-code-tags: `windowed_rates`][hifuku.driver.windowed_rates]
 
 ---
 

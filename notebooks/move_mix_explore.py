@@ -1,6 +1,6 @@
 import marimo
 
-__generated_with = "0.24.0"
+__generated_with = "0.25.2"
 app = marimo.App(width="medium")
 
 
@@ -85,7 +85,7 @@ def mix_table_view(mix_table, synthetic_curves):
 @app.cell(hide_code=True)
 def protocol(halt_params, mo, synthetic_projects):
     _p = halt_params(synthetic_projects)
-    _window = _p["gate_window"]
+    _window = _p.rate_window
     mo.md(rf"""
     ## Survey protocol
 
@@ -107,21 +107,22 @@ def protocol(halt_params, mo, synthetic_projects):
     parent. Left to the engine, the cadence of a survey run in segments would
     follow the budget of its first segment. Every survey here therefore pins the
     walker count and the cadence, the same for every gene, mix and segment:
-    {_p["n_walkers"]} walkers, one move per walker per pass, and a checkpoint
-    every {_p["checkpoint_every"]} variations ({_p["checkpoint_every"] // _p["n_walkers"]}
+    {_p.n_walkers} walkers, one move per walker per pass, and a checkpoint
+    every {_p.checkpoint_every} variations ({_p.checkpoint_every // _p.n_walkers}
     passes).
 
-    **Halt rule.** A survey halts when two rates, each taken over the last
+    **Halt rule.** These surveys ran under the rate rule. A survey halts when
+    two rates, each taken over the last
     {_window} checkpoints, are both at or below a threshold.
 
     - The **growth rate** is the number of new niches filled in the window,
       divided by {_window} times the number of niches filled. It reads how fast the
       archive is still growing, relative to its size. Threshold
-      {_p["coverage_eps"]:g}.
+      {_p.rate_coverage_eps:g}.
     - The **refinement rate** is the log-likelihood the elites gained in the
       window, divided by {_window} times the number of niches filled times the
       range of elite log-likelihoods. It reads how fast existing elites are still
-      improving, relative to their spread. Threshold {_p["precision_eps"]:g}.
+      improving, relative to their spread. Threshold {_p.rate_precision_eps:g}.
 
     Neither rate exists until a survey has made {_window} checkpoints. The
     thresholds are a fraction of a percent of the early rates, too small to draw
@@ -156,7 +157,7 @@ def _(mo):
 @app.cell
 def synthetic_load(build_curves, mo, read_surveys, segment_table):
     SYNTHETIC_RUN = (mo.notebook_dir().parent
-                     / "datasets/move-mix/explore-20261001T071003Z")
+                     / "datasets/move-mix/explore-20261102T060226Z")
     synthetic_projects = read_surveys(SYNTHETIC_RUN)
     synthetic_segments = segment_table(synthetic_projects)
     synthetic_curves = build_curves(synthetic_projects)
@@ -170,17 +171,21 @@ def synthetic_load(build_curves, mo, read_surveys, segment_table):
 
 @app.cell(hide_code=True)
 def synthetic_checks(
+    continuation_run,
     mo,
     pl,
     replay_record,
     replicate_summary,
+    segment_runs,
     synthetic_curves,
     synthetic_projects,
     synthetic_segments,
 ):
     # The protocol's claims, checked on this run: the cadence holds in every
-    # segment, segment ends fall on the doubling schedule, and three segments (a
-    # first, a middle and a last segment) replay to the end state they recorded.
+    # segment, segment ends fall on the doubling schedule, each continuation
+    # starts from the segment that halted, and a first, a middle and a last
+    # segment of one survey, with its continuation, replay to the end state they
+    # recorded.
     _cadences = synthetic_segments["checkpoint_every"].unique().to_list()
     _first = int(synthetic_segments["n_iters"].min()
                  // synthetic_segments["checkpoint_every"][0])
@@ -188,20 +193,28 @@ def synthetic_checks(
         int(_run.surveys[0].snapshot.variations)
         == _first * (2 ** _k - 1) * int(_run.surveys[0].params["checkpoint_every"])
         for _project in synthetic_projects.values()
-        for _run in _project.runs
-        for _k in [int(_run.label.rsplit("L", 1)[1])]
+        for _k, _run in enumerate(segment_runs(_project), start=1)
         if not _run.surveys[0].converged)
+    _continued = []
+    for _project in synthetic_projects.values():
+        _run = continuation_run(_project)
+        if _run is None:
+            continue
+        _halt = segment_runs(_project)[-1]
+        _continued.append({
+            "from_halt": (_halt.surveys[0].converged
+                          and _run.surveys[0].parent == _halt.run_id),
+            "factor": int(_run.label.rsplit("-C", 1)[1]),
+            "variations": int(_run.surveys[0].snapshot.variations)})
+    _factors = sorted({_c["factor"] for _c in _continued})
     _project = next(iter(synthetic_projects.values()))
-    _by_segment = synthetic_segments.sort("segment")
-    _last_k = _by_segment["segment"].max()
-    _chosen = [_by_segment["label"][0],
-               _by_segment.filter(pl.col("segment") == _last_k // 2)["label"][0],
-               _by_segment.filter(pl.col("segment") == _last_k)["label"][0]]
+    _segments = segment_runs(_project)
+    _chosen = [_segments[0], _segments[len(_segments) // 2], _segments[-1],
+               continuation_run(_project)]
     synthetic_replays = pl.DataFrame([
-        {"Segment": _label, "Replays to its recorded state":
-         replay_record(_project, _label, _project.run_by_label(_label)
-                       .surveys[0].gene).matches}
-        for _label in _chosen])
+        {"Run": _run.label, "Replays to its recorded state":
+         replay_record(_project, _run.label, _run.surveys[0].gene).matches}
+        for _run in _chosen])
     _summary = replicate_summary(synthetic_curves)
     mo.vstack([
         mo.md(f"""
@@ -215,7 +228,13 @@ def synthetic_checks(
     {_summary.height} surveys halted, between {_summary["variations"].min():,} and
     {_summary["variations"].max():,} variations, with
     {_summary["n_filled"].min()} to {_summary["n_filled"].max()} niches filled.
-    Three segments were run again from their stored start states:
+    {len(_continued)} surveys were continued with the halt off, to
+    {" or ".join(str(_f) for _f in _factors)} times their variations at the halt
+    (up to {max(_c["variations"] for _c in _continued):,} variations), and every
+    continuation starts from the segment that halted
+    ({"yes" if all(_c["from_halt"] for _c in _continued) else "no"}). Three
+    segments of one survey and its continuation were run again from their stored
+    start states:
     """),
         synthetic_replays,
     ])
@@ -247,7 +266,7 @@ def synthetic_limits(
     _summary = replicate_summary(synthetic_curves)
     _rates = synthetic_curves.filter(pl.col("coverage_rate").is_not_nan())
     _zeros = (_rates["coverage_rate"] == 0).sum()
-    _window = halt_params(synthetic_projects)["gate_window"]
+    _window = halt_params(synthetic_projects).rate_window
     mo.md(f"""
     **What these runs show, and what they do not.** They show that the protocol
     behaves as described: each segment restarts exactly where the one before it
@@ -307,8 +326,7 @@ def ncldv_data(alignment_width, mo, pl):
 @app.cell
 def ncldv_load(build_curves, mo, read_surveys, segment_table):
     NCLDV_RUNS = [
-        mo.notebook_dir().parent / "datasets/move-mix/explore-20261023T023641Z",
-        mo.notebook_dir().parent / "datasets/move-mix/explore-20261023T053316Z",
+        mo.notebook_dir().parent / "datasets/move-mix/explore-20261102T065035Z",
     ]
     ncldv_projects = read_surveys(*NCLDV_RUNS)
     ncldv_segments = segment_table(ncldv_projects)
@@ -587,6 +605,7 @@ def primase_summit(
     np,
     pl,
     plt,
+    segment_runs,
     share_colors,
 ):
     # Where the high region of each primase archive lies, and how it moves.  The
@@ -612,8 +631,7 @@ def primase_summit(
 
     _traces = {}
     for _project in ncldv_projects.values():
-        _segments = sorted(_project.runs,
-                           key=lambda _r: int(_r.label.rsplit("L", 1)[1]))
+        _segments = segment_runs(_project)
         _last = _segments[-1].surveys[0]
         if _last.gene != "primase":
             continue
@@ -691,105 +709,7 @@ def primase_summit(
 
 
 @app.cell
-def halt_replay(
-    barycentric_to_cartesian,
-    mo,
-    ncldv_curves,
-    ncldv_genes,
-    ncldv_projects,
-    np,
-    pl,
-    replicate_summary,
-):
-    # Replay of two candidate halt rules over the stored segment ends.  Every
-    # survey that halted is evaluated between its last two segment ends: the
-    # archive where it halted, and the one at the end of the segment before.
-    #
-    # Location rule: continue when the high region (the centroid of the highest
-    # tenth of niches, Cartesian chart coordinates) moved more than one cell edge
-    # in chart units, the cell side times the length of the first anchor side.
-    #
-    # Summit-refinement rule: the niches whose elites lie within half the gate
-    # margin of the best tree at the halt, and that were filled at the earlier
-    # segment end, gained log-likelihood at some rate per niche, per checkpoint and
-    # per margin; continue when that rate exceeds the present refinement threshold.
-    #
-    # The lagging surveys are the six primase surveys with the lowest best
-    # log-likelihood, as in the cells above; five of them halted.
-
-
-    def _centroid(_archive, _share=0.1):
-        _ranked = sorted(_archive.elites, key=lambda _k: -_archive.elites[_k].logL)
-        _top = _ranked[:max(1, round(_share * len(_ranked)))]
-        _lam = np.array([_archive.niche_center(_k) for _k in _top])
-        _x, _y = barycentric_to_cartesian(_lam[:, 0], _lam[:, 1],
-                                          _archive.anchors)
-        return np.array([_x.mean(), _y.mean()])
-
-
-    _widths = dict(zip(ncldv_genes["Gene"], ncldv_genes["Alignment columns"]))
-    _rows = []
-    for _project in ncldv_projects.values():
-        _segments = sorted(_project.runs,
-                           key=lambda _r: int(_r.label.rsplit("L", 1)[1]))
-        _end, _before = _segments[-1].surveys[0], _segments[-2].surveys[0]
-        if not _end.converged:
-            continue
-        _a, _b = _end.archive, _before.archive
-        _p = _end.params
-        _delta = _a.cell * float(np.linalg.norm(_a.anchors.P2 - _a.anchors.P1))
-        _moved = float(np.linalg.norm(_centroid(_a) - _centroid(_b)))
-        _margin = _p["logl_margin_coeff"] * np.sqrt(_widths[_end.gene])
-        _best = _a.best_logL()
-        _high = [_k for _k, _e in _a.elites.items()
-                 if _e.logL >= _best - _margin / 2 and _k in _b.elites]
-        _checkpoints = ((int(_end.snapshot.variations)
-                         - int(_before.snapshot.variations))
-                        / _p["checkpoint_every"])
-        _gain = sum(_a.elites[_k].logL - _b.elites[_k].logL for _k in _high)
-        _rate = _gain / (len(_high) * _margin * _checkpoints)
-        _rows.append({
-            "gene": _end.gene,
-            "topological": round(_p["p_move_spr"] + _p["p_move_nni"], 3),
-            "seed": _end.seed, "best_logL": _best,
-            "moved": _moved, "delta": _delta,
-            "location_continue": bool(_moved > _delta),
-            "summit_rate": float(_rate),
-            "summit_continue": bool(_rate > _p["precision_eps"])})
-    _replay = pl.DataFrame(_rows)
-    _primase_order = (replicate_summary(ncldv_curves)
-                      .filter(pl.col("gene") == "primase")
-                      .sort("best_logL").head(6)
-                      .select("topological", "seed").rows())
-    halt_replay = _replay.with_columns(
-        pl.struct("gene", "topological", "seed").map_elements(
-            lambda _s: _s["gene"] == "primase"
-            and (_s["topological"], _s["seed"]) in _primase_order,
-            return_dtype=pl.Boolean).alias("lagging"))
-    _lag = halt_replay.filter(pl.col("lagging"))
-    _rest = halt_replay.filter(~pl.col("lagging"))
-    mo.vstack([
-        mo.md(f"""
-    Of the {_lag.height} lagging primase surveys that halted, the location rule
-    says continue for {_lag["location_continue"].sum()} and the summit-refinement
-    rule for {_lag["summit_continue"].sum()}. Of the other {_rest.height} surveys
-    that halted, the location rule says halt for
-    {(~_rest["location_continue"]).sum()} ({(~_rest["location_continue"]).mean():.0%})
-    and the summit-refinement rule for {(~_rest["summit_continue"]).sum()}
-    ({(~_rest["summit_continue"]).mean():.0%}).
-    """),
-        halt_replay.sort("lagging", "gene", "topological", "seed",
-                         descending=[True, False, False, False])
-        .with_columns(pl.col("moved").round(4), pl.col("delta").round(4),
-                      pl.col("best_logL").round(1),
-                      pl.col("summit_rate").map_elements(
-                          lambda _v: float(f"{_v:.3g}"), return_dtype=pl.Float64)),
-    ])
-    return
-
-
-@app.cell
-def primase_founders(mo, ncldv_projects, pl):
+def primase_founders(mo, ncldv_projects, pl, segment_runs):
     # Test of the founder-lineage account of the lower primase outcomes.  A split
     # is distinctive for a survey when it is in a majority of that survey's elites
     # at its last segment and in a minority of the elites of every survey it is
@@ -802,8 +722,7 @@ def primase_founders(mo, ncldv_projects, pl):
 
 
     def _segments_of(_project):
-        return sorted(_project.runs,
-                      key=lambda _r: int(_r.label.rsplit("L", 1)[1]))
+        return segment_runs(_project)
 
 
     def _split_shares(_archive):
@@ -914,8 +833,8 @@ def analysis_functions():
     from matplotlib.lines import Line2D
     from matplotlib.ticker import (FuncFormatter, MaxNLocator,
                                    MultipleLocator)
-    from contourpy import contour_generator
-    from scipy.ndimage import binary_fill_holes
+    from hifuku.analysis import explored_edge
+    from hifuku.params import ArchiveParams
     from hifuku.replay import replay_record
     from hifuku.survey_io import Survey
     from hifuku.utils import barycentric_to_cartesian
@@ -936,7 +855,10 @@ def analysis_functions():
 
 
     def segment_table(projects):
-        """One row per segment: its file, label, segment number, size and halt."""
+        """One row per segment: its file, label, segment number, size and halt.
+
+        A continuation past the halt is not a segment, and has no row.
+        """
         return (pl.concat([
                     _project.index()
                     .select("label", "gene", "n_filled", "best_logL",
@@ -946,12 +868,30 @@ def analysis_functions():
                     for _file, _project in projects.items()])
                 .with_columns(pl.col("label").str.extract(r"L(\d+)$")
                               .cast(pl.Int64).alias("segment"))
+                .filter(pl.col("segment").is_not_null())
                 .sort("file", "segment"))
 
 
     #: A label reads <gene>__m<mix>-s<seed>-L<segment>, or m<mix>-s<seed>-L<segment>
     #: in runs made before labels carried the gene.  L numbers the segment.
     _LABEL = re.compile(r"(?:.+__)?m(\d+)-s(\d+)-L(\d+)$")
+
+    #: A continuation reads <gene>__m<mix>-s<seed>-C<factor>.  It is one run, made
+    #: with the halt off from the segment that halted, to <factor> times the
+    #: variations at the halt.
+    _CONTINUATION = re.compile(r"(?:.+__)?m(\d+)-s(\d+)-C(\d+)$")
+
+
+    def segment_runs(project):
+        """The segments of a survey's project file, in order of their numbers."""
+        return sorted((_r for _r in project.runs if _LABEL.match(_r.label)),
+                      key=lambda _r: int(_LABEL.match(_r.label).group(3)))
+
+
+    def continuation_run(project):
+        """The continuation of a survey past its halt, or None if it has none."""
+        return next((_r for _r in project.runs
+                     if _CONTINUATION.match(_r.label)), None)
 
 
     def build_curves(projects):
@@ -961,7 +901,8 @@ def analysis_functions():
         the record, and the mix, seed and segment from the label; the segment
         becomes a number, so segments sort as numbers.  Each segment's history
         carries the rows of the segment it restarted from, so the last segment
-        holds the whole curve.  That is checked, not assumed: every segment must
+        holds the whole curve.  A continuation past the halt is left out.  The
+        continuity of the segments is checked, not assumed: every segment must
         restart from the segment before it, and its history must begin with that
         segment's history.  Two files holding the same gene, mix and seed are
         refused, not merged.
@@ -970,6 +911,8 @@ def analysis_functions():
         for _file, _project in projects.items():
             _anchors |= set(_project.framework.charts[0].anchors)
             for _run in _project.runs:
+                if _CONTINUATION.match(_run.label):
+                    continue
                 _mix, _seed, _segment = map(int, _LABEL.match(_run.label).groups())
                 _key = (_run.surveys[0].gene, _mix, _seed)
                 if _owner.setdefault(_key, _file) != _file:
@@ -1118,14 +1061,13 @@ def analysis_functions():
 
         One row per survey: gene, role on the chart, topological share, seed and
         the archive of its last segment.  Segments are ordered by number, not by
-        label text, in which L10 sorts before L9.
+        label text, in which L10 sorts before L9.  A continuation past the halt
+        is not a segment, so the archive is the one at the stop.
         """
         _rows = []
         for _project in projects.values():
             _anchors = set(_project.framework.charts[0].anchors)
-            _last = max(_project.runs,
-                        key=lambda _r: int(_r.label.rsplit("L", 1)[1]))
-            _s = _last.surveys[0]
+            _s = segment_runs(_project)[-1].surveys[0]
             _rows.append({
                 "gene": _s.gene,
                 "role": "anchor" if _s.gene in _anchors else "non-anchor",
@@ -1134,31 +1076,6 @@ def analysis_functions():
                 "seed": _s.seed, "archive": _s.archive})
         return sorted(_rows, key=lambda _r: (_r["role"], _r["gene"],
                                              _r["topological"], _r["seed"]))
-
-
-    def _extent_lines(archive):
-        """The edge of the filled niches, as Cartesian lines on the chart.
-
-        The niches form a grid in barycentric coordinates.  Holes inside the
-        filled region are filled first, so the lines trace its outer edge, and a
-        separate island of filled niches gets a line of its own.  The contour of
-        the occupancy grid at one half runs along the cell edges between filled
-        and empty niches.
-        """
-        _keys = np.array(list(archive.elites))
-        _lo, _hi = _keys.min(axis=0) - 1, _keys.max(axis=0) + 1
-        _occupied = np.zeros((_hi[1] - _lo[1] + 1, _hi[0] - _lo[0] + 1))
-        _occupied[_keys[:, 1] - _lo[1], _keys[:, 0] - _lo[0]] = 1.0
-        _occupied = binary_fill_holes(_occupied).astype(float)
-        _i, _j = np.meshgrid(np.arange(_lo[0], _hi[0] + 1),
-                             np.arange(_lo[1], _hi[1] + 1))
-        _lines = []
-        for _line in contour_generator(_i, _j, _occupied).lines(0.5):
-            _lam1 = archive.origin + (_line[:, 0] + 0.5) * archive.cell
-            _lam2 = archive.origin + (_line[:, 1] + 0.5) * archive.cell
-            _lines.append(barycentric_to_cartesian(_lam1, _lam2,
-                                                   archive.anchors))
-        return _lines
 
 
     def plot_extent(projects):
@@ -1188,7 +1105,7 @@ def analysis_functions():
                 if _r["gene"] != _gene:
                     continue
                 _a, _c = _r["archive"], _color[_r["topological"]]
-                for _x, _y in _extent_lines(_a):
+                for _x, _y in explored_edge(_a, _a.anchors):
                     _ax.plot(_x, _y, color=_c, lw=0.9, alpha=0.8)
                 _best = max(_a.elites, key=lambda _k: _a.elites[_k].logL)
                 _bx, _by = barycentric_to_cartesian(*_a.niche_center(_best),
@@ -1278,8 +1195,13 @@ def analysis_functions():
 
 
     def halt_params(projects):
-        """The parameters of the first survey, which carry the halt rule."""
-        return next(iter(projects.values())).runs[0].surveys[0].params
+        """The parameters of the first survey, which carry the halt rule.
+
+        The stored parameters are read under the record's own schema, so the
+        names are the current ones for every file.
+        """
+        _record = next(iter(projects.values())).runs[0].surveys[0]
+        return ArchiveParams.from_record(_record.params, _record.schema_version)
 
 
     def run_commits(runs):
@@ -1394,12 +1316,14 @@ def analysis_functions():
         _fig.tight_layout()
         return _fig, _halts, _total
 
+
     return (
         Line2D,
         alignment_width,
         barycentric_to_cartesian,
         build_curves,
         cell_table,
+        continuation_run,
         halt_params,
         last_archives,
         mix_table,
@@ -1415,6 +1339,7 @@ def analysis_functions():
         replicate_summary,
         replicate_table,
         run_commits,
+        segment_runs,
         segment_table,
         share_colors,
     )

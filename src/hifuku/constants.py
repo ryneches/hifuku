@@ -172,11 +172,32 @@ ARCHIVE_GPU_EXTENT: float = 4.0
 ARCHIVE_N_ITERS: int = 60000
 # Variations per convergence batch (CPU survey).
 ARCHIVE_BATCH: int = 500
-# Trailing window (batches) for the discovery-saturation halt.
-ARCHIVE_GATE_WINDOW: int = 10
-# Halt thresholds on the windowed coverage and precision rates.
-ARCHIVE_COVERAGE_EPS: float = 2.0e-4
-ARCHIVE_PRECISION_EPS: float = 1.0e-4
+# The halt rule a survey runs when the caller names none.  The QD-score rule
+# halts when a doubling of effort multiplies the archive's QD-score by
+# 2**HALT_QD_TAU or less; see hifuku.halt.  The rate rule stays available.
+HALT_RULE_DEFAULT: str = "qd_score"
+# Growth exponent at which a survey halts under the QD-score rule.  On the
+# NCLDV surveys it reproduces the precision of the rate rule's halts, which
+# were judged sufficient by inspection of the hypsometric curves; a smaller
+# value buys precision at more variations.  The value is a user's choice of
+# precision, not a derived quantity.
+HALT_QD_TAU: float = 0.25
+# Doublings of effort past the first checkpoint before a QD-score halt can
+# count.  The growth exponent is an estimate from two checkpoints, and a
+# stopping rule on an estimated rate needs a minimum run so that an early
+# dip cannot stop it (Chow and Robbins 1965; Dalal and Mallows 1988).
+HALT_QD_GUARD_DOUBLINGS: int = 2
+# Checkpoints the automatic cadence leaves in a budget under the QD-score
+# rule: enough to pass the guard (two doublings need at least four
+# checkpoints) and to measure the growth exponent at several checkpoints
+# after it.
+HALT_QD_MIN_CHECKPOINTS: int = 8
+# Trailing window (checkpoints) for the discovery-saturation halt of the rate
+# rule.
+HALT_RATE_WINDOW: int = 10
+# Rate-rule halt thresholds on the windowed coverage and precision rates.
+HALT_RATE_COVERAGE_EPS: float = 2.0e-4
+HALT_RATE_PRECISION_EPS: float = 1.0e-4
 # Walkers per pass and walk steps per walker.  One pass draws ARCHIVE_WALK_M
 # parents, moves each of them ARCHIVE_WALK_K times, and places every candidate
 # together.  The GPU runs the walkers in parallel blocks.  The CPU runs them in
@@ -361,14 +382,6 @@ LANDSCAPE_PEAK_GRID_CELLS: int = 2**24
 # Floor, best, niche count and volume, then the quantiles, then (i, j, logL)
 # per peak.
 LANDSCAPE_WIDTH: int = 4 + LANDSCAPE_QUANTILES + 3 * LANDSCAPE_PEAKS
-
-# ---- Halt replay (offline evaluation) ----
-# The settings grid an offline replay of recorded landscapes evaluates by
-# default, read by ``hifuku halt-replay``.  This is not a halt the survey
-# applies: the halt rule the survey runs, and its defaults, are unchanged.
-HALT_REPLAY_EPS_SHARES: tuple = (0.05, 0.1, 0.2)
-HALT_REPLAY_ALPHAS: tuple = (0.03, 0.1, 0.2)
-HALT_REPLAY_RATIOS: tuple = (0.5, 0.75, 1.0)
 
 # ---- Move tally ----
 # The counters kept for each move type, in column order.  Every counter is an

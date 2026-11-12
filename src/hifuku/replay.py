@@ -34,8 +34,9 @@ class Replay:
         states differ and these agree, the elites were reproduced and something
         else was not.
     differs : tuple of str
-        Which of ``"landscape"`` and ``"moves"`` the replay did not
-        reproduce.  Empty when both agree, or when the record holds neither.
+        Which of ``"landscape"``, ``"moves"`` and ``"qd"`` the replay did not
+        reproduce.  Empty when all that the record holds agree, or when the
+        record holds none of them.
     """
 
     recorded: str
@@ -110,7 +111,7 @@ def replay_record(survey, run, gene: str, chart: int = 0, *,
     if backend is None:
         device = "cpu" if record.engine == "cpu" else "cuda"
         backend = _resolve_backend(device, record.gpu_params)
-    params = ArchiveParams(**record.params)
+    params = ArchiveParams.from_record(record.params, record.schema_version)
     session = SurveyRun(None, survey.framework, record.device, backend, params,
                         tasks=[])
     task = SurveyTask(chart=chart, gene=gene, digest=record.task_digest,
@@ -119,7 +120,10 @@ def replay_record(survey, run, gene: str, chart: int = 0, *,
                         resume=resume)
     # A record from a file of version 11 holds no landscape and no tally, and
     # its state digest covers neither, so its replay is digested the same way.
+    # A record of version 12 or earlier holds no QD-score rows, and its state
+    # digest does not cover them, so its replay is digested without them.
     held = record.landscape is not None
+    held_qd = getattr(record, "qd", None) is not None
     differs = ()
     if held:
         differs = tuple(
@@ -127,6 +131,8 @@ def replay_record(survey, run, gene: str, chart: int = 0, *,
                 ("landscape", record.landscape, result.landscape),
                 ("moves", record.moves, result.moves))
             if not _same(ours, theirs))
+    if held_qd and not _same(record.qd, result.qd):
+        differs += ("qd",)
     snapshot = result.snapshot
     if not held and snapshot is not None:
         snapshot = dataclasses.replace(snapshot, moves_total=None)
@@ -135,7 +141,8 @@ def replay_record(survey, run, gene: str, chart: int = 0, *,
         replayed=archive_state(
             result.archive, result.history, snapshot,
             landscape=result.landscape if held else None,
-            moves=result.moves if held else None),
+            moves=result.moves if held else None,
+            qd=result.qd if held_qd else None),
         recorded_result=record.result_digest,
         replayed_result=archive_digest(result.archive),
         differs=differs)

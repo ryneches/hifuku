@@ -179,7 +179,7 @@ class Batch:
         A unit that names a run to continue needs it; a batch that continues
         nothing does not, which is why it is optional.
         """
-        from hifuku.params import ArchiveParams
+        from hifuku.params import DIGESTED_FIELDS_V13, ArchiveParams
 
         self.validate(framework)
         params = ArchiveParams.resolve(self.params)
@@ -199,8 +199,8 @@ class Batch:
                         gene=(gene,
                               framework.alignment(gene).alignment_sha256),
                         model=framework.model, metric_w=framework.metric_w,
-                        params=params, parent=parent,
-                        parent_seal=parent_seal)))
+                        params=params, digested=DIGESTED_FIELDS_V13,
+                        parent=parent, parent_seal=parent_seal)))
         return out
 
     @staticmethod

@@ -36,6 +36,7 @@ import json
 import numpy as np
 
 from hifuku.constants import DIGEST_SCHEME
+from hifuku.params import _LEGACY_NAMES
 
 
 def canonical_digest(*parts: bytes) -> str:
@@ -137,7 +138,7 @@ AB_INITIO = "ab initio"
 
 
 def task_digest(*, framework_digest: str, anchors, gene, model, metric_w,
-                params, parent: str = AB_INITIO,
+                params, digested, parent: str = AB_INITIO,
                 parent_seal: str = "") -> str:
     """One gene on one chart, under one set of run parameters, hashed.
 
@@ -145,7 +146,7 @@ def task_digest(*, framework_digest: str, anchors, gene, model, metric_w,
     framework it was made in and two tasks from different frameworks can never
     collide.
 
-    Of the archive parameters, only those marked ``digested`` enter.  The three
+    Of the archive parameters, only the names in ``digested`` enter.  The three
     that are not are the ones the backends set for themselves: a host run and a
     device run of one batch ask one question, and recording the machine here
     would make that pair look like two questions.  The parameters that decide
@@ -166,6 +167,10 @@ def task_digest(*, framework_digest: str, anchors, gene, model, metric_w,
         Topology weight of the tree metric.
     params : ArchiveParams
         The run parameters as the caller asked for them.
+    digested : tuple of str
+        The digested field names of the record's schema, from
+        :mod:`hifuku.params`.  A record hashes exactly these names, so it
+        hashes as it did when it was sealed.
     parent : str
         The run that holds the illumination this one continues, or
         ``AB_INITIO`` when it starts from nothing.
@@ -181,15 +186,15 @@ def task_digest(*, framework_digest: str, anchors, gene, model, metric_w,
         same finding however each of them got there, and that is what makes a
         duplicate recognizable.
     """
-    from hifuku.params import digested_fields
-
     payload = {
         "anchors": [[label, sha] for label, sha in anchors],
         "gene": [gene[0], gene[1]],
         "model": model,
         "w": float(metric_w),
-        "params": {name: getattr(params, name)
-                   for name in digested_fields(type(params))},
+        # A schema-12 record digested some fields under an earlier name.
+        # It hashes its own names with the values it holds.
+        "params": {name: getattr(params, _LEGACY_NAMES.get(name, name))
+                   for name in digested},
     }
     # Left out when there is no parent, so that an ab initio task keeps the
     # digest it had before illuminations could be continued at all.
@@ -276,7 +281,7 @@ def run_digest(*, framework_digest: str, seals, provenance: dict) -> str:
 
 
 def state_digest(*, result_digest: str, z, history, snapshot, landscape=None,
-                 moves=None) -> str:
+                 moves=None, qd=None) -> str:
     """The whole state a survey ended in, hashed.
 
     A continuation reads all of this, so all of it enters.  Two surveys that
@@ -306,10 +311,14 @@ def state_digest(*, result_digest: str, z, history, snapshot, landscape=None,
         only.
     moves : numpy.ndarray, optional
         The move tally of each checkpoint, one block per landscape row.
+    qd : numpy.ndarray, optional
+        The sum, the count and the running minimum of the elite
+        log-likelihoods at each checkpoint, one ``(S, N, m)`` row per
+        checkpoint.  See :mod:`hifuku.halt`.  It enters only when given.
 
-    Give ``landscape`` and ``moves`` together, or give neither.  A record
-    written before records held them gives neither, and its digest does not
-    change.
+    Give ``landscape`` and ``moves`` together, or give neither.  A record of
+    schema 11 gives neither, and a record of schema 12 or earlier gives no
+    ``qd``.  Each part that is not given does not enter the digest.
 
     Raises
     ------
@@ -325,6 +334,8 @@ def state_digest(*, result_digest: str, z, history, snapshot, landscape=None,
     if landscape is not None:
         parts += [b"landscape", *_array(landscape, "<f8"),
                   b"moves", *_array(moves, "<i8")]
+    if qd is not None:
+        parts += [b"qd", *_array(qd, "<f8")]
     if snapshot is None:
         parts.append(b"no snapshot")
     else:

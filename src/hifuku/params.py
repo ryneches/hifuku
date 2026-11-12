@@ -32,23 +32,26 @@ from hifuku.constants import (
     ANCHOR_Q_MIN,
     ARCHIVE_CHECKPOINT_EVERY,
     DEVICE_PASSES_PER_CHECKPOINT,
-    ARCHIVE_COVERAGE_EPS,
-    ARCHIVE_GATE_WINDOW,
     ARCHIVE_LOGL_MARGIN_COEFF,
     ARCHIVE_N_ITERS,
-    ARCHIVE_PRECISION_EPS,
     ARCHIVE_WALK_K,
     ARCHIVE_WALK_M,
     B_FRAC_THRESHOLD,
     DEFAULT_SCALE_WIDTH,
     DEFAULT_SIGMA_SLIDE,
+    HALT_QD_MIN_CHECKPOINTS,
+    HALT_QD_TAU,
+    HALT_RATE_COVERAGE_EPS,
+    HALT_RATE_PRECISION_EPS,
+    HALT_RATE_WINDOW,
+    HALT_RULE_DEFAULT,
     P_MOVE_NNI,
     P_MOVE_SCALE,
     P_MOVE_SLIDE,
     P_MOVE_SPR,
 )
 
-_POSITIVE = ("n_walkers", "walk_steps", "checkpoint_every", "gate_window")
+_POSITIVE = ("n_walkers", "walk_steps", "checkpoint_every", "rate_window")
 
 #: The four move frequencies, in the order a draw is tested against them.
 _MOVE_FREQUENCIES = ("p_move_spr", "p_move_nni", "p_move_slide", "p_move_scale")
@@ -73,6 +76,41 @@ _MOVE_FREQUENCY_SCALE = 10 ** _MOVE_FREQUENCY_DECIMALS
 #: both ``_tuning`` fields, so a value the engine chooses does not enter the task
 #: digest and one batch keeps one identity wherever it runs.
 AUTO = "auto"
+
+#: The halt rules a survey can run.  See :mod:`hifuku.halt`.
+HALT_RULES = ("qd_score", "rate")
+
+#: Parameters that belong to one halt rule only.  A value other than the
+#: default for the rule not in use is refused, because it would have no
+#: effect.
+_RULE_FIELDS = {
+    "qd_score": ("qd_tau",),
+    "rate": ("rate_window", "rate_coverage_eps", "rate_precision_eps"),
+}
+
+#: Digested field names of schema 12 and earlier, in name order.  Frozen:
+#: a record of those schemas hashes exactly these names, as it did when it
+#: was sealed.
+DIGESTED_FIELDS_V12 = (
+    "cell", "converge", "coverage_eps", "force_full_run", "gate_window",
+    "logl_floor", "logl_margin", "logl_margin_coeff", "n_iters", "origin",
+    "p_move_nni", "p_move_scale", "p_move_slide", "p_move_spr",
+    "precision_eps", "scale_width", "seed", "sigma_slide")
+
+#: Digested field names of schema 13, in name order.  A test holds this
+#: equal to ``digested_fields(ArchiveParams)``, so a field added without a
+#: schema step stops the suite.
+DIGESTED_FIELDS_V13 = (
+    "cell", "converge", "force_full_run", "halt_rule", "logl_floor",
+    "logl_margin", "logl_margin_coeff", "n_iters", "origin", "p_move_nni",
+    "p_move_scale", "p_move_slide", "p_move_spr", "qd_tau",
+    "rate_coverage_eps", "rate_precision_eps", "rate_window", "scale_width",
+    "seed", "sigma_slide")
+
+#: Field names that schema 12 and earlier stored, by their current names.
+_LEGACY_NAMES = {"coverage_eps": "rate_coverage_eps",
+                 "precision_eps": "rate_precision_eps",
+                 "gate_window": "rate_window"}
 
 
 def _asked(default):
@@ -147,6 +185,10 @@ def _merge(cls, layers) -> dict:
     merged: dict[str, Any] = {}
     for layer in layers:
         for key, value in layer.items():
+            if key not in known and key in _LEGACY_NAMES:
+                raise ValueError(
+                    f"unknown {cls.__name__} field {key!r}: {key} is "
+                    f"{_LEGACY_NAMES[key]}")
             if key not in known:
                 raise ValueError(
                     f"unknown {cls.__name__} field {key!r}; "
@@ -228,13 +270,25 @@ class ArchiveParams:
         Absolute log-likelihood gate.  Not permitted together with
         ``logl_margin``.
     converge : bool
-        Halt on discovery saturation when set.
+        Halt by ``halt_rule`` when set.
     force_full_run : bool
         Run the full budget and ignore the halt.
-    gate_window : int
-        Trailing window in checkpoints for the halt rates.
-    coverage_eps, precision_eps : float
-        Halt thresholds on the windowed coverage and precision rates.
+    halt_rule : str
+        The rule that decides when a survey halts: ``"qd_score"`` or
+        ``"rate"``.  The default is ``"qd_score"``.  The QD-score rule halts
+        when a doubling of effort multiplies the QD-score of the archive by
+        ``2**qd_tau`` or less.  The rate rule halts when the windowed
+        coverage and precision rates both fall to their thresholds.  A
+        parameter of the rule not in use must keep its default.
+    qd_tau : float
+        The growth exponent at which a survey halts under the QD-score rule.
+        It lies between 0 and 1, exclusive.
+    rate_window : int
+        Trailing window in checkpoints for the halt rates.  Used only under
+        the rate rule.
+    rate_coverage_eps, rate_precision_eps : float
+        Halt thresholds on the windowed coverage and precision rates.  Used
+        only under the rate rule.
     checkpoint_every : int or "auto"
         Variations between two checkpoints.  This sets the halt granularity and
         the monitor resolution on both engines.  ``"auto"`` leaves it to
@@ -262,9 +316,11 @@ class ArchiveParams:
     logl_floor: float | None = _asked(None)
     converge: bool = _asked(True)
     force_full_run: bool = _asked(False)
-    gate_window: int = _asked(ARCHIVE_GATE_WINDOW)
-    coverage_eps: float = _asked(ARCHIVE_COVERAGE_EPS)
-    precision_eps: float = _asked(ARCHIVE_PRECISION_EPS)
+    halt_rule: str = _asked(HALT_RULE_DEFAULT)
+    qd_tau: float = _asked(HALT_QD_TAU)
+    rate_window: int = _asked(HALT_RATE_WINDOW)
+    rate_coverage_eps: float = _asked(HALT_RATE_COVERAGE_EPS)
+    rate_precision_eps: float = _asked(HALT_RATE_PRECISION_EPS)
     checkpoint_every: int | str = _tuning(ARCHIVE_CHECKPOINT_EVERY)
     n_walkers: int | str = _tuning(ARCHIVE_WALK_M)
     walk_steps: int = _tuning(ARCHIVE_WALK_K)
@@ -302,6 +358,49 @@ class ArchiveParams:
                 f"{sum(thousandths) / _MOVE_FREQUENCY_SCALE}: {stated}. A walk "
                 f"step draws one of these four moves, so the four are one "
                 f"distribution over them. Set all four together.")
+        if self.halt_rule not in HALT_RULES:
+            raise ValueError(
+                f"halt_rule is {self.halt_rule!r}; it must be one of "
+                f"{', '.join(HALT_RULES)}")
+        if not 0.0 < float(self.qd_tau) < 1.0:
+            raise ValueError(
+                f"qd_tau is {self.qd_tau}; the growth exponent at which a "
+                f"survey halts lies between 0 and 1, exclusive")
+        names = {"qd_score": "QD-score rule", "rate": "rate rule"}
+        defaults = {f.name: f.default for f in fields(self)}
+        for rule, owned in _RULE_FIELDS.items():
+            if rule == self.halt_rule:
+                continue
+            changed = [n for n in owned if getattr(self, n) != defaults[n]]
+            if changed:
+                one = len(changed) == 1
+                raise ValueError(
+                    f"{', '.join(changed)} {'belongs' if one else 'belong'} "
+                    f"to the {names[rule]}, and this survey runs the "
+                    f"{names[self.halt_rule]}, so "
+                    f"{'it has' if one else 'they have'} no effect.  Set "
+                    f"halt_rule={rule!r} to use "
+                    f"{'it' if one else 'them'}, or leave "
+                    f"{'it at its default' if one else 'them at their defaults'}")
+
+    @classmethod
+    def from_record(cls, task_params: Mapping[str, Any],
+                    schema: int) -> "ArchiveParams":
+        """Rebuild the parameters a stored record names.
+
+        A record of schema 12 or earlier stores the rate-rule settings as
+        ``coverage_eps``, ``precision_eps`` and ``gate_window`` and names no
+        halt rule.  They are read as ``rate_coverage_eps``,
+        ``rate_precision_eps`` and ``rate_window``, under the rate rule.  A
+        record of schema 13 or later is read as stored.
+        """
+        stored = dict(task_params)
+        if schema <= 12:
+            for legacy, current in _LEGACY_NAMES.items():
+                if legacy in stored:
+                    stored[current] = stored.pop(legacy)
+            stored["halt_rule"] = "rate"
+        return cls(**stored)
 
     @property
     def move_thresholds(self) -> tuple[float, float, float]:
@@ -412,10 +511,13 @@ class ArchiveParams:
         ``DEVICE_PASSES_PER_CHECKPOINT`` whatever the walker count, which keeps
         a sized run the same distance from the point where too many device
         passes share one parent snapshot.  When a halt is asked for, the cadence
-        is then capped so that the budget holds a full ``gate_window`` of
-        checkpoints: a halt reads a trailing window, and a budget with fewer
-        checkpoints than that can never fire it.  The cap never takes the
-        cadence below one pass, which would report a cadence no engine keeps.
+        is then capped.  Under the rate rule the cap makes the budget hold a
+        full ``rate_window`` of checkpoints: the rate rule reads a trailing
+        window, and a budget with fewer checkpoints than that can never fire
+        it.  Under the QD-score rule the cap is ``n_iters`` divided by
+        ``HALT_QD_MIN_CHECKPOINTS``, so that the budget holds the guard and
+        several checkpoints after it.  The cap never takes the cadence below
+        one pass, which would report a cadence no engine keeps.
 
         The grid is not settled here.  The cell and the origin come from the
         chart and the gene rather than from the machine, so the driver reads
@@ -434,8 +536,12 @@ class ArchiveParams:
             pass_size = walkers * self.walk_steps
             cadence = DEVICE_PASSES_PER_CHECKPOINT * pass_size
             if self.converge and not self.force_full_run:
-                for_a_window = self.n_iters // max(1, self.gate_window)
-                cadence = max(pass_size, min(cadence, for_a_window))
+                if self.halt_rule == "rate":
+                    checkpoints = max(1, self.rate_window)
+                else:
+                    checkpoints = HALT_QD_MIN_CHECKPOINTS
+                for_the_rule = self.n_iters // checkpoints
+                cadence = max(pass_size, min(cadence, for_the_rule))
         return replace(self, n_walkers=walkers, checkpoint_every=int(cadence))
 
 

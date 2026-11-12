@@ -471,8 +471,8 @@ class TestEachQuantityCarriesItsPrecision:
                     _strip_seals(survey)
         assert Survey.load(path).runs[0].surveys[0].precision == {}
 
-    def test_this_build_writes_version_twelve(self):
-        assert _SCHEMA_VERSION == 12
+    def test_this_build_writes_version_thirteen(self):
+        assert _SCHEMA_VERSION == 13
 
 
 #: What a record of a file from before version 11 does not hold.
@@ -696,3 +696,101 @@ class TestARecordHoldsItsLandscapeAndTally:
         new = Survey.load(tmp_path / "new.h5")
         old.append_run(path, new.runs[0])
         assert Survey.load(path).verify() == []
+
+
+# ---- the schema of each record -------------------------------------------------
+
+#: A file of the synthetic move-mix run, whose records are of schema 12.  A
+#: test copies it before it writes anything.
+SCHEMA_12_FILE = (Path(__file__).resolve().parents[1] / "datasets" / "move-mix"
+                  / "explore-20261102T060226Z" / "geneB__m1-s0.h5")
+
+
+def _schema_12_copy(tmp_path):
+    import shutil
+    if not SCHEMA_12_FILE.exists():
+        pytest.skip("the synthetic run is not present on this machine")
+    path = tmp_path / SCHEMA_12_FILE.name
+    shutil.copy(SCHEMA_12_FILE, path)
+    return path
+
+
+class TestARecordStatesItsSchema:
+
+    def test_a_new_record_is_of_schema_13(self, tmp_path, synthetic_spec,
+                                          framework):
+        path = tmp_path / "one.h5"
+        written = _write_one_record(synthetic_spec, framework, path)
+        assert written.schema_version == 13
+        with h5py.File(path, "r") as f:
+            assert int(_record_group(f).attrs["schema_version"]) == 13
+        assert Survey.load(path).runs[0].surveys[0].schema_version == 13
+
+    def test_a_schema_12_record_reads_as_schema_12(self, tmp_path):
+        survey = Survey.load(_schema_12_copy(tmp_path))
+        assert {r.schema_version for run in survey.runs
+                for r in run.surveys} == {12}
+
+    def test_a_schema_11_record_reads_as_schema_11(self):
+        rec = Survey.load(SCHEMA_11_FIXTURE).runs[0].surveys[0]
+        assert rec.schema_version == 11
+
+    def test_a_schema_12_file_saved_again_keeps_its_records_at_12(
+            self, tmp_path):
+        """A record is written back at the schema it was read at."""
+        survey = Survey.load(_schema_12_copy(tmp_path))
+        again = tmp_path / "again.h5"
+        survey.save(again)
+        with h5py.File(again, "r") as f:
+            assert int(f.attrs["schema_version"]) == 13
+            stamps = {int(s.attrs["schema_version"]) for run in f["runs"].values()
+                      for s in run["surveys"].values()}
+        assert stamps == {12}
+        assert Survey.load(again).verify() == []
+
+
+# ---- the QD-score rows ---------------------------------------------------------
+
+class TestARecordHoldsItsQdRows:
+
+    def test_a_schema_13_record_round_trips_its_qd_rows(
+            self, tmp_path, synthetic_spec, framework):
+        path = tmp_path / "one.h5"
+        written = _write_one_record(synthetic_spec, framework, path)
+        rec = Survey.load(path).runs[0].surveys[0]
+        assert rec.qd.shape == (rec.landscape.shape[0], 3)
+        assert np.array_equal(rec.qd, written.qd)
+        assert np.array_equal(rec.snapshot.qd, written.qd)
+
+    def test_a_schema_13_record_without_qd_rows_is_refused(
+            self, tmp_path, synthetic_spec, framework):
+        path = tmp_path / "one.h5"
+        _write_one_record(synthetic_spec, framework, path)
+        with h5py.File(path, "r+") as f:
+            del _record_group(f)["qd"]
+        with pytest.raises(ValueError, match="qd"):
+            Survey.load(path, verify=False)
+
+    def test_changing_one_qd_value_breaks_the_seal(
+            self, tmp_path, synthetic_spec, framework):
+        path = tmp_path / "one.h5"
+        _write_one_record(synthetic_spec, framework, path)
+        with h5py.File(path, "r+") as f:
+            _record_group(f)["qd"][1, 0] += 1.0
+        assert Survey.load(path, verify=False).verify() != []
+
+    def test_a_schema_13_record_without_qd_rows_is_not_written(
+            self, tmp_path, synthetic_spec, framework):
+        import dataclasses
+        path = tmp_path / "one.h5"
+        _write_one_record(synthetic_spec, framework, path)
+        survey = Survey.load(path)
+        rec = survey.runs[0].surveys[0]
+        survey.runs[0].surveys[0] = dataclasses.replace(rec, qd=None)
+        with pytest.raises(ValueError):
+            survey.save(tmp_path / "again.h5")
+
+    def test_a_schema_12_record_holds_no_qd_rows_and_verifies(self, tmp_path):
+        survey = Survey.load(_schema_12_copy(tmp_path))
+        assert all(r.qd is None for run in survey.runs for r in run.surveys)
+        assert survey.verify() == []

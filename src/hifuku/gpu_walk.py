@@ -6,8 +6,7 @@ block's chain, and runs an unconditional walk of ``K`` tree moves.  Every step's
 tree is a candidate: its niche and log-likelihood are written to a candidate
 buffer, and the batch is merged into the device archive by the packed
 winner-take-all placement (``gpu_archive.place_candidates``).  The host loops
-walk then place, halting on the same discovery-saturation signal as the CPU
-survey.
+walk then place, and halt by the same rule as the CPU survey.
 
 The walk is unconditional (free diffusion): there is no bias potential, no
 Metropolis acceptance, and no move modes, so a step never rejects and the kernel
@@ -1153,10 +1152,12 @@ def run_archive_gpu(
     from the anchors and the start trees.
 
     This function builds a :class:`~hifuku.gpu_backend.CudaBackend` and gives it
-    to :func:`~hifuku.driver.run_survey`.  The loop and the halt rule are in the
-    driver, which the CPU survey also uses, so both engines halt on the trailing
-    window of ``gate_window`` checkpoints and the CPU survey serves as the parity
-    oracle for this one.
+    to :func:`~hifuku.driver.run_survey`.  The loop and the halt rules are in
+    the driver, which the CPU survey also uses.  The engine records the rows
+    that each rule reads: the rate rows for the trailing window of
+    ``rate_window`` checkpoints, and the ``(S, N, m)`` rows for the QD-score
+    rule.  Thus each rule has one meaning on both engines, and the CPU survey
+    serves as the parity oracle for this one.
 
     The returned ``EliteArchive`` and history match the CPU survey's shape.
 

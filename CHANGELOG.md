@@ -9,7 +9,44 @@ describe only what is current.
 
 ## [Unreleased]
 
+## [0.23.0] - 2026-11-12
+
 ### Added
+- A survey halts on the growth of its QD-score by default. At each checkpoint the
+  driver records the sum `S`, the count `N` and the running minimum `m` of the elite
+  log-likelihoods. The QD-score is `S - N m`. The growth exponent `beta` compares a
+  checkpoint with the earlier checkpoint nearest half its variations. A doubling of
+  effort multiplies the QD-score by `2**beta`. The survey halts when `beta <= qd_tau`.
+  The rule judges no checkpoint before four times the variations of the first
+  checkpoint (`HALT_QD_GUARD_DOUBLINGS = 2`). `hifuku.halt` holds the rule.
+- When the budget ends before the QD-score halt, the driver issues a `RuntimeWarning`.
+  It gives `beta`, `qd_tau`, the variations spent, and the variations at which `beta`
+  reaches `qd_tau` under three accumulation functions: the negative exponential, the
+  Clench function and the logarithmic function. Each function is fitted to the survey's
+  own QD-score history. The warning reports the three as a range. A budget too short to
+  pass the guard gives a `RuntimeWarning` before the run.
+- `halt_rule` selects the halt rule, `"qd_score"` (the default) or `"rate"`. `qd_tau`
+  sets the growth exponent at which the QD-score rule halts. Its default is
+  `HALT_QD_TAU = 0.25`, and it must lie between 0 and 1. A parameter of the rule not in
+  use must keep its default, or validation raises `ValueError`. Both fields enter the
+  task digest.
+- Under the QD-score rule, the automatic checkpoint cadence is capped at
+  `n_iters // HALT_QD_MIN_CHECKPOINTS`, with `HALT_QD_MIN_CHECKPOINTS = 8`. The default
+  monitor shows `beta` under the QD-score rule and the two rates under the rate rule.
+- A survey record of schema 13 holds the `qd` dataset, one `(S, N, m)` row per
+  checkpoint in float64. The state digest seals it, and a replay compares it. A resumed
+  survey continues the rows of its parent, so it halts where an unbroken survey halts.
+- `hifuku.analysis`, functions that read and analyze survey files. `load` reads any mix
+  of files, directories and glob patterns. `run_chain` orders the runs of one survey by
+  their sealed parent links. `qd_history` gives the QD-score and growth exponent of a
+  survey. `hypsometric_curve` and `explored_edge` read one archive. The module also
+  exports the fits of `hifuku.halt` and the coordinate functions of `hifuku.utils`.
+- `docs/theory/algebra/soberon1993accumulation-growth-exponent.py` derives the growth
+  exponent of the three accumulation functions. It also shows that each exponent falls
+  from 1 toward 0.
+- `docs/theory/halt.md` gives the theory of the QD-score halt, with reviews of Pugh et
+  al. (2016), Soberón and Llorente (1993), Colwell and Coddington (1994), Dalal and
+  Mallows (1988) and Chow and Robbins (1965).
 - The niche side takes the word `auto`, which is now its default, and the driver sets it
   from the chart and the gene as the step one topological move makes across the chart.
   A cell wider than that step is a cell the survey cannot leave, and the step falls as
@@ -109,6 +146,21 @@ describe only what is current.
   through it.
 
 ### Changed
+- The default halt rule is the QD-score rule. The rate rule, which halts on the
+  windowed coverage and precision rates, stays available as `halt_rule = "rate"`.
+- The rate-rule parameters have the prefix of their rule. `coverage_eps` is now
+  `rate_coverage_eps`, `precision_eps` is now `rate_precision_eps`, and `gate_window` is
+  now `rate_window`. The constants are `HALT_RATE_COVERAGE_EPS`,
+  `HALT_RATE_PRECISION_EPS` and `HALT_RATE_WINDOW`. Their values do not change.
+- The survey file schema is version 13. A record of schema 12 or earlier names no halt
+  rule, and it is read under the rate rule. Its `coverage_eps`, `precision_eps` and
+  `gate_window` are read as `rate_coverage_eps`, `rate_precision_eps` and
+  `rate_window`. `ArchiveParams.from_record` does this mapping for verification and for
+  replay.
+- The task digest of a record hashes the digested fields of the record's own schema:
+  `DIGESTED_FIELDS_V12` for schema 12 and earlier, `DIGESTED_FIELDS_V13` for schema 13.
+  Thus the new fields do not change the digest of an older record. Every schema-11 and
+  schema-12 record still verifies and replays to its recorded state.
 - The host metric reads a pair on the taxa it shares by one masked sweep over each tree
   rather than by building the subtree the shared taxa induce. What the second tree of a
   pair contributes is remembered between calls, because a chart measures every tree
@@ -210,6 +262,13 @@ describe only what is current.
   in 1.3 ms, where it took 5.9 ms.
 - `CudaBackend.resume` does not relabel a tree that is already in the leaf order of the
   survey, which is every tree of a snapshot.
+
+### Removed
+- The offline replay of the weighted hypsometric halt rule: `evaluate`,
+  `band_distance`, `gain_ratio`, `volume_above`, `first_halt`, `yardstick` and the
+  weights of `hifuku.halt`, the `hifuku halt-replay` command, and the `HALT_REPLAY_*`
+  constants. The landscape rows and the move tally that the replay read stay in the
+  survey record.
 
 ### Fixed
 - A resumed host survey reads the same per-checkpoint elite gain as an unbroken survey,
