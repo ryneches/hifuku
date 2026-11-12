@@ -33,12 +33,14 @@ def load(*paths) -> dict:
     """Read survey files, by path, directory or glob pattern.
 
     Each argument is a ``str`` or ``pathlib.Path``.  A directory gives every
-    ``*.h5`` file in it; a pattern gives every file it matches.  Returns a
-    dict from each file's path to its ``Survey``, in path order.  Every file
-    is read with its seals checked.  An argument that matches nothing raises
+    ``*.h5`` file in it; a pattern gives every ``*.h5`` file it matches.
+    Returns a dict from each file's path to its ``Survey``, in path order.
+    Two spellings of one file, such as a relative and an absolute path, give
+    one entry, under the first spelling.  Every file is read with its seals
+    checked.  An argument that matches no survey file raises
     ``FileNotFoundError``.
     """
-    found: list[Path] = []
+    found: dict[Path, Path] = {}
     for item in paths:
         path = Path(item)
         if path.is_dir():
@@ -46,25 +48,77 @@ def load(*paths) -> dict:
         elif path.exists():
             matches = [path]
         else:
-            matches = sorted(Path(p) for p in glob.glob(str(item)))
+            matches = sorted(Path(p) for p in glob.glob(str(item))
+                             if Path(p).suffix == ".h5" and Path(p).is_file())
         if not matches:
             raise FileNotFoundError(f"no survey file matches {item}")
-        found.extend(matches)
-    return {p: Survey.load(p) for p in sorted(set(found))}
+        for match in matches:
+            found.setdefault(match.resolve(), match)
+    return {p: Survey.load(p) for _key, p in sorted(found.items())}
 
 
-def run_chain(survey, label=None) -> list:
+def _matches(run, gene, chart) -> list:
+    """The records of ``run`` whose gene and chart match where given."""
+    return [rec for rec in run.surveys
+            if (gene is None or rec.gene == gene)
+            and (chart is None or rec.chart == chart)]
+
+
+def _record(run, gene=None, chart=None):
+    """The one record of ``run`` that ``gene`` and ``chart`` select.
+
+    A run with one record needs neither argument.  A run with more than one
+    record needs ``gene``, and needs ``chart`` when that gene has records
+    on several charts.  Otherwise this raises ``ValueError``.
+    """
+    if gene is None:
+        if len(run.surveys) == 1 and _matches(run, None, chart):
+            return run.surveys[0]
+        genes = sorted({rec.gene for rec in run.surveys})
+        raise ValueError(
+            f"run {run.label} holds {len(run.surveys)} records, of the genes "
+            f"{genes}; name one with gene")
+    found = _matches(run, gene, chart)
+    if len(found) != 1:
+        charts = sorted(rec.chart for rec in _matches(run, gene, None))
+        raise ValueError(
+            f"run {run.label} holds {len(found)} records of {gene!r} on "
+            f"chart {chart}; it holds {gene!r} on the charts {charts}")
+    return found[0]
+
+
+def run_chain(survey, label=None, *, gene=None, chart=None) -> list:
     """The runs of one survey, oldest first, by their parent links.
 
     ``label`` names the last run of the chain.  By default the chain ends at
     the run that no other run continues.  A file that holds several chains
     needs ``label``.  When the parent of a run is not in the file, the chain
     starts at the earliest run that is present.
+
+    The records of one run can name different parents.  ``gene`` and
+    ``chart`` select the record whose parent links are followed, by the rule
+    of :func:`qd_history`.  Only the runs that hold such a record are part
+    of the chain.  Without them, all records of a run must name one parent,
+    else this raises ``ValueError``.
     """
-    by_id = {run.run_id: run for run in survey.runs}
-    children = {run.surveys[0].parent for run in survey.runs}
+    if gene is None and chart is None:
+        runs = list(survey.runs)
+        parent = {}
+        for run in runs:
+            named = {rec.parent for rec in run.surveys}
+            if len(named) != 1:
+                raise ValueError(
+                    f"the records of run {run.label} name {len(named)} "
+                    f"parents; name the gene with gene")
+            parent[run.run_id] = named.pop()
+    else:
+        runs = [run for run in survey.runs if _matches(run, gene, chart)]
+        parent = {run.run_id: _record(run, gene, chart).parent
+                  for run in runs}
+    by_id = {run.run_id: run for run in runs}
+    children = set(parent.values())
     if label is None:
-        ends = [run for run in survey.runs if run.run_id not in children]
+        ends = [run for run in runs if run.run_id not in children]
         if len(ends) != 1:
             raise ValueError(
                 f"the file holds {len(ends)} chains; name the last run with "
@@ -72,37 +126,45 @@ def run_chain(survey, label=None) -> list:
         end = ends[0]
     else:
         end = survey.run_by_label(label)
+        if end.run_id not in by_id:
+            raise ValueError(
+                f"run {label} holds no record of {gene!r} on chart {chart}")
     chain = [end]
     seen = {end.run_id}
-    while (chain[-1].surveys[0].parent in by_id
-           and chain[-1].surveys[0].parent not in seen):
-        chain.append(by_id[chain[-1].surveys[0].parent])
+    while (parent[chain[-1].run_id] in by_id
+           and parent[chain[-1].run_id] not in seen):
+        chain.append(by_id[parent[chain[-1].run_id]])
         seen.add(chain[-1].run_id)
     return chain[::-1]
 
 
-def qd_history(survey, label=None):
+def qd_history(survey, label=None, *, gene=None, chart=None):
     """Variations, QD-score and growth exponent of one survey.
 
-    The values come from the per-checkpoint ``(S, N, m)`` rows where the last
-    run holds them.  Otherwise they come from the archive stored at the end
-    of each run.  A ``qd`` array with no rows counts as absent.  The rows
-    cover the checkpoints of the last run only, and the variations are the
-    matching last rows of its history.  The offset is the lowest elite at the
-    last row.  The growth exponent is NaN where it is undecided and at every
-    checkpoint before the guard of :func:`hifuku.halt.past_guard`.
+    ``gene`` and ``chart`` select one record of each run.  A run with one
+    record needs neither.  A run with more than one record needs ``gene``,
+    else this raises ``ValueError`` and names the genes.
+
+    The values come from the per-checkpoint ``(S, N, m)`` rows where the
+    selected record of the last run holds them.  Otherwise they come from
+    the archive stored at the end of each run.  A ``qd`` array with no rows
+    counts as absent.  The rows of the last record cover the whole chain,
+    back to the first run that recorded rows.  The variations are the
+    matching last rows of its history.  The offset is the lowest elite at
+    the last row.  The growth exponent is NaN where it is undecided and at
+    every checkpoint before the guard of :func:`hifuku.halt.past_guard`.
     """
-    chain = run_chain(survey, label)
-    last = chain[-1].surveys[0]
+    chain = run_chain(survey, label, gene=gene, chart=chart)
+    records = [_record(run, gene, chart) for run in chain]
+    last = records[-1]
     if getattr(last, "qd", None) is not None and len(last.qd) > 0:
         rows = np.asarray(last.qd, float)
         v = np.asarray(last.history, float)[-len(rows):, 0]
         q = qd_scores(rows[:, 0], rows[:, 1], rows[-1, 2])
     else:
-        ends = [(float(r.surveys[0].snapshot.variations),
-                 np.array([e.logL
-                           for e in r.surveys[0].archive.elites.values()]))
-                for r in chain]
+        ends = [(float(np.asarray(rec.history, float)[-1, 0]),
+                 np.array([e.logL for e in rec.archive.elites.values()]))
+                for rec in records]
         offset = min(float(l.min()) for _v, l in ends)
         v = np.array([x for x, _l in ends])
         q = np.array([float(np.sum(l - offset)) for _x, l in ends])

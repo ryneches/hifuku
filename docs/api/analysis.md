@@ -9,7 +9,8 @@ how a study is organized.
   links and not by the text of the labels.
 - `qd_history` gives the variations, the QD-score and the growth exponent of
   one survey. It reads the `(S, N, m)` rows where the record holds them, and
-  otherwise the archive stored at the end of each run.
+  otherwise the archive stored at the end of each run. A run that holds the
+  records of more than one gene needs the `gene` argument.
 - `hypsometric_curve` gives the elite log-likelihoods of an archive, best
   first.
 - `explored_edge` gives the edge of the filled niches as Cartesian lines on
