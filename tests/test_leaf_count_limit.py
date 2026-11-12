@@ -31,9 +31,10 @@ GIB = 2 ** 30
 N_NICHE = 400 * 400 + 1
 
 #: The grid the two derived bounds give for the GTDB chart: the resonant cell
-#: over the metrically reachable domain, 9627 cells a side.  See
-#: docs/theory/algebra/kuhner1994-robinson1981-chart-domain-bound.py.
-N_NICHE_FINE = 9627 ** 2
+#: over the metrically reachable domain.  A side holds 2 d (m - 3)(2 - h) / w
+#: cells (docs/theory/algebra/kuhner1994-robinson1981-chart-domain-bound.py),
+#: which at that chart's w = 0.5, m = 1778, d = 0.6955 and h = 0.5000 is 7407.
+N_NICHE_FINE = 7407 ** 2
 
 
 class TestCostOfOneWalker:

@@ -10,9 +10,8 @@ one parser reads both.  A batch that names a framework by path can be run beside
 other batches on the same coordinates, which is what lets a short sketch and a
 deep survey meet in one file.
 
-A gene need not anchor the chart it is surveyed on.  That is why ``anchors`` and
-``genes``, which the older plan file wrote in one stanza, were never the same
-list.
+A gene need not anchor the chart it is surveyed on, so the anchors of a chart
+and the genes surveyed on it are separate lists.
 """
 from __future__ import annotations
 

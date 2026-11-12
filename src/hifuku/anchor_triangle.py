@@ -6,9 +6,10 @@ distances and metric quality scores, the law-of-cosines triangle embedding,
 and the triangle quality Q.  It also provides the TreeMetric protocol and the
 CBS implementation of that protocol.
 
-Distances come from a TreeMetric instance the chart owns, built from an anchor
-set (see ``validate_anchors``).  The current implementation is the normalized
-branch score (CBS + RF, Kuhner-Felsenstein 1994 and Robinson-Foulds 1981).
+Distances come from a TreeMetric instance the chart owns, built by
+``AnchorTriangle.from_anchors``.  The implementation is the normalized branch
+score (CBS + RF, Kuhner-Felsenstein 1994 and Robinson-Foulds 1981), computed
+over the taxa two trees share.
 Code here talks to distance and quality scalars, not to metric internals.
 
 Part 1 - anchor geometry:
@@ -320,9 +321,9 @@ class AnchorTriangle:
     qual : np.ndarray, shape (3, 3)
         Pairwise B_frac quality scores.
     metric : TreeMetric
-        The chart's metric instance, built from an anchor set (this triangle's
-        own anchors, or a global set when stitching several triplets into one
-        frame).  Required: a chart without a metric is broken.
+        The chart's metric instance.  The metric is normalized per pair of
+        trees, so charts built with one topology weight share one metric.
+        Required: a chart without a metric is broken.
     """
     P1: np.ndarray
     P2: np.ndarray
@@ -354,7 +355,6 @@ class AnchorTriangle:
         r3: HifukuTree,
         *,
         w: float = METRIC_W,
-        stitch_anchors=None,
         b_frac_threshold: float = B_FRAC_THRESHOLD,
         anchor_q_min: float = ANCHOR_Q_MIN,
     ) -> "AnchorTriangle":
@@ -362,8 +362,8 @@ class AnchorTriangle:
         Build a validated chart from three anchor trees.
 
         This is the entry point that turns three anchor trees into a chart.  It
-        does the work the plain constructor does not: it derives the chart's
-        metric from the anchor set, measures the three pairwise distances,
+        does the work the plain constructor does not: it builds the chart's
+        metric with topology weight ``w``, measures the three pairwise distances,
         checks that the anchors form a usable chart (any failure raises), solves
         the triangle embedding, and returns a fully populated instance.  The
         plain constructor is the low-level counterpart: it takes the already
@@ -398,11 +398,8 @@ class AnchorTriangle:
             ``global_leaf_indices`` set.
         w : float
             Topology weight in [0, 1] for the chart's metric (default METRIC_W).
-        stitch_anchors : sequence of HifukuTree, optional
-            Anchor set the metric normalizers are derived from.  Default is the
-            triangle's own three anchors.  Pass the full global anchor set when
-            stitching several triplet charts into one common frame, so every
-            chart shares one metric.
+            The metric is normalized per pair of trees, so every chart built
+            with one ``w`` shares one metric.
         b_frac_threshold : float
             Minimum B_frac quality score per anchor pair (default
             B_FRAC_THRESHOLD).
@@ -677,10 +674,12 @@ def chart_window(triangle: AnchorTriangle) -> tuple[float, float]:
     """``(lo, hi)``: the barycentric interval the metric can reach.
 
     Both terms of the metric are bounded.  Branch lengths are non-negative, so
-    ``B / sqrt(A C)`` lies in [0, 1] and the length term is at most 2, and the
-    Robinson-Foulds count is at most ``2(m - 3)``, which is what the topology
-    term divides by, so that term is at most 1.  No two trees are therefore
-    further apart than ``R = sqrt(2 - w)``, whatever the taxon count.
+    ``B / sqrt(A C)`` lies in [0, 1] and so does the length term
+    ``1 - B / sqrt(A C)``.  The Robinson-Foulds count is at most ``2(m - 3)``,
+    which is what the topology term divides by, so that term is at most 1.  The
+    squared distance is a weighted mean of the two, so no two trees are further
+    apart than 1, whatever the weight ``w`` and the taxon count.  The window is
+    taken with the reach ``R = sqrt(2 - w)``, which contains that bound.
 
     Every tree lies within ``R`` of all three anchors, so a barycentric
     coordinate is confined to ``[1 - R/h, R/h]``.  Its midpoint is one half

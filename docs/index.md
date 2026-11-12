@@ -48,14 +48,15 @@ single distance from one reference tree collapses onto the same value.
 **Normalized branch-score metric.**
 The distance is defined as
 
-$$ d^2 = (1-w) \frac{\mathrm{CBS}^2}{C_{\mathrm{ref}}} 
-           + w \frac{\mathrm{RF}   }{\mathrm{R}_{\mathrm{ref}}} $$
+$$ d^2 = (1-w) \left(1 - \frac{B}{\sqrt{A\,C}}\right)
+           + w \frac{\mathrm{RF}}{2m - 6} $$
 
-This is the clade branch score (kuhner1994branch) combined with the
-Robinson-Foulds count (robinson1981rf), weighted by `w` in [0, 1] from pure
-branch length to pure topology. The chart owns a metric instance whose
-normalizers are the mean CBS^2 and RF over the anchor set, so `w` means the
-same across datasets.
+over the \( m \) taxa two trees share. This is the clade branch score
+(kuhner1994branch) combined with the Robinson-Foulds count (robinson1981rf),
+weighted by `w` in [0, 1] from pure branch length to pure topology. `A` and `C`
+are the squared lengths of the two split-length vectors and `B` is their inner
+product. Each term is normalized for the pair and lies in [0, 1], so `w` means
+the same on every data set.
 
 **Height from the log-likelihood.**
 The height of the map is the alignment log-likelihood, evaluated at each tree by

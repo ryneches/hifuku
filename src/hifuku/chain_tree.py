@@ -7,9 +7,10 @@ SPR) mutate these arrays in-place from thread 0 of the walk kernel.
 
 Design notes
 ------------
-- Branch score: s = sqrt(A - 2B + C_ref).  A = sum(l_v^2), B = sum(l_v * r_v)
-  where r_v = reference branch length for the split at v (looked up from
-  d_ref_hashes/d_ref_lengths at init; updated on topology changes).
+- Branch-score scalars: A = sum(l_v^2) and B = sum(l_v * r_v), where r_v is
+  the anchor's length for the split at v (looked up from
+  d_ref_hashes/d_ref_lengths at init; updated on topology changes).  With C the
+  anchor's squared length, the length term of the metric is 1 - B / sqrt(A C).
   Ref: hifuku.metric, kuhner1994branch.
 - Incremental updates: branch_slide O(1), branch_scale O(1), NNI O(n) DFS,
   SPR O(n^2) full recompute.

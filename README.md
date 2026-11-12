@@ -23,8 +23,9 @@ estimator.
 An **elite-archive (MAP-Elites) survey** fills the map. The chart is partitioned
 into niches; the survey keeps the best (highest log-likelihood) tree per niche,
 and iterates select-vary-evaluate-place until discovery saturates. The chart is
-a normalized branch-score metric `d^2 = (1-w) CBS^2/C_ref + w RF/R_ref` combining
-the clade branch score with the Robinson-Foulds count.
+a normalized branch-score metric `d^2 = (1-w)(1 - B/sqrt(AC)) + w RF/(2m-6)`,
+computed over the `m` taxa two trees share, combining the clade branch score
+with the Robinson-Foulds count.
 
 MAP-Elites is an **illumination algorithm**, not an optimizer (Mouret & Clune
 2015). An optimizer returns the single best solution and discards the search it

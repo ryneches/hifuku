@@ -1,7 +1,7 @@
 """Tests for the split-coordinate embedding, distances, and classical scaling.
 
-The tree metric is squared Euclidean by construction, proved in
-``docs/theory/algebra/kuhner1994-robinson1981-euclidean-embedding.py``.  That
+On one taxon set the tree metric is squared Euclidean by construction, proved in
+``docs/theory/algebra/kuhner1994-robinson1981-shared-taxa-metric.py``.  That
 makes ``split_coordinates`` an exact representation rather than an
 approximation: the ordinary distance between two coordinate rows *is* the tree
 distance, so the whole cloud is handled without subsampling.
