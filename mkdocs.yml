@@ -60,6 +60,7 @@ nav:
     - Run Parameters: api/params.md
     - Backend Protocol: api/backend.md
     - Survey Driver: api/driver.md
+    - Halt Rule: api/halt.md
     - Checkpoint Monitors: api/monitor.md
     - Offline Chart Analysis: api/analysis2d.md
     - Chart Selection: api/charts.md
@@ -68,6 +69,7 @@ nav:
     - Survey Analysis: api/analysis.md
   - Theory:
     - theory/index.md
+    - The QD-score Halt: theory/halt.md
     - Phylogenetic Foundations:
       - Felsenstein 1981: theory/literature/felsenstein1981.md
       - Tavaré 1986: theory/literature/tavare1986.md

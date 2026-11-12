@@ -46,8 +46,10 @@ TaxonTable ──► read_tree ──► nj_tree ──► AnchorTriangle.from_a
 | [`hifuku.params`](params.md) | `ArchiveParams`, `GpuParams` |
 | [`hifuku.backend`](backend.md) | `Backend`, `Capabilities`, `Stats`, `RunContext` |
 | [`hifuku.driver`](driver.md) | `run_survey`, `ArchiveResult` |
+| [`hifuku.halt`](halt.md) | `qd_halts`, `growth_exponent`, `fit_models`, `budget_message` |
 | [`hifuku.monitor`](monitor.md) | `bind_monitor`, `Checkpoint` |
 | [`hifuku.analysis2d`](analysis2d.md) | `elevation_map`, `z_fidelity_map` |
 | [`hifuku.charts`](charts.md) | `ChartTable`, `chart_table`, `assign_genes`, `smacof` |
 | [`hifuku.ordination`](ordination.md) | `split_coordinates`, `distances`, `mds`, `faithfulness` |
 | [`hifuku.survey_io`](survey_io.md) | `SurveyPlan`, `SurveyRun`, `SurveyTask`, `Survey`, `Ordination` |
+| [`hifuku.analysis`](analysis.md) | `load`, `run_chain`, `qd_history`, `hypsometric_curve`, `explored_edge` |
