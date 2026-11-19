@@ -44,11 +44,12 @@ from hifuku.constants import _DEFAULT_REPORTS
 #: Values already on the host for the halt test.  These cost nothing.
 FREE_NAMES = frozenset({
     "task", "iters", "n_filled", "best_logL", "coverage", "precision",
-    "beta", "converged", "final", "elapsed",
+    "beta", "converged", "final", "elapsed", "closing",
 })
 
-#: Values that cost a device read.  A monitor must name one to get it.
-COSTLY_NAMES = frozenset({"logL_map", "trees"})
+#: Values that cost a device read or a host computation.  A monitor must name
+#: one to get it.
+COSTLY_NAMES = frozenset({"logL_map", "trees", "shoreline"})
 
 MONITOR_NAMES = FREE_NAMES | COSTLY_NAMES
 
@@ -63,6 +64,12 @@ class Checkpoint:
     ``beta`` is the growth exponent of the QD-score at this checkpoint.  See
     :mod:`hifuku.halt`.  It is None under the rate rule, before the guard,
     and when the exponent is undecided.
+
+    ``closing`` is True only on the closing call.  The driver makes that call
+    once, after the run ends, and only to a monitor that names
+    ``shoreline``.  It repeats the values of the final checkpoint and adds
+    ``shoreline``, the :class:`~hifuku.analysis.Shoreline` of the final
+    archive, or None when it cannot be computed.
     """
 
     task: Any
@@ -77,6 +84,8 @@ class Checkpoint:
     logL_map: np.ndarray | None = None
     trees: dict | None = None
     beta: float | None = None
+    closing: bool = False
+    shoreline: Any = None
 
 
 @dataclass(frozen=True)
@@ -93,12 +102,16 @@ class BoundMonitor:
         True when the driver must read the log-likelihood grid.
     wants_trees : bool
         True when the driver must read the archive state and rebuild the trees.
+    wants_shoreline : bool
+        True when the driver must compute the shoreline of the final archive
+        and make the closing call.
     """
 
     fn: Any
     names: frozenset
     wants_map: bool
     wants_trees: bool
+    wants_shoreline: bool = False
 
     def __call__(self, checkpoint: Checkpoint) -> None:
         self.fn(**{name: getattr(checkpoint, name) for name in self.names})
@@ -167,7 +180,8 @@ def bind_monitor(monitor, *, caps, n_checkpoints: int,
             RuntimeWarning, stacklevel=3)
 
     return BoundMonitor(fn=monitor, names=names, wants_map="logL_map" in names,
-                        wants_trees=wants_trees)
+                        wants_trees=wants_trees,
+                        wants_shoreline="shoreline" in names)
 
 
 def _survey_heading(task) -> str:
@@ -193,9 +207,9 @@ def default_reporter(n_checkpoints: int, rate_window: int = 1, stream=None,
                      halt_rule: str = "qd_score"):
     """Build the monitor that runs when the caller gives none.
 
-    The reporter writes survey statistics to stderr.  It is an ordinary monitor
-    that names free values only, so it goes through the same signature check as
-    any other monitor.
+    The reporter writes survey statistics to stderr.  It is an ordinary monitor,
+    so it goes through the same signature check as any other monitor.  It names
+    free values and ``shoreline``.
 
     Each run's lines are headed by the gene and the chart they measure, so a
     batch that surveys nine markers into one log says which block is which.  See
@@ -215,14 +229,33 @@ def default_reporter(n_checkpoints: int, rate_window: int = 1, stream=None,
     rates have no value, and the line reports how much of the window has
     filled instead.  A reader then sees progress toward a halt rather than a
     column of ``nan``.
+
+    At the closing call the reporter writes one more line.  It gives the
+    edge z of the final archive on the per-tree Kishino-Hasegawa scale, the
+    niche that sets it, and the z at the gate when there is one::
+
+        shorelines close below z = 1.22 (edge niche (31, 40)); gate at z = 4.43
+
+    When the shoreline cannot be computed, the line reads ``no shoreline for
+    this archive``.  See :func:`hifuku.analysis.shoreline`.
     """
     every = max(1, n_checkpoints // _DEFAULT_REPORTS)
     seen = [0]
 
     def report(task, iters, n_filled, best_logL, coverage, precision, final,
-               beta=None):
-        seen[0] += 1
+               beta=None, closing=False, shoreline=None):
         out = sys.stderr if stream is None else stream
+        if closing:
+            if shoreline is None:
+                print("  no shoreline for this archive", file=out)
+                return
+            line = (f"  shorelines close below z = {shoreline.edge_z:.2f} "
+                    f"(edge niche {shoreline.edge_key})")
+            if shoreline.gate_z is not None:
+                line += f"; gate at z = {shoreline.gate_z:.2f}"
+            print(line, file=out)
+            return
+        seen[0] += 1
         # A batch surveys one gene after another through one reporter each, so
         # the first checkpoint of a run is where its block of lines begins.  The
         # heading goes to the same stream as the lines it heads, which is what
