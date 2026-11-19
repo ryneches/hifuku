@@ -198,6 +198,25 @@ HALT_RATE_WINDOW: int = 10
 # Rate-rule halt thresholds on the windowed coverage and precision rates.
 HALT_RATE_COVERAGE_EPS: float = 2.0e-4
 HALT_RATE_PRECISION_EPS: float = 1.0e-4
+
+# ---- Datum and shorelines ----
+# Conventional levels for a default datum on the per-tree Kishino-Hasegawa
+# scale: two-sided standard-normal points for about 68%, 90% and 95%.  A
+# study's default datum is the largest of them below the lowest edge z of its
+# archives.  The levels are nominal, because each archive's best tree is
+# selected from the same data (Shimodaira and Hasegawa 1999).
+# Ref: kishino1989logl, shimodaira1999logl.
+DATUM_LEVELS: tuple = (1.0, 1.645, 1.96)
+
+# Relative half-width of the band of heights around the gate height whose
+# trees give the z at which the gate falls.  A narrow band keeps trees of other
+# heights, whose per-site noise differs, out of the median.
+SHORELINE_GATE_BAND: float = 0.10
+
+# Fewest trees in that band for a median z at the gate.  With fewer, the
+# gate's z is not reported.
+SHORELINE_GATE_MIN_ELITES: int = 10
+
 # Walkers per pass and walk steps per walker.  One pass draws ARCHIVE_WALK_M
 # parents, moves each of them ARCHIVE_WALK_K times, and places every candidate
 # together.  The GPU runs the walkers in parallel blocks.  The CPU runs them in

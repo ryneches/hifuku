@@ -201,3 +201,83 @@ def test_run_chain_stops_on_a_cycle_given_an_explicit_label():
 def test_explored_edge_of_an_empty_archive_is_an_empty_list():
     arch = SimpleNamespace(elites={}, origin=0.0, cell=0.1)
     assert analysis.explored_edge(arch, None) == []
+
+
+# ---- per-tree Kishino-Hasegawa scale -----------------------------------
+
+_KH_ALN = """>A
+AACGTTACGA
+>B
+AACGTAACGA
+>C
+AGCGTAATGA
+>D
+GACGTAATGG
+"""
+_KH_TREES = {
+    (0, 0): "((A:0.1,B:0.2):0.05,(C:0.15,D:0.1):0.05)",
+    (0, 1): "((A:0.1,C:0.2):0.05,(B:0.15,D:0.1):0.05)",
+    (1, 0): "((A:0.1,D:0.2):0.05,(B:0.15,C:0.1):0.05)",
+    (1, 1): "((A:0.3,B:0.2):0.05,(C:0.15,D:0.4):0.05)",
+}
+
+
+class _Archive:
+    """The two members of an archive that the scale reads."""
+
+    def __init__(self, trees):
+        self._trees = trees
+        self.keys = list(trees)
+
+    def tree_at(self, key):
+        return self._trees[key]
+
+
+def _kh_fixture(tmp_path, keys=None):
+    from hifuku.alignment import load_alignment
+    from hifuku.substitution import jc69
+    from hifuku.taxa import TaxonTable
+    from hifuku.tree_io import read_tree
+    tt = TaxonTable()
+    trees = {k: read_tree(s, tt, from_string=True)
+             for k, s in _KH_TREES.items() if keys is None or k in keys}
+    path = tmp_path / "kh.fa"
+    path.write_text(_KH_ALN)
+    return _Archive(trees), load_alignment(str(path), tt), jc69()
+
+
+def test_kh_scale_standard_errors_match_the_expanded_sites(tmp_path):
+    from hifuku.analysis import kh_scale
+    from hifuku.pruning import pattern_log_likelihoods
+    archive, aln, model = _kh_fixture(tmp_path)
+    scale = kh_scale(archive, aln, model)
+    w = aln.weights.astype(int)
+    per = {k: np.repeat(pattern_log_likelihoods(archive.tree_at(k), aln,
+                                                model), w)
+           for k in archive.keys}
+    best = per[scale.best_key]
+    for i, k in enumerate(archive.keys):
+        d = best - per[k]
+        n = d.size
+        se = np.sqrt(n / (n - 1) * np.sum((d - d.mean()) ** 2))
+        assert scale.se[i] == pytest.approx(se, rel=1e-12, abs=1e-12)
+        assert scale.height[i] == pytest.approx(d.sum(), rel=1e-12,
+                                                abs=1e-12)
+
+
+def test_kh_scale_puts_the_best_tree_at_zero_and_aligns_with_keys(tmp_path):
+    from hifuku.analysis import kh_scale
+    archive, aln, model = _kh_fixture(tmp_path)
+    scale = kh_scale(archive, aln, model)
+    assert [tuple(k) for k in scale.keys] == archive.keys
+    b = archive.keys.index(scale.best_key)
+    assert scale.height[b] == 0.0 and scale.z[b] == 0.0
+    assert np.all(scale.height >= 0.0) and np.all(scale.z >= 0.0)
+    assert scale.n_sites == 10
+
+
+def test_kh_scale_of_one_elite(tmp_path):
+    from hifuku.analysis import kh_scale
+    archive, aln, model = _kh_fixture(tmp_path, keys={(0, 0)})
+    scale = kh_scale(archive, aln, model)
+    assert scale.z.tolist() == [0.0] and scale.best_key == (0, 0)

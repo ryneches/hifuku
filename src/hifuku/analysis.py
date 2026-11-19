@@ -10,6 +10,7 @@ import serves.  The functions read files and write nothing.
 from __future__ import annotations
 
 import glob
+from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
@@ -24,7 +25,7 @@ from hifuku.utils import (barycentric_to_cartesian, cartesian_to_barycentric,
                           elite_frame)
 
 __all__ = ["load", "run_chain", "qd_history", "hypsometric_curve",
-           "explored_edge", "fit_models", "variations_to_tau", "qd_scores",
+           "explored_edge", "KhScale", "kh_scale", "fit_models", "variations_to_tau", "qd_scores",
            "growth_exponent", "barycentric_to_cartesian",
            "cartesian_to_barycentric", "elite_frame", "elevation_map"]
 
@@ -205,3 +206,57 @@ def explored_edge(archive, anchors) -> list:
         lam2 = archive.origin + (line[:, 1] + 0.5) * archive.cell
         lines.append(barycentric_to_cartesian(lam1, lam2, anchors))
     return lines
+
+
+@dataclass(frozen=True)
+class KhScale:
+    """Each elite's height below its archive's best tree, and its z.
+
+    The arrays align with ``keys``, in the archive's key order.  ``height``
+    is ``L_best - L``.  ``se`` is the tree's own standard error against the
+    best tree, by Kishino and Hasegawa's eq. 12 over site patterns weighted
+    by their site counts.  ``z`` is ``height / se``, and the best tree has
+    ``z = 0``.  The best tree is selected from the same data, so ``z`` is
+    biased toward overconfidence.
+    """
+
+    keys: np.ndarray
+    height: np.ndarray
+    se: np.ndarray
+    z: np.ndarray
+    n_sites: int
+    best_key: tuple
+
+
+def kh_scale(archive, alignment, model) -> KhScale:
+    """The per-tree Kishino-Hasegawa scale of one archive.
+
+    The best tree is the elite with the highest log-likelihood computed on
+    the host.  On a tie, it is the first in ``archive.keys``.  Each tree costs
+    one pass of :func:`hifuku.pruning.pattern_log_likelihoods`.  An archive
+    with no elites raises ``ValueError``.  A tree with a positive height and
+    a zero standard error has ``z = inf``.
+    """
+    from hifuku.pruning import pattern_log_likelihoods
+
+    keys = [tuple(int(x) for x in k) for k in archive.keys]
+    if not keys:
+        raise ValueError("an archive with no elites has no scale")
+    w = np.asarray(alignment.weights, dtype=np.float64)
+    n = float(w.sum())
+    sites = np.array([pattern_log_likelihoods(archive.tree_at(k), alignment,
+                                              model) for k in keys])
+    b = int(np.argmax(sites @ w))
+    d = sites[b][None, :] - sites
+    height = d @ w
+    if n > 1.0:
+        centered = d - (height / n)[:, None]
+        se = np.sqrt((n / (n - 1.0)) * ((centered ** 2) @ w))
+    else:
+        se = np.zeros(len(keys))
+    with np.errstate(divide="ignore", invalid="ignore"):
+        z = np.where(se > 0.0, height / se,
+                     np.where(height > 0.0, np.inf, 0.0))
+    return KhScale(keys=np.array(keys, dtype=np.int64).reshape(-1, 2),
+                   height=height, se=se, z=z, n_sites=int(n),
+                   best_key=keys[b])
