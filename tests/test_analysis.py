@@ -281,3 +281,55 @@ def test_kh_scale_of_one_elite(tmp_path):
     archive, aln, model = _kh_fixture(tmp_path, keys={(0, 0)})
     scale = kh_scale(archive, aln, model)
     assert scale.z.tolist() == [0.0] and scale.best_key == (0, 0)
+
+
+# ---- shorelines -----------------------------------------------------------
+
+def _scale(cells, heights=None, se=1.0):
+    """A KhScale over ``cells`` (key -> z), with ``se`` for every tree."""
+    from hifuku.analysis import KhScale
+    keys = list(cells)
+    z = np.array([cells[k] for k in keys], float)
+    h = z * se if heights is None else np.array([heights[k] for k in keys])
+    best = keys[int(np.argmin(z))]
+    return KhScale(keys=np.array(keys).reshape(-1, 2), height=h,
+                   se=np.full(len(keys), se), z=z, n_sites=100,
+                   best_key=best)
+
+
+def test_the_shoreline_is_the_lowest_edge_z_with_holes_as_edge():
+    from hifuku.analysis import shoreline
+    # A 7 x 7 block with (3, 3) empty: a hole.  The border cells are high;
+    # the eight neighbors of the hole are edge; (2, 3), beside the hole, is
+    # the lowest edge cell.  The best cell (1, 5) touches neither the
+    # outside nor the hole, so it is not edge.
+    cells = {}
+    for i in range(7):
+        for j in range(7):
+            if (i, j) == (3, 3):
+                continue
+            border = i in (0, 6) or j in (0, 6)
+            cells[(i, j)] = 5.0 if border else 0.5
+    cells[(2, 3)] = 0.2
+    cells[(1, 5)] = 0.0
+    s = shoreline(_scale(cells))
+    assert s.edge_key == (2, 3) and s.edge_z == pytest.approx(0.2)
+    assert s.n_edge == 24 + 8
+
+
+def test_the_gate_z_needs_enough_trees_near_the_gate():
+    from hifuku.analysis import shoreline
+    from hifuku.constants import SHORELINE_GATE_MIN_ELITES
+    k = SHORELINE_GATE_MIN_ELITES
+    cells = {(0, j): float(j) for j in range(40)}
+    heights = {(0, j): 10.0 if j < k else 99.0 for j in range(40)}
+    s = shoreline(_scale(cells, heights), gate_height=10.0)
+    assert s.gate_z == pytest.approx(np.median(np.arange(k)))
+    heights = {(0, j): 10.0 if j < k - 1 else 99.0 for j in range(40)}
+    assert shoreline(_scale(cells, heights), gate_height=10.0).gate_z is None
+    assert shoreline(_scale(cells, heights)).gate_z is None
+
+
+def test_an_archive_of_one_elite_has_no_shoreline():
+    from hifuku.analysis import shoreline
+    assert shoreline(_scale({(0, 0): 0.0})) is None

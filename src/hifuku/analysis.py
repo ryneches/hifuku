@@ -18,6 +18,7 @@ from contourpy import contour_generator
 from scipy.ndimage import binary_fill_holes
 
 from hifuku.analysis2d import elevation_map
+from hifuku.constants import SHORELINE_GATE_BAND, SHORELINE_GATE_MIN_ELITES
 from hifuku.halt import (fit_models, growth_exponent, past_guard, qd_scores,
                          variations_to_tau)
 from hifuku.survey_io import Survey
@@ -25,7 +26,8 @@ from hifuku.utils import (barycentric_to_cartesian, cartesian_to_barycentric,
                           elite_frame)
 
 __all__ = ["load", "run_chain", "qd_history", "hypsometric_curve",
-           "explored_edge", "KhScale", "kh_scale", "fit_models", "variations_to_tau", "qd_scores",
+           "explored_edge", "KhScale", "kh_scale", "Shoreline", "shoreline",
+           "fit_models", "variations_to_tau", "qd_scores",
            "growth_exponent", "barycentric_to_cartesian",
            "cartesian_to_barycentric", "elite_frame", "elevation_map"]
 
@@ -260,3 +262,52 @@ def kh_scale(archive, alignment, model) -> KhScale:
     return KhScale(keys=np.array(keys, dtype=np.int64).reshape(-1, 2),
                    height=height, se=se, z=z, n_sites=int(n),
                    best_key=keys[b])
+
+
+_NEIGHBORS = tuple((a, b) for a in (-1, 0, 1) for b in (-1, 0, 1)
+                   if (a, b) != (0, 0))
+
+
+@dataclass(frozen=True)
+class Shoreline:
+    """Where the shorelines of one archive stop closing, on the KH scale.
+
+    Treat every empty niche as lying below any datum.  The level set of the
+    archive at a datum then consists only of closed loops when every edge
+    elite lies below the datum, that is when the datum is below ``edge_z``.
+    An edge elite has at least one empty niche among its eight neighbors.
+    An empty niche inside the filled region counts.  ``edge_key`` is the
+    niche that sets ``edge_z``, and ``n_edge`` counts the edge elites.
+    ``gate_z`` is the median z of the trees whose height lies within
+    ``SHORELINE_GATE_BAND`` of the gate height, or None.
+    """
+
+    edge_z: float
+    edge_key: tuple
+    gate_z: float | None
+    n_edge: int
+
+
+def shoreline(scale, gate_height=None):
+    """The shoreline of an archive from its KH scale, or None.
+
+    ``gate_height`` is the height of the survey's gate below its best tree,
+    in nats.  It is None when the survey ran under an absolute floor, and
+    then ``gate_z`` is None.  An archive of fewer than two elites has no
+    shoreline.
+    """
+    keys = [tuple(int(x) for x in k) for k in scale.keys]
+    if len(keys) < 2:
+        return None
+    filled = set(keys)
+    edge = [i for i, (a, b) in enumerate(keys)
+            if any((a + da, b + db) not in filled for da, db in _NEIGHBORS)]
+    i = min(edge, key=lambda j: scale.z[j])
+    gate_z = None
+    if gate_height is not None and gate_height > 0.0:
+        band = (np.abs(np.asarray(scale.height) - gate_height)
+                <= SHORELINE_GATE_BAND * gate_height)
+        if int(band.sum()) >= SHORELINE_GATE_MIN_ELITES:
+            gate_z = float(np.median(np.asarray(scale.z)[band]))
+    return Shoreline(edge_z=float(scale.z[i]), edge_key=keys[i],
+                     gate_z=gate_z, n_edge=len(edge))
