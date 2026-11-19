@@ -4,8 +4,8 @@ A survey illuminates one chart at a time.  Synthesis puts the elite trees of
 every chart in one picture, which needs distances between trees that no single
 chart holds.
 
-The tree metric is squared Euclidean by construction, proved in
-``docs/theory/algebra/kuhner1994-robinson1981-euclidean-embedding.py``.
+On one taxon set the tree metric is squared Euclidean by construction, proved in
+``docs/theory/algebra/kuhner1994-robinson1981-shared-taxa-metric.py``.
 :func:`split_coordinates` is the public form of that proof: it writes each tree
 as a point whose ordinary distance to another point *is* the tree distance.  The
 representation is exact, not an approximation, so a whole cloud is handled

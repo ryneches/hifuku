@@ -15,11 +15,10 @@ confirms, with SymPy and finite sets:
 3. Terminal splits cancel.  Trivial (leaf) splits are shared by any two trees on
    the same taxa, so they add nothing to RF; RF counts only nontrivial
    disagreements.
-4. Normalized distance with the RF term.  With S1 = S2 = 2n - 3,
-   RF = 2 (2n - 3) - 2 shared, and
-   s^2 = (1 - w) CBS^2 / C_ref + w RF / R_ref
-   reduces to CBS^2 / C_ref at w = 0 (the current default and the length-only
-   metric) and to RF / R_ref at w = 1.
+4. The topology term from the shared count.  With S1 = S2 = 2n - 3,
+   RF = 2 (2n - 3) - 2 shared, and the metric's topology term is
+   t = RF / (2n - 6).  It is 0 when every split is shared and 1 when only the
+   n leaf splits are, so it lies in [0, 1].
 
 Ref: robinson1981rf (RF distance), kuhner1994branch (branch score).  Implements
 metric/device.py (ref_contains_device) and gpu_walk.py (_shared_counts_device).
@@ -73,13 +72,14 @@ rf = S + S - 2 * shared_total
 _check("RF from nontrivial only", rf - 2 * ((n - 3) - shared_int))
 
 # ---------------------------------------------------------------------------
-# 4. Normalized distance with the RF term; limits at w = 0 and w = 1.
-print("4. Normalized s^2 and its w-limits")
-w, Cref, Rref, cbs_sq = sp.symbols("w C_ref R_ref cbs_sq", nonnegative=True)
+# 4. The topology term from the shared count, and its range.
+print("4. The topology term t = RF / (2n - 6) lies in [0, 1]")
 shared_sym = sp.symbols("shared", nonnegative=True, integer=True)
 RF = 2 * (2 * n - 3) - 2 * shared_sym
-s_sq = (1 - w) * cbs_sq / Cref + w * RF / Rref
-_check("w = 0 gives CBS^2 / C_ref", s_sq.subs(w, 0) - cbs_sq / Cref)
-_check("w = 1 gives RF / R_ref", s_sq.subs(w, 1) - RF / Rref)
+t = RF / (2 * n - 6)
+_check("every split shared (shared = 2n - 3) gives t = 0",
+       t.subs(shared_sym, 2 * n - 3))
+_check("only the n leaf splits shared gives t = 1",
+       t.subs(shared_sym, n) - 1)
 
 print("\nAll derivations verified.")

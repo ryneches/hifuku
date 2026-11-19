@@ -539,9 +539,9 @@ class TestNormalizedBranchScore:
             assert 0.0 <= d <= 1.0
 
     def test_portable_under_branch_scaling(self):
-        # Scaling all branch lengths by k scales CBS^2 by k^2 and C_ref by k^2, so
-        # with anchor normalizers the normalized distance is invariant to a uniform
-        # branch-length rescale (RF is topological, unchanged).
+        # Scaling all branch lengths by k scales A and C by k^2 and B by k^2, so
+        # B / sqrt(A C) and the distance are invariant to a uniform branch-length
+        # rescale (RF is topological, unchanged).
         tt = TaxonTable()
         a = _make_tree("((A:0.1,B:0.1):0.05,(C:0.1,D:0.1):0.05);", tt)
         b = _make_tree("((A:0.1,C:0.1):0.05,(B:0.1,D:0.1):0.05);", tt)
@@ -551,7 +551,7 @@ class TestNormalizedBranchScore:
         mk = CBSMetric(w=0.5)
         assert m(a, b)[0] == pytest.approx(mk(ak, bk)[0], rel=1e-5)
 
-    def test_default_weight_and_unit_normalizers(self):
+    def test_default_weight(self):
         t1, t2, _ = _three_trees()
         assert CBSMetric().w == METRIC_W
         assert CBSMetric()(t1, t2)[0] == pytest.approx(

@@ -108,6 +108,7 @@ KEYS=(
   pugh2016quality
   colwell1994extrapolation
   soberon1993accumulation
+  chatzilygeroudis2021qd
 )
 
 declare -A DOI=(
@@ -189,6 +190,7 @@ declare -A DOI=(
   [pugh2016quality]="10.3389/frobt.2016.00040"
   [colwell1994extrapolation]="10.1098/rstb.1994.0091"
   [soberon1993accumulation]="10.1046/j.1523-1739.1993.07030480.x"
+  [chatzilygeroudis2021qd]="10.1007/978-3-030-66515-9_4"
 )
 
 TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT

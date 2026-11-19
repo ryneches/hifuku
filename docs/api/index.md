@@ -23,8 +23,9 @@ TaxonTable ──► read_tree ──► nj_tree ──► AnchorTriangle.from_a
                                                                      │
                                                     mds / ordinate ──► faithfulness
 
-    chart_table ──► ChartTable.select ──► assign_genes ──► SurveyPlan
-    (before a survey)
+    chart_table ──► ChartTable.select ──► assign_genes ──► FrameworkSpec ──► Framework.build
+    (before a survey)                           │
+                                                └──► Batch ──► SurveyRun.prepare
 ```
 
 ## Modules
@@ -39,7 +40,7 @@ TaxonTable ──► read_tree ──► nj_tree ──► AnchorTriangle.from_a
 | [`hifuku.gpu_pruning`](gpu_pruning.md) | `log_likelihood_gpu` |
 | [`hifuku.moves`](moves.md) | `nni_move`, `spr_move`, `branch_scale_move`, `branch_slide_move` |
 | [`hifuku.nj`](nj.md) | `nj_tree` |
-| [`hifuku.metric`](metric.md) | `CBSMetric`, `compute_normalizers` |
+| [`hifuku.metric`](metric.md) | `CBSMetric`, `TreeMetric` |
 | [`hifuku.anchor_triangle`](anchor_triangle.md) | `AnchorTriangle`, `TreeMetric`, `barycentric` |
 | [`hifuku.archive`](archive.md) | `run_archive`, `EliteArchive`, `locate_tree` |
 | [`hifuku.gpu_walk`](gpu_walk.md) | `run_archive_gpu`, `evaluate_gpu` |
@@ -51,5 +52,7 @@ TaxonTable ──► read_tree ──► nj_tree ──► AnchorTriangle.from_a
 | [`hifuku.analysis2d`](analysis2d.md) | `elevation_map`, `z_fidelity_map` |
 | [`hifuku.charts`](charts.md) | `ChartTable`, `chart_table`, `assign_genes`, `smacof` |
 | [`hifuku.ordination`](ordination.md) | `split_coordinates`, `distances`, `mds`, `faithfulness` |
-| [`hifuku.survey_io`](survey_io.md) | `SurveyPlan`, `SurveyRun`, `SurveyTask`, `Survey`, `Ordination` |
+| [`hifuku.framework`](framework.md) | `FrameworkSpec`, `Framework`, `FrameworkChart` |
+| [`hifuku.batch`](batch.md) | `Batch`, `WorkSpec`, `SurveyTask` |
+| [`hifuku.survey_io`](survey_io.md) | `Survey`, `Run`, `SurveyRecord`, `SurveyRun`, `Ordination` |
 | [`hifuku.analysis`](analysis.md) | `load`, `run_chain`, `qd_history`, `hypsometric_curve`, `explored_edge` |

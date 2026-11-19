@@ -1,23 +1,31 @@
 """The tree-distance metric contract and its normalized branch-score implementation.
 
-The distance is d = sqrt((1 - w) * CBS^2 / C_ref + w * RF / R_ref), a weighted
-combination of the clade branch score CBS (kuhner1994branch) and the
-Robinson-Foulds count RF (robinson1981rf).  ``w`` in [0, 1] weights topology
-against branch length; ``w = 0`` is the pure branch score.  ``C_ref`` and
-``R_ref`` normalize the two terms to a common scale (the mean CBS^2 and mean RF
-over the anchor set), so ``w`` means the same across datasets and every chart
-built on those anchors shares one metric.  The metric does not encode where it
-saturates; z (the out-of-plane residual) and B_frac carry that separately.
+Two trees are compared on the m taxa they share, and the distance is
 
-``d^2`` is squared Euclidean for any set of trees.  CBS^2 is a squared Euclidean
-distance on split-length vectors, RF is the Hamming distance on binary
-split-indicator vectors and therefore also squared Euclidean, and a non-negative
-combination of squared Euclidean distances is squared Euclidean.  By the
-condition of gower1966pcoa the double-centered matrix is then positive
-semi-definite, so classical multidimensional scaling of these distances can
-carry no negative eigenvalue mass.  A measured value of zero confirms the metric
-and this implementation; it is not a property of the data.  Verified in
-``docs/theory/algebra/kuhner1994-robinson1981-euclidean-embedding.py``.
+    d^2 = (1 - w) * (1 - B / sqrt(A C)) + w * RF / (2 m - 6),
+
+a weighted combination of a branch-score term (kuhner1994branch) and the
+Robinson-Foulds count RF (robinson1981rf).  A and C are the squared lengths of
+the two split-length vectors and B is their inner product.  ``w`` in [0, 1]
+weights topology against branch length; ``w = 0`` is the length term alone.
+Each term is normalized for the pair, so each lies in [0, 1], ``w`` means the
+same on every data set, and no two trees are further apart than 1.  The metric
+does not encode where it saturates; z (the out-of-plane residual) and B_frac
+carry that separately.
+
+On one taxon set ``d^2`` is squared Euclidean.  The length term is half the
+squared distance between the two split-length vectors scaled to unit length,
+and RF is the Hamming distance on binary split-indicator vectors, so ``d^2`` is
+the squared distance between concatenated vectors.  By the condition of
+gower1966pcoa the double-centered matrix of trees on one taxon set is then
+positive semi-definite, and classical multidimensional scaling of their
+distances carries no negative eigenvalue mass.  For such a set, a measured value
+of zero confirms the metric and this implementation; it is not a property of the
+data.  Verified in
+``docs/theory/algebra/kuhner1994-robinson1981-shared-taxa-metric.py``.  Trees
+on different taxon sets, compared pair by pair on the taxa each pair shares, are
+not covered and can carry negative mass
+(``docs/theory/algebra/kuhner1994-robinson1981-leaf-set-restriction.py``).
 
 ``TreeMetric`` is the protocol the 2D chart consumes: a callable of two trees
 returning ``(distance, quality)``.  ``CBSMetric`` is the only implementation.
@@ -394,7 +402,7 @@ class CBSMetric:
     Both trees are cut to the taxa they share, and the distance is read from the
     subtree each induces there:
 
-        d^2 = (1 - w) * 2 * (1 - B / sqrt(A C)) + w * RF / (2 m - 6)
+        d^2 = (1 - w) * (1 - B / sqrt(A C)) + w * RF / (2 m - 6)
 
     ``A`` and ``C`` are the squared lengths of the two split-length vectors,
     ``B`` is their inner product, ``RF`` is the count of splits held by one tree
@@ -407,9 +415,9 @@ class CBSMetric:
     would otherwise make two pairs of different overlap incomparable.  Both terms
     lie in [0, 1], so ``w`` means the same thing on every data set.
 
-    The branch term is the squared distance between the two vectors after each is
-    scaled to unit length, so on one taxon set it is squared Euclidean and the
-    plane embedding holds.
+    The branch term is half the squared distance between the two vectors after
+    each is scaled to unit length, so on one taxon set it is squared Euclidean
+    and the plane embedding holds.
 
     A pair sharing fewer than ``METRIC_MIN_SHARED_TAXA`` taxa has no distance,
     and the distance reads NaN.  Trees that share no taxa share no topology, so

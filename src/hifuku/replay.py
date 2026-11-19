@@ -77,7 +77,10 @@ def replay_record(survey, run, gene: str, chart: int = 0, *,
         The chart the record surveyed on.
     backend : optional
         The engine to replay on.  Defaults to the engine the record names,
-        with the device parameters it records.
+        with the device parameters it records.  A device record of schema 13
+        or earlier replays with
+        :attr:`~hifuku.params.GpuParams.legacy_binning` set, the niche binning
+        it was written with.  A backend given here is used as it is.
 
     Raises
     ------
@@ -90,7 +93,8 @@ def replay_record(survey, run, gene: str, chart: int = 0, *,
     from hifuku.params import ArchiveParams
     from hifuku.seal import (ProvenanceError, archive_digest, archive_state,
                              record_problems)
-    from hifuku.survey_io import SurveyRun, _resolve_backend
+    from hifuku.survey_io import (
+        _ORIGIN_BINNING_VERSION, SurveyRun, _resolve_backend)
 
     run = _find_run(survey, run)
     record = run.record(gene, chart)
@@ -110,7 +114,11 @@ def replay_record(survey, run, gene: str, chart: int = 0, *,
 
     if backend is None:
         device = "cpu" if record.engine == "cpu" else "cuda"
-        backend = _resolve_backend(device, record.gpu_params)
+        gpu_params = dict(record.gpu_params)
+        if (device == "cuda"
+                and record.schema_version < _ORIGIN_BINNING_VERSION):
+            gpu_params["legacy_binning"] = True
+        backend = _resolve_backend(device, gpu_params)
     params = ArchiveParams.from_record(record.params, record.schema_version)
     session = SurveyRun(None, survey.framework, record.device, backend, params,
                         tasks=[])

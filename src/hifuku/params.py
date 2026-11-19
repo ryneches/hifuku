@@ -594,16 +594,25 @@ class GpuParams:
         Half-extent of the device niche allocation, measured from ``origin``.
 
         ``"auto"`` takes it from the chart, as the half-width of the part of the
-        chart the metric can reach.  Both terms of the metric are bounded, so no
-        two trees are further apart than ``sqrt(2 - w)`` and a barycentric
+        chart the metric can reach.  Both terms of the metric lie in [0, 1], so
+        no two trees are further apart than ``R = 1`` and a barycentric
         coordinate is confined to ``[1 - R/h, R/h]`` about a midpoint of one
         half.  A grid wider than that holds cells no survey can occupy.
 
         A number instead is a memory bound and not a limit on the chart domain:
-        a tree outside it is placed in the sink and dropped.
+        a tree outside it is placed in the sink and dropped.  The extent never
+        changes which niche a tree is in.
+    legacy_binning : bool
+        Bin niches and size the automatic extent as survey records of schema
+        13 and earlier were written: each point bins against the lower edge of
+        the allocation, and ``"auto"`` takes the reach ``R = sqrt(2 - w)``.  In
+        that binning a point near a cell edge can change niche with the extent.
+        Replay sets this for those records, so that they replay to the state
+        they record.  A new survey leaves it off.
     """
 
     extent: float | str = AUTO
+    legacy_binning: bool = False
 
     @classmethod
     def resolve(cls, *layers: Mapping[str, Any]) -> "GpuParams":

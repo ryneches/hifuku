@@ -9,11 +9,11 @@ split, so the Robinson-Foulds count against a fixed anchor changes by exactly
 topological move steps ``w / (2 d h (m - 3))`` across the chart.  A cell wider
 than that is a cell the survey cannot leave.
 
-From above, the domain.  Branch lengths are non-negative, so the length term is
-at most 2, and the Robinson-Foulds count is at most ``2(m - 3)``, which is what
-the topology term divides by, so that term is at most 1.  Every distance is
-therefore at most ``sqrt(2 - w)``, and every tree lies within that of all three
-anchors.
+From above, the domain.  Branch lengths are non-negative, so the length term
+``1 - B / sqrt(A C)`` lies in [0, 1], and the Robinson-Foulds count is at most
+``2(m - 3)``, which is what the topology term divides by, so that term is at
+most 1.  Every distance is therefore at most 1 for every ``w``, and every tree
+lies within 1 of all three anchors.
 
 Derived and asserted in
 ``docs/theory/algebra/kuhner1994-robinson1981-cell-resonance.py`` and
@@ -52,7 +52,7 @@ def chart():
 
 
 class TestTheDomainIsBounded:
-    """Every tree lies within ``sqrt(2 - w)`` of every anchor."""
+    """Every tree lies within 1 of every anchor."""
 
     def test_the_window_is_centered_on_one_half(self, chart):
         """A tidy consequence: the midpoint does not depend on the triangle.
@@ -67,10 +67,27 @@ class TestTheDomainIsBounded:
     def test_the_window_follows_the_altitude(self, chart):
         tri, _rider, _tt = chart
         lo, hi = chart_window(tri)
+        h = float(np.min(chart_altitudes(tri)))
+        assert hi == pytest.approx(1.0 / h)
+        assert lo == pytest.approx(1.0 - 1.0 / h)
+
+    def test_a_stated_reach_widens_the_window(self, chart):
+        """Legacy replays size their allocation from the reach sqrt(2 - w)."""
+        tri, _rider, _tt = chart
         w = tri.tree_metric.w
         h = float(np.min(chart_altitudes(tri)))
+        lo, hi = chart_window(tri, math.sqrt(2.0 - w))
         assert hi == pytest.approx(math.sqrt(2.0 - w) / h)
         assert lo == pytest.approx(1.0 - math.sqrt(2.0 - w) / h)
+
+    def test_no_pair_of_trees_is_further_apart_than_one(self, chart):
+        """The reach the window is built on holds for every pair at hand."""
+        tri, rider, _tt = chart
+        trees = (tri.r1, tri.r2, tri.r3, rider)
+        for i, a in enumerate(trees):
+            for b in trees[i + 1:]:
+                d, _quality = tri.tree_metric(a, b)
+                assert d <= 1.0
 
     def test_a_wider_triangle_reaches_fewer_chart_units(self, chart):
         """Anchors further apart make one chart unit cover more of the metric."""

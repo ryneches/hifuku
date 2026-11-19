@@ -9,6 +9,50 @@ describe only what is current.
 
 ## [Unreleased]
 
+## [0.24.0] - 2026-11-19
+
+### Fixed
+- The device engine bins a chart point as `floor((lambda - origin) / cell)`, the
+  same key the host gives it. The niche of a point no longer depends on the size
+  of the device allocation. Before, the device binned against the lower edge of the
+  allocation. A point near a cell edge could then go to a different niche than on
+  the host, and to a different niche when the extent changed.
+  `tests/test_niche_binning.py` checks the key at cell edges under three extents.
+
+### Changed
+- Survey files are schema 14. A device record of schema 14 bins its niches against
+  the origin. Records of schema 13 and earlier still verify with their seals.
+  Replay runs a device record of schema 13 or earlier with the new
+  `GpuParams.legacy_binning` set, which reproduces the binning and the automatic
+  extent that the record ran with.
+- The automatic device extent takes the reach `R = 1`, the largest distance between
+  two trees under the metric. The reach was `sqrt(2 - w)`. At `w = 0.5` each side
+  of the allocation is about 18% shorter, which removes only cells that no tree can
+  reach. `chart_window` and `grid_extent` take the reach as a parameter.
+- The documentation states the tree metric that both engines compute:
+  `d^2 = (1 - w)(1 - B / sqrt(A C)) + w RF / (2m - 6)` over the taxa two trees
+  share. Each term lies in [0, 1]. The metric is squared Euclidean on trees over
+  one taxon set. The new derivation
+  `docs/theory/algebra/kuhner1994-robinson1981-shared-taxa-metric.py` verifies
+  these properties, and `kuhner1994-robinson1981-chart-domain-bound.py` derives the
+  reach `R = 1`.
+- The API reference documents `hifuku.framework` and `hifuku.batch`, and
+  `mkdocs build --strict` passes.
+
+### Removed
+- The `stitch_anchors` parameter of `AnchorTriangle.from_anchors`. The function did
+  not read it.
+- The derivations `kuhner1994-robinson1981-normalized-weight.py` and
+  `kuhner1994-robinson1981-euclidean-embedding.py`. They described the
+  anchor-normalized form of the metric, which the code does not compute.
+
+### Deprecated
+- The support for survey records of schema 13 and earlier will be removed when the
+  run data of the notebooks have been surveyed again at the current schema. This
+  includes `GpuParams.legacy_binning`, the legacy names of the rate-rule
+  parameters, and the versioned task digest. After that, a file of an earlier
+  schema will not load.
+
 ## [0.23.0] - 2026-11-12
 
 ### Added

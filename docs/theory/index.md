@@ -346,26 +346,42 @@ step; the rest of the computation is unchanged.
 
 The horizontal axes of the map measure distance between trees. Hifuku uses a
 normalized branch-score metric that combines branch-length difference with
-topological difference under one weight:
+topological difference under one weight. Two trees are compared on the
+\( m \) taxa they share:
 
-$$d^2 = (1 - w)\,\frac{\mathrm{CBS}^2}{C_\mathrm{ref}}
-      + w\,\frac{\mathrm{RF}}{R_\mathrm{ref}}$$
+$$d^2 = (1 - w)\left(1 - \frac{B}{\sqrt{A\,C}}\right)
+      + w\,\frac{\mathrm{RF}}{2m - 6}$$
 
-The **clade branch score** (CBS) is a variant of the branch-score distance of
-Kuhner and Felsenstein (1994). Trees are unrooted, so a branch is a split of the
-taxa. For every split that appears in either tree, CBS sums the squared
-difference of the two branch lengths, counting an absent split as zero length.
-The **Robinson-Foulds** count (RF) is the number of splits present in one tree
-but not the other, the purely topological distance. The weight \( w \in [0, 1] \)
-sets topology against branch length: at \( w = 0 \) the metric is the pure branch
-score, at \( w = 1 \) it is the topological count.
+The length term comes from the **clade branch score** (CBS) of Kuhner and
+Felsenstein (1994). Trees are unrooted, so a branch is a split of the taxa. Each
+tree is a vector of split lengths over the splits that appear in either tree,
+restricted to the shared taxa, with an absent split counting as zero length.
+\( A \) and \( C \) are the squared lengths of the two vectors and \( B \) is
+their inner product. The term \( 1 - B/\sqrt{AC} \) is half the squared distance
+between the two vectors scaled to unit length: it compares how the two trees
+distribute length over their splits, and it does not change when the branch
+lengths of either tree are scaled. The **Robinson-Foulds** count (RF) is the
+number of splits present in one tree but not the other, the purely topological
+distance. For two binary trees on \( m \) taxa it is at most \( 2(m - 3) \), so
+the topology term is the fraction of the largest possible disagreement. The
+weight \( w \in [0, 1] \) sets topology against branch length: at \( w = 0 \)
+the metric is the length term alone, at \( w = 1 \) it is the topology term
+alone.
 
-The normalizers \( C_\mathrm{ref} \) and \( R_\mathrm{ref} \) are the mean
-\( \mathrm{CBS}^2 \) and mean \( \mathrm{RF} \) over the anchor set, so \( w \)
-means the same thing across datasets: it always mixes the two terms after each
-has been brought to a common scale. The GPU computes the RF term from a
-shared-split count with a root-pair deduplication, folded into the squared
-distance in every kernel, and matches the CPU reference.
+Both terms lie in \( [0, 1] \) for every pair of trees, whatever the taxon
+count, so \( w \) means the same thing on every data set and no two trees are
+further apart than 1. The GPU computes the RF term from a shared-split count
+with a root-pair deduplication, folded into the squared distance in every
+kernel, and matches the CPU reference.
+
+On one taxon set, \( d^2 \) is the squared distance between two concatenated
+vectors: the unit-length split-length vector scaled by \( \sqrt{(1 - w)/2} \),
+and the split-indicator vector scaled by \( \sqrt{w/(2m - 6)} \). The metric is
+therefore squared Euclidean on any set of trees over one taxon set, and by
+Gower's condition the centered matrix of such a set is positive semi-definite.
+Trees on different taxon sets, compared pair by pair on the taxa each pair
+shares, are not covered: pairwise restriction can break the identity of
+indiscernibles and the triangle inequality.
 
 Alongside each distance the metric returns a **saturation score**
 \( B_\mathrm{frac} \in [0, 1] \): 1 for identical trees, near 0 when the two
@@ -375,9 +391,9 @@ metric, and is distinct from substitution saturation, which is a property of the
 sequence model. The chart rejects anchor pairs whose \( B_\mathrm{frac} \) falls
 below a threshold before any sampling starts (Section 6).
 
-The chart owns one metric instance, built from its anchor set. A tree cannot be
-placed under a metric inconsistent with the chart it lands on: there is no
-per-call metric override, and the normalizers travel with the chart.
+The chart owns one metric instance, built with the chart's topology weight. A
+tree cannot be placed under a metric inconsistent with the chart it lands on:
+there is no per-call metric override.
 
 !!! info "Sources"
     - Kuhner, M. K., & Felsenstein, J. (1994). A simulation comparison of phylogeny algorithms. *Molecular Biology and Evolution*, **11**(3), 459-468. (branch-score distance)
@@ -387,8 +403,8 @@ per-call metric override, and the normalizers travel with the chart.
     - Gower, J. C. (1966). Some distance properties of latent root and vector methods used in multivariate analysis. *Biometrika*, **53**(3-4), 325-338. (necessary and sufficient condition for a distance matrix to embed in real Euclidean space)
     - [:material-lock: DOI](https://doi.org/10.1093/biomet/53.3-4.325)
     - [:material-note-text-outline: Kuhner & Felsenstein 1994](literature/kuhner1994.md) · [:material-note-text-outline: Robinson & Foulds 1981](literature/robinson1981.md) · [:material-note-text-outline: Gower 1966](literature/gower1966pcoa.md)
-    - The weighted form, its `w`-limits, portability under branch rescaling, and the RF shared-split identity are verified in `docs/theory/algebra/kuhner1994-robinson1981-normalized-weight.py` and `docs/theory/algebra/robinson1981rf-shared-count.py`.  Both terms are squared Euclidean distances, so `d^2` is of negative type for any set of trees and the centered matrix is positive semi-definite by Gower's condition; this is verified in `docs/theory/algebra/kuhner1994-robinson1981-euclidean-embedding.py`.
-    - [:material-code-tags: `CBSMetric`][hifuku.metric.CBSMetric] · [:material-code-tags: `compute_normalizers`][hifuku.metric.compute_normalizers]
+    - The form of the metric, its geometry on one taxon set, its `w`-limits, its invariance under branch rescaling and the bound `d <= 1` are verified in `docs/theory/algebra/kuhner1994-robinson1981-shared-taxa-metric.py`.  The RF shared-split identity and the range of the topology term are verified in `docs/theory/algebra/robinson1981rf-shared-count.py`, and the failure of pairwise restriction across taxon sets in `docs/theory/algebra/kuhner1994-robinson1981-leaf-set-restriction.py`.
+    - [:material-code-tags: `CBSMetric`][hifuku.metric.CBSMetric]
 
 ---
 
@@ -537,11 +553,9 @@ taxon coverage, and maps from different genes are directly comparable once
 produced from the same table.
 
 The neighbor-joining anchors and the chart they fix are shared across genes, so
-each per-gene survey lands in one common frame. The chart's metric derives its
-normalizers from the anchor set, which can be the three anchors of one triplet or
-a larger global set when several triplet charts are stitched into one frame; in
-the latter case every chart shares one metric, so distances mean the same thing
-across the whole map. A completed survey is written to a self-contained HDF5
+each per-gene survey lands in one common frame. The metric is normalized per pair
+of trees, so every chart built with one topology weight shares one metric, and
+distances mean the same thing across the whole map. A completed survey is written to a self-contained HDF5
 file, with every niche's elite stored as a newick tree so that any elite is a
 real tree offline, and reloaded into one archive per gene on the shared chart.
 

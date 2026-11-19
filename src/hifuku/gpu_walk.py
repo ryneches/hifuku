@@ -254,6 +254,40 @@ def _barycentric_device(s1_sq, s2_sq, s3_sq, A_inv, Mbary_inv, rhs_off, P3):
     return lam1, lam2, z
 
 
+@cuda.jit(device=True)
+def niche_of_device(lam1, lam2, bin_origin, bin_offset, cell, n_grid, sink):
+    """Flat niche index of a chart point, or the sink for an off-grid point.
+
+    The niche ``(i, j)`` is ``floor((lambda - bin_origin) / cell)`` in each
+    coordinate, and the allocation holds it at row and column ``i + bin_offset``
+    and ``j + bin_offset``.  :func:`bin_frame` chooses the two from the origin
+    and the allocation.
+    """
+    i = numba.int32(math.floor((lam1 - bin_origin) / cell)) + bin_offset
+    j = numba.int32(math.floor((lam2 - bin_origin) / cell)) + bin_offset
+    if i >= 0 and i < n_grid and j >= 0 and j < n_grid:
+        return i * n_grid + j
+    return sink
+
+
+def bin_frame(origin, n_off, grid_lo, *, legacy=False):
+    """``(bin_origin, bin_offset)`` for :func:`niche_of_device`.
+
+    A point bins as ``floor((lambda - origin) / cell)``, the key the host
+    gives it, and the allocation then shifts the key by ``n_off``.  The key
+    depends on the point, the origin and the cell, and not on the size of the
+    allocation.
+
+    ``legacy=True`` bins against the lower edge of the allocation instead,
+    ``floor((lambda - grid_lo) / cell)`` with no shift.  Near a cell edge that
+    key can change with ``n_off``.  Survey records of schema 13 and earlier
+    were written that way, and they replay only that way.
+    """
+    if legacy:
+        return float(grid_lo), 0
+    return float(origin), int(n_off)
+
+
 # ---------------------------------------------------------------------------
 # Kernel factory.  The kernels close over the state count as ``N``, a Python int
 # in this scope.  numba bakes a closure integer as a compile-time constant, so
@@ -394,15 +428,6 @@ def _compile_kernels(n_states: int):
             subtree_leaf_cnt[m, nd] = subtree_leaf_cnt[m, lc] + subtree_leaf_cnt[m, rc]
 
     @cuda.jit(device=True)
-    def _niche_of(lam1, lam2, grid_lo, grid_cell, n_grid, sink):
-        """Flat niche index of a chart point, or the sink for an off-grid point."""
-        i = numba.int32(math.floor((lam1 - grid_lo) / grid_cell))
-        j = numba.int32(math.floor((lam2 - grid_lo) / grid_cell))
-        if i >= 0 and i < n_grid and j >= 0 and j < n_grid:
-            return i * n_grid + j
-        return sink
-
-    @cuda.jit(device=True)
     def _write_flat(ti, n_threads, cand, m, out_state,
                     parent, left_child, right_child, edge_len, canon_of,
                     n_nodes):
@@ -460,7 +485,8 @@ def _compile_kernels(n_states: int):
         n_ref1, n_ref2, n_ref3, n_shared1, n_shared2, n_shared3,
         sigma_slide, scale_width,
         spr_thresh, nni_thresh, slide_thresh,
-        grid_lo, grid_cell, n_grid, sink_niche, empty_fit, logl_floor,
+        bin_origin, bin_offset, grid_cell, n_grid, sink_niche, empty_fit,
+        logl_floor,
     ):
         """One unconditional K-step walk per block, seeded from an occupied niche.
 
@@ -701,8 +727,9 @@ def _compile_kernels(n_states: int):
                 sh[1] = lam1
                 sh[2] = lam2
                 sh[3] = z
-                sflag[0] = _niche_of(
-                    lam1, lam2, numba.float64(grid_lo), numba.float64(grid_cell),
+                sflag[0] = niche_of_device(
+                    lam1, lam2, numba.float64(bin_origin),
+                    numba.int32(bin_offset), numba.float64(grid_cell),
                     numba.int32(n_grid), numba.int32(sink_niche),
                 )
             cuda.syncthreads()
@@ -791,7 +818,7 @@ def _compile_kernels(n_states: int):
         out_fit, out_niche,
         n_leaves, n_nodes, n_internal, n_patterns,
         n_ref1, n_ref2, n_ref3, n_shared1, n_shared2, n_shared3,
-        grid_lo, grid_cell, n_grid, sink_niche,
+        bin_origin, bin_offset, grid_cell, n_grid, sink_niche,
     ):
         """Unflatten a niche's state and evaluate its log-likelihood and niche,
         with no move.  Isolates the unflatten and Felsenstein path against the
@@ -876,8 +903,9 @@ def _compile_kernels(n_states: int):
             lam1, lam2, z = _barycentric_device(
                 s1_sq, s2_sq, s3_sq, d_A_inv, d_Mbary_inv, d_rhs_off, d_P3,
             )
-            out_niche[m] = _niche_of(
-                lam1, lam2, numba.float64(grid_lo), numba.float64(grid_cell),
+            out_niche[m] = niche_of_device(
+                lam1, lam2, numba.float64(bin_origin),
+                numba.int32(bin_offset), numba.float64(grid_cell),
                 numba.int32(n_grid), numba.int32(sink_niche),
             )
 
@@ -1082,6 +1110,7 @@ def evaluate_gpu(trees, r1, r2, r3, alignment, model, triangle, taxon_table,
     n_patterns = ct.n_patterns
     sdim = state_dim(n_nodes)
     n_off, n_side, grid_lo, sink = _device_grid(cell, origin, extent)
+    bin_origin, bin_offset = bin_frame(origin, n_off, grid_lo)
     tm = triangle.tree_metric
     metric_w = np.float64(tm.w)
 
@@ -1129,7 +1158,8 @@ def evaluate_gpu(trees, r1, r2, r3, alignment, model, triangle, taxon_table,
         np.int32(n_patterns),
         np.int32(ct.n_ref1), np.int32(ct.n_ref2), np.int32(ct.n_ref3),
         np.int32(ct.n_shared1), np.int32(ct.n_shared2), np.int32(ct.n_shared3),
-        np.float64(grid_lo), np.float64(cell), np.int32(n_side), np.int32(sink),
+        np.float64(bin_origin), np.int32(bin_offset), np.float64(cell),
+        np.int32(n_side), np.int32(sink),
     )
     cuda.synchronize()
     flat = d_niche.copy_to_host().astype(np.int64)
