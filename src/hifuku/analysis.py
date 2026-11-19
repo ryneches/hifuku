@@ -274,12 +274,13 @@ _NEIGHBORS = tuple((a, b) for a in (-1, 0, 1) for b in (-1, 0, 1)
 class Shoreline:
     """Where the shorelines of one archive stop closing, on the KH scale.
 
-    Treat every empty niche as lying below any datum.  The level set of the
-    archive at a datum then consists only of closed loops when every edge
-    elite lies below the datum, that is when the datum is below ``edge_z``.
-    An edge elite has at least one empty niche among its eight neighbors.
-    An empty niche inside the filled region counts.  ``edge_key`` is the
-    niche that sets ``edge_z``, and ``n_edge`` counts the edge elites.
+    A datum ``d`` on the scale selects the filled niches with ``z < d``.
+    Every empty niche is outside that region.  The boundary of the region
+    consists only of closed loops between filled niches when no edge elite
+    has ``z < d``, that is when ``d`` is at most ``edge_z``.  An edge elite
+    has at least one empty niche among its eight neighbors.  An empty niche
+    inside the filled region counts.  ``edge_key`` is the niche that sets
+    ``edge_z``, and ``n_edge`` counts the edge elites.
     ``gate_z`` is the median z of the trees whose height lies within
     ``SHORELINE_GATE_BAND`` of the gate height, or None.
     """
@@ -320,9 +321,9 @@ class DatumRange:
     """The datums a study's archives allow, one archive per gene.
 
     ``cap`` is the lowest edge z over the genes: every shoreline of every
-    archive closes at a datum below it.  ``constraining`` names the gene or
-    genes whose edge z equals the cap.  ``default`` is the largest of
-    ``levels`` below the cap, or None.  ``per_gene`` and ``gate_z`` map each
+    archive closes at a datum at or below it.  ``constraining`` names the
+    gene or genes whose edge z equals the cap.  ``default`` is the largest of
+    ``levels`` strictly below the cap, or None.  ``per_gene`` and ``gate_z`` map each
     gene to its edge z and to the z at which its gate falls.
     """
 
