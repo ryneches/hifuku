@@ -166,6 +166,17 @@ def test_counts_round_first_and_then_take_a_unit(n, text):
     assert _count(n) == text
 
 
+def test_projected_totals_match_the_budget_message():
+    from hifuku.halt import projected_totals
+    v = np.geomspace(1e3, 4.2e6, 14)
+    q = np.log1p(1e-6 * 3.0 * v) / 1e-6
+    totals, below = projected_totals(v, q, 0.41, 0.25)
+    msg = budget_message(v, q, 0.41, 0.25)
+    assert totals and sorted(_totals(msg)) == pytest.approx(
+        sorted(totals.values()), rel=0.05)
+    assert all(t > v[-1] for t in totals.values())
+
+
 def _history(betas):
     """A doubling checkpoint series whose growth exponents are ``betas``.
 

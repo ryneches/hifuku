@@ -28,7 +28,8 @@ from hifuku.utils import (barycentric_to_cartesian, cartesian_to_barycentric,
 
 __all__ = ["load", "run_chain", "qd_history", "hypsometric_curve",
            "explored_edge", "KhScale", "kh_scale", "Shoreline", "shoreline",
-           "DatumRange", "datum_range", "fit_models", "variations_to_tau", "qd_scores",
+           "DatumRange", "datum_range", "HaltStatus", "halt_status",
+           "fit_models", "variations_to_tau", "qd_scores",
            "growth_exponent", "barycentric_to_cartesian",
            "cartesian_to_barycentric", "elite_frame", "elevation_map"]
 
@@ -368,3 +369,65 @@ def datum_range(shorelines, levels=DATUM_LEVELS) -> DatumRange:
         per_gene=per_gene,
         gate_z={g: s.gate_z for g, s in shorelines.items()},
         levels=tuple(float(x) for x in levels))
+
+
+@dataclass(frozen=True)
+class HaltStatus:
+    """Whether and where one survey halted, and what it would still cost.
+
+    ``rule`` is ``"qd_score"`` or ``"rate"``.  ``halted_at`` is the variation
+    count at the halt, or None.  ``variations`` is the count spent.  Under
+    the QD-score rule, ``beta`` is the last decided growth exponent and
+    ``tau`` the threshold.  Both are None under the rate rule.  ``beta`` is
+    also None before the guard, without QD-score rows, and while the last
+    row counts no elites.  ``projections`` maps each fitted model that
+    describes the survey to its projected total variations to the halt.  It
+    is empty when the survey halted.
+    """
+
+    rule: str
+    halted: bool
+    halted_at: int | None
+    variations: int
+    beta: float | None
+    tau: float | None
+    projections: dict
+
+
+def halt_status(record) -> HaltStatus:
+    """The halt status of one survey record.
+
+    The parameters are read under the record's own schema, so a record of
+    schema 13 or 14 is judged by the single-reading rule it ran with, and a
+    record of schema 12 or earlier by the rate rule.
+    """
+    from hifuku.halt import projected_totals
+    from hifuku.params import ArchiveParams
+
+    params = ArchiveParams.from_record(record.params, record.schema_version)
+    history = np.asarray(record.history, float)
+    variations = int(history[-1, 0]) if len(history) else 0
+    halted = bool(record.converged)
+    halted_at = int(record.halt_iter) if halted else None
+    if params.halt_rule != "qd_score":
+        return HaltStatus(params.halt_rule, halted, halted_at, variations,
+                          None, None, {})
+    tau = float(params.qd_tau)
+    rows = getattr(record, "qd", None)
+    if rows is None or len(rows) == 0:
+        return HaltStatus("qd_score", halted, halted_at, variations, None,
+                          tau, {})
+    rows = np.asarray(rows, float)
+    v = history[-len(rows):, 0]
+    i = len(rows) - 1
+    if rows[i, 1] == 0.0:
+        return HaltStatus("qd_score", halted, halted_at, variations, None,
+                          tau, {})
+    qd = qd_scores(rows[:, 0], rows[:, 1], rows[i, 2])
+    beta = growth_exponent(v, qd, i) if past_guard(v, i) else None
+    projections = {}
+    if not halted:
+        projections, _ = projected_totals(v, qd, beta, tau,
+                                          persist=not params.legacy_qd_halt)
+    return HaltStatus("qd_score", halted, halted_at, variations, beta, tau,
+                      projections)

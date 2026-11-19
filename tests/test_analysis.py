@@ -372,6 +372,65 @@ def test_the_datum_range_refuses_an_empty_study_and_a_missing_shoreline():
         datum_range({"a": _shore(1.5), "b": None})
 
 
+def _status_record(*, halt_rule="qd_score", converged=False, halt_iter=-1,
+                   schema=15, betas=(0.6, 0.6, 0.6, 0.6, 0.5, 0.45, 0.4),
+                   with_qd=True):
+    from hifuku.params import ArchiveParams
+    params = dict(ArchiveParams(halt_rule=halt_rule).__dict__)
+    v = [100.0 * 2 ** k for k in range(len(betas) + 1)]
+    q = [1000.0]
+    for b in betas:
+        q.append(q[-1] * 2.0 ** b)
+    history = np.array([(x, 1, 0.0, 0.0, 0.0) for x in v])
+    qd = np.array([(s, 1.0, 0.0) for s in q]) if with_qd else None
+    return SimpleNamespace(params=params, schema_version=schema,
+                           history=history, qd=qd, converged=converged,
+                           halt_iter=halt_iter)
+
+
+def test_halt_status_of_a_survey_still_growing():
+    from hifuku.analysis import halt_status
+    s = halt_status(_status_record())
+    assert s.rule == "qd_score" and not s.halted and s.halted_at is None
+    assert s.variations == 12800 and s.beta == pytest.approx(0.4)
+    assert s.tau == 0.25 and s.projections
+    assert all(t > 12800 for t in s.projections.values())
+
+
+def test_halt_status_of_a_halted_survey_has_no_projections():
+    from hifuku.analysis import halt_status
+    s = halt_status(_status_record(converged=True, halt_iter=12800))
+    assert s.halted and s.halted_at == 12800 and s.projections == {}
+
+
+def test_halt_status_under_the_rate_rule():
+    from hifuku.analysis import halt_status
+    s = halt_status(_status_record(halt_rule="rate", with_qd=False))
+    assert s.rule == "rate" and s.beta is None and s.tau is None
+    assert s.projections == {}
+
+
+def test_halt_status_without_qd_rows():
+    from hifuku.analysis import halt_status
+    s = halt_status(_status_record(with_qd=False))
+    assert s.rule == "qd_score" and s.beta is None and s.projections == {}
+
+
+def test_halt_status_reads_a_schema_14_record_by_one_reading():
+    from hifuku.analysis import halt_status
+    from hifuku.halt import projected_totals, qd_scores
+    rec = _status_record(schema=14)
+    s = halt_status(rec)
+    rows = np.asarray(rec.qd, float)
+    v = rec.history[:, 0]
+    qd = qd_scores(rows[:, 0], rows[:, 1], rows[-1, 2])
+    single, _ = projected_totals(v, qd, s.beta, 0.25, persist=False)
+    assert s.projections and s.projections == pytest.approx(single)
+    double, _ = projected_totals(v, qd, s.beta, 0.25, persist=True)
+    assert halt_status(_status_record(schema=15)).projections == \
+        pytest.approx(double)
+
+
 def test_the_datum_range_table():
     from hifuku.analysis import datum_range
     frame = datum_range({"a": _shore(2.9, 4.1), "b": _shore(1.2)}).to_frame()
