@@ -9,6 +9,28 @@ describe only what is current.
 
 ## [Unreleased]
 
+### Changed
+- The QD-score halt requires the low growth reading to persist. A survey halts at a
+  checkpoint when the growth exponent `beta` is at or below `qd_tau` there and at
+  the checkpoint's half checkpoint, so across two consecutive doublings. The growth
+  of a QD-score can stall for one doubling and then resume, and a single low
+  reading halted such a survey early. On the 15 NCLDV primase move-mix surveys,
+  replayed at their segment ends, the single-reading rule halted one survey at
+  190,464 variations and halted 10 of 14 before the rate rule. With persistence,
+  no primase survey halts before 780,288 variations, and the median halt over the
+  60 NCLDV surveys is at the rate-rule halt. When the growth exponent falls smoothly, the
+  halt comes one doubling later than under the single-reading rule.
+- The budget warning projects the variations at which the survey would halt,
+  twice the variations at which a fitted model's growth exponent reaches `qd_tau`.
+- Survey files are schema 15. A record of schema 13 or 14 under the QD-score rule
+  replays with the new `ArchiveParams.legacy_qd_halt` set, which applies the
+  single-reading rule it ran with. The flag is not digested.
+
+### Deprecated
+- `ArchiveParams.legacy_qd_halt` belongs to the support for earlier schemas that
+  will be removed when the run data of the notebooks have been surveyed again at
+  the current schema.
+
 ## [0.24.0] - 2026-11-19
 
 ### Fixed

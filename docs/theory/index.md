@@ -172,9 +172,11 @@ $$
 \beta(v) = \frac{\log_2 \left( Q_v / Q_h \right)}{\log_2 \left( v / v_h \right)} \leq \tau ,
 $$
 
-so that a doubling of effort multiplies the QD-score by $2^{\tau}$ or less. The
-growth exponent $\beta$ has no unit, so one threshold `qd_tau` serves every
-gene. The default is $\tau = 0.25$.
+so that a doubling of effort multiplies the QD-score by $2^{\tau}$ or less, and
+when $\beta(v_h) \leq \tau$ as well, so that the low reading holds across two
+consecutive doublings and a one-doubling stall of growth does not halt the
+survey. The growth exponent $\beta$ has no unit, so one threshold `qd_tau`
+serves every gene. The default is $\tau = 0.25$.
 
 A guard keeps the rule from a chance early stop. The rule judges no checkpoint
 before four times the variations of the first checkpoint, which is two
@@ -182,8 +184,8 @@ doublings of effort. A benchmarking override runs the full budget regardless.
 
 When the budget ends before the halt, the survey stops with
 `converged = False` and issues a `RuntimeWarning`. The warning gives $\beta$,
-$\tau$ and the variations spent. It also gives the variations at which $\beta$
-would reach $\tau$ under each of three accumulation functions fitted to the
+$\tau$ and the variations spent. It also gives the variations at which the
+survey would halt under each of three accumulation functions fitted to the
 survey's own history. The three disagree when extrapolated, so the warning
 reports them as a range and not as an estimate.
 

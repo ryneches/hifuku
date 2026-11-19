@@ -164,3 +164,58 @@ def test_the_fit_raises_no_optimize_warning():
     (2.1e15, "2.1e+15")])
 def test_counts_round_first_and_then_take_a_unit(n, text):
     assert _count(n) == text
+
+
+def _history(betas):
+    """A doubling checkpoint series whose growth exponents are ``betas``.
+
+    Each checkpoint doubles the variations of the one before, so the half
+    checkpoint of each is the one before it, and reading k compares
+    checkpoint k + 1 with checkpoint k.
+    """
+    v = np.array([100.0 * 2 ** k for k in range(len(betas) + 1)])
+    q = [1000.0]
+    for b in betas:
+        q.append(q[-1] * 2.0 ** b)
+    q = np.array(q)
+    return v, q, np.ones_like(v), np.zeros_like(v)
+
+
+def _first_halt(betas, **kw):
+    v, q, counts, minima = _history(betas)
+    return next((i for i in range(len(v))
+                 if qd_halts(v, q, counts, minima, i, 0.25, **kw)), None)
+
+
+def test_an_isolated_stall_below_tau_does_not_halt():
+    """One low reading between high ones is a stall, not a slowing."""
+    assert _first_halt([0.6, 0.6, 0.6, 0.6, 0.1, 0.6, 0.6, 0.6]) is None
+
+
+def test_the_halt_waits_for_a_second_low_reading_one_doubling_on():
+    betas = [0.6, 0.5, 0.4, 0.35, 0.2, 0.15, 0.1]
+    # The first reading at or below tau (0.2) is at checkpoint 5; the reading
+    # one doubling on (0.15) is at checkpoint 6, where both hold.
+    assert _first_halt(betas) == 6
+
+
+def test_the_single_reading_rule_halts_at_the_first_low_reading():
+    """Records of schema 14 and earlier halted on one reading."""
+    stall = [0.6, 0.6, 0.6, 0.6, 0.1, 0.6, 0.6, 0.6]
+    assert _first_halt(stall, persist=False) == 5
+    assert _first_halt([0.6, 0.5, 0.4, 0.35, 0.2, 0.15, 0.1],
+                       persist=False) == 5
+
+
+def test_the_projection_is_one_doubling_past_the_fitted_crossing():
+    """Under persistence a halt comes one doubling after beta reaches tau."""
+    from hifuku.halt import MODELS
+    v = np.geomspace(1e3, 8e3, 6)
+    params = (2.0, 1e-5)
+    q = MODELS["Clench (Michaelis-Menten)"](v, *params)
+    crossing = variations_to_tau("Clench (Michaelis-Menten)", params, 0.25)
+    assert crossing == pytest.approx(3e5)
+    single = _totals(budget_message(v, q, 0.9, 0.25, persist=False))
+    double = _totals(budget_message(v, q, 0.9, 0.25))
+    assert single and double
+    assert max(double) == pytest.approx(2 * max(single), rel=0.05)

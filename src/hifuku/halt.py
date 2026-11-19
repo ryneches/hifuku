@@ -9,14 +9,17 @@ any checkpoint under any later offset is ``S - N * m`` exactly.
 
 The growth exponent at a checkpoint at ``v`` variations, against the half
 checkpoint ``h``, is ``beta = log2(Q_v / Q_h) / log2(v / v_h)``: a doubling
-of effort multiplies the QD-score by ``2**beta``.  A survey halts when
-``beta <= tau``, counting only checkpoints at least
-``HALT_QD_GUARD_DOUBLINGS`` doublings past its first.
+of effort multiplies the QD-score by ``2**beta``.  A survey halts at a
+checkpoint when ``beta <= tau`` there and at its half checkpoint, so the low
+reading holds across two consecutive doublings and a one-doubling stall of
+growth does not halt it.  Only checkpoints at least
+``HALT_QD_GUARD_DOUBLINGS`` doublings past the first are judged.
 
 When a budget ends before the halt, three accumulation functions (Soberon
 and Llorente 1993) are fitted to the survey's QD-score history and each
 gives the variations at which its growth exponent reaches ``tau``.  The
-forms are derived in
+growth exponent of each falls monotonically, so the halt comes one doubling
+after that count.  The forms and the monotone fall are derived in
 ``docs/theory/algebra/soberon1993accumulation-growth-exponent.py``.  The
 three disagree when extrapolated, so the message reports them as a range.
 """
@@ -67,18 +70,29 @@ def past_guard(variations, i: int) -> bool:
         HALT_QD_GUARD_DOUBLINGS))
 
 
-def qd_halts(variations, sums, counts, minima, i: int, tau: float) -> bool:
+def qd_halts(variations, sums, counts, minima, i: int, tau: float, *,
+             persist: bool = True) -> bool:
     """True when the survey halts at checkpoint ``i`` under the QD-score rule.
 
-    The offset is the running minimum at ``i``.  A checkpoint before the
-    guard, or with an undecided growth exponent, does not halt.
+    The offset is the running minimum at ``i``, for every QD-score read
+    here.  The growth exponent at ``i`` must be at or below ``tau``, and with
+    ``persist`` so must the growth exponent at ``i``'s half checkpoint.  A
+    checkpoint before the guard, or with an undecided growth exponent at
+    either, does not halt.  ``persist=False`` judges the reading at ``i``
+    alone, which is the rule records of schema 14 and earlier halted by.
     """
     variations = np.asarray(variations, float)
     if not past_guard(variations, i):
         return False
     qd = qd_scores(sums, counts, float(np.asarray(minima)[i]))
     beta = growth_exponent(variations, qd, i)
-    return beta is not None and beta <= tau
+    if beta is None or beta > tau:
+        return False
+    if not persist:
+        return True
+    h = _half(variations, i)
+    beta_h = growth_exponent(variations, qd, h)
+    return beta_h is not None and beta_h <= tau
 
 
 def _exponential(v, a, b):
@@ -185,13 +199,19 @@ def _names(names: list) -> str:
     return ", ".join(names[:-1]) + " and " + names[-1]
 
 
-def budget_message(variations, qd, beta, tau: float) -> str:
+def budget_message(variations, qd, beta, tau: float, *,
+                   persist: bool = True) -> str:
     """The warning for a survey whose budget ended before the halt.
 
-    A model that projects a total above the variations spent gives that
-    total.  A model that projects a total at or below the variations spent
-    puts the growth exponent at or below ``tau`` already.  The message names
-    such a model in a separate clause and gives no total for it.
+    Each fitted model gives the variations at which its growth exponent
+    reaches ``tau``.  Its growth exponent falls monotonically, so with
+    ``persist`` the halt comes one doubling later, and the projected total
+    is twice that count.  A model that projects a total above the variations
+    spent gives that total.  A model that does not describe this survey
+    gives none, and the message names it in a separate clause.  Such a
+    model puts its growth exponent at or below ``tau`` while the measured
+    ``beta`` is still above it, or projects a halt within the variations
+    already spent.
     """
     used = float(np.asarray(variations, float)[-1])
     spent = _count(used)
@@ -212,12 +232,17 @@ def budget_message(variations, qd, beta, tau: float) -> str:
             continue
         if target is None or not math.isfinite(target):
             continue
+        if target <= used and (beta is None or beta > tau):
+            below.append(name)
+            continue
+        if persist:
+            target *= 2.0
         if target > used:
             projected.append(f"about {_count(target)} ({name})")
         else:
             below.append(name)
     if projected:
-        message = (head + " Projected total variations to reach it: "
+        message = (head + " Projected total variations to the halt: "
                    + ", ".join(projected) + ". The models disagree by "
                    "design; read them as a range, not an estimate.")
     else:
