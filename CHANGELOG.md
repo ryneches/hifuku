@@ -9,6 +9,8 @@ describe only what is current.
 
 ## [Unreleased]
 
+## [0.24.0] - 2026-11-19
+
 ### Fixed
 - The device engine bins a chart point as `floor((lambda - origin) / cell)`, the
   same key the host gives it. The niche of a point no longer depends on the size
