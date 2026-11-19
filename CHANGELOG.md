@@ -9,6 +9,8 @@ describe only what is current.
 
 ## [Unreleased]
 
+## [0.25.0] - 2026-11-19
+
 ### Changed
 - The QD-score halt requires the low growth reading to persist. A survey halts at a
   checkpoint when the growth exponent `beta` is at or below `qd_tau` there and at
