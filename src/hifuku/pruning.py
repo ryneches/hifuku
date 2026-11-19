@@ -88,8 +88,9 @@ def log_likelihood(
     """
     Compute total log-likelihood via the Felsenstein pruning algorithm.
 
-    Partial likelihoods are float32 with per-node per-pattern rescaling.
-    Log-scale accumulators and the final weighted sum are float64.
+    The total is the sum over the site patterns of each pattern's
+    log-likelihood, from :func:`pattern_log_likelihoods`, weighted by the
+    number of sites that show it.  The weighted sum is float64.
 
     Parameters
     ----------
@@ -101,6 +102,35 @@ def log_likelihood(
     Returns
     -------
     float : total log-likelihood (sum over all sites)
+    """
+    site_logL = pattern_log_likelihoods(tree, alignment, model)
+    return float(np.dot(alignment.weights.astype(np.float64), site_logL))
+
+
+def pattern_log_likelihoods(
+    tree: HifukuTree,
+    alignment: Alignment,
+    model: EigenDecomp,
+) -> np.ndarray:
+    """
+    The log-likelihood of each site pattern, by the Felsenstein pruning algorithm.
+
+    Partial likelihoods are float32 with per-node per-pattern rescaling.
+    Log-scale accumulators and the returned values are float64.  A site's
+    log-likelihood is that of its pattern, so the per-site values a test
+    such as Kishino and Hasegawa's reads are these, repeated by
+    ``alignment.weights``.
+
+    Parameters
+    ----------
+    tree      : HifukuTree (unrooted binary, node_order set)
+    alignment : Alignment - patterns uint8 (n_local, n_patterns),
+                weights int32 (n_patterns,)
+    model     : EigenDecomp - DNA (4-state) or protein (20-state)
+
+    Returns
+    -------
+    numpy.ndarray : float64 (n_patterns,), the log-likelihood of each pattern
 
     Notes
     -----
@@ -197,4 +227,4 @@ def log_likelihood(
     # an underflowed pattern would otherwise send the whole tree to -inf.
     site_logL = np.log(np.maximum(site_L.astype(np.float64), _SITE_L_FLOOR)) + log_scale
 
-    return float(np.dot(alignment.weights.astype(np.float64), site_logL))
+    return site_logL

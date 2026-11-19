@@ -301,6 +301,43 @@ def _write_fasta(tmp_path, name, content):
     return p
 
 
+class TestPatternLogLikelihoods:
+    """The log-likelihood of each site pattern, whose weighted sum is the total."""
+
+    _ALN = textwrap.dedent("""\
+        >A
+        AACGTTAC
+        >B
+        AACGTAAC
+        >C
+        AGCGTAAT
+        >D
+        GACGTAAT
+    """)
+
+    def _fixture(self, tmp_path):
+        tt = TaxonTable()
+        tree = read_tree("((A:0.1,B:0.2):0.05,(C:0.15,D:0.1):0.05)", tt,
+                         from_string=True)
+        aln = load_alignment(_write_fasta(tmp_path, "p.fa", self._ALN), tt)
+        return tree, aln
+
+    def test_one_value_per_pattern(self, tmp_path, jc_model):
+        from hifuku.pruning import pattern_log_likelihoods
+        tree, aln = self._fixture(tmp_path)
+        values = pattern_log_likelihoods(tree, aln, jc_model)
+        assert values.shape == (aln.patterns.shape[1],)
+        assert values.dtype == np.float64
+        assert np.all(values < 0.0)
+
+    def test_the_weighted_sum_is_the_log_likelihood(self, tmp_path, gtr_custom):
+        from hifuku.pruning import pattern_log_likelihoods
+        tree, aln = self._fixture(tmp_path)
+        values = pattern_log_likelihoods(tree, aln, gtr_custom)
+        total = float(np.dot(aln.weights.astype(np.float64), values))
+        assert total == log_likelihood(tree, aln, gtr_custom)
+
+
 class TestLogLikelihood:
     def test_returns_finite_float(self, tmp_path, jc_model):
         tt = TaxonTable()
