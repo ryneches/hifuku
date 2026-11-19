@@ -333,3 +333,49 @@ def test_the_gate_z_needs_enough_trees_near_the_gate():
 def test_an_archive_of_one_elite_has_no_shoreline():
     from hifuku.analysis import shoreline
     assert shoreline(_scale({(0, 0): 0.0})) is None
+
+
+# ---- datum range ----------------------------------------------------------
+
+def _shore(edge_z, gate_z=None):
+    from hifuku.analysis import Shoreline
+    return Shoreline(edge_z=edge_z, edge_key=(0, 0), gate_z=gate_z, n_edge=1)
+
+
+def test_the_datum_range_takes_its_cap_from_the_lowest_edge():
+    from hifuku.analysis import datum_range
+    r = datum_range({"a": _shore(2.9), "b": _shore(1.22), "c": _shore(3.7)})
+    assert r.cap == 1.22 and r.constraining == ("b",)
+    assert r.default == 1.0
+    assert r.per_gene == {"a": 2.9, "b": 1.22, "c": 3.7}
+
+
+def test_the_default_is_the_largest_level_below_the_cap():
+    from hifuku.analysis import datum_range
+    assert datum_range({"a": _shore(1.7)}).default == 1.645
+    assert datum_range({"a": _shore(2.5)}).default == 1.96
+    assert datum_range({"a": _shore(0.8)}).default is None
+    assert datum_range({"a": _shore(1.0)}).default is None
+
+
+def test_tied_genes_both_constrain():
+    from hifuku.analysis import datum_range
+    r = datum_range({"b": _shore(1.5), "a": _shore(1.5), "c": _shore(2.0)})
+    assert r.constraining == ("a", "b")
+
+
+def test_the_datum_range_refuses_an_empty_study_and_a_missing_shoreline():
+    from hifuku.analysis import datum_range
+    with pytest.raises(ValueError):
+        datum_range({})
+    with pytest.raises(ValueError, match="b"):
+        datum_range({"a": _shore(1.5), "b": None})
+
+
+def test_the_datum_range_table():
+    from hifuku.analysis import datum_range
+    frame = datum_range({"a": _shore(2.9, 4.1), "b": _shore(1.2)}).to_frame()
+    assert frame.columns == ["gene", "edge_z", "gate_z", "constraining"]
+    assert frame["gene"].to_list() == ["b", "a"]
+    assert frame["constraining"].to_list() == [True, False]
+    assert frame["gate_z"].to_list() == [None, 4.1]

@@ -18,7 +18,8 @@ from contourpy import contour_generator
 from scipy.ndimage import binary_fill_holes
 
 from hifuku.analysis2d import elevation_map
-from hifuku.constants import SHORELINE_GATE_BAND, SHORELINE_GATE_MIN_ELITES
+from hifuku.constants import (DATUM_LEVELS, SHORELINE_GATE_BAND,
+                              SHORELINE_GATE_MIN_ELITES)
 from hifuku.halt import (fit_models, growth_exponent, past_guard, qd_scores,
                          variations_to_tau)
 from hifuku.survey_io import Survey
@@ -27,7 +28,7 @@ from hifuku.utils import (barycentric_to_cartesian, cartesian_to_barycentric,
 
 __all__ = ["load", "run_chain", "qd_history", "hypsometric_curve",
            "explored_edge", "KhScale", "kh_scale", "Shoreline", "shoreline",
-           "fit_models", "variations_to_tau", "qd_scores",
+           "DatumRange", "datum_range", "fit_models", "variations_to_tau", "qd_scores",
            "growth_exponent", "barycentric_to_cartesian",
            "cartesian_to_barycentric", "elite_frame", "elevation_map"]
 
@@ -311,3 +312,59 @@ def shoreline(scale, gate_height=None):
             gate_z = float(np.median(np.asarray(scale.z)[band]))
     return Shoreline(edge_z=float(scale.z[i]), edge_key=keys[i],
                      gate_z=gate_z, n_edge=len(edge))
+
+
+@dataclass(frozen=True)
+class DatumRange:
+    """The datums a study's archives allow, one archive per gene.
+
+    ``cap`` is the lowest edge z over the genes: every shoreline of every
+    archive closes at a datum below it.  ``constraining`` names the gene or
+    genes whose edge z equals the cap.  ``default`` is the largest of
+    ``levels`` below the cap, or None.  ``per_gene`` and ``gate_z`` map each
+    gene to its edge z and to the z at which its gate falls.
+    """
+
+    cap: float
+    default: float | None
+    constraining: tuple
+    per_gene: dict
+    gate_z: dict
+    levels: tuple
+
+    def to_frame(self):
+        """One row per gene, lowest edge z first, as a polars DataFrame."""
+        import polars as pl
+        genes = sorted(self.per_gene, key=lambda g: (self.per_gene[g], g))
+        return pl.DataFrame({
+            "gene": genes,
+            "edge_z": [self.per_gene[g] for g in genes],
+            "gate_z": [self.gate_z[g] for g in genes],
+            "constraining": [g in self.constraining for g in genes],
+        })
+
+
+def datum_range(shorelines, levels=DATUM_LEVELS) -> DatumRange:
+    """The datum range of a study from one shoreline per gene.
+
+    ``shorelines`` maps each gene's label to its :class:`Shoreline`.  An
+    empty mapping, or a gene whose shoreline is None, raises
+    ``ValueError``.
+    """
+    if not shorelines:
+        raise ValueError("a datum range needs the shoreline of at least one "
+                         "gene")
+    missing = sorted(g for g, s in shorelines.items() if s is None)
+    if missing:
+        raise ValueError(f"no shoreline for {', '.join(missing)}; an archive "
+                         f"of fewer than two elites has none")
+    per_gene = {g: float(s.edge_z) for g, s in shorelines.items()}
+    cap = min(per_gene.values())
+    below = [float(x) for x in levels if x < cap]
+    return DatumRange(
+        cap=cap, default=max(below) if below else None,
+        constraining=tuple(sorted(g for g, z in per_gene.items()
+                                  if z == cap)),
+        per_gene=per_gene,
+        gate_z={g: s.gate_z for g, s in shorelines.items()},
+        levels=tuple(float(x) for x in levels))
