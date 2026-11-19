@@ -40,7 +40,7 @@ from hifuku.framework import (
 #: The version :meth:`Survey.save` writes.  Versions 2 to 5 held one run under a
 #: chart and had no way to say which framework it belonged to, so a file written
 #: under them cannot be read as a framework and a set of runs.
-_SCHEMA_VERSION = 14
+_SCHEMA_VERSION = 15
 
 #: The versions :meth:`Survey.load` reads.  A record of version 12 or earlier
 #: names no halt rule and stores the rate-rule parameters as ``coverage_eps``,
@@ -71,7 +71,7 @@ _SCHEMA_VERSION = 14
 #: Each record states its own version as well, because appending a run stamps
 #: the file with the current version and leaves the older records as they
 #: were.  A record that states no version was written at version 11 or before.
-_READABLE_VERSIONS = (6, 7, 8, 9, 10, 11, 12, 13, 14)
+_READABLE_VERSIONS = (6, 7, 8, 9, 10, 11, 12, 13, 14, 15)
 
 #: The first version whose records hold a landscape, a move tally and the
 #: seconds of each checkpoint.  A record of this version without one of them
@@ -87,6 +87,13 @@ _QD_VERSION = 13
 #: Replay reads an earlier device record with
 #: :attr:`hifuku.params.GpuParams.legacy_binning` set.
 _ORIGIN_BINNING_VERSION = 14
+
+#: The first version whose records under the QD-score rule halt only when
+#: the growth exponent is at or below ``qd_tau`` at a checkpoint and at its
+#: half checkpoint.  An earlier record halted on one reading, and
+#: :meth:`hifuku.params.ArchiveParams.from_record` reads it with
+#: ``legacy_qd_halt`` set.
+_PERSISTENT_QD_VERSION = 15
 _FIELD_TYPE = "survey"
 _STR_DTYPE = h5py.string_dtype(encoding="utf-8")
 

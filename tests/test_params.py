@@ -528,3 +528,20 @@ class TestDigestedFieldsFollowTheSchema:
     def test_a_new_record_rebuilds_as_stored(self):
         stored = dict(ArchiveParams(qd_tau=0.2).__dict__)
         assert ArchiveParams.from_record(stored, schema=13).qd_tau == 0.2
+
+    def test_a_qd_record_of_schema_14_halts_on_one_reading(self):
+        """Records of schema 13 and 14 halted on a single reading."""
+        stored = dict(ArchiveParams().__dict__)
+        del stored["legacy_qd_halt"]
+        for schema in (13, 14):
+            assert ArchiveParams.from_record(stored, schema).legacy_qd_halt
+        assert not ArchiveParams.from_record(stored, 15).legacy_qd_halt
+
+    def test_a_rate_record_needs_no_qd_flag(self):
+        stored = dict(ArchiveParams(halt_rule="rate").__dict__)
+        assert not ArchiveParams.from_record(stored, 14).legacy_qd_halt
+
+    def test_the_qd_flag_is_not_digested(self):
+        from hifuku.params import DIGESTED_FIELDS_V13, digested_fields
+        assert "legacy_qd_halt" not in DIGESTED_FIELDS_V13
+        assert "legacy_qd_halt" not in digested_fields(ArchiveParams)

@@ -92,16 +92,28 @@ but its growth exponent still falls to zero (Section 6).
 ## 4. The rule
 
 At a checkpoint at $v$ variations, with the offset $m(v)$ of that checkpoint,
-the survey halts when both conditions hold:
+the survey halts when all three conditions hold:
 
 1. $\beta(v) \leq \tau$, where $\tau$ is the parameter `qd_tau`;
-2. $v \geq 2^{g}\, v_1$, where $v_1$ is the variation count of the first
+2. $\beta(v_h) \leq \tau$, where $v_h$ is the half checkpoint of $v$, with
+   both QD-scores of that reading taken under the same offset $m(v)$;
+3. $v \geq 2^{g}\, v_1$, where $v_1$ is the variation count of the first
    checkpoint after zero and $g$ is `HALT_QD_GUARD_DOUBLINGS`.
 
+The second condition makes the low reading persist across two consecutive
+doublings. The growth of a QD-score can stall for one doubling and then
+resume: a single reading at or below $\tau$ does not show that growth has
+slowed, and a rule that halted on one would halt on a stall. When the growth
+exponent falls smoothly, the second condition delays the halt by one doubling.
+
 The driver tests the rule at every checkpoint, so a survey can halt at any
-checkpoint and not only at a doubling. An undecided growth exponent does not
-halt. The rule is also undecided while the archive holds no elite. The rule is
-active when `converge` is set and `force_full_run` is not.
+checkpoint and not only at a doubling. An undecided growth exponent, at $v$ or
+at $v_h$, does not halt. The rule is also undecided while the archive holds no
+elite. The rule is active when `converge` is set and `force_full_run` is not.
+
+A record of schema 14 or earlier under this rule halted on the first condition
+and the third alone. Its replay applies the same rule, through
+`ArchiveParams.legacy_qd_halt`, so that it reaches the state it records.
 
 A survey that resumes a record with QD-score rows continues those rows, and
 $v_1$ is the first checkpoint of the first run that recorded rows. A survey
@@ -146,7 +158,7 @@ a `RuntimeWarning` before the survey starts.
 A survey whose budget ends before the rule halts stops with
 `converged = False`. The driver then issues a `RuntimeWarning`. The warning
 gives $\beta$ at the last checkpoint, $\tau$, the variations spent, and three
-projections of the total variations at which $\beta$ would reach $\tau$.
+projections of the total variations at which the survey would halt.
 
 Each projection comes from one of the three accumulation functions of Soberón
 and Llorente (1993). Colwell and Coddington (1994) discuss the first two for
@@ -164,13 +176,19 @@ and the variations at which it equals $\tau$, are:
 | Clench (Michaelis-Menten) | $a v / (1 + bv)$ | $1 / (1 + bv)$ | $v = (1/\tau - 1)/b$ |
 | logarithmic | $\ln(1 + zav) / z$ | $u / \left((1 + u) \ln(1 + u)\right)$, $u = zav$ | solve for $u$; then $v = u/(za)$ |
 
+The growth exponent of each function falls monotonically
+(`docs/theory/algebra/soberon1993accumulation-growth-exponent.py`). Once
+$\beta(v) \leq \tau$, the reading one doubling on is at or below $\tau$ as well,
+so the rule of Section 4 halts one doubling after $\beta$ reaches $\tau$. The
+projected total of each model is therefore twice the variations in the table.
+
 A model whose fit fails, or whose fitted parameters are not finite and
 positive, is left out. A fitted model can put $\beta = \tau$ at or below the
-variations spent. Such a model already has its growth exponent at or below
-$\tau$, so it does not describe the growth of this survey. The warning names
-it in a separate clause and gives no total for it. When no model gives a total
-above the variations spent, the warning says that no fitted model can project
-the cost.
+variations spent while the measured $\beta$ is still above $\tau$, or project a
+halt within the variations spent. Such a model does not describe the growth of
+this survey. The warning names it in a separate clause and gives no total for
+it. When no model gives a total above the variations spent, the warning says
+that no fitted model can project the cost.
 
 The warning prints each count to two significant figures. It rounds the count
 first and then selects the unit. A count of $10^{12}$ or more is in scientific
@@ -178,8 +196,8 @@ notation. An example of the text, with example numbers:
 
 > The QD-score is still growing (beta = 0.41 per doubling at 4.2 million
 > variations); the landscape has not settled to tau = 0.25. Projected total
-> variations to reach it: about 8.4 million (negative exponential), about
-> 17 million (Clench (Michaelis-Menten)), about 130 million (logarithmic). The
+> variations to the halt: about 17 million (negative exponential), about
+> 34 million (Clench (Michaelis-Menten)), about 260 million (logarithmic). The
 > models disagree by design; read them as a range, not an estimate.
 
 The three projections are a range and not an estimate. Soberón and Llorente

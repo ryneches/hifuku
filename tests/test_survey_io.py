@@ -471,8 +471,8 @@ class TestEachQuantityCarriesItsPrecision:
                     _strip_seals(survey)
         assert Survey.load(path).runs[0].surveys[0].precision == {}
 
-    def test_this_build_writes_version_fourteen(self):
-        assert _SCHEMA_VERSION == 14
+    def test_this_build_writes_version_fifteen(self):
+        assert _SCHEMA_VERSION == 15
 
 
 #: What a record of a file from before version 11 does not hold.
@@ -717,14 +717,14 @@ def _schema_12_copy(tmp_path):
 
 class TestARecordStatesItsSchema:
 
-    def test_a_new_record_is_of_schema_14(self, tmp_path, synthetic_spec,
+    def test_a_new_record_is_of_schema_15(self, tmp_path, synthetic_spec,
                                           framework):
         path = tmp_path / "one.h5"
         written = _write_one_record(synthetic_spec, framework, path)
-        assert written.schema_version == 14
+        assert written.schema_version == 15
         with h5py.File(path, "r") as f:
-            assert int(_record_group(f).attrs["schema_version"]) == 14
-        assert Survey.load(path).runs[0].surveys[0].schema_version == 14
+            assert int(_record_group(f).attrs["schema_version"]) == 15
+        assert Survey.load(path).runs[0].surveys[0].schema_version == 15
 
     def test_a_schema_12_record_reads_as_schema_12(self, tmp_path):
         survey = Survey.load(_schema_12_copy(tmp_path))
@@ -742,7 +742,7 @@ class TestARecordStatesItsSchema:
         again = tmp_path / "again.h5"
         survey.save(again)
         with h5py.File(again, "r") as f:
-            assert int(f.attrs["schema_version"]) == 14
+            assert int(f.attrs["schema_version"]) == 15
             stamps = {int(s.attrs["schema_version"]) for run in f["runs"].values()
                       for s in run["surveys"].values()}
         assert stamps == {12}

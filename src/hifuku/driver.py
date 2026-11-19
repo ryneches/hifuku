@@ -294,14 +294,15 @@ def _qd_row(logl, rows) -> tuple:
     return (math.fsum(logl.tolist()), float(logl.size), lowest)
 
 
-def _qd_decision(history, qd_rows, tau):
+def _qd_decision(history, qd_rows, tau, persist=True):
     """Apply the QD-score rule to the last of ``qd_rows``.
 
     The rows match the last ``len(qd_rows)`` history rows, which give their
     variation counts.  Return ``(halts, beta, variations, qd)``.  ``beta`` is
     None before the guard, while the growth exponent is undecided, and while
     the last row counts no elites.  ``qd`` holds the QD-score of each row
-    under the offset of the last row.
+    under the offset of the last row.  ``persist`` is passed to
+    :func:`~hifuku.halt.qd_halts`.
     """
     variations = np.asarray([row[0] for row in history[-len(qd_rows):]],
                             dtype=np.float64)
@@ -313,7 +314,8 @@ def _qd_decision(history, qd_rows, tau):
     if counts[i] == 0.0:
         return False, None, variations, np.full(len(qd_rows), np.nan)
     qd = qd_scores(sums, counts, minima[i])
-    halts = qd_halts(variations, sums, counts, minima, i, tau)
+    halts = qd_halts(variations, sums, counts, minima, i, tau,
+                     persist=persist)
     beta = (growth_exponent(variations, qd, i)
             if past_guard(variations, i) else None)
     return halts, beta, variations, qd
@@ -619,8 +621,9 @@ def run_survey(backend, ctx, params, *, monitor=None, task=None,
                                             params.rate_precision_eps)
                 beta = None
             else:
-                rule_met, beta, _, _ = _qd_decision(history, qd_rows,
-                                                    params.qd_tau)
+                rule_met, beta, _, _ = _qd_decision(
+                    history, qd_rows, params.qd_tau,
+                    persist=not params.legacy_qd_halt)
             halting = asks_for_a_halt and rule_met
             if halting:
                 converged, halt_iter = True, total
@@ -658,9 +661,11 @@ def run_survey(backend, ctx, params, *, monitor=None, task=None,
     # accumulation functions fitted to this survey project.
     if (asks_for_a_halt and not converged and params.halt_rule == "qd_score"
             and qd_rows):
+        persist = not params.legacy_qd_halt
         _, beta, variations, qd = _qd_decision(history, qd_rows,
-                                               params.qd_tau)
-        warnings.warn(budget_message(variations, qd, beta, params.qd_tau),
+                                               params.qd_tau, persist)
+        warnings.warn(budget_message(variations, qd, beta, params.qd_tau,
+                                     persist=persist),
                       RuntimeWarning, stacklevel=2)
 
     # The random state is read before finalize, because finalize is what a

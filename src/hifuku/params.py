@@ -277,7 +277,8 @@ class ArchiveParams:
         The rule that decides when a survey halts: ``"qd_score"`` or
         ``"rate"``.  The default is ``"qd_score"``.  The QD-score rule halts
         when a doubling of effort multiplies the QD-score of the archive by
-        ``2**qd_tau`` or less.  The rate rule halts when the windowed
+        ``2**qd_tau`` or less, at a checkpoint and at its half checkpoint, so
+        across two consecutive doublings.  The rate rule halts when the windowed
         coverage and precision rates both fall to their thresholds.  A
         parameter of the rule not in use must keep its default.
     qd_tau : float
@@ -289,6 +290,12 @@ class ArchiveParams:
     rate_coverage_eps, rate_precision_eps : float
         Halt thresholds on the windowed coverage and precision rates.  Used
         only under the rate rule.
+    legacy_qd_halt : bool
+        Halt under the QD-score rule on the reading at one checkpoint alone,
+        as survey records of schema 14 and earlier were written.
+        :meth:`from_record` sets it for those records, so that they replay to
+        the state they record.  A new survey leaves it off.  It is not
+        digested.
     checkpoint_every : int or "auto"
         Variations between two checkpoints.  This sets the halt granularity and
         the monitor resolution on both engines.  ``"auto"`` leaves it to
@@ -321,6 +328,7 @@ class ArchiveParams:
     rate_window: int = _asked(HALT_RATE_WINDOW)
     rate_coverage_eps: float = _asked(HALT_RATE_COVERAGE_EPS)
     rate_precision_eps: float = _asked(HALT_RATE_PRECISION_EPS)
+    legacy_qd_halt: bool = field(default=False, metadata={"digested": False})
     checkpoint_every: int | str = _tuning(ARCHIVE_CHECKPOINT_EVERY)
     n_walkers: int | str = _tuning(ARCHIVE_WALK_M)
     walk_steps: int = _tuning(ARCHIVE_WALK_K)
@@ -392,7 +400,9 @@ class ArchiveParams:
         ``coverage_eps``, ``precision_eps`` and ``gate_window`` and names no
         halt rule.  They are read as ``rate_coverage_eps``,
         ``rate_precision_eps`` and ``rate_window``, under the rate rule.  A
-        record of schema 13 or later is read as stored.
+        record of schema 13 or later is read as stored.  A record of schema
+        13 or 14 under the QD-score rule halted on one reading, so it is read
+        with ``legacy_qd_halt`` set.
         """
         stored = dict(task_params)
         if schema <= 12:
@@ -400,6 +410,8 @@ class ArchiveParams:
                 if legacy in stored:
                     stored[current] = stored.pop(legacy)
             stored["halt_rule"] = "rate"
+        elif schema <= 14 and stored.get("halt_rule") == "qd_score":
+            stored["legacy_qd_halt"] = True
         return cls(**stored)
 
     @property

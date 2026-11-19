@@ -752,7 +752,7 @@ def fake_survey():
     import warnings
 
     def run(halt_rule="qd_score", *, force_full_run=False, split_at=None,
-            n_iters_small=False, n_checkpoints=10, parent_without_qd=False):
+            n_iters_small=False, n_checkpoints=20, parent_without_qd=False):
         script = _SATURATING if halt_rule == "rate" else _SLOWING
         if n_iters_small:
             n_checkpoints = 5
@@ -860,7 +860,8 @@ def test_a_child_of_a_record_without_qd_rows_decides_on_its_own_rows(fake_survey
     # The child's first row is its first checkpoint, at 400 variations, so
     # its guard lies past its budget and it warns that it could not halt.
     with pytest.warns(RuntimeWarning, match="past the guard"):
-        child = fake_survey(halt_rule="qd_score", parent_without_qd=True)
+        child = fake_survey(halt_rule="qd_score", parent_without_qd=True,
+                            n_checkpoints=10)
     assert child.qd.shape[0] < len(child.history)
     assert child.qd.shape[0] == len(child.history) - 4
 
@@ -877,6 +878,20 @@ def test_an_archive_with_no_elites_leaves_the_qd_rule_undecided():
     assert halts is False and beta is None
 
 
+def test_the_driver_decision_honors_the_persistence_flag():
+    """A stall halts a schema-14 record's rule and not the current one."""
+    from hifuku.driver import _qd_decision
+    betas = [0.6, 0.6, 0.6, 0.6, 0.1]
+    v = [100.0 * 2 ** k for k in range(len(betas) + 1)]
+    q = [1000.0]
+    for b in betas:
+        q.append(q[-1] * 2.0 ** b)
+    history = [(x, 1, 0.0, 0.0, 0.0) for x in v]
+    rows = [(s, 1.0, 0.0) for s in q]
+    assert _qd_decision(history, rows, 0.25, persist=False)[0] is True
+    assert _qd_decision(history, rows, 0.25)[0] is False
+
+
 def test_the_snapshot_carries_the_qd_rows(fake_survey):
     result = fake_survey(halt_rule="qd_score")
     assert np.array_equal(result.snapshot.qd, result.qd)
@@ -888,7 +903,7 @@ def test_no_budget_warning_when_the_survey_halts():
         warnings.simplefilter("error")
         result = run_survey(FakeBackend(_SLOWING), ctx=None,
                             params=_params(
-                                halt_rule="qd_score",
+                                n_iters=2000, halt_rule="qd_score",
                                 rate_window=constants.HALT_RATE_WINDOW,
                                 rate_coverage_eps=constants.HALT_RATE_COVERAGE_EPS,
                                 rate_precision_eps=constants.HALT_RATE_PRECISION_EPS),
