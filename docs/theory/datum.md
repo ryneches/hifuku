@@ -35,9 +35,12 @@ $$
 so the best tree has $z = 0$, and $z$ counts standard errors below it. The
 standard error is the tree's own, against the best tree. A tree near the best
 tree differs from it at few sites, so its per-site differences are small. A
-tree far below it differs at many sites. One standard error per gene would
-therefore put the trees near the best tree too far below it and the trees far
-from it too near.
+tree far below it differs at many sites, so its per-site differences are
+large. One standard error per gene lies between the two. Divided by it, a
+tree near the best tree gets a smaller $z$ than its own standard error gives,
+and a tree far from it a larger one. One standard error per gene would
+therefore put the trees near the best tree too near it, and the trees far
+from it too far below it.
 
 Hifuku stores site patterns, each with the number of sites that show it. The
 sum over sites becomes a sum over patterns weighted by those counts. The

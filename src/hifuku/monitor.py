@@ -67,9 +67,13 @@ class Checkpoint:
 
     ``closing`` is True only on the closing call.  The driver makes that call
     once, after the run ends, and only to a monitor that names
-    ``shoreline``.  It repeats the values of the final checkpoint and adds
-    ``shoreline``, the :class:`~hifuku.analysis.Shoreline` of the final
-    archive, or None when it cannot be computed.
+    ``shoreline`` and runs with an alignment.  The call repeats the free
+    values of the final checkpoint, including ``final=True``.  It gives
+    ``logL_map`` and ``trees`` as None, and adds ``shoreline``, the
+    :class:`~hifuku.analysis.Shoreline` of the final archive, or None when it
+    cannot be computed.  A monitor that names ``shoreline`` must also name
+    ``closing``, or it cannot tell the closing call from the final
+    checkpoint.
     """
 
     task: Any
