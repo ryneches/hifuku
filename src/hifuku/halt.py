@@ -199,33 +199,25 @@ def _names(names: list) -> str:
     return ", ".join(names[:-1]) + " and " + names[-1]
 
 
-def budget_message(variations, qd, beta, tau: float, *,
-                   persist: bool = True) -> str:
-    """The warning for a survey whose budget ended before the halt.
+def projected_totals(variations, qd, beta, tau: float, *,
+                     persist: bool = True) -> tuple:
+    """The projected total variations to the halt, for each fitted model.
+
+    Returns ``(totals, below)``.  ``totals`` maps the name of each model
+    that describes the survey to its projected total, which is above the
+    variations spent.  ``below`` lists the models that do not describe it.
 
     Each fitted model gives the variations at which its growth exponent
     reaches ``tau``.  Its growth exponent falls monotonically, so with
     ``persist`` the halt comes one doubling later, and the projected total
-    is twice that count.  A model that projects a total above the variations
-    spent gives that total.  A model that does not describe this survey
-    gives none, and the message names it in a separate clause.  Such a
-    model puts its growth exponent at or below ``tau`` while the measured
-    ``beta`` is still above it, or projects a halt within the variations
-    already spent.
+    is twice that count.  A model goes into ``below`` when it puts its
+    growth exponent at or below ``tau`` while the measured ``beta`` is still
+    above it, or when it projects a halt within the variations already
+    spent.  A model whose projection fails goes into neither.
     """
     used = float(np.asarray(variations, float)[-1])
-    spent = _count(used)
-    if beta is None:
-        head = (f"The growth of the QD-score has not been measured past the "
-                f"guard after {spent} variations, so the survey could not "
-                f"halt at tau = {tau:g}.")
-    else:
-        head = (f"The QD-score is still growing (beta = {beta:.2f} per "
-                f"doubling at {spent} variations); the landscape has not "
-                f"settled to tau = {tau:g}.")
-    fits = fit_models(variations, qd)
-    projected, below = [], []
-    for name, params in fits.items():
+    totals, below = {}, []
+    for name, params in fit_models(variations, qd).items():
         try:
             target = variations_to_tau(name, params, tau)
         except (ValueError, ZeroDivisionError, OverflowError, RuntimeError):
@@ -238,9 +230,33 @@ def budget_message(variations, qd, beta, tau: float, *,
         if persist:
             target *= 2.0
         if target > used:
-            projected.append(f"about {_count(target)} ({name})")
+            totals[name] = target
         else:
             below.append(name)
+    return totals, below
+
+
+def budget_message(variations, qd, beta, tau: float, *,
+                   persist: bool = True) -> str:
+    """The warning for a survey whose budget ended before the halt.
+
+    The message gives the projected totals of
+    :func:`projected_totals`, and names in a separate clause the models
+    that do not describe this survey.
+    """
+    used = float(np.asarray(variations, float)[-1])
+    spent = _count(used)
+    if beta is None:
+        head = (f"The growth of the QD-score has not been measured past the "
+                f"guard after {spent} variations, so the survey could not "
+                f"halt at tau = {tau:g}.")
+    else:
+        head = (f"The QD-score is still growing (beta = {beta:.2f} per "
+                f"doubling at {spent} variations); the landscape has not "
+                f"settled to tau = {tau:g}.")
+    totals, below = projected_totals(variations, qd, beta, tau,
+                                     persist=persist)
+    projected = [f"about {_count(t)} ({name})" for name, t in totals.items()]
     if projected:
         message = (head + " Projected total variations to the halt: "
                    + ", ".join(projected) + ". The models disagree by "

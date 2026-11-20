@@ -145,6 +145,15 @@ def test_each_record_carries_the_precision_its_engine_computed_at(batch,
     assert set(record.precision) == {"logL", "z", "edge_len"}
 
 
+def test_the_survey_log_closes_with_the_shoreline(batch, framework, capsys):
+    """The default reporter ends each survey's lines with its shoreline."""
+    run = SurveyRun.prepare(batch, framework, device="cpu")
+    record = run.execute(run.tasks[0], monitor=None)
+    err = capsys.readouterr().err.splitlines()
+    assert err[-1].startswith("  shorelines close below z = ")
+    assert not hasattr(record, "shoreline")
+
+
 def test_a_task_that_never_ran_is_left_out(batch, framework):
     """A run holds what was done, not what was asked."""
     run = SurveyRun.prepare(batch, framework, device="cpu")

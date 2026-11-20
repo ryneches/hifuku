@@ -591,6 +591,116 @@ def test_the_default_monitor_reads_nothing_expensive():
     assert "trees" not in backend.calls
 
 
+# ---- the closing call ------------------------------------------------------
+
+def test_the_reporter_prints_the_shoreline_at_the_closing_call():
+    import io
+    from hifuku.analysis import Shoreline
+    from hifuku.monitor import default_reporter
+    out = io.StringIO()
+    report = default_reporter(8, stream=out)
+    kw = dict(task=None, iters=800, n_filled=10, best_logL=-1.0,
+              coverage=0.0, precision=0.0, final=True)
+    report(**kw)
+    report(**kw, closing=True, shoreline=Shoreline(1.22, (31, 40), 4.43, 7))
+    report(**kw, closing=True, shoreline=Shoreline(2.0, (1, 2), None, 3))
+    report(**kw, closing=True, shoreline=None)
+    lines = out.getvalue().splitlines()
+    assert lines[-3] == ("  shorelines close below z = 1.22 (edge niche "
+                         "(31, 40)); gate at z = 4.43")
+    assert lines[-2] == "  shorelines close below z = 2.00 (edge niche (1, 2))"
+    assert lines[-1] == "  no shoreline for this archive"
+
+
+def test_shoreline_is_a_costly_name_and_closing_a_free_one():
+    from hifuku.monitor import COSTLY_NAMES, FREE_NAMES
+    assert "shoreline" in COSTLY_NAMES and "closing" in FREE_NAMES
+
+
+def test_bind_monitor_reports_a_shoreline_request():
+    caps = Capabilities(name="fake", unified_memory=True)
+
+    def watch(iters, shoreline):
+        pass
+
+    assert bind_monitor(watch, caps=caps, n_checkpoints=10).wants_shoreline
+    assert not bind_monitor(lambda iters: None, caps=caps,
+                            n_checkpoints=10).wants_shoreline
+
+
+#: A context that carries an alignment of ten sites and a model, for the
+#: closing call.  The scripted archive holds no trees, so the shoreline of
+#: such a survey cannot be computed.
+_ALIGNED = SimpleNamespace(alignment=SimpleNamespace(weights=np.ones(10)),
+                           model=object())
+
+
+def test_a_monitor_without_shoreline_gets_no_closing_call():
+    calls = []
+
+    def watch(iters, final):
+        calls.append(final)
+
+    run_survey(FakeBackend([(50, 5.0)] * 20), ctx=_ALIGNED,
+               params=_params(), monitor=watch)
+    assert calls.count(True) == 1
+
+
+def test_no_closing_call_without_an_alignment():
+    seen = []
+
+    def watch(closing, shoreline):
+        if closing:
+            seen.append(shoreline)
+
+    result = run_survey(FakeBackend([(50, 5.0)] * 20), ctx=None,
+                        params=_params(), monitor=watch)
+    assert seen == [] and result.shoreline is None
+
+
+def test_a_failing_shoreline_warns_and_keeps_the_result():
+    seen = []
+
+    def watch(closing, shoreline):
+        if closing:
+            seen.append(shoreline)
+
+    with pytest.warns(RuntimeWarning, match="shoreline"):
+        result = run_survey(FakeBackend([(50, 5.0)] * 20), ctx=_ALIGNED,
+                            params=_params(), monitor=watch)
+    assert seen == [None] and result.shoreline is None
+    assert result.archive == "archive"
+
+
+def test_the_shoreline_of_the_final_archive_reaches_the_result(monkeypatch):
+    import hifuku.driver as driver
+    from hifuku.analysis import Shoreline
+    shore = Shoreline(1.5, (0, 0), None, 2)
+    monkeypatch.setattr(driver, "_closing_shoreline",
+                        lambda archive, ctx, params, n_sites: shore)
+    seen = []
+
+    def watch(closing, shoreline, iters):
+        if closing:
+            seen.append((shoreline, iters))
+
+    result = run_survey(FakeBackend([(50, 5.0)] * 20), ctx=_ALIGNED,
+                        params=_params(), monitor=watch)
+    assert result.shoreline is shore
+    assert seen == [(shore, int(result.history[-1][0]))]
+
+
+def test_the_gate_height_follows_the_margin():
+    from hifuku.driver import _gate_height
+    assert _gate_height(_params(logl_margin=15.0), 400) == 15.0
+    assert _gate_height(_params(logl_margin=None, logl_margin_coeff=5.0),
+                        400) == pytest.approx(100.0)
+    assert _gate_height(_params(logl_margin=None, logl_floor=-10.0),
+                        400) is None
+    assert _gate_height(_params(logl_margin=None, logl_margin_coeff=None),
+                        400) is None
+
+
 # ---- binding ---------------------------------------------------------------
 
 def test_bind_monitor_reports_what_the_callback_wants():

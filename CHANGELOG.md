@@ -9,6 +9,33 @@ describe only what is current.
 
 ## [Unreleased]
 
+### Added
+- `hifuku.analysis.kh_scale` gives each elite of an archive its height below the
+  archive's best tree, its own standard error against that tree by Kishino and
+  Hasegawa's equation 12 over weighted site patterns, and their ratio `z`.
+- `hifuku.analysis.shoreline` gives the edge z of an archive: every shoreline of
+  the archive closes at a datum at or below it. It also gives the niche that sets
+  it, the number of edge elites, and the `z` at the survey's gate.
+- `hifuku.analysis.datum_range` gives the cap of a study's datum over one archive
+  per gene, the genes that set it, and a default datum, the largest of
+  `DATUM_LEVELS` (1.0, 1.645, 1.96) below the cap.
+- `hifuku.analysis.halt_status` gives whether and where a survey record halted,
+  and the projected variations to the halt for a survey that did not.
+- `hifuku.halt.projected_totals` gives the projected totals that
+  `budget_message` reports, as a mapping from model name to variations.
+- `hifuku.pruning.pattern_log_likelihoods` gives the log-likelihood of each site
+  pattern of a tree.
+- The survey log ends each survey with its shoreline, for example
+  `shorelines close below z = 1.22 (edge niche (31, 40)); gate at z = 4.43`.
+  The driver makes one closing call, after the run, to a monitor that names the
+  new costly value `shoreline`; the new free value `closing` marks that call.
+  `ArchiveResult.shoreline` holds the result. The shoreline is not written into
+  the survey file, and the schema does not change.
+- The constants `DATUM_LEVELS`, `SHORELINE_GATE_BAND` and
+  `SHORELINE_GATE_MIN_ELITES`.
+- The theory page "Datums and shorelines" and the derivation
+  `docs/theory/algebra/kishino1989logl-pattern-weighted-se.py`.
+
 ## [0.25.0] - 2026-11-19
 
 ### Changed

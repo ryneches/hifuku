@@ -39,6 +39,7 @@ requirement.
 """
 from __future__ import annotations
 
+import dataclasses
 import math
 import time
 import warnings
@@ -106,6 +107,11 @@ class ArchiveResult:
     #: record takes where it started from the engine and not from its caller.
     #: See :func:`hifuku.seal.archive_state`.
     start_state: str = ""
+    #: The shoreline of the final archive on the per-tree Kishino-Hasegawa
+    #: scale, or None.  The driver computes it only for a monitor that names
+    #: ``shoreline`` and a context that carries an alignment.  It is a report,
+    #: not part of the record.  See :func:`hifuku.analysis.shoreline`.
+    shoreline: object = None
 
 
 @dataclass(frozen=True)
@@ -262,6 +268,40 @@ def _floor(params, best, n_sites):
     if coeff is not None:
         return float(best) - float(coeff) * math.sqrt(max(int(n_sites), 1))
     return float("-inf")
+
+
+def _gate_height(params, n_sites):
+    """The height of the survey's gate below its best tree, in nats.
+
+    None under an absolute floor, whose height below the best tree changes
+    as the best tree rises, and None when the gate is off.
+    """
+    if params.logl_floor is not None:
+        return None
+    if params.logl_margin is not None:
+        return float(params.logl_margin)
+    coeff = getattr(params, "logl_margin_coeff", None)
+    if coeff is None:
+        return None
+    return float(coeff) * math.sqrt(max(int(n_sites), 1))
+
+
+def _has_alignment(ctx) -> bool:
+    """True when the context carries an alignment and a model.
+
+    A context without them belongs to a test that drives a scripted backend.
+    """
+    return (getattr(ctx, "alignment", None) is not None
+            and getattr(ctx, "model", None) is not None)
+
+
+def _closing_shoreline(archive, ctx, params, n_sites):
+    """The shoreline of the final archive, or None for fewer than two elites."""
+    from hifuku.analysis import kh_scale, shoreline
+    if len(archive.keys) < 2:
+        return None
+    scale = kh_scale(archive, ctx.alignment, ctx.model)
+    return shoreline(scale, _gate_height(params, n_sites))
 
 
 def _elites(backend, handle, floor):
@@ -482,6 +522,8 @@ def run_survey(backend, ctx, params, *, monitor=None, task=None,
     bound = bind_monitor(monitor, caps=backend.caps, n_checkpoints=n_checkpoints,
                          rate_window=params.rate_window,
                          halt_rule=params.halt_rule)
+    # The closing call repeats the last checkpoint the monitor saw.
+    last_checkpoint = None
 
     # The gate scales with the alignment, so the site count is read once here
     # rather than at every checkpoint.
@@ -646,12 +688,13 @@ def run_survey(backend, ctx, params, *, monitor=None, task=None,
             landscape.append(landscape_row(*elites))
 
             if bound is not None:
-                bound(Checkpoint(
+                last_checkpoint = Checkpoint(
                     task=task, iters=total, n_filled=stats.n_keys,
                     best_logL=stats.best, coverage=coverage, precision=precision,
                     converged=converged, final=not more,
                     elapsed=time.perf_counter() - started,
-                    logL_map=logL_map, trees=trees, beta=beta))
+                    logL_map=logL_map, trees=trees, beta=beta)
+                bound(last_checkpoint)
 
             if not more:
                 break
@@ -676,6 +719,18 @@ def run_survey(backend, ctx, params, *, monitor=None, task=None,
     capture = getattr(backend, "rng_state", None)
     rng = None if capture is None else capture(handle)
     archive = backend.finalize(handle)
+    shore = None
+    if (bound is not None and bound.wants_shoreline
+            and last_checkpoint is not None and _has_alignment(ctx)):
+        try:
+            shore = _closing_shoreline(archive, ctx, params, n_sites)
+        except Exception as exc:
+            # The survey is complete, and a report that fails must not lose
+            # it.
+            warnings.warn(f"the shoreline of this survey could not be "
+                          f"computed: {exc!r}", RuntimeWarning, stacklevel=2)
+        bound(dataclasses.replace(last_checkpoint, closing=True,
+                                  shoreline=shore, logL_map=None, trees=None))
     rows = np.array(history, dtype=np.float64)
     landscape_rows = np.array(landscape, dtype=np.float64).reshape(
         -1, LANDSCAPE_WIDTH)
@@ -706,4 +761,5 @@ def run_survey(backend, ctx, params, *, monitor=None, task=None,
         params=params,
         snapshot=snapshot,
         start_state=start_state,
+        shoreline=shore,
     )

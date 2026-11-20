@@ -15,6 +15,21 @@ how a study is organized.
   first.
 - `explored_edge` gives the edge of the filled niches as Cartesian lines on
   the chart.
+- `kh_scale` gives each elite of an archive its height below the archive's
+  best tree, its own Kishino-Hasegawa standard error against that tree, and
+  their ratio `z`. It computes one log-likelihood pass per elite on the host,
+  so it needs the alignment and the model of the survey.
+- `shoreline` gives, from that scale, the edge z of an archive (every
+  shoreline closes at a datum at or below it), the niche that sets it, and
+  the z at the survey's gate.
+- `datum_range` gives, from one shoreline per gene, the cap of a study's
+  datum, the genes that set it, and a default datum. `DatumRange.to_frame`
+  gives one row per gene as a polars DataFrame.
+- `halt_status` gives whether and where a survey record halted and, for a
+  survey that did not, the projected variations to the halt.
+
+[Datums and shorelines](../theory/datum.md) gives the reasons for the scale
+and the shoreline test.
 
 The module also exports the QD-score functions of [`hifuku.halt`](halt.md),
 the coordinate functions of `hifuku.utils`, `elite_frame`, and
