@@ -1357,7 +1357,11 @@ def analysis_functions():
                 for _ax in (_niches, *_panels):
                     _ax.axvline(_x[-1], color=_color[_share], lw=0.9, alpha=0.8,
                                 ls=_halt_style if _halted else _end_style)
-            _niches.set_ylabel(f"{_gene}\n({_role})", fontsize=10)
+            _niches.set_title(f"{_gene} ({_role})", loc="left", fontsize=10)
+            _labels = (["niches filled", "growth exponent of the QD-score"] if _qd
+                       else ["niches filled", "growth rate", "refinement rate"])
+            for _ax, _label in zip((_niches, *_panels), _labels):
+                _ax.set_ylabel(_label, fontsize=9)
             for _ax in (_niches, *_panels):
                 _ax.xaxis.set_major_locator(MultipleLocator(tick_step)
                                             if tick_step else MaxNLocator(6))
@@ -1377,10 +1381,6 @@ def analysis_functions():
 
         for _ax in _axes[-1]:
             _ax.set_xlabel("variations")
-        _titles = (["Niches filled", "Growth exponent of the QD-score"] if _qd
-                   else ["Niches filled", "Growth rate", "Refinement rate"])
-        for _ax, _title in zip(_axes[0], _titles):
-            _ax.set_title(_title, fontsize=10)
         _handles, _names = _axes[0][0].get_legend_handles_labels()
         _handles.append(Line2D([], [], color="0.3", lw=0.9, ls=_halt_style))
         _names.append("where the halt fired")
