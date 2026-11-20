@@ -41,6 +41,7 @@
 #   scripts/move_mix.sh
 #   DATASET=ncldv WALKERS=auto MIX_INDEXES=1 SEEDS=0 scripts/move_mix.sh
 #   DATASET=ncldv SEEDS=0 CONTINUE_FACTOR=4 scripts/move_mix.sh
+#   QD_TAU=0.1 CONTINUE_FACTOR=4 scripts/move_mix.sh
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -52,6 +53,7 @@ FIRST_SEGMENT="${FIRST_SEGMENT:-2}"  # checkpoints in the first segment; each ne
 MAX_SEGMENTS="${MAX_SEGMENTS:-10}"
 CONTINUE_FACTOR="${CONTINUE_FACTOR:-1}"  # above 1, continue a halted survey to this multiple
 PROBE_ITERS="${PROBE_ITERS:-100000}"
+QD_TAU="${QD_TAU:-0.25}"  # the growth exponent at which the QD-score rule halts
 SEEDS="${SEEDS:-0 1 2}"
 MIX_INDEXES="${MIX_INDEXES:-0 1 2}"
 DEVICE="${DEVICE:-cuda}"
@@ -202,6 +204,7 @@ write_batch() {
     echo "p_move_nni = $nni"
     echo "p_move_slide = $slide"
     echo "p_move_scale = $scale"
+    echo "qd_tau = $QD_TAU"
     echo "force_full_run = $force"
   } > "$OUT/batches/$label.toml"
 }
