@@ -83,9 +83,45 @@ def mix_table_view(mix_table, synthetic_curves):
 
 
 @app.cell(hide_code=True)
-def protocol(halt_params, mo, synthetic_projects):
+def protocol(halt_params, mo, ncldv_projects, synthetic_projects):
+    from hifuku.constants import HALT_QD_GUARD_DOUBLINGS as _GUARD
+
     _p = halt_params(synthetic_projects)
-    _window = _p.rate_window
+
+
+    def _halt_rule(params, surveys):
+        """The halt-rule paragraph for one dataset, from its stored parameters."""
+        if params.halt_rule == "qd_score":
+            _when = ("at a checkpoint" if params.legacy_qd_halt else
+                     "at a checkpoint and at its half checkpoint, so across two "
+                     "consecutive doublings")
+            return f"""{surveys} ran under the QD-score rule. The QD-score of a
+    checkpoint is the sum over the filled niches of each elite's log-likelihood
+    above the lowest elite the survey has held. Its growth exponent is the slope
+    of the log of the QD-score against the log of the variations, between the
+    checkpoint and its half checkpoint, the earlier checkpoint nearest half its
+    variations. A survey halts when the growth exponent is at or below
+    {params.qd_tau:g} {_when}. The rule judges a checkpoint only when it is at
+    least {_GUARD} doublings past the first checkpoint."""
+        _window = params.rate_window
+        return f"""{surveys} ran under the rate rule. A survey halts when two
+    rates, each taken over the last {_window} checkpoints, are both at or below a
+    threshold.
+
+    - The **growth rate** is the number of new niches filled in the window,
+      divided by {_window} times the number of niches filled. It reads how fast the
+      archive is still growing, relative to its size. Threshold
+      {params.rate_coverage_eps:g}.
+    - The **refinement rate** is the log-likelihood the elites gained in the
+      window, divided by {_window} times the number of niches filled times the
+      range of elite log-likelihoods. It reads how fast existing elites are still
+      improving, relative to their spread. Threshold {params.rate_precision_eps:g}.
+
+    Neither rate exists until a survey has made {_window} checkpoints. The
+    thresholds are a fraction of a percent of the early rates, too small to draw
+    on the figures below, so each figure marks where each survey stopped instead."""
+
+
     mo.md(rf"""
     ## Survey protocol
 
@@ -111,22 +147,9 @@ def protocol(halt_params, mo, synthetic_projects):
     every {_p.checkpoint_every} variations ({_p.checkpoint_every // _p.n_walkers}
     passes).
 
-    **Halt rule.** These surveys ran under the rate rule. A survey halts when
-    two rates, each taken over the last
-    {_window} checkpoints, are both at or below a threshold.
+    **Halt rule.** {_halt_rule(_p, "The simulated-data surveys")}
 
-    - The **growth rate** is the number of new niches filled in the window,
-      divided by {_window} times the number of niches filled. It reads how fast the
-      archive is still growing, relative to its size. Threshold
-      {_p.rate_coverage_eps:g}.
-    - The **refinement rate** is the log-likelihood the elites gained in the
-      window, divided by {_window} times the number of niches filled times the
-      range of elite log-likelihoods. It reads how fast existing elites are still
-      improving, relative to their spread. Threshold {_p.rate_precision_eps:g}.
-
-    Neither rate exists until a survey has made {_window} checkpoints. The
-    thresholds are a fraction of a percent of the early rates, too small to draw
-    on the figures below, so each figure marks where each survey stopped instead.
+    {_halt_rule(halt_params(ncldv_projects), "The NCLDV surveys")}
 
     **Provenance.** Every segment is a sealed record. Its seal is a hash of the
     seal of the segment it restarts from, its inputs (the start state reported by
@@ -137,6 +160,7 @@ def protocol(halt_params, mo, synthetic_projects):
     segment restarts from the segment before it and that its history begins with
     that segment's history.
     """)
+
     return
 
 
@@ -157,7 +181,7 @@ def _(mo):
 @app.cell
 def synthetic_load(build_curves, mo, read_surveys, segment_table):
     SYNTHETIC_RUN = (mo.notebook_dir().parent
-                     / "datasets/move-mix/explore-20261102T060226Z")
+                     / "datasets/move-mix/explore-20261120T063308Z")
     synthetic_projects = read_surveys(SYNTHETIC_RUN)
     synthetic_segments = segment_table(synthetic_projects)
     synthetic_curves = build_curves(synthetic_projects)
@@ -245,10 +269,11 @@ def synthetic_checks(
 def synthetic_plots(mo, plot_curves, synthetic_curves):
     _fig, _halts, _total = plot_curves(synthetic_curves, tick_step=50000)
     mo.vstack([
-        mo.md("**Figure 1.** Simulated data, second gene. Niches filled, growth "
-              "rate and refinement rate against variations, one line per "
-              "replicate survey, colored by topological share. Dotted vertical "
-              "lines mark where each survey halted."),
+        mo.md("**Figure 1.** Simulated data, second gene. Niches filled and the "
+              "growth exponent of the QD-score against variations, one line per "
+              "replicate survey, colored by topological share. The dashed "
+              r"horizontal line is the halt threshold $\tau$. Dotted vertical lines "
+              "mark where each survey halted."),
         _fig,
     ])
     return
@@ -834,6 +859,7 @@ def analysis_functions():
     from matplotlib.ticker import (FuncFormatter, MaxNLocator,
                                    MultipleLocator)
     from hifuku.analysis import explored_edge
+    from hifuku.halt import growth_exponent, past_guard, qd_scores
     from hifuku.params import ArchiveParams
     from hifuku.replay import replay_record
     from hifuku.survey_io import Survey
@@ -894,6 +920,31 @@ def analysis_functions():
                      if _CONTINUATION.match(_r.label)), None)
 
 
+    def growth_exponents(record):
+        """The growth exponent the QD-score rule read at each history row.
+
+        Each checkpoint is read with the offset of that checkpoint, as the rule
+        reads it.  The value is NaN where the record holds no QD-score row,
+        before the guard, while the exponent is undecided, and while a row
+        counts no elites.
+        """
+        _history = np.asarray(record.history, float)
+        _beta = np.full(len(_history), np.nan)
+        if getattr(record, "qd", None) is None or len(record.qd) == 0:
+            return _beta
+        _rows = np.asarray(record.qd, float)
+        _start = len(_history) - len(_rows)
+        _v = _history[_start:, 0]
+        for _i in range(len(_rows)):
+            if _rows[_i, 1] == 0.0 or not past_guard(_v, _i):
+                continue
+            _b = growth_exponent(
+                _v, qd_scores(_rows[:, 0], _rows[:, 1], _rows[_i, 2]), _i)
+            if _b is not None:
+                _beta[_start + _i] = _b
+        return _beta
+
+
     def build_curves(projects):
         """One row per checkpoint of every replicate survey, after checking each.
 
@@ -939,8 +990,10 @@ def analysis_functions():
                      for _k, _run in _segments]
             _last = _segments[-1][1].surveys[0]
             _p = _last.params
-            for _variations, _filled, _best, _coverage, _precision in \
-                    _last.history:
+            _rule = ArchiveParams.from_record(_p, _last.schema_version)
+            _beta = growth_exponents(_last)
+            for _k, (_variations, _filled, _best, _coverage, _precision) in \
+                    enumerate(_last.history):
                 _rows.append({
                     "gene": _gene,
                     "role": "anchor" if _gene in _anchors else "non-anchor",
@@ -953,7 +1006,9 @@ def analysis_functions():
                     "checkpoint_every": _p["checkpoint_every"],
                     "variations": int(_variations), "n_filled": int(_filled),
                     "best_logL": float(_best), "coverage_rate": float(_coverage),
-                    "precision_rate": float(_precision)})
+                    "precision_rate": float(_precision),
+                    "halt_rule": _rule.halt_rule, "qd_tau": float(_rule.qd_tau),
+                    "growth_exponent": float(_beta[_k])})
         return pl.DataFrame(_rows)
 
 
@@ -1234,19 +1289,26 @@ def analysis_functions():
 
 
     def _variations(_x, _pos):
+        if _x == 0:
+            return "0"
         return f"{_x / 1e6:g}M" if _x >= 1e6 else f"{_x / 1e3:g}k"
 
 
     def plot_curves(curves, *, tick_step=None):
-        """Niches filled and the two halt rates, one row per gene.
+        """Niches filled and what the halt rule read, one row per gene.
+
+        Under the QD-score rule the second panel is the growth exponent of the
+        QD-score, with a horizontal line at ``qd_tau``.  Under the rate rule the
+        second and third panels are the growth rate and the refinement rate.
+        Surveys that ran under different rules are refused.
 
         One line per replicate survey, colored by mix.  Every axis is linear, which reads
         most easily; a rate of exactly zero (no new niche in the window) is
         common, and a logarithmic axis cannot show it.  A vertical line in a
         survey's color marks where it stopped: dotted where the halt fired, dashed
-        where its last segment ended without one.  ``tick_step`` spaces the
-        variations ticks; without it each axis carries about six, labelled in
-        thousands or millions.
+        where its last segment ended without one.  The tau line carries its value
+        as a label.  ``tick_step`` spaces the variations ticks; without it each
+        axis carries about six.  The ticks are labeled in thousands or millions.
 
         Returns the figure, the number of surveys that halted, and the number of
         surveys.
@@ -1256,13 +1318,20 @@ def analysis_functions():
         _halt_style, _end_style = (0, (1, 2)), (0, (4, 2))
         _genes = (curves.select("gene", "role").unique()
                   .sort("role", "gene").rows())
+        _rules = sorted(curves["halt_rule"].unique().to_list())
+        if len(_rules) != 1:
+            raise ValueError(f"the surveys ran under more than one halt rule: "
+                             f"{_rules}")
+        _qd = _rules[0] == "qd_score"
+        _n_panels = 2 if _qd else 3
 
-        _fig, _axes = plt.subplots(len(_genes), 3,
-                                   figsize=(14, 3.3 * len(_genes) + 1.1),
+        _fig, _axes = plt.subplots(len(_genes), _n_panels,
+                                   figsize=(14 * _n_panels / 3,
+                                            3.3 * len(_genes) + 1.1),
                                    squeeze=False)
         _halts, _total = 0, 0
         for _row, (_gene, _role) in enumerate(_genes):
-            _niches, _cover, _refine = _axes[_row]
+            _niches, *_panels = _axes[_row]
             _shown = set()
             for (_share, _seed), _c in (curves
                                         .filter(pl.col("gene") == _gene,
@@ -1274,37 +1343,44 @@ def analysis_functions():
                 _shown.add(_share)
                 _niches.plot(_x, _c["n_filled"].to_numpy(), color=_color[_share],
                              lw=1.2, label=_name)
-                _cover.plot(_x, _c["coverage_rate"].to_numpy(),
-                            color=_color[_share], lw=1.0)
-                _refine.plot(_x, _c["precision_rate"].to_numpy(),
-                             color=_color[_share], lw=1.0)
+                if _qd:
+                    _panels[0].plot(_x, _c["growth_exponent"].to_numpy(),
+                                    color=_color[_share], lw=1.0)
+                else:
+                    _panels[0].plot(_x, _c["coverage_rate"].to_numpy(),
+                                    color=_color[_share], lw=1.0)
+                    _panels[1].plot(_x, _c["precision_rate"].to_numpy(),
+                                    color=_color[_share], lw=1.0)
                 _halted = _c["halted"][0]
                 _halts += int(_halted)
                 _total += 1
-                for _ax in (_niches, _cover, _refine):
+                for _ax in (_niches, *_panels):
                     _ax.axvline(_x[-1], color=_color[_share], lw=0.9, alpha=0.8,
                                 ls=_halt_style if _halted else _end_style)
             _niches.set_ylabel(f"{_gene}\n({_role})", fontsize=10)
-            for _ax in (_niches, _cover, _refine):
-                if tick_step:
-                    _ax.xaxis.set_major_locator(MultipleLocator(tick_step))
-                else:
-                    _ax.xaxis.set_major_locator(MaxNLocator(6))
-                    _ax.xaxis.set_major_formatter(FuncFormatter(_variations))
+            for _ax in (_niches, *_panels):
+                _ax.xaxis.set_major_locator(MultipleLocator(tick_step)
+                                            if tick_step else MaxNLocator(6))
+                _ax.xaxis.set_major_formatter(FuncFormatter(_variations))
                 for _side in ("top", "right"):
                     _ax.spines[_side].set_visible(False)
-            _cover.set_ylim(bottom=0)
-            _refine.set_ylim(bottom=0)
-
-            #_niches.set_yscale("log")
-            #_cover.set_yscale("log")
-            #_refine.set_yscale("log")
+            if _qd:
+                _tau = curves["qd_tau"][0]
+                _panels[0].axhline(_tau, color="0.3", lw=0.9, ls=(0, (6, 3)))
+                _panels[0].annotate(rf"$\tau$ = {_tau:g}", xy=(1.0, _tau),
+                                    xycoords=("axes fraction", "data"),
+                                    ha="right", va="bottom", fontsize=8,
+                                    color="0.3")
+            else:
+                for _ax in _panels:
+                    _ax.set_ylim(bottom=0)
 
         for _ax in _axes[-1]:
             _ax.set_xlabel("variations")
-        _axes[0][0].set_title("Niches filled", fontsize=10)
-        _axes[0][1].set_title("Growth rate", fontsize=10)
-        _axes[0][2].set_title("Refinement rate", fontsize=10)
+        _titles = (["Niches filled", "Growth exponent of the QD-score"] if _qd
+                   else ["Niches filled", "Growth rate", "Refinement rate"])
+        for _ax, _title in zip(_axes[0], _titles):
+            _ax.set_title(_title, fontsize=10)
         _handles, _names = _axes[0][0].get_legend_handles_labels()
         _handles.append(Line2D([], [], color="0.3", lw=0.9, ls=_halt_style))
         _names.append("where the halt fired")
