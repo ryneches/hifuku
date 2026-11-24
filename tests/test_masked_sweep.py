@@ -13,9 +13,9 @@ XOR is neither zero nor the whole shared set, and the edges that restriction
 merges are exactly a run of nodes whose masked XOR does not change, so summing
 along the run gives the restricted branch length.
 
-Checked against the host on marker genes whose taxon sets differ, and verified
-against the same host function in
-``docs/theory/algebra/kuhner1994-pairwise-restriction-sweep.py``.
+Checked against the host on marker genes whose taxon sets differ, and on random
+trees over overlapping taxon sets.  The host sweep is checked against the
+restricted trees in ``tests/test_split_core.py``.
 
 Ref: kuhner1994branch (clade branch score).
 Ref: robinson1981rf (topological distance).
@@ -61,6 +61,47 @@ def trees():
         aln = load_alignment(str(_MARKERS / f"{name}.faa"), tt)
         out[name] = nj_tree(aln, tt)
     return tt, out
+
+
+def _random_pair(seed, max_drop=8):
+    """Two random binary trees whose taxon sets overlap but differ.
+
+    Each tree drops between 1 and ``max_drop`` taxa from one namespace.  Edge
+    lengths are uniform on [0.01, 0.4].  The namespace holds
+    ``METRIC_MIN_SHARED_TAXA + 2 * max_drop`` names, so the two trees always
+    share enough taxa for the distance to be defined.
+    """
+    from hifuku.archive import _set_global_leaf_indices
+    from hifuku.constants import METRIC_MIN_SHARED_TAXA
+    from hifuku.tree_io import read_tree
+
+    n_taxa = METRIC_MIN_SHARED_TAXA + 2 * max_drop
+    rng = np.random.default_rng(seed)
+    tt = TaxonTable()
+    names = [f"t{i}" for i in range(n_taxa)]
+
+    def random_tree(labels):
+        pool = [f"{lbl}:{rng.uniform(0.01, 0.4):.6f}" for lbl in labels]
+        while len(pool) > 1:
+            i, j = (int(k) for k in rng.choice(len(pool), 2, replace=False))
+            a, b = pool[i], pool[j]
+            for k in sorted((i, j), reverse=True):
+                pool.pop(k)
+            pool.append(f"({a},{b}):{rng.uniform(0.01, 0.4):.6f}")
+        t = read_tree(pool[0].rsplit(":", 1)[0] + ";", tt, from_string=True)
+        _set_global_leaf_indices(t, tt)
+        return t
+
+    def subset():
+        drop = int(rng.integers(1, max_drop + 1))
+        return sorted(rng.choice(names, n_taxa - drop, replace=False))
+
+    # Each tree must hold a taxon the other lacks.  Otherwise the mask on the
+    # walking tree is a no-op and the case does not test it.
+    while True:
+        keep_a, keep_b = subset(), subset()
+        if set(keep_a) - set(keep_b) and set(keep_b) - set(keep_a):
+            return random_tree(keep_a), random_tree(keep_b)
 
 
 def _device_parts(walk, anchor):
@@ -144,6 +185,25 @@ class TestTheSweepReadsWhatTheHostReads:
                 continue
             *_rest, n_split, n_shared = _device_parts(t[a], t[b])
             assert n_split == 2 * n_shared - 3, (a, b)
+
+    @pytest.mark.parametrize("seed", range(6))
+    def test_the_parts_agree_on_random_trees(self, seed):
+        """Random topologies on overlapping but different taxon sets.
+
+        The marker-gene trees are neighbor-joining trees, so their shapes are
+        not arbitrary.  Random trees put the shared taxa at any depth and in
+        any arrangement, which is where a merged run of edges is most varied.
+        """
+        walk, anchor = _random_pair(seed)
+        want = _shared_parts(walk, anchor)
+        assert want is not None
+        A_want, B_want, _C, rf_want, n_shared = want
+
+        A, B, shared_ct, n_split, n_shared_got = _device_parts(walk, anchor)
+        assert n_shared_got == n_shared
+        assert A == pytest.approx(A_want, rel=1e-5)
+        assert B == pytest.approx(B_want, rel=1e-5)
+        assert 2.0 * n_split - 2.0 * shared_ct == rf_want
 
     def test_an_identical_pair_needs_no_restriction(self, trees):
         """A tree against itself: every split shared, no distance."""

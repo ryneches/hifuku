@@ -135,8 +135,8 @@ def masked_split_keys_and_lengths(parent, left_child, right_child, edge_len,
     the same because they are the two halves of one unrooted split.
 
     This is what the device does over its three anchors at once.  Verified
-    against the restricted trees the host builds in
-    ``docs/theory/algebra/kuhner1994-pairwise-restriction-sweep.py``.
+    against the restricted trees in ``tests/test_split_core.py``, and the device
+    sweep against the host in ``tests/test_masked_sweep.py``.
     """
     x = np.zeros(n_nodes, dtype=np.uint64)
     acc = np.zeros(n_nodes, dtype=np.float64)

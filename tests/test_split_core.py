@@ -239,12 +239,9 @@ class TestReadingAPairWithoutBuildingTheSubtree:
     collapses, and the sweep sums along the run from its deepest edge upward.
     Floating-point addition is not associative, so the split a chain of edges
     carries can differ in its last bit.
-    ``docs/theory/algebra/kuhner1994-pairwise-restriction-sweep.py`` checks the
-    same claim at a relative tolerance of 1e-12 and says so: it "holds it to
-    round-off".
     """
 
-    #: The tolerance the algebra script holds this claim to.
+    #: Relative tolerance for float64 sums of the same lengths in another order.
     REL_TOL = 1e-12
 
     def _pair(self, n_leaves, overlap, seed):
