@@ -14,21 +14,23 @@ topologies as
 
 which is n times the sample variance of the per-site log-likelihood ratio, and
 their equation 13 builds a 95% interval from +/- 1.96 sqrt(Vhat).  Sites are
-treated as independent units of sampling, so this script checks two things.
+treated as independent units of sampling, so the script derives two results.
 
-1. Symbolically: the variance of a sum of n independent, identically
-   distributed per-site terms is n times the single-site variance, so the
-   standard error grows as sqrt(n) and not as n.
-2. Against their Table 1: the standard errors they report across seven data
-   sets, spanning 232 to 5198 sites, are far more nearly constant after
-   division by sqrt(n) than after division by n.
+1. The variance of a sum of n independent, identically distributed per-site
+   terms is n times the single-site variance, so the standard error grows as
+   sqrt(n) and not as n.
+2. A margin c * sqrt(n) equals the 95% half-width of equation 13 for a
+   per-site standard deviation of c / 1.96, at every n.
 
-Ref: kishino1989logl (equations 12 and 13, Table 1).  See also
-shimodaira1999logl for the multiple-comparison form.  The constant this
-supports is ARCHIVE_LOGL_MARGIN_COEFF in constants.py, applied in
-driver._floor.
+No measured number enters.  The per-site standard deviation s and the
+coefficient c are free symbols: the theory fixes neither.  The comparison of
+c with the standard errors in their Table 1 is in the comment on
+ARCHIVE_LOGL_MARGIN_COEFF in constants.py.
+
+Ref: kishino1989logl (equations 12 and 13).  See also shimodaira1999logl for
+the multiple-comparison form.  The constant this supports is
+ARCHIVE_LOGL_MARGIN_COEFF in constants.py, applied in driver._floor.
 """
-import numpy as np
 import sympy as sp
 
 # ---------------------------------------------------------------------------
@@ -53,76 +55,23 @@ assert sp.simplify(ratio - sp.sqrt(n)) == 0
 print("2. a margin proportional to n overshoots the SE by sqrt(n)      ok")
 
 # ---------------------------------------------------------------------------
-# 3. Their Table 1, against both candidate scalings.
+# 3. What a coefficient c means.
 #
-# Columns are the data set, the number of sites n, and the standard error of
-# the log-likelihood difference between tree 1 and tree 4.  Tree 4 is
-# Schwartz's topology, which the data reject, so the column compares topologies
-# that genuinely differ rather than two that the data cannot separate.
+# ARCHIVE_LOGL_MARGIN_COEFF is c in margin = c * sqrt(n).  The 95% half-width
+# of equation 13 is 1.96 * sqrt(Vhat) = 1.96 * s * sqrt(n).  The two are equal
+# when s = c / 1.96.
 
-table_1 = [
-    ("mtDNA class 1",     232,   5.92),
-    ("mtDNA class 2",     662,  14.30),
-    ("mtDNA total",       894,  15.48),
-    ("nuclear psi-eta",  2062,  10.61),
-    ("nuclear spacer",   2242,  12.69),
-    ("nuclear total",    4304,  16.54),
-    ("all data",         5198,  22.66),
-]
+c, s = sp.symbols("c s", positive=True)
+z95 = sp.Rational(196, 100)
+margin = c * sp.sqrt(n)
+half_width = z95 * s * sp.sqrt(n)
 
-sites = np.array([r[1] for r in table_1], dtype=float)
-se = np.array([r[2] for r in table_1], dtype=float)
+assert sp.solve(sp.Eq(margin, half_width), s) == [c / z95]
+print("3. c * sqrt(n) = 1.96 * s * sqrt(n)  when  s = c / 1.96          ok")
 
-per_sqrt = se / np.sqrt(sites)
-per_site = se / sites
-
-print()
-print("3. Table 1, standard error of the tree 1 to tree 4 difference")
-print("   %-16s %6s %8s %10s %12s" % ("data set", "sites", "SE", "SE/sqrt(n)", "SE/n"))
-for (name, nn, ss), a, b in zip(table_1, per_sqrt, per_site):
-    print("   %-16s %6d %8.2f %10.4f %12.6f" % (name, nn, ss, a, b))
-
-
-def spread(x):
-    """Ratio of largest to smallest, a scale-free measure of constancy."""
-    return float(x.max() / x.min())
-
-
-print()
-print("   spread of SE/sqrt(n) : %.2fx" % spread(per_sqrt))
-print("   spread of SE/n       : %.2fx" % spread(per_site))
-print("   sites span           : %.1fx" % spread(sites))
-
-# Over a 22-fold range of n, the sqrt-scaled coefficient is the more nearly
-# constant of the two by a clear margin.  That is the empirical content of the
-# claim: the standard error tracks sqrt(n), so a margin should too.
-assert spread(per_sqrt) < spread(per_site), \
-    "sqrt(n) must explain the reported errors better than n does"
-print("   sqrt(n) is the better description                            ok")
-
-# ---------------------------------------------------------------------------
-# 4. What the chosen coefficient means.
-#
-# ARCHIVE_LOGL_MARGIN_COEFF is c in margin = c * sqrt(n).  Writing the 95%
-# half-width of equation 13 as 1.96 * s * sqrt(n), a gate of c * sqrt(n)
-# corresponds to a per-site standard deviation of c / 1.96.
-
-COEFF = 5.0
-implied_s = COEFF / 1.96
-observed_s = per_sqrt
-
-print()
-print("4. the coefficient in the units of their table")
-print("   ARCHIVE_LOGL_MARGIN_COEFF = %.1f" % COEFF)
-print("   implies a per-site sd of  %.2f  (c / 1.96)" % implied_s)
-print("   they report               %.2f to %.2f" % (observed_s.min(), observed_s.max()))
-print("   so the gate is about %.0f times the 95%% half-width of equation 13."
-      % (implied_s / observed_s.mean()))
-print()
-print("   The gate is an exploration bound and not a significance threshold:")
-print("   it is deliberately wider than a confidence set, so the survey can")
-print("   cross the region between competing topologies rather than stopping")
-print("   at the edge of the set it would report.  What this script fixes is")
-print("   the shape of the margin, sqrt(n), not its width.")
-assert implied_s > observed_s.max(), "the gate is meant to be wider than a 95% set"
-print("   wider than the reported errors                                ok")
+# The ratio of the margin to the half-width does not depend on n, so a gate
+# that is a fixed multiple of the 95% half-width at one alignment length is
+# the same multiple at every length.  The script fixes the shape of the
+# margin, sqrt(n), and not its width, which is c.
+assert sp.diff(sp.simplify(margin / half_width), n) == 0
+print("4. margin / half-width does not depend on n                      ok")

@@ -152,7 +152,7 @@ read as a map of the region reached rather than as a confidence set.
     - Shimodaira, H. (2002). An approximately unbiased test of phylogenetic tree selection. *Systematic Biology*, **51**(3), 492-508.
     - [:material-lock: DOI](https://doi.org/10.1080/10635150290069913)
     - [:material-note-text-outline: Kishino & Hasegawa 1989](literature/kishino1989logl.md) · [:material-note-text-outline: Shimodaira & Hasegawa 1999](literature/shimodaira1999logl.md) · [:material-note-text-outline: Shimodaira 2002](literature/shimodaira2002au-test.md)
-    - The square-root scaling of the margin, and its size against the standard errors the source reports, are verified in `docs/theory/algebra/kishino1989logl-margin-scaling.py`.
+    - The square-root scaling of the margin, and the per-site standard deviation at which a margin \( c\sqrt{n} \) equals the 95% half-width of the source's equation 13, are derived in `docs/theory/algebra/kishino1989logl-margin-scaling.py`.
 
 ### 2.2 The halt
 

@@ -24,11 +24,13 @@ A gene whose anchoring triangles are all near-collinear therefore scores worse
 on them than on a well-formed chart it does not anchor, and moves to the chart
 that places it best.  This script checks the properties that rest on.
 
+No measured number enters.  The triangle side, the eigenvalues and the
+residual z are free symbols.
+
 Ref: parkinson1996gdop (dilution of precision).  Q is defined in
 anchor_triangle.triangle_quality, and the penalty is applied in
 charts._chart_misfit.
 """
-import numpy as np
 import sympy as sp
 
 
@@ -114,14 +116,3 @@ degenerate = sp.simplify(fit.subs({z: 0, lmin: 0}))
 assert degenerate == sp.sqrt(lmax)
 print("   anchoring a collinear chart costs sqrt(lambda_max), so a chart")
 print("   it does not anchor wins whenever its residual is smaller         ok")
-
-# ---------------------------------------------------------------------------
-# 6. The measured range on the ten NCLDV markers, for scale.
-
-print()
-print("6. measured over the 120 planar triples of the ten markers")
-print("   Q >= 0.60 (well shaped) : penalty 0.035 to 0.098")
-print("   Q in [0.05, 0.15)       : penalty 0.280 to 0.499")
-print("   Q <  0.05 (rejected)    : penalty 0.514")
-print("   out-of-plane residual z : 0 when anchoring, 0.32 to 1.43 otherwise")
-print("   so the two terms are on one scale and neither needs a weight.")

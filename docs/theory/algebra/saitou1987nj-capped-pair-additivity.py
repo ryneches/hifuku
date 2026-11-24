@@ -37,6 +37,11 @@ six pairs, so with a capped fraction f and caps spread independently,
     P(two or more of the six are capped)
         = 1 - (1 - f)^6 - 6 f (1 - f)^5.
 
+No measured number enters.  The capped fraction f is a free symbol.  The
+threshold solves P(f) = 1/10, and one quartet in ten is a chosen tolerance,
+not a result of the theory.  Capped fractions measured on real alignments
+are compared with this model outside the derivation.
+
 Ref: saitou1987nj (neighbor joining; additivity and the four-point condition).
 Ref: kimura1983 (the protein correction, which cannot invert past p = 0.854).
 Implements nj.py (the saturation cap and the warning it raises).
@@ -77,12 +82,11 @@ print("\n2. P(two or more of a quartet's six pairs are capped)")
 p_two_or_more = 1 - (1 - f) ** 6 - 6 * f * (1 - f) ** 5
 print(f"  P(f) = {sp.simplify(p_two_or_more)}")
 
-# The measured NCLDV genes, against this model.
-for name, frac, observed in (("pATPase-polinto", 0.067, 0.098),
-                             ("primase", 0.245, 0.499)):
-    predicted = float(p_two_or_more.subs(f, frac))
-    print(f"  {name:18s} f = {frac:.3f}  model {predicted:.3f}  "
-          f"measured {observed:.3f}")
+# The six pairs fall into three cases: none capped, exactly one capped, or two
+# or more.  The three probabilities sum to one.
+p_none = (1 - f) ** 6
+p_one = 6 * f * (1 - f) ** 5
+_check("the three cases are exhaustive", p_none + p_one + p_two_or_more - 1)
 
 # ---------------------------------------------------------------------------
 # 3. The capped fraction at which one quartet in ten is affected.
