@@ -82,7 +82,7 @@ def z_squared_tolerance(tree, triangle, taxon_table, first: str,
     The bound is the sum of the two readings' distances from the exact value, so
     it also bounds the distance of either reading from the returned one.  Each
     step follows the derivation in
-    ``docs/theory/algebra/hingham2002accuracy-kuhner1994-residual-rounding.py``.
+    ``docs/theory/algebra/higham2002accuracy-kuhner1994-residual-rounding.py``.
     Such a bound usually exceeds the actual difference by orders of magnitude,
     so a test on it detects a disagreement that rounding cannot explain.
 
@@ -107,7 +107,7 @@ def z_squared_tolerance(tree, triangle, taxon_table, first: str,
         If a precision is unrecorded or unknown, if the tree cannot be measured
         against an anchor, or if a sum is too long for the compensated-sum bound.
 
-    Ref: hingham2002accuracy, kuhner1994branch, robinson1981rf.
+    Ref: higham2002accuracy, kuhner1994branch, robinson1981rf.
     """
     from hifuku.anchor_triangle import barycentric_from_squared
     from hifuku.archive import _set_global_leaf_indices
@@ -131,7 +131,7 @@ def z_squared_tolerance(tree, triangle, taxon_table, first: str,
 
 
 def _gamma(k, unit):
-    """``gamma_k = k u / (1 - k u)``.  Ref: hingham2002accuracy (Lemma 3.1)."""
+    """``gamma_k = k u / (1 - k u)``.  Ref: higham2002accuracy (Lemma 3.1)."""
     k = max(k, 0)
     if k * unit >= 1.0:
         raise ValueError(

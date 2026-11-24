@@ -34,12 +34,12 @@ FLOAT_TYPES: tuple = ("float32", "float64")
 # relative error of rounding a real number in range to the nearest float.  It
 # shares a magnitude with _UNIT_FLOAT32_SCALE, which is a draw scale and moves
 # independently.
-# Ref: hingham2002accuracy (Theorem 2.2).
+# Ref: higham2002accuracy (Theorem 2.2).
 UNIT_ROUNDOFF: dict = {"float32": 2.0 ** -24, "float64": 2.0 ** -53}
 # Neumaier's compensated sum, which Python uses for floats, keeps each term within
 # this many unit roundoffs of its exact value, provided that n^2 u is at most the
 # limit.
-# Ref: hingham2002accuracy (4.10).
+# Ref: higham2002accuracy (4.10).
 _COMPENSATED_SUM_TERM: float = 2.1
 _COMPENSATED_SUM_LIMIT: float = 0.1
 

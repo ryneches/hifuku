@@ -43,7 +43,7 @@ This script confirms, with SymPy, each step of the bound in hifuku/precision.py:
 u and v are free symbols for the unit roundoffs of float32 and float64.  The run
 length r and the term counts are free symbols.  No measured number enters.
 
-Ref: hingham2002accuracy (Theorem 2.2; model (2.4) and (2.5); Lemma 3.1;
+Ref: higham2002accuracy (Theorem 2.2; model (2.4) and (2.5); Lemma 3.1;
 Lemma 3.3; exact products, section 3.1; (3.5); (4.3), (4.4), (4.10); running
 error analysis, section 3.3).
 Ref: kuhner1994branch (branch score), robinson1981rf (Robinson-Foulds count).

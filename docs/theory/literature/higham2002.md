@@ -1,7 +1,7 @@
 # Review: Accuracy and Stability of Numerical Algorithms
 
 !!! info "Citation"
-    - **Higham, N. J. (2002).** Accuracy and Stability of Numerical Algorithms, second edition. *Society for Industrial and Applied Mathematics*. DOI 10.1137/1.9780898718027. Bibliography key `hingham2002accuracy`.
+    - **Higham, N. J. (2002).** Accuracy and Stability of Numerical Algorithms, second edition. *Society for Industrial and Applied Mathematics*. DOI 10.1137/1.9780898718027. Bibliography key `higham2002accuracy`.
 
 ## Scope
 
@@ -128,7 +128,7 @@ Each step of that tolerance uses one result from this book:
 
 The steps, and the exact identity that carries a change in the squared distances
 into \( z^2 \), are checked in
-[`hingham2002accuracy-kuhner1994-residual-rounding.py`](../algebra/hingham2002accuracy-kuhner1994-residual-rounding.py).
+[`higham2002accuracy-kuhner1994-residual-rounding.py`](../algebra/higham2002accuracy-kuhner1994-residual-rounding.py).
 Because such a bound can exceed the actual error by orders of magnitude, a test on
 it detects a disagreement that rounding cannot explain. It does not detect a
 drift smaller than the bound.
