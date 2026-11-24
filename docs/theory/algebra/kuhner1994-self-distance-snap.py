@@ -21,8 +21,11 @@ compensation, so A - 2B + C read about 1e-13 instead of zero even though every
 term of B equalled the matching term of A.  Summing B the same way makes the
 self-distance exactly zero at every size tried.
 
-Ref: kuhner1994branch (branch score).  Neumaier (1974) gives the compensation CPython
-uses.  The implementation is in metric/branch_score.py.
+Ref: kuhner1994branch (branch score).
+Ref: higham2002accuracy (section 4.3, p. 85, eq. 4.10: compensated summation
+with the corrections accumulated separately, the variant of Kielbasinski and
+of Neumaier that CPython uses, and its error bound).  The implementation is in
+metric/branch_score.py.
 """
 import numpy as np
 import sympy as sp
