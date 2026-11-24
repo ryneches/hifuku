@@ -102,7 +102,8 @@ The choice of a datum, and of further survey effort, belongs to the user.
 
 ## 4. Where Hifuku reports these
 
-- The survey log ends each survey with its shoreline:
+- The survey log ends each survey with its shoreline. An example of the format,
+  with illustrative values:
   `shorelines close below z = 1.22 (edge niche (31, 40)); gate at z = 4.43`.
   The line is a report and is not written into the survey file.
 - `hifuku.analysis.kh_scale` gives the height, standard error and $z$ of each

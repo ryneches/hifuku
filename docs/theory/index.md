@@ -3,8 +3,8 @@
 Hifuku draws a navigational map of a gene's phylogenetic likelihood landscape
 over a shared two-dimensional chart of tree space. It is a survey, not an
 optimizer and not a posterior estimator: the aim is to show where the
-reasonably-likely trees lie and how they connect, with **elevation read from the
-directly-computed alignment log-likelihood**.
+reasonably-likely trees lie and how they connect. The elevation of the map is
+the alignment log-likelihood, computed directly for each tree.
 
 The map joins two fields whose vocabularies overlap in a way that can mislead.
 Phylogenetics models how sequences evolve along a tree. The search that fills
@@ -71,12 +71,11 @@ the elevation everywhere the survey reached and the shape of the terrain between
 peaks. This is the quality-diversity view of search: keep a diverse archive of
 high performers rather than one winner.
 
-The distinction matters because the likelihood landscape over tree space has
-several high-likelihood topologies separated by lower-likelihood regions. An
-optimizer reports one of them. A survey reports all of them that it reaches,
-together with the elevation of the ground between, which is the quantity a reader
-needs to judge how well-resolved a phylogeny is and where the support is
-divided.
+The likelihood landscape over tree space can hold several high-likelihood
+topologies separated by regions of lower likelihood. An optimizer reports one of
+them. A survey reports every one it reaches, together with the elevation of the
+ground between them, from which a reader can judge how well resolved a phylogeny
+is and where the support is divided.
 
 !!! info "Sources"
     - Mouret, J.-B., & Clune, J. (2015). Illuminating search spaces by mapping elites. *arXiv:1504.04909*. Section 2 (optimization versus illumination); Figure 1 (the phenotype-fitness map).
@@ -91,9 +90,13 @@ The map is filled by an elite-archive survey, the MAP-Elites algorithm of Mouret
 and Clune (2015). An **elite**, in their vocabulary, is the best solution found so
 far in one **niche**, their term for a cell of the feature space. Here the elite
 is the best tree found so far in one niche, and the archive is the map from niche
-to elite. A niche is a square cell of the barycentric chart; the grid is
-unbounded, so every chart point has a niche, and the filled niches form the map's
-footprint.
+to elite. A niche is a square cell of the barycentric chart, and the filled
+niches form the map's footprint. On the host the grid is unbounded, so every
+chart point has a niche. On the device the grid is a fixed allocation around the
+anchors: a candidate outside it is counted as off the chart and not stored, and a
+niche beyond the capacity of the tree pool is dropped. The survey reports both
+counts. The allocation is a bound on memory, not on the domain; the
+log-likelihood gate (Section 2.1) stops the fill inside it.
 
 The survey follows the MAP-Elites loop. Each of its three roles has a direct
 phylogenetic reading:
@@ -111,7 +114,11 @@ phylogenetic reading:
 Starting from the anchor trees and any supplied start trees, the loop repeats:
 select a random occupied niche, vary its elite, evaluate the varied tree's niche
 and log-likelihood, and place it when its niche is empty or when it beats the
-incumbent. There is no bias potential, no temperature, and no acceptance ratio.
+incumbent. The host draws a parent for each variation from the current list of
+occupied niches. The device draws the parents of a whole batch when the batch
+begins, from the niches occupied at that point, so a niche found during a batch
+becomes a parent only in the next one. There is no bias potential, no
+temperature, and no acceptance ratio.
 Placement is a pure keep-if-better rule, which is what makes the recorded
 elevation the measured log-likelihood and nothing else.
 
@@ -200,6 +207,14 @@ The [halt page](halt.md) gives the reasons for each part of the rule: why a
 rate and not a predicted end point, why the guard, and why the projections are
 a range.
 
+The halt decides when a survey stops, not what its archive holds at that point.
+[Datums and shorelines](datum.md) gives the scale on which the elites of an
+archive are compared: each elite's height below the archive's best tree in units
+of its own Kishino-Hasegawa standard error. It also gives the test for whether an
+archive is complete at a level (its shorelines) and the range of levels at which
+a study's archives can be compared (the datum range). The survey log reports the
+shoreline in its closing line.
+
 !!! info "Sources"
     - Pugh, J. K., Soros, L. B., & Stanley, K. O. (2016). Quality diversity: A new frontier for evolutionary computation. *Frontiers in Robotics and AI*, **3**, 40. Section 1; the QD-score.
     - [:material-lock-open-variant: DOI](https://doi.org/10.3389/frobt.2016.00040)
@@ -251,27 +266,30 @@ $$L = \sum_{x} \pi_{x}\,\mathcal{L}_{\mathrm{root}}(x)$$
 
 ### 3.2 Per-node rescaling
 
-Float32 arithmetic underflows on long branches: partial likelihoods near the
-root can fall below the smallest representable float32 value before the final
+Partial likelihoods shrink as the recursion moves toward the root, and in
+float32 they can fall below the smallest representable value before the final
 summation. Hifuku rescales at each internal node. After a node's children are
-combined, each per-pattern partial is divided by its maximum over states, and the
-logarithm of that maximum is added to a per-pattern log accumulator:
+combined, the partials of each pattern are divided by their maximum over states,
+and the logarithm of that maximum is added to a per-pattern accumulator:
 
-$$\mathcal{L}_k^*(x,\,p) = \frac{\mathcal{L}_k(x,\,p)}{M_p}, \qquad
-M_p = \max_x \mathcal{L}_k(x,\,p), \qquad
-\ell_p \mathrel{+}= \log M_p$$
+$$\mathcal{L}_k^*(x,\,p) = \frac{\mathcal{L}_k(x,\,p)}{M_{k,p}}, \qquad
+M_{k,p} = \max_x \mathcal{L}_k(x,\,p), \qquad
+\ell_p \mathrel{+}= \log M_{k,p}$$
 
-The site log-likelihood at the root is then
-\( \ell_p^{\mathrm{site}} = \log\!\left(\sum_x \pi_x \mathcal{L}_r^*(x,\,p)\right) + \ell_p \).
-Hifuku holds the partials in float32 and accumulates
-\( \ell_p \) in float64, so the dynamic range of the final sum is preserved
-without float64 partials.
+A pattern whose maximum is at or below a floor (`_RESCALE_THRESHOLD`) is not
+divided, so a node whose partials are all zero is left as it is. Each factor
+\( M_{k,p} \) divides every partial of node \( k \), and the recursion is linear in
+the partials of each child, so the factors pass to the root as a product. The
+site log-likelihood is then
+
+$$\ell_p^{\mathrm{site}} = \log\!\left(\sum_x \pi_x \mathcal{L}_r^*(x,\,p)\right) + \ell_p .$$
+
+Hifuku holds the partials in float32 and accumulates \( \ell_p \) in float64, so
+the dynamic range of the final sum is preserved without float64 partials.
 
 !!! info "Sources"
-    - Ayres, D. L., et al. (2019). BEAGLE 3. *Systematic Biology*, **68**(6), 1052-1061. Section 2 (scaling).
-    - [:material-lock: DOI](https://doi.org/10.1093/sysbio/syz020)
-    - [:material-note-text-outline: Ayres et al. 2019](literature/ayres2019.md)
-    - [:material-code-tags: `log_likelihood`][hifuku.pruning.log_likelihood]
+    - The identity for the site log-likelihood is verified in `docs/theory/algebra/felsenstein1981-per-node-rescaling.py`.
+    - [:material-code-tags: `log_likelihood`][hifuku.pruning.log_likelihood] · [:material-code-tags: `log_likelihood_gpu`][hifuku.gpu_pruning.log_likelihood_gpu]
 
 ### 3.3 Total log-likelihood
 
@@ -280,9 +298,10 @@ by their multiplicity \( w_p \):
 
 $$\log P(D \mid T) = \sum_{p=1}^{n_\mathrm{pat}} w_p\, \ell_p^{\mathrm{site}}$$
 
-Pattern compression groups identical alignment columns so each is evaluated once.
-Site-repeat detection extends the saving to patterns that produce identical
-partials at internal nodes, allowing those intermediate results to be shared.
+Pattern compression groups identical alignment columns so that each is evaluated
+once. Kobert et al. (2017) show that partials can also be shared among sites
+whose characters agree on the taxa below a node, even when the whole columns
+differ. Hifuku does not use this.
 
 !!! info "Sources"
     - Felsenstein, J. (1981). *Journal of Molecular Evolution*, **17**(6), 368-376.
@@ -300,9 +319,9 @@ The transition probability \( P(t) \) in the pruning recurrence comes from a
 substitution model: the stochastic process by which characters change along a
 branch. Hifuku uses time-reversible models, for which the probability flux from
 state \( i \) to state \( j \) in the stationary distribution equals the reverse
-flux. Reversibility is well-supported empirically and it yields the Pulley
-Principle: the likelihood does not depend on where the root is placed on an
-unrooted tree.
+flux. Reversibility is the usual assumption of likelihood methods, and it yields
+the Pulley Principle (Felsenstein 1981): the likelihood does not depend on where
+the root is placed on an unrooted tree.
 
 ### 4.1 The reversible rate matrix
 
@@ -337,7 +356,7 @@ step; the rest of the computation is unchanged.
 !!! info "Sources"
     - Tavaré, S. (1986). Some probabilistic and statistical problems in the analysis of DNA sequences. *Lectures on Mathematics in the Life Sciences*, **17**, 57-86. Matrix exponential Eq. (2.7); reversibility Eqs. (2.11)-(2.13).
     - [:material-bookshelf: WorldCat](https://www.worldcat.org/search?q=lectures+mathematics+life+sciences+tavare+1986)
-    - Felsenstein, J. (1981). *Journal of Molecular Evolution*, **17**(6), 368-376. Eqs. (6)-(7) (JC69 closed form).
+    - Felsenstein, J. (1981). *Journal of Molecular Evolution*, **17**(6), 368-376. Eq. (7), the closed-form transition probability of the F81 model, which reduces to JC69 when the base frequencies are equal; Appendix (the Pulley Principle).
     - [:material-lock: DOI](https://doi.org/10.1007/BF01734359)
     - [:material-note-text-outline: Tavaré 1986](literature/tavare1986.md) · [:material-note-text-outline: JTT](literature/jones1992.md) · [:material-note-text-outline: WAG](literature/whelan2001.md) · [:material-note-text-outline: LG](literature/le2008.md)
     - [:material-code-tags: `EigenDecomp`][hifuku.substitution.EigenDecomp] · [:material-code-tags: `gtr`][hifuku.substitution.gtr] · [:material-code-tags: `jc69`][hifuku.substitution.jc69]
@@ -354,8 +373,10 @@ topological difference under one weight. Two trees are compared on the
 $$d^2 = (1 - w)\left(1 - \frac{B}{\sqrt{A\,C}}\right)
       + w\,\frac{\mathrm{RF}}{2m - 6}$$
 
-The length term comes from the **clade branch score** (CBS) of Kuhner and
-Felsenstein (1994). Trees are unrooted, so a branch is a split of the taxa. Each
+The length term derives from the branch score of Kuhner and Felsenstein (1994),
+the sum over splits of the squared differences of the lengths of each split.
+Hifuku's normalized form is called the clade branch score (CBS) in the code.
+Trees are unrooted, so a branch is a split of the taxa. Each
 tree is a vector of split lengths over the splits that appear in either tree,
 restricted to the shared taxa, with an absent split counting as zero length.
 \( A \) and \( C \) are the squared lengths of the two vectors and \( B \) is
@@ -426,10 +447,16 @@ the plane by the law of cosines (classical multidimensional scaling for three
 points), placing the anchors at \( P_1, P_2, P_3 \) with
 \( |P_i - P_j| = d_{ij} \). The embedding exists only when the three distances
 satisfy the triangle inequality, which for three points is the Schoenberg
-condition for Euclidean embeddability. The plane is a *local* Euclidean chart of
-tree space, which is globally non-Euclidean; the chart is faithful where the
-sampled region is approximately flat, and the out-of-plane residual of Section 7
-measures the departure.
+condition for Euclidean embeddability. On one taxon set the metric is a squared
+Euclidean distance (Section 5): every tree is a point in a real vector space, and
+\( d \) is the distance between points. The three anchors span a plane in that
+space, and the chart is the orthogonal projection onto it. A tree's position on
+the chart is the foot of its perpendicular to the plane, and its out-of-plane
+residual (Section 7) is the length of that perpendicular. The projection keeps
+the anchors exactly and drops only the components orthogonal to the plane. A
+gene tree whose taxa differ from an anchor's is compared on the taxa the two
+share, and pairwise restriction does not keep the distances Euclidean
+(Section 5); for such trees the projection is approximate.
 
 ### 6.2 Triangle quality
 
@@ -437,9 +464,11 @@ The chart is trustworthy only when the anchors are well-spread. The **triangle
 quality** \( Q = \lambda_\mathrm{min}/\lambda_\mathrm{max} \) is the ratio of the
 eigenvalues of the anchor-position covariance: \( Q = 1 \) at an equilateral
 triangle, \( Q \to 0 \) as the anchors become collinear. \( Q \) is the a-priori
-proxy for geometric dilution of precision (GDOP): trilateration is most accurate
-when the query sees the three anchors about 120 degrees apart, which happens near
-the centroid of an equilateral triangle. Anchor sets below a quality floor are
+proxy for geometric dilution of precision (GDOP), the factor by which the
+geometry of the anchors amplifies an error in the measured distances. GDOP is
+lowest near the centroid of an equilateral triangle, where the anchors are seen
+about 120 degrees apart (shown numerically in
+`docs/theory/algebra/parkinson1996gdop-dilution.py`). Anchor sets below a quality floor are
 rejected, because a near-collinear triangle gives the second axis too little
 information to carry.
 
@@ -475,17 +504,16 @@ maximum-likelihood tree can lie anywhere on the chart.
 
 ## 7. The out-of-plane residual
 
-Because the plane is a local chart of a non-Euclidean space, three distances that
-came from a real tree need not be exactly co-planar. After solving for the
-in-plane position \( X \), the common residual
-\( c = |X - P_1|^2 - s_1^2 \) satisfies \( c = -z^2 \), where \( z \ge 0 \) is the
-distance of the tree from the anchor plane:
+Three distances fix a tree's position on the chart and its distance from the
+plane, not which side of the plane it lies on. After solving for the in-plane
+position \( X \), the common residual \( c = |X - P_1|^2 - s_1^2 \) satisfies
+\( c = -z^2 \), where \( z \ge 0 \) is the distance of the tree from the anchor
+plane:
 
 $$z = \sqrt{\max(0,\, -c)}$$
 
-When the three distances are planar-consistent, \( z \approx 0 \). When the query
-lies off the plane, \( z > 0 \), and the flat chart is a lossy picture of that
-tree's neighborhood. The residual is stored for every placed tree and is used
+When \( z > 0 \) the tree lies off the anchor plane, and the chart shows only its
+projection. The residual is stored for every placed tree and is used
 offline only. No decision inside the survey loop reads it: it is a measure-only
 diagnostic, and the chart geometry never gates on it.
 
@@ -523,19 +551,22 @@ a well-formed chart it does not anchor.
 The archive holds one elite per niche: its log-likelihood, its chart coordinate,
 and its out-of-plane residual. Two renderings turn the archive into a map.
 
-**Elevation.** The elevation of a chart cell is a high quantile of the
-log-likelihood over the samples that fell in it, rather than the mean. A high
-quantile reports the best tree found near that chart point, which is the quantity
-a survey of a likelihood landscape is meant to show. The value comes from the
-likelihood alone, so the drawn elevation does not depend on any survey parameter.
+**Elevation.** The elevation of a niche is the log-likelihood of its elite, the
+best tree the survey found there.
 
 **Interpolated surface.** For a smooth surface the scattered elite
 log-likelihoods are interpolated onto a regular grid by Shepard's inverse-distance
 weighting with compact support. Each grid point is a weighted average of the
-elites within a support radius, the weight falling with distance, and the grid is
-masked beyond the radius where no elite constrains it. The result is a plain
-gridded field that drops into a contour, mesh, or surface plot. Hifuku computes
-the field; the caller draws it.
+elites within a support radius \( r \). The weight is Shepard's \( s(d) \), which
+falls from \( 1/d \) near the point to zero at \( r \), squared as in his
+\( f_2 \). By default \( r \) is set by \( \pi r^2 = 7A/N \), with \( A \) the
+area of the grid and \( N \) the number of elites, so that about seven elites fall
+within it on average. This is Shepard's initial radius; Shepard also adjusts the
+radius at each point to hold between four and ten data points, which Hifuku does
+not. An optional factor \( e^{-z/z_s} \) down-weights elites far from the chart
+plane. The grid is masked where no elite lies within \( r \). The result is a
+plain gridded field that drops into a contour, mesh, or surface plot. Hifuku
+computes the field; the caller draws it.
 
 !!! info "Sources"
     - Shepard, D. (1968). A two-dimensional interpolation function for irregularly-spaced data. *Proc. 23rd ACM National Conference*, 517-524.
@@ -548,27 +579,50 @@ the field; the caller draws it.
 
 ## 9. One frame for many genes
 
-Every alignment shares a single taxon table. Coordinates are indexed in this
-global namespace and masked for taxa absent from a given tree, so the patristic
-and branch-score comparisons are well-defined even when gene trees differ in
-taxon coverage, and maps from different genes are directly comparable once
-produced from the same table.
+Every alignment shares a single taxon table, so a leaf has the same index in
+every tree, and two trees with different taxon coverage are compared on the taxa
+they share (Section 5).
 
-The neighbor-joining anchors and the chart they fix are shared across genes, so
-each per-gene survey lands in one common frame. The metric is normalized per pair
-of trees, so every chart built with one topology weight shares one metric, and
-distances mean the same thing across the whole map. A completed survey is written to a self-contained HDF5
-file, with every niche's elite stored as a newick tree so that any elite is a
-real tree offline, and reloaded into one archive per gene on the shared chart.
+A **framework** is the coordinate system a study runs inside: the taxon table,
+each alignment with its neighbor-joining tree, and one or more charts with their
+anchors and geometry. Two surveys built on one framework place their trees in one
+coordinate system, and the framework's digest makes that claim checkable.
+
+The charts of a framework are chosen from the pool of neighbor-joining trees.
+Chart selection measures every anchor triple the pool admits. It then chooses a
+set of triangles that covers every anchor, taking at each step the triangle that
+lowers most the weighted stress of a two-dimensional scaling of the anchors
+(de Leeuw and Mair 2009), in which a pair of anchors that no chosen triangle
+covers carries weight zero. It adds further triangles while each removes more
+than a set fraction of that stress. Each gene is then assigned to the chosen
+chart it sits flattest on, by the residual and anisotropy of Section 7. Genes on
+one chart share one coordinate system and can be read on one map.
+
+Genes on different charts are shown together by ordination of their elite trees.
+On one taxon set each tree is written as a point whose Euclidean distance to
+another point is the tree distance (Section 5), so a cloud of elites from many
+charts can be embedded in a plane without passing through any chart. Classical
+scaling (Gower 1966) keeps the distances as far as a plane allows, and t-SNE keeps
+the neighborhoods. A cloud of elites occupies more than two dimensions, so no
+plane keeps both. Three measures state what a given plane kept: the intrinsic
+dimension of the cloud by the two-nearest-neighbor estimator of Facco et al.
+(2017), and the trustworthiness and continuity of the embedding (Venna and Kaski
+2001).
+
+A completed survey is written to a self-contained HDF5 file that records the
+framework and its digest. Every niche's elite is stored as a Newick tree, so any
+elite is a real tree offline, and the file reloads into one archive per gene on
+its chart.
 
 !!! info "Sources"
-    - Billera, L. J., Holmes, S. P., & Vogtmann, K. (2001). Geometry of the space of phylogenetic trees. *Advances in Applied Mathematics*, **27**(4), 733-767. (tree-space geometry underlying the metric)
-    - [:material-lock: DOI](https://doi.org/10.1006/aama.2001.0759)
+    - Gower, J. C. (1966). *Biometrika*, **53**(3-4), 325-338. Section 3 (classical scaling).
+    - [:material-lock: DOI](https://doi.org/10.1093/biomet/53.3-4.325)
     - Venna, J., & Kaski, S. (2001). Neighborhood preservation in nonlinear projection methods: An experimental study. *ICANN 2001*, LNCS **2130**, 485-491. (trustworthiness and continuity of a projection)
     - [:material-lock: DOI](https://doi.org/10.1007/3-540-44668-0_68)
     - Facco, E., d'Errico, M., Rodriguez, A., & Laio, A. (2017). Estimating the intrinsic dimension of datasets by a minimal neighborhood information. *Scientific Reports*, **7**, 12140. (how many dimensions a cloud of trees occupies)
     - [:material-lock: DOI](https://doi.org/10.1038/s41598-017-11873-y)
     - de Leeuw, J., & Mair, P. (2009). Multidimensional scaling using majorization: SMACOF in R. *Journal of Statistical Software*, **31**(3), 1-30. (weighted stress, used to score a candidate set of anchor charts)
     - [:material-lock: DOI](https://doi.org/10.18637/jss.v031.i03)
-    - [:material-note-text-outline: Billera et al. 2001](literature/billera2001.md) · [:material-note-text-outline: Venna & Kaski 2001](literature/venna2001neighborhood.md) · [:material-note-text-outline: Facco et al. 2017](literature/facco2017twonn.md) · [:material-note-text-outline: de Leeuw & Mair 2009](literature/deleeuw2009smacof.md)
-    - [:material-code-tags: `TaxonTable`][hifuku.taxa.TaxonTable] · [:material-code-tags: `Survey.save`][hifuku.survey_io.Survey.save] · [:material-code-tags: `Survey.load`][hifuku.survey_io.Survey.load]
+    - [:material-note-text-outline: Gower 1966](literature/gower1966pcoa.md) · [:material-note-text-outline: Venna & Kaski 2001](literature/venna2001neighborhood.md) · [:material-note-text-outline: Facco et al. 2017](literature/facco2017twonn.md) · [:material-note-text-outline: de Leeuw & Mair 2009](literature/deleeuw2009smacof.md)
+    - Classical scaling, the trustworthiness scaling, the two-nearest-neighbor estimator and the majorization step are verified in `docs/theory/algebra/gower1966pcoa-classical-mds.py`, `venna2001neighborhood-trustworthiness.py`, `facco2017twonn-dimension.py` and `deleeuw2009smacof-majorization.py`.
+    - [:material-code-tags: `TaxonTable`][hifuku.taxa.TaxonTable] · [:material-code-tags: `chart_table`][hifuku.charts.chart_table] · [:material-code-tags: `assign_genes`][hifuku.charts.assign_genes] · [:material-code-tags: `ordinate`][hifuku.ordination.ordinate] · [:material-code-tags: `faithfulness`][hifuku.ordination.faithfulness] · [:material-code-tags: `intrinsic_dimension`][hifuku.ordination.intrinsic_dimension] · [:material-code-tags: `Survey.save`][hifuku.survey_io.Survey.save] · [:material-code-tags: `Survey.load`][hifuku.survey_io.Survey.load]
