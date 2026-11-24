@@ -14,8 +14,9 @@ is divided by its per-pattern maximum over states; the log of that maximum
 is accumulated in a float64 per-pattern log-scale vector.  At the root,
 site_logL = log(π · partial_root) + log_scale.
 
-Ref: felsenstein1981pruning (peeling recursion).
-Ref: ayres2019beagle3 (rescaling strategy; 4-bit tip-partial encoding).
+Ref: felsenstein1981pruning (peeling recursion).  The rescaling identity is
+verified in docs/theory/algebra/felsenstein1981-per-node-rescaling.py.
+Ref: ayres2019beagle3 (4-bit tip-partial encoding).
 Ref: fourment2025torchtree (rescaled pruning design).
 """
 
@@ -135,7 +136,8 @@ def pattern_log_likelihoods(
     Notes
     -----
     - Ref: felsenstein1981pruning (peeling recursion).
-    - Ref: ayres2019beagle3 (rescaling, 4-bit tip partials).
+    - Ref: ayres2019beagle3 (4-bit tip partials).
+    - Rescaling identity: docs/theory/algebra/felsenstein1981-per-node-rescaling.py.
     - Ref: fourment2025torchtree (rescaled pruning recursion).
     """
     if alignment.seq_type == "DNA":
@@ -196,8 +198,9 @@ def pattern_log_likelihoods(
 
         pk = contrib_l * contrib_r  # element-wise product (4, n_patterns)
 
-        # Per-pattern rescaling: divide by max state value per pattern.
-        # Ref: ayres2019beagle3 (rescalePartials strategy).
+        # Per-pattern rescaling: divide by max state value per pattern.  The
+        # log of each factor is added back at the root; see
+        # docs/theory/algebra/felsenstein1981-per-node-rescaling.py.
         scale = pk.max(axis=0)  # (n_patterns,)
         nonzero = scale > _RESCALE_THRESHOLD
         if nonzero.any():

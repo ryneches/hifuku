@@ -15,8 +15,9 @@ Stateless path
 calls and tests.  Hot-loop GPU sampling keeps all state GPU-resident across K
 steps in the survey walk kernel (gpu_walk.py).
 
-Ref: felsenstein1981pruning (peeling recursion).
-Ref: ayres2019beagle3 (rescaling; 4-bit tip encoding).
+Ref: felsenstein1981pruning (peeling recursion).  The rescaling identity is
+verified in docs/theory/algebra/felsenstein1981-per-node-rescaling.py.
+Ref: ayres2019beagle3 (4-bit tip encoding).
 Ref: quarimo (numba.cuda kernel patterns).
 """
 

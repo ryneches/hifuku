@@ -36,10 +36,11 @@ FLOAT_TYPES: tuple = ("float32", "float64")
 # independently.
 # Ref: higham2002accuracy (Theorem 2.2).
 UNIT_ROUNDOFF: dict = {"float32": 2.0 ** -24, "float64": 2.0 ** -53}
-# Neumaier's compensated sum, which Python uses for floats, keeps each term within
+# The compensated sum Python uses for floats, which accumulates its corrections
+# separately (the variant of Kielbasinski and of Neumaier), keeps each term within
 # this many unit roundoffs of its exact value, provided that n^2 u is at most the
 # limit.
-# Ref: higham2002accuracy (4.10).
+# Ref: higham2002accuracy (section 4.3, p. 85, eq. 4.10).
 _COMPENSATED_SUM_TERM: float = 2.1
 _COMPENSATED_SUM_LIMIT: float = 0.1
 
