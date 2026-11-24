@@ -29,12 +29,17 @@ omitted):
 
 Hifuku's `levy_jump_move` relocates a tree by a heavy-tailed jump. Its length
 is drawn from the Lévy flight-length distribution
-\( P(l) \sim l^{-\mu} \) of Viswanathan et al. (1999), who show that a searcher
-looking for sparse targets whose locations are unknown maximizes its search
-efficiency near \( \mu = 2 \). Hifuku uses \( \mu = 2 \) and applies
+\( P(l) \sim l^{-\mu} \) of Viswanathan et al. (1999), who show that, when
+targets are sparse and can be revisited, a searcher maximizes its search
+efficiency at \( \mu = 2 \). The move uses \( \mu = 2 \) and applies
 \( \mathrm{round}(l) \) subtree-prune-and-regraft moves for a drawn length
-\( l \). Heavy tails give many short relocations and a few long ones, which
-covers a neighborhood thoroughly while still reaching distant regions.
+\( l \), capped at `INTEREST_LEVY_MAX_MOVES`. Heavy tails give many short
+relocations and a few long ones.
+
+The move is not in the survey's move mix. The archive varies a tree by SPR,
+nearest-neighbor interchange, branch slide and branch scale only, and
+`levy_jump_move` is exercised by its tests alone. This review and the sampler
+derivation below document the move as it exists in the code.
 
 ## Reasoning step: the flight-length sampler
 

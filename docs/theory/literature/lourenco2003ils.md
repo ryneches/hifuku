@@ -44,21 +44,21 @@ cycles, and adding memory of past optima can help further.
 
 ## Relevance to Hifuku
 
-Iterated local search is the template behind Hifuku's variation operators.
-Hifuku's per-niche behavior has the ILS shape: it perturbs an elite with a tree
-move and keeps the result when it improves the niche, which is a perturbation
-followed by an accept-if-better step in the space of good trees. The move mix
-follows the ILS perturbation-strength principle directly: small branch moves
-(slide, scale) refine within a local optimum, larger topology moves (NNI, SPR)
-push into new ground, and the Lévy-distributed heavy-tailed relocation
-`levy_jump_move` is a strong perturbation for escaping when local refinement
-stalls, the ILS answer to a search that has converged.
+Iterated local search is an analogy for one niche of Hifuku's archive, not a
+component of it. The survey varies an elite with one tree move and keeps the
+result when it improves the niche. This is a perturbation followed by an
+accept-if-better step. The archive varies a tree by four moves: branch slide
+and branch scale change one branch length, and nearest-neighbor interchange
+(NNI) and subtree prune and regraft (SPR) change the topology. These moves
+differ in size, as ILS perturbations do. Hifuku has no local-search step after
+the perturbation, so a varied tree is not relaxed to a local optimum before
+the comparison.
 
-The difference is that ILS follows a single walk toward one optimum, whereas
-Hifuku keeps a diverse archive and maps the whole landscape (illumination, not
-optimization). ILS names the ancestry of Hifuku's moves rather than the engine
-itself: the survey places elites by a keep-if-better rule across many niches, not
-along one iterated-local-search trajectory. See also
+The larger difference is that ILS follows a single walk toward one optimum,
+whereas Hifuku keeps a diverse archive and maps the whole landscape
+(illumination, not optimization). The survey places elites by a keep-if-better
+rule across many niches, not along one iterated-local-search trajectory. The
+code also contains a heavy-tailed relocation, `levy_jump_move`, which would
+play the part of a strong ILS perturbation. The archive does not use it. See also
 [Basin Hopping (Wales & Doye 1997)](wales1997basinhopping.md) and
-[Lévy Flights (Viswanathan et al. 1999)](viswanathan1999levy.md) for the
-neighboring moves in the same family.
+[Lévy Flights (Viswanathan et al. 1999)](viswanathan1999levy.md).
