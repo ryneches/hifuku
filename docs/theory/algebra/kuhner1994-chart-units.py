@@ -33,7 +33,7 @@ The result:
 No measured number enters.  The anchor distances d12, d13, d23 are free
 symbols, and the results hold for every anchor triangle.
 
-Ref: kuhner1994branch (clade branch score), robinson1981rf (bipartition
+Ref: kuhner1994branch (branch score), robinson1981rf (bipartition
 distance).  The embedding and the barycentric solve are
 anchor_triangle.embed_anchor_triangle and anchor_triangle.barycentric; the
 forward and inverse maps and the residual z are checked in barycentric_cartesian.py.
@@ -68,16 +68,12 @@ _check("|P1-P2|^2 == d12^2", (P2 - P1).dot(P2 - P1) - d12 ** 2)
 _check("|P1-P3|^2 == d13^2", (P3 - P1).dot(P3 - P1) - d13 ** 2)
 _check("|P2-P3|^2 == d23^2", (P3 - P2).dot(P3 - P2) - d23 ** 2)
 
-# The chart is the Euclidean plane itself, so its metric tensor is the identity:
-# ds^2 = dx^2 + dy^2.  One Cartesian unit therefore equals one unit of d.  (In
-# the plane only: an off-plane query keeps a residual z, and its in-plane
-# distance to anchor i is sqrt(s_i^2 - z^2), not s_i.)
-xq, yq = sp.symbols("x y", real=True)
-X = sp.Matrix([xq, yq])
-g_cart = X.jacobian([xq, yq]).T * X.jacobian([xq, yq])
-_check("Cartesian metric is the identity (g_xx-1)", g_cart[0, 0] - 1)
-_check("Cartesian metric is the identity (g_yy-1)", g_cart[1, 1] - 1)
-_check("Cartesian metric is the identity (g_xy)", g_cart[0, 1])
+# The Cartesian coordinates are the plane's own orthonormal coordinates, so by
+# definition its metric tensor is the identity, ds^2 = dx^2 + dy^2; there is
+# nothing further to check.  What the three checks above establish is that
+# the embedding puts the anchors at their tree distances, so one Cartesian unit
+# is one unit of d.  (In the plane only: an off-plane query keeps a residual z,
+# and its in-plane distance to anchor i is sqrt(s_i^2 - z^2), not s_i.)
 
 # ---------------------------------------------------------------------------
 # 2. Barycentric chart: dimensionless weights; metric = Gram of the anchor edges

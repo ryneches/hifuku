@@ -46,9 +46,9 @@ Every quantity here is symbolic.  The altitude h, the distance d of a gene from
 an anchor and the shared taxon count m are properties of a chart and a gene;
 code and documentation supply them and apply these relationships.
 
-Ref: kuhner1994branch (clade branch score over one bipartition index).
+Ref: kuhner1994branch (branch score over one bipartition index).
 Ref: robinson1981rf (the symmetric-difference count and its maximum 2(m - 3)).
-The metric is hifuku.metric.branch_score.CBSMetric; the barycentric gradient of
+The metric is hifuku.metric.branch_score.BranchScoreMetric; the barycentric gradient of
 size 1 / h is checked in kuhner1994-robinson1981-cell-resonance.py.
 """
 import sympy as sp

@@ -30,7 +30,7 @@ when the trees share one taxon set.  Trees on different taxon sets, compared
 pair by pair on what each pair shares, are not covered: that case is
 kuhner1994-robinson1981-leaf-set-restriction.py, result 3.
 
-Ref: kuhner1994branch (clade branch score over one bipartition index).
+Ref: kuhner1994branch (branch score over one bipartition index).
 Ref: robinson1981rf (bipartition distance and its maximum).
 Ref: gower1966pcoa (Euclidean embedding and positive semi-definiteness).
 """

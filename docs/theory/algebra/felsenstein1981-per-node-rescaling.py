@@ -1,6 +1,6 @@
 """Verify that per-node rescaling leaves the site log-likelihood unchanged.
 
-Felsenstein's pruning recursion (felsenstein1981, Eq. 4) gives the partial
+Felsenstein's pruning recursion (felsenstein1981pruning, Eq. 4) gives the partial
 likelihood of node k from its two children i and j,
 
     L_k(x) = [ sum_y P_xy(v_i) L_i(y) ] [ sum_y P_xy(v_j) L_j(y) ],
@@ -31,7 +31,7 @@ No measured number enters.  The transition probabilities, tip partials,
 frequencies and factors are free symbols.  The tree is (((a, b) k1, c) k2, d)
 with two states, which is enough to show a factor passing through two levels.
 
-Ref: felsenstein1981 (Eq. 4, the pruning recursion; Eq. 5, the root sum).
+Ref: felsenstein1981pruning (Eq. 4, the pruning recursion; Eq. 5, the root sum).
 Implemented in pruning.log_likelihood and gpu_pruning.log_likelihood_gpu.
 """
 import sympy as sp

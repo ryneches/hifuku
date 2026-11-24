@@ -8,7 +8,7 @@ Naming: `<bibtex-key>[-<bibtex-key>...]-<concept>.py`. The keys identify the sou
 paper or papers in `references/refs.bib`; the concept is a short label. For example,
 `shepard1968-weight.py` verifies the compact-support interpolation weight from
 Shepard 1968, and `kuhner1994-robinson1981-shared-taxa-metric.py` verifies the
-tree metric that combines the clade branch score with the Robinson-Foulds count
+tree metric that combines a normalized branch score with the Robinson-Foulds count
 over the taxa two trees share.
 
 Each script runs directly with Python and either asserts its results or prints the exact

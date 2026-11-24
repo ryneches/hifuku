@@ -46,9 +46,9 @@ as a free symbol, and step 10 lists the ones the theory does not determine.
 Scripts and notebooks that apply this result compare it against data, using
 these relationships to interpret what they see.
 
-Ref: kuhner1994 (clade branch score, Eq. 1).
+Ref: kuhner1994branch (branch score, Eq. 1).
 Ref: robinson1981rf (the symmetric-difference count and its maximum 2(m - 3)).
-The metric is hifuku.metric.branch_score.CBSMetric; the barycentric solve is
+The metric is hifuku.metric.branch_score.BranchScoreMetric; the barycentric solve is
 anchor_triangle.barycentric, whose units are derived in kuhner1994-chart-units.py.
 """
 import itertools

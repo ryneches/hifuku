@@ -1,7 +1,7 @@
 """Verify the barycentric <-> Cartesian conversions and the out-of-plane residual.
 
 The chart carries two coordinate systems for a point relative to three anchors
-P1, P2, P3 in the Euclidean CBS plane:
+P1, P2, P3 in the Euclidean chart plane:
 
     barycentric (lambda1, lambda2), with lambda3 = 1 - lambda1 - lambda2
     Cartesian   (x, y) = lambda1 P1 + lambda2 P2 + lambda3 P3
@@ -11,7 +11,7 @@ This script confirms, with SymPy:
 1. The forward map sends the barycentric corners to the anchors:
    (1,0) -> P1, (0,1) -> P2, (0,0) -> P3.
 2. cartesian_to_barycentric is the exact inverse of barycentric_to_cartesian.
-3. The out-of-plane residual z, solved by trilateration from the three CBS
+3. The out-of-plane residual z, solved by trilateration from the three tree
    distances, recovers the true perpendicular distance of a query from the
    anchor plane.
 
@@ -44,7 +44,7 @@ assert sp.simplify(rec[0] - lam1) == 0
 assert sp.simplify(rec[1] - lam2) == 0
 print("2. cartesian_to_barycentric o barycentric_to_cartesian = identity  OK")
 
-# --- 3. Out-of-plane residual from CBS distances ----------------------------
+# --- 3. Out-of-plane residual from tree distances ---------------------------
 # A query at in-plane position (xx, xy) lifted a perpendicular distance h off the
 # plane has squared distance s_i^2 = |X - Pi|^2 + h^2 to each anchor.  The
 # trilateration cancels |X|^2 to a 2x2 linear system, solves for X, and reads

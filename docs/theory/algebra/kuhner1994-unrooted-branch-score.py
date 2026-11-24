@@ -23,7 +23,7 @@ The branch score over the merged split-length vectors is the L2 distance:
 
 No measured number enters.  Every length and hash value is a free symbol.
 
-Ref: kuhner1994 (branch score), robinson1981 (bipartition topology),
+Ref: kuhner1994branch (branch score), robinson1981rf (bipartition topology),
 clarke2003incremental (the additive multiset hash).  The key is
 tree_io.complement_value and tree_io.combine_leaf_values; the merge is in
 metric/splits.py and metric/branch_score.py.

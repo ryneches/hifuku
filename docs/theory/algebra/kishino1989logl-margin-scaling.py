@@ -40,12 +40,20 @@ n = sp.symbols("n", positive=True, integer=True)
 s2 = sp.symbols("sigma^2", positive=True)          # per-site variance of d_k
 
 # Kishino and Hasegawa treat homologous sites as independent units of sampling,
-# so the total difference is a sum of n such terms.
-var_total = n * s2
+# so the total difference is a sum of n such terms.  The variance of a sum is
+# the sum of every pairwise covariance.  Independence makes the covariance of
+# two different sites zero, and each site has variance sigma^2, so
+# Cov(d_i, d_j) = sigma^2 * delta_ij.
+i, j = sp.symbols("i j", integer=True, positive=True)
+var_total = sp.Sum(sp.Sum(s2 * sp.KroneckerDelta(i, j), (j, 1, n)),
+                   (i, 1, n)).doit()
+# The inner sum keeps the condition i <= n, which the outer range 1..n makes
+# true for every term, so the true branch is taken.
+var_total = var_total.replace(sp.Piecewise, lambda *pieces: pieces[0][0]).doit()
+assert sp.simplify(var_total - n * s2) == 0
 se_total = sp.sqrt(var_total)
-
 assert sp.simplify(se_total - sp.sqrt(n) * sp.sqrt(s2)) == 0
-print("1. SE[sum of n per-site terms] = sqrt(n) * s                    ok")
+print("1. Var[sum of n independent terms] = n s^2, so SE = sqrt(n) s   ok")
 
 # A margin proportional to the standard error is therefore proportional to
 # sqrt(n).  A margin proportional to n would grow faster than the quantity it

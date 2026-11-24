@@ -82,11 +82,14 @@ print("\n2. P(two or more of a quartet's six pairs are capped)")
 p_two_or_more = 1 - (1 - f) ** 6 - 6 * f * (1 - f) ** 5
 print(f"  P(f) = {sp.simplify(p_two_or_more)}")
 
-# The six pairs fall into three cases: none capped, exactly one capped, or two
-# or more.  The three probabilities sum to one.
-p_none = (1 - f) ** 6
-p_one = 6 * f * (1 - f) ** 5
-_check("the three cases are exhaustive", p_none + p_one + p_two_or_more - 1)
+# With caps spread independently, the number of capped pairs among six is
+# binomial with parameters 6 and f.  The closed form above must equal the
+# binomial probability of 2 to 6 capped pairs, summed term by term.
+k = sp.Symbol("k", integer=True)
+p_binomial = sp.Sum(sp.binomial(6, k) * f ** k * (1 - f) ** (6 - k),
+                    (k, 2, 6)).doit()
+_check("closed form == sum over k = 2..6 of the binomial terms",
+       sp.expand(p_two_or_more - p_binomial))
 
 # ---------------------------------------------------------------------------
 # 3. The capped fraction at which one quartet in ten is affected.
