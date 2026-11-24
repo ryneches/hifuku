@@ -883,7 +883,7 @@ def analysis_functions():
     def segment_table(projects):
         """One row per segment: its file, label, segment number, size and halt.
 
-        A continuation past the halt is not a segment, and has no row.
+        A run past the stop is not a segment, and has no row.
         """
         return (pl.concat([
                     _project.index()
@@ -907,6 +907,11 @@ def analysis_functions():
     #: variations at the halt.
     _CONTINUATION = re.compile(r"(?:.+__)?m(\d+)-s(\d+)-C(\d+)$")
 
+    #: A post-stop segment reads <gene>__m<mix>-s<seed>-P<k>.  A survey runs a
+    #: fixed number of them after it halts or reaches its cap, each with the halt
+    #: off and each restarting from the one before.
+    _POST = re.compile(r"(?:.+__)?m(\d+)-s(\d+)-P(\d+)$")
+
 
     def segment_runs(project):
         """The segments of a survey's project file, in order of their numbers."""
@@ -914,10 +919,23 @@ def analysis_functions():
                       key=lambda _r: int(_LABEL.match(_r.label).group(3)))
 
 
+    def continuation_runs(project):
+        """The runs of a survey past its stop, in order.
+
+        These are the post-stop segments, ordered by number, or the one
+        continuation run.  The list is empty for a survey that has neither.
+        """
+        _post = sorted((_r for _r in project.runs if _POST.match(_r.label)),
+                       key=lambda _r: int(_POST.match(_r.label).group(3)))
+        if _post:
+            return _post
+        return [_r for _r in project.runs if _CONTINUATION.match(_r.label)]
+
+
     def continuation_run(project):
-        """The continuation of a survey past its halt, or None if it has none."""
-        return next((_r for _r in project.runs
-                     if _CONTINUATION.match(_r.label)), None)
+        """The last run of a survey past its stop, or None if it has none."""
+        _runs = continuation_runs(project)
+        return _runs[-1] if _runs else None
 
 
     def growth_exponents(record):
@@ -952,7 +970,7 @@ def analysis_functions():
         the record, and the mix, seed and segment from the label; the segment
         becomes a number, so segments sort as numbers.  Each segment's history
         carries the rows of the segment it restarted from, so the last segment
-        holds the whole curve.  A continuation past the halt is left out.  The
+        holds the whole curve.  The runs past the stop are left out.  The
         continuity of the segments is checked, not assumed: every segment must
         restart from the segment before it, and its history must begin with that
         segment's history.  Two files holding the same gene, mix and seed are
@@ -962,7 +980,8 @@ def analysis_functions():
         for _file, _project in projects.items():
             _anchors |= set(_project.framework.charts[0].anchors)
             for _run in _project.runs:
-                if _CONTINUATION.match(_run.label):
+                if (_CONTINUATION.match(_run.label)
+                        or _POST.match(_run.label)):
                     continue
                 _mix, _seed, _segment = map(int, _LABEL.match(_run.label).groups())
                 _key = (_run.surveys[0].gene, _mix, _seed)
@@ -1116,8 +1135,8 @@ def analysis_functions():
 
         One row per survey: gene, role on the chart, topological share, seed and
         the archive of its last segment.  Segments are ordered by number, not by
-        label text, in which L10 sorts before L9.  A continuation past the halt
-        is not a segment, so the archive is the one at the stop.
+        label text, in which L10 sorts before L9.  A run past the stop is not a
+        segment, so the archive is the one at the stop.
         """
         _rows = []
         for _project in projects.values():

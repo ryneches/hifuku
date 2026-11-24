@@ -59,7 +59,7 @@ def analysis_functions():
     def segment_table(projects):
         """One row per segment: its file, label, segment number, size and halt.
 
-        A continuation past the halt is not a segment, and has no row.
+        A run past the stop is not a segment, and has no row.
         """
         return (pl.concat([
                     _project.index()
@@ -83,6 +83,11 @@ def analysis_functions():
     #: variations at the halt.
     _CONTINUATION = re.compile(r"(?:.+__)?m(\d+)-s(\d+)-C(\d+)$")
 
+    #: A post-stop segment reads <gene>__m<mix>-s<seed>-P<k>.  A survey runs a
+    #: fixed number of them after it halts or reaches its cap, each with the halt
+    #: off and each restarting from the one before.
+    _POST = re.compile(r"(?:.+__)?m(\d+)-s(\d+)-P(\d+)$")
+
 
     def segment_runs(project):
         """The segments of a survey's project file, in order of their numbers."""
@@ -90,10 +95,23 @@ def analysis_functions():
                       key=lambda _r: int(_LABEL.match(_r.label).group(3)))
 
 
+    def continuation_runs(project):
+        """The runs of a survey past its stop, in order.
+
+        These are the post-stop segments, ordered by number, or the one
+        continuation run.  The list is empty for a survey that has neither.
+        """
+        _post = sorted((_r for _r in project.runs if _POST.match(_r.label)),
+                       key=lambda _r: int(_POST.match(_r.label).group(3)))
+        if _post:
+            return _post
+        return [_r for _r in project.runs if _CONTINUATION.match(_r.label)]
+
+
     def continuation_run(project):
-        """The continuation of a survey past its halt, or None if it has none."""
-        return next((_r for _r in project.runs
-                     if _CONTINUATION.match(_r.label)), None)
+        """The last run of a survey past its stop, or None if it has none."""
+        _runs = continuation_runs(project)
+        return _runs[-1] if _runs else None
 
 
     def build_curves(projects):
@@ -103,7 +121,7 @@ def analysis_functions():
         the record, and the mix, seed and segment from the label; the segment
         becomes a number, so segments sort as numbers.  Each segment's history
         carries the rows of the segment it restarted from, so the last segment
-        holds the whole curve.  A continuation past the halt is left out.  The
+        holds the whole curve.  The runs past the stop are left out.  The
         continuity of the segments is checked, not assumed: every segment must
         restart from the segment before it, and its history must begin with that
         segment's history.  Two files holding the same gene, mix and seed are
@@ -113,7 +131,8 @@ def analysis_functions():
         for _file, _project in projects.items():
             _anchors |= set(_project.framework.charts[0].anchors)
             for _run in _project.runs:
-                if _CONTINUATION.match(_run.label):
+                if (_CONTINUATION.match(_run.label)
+                        or _POST.match(_run.label)):
                     continue
                 _mix, _seed, _segment = map(int, _LABEL.match(_run.label).groups())
                 _key = (_run.surveys[0].gene, _mix, _seed)
@@ -263,8 +282,8 @@ def analysis_functions():
 
         One row per survey: gene, role on the chart, topological share, seed and
         the archive of its last segment.  Segments are ordered by number, not by
-        label text, in which L10 sorts before L9.  A continuation past the halt
-        is not a segment, so the archive is the one at the stop.
+        label text, in which L10 sorts before L9.  A run past the stop is not a
+        segment, so the archive is the one at the stop.
         """
         _rows = []
         for _project in projects.values():
@@ -523,7 +542,7 @@ def analysis_functions():
     return (
         Line2D,
         build_curves,
-        continuation_run,
+        continuation_runs,
         np,
         pl,
         plt,
@@ -545,7 +564,7 @@ def halt_data(build_curves, mo, read_surveys):
 
 @app.cell
 def ncldv_hypsometric_evolution(
-    continuation_run,
+    continuation_runs,
     mo,
     ncldv_curves,
     ncldv_projects,
@@ -567,14 +586,13 @@ def ncldv_hypsometric_evolution(
     _surveys = {}
     for _project in ncldv_projects.values():
         _segments = segment_runs(_project)
-        _continued = continuation_run(_project)
         _halt = _segments[-1].surveys[0]
         _share = round(_halt.params["p_move_spr"] + _halt.params["p_move_nni"], 3)
         _surveys[(_halt.gene, _share, _halt.seed)] = {
             "ends": [(float(_run.surveys[0].snapshot.variations),
                       np.sort([_e.logL for _e in
                                _run.surveys[0].archive.elites.values()])[::-1])
-                     for _run in _segments + ([_continued] if _continued else [])],
+                     for _run in _segments + continuation_runs(_project)],
             "halted": bool(_halt.converged)}
     _genes = (replicate_summary(ncldv_curves).select("gene", "role").unique()
               .sort("role", "gene").rows())
@@ -634,8 +652,8 @@ def ncldv_hypsometric_evolution(
     spaced about evenly in log variations. The dashed black curve is the archive
     at the survey's halt under the rate rule; the curves after it come from the
     continuation with the halt off. A panel marked "no halt" is a survey whose
-    last segment ended without a halt. Curves bunched together mean the curve
-    changes little per doubling of the run.
+    last segment ended without a halt. Where successive curves lie close
+    together, the archive changed little over that doubling of the run.
     """),
         *_figures,
     ])
@@ -645,7 +663,7 @@ def ncldv_hypsometric_evolution(
 @app.cell
 def ncldv_qd_halt(
     Line2D,
-    continuation_run,
+    continuation_runs,
     mo,
     ncldv_projects,
     np,
@@ -690,8 +708,7 @@ def ncldv_qd_halt(
     _surveys = []
     for _project in ncldv_projects.values():
         _segments = segment_runs(_project)
-        _continued = continuation_run(_project)
-        _runs = _segments + ([_continued] if _continued else [])
+        _runs = _segments + continuation_runs(_project)
         _offset, _arch = np.inf, []
         for _r in _runs:
             _l = np.array([_e.logL for _e in _r.surveys[0].archive.elites.values()])
@@ -775,12 +792,12 @@ def ncldv_qd_halt(
     _a.set_yscale("log", base=2)
     _a.yaxis.set_major_formatter(_pow2)
     _a.set_ylabel("QD-score")
-    _a.set_title("(a) The QD-score grows ever more slowly", fontsize=10)
+    _a.set_title("(a) QD-score against variations", fontsize=10)
     _b.axhline(_tau, color="0.25", lw=1.0)
     _b.text(_b.get_xlim()[1], _tau, f"  $\\tau$ = {_tau}", va="center",
             ha="left", fontsize=9, color="0.25")
     _b.set_ylabel("growth exponent $\\beta$")
-    _b.set_title("(b) A survey halts when $\\beta$ falls to $\\tau$", fontsize=10)
+    _b.set_title("(b) Growth exponent $\\beta$ against variations", fontsize=10)
 
     _model_names = list(_models)
     for _r in ncldv_qd_checks.iter_rows(named=True):
@@ -797,8 +814,8 @@ def ncldv_qd_halt(
                   ["negative\nexponential", "Clench\n(Michaelis–Menten)",
                    "logarithmic"], fontsize=9)
     _c.set_ylabel("predicted / observed QD-score\nat the last archive")
-    _c.set_title("(c) Growth models fitted up to the halt, "
-                 "checked against later data", fontsize=10)
+    _c.set_title("(c) Prediction of the last archive from fits up to "
+                 "the halt", fontsize=10)
 
     for _r in ncldv_qd_halt.iter_rows(named=True):
         _x = (_taus.index(_r["tau"])
@@ -817,7 +834,7 @@ def ncldv_qd_halt(
     _d.set_xticks(range(len(_taus)), [f"{_t}" for _t in _taus])
     _d.set_xlabel("$\\tau$")
     _d.set_ylabel("variations at the halt")
-    _d.set_title("(d) Effort to halt, against $\\tau$", fontsize=10)
+    _d.set_title("(d) Variations at the halt against $\\tau$", fontsize=10)
     for _ax in _axes.ravel():
         for _side in ("top", "right"):
             _ax.spines[_side].set_visible(False)
