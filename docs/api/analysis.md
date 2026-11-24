@@ -32,8 +32,8 @@ how a study is organized.
 and the shoreline test.
 
 The module also exports the QD-score functions of [`hifuku.halt`](halt.md),
-the coordinate functions of `hifuku.utils`, `elite_frame`, and
-`elevation_map` of `hifuku.analysis2d`, so one import serves an analysis. The
+the coordinate functions of `hifuku.utils`, and `elite_frame`, so one import
+serves an analysis. The
 functions read files and write nothing. The driver does not import this
 module.
 

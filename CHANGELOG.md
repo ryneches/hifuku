@@ -36,6 +36,18 @@ describe only what is current.
 - The theory page "Datums and shorelines" and the derivation
   `docs/theory/algebra/kishino1989logl-pattern-weighted-se.py`.
 
+### Removed
+- `hifuku.analysis2d.elevation_map`, its re-export from `hifuku.analysis`, and the
+  constant `DEFAULT_ELEVATION_QUANTILE`. The function read the field `h` of the
+  surface that the metadynamics engine wrote, and that engine is removed. No code
+  called the function.
+- The derivations `kuhner1994-pairwise-restriction-sweep.py`,
+  `strahler1952hypsometry-weighted.py` and
+  `kuhner1994-robinson1981-generalized-cbs.py`. The first did not run, and
+  `tests/test_masked_sweep.py` and `tests/test_split_core.py` check what it
+  checked. The other two described a hypsometric rule and a form of the metric
+  that the code does not compute.
+
 ## [0.25.0] - 2026-11-19
 
 ### Changed

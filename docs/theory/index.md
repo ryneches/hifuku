@@ -542,7 +542,7 @@ the field; the caller draws it.
     - [:material-lock: DOI](https://doi.org/10.1145/800186.810616)
     - [:material-note-text-outline: Shepard 1968](literature/shepard1968.md)
     - The Shepard weight is verified in `docs/theory/algebra/shepard1968-weight.py`.
-    - [:material-code-tags: `elevation_map`][hifuku.analysis2d.elevation_map] · [:material-code-tags: `EliteArchive.surface`][hifuku.archive.EliteArchive]
+    - [:material-code-tags: `EliteArchive.surface`][hifuku.archive.EliteArchive]
 
 ---
 

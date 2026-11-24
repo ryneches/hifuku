@@ -1,13 +1,10 @@
 """
 analysis2d.py - Offline analysis for 2D chart results.
 
-The map elevation comes from the measured log-likelihood.  elevation_map renders
-it, and z_fidelity_map flags projection aliasing.  See docs/naming.md for the
+z_fidelity_map flags projection aliasing.  See docs/naming.md for the
 vocabulary.
 
 Map
-    elevation_map(result, ...)
-        Map elevation from a per-cell quantile of the measured log-likelihood.
     z_fidelity_map(result, ...)
         Per-cell aliasing indicator from the variance of the residual z.
 
@@ -22,12 +19,9 @@ from __future__ import annotations
 
 import numpy as np
 
-from hifuku.constants import (
-    DEFAULT_ELEVATION_QUANTILE, DEFAULT_MOVIE_N_GRID, _ALIASING_VAR_EPS,
-)
+from hifuku.constants import DEFAULT_MOVIE_N_GRID, _ALIASING_VAR_EPS
 
 __all__ = [
-    "elevation_map",
     "z_fidelity_map",
     "grid_extent",
 ]
@@ -100,81 +94,6 @@ def _data_bounds(
     return lam1_min, lam1_max, lam2_min, lam2_max
 
 
-def elevation_map(
-    surface,
-    n_grid: int = DEFAULT_MOVIE_N_GRID,
-    quantile: float = DEFAULT_ELEVATION_QUANTILE,
-    datum=None,
-    threshold=None,
-    extent=None,
-) -> np.ma.MaskedArray:
-    """
-    Render map elevation from the measured per-sample log-likelihood.
-
-    The elevation of a cell is a high quantile of the log-likelihood over the
-    samples in that cell.  The value comes from the alignment likelihood, not
-    from the bias, so it does not depend on delta_T.
-
-    Parameters
-    ----------
-    surface : chart result
-        A completed survey result (duck-typed).  The function reads only ``lambda1``, ``lambda2``,
-        ``logL``, and ``h``.
-    n_grid : int
-        Grid resolution along each axis.
-    quantile : float
-        Per-cell log-likelihood quantile in (0, 1].  A value of 1.0 gives the
-        strict per-cell maximum.
-    datum : float or None
-        An offset.  The function subtracts it from every elevation.  Pass
-        ``surface.logL.max()`` to reference the elevation to the per-gene
-        maximum.
-    threshold : float or None
-        The function masks a cell whose elevation is below this value.
-    extent : tuple or None
-        The bounds ``(lam1_min, lam1_max, lam2_min, lam2_max)`` for the grid.
-        When None, the bounds come from the sample positions with a margin of
-        ``surface.h``.
-
-    Returns
-    -------
-    np.ma.MaskedArray, shape (n_grid, n_grid), float64
-        Elevation at each cell.  Element ``[i, j]`` is lambda1 bin ``i`` and
-        lambda2 bin ``j``.  The function masks a cell that has no samples.
-    """
-    from scipy.stats import binned_statistic_2d
-
-    lam1 = np.asarray(surface.lambda1, dtype=np.float64)
-    lam2 = np.asarray(surface.lambda2, dtype=np.float64)
-    logL = np.asarray(surface.logL, dtype=np.float64)
-
-    if extent is None:
-        h = float(surface.h)
-        pos = np.stack([lam1, lam2], axis=1)
-        lam1_min, lam1_max, lam2_min, lam2_max = _data_bounds(pos, margin=h)
-    else:
-        lam1_min, lam1_max, lam2_min, lam2_max = extent
-
-    edges1 = np.linspace(lam1_min, lam1_max, n_grid + 1)
-    edges2 = np.linspace(lam2_min, lam2_max, n_grid + 1)
-
-    def _cell_quantile(v):
-        return np.quantile(v, quantile) if v.size else np.nan
-
-    stat, _, _, _ = binned_statistic_2d(
-        lam1, lam2, logL, statistic=_cell_quantile, bins=[edges1, edges2]
-    )
-    elev = stat.astype(np.float64)
-    if datum is not None:
-        elev = elev - float(datum)
-
-    mask = np.isnan(elev)
-    if threshold is not None:
-        mask = mask | (elev < float(threshold))
-
-    return np.ma.array(elev, mask=mask)
-
-
 def z_fidelity_map(
     surface,
     n_grid: int = DEFAULT_MOVIE_N_GRID,
@@ -201,7 +120,7 @@ def z_fidelity_map(
     extent : tuple or None
         The bounds ``(lam1_min, lam1_max, lam2_min, lam2_max)`` for the grid.
         When None, the bounds come from the sample positions with a margin of
-        ``surface.h``.  Pass the same value as ``elevation_map`` to align the two.
+        ``surface.h``.
     min_samples : int
         The function masks a cell with fewer than this many samples.
 

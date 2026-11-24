@@ -380,9 +380,8 @@ ANCHOR_Q_MIN: float = 0.05
 SATURATED_PAIR_WARN_FRAC: float = 0.0926
 
 # ---- Offline chart analysis ----
-# Grid resolution for rendered maps and the elevation quantile per cell.
+# Grid resolution for rendered maps.
 DEFAULT_MOVIE_N_GRID: int = 64
-DEFAULT_ELEVATION_QUANTILE: float = 0.9
 
 # ---- Landscape record ----
 # Quantiles of elite log-likelihood above the gate floor, recorded at every

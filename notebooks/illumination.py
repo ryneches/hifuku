@@ -1,6 +1,6 @@
 import marimo
 
-__generated_with = "0.24.0"
+__generated_with = "0.25.2"
 app = marimo.App(width="medium")
 
 
@@ -73,7 +73,6 @@ def imports():
     from hifuku.taxa import TaxonTable
     from hifuku.archive import run_archive
     from hifuku.gpu_walk import run_archive_gpu
-    from hifuku.analysis2d import elevation_map
     from hifuku.utils import anchor_corners, barycentric_to_cartesian, triangle_path
 
     plt.rcParams["figure.dpi"] = 130

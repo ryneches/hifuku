@@ -17,7 +17,6 @@ import numpy as np
 from contourpy import contour_generator
 from scipy.ndimage import binary_fill_holes
 
-from hifuku.analysis2d import elevation_map
 from hifuku.constants import (DATUM_LEVELS, SHORELINE_GATE_BAND,
                               SHORELINE_GATE_MIN_ELITES)
 from hifuku.halt import (fit_models, growth_exponent, past_guard, qd_scores,
@@ -31,7 +30,7 @@ __all__ = ["load", "run_chain", "qd_history", "hypsometric_curve",
            "DatumRange", "datum_range", "HaltStatus", "halt_status",
            "fit_models", "variations_to_tau", "qd_scores",
            "growth_exponent", "barycentric_to_cartesian",
-           "cartesian_to_barycentric", "elite_frame", "elevation_map"]
+           "cartesian_to_barycentric", "elite_frame"]
 
 
 def load(*paths) -> dict:
