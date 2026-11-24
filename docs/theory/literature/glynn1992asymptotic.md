@@ -122,8 +122,8 @@ coverage of its confidence interval, and it supplies the language to say so.
   estimator that is strongly consistent along the path. Neither comes from this
   paper. They must come from a derivation of the dynamics of a survey, or be
   supported by measurement.
-- **The rule's form.** "Stop when the interval for the convergence point is
-  narrower than a stated fraction of it" is the relative-precision rule
+- **The rule's form.** A rule that stops when the interval for the convergence
+  point is narrower than a stated fraction of it is the relative-precision rule
   \( T_2 \). A guard term \( a(t) \) is a requirement of the theory. The
   derived properties of the survey can set it, through an a priori estimate of
   the run length, as the authors propose.
