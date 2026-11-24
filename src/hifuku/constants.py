@@ -66,9 +66,6 @@ _Z_SCALE_FLOOR: float = 1e-9
 # geometry matrix is singular.
 _GDOP_NORM_FLOOR: float = 1e-12
 _GDOP_DET_FLOOR: float = 1e-30
-# Smallest total variance a grid cell needs before its aliasing indicator is
-# reported rather than masked.
-_ALIASING_VAR_EPS: float = 1e-12
 
 # ---- Neighbor joining ----
 # Distance assigned to a saturated pair, where the correction has no finite
@@ -378,10 +375,6 @@ ANCHOR_Q_MIN: float = 0.05
 # judges them; above it the run warns, because the check that would catch the
 # damage is the one the caps defeat.
 SATURATED_PAIR_WARN_FRAC: float = 0.0926
-
-# ---- Offline chart analysis ----
-# Grid resolution for rendered maps.
-DEFAULT_MOVIE_N_GRID: int = 64
 
 # ---- Landscape record ----
 # Quantiles of elite log-likelihood above the gate floor, recorded at every

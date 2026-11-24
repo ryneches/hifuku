@@ -19,7 +19,7 @@ TaxonTable ──► read_tree ──► nj_tree ──► AnchorTriangle.from_a
                                                      │
                         ┌────────────────────────────┴───────────────┐
                         │                                            │
-                  z_fidelity_map                      split_coordinates ──► distances
+           EliteArchive.surface                       split_coordinates ──► distances
                                                                      │
                                                     mds / ordinate ──► faithfulness
 
@@ -49,7 +49,6 @@ TaxonTable ──► read_tree ──► nj_tree ──► AnchorTriangle.from_a
 | [`hifuku.driver`](driver.md) | `run_survey`, `ArchiveResult` |
 | [`hifuku.halt`](halt.md) | `qd_halts`, `growth_exponent`, `fit_models`, `budget_message` |
 | [`hifuku.monitor`](monitor.md) | `bind_monitor`, `Checkpoint` |
-| [`hifuku.analysis2d`](analysis2d.md) | `z_fidelity_map` |
 | [`hifuku.charts`](charts.md) | `ChartTable`, `chart_table`, `assign_genes`, `smacof` |
 | [`hifuku.ordination`](ordination.md) | `split_coordinates`, `distances`, `mds`, `faithfulness` |
 | [`hifuku.framework`](framework.md) | `FrameworkSpec`, `Framework`, `FrameworkChart` |

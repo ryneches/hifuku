@@ -52,19 +52,19 @@ Initialization (CPU):
 Survey loop:
   select an occupied niche ──► vary its elite (NNI · SPR · branch-slide ·
     branch-scale) ──► Felsenstein log-likelihood ──► locate on the chart ──►
-    place best-per-niche.  Halt on discovery saturation.
+    place best-per-niche.  Halt when the growth of the QD-score falls to tau.
 
 Result:
-  EliteArchive ──► elevation_map / z_fidelity_map / interpolated surface
+  EliteArchive ──► interpolated surface (Shepard) · ordination across charts
 ```
 
 ### Per-gene deliverable
 
 Each survey returns an `EliteArchive`: the best tree per niche, its chart
 coordinates and log-likelihood, and the accessors that render the map elevation,
-an interpolated surface, and per-elite dataframes. The neighbor-joining anchors
-and the chart are shared across genes, so per-gene archives land in one common
-frame.
+an interpolated surface, and per-elite dataframes. A framework holds one or more
+charts; genes assigned to one chart share its coordinates, and genes on
+different charts are shown together by ordination of their elite trees.
 
 ## Requirements
 

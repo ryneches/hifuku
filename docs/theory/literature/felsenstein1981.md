@@ -54,9 +54,9 @@ heterogeneous stationary frequencies. [Tavaré (1986)](tavare1986.md) later
 generalized it to the full six-parameter GTR matrix.
 
 A key theoretical result is the *Pulley Principle* (Appendix, p. 376): when the
-model satisfies detailed balance \( \pi_i P_{ij}(t) = \pi_j P_{ji}(t) \), the
-likelihood is identical regardless of where the root is placed on the unrooted
-tree. This makes the root an irrelevant nuisance parameter, and Hifuku follows
+model satisfies detailed balance \( \pi_i P_{ij}(t) = \pi_j P_{ji}(t) \) and the
+branch lengths are free of constraints, the likelihood is identical regardless
+of where the root is placed on the unrooted tree. This makes the root an irrelevant nuisance parameter, and Hifuku follows
 standard practice by working with unrooted trees throughout. All of Hifuku's
 substitution models satisfy this condition (see
 [Section 4.1](../index.md#41-the-reversible-rate-matrix) of the theory document).

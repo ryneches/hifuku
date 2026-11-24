@@ -41,6 +41,12 @@ describe only what is current.
   constant `DEFAULT_ELEVATION_QUANTILE`. The function read the field `h` of the
   surface that the metadynamics engine wrote, and that engine is removed. No code
   called the function.
+- The module `hifuku.analysis2d`, with `z_fidelity_map` and `grid_extent`, and the
+  constants `_ALIASING_VAR_EPS` and `DEFAULT_MOVIE_N_GRID`. Both functions read
+  fields of the removed metadynamics surface (`h`, `chain_id`, `n_chains`), and
+  the elite archive holds one tree per niche, so a niche has no variance of `z`
+  to split. The derivation `zfidelity-variance-decomposition.py` is removed with
+  it. `anchor_triangle.grid_extent` is unrelated and stays.
 - The derivations `kuhner1994-pairwise-restriction-sweep.py`,
   `strahler1952hypsometry-weighted.py` and
   `kuhner1994-robinson1981-generalized-cbs.py`. The first did not run, and

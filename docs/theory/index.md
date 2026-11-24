@@ -114,10 +114,11 @@ phylogenetic reading:
 Starting from the anchor trees and any supplied start trees, the loop repeats:
 select a random occupied niche, vary its elite, evaluate the varied tree's niche
 and log-likelihood, and place it when its niche is empty or when it beats the
-incumbent. The host draws a parent for each variation from the current list of
-occupied niches. The device draws the parents of a whole batch when the batch
-begins, from the niches occupied at that point, so a niche found during a batch
-becomes a parent only in the next one. There is no bias potential, no
+incumbent. The host draws each walker's parent from the niches occupied at the
+start of its pass, so with the default of one walker every variation sees the
+archive as it stands. The device draws the parents of a whole batch of passes
+when the batch begins, so a niche found during a batch becomes a parent only in
+the next one. There is no bias potential, no
 temperature, and no acceptance ratio.
 Placement is a pure keep-if-better rule, which is what makes the recorded
 elevation the measured log-likelihood and nothing else.
@@ -319,9 +320,9 @@ The transition probability \( P(t) \) in the pruning recurrence comes from a
 substitution model: the stochastic process by which characters change along a
 branch. Hifuku uses time-reversible models, for which the probability flux from
 state \( i \) to state \( j \) in the stationary distribution equals the reverse
-flux. Reversibility is the usual assumption of likelihood methods, and it yields
-the Pulley Principle (Felsenstein 1981): the likelihood does not depend on where
-the root is placed on an unrooted tree.
+flux. Reversibility is the usual assumption of likelihood methods. With branch
+lengths free of constraints, it yields the Pulley Principle (Felsenstein 1981):
+the likelihood does not depend on where the root is placed on an unrooted tree.
 
 ### 4.1 The reversible rate matrix
 
@@ -399,9 +400,9 @@ kernel, and matches the CPU reference.
 
 On one taxon set, \( d^2 \) is the squared distance between two concatenated
 vectors: the unit-length split-length vector scaled by \( \sqrt{(1 - w)/2} \),
-and the split-indicator vector scaled by \( \sqrt{w/(2m - 6)} \). The metric is
-therefore squared Euclidean on any set of trees over one taxon set, and by
-Gower's condition the centered matrix of such a set is positive semi-definite.
+and the split-indicator vector scaled by \( \sqrt{w/(2m - 6)} \). So on any set
+of trees over one taxon set \( d \) is a Euclidean distance, and by Gower's
+condition the double-centered matrix of \( -d^2/2 \) is positive semi-definite.
 Trees on different taxon sets, compared pair by pair on the taxa each pair
 shares, are not covered: pairwise restriction can break the identity of
 indiscernibles and the triangle inequality.
@@ -447,9 +448,9 @@ the plane by the law of cosines (classical multidimensional scaling for three
 points), placing the anchors at \( P_1, P_2, P_3 \) with
 \( |P_i - P_j| = d_{ij} \). The embedding exists only when the three distances
 satisfy the triangle inequality, which for three points is the Schoenberg
-condition for Euclidean embeddability. On one taxon set the metric is a squared
-Euclidean distance (Section 5): every tree is a point in a real vector space, and
-\( d \) is the distance between points. The three anchors span a plane in that
+condition for Euclidean embeddability. On one taxon set \( d \) is a Euclidean
+distance (Section 5): every tree is a point in a real vector space, and \( d \)
+is the distance between points. The three anchors span a plane in that
 space, and the chart is the orthogonal projection onto it. A tree's position on
 the chart is the foot of its perpendicular to the plane, and its out-of-plane
 residual (Section 7) is the length of that perpendicular. The projection keeps
@@ -515,18 +516,9 @@ $$z = \sqrt{\max(0,\, -c)}$$
 When \( z > 0 \) the tree lies off the anchor plane, and the chart shows only its
 projection. The residual is stored for every placed tree and is used
 offline only. No decision inside the survey loop reads it: it is a measure-only
-diagnostic, and the chart geometry never gates on it.
-
-Offline, \( z \) separates two causes of spread within a chart cell. Because the
-projection is many-to-one, several trees can share a cell. The variance of their
-residuals splits, by the law of total variance, into a within-source part and a
-between-source part. The within-source part is genuine out-of-plane roughness of
-the landscape; the between-source part is aliasing, several distinct sheets
-stacked at one chart point. Their ratio is a **planar-fidelity** indicator that
-tells the reader where the flat chart is faithful and where it has folded distinct
-regions together. \( z \) is a scalar probe of a high-dimensional orthogonal
-complement, so it is a cheap and partial diagnostic, not a full account of the
-missing dimensions.
+diagnostic, and the chart geometry never gates on it. \( z \) is one number for
+the whole orthogonal complement of the plane, so it says how far a tree is from
+the chart and not in which direction.
 
 The residual also chooses which chart a gene is surveyed on, paired with a second
 length. A gene that anchors a chart lies in the plane it helps define, so its
@@ -540,9 +532,9 @@ so a gene whose anchoring triangles are all near-collinear is surveyed instead o
 a well-formed chart it does not anchor.
 
 !!! info "Sources"
-    - The residual identity \( c = -z^2 \) and the variance decomposition are verified in `docs/theory/algebra/zfidelity-variance-decomposition.py`.
+    - The residual identity \( c = -z^2 \) is verified in `docs/theory/algebra/barycentric_cartesian.py`.
     - The anisotropy penalty, its two limits, and its relation to the triangle quality \( Q \) are verified in `docs/theory/algebra/parkinson1996gdop-chart-anisotropy.py`.
-    - [:material-code-tags: `barycentric`][hifuku.anchor_triangle.barycentric] · [:material-code-tags: `z_fidelity_map`][hifuku.analysis2d.z_fidelity_map] · [:material-code-tags: `chart_table`][hifuku.charts.chart_table] · [:material-code-tags: `assign_genes`][hifuku.charts.assign_genes]
+    - [:material-code-tags: `barycentric`][hifuku.anchor_triangle.barycentric] · [:material-code-tags: `chart_table`][hifuku.charts.chart_table] · [:material-code-tags: `assign_genes`][hifuku.charts.assign_genes]
 
 ---
 
@@ -559,11 +551,13 @@ log-likelihoods are interpolated onto a regular grid by Shepard's inverse-distan
 weighting with compact support. Each grid point is a weighted average of the
 elites within a support radius \( r \). The weight is Shepard's \( s(d) \), which
 falls from \( 1/d \) near the point to zero at \( r \), squared as in his
-\( f_2 \). By default \( r \) is set by \( \pi r^2 = 7A/N \), with \( A \) the
-area of the grid and \( N \) the number of elites, so that about seven elites fall
-within it on average. This is Shepard's initial radius; Shepard also adjusts the
-radius at each point to hold between four and ten data points, which Hifuku does
-not. An optional factor \( e^{-z/z_s} \) down-weights elites far from the chart
+\( f_2 \). By default \( r \) is set by \( \pi r^2 = 7A/N \), with \( N \) the
+number of elites, so that about seven elites fall within it on average. This is
+the rule of Shepard's initial radius, with one difference: Shepard takes \( A \)
+as the area of the largest polygon enclosed by the data points, and Hifuku takes
+the area of the grid's bounding box, which is never smaller, so Hifuku's radius
+is never smaller than Shepard's. Shepard also adjusts the radius at each point
+to hold between four and ten data points, which Hifuku does not. An optional factor \( e^{-z/z_s} \) down-weights elites far from the chart
 plane. The grid is masked where no elite lies within \( r \). The result is a
 plain gridded field that drops into a contour, mesh, or surface plot. Hifuku
 computes the field; the caller draws it.
@@ -584,17 +578,26 @@ every tree, and two trees with different taxon coverage are compared on the taxa
 they share (Section 5).
 
 A **framework** is the coordinate system a study runs inside: the taxon table,
-each alignment with its neighbor-joining tree, and one or more charts with their
-anchors and geometry. Two surveys built on one framework place their trees in one
-coordinate system, and the framework's digest makes that claim checkable.
+each alignment with its neighbor-joining tree, one or more charts with their
+anchors and geometry, the substitution model and the metric weight \( w \). Two
+surveys built on one framework place their trees in one coordinate system, and
+the framework's digest, computed over all of these, makes that claim checkable.
+The niche size belongs to a survey, not to the framework, so surveys at
+different resolutions share one framework.
 
 The charts of a framework are chosen from the pool of neighbor-joining trees.
-Chart selection measures every anchor triple the pool admits. It then chooses a
-set of triangles that covers every anchor, taking at each step the triangle that
-lowers most the weighted stress of a two-dimensional scaling of the anchors
-(de Leeuw and Mair 2009), in which a pair of anchors that no chosen triangle
-covers carries weight zero. It adds further triangles while each removes more
-than a set fraction of that stress. Each gene is then assigned to the chosen
+Chart selection measures every anchor triple the pool admits and keeps those
+above the floors on triangle quality and on \( B_\mathrm{frac} \). A candidate
+set of triangles is scored by its reconstruction error. The anchors are embedded
+in the plane by weighted multidimensional scaling (de Leeuw and Mair 2009) from
+the pairs the set covers, each uncovered pair carrying weight zero, and the
+embedding is then compared with every pairwise distance, covered or not, as a
+root-mean-square error normalized by the distances. Scoring over every pair
+keeps a thinner set from scoring lower merely because it fits fewer pairs.
+Selection first covers every anchor: at each step it takes the triangle that
+covers the most anchors not yet covered, and among those the one with the
+lowest error. It then adds the triangle that lowers the error most, while the
+decrease exceeds a tolerance. Each gene is then assigned to the chosen
 chart it sits flattest on, by the residual and anisotropy of Section 7. Genes on
 one chart share one coordinate system and can be read on one map.
 
