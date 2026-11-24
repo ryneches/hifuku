@@ -8,18 +8,18 @@
 # <gene>__m<mix>-s<seed>.h5, because each segment loads and verifies the whole
 # file it is appended to, and a file shared by every survey would make that
 # cost grow with the whole run.  A run is labeled
-# <gene>__m<mix>-s<seed>-L<segment>.  Each segment is twice as long as the one
-# before, starting at FIRST_SEGMENT checkpoints, so the archives stored at
-# segment ends are evenly spaced on a logarithmic axis.  A survey stops when it
-# halts or after MAX_SEGMENTS segments.
+# <gene>__m<mix>-s<seed>-L<segment>.  Every segment has the same budget,
+# SEGMENT_ITERS variations rounded up to whole checkpoints, so every segment
+# asks for about the same wall time.  A survey stops when it halts or after
+# MAX_SEGMENTS segments, whichever comes first.
 #
-# CONTINUE_FACTOR, a whole number above 1, continues each survey that halted
-# with one more segment, with the halt turned off, until it reaches
-# CONTINUE_FACTOR times the variations at its halt.  The continuation is
-# labeled <gene>__m<mix>-s<seed>-C<factor>, apart from the L segments.  It
-# shows whether the landscape the survey reported at its halt had settled,
-# which tests a halt rule against what the survey would have found had it run
-# on.
+# POST_SEGMENTS continues every survey, after it stops, with that many more
+# segments of the same budget, with the halt turned off.  They are labeled
+# <gene>__m<mix>-s<seed>-P<k>, apart from the L segments, and each restarts
+# from the one before it.  They show whether the landscape the survey reported
+# when it stopped had settled, which tests a halt rule against what the survey
+# would have found had it run on.  A survey that stopped at the cap gets them
+# too.
 #
 # The walker count and the checkpoint cadence are pinned, the same for every
 # mix and every segment of a gene.  Left to the engine, the cadence of a device
@@ -32,6 +32,7 @@
 # WALKERS=auto makes a probe instead: one segment of PROBE_ITERS variations per
 # survey, with the walker count and the cadence left to the engine, so the
 # shape it fits and what a segment costs can be read from the project file.
+# A probe has no post-stop segments.
 #
 # Each invocation writes a new directory and never writes into an existing
 # one.  The directory holds the project files, the framework and batch files, a
@@ -40,8 +41,8 @@
 # Usage:
 #   scripts/move_mix.sh
 #   DATASET=ncldv WALKERS=auto MIX_INDEXES=1 SEEDS=0 scripts/move_mix.sh
-#   DATASET=ncldv SEEDS=0 CONTINUE_FACTOR=4 scripts/move_mix.sh
-#   QD_TAU=0.1 CONTINUE_FACTOR=4 scripts/move_mix.sh
+#   DATASET=ncldv SEEDS=0 POST_SEGMENTS=6 scripts/move_mix.sh
+#   DATASET=ncldv SEEDS="0 1 2 3 4" QD_TAU=0.1 scripts/move_mix.sh
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -49,9 +50,8 @@ DATASET="${DATASET:-synthetic}"
 WALKERS="${WALKERS:-384}"
 WALK_STEPS="${WALK_STEPS:-1}"
 PASSES_PER_CHECKPOINT="${PASSES_PER_CHECKPOINT:-8}"
-FIRST_SEGMENT="${FIRST_SEGMENT:-2}"  # checkpoints in the first segment; each next doubles
-MAX_SEGMENTS="${MAX_SEGMENTS:-10}"
-CONTINUE_FACTOR="${CONTINUE_FACTOR:-1}"  # above 1, continue a halted survey to this multiple
+MAX_SEGMENTS="${MAX_SEGMENTS:-24}"   # the cap: a survey that has not halted stops here
+POST_SEGMENTS="${POST_SEGMENTS:-6}"  # segments run past the stop, with the halt off
 PROBE_ITERS="${PROBE_ITERS:-100000}"
 QD_TAU="${QD_TAU:-0.25}"  # the growth exponent at which the QD-score rule halts
 SEEDS="${SEEDS:-0 1 2}"
@@ -71,6 +71,8 @@ case "$DATASET" in
   synthetic)
     DATA="$ROOT/datasets/synthetic_2d"
     GENES="${GENES:-geneB}"
+    # The synthetic surveys halt at about 0.1 to 0.4 million variations.
+    SEGMENT_ITERS="${SEGMENT_ITERS:-50000}"
     FRAMEWORK="[framework]
 model = \"jc69\"
 w = 0.5
@@ -91,6 +93,9 @@ label = \"synthetic\""
     # that anchor no side of the chart.
     DATA="$ROOT/notebooks/data/ncldv_markers/core"
     GENES="${GENES:-capsid-polinto vltf3 primase rnapol2}"
+    # The NCLDV surveys halted at about 1.4 to 5.7 million variations under
+    # the rate rule.
+    SEGMENT_ITERS="${SEGMENT_ITERS:-1000000}"
     FRAMEWORK="[framework]
 model = \"lg\"
 w = 0.5
@@ -132,7 +137,7 @@ walkers_for() {
 
 if [[ "$WALKERS" == "auto" ]]; then
   MAX_SEGMENTS=1
-  CONTINUE_FACTOR=1
+  POST_SEGMENTS=0
 fi
 
 if [[ -e "$OUT" ]]; then
@@ -159,16 +164,6 @@ import sys
 from hifuku.survey_io import Survey
 run = Survey.load(sys.argv[1]).run_by_label(sys.argv[2])
 print(run.surveys[0].converged)
-PY
-}
-
-# Prints the variations the survey of the named run had made when it stopped.
-variations_of() {
-  python - "$1" "$2" <<'PY'
-import sys
-from hifuku.survey_io import Survey
-run = Survey.load(sys.argv[1]).run_by_label(sys.argv[2])
-print(int(run.surveys[0].snapshot.variations))
 PY
 }
 
@@ -213,8 +208,12 @@ for gene in $GENES; do
   walkers="$(walkers_for "$gene")"
   if [[ "$walkers" == "auto" ]]; then
     checkpoint="auto"
+    segment_iters="$PROBE_ITERS"
   else
     checkpoint=$((PASSES_PER_CHECKPOINT * walkers * WALK_STEPS))
+    # The segment budget in whole checkpoints, so that segment ends fall on
+    # checkpoints.
+    segment_iters=$(( (SEGMENT_ITERS + checkpoint - 1) / checkpoint * checkpoint ))
   fi
   for i in $MIX_INDEXES; do
     read -r spr nni slide scale <<< "${MIXES[$i]}"
@@ -225,13 +224,8 @@ for gene in $GENES; do
       halted=""
       for ((segment = 1; segment <= MAX_SEGMENTS; segment++)); do
         label="${gene}__m$i-s$seed-L$segment"
-        if [[ "$walkers" == "auto" ]]; then
-          n_iters="$PROBE_ITERS"
-        else
-          n_iters=$((FIRST_SEGMENT * (1 << (segment - 1)) * checkpoint))
-        fi
-        write_batch "$label" "$previous" "$n_iters" false
-        echo "== $label: mix $i ($spr $nni $slide $scale), seed $seed, segment $segment, $n_iters variations"
+        write_batch "$label" "$previous" "$segment_iters" false
+        echo "== $label: mix $i ($spr $nni $slide $scale), seed $seed, segment $segment, $segment_iters variations"
         hifuku survey "$OUT/batches/$label.toml" "$project" --device "$DEVICE"
         previous="$label"
         if [[ "$(converged "$project" "$label")" == "True" ]]; then
@@ -241,17 +235,19 @@ for gene in $GENES; do
         fi
       done
 
-      # Continue a halted survey, with the halt off, to CONTINUE_FACTOR times
-      # the variations at its halt, in whole checkpoints.
-      if [[ -n "$halted" && "$walkers" != "auto" && "$CONTINUE_FACTOR" -gt 1 ]]; then
-        at_halt="$(variations_of "$project" "$halted")"
-        more=$(( (CONTINUE_FACTOR - 1) * at_halt ))
-        more=$(( (more + checkpoint - 1) / checkpoint * checkpoint ))
-        label="${gene}__m$i-s$seed-C$CONTINUE_FACTOR"
-        write_batch "$label" "$halted" "$more" true
-        echo "== $label: continuation from $at_halt to $((at_halt + more)) variations, halt off"
-        hifuku survey "$OUT/batches/$label.toml" "$project" --device "$DEVICE"
+      if [[ -z "$halted" ]]; then
+        echo "== $previous reached the cap of $MAX_SEGMENTS segments without a halt"
       fi
+
+      # Continue the survey past its stop, at the halt or at the cap, with
+      # POST_SEGMENTS more segments of the same budget and the halt off.
+      for ((post = 1; post <= POST_SEGMENTS; post++)); do
+        label="${gene}__m$i-s$seed-P$post"
+        write_batch "$label" "$previous" "$segment_iters" true
+        echo "== $label: post-stop segment $post of $POST_SEGMENTS, $segment_iters variations, halt off"
+        hifuku survey "$OUT/batches/$label.toml" "$project" --device "$DEVICE"
+        previous="$label"
+      done
     done
   done
 done
