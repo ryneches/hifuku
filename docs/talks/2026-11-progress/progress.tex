@@ -1,0 +1,414 @@
+\documentclass[aspectratio=169,11pt]{beamer}
+
+\usetheme{default}
+\usecolortheme{seahorse}
+\setbeamertemplate{navigation symbols}{}
+\setbeamertemplate{footline}[frame number]
+\setbeamerfont{caption}{size=\footnotesize}
+
+\usepackage{array}
+\usepackage{booktabs}
+\usepackage{graphicx}
+\graphicspath{{figures/}}
+
+\title{Hifuku progress report}
+\subtitle{Halting, the datum, and the NCLDV rerun, 28 October to 24 November 2026}
+\author{Russell Neches}
+\date{November 2026}
+
+\begin{document}
+
+\begin{frame}
+  \titlepage
+\end{frame}
+
+% ---------------------------------------------------------------------------
+\begin{frame}{Four weeks in one table}
+  \small
+  \begin{tabular}{@{}l p{0.78\textwidth}@{}}
+    \toprule
+    Date & Merged into \texttt{main} \\
+    \midrule
+    28 Oct & Exploratory move-mix analysis: 60 replicate surveys of four NCLDV
+             core genes \\
+    2 Nov  & Each checkpoint records a landscape row and a move tally
+             (schema 12) \\
+    12 Nov & The QD-score halt becomes the default stopping rule
+             (release 0.23.0, schema 13) \\
+    19 Nov & Device niche binning fixed (0.24.0, schema 14); the halt must
+             persist across two doublings (0.25.0, schema 15) \\
+    20 Nov & Datum and shoreline analysis; synthetic surveys rerun at
+             $\tau = 0.1$ \\
+    24 Nov & Fixed-length survey segments; the NCLDV rerun at $\tau = 0.1$
+             starts \\
+    \bottomrule
+  \end{tabular}
+
+  \bigskip
+  The suite grew to 2293 tests. Every change merged with the suite green and
+  every survey file verified against its seals.
+\end{frame}
+
+% ---------------------------------------------------------------------------
+\begin{frame}{The QD-score halt}
+  \begin{columns}[T]
+    \begin{column}{0.34\textwidth}
+      \footnotesize
+      Each checkpoint records the sum $S$, count $N$ and running minimum $m$
+      of the elite log-likelihoods.
+
+      \medskip
+      \textbf{QD-score} $Q = S - N m$.
+
+      \medskip
+      \textbf{Growth exponent}, against the earlier checkpoint $v_h$ nearest
+      $v/2$:
+      \[
+        \beta = \frac{\log_2\bigl[Q(v)/Q(v_h)\bigr]}{\log_2(v/v_h)}
+      \]
+      A doubling of effort multiplies $Q$ by $2^\beta$. The survey halts when
+      $\beta \le \tau$ (default 0.25), past a guard of two doublings.
+
+      \medskip
+      Earlier NCLDV run, read at segment ends: 57 of 60 surveys halt at
+      $\tau = 0.25$ (median 1.57\,M variations), 18 of 60 at $\tau = 0.1$.
+    \end{column}
+    \begin{column}{0.64\textwidth}
+      \includegraphics[width=\textwidth,height=0.86\textheight,keepaspectratio]{qd-halt.pdf}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+% ---------------------------------------------------------------------------
+\begin{frame}{Projections are a range, not an estimate}
+  When the budget ends first, the driver fits three species-accumulation
+  functions (Sober\'on and Llorente 1993) to the survey's own QD-score
+  history and reports where each puts $\beta = \tau$.
+
+  \bigskip
+  \begin{center}
+    \small
+    \begin{tabular}{lccc}
+      \toprule
+      Model & \multicolumn{3}{c}{Predicted / observed $Q$ at the last archive} \\
+            & median & low & high \\
+      \midrule
+      Negative exponential & 0.68 & 0.43 & 0.86 \\
+      Clench (Michaelis--Menten) & 0.81 & 0.60 & 1.11 \\
+      Logarithmic & 1.30 & 0.99 & 1.73 \\
+      \bottomrule
+    \end{tabular}
+  \end{center}
+
+  \bigskip
+  Fitted up to the halt, predicting an archive not used in the fit, 46 NCLDV
+  surveys. The saturating models fall short and the logarithmic model
+  overshoots, so the warning gives all three as a range.
+\end{frame}
+
+% ---------------------------------------------------------------------------
+\begin{frame}{A stall is not a slowing: the halt must persist}
+  \small
+  The growth of a QD-score can stall for one doubling and then resume. Under
+  a single reading, such a survey halted early.
+
+  \bigskip
+  \begin{itemize}
+    \item 15 NCLDV primase surveys, replayed at their segment ends: the
+      single-reading rule halted one at 190{,}464 variations, and halted 10
+      of 14 before the rate rule.
+    \item Now a survey halts only when $\beta \le \tau$ at a checkpoint
+      \emph{and} at its half checkpoint, across two consecutive doublings.
+    \item With persistence, no primase survey halts before 780{,}288
+      variations, and the median halt over all 60 NCLDV surveys falls at the
+      rate-rule halt.
+    \item When $\beta$ falls smoothly, the halt comes one doubling later.
+  \end{itemize}
+
+  \bigskip
+  Schema 15. Records of schema 13 and 14 replay with the single-reading rule
+  they ran under.
+\end{frame}
+
+% ---------------------------------------------------------------------------
+\begin{frame}{A binning defect on the device}
+  \small
+  \begin{itemize}
+    \item The device binned a chart point against the lower edge of its
+      allocation, the host against the origin. A point near a cell edge could
+      land in a different niche on the two engines, and move when the extent
+      changed.
+    \item Both now bin as $\lfloor(\lambda - \lambda_0)/c\rfloor$. A test
+      checks the key at cell edges under three extents.
+    \item The automatic extent uses the reach $R = 1$, the largest distance
+      between two trees under the metric, in place of $\sqrt{2 - w}$: each
+      side is about 18\% shorter at $w = 0.5$, removing only unreachable
+      cells.
+    \item The documentation states the metric both engines compute, over the
+      taxa two trees share:
+      \[
+        d^2 = (1 - w)\Bigl(1 - \tfrac{B}{\sqrt{AC}}\Bigr)
+              + w\,\frac{\mathrm{RF}}{2m - 6},
+      \]
+      each term in $[0, 1]$, with a SymPy derivation of its properties.
+  \end{itemize}
+\end{frame}
+
+% ---------------------------------------------------------------------------
+\begin{frame}{A common scale across genes: the datum}
+  \begin{columns}[T]
+    \begin{column}{0.54\textwidth}
+      \small
+      \textbf{Per-tree Kishino--Hasegawa scale.} Each elite's height below
+      the archive's best tree, over its own standard error against that tree
+      (KH 1989, eq.~12, over weighted site patterns):
+      \[
+        z = \frac{L_{\text{best}} - L}{\widehat{\mathrm{SE}}}
+      \]
+      The error is per tree because per-site noise grows with height.
+      The best tree is chosen from the same data, so the levels are nominal
+      (Shimodaira and Hasegawa 1999).
+
+      \medskip
+      \textbf{Shoreline.} Every shoreline of an archive closes at a datum at
+      or below its \emph{edge z}, the lowest $z$ of a filled niche next to an
+      empty one.
+    \end{column}
+    \begin{column}{0.43\textwidth}
+      \small
+      \textbf{Datum range} of a study: the cap is the lowest edge z over
+      its genes; the default datum is the largest of 1.0, 1.645, 1.96 below
+      the cap.
+
+      \medskip
+      New in \texttt{hifuku.analysis}: \texttt{kh\_scale},
+      \texttt{shoreline}, \texttt{datum\_range}, \texttt{halt\_status}.
+
+      \medskip
+      Each survey's log now ends with
+      {\scriptsize\texttt{shorelines close below z = 1.22 (edge niche (31,
+      40)); gate at z = 4.43}}
+
+      \medskip
+      On the small synthetic archives every niche is an edge niche, so their
+      edge z is 0.
+    \end{column}
+  \end{columns}
+\end{frame}
+
+% ---------------------------------------------------------------------------
+\begin{frame}{Synthetic data: $\tau = 0.25$ halts too early}
+  \centering
+  \includegraphics[width=\textwidth,height=0.50\textheight,keepaspectratio]{synthetic-growth.pdf}
+
+  \raggedright
+  \begin{columns}[T]
+    \begin{column}{0.48\textwidth}
+      \scriptsize
+      \begin{tabular}{@{}lccc@{}}
+        \toprule
+        & Rate rule & $\tau = 0.25$ & $\tau = 0.1$ \\
+        \midrule
+        Halt (thousands) & 111--233 & 37--68 & 92--356 \\
+        Niches at halt & 38--46 & 33--43 & 38--46 \\
+        Added by $4\times$ & 0--5 & 1--9 & 0--5 \\
+        \bottomrule
+      \end{tabular}
+    \end{column}
+    \begin{column}{0.49\textwidth}
+      \scriptsize
+      Nine geneB surveys at $\tau = 0.1$ (8 taxa, about 40 niches), each
+      continued to four times its halt. At $\tau = 0.25$ every survey still
+      gained niches after its halt; at $\tau = 0.1$ the continuation adds as
+      little as after the rate-rule halts. With so few niches $\beta$ is
+      coarse, so this does not set a default.
+    \end{column}
+  \end{columns}
+\end{frame}
+
+% ---------------------------------------------------------------------------
+\begin{frame}{The NCLDV archives keep growing past the rate-rule halt}
+  \centering
+  \includegraphics[width=\textwidth,height=0.70\textheight,keepaspectratio]{hypsometry-primase.pdf}
+
+  \raggedright
+
+  {\scriptsize Primase, earlier run: one hypsometric curve per segment end,
+  light to dark; dashed at the rate-rule halt. Continuing to four times the
+  halt added 3 to 28\% more niches over 59 surveys, so a halt near the
+  rate rule ($\tau = 0.25$) leaves the archive unfinished.}
+\end{frame}
+
+% ---------------------------------------------------------------------------
+\begin{frame}{The NCLDV rerun, under way}
+  \begin{columns}[T]
+    \begin{column}{0.50\textwidth}
+      \small
+      \textbf{Protocol.} 60 surveys (4 genes, 3 move mixes, 5 seeds),
+      $\tau = 0.1$, fixed segments of 1\,M variations (equal wall time per
+      job), a cap of 24 segments, then 6 segments past the stop with the
+      halt off.
+
+      \medskip
+      $\tau$ does not change the walk, so the $\tau = 0.25$ halt is recovered
+      exactly from the same trajectories, as is the rate-rule halt.
+
+      \medskip
+      \textbf{First survey} (capsid-polinto): halt at 20.7\,M variations with
+      879 niches; 6\,M more added 13. About 21{,}500 variations per second;
+      the run should finish in 20 to 24 hours.
+    \end{column}
+    \begin{column}{0.47\textwidth}
+      \small
+      \textbf{Stated before the results}, as rules of thumb for users with
+      no earlier run:
+      \begin{enumerate}
+        \item A three-segment probe's projected range brackets the
+          $\tau = 0.25$ halt.
+        \item Variations per niche vary within a gene by under $2\times$,
+          across genes by $3\times$ or more.
+        \item The $\tau = 0.1$ halt holds at least 95\% of the final
+          niches.
+        \item At least 80\% of surveys reach $\tau = 0.1$ within the cap.
+        \item Growth stays below $\tau$ after the halt.
+      \end{enumerate}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+% ---------------------------------------------------------------------------
+\begin{frame}{Next}
+  \begin{enumerate}
+    \item Read the NCLDV rerun: test the five expectations, and write the
+      measured rules of thumb into the documentation.
+    \item Move both notebooks to the new run; rewrite the halt-rule
+      notebook around the per-checkpoint QD-score records.
+    \item Remove the support for survey files of schema 13 and earlier,
+      naming the last commit that still reads them.
+    \item Decide the default $\tau$ from the NCLDV evidence.
+  \end{enumerate}
+\end{frame}
+
+% ---------------------------------------------------------------------------
+\begin{frame}{The manuscript: a tool for exploring likelihood landscapes}
+  \small
+  \textbf{Claim.} Hifuku maps where the well-supported trees of each gene lie,
+  on one chart shared by the genes of a study, and reports when each map is
+  complete enough to read at a stated level.
+
+  \medskip
+  \textbf{Not claimed.} A better tree, support values for clades, a test
+  between topologies, or a posterior distribution. Inference stays with the
+  methods a user already has.
+
+  \medskip
+  \textbf{Where it sits.}
+  \begin{itemize}
+    \item Tree-space visualization (Hillis et al.\ 2005; Jombart et al.\
+      2017) projects trees that already exist. Hifuku searches for the trees
+      it shows, and its chart is fixed before the search.
+    \item Quality-diversity search (Mouret and Clune 2015; Pugh et al.\
+      2016; Chatzilygeroudis et al.\ 2021) supplies the archive and the
+      measure of its completeness.
+  \end{itemize}
+
+  \medskip
+  \textbf{Form.} A software article: design, the reading of a map,
+  reproducibility, two worked examples, performance.
+\end{frame}
+
+% ---------------------------------------------------------------------------
+\begin{frame}{Proposed outline}
+  \small
+  \begin{enumerate}
+    \item \textbf{Introduction.} One tree and its bootstrap hide where else
+      the likelihood is high; what a map of that region adds.
+    \item \textbf{Design.} The chart (three anchor trees, the tree metric,
+      barycentric coordinates); the elite archive and its four moves; the
+      log-likelihood gate; one walk on host and device.
+    \item \textbf{Reading a map.} When a map is complete: the QD-score halt
+      with persistence, and its projections given as a range. How deep it
+      reaches: the per-tree Kishino--Hasegawa scale, shorelines, and the
+      datum range of a study.
+    \item \textbf{Reproducibility.} Sealed records, replay, verification.
+    \item \textbf{Worked examples.} Simulated genes with known generating
+      trees; the NCLDV core genes; rules of thumb for choosing a budget,
+      measured on the NCLDV rerun.
+    \item \textbf{Performance.} Throughput against taxa and sites, device
+      against host.
+    \item \textbf{Discussion.} Limits: nominal levels, a chart that projects
+      with loss, and an archive shaped by the gate and the cell size.
+  \end{enumerate}
+\end{frame}
+
+% ---------------------------------------------------------------------------
+\begin{frame}{Proposed figures}
+  \small
+  \begin{tabular}{@{}l p{0.80\textwidth}@{}}
+    \toprule
+    1 & Schematic: anchor trees, the chart, niches, the archive filling. \\
+    2 & Simulated genes: maps against the trees that generated the data. \\
+    3 & NCLDV core genes: the maps of four genes at one datum on a shared
+        chart. \\
+    4 & Completeness: QD-score growth and $\beta$, hypsometric curves
+        through the run, what continuing past the halt adds. \\
+    5 & Performance: variations per second against taxa and sites, device
+        and host. \\
+    \midrule
+    S & Move mix; provenance and replay; the budget rules of thumb;
+        sensitivity of the archive to the cell size and to $\tau$. \\
+    \bottomrule
+  \end{tabular}
+
+  \bigskip
+  Figures 2 and 3 carry the paper: a reader should see a likelihood
+  landscape and be able to judge how far to trust it.
+\end{frame}
+
+% ---------------------------------------------------------------------------
+\begin{frame}{Figure 1, draft: how a survey fills its archive}
+  \centering
+  \includegraphics[width=\textwidth]{schematic.pdf}
+
+  \raggedright
+  \scriptsize
+  (a) Three anchor trees fix the chart; a tree $T$ is placed by its
+  distances to them. (b) The chart is divided into niches; a walker takes
+  the tree of a parent niche and changes it by one move: prune-regraft,
+  nearest-neighbor interchange, a branch slide, or a branch scale.
+  (c) The new tree goes to the niche where it lands: it fills an empty
+  niche, replaces an elite it beats, or is discarded. (d) The archive holds
+  one elite per niche. Drawn from a simulated survey of eight taxa.
+\end{frame}
+
+% ---------------------------------------------------------------------------
+\begin{frame}{Drafting with the method paper in view}
+  \footnotesize
+  The next paper uses the elite archives as ensembles and scores
+  phylogenetic similarity among genes with a quartet-based, entropy-like
+  measure. This paper must leave that ground clear and firm.
+  \begin{enumerate}
+    \item \textbf{Call the archive a collection, not a sample.} It holds one
+      elite per niche, selected by a gate. Avoid ``distribution'',
+      ``posterior'' and ``support''; the method paper defines how an archive
+      is weighted as an ensemble.
+    \item \textbf{Define the ensemble here.} The trees of an archive below a
+      stated datum, on a scale shared by genes, are a candidate definition.
+      Publish it precisely so the method paper can cite it unchanged.
+    \item \textbf{Show completeness at that level.} A similarity computed on
+      incomplete archives measures effort. Report per gene that the
+      shorelines close below the datum, and that continuing past the stop
+      changes the archive little.
+    \item \textbf{Report what shapes the archive.} The gate, the cell size,
+      $\tau$ and the move mix change which trees enter. Show their effect
+      here, so the method paper can test its score against them.
+    \item \textbf{Keep the trees, not only the map.} The chart projects with
+      loss; a quartet score reads whole trees. Release the sealed archives,
+      every tree and its taxon set, at one frozen schema.
+    \item \textbf{Make no claim about similarity among genes.} Show the maps
+      side by side, but compute no between-gene statistic; that result
+      belongs to the method paper.
+  \end{enumerate}
+\end{frame}
+
+\end{document}
