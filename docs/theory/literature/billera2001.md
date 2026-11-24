@@ -6,59 +6,54 @@
 
 ## Abstract
 
-> The space of phylogenetic trees on \( n \) labeled leaves is given the
-> structure of a polyhedral cone complex, in which each orthant corresponds to
-> one tree topology. The complex has a natural metric, and geodesics between
-> trees can be computed explicitly. Properties of this space relevant to
-> statistics on trees are described, including the existence and uniqueness of
-> Fréchet means.
+> We consider a continuous space which models the set of all phylogenetic trees
+> having a fixed set of leaves. This space has a natural metric of nonpositive
+> curvature, giving a way of measuring distance between phylogenetic trees and
+> providing some procedures for averaging or combining several trees whose leaves
+> are identical. This geometry also shows which trees appear within a fixed
+> distance of a given tree and enables construction of convex hulls of a set of
+> trees. This geometric model of tree space provides a setting in which questions
+> that have been posed by biologists and statisticians over the last decade can be
+> approached in a systematic fashion. For example, it provides a justification for
+> disregarding portions of a collection of trees that agree, thus simplifying the
+> space in which comparisons are to be made.
 
 ---
 
-A phylogenetic tree is not a point in Euclidean space: different tree
-topologies are qualitatively different objects, and naive parameterizations do
-not give a space with useful geometric properties. Billera, Holmes, and Vogtmann
-(2001) define a metric space of phylogenetic trees, now called *BHV tree space*,
-that treats both topology and branch lengths continuously and has provably nice
-geometric properties.
+The paper builds a continuous space of trees on a fixed leaf set, now called BHV
+tree space. For one topology, the lengths of its interior edges range over a
+non-negative orthant. The orthants of all topologies are glued along their faces:
+when an interior edge shrinks to length zero the tree lies on the boundary it
+shares with the topologies that edge separates. The distance between two trees is
+the length of the shortest path between them through this complex, a path that
+may cross several orthants and is called a geodesic.
 
-The construction starts from the observation that an unrooted binary tree on
-\( n \) leaves has \( n - 3 \) internal branches, each with a non-negative
-length. Fixing a topology and varying branch lengths traces out the non-negative
-orthant \( \mathbb{R}_{\geq 0}^{n-3} \). BHV space is the union of all such
-orthants (one per topology) glued together at their boundaries: when an internal
-branch length goes to zero, the corresponding internal edge collapses and the
-tree is on the boundary between two adjacent topologies. Orthants are glued
-precisely along these boundaries, producing a polyhedral cone complex with a
-locally Euclidean metric within each orthant.
+## Key results
 
-The key geometric property is that geodesic paths between any two points in BHV
-space exist and are unique. Computing a geodesic means finding the path of
-minimum length that may pass through several topology-orthants. The paper gives
-an algorithm for doing so explicitly, and shows that this metric coincides with
-the natural sense in which two trees that differ by a small NNI or branch-length
-perturbation are "close."
+Section 4 studies the geometry. The space has non-positive curvature in the sense
+of a CAT(0) space: geodesic triangles are no fatter than their comparison
+triangles in the plane. In a CAT(0) space any two points are joined by a unique
+geodesic. Theorem 4.1 states: "In any CAT(0) space X, 1. centroids exist for any
+finite set Y ⊂ X, and 2. the centroid function is convex." Centroids give a way to
+average a set of trees with identical leaves. The paper also relates the space to
+consensus and to the bootstrap.
 
-Hifuku does not compute the full BHV geodesic. Its tree metric is the normalized
-clade branch score combined with the Robinson-Foulds count
-([Section 5](../index.md#5-the-tree-metric)), a Euclidean-embeddable
-approximation to tree-space distance that is much cheaper to evaluate. The three
-pairwise anchor distances are embedded in a local Euclidean plane by classical
-multidimensional scaling, which gives the two-dimensional chart
-([Section 6](../index.md#6-the-three-anchor-2d-chart)). BHV geometry is what makes
-that plane only a *local* chart: tree space is non-positively curved (CAT(0)) and
-globally non-Euclidean, so the flat chart is faithful only where the sampled
-region is approximately flat, and the out-of-plane residual \( z \)
-([Section 7](../index.md#7-the-out-of-plane-residual)) measures the departure.
+The paper does not give an algorithm that computes a geodesic in polynomial time.
 
-BHV geometry also gives the Robinson-Foulds reading of orthant adjacencies: an
-NNI move corresponds to crossing from one orthant to an adjacent one through a
-codimension-1 face, which is why NNI is a natural topology-changing move in tree
-space.
+## Relevance to Hifuku
 
-## Key result
+Hifuku does not use BHV distance, and its chart is not a chart of BHV space. Its
+tree metric (theory overview, [Section 5](../index.md#5-the-tree-metric)) combines
+a normalized branch score with the Robinson-Foulds count. On one taxon set that
+metric is exactly a squared Euclidean distance: each tree is a point in a real
+vector space, its split-length vector scaled to unit length together with its
+split-indicator vector. The chart is the orthogonal projection of those points onto
+the plane through the three anchors
+([Section 6](../index.md#6-the-three-anchor-2d-chart)), and the out-of-plane
+residual is the exact distance of a tree from that plane
+([Section 7](../index.md#7-the-out-of-plane-residual)). Only when two trees hold
+different taxa, and are compared on the taxa they share, does the metric fall
+outside a single Euclidean space.
 
-**Theorem (Billera et al., Theorem 4.1).** For any two trees in BHV space there
-exists a unique geodesic, and it can be computed explicitly in polynomial time.
-The space is non-positively curved (CAT(0)), so the Fréchet mean (barycenter)
-of any finite set of trees exists and is unique.
+BHV space is the standard geometric model of tree space and the reference against
+which other tree distances are compared; the paper belongs here as that context.

@@ -6,14 +6,20 @@
 
 ## Abstract
 
-> Bayesian optimization is a framework for the global optimization of expensive,
-> black-box objective functions that are noisy and lack accessible derivatives. It
-> builds a probabilistic surrogate model of the objective from the evaluations
-> seen so far, and uses an acquisition function derived from that model to choose
-> the next point to evaluate, trading exploration of uncertain regions against
-> exploitation of promising ones. This review introduces the framework, surveys
-> statistical models and acquisition functions, and showcases applications from
-> hyperparameter tuning to experimental design.
+> Big Data applications are typically associated with systems involving large
+> numbers of users, massive complex software systems, and large-scale
+> heterogeneous computing and storage architectures. The construction of such
+> systems involves many distributed design choices. The end products (e.g.,
+> recommendation systems, medical analysis tools, real-time game engines, speech
+> recognizers) thus involve many tunable configuration parameters. These
+> parameters are often specified and hard-coded into the software by various
+> developers or teams. If optimized jointly, these parameters can result in
+> significant improvements. Bayesian optimization is a powerful tool for the
+> joint optimization of design choices that is gaining great popularity in recent
+> years. It promises greater automation so as to increase both product quality
+> and human productivity. This review paper introduces Bayesian optimization,
+> highlights some of its methodological aspects, and showcases a wide range of
+> applications.
 
 ---
 

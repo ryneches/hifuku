@@ -3,6 +3,10 @@
 !!! info "Citation"
     - **Parkinson, B. W. & Spilker, J. J. (eds.) (1996).** Global Positioning System: Theory and Applications, Volume I. *American Institute of Aeronautics and Astronautics*.
 
+This reference is cited for the definition of geometric dilution of precision,
+which is standard in satellite navigation. The derivation below is Hifuku's own;
+it makes no claim about the rest of the book.
+
 ## Relevance to Hifuku
 
 Geometric dilution of precision (GDOP) is a scalar from satellite navigation that
@@ -32,7 +36,10 @@ For the \( 2 \times 2 \) normal matrix \( H^\top H \) with diagonal entries
 \( (a + c)/(ac - b^2) \), which is exactly the determinant and cofactor
 computation in the code. At the centroid of an equilateral anchor triangle the
 three lines of sight are \( 120^\circ \) apart, so \( H^\top H = \tfrac{3}{2} I \)
-and \( \mathrm{GDOP} = 2/\sqrt{3} \approx 1.155 \), the minimum. The value grows
-without bound as the query leaves the triangle and the lines of sight become
-near-parallel. The trace identity, the centroid value, and the growth are checked
-in [`parkinson1996gdop-dilution.py`](../algebra/parkinson1996gdop-dilution.py).
+and \( \mathrm{GDOP} = 2/\sqrt{3} \approx 1.155 \). The value grows without
+bound as the query leaves the triangle and the lines of sight become
+near-parallel. The trace identity and the centroid value are derived in
+[`parkinson1996gdop-dilution.py`](../algebra/parkinson1996gdop-dilution.py); that
+the centroid is a local minimum, and that GDOP grows outside the triangle, are
+checked there numerically, by random perturbations of the query point, not
+proved.

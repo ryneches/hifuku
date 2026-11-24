@@ -4,7 +4,7 @@
     - **Colwell, R. K. & Coddington, J. A. (1994).** Estimating terrestrial biodiversity through extrapolation. *Philosophical Transactions of the Royal Society of London B* 345:101–118.
     - [:material-lock-open-variant: DOI](https://doi.org/10.1098/rstb.1994.0091)
 
-## Summary
+## Abstract
 
 > Both the magnitude and the urgency of the task of assessing global
 > biodiversity require that we make the most of what we know through the use

@@ -6,11 +6,12 @@
 
 ## Abstract
 
-> The chapter concentrates on statistical aspects of estimating substitution
-> rates and divergence times from DNA sequence data. A new estimation method is
-> suggested and applied to serum albumin and alpha-fetoprotein data. The
-> Jukes-Cantor, Kimura, and general reversible substitution models are reviewed
-> and unified in a common continuous-time Markov chain framework.
+> This paper concentrates on statistical aspects of the estimation of substitution
+> rates and divergence times on the basis of DNA sequence data. A new method of
+> estimation is suggested, and exhibited using data from serum albumin and
+> α-fetoprotein. The divergence time of rat and mouse is estimated using a tree
+> calibrated by the human-rat divergence time. Some inherent difficulties in these
+> methods are highlighted by statistical analysis of the sequences.
 
 ---
 

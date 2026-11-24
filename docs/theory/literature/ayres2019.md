@@ -6,47 +6,54 @@
 
 ## Abstract
 
-> BEAGLE is a high-performance library for phylogenetic likelihood computation,
-> supporting multi-core CPU and GPU hardware through a common API. Version 3
-> extends the library with improved scaling for large data sets, new substitution
-> models, and enhanced multi-GPU support. Benchmarks demonstrate substantial
-> speedups over CPU implementations for realistic data sizes and models.
+> BEAGLE is a high-performance likelihood-calculation library for phylogenetic
+> inference. The BEAGLE library defines a simple, but flexible, application
+> programming interface (API), and includes a collection of efficient
+> implementations for calculation under a variety of evolutionary models on
+> different hardware devices. The library has been integrated into recent versions
+> of popular phylogenetics software packages including BEAST and MrBayes and has
+> been widely used across a diverse range of evolutionary studies. Here, we present
+> BEAGLE 3 with new parallel implementations, increased performance for
+> challenging data sets, improved scalability, and better usability. We have added
+> new OpenCL and central processing unit-threaded implementations to the library,
+> allowing the effective utilization of a wider range of modern hardware. Further,
+> we have extended the API and library to support concurrent computation of
+> independent partial likelihood arrays, for increased performance of
+> nucleotide-model analyses with greater flexibility of data partitioning. For
+> better scalability and usability, we have improved how phylogenetic software
+> packages use BEAGLE in multi-GPU (graphics processing unit) and cluster
+> environments, and introduced an automated method to select the fastest device
+> given the data set, evolutionary model, and hardware. For application developers
+> who wish to integrate the library, we also have developed an online tutorial. To
+> evaluate the effect of the improvements, we ran a variety of benchmarks on
+> state-of-the-art hardware. For a partitioned exemplar analysis, we observe
+> run-time performance improvements as high as 5.9-fold over our previous GPU
+> implementation. BEAGLE 3 is free, open-source software licensed under the Lesser
+> GPL and available at https://beagle-dev.github.io.
 
 ---
 
-BEAGLE (Broad-platform Evolutionary Analysis General Likelihood Evaluator) is
-the reference library for high-performance phylogenetic likelihood computation
-across BEAST, MrBayes, and other major Bayesian phylogenetic programs. Ayres
-et al. (2019) describes the third major version, with improvements to GPU
-utilization, scaling, and model coverage.
+BEAGLE is the likelihood library behind BEAST and MrBayes, among others. The
+paper describes version 3: OpenCL and threaded CPU implementations, concurrent
+computation of independent partial likelihood arrays for partitioned nucleotide
+analyses, better use of several GPUs and of clusters, and an automatic choice of
+the fastest device for a given data set, model and machine.
 
-The key technique documented in Section 2 is *per-node rescaling* to prevent
-floating-point underflow. On long branches or with large trees, partial
-likelihoods at internal nodes near the root can fall below the minimum
-representable float32 value before the final summation. BEAGLE addresses this
-by dividing each node's partial likelihood vector by its maximum value and
-accumulating the log of that maximum in a separate accumulator. The rescaled
-partial likelihoods remain representable in float32 while the exact log
-probability is recovered at the root by adding the accumulated log-scalars.
+## What the paper says about rescaling
 
-This is exactly the pattern implemented in Hifuku. The constraint of using
-float32 for partial likelihoods is motivated
-by GPU memory bandwidth: float32 is twice as compact as float64 and loads twice
-as fast from GPU global memory. The per-node rescaling makes float32 viable
-for arbitrarily deep trees without loss of mathematical correctness.
+The paper does not describe a rescaling scheme. Its benchmarks ran without one:
+"The tests also did not perform numerical value rescaling, as there are numerous
+ways such rescaling procedures can be effected, and this is a design feature that
+differs among phylogenetics programs." It notes that rescaling is often necessary,
+because the likelihood values of many data sets underflow. The same benchmarks
+used double precision throughout, because PLL, one of the programs compared, does
+not support single precision.
 
-BEAGLE 3 also documents the partitioned likelihood approach for partitioned
-models (different substitution models on different alignment regions), which
-informed the design of Hifuku's per-partition kernel dispatch. The paper's
-benchmarks demonstrate that GPU acceleration provides speedups of 10-100x over
-CPU implementations for typical Bayesian phylogenetic MCMC runs, validating
-the architectural choice to build Hifuku's likelihood evaluation on CUDA.
+## Relevance to Hifuku
 
-## In-document navigation
-
-| Section | Content |
-|---|---|
-| Section 2 | Per-node rescaling and float32 stability |
-| Section 3 | GPU implementation and memory layout |
-| Section 4 | Multi-GPU scaling results |
-| Table 1 | API function list (resource allocation, partials, likelihood) |
+BEAGLE is the established GPU library for the same computation Hifuku performs on
+the device, the pruning recursion over many site patterns, and its benchmarks show
+what a mature implementation gains from GPU hardware. Hifuku's per-node rescaling
+is not taken from this paper; it is described and derived in
+[Section 3.2](../index.md#32-per-node-rescaling) of the theory overview. Hifuku has
+no partitioned likelihood.

@@ -6,32 +6,40 @@
 
 ## Abstract
 
-> An empirical model of amino acid substitution, WAG, is estimated from a large
-> collection of protein families using a maximum-likelihood approach. The model
-> provides a better fit than the widely used JTT matrix and is recommended for
-> general use in protein phylogenetics.
+> Phylogenetic inference from amino acid sequence data uses mainly empirical models
+> of amino acid replacement and is therefore dependent on those models. Two of the
+> more widely used models, the Dayhoff and JTT models, are estimated using similar
+> methods that can utilize large numbers of sequences from many unrelated protein
+> families but are somewhat unsatisfactory because they rely on assumptions that
+> may lead to systematic error and discard a large amount of the information within
+> the sequences. The alternative method of maximum-likelihood estimation may
+> utilize the information in the sequence data more efficiently and suffers from no
+> systematic error, but it has previously been applicable to relatively few
+> sequences related by a single phylogenetic tree. Here, we combine the best
+> attributes of these two methods using an approximate maximum-likelihood method.
+> We implemented this approach to estimate a new model of amino acid replacement
+> from a database of globular protein sequences comprising 3,905 amino acid
+> sequences split into 182 protein families. While the new model has an overall
+> structure similar to those of other commonly used models, there are significant
+> differences. The new model outperforms the Dayhoff and JTT models with respect to
+> maximum-likelihood values for a large majority of the protein families in our
+> database. This suggests that it provides a better overall fit to the evolutionary
+> process in globular proteins and may lead to more accurate phylogenetic tree
+> estimates.
 
 ---
 
-The WAG (Whelan and Goldman) matrix was, at the time of publication, the
-most statistically rigorous empirically derived amino acid substitution matrix
-available. It was estimated from a training set of 182 protein families and
-182,926 aligned amino acid pairs, using maximum-likelihood estimation under
-the general time-reversible model.
+The counting methods behind the Dayhoff and JTT matrices use many sequences from
+many families, but rest on assumptions that can bias the result and discard much
+of the information in the sequences. Maximum-likelihood estimation uses the
+information fully, but had been practical only for a few sequences related by one
+tree. WAG joins the two with an approximate maximum-likelihood method, estimated
+from 3,905 sequences in 182 families of globular proteins. On most of those
+families it gives a higher likelihood than the Dayhoff and JTT matrices.
 
-The WAG matrix improved on JTT in two respects: it was derived from a much
-larger dataset, and the estimation method (maximum likelihood rather than
-counting transitions) better accounts for multiple substitutions along a branch
-and unequal usage of amino acids. Like all empirical matrices, WAG provides
-time-reversible exchangeabilities \( r_{ij} = r_{ji} \) along with a set of
-stationary amino acid frequencies.
+## Relevance to Hifuku
 
-For several years, WAG was the recommended default for protein phylogenetic
-analysis. It was superseded for most applications by LG (Le and Gascuel 2008;
-see [:material-note-text-outline: Le & Gascuel 2008](le2008.md)), which was
-estimated from a substantially larger and more diverse training set.
-
-In Hifuku, WAG is one of the built-in fixed-rate matrices. It remains useful as
-a reference model and for datasets from biological contexts (e.g., mitochondrial
-proteins) where WAG may outperform LG, and for compatibility with analyses
-previously run with WAG.
+WAG is one of Hifuku's built-in protein models, `hifuku.substitution.wag`,
+built by the same eigendecomposition as LG ([Le & Gascuel 2008](le2008.md)) and
+JTT ([Jones et al. 1992](jones1992.md)). Le and Gascuel later refined the same
+estimation approach with a larger database and among-site rate variation.

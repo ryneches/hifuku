@@ -6,13 +6,15 @@
 
 ## Abstract
 
-> Mitochondrial cytochrome oxidase I sequences from pocket gophers and their
-> chewing-louse ectoparasites confirm that the two groups have cospeciated: the
-> host and parasite phylogenies are congruent beyond chance. The rate of molecular
-> evolution, however, differs markedly between them. Overall nucleotide
-> substitution is about three times faster in lice, and synonymous substitution at
-> fourfold-degenerate sites is roughly an order of magnitude faster, a difference
-> that correlates with the difference in generation time between the two groups.
+> DNA sequences for the gene encoding mitochondrial cytochrome oxidase I in a group
+> of rodents (pocket gophers) and their ectoparasites (chewing lice) provide
+> evidence for cospeciation and reveal different rates of molecular evolution in
+> the hosts and their parasites. The overall rate of nucleotide substitution (both
+> silent and replacement changes) is approximately three times higher in lice, and
+> the rate of synonymous substitution (based on analysis of fourfold degenerate
+> sites) is approximately an order of magnitude greater in lice. The difference in
+> synonymous substitution rate between lice and gophers correlates with a
+> difference of similar magnitude in generation times.
 
 ---
 
@@ -42,7 +44,6 @@ branch score measures branch-length agreement, and the weight \( w \) tunes
 between them ([Section 5](../index.md#5-the-tree-metric)). Surveying several genes
 on one shared chart lets a reader see where gene maps coincide in topology but
 separate in branch length, the sequence-level analogue of the host-parasite
-comparison here. Rate variation of this kind is also why the likelihood model
-carries among-site rate heterogeneity (see [Yang 1994](yang1994.md)). See
+comparison here. See
 [Hafner & Nadler 1988](hafner1988coevolution.md) and
 [Demastes et al. 2012](demastes2012cophylogeny.md) for the same assemblage.

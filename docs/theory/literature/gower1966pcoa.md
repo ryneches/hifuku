@@ -5,7 +5,7 @@
       methods used in multivariate analysis. *Biometrika*, **53**(3-4), 325–338.
     - [:material-lock: DOI](https://doi.org/10.1093/biomet/53.3-4.325)
 
-## Summary
+## Abstract
 
 > This paper is concerned with the representation of a multivariate sample of size
 > *n* as points *P*₁, *P*₂, …, *P*ₙ in a Euclidean space. The interpretation of the
@@ -76,7 +76,7 @@ The paper is explicit about the failure mode. Where two or more roots are negati
 points cannot be found in real space with the required distances. A configuration
 may still be constructed, but it involves imaginary coordinate axes, and the
 consequences are geometrically incoherent: Gower gives the example of points
-\( Q_1(1, i) \) and \( Q_3(-1, -i) \), which are at zero distance from one another
+\( Q_1(1, i) \) and \( Q_2(-1, -i) \), which are at zero distance from one another
 yet appear distant in any real model. Where the negative roots are small in modulus
 the practical effect is slight. A large negative root is not recoverable.
 

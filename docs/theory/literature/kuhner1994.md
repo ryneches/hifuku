@@ -20,9 +20,10 @@ Kuhner and Felsenstein (1994) introduce the primary evaluation framework used in
 this paper: a simulation study comparing five phylogenetic reconstruction methods
 across 5,000 replicates per condition. Two accuracy measures are used: the
 Robinson-Foulds \( dT \) score for topological accuracy, and the **branch score**
-\( Bs \) for joint topology and branch length accuracy. A clade-indexed form of
-the branch score is the tree-distance metric behind Hifuku's two-dimensional
-chart.
+\( Bs \) for joint topology and branch length accuracy. A normalized form of the
+branch score is the length term of the tree metric behind Hifuku's
+two-dimensional chart; Hifuku calls it the clade branch score (CBS). The name is
+Hifuku's: the paper says "branch score" and works with unrooted trees.
 
 ## The Branch Score
 
@@ -51,13 +52,13 @@ Key properties noted by Kuhner and Felsenstein:
   rates.
 - \( dT \) is a special case of \( Bs \) where all \( b_i \in \{0, 1\} \).
 
-For rooted trees the same construction applies using ordered partitions (clades):
-each non-root node defines a clade (the leaf set of its subtree), and branches
-are indexed by clade rather than bipartition.
+The paper defines the score on unrooted trees, where every branch is a
+bipartition of the leaves.
 
 ## Hifuku's Tree-Distance Metric
 
-Hifuku's tree distance is a normalized form of the clade-indexed branch score.
+Hifuku's tree distance is built on a normalized form of the branch score, with
+each branch indexed by the split it induces.
 The chart is fixed by three anchor trees, and a tree is located by its three
 distances \( s_1, s_2, s_3 \) to them, which give its barycentric coordinates in
 the [two-dimensional chart](../index.md#6-the-three-anchor-2d-chart).
@@ -71,7 +72,7 @@ intensive quantity.
 Writing the three sums over the splits of one leaf set as
 
 $$A = \sum_v l_v(T)^2, \quad
-B = \sum_{v:\,\mathrm{clade\ match}} l_v(T)\,l_v(T'), \quad
+B = \sum_{v:\,\mathrm{split\ match}} l_v(T)\,l_v(T'), \quad
 C = \sum_v l_v(T')^2$$
 
 the distance is
@@ -116,20 +117,25 @@ sequence length conditions. The distance methods (Fitch-Margoliash, neighbor
 joining) were slightly inferior under equal rates but similarly accurate under
 unequal rates per branch; both were unbiased. Parsimony and compatibility showed
 bias when rates varied across branches, tending to incorrectly group taxa with
-long branches (long-branch attraction, Ref: felsenstein1981pruning). When rates
-varied across sites, all methods showed inaccuracy and bias.
+long branches, which the authors attribute to the effect Felsenstein (1978)
+described. When rates varied across sites, all methods showed inaccuracy and
+bias.
 
-The branch score results (Tables 1–4, part C) showed that the three
-branch-length-estimating methods (ML, F-M, NJ) performed similarly in absolute
-accuracy, consistent with the metric being dominated by the longest branches.
+The branch score results (Tables 1–4, part C) showed that for low evolutionary
+rates the three branch-length-estimating methods (ML, F-M, NJ) were equally
+successful at estimating branch lengths, while for higher rates maximum
+likelihood was slightly more successful; all three were unbiased.
 
 ## Relationship to Robinson-Foulds and BHV
 
-\( Bs \) sits between the purely topological RF distance
+\( Bs \) is a different distance from both the purely topological RF distance
 (Ref: robinson1981rf) and the BHV geodesic (Ref: billera2001bhv). RF ignores
-branch lengths entirely; BHV measures the true geodesic through tree space, which
-may pass through multiple topology orthants. The branch score is the Euclidean
-distance in the *ambient* bipartition space, a Euclidean approximation whose
-three sums a single post-order traversal reads in time linear in the node count.
-That cost makes it a good choice for the distances that fix the chart
-coordinates.
+branch lengths entirely. BHV measures the shortest path through a space of trees
+whose topologies are glued orthants, a path that may pass through several of them.
+The branch score is the Euclidean distance between branch-length vectors indexed by
+all bipartitions, so it is exactly Euclidean, not an approximation to BHV
+distance. Its three sums are read in one post-order traversal, in time linear in
+the node count, which makes it cheap enough for the distances that fix the chart
+coordinates. Because the branch score is Euclidean, Hifuku's chart is a projection
+of a Euclidean embedding (theory overview,
+[Section 6](../index.md#6-the-three-anchor-2d-chart)).

@@ -44,10 +44,12 @@ The authors define the goal of QD as a maximally diverse collection of
 individuals, with respect to a space of possible behaviors, in which each
 member performs as well as possible. The behavior space is divided into $t$
 niches $\{N_1, \dots, N_t\}$ that together cover it, and the task is to
-maximize a quality measure $Q$ within every niche. Two statements in their
-Section 1 carry weight for any summary of a run. First, all parts of the
-behavior space are considered equally important. Second, diversity takes
-priority over quality, so a QD algorithm must not drive search away from
+maximize a quality measure $Q$ within every niche. One statement in their
+Section 1 carries weight for any summary of a run: "all parts of the behavior
+space are considered equally important". They contrast QD with approaches that
+"assign priority to higher-performing regions", and keep the term *diverse
+quality* for methods in which quality takes priority over diversity. A reading
+of the two together is that a QD algorithm must not drive search away from
 regions of lower performance. For a niche where no point has been found, they
 set $Q_i = 0$ (their footnote 2).
 
@@ -92,12 +94,13 @@ scores between treatments, not of one run's score against its own history.
 ## Relevance to Hifuku
 
 Hifuku is a MAP-Elites illumination of tree space, so the QD-score is the
-native summary of a survey's archive. With log-likelihood as fitness and the
-gate floor $F$ as the offset, an empty niche and an elite at the floor both
-contribute zero, which meets the paper's convention for empty bins, and the
-score is the sum of $l_i - F$ over the filled niches. By the slab
+native summary of a survey's archive. With log-likelihood as fitness, Hifuku
+measures each elite above the lowest elite the survey has held, $m$, so an
+empty niche and the lowest elite both contribute zero, which meets the paper's
+convention for empty bins, and the score is $Q = S - N m$, the sum of
+$l_i - m$ over the filled niches (see [the halt page](../halt.md)). By the slab
 construction of Strahler (1952), that sum is the area under the archive's
-hypsometric curve. The paper's statement that all parts of the behavior
+hypsometric curve above $m$. The paper's statement that all parts of the behavior
 space are equally important supports an unweighted sum over niches. Its
 Figure 9 supports reading the flattening of the QD-score as the end of
 useful search, but a rule that decides when that flattening has happened

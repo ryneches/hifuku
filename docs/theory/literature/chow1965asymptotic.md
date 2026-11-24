@@ -4,6 +4,10 @@
     - **Chow, Y. S., & Robbins, H. (1965).** On the asymptotic theory of fixed-width sequential confidence intervals for the mean. *The Annals of Mathematical Statistics*, **36**(2), 457–462.
     - [:material-lock-open-variant: DOI](https://doi.org/10.1214/aoms/1177700156)
 
+## Abstract
+
+The paper has no abstract.
+
 ---
 
 Chow and Robbins give the classical result for a stopping rule that depends on

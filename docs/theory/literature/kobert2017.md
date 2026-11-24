@@ -6,43 +6,50 @@
 
 ## Abstract
 
-> Site-repeats are groups of alignment sites that produce identical partial
-> likelihood vectors at one or more internal nodes of the tree. Detecting and
-> exploiting these repeats avoids redundant computation and can reduce runtime
-> by up to an order of magnitude on typical biological datasets. An efficient
-> detection algorithm and integration into RAxML are described.
+> The phylogenetic likelihood function (PLF) is the major computational
+> bottleneck in several applications of evolutionary biology such as phylogenetic
+> inference, species delimitation, model selection, and divergence times
+> estimation. Given the alignment, a tree and the evolutionary model parameters,
+> the likelihood function computes the conditional likelihood vectors for every
+> node of the tree. Vector entries for which all input data are identical result
+> in redundant likelihood operations which, in turn, yield identical conditional
+> values. Such operations can be omitted for improving runtime and, using
+> appropriate data structures, reducing memory usage. We present a fast, novel
+> method for identifying and omitting such redundant operations in phylogenetic
+> likelihood calculations, and assess the performance improvement and memory
+> savings attained by our method. Using empirical and simulated data sets, we show
+> that a prototype implementation of our method yields up to 12-fold speedups and
+> uses up to 78% less memory than one of the fastest and most highly tuned
+> implementations of the PLF currently available. Our method is generic and can
+> seamlessly be integrated into any phylogenetic likelihood implementation.
 
 ---
 
-The Felsenstein pruning algorithm computes a partial likelihood vector at each
-internal node for each alignment site (or site pattern). For two sites that have
-identical observed characters in all taxa, those vectors will be identical at
-every internal node from the leaves upward, until some difference in the tree
-makes them diverge. The key observation of Kobert et al. (2017) is that this
-redundancy extends beyond identical site patterns: even sites with different
-patterns can produce identical partial likelihood vectors at internal nodes
-further from the leaves, because the pruning recursion may "converge" to the
-same state after multiple levels of averaging.
+The pruning algorithm computes a conditional likelihood vector at every node of
+the tree for every alignment site. Two standard savings are already in common
+use. Site-pattern compression evaluates each distinct alignment column once and
+weights it by its count. Precomputation at cherries tabulates the conditional
+likelihoods for every pair of tip states.
 
-The algorithm detects these *site-repeats* (groups of sites producing identical
-partial likelihood vectors at a given node) during a preprocessing pass over the
-alignment and tree. Sites in the same repeat group share their partial likelihood
-storage and computation at that node, reducing both memory and arithmetic
-operations. On empirical datasets the speedup can be 5-10x compared to
-per-pattern compression alone.
+The paper generalizes the first saving to every node. The conditional likelihood
+of a site at a node depends only on the characters of that site at the tips of
+the node's subtree, and on the branch lengths and model, which are common to all
+sites. So two sites are *repeats* at a node when their characters agree on the
+taxa below it, even when their whole columns differ. Two sites can repeat at a
+node near the tips and not at its ancestors. Because branch lengths differ
+between subtrees, the authors count identical patterns as repeats only when they
+appear at the tips of the same subtree.
 
-Hifuku's alignment compressor uses a site-pattern compression step (grouping
-identical columns) before passing the alignment to the GPU kernel. The
-site-repeat detection concept from this paper is a logical extension that is not
-yet implemented but is noted as a potential future optimization in the likelihood
-kernel design. The basic pattern compression achieves the most important
-gains (2-5x) for typical alignment sizes without the algorithmic complexity of
-full site-repeat detection.
+The repeats at each node are found by a bottom-up traversal: a node is processed
+once the repeats of its two children are known, starting from the tips, where
+every site with the same character is trivially a repeat. Only one entry per
+class of repeats is computed and stored at each node. Against PLL, one of the
+most highly tuned likelihood implementations, a prototype runs faster by a factor
+of 2 to 12 and uses up to 78% less memory.
 
-## Key result
+## Relevance to Hifuku
 
-**Theorem 1 (Kobert et al.).** Two alignment sites produce identical partial
-likelihood vectors at a node \( v \) if and only if they produce identical
-partial likelihood vectors at every descendant of \( v \) that has the same
-taxon subset. This locality property allows efficient bottom-up detection during
-a single postorder tree traversal.
+Hifuku compresses an alignment to its distinct columns and weights each pattern by
+its count, the first of the two standard savings. It does not detect repeats at
+internal nodes. The paper's method would apply to the host and device likelihood
+alike, since it changes which entries are computed and not how.

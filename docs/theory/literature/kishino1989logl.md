@@ -54,8 +54,9 @@ $$\hat V = \widehat{\mathrm{Var}}\bigl[l_{(2)}(\hat\theta_{(2)}|X) - l_{(1)}(\ha
 
 This is \( n \) times the sample variance of the per-site log-likelihood ratio.
 Writing that per-site standard deviation as \( s \), the standard error of the
-difference is \( \sqrt{n}\,s \). Equation 13 builds the 95 percent interval from
-\( \pm 1.96 \sqrt{\hat V} \).
+difference is \( \sqrt{n}\,s \). Equation 13 gives the 95 percent confidence
+interval on the posterior probability of the first topology, by shifting the
+log-likelihood difference by \( \pm 1.96 \sqrt{\hat V} \) in equation 9.
 
 The method expresses the variance explicitly to avoid the cost of bootstrap
 resampling, and the paper reports that its estimates agree well with bootstrap
@@ -71,8 +72,9 @@ from 5.92 at 232 sites to 22.66 at 5198.
 
 Those errors are far more nearly constant after division by \( \sqrt{n} \) than
 after division by \( n \): over a 22-fold range of sequence length, the first
-varies by a factor of 2.4 and the second by 6.6. The measurement is reproduced in
-`docs/theory/algebra/kishino1989logl-margin-scaling.py`.
+varies by a factor of 2.4 and the second by 6.6. This is an observation from
+their table; the \( \sqrt{n} \) scaling itself follows from equation 12 and is
+derived in `docs/theory/algebra/kishino1989logl-margin-scaling.py`.
 
 ## Relevance to Hifuku
 
@@ -83,6 +85,11 @@ region of tree space for alignments of different length. The coefficient lives i
 `constants.ARCHIVE_LOGL_MARGIN_COEFF` and the gate is applied in
 `driver._floor`. A caller who wants a fixed number of nats sets `logl_margin`,
 and one who wants an absolute floor sets `logl_floor`.
+
+Equation 12 has a second use in Hifuku. The analysis functions put every elite
+of an archive on one scale, its height below the archive's best tree divided by
+its own standard error against that tree, computed by equation 12 over the
+site patterns (see [Datums and shorelines](../datum.md)).
 
 The coefficient places the gate about seven times the 95 percent half-width of
 equation 13, using the per-site standard deviations of Table 1. The gate bounds

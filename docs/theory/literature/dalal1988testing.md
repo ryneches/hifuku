@@ -110,8 +110,8 @@ in four ways.
 - **A candidate form for the coverage curve.** If the niches are found at
   independent depths with a common distribution \( G \), the expected coverage
   curve is \( N\, G(t) \). The exponential case,
-  \( \lambda(1 - e^{-\mu t}) \), is a concrete conjecture to test against the
-  analytic properties already derived for the survey. Niches are not found
+  \( \lambda(1 - e^{-\mu t}) \), is a concrete conjecture to test against a
+  survey's recorded coverage curve. Niches are not found
   independently, since a walk reaches a niche from its neighbors, so the
   independence assumption needs its own check. Bickel's result suggests that a
   law of large numbers for \( K_N(t)/N \) may be enough.
@@ -121,10 +121,12 @@ in four ways.
   this paper says cannot be estimated precisely from a discovery curve. A rule
   stated in rates may be better determined than a rule stated as a predicted
   end point.
-- **The halt rule is already a rate rule.** Hifuku's halt fires when the
-  windowed coverage and precision rates fall below fixed thresholds. In the
-  terms of this paper, the halt is a marginal-rate stopping rule, with the
-  thresholds in place of the cost ratio \( f'/c \).
+- **The halt rule is already a rate rule.** Hifuku's default halt fires when
+  the growth exponent of the QD-score, the gain from a doubling of effort, falls
+  to a threshold; the optional rate rule fires when the windowed coverage and
+  precision rates fall below fixed thresholds. In the terms of this paper, both
+  are marginal-rate stopping rules, with the threshold in place of the cost
+  ratio \( f'/c \) (see [the halt page](../halt.md)).
 - **The guard appears a third time.** Every stopping rule in this literature
-  needs a minimum run before it may stop. The derived properties of the survey
-  can set it.
+  needs a minimum run before it may stop. Hifuku's halt judges no checkpoint
+  before four times the variations of the first, two doublings of effort.

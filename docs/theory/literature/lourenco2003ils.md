@@ -6,13 +6,17 @@
 
 ## Abstract
 
-> Iterated local search is a simple and general metaheuristic that builds a walk
-> through the space of local optima of a problem. From the current local optimum
-> it applies a perturbation, runs a local search to reach a new local optimum, and
-> accepts or rejects the result by an acceptance criterion. The method is a biased
-> sampling of the set of local optima and consistently outperforms random restart;
-> its performance turns on the strength of the perturbation and the choice of
-> acceptance criterion.
+The printed chapter has no abstract. The authors' abstract below is from the
+preprint of the chapter (arXiv:math/0102188) and is also the abstract in the
+publisher's metadata.
+
+> This is a survey of "Iterated Local Search", a general purpose metaheuristic for
+> finding good solutions of combinatorial optimization problems. It is based on
+> building a sequence of (locally optimal) solutions by: (1) perturbing the
+> current solution; (2) applying local search to that modified solution. At a high
+> level, the method is simple, yet it allows for a detailed use of problem-
+> specific properties. After giving a general framework, we cover the uses of
+> Iterated Local Search on a number of well studied problems.
 
 ---
 

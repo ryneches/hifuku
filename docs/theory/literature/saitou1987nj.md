@@ -6,12 +6,18 @@
 
 ## Abstract
 
-> The neighbor-joining method reconstructs a phylogenetic tree from a matrix of
-> pairwise evolutionary distances. Starting from a starlike tree, it repeatedly
-> joins the pair of operational taxonomic units that minimizes the total branch
-> length of the resulting tree, producing both the topology and the branch lengths
-> of a unique final tree. Computer simulations show that it recovers the correct
-> unrooted topology more efficiently than several other distance methods.
+> A new method called the neighbor-joining method is proposed for reconstructing
+> phylogenetic trees from evolutionary distance data. The principle of this method
+> is to find pairs of operational taxonomic units (OTUs [=neighbors]) that minimize
+> the total branch length at each stage of clustering of OTUs starting with a
+> starlike tree. The branch lengths as well as the topology of a parsimonious tree
+> can quickly be obtained by using this method. Using computer simulation, we
+> studied the efficiency of this method in obtaining the correct unrooted tree in
+> comparison with that of five other tree-making methods: the unweighted pair group
+> method of analysis, Farris's method, Sattath and Tversky's method, Li's method,
+> and Tateno et al.'s modified Farris method. The new, neighbor-joining method and
+> Sattath and Tversky's method are shown to be generally better than the other
+> methods.
 
 ---
 
@@ -50,7 +56,7 @@ Neighbor-joining builds the anchor trees that fix Hifuku's chart. Each of the
 three anchors \( r_1, r_2, r_3 \) is a neighbor-joining tree, computed by
 [`nj_tree`][hifuku.nj.nj_tree] from a corrected pairwise distance matrix: the
 Jukes-Cantor (1969) correction for DNA and the Kimura (1983) correction for
-protein (see [Jukes & Cantor 1969](jukes1969.md) and [Kimura 1983](kimura1983.md)).
+protein.
 The three anchors' pairwise distances are embedded in the plane to give the
 two-dimensional chart ([Section 6](../index.md#6-the-three-anchor-2d-chart)).
 
