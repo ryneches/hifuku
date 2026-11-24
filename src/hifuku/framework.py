@@ -559,7 +559,7 @@ class Framework:
         """
         from hifuku.anchor_triangle import AnchorTriangle
         from hifuku.archive import _set_global_leaf_indices
-        from hifuku.metric import CBSMetric
+        from hifuku.metric import BranchScoreMetric
         from hifuku.nj import DistanceCorrectionStats
         from hifuku.taxa import TaxonTable
         from hifuku.tree_io import read_tree
@@ -615,7 +615,7 @@ class Framework:
                     r1=by_label[anchors[0]], r2=by_label[anchors[1]],
                     r3=by_label[anchors[2]],
                     dist=c["dist"][:], qual=c["qual"][:],
-                    metric=CBSMetric(w=metric_w))))
+                    metric=BranchScoreMetric(w=metric_w))))
 
         framework = cls(taxon_table=tt, alignments=alignments, charts=charts,
                         model=_s(group.attrs["model"]), metric_w=metric_w,

@@ -19,7 +19,7 @@ pair before measuring, in ``branch_score._shared_parts``. The device holds one
 walking tree and measures it against three anchors at once, so it carries the
 restriction per anchor rather than per tree.
 
-Ref: kuhner1994branch (clade branch score).
+Ref: kuhner1994branch (branch score distance).
 Ref: robinson1981rf (topological distance).
 """
 from __future__ import annotations

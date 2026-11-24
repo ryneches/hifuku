@@ -230,7 +230,7 @@ def _recompute_all_p_mat_kernel_for(n_states: int):
 
 @cuda.jit(device=True)
 def _barycentric_device(s1_sq, s2_sq, s3_sq, A_inv, Mbary_inv, rhs_off, P3):
-    """Barycentric coordinates and the out-of-plane residual from squared CBS
+    """Barycentric coordinates and the out-of-plane residual from squared tree
     distances.  Mirrors ``anchor_triangle.barycentric``, verified in
     ``docs/theory/algebra/barycentric_cartesian.py``.  P1 = (0, 0) by
     construction, so the residual is ``z = sqrt(max(0, s1^2 - |X|^2))``."""
@@ -977,7 +977,7 @@ def _relabel_to(tree, canon_names, taxon_table):
     """Return the same tree with leaf position ``i`` bound to ``canon_names[i]``.
 
     A pure re-indexing of the leaf nodes: the topology, the taxa, the branch
-    lengths, and the label-based CBS are unchanged.  Every tree in a GPU survey is
+    lengths, and the label-based tree distance are unchanged.  Every tree in a GPU survey is
     relabeled to one shared order because ``ChainTrees2D`` carries a single
     tip-partials array and a single leaf-global-index array, so leaf position must
     mean the same taxon in every chain.

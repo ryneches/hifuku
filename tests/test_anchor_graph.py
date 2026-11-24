@@ -24,7 +24,7 @@ from hifuku.anchor_triangle import (
     triangle_quality,
     triple_quality,
 )
-from hifuku.metric import CBSMetric
+from hifuku.metric import BranchScoreMetric
 from hifuku.nj import nj_tree
 from hifuku.taxa import TaxonTable
 
@@ -53,7 +53,7 @@ def anchors():
             _set_global_leaf_indices(child, tt)
             trees.append(child)
             labels.append(f"v{len(trees)}")
-    return trees, labels, CBSMetric(w=0.5)
+    return trees, labels, BranchScoreMetric(w=0.5)
 
 
 # ---- the N-anchor graph ----------------------------------------------------

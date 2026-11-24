@@ -933,11 +933,11 @@ class Survey:
 
         Built from the NJ tree of every alignment in the pool, so analysis over
         the whole cloud uses one normalization.  A chart carries its own
-        ``CBSMetric``, whose weight ``w`` comes from
+        ``BranchScoreMetric``, whose weight ``w`` comes from
         that chart alone, so this is not the metric of any one chart.
         """
-        from hifuku.anchor_triangle import CBSMetric
-        return CBSMetric(w=self.metric_w)
+        from hifuku.anchor_triangle import BranchScoreMetric
+        return BranchScoreMetric(w=self.metric_w)
 
     def archive(self, gene, chart=0, run=None):
         """EliteArchive for a surveyed gene on a chart.

@@ -1,5 +1,5 @@
 """Tree-distance metric bundle: reference matching, branch-score scalars, and
-the ``TreeMetric`` contract with its ``CBSMetric`` implementation.
+the ``TreeMetric`` contract with its ``BranchScoreMetric`` implementation.
 
 The 2D chart consumes a ``TreeMetric``; the reference tables, the A/B/C scalars
 and the device helpers that compare two trees live in this package.
@@ -18,9 +18,9 @@ from hifuku.metric.splits import (
     init_ref_len_by_node,
 )
 from hifuku.metric.branch_score import (
-    CBSMetric,
+    BranchScoreMetric,
     TreeMetric,
-    _cbs_dist_quality,
+    _branch_score_dist_quality,
     compute_A,
     compute_B,
     cv_from_scalars,
@@ -44,9 +44,9 @@ __all__ = [
     "clade_hash",
     "compute_shared",
     "init_ref_len_by_node",
-    "CBSMetric",
+    "BranchScoreMetric",
     "TreeMetric",
-    "_cbs_dist_quality",
+    "_branch_score_dist_quality",
     "compute_A",
     "compute_B",
     "cv_from_scalars",

@@ -91,7 +91,7 @@ al. use as the outgroup to root the NCLDV tree.
 
 Where the paper scores a gene tree by counting recovered clades, Hifuku places
 each gene's likelihood landscape on a shared
-[two-dimensional chart](../index.md) under the normalized clade branch score
+[two-dimensional chart](../index.md) under the normalized branch score
 (Ref: kuhner1994branch) and Robinson-Foulds (Ref: robinson1981rf) metric, so
 congruence becomes a distance and disagreement becomes a direction. The
 neighbor-joining tree (Ref: saitou1987nj) of each alignment fixes the chart

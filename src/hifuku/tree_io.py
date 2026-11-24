@@ -185,7 +185,7 @@ class HifukuTree:
         int32, shape (n_nodes,). For leaf nodes 0 to n_leaves - 1, the
         global TaxonTable index of that leaf's taxon. Internal nodes and
         the root hold -1. ``read_tree`` sets this field, and ``restrict``
-        carries it forward. Globally consistent CBS clade hashes need this
+        carries it forward. Globally consistent split hashes need this
         field.
 
     Notes

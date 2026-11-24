@@ -24,7 +24,7 @@ import pytest
 
 from hifuku.alignment import load_alignment
 from hifuku.archive import _set_global_leaf_indices
-from hifuku.metric import CBSMetric
+from hifuku.metric import BranchScoreMetric
 from hifuku.nj import nj_tree
 from hifuku.ordination import distances, mds, split_coordinates
 from hifuku.taxa import TaxonTable
@@ -58,7 +58,7 @@ def _random_trees(n, n_taxa=8, seed=0):
 @pytest.fixture(scope="module")
 def cloud():
     trees, tt = _random_trees(40, seed=0)
-    metric = CBSMetric(w=0.5)
+    metric = BranchScoreMetric(w=0.5)
     return trees, tt, metric
 
 
@@ -78,7 +78,7 @@ def test_the_coordinate_distance_reproduces_the_metric(cloud):
 
 def test_the_coordinates_are_exact_at_pure_branch_length(cloud):
     trees, _tt, _m = cloud
-    metric = CBSMetric(w=0.0)
+    metric = BranchScoreMetric(w=0.0)
     X = split_coordinates(trees, metric)
     for i, j in itertools.islice(itertools.combinations(range(len(trees)), 2), 30):
         want = float(metric(trees[i], trees[j])[0])
@@ -88,7 +88,7 @@ def test_the_coordinates_are_exact_at_pure_branch_length(cloud):
 
 def test_the_coordinates_are_exact_at_pure_topology(cloud):
     trees, _tt, _m = cloud
-    metric = CBSMetric(w=1.0)
+    metric = BranchScoreMetric(w=1.0)
     X = split_coordinates(trees, metric)
     for i, j in itertools.islice(itertools.combinations(range(len(trees)), 2), 30):
         want = float(metric(trees[i], trees[j])[0])
@@ -182,7 +182,7 @@ def test_classical_scaling_carries_no_negative_eigenvalue_mass():
     """
     for seed in (0, 1, 2):
         trees, _tt = _random_trees(25, seed=seed)
-        metric = CBSMetric(w=0.5)
+        metric = BranchScoreMetric(w=0.5)
         D = distances(trees, metric)
         _X, info = mds(D, dim=2, report=True)
         assert info.negative_mass <= 1e-8 * max(info.positive_mass, 1.0), seed

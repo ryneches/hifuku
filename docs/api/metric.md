@@ -11,6 +11,6 @@ in [0, 1], so `w` weights topology against branch length in the same way on
 every data set, and no two trees are further apart than 1. The chart owns a
 metric instance built with its topology weight.
 
-::: hifuku.metric.CBSMetric
+::: hifuku.metric.BranchScoreMetric
 
 ::: hifuku.metric.TreeMetric

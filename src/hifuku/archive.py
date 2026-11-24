@@ -350,7 +350,7 @@ class EliteArchive:
 
         ``coords="barycentric"`` returns the niche centers ``(lam1, lam2)``;
         ``coords="cartesian"`` maps them through the anchor triangle into the
-        Euclidean CBS plane.  ``anchors`` defaults to the archive's stored
+        Euclidean chart plane.  ``anchors`` defaults to the archive's stored
         ``anchors``; a cartesian request with neither is an error.
         """
         from hifuku.utils import barycentric_to_cartesian

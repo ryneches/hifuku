@@ -150,7 +150,7 @@ def masked_parts_strided_device(ti, n_threads, m, parent, clade_value, run_len,
     onto the first and the second is skipped, so their shared split counts once
     and carries its whole length.
 
-    Ref: kuhner1994branch (clade branch score), robinson1981rf (shared splits).
+    Ref: kuhner1994branch (branch score distance), robinson1981rf (shared splits).
     """
     A = numba.float64(0.0)
     B = numba.float64(0.0)
@@ -198,7 +198,7 @@ def masked_parts_device(m, node_order, parent, left_child, right_child,
     with a block calls them separately, so that the parts loop takes a stride
     per thread.
 
-    Ref: kuhner1994branch (clade branch score), robinson1981rf (shared splits).
+    Ref: kuhner1994branch (branch score distance), robinson1981rf (shared splits).
     """
     masked_sweep_device(m, node_order, edge_len, leaf_value, n_leaves,
                         clade_value, run_len)
@@ -295,7 +295,7 @@ def normalized_s_sq_device(A, B, C_ref, shared, n_shared, w):
 
     Both terms are ratios of sums over the same splits, so the taxon count
     cancels and the distance reads dissimilarity alone.  Mirrors
-    ``metric.branch_score._cbs_dist_quality``.  The result is clamped at zero.
+    ``metric.branch_score._branch_score_dist_quality``.  The result is clamped at zero.
 
     Ref: kuhner1994branch, robinson1981rf.
     """

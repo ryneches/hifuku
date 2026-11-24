@@ -35,6 +35,18 @@ describe only what is current.
   `SHORELINE_GATE_MIN_ELITES`.
 - The theory page "Datums and shorelines" and the derivation
   `docs/theory/algebra/kishino1989logl-pattern-weighted-se.py`.
+- `scripts/move_mix.sh --resume DIR` continues a launch that stopped, and
+  `--dry-run` shows what a launch or a resume would run. A launch records its
+  settings in `launch.env`.
+
+### Changed
+- `CBSMetric` is now `BranchScoreMetric`, and `_cbs_dist_quality` is now
+  `_branch_score_dist_quality`. The documentation calls the length term a
+  normalized branch score, after the branch score of Kuhner and Felsenstein
+  (1994), in place of "clade branch score". Survey files are unaffected: they
+  record the metric as `normalized_branch_score` and its weight `metric_w`, not
+  a class name. The error that `embed_anchor_triangle` raises for anchors at
+  distance zero now reads "at tree distance zero".
 
 ### Removed
 - `hifuku.analysis2d.elevation_map`, its re-export from `hifuku.analysis`, and the

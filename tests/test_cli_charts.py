@@ -247,13 +247,13 @@ def test_selection_refuses_a_collapsed_triangle(tmp_path):
     """Two identical anchors give a triangle of zero quality, not a chart."""
     from hifuku.charts import chart_table
     from hifuku.cli import _load_pool
-    from hifuku.metric import CBSMetric
+    from hifuku.metric import BranchScoreMetric
     duplicate = tmp_path / "geneD.fasta"
     duplicate.write_bytes(Path(_ALNS[0]).read_bytes())
     paths = [*_ALNS, str(duplicate)]
     labels = ["geneA", "geneB", "geneC", "geneD"]
     _tt, trees, _m = _load_pool(paths, labels, "jc69")
-    table = chart_table(trees, labels, CBSMetric(w=0.0))
+    table = chart_table(trees, labels, BranchScoreMetric(w=0.0))
 
     collapsed = [row for row, (a, b, c) in enumerate(table.triples)
                  if table.Q[row] == 0.0]

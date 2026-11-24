@@ -96,7 +96,7 @@ def split_coordinates(trees, metric) -> np.ndarray:
     ----------
     trees : sequence of HifukuTree
         Trees on one namespace, each with ``global_leaf_indices`` set.
-    metric : CBSMetric
+    metric : BranchScoreMetric
         The metric whose weight ``w`` scales the two blocks.
         Use :attr:`hifuku.survey_io.Survey.metric` to score a survey under the
         metric its charts were normalized against.
@@ -143,7 +143,7 @@ def distances(source, metric=None) -> np.ndarray:
     """The full matrix of tree distances, computed through the coordinates.
 
     The result is exact.  It is the same number
-    :class:`~hifuku.metric.branch_score.CBSMetric` returns for a pair, computed
+    :class:`~hifuku.metric.branch_score.BranchScoreMetric` returns for a pair, computed
     for every pair at once.
 
     Parameters
@@ -151,7 +151,7 @@ def distances(source, metric=None) -> np.ndarray:
     source : Survey or sequence of HifukuTree
         A survey uses its cloud, in the order :meth:`Survey.cloud` gives, and
         its own metric.  A sequence of trees needs ``metric``.
-    metric : CBSMetric, optional
+    metric : BranchScoreMetric, optional
         Required when ``source`` is a sequence of trees.
 
     Returns

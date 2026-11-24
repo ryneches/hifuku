@@ -7,7 +7,7 @@ behavior.
 ```
 TaxonTable ──► read_tree ──► nj_tree ──► AnchorTriangle.from_anchors
                 │                                   │
-                └──► load_alignment                 │  (chart + CBS/RF metric)
+                └──► load_alignment                 │  (chart + branch-score/RF metric)
                            │                        ▼
                      log_likelihood ◄────── SurveyRun.execute
                      (CPU or GPU)                    │
@@ -40,7 +40,7 @@ TaxonTable ──► read_tree ──► nj_tree ──► AnchorTriangle.from_a
 | [`hifuku.gpu_pruning`](gpu_pruning.md) | `log_likelihood_gpu` |
 | [`hifuku.moves`](moves.md) | `nni_move`, `spr_move`, `branch_scale_move`, `branch_slide_move` |
 | [`hifuku.nj`](nj.md) | `nj_tree` |
-| [`hifuku.metric`](metric.md) | `CBSMetric`, `TreeMetric` |
+| [`hifuku.metric`](metric.md) | `BranchScoreMetric`, `TreeMetric` |
 | [`hifuku.anchor_triangle`](anchor_triangle.md) | `AnchorTriangle`, `TreeMetric`, `barycentric` |
 | [`hifuku.archive`](archive.md) | `run_archive`, `EliteArchive`, `locate_tree` |
 | [`hifuku.gpu_walk`](gpu_walk.md) | `run_archive_gpu`, `evaluate_gpu` |

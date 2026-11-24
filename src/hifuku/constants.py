@@ -318,7 +318,8 @@ ARCHIVE_LOGL_MARGIN_COEFF: float = 5.0
 # overlap fraction does not predict it, and holding every tree under 90 taxa
 # gives the same bands, so the count is what matters rather than the proportion.
 METRIC_MIN_SHARED_TAXA: int = 35
-# Topology weight in [0, 1]: 0 = branch length (CBS), 1 = topology (RF).
+# Topology weight in [0, 1]: 0 = branch length (normalized branch score),
+# 1 = topology (RF).
 # The default gives the two terms equal weight.  Branch length alone makes some
 # anchor triples near-collinear, and the topology term separates them.
 METRIC_W: float = 0.5

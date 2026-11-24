@@ -22,8 +22,9 @@ across 5,000 replicates per condition. Two accuracy measures are used: the
 Robinson-Foulds \( dT \) score for topological accuracy, and the **branch score**
 \( Bs \) for joint topology and branch length accuracy. A normalized form of the
 branch score is the length term of the tree metric behind Hifuku's
-two-dimensional chart; Hifuku calls it the clade branch score (CBS). The name is
-Hifuku's: the paper says "branch score" and works with unrooted trees.
+two-dimensional chart. The square root of \( Bs \) is often used as a distance
+between trees, the branch score distance; the phangorn package computes it as
+`KF.dist`, the Kuhner-Felsenstein (KF) distance.
 
 ## The Branch Score
 

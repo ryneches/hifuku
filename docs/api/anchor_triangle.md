@@ -9,7 +9,7 @@ places a query tree in barycentric coordinates. See
 
 ::: hifuku.anchor_triangle.TreeMetric
 
-::: hifuku.anchor_triangle.CBSMetric
+::: hifuku.anchor_triangle.BranchScoreMetric
 
 ::: hifuku.anchor_triangle.compute_anchor_distances
 

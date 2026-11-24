@@ -45,7 +45,7 @@ import numpy as np
 import hifuku.metric  # noqa: F401
 from hifuku.alignment import load_alignment
 from hifuku.constants import B_FRAC_THRESHOLD, METRIC_W, _SATURATED_DIST
-from hifuku.metric.branch_score import CBSMetric, _shared_parts
+from hifuku.metric.branch_score import BranchScoreMetric, _shared_parts
 from hifuku.nj import nj_tree
 from hifuku.taxa import TaxonTable
 
@@ -56,7 +56,7 @@ _M = Path("notebooks/data/ncldv_markers")
 tt = TaxonTable()
 trees = {n: nj_tree(load_alignment(str(_M / f"{n}.faa"), tt), tt)
          for n in MARKERS}
-metric = CBSMetric()
+metric = BranchScoreMetric()
 
 rows = []
 for i, a in enumerate(MARKERS):

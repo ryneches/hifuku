@@ -50,7 +50,7 @@ the same coordinate system. The question Hafner and Nadler ask of a host tree an
 a parasite tree, whether two independently inferred phylogenies agree in
 topology and in branch length, is the question a reader asks of two gene maps on
 Hifuku's shared chart. The tree metric answers it in the same two parts: the
-Robinson-Foulds term measures topological agreement and the clade branch score
+Robinson-Foulds term measures topological agreement and the normalized branch score
 measures branch-length agreement, mixed under the weight \( w \)
 ([Section 5](../index.md#5-the-tree-metric)). See also
 [Hafner et al. 1994](hafner1994cospeciating.md) and

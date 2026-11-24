@@ -24,7 +24,7 @@ import pytest
 
 from hifuku.constants import METRIC_MIN_SHARED_TAXA
 from hifuku.metric import (
-    CBSMetric,
+    BranchScoreMetric,
     pair_is_measurable,
     require_measurable_anchors,
 )
@@ -110,7 +110,7 @@ class TestTheMetricReturnsNoDistance:
     """
 
     def _two(self, n_shared):
-        from hifuku.metric.branch_score import CBSMetric  # noqa: F401
+        from hifuku.metric.branch_score import BranchScoreMetric  # noqa: F401
         rng = np.random.default_rng(3)
         tt = TaxonTable()
         left = [f"a{i:03d}" for i in range(60)]
@@ -127,22 +127,22 @@ class TestTheMetricReturnsNoDistance:
         """
         import math
         a, b = self._two(0)
-        assert math.isnan(CBSMetric(w=0.5)(a, b)[0])
+        assert math.isnan(BranchScoreMetric(w=0.5)(a, b)[0])
 
     def test_too_few_shared_taxa_gives_no_distance(self):
         import math
         a, b = self._two(6)
-        assert math.isnan(CBSMetric(w=0.5)(a, b)[0])
+        assert math.isnan(BranchScoreMetric(w=0.5)(a, b)[0])
 
     def test_enough_shared_taxa_gives_a_distance(self):
         import math
         a, b = self._two(60)
-        assert math.isfinite(CBSMetric(w=0.5)(a, b)[0])
+        assert math.isfinite(BranchScoreMetric(w=0.5)(a, b)[0])
 
     def test_the_shared_count_is_reported(self):
         """Chart selection and the weighted embedding both read this."""
         a, b = self._two(40)
-        assert CBSMetric(w=0.5).shared_taxa(a, b) == 40
+        assert BranchScoreMetric(w=0.5).shared_taxa(a, b) == 40
 
 
 @pytest.fixture(scope="module")

@@ -43,7 +43,7 @@ inherited from one regime by another, so none is assumed.
 Where a distance is undefined rather than merely large is a separate question,
 and ``test_undefined_distance_refused`` holds it.
 
-Ref: kuhner1994branch (clade branch score, equation 1).
+Ref: kuhner1994branch (branch score distance, equation 1).
 Ref: robinson1981rf (topological distance).
 Ref: gower1966pcoa (section 3: a real configuration exists exactly when the
      double-centered matrix is positive semi-definite).
@@ -59,7 +59,7 @@ import pytest
 
 from hifuku.alignment import load_alignment
 from hifuku.constants import METRIC_MIN_SHARED_TAXA
-from hifuku.metric.branch_score import CBSMetric, _parts_of, _shared_parts
+from hifuku.metric.branch_score import BranchScoreMetric, _parts_of, _shared_parts
 from hifuku.nj import nj_tree
 from hifuku.taxa import TaxonTable
 from hifuku.tree_io import read_tree
@@ -165,7 +165,7 @@ def distance_matrix(trees, w):
     if key in _MATRIX_CACHE:
         return _MATRIX_CACHE[key]
 
-    metric = CBSMetric(w=w)
+    metric = BranchScoreMetric(w=w)
     names = [n for n in trees
              if all(_shared_parts(trees[n], trees[m]) is not None
                     for m in trees if m != n)]
@@ -263,7 +263,7 @@ def test_a_tree_is_at_no_distance_from_itself_however_many_splits(w):
         newick = "(%s:%.6f,T%d:%.6f)" % (
             newick, rng.uniform(0.05, 2), i, rng.uniform(0.05, 2))
     tree = read_tree(newick + ";", tt, from_string=True)
-    assert CBSMetric(w=w)(tree, tree)[0] == 0.0
+    assert BranchScoreMetric(w=w)(tree, tree)[0] == 0.0
 
 
 # ---- 2. a real configuration exists ----------------------------------------
@@ -308,7 +308,7 @@ class TestTheDistanceDoesNotTrackTheTaxonCount:
         tt = TaxonTable()
         labels = [f"t{i:04d}" for i in range(400)]
         a, b = tree_on(labels, rng, tt), tree_on(labels, rng, tt)
-        metric = CBSMetric(w=0.5)
+        metric = BranchScoreMetric(w=0.5)
         got = [metric(a.restrict(labels[:n]), b.restrict(labels[:n]))[0]
                for n in (50, 100, 200, 400)]
         assert max(got) / min(got) < 1.25, f"distance drifted with size: {got}"
@@ -326,7 +326,7 @@ class TestTheDistanceDoesNotTrackTheTaxonCount:
         scaled = read_tree(b.as_newick(), TaxonTable(), from_string=True)
         scaled.edge_len = scaled.edge_len * 3.0
         scaled.global_leaf_indices = b.global_leaf_indices
-        metric = CBSMetric(w=0.0)          # branch term only
+        metric = BranchScoreMetric(w=0.0)          # branch term only
         assert metric(a, b)[0] == pytest.approx(metric(a, scaled)[0], rel=1e-6)
 
 
@@ -338,7 +338,7 @@ class TestTheDistanceDoesNotSeeTheRepresentation:
         """A split is a property of the unrooted tree, and so is the distance."""
         from test_metric_representation_invariance import _reroot_variants
         tt, trees = markers_differing
-        metric = CBSMetric()
+        metric = BranchScoreMetric()
         a, b = MARKERS[0], MARKERS[1]
         want = float(metric(trees[a], trees[b])[0])
         for nwk in _reroot_variants(trees[a], tt)[:4]:
@@ -350,7 +350,7 @@ class TestTheDistanceDoesNotSeeTheRepresentation:
                                                            markers_differing):
         """At full topology weight the branch lengths cannot matter."""
         _tt, trees = markers_differing
-        metric = CBSMetric(w=1.0)
+        metric = BranchScoreMetric(w=1.0)
         a, b = MARKERS[0], MARKERS[1]
         want = float(metric(trees[a], trees[b])[0])
         scaled = copy.deepcopy(trees[a])
@@ -409,7 +409,7 @@ class TestRestrictionIsWhatItClaims:
         base = tree_on(labels, rng, tt)
         first = base.restrict([x for x in labels if x not in set(labels[0::10])])
         second = base.restrict([x for x in labels if x not in set(labels[5::10])])
-        distance, quality = CBSMetric(w=0.5)(first, second)
+        distance, quality = BranchScoreMetric(w=0.5)(first, second)
         assert distance == pytest.approx(0.0, abs=1e-9)
         assert quality > 0.99
 

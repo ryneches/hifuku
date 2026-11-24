@@ -20,12 +20,12 @@ from hifuku.anchor_triangle import (
     embed_anchor_triangle,
     triangle_quality,
     TreeMetric,
-    CBSMetric,
+    BranchScoreMetric,
     AnchorTriangle,
     barycentric,
     gdop,
 )
-from hifuku.metric import _cbs_dist_quality
+from hifuku.metric import _branch_score_dist_quality
 
 
 # ---------------------------------------------------------------------------
@@ -65,34 +65,34 @@ def _eq_tri() -> AnchorTriangle:
 
 
 # ---------------------------------------------------------------------------
-# TestCBSDistQuality
+# TestBranchScoreDistQuality
 
-class TestCBSDistQuality:
+class TestBranchScoreDistQuality:
     def test_self_distance_zero(self):
         t1, _, _ = _three_trees()
-        s, _ = _cbs_dist_quality(t1, t1)
+        s, _ = _branch_score_dist_quality(t1, t1)
         assert s == pytest.approx(0.0, abs=1e-6)  # float32 branch lengths
 
     def test_self_quality_one(self):
         t1, _, _ = _three_trees()
-        _, q = _cbs_dist_quality(t1, t1)
+        _, q = _branch_score_dist_quality(t1, t1)
         assert q == pytest.approx(1.0, abs=1e-6)  # float32 branch lengths
 
     def test_different_topology_positive_distance(self):
         t1, t2, _ = _three_trees()
-        s, _ = _cbs_dist_quality(t1, t2)
+        s, _ = _branch_score_dist_quality(t1, t2)
         assert s > 0.0
 
     def test_quality_in_unit_interval(self):
         t1, t2, t3 = _three_trees()
         for ta, tb in [(t1, t2), (t1, t3), (t2, t3)]:
-            _, q = _cbs_dist_quality(ta, tb)
+            _, q = _branch_score_dist_quality(ta, tb)
             assert 0.0 <= q <= 1.0
 
     def test_distance_symmetric(self):
         t1, t2, _ = _three_trees()
-        s12, q12 = _cbs_dist_quality(t1, t2)
-        s21, q21 = _cbs_dist_quality(t2, t1)
+        s12, q12 = _branch_score_dist_quality(t1, t2)
+        s21, q21 = _branch_score_dist_quality(t2, t1)
         assert s12 == pytest.approx(s21, rel=1e-8)
         assert q12 == pytest.approx(q21, rel=1e-8)
 
@@ -102,28 +102,28 @@ class TestCBSDistQuality:
 
 class TestComputeAnchorDistances:
     def test_shape(self):
-        dist, qual = compute_anchor_distances(*_three_trees(), CBSMetric())
+        dist, qual = compute_anchor_distances(*_three_trees(), BranchScoreMetric())
         assert dist.shape == (3, 3)
         assert qual.shape == (3, 3)
 
     def test_dist_diagonal_zero(self):
-        dist, _ = compute_anchor_distances(*_three_trees(), CBSMetric())
+        dist, _ = compute_anchor_distances(*_three_trees(), BranchScoreMetric())
         np.testing.assert_allclose(np.diag(dist), 0.0, atol=1e-10)
 
     def test_qual_diagonal_one(self):
-        _, qual = compute_anchor_distances(*_three_trees(), CBSMetric())
+        _, qual = compute_anchor_distances(*_three_trees(), BranchScoreMetric())
         np.testing.assert_allclose(np.diag(qual), 1.0, atol=1e-10)
 
     def test_dist_symmetric(self):
-        dist, _ = compute_anchor_distances(*_three_trees(), CBSMetric())
+        dist, _ = compute_anchor_distances(*_three_trees(), BranchScoreMetric())
         np.testing.assert_allclose(dist, dist.T, atol=1e-12)
 
     def test_qual_symmetric(self):
-        _, qual = compute_anchor_distances(*_three_trees(), CBSMetric())
+        _, qual = compute_anchor_distances(*_three_trees(), BranchScoreMetric())
         np.testing.assert_allclose(qual, qual.T, atol=1e-12)
 
     def test_off_diagonal_positive(self):
-        dist, _ = compute_anchor_distances(*_three_trees(), CBSMetric())
+        dist, _ = compute_anchor_distances(*_three_trees(), BranchScoreMetric())
         for i in range(3):
             for j in range(3):
                 if i != j:
@@ -159,7 +159,7 @@ class TestEmbedAnchorTriangle:
         assert np.linalg.norm(P3 - P2) == pytest.approx(5.0, rel=1e-10)
 
     def test_zero_d12_raises(self):
-        with pytest.raises(ValueError, match="identical"):
+        with pytest.raises(ValueError, match="tree distance zero"):
             embed_anchor_triangle(0.0, 1.0, 1.0)
 
     def test_triangle_inequality_violated_raises(self):
@@ -464,26 +464,26 @@ class TestFromAnchors:
 
 
 # ---------------------------------------------------------------------------
-# TestCBSMetric
+# TestBranchScoreMetric
 
-class TestCBSMetric:
+class TestBranchScoreMetric:
     def test_is_treemetric_protocol(self):
-        assert isinstance(CBSMetric(), TreeMetric)
+        assert isinstance(BranchScoreMetric(), TreeMetric)
 
     def test_callable(self):
         t1, _, _ = _three_trees()
-        result = CBSMetric()(t1, t1)
+        result = BranchScoreMetric()(t1, t1)
         assert len(result) == 2
 
     def test_self_distance_zero(self):
         t1, _, _ = _three_trees()
-        s, q = CBSMetric()(t1, t1)
+        s, q = BranchScoreMetric()(t1, t1)
         assert s == pytest.approx(0.0, abs=1e-6)   # float32 branch lengths
         assert q == pytest.approx(1.0, abs=1e-6)
 
     def test_different_trees(self):
         t1, t2, _ = _three_trees()
-        s, q = CBSMetric()(t1, t2)
+        s, q = BranchScoreMetric()(t1, t2)
         assert s > 0.0
         assert 0.0 < q <= 1.0
 
@@ -501,7 +501,7 @@ class TestNormalizedBranchScore:
         t1, t2, _ = _three_trees()
         A, B, C, _rf, _m = _shared_parts(t1, t2)
         want = math.sqrt(1.0 - B / math.sqrt(A * C))
-        assert _cbs_dist_quality(t1, t2, w=0.0)[0] == pytest.approx(want, rel=1e-8)
+        assert _branch_score_dist_quality(t1, t2, w=0.0)[0] == pytest.approx(want, rel=1e-8)
 
     def test_w_one_is_the_fraction_of_splits_that_differ(self):
         import math
@@ -510,15 +510,15 @@ class TestNormalizedBranchScore:
         _A, _B, _C, rf, m = _shared_parts(t1, t2)
         assert rf == 2                                # one unrooted split differs
         want = math.sqrt(rf / (2 * m - 6))
-        assert _cbs_dist_quality(t1, t2, w=1.0)[0] == pytest.approx(want, rel=1e-8)
+        assert _branch_score_dist_quality(t1, t2, w=1.0)[0] == pytest.approx(want, rel=1e-8)
 
     def test_same_topology_vanishes_at_w_one(self):
         # Same topology, different branch lengths: RF = 0, so at pure topology d = 0.
         tt = TaxonTable()
         ta = _make_tree("((A:0.1,B:0.1):0.05,(C:0.1,D:0.1):0.05);", tt)
         tb = _make_tree("((A:0.3,B:0.2):0.10,(C:0.15,D:0.25):0.07);", tt)
-        assert _cbs_dist_quality(ta, tb, w=0.0)[0] > 0.0           # length differs
-        assert _cbs_dist_quality(ta, tb, w=1.0)[0] == pytest.approx(0.0, abs=1e-6)
+        assert _branch_score_dist_quality(ta, tb, w=0.0)[0] > 0.0           # length differs
+        assert _branch_score_dist_quality(ta, tb, w=1.0)[0] == pytest.approx(0.0, abs=1e-6)
 
     def test_convex_combination(self):
         import math
@@ -526,7 +526,7 @@ class TestNormalizedBranchScore:
         t1, t2, _ = _three_trees()
         A, B, C, rf, m = _shared_parts(t1, t2)
         w = 0.3
-        d = _cbs_dist_quality(t1, t2, w=w)[0]
+        d = _branch_score_dist_quality(t1, t2, w=w)[0]
         want = ((1 - w) * (1.0 - B / math.sqrt(A * C))
                 + w * rf / (2 * m - 6))
         assert d * d == pytest.approx(want, rel=1e-8)
@@ -535,7 +535,7 @@ class TestNormalizedBranchScore:
         """w then interpolates two quantities on one scale, on any data set."""
         t1, t2, _ = _three_trees()
         for w in (0.0, 0.25, 0.5, 0.75, 1.0):
-            d = _cbs_dist_quality(t1, t2, w=w)[0]
+            d = _branch_score_dist_quality(t1, t2, w=w)[0]
             assert 0.0 <= d <= 1.0
 
     def test_portable_under_branch_scaling(self):
@@ -547,20 +547,20 @@ class TestNormalizedBranchScore:
         b = _make_tree("((A:0.1,C:0.1):0.05,(B:0.1,D:0.1):0.05);", tt)
         ak = _make_tree("((A:1.0,B:1.0):0.5,(C:1.0,D:1.0):0.5);", tt)   # 10x lengths
         bk = _make_tree("((A:1.0,C:1.0):0.5,(B:1.0,D:1.0):0.5);", tt)
-        m = CBSMetric(w=0.5)
-        mk = CBSMetric(w=0.5)
+        m = BranchScoreMetric(w=0.5)
+        mk = BranchScoreMetric(w=0.5)
         assert m(a, b)[0] == pytest.approx(mk(ak, bk)[0], rel=1e-5)
 
     def test_default_weight(self):
         t1, t2, _ = _three_trees()
-        assert CBSMetric().w == METRIC_W
-        assert CBSMetric()(t1, t2)[0] == pytest.approx(
-            _cbs_dist_quality(t1, t2, w=METRIC_W)[0], rel=1e-8)
+        assert BranchScoreMetric().w == METRIC_W
+        assert BranchScoreMetric()(t1, t2)[0] == pytest.approx(
+            _branch_score_dist_quality(t1, t2, w=METRIC_W)[0], rel=1e-8)
 
-    def test_zero_weight_is_raw_cbs(self):
+    def test_zero_weight_is_the_length_term_alone(self):
         t1, t2, _ = _three_trees()
-        assert CBSMetric(w=0.0)(t1, t2)[0] == pytest.approx(
-            _cbs_dist_quality(t1, t2, w=0.0)[0], rel=1e-8)
+        assert BranchScoreMetric(w=0.0)(t1, t2)[0] == pytest.approx(
+            _branch_score_dist_quality(t1, t2, w=0.0)[0], rel=1e-8)
 
 class TestRootInvariance:
     """The metric must not depend on the arbitrary root."""
@@ -573,7 +573,7 @@ class TestRootInvariance:
         tt = TaxonTable()
         r_internal = _make_tree("((A:0.1,B:0.1):0.1,(C:0.1,D:0.1):0.1);", tt)
         r_pendant = _make_tree("(A:0.05,(B:0.1,(C:0.1,D:0.1):0.2):0.05);", tt)
-        d_len = _cbs_dist_quality(r_internal, r_pendant, w=0.0)[0]
-        d_gen = _cbs_dist_quality(r_internal, r_pendant, w=0.5)[0]
+        d_len = _branch_score_dist_quality(r_internal, r_pendant, w=0.0)[0]
+        d_gen = _branch_score_dist_quality(r_internal, r_pendant, w=0.5)[0]
         assert d_len == pytest.approx(0.0, abs=1e-4)   # length root-invariance
         assert d_gen == pytest.approx(0.0, abs=1e-4)   # topology root-invariance (RF=0)

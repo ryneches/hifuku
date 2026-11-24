@@ -19,7 +19,7 @@ import pytest
 from hifuku.alignment import load_alignment
 from hifuku.archive import _set_global_leaf_indices, _vary
 from hifuku.charts import ChartTable, assign_genes, chart_table, smacof
-from hifuku.metric import CBSMetric
+from hifuku.metric import BranchScoreMetric
 from hifuku.nj import nj_tree
 from hifuku.ordination import mds
 from hifuku.params import ArchiveParams
@@ -48,7 +48,7 @@ def pool():
             _set_global_leaf_indices(child, tt)
             trees.append(child)
             labels.append(f"v{len(trees)}")
-    return trees, labels, CBSMetric(w=0.5)
+    return trees, labels, BranchScoreMetric(w=0.5)
 
 
 @pytest.fixture(scope="module")
@@ -295,7 +295,7 @@ def wide_pool():
             _set_global_leaf_indices(child, tt)
             trees.append(child)
             labels.append(f"v{len(trees)}")
-    return trees, labels, CBSMetric(w=0.5)
+    return trees, labels, BranchScoreMetric(w=0.5)
 
 
 def test_a_nearly_collinear_triple_does_not_raise(wide_pool):

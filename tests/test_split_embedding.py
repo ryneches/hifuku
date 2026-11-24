@@ -1,15 +1,17 @@
 """
-Tests for split_embedding: clade hash, SplitRef construction, and CBS scalars.
+Tests for split_embedding: clade hash, SplitRef construction, and branch-score scalars.
 
 Invariants verified:
   - clade_hash is unique per node for binary trees with distinct leaf sets
   - clade_hash raises ValueError when global_leaf_indices is None
   - clade_hash is invariant to DFS/Newick ordering when a shared TaxonTable is used
   - build_split_ref produces a sorted, collision-free table
-  - init_ref_len_by_node + CBS = 0 when query and ref share topology/lengths
-    even when they come from different DFS orderings (cross-gene correctness)
-  - CBS is restriction-invariant across genes: a query from gene B restricted to
-    shared taxa gives the same CBS as a gene-A query with equal topology on those taxa
+  - init_ref_len_by_node + branch score = 0 when query and ref share
+    topology/lengths, even when they come from different DFS orderings
+    (cross-gene correctness)
+  - the branch score is restriction-invariant across genes: a query from gene B
+    restricted to shared taxa gives the same branch score as a gene-A query with
+    equal topology on those taxa
   - compute_A / compute_B / init_ref_len_by_node are consistent with
     cv_from_scalars giving 0 when T == T_ref
   - After a simulated branch_slide: A, B match recomputed values
@@ -336,15 +338,15 @@ class TestCladeHashGlobalIndex:
 
 
 # ---------------------------------------------------------------------------
-# Cross-gene (cross-ordering) CBS invariants
+# Cross-gene (cross-ordering) branch-score invariants
 
 
 class TestCrossBuildSplitRef:
-    def test_cbs_zero_when_same_topology_different_dfs(self):
+    def test_branch_score_zero_when_same_topology_different_dfs(self):
         """
         init_ref_len_by_node correctly identifies matching clades even when the
         query tree was built from a different Newick ordering than the reference.
-        CBS must be 0 when topology and edge lengths are identical.
+        The branch score must be 0 when topology and edge lengths are identical.
         """
         tt = TaxonTable()
         ref   = read_tree("((A:0.1,B:0.2):0.3,(C:0.4,D:0.5):0.6)", tt, from_string=True)
@@ -352,15 +354,15 @@ class TestCrossBuildSplitRef:
         sr  = build_split_ref(ref)
         rln = init_ref_len_by_node(query, sr)
         cv  = cv_from_scalars(compute_A(query), compute_B(query, rln), sr.C)
-        assert cv < 1e-6, f"CBS should be 0 for identical topology/lengths; got {cv:.2e}"
+        assert cv < 1e-6, f"branch score should be 0 for identical topology/lengths; got {cv:.2e}"
 
     def test_restriction_invariance_across_genes(self):
         """
         A query tree from gene B (different full taxon set) restricted to shared
-        taxa {A,B,C} gives the same CBS as a gene-A query with the same topology
-        and edge lengths on those taxa.
+        taxa {A,B,C} gives the same branch score as a gene-A query with the same
+        topology and edge lengths on those taxa.
 
-        This is the key correctness property of global_leaf_indices: CBS computed
+        This is the key correctness property of global_leaf_indices: a branch score computed
         from restriction is independent of which gene contributed the query tree.
 
         Restriction collapses degree-2 internal nodes by summing the removed
@@ -392,17 +394,17 @@ class TestCrossBuildSplitRef:
 
         sr = build_split_ref(ref_r)
 
-        def _cbs(tree):
+        def _branch_score(tree):
             rln = init_ref_len_by_node(tree, sr)
             return cv_from_scalars(compute_A(tree), compute_B(tree, rln), sr.C)
 
         # qA_r and qB_r have the same topology and edge lengths on {A,B,C},
-        # so their CBS against ref_r must be identical.
-        assert abs(_cbs(qA_r) - _cbs(qB_r)) < 1e-6
+        # so their branch scores against ref_r must be identical.
+        assert abs(_branch_score(qA_r) - _branch_score(qB_r)) < 1e-6
 
-    def test_restriction_cbs_zero_for_equal_subtree(self):
+    def test_restriction_branch_score_zero_for_equal_subtree(self):
         """
-        Restricting both query and ref to a shared subset gives CBS = 0 when the
+        Restricting both query and ref to a shared subset gives a branch score of 0 when the
         restricted topologies and edge lengths are identical.
 
         Restriction collapses degree-2 nodes by summing branch lengths, so the
@@ -423,4 +425,4 @@ class TestCrossBuildSplitRef:
         sr  = build_split_ref(ref_r)
         rln = init_ref_len_by_node(query_r, sr)
         cv  = cv_from_scalars(compute_A(query_r), compute_B(query_r, rln), sr.C)
-        assert cv < 1e-6, f"CBS should be 0 for equal restricted trees; got {cv:.2e}"
+        assert cv < 1e-6, f"branch score should be 0 for equal restricted trees; got {cv:.2e}"

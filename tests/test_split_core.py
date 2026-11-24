@@ -161,7 +161,7 @@ class TestTheReferenceSideIsRemembered:
         from hifuku.metric import branch_score
 
         a, b = self._pair()
-        metric = branch_score.CBSMetric(w=0.5)
+        metric = branch_score.BranchScoreMetric(w=0.5)
         calls = []
         real = branch_score.HifukuTree.restrict
 
@@ -178,11 +178,11 @@ class TestTheReferenceSideIsRemembered:
         assert calls.count(id(a)) == 0
 
     def test_remembering_changes_no_number(self):
-        from hifuku.metric.branch_score import CBSMetric
+        from hifuku.metric.branch_score import BranchScoreMetric
 
         a, b = self._pair()
-        cold = CBSMetric(w=0.5)(a, b)
-        warm_metric = CBSMetric(w=0.5)
+        cold = BranchScoreMetric(w=0.5)(a, b)
+        warm_metric = BranchScoreMetric(w=0.5)
         warm_metric(a, b)
         warm = warm_metric(a, b)
         assert warm[0].hex() == cold[0].hex()
@@ -190,11 +190,11 @@ class TestTheReferenceSideIsRemembered:
 
     def test_a_different_second_tree_is_not_confused_for_the_first(self):
         """The cache keys on the tree, not merely on the taxa kept."""
-        from hifuku.metric.branch_score import CBSMetric
+        from hifuku.metric.branch_score import BranchScoreMetric
 
         a, b = self._pair()
         c, _ = self._pair(n_leaves=300, overlap=200)
-        metric = CBSMetric(w=0.5)
+        metric = BranchScoreMetric(w=0.5)
         one = metric(a, b)
         two = metric(a, c)
         assert one != two
@@ -202,22 +202,22 @@ class TestTheReferenceSideIsRemembered:
 
     def test_the_cache_holds_the_tree_so_its_identity_stays_valid(self):
         """Keying on ``id`` is only safe while the object it names is alive."""
-        from hifuku.metric.branch_score import CBSMetric
+        from hifuku.metric.branch_score import BranchScoreMetric
 
         a, b = self._pair()
-        metric = CBSMetric(w=0.5)
+        metric = BranchScoreMetric(w=0.5)
         metric(a, b)
         held = [entry[0] for entry in metric._reference_cache.values()]
         assert any(t is b for t in held)
 
     def test_the_cache_is_not_part_of_what_the_metric_is(self):
         """Two metrics of one weight are the same metric, warm or cold."""
-        from hifuku.metric.branch_score import CBSMetric
+        from hifuku.metric.branch_score import BranchScoreMetric
 
         a, b = self._pair()
-        warm = CBSMetric(w=0.5)
+        warm = BranchScoreMetric(w=0.5)
         warm(a, b)
-        assert warm == CBSMetric(w=0.5)
+        assert warm == BranchScoreMetric(w=0.5)
 
 
 class TestReadingAPairWithoutBuildingTheSubtree:
@@ -299,17 +299,17 @@ class TestReadingAPairWithoutBuildingTheSubtree:
 
     def test_the_distance_is_what_it_was(self):
         """What the change is really held to: the metric reads the same."""
-        from hifuku.metric.branch_score import CBSMetric, _parts_of
+        from hifuku.metric.branch_score import BranchScoreMetric, _parts_of
 
         a, b = self._pair(400, 300, seed=45)
         shared = sorted(set(a.leaf_labels) & set(b.leaf_labels))
         # The route this replaces: build both subtrees and measure those.
         direct = _parts_of(a.restrict(shared).split_arrays(),
                            b.restrict(shared), len(shared), None, None)
-        got = CBSMetric(w=0.5)(a, b)
+        got = BranchScoreMetric(w=0.5)(a, b)
 
-        from hifuku.metric.branch_score import _cbs_dist_quality
+        from hifuku.metric.branch_score import _branch_score_dist_quality
         A, B, C, rf, n_shared = direct
         assert n_shared == len(shared)
-        assert got[0] == pytest.approx(_cbs_dist_quality(a, b, 0.5)[0])
+        assert got[0] == pytest.approx(_branch_score_dist_quality(a, b, 0.5)[0])
         assert A > 0.0 and C > 0.0

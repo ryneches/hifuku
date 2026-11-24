@@ -51,7 +51,7 @@ The distance is defined as
 $$ d^2 = (1-w) \left(1 - \frac{B}{\sqrt{A\,C}}\right)
            + w \frac{\mathrm{RF}}{2m - 6} $$
 
-over the \( m \) taxa two trees share. This is the clade branch score
+over the \( m \) taxa two trees share. This is a normalized branch score
 (kuhner1994branch) combined with the Robinson-Foulds count (robinson1981rf),
 weighted by `w` in [0, 1] from pure branch length to pure topology. `A` and `C`
 are the squared lengths of the two split-length vectors and `B` is their inner

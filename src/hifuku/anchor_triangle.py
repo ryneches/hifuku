@@ -3,13 +3,13 @@ Three-anchor geometry for the 2D collective variable.
 
 This module handles the pure geometry of the anchor triangle: pairwise tree
 distances and metric quality scores, the law-of-cosines triangle embedding,
-and the triangle quality Q.  It also provides the TreeMetric protocol and the
-CBS implementation of that protocol.
+and the triangle quality Q.  It also re-exports the TreeMetric protocol and its
+implementation, BranchScoreMetric.
 
 Distances come from a TreeMetric instance the chart owns, built by
-``AnchorTriangle.from_anchors``.  The implementation is the normalized branch
-score (CBS + RF, Kuhner-Felsenstein 1994 and Robinson-Foulds 1981), computed
-over the taxa two trees share.
+``AnchorTriangle.from_anchors``.  The implementation combines a normalized
+branch score (Kuhner and Felsenstein 1994) with the Robinson-Foulds count
+(Robinson and Foulds 1981), computed over the taxa two trees share.
 Code here talks to distance and quality scalars, not to metric internals.
 
 Part 1 - anchor geometry:
@@ -19,12 +19,12 @@ Part 1 - anchor geometry:
 
 Part 2 - barycentric solve + TreeMetric protocol:
   TreeMetric          Protocol: (HifukuTree, HifukuTree) -> (float, float)
-  CBSMetric           CBS implementation of TreeMetric
+  BranchScoreMetric   the implementation of TreeMetric
   AnchorTriangle      dataclass holding P1,P2,P3 and the three anchors;
                       AnchorTriangle.from_anchors builds+validates one from trees
   barycentric         (s1,s2,s3, triangle) -> (lambdas, z)
 
-Ref: kuhner1994branch (CBS split branch score, B_frac quality score).
+Ref: kuhner1994branch (branch score distance; B_frac quality score).
 Ref: parkinson1996gdop (GDOP; geometric dilution of precision).
 """
 
@@ -40,7 +40,7 @@ from hifuku.constants import (
     B_FRAC_THRESHOLD, ANCHOR_Q_MIN, METRIC_W,
     _GDOP_DET_FLOOR, _GDOP_NORM_FLOOR,
 )
-from hifuku.metric import CBSMetric, TreeMetric
+from hifuku.metric import BranchScoreMetric, TreeMetric
 
 
 # ---------------------------------------------------------------------------
@@ -143,7 +143,7 @@ def embed_anchor_triangle(
     Parameters
     ----------
     d12, d13, d23 : float
-        Pairwise CBS distances between anchors 1-2, 1-3, and 2-3.
+        Pairwise tree distances between anchors 1-2, 1-3, and 2-3.
 
     Returns
     -------
@@ -161,18 +161,19 @@ def embed_anchor_triangle(
 
     Notes
     -----
-    The 2D plane is a **local Euclidean chart** of tree space, which is
-    CAT(0) / non-Euclidean.  This chart is valid only where the sampled region
-    is approximately flat.  The out-of-plane residual z, computed by
-    ``barycentric``, measures the deviation from flatness per sample.
+    On one taxon set the tree distance is a Euclidean distance, so the anchors
+    span a plane in a real vector space and the chart is the orthogonal
+    projection onto it.  The out-of-plane residual z, computed by
+    ``barycentric``, is a tree's distance from that plane.  For trees compared
+    on a restricted set of shared taxa the projection is approximate.
 
     Ref: gower1966pcoa (classical multidimensional scaling; the positive
     semi-definite condition for a real configuration).
-    Ref: kuhner1994branch (CBS split branch score; distances used here).
+    Ref: kuhner1994branch (branch score distance; distances used here).
     """
     if d12 == 0.0:
         raise ValueError(
-            f"Anchors 1 and 2 have identical CBS distances (d12=0); "
+            f"Anchors 1 and 2 are at tree distance zero (d12=0); "
             f"they may be the same tree."
         )
 
@@ -419,7 +420,7 @@ class AnchorTriangle:
             quality.  The error message names the failing pair/triple and the
             relevant diagnostic values.
         """
-        metric = CBSMetric(w=w)
+        metric = BranchScoreMetric(w=w)
         dist_matrix, qual = compute_anchor_distances(r1, r2, r3, metric)
 
         # 1. Metric saturation check.
@@ -477,7 +478,7 @@ def barycentric(
     the out-of-plane residual z.
 
     Given distances s1, s2, s3 from the query to the three anchors (obtained
-    via the CBS TreeMetric), solve for the planar position X and convert to
+    via the chart's TreeMetric), solve for the planar position X and convert to
     barycentric coordinates (lambda1, lambda2, lambda3).
 
     **Solve method: linear trilateration.**  Write:
@@ -513,7 +514,7 @@ def barycentric(
     Parameters
     ----------
     s1, s2, s3 : float
-        CBS distances from the query tree to r1, r2, r3.
+        Tree distances from the query tree to r1, r2, r3.
     triangle : AnchorTriangle
         Precomputed anchor geometry.
 

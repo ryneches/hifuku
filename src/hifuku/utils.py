@@ -3,7 +3,7 @@
 The chart carries two coordinate systems for a point relative to three anchors.
 Barycentric ``(lambda1, lambda2)`` are weights on the anchors, with
 ``lambda3 = 1 - lambda1 - lambda2``; the anchors sit at ``(1, 0)``, ``(0, 1)``,
-``(0, 0)``.  Cartesian ``(x, y)`` are positions in the Euclidean CBS plane, where
+``(0, 0)``.  Cartesian ``(x, y)`` are positions in the Euclidean chart plane, where
 the anchor triangle has its true shape.  The two are related by the affine map
 
     (x, y) = lambda1 P1 + lambda2 P2 + lambda3 P3
@@ -55,7 +55,7 @@ def barycentric_to_cartesian(lam1, lam2, anchors):
     Returns
     -------
     (x, y) : tuple of numpy arrays
-        Cartesian coordinates in the Euclidean CBS plane, so
+        Cartesian coordinates in the Euclidean chart plane, so
         ``ax.scatter(*barycentric_to_cartesian(lam1, lam2, tri))`` plots the true
         anchor geometry.
     """
@@ -90,12 +90,12 @@ def cartesian_to_barycentric(x, y, anchors):
 
 
 def out_of_plane_residual(s1, s2, s3, anchors):
-    """Return the out-of-plane residual ``z`` from CBS distances to the anchors.
+    """Return the out-of-plane residual ``z`` from tree distances to the anchors.
 
     ``z`` is the perpendicular distance of the query tree from the anchor plane,
     the part the two-dimensional chart cannot represent.  It is recovered by
     trilateration and is not obtainable from ``(lambda1, lambda2)`` alone, which
-    is the in-plane projection.  ``s1, s2, s3`` are the CBS distances (not squared)
+    is the in-plane projection.  ``s1, s2, s3`` are the tree distances (not squared)
     to ``r1, r2, r3`` and broadcast against each other.
 
     Returns

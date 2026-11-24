@@ -189,10 +189,10 @@ def _select_charts(args, paths, labels):
     from hifuku.batch import Batch, WorkSpec
     from hifuku.charts import assign_genes, chart_table
     from hifuku.framework import FrameworkSpec
-    from hifuku.metric import CBSMetric
+    from hifuku.metric import BranchScoreMetric
 
     _tt, trees, _model_label = _load_pool(paths, labels, args.model)
-    metric = CBSMetric(w=args.w)
+    metric = BranchScoreMetric(w=args.w)
     table = chart_table(trees, labels, metric)
     selection = _selection_params_cls().resolve(
         _param_overrides(args, _selection_params_cls()))

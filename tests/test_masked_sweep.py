@@ -17,7 +17,7 @@ Checked against the host on marker genes whose taxon sets differ, and on random
 trees over overlapping taxon sets.  The host sweep is checked against the
 restricted trees in ``tests/test_split_core.py``.
 
-Ref: kuhner1994branch (clade branch score).
+Ref: kuhner1994branch (branch score distance).
 Ref: robinson1981rf (topological distance).
 """
 from __future__ import annotations

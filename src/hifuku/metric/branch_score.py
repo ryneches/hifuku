@@ -28,9 +28,9 @@ not covered and can carry negative mass
 (``docs/theory/algebra/kuhner1994-robinson1981-leaf-set-restriction.py``).
 
 ``TreeMetric`` is the protocol the 2D chart consumes: a callable of two trees
-returning ``(distance, quality)``.  ``CBSMetric`` is the only implementation.
+returning ``(distance, quality)``.  ``BranchScoreMetric`` is the only implementation.
 
-Ref: kuhner1994branch (clade branch score).
+Ref: kuhner1994branch (branch score distance; phangorn's KF.dist).
 Ref: robinson1981rf (topological distance).
 Ref: gower1966pcoa (Euclidean embeddability of a distance matrix).
 """
@@ -272,9 +272,10 @@ def _parts_of(split1, t2: HifukuTree, n_shared: int, keep, cache):
 
 
 def _raw_branch_score(t1: HifukuTree, t2: HifukuTree) -> tuple[float, float, float]:
-    """Raw branch-score pieces: ``(cbs_sq, rf, b_frac)``.
+    """Raw branch-score pieces: ``(branch_score_sq, rf, b_frac)``.
 
-    ``cbs_sq`` = A - 2B + C is the squared clade branch score; ``rf`` is the
+    ``branch_score_sq`` = A - 2B + C is the squared branch score distance of
+    kuhner1994branch, not normalized; ``rf`` is the
     Robinson-Foulds count of splits present in exactly one tree; ``b_frac`` =
     2B / (A + C) in [0, 1] is the length-overlap quality (near 0 = saturation).
     Both trees must have ``global_leaf_indices`` set on a shared namespace.
@@ -297,15 +298,15 @@ def _raw_branch_score(t1: HifukuTree, t2: HifukuTree) -> tuple[float, float, flo
     B = sum(l1 * l2 for l1, l2 in shared)
     n_shared = len(shared)
     AC = A + C
-    cbs_sq = A - 2.0 * B + C
-    if cbs_sq <= _BRANCH_SCORE_SNAP * AC:
-        cbs_sq = 0.0
+    branch_score_sq = A - 2.0 * B + C
+    if branch_score_sq <= _BRANCH_SCORE_SNAP * AC:
+        branch_score_sq = 0.0
     rf = len(sl1) + len(sl2) - 2 * n_shared
     b_frac = (2.0 * B / AC) if AC > 0.0 else 1.0
-    return float(cbs_sq), float(rf), float(b_frac)
+    return float(branch_score_sq), float(rf), float(b_frac)
 
 
-def _cbs_dist_quality(
+def _branch_score_dist_quality(
     t1: HifukuTree, t2: HifukuTree,
     w: float = METRIC_W,
     cache=None,
@@ -371,8 +372,8 @@ class TreeMetric(Protocol):
     distinguishes the two trees well; low quality = metric saturation (the
     metric has lost resolution; distinct from substitution saturation).
 
-    Only the CBS concrete implementation (CBSMetric below) is provided.  Code
-    outside it must not assume CBS internals.
+    BranchScoreMetric below is the only implementation.  Code outside it must not
+    assume its internals.
     """
 
     def __call__(
@@ -395,7 +396,7 @@ class TreeMetric(Protocol):
 
 
 @dataclass
-class CBSMetric:
+class BranchScoreMetric:
     """
     Branch-score implementation of the TreeMetric protocol.
 
@@ -440,7 +441,7 @@ class CBSMetric:
     def __call__(
         self, t1: HifukuTree, t2: HifukuTree
     ) -> tuple[float, float]:
-        return _cbs_dist_quality(t1, t2, self.w, self._reference_cache)
+        return _branch_score_dist_quality(t1, t2, self.w, self._reference_cache)
 
     @staticmethod
     def shared_taxa(t1: HifukuTree, t2: HifukuTree) -> int:

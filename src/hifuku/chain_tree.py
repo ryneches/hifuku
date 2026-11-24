@@ -879,7 +879,7 @@ def _rebuild_node_order_dfs_device(
 # 2D three-anchor device functions
 #
 # These parallel the 1D functions above but maintain B1, B2, B3 (float32,
-# one per CBS anchor) instead of a single B (float64).  The fused traversal
+# one per anchor) instead of a single B (float64).  The fused traversal
 # computes each node's clade hash once and looks it up in all three tables.
 
 @cuda.jit(device=True)
@@ -1336,7 +1336,7 @@ def spr_device_2d(
 @dataclass
 class ChainTrees2D:
     """
-    GPU-resident state for M independent chain trees with three CBS anchors.
+    GPU-resident state for M independent chain trees with three anchors.
 
     Holds three anchor distances per chain (A, B1, B2, B3, and per-anchor ref tables).
     B1, B2, B3 are stored as separate contiguous float32 arrays so that a
@@ -1350,7 +1350,7 @@ class ChainTrees2D:
     n_leaves     : int
     n_internal   : int
     n_pairs      : int — n_leaves*(n_leaves-1)//2
-    C1, C2, C3  : float — sum(ref_lengths_k^2), constant CBS terms per anchor,
+    C1, C2, C3  : float — sum(ref_lengths_k^2), constant branch-score terms per anchor,
                    each read from anchor k restricted to the taxa it shares
                    with the walking trees
     n_ref1,
@@ -1372,8 +1372,8 @@ class ChainTrees2D:
     node_order_pos                  : int32  (M, n_nodes)
     subtree_leaf_cnt                : int32  (M, n_nodes)
 
-    Device arrays (CBS embedding)
-    ------------------------------
+    Device arrays (branch-score embedding)
+    --------------------------------------
     d_ref_hashes_k     : uint64  (n_ref_k,) — sorted split hashes for anchor k
     d_ref_lengths_k    : float32 (n_ref_k,) — ref branch lengths for anchor k
     d_leaf_value_k     : uint64  (n_leaves,) — the walking tree's per-leaf split
@@ -1531,7 +1531,7 @@ def init_chain_trees_2d(
     model: EigenDecomp | None = None,
 ) -> ChainTrees2D:
     """
-    Initialize M chain trees against three CBS anchor trees.
+    Initialize M chain trees against three anchor trees.
 
     All trees (chains and anchors) must share the same global taxon namespace
     (identical leaf labels and global_leaf_indices).  The chain starting trees

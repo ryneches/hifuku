@@ -374,10 +374,14 @@ topological difference under one weight. Two trees are compared on the
 $$d^2 = (1 - w)\left(1 - \frac{B}{\sqrt{A\,C}}\right)
       + w\,\frac{\mathrm{RF}}{2m - 6}$$
 
-The length term derives from the branch score of Kuhner and Felsenstein (1994),
-the sum over splits of the squared differences of the lengths of each split.
-Hifuku's normalized form is called the clade branch score (CBS) in the code.
-Trees are unrooted, so a branch is a split of the taxa. Each
+The length term derives from the branch score of Kuhner and Felsenstein (1994):
+the sum, over splits, of the squared differences of the lengths of each split,
+which is the squared Euclidean distance between the two trees' split-length
+vectors. Later work uses its square root as a distance between trees, the branch
+score distance, which the phangorn package computes as `KF.dist`, the
+Kuhner-Felsenstein (KF) distance.
+Hifuku's length term is a normalized branch score, defined below. Trees are
+unrooted, so a branch is a split of the taxa. Each
 tree is a vector of split lengths over the splits that appear in either tree,
 restricted to the shared taxa, with an absent split counting as zero length.
 \( A \) and \( C \) are the squared lengths of the two vectors and \( B \) is
@@ -428,7 +432,7 @@ there is no per-call metric override.
     - [:material-lock: DOI](https://doi.org/10.1093/biomet/53.3-4.325)
     - [:material-note-text-outline: Kuhner & Felsenstein 1994](literature/kuhner1994.md) · [:material-note-text-outline: Robinson & Foulds 1981](literature/robinson1981.md) · [:material-note-text-outline: Gower 1966](literature/gower1966pcoa.md)
     - The form of the metric, its geometry on one taxon set, its `w`-limits, its invariance under branch rescaling and the bound `d <= 1` are verified in `docs/theory/algebra/kuhner1994-robinson1981-shared-taxa-metric.py`.  The RF shared-split identity and the range of the topology term are verified in `docs/theory/algebra/robinson1981rf-shared-count.py`, and the failure of pairwise restriction across taxon sets in `docs/theory/algebra/kuhner1994-robinson1981-leaf-set-restriction.py`.
-    - [:material-code-tags: `CBSMetric`][hifuku.metric.CBSMetric]
+    - [:material-code-tags: `BranchScoreMetric`][hifuku.metric.BranchScoreMetric]
 
 ---
 
