@@ -34,16 +34,68 @@
 # shape it fits and what a segment costs can be read from the project file.
 # A probe has no post-stop segments.
 #
-# Each invocation writes a new directory and never writes into an existing
-# one.  The directory holds the project files, the framework and batch files, a
-# copy of this script, the commit it ran from, and the log.
+# A new launch writes a new directory and never writes into an existing one.
+# The directory holds the project files, the framework and batch files, a copy
+# of this script, the settings of the launch (launch.env), the commit it ran
+# from, and the log.
+#
+# --resume DIR continues a launch that stopped before it finished.  It writes
+# into DIR only.  Each project file already in DIR is checked by
+# scripts/move_mix_resume.py: its digests and seals, its framework against
+# DIR/framework.toml, and every segment it holds against the segment this
+# script would run, with the same parameters and continuing the same segment
+# before it.  A segment the file holds is skipped; the first one it lacks runs,
+# continuing the last one present.  Any mismatch or damage stops the script
+# with the reason, and nothing already written is changed.  The settings come
+# from DIR/launch.env; a setting given again must agree with it.  A directory
+# without launch.env takes the settings given now, and the segment check is
+# what holds them to the files.
+#
+# --dry-run makes and runs nothing.  It prints, for each survey, the segments
+# present and where the work would start.
 #
 # Usage:
 #   scripts/move_mix.sh
 #   DATASET=ncldv WALKERS=auto MIX_INDEXES=1 SEEDS=0 scripts/move_mix.sh
 #   DATASET=ncldv SEEDS=0 POST_SEGMENTS=6 scripts/move_mix.sh
 #   DATASET=ncldv SEEDS="0 1 2 3 4" QD_TAU=0.1 scripts/move_mix.sh
+#   scripts/move_mix.sh --resume datasets/move-mix/explore-... --dry-run
 set -euo pipefail
+
+RESUME=""
+DRY_RUN=false
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --resume) RESUME="${2:?--resume needs a directory}"; shift 2 ;;
+    --dry-run) DRY_RUN=true; shift ;;
+    *) echo "error: unknown argument $1" >&2; exit 1 ;;
+  esac
+done
+
+# The settings of a launch.  launch.env records them, and a resume reads them
+# back before the defaults below apply.
+CONFIG_VARS=(DATASET GENES WALKERS WALK_STEPS PASSES_PER_CHECKPOINT MAX_SEGMENTS
+             POST_SEGMENTS PROBE_ITERS QD_TAU SEEDS MIX_INDEXES DEVICE
+             SEGMENT_ITERS)
+if [[ -n "$RESUME" ]]; then
+  if [[ ! -d "$RESUME" ]]; then
+    echo "error: --resume $RESUME is not a directory" >&2
+    exit 1
+  fi
+  RESUME="$(cd "$RESUME" && pwd)"
+  if [[ -f "$RESUME/launch.env" ]]; then
+    while IFS='=' read -r key value; do
+      [[ -z "$key" ]] && continue
+      if [[ -n "${!key+x}" && "${!key}" != "$value" ]]; then
+        echo "error: $key=${!key} disagrees with $key=$value in $RESUME/launch.env" >&2
+        exit 1
+      fi
+      printf -v "$key" '%s' "$value"
+    done < "$RESUME/launch.env"
+  else
+    echo "note: $RESUME has no launch.env; using the settings given now" >&2
+  fi
+fi
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 DATASET="${DATASET:-synthetic}"
@@ -57,7 +109,11 @@ QD_TAU="${QD_TAU:-0.25}"  # the growth exponent at which the QD-score rule halts
 SEEDS="${SEEDS:-0 1 2}"
 MIX_INDEXES="${MIX_INDEXES:-0 1 2}"
 DEVICE="${DEVICE:-cuda}"
-OUT="${OUT:-$ROOT/datasets/move-mix/explore-$(date -u +%Y%m%dT%H%M%SZ)}"
+if [[ -n "$RESUME" ]]; then
+  OUT="$RESUME"
+else
+  OUT="${OUT:-$ROOT/datasets/move-mix/explore-$(date -u +%Y%m%dT%H%M%SZ)}"
+fi
 
 # One mix per line: prune-regraft, interchange, branch slide, branch scale.
 # Each line sums to 1 in whole thousandths.
@@ -140,22 +196,44 @@ if [[ "$WALKERS" == "auto" ]]; then
   POST_SEGMENTS=0
 fi
 
-if [[ -e "$OUT" ]]; then
+if [[ -z "$RESUME" && -e "$OUT" ]]; then
   echo "error: $OUT exists; run data is never written over" >&2
   exit 1
 fi
-mkdir -p "$OUT/batches"
-exec > >(tee -a "$OUT/run.log") 2>&1
+if [[ -n "$RESUME" && -f "$OUT/framework.toml" ]] \
+   && [[ "$(cat "$OUT/framework.toml")" != "$FRAMEWORK" ]]; then
+  echo "error: $OUT/framework.toml is not the framework these settings make" >&2
+  exit 1
+fi
 
-# What ran: this script's text and the commit of the code it called.
-cp "${BASH_SOURCE[0]}" "$OUT/move_mix.sh"
-{
-  echo "commit $(git -C "$ROOT" rev-parse HEAD)"
-  echo "tracked changes:"
-  git -C "$ROOT" status --porcelain --untracked-files=no
-} > "$OUT/code.txt"
+STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
+if ! $DRY_RUN; then
+  mkdir -p "$OUT/batches"
+  exec > >(tee -a "$OUT/run.log") 2>&1
+  [[ -n "$RESUME" ]] && echo "== resumed $STAMP"
 
-echo "$FRAMEWORK" > "$OUT/framework.toml"
+  # What ran: this script's text and the commit of the code it called.  A
+  # resume adds to the record and keeps the first launch's copy of the script.
+  if [[ -e "$OUT/move_mix.sh" ]]; then
+    cmp -s "${BASH_SOURCE[0]}" "$OUT/move_mix.sh" \
+      || cp "${BASH_SOURCE[0]}" "$OUT/move_mix.resumed-$STAMP.sh"
+  else
+    cp "${BASH_SOURCE[0]}" "$OUT/move_mix.sh"
+  fi
+  {
+    [[ -n "$RESUME" ]] && echo "resumed $STAMP"
+    echo "commit $(git -C "$ROOT" rev-parse HEAD)"
+    echo "tracked changes:"
+    git -C "$ROOT" status --porcelain --untracked-files=no
+  } >> "$OUT/code.txt"
+
+  if [[ ! -f "$OUT/launch.env" ]]; then
+    for key in "${CONFIG_VARS[@]}"; do
+      echo "$key=${!key}"
+    done > "$OUT/launch.env"
+  fi
+  [[ -f "$OUT/framework.toml" ]] || echo "$FRAMEWORK" > "$OUT/framework.toml"
+fi
 
 # Prints True when the survey of the named run, in the named file, halted.
 converged() {
@@ -169,9 +247,11 @@ PY
 
 # Writes the batch file of one segment.  Arguments: label, the label of the
 # segment it restarts from (empty for the first), variations, and
-# force_full_run (true or false).
+# force_full_run (true or false).  A batch file already there, left by the
+# launch a resume continues, must be the one this call would write.
 write_batch() {
   local label="$1" previous="$2" n_iters="$3" force="$4"
+  local target="$OUT/batches/$label.toml"
   {
     echo 'framework = "../framework.toml"'
     echo "label = \"$label\""
@@ -201,7 +281,39 @@ write_batch() {
     echo "p_move_scale = $scale"
     echo "qd_tau = $QD_TAU"
     echo "force_full_run = $force"
-  } > "$OUT/batches/$label.toml"
+  } > "$target.new"
+  if [[ -e "$target" ]]; then
+    if ! cmp -s "$target" "$target.new"; then
+      rm "$target.new"
+      echo "error: $target differs from the batch this launch would write" >&2
+      exit 1
+    fi
+    rm "$target.new"
+  else
+    mv "$target.new" "$target"
+  fi
+}
+
+# Records the segments an existing project file holds, as checked by
+# move_mix_resume.py: DONE maps each label to True or False, whether it halted.
+# Stops the script on any mismatch or damage.
+declare -A DONE=()
+read_project() {
+  local project="$1" line label conv
+  local -a params=(
+    "n_iters=$segment_iters" "walk_steps=$WALK_STEPS" "seed=$seed"
+    "p_move_spr=$spr" "p_move_nni=$nni" "p_move_slide=$slide"
+    "p_move_scale=$scale" "qd_tau=$QD_TAU"
+    "n_walkers=$walkers" "checkpoint_every=$checkpoint")
+  local report
+  if ! report="$(python "$ROOT/scripts/move_mix_resume.py" "$project" \
+      "$OUT/framework.toml" "$gene" "$MAX_SEGMENTS" "$POST_SEGMENTS" \
+      "${params[@]}")"; then
+    exit 1
+  fi
+  while read -r label conv; do
+    [[ -n "$label" ]] && DONE["$label"]="$conv"
+  done <<< "$report"
 }
 
 for gene in $GENES; do
@@ -219,38 +331,81 @@ for gene in $GENES; do
     read -r spr nni slide scale <<< "${MIXES[$i]}"
     for seed in $SEEDS; do
       project="$OUT/${gene}__m$i-s$seed.h5"
-      hifuku framework build "$OUT/framework.toml" --out "$project"
+      stem="${gene}__m$i-s$seed"
+      DONE=()
+      if [[ -e "$project" ]]; then
+        read_project "$project"
+        echo "== $stem: ${#DONE[@]} segments present"
+      elif $DRY_RUN; then
+        echo "== $stem: no project file; would build the framework and run from L1"
+        continue
+      else
+        hifuku framework build "$OUT/framework.toml" --out "$project"
+      fi
+
+      # run_segment LABEL PREVIOUS FORCE DESCRIPTION: skip a segment the file
+      # holds, or run it.  A dry run stops at the first segment it would run,
+      # because what follows depends on whether that segment halts.
       previous=""
+      pending=false
+      run_segment() {
+        local label="$1" prev="$2" force="$3" what="$4"
+        if [[ -n "${DONE[$label]+x}" ]]; then
+          return 0
+        fi
+        if $DRY_RUN; then
+          if [[ "$force" == true ]]; then
+            echo "== $stem: would run $label, continuing ${prev:-ab initio}," \
+                 "then the rest of the $POST_SEGMENTS post-stop segments"
+          else
+            echo "== $stem: would run $label, continuing ${prev:-ab initio}," \
+                 "then on to the halt or the cap and the post-stop segments"
+          fi
+          pending=true
+          return 0
+        fi
+        write_batch "$label" "$prev" "$segment_iters" "$force"
+        echo "== $label: $what"
+        hifuku survey "$OUT/batches/$label.toml" "$project" --device "$DEVICE"
+      }
+
       halted=""
       for ((segment = 1; segment <= MAX_SEGMENTS; segment++)); do
-        label="${gene}__m$i-s$seed-L$segment"
-        write_batch "$label" "$previous" "$segment_iters" false
-        echo "== $label: mix $i ($spr $nni $slide $scale), seed $seed, segment $segment, $segment_iters variations"
-        hifuku survey "$OUT/batches/$label.toml" "$project" --device "$DEVICE"
+        label="$stem-L$segment"
+        run_segment "$label" "$previous" false \
+          "mix $i ($spr $nni $slide $scale), seed $seed, segment $segment, $segment_iters variations"
+        $pending && break
         previous="$label"
-        if [[ "$(converged "$project" "$label")" == "True" ]]; then
-          echo "== $label halted"
+        conv="${DONE[$label]:-$(converged "$project" "$label")}"
+        if [[ "$conv" == "True" ]]; then
+          [[ -n "${DONE[$label]+x}" ]] || echo "== $label halted"
           halted="$label"
           break
         fi
       done
+      $pending && continue
 
-      if [[ -z "$halted" ]]; then
+      if [[ -z "$halted" && -z "${DONE[$stem-P1]+x}" ]]; then
         echo "== $previous reached the cap of $MAX_SEGMENTS segments without a halt"
       fi
 
       # Continue the survey past its stop, at the halt or at the cap, with
       # POST_SEGMENTS more segments of the same budget and the halt off.
       for ((post = 1; post <= POST_SEGMENTS; post++)); do
-        label="${gene}__m$i-s$seed-P$post"
-        write_batch "$label" "$previous" "$segment_iters" true
-        echo "== $label: post-stop segment $post of $POST_SEGMENTS, $segment_iters variations, halt off"
-        hifuku survey "$OUT/batches/$label.toml" "$project" --device "$DEVICE"
+        label="$stem-P$post"
+        run_segment "$label" "$previous" true \
+          "post-stop segment $post of $POST_SEGMENTS, $segment_iters variations, halt off"
+        $pending && break
         previous="$label"
       done
+      if ! $pending && $DRY_RUN; then
+        echo "== $stem: complete"
+      fi
     done
   done
 done
+
+$DRY_RUN && exit 0
 
 for project in "$OUT"/*.h5; do
   hifuku verify "$project"
