@@ -196,6 +196,7 @@ def synthetic_load(build_curves, mo, read_surveys, segment_table):
 @app.cell(hide_code=True)
 def synthetic_checks(
     continuation_run,
+    continuation_runs,
     mo,
     pl,
     replay_record,
@@ -206,35 +207,97 @@ def synthetic_checks(
     synthetic_segments,
 ):
     # The protocol's claims, checked on this run: the cadence holds in every
-    # segment, segment ends fall on the doubling schedule, each continuation
-    # starts from the segment that halted, and a first, a middle and a last
-    # segment of one survey, with its continuation, replay to the end state they
-    # recorded.
+    # segment, segment ends fall on the segment schedule, the runs past the stop
+    # start from the survey's last segment and follow one another, and a first, a
+    # middle and a last segment of one survey, with its last run past the stop,
+    # replay to the end state they recorded.  The schedule is read from the
+    # segment budgets: equal budgets are fixed-length segments, otherwise each
+    # segment doubles the one before.
     _cadences = synthetic_segments["checkpoint_every"].unique().to_list()
+    _budgets = {int(_n) for _n in synthetic_segments["n_iters"].to_list()}
+    _fixed = len(_budgets) == 1
     _first = int(synthetic_segments["n_iters"].min()
                  // synthetic_segments["checkpoint_every"][0])
-    _on_schedule = all(
-        int(_run.surveys[0].snapshot.variations)
-        == _first * (2 ** _k - 1) * int(_run.surveys[0].params["checkpoint_every"])
+
+
+    def _on_schedule(_k, _run):
+        """True when segment _k ends where the schedule puts it."""
+        _x = _run.surveys[0]
+        if _fixed:
+            return int(_x.snapshot.variations) == _k * int(_x.params["n_iters"])
+        return (int(_x.snapshot.variations)
+                == _first * (2 ** _k - 1) * int(_x.params["checkpoint_every"]))
+
+
+    _schedule_ok = all(
+        _on_schedule(_k, _run)
         for _project in synthetic_projects.values()
         for _k, _run in enumerate(segment_runs(_project), start=1)
         if not _run.surveys[0].converged)
+
     _continued = []
     for _project in synthetic_projects.values():
-        _run = continuation_run(_project)
-        if _run is None:
+        _past = continuation_runs(_project)
+        if not _past:
             continue
-        _halt = segment_runs(_project)[-1]
+        _last = segment_runs(_project)[-1]
+        _chain = [_last] + _past
+        # A post-stop segment's label ends -P<k>, a continuation's -C<factor>.
+        _is_post = _past[0].label.rsplit("-", 1)[1].startswith("P")
         _continued.append({
-            "from_halt": (_halt.surveys[0].converged
-                          and _run.surveys[0].parent == _halt.run_id),
-            "factor": int(_run.label.rsplit("-C", 1)[1]),
-            "variations": int(_run.surveys[0].snapshot.variations)})
-    _factors = sorted({_c["factor"] for _c in _continued})
+            "post": _is_post,
+            "count": len(_past),
+            "n_iters": int(_past[0].surveys[0].params["n_iters"]),
+            "factor": (None if _is_post
+                       else int(_past[0].label.rsplit("-C", 1)[1])),
+            "from_stop": all(_b.surveys[0].parent == _a.run_id
+                             for _a, _b in zip(_chain, _chain[1:])),
+            "variations": int(_past[-1].surveys[0].snapshot.variations)})
+
+    if _fixed:
+        _schedule_text = (f"every segment had a budget of {next(iter(_budgets)):,} "
+                          f"variations, and every segment that did not halt ended "
+                          f"on a whole multiple of it")
+    else:
+        _schedule_text = (f"each segment was twice as long as the one before, "
+                          f"from {_first} checkpoints, and every segment that did "
+                          f"not halt ended exactly on that schedule")
+    if not _continued:
+        _continuation_text = "No survey was continued past its stop."
+    elif all(_c["post"] for _c in _continued):
+        _counts = sorted({_c["count"] for _c in _continued})
+        _sizes = sorted({_c["n_iters"] for _c in _continued})
+        _continuation_text = (
+            f"{len(_continued)} "
+            f"{'survey was' if len(_continued) == 1 else 'surveys were'} "
+            f"continued past {'its' if len(_continued) == 1 else 'their'} "
+            f"stop, at the "
+            f"halt or at the cap, with {' or '.join(str(_n) for _n in _counts)} "
+            f"segments of {' or '.join(f'{_n:,}' for _n in _sizes)} variations "
+            f"each and the halt off, up to "
+            f"{max(_c['variations'] for _c in _continued):,} variations. Each "
+            f"continuation starts from the survey's last segment, and each "
+            f"segment of it from the one before "
+            f"({'yes' if all(_c['from_stop'] for _c in _continued) else 'no'}).")
+    else:
+        _factors = sorted({_c["factor"] for _c in _continued
+                           if _c["factor"] is not None})
+        _continuation_text = (
+            f"{len(_continued)} surveys were continued with the halt off, to "
+            f"{' or '.join(str(_f) for _f in _factors)} times their variations at "
+            f"the halt (up to {max(_c['variations'] for _c in _continued):,} "
+            f"variations), and every continuation starts from the segment that "
+            f"halted "
+            f"({'yes' if all(_c['from_stop'] for _c in _continued) else 'no'}).")
+
     _project = next(iter(synthetic_projects.values()))
     _segments = segment_runs(_project)
-    _chosen = [_segments[0], _segments[len(_segments) // 2], _segments[-1],
-               continuation_run(_project)]
+    # A short survey's middle segment can be its first or last; each is replayed once.
+    _chosen = list({_r.run_id: _r for _r in (
+        _segments[0], _segments[len(_segments) // 2], _segments[-1])}.values())
+    _n_segments_replayed = len(_chosen)
+    if continuation_run(_project) is not None:
+        _chosen.append(continuation_run(_project))
     synthetic_replays = pl.DataFrame([
         {"Run": _run.label, "Replays to its recorded state":
          replay_record(_project, _run.label, _run.surveys[0].gene).matches}
@@ -246,22 +309,18 @@ def synthetic_checks(
     {synthetic_segments.height} segments, every segment sealed, every file read
     with its seals checked, and every survey continuous from segment to segment.
     Every segment ran with a checkpoint every
-    {", ".join(str(_c) for _c in _cadences)} variations, and every segment that
-    did not halt ended exactly on the doubling schedule
-    ({"yes" if _on_schedule else "no"}). {_summary["halted"].sum()} of
+    {", ".join(str(_c) for _c in _cadences)} variations, and {_schedule_text}
+    ({"yes" if _schedule_ok else "no"}). {_summary["halted"].sum()} of
     {_summary.height} surveys halted, between {_summary["variations"].min():,} and
     {_summary["variations"].max():,} variations, with
     {_summary["n_filled"].min()} to {_summary["n_filled"].max()} niches filled.
-    {len(_continued)} surveys were continued with the halt off, to
-    {" or ".join(str(_f) for _f in _factors)} times their variations at the halt
-    (up to {max(_c["variations"] for _c in _continued):,} variations), and every
-    continuation starts from the segment that halted
-    ({"yes" if all(_c["from_halt"] for _c in _continued) else "no"}). Three
-    segments of one survey and its continuation were run again from their stored
-    start states:
+    {_continuation_text} {_n_segments_replayed}
+    {"segment" if _n_segments_replayed == 1 else "segments"} of one survey and its
+    last run past the stop were run again from their stored start states:
     """),
         synthetic_replays,
     ])
+
     return
 
 
@@ -1419,6 +1478,7 @@ def analysis_functions():
         build_curves,
         cell_table,
         continuation_run,
+        continuation_runs,
         halt_params,
         last_archives,
         mix_table,
