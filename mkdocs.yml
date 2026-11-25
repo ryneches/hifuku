@@ -90,6 +90,7 @@ nav:
       - Le & Gascuel 2008 (LG): theory/literature/le2008.md
     - Phylogenetic Software:
       - Site Repeats (Kobert 2017): theory/literature/kobert2017.md
+      - torchtree (Fourment 2025): theory/literature/fourment2025torchtree.md
     - Surface and Chart Geometry:
       - Shepard Interpolation (Shepard 1968): theory/literature/shepard1968.md
       - GDOP (Parkinson & Spilker 1996): theory/literature/parkinson1996gdop.md
