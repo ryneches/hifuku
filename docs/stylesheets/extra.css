@@ -1,0 +1,14 @@
+/* Figure captions read as body text: the full width of the figure,
+   left-aligned and upright, a little smaller than a paragraph. */
+.md-typeset figure figcaption {
+  max-width: none;
+  margin-top: 0.6em;
+  text-align: left;
+  font-style: normal;
+  font-size: 0.9em;
+}
+
+/* A figure takes the width of the text column. */
+.md-typeset figure img {
+  width: 100%;
+}
