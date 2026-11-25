@@ -98,10 +98,19 @@ niche beyond the capacity of the tree pool is dropped. The survey reports both
 counts. The allocation is a bound on memory, not on the domain; the
 log-likelihood gate (Section 2.1) stops the fill inside it.
 
-<figure markdown="span">
-  ![The explored region of each NCLDV survey on the anchor triangle of its chart, one panel per gene](figures/move-mix-explored-region.png){ loading=lazy }
-  <figcaption markdown="span">**The footprint of an archive.** The edge of the filled niches (lines) and the niche of the best tree (circles) of each of 60 NCLDV surveys at its stop, on the anchor triangle of the chart in Cartesian chart coordinates, one panel per gene. Each corner carries the name of its anchor gene. Two of the genes are anchors of the chart, and their footprints reach their own corners. The other two lie inside the triangle. The three move mixes, in color, trace nearly the same region. Data: `datasets/move-mix/explore-20261124T041851Z`, figure from `notebooks/move_mix_explore.py`. [PDF](figures/move-mix-explored-region.pdf)</figcaption>
-</figure>
+!!! figure "The footprint of an archive"
+
+    ![The explored region of each NCLDV survey on the anchor triangle of its chart, one panel per gene](figures/move-mix-explored-region.png){ loading=lazy }
+
+    The edge of the filled niches (lines) and the niche of the best tree
+    (circles) of each of 60 NCLDV surveys at its stop, on the anchor triangle
+    of the chart in Cartesian chart coordinates, one panel per gene. Each
+    corner carries the name of its anchor gene. Two of the genes are anchors of
+    the chart, and their footprints reach their own corners. The other two lie
+    inside the triangle. The three move mixes, in color, trace nearly the same
+    region. Data: `datasets/move-mix/explore-20261124T041851Z`.
+
+    [:material-file-pdf-box: PDF](figures/move-mix-explored-region.pdf) · [:material-notebook-outline: `notebooks/move_mix_explore.py`](https://github.com/ryneches/hifuku/blob/main/notebooks/move_mix_explore.py)
 
 The survey follows the MAP-Elites loop. Each of its three roles has a direct
 phylogenetic reading:
@@ -191,10 +200,18 @@ consecutive doublings and a one-doubling stall of growth does not halt the
 survey. The growth exponent $\beta$ has no unit, so one threshold `qd_tau`
 serves every gene. The default is $\tau = 0.25$.
 
-<figure markdown="span">
-  ![The QD-score and its growth exponent at every checkpoint of 15 surveys of one gene](figures/halt-qd-growth-one-gene.png){ loading=lazy }
-  <figcaption markdown="span">**The halt on 15 surveys of one gene.** The QD-score $Q$ (left) and its growth exponent $\beta$ (right) at every checkpoint of the surveys of the NCLDV gene capsid-polinto, colored by the share of topological moves. $Q$ bends over on logarithmic axes as the archive settles, and $\beta$ falls with it. Open diamonds mark where $\tau = 0.25$ halts each survey, and circles where $\tau = 0.1$ halts it. The [halt page](halt.md#4-the-rule) shows the same figure for four genes. [PDF](figures/halt-qd-growth-one-gene.pdf)</figcaption>
-</figure>
+!!! figure "The halt on 15 surveys of one gene"
+
+    ![The QD-score and its growth exponent at every checkpoint of 15 surveys of one gene](figures/halt-qd-growth-one-gene.png){ loading=lazy }
+
+    The QD-score $Q$ (left) and its growth exponent $\beta$ (right) at every
+    checkpoint of the surveys of the NCLDV gene capsid-polinto, colored by the
+    share of topological moves. $Q$ bends over on logarithmic axes as the
+    archive settles, and $\beta$ falls with it. Open diamonds mark where
+    $\tau = 0.25$ halts each survey, and circles where $\tau = 0.1$ halts it.
+    The [halt page](halt.md#4-the-rule) shows the same figure for four genes.
+
+    [:material-file-pdf-box: PDF](figures/halt-qd-growth-one-gene.pdf) · [:material-notebook-outline: `notebooks/halt_rule.py`](https://github.com/ryneches/hifuku/blob/main/notebooks/halt_rule.py)
 
 A guard keeps the rule from a chance early stop. The rule judges no checkpoint
 before four times the variations of the first checkpoint, which is two
