@@ -111,15 +111,8 @@ checkpoint and not only at a doubling. An undecided growth exponent, at $v$ or
 at $v_h$, does not halt. The rule is also undecided while the archive holds no
 elite. The rule is active when `converge` is set and `force_full_run` is not.
 
-A record of schema 14 or earlier under this rule halted on the first condition
-and the third alone. Its replay applies the same rule, through
-`ArchiveParams.legacy_qd_halt`, so that it reaches the state it records.
-
-A survey that resumes a record with QD-score rows continues those rows, and
-$v_1$ is the first checkpoint of the first run that recorded rows. A survey
-that resumes a record with no QD-score rows, a record of schema 12, starts
-rows of its own. Then $v_1$ is its first checkpoint after the resume, and the
-guard counts from there.
+A survey that resumes a record continues its QD-score rows, and $v_1$ is the
+first checkpoint of the first run of the illumination.
 
 The default $\tau$ is `HALT_QD_TAU` $= 0.25$. At this value a survey halts when
 a doubling of effort adds $2^{0.25} - 1 \approx 19\%$ or less to its
@@ -214,12 +207,10 @@ parameters. They are not results of the survey.
 
 ## 7. Restarts and the record
 
-The rows $(S, N, m)$ of every checkpoint form an array of the survey record,
-from schema 13. The state digest seals the array, and a replay compares it. A
-resumed survey continues the array of the record it resumes, so it decides its
-halt from the same rows as an unbroken survey. A record of schema 12 has no
-such array. A survey that resumes it starts an array of its own, so its first
-checkpoint and its guard count from the resume. The growth exponent is derived
+The rows $(S, N, m)$ of every checkpoint form an array of the survey record.
+The state digest seals the array, and a replay compares it. A resumed survey
+continues the array of the record it resumes, so it decides its halt from the
+same rows as an unbroken survey. The growth exponent is derived
 from the rows and is not stored. `hifuku.analysis.qd_history` reads the
 QD-score and the growth exponent of a survey from a file.
 

@@ -6,7 +6,7 @@ import pytest
 
 from hifuku import analysis
 
-RUN = Path(__file__).parents[1] / "datasets/move-mix/explore-20261102T060226Z"
+RUN = Path(__file__).parents[1] / "datasets/move-mix/explore-20261120T063308Z"
 needs_run = pytest.mark.skipif(not RUN.exists(), reason="run not present")
 
 
@@ -373,7 +373,7 @@ def test_the_datum_range_refuses_an_empty_study_and_a_missing_shoreline():
 
 
 def _status_record(*, halt_rule="qd_score", converged=False, halt_iter=-1,
-                   schema=15, betas=(0.6, 0.6, 0.6, 0.6, 0.5, 0.45, 0.4),
+                   betas=(0.6, 0.6, 0.6, 0.6, 0.5, 0.45, 0.4),
                    with_qd=True):
     from hifuku.params import ArchiveParams
     params = dict(ArchiveParams(halt_rule=halt_rule).__dict__)
@@ -383,8 +383,7 @@ def _status_record(*, halt_rule="qd_score", converged=False, halt_iter=-1,
         q.append(q[-1] * 2.0 ** b)
     history = np.array([(x, 1, 0.0, 0.0, 0.0) for x in v])
     qd = np.array([(s, 1.0, 0.0) for s in q]) if with_qd else None
-    return SimpleNamespace(params=params, schema_version=schema,
-                           history=history, qd=qd, converged=converged,
+    return SimpleNamespace(params=params, history=history, qd=qd, converged=converged,
                            halt_iter=halt_iter)
 
 
@@ -416,19 +415,16 @@ def test_halt_status_without_qd_rows():
     assert s.rule == "qd_score" and s.beta is None and s.projections == {}
 
 
-def test_halt_status_reads_a_schema_14_record_by_one_reading():
+def test_halt_status_projects_under_the_persistence_clause():
     from hifuku.analysis import halt_status
     from hifuku.halt import projected_totals, qd_scores
-    rec = _status_record(schema=14)
+    rec = _status_record()
     s = halt_status(rec)
     rows = np.asarray(rec.qd, float)
     v = rec.history[:, 0]
     qd = qd_scores(rows[:, 0], rows[:, 1], rows[-1, 2])
-    single, _ = projected_totals(v, qd, s.beta, 0.25, persist=False)
-    assert s.projections and s.projections == pytest.approx(single)
     double, _ = projected_totals(v, qd, s.beta, 0.25, persist=True)
-    assert halt_status(_status_record(schema=15)).projections == \
-        pytest.approx(double)
+    assert s.projections and s.projections == pytest.approx(double)
 
 
 def test_the_datum_range_table():

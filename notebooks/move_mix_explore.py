@@ -767,7 +767,7 @@ def analysis_functions(mo):
                      for _k, _run in _segments]
             _last = _segments[-1][1].surveys[0]
             _p = _last.params
-            _rule = ArchiveParams.from_record(_p, _last.schema_version)
+            _rule = ArchiveParams.from_record(_p)
             _beta = growth_exponents(_last)
             for _k, (_variations, _filled, _best, _coverage, _precision) in \
                     enumerate(_last.history):
@@ -1033,7 +1033,7 @@ def analysis_functions(mo):
         names are the current ones for every file.
         """
         _record = next(iter(projects.values())).runs[0].surveys[0]
-        return ArchiveParams.from_record(_record.params, _record.schema_version)
+        return ArchiveParams.from_record(_record.params)
 
 
     def run_commits(runs):

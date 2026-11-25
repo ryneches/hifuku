@@ -62,15 +62,6 @@ def test_a_flag_layer_overrides_a_plan_layer():
     assert p.n_walkers == 1
 
 
-@pytest.mark.parametrize("legacy,current", [
-    ("gate_window", "rate_window"),
-    ("coverage_eps", "rate_coverage_eps"),
-    ("precision_eps", "rate_precision_eps")])
-def test_resolve_names_the_current_field_of_a_legacy_name(legacy, current):
-    with pytest.raises(ValueError, match=f"{legacy} is {current}"):
-        ArchiveParams.resolve({legacy: 5})
-
-
 def test_resolve_ignores_an_unset_value_in_a_layer():
     """A command-line layer holds UNSET for each flag the user did not give."""
     p = ArchiveParams.resolve({"n_iters": 1000}, {"n_iters": UNSET})
@@ -497,51 +488,37 @@ class TestTheHaltRule:
         assert args.halt_rule == "rate"
 
 
-class TestDigestedFieldsFollowTheSchema:
-    """Each record schema hashes a frozen set of parameter names."""
+class TestARecordRebuildsItsParameters:
+    """A stored record names its parameters, and the names it hashes are fixed."""
 
-    def test_the_current_digested_set_is_the_schema_13_set(self):
-        from hifuku.params import DIGESTED_FIELDS_V13, digested_fields
-        assert tuple(digested_fields(ArchiveParams)) == DIGESTED_FIELDS_V13
+    def test_the_digested_set_is_the_stated_set(self):
+        from hifuku.params import DIGESTED_FIELDS, digested_fields
+        assert tuple(digested_fields(ArchiveParams)) == DIGESTED_FIELDS
 
-    def test_the_schema_12_set_is_frozen(self):
-        from hifuku.params import DIGESTED_FIELDS_V12
-        assert DIGESTED_FIELDS_V12 == (
-            "cell", "converge", "coverage_eps", "force_full_run",
-            "gate_window", "logl_floor", "logl_margin", "logl_margin_coeff",
-            "n_iters", "origin", "p_move_nni", "p_move_scale", "p_move_slide",
-            "p_move_spr", "precision_eps", "scale_width", "seed",
-            "sigma_slide")
-
-    def test_an_old_record_rebuilds_under_the_rate_rule_with_its_thresholds(
-            self):
-        old = dict(ArchiveParams(halt_rule="rate").__dict__)
-        for new, legacy in (("rate_coverage_eps", "coverage_eps"),
-                            ("rate_precision_eps", "precision_eps"),
-                            ("rate_window", "gate_window")):
-            old[legacy] = old.pop(new)
-        del old["halt_rule"], old["qd_tau"]
-        old["gate_window"] = 7
-        p = ArchiveParams.from_record(old, schema=12)
-        assert p.halt_rule == "rate" and p.rate_window == 7
-
-    def test_a_new_record_rebuilds_as_stored(self):
+    def test_a_record_rebuilds_as_stored(self):
         stored = dict(ArchiveParams(qd_tau=0.2).__dict__)
-        assert ArchiveParams.from_record(stored, schema=13).qd_tau == 0.2
+        assert ArchiveParams.from_record(stored) == ArchiveParams(qd_tau=0.2)
 
-    def test_a_qd_record_of_schema_14_halts_on_one_reading(self):
-        """Records of schema 13 and 14 halted on a single reading."""
-        stored = dict(ArchiveParams().__dict__)
-        del stored["legacy_qd_halt"]
-        for schema in (13, 14):
-            assert ArchiveParams.from_record(stored, schema).legacy_qd_halt
-        assert not ArchiveParams.from_record(stored, 15).legacy_qd_halt
+    @pytest.mark.parametrize("name", ["legacy_qd_halt", "legacy_binning"])
+    def test_a_retired_field_set_false_is_left_out(self, name):
+        """Records of schema 15 written before the field was retired store it."""
+        from hifuku.params import stored_fields
+        stored = {"extent": "auto", name: False}
+        assert stored_fields(stored) == {"extent": "auto"}
+        assert name in stored
 
-    def test_a_rate_record_needs_no_qd_flag(self):
-        stored = dict(ArchiveParams(halt_rule="rate").__dict__)
-        assert not ArchiveParams.from_record(stored, 14).legacy_qd_halt
+    @pytest.mark.parametrize("name", ["legacy_qd_halt", "legacy_binning"])
+    def test_a_retired_field_set_true_is_refused(self, name):
+        """It names a behavior this build does not have."""
+        from hifuku.params import stored_fields
+        with pytest.raises(ValueError, match=f"no {name}"):
+            stored_fields({name: True})
 
-    def test_the_qd_flag_is_not_digested(self):
-        from hifuku.params import DIGESTED_FIELDS_V13, digested_fields
-        assert "legacy_qd_halt" not in DIGESTED_FIELDS_V13
-        assert "legacy_qd_halt" not in digested_fields(ArchiveParams)
+    def test_a_record_that_names_the_retired_halt_flag_rebuilds(self):
+        stored = dict(ArchiveParams().__dict__, legacy_qd_halt=False)
+        assert ArchiveParams.from_record(stored) == ArchiveParams()
+
+    def test_a_retired_rate_rule_name_is_an_unknown_field(self):
+        with pytest.raises(ValueError, match="unknown ArchiveParams field "
+                                             "'gate_window'"):
+            ArchiveParams.resolve({"gate_window": 5})

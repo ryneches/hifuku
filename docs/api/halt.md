@@ -7,8 +7,9 @@ rows. `qd_scores` gives the QD-score of each checkpoint under one offset.
 `growth_exponent` gives the exponent `beta` against the half checkpoint.
 `past_guard` applies the guard, and `qd_halts` applies the whole rule: the
 growth exponent must be at or below `qd_tau` at a checkpoint and at its half
-checkpoint. `persist=False` judges the reading at the checkpoint alone, the
-rule that records of schema 14 and earlier halted by.
+checkpoint. `persist=False` judges the reading at the checkpoint alone, which
+an analysis can use to see what the second condition changes. The driver
+always applies both conditions.
 
 When a budget ends before the halt, `budget_message` gives the text of the
 warning. It calls `fit_models` and `variations_to_tau` for the three

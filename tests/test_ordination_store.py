@@ -184,7 +184,7 @@ def test_an_earlier_version_is_refused_by_number(tmp_path):
     s.save(out)
     with h5py.File(out, "r+") as f:
         f.attrs["schema_version"] = 2
-    with pytest.raises(ValueError, match="schema_version 2"):
+    with pytest.raises(ValueError, match="schema version 2"):
         Survey.load(out)
 
 
@@ -195,7 +195,7 @@ def test_an_unknown_version_still_raises(tmp_path):
     s.save(out)
     with h5py.File(out, "r+") as f:
         f.attrs["schema_version"] = 99
-    with pytest.raises(ValueError, match="schema_version"):
+    with pytest.raises(ValueError, match="schema version 99"):
         Survey.load(out)
 
 

@@ -37,63 +37,22 @@ from hifuku.digest import AB_INITIO, cloud_digest, result_digest, run_digest
 from hifuku.framework import (
     Framework, _sha256, check_label, explain_mismatch)
 
-#: The version :meth:`Survey.save` writes.  Versions 2 to 5 held one run under a
-#: chart and had no way to say which framework it belonged to, so a file written
-#: under them cannot be read as a framework and a set of runs.
+#: The version :meth:`Survey.save` writes and the only version
+#: :meth:`Survey.load` reads.  Each record also states its own version,
+#: because appending a run stamps the file and leaves the records it already
+#: held as they were.  A file stamped 15 can therefore hold an earlier record,
+#: and that record is refused as well.
+#:
+#: A record of version 15 holds its landscape, its move tally, the seconds of
+#: each checkpoint, its QD-score rows, its parameters, its digests and its
+#: seal.  Its device niches bin against the origin, and under the QD-score
+#: rule it halts only when the growth exponent is at or below ``qd_tau`` at a
+#: checkpoint and at its half checkpoint.
 _SCHEMA_VERSION = 15
 
-#: The versions :meth:`Survey.load` reads.  A record of version 12 or earlier
-#: names no halt rule and stores the rate-rule parameters as ``coverage_eps``,
-#: ``precision_eps`` and ``gate_window``.  Such a record reads under the rate
-#: rule, and its task digest hashes the names it stores.  See
-#: :meth:`hifuku.params.ArchiveParams.from_record`.  A record of version 12
-#: or earlier holds no QD-score rows, and its state digest does not cover
-#: them.  A device record of version 13 or earlier was binned against the
-#: lower edge of its niche allocation, and replays only under
-#: :attr:`hifuku.params.GpuParams.legacy_binning`.
-#:
-#: Each version before 12 is version 12 without some of what a later one
-#: records: 11 lacks the landscape, the move
-#: tally and the seconds of each checkpoint, 6 lacks the shape each gene ran at,
-#: 7 lacks how much the archive had room for and how much it dropped, 8 lacks
-#: the state an illumination is continued from and the parent it names, 9
-#: lacks the precision each stored quantity was computed at, and 10 lacks the
-#: parameters, the digests and the seal of each record.
-#: Nothing else about the layout differs, so such a file reads with the missing
-#: ones reported as zero, absent, or ``AB_INITIO``, and does not have to be
-#: surveyed again to be opened.  A capacity of zero means nobody recorded one,
-#: which is how a reader tells an older file from an archive that never filled,
-#: and an illumination with no snapshot cannot be continued.  A record from a
-#: version before 11 has no seal, cannot be continued, and cannot be written
-#: again.  A record from version 11 keeps its seal, because its digests cover
-#: only what it holds.
-#:
-#: Each record states its own version as well, because appending a run stamps
-#: the file with the current version and leaves the older records as they
-#: were.  A record that states no version was written at version 11 or before.
-_READABLE_VERSIONS = (6, 7, 8, 9, 10, 11, 12, 13, 14, 15)
-
-#: The first version whose records hold a landscape, a move tally and the
-#: seconds of each checkpoint.  A record of this version without one of them
-#: is refused.
-_TALLY_VERSION = 12
-
-#: The first version whose records hold the QD-score rows.  A record of this
-#: version without them is refused.  See :attr:`SurveyRecord.qd`.
-_QD_VERSION = 13
-
-#: The first version whose device records bin each niche against the origin,
-#: so that the niche of a point does not depend on the device allocation.
-#: Replay reads an earlier device record with
-#: :attr:`hifuku.params.GpuParams.legacy_binning` set.
-_ORIGIN_BINNING_VERSION = 14
-
-#: The first version whose records under the QD-score rule halt only when
-#: the growth exponent is at or below ``qd_tau`` at a checkpoint and at its
-#: half checkpoint.  An earlier record halted on one reading, and
-#: :meth:`hifuku.params.ArchiveParams.from_record` reads it with
-#: ``legacy_qd_halt`` set.
-_PERSISTENT_QD_VERSION = 15
+#: The last commit of hifuku that reads a file or a record of a version before
+#: 15.  A refusal names it, so an earlier file stays readable by a checkout.
+_LAST_COMMIT_FOR_EARLIER_VERSIONS = "08b855182747c2f49ebfedcafec2506851bdf78f"
 _FIELD_TYPE = "survey"
 _STR_DTYPE = h5py.string_dtype(encoding="utf-8")
 
@@ -414,24 +373,20 @@ class SurveyRecord:
     task_digest: str = ""
     result_digest: str = ""
     history: np.ndarray = field(default_factory=lambda: np.zeros((0, 5)))
-    #: One landscape row per history row.  See :mod:`hifuku.landscape`.  None
-    #: for a record from a file of version 11 or before.  A record that
-    #: continues a record with no landscape holds rows for its own checkpoints
-    #: only.  These rows match the last ``len(landscape)`` history rows.
+    #: One landscape row per history row.  See :mod:`hifuku.landscape`.  These
+    #: rows match the last ``len(landscape)`` history rows.  A stored record
+    #: holds them, and a record without them is not written.
     landscape: np.ndarray = None
     #: The move tally of each checkpoint, one block per landscape row.  See
-    #: :attr:`hifuku.driver.ArchiveResult.moves`.  None for a record from a
-    #: file of version 11 or before.
+    #: :attr:`hifuku.driver.ArchiveResult.moves`.  A stored record holds it.
     moves: np.ndarray = None
     #: The QD-score rows: one ``(S, N, m)`` row per checkpoint, float64.  See
-    #: :attr:`hifuku.driver.ArchiveResult.qd`.  None for a record of version
-    #: 12 or before.  A record that continues a record with no QD-score rows
-    #: holds rows for its own checkpoints only.
+    #: :attr:`hifuku.driver.ArchiveResult.qd`.  A stored record holds them.
     qd: np.ndarray = None
     #: The seconds each checkpoint of this record took.  See
     #: :attr:`hifuku.driver.ArchiveResult.checkpoint_seconds`.  This is a
     #: sealed fact and not part of the state, so a replay does not compare it.
-    #: None for a record from a file of version 11 or before.
+    #: A stored record holds them.
     checkpoint_seconds: tuple = None
     converged: bool = False
     halt_iter: int = -1
@@ -488,13 +443,9 @@ class SurveyRecord:
     #: The state digest of the state the survey ended in.
     state_digest: str = ""
     #: The seal: the parent's seal, the inputs and the end state, hashed.
-    #: Empty for a record that was never sealed, which includes every record
-    #: of a file from before records were sealed.  See :mod:`hifuku.seal`.
+    #: Empty for a record that was never sealed.  See :mod:`hifuku.seal`.
     seal: str = ""
-    #: The schema the record was written in.  It decides how the record's
-    #: parameters and its task digest are read.  See
-    #: :meth:`hifuku.params.ArchiveParams.from_record`.  A record is written
-    #: back at this schema, so it keeps its seal.
+    #: The schema the record was written in.
     schema_version: int = _SCHEMA_VERSION
 
     def __post_init__(self):
@@ -1325,13 +1276,10 @@ class Survey:
 
         ``n_dropped`` above zero marks a survey whose archive filled: it holds
         the region it covered and lost the rest, so it is not comparable with a
-        run of the same gene that had room.  ``capacity`` is the room it had, and
-        reads zero for a file written before either was recorded.
+        run of the same gene that had room.  ``capacity`` is the room it had.
 
         ``parent`` is ``AB_INITIO`` for a survey that started from nothing, and
-        otherwise the run it continues.  ``seal`` is empty for a record from a
-        file written before records were sealed, and nothing that record claims
-        is bound to anything.
+        otherwise the run it continues.
 
         This is how a reader tells two runs of one gene apart without opening a
         payload.  ``label`` and ``chart_label`` are the names a person selects
@@ -1354,9 +1302,8 @@ class Survey:
         That is a coordinate system nobody has surveyed in yet, which is a
         normal state of a project file rather than an error.
 
-        Every sealed record is checked against its seal and every run against
-        its id.  A record from a file written before records were sealed has
-        no seal and loads, and :meth:`verify` lists it.
+        Every record is checked against its seal and every run against its
+        id.
 
         Parameters
         ----------
@@ -1366,23 +1313,20 @@ class Survey:
 
         Raises
         ------
+        ValueError
+            The file, or a record in it, is of a version other than
+            ``_SCHEMA_VERSION``.  The message names the last commit that
+            reads it.
         ProvenanceError
-            A sealed record or a run does not match its digests.
+            A record or a run does not match its digests.
         """
         with h5py.File(path, "r") as f:
-            version = int(f.attrs.get("schema_version", 0))
-            if version not in _READABLE_VERSIONS:
-                raise ValueError(
-                    f"unsupported schema_version {version} in {path}; this "
-                    f"build reads versions {_READABLE_VERSIONS}. "
-                    "Versions 2 to 5 "
-                    "held one run under a chart and recorded no framework, so "
-                    "a file written under them has to be surveyed again")
+            _refuse_version(int(f.attrs.get("schema_version", 0)), str(path))
             label = _s(f.attrs.get("label", ""))
             description = _s(f.attrs.get("description", ""))
             provenance = {k: _s(v) for k, v in f["provenance"].attrs.items()}
             framework = Framework.read(f["framework"])
-            runs = [_read_run(f["runs"][name], framework, version)
+            runs = [_read_run(f["runs"][name], framework)
                     for name in sorted(f["runs"])]
             clouds = _read_clouds(f)
 
@@ -1391,8 +1335,7 @@ class Survey:
                      provenance=provenance)
         survey.ordinations = _read_ordinations(path)
         if verify:
-            _refuse_unverified(survey.runs, framework, allow_unsealed=True,
-                               where=str(path))
+            _refuse_unverified(survey.runs, framework, where=str(path))
         return survey
 
 
@@ -1639,60 +1582,57 @@ class SurveyRun:
         return out
 
 
-def _digest_problems(runs, framework, *, allow_unsealed=False) -> list:
-    """Every run that does not match its id and record that does not match its seal.
-
-    ``allow_unsealed`` leaves out a record with no seal, which is how a file
-    from before records were sealed stays readable.  Nothing writes such a
-    record.
-    """
+def _digest_problems(runs, framework) -> list:
+    """Every run that does not match its id and record that does not match its seal."""
     from hifuku.seal import record_problems
 
     digest = framework.digest()
     problems = []
     for run in runs:
-        # A run of a file from before records were sealed computed its id over
-        # its task digests, so that id cannot be computed again here.  Each of
-        # its records is reported as unsealed instead.
-        legacy = bool(run.surveys) and not any(r.sealed for r in run.surveys)
-        if not legacy and run.run_id != run.expected_id():
+        if run.run_id != run.expected_id():
             problems.append(f"run {run.group_name}: its id does not match its "
                             f"framework, its seals and its provenance")
         for rec in run.surveys:
-            if allow_unsealed and not rec.sealed:
-                continue
             problems += [f"run {run.group_name}: {p}"
-                         for p in _tally_problems(rec)
+                         for p in _missing_problems(rec)
                          + record_problems(rec, framework, digest)]
     return problems
 
 
-def _holds_tally(rec) -> bool:
-    """True when the record holds a landscape, a move tally and the seconds of
-    each checkpoint, which is what a record of ``_TALLY_VERSION`` holds."""
-    return (rec.landscape is not None and rec.moves is not None
-            and rec.checkpoint_seconds is not None)
+#: What a record holds of each checkpoint besides its history.
+_CHECKPOINT_RECORD = ("landscape", "moves", "checkpoint_seconds", "qd")
 
 
-def _tally_problems(rec) -> list:
-    """A record that holds some of the landscape, the tally and the checkpoint
-    seconds and not all of them, which no version of the file can hold."""
-    held = [rec.landscape is not None, rec.moves is not None,
-            rec.checkpoint_seconds is not None]
-    if all(held) or not any(held):
+def _missing_problems(rec) -> list:
+    """A record that lacks part of its checkpoint record.
+
+    A record of ``_SCHEMA_VERSION`` holds its landscape, its move tally, the
+    seconds of each checkpoint and its QD-score rows, and its seal covers
+    them.
+    """
+    missing = [name for name in _CHECKPOINT_RECORD
+               if getattr(rec, name) is None]
+    if not missing:
         return []
-    missing = [name for name, here in zip(
-        ("landscape", "moves", "checkpoint_seconds"), held) if not here]
-    return [f"the record of {rec.gene!r} on chart {rec.chart} holds part of "
-            f"its checkpoint record and lacks {', '.join(missing)}"]
+    return [f"the record of {rec.gene!r} on chart {rec.chart} lacks "
+            f"{', '.join(missing)}"]
 
 
-def _refuse_unverified(runs, framework, *, allow_unsealed=False,
-                       where="") -> None:
+def _refuse_version(version: int, where: str) -> None:
+    """Raise ``ValueError`` for a file or record of an earlier version."""
+    if version != _SCHEMA_VERSION:
+        raise ValueError(
+            f"{where} is of schema version {version}, and this build reads "
+            f"version {_SCHEMA_VERSION} only.  Commit "
+            f"{_LAST_COMMIT_FOR_EARLIER_VERSIONS[:12]} of hifuku is the last "
+            f"that reads versions 6 to 14.  Check it out to read this file.")
+
+
+def _refuse_unverified(runs, framework, *, where="") -> None:
     """Raise ``ProvenanceError`` for any problem :func:`_digest_problems` finds."""
     from hifuku.seal import ProvenanceError
 
-    problems = _digest_problems(runs, framework, allow_unsealed=allow_unsealed)
+    problems = _digest_problems(runs, framework)
     if problems:
         raise ProvenanceError(
             (f"{where}: " if where else "")
@@ -1762,35 +1702,17 @@ def _write_run(runs, run) -> None:
             dtype=_STR_DTYPE, compression="gzip",
             compression_opts=TREE_COMPRESSION_LEVEL)
         s.create_dataset("history", data=rec.history.astype(np.float64))
-        # A record read from a file of version 11 holds none of the three, and
-        # is written as it was, so that it keeps its seal.  Every record is
-        # written at the schema it states, because that schema decides how
-        # its parameters and its task digest are read.
-        tally = _holds_tally(rec)
-        if not tally and int(rec.schema_version) > 12:
-            raise ValueError(
-                f"the record of {rec.gene!r} is of schema "
-                f"{rec.schema_version} and holds no landscape, move tally and "
-                f"checkpoint seconds.  A record of schema "
-                f"{_TALLY_VERSION} or later holds all three, so it cannot be "
-                f"written without them")
-        if rec.qd is None and int(rec.schema_version) >= _QD_VERSION:
-            raise ValueError(
-                f"the record of {rec.gene!r} is of schema "
-                f"{rec.schema_version} and holds no QD-score rows.  A record "
-                f"of schema {_QD_VERSION} or later holds them, and its seal "
-                f"covers them, so it cannot be written without them")
-        s.attrs["schema_version"] = (int(rec.schema_version) if tally
-                                     else min(int(rec.schema_version), 11))
-        if rec.qd is not None:
-            s.create_dataset("qd", data=np.asarray(rec.qd, dtype=np.float64))
-        if tally:
-            s.create_dataset("landscape",
-                             data=np.asarray(rec.landscape, dtype=np.float64))
-            s.create_dataset("moves",
-                             data=np.asarray(rec.moves, dtype=np.int64))
-            s.create_dataset("checkpoint_seconds", data=np.asarray(
-                rec.checkpoint_seconds, dtype=np.float64))
+        missing = _missing_problems(rec)
+        if missing:
+            raise ValueError(f"{missing[0]}, and its seal covers them, so it "
+                             f"cannot be written without them")
+        s.attrs["schema_version"] = _SCHEMA_VERSION
+        s.create_dataset("qd", data=np.asarray(rec.qd, dtype=np.float64))
+        s.create_dataset("landscape",
+                         data=np.asarray(rec.landscape, dtype=np.float64))
+        s.create_dataset("moves", data=np.asarray(rec.moves, dtype=np.int64))
+        s.create_dataset("checkpoint_seconds", data=np.asarray(
+            rec.checkpoint_seconds, dtype=np.float64))
         if rec.snapshot is not None:
             _write_snapshot(s.create_group("snapshot"), rec.snapshot)
 
@@ -1842,20 +1764,17 @@ def _read_snapshot(g, archive, history, shape, landscape=None, moves=None,
 
     ``shape`` carries the walker count and cadence the illumination ran at,
     which a continuation inherits rather than fitting again.  It is read off the
-    record's own attributes, so a file written before an engine recorded its
-    shape resumes at whatever the machine fits, which is the best such a file
-    supports.
+    record's own attributes.
 
     ``landscape``, ``moves`` and ``qd`` are the record's own as well, and a
-    continuation extends them.  The cumulative tally is read from the group,
-    and is None in a file of version 11 or before.
+    continuation extends them.  The cumulative tally is read from the group.
     """
     import json
 
     from hifuku.driver import RunSnapshot
 
     rng = {"host": json.loads(_s(g.attrs["host_rng"])),
-           "engine": _s(g.attrs.get("engine", ""))}
+           "engine": _s(g.attrs["engine"])}
     if "device_rng" in g:
         rng["device"] = np.asarray(g["device_rng"])
     return RunSnapshot(
@@ -1863,13 +1782,10 @@ def _read_snapshot(g, archive, history, shape, landscape=None, moves=None,
         variations=int(g.attrs["variations"]),
         cp_new=tuple(int(v) for v in np.asarray(g["cp_new"])),
         cp_gain=tuple(float(v) for v in np.asarray(g["cp_gain"])),
-        # Absent in a file from before the counter was kept, which then resumes
-        # from zero.
-        gain=float(g.attrs.get("gain", 0.0)),
+        gain=float(g.attrs["gain"]),
         history=np.asarray(history), params=shape,
         landscape=landscape, moves=moves, qd=qd,
-        moves_total=(np.asarray(g["moves_total"]) if "moves_total" in g
-                     else None),
+        moves_total=np.asarray(g["moves_total"]),
     )
 
 
@@ -1881,63 +1797,42 @@ class _Shape:
     checkpoint_every: int
 
 
-def _record_version(s, file_version: int) -> int:
-    """The schema one stored record was written in.
-
-    A record states its own version, and a record that states none was
-    written at version 11 or before.  A file of an earlier version than the
-    record states holds the record at the file's version.
-    """
-    return min(int(file_version), int(s.attrs.get("schema_version", 11)))
-
-
-def _checkpoint_record(s, file_version: int) -> tuple:
+def _checkpoint_record(s) -> tuple:
     """The landscape, the move tally, the checkpoint seconds and the QD-score
     rows of one record.
 
-    Each is None when the record does not hold it.  A record of
-    ``_TALLY_VERSION`` or later holds the first three, and a record of
-    ``_QD_VERSION`` or later holds all four.  The cumulative tally of its
-    snapshot is checked here too.
+    The cumulative tally of its snapshot is checked here too.
 
     Raises
     ------
     ValueError
-        A record of ``_TALLY_VERSION`` or later lacks one of the first three,
-        or a record of ``_QD_VERSION`` or later lacks its QD-score rows.
+        The record lacks one of them.  Its seal covers them, so it cannot be
+        read without them.
     """
-    version = _record_version(s, file_version)
-    names = ["landscape", "moves", "checkpoint_seconds"]
+    names = ["landscape", "moves", "checkpoint_seconds", "qd"]
     if "snapshot" in s:
         names.append("snapshot/moves_total")
-    if version >= _TALLY_VERSION:
-        missing = [name for name in names if name not in s]
-        if missing:
-            raise ValueError(
-                f"the record {s.name} is of version {version} and has no "
-                f"{', '.join(missing)} dataset.  A record of version "
-                f"{_TALLY_VERSION} or later holds its landscape, its move "
-                f"tally and the seconds of each checkpoint, and its seal "
-                f"covers them, so it cannot be read without them")
-    if version >= _QD_VERSION and "qd" not in s:
+    missing = [name for name in names if name not in s]
+    if missing:
         raise ValueError(
-            f"the record {s.name} is of version {version} and has no qd "
-            f"dataset.  A record of version {_QD_VERSION} or later holds its "
-            f"QD-score rows, and its seal covers them, so it cannot be read "
-            f"without them")
-    landscape = s["landscape"][:] if "landscape" in s else None
-    moves = s["moves"][:] if "moves" in s else None
-    seconds = (tuple(float(v) for v in s["checkpoint_seconds"][:])
-               if "checkpoint_seconds" in s else None)
-    qd = s["qd"][:] if "qd" in s else None
-    return landscape, moves, seconds, qd
+            f"the record {s.name} has no {', '.join(missing)} dataset.  A "
+            f"record of version {_SCHEMA_VERSION} holds its landscape, its "
+            f"move tally, the seconds of each checkpoint and its QD-score "
+            f"rows, and its seal covers them, so it cannot be read without "
+            f"them")
+    return (s["landscape"][:], s["moves"][:],
+            tuple(float(v) for v in s["checkpoint_seconds"][:]), s["qd"][:])
 
 
-def _read_run(g, framework, file_version: int = _SCHEMA_VERSION) -> Run:
+def _read_run(g, framework) -> Run:
     """Read one run group, with its archives laid on the framework's charts.
 
-    ``file_version`` is the version the file is stamped with.  A record of an
-    older version than the file states its own version.
+    Raises
+    ------
+    ValueError
+        A record states a version other than ``_SCHEMA_VERSION``.  Appending
+        a run leaves the records a file already held as they were, so a file
+        of this version can hold one.
     """
     from hifuku.archive import Elite, EliteArchive
     from hifuku.tree_io import reference_leaf_order
@@ -1956,6 +1851,9 @@ def _read_run(g, framework, file_version: int = _SCHEMA_VERSION) -> Run:
                                   _s(g["surveys"][n].attrs["gene"])))
     for name in names:
         s = g["surveys"][name]
+        # A record written at version 11 or before states no version.
+        _refuse_version(int(s.attrs.get("schema_version", 11)),
+                        f"the record {s.name}")
         chart = int(s.attrs["chart"])
         gene = _s(s.attrs["gene"])
         tri = framework.charts[chart].triangle
@@ -1975,16 +1873,14 @@ def _read_run(g, framework, file_version: int = _SCHEMA_VERSION) -> Run:
                             # after a round trip.
                             leaf_order=reference_leaf_order(
                                 framework.alignment(gene).nj_tree),
-                            # Absent in a file from before the archive had a
-                            # capacity to run out of.
-                            n_dropped=int(s.attrs.get("n_dropped", 0)),
-                            capacity=int(s.attrs.get("capacity", 0)))
+                            n_dropped=int(s.attrs["n_dropped"]),
+                            capacity=int(s.attrs["capacity"]))
         for row in range(niche.shape[0]):
             key = (int(niche[row, 0]), int(niche[row, 1]))
             arch.elites[key] = Elite(float(logL[row]), None, float(z[row]))
             arch.keys.append(key)
             source[key] = _s(newick[row])
-        landscape, moves, seconds, qd = _checkpoint_record(s, file_version)
+        landscape, moves, seconds, qd = _checkpoint_record(s)
         surveys.append(SurveyRecord(
             gene=gene, archive=arch, chart=chart,
             task_digest=_s(s.attrs["task_digest"]),
@@ -1997,36 +1893,29 @@ def _read_run(g, framework, file_version: int = _SCHEMA_VERSION) -> Run:
             model=_s(s.attrs["model"]),
             n_iters=int(s.attrs["n_iters"]),
             seed=int(s.attrs["seed"]),
-            # Absent in a version 6 file, which recorded no shape.
-            n_walkers=int(s.attrs.get("n_walkers", 0)),
-            checkpoint_every=int(s.attrs.get("checkpoint_every", 0)),
+            n_walkers=int(s.attrs["n_walkers"]),
+            checkpoint_every=int(s.attrs["checkpoint_every"]),
             device=_s(s.attrs["device"]),
             wall_seconds=float(s.attrs["wall_seconds"]),
             cpu_seconds=float(s.attrs["cpu_seconds"]),
             device_seconds=float(s.attrs["device_seconds"]),
-            # Absent in a file from before an illumination could continue one.
-            parent=_s(s.attrs.get("parent", AB_INITIO)),
-            # The rest are absent in a file from before records were sealed.
-            # Such a record reads with no seal, and nothing it claims is bound.
-            parent_seal=_s(s.attrs.get("parent_seal", "")),
-            task_params=json.loads(_s(s.attrs.get("task_params", "{}"))),
-            params=json.loads(_s(s.attrs.get("params", "{}"))),
-            gpu_params=json.loads(_s(s.attrs.get("gpu_params", "{}"))),
-            engine=_s(s.attrs.get("engine", "")),
-            start_state=_s(s.attrs.get("start_state", "")),
-            state_digest=_s(s.attrs.get("state_digest", "")),
-            seal=_s(s.attrs.get("seal", "")),
-            schema_version=_record_version(s, file_version),
-            # Absent in a file from before the precision was recorded, which
-            # then reads as unrecorded rather than as a guess.
+            parent=_s(s.attrs["parent"]),
+            parent_seal=_s(s.attrs["parent_seal"]),
+            task_params=json.loads(_s(s.attrs["task_params"])),
+            params=json.loads(_s(s.attrs["params"])),
+            gpu_params=json.loads(_s(s.attrs["gpu_params"])),
+            engine=_s(s.attrs["engine"]),
+            start_state=_s(s.attrs["start_state"]),
+            state_digest=_s(s.attrs["state_digest"]),
+            seal=_s(s.attrs["seal"]),
+            schema_version=_SCHEMA_VERSION,
             precision={name[len("precision/"):]: _s(value)
                        for name, value in s.attrs.items()
                        if name.startswith("precision/")},
             snapshot=(_read_snapshot(
                 s["snapshot"], arch, s["history"][:],
-                _Shape(n_walkers=int(s.attrs.get("n_walkers", 0)),
-                       checkpoint_every=int(s.attrs.get("checkpoint_every", 0)))
-                if int(s.attrs.get("n_walkers", 0)) else None,
+                _Shape(n_walkers=int(s.attrs["n_walkers"]),
+                       checkpoint_every=int(s.attrs["checkpoint_every"])),
                 landscape=landscape, moves=moves, qd=qd)
                 if "snapshot" in s else None)))
 

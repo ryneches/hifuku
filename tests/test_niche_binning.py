@@ -10,8 +10,7 @@ The points tested lie on and beside cell edges, where a division rounds one way
 or the other.  A device that bins against the lower edge of its allocation,
 ``floor((lambda - grid_lo) / cell)`` with ``grid_lo = origin - n_off * cell``,
 rounds those points differently as ``n_off`` changes, so one point can move to
-the neighboring niche when the extent does.  Records written that way replay
-only with the binning they ran with, which the legacy frame reproduces.
+the neighboring niche when the extent does.
 
 CUDA required; skipped otherwise.
 """
@@ -71,10 +70,10 @@ def _bin_kernel():
     return _KERNEL
 
 
-def _device_keys(lams, origin, extent, *, legacy=False):
+def _device_keys(lams, origin, extent):
     from hifuku.gpu_walk import _device_grid, bin_frame
-    n_off, n_side, grid_lo, sink = _device_grid(CELL, origin, extent)
-    bin_origin, bin_offset = bin_frame(origin, n_off, grid_lo, legacy=legacy)
+    n_off, n_side, _grid_lo, sink = _device_grid(CELL, origin, extent)
+    bin_origin, bin_offset = bin_frame(origin, n_off)
     d_lams = cuda.to_device(lams)
     d_out = cuda.device_array(lams.size, dtype=np.int32)
     _bin_kernel()[(lams.size + 127) // 128, 128](
@@ -93,22 +92,18 @@ def test_the_device_key_is_the_host_key_whatever_the_extent(origin, extent):
 
 
 @pytest.mark.parametrize("origin", ORIGINS)
-def test_the_legacy_frame_moves_some_edge_points_with_the_extent(origin):
+def test_the_edge_points_move_when_binned_against_the_allocation_edge(origin):
     """The edge points are cases where binning against the allocation's edge
     gives a different key under a different extent, so the test above cannot
     pass by testing nothing."""
-    lams = _edge_points(origin)
-    keys = [_device_keys(lams, origin, e, legacy=True) for e in EXTENTS]
-    assert any(k != keys[0] for k in keys[1:])
-
-
-def test_the_legacy_frame_bins_against_the_lower_edge_of_the_allocation():
     from hifuku.gpu_walk import _device_grid
-    origin, extent = 0.37, 11.0
     lams = _edge_points(origin)
-    n_off, _n_side, grid_lo, _sink = _device_grid(CELL, origin, extent)
-    want = [int(np.floor((x - grid_lo) / CELL)) - n_off for x in lams]
-    assert _device_keys(lams, origin, extent, legacy=True) == want
+    keys = []
+    for extent in EXTENTS:
+        n_off, _n_side, grid_lo, _sink = _device_grid(CELL, origin, extent)
+        keys.append([int(np.floor((x - grid_lo) / CELL)) - n_off
+                     for x in lams])
+    assert any(k != keys[0] for k in keys[1:])
 
 
 def test_a_device_survey_finds_the_same_niches_under_two_extents():

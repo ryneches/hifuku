@@ -317,7 +317,7 @@ def test_an_older_schema_is_refused_by_number(tmp_path, two_run_survey):
     two_run_survey.save(path)
     with h5py.File(path, "a") as f:
         f.attrs["schema_version"] = 5
-    with pytest.raises(ValueError, match="unsupported schema_version 5"):
+    with pytest.raises(ValueError, match="schema version 5"):
         Survey.load(path)
 
 
@@ -441,8 +441,8 @@ class TestEachQuantityCarriesItsPrecision:
 
     The device and the host compute the log-likelihood, the residual and the
     branch lengths at different precisions, so a comparison between two records
-    needs the precision of each side.  A file written before the precision was
-    recorded reads with none, and a comparison refuses it rather than guessing.
+    needs the precision of each side.  A comparison refuses a record that
+    states none rather than guessing.
     """
 
     PRECISION = {"logL": "float32", "z": "float32", "edge_len": "float32"}
@@ -458,119 +458,8 @@ class TestEachQuantityCarriesItsPrecision:
         path = self._saved(tmp_path, framework)
         assert Survey.load(path).runs[0].surveys[0].precision == self.PRECISION
 
-    def test_a_version_nine_file_reads_with_no_precision(self, tmp_path,
-                                                         framework):
-        path = self._saved(tmp_path, framework)
-        with h5py.File(path, "a") as f:
-            f.attrs["schema_version"] = 9
-            for run in f["runs"].values():
-                for survey in run["surveys"].values():
-                    for name in [k for k in survey.attrs
-                                 if k.startswith("precision/")]:
-                        del survey.attrs[name]
-                    _strip_seals(survey)
-        assert Survey.load(path).runs[0].surveys[0].precision == {}
-
     def test_this_build_writes_version_fifteen(self):
         assert _SCHEMA_VERSION == 15
-
-
-#: What a record of a file from before version 11 does not hold.
-_SEALED_ATTRS = ("parent_seal", "task_params", "params", "gpu_params",
-                 "engine", "start_state", "state_digest", "seal")
-
-
-def _strip_seals(survey):
-    """Take out of one stored record what a file before version 11 lacks."""
-    for name in _SEALED_ATTRS:
-        del survey.attrs[name]
-
-
-class TestAFileFromBeforeTheShapeWasRecorded:
-    """Version 6 is version 7 without the two shape fields.
-
-    Nothing else about the layout moved, so such a file still reads.  The two
-    fields report zero, which is how a reader tells "ran at a shape nobody
-    wrote down" from any real walker count.
-    """
-
-    def _as_version_six(self, path):
-        """Strip a saved file back to what the previous build would have written."""
-        with h5py.File(path, "a") as f:
-            f.attrs["schema_version"] = 6
-            for run in f["runs"].values():
-                for survey in run["surveys"].values():
-                    del survey.attrs["n_walkers"]
-                    del survey.attrs["checkpoint_every"]
-                    _strip_seals(survey)
-
-    def test_it_still_loads(self, tmp_path, two_run_survey):
-        path = tmp_path / "s.h5"
-        two_run_survey.save(path)
-        self._as_version_six(path)
-        assert len(Survey.load(path).runs) == 2
-
-    def test_the_unrecorded_shape_reads_as_zero(self, tmp_path, two_run_survey):
-        path = tmp_path / "s.h5"
-        two_run_survey.save(path)
-        self._as_version_six(path)
-        record = Survey.load(path).runs[0].surveys[0]
-        assert record.n_walkers == 0
-        assert record.checkpoint_every == 0
-
-    def test_the_elites_are_unaffected(self, tmp_path, two_run_survey):
-        path = tmp_path / "s.h5"
-        two_run_survey.save(path)
-        self._as_version_six(path)
-        before = two_run_survey.runs[0].surveys[0].archive
-        after = Survey.load(path).runs[0].surveys[0].archive
-        assert sorted(after.keys) == sorted(before.keys)
-        assert after.best_logL() == before.best_logL()
-
-    def _as_version_seven(self, path):
-        """Strip a saved file back to before the archive had a capacity.
-
-        Version 7 records the shape each gene ran at but not how much room the
-        archive had or how much it dropped, because the archive of that build
-        held a tree in every cell of the grid and could not run out.
-        """
-        with h5py.File(path, "a") as f:
-            f.attrs["schema_version"] = 7
-            for run in f["runs"].values():
-                for survey in run["surveys"].values():
-                    del survey.attrs["capacity"]
-                    del survey.attrs["n_dropped"]
-                    _strip_seals(survey)
-
-    def test_a_version_seven_file_still_loads(self, tmp_path, two_run_survey):
-        path = tmp_path / "s.h5"
-        two_run_survey.save(path)
-        self._as_version_seven(path)
-        assert len(Survey.load(path).runs) == 2
-
-    def test_a_version_seven_file_keeps_its_shape_fields(self, tmp_path,
-                                                         two_run_survey):
-        """Only the capacity fields are missing at 7, not the ones added at 7."""
-        path = tmp_path / "s.h5"
-        two_run_survey.save(path)
-        self._as_version_seven(path)
-        record = Survey.load(path).runs[0].surveys[0]
-        assert record.n_walkers == 1
-        assert record.checkpoint_every == 500
-        assert record.capacity == 0
-        assert not record.saturated
-
-    def test_appending_a_run_stamps_the_file_for_what_it_now_holds(
-            self, tmp_path, two_run_survey, extra_run):
-        """The index is rewritten whole, so the stamp must not stay behind."""
-        path = tmp_path / "s.h5"
-        two_run_survey.save(path)
-        self._as_version_six(path)
-        survey = Survey.load(path)
-        survey.append_run(path, extra_run)
-        with h5py.File(path, "r") as f:
-            assert int(f.attrs["schema_version"]) == _SCHEMA_VERSION
-        assert len(Survey.load(path).runs) == 3
 
 
 def _bytes(value):
@@ -578,12 +467,6 @@ def _bytes(value):
 
 
 # ---- the landscape and the move tally ----------------------------------------
-
-#: A file written by the build before records held a landscape and a move
-#: tally: one short host survey of gA on the four-taxon synthetic set.
-SCHEMA_11_FIXTURE = Path(__file__).resolve().parent / "data" / \
-    "schema11_record.h5"
-
 
 def _write_one_record(spec, framework, path):
     """Survey gA briefly on the host, seal the record and write it to ``path``."""
@@ -607,7 +490,7 @@ def _record_group(f):
 
 class TestARecordHoldsItsLandscapeAndTally:
 
-    def test_a_schema_12_record_round_trips_landscape_and_moves(
+    def test_a_record_round_trips_landscape_and_moves(
             self, tmp_path, synthetic_spec, framework):
         from hifuku.constants import LANDSCAPE_WIDTH, MOVE_COUNTERS
         path = tmp_path / "one.h5"
@@ -627,15 +510,6 @@ class TestARecordHoldsItsLandscapeAndTally:
             self, tmp_path, synthetic_spec, framework):
         rec = _write_one_record(synthetic_spec, framework, tmp_path / "one.h5")
         assert len(rec.checkpoint_seconds) == rec.history.shape[0] - 1
-
-    def test_a_schema_11_record_still_verifies(self):
-        assert Survey.load(SCHEMA_11_FIXTURE).verify() == []
-
-    def test_a_schema_11_record_reads_with_no_landscape_or_tally(self):
-        rec = Survey.load(SCHEMA_11_FIXTURE).runs[0].surveys[0]
-        assert rec.landscape is None
-        assert rec.moves is None
-        assert rec.checkpoint_seconds is None
 
     def test_changing_one_tally_count_breaks_the_seal(
             self, tmp_path, synthetic_spec, framework):
@@ -670,9 +544,9 @@ class TestARecordHoldsItsLandscapeAndTally:
         assert Survey.load(path, verify=False).verify() != []
 
     @pytest.mark.parametrize("name", ["landscape", "moves",
-                                      "checkpoint_seconds",
+                                      "checkpoint_seconds", "qd",
                                       "snapshot/moves_total"])
-    def test_a_schema_12_record_without_a_dataset_is_refused(
+    def test_a_record_without_a_dataset_is_refused(
             self, tmp_path, synthetic_spec, framework, name):
         path = tmp_path / "one.h5"
         _write_one_record(synthetic_spec, framework, path)
@@ -681,39 +555,8 @@ class TestARecordHoldsItsLandscapeAndTally:
         with pytest.raises(ValueError, match=name.split("/")[-1]):
             Survey.load(path, verify=False)
 
-    def test_a_schema_11_record_keeps_its_seal_in_a_file_appended_to(
-            self, tmp_path, synthetic_spec, framework):
-        """Appending stamps the file 12, and the old record stays 11."""
-        import shutil
-        path = tmp_path / "old.h5"
-        shutil.copy(SCHEMA_11_FIXTURE, path)
-        old = Survey.load(path)
-        with h5py.File(path, "r") as f:
-            fixture_digest = f["framework"].attrs["digest"]
-        if framework.digest() != fixture_digest:
-            pytest.skip("the fixture framework is not this test's framework")
-        _write_one_record(synthetic_spec, framework, tmp_path / "new.h5")
-        new = Survey.load(tmp_path / "new.h5")
-        old.append_run(path, new.runs[0])
-        assert Survey.load(path).verify() == []
-
 
 # ---- the schema of each record -------------------------------------------------
-
-#: A file of the synthetic move-mix run, whose records are of schema 12.  A
-#: test copies it before it writes anything.
-SCHEMA_12_FILE = (Path(__file__).resolve().parents[1] / "datasets" / "move-mix"
-                  / "explore-20261102T060226Z" / "geneB__m1-s0.h5")
-
-
-def _schema_12_copy(tmp_path):
-    import shutil
-    if not SCHEMA_12_FILE.exists():
-        pytest.skip("the synthetic run is not present on this machine")
-    path = tmp_path / SCHEMA_12_FILE.name
-    shutil.copy(SCHEMA_12_FILE, path)
-    return path
-
 
 class TestARecordStatesItsSchema:
 
@@ -726,34 +569,44 @@ class TestARecordStatesItsSchema:
             assert int(_record_group(f).attrs["schema_version"]) == 15
         assert Survey.load(path).runs[0].surveys[0].schema_version == 15
 
-    def test_a_schema_12_record_reads_as_schema_12(self, tmp_path):
-        survey = Survey.load(_schema_12_copy(tmp_path))
-        assert {r.schema_version for run in survey.runs
-                for r in run.surveys} == {12}
+    @pytest.mark.parametrize("version", [6, 11, 12, 13, 14])
+    def test_an_earlier_file_is_refused_with_the_commit_that_reads_it(
+            self, tmp_path, synthetic_spec, framework, version):
+        path = tmp_path / "one.h5"
+        _write_one_record(synthetic_spec, framework, path)
+        with h5py.File(path, "r+") as f:
+            f.attrs["schema_version"] = version
+        with pytest.raises(ValueError, match=f"schema version {version}.*"
+                                             f"08b855182747"):
+            Survey.load(path, verify=False)
 
-    def test_a_schema_11_record_reads_as_schema_11(self):
-        rec = Survey.load(SCHEMA_11_FIXTURE).runs[0].surveys[0]
-        assert rec.schema_version == 11
+    def test_an_earlier_record_in_a_current_file_is_refused(
+            self, tmp_path, synthetic_spec, framework):
+        """Appending a run stamps the file and leaves its older records as
+        they were, so a file of the current version can hold an earlier one."""
+        path = tmp_path / "one.h5"
+        _write_one_record(synthetic_spec, framework, path)
+        with h5py.File(path, "r+") as f:
+            _record_group(f).attrs["schema_version"] = 14
+        with pytest.raises(ValueError, match="the record .* schema version 14"):
+            Survey.load(path, verify=False)
 
-    def test_a_schema_12_file_saved_again_keeps_its_records_at_12(
-            self, tmp_path):
-        """A record is written back at the schema it was read at."""
-        survey = Survey.load(_schema_12_copy(tmp_path))
-        again = tmp_path / "again.h5"
-        survey.save(again)
-        with h5py.File(again, "r") as f:
-            assert int(f.attrs["schema_version"]) == 15
-            stamps = {int(s.attrs["schema_version"]) for run in f["runs"].values()
-                      for s in run["surveys"].values()}
-        assert stamps == {12}
-        assert Survey.load(again).verify() == []
+    def test_a_record_that_states_no_version_is_refused(
+            self, tmp_path, synthetic_spec, framework):
+        """Such a record was written at version 11 or before."""
+        path = tmp_path / "one.h5"
+        _write_one_record(synthetic_spec, framework, path)
+        with h5py.File(path, "r+") as f:
+            del _record_group(f).attrs["schema_version"]
+        with pytest.raises(ValueError, match="schema version 11"):
+            Survey.load(path, verify=False)
 
 
 # ---- the QD-score rows ---------------------------------------------------------
 
 class TestARecordHoldsItsQdRows:
 
-    def test_a_schema_13_record_round_trips_its_qd_rows(
+    def test_a_record_round_trips_its_qd_rows(
             self, tmp_path, synthetic_spec, framework):
         path = tmp_path / "one.h5"
         written = _write_one_record(synthetic_spec, framework, path)
@@ -761,15 +614,6 @@ class TestARecordHoldsItsQdRows:
         assert rec.qd.shape == (rec.landscape.shape[0], 3)
         assert np.array_equal(rec.qd, written.qd)
         assert np.array_equal(rec.snapshot.qd, written.qd)
-
-    def test_a_schema_13_record_without_qd_rows_is_refused(
-            self, tmp_path, synthetic_spec, framework):
-        path = tmp_path / "one.h5"
-        _write_one_record(synthetic_spec, framework, path)
-        with h5py.File(path, "r+") as f:
-            del _record_group(f)["qd"]
-        with pytest.raises(ValueError, match="qd"):
-            Survey.load(path, verify=False)
 
     def test_changing_one_qd_value_breaks_the_seal(
             self, tmp_path, synthetic_spec, framework):
@@ -779,7 +623,7 @@ class TestARecordHoldsItsQdRows:
             _record_group(f)["qd"][1, 0] += 1.0
         assert Survey.load(path, verify=False).verify() != []
 
-    def test_a_schema_13_record_without_qd_rows_is_not_written(
+    def test_a_record_without_qd_rows_is_not_written(
             self, tmp_path, synthetic_spec, framework):
         import dataclasses
         path = tmp_path / "one.h5"
@@ -787,10 +631,5 @@ class TestARecordHoldsItsQdRows:
         survey = Survey.load(path)
         rec = survey.runs[0].surveys[0]
         survey.runs[0].surveys[0] = dataclasses.replace(rec, qd=None)
-        with pytest.raises(ValueError):
+        with pytest.raises(ValueError, match="lacks qd"):
             survey.save(tmp_path / "again.h5")
-
-    def test_a_schema_12_record_holds_no_qd_rows_and_verifies(self, tmp_path):
-        survey = Survey.load(_schema_12_copy(tmp_path))
-        assert all(r.qd is None for run in survey.runs for r in run.surveys)
-        assert survey.verify() == []

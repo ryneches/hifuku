@@ -270,21 +270,14 @@ def niche_of_device(lam1, lam2, bin_origin, bin_offset, cell, n_grid, sink):
     return sink
 
 
-def bin_frame(origin, n_off, grid_lo, *, legacy=False):
+def bin_frame(origin, n_off):
     """``(bin_origin, bin_offset)`` for :func:`niche_of_device`.
 
     A point bins as ``floor((lambda - origin) / cell)``, the key the host
     gives it, and the allocation then shifts the key by ``n_off``.  The key
     depends on the point, the origin and the cell, and not on the size of the
     allocation.
-
-    ``legacy=True`` bins against the lower edge of the allocation instead,
-    ``floor((lambda - grid_lo) / cell)`` with no shift.  Near a cell edge that
-    key can change with ``n_off``.  Survey records of schema 13 and earlier
-    were written that way, and they replay only that way.
     """
-    if legacy:
-        return float(grid_lo), 0
     return float(origin), int(n_off)
 
 
@@ -1109,8 +1102,8 @@ def evaluate_gpu(trees, r1, r2, r3, alignment, model, triangle, taxon_table,
     n_internal = ct.n_internal
     n_patterns = ct.n_patterns
     sdim = state_dim(n_nodes)
-    n_off, n_side, grid_lo, sink = _device_grid(cell, origin, extent)
-    bin_origin, bin_offset = bin_frame(origin, n_off, grid_lo)
+    n_off, n_side, _grid_lo, sink = _device_grid(cell, origin, extent)
+    bin_origin, bin_offset = bin_frame(origin, n_off)
     tm = triangle.tree_metric
     metric_w = np.float64(tm.w)
 

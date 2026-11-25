@@ -13,7 +13,6 @@ checkpoints are kept for.
 """
 from __future__ import annotations
 
-import dataclasses
 from dataclasses import dataclass
 
 from hifuku.digest import AB_INITIO
@@ -77,10 +76,8 @@ def replay_record(survey, run, gene: str, chart: int = 0, *,
         The chart the record surveyed on.
     backend : optional
         The engine to replay on.  Defaults to the engine the record names,
-        with the device parameters it records.  A device record of schema 13
-        or earlier replays with
-        :attr:`~hifuku.params.GpuParams.legacy_binning` set, the niche binning
-        it was written with.  A backend given here is used as it is.
+        with the device parameters it records.  A backend given here is used
+        as it is.
 
     Raises
     ------
@@ -90,11 +87,10 @@ def replay_record(survey, run, gene: str, chart: int = 0, *,
     """
     from hifuku.batch import SurveyTask
     from hifuku.driver import run_survey
-    from hifuku.params import ArchiveParams
+    from hifuku.params import ArchiveParams, stored_fields
     from hifuku.seal import (ProvenanceError, archive_digest, archive_state,
                              record_problems)
-    from hifuku.survey_io import (
-        _ORIGIN_BINNING_VERSION, SurveyRun, _resolve_backend)
+    from hifuku.survey_io import SurveyRun, _resolve_backend
 
     run = _find_run(survey, run)
     record = run.record(gene, chart)
@@ -114,43 +110,25 @@ def replay_record(survey, run, gene: str, chart: int = 0, *,
 
     if backend is None:
         device = "cpu" if record.engine == "cpu" else "cuda"
-        gpu_params = dict(record.gpu_params)
-        if (device == "cuda"
-                and record.schema_version < _ORIGIN_BINNING_VERSION):
-            gpu_params["legacy_binning"] = True
-        backend = _resolve_backend(device, gpu_params)
-    params = ArchiveParams.from_record(record.params, record.schema_version)
+        backend = _resolve_backend(device, stored_fields(record.gpu_params))
+    params = ArchiveParams.from_record(record.params)
     session = SurveyRun(None, survey.framework, record.device, backend, params,
                         tasks=[])
     task = SurveyTask(chart=chart, gene=gene, digest=record.task_digest,
                       parent=record.parent, parent_seal=record.parent_seal)
     result = run_survey(backend, session.context(task), params, monitor=False,
                         resume=resume)
-    # A record from a file of version 11 holds no landscape and no tally, and
-    # its state digest covers neither, so its replay is digested the same way.
-    # A record of version 12 or earlier holds no QD-score rows, and its state
-    # digest does not cover them, so its replay is digested without them.
-    held = record.landscape is not None
-    held_qd = getattr(record, "qd", None) is not None
-    differs = ()
-    if held:
-        differs = tuple(
-            name for name, ours, theirs in (
-                ("landscape", record.landscape, result.landscape),
-                ("moves", record.moves, result.moves))
-            if not _same(ours, theirs))
-    if held_qd and not _same(record.qd, result.qd):
-        differs += ("qd",)
-    snapshot = result.snapshot
-    if not held and snapshot is not None:
-        snapshot = dataclasses.replace(snapshot, moves_total=None)
+    differs = tuple(
+        name for name, ours, theirs in (
+            ("landscape", record.landscape, result.landscape),
+            ("moves", record.moves, result.moves),
+            ("qd", record.qd, result.qd))
+        if not _same(ours, theirs))
     return Replay(
         recorded=record.state_digest,
         replayed=archive_state(
-            result.archive, result.history, snapshot,
-            landscape=result.landscape if held else None,
-            moves=result.moves if held else None,
-            qd=result.qd if held_qd else None),
+            result.archive, result.history, result.snapshot,
+            landscape=result.landscape, moves=result.moves, qd=result.qd),
         recorded_result=record.result_digest,
         replayed_result=archive_digest(result.archive),
         differs=differs)

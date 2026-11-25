@@ -11,7 +11,7 @@ import pytest
 
 from hifuku.digest import (canonical_digest, framework_digest, inputs_digest,
                            record_seal, run_digest, state_digest, task_digest)
-from hifuku.params import DIGESTED_FIELDS_V13, ArchiveParams
+from hifuku.params import DIGESTED_FIELDS, ArchiveParams
 
 
 def test_parts_cannot_be_confused_by_concatenation():
@@ -101,7 +101,7 @@ def _task(**overrides):
         framework_digest="f" * 64,
         anchors=[("a", "0" * 64), ("b", "1" * 64), ("c", "2" * 64)],
         gene=("a", "0" * 64), model="lg", metric_w=0.5,
-        params=ArchiveParams(**overrides), digested=DIGESTED_FIELDS_V13)
+        params=ArchiveParams(**overrides), digested=DIGESTED_FIELDS)
 
 
 def test_the_task_digest_ignores_the_device_tuning():
@@ -248,14 +248,14 @@ def test_a_fresh_task_digest_does_not_name_a_parent_seal():
         framework_digest="f" * 64,
         anchors=[("a", "0" * 64), ("b", "1" * 64), ("c", "2" * 64)],
         gene=("a", "0" * 64), model="lg", metric_w=0.5,
-        params=ArchiveParams(), digested=DIGESTED_FIELDS_V13, parent_seal="")
+        params=ArchiveParams(), digested=DIGESTED_FIELDS, parent_seal="")
 
 
 def test_a_task_digest_follows_the_parent_seal():
     kw = dict(framework_digest="f" * 64,
               anchors=[("a", "0" * 64), ("b", "1" * 64), ("c", "2" * 64)],
               gene=("a", "0" * 64), model="lg", metric_w=0.5,
-              params=ArchiveParams(), digested=DIGESTED_FIELDS_V13,
+              params=ArchiveParams(), digested=DIGESTED_FIELDS,
               parent="run")
     assert task_digest(parent_seal="p" * 64, **kw) != \
         task_digest(parent_seal="q" * 64, **kw)

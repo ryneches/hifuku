@@ -38,18 +38,18 @@ rule it is `n_iters // rate_window`.
 
 ## Parameters of a stored record
 
-The task digest of a record hashes the digested fields of the record's own
-schema, with their stored values. `DIGESTED_FIELDS_V12` holds the names for
-schema 12 and earlier, and `DIGESTED_FIELDS_V13` holds the names for schema 13.
-Thus a record hashes as it did when it was sealed. A test holds
-`DIGESTED_FIELDS_V13` equal to `digested_fields(ArchiveParams)`.
+The task digest of a record hashes the fields named in `DIGESTED_FIELDS`, with
+their stored values. A test holds `DIGESTED_FIELDS` equal to
+`digested_fields(ArchiveParams)`, so a field added without a schema step stops
+the suite.
 
-`ArchiveParams.from_record` rebuilds the parameters of a stored record. A
-record of schema 12 or earlier names no halt rule and is read under the rate
-rule. It stores the rate-rule settings as `coverage_eps`, `precision_eps` and
-`gate_window`, which are read as `rate_coverage_eps`, `rate_precision_eps` and
-`rate_window`. Verification and replay both rebuild parameters through
-`from_record`.
+`ArchiveParams.from_record` rebuilds the parameters of a stored record.
+Verification and replay both rebuild parameters through it. A record of schema
+15 written before 2026-11-25 stores two fields that no parameter set has any
+more, `legacy_qd_halt` in its parameters and `legacy_binning` in its device
+parameters, both as False. `stored_fields` leaves them out of a copy and does
+not change the stored mapping, so the seal of the record still holds. A
+retired field set to any other value is refused.
 
 ## Classes
 

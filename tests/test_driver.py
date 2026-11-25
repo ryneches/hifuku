@@ -988,8 +988,8 @@ def test_an_archive_with_no_elites_leaves_the_qd_rule_undecided():
     assert halts is False and beta is None
 
 
-def test_the_driver_decision_honors_the_persistence_flag():
-    """A stall halts a schema-14 record's rule and not the current one."""
+def test_the_driver_decision_needs_a_persistent_reading():
+    """One low reading at a checkpoint does not halt the rule."""
     from hifuku.driver import _qd_decision
     betas = [0.6, 0.6, 0.6, 0.6, 0.1]
     v = [100.0 * 2 ** k for k in range(len(betas) + 1)]
@@ -998,7 +998,6 @@ def test_the_driver_decision_honors_the_persistence_flag():
         q.append(q[-1] * 2.0 ** b)
     history = [(x, 1, 0.0, 0.0, 0.0) for x in v]
     rows = [(s, 1.0, 0.0) for s in q]
-    assert _qd_decision(history, rows, 0.25, persist=False)[0] is True
     assert _qd_decision(history, rows, 0.25)[0] is False
 
 

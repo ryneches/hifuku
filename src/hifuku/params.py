@@ -88,29 +88,46 @@ _RULE_FIELDS = {
     "rate": ("rate_window", "rate_coverage_eps", "rate_precision_eps"),
 }
 
-#: Digested field names of schema 12 and earlier, in name order.  Frozen:
-#: a record of those schemas hashes exactly these names, as it did when it
-#: was sealed.
-DIGESTED_FIELDS_V12 = (
-    "cell", "converge", "coverage_eps", "force_full_run", "gate_window",
-    "logl_floor", "logl_margin", "logl_margin_coeff", "n_iters", "origin",
-    "p_move_nni", "p_move_scale", "p_move_slide", "p_move_spr",
-    "precision_eps", "scale_width", "seed", "sigma_slide")
-
-#: Digested field names of schema 13, in name order.  A test holds this
-#: equal to ``digested_fields(ArchiveParams)``, so a field added without a
-#: schema step stops the suite.
-DIGESTED_FIELDS_V13 = (
+#: Digested field names, in name order.  A record hashes exactly these names
+#: in its task digest.  A test holds this equal to
+#: ``digested_fields(ArchiveParams)``, so a field added without a schema step
+#: stops the suite.
+DIGESTED_FIELDS = (
     "cell", "converge", "force_full_run", "halt_rule", "logl_floor",
     "logl_margin", "logl_margin_coeff", "n_iters", "origin", "p_move_nni",
     "p_move_scale", "p_move_slide", "p_move_spr", "qd_tau",
     "rate_coverage_eps", "rate_precision_eps", "rate_window", "scale_width",
     "seed", "sigma_slide")
 
-#: Field names that schema 12 and earlier stored, by their current names.
-_LEGACY_NAMES = {"coverage_eps": "rate_coverage_eps",
-                 "precision_eps": "rate_precision_eps",
-                 "gate_window": "rate_window"}
+#: Fields that no parameter set has any more, which a stored record of
+#: schema 15 can still name.  Each one selected the behavior of a record of an
+#: earlier schema, and a record of schema 15 stores it as False.  See
+#: :func:`stored_fields`.
+_RETIRED_FIELDS = ("legacy_qd_halt", "legacy_binning")
+
+
+def stored_fields(stored: Mapping[str, Any]) -> dict:
+    """The parameters a stored record names, without the retired fields.
+
+    A record stores its parameters as it ran them, and its seal covers what it
+    stores, so the stored mapping is not changed.  A copy is returned.  A
+    retired field set to False selected the behavior this build runs, and is
+    left out.  A retired field set to anything else selected a behavior this
+    build does not have, and is refused.
+
+    Raises
+    ------
+    ValueError
+        A retired field is set to a value other than False.
+    """
+    out = dict(stored)
+    for name in _RETIRED_FIELDS:
+        if name in out and out.pop(name) is not False:
+            raise ValueError(
+                f"the record sets {name}={stored[name]!r}.  This build has "
+                f"no {name}, and runs only the behavior that {name}=False "
+                f"selected")
+    return out
 
 
 def _asked(default):
@@ -185,10 +202,6 @@ def _merge(cls, layers) -> dict:
     merged: dict[str, Any] = {}
     for layer in layers:
         for key, value in layer.items():
-            if key not in known and key in _LEGACY_NAMES:
-                raise ValueError(
-                    f"unknown {cls.__name__} field {key!r}: {key} is "
-                    f"{_LEGACY_NAMES[key]}")
             if key not in known:
                 raise ValueError(
                     f"unknown {cls.__name__} field {key!r}; "
@@ -290,12 +303,6 @@ class ArchiveParams:
     rate_coverage_eps, rate_precision_eps : float
         Halt thresholds on the windowed coverage and precision rates.  Used
         only under the rate rule.
-    legacy_qd_halt : bool
-        Halt under the QD-score rule on the reading at one checkpoint alone,
-        as survey records of schema 14 and earlier were written.
-        :meth:`from_record` sets it for those records, so that they replay to
-        the state they record.  A new survey leaves it off.  It is not
-        digested.
     checkpoint_every : int or "auto"
         Variations between two checkpoints.  This sets the halt granularity and
         the monitor resolution on both engines.  ``"auto"`` leaves it to
@@ -328,7 +335,6 @@ class ArchiveParams:
     rate_window: int = _asked(HALT_RATE_WINDOW)
     rate_coverage_eps: float = _asked(HALT_RATE_COVERAGE_EPS)
     rate_precision_eps: float = _asked(HALT_RATE_PRECISION_EPS)
-    legacy_qd_halt: bool = field(default=False, metadata={"digested": False})
     checkpoint_every: int | str = _tuning(ARCHIVE_CHECKPOINT_EVERY)
     n_walkers: int | str = _tuning(ARCHIVE_WALK_M)
     walk_steps: int = _tuning(ARCHIVE_WALK_K)
@@ -392,27 +398,12 @@ class ArchiveParams:
                     f"{'it at its default' if one else 'them at their defaults'}")
 
     @classmethod
-    def from_record(cls, task_params: Mapping[str, Any],
-                    schema: int) -> "ArchiveParams":
+    def from_record(cls, task_params: Mapping[str, Any]) -> "ArchiveParams":
         """Rebuild the parameters a stored record names.
 
-        A record of schema 12 or earlier stores the rate-rule settings as
-        ``coverage_eps``, ``precision_eps`` and ``gate_window`` and names no
-        halt rule.  They are read as ``rate_coverage_eps``,
-        ``rate_precision_eps`` and ``rate_window``, under the rate rule.  A
-        record of schema 13 or later is read as stored.  A record of schema
-        13 or 14 under the QD-score rule halted on one reading, so it is read
-        with ``legacy_qd_halt`` set.
+        The retired fields are left out as :func:`stored_fields` says.
         """
-        stored = dict(task_params)
-        if schema <= 12:
-            for legacy, current in _LEGACY_NAMES.items():
-                if legacy in stored:
-                    stored[current] = stored.pop(legacy)
-            stored["halt_rule"] = "rate"
-        elif schema <= 14 and stored.get("halt_rule") == "qd_score":
-            stored["legacy_qd_halt"] = True
-        return cls(**stored)
+        return cls(**stored_fields(task_params))
 
     @property
     def move_thresholds(self) -> tuple[float, float, float]:
@@ -614,17 +605,9 @@ class GpuParams:
         A number instead is a memory bound and not a limit on the chart domain:
         a tree outside it is placed in the sink and dropped.  The extent never
         changes which niche a tree is in.
-    legacy_binning : bool
-        Bin niches and size the automatic extent as survey records of schema
-        13 and earlier were written: each point bins against the lower edge of
-        the allocation, and ``"auto"`` takes the reach ``R = sqrt(2 - w)``.  In
-        that binning a point near a cell edge can change niche with the extent.
-        Replay sets this for those records, so that they replay to the state
-        they record.  A new survey leaves it off.
     """
 
     extent: float | str = AUTO
-    legacy_binning: bool = False
 
     @classmethod
     def resolve(cls, *layers: Mapping[str, Any]) -> "GpuParams":

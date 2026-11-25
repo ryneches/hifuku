@@ -36,7 +36,6 @@ import json
 import numpy as np
 
 from hifuku.constants import DIGEST_SCHEME
-from hifuku.params import _LEGACY_NAMES
 
 
 def canonical_digest(*parts: bytes) -> str:
@@ -168,9 +167,8 @@ def task_digest(*, framework_digest: str, anchors, gene, model, metric_w,
     params : ArchiveParams
         The run parameters as the caller asked for them.
     digested : tuple of str
-        The digested field names of the record's schema, from
-        :mod:`hifuku.params`.  A record hashes exactly these names, so it
-        hashes as it did when it was sealed.
+        The digested field names,
+        :data:`hifuku.params.DIGESTED_FIELDS`.
     parent : str
         The run that holds the illumination this one continues, or
         ``AB_INITIO`` when it starts from nothing.
@@ -191,10 +189,7 @@ def task_digest(*, framework_digest: str, anchors, gene, model, metric_w,
         "gene": [gene[0], gene[1]],
         "model": model,
         "w": float(metric_w),
-        # A schema-12 record digested some fields under an earlier name.
-        # It hashes its own names with the values it holds.
-        "params": {name: getattr(params, _LEGACY_NAMES.get(name, name))
-                   for name in digested},
+        "params": {name: getattr(params, name) for name in digested},
     }
     # Left out when there is no parent, so that an ab initio task keeps the
     # digest it had before illuminations could be continued at all.

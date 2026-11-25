@@ -23,8 +23,7 @@ import numpy as np
 
 from hifuku.digest import (AB_INITIO, inputs_digest, record_seal,
                            result_digest, state_digest, task_digest)
-from hifuku.params import (AUTO, DIGESTED_FIELDS_V12, DIGESTED_FIELDS_V13,
-                           ArchiveParams)
+from hifuku.params import AUTO, DIGESTED_FIELDS, ArchiveParams
 
 
 class ProvenanceError(ValueError):
@@ -113,28 +112,20 @@ def record_state(record) -> str:
                          qd=getattr(record, "qd", None))
 
 
-def _digested_of(record) -> tuple:
-    """The digested parameter names of the record's schema."""
-    schema = getattr(record, "schema_version", 13)
-    return DIGESTED_FIELDS_V12 if schema <= 12 else DIGESTED_FIELDS_V13
-
-
 def record_task_digest(record, framework, framework_digest=None) -> str:
     """The task digest that the record's framework, gene and asked parameters give.
 
-    The parameters are read, and their names hashed, by the schema the record
-    was written in.  See :meth:`~hifuku.params.ArchiveParams.from_record`.
+    See :meth:`~hifuku.params.ArchiveParams.from_record`.
     """
     chart = framework.charts[record.chart]
-    schema = getattr(record, "schema_version", 13)
     return task_digest(
         framework_digest=framework_digest or framework.digest(),
         anchors=[(a, framework.alignment(a).alignment_sha256)
                  for a in chart.anchors],
         gene=(record.gene, framework.alignment(record.gene).alignment_sha256),
         model=framework.model, metric_w=framework.metric_w,
-        params=ArchiveParams.from_record(record.task_params, schema),
-        digested=_digested_of(record),
+        params=ArchiveParams.from_record(record.task_params),
+        digested=DIGESTED_FIELDS,
         parent=record.parent, parent_seal=record.parent_seal)
 
 
@@ -154,11 +145,10 @@ def _lineage_problems(record) -> list:
 def _params_problems(record) -> list:
     """Asked parameters that the engine did not execute.
 
-    The names compared are the digested names of the record's schema, as the
-    record stores them.
+    The names compared are :data:`~hifuku.params.DIGESTED_FIELDS`.
     """
     out = []
-    for name in _digested_of(record):
+    for name in DIGESTED_FIELDS:
         asked = record.task_params.get(name)
         ran = record.params.get(name)
         if name == "cell" and asked == AUTO and isinstance(ran, (int, float)):

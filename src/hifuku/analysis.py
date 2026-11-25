@@ -395,16 +395,11 @@ class HaltStatus:
 
 
 def halt_status(record) -> HaltStatus:
-    """The halt status of one survey record.
-
-    The parameters are read under the record's own schema, so a record of
-    schema 13 or 14 is judged by the single-reading rule it ran with, and a
-    record of schema 12 or earlier by the rate rule.
-    """
+    """The halt status of one survey record."""
     from hifuku.halt import projected_totals
     from hifuku.params import ArchiveParams
 
-    params = ArchiveParams.from_record(record.params, record.schema_version)
+    params = ArchiveParams.from_record(record.params)
     history = np.asarray(record.history, float)
     variations = int(history[-1, 0]) if len(history) else 0
     halted = bool(record.converged)
@@ -427,7 +422,6 @@ def halt_status(record) -> HaltStatus:
     beta = growth_exponent(v, qd, i) if past_guard(v, i) else None
     projections = {}
     if not halted:
-        projections, _ = projected_totals(v, qd, beta, tau,
-                                          persist=not params.legacy_qd_halt)
+        projections, _ = projected_totals(v, qd, beta, tau)
     return HaltStatus("qd_score", halted, halted_at, variations, beta, tau,
                       projections)

@@ -250,12 +250,14 @@ def test_a_device_leg_replays_its_landscape_and_tally(device_project):
     assert replay.differs == ("moves",)
 
 
-# ---- records written at earlier schemas ---------------------------------------
+# ---- records on disk -----------------------------------------------------------
 
-#: The synthetic move-mix run.  Its records are of schema 12.  A test copies a
-#: file to its own directory before it opens it, and never writes the original.
+#: The synthetic move-mix run.  Its records are of schema 15 and store the
+#: retired fields ``legacy_qd_halt`` and ``legacy_binning`` as False.  A test
+#: copies a file to its own directory before it opens it, and never writes the
+#: original.
 SYNTHETIC_RUN = (Path(__file__).parents[1] / "datasets" / "move-mix"
-                 / "explore-20261102T060226Z")
+                 / "explore-20261120T063308Z")
 
 
 def _copied(name, tmp_path):
@@ -269,23 +271,23 @@ def _copied(name, tmp_path):
 
 
 @pytest.mark.skipif(not _CUDA_OK, reason="CUDA required")
-def test_a_schema_12_record_replays_under_the_rate_rule(tmp_path):
+def test_a_record_that_stores_the_retired_fields_replays(tmp_path):
     survey = _copied("geneB__m0-s0.h5", tmp_path)
-    run = next(r for r in survey.runs if r.label.endswith("-L1"))
+    run = survey.run_by_label("geneB__m0-s0-L1")
     record = run.surveys[0]
-    assert record.schema_version == 12
-    # The first segment has two checkpoints, fewer than the rate window, so
-    # the rate rule warns that it cannot halt.
-    with pytest.warns(RuntimeWarning, match="rate_window"):
+    assert record.params["legacy_qd_halt"] is False
+    assert record.gpu_params["legacy_binning"] is False
+    # The segment ends before the QD-score rule can halt, so the driver warns.
+    with pytest.warns(RuntimeWarning):
         replayed = replay_record(survey, run.label, record.gene)
     assert replayed.matches
 
 
 @pytest.mark.skipif(not _CUDA_OK, reason="CUDA required")
-def test_a_schema_12_record_that_halted_replays_its_halt(tmp_path):
-    """The rate rule stops the replay at the checkpoint the record states."""
-    survey = _copied("geneB__m1-s0.h5", tmp_path)
-    run = survey.run_by_label("geneB__m1-s0-L5")
+def test_a_record_that_halted_replays_its_halt(tmp_path):
+    """The QD-score rule stops the replay at the checkpoint the record states."""
+    survey = _copied("geneB__m0-s0.h5", tmp_path)
+    run = survey.run_by_label("geneB__m0-s0-L6")
     record = run.surveys[0]
     assert record.converged
     assert replay_record(survey, run.label, record.gene).matches

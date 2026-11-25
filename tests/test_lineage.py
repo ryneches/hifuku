@@ -203,14 +203,14 @@ class TestTheParentEntersTheQuestionAndNotTheAnswer:
 
     def _digest(self, framework, **kw):
         from hifuku.digest import task_digest
-        from hifuku.params import DIGESTED_FIELDS_V13, ArchiveParams
+        from hifuku.params import DIGESTED_FIELDS, ArchiveParams
         return task_digest(
             framework_digest=framework.digest(),
             anchors=[(a, framework.alignment(a).alignment_sha256)
                      for a in framework.charts[0].anchors],
             gene=("gA", framework.alignment("gA").alignment_sha256),
             model=framework.model, metric_w=framework.metric_w,
-            params=ArchiveParams(cell=0.02), digested=DIGESTED_FIELDS_V13,
+            params=ArchiveParams(cell=0.02), digested=DIGESTED_FIELDS,
             **kw)
 
     def test_a_continuation_asks_a_different_question(self, framework):

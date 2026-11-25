@@ -107,7 +107,7 @@ def analysis_functions():
         names are the current ones for every file.
         """
         _record = next(iter(projects.values())).runs[0].surveys[0]
-        return ArchiveParams.from_record(_record.params, _record.schema_version)
+        return ArchiveParams.from_record(_record.params)
 
 
     def share_colors(shares):
@@ -265,7 +265,6 @@ def halt_rule_text(halt_params, mo, ncldv_projects):
     from hifuku.constants import HALT_QD_GUARD_DOUBLINGS as _GUARD
 
     _p = halt_params(ncldv_projects)
-    _persist = not _p.legacy_qd_halt
     mo.md(rf"""
     ## The QD-score halt
 
@@ -291,7 +290,8 @@ def halt_rule_text(halt_params, mo, ncldv_projects):
     $Q$ grows more slowly and $\beta$ falls.
 
     **The halt.** A survey halts at the first checkpoint where
-    $\beta \le \tau${r", and where the reading at its half checkpoint is at or below $\tau$ as well, so that the low reading holds across two consecutive doublings" if _persist else ""}.
+    $\beta \le \tau$, and where the reading at its half checkpoint is at or below
+    $\tau$ as well, so that the low reading holds across two consecutive doublings.
     The rule judges no checkpoint before {_GUARD} doublings past the first
     checkpoint. These surveys ran with $\tau$ = {_p.qd_tau:g}.
 

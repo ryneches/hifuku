@@ -47,8 +47,27 @@ describe only what is current.
   record the metric as `normalized_branch_score` and its weight `metric_w`, not
   a class name. The error that `embed_anchor_triangle` raises for anchors at
   distance zero now reads "at tree distance zero".
+- `Survey.load` reads files and records of schema 15 only. It refuses a file or
+  a record of an earlier version with a `ValueError`. The message names commit
+  `08b855182747`, the last commit that reads versions 6 to 14. A record that
+  lacks its landscape, its move tally, its checkpoint seconds or its QD-score
+  rows is refused when it is read and when it is written. Every record of the
+  schema-15 runs in `datasets/move-mix` loads and verifies, and keeps its task
+  digest and its seal.
+- `ArchiveParams.from_record` takes the stored parameters and no schema.
+  `DIGESTED_FIELDS_V13` is now `DIGESTED_FIELDS`. `gpu_walk.bin_frame` takes the
+  origin and the allocation offset only.
 
 ### Removed
+- The support for survey files of schema 6 to 14. This removes the version
+  gates and the attribute defaults in `hifuku.survey_io`, and
+  `DIGESTED_FIELDS_V12`. It also removes the rate-rule names `coverage_eps`,
+  `precision_eps` and `gate_window`, with the error that gave their current
+  names. The field `ArchiveParams.legacy_qd_halt` is removed. The field
+  `GpuParams.legacy_binning` is removed, with the binning against the lower
+  edge of the device allocation. A stored record of schema 15 can set either
+  field to False, and it reads as before. `hifuku.params.stored_fields` leaves
+  such a field out, and refuses any other value.
 - `hifuku.analysis2d.elevation_map`, its re-export from `hifuku.analysis`, and the
   constant `DEFAULT_ELEVATION_QUANTILE`. The function read the field `h` of the
   surface that the metadynamics engine wrote, and that engine is removed. No code

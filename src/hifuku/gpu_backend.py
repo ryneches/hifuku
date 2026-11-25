@@ -16,7 +16,6 @@ hundred bytes.
 """
 from __future__ import annotations
 
-import math
 import warnings
 from dataclasses import dataclass, field
 from typing import Any
@@ -222,21 +221,16 @@ class CudaBackend:
 
         ``"auto"`` reads it off the chart: no two trees are further apart than
         ``R = 1``, so a barycentric coordinate cannot leave ``[1 - R/h, R/h]``
-        and a wider allocation holds cells no survey can occupy.  Under
-        ``legacy_binning`` the reach is ``sqrt(2 - w)``, as it was for the
-        records that binning replays.  A number given instead is a memory
-        bound, and a tree outside it goes to the sink.
+        and a wider allocation holds cells no survey can occupy.  A number
+        given instead is a memory bound, and a tree outside it goes to the
+        sink.
         """
         from hifuku.anchor_triangle import grid_extent
 
         extent = self.gpu_params.extent
         if extent != AUTO:
             return float(extent)
-        reach = 1.0
-        if self.gpu_params.legacy_binning:
-            w = float(ctx.triangle.tree_metric.w)
-            reach = math.sqrt(max(0.0, 2.0 - w))
-        return float(grid_extent(ctx.triangle, origin, reach))
+        return float(grid_extent(ctx.triangle, origin))
 
     def fit(self, ctx: RunContext, params):
         """Size the run to this device and to this gene.
@@ -662,12 +656,10 @@ class CudaBackend:
         ct = handle.chains
         da = handle.device_arrays
         cand = handle.candidates
-        n_off, n_side, grid_lo, sink = handle.grid
+        n_off, n_side, _grid_lo, sink = handle.grid
         from hifuku.gpu_archive import EMPTY_FITNESS
         from hifuku.gpu_walk import bin_frame
-        bin_origin, bin_offset = bin_frame(
-            params.origin, n_off, grid_lo,
-            legacy=self.gpu_params.legacy_binning)
+        bin_origin, bin_offset = bin_frame(params.origin, n_off)
 
         # The timer wraps the launches and nothing else.  An event takes its
         # timestamp when the device reaches it, so including host work here
