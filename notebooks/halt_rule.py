@@ -840,116 +840,291 @@ def rate_rule(
 
 
 @app.cell(hide_code=True)
-def rule_probe(
+def warning_estimates(
+    Line2D,
     continuation_runs,
     halt_at,
-    halt_params,
     mo,
     ncldv_checkpoints,
     ncldv_projects,
-    ncldv_stops,
     np,
     pl,
+    plt,
     segment_runs,
 ):
-    # Rule 1: a short probe projects the halt.  After k segments a user who stopped
-    # would see hifuku's budget warning.  This builds what that warning reads, as
-    # the driver does (hifuku.driver._qd_decision): the QD-scores of every
-    # checkpoint so far, all at the running minimum of the last, and the growth
-    # exponent at the last checkpoint if it is past the guard.  projected_totals
-    # then gives each model's projected total; the range is the lowest to the
-    # highest over the models that describe the survey.  The actual halt at each
-    # tau comes from halt_at.  A survey with no halt within its record halts later
-    # than its record ends, so its range is a certain miss low if it ends before
-    # the record does, and otherwise cannot be scored.
-    from hifuku.halt import growth_exponent, past_guard, projected_totals, qd_scores
+    # Does the budget warning point a user the right way?  A user who chose
+    # tau = 0.25 and a budget short of the halt sees hifuku's warning, with each
+    # model's projected total variations to the halt.  Every survey reached the
+    # 0.25 halt within its record, so the actual halt is known exactly.  Budgets
+    # are log-spaced, BUDGETS_PER_DOUBLING per doubling, from the guard to the last
+    # checkpoint before the halt.  At each, the warning is rebuilt as the driver
+    # builds it (hifuku.driver._qd_decision): the QD-scores so far at the running
+    # minimum of the budget's checkpoint, and beta there if past the guard.  Each
+    # model's raw estimate is the variations at which its growth exponent reaches
+    # tau, doubled for the persistence clause, as hifuku.halt.projected_totals
+    # computes it; "shown" marks the estimates the warning reports after its
+    # filter.  Each estimate is compared with the actual halt.
+    from hifuku.halt import (MODELS as _MODELS, fit_models as _fit_models,
+                             growth_exponent as _growth_exponent,
+                             past_guard as _past_guard, qd_scores as _qd_scores,
+                             variations_to_tau as _variations_to_tau)
 
-    _segment = int(ncldv_stops.select(pl.col("stop").filter(~pl.col("halted"))
-                                      / pl.col("segments").filter(~pl.col("halted"))).min().item())
-    _probe_taus = (0.25, float(halt_params(ncldv_projects).qd_tau))
+    _TAU = 0.25
+    BUDGETS_PER_DOUBLING = 8
+    _gene_color = dict(zip(["capsid-polinto", "vltf3", "primase", "rnapol2"],
+                           ["#2a78d6", "#eb6834", "#1baf7a", "#eda100"]))
+    _models = list(_MODELS)
+
     _rows = []
     for _project in ncldv_projects.values():
         _segments = segment_runs(_project)
         _last = (continuation_runs(_project) or _segments)[-1].surveys[0]
         _stop = _segments[-1].surveys[0]
         _share = round(_stop.params["p_move_spr"] + _stop.params["p_move_nni"], 3)
-        _v_all = np.array([_h[0] for _h in _last.history], float)
-        _q_all = np.asarray(_last.qd, float)
         _rec = ncldv_checkpoints.filter(
             (pl.col("gene") == _stop.gene) & (pl.col("topological") == _share)
             & (pl.col("seed") == _stop.seed))
-        _end = int(_rec["variations"][-1])
-        for _t in _probe_taus:
-            _actual = halt_at(_rec, _t)
-            for _k in (1, 2, 3):
-                _n = int(np.searchsorted(_v_all, _k * _segment, side="right"))
-                _v, (_s, _c, _m) = _v_all[:_n], _q_all[:_n].T
-                _qd = qd_scores(_s, _c, _m[-1])
-                _i = _n - 1
-                _beta = growth_exponent(_v, _qd, _i) if past_guard(_v, _i) else None
-                _totals, _below = projected_totals(_v, _qd, _beta, _t, persist=True)
-                _lo = min(_totals.values()) if _totals else None
-                _hi = max(_totals.values()) if _totals else None
-                if _lo is None:
-                    _outcome = "no range"
-                elif _actual is None:
-                    _outcome = "miss low" if _hi < _end else "undecided"
-                elif _lo <= _actual <= _hi:
-                    _outcome = "covered"
+        _actual = halt_at(_rec, _TAU)
+        _v_all = np.array([_h[0] for _h in _last.history], float)
+        _q_all = np.asarray(_last.qd, float)
+        _start = _v_all[_v_all > 0][0] * 4.0
+        _targets = _start * 2.0 ** (np.arange(0, 64) / BUDGETS_PER_DOUBLING)
+        _idx = sorted({int(np.searchsorted(_v_all, _t, side="right")) - 1
+                       for _t in _targets if _t < _actual})
+        for _i in _idx:
+            _v, (_s, _c, _m) = _v_all[:_i + 1], _q_all[:_i + 1].T
+            _used = float(_v[-1])
+            if _used >= _actual or not _past_guard(_v, _i):
+                continue
+            _qd = _qd_scores(_s, _c, _m[-1])
+            _beta = _growth_exponent(_v, _qd, _i)
+            _fits = _fit_models(_v, _qd)
+            for _name in _models:
+                _target = None
+                if _name in _fits:
+                    try:
+                        _target = _variations_to_tau(_name, _fits[_name], _TAU)
+                    except (ValueError, ZeroDivisionError, OverflowError, RuntimeError):
+                        _target = None
+                if _target is None or not np.isfinite(_target):
+                    _est, _shown = None, False
                 else:
-                    _outcome = "miss low" if _hi < _actual else "miss high"
+                    _est = 2.0 * _target
+                    _shown = not (_target <= _used and (_beta is None or _beta > _TAU)) \
+                        and _est > _used
                 _rows.append({
                     "gene": _stop.gene, "topological": _share, "seed": _stop.seed,
-                    "tau": _t, "segments": _k, "models": len(_totals),
-                    "low": _lo, "high": _hi, "actual": _actual, "outcome": _outcome,
-                    "actual_over_middle": (None if (_lo is None or _actual is None)
-                                           else _actual / float(np.sqrt(_lo * _hi)))})
-    ncldv_probe = pl.DataFrame(_rows)
+                    "budget": _used, "actual": float(_actual), "model": _name,
+                    "estimate": _est, "shown": _shown})
+    ncldv_warning = pl.DataFrame(_rows).with_columns(
+        (pl.col("budget") / pl.col("actual")).alias("budget_fraction"),
+        (pl.col("estimate") / pl.col("actual")).alias("ratio"),
+        (2.0 * pl.col("budget") / pl.col("actual")).alias("naive_ratio"))
 
-    _table = (ncldv_probe.group_by("tau", "segments", "outcome").len()
-              .pivot(on="outcome", index=["tau", "segments"], values="len")
-              .fill_null(0).sort("tau", "segments", descending=[True, False]))
-    for _o in ("covered", "miss low", "miss high", "no range", "undecided"):
-        if _o not in _table.columns:
-            _table = _table.with_columns(pl.lit(0, dtype=pl.UInt32).alias(_o))
-    _table = _table.select("tau", "segments", "covered", "miss low", "miss high",
-                           "no range", "undecided").rename(
-        {"tau": "τ", "segments": "Segments in the probe"})
-    _ratio = (ncldv_probe.filter(pl.col("actual_over_middle").is_not_null())
-              .group_by("tau", "segments")
-              .agg(pl.col("actual_over_middle").median().alias("Median"),
-                   pl.col("actual_over_middle").min().alias("Lowest"),
-                   pl.col("actual_over_middle").max().alias("Highest"))
-              .sort("tau", "segments", descending=[True, False])
-              .rename({"tau": "τ", "segments": "Segments in the probe"}))
-    _k3 = _table.filter((pl.col("τ") == 0.25) & (pl.col("Segments in the probe") == 3)).row(0, named=True)
+    _est = ncldv_warning.filter(pl.col("ratio").is_not_null()).with_columns(
+        ((pl.col("ratio") >= 0.1) & (pl.col("ratio") <= 10.0)).alias("within_10"),
+        (pl.col("ratio").log().abs() < pl.col("naive_ratio").log().abs()).alias("beats_naive"))
+
+
+    def _rates(_frame):
+        return _frame.group_by("model").agg(
+            pl.len().alias("Estimates"),
+            pl.col("within_10").mean().alias("Within a factor of 10"),
+            pl.col("beats_naive").mean().alias("Beats twice the budget"),
+            pl.col("ratio").log10().abs().median().alias("Median |log10 ratio|"),
+        ).sort("model")
+
+
+    _raw_rates = _rates(_est)
+    _shown_rates = _rates(_est.filter(pl.col("shown")))
+    _naive_median = float(_est.select(pl.col("naive_ratio").log10().abs().median()).item())
+
+
+    def _bracket(_frame):
+        _b = (_frame.group_by("gene", "topological", "seed", "budget")
+              .agg(pl.col("ratio").min().alias("lo"), pl.col("ratio").max().alias("hi"),
+                   pl.len().alias("n")))
+        _two = _b.filter(pl.col("n") >= 2)
+        return _b.height, _two.height, int(((_two["lo"] <= 1.0) & (_two["hi"] >= 1.0)).sum())
+
+
+    _raw_b = _bracket(_est)
+    _shown_b = _bracket(_est.filter(pl.col("shown")))
+    _n_budgets = ncldv_warning.select("gene", "topological", "seed", "budget").unique().height
+    _n_surveys = ncldv_warning.select("gene", "topological", "seed").unique().height
+
+    _fig, _axes = plt.subplots(1, len(_models), figsize=(15, 5), sharey=True, squeeze=False)
+    for _ax, _name in zip(_axes[0], _models):
+        _part = _est.filter(pl.col("model") == _name)
+        for (_g, _sh, _sd), _sv in _part.group_by(["gene", "topological", "seed"]):
+            _sv = _sv.sort("budget")
+            _col = _gene_color[_g]
+            _ax.plot(_sv["budget_fraction"], _sv["ratio"], color=_col, lw=0.6, alpha=0.2)
+            _on = _sv.filter(pl.col("shown"))
+            _ax.plot(_on["budget_fraction"], _on["ratio"], "o", ms=2.2, color=_col, alpha=0.85)
+            _off = _sv.filter(~pl.col("shown"))
+            _ax.plot(_off["budget_fraction"], _off["ratio"], "o", ms=2.2, color=_col, alpha=0.15)
+        _x = np.array([_est["budget_fraction"].min(), 1.0])
+        _ax.axhspan(0.1, 10.0, color="0.92", zorder=0)
+        _ax.axhline(1.0, color="0.3", lw=0.8)
+        _ax.plot(_x, 2.0 * _x, color="0.3", lw=0.9, ls=(0, (4, 2)))
+        _ax.set_xscale("log"); _ax.set_yscale("log")
+        _side_of_line = _ax.get_yaxis_transform()
+        _ax.text(0.02, 1.25, "pessimistic", transform=_side_of_line, ha="left",
+                 va="bottom", fontsize=8, color="0.25")
+        _ax.text(0.02, 0.8, "optimistic", transform=_side_of_line, ha="left",
+                 va="top", fontsize=8, color="0.25")
+        _ax.set_title(_name, loc="left", fontsize=10)
+        _ax.set_xlabel("budget / actual halt")
+        for _side in ("top", "right"):
+            _ax.spines[_side].set_visible(False)
+    _axes[0][0].set_ylabel("estimated halt / actual halt")
+    _handles = [Line2D([], [], color=_c, lw=0, marker="o", ms=5, label=_g)
+                for _g, _c in _gene_color.items()]
+    _handles += [Line2D([], [], color="0.3", lw=0.9, ls=(0, (4, 2)),
+                        label="naive guess: twice the budget")]
+    _fig.legend(handles=_handles, loc="lower center", ncol=5, frameon=False, fontsize=9)
+    _fig.tight_layout(rect=(0, 0.08, 1, 1))
+
     mo.vstack([
         mo.md(rf"""
-    ## Rule 1: a short probe projects the halt
+    ## Does the budget warning point the right way?
 
-    **Expected before the run.** At one segment most surveys have no usable
-    range. At three segments the range covers the $\tau$ = 0.25 halt in at least
-    two thirds of the {ncldv_stops.height} surveys, and covers the
-    $\tau$ = {_probe_taus[1]:g} halt less often. Where the range misses, it misses
-    low. The expectation fails if, at three segments, the range covers the 0.25
-    halt in fewer than one third of the surveys, or misses high as often as low.
+    A user who chooses $\tau$ = {_TAU:g} and a budget that runs out before the halt
+    sees hifuku's budget warning, which gives, for each accumulation function, its
+    projected total variations to the halt. These are estimates; they only need to
+    point in the right direction. Three criteria are reported, each as how often it
+    is met: an estimate within a factor of 10 of the actual halt; an estimate
+    closer to the actual halt than the naive guess that the halt lies at twice the
+    budget spent (the persistence clause needs at least one more doubling); and
+    the estimates of one warning bracketing the actual halt.
 
-    **Measured.** For each survey, its record is cut at the end of segment
-    $k$ = 1, 2 and 3 of {_segment:,} variations, and the budget warning a user
-    would see there is rebuilt: the projected total of each accumulation function
-    that describes the survey, from `hifuku.halt.projected_totals`. The range runs
-    from the lowest projection to the highest. At three segments and
-    $\tau$ = 0.25 the range covers the actual halt in {_k3["covered"]} of
-    {ncldv_stops.height} surveys, misses low in {_k3["miss low"]} and high in
-    {_k3["miss high"]}, and gives no range in {_k3["no range"]}. A survey counted
-    undecided has no halt at that $\tau$ within its record and a range reaching
-    past its end.
+    Every survey reached the $\tau$ = {_TAU:g} halt within its record, so the
+    actual halt is exact. Budgets are spaced {BUDGETS_PER_DOUBLING} per doubling,
+    from the guard to the last checkpoint before the halt: {_n_budgets} budgets on
+    {_n_surveys} surveys (a survey that halts within its first doublings gives
+    few). At each, each function's estimate is computed as the warning computes
+    it, before its filter; faint points are estimates the warning would not show.
+
+    **Figure 6.** Estimated over actual halt against the budget as a fraction of
+    the actual halt, one line per survey and function, colored by gene. An
+    estimate above the line at 1 is pessimistic about the run budget: it asks for
+    more variations than the halt needed. An estimate below it is optimistic: it
+    asks for fewer, so a run given that budget would stop short. The grey
+    band is a factor of 10 either side of the actual halt; the dashed line is the
+    naive guess, whose median error is a factor of {10 ** _naive_median:.1f}.
+    Estimates of one warning bracket the halt at {_raw_b[2]} of {_raw_b[1]}
+    budgets with two or more estimates, and at {_shown_b[2]} of {_shown_b[1]}
+    counting only the estimates the warning shows.
     """),
-        _table,
-        mo.md("**Actual halt over the middle of the range** (the geometric mean of "
-              "its ends), over the surveys with both:"),
-        _ratio,
-        mo.accordion({"Every survey, τ and probe": ncldv_probe}),
+        _fig,
+        mo.md("**How often each criterion is met, over every estimate:**"),
+        _raw_rates,
+        mo.md("**Over the estimates the warning shows:**"),
+        _shown_rates,
+        mo.accordion({"Every survey, budget and function": ncldv_warning}),
+    ])
+
+    return (ncldv_warning,)
+
+
+@app.cell(hide_code=True)
+def warning_guidance(mo, ncldv_checkpoints, ncldv_warning, pl):
+    # Guidance for reading the budget warning, from the estimates of Figure 6.
+    # Two tables: how often each function's estimate is within a factor of 10 of
+    # the halt, by variations per niche filled at the budget, which a user can see
+    # when the warning appears; and the median estimate over the actual halt, by
+    # the fraction of the halt already spent, which shows the direction of the
+    # error at each stage.  A function is called reliable from the lowest band
+    # from which every later band has at least RELIABLE of its estimates within a
+    # factor of 10.
+    RELIABLE = 0.9
+    _niche_edges = [50, 100, 200, 400, 800, 1600]
+    _niche_labels = ["under 50", "50 to 100", "100 to 200", "200 to 400",
+                     "400 to 800", "800 to 1,600", "over 1,600"]
+    _stage_edges = [1 / 256, 1 / 64, 1 / 16, 1 / 4, 1 / 2]
+    _stage_labels = ["under 1/256", "1/256 to 1/64", "1/64 to 1/16", "1/16 to 1/4",
+                     "1/4 to 1/2", "1/2 to 1"]
+    _models = sorted(ncldv_warning["model"].unique().to_list())
+
+    _cp = ncldv_checkpoints.select(
+        "gene", "topological", "seed",
+        pl.col("variations").cast(pl.Float64).alias("budget"), "n_filled")
+    _w = (ncldv_warning.filter(pl.col("ratio").is_not_null())
+          .join(_cp, on=["gene", "topological", "seed", "budget"], how="left")
+          .with_columns(
+              # Enum keeps the bands in their numeric order; a cut gives a Categorical,
+              # which would sort alphabetically.
+              (pl.col("budget") / pl.col("n_filled")).cut(_niche_edges, labels=_niche_labels)
+              .cast(pl.Enum(_niche_labels)).alias("per_niche"),
+              pl.col("budget_fraction").cut(_stage_edges, labels=_stage_labels)
+              .cast(pl.Enum(_stage_labels)).alias("stage"),
+              ((pl.col("ratio") >= 0.1) & (pl.col("ratio") <= 10.0)).alias("within_10")))
+
+    _by_niche = (_w.group_by("per_niche", "model").agg(pl.col("within_10").mean())
+                 .pivot(on="model", index="per_niche", values="within_10")
+                 .sort("per_niche").select("per_niche", *_models)
+                 .rename({"per_niche": "Variations per niche filled"}))
+    _by_stage = (_w.group_by("stage", "model").agg(pl.col("ratio").median())
+                 .pivot(on="model", index="stage", values="ratio")
+                 .sort("stage").select("stage", *_models)
+                 .rename({"stage": "Share of the halt spent"}))
+
+
+    def _reliable_from(_model):
+        """The lowest per-niche band from which every later band meets RELIABLE."""
+        _rates = _by_niche.select("Variations per niche filled", _model).drop_nulls().rows()
+        for _k in range(len(_rates)):
+            if all(_r >= RELIABLE for _b, _r in _rates[_k:]):
+                return _rates[_k][0]
+        return None
+
+
+    _from = {_m: (f"{_b} variations per niche" if (_b := _reliable_from(_m))
+                  else "no band of these surveys") for _m in _models}
+    _stage = {_m: dict(_by_stage.select("Share of the halt spent", _m).rows()) for _m in _models}
+    _log, _clench, _negexp = "logarithmic", "Clench (Michaelis-Menten)", "negative exponential"
+    _first, _last = _stage_labels[0], _stage_labels[-1]
+    mo.vstack([
+        mo.md(rf"""
+    ### Reading the budget warning
+
+    **When each estimate can be trusted.** The share of estimates within a factor
+    of 10 of the actual halt, by the variations spent per niche filled when the
+    budget ran out, a quantity the user can read off the run. A function is
+    reliable from the band at which {RELIABLE:.0%} or more of its estimates fall
+    within a factor of 10 and stay there: the logarithmic estimate from
+    {_from[_log]}, the Clench estimate from {_from[_clench]}, and the
+    negative-exponential estimate from {_from[_negexp]}.
+    """),
+        _by_niche,
+        mo.md(rf"""
+    **Which way each estimate errs.** The median estimate over the actual halt, by
+    the share of the halt already spent. Above 1 an estimate is pessimistic about
+    the budget, below 1 optimistic.
+    """),
+        _by_stage,
+        mo.md(rf"""
+    **Guidance**, at $\tau$ = 0.25 on these surveys:
+
+    - The logarithmic estimate is the one to budget from. It is within a factor of
+      10 from the first budgets, starts slightly optimistic (a median
+      {_stage[_log][_first]:.2f} of the halt in the first band) and turns
+      pessimistic as the run proceeds (a median {_stage[_log][_last]:.2f} in the
+      last), so a budget taken from it usually reaches the halt with a modest
+      margin.
+    - The Clench and negative-exponential estimates are optimistic from
+      {_stage_labels[1].split(" to ")[0]} of the halt on, from a median
+      {_stage[_clench][_stage_labels[1]]:.2f} and
+      {_stage[_negexp][_stage_labels[1]]:.2f} of the halt there to
+      {_stage[_clench][_last]:.2f} and {_stage[_negexp][_last]:.2f} late. Before
+      that the negative-exponential estimate is erratic (a median
+      {_stage[_negexp][_first]:.1f} of the halt in the first band). Read them as
+      lower bounds, and not before the variations per niche they need to be
+      reliable.
+    - The halt usually lies between the saturating estimates and the logarithmic
+      one.
+    """),
     ])
 
     return
