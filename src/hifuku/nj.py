@@ -94,7 +94,7 @@ if TYPE_CHECKING:
 
 # Large finite distance substituted when the correction formula saturates.
 
-# DNA: 4-bit state encoding (Ref: ayres2019beagle3).
+# DNA: 4-bit state encoding (Code: libpll-2 9be0d0a, src/maps.c, pll_map_nt).
 # A=1, C=2, G=4, T=8. Unambiguous iff exactly one bit is set.
 _DNA_UNAMBIG: frozenset[int] = frozenset({1, 2, 4, 8})
 

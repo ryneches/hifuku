@@ -17,7 +17,13 @@ steps in the survey walk kernel (gpu_walk.py).
 
 Ref: felsenstein1981pruning (peeling recursion).  The rescaling identity is
 verified in docs/theory/algebra/felsenstein1981-per-node-rescaling.py.
-Ref: ayres2019beagle3 (4-bit tip encoding).
+Ref: ayres2019beagle3 (p. 1053: GPU parallelism over site patterns within each
+node's partial likelihoods, with the tree traversed in sequence).  These kernels
+give each thread one pattern and walk the whole tree in one launch, where
+BEAGLE assigns threads over states and patterns and launches once per node
+(beagle-lib ecf2ba5d, libhmsbeagle/GPU/KernelLauncher.cpp,
+KernelLauncher::SetupKernelBlocksAndGrids).
+Code: libpll-2 9be0d0a, src/maps.c, pll_map_nt (4-bit tip encoding).
 Ref: quarimo (numba.cuda kernel patterns).
 """
 
@@ -113,7 +119,8 @@ def _pruning_fused_dna_root(
     Each thread handles one pattern.  The sum is reduced within the block
     via shared memory (parallel reduction), then accumulated atomically.
 
-    Ref: felsenstein1981pruning. Ref: ayres2019beagle3.
+    Ref: felsenstein1981pruning. Ref: ayres2019beagle3 (p. 1053, site-pattern
+    parallelism).
     """
     p = cuda.grid(1)
     tx = cuda.threadIdx.x
@@ -196,7 +203,8 @@ def _pruning_fused_aa_root(
     """
     Fused AA (20-state) Felsenstein traversal, root reduction, and parallel sum.
 
-    Ref: felsenstein1981pruning. Ref: ayres2019beagle3.
+    Ref: felsenstein1981pruning. Ref: ayres2019beagle3 (p. 1053, site-pattern
+    parallelism).
     """
     p = cuda.grid(1)
     tx = cuda.threadIdx.x
@@ -603,7 +611,8 @@ def log_likelihood_gpu(
     Dispatches to a 4-state kernel for DNA or a 20-state kernel for AA.
     Stateless: allocates device arrays per call.
 
-    Ref: felsenstein1981pruning. Ref: ayres2019beagle3. Ref: quarimo.
+    Ref: felsenstein1981pruning. Ref: ayres2019beagle3 (p. 1053, site-pattern
+    parallelism). Ref: quarimo.
     """
     if alignment.seq_type == "DNA":
         return _log_likelihood_gpu_dna(tree, alignment, model)

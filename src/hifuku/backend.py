@@ -5,9 +5,13 @@ protocol in this module.  The kernels stay as they are.  The backend is the thin
 layer that starts them and reads the archive.
 
 The design follows BEAGLE, which solves the same problem in the same field.
-BEAGLE has a ``Plugin`` interface with CPU, SSE, CUDA and OpenCL siblings, a
-selection function, and implementations that advertise what they can do while
-the caller states what it needs.  Ref: ayres2019beagle3.
+BEAGLE offers one interface over several hardware implementations
+(ayres2019beagle3).  In its code, each implementation is a ``Plugin`` that
+advertises its resources and implementation factories, and the caller states
+preference and requirement flags, against which the library filters and ranks
+the candidates before it creates one.
+Code: beagle-lib ecf2ba5d, libhmsbeagle/plugin/Plugin.h, Plugin and
+PluginManager; libhmsbeagle/beagle.cpp, beagleCreateInstance.
 
 Two rules make the protocol work.
 

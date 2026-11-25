@@ -53,7 +53,29 @@ not support single precision.
 
 BEAGLE is the established GPU library for the same computation Hifuku performs on
 the device, the pruning recursion over many site patterns, and its benchmarks show
-what a mature implementation gains from GPU hardware. Hifuku's per-node rescaling
-is not taken from this paper; it is described and derived in
-[Section 3.2](../index.md#32-per-node-rescaling) of the theory overview. Hifuku has
-no partitioned likelihood.
+what a mature implementation gains from GPU hardware. The paper describes the
+earlier BEAGLE GPU likelihood as parallel over site patterns within each node's
+partial likelihoods, with the tree traversed in sequence (p. 1053). Hifuku's
+fused kernels share that unit of parallelism, one thread per pattern, but walk
+the whole tree in one launch. BEAGLE 3's own advance, computing several
+independent partial-likelihood arrays in one launch, is not used. Hifuku has no
+partitioned likelihood.
+
+Two further parts of Hifuku follow BEAGLE's source code rather than this paper,
+and the Hifuku code cites them by file and function (beagle-lib commit
+ecf2ba5d):
+
+- `libhmsbeagle/CPU/BeagleCPU4StateImpl.hpp`, `rescalePartials`: per-node
+  rescaling, dividing each pattern by its maximum over states, leaving a zero
+  maximum undivided, and accumulating the logarithm of each factor per pattern.
+  The identity behind it is derived in
+  [Section 3.2](../index.md#32-per-node-rescaling) of the theory overview.
+- `libhmsbeagle/plugin/Plugin.h` and `libhmsbeagle/beagle.cpp`,
+  `beagleCreateInstance`: one interface over several hardware implementations,
+  each a plugin that advertises its resources, with the caller's preference
+  and requirement flags used to filter and rank them. Hifuku's backend protocol
+  follows this design.
+
+The 4-bit tip encoding Hifuku uses for DNA does not come from BEAGLE, whose tip
+states are integer codes. It is the nucleotide map of libpll
+(`src/maps.c`, `pll_map_nt`).
