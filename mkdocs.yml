@@ -132,6 +132,8 @@ hooks:
 
 markdown_extensions:
   - admonition
+  - attr_list
+  - md_in_html
   - pymdownx.details
   - pymdownx.arithmatex:
       generic: true

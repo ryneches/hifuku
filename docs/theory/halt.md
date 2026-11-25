@@ -84,6 +84,11 @@ the literature on discovery curves.
    richness expected for a given level of additional sampling effort", and not
    the total.
 
+<figure markdown="span">
+  ![The predicted over the observed QD-score at the end of the record, for each accumulation function fitted up to the halt](figures/halt-predictive-check.png){ loading=lazy }
+  <figcaption markdown="span">**Fitted functions do not predict the end of a survey.** Each of the three accumulation functions of Section 6 is fitted to the QD-scores of one NCLDV survey up to its halt, and compared with the QD-score that the survey reached at the end of its record. A ratio above 1 is an over-prediction. (a) Fitted at the halt for $\tau = 0.25$. (b) Fitted at the halt for $\tau = 0.1$, closer to the end of the record. The two saturating functions under-predict and the logarithmic function over-predicts: the three fit the same data and disagree when they extrapolate. [PDF](figures/halt-predictive-check.pdf)</figcaption>
+</figure>
+
 The growth exponent is such a prediction: it gives the gain from one more
 doubling of effort. It does not estimate a plateau, and the rule does not need
 a plateau to exist. The logarithmic accumulation function has no asymptote,
@@ -106,6 +111,11 @@ resume: a single reading at or below $\tau$ does not show that growth has
 slowed, and a rule that halted on one would halt on a stall. When the growth
 exponent falls smoothly, the second condition delays the halt by one doubling.
 
+<figure markdown="span">
+  ![The QD-score and its growth exponent at every checkpoint of the NCLDV surveys, one row per gene](figures/halt-qd-growth.png){ loading=lazy }
+  <figcaption markdown="span">**The rule on 60 surveys of four NCLDV core genes.** The QD-score $Q$ (left) and its growth exponent $\beta$ (right) at every checkpoint, one row per gene and one line per survey, colored by the share of topological moves. Both axes of $Q$ are logarithmic, so the slope of a curve is $\beta$. The surveys ran with $\tau = 0.1$. Circles mark their halts, and crosses mark surveys that reached the budget cap first. Open diamonds mark the checkpoint at which $\tau = 0.25$ would have halted the same survey. $\beta$ is drawn from the guard on. Faint lines are segments that each survey ran past its stop with the halt turned off. Data: `datasets/move-mix/explore-20261124T041851Z`, figure from `notebooks/halt_rule.py`. [PDF](figures/halt-qd-growth.pdf)</figcaption>
+</figure>
+
 The driver tests the rule at every checkpoint, so a survey can halt at any
 checkpoint and not only at a doubling. An undecided growth exponent, at $v$ or
 at $v_h$, does not halt. The rule is also undecided while the archive holds no
@@ -121,6 +131,11 @@ settled archive at the cost of more variations. The parameter must lie between
 0 and 1, exclusive. Each of the three accumulation functions of Section 6 has a
 growth exponent that falls from 1 toward 0, so $\beta = \tau$ has exactly one
 solution for each of them in that interval.
+
+<figure markdown="span">
+  ![Variations, niche share and later gain at the halt, for six values of tau](figures/halt-tau-sweep.png){ loading=lazy }
+  <figcaption markdown="span">**The cost of a smaller $\tau$.** The halt of each NCLDV survey at six values of $\tau$, found exactly from its recorded QD-scores. Left: the variations at the halt. Middle: the niches filled at the halt, as a share of the niches in the survey's final archive. Right: the best log-likelihood that the survey gained after the halt. A smaller $\tau$ costs more variations and leaves less to gain. Open points are surveys that did not reach the halt within their record. [PDF](figures/halt-tau-sweep.pdf)</figcaption>
+</figure>
 
 ## 5. The guard
 
@@ -205,6 +220,28 @@ $1/v$, and the logarithmic function has no asymptote.
 The projections answer one question: whether the task is feasible at these
 parameters. They are not results of the survey.
 
+The projections were tested on the NCLDV surveys at $\tau = 0.25$. Each
+survey was cut short at budgets below its halt, and the projections of the
+warning at each budget were compared with the actual halt. On these surveys:
+
+- The logarithmic projection was within a factor of 10 of the halt for 90% or
+  more of the budgets from about 50 variations per filled niche. It erred
+  slightly high from about 1/64 of the halt on.
+- The Clench and negative-exponential projections erred low at almost every
+  stage. They reached the same reliability only from about 400 and about 800
+  variations per filled niche.
+
+Thus the halt usually lies between the two saturating projections and the
+logarithmic one. A budget taken from the logarithmic projection usually
+reaches the halt, and the other two projections are lower bounds. These
+thresholds are measurements on one set of surveys, made in
+`notebooks/halt_rule.py`, and not properties of the rule.
+
+<figure markdown="span">
+  ![The projected over the actual halt, against the budget as a fraction of the actual halt, for each accumulation function](figures/halt-warning-estimates.png){ loading=lazy }
+  <figcaption markdown="span">**How far the projections can be trusted.** The projected halt over the actual halt, against the budget as a fraction of the actual halt, one line per NCLDV survey and function, at $\tau = 0.25$. The gray band is a factor of 10 on either side of the actual halt. Above the line at 1 a projection is pessimistic: it asks for more variations than the halt needed. Below the line it is optimistic, and a budget taken from it stops short of the halt. The dashed line is a naive guess of twice the budget. Faint points are projections that the warning does not show. [PDF](figures/halt-warning-estimates.pdf)</figcaption>
+</figure>
+
 ## 7. Restarts and the record
 
 The rows $(S, N, m)$ of every checkpoint form an array of the survey record.
@@ -230,6 +267,11 @@ the precision rate is at or below `rate_precision_eps`. The two rates follow
 the coverage and precision measures of Mouret and Clune (2015). A parameter of
 the rule not in use must keep its default value, or the parameters are refused
 at validation.
+
+<figure markdown="span">
+  ![The rate-rule halt against the QD-score halt, and the niche share at each halt](figures/halt-rate-rule.png){ loading=lazy }
+  <figcaption markdown="span">**The rate rule and the QD-score rule on the same surveys.** (a) The variations at which the rate rule, at its default thresholds, would have halted each NCLDV survey, against the QD-score halt at $\tau = 0.25$ (open) and $\tau = 0.1$ (filled). Every checkpoint records both rates, so both halts are found from the record. (b) The niches filled at each halt, as a share of the final archive. The rate rule halts most surveys within a narrow range of variations whatever the gene, and leaves more of the archive unfilled than either value of $\tau$. [PDF](figures/halt-rate-rule.pdf)</figcaption>
+</figure>
 
 !!! info "Sources"
     - Pugh, J. K., Soros, L. B., & Stanley, K. O. (2016). Quality diversity: A new frontier for evolutionary computation. *Frontiers in Robotics and AI*, **3**, 40. Section 1 (all parts of the behavior space equally important); the QD-score.

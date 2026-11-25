@@ -156,6 +156,34 @@ def analysis_functions():
 
 
 @app.cell(hide_code=True)
+def figure_files(mo):
+    # Where this notebook writes its figures, and the helper that writes one.  The
+    # theory pages of the documentation show the PNG files and link the PDF files,
+    # so a rerun of the notebook updates the figures in the documentation.
+    FIGURE_DIR = mo.notebook_dir().parent / "docs/theory/figures"
+
+    #: The resolution of the PNG files, in dots per inch.
+    _PNG_DPI = 150
+
+
+    def save_figure(fig, name):
+        """Write ``fig`` to FIGURE_DIR as ``<name>.pdf`` and ``<name>.png``.
+
+        The PDF file states no creation date, so a figure that does not change
+        writes the same bytes again.  The figure is returned, so a cell can save
+        the figure and show it in one expression.
+        """
+        FIGURE_DIR.mkdir(parents=True, exist_ok=True)
+        fig.savefig(FIGURE_DIR / f"{name}.pdf", bbox_inches="tight",
+                    metadata={"CreationDate": None})
+        fig.savefig(FIGURE_DIR / f"{name}.png", bbox_inches="tight", dpi=_PNG_DPI)
+        return fig
+
+
+    return (save_figure,)
+
+
+@app.cell(hide_code=True)
 def halt_data(
     continuation_runs,
     halt_params,
@@ -316,6 +344,7 @@ def qd_halt_figure(
     ncldv_stops,
     pl,
     plt,
+    save_figure,
     share_colors,
 ):
     # The QD-score and its growth exponent at every checkpoint of every survey,
@@ -330,11 +359,10 @@ def qd_halt_figure(
     _color = share_colors(ncldv_stops["topological"].unique().to_list())
     _beta_top = 1.0
 
-    _fig, _axes = plt.subplots(len(_genes), 2, figsize=(12, 2.8 * len(_genes) + 0.8),
-                               sharex=True, squeeze=False)
-    _high_halts = 0
-    for _row, _gene in enumerate(_genes):
-        _ax_q, _ax_b = _axes[_row]
+
+    def _draw_gene(_ax_q, _ax_b, _gene):
+        """Draw one gene's row of the figure, and return its tau = 0.25 halts."""
+        _halts = 0
         for _s in ncldv_stops.filter(pl.col("gene") == _gene).iter_rows(named=True):
             _rows = ncldv_checkpoints.filter(
                 (pl.col("gene") == _gene) & (pl.col("topological") == _s["topological"])
@@ -355,7 +383,7 @@ def qd_halt_figure(
                        ls="none", zorder=3, **_mk)
             _high = halt_at(_rows, _TAU_HIGH)
             if _high is not None:
-                _high_halts += 1
+                _halts += 1
                 _at_high = _rows.filter(pl.col("variations") == _high).row(0, named=True)
                 _ax_b.plot(_high, _at_high["beta"], marker="D", ms=4, mfc="none",
                            mec=_col, mew=1.0, ls="none", zorder=3)
@@ -375,8 +403,9 @@ def qd_halt_figure(
                 lambda _x, _pos: f"{_x / 1e6:g}M" if _x >= 1e6 else f"{_x / 1e3:g}k"))
             for _side in ("top", "right"):
                 _ax.spines[_side].set_visible(False)
-    for _ax in _axes[-1]:
-        _ax.set_xlabel("variations")
+        return _halts
+
+
     _handles = [Line2D([], [], color=_color[_sh], lw=1.5,
                        label=f"{_sh:.0%} topological moves") for _sh in sorted(_color)]
     _handles += [
@@ -387,8 +416,28 @@ def qd_halt_figure(
                label="cap, no halt"),
         Line2D([], [], color="0.3", marker="D", ls="none", mfc="none", ms=4,
                label=f"halt at τ = {_TAU_HIGH:g}")]
+
+    _fig, _axes = plt.subplots(len(_genes), 2, figsize=(12, 2.8 * len(_genes) + 0.8),
+                               sharex=True, squeeze=False)
+    _high_halts = sum(_draw_gene(*_axes[_row], _gene)
+                      for _row, _gene in enumerate(_genes))
+    for _ax in _axes[-1]:
+        _ax.set_xlabel("variations")
     _fig.legend(handles=_handles, loc="lower center", ncol=4, frameon=False, fontsize=9)
     _fig.tight_layout(rect=(0, 0.06, 0.97, 1))
+    save_figure(_fig, "halt-qd-growth")
+
+    # The first anchor gene alone, for the theory overview.  It is saved and not
+    # shown here.
+    _one, _one_axes = plt.subplots(1, 2, figsize=(12, 3.9), sharex=True)
+    _draw_gene(*_one_axes, _genes[0])
+    for _ax in _one_axes:
+        _ax.set_xlabel("variations")
+    _one.legend(handles=_handles, loc="lower center", ncol=4, frameon=False, fontsize=9)
+    _one.tight_layout(rect=(0, 0.16, 0.97, 1))
+    save_figure(_one, "halt-qd-growth-one-gene")
+    plt.close(_one)
+
     mo.vstack([
         mo.md(rf"""
     **Figure 1.** The QD-score $Q$ (left) and its growth exponent $\beta$ (right)
@@ -420,6 +469,7 @@ def tau_sweep(
     ncldv_stops,
     pl,
     plt,
+    save_figure,
 ):
     # The halt at each tau, found exactly from every survey's record with halt_at,
     # and what the archive still gained after it.  The record runs past the stop,
@@ -471,6 +521,8 @@ def tau_sweep(
                 lambda _y, _pos: f"{_y / 1e6:g}M" if _y >= 1e6 else f"{_y / 1e3:g}k"))
         elif _scale == "symlog":
             _ax.set_yscale("symlog", linthresh=1.0)
+            # The best log-likelihood never falls, so the gain is zero or more.
+            _ax.set_ylim(bottom=0.0)
         for _side in ("top", "right"):
             _ax.spines[_side].set_visible(False)
     _axes[1].axhline(1.0, color="0.35", lw=0.8)
@@ -483,6 +535,7 @@ def tau_sweep(
                         label="no halt within the record")]
     _fig.legend(handles=_handles, loc="lower center", ncol=4, frameon=False, fontsize=9)
     _fig.tight_layout(rect=(0, 0.12, 1, 1))
+    save_figure(_fig, "halt-tau-sweep")
 
     _by_tau = (ncldv_tau_sweep.group_by("tau")
                .agg(pl.col("halts").sum().alias("Surveys that halt within the record"),
@@ -518,6 +571,7 @@ def tau_sweep(
 
 @app.cell(hide_code=True)
 def predictive_check(
+    FuncFormatter,
     Line2D,
     halt_at,
     halt_params,
@@ -528,6 +582,7 @@ def predictive_check(
     np,
     pl,
     plt,
+    save_figure,
 ):
     # Do the accumulation functions, fitted up to the halt, predict what the
     # archive goes on to reach?  hifuku.halt.fit_models fits each function to a
@@ -566,6 +621,8 @@ def predictive_check(
                     "predicted_over_observed": _pred / _end["qd"]})
     ncldv_predictive = pl.DataFrame(_rows)
 
+    from matplotlib.ticker import FixedLocator as _FixedLocator
+
     _fig, _axes = plt.subplots(1, len(_check_taus), figsize=(12, 4.6), sharey=True,
                                squeeze=False)
     for _ax, _t in zip(_axes[0], _check_taus):
@@ -579,6 +636,11 @@ def predictive_check(
                      color=_gene_color[_r["gene"]])
         _ax.axhline(1.0, color="0.35", lw=0.8)
         _ax.set_yscale("log", base=2)
+        # Every ratio is labeled as a decimal, at each quarter of a doubling.
+        _ax.yaxis.set_major_formatter(FuncFormatter(lambda _y, _pos: f"{_y:g}"))
+        _ax.yaxis.set_minor_locator(_FixedLocator(2.0 ** (np.arange(-8, 9) / 4)))
+        _ax.yaxis.set_minor_formatter(FuncFormatter(lambda _y, _pos: f"{_y:.2f}"))
+        _ax.tick_params(axis="y", which="minor", labelsize=8, labelcolor="0.35")
         _ax.set_xticks(range(len(_names)), [_n.replace(" (", "\n(") for _n in _names],
                        fontsize=9)
         _ahead = _part["doublings_ahead"]
@@ -592,6 +654,7 @@ def predictive_check(
                 for _g, _c in _gene_color.items()]
     _fig.legend(handles=_handles, loc="lower center", ncol=4, frameon=False, fontsize=9)
     _fig.tight_layout(rect=(0, 0.08, 1, 1))
+    save_figure(_fig, "halt-predictive-check")
 
     _summary = (ncldv_predictive.filter(pl.col("predicted_over_observed").is_finite())
                 .group_by("tau", "model")
@@ -628,6 +691,7 @@ def post_stop_hypsometry(
     ncldv_projects,
     np,
     plt,
+    save_figure,
     segment_runs,
 ):
     # The hypsometric curve of every NCLDV survey through the whole record, past
@@ -640,7 +704,7 @@ def post_stop_hypsometry(
     # curve moves only up or to the right.  One figure per gene: a row per mix and
     # a column per seed.
     from matplotlib.cm import ScalarMappable
-    from matplotlib.colors import LogNorm
+    from matplotlib.colors import ListedColormap, LogNorm
 
 
     def _curve(_record):
@@ -668,6 +732,12 @@ def post_stop_hypsometry(
     _all_v = [_v for _x in _surveys.values() for _v, _c in _x["doubling"]]
     _norm = LogNorm(vmin=min(_all_v), vmax=max(_all_v))
     _cmap = plt.cm.Blues
+    # The curves use the darker three quarters of the map, so that the earliest
+    # archive stays visible, and the color bar shows the same range.
+    _LIGHTEST = 0.25
+    _bar_cmap = ListedColormap(_cmap(np.linspace(_LIGHTEST, 1.0, 256)))
+    _bar_ticks = [_t for _t in 1e6 * 2.0 ** np.arange(0, 12)
+                  if _norm.vmin <= _t <= _norm.vmax]
 
     _figures = []
     for _gene in _genes:
@@ -683,7 +753,7 @@ def post_stop_hypsometry(
                     continue
                 for _v, _y in _x["doubling"]:
                     _ax.plot(np.arange(1, len(_y) + 1), _y,
-                             color=_cmap(0.25 + 0.75 * _norm(_v)), lw=0.9)
+                             color=_cmap(_LIGHTEST + (1.0 - _LIGHTEST) * _norm(_v)), lw=0.9)
                 _ax.plot(np.arange(1, len(_x["stop"]) + 1), _x["stop"], color="0.1",
                          lw=1.3, ls=(0, (4, 2)))
                 _ax.plot(np.arange(1, len(_x["final"]) + 1), _x["final"],
@@ -700,9 +770,13 @@ def post_stop_hypsometry(
         _fig.suptitle(f"{_gene} ({'anchor' if _gene in _anchors else 'not an anchor'})",
                       fontsize=11)
         _fig.tight_layout(rect=(0, 0, 0.94, 1))
-        _bar = _fig.colorbar(ScalarMappable(norm=_norm, cmap=_cmap),
+        _bar = _fig.colorbar(ScalarMappable(norm=_norm, cmap=_bar_cmap),
                              ax=_axes.ravel().tolist(), fraction=0.015, pad=0.01)
         _bar.set_label("variations", fontsize=8)
+        _bar.minorticks_off()
+        _bar.set_ticks(_bar_ticks, labels=[f"{_t / 1e6:g}M" for _t in _bar_ticks])
+        _bar.ax.tick_params(labelsize=7)
+        save_figure(_fig, f"halt-post-stop-hypsometry-{_gene}")
         _figures.append(_fig)
 
     mo.vstack([
@@ -737,6 +811,7 @@ def rate_rule(
     ncldv_tau_sweep,
     pl,
     plt,
+    save_figure,
 ):
     # Where the rate rule would have halted the same surveys.  Every checkpoint
     # records the two trailing-window rates whatever rule the survey ran under, and
@@ -811,6 +886,7 @@ def rate_rule(
                 for _g, _c in _gene_color.items()]
     _fig.legend(handles=_handles, loc="lower center", ncol=4, frameon=False, fontsize=9)
     _fig.tight_layout(rect=(0, 0.08, 1, 1))
+    save_figure(_fig, "halt-rate-rule")
 
     _ratio_high = (_both.filter(pl.col("qd_halt_0.25").is_not_null())
                    .select((pl.col("qd_halt_0.25") / pl.col("rate_halt")).median()).item())
@@ -850,6 +926,7 @@ def warning_estimates(
     np,
     pl,
     plt,
+    save_figure,
     segment_runs,
 ):
     # Does the budget warning point a user the right way?  A user who chose
@@ -985,6 +1062,7 @@ def warning_estimates(
                         label="naive guess: twice the budget")]
     _fig.legend(handles=_handles, loc="lower center", ncol=5, frameon=False, fontsize=9)
     _fig.tight_layout(rect=(0, 0.08, 1, 1))
+    save_figure(_fig, "halt-warning-estimates")
 
     mo.vstack([
         mo.md(rf"""

@@ -224,8 +224,9 @@ def synthetic_load(build_curves, mo, read_surveys, segment_table):
 
 
 @app.cell
-def synthetic_plots(mo, plot_curves, synthetic_curves):
+def synthetic_plots(mo, plot_curves, save_figure, synthetic_curves):
     _fig, _halts, _total = plot_curves(synthetic_curves, tick_step=50000)
+    save_figure(_fig, "move-mix-synthetic")
     mo.vstack([
         mo.md(r"**Figure 1.** Simulated data, second gene. Niches filled and "
               r"$\beta$ against variations, one line per replicate survey, colored "
@@ -368,22 +369,26 @@ def ncldv_results(
 
 
 @app.cell(hide_code=True)
-def ncldv_best(mo, ncldv_curves, plot_best):
+def ncldv_best(mo, ncldv_curves, plot_best, save_figure):
     _fig = plot_best(ncldv_curves)
+    save_figure(_fig, "move-mix-best-logl")
     mo.vstack([
         mo.md("**Figure 2.** NCLDV core genes. Best log-likelihood at the stop "
-              "of every replicate survey, against topological share, spread "
+              "of every replicate survey, below the best survey of its gene, "
+              "against topological share, spread "
               "sideways by seed. Filled points halted; open points reached their "
               "last segment without a halt. Each panel has its own vertical "
-              "scale."),
+              "scale, and its title gives the log-likelihood of the gene's "
+              "best survey."),
         _fig,
     ])
     return
 
 
 @app.cell
-def ncldv_plots(mo, ncldv_curves, plot_curves):
+def ncldv_plots(mo, ncldv_curves, plot_curves, save_figure):
     _fig, _halts, _total = plot_curves(ncldv_curves)
+    save_figure(_fig, "move-mix-ncldv-growth")
     mo.vstack([
         mo.md("**Figure 3.** NCLDV core genes, one row per gene, anchor genes "
               "first. Panels, lines and colors as in Figure 1. Dashed vertical "
@@ -394,8 +399,9 @@ def ncldv_plots(mo, ncldv_curves, plot_curves):
 
 
 @app.cell(hide_code=True)
-def ncldv_extent(mo, ncldv_projects, plot_extent):
+def ncldv_extent(mo, ncldv_projects, plot_extent, save_figure):
     _fig = plot_extent(ncldv_projects)
+    save_figure(_fig, "move-mix-explored-region")
     mo.vstack([
         mo.md("**Figure 4.** NCLDV core genes. The explored region of every "
               "replicate survey at its stop, on the anchor plane in Cartesian "
@@ -410,8 +416,9 @@ def ncldv_extent(mo, ncldv_projects, plot_extent):
 
 
 @app.cell(hide_code=True)
-def ncldv_hypsometry(mo, ncldv_projects, plot_hypsometry):
+def ncldv_hypsometry(mo, ncldv_projects, plot_hypsometry, save_figure):
     _fig, _common = plot_hypsometry(ncldv_projects)
+    save_figure(_fig, "move-mix-hypsometry")
     mo.vstack([
         mo.md("**Figure 5.** NCLDV core genes. The absolute hypsometric curve "
               "(Strahler 1952) of every replicate survey's archive at its stop: "
@@ -841,10 +848,13 @@ def analysis_functions(mo):
 
 
     def plot_best(curves):
-        """Best log-likelihood at the stop of every replicate survey.
+        """Best log-likelihood at the stop of every replicate survey, below the
+        best survey of its gene.
 
         One panel per gene, because the genes' log-likelihoods differ by
-        thousands of units.  One point per survey, at its topological share,
+        thousands of units.  Each panel plots the difference from the gene's best
+        survey, so that the spread reads directly, and its title gives that
+        survey's log-likelihood.  One point per survey, at its topological share,
         spread sideways by seed so that equal values stay visible.  A filled
         point is a survey that halted; an open point is one whose last segment
         ended without a halt.
@@ -861,20 +871,21 @@ def analysis_functions(mo):
                                    figsize=(3.5 * len(_genes), 3.6),
                                    squeeze=False)
         for _ax, (_gene, _role) in zip(_axes[0], _genes):
-            for _r in _summary.filter(pl.col("gene") == _gene).iter_rows(
-                    named=True):
+            _of_gene = _summary.filter(pl.col("gene") == _gene)
+            _top = float(_of_gene["best_logL"].max())
+            for _r in _of_gene.iter_rows(named=True):
                 _x = _shares.index(_r["topological"]) + _offset[_r["seed"]]
                 _c = _color[_r["topological"]]
-                _ax.plot(_x, _r["best_logL"], "o", ms=6, mec=_c,
+                _ax.plot(_x, _r["best_logL"] - _top, "o", ms=6, mec=_c,
                          mfc=_c if _r["halted"] else "none")
             _ax.set_xticks(range(len(_shares)),
                            [f"{_s:.2f}" for _s in _shares])
             _ax.set_xlim(-0.5, len(_shares) - 0.5)
-            _ax.set_title(f"{_gene} ({_role})", fontsize=10)
+            _ax.set_title(f"{_gene} ({_role})\nbest {_top:.2f}", fontsize=10)
             _ax.set_xlabel("topological share")
             for _side in ("top", "right"):
                 _ax.spines[_side].set_visible(False)
-        _axes[0][0].set_ylabel("best log-likelihood")
+        _axes[0][0].set_ylabel("best log-likelihood\nbelow the best survey")
         _handles = [Line2D([], [], ls="none", marker="o", ms=6, mec=_color[_s],
                            mfc=_color[_s], label=f"{_s:.0%} topological")
                     for _s in _shares]
@@ -916,7 +927,8 @@ def analysis_functions(mo):
         Each survey contributes the edge of its filled niches and an open circle
         at the niche of its best tree, in Cartesian chart coordinates and in the
         color of its topological share.  The anchor triangle of each gene's chart
-        fixes the coordinates, so the panels carry no axes.  Every panel has the
+        fixes the coordinates, so the panels carry no axes, and each corner is
+        labeled with the anchor gene it stands for.  Every panel has the
         same size and one Cartesian scale, set so that the largest anchor
         triangle fills its panel.
         """
@@ -927,6 +939,13 @@ def analysis_functions(mo):
                                           _r["archive"].anchors.P2,
                                           _r["archive"].anchors.P3])
                     for _r in _surveys}
+        # A chart's triangle places its anchors at P1, P2 and P3 in the order the
+        # chart names them.
+        _anchor_names = {id(_chart.triangle): _chart.anchors
+                         for _project in projects.values()
+                         for _chart in _project.framework.charts}
+        _names = {_r["gene"]: _anchor_names[id(_r["archive"].anchors)]
+                  for _r in _surveys}
         _span = max(np.ptp(_c, axis=0).max() for _c in _corners.values())
         _half = 0.54 * _span
         _fig, _axes = plt.subplots(1, len(_genes),
@@ -946,6 +965,12 @@ def analysis_functions(mo):
                          zorder=3)
             _triangle = np.vstack([_corners[_gene], _corners[_gene][:1]])
             _ax.plot(_triangle[:, 0], _triangle[:, 1], color="0.6", lw=0.8)
+            _middle = _corners[_gene].mean(axis=0)
+            for _corner, _name in zip(_corners[_gene], _names[_gene]):
+                _out = _corner - _middle
+                _at = _corner + 0.06 * _span * _out / np.linalg.norm(_out)
+                _ax.text(_at[0], _at[1], _name, ha="center", va="center",
+                         fontsize=8, color="0.35")
             _cx, _cy = (_corners[_gene].min(axis=0)
                         + _corners[_gene].max(axis=0)) / 2
             _ax.set_xlim(_cx - _half, _cx + _half)
@@ -1149,10 +1174,12 @@ def analysis_functions(mo):
             if _qd:
                 _tau = curves["qd_tau"][0]
                 _panels[0].axhline(_tau, color="0.3", lw=0.9, ls=(0, (6, 3)))
-                _panels[0].annotate(rf"$\tau$ = {_tau:g}", xy=(1.0, _tau),
+                # The label sits just past the right edge of the axes, clear of
+                # the curves.
+                _panels[0].annotate(rf" $\tau$ = {_tau:g}", xy=(1.0, _tau),
                                     xycoords=("axes fraction", "data"),
-                                    ha="right", va="bottom", fontsize=8,
-                                    color="0.3")
+                                    ha="left", va="center", fontsize=8,
+                                    color="0.3", annotation_clip=False)
             else:
                 for _ax in _panels:
                     _ax.set_ylim(bottom=0)
@@ -1213,6 +1240,34 @@ def analysis_functions(mo):
         warnings,
         warnings_panel,
     )
+
+
+@app.cell(hide_code=True)
+def figure_files(mo):
+    # Where this notebook writes its figures, and the helper that writes one.  The
+    # theory pages of the documentation show the PNG files and link the PDF files,
+    # so a rerun of the notebook updates the figures in the documentation.
+    FIGURE_DIR = mo.notebook_dir().parent / "docs/theory/figures"
+
+    #: The resolution of the PNG files, in dots per inch.
+    _PNG_DPI = 150
+
+
+    def save_figure(fig, name):
+        """Write ``fig`` to FIGURE_DIR as ``<name>.pdf`` and ``<name>.png``.
+
+        The PDF file states no creation date, so a figure that does not change
+        writes the same bytes again.  The figure is returned, so a cell can save
+        the figure and show it in one expression.
+        """
+        FIGURE_DIR.mkdir(parents=True, exist_ok=True)
+        fig.savefig(FIGURE_DIR / f"{name}.pdf", bbox_inches="tight",
+                    metadata={"CreationDate": None})
+        fig.savefig(FIGURE_DIR / f"{name}.png", bbox_inches="tight", dpi=_PNG_DPI)
+        return fig
+
+
+    return (save_figure,)
 
 
 @app.cell
