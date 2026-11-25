@@ -840,6 +840,122 @@ def rate_rule(
 
 
 @app.cell(hide_code=True)
+def rule_probe(
+    continuation_runs,
+    halt_at,
+    halt_params,
+    mo,
+    ncldv_checkpoints,
+    ncldv_projects,
+    ncldv_stops,
+    np,
+    pl,
+    segment_runs,
+):
+    # Rule 1: a short probe projects the halt.  After k segments a user who stopped
+    # would see hifuku's budget warning.  This builds what that warning reads, as
+    # the driver does (hifuku.driver._qd_decision): the QD-scores of every
+    # checkpoint so far, all at the running minimum of the last, and the growth
+    # exponent at the last checkpoint if it is past the guard.  projected_totals
+    # then gives each model's projected total; the range is the lowest to the
+    # highest over the models that describe the survey.  The actual halt at each
+    # tau comes from halt_at.  A survey with no halt within its record halts later
+    # than its record ends, so its range is a certain miss low if it ends before
+    # the record does, and otherwise cannot be scored.
+    from hifuku.halt import growth_exponent, past_guard, projected_totals, qd_scores
+
+    _segment = int(ncldv_stops.select(pl.col("stop").filter(~pl.col("halted"))
+                                      / pl.col("segments").filter(~pl.col("halted"))).min().item())
+    _probe_taus = (0.25, float(halt_params(ncldv_projects).qd_tau))
+    _rows = []
+    for _project in ncldv_projects.values():
+        _segments = segment_runs(_project)
+        _last = (continuation_runs(_project) or _segments)[-1].surveys[0]
+        _stop = _segments[-1].surveys[0]
+        _share = round(_stop.params["p_move_spr"] + _stop.params["p_move_nni"], 3)
+        _v_all = np.array([_h[0] for _h in _last.history], float)
+        _q_all = np.asarray(_last.qd, float)
+        _rec = ncldv_checkpoints.filter(
+            (pl.col("gene") == _stop.gene) & (pl.col("topological") == _share)
+            & (pl.col("seed") == _stop.seed))
+        _end = int(_rec["variations"][-1])
+        for _t in _probe_taus:
+            _actual = halt_at(_rec, _t)
+            for _k in (1, 2, 3):
+                _n = int(np.searchsorted(_v_all, _k * _segment, side="right"))
+                _v, (_s, _c, _m) = _v_all[:_n], _q_all[:_n].T
+                _qd = qd_scores(_s, _c, _m[-1])
+                _i = _n - 1
+                _beta = growth_exponent(_v, _qd, _i) if past_guard(_v, _i) else None
+                _totals, _below = projected_totals(_v, _qd, _beta, _t, persist=True)
+                _lo = min(_totals.values()) if _totals else None
+                _hi = max(_totals.values()) if _totals else None
+                if _lo is None:
+                    _outcome = "no range"
+                elif _actual is None:
+                    _outcome = "miss low" if _hi < _end else "undecided"
+                elif _lo <= _actual <= _hi:
+                    _outcome = "covered"
+                else:
+                    _outcome = "miss low" if _hi < _actual else "miss high"
+                _rows.append({
+                    "gene": _stop.gene, "topological": _share, "seed": _stop.seed,
+                    "tau": _t, "segments": _k, "models": len(_totals),
+                    "low": _lo, "high": _hi, "actual": _actual, "outcome": _outcome,
+                    "actual_over_middle": (None if (_lo is None or _actual is None)
+                                           else _actual / float(np.sqrt(_lo * _hi)))})
+    ncldv_probe = pl.DataFrame(_rows)
+
+    _table = (ncldv_probe.group_by("tau", "segments", "outcome").len()
+              .pivot(on="outcome", index=["tau", "segments"], values="len")
+              .fill_null(0).sort("tau", "segments", descending=[True, False]))
+    for _o in ("covered", "miss low", "miss high", "no range", "undecided"):
+        if _o not in _table.columns:
+            _table = _table.with_columns(pl.lit(0, dtype=pl.UInt32).alias(_o))
+    _table = _table.select("tau", "segments", "covered", "miss low", "miss high",
+                           "no range", "undecided").rename(
+        {"tau": "τ", "segments": "Segments in the probe"})
+    _ratio = (ncldv_probe.filter(pl.col("actual_over_middle").is_not_null())
+              .group_by("tau", "segments")
+              .agg(pl.col("actual_over_middle").median().alias("Median"),
+                   pl.col("actual_over_middle").min().alias("Lowest"),
+                   pl.col("actual_over_middle").max().alias("Highest"))
+              .sort("tau", "segments", descending=[True, False])
+              .rename({"tau": "τ", "segments": "Segments in the probe"}))
+    _k3 = _table.filter((pl.col("τ") == 0.25) & (pl.col("Segments in the probe") == 3)).row(0, named=True)
+    mo.vstack([
+        mo.md(rf"""
+    ## Rule 1: a short probe projects the halt
+
+    **Expected before the run.** At one segment most surveys have no usable
+    range. At three segments the range covers the $\tau$ = 0.25 halt in at least
+    two thirds of the {ncldv_stops.height} surveys, and covers the
+    $\tau$ = {_probe_taus[1]:g} halt less often. Where the range misses, it misses
+    low. The expectation fails if, at three segments, the range covers the 0.25
+    halt in fewer than one third of the surveys, or misses high as often as low.
+
+    **Measured.** For each survey, its record is cut at the end of segment
+    $k$ = 1, 2 and 3 of {_segment:,} variations, and the budget warning a user
+    would see there is rebuilt: the projected total of each accumulation function
+    that describes the survey, from `hifuku.halt.projected_totals`. The range runs
+    from the lowest projection to the highest. At three segments and
+    $\tau$ = 0.25 the range covers the actual halt in {_k3["covered"]} of
+    {ncldv_stops.height} surveys, misses low in {_k3["miss low"]} and high in
+    {_k3["miss high"]}, and gives no range in {_k3["no range"]}. A survey counted
+    undecided has no halt at that $\tau$ within its record and a range reaching
+    past its end.
+    """),
+        _table,
+        mo.md("**Actual halt over the middle of the range** (the geometric mean of "
+              "its ends), over the surveys with both:"),
+        _ratio,
+        mo.accordion({"Every survey, τ and probe": ncldv_probe}),
+    ])
+
+    return
+
+
+@app.cell(hide_code=True)
 def appendix(NCLDV_RUN, mo, ncldv_stops, run_commits):
     mo.vstack([
         mo.md(r"""
