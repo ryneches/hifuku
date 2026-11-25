@@ -34,22 +34,28 @@
 # shape it fits and what a segment costs can be read from the project file.
 # A probe has no post-stop segments.
 #
-# A new launch writes a new directory and never writes into an existing one.
-# The directory holds the project files, the framework and batch files, a copy
-# of this script, the settings of the launch (launch.env), the commit it ran
-# from, and the log.
+# The script guards against lost data and wasted work.  It never replaces or
+# deletes a file, and it never runs a segment that a project file already
+# holds.  Provenance and reproducibility are hifuku's: every record is sealed,
+# and its seal states the parameters, the parent and the code it ran with.
 #
-# --resume DIR continues a launch that stopped before it finished.  It writes
-# into DIR only.  Each project file already in DIR is checked by
+# A new launch writes a new directory.  The directory holds the project
+# files, the framework and batch files, a copy of this script, the settings of
+# each launch and resume (launch.env), the commit each ran from, and the log.
+#
+# --resume DIR adds to a launch, to finish it or to extend it.  It writes into
+# DIR only.  Its settings are the ones last recorded in DIR/launch.env, and a
+# setting given now overrides the recorded one, so a resume can, for example,
+# add mixes or seeds.  Each project file already in DIR is checked by
 # scripts/move_mix_resume.py: its digests and seals, its framework against
 # DIR/framework.toml, and every segment it holds against the segment this
 # script would run, with the same parameters and continuing the same segment
 # before it.  A segment the file holds is skipped; the first one it lacks runs,
-# continuing the last one present.  Any mismatch or damage stops the script
-# with the reason, and nothing already written is changed.  The settings come
-# from DIR/launch.env; a setting given again must agree with it.  A directory
-# without launch.env takes the settings given now, and the segment check is
-# what holds them to the files.
+# continuing the last one present.  A survey that the settings cannot continue,
+# or a damaged file, stops the script with the reason, and nothing already
+# written is changed.  Each launch and resume that runs anything appends its
+# settings to launch.env, and its commit to code.txt, under its time stamp,
+# so the two files record every invocation that added to the directory.
 #
 # --dry-run makes and runs nothing.  It prints, for each survey, the segments
 # present and where the work would start.
@@ -59,6 +65,7 @@
 #   DATASET=ncldv WALKERS=auto MIX_INDEXES=1 SEEDS=0 scripts/move_mix.sh
 #   DATASET=ncldv SEEDS=0 POST_SEGMENTS=6 scripts/move_mix.sh
 #   DATASET=ncldv SEEDS="0 1 2 3 4" QD_TAU=0.1 scripts/move_mix.sh
+#   MIX_INDEXES="0 1 2 3 4" scripts/move_mix.sh --resume datasets/move-mix/explore-...
 #   scripts/move_mix.sh --resume datasets/move-mix/explore-... --dry-run
 set -euo pipefail
 
@@ -84,14 +91,22 @@ if [[ -n "$RESUME" ]]; then
   fi
   RESUME="$(cd "$RESUME" && pwd)"
   if [[ -f "$RESUME/launch.env" ]]; then
+    # The file holds one block of settings per invocation.  A later block
+    # supersedes an earlier one, and a setting given now supersedes both.
+    declare -A RECORDED=()
     while IFS='=' read -r key value; do
-      [[ -z "$key" ]] && continue
-      if [[ -n "${!key+x}" && "${!key}" != "$value" ]]; then
-        echo "error: $key=${!key} disagrees with $key=$value in $RESUME/launch.env" >&2
-        exit 1
-      fi
-      printf -v "$key" '%s' "$value"
+      [[ -z "$key" || "$key" == \#* ]] && continue
+      [[ " ${CONFIG_VARS[*]} " == *" $key "* ]] || continue
+      RECORDED["$key"]="$value"
     done < "$RESUME/launch.env"
+    for key in "${!RECORDED[@]}"; do
+      if [[ -n "${!key+x}" ]]; then
+        [[ "${!key}" != "${RECORDED[$key]}" ]] \
+          && echo "note: $key=${!key}, given now, replaces $key=${RECORDED[$key]}" >&2
+      else
+        printf -v "$key" '%s' "${RECORDED[$key]}"
+      fi
+    done
   else
     echo "note: $RESUME has no launch.env; using the settings given now" >&2
   fi
@@ -116,11 +131,17 @@ else
 fi
 
 # One mix per line: prune-regraft, interchange, branch slide, branch scale.
-# Each line sums to 1 in whole thousandths.
+# Each line sums to 1 in whole thousandths.  The mixes differ in their
+# topological share, prune-regraft and interchange together: 15%, 35% and 65%
+# for mixes 0 to 2, then 5% and 1% for mixes 3 and 4.  Every mix keeps branch
+# scale at 0.050 and splits its topological share 2:5 between prune-regraft
+# and interchange, to the nearest thousandth.  Branch slide takes the rest.
 MIXES=(
   "0.043 0.107 0.800 0.050"
   "0.100 0.250 0.600 0.050"
   "0.186 0.464 0.300 0.050"
+  "0.014 0.036 0.900 0.050"
+  "0.003 0.007 0.940 0.050"
 )
 
 case "$DATASET" in
@@ -197,7 +218,7 @@ if [[ "$WALKERS" == "auto" ]]; then
 fi
 
 if [[ -z "$RESUME" && -e "$OUT" ]]; then
-  echo "error: $OUT exists; run data is never written over" >&2
+  echo "error: $OUT exists; give --resume $OUT to add to it" >&2
   exit 1
 fi
 if [[ -n "$RESUME" && -f "$OUT/framework.toml" ]] \
@@ -214,24 +235,32 @@ if ! $DRY_RUN; then
 
   # What ran: this script's text and the commit of the code it called.  A
   # resume adds to the record and keeps the first launch's copy of the script.
-  if [[ -e "$OUT/move_mix.sh" ]]; then
-    cmp -s "${BASH_SOURCE[0]}" "$OUT/move_mix.sh" \
-      || cp "${BASH_SOURCE[0]}" "$OUT/move_mix.resumed-$STAMP.sh"
-  else
-    cp "${BASH_SOURCE[0]}" "$OUT/move_mix.sh"
-  fi
-  {
-    [[ -n "$RESUME" ]] && echo "resumed $STAMP"
-    echo "commit $(git -C "$ROOT" rev-parse HEAD)"
-    echo "tracked changes:"
-    git -C "$ROOT" status --porcelain --untracked-files=no
-  } >> "$OUT/code.txt"
-
-  if [[ ! -f "$OUT/launch.env" ]]; then
-    for key in "${CONFIG_VARS[@]}"; do
-      echo "$key=${!key}"
-    done > "$OUT/launch.env"
-  fi
+  # The record is written once, just before the invocation's first piece of
+  # work, so an invocation that runs nothing, or stops before it runs
+  # anything, leaves no record.
+  RECORDED_INVOCATION=false
+  record_invocation() {
+    $RECORDED_INVOCATION && return 0
+    RECORDED_INVOCATION=true
+    if [[ -e "$OUT/move_mix.sh" ]]; then
+      cmp -s "${BASH_SOURCE[0]}" "$OUT/move_mix.sh" \
+        || cp "${BASH_SOURCE[0]}" "$OUT/move_mix.resumed-$STAMP.sh"
+    else
+      cp "${BASH_SOURCE[0]}" "$OUT/move_mix.sh"
+    fi
+    {
+      [[ -n "$RESUME" ]] && echo "resumed $STAMP"
+      echo "commit $(git -C "$ROOT" rev-parse HEAD)"
+      echo "tracked changes:"
+      git -C "$ROOT" status --porcelain --untracked-files=no
+    } >> "$OUT/code.txt"
+    {
+      if [[ -n "$RESUME" ]]; then echo "# resumed $STAMP"; else echo "# launched $STAMP"; fi
+      for key in "${CONFIG_VARS[@]}"; do
+        echo "$key=${!key}"
+      done
+    } >> "$OUT/launch.env"
+  }
   [[ -f "$OUT/framework.toml" ]] || echo "$FRAMEWORK" > "$OUT/framework.toml"
 fi
 
@@ -340,6 +369,7 @@ for gene in $GENES; do
         echo "== $stem: no project file; would build the framework and run from L1"
         continue
       else
+        record_invocation
         hifuku framework build "$OUT/framework.toml" --out "$project"
       fi
 
@@ -364,6 +394,7 @@ for gene in $GENES; do
           pending=true
           return 0
         fi
+        record_invocation
         write_batch "$label" "$prev" "$segment_iters" "$force"
         echo "== $label: $what"
         hifuku survey "$OUT/batches/$label.toml" "$project" --device "$DEVICE"
