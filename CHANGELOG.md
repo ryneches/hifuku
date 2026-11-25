@@ -9,6 +9,8 @@ describe only what is current.
 
 ## [Unreleased]
 
+## [0.26.0] - 2026-11-25
+
 ### Added
 - `hifuku.analysis.kh_scale` gives each elite of an archive its height below the
   archive's best tree, its own standard error against that tree by Kishino and
