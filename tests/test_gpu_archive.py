@@ -376,7 +376,10 @@ class TestPlacementDoesNotWarnAboutItsGridSize:
     """
 
     def test_the_low_occupancy_warning_is_off(self):
+        """Importing the module turns the warning off, with or without CUDA."""
         from numba import config
+
+        import hifuku.gpu_archive  # noqa: F401
 
         assert not config.CUDA_LOW_OCCUPANCY_WARNINGS
 
