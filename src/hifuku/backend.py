@@ -4,14 +4,16 @@ One driver holds the survey loop.  Each device supplies a backend that obeys the
 protocol in this module.  The kernels stay as they are.  The backend is the thin
 layer that starts them and reads the archive.
 
-The design follows BEAGLE, which solves the same problem in the same field.
-BEAGLE offers one interface over several hardware implementations
-(ayres2019beagle3).  In its code, each implementation is a ``Plugin`` that
-advertises its resources and implementation factories, and the caller states
-preference and requirement flags, against which the library filters and ranks
-the candidates before it creates one.
-Code: beagle-lib ecf2ba5d, libhmsbeagle/plugin/Plugin.h, Plugin and
-PluginManager; libhmsbeagle/beagle.cpp, beagleCreateInstance.
+The concept of the design comes from BEAGLE, which solves the same problem in
+the same field: one interface over several hardware implementations
+(ayres2019beagle3), each of which describes what it can do.  Hifuku adopts that
+concept as the ``Backend`` protocol, with one CPU and one CUDA implementation
+that each describe themselves in a ``Capabilities`` record.  BEAGLE also lets
+the caller give preference and requirement flags, against which the library
+filters and ranks the implementations; Hifuku does not adopt this, and the
+caller names the device.
+Concept from: beagle-lib ecf2ba5d, libhmsbeagle/plugin/Plugin.h, Plugin;
+libhmsbeagle/beagle.cpp, beagleCreateInstance.
 
 Two rules make the protocol work.
 

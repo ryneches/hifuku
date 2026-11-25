@@ -16,13 +16,14 @@ site_logL = log(π · partial_root) + log_scale.
 
 Ref: felsenstein1981pruning (peeling recursion).  The rescaling identity is
 verified in docs/theory/algebra/felsenstein1981-per-node-rescaling.py.
-Code: beagle-lib ecf2ba5d, libhmsbeagle/CPU/BeagleCPU4StateImpl.hpp,
-rescalePartials (divide each pattern by its maximum over states, leave a zero
-maximum undivided, add log(max) to a per-pattern accumulator).
-Code: torchtree 0faf715, torchtree/evolution/tree_likelihood.py,
-calculate_treelikelihood_discrete_rescaled (the same rescaling in Python, with
-the log factors summed at the root).
-Code: libpll-2 9be0d0a, src/maps.c, pll_map_nt (4-bit tip encoding).
+Concept from: beagle-lib ecf2ba5d, libhmsbeagle/CPU/BeagleCPU4StateImpl.hpp,
+rescalePartials.  The concept is the rescaling scheme: divide each pattern by
+its maximum over states, leave a zero maximum undivided, and add log(max) to a
+per-pattern accumulator.  torchtree 0faf715, torchtree/evolution/
+tree_likelihood.py, calculate_treelikelihood_discrete_rescaled, uses the same
+scheme.  The implementation here is Hifuku's own.
+Concept from: libpll-2 9be0d0a, src/maps.c, pll_map_nt (the 4-bit tip
+encoding; see alignment.py).
 """
 
 from __future__ import annotations
@@ -45,7 +46,7 @@ _RESCALE_THRESHOLD = np.float32(_RESCALE_THRESHOLD_F64)
 
 # Lookup table: DNA code (0-15) → 4-state partial vector float32.
 # State order: A=0, C=1, G=2, T=3 (bit positions 0–3).
-# Code: libpll-2 9be0d0a, src/maps.c, pll_map_nt (A=1, C=2, G=4, T=8).
+# Concept from: libpll-2 9be0d0a, src/maps.c, pll_map_nt (A=1, C=2, G=4, T=8).
 _DNA_TIP_LUT: np.ndarray = np.array(
     [[(code >> s) & 1 for s in range(4)] for code in range(16)],
     dtype=np.float32,
@@ -65,7 +66,8 @@ def _tip_partials_dna(patterns: np.ndarray) -> np.ndarray:
     patterns : uint8 (n_taxa, n_patterns) - 4-bit codes
     returns  : float32 (n_taxa, 4, n_patterns)
 
-    - Code: libpll-2 9be0d0a, src/maps.c, pll_map_nt (4-bit tip encoding).
+    - Concept from: libpll-2 9be0d0a, src/maps.c, pll_map_nt (4-bit tip
+      encoding).
     """
     # _DNA_TIP_LUT[patterns] has shape (n_taxa, n_patterns, 4)
     tip = _DNA_TIP_LUT[patterns]
@@ -141,10 +143,11 @@ def pattern_log_likelihoods(
     Notes
     -----
     - Ref: felsenstein1981pruning (peeling recursion).
-    - Code: libpll-2 9be0d0a, src/maps.c, pll_map_nt (4-bit tip partials).
+    - Concept from: libpll-2 9be0d0a, src/maps.c, pll_map_nt (4-bit tip
+      partials).
     - Rescaling identity: docs/theory/algebra/felsenstein1981-per-node-rescaling.py.
-    - Code: beagle-lib ecf2ba5d, BeagleCPU4StateImpl.hpp, rescalePartials;
-      torchtree 0faf715, tree_likelihood.py,
+    - Concept from: beagle-lib ecf2ba5d, BeagleCPU4StateImpl.hpp,
+      rescalePartials, and torchtree 0faf715, tree_likelihood.py,
       calculate_treelikelihood_discrete_rescaled (the rescaling scheme).
     """
     if alignment.seq_type == "DNA":
@@ -173,7 +176,8 @@ def pattern_log_likelihoods(
 
     # --- Tip partials ---
     if alignment.seq_type == "DNA":
-        # 4-bit code -> partial vector (Code: libpll-2 9be0d0a, pll_map_nt)
+        # 4-bit code -> partial vector (concept from libpll-2 9be0d0a,
+        # pll_map_nt)
         tip_buf = _tip_partials_dna(alignment.patterns)
     else:
         tip_buf = _tip_partials_aa(alignment.patterns)
@@ -208,7 +212,8 @@ def pattern_log_likelihoods(
         # Per-pattern rescaling: divide by max state value per pattern.  The
         # log of each factor is added back at the root; see
         # docs/theory/algebra/felsenstein1981-per-node-rescaling.py.
-        # Code: beagle-lib ecf2ba5d, BeagleCPU4StateImpl.hpp, rescalePartials.
+        # Concept from: beagle-lib ecf2ba5d, BeagleCPU4StateImpl.hpp,
+        # rescalePartials.
         scale = pk.max(axis=0)  # (n_patterns,)
         nonzero = scale > _RESCALE_THRESHOLD
         if nonzero.any():

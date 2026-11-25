@@ -19,11 +19,12 @@ P(t) = D_inv_sqrt @ U @ diag(exp(λt)) @ U.T @ D_sqrt
 
 - Ref: felsenstein1981pruning (transition probability via matrix exponentiation).
 - Ref: tavare1986gtr (GTR rate matrix parameterization).
-- Code: torchtree 0faf715, torchtree/evolution/substitution_model/abstract.py,
-  SymmetricSubstitutionModel.p_t (normalize Q, symmetrize it as
-  sqrt(pi) Q sqrt(pi)^-1, take eigh, and return
-  sqrt(pi)^-1 V exp(Lambda t) V^-1 sqrt(pi)), and AbstractSubstitutionModel.norm
-  (the mean rate -sum_i pi_i Q_ii).
+- Concept from: torchtree 0faf715, torchtree/evolution/substitution_model/
+  abstract.py, SymmetricSubstitutionModel.p_t and AbstractSubstitutionModel.norm.
+  The concepts are the computation of P(t) through the symmetrized matrix
+  sqrt(pi) Q sqrt(pi)^-1 and a symmetric eigensolver, the normalization of Q by
+  the mean rate -sum_i pi_i Q_ii, and the method name p_t.  The implementation
+  here is Hifuku's own, in NumPy and SciPy.
 - Ref: le2008lg (LG amino-acid model).
 - Ref: whelan2001wag (WAG amino-acid model).
 - Ref: jones1992jtt (JTT amino-acid model).
@@ -37,7 +38,7 @@ import numpy as np
 from scipy.linalg import eigh
 
 # DNA state order: A=0, C=1, G=2, T=3 (bit positions in 4-bit encoding)
-# Code: libpll-2 9be0d0a, src/maps.c, pll_map_nt
+# (concept from libpll-2 9be0d0a, src/maps.c, pll_map_nt; see alignment.py)
 _N_DNA: int = 4
 
 # GTR exchangeability index for each unordered pair {i,j}, 0-based.
@@ -93,9 +94,9 @@ class EigenDecomp:
         Notes
         -----
         - Ref: felsenstein1981pruning (transition matrix via matrix exponentiation).
-        - Code: torchtree 0faf715, torchtree/evolution/substitution_model/
-          abstract.py, SubstitutionModel.p_t (the method name and its
-          branch-length argument).
+        - Concept from: torchtree 0faf715, torchtree/evolution/
+          substitution_model/abstract.py, SubstitutionModel.p_t (the method
+          name and its branch-length argument).
         """
         exp_lt = np.exp(self.eigvals * t)                   # (n_states,)
         M = (self.U * exp_lt) @ self.U.T                    # (n_states, n_states)
@@ -121,7 +122,7 @@ def _build_eigen(Q: np.ndarray, freqs: np.ndarray) -> EigenDecomp:
     orthonormal eigenpairs.
 
     - Ref: tavare1986gtr (GTR rate matrix parameterization).
-    - Code: torchtree 0faf715, torchtree/evolution/substitution_model/
+    - Concept from: torchtree 0faf715, torchtree/evolution/substitution_model/
       abstract.py, SymmetricSubstitutionModel.p_t (eigendecomposition via
       symmetrization).
     """
@@ -185,7 +186,7 @@ def gtr(rates: np.ndarray, freqs: np.ndarray) -> EigenDecomp:
     Notes
     -----
     - Ref: tavare1986gtr (GTR rate matrix parameterization).
-    - Code: torchtree 0faf715, torchtree/evolution/substitution_model/
+    - Concept from: torchtree 0faf715, torchtree/evolution/substitution_model/
       abstract.py, SymmetricSubstitutionModel.p_t (eigendecomposition via
       symmetrization).
     """
@@ -211,7 +212,7 @@ def gtr(rates: np.ndarray, freqs: np.ndarray) -> EigenDecomp:
     np.fill_diagonal(Q, -Q.sum(axis=1))
 
     # Normalise: mean substitution rate = 1
-    # Code: torchtree 0faf715, abstract.py, AbstractSubstitutionModel.norm
+    # Concept from: torchtree 0faf715, abstract.py, AbstractSubstitutionModel.norm
     mean_rate = -np.dot(freqs, np.diag(Q))
     Q /= mean_rate
 

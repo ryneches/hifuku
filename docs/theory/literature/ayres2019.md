@@ -56,26 +56,29 @@ the device, the pruning recursion over many site patterns, and its benchmarks sh
 what a mature implementation gains from GPU hardware. The paper describes the
 earlier BEAGLE GPU likelihood as parallel over site patterns within each node's
 partial likelihoods, with the tree traversed in sequence (p. 1053). Hifuku's
-fused kernels share that unit of parallelism, one thread per pattern, but walk
-the whole tree in one launch. BEAGLE 3's own advance, computing several
-independent partial-likelihood arrays in one launch, is not used. Hifuku has no
-partitioned likelihood.
+fused kernels take that concept, the site pattern as the unit of parallelism,
+with a different thread layout: one thread per pattern, walking the whole tree
+in one launch. BEAGLE 3's own advance, computing several independent
+partial-likelihood arrays in one launch, is not used. Hifuku has no partitioned
+likelihood.
 
-Two further parts of Hifuku follow BEAGLE's source code rather than this paper,
-and the Hifuku code cites them by file and function (beagle-lib commit
-ecf2ba5d):
+Hifuku takes two further concepts from BEAGLE's source code rather than from
+this paper, and the Hifuku code cites them by file and function (beagle-lib
+commit ecf2ba5d). Hifuku's implementations of these concepts are its own.
 
-- `libhmsbeagle/CPU/BeagleCPU4StateImpl.hpp`, `rescalePartials`: per-node
-  rescaling, dividing each pattern by its maximum over states, leaving a zero
-  maximum undivided, and accumulating the logarithm of each factor per pattern.
-  The identity behind it is derived in
+- `libhmsbeagle/CPU/BeagleCPU4StateImpl.hpp`, `rescalePartials`. The concept is
+  the per-node rescaling scheme: divide each pattern by its maximum over
+  states, leave a zero maximum undivided, and accumulate the logarithm of each
+  factor per pattern. The identity behind it is derived in
   [Section 3.2](../index.md#32-per-node-rescaling) of the theory overview.
 - `libhmsbeagle/plugin/Plugin.h` and `libhmsbeagle/beagle.cpp`,
-  `beagleCreateInstance`: one interface over several hardware implementations,
-  each a plugin that advertises its resources, with the caller's preference
-  and requirement flags used to filter and rank them. Hifuku's backend protocol
-  follows this design.
+  `beagleCreateInstance`. The concept is one interface over several hardware
+  implementations, each of which describes what it can do. Hifuku's `Backend`
+  protocol has this structure, with a CPU and a CUDA implementation. BEAGLE also
+  filters and ranks implementations against the caller's preference and
+  requirement flags; Hifuku does not, and the caller names the device.
 
-The 4-bit tip encoding Hifuku uses for DNA does not come from BEAGLE, whose tip
-states are integer codes. It is the nucleotide map of libpll
-(`src/maps.c`, `pll_map_nt`).
+The 4-bit tip encoding Hifuku uses for DNA is not a BEAGLE concept, since
+BEAGLE's tip states are integer codes. The concept comes from libpll's
+nucleotide map (`src/maps.c`, `pll_map_nt`): one bit per base, with an
+ambiguity code as the OR of its bases.

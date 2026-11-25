@@ -18,12 +18,14 @@ steps in the survey walk kernel (gpu_walk.py).
 Ref: felsenstein1981pruning (peeling recursion).  The rescaling identity is
 verified in docs/theory/algebra/felsenstein1981-per-node-rescaling.py.
 Ref: ayres2019beagle3 (p. 1053: GPU parallelism over site patterns within each
-node's partial likelihoods, with the tree traversed in sequence).  These kernels
-give each thread one pattern and walk the whole tree in one launch, where
-BEAGLE assigns threads over states and patterns and launches once per node
-(beagle-lib ecf2ba5d, libhmsbeagle/GPU/KernelLauncher.cpp,
-KernelLauncher::SetupKernelBlocksAndGrids).
-Code: libpll-2 9be0d0a, src/maps.c, pll_map_nt (4-bit tip encoding).
+node's partial likelihoods, with the tree traversed in sequence).  The concept
+these kernels take from it is the site pattern as the unit of GPU parallelism.
+The thread layout differs: here each thread holds one pattern and walks the
+whole tree in one launch, where BEAGLE assigns threads over states and patterns
+and launches once per node (beagle-lib ecf2ba5d, libhmsbeagle/GPU/
+KernelLauncher.cpp, KernelLauncher::SetupKernelBlocksAndGrids).
+Concept from: libpll-2 9be0d0a, src/maps.c, pll_map_nt (4-bit tip encoding;
+see alignment.py).
 Ref: quarimo (numba.cuda kernel patterns).
 """
 

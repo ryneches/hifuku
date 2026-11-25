@@ -6,7 +6,8 @@ per-pattern multiplicities.  Handles DNA and amino-acid alignments.
 
 State encoding
 --------------
-DNA: 4-bit tip-partial encoding, the nucleotide map of libpll:
+DNA: 4-bit tip-partial encoding, the bit-code scheme that libpll uses for
+nucleotides:
   A=1, C=2, G=4, T=8; ambiguities = bitwise OR of component bits;
   gap/N = 15 (all states).  This encoding flows directly into the
   Felsenstein pruning recursion: tip partial[s] = 1 iff
@@ -16,8 +17,9 @@ Amino acids: 0-based index into standard 20-state alphabet:
   A=0, R=1, N=2, D=3, C=4, Q=5, E=6, G=7, H=8, I=9, L=10, K=11,
   M=12, F=13, P=14, S=15, T=16, W=17, Y=18, V=19; X/gap/ambiguous = 20.
 
-- Code: libpll-2 9be0d0a, src/maps.c, pll_map_nt (the same bit codes, with
-  ambiguity codes as the OR of their bases and gap, N and ? as 15).
+- Concept from: libpll-2 9be0d0a, src/maps.c, pll_map_nt.  The scheme is the
+  assignment of one bit per base, with an ambiguity code as the OR of its bases
+  and gap, N and ? as all four bits.  The table here is Hifuku's own.
 - Ref: sukumaran2010dendropy (DendroPy CharacterMatrix API).
 """
 
@@ -33,7 +35,7 @@ import dendropy
 from hifuku.taxa import TaxonTable, AlignmentIndex
 
 # ---------------------------------------------------------------------------
-# DNA encoding  (Code: libpll-2 9be0d0a, src/maps.c, pll_map_nt)
+# DNA encoding  (concept from libpll-2 9be0d0a, src/maps.c, pll_map_nt)
 
 _DNA_BITS: dict[str, int] = {"A": 1, "C": 2, "G": 4, "T": 8}
 _DNA_GAP_CODE: int = 15  # gap / N: all states

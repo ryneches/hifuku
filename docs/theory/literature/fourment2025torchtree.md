@@ -71,23 +71,27 @@ moves are discrete tree edits accepted on the measured likelihood alone.
 The paper does not describe how torchtree computes the likelihood itself: it has
 no account of the pruning recursion, of rescaling partial likelihoods, of the
 eigendecomposition of a rate matrix, or of transition-probability computation.
-torchtree's source code does, and Hifuku follows it in three places, which the
-Hifuku code cites by file and function (torchtree commit 0faf715):
+torchtree's source code does. Hifuku takes three concepts from it, which the
+Hifuku code cites by file and function (torchtree commit 0faf715). Hifuku's
+implementations of these concepts are its own, in NumPy, SciPy and numba.
 
 - `torchtree/evolution/substitution_model/abstract.py`,
-  `SymmetricSubstitutionModel.p_t`: the rate matrix is normalized, symmetrized
-  as \( S = \Pi^{1/2} Q \Pi^{-1/2} \) with \( \Pi = \mathrm{diag}(\pi) \),
-  decomposed by a symmetric eigensolver, and the transition matrix is returned
-  as \( P(t) = \Pi^{-1/2} V e^{\Lambda t} V^{-1} \Pi^{1/2} \). Hifuku's
-  `EigenDecomp` uses the same construction and the same method name, `p_t`.
-- `AbstractSubstitutionModel.norm` in the same file: the normalizing constant
-  \( -\sum_i \pi_i Q_{ii} \), the expected substitution rate, by which \( Q \) is
-  divided so that a branch length counts expected substitutions per site.
+  `SymmetricSubstitutionModel.p_t`. The concept is the computation of the
+  transition matrix through a symmetrized rate matrix: \( Q \) is symmetrized as
+  \( S = \Pi^{1/2} Q \Pi^{-1/2} \) with \( \Pi = \mathrm{diag}(\pi) \),
+  decomposed by a symmetric eigensolver, and
+  \( P(t) = \Pi^{-1/2} V e^{\Lambda t} V^{-1} \Pi^{1/2} \). Hifuku's
+  `EigenDecomp` computes \( P(t) \) this way, and takes the method name `p_t`
+  from the same class.
+- `AbstractSubstitutionModel.norm` in the same file. The concept is the
+  normalization of \( Q \) by \( -\sum_i \pi_i Q_{ii} \), the expected
+  substitution rate, so that a branch length counts expected substitutions per
+  site.
 - `torchtree/evolution/tree_likelihood.py`,
-  `calculate_treelikelihood_discrete_rescaled`: each node's partials are divided
-  by their maximum over states for every site pattern, and the logarithms of the
-  factors are summed at the root. Hifuku rescales the same way, and the same
-  scheme appears in BEAGLE's `rescalePartials`.
+  `calculate_treelikelihood_discrete_rescaled`. The concept is the rescaling
+  scheme: each node's partials are divided by their maximum over states for
+  every site pattern, and the logarithms of the factors are summed at the root.
+  BEAGLE's `rescalePartials` has the same scheme.
 
 The paper is cited for torchtree as a whole; these code locations are where the
-methods Hifuku shares with it are written down.
+concepts Hifuku takes from it are written down.
