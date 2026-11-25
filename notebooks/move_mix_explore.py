@@ -83,44 +83,75 @@ def mix_table_view(mix_table, synthetic_curves):
 
 
 @app.cell(hide_code=True)
-def protocol(halt_params, mo, ncldv_projects, synthetic_projects):
-    from hifuku.constants import HALT_QD_GUARD_DOUBLINGS as _GUARD
+def protocol(
+    NCLDV_RUNS,
+    SYNTHETIC_RUN,
+    continuation_runs,
+    halt_params,
+    mo,
+    ncldv_projects,
+    ncldv_segments,
+    synthetic_projects,
+    synthetic_segments,
+):
+    _syn = halt_params(synthetic_projects)
+    _ncl = halt_params(ncldv_projects)
 
-    _p = halt_params(synthetic_projects)
+
+    def _schedule(segments, projects, run_dir, surveys):
+        """How one dataset's surveys were segmented, read from what they stored."""
+        _budgets = sorted({int(_n) for _n in segments["n_iters"].to_list()})
+        if len(_budgets) == 1:
+            _text = (f"{surveys} ran in fixed segments of {_budgets[0]:,} "
+                     f"variations")
+        else:
+            _text = (f"{surveys} ran in segments that each doubled the budget of "
+                     f"the one before, from {_budgets[0]:,} variations")
+        _env = run_dir / "launch.env"
+        if _env.exists():
+            _settings = dict(_line.split("=", 1)
+                             for _line in _env.read_text().splitlines()
+                             if "=" in _line)
+            if "MAX_SEGMENTS" in _settings:
+                _text += f", up to a cap of {_settings['MAX_SEGMENTS']} segments"
+        _past = [_r for _p in projects.values() for _r in continuation_runs(_p)]
+        # A post-stop segment's label ends -P<k>, a continuation's -C<factor>.
+        _post = [_r for _r in _past if _r.label.rsplit("-", 1)[1].startswith("P")]
+        _text += "."
+        if _post:
+            _k = max(int(_r.label.rsplit("-P", 1)[1]) for _r in _post)
+            _text += (f" Past its stop, each survey ran {_k} more segment"
+                      f"{'s' if _k != 1 else ''} of the same budget with the halt "
+                      f"turned off, labeled `P`.")
+        elif _past:
+            _text += (" Past its stop, each survey was continued once with the "
+                      "halt turned off, labeled `C`.")
+        return _text
 
 
-    def _halt_rule(params, surveys):
-        """The halt-rule paragraph for one dataset, from its stored parameters."""
+    def _stop(params, surveys):
+        """The stopping rule one dataset ran under, from its stored parameters."""
         if params.halt_rule == "qd_score":
-            _when = ("at a checkpoint" if params.legacy_qd_halt else
-                     "at a checkpoint and at its half checkpoint, so across two "
-                     "consecutive doublings")
-            return f"""{surveys} ran under the QD-score rule. The QD-score of a
-    checkpoint is the sum over the filled niches of each elite's log-likelihood
-    above the lowest elite the survey has held. Its growth exponent is the slope
-    of the log of the QD-score against the log of the variations, between the
-    checkpoint and its half checkpoint, the earlier checkpoint nearest half its
-    variations. A survey halts when the growth exponent is at or below
-    {params.qd_tau:g} {_when}. The rule judges a checkpoint only when it is at
-    least {_GUARD} doublings past the first checkpoint."""
-        _window = params.rate_window
-        return f"""{surveys} ran under the rate rule. A survey halts when two
-    rates, each taken over the last {_window} checkpoints, are both at or below a
-    threshold.
+            return f"{surveys} ran under the QD-score rule at τ = {params.qd_tau:g}"
+        return f"{surveys} ran under the rate rule"
 
-    - The **growth rate** is the number of new niches filled in the window,
-      divided by {_window} times the number of niches filled. It reads how fast the
-      archive is still growing, relative to its size. Threshold
-      {params.rate_coverage_eps:g}.
-    - The **refinement rate** is the log-likelihood the elites gained in the
-      window, divided by {_window} times the number of niches filled times the
-      range of elite log-likelihoods. It reads how fast existing elites are still
-      improving, relative to their spread. Threshold {params.rate_precision_eps:g}.
 
-    Neither rate exists until a survey has made {_window} checkpoints. The
-    thresholds are a fraction of a percent of the early rates, too small to draw
-    on the figures below, so each figure marks where each survey stopped instead."""
+    if (_syn.halt_rule, _syn.qd_tau) == (_ncl.halt_rule, _ncl.qd_tau):
+        _stopping = _stop(_syn, "All surveys")
+    else:
+        _stopping = (_stop(_syn, "The simulated-data surveys") + "; "
+                     + _stop(_ncl, "the NCLDV surveys"))
 
+    if (_syn.n_walkers, _syn.checkpoint_every) == (_ncl.n_walkers,
+                                                   _ncl.checkpoint_every):
+        _cadence = (f"{_syn.n_walkers} walkers, one move per walker per pass, and "
+                    f"a checkpoint every {_syn.checkpoint_every} variations "
+                    f"({_syn.checkpoint_every // _syn.n_walkers} passes)")
+    else:
+        _cadence = (f"{_syn.n_walkers} walkers and a checkpoint every "
+                    f"{_syn.checkpoint_every} variations for the simulated data, "
+                    f"and {_ncl.n_walkers} walkers and a checkpoint every "
+                    f"{_ncl.checkpoint_every} variations for the NCLDV genes")
 
     mo.md(rf"""
     ## Survey protocol
@@ -131,11 +162,11 @@ def protocol(halt_params, mo, ncldv_projects, synthetic_projects):
     the end of the segment before it, which holds the elite archive, the random
     state, the list of parents and the counters of the halt rule. A survey run in
     segments therefore ends in the same state as one run without interruption,
-    which the hifuku test suite checks for every part of that state. The first
-    segment makes two checkpoints and each later segment twice as many as the one
-    before, so the stored archives are evenly spaced on a logarithmic scale of
-    variations. A survey ends when the halt rule fires. In the run labels, `L`
-    numbers the segment.
+    which the hifuku test suite checks for every part of that state. A survey
+    stops when the halt rule fires or when it reaches the cap. In the run labels,
+    `L` numbers the segment.
+    {_schedule(synthetic_segments, synthetic_projects, SYNTHETIC_RUN, "The simulated-data surveys")}
+    {_schedule(ncldv_segments, ncldv_projects, NCLDV_RUNS[0], "The NCLDV surveys")}
 
     **Walkers and checkpoint cadence.** On the GPU engine, a walker draws its
     parent from the list of occupied niches as it stood at the last checkpoint,
@@ -143,13 +174,12 @@ def protocol(halt_params, mo, ncldv_projects, synthetic_projects):
     parent. Left to the engine, the cadence of a survey run in segments would
     follow the budget of its first segment. Every survey here therefore pins the
     walker count and the cadence, the same for every gene, mix and segment:
-    {_p.n_walkers} walkers, one move per walker per pass, and a checkpoint
-    every {_p.checkpoint_every} variations ({_p.checkpoint_every // _p.n_walkers}
-    passes).
+    {_cadence}.
 
-    **Halt rule.** {_halt_rule(_p, "The simulated-data surveys")}
-
-    {_halt_rule(halt_params(ncldv_projects), "The NCLDV surveys")}
+    **Stopping.** {_stopping}. How the rule decides, and whether the
+    landscape a survey reported when it stopped had settled, are the subject of
+    the halt-rule notebook (`halt_rule.py`). Here the stop marks where each survey
+    ended, so that the mixes can be compared over the same surveys.
 
     **Provenance.** Every segment is a sealed record. Its seal is a hash of the
     seal of the segment it restarts from, its inputs (the start state reported by
@@ -193,6 +223,223 @@ def synthetic_load(build_curves, mo, read_surveys, segment_table):
     )
 
 
+@app.cell
+def synthetic_plots(mo, plot_curves, synthetic_curves):
+    _fig, _halts, _total = plot_curves(synthetic_curves, tick_step=50000)
+    mo.vstack([
+        mo.md(r"**Figure 1.** Simulated data, second gene. Niches filled and "
+              r"$\beta$ against variations, one line per replicate survey, colored "
+              r"by topological share. $\beta$ is the slope of the log of the "
+              r"QD-score against the log of the variations; it falls as the "
+              r"QD-score's growth slows, and a survey halts when it reaches the "
+              r"dashed line at $\tau$. Dotted vertical lines mark the halts."),
+        _fig,
+    ])
+    return
+
+
+@app.cell(hide_code=True)
+def synthetic_limits(
+    halt_params,
+    mo,
+    pl,
+    replicate_summary,
+    synthetic_curves,
+    synthetic_projects,
+):
+    _summary = replicate_summary(synthetic_curves)
+    _rates = synthetic_curves.filter(pl.col("coverage_rate").is_not_nan())
+    _zeros = (_rates["coverage_rate"] == 0).sum()
+    _window = halt_params(synthetic_projects).rate_window
+    mo.md(f"""
+    **What these runs show, and what they do not.** They show that the protocol
+    behaves as described: each segment restarts exactly where the one before it
+    ended, every record is sealed and verifies, the schedule of segments does not
+    change the cadence of the walk, and a stored segment can be run again to the
+    same end state. This makes a survey run in segments as trustworthy as one run
+    without interruption, and lets any segment be checked independently.
+
+    They do not bear on the move mix. With eight taxa a survey fills at most
+    {_summary["n_filled"].max()} niches, too few for curves whose shape could be
+    compared between mixes. The growth rate is also a count in disguise: it is a
+    whole number of new niches in a window of {_window} checkpoints, divided by the
+    size of the archive. As growth slows, a window more and more often holds no
+    new niche at all ({_zeros} of {_rates.height} windows here). How often that
+    happens depends on the length of the window, not on the survey, so a model of
+    how the rates decay has to treat growth as a count.
+    """)
+    return
+
+
+@app.cell(hide_code=True)
+def ncldv_data(alignment_width, mo, pl):
+    _core = mo.notebook_dir() / "data/ncldv_markers/core"
+    _genes = [
+        ("capsid-polinto", "Polinton-encoded homolog of the major capsid protein", "anchor"),
+        ("vltf3", "VLTF3-like late transcription factor", "anchor"),
+        ("primase", "D5-like primase-helicase", "non-anchor"),
+        ("rnapol2", "one of the two largest subunits of the DNA-dependent RNA polymerase", "non-anchor"),
+    ]
+    ncldv_genes = pl.DataFrame([
+        {"Gene": _g, "Protein": _protein, "Role on the chart": _role,
+         "Alignment columns": alignment_width(_core / f"{_g}.faa")}
+        for _g, _protein, _role in _genes])
+    mo.vstack([mo.md(r"""
+    ## Exploratory analysis: NCLDV core genes
+
+    **Data.** Ten conserved genes used to infer the phylogeny of the NCLDV,
+    aligned over 49 taxa (Guglielmini et al. 2019, *PNAS* 116:19585). Eight are
+    the genes of the NCLDV core set; the other two are the Polinton-encoded
+    homologs of the major capsid protein and the packaging ATPase, which serve as
+    the outgroup that roots the viral tree. hifuku's
+    chart selection covers the ten genes with four anchor triangles. This analysis
+    uses one of them, anchored by the Polinton-encoded capsid homolog, the TFIIS
+    transcription elongation factor and the VLTF3-like transcription factor.
+
+    Four genes are surveyed on that chart. Two anchor it. Two do not: the D5-like
+    primase-helicase anchors no high-quality triangle of the set, and one of the
+    RNA polymerase large subunits anchors a different triangle. Whether a gene
+    anchors the chart it is surveyed on may change how its survey responds to the
+    mix. With two genes of each kind this is a lead to follow, not a factor that
+    can be estimated. Every gene is surveyed under the three mixes with the same
+    protocol.
+    """), ncldv_genes])
+    return
+
+
+@app.cell
+def ncldv_load(build_curves, mo, read_surveys, segment_table):
+    NCLDV_RUNS = [
+        mo.notebook_dir().parent / "datasets/move-mix/explore-20261124T041851Z",
+    ]
+    ncldv_projects = read_surveys(*NCLDV_RUNS)
+    ncldv_segments = segment_table(ncldv_projects)
+    ncldv_curves = build_curves(ncldv_projects)
+    return NCLDV_RUNS, ncldv_curves, ncldv_projects, ncldv_segments
+
+
+@app.cell(hide_code=True)
+def ncldv_results(
+    cell_table,
+    mo,
+    ncldv_curves,
+    ncldv_segments,
+    pl,
+    replicate_summary,
+):
+    _surveys = replicate_summary(ncldv_curves)
+    _cells = cell_table(ncldv_curves)
+    _seeds = _surveys["seed"].n_unique()
+    _spread = (_surveys.group_by("gene")
+               .agg((pl.col("best_logL").max() - pl.col("best_logL").min())
+                    .alias("range"),
+                    pl.corr("best_logL", "variations", method="spearman")
+                    .alias("rho"),
+                    pl.len().alias("n"))
+               .sort("range", descending=True))
+    _widest = _spread.row(0, named=True)
+    _unhalted = _surveys.filter(~pl.col("halted"))
+    mo.vstack([mo.md(f"""
+    **Results.** {_surveys.height} replicate surveys ({_surveys["gene"].n_unique()}
+    genes, 3 mixes, {_seeds} seeds) in {ncldv_segments.height} segments;
+    {_surveys["halted"].sum()} halted, between {_surveys["variations"].min():,}
+    and {_surveys["variations"].max():,} variations.
+    {"" if _unhalted.is_empty() else "The surveys that did not halt by their last segment are " + "; ".join(f"{_r['gene']} at share {_r['topological']:.2f}, seed {_r['seed']}" for _r in _unhalted.iter_rows(named=True)) + "."}
+    The table gives, for each gene and mix, the number of niches filled when the
+    survey stopped, as mean and standard deviation over seeds; the best
+    log-likelihood, as median, lowest and highest; and the earliest and latest
+    stop.
+
+    The genes differ from one another far more than the mixes differ within a
+    gene: niches at the stop range from {_surveys["n_filled"].min()} to
+    {_surveys["n_filled"].max()} across genes. Over all the surveys of one gene,
+    the best log-likelihood spans
+    {", ".join(f"{_r['gene']} {_r['range']:.1f}" for _r in _spread.sort("gene").iter_rows(named=True))}
+    log-likelihood units. The spread of {_widest["gene"]} is the widest, and
+    Figure 2 shows each of its surveys. Across its {_widest["n"]} surveys, a lower
+    best log-likelihood goes with a longer survey (Spearman rank correlation
+    {_widest["rho"]:.2f} between best log-likelihood and variations at the stop).
+
+    These are {_seeds} technical replicates per gene and mix. They describe the
+    spread of outcomes; they cannot show whether it is divided into distinct
+    outcomes, nor estimate an effect of the mix.
+    """), _cells])
+    return
+
+
+@app.cell(hide_code=True)
+def ncldv_best(mo, ncldv_curves, plot_best):
+    _fig = plot_best(ncldv_curves)
+    mo.vstack([
+        mo.md("**Figure 2.** NCLDV core genes. Best log-likelihood at the stop "
+              "of every replicate survey, against topological share, spread "
+              "sideways by seed. Filled points halted; open points reached their "
+              "last segment without a halt. Each panel has its own vertical "
+              "scale."),
+        _fig,
+    ])
+    return
+
+
+@app.cell
+def ncldv_plots(mo, ncldv_curves, plot_curves):
+    _fig, _halts, _total = plot_curves(ncldv_curves)
+    mo.vstack([
+        mo.md("**Figure 3.** NCLDV core genes, one row per gene, anchor genes "
+              "first. Panels, lines and colors as in Figure 1. Dashed vertical "
+              "lines mark surveys that reached the cap without halting."),
+        _fig,
+    ])
+    return
+
+
+@app.cell(hide_code=True)
+def ncldv_extent(mo, ncldv_projects, plot_extent):
+    _fig = plot_extent(ncldv_projects)
+    mo.vstack([
+        mo.md("**Figure 4.** NCLDV core genes. The explored region of every "
+              "replicate survey at its stop, on the anchor plane in Cartesian "
+              "chart coordinates: each line is the edge of one survey's filled "
+              "niches, and each open circle the niche of its best tree, "
+              "colored by topological share. The gray triangle is the anchor "
+              "triangle of the chart, which fixes the coordinates. All panels "
+              "have one scale."),
+        _fig,
+    ])
+    return
+
+
+@app.cell(hide_code=True)
+def ncldv_hypsometry(mo, ncldv_projects, plot_hypsometry):
+    _fig, _common = plot_hypsometry(ncldv_projects)
+    mo.vstack([
+        mo.md("**Figure 5.** NCLDV core genes. The absolute hypsometric curve "
+              "(Strahler 1952) of every replicate survey's archive at its stop: "
+              "the log-likelihood of an elite against the number of filled niches "
+              "whose elites reach it, colored by topological share. Every niche "
+              "covers the same area of the chart. Top row: every filled niche of "
+              "each archive. Bottom row: only the niches that every survey of the "
+              "gene fills ("
+              + ", ".join(f"{_g} {_n}" for _g, _n in _common.items())
+              + "), so that the curves of one gene compare niche for niche. Each "
+              "panel has its own scales."),
+        _fig,
+    ])
+    return
+
+
+@app.cell(hide_code=True)
+def _(mo):
+    mo.md(r"""
+    ## Appendix
+
+    The run directories each analysis reads, with the commit of the code that
+    made them; every segment of every replicate survey; and the functions this
+    notebook uses.
+    """)
+    return
+
+
 @app.cell(hide_code=True)
 def synthetic_checks(
     continuation_run,
@@ -205,6 +452,8 @@ def synthetic_checks(
     synthetic_curves,
     synthetic_projects,
     synthetic_segments,
+    warnings,
+    warnings_panel,
 ):
     # The protocol's claims, checked on this run: the cadence holds in every
     # segment, segment ends fall on the segment schedule, the runs past the stop
@@ -298,14 +547,18 @@ def synthetic_checks(
     _n_segments_replayed = len(_chosen)
     if continuation_run(_project) is not None:
         _chosen.append(continuation_run(_project))
-    synthetic_replays = pl.DataFrame([
-        {"Run": _run.label, "Replays to its recorded state":
-         replay_record(_project, _run.label, _run.surveys[0].gene).matches}
-        for _run in _chosen])
+    # A replay repeats the advisories its segment gave when it ran.  They are
+    # caught here and listed below the table rather than printed as console output.
+    with warnings.catch_warnings(record=True) as _caught:
+        warnings.simplefilter("always")
+        synthetic_replays = pl.DataFrame([
+            {"Run": _run.label, "Replays to its recorded state":
+             replay_record(_project, _run.label, _run.surveys[0].gene).matches}
+            for _run in _chosen])
     _summary = replicate_summary(synthetic_curves)
     mo.vstack([
         mo.md(f"""
-    **Results.** {_summary.height} replicate surveys in
+    **Checks on the simulated-data run.** {_summary.height} replicate surveys in
     {synthetic_segments.height} segments, every segment sealed, every file read
     with its seals checked, and every survey continuous from segment to segment.
     Every segment ran with a checkpoint every
@@ -319,567 +572,12 @@ def synthetic_checks(
     last run past the stop were run again from their stored start states:
     """),
         synthetic_replays,
+        warnings_panel(_caught, "Replaying a segment repeats the advisories the "
+                       "survey gave when that segment ran. A segment that ends "
+                       "before the halt reports what its budget allows and, where "
+                       "it can, a projected cost to the halt. They do not bear on "
+                       "whether a replay matches its recorded state."),
     ])
-
-    return
-
-
-@app.cell
-def synthetic_plots(mo, plot_curves, synthetic_curves):
-    _fig, _halts, _total = plot_curves(synthetic_curves, tick_step=50000)
-    mo.vstack([
-        mo.md("**Figure 1.** Simulated data, second gene. Niches filled and the "
-              "growth exponent of the QD-score against variations, one line per "
-              "replicate survey, colored by topological share. The dashed "
-              r"horizontal line is the halt threshold $\tau$. Dotted vertical lines "
-              "mark where each survey halted."),
-        _fig,
-    ])
-    return
-
-
-@app.cell(hide_code=True)
-def synthetic_limits(
-    halt_params,
-    mo,
-    pl,
-    replicate_summary,
-    synthetic_curves,
-    synthetic_projects,
-):
-    _summary = replicate_summary(synthetic_curves)
-    _rates = synthetic_curves.filter(pl.col("coverage_rate").is_not_nan())
-    _zeros = (_rates["coverage_rate"] == 0).sum()
-    _window = halt_params(synthetic_projects).rate_window
-    mo.md(f"""
-    **What these runs show, and what they do not.** They show that the protocol
-    behaves as described: each segment restarts exactly where the one before it
-    ended, every record is sealed and verifies, the schedule of segments does not
-    change the cadence of the walk, and a stored segment can be run again to the
-    same end state. This makes a survey run in segments as trustworthy as one run
-    without interruption, and lets any segment be checked independently.
-
-    They do not bear on the move mix. With eight taxa a survey fills at most
-    {_summary["n_filled"].max()} niches, too few for curves whose shape could be
-    compared between mixes. The growth rate is also a count in disguise: it is a
-    whole number of new niches in a window of {_window} checkpoints, divided by the
-    size of the archive. As growth slows, a window more and more often holds no
-    new niche at all ({_zeros} of {_rates.height} windows here). How often that
-    happens depends on the length of the window, not on the survey, so a model of
-    how the rates decay has to treat growth as a count.
-    """)
-    return
-
-
-@app.cell(hide_code=True)
-def ncldv_data(alignment_width, mo, pl):
-    _core = mo.notebook_dir() / "data/ncldv_markers/core"
-    _genes = [
-        ("capsid-polinto", "Polinton-encoded homolog of the major capsid protein", "anchor"),
-        ("vltf3", "VLTF3-like late transcription factor", "anchor"),
-        ("primase", "D5-like primase-helicase", "non-anchor"),
-        ("rnapol2", "one of the two largest subunits of the DNA-dependent RNA polymerase", "non-anchor"),
-    ]
-    ncldv_genes = pl.DataFrame([
-        {"Gene": _g, "Protein": _protein, "Role on the chart": _role,
-         "Alignment columns": alignment_width(_core / f"{_g}.faa")}
-        for _g, _protein, _role in _genes])
-    mo.vstack([mo.md(r"""
-    ## Exploratory analysis: NCLDV core genes
-
-    **Data.** Ten conserved genes used to infer the phylogeny of the NCLDV,
-    aligned over 49 taxa (Guglielmini et al. 2019, *PNAS* 116:19585). Eight are
-    the genes of the NCLDV core set; the other two are the Polinton-encoded
-    homologs of the major capsid protein and the packaging ATPase, which serve as
-    the outgroup that roots the viral tree. hifuku's
-    chart selection covers the ten genes with four anchor triangles. This analysis
-    uses one of them, anchored by the Polinton-encoded capsid homolog, the TFIIS
-    transcription elongation factor and the VLTF3-like transcription factor.
-
-    Four genes are surveyed on that chart. Two anchor it. Two do not: the D5-like
-    primase-helicase anchors no high-quality triangle of the set, and one of the
-    RNA polymerase large subunits anchors a different triangle. Whether a gene
-    anchors the chart it is surveyed on may change how its survey responds to the
-    mix. With two genes of each kind this is a lead to follow, not a factor that
-    can be estimated. Every gene is surveyed under the three mixes with the same
-    protocol.
-    """), ncldv_genes])
-    return (ncldv_genes,)
-
-
-@app.cell
-def ncldv_load(build_curves, mo, read_surveys, segment_table):
-    NCLDV_RUNS = [
-        mo.notebook_dir().parent / "datasets/move-mix/explore-20261102T065035Z",
-    ]
-    ncldv_projects = read_surveys(*NCLDV_RUNS)
-    ncldv_segments = segment_table(ncldv_projects)
-    ncldv_curves = build_curves(ncldv_projects)
-    return NCLDV_RUNS, ncldv_curves, ncldv_projects, ncldv_segments
-
-
-@app.cell(hide_code=True)
-def ncldv_results(
-    cell_table,
-    mo,
-    ncldv_curves,
-    ncldv_segments,
-    pl,
-    replicate_summary,
-):
-    _surveys = replicate_summary(ncldv_curves)
-    _cells = cell_table(ncldv_curves)
-    _seeds = _surveys["seed"].n_unique()
-    _spread = (_surveys.group_by("gene")
-               .agg((pl.col("best_logL").max() - pl.col("best_logL").min())
-                    .alias("range"),
-                    pl.corr("best_logL", "variations", method="spearman")
-                    .alias("rho"),
-                    pl.len().alias("n"))
-               .sort("range", descending=True))
-    _widest = _spread.row(0, named=True)
-    _unhalted = _surveys.filter(~pl.col("halted"))
-    mo.vstack([mo.md(f"""
-    **Results.** {_surveys.height} replicate surveys ({_surveys["gene"].n_unique()}
-    genes, 3 mixes, {_seeds} seeds) in {ncldv_segments.height} segments;
-    {_surveys["halted"].sum()} halted, between {_surveys["variations"].min():,}
-    and {_surveys["variations"].max():,} variations.
-    {"" if _unhalted.is_empty() else "The surveys that did not halt by their last segment are " + "; ".join(f"{_r['gene']} at share {_r['topological']:.2f}, seed {_r['seed']}" for _r in _unhalted.iter_rows(named=True)) + "."}
-    The table gives, for each gene and mix, the number of niches filled when the
-    survey stopped, as mean and standard deviation over seeds; the best
-    log-likelihood, as median, lowest and highest; and the earliest and latest
-    stop.
-
-    The genes differ from one another far more than the mixes differ within a
-    gene: niches at the stop range from {_surveys["n_filled"].min()} to
-    {_surveys["n_filled"].max()} across genes. Over all the surveys of one gene,
-    the best log-likelihood spans
-    {", ".join(f"{_r['gene']} {_r['range']:.1f}" for _r in _spread.sort("gene").iter_rows(named=True))}
-    log-likelihood units. The spread of {_widest["gene"]} is the widest, and
-    Figure 2 shows each of its surveys. Across its {_widest["n"]} surveys, a lower
-    best log-likelihood goes with a longer survey (Spearman rank correlation
-    {_widest["rho"]:.2f} between best log-likelihood and variations at the stop).
-
-    These are {_seeds} technical replicates per gene and mix. They describe the
-    spread of outcomes; they cannot show whether it is divided into distinct
-    outcomes, nor estimate an effect of the mix. Whether the surveys that end
-    lower reach qualitatively different trees, and whether that falls within the
-    expected behavior of the search, is the next question.
-    """), _cells])
-    return
-
-
-@app.cell(hide_code=True)
-def ncldv_best(mo, ncldv_curves, plot_best):
-    _fig = plot_best(ncldv_curves)
-    mo.vstack([
-        mo.md("**Figure 2.** NCLDV core genes. Best log-likelihood at the stop "
-              "of every replicate survey, against topological share, spread "
-              "sideways by seed. Filled points halted; open points reached their "
-              "last segment without a halt. Each panel has its own vertical "
-              "scale."),
-        _fig,
-    ])
-    return
-
-
-@app.cell
-def ncldv_plots(mo, ncldv_curves, plot_curves):
-    _fig, _halts, _total = plot_curves(ncldv_curves)
-    mo.vstack([
-        mo.md("**Figure 3.** NCLDV core genes, one row per gene (anchor genes "
-              "first). Niches filled, growth rate and refinement rate against "
-              "variations, one line per replicate survey, colored by topological "
-              "share. Dotted vertical lines mark where each survey halted."),
-        _fig,
-    ])
-    return
-
-
-@app.cell(hide_code=True)
-def ncldv_extent(mo, ncldv_projects, plot_extent):
-    _fig = plot_extent(ncldv_projects)
-    mo.vstack([
-        mo.md("**Figure 4.** NCLDV core genes. The explored region of every "
-              "replicate survey at its stop, on the anchor plane in Cartesian "
-              "chart coordinates: each line is the edge of one survey's filled "
-              "niches, and each open circle the niche of its best tree, "
-              "colored by topological share. The gray triangle is the anchor "
-              "triangle of the chart, which fixes the coordinates. All panels "
-              "have one scale."),
-        _fig,
-    ])
-    return
-
-
-@app.cell(hide_code=True)
-def ncldv_hypsometry(mo, ncldv_projects, plot_hypsometry):
-    _fig, _common = plot_hypsometry(ncldv_projects)
-    mo.vstack([
-        mo.md("**Figure 5.** NCLDV core genes. The absolute hypsometric curve "
-              "(Strahler 1952) of every replicate survey's archive at its stop: "
-              "the log-likelihood of an elite against the number of filled niches "
-              "whose elites reach it, colored by topological share. Every niche "
-              "covers the same area of the chart. Top row: every filled niche of "
-              "each archive. Bottom row: only the niches that every survey of the "
-              "gene fills ("
-              + ", ".join(f"{_g} {_n}" for _g, _n in _common.items())
-              + "), so that the curves of one gene compare niche for niche. Each "
-              "panel has its own scales."),
-        _fig,
-    ])
-    return
-
-
-@app.cell
-def gene_contrast(
-    last_archives,
-    ncldv_curves,
-    ncldv_genes,
-    ncldv_projects,
-    pl,
-):
-    # The quantities that might set one gene apart from the others, for every
-    # replicate survey: the gain from the best tree of the seeded archive to the
-    # best tree found; the number of distinct topologies among all elites and
-    # among the highest tenth of them; and the niches filled (the genes share one
-    # chart, so this is the explored area).
-    _top_share = 0.1
-    _widths = dict(zip(ncldv_genes["Gene"], ncldv_genes["Alignment columns"]))
-    _rows = []
-    for _r in last_archives(ncldv_projects):
-        _a = _r["archive"]
-        _ranked = sorted(_a.elites, key=lambda _k: -_a.elites[_k].logL)
-        _top = _ranked[:max(1, round(_top_share * len(_ranked)))]
-        _topology = {_k: frozenset(_a.tree_at(_k).split_lengths()) for _k in _ranked}
-        _c = ncldv_curves.filter(pl.col("gene") == _r["gene"],
-                                 pl.col("topological") == _r["topological"],
-                                 pl.col("seed") == _r["seed"])
-        _best = _c["best_logL"].max()
-        _rows.append({
-            "gene": _r["gene"], "role": _r["role"],
-            "start_logL": _c["best_logL"][0], "best_logL": _best,
-            "topologies": len(set(_topology.values())),
-            "top_topologies": len({_topology[_k] for _k in _top}),
-            "niches": _a.n_filled})
-    _per_survey = pl.DataFrame(_rows)
-
-
-    def _span(_col, _digits=0):
-        return (pl.col(_col).min().round(_digits).cast(pl.String) + " to "
-                + pl.col(_col).max().round(_digits).cast(pl.String))
-
-
-    gene_contrast = (
-        _per_survey.group_by("gene", "role")
-        .agg(pl.len().alias("Surveys"),
-             (pl.col("best_logL") - pl.col("start_logL")).median().round(1)
-             .alias("Gain from seeded best, median"),
-             pl.col("topologies").median().alias("Distinct topologies, median"),
-             _span("topologies").alias("Distinct topologies, range"),
-             pl.col("top_topologies").median()
-             .alias(f"Distinct topologies in top {_top_share:.0%}, median"),
-             _span("niches").alias("Niches, range"))
-        .with_columns(pl.col("gene").replace_strict(_widths, default=None)
-                      .alias("Alignment columns"))
-        .sort("role", "gene")
-        .rename({"gene": "Gene", "role": "Role"}))
-    gene_contrast
-    return (gene_contrast,)
-
-
-@app.cell
-def consistency(
-    Counter,
-    gene_contrast,
-    last_archives,
-    mo,
-    ncldv_curves,
-    ncldv_projects,
-    pl,
-    replicate_summary,
-):
-    # Test of the account of summit sharpness by conflict among informative sites.
-    # Conflict is measured as the consistency index over parsimony-informative
-    # sites on each gene's highest-likelihood tree among all its surveys: the sum
-    # over those sites of the minimum number of changes (observed states minus
-    # one), divided by their Fitch parsimony length on the tree.  Gaps and every
-    # ambiguity code count as missing, so a site's states are the twenty amino
-    # acids only.  A site is informative when at least two states each occur in
-    # at least two taxa.  A higher index is less conflict.
-    import dendropy
-    from dendropy.calculate import treescore
-
-    _amino = set("ACDEFGHIKLMNPQRSTVWY")
-    _core = mo.notebook_dir() / "data/ncldv_markers/core"
-
-
-    def _read_fasta(_path):
-        _seqs, _name = {}, None
-        for _line in open(_path):
-            _line = _line.strip()
-            if _line.startswith(">"):
-                _name = _line[1:].split()[0]
-                _seqs[_name] = []
-            elif _line:
-                _seqs[_name].append(_line.upper())
-        return {_n: "".join(_s) for _n, _s in _seqs.items()}
-
-
-    def _consistency_index(_newick, _seqs):
-        _masked = {_n: "".join(_c if _c in _amino else "?" for _c in _s)
-                   for _n, _s in _seqs.items()}
-        _taxa = dendropy.TaxonNamespace()
-        _chars = dendropy.ProteinCharacterMatrix.from_dict(
-            _masked, taxon_namespace=_taxa)
-        _tree = dendropy.Tree.get(data=_newick, schema="newick",
-                                  taxon_namespace=_taxa,
-                                  preserve_underscores=True)
-        if {_t.label for _t in _tree.taxon_namespace} != set(_masked):
-            raise ValueError("the tree and the alignment name different taxa")
-        _steps = []
-        treescore.parsimony_score(_tree, _chars, gaps_as_missing=True,
-                                  score_by_character_list=_steps)
-        _minimum, _length, _informative = 0, 0, 0
-        for _site, _changes in enumerate(_steps):
-            _counts = Counter(_s[_site] for _s in _masked.values()
-                              if _s[_site] != "?")
-            if sum(1 for _n in _counts.values() if _n >= 2) < 2:
-                continue
-            _informative += 1
-            _minimum += len(_counts) - 1
-            _length += _changes
-        return _minimum / _length, _informative
-
-
-    _best = {}
-    for _r in last_archives(ncldv_projects):
-        _a = _r["archive"]
-        _key = max(_a.elites, key=lambda _k: _a.elites[_k].logL)
-        if _r["gene"] not in _best or _a.elites[_key].logL > _best[_r["gene"]][0]:
-            _best[_r["gene"]] = (_a.elites[_key].logL, _a.newick_at(_key))
-    _spread = {_g: _r for _g, _r in
-               replicate_summary(ncldv_curves).group_by("gene")
-               .agg((pl.col("best_logL").max() - pl.col("best_logL").min())
-                    .alias("spread")).iter_rows()}
-    _rows = []
-    for _gene, (_logL, _newick) in _best.items():
-        _ci, _informative = _consistency_index(
-            _newick, _read_fasta(_core / f"{_gene}.faa"))
-        _rows.append({"Gene": _gene, "Consistency index": round(_ci, 3),
-                      "Informative sites": _informative,
-                      "Best log-likelihood": round(_logL, 1),
-                      "Spread of replicates' best": round(_spread[_gene], 1)})
-    consistency = (pl.DataFrame(_rows)
-                   .join(gene_contrast.select(
-                             "Gene", "Alignment columns",
-                             pl.col("Distinct topologies in top 10%, median")),
-                         on="Gene")
-                   .sort("Consistency index", descending=True))
-    consistency
-    return
-
-
-@app.cell
-def primase_summit(
-    Line2D,
-    barycentric_to_cartesian,
-    mo,
-    ncldv_projects,
-    np,
-    pl,
-    plt,
-    segment_runs,
-    share_colors,
-):
-    # Where the high region of each primase archive lies, and how it moves.  The
-    # high region of an archive is its highest tenth of niches by elite
-    # log-likelihood, and its location is the centroid of their centers in
-    # Cartesian chart coordinates.  The reference is the median location of the
-    # high regions of the nine surveys with the highest best log-likelihood, at
-    # their last segments.  Each of those nine is also measured against the median
-    # of the other eight, which gives the spread among surveys that do not lag.
-    # The segment-end archives trace each survey's distance from the reference as
-    # it ran.
-    _top_share = 0.1
-
-
-    def _high_region(_archive):
-        _ranked = sorted(_archive.elites, key=lambda _k: -_archive.elites[_k].logL)
-        _top = _ranked[:max(1, round(_top_share * len(_ranked)))]
-        _lam = np.array([_archive.niche_center(_k) for _k in _top])
-        _x, _y = barycentric_to_cartesian(_lam[:, 0], _lam[:, 1],
-                                          _archive.anchors)
-        return np.array([_x.mean(), _y.mean()]), _archive.best_logL()
-
-
-    _traces = {}
-    for _project in ncldv_projects.values():
-        _segments = segment_runs(_project)
-        _last = _segments[-1].surveys[0]
-        if _last.gene != "primase":
-            continue
-        _share = round(_last.params["p_move_spr"] + _last.params["p_move_nni"], 3)
-        _traces[(_share, _last.seed)] = [
-            (int(_run.surveys[0].snapshot.variations),
-             *_high_region(_run.surveys[0].archive)) for _run in _segments]
-    _order = sorted(_traces, key=lambda _k: _traces[_k][-1][2])
-    _lower, _upper = _order[:6], _order[6:]
-    _final = {_k: _traces[_k][-1][1] for _k in _traces}
-    _reference = np.median([_final[_k] for _k in _upper], axis=0)
-    _spread = {_k: float(np.linalg.norm(
-                   _final[_k] - np.median([_final[_u] for _u in _upper
-                                           if _u != _k], axis=0)))
-               for _k in _upper}
-    _triangle_side = float(np.linalg.norm(
-        next(iter(ncldv_projects.values())).runs[0].surveys[0].archive.anchors.P2
-        - next(iter(ncldv_projects.values())).runs[0].surveys[0].archive.anchors.P1))
-
-    primase_summit = pl.DataFrame([
-        {"Topological share": _k[0], "Seed": _k[1],
-         "Compared as": "lowest six" if _k in _lower else "other nine",
-         "Best log-likelihood": round(_traces[_k][-1][2], 1),
-         "Distance from reference": round(float(
-             np.linalg.norm(_final[_k] - _reference)), 4),
-         "Distance from the other eight": (round(_spread[_k], 4)
-                                           if _k in _spread else None)}
-        for _k in _order[::-1]])
-
-    _color = share_colors({_k[0] for _k in _traces})
-    _fig, (_ax_d, _ax_l) = plt.subplots(1, 2, figsize=(12, 4.2))
-    for _k, _trace in _traces.items():
-        _v = np.array([_t[0] for _t in _trace])
-        _d = np.array([np.linalg.norm(_t[1] - _reference) for _t in _trace])
-        _l = np.array([_t[2] for _t in _trace])
-        _style = dict(color=_color[_k[0]], lw=1.6 if _k in _lower else 0.8,
-                      ls="-" if _k in _lower else (0, (3, 2)), marker="o", ms=3)
-        _ax_d.plot(_v, _d, **_style)
-        _ax_l.plot(_v, _l, **_style)
-    _ax_d.axhline(max(_spread.values()), color="0.5", lw=0.8)
-    for _ax in (_ax_d, _ax_l):
-        _ax.set_xscale("log")
-        _ax.set_xlabel("variations at the end of the segment")
-        for _side in ("top", "right"):
-            _ax.spines[_side].set_visible(False)
-    _ax_d.set_ylabel("distance of high region from reference")
-    _ax_l.set_ylabel("best log-likelihood")
-    _ax_l.set_ylim(bottom=float(np.percentile(
-        [_t[2] for _tr in _traces.values() for _t in _tr], 25)))
-    _handles = [Line2D([], [], color=_color[_s], lw=1.2,
-                       label=f"{_s:.0%} topological") for _s in sorted(_color)]
-    _handles += [Line2D([], [], color="0.3", lw=1.6, label="lowest six"),
-                 Line2D([], [], color="0.3", lw=0.8, ls=(0, (3, 2)),
-                        label="other nine"),
-                 Line2D([], [], color="0.5", lw=0.8,
-                        label="largest distance among the other nine")]
-    _fig.legend(handles=_handles, loc="lower center", ncol=3, frameon=False,
-                fontsize=8)
-    _fig.tight_layout(rect=(0, 0.12, 1, 1))
-    mo.vstack([
-        mo.md(f"""
-    **Figure 6.** primase. Left: the distance, in chart coordinates, of each
-    survey's high region (its highest {_top_share:.0%} of niches) from the median
-    high region of the nine surveys with the highest best log-likelihood, at the
-    end of each segment. Right: the best log-likelihood at the end of each
-    segment, from the lower quartile of all values upward. Solid lines are the six
-    surveys with the lowest best log-likelihood. The gray line is the largest
-    distance of any of the other nine from the median of the remaining eight. The
-    anchor triangle's first side is {_triangle_side:.3f} chart units long.
-    """),
-        _fig,
-        primase_summit,
-    ])
-    return
-
-
-@app.cell
-def primase_founders(mo, ncldv_projects, pl, segment_runs):
-    # Test of the founder-lineage account of the lower primase outcomes.  A split
-    # is distinctive for a survey when it is in a majority of that survey's elites
-    # at its last segment and in a minority of the elites of every survey it is
-    # compared against.  The six primase surveys with the lowest best
-    # log-likelihood are compared against the other nine; each of those nine, as a
-    # control, against the other eight.  For a survey with a distinctive split, the
-    # segment-end archives give the first segment at whose end such a split held a
-    # majority of the survey's elites.
-    from collections import Counter
-
-
-    def _segments_of(_project):
-        return segment_runs(_project)
-
-
-    def _split_shares(_archive):
-        _counts = Counter()
-        for _key in _archive.elites:
-            _counts.update(_archive.tree_at(_key).split_lengths().keys())
-        return {_s: _n / _archive.n_filled for _s, _n in _counts.items()}
-
-
-    _primase = {}
-    for _project in ncldv_projects.values():
-        _segments = _segments_of(_project)
-        _last = _segments[-1].surveys[0]
-        if _last.gene == "primase":
-            _share = round(_last.params["p_move_spr"] + _last.params["p_move_nni"], 3)
-            _primase[(_share, _last.seed)] = _segments
-    _final = {_k: _split_shares(_v[-1].surveys[0].archive)
-              for _k, _v in _primase.items()}
-    _best = {_k: _v[-1].surveys[0].archive.best_logL()
-             for _k, _v in _primase.items()}
-    _order = sorted(_primase, key=lambda _k: _best[_k])
-    _lower, _upper = _order[:6], _order[6:]
-
-    _rows = []
-    for _k in _order:
-        _against = _upper if _k in _lower else [_u for _u in _upper if _u != _k]
-        _splits = [_s for _s, _f in _final[_k].items()
-                   if _f > 0.5 and all(_final[_u].get(_s, 0.0) < 0.5
-                                       for _u in _against)]
-        _first, _at, _share4 = None, None, None
-        for _n, _run in enumerate(_primase[_k], 1):
-            if not _splits:
-                break
-            _shares = _split_shares(_run.surveys[0].archive)
-            _top = max(_shares.get(_s, 0.0) for _s in _splits)
-            if _n == 4:
-                _share4 = round(_top, 3)
-            if _first is None and _top > 0.5:
-                _first = _n
-                _at = int(_run.surveys[0].snapshot.variations)
-        _rows.append({
-            "Topological share": _k[0], "Seed": _k[1],
-            "Best log-likelihood": round(_best[_k], 1),
-            "Compared as": "lowest six" if _k in _lower else "other nine",
-            "Distinctive splits": len(_splits),
-            "First segment with a majority": _first,
-            "Variations at that segment end": _at,
-            "Largest share at end of segment 4": _share4})
-    primase_founders = pl.DataFrame(_rows)
-    _low = primase_founders.filter(pl.col("Compared as") == "lowest six")
-    _high = primase_founders.filter(pl.col("Compared as") == "other nine")
-    mo.vstack([
-        mo.md(f"""
-    Of the six lowest primase surveys, {(_low["Distinctive splits"] > 0).sum()}
-    carry a distinctive split, and
-    {(_low["First segment with a majority"] <= 4).sum()} had one in a majority of
-    their elites by the end of segment 4. Of the other nine, compared among
-    themselves, {(_high["Distinctive splits"] > 0).sum()} carry a distinctive split.
-    """),
-        primase_founders,
-    ])
-    return (Counter,)
-
-
-@app.cell(hide_code=True)
-def _(mo):
-    mo.md(r"""
-    ## Appendix
-
-    The run directories each analysis reads, with the commit of the code that
-    made them; every segment of every replicate survey; and the functions this
-    notebook uses.
-    """)
     return
 
 
@@ -908,8 +606,9 @@ def appendix_runs(
 
 
 @app.cell
-def analysis_functions():
+def analysis_functions(mo):
     import re
+    import warnings
 
     import matplotlib.pyplot as plt
     import numpy as np
@@ -1375,8 +1074,9 @@ def analysis_functions():
     def plot_curves(curves, *, tick_step=None):
         """Niches filled and what the halt rule read, one row per gene.
 
-        Under the QD-score rule the second panel is the growth exponent of the
-        QD-score, with a horizontal line at ``qd_tau``.  Under the rate rule the
+        Under the QD-score rule the second panel is beta, the growth exponent of
+        the QD-score, labeled with its symbol alone, with a horizontal line at
+        ``qd_tau``.  Under the rate rule the
         second and third panels are the growth rate and the refinement rate.
         Surveys that ran under different rules are refused.
 
@@ -1436,7 +1136,7 @@ def analysis_functions():
                     _ax.axvline(_x[-1], color=_color[_share], lw=0.9, alpha=0.8,
                                 ls=_halt_style if _halted else _end_style)
             _niches.set_title(f"{_gene} ({_role})", loc="left", fontsize=10)
-            _labels = (["niches filled", "growth exponent of the QD-score"] if _qd
+            _labels = (["niches filled", r"$\beta$"] if _qd
                        else ["niches filled", "growth rate", "refinement rate"])
             for _ax, _label in zip((_niches, *_panels), _labels):
                 _ax.set_ylabel(_label, fontsize=9)
@@ -1470,25 +1170,39 @@ def analysis_functions():
         _fig.tight_layout()
         return _fig, _halts, _total
 
+    def warnings_panel(caught, note):
+        """Caught warnings, each distinct message once, in a closed accordion.
+
+        ``caught`` is the list that ``warnings.catch_warnings(record=True)`` fills.
+        Each distinct message is listed once, with the number of times it was
+        raised, as wrapped text rather than as console output, and ``note`` says
+        what the warnings are.  Nothing is shown when nothing was caught.
+        """
+        if not caught:
+            return mo.md("")
+        counts = {}
+        for _w in caught:
+            _key = f"{_w.category.__name__}: {_w.message}"
+            counts[_key] = counts.get(_key, 0) + 1
+        _items = "\n".join(
+            "- " + _msg.replace("_", r"\_") + (f" (raised {_n} times)" if _n > 1 else "")
+            for _msg, _n in counts.items())
+        return mo.accordion({f"Warnings ({len(caught)})": mo.md(note + "\n\n" + _items)})
+
 
     return (
-        Line2D,
         alignment_width,
-        barycentric_to_cartesian,
         build_curves,
         cell_table,
         continuation_run,
         continuation_runs,
         halt_params,
-        last_archives,
         mix_table,
-        np,
         pl,
         plot_best,
         plot_curves,
         plot_extent,
         plot_hypsometry,
-        plt,
         read_surveys,
         replay_record,
         replicate_summary,
@@ -1496,7 +1210,8 @@ def analysis_functions():
         run_commits,
         segment_runs,
         segment_table,
-        share_colors,
+        warnings,
+        warnings_panel,
     )
 
 
