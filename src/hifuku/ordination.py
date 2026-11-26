@@ -59,6 +59,40 @@ class ScalingReport:
     residual: float
 
 
+def _on_common_taxa(trees):
+    """The trees, each read on the taxa that all of them hold.
+
+    A tree that already holds exactly those taxa is returned as it is.
+
+    Raises
+    ------
+    ValueError
+        Fewer than ``METRIC_MIN_SHARED_TAXA`` taxa are common to every tree.
+    """
+    import warnings
+
+    from hifuku.constants import METRIC_MIN_SHARED_TAXA
+
+    if not trees:
+        return trees
+    sets = [frozenset(t.leaf_labels) for t in trees]
+    common = frozenset.intersection(*sets)
+    if all(s == common for s in sets):
+        return trees
+    if len(common) < METRIC_MIN_SHARED_TAXA:
+        raise ValueError(
+            f"the trees hold {len(common)} taxa in common, below the "
+            f"{METRIC_MIN_SHARED_TAXA} a distance needs, so they cannot be "
+            "given coordinates in one space")
+    left_out = len(frozenset.union(*sets) - common)
+    warnings.warn(
+        f"the trees hold different taxa; the coordinates read every tree on "
+        f"the {len(common)} taxa all of them hold, and leave out {left_out} "
+        f"taxa that only some of them hold", UserWarning, stacklevel=3)
+    keep = sorted(common)
+    return [t if s == common else t.restrict(keep) for t, s in zip(trees, sets)]
+
+
 def split_coordinates(trees, metric) -> np.ndarray:
     """Write each tree as a point whose ordinary distance is the tree distance.
 
@@ -92,10 +126,20 @@ def split_coordinates(trees, metric) -> np.ndarray:
     indicator of zero, which is what makes the branch score of two trees with
     different split sets come out right.
 
+    A split key covers the whole taxon set of the tree that holds it, so trees
+    on different taxon sets key one bipartition differently and cannot be
+    compared split for split.  The trees are therefore read on the taxa that
+    every one of them holds.  On those taxa the cloud is one taxon set, so the
+    coordinates are exact there, and for two trees the distance is the one the
+    metric gives.  With more than two taxon sets the common taxa can be fewer
+    than a given pair shares, so a pair's distance here can differ from the
+    metric's distance for that pair alone.
+
     Parameters
     ----------
     trees : sequence of HifukuTree
-        Trees on one namespace, each with ``global_leaf_indices`` set.
+        Trees on one namespace, each with ``global_leaf_indices`` set.  They
+        may hold different taxa.
     metric : BranchScoreMetric
         The metric whose weight ``w`` scales the two blocks.
         Use :attr:`hifuku.survey_io.Survey.metric` to score a survey under the
@@ -113,7 +157,20 @@ def split_coordinates(trees, metric) -> np.ndarray:
     The array is dense in the splits, so its width grows with the diversity of
     the cloud rather than with the number of trees.  A cloud whose trees share
     most of their splits stays narrow.
+
+    Raises
+    ------
+    ValueError
+        The trees hold fewer than ``METRIC_MIN_SHARED_TAXA`` taxa in common,
+        too few for a distance to be defined.
+
+    Warns
+    -----
+    UserWarning
+        The trees hold different taxa, and the warning states how many taxa
+        the coordinates leave out.
     """
+    trees = _on_common_taxa(list(trees))
     maps = [t.split_lengths() for t in trees]
     union = sorted({key for m in maps for key in m})
     index = {key: col for col, key in enumerate(union)}
