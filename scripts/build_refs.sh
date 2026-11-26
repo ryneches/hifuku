@@ -109,6 +109,10 @@ KEYS=(
   colwell1994extrapolation
   soberon1993accumulation
   chatzilygeroudis2021qd
+  whidden2015treespace
+  huang2016treescaper
+  amenta2002visualizing
+  anscombe1973graphs
 )
 
 declare -A DOI=(
@@ -191,6 +195,10 @@ declare -A DOI=(
   [colwell1994extrapolation]="10.1098/rstb.1994.0091"
   [soberon1993accumulation]="10.1046/j.1523-1739.1993.07030480.x"
   [chatzilygeroudis2021qd]="10.1007/978-3-030-66515-9_4"
+  [whidden2015treespace]="10.1093/sysbio/syv006"
+  [huang2016treescaper]="10.1093/molbev/msw196"
+  [amenta2002visualizing]="10.1109/INFVIS.2002.1173150"
+  [anscombe1973graphs]="10.2307/2682899"
 )
 
 TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
@@ -332,6 +340,14 @@ cat >> "$OUT" <<'EOF'
   volume={9},
   number={11},
   year={2008}
+}
+
+@book{tukey1977exploratory,
+  title={Exploratory data analysis},
+  author={Tukey, John Wilder and others},
+  volume={2},
+  year={1977},
+  publisher={Addison-wesley, Reading, MA}
 }
 EOF
 

@@ -121,6 +121,8 @@ nav:
     - Ordination and Projection Quality:
       - Tree Space Visualization (Hillis et al. 2005): theory/literature/hillis2005treespace.md
       - treespace (Jombart et al. 2017): theory/literature/jombart2017treespace.md
+      - TreeScaper (Huang et al. 2016): theory/literature/huang2016treescaper.md
+      - MCMC Exploration of Tree Space (Whidden & Matsen 2015): theory/literature/whidden2015treespace.md
       - Principal Coordinates (Gower 1966): theory/literature/gower1966pcoa.md
       - SMACOF (de Leeuw & Mair 2009): theory/literature/deleeuw2009smacof.md
       - t-SNE (van der Maaten & Hinton 2008): theory/literature/van2008visualizing.md

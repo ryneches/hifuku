@@ -67,12 +67,29 @@ show, and their cautions are the problems Hifuku is built to confront.
 - **RF is coarse.** Two trees can differ by the placement of a single taxon yet
   reach the maximum RF distance.
 
+## Where the trees come from
+
+The method draws trees that other programs produced, and generates none of its
+own. Every set in the paper's examples comes from a standard analysis of
+simulated data. Sequences are simulated with Seq-Gen on the 44-taxon mammalian
+tree of Murphy et al. The bootstrap set is 1000 nonparametric replicates
+analyzed in PAUP\* 4.0b10, with nearest-neighbor-interchange swapping from a
+stepwise-addition starting tree. The Bayesian sets are every thousandth tree
+of MrBayes 3.04b runs, and the comparison of genes uses MrBayes analyses of
+five simulated genes and of their concatenation. The picture can therefore
+show only the trees those programs visited. The authors draw the consequence
+for confidence regions: the MDS space "is defined by a limited sample of trees
+(rather than the universe of possible trees). So the 'confidence limits' would
+be dependent on the sample used to define the space."
+
 ## What Hifuku takes and changes
 
 Hifuku keeps the central idea, that a map of tree space is more honest than a
-summary statistic, and answers the three cautions directly. It
+summary statistic, and answers the three cautions directly. It computes the
+trees it draws: a quality-diversity search
 [illuminates the likelihood landscape](../index.md#1-illumination-not-optimization),
-keeping the best tree in each region rather than plotting a fixed sample. It fixes
+keeping the best tree in each region rather than plotting a sample that another
+program produced. It fixes
 a shared [three-anchor chart](../index.md#6-the-three-anchor-2d-chart), so many
 genes land in one common frame and the space does not redefine each time a tree is
 added. Its [metric](../index.md#5-the-tree-metric) combines the branch score

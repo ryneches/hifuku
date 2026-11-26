@@ -61,6 +61,17 @@ computed exactly at every tree the survey visits. The same discussion points to
 t-SNE as a promising nonlinear projection for tree sets, which is the method
 Hifuku uses to stitch its per-gene charts into one frame.
 
+## Where the trees come from
+
+treespace generates no trees. Its input is, in the words of its Figure 1, "a set
+of rooted, labelled trees describing the same taxa", produced by whatever
+inference the user ran. The worked example uses 17 dengue virus sequences and
+three kinds of trees obtained elsewhere: a neighbor-joining tree and a
+maximum-likelihood tree from phangorn, each with 100 bootstrap trees, and 200
+trees sampled at random from the posterior of a BEAST v1.8 run. The clusters
+the package finds are clusters of those trees, so its picture shows only the
+regions of tree space that the chosen methods visited.
+
 ## What Hifuku takes and changes
 
 Hifuku shares treespace's stance, that incongruence is the object of study and a
