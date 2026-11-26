@@ -13,8 +13,11 @@ always applies both conditions.
 
 When a budget ends before the halt, `budget_message` gives the text of the
 warning. It calls `fit_models` and `variations_to_tau` for the three
-accumulation functions in `MODELS`. The [halt page](../theory/halt.md) gives
-the theory of the rule.
+accumulation functions in `MODELS`.
+[Section 6 of the theory overview](../theory/index.md#6-when-to-stop-a-survey)
+gives the theory of the rule, and
+[Stopping a Survey: Settings and Trade-offs](../theory/halt.md) gives the
+guidance for using it.
 
 The constants of the rule are in `hifuku.constants`: `HALT_QD_TAU`, the
 default of `qd_tau`; `HALT_QD_GUARD_DOUBLINGS`, the guard; and

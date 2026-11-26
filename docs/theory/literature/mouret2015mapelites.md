@@ -116,5 +116,5 @@ rate rule, which halts when the rates of new niches and of elite improvement bot
 fall below thresholds. The default halt is on the growth of the archive's
 QD-score, a later measure of Pugh et al. (2016) related to the paper's global
 reliability (see the theory overview,
-[Section 2](../index.md#2-the-elite-archive-survey), and
-[the halt page](../halt.md)).
+[Section 5](../index.md#5-the-survey) and
+[Section 6.1](../index.md#61-the-qd-score-of-a-survey)).

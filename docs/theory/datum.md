@@ -5,8 +5,8 @@ study that compares genes must read each gene's map at one common level, and
 it must know that each map is complete at that level. This page gives the
 scale on which Hifuku compares the elites of an archive, the test for whether
 an archive is complete at a level, and the range of levels that a study's
-archives allow. The halt rule decides when a survey stops (see
-[the QD-score halt](halt.md)). The functions on this page report what the
+archives allow. The halt rule decides when a survey stops (see the theory
+overview, [Section 6](index.md#6-when-to-stop-a-survey)). The functions on this page report what the
 archive holds when it stops, and leave the choice of a level to the user.
 
 ## 1. The common scale
@@ -120,6 +120,6 @@ The choice of a datum, and of further survey effort, belongs to the user.
     - [:material-lock: DOI](https://doi.org/10.1007/BF02100115)
     - Shimodaira, H., & Hasegawa, M. (1999). Multiple comparisons of log-likelihoods with applications to phylogenetic inference. *Molecular Biology and Evolution*, **16**(8), 1114-1116. The selection of the best tree from the same data.
     - [:material-lock-open-variant: DOI](https://doi.org/10.1093/oxfordjournals.molbev.a026201)
-    - [:material-note-text-outline: Kishino & Hasegawa 1989](literature/kishino1989logl.md) · [:material-note-text-outline: Shimodaira & Hasegawa 1999](literature/shimodaira1999logl.md) · [:material-note-text-outline: The QD-score halt](halt.md)
+    - [:material-note-text-outline: Kishino & Hasegawa 1989](literature/kishino1989logl.md) · [:material-note-text-outline: Shimodaira & Hasegawa 1999](literature/shimodaira1999logl.md) · [:material-note-text-outline: Stopping a survey](halt.md)
     - The pattern-weighted form of equation 12 is verified in `docs/theory/algebra/kishino1989logl-pattern-weighted-se.py`.
     - [:material-code-tags: `kh_scale`][hifuku.analysis.kh_scale] · [:material-code-tags: `shoreline`][hifuku.analysis.shoreline] · [:material-code-tags: `datum_range`][hifuku.analysis.datum_range] · [:material-code-tags: `halt_status`][hifuku.analysis.halt_status]

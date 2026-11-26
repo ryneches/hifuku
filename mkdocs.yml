@@ -70,7 +70,7 @@ nav:
     - Survey Analysis: api/analysis.md
   - Theory:
     - theory/index.md
-    - The QD-score Halt: theory/halt.md
+    - "Stopping a Survey: Settings and Trade-offs": theory/halt.md
     - Datums and Shorelines: theory/datum.md
     - Phylogenetic Foundations:
       - Felsenstein 1981: theory/literature/felsenstein1981.md

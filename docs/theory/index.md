@@ -620,9 +620,10 @@ maximum number of iterations)", and give no rule that detects when a run has
 finished. Hifuku adds such a rule. It stops a survey when more effort would add
 little to the archive, which saves computation and leaves the user one choice:
 how settled an archive should be. The rule is an optimization that the user
-can turn off. This section gives its theory, and the
-[halt page](halt.md) gives the guidance for using it: the performance to expect
-on real data and the trade-offs among effort, performance and quality.
+can turn off. This section gives its theory, and
+[Stopping a Survey: Settings and Trade-offs](halt.md) gives the guidance for
+using it: the performance to expect on real data and the trade-offs among
+effort, performance and quality.
 
 ### 6.1 The QD-score of a survey
 
@@ -657,7 +658,7 @@ $j$, so every term of the sum is zero or more. Two checkpoints are always
 compared with one offset, the offset of the later one. The whole archive
 counts, including elites that are now below the gate.
 
-### 6.2 The growth exponent
+### 6.2 The growth exponent of the QD-score
 
 Let a checkpoint be at $v$ variations. Its **half checkpoint** $h$ is the
 strictly earlier checkpoint whose variation count $v_h$ is nearest $v/2$. The
@@ -692,11 +693,12 @@ same meaning for every gene, cell size and gate margin.
     share of topological moves. $Q$ bends over on logarithmic axes as the
     archive settles, and $\beta$ falls with it. Open diamonds mark where
     $\tau = 0.25$ halts each survey, and circles where $\tau = 0.1$ halts it.
-    The [halt page](halt.md#4-the-rule) shows the same figure for four genes.
+    The [page on stopping a survey](halt.md#2-the-qd-score-rule-on-surveys-of-ncldv-genes)
+    shows the same figure for four genes.
 
     [:material-file-pdf-box: PDF](figures/halt-qd-growth-one-gene.pdf) · [:material-notebook-outline: `notebooks/halt_rule.py`](https://github.com/ryneches/hifuku/blob/main/notebooks/halt_rule.py)
 
-### 6.3 A rate, not a predicted end point
+### 6.3 Why the stopping rule tests a growth rate instead of a predicted total
 
 A halt rule can test a rate, or it can predict the end point of the curve and
 stop when the survey is near it. Hifuku tests a rate, for three reasons from
@@ -720,7 +722,7 @@ doubling of effort. It does not estimate a plateau, and the rule does not need
 a plateau to exist. The logarithmic accumulation function has no asymptote,
 but its growth exponent still falls to zero (Section 6.5).
 
-### 6.4 The rule and the guard
+### 6.4 The QD-score stopping rule and its guard
 
 At a checkpoint at $v$ variations, with the offset $m(v)$ of that checkpoint,
 the survey halts when all three conditions hold:
@@ -767,7 +769,7 @@ minimal time on test" so that their rule cannot stop before its asymptotic
 form holds. The guard of the QD-score rule is a minimum run of the same kind.
 It is stated in doublings of effort, so it has no unit.
 
-### 6.5 Projections when the budget ends first
+### 6.5 Projected cost of a survey that has not stopped
 
 A survey whose budget ends before the rule halts stops without a halt, and
 reports $\beta$ at its last checkpoint with three projections of the total
@@ -809,7 +811,7 @@ $1/v$, and the logarithmic function has no asymptote. The projections answer
 one question: whether the task is feasible at these parameters. They are not
 results of the survey.
 
-### 6.6 The rate rule
+### 6.6 The rate rule, an alternative stopping rule
 
 The rate rule is the alternative to the QD-score rule. It tests two
 trailing-window rates:

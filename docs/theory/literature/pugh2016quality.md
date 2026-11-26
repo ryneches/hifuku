@@ -98,7 +98,8 @@ native summary of a survey's archive. With log-likelihood as fitness, Hifuku
 measures each elite above the lowest elite the survey has held, $m$, so an
 empty niche and the lowest elite both contribute zero, which meets the paper's
 convention for empty bins, and the score is $Q = S - N m$, the sum of
-$l_i - m$ over the filled niches (see [the halt page](../halt.md)). By the slab
+$l_i - m$ over the filled niches (see the theory overview,
+[Section 6.1](../index.md#61-the-qd-score-of-a-survey)). By the slab
 construction of Strahler (1952), that sum is the area under the archive's
 hypsometric curve above $m$. The paper's statement that all parts of the behavior
 space are equally important supports an unweighted sum over niches. Its

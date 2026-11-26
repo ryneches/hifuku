@@ -126,7 +126,8 @@ in four ways.
   to a threshold; the optional rate rule fires when the windowed coverage and
   precision rates fall below fixed thresholds. In the terms of this paper, both
   are marginal-rate stopping rules, with the threshold in place of the cost
-  ratio \( f'/c \) (see [the halt page](../halt.md)).
+  ratio \( f'/c \) (see the theory overview,
+  [Section 6](../index.md#6-when-to-stop-a-survey)).
 - **The guard appears a third time.** Every stopping rule in this literature
   needs a minimum run before it may stop. Hifuku's halt judges no checkpoint
   before four times the variations of the first, two doublings of effort.
