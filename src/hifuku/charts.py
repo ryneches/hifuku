@@ -483,9 +483,10 @@ class ChartTable:
         """Choose a covering set of charts, then add while it pays.
 
         The policy has two stages.  Cover every anchor, so that each one can
-        host a chart, taking the triangle that lowers the reconstruction error
-        most at each step.  Then keep adding triangles while each removes more
-        than ``tol`` of the error.
+        host a chart: at each step, take the triangle that covers the most
+        anchors not yet covered, and among those the one with the lowest
+        reconstruction error.  Then keep adding the triangle that lowers the
+        error most, while each removes more than ``tol`` of the error.
 
         This is one policy over an inspectable table.  A caller who wants
         another may filter :attr:`Q`, read a :attr:`fit` row, or pass a chosen

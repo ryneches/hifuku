@@ -1,6 +1,6 @@
 import marimo
 
-__generated_with = "0.23.15"
+__generated_with = "0.25.2"
 app = marimo.App(width="medium")
 
 
@@ -15,8 +15,8 @@ def _(mo):
     example of how that handful is chosen, using `hifuku.charts` directly so each
     step is visible.
 
-    `hifuku charts` and `hifuku run` do the same thing from the command line and
-    write a plan file.  The value of doing it here is the intermediate table: every
+    `hifuku charts` does the same thing from the command line and writes the
+    chosen charts to a framework file and the genes on each to a batch file.  The value of doing it here is the intermediate table: every
     candidate triple, scored, before a policy reduces it to a set.
 
     The choice answers two questions in order.  Which charts, taken together, keep
@@ -38,7 +38,7 @@ def imports():
 
     from hifuku.alignment import load_alignment
     from hifuku.charts import ChartTable, assign_genes, chart_table
-    from hifuku.metric import CBSMetric
+    from hifuku.metric import BranchScoreMetric
     from hifuku.nj import nj_tree
     from hifuku.params import SelectionParams
     from hifuku.taxa import TaxonTable
@@ -54,21 +54,17 @@ def imports():
             except Exception:
                 pass
     plt.rcParams["font.family"] = "Lato"
-
     return (
-        CBSMetric,
-        ChartTable,
+        BranchScoreMetric,
         Path,
         SelectionParams,
         TaxonTable,
         assign_genes,
         chart_table,
-        itertools,
         load_alignment,
         mo,
         nj_tree,
         np,
-        plt,
     )
 
 
@@ -91,10 +87,12 @@ def _(mo):
 
 
 @app.cell
-def prepare_pool(Path, TaxonTable, CBSMetric, load_alignment, mo, nj_tree):
+def prepare_pool(BranchScoreMetric, TaxonTable, load_alignment, mo, nj_tree):
     # Restrict every alignment to the taxa all of them share, so the pool lives on
     # one leaf set and its pairwise distances are defined.
-    nc_dir = Path("notebooks/data/ncldv_markers")
+    # Relative to this notebook, so the cell reads the same files whatever the
+    # working directory of the kernel.
+    nc_dir = mo.notebook_dir() / "data" / "ncldv_markers"
     nc_markers = sorted(p.stem for p in nc_dir.glob("*.faa"))
 
     def _read_faa(path):
@@ -119,19 +117,21 @@ def prepare_pool(Path, TaxonTable, CBSMetric, load_alignment, mo, nj_tree):
     nc_alns = {m: load_alignment(str(nc_core / f"{m}.faa"), nc_tt) for m in nc_markers}
     nc_trees = [nj_tree(nc_alns[m], nc_tt) for m in nc_markers]
 
-    # The metric is normalized against the pool, so distances between any two of
-    # these trees are on one scale whichever chart they are read on.
-    nc_metric = CBSMetric.for_anchors(nc_trees, w=0.5)
+    # The metric compares each pair of trees on the taxa the two share, and both
+    # of its terms lie in [0, 1] for any pair, so distances are on one scale
+    # whichever chart they are read on.
+    nc_metric = BranchScoreMetric(w=0.5)
 
     mo.md(
         "%d marker genes over %d shared taxa, one neighbor-joining tree each."
         % (len(nc_markers), len(nc_common)) + chr(10) + chr(10)
-        + "The metric is normalized against the whole pool (w=%g, C_ref=%.3f, "
-        "R_ref=%.3f) rather than against any one triple, which is what lets the "
-        "charts be compared with each other and later stitched into one frame."
-        % (nc_metric.w, nc_metric.c_ref, nc_metric.r_ref)
+        + "The tree metric (w=%g) compares each pair of trees on the taxa the two "
+        "share, and both of its terms lie between 0 and 1 for any pair, so the "
+        "distances of every candidate chart are on one scale.  That is what lets "
+        "the charts be compared with each other and later drawn in one frame."
+        % nc_metric.w
     )
-    return nc_alns, nc_core, nc_markers, nc_metric, nc_trees
+    return nc_core, nc_markers, nc_metric, nc_trees
 
 
 @app.cell
@@ -149,19 +149,33 @@ def _(mo):
     with `NaN` there admits no planar triangle at all, because its three distances
     violate the triangle inequality.
 
-    The next cell builds the table and reports how much of it survives the two
-    thresholds a survey enforces.
+    The next cell builds the table and reports how much of it survives two
+    floors.  The overlap floor is the one a survey enforces.  The quality floor is
+    set higher than the survey's: a survey accepts a chart of quality 0.05, and
+    this study keeps only charts of quality 0.5 or more, for the reason the next
+    cell states.
     """)
     return
 
 
 @app.cell
-def build_table(SelectionParams, chart_table, mo, nc_markers, nc_metric, nc_trees, np):
+def build_table(
+    SelectionParams,
+    chart_table,
+    mo,
+    nc_markers,
+    nc_metric,
+    nc_trees,
+    np,
+):
     nc_table = chart_table(nc_trees, nc_markers, nc_metric)
 
-    # The same thresholds AnchorTriangle.from_anchors applies, so a triple that
-    # passes here is one the survey will accept.
-    nc_sel = SelectionParams()
+    # The library's quality floor, 0.05, is the floor at which a survey accepts a
+    # chart at all.  This study asks more of the charts it prefers: at 0.05 the
+    # selection puts capsid-polinto on a chart of quality 0.24, where it fits
+    # three times worse than any other gene, and a floor of 0.5 removes that
+    # chart at almost no cost in reconstruction error.
+    nc_sel = SelectionParams(q_min=0.5)
     _planar = np.isfinite(nc_table.Q)
     _quality = _planar & (nc_table.Q >= nc_sel.q_min)
     _overlap = np.array([
@@ -176,10 +190,12 @@ def build_table(SelectionParams, chart_table, mo, nc_markers, nc_metric, nc_tree
         + "| quality Q at least %.2f | %d |" % (nc_sel.q_min, int(_quality.sum())) + chr(10)
         + "| every pair overlapping at least %.2f | %d |" % (nc_sel.b_frac_min, int(_overlap.sum())) + chr(10)
         + "| usable | %d |" % nc_usable.size + chr(10) + chr(10)
-        + "Quality runs from %.3f to %.3f over the usable triples.  The floor "
-        "removes the near-collinear triangles, where the second chart axis carries "
+        + "Quality runs from %.3f to %.3f over all %d planar triples, and from "
+        "%.3f over the usable ones.  The floor removes %d triples whose triangles "
+        "are too far from equilateral: on such a chart the second axis carries "
         "too little information to place a tree on."
-        % (nc_table.Q[nc_usable].min(), nc_table.Q[nc_usable].max())
+        % (nc_table.Q[_planar].min(), nc_table.Q[_planar].max(), int(_planar.sum()),
+           nc_table.Q[nc_usable].min(), int(_planar.sum()) - nc_usable.size)
     )
     return nc_sel, nc_table, nc_usable
 
@@ -207,7 +223,7 @@ def _(mo):
 
 
 @app.cell
-def gene_misfit(mo, nc_markers, nc_table, nc_usable, np):
+def gene_misfit(mo, nc_table, nc_usable, np):
     _lab = {l: i for i, l in enumerate(nc_table.labels)}
     _rows = []
     for _gi, _g in enumerate(nc_table.genes):
@@ -240,9 +256,10 @@ def _(mo):
     ## Choosing a set
 
     A single chart cannot carry ten genes, and every extra chart costs a survey.
-    `ChartTable.select` covers every anchor first, taking at each step the triangle
-    that lowers the reconstruction error most, then keeps adding while each further
-    chart earns its place.
+    `ChartTable.select` covers every anchor first.  At each step it takes the
+    triangle that covers the most anchors not yet covered, and among those the one
+    with the lowest reconstruction error.  It then keeps adding the triangle that
+    lowers the error most, while each further chart earns its place.
 
     `reconstruction_error` is what it minimizes: re-embed the anchors using only
     the distances the chosen charts contain, and measure how far the result falls
@@ -289,29 +306,33 @@ def _(mo):
     ## Assigning the genes
 
     `assign_genes` puts each gene on the chart, among those chosen, that it fits
-    best, and returns the `ChartSpec` list a `SurveyPlan` takes.  A chart no gene
-    chose is left out, so the plan holds no chart with nothing to survey.
+    best.  It returns the anchors of each chart, which a framework holds, and the
+    genes on each chart, which a batch holds.  A chart no gene chose is left out,
+    so no chart is built with nothing to survey.
 
-    This is the object the survey runs on.
+    This assignment is what the survey runs on.
     """)
     return
 
 
 @app.cell
 def assign(assign_genes, mo, nc_chosen, nc_table):
-    nc_specs = assign_genes(nc_table, nc_chosen)
+    # Each chosen chart that some gene sits flattest on, with its genes.  A chart
+    # that no gene chose is left out.
+    _anchors, _genes = assign_genes(nc_table, nc_chosen)
+    nc_charts = list(zip(_anchors, _genes))
 
-    _rows = ["| %s | %s | %d |" % ("+".join(_s.anchors), ", ".join(_s.genes), len(_s.genes))
-             for _s in nc_specs]
+    _rows = ["| %s | %s | %d |" % ("+".join(_a), ", ".join(_g), len(_g))
+             for _a, _g in nc_charts]
     mo.md(
         "| chart | genes | count |" + chr(10) + "|---|---|---|" + chr(10)
         + chr(10).join(_rows) + chr(10) + chr(10)
-        + "%d charts carrying %d gene surveys in total.  Each gene appears once: "
-        "the assignment is a partition of the genes over the chosen charts, not a "
-        "score for every pairing."
-        % (len(nc_specs), sum(len(_s.genes) for _s in nc_specs))
+        + "%d of the %d chosen charts carry %d gene surveys in total.  Each gene "
+        "appears once: the assignment is a partition of the genes over the chosen "
+        "charts, not a score for every pairing."
+        % (len(nc_charts), nc_chosen.size, sum(len(_g) for _a, _g in nc_charts))
     )
-    return (nc_specs,)
+    return (nc_charts,)
 
 
 @app.cell
@@ -320,11 +341,12 @@ def _(mo):
     ## The same plan from the command line
 
     Everything above is one command.  `hifuku charts` measures the pool, applies
-    the policy, and writes the plan; `hifuku run` does that and then surveys it.
+    the policy, and writes the chosen anchors to a framework file and the genes on
+    each chart to a batch file; `hifuku survey` then surveys the batch.
 
     ```
     hifuku charts notebooks/data/ncldv_markers/core/*.faa \
-        --model lg --w 0.5 --out plan.toml
+        --model lg --w 0.5 --q-min 0.5 --out plan.toml
     ```
 
     The cell below runs that command against the same pool and compares the plan
@@ -336,7 +358,7 @@ def _(mo):
 
 
 @app.cell
-def cli_equivalent(Path, mo, nc_core, nc_markers, nc_specs):
+def cli_equivalent(Path, mo, nc_charts, nc_core, nc_markers, nc_sel):
     import subprocess
     import tempfile
     import tomllib
@@ -344,17 +366,23 @@ def cli_equivalent(Path, mo, nc_core, nc_markers, nc_specs):
     # Shell out rather than call the selection functions again: repeating the
     # calls this notebook already made would agree by construction and check
     # nothing.  The command reloads the alignments, rebuilds the trees and the
-    # metric, and applies the policy itself.
+    # metric, and applies the policy itself.  It writes the chosen anchors to a
+    # framework file and the genes on each chart to a batch file beside it.
     with tempfile.TemporaryDirectory() as _tmp:
         _plan_path = Path(_tmp) / "plan.toml"
         _cmd = (["hifuku", "charts"]
                 + [str(nc_core / f"{_m}.faa") for _m in nc_markers]
-                + ["--model", "lg", "--w", "0.5", "--out", str(_plan_path)])
+                + ["--model", "lg", "--w", "0.5", "--q-min", str(nc_sel.q_min),
+                   "--out", str(_plan_path)])
         _proc = subprocess.run(_cmd, capture_output=True, text=True)
-        _plan = tomllib.loads(_plan_path.read_text()) if _proc.returncode == 0 else {}
+        _ok = _proc.returncode == 0
+        _framework = tomllib.loads(_plan_path.read_text()) if _ok else {}
+        _batch = (tomllib.loads((Path(_tmp) / "plan-batch.toml").read_text())
+                  if _ok else {})
 
-    _cli = [(tuple(_c["anchors"]), tuple(_c["genes"])) for _c in _plan.get("charts", [])]
-    _here = [(tuple(_s.anchors), tuple(_s.genes)) for _s in nc_specs]
+    _anchors = [tuple(_c["anchors"]) for _c in _framework.get("charts", [])]
+    _cli = [(_anchors[_w["chart"]], tuple(_w["genes"])) for _w in _batch.get("work", [])]
+    _here = [(tuple(_a), tuple(_g)) for _a, _g in nc_charts]
     _same = _cli == _here
 
     mo.md(
@@ -368,9 +396,9 @@ def cli_equivalent(Path, mo, nc_core, nc_markers, nc_specs):
            + "```" + chr(10) + "notebook: %r" % (_here,) + chr(10)
            + "cli:      %r" % (_cli,) + chr(10) + "```" + chr(10) + chr(10))
         + "`illumination.py` surveys one hand-picked chart to show what a chart "
-        "does to the genes on it.  `hifuku run` surveys the assignment above and "
-        "writes `ncldv_illumination.h5`, which `ordination.py` reads to assemble "
-        "the ten surveys into one map."
+        "does to the genes on it.  `scripts/survey_ncldv_ordination.py` surveys the "
+        "assignment above, and `ordination.py` reads its surveys to draw the ten "
+        "genes on one map."
     )
     return
 
