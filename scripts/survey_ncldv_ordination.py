@@ -23,12 +23,15 @@ of their neighbor-joining trees, so that the effect of a poorly resolved
 anchor tree on the surveys and the map can be measured.
 
 Each launch writes a new directory,
-``datasets/ncldv-ordination/<UTC time>-<variant>``.  It holds the run file of
-each chart, ``chart<i>.h5``, the merged file ``ncldv_ordination.h5``, and
+``datasets/ncldv-ordination/<UTC time>-<variant>``, with ``-s<seed>`` added
+for a seed other than 0.  It holds the run file of each chart that carries a
+gene, ``chart<i>.h5``, the merged file ``ncldv_ordination.h5``, and
 ``launch.txt``, which records the commit and the settings.  The script never
-writes into an existing directory.
+writes into an existing directory.  ``--genes`` surveys only the genes it
+names, as replicates of part of a variant need.
 
-    python scripts/survey_ncldv_ordination.py [--variant NAME] [OUT_DIR]
+    python scripts/survey_ncldv_ordination.py [--variant NAME] [--seed N]
+        [--genes GENE ...] [OUT_DIR]
 """
 import argparse
 import subprocess
@@ -146,14 +149,22 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--variant", choices=sorted(VARIANTS),
                         default="all-anchors")
+    parser.add_argument("--seed", type=int, default=PARAMS["seed"])
+    parser.add_argument("--genes", nargs="+", choices=MARKERS,
+                        help="survey only these genes; every chart stays in "
+                             "the framework, so the coordinates do not change")
     parser.add_argument("out_dir", nargs="?", type=Path)
     args = parser.parse_args()
     variant = VARIANTS[args.variant]
-    charts = variant["charts"]
+    params = dict(PARAMS, seed=args.seed)
+    wanted = set(args.genes or MARKERS)
+    # Every chart of the variant, with the genes this launch surveys on each.
+    charts = [(anchors, [g for g in genes if g in wanted])
+              for anchors, genes in variant["charts"]]
 
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-    out = args.out_dir or (_ROOT / "datasets" / "ncldv-ordination"
-                           / f"{stamp}-{args.variant}")
+    name = f"{stamp}-{args.variant}" + (f"-s{args.seed}" if args.seed else "")
+    out = args.out_dir or (_ROOT / "datasets" / "ncldv-ordination" / name)
     if out.exists():
         raise SystemExit(f"{out} exists; this script does not write into an "
                          "existing directory")
@@ -165,8 +176,9 @@ def main():
         f"started {stamp}\ncommit {_commit()}\nvariant {args.variant}\n"
         f"model {MODEL}\nw {METRIC_W}\n"
         f"min_occupancy {variant['min_occupancy']}\n"
-        + "".join(f"chart {'+'.join(a)}: {', '.join(g)}\n" for a, g in charts)
-        + "".join(f"{k} {v}\n" for k, v in PARAMS.items()))
+        + "".join(f"chart {'+'.join(a)}: {', '.join(g) or '(none)'}\n"
+                  for a, g in charts)
+        + "".join(f"{k} {v}\n" for k, v in params.items()))
 
     spec = FrameworkSpec(
         alignments={m: str(CORE / f"{m}.faa") for m in MARKERS},
@@ -182,12 +194,14 @@ def main():
 
     parts = []
     for i, (_anchors, genes) in enumerate(charts):
+        if not genes:
+            continue
         label = framework.charts[i].label
         print(f"[{i + 1}/{len(charts)}] {label}: {', '.join(genes)}",
               flush=True)
         batch = Batch(framework=spec, label=label,
                       work=[WorkSpec(chart=i, genes=genes)],
-                      params=PARAMS, gpu_params={})
+                      params=params, gpu_params={})
         started = time.perf_counter()
         survey = Survey.run(batch, framework, device="cuda", monitor=None)
         part = out / f"chart{i}.h5"
