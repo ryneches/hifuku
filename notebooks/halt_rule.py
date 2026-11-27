@@ -480,7 +480,7 @@ def tau_sweep(
     _taus = (0.4, 0.3, 0.25, 0.2, 0.15, 0.1)
     _gene_color = dict(zip(["capsid-polinto", "vltf3", "primase", "rnapol2"],
                            ["#2a78d6", "#eb6834", "#1baf7a", "#eda100"]))
-    _mix_marker = {0.15: "o", 0.35: "s", 0.65: "^"}
+    _mix_marker = {0.01: "v", 0.05: "D", 0.15: "o", 0.35: "s", 0.65: "^"}
 
     _rows = []
     for _s in ncldv_stops.iter_rows(named=True):
@@ -508,7 +508,8 @@ def tau_sweep(
         for _r in ncldv_tau_sweep.iter_rows(named=True):
             _x = (_taus.index(_r["tau"])
                   + 0.16 * (list(_gene_color).index(_r["gene"]) - 1.5)
-                  + 0.04 * (list(_mix_marker).index(_r["topological"]) - 1))
+                  + 0.03 * (list(_mix_marker).index(_r["topological"])
+                             - (len(_mix_marker) - 1) / 2))
             _c = _gene_color[_r["gene"]]
             _ax.plot(_x, _r[_col], _mix_marker[_r["topological"]], ms=4, alpha=0.8,
                      color=_c, mfc=_c if _r["halts"] else "none", mec=_c)
@@ -533,7 +534,7 @@ def tau_sweep(
                  for _sh, _mk in _mix_marker.items()]
     _handles += [Line2D([], [], ls="none", marker="o", color="0.4", mfc="none", ms=5,
                         label="no halt within the record")]
-    _fig.legend(handles=_handles, loc="lower center", ncol=4, frameon=False, fontsize=9)
+    _fig.legend(handles=_handles, loc="lower center", ncol=5, frameon=False, fontsize=9)
     _fig.tight_layout(rect=(0, 0.12, 1, 1))
     save_figure(_fig, "halt-tau-sweep")
 
@@ -923,6 +924,7 @@ def warning_estimates(
     mo,
     ncldv_checkpoints,
     ncldv_projects,
+    ncldv_stops,
     np,
     pl,
     plt,
@@ -931,8 +933,10 @@ def warning_estimates(
 ):
     # Does the budget warning point a user the right way?  A user who chose
     # tau = 0.25 and a budget short of the halt sees hifuku's warning, with each
-    # model's projected total variations to the halt.  Every survey reached the
-    # 0.25 halt within its record, so the actual halt is known exactly.  Budgets
+    # model's projected total variations to the halt.  Each estimate is compared
+    # with the actual halt, so only the surveys that reach the 0.25 halt within
+    # their records are used; the rest have no actual halt and are left out.
+    # Budgets
     # are log-spaced, BUDGETS_PER_DOUBLING per doubling, from the guard to the last
     # checkpoint before the halt.  At each, the warning is rebuilt as the driver
     # builds it (hifuku.driver._qd_decision): the QD-scores so far at the running
@@ -952,7 +956,7 @@ def warning_estimates(
                            ["#2a78d6", "#eb6834", "#1baf7a", "#eda100"]))
     _models = list(_MODELS)
 
-    _rows = []
+    _rows, _left_out = [], 0
     for _project in ncldv_projects.values():
         _segments = segment_runs(_project)
         _last = (continuation_runs(_project) or _segments)[-1].surveys[0]
@@ -962,6 +966,9 @@ def warning_estimates(
             (pl.col("gene") == _stop.gene) & (pl.col("topological") == _share)
             & (pl.col("seed") == _stop.seed))
         _actual = halt_at(_rec, _TAU)
+        if _actual is None:
+            _left_out += 1
+            continue
         _v_all = np.array([_h[0] for _h in _last.history], float)
         _q_all = np.asarray(_last.qd, float)
         _start = _v_all[_v_all > 0][0] * 4.0
@@ -1077,8 +1084,10 @@ def warning_estimates(
     budget spent (the persistence clause needs at least one more doubling); and
     the estimates of one warning bracketing the actual halt.
 
-    Every survey reached the $\tau$ = {_TAU:g} halt within its record, so the
-    actual halt is exact. Budgets are spaced {BUDGETS_PER_DOUBLING} per doubling,
+    {_n_surveys} of {ncldv_stops.height} surveys reached the $\tau$ = {_TAU:g}
+    halt within their records, so their actual halt is exact. The other
+    {_left_out} have no halt at $\tau$ = {_TAU:g} within their records, and so no
+    actual halt to compare an estimate with; they are left out. Budgets are spaced {BUDGETS_PER_DOUBLING} per doubling,
     from the guard to the last checkpoint before the halt: {_n_budgets} budgets on
     {_n_surveys} surveys (a survey that halts within its first doublings gives
     few). At each, each function's estimate is computed as the warning computes

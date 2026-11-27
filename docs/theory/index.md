@@ -688,9 +688,9 @@ multiplies $v$ and $v_h$ by one factor and does not change $\beta$. A change
 of the scale of $Q$ also leaves $\beta$ unchanged. Thus one threshold has the
 same meaning for every gene, cell size and gate margin.
 
-!!! figure "QD-score and growth exponent of 15 surveys of one gene"
+!!! figure "QD-score and growth exponent of 25 surveys of one gene"
 
-    ![The QD-score and its growth exponent at every checkpoint of 15 surveys of one gene](figures/halt-qd-growth-one-gene.png){ loading=lazy }
+    ![The QD-score and its growth exponent at every checkpoint of 25 surveys of one gene](figures/halt-qd-growth-one-gene.png){ loading=lazy }
 
     The QD-score $Q$ (left) and its growth exponent $\beta$ (right) at every
     checkpoint of the surveys of the NCLDV gene capsid-polinto, colored by the

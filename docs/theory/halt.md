@@ -47,13 +47,13 @@ stopping.
 
 ## 2. The QD-score rule on surveys of NCLDV genes
 
-!!! figure "QD-score and growth exponent of 60 surveys of four NCLDV core genes"
+!!! figure "QD-score and growth exponent of 100 surveys of four NCLDV core genes"
 
     ![The QD-score and its growth exponent at every checkpoint of the NCLDV surveys, one row per gene](figures/halt-qd-growth.png){ loading=lazy }
 
     The QD-score $Q$ (left) and its growth exponent $\beta$ (right) at every
     checkpoint, one row per gene and one line per survey, colored by the share
-    of topological moves. Both axes of $Q$ are logarithmic, so the slope of a
+    of topological moves, five shares from 1% to 65%. Both axes of $Q$ are logarithmic, so the slope of a
     curve is $\beta$. The surveys ran with $\tau = 0.1$. Circles mark where
     they stopped, and crosses mark surveys that used their whole variation
     budget without stopping. Open diamonds mark the checkpoint at which
@@ -71,11 +71,16 @@ it again late in the run. The QD-score rule requires a low reading at two
 consecutive doublings, so a survey does not stop on one low reading.
 
 The genes differ in the effort that stopping needs. At $\tau = 0.1$ the surveys
-of rnapol2 stop between about 2 and 7 million variations. The surveys of vltf3
-stop near their variation budget of about 25 million, and some use the whole
-budget without stopping. A variation budget that suffices for one gene
-therefore does not suffice for every gene. Section 4 describes what a survey
-reports when it uses its whole variation budget.
+of rnapol2 with 5% or more topological moves stop between about 2 and 7 million
+variations. Only 1 of the 25 surveys of vltf3 stops before its variation budget
+of about 24 million. A variation budget that suffices for one gene therefore
+does not suffice for every gene.
+
+The move mix also changes the effort. With fewer topological moves the growth
+exponent stays high for longer. At 1% topological moves, only the surveys of
+rnapol2 stop at $\tau = 0.1$ within their records, and they need about 17 to 28
+million variations. Section 4 describes what a survey reports when it uses its
+whole variation budget.
 
 ## 3. Choosing the threshold τ: effort against a settled archive
 
@@ -97,10 +102,10 @@ gives a more settled archive at the cost of more variations.
     [:material-file-pdf-box: PDF](figures/halt-tau-sweep.pdf) · [:material-notebook-outline: `notebooks/halt_rule.py`](https://github.com/ryneches/hifuku/blob/main/notebooks/halt_rule.py)
 
 On the NCLDV surveys, the default $\tau = 0.25$ stops most surveys with about
-75% to 95% of the niches of the final archive filled, and some surveys of
-primase with about 60%. The best log-likelihood gains up to about 170 log units
-after that point. At $\tau = 0.1$ nearly every niche is filled, and the later
-gain is below one log unit. The default suits a survey whose purpose is a first
+78% to 97% of the niches of the final archive filled, and a few surveys of
+primase with about 61% to 67%. The best log-likelihood gains up to about 176
+log units after that point. At $\tau = 0.1$ at least 93% of the niches are
+filled, and the later gain is below 0.25 log units. The default suits a survey whose purpose is a first
 map or a measure of feasibility. A survey whose archive is the result to report
 needs a smaller $\tau$.
 
@@ -154,20 +159,23 @@ same data and disagree when they extrapolate.
 The projections were tested on the NCLDV surveys at $\tau = 0.25$. Each survey
 was cut short at variation budgets below its stopping point, and the
 projections of the warning at each budget were compared with the actual
-stopping point. On these surveys:
+stopping point. The 91 surveys that reach the stopping point at
+$\tau = 0.25$ within their records were used. The other 9 have no actual
+stopping point to compare with. On these surveys:
 
 - The logarithmic projection was within a factor of 10 of the stopping point
-  for 90% or more of the budgets from about 50 variations per filled niche. It
-  erred slightly high from about 1/64 of the stopping point on.
+  for 90% or more of the budgets from about 50 variations per filled niche. From
+  about 1/256 of the stopping point on, it erred high, by a median factor of
+  about 1.2 to 1.8.
 - The Clench and negative-exponential projections erred low at almost every
-  stage. They reached the same reliability only from about 400 and about 800
+  stage. They reached the same reliability only from about 800 and about 1,600
   variations per filled niche.
 
 Thus the stopping point usually lies between the two saturating projections and
 the logarithmic one. A variation budget taken from the logarithmic projection
 usually reaches the stopping point, and the other two projections are lower
-bounds. A projection made early in a survey, below about 50 variations per
-filled niche, is not reliable from any of the three functions.
+bounds. None of the three functions is reliable below about 50 variations per
+filled niche.
 
 !!! figure "Accuracy of the projected variations to the stopping point"
 
