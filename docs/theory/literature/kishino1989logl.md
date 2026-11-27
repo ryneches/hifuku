@@ -63,7 +63,7 @@ resampling, and the paper reports that its estimates agree well with bootstrap
 values, running slightly smaller. Felsenstein incorporated it into DNAML in
 PHYLIP 3.1.
 
-## What the reported errors show
+## Standard errors that grow as the square root of the site count
 
 Table 1 lists log likelihoods and their differences for five hominoid topologies
 over seven data sets, from 232 to 5198 sites. Taking the column for tree 4, a

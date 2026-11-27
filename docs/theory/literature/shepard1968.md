@@ -4,7 +4,7 @@
     - **Shepard, D. (1968).** A two-dimensional interpolation function for irregularly-spaced data. *Proceedings of the 23rd ACM National Conference*, 517–524.
     - [:material-lock: DOI](https://doi.org/10.1145/800186.810616)
 
-## Summary
+## Interpolation by inverse-distance weighting
 
 The paper has no abstract. It describes a method for interpolating a smooth,
 continuous surface \( z = f(x, y) \) through a finite set of irregularly-spaced

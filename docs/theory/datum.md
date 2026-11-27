@@ -6,7 +6,7 @@ it must know that each map is complete at that level. This page gives the
 scale on which Hifuku compares the elites of an archive, the test for whether
 an archive is complete at a level, and the range of levels that a study's
 archives allow. The halt rule decides when a survey stops (see the theory
-overview, [Section 6](index.md#6-when-to-stop-a-survey)). The functions on this page report what the
+overview, [Section 6](index.md#6-stopping-rules-for-a-survey)). The functions on this page report what the
 archive holds when it stops, and leave the choice of a level to the user.
 
 ## 1. The common scale
@@ -100,7 +100,7 @@ interval from $\pm 1.96$ standard errors. Section 1 gives the reason these
 levels are nominal here. When the cap is 1.0 or less, there is no default.
 The choice of a datum, and of further survey effort, belongs to the user.
 
-## 4. Where Hifuku reports these
+## 4. Shorelines in the survey log and the analysis API
 
 - The survey log ends each survey with its shoreline. An example of the format,
   with illustrative values:

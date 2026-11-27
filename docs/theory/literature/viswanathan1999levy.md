@@ -41,7 +41,7 @@ nearest-neighbor interchange, branch slide and branch scale only, and
 `levy_jump_move` is exercised by its tests alone. This review and the sampler
 derivation below document the move as it exists in the code.
 
-## Reasoning step: the flight-length sampler
+## Drawing flight lengths by inverse transform
 
 Hifuku draws \( l \) from \( P(l) \sim l^{-\mu} \) on \( [1, \infty) \) by inverse
 transform. Normalizing the density gives \( p(l) = (\mu - 1)\, l^{-\mu} \), with

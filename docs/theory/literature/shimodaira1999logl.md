@@ -6,7 +6,7 @@
       *Molecular Biology and Evolution*, **16**(8), 1114-1116.
     - [:material-lock: DOI](https://doi.org/10.1093/oxfordjournals.molbev.a026201)
 
-## Summary
+## The Kishino-Hasegawa test corrected for many topologies
 
 This letter is short and carries no abstract. It modifies the Kishino-Hasegawa
 test so that comparing many topologies at once accounts for the multiplicity of

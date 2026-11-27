@@ -70,7 +70,7 @@ finds at time \( t \), estimated from the count so far, is
 \( k\, g(t)/G(t) \). The rule stops when the value of that rate,
 \( c\, k\, g(t)/G(t) \), falls to the cost rate \( f'(t) \).
 
-## Four details that matter
+## Assumptions of the rule, and its guard against an early stop
 
 **The tail cannot be estimated.** The introduction says plainly that, from data
 like a cumulative bug curve, "estimation of the tail of a distribution with a
@@ -127,7 +127,7 @@ in four ways.
   precision rates fall below fixed thresholds. In the terms of this paper, both
   are marginal-rate stopping rules, with the threshold in place of the cost
   ratio \( f'/c \) (see the theory overview,
-  [Section 6](../index.md#6-when-to-stop-a-survey)).
+  [Section 6](../index.md#6-stopping-rules-for-a-survey)).
 - **The guard appears a third time.** Every stopping rule in this literature
   needs a minimum run before it may stop. Hifuku's halt judges no checkpoint
   before four times the variations of the first, two doublings of effort.

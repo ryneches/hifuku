@@ -24,7 +24,7 @@ tasks that earlier tools did separately: tree-to-tree distances, projection of
 a tree set into two or three dimensions, an estimate of the set's intrinsic
 dimension, and the detection of groups of trees or of bipartitions.
 
-## What it does
+## Projection and community detection on sets of trees
 
 The paper names two sources of variation that a phylogenomic analysis must
 handle: the uncertainty of each gene tree, and the differences among genes,
@@ -48,7 +48,7 @@ several squamate mitochondrial genes under the prune-and-regraft distance. The
 communities it finds correspond exactly to the genes. The caption warns that
 two outlying groups of points "are NLDR visualization artifacts".
 
-## Where the trees come from
+## Source of the trees
 
 TreeScaper generates no trees. Its input is a set of trees that another
 analysis produced. The paper notes that "many phylogenetic analyses return a

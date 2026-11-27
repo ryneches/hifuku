@@ -73,7 +73,7 @@ with each layer of the fill. And an empty bin contributes zero. The paper
 does not discuss the choice, but the sum is only meaningful when zero is a
 value no filled bin falls below.
 
-## What the paper shows and what it does not
+## Results on the mazes, and a run length set by budget
 
 On the two harder mazes, every treatment that drives search only with a
 behavior characterization unaligned with quality reaches the goal less often

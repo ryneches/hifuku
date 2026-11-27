@@ -49,7 +49,7 @@ dengue-4 sequences, shows neighbor-joining, maximum-likelihood, and Bayesian
 trees separating into distinct clusters that disagree on the placement of one
 clade.
 
-## The gap it names, and Hifuku fills
+## Log-likelihood as information about regions of tree space
 
 The discussion of treespace states the missing ingredient plainly. Its authors
 note that regions of tree space are defined both by topology and by the trees'
@@ -62,7 +62,7 @@ exactly at every tree the survey visits. The same discussion points to
 t-SNE as a promising nonlinear projection for tree sets, which is the method
 Hifuku uses to stitch its per-gene charts into one frame.
 
-## Where the trees come from
+## Source of the trees
 
 treespace generates no trees. Its input is, in the words of its Figure 1, "a set
 of rooted, labelled trees describing the same taxa", produced by whatever
@@ -73,7 +73,7 @@ trees sampled at random from the posterior of a BEAST v1.8 run. The clusters
 the package finds are clusters of those trees, so its picture shows only the
 regions of tree space that the chosen methods visited.
 
-## What Hifuku takes and changes
+## Shared metrics, and trees computed by search
 
 Hifuku shares treespace's stance, that incongruence is the object of study and a
 metric embedding is the way to see it, and shares two of its metrics, the branch

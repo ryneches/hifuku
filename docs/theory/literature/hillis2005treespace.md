@@ -49,7 +49,7 @@ high-scoring basin. The multi-gene layout is the direct predecessor of Hifuku's
 NCLDV marker map, and the likelihood-colored chain prefigures reading elevation
 from the log-likelihood.
 
-## The distortion they warned about
+## Distortion in a two-dimensional picture of tree space
 
 Hillis et al. are careful about what a two-dimensional picture can and cannot
 show, and their cautions are the problems Hifuku is built to confront.
@@ -67,7 +67,7 @@ show, and their cautions are the problems Hifuku is built to confront.
 - **RF is coarse.** Two trees can differ by the placement of a single taxon yet
   reach the maximum RF distance.
 
-## Where the trees come from
+## Source of the trees
 
 The method draws trees that other programs produced, and generates none of its
 own. Every set in the paper's examples comes from a standard analysis of
@@ -82,7 +82,7 @@ for confidence regions: the MDS space "is defined by a limited sample of trees
 (rather than the universe of possible trees). So the 'confidence limits' would
 be dependent on the sample used to define the space."
 
-## What Hifuku takes and changes
+## Hifuku's answers to the three cautions
 
 Hifuku keeps the central idea, that a map of tree space is more honest than a
 summary statistic, and answers the three cautions directly. It computes the

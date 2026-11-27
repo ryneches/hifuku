@@ -54,7 +54,7 @@ until the per-capita rate of increase $dS/(S\,dt)$ falls below a threshold
 $k$, $t_k = \ln(1 + b/k)/b$. Because the asymptote is reached only in infinite
 time, the authors suggest the second as the more useful question.
 
-## The examples and the main finding
+## Equal fits that extrapolate to different totals
 
 The three functions are fitted by nonlinear least squares to four field data
 sets: butterflies at Pakitza (Peru) and in the Sierra de Atoyac (Mexico), bats

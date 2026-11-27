@@ -39,7 +39,7 @@ computation of independent partial likelihood arrays for partitioned nucleotide
 analyses, better use of several GPUs and of clusters, and an automatic choice of
 the fastest device for a given data set, model and machine.
 
-## What the paper says about rescaling
+## Numerical rescaling in BEAGLE 3
 
 The paper does not describe a rescaling scheme. Its benchmarks ran without one:
 "The tests also did not perform numerical value rescaling, as there are numerous

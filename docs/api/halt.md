@@ -14,7 +14,7 @@ always applies both conditions.
 When a budget ends before the halt, `budget_message` gives the text of the
 warning. It calls `fit_models` and `variations_to_tau` for the three
 accumulation functions in `MODELS`.
-[Section 6 of the theory overview](../theory/index.md#6-when-to-stop-a-survey)
+[Section 6 of the theory overview](../theory/index.md#6-stopping-rules-for-a-survey)
 gives the theory of the rule, and
 [Stopping a Survey: Settings and Trade-offs](../theory/halt.md) gives the
 guidance for using it.

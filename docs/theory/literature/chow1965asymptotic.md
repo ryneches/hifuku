@@ -59,7 +59,7 @@ oracle that knew \( \sigma \) would take. The proof rests on Anscombe's central
 limit theorem for a random number of terms, and on a modification of Doob's
 proof of the elementary renewal theorem.
 
-## Three details that matter in practice
+## The guard against an early stop, and the limits of the theorem
 
 **The added term guards against an early stop.** The only purpose of the
 \( n^{-1} \) in (2) is to keep \( v_n > 0 \). Without it, two equal early

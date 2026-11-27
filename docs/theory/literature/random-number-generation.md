@@ -140,7 +140,7 @@ BigCrush from several seeds and "consider a test failed if its p-value is outsid
 of the interval [0.001..0.999]." A failure that appears for every seed is called
 *systematic*, and only systematic failures are reported.
 
-## How many floats a draw should produce
+## Equally spaced floats in the unit interval
 
 Goualard's section 2.2 gives the counting argument for the unit interval. Let
 \( p \) be the width of the significand. Then
@@ -267,7 +267,7 @@ making it improbable. The separation between walkers is therefore a property of
 the seeding and not of luck, which matters because walkers that shared draws
 would share trajectories.
 
-### A parameter difference worth recording
+### The rotation and shift constants of numba's generator
 
 The numba implementation uses the rotation and shift amounts (55, 14, 36). Table 2
 of Blackman & Vigna gives (24, 16, 37) for the xoroshiro128 engine. The paper's
@@ -276,7 +276,7 @@ generator only as far as the two parameter sets behave alike, which the paper do
 not address. This is a reason to measure the library's output rather than to infer
 its quality from the paper.
 
-### What the test suite asserts
+### Tests of the device uniform and normal draws
 
 `tests/test_random_draws.py` tests \( \mathcal{H}_0^A \) for the device uniform,
 tests it for the device normal against the standard normal, and compares each

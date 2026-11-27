@@ -46,7 +46,7 @@ $$ C(t) = Y(t) - t^{-\gamma}\, \Gamma(t) A , $$
 
 where \( \Gamma(t) \) is an estimator of the scaling matrix \( \Gamma \).
 
-## Why the naive rule fails
+## Failure of the naive stopping rule
 
 The obvious rule stops when the confidence set is small enough:
 \( \tilde{T}(\varepsilon) = \inf\{t \geq 0 : m(C(t))^{1/d} \leq \varepsilon\} \),

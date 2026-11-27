@@ -111,7 +111,7 @@ shared-split count are read from the tree in the sweep that walks every node to
 count shared splits, so a walker carries the tree as its whole state and the
 scalars agree with it by construction.
 
-## Simulation Results (summary)
+## Accuracy and bias of the methods in simulation
 
 Maximum likelihood was the most accurate method overall across all rate and
 sequence length conditions. The distance methods (Fitch-Margoliash, neighbor

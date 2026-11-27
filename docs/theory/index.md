@@ -99,7 +99,7 @@ loop:
 3. Evaluate the candidate's performance and its features, which give its niche.
 4. Keep the candidate if its niche is empty, or if it beats that niche's elite.
 
-!!! figure "How a survey fills its archive"
+!!! figure "The survey loop and its three outcomes"
 
     ![Six panels: the chart with its anchor trees; an elite selected and changed by a nearest-neighbor interchange; three candidates placed, one in an empty niche, one that loses to an elite and one that beats an elite; and the finished archive colored by log-likelihood](figures/survey-schematic.png){ loading=lazy }
 
@@ -153,7 +153,7 @@ candidate that lands in the wrong niche for one region is kept for another, so
 a good tree found in one region helps the search in the regions around it
 (Chatzilygeroudis et al. 2021).
 
-### How Hifuku applies quality-diversity search to trees
+### Quality-diversity search on trees: chart, niches and elites
 
 Hifuku applies the loop to trees with these choices:
 
@@ -615,7 +615,7 @@ same scale.
 
 ---
 
-## 6. When to stop a survey
+## 6. Stopping rules for a survey
 
 The loop of Section 5 needs no stopping rule. A longer survey fills more of the
 chart and improves more elites, and a survey stopped at any point holds a valid
@@ -704,7 +704,7 @@ same meaning for every gene, cell size and gate margin.
 
     [:material-file-pdf-box: PDF](figures/halt-qd-growth-one-gene.pdf) · [:material-notebook-outline: `notebooks/halt_rule.py`](https://github.com/ryneches/hifuku/blob/main/notebooks/halt_rule.py)
 
-### 6.3 Why the stopping rule tests a growth rate instead of a predicted total
+### 6.3 A growth rate, not a predicted total, as the stopping criterion
 
 A halt rule can test a rate, or it can predict the end point of the curve and
 stop when the survey is near it. Hifuku tests a rate, for three reasons from
@@ -892,7 +892,7 @@ the range of levels at which the archives of a study can be compared, the
 datum range. The survey log reports the shoreline of each survey in its
 closing line.
 
-### 7.3 What an archive can and cannot show
+### 7.3 The map as a description, not a confidence set
 
 The map shows where the reasonably likely trees of a gene lie on the chart, how
 far apart they are, and how the likelihood changes between them. A footprint

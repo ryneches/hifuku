@@ -68,7 +68,7 @@ curve. The inflection point is at
 \( R_i = (1 + z - 2r) / 2(1 - r) \). Curves are fitted by inspection, by
 matching the integral and the slope at the inflection point.
 
-## Four details that matter
+## Slope of the curve, stages of erosion, and small samples
 
 **The slope of the curve is not the slope of the ground.** A steep segment of
 the curve marks a band of elevation that holds little area, not a steep

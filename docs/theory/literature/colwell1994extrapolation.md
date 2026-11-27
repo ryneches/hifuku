@@ -38,7 +38,7 @@ from an incomplete inventory, and asks of each how far it can be trusted. Its
 Section 4 on local richness is the part of interest here; the later sections
 on complementarity and taxon ratios address other problems.
 
-## When is an inventory complete?
+## Completeness of an inventory, and the accumulation curve
 
 The question the authors pose is the one any halt rule faces: an incomplete
 survey looks much like a nearly complete one, so how much more effort would

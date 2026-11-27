@@ -3,11 +3,10 @@
 !!! info "Citation"
     - **Higham, N. J. (2002).** Accuracy and Stability of Numerical Algorithms, second edition. *Society for Industrial and Applied Mathematics*. DOI 10.1137/1.9780898718027. Bibliography key `higham2002accuracy`.
 
-## Scope
+## Chapters covered
 
-This review covers only the parts of chapters 2, 3 and 4 that Hifuku uses to bound
-rounding error. Page numbers are the book's own. In the local copy of the PDF, a
-book page is 29 pages later in the file.
+This review covers the parts of chapters 2, 3 and 4 that Hifuku uses to bound
+rounding error. Page numbers are the book's own.
 
 ## Unit roundoff (§2.1)
 

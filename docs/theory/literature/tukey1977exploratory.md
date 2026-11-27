@@ -3,14 +3,12 @@
 !!! info "Citation"
     - **Tukey, J. W. (1977).** *Exploratory Data Analysis*. Addison-Wesley, Reading, MA.
 
-!!! note "Scope of this review"
-    The book has 21 chapters of techniques for work by hand.
-    This review covers only the parts that bear on Hifuku: the preface,
-    Section 1A, and the sections that the book's alphabetical index leads to
-    under coordinates, level traces, residuals, maps of residuals, and three
-    variables at once. Page numbers are the book's own. The copy read is a
-    scan without a text layer, so every quotation was checked against the
-    page image.
+!!! note "Parts of the book covered"
+    The book has 21 chapters of techniques for work by hand. This review
+    covers the parts that bear on Hifuku: the preface, Section 1A, and the
+    sections on coordinates and level traces, residuals and their maps,
+    smooth summaries, and three variables at once. Page numbers are the
+    book's own.
 
 ## The principle
 
@@ -42,7 +40,7 @@ nothing to consider" (pp. 1–3). A boxed statement closes the argument:
 "Exploratory data analysis can never be the whole story, but nothing else can
 serve as the foundation stone--as the first step" (p. 3).
 
-## Sections the index leads to
+## Coordinates, residuals and smooth summaries
 
 - **Coordinates as families of level traces (Section 14A, pp. 467–470).** Any
   coordinate is described by its level traces, the lines or curves on which it

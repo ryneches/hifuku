@@ -60,7 +60,7 @@ problems is solved faster together than one by one, because high-performing
 solutions for nearby descriptors tend to be near each other, and because a
 candidate with the wrong descriptor for one problem is kept for another.
 
-## How a QD algorithm is measured
+## Measures of a QD algorithm
 
 Section 2.2 judges the collection on two criteria. The first is performance,
 computed as the mean, the median or the sum of the fitness values in the
@@ -70,7 +70,7 @@ high dimension. Section 5.2 names the number of filled bins and the QD-score
 of Pugh et al. (2016) as the quantitative measures that a grid makes
 available.
 
-## What the chapter says about stopping
+## Stopping a quality-diversity run at a fixed budget
 
 The framework of Section 3.2 repeats four steps (select, evaluate, add to the
 container, update the scores) "until a stopping criterion is reached

@@ -48,7 +48,7 @@ dissimilarities: all those within an "anchor set" of points, chosen afresh at
 random at every iteration, together with the largest and smallest
 dissimilarities of every other point.
 
-## Findings
+## Groups of trees, and the progress of a search
 
 - **Distinct groups show.** In the example of Figure 1, optimal trees from RNA
   sequence data of a group of animals, three distinct groups of trees are
@@ -62,7 +62,7 @@ dissimilarities of every other point.
   as the anchor set is distorted relative to the full layout but faster
   (Figure 3).
 
-## Where the trees come from
+## Source of the trees
 
 Every tree in the tool comes from another program: the near-optimal or
 equally optimal trees that a parsimony or likelihood search returns, or the

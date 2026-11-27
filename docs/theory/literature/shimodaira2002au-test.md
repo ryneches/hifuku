@@ -55,9 +55,7 @@ with the factor \( N/N' \) making the result comparable to \( Y_i \). Varying
 theorem applied to this sum is what justifies the normal approximation of
 \( Y_i^{*} - Y_j^{*} \) used in the KH test.
 
-## What each test controls
-
-The paper is direct about the standing of the three procedures.
+## Bias and type-1 error of the BP, KH and AU tests
 
 The bootstrap probability test is biased, as discussed by several authors. The KH
 test controls neither type-1 error nor bias, given its selection bias: the

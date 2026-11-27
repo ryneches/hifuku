@@ -6,7 +6,7 @@ parameters that control stopping, how the default stopping rule behaves on
 surveys of real genes, how to choose its threshold, how to read the warning of
 a survey that uses its whole variation budget without stopping, and the
 alternative stopping rule. The theory of the stopping rules, with their sources,
-is in [Section 6](index.md#6-when-to-stop-a-survey) of the theory overview.
+is in [Section 6](index.md#6-stopping-rules-for-a-survey) of the theory overview.
 
 The measurements on this page come from one set of surveys of NCLDV core genes,
 made in `notebooks/halt_rule.py`. They describe those surveys and are not
@@ -233,6 +233,6 @@ checkpoint cadence. The threshold of the QD-score rule has no unit
 overview).
 
 !!! info "Sources"
-    - The theory of the stopping rules and its sources are in [Section 6 of the theory overview](index.md#6-when-to-stop-a-survey).
+    - The theory of the stopping rules and its sources are in [Section 6 of the theory overview](index.md#6-stopping-rules-for-a-survey).
     - The measurements and figures on this page are made in [:material-notebook-outline: `notebooks/halt_rule.py`](https://github.com/ryneches/hifuku/blob/main/notebooks/halt_rule.py), from `datasets/move-mix/explore-20261124T041851Z`.
     - [:material-code-tags: `hifuku.halt`][hifuku.halt] · [:material-code-tags: `qd_halts`][hifuku.halt.qd_halts] · [:material-code-tags: `budget_message`][hifuku.halt.budget_message] · [:material-code-tags: `run_survey`][hifuku.driver.run_survey] · [:material-code-tags: `qd_history`][hifuku.analysis.qd_history]

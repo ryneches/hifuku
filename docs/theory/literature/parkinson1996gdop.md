@@ -25,7 +25,7 @@ GDOP as the in-plane companion to the out-of-plane residual \( z \). Both are
 measure-only diagnostics, computed offline from the stored coordinates. No
 decision in the sampling loop reads either.
 
-## Reasoning step: the dilution factor
+## The dilution factor for three anchors
 
 With unit line-of-sight vectors \( u_i = (X - P_i)/\lVert X - P_i \rVert \)
 stacked as the rows of \( H \) (shape \( 3 \times 2 \)),

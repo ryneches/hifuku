@@ -97,7 +97,7 @@ the taxa each pair shares, fall outside that guarantee and can carry negative ma
 spectrum does measure is dimension: how many axes the distances occupy, and
 therefore how much a flat map discards.
 
-## A note on attribution
+## Torgerson's earlier result and the name of the method
 
 Gower observes that comparable results had been reported by Torgerson (1958), but
 that the earlier work does not appear to recognize the connection with principal

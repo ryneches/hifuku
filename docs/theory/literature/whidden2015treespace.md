@@ -44,7 +44,7 @@ clustering by descending probability marks topological peaks: groups of
 probable trees separated by improbable ones. They also give a topological form
 of the Gelman-Rubin convergence diagnostic.
 
-## Findings
+## Topological peaks in real posteriors
 
 - **Peaks are common.** The discussion states that "multimodal or 'peaky'
   posteriors are common in data sets with 30 or more taxa". In one data set
@@ -63,7 +63,7 @@ of the Gelman-Rubin convergence diagnostic.
   create many topologies of equal probability, and removing duplicates
   shortened runs considerably.
 
-## Where the trees come from
+## Source of the trees
 
 The trees are posterior samples that the authors drew with a standard
 sampler, MrBayes 3.2, on 17 empirical data sets: eleven

@@ -61,7 +61,7 @@ and McMorris (1981), with the share of bootstrap trees that hold each group
 written on its branch (p. 786). Weights on the characters let existing programs
 analyze each bootstrap sample without rewriting the data (p. 787).
 
-## Findings and cautions
+## The width of the confidence set, and the limits of the method
 
 - **The set of most parsimonious trees is far too narrow a confidence set.** On
   the fossil horse data of Camin and Sokal (1965), ten species and nine
@@ -83,7 +83,7 @@ analyze each bootstrap sample without rewriting the data (p. 787).
 - **A rule of three.** For perfectly compatible data, a group defined by three
   or more characters is supported at the 95% level (p. 790).
 
-## Where the trees come from
+## Source of the trees
 
 The bootstrap trees come from repeated runs of an inference program, here
 Wagner parsimony, on resampled data. They show how the estimate varies when the

@@ -28,7 +28,7 @@ shares with the topologies that edge separates. The distance between two trees i
 the length of the shortest path between them through this complex, a path that
 may cross several orthants and is called a geodesic.
 
-## Key results
+## Curvature, geodesics and centroids
 
 Section 4 studies the geometry. The space has non-positive curvature in the sense
 of a CAT(0) space: geodesic triangles are no fatter than their comparison
