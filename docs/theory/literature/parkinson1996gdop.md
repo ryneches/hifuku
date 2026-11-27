@@ -17,7 +17,8 @@ constrained across the line of sight, and GDOP is large; a well-spread
 configuration gives a small GDOP.
 
 Hifuku places a query tree by trilateration from its three anchor distances
-(see [The Three-Anchor 2D Chart](../index.md#6-the-three-anchor-2d-chart)). The
+(see [Section 4.3](../index.md#43-locating-a-tree-on-the-chart) of the theory
+overview). The
 same geometric weakness applies: when the query sees the three anchors at a poor
 spread of angles, its in-plane position is weakly constrained. Hifuku reports
 GDOP as the in-plane companion to the out-of-plane residual \( z \). Both are

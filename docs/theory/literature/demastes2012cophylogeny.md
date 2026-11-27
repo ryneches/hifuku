@@ -55,7 +55,7 @@ competing topologies. Charting several genes on one shared frame, as Hifuku's
 `survey` command does, lets the reader see directly where genes agree and where
 lineage sorting or rate variation pulls their maps apart, with the metric
 separating topological disagreement (Robinson-Foulds) from branch-length
-disagreement (normalized branch score), [Section 5](../index.md#5-the-tree-metric).
+disagreement (normalized branch score), [Section 3](../index.md#3-the-distance-between-trees).
 See [Hafner & Nadler 1988](hafner1988coevolution.md) and
 [Hafner et al. 1994](hafner1994cospeciating.md) for the deeper-scale studies of
 the same assemblage.

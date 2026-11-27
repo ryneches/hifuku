@@ -87,15 +87,15 @@ be dependent on the sample used to define the space."
 Hifuku keeps the central idea, that a map of tree space is more honest than a
 summary statistic, and answers the three cautions directly. It computes the
 trees it draws: a quality-diversity search
-[illuminates the likelihood landscape](../index.md#1-illumination-not-optimization),
+[illuminates the likelihood landscape](../index.md#quality-diversity-search),
 keeping the best tree in each region rather than plotting a sample that another
 program produced. It fixes
-a shared [three-anchor chart](../index.md#6-the-three-anchor-2d-chart), so many
+a shared [three-anchor chart](../index.md#4-a-chart-of-tree-space-fixed-by-three-anchor-trees), so many
 genes land in one common frame and the space does not redefine each time a tree is
-added. Its [metric](../index.md#5-the-tree-metric) combines the branch score
+added. Its [metric](../index.md#3-the-distance-between-trees) combines the branch score
 (Ref: kuhner1994branch) with RF (Ref: robinson1981rf) in a form that is
 squared-Euclidean by construction, so the only obstruction to a flat map is
 dimensional, never curvature. And rather than ask the reader to check the distance
 matrix, it draws the residual distortion, as bent scale bars on the assembled map
-and as the [out-of-plane residual](../index.md#7-the-out-of-plane-residual) at
+and as the [out-of-plane residual](../index.md#44-distance-from-the-chart-plane-the-out-of-plane-residual) at
 every point.

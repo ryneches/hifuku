@@ -34,7 +34,7 @@ where \( P_{ij}(t) = P[X(t) = j \mid X(0) = i] \) is the probability of
 transitioning from state \( i \) to state \( j \) in evolutionary time
 \( t \). Every substitution model in Hifuku produces a \( Q \) matrix; the
 computation of \( P(t) \) then follows via eigendecomposition (see
-[Section 4.2](../index.md#42-eigendecomposition-and-the-transition-matrix) of the
+[Section 2.2](../index.md#22-eigendecomposition-and-the-transition-matrix) of the
 theory document).
 
 The chapter reviews how simpler models arise as special cases. Jukes-Cantor

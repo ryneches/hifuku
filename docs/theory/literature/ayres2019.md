@@ -70,7 +70,7 @@ commit ecf2ba5d). Hifuku's implementations of these concepts are its own.
   the per-node rescaling scheme: divide each pattern by its maximum over
   states, leave a zero maximum undivided, and accumulate the logarithm of each
   factor per pattern. The identity behind it is derived in
-  [Section 3.2](../index.md#32-per-node-rescaling) of the theory overview.
+  [Section 1.2](../index.md#12-per-node-rescaling) of the theory overview.
 - `libhmsbeagle/plugin/Plugin.h` and `libhmsbeagle/beagle.cpp`,
   `beagleCreateInstance`. The concept is one interface over several hardware
   implementations, each of which describes what it can do. Hifuku's `Backend`

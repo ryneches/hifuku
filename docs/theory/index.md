@@ -1,4 +1,4 @@
-# Theory
+# Theory: Mapping Tree Space by Quality-Diversity Search
 
 ## Introduction
 
@@ -28,7 +28,7 @@ time. It does not show how the trees are arranged: whether they form one
 cluster or several, how far apart those clusters are, and how the likelihood
 changes between them.
 
-### Looking at tree space
+### Earlier methods for visualizing tree space
 
 A summary statistic can hide the structure of the data it summarizes.
 Anscombe (1973) makes four data sets of eleven points each that give the same
@@ -150,7 +150,7 @@ candidate that lands in the wrong niche for one region is kept for another, so
 a good tree found in one region helps the search in the regions around it
 (Chatzilygeroudis et al. 2021).
 
-### The survey in Hifuku
+### How Hifuku applies quality-diversity search to trees
 
 Hifuku applies the loop to trees with these choices:
 
@@ -203,11 +203,10 @@ slowly enough that more effort would add little, which saves computation
 
 ---
 
-## 1. Phylogenetic likelihood: the elevation
+## 1. Phylogenetic likelihood
 
-The elevation of the map is the likelihood of a tree: the probability of the
-aligned sequence data given that tree, its branch lengths, and a substitution
-model. Computing it naively would require summing over all ancestral character
+Hifuku scores every tree by its likelihood: the probability of the aligned
+sequence data given that tree, its branch lengths, and a substitution model. Computing it naively would require summing over all ancestral character
 states at every internal node at once, a cost that grows exponentially with tree
 size. Felsenstein (1981) showed that a dynamic-programming pass reduces this to
 linear time: because the tree is acyclic, partial likelihoods can be computed
@@ -338,7 +337,7 @@ step; the rest of the computation is unchanged.
 
 ## 3. The distance between trees
 
-The horizontal axes of the map measure distance between trees. Hifuku uses a
+Hifuku places trees on a chart by their distances to other trees. It uses a
 normalized branch-score metric that combines branch-length difference with
 topological difference under one weight. Two trees are compared on the
 \( m \) taxa they share:
@@ -402,7 +401,7 @@ below a threshold before any sampling starts (Section 4).
 
 ---
 
-## 4. The three-anchor chart
+## 4. A chart of tree space fixed by three anchor trees
 
 A single scalar distance from one reference tree is a fragile chart. It collapses
 all of tree space onto a line, so two topologies that differ in different
@@ -429,7 +428,7 @@ gene tree whose taxa differ from an anchor's is compared on the taxa the two
 share, and pairwise restriction does not keep the distances Euclidean
 (Section 3); for such trees the projection is approximate.
 
-### 4.2 Triangle quality
+### 4.2 Quality of an anchor triangle
 
 The chart is trustworthy only when the anchors are well-spread. The **triangle
 quality** \( Q = \lambda_\mathrm{min}/\lambda_\mathrm{max} \) is the ratio of the
@@ -443,7 +442,7 @@ about 120 degrees apart (shown numerically in
 rejected, because a near-collinear triangle gives the second axis too little
 information to carry.
 
-### 4.3 Locating a query tree
+### 4.3 Locating a tree on the chart
 
 A query tree \( Q \) at distances \( s_1, s_2, s_3 \) from the anchors is placed
 by linear trilateration. Writing \( f_i(X) = |X - P_i|^2 - s_i^2 \) and
@@ -471,7 +470,7 @@ maximum-likelihood tree can lie anywhere on the chart.
     - The barycentric-to-Cartesian conversion and the GDOP relation are verified in `docs/theory/algebra/barycentric_cartesian.py` and `docs/theory/algebra/parkinson1996gdop-dilution.py`.
     - [:material-code-tags: `nj_tree`][hifuku.nj.nj_tree] · [:material-code-tags: `AnchorTriangle.from_anchors`][hifuku.anchor_triangle.AnchorTriangle] · [:material-code-tags: `barycentric`][hifuku.anchor_triangle.barycentric] · [:material-code-tags: `triangle_quality`][hifuku.anchor_triangle.triangle_quality] · [:material-code-tags: `gdop`][hifuku.anchor_triangle.gdop]
 
-### 4.4 The out-of-plane residual
+### 4.4 Distance from the chart plane: the out-of-plane residual
 
 Three distances fix a tree's position on the chart and its distance from the
 plane, not which side of the plane it lies on. After solving for the in-plane
@@ -495,14 +494,14 @@ the chart each gene is surveyed on (Section 8.2).
 
 ---
 
-## 5. The survey
+## 5. The survey: quality-diversity search on one chart
 
 A survey runs the quality-diversity loop of the introduction for one gene on
 one chart. This section gives each part of the loop: the niches, the elites,
 the moves that make new candidates, and the gate that bounds the region the
 survey fills.
 
-### 5.1 Niches
+### 5.1 Niches: cells of a grid of barycentric coordinates
 
 A niche is a cell of a grid over the two barycentric coordinates
 \( (\lambda_1, \lambda_2) \) of a tree (Section 4.3). With a cell side \( c \)
@@ -528,7 +527,7 @@ step falls as one over the taxon count, so no fixed width serves trees of
 every size. A prune-and-regraft can cross many cells at once, so no width
 resolves both topological moves. The default resolves the interchange.
 
-### 5.2 Elites
+### 5.2 Elites: the most likely tree found in each niche
 
 The performance of a tree is the log-likelihood of the alignment (Section 1),
 computed exactly for every candidate. The elite of a niche is the
@@ -538,7 +537,7 @@ survey never keeps a worse tree in a niche: placement compares log-likelihoods
 and nothing else. The elevation of each niche is therefore the measured
 log-likelihood of a real tree, which the survey stores.
 
-### 5.3 Moves
+### 5.3 Moves that make candidate trees
 
 A candidate is made by one move applied to a copy of an elite. There are four
 moves:
@@ -558,7 +557,7 @@ survey. These are the proposal moves of phylogenetic Markov chain Monte Carlo,
 but the survey uses only the trees they make, and computes no acceptance
 probability.
 
-### 5.4 The loop and the gate
+### 5.4 The search loop and the log-likelihood gate
 
 The survey starts from the three anchor trees and the gene's own
 neighbor-joining tree. It then repeats the loop: select an occupied niche at
@@ -583,7 +582,7 @@ the survey may go. It does not test which trees the data can tell apart.
 [Datums and shorelines](datum.md) compares the elites of an archive on the
 same scale.
 
-!!! figure "The footprint of an archive"
+!!! figure "Region of the chart filled by each NCLDV survey"
 
     ![The explored region of each NCLDV survey on the anchor triangle of its chart, one panel per gene](figures/move-mix-explored-region.png){ loading=lazy }
 
@@ -684,7 +683,7 @@ multiplies $v$ and $v_h$ by one factor and does not change $\beta$. A change
 of the scale of $Q$ also leaves $\beta$ unchanged. Thus one threshold has the
 same meaning for every gene, cell size and gate margin.
 
-!!! figure "The halt on 15 surveys of one gene"
+!!! figure "QD-score and growth exponent of 15 surveys of one gene"
 
     ![The QD-score and its growth exponent at every checkpoint of 15 surveys of one gene](figures/halt-qd-growth-one-gene.png){ loading=lazy }
 
@@ -845,7 +844,7 @@ rates follow the coverage and precision measures of Mouret and Clune (2015).
 
 ---
 
-## 7. Reading the result
+## 7. Reading a finished archive
 
 A finished survey is an archive: one elite per filled niche, each a real tree
 with its log-likelihood, its chart coordinate and its out-of-plane residual.
@@ -853,7 +852,7 @@ The filled niches form the footprint of the map, the region of the chart where
 the survey found trees within its gate. This section describes how the archive
 is drawn, how its elites are compared, and what the map can and cannot say.
 
-### 7.1 Drawing the map
+### 7.1 Drawing an archive as a likelihood surface
 
 **Elevation.** The elevation of a niche is the log-likelihood of its elite, the
 best tree the survey found there.
@@ -875,7 +874,7 @@ is masked where no elite lies within \( r \). The result is a plain gridded
 field that drops into a contour, mesh, or surface plot. Hifuku computes the
 field; the caller draws it.
 
-### 7.2 Heights and shorelines
+### 7.2 Comparing log-likelihoods across genes
 
 A height in log-likelihood units does not compare across genes, because a
 log-likelihood is a sum over sites. [Datums and shorelines](datum.md) gives the
@@ -886,7 +885,7 @@ the range of levels at which the archives of a study can be compared, the
 datum range. The survey log reports the shoreline of each survey in its
 closing line.
 
-### 7.3 What the map says
+### 7.3 What an archive can and cannot show
 
 The map shows where the reasonably likely trees of a gene lie on the chart, how
 far apart they are, and how the likelihood changes between them. A footprint
@@ -915,7 +914,7 @@ region the survey reached and not a test of which trees the data reject.
 
 ---
 
-## 8. Many genes in one frame
+## 8. Studies of many genes
 
 A map of one gene shows how that gene's data arrange tree space. A study of
 many genes asks how their histories agree and differ, which is a phylogenomic
@@ -923,7 +922,7 @@ question. This section gives the shared frame that makes the maps of different
 genes comparable, how charts are chosen and genes assigned to them, and how the
 elites of every gene are drawn together on one map.
 
-### 8.1 The framework
+### 8.1 The framework: one taxon namespace and one set of charts for a study
 
 The alignments of a study need not hold the same taxa, and in practice they
 rarely do. Hifuku keeps one taxon namespace for a study, which gives each taxon
@@ -974,7 +973,7 @@ whose anchoring triangles are all near-collinear is surveyed instead on a
 well-formed chart it does not anchor. Genes on one chart share one coordinate
 system and can be read on one map.
 
-### 8.3 One map of all genes
+### 8.3 One map of the elites of all genes, by ordination
 
 Genes on different charts are shown together by ordination of their elite trees.
 On one taxon set each tree is written as a point whose Euclidean distance to

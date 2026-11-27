@@ -3,7 +3,7 @@
 The chart is fixed by three anchor trees. This module builds the anchor triangle
 from pairwise clade-branch-score distances, validates its conditioning, and
 places a query tree in barycentric coordinates. See
-[The Three-Anchor 2D Chart](../theory/index.md#6-the-three-anchor-2d-chart).
+[A chart of tree space fixed by three anchor trees](../theory/index.md#4-a-chart-of-tree-space-fixed-by-three-anchor-trees).
 
 ::: hifuku.anchor_triangle.AnchorTriangle
 

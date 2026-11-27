@@ -58,7 +58,7 @@ three anchors \( r_1, r_2, r_3 \) is a neighbor-joining tree, computed by
 Jukes-Cantor (1969) correction for DNA and the Kimura (1983) correction for
 protein.
 The three anchors' pairwise distances are embedded in the plane to give the
-two-dimensional chart ([Section 6](../index.md#6-the-three-anchor-2d-chart)).
+two-dimensional chart ([Section 4](../index.md#4-a-chart-of-tree-space-fixed-by-three-anchor-trees)).
 
 Neighbor-joining suits this role because it is fast, deterministic, and returns a
 single unrooted tree with branch lengths, so the chart rests on a stable, cheaply

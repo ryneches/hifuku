@@ -62,7 +62,7 @@ Hifuku's tree distance is built on a normalized form of the branch score, with
 each branch indexed by the split it induces.
 The chart is fixed by three anchor trees, and a tree is located by its three
 distances \( s_1, s_2, s_3 \) to them, which give its barycentric coordinates in
-the [two-dimensional chart](../index.md#6-the-three-anchor-2d-chart).
+the [two-dimensional chart](../index.md#4-a-chart-of-tree-space-fixed-by-three-anchor-trees).
 
 Equation 1 is extensive in two respects. It tracks the absolute size of branch
 lengths, as Kuhner and Felsenstein note, and it sums over the \( 2m-3 \) splits
@@ -139,4 +139,4 @@ distance. Its three sums are read in one post-order traversal, in time linear in
 the node count, which makes it cheap enough for the distances that fix the chart
 coordinates. Because the branch score is Euclidean, Hifuku's chart is a projection
 of a Euclidean embedding (theory overview,
-[Section 6](../index.md#6-the-three-anchor-2d-chart)).
+[Section 4](../index.md#4-a-chart-of-tree-space-fixed-by-three-anchor-trees)).

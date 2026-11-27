@@ -55,9 +55,10 @@ The discussion of treespace states the missing ingredient plainly. Its authors
 note that regions of tree space are defined both by topology and by the trees'
 "log-likelihood under a specific evolutionary model," and write that although the
 package does not do so, "it would be interesting to incorporate information on
-tree log-likelihood as weights in the analysis." Hifuku's map is that map: the
-[elevation is the alignment log-likelihood](../index.md#3-phylogenetic-likelihood-the-elevation),
-computed exactly at every tree the survey visits. The same discussion points to
+tree log-likelihood as weights in the analysis." Hifuku's map is that map:
+each tree on it carries its
+[alignment log-likelihood](../index.md#1-phylogenetic-likelihood), computed
+exactly at every tree the survey visits. The same discussion points to
 t-SNE as a promising nonlinear projection for tree sets, which is the method
 Hifuku uses to stitch its per-gene charts into one frame.
 
@@ -77,12 +78,12 @@ regions of tree space that the chosen methods visited.
 Hifuku shares treespace's stance, that incongruence is the object of study and a
 metric embedding is the way to see it, and shares two of its metrics, the branch
 score (Ref: kuhner1994branch) and RF (Ref: robinson1981rf), which Hifuku merges
-into one normalized [distance](../index.md#5-the-tree-metric). The difference is
+into one normalized [distance](../index.md#3-the-distance-between-trees). The difference is
 in what is placed on the map. treespace projects a fixed set of already-inferred
 or already-sampled trees and reads off clusters. Hifuku instead
-[illuminates the landscape](../index.md#1-illumination-not-optimization) with a
+[illuminates the landscape](../index.md#quality-diversity-search) with a
 quality-diversity search, keeping the best tree in each region, and fixes a shared
-[three-anchor chart](../index.md#6-the-three-anchor-2d-chart) so that many genes
+[three-anchor chart](../index.md#4-a-chart-of-tree-space-fixed-by-three-anchor-trees) so that many genes
 occupy one common, reproducible frame rather than a layout that shifts with the
 sample. Where treespace summarizes each cluster with a median tree, Hifuku reports
 the elevation everywhere the survey reached.

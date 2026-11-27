@@ -53,7 +53,7 @@ Two binary trees on \( n \) leaves each have \( n - 3 \) interior splits, and th
 ## Relevance to Hifuku
 
 The RF distance is the topological term of Hifuku's tree metric
-([Section 5](../index.md#5-the-tree-metric)):
+([Section 3](../index.md#3-the-distance-between-trees)):
 
 $$d^2 = (1 - w)\left(1 - \frac{B}{\sqrt{A\,C}}\right) + w\,\frac{\mathrm{RF}}{2m - 6},$$
 
