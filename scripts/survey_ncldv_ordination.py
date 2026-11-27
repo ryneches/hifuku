@@ -58,6 +58,10 @@ MARKERS = ["capsid", "capsid-polinto", "dnapol", "pATPase", "pATPase-polinto",
 #:   are too divergent for the distance correction and are capped.
 #: - "no-primase-anchor": the same selection with primase removed from the
 #:   anchor pool.  primase is still surveyed, on the chart it fits best.
+#: - "occupancy-0.8": every tree leaves out the taxa that carry less than 80%
+#:   of the gene, as ``hifuku charts --min-occupancy 0.8 --q-min 0.5`` selects
+#:   the charts.  The primase tree then has no capped pairs, and the taxa common
+#:   to all ten trees fall from 49 to 27.
 VARIANTS = {
     "all-anchors": dict(
         min_occupancy=0.0,
@@ -82,6 +86,18 @@ VARIANTS = {
              ["dnapol", "pATPase-polinto", "rnapol2"]),
             (("pATPase", "rnapol1", "tf2s"),
              ["pATPase", "rnapol1", "tf2s"]),
+        ]),
+    "occupancy-0.8": dict(
+        min_occupancy=0.8,
+        charts=[
+            (("capsid", "pATPase-polinto", "tf2s"),
+             ["capsid"]),
+            (("capsid-polinto", "primase", "vltf3"),
+             ["capsid-polinto", "primase", "vltf3"]),
+            (("dnapol", "pATPase", "rnapol2"),
+             ["dnapol", "pATPase", "rnapol2"]),
+            (("pATPase-polinto", "rnapol1", "tf2s"),
+             ["pATPase-polinto", "rnapol1", "tf2s"]),
         ]),
 }
 
