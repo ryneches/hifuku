@@ -22,8 +22,9 @@ of the survey's first segment, which still holds all three outcomes; a settled
 archive holds no candidate that wins.  Each interchange of each elite of that
 archive is placed and scored with Hifuku's own code, and one of each outcome is
 drawn.  The interchanged branch is red in both trees, and the two subtrees it
-exchanges are orange.  A log-likelihood bar around a bubble spans the gate,
-from its floor to the best tree of the archive, and its needle marks the tree's
+exchanges are orange.  A log-likelihood bar around a bubble runs from below
+the floor of the gate to the best tree of the archive.  A fine line marks the
+floor, the part below it is gray, and the needle marks the tree's
 log-likelihood.
 
 The script writes ``survey-schematic.pdf`` and ``survey-schematic.png`` to
@@ -103,6 +104,10 @@ ARC_GAP = 2.5       # bubble edge, or bar, to a curved label
 BAR_GAP = 2.0       # bubble edge to the log-likelihood bar
 BAR_W = 4.5         # width of the log-likelihood bar
 LABEL_CLEAR = 4.0   # outer edge of a bar to the label above it
+#: The part of a log-likelihood bar below the floor of the gate, as a share of
+#: the range from the floor to the best tree, and its color.
+BAR_BELOW_FLOOR = 0.18
+BAR_BELOW = "#dddcd7"
 HALO = [withStroke(linewidth=2.5, foreground=SURFACE)]
 LABEL_SIZE = 7.0    # font size of the names on bubbles
 NOTE_SIZE = 7.0     # font size of the notes
@@ -443,20 +448,29 @@ def thought_trail(ax, t, a, b):
 
 
 def logl_bar(ax, t, c, logl, center=np.pi / 2, span=np.radians(120.0)):
-    """A bar over a bubble, shaded from the gate's floor on the left to the
+    """A bar over a bubble, from below the gate's floor on the left to the
     best tree on the right, with a needle at ``logl``.
 
     The bar spans ``span`` radians centered at ``center``.  It runs clockwise
     over the upper half of the bubble and counterclockwise under the lower
     half, so that a more likely tree reads further to the right either way.
-    The needle lies within the band of the bar, so that it clears the tree
-    inside and the label outside.  The word "logL" continues the arc past the
-    high end.
+    Its low end, below the floor of the gate, is gray: a tree there cannot
+    create a niche.  A fine line marks the floor, and the blue ramp runs from
+    the floor to the best tree.  The needle lies within the band of the bar, so
+    that it clears the tree inside and the label outside.  The word "logL"
+    continues the arc past the high end.
     """
     turn = -1.0 if np.sin(center) >= 0.0 else 1.0
     start, end = center - turn * span / 2, center + turn * span / 2
     r0, r1 = BUBBLE_R + BAR_GAP, BUBBLE_R + BAR_GAP + BAR_W
-    n = 48
+    low = FLOOR - BAR_BELOW_FLOOR * (BEST - FLOOR)
+
+    def at(value):
+        """The angle of a log-likelihood on the bar."""
+        share = min(max((value - low) / (BEST - low), 0.0), 1.0)
+        return start + share * (end - start)
+
+    n = 56
     edges = np.linspace(start, end, n + 1)
     artists = []
     for i in range(n):
@@ -464,14 +478,18 @@ def logl_bar(ax, t, c, logl, center=np.pi / 2, span=np.radians(120.0)):
         ring = np.vstack([c + r0 * np.column_stack([np.cos(a), np.sin(a)]),
                           c + r1 * np.column_stack([np.cos(a[::-1]),
                                                     np.sin(a[::-1])])])
-        patch = Polygon(ring, closed=True, fc=BAR_CMAP((i + 0.5) / n),
-                        ec="none",
-                        transform=t, zorder=4)
+        value = low + (i + 0.5) / n * (BEST - low)
+        fill = (BAR_BELOW if value < FLOOR
+                else BAR_CMAP((value - FLOOR) / (BEST - FLOOR)))
+        patch = Polygon(ring, closed=True, fc=fill, ec="none", transform=t,
+                        zorder=4)
         ax.add_patch(patch)
         artists.append(patch)
-    share = min(max((logl - FLOOR) / (BEST - FLOOR), 0.0), 1.0)
-    angle = start + share * (end - start)
-    u = np.array([np.cos(angle), np.sin(angle)])
+    # The floor of the gate, a fine line across the bar.
+    u = np.array([np.cos(at(FLOOR)), np.sin(at(FLOOR))])
+    ax.plot(*np.column_stack([c + (r0 - 1.0) * u, c + (r1 + 1.0) * u]),
+            color=INK_2, lw=0.7, solid_capstyle="butt", transform=t, zorder=5)
+    u = np.array([np.cos(at(logl)), np.sin(at(logl))])
     ax.plot(*np.column_stack([c + r0 * u, c + r1 * u]), color=INK, lw=2.0,
             solid_capstyle="butt", transform=t, zorder=6)
     # "logL" set on the bar's own circle, starting just past its high end.

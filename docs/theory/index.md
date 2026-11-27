@@ -79,8 +79,8 @@ Hifuku takes four steps beyond these tools:
   shows that tree (Section 4).
 - **Quality-diversity illumination.** Hifuku computes the trees it draws. A
   quality-diversity search, a method new to phylogenetics, finds the
-  highest-likelihood tree it can in each region of the chart, and the map's
-  elevation is that tree's log-likelihood. The trees on the map are chosen to
+  highest-likelihood tree it can in each region of the chart, and the map
+  shows that tree's log-likelihood. The trees on the map are chosen to
   cover the chart, not left over from a search for one best tree or drawn in
   proportion to posterior probability.
 
@@ -112,18 +112,21 @@ loop:
     exchanges are orange. (c) to (e) Steps 3 and 4: the candidate goes to the
     niche where it lands, a parallelogram of the grid of barycentric
     coordinates (Section 5.1), and the red arrow shows the move from the
-    parent's niche. In (c) the niche is empty, shown by the empty bubble, and
-    the candidate is inside the gate, so it is kept. In (d) the niche
-    holds an elite with a higher log-likelihood, so the candidate is
-    discarded. In (e) the candidate beats the elite and replaces it. The
-    ribbon marks the tree that holds the niche after the step. Each bar runs
-    from the floor of the gate on the left to the best tree found so far on
-    the right, and its needle marks the tree's log-likelihood. (f) The
-    finished archive holds one elite in each filled niche, shaded by its
-    log-likelihood in the blue of the bars, light for low and dark for high. Every tree, niche and log-likelihood is real, from a survey of a
-    synthetic gene: (b) to (e) from its archive after the first segment, when
-    all three outcomes still occurred, and (f) from its archive at the halt.
-    The trees are drawn with equal branch lengths.
+    parent's niche. Each bar shows a tree's log-likelihood by its needle, on a
+    scale that rises from left to right to the best tree found so far. The
+    fine line on the bar is the floor of the log-likelihood gate (Section 5.4):
+    a candidate below it cannot create a niche, and the part of the bar below
+    it is gray. In (c) the niche is empty, shown by the empty bubble, and the
+    candidate is above the floor, so it is kept. In (d) the niche holds an
+    elite with a higher log-likelihood, so the candidate is discarded. In (e)
+    the candidate beats the elite and replaces it. The ribbon marks the tree
+    that holds the niche after the step. (f) The finished archive holds one
+    elite in each filled niche, shaded by its log-likelihood in the blue of
+    the bars, light for low and dark for high. Every tree, niche and
+    log-likelihood is real, from a survey of a synthetic gene: (b) to (e) from
+    its archive early in the survey, when all three outcomes still occurred,
+    and (f) from its archive when the survey stopped (Section 6). The trees
+    are drawn with equal branch lengths.
 
     [:material-file-pdf-box: PDF](figures/survey-schematic.pdf) · [:material-code-tags: `scripts/survey_schematic.py`](https://github.com/ryneches/hifuku/blob/main/scripts/survey_schematic.py)
 
@@ -206,9 +209,10 @@ slowly enough that more effort would add little, which saves computation
 ## 1. Phylogenetic likelihood
 
 Hifuku scores every tree by its likelihood: the probability of the aligned
-sequence data given that tree, its branch lengths, and a substitution model. Computing it naively would require summing over all ancestral character
-states at every internal node at once, a cost that grows exponentially with tree
-size. Felsenstein (1981) showed that a dynamic-programming pass reduces this to
+sequence data given that tree, its branch lengths, and a substitution model.
+Computing it naively would require summing over all ancestral character states
+at every internal node at once, a cost that grows exponentially with tree size.
+Felsenstein (1981) showed that a dynamic-programming pass reduces this to
 linear time: because the tree is acyclic, partial likelihoods can be computed
 from tips to root, each internal node depending only on its children.
 
@@ -444,7 +448,7 @@ information to carry.
 
 ### 4.3 Locating a tree on the chart
 
-A query tree \( Q \) at distances \( s_1, s_2, s_3 \) from the anchors is placed
+A tree \( T \) at distances \( s_1, s_2, s_3 \) from the anchors is placed
 by linear trilateration. Writing \( f_i(X) = |X - P_i|^2 - s_i^2 \) and
 subtracting \( f_1 \) from \( f_2 \) and \( f_3 \) cancels \( |X|^2 \) and leaves
 a 2x2 linear system for the in-plane position \( X \):
@@ -504,12 +508,12 @@ survey fills.
 ### 5.1 Niches: cells of a grid of barycentric coordinates
 
 A niche is a cell of a grid over the two barycentric coordinates
-\( (\lambda_1, \lambda_2) \) of a tree (Section 4.3). With a cell side \( c \)
-and an origin \( o \), a tree lies in the niche
+\( (\lambda_1, \lambda_2) \) of a tree (Section 4.3). With a cell side
+\( \delta \) and an origin \( o \), a tree lies in the niche
 
 $$
-(i, j) = \left( \left\lfloor \frac{\lambda_1 - o}{c} \right\rfloor ,\;
-\left\lfloor \frac{\lambda_2 - o}{c} \right\rfloor \right).
+(i, j) = \left( \left\lfloor \frac{\lambda_1 - o}{\delta} \right\rfloor ,\;
+\left\lfloor \frac{\lambda_2 - o}{\delta} \right\rfloor \right).
 $$
 
 The third coordinate, \( \lambda_3 = 1 - \lambda_1 - \lambda_2 \), adds no
@@ -534,7 +538,7 @@ computed exactly for every candidate. The elite of a niche is the
 highest-likelihood tree found in it. A candidate replaces the elite of its
 niche only when its log-likelihood is higher. Unlike a Markov chain, the
 survey never keeps a worse tree in a niche: placement compares log-likelihoods
-and nothing else. The elevation of each niche is therefore the measured
+and nothing else. The value of each niche is therefore the measured
 log-likelihood of a real tree, which the survey stores.
 
 ### 5.3 Moves that make candidate trees
@@ -602,6 +606,7 @@ same scale.
     - Kishino, H., & Hasegawa, M. (1989). Evaluation of the maximum likelihood estimate of the evolutionary tree topologies from DNA sequence data, and the branching order in Hominoidea. *Journal of Molecular Evolution*, **29**(2), 170-179.
     - [:material-lock: DOI](https://doi.org/10.1007/BF02100115)
     - [:material-note-text-outline: Mouret & Clune 2015](literature/mouret2015mapelites.md) · [:material-note-text-outline: Kishino & Hasegawa 1989](literature/kishino1989logl.md)
+    - The step of each move across the chart, its fall with the taxon count, and the cell side at which one interchange crosses one cell are derived in `docs/theory/algebra/kuhner1994-robinson1981-cell-resonance.py`.
     - The square-root scaling of the margin, and the per-site standard deviation at which a margin \( c\sqrt{n} \) equals the 95% half-width of the source's equation 13, are derived in `docs/theory/algebra/kishino1989logl-margin-scaling.py`.
     - [:material-code-tags: `run_archive`][hifuku.archive.run_archive] · [:material-code-tags: `EliteArchive`][hifuku.archive.EliteArchive] · [:material-code-tags: `run_archive_gpu`][hifuku.gpu_walk.run_archive_gpu]
     - [:material-code-tags: `nni_move`][hifuku.moves.nni_move] · [:material-code-tags: `spr_move`][hifuku.moves.spr_move] · [:material-code-tags: `branch_slide_move`][hifuku.moves.branch_slide_move] · [:material-code-tags: `branch_scale_move`][hifuku.moves.branch_scale_move]
@@ -854,7 +859,7 @@ is drawn, how its elites are compared, and what the map can and cannot say.
 
 ### 7.1 Drawing an archive as a likelihood surface
 
-**Elevation.** The elevation of a niche is the log-likelihood of its elite, the
+**Niche values.** The value of a niche is the log-likelihood of its elite, the
 best tree the survey found there.
 
 **Interpolated surface.** For a smooth surface the scattered elite
@@ -1017,8 +1022,9 @@ rerun on current surveys, saved through save_figure with a PDF beside it. -->
     Left: the survey of each of ten NCLDV core genes in its own anchor frame.
     Right: the elites of all ten genes projected into one plane by t-SNE, each
     gene in its color, with each chart's anchor frame drawn as a graticule.
-    Opacity encodes log-likelihood. Genes that lie near each other share
-    phylogenetic signal, and primase lies apart from the rest. This map is from
+    Opacity encodes log-likelihood. t-SNE keeps the neighbors of each elite and
+    not the distances between groups, so the gaps between genes on the right
+    are not to scale. This map is from
     an earlier version of Hifuku, made for a poster: its legend shows an earlier
     form of the tree metric, and it will be replaced by a map made with the
     current code.
