@@ -18,15 +18,20 @@ topological moves; the QD-score rule at tau = 0.1; and a budget of 24 million
 variations, the cap of the move-mix surveys.  At tau = 0.1 a survey of some
 genes can use the whole budget without stopping.
 
-Each launch writes a new directory, ``datasets/ncldv-ordination/<UTC time>``.
-It holds the run file of each chart, ``chart<i>.h5``, the merged file
-``ncldv_ordination.h5``, and ``launch.txt``, which records the commit and the
-settings.  The script never writes into an existing directory.
+The variants in ``VARIANTS`` differ in their charts and in the min_occupancy
+of their neighbor-joining trees, so that the effect of a poorly resolved
+anchor tree on the surveys and the map can be measured.
 
-    python scripts/survey_ncldv_ordination.py [OUT_DIR]
+Each launch writes a new directory,
+``datasets/ncldv-ordination/<UTC time>-<variant>``.  It holds the run file of
+each chart, ``chart<i>.h5``, the merged file ``ncldv_ordination.h5``, and
+``launch.txt``, which records the commit and the settings.  The script never
+writes into an existing directory.
+
+    python scripts/survey_ncldv_ordination.py [--variant NAME] [OUT_DIR]
 """
+import argparse
 import subprocess
-import sys
 import time
 from datetime import datetime, timezone
 from pathlib import Path
@@ -44,18 +49,41 @@ CORE = _ROOT / "notebooks" / "data" / "ncldv_markers" / "core"
 MARKERS = ["capsid", "capsid-polinto", "dnapol", "pATPase", "pATPase-polinto",
            "primase", "rnapol1", "rnapol2", "tf2s", "vltf3"]
 
-#: Each chart as its three anchors and the genes surveyed on it, as
-#: notebooks/chart-selection.py assigns them at a quality floor of 0.5.
-CHARTS = [
-    (("capsid", "primase", "tf2s"),
-     ["capsid", "primase"]),
-    (("capsid-polinto", "rnapol2", "vltf3"),
-     ["capsid-polinto", "vltf3"]),
-    (("dnapol", "pATPase-polinto", "rnapol2"),
-     ["dnapol", "pATPase-polinto", "rnapol2"]),
-    (("pATPase", "rnapol1", "tf2s"),
-     ["pATPase", "rnapol1", "tf2s"]),
-]
+#: Each variant of the survey: its charts, as three anchors and the genes
+#: surveyed on each, and the min_occupancy of its neighbor-joining trees.
+#: Every variant selects its charts with a triangle-quality floor of 0.5.
+#:
+#: - "all-anchors": every gene may anchor a chart, as notebooks/chart-selection.py
+#:   selects them.  primase anchors a chart, though 127 of its 1176 taxon pairs
+#:   are too divergent for the distance correction and are capped.
+#: - "no-primase-anchor": the same selection with primase removed from the
+#:   anchor pool.  primase is still surveyed, on the chart it fits best.
+VARIANTS = {
+    "all-anchors": dict(
+        min_occupancy=0.0,
+        charts=[
+            (("capsid", "primase", "tf2s"),
+             ["capsid", "primase"]),
+            (("capsid-polinto", "rnapol2", "vltf3"),
+             ["capsid-polinto", "vltf3"]),
+            (("dnapol", "pATPase-polinto", "rnapol2"),
+             ["dnapol", "pATPase-polinto", "rnapol2"]),
+            (("pATPase", "rnapol1", "tf2s"),
+             ["pATPase", "rnapol1", "tf2s"]),
+        ]),
+    "no-primase-anchor": dict(
+        min_occupancy=0.0,
+        charts=[
+            (("capsid", "tf2s", "vltf3"),
+             ["capsid"]),
+            (("capsid-polinto", "tf2s", "vltf3"),
+             ["capsid-polinto", "primase", "vltf3"]),
+            (("dnapol", "pATPase-polinto", "rnapol2"),
+             ["dnapol", "pATPase-polinto", "rnapol2"]),
+            (("pATPase", "rnapol1", "tf2s"),
+             ["pATPase", "rnapol1", "tf2s"]),
+        ]),
+}
 
 MODEL = "lg"
 METRIC_W = 0.5
@@ -99,9 +127,17 @@ def _commit():
 
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--variant", choices=sorted(VARIANTS),
+                        default="all-anchors")
+    parser.add_argument("out_dir", nargs="?", type=Path)
+    args = parser.parse_args()
+    variant = VARIANTS[args.variant]
+    charts = variant["charts"]
+
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-    out = (Path(sys.argv[1]) if len(sys.argv) > 1
-           else _ROOT / "datasets" / "ncldv-ordination" / stamp)
+    out = args.out_dir or (_ROOT / "datasets" / "ncldv-ordination"
+                           / f"{stamp}-{args.variant}")
     if out.exists():
         raise SystemExit(f"{out} exists; this script does not write into an "
                          "existing directory")
@@ -110,26 +146,28 @@ def main():
         raise SystemExit(f"missing core alignments: {missing}")
     out.mkdir(parents=True)
     (out / "launch.txt").write_text(
-        f"started {stamp}\ncommit {_commit()}\nmodel {MODEL}\nw {METRIC_W}\n"
-        + "".join(f"chart {'+'.join(a)}: {', '.join(g)}\n" for a, g in CHARTS)
+        f"started {stamp}\ncommit {_commit()}\nvariant {args.variant}\n"
+        f"model {MODEL}\nw {METRIC_W}\n"
+        f"min_occupancy {variant['min_occupancy']}\n"
+        + "".join(f"chart {'+'.join(a)}: {', '.join(g)}\n" for a, g in charts)
         + "".join(f"{k} {v}\n" for k, v in PARAMS.items()))
 
     spec = FrameworkSpec(
         alignments={m: str(CORE / f"{m}.faa") for m in MARKERS},
-        charts=[anchors for anchors, _genes in CHARTS],
-        model=MODEL, w=METRIC_W)
+        charts=[anchors for anchors, _genes in charts],
+        model=MODEL, w=METRIC_W, min_occupancy=variant["min_occupancy"])
 
     print(f"building the framework: {len(MARKERS)} alignments, "
-          f"{len(CHARTS)} charts ...", flush=True)
+          f"{len(charts)} charts ...", flush=True)
     t0 = time.perf_counter()
     framework = Framework.build(spec)
     print(f"  framework {framework.digest()[:12]}, {framework.n_taxa} taxa, "
           f"built in {framework.wall_seconds:.1f} s", flush=True)
 
     parts = []
-    for i, (_anchors, genes) in enumerate(CHARTS):
+    for i, (_anchors, genes) in enumerate(charts):
         label = framework.charts[i].label
-        print(f"[{i + 1}/{len(CHARTS)}] {label}: {', '.join(genes)}",
+        print(f"[{i + 1}/{len(charts)}] {label}: {', '.join(genes)}",
               flush=True)
         batch = Batch(framework=spec, label=label,
                       work=[WorkSpec(chart=i, genes=genes)],
