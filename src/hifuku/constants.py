@@ -427,6 +427,17 @@ TREE_COMPRESSION_LEVEL: int = 4
 # is what a person can actually use, so the name becomes one.
 CLOUD_LABEL_MAX_CHARS: int = 48
 
+# ---- Ordination ----
+# The number of nearest cloud points over which project_landmarks averages the
+# embedded position of a landmark.  An embedding such as t-SNE keeps
+# neighborhoods and not distances, so an average of embedded positions means
+# something only within one neighborhood.  Averaged over every point instead,
+# a large cluster a little farther away in the original space outweighs the
+# small cluster a landmark is nearest to, and the landmark lands among another
+# cluster or between clusters.  On the ten NCLDV marker genes this misplaced 4
+# of 10 anchor trees; 10 nearest points placed every anchor among its own gene.
+LANDMARK_NEIGHBORS: int = 10
+
 # ---- Provenance digests ----
 # The digest scheme's own version, mixed into every digest this package makes.
 # A change to what a digest covers, or to how the bytes are laid out, changes

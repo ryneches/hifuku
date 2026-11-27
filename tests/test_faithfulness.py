@@ -159,11 +159,33 @@ def test_landmarks_return_one_row_each():
     assert placed.shape == (5, 2)
 
 
-def test_a_wide_kernel_pulls_a_landmark_toward_the_centroid():
+def test_a_wide_kernel_over_every_point_pulls_a_landmark_toward_the_centroid():
     X = _gaussian(200, dim=4, seed=17)
     coords = mds(squareform(pdist(X)), dim=2)
-    placed = project_landmarks(coords, X, X[:1] + 0.1, sigma=1e6)
+    placed = project_landmarks(coords, X, X[:1] + 0.1, sigma=1e6, k=len(X))
     assert np.allclose(placed[0], coords.mean(axis=0), atol=1e-6)
+
+
+def test_a_landmark_lands_among_its_nearest_points_not_between_clusters():
+    """A large cluster a little farther away must not pull a landmark off the
+    small cluster it is nearest to.
+
+    An embedding such as t-SNE keeps neighborhoods and not distances, so two
+    clusters can lie far apart on the map at any separation in the original
+    space.  The landmark is 1.0 from the center of the small cluster A and 1.3
+    from the center of the large cluster B.  Averaged over every point, B
+    outweighs A by its size and the landmark lands between the two clusters on
+    the map, among no point at all.
+    """
+    rng = np.random.default_rng(18)
+    a = rng.normal(scale=0.05, size=(30, 4))
+    b = rng.normal(scale=0.05, size=(600, 4)) + np.array([2.3, 0, 0, 0])
+    X = np.vstack([a, b])
+    coords = np.vstack([np.zeros((30, 2)), np.full((600, 2), 100.0)])
+    coords += rng.normal(scale=0.5, size=coords.shape)
+    landmark = np.array([[1.0, 0, 0, 0]])
+    placed = project_landmarks(coords, X, landmark)
+    assert np.linalg.norm(placed[0]) < 3.0, placed
 
 
 def test_the_cumulate_runs_over_every_ratio():

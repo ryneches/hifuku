@@ -25,6 +25,8 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from hifuku.constants import LANDMARK_NEIGHBORS
+
 
 __all__ = [
     "split_coordinates", "distances", "mds", "ScalingReport",
@@ -497,13 +499,20 @@ def intrinsic_dimension(D, discard: float = 0.1) -> float:
     return float((x @ y) / (x @ x))
 
 
-def project_landmarks(coords, X, landmarks, sigma=None) -> np.ndarray:
+def project_landmarks(coords, X, landmarks, sigma=None, k=None) -> np.ndarray:
     """Place points that are not in the cloud into an existing embedding.
 
     An anchor tree is a coordinate reference, not a member of the cloud, so it
     has no row in the embedding.  This puts one on the map by averaging the
-    embedded positions of the cloud, weighted by closeness in the original
-    space.
+    embedded positions of its ``k`` nearest cloud points, weighted by closeness
+    in the original space.
+
+    The average runs over the nearest points only, because an embedding such
+    as t-SNE keeps neighborhoods and not distances: two clusters can lie far
+    apart on the map at any separation in the original space.  An average over
+    every point lets a large cluster a little farther away outweigh the small
+    one a landmark is nearest to, and the landmark lands among the wrong
+    cluster or between clusters.
 
     Parameters
     ----------
@@ -518,7 +527,11 @@ def project_landmarks(coords, X, landmarks, sigma=None) -> np.ndarray:
         Width of the weighting kernel.  Defaults to the median distance from a
         landmark to its nearest cloud point, which follows the scale of the
         data.  A small width places a landmark on its nearest cloud point, and a
-        large one pulls every landmark to the centroid.
+        large one gives its ``k`` nearest points equal weight.
+    k : int, optional
+        The number of nearest cloud points to average over.  Defaults to
+        :data:`hifuku.constants.LANDMARK_NEIGHBORS`.  A ``k`` as large as the
+        cloud averages over every point.
 
     Returns
     -------
@@ -535,18 +548,27 @@ def project_landmarks(coords, X, landmarks, sigma=None) -> np.ndarray:
             f"the cloud has {X.shape[0]} rows and the embedding "
             f"{coords.shape[0]}")
 
+    if k is None:
+        k = LANDMARK_NEIGHBORS
+    k = int(k)
+    if k < 1:
+        raise ValueError(f"k is {k}; a landmark needs at least one cloud point")
+    k = min(k, X.shape[0])
+
     D = cdist(landmarks, X)
     if sigma is None:
         sigma = float(np.median(D.min(axis=1)))
     if sigma <= 0.0:
         sigma = np.finfo(np.float64).tiny
 
+    # The k nearest cloud points of each landmark, and their distances.
+    near = np.argpartition(D, k - 1, axis=1)[:, :k]
+    Dk = np.take_along_axis(D, near, axis=1)
     # Shift by the row minimum before the exponential, so a landmark far from
     # every cloud point still gets usable weights instead of underflowing.
-    W = np.exp(-0.5 * ((D - D.min(axis=1, keepdims=True)) / sigma) ** 2)
-    total = W.sum(axis=1, keepdims=True)
-    W = np.where(total > 0.0, W / np.where(total > 0.0, total, 1.0), 0.0)
-    return W @ coords
+    W = np.exp(-0.5 * ((Dk - Dk.min(axis=1, keepdims=True)) / sigma) ** 2)
+    W /= W.sum(axis=1, keepdims=True)
+    return np.einsum("mk,mkd->md", W, coords[near])
 
 
 def ordinate(D, method: str = "tsne", **kw) -> np.ndarray:
