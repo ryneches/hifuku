@@ -107,10 +107,9 @@ LABEL_CLEAR = 4.0   # outer edge of a bar to the label above it
 #: The part of a log-likelihood bar below the floor of the gate, as a share of
 #: the range from the floor to the best tree, and its color.
 BAR_BELOW_FLOOR = 0.18
-BAR_BELOW = "#dddcd7"
+BAR_BELOW = "#bfbdb6"
 HALO = [withStroke(linewidth=2.5, foreground=SURFACE)]
 LABEL_SIZE = 7.0    # font size of the names on bubbles
-NOTE_SIZE = 7.0     # font size of the notes
 LABEL_GAP = 6.0     # first offset tried for a label
 GAP = 3.0           # least clearance between a label and the diagram
 STEP = 3.0          # outward step while a label is not clear
@@ -487,7 +486,7 @@ def logl_bar(ax, t, c, logl, center=np.pi / 2, span=np.radians(120.0)):
         artists.append(patch)
     # The floor of the gate, a fine line across the bar.
     u = np.array([np.cos(at(FLOOR)), np.sin(at(FLOOR))])
-    ax.plot(*np.column_stack([c + (r0 - 1.0) * u, c + (r1 + 1.0) * u]),
+    ax.plot(*np.column_stack([c + (r0 + 0.4) * u, c + (r1 - 0.4) * u]),
             color=INK_2, lw=0.7, solid_capstyle="butt", transform=t, zorder=5)
     u = np.array([np.cos(at(logl)), np.sin(at(logl))])
     ax.plot(*np.column_stack([c + r0 * u, c + r1 * u]), color=INK, lw=2.0,
@@ -577,22 +576,6 @@ def is_clear(ax, ann, polygons, placed=()):
         return False
     return not any(MPath(ax.transData.transform(p)).intersects_bbox(
         box, filled=True) for p in polygons)
-
-
-def note(ax, text, at, direction, size=NOTE_SIZE, color=INK):
-    """A label for the point ``at``, to be moved out along ``direction``."""
-    d = unit(direction)
-    ha = "left" if d[0] > 0.35 else "right" if d[0] < -0.35 else "center"
-    va = "bottom" if d[1] > 0.35 else "top" if d[1] < -0.35 else "center"
-    ann = ax.annotate(text, at, xytext=d * LABEL_GAP,
-                      textcoords="offset points", ha=ha, va=va,
-                      fontsize=size, color=color, zorder=7,
-                      bbox=dict(boxstyle="square,pad=0.1", fc=SURFACE,
-                                ec="none"),
-                      arrowprops=dict(arrowstyle="-", color=INK_2, lw=0.6,
-                                      shrinkA=1.0, shrinkB=2.0))
-    ann.direction = d
-    return ann
 
 
 def place(ax, notes, polygons):
@@ -706,6 +689,9 @@ def move_arrow(ax, a, b, radius, bulge):
 #: Move arrows waiting for the final limits, as
 #: ``(axes, from, to, radius, bulge)``.
 MOVE_ARROWS = []
+#: The length and half width of the head of a move arrow, in points.
+HEAD_LENGTH = 4.4
+HEAD_HALF_WIDTH = 2.2
 
 
 def draw_move_arrows():
@@ -732,23 +718,29 @@ def draw_move_arrows():
         ccw = (t1 - t0) % (2 * math.pi)
         passes = (far - t0) % (2 * math.pi) < ccw
         sweep = ccw if passes else ccw - 2 * math.pi
-        theta = t0 + np.linspace(0.0, sweep, 64)
-        points = to_data(center_point + radius * np.column_stack(
-            [np.cos(theta), np.sin(theta)]))
+        # The head is a triangle whose base sits on the arc HEAD_LENGTH short
+        # of the target and whose tip is the target, so it points along the
+        # chord of its own length of arc and meets the shaft without a kink.
+        px = fig.dpi / 72.0
+        length = HEAD_LENGTH * px
+        back = math.copysign(2.0 * math.asin(min(1.0, length / (2 * radius))),
+                             sweep)
+        theta = t0 + np.linspace(0.0, sweep - back, 64)
+        shaft = center_point + radius * np.column_stack([np.cos(theta),
+                                                         np.sin(theta)])
+        base = shaft[-1]
+        axis = (B - base) / np.hypot(*(B - base))
+        side = np.array([-axis[1], axis[0]]) * HEAD_HALF_WIDTH * px
+        head = np.vstack([B, base + side, base - side])
         # The loop passes under the bubbles; its head is drawn over them, so
         # that a tail pointing at the same niche cannot hide it.
-        ax.plot(*points.T, color=MOVED, lw=1.3, solid_capstyle="butt",
+        ax.plot(*to_data(shaft).T, color=MOVED, lw=1.3, solid_capstyle="butt",
                 zorder=3.7)
-        ax.add_patch(FancyArrowPatch(path=MPath(points[-6:]),
-                                     arrowstyle="-|>", mutation_scale=11,
-                                     color=MOVED, lw=1.3, zorder=4.6))
+        ax.add_patch(Polygon(to_data(head), closed=True, fc=MOVED, ec=MOVED,
+                             lw=0.6, zorder=4.6))
 
 
-# The grid behind panels (b) to (e): the filled niches of the loop archive and
-# their eight neighbors.
-near = {(i + a, j + b) for i, j in loop.elites
-        for a in (-1, 0, 1) for b in (-1, 0, 1)}
-grid_cells = [cell_polygon(k) for k in sorted(near)]
+# The filled niches of the loop archive, drawn in panels (b) to (e).
 loop_cells = [cell_polygon(k) for k in loop.elites]
 
 
@@ -769,6 +761,12 @@ def _reach(arch):
 #: enough to hold every filled niche of both archives, and no further, so the
 #: grid covers the triangle and only the sides where niches lie outside it.
 REACH = np.maximum(_reach(loop), _reach(archive)) + 0.02
+
+#: The corners of the region the graticule covers, where every lambda_k is at
+#: least -REACH[k]: the extent that panels (b) to (f) must show.
+GRID_EXTENT = np.column_stack(to_xy(
+    np.array([-REACH[0], 1.0 + REACH[1] + REACH[2], -REACH[0]]),
+    np.array([-REACH[1], -REACH[1], 1.0 + REACH[0] + REACH[2]])))
 
 
 def graticule(ax, arch=loop):
@@ -870,7 +868,7 @@ fixed += trail
 fixed += move_menu(ax, t, middle - np.array([48.0, 0.0]),
                    middle - np.array([6.0, 0.0]))
 panels.append(dict(ax=ax, notes=[], obstacles=[], fixed=fixed,
-                   points=np.vstack([corners] + grid_cells)))
+                   points=np.vstack([corners, GRID_EXTENT])))
 
 
 #: The placement of the two bubbles and the move arrow of each outcome panel,
@@ -943,7 +941,7 @@ def outcome_panel(position, title, move, verdict):
                                **place_at("other"))
     fixed += artists
     panels.append(dict(ax=ax, notes=[], obstacles=[], fixed=fixed,
-                       points=np.vstack([corners] + grid_cells)))
+                       points=np.vstack([corners, GRID_EXTENT])))
 
 
 outcome_panel(2, "(c) Candidates fill empty niches", FILLS, "kept")
@@ -967,13 +965,47 @@ for key, p in zip(archive.elites, final_cells):
                          fc=cmap_a(norm(archive.elites[key].logL)),
                          ec=SURFACE, lw=0.6, zorder=3))
 best = max(archive.elites, key=lambda k: archive.elites[k].logL)
-ax.add_patch(Polygon(cell_polygon(best, archive), closed=True, fill=False,
-                     ec=INK, lw=1.6, zorder=4))
-notes = [note(ax, "best tree", center(best, archive), (0.35, -1.0), size=8)]
-panels.append(dict(ax=ax, notes=notes, obstacles=[corners] + final_cells,
-                   fixed=[], points=np.vstack([corners] + final_cells)))
+# The best tree: a ring on its niche, and a label in the upper right of the
+# grid, joined by a gentle arc that reads across the grid lines.
+ax.plot(*center(best, archive), "o", mfc="none", mec=INK, mew=1.4, ms=8,
+        zorder=4)
+corner_points = np.vstack(final_cells)
+label_at = (corner_points[:, 0].max(),
+            corner_points[:, 1].max() + 0.04 * np.ptp(corners[:, 1]))
+best_label = ax.annotate(
+    "best tree", center(best, archive), xytext=label_at, textcoords="data",
+    ha="center", va="bottom", fontsize=8, color=INK, zorder=7,
+    bbox=dict(boxstyle="square,pad=0.15", fc=SURFACE, ec="none"),
+    arrowprops=dict(arrowstyle="-", color=INK, lw=1.0, shrinkA=2.0,
+                    shrinkB=5.0, connectionstyle="arc3,rad=-0.25"))
+panels.append(dict(ax=ax, notes=[], obstacles=[], fixed=[best_label],
+                   points=np.vstack([corners, GRID_EXTENT] + final_cells)))
 
 lay_out(panels)
+
+
+def fit_height():
+    """Shrink the figure until each grid cell is as tall as its chart.
+
+    A chart keeps equal aspect and the width of its cell, so a cell taller
+    than the chart leaves empty space below it.  Taking that space out of the
+    figure height leaves the width of each chart, and so the scale of every
+    drawing in points, unchanged.
+    """
+    ax = panels[0]["ax"]
+    for _ in range(6):
+        fig.canvas.draw()
+        cell = SLOTS[0].get_position(fig)
+        slack = (cell.height - ax.get_position().height) * fig.get_figheight()
+        if slack < 0.005:
+            break
+        fig.set_figheight(fig.get_figheight() - 0.9 * 3 * slack)
+
+
+width_before = panels[0]["ax"].get_position().width * fig.get_figwidth()
+fit_height()
+assert abs(panels[0]["ax"].get_position().width * fig.get_figwidth()
+           - width_before) < 1e-3, "fitting the height changed the chart width"
 draw_move_arrows()
 
 OUT.mkdir(parents=True, exist_ok=True)
