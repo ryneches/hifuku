@@ -49,6 +49,7 @@ notebooks/data/ncldv_markers/core/
 datasets/phylome205/
 datasets/gtdb/
 datasets/move-mix/
+datasets/ncldv-ordination/
 
 # generated knowledge graph (graphify output)
 graphify-out/
