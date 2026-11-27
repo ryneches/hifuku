@@ -81,6 +81,7 @@ nav:
       - Ayres et al. 2019: theory/literature/ayres2019.md
       - Neighbor-Joining (Saitou & Nei 1987): theory/literature/saitou1987nj.md
     - Tree Selection and Confidence:
+      - The Bootstrap (Felsenstein 1985): theory/literature/felsenstein1985bootstrap.md
       - Kishino & Hasegawa 1989: theory/literature/kishino1989logl.md
       - Shimodaira & Hasegawa 1999: theory/literature/shimodaira1999logl.md
       - Shimodaira 2002 (AU test): theory/literature/shimodaira2002au-test.md
@@ -119,6 +120,9 @@ nav:
       - Fine-Scale Cophylogeny (Demastes et al. 2012): theory/literature/demastes2012cophylogeny.md
       - NCLDV Core Genes (Guglielmini et al. 2019): theory/literature/guglielmini2019.md
     - Ordination and Projection Quality:
+      - Graphs in Statistical Analysis (Anscombe 1973): theory/literature/anscombe1973graphs.md
+      - Exploratory Data Analysis (Tukey 1977): theory/literature/tukey1977exploratory.md
+      - Visualizing Sets of Trees (Amenta & Klingner 2002): theory/literature/amenta2002visualizing.md
       - Tree Space Visualization (Hillis et al. 2005): theory/literature/hillis2005treespace.md
       - treespace (Jombart et al. 2017): theory/literature/jombart2017treespace.md
       - TreeScaper (Huang et al. 2016): theory/literature/huang2016treescaper.md

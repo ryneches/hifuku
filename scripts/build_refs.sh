@@ -344,8 +344,7 @@ cat >> "$OUT" <<'EOF'
 
 @book{tukey1977exploratory,
   title={Exploratory data analysis},
-  author={Tukey, John Wilder and others},
-  volume={2},
+  author={Tukey, John Wilder},
   year={1977},
   publisher={Addison-wesley, Reading, MA}
 }
