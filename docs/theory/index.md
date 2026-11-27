@@ -591,12 +591,14 @@ same scale.
     ![The explored region of each NCLDV survey on the anchor triangle of its chart, one panel per gene](figures/move-mix-explored-region.png){ loading=lazy }
 
     The edge of the filled niches (lines) and the niche of the best tree
-    (circles) of each of 60 NCLDV surveys at its stop, on the anchor triangle
+    (circles) of each of 100 NCLDV surveys at its stop, on the anchor triangle
     of the chart in Cartesian chart coordinates, one panel per gene. Each
     corner carries the name of its anchor gene. Two of the genes are anchors of
     the chart, and their footprints reach their own corners. The other two lie
-    inside the triangle. The three move mixes, in color, trace nearly the same
-    region. Data: `datasets/move-mix/explore-20261124T041851Z`.
+    inside the triangle. The five move mixes, in color, from 1% to 65%
+    topological moves, trace nearly the same region. At 1% the region is
+    slightly smaller on the two anchor genes. Data:
+    `datasets/move-mix/explore-20261124T041851Z`.
 
     [:material-file-pdf-box: PDF](figures/move-mix-explored-region.pdf) · [:material-notebook-outline: `notebooks/move_mix_explore.py`](https://github.com/ryneches/hifuku/blob/main/notebooks/move_mix_explore.py)
 

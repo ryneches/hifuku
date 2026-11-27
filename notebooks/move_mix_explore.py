@@ -273,7 +273,7 @@ def synthetic_limits(
 
 
 @app.cell(hide_code=True)
-def ncldv_data(alignment_width, mo, pl):
+def ncldv_data(alignment_width, mo, ncldv_curves, pl):
     _core = mo.notebook_dir() / "data/ncldv_markers/core"
     _genes = [
         ("capsid-polinto", "Polinton-encoded homolog of the major capsid protein", "anchor"),
@@ -285,7 +285,7 @@ def ncldv_data(alignment_width, mo, pl):
         {"Gene": _g, "Protein": _protein, "Role on the chart": _role,
          "Alignment columns": alignment_width(_core / f"{_g}.faa")}
         for _g, _protein, _role in _genes])
-    mo.vstack([mo.md(r"""
+    mo.vstack([mo.md(rf"""
     ## Exploratory analysis: NCLDV core genes
 
     **Data.** Ten conserved genes used to infer the phylogeny of the NCLDV,
@@ -302,8 +302,11 @@ def ncldv_data(alignment_width, mo, pl):
     RNA polymerase large subunits anchors a different triangle. Whether a gene
     anchors the chart it is surveyed on may change how its survey responds to the
     mix. With two genes of each kind this is a lead to follow, not a factor that
-    can be estimated. Every gene is surveyed under the three mixes with the same
-    protocol.
+    can be estimated. Every gene is surveyed under the
+    {ncldv_curves["mix"].n_unique()} mixes, from
+    {ncldv_curves["topological"].min():.0%} to
+    {ncldv_curves["topological"].max():.0%} topological moves, each with
+    {ncldv_curves["seed"].n_unique()} seeds, with the same protocol.
     """), ncldv_genes])
     return
 
@@ -1139,6 +1142,10 @@ def analysis_functions(mo):
             for (_share, _seed), _c in (curves
                                         .filter(pl.col("gene") == _gene,
                                                 pl.col("variations") > 0)
+                                        # By share, so the legend lists the
+                                        # mixes in order.
+                                        .sort("topological", "seed",
+                                              maintain_order=True)
                                         .group_by("topological", "seed",
                                                   maintain_order=True)):
                 _x = _c["variations"].to_numpy()
