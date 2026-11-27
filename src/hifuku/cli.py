@@ -158,12 +158,14 @@ def _labels_for(paths, relabel):
     return [Path(p).stem for p in paths]
 
 
-def _load_pool(paths, labels, model_name):
+def _load_pool(paths, labels, model_name,
+               min_occupancy=MIN_TAXON_OCCUPANCY):
     """Load alignments into one namespace and build an NJ tree for each.
 
-    The same step ``SurveyRun.prepare`` performs.  Chart selection needs trees
-    and not paths, so that ``hifuku.charts`` stays a pure function of trees and
-    distances.
+    The same step ``Framework.build`` performs, with the same
+    ``min_occupancy``, so that the charts are chosen on the anchor trees the
+    survey builds.  Chart selection needs trees and not paths, so that
+    ``hifuku.charts`` stays a pure function of trees and distances.
     """
     from hifuku.alignment import load_alignment, peek_seq_type
     from hifuku.nj import nj_tree
@@ -174,7 +176,7 @@ def _load_pool(paths, labels, model_name):
     _model, model_label = _resolve_model(model_name, peek_seq_type(str(paths[0])))
     # The file name names the gene here, so a warning about one alignment says
     # which of them it came from.
-    trees = [nj_tree(a, tt, label=Path(p).stem)
+    trees = [nj_tree(a, tt, label=Path(p).stem, min_occupancy=min_occupancy)
              for a, p in zip(alignments, paths)]
     return tt, trees, model_label
 
@@ -191,7 +193,9 @@ def _select_charts(args, paths, labels):
     from hifuku.framework import FrameworkSpec
     from hifuku.metric import BranchScoreMetric
 
-    _tt, trees, _model_label = _load_pool(paths, labels, args.model)
+    occupancy = getattr(args, "min_occupancy", MIN_TAXON_OCCUPANCY)
+    _tt, trees, _model_label = _load_pool(paths, labels, args.model,
+                                          min_occupancy=occupancy)
     metric = BranchScoreMetric(w=args.w)
     table = chart_table(trees, labels, metric)
     selection = _selection_params_cls().resolve(
@@ -203,7 +207,7 @@ def _select_charts(args, paths, labels):
     spec = FrameworkSpec(
         alignments=dict(zip(labels, (str(p) for p in paths))),
         charts=anchor_sets, model=args.model, w=args.w,
-        min_occupancy=getattr(args, "min_occupancy", MIN_TAXON_OCCUPANCY))
+        min_occupancy=occupancy)
     batch = Batch(
         framework=spec, label=getattr(args, "label", None) or "",
         work=[WorkSpec(chart=i, genes=names)

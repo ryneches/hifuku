@@ -243,6 +243,46 @@ def test_the_written_framework_survives_being_built(tmp_path):
                       device="cpu")                             # nor this
 
 
+def test_selection_measures_the_trees_the_framework_builds(tmp_path,
+                                                            monkeypatch):
+    """Charts are chosen on the anchor trees that the survey will use.
+
+    ``--min-occupancy`` is written into the framework, so a survey builds each
+    anchor tree without the taxa that carry too little of the gene.  The
+    selection must measure those same trees, or it chooses charts for trees
+    that the survey never builds.
+    """
+    import hifuku.charts
+    from hifuku.framework import Framework
+    # A copy of geneA in which one taxon carries a quarter of the alignment,
+    # so that a floor of 0.5 removes it from that gene's tree.
+    sparse = tmp_path / "geneD.fasta"
+    lines = Path(_ALNS[0]).read_text().splitlines()
+    sequence = lines.index(">T01      ") + 1
+    width = len(lines[sequence])
+    lines[sequence] = lines[sequence][: width // 4] + "-" * (width - width // 4)
+    sparse.write_text("\n".join(lines) + "\n")
+
+    measured = {}
+    real_chart_table = hifuku.charts.chart_table
+
+    def recording_chart_table(trees, labels, metric, *args, **kwargs):
+        measured.update({label: set(tree.leaf_labels)
+                         for label, tree in zip(labels, trees)})
+        return real_chart_table(trees, labels, metric, *args, **kwargs)
+
+    monkeypatch.setattr(hifuku.charts, "chart_table", recording_chart_table)
+    out = tmp_path / "f.toml"
+    main(["charts", *_ALNS, str(sparse), "--out", str(out), "--model", "jc69",
+          "--min-occupancy", "0.5"])
+    framework = Framework.build(FrameworkSpec.from_toml(out))
+
+    built = {info.label: set(info.nj_tree.leaf_labels)
+             for info in framework.alignments}
+    assert "T01" not in built["geneD"], "the fixture should drop a taxon"
+    assert measured == built
+
+
 def test_selection_refuses_a_collapsed_triangle(tmp_path):
     """Two identical anchors give a triangle of zero quality, not a chart."""
     from hifuku.charts import chart_table
