@@ -86,8 +86,16 @@ The ten NCLDV alignments surveyed in this project are this core set. Eight are t
 core genes above: `capsid` (MCP), `dnapol` (DNApol B), `primase`, `vltf3`
 (VLTF3), `tf2s` (TFIIS), `pATPase`, and `rnapol1`/`rnapol2` (the two RNAP
 subunits). The remaining two, `capsid-polinto` and `pATPase-polinto`, are the
-Polinton-encoded homologs of the capsid and packaging ATPase that Guglielmini et
-al. use as the outgroup to root the NCLDV tree.
+alignments of the capsid and the packaging ATPase that also hold the
+Polinton-encoded homologs, which Guglielmini et al. use as the outgroup to root
+the NCLDV tree.
+
+Hifuku restricts every alignment to the 49 taxa that all ten share, and no
+Polinton is among them. In the restricted files, `capsid-polinto` therefore
+holds the same NCLDV capsid proteins as `capsid`, and `pATPase-polinto` the
+same packaging ATPases as `pATPase`. Each pair is one protein in two
+alignments, built and trimmed with different sequences, and neither alignment
+of a pair holds an outgroup.
 
 Where the paper scores a gene tree by counting recovered clades, Hifuku places
 each gene's likelihood landscape on a shared

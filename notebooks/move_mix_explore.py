@@ -276,7 +276,7 @@ def synthetic_limits(
 def ncldv_data(alignment_width, mo, ncldv_curves, pl):
     _core = mo.notebook_dir() / "data/ncldv_markers/core"
     _genes = [
-        ("capsid-polinto", "Polinton-encoded homolog of the major capsid protein", "anchor"),
+        ("capsid-polinto", "major capsid protein, from the alignment built with the Polinton outgroup", "anchor"),
         ("vltf3", "VLTF3-like late transcription factor", "anchor"),
         ("primase", "D5-like primase-helicase", "non-anchor"),
         ("rnapol2", "one of the two largest subunits of the DNA-dependent RNA polymerase", "non-anchor"),
@@ -290,16 +290,17 @@ def ncldv_data(alignment_width, mo, ncldv_curves, pl):
 
     **Data.** Ten conserved genes used to infer the phylogeny of the NCLDV,
     aligned over 49 taxa (Guglielmini et al. 2019, *PNAS* 116:19585). Eight are
-    the genes of the NCLDV core set; the other two are the Polinton-encoded
-    homologs of the major capsid protein and the packaging ATPase, which serve as
-    the outgroup that roots the viral tree. hifuku's
-    chart selection covers the ten genes with four anchor triangles. This analysis
-    uses one of them, anchored by the Polinton-encoded capsid homolog, the TFIIS
-    transcription elongation factor and the VLTF3-like transcription factor.
+    the genes of the NCLDV core set. The other two, capsid-polinto and
+    pATPase-polinto, are alignments of the major capsid protein and the packaging
+    ATPase that also hold the Polinton homologs which root the viral tree. The
+    restriction to the 49 shared taxa removes the Polinton sequences, so each of
+    these is the same NCLDV protein as capsid or pATPase, in a second alignment.
 
-    Four genes are surveyed on that chart. Two anchor it. Two do not: the D5-like
-    primase-helicase anchors no high-quality triangle of the set, and one of the
-    RNA polymerase large subunits anchors a different triangle. Whether a gene
+    The surveys run on one chart, fixed for this study: the chart anchored by
+    capsid-polinto, the TFIIS transcription elongation factor and the VLTF3-like
+    transcription factor. Four genes are surveyed on it. Two anchor it. Two do
+    not: the D5-like primase-helicase and one of the RNA polymerase large
+    subunits. Whether a gene
     anchors the chart it is surveyed on may change how its survey responds to the
     mix. With two genes of each kind this is a lead to follow, not a factor that
     can be estimated. Every gene is surveyed under the
