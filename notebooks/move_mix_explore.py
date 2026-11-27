@@ -328,64 +328,129 @@ def ncldv_results(
     mo,
     ncldv_curves,
     ncldv_segments,
+    ncldv_topology,
     pl,
     replicate_summary,
 ):
     _surveys = replicate_summary(ncldv_curves)
     _cells = cell_table(ncldv_curves)
     _seeds = _surveys["seed"].n_unique()
-    _spread = (_surveys.group_by("gene")
-               .agg((pl.col("best_logL").max() - pl.col("best_logL").min())
-                    .alias("range"),
-                    pl.corr("best_logL", "variations", method="spearman")
-                    .alias("rho"),
-                    pl.len().alias("n"))
-               .sort("range", descending=True))
-    _widest = _spread.row(0, named=True)
-    _unhalted = _surveys.filter(~pl.col("halted"))
+    # The topology of each survey's best tree against its gene's best survey, and
+    # how far each survey's best log-likelihood falls short of that survey's.
+    _topo = (ncldv_topology
+             .join(_surveys.select("gene", "role", "topological", "seed",
+                                   "best_logL", "n_filled", "variations",
+                                   "halted"),
+                   on=["gene", "topological", "seed"])
+             .with_columns((pl.col("best_logL").max().over("gene")
+                            - pl.col("best_logL")).alias("short")))
+    # One row per gene: the numbers the prose below reads from.
+    _genes = (_topo.group_by("gene", "role")
+              .agg(pl.len().alias("Surveys"),
+                   pl.col("halted").sum().alias("Halted"),
+                   pl.col("n_filled").min().alias("Niches at the stop, fewest"),
+                   pl.col("n_filled").max().alias("Niches at the stop, most"),
+                   pl.col("short").median().round(3)
+                   .alias("Shortfall from the best, median"),
+                   pl.col("short").max().round(2)
+                   .alias("Shortfall from the best, largest"),
+                   pl.col("same_topology").sum().alias("Best topology found"),
+                   pl.col("short").filter(~pl.col("same_topology")).median()
+                   .round(3).alias("Shortfall on another topology, median"),
+                   pl.corr("best_logL", "variations", method="spearman").round(2)
+                   .alias("Spearman, best log-likelihood and variations"))
+              .sort("role", "gene")
+              .rename({"gene": "Gene", "role": "Role"}))
+    _all_same = _genes.filter(pl.col("Best topology found") == pl.col("Surveys"))
+    _shares = sorted(_topo["topological"].unique().to_list())
+    _one = None if _all_same.is_empty() else _all_same["Gene"][0]
+    _one_short = ({} if _one is None else dict(
+        _topo.filter(pl.col("gene") == _one).group_by("topological")
+        .agg(pl.col("short").median()).rows()))
+    _worst = _topo.sort("short", descending=True).row(0, named=True)
+    _halted = int(_surveys["halted"].sum())
+    _cap = int(_surveys["variations"].max())
+    # Surveys that fall well short of the best, more than _FAR log-likelihood units.
+    _FAR = 0.5
+    _far = _topo.filter(pl.col("short") > _FAR)
+    _mostly_other = _genes.filter(pl.col("Best topology found")
+                                  < pl.col("Surveys") / 2)
     mo.vstack([mo.md(f"""
-    **Results.** {_surveys.height} replicate surveys ({_surveys["gene"].n_unique()}
-    genes, 3 mixes, {_seeds} seeds) in {ncldv_segments.height} segments;
-    {_surveys["halted"].sum()} halted, between {_surveys["variations"].min():,}
-    and {_surveys["variations"].max():,} variations.
-    {"" if _unhalted.is_empty() else "The surveys that did not halt by their last segment are " + "; ".join(f"{_r['gene']} at share {_r['topological']:.2f}, seed {_r['seed']}" for _r in _unhalted.iter_rows(named=True)) + "."}
-    The table gives, for each gene and mix, the number of niches filled when the
-    survey stopped, as mean and standard deviation over seeds; the best
-    log-likelihood, as median, lowest and highest; and the earliest and latest
-    stop.
+    **Results.** {_surveys.height} replicate surveys ran: {_surveys["gene"].n_unique()}
+    genes, {_surveys["topological"].n_unique()} mixes and {_seeds} seeds, in
+    {ncldv_segments.height} segments. {_halted} halted; the other
+    {_surveys.height - _halted} used their whole budget of {_cap:,} variations
+    without halting. The first table gives the counts for each gene, and the
+    second for each gene and mix.
 
-    The genes differ from one another far more than the mixes differ within a
-    gene: niches at the stop range from {_surveys["n_filled"].min()} to
-    {_surveys["n_filled"].max()} across genes. Over all the surveys of one gene,
-    the best log-likelihood spans
-    {", ".join(f"{_r['gene']} {_r['range']:.1f}" for _r in _spread.sort("gene").iter_rows(named=True))}
-    log-likelihood units. The spread of {_widest["gene"]} is the widest, and
-    Figure 2 shows each of its surveys. Across its {_widest["n"]} surveys, a lower
-    best log-likelihood goes with a longer survey (Spearman rank correlation
-    {_widest["rho"]:.2f} between best log-likelihood and variations at the stop).
+    Within a gene, the best log-likelihoods of all its surveys lie close
+    together: the median survey falls short of the gene's best survey by at most
+    {_genes["Shortfall from the best, median"].max():.2f} log-likelihood units on any
+    gene. {_far.height} surveys fall more than {_FAR:g} units short, up to
+    {_worst["short"]:.1f} units, and {"every one of them" if not _far["halted"].any() else f"{int((~_far['halted']).sum())} of them"}
+    used its whole budget.
+
+    **The topology of the best tree.** A survey can stop short of its gene's best
+    tree in two ways: on another topology, or on the same topology with branch
+    lengths it has not yet refined. Figure 2 tells them apart, and the first table
+    counts the surveys that found the topology of the gene's best survey. On
+    {_mostly_other.height} of the {_genes.height} genes, most surveys stopped on
+    another topology, yet those surveys fell short by a median of at most
+    {_mostly_other["Shortfall on another topology, median"].max():.2f}
+    log-likelihood units: replicate surveys of one gene can report different
+    topologies that the log-likelihood barely separates.
+    {"" if _one is None else f"On {_one}, every survey found the best topology, so each shortfall lies in the branch lengths. It grows with the topological share, from a median of {_one_short[_shares[0]]:.3f} at {_shares[0]:.0%} to {_one_short[_shares[-1]]:.2f} at {_shares[-1]:.0%}, where the fewest moves change branch lengths."}
+
+    For a user, two things follow. The best tree of one survey need not be the
+    best tree of its gene: replicate surveys are what show whether the topology is
+    settled. And the moves that change branch lengths set how far a survey refines
+    a topology it has found, so a survey with few of them can report the right
+    topology with a log-likelihood several units short.
 
     These are {_seeds} technical replicates per gene and mix. They describe the
     spread of outcomes; they cannot show whether it is divided into distinct
     outcomes, nor estimate an effect of the mix.
-    """), _cells])
+    """),
+        mo.md("**For each gene.** The shortfall is the best log-likelihood of the "
+              "gene's best survey less that of each survey. The Spearman rank "
+              "correlation is between best log-likelihood and variations at the "
+              "stop. It is undefined (NaN) for a gene whose surveys all stopped "
+              "at the same number of variations."),
+        _genes,
+        mo.md("**For each gene and mix**, over seeds: niches filled at the stop, "
+              "the best log-likelihood, and the earliest and latest stop."),
+        _cells])
+
     return
 
 
 @app.cell(hide_code=True)
-def ncldv_best(mo, ncldv_curves, plot_best, save_figure):
-    _fig = plot_best(ncldv_curves)
+def ncldv_best(
+    BEST_LINEAR,
+    best_topologies,
+    mo,
+    ncldv_curves,
+    ncldv_projects,
+    plot_best,
+    save_figure,
+):
+    ncldv_topology = best_topologies(ncldv_projects)
+    _fig = plot_best(ncldv_curves, ncldv_topology)
     save_figure(_fig, "move-mix-best-logl")
     mo.vstack([
         mo.md("**Figure 2.** NCLDV core genes. Best log-likelihood at the stop "
               "of every replicate survey, below the best survey of its gene, "
               "against topological share, spread "
               "sideways by seed. Filled points halted; open points reached their "
-              "last segment without a halt. Each panel has its own vertical "
-              "scale, and its title gives the log-likelihood of the gene's "
-              "best survey."),
+              "last segment without a halt. A triangle marks a survey whose best "
+              "tree has a topology other than that of the gene's best survey; a "
+              "circle, the same topology. The vertical axis is linear within "
+              f"{BEST_LINEAR:g} of zero and logarithmic beyond. Each panel has "
+              "its own vertical scale, and its title gives the log-likelihood of "
+              "the gene's best survey."),
         _fig,
     ])
-    return
+    return (ncldv_topology,)
 
 
 @app.cell
@@ -620,6 +685,9 @@ def analysis_functions(mo):
     import re
     import warnings
 
+    import dendropy
+    from dendropy.calculate import treecompare
+
     import matplotlib.pyplot as plt
     import numpy as np
     import polars as pl
@@ -799,6 +867,49 @@ def analysis_functions(mo):
         return pl.DataFrame(_rows)
 
 
+    #: How far below a gene's best survey the vertical axis of Figure 2 stays
+    #: linear, in log-likelihood units.
+    BEST_LINEAR = 0.01
+
+
+    def best_topologies(projects):
+        """Whether the best tree of each survey, at its stop, has the topology of
+        the best tree of its gene's best survey.
+
+        One row per survey: the gene, the topological share, the seed, the
+        Robinson-Foulds distance between the two unrooted topologies, and
+        ``same_topology``.  A survey whose best log-likelihood falls short with
+        the same topology falls short in its branch lengths; one with another
+        topology has stopped on a different tree.
+        """
+        _rows = []
+        for _project in projects.values():
+            _record = segment_runs(_project)[-1].surveys[0]
+            _archive = _record.archive
+            _key = max(_archive.elites, key=lambda _k: _archive.elites[_k].logL)
+            _rows.append({
+                "gene": _record.gene,
+                "topological": round(_record.params["p_move_spr"]
+                                     + _record.params["p_move_nni"], 3),
+                "seed": _record.seed,
+                "best_logL": _archive.elites[_key].logL,
+                "newick": _archive.newick_at(_key)})
+        _out = []
+        for _gene in sorted({_r["gene"] for _r in _rows}):
+            _of_gene = [_r for _r in _rows if _r["gene"] == _gene]
+            _taxa = dendropy.TaxonNamespace()
+            _trees = [dendropy.Tree.get(data=_r["newick"], schema="newick",
+                                        taxon_namespace=_taxa,
+                                        rooting="force-unrooted")
+                      for _r in _of_gene]
+            _best = _trees[int(np.argmax([_r["best_logL"] for _r in _of_gene]))]
+            for _r, _t in zip(_of_gene, _trees):
+                _rf = treecompare.symmetric_difference(_best, _t)
+                _out.append({"gene": _gene, "topological": _r["topological"],
+                             "seed": _r["seed"], "rf_to_best": _rf,
+                             "same_topology": _rf == 0})
+        return pl.DataFrame(_out)
+
     def replicate_summary(curves):
         """One row per replicate survey: segments, depth, niches, best tree, halt."""
         return (curves.group_by("gene", "role", "topological", "seed")
@@ -850,7 +961,7 @@ def analysis_functions(mo):
                          "topological": "Topological share"}))
 
 
-    def plot_best(curves):
+    def plot_best(curves, topology=None):
         """Best log-likelihood at the stop of every replicate survey, below the
         best survey of its gene.
 
@@ -861,6 +972,12 @@ def analysis_functions(mo):
         spread sideways by seed so that equal values stay visible.  A filled
         point is a survey that halted; an open point is one whose last segment
         ended without a halt.
+
+        The vertical axis is linear within BEST_LINEAR of zero and logarithmic
+        beyond, so that the surveys close to the best stay apart from one another
+        and a survey far below it stays on the panel.  ``topology``, from
+        ``best_topologies``, marks each survey whose best tree has a topology other
+        than that of the gene's best survey with a triangle in place of a circle.
         """
         _summary = replicate_summary(curves)
         _shares = sorted(_summary["topological"].unique().to_list())
@@ -873,14 +990,22 @@ def analysis_functions(mo):
         _fig, _axes = plt.subplots(1, len(_genes),
                                    figsize=(3.5 * len(_genes), 3.6),
                                    squeeze=False)
+        _other = set() if topology is None else {
+            (_r["gene"], _r["topological"], _r["seed"])
+            for _r in topology.filter(~pl.col("same_topology")).iter_rows(named=True)}
         for _ax, (_gene, _role) in zip(_axes[0], _genes):
             _of_gene = _summary.filter(pl.col("gene") == _gene)
             _top = float(_of_gene["best_logL"].max())
             for _r in _of_gene.iter_rows(named=True):
                 _x = _shares.index(_r["topological"]) + _offset[_r["seed"]]
                 _c = _color[_r["topological"]]
-                _ax.plot(_x, _r["best_logL"] - _top, "o", ms=6, mec=_c,
+                _key = (_gene, _r["topological"], _r["seed"])
+                _ax.plot(_x, _r["best_logL"] - _top,
+                         "v" if _key in _other else "o", ms=6, mec=_c,
                          mfc=_c if _r["halted"] else "none")
+            _ax.set_yscale("symlog", linthresh=BEST_LINEAR)
+            _ax.set_ylim(top=0.5 * BEST_LINEAR)
+            _ax.axhline(0.0, color="0.75", lw=0.6, zorder=0)
             _ax.set_xticks(range(len(_shares)),
                            [f"{_s:.2f}" for _s in _shares])
             _ax.set_xlim(-0.5, len(_shares) - 0.5)
@@ -892,6 +1017,10 @@ def analysis_functions(mo):
         _handles = [Line2D([], [], ls="none", marker="o", ms=6, mec=_color[_s],
                            mfc=_color[_s], label=f"{_s:.0%} topological")
                     for _s in _shares]
+        if _other:
+            _handles.append(Line2D([], [], ls="none", marker="v", ms=6,
+                                   mec="0.3", mfc="0.3",
+                                   label="best tree of another topology"))
         if not _summary["halted"].all():
             _handles.append(Line2D([], [], ls="none", marker="o", ms=6,
                                    mec="0.3", mfc="none",
@@ -1225,7 +1354,9 @@ def analysis_functions(mo):
 
 
     return (
+        BEST_LINEAR,
         alignment_width,
+        best_topologies,
         build_curves,
         cell_table,
         continuation_run,
