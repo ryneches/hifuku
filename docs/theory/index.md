@@ -1018,6 +1018,30 @@ the distances between well-separated groups on the map still need not reflect
 tree distance (Wattenberg et al. 2016). The map is read for which genes lie near
 one another, and not for how far apart they are.
 
+The neighbor rank shows where a plane fails. For each tree, it is the mean
+rank in tree space of the trees that the plane puts nearest to it. A faithful
+plane gives the rank of a true neighborhood, (k + 1)/2 for k neighbors, and a
+large rank marks trees that the plane puts together but that are far apart in
+tree space.
+
+!!! figure "Neighbor rank on the t-SNE map and on classical scaling"
+
+    ![The NCLDV elite cloud on the t-SNE map (top) and by classical scaling (bottom), colored by gene (left) and by the mean neighbor rank of each tree (right)](figures/ncldv-ordination-neighbor-rank.png){ loading=lazy }
+
+    The 7714 elite trees of ten NCLDV core genes in two planes: t-SNE (top),
+    started from classical scaling with perplexity 500, and classical scaling
+    (bottom). Left: each gene in its color. Right: the mean true rank of the 15
+    trees that the plane puts nearest to each tree, on one logarithmic scale
+    for both planes. A faithful plane gives 8. The t-SNE map gives 22.7 on
+    average. Its highest ranks, 26.8 to 34.5 per gene, are in the two
+    alignments of the packaging ATPase and of the capsid, where the map
+    interleaves the two alignments of one protein. The other genes give 11.7
+    to 25.3. Classical scaling gives 602.8, because it lays the polymerases,
+    tf2s, vltf3 and primase over one another. Data:
+    `datasets/ncldv-ordination/20261127T103435Z-no-primase-anchor`.
+
+    [:material-file-pdf-box: PDF](figures/ncldv-ordination-neighbor-rank.pdf) · [:material-notebook-outline: `notebooks/ordination.py`](https://github.com/ryneches/hifuku/blob/main/notebooks/ordination.py)
+
 The anchor trees are not elites, so they have no place in the embedding of the
 cloud. Hifuku places each anchor on the map by averaging the embedded
 positions of its nearest elites in tree space, weighted by their closeness to
