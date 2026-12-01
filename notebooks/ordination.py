@@ -680,6 +680,7 @@ def embeddings(
 def tsne_faithfulness(
     D_ncldv,
     faithfulness,
+    mds,
     mo,
     nc_id_cum,
     nc_method_rows,
@@ -689,6 +690,7 @@ def tsne_faithfulness(
     nc_twonn,
     np,
     plt,
+    save_figure,
 ):
     # How much of the cloud's neighborhood structure the retained map keeps, and
     # where it fails.  neighbor_rank is the per-point mean true rank of the
@@ -711,24 +713,47 @@ def tsne_faithfulness(
     _weaker = ("trustworthiness" if nc_faith.trustworthiness <= nc_faith.continuity
                else "continuity")
 
-    _fig, _ax = plt.subplots(1, 2, figsize=(13, 5.5))
-    for _g in _genes:
-        _m = nc_sub_gene == _g
-        _ax[0].scatter(nc_tsne[_m, 0], nc_tsne[_m, 1], s=9, color=_gcol[_g],
-                       label=_g, edgecolor="none")
-    _ax[0].legend(fontsize=6, markerscale=1.6, ncol=2, loc="best", framealpha=0.6)
-    _ax[0].set_title("t-SNE map, colored by gene", fontsize=10)
+    # The same measures on the classical-scaling map, the other end of the
+    # trade-off in the method table.
+    _cmds = mds(D_ncldv, dim=2)
+    _faith_cmds = faithfulness(D_ncldv, _cmds, k=15)
 
-    _sc = _ax[1].scatter(nc_tsne[:, 0], nc_tsne[:, 1], c=_rank, cmap="magma_r", s=9,
-                         vmin=_ideal, vmax=float(np.percentile(_rank, 98)))
-    plt.colorbar(_sc, ax=_ax[1], shrink=0.8,
-                 label="mean tree rank of map neighbors")
-    _ax[1].set_title("where the map folds distant trees together", fontsize=10)
-    for _a in _ax:
-        _a.set_aspect("equal")
-        _a.set_xticks([])
-        _a.set_yticks([])
-    plt.tight_layout()
+    # Two maps in rows, t-SNE and classical scaling, and two colorings in columns,
+    # gene and neighbor rank.  The four panels have the same size, each map at
+    # equal aspect within its box.  The rank panels share one logarithmic color
+    # scale, from a faithful neighborhood to RANK_TOP.
+    RANK_TOP = 1000
+    from matplotlib.colors import LogNorm as _LogNorm
+    _norm = _LogNorm(vmin=_ideal, vmax=RANK_TOP)
+    _maps = [("t-SNE", nc_tsne, nc_faith), ("classical scaling", _cmds, _faith_cmds)]
+    _fig, _ax = plt.subplots(2, 2, figsize=(12, 10.5))
+    for _row, (_name, _X, _f) in zip(_ax, _maps):
+        for _g in _genes:
+            _m = nc_sub_gene == _g
+            _row[0].scatter(_X[_m, 0], _X[_m, 1], s=5, color=_gcol[_g], label=_g,
+                            edgecolor="none")
+        _row[0].set_title("%s, by gene" % _name, fontsize=10)
+        _o = np.argsort(-_f.neighbor_rank)   # the most faithful points drawn on top
+        _sc = _row[1].scatter(_X[_o, 0], _X[_o, 1], c=_f.neighbor_rank[_o], cmap="viridis_r",
+                              norm=_norm, s=5, edgecolor="none")
+        _row[1].set_title("%s, mean tree rank of map neighbors (mean %.1f)"
+                          % (_name, float(_f.neighbor_rank.mean())), fontsize=10)
+    _ax[0][0].legend(fontsize=7, markerscale=2.0, ncol=2, loc="best", framealpha=0.6)
+    for _a in _ax.flat:
+        _a.set_aspect("equal", adjustable="datalim")
+        _a.set_xticks([]); _a.set_yticks([])
+    _fig.subplots_adjust(left=0.02, right=0.88, wspace=0.06, hspace=0.12)
+    # One color bar for the rank column, beside it, at half its height.
+    _top, _bot = _ax[0][1].get_position(), _ax[1][1].get_position()
+    _cax = _fig.add_axes([_top.x1 + 0.015, _bot.y0 + 0.25 * (_top.y1 - _bot.y0), 0.015,
+                          0.5 * (_top.y1 - _bot.y0)])
+    _cb = _fig.colorbar(_sc, cax=_cax, extend="max",
+                        label="mean tree rank of map neighbors")
+    _ticks = [_ideal] + [_t for _t in (20, 50, 100, 300, 1000) if _t <= RANK_TOP]
+    _cb.set_ticks(_ticks)
+    _cb.set_ticklabels(["%g" % _t for _t in _ticks])
+    _cb.minorticks_off()
+    save_figure(_fig, "ncldv-ordination-neighbor-rank")
 
     mo.vstack([mo.md(
         "The projection preserves neighborhood structure: **trustworthiness %.3f, "
@@ -745,8 +770,8 @@ def tsne_faithfulness(
            _trust["t-SNE"], max(_v for _k2, _v in _trust.items()
                                 if not _k2.startswith("t-SNE")))
         + chr(10) + chr(10)
-        + "The right panel locates the distortion rather than summarizing it.  A faithful "
-        "point reads %.1f, the mean rank of a true neighborhood.  The cloud reads "
+        + "The right column locates the distortion rather than summarizing it.  A faithful "
+        "point reads %.1f, the mean rank of a true neighborhood.  On the t-SNE map the cloud reads "
         "%.1f on average and %.0f at worst, and %.1f%% of map neighbors come from "
         "beyond true rank %d.  Per gene the mean runs from %.1f (%s) to %.1f (%s), "
         "a factor of %.1f, %s."
@@ -756,6 +781,10 @@ def tsne_faithfulness(
            "so the distortion is distributed evenly across the genes"
            if _spread < 2.0 else
            "so most of it is concentrated in %s" % _worst)
+        + "  On the classical-scaling map the cloud reads %.1f on average, and %.1f%% of "
+        "map neighbors come from beyond true rank %d."
+        % (float(_faith_cmds.neighbor_rank.mean()), 100 * _faith_cmds.false_neighbor_rate,
+           _faith_cmds.k)
         + chr(10) + chr(10)
         + "The settings that keep the global structure cost some of the local structure.  "
         "With the default settings the mean rank is %.1f and %.1f%% of map neighbors come "
@@ -1043,102 +1072,6 @@ def chart_landmark_map(
         _ax.set_title(_g, fontsize=11, color=_gcol[_g], pad=1)
 
     save_figure(_fig, "ncldv-ordination-map")
-    return
-
-
-@app.cell
-def spectrum_detail(D_ncldv, nc_tsne, np, plt):
-
-    # Poster box 4: a two-dimensional projection cannot preserve both local and
-    # global structure, and the two panels show the same cloud under the two
-    # choices.  Color is the neighbor rank: for each tree, the median true rank of
-    # the 15 neighbors the projection places next to it.  A faithful projection
-    # returns about (k+1)/2 = 8, and a large rank marks a pair of trees placed
-    # together that are not neighbors in tree space.
-    #
-    # The figure is wide and short because it occupies a half-column poster block,
-    # where vertical space is limited.
-    from scipy.sparse.linalg import eigsh as _eigsh
-    from scipy.spatial import cKDTree as _cKDTree
-    from matplotlib.colors import LinearSegmentedColormap as _LSC, LogNorm as _LogNorm
-
-    # Classical MDS, the top two principal coordinates of the double-centered Gram
-    # matrix.  Reproduces the "Classical MDS" row of nc_method_rows with a two-
-    # vector Lanczos solve in place of a full eigendecomposition.
-    _D2 = D_ncldv ** 2
-    _rm = _D2.mean(axis=1, keepdims=True)
-    _B4 = -0.5 * (_D2 - _rm - _rm.T + _D2.mean())
-    _B4 = 0.5 * (_B4 + _B4.T)
-    _wv, _Vv = _eigsh(_B4, k=2, which="LA")
-    _ov = np.argsort(_wv)[::-1]
-    nc_cmds = _Vv[:, _ov] * np.sqrt(np.clip(_wv[_ov], 0, None))
-
-    NC_RANK_K = 15
-    NC_IDEAL_RANK = (NC_RANK_K + 1) / 2.0
-    def _true_ranks(_X):
-        # true tree-space rank of each of the K neighbors the map assigns a tree
-        _, _nn = _cKDTree(_X).query(_X, k=NC_RANK_K + 1)
-        _nn = _nn[:, 1:]
-        _out = np.empty((len(_X), NC_RANK_K), dtype=np.int32)
-        for _a in range(0, len(_X), 256):
-            _b = min(_a + 256, len(_X))
-            _Dc = D_ncldv[_a:_b]
-            _dj = np.take_along_axis(_Dc, _nn[_a:_b], axis=1)
-            _out[_a:_b] = (_Dc[:, None, :] < _dj[:, :, None]).sum(-1)
-        return _out
-    nc_rank = {"Classical MDS": _true_ranks(nc_cmds), "t-SNE": _true_ranks(nc_tsne)}
-
-    def _ordinal(_n):
-        _n = int(_n)
-        _s = "th" if _n % 100 in (11, 12, 13) else {1: "st", 2: "nd", 3: "rd"}.get(_n % 10, "th")
-        return "%d%s" % (_n, _s)
-
-    _INK, _CLAY = "#1D2A32", "#9C5A3C"
-    _PAD4 = 0.04
-    _ramp4 = _LSC.from_list("clay", ["#E4D3BE", "#CFA97F", "#B8794F", _CLAY, "#4A2415"])
-    _norm4 = _LogNorm(vmin=NC_IDEAL_RANK, vmax=1000)
-
-    _panels = [(nc_cmds, "distance-faithful : classical MDS", "Classical MDS"),
-               (nc_tsne, "neighborhood-faithful : t-SNE", "t-SNE")]
-    # each panel keeps a true (equal-aspect) scale; equal heights, widths from the
-    # data aspect, so no panel carries dead margin
-    _lim4 = []
-    for _X4, _, _ in _panels:
-        _xr, _yr = np.ptp(_X4[:, 0]), np.ptp(_X4[:, 1])
-        _px, _py = _PAD4 * _xr, _PAD4 * _yr
-        _lim4.append((_X4[:, 0].min() - _px, _X4[:, 0].max() + _px,
-                      _X4[:, 1].min() - _py, _X4[:, 1].max() + _py))
-    _asp4 = [(_l[1] - _l[0]) / (_l[3] - _l[2]) for _l in _lim4]
-
-    _fig4 = plt.figure(figsize=(15.0, 6.0))
-    _gs4 = _fig4.add_gridspec(1, 3, width_ratios=_asp4 + [0.055], wspace=0.06)
-    _ax4 = [_fig4.add_subplot(_gs4[0, _i]) for _i in range(2)]
-    _cax4 = _fig4.add_subplot(_gs4[0, 2])
-    for _a4, (_X4, _ttl4, _key4), _l4, _ap4 in zip(_ax4, _panels, _lim4, _asp4):
-        _v4 = np.median(nc_rank[_key4], axis=1)
-        _o4 = np.argsort(_v4)          # worst drawn on top, never hidden
-        _sc4 = _a4.scatter(_X4[_o4, 0], _X4[_o4, 1], c=_v4[_o4], cmap=_ramp4,
-                           norm=_norm4, s=7, edgecolor="none", alpha=0.9)
-        _a4.set_xlim(_l4[0], _l4[1]); _a4.set_ylim(_l4[2], _l4[3])
-        _a4.set_aspect("equal"); _a4.set_box_aspect(1.0 / _ap4)
-        _a4.set_xticks([]); _a4.set_yticks([])
-        for _sp4 in _a4.spines.values():
-            _sp4.set_visible(False)
-        _a4.set_title("%s\nthe median map neighbor is the %s nearest tree"
-                      % (_ttl4, _ordinal(np.median(nc_rank[_key4]))),
-                      fontsize=16, color=_INK, pad=12, linespacing=1.8)
-
-    _cb4 = _fig4.colorbar(_sc4, cax=_cax4, extend="max")
-    _cb4.set_label("true rank of a map neighbor\n(a faithful map returns %.0f)" % NC_IDEAL_RANK,
-                   fontsize=14, color="0.35", linespacing=1.6)
-    _cb4.set_ticks([8, 20, 50, 100, 300, 1000])
-    _cb4.ax.set_yticklabels(["8", "20", "50", "100", "300", "1000"])
-    _cb4.ax.tick_params(labelsize=13, colors="0.35")
-    _cb4.outline.set_visible(False)
-
-    _fig4.savefig("notebooks/figures/fig2_ordination.png", dpi=200,
-                  bbox_inches="tight", facecolor="white")
-    _fig4
     return
 
 
