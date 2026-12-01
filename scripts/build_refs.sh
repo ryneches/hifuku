@@ -60,8 +60,8 @@ KEYS=(
   hafner1988coevolution
   hafner1994cospeciating
   demastes2012cophylogeny
-  kuhner1994branch
-  saitou1987nj
+  #kuhner1994branch
+  #saitou1987nj
   monaghan1992sph
   wendland1995rbf
   berger1989amr
@@ -72,7 +72,7 @@ KEYS=(
   viswanathan1999levy
   marinari1992tempering
   berg1992multicanonical
-  lourenco2003ils
+  #lourenco2003ils
   huang2011movingmesh
   shahriari2016bayesopt
   guglielmini2019ncldv
@@ -111,7 +111,7 @@ KEYS=(
   chatzilygeroudis2021qd
   whidden2015treespace
   huang2016treescaper
-  amenta2002visualizing
+  #amenta2002visualizing
   anscombe1973graphs
   kobak2019tsne
   belkina2019tsne
@@ -322,29 +322,43 @@ cat >> "$OUT" <<'EOF'
   isbn      = {978-3-540-08250-7}
 }
 
-@book{parkinson1996gdop,
-  editor    = {Parkinson, Bradford W. and Spilker, James J., Jr.},
-  title     = {Global Positioning System: Theory and Applications. Volume I},
-  publisher = {American Institute of Aeronautics and Aeronautics},
-  address   = {Washington, DC},
-  year      = {1996},
+#@book{parkinson1996gdop,
+#  editor    = {Parkinson, Bradford W. and Spilker, James J., Jr.},
+#  title     = {Global Positioning System: Theory and Applications. Volume I},
+#  publisher = {American Institute of Aeronautics and Aeronautics},
+#  address   = {Washington, DC},
+#  year      = {1996},
+#  series    = {Progress in Astronautics and Aeronautics},
+#  volume    = {163},
+#  isbn      = {978-1563471063}
+#}
+
+@incollection{spilker1996gdop,
+  author    = {Spilker, Jr., James J.},
+  title     = {Satellite Constellation and Geometric Dilution of Precision},
+  booktitle = {Global Positioning System: Theory and Applications, Volume {I}},
+  editor    = {Parkinson, Bradford W. and Spilker, Jr., James J. and Axelrad, Penina and Enge, Per},
   series    = {Progress in Astronautics and Aeronautics},
   volume    = {163},
-  isbn      = {978-1563471063}
+  pages     = {177--208},
+  publisher = {American Institute of Aeronautics and Astronautics},
+  address   = {Washington, DC},
+  year      = {1996},
+  doi       = {10.2514/5.9781600866388.0177.0208}
 }
 
 @article{mouret2015mapelites,
   title     = {Illuminating search spaces by mapping elites},
   author    = {Mouret, Jean-Baptiste and Clune, Jeff},
   journal   = {arXiv preprint arXiv:1504.04909},
-  doi       = {10.48550/arXiv.1504.04909}
+  doi       = {10.48550/arXiv.1504.04909},
   year      = {2015}
 }
 
 @article{van2008visualizing,
-  title={Visualizing data using t-SNE.},
+  title={Visualizing data using t-SNE},
   author={Van der Maaten, Laurens and Hinton, Geoffrey},
-  journal={Journal of machine learning research},
+  journal={Journal of Machine Learning Research},
   volume={9},
   number={11},
   year={2008}
@@ -355,6 +369,46 @@ cat >> "$OUT" <<'EOF'
   author={Tukey, John Wilder},
   year={1977},
   publisher={Addison-wesley, Reading, MA}
+}
+
+# CrossRef errata
+
+@article{kuhner1994branch,
+  title={A simulation comparison of phylogeny algorithms under equal and unequal evolutionary rates.},
+  author={Kuhner, Mary K and Felsenstein, Joseph},
+  journal={Molecular biology and evolution},
+  volume={11},
+  number={3},
+  pages={459--468},
+  year={1994}
+}
+
+@article{saitou1987nj,
+  title={The neighbor-joining method: a new method for reconstructing phylogenetic trees.},
+  author={Saitou, Naruya and Nei, Masatoshi},
+  journal={Molecular biology and evolution},
+  volume={4},
+  number={4},
+  pages={406--425},
+  year={1987}
+}
+
+@incollection{lourenco2003ils,
+  title={Iterated local search},
+  author={Louren{\c{c}}o, Helena R and Martin, Olivier C and St{\"u}tzle, Thomas},
+  booktitle={Handbook of metaheuristics},
+  pages={320--353},
+  year={2003},
+  publisher={Springer}
+}
+
+@inproceedings{amenta2002visualizing,
+  title={Case study: Visualizing sets of evolutionary trees},
+  author={Amenta, Nina and Klingner, Jeff},
+  booktitle={IEEE Symposium on Information Visualization, 2002. INFOVIS 2002.},
+  pages={71--74},
+  year={2002},
+  organization={IEEE}
 }
 EOF
 

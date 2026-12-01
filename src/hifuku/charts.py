@@ -687,8 +687,8 @@ def _chart_misfit(tree, triangle, metric) -> float:
     loses rank.  Such a triple is not a chart, and NaN says so in the same way
     a triple with no quality does.
 
-    Ref: parkinson1996gdop.  Verified in
-    docs/theory/algebra/parkinson1996gdop-chart-anisotropy.py.
+    Ref: spilker1996gdop.  Verified in
+    docs/theory/algebra/spilker1996gdop-chart-anisotropy.py.
     """
     from hifuku.anchor_triangle import barycentric, triangle_quality
 

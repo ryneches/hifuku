@@ -445,7 +445,7 @@ proxy for geometric dilution of precision (GDOP), the factor by which the
 geometry of the anchors amplifies an error in the measured distances. GDOP is
 lowest near the centroid of an equilateral triangle, where the anchors are seen
 about 120 degrees apart (shown numerically in
-`docs/theory/algebra/parkinson1996gdop-dilution.py`). Anchor sets below a quality floor are
+`docs/theory/algebra/spilker1996gdop-dilution.py`). Anchor sets below a quality floor are
 rejected, because a near-collinear triangle gives the second axis too little
 information to carry.
 
@@ -472,9 +472,10 @@ tree can lie anywhere on the chart.
 !!! info "Sources"
     - Saitou, N., & Nei, M. (1987). The neighbor-joining method. *Molecular Biology and Evolution*, **4**(4), 406-425.
     - [:material-lock-open-variant: DOI](https://doi.org/10.1093/oxfordjournals.molbev.a040454)
-    - Parkinson, B. W., & Spilker, J. J. Jr. (Eds.) (1996). *Global Positioning System: Theory and Applications, Vol. I*. AIAA. (geometric dilution of precision)
-    - [:material-note-text-outline: Saitou & Nei 1987](literature/saitou1987nj.md) · [:material-note-text-outline: GDOP (Parkinson & Spilker 1996)](literature/parkinson1996gdop.md)
-    - The barycentric-to-Cartesian conversion and the GDOP relation are verified in `docs/theory/algebra/barycentric_cartesian.py` and `docs/theory/algebra/parkinson1996gdop-dilution.py`.
+    - Spilker, J. J., Jr. (1996). Satellite constellation and geometric dilution of precision. In B. W. Parkinson, J. J. Spilker Jr., P. Axelrad & P. Enge (Eds.), *Global Positioning System: Theory and Applications, Vol. I*, 177-208. AIAA. (geometric dilution of precision)
+    - [:material-lock: DOI](https://doi.org/10.2514/5.9781600866388.0177.0208)
+    - [:material-note-text-outline: Saitou & Nei 1987](literature/saitou1987nj.md) · [:material-note-text-outline: GDOP (Spilker 1996)](literature/spilker1996gdop.md)
+    - The barycentric-to-Cartesian conversion and the GDOP relation are verified in `docs/theory/algebra/barycentric_cartesian.py` and `docs/theory/algebra/spilker1996gdop-dilution.py`.
     - [:material-code-tags: `nj_tree`][hifuku.nj.nj_tree] · [:material-code-tags: `AnchorTriangle.from_anchors`][hifuku.anchor_triangle.AnchorTriangle] · [:material-code-tags: `barycentric`][hifuku.anchor_triangle.barycentric] · [:material-code-tags: `triangle_quality`][hifuku.anchor_triangle.triangle_quality] · [:material-code-tags: `gdop`][hifuku.anchor_triangle.gdop]
 
 ### 4.4 Distance from the chart plane: the out-of-plane residual
@@ -1106,5 +1107,5 @@ of a study.
     - de Leeuw, J., & Mair, P. (2009). Multidimensional scaling using majorization: SMACOF in R. *Journal of Statistical Software*, **31**(3), 1-30. (weighted stress, used to score a candidate set of anchor charts)
     - [:material-lock: DOI](https://doi.org/10.18637/jss.v031.i03)
     - [:material-note-text-outline: van der Maaten & Hinton 2008](literature/van2008visualizing.md) · [:material-note-text-outline: Gower 1966](literature/gower1966pcoa.md) · [:material-note-text-outline: Venna & Kaski 2001](literature/venna2001neighborhood.md) · [:material-note-text-outline: Facco et al. 2017](literature/facco2017twonn.md) · [:material-note-text-outline: de Leeuw & Mair 2009](literature/deleeuw2009smacof.md)
-    - Classical scaling, the trustworthiness scaling, the two-nearest-neighbor estimator and the majorization step are verified in `docs/theory/algebra/gower1966pcoa-classical-mds.py`, `venna2001neighborhood-trustworthiness.py`, `facco2017twonn-dimension.py` and `deleeuw2009smacof-majorization.py`. The anisotropy length, its two limits and its relation to the triangle quality \( Q \) are verified in `docs/theory/algebra/parkinson1996gdop-chart-anisotropy.py`.
+    - Classical scaling, the trustworthiness scaling, the two-nearest-neighbor estimator and the majorization step are verified in `docs/theory/algebra/gower1966pcoa-classical-mds.py`, `venna2001neighborhood-trustworthiness.py`, `facco2017twonn-dimension.py` and `deleeuw2009smacof-majorization.py`. The anisotropy length, its two limits and its relation to the triangle quality \( Q \) are verified in `docs/theory/algebra/spilker1996gdop-chart-anisotropy.py`.
     - [:material-code-tags: `TaxonTable`][hifuku.taxa.TaxonTable] · [:material-code-tags: `chart_table`][hifuku.charts.chart_table] · [:material-code-tags: `assign_genes`][hifuku.charts.assign_genes] · [:material-code-tags: `ordinate`][hifuku.ordination.ordinate] · [:material-code-tags: `faithfulness`][hifuku.ordination.faithfulness] · [:material-code-tags: `intrinsic_dimension`][hifuku.ordination.intrinsic_dimension] · [:material-code-tags: `project_landmarks`][hifuku.ordination.project_landmarks] · [:material-code-tags: `Survey.save`][hifuku.survey_io.Survey.save] · [:material-code-tags: `Survey.load`][hifuku.survey_io.Survey.load]

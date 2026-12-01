@@ -94,7 +94,7 @@ nav:
       - torchtree (Fourment 2025): theory/literature/fourment2025torchtree.md
     - Surface and Chart Geometry:
       - Shepard Interpolation (Shepard 1968): theory/literature/shepard1968.md
-      - GDOP (Parkinson & Spilker 1996): theory/literature/parkinson1996gdop.md
+      - GDOP (Spilker 1996): theory/literature/spilker1996gdop.md
       - Hypsometric Analysis (Strahler 1952): theory/literature/strahler1952hypsometry.md
     - Exploration and Search:
       - Basin Hopping (Wales & Doye 1997): theory/literature/wales1997basinhopping.md

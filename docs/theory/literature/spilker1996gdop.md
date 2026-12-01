@@ -1,11 +1,12 @@
-# Global Positioning System: Theory and Applications, Volume I
+# Satellite Constellation and Geometric Dilution of Precision
 
 !!! info "Citation"
-    - **Parkinson, B. W. & Spilker, J. J. (eds.) (1996).** Global Positioning System: Theory and Applications, Volume I. *American Institute of Aeronautics and Astronautics*.
+    - **Spilker, J. J., Jr. (1996).** Satellite constellation and geometric dilution of precision. In B. W. Parkinson, J. J. Spilker Jr., P. Axelrad & P. Enge (Eds.), *Global Positioning System: Theory and Applications, Volume I* (Progress in Astronautics and Aeronautics, **163**), 177–208. American Institute of Aeronautics and Astronautics.
+    - [:material-lock: DOI](https://doi.org/10.2514/5.9781600866388.0177.0208)
 
-This reference is cited for the definition of geometric dilution of precision,
+This chapter is cited for the definition of geometric dilution of precision,
 which is standard in satellite navigation. The derivation below is Hifuku's own;
-it makes no claim about the rest of the book.
+it makes no claim about the rest of the chapter or the book.
 
 ## Relevance to Hifuku
 
@@ -40,7 +41,7 @@ three lines of sight are \( 120^\circ \) apart, so \( H^\top H = \tfrac{3}{2} I 
 and \( \mathrm{GDOP} = 2/\sqrt{3} \approx 1.155 \). The value grows without
 bound as the query leaves the triangle and the lines of sight become
 near-parallel. The trace identity and the centroid value are derived in
-[`parkinson1996gdop-dilution.py`](../algebra/parkinson1996gdop-dilution.py); that
+[`spilker1996gdop-dilution.py`](../algebra/spilker1996gdop-dilution.py); that
 the centroid is a local minimum, and that GDOP grows outside the triangle, are
 checked there numerically, by random perturbations of the query point, not
 proved.

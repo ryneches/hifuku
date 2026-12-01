@@ -1,6 +1,6 @@
 """Verify the geometric dilution of precision (GDOP) used as a chart diagnostic.
 
-Source: parkinson1996gdop.  Hifuku reports GDOP as a measure-only indicator of how
+Source: spilker1996gdop.  Hifuku reports GDOP as a measure-only indicator of how
 well the in-plane barycentric position is constrained by the three anchor
 distances.  With unit line-of-sight vectors u_i = (X - Pi) / ||X - Pi|| stacked as
 the rows of H (shape 3 x 2), the implementation in hifuku.anchor_triangle.gdop
@@ -18,7 +18,7 @@ This script confirms:
   3. numerically, that the centroid is the minimum and that GDOP grows as the
      query leaves the triangle.
 
-Run: python docs/theory/algebra/parkinson1996gdop-dilution.py
+Run: python docs/theory/algebra/spilker1996gdop-dilution.py
 """
 import numpy as np
 import sympy as sp

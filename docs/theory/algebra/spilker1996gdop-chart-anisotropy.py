@@ -27,7 +27,7 @@ that places it best.  This script checks the properties that rest on.
 No measured number enters.  The triangle side, the eigenvalues and the
 residual z are free symbols.
 
-Ref: parkinson1996gdop (dilution of precision).  Q is defined in
+Ref: spilker1996gdop (dilution of precision).  Q is defined in
 anchor_triangle.triangle_quality, and the penalty is applied in
 charts._chart_misfit.
 """

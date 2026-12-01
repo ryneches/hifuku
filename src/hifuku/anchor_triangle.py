@@ -25,7 +25,7 @@ Part 2 - barycentric solve + TreeMetric protocol:
   barycentric         (s1,s2,s3, triangle) -> (lambdas, z)
 
 Ref: kuhner1994branch (branch score distance; B_frac quality score).
-Ref: parkinson1996gdop (GDOP; geometric dilution of precision).
+Ref: spilker1996gdop (GDOP; geometric dilution of precision).
 """
 
 from __future__ import annotations
@@ -240,7 +240,7 @@ def triangle_quality(
 
     Notes
     -----
-    Ref: parkinson1996gdop (GDOP, geometric dilution of precision in navigation;
+    Ref: spilker1996gdop (GDOP, geometric dilution of precision in navigation;
     Q is the anchor-level GDOP proxy prior to any sample evaluation).
     """
     pts = np.array([P1, P2, P3], dtype=np.float64)  # (3, 2)
@@ -509,7 +509,7 @@ def barycentric(
     smallest at the triangle centroid (equilateral, ~120 deg between anchors)
     and grows as the query moves outside the triangle.  GDOP is the in-plane
     companion to z; both are measure-only diagnostics.
-    Ref: parkinson1996gdop.
+    Ref: spilker1996gdop.
 
     Parameters
     ----------
@@ -568,7 +568,7 @@ def barycentric_from_squared(
     the first anchor at the origin, where that subtraction leaves the position
     unchanged bit for bit and the result equals the device's.
 
-    Ref: parkinson1996gdop.
+    Ref: spilker1996gdop.
     """
     A_inv, Mbary_inv, rhs_off, P3 = trilateration_arrays(triangle)
     P1 = triangle.P1
@@ -607,7 +607,7 @@ def gdop(X: np.ndarray, triangle: AnchorTriangle) -> float:
         the three anchor distances.
 
     No code may branch on GDOP in the loop.  It is a measure-only diagnostic.
-    Ref: parkinson1996gdop (GDOP definition and navigation context).
+    Ref: spilker1996gdop (GDOP definition and navigation context).
 
     Parameters
     ----------
