@@ -1,6 +1,6 @@
 import marimo
 
-__generated_with = "0.24.0"
+__generated_with = "0.25.2"
 app = marimo.App(width="medium")
 
 
@@ -19,7 +19,8 @@ def imports():
     from scipy.sparse.csgraph import connected_components
 
     from hifuku.ordination import (
-        distances, faithfulness, intrinsic_dimension, mds, split_coordinates,
+        distances, faithfulness, intrinsic_dimension, mds, project_landmarks,
+        split_coordinates,
     )
     from hifuku.survey_io import Survey
 
@@ -33,7 +34,6 @@ def imports():
                 pass
     plt.rcParams["font.family"] = "Lato"
     return (
-        Path,
         Survey,
         connected_components,
         csr_matrix,
@@ -44,11 +44,40 @@ def imports():
         mo,
         np,
         plt,
+        project_landmarks,
         split_coordinates,
         squareform,
         time,
         warnings,
     )
+
+
+@app.cell(hide_code=True)
+def figure_files(mo):
+    # Where this notebook writes its figures, and the helper that writes one.  The
+    # theory pages of the documentation show the PNG files and link the PDF files,
+    # so a rerun of the notebook updates the figures in the documentation.
+    FIGURE_DIR = mo.notebook_dir().parent / "docs/theory/figures"
+
+    #: The resolution of the PNG files, in dots per inch.
+    _PNG_DPI = 150
+
+
+    def save_figure(fig, name):
+        """Write ``fig`` to FIGURE_DIR as ``<name>.pdf`` and ``<name>.png``.
+
+        The PDF file states no creation date, so a figure that does not change
+        writes the same bytes again.  The figure is returned, so a cell can save
+        the figure and show it in one expression.
+        """
+        FIGURE_DIR.mkdir(parents=True, exist_ok=True)
+        fig.savefig(FIGURE_DIR / f"{name}.pdf", bbox_inches="tight",
+                    metadata={"CreationDate": None}, facecolor="white")
+        fig.savefig(FIGURE_DIR / f"{name}.png", bbox_inches="tight", dpi=_PNG_DPI,
+                    facecolor="white")
+        return fig
+
+    return (save_figure,)
 
 
 @app.cell
@@ -260,24 +289,28 @@ def _(mo):
 
 
 @app.cell
-def load_marker_cloud(Path, Survey, mo):
-
-    nc_path = Path("notebooks/data/ncldv_markers/core/ncldv_ordination.h5")
+def load_marker_cloud(Survey, mo):
+    # The survey this notebook maps, from scripts/survey_ncldv_ordination.py.  Two
+    # variants hold all 49 taxa and give comparable maps: "no-primase-anchor", read
+    # here, and "all-anchors", in which primase anchors a chart.  The file is only
+    # read; nothing here saves the survey.
+    NC_RUN = "20261127T103435Z-no-primase-anchor"
+    nc_path = (mo.notebook_dir().parent / "datasets" / "ncldv-ordination" / NC_RUN
+               / "ncldv_ordination.h5")
     nc_survey = Survey.load(nc_path)
-    nc_cloud = nc_survey.cloud()
+    nc_cloud = nc_survey.points()
 
-    _rows = []
-    for _c in nc_survey.charts:
-        for _g in _c.genes:
-            _a = _c.archive(_g)
-            _rows.append("| %s | %s | %d | %.0f |" % (
-                _g, "+".join(_c.anchors), _a.n_filled, _a.best_logL()))
+    _index = nc_survey.index().sort("chart", "gene")
+    _rows = ["| %s | %s | %d | %.1f | %s |" % (
+        _r["gene"], _r["chart_label"], _r["n_filled"], _r["best_logL"],
+        "halt" if _r["converged"] else "budget") for _r in _index.iter_rows(named=True)]
     mo.md(
-        "Loaded from `%s`.  %d surveys on %d charts, each gene on the chart that places "
-        "it best; the union of their elites is the marker cloud, **%d** trees."
-        % (nc_path.name, len(_rows), len(nc_survey.charts), len(nc_cloud)) + chr(10) + chr(10)
-        + "| gene | chart | niches | best logL |" + chr(10)
-        + "|---|---|---|---|" + chr(10) + chr(10).join(_rows)
+        "Loaded `%s` from run `%s`.  %d surveys on %d charts, each gene on a chart; "
+        "the union of their elites is the marker cloud, **%d** trees."
+        % (nc_path.name, NC_RUN, _index.height, len(nc_survey.framework.charts),
+           len(nc_cloud)) + chr(10) + chr(10)
+        + "| gene | chart | niches | best logL | stopped by |" + chr(10)
+        + "|---|---|---|---|---|" + chr(10) + chr(10).join(_rows)
     )
     return nc_cloud, nc_survey
 
@@ -311,7 +344,7 @@ def cloud_distances(
     _maxerr = max(abs(D_ncldv[_a, _b] - nc_metric(nc_sub_trees[_a], nc_sub_trees[_b])[0])
                   for _a, _b in zip(_ii, _jj))
     _counts = {str(_k): int(_v) for _k, _v in zip(*np.unique(nc_sub_gene, return_counts=True))}
-    _n_surveys = sum(len(_c.surveys) for _c in nc_survey.charts)
+    _n_surveys = nc_survey.index().height
     mo.md(
         "The complete cloud: **%d** elite trees (every niche of the %d surveys), per gene %s."
         % (len(nc_sub_trees), _n_surveys, _counts) + chr(10) + chr(10)
@@ -322,10 +355,11 @@ def cloud_distances(
         % (len(nc_sub_trees), len(nc_sub_trees), nc_coords.shape[1], D_ncldv_secs)
         + chr(10) + chr(10)
         + "The metric comes from `nc_survey.metric`, the one the charts were built with "
-        "(w=%g, weighting the topology term against the branch-length term).  Both terms are "
-        "ratios of sums over the splits of the taxa a pair shares, so the count of those taxa "
-        "cancels and pairs read on different taxon sets land on one scale."
-        % (nc_metric.w,) + chr(10) + chr(10)
+        "(w=%g, weighting the topology term against the branch-length term).  Every tree of "
+        "this cloud holds the same %d taxa, so the cloud is one taxon set and the coordinates "
+        "are exact; on trees with different taxa, `split_coordinates` would read them all on "
+        "the taxa they share."
+        % (nc_metric.w, len(set(nc_sub_trees[0].leaf_labels))) + chr(10) + chr(10)
         + "Agreement with the metric on 200 sampled pairs: max error **%.1e**.  Distances span "
         "%.3f to %.3f." % (_maxerr, float(D_ncldv[D_ncldv > 0].min()), float(D_ncldv.max()))
     )
@@ -439,12 +473,16 @@ def cloud_dimension(
           "embedding still captures the geodesic structure." % (nc_id_resvar[1], nc_id_resvar[2])
         + chr(10)
         + "- The %d-nearest-neighbor graph has %d components rather than one.  The three "
-          "largest are %s.  Each paralog pair holds together and the three polymerases share "
-          "a component, while %s is spread over %d.  The graph does not join into one piece "
-          "until k = %s, which is %.0f%% of the cloud." % (
+          "largest are %s; the largest holds %d of the %d genes.  %s.  The graph does not "
+          "join into one piece until k = %s, which is %.0f%% of the cloud." % (
             nc_knn_k, nc_components,
             "; ".join("%d points (%s)" % _r for _r in nc_component_makeup[:3]),
-            nc_most_split, nc_gene_fragments[nc_most_split],
+            nc_component_makeup[0][1].count(",") + 1, _n_genes,
+            ("Spread over more than one component: " + ", ".join(
+                "%s %d" % (_gn, _n) for _gn, _n in sorted(
+                    nc_gene_fragments.items(), key=lambda _x: -_x[1]) if _n > 1))
+            if max(nc_gene_fragments.values()) > 1
+            else "Every gene lies in one component",
             nc_knn_connected, 100 * nc_knn_connected / len(D_ncldv))
         + chr(10)
         + "- Non-Euclidean mass %.1e, zero by construction: the metric is squared Euclidean, "
@@ -495,13 +533,28 @@ def embeddings(
     from sklearn.manifold import Isomap, LocallyLinearEmbedding, TSNE, trustworthiness
     from scipy.stats import pearsonr
 
-    # The map retained for the synthesis: t-SNE on the full cloud.
-    nc_tsne = TSNE(n_components=2, metric="precomputed", init="random", perplexity=50,
-                   random_state=1).fit_transform(D_ncldv)
-
     # Classical scaling: deterministic top-2 principal coordinates.  Metric SMACOF
     # is unstable on this disconnected, high-dimensional cloud.
     _Xcmds = mds(D_ncldv, dim=2)
+
+    # The map retained for the synthesis: t-SNE on the full cloud, set up to keep
+    # the global structure.  It starts from the classical-scaling coordinates,
+    # scaled so that the first has standard deviation 0.0001, the spread of a
+    # random start, and runs at learning rate n/12 (Ref: kobak2019tsne;
+    # belkina2019tsne).  The perplexity sets how many neighbors each point weighs
+    # (Ref: wattenberg2016tsne).  This cloud is ten separated genes of a few
+    # hundred to two thousand trees each, and a perplexity on that scale places
+    # the genes in an order closer to their tree distances than 1% of the cloud,
+    # the rule of kobak2019tsne, does.
+    TSNE_PERPLEXITY = 500
+    _n_trees = len(D_ncldv)
+    _init = (_Xcmds / np.std(_Xcmds[:, 0]) * 1e-4).astype(np.float32)
+    nc_tsne = TSNE(n_components=2, metric="precomputed", init=_init,
+                   perplexity=TSNE_PERPLEXITY, learning_rate=_n_trees / 12,
+                   random_state=1).fit_transform(D_ncldv)
+    # The default settings, for comparison in the table.
+    nc_tsne_default = TSNE(n_components=2, metric="precomputed", init="random",
+                         perplexity=50, random_state=1).fit_transform(D_ncldv)
 
     # Record what each fit reports instead of writing it to the console, and
     # account for it in the text below.  The two fits are captured separately so
@@ -521,22 +574,27 @@ def embeddings(
     nc_fit_warnings = {"Isomap": _iso_warnings, "LLE": _lle_warnings}
     nc_warning_methods = [_m for _m, _w in nc_fit_warnings.items() if _w]
 
-    # Whether the plane invents the paralog intermixing or reports it.  Each
-    # reading is the share of a point's 15 nearest neighbors that belong to the
-    # sibling gene, measured once in the plane and once in tree space.  The
-    # reading runs from the smaller gene of the pair toward the larger, because
-    # the reverse direction is bounded by the size ratio rather than by geometry.
+    # Two pairs of the ten are one protein in two alignments: capsid and
+    # capsid-polinto, and pATPase and pATPase-polinto.  The -polinto alignments
+    # were built with the Polinton sequences that root the NCLDV tree, and the
+    # restriction to the 49 shared taxa removes those sequences, so the two
+    # alignments of a pair hold the same NCLDV proteins, aligned and trimmed
+    # differently.  Each reading is the share of a point's 15 nearest neighbors
+    # that come from the other alignment of its pair, measured once in the plane
+    # and once in tree space.  The reading runs from the smaller cloud of the
+    # pair toward the larger, because the reverse direction is bounded by the
+    # size ratio rather than by geometry.
     _NBR_K = 15
     _nbr_map = np.argsort(squareform(pdist(nc_tsne)), axis=1)[:, 1:_NBR_K + 1]
     _nbr_tree = np.argsort(D_ncldv, axis=1)[:, 1:_NBR_K + 1]
 
-    nc_paralog_pairs = (("capsid-polinto", "capsid"), ("pATPase-polinto", "pATPase"))
+    nc_alignment_pairs = (("capsid-polinto", "capsid"), ("pATPase-polinto", "pATPase"))
 
     def _sibling_share(small, large, nbr):
         return float((nc_sub_gene[nbr[nc_sub_gene == small]] == large).mean())
 
-    nc_pair_map = {_s: _sibling_share(_s, _l, _nbr_map) for _s, _l in nc_paralog_pairs}
-    nc_pair_tree = {_s: _sibling_share(_s, _l, _nbr_tree) for _s, _l in nc_paralog_pairs}
+    nc_pair_map = {_s: _sibling_share(_s, _l, _nbr_map) for _s, _l in nc_alignment_pairs}
+    nc_pair_tree = {_s: _sibling_share(_s, _l, _nbr_tree) for _s, _l in nc_alignment_pairs}
 
     _triu = np.triu_indices(len(D_ncldv), 1)
     _dd = D_ncldv[_triu]
@@ -552,6 +610,7 @@ def embeddings(
         ("LLE", *_ev(_Xlle)),
         ("Classical scaling", *_ev(_Xcmds)),
         ("t-SNE", *_ev(nc_tsne)),
+        ("t-SNE, random start, perplexity 50", *_ev(nc_tsne_default)),
     ]
     _d90 = int(np.searchsorted(nc_id_cum, 0.9) + 1)
     _warns = ("%s warns" if len(nc_warning_methods) == 1 else "%s warn")
@@ -563,7 +622,14 @@ def embeddings(
         "hold %.0f%% of the variance and %d axes are needed for 90%%.  t-SNE scores highest on "
         "the local measure and classical scaling on the global one, which is the trade-off the "
         "two columns record.  The objective here is topology, so the t-SNE map is the one "
-        "retained." % (100 * nc_id_cum[1], _d90) + chr(10) + chr(10)
+        "retained.  It starts from the classical-scaling coordinates, with perplexity %d "
+        "and learning rate n/12, settings chosen to keep the global structure (Kobak and "
+        "Berens 2019; Belkina et al. 2019).  Against the default settings, in the last row, "
+        "they raise the global correlation from %.3f to %.3f, and the local measure moves "
+        "from %.3f to %.3f."
+        % (100 * nc_id_cum[1], _d90, TSNE_PERPLEXITY,
+           nc_method_rows[-1][2], nc_method_rows[-2][2],
+           nc_method_rows[-1][1], nc_method_rows[-2][1]) + chr(10) + chr(10)
         + "Of the %d methods in the table, %s on this cloud.  Each method assumes something "
         "about the data, so a method that fails identifies an assumption the cloud does not "
         "satisfy." % (len(nc_method_rows), _warns)
@@ -584,20 +650,30 @@ def embeddings(
         + "t-SNE makes the opposite assumption.  It requires only that near points stay "
         "near, places every point in the plane whether or not a path to it exists, and "
         "therefore cannot report the disconnection Isomap encountered.  That limits what it "
-        "can be read for.  It does preserve the neighborhoods it optimizes: among the %d "
+        "can be read for.  It does preserve the neighborhoods it optimizes.  Two pairs of "
+        "the ten genes are one protein in two alignments, one of them built with the Polinton "
+        "outgroup, whose sequences the restriction to shared taxa removes.  Among the %d "
         "nearest neighbors of a %s point, %.1f%% are %s in the plane against %.1f%% in tree "
-        "space, and for %s and %s the values are %.1f%% and %.1f%%.  The paralog pairs are "
-        "therefore as close in tree space as they appear in the plane, so the intermixing is "
-        "a property of the data and not of the projection.  What the projection does distort "
-        "is the separation between groups, which it exaggerates by an amount it does not "
-        "report."
-        % (_NBR_K, nc_paralog_pairs[0][0], 100 * nc_pair_map[nc_paralog_pairs[0][0]],
-           nc_paralog_pairs[0][1], 100 * nc_pair_tree[nc_paralog_pairs[0][0]],
-           nc_paralog_pairs[1][0], nc_paralog_pairs[1][1],
-           100 * nc_pair_map[nc_paralog_pairs[1][0]],
-           100 * nc_pair_tree[nc_paralog_pairs[1][0]])
+        "space, and for %s and %s the values are %.1f%% and %.1f%%.  %s  The distances "
+        "between well-separated groups on a t-SNE map need not reflect tree distance "
+        "(Wattenberg et al. 2016), so the map is read for which genes lie near one "
+        "another and not for how far apart they are."
+        % (_NBR_K, nc_alignment_pairs[0][0], 100 * nc_pair_map[nc_alignment_pairs[0][0]],
+           nc_alignment_pairs[0][1], 100 * nc_pair_tree[nc_alignment_pairs[0][0]],
+           nc_alignment_pairs[1][0], nc_alignment_pairs[1][1],
+           100 * nc_pair_map[nc_alignment_pairs[1][0]],
+           100 * nc_pair_tree[nc_alignment_pairs[1][0]],
+           "In tree space the two alignments of each protein give largely separate "
+           "clouds of trees, but the map mixes them more than tree space does, so the "
+           "interleaving of the two clouds on the map overstates how alike their trees are."
+           if max(nc_pair_map[_s] / max(nc_pair_tree[_s], 1e-9)
+                  for _s, _l in nc_alignment_pairs) > 1.5 else
+           "The plane places the two alignments of each protein about as close as tree "
+           "space does, so how near they appear on the map is a property of the data and "
+           "not of the projection: two alignments of the same proteins give largely "
+           "separate clouds of trees.")
     )
-    return nc_method_rows, nc_tsne
+    return nc_method_rows, nc_tsne, nc_tsne_default
 
 
 @app.cell
@@ -609,6 +685,7 @@ def tsne_faithfulness(
     nc_method_rows,
     nc_sub_gene,
     nc_tsne,
+    nc_tsne_default,
     nc_twonn,
     np,
     plt,
@@ -618,6 +695,9 @@ def tsne_faithfulness(
     # neighbors the map puts around a point: ideal_rank where the map is faithful,
     # large where it has folded distant trees together.  Ref: venna2001neighborhood.
     nc_faith = faithfulness(D_ncldv, nc_tsne, k=15)
+    # The same measures for the default settings, to state what the retained
+    # settings cost at the local scale.
+    _faith_default = faithfulness(D_ncldv, nc_tsne_default, k=15)
 
     _rank = nc_faith.neighbor_rank
     _ideal = nc_faith.ideal_rank
@@ -654,15 +734,16 @@ def tsne_faithfulness(
         "The projection preserves neighborhood structure: **trustworthiness %.3f, "
         "continuity %.3f** at k = %d.  The %s score is the lower of the two, so the larger "
         "error is %s.  "
-        "Of the four methods in the table above, t-SNE scores highest on "
-        "trustworthiness at %.3f, against %.3f for the next best."
+        "Against the methods other than t-SNE in the table above, the retained map scores "
+        "highest on trustworthiness, at %.3f against %.3f for the best of the others."
         % (nc_faith.trustworthiness, nc_faith.continuity, nc_faith.k,
            _weaker,
            "the introduction of proximities the data does not hold, which a reader has no "
            "way to distinguish from real ones"
            if _weaker == "trustworthiness" else
            "the separation of neighbors the data does hold",
-           _trust["t-SNE"], max(_v for _k2, _v in _trust.items() if _k2 != "t-SNE"))
+           _trust["t-SNE"], max(_v for _k2, _v in _trust.items()
+                                if not _k2.startswith("t-SNE")))
         + chr(10) + chr(10)
         + "The right panel locates the distortion rather than summarizing it.  A faithful "
         "point reads %.1f, the mean rank of a true neighborhood.  The cloud reads "
@@ -676,12 +757,19 @@ def tsne_faithfulness(
            if _spread < 2.0 else
            "so most of it is concentrated in %s" % _worst)
         + chr(10) + chr(10)
+        + "The settings that keep the global structure cost some of the local structure.  "
+        "With the default settings the mean rank is %.1f and %.1f%% of map neighbors come "
+        "from beyond true rank %d, against %.1f and %.1f%% for the retained map."
+        % (float(_faith_default.neighbor_rank.mean()),
+           100 * _faith_default.false_neighbor_rate, nc_faith.k,
+           float(_rank.mean()), 100 * nc_faith.false_neighbor_rate)
+        + chr(10) + chr(10)
         + "The projection preserves neighborhoods and not distances, so separations on it "
         "carry no quantitative reading: the global correlation is %.3f, which is what the "
         "local fidelity above costs.  Classical scaling reverses the two, at %.3f global "
-        "against %.3f local.  Neither plane holds both, because the cloud carries about "
-        "%.1f dimensions by the two-NN estimate and two axes account for %.0f%% of its "
-        "variance."
+        "against %.3f local.  Neither plane holds both: each gene's cluster is locally about "
+        "%.1f-dimensional by the two-NN estimate, but the clusters lie apart along many "
+        "directions, and two axes account for only %.0f%% of the variance."
         % (dict((_r[0], _r[2]) for _r in nc_method_rows)["t-SNE"],
            dict((_r[0], _r[2]) for _r in nc_method_rows)["Classical scaling"],
            _trust["Classical scaling"], nc_twonn, 100 * nc_id_cum[1])
@@ -695,13 +783,24 @@ def _(mo):
     ### Reading the distortion
 
     The right panel is the t-SNE projection of the whole marker cloud.  The left column
-    shows each gene's elite survey in its own anchor-plane chart, where distances are
-    undistorted.  The same anchor triangles appear in both, in one color per chart, with
-    dashes marking equal intervals of true distance (`SEGMENTS_PER_UNIT` segments per unit
-    of anchor-plane distance).  In an anchor plane the dashes are evenly spaced; on the
-    projection they crowd where it compresses and separate where it stretches, which gives a
-    direct reading of the local scale factor.  Marker color is the gene and opacity is the
-    log-likelihood.
+    shows the elites of each gene on its own chart, where the distance of each tree to the
+    three anchor trees is kept.  Marker color is the gene and opacity is the
+    log-likelihood.  On each chart the dashed triangle joins the three anchor trees, and
+    the scale bar gives its size in tree distance.
+
+    The graticule is a set of lines of constant barycentric coordinate on the chart of
+    each gene, at the step that the legend gives, drawn only where the gene has elites.
+    The same lines are drawn on the chart and on the map.  A point of a line is placed on
+    the map by a weighted average of the map positions of the elites of the gene nearest
+    to it on the chart.  Where the lines on the map keep the mesh of the chart, the
+    projection keeps the coordinates of the chart.  Where the lines cross or fold, trees
+    that are apart on the chart lie together on the map.  Where a line crosses a gap,
+    trees that are adjacent on the chart lie apart on the map.
+
+    Each anchor tree is placed on the map from its nearest elites.  The edges of the
+    triangles are not drawn on the map.  The trees between the anchors of two genes are
+    poor trees for each gene, so no survey finds elites there, and the map has no
+    position for them.
     """)
     return
 
@@ -716,16 +815,24 @@ def chart_landmark_map(
     nc_tsne,
     np,
     plt,
+    project_landmarks,
+    save_figure,
     split_coordinates,
 ):
 
     SEGMENTS_PER_UNIT = 48.0
     _REF = 0.5   # metric units shown in the scale legend
 
-    _charts = nc_survey.charts
-    _genes = sorted({_g for _ch in _charts for _g in _ch.genes},
-                    key=lambda _g: (next(_ci for _ci, _ch in enumerate(_charts) if _g in _ch.genes), _g))
-    _gene_chart = {_g: _ci for _ci, _ch in enumerate(_charts) for _g in _ch.genes}
+    _charts = nc_survey.framework.charts
+    # The chart each gene was surveyed on, from the survey index.
+    _gene_chart = {_r["gene"]: int(_r["chart"])
+                   for _r in nc_survey.index().iter_rows(named=True)}
+    # The small charts in two columns, each -polinto alignment beside the other
+    # alignment of its protein, then the rest in chart order.
+    _pairs = [_g for _p in (("capsid", "capsid-polinto"), ("pATPase", "pATPase-polinto"))
+              for _g in _p]
+    _genes = _pairs + sorted((_g for _g in _gene_chart if _g not in _pairs),
+                             key=lambda _g: (_gene_chart[_g], _g))
     _gcol = {_g: plt.cm.tab10(_i % 10) for _i, _g in enumerate(sorted(_gene_chart))}
     _tcol = {_ci: plt.cm.Dark2(_ci / 7.0) for _ci in range(len(_charts))}
     _fr = nc_survey.frame()
@@ -751,11 +858,14 @@ def chart_landmark_map(
         nc_sub_trees + [_atrees[_l] for _l in _alabels], nc_metric)
     _cloudC = _coords[:len(nc_sub_trees)]
     _anchC = {_l: _coords[len(nc_sub_trees) + _i] for _i, _l in enumerate(_alabels)}
-    _SIGMA = 0.3
-    def _place(_c):
-        _d = np.sqrt(((_cloudC - _c) ** 2).sum(1)); _w = np.exp(-(_d / _SIGMA) ** 2); _w /= _w.sum()
-        return (_w[:, None] * nc_tsne).sum(0)
-    anchor_xy = {_l: _place(_c) for _l, _c in _anchC.items()}
+    # The anchors are placed with project_landmarks, at a kernel width fixed from
+    # the distance of each anchor to its nearest elite.
+    _anchor_rows = np.array([_anchC[_l] for _l in _alabels])
+    _SIGMA = float(np.median([np.sqrt(((_cloudC - _c) ** 2).sum(1)).min()
+                              for _c in _anchor_rows]))
+    def _place_many(_cs):
+        return project_landmarks(nc_tsne, _cloudC, np.atleast_2d(_cs), sigma=_SIGMA)
+    anchor_xy = dict(zip(_alabels, _place_many(_anchor_rows)))
     _sub_logL = np.array([_p.logL for _p in nc_sub])
 
     def _dist(_a, _b):
@@ -767,6 +877,49 @@ def chart_landmark_map(
             _seg = _poly[_si * _subd:(_si + 1) * _subd + 1]
             _ax.plot(_seg[:, 0], _seg[:, 1], color=_col, lw=_lw, alpha=_al,
                      solid_capstyle="round", zorder=4)
+
+    # The graticule: on each gene's chart, the lines of constant barycentric
+    # coordinate, every GRATICULE_STEP, over the region the gene's elites cover.
+    # The same lines are drawn on the chart and on the map.  A point of a line is
+    # carried onto the map by a Gaussian-weighted average of the map positions of
+    # the gene's elites nearest it on the chart.  The width of the Gaussian is
+    # GRATICULE_WIDTH times the median distance from an elite to its nearest
+    # neighbor on the chart.  A point with fewer than GRATICULE_SUPPORT elites
+    # within that width is left out, so a line stops where the gene has no elites.
+    GRATICULE_STEP = 0.2
+    GRATICULE_WIDTH = 4.0
+    GRATICULE_SUPPORT = 5
+    GRATICULE_NEIGHBORS = 40
+    from scipy.spatial import cKDTree as _cKDTree
+    def _dark(_g):
+        # The gene's color, darkened so its graticule shows over its elites.
+        return tuple(0.6 * _x for _x in _gcol[_g][:3])
+    def _graticule(_B, _corners, _Ymap):
+        """Lines of constant barycentric coordinate for one gene, as pairs of
+        (chart-plane polyline, map polyline), with NaN where a line has no support."""
+        _xy = _B @ _corners
+        _tree = _cKDTree(_xy)
+        _h = float(np.median(_tree.query(_xy, k=2)[0][:, 1]))
+        _wid = GRATICULE_WIDTH * _h
+        _k = min(GRATICULE_NEIGHBORS, len(_xy))
+        _lines = []
+        for _f in range(3):
+            _o = (_f + 1) % 3; _r = 3 - _f - _o
+            _c0 = np.ceil(_B[:, _f].min() / GRATICULE_STEP) * GRATICULE_STEP
+            for _c in np.arange(_c0, _B[:, _f].max(), GRATICULE_STEP):
+                _t = np.linspace(_B[:, _o].min(), _B[:, _o].max(), 150)
+                _b = np.zeros((len(_t), 3))
+                _b[:, _f] = _c; _b[:, _o] = _t; _b[:, _r] = 1 - _c - _t
+                _pts = _b @ _corners
+                _ok = np.array([len(_n) >= GRATICULE_SUPPORT
+                                for _n in _tree.query_ball_point(_pts, _wid)])
+                _d, _i = _tree.query(_pts, k=_k)
+                _w = np.exp(-(_d / _wid) ** 2) + 1e-300
+                _w /= _w.sum(1, keepdims=True)
+                _onmap = np.einsum("nk,nkd->nd", _w, _Ymap[_i])
+                _pts = _pts.copy(); _pts[~_ok] = np.nan; _onmap[~_ok] = np.nan
+                _lines.append((_pts, _onmap))
+        return _lines
 
     # global-metric 2D embedding of each chart triangle (size matches the dash count)
     def _embed(_lbls):
@@ -788,26 +941,34 @@ def chart_landmark_map(
     for _g in sorted(_gene_chart):
         _m = nc_sub_gene == _g
         _scatter_sorted(_ax_t, nc_tsne[_m], _g, _sub_logL[_m], 15)
-    for _ci, _ch in enumerate(_charts):
-        _a = _ch.anchors
-        for _i in range(3):
-            _e0, _e1 = _a[_i], _a[(_i + 1) % 3]
-            _ns = _nseg(_e0, _e1); _subd = 2
-            _cA, _cB = _anchC[_e0], _anchC[_e1]
-            _poly = np.array([_place((1 - _tt) * _cA + _tt * _cB)
-                              for _tt in np.linspace(0, 1, _ns * _subd + 1)])
-            _dash(_ax_t, _poly, _ns, _subd, _tcol[_ci], _lw=1.0, _al=0.75)
+    _map_width = float(np.ptp(nc_tsne, axis=0).max())
+    # Each gene's graticule, computed once and drawn on its chart and on the map.
+    _gene_lines = {}
+    for _g in _genes:
+        _ci = _gene_chart[_g]; _a = _charts[_ci].anchors
+        _corners = np.array([_triP[_ci][_x] for _x in _a])
+        _m = nc_sub_gene == _g
+        _l1 = _fr["lam1"].to_numpy()[_m]; _l2 = _fr["lam2"].to_numpy()[_m]
+        _gene_lines[_g] = _graticule(np.c_[_l1, _l2, 1 - _l1 - _l2], _corners, nc_tsne[_m])
+        for _pts, _onmap in _gene_lines[_g]:
+            _ax_t.plot(_onmap[:, 0], _onmap[:, 1], color=_dark(_g), lw=0.9, alpha=0.9, zorder=3)
+    # An anchor within a short distance of one already labeled takes its label
+    # below its marker, so that the two labels do not overlap.
+    _labeled = []
     for _l in _atrees:
         _pt = anchor_xy[_l]
         _ax_t.scatter([_pt[0]], [_pt[1]], s=36, marker="o", color="white", edgecolor="0.1", lw=0.7, zorder=5)
-        _ax_t.annotate(_l, _pt, fontsize=11, xytext=(3, 3), textcoords="offset points", zorder=6, color="0.1")
+        _crowded = any(np.linalg.norm(_pt - _q) < 0.06 * _map_width for _q in _labeled)
+        _ax_t.annotate(_l, _pt, fontsize=11, xytext=(3, -12) if _crowded else (3, 3),
+                       textcoords="offset points", zorder=6, color="0.1")
+        _labeled.append(_pt)
     #_ax_t.set_title("t-SNE map of the marker cloud", fontsize=11)
     _ax_t.set_aspect("equal"); _ax_t.set_xticks([]); _ax_t.set_yticks([])
     for _sp in _ax_t.spines.values():
         _sp.set_visible(False)
 
     # custom scale legend (compact)
-    _leg = _ax_t.inset_axes([0.73, 0.00, 0.36, 0.16])
+    _leg = _ax_t.inset_axes([0.60, 0.00, 0.40, 0.20])
     _leg.set_xlim(0, 1); _leg.set_ylim(0, 1); _leg.set_xticks([]); _leg.set_yticks([])
     _leg.patch.set_facecolor("white"); _leg.patch.set_alpha(0.9)
     for _sp in _leg.spines.values():
@@ -817,33 +978,43 @@ def chart_landmark_map(
     _xs = np.linspace(_x0, _x1, _refseg + 1)
     _lblx = _x1 + 0.04
     for _ci, _ch in enumerate(_charts):
-        _y = 0.90 - 0.16 * _ci
+        _y = 0.92 - 0.12 * _ci
         for _si in range(0, _refseg, 2):
             _leg.plot([_xs[_si], _xs[_si + 1]], [_y, _y], color=_tcol[_ci], lw=1.6,
                       alpha=0.9, solid_capstyle="butt")
         _leg.text(_lblx, _y, "/".join(_ch.anchors), fontsize=8, va="center", color="0.2")
-    _yc = 0.20
+    _yd = 0.43
+    _leg.plot([_x0, _x1], [_yd, _yd], color="0.3", lw=0.7)
+    _leg.text(_lblx, _yd, "constant $\\lambda$, every %g" % GRATICULE_STEP, fontsize=8,
+              va="center", ha="left", color="0.15")
+    _yc = 0.28
     _leg.plot([_x0, _x1], [_yc, _yc], color="0.15", lw=1.1)
     for _xx in (_x0, _x1):
         _leg.plot([_xx, _xx], [_yc, _yc + 0.02], color="0.15", lw=1.1)
-    _leg.text((_x0 + _x1) / 2, _yc + 0.02, "%g metric units" % _REF, fontsize=8,
-              ha="center", va="bottom", color="0.15")
-    _leg.text(_lblx, _yc, r"1 $=\sqrt{\frac{1}{2}\mathrm{CBS}^2/C_{ref}+\frac{1}{2}\mathrm{RF}/R_{ref}}$",
-              fontsize=8, va="center", ha="left", color="0.25")
+    _leg.text(_lblx, _yc, "%g units of tree distance $d$, charts at left" % _REF, fontsize=8,
+              va="center", ha="left", color="0.15")
+    # The metric on a line of its own, below the scale bar, so that its baseline
+    # does not meet the bar.
+    _leg.text(_x0, 0.10, r"$d^2 = %g\,(1 - B/\sqrt{AC}) + %g\,\mathrm{RF}/(2m-6)$"
+              % (1 - nc_metric.w, nc_metric.w),
+              fontsize=8, va="baseline", ha="left", color="0.25")
 
     # ten anchor-plane charts on a shared global-metric scale
     for _idx, _g in enumerate(_genes):
-        _ax = _fig.add_subplot(_gs[_idx % 5, _idx // 5])
+        _ax = _fig.add_subplot(_gs[_idx // 2, _idx % 2])
         _ci = _gene_chart[_g]; _ch = _charts[_ci]; _P = _triP[_ci]
         _a = _ch.anchors
-        _s = _fr[_fr.gene == _g]
-        _l1 = _s.lam1.values; _l2 = _s.lam2.values; _l3 = 1 - _l1 - _l2
+        _m = _fr["gene"].to_numpy() == _g
+        _l1 = _fr["lam1"].to_numpy()[_m]; _l2 = _fr["lam2"].to_numpy()[_m]
+        _l3 = 1 - _l1 - _l2
         _xy = _l1[:, None] * _P[_a[0]] + _l2[:, None] * _P[_a[1]] + _l3[:, None] * _P[_a[2]]
-        _scatter_sorted(_ax, _xy, _g, _s.logL.values, 1)
+        _scatter_sorted(_ax, _xy, _g, _fr["logL"].to_numpy()[_m], 1)
         for _i in range(3):
             _e0, _e1 = _a[_i], _a[(_i + 1) % 3]
             _poly = np.linspace(_P[_e0], _P[_e1], _nseg(_e0, _e1) * 2 + 1)
             _dash(_ax, _poly, _nseg(_e0, _e1), 2, _tcol[_ci], _lw=0.9, _al=0.85)
+        for _pts, _onmap in _gene_lines[_g]:
+            _ax.plot(_pts[:, 0], _pts[:, 1], color=_dark(_g), lw=0.6, alpha=0.9, zorder=3)
         for _pp in _P.values():
             _ax.scatter([_pp[0]], [_pp[1]], s=12, marker="o", color="white", edgecolor="0.1", lw=0.5, zorder=5)
         _cx, _cy = _cent[_ci]
@@ -853,8 +1024,7 @@ def chart_landmark_map(
             _sp.set_visible(False)
         _ax.set_title(_g, fontsize=11, color=_gcol[_g], pad=1)
 
-    _fig.savefig("notebooks/figures/keymap.png", dpi=200, bbox_inches="tight", facecolor="white")
-    _fig
+    save_figure(_fig, "ncldv-ordination-map")
     return
 
 

@@ -1007,38 +1007,72 @@ what a given plane kept: the intrinsic dimension of the cloud by the
 two-nearest-neighbor estimator of Facco et al. (2017), and the trustworthiness
 and continuity of the embedding (Venna and Kaski 2001).
 
+With its default settings, t-SNE places each gene's cluster almost anywhere
+relative to the others. Started from the classical-scaling coordinates, with a
+large perplexity and a learning rate of one twelfth of the number of points, it
+keeps more of the global structure (Kobak and Berens 2019; Belkina et al.
+2019). The perplexity sets how many neighbors each point weighs (Wattenberg et
+al. 2016), and a perplexity on the scale of one gene's cluster places the genes
+in an order closer to their tree distances. Local neighborhoods pay for it, and
+the distances between well-separated groups on the map still need not reflect
+tree distance (Wattenberg et al. 2016). The map is read for which genes lie near
+one another, and not for how far apart they are.
+
 The anchor trees are not elites, so they have no place in the embedding of the
 cloud. Hifuku places each anchor on the map by averaging the embedded
-positions of the elites, weighted by their closeness to the anchor in tree
-space. Each chart's frame can then be drawn on the map as a graticule: where
-the frame is stretched or compressed, the projection has stretched or
-compressed tree distance there. The map of all genes, with its graticule, is
-the final product of a study.
+positions of its nearest elites in tree space, weighted by their closeness to
+the anchor. The average runs over the nearest elites only, because the map
+keeps neighborhoods and not distances: averaged over every elite, a large
+cluster a little farther away would pull an anchor off the cluster it is
+nearest to.
 
-<!-- FIXME: this map is borrowed from the ISME 2026 poster. It predates the
-current tree metric and the current survey data. Replace it with a map
-regenerated from notebooks/ordination.py once that notebook is rebuilt and
-rerun on current surveys, saved through save_figure with a PDF beside it. -->
+The edges of the anchor triangles are not drawn on the map. The trees between
+the anchors of two genes are poor trees for every gene, so no survey finds
+elites there. The middle of an edge lies about ten times farther from the
+nearest elite than elites lie from each other, and t-SNE has no neighborhood
+to place it in. A point added to a fixed t-SNE map by the t-SNE objective
+(Poličar et al. 2024) lands among the elites it is nearest to, so such an edge
+jumps from one gene's cluster to the next.
+
+The map shows the coordinates of each chart instead, as a graticule: the lines
+of constant barycentric coordinate on the chart of each gene, drawn only where
+the gene has elites. A point of a line is placed on the map by a weighted
+average of the map positions of the gene's elites nearest to it on the chart,
+and the same lines are drawn on the chart beside the map. Where the lines on
+the map keep the mesh of the chart, the projection keeps the coordinates of the
+chart. Where they cross or fold, trees that are apart on the chart lie together
+on the map, and where a line crosses a gap, trees that are adjacent on the
+chart lie apart. The map of all genes, with its graticule, is the final product
+of a study.
 
 !!! figure "Ten NCLDV core genes on one map"
 
-    ![Ten genes surveyed in their own anchor frames (left) and their elites projected together by t-SNE with the anchor frames drawn as a graticule (right)](figures/poster-ncldv-tsne-map.png){ loading=lazy }
+    ![Ten genes surveyed on their own charts (left) and their elites projected together by t-SNE with each chart's coordinate lines drawn as a graticule (right)](figures/ncldv-ordination-map.png){ loading=lazy }
 
-    Left: the survey of each of ten NCLDV core genes in its own anchor frame.
-    Right: the elites of all ten genes projected into one plane by t-SNE, each
-    gene in its color, with each chart's anchor frame drawn as a graticule.
-    Opacity encodes log-likelihood. t-SNE keeps the neighbors of each elite and
-    not the distances between groups, so the gaps between genes on the right
-    are not to scale. This map is from
-    an earlier version of Hifuku, made for a poster: its legend shows an earlier
-    form of the tree metric, and it will be replaced by a map made with the
-    current code.
+    Left: the survey of each of ten NCLDV core genes on its chart, the two
+    alignments of the capsid and of the packaging ATPase side by side. Dashed
+    triangles join the anchor trees of each chart, and the scale bar gives
+    their size in tree distance. Right: the elites of all ten genes, 7714
+    trees, projected into one plane by t-SNE, started from classical scaling
+    with perplexity 500, each gene in its color with opacity for
+    log-likelihood. Circles mark the anchor trees. On both sides, lines in a
+    darker shade of the gene's color are the lines of constant barycentric
+    coordinate on the gene's chart, every 0.2, where the gene has elites.
+    Data: `datasets/ncldv-ordination/20261127T103435Z-no-primase-anchor`.
 
-    [:material-notebook-outline: `notebooks/ordination.py`](https://github.com/ryneches/hifuku/blob/main/notebooks/ordination.py)
+    [:material-file-pdf-box: PDF](figures/ncldv-ordination-map.pdf) · [:material-notebook-outline: `notebooks/ordination.py`](https://github.com/ryneches/hifuku/blob/main/notebooks/ordination.py)
 
 !!! info "Sources"
     - van der Maaten, L., & Hinton, G. (2008). Visualizing data using t-SNE. *Journal of Machine Learning Research*, **9**, 2579-2605.
     - [:material-web: JMLR](https://jmlr.org/papers/v9/vandermaaten08a.html)
+    - Kobak, D., & Berens, P. (2019). The art of using t-SNE for single-cell transcriptomics. *Nature Communications*, **10**, 5416. (initialization from principal components, large perplexity, learning rate n/12)
+    - [:material-lock-open-variant: DOI](https://doi.org/10.1038/s41467-019-13056-x)
+    - Belkina, A. C., Ciccolella, C. O., Anno, R., Halpert, R., Spidlen, J., & Snyder-Cappione, J. E. (2019). Automated optimized parameters for T-distributed stochastic neighbor embedding improve visualization and analysis of large datasets. *Nature Communications*, **10**, 5415. (learning rate n/12)
+    - [:material-lock-open-variant: DOI](https://doi.org/10.1038/s41467-019-13055-y)
+    - Wattenberg, M., Viégas, F., & Johnson, I. (2016). How to use t-SNE effectively. *Distill*, **1**(10). (perplexity; distances between clusters)
+    - [:material-web: Distill](https://distill.pub/2016/misread-tsne/)
+    - Poličar, P. G., Stražar, M., & Zupan, B. (2024). openTSNE: a modular Python library for t-SNE dimensionality reduction and embedding. *Journal of Statistical Software*, **109**(3). Section 2.3 (embedding new points into a fixed map)
+    - [:material-lock-open-variant: DOI](https://doi.org/10.18637/jss.v109.i03)
     - Gower, J. C. (1966). *Biometrika*, **53**(3-4), 325-338. Section 3 (classical scaling).
     - [:material-lock: DOI](https://doi.org/10.1093/biomet/53.3-4.325)
     - Venna, J., & Kaski, S. (2001). Neighborhood preservation in nonlinear projection methods: An experimental study. *ICANN 2001*, LNCS **2130**, 485-491. (trustworthiness and continuity of a projection)
