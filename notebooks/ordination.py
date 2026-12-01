@@ -320,6 +320,137 @@ def load_marker_cloud(Survey, mo):
 
 
 @app.cell
+def chart_set_replicates(Survey, mo, nc_survey):
+    # Whether an anchor built from a poor neighbor-joining tree changes the best
+    # trees a survey finds.  Seeds 0 to 4 of each chart set surveyed the four genes
+    # whose chart differs between them.  For each gene, the best tree of each run is compared with the best
+    # tree of highest log-likelihood over all ten runs.  A split shorter than
+    # REPLICATE_MIN_SPLIT is a resolution of a zero-length branch and is not
+    # counted as a difference.
+    import re as _re
+    import dendropy as _dp
+
+    REPLICATE_MIN_SPLIT = 1e-3
+    _root = mo.notebook_dir().parent / "datasets" / "ncldv-ordination"
+    _variants = {"all-anchors": "all anchors", "no-primase-anchor": "no primase anchor"}
+    _runs = {}
+    for _d in sorted(_root.iterdir()):
+        _v = next((_k for _k in _variants if _k in _d.name), None)
+        if not _d.is_dir() or (_v is None and "-" in _d.name):
+            continue
+        _m = _re.search(r"-s(\d+)$", _d.name)
+        _runs[(_v or "all-anchors", int(_m.group(1)) if _m else 0)] = _d / "ncldv_ordination.h5"
+    _seeds = sorted({_s for _v, _s in _runs})
+
+    _tns = _dp.TaxonNamespace()
+    _rec = {}
+    for (_v, _s), _p in _runs.items():
+        _sv = Survey.load(_p)
+        _idx = {_r["gene"]: _r for _r in _sv.index().iter_rows(named=True)}
+        _best = {}
+        for _pt in _sv.points():
+            if _pt.gene not in _best or _pt.logL > _best[_pt.gene].logL:
+                _best[_pt.gene] = _pt
+        for _g, _pt in _best.items():
+            _t = _dp.Tree.get(data=_pt.tree.as_newick(), schema="newick",
+                              taxon_namespace=_tns, rooting="force-unrooted")
+            _t.encode_bipartitions()
+            _splits = {_e.bipartition: _e.length for _e in _t.postorder_edge_iter()
+                       if _e.head_node.child_nodes() and _e.tail_node is not None}
+            _rec[(_g, _v, _s)] = dict(logL=_idx[_g]["best_logL"], halted=_idx[_g]["converged"],
+                                      niches=_idx[_g]["n_filled"], chart=_idx[_g]["chart_label"],
+                                      splits=_splits)
+    # The genes surveyed under every seed of both variants.
+    _genes = sorted(_g for _g in {_k[0] for _k in _rec}
+                    if all((_g, _v, _s) in _rec for _v in _variants for _s in _seeds))
+
+    _rows = []
+    _stat = {}
+    for _g in _genes:
+        _keys = [(_g, _v, _s) for _v in _variants for _s in _seeds]
+        _top = max(_keys, key=lambda _k: _rec[_k]["logL"])
+        _ref = _rec[_top]["splits"]
+        for _v in _variants:
+            _k = [(_g, _v, _s) for _s in _seeds]
+            _below = [_rec[_top]["logL"] - _rec[_x]["logL"] for _x in _k]
+            _same = sum(not any(_L > REPLICATE_MIN_SPLIT and _b not in _ref
+                                for _b, _L in _rec[_x]["splits"].items()) for _x in _k)
+            _st = _stat[(_g, _v)] = dict(
+                lo=abs(min(_below)), hi=max(_below), same=_same, n=len(_k),
+                halted=sum(_rec[_x]["halted"] for _x in _k),
+                nmin=min(_rec[_x]["niches"] for _x in _k),
+                nmax=max(_rec[_x]["niches"] for _x in _k), chart=_rec[_k[0]]["chart"])
+            _rows.append("| %s | %s | %s | %.1f to %.1f | %d of %d | %d of %d | %d to %d |" % (
+                _g, _variants[_v], _st["chart"], _st["lo"], _st["hi"], _st["same"], _st["n"],
+                _st["halted"], _st["n"], _st["nmin"], _st["nmax"]))
+
+    # The anchor tree in question, and how its distance correction compares with
+    # the other genes'.
+    _corr = {_a.label: _a.correction for _a in nc_survey.alignments}
+    _pc = _corr["primase"]
+    _other_max = max(_c.n_saturated for _l, _c in _corr.items() if _l != "primase")
+    # Runs that miss the best tree, by chart set.
+    _miss = {_v: sum(_stat[(_g, _v)]["n"] - _stat[(_g, _v)]["same"] for _g in _genes)
+             for _v in _variants}
+    _n_runs = sum(_stat[(_g, _v)]["n"] for _g in _genes for _v in _variants)
+    _pa, _pn = _stat[("primase", "all-anchors")], _stat[("primase", "no-primase-anchor")]
+    _budget = int(nc_survey.index()["n_iters"].max())
+
+    mo.md(
+        "### Whether a poor anchor tree changes the best trees" + chr(10) + chr(10)
+        + "Each chart is framed by the neighbor-joining trees of three genes.  The primase "
+        "tree is the poorest of the ten: %d of its %d taxon pairs are too divergent for the "
+        "distance correction and are capped, against at most %d for any other gene, and "
+        "%.0f%% of its quartets hold two capped pairs.  Chart selection with every gene in "
+        "the anchor pool makes primase an anchor; with primase left out of the pool it does "
+        "not, and that second chart set is the one this notebook maps.  A user who meets a "
+        "poor neighbor-joining tree needs to know whether to keep it out of the anchor pool, "
+        "which depends on whether such an anchor changes the trees a survey finds or only "
+        "how fast it finds them."
+        % (_pc.n_saturated, _pc.n_pairs, _other_max, 100 * _pc.quartets_with_two_caps)
+        + chr(10) + chr(10)
+        + "Seeds %s of each chart set surveyed the %d genes whose chart differs between the "
+        "two.  For each gene the table compares the best tree of each run with the best tree "
+        "over all %d runs of that gene.  A run has the same tree when its best tree has no "
+        "split longer than %g that the overall best tree lacks; a shorter split resolves a "
+        "branch of zero length and is not a difference in topology."
+        % (", ".join(str(_s) for _s in _seeds), len(_genes), len(_variants) * len(_seeds),
+           REPLICATE_MIN_SPLIT)
+        + chr(10) + chr(10)
+        + "| gene | chart set | chart | log-likelihood below the best | same tree | halted | niches |"
+        + chr(10) + "|---|---|---|---|---|---|---|" + chr(10) + chr(10).join(_rows)
+        + chr(10) + chr(10)
+        + "Of the %d runs, %d reach the same tree as the best.  %s"
+        % (_n_runs, _n_runs - sum(_miss.values()),
+           ("The %d that do not are %d with all anchors and %d with no primase anchor, so "
+            "they are variation between seeds and not an effect of the chart set."
+            % (sum(_miss.values()), _miss["all-anchors"], _miss["no-primase-anchor"]))
+           if all(_miss.values()) else
+           ("All %d that do not come from the %s chart set."
+            % (sum(_miss.values()), _variants[max(_miss, key=_miss.get)]))
+           if sum(_miss.values()) else "")
+        + chr(10) + chr(10)
+        + "The difference that follows the chart set is in primase itself, on the chart "
+        "%s that it anchors.  There %d of %d runs find the topology of the best tree, %s fall %.1f to %.1f "
+        "below the best in log-likelihood, halt in %d of %d runs, and fill %d to %d "
+        "niches.  On %s the same gene falls %.1f to %.1f below, halts in %d of %d, and "
+        "fills %d to %d.  %s"
+        % (_pa["chart"], _pa["same"], _pa["n"],
+           "but" if _pa["same"] == _pa["n"] else "and",
+           _pa["lo"], _pa["hi"], _pa["halted"], _pa["n"], _pa["nmin"], _pa["nmax"],
+           _pn["chart"], _pn["lo"], _pn["hi"], _pn["halted"], _pn["n"], _pn["nmin"], _pn["nmax"],
+           ("In this study the poor anchor costs the refinement of primase's branch "
+            "lengths and its halt within %s variations, and not its topology, so leaving "
+            "the tree out of the anchor pool saves survey time and does not change the "
+            "trees found." % format(_budget, ","))
+           if _pa["same"] == _pa["n"] and _pn["same"] == _pn["n"] else
+           "The poor anchor changes the best tree of primase in some runs.")
+    )
+
+    return
+
+
+@app.cell
 def cloud_distances(
     distances,
     mo,
