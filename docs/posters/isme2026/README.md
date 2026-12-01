@@ -2,7 +2,8 @@
 
 This directory holds everything needed to build the poster as it was
 presented: `isme20.tex`, the three figures in `figures/`, the university seal
-and the QR code. `isme20.pdf` is the poster as built on 2026-08-16 (XeTeX,
+and the QR code. `figures/` also holds one later version of the key map,
+described below. `isme20.pdf` is the poster as built on 2026-08-16 (XeTeX,
 xdvipdfmx 20220710), at commit `c201f5f`.
 
 ## Building the poster
@@ -91,6 +92,25 @@ figures, regenerate the data at the poster's commit:
 5. Run `notebooks/ordination.py`. It writes `notebooks/figures/keymap.png` and
    `notebooks/figures/fig2_ordination.png`.
 6. Compare the SHA-256 digests of the three figures with the table above.
+
+## A later version of the key map
+
+`figures/poster-ncldv-tsne-map.png` is not in the poster. It is the key map as
+`notebooks/ordination.py` wrote it at commit `d8bd0c2` (2026-09-05), and the
+theory overview showed it from 2026-11-27 to 2026-12-01. It is kept here
+because no current notebook makes it.
+
+```
+4dd0556d865978c28cfd2aead443d0de130b1fac680379cf638bf9f2c1a61b10  figures/poster-ncldv-tsne-map.png
+```
+
+To regenerate it, follow the steps above at commit `d8bd0c2` and not at
+`94432b9`, and skip step 4. At `d8bd0c2`, `scripts/survey_ncldv_ordination.py`
+is the same as at `6c6ba2a` (2026-08-28), the last change before that date.
+The notebook writes the image to `notebooks/figures/keymap.png`. No record
+gives the date of the survey that the notebook read on 2026-09-05, so a
+regeneration from this commit is the closest known method, and a match of the
+digest above shows that it is exact.
 
 The surveys of 2026-08 ran on an NVIDIA GB10 (sm_121, CUDA 13). Whether a
 survey at this commit gives identical elites on another device or driver is
