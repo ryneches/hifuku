@@ -262,7 +262,9 @@ for title, decl, main, n_groups in LAYOUTS:
             err, ms = run(code, bufs, n_groups, ref_prune, is_prod)
             rows.append((name, err, ms))
         except Exception as exc:
-            out_lines.append(f"\n{name}: failed, {type(exc).__name__}: {str(exc)[:200]}")
+            # The whole message, in a code block, since a validation error
+            # names the failing construct only after its first line.
+            out_lines.append(f"\n{name}: failed, {type(exc).__name__}:\n\n```\n{exc}\n```\n")
     table(title, rows)
     print("\n".join(out_lines[printed:]), flush=True)
     printed = len(out_lines)
