@@ -218,11 +218,12 @@ def _(mo):
     ## Validation on data of known dimension
 
     Before applying these estimators to trees, they are run on data whose dimension is
-    known.  A swiss roll is a two-dimensional sheet embedded in three dimensions; a Gaussian
-    sample in five dimensions is five-dimensional.  A correct estimator returns two and five
-    respectively.  Neighbor rank should then order the two the same way, staying lower for
-    the sheet, which a plane distorts but can lay out, than for the Gaussian sample, which
-    it cannot.
+    known.  A swiss roll is a flat two-dimensional sheet rolled up in three dimensions, and
+    a Gaussian sample in five dimensions is five-dimensional.  A correct estimator returns
+    two and five.  An embedding that follows distance along the sheet can lay the swiss
+    roll out in a plane with no distortion, and no plane can hold the Gaussian sample, so
+    the neighbor rank should be close to its ideal value for the sheet and well above it
+    for the sample.
     """)
     return
 
@@ -240,7 +241,10 @@ def validate_on_swiss_roll(
     from sklearn.datasets import make_swiss_roll
 
     _rng2 = np.random.default_rng(1)
-    _Nsyn = 400
+    # Isomap needs a sample dense enough that its 12-neighbor graph follows the
+    # sheet.  At 400 points 33 edges of that graph join adjacent turns of the
+    # roll and Isomap does not unroll it; at 1000 points no edge does.
+    _Nsyn = 1000
     _Xsr, _ = make_swiss_roll(_Nsyn, noise=0.0, random_state=1)
     _Dsr = np.sqrt(((_Xsr[:, None] - _Xsr[None]) ** 2).sum(-1))
     _Xg = _rng2.standard_normal((_Nsyn, 5))
@@ -262,15 +266,15 @@ def validate_on_swiss_roll(
         "k = 15." % syn_ideal + chr(10) + chr(10)
         + "| dataset | true dim | two-NN dim | Isomap R(2) | trustworthiness | mean neighbor rank |"
         + chr(10) + "|---|---|---|---|---|---|" + chr(10)
-        + chr(10).join("| %s | %s | %.2f | %.3f | %.3f | %.0f |" % r for r in syn_rows) + chr(10) + chr(10)
-        + "The two-NN estimate separates the two cases, returning %.2f for the sheet and "
-        "%.2f for the Gaussian sample against true dimensions of 2 and 5; the estimator "
-        "runs slightly high on the Gaussian sample, as it does on a finite sample of any "
-        "dimension.  Neither embedding reaches the ideal neighbor rank of %.1f, because "
-        "a plane cannot hold either sheet or sample without distortion, but the sheet "
-        "costs %.0f against %.0f for the sample, and the residual variance orders them "
-        "the same way."
-        % (syn_rows[0][2], syn_rows[1][2], syn_ideal, syn_rows[0][5], syn_rows[1][5])
+        + chr(10).join("| %s | %s | %.2f | %.3f | %.3f | %.1f |" % r for r in syn_rows) + chr(10) + chr(10)
+        + "The two-NN estimate returns %.2f for the sheet and %.2f for the Gaussian "
+        "sample, against true dimensions of 2 and 5.  The swiss roll is a flat sheet "
+        "rolled up, so Isomap, which measures distance along the sheet, lays it out in a "
+        "plane: residual variance %.3f and mean neighbor rank %.1f, against %.1f for a "
+        "faithful embedding.  No plane holds a five-dimensional sample, which gives "
+        "residual variance %.3f and mean neighbor rank %.1f."
+        % (syn_rows[0][2], syn_rows[1][2], syn_rows[0][3], syn_rows[0][5], syn_ideal,
+           syn_rows[1][3], syn_rows[1][5])
     )
     return
 
