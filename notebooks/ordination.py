@@ -820,8 +820,10 @@ def chart_landmark_map(
     split_coordinates,
 ):
 
-    SEGMENTS_PER_UNIT = 48.0
-    _REF = 0.5   # metric units shown in the scale legend
+    # Each dash and each gap of a chart edge spans 1/SEGMENTS_PER_UNIT of tree
+    # distance, so a dash and a gap together span 0.1.
+    SEGMENTS_PER_UNIT = 20.0
+    _REF = 0.5   # tree distance of the legend samples and scale bar
 
     _charts = nc_survey.framework.charts
     # The chart each gene was surveyed on, from the survey index.
@@ -967,37 +969,53 @@ def chart_landmark_map(
     for _sp in _ax_t.spines.values():
         _sp.set_visible(False)
 
-    # custom scale legend (compact)
-    _leg = _ax_t.inset_axes([0.60, 0.00, 0.40, 0.20])
-    _leg.set_xlim(0, 1); _leg.set_ylim(0, 1); _leg.set_xticks([]); _leg.set_yticks([])
+    # The legend, at fixed figure coordinates in the lower right corner.  Its data
+    # coordinates are inches, so that a length in it is drawn at the scale of the
+    # small charts: each sample line and the scale bar are _REF units of tree
+    # distance long, with the dashes of the charts.
+    _legpos = [0.755, 0.02, 0.235, 0.19]
+    _fw, _fh = _fig.get_size_inches()
+    _lw_in, _lh_in = _legpos[2] * _fw, _legpos[3] * _fh
+    _leg = _fig.add_axes(_legpos)
+    _leg.set_xlim(0, _lw_in); _leg.set_ylim(0, _lh_in)
+    _leg.set_xticks([]); _leg.set_yticks([])
     _leg.patch.set_facecolor("white"); _leg.patch.set_alpha(0.9)
     for _sp in _leg.spines.values():
         _sp.set_edgecolor("0.75"); _sp.set_linewidth(0.5)
-    _refseg = int(_REF * SEGMENTS_PER_UNIT)
-    _x0, _x1 = 0.06, 0.44
+    _p0 = _gs[0, 0].get_position(_fig)
+    _inch_per_unit = min(_p0.width * _fw, _p0.height * _fh) / (2 * _hw)
+    _refseg = int(round(_REF * SEGMENTS_PER_UNIT))
+    _x0 = 0.15
+    _x1 = _x0 + _REF * _inch_per_unit
     _xs = np.linspace(_x0, _x1, _refseg + 1)
-    _lblx = _x1 + 0.04
+    _lblx = _x1 + 0.15
+    _rows = np.linspace(_lh_in - 0.2, 0.55, len(_charts) + 2)
     for _ci, _ch in enumerate(_charts):
-        _y = 0.92 - 0.12 * _ci
+        _y = _rows[_ci]
         for _si in range(0, _refseg, 2):
             _leg.plot([_xs[_si], _xs[_si + 1]], [_y, _y], color=_tcol[_ci], lw=1.6,
                       alpha=0.9, solid_capstyle="butt")
         _leg.text(_lblx, _y, "/".join(_ch.anchors), fontsize=8, va="center", color="0.2")
-    _yd = 0.43
+    _yd = _rows[len(_charts)]
     _leg.plot([_x0, _x1], [_yd, _yd], color="0.3", lw=0.7)
-    _leg.text(_lblx, _yd, "constant $\\lambda$, every %g" % GRATICULE_STEP, fontsize=8,
+    _leg.text(_lblx, _yd, "chart grid ($\\lambda$=$\\Delta$%g)" % GRATICULE_STEP, fontsize=8,
               va="center", ha="left", color="0.15")
-    _yc = 0.28
+    _yc = _rows[len(_charts) + 1]
     _leg.plot([_x0, _x1], [_yc, _yc], color="0.15", lw=1.1)
     for _xx in (_x0, _x1):
-        _leg.plot([_xx, _xx], [_yc, _yc + 0.02], color="0.15", lw=1.1)
-    _leg.text(_lblx, _yc, "%g units of tree distance $d$, charts at left" % _REF, fontsize=8,
-              va="center", ha="left", color="0.15")
-    # The metric on a line of its own, below the scale bar, so that its baseline
-    # does not meet the bar.
-    _leg.text(_x0, 0.10, r"$d^2 = %g\,(1 - B/\sqrt{AC}) + %g\,\mathrm{RF}/(2m-6)$"
-              % (1 - nc_metric.w, nc_metric.w),
-              fontsize=8, va="baseline", ha="left", color="0.25")
+        _leg.plot([_xx, _xx], [_yc, _yc + 0.04], color="0.15", lw=1.1)
+    _leg.text(_lblx, _yc, "%g of $d$ on the charts, %g per dash and gap"
+              % (_REF, 2 / SEGMENTS_PER_UNIT), fontsize=8, va="center", ha="left", color="0.15")
+    # The metric on a line of its own, centered at the bottom.
+    def _coef(_v):
+        # A metric weight as a small fraction, for the equation in the legend.
+        from fractions import Fraction as _Fraction
+        _f = _Fraction(_v).limit_denominator(100)
+        return "%d" % _f.numerator if _f.denominator == 1 else \
+            r"\frac{%d}{%d}" % (_f.numerator, _f.denominator)
+    _leg.text(_lw_in / 2, 0.14, r"$d^2 = %s\,(1 - B/\sqrt{AC}) + %s\,\mathrm{RF}/(2m-6)$"
+              % (_coef(1 - nc_metric.w), _coef(nc_metric.w)),
+              fontsize=8, va="baseline", ha="center", color="0.25")
 
     # ten anchor-plane charts on a shared global-metric scale
     for _idx, _g in enumerate(_genes):
