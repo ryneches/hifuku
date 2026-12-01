@@ -113,6 +113,10 @@ KEYS=(
   huang2016treescaper
   amenta2002visualizing
   anscombe1973graphs
+  kobak2019tsne
+  belkina2019tsne
+  wattenberg2016tsne
+  policar2024opentsne
 )
 
 declare -A DOI=(
@@ -199,6 +203,10 @@ declare -A DOI=(
   [huang2016treescaper]="10.1093/molbev/msw196"
   [amenta2002visualizing]="10.1109/INFVIS.2002.1173150"
   [anscombe1973graphs]="10.2307/2682899"
+  [kobak2019tsne]="10.1038/s41467-019-13056-x"
+  [belkina2019tsne]="10.1038/s41467-019-13055-y"
+  [wattenberg2016tsne]="10.23915/distill.00002"
+  [policar2024opentsne]="10.18637/jss.v109.i03"
 )
 
 TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
