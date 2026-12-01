@@ -28,6 +28,8 @@ SUM_NAMES = {
     "one": "TwoSum, times a runtime 1.0",
     "select": "TwoSum, runtime select",
     "fast": "FastTwoSum, barrier on every intermediate",
+    "fast-op": "FastTwoSum, operands through the barrier before select",
+    "fast-branch": "FastTwoSum, operands ordered by a branch",
     "int": "TwoSum in integers",
 }
 TESTS = [(SUM_NAMES[m], m, "fma", "out[p] = two_sum(a, b);", "sum") for m in SUM_MODES] + [

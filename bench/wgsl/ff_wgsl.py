@@ -20,6 +20,8 @@ sum_mode selects the defense:
   false flag read at run time.
 - "fast": Dekker's FastTwoSum, three operations after ordering the operands
   by magnitude with select, every intermediate through op().
+- "fast-op": as "fast", with the operands through op() before the select.
+- "fast-branch": as "fast", with the operands ordered by a branch.
 - "int": the error term computed in integers.  a, b and s = a + b are decoded
   into sign, exponent and significand, aligned to the smallest exponent, and
   a + b - s is formed modulo 2^32.  The true error is below 2^31 units of the
@@ -37,7 +39,7 @@ import math
 
 import numpy as np
 
-SUM_MODES = ("plain", "barrier", "full", "one", "select", "fast", "int")
+SUM_MODES = ("plain", "barrier", "full", "one", "select", "fast", "fast-op", "fast-branch", "int")
 RUNTIME = np.array([0, np.float32(1.0).view(np.uint32), 0, 0], dtype=np.uint32)
 
 
@@ -61,6 +63,8 @@ OP = {
     "barrier": "fn op(x: f32) -> f32 { return bitcast<f32>(bitcast<u32>(x) | rt[0]); }",
     "full": "fn op(x: f32) -> f32 { return bitcast<f32>(bitcast<u32>(x) | rt[0]); }",
     "fast": "fn op(x: f32) -> f32 { return bitcast<f32>(bitcast<u32>(x) | rt[0]); }",
+    "fast-op": "fn op(x: f32) -> f32 { return bitcast<f32>(bitcast<u32>(x) | rt[0]); }",
+    "fast-branch": "fn op(x: f32) -> f32 { return bitcast<f32>(bitcast<u32>(x) | rt[0]); }",
     "one": "fn op(x: f32) -> f32 { return x * bitcast<f32>(rt[1]); }",
     "select": "fn op(x: f32) -> f32 { return select(x, 0.0, rt[2] != 0u); }",
 }
@@ -85,6 +89,25 @@ fn two_sum(a: f32, b: f32) -> vec2<f32> {
 fn two_sum(a: f32, b: f32) -> vec2<f32> {
     let big = abs(a) >= abs(b);
     let x = select(b, a, big); let y = select(a, b, big);
+    let s = op(x + y); let z = op(s - x);
+    return vec2<f32>(s, op(y - z));
+}""",
+    # The operands pass through op() before select, so that a negated operand
+    # never reaches the conditional move.  FXC, the Direct3D shader compiler,
+    # folds such a negation into the move and then rejects its own bytecode.
+    "fast-op": """
+fn two_sum(a: f32, b: f32) -> vec2<f32> {
+    let pa = op(a); let pb = op(b);
+    let big = abs(pa) >= abs(pb);
+    let x = select(pb, pa, big); let y = select(pa, pb, big);
+    let s = op(x + y); let z = op(s - x);
+    return vec2<f32>(s, op(y - z));
+}""",
+    # The operands are ordered by a branch, with no select.
+    "fast-branch": """
+fn two_sum(a: f32, b: f32) -> vec2<f32> {
+    var x = b; var y = a;
+    if (abs(a) >= abs(b)) { x = a; y = b; }
     let s = op(x + y); let z = op(s - x);
     return vec2<f32>(s, op(y - z));
 }""",

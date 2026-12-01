@@ -51,7 +51,9 @@ STAGES = {
 # The product design, no logs on the device, under each TwoSum defense, all
 # with the bit-split TwoProduct.
 for _mode, _name in (("one", "runtime 1.0"), ("full", "barrier on every intermediate"),
-                     ("fast", "FastTwoSum with barriers"), ("int", "integer")):
+                     ("fast", "FastTwoSum with barriers"),
+                     ("fast-op", "FastTwoSum, operands through the barrier"),
+                     ("fast-branch", "FastTwoSum, ordered by a branch"), ("int", "integer")):
     STAGES[f"no log, product, TwoSum {_name}"] = ( _mode, "split", PRODUCT, PROD_ID, PROD, True)
 
 
