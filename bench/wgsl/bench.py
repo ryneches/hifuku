@@ -18,13 +18,13 @@ import time
 import numpy as np
 import wgpu
 
-from ff_wgsl import helpers, touch
+from ff_wgsl import RUNTIME, helpers, touch
 
 device = wgpu.utils.get_default_device()
 info = device.adapter.info
 software = info["adapter_type"] == "CPU"
 usage = wgpu.BufferUsage.STORAGE
-b_opq = device.create_buffer_with_data(data=np.zeros(1, np.uint32), usage=usage)
+b_rt = device.create_buffer_with_data(data=RUNTIME, usage=usage)
 REPEAT = 2 if software else 10
 out_lines = [f"### `{platform.system()} {platform.machine()}`: {info['device']} "
              f"({info['backend_type']}, {info['adapter_type']})"]
@@ -37,37 +37,30 @@ PROD = "return renorm(ff_mul(a.xy, b.xy), a.z + b.z);"
 
 # Final stages for the pruning workloads: e is the integer rescaling exponent,
 # acc the float32 partials at the root, w the site weight.
+PRODUCT = """let s = renorm(site_ff(), f32(e)); var a = vec4<f32>(0.5, 0.0, 1.0, 0.0);
+        for (var i: u32 = 0u; i < w; i = i + 1u) { a = renorm(ff_mul(a.xy, s.xy), a.z + s.z); }
+        v = a;"""
 STAGES = {
     "built-in log, float32 sum": (
-        "barrier", "fma", "v = vec4<f32>(f32(w) * (log(site_32()) + f32(e) * LN2.x), 0.0, 0.0, 0.0);",
+        "int", "split", "v = vec4<f32>(f32(w) * (log(site_32()) + f32(e) * LN2.x), 0.0, 0.0, 0.0);",
         SUM0, F32, False),
-    "own float32 log, float-float sum": (
-        "int", "fma", """let l = ff_add(vec2<f32>(log_32(site_32()), 0.0), ff_mul_f(LN2, f32(e)));
-        v = vec4<f32>(ff_mul_f(l, f32(w)), 0.0, 0.0);""", SUM0, FF, False),
     "float-float log and sum, integer TwoSum": (
-        "int", "fma", """let l = ff_add(log_ff(site_ff()), ff_mul_f(LN2, f32(e)));
+        "int", "split", """let l = ff_add(log_ff(site_ff()), ff_mul_f(LN2, f32(e)));
         v = vec4<f32>(ff_mul_f(l, f32(w)), 0.0, 0.0);""", SUM0, FF, False),
-    "no log, product, barrier TwoSum": (
-        "barrier", "fma", """let s = renorm(site_ff(), f32(e)); var a = vec4<f32>(0.5, 0.0, 1.0, 0.0);
-        for (var i: u32 = 0u; i < w; i = i + 1u) { a = renorm(ff_mul(a.xy, s.xy), a.z + s.z); }
-        v = a;""", PROD_ID, PROD, True),
-    "no log, product, integer TwoSum": (
-        "int", "fma", """let s = renorm(site_ff(), f32(e)); var a = vec4<f32>(0.5, 0.0, 1.0, 0.0);
-        for (var i: u32 = 0u; i < w; i = i + 1u) { a = renorm(ff_mul(a.xy, s.xy), a.z + s.z); }
-        v = a;""", PROD_ID, PROD, True),
-    "no log, product, integer TwoSum, split TwoProduct": (
-        "int", "split", """let s = renorm(site_ff(), f32(e)); var a = vec4<f32>(0.5, 0.0, 1.0, 0.0);
-        for (var i: u32 = 0u; i < w; i = i + 1u) { a = renorm(ff_mul(a.xy, s.xy), a.z + s.z); }
-        v = a;""", PROD_ID, PROD, True),
 }
+# The product design, no logs on the device, under each TwoSum defense, all
+# with the bit-split TwoProduct.
+for _mode, _name in (("one", "runtime 1.0"), ("full", "barrier on every intermediate"),
+                     ("fast", "FastTwoSum with barriers"), ("int", "integer")):
+    STAGES[f"no log, product, TwoSum {_name}"] = ( _mode, "split", PRODUCT, PROD_ID, PROD, True)
 
 
 def run(code, buffers, n_groups, reference, product):
     pl = device.create_compute_pipeline(
         layout="auto", compute={"module": device.create_shader_module(code=code), "entry_point": "main"})
     bs = dict(buffers)
-    if "opq" in code:
-        bs[7] = b_opq
+    if "binding(7)" in code:
+        bs[7] = b_rt
     bind = device.create_bind_group(layout=pl.get_bind_group_layout(0), entries=[
         {"binding": i, "resource": {"buffer": b, "offset": 0, "size": b.size}} for i, b in bs.items()])
 
@@ -254,9 +247,13 @@ fn main(@builtin(local_invocation_id) lid: vec3<u32>,
 
 
 printed = 0
-for title, decl, main, n_groups in (
-        (f"Pruning, one thread per site: {NP:,} sites, {T} taxa, {S} states", PER_SITE, per_site_main, NP // WG1),
-        (f"Pruning, one thread per site and state: {NP:,} sites, {T} taxa, {S} states", COOP, coop_main, NP // SPW)):
+LAYOUTS = [(f"Pruning, one thread per site: {NP:,} sites, {T} taxa, {S} states",
+            PER_SITE, per_site_main, NP // WG1)]
+# Mesa's software Vulkan driver crashed on this kernel, so software adapters skip it.
+if not software:
+    LAYOUTS.append((f"Pruning, one thread per site and state: {NP:,} sites, {T} taxa, {S} states",
+                    COOP, coop_main, NP // SPW))
+for title, decl, main, n_groups in LAYOUTS:
     rows = []
     bufs = prune_buffers(n_groups)
     for name, (mode, prod, body, ident, comb, is_prod) in STAGES.items():

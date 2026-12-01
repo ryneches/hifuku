@@ -14,24 +14,24 @@ import platform
 import numpy as np
 import wgpu
 
-from ff_wgsl import helpers, touch
+from ff_wgsl import RUNTIME, SUM_MODES, helpers, touch
 
 device = wgpu.utils.get_default_device()
 info = device.adapter.info
 usage = wgpu.BufferUsage.STORAGE
 N = 1 << 16
 
-PLAIN_SUM = """
-fn plain_two_sum(a: f32, b: f32) -> vec2<f32> {
-    let s = a + b; let bb = s - a;
-    return vec2<f32>(s, (a - (s - bb)) + (b - bb));
+SUM_NAMES = {
+    "plain": "TwoSum as written",
+    "barrier": "TwoSum, barrier on three intermediates",
+    "full": "TwoSum, barrier on every intermediate",
+    "one": "TwoSum, times a runtime 1.0",
+    "select": "TwoSum, runtime select",
+    "fast": "FastTwoSum, barrier on every intermediate",
+    "int": "TwoSum in integers",
 }
-"""
-TESTS = [
-    ("TwoSum, floats as written", "barrier", "fma", "out[p] = plain_two_sum(a, b);", "sum"),
-    ("TwoSum, behind the barrier", "barrier", "fma", "out[p] = two_sum(a, b);", "sum"),
-    ("TwoSum, in integers", "int", "fma", "out[p] = two_sum(a, b);", "sum"),
-    ("TwoProduct, with fma", "int", "fma", "out[p] = two_prod(a, b);", "prod"),
+TESTS = [(SUM_NAMES[m], m, "fma", "out[p] = two_sum(a, b);", "sum") for m in SUM_MODES] + [
+    ("TwoProduct with fma", "int", "fma", "out[p] = two_prod(a, b);", "prod"),
     ("TwoProduct, bit split", "int", "split", "out[p] = two_prod(a, b);", "prod"),
     ("built-in log", "int", "fma", "out[p] = vec2<f32>(log(a), 0.0);", "log"),
     ("division a / b", "int", "fma", "out[p] = vec2<f32>(a / b, 0.0);", "div"),
@@ -49,7 +49,7 @@ pos = (rng.random(N) * 0.999 + 1e-3).astype(np.float32)   # inputs for log
 
 
 def run(mode, prod, body, x, y):
-    code = helpers(mode, prod) + PLAIN_SUM + f"""
+    code = helpers(mode, prod) + f"""
 @group(0) @binding(0) var<storage, read> xa: array<f32>;
 @group(0) @binding(1) var<storage, read> xb: array<f32>;
 @group(0) @binding(2) var<storage, read_write> out: array<vec2<f32>>;
@@ -64,8 +64,8 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {{
     bufs = {0: device.create_buffer_with_data(data=x, usage=usage),
             1: device.create_buffer_with_data(data=y, usage=usage),
             2: device.create_buffer(size=8 * N, usage=usage | wgpu.BufferUsage.COPY_SRC)}
-    if "opq" in code:
-        bufs[7] = device.create_buffer_with_data(data=np.zeros(1, np.uint32), usage=usage)
+    if "binding(7)" in code:
+        bufs[7] = device.create_buffer_with_data(data=RUNTIME, usage=usage)
     bind = device.create_bind_group(layout=pl.get_bind_group_layout(0), entries=[
         {"binding": i, "resource": {"buffer": bb, "offset": 0, "size": bb.size}} for i, bb in bufs.items()])
     enc = device.create_command_encoder(); cp = enc.begin_compute_pass()

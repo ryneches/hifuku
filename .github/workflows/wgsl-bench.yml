@@ -1,9 +1,10 @@
 name: WGSL precision benchmark
 
-# Runs the float-float self-test and the pruning benchmark in bench/wgsl/ on
-# several GPU backends: Metal on the macOS runners, and software Vulkan
-# (Mesa lavapipe) and Direct3D 12 as controls.  The results go to the job
-# summary of each run.
+# Runs the float-float self-test, the float-float addition micro-benchmark and
+# the pruning benchmark in bench/wgsl/ on several GPU backends: Metal on the
+# macOS runners (Apple silicon, and Intel with an AMD GPU), and software Vulkan
+# (Mesa llvmpipe) and Direct3D 12 (WARP) as controls.  The results go to the
+# job summary of each run.
 
 on:
   push:
@@ -18,7 +19,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-14, macos-15, macos-26, ubuntu-24.04, windows-latest]
+        os: [macos-15, macos-15-intel, ubuntu-24.04, windows-latest]
     steps:
       - name: Check out the repository
         uses: actions/checkout@v7
@@ -45,6 +46,10 @@ jobs:
       - name: Self-test of the float-float primitives
         working-directory: bench/wgsl
         run: python selftest.py
+
+      - name: Float-float addition micro-benchmark
+        working-directory: bench/wgsl
+        run: python microbench.py
 
       - name: Pruning benchmark
         working-directory: bench/wgsl

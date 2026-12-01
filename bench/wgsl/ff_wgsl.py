@@ -1,24 +1,44 @@
-"""DRAFT: WGSL helpers for float-float (double-single) arithmetic.
+"""WGSL helpers for float-float (double-single) arithmetic.
 
-helpers(mode) returns WGSL source for the error-free transformations, float-float
-add, multiply and divide, a float-float log and a float32 log.  mode selects how
-TwoSum obtains its error term:
+helpers(sum_mode, prod_mode) returns WGSL source for the error-free
+transformations, float-float add, multiply and divide, a float-float log, a
+float32 log, and the renormalization of a product.
 
-- "barrier": the float form of Knuth's TwoSum, with each intermediate passed
-  through op(), a bitcast and an OR with a zero read at run time, so that the
-  compiler cannot simplify across it.  A defense, not a guarantee.
+The WGSL specification lets a compiler reassociate floating-point operations
+(section 15.7.5).  TwoSum measures a rounding error that is zero over the real
+numbers, so a compiler that regroups its operations can remove that error.
+sum_mode selects the defense:
+
+- "plain": Knuth's TwoSum as written, with no defense.
+- "barrier": the intermediates s, s - a and s - bb pass through op(), a
+  bitcast and an OR with a zero read at run time.  The last expression is
+  left unprotected.
+- "full": every intermediate passes through op(), so that no two operations
+  can be regrouped.
+- "one": every intermediate is multiplied by a 1.0 read at run time.
+- "select": every intermediate passes through select(x, 0.0, flag) with a
+  false flag read at run time.
+- "fast": Dekker's FastTwoSum, three operations after ordering the operands
+  by magnitude with select, every intermediate through op().
 - "int": the error term computed in integers.  a, b and s = a + b are decoded
   into sign, exponent and significand, aligned to the smallest exponent, and
   a + b - s is formed modulo 2^32.  The true error is below 2^31 units of the
   smallest exponent, so the residue is exact and converts to f32 exactly.
-  Integer arithmetic in WGSL is exact, so the result does not depend on how
-  the compiler treats floating-point expressions.
+  Integer arithmetic in WGSL is exact, so this mode does not depend on how the
+  compiler treats floating-point expressions.
 
-TwoProduct uses fma in both modes.
+prod_mode selects TwoProduct: "fma", or "split", Dekker's TwoProduct with the
+factors split by masking bits and the partial products summed with TwoSum.
+
+Every mode except "int" reads binding 7, a buffer of four u32 values: zero,
+the bits of 1.0, zero (the false flag), and zero.  RUNTIME holds them.
 """
 import math
 
 import numpy as np
+
+SUM_MODES = ("plain", "barrier", "full", "one", "select", "fast", "int")
+RUNTIME = np.array([0, np.float32(1.0).view(np.uint32), 0, 0], dtype=np.uint32)
 
 
 def lit(x):
@@ -34,16 +54,41 @@ def ff_const(x):
 K_FF = 9
 K_32 = 5
 
-BARRIER_SUM = """
-@group(0) @binding(7) var<storage, read> opq: array<u32, 1>;
-fn op(x: f32) -> f32 { return bitcast<f32>(bitcast<u32>(x) | opq[0]); }
+RUNTIME_DECL = """
+@group(0) @binding(7) var<storage, read> rt: array<u32, 4>;
+"""
+OP = {
+    "barrier": "fn op(x: f32) -> f32 { return bitcast<f32>(bitcast<u32>(x) | rt[0]); }",
+    "full": "fn op(x: f32) -> f32 { return bitcast<f32>(bitcast<u32>(x) | rt[0]); }",
+    "fast": "fn op(x: f32) -> f32 { return bitcast<f32>(bitcast<u32>(x) | rt[0]); }",
+    "one": "fn op(x: f32) -> f32 { return x * bitcast<f32>(rt[1]); }",
+    "select": "fn op(x: f32) -> f32 { return select(x, 0.0, rt[2] != 0u); }",
+}
+SUM = {
+    "plain": """
+fn two_sum(a: f32, b: f32) -> vec2<f32> {
+    let s = a + b; let bb = s - a;
+    return vec2<f32>(s, (a - (s - bb)) + (b - bb));
+}""",
+    "barrier": """
 fn two_sum(a: f32, b: f32) -> vec2<f32> {
     let s = op(a + b); let bb = op(s - a);
     return vec2<f32>(s, (a - op(s - bb)) + (b - bb));
-}
-"""
-
-INT_SUM = """
+}""",
+    "full": """
+fn two_sum(a: f32, b: f32) -> vec2<f32> {
+    let s = op(a + b); let bb = op(s - a); let t = op(s - bb);
+    let da = op(a - t); let db = op(b - bb);
+    return vec2<f32>(s, op(da + db));
+}""",
+    "fast": """
+fn two_sum(a: f32, b: f32) -> vec2<f32> {
+    let big = abs(a) >= abs(b);
+    let x = select(b, a, big); let y = select(a, b, big);
+    let s = op(x + y); let z = op(s - x);
+    return vec2<f32>(s, op(y - z));
+}""",
+    "int": """
 // Significand and exponent of x, as x = M 2^E with M an integer below 2^24.
 // Zero gets E = 1000, so that it never sets the smallest exponent.
 fn decode(x: f32) -> vec3<i32> {
@@ -76,22 +121,20 @@ fn two_sum(a: f32, b: f32) -> vec2<f32> {
     let emin = min(min(da.z, db.z), ds.z);
     let r = bitcast<i32>(aligned(da, emin) + aligned(db, emin) - aligned(ds, emin));
     return vec2<f32>(s, ldexp(f32(r), emin));
+}""",
 }
-"""
+SUM["one"] = SUM["full"]
+SUM["select"] = SUM["full"]
 
-
-FMA_PROD = """
+PROD = {
+    "fma": """
 fn two_prod(a: f32, b: f32) -> vec2<f32> {
     let p = a * b; return vec2<f32>(p, fma(a, b, -p));
-}
-"""
-
-# Dekker's TwoProduct with the split done by masking bits: the high part keeps
-# the top 12 bits of the significand and the low part is the exact remainder,
-# so each of the four partial products has at most 24 bits and is exact.  The
-# error term is accumulated with two_sum, so it does not rely on fma or on
-# the compiler keeping the order of floating-point operations.
-SPLIT_PROD = """
+}""",
+    # The high part keeps the top 12 bits of the significand and the low part
+    # is the exact remainder, so each partial product has at most 24 bits and
+    # is exact.  The error term is accumulated with two_sum.
+    "split": """
 fn split(a: f32) -> vec2<f32> {
     let hi = bitcast<f32>(bitcast<u32>(a) & 0xfffff000u);
     return vec2<f32>(hi, a - hi);
@@ -103,15 +146,19 @@ fn two_prod(a: f32, b: f32) -> vec2<f32> {
     let t1 = two_sum(e.x, x.x * y.y); e = vec2<f32>(t1.x, e.y + t1.y);
     let t2 = two_sum(e.x, x.y * y.x); e = vec2<f32>(t2.x, e.y + t2.y);
     return vec2<f32>(p, (e.x + e.y) + x.y * y.y);
+}""",
 }
-"""
 
 
-def helpers(mode, prod="fma"):
+def uses_runtime(sum_mode):
+    return sum_mode != "int"
+
+
+def helpers(sum_mode, prod_mode="split"):
     coef_ff = ", ".join(ff_const(1.0 / (2 * k + 1)) for k in range(K_FF + 1))
     coef_32 = ", ".join(lit(1.0 / (2 * k + 1)) for k in range(K_32 + 1))
-    return ((BARRIER_SUM if mode == "barrier" else INT_SUM)
-            + (FMA_PROD if prod == "fma" else SPLIT_PROD) + f"""
+    head = RUNTIME_DECL + OP.get(sum_mode, "") if uses_runtime(sum_mode) else ""
+    return head + SUM[sum_mode] + PROD[prod_mode] + f"""
 const LN2 = {ff_const(math.log(2.0))};
 const CFF = array<vec2<f32>, {K_FF + 1}>({coef_ff});
 const C32 = array<f32, {K_32 + 1}>({coef_32});
@@ -161,9 +208,9 @@ fn renorm(m: vec2<f32>, e: f32) -> vec4<f32> {{
     let fr = frexp(m.x);
     return vec4<f32>(fr.fract, ldexp(m.y, -fr.exp), e + f32(fr.exp), 0.0);
 }}
-""")
+"""
 
 
-def touch(mode):
-    """A statement that keeps the barrier binding in the automatic layout."""
-    return "_ = opq[0];" if mode == "barrier" else ""
+def touch(sum_mode):
+    """A statement that keeps the runtime binding in the automatic layout."""
+    return "_ = rt[0];" if uses_runtime(sum_mode) else ""
