@@ -322,17 +322,6 @@ cat >> "$OUT" <<'EOF'
   isbn      = {978-3-540-08250-7}
 }
 
-#@book{parkinson1996gdop,
-#  editor    = {Parkinson, Bradford W. and Spilker, James J., Jr.},
-#  title     = {Global Positioning System: Theory and Applications. Volume I},
-#  publisher = {American Institute of Aeronautics and Aeronautics},
-#  address   = {Washington, DC},
-#  year      = {1996},
-#  series    = {Progress in Astronautics and Aeronautics},
-#  volume    = {163},
-#  isbn      = {978-1563471063}
-#}
-
 @incollection{spilker1996gdop,
   author    = {Spilker, Jr., James J.},
   title     = {Satellite Constellation and Geometric Dilution of Precision},
