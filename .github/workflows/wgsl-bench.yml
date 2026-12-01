@@ -1,0 +1,51 @@
+name: WGSL precision benchmark
+
+# Runs the float-float self-test and the pruning benchmark in bench/wgsl/ on
+# several GPU backends: Metal on the macOS runners, and software Vulkan
+# (Mesa lavapipe) and Direct3D 12 as controls.  The results go to the job
+# summary of each run.
+
+on:
+  push:
+    branches: [wgsl-bench]
+  workflow_dispatch:
+
+jobs:
+  bench:
+    name: ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-14, macos-15, macos-26, ubuntu-24.04, windows-latest]
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v7
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+
+      - name: Install a software Vulkan driver
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y mesa-vulkan-drivers
+
+      - name: Install wgpu and NumPy
+        run: python -m pip install wgpu numpy
+
+      - name: List the GPU adapters
+        shell: python
+        run: |
+          import wgpu
+          for a in wgpu.gpu.enumerate_adapters_sync():
+              print(a.info["device"], "|", a.info["backend_type"], "|", a.info["adapter_type"])
+
+      - name: Self-test of the float-float primitives
+        working-directory: bench/wgsl
+        run: python selftest.py
+
+      - name: Pruning benchmark
+        working-directory: bench/wgsl
+        run: python bench.py
