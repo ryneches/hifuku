@@ -24,31 +24,18 @@ from scipy.linalg import expm
 
 from hifuku.alignment import load_alignment
 from hifuku.pruning import _DNA_TIP_LUT, _tip_partials_dna, log_likelihood
-from hifuku.substitution import EigenDecomp, _N_DNA, jc69, gtr
+from hifuku.substitution import EigenDecomp, _N_DNA, gtr
 from hifuku.taxa import TaxonTable
 from hifuku.tree_io import read_tree
 
 
 # ---------------------------------------------------------------------------
-# Fixtures
-
-@pytest.fixture
-def jc_model() -> EigenDecomp:
-    return jc69()
-
+# Fixtures (jc_model and gtr_custom are in conftest.py)
 
 @pytest.fixture
 def gtr_uniform() -> EigenDecomp:
     """GTR with equal rates and frequencies ≡ JC69."""
     return gtr(np.ones(6), np.full(4, 0.25))
-
-
-@pytest.fixture
-def gtr_custom() -> EigenDecomp:
-    """GTR with non-trivial rates and frequencies."""
-    rates = np.array([1.0, 2.0, 0.5, 1.5, 1.0, 0.8])
-    freqs = np.array([0.3, 0.2, 0.25, 0.25])
-    return gtr(rates, freqs)
 
 
 # ---------------------------------------------------------------------------

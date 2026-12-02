@@ -1,15 +1,9 @@
 """The rounding bound of float32 pruning holds, and is not vacuous."""
-import numpy as np
 import pytest
 
 from hifuku.precision import pruning_log_error
 from hifuku.pruning import pattern_log_likelihoods
-from hifuku.substitution import gtr, jc69, lg
-from tests.likelihood_cases import random_case, reference_pattern_log_likelihoods
-
-MODELS = {"jc69": (jc69, "DNA"), "gtr": (lambda: gtr(
-    np.array([1.0, 2.0, 0.5, 1.5, 1.0, 0.8]), np.array([0.3, 0.2, 0.25, 0.25])), "DNA"),
-    "lg": (lg, "AA")}
+from tests.likelihood_cases import MODELS, random_case, reference_pattern_log_likelihoods
 
 
 @pytest.mark.parametrize("name", MODELS)

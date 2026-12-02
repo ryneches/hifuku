@@ -36,7 +36,7 @@ cuda_required = pytest.mark.skipif(not _CUDA, reason="CUDA required")
 
 from hifuku.alignment import load_alignment
 from hifuku.anchor_triangle import AnchorTriangle
-from hifuku.backend import Capabilities, RunContext
+from hifuku.backend import Capabilities
 from hifuku.driver import windowed_rates
 from hifuku.nj import nj_tree
 from hifuku.params import ArchiveParams
@@ -46,26 +46,6 @@ from hifuku.taxa import TaxonTable
 _SYNTH = Path(__file__).resolve().parents[1] / "datasets" / "synthetic_2d"
 
 pytestmark = cuda_required
-
-
-@pytest.fixture(scope="module")
-def setup():
-    tt = TaxonTable()
-    alns = {g: load_alignment(str(_SYNTH / f"gene{g}.fasta"), tt)
-            for g in ("A", "B", "C")}
-    r1, r2, r3 = (nj_tree(alns[g], tt) for g in ("A", "B", "C"))
-    triangle = AnchorTriangle.from_anchors(r1, r2, r3)
-    return {"tt": tt, "alns": alns, "r1": r1, "r2": r2, "r3": r3,
-            "triangle": triangle}
-
-
-@pytest.fixture
-def ctx(setup):
-    s = setup
-    return RunContext(anchors=(s["r1"], s["r2"], s["r3"]),
-                      alignment=s["alns"]["A"], model=jc69(),
-                      start_trees=[s["r1"]], triangle=s["triangle"],
-                      taxon_table=s["tt"])
 
 
 def _params(**kw):

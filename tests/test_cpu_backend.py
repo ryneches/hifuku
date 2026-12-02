@@ -17,44 +17,13 @@ which is what the core suite asks of both.
 """
 from __future__ import annotations
 
-from pathlib import Path
-
 import numpy as np
 import pytest
 
-from hifuku.alignment import load_alignment
-from hifuku.anchor_triangle import AnchorTriangle
 from hifuku.archive import Elite, EliteArchive
-from hifuku.backend import Capabilities, RunContext
+from hifuku.backend import Capabilities
 from hifuku.cpu_backend import CpuBackend
-from hifuku.nj import nj_tree
 from hifuku.params import ArchiveParams
-from hifuku.substitution import jc69
-from hifuku.taxa import TaxonTable
-
-_SYNTH = Path(__file__).resolve().parents[1] / "datasets" / "synthetic_2d"
-
-
-@pytest.fixture(scope="module")
-def setup():
-    tt = TaxonTable()
-    alns = {g: load_alignment(str(_SYNTH / f"gene{g}.fasta"), tt)
-            for g in ("A", "B", "C")}
-    anchors = {g: nj_tree(alns[g], tt) for g in ("A", "B", "C")}
-    r1, r2, r3 = anchors["A"], anchors["B"], anchors["C"]
-    triangle = AnchorTriangle.from_anchors(r1, r2, r3)
-    return {"tt": tt, "alns": alns, "r1": r1, "r2": r2, "r3": r3,
-            "triangle": triangle}
-
-
-@pytest.fixture
-def ctx(setup):
-    s = setup
-    return RunContext(anchors=(s["r1"], s["r2"], s["r3"]),
-                      alignment=s["alns"]["A"], model=jc69(),
-                      start_trees=[s["r1"]], triangle=s["triangle"],
-                      taxon_table=s["tt"])
-
 
 def _params(**kw):
     base = dict(cell=0.125, n_iters=2000, seed=0, n_walkers=1, walk_steps=1,

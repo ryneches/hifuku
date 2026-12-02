@@ -18,7 +18,7 @@ import numpy as np
 import pytest
 
 from hifuku.archive import _set_global_leaf_indices
-from hifuku.random_trees import random_newick
+from hifuku.synthetic_trees import random_newick
 from hifuku.split_core import split_keys_and_lengths
 from hifuku.taxa import TaxonTable
 from hifuku.tree_io import read_tree

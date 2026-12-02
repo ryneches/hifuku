@@ -4,7 +4,8 @@ import pytest
 
 from hifuku.constants import UNIT_ROUNDOFF, WGSL_WORKGROUP_SIZE
 from hifuku.precision import _gamma, coarser, pruning_log_error, weighted_product_log_error
-from hifuku.substitution import gtr, jc69, lg, wag
+from hifuku.substitution import jc69, wag
+from tests.likelihood_cases import MODELS as LIKELIHOOD_MODELS
 from tests.likelihood_cases import random_case
 from tests.wgsl_support import needs_device
 
@@ -16,9 +17,7 @@ except Exception:
 
 pytestmark = [needs_device, pytest.mark.skipif(not _CUDA, reason="CUDA required")]
 
-MODELS = {"jc69": (jc69, "DNA"), "gtr": (lambda: gtr(
-    np.array([1.0, 2.0, 0.5, 1.5, 1.0, 0.8]), np.array([0.3, 0.2, 0.25, 0.25])), "DNA"),
-    "lg": (lg, "AA"), "wag": (wag, "AA")}
+MODELS = {**LIKELIHOOD_MODELS, "wag": (wag, "AA")}
 
 
 def _bound(tree, aln, model, patterns, kind):

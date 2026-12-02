@@ -10,7 +10,7 @@ import pytest
 
 from hifuku.constants import FF_TWO_PROD_MIN, FF_TWO_SUM_MIN
 from hifuku.wgsl.arithmetic import ARITHMETICS, Arithmetic, wgsl_source
-from tests.wgsl_support import needs_device
+from tests.wgsl_support import needs_device, skip_unfused
 
 PAIRS = """
 @group(0) @binding(0) var<storage, read> first: array<f32>;
@@ -84,9 +84,7 @@ def test_two_sum_exact_on_edge_cases(arithmetic):
 @needs_device
 @pytest.mark.parametrize("arithmetic", ARITHMETICS, ids=str)
 def test_two_prod_exact(arithmetic):
-    from hifuku.wgsl.device import fused_fma
-    if arithmetic.two_prod == "fma" and not fused_fma():
-        pytest.skip("this device does not fuse fma, so the fma TwoProduct is not exact")
+    skip_unfused(arithmetic)
     rng = np.random.default_rng(5)
     n = 1 << 14
     a = ((rng.random(n) + 0.5) * np.exp2(rng.integers(-40, 41, n))).astype(np.float32)
@@ -103,9 +101,7 @@ def test_two_prod_exact(arithmetic):
 @needs_device
 @pytest.mark.parametrize("arithmetic", ARITHMETICS, ids=str)
 def test_two_prod_exact_at_the_domain_bound(arithmetic):
-    from hifuku.wgsl.device import fused_fma
-    if arithmetic.two_prod == "fma" and not fused_fma():
-        pytest.skip("this device does not fuse fma, so the fma TwoProduct is not exact")
+    skip_unfused(arithmetic)
     rng = np.random.default_rng(7)
     n = 1 << 13
     # Factors in [1, 2) 2^-40, so that their products lie in [2^-80, 2^-78);

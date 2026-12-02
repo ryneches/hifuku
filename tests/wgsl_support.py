@@ -1,4 +1,4 @@
-"""Shared skip mark for the tests that run WGSL on a device."""
+"""Shared skips for the tests that run WGSL on a device."""
 import pytest
 
 
@@ -25,3 +25,10 @@ def device_reason(probe=_default_probe):
 
 _REASON = device_reason()
 needs_device = pytest.mark.skipif(_REASON is not None, reason=_REASON or "")
+
+
+def skip_unfused(arithmetic):
+    """Skip the calling test when ``arithmetic`` needs an fma the device does not fuse."""
+    from hifuku.wgsl.device import fused_fma
+    if arithmetic.two_prod == "fma" and not fused_fma():
+        pytest.skip("this device does not fuse fma")

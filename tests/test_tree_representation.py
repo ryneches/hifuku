@@ -34,7 +34,7 @@ import pytest
 import dendropy
 
 from hifuku.chain_tree import _build_node_order, _build_subtree_leaf_cnt
-from hifuku.random_trees import random_newick
+from hifuku.synthetic_trees import random_newick
 from hifuku.taxa import TaxonTable
 from hifuku.tree_io import read_tree
 
