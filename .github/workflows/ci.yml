@@ -51,6 +51,12 @@ jobs:
           python -m pip install --upgrade pip
           pip install -e ".[dev,wgsl]"
 
+      - name: Show what Numba sees of the runner
+        # The processor features, the LLVM target and the threading layers
+        # that Numba finds.  A crash inside compiled code depends on these,
+        # and the log keeps them for the run in which it happens.
+        run: python -m numba -s
+
       - name: Run the test suite with coverage
         # The GPU tests skip on a runner without CUDA.  The CPU tests run.
         # .coveragerc.ci omits the device modules the runner cannot execute.
