@@ -506,6 +506,24 @@ def _pruning_fused_aa(
 # ---------------------------------------------------------------------------
 # Stateless entry points (used by log_likelihood_gpu and tests)
 
+def _device_partials(tree: HifukuTree, tip_buf: np.ndarray, aln_map: dict,
+                     n_states: int, n_patterns: int):
+    """Allocate the partials of every node on the device, and copy the leaves.
+
+    The kernel writes each internal node's partials before any parent reads
+    them, so only the leaf rows, indices ``0`` to ``n_leaves - 1``, carry data
+    in.  The host builds those rows as one new array, every page of which is
+    written.  A host array of every node whose internal rows were never
+    written took about 0.7 s to copy at 1024 taxa and 20 states on an NVIDIA
+    GB10, against 4 ms for the leaf rows alone.
+    """
+    rows = [aln_map[tree.names[i]] for i in range(tree.n_leaves)]
+    leaves = np.ascontiguousarray(tip_buf[rows], dtype=np.float32)
+    d_partials = cuda.device_array((tree.n_nodes, n_states, n_patterns), dtype=np.float32)
+    d_partials[:tree.n_leaves].copy_to_device(leaves)
+    return d_partials
+
+
 def _log_likelihood_gpu_dna(
     tree: HifukuTree,
     alignment: Alignment,
@@ -520,17 +538,14 @@ def _log_likelihood_gpu_dna(
         if tree.names[i] not in aln_map:
             raise ValueError(f"Tree leaf '{tree.names[i]}' not found in alignment")
 
-    partials_host = np.zeros((tree.n_nodes, 4, n_patterns), dtype=np.float32)
     tip_buf = _tip_partials_dna(alignment.patterns)
-    for i in range(tree.n_leaves):
-        partials_host[i] = tip_buf[aln_map[tree.names[i]]]
 
     P_mat_host  = _build_P_mat_batch(tree, model)
     node_order  = _build_node_order(tree)
     root        = tree.root
     lc, rc      = int(tree.left_child[root]), int(tree.right_child[root])
 
-    d_partials   = cuda.to_device(partials_host)
+    d_partials   = _device_partials(tree, tip_buf, aln_map, 4, n_patterns)
     d_P_mat      = cuda.to_device(P_mat_host)
     d_log_scale  = cuda.to_device(np.zeros(n_patterns, dtype=np.float64))
     d_node_order = cuda.to_device(node_order)
@@ -568,17 +583,14 @@ def _log_likelihood_gpu_aa(
         if tree.names[i] not in aln_map:
             raise ValueError(f"Tree leaf '{tree.names[i]}' not found in alignment")
 
-    partials_host = np.zeros((tree.n_nodes, 20, n_patterns), dtype=np.float32)
     tip_buf = _tip_partials_aa(alignment.patterns)
-    for i in range(tree.n_leaves):
-        partials_host[i] = tip_buf[aln_map[tree.names[i]]]
 
     P_mat_host  = _build_P_mat_batch(tree, model)
     node_order  = _build_node_order(tree)
     root        = tree.root
     lc, rc      = int(tree.left_child[root]), int(tree.right_child[root])
 
-    d_partials   = cuda.to_device(partials_host)
+    d_partials   = _device_partials(tree, tip_buf, aln_map, 20, n_patterns)
     d_P_mat      = cuda.to_device(P_mat_host)
     d_log_scale  = cuda.to_device(np.zeros(n_patterns, dtype=np.float64))
     d_node_order = cuda.to_device(node_order)
