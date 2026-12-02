@@ -26,6 +26,24 @@ def burn(seconds=0.02):
         pass
 
 
+def wait_until_quiet(window=0.02, limit=2.0):
+    """Wait until no thread of this process holds a processor.
+
+    The cpu clock is process time, which sums every thread of the process.  A
+    thread pool that an earlier test used can still spin: OpenBLAS workers
+    busy-wait for about 0.1 s after a call, and twenty of them give a second of
+    processor time in a 50 ms wait.  This waits for a window in which the
+    process uses less than a tenth of one processor, and gives up after
+    ``limit`` seconds.
+    """
+    end = time.perf_counter() + limit
+    while time.perf_counter() < end:
+        wall, cpu = time.perf_counter(), time.process_time()
+        time.sleep(window)
+        if time.process_time() - cpu < 0.1 * (time.perf_counter() - wall):
+            return
+
+
 class TestOneSpan:
 
     def test_a_span_records_elapsed_time(self):
@@ -41,6 +59,7 @@ class TestOneSpan:
         assert clock.cpu("work") >= 0.010
 
     def test_waiting_shows_as_elapsed_time_without_processor_time(self):
+        wait_until_quiet()
         clock = RunClock()
         with clock.span("wait"):
             time.sleep(0.05)
