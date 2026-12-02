@@ -30,6 +30,7 @@ import numpy as np
 
 from hifuku.alignment import load_alignment
 from hifuku.pruning import log_likelihood as cpu_log_likelihood
+from hifuku.random_trees import random_newick
 from hifuku.substitution import gtr, lg
 from hifuku.taxa import TaxonTable
 from hifuku.tree_io import read_tree
@@ -38,19 +39,6 @@ SYMBOLS = {"DNA": "ACGT", "AA": "ACDEFGHIKLMNPQRSTVWY"}
 MODELS = {"DNA": lambda: gtr(np.array([1.0, 2.0, 0.5, 1.5, 1.0, 0.8]),
                              np.array([0.3, 0.2, 0.25, 0.25])),
           "AA": lg}
-
-
-def random_newick(n_leaves, seed):
-    """A random rooted binary tree with branch lengths in [0.01, 0.9]."""
-    rng = np.random.default_rng(seed)
-    pool = [f"t{i}:{rng.uniform(0.01, 0.9):.6g}" for i in range(n_leaves)]
-    while len(pool) > 1:
-        i, j = (int(x) for x in rng.choice(len(pool), 2, replace=False))
-        a, b = pool[max(i, j)], pool[min(i, j)]
-        for k in sorted((i, j), reverse=True):
-            pool.pop(k)
-        pool.append(f"({a},{b}):{rng.uniform(0.01, 0.9):.6g}")
-    return pool[0].rsplit(":", 1)[0] + ";"
 
 
 def random_case(directory, n_taxa, n_sites, seq_type, seed):

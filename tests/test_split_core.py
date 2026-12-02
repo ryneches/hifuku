@@ -18,22 +18,10 @@ import numpy as np
 import pytest
 
 from hifuku.archive import _set_global_leaf_indices
+from hifuku.random_trees import random_newick
 from hifuku.split_core import split_keys_and_lengths
 from hifuku.taxa import TaxonTable
 from hifuku.tree_io import read_tree
-
-
-def _random_newick(n_leaves, seed):
-    """A random binary tree with varied branch lengths."""
-    rng = np.random.default_rng(seed)
-    pool = [f"t{i}:{rng.uniform(0.01, 0.9):.6f}" for i in range(n_leaves)]
-    while len(pool) > 1:
-        i, j = (int(x) for x in rng.choice(len(pool), 2, replace=False))
-        a, b = pool[max(i, j)], pool[min(i, j)]
-        for k in sorted((i, j), reverse=True):
-            pool.pop(k)
-        pool.append(f"({a},{b}):{rng.uniform(0.01, 0.9):.6f}")
-    return pool[0].rsplit(":", 1)[0] + ";"
 
 
 def _caterpillar_newick(n_leaves):
@@ -69,7 +57,7 @@ class TestTheSweepMatchesTheInterpretedVersion:
 
     @pytest.mark.parametrize("n_leaves", [4, 8, 17, 64, 257, 1024])
     def test_the_same_map_over_random_trees(self, n_leaves):
-        tree = _tree(_random_newick(n_leaves, seed=n_leaves))
+        tree = _tree(random_newick(n_leaves, seed=n_leaves))
         assert _swept(tree) == tree.split_lengths()
 
     def test_the_same_map_over_a_caterpillar(self):
@@ -78,19 +66,19 @@ class TestTheSweepMatchesTheInterpretedVersion:
         assert _swept(tree) == tree.split_lengths()
 
     def test_the_keys_are_identical_not_merely_equal_in_count(self):
-        tree = _tree(_random_newick(300, seed=3))
+        tree = _tree(random_newick(300, seed=3))
         assert list(_swept(tree)) == list(tree.split_lengths())
 
     def test_the_lengths_agree_to_the_last_bit(self):
         """A length that moves in the last bit moves a tree across a boundary."""
-        tree = _tree(_random_newick(300, seed=4))
+        tree = _tree(random_newick(300, seed=4))
         mine, theirs = _swept(tree), tree.split_lengths()
         for k in theirs:
             assert mine[k].hex() == theirs[k].hex()
 
     def test_the_map_holds_one_entry_for_each_split(self):
         """Two root-child edges share a key, so a binary tree has n_nodes - 2."""
-        tree = _tree(_random_newick(64, seed=5))
+        tree = _tree(random_newick(64, seed=5))
         assert len(_swept(tree)) == tree.n_nodes - 2
 
 
@@ -98,13 +86,13 @@ class TestTheSweepOnRestrictedTrees:
     """Restriction is what the metric does before it measures a pair."""
 
     def test_a_restricted_tree_agrees(self):
-        tree = _tree(_random_newick(400, seed=6))
+        tree = _tree(random_newick(400, seed=6))
         keep = sorted(tree.leaf_labels[:250])
         cut = tree.restrict(keep)
         assert _swept(cut) == cut.split_lengths()
 
     def test_a_restriction_to_a_handful_agrees(self):
-        tree = _tree(_random_newick(200, seed=7))
+        tree = _tree(random_newick(200, seed=7))
         cut = tree.restrict(sorted(tree.leaf_labels[:5]))
         assert _swept(cut) == cut.split_lengths()
 
@@ -121,7 +109,7 @@ class TestTheSweepIsLinear:
         """
         import time
 
-        balanced = _tree(_random_newick(400, seed=8))
+        balanced = _tree(random_newick(400, seed=8))
         cater = _tree(_caterpillar_newick(400))
         for t in (balanced, cater):        # compile once, outside the timing
             _swept(t)
@@ -150,8 +138,8 @@ class TestTheReferenceSideIsRemembered:
 
     def _pair(self, n_leaves=300, overlap=200):
         tt = TaxonTable()
-        a = read_tree(_random_newick(n_leaves, seed=21), tt, from_string=True)
-        b = read_tree(_random_newick(n_leaves, seed=22), tt, from_string=True)
+        a = read_tree(random_newick(n_leaves, seed=21), tt, from_string=True)
+        b = read_tree(random_newick(n_leaves, seed=22), tt, from_string=True)
         # Give them different leaf sets, so the metric has to restrict.
         a = a.restrict(sorted(a.leaf_labels[:overlap + 40]))
         b = b.restrict(sorted(b.leaf_labels[40:overlap + 80]))
@@ -249,9 +237,9 @@ class TestReadingAPairWithoutBuildingTheSubtree:
 
     def _pair(self, n_leaves, overlap, seed):
         tt = TaxonTable()
-        a = read_tree(_random_newick(n_leaves, seed), tt, from_string=True)
+        a = read_tree(random_newick(n_leaves, seed), tt, from_string=True)
         labels = sorted(a.leaf_labels)
-        b = read_tree(_random_newick(n_leaves, seed + 1), tt, from_string=True)
+        b = read_tree(random_newick(n_leaves, seed + 1), tt, from_string=True)
         a = a.restrict(labels[:overlap + 30])
         b = b.restrict(labels[30:overlap + 60])
         for t in (a, b):

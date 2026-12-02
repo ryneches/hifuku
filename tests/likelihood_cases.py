@@ -8,24 +8,12 @@ import numpy as np
 
 from hifuku.alignment import load_alignment
 from hifuku.pruning import _leaf_rows, _tip_partials_aa, _tip_partials_dna
+from hifuku.random_trees import random_newick
 from hifuku.taxa import TaxonTable
 from hifuku.tree_io import read_tree
 
 DNA_SYMBOLS = "ACGTACGTACGTRN-"
 AA_SYMBOLS = "ACDEFGHIKLMNPQRSTVWYX"
-
-
-def random_newick(n_leaves, seed, lengths=(0.01, 0.9)):
-    """A random rooted binary tree with branch lengths drawn from ``lengths``."""
-    rng = np.random.default_rng(seed)
-    pool = [f"t{i}:{rng.uniform(*lengths):.6g}" for i in range(n_leaves)]
-    while len(pool) > 1:
-        i, j = (int(x) for x in rng.choice(len(pool), 2, replace=False))
-        a, b = pool[max(i, j)], pool[min(i, j)]
-        for k in sorted((i, j), reverse=True):
-            pool.pop(k)
-        pool.append(f"({a},{b}):{rng.uniform(*lengths):.6g}")
-    return pool[0].rsplit(":", 1)[0] + ";"
 
 
 def random_case(tmp_path, n_taxa, n_sites, seq_type, seed, lengths=(0.01, 0.9)):
