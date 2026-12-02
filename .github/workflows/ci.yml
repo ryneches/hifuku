@@ -67,3 +67,35 @@ jobs:
           flags: cpu
           token: ${{ secrets.CODECOV_TOKEN }}
           fail_ci_if_error: false
+
+  test-macos:
+    name: tests (CPU, Metal) · macOS · py3.13
+    # The macOS runner has Apple silicon and no CUDA, so the CUDA tests skip
+    # and the CPU engine runs.  Its paravirtualized GPU is a Metal adapter,
+    # so the WGSL tests run on Apple's shader compiler.
+    runs-on: macos-15
+    timeout-minutes: 40
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v7
+        with:
+          # hatch-vcs reads the version from git history and tags.
+          fetch-depth: 0
+
+      - name: Set up Python 3.13
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+
+      - name: Install the package and test dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[dev,wgsl]"
+
+      - name: Show the WebGPU adapter
+        run: python -c "from hifuku.wgsl.device import adapter_summary, fused_fma, rounds_to_nearest; print(adapter_summary(), 'fused fma:', fused_fma(), 'rounds to nearest:', rounds_to_nearest())"
+
+      - name: Run the test suite
+        run: pytest -q
