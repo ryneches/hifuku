@@ -47,6 +47,11 @@ _COMPENSATED_SUM_LIMIT: float = 0.1
 # Group 0 belongs to each kernel's own buffers, so the library's binding cannot
 # collide with them.
 WGSL_RUNTIME_GROUP: int = 1
+# Invocations per workgroup in the WGSL likelihood kernels, one invocation per
+# site pattern.  64 is a multiple of the SIMD width of NVIDIA, Apple and AMD
+# GPUs (32 or 64 lanes) and is within the WebGPU default limit of 256.  The
+# product kernel's tree reduction needs a power of two.
+WGSL_WORKGROUP_SIZE: int = 64
 # The domains on which the WGSL TwoSum and TwoProduct are exact.  A WGSL
 # implementation may flush a subnormal operand, result or error to zero, so
 # each must be zero or normal.  TwoSum: each operand zero or at least
