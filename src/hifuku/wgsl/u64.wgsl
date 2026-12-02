@@ -1,8 +1,9 @@
 // Unsigned 64-bit integers as vec2<u32>(low, high).  WGSL has no 64-bit
-// integer type.  Every operation here is exact, modulo 2^64.
+// integer type.  Every operation here is exact, modulo 2^64, for every count.
 //
-// WGSL takes a shift count modulo 32, so a shift by 32 or more is written as
-// a move between the words, and a shift by 0 returns its operand.
+// WGSL takes a shift count modulo 32, so a shift by 32 to 63 is written as a
+// move between the words, a shift by 0 returns its operand, and a shift by 64
+// or more returns 0.  A rotation by k is a rotation by k mod 64.
 
 fn u64_add(a: vec2<u32>, b: vec2<u32>) -> vec2<u32> {
     let low = a.x + b.x;
@@ -39,19 +40,22 @@ fn u64_mul(a: vec2<u32>, b: vec2<u32>) -> vec2<u32> {
 
 fn u64_shl(a: vec2<u32>, k: u32) -> vec2<u32> {
     if (k == 0u) { return a; }
+    if (k >= 64u) { return vec2<u32>(0u, 0u); }
     if (k >= 32u) { return vec2<u32>(0u, a.x << (k - 32u)); }
     return vec2<u32>(a.x << k, (a.y << k) | (a.x >> (32u - k)));
 }
 
 fn u64_shr(a: vec2<u32>, k: u32) -> vec2<u32> {
     if (k == 0u) { return a; }
+    if (k >= 64u) { return vec2<u32>(0u, 0u); }
     if (k >= 32u) { return vec2<u32>(a.y >> (k - 32u), 0u); }
     return vec2<u32>((a.x >> k) | (a.y << (32u - k)), a.y >> k);
 }
 
 fn u64_rotl(a: vec2<u32>, k: u32) -> vec2<u32> {
-    if (k == 0u) { return a; }
-    return u64_shl(a, k) | u64_shr(a, 64u - k);
+    let r = k & 63u;
+    if (r == 0u) { return a; }
+    return u64_shl(a, r) | u64_shr(a, 64u - r);
 }
 
 fn u64_lt(a: vec2<u32>, b: vec2<u32>) -> bool {

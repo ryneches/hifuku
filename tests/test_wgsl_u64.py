@@ -77,15 +77,18 @@ def test_compare_min_and_xor():
     assert _binary("a[gid.x] ^ b[gid.x]", a, b) == [x ^ y for x, y in zip(a, b)]
 
 
-@pytest.mark.parametrize("count", [0, 1, 14, 27, 30, 31, 32, 33, 36, 40, 55, 63])
+@pytest.mark.parametrize("count", [0, 1, 14, 27, 30, 31, 32, 33, 36, 40, 55, 63,
+                                   64, 70, 100, 127, 128])
 def test_shifts_and_rotations_at_every_count(count):
+    # A shift by 64 or more gives 0; a rotation by k is a rotation by k mod 64.
     from hifuku.wgsl.device import run_kernel
     from hifuku.wgsl.library import library
     a, _ = _operands(3, n=256)
+    r = count % 64
     for op, want in (("u64_shl", lambda x: (x << count) & MASK),
                      ("u64_shr", lambda x: x >> count),
-                     ("u64_rotl", lambda x: ((x << count) | (x >> (64 - count))) & MASK
-                      if count else x)):
+                     ("u64_rotl", lambda x: ((x << r) | (x >> (64 - r))) & MASK
+                      if r else x)):
         code = library("u64") + SHIFT.replace("OP", op).replace("COUNT", str(count))
         got = _ints(run_kernel(code, [_words(a)], 8 * len(a), -(-len(a) // 64)))
         assert got == [want(x) for x in a], (op, count)

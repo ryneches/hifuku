@@ -35,6 +35,20 @@ def test_initial_states_equal_numbas():
         assert np.array_equal(initial_states(n, seed), _numba_states(n, seed))
 
 
+def test_numpy_integer_seeds_are_accepted_as_numba_accepts_them():
+    # A seed read back from an HDF5 attribute or a NumPy array is a NumPy
+    # integer, not a Python int.
+    import warnings
+
+    from hifuku.wgsl.xoroshiro import initial_states
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        for seed in (np.int64(5), np.int64(-7), np.int32(-3)):
+            assert np.array_equal(initial_states(3, seed), _numba_states(3, int(seed)))
+        assert np.array_equal(initial_states(2, np.uint64(2**64 - 1)),
+                              initial_states(2, -1))
+
+
 def test_the_host_stream_equals_numbas():
     random = pytest.importorskip("numba.cuda.random")
     from hifuku.wgsl.xoroshiro import initial_states, next_word
@@ -78,15 +92,36 @@ def test_device_uniforms_equal_the_engines_draw():
     assert got.min() >= 0.0 and got.max() < 1.0
 
 
+@needs_device
 def test_device_states_round_trip_as_cuda_saves_them():
-    # The CUDA engine saves its states as an (M, 2) uint64 array, s0 then s1.
-    # The same array, viewed as (M, 4) uint32, is what the WGSL kernel reads.
-    from hifuku.wgsl.xoroshiro import initial_states
-    states = initial_states(8, 9)
-    words = states.view(np.uint32).reshape(-1, 4)
-    assert np.array_equal(words.view(np.uint64).reshape(-1, 2), states)
-    assert int(words[0, 0]) == int(states[0, 0]) & 0xFFFFFFFF
-    assert int(words[0, 1]) == int(states[0, 0]) >> 32
+    # Advance CUDA states, save them as the CUDA engine saves a checkpoint
+    # (gpu_backend.CudaBackend.rng_state: an (M, 2) uint64 array, s0 then s1),
+    # and resume them on the WGSL device: the next draws must agree.
+    cuda = pytest.importorskip("numba.cuda")
+    if not cuda.is_available():
+        pytest.skip("CUDA required")
+    from numba.cuda.random import create_xoroshiro128p_states
+
+    from hifuku.chain_tree import _uniform_float
+
+    @cuda.jit
+    def draw(states, out, steps):
+        m = cuda.grid(1)
+        if m < states.shape[0]:
+            for k in range(steps):
+                out[m, k] = _uniform_float(states, m)
+
+    n, steps = 64, 16
+    d_states = create_xoroshiro128p_states(n, seed=21)
+    burn = cuda.device_array((n, 37), dtype=np.float32)
+    draw[1, 64](d_states, burn, 37)
+    host = d_states.copy_to_host()
+    saved = np.stack([host["s0"], host["s1"]], axis=1)
+    out = cuda.device_array((n, steps), dtype=np.float32)
+    draw[1, 64](d_states, out, steps)
+    raw = _device_draws(saved, steps, "vec2<u32>(bitcast<u32>(uniform_f32(&state)), 0u)")
+    got = np.frombuffer(raw, dtype=np.uint32).reshape(n, steps, 2)[:, :, 0].view(np.float32)
+    assert np.array_equal(got, out.copy_to_host())
 
 
 @needs_device

@@ -12,6 +12,8 @@ Ref: blackman2021scrambled (xoroshiro128+, its jump polynomial).
 """
 from __future__ import annotations
 
+import operator
+
 import numpy as np
 
 from hifuku.constants import _UNIT_FLOAT32_SCALE
@@ -62,7 +64,9 @@ def initial_states(n: int, seed: int) -> np.ndarray:
     engine saves its states in a checkpoint.
     """
     out = np.empty((n, 2), dtype=np.uint64)
-    z = _splitmix64(seed & _MASK)
+    # A NumPy integer seed becomes a Python int first, so that the wrap to 64
+    # bits neither overflows a fixed-width type nor warns.
+    z = _splitmix64(operator.index(seed) & _MASK)
     state = [z, z]
     for m in range(n):
         if m:
