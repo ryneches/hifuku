@@ -47,6 +47,18 @@ _COMPENSATED_SUM_LIMIT: float = 0.1
 # Group 0 belongs to each kernel's own buffers, so the library's binding cannot
 # collide with them.
 WGSL_RUNTIME_GROUP: int = 1
+# The domains on which the WGSL TwoSum and TwoProduct are exact.  A WGSL
+# implementation may flush a subnormal operand, result or error to zero, so
+# each must be zero or normal.  TwoSum: each operand zero or at least
+# FF_TWO_SUM_MIN = 2^(e_min + p - 1) in magnitude, so that every value is a
+# multiple of 2^e_min.  TwoProduct: normal factors with |a b| at least
+# FF_TWO_PROD_MIN = 2^(e_min + 2p - 1), so that the error is a multiple of
+# 2^e_min.  For float32, e_min = -126 and p = 24.  With gradual underflow the
+# product bound would be 2^(e_min + p); flushing raises it by p - 1.
+# Ref: joldes2017tight (p. 3); derived in
+# docs/theory/algebra/joldes2017tight-error-free-domain.py.
+FF_TWO_SUM_MIN: float = 2.0 ** -103
+FF_TWO_PROD_MIN: float = 2.0 ** -79
 
 # ---- Numerical floors ----
 # Each floor is the smallest input one operation accepts, not a tolerance on a

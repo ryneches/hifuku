@@ -4,6 +4,7 @@
 // ff_two_sum adds them.  The result needs no fma.  Dekker rounds the head to
 // nearest; masking truncates it, so the low part has the sign of the factor,
 // and the count of bits in each partial product is the same.
+// Domain: normal factors with |a b| at or above FF_TWO_PROD_MIN (2^-79).
 // Ref: dekker1971floating (formulas 5.5 to 5.8, p. 232).
 fn ff_split(a: f32) -> vec2<f32> {
     let high = bitcast<f32>(bitcast<u32>(a) & 0xfffff000u);

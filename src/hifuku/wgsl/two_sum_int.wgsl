@@ -6,6 +6,8 @@
 // exact, so the result does not depend on how a compiler treats
 // floating-point expressions.  The exact error of a rounded sum is itself a
 // float32 value, so the residue converts to f32 without rounding.
+// Domain: finite operands, each zero or at least FF_TWO_SUM_MIN (2^-103) in
+// magnitude, because a device may flush subnormal values to zero.
 // Ref: knuth1997seminumerical (section 4.2.2, Theorem B, p. 236).
 
 // Sign, significand and exponent of x.  Zero gets exponent 1000, so that it
