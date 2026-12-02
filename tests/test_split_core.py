@@ -126,11 +126,14 @@ class TestTheSweepIsLinear:
         for t in (balanced, cater):        # compile once, outside the timing
             _swept(t)
 
+        # The sweep runs on this thread.  Its processor time is not changed by
+        # a preemption of the host, which elapsed time would add to one of the
+        # two readings and not the other.
         def timed(tree):
-            t0 = time.perf_counter()
+            t0 = time.thread_time()
             for _ in range(5):
                 _swept(tree)
-            return time.perf_counter() - t0
+            return time.thread_time() - t0
 
         assert timed(cater) < 4.0 * timed(balanced)
 

@@ -20,12 +20,15 @@ class TestLookupCost:
         of one lookup then grows with the table. The bound of 1 s sits about
         150x above the map and about 6x below the scan, so the result holds on
         a loaded machine and still reports a scan.
+
+        The registration runs on this thread, so the test reads this thread's
+        processor time, which time spent preempted by the host does not add to.
         """
         table = TaxonTable()
-        start = time.perf_counter()
+        start = time.thread_time()
         for i in range(20_000):
             table.require(f"T{i}")
-        elapsed = time.perf_counter() - start
+        elapsed = time.thread_time() - start
         assert table.n_taxa == 20_000
         assert elapsed < 1.0, f"registering 20000 taxa took {elapsed:.2f}s"
 

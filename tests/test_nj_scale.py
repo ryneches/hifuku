@@ -79,10 +79,19 @@ class TestSearchCost:
         Ranking every pair by key on every step costs more than the join
         itself. Finding the least Q and ranking only the pairs that tie with it
         gives the same tree. The bound of 6 s reports the sort if it returns.
+
+        The search runs on Numba's worker threads, so this thread's processor
+        time would not see it, and the process's processor time includes the
+        workers' wait between parallel regions, about 1 s for an 80 ms join.
+        The test therefore reads elapsed time, and keeps the shortest of three
+        joins: a preemption of the host only adds time, and must strike every
+        join to raise the shortest.
         """
         D = euclidean_distances(800, 12, seed=0)
         labels = [f"t{i:05d}" for i in range(800)]
-        start = time.perf_counter()
-        _neighbor_join(labels, D)
-        elapsed = time.perf_counter() - start
+        elapsed = float("inf")
+        for _ in range(3):
+            start = time.perf_counter()
+            _neighbor_join(labels, D)
+            elapsed = min(elapsed, time.perf_counter() - start)
         assert elapsed < 6.0, f"800 taxa took {elapsed:.1f}s"
