@@ -89,6 +89,11 @@ def storage_limit() -> int:
     return int(default_device().limits["max-storage-buffer-binding-size"])
 
 
+def workgroup_limit() -> int:
+    """Return the largest workgroup count that one dispatch dimension can hold."""
+    return int(default_device().limits["max-compute-workgroups-per-dimension"])
+
+
 def run_kernel(code: str, inputs: Sequence[np.ndarray], out_nbytes: int,
                workgroups: int, arithmetic: Arithmetic | None = None,
                scratch: Sequence[int] = ()) -> bytes:

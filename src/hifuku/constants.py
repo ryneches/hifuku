@@ -52,6 +52,14 @@ WGSL_RUNTIME_GROUP: int = 1
 # GPUs (32 or 64 lanes) and is within the WebGPU default limit of 256.  The
 # product kernel's tree reduction needs a power of two.
 WGSL_WORKGROUP_SIZE: int = 64
+# The WGSL pruning kernel returns each pattern's exponent to the host as an f32,
+# and the product kernel takes it back as one.  An f32 holds every integer below
+# 2^24 exactly, so the host refuses a tree whose exponent could reach this.
+WGSL_EXPONENT_TRANSFER_LIMIT: int = 2 ** 24
+# Every exponent inside the WGSL product kernel is an i32, whose range ends at
+# 2^31.  The host refuses an input whose exponents could reach this smaller
+# limit, which leaves a factor of two for the sums of the tree reduction.
+WGSL_PRODUCT_EXPONENT_LIMIT: int = 2 ** 30
 # The domains on which the WGSL TwoSum and TwoProduct are exact.  A WGSL
 # implementation may flush a subnormal operand, result or error to zero, so
 # each must be zero or normal.  TwoSum: each operand zero or at least

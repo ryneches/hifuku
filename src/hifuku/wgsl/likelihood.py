@@ -18,23 +18,29 @@ from importlib.resources import files
 
 import numpy as np
 
-from hifuku.constants import FF_LOW_PART_MIN, WGSL_WORKGROUP_SIZE, _SITE_L_FLOOR
+from hifuku.constants import (
+    FF_LOW_PART_MIN,
+    WGSL_EXPONENT_TRANSFER_LIMIT,
+    WGSL_PRODUCT_EXPONENT_LIMIT,
+    WGSL_WORKGROUP_SIZE,
+    _SITE_L_FLOOR,
+)
 from hifuku.precision import weighted_product_log_error
 from hifuku.pruning import _leaf_rows
 from hifuku.wgsl.arithmetic import ARITHMETICS, Arithmetic, wgsl_source
-from hifuku.wgsl.device import rounds_to_nearest, run_kernel, storage_limit
+from hifuku.wgsl.device import rounds_to_nearest, run_kernel, storage_limit, workgroup_limit
 
 #: The precision of each quantity this engine returns, as an engine records it.
 PRECISION: dict = {"logL": "float32"}
 
-# The largest workgroup count in one dimension of a dispatch, the WebGPU
-# default limit.
-_MAX_WORKGROUPS = 65535
 # One group product of the product kernel, as the kernel writes it.
 _PART = np.dtype([("hi", "<f4"), ("lo", "<f4"), ("exponent", "<i4"), ("unused", "<i4")])
-# Every exponent in the product kernel is an i32.  The host refuses an input
-# whose exponents could reach this magnitude.
-_EXPONENT_LIMIT = 2 ** 30
+# The largest magnitude of one node's frexp exponent: a positive f32 is at
+# least 2^-149, whose exponent is -148, and a largest element is below 2.
+_NODE_EXPONENT = -math.frexp(float(np.finfo(np.float32).smallest_subnormal))[1]
+# The largest magnitude of the exponent that the floor of the scaled site
+# likelihood adds.
+_FLOOR_EXPONENT = -math.frexp(_SITE_L_FLOOR)[1]
 # The variant that choose_arithmetic adopted in this process.
 _CHOSEN: dict = {}
 
@@ -78,14 +84,23 @@ def site_values(tree, alignment, model, *, p_matrices=None, chunk_patterns=None)
     ------
     ValueError
         If the model does not fit the alignment, a tree leaf is not in the
-        alignment, or the transition matrices or the partials of one pattern
-        do not fit the storage limit of the device.
+        alignment, the transition matrices or the partials of one pattern
+        do not fit the storage limit of the device, or the tree is large
+        enough that an exponent could exceed what an f32 holds exactly.
     """
     rows = _leaf_rows(tree, alignment, model)
     P = transition_matrices(tree, model) if p_matrices is None else p_matrices
     codes = alignment.patterns[rows].astype(np.uint32)
     n_patterns = codes.shape[1]
     inner = tree.n_nodes - 1 - tree.n_leaves
+    # Each node adds at most _NODE_EXPONENT in magnitude, and the floor of the
+    # product input at most _FLOOR_EXPONENT.
+    reach = _NODE_EXPONENT * (inner + 1) + _FLOOR_EXPONENT
+    if reach >= WGSL_EXPONENT_TRANSFER_LIMIT:
+        raise ValueError(
+            f"an exponent of a {tree.n_leaves}-taxon tree could reach {reach}, "
+            f"past {WGSL_EXPONENT_TRANSFER_LIMIT}, below which an f32 holds every "
+            f"integer exactly.")
     per_pattern = max(inner, 1) * model.n_states * 4
     limit = storage_limit()
     pmat = np.ascontiguousarray(P, dtype=np.float32).ravel()
@@ -100,7 +115,7 @@ def site_values(tree, alignment, model, *, p_matrices=None, chunk_patterns=None)
             f"the partials of one pattern of a {tree.n_leaves}-taxon tree need "
             f"{per_pattern} bytes, more than the storage limit of {limit} bytes "
             f"of the device.")
-    chunk = min(fit, _MAX_WORKGROUPS * WGSL_WORKGROUP_SIZE,
+    chunk = min(fit, workgroup_limit() * WGSL_WORKGROUP_SIZE,
                 chunk_patterns if chunk_patterns else n_patterns)
     code = _source(tree, model)
     order = _order(tree)
@@ -127,6 +142,11 @@ def pattern_log_likelihoods(tree, alignment, model, *, p_matrices=None) -> np.nd
     give different finite values, because their scales differ.
 
     Returns float64 ``(n_patterns,)``.
+
+    Raises
+    ------
+    ValueError
+        For the reasons of :func:`site_values`.
     """
     values = site_values(tree, alignment, model, p_matrices=p_matrices)
     scaled = np.maximum(values[:, 0].astype(np.float64), _SITE_L_FLOOR)
@@ -181,23 +201,34 @@ def run_product(source: str, sites: np.ndarray, weights: np.ndarray,
     Raises
     ------
     ValueError
-        If an exponent in the kernel could reach the range of an i32.
+        If a pattern's weight times its exponent, or the sum of these over
+        one workgroup, could pass ``WGSL_PRODUCT_EXPONENT_LIMIT``, inside the
+        range of the kernel's i32 exponents.
     """
     n = len(sites)
     w = np.ascontiguousarray(weights, dtype=np.uint32)
+    limit = WGSL_PRODUCT_EXPONENT_LIMIT
     reach = (np.abs(sites[:, 1].astype(np.float64)) + 1.0) * 2.0 * np.maximum(w, 1)
+    worst = int(np.argmax(reach))
+    if reach[worst] >= limit:
+        raise ValueError(
+            f"a pattern of weight {int(w[worst])} times its exponent "
+            f"{int(sites[worst, 1])} could take an exponent of the product past "
+            f"{limit}, the limit inside the kernel's 32-bit integer range.")
     groups = -(-n // WGSL_WORKGROUP_SIZE)
     per_group = np.add.reduceat(reach, np.arange(0, n, WGSL_WORKGROUP_SIZE))
-    if max(reach.max(), per_group.max()) >= _EXPONENT_LIMIT:
+    if per_group.max() >= limit:
         raise ValueError(
-            f"an exponent of the product could reach {_EXPONENT_LIMIT}, past the "
-            f"range that the kernel holds.  Split the patterns.")
+            f"the weights times the exponents of one workgroup of "
+            f"{WGSL_WORKGROUP_SIZE} patterns could take an exponent of the product "
+            f"past {limit}, the limit inside the kernel's 32-bit integer range.")
     sites = np.ascontiguousarray(sites, dtype=np.float32)
     pieces = []
-    # One dispatch holds at most _MAX_WORKGROUPS groups.  Each slice starts on
-    # a group boundary, so the groups, and the bound, do not change.
-    for first in range(0, groups, _MAX_WORKGROUPS):
-        count = min(_MAX_WORKGROUPS, groups - first)
+    # One dispatch holds at most workgroup_limit() groups.  Each slice starts
+    # on a group boundary, so the groups, and the bound, do not change.
+    most = workgroup_limit()
+    for first in range(0, groups, most):
+        count = min(most, groups - first)
         lo, hi = first * WGSL_WORKGROUP_SIZE, min(n, (first + count) * WGSL_WORKGROUP_SIZE)
         raw = run_kernel(source, [sites[lo:hi], w[lo:hi],
                                   np.array([hi - lo], dtype=np.uint32)],
@@ -217,13 +248,22 @@ def weighted_log_product(sites: np.ndarray, weights: np.ndarray, arithmetic: Ari
                        normalized_sites(sites), weights, arithmetic)
 
 
-def _self_test_input():
-    rng = np.random.default_rng(0)
-    n = 1000
+def _random_sites(n, seed):
+    """Random normalized site values ``(m, E)`` and weights, for the self-test.
+
+    The weights mix zero, small values and values in the thousands, so the
+    test covers patterns that drop out and the long powering chains of
+    frequent patterns.
+    """
+    rng = np.random.default_rng(seed)
     m = (0.5 + 0.5 * rng.random(n)).astype(np.float32)
     exponent = rng.integers(-60, 1, n).astype(np.float32)
     weights = rng.choice([0, 1, 2, 3, 17, 250, 4999], n).astype(np.uint32)
     return np.stack([m, exponent], axis=1), weights
+
+
+def _self_test_input():
+    return _random_sites(1000, seed=0)
 
 
 def self_test(arithmetic: Arithmetic, run=None) -> str | None:
@@ -303,6 +343,16 @@ def log_likelihood(tree, alignment, model, *, arithmetic: Arithmetic | None = No
     kernel multiplies the values, raised to the pattern weights, in
     float-float.  The host takes one float64 log per workgroup.  When
     ``arithmetic`` is None, :func:`choose_arithmetic` chooses the variant.
+
+    Raises
+    ------
+    ValueError
+        For the reasons of :func:`site_values`, or if a pattern weight times
+        its exponent could pass the exponent range of the product kernel
+        (:func:`run_product`).
+    RuntimeError
+        If ``arithmetic`` is None and no variant passes its self-test on the
+        device (:func:`choose_arithmetic`).
     """
     arithmetic = arithmetic or choose_arithmetic()
     sites = site_values(tree, alignment, model, p_matrices=p_matrices)
