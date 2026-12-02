@@ -35,8 +35,14 @@ def peaks(ij: np.ndarray, logl: np.ndarray, n_peaks: int) -> np.ndarray:
 
     The search fills a dense grid over the bounding box of the niches.  Each
     niche is then compared with its 8 neighbors in one array operation per
-    neighbor.  A box larger than ``LANDSCAPE_PEAK_GRID_CELLS`` cells, or a NaN
-    value, goes to :func:`_peaks_exact`, which gives the same result.
+    neighbor.  A box larger than ``LANDSCAPE_PEAK_GRID_CELLS`` cells goes to
+    :func:`_peaks_exact`, which gives the same result.
+
+    Raises
+    ------
+    ValueError
+        If a log-likelihood is NaN.  A NaN has no order, so the peaks and
+        their ranking would depend on the order of the input.
     """
     n = min(len(ij), len(logl))
     if n == 0:
@@ -44,7 +50,10 @@ def peaks(ij: np.ndarray, logl: np.ndarray, n_peaks: int) -> np.ndarray:
     ij = np.asarray(ij)[:n].astype(np.int64).reshape(n, 2)
     value = np.asarray(logl)[:n].astype(np.float64)
     if np.isnan(value).any():
-        return _peaks_exact(ij, value, n_peaks)
+        first = int(np.flatnonzero(np.isnan(value))[0])
+        raise ValueError(
+            f"the log-likelihood of niche ({ij[first, 0]}, {ij[first, 1]}) is NaN, "
+            f"which has no order, so the peaks of the archive are not defined.")
     # The span is found with Python integers, so it cannot overflow.
     i_lo, j_lo = int(ij[:, 0].min()), int(ij[:, 1].min())
     n_i = int(ij[:, 0].max()) - i_lo + 1

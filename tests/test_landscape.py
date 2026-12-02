@@ -54,29 +54,36 @@ def test_an_empty_archive_gives_nan_except_the_floor():
     assert np.isnan(row[1]) and np.isnan(row[4:]).all()
 
 
-# ---- the peak search against a reference loop -------------------------------
-
-_NEIGHBORS = [(di, dj) for di in (-1, 0, 1) for dj in (-1, 0, 1)
-              if (di, dj) != (0, 0)]
-
+# ---- the peak search against an independent reference -----------------------
 
 def _peaks_reference(ij, logl, n_peaks):
-    """The peak search as a loop over a dict, the rule ``peaks`` must keep."""
+    """The rule of ``peaks``, stated a second way, by brute force over all pairs.
+
+    Each niche gets the key ``(logL, -i, -j)``, so a higher key is a higher
+    value, and of equal values the lower ``(i, j)``.  A niche is a peak when
+    its key is the largest among itself and every niche at Chebyshev distance
+    one.  The peaks are listed by descending key.  This shares no code and no
+    data structure with ``landscape.peaks`` or its fallback, so it can find a
+    fault in either.  Finite values only.
+    """
+    latest = {}
+    for index, (i, j) in enumerate(np.asarray(ij).reshape(-1, 2).tolist()):
+        latest[(int(i), int(j))] = index        # the last occurrence counts
+    where = np.array(list(latest), dtype=np.int64).reshape(-1, 2)
+    v = np.asarray(logl, dtype=np.float64)[list(latest.values())]
+    a, b = -where[:, 0], -where[:, 1]
+    # Every pair at once: row k is the niche, column m a candidate neighbor.
+    near = np.maximum(np.abs(a[:, None] - a[None, :]),
+                      np.abs(b[:, None] - b[None, :])) <= 1
+    greater = ((v[None, :] > v[:, None])
+               | ((v[None, :] == v[:, None]) & (a[None, :] > a[:, None]))
+               | ((v[None, :] == v[:, None]) & (a[None, :] == a[:, None])
+                  & (b[None, :] > b[:, None])))
+    top = ~(near & greater).any(axis=1)
+    tops = sorted(zip(v[top].tolist(), a[top].tolist(), b[top].tolist()), reverse=True)
     out = np.full((n_peaks, 3), np.nan)
-    at = {(int(i), int(j)): float(v) for (i, j), v in zip(ij, logl)}
-    found = []
-    for (i, j), v in at.items():
-        top = True
-        for di, dj in _NEIGHBORS:
-            w = at.get((i + di, j + dj))
-            if w is not None and (w > v or (w == v and (i + di, j + dj) < (i, j))):
-                top = False
-                break
-        if top:
-            found.append((v, i, j))
-    found.sort(key=lambda t: (-t[0], t[1], t[2]))
-    for row, (v, i, j) in enumerate(found[:n_peaks]):
-        out[row] = (i, j, v)
+    for row, (value, neg_i, neg_j) in enumerate(tops[:n_peaks]):
+        out[row] = (-neg_i, -neg_j, value)
     return out
 
 
@@ -153,10 +160,19 @@ def test_peaks_of_a_repeated_niche_keeps_its_last_value():
     assert _same(peaks(ij, logl, 4), _peaks_reference(ij, logl, 4))
 
 
-def test_peaks_with_a_nan_value_equals_the_reference():
+def test_a_nan_value_is_refused():
+    # A NaN has no order, so it would make the ranking depend on the order of
+    # the input.  An elite with a NaN log-likelihood is a fault upstream.
     ij = np.array([[0, 0], [0, 1], [1, 1], [5, 5]])
     logl = np.array([-1.0, np.nan, -2.0, -3.0])
-    assert _same(peaks(ij, logl, 4), _peaks_reference(ij, logl, 4))
+    with pytest.raises(ValueError, match=r"niche \(0, 1\)"):
+        peaks(ij, logl, 4)
+
+
+def test_a_landscape_row_with_a_nan_value_is_refused():
+    ij = np.array([[0, 0], [0, 1]])
+    with pytest.raises(ValueError, match="NaN"):
+        landscape_row(ij, np.array([-1.0, np.nan]), -10.0)
 
 
 def test_peaks_of_a_sparse_archive_with_a_large_bounding_box():
