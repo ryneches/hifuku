@@ -55,6 +55,13 @@ analysis = [
     "pandas",
     "scikit-learn",
 ]
+# The WGSL engine runs its kernels through wgpu-py, on Metal, Vulkan or
+# Direct3D 12.  It serves GPUs without CUDA, and the tests that compare its
+# results with the CPU and CUDA engines.  The floor is the release the WGSL
+# kernels were tested with; the wgpu-py API changes between releases.
+wgsl = [
+    "wgpu>=0.33",
+]
 dev = [
     "pytest",
     "pytest-cov",
