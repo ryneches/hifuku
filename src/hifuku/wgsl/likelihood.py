@@ -29,6 +29,7 @@ from hifuku.precision import weighted_product_log_error
 from hifuku.pruning import _leaf_rows
 from hifuku.wgsl.arithmetic import ARITHMETICS, Arithmetic, wgsl_source
 from hifuku.wgsl.device import rounds_to_nearest, run_kernel, storage_limit, workgroup_limit
+from hifuku.wgsl.library import wgsl_f32
 
 #: The precision of each quantity this engine returns, as an engine records it.
 PRECISION: dict = {"logL": "float32"}
@@ -156,17 +157,9 @@ def pattern_log_likelihoods(tree, alignment, model, *, p_matrices=None) -> np.nd
 def product_kernel_source(library: str) -> str:
     """Return the WGSL source of the product kernel after a float-float library."""
     header = (f"const WORKGROUP: u32 = {WGSL_WORKGROUP_SIZE}u;\n"
-              f"const FF_LOW_PART_MIN: f32 = {_wgsl_float(FF_LOW_PART_MIN)};\n")
+              f"const FF_LOW_PART_MIN: f32 = {wgsl_f32(FF_LOW_PART_MIN)};\n")
     return (library + "\n" + header
             + (files("hifuku.wgsl") / "product.wgsl").read_text(encoding="utf-8"))
-
-
-def _wgsl_float(value: float) -> str:
-    """A WGSL hexadecimal f32 literal for a power of two."""
-    mantissa, exponent = math.frexp(value)
-    if mantissa != 0.5:
-        raise ValueError(f"{value!r} is not a power of two")
-    return f"0x1p{exponent - 1}f"
 
 
 def normalized_sites(values: np.ndarray) -> np.ndarray:

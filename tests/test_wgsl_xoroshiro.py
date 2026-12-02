@@ -49,6 +49,28 @@ def test_numpy_integer_seeds_are_accepted_as_numba_accepts_them():
                               initial_states(2, -1))
 
 
+def test_the_python_reference_seeds_as_numba_does():
+    # initial_states uses Numba's CPU seeding when it can; the reference is the
+    # pure-Python form, for a host where Numba's CUDA module does not import.
+    from hifuku.wgsl.xoroshiro import initial_states_reference
+    for n, seed in ((1, 0), (7, 3), (3, -5), (2, 2**63 - 1)):
+        assert np.array_equal(initial_states_reference(n, seed), _numba_states(n, seed))
+
+
+def test_seeds_beyond_numbas_range_wrap_as_the_reference_does():
+    from hifuku.wgsl.xoroshiro import initial_states, initial_states_reference
+    for seed in (2**63 + 5, 2**64 - 1, -(2**63)):
+        assert np.array_equal(initial_states(4, seed), initial_states_reference(4, seed))
+
+
+def test_the_library_draws_with_the_engines_scale():
+    from hifuku.constants import _UNIT_FLOAT32_SCALE
+    from hifuku.wgsl.library import library, wgsl_f32
+    assert f"const UNIT_FLOAT32_SCALE: f32 = {wgsl_f32(_UNIT_FLOAT32_SCALE)};" in library("xoroshiro")
+    assert "0x1p-24f" not in (library("xoroshiro").split("const UNIT_FLOAT32_SCALE")[1]
+                              .split(";", 1)[1])
+
+
 def test_the_host_stream_equals_numbas():
     random = pytest.importorskip("numba.cuda.random")
     from hifuku.wgsl.xoroshiro import initial_states, next_word

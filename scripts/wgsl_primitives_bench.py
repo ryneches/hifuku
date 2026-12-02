@@ -21,11 +21,16 @@ Usage
 
 Reading the result
 ------------------
-``compile_ms`` is the first call, which builds the pipeline.  ``run_ms`` is
-the shortest of ``--repeats`` later calls, from the submission of the
-dispatch to the end of the read of the output, so a preemption of the host
-does not lengthen it.  ``rate`` is draws, keys or searches per second.  A time
-taken on one adapter does not compare with one taken on another.
+``compile_ms`` is the first call, which builds the pipeline.  ``run_ms`` runs
+from the submission of the dispatch to the end of the read of the output, and
+is the shortest of ``--repeats`` later calls, which a preemption of the host
+does not lengthen.  ``rate`` is draws, keys or searches per second.
+
+``cuda_ms`` is the launch and a synchronize, with no copy back to the host, so
+it leaves out the submission and the read that ``run_ms`` holds.  Those cost
+about 0.3 ms on an NVIDIA GB10, so the two columns compare only where the work
+is much larger than that.  A time taken on one adapter does not compare with
+one taken on another.
 """
 from __future__ import annotations
 

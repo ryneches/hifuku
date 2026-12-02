@@ -18,8 +18,10 @@ fn xoroshiro_next(state: ptr<function, Xoroshiro>) -> vec2<u32> {
     return result;
 }
 
-// The top 24 bits times 2^-24: a float32 uniform in [0, 1), as the CUDA
-// engine draws it.  Both steps are exact.
+// The top 24 bits times UNIT_FLOAT32_SCALE (2^-24): a float32 uniform in
+// [0, 1), as the CUDA engine draws it.  Both steps are exact.
+// hifuku.wgsl.library puts the constant before this file, from
+// hifuku.constants._UNIT_FLOAT32_SCALE.
 fn uniform_f32(state: ptr<function, Xoroshiro>) -> f32 {
-    return f32(u64_shr(xoroshiro_next(state), 40u).x) * 0x1p-24f;
+    return f32(u64_shr(xoroshiro_next(state), 40u).x) * UNIT_FLOAT32_SCALE;
 }

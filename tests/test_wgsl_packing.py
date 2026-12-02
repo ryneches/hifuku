@@ -25,6 +25,21 @@ def test_pack_and_unpack_are_inverse():
     assert all(slot.offset % 4 == 0 for slot in packed.layout.values())
 
 
+def test_a_zero_dimensional_array_keeps_its_shape():
+    from hifuku.wgsl.packing import pack, unpack
+    scalar = np.array(3.5, dtype=np.float32)
+    back = unpack(pack({"scalar": scalar}), "scalar")
+    assert back.shape == () and back == scalar
+
+
+def test_names_must_be_distinct_wgsl_identifiers():
+    from hifuku.wgsl.packing import pack
+    with pytest.raises(ValueError, match="identifier"):
+        pack({"a-b": np.zeros(1, np.float32)})
+    with pytest.raises(ValueError, match="same constant"):
+        pack({"keys": np.zeros(1, np.uint32), "KEYS": np.zeros(1, np.uint32)})
+
+
 def test_a_dtype_outside_the_four_is_refused():
     from hifuku.wgsl.packing import pack
     with pytest.raises(ValueError, match="float64"):

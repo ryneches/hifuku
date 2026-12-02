@@ -71,6 +71,8 @@ The tolerances between the engines come from `pruning_log_error` and
 
 ::: hifuku.wgsl.device.clear_pipeline_cache
 
+::: hifuku.wgsl.device.cached_pipeline_count
+
 ## Survey primitives
 
 The survey engine keys splits by 64-bit values and draws from a generator
@@ -97,6 +99,8 @@ the time of each call in a `KernelRecord`.
 
 ::: hifuku.wgsl.library.library
 
+::: hifuku.wgsl.library.wgsl_f32
+
 ::: hifuku.wgsl.packing.pack
 
 ::: hifuku.wgsl.packing.unpack
@@ -104,6 +108,8 @@ the time of each call in a `KernelRecord`.
 ::: hifuku.wgsl.packing.wgsl_offsets
 
 ::: hifuku.wgsl.xoroshiro.initial_states
+
+::: hifuku.wgsl.xoroshiro.initial_states_reference
 
 ::: hifuku.wgsl.xoroshiro.next_word
 

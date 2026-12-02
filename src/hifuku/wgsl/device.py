@@ -12,18 +12,21 @@ functions, so that ``import hifuku.wgsl.device`` works without it.
 from __future__ import annotations
 
 import time
+from collections import OrderedDict
 from collections.abc import Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 
 import numpy as np
 
-from hifuku.constants import WGSL_RUNTIME_GROUP
+from hifuku.constants import WGSL_PIPELINE_CACHE_SIZE, WGSL_RUNTIME_GROUP
 from hifuku.wgsl.arithmetic import Arithmetic, wgsl_source
 
 _DEVICE = None
-# The compiled pipeline of each kernel source, for the current device.
-_PIPELINES: dict = {}
+# The compiled pipeline of each (device, kernel source), least recently used
+# first.  A pipeline belongs to the device that compiled it, so the device is
+# part of the key.
+_PIPELINES: OrderedDict = OrderedDict()
 # The records that profiling() collects, or None outside it.
 _RECORDS: list | None = None
 
@@ -47,18 +50,30 @@ class KernelRecord:
 
 @contextmanager
 def profiling():
-    """Collect one :class:`KernelRecord` for each ``run_kernel`` call inside."""
+    """Collect one :class:`KernelRecord` for each ``run_kernel`` call inside.
+
+    A ``profiling`` inside another one collects its own records, and passes
+    them to the outer one when it ends.
+    """
     global _RECORDS
     outer, _RECORDS = _RECORDS, []
+    inner = _RECORDS
     try:
-        yield _RECORDS
+        yield inner
     finally:
         _RECORDS = outer
+        if outer is not None:
+            outer.extend(inner)
 
 
 def clear_pipeline_cache() -> None:
     """Forget every compiled pipeline."""
     _PIPELINES.clear()
+
+
+def cached_pipeline_count() -> int:
+    """Return how many compiled pipelines the cache holds."""
+    return len(_PIPELINES)
 
 
 def _wgpu():
@@ -159,15 +174,21 @@ def run_kernel(code: str, inputs: Sequence[np.ndarray], out_nbytes: int,
     device = default_device()
     storage = wgpu.BufferUsage.STORAGE
     start = time.perf_counter()
-    pipeline = _PIPELINES.get(code)
+    key = (id(device), code)
+    pipeline = _PIPELINES.get(key)
     compiled = pipeline is None
     if compiled:
         pipeline = device.create_compute_pipeline(
             layout="auto",
             compute={"module": device.create_shader_module(code=code), "entry_point": "main"})
-        _PIPELINES[code] = pipeline
+        _PIPELINES[key] = (device, pipeline)
+        while len(_PIPELINES) > WGSL_PIPELINE_CACHE_SIZE:
+            _PIPELINES.popitem(last=False)
+    else:
+        _PIPELINES.move_to_end(key)
+        pipeline = pipeline[1]
     compiled_at = time.perf_counter()
-    buffers =[device.create_buffer_with_data(data=np.ascontiguousarray(a), usage=storage)
+    buffers = [device.create_buffer_with_data(data=np.ascontiguousarray(a), usage=storage)
                for a in inputs]
     output = device.create_buffer(size=out_nbytes, usage=storage | wgpu.BufferUsage.COPY_SRC)
     buffers.append(output)

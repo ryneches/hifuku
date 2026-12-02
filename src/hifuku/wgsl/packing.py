@@ -10,9 +10,12 @@ data[IN_KEYS + 2u * i + 1u])`` for a 64-bit key, low word first.
 """
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 
 import numpy as np
+
+_IDENTIFIER = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\Z")
 
 # The 32-bit words of one element of each type a packed buffer holds.
 _WORDS = {np.dtype(np.float32): 1, np.dtype(np.int32): 1,
@@ -42,21 +45,33 @@ def pack(arrays: dict) -> Packed:
     """Lay ``arrays`` one after another in one buffer of 32-bit words.
 
     Each array starts on a multiple of 4 words.  A uint64 element takes two
-    words, the low word first.
+    words, the low word first.  A name becomes part of a WGSL constant, so it
+    must be an identifier, and two names may not differ only in case.
 
     Raises
     ------
     ValueError
-        If an array's type is not float32, int32, uint32 or uint64.
+        If an array's type is not float32, int32, uint32 or uint64, if a name
+        is not an identifier, or if two names give the same constant.
     """
+    seen = {}
+    for name in arrays:
+        if not _IDENTIFIER.match(name):
+            raise ValueError(f"array name {name!r} is not an identifier, so it cannot "
+                             f"name a WGSL constant.")
+        if name.upper() in seen:
+            raise ValueError(f"array names {seen[name.upper()]!r} and {name!r} give the "
+                             f"same constant.")
+        seen[name.upper()] = name
     layout, parts, offset = {}, [], 0
     for name, array in arrays.items():
+        shape = np.shape(array)            # np.ascontiguousarray makes 0-d 1-d
         array = np.ascontiguousarray(array)
         if array.dtype not in _WORDS:
             raise ValueError(f"array {name!r} is {array.dtype}; a packed buffer holds "
                              f"float32, int32, uint32 and uint64.")
         words = array.view(np.uint32).ravel() if array.size else np.zeros(0, np.uint32)
-        layout[name] = Slot(offset, array.dtype, array.shape)
+        layout[name] = Slot(offset, array.dtype, shape)
         padded = -(-words.size // _ALIGN) * _ALIGN
         parts.append(np.concatenate([words, np.zeros(padded - words.size, np.uint32)]))
         offset += padded

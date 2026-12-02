@@ -61,8 +61,25 @@ def initial_states(n: int, seed: int) -> np.ndarray:
     """Return the states of ``n`` walkers, as Numba seeds them, uint64 ``(n, 2)``.
 
     Column 0 is ``s0`` and column 1 is ``s1``, the layout in which the CUDA
-    engine saves its states in a checkpoint.
+    engine saves its states in a checkpoint.  The seed wraps to 64 bits.
+
+    Numba's own CPU seeding does the work when its CUDA module imports, which
+    needs no GPU.  Otherwise :func:`initial_states_reference` does, in Python
+    integers, several hundred times more slowly.
     """
+    word = operator.index(seed) & _MASK
+    try:
+        from numba.cuda.random import init_xoroshiro128p_states_cpu, xoroshiro128p_dtype
+    except Exception:
+        return initial_states_reference(n, word)
+    states = np.empty(n, dtype=xoroshiro128p_dtype)
+    # Numba takes the seed as a signed 64-bit integer and converts it back.
+    init_xoroshiro128p_states_cpu(states, word - (1 << 64) if word >> 63 else word, 0)
+    return np.stack([states["s0"], states["s1"]], axis=1)
+
+
+def initial_states_reference(n: int, seed: int) -> np.ndarray:
+    """The states of :func:`initial_states`, computed in Python integers."""
     out = np.empty((n, 2), dtype=np.uint64)
     # A NumPy integer seed becomes a Python int first, so that the wrap to 64
     # bits neither overflows a fixed-width type nor warns.
