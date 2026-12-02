@@ -24,6 +24,21 @@ describe only what is current.
 - The test suite runs the WGSL arithmetic on the machine's adapter and checks
   exactness and the published error bounds. CI runs it on Mesa's software
   Vulkan driver.
+- `hifuku.wgsl.likelihood` computes log-likelihoods on a WebGPU device. The
+  pruning kernel gives the log-likelihood of each site pattern. It keeps the
+  partials in float32 and rescales them by powers of two. The product kernel
+  gives the total. It raises each site likelihood to its pattern weight and
+  multiplies the results in float-float.
+- `choose_arithmetic` runs the product kernel in each float-float variant on
+  a fixed input. It keeps the fastest variant whose total is within the
+  derived error bound. `log_likelihood` uses that variant when the caller
+  names none.
+- `hifuku.precision.pruning_log_error` bounds the rounding error of a site
+  log-likelihood with float32 partials, for the CPU, CUDA and WGSL engines.
+  `weighted_product_log_error` bounds the error of the WGSL total. The tests
+  compare the three engines within these bounds.
+- `scripts/wgsl_likelihood_bench.py` times the CPU, CUDA and WGSL likelihood
+  engines on the same random trees.
 
 ## [0.26.0] - 2026-11-25
 

@@ -30,13 +30,17 @@ Rounding error analysis rests on one assumption about each basic operation
 
 $$\mathrm{fl}(x \mathbin{\mathrm{op}} y) = (x \mathbin{\mathrm{op}} y)(1 + \delta), \qquad |\delta| \le u, \qquad \mathrm{op} = +, -, \times, / \tag{2.4}$$
 
-The book assumes that (2.4) also holds for the square root. An equivalent form
-divides instead:
+The book assumes that (2.4) also holds for the square root. A modified form,
+which the book says can also be used, divides instead (p. 40):
 
 $$\mathrm{fl}(x \mathbin{\mathrm{op}} y) = \frac{x \mathbin{\mathrm{op}} y}{1 + \delta}, \qquad |\delta| \le u. \tag{2.5}$$
 
-IEEE arithmetic with round to nearest satisfies both (p. 41). Every analysis in
-the book is done under (2.4), sometimes with (2.5).
+The two forms have different \( \delta \) for the same operation. IEEE
+arithmetic in its default mode, round to nearest, satisfies (2.4) (p. 41). The
+form (2.5) rests on Theorem 2.3 (p. 39), which states \( \mathrm{fl}(x) = x/(1 +
+\delta) \), \( |\delta| \le u \), for every real \( x \) in the range of the
+floating-point numbers. Every analysis in the book is done under (2.4),
+sometimes with (2.5).
 
 ## Accumulated rounding: the γ notation (§3.1, §3.4)
 

@@ -84,14 +84,25 @@ def adapter_summary() -> str:
     return f"{info['device']} ({info['backend_type']}, {info['adapter_type']})"
 
 
+def storage_limit() -> int:
+    """Return the largest storage buffer, in bytes, that one binding can hold."""
+    return int(default_device().limits["max-storage-buffer-binding-size"])
+
+
 def run_kernel(code: str, inputs: Sequence[np.ndarray], out_nbytes: int,
-               workgroups: int, arithmetic: Arithmetic) -> bytes:
+               workgroups: int, arithmetic: Arithmetic | None = None,
+               scratch: Sequence[int] = ()) -> bytes:
     """Run the entry point ``main`` of ``code`` once, and return its output.
 
     Group 0 holds the inputs at bindings 0 to ``len(inputs) - 1``, as read-only
     storage, and the output at binding ``len(inputs)``, as read-write storage of
-    ``out_nbytes`` bytes.  Group :data:`~hifuku.constants.WGSL_RUNTIME_GROUP`,
-    binding 0, holds the runtime zero when ``arithmetic.needs_runtime``.
+    ``out_nbytes`` bytes.  Each entry of ``scratch`` adds a read-write buffer of
+    that many bytes, filled with zeros, at the bindings after the output.  The
+    host does not read the scratch buffers.
+
+    Group :data:`~hifuku.constants.WGSL_RUNTIME_GROUP`, binding 0, holds the
+    runtime zero when ``arithmetic.needs_runtime``.  When ``arithmetic`` is
+    None, the code holds no float-float library and no runtime group is bound.
     """
     wgpu = _wgpu()
     device = default_device()
@@ -103,6 +114,7 @@ def run_kernel(code: str, inputs: Sequence[np.ndarray], out_nbytes: int,
                for a in inputs]
     output = device.create_buffer(size=out_nbytes, usage=storage | wgpu.BufferUsage.COPY_SRC)
     buffers.append(output)
+    buffers.extend(device.create_buffer(size=nbytes, usage=storage) for nbytes in scratch)
 
     def bind(group, members):
         return device.create_bind_group(
@@ -111,7 +123,7 @@ def run_kernel(code: str, inputs: Sequence[np.ndarray], out_nbytes: int,
                      for i, b in enumerate(members)])
 
     groups = [(0, bind(0, buffers))]
-    if arithmetic.needs_runtime:
+    if arithmetic is not None and arithmetic.needs_runtime:
         zero = device.create_buffer_with_data(data=np.zeros(1, np.uint32), usage=storage)
         groups.append((WGSL_RUNTIME_GROUP, bind(WGSL_RUNTIME_GROUP, [zero])))
     encoder = device.create_command_encoder()

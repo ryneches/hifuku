@@ -17,6 +17,8 @@ import math
 import numpy as np
 
 from hifuku.constants import (
+    FF_LOW_PART_MIN,
+    FF_MUL_RELATIVE_ERROR,
     FLOAT_TYPES,
     UNIT_ROUNDOFF,
     _COMPENSATED_SUM_LIMIT,
@@ -138,6 +140,83 @@ def _gamma(k, unit):
             f"a sum of {k} terms at unit roundoff {unit} has no rounding "
             f"bound of this form, because k u reaches 1.")
     return k * unit / (1.0 - k * unit)
+
+
+def pruning_log_error(n_leaves: int, n_states: int, kind: str, magnitude: float) -> float:
+    """Return a bound on the error of one engine's site log-likelihood.
+
+    The bound is on the distance between the computed value and the exact
+    value for the same float32 transition matrices and tip partials and the
+    model's float64 state frequencies.  The partial likelihoods are at
+    precision ``kind``.  Every term of the pruning recursion is nonnegative,
+    so the relative error of the site likelihood is at most ``gamma_K``, with
+    ``K = N (2S + 3) + S + 1`` for ``N = n_leaves - 1`` internal nodes and
+    ``S = n_states`` states.  The count covers the rescaling of each of
+    Hifuku's engines: a power of two (WGSL), a division (CPU) or a reciprocal
+    and a product (CUDA), and frequencies held in float32.  The logs and the
+    log-scale sums are float64.  ``magnitude`` is a bound on the absolute
+    value of the computed site log-likelihood.
+
+    The bound assumes rounding to nearest, no subnormal partial element, and
+    a host log within one unit in the last place.
+
+    Derived in
+    docs/theory/algebra/higham2002accuracy-felsenstein1981-pruning-rounding.py.
+    Ref: higham2002accuracy (Lemmas 3.1 and 3.3).
+
+    Raises
+    ------
+    ValueError
+        If ``K u`` reaches 1, where the bound has no meaning.
+    """
+    internal = n_leaves - 1
+    count = internal * (2 * n_states + 3) + n_states + 1
+    g = _gamma(count, UNIT_ROUNDOFF[kind])
+    if g >= 1.0:
+        raise ValueError(
+            f"a pruning of {n_leaves} taxa and {n_states} states has no rounding "
+            f"bound at {kind}, because k u reaches 1.")
+    # The float64 terms of an engine have absolute values that sum to at most
+    # 3 |l| + 2 N log 2 + 1: the WGSL exponent term can be positive.
+    spread = 3.0 * magnitude + 2.0 * internal * math.log(2.0) + 1.0
+    return -math.log1p(-g) + _gamma(internal + 2, UNIT_ROUNDOFF["float64"]) * spread
+
+
+def weighted_product_log_error(weights, magnitudes, workgroup: int) -> float:
+    """Return a bound on the error of the WGSL product total.
+
+    The bound is on the distance between the device total and the host's
+    float64 sum of ``w_p l_p`` for the same site values, where
+    ``magnitudes[p] = |l_p|``.  The WGSL product kernel raises each
+    normalized site value to its weight and multiplies the powers of one
+    workgroup in float-float.  The product of a group carries at most
+    ``sum w_p + workgroup - 1`` factors of the error of one product.  The
+    host part counts every rounding of the two recursive float64 sums that
+    :func:`hifuku.wgsl.likelihood.host_log_product` and
+    :func:`hifuku.wgsl.likelihood.run_product` perform.
+
+    Derived in
+    docs/theory/algebra/joldes2017tight-higham2002accuracy-weighted-product.py.
+    Ref: muller2022formalization (Theorems 2.7 and 2.8);
+    higham2002accuracy (Lemma 3.1; eq. (3.5)).
+    """
+    weights = np.asarray(weights, dtype=np.float64)
+    magnitudes = np.asarray(magnitudes, dtype=np.float64)
+    per_product = math.expm1(math.log1p(FF_MUL_RELATIVE_ERROR)
+                             + math.log1p(2.0 * FF_LOW_PART_MIN))
+    groups = max(1, -(-len(weights) // workgroup))
+    device = 0.0
+    for g in range(groups):
+        count = float(weights[g * workgroup:(g + 1) * workgroup].sum()) + workgroup - 1
+        delta = math.expm1(count * math.log1p(per_product))
+        device += -math.log1p(-delta)
+    # Both host sums are recursive, with every rounding counted: the
+    # reference terms, and the group logs with the exponent term.
+    v = UNIT_ROUNDOFF["float64"]
+    weighted = float(np.dot(weights, magnitudes))
+    host = (_gamma(len(weights) + 3, v) * (weighted + 2.0 * math.log(2.0) * weights.sum())
+            + _gamma(groups + 3, v) * (weighted + 2.0 * groups))
+    return device + host
 
 
 def _anchor_reading(tree, anchor, w):

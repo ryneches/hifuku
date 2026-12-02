@@ -47,6 +47,11 @@ _COMPENSATED_SUM_LIMIT: float = 0.1
 # Group 0 belongs to each kernel's own buffers, so the library's binding cannot
 # collide with them.
 WGSL_RUNTIME_GROUP: int = 1
+# Invocations per workgroup in the WGSL likelihood kernels, one invocation per
+# site pattern.  64 is a multiple of the SIMD width of NVIDIA, Apple and AMD
+# GPUs (32 or 64 lanes) and is within the WebGPU default limit of 256.  The
+# product kernel's tree reduction needs a power of two.
+WGSL_WORKGROUP_SIZE: int = 64
 # The domains on which the WGSL TwoSum and TwoProduct are exact.  A WGSL
 # implementation may flush a subnormal operand, result or error to zero, so
 # each must be zero or normal.  TwoSum: each operand zero or at least
@@ -78,6 +83,17 @@ FF_ADD_RELATIVE_ERROR: float = (
 # docs/theory/algebra/joldes2017tight-ff-chain-bounds.py.
 FF_MUL_RELATIVE_ERROR: float = (
     11 * UNIT_ROUNDOFF["float32"] ** 2 / (2 * (1 + UNIT_ROUNDOFF["float32"]) ** 2))
+# The smallest low part that the WGSL product kernel keeps.  The kernel holds
+# each float-float value as a high part in [1/2, 1) and a low part, times a
+# power of two, and sets a low part below this to zero.  Every TwoSum operand
+# in a product is then a multiple of 2^e_min, whether or not the compiler
+# fuses the cross terms, so every TwoSum is exact on a device that flushes
+# subnormal values.  The relative change is below 2 FF_LOW_PART_MIN = 2^-78
+# for each product.  It shares a magnitude with FF_TWO_PROD_MIN and moves
+# independently.
+# Derived in docs/theory/algebra/joldes2017tight-higham2002accuracy-weighted-product.py.
+# Ref: joldes2017tight (p. 3).
+FF_LOW_PART_MIN: float = 2.0 ** -79
 
 # ---- Numerical floors ----
 # Each floor is the smallest input one operation accepts, not a tolerance on a
