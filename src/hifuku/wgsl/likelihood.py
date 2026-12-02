@@ -165,9 +165,13 @@ def normalized_sites(values: np.ndarray) -> np.ndarray:
 
 def host_log_product(sites: np.ndarray, weights: np.ndarray) -> float:
     """Return the host's float64 ``sum w_p log(m_p 2^E_p)`` on normalized sites."""
+    # A recursive sum in this order is what the error bound counts.
     norm = normalized_sites(sites)
-    return math.fsum(float(w) * (math.log(float(m)) + float(e) * math.log(2.0))
-                     for (m, e), w in zip(norm, weights))
+    log2 = math.log(2.0)
+    total = 0.0
+    for (m, e), w in zip(norm, weights):
+        total += float(w) * (math.log(float(m)) + float(e) * log2)
+    return total
 
 
 def run_product(source: str, sites: np.ndarray, weights: np.ndarray,
@@ -200,8 +204,11 @@ def run_product(source: str, sites: np.ndarray, weights: np.ndarray,
                          _PART.itemsize * count, count, arithmetic)
         pieces.append(np.frombuffer(raw, dtype=_PART))
     parts = np.concatenate(pieces)
-    logs = [math.log(float(p["hi"]) + float(p["lo"])) for p in parts]
-    return math.fsum(logs) + int(parts["exponent"].astype(np.int64).sum()) * math.log(2.0)
+    # A recursive sum in this order is what the error bound counts.
+    total = 0.0
+    for part in parts:
+        total += math.log(float(part["hi"]) + float(part["lo"]))
+    return total + int(parts["exponent"].astype(np.int64).sum()) * math.log(2.0)
 
 
 def weighted_log_product(sites: np.ndarray, weights: np.ndarray, arithmetic: Arithmetic) -> float:

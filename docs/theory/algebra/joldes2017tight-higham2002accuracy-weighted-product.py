@@ -19,9 +19,13 @@ With eps the relative error bound of ff_mul and eps' = (1 + eps)(1 + 2 L_min)
 
     delta_g = (1 + eps')^(K_g) - 1,    K_g = sum_(p in g) w_p + W - 1,
 
-and its log is off by at most -log(1 - delta_g).  The host's float64 sum of
-the reference terms and of the group logs adds at most
-2 gamma_(n + G + 3)(v) (sum_p w_p |l_p| + G) for n patterns in G groups.
+and its log is off by at most -log(1 - delta_g).  The host's float64
+recursive sums of the reference terms and of the group logs add at most
+
+    gamma_(n+3)(v) (sum_p w_p |l_p| + 2 log 2 sum_p w_p)
+    + gamma_(G+3)(v) (sum_p w_p |l_p| + 2G)
+
+for n patterns in G groups.
 
 The argument
 ------------
@@ -42,11 +46,12 @@ The argument
    the workgroup product carries K_g such factors.  The log step is that of
    docs/theory/algebra/higham2002accuracy-felsenstein1981-pruning-rounding.py,
    item 5.
-5. The host part follows higham2002accuracy (3.5) with the logs as terms;
-   the magnitudes |l_p| are properties of the data, free symbols here, and
-   not derived.  The host's log is a library function, not a basic
-   operation of model (2.4); the bound assumes it is within one unit in the
-   last place, two roundings of the model, which the count covers.
+5. The host part.  Both host sums are recursive summations, (3.2), and the
+   count is of every operation the host performs, including the rounding
+   of log 2 and of hi + lo.  The magnitudes |l_p| are properties of the
+   data, free symbols here, and not derived.  The host's log is a library
+   function, not a basic operation of model (2.4); the bound assumes it is
+   within one unit in the last place, two roundings of the model.
 
 No measured number enters.  eps and L_min are free symbols; their values come
 from muller2022formalization and from the choice L_min = 2^-79.
@@ -54,11 +59,16 @@ from muller2022formalization and from the choice L_min = 2^-79.
 Ref: joldes2017tight (Algorithm 10, DWTimesDW1; p. 3, the exactness
 condition); muller2022formalization (Theorems 2.7 and 2.8);
 knuth1997seminumerical (section 4.6.3, Algorithm A, p. 462);
-higham2002accuracy (Lemma 3.1; eq. (3.5)).
+higham2002accuracy (Lemma 3.1; eqs. (3.2) and (3.5)).
 Implemented in hifuku.constants.FF_LOW_PART_MIN,
 hifuku.precision.weighted_product_log_error and hifuku/wgsl/product.wgsl.
 """
 import sympy as sp
+
+
+def gamma(k, unit):
+    """gamma_k = k u / (1 - k u), higham2002accuracy Lemma 3.1."""
+    return k * unit / (1 - k * unit)
 
 # 1. Binary powering.  Bits b_0..b_7 of w.  The error of squaring j, which
 #    forms Z = x^(2^(j+1)), reaches the result once for each factor x^(2^i)
@@ -121,16 +131,34 @@ assert sp.simplify(sp.expand(first_order) - sp.expand((1 + eps) * (1 + 2 * L_min
 print("4. delta_g = ((1 + eps)(1 + 2 L_min))^K_g - 1, K_g = sum w_p + W - 1;",
       "log error <= -log(1 - delta_g)")
 
-# 5. The host part.  Each term takes at most five roundings of the model: a
-#    log within one unit in the last place (two), a product by E log 2, an
-#    addition, and the product by w.  The sum then adds one rounding per
-#    term at most (3.2).  So each term carries at most n + G + 3 factors for
-#    n >= 2 terms, and by (3.5) the error of each side is at most
-#    gamma_(n + G + 3)(v) times the sum of absolute values.
-n_terms = sp.symbols("n_terms", integer=True, positive=True)
-per_term = 5 + (n_terms - 1)
-assert sp.simplify((n_terms + 1 + 3) - per_term) >= 0
-print("5. per-term roundings, 5 + (n - 1), are at most n + G + 3 for G >= 1")
-v, n, G, A = sp.symbols("v n G A", positive=True)
-host = 2 * (n + G + 3) * v / (1 - (n + G + 3) * v) * (A + G)
-print("5. host part <=", host, "with A = sum_p w_p |l_p|, a free symbol")
+# 5. The host part.  Both host sums are recursive summations in float64,
+#    one term after another, as in (3.2), with c = fl(log 2) computed once
+#    (one rounding) and a log within one unit in the last place (two).
+#
+#    Reference: t_p = w_p (log m_p + E_p c).  The log part carries the log
+#    (2), the addition (1) and the product by w_p (1); the exponent part
+#    carries c (1), the product by E_p (1), the addition (1) and the product
+#    by w_p (1).  At most 4 per term, and at most n - 1 additions of the sum:
+#    gamma_(n+3)(v) times sum_p w_p (|log m_p| + |E_p| log 2).  With
+#    m_p in [1/2, 1), |log m_p| <= log 2 and |E_p log 2| <= |l_p| + log 2, so
+#    the magnitude is at most sum_p w_p |l_p| + 2 log 2 sum_p w_p.
+#
+#    Device side: sum_g log(fl(hi_g + lo_g)) + (sum_g e_g) c.  A group term
+#    carries the addition hi + lo (1), the log (2) and at most G - 1
+#    additions of the sum, then the final addition (1): G + 3.  The exponent
+#    sum is an exact integer; its term carries c (1), the product (1) and the
+#    final addition (1): 3 <= G + 3.  The group logs have |log(hi + lo)| <= 1
+#    (hi + lo lies near [1/2, 1)), and the exponent term is at most
+#    sum_p w_p |l_p| + G in magnitude, so this side is at most
+#    gamma_(G+3)(v) (sum_p w_p |l_p| + 2G).
+n_terms, G_terms = sp.symbols("n_terms G_terms", integer=True, positive=True)
+reference_count = 4 + (n_terms - 1)
+device_group_count = 1 + 2 + (G_terms - 1) + 1
+assert sp.expand(reference_count - (n_terms + 3)) == 0
+assert sp.expand(device_group_count - (G_terms + 3)) == 0
+print("5. host roundings: reference n + 3, device side G + 3")
+v, n, G, A, W_sum = sp.symbols("v n G A W_sum", positive=True)
+host = (gamma(n + 3, v) * (A + 2 * sp.log(2) * W_sum)
+        + gamma(G + 3, v) * (A + 2 * G))
+print("   host part <=", host, "with A = sum_p w_p |l_p| and W_sum = sum_p w_p,",
+      "properties of the data")

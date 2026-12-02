@@ -190,7 +190,10 @@ def weighted_product_log_error(weights, magnitudes, workgroup: int) -> float:
     ``magnitudes[p] = |l_p|``.  The WGSL product kernel raises each
     normalized site value to its weight and multiplies the powers of one
     workgroup in float-float.  The product of a group carries at most
-    ``sum w_p + workgroup - 1`` factors of the error of one product.
+    ``sum w_p + workgroup - 1`` factors of the error of one product.  The
+    host part counts every rounding of the two recursive float64 sums that
+    :func:`hifuku.wgsl.likelihood.host_log_product` and
+    :func:`hifuku.wgsl.likelihood.run_product` perform.
 
     Derived in
     docs/theory/algebra/joldes2017tight-higham2002accuracy-weighted-product.py.
@@ -207,8 +210,12 @@ def weighted_product_log_error(weights, magnitudes, workgroup: int) -> float:
         count = float(weights[g * workgroup:(g + 1) * workgroup].sum()) + workgroup - 1
         delta = math.expm1(count * math.log1p(per_product))
         device += -math.log1p(-delta)
-    host = 2.0 * _gamma(len(weights) + groups + 3, UNIT_ROUNDOFF["float64"]) * (
-        float(np.dot(weights, magnitudes)) + groups)
+    # Both host sums are recursive, with every rounding counted: the
+    # reference terms, and the group logs with the exponent term.
+    v = UNIT_ROUNDOFF["float64"]
+    weighted = float(np.dot(weights, magnitudes))
+    host = (_gamma(len(weights) + 3, v) * (weighted + 2.0 * math.log(2.0) * weights.sum())
+            + _gamma(groups + 3, v) * (weighted + 2.0 * groups))
     return device + host
 
 
