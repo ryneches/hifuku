@@ -49,6 +49,10 @@ describe only what is current.
   process fills the cache and the others load it.
 - `landscape.peaks` refuses a NaN log-likelihood. A NaN made the order of the
   peaks depend on the order of the input.
+- `gpu_pruning.log_likelihood_gpu` copies only the leaf partials to the device.
+  It copied a host array of every node whose internal rows were never written,
+  which took about 0.7 s at 1024 taxa and 20 states on an NVIDIA GB10. The
+  call there now takes 68 ms in place of 679 ms.
 
 ## [0.26.0] - 2026-11-25
 

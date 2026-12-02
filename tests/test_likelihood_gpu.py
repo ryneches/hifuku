@@ -329,3 +329,36 @@ class TestGPUMatchesCPU_Protein:
         cpu = log_likelihood(tree, aln, lg_model)
         gpu = gpu_ll(tree, aln, lg_model)
         assert abs(gpu - cpu) < 1e-4, f"gpu={gpu:.8f} cpu={cpu:.8f}"
+
+
+@cuda_required
+@pytest.mark.parametrize("seq_type", ["DNA", "AA"])
+def test_only_the_leaf_partials_are_uploaded(tmp_path, monkeypatch, seq_type):
+    """The kernel writes every internal node's partials before it reads them,
+    so the host sends only the leaf rows.  A host buffer that holds every node,
+    with the internal rows never written, took about 0.7 s to copy at 1024
+    taxa and 20 states on an NVIDIA GB10, against 4 ms for the leaf rows."""
+    from numba.cuda.cudadrv.devicearray import DeviceNDArray
+
+    import hifuku.gpu_pruning as gpu_pruning
+    from tests.likelihood_cases import MODELS, random_case
+
+    make, _ = {"DNA": MODELS["jc69"], "AA": MODELS["lg"]}[seq_type]
+    model = make()
+    tree, aln = random_case(tmp_path, 40, 50, seq_type, seed=3)
+    # cuda.to_device copies through copy_to_device, so this sees every
+    # host-to-device copy once.
+    sent = []
+    real_copy = DeviceNDArray.copy_to_device
+
+    def copy_to_device(self, ary, *args, **kwargs):
+        sent.append(np.asarray(ary).nbytes)
+        return real_copy(self, ary, *args, **kwargs)
+
+    monkeypatch.setattr(DeviceNDArray, "copy_to_device", copy_to_device)
+    gpu_pruning.log_likelihood_gpu(tree, aln, model)
+    n_patterns = aln.patterns.shape[1]
+    leaves = tree.n_leaves * model.n_states * n_patterns * 4
+    matrices = tree.n_nodes * model.n_states ** 2 * 4
+    small = n_patterns * 8 + tree.n_nodes * 3 * 4
+    assert sum(sent) <= leaves + matrices + small, (sum(sent), leaves)
