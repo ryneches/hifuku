@@ -40,6 +40,16 @@ describe only what is current.
 - `scripts/wgsl_likelihood_bench.py` times the CPU, CUDA and WGSL likelihood
   engines on the same random trees.
 
+### Fixed
+- Processes that start at the same time no longer fill Numba's on-disk cache
+  together. Concurrent filling could leave a cache that crashed every process
+  that loaded the neighbor-joining kernel (Numba issues 10128 and 11016). Importing
+  `hifuku` now registers a listener on Numba's compiler lock that holds a file
+  lock while a process loads or compiles cached code. On Linux and macOS, one
+  process fills the cache and the others load it.
+- `landscape.peaks` refuses a NaN log-likelihood. A NaN made the order of the
+  peaks depend on the order of the input.
+
 ## [0.26.0] - 2026-11-25
 
 ### Added
