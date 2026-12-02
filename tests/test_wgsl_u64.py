@@ -91,7 +91,6 @@ def test_shifts_and_rotations_at_every_count(count):
         assert got == [want(x) for x in a], (op, count)
 
 
-@pytest.mark.skip(reason="needs the generator and split sources")
 def test_the_library_includes_each_file_once_dependencies_first():
     from hifuku.wgsl.library import library
     text = library("xoroshiro", "splits")
