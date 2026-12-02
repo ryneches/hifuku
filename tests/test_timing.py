@@ -20,9 +20,15 @@ except Exception:
 
 
 def burn(seconds=0.02):
-    """Hold a processor, so cpu time and wall time both move."""
-    end = time.perf_counter() + seconds
-    while time.perf_counter() < end:
+    """Hold a processor for ``seconds`` of this thread's processor time.
+
+    The loop counts this thread's processor time, not elapsed time, so a
+    thread that the host or the interpreter lock deschedules still uses the
+    time asked.  Processor time never exceeds elapsed time, so the span also
+    lasts at least ``seconds`` on the wall clock.
+    """
+    end = time.thread_time() + seconds
+    while time.thread_time() < end:
         pass
 
 
@@ -42,6 +48,30 @@ def wait_until_quiet(window=0.02, limit=2.0):
         time.sleep(window)
         if time.process_time() - cpu < 0.1 * (time.perf_counter() - wall):
             return
+
+
+def test_burn_holds_a_processor_for_the_time_asked_while_another_thread_competes():
+    # A second busy thread takes the interpreter lock part of the time, as a
+    # busy host takes the processor.  burn must still use the processor time
+    # asked of it, or the span tests below fail on a busy machine.
+    import threading
+
+    stop = threading.Event()
+
+    def compete():
+        while not stop.is_set():
+            pass
+
+    rival = threading.Thread(target=compete)
+    rival.start()
+    try:
+        start = time.thread_time()
+        burn(0.02)
+        used = time.thread_time() - start
+    finally:
+        stop.set()
+        rival.join()
+    assert used >= 0.02
 
 
 class TestOneSpan:
