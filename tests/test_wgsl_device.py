@@ -92,3 +92,29 @@ def test_fused_fma_reports_this_device():
 def test_adapter_summary_names_a_backend():
     from hifuku.wgsl.device import adapter_summary
     assert any(name in adapter_summary() for name in ("Vulkan", "Metal", "D3D12", "GL"))
+
+
+SCRATCH_KERNEL = """
+@group(0) @binding(0) var<storage, read> values: array<f32>;
+@group(0) @binding(1) var<storage, read_write> out: array<f32>;
+@group(0) @binding(2) var<storage, read_write> work: array<f32>;
+@compute @workgroup_size(4)
+fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
+    work[gid.x] = values[gid.x] * 2.0;
+    out[gid.x] = work[gid.x] + 1.0;
+}
+"""
+
+
+@needs_device
+def test_a_kernel_without_the_library_runs_with_a_scratch_buffer():
+    from hifuku.wgsl.device import run_kernel
+    values = np.array([1.0, 2.0, 3.0, 4.0], dtype=np.float32)
+    raw = run_kernel(SCRATCH_KERNEL, [values], 16, 1, scratch=[16])
+    assert np.frombuffer(raw, dtype=np.float32).tolist() == [3.0, 5.0, 7.0, 9.0]
+
+
+@needs_device
+def test_the_storage_limit_is_at_least_the_webgpu_default():
+    from hifuku.wgsl.device import storage_limit
+    assert storage_limit() >= 128 * 1024 * 1024
