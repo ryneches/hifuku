@@ -92,6 +92,9 @@ def test_two_prod_exact(arithmetic):
     a = ((rng.random(n) + 0.5) * np.exp2(rng.integers(-40, 41, n))).astype(np.float32)
     b = ((rng.random(n) + 0.5) * np.exp2(rng.integers(-40, 41, n))
          * rng.choice([-1.0, 1.0], n)).astype(np.float32)
+    # Only products in the domain; the random exponents can reach below it.
+    keep = np.abs(a.astype(np.float64) * b.astype(np.float64)) >= FF_TWO_PROD_MIN
+    a, b = a[keep], b[keep]
     result = _run(arithmetic, "ff_two_prod", a, b)
     exact = a.astype(np.float64) * b.astype(np.float64)
     assert _inexact([exact], result) == []
@@ -104,14 +107,53 @@ def test_two_prod_exact_at_the_domain_bound(arithmetic):
     if arithmetic.two_prod == "fma" and not fused_fma():
         pytest.skip("this device does not fuse fma, so the fma TwoProduct is not exact")
     rng = np.random.default_rng(7)
-    n = 1 << 12
-    # Factors whose product lies just above FF_TWO_PROD_MIN, where the error
-    # is smallest.
+    n = 1 << 13
+    # Factors in [1, 2) 2^-40, so that their products lie in [2^-80, 2^-78);
+    # the filter below keeps those at or above FF_TWO_PROD_MIN, where the
+    # error is smallest.
     a = ((rng.random(n) + 1.0) * 2.0 ** -40).astype(np.float32)
-    b = ((rng.random(n) + 1.0) * 2.0 ** -38).astype(np.float32)
+    b = ((rng.random(n) + 1.0) * 2.0 ** -40).astype(np.float32)
     keep = a.astype(np.float64) * b.astype(np.float64) >= FF_TWO_PROD_MIN
     a, b = a[keep], b[keep]
+    products = np.abs(a.astype(np.float64) * b.astype(np.float64))
+    # The sample reaches the lowest binade of the domain, [2^-79, 2^-78).
+    assert products.min() < 2 * FF_TWO_PROD_MIN
+    assert products.min() >= FF_TWO_PROD_MIN
     result = _run(arithmetic, "ff_two_prod", a, b)
+    assert _inexact([a.astype(np.float64) * b.astype(np.float64)], result) == []
+
+
+@needs_device
+def test_two_prod_exact_where_ldexp_flushes():
+    # WGSL lets ldexp return zero when its exponent is -127 or lower.  Inside
+    # FF_TWO_PROD_MIN every operand the split TwoProduct gives to the integer
+    # TwoSum is zero or at least 2^-103, so a nonzero error never needs such
+    # an exponent.  An ldexp that flushes there must leave the product exact.
+    from hifuku.wgsl.device import run_kernel
+    arithmetic = Arithmetic("int", "split")
+    flushing = """
+fn ff_flushing_ldexp(x: f32, e: i32) -> f32 {
+    if (e <= -127) { return 0.0; }
+    return ldexp(x, e);
+}
+"""
+    source = wgsl_source(arithmetic)
+    assert source.count("ldexp(f32(units), emin)") == 1
+    source = flushing + source.replace("ldexp(f32(units), emin)",
+                                       "ff_flushing_ldexp(f32(units), emin)")
+    rng = np.random.default_rng(17)
+    n = 1 << 13
+    a = ((rng.random(n) + 1.0) * 2.0 ** -40).astype(np.float32)
+    b = ((rng.random(n) + 1.0) * 2.0 ** -40).astype(np.float32)
+    # Half the first factors keep only the top 12 bits of their significand,
+    # so the high-part product nearly equals the rounded product.
+    half = n // 2
+    a[:half] = (a[:half].view(np.uint32) & np.uint32(0xFFFFF000)).view(np.float32)
+    keep = a.astype(np.float64) * b.astype(np.float64) >= FF_TWO_PROD_MIN
+    a, b = a[keep], b[keep]
+    code = source + PAIRS.replace("OPERATION", "ff_two_prod")
+    raw = run_kernel(code, [a, b], 8 * len(a), -(-len(a) // 64), arithmetic)
+    result = np.frombuffer(raw, dtype=np.float32).reshape(len(a), 2).astype(np.float64)
     assert _inexact([a.astype(np.float64) * b.astype(np.float64)], result) == []
 
 

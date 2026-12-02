@@ -34,6 +34,19 @@ def test_default_device_names_the_extra(monkeypatch):
         device_module.default_device()
 
 
+def test_device_probe_turns_any_error_into_a_skip_reason():
+    from tests.wgsl_support import device_reason
+
+    class DriverError(Exception):
+        """An error of the kind wgpu raises, which is not a RuntimeError."""
+
+    def failing_probe():
+        raise DriverError("the device was lost")
+
+    reason = device_reason(failing_probe)
+    assert "DriverError" in reason and "the device was lost" in reason
+
+
 class _FakeAdapter:
     def __init__(self, backend, kind):
         self.info = {"device": f"{backend} {kind}", "backend_type": backend, "adapter_type": kind}
@@ -59,6 +72,14 @@ def test_runtime_binding_follows_the_variant(arithmetic):
     values = np.arange(256, dtype=np.float32)
     raw = run_kernel(wgsl_source(arithmetic) + COPY, [values], values.nbytes, 4, arithmetic)
     assert np.array_equal(np.frombuffer(raw, dtype=np.float32), 2 * values)
+
+
+@needs_device
+def test_rounds_to_nearest_on_this_device():
+    from hifuku.wgsl.device import rounds_to_nearest
+    # Every device the library was tested on rounds to nearest; the library's
+    # exactness and its error bounds assume it.
+    assert rounds_to_nearest() is True
 
 
 @needs_device

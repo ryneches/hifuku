@@ -13,7 +13,13 @@ TwoSum forms:
   intermediate behind an opaque runtime zero.  Exact on every device tested,
   but the specification does not guarantee it.  It reads a runtime value in
   bind group :data:`~hifuku.constants.WGSL_RUNTIME_GROUP`.
-- ``"int"``: the error computed in integers.  Exact by the specification.
+- ``"int"``: the error computed in integers.  Exact on any device that
+  rounds to nearest, whatever its compiler does with floating-point
+  expressions.
+
+Every form assumes that the device rounds float32 arithmetic to nearest.
+WGSL does not specify a rounding mode, and
+:func:`hifuku.wgsl.device.rounds_to_nearest` checks it.
 
 TwoProduct forms:
 

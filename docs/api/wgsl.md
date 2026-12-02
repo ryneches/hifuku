@@ -12,9 +12,11 @@ compiler that does so can remove the error. Each transformation therefore
 comes in more than one form, and a variant of the library names one form of
 each. `ARITHMETICS` lists the variants a host tries, fastest first.
 
-The WGSL specification also lets a device flush subnormal values to zero. The
-error-free transformations are therefore exact on stated domains:
-`FF_TWO_SUM_MIN` and `FF_TWO_PROD_MIN` in `hifuku.constants`.
+The WGSL specification also lets a device flush subnormal values to zero, and
+it does not specify a rounding mode. The error-free transformations are
+therefore exact on stated domains, `FF_TWO_SUM_MIN` and `FF_TWO_PROD_MIN` in
+`hifuku.constants`, and on a device that rounds to nearest, which
+`rounds_to_nearest` checks.
 
 `hifuku.wgsl.arithmetic` needs only the standard library.
 `hifuku.wgsl.device` needs the extra `hifuku[wgsl]`.
@@ -30,6 +32,8 @@ error-free transformations are therefore exact on stated domains:
 ::: hifuku.wgsl.device.choose_adapter
 
 ::: hifuku.wgsl.device.run_kernel
+
+::: hifuku.wgsl.device.rounds_to_nearest
 
 ::: hifuku.wgsl.device.fused_fma
 

@@ -4,8 +4,9 @@
 // three exponents, and the exact error a + b - s is below 2^31 such units,
 // so a + b - s formed modulo 2^32 is exact.  WGSL integer arithmetic is
 // exact, so the result does not depend on how a compiler treats
-// floating-point expressions.  The exact error of a rounded sum is itself a
-// float32 value, so the residue converts to f32 without rounding.
+// floating-point expressions.  When the device rounds to nearest, the exact
+// error of a rounded sum is itself a float32 value, so the residue converts
+// to f32 without rounding.
 // Domain: finite operands, each zero or at least FF_TWO_SUM_MIN (2^-103) in
 // magnitude, because a device may flush subnormal values to zero.
 // Ref: knuth1997seminumerical (section 4.2.2, Theorem B, p. 236).

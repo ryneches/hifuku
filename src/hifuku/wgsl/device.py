@@ -125,6 +125,37 @@ def run_kernel(code: str, inputs: Sequence[np.ndarray], out_nbytes: int,
     return bytes(device.queue.read_buffer(output))
 
 
+_ROUNDING_PROBE = """
+@group(0) @binding(0) var<storage, read> addends: array<f32>;
+@group(0) @binding(1) var<storage, read_write> sums: array<f32>;
+@compute @workgroup_size(1)
+fn main() {
+    ff_prelude();
+    for (var i: u32 = 0u; i < 4u; i = i + 1u) {
+        sums[i] = addends[2u * i] + addends[2u * i + 1u];
+    }
+}
+"""
+
+
+def rounds_to_nearest() -> bool:
+    """Return True when the device rounds float32 addition to nearest.
+
+    WGSL does not specify a rounding mode.  The library's error-free
+    transformations, and the error bounds it uses, assume rounding to nearest.
+    The probe adds 0.75 and 0.25 units in the last place of 1 to 1 and to -1.
+    Rounding to nearest gives 1 + ulp, 1, -(1 + ulp) and -1; rounding toward
+    zero, upward or downward gives at least one other result.
+    """
+    arithmetic = Arithmetic("int", "split")
+    ulp = 2.0 ** -23
+    addends = np.array([1.0, 0.75 * ulp, 1.0, 0.25 * ulp,
+                        -1.0, -0.75 * ulp, -1.0, -0.25 * ulp], dtype=np.float32)
+    raw = run_kernel(wgsl_source(arithmetic) + _ROUNDING_PROBE, [addends], 16, 1, arithmetic)
+    expected = np.array([1.0 + ulp, 1.0, -(1.0 + ulp), -1.0], dtype=np.float32)
+    return bool(np.array_equal(np.frombuffer(raw, dtype=np.float32), expected))
+
+
 _FMA_PROBE = """
 @group(0) @binding(0) var<storage, read> factors: array<f32>;
 @group(0) @binding(1) var<storage, read_write> residual: array<f32>;

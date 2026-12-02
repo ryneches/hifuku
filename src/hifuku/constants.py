@@ -67,9 +67,11 @@ FF_TWO_PROD_MIN: float = 2.0 ** -79
 FF_ADD_RELATIVE_ERROR: float = (
     3 * UNIT_ROUNDOFF["float32"] ** 2 / (1 - 4 * UNIT_ROUNDOFF["float32"]))
 # The relative error bound of one float-float multiplication, ff_mul, which is
-# DWTimesDW1, or DWTimesDW2 when a compiler contracts it to an fma.  The WGSL
-# specification names no tie-breaking rule for rounding to nearest, so this is
-# the larger of the two bounds that hold for any rule: 11u^2 / (2 (1 + u)^2)
+# DWTimesDW1, or DWTimesDW2 when a compiler contracts it to an fma.  Both
+# bounds assume rounding to nearest, which the WGSL specification does not
+# promise and hifuku.wgsl.device.rounds_to_nearest checks; the specification
+# also names no tie-breaking rule, so this is the larger of the two bounds
+# that hold for any rule: 11u^2 / (2 (1 + u)^2)
 # for DWTimesDW1 (p >= 6) and 5u^2 / (1 + u)^2 for DWTimesDW2 (p >= 5).
 # Ref: muller2022formalization (Theorems 2.7 and 2.8, p. 9).
 # The chain bounds that use both constants are derived in
