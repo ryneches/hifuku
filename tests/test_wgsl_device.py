@@ -118,3 +118,9 @@ def test_a_kernel_without_the_library_runs_with_a_scratch_buffer():
 def test_the_storage_limit_is_at_least_the_webgpu_default():
     from hifuku.wgsl.device import storage_limit
     assert storage_limit() >= 128 * 1024 * 1024
+
+
+@needs_device
+def test_the_workgroup_limit_is_at_least_the_webgpu_default():
+    from hifuku.wgsl.device import workgroup_limit
+    assert workgroup_limit() >= 65535

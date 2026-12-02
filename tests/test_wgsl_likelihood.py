@@ -137,11 +137,8 @@ def _skip_unfused(arithmetic):
 
 
 def _fixed_sites(n, seed):
-    rng = np.random.default_rng(seed)
-    m = (0.5 + 0.5 * rng.random(n)).astype(np.float32)
-    exponent = rng.integers(-60, 1, n).astype(np.float32)
-    weights = rng.choice([0, 1, 2, 3, 17, 250, 4999], n).astype(np.uint32)
-    return np.stack([m, exponent], axis=1), weights
+    from hifuku.wgsl.likelihood import _random_sites
+    return _random_sites(n, seed)
 
 
 def _assert_product_agrees(sites, weights, arithmetic):
@@ -172,6 +169,18 @@ def test_weight_zero_contributes_nothing(arithmetic):
     assert weighted_log_product(sites, weights, arithmetic) == 0.0
 
 
+@pytest.mark.parametrize("arithmetic", ARITHMETICS, ids=str)
+def test_a_weight_zero_among_weighted_sites_changes_nothing(arithmetic):
+    _skip_unfused(arithmetic)
+    from hifuku.wgsl.likelihood import weighted_log_product
+    sites, weights = _fixed_sites(65, seed=7)
+    weights = np.maximum(weights, 1)
+    alone = weighted_log_product(sites, weights, arithmetic)
+    padded = np.concatenate([sites, np.array([[0.6, -9.0]], dtype=np.float32)])
+    zero = np.concatenate([weights, np.array([0], dtype=np.uint32)])
+    assert weighted_log_product(padded, zero, arithmetic) == alone
+
+
 def test_the_product_splits_its_dispatch_at_the_workgroup_limit(monkeypatch):
     import hifuku.wgsl.likelihood as likelihood
     sites, weights = _fixed_sites(300, seed=300)
@@ -184,7 +193,7 @@ def test_the_product_splits_its_dispatch_at_the_workgroup_limit(monkeypatch):
         return real_run_kernel(code, inputs, out_nbytes, workgroups, *args, **kwargs)
 
     monkeypatch.setattr(likelihood, "run_kernel", recording)
-    monkeypatch.setattr(likelihood, "_MAX_WORKGROUPS", 2)
+    monkeypatch.setattr(likelihood, "workgroup_limit", lambda: 2)
     split = likelihood.weighted_log_product(sites, weights, ARITHMETICS[-1])
     assert max(dispatched) <= 2 and sum(dispatched) == 5
     assert split == whole
@@ -206,8 +215,18 @@ def test_an_exponent_that_could_overflow_is_refused():
     # Above the floor, so the guard, not the floor, decides: 901 * 2 * 2^20 > 2^30.
     sites = np.array([[0.75, -900.0]], dtype=np.float32)
     weights = np.array([2 ** 20], dtype=np.uint32)
-    with pytest.raises(ValueError, match="exponent"):
+    with pytest.raises(ValueError, match="weight 1048576 times its exponent"):
         weighted_log_product(sites, weights, ARITHMETICS[-1])
+
+
+def test_a_tree_whose_exponent_could_lose_precision_is_refused(tmp_path, monkeypatch):
+    import hifuku.wgsl.likelihood as likelihood
+    tree, aln = random_case(tmp_path, 24, 10, "DNA", seed=9)
+    # The exponent travels to the host as an f32.  With the limit lowered,
+    # this tree's largest possible exponent no longer fits.
+    monkeypatch.setattr(likelihood, "WGSL_EXPONENT_TRANSFER_LIMIT", 1000)
+    with pytest.raises(ValueError, match="exponent"):
+        likelihood.site_values(tree, aln, jc69())
 
 
 @pytest.mark.parametrize("name", MODELS)
