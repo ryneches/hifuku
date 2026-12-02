@@ -43,6 +43,10 @@ UNIT_ROUNDOFF: dict = {"float32": 2.0 ** -24, "float64": 2.0 ** -53}
 # Ref: higham2002accuracy (section 4.3, p. 85, eq. 4.10).
 _COMPENSATED_SUM_TERM: float = 2.1
 _COMPENSATED_SUM_LIMIT: float = 0.1
+# The bind group that holds the runtime zero of the WGSL float-float library.
+# Group 0 belongs to each kernel's own buffers, so the library's binding cannot
+# collide with them.
+WGSL_RUNTIME_GROUP: int = 1
 
 # ---- Numerical floors ----
 # Each floor is the smallest input one operation accepts, not a tolerance on a
