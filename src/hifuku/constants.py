@@ -43,6 +43,41 @@ UNIT_ROUNDOFF: dict = {"float32": 2.0 ** -24, "float64": 2.0 ** -53}
 # Ref: higham2002accuracy (section 4.3, p. 85, eq. 4.10).
 _COMPENSATED_SUM_TERM: float = 2.1
 _COMPENSATED_SUM_LIMIT: float = 0.1
+# The bind group that holds the runtime zero of the WGSL float-float library.
+# Group 0 belongs to each kernel's own buffers, so the library's binding cannot
+# collide with them.
+WGSL_RUNTIME_GROUP: int = 1
+# The domains on which the WGSL TwoSum and TwoProduct are exact.  A WGSL
+# implementation may flush a subnormal operand, result or error to zero, so
+# each must be zero or normal.  TwoSum: each operand zero or at least
+# FF_TWO_SUM_MIN = 2^(e_min + p - 1) in magnitude, so that every value is a
+# multiple of 2^e_min.  TwoProduct: normal factors with |a b| at least
+# FF_TWO_PROD_MIN = 2^(e_min + 2p - 1), so that the error is a multiple of
+# 2^e_min.  For float32, e_min = -126 and p = 24.  With gradual underflow the
+# product bound would be 2^(e_min + p); flushing raises it by p - 1.
+# Ref: joldes2017tight (p. 3); derived in
+# docs/theory/algebra/joldes2017tight-error-free-domain.py.
+FF_TWO_SUM_MIN: float = 2.0 ** -103
+FF_TWO_PROD_MIN: float = 2.0 ** -79
+# The relative error bound of one float-float addition, ff_add, which is
+# AccurateDWPlusDW with its 2Sums done as a comparison and Fast2Sum.  The
+# bound holds for p >= 3 and is asymptotically optimal.
+# Ref: joldes2017tight (Theorem 3.1, p. 7; p. 3 for the Fast2Sum form);
+# muller2022formalization (Property 2.2, p. 5).
+FF_ADD_RELATIVE_ERROR: float = (
+    3 * UNIT_ROUNDOFF["float32"] ** 2 / (1 - 4 * UNIT_ROUNDOFF["float32"]))
+# The relative error bound of one float-float multiplication, ff_mul, which is
+# DWTimesDW1, or DWTimesDW2 when a compiler contracts it to an fma.  Both
+# bounds assume rounding to nearest, which the WGSL specification does not
+# promise and hifuku.wgsl.device.rounds_to_nearest checks; the specification
+# also names no tie-breaking rule, so this is the larger of the two bounds
+# that hold for any rule: 11u^2 / (2 (1 + u)^2)
+# for DWTimesDW1 (p >= 6) and 5u^2 / (1 + u)^2 for DWTimesDW2 (p >= 5).
+# Ref: muller2022formalization (Theorems 2.7 and 2.8, p. 9).
+# The chain bounds that use both constants are derived in
+# docs/theory/algebra/joldes2017tight-ff-chain-bounds.py.
+FF_MUL_RELATIVE_ERROR: float = (
+    11 * UNIT_ROUNDOFF["float32"] ** 2 / (2 * (1 + UNIT_ROUNDOFF["float32"]) ** 2))
 
 # ---- Numerical floors ----
 # Each floor is the smallest input one operation accepts, not a tolerance on a

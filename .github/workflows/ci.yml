@@ -40,10 +40,16 @@ jobs:
         if: matrix.python-version == '3.15'
         run: sudo apt-get update && sudo apt-get install -y libhdf5-dev pkg-config
 
+      - name: Install a software Vulkan driver for the WGSL tests
+        # The runner has no GPU.  Mesa's llvmpipe runs WebGPU on the CPU, so
+        # the WGSL tests run on every push.  llvmpipe does not fuse fma, so
+        # the tests of the fma form of TwoProduct skip there.
+        run: sudo apt-get update && sudo apt-get install -y mesa-vulkan-drivers
+
       - name: Install the package and test dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install -e ".[dev]"
+          pip install -e ".[dev,wgsl]"
 
       - name: Run the test suite with coverage
         # The GPU tests skip on a runner without CUDA.  The CPU tests run.

@@ -68,6 +68,7 @@ nav:
     - Batch: api/batch.md
     - Survey IO: api/survey_io.md
     - Survey Analysis: api/analysis.md
+    - WGSL Kernels: api/wgsl.md
   - Theory:
     - theory/index.md
     - "Stopping a Survey: Settings and Trade-offs": theory/halt.md

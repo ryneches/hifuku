@@ -9,6 +9,22 @@ describe only what is current.
 
 ## [Unreleased]
 
+### Added
+- `hifuku.wgsl` holds float-float arithmetic in WGSL, for kernels that run
+  through wgpu on GPUs without CUDA. `wgsl_source` assembles the library for
+  one variant: TwoSum as FastTwoSum behind an opaque runtime zero or computed
+  in integers, and TwoProduct by `fma` or by Dekker's split.
+- `hifuku.wgsl.device.run_kernel` runs a WGSL compute kernel, `choose_adapter`
+  picks the adapter and never picks OpenGL, and `fused_fma` tells whether the
+  device fuses `fma`. The module needs the extra `hifuku[wgsl]`.
+- `FF_TWO_SUM_MIN` and `FF_TWO_PROD_MIN` state the domains on which TwoSum and
+  TwoProduct are exact on a device that flushes subnormal values to zero, and
+  `FF_ADD_RELATIVE_ERROR` and `FF_MUL_RELATIVE_ERROR` hold the published error
+  bounds of float-float addition and multiplication.
+- The test suite runs the WGSL arithmetic on the machine's adapter and checks
+  exactness and the published error bounds. CI runs it on Mesa's software
+  Vulkan driver.
+
 ## [0.26.0] - 2026-11-25
 
 ### Added
