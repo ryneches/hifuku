@@ -1,4 +1,4 @@
-"""Random trees and alignments for the likelihood tests, and a float64 reference.
+"""Models, random trees and alignments for the likelihood tests, and a float64 reference.
 
 The reference runs Felsenstein pruning in float64 on the float32 transition
 matrices that the engines use, with the model's float64 state frequencies, so
@@ -8,12 +8,23 @@ import numpy as np
 
 from hifuku.alignment import load_alignment
 from hifuku.pruning import _leaf_rows, _tip_partials_aa, _tip_partials_dna
-from hifuku.random_trees import random_newick
+from hifuku.substitution import gtr, jc69, lg
+from hifuku.synthetic_trees import random_newick
 from hifuku.taxa import TaxonTable
 from hifuku.tree_io import read_tree
 
 DNA_SYMBOLS = "ACGTACGTACGTRN-"
 AA_SYMBOLS = "ACDEFGHIKLMNPQRSTVWYX"
+
+
+def custom_gtr():
+    """GTR with unequal exchange rates and unequal state frequencies."""
+    return gtr(np.array([1.0, 2.0, 0.5, 1.5, 1.0, 0.8]),
+               np.array([0.3, 0.2, 0.25, 0.25]))
+
+
+#: The models the likelihood tests run, each with the sequence type it fits.
+MODELS = {"jc69": (jc69, "DNA"), "gtr": (custom_gtr, "DNA"), "lg": (lg, "AA")}
 
 
 def random_case(tmp_path, n_taxa, n_sites, seq_type, seed, lengths=(0.01, 0.9)):

@@ -61,7 +61,7 @@ from hifuku.alignment import load_alignment
 from hifuku.constants import METRIC_MIN_SHARED_TAXA
 from hifuku.metric.branch_score import BranchScoreMetric, _parts_of, _shared_parts
 from hifuku.nj import nj_tree
-from hifuku.random_trees import ordered_random_newick
+from hifuku.synthetic_trees import ordered_random_newick
 from hifuku.taxa import TaxonTable
 from hifuku.tree_io import read_tree
 

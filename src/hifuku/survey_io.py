@@ -34,6 +34,8 @@ import polars as pl
 from hifuku.batch import SurveyTask
 from hifuku.constants import CLOUD_LABEL_MAX_CHARS, TREE_COMPRESSION_LEVEL
 from hifuku.digest import AB_INITIO, cloud_digest, result_digest, run_digest
+from hifuku.provenance import as_str as _s
+from hifuku.provenance import git_sha as _git_sha
 from hifuku.framework import (
     Framework, _sha256, check_label, explain_mismatch)
 
@@ -113,16 +115,6 @@ _INDEX_DTYPE = np.dtype([
 ])
 
 
-def _git_sha() -> str:
-    try:
-        out = subprocess.run(
-            ["git", "rev-parse", "HEAD"], capture_output=True, text=True,
-            cwd=Path(__file__).parent,
-        )
-        return out.stdout.strip() if out.returncode == 0 else "unknown"
-    except Exception:
-        return "unknown"
-
 
 def _git_dirty() -> str:
     """``"true"`` when a tracked file differs from the commit, else ``"false"``.
@@ -188,11 +180,6 @@ def _provenance(device: str, author: str | None) -> dict:
         "timestamp": datetime.datetime.now(datetime.timezone.utc).isoformat(),
         "argv": " ".join(sys.argv),
     }
-
-
-def _s(x) -> str:
-    """Convert bytes to string; pass through str."""
-    return x.decode("utf-8") if isinstance(x, (bytes, bytearray)) else str(x)
 
 
 def _resolve_backend(device, gpu_params=None):

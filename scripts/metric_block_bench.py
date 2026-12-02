@@ -51,7 +51,7 @@ from hifuku.metric.device import (
     restricted_root_children_device,
 )
 from hifuku.metric.splits import build_split_ref
-from hifuku.random_trees import ordered_random_newick
+from hifuku.synthetic_trees import ordered_random_newick
 from hifuku.taxa import TaxonTable
 from hifuku.tree_io import read_tree
 

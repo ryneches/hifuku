@@ -1,10 +1,17 @@
-"""Random trees for the tests and the benchmarks."""
+"""Synthetic trees for the tests and the benchmarks."""
 import re
 
 import numpy as np
 import pytest
 
-from hifuku.random_trees import ordered_random_newick, random_newick
+from hifuku.synthetic_trees import (
+    balanced,
+    balanced_newick,
+    caterpillar,
+    caterpillar_newick,
+    ordered_random_newick,
+    random_newick,
+)
 from hifuku.taxa import TaxonTable
 from hifuku.tree_io import read_tree
 
@@ -69,3 +76,26 @@ def test_too_few_leaves_are_refused():
         random_newick(1, seed=0)
     with pytest.raises(ValueError, match="two leaves"):
         ordered_random_newick(["a"], np.random.default_rng(0))
+    with pytest.raises(ValueError, match="two leaves"):
+        caterpillar_newick(1)
+    with pytest.raises(ValueError, match="two leaves"):
+        balanced_newick(1)
+
+
+def test_the_caterpillar_nests_every_subtree():
+    assert caterpillar_newick(4) == "(((t0:0.1,t1:0.1),t2:0.1),t3:0.1);"
+    tree = caterpillar(30)
+    assert tree.n_leaves == 30 and tree.n_nodes == 59
+
+
+def test_the_balanced_tree_joins_neighbors_level_by_level():
+    assert balanced_newick(4) == "((t0:0.1,t1:0.1):0.1,(t2:0.1,t3:0.1):0.1);"
+    # An odd level passes its last subtree up unjoined.
+    assert balanced_newick(3) == "((t0:0.1,t1:0.1):0.1,t2:0.1);"
+    tree = balanced(32)
+    assert tree.n_leaves == 32 and tree.n_nodes == 63
+
+
+def test_a_shape_takes_one_length_for_every_branch():
+    assert set(_lengths(caterpillar_newick(6, length=0.25))) == {0.25}
+    assert set(_lengths(balanced_newick(6, length=0.25))) == {0.25}

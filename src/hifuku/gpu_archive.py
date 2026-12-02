@@ -55,15 +55,12 @@ def _grid(n: int) -> int:
 
 
 @cuda.jit
-def _fill_float32(out, value):
-    """Set every element of a device array, without a host array to copy from."""
-    i = cuda.grid(1)
-    if i < out.size:
-        out[i] = value
+def _fill(out, value):
+    """Set every element of a device array, without a host array to copy from.
 
-
-@cuda.jit
-def _fill_int32(out, value):
+    Numba compiles one version for each element type of ``out`` and type of
+    ``value``.  The callers pass a value of the array's own type.
+    """
     i = cuda.grid(1)
     if i < out.size:
         out[i] = value
@@ -290,14 +287,13 @@ def new_device_archive(n_niche: int, capacity: int, state_dim: int):
     the host's memory both halves come from one pool.
     """
     slot = cuda.device_array(n_niche, dtype=np.int32)
-    _fill_int32[_grid(n_niche), _THREADS](slot, int32(_EMPTY_CELL))
+    _fill[_grid(n_niche), _THREADS](slot, int32(_EMPTY_CELL))
     fitness = cuda.device_array(capacity, dtype=np.float32)
-    _fill_float32[_grid(capacity), _THREADS](fitness, float32(EMPTY_FITNESS))
+    _fill[_grid(capacity), _THREADS](fitness, float32(EMPTY_FITNESS))
     state = cuda.device_array((capacity, state_dim), dtype=np.float32)
-    _fill_float32[_grid(state.size), _THREADS](
-        state.reshape(state.size), float32(0.0))
+    _fill[_grid(state.size), _THREADS](state.reshape(state.size), float32(0.0))
     niche = cuda.device_array(capacity, dtype=np.int32)
-    _fill_int32[_grid(capacity), _THREADS](niche, int32(-1))
+    _fill[_grid(capacity), _THREADS](niche, int32(-1))
     # The out-of-plane residual of each elite.  A slot's residual is written
     # when a candidate first wins the slot, and a slot is read only once it is
     # occupied, so the array is not filled.

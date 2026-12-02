@@ -8,7 +8,7 @@ import pytest
 
 from hifuku.constants import FF_ADD_RELATIVE_ERROR, FF_MUL_RELATIVE_ERROR
 from hifuku.wgsl.arithmetic import ARITHMETICS, wgsl_source
-from tests.wgsl_support import needs_device
+from tests.wgsl_support import needs_device, skip_unfused
 
 pytestmark = needs_device
 THREADS, TERMS = 64, 512
@@ -35,11 +35,6 @@ PRODUCT_BODY = f"""var acc = vec4<f32>(0.5, 0.0, 1.0, 0.0);
     result[t] = acc;"""
 
 
-def _skip_unfused(arithmetic):
-    from hifuku.wgsl.device import fused_fma
-    if arithmetic.two_prod == "fma" and not fused_fma():
-        pytest.skip("this device does not fuse fma")
-
 
 def _run(arithmetic, body, terms):
     from hifuku.wgsl.device import run_kernel
@@ -50,7 +45,7 @@ def _run(arithmetic, body, terms):
 
 @pytest.mark.parametrize("arithmetic", ARITHMETICS, ids=str)
 def test_sum_chain_within_bound(arithmetic):
-    _skip_unfused(arithmetic)
+    skip_unfused(arithmetic)
     rng = np.random.default_rng(11)
     terms = ((rng.random((THREADS, TERMS)) - 0.5)
              * np.exp2(rng.integers(-8, 9, (THREADS, TERMS)))).astype(np.float32)
@@ -66,7 +61,7 @@ def test_sum_chain_within_bound(arithmetic):
 
 @pytest.mark.parametrize("arithmetic", ARITHMETICS, ids=str)
 def test_product_chain_within_bound(arithmetic):
-    _skip_unfused(arithmetic)
+    skip_unfused(arithmetic)
     rng = np.random.default_rng(13)
     terms = (0.5 + 0.5 * rng.random((THREADS, TERMS))).astype(np.float32)
     result = _run(arithmetic, PRODUCT_BODY, terms.ravel())

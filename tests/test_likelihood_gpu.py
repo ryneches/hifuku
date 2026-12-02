@@ -20,7 +20,7 @@ import pytest
 
 from hifuku.alignment import load_alignment
 from hifuku.pruning import log_likelihood
-from hifuku.substitution import EigenDecomp, jc69, gtr, lg
+from hifuku.substitution import lg
 from hifuku.taxa import TaxonTable
 from hifuku.tree_io import read_tree
 
@@ -53,20 +53,6 @@ def gpu_ll():
     from hifuku.gpu_pruning import log_likelihood_gpu
     return log_likelihood_gpu
 
-
-# ---------------------------------------------------------------------------
-# Shared fixtures (mirrors test_likelihood_cpu fixture set)
-
-@pytest.fixture
-def jc_model() -> EigenDecomp:
-    return jc69()
-
-
-@pytest.fixture
-def gtr_custom() -> EigenDecomp:
-    rates = np.array([1.0, 2.0, 0.5, 1.5, 1.0, 0.8])
-    freqs = np.array([0.3, 0.2, 0.25, 0.25])
-    return gtr(rates, freqs)
 
 
 # ---------------------------------------------------------------------------

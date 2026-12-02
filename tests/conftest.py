@@ -15,6 +15,7 @@ survey for real.
 """
 import dataclasses
 import hashlib
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -47,6 +48,53 @@ def synthetic_spec(tmp_path):
         paths[label] = str(p)
     return FrameworkSpec(alignments=paths, charts=[("gA", "gB", "gC")],
                          model="lg", w=0.5, min_occupancy=0.0)
+
+
+_SYNTH_2D = Path(__file__).resolve().parents[1] / "datasets" / "synthetic_2d"
+
+
+@pytest.fixture(scope="module")
+def three_gene_anchors():
+    """The three synthetic genes, their neighbor-joining anchors and their chart."""
+    from hifuku.alignment import load_alignment
+    from hifuku.anchor_triangle import AnchorTriangle
+    from hifuku.nj import nj_tree
+    from hifuku.taxa import TaxonTable
+
+    tt = TaxonTable()
+    alns = {g: load_alignment(str(_SYNTH_2D / f"gene{g}.fasta"), tt)
+            for g in ("A", "B", "C")}
+    r1, r2, r3 = (nj_tree(alns[g], tt) for g in ("A", "B", "C"))
+    triangle = AnchorTriangle.from_anchors(r1, r2, r3)
+    return {"tt": tt, "alns": alns, "r1": r1, "r2": r2, "r3": r3,
+            "triangle": triangle}
+
+
+@pytest.fixture
+def jc_model():
+    """The JC69 model."""
+    from hifuku.substitution import jc69
+    return jc69()
+
+
+@pytest.fixture
+def gtr_custom():
+    """GTR with unequal exchange rates and unequal state frequencies."""
+    from tests.likelihood_cases import custom_gtr
+    return custom_gtr()
+
+
+@pytest.fixture
+def ctx(three_gene_anchors):
+    """A run context for gene A on the chart of the three synthetic genes."""
+    from hifuku.backend import RunContext
+    from hifuku.substitution import jc69
+
+    s = three_gene_anchors
+    return RunContext(anchors=(s["r1"], s["r2"], s["r3"]),
+                      alignment=s["alns"]["A"], model=jc69(),
+                      start_trees=[s["r1"]], triangle=s["triangle"],
+                      taxon_table=s["tt"])
 
 
 def make_archive(framework, tree, cell=0.02, keys=((0, 0),), logL=-100.0):

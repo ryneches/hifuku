@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from hifuku.random_trees import random_newick
+from hifuku.synthetic_trees import random_newick
 from hifuku.split_core import longest_masked_run
 from hifuku.taxa import TaxonTable
 from hifuku.tree_io import read_tree

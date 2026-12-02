@@ -7,15 +7,7 @@ caterpillar tree, which is the deepest shape a given taxon count allows.
 import numpy as np
 import pytest
 
-from hifuku.tree_io import HifukuTree, _parse_newick
-
-
-def caterpillar(n: int) -> HifukuTree:
-    """A maximally unbalanced tree on *n* leaves, the deepest shape possible."""
-    newick = "t0:0.1"
-    for i in range(1, n):
-        newick = f"({newick},t{i}:0.1)"
-    return _parse_newick(newick + ";")
+from hifuku.synthetic_trees import caterpillar
 
 
 class TestDeepTreeRestriction:

@@ -30,7 +30,7 @@ import numpy as np
 
 from hifuku.alignment import load_alignment
 from hifuku.pruning import log_likelihood as cpu_log_likelihood
-from hifuku.random_trees import random_newick
+from hifuku.synthetic_trees import random_newick
 from hifuku.substitution import gtr, lg
 from hifuku.taxa import TaxonTable
 from hifuku.tree_io import read_tree

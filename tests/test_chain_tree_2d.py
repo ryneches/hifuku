@@ -283,12 +283,16 @@ class TestChainTrees2DInit:
         assert len(want) == 2 * self.ct.n_leaves - 3
 
 
-class TestChainTrees2DNNI:
+class _OnTwoChains:
+    """Skip without CUDA and the move kernels, and build two chains of the start tree."""
+
     def setup_method(self):
         if not _cuda_available() or not _KERNELS_OK:
             pytest.skip("CUDA not available")
         self.ct, *_ = _make_ct2d(M=2)
 
+
+class TestChainTrees2DNNI(_OnTwoChains):
     def test_it_changes_the_topology(self):
         big = _make_ct2d_big(M=2)
         u = _find_internal_non_root(big)
@@ -323,12 +327,7 @@ class TestChainTrees2DNNI:
         assert _splits_of_chain(self.ct, m=1) == before
 
 
-class TestChainTrees2DSlide:
-    def setup_method(self):
-        if not _cuda_available() or not _KERNELS_OK:
-            pytest.skip("CUDA not available")
-        self.ct, *_ = _make_ct2d(M=2)
-
+class TestChainTrees2DSlide(_OnTwoChains):
     def test_it_moves_the_edge_it_was_given(self):
         before = self.ct.edge_len.copy_to_host()[0].copy()
         _launch_slide(self.ct, 0, 0, 0.05)
@@ -373,12 +372,7 @@ class TestChainTrees2DSlide:
         assert after == pytest.approx(0.03, rel=1e-5)
 
 
-class TestChainTrees2DScale:
-    def setup_method(self):
-        if not _cuda_available() or not _KERNELS_OK:
-            pytest.skip("CUDA not available")
-        self.ct, *_ = _make_ct2d(M=2)
-
+class TestChainTrees2DScale(_OnTwoChains):
     def test_every_length_is_multiplied(self):
         before = self.ct.edge_len.copy_to_host()[0].copy()
         _launch_scale(self.ct, 0, 2.0)
@@ -405,12 +399,7 @@ class TestChainTrees2DScale:
         assert np.array_equal(before, self.ct.edge_len.copy_to_host()[1])
 
 
-class TestChainTrees2DSPR:
-    def setup_method(self):
-        if not _cuda_available() or not _KERNELS_OK:
-            pytest.skip("CUDA not available")
-        self.ct, *_ = _make_ct2d(M=2)
-
+class TestChainTrees2DSPR(_OnTwoChains):
     def _find_spr_pair(self):
         """Return a valid (prune_node, graft_child) pair for chain 0."""
         h_par = self.ct.parent.copy_to_host()

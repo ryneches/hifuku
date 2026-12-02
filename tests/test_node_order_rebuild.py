@@ -20,17 +20,7 @@ except Exception:
 cuda_required = pytest.mark.skipif(not _CUDA, reason="CUDA required")
 
 from hifuku.chain_tree import _build_node_order
-from hifuku.tree_io import _parse_newick
-
-
-def balanced(n):
-    nodes = [f"t{i}:0.1" for i in range(n)]
-    while len(nodes) > 1:
-        nxt = [f"({nodes[i]},{nodes[i+1]}):0.1" for i in range(0, len(nodes) - 1, 2)]
-        if len(nodes) % 2:
-            nxt.append(nodes[-1])
-        nodes = nxt
-    return _parse_newick(nodes[0].rsplit(":", 1)[0] + ";")
+from hifuku.synthetic_trees import balanced
 
 
 def _rebuild_kernel():
