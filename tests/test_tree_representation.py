@@ -34,6 +34,7 @@ import pytest
 import dendropy
 
 from hifuku.chain_tree import _build_node_order, _build_subtree_leaf_cnt
+from hifuku.random_trees import random_newick
 from hifuku.taxa import TaxonTable
 from hifuku.tree_io import read_tree
 
@@ -51,19 +52,6 @@ NEWICKS = {
                 "(g:0.01,h:0.005):0.4):0.3):0.2):0.1):0.05):0.6);",
     "leaf_on_root": "(a:1.5,((b:0.2,c:0.3):0.4,(d:0.5,(e:0.6,f:0.7):0.8):0.9):1.0);",
 }
-
-
-def random_newick(n_leaves, seed):
-    """A random binary tree with varied branch lengths."""
-    rng = np.random.default_rng(seed)
-    pool = [f"t{i}:{rng.uniform(0.01, 0.9):.6f}" for i in range(n_leaves)]
-    while len(pool) > 1:
-        i, j = (int(x) for x in rng.choice(len(pool), 2, replace=False))
-        a, b = pool[max(i, j)], pool[min(i, j)]
-        for k in sorted((i, j), reverse=True):
-            pool.pop(k)
-        pool.append(f"({a},{b}):{rng.uniform(0.01, 0.9):.6f}")
-    return pool[0].rsplit(":", 1)[0] + ";"
 
 
 ALL_CASES = list(NEWICKS.items()) + [

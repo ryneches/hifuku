@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import numpy as np
 
+from hifuku.random_trees import random_newick
 from hifuku.split_core import longest_masked_run
 from hifuku.taxa import TaxonTable
 from hifuku.tree_io import read_tree
@@ -48,18 +49,6 @@ def _reference_longest(tree, shared):
     return longest
 
 
-def _random_newick(n_leaves, seed):
-    rng = np.random.default_rng(seed)
-    pool = [f"t{i}:0.1" for i in range(n_leaves)]
-    while len(pool) > 1:
-        i, j = (int(x) for x in rng.choice(len(pool), 2, replace=False))
-        a, b = pool[max(i, j)], pool[min(i, j)]
-        for k in sorted((i, j), reverse=True):
-            pool.pop(k)
-        pool.append(f"({a},{b}):0.1")
-    return pool[0].rsplit(":", 1)[0] + ";"
-
-
 def test_a_caterpillar_cut_to_its_two_ends_merges_four_edges():
     """Edges A, (A,B), ((A,B),C) and (((A,B),C),D) become the edge to A."""
     tree = read_tree("((((A:1,B:1):1,C:1):1,D:1):1,E:1);", TaxonTable(),
@@ -74,7 +63,7 @@ def test_a_tree_read_on_all_its_taxa_merges_nothing():
 
 
 def test_the_longest_run_matches_a_walk_down_from_every_node():
-    tree = read_tree(_random_newick(200, seed=3), TaxonTable(),
+    tree = read_tree(random_newick(200, seed=3, lengths=0.1), TaxonTable(),
                      from_string=True)
     rng = np.random.default_rng(5)
     shared = set(rng.choice([f"t{i}" for i in range(200)], 60, replace=False))

@@ -61,6 +61,7 @@ from hifuku.alignment import load_alignment
 from hifuku.constants import METRIC_MIN_SHARED_TAXA
 from hifuku.metric.branch_score import BranchScoreMetric, _parts_of, _shared_parts
 from hifuku.nj import nj_tree
+from hifuku.random_trees import ordered_random_newick
 from hifuku.taxa import TaxonTable
 from hifuku.tree_io import read_tree
 
@@ -80,19 +81,10 @@ REGIMES = ("markers_differing", "markers_common", "synthetic")
 
 # ---- the three regimes -----------------------------------------------------
 
-def _random_newick(labels, rng, scale=1.0):
-    nodes = [f"{x}:{rng.uniform(0.05, 0.5) * scale:.6f}" for x in labels]
-    while len(nodes) > 1:
-        i = rng.integers(0, len(nodes) - 1)
-        a, b = nodes.pop(i), nodes.pop(i)
-        nodes.insert(i, f"({a},{b}):{rng.uniform(0.05, 0.5) * scale:.6f}")
-    return nodes[0].rsplit(":", 1)[0] + ";"
-
-
 def tree_on(labels, rng, tt, scale=1.0):
     """A random tree over ``labels``, in the namespace ``tt``."""
-    return read_tree(_random_newick(list(labels), rng, scale), tt,
-                     from_string=True)
+    newick = ordered_random_newick(list(labels), rng, lengths=(0.05 * scale, 0.5 * scale))
+    return read_tree(newick, tt, from_string=True)
 
 
 @pytest.fixture(scope="module")

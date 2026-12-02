@@ -51,6 +51,7 @@ from hifuku.metric.device import (
     restricted_root_children_device,
 )
 from hifuku.metric.splits import build_split_ref
+from hifuku.random_trees import ordered_random_newick
 from hifuku.taxa import TaxonTable
 from hifuku.tree_io import read_tree
 
@@ -58,15 +59,6 @@ BLOCK = 128
 M = 128
 N_TAXA = 512
 REPEAT = 20
-
-
-def _random_newick(labels, rng):
-    nodes = [f"{x}:{rng.uniform(0.05, 0.5):.6f}" for x in labels]
-    while len(nodes) > 1:
-        i = rng.integers(0, len(nodes) - 1)
-        a, b = nodes.pop(i), nodes.pop(i)
-        nodes.insert(i, f"({a},{b}):{rng.uniform(0.05, 0.5):.6f}")
-    return nodes[0].rsplit(":", 1)[0] + ";"
 
 
 @cuda.jit
@@ -195,8 +187,8 @@ def main():
     rng = np.random.default_rng(0)
     tt = TaxonTable()
     labels = [f"t{i:04d}" for i in range(N_TAXA)]
-    walk = read_tree(_random_newick(labels, rng), tt, from_string=True)
-    anchors = [read_tree(_random_newick(labels, rng), tt, from_string=True)
+    walk = read_tree(ordered_random_newick(labels, rng), tt, from_string=True)
+    anchors = [read_tree(ordered_random_newick(labels, rng), tt, from_string=True)
                for _ in range(3)]
     for t in (walk, *anchors):
         g = np.full(t.n_nodes, -1, dtype=np.int32)
