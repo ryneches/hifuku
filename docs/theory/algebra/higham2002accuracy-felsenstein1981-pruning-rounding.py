@@ -7,24 +7,34 @@ float32 transition matrices and tip partials, on a rooted binary tree with
 n_leaves leaves, N = n_leaves - 1 internal nodes (the root included) and S
 states.  Let the logs and the log-scale sums be float64, at unit roundoff v.
 Then the computed site log-likelihood l^ and the exact value l, for the same
-matrices and tips, satisfy
+matrices and tips and the model's float64 state frequencies, satisfy
 
     |l^ - l| <= -log(1 - gamma_K(u)) + gamma_(N+2)(v) (M + 1),
-    K = N (2S + 2) + S,
+    K = N (2S + 3) + S + 1,
 
 where gamma_k(u) = k u / (1 - k u) and M bounds |l^|.  M is a property of
 the data, not of the arithmetic, and is not derived here.
+
+The count covers three ways to rescale a node and two precisions of the
+state frequencies, so that one bound holds for each of Hifuku's engines:
+
+- the WGSL engine scales by a power of two, which is exact, and holds the
+  frequencies in float32;
+- the CPU engine divides by the largest element, one rounding, and holds the
+  frequencies in float32;
+- the CUDA engine multiplies by a float32 reciprocal of the largest element,
+  two roundings, and holds the frequencies in float64.
 
 Assumptions
 -----------
 - Model (2.4) of floating-point arithmetic, fl(x op y) = (x op y)(1 + delta),
   |delta| <= u, which holds for rounding to nearest with no underflow.  A
   WGSL device need not round to nearest; hifuku.wgsl.device.rounds_to_nearest
-  checks it.
+  checks it.  A float64 operation has v < u, so a count of u-roundings also
+  covers it.
 - No partial element is subnormal.  This is assumed, not derived.
-- Scaling by a power of two is exact under the same assumption.  An engine
-  that divides by the largest element instead pays one rounding, which the
-  count below includes.
+- The log-scale of every engine is the log of the factor it removed, so the
+  rescale adds no error beyond the rounding of the scaled values.
 
 Ref: higham2002accuracy (eq. (2.4); eqs. (3.2) and (3.4); Lemma 3.1, p. 63;
 Lemma 3.3, p. 67).
@@ -69,20 +79,25 @@ print("2. inner product of S terms: at most S factors (1 + delta) on each term")
 
 # 3. The count recurrence.  An element of P x for the edge above a child
 #    carries the child's count plus S.  The node multiplies two such elements
-#    (one rounding) and divides by its largest element (one rounding, or none
-#    for an exact power-of-two scaling).  So c = c_l + c_r + 2S + 2, and by
-#    induction c = (2S + 2) (internal nodes of the subtree).
-c = ((2 * S + 2) * a) + ((2 * S + 2) * b) + 2 * S + 2
-assert sp.expand(c - (2 * S + 2) * (a + b + 1)) == 0
-print("3. count recurrence: c = (2S + 2) * (internal nodes in the subtree)")
+#    (one rounding) and rescales them (at most two roundings: a reciprocal
+#    and a product; one for a division; none for a power of two).  So
+#    c <= c_l + c_r + 2S + 3, and by induction c <= (2S + 3) (internal nodes
+#    of the subtree).
+c = ((2 * S + 3) * a) + ((2 * S + 3) * b) + 2 * S + 3
+assert sp.expand(c - (2 * S + 3) * (a + b + 1)) == 0
+print("3. count recurrence: c <= (2S + 3) * (internal nodes in the subtree)")
 
-# 4. The site likelihood sum_s pi_s root_s adds an inner product of S terms.
-#    Every term is nonnegative, so the factors bound the relative error of
-#    the sum: L^ = L (1 + theta_K) with K = N (2S + 2) + S.
+# 4. The site likelihood sum_s pi_s root_s.  The root's children give two
+#    elements of count at most c + S each and their product one more, which
+#    the root's share of (2S + 3) covers.  The inner product with pi adds S,
+#    and a float32 copy of the frequencies adds one rounding per term
+#    relative to the float64 model frequencies.  Every term is nonnegative,
+#    so the factors bound the relative error of the sum:
+#    L^ = L (1 + theta_K) with K = N (2S + 3) + S + 1.
 N = sp.symbols("N", positive=True)
-K = N * (2 * S + 2) + S
-assert sp.expand(K.subs(N, 1).subs(S, 4)) == 14
-print("4. K = N (2S + 2) + S; for one internal node and four states, K = 14")
+K = N * (2 * S + 3) + S + 1
+assert sp.expand(K.subs(N, 1).subs(S, 4)) == 16
+print("4. K = N (2S + 3) + S + 1; for one internal node and four states, K = 16")
 
 # 5. For |theta| <= g < 1, |log(1 + theta)| <= -log(1 - g): log(1 + theta) is
 #    increasing, so it lies in [log(1 - g), log(1 + g)], and

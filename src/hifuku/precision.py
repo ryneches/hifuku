@@ -146,13 +146,16 @@ def pruning_log_error(n_leaves: int, n_states: int, kind: str, magnitude: float)
     """Return a bound on the error of one engine's site log-likelihood.
 
     The bound is on the distance between the computed value and the exact
-    value for the same float32 transition matrices and tip partials.  The
-    partial likelihoods are at precision ``kind``.  Every term of the pruning
-    recursion is nonnegative, so the relative error of the site likelihood is
-    at most ``gamma_K``, with ``K = N (2S + 2) + S`` for ``N = n_leaves - 1``
-    internal nodes and ``S = n_states`` states.  The logs and the log-scale
-    sums are float64.  ``magnitude`` is a bound on the absolute value of the
-    computed site log-likelihood.
+    value for the same float32 transition matrices and tip partials and the
+    model's float64 state frequencies.  The partial likelihoods are at
+    precision ``kind``.  Every term of the pruning recursion is nonnegative,
+    so the relative error of the site likelihood is at most ``gamma_K``, with
+    ``K = N (2S + 3) + S + 1`` for ``N = n_leaves - 1`` internal nodes and
+    ``S = n_states`` states.  The count covers the rescaling of each of
+    Hifuku's engines: a power of two (WGSL), a division (CPU) or a reciprocal
+    and a product (CUDA), and frequencies held in float32.  The logs and the
+    log-scale sums are float64.  ``magnitude`` is a bound on the absolute
+    value of the computed site log-likelihood.
 
     The bound assumes rounding to nearest and no subnormal partial element.
 
@@ -166,7 +169,7 @@ def pruning_log_error(n_leaves: int, n_states: int, kind: str, magnitude: float)
         If ``K u`` reaches 1, where the bound has no meaning.
     """
     internal = n_leaves - 1
-    count = internal * (2 * n_states + 2) + n_states
+    count = internal * (2 * n_states + 3) + n_states + 1
     g = _gamma(count, UNIT_ROUNDOFF[kind])
     if g >= 1.0:
         raise ValueError(

@@ -1,8 +1,8 @@
 """Random trees and alignments for the likelihood tests, and a float64 reference.
 
 The reference runs Felsenstein pruning in float64 on the float32 transition
-matrices that the engines use, so it differs from an engine only by the
-rounding of the partial likelihoods.
+matrices that the engines use, with the model's float64 state frequencies, so
+it differs from an engine only by rounding.
 """
 import numpy as np
 
@@ -53,5 +53,4 @@ def reference_pattern_log_likelihoods(tree, alignment, model):
 
     for k in list(tree.node_order) + [tree.root]:
         partial[k] = edge(int(tree.left_child[k])) * edge(int(tree.right_child[k]))
-    freqs = model.freqs.astype(np.float32).astype(np.float64)
-    return np.log(freqs @ partial[tree.root])
+    return np.log(model.freqs.astype(np.float64) @ partial[tree.root])
