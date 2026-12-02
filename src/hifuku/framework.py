@@ -27,7 +27,6 @@ import hashlib
 import json
 import platform
 import socket
-import subprocess
 import warnings
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -37,6 +36,8 @@ import numpy as np
 
 from hifuku.constants import DIGEST_SCHEME, MIN_TAXON_OCCUPANCY
 from hifuku.digest import framework_digest
+from hifuku.provenance import as_str as _s
+from hifuku.provenance import git_sha as _git_sha
 
 _STR_DTYPE = h5py.string_dtype(encoding="utf-8")
 
@@ -45,11 +46,6 @@ _STR_DTYPE = h5py.string_dtype(encoding="utf-8")
 #: how often it is the one that did.
 _MISMATCH_KEYS = ("hifuku_version", "git_sha", "host", "device_arch",
                   "numba_version", "cuda_version", "python_version")
-
-
-def _s(x) -> str:
-    """Convert bytes to string; pass through str."""
-    return x.decode("utf-8") if isinstance(x, (bytes, bytearray)) else str(x)
 
 
 def _sha256(path) -> str:
@@ -72,16 +68,6 @@ def toml_value(value) -> str:
             "a TOML file cannot store None; omit the key instead")
     return repr(value)
 
-
-def _git_sha() -> str:
-    try:
-        out = subprocess.run(
-            ["git", "rev-parse", "HEAD"], capture_output=True, text=True,
-            cwd=Path(__file__).parent,
-        )
-        return out.stdout.strip() if out.returncode == 0 else "unknown"
-    except Exception:
-        return "unknown"
 
 
 def _device_arch() -> str:
