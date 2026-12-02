@@ -19,9 +19,10 @@ from importlib.resources import files
 import numpy as np
 
 from hifuku.constants import FF_LOW_PART_MIN, WGSL_WORKGROUP_SIZE, _SITE_L_FLOOR
+from hifuku.precision import weighted_product_log_error
 from hifuku.pruning import _leaf_rows
-from hifuku.wgsl.arithmetic import Arithmetic, wgsl_source
-from hifuku.wgsl.device import run_kernel, storage_limit
+from hifuku.wgsl.arithmetic import ARITHMETICS, Arithmetic, wgsl_source
+from hifuku.wgsl.device import rounds_to_nearest, run_kernel, storage_limit
 
 #: The precision of each quantity this engine returns, as an engine records it.
 PRECISION: dict = {"logL": "float32"}
@@ -34,6 +35,8 @@ _PART = np.dtype([("hi", "<f4"), ("lo", "<f4"), ("exponent", "<i4"), ("unused", 
 # Every exponent in the product kernel is an i32.  The host refuses an input
 # whose exponents could reach this magnitude.
 _EXPONENT_LIMIT = 2 ** 30
+# The variant that choose_arithmetic adopted in this process.
+_CHOSEN: dict = {}
 
 
 def transition_matrices(tree, model) -> np.ndarray:
@@ -200,12 +203,93 @@ def weighted_log_product(sites: np.ndarray, weights: np.ndarray, arithmetic: Ari
                        normalized_sites(sites), weights, arithmetic)
 
 
-def log_likelihood(tree, alignment, model, *, arithmetic: Arithmetic, p_matrices=None) -> float:
+def _self_test_input():
+    rng = np.random.default_rng(0)
+    n = 1000
+    m = (0.5 + 0.5 * rng.random(n)).astype(np.float32)
+    exponent = rng.integers(-60, 1, n).astype(np.float32)
+    weights = rng.choice([0, 1, 2, 3, 17, 250, 4999], n).astype(np.uint32)
+    return np.stack([m, exponent], axis=1), weights
+
+
+def self_test(arithmetic: Arithmetic, run=None) -> str | None:
+    """Run the product kernel in ``arithmetic`` on a fixed input, and say why it fails.
+
+    The kernel's total is compared with the host's float64 sum of the same
+    site values, within :func:`hifuku.precision.weighted_product_log_error`.
+    Both sides start from the same values, so the comparison measures the
+    float-float arithmetic alone.  ``run(sites, weights)`` replaces the
+    production kernel of ``arithmetic``.
+
+    Returns None when the total is within the bound, and the reason when it
+    is not.
+    """
+    sites, weights = _self_test_input()
+    norm = normalized_sites(sites)
+    if run is None:
+        source = product_kernel_source(wgsl_source(arithmetic))
+
+        def run(s, w):
+            return run_product(source, s, w, arithmetic)
+
+    got = run(norm, weights)
+    want = host_log_product(sites, weights)
+    magnitudes = np.abs(np.log(norm[:, 0].astype(np.float64))
+                        + norm[:, 1].astype(np.float64) * math.log(2.0))
+    bound = weighted_product_log_error(weights, magnitudes, WGSL_WORKGROUP_SIZE)
+    if abs(got - want) <= bound:
+        return None
+    return (f"the total differs from the host sum by {abs(got - want):.3e}, "
+            f"past the bound of {bound:.3e}")
+
+
+def choose_arithmetic(candidates=ARITHMETICS, check=None, rounding=None) -> Arithmetic:
+    """Return the first variant whose self-test passes on this device.
+
+    ``check(arithmetic)`` returns None for a variant that passes, and
+    defaults to :func:`self_test`.  ``rounding()`` says whether the device
+    rounds to nearest, and defaults to
+    :func:`hifuku.wgsl.device.rounds_to_nearest`.  A variant whose check
+    raises, for example because the shader does not compile, is skipped.
+    With the defaults, the choice is made once per process.
+
+    Raises
+    ------
+    RuntimeError
+        If the device does not round to nearest, which every variant
+        assumes, or if no variant passes.  The message names each variant
+        and the reason it failed.
+    """
+    default = check is None and rounding is None and candidates is ARITHMETICS
+    if default and "choice" in _CHOSEN:
+        return _CHOSEN["choice"]
+    if not (rounding or rounds_to_nearest)():
+        raise RuntimeError("the device does not round float32 addition to nearest, "
+                           "and every float-float variant assumes that it does.")
+    reasons = []
+    for arithmetic in candidates:
+        try:
+            reason = (check or self_test)(arithmetic)
+        except Exception as exc:
+            reason = f"{type(exc).__name__}: {exc}"
+        if reason is None:
+            if default:
+                _CHOSEN["choice"] = arithmetic
+            return arithmetic
+        reasons.append(f"{arithmetic}: {reason}")
+    raise RuntimeError("no float-float variant is exact on this device.  "
+                       + "  ".join(reasons))
+
+
+def log_likelihood(tree, alignment, model, *, arithmetic: Arithmetic | None = None,
+                   p_matrices=None) -> float:
     """Return the total log-likelihood, computed on the device.
 
     The pruning kernel gives the site value of each pattern, and the product
     kernel multiplies the values, raised to the pattern weights, in
-    float-float.  The host takes one float64 log per workgroup.
+    float-float.  The host takes one float64 log per workgroup.  When
+    ``arithmetic`` is None, :func:`choose_arithmetic` chooses the variant.
     """
+    arithmetic = arithmetic or choose_arithmetic()
     sites = site_values(tree, alignment, model, p_matrices=p_matrices)
     return weighted_log_product(sites, alignment.weights.astype(np.uint32), arithmetic)
