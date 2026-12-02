@@ -92,6 +92,15 @@ def test_a_tree_too_large_for_one_pattern_is_refused(tmp_path, monkeypatch):
         likelihood.site_values(tree, aln, jc69())
 
 
+def test_transition_matrices_too_large_for_the_device_are_refused(tmp_path, monkeypatch):
+    import hifuku.wgsl.likelihood as likelihood
+    tree, aln = random_case(tmp_path, 24, 10, "DNA", seed=9)
+    # One pattern's partials (352 bytes) fit, and the 47 matrices (3008 bytes) do not.
+    monkeypatch.setattr(likelihood, "storage_limit", lambda: 1000)
+    with pytest.raises(ValueError, match="transition matrices"):
+        likelihood.site_values(tree, aln, jc69())
+
+
 def test_a_zero_likelihood_pattern_is_finite(tmp_path):
     from hifuku.alignment import load_alignment
     from hifuku.taxa import TaxonTable
@@ -161,6 +170,24 @@ def test_weight_zero_contributes_nothing(arithmetic):
     sites = np.array([[0.75, -3.0], [0.6, -9.0]], dtype=np.float32)
     weights = np.array([0, 0], dtype=np.uint32)
     assert weighted_log_product(sites, weights, arithmetic) == 0.0
+
+
+def test_the_product_splits_its_dispatch_at_the_workgroup_limit(monkeypatch):
+    import hifuku.wgsl.likelihood as likelihood
+    sites, weights = _fixed_sites(300, seed=300)
+    whole = likelihood.weighted_log_product(sites, weights, ARITHMETICS[-1])
+    dispatched = []
+    real_run_kernel = likelihood.run_kernel
+
+    def recording(code, inputs, out_nbytes, workgroups, *args, **kwargs):
+        dispatched.append(workgroups)
+        return real_run_kernel(code, inputs, out_nbytes, workgroups, *args, **kwargs)
+
+    monkeypatch.setattr(likelihood, "run_kernel", recording)
+    monkeypatch.setattr(likelihood, "_MAX_WORKGROUPS", 2)
+    split = likelihood.weighted_log_product(sites, weights, ARITHMETICS[-1])
+    assert max(dispatched) <= 2 and sum(dispatched) == 5
+    assert split == whole
 
 
 def test_the_bound_is_far_below_float32_rounding():

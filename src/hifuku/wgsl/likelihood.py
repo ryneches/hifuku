@@ -78,8 +78,8 @@ def site_values(tree, alignment, model, *, p_matrices=None, chunk_patterns=None)
     ------
     ValueError
         If the model does not fit the alignment, a tree leaf is not in the
-        alignment, or the partials of one pattern do not fit the storage
-        limit of the device.
+        alignment, or the transition matrices or the partials of one pattern
+        do not fit the storage limit of the device.
     """
     rows = _leaf_rows(tree, alignment, model)
     P = transition_matrices(tree, model) if p_matrices is None else p_matrices
@@ -88,6 +88,12 @@ def site_values(tree, alignment, model, *, p_matrices=None, chunk_patterns=None)
     inner = tree.n_nodes - 1 - tree.n_leaves
     per_pattern = max(inner, 1) * model.n_states * 4
     limit = storage_limit()
+    pmat = np.ascontiguousarray(P, dtype=np.float32).ravel()
+    if pmat.nbytes > limit:
+        raise ValueError(
+            f"the transition matrices of a {tree.n_leaves}-taxon tree need "
+            f"{pmat.nbytes} bytes, more than the storage limit of {limit} bytes "
+            f"of the device.")
     fit = limit // per_pattern
     if fit < 1:
         raise ValueError(
@@ -98,7 +104,6 @@ def site_values(tree, alignment, model, *, p_matrices=None, chunk_patterns=None)
                 chunk_patterns if chunk_patterns else n_patterns)
     code = _source(tree, model)
     order = _order(tree)
-    pmat = np.ascontiguousarray(P, dtype=np.float32).ravel()
     freqs = model.freqs.astype(np.float32)
     out = np.empty((n_patterns, 2), dtype=np.float32)
     for start in range(0, n_patterns, chunk):
@@ -183,10 +188,18 @@ def run_product(source: str, sites: np.ndarray, weights: np.ndarray,
         raise ValueError(
             f"an exponent of the product could reach {_EXPONENT_LIMIT}, past the "
             f"range that the kernel holds.  Split the patterns.")
-    raw = run_kernel(source, [np.ascontiguousarray(sites, dtype=np.float32), w,
-                              np.array([n], dtype=np.uint32)],
-                     _PART.itemsize * groups, groups, arithmetic)
-    parts = np.frombuffer(raw, dtype=_PART)
+    sites = np.ascontiguousarray(sites, dtype=np.float32)
+    pieces = []
+    # One dispatch holds at most _MAX_WORKGROUPS groups.  Each slice starts on
+    # a group boundary, so the groups, and the bound, do not change.
+    for first in range(0, groups, _MAX_WORKGROUPS):
+        count = min(_MAX_WORKGROUPS, groups - first)
+        lo, hi = first * WGSL_WORKGROUP_SIZE, min(n, (first + count) * WGSL_WORKGROUP_SIZE)
+        raw = run_kernel(source, [sites[lo:hi], w[lo:hi],
+                                  np.array([hi - lo], dtype=np.uint32)],
+                         _PART.itemsize * count, count, arithmetic)
+        pieces.append(np.frombuffer(raw, dtype=_PART))
+    parts = np.concatenate(pieces)
     logs = [math.log(float(p["hi"]) + float(p["lo"])) for p in parts]
     return math.fsum(logs) + int(parts["exponent"].astype(np.int64).sum()) * math.log(2.0)
 
