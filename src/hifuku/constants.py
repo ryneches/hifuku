@@ -59,6 +59,23 @@ WGSL_RUNTIME_GROUP: int = 1
 # docs/theory/algebra/joldes2017tight-error-free-domain.py.
 FF_TWO_SUM_MIN: float = 2.0 ** -103
 FF_TWO_PROD_MIN: float = 2.0 ** -79
+# The relative error bound of one float-float addition, ff_add, which is
+# AccurateDWPlusDW with its 2Sums done as a comparison and Fast2Sum.  The
+# bound holds for p >= 3 and is asymptotically optimal.
+# Ref: joldes2017tight (Theorem 3.1, p. 7; p. 3 for the Fast2Sum form);
+# muller2022formalization (Property 2.2, p. 5).
+FF_ADD_RELATIVE_ERROR: float = (
+    3 * UNIT_ROUNDOFF["float32"] ** 2 / (1 - 4 * UNIT_ROUNDOFF["float32"]))
+# The relative error bound of one float-float multiplication, ff_mul, which is
+# DWTimesDW1, or DWTimesDW2 when a compiler contracts it to an fma.  The WGSL
+# specification names no tie-breaking rule for rounding to nearest, so this is
+# the larger of the two bounds that hold for any rule: 11u^2 / (2 (1 + u)^2)
+# for DWTimesDW1 (p >= 6) and 5u^2 / (1 + u)^2 for DWTimesDW2 (p >= 5).
+# Ref: muller2022formalization (Theorems 2.7 and 2.8, p. 9).
+# The chain bounds that use both constants are derived in
+# docs/theory/algebra/joldes2017tight-ff-chain-bounds.py.
+FF_MUL_RELATIVE_ERROR: float = (
+    11 * UNIT_ROUNDOFF["float32"] ** 2 / (2 * (1 + UNIT_ROUNDOFF["float32"]) ** 2))
 
 # ---- Numerical floors ----
 # Each floor is the smallest input one operation accepts, not a tolerance on a
