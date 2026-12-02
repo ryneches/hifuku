@@ -63,6 +63,60 @@ The tolerances between the engines come from `pruning_log_error` and
 
 ::: hifuku.wgsl.device.storage_limit
 
+::: hifuku.wgsl.device.workgroup_limit
+
+::: hifuku.wgsl.device.profiling
+
+::: hifuku.wgsl.device.KernelRecord
+
+::: hifuku.wgsl.device.clear_pipeline_cache
+
+::: hifuku.wgsl.device.cached_pipeline_count
+
+## Survey primitives
+
+The survey engine keys splits by 64-bit values and draws from a generator
+with 64-bit state. WGSL has no 64-bit integer, so `u64.wgsl` holds one as
+`vec2<u32>(low, high)`, with exact addition, subtraction, the low half of a
+product, shifts, rotations and comparisons.
+
+`xoroshiro.wgsl` advances the xoroshiro128+ generator of the CUDA engine and
+draws its float32 uniform, the top 24 bits of a word times 2^-24. The host
+seeds the walkers with `initial_states`, as Numba seeds them, so the WGSL and
+CUDA engines draw the same words from the same seed. A walker's state is the
+two words that the CUDA engine saves in a checkpoint.
+
+`splits.wgsl` computes leaf values, clade values and split keys as
+`hifuku.tree_io` does, and `split_search.wgsl` searches an anchor's sorted
+key table. `library` assembles these files with their dependencies.
+
+A browser allows 8 storage buffers for each shader stage. `pack` lays many
+typed arrays in one buffer, and `wgsl_offsets` gives the start of each as a
+WGSL constant.
+
+`run_kernel` compiles each kernel source once. Inside `profiling`, it records
+the time of each call in a `KernelRecord`.
+
+::: hifuku.wgsl.library.library
+
+::: hifuku.wgsl.library.wgsl_f32
+
+::: hifuku.wgsl.packing.pack
+
+::: hifuku.wgsl.packing.unpack
+
+::: hifuku.wgsl.packing.wgsl_offsets
+
+::: hifuku.wgsl.xoroshiro.initial_states
+
+::: hifuku.wgsl.xoroshiro.initial_states_reference
+
+::: hifuku.wgsl.xoroshiro.next_word
+
+::: hifuku.wgsl.xoroshiro.jump
+
+::: hifuku.wgsl.xoroshiro.uniform_float32
+
 ## The likelihood functions
 
 ::: hifuku.wgsl.likelihood.pattern_log_likelihoods

@@ -2,21 +2,78 @@
 
 The process holds one wgpu device, created on first use with a preference for
 a high-performance adapter.  ``run_kernel`` runs one compute kernel with a fixed
-binding convention, which the tests and the likelihood kernels share.
+binding convention, which the tests and the likelihood kernels share.  It
+compiles a pipeline once for each source, and inside :func:`profiling` it
+records the time of each call.
 
 This module needs the extra ``hifuku[wgsl]``.  It imports wgpu only inside its
 functions, so that ``import hifuku.wgsl.device`` works without it.
 """
 from __future__ import annotations
 
+import time
+from collections import OrderedDict
 from collections.abc import Sequence
+from contextlib import contextmanager
+from dataclasses import dataclass
 
 import numpy as np
 
-from hifuku.constants import WGSL_RUNTIME_GROUP
+from hifuku.constants import WGSL_PIPELINE_CACHE_SIZE, WGSL_RUNTIME_GROUP
 from hifuku.wgsl.arithmetic import Arithmetic, wgsl_source
 
 _DEVICE = None
+# The compiled pipeline of each (device, kernel source), least recently used
+# first.  A pipeline belongs to the device that compiled it, so the device is
+# part of the key.
+_PIPELINES: OrderedDict = OrderedDict()
+# The records that profiling() collects, or None outside it.
+_RECORDS: list | None = None
+
+
+@dataclass(frozen=True)
+class KernelRecord:
+    """The time one ``run_kernel`` call spent in each phase, in seconds.
+
+    ``compiled`` is True when the call created the pipeline, and False when it
+    reused one from the cache.  ``run_s`` runs from the submission of the
+    dispatch to the end of the read of the output, so it holds the kernel and
+    the copy back to the host.  The times are host wall time.
+    """
+
+    name: str
+    compiled: bool
+    compile_s: float
+    upload_s: float
+    run_s: float
+
+
+@contextmanager
+def profiling():
+    """Collect one :class:`KernelRecord` for each ``run_kernel`` call inside.
+
+    A ``profiling`` inside another one collects its own records, and passes
+    them to the outer one when it ends.
+    """
+    global _RECORDS
+    outer, _RECORDS = _RECORDS, []
+    inner = _RECORDS
+    try:
+        yield inner
+    finally:
+        _RECORDS = outer
+        if outer is not None:
+            outer.extend(inner)
+
+
+def clear_pipeline_cache() -> None:
+    """Forget every compiled pipeline."""
+    _PIPELINES.clear()
+
+
+def cached_pipeline_count() -> int:
+    """Return how many compiled pipelines the cache holds."""
+    return len(_PIPELINES)
 
 
 def _wgpu():
@@ -75,6 +132,7 @@ def default_device():
         wgpu = _wgpu()
         adapter = choose_adapter(wgpu.gpu.enumerate_adapters_sync())
         _DEVICE = adapter.request_device_sync()
+        clear_pipeline_cache()      # a pipeline belongs to one device
     return _DEVICE
 
 
@@ -96,7 +154,7 @@ def workgroup_limit() -> int:
 
 def run_kernel(code: str, inputs: Sequence[np.ndarray], out_nbytes: int,
                workgroups: int, arithmetic: Arithmetic | None = None,
-               scratch: Sequence[int] = ()) -> bytes:
+               scratch: Sequence[int] = (), name: str | None = None) -> bytes:
     """Run the entry point ``main`` of ``code`` once, and return its output.
 
     Group 0 holds the inputs at bindings 0 to ``len(inputs) - 1``, as read-only
@@ -108,13 +166,28 @@ def run_kernel(code: str, inputs: Sequence[np.ndarray], out_nbytes: int,
     Group :data:`~hifuku.constants.WGSL_RUNTIME_GROUP`, binding 0, holds the
     runtime zero when ``arithmetic.needs_runtime``.  When ``arithmetic`` is
     None, the code holds no float-float library and no runtime group is bound.
+
+    A pipeline is compiled once for each source and reused.  ``name`` labels
+    the :class:`KernelRecord` that :func:`profiling` collects.
     """
     wgpu = _wgpu()
     device = default_device()
     storage = wgpu.BufferUsage.STORAGE
-    pipeline = device.create_compute_pipeline(
-        layout="auto",
-        compute={"module": device.create_shader_module(code=code), "entry_point": "main"})
+    start = time.perf_counter()
+    key = (id(device), code)
+    pipeline = _PIPELINES.get(key)
+    compiled = pipeline is None
+    if compiled:
+        pipeline = device.create_compute_pipeline(
+            layout="auto",
+            compute={"module": device.create_shader_module(code=code), "entry_point": "main"})
+        _PIPELINES[key] = (device, pipeline)
+        while len(_PIPELINES) > WGSL_PIPELINE_CACHE_SIZE:
+            _PIPELINES.popitem(last=False)
+    else:
+        _PIPELINES.move_to_end(key)
+        pipeline = pipeline[1]
+    compiled_at = time.perf_counter()
     buffers = [device.create_buffer_with_data(data=np.ascontiguousarray(a), usage=storage)
                for a in inputs]
     output = device.create_buffer(size=out_nbytes, usage=storage | wgpu.BufferUsage.COPY_SRC)
@@ -131,6 +204,7 @@ def run_kernel(code: str, inputs: Sequence[np.ndarray], out_nbytes: int,
     if arithmetic is not None and arithmetic.needs_runtime:
         zero = device.create_buffer_with_data(data=np.zeros(1, np.uint32), usage=storage)
         groups.append((WGSL_RUNTIME_GROUP, bind(WGSL_RUNTIME_GROUP, [zero])))
+    uploaded_at = time.perf_counter()
     encoder = device.create_command_encoder()
     compute_pass = encoder.begin_compute_pass()
     compute_pass.set_pipeline(pipeline)
@@ -139,7 +213,12 @@ def run_kernel(code: str, inputs: Sequence[np.ndarray], out_nbytes: int,
     compute_pass.dispatch_workgroups(workgroups)
     compute_pass.end()
     device.queue.submit([encoder.finish()])
-    return bytes(device.queue.read_buffer(output))
+    result = bytes(device.queue.read_buffer(output))
+    if _RECORDS is not None:
+        _RECORDS.append(KernelRecord(name or "kernel", compiled, compiled_at - start,
+                                     uploaded_at - compiled_at,
+                                     time.perf_counter() - uploaded_at))
+    return result
 
 
 _ROUNDING_PROBE = """

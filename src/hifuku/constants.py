@@ -52,6 +52,11 @@ WGSL_RUNTIME_GROUP: int = 1
 # GPUs (32 or 64 lanes) and is within the WebGPU default limit of 256.  The
 # product kernel's tree reduction needs a power of two.
 WGSL_WORKGROUP_SIZE: int = 64
+# The compiled WGSL pipelines kept for reuse, least recently used first out.
+# A kernel whose source holds per-call sizes or offsets compiles once for each
+# distinct source, so the cache needs a bound.  A survey runs a few dozen
+# distinct kernels, which this holds with room to spare.
+WGSL_PIPELINE_CACHE_SIZE: int = 256
 # The WGSL pruning kernel returns each pattern's exponent to the host as an f32,
 # and the product kernel takes it back as one.  An f32 holds every integer below
 # 2^24 exactly, so the host refuses a tree whose exponent could reach this.

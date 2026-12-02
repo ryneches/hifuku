@@ -39,6 +39,16 @@ describe only what is current.
   compare the three engines within these bounds.
 - `scripts/wgsl_likelihood_bench.py` times the CPU, CUDA and WGSL likelihood
   engines on the same random trees.
+- `hifuku.wgsl.device.run_kernel` compiles each kernel source once.
+  `profiling` records the compile, upload and run time of each call.
+- `hifuku.wgsl.packing` lays many typed arrays in one storage buffer, for the
+  browser limit of 8 storage buffers for each shader stage.
+- WGSL survey primitives: exact 64-bit unsigned arithmetic, the xoroshiro128+
+  generator and uniform draw of the CUDA engine, split keys, and the search of
+  a sorted key table. Each gives the same bits as the CUDA engine.
+  `hifuku.wgsl.xoroshiro` seeds the walkers as Numba seeds them, without CUDA.
+- `scripts/wgsl_primitives_bench.py` times the primitives against the CUDA
+  engine's device functions.
 
 ### Fixed
 - Processes that start at the same time no longer fill Numba's on-disk cache
