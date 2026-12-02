@@ -115,19 +115,17 @@ def site_values(tree, alignment, model, *, p_matrices=None, chunk_patterns=None)
 def pattern_log_likelihoods(tree, alignment, model, *, p_matrices=None) -> np.ndarray:
     """Return the log-likelihood of each site pattern, computed on the device.
 
-    The host takes ``log(L) + E log 2`` in float64.  A site likelihood below
-    ``_SITE_L_FLOOR`` becomes the floor, so a pattern of likelihood zero gives
-    a finite value.  The CPU engine applies the floor to the scaled value, so
-    the two engines do not agree on such a pattern.
+    The host takes ``log(max(L, _SITE_L_FLOOR)) + E log 2`` in float64.  As in
+    the CPU engine, the floor applies to the scaled value ``L``, so it raises
+    only a scaled likelihood of zero, and a site likelihood far below the
+    floor keeps its value.  For a pattern of likelihood zero the two engines
+    give different finite values, because their scales differ.
 
     Returns float64 ``(n_patterns,)``.
     """
     values = site_values(tree, alignment, model, p_matrices=p_matrices)
-    scaled = values[:, 0].astype(np.float64)
-    exponent = values[:, 1].astype(np.float64)
-    with np.errstate(divide="ignore"):
-        logs = np.log(scaled) + exponent * math.log(2.0)
-    return np.maximum(logs, math.log(_SITE_L_FLOOR))
+    scaled = np.maximum(values[:, 0].astype(np.float64), _SITE_L_FLOOR)
+    return np.log(scaled) + values[:, 1].astype(np.float64) * math.log(2.0)
 
 
 def product_kernel_source(library: str) -> str:
@@ -150,17 +148,13 @@ def normalized_sites(values: np.ndarray) -> np.ndarray:
     """Return each site value as ``(m, E)``, with ``m`` in [1/2, 1), floored.
 
     ``values`` holds ``(L, E)`` per pattern, for the site likelihood ``L 2^E``.
-    A value below ``_SITE_L_FLOOR``, zero included, becomes the floor.
+    As in :func:`pattern_log_likelihoods`, the floor ``_SITE_L_FLOOR``
+    applies to the scaled value ``L``, so only a scaled likelihood of zero
+    changes.
     """
-    scaled = values[:, 0].astype(np.float64)
-    exponent = values[:, 1].astype(np.float64)
+    scaled = np.maximum(values[:, 0].astype(np.float64), _SITE_L_FLOOR)
     m, e = np.frexp(scaled)
-    with np.errstate(divide="ignore", invalid="ignore"):
-        low = (scaled <= 0.0) | (np.log(scaled) + exponent * math.log(2.0)
-                                 < math.log(_SITE_L_FLOOR))
-    floor_m, floor_e = math.frexp(_SITE_L_FLOOR)
-    m = np.where(low, floor_m, m)
-    exponent = np.where(low, floor_e, exponent + e)
+    exponent = values[:, 1].astype(np.float64) + e
     return np.stack([m.astype(np.float32), exponent.astype(np.float32)], axis=1)
 
 

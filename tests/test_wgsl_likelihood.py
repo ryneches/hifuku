@@ -54,6 +54,16 @@ def test_short_branches_agree(tmp_path):
     _assert_patterns_agree(tree, aln, jc69())
 
 
+def test_site_likelihoods_below_the_floor_are_kept(tmp_path):
+    # Many sites of a 200-taxon protein tree have log-likelihoods near -700,
+    # below log(_SITE_L_FLOOR) = -690.8.  The floor guards a scaled value of
+    # zero, not a small likelihood that the rescaling represents.
+    tree, aln = random_case(tmp_path, 200, 400, "AA", seed=200)
+    from hifuku.constants import _SITE_L_FLOOR
+    assert cpu_patterns(tree, aln, lg()).min() < math.log(_SITE_L_FLOOR)
+    _assert_patterns_agree(tree, aln, lg())
+
+
 def test_two_and_three_taxa(tmp_path):
     for n_taxa in (2, 3):
         tree, aln = random_case(tmp_path, n_taxa, 40, "DNA", seed=n_taxa)
@@ -192,6 +202,31 @@ def test_the_total_agrees_with_the_cpu_engine(tmp_path, name):
              + _gamma(len(patterns) + 1, UNIT_ROUNDOFF["float64"])
              * float(np.dot(weights, np.abs(patterns))))
     assert abs(got - want) <= bound, (got, want, bound)
+
+
+def test_the_total_keeps_site_likelihoods_below_the_floor(tmp_path):
+    from hifuku.pruning import log_likelihood as cpu_total
+    from hifuku.wgsl.likelihood import log_likelihood
+    tree, aln = random_case(tmp_path, 200, 400, "AA", seed=200)
+    got = log_likelihood(tree, aln, lg(), arithmetic=ARITHMETICS[-1])
+    want = cpu_total(tree, aln, lg())
+    patterns = cpu_patterns(tree, aln, lg())
+    per = [2 * pruning_log_error(tree.n_leaves, 20, _kind(), abs(x)) for x in patterns]
+    bound = (float(np.dot(aln.weights, per))
+             + weighted_product_log_error(aln.weights.astype(np.uint32), np.abs(patterns),
+                                          WGSL_WORKGROUP_SIZE)
+             + _gamma(len(patterns) + 1, UNIT_ROUNDOFF["float64"])
+             * float(np.dot(aln.weights, np.abs(patterns))))
+    assert abs(got - want) <= bound, (got, want, bound)
+
+
+def test_a_scaled_zero_is_floored_like_the_cpu_engine():
+    from hifuku.constants import _SITE_L_FLOOR
+    from hifuku.wgsl.likelihood import normalized_sites
+    norm = normalized_sites(np.array([[0.0, -40.0], [0.75, -2000.0]], dtype=np.float32))
+    values = np.log(norm[:, 0].astype(np.float64)) + norm[:, 1] * math.log(2.0)
+    assert values[0] == pytest.approx(math.log(_SITE_L_FLOOR) - 40.0 * math.log(2.0))
+    assert values[1] == pytest.approx(math.log(0.75) - 2000.0 * math.log(2.0))
 
 
 def test_total_is_finite_with_a_zero_likelihood_pattern(tmp_path):
