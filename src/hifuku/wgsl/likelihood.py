@@ -18,8 +18,9 @@ from importlib.resources import files
 
 import numpy as np
 
-from hifuku.constants import WGSL_WORKGROUP_SIZE, _SITE_L_FLOOR
+from hifuku.constants import FF_LOW_PART_MIN, WGSL_WORKGROUP_SIZE, _SITE_L_FLOOR
 from hifuku.pruning import _leaf_rows
+from hifuku.wgsl.arithmetic import Arithmetic, wgsl_source
 from hifuku.wgsl.device import run_kernel, storage_limit
 
 #: The precision of each quantity this engine returns, as an engine records it.
@@ -28,6 +29,11 @@ PRECISION: dict = {"logL": "float32"}
 # The largest workgroup count in one dimension of a dispatch, the WebGPU
 # default limit.
 _MAX_WORKGROUPS = 65535
+# One group product of the product kernel, as the kernel writes it.
+_PART = np.dtype([("hi", "<f4"), ("lo", "<f4"), ("exponent", "<i4"), ("unused", "<i4")])
+# Every exponent in the product kernel is an i32.  The host refuses an input
+# whose exponents could reach this magnitude.
+_EXPONENT_LIMIT = 2 ** 30
 
 
 def transition_matrices(tree, model) -> np.ndarray:
@@ -119,3 +125,87 @@ def pattern_log_likelihoods(tree, alignment, model, *, p_matrices=None) -> np.nd
     with np.errstate(divide="ignore"):
         logs = np.log(scaled) + exponent * math.log(2.0)
     return np.maximum(logs, math.log(_SITE_L_FLOOR))
+
+
+def product_kernel_source(library: str) -> str:
+    """Return the WGSL source of the product kernel after a float-float library."""
+    header = (f"const WORKGROUP: u32 = {WGSL_WORKGROUP_SIZE}u;\n"
+              f"const FF_LOW_PART_MIN: f32 = {_wgsl_float(FF_LOW_PART_MIN)};\n")
+    return (library + "\n" + header
+            + (files("hifuku.wgsl") / "product.wgsl").read_text(encoding="utf-8"))
+
+
+def _wgsl_float(value: float) -> str:
+    """A WGSL hexadecimal f32 literal for a power of two."""
+    mantissa, exponent = math.frexp(value)
+    if mantissa != 0.5:
+        raise ValueError(f"{value!r} is not a power of two")
+    return f"0x1p{exponent - 1}f"
+
+
+def normalized_sites(values: np.ndarray) -> np.ndarray:
+    """Return each site value as ``(m, E)``, with ``m`` in [1/2, 1), floored.
+
+    ``values`` holds ``(L, E)`` per pattern, for the site likelihood ``L 2^E``.
+    A value below ``_SITE_L_FLOOR``, zero included, becomes the floor.
+    """
+    scaled = values[:, 0].astype(np.float64)
+    exponent = values[:, 1].astype(np.float64)
+    m, e = np.frexp(scaled)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        low = (scaled <= 0.0) | (np.log(scaled) + exponent * math.log(2.0)
+                                 < math.log(_SITE_L_FLOOR))
+    floor_m, floor_e = math.frexp(_SITE_L_FLOOR)
+    m = np.where(low, floor_m, m)
+    exponent = np.where(low, floor_e, exponent + e)
+    return np.stack([m.astype(np.float32), exponent.astype(np.float32)], axis=1)
+
+
+def host_log_product(sites: np.ndarray, weights: np.ndarray) -> float:
+    """Return the host's float64 ``sum w_p log(m_p 2^E_p)`` on normalized sites."""
+    norm = normalized_sites(sites)
+    return math.fsum(float(w) * (math.log(float(m)) + float(e) * math.log(2.0))
+                     for (m, e), w in zip(norm, weights))
+
+
+def run_product(source: str, sites: np.ndarray, weights: np.ndarray,
+                arithmetic: Arithmetic) -> float:
+    """Run a product kernel on normalized sites, and return ``sum w_p log(site_p)``.
+
+    Raises
+    ------
+    ValueError
+        If an exponent in the kernel could reach the range of an i32.
+    """
+    n = len(sites)
+    w = np.ascontiguousarray(weights, dtype=np.uint32)
+    reach = (np.abs(sites[:, 1].astype(np.float64)) + 1.0) * 2.0 * np.maximum(w, 1)
+    groups = -(-n // WGSL_WORKGROUP_SIZE)
+    per_group = np.add.reduceat(reach, np.arange(0, n, WGSL_WORKGROUP_SIZE))
+    if max(reach.max(), per_group.max()) >= _EXPONENT_LIMIT:
+        raise ValueError(
+            f"an exponent of the product could reach {_EXPONENT_LIMIT}, past the "
+            f"range that the kernel holds.  Split the patterns.")
+    raw = run_kernel(source, [np.ascontiguousarray(sites, dtype=np.float32), w,
+                              np.array([n], dtype=np.uint32)],
+                     _PART.itemsize * groups, groups, arithmetic)
+    parts = np.frombuffer(raw, dtype=_PART)
+    logs = [math.log(float(p["hi"]) + float(p["lo"])) for p in parts]
+    return math.fsum(logs) + int(parts["exponent"].astype(np.int64).sum()) * math.log(2.0)
+
+
+def weighted_log_product(sites: np.ndarray, weights: np.ndarray, arithmetic: Arithmetic) -> float:
+    """Return ``sum w_p log(L_p 2^E_p)`` over site values ``(L, E)``, on the device."""
+    return run_product(product_kernel_source(wgsl_source(arithmetic)),
+                       normalized_sites(sites), weights, arithmetic)
+
+
+def log_likelihood(tree, alignment, model, *, arithmetic: Arithmetic, p_matrices=None) -> float:
+    """Return the total log-likelihood, computed on the device.
+
+    The pruning kernel gives the site value of each pattern, and the product
+    kernel multiplies the values, raised to the pattern weights, in
+    float-float.  The host takes one float64 log per workgroup.
+    """
+    sites = site_values(tree, alignment, model, p_matrices=p_matrices)
+    return weighted_log_product(sites, alignment.weights.astype(np.uint32), arithmetic)

@@ -4,9 +4,11 @@ import math
 import numpy as np
 import pytest
 
-from hifuku.precision import coarser, pruning_log_error
+from hifuku.constants import UNIT_ROUNDOFF, WGSL_WORKGROUP_SIZE
+from hifuku.precision import _gamma, coarser, pruning_log_error, weighted_product_log_error
 from hifuku.pruning import pattern_log_likelihoods as cpu_patterns
 from hifuku.substitution import gtr, jc69, lg
+from hifuku.wgsl.arithmetic import ARITHMETICS
 from tests.likelihood_cases import random_case
 from tests.wgsl_support import needs_device
 
@@ -107,3 +109,100 @@ def test_a_model_that_does_not_fit_is_refused(tmp_path):
     tree, aln = random_case(tmp_path, 4, 10, "AA", seed=11)
     with pytest.raises(ValueError, match="20-state"):
         pattern_log_likelihoods(tree, aln, jc69())
+
+
+def _skip_unfused(arithmetic):
+    from hifuku.wgsl.device import fused_fma
+    if arithmetic.two_prod == "fma" and not fused_fma():
+        pytest.skip("this device does not fuse fma")
+
+
+def _fixed_sites(n, seed):
+    rng = np.random.default_rng(seed)
+    m = (0.5 + 0.5 * rng.random(n)).astype(np.float32)
+    exponent = rng.integers(-60, 1, n).astype(np.float32)
+    weights = rng.choice([0, 1, 2, 3, 17, 250, 4999], n).astype(np.uint32)
+    return np.stack([m, exponent], axis=1), weights
+
+
+def _assert_product_agrees(sites, weights, arithmetic):
+    from hifuku.wgsl.likelihood import host_log_product, normalized_sites, weighted_log_product
+    norm = normalized_sites(sites)
+    magnitudes = np.abs(np.log(norm[:, 0].astype(np.float64))
+                        + norm[:, 1].astype(np.float64) * math.log(2.0))
+    got = weighted_log_product(sites, weights, arithmetic)
+    want = host_log_product(sites, weights)
+    bound = weighted_product_log_error(weights, magnitudes, WGSL_WORKGROUP_SIZE)
+    assert abs(got - want) <= bound, (got, want, bound)
+
+
+@pytest.mark.parametrize("arithmetic", ARITHMETICS, ids=str)
+@pytest.mark.parametrize("n", [1, 65, 1000])
+def test_the_product_matches_the_host_sum(arithmetic, n):
+    _skip_unfused(arithmetic)
+    sites, weights = _fixed_sites(n, seed=n)
+    _assert_product_agrees(sites, weights, arithmetic)
+
+
+@pytest.mark.parametrize("arithmetic", ARITHMETICS, ids=str)
+def test_weight_zero_contributes_nothing(arithmetic):
+    _skip_unfused(arithmetic)
+    from hifuku.wgsl.likelihood import weighted_log_product
+    sites = np.array([[0.75, -3.0], [0.6, -9.0]], dtype=np.float32)
+    weights = np.array([0, 0], dtype=np.uint32)
+    assert weighted_log_product(sites, weights, arithmetic) == 0.0
+
+
+def test_the_bound_is_far_below_float32_rounding():
+    # A product whose error-free transformations fail errs by about u per
+    # product, so by about u * sum(w) in the log.  The float-float part of the
+    # bound must lie far below that, and the whole bound, host part included,
+    # below it by a wide margin, or the self-test could not tell them apart.
+    weights = np.full(1000, 1000, dtype=np.uint32)
+    broken = 2.0 ** -24 * float(weights.sum())
+    assert weighted_product_log_error(weights, np.zeros(1000), 64) < 1e-4 * broken
+    assert weighted_product_log_error(weights, np.full(1000, 30.0), 64) < 1e-3 * broken
+
+
+def test_an_exponent_that_could_overflow_is_refused():
+    from hifuku.wgsl.likelihood import weighted_log_product
+    # Above the floor, so the guard, not the floor, decides: 901 * 2 * 2^20 > 2^30.
+    sites = np.array([[0.75, -900.0]], dtype=np.float32)
+    weights = np.array([2 ** 20], dtype=np.uint32)
+    with pytest.raises(ValueError, match="exponent"):
+        weighted_log_product(sites, weights, ARITHMETICS[-1])
+
+
+@pytest.mark.parametrize("name", MODELS)
+def test_the_total_agrees_with_the_cpu_engine(tmp_path, name):
+    from hifuku.pruning import log_likelihood as cpu_total
+    from hifuku.wgsl.likelihood import log_likelihood
+    make, seq_type = MODELS[name]
+    model = make()
+    tree, aln = random_case(tmp_path, 48, 500, seq_type, seed=21)
+    got = log_likelihood(tree, aln, model, arithmetic=ARITHMETICS[-1])
+    want = cpu_total(tree, aln, model)
+    patterns = cpu_patterns(tree, aln, model)
+    kind = _kind()
+    per = [2 * pruning_log_error(tree.n_leaves, model.n_states, kind, abs(x)) for x in patterns]
+    weights = aln.weights.astype(np.float64)
+    bound = (float(np.dot(weights, per))
+             + weighted_product_log_error(aln.weights.astype(np.uint32), np.abs(patterns),
+                                          WGSL_WORKGROUP_SIZE)
+             + _gamma(len(patterns) + 1, UNIT_ROUNDOFF["float64"])
+             * float(np.dot(weights, np.abs(patterns))))
+    assert abs(got - want) <= bound, (got, want, bound)
+
+
+def test_total_is_finite_with_a_zero_likelihood_pattern(tmp_path):
+    from hifuku.alignment import load_alignment
+    from hifuku.taxa import TaxonTable
+    from hifuku.tree_io import read_tree
+    from hifuku.wgsl.likelihood import log_likelihood
+    fasta = tmp_path / "z.fasta"
+    fasta.write_text(">A\nAC\n>B\nCC\n>C\nAC\n")
+    table = TaxonTable()
+    tree = read_tree("((A:0.0,B:0.0):0.0,C:0.1)", table, from_string=True)
+    total = log_likelihood(tree, load_alignment(str(fasta), table), jc69(),
+                           arithmetic=ARITHMETICS[-1])
+    assert math.isfinite(total)

@@ -17,6 +17,8 @@ import math
 import numpy as np
 
 from hifuku.constants import (
+    FF_LOW_PART_MIN,
+    FF_MUL_RELATIVE_ERROR,
     FLOAT_TYPES,
     UNIT_ROUNDOFF,
     _COMPENSATED_SUM_LIMIT,
@@ -172,6 +174,36 @@ def pruning_log_error(n_leaves: int, n_states: int, kind: str, magnitude: float)
             f"bound at {kind}, because k u reaches 1.")
     return (-math.log1p(-g)
             + _gamma(internal + 2, UNIT_ROUNDOFF["float64"]) * (magnitude + 1.0))
+
+
+def weighted_product_log_error(weights, magnitudes, workgroup: int) -> float:
+    """Return a bound on the error of the WGSL product total.
+
+    The bound is on the distance between the device total and the host's
+    float64 sum of ``w_p l_p`` for the same site values, where
+    ``magnitudes[p] = |l_p|``.  The WGSL product kernel raises each
+    normalized site value to its weight and multiplies the powers of one
+    workgroup in float-float.  The product of a group carries at most
+    ``sum w_p + workgroup - 1`` factors of the error of one product.
+
+    Derived in
+    docs/theory/algebra/joldes2017tight-higham2002accuracy-weighted-product.py.
+    Ref: muller2022formalization (Theorems 2.7 and 2.8);
+    higham2002accuracy (Lemma 3.1; eq. (3.5)).
+    """
+    weights = np.asarray(weights, dtype=np.float64)
+    magnitudes = np.asarray(magnitudes, dtype=np.float64)
+    per_product = math.expm1(math.log1p(FF_MUL_RELATIVE_ERROR)
+                             + math.log1p(2.0 * FF_LOW_PART_MIN))
+    groups = max(1, -(-len(weights) // workgroup))
+    device = 0.0
+    for g in range(groups):
+        count = float(weights[g * workgroup:(g + 1) * workgroup].sum()) + workgroup - 1
+        delta = math.expm1(count * math.log1p(per_product))
+        device += -math.log1p(-delta)
+    host = 2.0 * _gamma(len(weights) + groups + 3, UNIT_ROUNDOFF["float64"]) * (
+        float(np.dot(weights, magnitudes)) + groups)
+    return device + host
 
 
 def _anchor_reading(tree, anchor, w):
