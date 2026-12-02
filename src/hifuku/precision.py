@@ -157,7 +157,8 @@ def pruning_log_error(n_leaves: int, n_states: int, kind: str, magnitude: float)
     log-scale sums are float64.  ``magnitude`` is a bound on the absolute
     value of the computed site log-likelihood.
 
-    The bound assumes rounding to nearest and no subnormal partial element.
+    The bound assumes rounding to nearest, no subnormal partial element, and
+    a host log within one unit in the last place.
 
     Derived in
     docs/theory/algebra/higham2002accuracy-felsenstein1981-pruning-rounding.py.
@@ -175,8 +176,10 @@ def pruning_log_error(n_leaves: int, n_states: int, kind: str, magnitude: float)
         raise ValueError(
             f"a pruning of {n_leaves} taxa and {n_states} states has no rounding "
             f"bound at {kind}, because k u reaches 1.")
-    return (-math.log1p(-g)
-            + _gamma(internal + 2, UNIT_ROUNDOFF["float64"]) * (magnitude + 1.0))
+    # The float64 terms of an engine have absolute values that sum to at most
+    # 3 |l| + 2 N log 2 + 1: the WGSL exponent term can be positive.
+    spread = 3.0 * magnitude + 2.0 * internal * math.log(2.0) + 1.0
+    return -math.log1p(-g) + _gamma(internal + 2, UNIT_ROUNDOFF["float64"]) * spread
 
 
 def weighted_product_log_error(weights, magnitudes, workgroup: int) -> float:
