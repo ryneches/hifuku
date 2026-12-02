@@ -88,6 +88,42 @@ def _tip_partials_aa(patterns: np.ndarray) -> np.ndarray:
 # ---------------------------------------------------------------------------
 # Main entry point
 
+def _leaf_rows(tree: HifukuTree, alignment: Alignment, model: EigenDecomp) -> np.ndarray:
+    """Check that the model fits the alignment, and map each leaf to its row.
+
+    Returns int64 (n_leaves,): the alignment row of each tree leaf.
+
+    Raises
+    ------
+    ValueError
+        If the model's state count does not fit the sequence type, the
+        sequence type is unknown, or a tree leaf is not in the alignment.
+    """
+    if alignment.seq_type == "DNA":
+        if model.n_states != 4:
+            raise ValueError(
+                f"DNA alignment requires a 4-state model, got {model.n_states}"
+            )
+    elif alignment.seq_type == "AA":
+        if model.n_states != 20:
+            raise ValueError(
+                f"AA alignment requires a 20-state model, got {model.n_states}"
+            )
+    else:
+        raise ValueError(f"Unknown seq_type: {alignment.seq_type!r}")
+
+    # Map tree leaf index → alignment row index
+    aln_label_to_local: dict[str, int] = {
+        lbl: j for j, lbl in enumerate(alignment.index.labels)
+    }
+    for i in range(tree.n_leaves):
+        lbl = tree.names[i]
+        if lbl not in aln_label_to_local:
+            raise ValueError(f"Tree leaf '{lbl}' not found in alignment")
+    return np.array([aln_label_to_local[tree.names[i]] for i in range(tree.n_leaves)],
+                    dtype=np.int64)
+
+
 def log_likelihood(
     tree: HifukuTree,
     alignment: Alignment,
@@ -150,29 +186,8 @@ def pattern_log_likelihoods(
       rescalePartials, and torchtree 0faf715, tree_likelihood.py,
       calculate_treelikelihood_discrete_rescaled (the rescaling scheme).
     """
-    if alignment.seq_type == "DNA":
-        if model.n_states != 4:
-            raise ValueError(
-                f"DNA alignment requires a 4-state model, got {model.n_states}"
-            )
-    elif alignment.seq_type == "AA":
-        if model.n_states != 20:
-            raise ValueError(
-                f"AA alignment requires a 20-state model, got {model.n_states}"
-            )
-    else:
-        raise ValueError(f"Unknown seq_type: {alignment.seq_type!r}")
-
+    rows = _leaf_rows(tree, alignment, model)
     n_patterns = alignment.patterns.shape[1]
-
-    # Map tree leaf index → alignment row index
-    aln_label_to_local: dict[str, int] = {
-        lbl: j for j, lbl in enumerate(alignment.index.labels)
-    }
-    for i in range(tree.n_leaves):
-        lbl = tree.names[i]
-        if lbl not in aln_label_to_local:
-            raise ValueError(f"Tree leaf '{lbl}' not found in alignment")
 
     # --- Tip partials ---
     if alignment.seq_type == "DNA":
@@ -186,8 +201,7 @@ def pattern_log_likelihoods(
     partials: list[np.ndarray] = [None] * tree.n_nodes  # type: ignore[list-item]
 
     for i in range(tree.n_leaves):
-        local_idx = aln_label_to_local[tree.names[i]]
-        partials[i] = tip_buf[local_idx].copy()  # (4, n_patterns) float32
+        partials[i] = tip_buf[rows[i]].copy()  # (4, n_patterns) float32
 
     # log-scale accumulator per pattern, float64
     log_scale = np.zeros(n_patterns, dtype=np.float64)

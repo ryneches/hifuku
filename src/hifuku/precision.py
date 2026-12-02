@@ -140,6 +140,40 @@ def _gamma(k, unit):
     return k * unit / (1.0 - k * unit)
 
 
+def pruning_log_error(n_leaves: int, n_states: int, kind: str, magnitude: float) -> float:
+    """Return a bound on the error of one engine's site log-likelihood.
+
+    The bound is on the distance between the computed value and the exact
+    value for the same float32 transition matrices and tip partials.  The
+    partial likelihoods are at precision ``kind``.  Every term of the pruning
+    recursion is nonnegative, so the relative error of the site likelihood is
+    at most ``gamma_K``, with ``K = N (2S + 2) + S`` for ``N = n_leaves - 1``
+    internal nodes and ``S = n_states`` states.  The logs and the log-scale
+    sums are float64.  ``magnitude`` is a bound on the absolute value of the
+    computed site log-likelihood.
+
+    The bound assumes rounding to nearest and no subnormal partial element.
+
+    Derived in
+    docs/theory/algebra/higham2002accuracy-felsenstein1981-pruning-rounding.py.
+    Ref: higham2002accuracy (Lemmas 3.1 and 3.3).
+
+    Raises
+    ------
+    ValueError
+        If ``K u`` reaches 1, where the bound has no meaning.
+    """
+    internal = n_leaves - 1
+    count = internal * (2 * n_states + 2) + n_states
+    g = _gamma(count, UNIT_ROUNDOFF[kind])
+    if g >= 1.0:
+        raise ValueError(
+            f"a pruning of {n_leaves} taxa and {n_states} states has no rounding "
+            f"bound at {kind}, because k u reaches 1.")
+    return (-math.log1p(-g)
+            + _gamma(internal + 2, UNIT_ROUNDOFF["float64"]) * (magnitude + 1.0))
+
+
 def _anchor_reading(tree, anchor, w):
     """The host's float64 reading of ``tree`` against one anchor, with the counts
     the rounding bound needs."""
