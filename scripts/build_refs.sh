@@ -117,6 +117,9 @@ KEYS=(
   belkina2019tsne
   wattenberg2016tsne
   policar2024opentsne
+  dekker1971floating
+  joldes2017tight
+  muller2022formalization
 )
 
 declare -A DOI=(
@@ -207,6 +210,9 @@ declare -A DOI=(
   [belkina2019tsne]="10.1038/s41467-019-13055-y"
   [wattenberg2016tsne]="10.23915/distill.00002"
   [policar2024opentsne]="10.18637/jss.v109.i03"
+  [dekker1971floating]="10.1007/BF01397083"
+  [joldes2017tight]="10.1145/3121432"
+  [muller2022formalization]="10.1145/3484514"
 )
 
 TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
@@ -398,6 +404,13 @@ cat >> "$OUT" <<'EOF'
   pages={71--74},
   year={2002},
   organization={IEEE}
+}
+
+@book{knuth1997seminumerical,
+  title={The art of computer programming: Seminumerical algorithms, volume 2},
+  author={Knuth, Donald E},
+  year={1997},
+  publisher={Addison-Wesley Professional}
 }
 EOF
 

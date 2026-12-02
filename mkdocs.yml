@@ -92,6 +92,11 @@ nav:
     - Phylogenetic Software:
       - Site Repeats (Kobert 2017): theory/literature/kobert2017.md
       - torchtree (Fourment 2025): theory/literature/fourment2025torchtree.md
+    - Floating-Point Arithmetic:
+      - Exact Sums (Knuth 1997, Section 4.2.2): theory/literature/knuth1997seminumerical.md
+      - Extended Precision (Dekker 1971): theory/literature/dekker1971floating.md
+      - Double-Word Error Bounds (Joldes et al. 2017): theory/literature/joldes2017tight.md
+      - Formalized Double-Word Bounds (Muller & Rideau 2022): theory/literature/muller2022formalization.md
     - Surface and Chart Geometry:
       - Shepard Interpolation (Shepard 1968): theory/literature/shepard1968.md
       - GDOP (Spilker 1996): theory/literature/spilker1996gdop.md
