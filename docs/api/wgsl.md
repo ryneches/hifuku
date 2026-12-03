@@ -283,3 +283,43 @@ generator states, and is the reference for these comparisons.
 ::: hifuku.precision.pruning_log_error
 
 ::: hifuku.precision.weighted_product_log_error
+
+## Resident buffers
+
+A survey keeps its walkers, its elite pool and its counters on the device for
+the whole run. `Resident` holds storage buffers by name, fills them on the
+device, and reads back only the range a caller asks for. `Resident.run`
+encodes a sequence of dispatches in one submission. WebGPU makes the writes of
+each dispatch visible to the dispatches after it, so a sequence needs no
+barrier of its own.
+
+::: hifuku.wgsl.resident.Resident
+
+::: hifuku.wgsl.resident.Step
+
+## The elite pool
+
+`WgslArchive` keeps the elite pool and its counters on the device, and gives
+the operations of `hifuku.gpu_archive`. A new cell claims a pool slot while
+slots remain. The incumbent elite wins every tie, and among equal candidates
+the highest index wins. From the same candidates, the pool, the outcomes, the
+move tally, the best and the smallest fitness are those of the CUDA pool.
+
+WGSL has 32-bit atomics only. A 64-bit counter is a pair of words, and
+`atomic_i64_source` writes the add for one buffer of them. The winner of a slot
+comes from two atomic maxima, one of the ordered fitness and one of the index,
+where the CUDA pool uses one 64-bit maximum. The gain counter is the exact sum
+of the fixed-point gains. It equals the CUDA float64 counter where
+`gain_is_exact` holds, which every survey so far meets, and it is within
+`gain_error` of it elsewhere. The derivation is in
+`docs/theory/algebra/higham2002accuracy-fixed-point-gain.py`.
+
+::: hifuku.wgsl.archive.WgslArchive
+
+::: hifuku.wgsl.archive.parent_threshold
+
+::: hifuku.wgsl.library.atomic_i64_source
+
+::: hifuku.precision.gain_is_exact
+
+::: hifuku.precision.gain_error
