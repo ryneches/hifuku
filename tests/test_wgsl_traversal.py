@@ -102,6 +102,28 @@ def test_orders_match_cuda_after_relabeling(n_taxa):
     assert np.array_equal(walker_orders(states, n_taxa), _cuda_orders(states, n_taxa))
 
 
+def test_walkers_beyond_one_binding_are_split(monkeypatch):
+    # The states and the stacks of two walkers fill the binding, so 40
+    # walkers take 20 dispatches.
+    import hifuku.wgsl.walker as walker
+    from hifuku.wgsl.device import profiling
+    states = _states(16, 40)
+    n_nodes = states.shape[1] // 4
+    monkeypatch.setattr(walker, "storage_limit", lambda: 2 * 16 * n_nodes)
+    with profiling() as records:
+        orders = walker.walker_orders(states, 16)
+    assert sum(r.name == "walker orders" for r in records) == 20
+    assert np.array_equal(orders, _host_orders(states, 16))
+
+
+def test_a_walker_beyond_one_binding_is_refused(monkeypatch):
+    import hifuku.wgsl.walker as walker
+    states = _states(16, 2)
+    monkeypatch.setattr(walker, "storage_limit", lambda: 64)
+    with pytest.raises(ValueError, match="storage limit"):
+        walker.walker_orders(states, 16)
+
+
 def test_walkers_beyond_one_dispatch_are_all_ordered(monkeypatch):
     import hifuku.wgsl.walker as walker
     monkeypatch.setattr(walker, "workgroup_limit", lambda: 1)

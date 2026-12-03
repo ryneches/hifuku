@@ -66,15 +66,29 @@ def walker_orders(states: np.ndarray, n_leaves: int) -> np.ndarray:
     ``(M, n_leaves - 1, 3)``: rows ``(node, left, right)``, non-root internal
     nodes first and the root last, in the order of the CUDA walk's
     depth-first search.
+
+    Raises
+    ------
+    ValueError
+        If one walker's state needs more than the storage limit of the
+        device.
     """
     states = np.ascontiguousarray(states, dtype=np.float32)
     M, n_nodes = states.shape[0], states.shape[1] // 4
     source = traversal_source(n_leaves, n_nodes)
     rows = (n_leaves - 1) * 3
     pieces = []
+    # The state row is the largest binding per walker: 4 n_nodes float32
+    # values, against 2 n_nodes int32 stack entries and the order rows.
+    per_walker = 16 * n_nodes
+    fit = storage_limit() // per_walker
+    if fit < 1:
+        raise ValueError(f"one walker of {n_nodes} nodes needs {per_walker} bytes in one "
+                         f"binding, more than the storage limit of {storage_limit()} "
+                         f"bytes of the device.")
     # One invocation per walker, and one dispatch holds at most
     # workgroup_limit() groups of WGSL_WORKGROUP_SIZE invocations.
-    most = workgroup_limit() * WGSL_WORKGROUP_SIZE
+    most = min(fit, workgroup_limit() * WGSL_WORKGROUP_SIZE)
     for first in range(0, M, most):
         part = states[first:first + most]
         raw = run_kernel(source, [part], 4 * rows * len(part),

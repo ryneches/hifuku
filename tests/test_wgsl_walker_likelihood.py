@@ -51,19 +51,25 @@ def _walkers(trees, alignment, model, table):
     return ctrees, states, _leaf_rows(ctrees[0], alignment, model)
 
 
-def _shift(tree, model):
-    """The log shift from the two engines' matrices, from the entry bounds."""
+def _shift(tree, alignment, model):
+    """The shift of the total log-likelihood from the two engines' matrices.
+
+    Each site moves by at most 2N log(1/(1 - r)), with r the relative entry
+    bound (the expm1 derivation, item 13), and the total by the sum of the
+    weights times that.
+    """
     from hifuku.wgsl.likelihood import transition_matrices
     edges = tree.edge_len[:tree.n_nodes - 1].astype(np.float32)
     r = _relative_bound(model, edges, transition_matrices(tree, model)[:-1])
-    return 2 * (tree.n_leaves - 1) * -math.log1p(-r)
+    return float(np.sum(alignment.weights)) * 2 * (tree.n_leaves - 1) * -math.log1p(-r)
 
 
 def _bound(tree, alignment, model):
     from tests.test_wgsl_likelihood import _kind
     magnitudes = np.abs(pattern_log_likelihoods(tree, alignment, model))
     return walker_fitness_error(tree.n_leaves, model.n_states, _kind(),
-                                alignment.weights, magnitudes, 64, _shift(tree, model))
+                                alignment.weights, magnitudes, 64,
+                                _shift(tree, alignment, model))
 
 
 def _cpu_total(tree, alignment, model):
@@ -114,15 +120,49 @@ def test_pattern_counts_around_the_workgroup(tmp_path, n_patterns):
             tree, aln, model)
 
 
+def _same_matrices(tree, model):
+    """The float-float matrices of ``tree``, indexed by its own nodes."""
+    from hifuku.wgsl.pmat import transition_matrices_ff
+    P = np.zeros((tree.n_nodes, model.n_states, model.n_states), dtype=np.float32)
+    P[:-1] = transition_matrices_ff(model, np.nan_to_num(tree.edge_len[:-1]).astype(np.float32))
+    return P
+
+
+@pytest.mark.parametrize("name", list(ALL_MODELS))
+def test_the_product_agrees_with_an_exact_product_of_the_same_sites(tmp_path, name):
+    # The per-pattern kernel gives the same site values for the same matrices,
+    # so the device product differs from their exact weighted product only by
+    # the float-float rounding that walker_product_log_error bounds.
+    import mpmath
+    from hifuku.precision import walker_product_log_error
+    from hifuku.wgsl.likelihood import site_values
+    from hifuku.wgsl.walker import walker_fitness
+    mpmath.mp.prec = 200
+    trees, aln, model, table = _case(tmp_path, name, 32, 400, 4, seed=13)
+    ctrees, states, rows = _walkers(trees, aln, model, table)
+    result = walker_fitness(states, rows, aln, model)
+    bound = walker_product_log_error(aln.weights, 64)
+    ln2 = mpmath.log(2)
+    for k, tree in enumerate(ctrees):
+        sites = site_values(tree, aln, model, p_matrices=_same_matrices(tree, model))
+        exact = mpmath.fsum(int(w) * (mpmath.log(mpmath.mpf(float(L))) + int(E) * ln2)
+                            for (L, E), w in zip(sites, aln.weights))
+        hi, lo = (mpmath.mpf(float(x)) for x in result.product[k])
+        got = mpmath.log(hi + lo) + int(result.exponent[k]) * ln2
+        assert abs(got - exact) <= bound, (k, float(got - exact), bound)
+
+
 def test_a_site_of_likelihood_zero_takes_the_floor(tmp_path):
     # Two leaves joined by edges of length zero see the identity matrix, so a
     # column in which they differ has site likelihood zero.  The device takes
     # the floor of the scaled value, as the host does for the per-pattern kernel.
+    # The long edges of the other pair make their node's scale exponent nonzero,
+    # so the floor must carry that exponent.
     from hifuku.wgsl.likelihood import pattern_log_likelihoods as wgsl_patterns
-    from hifuku.wgsl.pmat import transition_matrices_ff
+    from hifuku.wgsl.likelihood import site_values
     from hifuku.wgsl.walker import walker_fitness
     table = TaxonTable()
-    tree = read_tree("((t0:0,t1:0):0.1,(t2:0.2,t3:0.3):0.1);", table, from_string=True)
+    tree = read_tree("((t0:0,t1:0):0.1,(t2:3,t3:3):0.1);", table, from_string=True)
     fasta = tmp_path / "zero.fasta"
     fasta.write_text(">t0\nAC\n>t1\nGC\n>t2\nAC\n>t3\nAC\n")
     aln = load_alignment(str(fasta), table)
@@ -131,10 +171,21 @@ def test_a_site_of_likelihood_zero_takes_the_floor(tmp_path):
     result = walker_fitness(states, rows, aln, model)
     assert np.all(np.isfinite(result.fitness))
     t = ctrees[0]
-    P = np.zeros((t.n_nodes, 4, 4), dtype=np.float32)
-    P[:-1] = transition_matrices_ff(model, np.nan_to_num(t.edge_len[:-1]).astype(np.float32))
+    P = _same_matrices(t, model)
+    sites = site_values(t, aln, model, p_matrices=P)
+    assert sites[0, 0] == 0.0 and sites[0, 1] != 0.0     # the zero site is scaled
     want = float(np.dot(aln.weights, wgsl_patterns(t, aln, model, p_matrices=P)))
     assert result.log_likelihood[0] == pytest.approx(want, abs=1e-6)
+
+
+def test_a_total_exponent_past_the_transfer_limit_raises(tmp_path, monkeypatch):
+    # E ln 2 needs E exact as a float32; a larger total exponent is refused.
+    import hifuku.wgsl.walker as walker
+    trees, aln, model, table = _case(tmp_path, "jc69", 32, 400, 2, seed=9)
+    _ctrees, states, rows = _walkers(trees, aln, model, table)
+    monkeypatch.setattr(walker, "WGSL_EXPONENT_TRANSFER_LIMIT", 64)
+    with pytest.raises(ValueError, match="walker 0"):
+        walker.walker_fitness(states, rows, aln, model)
 
 
 def test_an_exponent_past_the_limit_raises(tmp_path, monkeypatch):
@@ -151,9 +202,39 @@ def test_walkers_beyond_one_dispatch(tmp_path, monkeypatch):
     trees, aln, model, table = _case(tmp_path, "gtr", 16, 200, 5, seed=11)
     _ctrees, states, rows = _walkers(trees, aln, model, table)
     whole = walker.walker_fitness(states, rows, aln, model)
-    per_walker = (16 - 1) * 4 * aln.patterns.shape[1] * 4
-    monkeypatch.setattr(walker, "storage_limit", lambda: 2 * per_walker)
     monkeypatch.setattr(walker, "workgroup_limit", lambda: 1)
     parts = walker.walker_fitness(states, rows, aln, model)
     assert np.array_equal(parts.fitness, whole.fitness)
     assert np.array_equal(parts.exponent, whole.exponent)
+
+
+def _partials_per_walker(n_taxa, n_states, n_patterns):
+    """The bytes of one walker's partials: n_taxa - 2 non-root internal nodes."""
+    return (n_taxa - 2) * n_states * n_patterns * 4
+
+
+def test_walkers_beyond_one_binding(tmp_path, monkeypatch):
+    # The partials of two walkers fill the binding, so five walkers take three
+    # peel dispatches, and give the values of one dispatch.
+    import hifuku.wgsl.walker as walker
+    from hifuku.wgsl.device import profiling
+    trees, aln, model, table = _case(tmp_path, "gtr", 16, 200, 5, seed=11)
+    _ctrees, states, rows = _walkers(trees, aln, model, table)
+    whole = walker.walker_fitness(states, rows, aln, model)
+    per_walker = _partials_per_walker(16, 4, aln.patterns.shape[1])
+    monkeypatch.setattr(walker, "storage_limit", lambda: 2 * per_walker)
+    with profiling() as records:
+        parts = walker.walker_fitness(states, rows, aln, model)
+    assert sum(r.name == "walker peel" for r in records) == 3
+    assert np.array_equal(parts.fitness, whole.fitness)
+    assert np.array_equal(parts.exponent, whole.exponent)
+
+
+def test_a_walker_beyond_one_binding_is_refused(tmp_path, monkeypatch):
+    import hifuku.wgsl.walker as walker
+    trees, aln, model, table = _case(tmp_path, "gtr", 16, 200, 2, seed=11)
+    _ctrees, states, rows = _walkers(trees, aln, model, table)
+    per_walker = _partials_per_walker(16, 4, aln.patterns.shape[1])
+    monkeypatch.setattr(walker, "storage_limit", lambda: per_walker - 4)
+    with pytest.raises(ValueError, match="storage limit"):
+        walker.walker_fitness(states, rows, aln, model)
