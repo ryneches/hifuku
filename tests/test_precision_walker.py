@@ -18,7 +18,7 @@ def test_a_walker_product_carries_every_weight_and_one_tree():
 
 
 def test_the_fitness_log_bound_holds_the_builtin_log():
-    # The float32 log of the high part errs by up to 2^-21 (w3c2025wgsl).
+    # The float32 log of the high part errs by up to 2^-21 (w3c2026wgsl).
     from hifuku.precision import fitness_log_error
     assert fitness_log_error(0.0) >= 2.0 ** -21
     assert fitness_log_error(1e5) > fitness_log_error(0.0)

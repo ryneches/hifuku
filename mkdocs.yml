@@ -98,7 +98,7 @@ nav:
       - Extended Precision (Dekker 1971): theory/literature/dekker1971floating.md
       - Double-Word Error Bounds (Joldes et al. 2017): theory/literature/joldes2017tight.md
       - Formalized Double-Word Bounds (Muller & Rideau 2022): theory/literature/muller2022formalization.md
-      - WGSL Floating-Point Evaluation (W3C 2026): theory/literature/w3c2025wgsl.md
+      - WGSL Floating-Point Evaluation (W3C 2026): theory/literature/w3c2026wgsl.md
     - Surface and Chart Geometry:
       - Shepard Interpolation (Shepard 1968): theory/literature/shepard1968.md
       - GDOP (Spilker 1996): theory/literature/spilker1996gdop.md

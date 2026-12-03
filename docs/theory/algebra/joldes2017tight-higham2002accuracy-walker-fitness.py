@@ -52,7 +52,7 @@ The argument
    part kept or set to zero) is that of the weighted-product derivation,
    item 2, which depends only on the normalized operands, not on the shape.
 2. The log of the product.  h is the renormalized high part, in [1/2, 1),
-   so the float32 log has absolute error at most 2^-21 (w3c2025wgsl,
+   so the float32 log has absolute error at most 2^-21 (w3c2026wgsl,
    section 15.7.4.1, log on [0.5, 2.0]).  The low part l satisfies
    |l| <= ulp(h)/2 = 2^-25, so |log(h + l) - log(h)| <= |l| / (h - |l|),
    below 2^-23.
@@ -79,7 +79,7 @@ weights and magnitudes are free symbols.
 
 Ref: joldes2017tight (Algorithm 10, DWTimesDW1); muller2022formalization
 (Theorems 2.7 and 2.8); knuth1997seminumerical (section 4.6.3, Algorithm A);
-higham2002accuracy (Lemma 3.1; eq. (3.5)); w3c2025wgsl (section 15.7.4.1).
+higham2002accuracy (Lemma 3.1; eq. (3.5)); w3c2026wgsl (section 15.7.4.1).
 Implemented in hifuku.precision.walker_product_log_error, fitness_log_error
 and walker_fitness_error, and hifuku/wgsl/walker_peel.wgsl.
 """
@@ -122,7 +122,7 @@ worst = mean_value.subs({h: sp.Rational(1, 2), l: sp.Rational(1, 2**25)})
 # the smallest h.
 assert sp.simplify(sp.diff(mean_value, h) + l / (h - l)**2) == 0
 assert worst <= sp.Rational(1, 2**23)
-print("2. log of the high part: 2^-21 (w3c2025wgsl) + low part <=", worst, "<= 2^-23")
+print("2. log of the high part: 2^-21 (w3c2026wgsl) + low part <=", worst, "<= 2^-23")
 
 # 3. E ln 2 and the sum.
 eps_m, eps_a, delta_c, E_abs = sp.symbols("eps_m eps_a delta_c E_abs", positive=True)

@@ -359,7 +359,7 @@ def fitness_log_error(magnitude: float) -> float:
 
     Derived in
     docs/theory/algebra/joldes2017tight-higham2002accuracy-walker-fitness.py,
-    items 2 and 3.  Ref: w3c2025wgsl (section 15.7.4.1, log);
+    items 2 and 3.  Ref: w3c2026wgsl (section 15.7.4.1, log);
     joldes2017tight; muller2022formalization.
     """
     exponent_term = magnitude + math.log(2.0)
@@ -385,7 +385,7 @@ def walker_fitness_error(n_leaves: int, n_states: int, kind: str, weights, magni
 
     Derived in
     docs/theory/algebra/joldes2017tight-higham2002accuracy-walker-fitness.py.
-    Ref: higham2002accuracy (Lemma 3.1; eq. (3.5)); w3c2025wgsl
+    Ref: higham2002accuracy (Lemma 3.1; eq. (3.5)); w3c2026wgsl
     (section 15.7.4.1).
     """
     weights = np.asarray(weights, dtype=np.float64)

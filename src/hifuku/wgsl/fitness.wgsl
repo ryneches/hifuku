@@ -3,7 +3,7 @@
 // constants EXPONENT_LIMIT (i32) and LN2 (float-float) before this source.
 // The bound is in
 // docs/theory/algebra/joldes2017tight-higham2002accuracy-walker-fitness.py.
-// Ref: w3c2025wgsl (section 15.7.4.1, log).
+// Ref: w3c2026wgsl (section 15.7.4.1, log).
 
 // True when e lies outside [-EXPONENT_LIMIT, EXPONENT_LIMIT].  The two
 // comparisons cover the most negative i32, whose abs() is itself.

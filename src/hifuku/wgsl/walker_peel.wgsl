@@ -15,7 +15,7 @@
 // fl32(log(h) + E ln 2).  The bound is in
 // docs/theory/algebra/joldes2017tight-higham2002accuracy-walker-fitness.py.
 // Ref: felsenstein1981pruning; joldes2017tight; muller2022formalization;
-// knuth1997seminumerical (section 4.6.3, Algorithm A); w3c2025wgsl
+// knuth1997seminumerical (section 4.6.3, Algorithm A); w3c2026wgsl
 // (section 15.7.4.1, log).
 
 struct Part {

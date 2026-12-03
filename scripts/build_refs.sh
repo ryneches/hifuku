@@ -413,7 +413,7 @@ cat >> "$OUT" <<'EOF'
   publisher={Addison-Wesley Professional}
 }
 
-@misc{w3c2025wgsl,
+@misc{w3c2026wgsl,
   title        = {{WebGPU Shading Language}},
   author       = {Baker, Alan and Derin, Mehmet Oguz and Neto, David},
   howpublished = {W3C Candidate Recommendation Draft},
