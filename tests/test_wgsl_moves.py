@@ -68,11 +68,13 @@ def test_topology_moves_are_bit_identical_to_the_cuda_walk(three_gene_anchors):
     assert np.array_equal(got.move, want.move)
     assert np.array_equal(_canonical(got.state), want.state)
     assert np.array_equal(got.rng_states, want.rng_states)
-    # The cases the surgery singles out, each reached.  The selection offers
-    # only pairs the surgery accepts, so no step is refused.
-    for flag in (ROOT_CHILD, ONTO_SIBLING):
-        assert np.any(got.flags & flag), flag
-    assert not np.any(got.flags & REFUSED)
+    # The cases the surgery singles out, each reached, with how often.  The
+    # selection offers only pairs the surgery accepts, so no step is refused.
+    counts = {name: int(np.count_nonzero(got.flags & flag))
+              for name, flag in (("root child", ROOT_CHILD), ("onto sibling", ONTO_SIBLING),
+                                 ("refused", REFUSED))}
+    assert counts["root child"] > 0 and counts["onto sibling"] > 0, counts
+    assert counts["refused"] == 0, counts
 
 
 @needs_cuda
@@ -81,7 +83,8 @@ def test_the_half_edge_floor_is_reached_alike(three_gene_anchors):
     s = three_gene_anchors
     trees = _walkers(s, 16, seed=2, lengths=(1e-7, 4e-6))
     _start, want, got = _both(s, trees, 12, _params(p_move_spr=1.0), seed=9)
-    assert np.any(got.flags & HALF_FLOOR)
+    floors = int(np.count_nonzero(got.flags & HALF_FLOOR))
+    assert floors > 0, floors
     assert np.array_equal(_canonical(got.state), want.state)
 
 
@@ -126,6 +129,9 @@ def test_the_first_slide_or_scale_lies_within_its_bound(three_gene_anchors):
         lengths_c = cw[m, first, 3 * n_nodes:].astype(np.float64)
         if kinds[first] == 2:
             _u_move, _u_edge, u1, _u2 = _draws(start[m], kinds, first)
+            # The bound reads the two draws only for their final rounding; any
+            # draw lies below sqrt(-2 ln 1e-20) < 10, so 10 bounds that term,
+            # and the factor covers the rounding of the product with sigma.
             z = 10.0
             step = sigma * normal_draw_error(np.float32(u1), z, z) * (1 + 2 ** -23)
             bound = step + np.spacing(np.abs(lengths_c).astype(np.float32)).astype(np.float64)
@@ -151,6 +157,7 @@ def test_a_slide_past_zero_is_reflected_alike(three_gene_anchors):
     sigma = float(np.float32(0.5))
     for m in range(len(trees)):
         _u_move, _u_edge, u1, _u2 = _draws(start[m], want.move[m], 0)
+        # 10 bounds any draw (see the test above), and the factor the product.
         step = sigma * normal_draw_error(np.float32(u1), 10.0, 10.0) * (1 + 2 ** -23)
         bound = step + np.spacing(np.abs(lengths_c[m]).astype(np.float32)).astype(np.float64)
         assert np.all(np.abs(np.nan_to_num(lengths_w[m]) - np.nan_to_num(lengths_c[m])) <= bound)
@@ -193,6 +200,43 @@ def test_each_step_names_the_edges_it_changed(three_gene_anchors):
                 assert np.all(named >= 0)
             previous = lengths
     assert kinds_seen == {0, 1, 2, 3}
+
+
+def test_a_malformed_state_is_refused(three_gene_anchors):
+    # The kernel's search follows child links from the root at node
+    # n_nodes - 1; a state whose links disagree could send it round a cycle.
+    from hifuku.gpu_walk import flatten_host
+    from hifuku.wgsl.moves import walk_moves
+    from hifuku.wgsl.xoroshiro import initial_states
+    s = three_gene_anchors
+    tree = _walkers(s, 1, seed=12)[0]
+    good = flatten_host(tree.parent, tree.left_child, tree.right_child, tree.edge_len,
+                        tree.n_nodes)
+    n_nodes = tree.n_nodes
+    cycle = good.copy()
+    v = tree.n_leaves                       # an internal node below the root
+    child = int(round(cycle[n_nodes + v]))
+    if child >= tree.n_leaves:
+        cycle[n_nodes + child] = v          # its child names it as a child
+    else:
+        cycle[n_nodes + v] = n_nodes - 1    # it names the root as a child
+    rootless = good.copy()
+    rootless[n_nodes - 1] = 0.0             # the last node has a parent
+    for bad in (cycle, rootless):
+        with pytest.raises(ValueError, match="walker 0"):
+            walk_moves(bad[None, :], initial_states(1, 1), 2, _params(p_move_nni=1.0))
+
+
+@needs_cuda
+def test_walk_gpu_refuses_generator_states_of_the_wrong_shape(three_gene_anchors):
+    from hifuku.gpu_walk import walk_gpu
+    from hifuku.substitution import jc69
+    from hifuku.wgsl.xoroshiro import initial_states
+    s = three_gene_anchors
+    trees = _walkers(s, 3, seed=13)
+    with pytest.raises(ValueError, match="rng_states"):
+        walk_gpu(trees, initial_states(1, 1), 2, s["r1"], s["r2"], s["r3"], s["alns"]["A"],
+                 jc69(), s["triangle"], s["tt"], _params(p_move_spr=1.0))
 
 
 def _valid(state, n_leaves):

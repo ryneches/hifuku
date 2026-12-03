@@ -18,9 +18,25 @@ fn normal_f32(u1_draw: f32, u2: f32) -> f32 {
     return r * -cos(theta);
 }
 
-// The branch-scale factor exp((u - 1/2) w), rounded to float32, computed as
-// 1 + expm1 in float-float.
+// The index a uniform draw names among n choices, as the CUDA walk forms it:
+// the float32 product n u, truncated, and held below n.  With rounding to
+// nearest and n < 2^24 the product stays below n for every u <= 1 - 2^-24
+// (n (1 - 2^-24) is either a float32 value or more than half a unit below n),
+// so the hold guards only against a device that rounds otherwise.
+fn chosen_index(n: i32, u: f32) -> i32 {
+    var chosen = i32(f32(n) * u);
+    if (chosen >= n) { chosen = n - 1; }
+    return chosen;
+}
+
+// The branch-scale factor exp((u - 1/2) w), rounded to float32, in float-float:
+// SCALE_WIDTH holds w 2^-J, with 2^J >= w, so that the argument lies in the
+// domain of ff_expm1, and J squarings give exp(U) = exp(U 2^-J)^(2^J).
 fn scale_factor(u: f32) -> f32 {
     let x = ff_mul_f(SCALE_WIDTH, u - 0.5);
-    return ff_add(vec2<f32>(1.0, 0.0), ff_expm1(x)).x;
+    var c = ff_add(vec2<f32>(1.0, 0.0), ff_expm1(x));
+    for (var j = 0u; j < SCALE_SQUARINGS; j = j + 1u) {
+        c = ff_mul(c, c);
+    }
+    return c.x;
 }

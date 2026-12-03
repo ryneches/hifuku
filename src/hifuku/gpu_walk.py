@@ -1210,6 +1210,9 @@ def walk_gpu(trees, rng_states, K, r1, r2, r3, alignment, model, triangle, taxon
         ctrees, anchor_ref1=r1, anchor_ref2=r2, anchor_ref3=r3,
         global_seed=0, alignment=alignment, model=model,
     )
+    if np.shape(rng_states) != (M, 2):
+        raise ValueError(f"rng_states has shape {np.shape(rng_states)}; {M} walkers need "
+                         f"({M}, 2), one state per walker.")
     rng = np.zeros(M, dtype=xoroshiro128p_dtype)
     rng["s0"] = np.asarray(rng_states, dtype=np.uint64)[:, 0]
     rng["s1"] = np.asarray(rng_states, dtype=np.uint64)[:, 1]

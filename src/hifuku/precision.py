@@ -338,11 +338,21 @@ def normal_draw_error(u1, z_wgsl, z_cuda) -> np.ndarray:
             + u * (np.abs(np.asarray(z_wgsl, np.float64)) + np.abs(np.asarray(z_cuda, np.float64))))
 
 
+def scale_squarings(scale_width: float) -> int:
+    """The smallest ``J >= 0`` with ``2^J >= scale_width``.
+
+    The WGSL walk forms the scale factor exp((u - 1/2) w) as
+    exp((u - 1/2) w 2^-J) squared ``J`` times, so that the argument lies in
+    [-1/2, 1/2], inside the domain of its float-float expm1.
+    """
+    return max(0, math.ceil(math.log2(scale_width))) if scale_width > 1.0 else 0
+
+
 def scale_factor_band(u: float, w: float) -> float:
     """Return how close to a float32 rounding boundary the two walks' scale
     factors must lie to round apart.
 
-    For a float32 uniform ``u`` and the scale width ``w`` (at most 1), the
+    For a float32 uniform ``u`` and a nonnegative scale width ``w``, the
     CUDA walk's float64 ``exp((u - 1/2) w)`` and the WGSL walk's float-float
     value both lie within the returned distance of the exact factor, so their
     float32 roundings agree unless a rounding boundary lies that close to it.
@@ -355,9 +365,16 @@ def scale_factor_band(u: float, w: float) -> float:
     c = math.exp(U)
     relative, absolute = ff_expm1_error()
     cuda = 3.0 * v * c + abs(U) * v * c
-    wgsl = (relative * abs(c - 1.0) + absolute
-            + (_FF_SPLIT_ERROR + FF_MUL_RELATIVE_ERROR) * abs(U) * c
-            + FF_ADD_RELATIVE_ERROR * c)
+    # The base exp(U 2^-J), then J squarings (2^J - 1 product roundings).
+    J = scale_squarings(float(w))
+    x = math.ldexp(U, -J)
+    b = math.exp(x)
+    r_b = ((relative * abs(b - 1.0) + absolute
+            + (_FF_SPLIT_ERROR + FF_MUL_RELATIVE_ERROR) * abs(x) * b) / b
+           + FF_ADD_RELATIVE_ERROR)
+    power = 2 ** J
+    wgsl = math.expm1(power * math.log1p(r_b)
+                      + (power - 1) * math.log1p(FF_MUL_RELATIVE_ERROR)) * c
     return cuda + wgsl
 
 

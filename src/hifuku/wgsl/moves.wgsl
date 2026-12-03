@@ -97,14 +97,6 @@ fn prunable(v: i32) -> bool {
     return parent_of(v) != -1 && count_of(v) <= i32(N_LEAVES) - 2;
 }
 
-// The index a uniform draw names among n_valid choices, as the CUDA walk
-// forms it in float32.
-fn chosen_index(n_valid: i32, u: f32) -> i32 {
-    var chosen = i32(f32(n_valid) * u);
-    if (chosen >= n_valid) { chosen = n_valid - 1; }
-    return chosen;
-}
-
 fn select_prune(u: f32) -> i32 {
     var n_valid = 0;
     for (var v = 0; v < i32(N_NODES); v = v + 1) {
@@ -301,18 +293,14 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
             }
         } else if (u_move < NNI_T) {
             kind = 1;
-            let u_idx = uniform_f32(&rng);
-            let n_non_root = i32(N_LEAVES) - 2;
-            var u_node = i32(N_LEAVES) + i32(f32(n_non_root) * u_idx);
-            if (u_node >= i32(N_NODES) - 1) { u_node = i32(N_NODES) - 2; }
+            // A non-root internal node, N_LEAVES to N_NODES - 2.
+            let u_node = i32(N_LEAVES) + chosen_index(i32(N_LEAVES) - 2, uniform_f32(&rng));
             let u_swap = uniform_f32(&rng);
             nni(u_node, u_swap < NNI_LEFT);
         } else if (u_move < SLIDE_T) {
             kind = 2;
-            let u_idx = uniform_f32(&rng);
-            let n_non_root = i32(N_NODES) - 1;
-            var k = i32(f32(n_non_root) * u_idx);
-            if (k >= n_non_root) { k = n_non_root - 1; }
+            // A non-root node, 0 to N_NODES - 2.
+            let k = chosen_index(i32(N_NODES) - 1, uniform_f32(&rng));
             let u1 = uniform_f32(&rng);
             let u2 = uniform_f32(&rng);
             let delta = normal_f32(u1, u2) * SIGMA;

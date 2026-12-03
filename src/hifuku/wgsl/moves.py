@@ -20,6 +20,7 @@ from hifuku.constants import (
     _MIN_SPLIT_EDGE,
     _P_NNI_SWAP_LEFT,
 )
+from hifuku.precision import scale_squarings
 from hifuku.wgsl.arithmetic import Arithmetic
 from hifuku.wgsl.device import run_kernel, storage_limit, workgroup_limit
 from hifuku.wgsl.library import expm1_source, library, wgsl_f32, wgsl_ff
@@ -58,20 +59,25 @@ def draws_source(arithmetic: Arithmetic, scale_width: float) -> str:
     It holds the float-float library of ``arithmetic`` with ``ff_expm1``, the
     constants of the draws and ``draws.wgsl``.
 
+    A scale width above 1 is halved ``J`` times, with ``2^J >= w``, so that
+    the argument of ``ff_expm1`` stays in its domain, and the factor is squared
+    ``J`` times.
+
     Raises
     ------
     ValueError
-        If ``scale_width`` exceeds 1, beyond which the argument of the scale
-        factor can leave the domain of ``ff_expm1``.
+        If ``scale_width`` is negative.
     """
-    if not 0.0 <= scale_width <= 1.0:
-        raise ValueError(f"the scale width {scale_width!r} is outside [0, 1], the range "
-                         f"for which the scale factor's float-float exp is bounded.")
+    if not scale_width >= 0.0:
+        raise ValueError(f"the scale width {scale_width!r} is negative.")
+    squarings = scale_squarings(scale_width)
     pi_below = float(np.nextafter(np.float32(math.pi), np.float32(0.0)))
     constants = (f"const BOX_MULLER_FLOOR: f32 = {wgsl_f32(float(np.float32(_BOX_MULLER_U_FLOOR)))};\n"
                  f"const TWO_PI: f32 = {wgsl_f32(float(np.float32(2.0 * math.pi)))};\n"
                  f"const PI_BELOW: f32 = {wgsl_f32(pi_below)};\n"
-                 f"const SCALE_WIDTH: vec2<f32> = {wgsl_ff(float(scale_width))};\n")
+                 f"const SCALE_WIDTH: vec2<f32> = "
+                 f"{wgsl_ff(math.ldexp(float(scale_width), -squarings))};\n"
+                 f"const SCALE_SQUARINGS: u32 = {squarings}u;\n")
     return (expm1_source(arithmetic) + constants
             + (files("hifuku.wgsl") / "draws.wgsl").read_text(encoding="utf-8"))
 
@@ -114,6 +120,44 @@ def _out_words(n_leaves: int, K: int) -> int:
     return K * (4 * (2 * n_leaves - 1) + 8) + 4
 
 
+def _check_states(states: np.ndarray, n_leaves: int) -> None:
+    """Refuse a state whose links the move kernel cannot follow.
+
+    The kernel's search starts at the root, node ``n_nodes - 1``, and follows
+    child links, with no bound on its steps.  Each internal node's children
+    must name it as their parent and each non-root node must be a child of its
+    parent; then no cycle can be reached from the root, and the search ends.
+
+    Raises
+    ------
+    ValueError
+        Naming the first walker whose state breaks a rule.
+    """
+    n_nodes = 2 * n_leaves - 1
+    links = np.rint(states[:, :3 * n_nodes]).astype(np.int64).reshape(len(states), 3, n_nodes)
+    parent, left, right = links[:, 0], links[:, 1], links[:, 2]
+    bad = parent[:, n_nodes - 1] != -1
+    others = parent[:, :n_nodes - 1]
+    bad |= np.any((others < n_leaves) | (others >= n_nodes), axis=1)
+    inner = np.arange(n_leaves, n_nodes)
+    for children in (left, right):
+        c = children[:, n_leaves:]
+        in_range = (c >= 0) & (c < n_nodes)
+        bad |= ~np.all(in_range, axis=1)
+        own = np.take_along_axis(parent, np.clip(c, 0, n_nodes - 1), axis=1)
+        bad |= np.any(own != inner[None, :], axis=1)
+    bad |= np.any(left[:, n_leaves:] == right[:, n_leaves:], axis=1)
+    node = np.arange(n_nodes - 1)
+    of_parent = np.clip(others, 0, n_nodes - 1)
+    named = ((np.take_along_axis(left, of_parent, axis=1) == node[None, :])
+             | (np.take_along_axis(right, of_parent, axis=1) == node[None, :]))
+    bad |= ~np.all(named, axis=1)
+    if np.any(bad):
+        raise ValueError(f"walker {int(np.flatnonzero(bad)[0])}: its state is not a rooted "
+                         f"binary tree with the root at node {n_nodes - 1} and links that "
+                         f"agree in both directions.")
+
+
 def walk_moves(states: np.ndarray, rng_states: np.ndarray, K: int, params,
                arithmetic: Arithmetic | None = None) -> MoveResult:
     """Apply ``K`` moves to each walker on the device, as the CUDA walk does.
@@ -140,7 +184,10 @@ def walk_moves(states: np.ndarray, rng_states: np.ndarray, K: int, params,
     states = np.ascontiguousarray(states, dtype=np.float32)
     M, n_nodes = states.shape[0], states.shape[1] // 4
     n_leaves = (n_nodes + 1) // 2
+    _check_states(states, n_leaves)
     words = np.asarray(rng_states, dtype=np.uint64)
+    if words.shape != (M, 2):
+        raise ValueError(f"rng_states has shape {words.shape}; {M} walkers need ({M}, 2).")
     rng = np.ascontiguousarray(np.stack([words[:, 0] & 0xFFFFFFFF, words[:, 0] >> 32,
                                          words[:, 1] & 0xFFFFFFFF, words[:, 1] >> 32],
                                         axis=1).astype(np.uint32))

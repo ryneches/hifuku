@@ -17,8 +17,9 @@ cos(2 pi u2) = -cos(2 pi (u2 - 1/2)) and the specification states the accuracy
 of cos only on [-pi, pi].
 
 Scale factor (branch scale).  CUDA: c_c = fl32(exp(fl64((u - 1/2) w))).  WGSL:
-the float32 rounding of the float-float value 1 + ff_expm1(ff_mul_f(W, u - 1/2)),
-W the float64 w split into two float32 parts, for w <= 1.
+with J the smallest integer >= 0 such that 2^J >= w, the float32 rounding of
+the float-float value b^(2^J), b = 1 + ff_expm1(ff_mul_f(W, u - 1/2)), formed
+by J squarings, W the float64 value w 2^-J split into two float32 parts.
 
 Result
 ------
@@ -33,8 +34,9 @@ u1 alone.
 
 Scale factor: the two engines' unrounded values lie within
     e_c = (v + 2v) c + |U| v c  (CUDA: the product, exp within one unit),
-    e_w = rho_x |c - 1| + (delta_c + eps_m) |U| c + eps_a c  (WGSL)
-of the exact exp(U), U = (u - 1/2) w.  Their float32 roundings to nearest
+    e_w = ((1 + r_b)^(2^J) (1 + eps_m)^(2^J - 1) - 1) c  (WGSL), with
+    r_b = (rho_x |b - 1| + A_x + (delta_c + eps_m) |U 2^-J| b) / b + eps_a,
+of the exact exp(U), U = (u - 1/2) w, b = exp(U 2^-J).  Their float32 roundings to nearest
 are equal unless the exact value lies within e_c + e_w of a float32 rounding
 boundary (a midpoint of two float32 values).
 
@@ -61,10 +63,14 @@ The argument
 3. The product: z_w - z_c = (r_w - r_c) c_w + r_c (c_w - c_c), checked
    below, and each engine rounds its product once, u relative.
 4. The scale factor: exp(U(1 + d)) = exp(U) exp(U d), so a relative error d of
-   U moves the factor by about |U| |d| c; the rest follows from the bounds
-   of ff_expm1 (rho_x), ff_mul_f and ff_add, and of float64 exp.  Two values
-   within e_c and e_w of one exact value round alike unless a rounding
-   boundary lies between them.
+   U moves the factor by about |U| |d| c.  With 2^J >= w, the argument
+   U 2^-J lies in [-1/2, 1/2], inside the domain of ff_expm1, and W = w 2^-J
+   is exact before its split.  The base b carries the relative error r_b from
+   the bounds of ff_expm1 (rho_x, A_x), ff_mul_f and ff_add; exp(U) =
+   b^(2^J), and each of the J squarings doubles the exponent of (1 + r_b) and
+   adds one factor (1 + eps_m), 2^J - 1 of them in all.  Two values within e_c
+   and e_w of one exact value round alike unless a rounding boundary lies
+   between them.
 
 No measured number enters; 2^-21, 3 ULP, 2 ULP, 2.5 ULP and 2^-11 are the
 accuracies the specification states.
@@ -120,8 +126,20 @@ print("3. r_w c_w - r_c c_c = (r_w - r_c) c_w + r_c (c_w - c_c)")
 #    exp(U d), within |U d| exp(|U d|) of 1.
 U, d = sp.symbols("U d", real=True)
 assert sp.simplify(sp.exp(U * (1 + d)) - sp.exp(U) * sp.exp(U * d)) == 0
-w = sp.Symbol("w", positive=True)
-# u - 1/2 lies in [-1/2, 1/2), so |U| <= w / 2, inside the domain of ff_expm1
-# (x <= 1/2) for w <= 1.
-assert (w / 2).subs(w, 1) <= sp.Rational(1, 2)
-print("4. exp(U (1 + d)) = exp(U) exp(U d); |U| <= w / 2 <= 1/2 for w <= 1")
+J = sp.Symbol("J", integer=True, nonnegative=True)
+assert sp.simplify(sp.exp(U * 2**-J) ** (2**J) - sp.exp(U)) == 0
+# u - 1/2 lies in [-1/2, 1/2), so |U 2^-J| <= w 2^-J / 2 <= 1/2 when 2^J >= w.
+for w_value in (sp.Rational(1, 5), 1, sp.Rational(3, 2), 3, 64):
+    J_value = max(0, int(sp.ceiling(sp.log(w_value, 2))))
+    assert 2**J_value >= w_value and w_value * sp.Rational(1, 2**J_value) / 2 <= sp.Rational(1, 2)
+# Squaring: a value (1 + r) b squared and rounded once is (1 + r)^2 (1 + e) b^2,
+# so J squarings give (1 + r)^(2^J) and 2^J - 1 product factors.
+r, e_sq, b_s = sp.symbols("r e_sq b", positive=True)
+assert sp.expand(((1 + r) * b_s) ** 2 * (1 + e_sq) - (1 + r) ** 2 * (1 + e_sq) * b_s ** 2) == 0
+exponents = [(1, 0)]
+for _ in range(3):
+    power, products = exponents[-1]
+    exponents.append((2 * power, 2 * products + 1))
+assert all(products == power - 1 for power, products in exponents)
+print("4. exp(U) = exp(U 2^-J)^(2^J), |U 2^-J| <= 1/2 for 2^J >= w; J squarings: "
+      "(1 + r_b)^(2^J) (1 + eps_m)^(2^J - 1)")

@@ -94,7 +94,7 @@ def test_u1_at_the_floor_and_near_one():
     assert np.all(np.abs(got.astype(np.float64) - want) <= normal_draw_error(pairs[:, 0], got, want))
 
 
-@pytest.mark.parametrize("w", [0.2, 1.0])
+@pytest.mark.parametrize("w", [0.2, 1.0, 3.0, 40.0])
 def test_the_scale_factor_equals_the_cuda_factor_away_from_a_rounding_boundary(w):
     from hifuku.precision import scale_factor_band
     u = _uniforms(2 ** 16, 3)
@@ -135,8 +135,36 @@ def test_the_device_breaks_ties_to_even():
     assert np.array_equal(got, want)
 
 
-def test_a_scale_width_above_one_is_refused():
+INDEX = """
+@group(0) @binding(0) var<storage, read> nu: array<vec2<f32>>;
+@group(0) @binding(1) var<storage, read_write> out: array<i32>;
+@compute @workgroup_size(64)
+fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
+    ff_prelude();
+    if (gid.x < arrayLength(&nu)) { out[gid.x] = chosen_index(i32(nu[gid.x].x), nu[gid.x].y); }
+}
+"""
+
+
+def test_the_chosen_index_matches_the_cuda_walk_and_stays_below_n():
+    # numba.int32(numba.float32(n) * u), held below n.  At the largest draw,
+    # u = 1 - 2^-24, n u is a float32 value (n a power of two) or lies more
+    # than half a unit below n, so it rounds below n and the hold never acts.
+    rng = np.random.default_rng(4)
+    n = np.concatenate([np.arange(1, 2049), rng.integers(1, 2 ** 20, 2048)]).astype(np.float32)
+    top = np.float32(1.0 - 2.0 ** -24)
+    u = np.concatenate([np.full(n.size, top), _uniforms(n.size, 5)]).astype(np.float32)
+    n = np.concatenate([n, n])
+    raw = _run(INDEX, np.stack([n, u], axis=1))
+    got = np.frombuffer(raw.tobytes(), dtype=np.int32)
+    product = (n * u).astype(np.float32)
+    assert np.all(product < n)
+    want = np.minimum(product.astype(np.int64), n.astype(np.int64) - 1)
+    assert np.array_equal(got, want)
+
+
+def test_a_negative_scale_width_is_refused():
     from hifuku.wgsl.likelihood import choose_arithmetic
     from hifuku.wgsl.moves import draws_source
     with pytest.raises(ValueError, match="scale width"):
-        draws_source(choose_arithmetic(), 1.5)
+        draws_source(choose_arithmetic(), -0.5)
