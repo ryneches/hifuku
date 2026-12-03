@@ -55,6 +55,15 @@ describe only what is current.
   derived bounds. `hifuku.precision` gives these bounds:
   `ff_expm1_error`, `transition_matrix_error` and `form_difference`.
 - `scripts/wgsl_pmat_bench.py` times the rebuild against the CUDA engine's.
+- `hifuku.wgsl.walker.walker_fitness` computes each walker's log-likelihood
+  fitness on a WebGPU device from the archive's walker states. It orders each
+  tree as the CUDA walk does, rebuilds its matrices and peels it in one
+  workgroup per walker. Its fitness agrees with the CUDA engine's within
+  `hifuku.precision.walker_fitness_error`.
+- `scripts/wgsl_walker_bench.py` times the walker fitness against the CUDA
+  engine's seed-evaluation kernel.
+- `docs/theory/literature/w3c2025wgsl.md` reviews the floating-point rules of
+  the WGSL specification that the WGSL kernels rely on.
 
 ### Fixed
 - Processes that start at the same time no longer fill Numba's on-disk cache
