@@ -36,6 +36,7 @@ import numba
 import numpy as np
 from numba import cuda
 
+from hifuku.anchor_triangle import trilateration_arrays
 from hifuku.archive import _set_global_leaf_indices
 from hifuku.driver import ArchiveResult
 from hifuku.chain_tree import (
@@ -70,7 +71,6 @@ from hifuku.metric import (
     masked_parts_strided_device,
     restricted_root_children_device,
 )
-from hifuku.anchor_triangle import trilateration_arrays
 from hifuku.walk_state import (
     bin_frame,
     canon_leaf_names,
@@ -86,8 +86,6 @@ _SITE_L_FLOOR_F64 = numba.float64(_SITE_L_FLOOR)
 # The device sites below floor site_L with an explicit conditional rather
 # than max().  Two-argument max() and min() fail to resolve under
 # @cuda.jit.  Workaround for https://github.com/numba/numba/issues/10753
-
-
 
 
 @cuda.jit(device=True, inline=True)
@@ -1028,7 +1026,7 @@ def walk_gpu(trees, rng_states, K, r1, r2, r3, alignment, model, triangle, taxon
     """
     from numba.cuda.random import xoroshiro128p_dtype
 
-    from hifuku.gpu_archive import EMPTY_FITNESS
+    from hifuku.walk_state import EMPTY_FITNESS
 
     trees = list(trees)
     for t in (r1, r2, r3, *trees):

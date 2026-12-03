@@ -25,6 +25,7 @@ import numba.cuda.libdevice as _ld
 from numba import config, cuda, float32, float64, int32, int64, uint32, uint64
 
 from hifuku.constants import _N_THREADS, GAIN_FIXED_BITS, MOVE_COUNTERS
+from hifuku.walk_state import EMPTY_FITNESS
 
 # Numba warns at every launch of fewer than 128 blocks, on the reasoning that a
 # small grid is usually a beginner's mistake.  Here it is not.  The launches in
@@ -38,8 +39,6 @@ from hifuku.constants import _N_THREADS, GAIN_FIXED_BITS, MOVE_COUNTERS
 # reader can act on.
 config.CUDA_LOW_OCCUPANCY_WARNINGS = False
 
-# Empty niches hold this fitness; it is below any real log-likelihood.
-EMPTY_FITNESS = np.float32(-1.0e30)
 # The incumbent's slot in the packed reduction, larger than any candidate index.
 _SENTINEL_SLOT = uint32(0xFFFFFFFF)
 _THREADS = _N_THREADS

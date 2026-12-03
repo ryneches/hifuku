@@ -353,8 +353,7 @@ class CudaBackend(DeviceBackend):
         da = handle.device_arrays
         cand = handle.candidates
         n_off, n_side, _grid_lo, sink = handle.grid
-        from hifuku.gpu_archive import EMPTY_FITNESS
-        from hifuku.walk_state import bin_frame
+        from hifuku.walk_state import EMPTY_FITNESS, bin_frame
         bin_origin, bin_offset = bin_frame(params.origin, n_off)
 
         # The timer wraps the launches and nothing else.  An event takes its
@@ -451,7 +450,8 @@ class CudaBackend(DeviceBackend):
         return np.stack([device["s0"], device["s1"]], axis=1)
 
     def _set_walker_rng(self, handle: CudaHandle, words) -> None:
-        live = handle.chains.rng_state.copy_to_host()
+        d_state = handle.chains.rng_state
+        live = np.empty(d_state.shape, dtype=d_state.dtype)
         live["s0"] = words[:, 0]
         live["s1"] = words[:, 1]
-        handle.chains.rng_state.copy_to_device(live)
+        d_state.copy_to_device(live)

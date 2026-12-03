@@ -49,6 +49,24 @@ def test_a_flat_state_unpacks_to_the_tree_it_packed():
     assert list(tree.names[:3]) == names
 
 
+def test_every_engine_reads_one_empty_fitness():
+    """The pool's empty marker has one definition, and an empty slot reads as
+    unoccupied to the shared bookkeeping."""
+    from hifuku import device_backend, walk_state
+
+    assert device_backend.EMPTY_FITNESS is walk_state.EMPTY_FITNESS
+    assert walk_state.EMPTY_FITNESS.dtype == np.float32
+    assert walk_state.EMPTY_FITNESS < device_backend._OCCUPIED < -1.0e20
+
+
+def test_the_cuda_archive_uses_the_shared_empty_fitness():
+    import pytest
+    pytest.importorskip("numba.cuda")
+    from hifuku import gpu_archive, walk_state
+
+    assert gpu_archive.EMPTY_FITNESS is walk_state.EMPTY_FITNESS
+
+
 def test_the_grid_centers_the_origin_niche():
     """The niche that holds the origin maps to the center of the allocation."""
     n_off, n_side, grid_lo, sink = device_grid(0.25, 1.0, 2.0)

@@ -16,7 +16,7 @@ import pytest
 from hifuku.constants import PARENT_TIER_TOP
 from hifuku.device_backend import DeviceBackend, DeviceHandle
 from hifuku.params import ArchiveParams
-from hifuku.walk_state import tree_from_state
+from hifuku.walk_state import EMPTY_FITNESS, tree_from_state
 
 
 @dataclass(kw_only=True)
@@ -56,7 +56,7 @@ class PoolBackend(DeviceBackend):
         return PoolHandle(
             **common,
             niche=np.full(cap, -1, dtype=np.int32),
-            fitness=np.full(cap, -1.0e30, dtype=np.float32),
+            fitness=np.full(cap, EMPTY_FITNESS, dtype=np.float32),
             z=np.zeros(cap, dtype=np.float64),
             state=np.zeros((cap, 4 * n_nodes), dtype=np.float32),
             walkers=np.arange(2 * params.n_walkers,
@@ -301,6 +301,17 @@ def test_finalize_pairs_each_elite_with_its_own_state_fitness_and_z(seeded):
             archive.tree_at(key).edge_len)])
         want = np.sort((seed_edges * np.float32(factor))[:-1])
         np.testing.assert_allclose(got, want, rtol=1e-6)
+
+
+def test_finalize_counts_the_claimed_slots_once(seeded, monkeypatch):
+    """Each read of the pool is a device round trip, so none is repeated."""
+    backend, handle = seeded
+    calls = []
+    real = PoolBackend._n_slots
+    monkeypatch.setattr(PoolBackend, "_n_slots",
+                        lambda self, h: calls.append(1) or real(self, h))
+    backend.finalize(handle)
+    assert len(calls) == 1
 
 
 def test_the_map_spans_the_filled_niches(seeded):

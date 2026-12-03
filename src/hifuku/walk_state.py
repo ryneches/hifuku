@@ -13,6 +13,10 @@ import numpy as np
 
 from hifuku.tree_io import HifukuTree
 
+#: The fitness of an empty pool slot and of a candidate the gate rejected.  It
+#: is below any real log-likelihood, and every engine fills its pool with it.
+EMPTY_FITNESS = np.float32(-1.0e30)
+
 
 def state_dim(n_nodes: int) -> int:
     """Length of the flat float32 state vector for a tree with ``n_nodes`` nodes.

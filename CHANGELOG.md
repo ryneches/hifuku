@@ -88,12 +88,19 @@ describe only what is current.
 ### Changed
 - `CudaBackend` is a subclass of `DeviceBackend`, and supplies the CUDA
   allocations, launches and reads. A survey gives the same results as before.
-- `CudaBackend.seed` packs each start tree on the host. It does no device work.
+- `DeviceBackend.seed`, which `CudaBackend` uses, packs each start tree on the
+  host. It does no device work.
 - The host functions for the flat tree state and the niche grid are in
   `hifuku.walk_state`, which loads no CUDA module. They were in
   `hifuku.gpu_walk` and `hifuku.chain_tree`. `_canon_leaf_names`,
   `_relabel_to`, `_tree_from_state` and `_device_grid` are now
   `canon_leaf_names`, `relabel_to`, `tree_from_state` and `device_grid`.
+  `EMPTY_FITNESS`, the fitness of an empty pool slot, is in
+  `hifuku.walk_state`, so every engine reads one definition.
+
+### Removed
+- `hifuku.gpu_walk._precompute_triangle_arrays`. Its callers call
+  `hifuku.anchor_triangle.trilateration_arrays`, which it wrapped.
 
 ### Fixed
 - Processes that start at the same time no longer fill Numba's on-disk cache

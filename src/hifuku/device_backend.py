@@ -36,6 +36,7 @@ from hifuku.constants import _MAX_PASSES_PER_SNAPSHOT, PARENT_TIER_TOP
 from hifuku.params import AUTO, GpuParams
 from hifuku.pruning import log_likelihood
 from hifuku.walk_state import (
+    EMPTY_FITNESS,
     canon_leaf_names,
     canonical_flat,
     device_grid,
@@ -46,9 +47,9 @@ from hifuku.walk_state import (
 )
 
 #: An occupied niche holds a fitness above this value.  It sits one decade
-#: above the fitness every empty niche holds (``gpu_archive.EMPTY_FITNESS``),
-#: so an engine that changes the one must change the other.
-_OCCUPIED = -1.0e29
+#: above ``EMPTY_FITNESS``, which every empty slot holds, so a float32 rounding
+#: of the empty value cannot read as occupied.
+_OCCUPIED = float(EMPTY_FITNESS) / 10.0
 
 
 @dataclass(kw_only=True)
@@ -445,15 +446,17 @@ class DeviceBackend:
         handle.known_slot = merged_slot[keep]
         return fresh_niche
 
-    def _occupied(self, handle: DeviceHandle):
+    def _occupied(self, handle: DeviceHandle, n_slots: int | None = None):
         """``(slots, niches, fitness)`` for the niches that hold an elite.
 
         Read from the pool, so the cost follows what the survey found and not
         the resolution it was run at.  Only the occupied slots move to the
         host.  The driver calls this at every checkpoint while the device is
-        idle.
+        idle.  A caller that has read the slot count already passes it as
+        ``n_slots``, so the device is not read for it again.
         """
-        n_slots = self._n_slots(handle)
+        if n_slots is None:
+            n_slots = self._n_slots(handle)
         if n_slots == 0:
             empty = np.empty(0, dtype=np.int32)
             return empty, empty, np.empty(0, dtype=np.float32)
@@ -511,7 +514,8 @@ class DeviceBackend:
 
         ctx, params = handle.ctx, handle.params
         n_off, n_side, _grid_lo, _sink = handle.grid
-        slots, niches, fits = self._occupied(handle)
+        n_slots = self._n_slots(handle)
+        slots, niches, fits = self._occupied(handle, n_slots)
 
         dropped = self._dropped(handle)
         capacity = self._capacity(handle)
@@ -540,8 +544,7 @@ class DeviceBackend:
         # the same reading that chose its niche.  That reading sums float32
         # branch lengths, so a host reading of the same tree differs in the
         # last places; ``Capabilities.precision`` records which is which.
-        n_slots = self._n_slots(handle)
-        zs = (self._read_pool(handle, "z", 0, n_slots)[slots]
+        zs =(self._read_pool(handle, "z", 0, n_slots)[slots]
               if n_slots else np.empty(0, dtype=np.float64))
 
         at_edge = False
