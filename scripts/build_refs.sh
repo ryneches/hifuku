@@ -412,6 +412,14 @@ cat >> "$OUT" <<'EOF'
   year={1997},
   publisher={Addison-Wesley Professional}
 }
+
+@misc{w3c2025wgsl,
+  title        = {{WebGPU Shading Language}},
+  author       = {Baker, Alan and Derin, Mehmet Oguz and Neto, David},
+  howpublished = {W3C Candidate Recommendation Draft},
+  url          = {https://www.w3.org/TR/WGSL/},
+  note         = {Version CRD-WGSL-20261128, sections on floating-point evaluation and accuracy of built-in functions}
+}
 EOF
 
 echo ""
