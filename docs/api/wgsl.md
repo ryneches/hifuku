@@ -232,6 +232,42 @@ derives the bounds. `scripts/wgsl_placement_bench.py` times the placement.
 
 ::: hifuku.precision.z_squared_tolerance
 
+## Walker moves
+
+`walk_moves` applies the CUDA walk's moves to walker states on a WebGPU
+device, one invocation per walker and K steps in sequence, as thread 0 of the
+CUDA walk does. Each step draws the move kind from the walker's xoroshiro128+
+generator. It then applies a prune-regraft with uniform prune and graft
+selection, a nearest-neighbor interchange, a branch slide or a branch scale,
+and rebuilds the post-order and the leaf counts. From the same parents and
+generator states, the topology of every step and the generator stream are
+bit-identical to the CUDA walk's. The CUDA walk's float64 sum of two merged
+lengths and its comparison with the minimum split length are reproduced
+exactly.
+
+The slide's normal draw and the scale factor are the floating-point
+outcomes. `normal_f32` draws by Box-Muller in float32 and reduces the angle
+to [-pi, pi], where the WGSL specification states the accuracy of `cos`.
+`scale_factor` computes the exponential in float-float. `normal_draw_error`
+bounds the distance between the two walks' normal draws, and
+`scale_factor_band` the band in which their scale factors can round apart.
+A fixed-seed WGSL walk therefore follows the CUDA walk exactly up to its
+first slide or scale.
+
+`hifuku.gpu_walk.walk_gpu` runs the CUDA walk kernel from given trees and
+generator states, and is the reference for these comparisons.
+`scripts/wgsl_moves_bench.py` times the moves.
+
+::: hifuku.wgsl.moves.walk_moves
+
+::: hifuku.wgsl.moves.draws_source
+
+::: hifuku.gpu_walk.walk_gpu
+
+::: hifuku.precision.normal_draw_error
+
+::: hifuku.precision.scale_factor_band
+
 ## The likelihood functions
 
 ::: hifuku.wgsl.likelihood.pattern_log_likelihoods
