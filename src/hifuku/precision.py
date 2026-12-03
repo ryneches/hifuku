@@ -243,8 +243,10 @@ def ff_expm1_error() -> tuple:
     em, ea, dc = FF_MUL_RELATIVE_ERROR, FF_ADD_RELATIVE_ERROR, _FF_SPLIT_ERROR
     ln2 = math.log(2.0)
     k_max = math.floor(abs(FF_EXPM1_FLOOR) / ln2 + 0.5)
-    r_bound = ln2 / 2.0 + 1e-12
-    delta_r = k_max * ln2 * (dc + em + dc * em) * (1.0 + ea) + ea * ln2 / 2.0
+    # k is rounded from a float32 product, so |r| can pass ln 2 / 2 a little.
+    r_max = ln2 / 2.0 + abs(FF_EXPM1_FLOOR) * _gamma(3, UNIT_ROUNDOFF["float32"])
+    delta_r = k_max * ln2 * (dc + em + dc * em) * (1.0 + ea) + ea * r_max
+    r_bound = r_max + 1e-11
     rho_e = dc / 2.0 + 1.5 * ea + 2.0 * em + 2.0 ** -48
     lower = 1.0 - math.exp(r_bound) / 2.0
     e_max = (math.exp(r_bound) - 1.0) / 2.0

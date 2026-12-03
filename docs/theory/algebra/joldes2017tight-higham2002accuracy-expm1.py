@@ -59,25 +59,34 @@ L = -35
 assert sp.exp(L) <= sp.Rational(1, 2**50) < sp.exp(L + 1)
 print("2. L =", L, " e^L =", sp.N(sp.exp(L), 4))
 
-# 3. The reduction.  For L < x <= 1/2, |k| <= round(|L| / ln 2) = kmax, and the
-#    computed r differs from x - k ln 2 by at most
+# 3. The reduction.  k is round(q) with q = fl(fl(x_hi) * fl(1 / ln 2)) in
+#    float32: three roundings, so q = (x / ln 2)(1 + theta), |theta| <= gamma_3(u),
+#    and |x / ln 2 - k| <= 1/2 + (|L| / ln 2) gamma_3(u).  Hence
+#    |x - k ln 2| <= r_max = ln 2 / 2 + |L| gamma_3(u), and |k| <= kmax, with
+#    kmax = 50 (|L| / ln 2 = 50.49, and the rounding cannot reach 50.5).
+#    The computed r differs from x - k ln 2 by at most
 #    delta_r = K (delta_c + eps_m + delta_c eps_m) (1 + eps_a) + eps_a r_max,
-#    with K = kmax ln 2 and r_max = ln 2 / 2.  For k = 0, r = x exactly.
+#    with K = kmax ln 2.  For k = 0, r = x exactly.
+u = sp.Rational(1, 2**24)
+gamma3 = 3 * u / (1 - 3 * u)
 kmax = int(sp.floor(sp.Abs(L) / ln2 + sp.Rational(1, 2)))
 assert kmax == 50
+assert sp.Abs(L) / ln2 * (1 + gamma3) < kmax + sp.Rational(1, 2)
 K = kmax * ln2
-r_max = ln2 / 2
+r_max = ln2 / 2 + sp.Abs(L) * gamma3
 delta_r = K * (delta_c + eps_m + delta_c * eps_m) * (1 + eps_a) + eps_a * r_max
-R = r_max + delta_r
-print("3. kmax =", kmax, " delta_r =", delta_r)
+print("3. kmax =", kmax, " r_max = ln 2 / 2 +", sp.N(sp.Abs(L) * gamma3, 3),
+      " delta_r =", delta_r)
 
 # 4. The Taylor degree.  With the Lagrange remainder,
 #    |expm1(r) - r P_N(r)| <= |r|^(N+1) e^|r| / (N+1)!, and |expm1(r)| >= |r| e^-|r|,
 #    so the relative truncation error is at most |r|^N e^(2|r|) / (N+1)!,
 #    increasing in |r|.  N is the smallest degree with this below 2^-48 at
-#    |r| = R, with R taken here at its value for the float32 constants
-#    (the reduction error moves R by under 10^-12).
-R_num = r_max + sp.Rational(1, 10**12)
+#    |r| = R, the bound of r_max plus delta_r (delta_r < 10^-11 for the
+#    float32 values of eps_m, eps_a and delta_c).
+# Evaluated to 60 significant digits, far beyond what any comparison below
+# needs, so that each inequality is checked as a number.
+R_num = sp.N(r_max + sp.Rational(1, 10**11), 60)
 N = 1
 while not (R_num**N * sp.exp(2 * R_num) / sp.factorial(N + 1) <= sp.Rational(1, 2**48)):
     N += 1
@@ -116,7 +125,7 @@ rho_k = (e_max * rho_e + sp.exp(R_num) / 2 * delta_r) / m + eps_a
 saturation = sp.exp(L) / (1 - sp.exp(L))
 rho_x = sp.Max(rho_e, rho_k, saturation)
 print("7. relative error of the result: max of k = 0:", rho_e)
-print("   k != 0:", sp.simplify(rho_k))
+print("   k != 0:", rho_k)
 print("   x <= L:", sp.N(saturation, 4))
 
 # 8. One entry.  P_ij = delta_ij + R_ij sum_l U_il U_jl E_l, with float-float
