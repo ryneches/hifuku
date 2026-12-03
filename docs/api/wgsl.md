@@ -191,6 +191,47 @@ CUDA engine's seed-evaluation kernel.
 
 ::: hifuku.precision.fitness_log_error
 
+## Walker placement
+
+The CUDA walk reads each walker against its chart's three anchors after every
+move and places it on the chart. `walker_placement` does the same on a WebGPU
+device, from the archive's walker states. One kernel takes one workgroup per
+walker. For each anchor it runs the masked post-order sweep that keys each
+split of the walker restricted to the shared taxa and adds each run of merged
+edges in float32, as the CUDA sweep does. It then searches the anchor's sorted
+split keys, adds the branch-score parts A and B in float-float and counts the
+shared splits. From the parts it forms the squared distance in float-float,
+then the barycentric coordinates, the residual z and the niche, with the
+chart's float64 constants split into two float32 parts.
+
+The cosine B / sqrt(A C) and z = sqrt(-c) use `ff_rsqrt`, a float-float
+reciprocal square root. It starts from WGSL's `inverseSqrt`, which the WGSL
+specification bounds by 2 ULP, and takes two Newton steps. Its bound,
+`ff_rsqrt_error`, holds for arguments in [2^-60, 2^100].
+
+The precision kind of this reading is `"float-float"`.
+`z_squared_tolerance` and `lambda_tolerance` bound how far two readings put
+z^2 and each barycentric coordinate. Both devices add the runs and read the
+anchors' lengths in float32, and that rounding sets the bound of each device
+against the exact value. Float-float arithmetic does not reduce that bound
+below the float32 kind's.
+`docs/theory/algebra/higham2002accuracy-kuhner1994-residual-rounding.py`
+derives the bounds. `scripts/wgsl_placement_bench.py` times the placement.
+
+::: hifuku.wgsl.placement.walker_placement
+
+::: hifuku.wgsl.placement.anchor_parts
+
+::: hifuku.wgsl.placement.chart_data
+
+::: hifuku.wgsl.library.rsqrt_source
+
+::: hifuku.precision.ff_rsqrt_error
+
+::: hifuku.precision.lambda_tolerance
+
+::: hifuku.precision.z_squared_tolerance
+
 ## The likelihood functions
 
 ::: hifuku.wgsl.likelihood.pattern_log_likelihoods

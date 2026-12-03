@@ -6,7 +6,12 @@ from importlib.resources import files
 
 import numpy as np
 
-from hifuku.constants import FF_EXPM1_FLOOR, FF_EXPM1_TERMS, _UNIT_FLOAT32_SCALE
+from hifuku.constants import (
+    FF_EXPM1_FLOOR,
+    FF_EXPM1_TERMS,
+    FF_RSQRT_NEWTON_STEPS,
+    _UNIT_FLOAT32_SCALE,
+)
 from hifuku.wgsl.arithmetic import Arithmetic, wgsl_source
 
 # Each file and the files whose functions it calls.
@@ -99,3 +104,14 @@ def expm1_source(arithmetic: Arithmetic) -> str:
                  f"const INV_LN2: f32 = {wgsl_f32(float(np.float32(1.0 / math.log(2.0))))};\n")
     return (wgsl_source(arithmetic) + "\n" + constants + _expm1_taylor()
             + (files("hifuku.wgsl") / "ff_expm1.wgsl").read_text(encoding="utf-8"))
+
+
+def rsqrt_source(arithmetic: Arithmetic) -> str:
+    """Return the WGSL source of the float-float reciprocal square root.
+
+    It holds the float-float library of ``arithmetic``, the step count and
+    ``ff_rsqrt``.  A kernel calls ``ff_prelude()`` first.
+    """
+    constants = f"const FF_RSQRT_NEWTON_STEPS: u32 = {FF_RSQRT_NEWTON_STEPS}u;\n"
+    return (wgsl_source(arithmetic) + "\n" + constants
+            + (files("hifuku.wgsl") / "ff_rsqrt.wgsl").read_text(encoding="utf-8"))

@@ -22,6 +22,8 @@ from hifuku.constants import (
     FF_EXPM1_TERMS,
     FF_LOW_PART_MIN,
     FF_MUL_RELATIVE_ERROR,
+    FF_RSQRT_DOMAIN,
+    FF_RSQRT_NEWTON_STEPS,
     FLOAT_TYPES,
     UNIT_ROUNDOFF,
     _COMPENSATED_SUM_LIMIT,
@@ -84,6 +86,9 @@ def z_squared_tolerance(tree, triangle, taxon_table, first: str,
     float64 reading is the host engine's.  It works in float64 and forms its
     sums with Python's compensated ``sum``.  Both engines then place the tree
     with the closed form in :func:`hifuku.anchor_triangle.barycentric_from_squared`.
+    A float-float reading is the WGSL engine's.  It adds the runs and reads
+    the anchors as the CUDA engine does, and forms the sums, the cosine and the
+    closed form in float-float.
 
     The bound is the sum of the two readings' distances from the exact value, so
     it also bounds the distance of either reading from the returned one.  Each
@@ -131,7 +136,7 @@ def z_squared_tolerance(tree, triangle, taxon_table, first: str,
     _lambdas, z = barycentric_from_squared(
         *(r["s2"] for r in readings), triangle)
     bound = sum(_residual_squared_error(readings, triangle, errors[kind],
-                                        errors["float64"])
+                                        errors["float64"], kind)
                 for kind in (first, second))
     return z * z, bound
 
@@ -269,6 +274,36 @@ def ff_expm1_error() -> tuple:
     saturation = math.exp(FF_EXPM1_FLOOR) / (1.0 - math.exp(FF_EXPM1_FLOOR))
     absolute = 2.0 * (3 * FF_EXPM1_TERMS + 6) * 2.0 ** -126
     return max(rho_e, rho_neg, rho_pos, saturation), absolute
+
+
+def ff_rsqrt_error() -> float:
+    """Return a relative bound on the WGSL float-float reciprocal square root.
+
+    For a float-float ``x`` in ``FF_RSQRT_DOMAIN``, [2^-60, 2^100], the computed value lies within
+    ``ff_rsqrt_error() / sqrt(x)`` of ``1 / sqrt(x)``.  The start is WGSL's
+    ``inverseSqrt``, with an error of at most 2 ULP, and each of
+    ``FF_RSQRT_NEWTON_STEPS`` Newton steps squares the relative error and adds
+    the rounding of its float-float operations.  A device that flushes a
+    subnormal low part of ``x`` or of the result adds a fixed term.
+
+    Derived in docs/theory/algebra/w3c2026wgsl-joldes2017tight-ff-rsqrt.py.
+    Ref: w3c2026wgsl (section 15.7.4.1, inverseSqrt); joldes2017tight;
+    muller2022formalization.
+    """
+    em, ea = FF_MUL_RELATIVE_ERROR, FF_ADD_RELATIVE_ERROR
+    rho_q = (1.0 + em) ** 2 - 1.0
+    e = (1.0 + 2.0 * 2.0 ** -23 * math.sqrt(2.0)) * (1.0 + 2.0 ** -24 * (1.0 + 2.0 ** -22)) - 1.0
+    for _ in range(FF_RSQRT_NEWTON_STEPS):
+        d = 2.0 * e + e * e + rho_q * (1.0 + e) ** 2 * (1.0 + ea)
+        rounding = ((1.0 + e) / 2.0 * (rho_q * (1.0 + e) ** 2 + ea * d)
+                    + em * (1.0 + e) * d + ea * (1.0 + e) * (1.0 + d))
+        e = 1.5 * e * e + 0.5 * e ** 3 + rounding
+    # A flushed low part of x, relative to the smallest x of the domain, and of
+    # the result, relative to the smallest result.
+    low, high = FF_RSQRT_DOMAIN
+    t = 2.0 ** -126 / low
+    flush = t * (1.0 + t) / 2.0 + 2.0 ** -126 * math.sqrt(2.0 * high)
+    return e + flush
 
 
 def transition_matrix_error(terms: float, kind: str, n_states: int,
@@ -443,6 +478,18 @@ def _cosine_factor(kind, run, terms):
     """
     u32 = UNIT_ROUNDOFF["float32"]
     v = UNIT_ROUNDOFF["float64"]
+    if kind == "float-float":
+        # Float32 runs, float-float sums of A and B, the host's C split, and
+        # cos = B rsqrt(A) rsqrt(C).  Section 3 of the derivation.
+        uf, rho, ds = UNIT_ROUNDOFF["float-float"], ff_rsqrt_error(), _FF_SPLIT_ERROR
+        g = _gamma(run - 1, u32)
+        ga, gb, gc = _gamma(terms, uf), _gamma(terms, uf), _gamma(terms - 1, v)
+        a = ((1 - g) ** 2 * (1 - ga), (1 + g) ** 2 * (1 + ga))
+        b = ((1 - g) * (1 - u32) * (1 - gb), (1 + g) * (1 + u32) * (1 + gb))
+        c = ((1 - u32) ** 2 * (1 - gc) * (1 - ds), (1 + u32) ** 2 * (1 + gc) * (1 + ds))
+        f_hi = b[1] * (1 + rho) ** 2 * (1 + uf) ** 2 / math.sqrt(a[0] * c[0])
+        f_lo = b[0] * (1 - rho) ** 2 * (1 - uf) ** 2 / math.sqrt(a[1] * c[1])
+        return max(f_hi - 1.0, 1.0 - f_lo), f_lo
     if kind == "float32":
         g = _gamma(run - 1, u32)
         ga, gb, gc = (_gamma(terms + 2, v), _gamma(terms + 1, v),
@@ -471,69 +518,166 @@ def _squared_distance_error(reading, kind):
     the exact one.  Sections 4 and 5 of the derivation.
 
     A float64 reading is the host engine's, whose metric returns a distance that
-    the chart squares again, which adds a relative ``gamma_3``.
+    the chart squares again, which adds a relative ``gamma_3``.  A float-float
+    reading splits its float64 weights into two float32 parts and forms the
+    distance in float-float.
     """
     v = UNIT_ROUNDOFF["float64"]
     g3 = _gamma(3, v)
     rho, _f_lo = _cosine_factor(kind, reading["run"], reading["terms"])
     rho_ref, f_lo_ref = _cosine_factor("float64", reading["run"],
                                        reading["terms"])
+    if kind == "float-float":
+        unit = UNIT_ROUNDOFF["float-float"]
+        theta = (1 + v) * (1 + _FF_SPLIT_ERROR) * (1 + unit) ** 2 - 1
+    else:
+        unit, theta = v, g3
     # Bounds on the exact cosine and on one minus its clamped value, from the
     # float64 reading and its own interval.
     cosine = abs(reading["cosine"]) / f_lo_ref
     one_minus = abs(1.0 - reading["clamped"]) + cosine * rho_ref
-    d_length = cosine * rho + v * (one_minus + cosine * rho)
+    d_length = cosine * rho + unit * (one_minus + cosine * rho)
     weight = 1.0 - reading["w"]
     topology = reading["w"] * reading["topology"] / (1.0 - g3)
-    error = weight * d_length + g3 * (weight * (one_minus + d_length) + topology)
+    error = weight * d_length + theta * (weight * (one_minus + d_length) + topology)
     if kind == "float64":
         error += g3 * (reading["s2"] + 2.0 * error)
     return error
 
 
-def _residual_squared_error(readings, triangle, errors, reference_errors):
-    """A bound on how far a reading whose squared distances are within
-    ``errors`` of the exact ones puts ``z^2``.  Sections 6 to 8 of the
-    derivation.
+def _position_error(readings, triangle, errors, reference_errors, kind):
+    """The chart position X of a reading and the bounds on its error.
 
-    The float64 closed form is bounded by running error analysis.  The magnitude
-    of each intermediate is taken at the reference squared distances and
-    inflated by how far the reading's inputs can lie from them.
+    ``x_err`` bounds the rounding of the closed form that forms X from the
+    reading's squared distances, and ``d_x`` how far squared distances within
+    ``errors`` of the exact ones move X.  The closed form runs in float64 for
+    the float32 and float64 kinds and in float-float, with its float64
+    constants split, for the float-float kind.  Sections 6 and 7 of the
+    derivation.
     """
     from hifuku.anchor_triangle import trilateration_arrays
 
     v = UNIT_ROUNDOFF["float64"]
-    g3 = _gamma(3, v)
+    if kind == "float-float":
+        unit, split = UNIT_ROUNDOFF["float-float"], _FF_SPLIT_ERROR
+    else:
+        unit, split = v, 0.0
     A_inv, _mbary, rhs_off, _p3 = trilateration_arrays(triangle)
-    P1 = triangle.P1
     s = [r["s2"] for r in readings]
     D = list(errors)
     spread = [e + e_ref for e, e_ref in zip(errors, reference_errors)]
 
     def rounded(magnitude, operand_error):
-        """err <= v (magnitude + err) + operand_error, solved for err."""
-        return (v * magnitude + operand_error) / (1.0 - v)
+        """err <= unit (magnitude + err) + operand_error, solved for err."""
+        return (unit * magnitude + operand_error) / (1.0 - unit)
 
     d_mag = [abs(s[1] - s[0]) + spread[1] + spread[0],
              abs(s[2] - s[0]) + spread[2] + spread[0]]
     d_err = [rounded(d_mag[0], 0.0), rounded(d_mag[1], 0.0)]
     r_mag = [abs(rhs_off[0] - (s[1] - s[0])) + spread[1] + spread[0],
              abs(rhs_off[1] - (s[2] - s[0])) + spread[2] + spread[0]]
-    r_err = [rounded(r_mag[0], d_err[0]), rounded(r_mag[1], d_err[1])]
+    r_err = [rounded(r_mag[0], d_err[0] + split * abs(rhs_off[0])),
+             rounded(r_mag[1], d_err[1] + split * abs(rhs_off[1]))]
 
     x_mag, x_err = [], []
     for row in range(2):
         m0, m1 = abs(A_inv[2 * row]), abs(A_inv[2 * row + 1])
-        p0_err = rounded(m0 * r_mag[0], m0 * r_err[0])
-        p1_err = rounded(m1 * r_mag[1], m1 * r_err[1])
+        p0_err = rounded(m0 * r_mag[0], m0 * r_err[0] + split * m0 * (r_mag[0] + r_err[0]))
+        p1_err = rounded(m1 * r_mag[1], m1 * r_err[1] + split * m1 * (r_mag[1] + r_err[1]))
         magnitude = m0 * r_mag[0] + m1 * r_mag[1]
         x_mag.append(magnitude)
         x_err.append(rounded(magnitude, p0_err + p1_err))
+    frobenius = math.sqrt(float(np.dot(A_inv, A_inv)))
+    d_x = frobenius * math.hypot(D[1] + D[0], D[2] + D[0])
+    return {"unit": unit, "split": split, "rounded": rounded, "x_mag": x_mag,
+            "x_err": x_err, "d_x": d_x, "s": s, "spread": spread, "D": D}
+
+
+def _lambda_error(readings, triangle, errors, reference_errors, kind):
+    """A bound on how far a reading puts each barycentric coordinate.
+
+    The coordinates are lambda = M_bary (X - P3), linear in X, so squared
+    distances that move X by d_x move them by at most ||M_bary||_F d_x, and
+    their own rounding follows the running bound of the closed form.
+    Sections 6 and 7 of the derivation.
+    """
+    from hifuku.anchor_triangle import trilateration_arrays
+
+    p = _position_error(readings, triangle, errors, reference_errors, kind)
+    rounded, split = p["rounded"], p["split"]
+    _a_inv, M, _rhs_off, P3 = trilateration_arrays(triangle)
+    dx_mag = [p["x_mag"][row] + abs(P3[row]) for row in range(2)]
+    dx_err = [rounded(dx_mag[row], p["x_err"][row] + split * abs(P3[row])) for row in range(2)]
+    worst = 0.0
+    for row in range(2):
+        m0, m1 = abs(M[2 * row]), abs(M[2 * row + 1])
+        p0 = rounded(m0 * dx_mag[0], m0 * dx_err[0] + split * m0 * (dx_mag[0] + dx_err[0]))
+        p1 = rounded(m1 * dx_mag[1], m1 * dx_err[1] + split * m1 * (dx_mag[1] + dx_err[1]))
+        magnitude = m0 * dx_mag[0] + m1 * dx_mag[1]
+        error = rounded(magnitude, p0 + p1)
+        if kind == "float-float":
+            # The host forms the float64 value of the two parts: one rounding.
+            error += UNIT_ROUNDOFF["float64"] * (magnitude + error)
+        worst = max(worst, error)
+    return math.sqrt(float(np.dot(M, M))) * p["d_x"] + worst
+
+
+def lambda_tolerance(tree, triangle, taxon_table, first: str,
+                     second: str) -> tuple[np.ndarray, float]:
+    """Return a float64 reading of ``(lambda1, lambda2)`` for ``tree``, and a bound
+    on how far two readings made at the precisions ``first`` and ``second`` can
+    put either coordinate.
+
+    The readings are those of :func:`z_squared_tolerance`, and the bound is the
+    sum of the two readings' distances from the exact coordinates.
+
+    Raises
+    ------
+    ValueError
+        For the reasons of :func:`z_squared_tolerance`.
+
+    Ref: higham2002accuracy, kuhner1994branch, robinson1981rf.
+    """
+    from hifuku.anchor_triangle import barycentric_from_squared
+    from hifuku.archive import _set_global_leaf_indices
+
+    coarser(first, second)
+    _set_global_leaf_indices(tree, taxon_table)
+    anchors = (triangle.r1, triangle.r2, triangle.r3)
+    for anchor in anchors:
+        _set_global_leaf_indices(anchor, taxon_table)
+    w = float(triangle.tree_metric.w)
+    readings = [_anchor_reading(tree, anchor, w) for anchor in anchors]
+    errors = {kind: [_squared_distance_error(r, kind) for r in readings]
+              for kind in FLOAT_TYPES}
+    lambdas, _z = barycentric_from_squared(*(r["s2"] for r in readings), triangle)
+    bound = sum(_lambda_error(readings, triangle, errors[kind], errors["float64"], kind)
+                for kind in (first, second))
+    return np.asarray(lambdas[:2], dtype=np.float64), bound
+
+
+def _residual_squared_error(readings, triangle, errors, reference_errors, kind):
+    """A bound on how far a reading whose squared distances are within
+    ``errors`` of the exact ones puts ``z^2``.  Sections 6 to 8 of the
+    derivation.
+
+    The closed form is bounded by running error analysis, in float64 for the
+    float32 and float64 kinds and in float-float, with its float64 constants
+    split, for the float-float kind.  The magnitude of each intermediate is
+    taken at the reference squared distances and inflated by how far the
+    reading's inputs can lie from them.
+    """
+    v = UNIT_ROUNDOFF["float64"]
+    g3 = _gamma(3, v)
+    p = _position_error(readings, triangle, errors, reference_errors, kind)
+    unit, split, rounded = p["unit"], p["split"], p["rounded"]
+    x_mag, x_err, s, spread, D = p["x_mag"], p["x_err"], p["s"], p["spread"], p["D"]
+    P1 = triangle.P1
 
     q_mag, q_err = [], []
     for row in range(2):
         du_mag = x_mag[row] + abs(P1[row])
-        du_err = rounded(du_mag, x_err[row])
+        du_err = rounded(du_mag, x_err[row] + split * abs(P1[row]))
         square = du_mag * du_mag
         q_mag.append(square)
         q_err.append(rounded(square, du_err * (2.0 * du_mag + du_err)))
@@ -542,8 +686,12 @@ def _residual_squared_error(readings, triangle, errors, reference_errors):
     c_mag = sum_mag + s[0] + spread[0]
     c_err = rounded(c_mag, sum_err)
 
-    frobenius = math.sqrt(float(np.dot(A_inv, A_inv)))
-    d_x = frobenius * math.hypot(D[1] + D[0], D[2] + D[0])
+    d_x = p["d_x"]
     x_exact = math.sqrt(q_mag[0] + q_mag[1])
     d_z2 = D[0] + 2.0 * x_exact * d_x + d_x * d_x
+    if kind == "float-float":
+        # z = (-c) rsqrt(-c) in float-float, squared on the host in float64, or
+        # 0 below the lower end of FF_RSQRT_DOMAIN.  Section 8 of the derivation.
+        storage = (1 + ff_rsqrt_error()) ** 2 * (1 + unit) ** 2 * (1 + v) ** 3 - 1
+        return c_err + d_z2 + storage * (c_mag + c_err) + FF_RSQRT_DOMAIN[0]
     return c_err + d_z2 + g3 * (c_mag + c_err)

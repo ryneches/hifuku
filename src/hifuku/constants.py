@@ -29,7 +29,8 @@ _UNIT_FLOAT32_SCALE: float = 2.0 ** -24
 
 # ---- Rounding error ----
 # The float types that a recorded precision can name, coarsest first.
-FLOAT_TYPES: tuple = ("float32", "float64")
+# "float-float" is a value held as two float32 parts (the WGSL engine).
+FLOAT_TYPES: tuple = ("float32", "float-float", "float64")
 # The unit roundoff of each float type: half its machine epsilon, and the largest
 # relative error of rounding a real number in range to the nearest float.  It
 # shares a magnitude with _UNIT_FLOAT32_SCALE, which is a draw scale and moves
@@ -96,6 +97,10 @@ FF_ADD_RELATIVE_ERROR: float = (
 # docs/theory/algebra/joldes2017tight-ff-chain-bounds.py.
 FF_MUL_RELATIVE_ERROR: float = (
     11 * UNIT_ROUNDOFF["float32"] ** 2 / (2 * (1 + UNIT_ROUNDOFF["float32"]) ** 2))
+# The unit roundoff of float-float arithmetic: the larger of the bounds of its
+# sum and product, so that each satisfies the standard model with it.
+# Derived in docs/theory/algebra/higham2002accuracy-kuhner1994-residual-rounding.py.
+UNIT_ROUNDOFF["float-float"] = max(FF_ADD_RELATIVE_ERROR, FF_MUL_RELATIVE_ERROR)
 # The smallest low part that the WGSL product kernel keeps.  The kernel holds
 # each float-float value as a high part in [1/2, 1) and a low part, times a
 # power of two, and sets a low part below this to zero.  Every TwoSum operand
@@ -115,6 +120,11 @@ FF_LOW_PART_MIN: float = 2.0 ** -79
 # Derived in docs/theory/algebra/joldes2017tight-higham2002accuracy-expm1.py.
 FF_EXPM1_TERMS: int = 12
 FF_EXPM1_FLOOR: float = -35.0
+# The Newton steps of the float-float reciprocal square root of the WGSL
+# engine: the fewest that bring the exact-arithmetic error of a start from
+# WGSL's inverseSqrt (2 ULP) below 2^-48.  Derived in
+# docs/theory/algebra/w3c2026wgsl-joldes2017tight-ff-rsqrt.py.
+FF_RSQRT_NEWTON_STEPS: int = 2
 
 # ---- Numerical floors ----
 # Each floor is the smallest input one operation accepts, not a tolerance on a
@@ -129,6 +139,13 @@ _LEVY_U_FLOOR: float = 1e-12
 _SITE_L_FLOOR: float = 1e-300
 # Smallest half-edge written when an SPR splits a graft edge in two.
 _MIN_SPLIT_EDGE: float = 1e-6
+# The domain of the WGSL float-float reciprocal square root, [2^-60, 2^100].
+# Below 2^-60 a flushed subnormal low part of the argument moves the result
+# by more than its bound allows; above 2^100 the result's low part can flush.
+# The WGSL placement returns z = 0 when -c lies below the lower end, and
+# scales a sum of squared lengths below it by a power of two.  Derived in
+# docs/theory/algebra/w3c2026wgsl-joldes2017tight-ff-rsqrt.py.
+FF_RSQRT_DOMAIN: tuple = (2.0 ** -60, 2.0 ** 100)
 # Smallest distance used in a Shepard weight, so a grid point that coincides
 # with a sample gets a large finite weight.
 _SHEPARD_DIST_FLOOR: float = 1e-9
