@@ -117,6 +117,45 @@ the time of each call in a `KernelRecord`.
 
 ::: hifuku.wgsl.xoroshiro.uniform_float32
 
+## Transition matrices
+
+The CUDA engine rebuilds a transition matrix in float64 by the exp form
+P = D^-½ U diag(e^{λt}) Uᵀ D^½ and rounds it to float32. WGSL has no float64.
+In float32 the exp form loses the small entries of a short branch, because
+each one is a sum of terms of both signs whose size does not shrink with t.
+`transition_matrices_ff` uses the expm1 form
+P = I + D^-½ U diag(expm1(λt)) Uᵀ D^½ instead. In this form the terms of an
+off-diagonal entry shrink with t, as the entry does. The rebuild computes
+this form in float-float, with the float-float `ff_expm1` of `ff_expm1.wgsl`,
+and rounds each entry to float32. It is a baseline for correctness. A faster
+rebuild will be measured against it.
+
+`ff_expm1` reduces its argument by multiples of ln 2 and sums a Taylor
+polynomial of degree `FF_EXPM1_TERMS` in float-float. Below `FF_EXPM1_FLOOR`
+it returns −1. `ff_expm1_error` gives its error bound, and
+`transition_matrix_error` gives the bound of one matrix entry, for this rebuild and
+for the CUDA engine's float64 rebuild.
+
+For float64 eigenvectors, the two forms differ by R_ij (UUᵀ)_ij − δ_ij at
+every t, with R_ij = √(π_j/π_i). The cause is that an eigensolver returns a
+U that is orthonormal only to its rounding. `form_difference` gives this
+difference. It is 2.5×10⁻¹⁶ for JC69 and 8.4×10⁻¹⁴ for WAG, so the two
+engines' matrices can differ by this much at t = 0.
+`docs/theory/algebra/joldes2017tight-higham2002accuracy-expm1.py` derives
+every bound in this section.
+
+`scripts/wgsl_pmat_bench.py` times the rebuild against the CUDA engine's.
+
+::: hifuku.wgsl.pmat.transition_matrices_ff
+
+::: hifuku.wgsl.library.expm1_source
+
+::: hifuku.precision.ff_expm1_error
+
+::: hifuku.precision.transition_matrix_error
+
+::: hifuku.precision.form_difference
+
 ## The likelihood functions
 
 ::: hifuku.wgsl.likelihood.pattern_log_likelihoods

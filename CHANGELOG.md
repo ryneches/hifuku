@@ -49,6 +49,12 @@ describe only what is current.
   `hifuku.wgsl.xoroshiro` seeds the walkers as Numba seeds them, without CUDA.
 - `scripts/wgsl_primitives_bench.py` times the primitives against the CUDA
   engine's device functions.
+- `hifuku.wgsl.pmat.transition_matrices_ff` rebuilds transition matrices on a
+  WebGPU device in the expm1 form, in float-float, with a float-float
+  `ff_expm1`. Its entries agree with the CUDA engine's float64 rebuild within
+  derived bounds. `hifuku.precision` gives these bounds:
+  `ff_expm1_error`, `transition_matrix_error` and `form_difference`.
+- `scripts/wgsl_pmat_bench.py` times the rebuild against the CUDA engine's.
 
 ### Fixed
 - Processes that start at the same time no longer fill Numba's on-disk cache

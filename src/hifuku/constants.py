@@ -107,6 +107,14 @@ FF_MUL_RELATIVE_ERROR: float = (
 # Derived in docs/theory/algebra/joldes2017tight-higham2002accuracy-weighted-product.py.
 # Ref: joldes2017tight (p. 3).
 FF_LOW_PART_MIN: float = 2.0 ** -79
+# The degree of the Taylor polynomial of the float-float expm1 of the WGSL
+# engine: the smallest N whose relative truncation error,
+# |r|^N e^(2|r|) / (N+1)!, is below 2^-48 for |r| up to ln 2 / 2.
+# The argument at or below which that expm1 returns -1: the largest integer L
+# with e^L <= 2^-50.
+# Derived in docs/theory/algebra/joldes2017tight-higham2002accuracy-expm1.py.
+FF_EXPM1_TERMS: int = 12
+FF_EXPM1_FLOOR: float = -35.0
 
 # ---- Numerical floors ----
 # Each floor is the smallest input one operation accepts, not a tolerance on a

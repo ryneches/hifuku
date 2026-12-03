@@ -1,11 +1,13 @@
 """WGSL source files of the survey engine, assembled with their dependencies."""
 from __future__ import annotations
 
+import math
 from importlib.resources import files
 
 import numpy as np
 
-from hifuku.constants import _UNIT_FLOAT32_SCALE
+from hifuku.constants import FF_EXPM1_FLOOR, FF_EXPM1_TERMS, _UNIT_FLOAT32_SCALE
+from hifuku.wgsl.arithmetic import Arithmetic, wgsl_source
 
 # Each file and the files whose functions it calls.
 _DEPENDS = {"u64": (), "xoroshiro": ("u64",), "splits": ("u64",),
@@ -57,3 +59,43 @@ def library(*names: str) -> str:
     return "\n".join(_constants(name)
                      + (files("hifuku.wgsl") / f"{name}.wgsl").read_text(encoding="utf-8")
                      for name in ordered)
+
+
+def wgsl_ff(value: float) -> str:
+    """Return a float64 value as a WGSL float-float constant, ``vec2<f32>(hi, lo)``.
+
+    ``hi`` is the value rounded to float32 and ``lo`` the remainder rounded to
+    float32, within 2^-48 of the value relative to it.
+    """
+    hi = np.float32(value)
+    lo = np.float32(value - float(hi))
+    return f"vec2<f32>({wgsl_f32(float(hi))}, {wgsl_f32(float(lo))})"
+
+
+def _expm1_taylor() -> str:
+    """The Horner chain of the Taylor series of expm1, of degree FF_EXPM1_TERMS.
+
+    p = 1 + (r / n) p from n = N down to 2, and expm1(r) = r p.  The chain is
+    unrolled because WGSL cannot index a constant array by a runtime value.
+    """
+    lines = ["fn ff_expm1_taylor(r: vec2<f32>) -> vec2<f32> {",
+             "    var p = vec2<f32>(1.0, 0.0);"]
+    for n in range(FF_EXPM1_TERMS, 1, -1):
+        lines.append(f"    p = ff_add(vec2<f32>(1.0, 0.0), "
+                     f"ff_mul(ff_mul(r, {wgsl_ff(1.0 / n)}), p));")
+    lines += ["    return ff_mul(r, p);", "}"]
+    return "\n".join(lines) + "\n"
+
+
+def expm1_source(arithmetic: Arithmetic) -> str:
+    """Return the WGSL source of the float-float expm1 of one library variant.
+
+    It holds the float-float library of ``arithmetic``, the constants the
+    expm1 reads, the unrolled Taylor chain and ``ff_expm1``.  A kernel calls
+    ``ff_prelude()`` first, as for any float-float kernel.
+    """
+    constants = (f"const FF_EXPM1_FLOOR: f32 = {wgsl_f32(FF_EXPM1_FLOOR)};\n"
+                 f"const LN2: vec2<f32> = {wgsl_ff(math.log(2.0))};\n"
+                 f"const INV_LN2: f32 = {wgsl_f32(float(np.float32(1.0 / math.log(2.0))))};\n")
+    return (wgsl_source(arithmetic) + "\n" + constants + _expm1_taylor()
+            + (files("hifuku.wgsl") / "ff_expm1.wgsl").read_text(encoding="utf-8"))
