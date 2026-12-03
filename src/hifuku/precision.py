@@ -26,6 +26,7 @@ from hifuku.constants import (
     UNIT_ROUNDOFF,
     _COMPENSATED_SUM_LIMIT,
     _COMPENSATED_SUM_TERM,
+    _N_THREADS,
 )
 
 
@@ -326,6 +327,76 @@ def form_difference(model) -> np.ndarray:
     omega = R * (model.U @ model.U.T) - eye
     C = R * (np.abs(model.U) @ np.abs(model.U).T)
     return np.abs(omega) + _gamma(model.n_states + 3, UNIT_ROUNDOFF["float64"]) * (C + eye)
+
+
+def walker_product_log_error(weights, workgroup: int) -> float:
+    """Return a bound, in log, on the error of one walker's device product.
+
+    One workgroup multiplies the weighted site values of all of a walker's
+    patterns: each invocation keeps a running product over its patterns, and
+    the workgroup reduces the ``workgroup`` running products by a tree.  The
+    product carries at most ``sum w_p + workgroup - 1`` factors of the error
+    of one float-float product.
+
+    Derived in
+    docs/theory/algebra/joldes2017tight-higham2002accuracy-walker-fitness.py,
+    item 1.  Ref: muller2022formalization (Theorems 2.7 and 2.8);
+    knuth1997seminumerical (section 4.6.3, Algorithm A).
+    """
+    per_product = math.expm1(math.log1p(FF_MUL_RELATIVE_ERROR)
+                             + math.log1p(2.0 * FF_LOW_PART_MIN))
+    count = float(np.sum(weights)) + workgroup - 1
+    return -math.log1p(-math.expm1(count * math.log1p(per_product)))
+
+
+def fitness_log_error(magnitude: float) -> float:
+    """Return a bound on the error of ``log(m) + E ln 2`` before its rounding.
+
+    The device forms a walker's fitness from its product ``m 2^E``, ``m`` in
+    [1/2, 1), as WGSL's float32 ``log`` of the high part of ``m`` plus
+    ``E ln 2`` in float-float.  ``magnitude`` is a bound on the magnitude of
+    the log-likelihood, so that ``|E| ln 2 <= magnitude + ln 2``.
+
+    Derived in
+    docs/theory/algebra/joldes2017tight-higham2002accuracy-walker-fitness.py,
+    items 2 and 3.  Ref: w3c2025wgsl (section 15.7.4.1, log);
+    joldes2017tight; muller2022formalization.
+    """
+    exponent_term = magnitude + math.log(2.0)
+    return (2.0 ** -21 + 2.0 ** -23
+            + (FF_MUL_RELATIVE_ERROR + _FF_SPLIT_ERROR) * exponent_term
+            + FF_ADD_RELATIVE_ERROR * (exponent_term + 1.0))
+
+
+def walker_fitness_error(n_leaves: int, n_states: int, kind: str, weights, magnitudes,
+                         workgroup: int, matrix_shift: float,
+                         cuda_threads: int = _N_THREADS) -> float:
+    """Return the distance allowed between a walker's WGSL and CUDA fitness.
+
+    Both are float32 values for the same tree.  ``kind`` is the precision of
+    the partials that bounds both engines' pruning (the coarser of the two),
+    ``magnitudes[p]`` bounds the magnitude of pattern ``p``'s log-likelihood,
+    and ``matrix_shift`` bounds the log shift that the difference of the two
+    engines' transition matrices causes in the total.  The CUDA engine adds
+    its weighted pattern terms in a chain per thread and then by a tree of
+    ``cuda_threads`` sums.
+
+    Derived in
+    docs/theory/algebra/joldes2017tight-higham2002accuracy-walker-fitness.py.
+    Ref: higham2002accuracy (Lemma 3.1; eq. (3.5)); w3c2025wgsl
+    (section 15.7.4.1).
+    """
+    weights = np.asarray(weights, dtype=np.float64)
+    magnitudes = np.asarray(magnitudes, dtype=np.float64)
+    total = float(np.dot(weights, magnitudes))
+    pruning = 2.0 * sum(w * pruning_log_error(n_leaves, n_states, kind, m)
+                        for w, m in zip(weights, magnitudes))
+    count = 1 + math.ceil(len(weights) / cuda_threads) + math.ceil(math.log2(cuda_threads))
+    cuda_sum = _gamma(count, UNIT_ROUNDOFF["float64"]) * total
+    bound = (pruning + matrix_shift + walker_product_log_error(weights, workgroup)
+             + fitness_log_error(total) + cuda_sum)
+    # Half a float32 unit of each fitness.
+    return bound + float(np.spacing(np.float32(total + bound)))
 
 
 def _anchor_reading(tree, anchor, w):
