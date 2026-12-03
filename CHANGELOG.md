@@ -62,7 +62,7 @@ describe only what is current.
   `hifuku.precision.walker_fitness_error`.
 - `scripts/wgsl_walker_bench.py` times the walker fitness against the CUDA
   engine's seed-evaluation kernel.
-- `docs/theory/literature/w3c2025wgsl.md` reviews the floating-point rules of
+- `docs/theory/literature/w3c2026wgsl.md` reviews the floating-point rules of
   the WGSL specification that the WGSL kernels rely on.
 
 ### Fixed

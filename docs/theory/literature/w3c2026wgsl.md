@@ -1,7 +1,7 @@
 # Review: WebGPU Shading Language, floating-point evaluation
 
 !!! info "Citation"
-    - **Baker, A., Derin, M. O. and Neto, D. (eds.).** WebGPU Shading Language. *W3C Candidate Recommendation Draft*, version CRD-WGSL-20261128 (28 November 2026). https://www.w3.org/TR/WGSL/. Bibliography key `w3c2025wgsl`.
+    - **Baker, A., Derin, M. O. and Neto, D. (eds.).** WebGPU Shading Language. *W3C Candidate Recommendation Draft*, version CRD-WGSL-20261128 (28 November 2026). https://www.w3.org/TR/WGSL/. Bibliography key `w3c2026wgsl`.
 
 ## Sections covered
 

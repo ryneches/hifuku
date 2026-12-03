@@ -64,10 +64,19 @@ def _shift(tree, alignment, model):
     return float(np.sum(alignment.weights)) * 2 * (tree.n_leaves - 1) * -math.log1p(-r)
 
 
-def _bound(tree, alignment, model):
+def _cuda_kind():
+    """The coarser of the CUDA and WGSL engines' recorded logL precision."""
+    from hifuku.gpu_backend import CudaBackend
+    from hifuku.precision import coarser
+    from hifuku.wgsl.likelihood import PRECISION
+    return coarser(CudaBackend().caps.precision["logL"], PRECISION["logL"])
+
+
+def _bound(tree, alignment, model, kind=None):
+    """The fitness bound against the CPU engine, or against ``kind``'s engine."""
     from tests.test_wgsl_likelihood import _kind
     magnitudes = np.abs(pattern_log_likelihoods(tree, alignment, model))
-    return walker_fitness_error(tree.n_leaves, model.n_states, _kind(),
+    return walker_fitness_error(tree.n_leaves, model.n_states, kind or _kind(),
                                 alignment.weights, magnitudes, 64,
                                 _shift(tree, alignment, model))
 
@@ -89,8 +98,9 @@ def test_fitness_agrees_with_cuda(tmp_path, name, n_taxa):
     want, _ = evaluate_gpu(walkers, *anchors, aln, model, triangle, table)
     ctrees, states, rows = _walkers(walkers, aln, model, table)
     got = walker_fitness(states, rows, aln, model).fitness
+    kind = _cuda_kind()
     for tree, a, b in zip(ctrees, got, want):
-        bound = _bound(tree, aln, model)
+        bound = _bound(tree, aln, model, kind)
         assert abs(float(a) - float(b)) <= bound, (float(a), float(b), bound)
 
 
@@ -106,6 +116,45 @@ def test_log_likelihood_agrees_with_the_cpu_engine(tmp_path, name, n_taxa):
         bound = _bound(tree, aln, model)
         assert abs(result.log_likelihood[k] - want) <= bound
         assert abs(float(result.fitness[k]) - want) <= bound
+
+
+def test_the_fitness_does_not_depend_on_node_numbering(tmp_path):
+    # A walk leaves internal node indices wherever its moves put them.
+    from hifuku.wgsl.walker import walker_fitness
+    from tests.test_wgsl_traversal import _shuffled
+    trees, aln, model, table = _case(tmp_path, "lg", 32, 200, 6, seed=17)
+    _ctrees, states, rows = _walkers(trees, aln, model, table)
+    canonical = walker_fitness(states, rows, aln, model)
+    shuffled = walker_fitness(_shuffled(states, 32, seed=5), rows, aln, model)
+    assert np.array_equal(shuffled.fitness, canonical.fitness)
+    assert np.array_equal(shuffled.product, canonical.product)
+
+
+def test_no_walkers_give_empty_results(tmp_path):
+    from hifuku.wgsl.walker import walker_fitness, walker_orders
+    trees, aln, model, table = _case(tmp_path, "jc69", 8, 50, 1, seed=19)
+    _ctrees, states, rows = _walkers(trees, aln, model, table)
+    assert walker_orders(states[:0], 8).shape == (0, 7, 3)
+    result = walker_fitness(states[:0], rows, aln, model)
+    assert result.fitness.shape == (0,) and result.product.shape == (0, 2)
+
+
+def test_leaf_rows_of_the_wrong_length_are_refused(tmp_path):
+    from hifuku.wgsl.walker import walker_fitness
+    trees, aln, model, table = _case(tmp_path, "jc69", 8, 50, 1, seed=19)
+    _ctrees, states, rows = _walkers(trees, aln, model, table)
+    with pytest.raises(ValueError, match="leaf_rows"):
+        walker_fitness(states, rows[:-1], aln, model)
+
+
+def test_the_peel_leaves_storage_bindings_free():
+    # A browser allows 8 storage buffers per stage; the peel reads its tips,
+    # weights and frequencies from one packed buffer, so it declares five,
+    # and the float-float library at most one more, for its runtime zero.
+    from hifuku.wgsl.arithmetic import ARITHMETICS
+    from hifuku.wgsl.walker import peel_source
+    for arithmetic in ARITHMETICS:
+        assert peel_source(8, 15, 50, 4, arithmetic).count("var<storage") <= 6
 
 
 @pytest.mark.parametrize("n_patterns", [1, 63, 64, 65, 400])
@@ -178,14 +227,62 @@ def test_a_site_of_likelihood_zero_takes_the_floor(tmp_path):
     assert result.log_likelihood[0] == pytest.approx(want, abs=1e-6)
 
 
-def test_a_total_exponent_past_the_transfer_limit_raises(tmp_path, monkeypatch):
-    # E ln 2 needs E exact as a float32; a larger total exponent is refused.
-    import hifuku.wgsl.walker as walker
-    trees, aln, model, table = _case(tmp_path, "jc69", 32, 400, 2, seed=9)
-    _ctrees, states, rows = _walkers(trees, aln, model, table)
-    monkeypatch.setattr(walker, "WGSL_EXPONENT_TRANSFER_LIMIT", 64)
-    with pytest.raises(ValueError, match="walker 0"):
-        walker.walker_fitness(states, rows, aln, model)
+FITNESS_KERNEL = """
+@group(0) @binding(0) var<storage, read> inputs: array<vec2<u32>>;
+@group(0) @binding(1) var<storage, read_write> out: array<vec2<u32>>;
+@compute @workgroup_size(64)
+fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
+    ff_prelude();
+    if (gid.x < arrayLength(&inputs)) {
+        let h = bitcast<f32>(inputs[gid.x].x);
+        let e = bitcast<i32>(inputs[gid.x].y);
+        out[gid.x] = vec2<u32>(bitcast<u32>(fitness_of(h, e)), select(0u, 1u, past_limit(e)));
+    }
+}
+"""
+
+
+def _run_fitness(h, e):
+    from hifuku.wgsl.device import run_kernel
+    from hifuku.wgsl.likelihood import choose_arithmetic
+    from hifuku.wgsl.walker import fitness_source
+    arithmetic = choose_arithmetic()
+    inputs = np.stack([np.asarray(h, np.float32).view(np.uint32),
+                       np.asarray(e, np.int32).view(np.uint32)], axis=1)
+    raw = run_kernel(fitness_source(arithmetic) + FITNESS_KERNEL, [inputs], 8 * len(inputs),
+                     -(-len(inputs) // 64), arithmetic)
+    out = np.frombuffer(raw, dtype=np.uint32).reshape(-1, 2)
+    return out[:, 0].view(np.float32), out[:, 1].astype(bool)
+
+
+def test_the_fitness_holds_its_bound_for_every_exponent_below_the_limit():
+    # E ln 2 is formed from two parts of E that float32 holds exactly, so an
+    # exponent past 2^24 keeps the bound of fitness_log_error.
+    import mpmath
+    from hifuku.constants import WGSL_PRODUCT_EXPONENT_LIMIT
+    from hifuku.precision import fitness_log_error
+    mpmath.mp.prec = 200
+    rng = np.random.default_rng(3)
+    limit = WGSL_PRODUCT_EXPONENT_LIMIT
+    exponents = np.array([0, 1, -1, 4095, -4096, 2**24 + 1, -(2**24 + 3), 2**25 + 7,
+                          -(2**29 + 12345), limit, -limit] + list(rng.integers(-limit, limit, 200)),
+                         dtype=np.int64)
+    h = rng.uniform(0.5, 1.0, len(exponents)).astype(np.float32)
+    fitness, _ = _run_fitness(h, exponents)
+    for hk, ek, fk in zip(h, exponents, fitness):
+        exact = mpmath.log(mpmath.mpf(float(hk))) + int(ek) * mpmath.log(2)
+        bound = (fitness_log_error(abs(int(ek)) * math.log(2.0))
+                 + float(np.spacing(np.float32(abs(float(exact))))) / 2)
+        assert abs(mpmath.mpf(float(fk)) - exact) <= bound, (float(hk), int(ek), float(fk))
+
+
+def test_the_exponent_flag_covers_the_most_negative_integer():
+    # abs() of the most negative i32 is itself in WGSL, so the flag compares
+    # with both signs of the limit.
+    from hifuku.constants import WGSL_PRODUCT_EXPONENT_LIMIT as limit
+    e = [-2**31, -limit - 1, -limit, 0, limit, limit + 1, 2**31 - 1]
+    _, flags = _run_fitness(np.full(len(e), 0.75), e)
+    assert flags.tolist() == [True, True, False, False, False, True, True]
 
 
 def test_an_exponent_past_the_limit_raises(tmp_path, monkeypatch):

@@ -1,9 +1,9 @@
 // The log-likelihood fitness of each walker, one workgroup per walker.
-// hifuku.wgsl.walker puts a float-float library and these constants before
-// this source: N_STATES, N_LEAVES, N_NODES, N_INNER, N_PATTERNS, WORKGROUP
-// (u32), AMINO (bool), FF_LOW_PART_MIN (f32), EXPONENT_LIMIT and
-// EXPONENT_TRANSFER_LIMIT (i32), FLOOR (a float-float mantissa in [1/2, 1)),
-// FLOOR_EXPONENT (i32) and LN2 (float-float).
+// hifuku.wgsl.walker puts before this source a float-float library,
+// fitness.wgsl with its constants, and these constants: N_STATES, N_LEAVES,
+// N_NODES, N_INNER, N_PATTERNS, WORKGROUP (u32), AMINO (bool),
+// FF_LOW_PART_MIN (f32), FLOOR (a float-float mantissa in [1/2, 1)) and
+// FLOOR_EXPONENT (i32).
 //
 // Invocation lid takes patterns lid, lid + WORKGROUP, ...  For each it peels
 // the walker's post-order as pruning.wgsl does: float32 partials, scaled by a
@@ -15,7 +15,7 @@
 // fl32(log(h) + E ln 2).  The bound is in
 // docs/theory/algebra/joldes2017tight-higham2002accuracy-walker-fitness.py.
 // Ref: felsenstein1981pruning; joldes2017tight; muller2022formalization;
-// knuth1997seminumerical (section 4.6.3, Algorithm A); w3c2025wgsl
+// knuth1997seminumerical (section 4.6.3, Algorithm A); w3c2026wgsl
 // (section 15.7.4.1, log).
 
 struct Part {
@@ -36,13 +36,14 @@ struct WalkerOut {
     unused2: u32,
 }
 
-@group(0) @binding(0) var<storage, read> codes: array<u32>;     // leaf * N_PATTERNS + pattern
-@group(0) @binding(1) var<storage, read> weights: array<u32>;
-@group(0) @binding(2) var<storage, read> freqs: array<f32>;
-@group(0) @binding(3) var<storage, read> orders: array<i32>;    // (walker, row, 3), root last
-@group(0) @binding(4) var<storage, read> pmat: array<f32>;      // ((walker, node, s), x)
-@group(0) @binding(5) var<storage, read_write> out: array<WalkerOut>;
-@group(0) @binding(6) var<storage, read_write> partials: array<f32>;
+// The tip codes (leaf * N_PATTERNS + pattern), the weights and the state
+// frequencies, packed (hifuku.wgsl.packing), starting at INPUT_CODES,
+// INPUT_WEIGHTS and INPUT_FREQS.
+@group(0) @binding(0) var<storage, read> inputs: array<u32>;
+@group(0) @binding(1) var<storage, read> orders: array<i32>;    // (walker, row, 3), root last
+@group(0) @binding(2) var<storage, read> pmat: array<f32>;      // ((walker, node, s), x)
+@group(0) @binding(3) var<storage, read_write> out: array<WalkerOut>;
+@group(0) @binding(4) var<storage, read_write> partials: array<f32>;
 
 var<workgroup> group_hi: array<f32, WORKGROUP>;
 var<workgroup> group_lo: array<f32, WORKGROUP>;
@@ -50,7 +51,7 @@ var<workgroup> group_exponent: array<i32, WORKGROUP>;
 var<workgroup> group_flag: array<u32, WORKGROUP>;
 
 fn tip(leaf: u32, s: u32, p: u32) -> f32 {
-    let code = codes[leaf * N_PATTERNS + p];
+    let code = inputs[INPUT_CODES + leaf * N_PATTERNS + p];
     if (AMINO) {
         return select(0.0, 1.0, code == s || code == 20u);
     }
@@ -87,7 +88,7 @@ fn keep(m: vec2<f32>, exponent: i32, flag: u32) -> Part {
         low = 0.0;
     }
     let e = exponent + parts.exp;
-    return Part(parts.fract, low, e, flag | select(0u, 1u, abs(e) > EXPONENT_LIMIT));
+    return Part(parts.fract, low, e, flag | select(0u, 1u, past_limit(e)));
 }
 
 fn times(a: Part, b: Part) -> Part {
@@ -123,7 +124,8 @@ fn site(w: u32, p: u32) -> Part {
     let right = u32(orders[root + 2u]);
     var total = 0.0;
     for (var s = 0u; s < N_STATES; s = s + 1u) {
-        total = total + freqs[s] * (edge(w, left, s, p) * edge(w, right, s, p));
+        total = total + bitcast<f32>(inputs[INPUT_FREQS + s])
+                        * (edge(w, left, s, p) * edge(w, right, s, p));
     }
     if (total > 0.0) {
         return keep(vec2<f32>(total, 0.0), exponent, 0u);
@@ -146,7 +148,7 @@ fn main(@builtin(local_invocation_index) lid: u32,
         let p = round * WORKGROUP + lid;
         if (p >= N_PATTERNS) { continue; }
         var base = site(w, p);
-        var weight = weights[p];
+        var weight = inputs[INPUT_WEIGHTS + p];
         loop {
             if (weight == 0u) { break; }
             if ((weight & 1u) == 1u) { acc = times(acc, base); }
@@ -174,9 +176,7 @@ fn main(@builtin(local_invocation_index) lid: u32,
     }
     if (lid == 0u) {
         let e = group_exponent[0];
-        // E ln 2 needs E exact as an f32.
-        let flag = group_flag[0] | select(0u, 1u, abs(e) >= EXPONENT_TRANSFER_LIMIT);
-        let fitness = ff_add(vec2<f32>(log(group_hi[0]), 0.0), ff_mul_f(LN2, f32(e)));
-        out[w] = WalkerOut(group_hi[0], group_lo[0], e, flag, fitness.x, 0u, 0u, 0u);
+        out[w] = WalkerOut(group_hi[0], group_lo[0], e, group_flag[0],
+                           fitness_of(group_hi[0], e), 0u, 0u, 0u);
     }
 }
