@@ -346,13 +346,13 @@ class TestTheStaleParentWarning:
         return ArchiveParams.resolve({}, base)
 
     def _warn(self, params):
-        from hifuku.gpu_backend import _warn_if_parents_go_stale
+        from hifuku.device_backend import _warn_if_parents_go_stale
         with pytest.warns(RuntimeWarning, match="parent niche assignment"):
             _warn_if_parents_go_stale(params)
 
     def _no_warn(self, params):
         import warnings as _w
-        from hifuku.gpu_backend import _warn_if_parents_go_stale
+        from hifuku.device_backend import _warn_if_parents_go_stale
         with _w.catch_warnings():
             _w.simplefilter("error")
             _warn_if_parents_go_stale(params)
@@ -375,7 +375,7 @@ class TestTheStaleParentWarning:
 
     def test_the_warning_names_a_way_out(self):
         import warnings as _w
-        from hifuku.gpu_backend import _warn_if_parents_go_stale
+        from hifuku.device_backend import _warn_if_parents_go_stale
         with _w.catch_warnings(record=True) as caught:
             _w.simplefilter("always")
             _warn_if_parents_go_stale(self._params(n_walkers=1))

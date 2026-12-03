@@ -232,7 +232,7 @@ def test_the_occupied_read_copies_only_the_occupied_slots(ctx):
 def test_the_occupied_read_equals_a_read_of_the_whole_pool(ctx):
     """The slots, niches and fitness are those of a copy of the whole pool."""
     from hifuku.gpu_archive import occupied_slots
-    from hifuku.gpu_backend import _OCCUPIED
+    from hifuku.device_backend import _OCCUPIED
     backend, handle = _searched_cuda(ctx)
     dev = handle.archive_dev
     n_slots = occupied_slots(dev)
