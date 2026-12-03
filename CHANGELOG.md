@@ -73,6 +73,13 @@ describe only what is current.
   each barycentric coordinate.
 - `scripts/wgsl_placement_bench.py` times the placement against the CUDA
   engine's seed-evaluation kernel.
+- `hifuku.wgsl.moves.walk_moves` applies the walk's moves to walker states on a
+  WebGPU device. Its topology and generator stream are bit-identical to the
+  CUDA walk's from the same states, and its slide and scale lengths agree
+  within `hifuku.precision.normal_draw_error` and `scale_factor_band`.
+- `hifuku.gpu_walk.walk_gpu` runs the CUDA walk kernel from given trees and
+  generator states, and returns every candidate.
+- `scripts/wgsl_moves_bench.py` times the moves against the CUDA walk kernel.
 
 ### Fixed
 - Processes that start at the same time no longer fill Numba's on-disk cache

@@ -120,6 +120,7 @@ KEYS=(
   dekker1971floating
   joldes2017tight
   muller2022formalization
+  figueroa1995double
 )
 
 declare -A DOI=(
@@ -213,6 +214,7 @@ declare -A DOI=(
   [dekker1971floating]="10.1007/BF01397083"
   [joldes2017tight]="10.1145/3121432"
   [muller2022formalization]="10.1145/3484514"
+  [figueroa1995double]="10.1145/221332.221334"
 )
 
 TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT

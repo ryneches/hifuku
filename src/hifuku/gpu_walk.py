@@ -30,6 +30,7 @@ batched, parallel variant of Section 9.2).
 from __future__ import annotations
 
 import math
+from dataclasses import dataclass
 
 import numba
 import numpy as np
@@ -1159,6 +1160,129 @@ def evaluate_gpu(trees, r1, r2, r3, alignment, model, triangle, taxon_table,
     ij = np.stack([flat // n_side - n_off, flat % n_side - n_off], axis=1)
     ij[flat == sink] = np.iinfo(np.int64).min
     return d_fit.copy_to_host(), ij
+
+
+@dataclass(frozen=True)
+class WalkResult:
+    """The candidates of a K-step walk from given parents, and the generator after it.
+
+    ``parents`` is float32 ``(M, 4 n_nodes)``, each walker's parent in canonical
+    form, as the kernel read it.  ``state`` is float32 ``(M, K, 4 n_nodes)``, the
+    candidate of each step in canonical form, as the kernel writes it.
+    ``move``, ``fitness`` and ``niche`` are ``(M, K)``: the move kind (0 SPR,
+    1 NNI, 2 slide, 3 scale), the float32 fitness and the flat niche index.
+    ``rng_states`` is uint64 ``(M, 2)``, each walker's generator state after the
+    walk, ``s0`` then ``s1``.
+    """
+
+    parents: np.ndarray
+    state: np.ndarray
+    move: np.ndarray
+    fitness: np.ndarray
+    niche: np.ndarray
+    rng_states: np.ndarray
+
+
+def walk_gpu(trees, rng_states, K, r1, r2, r3, alignment, model, triangle, taxon_table,
+             params, cell: float = ARCHIVE_CELL, origin: float = 0.0,
+             extent: float = ARCHIVE_GPU_EXTENT) -> WalkResult:
+    """Run the walk kernel for ``K`` steps from given parents and generator states.
+
+    Walker ``m`` starts from ``trees[m]`` and the xoroshiro128+ state
+    ``rng_states[m]`` (uint64 ``(M, 2)``, ``s0`` then ``s1``), and applies
+    ``K`` moves with the move mix and step sizes of ``params``, as a survey
+    pass does.  The kernel and its arguments are the survey's own; this
+    function prepares them as :func:`evaluate_gpu` prepares the seed-evaluation
+    kernel's, so that another engine can be checked against a walk step by
+    step.  No fitness floor applies.
+    """
+    from numba.cuda.random import xoroshiro128p_dtype
+
+    from hifuku.gpu_archive import EMPTY_FITNESS
+
+    trees = list(trees)
+    for t in (r1, r2, r3, *trees):
+        _set_global_leaf_indices(t, taxon_table)
+    M = len(trees)
+    canon = _canon_leaf_names(trees[0], taxon_table)
+    ctrees = [_relabel_to(t, canon, taxon_table) for t in trees]
+    ct = init_chain_trees_2d(
+        ctrees, anchor_ref1=r1, anchor_ref2=r2, anchor_ref3=r3,
+        global_seed=0, alignment=alignment, model=model,
+    )
+    if np.shape(rng_states) != (M, 2):
+        raise ValueError(f"rng_states has shape {np.shape(rng_states)}; {M} walkers need "
+                         f"({M}, 2), one state per walker.")
+    rng = np.zeros(M, dtype=xoroshiro128p_dtype)
+    rng["s0"] = np.asarray(rng_states, dtype=np.uint64)[:, 0]
+    rng["s1"] = np.asarray(rng_states, dtype=np.uint64)[:, 1]
+    d_rng = cuda.to_device(rng)
+
+    n_nodes, n_leaves = ct.n_nodes, ct.n_leaves
+    sdim = state_dim(n_nodes)
+    n_off, n_side, _grid_lo, sink = _device_grid(cell, origin, extent)
+    bin_origin, bin_offset = bin_frame(origin, n_off)
+    hp = ct.parent.copy_to_host()
+    hlc = ct.left_child.copy_to_host()
+    hrc = ct.right_child.copy_to_host()
+    hedge = ct.edge_len.copy_to_host()
+    parents = np.stack([canonical_flat(flatten_host(hp[m], hlc[m], hrc[m], hedge[m], n_nodes),
+                                       n_nodes, n_leaves) for m in range(M)])
+    A_inv, Mbary_inv, rhs_off, P3_arr = _precompute_triangle_arrays(triangle)
+    n_cand = M * K
+    out = {"niche": cuda.device_array(n_cand, dtype=np.int32),
+           "fit": cuda.device_array(n_cand, dtype=np.float32),
+           "z": cuda.device_array(n_cand, dtype=np.float64),
+           "state": cuda.device_array((n_cand, sdim), dtype=np.float32),
+           "move": cuda.device_array(n_cand, dtype=np.int32),
+           "flag": cuda.device_array(n_cand, dtype=np.int32),
+           "parent_fit": cuda.device_array(n_cand, dtype=np.float32)}
+    walk_kernel = _walk_kernel_for(model.n_states)
+    walk_kernel[M, _CUDA_BLOCK_SIZE](
+        cuda.to_device(np.arange(M, dtype=np.int32)), cuda.to_device(parents),
+        cuda.to_device(np.zeros(M, dtype=np.float32)),
+        ct.parent, ct.left_child, ct.right_child, ct.edge_len,
+        ct.node_order, ct.node_order_pos, ct.subtree_leaf_cnt,
+        d_rng,
+        ct.d_ref_hashes_1, ct.d_ref_lengths_1,
+        ct.d_ref_hashes_2, ct.d_ref_lengths_2,
+        ct.d_ref_hashes_3, ct.d_ref_lengths_3,
+        ct.d_leaf_value_1, ct.d_leaf_value_2, ct.d_leaf_value_3,
+        ct.partials, ct.P_mat, ct.scratch, ct.scratch_log_scale,
+        ct.leaf_global_idx, ct.clade_value, ct.run_len,
+        ct.graft_below, ct.dfs_nd, ct.dfs_ph, ct.canon_of,
+        cuda.to_device(model.U.astype(np.float64)),
+        cuda.to_device(model.eigvals.astype(np.float64)),
+        cuda.to_device(model.inv_sqrt_pi.astype(np.float64)),
+        cuda.to_device(model.sqrt_pi.astype(np.float64)),
+        cuda.to_device(model.freqs.astype(np.float64)),
+        cuda.to_device(alignment.weights.astype(np.float64)),
+        cuda.to_device(A_inv), cuda.to_device(Mbary_inv),
+        cuda.to_device(rhs_off), cuda.to_device(P3_arr),
+        np.float64(ct.C1), np.float64(ct.C2), np.float64(ct.C3),
+        np.float64(triangle.tree_metric.w),
+        out["niche"], out["fit"], out["z"], out["state"],
+        out["move"], out["flag"], out["parent_fit"],
+        np.int32(K), np.int32(n_leaves), np.int32(n_nodes),
+        np.int32(ct.n_internal), np.int32(ct.n_patterns),
+        np.int32(ct.n_ref1), np.int32(ct.n_ref2), np.int32(ct.n_ref3),
+        np.int32(ct.n_shared1), np.int32(ct.n_shared2), np.int32(ct.n_shared3),
+        np.float64(params.sigma_slide), np.float64(params.scale_width),
+        *(np.float64(t) for t in params.move_thresholds),
+        np.float64(bin_origin), np.int32(bin_offset), np.float64(cell),
+        np.int32(n_side), np.int32(sink), np.float32(EMPTY_FITNESS),
+        np.float64(-np.inf),
+    )
+    cuda.synchronize()
+    after = d_rng.copy_to_host()
+    return WalkResult(
+        parents=parents,
+        state=out["state"].copy_to_host().reshape(M, K, sdim),
+        move=out["move"].copy_to_host().reshape(M, K),
+        fitness=out["fit"].copy_to_host().reshape(M, K),
+        niche=out["niche"].copy_to_host().reshape(M, K),
+        rng_states=np.stack([after["s0"], after["s1"]], axis=1).astype(np.uint64),
+    )
 
 
 def run_archive_gpu(
