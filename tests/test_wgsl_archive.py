@@ -322,6 +322,50 @@ def test_the_move_tally_counts_what_the_host_counts():
     np.testing.assert_array_equal(arch.counters()[2], host.moves)
 
 
+def test_a_pool_past_the_binding_limit_is_refused_before_it_is_made():
+    """A capacity sized from CUDA's free memory can pass the WebGPU limit on
+    one binding, which a placement would only report at its first dispatch."""
+    from hifuku.wgsl.archive import WgslArchive
+    from hifuku.wgsl.device import storage_limit
+
+    state_dim = 8188
+    capacity = storage_limit() // (4 * state_dim) + 1
+    with pytest.raises(ValueError, match=f"capacity of {capacity}"):
+        WgslArchive(n_niche=SINK + 1, capacity=capacity, state_dim=state_dim,
+                    n_cand=8)
+
+
+def test_a_batch_whose_arrays_differ_in_length_is_refused():
+    arch = _archive(8, 8)
+    niches = np.arange(4, dtype=np.int32)
+    with pytest.raises(ValueError, match="fitness"):
+        arch.place_candidates(niches, np.zeros(3, np.float32),
+                              np.zeros((4, SDIM), np.float32), np.zeros(4), sink=SINK)
+    with pytest.raises(ValueError, match="state"):
+        arch.place_candidates(niches, np.zeros(4, np.float32),
+                              np.zeros((3, SDIM), np.float32), np.zeros(4), sink=SINK)
+    arch.place_candidates(niches, np.full(4, -50.0, np.float32),
+                          np.zeros((4, SDIM), np.float32), np.zeros(4), sink=SINK)
+    with pytest.raises(ValueError, match="flag"):
+        arch.tally_moves(np.zeros(4, np.int32), np.zeros(2, np.int32),
+                         np.zeros(4, np.float32), np.zeros(2, np.int32), 2,
+                         N_SIDE, -50.0, 1.0)
+
+
+def test_far_outside_the_exact_range_each_gain_is_within_one_unit():
+    """Gains up to 2^43 log-likelihood, where the scaled difference has a
+    fractional part and the last addition rounds in float32."""
+    from fractions import Fraction
+
+    rng = np.random.default_rng(19)
+    old = (-rng.uniform(1.0e9, 8.0e12, 64)).astype(np.float32)
+    new = (-rng.uniform(0.01, 8.0, 64)).astype(np.float32)
+    gain, _arch = _improve(old, new)
+    for g, a, b in zip(gain, new, old):
+        exact = (Fraction(float(a)) - Fraction(float(b))) * 2**GAIN_FIXED_BITS
+        assert abs(g - exact) <= 1
+
+
 def test_the_counters_can_be_restored():
     arch = _archive(8, 8)
     moves = np.arange(4 * len(MOVE_COUNTERS), dtype=np.int64).reshape(4, -1) - 20

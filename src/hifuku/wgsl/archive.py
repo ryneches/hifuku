@@ -118,6 +118,15 @@ def _unordered(word: int) -> float:
     return float(np.array(bits, dtype=np.uint32).view(np.float32))
 
 
+def _same_length(n: int, **arrays) -> None:
+    """Refuse a field of a batch whose length is not the batch's.  A short
+    field would leave the previous batch's values in the buffer."""
+    for name, array in arrays.items():
+        if len(array) != n:
+            raise ValueError(f"the {name.replace('_', ' ')} array holds "
+                             f"{len(array)} values, and the batch holds {n}")
+
+
 def _i64(words: np.ndarray) -> np.ndarray:
     return np.ascontiguousarray(words, dtype=np.uint32).view(np.int64)
 
@@ -141,6 +150,7 @@ class WgslArchive:
         self._cand, cand_words = _layout(_CAND_FIELDS, self.n_cand)
         self._pool, pool_words = _layout(_POOL_FIELDS, self.capacity)
         self._count = 0
+        self._check_sizes(cand_words, pool_words)
         self.resident = r = Resident()
         r.alloc("cand", np.uint32, (cand_words,))
         r.alloc("cand_state", np.float32, (self.n_cand * self.state_dim,))
@@ -155,6 +165,33 @@ class WgslArchive:
         n_stats = 2 * (_MOVES_PAIR + N_MOVE_TYPES * len(MOVE_COUNTERS))
         r.alloc("stats", np.uint32, (n_stats,))
         self._sources = {name: self._source(name) for name in _KERNELS}
+
+    def _check_sizes(self, cand_words: int, pool_words: int) -> None:
+        """Refuse a pool whose buffers one binding cannot hold.
+
+        A device would refuse such a binding only at the first placement.  The
+        CUDA pool sizes its capacity from free memory, so a capacity carried
+        over from it can pass this limit, which a browser sets at 128 MiB.
+        """
+        from hifuku.wgsl.device import default_device, storage_limit
+
+        limit = min(storage_limit(),
+                    int(default_device().limits["max-buffer-size"]))
+        sizes = {
+            f"the tree states of a capacity of {self.capacity} slots":
+                4 * self.capacity * self.state_dim,
+            f"the tree states of a batch of {self.n_cand} candidates":
+                4 * self.n_cand * self.state_dim,
+            f"the {self.n_niche} cells of the niche index": 4 * self.n_niche,
+            "the candidate fields": 4 * cand_words,
+            "the slot fields": 4 * pool_words,
+        }
+        for what, nbytes in sizes.items():
+            if nbytes > limit:
+                raise ValueError(
+                    f"{what} need {nbytes} bytes, and one storage binding on "
+                    f"this device holds {limit}.  Lower the capacity or the "
+                    f"batch, or coarsen the cell.")
 
     def _source(self, name: str) -> str:
         consts = {**self._cand, **self._pool,
@@ -217,14 +254,20 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>,
         if n > self.n_cand:
             raise ValueError(f"a batch of {n} candidates exceeds the buffer of "
                              f"{self.n_cand}")
+        fits = np.asarray(fits, np.float32)
+        states = np.asarray(states, np.float32)
         zs = np.asarray(zs, dtype=np.float64)
+        _same_length(n, fitness=fits, residual=zs)
+        if states.shape != (n, self.state_dim):
+            raise ValueError(f"the states have shape {states.shape}, and a batch "
+                             f"of {n} needs ({n}, {self.state_dim})")
         hi = zs.astype(np.float32)
         lo = (zs - hi.astype(np.float64)).astype(np.float32)
         r, c = self.resident, self._cand
         r.write("cand", niches.view(np.uint32), c["C_NICHE"])
-        r.write("cand", np.asarray(fits, np.float32).view(np.uint32), c["C_FIT"])
+        r.write("cand", fits.view(np.uint32), c["C_FIT"])
         r.write("cand", np.stack([hi, lo], axis=1).reshape(-1).view(np.uint32), c["C_Z"])
-        r.write("cand_state", np.asarray(states, np.float32).reshape(-1))
+        r.write("cand_state", states.reshape(-1))
         self._count = n
 
     def place(self, sink: int) -> None:
@@ -255,6 +298,11 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>,
         whose parent niche is ``parent_niche[walker]``.
         """
         r, c, n = self.resident, self._cand, self._count
+        _same_length(n, move=moves, flag=flags, parent_fitness=parent_fits)
+        if -(-n // walk_steps) > len(parent_niche):
+            raise ValueError(f"{n} candidates of {walk_steps} steps need "
+                             f"{-(-n // walk_steps)} parent niches, and "
+                             f"{len(parent_niche)} were given")
         r.write("cand", np.asarray(moves, np.int32).view(np.uint32), c["C_MOVE"])
         r.write("cand", np.asarray(flags, np.int32).view(np.uint32), c["C_FLAG"])
         r.write("cand", np.asarray(parent_fits, np.float32).view(np.uint32),

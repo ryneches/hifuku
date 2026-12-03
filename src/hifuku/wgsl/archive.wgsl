@@ -119,9 +119,10 @@ fn i64_from_integer_f32(v: f32) -> vec2<u32> {
 // The gain of a fitness `a` over `b` in units of 2^-GAIN_BITS, rounded half
 // up.  TwoSum gives the difference exactly as s + e, and the scaling by a
 // power of two keeps it exact.  Where both fitnesses are at least 8 in
-// magnitude, s and e scale to integers and the gain is exact; elsewhere the
-// last addition rounds in float32 and the gain is within one unit
-// (docs/theory/algebra/higham2002accuracy-fixed-point-gain.py).
+// magnitude, s and e scale to integers and the gain is exact.  Elsewhere, for
+// a difference below 2^43, the last addition rounds in float32 and the gain
+// is within one unit of the exact scaled difference
+// (docs/theory/algebra/higham2002accuracy-fixed-point-gain.py, item 5).
 fn fixed_gain(a: f32, b: f32) -> vec2<u32> {
     let d = ff_two_sum(a, -b);
     let s = d.x * GAIN_SCALE;

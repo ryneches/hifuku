@@ -408,8 +408,9 @@ def gain_error(n_improvements: int, magnitude: float) -> float:
 
     ``n_improvements`` is the number of improvements summed, and
     ``magnitude`` is the sum of their absolute gains.  Each fixed-point gain
-    is within one unit, ``2^-GAIN_FIXED_BITS``, of its exact value, and the
-    float64 counter is a sum of ``n`` rounded terms in some order.  Where
+    below ``2^43`` log-likelihood is within one unit, ``2^-GAIN_FIXED_BITS``,
+    of its exact value, and the float64 counter is a sum of ``n`` rounded
+    terms in some order.  Both counters start at zero.  Where
     :func:`gain_is_exact` holds for every improvement and ``magnitude`` is
     below ``2^33``, the two counters are equal and this bound is not needed.
 
