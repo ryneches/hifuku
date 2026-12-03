@@ -144,18 +144,19 @@ def main():
     print(f"adapter: {adapter_summary()}")
     print(f"{'states':>6s} {'walkers':>7s} {'taxa':>5s} {'orders_ms':>9s} {'matrices_ms':>11s} "
           f"{'peel_ms':>9s} {'total_ms':>9s} {'cuda_ms':>9s}")
-    folder = pathlib.Path(tempfile.mkdtemp())
-    for S in args.states:
-        for walkers in args.walkers:
-            for taxa in args.taxa:
-                states, rows, aln, model, trees, table = case(S, walkers, taxa,
-                                                              args.patterns, folder)
-                t = wgsl_times(states, rows, aln, model, args.repeats)
-                c = cuda_time(trees, aln, model, table, walkers, args.repeats)
-                c = f"{1000 * c:9.1f}" if c is not None else f"{'-':>9s}"
-                print(f"{S:6d} {walkers:7d} {taxa:5d} {1000 * t['orders']:9.2f} "
-                      f"{1000 * t['matrices']:11.1f} {1000 * t['peel']:9.1f} "
-                      f"{1000 * sum(t.values()):9.1f} {c}")
+    with tempfile.TemporaryDirectory() as name:
+        folder = pathlib.Path(name)
+        for S in args.states:
+            for walkers in args.walkers:
+                for taxa in args.taxa:
+                    states, rows, aln, model, trees, table = case(S, walkers, taxa,
+                                                                  args.patterns, folder)
+                    t = wgsl_times(states, rows, aln, model, args.repeats)
+                    c = cuda_time(trees, aln, model, table, walkers, args.repeats)
+                    c = f"{1000 * c:9.1f}" if c is not None else f"{'-':>9s}"
+                    print(f"{S:6d} {walkers:7d} {taxa:5d} {1000 * t['orders']:9.2f} "
+                          f"{1000 * t['matrices']:11.1f} {1000 * t['peel']:9.1f} "
+                          f"{1000 * sum(t.values()):9.1f} {c}")
 
 
 if __name__ == "__main__":

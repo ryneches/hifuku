@@ -64,10 +64,19 @@ def _shift(tree, alignment, model):
     return float(np.sum(alignment.weights)) * 2 * (tree.n_leaves - 1) * -math.log1p(-r)
 
 
-def _bound(tree, alignment, model):
+def _cuda_kind():
+    """The coarser of the CUDA and WGSL engines' recorded logL precision."""
+    from hifuku.gpu_backend import CudaBackend
+    from hifuku.precision import coarser
+    from hifuku.wgsl.likelihood import PRECISION
+    return coarser(CudaBackend().caps.precision["logL"], PRECISION["logL"])
+
+
+def _bound(tree, alignment, model, kind=None):
+    """The fitness bound against the CPU engine, or against ``kind``'s engine."""
     from tests.test_wgsl_likelihood import _kind
     magnitudes = np.abs(pattern_log_likelihoods(tree, alignment, model))
-    return walker_fitness_error(tree.n_leaves, model.n_states, _kind(),
+    return walker_fitness_error(tree.n_leaves, model.n_states, kind or _kind(),
                                 alignment.weights, magnitudes, 64,
                                 _shift(tree, alignment, model))
 
@@ -89,8 +98,9 @@ def test_fitness_agrees_with_cuda(tmp_path, name, n_taxa):
     want, _ = evaluate_gpu(walkers, *anchors, aln, model, triangle, table)
     ctrees, states, rows = _walkers(walkers, aln, model, table)
     got = walker_fitness(states, rows, aln, model).fitness
+    kind = _cuda_kind()
     for tree, a, b in zip(ctrees, got, want):
-        bound = _bound(tree, aln, model)
+        bound = _bound(tree, aln, model, kind)
         assert abs(float(a) - float(b)) <= bound, (float(a), float(b), bound)
 
 
