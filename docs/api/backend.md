@@ -27,12 +27,17 @@ A device engine keeps the walkers, the elite pool and the survey counters on
 the device. `DeviceBackend` holds the host bookkeeping that every device engine
 shares, and implements the protocol from a small set of engine methods. An
 engine subclasses it, extends `DeviceHandle` with its own allocations, and
-supplies those methods. The module docstring lists them.
+supplies those methods.
 
 The pool is a list of slots, and the slots are claimed in order. The driver
 draws parents by niche, because a niche is a function of the run parameters and
 a slot is not. `DeviceBackend` turns each drawn niche into its slot before it
 calls the engine.
+
+::: hifuku.device_backend
+    options:
+      members: false
+      show_root_heading: false
 
 ::: hifuku.device_backend.DeviceBackend
 

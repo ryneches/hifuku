@@ -7,6 +7,13 @@ one more checkpoint from its snapshot.  The digest covers the final archive
 (niches, log-likelihoods and residuals as float bits, and each tree's newick),
 the history, the move tally and the QD-score rows of each leg, and the walker
 generator states in each snapshot.
+
+The log-likelihoods and residuals in the digest come from the device, so the
+digests hold for the machine that recorded them: an NVIDIA GB10 with driver
+580.178.04, CUDA 13.0 and numba 0.68.1.  On another device or toolchain the
+float32 results can differ in the last places, and the digests with them.
+That difference is not a change in the host logic, so record new digests
+there from a commit that is known to be correct.
 """
 import hashlib
 import warnings

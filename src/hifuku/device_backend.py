@@ -120,8 +120,11 @@ def _warn_if_parents_go_stale(params) -> None:
 class DeviceBackend:
     """The survey bookkeeping of a device engine.
 
-    A subclass sets ``caps`` and supplies the engine methods that the module
-    docstring lists.  The methods here implement the rest of the
+    A subclass sets ``caps`` and supplies the engine methods: ``fit``,
+    ``_allocate``, ``_place``, ``_launch``, ``sync``, ``_n_slots``,
+    ``_read_pool``, ``_each_state``, ``_counters``, ``_set_counters``,
+    ``_min_occupied``, ``_dropped``, ``_capacity``, ``_walker_rng`` and
+    ``_set_walker_rng``.  The methods here implement the rest of the
     :class:`~hifuku.backend.Backend` protocol.
     """
 

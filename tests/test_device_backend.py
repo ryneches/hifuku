@@ -40,8 +40,7 @@ class PoolBackend(DeviceBackend):
     """A device engine whose pool is a set of host arrays.
 
     ``capacity`` bounds the pool, so a test can fill it.  ``_launch`` records
-    what it was given and places the candidates in ``self.next_candidates``,
-    so a test decides what a pass finds.
+    what it was given and runs no walk.
     """
 
     def __init__(self, capacity=64):
@@ -50,7 +49,6 @@ class PoolBackend(DeviceBackend):
         self.caps = Capabilities(name="host-pool", unified_memory=True,
                                  defaults={}, can_read_trees=True)
         self.capacity = capacity
-        self.next_candidates = []
 
     def _allocate(self, ctx, params, common, n_restored):
         n_nodes = common["n_nodes"]
@@ -92,11 +90,6 @@ class PoolBackend(DeviceBackend):
     def _launch(self, handle, slots, parent_niches, logl_floor, top_band):
         handle.launches.append((slots.copy(), parent_niches.copy(),
                                 logl_floor, top_band))
-        if self.next_candidates:
-            niches, fits = zip(*self.next_candidates)
-            states = [handle.state[int(slots[0, 0])]] * len(niches)
-            self._place(handle, niches, fits, states, [0.0] * len(niches))
-            self.next_candidates = []
 
     def sync(self):
         pass
@@ -199,9 +192,11 @@ def test_read_keys_returns_each_slice_sorted_and_remembers_the_slots(seeded):
     fresh = [_flat(handle, 3, 1), _flat(handle, -2, 0), _flat(handle, 1, 1)]
     backend._place(handle, fresh, [-5.0e3] * 3,
                    [handle.state[0]] * 3, [0.0] * 3)
+    seed_niche = int(handle.niche[0])
     got = backend.read_keys(handle, base)
     assert list(got) == sorted(fresh)
-    assert list(handle.known_niche) == sorted(handle.known_niche)
+    # The table merges the new slice into what it held.
+    assert list(handle.known_niche) == sorted(fresh + [seed_niche])
     for niche, slot in zip(handle.known_niche, handle.known_slot):
         assert handle.niche[slot] == niche
 
@@ -278,17 +273,47 @@ def test_finalize_warns_at_the_allocation_edge(seeded):
         backend.finalize(handle)
 
 
-def test_finalize_rebuilds_each_elite_from_its_state(seeded):
+def _scaled(handle, factor):
+    """The seed's state with every branch length scaled, so it is distinct."""
+    row = handle.state[0].copy()
+    row[3 * handle.n_nodes:] *= np.float32(factor)
+    return row
+
+
+def test_finalize_pairs_each_elite_with_its_own_state_fitness_and_z(seeded):
+    """Each elite keeps the fitness, residual and tree of its own slot."""
     backend, handle = seeded
+    placed = {(2, -3): (-4.0e3, 0.25, 2.0), (-1, 4): (-4.5e3, 0.75, 3.0)}
+    for (i, j), (fit, z, factor) in placed.items():
+        backend._place(handle, [_flat(handle, i, j)], [fit],
+                       [_scaled(handle, factor)], [z])
     with warnings.catch_warnings():
         warnings.simplefilter("error")
         archive = backend.finalize(handle)
-    (key,) = archive.keys
-    row = handle.state[0]
-    tree = tree_from_state(row, handle.canon, handle.n_nodes, handle.n_leaves,
-                           handle.ctx.taxon_table)
-    assert archive.elites[key].logL == pytest.approx(float(handle.fitness[0]))
-    assert list(archive.tree_at(key).parent) == list(tree.parent)
+    assert len(archive.keys) == 3
+    seed_edges = handle.state[0][3 * handle.n_nodes:]
+    for key, (fit, z, factor) in placed.items():
+        elite = archive.elites[key]
+        assert elite.logL == pytest.approx(fit)
+        assert elite.z == z
+        # The archive renumbers a tree, so compare the sorted lengths.
+        got = np.sort(archive.tree_at(key).edge_len[np.isfinite(
+            archive.tree_at(key).edge_len)])
+        want = np.sort((seed_edges * np.float32(factor))[:-1])
+        np.testing.assert_allclose(got, want, rtol=1e-6)
+
+
+def test_the_map_spans_the_filled_niches(seeded):
+    """The map is the bounding box of the elites, NaN where a niche is empty."""
+    backend, handle = seeded
+    (i0, j0), = map(tuple, backend.read_elites(handle)[0])
+    backend._place(handle, [_flat(handle, i0 + 2, j0 - 1)], [-4.0e3],
+                   [handle.state[0]], [0.0])
+    grid = backend.read_map(handle)
+    assert grid.shape == (3, 2)
+    assert grid[0, 1] == pytest.approx(float(handle.fitness[0]))
+    assert grid[2, 0] == -4.0e3
+    assert np.isnan(grid).sum() == 4
 
 
 def test_a_resume_restores_the_pool_and_both_generators(ctx, seeded):
