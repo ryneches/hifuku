@@ -1,6 +1,6 @@
 """A walker's tree on a WebGPU device: its post-order, likelihood and fitness.
 
-A walker's state is the archive's flat row (:func:`hifuku.gpu_walk.flatten_host`):
+A walker's state is the archive's flat row (:func:`hifuku.walk_state.flatten_host`):
 float32 parent, left child, right child and edge length of each node, with -1
 for none, and the root at node ``n_nodes - 1``.  The kernels here compute from
 it what the CUDA walk kernel computes after every move, each as its own

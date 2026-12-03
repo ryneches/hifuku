@@ -46,6 +46,8 @@ TaxonTable ──► read_tree ──► nj_tree ──► AnchorTriangle.from_a
 | [`hifuku.gpu_walk`](gpu_walk.md) | `run_archive_gpu`, `evaluate_gpu` |
 | [`hifuku.params`](params.md) | `ArchiveParams`, `GpuParams` |
 | [`hifuku.backend`](backend.md) | `Backend`, `Capabilities`, `Stats`, `RunContext` |
+| [`hifuku.device_backend`](backend.md#device-engines) | `DeviceBackend`, `DeviceHandle` |
+| [`hifuku.walk_state`](backend.md#walk-state) | `flatten_host`, `canonical_flat`, `relabel_to`, `tree_from_state`, `device_grid` |
 | [`hifuku.driver`](driver.md) | `run_survey`, `ArchiveResult` |
 | [`hifuku.halt`](halt.md) | `qd_halts`, `growth_exponent`, `fit_models`, `budget_message` |
 | [`hifuku.monitor`](monitor.md) | `bind_monitor`, `Checkpoint` |

@@ -5,7 +5,7 @@ import numpy as np
 import pytest
 
 from hifuku.alignment import load_alignment
-from hifuku.gpu_walk import _canon_leaf_names, _relabel_to, canonical_flat, flatten_host
+from hifuku.walk_state import canon_leaf_names, canonical_flat, flatten_host, relabel_to
 from hifuku.precision import walker_fitness_error
 from hifuku.pruning import _leaf_rows, pattern_log_likelihoods
 from hifuku.synthetic_trees import random_newick
@@ -43,8 +43,8 @@ def _case(tmp_path, name, n_taxa, n_sites, n_walkers, seed=0, lengths=(0.01, 0.9
 
 def _walkers(trees, alignment, model, table):
     """The trees relabeled to one leaf order, as flat states, and the leaf rows."""
-    canon = _canon_leaf_names(trees[0], table)
-    ctrees = [_relabel_to(t, canon, table) for t in trees]
+    canon = canon_leaf_names(trees[0], table)
+    ctrees = [relabel_to(t, canon, table) for t in trees]
     states = np.stack([canonical_flat(flatten_host(t.parent, t.left_child, t.right_child,
                                                    t.edge_len, t.n_nodes),
                                       t.n_nodes, t.n_leaves) for t in ctrees])

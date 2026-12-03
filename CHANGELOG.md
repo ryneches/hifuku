@@ -80,6 +80,27 @@ describe only what is current.
 - `hifuku.gpu_walk.walk_gpu` runs the CUDA walk kernel from given trees and
   generator states, and returns every candidate.
 - `scripts/wgsl_moves_bench.py` times the moves against the CUDA walk kernel.
+- `hifuku.device_backend.DeviceBackend` holds the host bookkeeping of a device
+  survey. It implements the backend protocol from a small set of engine
+  methods, so another device engine can use it.
+- A test pins the output of a fixed-seed CUDA survey and of its resume.
+
+### Changed
+- `CudaBackend` is a subclass of `DeviceBackend`, and supplies the CUDA
+  allocations, launches and reads. A survey gives the same results as before.
+- `DeviceBackend.seed`, which `CudaBackend` uses, packs each start tree on the
+  host. It does no device work.
+- The host functions for the flat tree state and the niche grid are in
+  `hifuku.walk_state`, which loads no CUDA module. They were in
+  `hifuku.gpu_walk` and `hifuku.chain_tree`. `_canon_leaf_names`,
+  `_relabel_to`, `_tree_from_state` and `_device_grid` are now
+  `canon_leaf_names`, `relabel_to`, `tree_from_state` and `device_grid`.
+  `EMPTY_FITNESS`, the fitness of an empty pool slot, is in
+  `hifuku.walk_state`, so every engine reads one definition.
+
+### Removed
+- `hifuku.gpu_walk._precompute_triangle_arrays`. Its callers call
+  `hifuku.anchor_triangle.trilateration_arrays`, which it wrapped.
 
 ### Fixed
 - Processes that start at the same time no longer fill Numba's on-disk cache

@@ -53,6 +53,7 @@ from hifuku.constants import (
 )
 from hifuku.substitution import EigenDecomp
 from hifuku.tree_io import HifukuTree
+from hifuku.walk_state import state_dim
 
 
 # ---------------------------------------------------------------------------
@@ -192,16 +193,6 @@ def chain_bytes_per_walker(n_leaves: int, n_patterns: int, n_states: int) -> int
     p_mat = n_nodes * n_states * n_states * 4
     per_node = n_nodes * 64          # index, reference-length and scratch rows
     return partials + p_mat + per_node
-
-
-def state_dim(n_nodes: int) -> int:
-    """Length of the flat float32 state vector for a tree with ``n_nodes`` nodes.
-
-    The vector holds the parent, both children and the edge length of every
-    node. It is the form a tree takes in an archive niche and in a candidate
-    buffer, so it also fixes what those cost.
-    """
-    return 4 * n_nodes
 
 
 def archive_slot_bytes(n_leaves: int) -> int:

@@ -133,9 +133,9 @@ def chart_data(walk_tree, anchors, triangle=None, cell: float = ARCHIVE_CELL,
     if triangle is None:
         return ChartData(tuple(tables))
     from hifuku.anchor_triangle import trilateration_arrays
-    from hifuku.gpu_walk import _device_grid, bin_frame
+    from hifuku.walk_state import bin_frame, device_grid
     A_inv, M_bary, rhs_off, P3 = trilateration_arrays(triangle)
-    n_off, n_side, _grid_lo, sink = _device_grid(cell, origin, extent)
+    n_off, n_side, _grid_lo, sink = device_grid(cell, origin, extent)
     bin_origin, bin_offset = bin_frame(origin, n_off)
     w = float(triangle.tree_metric.w)
     chart = {"w": w, "A_inv": A_inv, "M_bary": M_bary, "rhs_off": rhs_off, "P3": P3,

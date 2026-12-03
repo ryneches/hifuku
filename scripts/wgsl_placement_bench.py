@@ -36,7 +36,7 @@ import numpy as np
 from hifuku.alignment import load_alignment
 from hifuku.anchor_triangle import AnchorTriangle
 from hifuku.archive import _set_global_leaf_indices
-from hifuku.gpu_walk import _canon_leaf_names, _relabel_to, canonical_flat, flatten_host
+from hifuku.walk_state import canon_leaf_names, canonical_flat, flatten_host, relabel_to
 from hifuku.substitution import jc69
 from hifuku.synthetic_trees import ordered_random_newick
 from hifuku.taxa import TaxonTable
@@ -55,8 +55,8 @@ def case(walkers, taxa, folder, seed=0):
     for t in trees:
         _set_global_leaf_indices(t, table)
     walking, anchors = trees[:walkers], trees[walkers:]
-    canon = _canon_leaf_names(walking[0], table)
-    ctrees = [_relabel_to(t, canon, table) for t in walking]
+    canon = canon_leaf_names(walking[0], table)
+    ctrees = [relabel_to(t, canon, table) for t in walking]
     for t in ctrees:
         _set_global_leaf_indices(t, table)
     states = np.stack([canonical_flat(flatten_host(t.parent, t.left_child, t.right_child,

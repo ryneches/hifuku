@@ -60,7 +60,7 @@ def gpu_result(setup):
 
 def test_state_dim():
     """Four numbers per node: a parent, two children, and one branch length."""
-    from hifuku.gpu_walk import state_dim
+    from hifuku.walk_state import state_dim
     assert state_dim(15) == 4 * 15
 
 
@@ -68,10 +68,10 @@ def test_state_dim():
 def test_reconstruct_roundtrip(setup):
     """A tree flattened to archive state and rebuilt has the same likelihood."""
     from hifuku.chain_tree import init_chain_trees_2d
-    from hifuku.gpu_walk import _relabel_to, _canon_leaf_names, flatten_host, _tree_from_state
+    from hifuku.walk_state import canon_leaf_names, flatten_host, relabel_to, tree_from_state
     s = setup
-    canon = _canon_leaf_names(s["r1"], s["tt"])
-    ctree = _relabel_to(s["r1"], canon, s["tt"])
+    canon = canon_leaf_names(s["r1"], s["tt"])
+    ctree = relabel_to(s["r1"], canon, s["tt"])
     ct = init_chain_trees_2d([ctree], anchor_ref1=ctree, anchor_ref2=ctree,
                              anchor_ref3=ctree, global_seed=0,
                              alignment=s["aln"], model=s["model"])
@@ -80,7 +80,7 @@ def test_reconstruct_roundtrip(setup):
         ct.parent.copy_to_host()[0], ct.left_child.copy_to_host()[0],
         ct.right_child.copy_to_host()[0], ct.edge_len.copy_to_host()[0], n,
     )
-    rebuilt = _tree_from_state(state, canon, n, ct.n_leaves, s["tt"])
+    rebuilt = tree_from_state(state, canon, n, ct.n_leaves, s["tt"])
     assert abs(log_likelihood(rebuilt, s["aln"], s["model"])
                - log_likelihood(s["r1"], s["aln"], s["model"])) < 1e-2
 
@@ -91,13 +91,13 @@ def test_relabel_preserves_tree(setup):
     careless pointer remap (a rename in place) would change both.  Guards the
     correctness of the leaf-order fix in the GPU survey.
     """
-    from hifuku.gpu_walk import _canon_leaf_names, _relabel_to
     from hifuku.metric import build_split_ref
+    from hifuku.walk_state import canon_leaf_names, relabel_to
     s = setup
-    canon = _canon_leaf_names(s["r1"], s["tt"])
+    canon = canon_leaf_names(s["r1"], s["tt"])
     checked_reordered = False
     for t in (s["r1"], s["r2"], s["r3"]):
-        tc = _relabel_to(t, canon, s["tt"])
+        tc = relabel_to(t, canon, s["tt"])
         if list(t.names[:t.n_leaves]) != list(tc.names[:tc.n_leaves]):
             checked_reordered = True
         # Exact likelihood: invariant under re-index, off by tens of nats if the
@@ -346,13 +346,13 @@ class TestTheStaleParentWarning:
         return ArchiveParams.resolve({}, base)
 
     def _warn(self, params):
-        from hifuku.gpu_backend import _warn_if_parents_go_stale
+        from hifuku.device_backend import _warn_if_parents_go_stale
         with pytest.warns(RuntimeWarning, match="parent niche assignment"):
             _warn_if_parents_go_stale(params)
 
     def _no_warn(self, params):
         import warnings as _w
-        from hifuku.gpu_backend import _warn_if_parents_go_stale
+        from hifuku.device_backend import _warn_if_parents_go_stale
         with _w.catch_warnings():
             _w.simplefilter("error")
             _warn_if_parents_go_stale(params)
@@ -375,7 +375,7 @@ class TestTheStaleParentWarning:
 
     def test_the_warning_names_a_way_out(self):
         import warnings as _w
-        from hifuku.gpu_backend import _warn_if_parents_go_stale
+        from hifuku.device_backend import _warn_if_parents_go_stale
         with _w.catch_warnings(record=True) as caught:
             _w.simplefilter("always")
             _warn_if_parents_go_stale(self._params(n_walkers=1))

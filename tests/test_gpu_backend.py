@@ -232,7 +232,7 @@ def test_the_occupied_read_copies_only_the_occupied_slots(ctx):
 def test_the_occupied_read_equals_a_read_of_the_whole_pool(ctx):
     """The slots, niches and fitness are those of a copy of the whole pool."""
     from hifuku.gpu_archive import occupied_slots
-    from hifuku.gpu_backend import _OCCUPIED
+    from hifuku.device_backend import _OCCUPIED
     backend, handle = _searched_cuda(ctx)
     dev = handle.archive_dev
     n_slots = occupied_slots(dev)
@@ -641,7 +641,7 @@ def test_a_resumed_pool_holds_each_restored_elite_in_canonical_form(ctx):
     the tree the archive holds in that niche.
     """
     from hifuku.driver import run_survey
-    from hifuku.gpu_walk import flatten_host
+    from hifuku.walk_state import flatten_host
     from hifuku.tree_io import canonical
 
     b = _backend()
@@ -676,7 +676,7 @@ def test_every_tree_in_the_device_pool_is_in_canonical_form(ctx):
     an unbroken one and the two would diverge.  The seeds and every candidate
     the kernel writes must both arrive in canonical form.
     """
-    from hifuku.gpu_walk import _tree_from_state, flatten_host
+    from hifuku.walk_state import flatten_host, tree_from_state
     from hifuku.tree_io import canonical
 
     b = _backend()
@@ -691,7 +691,7 @@ def test_every_tree_in_the_device_pool_is_in_canonical_form(ctx):
     rows = h.archive_dev["state"].copy_to_host()[slots]
     assert len(rows) > 1
     for row in rows:
-        tree = _tree_from_state(row, h.canon, n_nodes, n_leaves,
+        tree = tree_from_state(row, h.canon, n_nodes, n_leaves,
                                 ctx.taxon_table)
         form = canonical(tree, h.canon)
         want = flatten_host(form.parent, form.left_child, form.right_child,
