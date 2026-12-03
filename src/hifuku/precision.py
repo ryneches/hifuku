@@ -25,6 +25,7 @@ from hifuku.constants import (
     FF_RSQRT_DOMAIN,
     FF_RSQRT_NEWTON_STEPS,
     FLOAT_TYPES,
+    GAIN_FIXED_BITS,
     UNIT_ROUNDOFF,
     _COMPENSATED_SUM_LIMIT,
     _COMPENSATED_SUM_TERM,
@@ -376,6 +377,47 @@ def scale_factor_band(u: float, w: float) -> float:
     wgsl = math.expm1(power * math.log1p(r_b)
                       + (power - 1) * math.log1p(FF_MUL_RELATIVE_ERROR)) * c
     return cuda + wgsl
+
+
+def gain_is_exact(new_fitness, old_fitness):
+    """True where the fixed-point gain of an improvement equals the float64 gain.
+
+    The two fitnesses are float32.  Where both have magnitude at least 8 and
+    they differ by less than ``2^32``, the difference is a whole number of
+    units of ``2^-GAIN_FIXED_BITS``, and the CUDA pool's float64 gain and the
+    WGSL pool's fixed-point gain are the same number.  A float64 sum of such
+    gains is exact in any order while the sum of their magnitudes stays below
+    ``2^33``, so the two pools' gain counters agree to the bit.
+
+    Derived in docs/theory/algebra/higham2002accuracy-fixed-point-gain.py.
+    Ref: higham2002accuracy (equation 2.1).
+    """
+    # A float32 of magnitude 2^(24 - 1 - B) or more is a whole number of
+    # units 2^-B, and float64 rounds x + 1/2 exactly below 2^52 units.
+    floor = 2.0 ** (24 - 1 - GAIN_FIXED_BITS)
+    limit = 2.0 ** (52 - GAIN_FIXED_BITS)
+    a = np.asarray(new_fitness, dtype=np.float32).astype(np.float64)
+    b = np.asarray(old_fitness, dtype=np.float32).astype(np.float64)
+    return ((np.abs(a) >= floor) & (np.abs(b) >= floor)
+            & (np.abs(a - b) < limit))
+
+
+def gain_error(n_improvements: int, magnitude: float) -> float:
+    """Bound the difference between the float64 gain counter and the
+    fixed-point one.
+
+    ``n_improvements`` is the number of improvements summed, and
+    ``magnitude`` is the sum of their absolute gains.  Each fixed-point gain
+    is within one unit, ``2^-GAIN_FIXED_BITS``, of its exact value, and the
+    float64 counter is a sum of ``n`` rounded terms in some order.  Where
+    :func:`gain_is_exact` holds for every improvement and ``magnitude`` is
+    below ``2^33``, the two counters are equal and this bound is not needed.
+
+    Derived in docs/theory/algebra/higham2002accuracy-fixed-point-gain.py.
+    Ref: higham2002accuracy (Lemma 3.1, section 4.2).
+    """
+    return (n_improvements * 2.0 ** -GAIN_FIXED_BITS
+            + _gamma(n_improvements, UNIT_ROUNDOFF["float64"]) * magnitude)
 
 
 def transition_matrix_error(terms: float, kind: str, n_states: int,
