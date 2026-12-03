@@ -17,6 +17,9 @@ import math
 import numpy as np
 
 from hifuku.constants import (
+    FF_ADD_RELATIVE_ERROR,
+    FF_EXPM1_FLOOR,
+    FF_EXPM1_TERMS,
     FF_LOW_PART_MIN,
     FF_MUL_RELATIVE_ERROR,
     FLOAT_TYPES,
@@ -217,6 +220,70 @@ def weighted_product_log_error(weights, magnitudes, workgroup: int) -> float:
     host = (_gamma(len(weights) + 3, v) * (weighted + 2.0 * math.log(2.0) * weights.sum())
             + _gamma(groups + 3, v) * (weighted + 2.0 * groups))
     return device + host
+
+
+# The error of a float64 value split into two float32 parts, relative to the
+# real value it stands for: 2^-48 from the split and 2^-53 from float64.
+_FF_SPLIT_ERROR = 2.0 ** -48 + 2.0 ** -53
+
+
+def ff_expm1_error() -> tuple:
+    """Return ``(relative, absolute)`` bounds of the WGSL float-float expm1.
+
+    For a float-float ``x`` with ``FF_EXPM1_FLOOR < x <= 1/2``, the computed
+    value lies within ``relative * |expm1(x)| + absolute`` of ``expm1(x)``.
+    The relative bound is set by the reduction ``r = x - k ln 2``, whose error
+    grows with ``|k|``; the absolute term covers a device that flushes
+    subnormal values.
+
+    Derived in
+    docs/theory/algebra/joldes2017tight-higham2002accuracy-expm1.py.
+    Ref: joldes2017tight; muller2022formalization (Theorems 2.7 and 2.8).
+    """
+    em, ea, dc = FF_MUL_RELATIVE_ERROR, FF_ADD_RELATIVE_ERROR, _FF_SPLIT_ERROR
+    ln2 = math.log(2.0)
+    k_max = math.floor(abs(FF_EXPM1_FLOOR) / ln2 + 0.5)
+    r_bound = ln2 / 2.0 + 1e-12
+    delta_r = k_max * ln2 * (dc + em + dc * em) * (1.0 + ea) + ea * ln2 / 2.0
+    rho_e = dc / 2.0 + 1.5 * ea + 2.0 * em + 2.0 ** -48
+    lower = 1.0 - math.exp(r_bound) / 2.0
+    e_max = (math.exp(r_bound) - 1.0) / 2.0
+    rho_k = (e_max * rho_e + math.exp(r_bound) / 2.0 * delta_r) / lower + ea
+    saturation = math.exp(FF_EXPM1_FLOOR) / (1.0 - math.exp(FF_EXPM1_FLOOR))
+    absolute = 2.0 * (3 * FF_EXPM1_TERMS + 6) * 2.0 ** -126
+    return max(rho_e, rho_k, saturation), absolute
+
+
+def transition_matrix_error(terms: float, kind: str, n_states: int,
+                            coefficients: float = 0.0) -> float:
+    """Return a bound on the error of one transition matrix entry before rounding.
+
+    ``kind`` is ``"float-float"`` for the WGSL engine's expm1 form, with
+    ``terms = R_ij sum_l |U_il U_jl expm1(lambda_l t)|`` and
+    ``coefficients = R_ij sum_l |U_il U_jl|``, where
+    ``R_ij = sqrt(pi_j / pi_i)``.  It is ``"float64"`` for the CUDA engine's
+    exp form, with ``terms = R_ij sum_l |U_il U_jl exp(lambda_l t)|``.  The
+    exact value is the one for the float64 eigensystem.
+
+    Derived in
+    docs/theory/algebra/joldes2017tight-higham2002accuracy-expm1.py, items 8
+    and 9.  Ref: higham2002accuracy (Lemma 3.1; eq. (3.5)).
+
+    Raises
+    ------
+    ValueError
+        If ``kind`` is neither ``"float-float"`` nor ``"float64"``.
+    """
+    if kind == "float64":
+        return _gamma(n_states + 5, UNIT_ROUNDOFF["float64"]) * terms
+    if kind != "float-float":
+        raise ValueError(f"{kind!r} is not a kind this bound covers; it covers "
+                         f"'float-float' and 'float64', and not float32.")
+    em, ea, dc = FF_MUL_RELATIVE_ERROR, FF_ADD_RELATIVE_ERROR, _FF_SPLIT_ERROR
+    relative, absolute = ff_expm1_error()
+    return (terms * (relative + 4.0 * dc + 4.0 * em + (n_states - 1) * ea)
+            + coefficients * absolute + ea * (1.0 + terms)
+            + (3 * n_states + 3) * 2.0 ** -126)
 
 
 def _anchor_reading(tree, anchor, w):
