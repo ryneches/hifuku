@@ -23,6 +23,7 @@ from hifuku.constants import (
 from hifuku.wgsl.arithmetic import Arithmetic, wgsl_source
 from hifuku.wgsl.device import run_kernel, storage_limit, workgroup_limit
 from hifuku.wgsl.library import wgsl_f32, wgsl_ff
+from hifuku.wgsl.packing import Packed, pack, wgsl_offsets
 from hifuku.wgsl.pmat import transition_matrices_ff
 
 # One walker's output of the peel kernel, as the kernel writes it.
@@ -94,6 +95,8 @@ def walker_orders(states: np.ndarray, n_leaves: int) -> np.ndarray:
                          -(-len(part) // WGSL_WORKGROUP_SIZE),
                          scratch=(8 * n_nodes * len(part),), name="walker orders")
         pieces.append(np.frombuffer(raw, dtype=np.int32))
+    if not pieces:
+        return np.zeros((0, n_leaves - 1, 3), dtype=np.int32)
     return np.concatenate(pieces).reshape(M, n_leaves - 1, 3)
 
 
@@ -109,10 +112,20 @@ def fitness_source(arithmetic: Arithmetic) -> str:
             + (files("hifuku.wgsl") / "fitness.wgsl").read_text(encoding="utf-8"))
 
 
+def _inputs(codes: np.ndarray, weights: np.ndarray, freqs: np.ndarray) -> Packed:
+    """The read-only inputs of the peel in one buffer: tip codes, weights, frequencies."""
+    return pack({"codes": np.ascontiguousarray(codes, dtype=np.uint32).ravel(),
+                 "weights": np.ascontiguousarray(weights, dtype=np.uint32),
+                 "freqs": np.ascontiguousarray(freqs, dtype=np.float32)})
+
+
 def peel_source(n_leaves: int, n_nodes: int, n_patterns: int, n_states: int,
                 arithmetic: Arithmetic) -> str:
     """Return the WGSL source of the peel kernel for one tree and alignment size."""
     floor_mantissa, floor_exponent = math.frexp(_SITE_L_FLOOR)
+    # The layout depends only on the sizes, so zeros of those sizes give it.
+    layout = _inputs(np.zeros(n_leaves * n_patterns), np.zeros(n_patterns),
+                     np.zeros(n_states))
     header = (f"const N_STATES: u32 = {n_states}u;\n"
               f"const N_LEAVES: u32 = {n_leaves}u;\n"
               f"const N_NODES: u32 = {n_nodes}u;\n"
@@ -122,7 +135,8 @@ def peel_source(n_leaves: int, n_nodes: int, n_patterns: int, n_states: int,
               f"const AMINO: bool = {'true' if n_states == 20 else 'false'};\n"
               f"const FF_LOW_PART_MIN: f32 = {wgsl_f32(FF_LOW_PART_MIN)};\n"
               f"const FLOOR: vec2<f32> = {wgsl_ff(floor_mantissa)};\n"
-              f"const FLOOR_EXPONENT: i32 = {floor_exponent}i;\n")
+              f"const FLOOR_EXPONENT: i32 = {floor_exponent}i;\n"
+              + wgsl_offsets(layout, "INPUT"))
     return (fitness_source(arithmetic) + header
             + (files("hifuku.wgsl") / "walker_peel.wgsl").read_text(encoding="utf-8"))
 
@@ -138,14 +152,18 @@ def walker_fitness(states: np.ndarray, leaf_rows: np.ndarray, alignment, model,
     peels every pattern, multiplies the weighted site values in float-float
     and forms the fitness from the product.  The distance from the CUDA
     engine's fitness for the same tree is within
-    :func:`hifuku.precision.walker_fitness_error`.
+    :func:`hifuku.precision.walker_fitness_error`, except for a tree that
+    gives a pattern the likelihood zero.  Both engines then floor the scaled
+    site likelihood, but they scale it differently, so the floored values
+    differ by design.
 
     Raises
     ------
     ValueError
-        If the tree has fewer than three leaves, if one walker's partials or
-        matrices need more than the storage limit of the device, or if an
-        exponent of a walker's product passes the limit of the kernel.
+        If the tree has fewer than three leaves, if ``leaf_rows`` does not
+        hold one row per leaf, if one walker's partials or matrices need more
+        than the storage limit of the device, or if an exponent of a walker's
+        product passes the limit of the kernel.
     """
     if arithmetic is None:
         from hifuku.wgsl.likelihood import choose_arithmetic
@@ -155,11 +173,17 @@ def walker_fitness(states: np.ndarray, leaf_rows: np.ndarray, alignment, model,
     n_leaves = (n_nodes + 1) // 2
     if n_leaves < 3:
         raise ValueError(f"a tree of {n_leaves} leaves has no internal node to peel.")
+    leaf_rows = np.asarray(leaf_rows)
+    if leaf_rows.shape != (n_leaves,):
+        raise ValueError(f"leaf_rows holds {leaf_rows.size} rows; a tree of {n_leaves} "
+                         f"leaves needs one row per leaf.")
+    if M == 0:
+        return WalkerResult(np.zeros(0, np.float32), np.zeros((0, 2), np.float32),
+                            np.zeros(0, np.int32))
     S = model.n_states
-    codes = np.ascontiguousarray(alignment.patterns[np.asarray(leaf_rows)], dtype=np.uint32)
+    codes = alignment.patterns[leaf_rows]
     n_patterns = codes.shape[1]
-    weights = np.ascontiguousarray(alignment.weights, dtype=np.uint32)
-    freqs = model.freqs.astype(np.float32)
+    inputs = _inputs(codes, alignment.weights, model.freqs)
     orders = walker_orders(states, n_leaves)
     # The root's length is not an edge; its matrix is never read.
     lengths = states[:, 3 * n_nodes:].copy()
@@ -179,8 +203,8 @@ def walker_fitness(states: np.ndarray, leaf_rows: np.ndarray, alignment, model,
     for first in range(0, M, most):
         count = min(most, M - first)
         pmat = transition_matrices_ff(model, lengths[first:first + count].ravel(), arithmetic)
-        raw = run_kernel(source, [codes.ravel(), weights, freqs,
-                                  orders[first:first + count].ravel(), pmat.ravel()],
+        raw = run_kernel(source, [inputs.words, orders[first:first + count].ravel(),
+                                  pmat.ravel()],
                          _OUT.itemsize * count, count, arithmetic,
                          scratch=(per_partials * count,), name="walker peel")
         pieces.append(np.frombuffer(raw, dtype=_OUT))

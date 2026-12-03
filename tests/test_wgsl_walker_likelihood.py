@@ -108,6 +108,45 @@ def test_log_likelihood_agrees_with_the_cpu_engine(tmp_path, name, n_taxa):
         assert abs(float(result.fitness[k]) - want) <= bound
 
 
+def test_the_fitness_does_not_depend_on_node_numbering(tmp_path):
+    # A walk leaves internal node indices wherever its moves put them.
+    from hifuku.wgsl.walker import walker_fitness
+    from tests.test_wgsl_traversal import _shuffled
+    trees, aln, model, table = _case(tmp_path, "lg", 32, 200, 6, seed=17)
+    _ctrees, states, rows = _walkers(trees, aln, model, table)
+    canonical = walker_fitness(states, rows, aln, model)
+    shuffled = walker_fitness(_shuffled(states, 32, seed=5), rows, aln, model)
+    assert np.array_equal(shuffled.fitness, canonical.fitness)
+    assert np.array_equal(shuffled.product, canonical.product)
+
+
+def test_no_walkers_give_empty_results(tmp_path):
+    from hifuku.wgsl.walker import walker_fitness, walker_orders
+    trees, aln, model, table = _case(tmp_path, "jc69", 8, 50, 1, seed=19)
+    _ctrees, states, rows = _walkers(trees, aln, model, table)
+    assert walker_orders(states[:0], 8).shape == (0, 7, 3)
+    result = walker_fitness(states[:0], rows, aln, model)
+    assert result.fitness.shape == (0,) and result.product.shape == (0, 2)
+
+
+def test_leaf_rows_of_the_wrong_length_are_refused(tmp_path):
+    from hifuku.wgsl.walker import walker_fitness
+    trees, aln, model, table = _case(tmp_path, "jc69", 8, 50, 1, seed=19)
+    _ctrees, states, rows = _walkers(trees, aln, model, table)
+    with pytest.raises(ValueError, match="leaf_rows"):
+        walker_fitness(states, rows[:-1], aln, model)
+
+
+def test_the_peel_leaves_storage_bindings_free():
+    # A browser allows 8 storage buffers per stage; the peel reads its tips,
+    # weights and frequencies from one packed buffer, so it declares five,
+    # and the float-float library at most one more, for its runtime zero.
+    from hifuku.wgsl.arithmetic import ARITHMETICS
+    from hifuku.wgsl.walker import peel_source
+    for arithmetic in ARITHMETICS:
+        assert peel_source(8, 15, 50, 4, arithmetic).count("var<storage") <= 6
+
+
 @pytest.mark.parametrize("n_patterns", [1, 63, 64, 65, 400])
 def test_pattern_counts_around_the_workgroup(tmp_path, n_patterns):
     from hifuku.wgsl.walker import walker_fitness

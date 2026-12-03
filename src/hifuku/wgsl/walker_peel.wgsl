@@ -36,13 +36,14 @@ struct WalkerOut {
     unused2: u32,
 }
 
-@group(0) @binding(0) var<storage, read> codes: array<u32>;     // leaf * N_PATTERNS + pattern
-@group(0) @binding(1) var<storage, read> weights: array<u32>;
-@group(0) @binding(2) var<storage, read> freqs: array<f32>;
-@group(0) @binding(3) var<storage, read> orders: array<i32>;    // (walker, row, 3), root last
-@group(0) @binding(4) var<storage, read> pmat: array<f32>;      // ((walker, node, s), x)
-@group(0) @binding(5) var<storage, read_write> out: array<WalkerOut>;
-@group(0) @binding(6) var<storage, read_write> partials: array<f32>;
+// The tip codes (leaf * N_PATTERNS + pattern), the weights and the state
+// frequencies, packed (hifuku.wgsl.packing), starting at INPUT_CODES,
+// INPUT_WEIGHTS and INPUT_FREQS.
+@group(0) @binding(0) var<storage, read> inputs: array<u32>;
+@group(0) @binding(1) var<storage, read> orders: array<i32>;    // (walker, row, 3), root last
+@group(0) @binding(2) var<storage, read> pmat: array<f32>;      // ((walker, node, s), x)
+@group(0) @binding(3) var<storage, read_write> out: array<WalkerOut>;
+@group(0) @binding(4) var<storage, read_write> partials: array<f32>;
 
 var<workgroup> group_hi: array<f32, WORKGROUP>;
 var<workgroup> group_lo: array<f32, WORKGROUP>;
@@ -50,7 +51,7 @@ var<workgroup> group_exponent: array<i32, WORKGROUP>;
 var<workgroup> group_flag: array<u32, WORKGROUP>;
 
 fn tip(leaf: u32, s: u32, p: u32) -> f32 {
-    let code = codes[leaf * N_PATTERNS + p];
+    let code = inputs[INPUT_CODES + leaf * N_PATTERNS + p];
     if (AMINO) {
         return select(0.0, 1.0, code == s || code == 20u);
     }
@@ -123,7 +124,8 @@ fn site(w: u32, p: u32) -> Part {
     let right = u32(orders[root + 2u]);
     var total = 0.0;
     for (var s = 0u; s < N_STATES; s = s + 1u) {
-        total = total + freqs[s] * (edge(w, left, s, p) * edge(w, right, s, p));
+        total = total + bitcast<f32>(inputs[INPUT_FREQS + s])
+                        * (edge(w, left, s, p) * edge(w, right, s, p));
     }
     if (total > 0.0) {
         return keep(vec2<f32>(total, 0.0), exponent, 0u);
@@ -146,7 +148,7 @@ fn main(@builtin(local_invocation_index) lid: u32,
         let p = round * WORKGROUP + lid;
         if (p >= N_PATTERNS) { continue; }
         var base = site(w, p);
-        var weight = weights[p];
+        var weight = inputs[INPUT_WEIGHTS + p];
         loop {
             if (weight == 0u) { break; }
             if ((weight & 1u) == 1u) { acc = times(acc, base); }
