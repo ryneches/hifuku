@@ -110,6 +110,31 @@ def test_the_scale_factor_equals_the_cuda_factor_away_from_a_rounding_boundary(w
     assert differ.size <= 2      # the band is far narrower than a float32 unit
 
 
+SUM = """
+@group(0) @binding(0) var<storage, read> ab: array<vec2<f32>>;
+@group(0) @binding(1) var<storage, read_write> out: array<f32>;
+@compute @workgroup_size(64)
+fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
+    ff_prelude();
+    if (gid.x < arrayLength(&ab)) { out[gid.x] = ab[gid.x].x + ab[gid.x].y; }
+}
+"""
+
+
+def test_the_device_breaks_ties_to_even():
+    # The WGSL walk reproduces the CUDA walk's float64 sums of branch lengths
+    # rounded to float32 only if the device rounds a float32 sum to nearest
+    # with ties to even (figueroa1995double, Theorems 1 and 2), which the WGSL
+    # specification does not state.  Each pair sums exactly to a tie.
+    u = 2.0 ** -24
+    pairs = np.array([[1.0, u], [1.0 + 2 * u, u], [1.0 + 4 * u, u], [-1.0, -u],
+                      [-(1.0 + 2 * u), -u], [0.25, 0.25 * u], [3.0, 2 * u], [3.0 + 4 * u, 2 * u],
+                      [1.5, -u], [1.0 + 2 * u, -u]], dtype=np.float32)
+    got = _run(SUM, pairs)
+    want = pairs[:, 0] + pairs[:, 1]          # NumPy rounds ties to even
+    assert np.array_equal(got, want)
+
+
 def test_a_scale_width_above_one_is_refused():
     from hifuku.wgsl.likelihood import choose_arithmetic
     from hifuku.wgsl.moves import draws_source

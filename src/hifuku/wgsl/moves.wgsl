@@ -164,8 +164,10 @@ fn select_graft(u: f32, prune: i32) -> i32 {
 
 // The half of a split edge, raised to MIN_SPLIT, as spr_device_2d forms it in
 // float64.  The sum of two float32 values is exact in float-float, and halving
-// is exact, so the comparison with MIN_SPLIT sees the exact half.  Returns the
-// float32 half and whether the floor applied.
+// is exact, so the comparison with MIN_SPLIT sees the exact half, and the
+// rounded half, fl32(sum) / 2, equals CUDA's fl32(fl64(sum) / 2)
+// (figueroa1995double, Theorem 1).  Returns the float32 half and whether the
+// floor applied.
 fn half_edge(a: f32, b: f32) -> vec2<f32> {
     let s = ff_two_sum(a, b);
     let half = vec2<f32>(s.x * 0.5, s.y * 0.5);
@@ -219,7 +221,9 @@ fn spr(prune: i32, graft: i32, changed: ptr<function, vec3<i32>>) -> i32 {
         if (left_of(prune_gpar) == prune_par) { set_left(prune_gpar, prune_sib); }
         else { set_right(prune_gpar, prune_sib); }
         set_parent(prune_sib, prune_gpar);
-        // fl32 of the float64 sum: a correctly rounded float32 sum.
+        // CUDA's fl32 of the float64 sum equals the float32 sum rounded once
+        // (figueroa1995double, Theorem 1), on a device that breaks ties to even;
+        // docs/theory/algebra/figueroa1995double-merged-length.py.
         set_edge(prune_sib, e_pp + e_ps);
         new_node = prune_par;
         actual_graft_par = select(graft_par, prune_gpar, graft_par == prune_par);
@@ -312,8 +316,10 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
             let u1 = uniform_f32(&rng);
             let u2 = uniform_f32(&rng);
             let delta = normal_f32(u1, u2) * SIGMA;
-            // fl32 of the float64 sum, reflected at zero: rounding to nearest
-            // is symmetric, so the sign test and the negation commute with it.
+            // CUDA's fl32 of the float64 sum, reflected at zero: one float32
+            // rounding gives the same bits (figueroa1995double, Theorems 1 and
+            // 2), and rounding to nearest with ties to even is symmetric, so the
+            // sign test and the negation commute with it.
             set_edge(k, abs(edge(k) + delta));
             changed = vec3<i32>(k, -1, -1);
         } else {

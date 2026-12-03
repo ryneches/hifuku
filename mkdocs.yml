@@ -99,6 +99,7 @@ nav:
       - Double-Word Error Bounds (Joldes et al. 2017): theory/literature/joldes2017tight.md
       - Formalized Double-Word Bounds (Muller & Rideau 2022): theory/literature/muller2022formalization.md
       - WGSL Floating-Point Evaluation (W3C 2026): theory/literature/w3c2026wgsl.md
+      - Double Rounding (Figueroa 1995): theory/literature/figueroa1995double.md
     - Surface and Chart Geometry:
       - Shepard Interpolation (Shepard 1968): theory/literature/shepard1968.md
       - GDOP (Spilker 1996): theory/literature/spilker1996gdop.md
