@@ -326,7 +326,7 @@ def test_scratch_handoffs_are_ordered_for_storage_memory():
     # No test device reorders the writes, so the source is checked.
     from importlib.resources import files
     text = (files("hifuku.wgsl") / "placement.wgsl").read_text(encoding="utf-8")
-    body = text[text.index("fn read_anchor"):text.index("fn ff_sub")]
+    body = text[text.index("fn read_anchor"):text.index("fn read_pair")]
     after_sweep = body[body.index("sweep(w, k)"):body.index("let t = table(k);")]
     assert "storageBarrier();" in after_sweep
     tail = body[body.rindex("out[row + 7u]"):]

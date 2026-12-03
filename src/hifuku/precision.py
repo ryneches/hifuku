@@ -22,6 +22,7 @@ from hifuku.constants import (
     FF_EXPM1_TERMS,
     FF_LOW_PART_MIN,
     FF_MUL_RELATIVE_ERROR,
+    FF_RSQRT_DOMAIN,
     FF_RSQRT_NEWTON_STEPS,
     FLOAT_TYPES,
     UNIT_ROUNDOFF,
@@ -278,7 +279,7 @@ def ff_expm1_error() -> tuple:
 def ff_rsqrt_error() -> float:
     """Return a relative bound on the WGSL float-float reciprocal square root.
 
-    For a float-float ``x`` in [2^-60, 2^100], the computed value lies within
+    For a float-float ``x`` in ``FF_RSQRT_DOMAIN``, [2^-60, 2^100], the computed value lies within
     ``ff_rsqrt_error() / sqrt(x)`` of ``1 / sqrt(x)``.  The start is WGSL's
     ``inverseSqrt``, with an error of at most 2 ULP, and each of
     ``FF_RSQRT_NEWTON_STEPS`` Newton steps squares the relative error and adds
@@ -297,7 +298,11 @@ def ff_rsqrt_error() -> float:
         rounding = ((1.0 + e) / 2.0 * (rho_q * (1.0 + e) ** 2 + ea * d)
                     + em * (1.0 + e) * d + ea * (1.0 + e) * (1.0 + d))
         e = 1.5 * e * e + 0.5 * e ** 3 + rounding
-    flush = 2.0 ** -67 * (1.0 + 2.0 ** -60) + 2.0 ** -75
+    # A flushed low part of x, relative to the smallest x of the domain, and of
+    # the result, relative to the smallest result.
+    low, high = FF_RSQRT_DOMAIN
+    t = 2.0 ** -126 / low
+    flush = t * (1.0 + t) / 2.0 + 2.0 ** -126 * math.sqrt(2.0 * high)
     return e + flush
 
 
@@ -686,7 +691,7 @@ def _residual_squared_error(readings, triangle, errors, reference_errors, kind):
     d_z2 = D[0] + 2.0 * x_exact * d_x + d_x * d_x
     if kind == "float-float":
         # z = (-c) rsqrt(-c) in float-float, squared on the host in float64, or
-        # 0 below 2^-60.  Section 8 of the derivation.
+        # 0 below the lower end of FF_RSQRT_DOMAIN.  Section 8 of the derivation.
         storage = (1 + ff_rsqrt_error()) ** 2 * (1 + unit) ** 2 * (1 + v) ** 3 - 1
-        return c_err + d_z2 + storage * (c_mag + c_err) + 2.0 ** -60
+        return c_err + d_z2 + storage * (c_mag + c_err) + FF_RSQRT_DOMAIN[0]
     return c_err + d_z2 + g3 * (c_mag + c_err)

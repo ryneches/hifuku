@@ -19,7 +19,10 @@ does, and joins the two root-child runs in float-float, which is exact for two
 float32 values.  It reads the anchor's split lengths rounded to float32, forms
 A and B in float-float, and takes C as the host's float64 value split into two
 float32 parts.  It forms cos = B rsqrt(A) rsqrt(C) with the float-float
-reciprocal square root, and s^2 = W (1 - min(1, cos)) + T rf in float-float,
+reciprocal square root.  An A below the domain of that root (2^-60) is first
+multiplied by 2^80 and B by 2^40, exactly, which leaves the cosine unchanged;
+an A below 2^-100 counts as a cosine of zero, and the bound below does not
+cover it.  It forms s^2 = W (1 - min(1, cos)) + T rf in float-float,
 with W = fl64(1 - w) and T = fl64(w / rf_max) split into two float32 parts and
 rf an exact integer.
 

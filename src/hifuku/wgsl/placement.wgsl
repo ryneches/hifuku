@@ -7,7 +7,7 @@
 // WORKGROUP, OUT_STRIDE (u32), N_REF<k> (i32), the start of each packed table
 // (DATA_KEYS<k>, DATA_LENGTHS<k>, DATA_LEAVES<k>), and the chart: C<k>, T<k>
 // and S_COUNT<k> per anchor, ONE_MINUS_W, A_INV<i>, MBARY<i>, RHS_OFF<i>,
-// P3_<i>, BIN_ORIGIN, INV_CELL, BIN_OFFSET, N_GRID, SINK, Z_FLOOR and PLACE,
+// P3_<i>, BIN_ORIGIN, INV_CELL, BIN_OFFSET, N_GRID, SINK and PLACE,
 // which is false when only the parts are wanted.
 //
 // A walker's state is the archive's flat row of 4 N_NODES float32 values,
@@ -86,25 +86,11 @@ fn anchor_count(k: u32) -> i32 {
     return S_COUNT2;
 }
 
-// The squared distance (1 - w)(1 - min(1, B / sqrt(A C))) + w rf / rf_max,
-// clamped at zero, as normalized_s_sq_device forms it, in float-float with
-// the cosine B rsqrt(A) rsqrt(C).
-fn squared_distance(k: u32, a: vec2<f32>, b: vec2<f32>, n_shared: i32) -> vec2<f32> {
-    let c = anchor_c(k);
-    var cosine = vec2<f32>(0.0, 0.0);
-    if (a.x > 0.0 && c.x > 0.0) {
-        cosine = ff_mul(ff_mul(b, ff_rsqrt(a)), ff_rsqrt(c));
-    }
-    if (cosine.x > 1.0 || (cosine.x == 1.0 && cosine.y > 0.0)) {
-        cosine = vec2<f32>(1.0, 0.0);
-    }
-    let rf = 2 * anchor_count(k) - 2 * n_shared;
-    var s2 = ff_add(ff_mul(ONE_MINUS_W, ff_add(vec2<f32>(1.0, 0.0), -cosine)),
-                    ff_mul_f(anchor_t(k), f32(rf)));
-    if (s2.x < 0.0 || (s2.x == 0.0 && s2.y < 0.0)) {
-        s2 = vec2<f32>(0.0, 0.0);
-    }
-    return s2;
+// The squared distance of a walker to anchor k, from its parts and the shared
+// split count (placement_math.wgsl).
+fn squared_distance(k: u32, a: vec2<f32>, b: vec2<f32>, shared_count: i32) -> vec2<f32> {
+    return squared_distance_of(a, b, anchor_c(k), anchor_t(k), ONE_MINUS_W,
+                               anchor_count(k), shared_count);
 }
 
 fn table(k: u32) -> vec4<u32> {
@@ -226,28 +212,18 @@ fn read_anchor(w: u32, k: u32, lid: u32) {
     storageBarrier();
 }
 
-fn ff_sub(x: vec2<f32>, y: vec2<f32>) -> vec2<f32> {
-    return ff_add(x, -y);
-}
-
-// floor() of a float-float value: the high part's floor, one lower when the
-// high part is an integer and the low part is negative.
-fn ff_floor(q: vec2<f32>) -> i32 {
-    var f = floor(q.x);
-    if (f == q.x && q.y < 0.0) {
-        f = f - 1.0;
-    }
-    return i32(f);
-}
-
 fn read_pair(w: u32, word: u32) -> vec2<f32> {
     return vec2<f32>(bitcast<f32>(out[w * OUT_STRIDE + word]),
                      bitcast<f32>(out[w * OUT_STRIDE + word + 1u]));
 }
 
-// The barycentric coordinates, z and the niche of walker w, as
-// _barycentric_device and niche_of_device form them, in float-float.  The
-// first anchor is at the origin of the chart.  Invocation 0.
+// The barycentric coordinates, z and the niche of walker w, by the closed form
+// of _barycentric_device in float-float.  The first anchor is at the origin
+// of the chart.  The niche is floor((lambda - origin) / cell) as in
+// niche_of_device, except that the quotient is a product by the float64
+// value of 1 / cell split into two parts; the two differ only for a quotient
+// within about 2^-48 relative of an integer, which is a point at a cell edge.
+// Invocation 0.
 fn place(w: u32) {
     let s1 = read_pair(w, 6u);
     let s2 = read_pair(w, 14u);
@@ -260,12 +236,7 @@ fn place(w: u32) {
     let dxv = ff_sub(xv, P3_1);
     let lam1 = ff_add(ff_mul(MBARY0, dxu), ff_mul(MBARY1, dxv));
     let lam2 = ff_add(ff_mul(MBARY2, dxu), ff_mul(MBARY3, dxv));
-    let neg_c = -ff_sub(ff_add(ff_mul(xu, xu), ff_mul(xv, xv)), s1);
-    // Below 2^-60, z is returned as zero; the bound carries 2^-60 in z^2.
-    var z = vec2<f32>(0.0, 0.0);
-    if (neg_c.x >= Z_FLOOR) {
-        z = ff_mul(neg_c, ff_rsqrt(neg_c));
-    }
+    let z = residual_z(-ff_sub(ff_add(ff_mul(xu, xu), ff_mul(xv, xv)), s1));
     let i = ff_floor(ff_mul(ff_sub(lam1, BIN_ORIGIN), INV_CELL)) + BIN_OFFSET;
     let j = ff_floor(ff_mul(ff_sub(lam2, BIN_ORIGIN), INV_CELL)) + BIN_OFFSET;
     var niche = SINK;

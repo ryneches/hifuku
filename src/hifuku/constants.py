@@ -139,6 +139,13 @@ _LEVY_U_FLOOR: float = 1e-12
 _SITE_L_FLOOR: float = 1e-300
 # Smallest half-edge written when an SPR splits a graft edge in two.
 _MIN_SPLIT_EDGE: float = 1e-6
+# The domain of the WGSL float-float reciprocal square root, [2^-60, 2^100].
+# Below 2^-60 a flushed subnormal low part of the argument moves the result
+# by more than its bound allows; above 2^100 the result's low part can flush.
+# The WGSL placement returns z = 0 when -c lies below the lower end, and
+# scales a sum of squared lengths below it by a power of two.  Derived in
+# docs/theory/algebra/w3c2026wgsl-joldes2017tight-ff-rsqrt.py.
+FF_RSQRT_DOMAIN: tuple = (2.0 ** -60, 2.0 ** 100)
 # Smallest distance used in a Shepard weight, so a grid point that coincides
 # with a sample gets a large finite weight.
 _SHEPARD_DIST_FLOOR: float = 1e-9

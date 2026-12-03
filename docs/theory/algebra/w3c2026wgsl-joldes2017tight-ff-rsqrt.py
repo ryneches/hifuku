@@ -15,9 +15,9 @@ For a float-float x = x_hi + x_lo with 2^-60 <= x <= 2^100:
 Result
 ------
 With eps_m and eps_a the relative bounds of ff_mul and ff_add, the result
-lies within a relative e_N + F of 1 / sqrt(x), where F = 2^-67 (1 + 2^-60)
-+ 2^-75 covers a device that flushes subnormal low parts, e_0 bounds the
-start and
+lies within a relative e_N + F of 1 / sqrt(x), where F = t (1 + t) / 2 +
+2^-126 sqrt(2) 2^50, t = 2^-126 / 2^-60, covers a device that flushes
+subnormal low parts, e_0 bounds the start and
 
     e_(n+1) = (3/2) e_n^2 + (1/2) e_n^3 + R(e_n),
     R(e) = (1 + e)/2 (rho_q (1 + e)^2 + eps_a D(e)) + eps_m (1 + e) D(e)
@@ -34,13 +34,13 @@ The argument
    1 / sqrt(x) = 2^-k / sqrt(m) exactly, with -30 <= k <= 50.  A device may
    flush a subnormal input or output of any operation (section 15.7.2), and
    a low part can be subnormal however large its high part is.  A flushed
-   low part of x changes x by less than 2^-126, a relative 2^-66 for
-   x >= 2^-60, which moves 1 / sqrt(x) by a relative 2^-67 (1 + 2^-60) at
-   most; Newton's method converges to the root of the changed value, so
-   this term is not contracted.  Inside the iteration m_hi and y lie in
-   [1/2, 2), and every low part that matters is above 2^-80.  The final
-   scaling by 2^-k, k <= 50, can flush the low part of a result of at least
-   2^-51, a relative 2^-75 at most.
+   low part of x changes x by less than 2^-126, a relative t = 2^-66 for
+   x >= 2^-60, which moves 1 / sqrt(x) by a relative t (1 + t) / 2 at most;
+   Newton's method converges to the root of the changed value, so this term
+   is not contracted.  Inside the iteration m_hi and y lie in [1/2, 2), and
+   every low part that matters is above 2^-80.  The final scaling by 2^-k,
+   k <= 50, can flush the low part of a result of at least 2^-50 / sqrt(2),
+   a relative 2^-126 sqrt(2) 2^50 at most.
 2. The start.  inverseSqrt has an error of at most 2 ULP (w3c2026wgsl,
    section 15.7.4.1).  On (1/sqrt(2), sqrt(2)] one ULP is at most 2^-23, so
    the relative error is at most 2^-22 sqrt(2).  The low part of m is at
@@ -72,16 +72,17 @@ import sympy as sp
 # 1. The scaling: with x in [2^-60, 2^100], the frexp exponent e lies in
 #    [-59, 101], k = floor(e / 2) in [-30, 50], and m_hi = f 2^(e - 2k) in
 #    [1/2, 2).  The flush terms are relative to the smallest x and the
-#    smallest result, 2^-50 / sqrt(2) >= 2^-51.
+#    smallest result, 2^-50 / sqrt(2).
 for e in range(-59, 102):
     k = e // 2
     assert e - 2 * k in (0, 1)
     assert -30 <= k <= 50
-flush_input = sp.Rational(1, 2**126) / sp.Rational(1, 2**60)
-assert flush_input == sp.Rational(1, 2**66)
-# A relative change t of x moves 1 / sqrt(x) by at most t / 2 (1 + t).
-F = flush_input / 2 * (1 + sp.Rational(1, 2**60)) + sp.Rational(1, 2**126) / sp.Rational(1, 2**51)
-assert F == sp.Rational(1, 2**67) * (1 + sp.Rational(1, 2**60)) + sp.Rational(1, 2**75)
+t = sp.Rational(1, 2**126) / sp.Rational(1, 2**60)
+assert t == sp.Rational(1, 2**66)
+# A relative change of x within t moves 1 / sqrt(x) by at most t (1 + t) / 2:
+# checked for a decrease, the larger of the two sides, at t = 2^-66.
+assert 1 / sp.sqrt(1 - t) - 1 <= t * (1 + t) / 2
+F = t * (1 + t) / 2 + sp.Rational(1, 2**126) * sp.sqrt(2) * 2**50
 print("1. m_hi in [1/2, 2), -30 <= k <= 50, flush term F =", sp.N(F, 4))
 
 # 2. The start.
@@ -116,7 +117,9 @@ R = ((1 + e) / 2 * (rho_q * (1 + e)**2 + eps_a * D) + eps_m * (1 + e) * D
      + eps_a * (1 + e) * (1 + D))
 recurrence = sp.Rational(3, 2) * e**2 + e**3 / 2 + R
 print("4. e_(n+1) <=", recurrence)
-# Every term is increasing in e, so the bound of a step follows from the
-# bound of its input.
-assert all(sp.diff(term, e).subs({e: 0, eps_m: 0, eps_a: 0}) >= 0
-           for term in sp.Add.make_args(sp.expand(recurrence)))
+# The recurrence is a polynomial in e, eps_m and eps_a with positive
+# coefficients, so it increases in e, and the bound of a step follows from
+# the bound of its input.
+coefficients = sp.Poly(sp.expand(recurrence), e, eps_m, eps_a).coeffs()
+assert all(c > 0 for c in coefficients)
+print("   every coefficient of the recurrence is positive:", len(coefficients), "terms")

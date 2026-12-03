@@ -3,6 +3,7 @@ import mpmath
 import numpy as np
 import pytest
 
+from hifuku.constants import FF_RSQRT_DOMAIN
 from hifuku.wgsl.arithmetic import ARITHMETICS
 from tests.wgsl_support import needs_device, skip_unfused
 
@@ -55,7 +56,8 @@ def test_ff_rsqrt_at_powers_of_four_and_their_neighbors(arithmetic):
     centers = np.float32(4.0) ** np.arange(-30, 51).astype(np.float32)
     values = np.concatenate([centers, np.nextafter(centers, np.float32(0)),
                              np.nextafter(centers, np.float32(np.inf)), 2 * centers])
-    _worst(arithmetic, _pairs(values[(values >= 2.0 ** -60) & (values <= 2.0 ** 100)], rng))
+    low, high = FF_RSQRT_DOMAIN
+    _worst(arithmetic, _pairs(values[(values >= low) & (values <= high)], rng))
 
 
 @pytest.mark.parametrize("arithmetic", ARITHMETICS, ids=str)

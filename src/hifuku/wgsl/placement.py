@@ -13,7 +13,12 @@ from importlib.resources import files
 
 import numpy as np
 
-from hifuku.constants import ARCHIVE_CELL, ARCHIVE_GPU_EXTENT, WGSL_WORKGROUP_SIZE
+from hifuku.constants import (
+    ARCHIVE_CELL,
+    ARCHIVE_GPU_EXTENT,
+    FF_RSQRT_DOMAIN,
+    WGSL_WORKGROUP_SIZE,
+)
 from hifuku.wgsl.arithmetic import Arithmetic
 from hifuku.wgsl.device import run_kernel, storage_limit, workgroup_limit
 from hifuku.wgsl.library import library, rsqrt_source, wgsl_f32, wgsl_ff
@@ -23,9 +28,18 @@ from hifuku.wgsl.walker import walker_orders
 #: Words of output per walker: eight per anchor (A, B, shared and split counts,
 #: squared distance), then the placement (lambda1, lambda2, z, niche, unused).
 _OUT_STRIDE = 32
-#: Below this, -c gives z = 0; the z^2 bound carries it
-#: (docs/theory/algebra/higham2002accuracy-kuhner1994-residual-rounding.py, item 8).
-_Z_FLOOR = 2.0 ** -60
+
+
+def math_source(arithmetic: Arithmetic) -> str:
+    """Return the float-float library with ``ff_rsqrt`` and ``placement_math.wgsl``.
+
+    ``placement_math.wgsl`` holds the placement's arithmetic as functions of
+    their inputs: ``ff_sub``, ``ff_floor``, ``cosine_of``,
+    ``squared_distance_of`` and ``residual_z``.
+    """
+    return (rsqrt_source(arithmetic)
+            + f"const RSQRT_MIN: f32 = {wgsl_f32(FF_RSQRT_DOMAIN[0])};\n"
+            + (files("hifuku.wgsl") / "placement_math.wgsl").read_text(encoding="utf-8"))
 
 
 @dataclass(frozen=True)
@@ -107,6 +121,11 @@ def chart_data(walk_tree, anchors, triangle=None, cell: float = ARCHIVE_CELL,
     tables = []
     for anchor in anchors:
         split_ref, leaf_value, n_shared = _anchor_reference(walk_tree, anchor)
+        if not FF_RSQRT_DOMAIN[0] <= float(split_ref.C) <= FF_RSQRT_DOMAIN[1]:
+            raise ValueError(
+                f"an anchor's sum of squared split lengths is {float(split_ref.C)!r}, "
+                f"outside [{FF_RSQRT_DOMAIN[0]!r}, {FF_RSQRT_DOMAIN[1]!r}], the domain "
+                f"of the float-float reciprocal square root the placement uses.")
         tables.append(AnchorTable(np.asarray(split_ref.ref_hashes, dtype=np.uint64),
                                   np.asarray(split_ref.ref_lengths, dtype=np.float32),
                                   np.asarray(leaf_value, dtype=np.uint64),
@@ -154,7 +173,6 @@ def _chart_constants(chart: ChartData) -> str:
                   f"const N_GRID: i32 = {c['n_side']}i;",
                   f"const SINK: i32 = {c['sink']}i;",
                   "const PLACE: bool = true;"]
-    lines.append(f"const Z_FLOOR: f32 = {wgsl_f32(_Z_FLOOR)};")
     return "\n".join(lines) + "\n"
 
 
@@ -177,7 +195,7 @@ def placement_source(chart: ChartData, packed: Packed, n_leaves: int,
               + "".join(f"const N_REF{k}: i32 = {len(a.keys)}i;\n"
                         for k, a in enumerate(chart.anchors))
               + wgsl_offsets(packed, "DATA") + _chart_constants(chart))
-    return (rsqrt_source(arithmetic) + "\n" + library("splits", "split_search") + header
+    return (math_source(arithmetic) + "\n" + library("splits", "split_search") + header
             + (files("hifuku.wgsl") / "placement.wgsl").read_text(encoding="utf-8"))
 
 
@@ -242,7 +260,12 @@ def walker_placement(states: np.ndarray, chart: ChartData,
     """Return each walker's place on the chart, computed on the device.
 
     The squared distances, the barycentric coordinates and z are float-float
-    values; ``z`` is zero where ``-c`` is below 2^-60.  The distance of ``z^2``
+    values; ``z`` is zero where ``-c`` is below the lower end of
+    ``FF_RSQRT_DOMAIN``, 2^-60.  The niche is ``floor((lambda - origin) / cell)``
+    with the quotient taken as a product by the split value of ``1 / cell``,
+    which can differ from the CUDA engine's division only at a cell edge.  A
+    walker whose restricted squared split lengths sum below 2^-100 counts as
+    having a cosine of zero.  The distance of ``z^2``
     and of each coordinate from the host's reading is within
     :func:`hifuku.precision.z_squared_tolerance` and
     :func:`hifuku.precision.lambda_tolerance` of the kind ``"float-float"``.
