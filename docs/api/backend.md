@@ -21,4 +21,29 @@ Ref: ayres2019beagle3.
 
 ::: hifuku.cpu_backend.CpuBackend
 
+## Device engines
+
+A device engine keeps the walkers, the elite pool and the survey counters on
+the device. `DeviceBackend` holds the host bookkeeping that every device engine
+shares, and implements the protocol from a small set of engine methods. An
+engine subclasses it, extends `DeviceHandle` with its own allocations, and
+supplies those methods. The module docstring lists them.
+
+The pool is a list of slots, and the slots are claimed in order. The driver
+draws parents by niche, because a niche is a function of the run parameters and
+a slot is not. `DeviceBackend` turns each drawn niche into its slot before it
+calls the engine.
+
+::: hifuku.device_backend.DeviceBackend
+
+::: hifuku.device_backend.DeviceHandle
+
 ::: hifuku.gpu_backend.CudaBackend
+
+## Walk state
+
+`hifuku.walk_state` packs a tree into the flat row that a walker and a pool
+slot hold, and lays out the niche grid. It loads no CUDA module, so every
+engine uses it.
+
+::: hifuku.walk_state
