@@ -22,6 +22,7 @@ from hifuku.constants import (
     FF_EXPM1_TERMS,
     FF_LOW_PART_MIN,
     FF_MUL_RELATIVE_ERROR,
+    FF_RSQRT_NEWTON_STEPS,
     FLOAT_TYPES,
     UNIT_ROUNDOFF,
     _COMPENSATED_SUM_LIMIT,
@@ -269,6 +270,32 @@ def ff_expm1_error() -> tuple:
     saturation = math.exp(FF_EXPM1_FLOOR) / (1.0 - math.exp(FF_EXPM1_FLOOR))
     absolute = 2.0 * (3 * FF_EXPM1_TERMS + 6) * 2.0 ** -126
     return max(rho_e, rho_neg, rho_pos, saturation), absolute
+
+
+def ff_rsqrt_error() -> float:
+    """Return a relative bound on the WGSL float-float reciprocal square root.
+
+    For a float-float ``x`` in [2^-60, 2^100], the computed value lies within
+    ``ff_rsqrt_error() / sqrt(x)`` of ``1 / sqrt(x)``.  The start is WGSL's
+    ``inverseSqrt``, with an error of at most 2 ULP, and each of
+    ``FF_RSQRT_NEWTON_STEPS`` Newton steps squares the relative error and adds
+    the rounding of its float-float operations.  A device that flushes a
+    subnormal low part of ``x`` or of the result adds a fixed term.
+
+    Derived in docs/theory/algebra/w3c2026wgsl-joldes2017tight-ff-rsqrt.py.
+    Ref: w3c2026wgsl (section 15.7.4.1, inverseSqrt); joldes2017tight;
+    muller2022formalization.
+    """
+    em, ea = FF_MUL_RELATIVE_ERROR, FF_ADD_RELATIVE_ERROR
+    rho_q = (1.0 + em) ** 2 - 1.0
+    e = (1.0 + 2.0 * 2.0 ** -23 * math.sqrt(2.0)) * (1.0 + 2.0 ** -24 * (1.0 + 2.0 ** -22)) - 1.0
+    for _ in range(FF_RSQRT_NEWTON_STEPS):
+        d = 2.0 * e + e * e + rho_q * (1.0 + e) ** 2 * (1.0 + ea)
+        rounding = ((1.0 + e) / 2.0 * (rho_q * (1.0 + e) ** 2 + ea * d)
+                    + em * (1.0 + e) * d + ea * (1.0 + e) * (1.0 + d))
+        e = 1.5 * e * e + 0.5 * e ** 3 + rounding
+    flush = 2.0 ** -67 * (1.0 + 2.0 ** -60) + 2.0 ** -75
+    return e + flush
 
 
 def transition_matrix_error(terms: float, kind: str, n_states: int,

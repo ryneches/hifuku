@@ -115,6 +115,11 @@ FF_LOW_PART_MIN: float = 2.0 ** -79
 # Derived in docs/theory/algebra/joldes2017tight-higham2002accuracy-expm1.py.
 FF_EXPM1_TERMS: int = 12
 FF_EXPM1_FLOOR: float = -35.0
+# The Newton steps of the float-float reciprocal square root of the WGSL
+# engine: the fewest that bring the exact-arithmetic error of a start from
+# WGSL's inverseSqrt (2 ULP) below 2^-48.  Derived in
+# docs/theory/algebra/w3c2026wgsl-joldes2017tight-ff-rsqrt.py.
+FF_RSQRT_NEWTON_STEPS: int = 2
 
 # ---- Numerical floors ----
 # Each floor is the smallest input one operation accepts, not a tolerance on a
