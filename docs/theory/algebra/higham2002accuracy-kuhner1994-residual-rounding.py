@@ -53,7 +53,9 @@ This script confirms, with SymPy, each step of the bound in hifuku/precision.py:
     rounding intervals bound, for the float-float engine with its split
     constants as for the others.
 6.  The exact identity z^2(s + D) - z^2(s) = D1 - 2 X . DX - |DX|^2 with
-    DX = -M (D2 - D1, D3 - D1), and |M v| <= ||M||_F |v|.
+    DX = -M (D2 - D1, D3 - D1), and |M v| <= ||M||_F |v|.  The barycentric
+    coordinates lambda = M_bary (X - P3) move by M_bary DX, so by at most
+    ||M_bary||_F |DX|.
 7.  The per-operation identities of the running error bound for the closed form,
     with the split constants of the float-float closed form.
 8.  A stored z gives z^2 back within gamma_3 in float64, and a float-float z
@@ -279,6 +281,15 @@ Mv = M * sp.Matrix([v0, v1])
 check_zero("||M||_F^2 |v|^2 - |M v|^2 is a sum of squares",
            (m00**2 + m01**2 + m10**2 + m11**2) * (v0**2 + v1**2) - Mv.dot(Mv)
            - ((m00 * v1 - m01 * v0) ** 2 + (m10 * v1 - m11 * v0) ** 2))
+# The barycentric coordinates lambda = M_bary (X - P3) are linear in X, so the
+# same Frobenius bound gives |D lambda| <= ||M_bary||_F |DX|, and each
+# coordinate moves by at most that.
+b00, b01, b10, b11, p30, p31 = sp.symbols("b00 b01 b10 b11 p30 p31", real=True)
+Mb = sp.Matrix([[b00, b01], [b10, b11]])
+P3v = sp.Matrix([p30, p31])
+X1 = X_of(s1 + D1, s2 + D2, s3 + D3)
+check_zero("D lambda = M_bary DX",
+           (Mb * (X1 - P3v) - Mb * (X0 - P3v) - Mb * dX).norm())
 
 # ---------------------------------------------------------------------------
 print("7. Per-operation identities of the running error bound")

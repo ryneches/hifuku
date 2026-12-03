@@ -13,15 +13,19 @@ from importlib.resources import files
 
 import numpy as np
 
-from hifuku.constants import WGSL_WORKGROUP_SIZE
-from hifuku.wgsl.arithmetic import Arithmetic, wgsl_source
+from hifuku.constants import ARCHIVE_CELL, ARCHIVE_GPU_EXTENT, WGSL_WORKGROUP_SIZE
+from hifuku.wgsl.arithmetic import Arithmetic
 from hifuku.wgsl.device import run_kernel, storage_limit, workgroup_limit
-from hifuku.wgsl.library import library
+from hifuku.wgsl.library import library, rsqrt_source, wgsl_f32, wgsl_ff
 from hifuku.wgsl.packing import Packed, pack, wgsl_offsets
 from hifuku.wgsl.walker import walker_orders
 
-#: Words of output per walker: eight per anchor (A, B, shared, split, unused).
-_OUT_STRIDE = 24
+#: Words of output per walker: eight per anchor (A, B, shared and split counts,
+#: squared distance), then the placement (lambda1, lambda2, z, niche, unused).
+_OUT_STRIDE = 32
+#: Below this, -c gives z = 0; the z^2 bound carries it
+#: (docs/theory/algebra/higham2002accuracy-kuhner1994-residual-rounding.py, item 8).
+_Z_FLOOR = 2.0 ** -60
 
 
 @dataclass(frozen=True)
@@ -43,9 +47,33 @@ class AnchorTable:
 
 @dataclass(frozen=True)
 class ChartData:
-    """The three anchors of a chart, as the walkers read them."""
+    """The three anchors of a chart, as the walkers read them.
+
+    ``chart`` holds the float64 constants of the placement, as
+    :func:`hifuku.gpu_walk.evaluate_gpu` passes them to its kernel, or None
+    when only the anchor parts are wanted.
+    """
 
     anchors: tuple
+    chart: dict | None = None
+
+
+@dataclass(frozen=True)
+class Placement:
+    """Each walker's place on the chart.
+
+    ``lambda1``, ``lambda2`` and ``z`` are float64 ``(M,)``, from the device's
+    float-float values.  ``s2`` is float64 ``(M, 3)``, the squared distance to
+    each anchor.  ``niche`` is int64 ``(M, 2)``, the archive niche ``(i, j)`` as
+    :func:`hifuku.gpu_walk.evaluate_gpu` returns it, with the smallest int64 for
+    a point outside the device allocation.
+    """
+
+    lambda1: np.ndarray
+    lambda2: np.ndarray
+    z: np.ndarray
+    s2: np.ndarray
+    niche: np.ndarray
 
 
 @dataclass(frozen=True)
@@ -64,12 +92,16 @@ class AnchorParts:
     n_split: np.ndarray
 
 
-def chart_data(walk_tree, anchors) -> ChartData:
+def chart_data(walk_tree, anchors, triangle=None, cell: float = ARCHIVE_CELL,
+               origin: float = 0.0, extent: float = ARCHIVE_GPU_EXTENT) -> ChartData:
     """Return the chart data of three anchors for walkers shaped like ``walk_tree``.
 
     ``walk_tree`` gives the leaf order of the walker states, with its global
     taxon indices set, as :func:`hifuku.gpu_walk.evaluate_gpu` prepares it.
-    The tables come from the host functions the CUDA engine uses.
+    The tables come from the host functions the CUDA engine uses.  With
+    ``triangle``, the chart of the three anchors, the data also hold the
+    placement constants and the niche grid of ``cell``, ``origin`` and
+    ``extent``, as ``evaluate_gpu`` takes them.
     """
     from hifuku.chain_tree import _anchor_reference
     tables = []
@@ -79,7 +111,51 @@ def chart_data(walk_tree, anchors) -> ChartData:
                                   np.asarray(split_ref.ref_lengths, dtype=np.float32),
                                   np.asarray(leaf_value, dtype=np.uint64),
                                   float(split_ref.C), int(n_shared)))
-    return ChartData(tuple(tables))
+    if triangle is None:
+        return ChartData(tuple(tables))
+    from hifuku.anchor_triangle import trilateration_arrays
+    from hifuku.gpu_walk import _device_grid, bin_frame
+    A_inv, M_bary, rhs_off, P3 = trilateration_arrays(triangle)
+    n_off, n_side, _grid_lo, sink = _device_grid(cell, origin, extent)
+    bin_origin, bin_offset = bin_frame(origin, n_off)
+    w = float(triangle.tree_metric.w)
+    chart = {"w": w, "A_inv": A_inv, "M_bary": M_bary, "rhs_off": rhs_off, "P3": P3,
+             "cell": float(cell), "bin_origin": bin_origin, "bin_offset": bin_offset,
+             "n_off": n_off, "n_side": n_side, "sink": sink}
+    return ChartData(tuple(tables), chart)
+
+
+def _chart_constants(chart: ChartData) -> str:
+    """The WGSL constants of the placement, each float64 value split."""
+    lines = []
+    for k, anchor in enumerate(chart.anchors):
+        rf_max = 2.0 * anchor.n_shared - 6.0
+        t = (chart.chart["w"] / rf_max) if (chart.chart and rf_max > 0.0) else 0.0
+        lines += [f"const C{k}: vec2<f32> = {wgsl_ff(anchor.C)};",
+                  f"const T{k}: vec2<f32> = {wgsl_ff(t)};",
+                  f"const S_COUNT{k}: i32 = {2 * anchor.n_shared - 3}i;"]
+    c = chart.chart
+    if c is None:
+        zero = wgsl_ff(0.0)
+        names = (["ONE_MINUS_W", "RHS_OFF0", "RHS_OFF1", "P3_0", "P3_1", "BIN_ORIGIN", "INV_CELL"]
+                 + [f"A_INV{i}" for i in range(4)] + [f"MBARY{i}" for i in range(4)])
+        lines += [f"const {name}: vec2<f32> = {zero};" for name in names]
+        lines += ["const BIN_OFFSET: i32 = 0i;", "const N_GRID: i32 = 1i;",
+                  "const SINK: i32 = 1i;", "const PLACE: bool = false;"]
+    else:
+        lines.append(f"const ONE_MINUS_W: vec2<f32> = {wgsl_ff(1.0 - c['w'])};")
+        lines += [f"const A_INV{i}: vec2<f32> = {wgsl_ff(float(c['A_inv'][i]))};" for i in range(4)]
+        lines += [f"const MBARY{i}: vec2<f32> = {wgsl_ff(float(c['M_bary'][i]))};" for i in range(4)]
+        lines += [f"const RHS_OFF{i}: vec2<f32> = {wgsl_ff(float(c['rhs_off'][i]))};" for i in range(2)]
+        lines += [f"const P3_{i}: vec2<f32> = {wgsl_ff(float(c['P3'][i]))};" for i in range(2)]
+        lines += [f"const BIN_ORIGIN: vec2<f32> = {wgsl_ff(float(c['bin_origin']))};",
+                  f"const INV_CELL: vec2<f32> = {wgsl_ff(1.0 / c['cell'])};",
+                  f"const BIN_OFFSET: i32 = {c['bin_offset']}i;",
+                  f"const N_GRID: i32 = {c['n_side']}i;",
+                  f"const SINK: i32 = {c['sink']}i;",
+                  "const PLACE: bool = true;"]
+    lines.append(f"const Z_FLOOR: f32 = {wgsl_f32(_Z_FLOOR)};")
+    return "\n".join(lines) + "\n"
 
 
 def _tables(chart: ChartData) -> Packed:
@@ -100,8 +176,8 @@ def placement_source(chart: ChartData, packed: Packed, n_leaves: int,
               f"const OUT_STRIDE: u32 = {_OUT_STRIDE}u;\n"
               + "".join(f"const N_REF{k}: i32 = {len(a.keys)}i;\n"
                         for k, a in enumerate(chart.anchors))
-              + wgsl_offsets(packed, "DATA"))
-    return (wgsl_source(arithmetic) + "\n" + library("splits", "split_search") + header
+              + wgsl_offsets(packed, "DATA") + _chart_constants(chart))
+    return (rsqrt_source(arithmetic) + "\n" + library("splits", "split_search") + header
             + (files("hifuku.wgsl") / "placement.wgsl").read_text(encoding="utf-8"))
 
 
@@ -149,7 +225,44 @@ def anchor_parts(states: np.ndarray, chart: ChartData,
         If one walker's state needs more than the storage limit of the device.
     """
     words = _run(states, chart, arithmetic)
-    rows = words.reshape(len(words), 3, 8)
+    rows = np.ascontiguousarray(words[:, :24]).reshape(len(words), 3, 8)
     as_float = rows.view(np.float32)
     return AnchorParts(as_float[:, :, 0:2].copy(), as_float[:, :, 2:4].copy(),
                        rows[:, :, 4].view(np.int32).copy(), rows[:, :, 5].view(np.int32).copy())
+
+
+def _ff64(words: np.ndarray) -> np.ndarray:
+    """The float64 values of float-float pairs stored as two float32 words."""
+    pairs = np.ascontiguousarray(words).view(np.float32).astype(np.float64)
+    return pairs[..., 0] + pairs[..., 1]
+
+
+def walker_placement(states: np.ndarray, chart: ChartData,
+                     arithmetic: Arithmetic | None = None) -> Placement:
+    """Return each walker's place on the chart, computed on the device.
+
+    The squared distances, the barycentric coordinates and z are float-float
+    values; ``z`` is zero where ``-c`` is below 2^-60.  The distance of ``z^2``
+    and of each coordinate from the host's reading is within
+    :func:`hifuku.precision.z_squared_tolerance` and
+    :func:`hifuku.precision.lambda_tolerance` of the kind ``"float-float"``.
+
+    Raises
+    ------
+    ValueError
+        If ``chart`` has no placement constants (it was made without a
+        triangle), or if one walker's state needs more than the storage limit
+        of the device.
+    """
+    if chart.chart is None:
+        raise ValueError("the chart data hold no triangle, so no placement follows; "
+                         "make them with chart_data(..., triangle).")
+    words = _run(states, chart, arithmetic)
+    anchors = np.ascontiguousarray(words[:, :24]).reshape(len(words), 3, 8)
+    s2 = _ff64(anchors[:, :, 6:8])
+    flat = words[:, 30].view(np.int32).astype(np.int64)
+    n_side, n_off = chart.chart["n_side"], chart.chart["n_off"]
+    niche = np.stack([flat // n_side - n_off, flat % n_side - n_off], axis=1)
+    niche[flat == chart.chart["sink"]] = np.iinfo(np.int64).min
+    return Placement(_ff64(words[:, 24:26]), _ff64(words[:, 26:28]), _ff64(words[:, 28:30]),
+                     s2, niche)

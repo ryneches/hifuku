@@ -540,27 +540,24 @@ def _squared_distance_error(reading, kind):
     return error
 
 
-def _residual_squared_error(readings, triangle, errors, reference_errors, kind):
-    """A bound on how far a reading whose squared distances are within
-    ``errors`` of the exact ones puts ``z^2``.  Sections 6 to 8 of the
-    derivation.
+def _position_error(readings, triangle, errors, reference_errors, kind):
+    """The chart position X of a reading and the bounds on its error.
 
-    The closed form is bounded by running error analysis, in float64 for the
-    float32 and float64 kinds and in float-float, with its float64 constants
-    split, for the float-float kind.  The magnitude of each intermediate is
-    taken at the reference squared distances and inflated by how far the
-    reading's inputs can lie from them.
+    ``x_err`` bounds the rounding of the closed form that forms X from the
+    reading's squared distances, and ``d_x`` how far squared distances within
+    ``errors`` of the exact ones move X.  The closed form runs in float64 for
+    the float32 and float64 kinds and in float-float, with its float64
+    constants split, for the float-float kind.  Sections 6 and 7 of the
+    derivation.
     """
     from hifuku.anchor_triangle import trilateration_arrays
 
     v = UNIT_ROUNDOFF["float64"]
-    g3 = _gamma(3, v)
     if kind == "float-float":
         unit, split = UNIT_ROUNDOFF["float-float"], _FF_SPLIT_ERROR
     else:
         unit, split = v, 0.0
     A_inv, _mbary, rhs_off, _p3 = trilateration_arrays(triangle)
-    P1 = triangle.P1
     s = [r["s2"] for r in readings]
     D = list(errors)
     spread = [e + e_ref for e, e_ref in zip(errors, reference_errors)]
@@ -585,6 +582,87 @@ def _residual_squared_error(readings, triangle, errors, reference_errors, kind):
         magnitude = m0 * r_mag[0] + m1 * r_mag[1]
         x_mag.append(magnitude)
         x_err.append(rounded(magnitude, p0_err + p1_err))
+    frobenius = math.sqrt(float(np.dot(A_inv, A_inv)))
+    d_x = frobenius * math.hypot(D[1] + D[0], D[2] + D[0])
+    return {"unit": unit, "split": split, "rounded": rounded, "x_mag": x_mag,
+            "x_err": x_err, "d_x": d_x, "s": s, "spread": spread, "D": D}
+
+
+def _lambda_error(readings, triangle, errors, reference_errors, kind):
+    """A bound on how far a reading puts each barycentric coordinate.
+
+    The coordinates are lambda = M_bary (X - P3), linear in X, so squared
+    distances that move X by d_x move them by at most ||M_bary||_F d_x, and
+    their own rounding follows the running bound of the closed form.
+    Sections 6 and 7 of the derivation.
+    """
+    from hifuku.anchor_triangle import trilateration_arrays
+
+    p = _position_error(readings, triangle, errors, reference_errors, kind)
+    rounded, split = p["rounded"], p["split"]
+    _a_inv, M, _rhs_off, P3 = trilateration_arrays(triangle)
+    dx_mag = [p["x_mag"][row] + abs(P3[row]) for row in range(2)]
+    dx_err = [rounded(dx_mag[row], p["x_err"][row] + split * abs(P3[row])) for row in range(2)]
+    worst = 0.0
+    for row in range(2):
+        m0, m1 = abs(M[2 * row]), abs(M[2 * row + 1])
+        p0 = rounded(m0 * dx_mag[0], m0 * dx_err[0] + split * m0 * (dx_mag[0] + dx_err[0]))
+        p1 = rounded(m1 * dx_mag[1], m1 * dx_err[1] + split * m1 * (dx_mag[1] + dx_err[1]))
+        worst = max(worst, rounded(m0 * dx_mag[0] + m1 * dx_mag[1], p0 + p1))
+    return math.sqrt(float(np.dot(M, M))) * p["d_x"] + worst
+
+
+def lambda_tolerance(tree, triangle, taxon_table, first: str,
+                     second: str) -> tuple[np.ndarray, float]:
+    """Return a float64 reading of ``(lambda1, lambda2)`` for ``tree``, and a bound
+    on how far two readings made at the precisions ``first`` and ``second`` can
+    put either coordinate.
+
+    The readings are those of :func:`z_squared_tolerance`, and the bound is the
+    sum of the two readings' distances from the exact coordinates.
+
+    Raises
+    ------
+    ValueError
+        For the reasons of :func:`z_squared_tolerance`.
+
+    Ref: higham2002accuracy, kuhner1994branch, robinson1981rf.
+    """
+    from hifuku.anchor_triangle import barycentric_from_squared
+    from hifuku.archive import _set_global_leaf_indices
+
+    coarser(first, second)
+    _set_global_leaf_indices(tree, taxon_table)
+    anchors = (triangle.r1, triangle.r2, triangle.r3)
+    for anchor in anchors:
+        _set_global_leaf_indices(anchor, taxon_table)
+    w = float(triangle.tree_metric.w)
+    readings = [_anchor_reading(tree, anchor, w) for anchor in anchors]
+    errors = {kind: [_squared_distance_error(r, kind) for r in readings]
+              for kind in FLOAT_TYPES}
+    lambdas, _z = barycentric_from_squared(*(r["s2"] for r in readings), triangle)
+    bound = sum(_lambda_error(readings, triangle, errors[kind], errors["float64"], kind)
+                for kind in (first, second))
+    return np.asarray(lambdas[:2], dtype=np.float64), bound
+
+
+def _residual_squared_error(readings, triangle, errors, reference_errors, kind):
+    """A bound on how far a reading whose squared distances are within
+    ``errors`` of the exact ones puts ``z^2``.  Sections 6 to 8 of the
+    derivation.
+
+    The closed form is bounded by running error analysis, in float64 for the
+    float32 and float64 kinds and in float-float, with its float64 constants
+    split, for the float-float kind.  The magnitude of each intermediate is
+    taken at the reference squared distances and inflated by how far the
+    reading's inputs can lie from them.
+    """
+    v = UNIT_ROUNDOFF["float64"]
+    g3 = _gamma(3, v)
+    p = _position_error(readings, triangle, errors, reference_errors, kind)
+    unit, split, rounded = p["unit"], p["split"], p["rounded"]
+    x_mag, x_err, s, spread, D = p["x_mag"], p["x_err"], p["s"], p["spread"], p["D"]
+    P1 = triangle.P1
 
     q_mag, q_err = [], []
     for row in range(2):
@@ -598,8 +676,7 @@ def _residual_squared_error(readings, triangle, errors, reference_errors, kind):
     c_mag = sum_mag + s[0] + spread[0]
     c_err = rounded(c_mag, sum_err)
 
-    frobenius = math.sqrt(float(np.dot(A_inv, A_inv)))
-    d_x = frobenius * math.hypot(D[1] + D[0], D[2] + D[0])
+    d_x = p["d_x"]
     x_exact = math.sqrt(q_mag[0] + q_mag[1])
     d_z2 = D[0] + 2.0 * x_exact * d_x + d_x * d_x
     if kind == "float-float":
