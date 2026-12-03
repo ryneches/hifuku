@@ -62,6 +62,8 @@ analysis = [
 wgsl = [
     "wgpu>=0.33",
 ]
+# mpmath gives the tests of the WGSL kernels an exact reference for the
+# float-float results.
 dev = [
     "pytest",
     "pytest-cov",
@@ -70,6 +72,7 @@ dev = [
     "packaging",
     "pandas",
     "polars",
+    "mpmath",
 ]
 docs = [
     "mkdocs>=1.6",
