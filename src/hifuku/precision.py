@@ -327,12 +327,13 @@ def normal_draw_error(u1, z_wgsl, z_cuda) -> np.ndarray:
     r_c = np.sqrt(q)
     d_log = np.where(u1 >= 0.5, 2.0 ** -21, 3.0 * 2.0 ** -23 * np.abs(log_u1))
     d_q = 2.0 * d_log + 2.0 * v * q
-    sqrt_rel = (1 + 2 * 2.0 ** -23) * (1 + 2.5 * 2.0 ** -23) - 1
+    # sqrt as 1 / inverseSqrt: inverseSqrt within 2 ULP, the division within 2.5.
+    sqrt_rel = (1 + 2.5 * 2.0 ** -23) / (1 - 2 * 2.0 ** -23) - 1
     r_w = np.sqrt(q + d_q)
     with np.errstate(divide="ignore", invalid="ignore"):
         lipschitz = np.where(r_c > 0, d_q / r_c, np.inf)
-    d_r = np.minimum(lipschitz, np.sqrt(d_q)) + sqrt_rel * r_w + u * r_c
-    d_c = 2.0 ** -11 + math.pi * (2 * u + u * u) + 2.0 ** -22 + u + 4 * v
+    d_r = np.minimum(lipschitz, np.sqrt(d_q)) + sqrt_rel * r_w + (u + v) * r_c
+    d_c = 2.0 ** -11 + math.pi * (2 * u + u * u) + 2.0 ** -22 + u + (4 * math.pi + 3) * v
     return ((1.0 + d_c) * d_r + r_c * d_c
             + u * (np.abs(np.asarray(z_wgsl, np.float64)) + np.abs(np.asarray(z_cuda, np.float64))))
 

@@ -23,12 +23,13 @@ W the float64 w split into two float32 parts, for w <= 1.
 Result
 ------
 Normal: |z_w - z_c| <= |c_w| D_r + r_c D_c + u (|z_w| + |z_c|) with
-    D_r = min(D_q / r_c, sqrt(D_q)) + s r_w + u r_c,
+    D_r = min(D_q / r_c, sqrt(D_q)) + s r_w + (u + v) r_c,
     D_q = 2 D_L + 2 v (-2 ln u1),
     D_L = 2^-21 for u1 in [1/2, 1), and 3 * 2^-23 |ln u1| below 1/2,
-    D_c = 2^-11 + pi (2u + u^2) + 2^-22 + u + 4v,
-where s = (1 + 2 * 2^-23)(1 + 5/2 * 2^-23) - 1 is the relative error of sqrt as
-1 / inverseSqrt, u = 2^-24 and v = 2^-53.  The bound is a function of u1 alone.
+    D_c = 2^-11 + pi (2u + u^2) + 2^-22 + u + (4 pi + 3) v,
+where s = (1 + 5/2 * 2^-23) / (1 - 2 * 2^-23) - 1 is the relative error of
+sqrt as 1 / inverseSqrt, u = 2^-24 and v = 2^-53.  The bound is a function of
+u1 alone.
 
 Scale factor: the two engines' unrounded values lie within
     e_c = (v + 2v) c + |U| v c  (CUDA: the product, exp within one unit),
@@ -43,13 +44,20 @@ The argument
    u2 - 1/2 is exact in float32 for u2 = j 2^-24.  fl32(TWO_PI v) lies within
    pi (2u + u^2) of 2 pi v for |v| <= 1/2; the clamp at P moves theta by at
    most one unit of pi, 2^-22; cos is 1-Lipschitz.  WGSL's cos adds 2^-11 on
-   [-pi, pi] (w3c2026wgsl, section 15.7.4.1); CUDA's float64 angle and cos add
-   at most 4v, and its rounding to float32 u.  So |c_w - c_c| <= D_c.
+   [-pi, pi] (w3c2026wgsl, section 15.7.4.1).  CUDA forms the angle as
+   fl64(fl64(2 pi) u2): the float64 value of pi is within v pi of pi, and
+   the product rounds once, so the angle is within 2 pi (2v + v^2) of
+   2 pi u2; its cos, within one unit in the last place, adds 2v, and
+   (4 pi + 3) v covers the two; its rounding to float32 adds u.  So
+   |c_w - c_c| <= D_c.
 2. The radius: WGSL's log (section 15.7.4.1) errs by at most D_L; -2 L is
-   exact; CUDA's float64 log, product and square root add at most 2v of q.
-   For a, b >= 0, |sqrt(a) - sqrt(b)| <= |a - b| / sqrt(b) and
-   <= sqrt(|a - b|), checked below.  WGSL's sqrt errs by s relative
-   (inverseSqrt 2 ULP, division 2.5 ULP), CUDA's rounding to float32 by u.
+   exact; CUDA's float64 log, within one unit, adds at most 2v of q, and its
+   square root rounds once, v of r_c.  For a, b >= 0,
+   |sqrt(a) - sqrt(b)| <= |a - b| / sqrt(b) and <= sqrt(|a - b|), checked
+   below.  WGSL's sqrt is 1 / inverseSqrt: inverseSqrt within 2 ULP, a
+   relative e1 <= 2 * 2^-23, makes the reciprocal off by a factor of at most
+   1 / (1 - e1), and the division adds 2.5 ULP, so s = (1 + e2) / (1 - e1) - 1
+   with e2 = 5/2 * 2^-23.  CUDA's rounding of r to float32 adds u r_c.
 3. The product: z_w - z_c = (r_w - r_c) c_w + r_c (c_w - c_c), checked
    below, and each engine rounds its product once, u relative.
 4. The scale factor: exp(U(1 + d)) = exp(U) exp(U d), so a relative error d of
@@ -74,6 +82,25 @@ assert sp.simplify(sp.cos(2 * sp.pi * u2) + sp.cos(2 * sp.pi * (u2 - sp.Rational
 P = sp.Float(3.1415925025939941, 30)            # the largest float32 below pi
 assert P < sp.pi and sp.pi - P < sp.Rational(1, 2**21)
 print("1. cos(2 pi u2) = -cos(2 pi (u2 - 1/2)); P < pi within 2^-21")
+# CUDA's angle: (2 pi (1 + d1)) u2 (1 + d2) with |d1|, |d2| <= v differs from
+# 2 pi u2 by 2 pi u2 ((1 + d1)(1 + d2) - 1), at most 2 pi (2v + v^2) for u2 < 1.
+v_s, d1, d2 = sp.symbols("v d1 d2", real=True)
+angle_error = 2 * sp.pi * u2 * ((1 + d1) * (1 + d2) - 1)
+worst = angle_error.subs({d1: v_s, d2: v_s, u2: 1})
+assert sp.expand(worst - 2 * sp.pi * (2 * v_s + v_s ** 2)) == 0
+v53 = sp.Rational(1, 2**53)
+assert (2 * sp.pi * (2 * v_s + v_s ** 2) + 2 * v_s).subs(v_s, v53) <= ((4 * sp.pi + 3) * v_s).subs(v_s, v53)
+print("   CUDA's angle is within 2 pi (2v + v^2) of 2 pi u2; with the cos, (4 pi + 3) v "
+      "covers both")
+
+# WGSL's sqrt as 1 / inverseSqrt: a relative error d of the reciprocal root
+# (|d| <= e1) and e of the division (|e| <= e2) give the factor
+# (1 + e) / (1 + d), largest at e = e2, d = -e1.
+e1, e2, dd, ee = sp.symbols("e1 e2 dd ee", real=True)
+factor = (1 + ee) / (1 + dd)
+assert sp.diff(factor, ee).subs({dd: 0}) > 0 and sp.simplify(sp.diff(factor, dd) + factor / (1 + dd)) == 0
+s_rel = (1 + e2) / (1 - e1) - 1
+print("   WGSL's sqrt: relative error at most", s_rel)
 
 # 2. The square root, as a Lipschitz bound in two forms.
 a, b = sp.symbols("a b", positive=True)

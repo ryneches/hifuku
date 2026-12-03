@@ -108,6 +108,12 @@ def test_the_first_slide_or_scale_lies_within_its_bound(three_gene_anchors):
     n_nodes = want.state.shape[-1] // 4
     cw, gw = want.state, _canonical(got.state)
     sigma = float(np.float32(params.sigma_slide))
+    # The moves read the topology and never the lengths, so every step's
+    # topology, every move kind and the generator stream stay identical past
+    # the first slide or scale.
+    assert np.array_equal(got.move, want.move)
+    assert np.array_equal(gw[:, :, :3 * n_nodes], cw[:, :, :3 * n_nodes])
+    assert np.array_equal(got.rng_states, want.rng_states)
     for m in range(len(trees)):
         kinds = want.move[m]
         first = int(np.argmax(kinds >= 2)) if np.any(kinds >= 2) else len(kinds)
@@ -148,6 +154,45 @@ def test_a_slide_past_zero_is_reflected_alike(three_gene_anchors):
         step = sigma * normal_draw_error(np.float32(u1), 10.0, 10.0) * (1 + 2 ** -23)
         bound = step + np.spacing(np.abs(lengths_c[m]).astype(np.float32)).astype(np.float64)
         assert np.all(np.abs(np.nan_to_num(lengths_w[m]) - np.nan_to_num(lengths_c[m])) <= bound)
+
+
+def test_each_step_names_the_edges_it_changed(three_gene_anchors):
+    # A fused walk rebuilds the transition matrices of the edges a step names,
+    # as the CUDA walk reads schanged and sn_changed: a scale names every edge
+    # (a count of -1), a slide its one edge, an interchange none, and a
+    # prune-regraft the three it rewrote.  The root has no edge.
+    from hifuku.gpu_walk import flatten_host
+    from hifuku.wgsl.moves import walk_moves
+    from hifuku.wgsl.xoroshiro import initial_states
+    s = three_gene_anchors
+    trees = _walkers(s, 24, seed=10)
+    states = np.stack([canonical_flat(flatten_host(t.parent, t.left_child, t.right_child,
+                                                   t.edge_len, t.n_nodes), t.n_nodes, t.n_leaves)
+                       for t in trees])
+    params = _params(p_move_spr=0.3, p_move_nni=0.3, p_move_slide=0.2, p_move_scale=0.2)
+    got = walk_moves(states, initial_states(24, 12), 16, params)
+    n_nodes = states.shape[1] // 4
+    kinds_seen = set()
+    for m in range(24):
+        previous = states[m, 3 * n_nodes:4 * n_nodes - 1]
+        for k in range(16):
+            kind, named = int(got.move[m, k]), got.changed[m, k]
+            lengths = got.state[m, k, 3 * n_nodes:4 * n_nodes - 1]
+            moved = set(np.flatnonzero(lengths != previous).tolist())
+            kinds_seen.add(kind)
+            if kind == 3:
+                assert got.n_changed[m, k] == -1
+            else:
+                assert got.n_changed[m, k] == 3
+                assert moved <= set(int(v) for v in named if v >= 0), (m, k, kind)
+            if kind == 2:
+                assert named[0] >= 0 and named[1] == -1 and named[2] == -1
+            if kind == 1:
+                assert np.all(named == -1)
+            if kind == 0:
+                assert np.all(named >= 0)
+            previous = lengths
+    assert kinds_seen == {0, 1, 2, 3}
 
 
 def _valid(state, n_leaves):
