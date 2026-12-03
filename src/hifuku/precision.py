@@ -288,6 +288,28 @@ def transition_matrix_error(terms: float, kind: str, n_states: int,
             + (3 * n_states + 3) * 2.0 ** -126)
 
 
+def form_difference(model) -> np.ndarray:
+    """Return a bound on the distance between the exp and expm1 forms, ``(S, S)``.
+
+    For one float64 eigensystem, the exp form
+    ``R_ij sum_l U_il U_jl exp(lambda_l t)`` and the expm1 form
+    ``delta_ij + R_ij sum_l U_il U_jl expm1(lambda_l t)`` differ by
+    ``R_ij (U U^T)_ij - delta_ij`` at every ``t``.  This is zero for an
+    orthonormal ``U``, and the float64 ``U`` of an eigensolver is orthonormal
+    only to its rounding.  The bound is the float64 value of that difference
+    and its rounding error.
+
+    Derived in
+    docs/theory/algebra/joldes2017tight-higham2002accuracy-expm1.py, items 10
+    and 11.  Ref: higham2002accuracy (Lemma 3.1; eq. (3.5)).
+    """
+    R = model.inv_sqrt_pi[:, None] * model.sqrt_pi[None, :]
+    eye = np.eye(model.n_states)
+    omega = R * (model.U @ model.U.T) - eye
+    C = R * (np.abs(model.U) @ np.abs(model.U).T)
+    return np.abs(omega) + _gamma(model.n_states + 3, UNIT_ROUNDOFF["float64"]) * (C + eye)
+
+
 def _anchor_reading(tree, anchor, w):
     """The host's float64 reading of ``tree`` against one anchor, with the counts
     the rounding bound needs."""

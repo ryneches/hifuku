@@ -27,7 +27,12 @@ float32 parts:
 - expm1: relative error at most rho_x (printed at the end, as a formula in
   the free symbols), and an absolute term from devices that flush subnormal
   values, at most A_x = 2 (3N + 6) 2^-126;
-- one entry: within the bound of transition_matrix_error, which item 8 gives.
+- one entry: within the bound of transition_matrix_error, which item 8 gives;
+- the exp form and the expm1 form of a float64 eigensystem differ by
+  Omega_ij = R_ij (U U^T)_ij - delta_ij at every t (item 10), because the
+  float64 U is orthonormal only to rounding.  A comparison of this engine
+  with the CUDA engine, or with the model's p_t, adds |Omega_ij| and the
+  rounding of its float64 value (item 11).
 
 The constants N and L are chosen here from mathematical constants alone;
 eps_m, eps_a and delta_c are free symbols, and the numerical value of the
@@ -37,7 +42,7 @@ Ref: joldes2017tight (the float-float operations and their bounds);
 muller2022formalization (Theorems 2.7 and 2.8, the product bound);
 higham2002accuracy (Lemma 3.1; eq. (3.5), recursive summation).
 Implemented in hifuku.constants.FF_EXPM1_TERMS and FF_EXPM1_FLOOR,
-hifuku.precision.ff_expm1_error and transition_matrix_error, and
+hifuku.precision.ff_expm1_error, transition_matrix_error and form_difference, and
 hifuku/wgsl/ff_expm1.wgsl.
 """
 import sympy as sp
@@ -150,15 +155,77 @@ print("8. float-float entry error <=", entry_ff)
 #    place) and two products; the sum adds S - 1; the two final products by
 #    inv_sqrt_pi and sqrt_pi add two.  So each term carries at most S + 5
 #    factors (1 + delta), and by (3.5) the error is gamma_(S+5)(v) T_exp, with
-#    T_exp = inv_sqrt_pi_i sqrt_pi_j sum_l |U_il U_jl e^(lambda_l t)|.
+#    T_exp = inv_sqrt_pi_i sqrt_pi_j sum_l |U_il U_jl e^(lambda_l t)|.  The
+#    error is relative to the exact exp form of the float64 eigensystem.
 T_exp = sp.symbols("T_exp", positive=True)
 gamma = lambda k: k * v / (1 - k * v)
 entry_64 = gamma(S + 5) * T_exp
 print("9. float64 entry error <=", entry_64)
 
-# 10. The absolute term of expm1: each of at most 3N + 6 operations may flush
+# 10. The two forms for a float64 eigensystem.  With e^x = 1 + expm1(x), the
+#     exp form is R_ij sum_l U_il U_jl + R_ij sum_l U_il U_jl expm1(lambda_l t),
+#     and the expm1 form is delta_ij + R_ij sum_l U_il U_jl expm1(lambda_l t).
+#     They differ by Omega_ij = R_ij (U U^T)_ij - delta_ij, for every t, with
+#     R_ii = 1.  Omega is zero for an orthonormal U; the float64 U of an
+#     eigensolver is orthonormal only to its rounding, so Omega is a property
+#     of the eigensystem, independent of t and of either engine.  Checked here
+#     for S = 3 with symbolic U, pi and lambda.
+n3 = 3
+Us = sp.Matrix(n3, n3, lambda i, j: sp.Symbol(f"U{i}{j}"))
+pis = [sp.Symbol(f"pi{i}", positive=True) for i in range(n3)]
+lams = [sp.Symbol(f"lambda{i}") for i in range(n3)]
+ts = sp.Symbol("t")
+Rs = sp.Matrix(n3, n3, lambda i, j: sp.sqrt(pis[j]) / sp.sqrt(pis[i]))
+for i in range(n3):
+    for j in range(n3):
+        exp_form = Rs[i, j] * sum(Us[i, l] * Us[j, l] * sp.exp(lams[l] * ts) for l in range(n3))
+        expm1_form = (sp.KroneckerDelta(i, j) + Rs[i, j]
+                      * sum(Us[i, l] * Us[j, l] * (sp.exp(lams[l] * ts) - 1) for l in range(n3)))
+        omega = Rs[i, j] * (Us * Us.T)[i, j] - sp.KroneckerDelta(i, j)
+        assert sp.simplify(exp_form - expm1_form - omega) == 0
+print("10. exp form - expm1 form = R_ij (U U^T)_ij - delta_ij, for every t")
+
+# 11. Omega computed in float64.  R_ij (U U^T)_ij - delta_ij is a sum of S
+#     products of three factors (R_ij formed in float64 is one of them) and one
+#     subtraction, so its computed value differs from Omega_ij by at most
+#     gamma_(S+3)(v) (C_ij + delta_ij), with C_ij = R_ij sum_l |U_il U_jl|.
+#     A comparison of the two engines adds |computed Omega_ij| and this bound.
+omega_64 = gamma(S + 3) * (C + 1)
+print("11. rounding of Omega_ij <=", omega_64)
+
+# 12. The absolute term of expm1: each of at most 3N + 6 operations may flush
 #     a subnormal value, an error of at most 2^-126 each, which the contracting
 #     Horner chain and the scaling by 2^k (k <= 0) do not enlarge by more than 2.
 A_x_value = 2 * (3 * N + 6) / sp.Integer(2)**126
-print("10. A_x =", A_x_value, "<= 2^-119:", A_x_value <= sp.Rational(1, 2**119))
+print("12. A_x =", A_x_value, "<= 2^-119:", A_x_value <= sp.Rational(1, 2**119))
 assert A_x_value <= sp.Rational(1, 2**119)
+
+# 13. Site likelihoods under two sets of matrices.  Felsenstein's site
+#     likelihood is a sum over the states of every node of pi_root times one
+#     entry of the matrix of each edge times the tip values: a polynomial in
+#     the entries, homogeneous of degree 2N for a rooted tree of N + 1 leaves
+#     (2N edges), with nonnegative coefficients.  If every entry of the second
+#     set is the first times (1 + delta), |delta| <= r < 1, the two likelihoods
+#     differ by a factor in [(1 - r)^(2N), (1 + r)^(2N)], so their logs differ
+#     by at most 2N log(1 / (1 - r)).  Checked here for three leaves (N = 2)
+#     and two states, with symbolic entries and tip values.
+n_s = 2
+r_s = sp.Symbol("r", positive=True)
+P1 = [sp.Matrix(n_s, n_s, lambda i, j: sp.Symbol(f"p{e}{i}{j}", nonnegative=True))
+      for e in range(4)]
+tips = [sp.Matrix(n_s, 1, lambda i, _: sp.Symbol(f"x{k}{i}", nonnegative=True))
+        for k in range(3)]
+pi_s = sp.Matrix(1, n_s, lambda _, i: sp.Symbol(f"q{i}", nonnegative=True))
+
+
+def site(P):
+    inner = (P[0] * tips[0]).multiply_elementwise(P[1] * tips[1])
+    return (pi_s * (P[2] * inner).multiply_elementwise(P[3] * tips[2]))[0]
+
+
+L1 = site(P1)
+scale = sp.Symbol("s", positive=True)
+assert sp.expand(site([scale * P for P in P1]) - scale**4 * L1) == 0
+assert all(c >= 0 for c in sp.Poly(sp.expand(L1)).coeffs())
+print("13. a three-leaf site likelihood is homogeneous of degree 2N = 4 in the "
+      "entries, with nonnegative coefficients; log shift <= 2N log(1/(1 - r))")

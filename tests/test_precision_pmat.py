@@ -31,6 +31,21 @@ def test_an_entry_bound_scales_with_its_terms():
     assert one < 1e-11
 
 
+def test_the_form_difference_covers_the_nonorthogonality_of_u():
+    # The exp and expm1 forms of the same float64 eigensystem differ by
+    # R_ij (U U^T)_ij - delta_ij; at t = 0 the exp form is exactly that plus I.
+    import numpy as np
+    from hifuku.precision import form_difference
+    from hifuku.substitution import jc69, wag
+    for model in (jc69(), wag()):
+        R = model.inv_sqrt_pi[:, None] * model.sqrt_pi[None, :]
+        at_zero = R * (model.U @ model.U.T)
+        omega = form_difference(model)
+        assert omega.shape == (model.n_states,) * 2
+        assert np.all(np.abs(at_zero - np.eye(model.n_states)) <= omega)
+    assert form_difference(wag()).max() > 1e-14     # WAG's U is the least orthonormal
+
+
 def test_an_entry_bound_refuses_an_unknown_kind():
     from hifuku.precision import transition_matrix_error
     with pytest.raises(ValueError, match="float32"):
