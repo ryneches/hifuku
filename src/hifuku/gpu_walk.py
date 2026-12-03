@@ -51,7 +51,6 @@ from hifuku.chain_tree import (
     _select_graft_marked_device,
     _select_prune_device,
     spr_device_2d,
-    state_dim,
 )
 from hifuku.constants import (
     _N_THREADS as _CUDA_BLOCK_SIZE,
@@ -71,7 +70,16 @@ from hifuku.metric import (
     masked_parts_strided_device,
     restricted_root_children_device,
 )
-from hifuku.tree_io import HifukuTree
+from hifuku.anchor_triangle import trilateration_arrays
+from hifuku.walk_state import (
+    bin_frame,
+    canon_leaf_names,
+    canonical_flat,
+    device_grid,
+    flatten_host,
+    relabel_to,
+    state_dim,
+)
 
 _RESCALE_THRESHOLD_F32 = numba.float32(_RESCALE_THRESHOLD)
 _SITE_L_FLOOR_F64 = numba.float64(_SITE_L_FLOOR)
@@ -80,42 +88,6 @@ _SITE_L_FLOOR_F64 = numba.float64(_SITE_L_FLOOR)
 # @cuda.jit.  Workaround for https://github.com/numba/numba/issues/10753
 
 
-# ---------------------------------------------------------------------------
-# Flattened archive state: four per-node arrays.
-
-def flatten_host(parent, left_child, right_child, edge_len,
-                 n_nodes: int) -> np.ndarray:
-    """Pack one chain's host arrays into the flat float32 state vector."""
-    out = np.empty(state_dim(n_nodes), dtype=np.float32)
-    out[0 * n_nodes:1 * n_nodes] = parent
-    out[1 * n_nodes:2 * n_nodes] = left_child
-    out[2 * n_nodes:3 * n_nodes] = right_child
-    out[3 * n_nodes:4 * n_nodes] = edge_len
-    return out
-
-
-def canonical_flat(state, n_nodes: int, n_leaves: int) -> np.ndarray:
-    """Return a flat state renumbered into canonical form.
-
-    This is the form of :func:`hifuku.tree_io.canonical`, for a tree whose
-    leaves are already in the shared leaf order.  The kernel writes every
-    candidate in this form.  A tree that enters the pool by another route, such
-    as a seed, goes through this function, so every tree in the pool has one
-    numbering.
-    """
-    from hifuku.tree_io import _canonical_permutation
-
-    parent = np.rint(state[0 * n_nodes:1 * n_nodes]).astype(np.int64)
-    lc = np.rint(state[1 * n_nodes:2 * n_nodes]).astype(np.int64)
-    rc = np.rint(state[2 * n_nodes:3 * n_nodes]).astype(np.int64)
-    root = int(np.flatnonzero(parent < 0)[0])
-    new_of = _canonical_permutation(lc, rc, root, n_leaves, n_nodes)
-    out = np.empty_like(state)
-    for block, links in enumerate((parent, lc, rc)):
-        out[block * n_nodes + new_of] = np.where(
-            links >= 0, new_of[np.maximum(links, 0)], -1)
-    out[3 * n_nodes + new_of] = state[3 * n_nodes:4 * n_nodes]
-    return out
 
 
 @cuda.jit(device=True, inline=True)
@@ -269,17 +241,6 @@ def niche_of_device(lam1, lam2, bin_origin, bin_offset, cell, n_grid, sink):
     if i >= 0 and i < n_grid and j >= 0 and j < n_grid:
         return i * n_grid + j
     return sink
-
-
-def bin_frame(origin, n_off):
-    """``(bin_origin, bin_offset)`` for :func:`niche_of_device`.
-
-    A point bins as ``floor((lambda - origin) / cell)``, the key the host
-    gives it, and the allocation then shifts the key by ``n_off``.  The key
-    depends on the point, the origin and the cell, and not on the size of the
-    allocation.
-    """
-    return float(origin), int(n_off)
 
 
 # ---------------------------------------------------------------------------
@@ -938,138 +899,7 @@ def _eval_kernel_for(n_states):
 
 
 # ---------------------------------------------------------------------------
-# Host helpers for the driver.
-
-def _precompute_triangle_arrays(triangle):
-    """Anchor geometry for the device barycentric solve (see
-    ``_barycentric_device``)."""
-    from hifuku.anchor_triangle import trilateration_arrays
-
-    return trilateration_arrays(triangle)
-
-
-def _canon_leaf_names(tree, taxon_table=None):
-    """The shared leaf order for a survey.
-
-    One definition, in :func:`~hifuku.tree_io.reference_leaf_order`, because
-    both engines have to number their trees alike for the host survey to be a
-    reference for the device survey.
-
-    This used to sort the taxa by global index.  The device is served equally
-    well by any fixed order, but a global index is handed out when a taxon is
-    first seen, so that order made one gene's leaf order depend on which other
-    genes shared its framework and on which of them was read first.
-    ``taxon_table`` is accepted and unused, so that a caller that has one need
-    not know this changed.
-    """
-    from hifuku.tree_io import reference_leaf_order
-
-    return reference_leaf_order(tree)
-
-
-def _relabel_to(tree, canon_names, taxon_table):
-    """Return the same tree with leaf position ``i`` bound to ``canon_names[i]``.
-
-    A pure re-indexing of the leaf nodes: the topology, the taxa, the branch
-    lengths, and the label-based tree distance are unchanged.  Every tree in a GPU survey is
-    relabeled to one shared order because ``ChainTrees2D`` carries a single
-    tip-partials array and a single leaf-global-index array, so leaf position must
-    mean the same taxon in every chain.
-    """
-    n_nodes, n_leaves = tree.n_nodes, tree.n_leaves
-    canon_pos = {nm: i for i, nm in enumerate(canon_names)}
-    new_of = np.arange(n_nodes, dtype=np.int64)   # internals and root unchanged
-    for j in range(n_leaves):
-        new_of[j] = canon_pos[tree.names[j]]
-    parent = np.full(n_nodes, -1, dtype=np.int32)
-    lc = np.full(n_nodes, -1, dtype=np.int32)
-    rc = np.full(n_nodes, -1, dtype=np.int32)
-    edge = np.empty(n_nodes, dtype=np.float64)
-    names = [""] * n_nodes
-    for old in range(n_nodes):
-        ni = int(new_of[old])
-        p = int(tree.parent[old])
-        parent[ni] = int(new_of[p]) if p >= 0 else -1
-        cl = int(tree.left_child[old])
-        lc[ni] = int(new_of[cl]) if cl >= 0 else -1
-        cr = int(tree.right_child[old])
-        rc[ni] = int(new_of[cr]) if cr >= 0 else -1
-        edge[ni] = float(tree.edge_len[old])
-        names[ni] = tree.names[old]
-    glidx = np.full(n_nodes, -1, dtype=np.int32)
-    for i in range(n_leaves):
-        glidx[i] = taxon_table.index_of(names[i])
-    out = HifukuTree(
-        parent=parent, left_child=lc, right_child=rc, edge_len=edge,
-        names=names, n_nodes=n_nodes, n_leaves=n_leaves, root=int(new_of[tree.root]),
-    )
-    out.global_leaf_indices = glidx
-    out.node_order = out.compute_node_order()
-    return out
-
-
-def leaf_layout(leaf_names, n_nodes, n_leaves, taxon_table):
-    """``(names, global_indices)`` that every tree of one leaf order shares.
-
-    A walker carries the gene's taxa for the whole survey and every elite it
-    leaves behind is written in the same leaf order, so the node names and the
-    global index of each leaf are the same for all of them.  Reading them once
-    saves the taxon table a lookup per leaf per tree, which over a full archive
-    is millions of them.
-    """
-    names = [leaf_names[i] if i < n_leaves else "" for i in range(n_nodes)]
-    glidx = np.full(n_nodes, -1, dtype=np.int32)
-    for i in range(n_leaves):
-        glidx[i] = taxon_table.index_of(names[i])
-    return names, glidx
-
-
-def _tree_from_state(state, leaf_names, n_nodes, n_leaves, taxon_table,
-                     layout=None):
-    """Rebuild a HifukuTree from a flat state.
-
-    Unpacks the topology and branch-length arrays into a HifukuTree, sets
-    ``node_order`` from ``compute_node_order`` (which reads the topology, so any
-    valid index order works), and fills ``global_leaf_indices`` from the taxon
-    table.
-
-    ``layout`` is what :func:`leaf_layout` returns, for a caller rebuilding many
-    trees of one leaf order.  The names are shared between them, which is safe
-    because a tree does not rename its nodes; the index array is copied, so
-    anything that writes into one tree's cannot reach another's.
-    """
-    parent = np.rint(state[0 * n_nodes:1 * n_nodes]).astype(np.int32)
-    lc = np.rint(state[1 * n_nodes:2 * n_nodes]).astype(np.int32)
-    rc = np.rint(state[2 * n_nodes:3 * n_nodes]).astype(np.int32)
-    edge = state[3 * n_nodes:4 * n_nodes].astype(np.float64)
-    edge[n_nodes - 1] = np.nan
-    if layout is None:
-        layout = leaf_layout(leaf_names, n_nodes, n_leaves, taxon_table)
-    names, glidx = layout
-    tree = HifukuTree(
-        parent=parent, left_child=lc, right_child=rc, edge_len=edge,
-        names=names, n_nodes=n_nodes, n_leaves=n_leaves, root=n_nodes - 1,
-    )
-    tree.node_order = tree.compute_node_order()
-    tree.global_leaf_indices = glidx.copy()
-    tree._keyed_by = taxon_table
-    return tree
-
-
-def _device_grid(cell, origin, extent):
-    """Dense device allocation for the unbounded niche map.
-
-    Returns ``(n_off, n_side, grid_lo, sink)``.  An archive niche ``(i, j)`` maps
-    to the device cell ``(i + n_off, j + n_off)``, a flat index in
-    ``[0, n_side**2)``; ``sink = n_side**2`` receives niches outside the
-    allocation.  The allocation is a memory bound, not a domain: the log-likelihood
-    gate stops the fill inside it.
-    """
-    n_off = int(round(extent / cell))
-    n_side = 2 * n_off
-    grid_lo = origin - n_off * cell
-    return n_off, n_side, grid_lo, n_side * n_side
-
+# Host entry points: evaluate and walk given trees on the device.
 
 def evaluate_gpu(trees, r1, r2, r3, alignment, model, triangle, taxon_table,
                  cell: float = ARCHIVE_CELL, origin: float = 0.0,
@@ -1091,8 +921,8 @@ def evaluate_gpu(trees, r1, r2, r3, alignment, model, triangle, taxon_table,
     # alignment is read in that order, and an anchor need not carry the same
     # taxa.  The anchors keep their own order and enter only as reference
     # tables, which key on global taxon indices.
-    canon = _canon_leaf_names(trees[0], taxon_table)
-    ctrees = [_relabel_to(t, canon, taxon_table) for t in trees]
+    canon = canon_leaf_names(trees[0], taxon_table)
+    ctrees = [relabel_to(t, canon, taxon_table) for t in trees]
 
     ct = init_chain_trees_2d(
         ctrees, anchor_ref1=r1, anchor_ref2=r2, anchor_ref3=r3,
@@ -1103,7 +933,7 @@ def evaluate_gpu(trees, r1, r2, r3, alignment, model, triangle, taxon_table,
     n_internal = ct.n_internal
     n_patterns = ct.n_patterns
     sdim = state_dim(n_nodes)
-    n_off, n_side, _grid_lo, sink = _device_grid(cell, origin, extent)
+    n_off, n_side, _grid_lo, sink = device_grid(cell, origin, extent)
     bin_origin, bin_offset = bin_frame(origin, n_off)
     tm = triangle.tree_metric
     metric_w = np.float64(tm.w)
@@ -1115,7 +945,7 @@ def evaluate_gpu(trees, r1, r2, r3, alignment, model, triangle, taxon_table,
     d_model_sqrt_pi = cuda.to_device(model.sqrt_pi.astype(np.float64))
     d_freqs = cuda.to_device(model.freqs.astype(np.float64))
     d_weights = cuda.to_device(alignment.weights.astype(np.float64))
-    A_inv, Mbary_inv, rhs_off, P3_arr = _precompute_triangle_arrays(triangle)
+    A_inv, Mbary_inv, rhs_off, P3_arr = trilateration_arrays(triangle)
 
     hp = ct.parent.copy_to_host()
     hlc = ct.left_child.copy_to_host()
@@ -1204,8 +1034,8 @@ def walk_gpu(trees, rng_states, K, r1, r2, r3, alignment, model, triangle, taxon
     for t in (r1, r2, r3, *trees):
         _set_global_leaf_indices(t, taxon_table)
     M = len(trees)
-    canon = _canon_leaf_names(trees[0], taxon_table)
-    ctrees = [_relabel_to(t, canon, taxon_table) for t in trees]
+    canon = canon_leaf_names(trees[0], taxon_table)
+    ctrees = [relabel_to(t, canon, taxon_table) for t in trees]
     ct = init_chain_trees_2d(
         ctrees, anchor_ref1=r1, anchor_ref2=r2, anchor_ref3=r3,
         global_seed=0, alignment=alignment, model=model,
@@ -1220,7 +1050,7 @@ def walk_gpu(trees, rng_states, K, r1, r2, r3, alignment, model, triangle, taxon
 
     n_nodes, n_leaves = ct.n_nodes, ct.n_leaves
     sdim = state_dim(n_nodes)
-    n_off, n_side, _grid_lo, sink = _device_grid(cell, origin, extent)
+    n_off, n_side, _grid_lo, sink = device_grid(cell, origin, extent)
     bin_origin, bin_offset = bin_frame(origin, n_off)
     hp = ct.parent.copy_to_host()
     hlc = ct.left_child.copy_to_host()
@@ -1228,7 +1058,7 @@ def walk_gpu(trees, rng_states, K, r1, r2, r3, alignment, model, triangle, taxon
     hedge = ct.edge_len.copy_to_host()
     parents = np.stack([canonical_flat(flatten_host(hp[m], hlc[m], hrc[m], hedge[m], n_nodes),
                                        n_nodes, n_leaves) for m in range(M)])
-    A_inv, Mbary_inv, rhs_off, P3_arr = _precompute_triangle_arrays(triangle)
+    A_inv, Mbary_inv, rhs_off, P3_arr = trilateration_arrays(triangle)
     n_cand = M * K
     out = {"niche": cuda.device_array(n_cand, dtype=np.int32),
            "fit": cuda.device_array(n_cand, dtype=np.float32),

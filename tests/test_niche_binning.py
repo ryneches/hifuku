@@ -71,8 +71,8 @@ def _bin_kernel():
 
 
 def _device_keys(lams, origin, extent):
-    from hifuku.gpu_walk import _device_grid, bin_frame
-    n_off, n_side, _grid_lo, sink = _device_grid(CELL, origin, extent)
+    from hifuku.walk_state import bin_frame, device_grid
+    n_off, n_side, _grid_lo, sink = device_grid(CELL, origin, extent)
     bin_origin, bin_offset = bin_frame(origin, n_off)
     d_lams = cuda.to_device(lams)
     d_out = cuda.device_array(lams.size, dtype=np.int32)
@@ -96,11 +96,11 @@ def test_the_edge_points_move_when_binned_against_the_allocation_edge(origin):
     """The edge points are cases where binning against the allocation's edge
     gives a different key under a different extent, so the test above cannot
     pass by testing nothing."""
-    from hifuku.gpu_walk import _device_grid
+    from hifuku.walk_state import device_grid
     lams = _edge_points(origin)
     keys = []
     for extent in EXTENTS:
-        n_off, _n_side, grid_lo, _sink = _device_grid(CELL, origin, extent)
+        n_off, _n_side, grid_lo, _sink = device_grid(CELL, origin, extent)
         keys.append([int(np.floor((x - grid_lo) / CELL)) - n_off
                      for x in lams])
     assert any(k != keys[0] for k in keys[1:])

@@ -256,10 +256,10 @@ class CudaBackend:
         if not ctx.start_trees:
             raise ValueError("a survey needs at least one start tree to seed")
 
-        from hifuku.gpu_walk import _device_grid
+        from hifuku.walk_state import device_grid
 
         free_bytes, _total = cuda.current_context().get_memory_info()
-        _n_off, n_side, _grid_lo, _sink = _device_grid(
+        _n_off, n_side, _grid_lo, _sink = device_grid(
             params.cell, params.origin, self._extent(ctx, params.origin))
         n_niche = n_side * n_side + 1
         n_leaves = ctx.start_trees[0].n_leaves
@@ -317,12 +317,12 @@ class CudaBackend:
         ``n_restored`` is the number of elites that ``resume`` will place.  The
         pool holds these elites and the niches that the budget can reach.
         """
-        from hifuku.gpu_walk import (
-            _canon_leaf_names,
-            _device_grid,
-            _precompute_triangle_arrays,
-            _relabel_to,
-            _walk_kernel_for,
+        from hifuku.anchor_triangle import trilateration_arrays
+        from hifuku.gpu_walk import _walk_kernel_for
+        from hifuku.walk_state import (
+            canon_leaf_names,
+            device_grid,
+            relabel_to,
             state_dim,
         )
 
@@ -367,7 +367,7 @@ class CudaBackend:
         # this run costs.  A shape that reaches here unfitted was stated by the
         # caller, and a stated shape that does not fit is refused rather than
         # lowered.
-        grid = _device_grid(params.cell, params.origin, self._extent(ctx, params.origin))
+        grid = device_grid(params.cell, params.origin, self._extent(ctx, params.origin))
         n_off, n_side, grid_lo, sink = grid
         free_bytes, _total = cuda.current_context().get_memory_info()
         require_supported_leaf_count(
@@ -391,8 +391,8 @@ class CudaBackend:
         # which ``init_chain_trees_2d`` builds from the anchor restricted to the
         # taxa it shares with the gene.  Those key on global taxon indices, so
         # they need no shared leaf order.
-        canon = _canon_leaf_names(seed_trees[0], ctx.taxon_table)
-        canon_seeds = [_relabel_to(t, canon, ctx.taxon_table) for t in seed_trees]
+        canon = canon_leaf_names(seed_trees[0], ctx.taxon_table)
+        canon_seeds = [relabel_to(t, canon, ctx.taxon_table) for t in seed_trees]
 
         # Every walker is overwritten from the archive at the head of each pass,
         # so these starting trees fix the array shapes rather than the search.
@@ -405,7 +405,7 @@ class CudaBackend:
 
         sdim = state_dim(chains.n_nodes)
 
-        A_inv, Mbary_inv, rhs_off, P3_arr = _precompute_triangle_arrays(triangle)
+        A_inv, Mbary_inv, rhs_off, P3_arr = trilateration_arrays(triangle)
         tm = triangle.tree_metric
         device_arrays = {
             "model_U": cuda.to_device(model.U.astype(np.float64)),
@@ -475,7 +475,7 @@ class CudaBackend:
         seeded: the anchors fix the chart's coordinates and are not candidates
         on it, so neither engine places them.
         """
-        from hifuku.gpu_walk import canonical_flat, flatten_host
+        from hifuku.walk_state import canonical_flat, flatten_host
 
         ctx, params = handle.ctx, handle.params
         n_off, n_side, _grid_lo, sink = handle.grid
@@ -533,7 +533,7 @@ class CudaBackend:
         them would cost one Felsenstein pass per elite, and would silently
         rewrite a snapshot taken under a different model rather than showing it.
         """
-        from hifuku.gpu_walk import _relabel_to, flatten_host
+        from hifuku.walk_state import flatten_host, relabel_to
 
         ctx = handle.ctx
         n_off, n_side, _grid_lo, sink = handle.grid
@@ -555,7 +555,7 @@ class CudaBackend:
             # file holds its trees as newick and parses them on first touch.
             tree = archive.tree_at(key)
             if not in_order:
-                tree = _relabel_to(tree, handle.canon, ctx.taxon_table)
+                tree = relabel_to(tree, handle.canon, ctx.taxon_table)
             niches.append(ci * n_side + cj)
             fits.append(float(elite.logL))
             zs.append(float(elite.z))
@@ -658,7 +658,7 @@ class CudaBackend:
         cand = handle.candidates
         n_off, n_side, _grid_lo, sink = handle.grid
         from hifuku.gpu_archive import EMPTY_FITNESS
-        from hifuku.gpu_walk import bin_frame
+        from hifuku.walk_state import bin_frame
         bin_origin, bin_offset = bin_frame(params.origin, n_off)
 
         # The timer wraps the launches and nothing else.  An event takes its
@@ -831,7 +831,7 @@ class CudaBackend:
 
     def read_trees(self, handle: CudaHandle) -> dict:
         """Rebuild ``{(i, j): HifukuTree}`` from the device archive state."""
-        from hifuku.gpu_walk import _tree_from_state, leaf_layout
+        from hifuku.walk_state import leaf_layout, tree_from_state
 
         n_off, n_side, _grid_lo, _sink = handle.grid
         slots, niches, _fits = self._occupied(handle)
@@ -843,14 +843,14 @@ class CudaBackend:
         rows = _each_state(handle.archive_dev["state"], slots)
         for (_slot, row), flat in zip(rows, niches):
             ci, cj = int(flat) // n_side, int(flat) % n_side
-            out[(ci - n_off, cj - n_off)] = _tree_from_state(
+            out[(ci - n_off, cj - n_off)] = tree_from_state(
                 row, handle.canon, handle.chains.n_nodes,
                 handle.chains.n_leaves, handle.ctx.taxon_table, layout)
         return out
 
     def finalize(self, handle: CudaHandle) -> EliteArchive:
         """Rebuild the host archive from the device fitness and state."""
-        from hifuku.gpu_walk import _tree_from_state, leaf_layout
+        from hifuku.walk_state import leaf_layout, tree_from_state
 
         ctx, params = handle.ctx, handle.params
         n_off, n_side, _grid_lo, _sink = handle.grid
@@ -896,7 +896,7 @@ class CudaBackend:
             # The kernel writes every elite in canonical form, and the archive
             # puts every tree it places into that form.  The second pass
             # changes nothing here, and it keeps one route into the archive.
-            tree = _tree_from_state(row, handle.canon,
+            tree = tree_from_state(row, handle.canon,
                                     handle.chains.n_nodes,
                                     handle.chains.n_leaves, ctx.taxon_table,
                                     layout)

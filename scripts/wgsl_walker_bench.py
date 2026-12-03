@@ -37,7 +37,7 @@ import time
 import numpy as np
 
 from hifuku.alignment import load_alignment
-from hifuku.gpu_walk import _canon_leaf_names, _relabel_to, canonical_flat, flatten_host
+from hifuku.walk_state import canon_leaf_names, canonical_flat, flatten_host, relabel_to
 from hifuku.pruning import _leaf_rows
 from hifuku.substitution import jc69, lg
 from hifuku.synthetic_trees import random_newick
@@ -61,8 +61,8 @@ def case(n_states, walkers, taxa, patterns, folder, seed=0):
              for k in range(walkers + 3)]
     alignment = load_alignment(str(fasta), table)
     model = make()
-    canon = _canon_leaf_names(trees[0], table)
-    walking = [_relabel_to(t, canon, table) for t in trees[:walkers]]
+    canon = canon_leaf_names(trees[0], table)
+    walking = [relabel_to(t, canon, table) for t in trees[:walkers]]
     states = np.stack([canonical_flat(flatten_host(t.parent, t.left_child, t.right_child,
                                                    t.edge_len, t.n_nodes),
                                       t.n_nodes, t.n_leaves) for t in walking])

@@ -4,7 +4,7 @@ import pytest
 
 from hifuku.archive import _set_global_leaf_indices
 from hifuku.constants import UNIT_ROUNDOFF
-from hifuku.gpu_walk import _canon_leaf_names, _relabel_to, canonical_flat, flatten_host
+from hifuku.walk_state import canon_leaf_names, canonical_flat, flatten_host, relabel_to
 from hifuku.precision import _gamma
 from hifuku.synthetic_trees import ordered_random_newick
 from hifuku.taxa import TaxonTable
@@ -51,8 +51,8 @@ def _case(n_taxa, n_walkers, subset, seed=0, zero_length=False):
         a.edge_len[v] = 0.0
     for t in trees + anchors:
         _set_global_leaf_indices(t, table)
-    canon = _canon_leaf_names(trees[0], table)
-    ctrees = [_relabel_to(t, canon, table) for t in trees]
+    canon = canon_leaf_names(trees[0], table)
+    ctrees = [relabel_to(t, canon, table) for t in trees]
     for t in ctrees:
         _set_global_leaf_indices(t, table)
         # Every engine reads the walker's float32 lengths, as the flat state
@@ -175,15 +175,15 @@ def _chart_walkers(three_gene_anchors, n_random=8, seed=11):
     trees = [s["r1"], s["r2"], s["r3"]]
     for anchor, factor in ((s["r1"], 0.9), (s["r2"], 1.2), (s["r3"], 1.05)):
         # A relabeling onto its own leaf order is a copy of the tree.
-        copy = _relabel_to(anchor, list(anchor.names[:anchor.n_leaves]), s["tt"])
+        copy = relabel_to(anchor, list(anchor.names[:anchor.n_leaves]), s["tt"])
         copy.edge_len[:] = copy.edge_len * factor
         trees.append(copy)
     trees += [read_tree(ordered_random_newick(labels, rng), s["tt"], from_string=True)
               for _ in range(n_random)]
     for t in trees:
         _set_global_leaf_indices(t, s["tt"])
-    canon = _canon_leaf_names(trees[0], s["tt"])
-    ctrees = [_relabel_to(t, canon, s["tt"]) for t in trees]
+    canon = canon_leaf_names(trees[0], s["tt"])
+    ctrees = [relabel_to(t, canon, s["tt"]) for t in trees]
     for t in ctrees:
         _set_global_leaf_indices(t, s["tt"])
         t.edge_len[:] = t.edge_len.astype(np.float32).astype(np.float64)
@@ -337,8 +337,8 @@ def test_an_anchor_reads_itself_as_identical():
     # A walker that is an anchor shares every split with it, and B equals A.
     from hifuku.wgsl.placement import anchor_parts, chart_data
     states, ctrees, anchors, table = _case(40, 3, "all", seed=9)
-    canon = _canon_leaf_names(ctrees[0], table)
-    same = _relabel_to(anchors[1], canon, table)
+    canon = canon_leaf_names(ctrees[0], table)
+    same = relabel_to(anchors[1], canon, table)
     _set_global_leaf_indices(same, table)
     row = canonical_flat(flatten_host(same.parent, same.left_child, same.right_child,
                                       same.edge_len, same.n_nodes), same.n_nodes, same.n_leaves)

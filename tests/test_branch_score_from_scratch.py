@@ -65,18 +65,18 @@ class TestTheFlatStateCarriesTheTreeAlone:
         An archive keeps one of these rows per niche, so its size is what a
         survey can afford to hold in device memory.
         """
-        from hifuku.gpu_walk import state_dim
+        from hifuku.walk_state import state_dim
         for n_nodes in (7, 97, 1023):
             assert state_dim(n_nodes) == 4 * n_nodes
 
     def test_a_tree_survives_the_round_trip(self, trees):
         """Flatten and read back: the same topology and the same lengths."""
-        from hifuku.gpu_walk import _tree_from_state, flatten_host
+        from hifuku.walk_state import flatten_host, tree_from_state
         tt, t = trees
         tree = t["A"]
         flat = flatten_host(tree.parent, tree.left_child, tree.right_child,
                             tree.edge_len, tree.n_nodes)
-        back = _tree_from_state(np.asarray(flat, dtype=np.float32),
+        back = tree_from_state(np.asarray(flat, dtype=np.float32),
                                tree.leaf_labels, tree.n_nodes, tree.n_leaves,
                                tt)
         assert list(back.parent) == list(tree.parent)

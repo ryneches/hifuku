@@ -2,7 +2,7 @@
 import numpy as np
 import pytest
 
-from hifuku.gpu_walk import canonical_flat, flatten_host
+from hifuku.walk_state import canonical_flat, flatten_host
 from hifuku.synthetic_trees import random_newick
 from hifuku.taxa import TaxonTable
 from hifuku.tree_io import read_tree

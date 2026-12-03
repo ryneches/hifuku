@@ -4,7 +4,7 @@ import math
 import numpy as np
 import pytest
 
-from hifuku.gpu_walk import canonical_flat
+from hifuku.walk_state import canonical_flat
 from hifuku.params import ArchiveParams
 from hifuku.synthetic_trees import ordered_random_newick
 from hifuku.tree_io import read_tree
@@ -168,7 +168,7 @@ def test_each_step_names_the_edges_it_changed(three_gene_anchors):
     # as the CUDA walk reads schanged and sn_changed: a scale names every edge
     # (a count of -1), a slide its one edge, an interchange none, and a
     # prune-regraft the three it rewrote.  The root has no edge.
-    from hifuku.gpu_walk import flatten_host
+    from hifuku.walk_state import flatten_host
     from hifuku.wgsl.moves import walk_moves
     from hifuku.wgsl.xoroshiro import initial_states
     s = three_gene_anchors
@@ -205,7 +205,7 @@ def test_each_step_names_the_edges_it_changed(three_gene_anchors):
 def test_a_malformed_state_is_refused(three_gene_anchors):
     # The kernel's search follows child links from the root at node
     # n_nodes - 1; a state whose links disagree could send it round a cycle.
-    from hifuku.gpu_walk import flatten_host
+    from hifuku.walk_state import flatten_host
     from hifuku.wgsl.moves import walk_moves
     from hifuku.wgsl.xoroshiro import initial_states
     s = three_gene_anchors
@@ -261,7 +261,7 @@ def test_small_trees_stay_valid_and_are_never_refused(n_taxa):
     # The selection offers only prunes that leave two leaves behind and only
     # graft edges the surgery accepts, so even the smallest trees always move;
     # a refused step would leave the tree as it was and name no edge.
-    from hifuku.gpu_walk import flatten_host
+    from hifuku.walk_state import flatten_host
     from hifuku.synthetic_trees import random_newick
     from hifuku.taxa import TaxonTable
     from hifuku.wgsl.moves import walk_moves
@@ -286,7 +286,7 @@ def test_small_trees_stay_valid_and_are_never_refused(n_taxa):
 
 def test_walkers_beyond_one_dispatch(three_gene_anchors, monkeypatch):
     import hifuku.wgsl.moves as moves
-    from hifuku.gpu_walk import flatten_host
+    from hifuku.walk_state import flatten_host
     from hifuku.wgsl.xoroshiro import initial_states
     s = three_gene_anchors
     trees = _walkers(s, 70, seed=5)

@@ -44,11 +44,11 @@ class TestTheLeafOrderComesFromTheDataAndNotTheLoad:
         Not the order the taxon table happened to register them in, which is
         whichever alignment was read first.
         """
-        from hifuku.gpu_walk import _canon_leaf_names
+        from hifuku.walk_state import canon_leaf_names
 
         for gene in ("gA", "gB", "gC"):
             tree = framework.alignment(gene).nj_tree
-            canon = _canon_leaf_names(tree, framework.taxon_table)
+            canon = canon_leaf_names(tree, framework.taxon_table)
             assert canon == list(tree.names[:tree.n_leaves])
 
     def test_the_order_does_not_depend_on_which_gene_was_read_first(
@@ -60,7 +60,7 @@ class TestTheLeafOrderComesFromTheDataAndNotTheLoad:
         The leaf order of a gene must not follow that.
         """
         from dataclasses import replace
-        from hifuku.gpu_walk import _canon_leaf_names
+        from hifuku.walk_state import canon_leaf_names
 
         forward = Framework.build(synthetic_spec)
         backward = Framework.build(replace(
@@ -68,8 +68,8 @@ class TestTheLeafOrderComesFromTheDataAndNotTheLoad:
             alignments=dict(reversed(list(synthetic_spec.alignments.items())))))
         for gene in ("gA", "gB", "gC"):
             a, b = forward, backward
-            assert _canon_leaf_names(a.alignment(gene).nj_tree, a.taxon_table) \
-                == _canon_leaf_names(b.alignment(gene).nj_tree, b.taxon_table)
+            assert canon_leaf_names(a.alignment(gene).nj_tree, a.taxon_table) \
+                == canon_leaf_names(b.alignment(gene).nj_tree, b.taxon_table)
 
 
 class TestTheFrameworkDigestSeesTheOrder:

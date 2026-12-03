@@ -78,7 +78,8 @@ def test_a_pool_slot_costs_no_more_than_the_memory_fit_counts():
     to a slot without counting it would let a survey ask for more device memory
     than it has.
     """
-    from hifuku.chain_tree import archive_slot_bytes, state_dim
+    from hifuku.chain_tree import archive_slot_bytes
+    from hifuku.walk_state import state_dim
 
     n_leaves, capacity = 40, 8
     gpu = new_device_archive(4, capacity, state_dim(2 * n_leaves - 1))
