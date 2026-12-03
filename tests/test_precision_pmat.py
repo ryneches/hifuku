@@ -12,6 +12,23 @@ def test_the_expm1_bound_is_far_below_float32_rounding():
     assert relative < 1e-11 and absolute <= 2.0 ** -119
 
 
+def test_the_expm1_bound_scales_the_reduction_error_by_2_to_the_k():
+    # The reduction error grows as |k| ln 2 but reaches the result scaled by
+    # 2^k, so it is largest at |k| of 1 or 2, near 1e-13, not at |k| = 50.
+    from hifuku.precision import ff_expm1_error
+    relative, _ = ff_expm1_error()
+    assert relative < 2e-13
+
+
+def test_the_float64_bound_covers_the_rounding_of_lambda_t():
+    # exp(fl(lambda t)) errs by |lambda t| e^(lambda t) v relative to the
+    # term's coefficient, at most v / e, even where the term itself is tiny.
+    from hifuku.constants import UNIT_ROUNDOFF
+    from hifuku.precision import transition_matrix_error
+    assert (transition_matrix_error(0.0, "float64", 20, coefficients=1.0)
+            >= UNIT_ROUNDOFF["float64"] / math.e)
+
+
 def test_the_taylor_degree_and_floor_meet_their_conditions():
     # The truncation and the saturation, checked here in float64 at the edges
     # of their domains: the derivation proves them, this guards the constants.

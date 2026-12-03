@@ -67,28 +67,32 @@ print("2. L =", L, " e^L =", sp.N(sp.exp(L), 4))
 # 3. The reduction.  k is round(q) with q = fl(fl(x_hi) * fl(1 / ln 2)) in
 #    float32: three roundings, so q = (x / ln 2)(1 + theta), |theta| <= gamma_3(u),
 #    and |x / ln 2 - k| <= 1/2 + (|L| / ln 2) gamma_3(u).  Hence
-#    |x - k ln 2| <= r_max = ln 2 / 2 + |L| gamma_3(u), and |k| <= kmax, with
-#    kmax = 50 (|L| / ln 2 = 50.49, and the rounding cannot reach 50.5).
+#    |x - k ln 2| <= r_max = ln 2 / 2 + |L| gamma_3(u), and -kmax <= k <= 1,
+#    with kmax = 50 (|L| / ln 2 = 50.49, and the rounding cannot reach 50.5)
+#    and k <= 1 because x <= 1/2 gives x / ln 2 (1 + gamma_3(u)) < 3/2.
 #    The computed r differs from x - k ln 2 by at most
-#    delta_r = K (delta_c + eps_m + delta_c eps_m) (1 + eps_a) + eps_a r_max,
-#    with K = kmax ln 2.  For k = 0, r = x exactly.
+#    delta_r(k) = |k| ln 2 (delta_c + eps_m + delta_c eps_m) (1 + eps_a) + eps_a r_max.
+#    For k = 0, r = x exactly.
 u = sp.Rational(1, 2**24)
 gamma3 = 3 * u / (1 - 3 * u)
 kmax = int(sp.floor(sp.Abs(L) / ln2 + sp.Rational(1, 2)))
 assert kmax == 50
 assert sp.Abs(L) / ln2 * (1 + gamma3) < kmax + sp.Rational(1, 2)
-K = kmax * ln2
+assert sp.Rational(1, 2) / ln2 * (1 + gamma3) < sp.Rational(3, 2)
 r_max = ln2 / 2 + sp.Abs(L) * gamma3
-delta_r = K * (delta_c + eps_m + delta_c * eps_m) * (1 + eps_a) + eps_a * r_max
-print("3. kmax =", kmax, " r_max = ln 2 / 2 +", sp.N(sp.Abs(L) * gamma3, 3),
-      " delta_r =", delta_r)
+kk = sp.Symbol("k", integer=True)
+delta_r = (sp.Abs(kk) * ln2 * (delta_c + eps_m + delta_c * eps_m) * (1 + eps_a)
+           + eps_a * r_max)
+print("3. -", kmax, "<= k <= 1, r_max = ln 2 / 2 +", sp.N(sp.Abs(L) * gamma3, 3),
+      " delta_r(k) =", delta_r)
 
 # 4. The Taylor degree.  With the Lagrange remainder,
 #    |expm1(r) - r P_N(r)| <= |r|^(N+1) e^|r| / (N+1)!, and |expm1(r)| >= |r| e^-|r|,
 #    so the relative truncation error is at most |r|^N e^(2|r|) / (N+1)!,
 #    increasing in |r|.  N is the smallest degree with this below 2^-48 at
-#    |r| = R, the bound of r_max plus delta_r (delta_r < 10^-11 for the
-#    float32 values of eps_m, eps_a and delta_c).
+#    |r| = R = r_max + 10^-11.  This R holds when delta_r(kmax) <= 10^-11, a
+#    condition on eps_m, eps_a and delta_c that
+#    hifuku.precision.ff_expm1_error checks for their float32 values.
 # Evaluated to 60 significant digits, far beyond what any comparison below
 # needs, so that each inequality is checked as a number.
 R_num = sp.N(r_max + sp.Rational(1, 10**11), 60)
@@ -118,19 +122,35 @@ print("5. |t| <= 1/4; Horner relative error rho_p =", rho_p)
 rho_e = rho_p + eps_m + tau
 print("6. relative error of e = expm1(r):", rho_e)
 
-# 7. The reconstruction.  For k = 0 the result is e, with relative rho_e.  For
-#    k <= -1, |result| = 1 - 2^k (1 + e) >= 1 - e^R / 2 =: m, and 2^k |e| <= (e^R - 1) / 2.
-#    The errors of e (relative) and of r (absolute, times e^R through the
-#    derivative of expm1) reach the result scaled by 2^k, and the final ff_add
-#    adds eps_a relative to the result.
+# 7. The reconstruction, result = 2^k e + (2^k - 1), with 2^k e and 2^k - 1
+#    exact.  The errors of e (relative) and of r (absolute, times e^r through
+#    the derivative of expm1) reach the result scaled by 2^k, and the final
+#    ff_add adds eps_a relative to the result.
+#    k = 0: the result is e, with relative rho_e.
+#    k <= -1: |result| = 1 - 2^k e^r >= 1 - e^R / 2 =: m, 2^k |e| <= (e^R - 1) / 2,
+#    and 2^k delta_r(k) <= delta_r(1) / 2, because 2^k |k| <= 1/2 and
+#    2^k <= 1/2 for every k <= -1.  The reduction error grows with |k| but
+#    the scale 2^k shrinks it faster, so the worst k is -1 or -2.
+#    k = 1: |r| <= R from item 3 and x <= 1/2, so r = x - ln 2 lies in
+#    [-R, 1/2 - ln 2], below zero.  Then
+#    result = 2 e^r - 1 >= 2 e^(-R) - 1 =: m1, |e| <= 1 - e^(-R), and the
+#    derivative e^r is at most 1.
+for k_value in range(-kmax, 0):
+    assert 2**sp.Integer(k_value) * abs(k_value) <= sp.Rational(1, 2)
+assert sp.Rational(1, 2) - ln2 < 0
 m = 1 - sp.exp(R_num) / 2
 e_max = (sp.exp(R_num) - 1) / 2
 assert m >= sp.Rational(29, 100)
-rho_k = (e_max * rho_e + sp.exp(R_num) / 2 * delta_r) / m + eps_a
+delta_r1 = delta_r.subs(kk, 1)
+rho_neg = (e_max * rho_e + sp.exp(R_num) / 2 * delta_r1) / m + eps_a
+m1 = 2 * sp.exp(-R_num) - 1
+assert m1 >= sp.Rational(41, 100)
+rho_pos = (2 * (1 - sp.exp(-R_num)) * rho_e + 2 * delta_r1) / m1 + eps_a
 saturation = sp.exp(L) / (1 - sp.exp(L))
-rho_x = sp.Max(rho_e, rho_k, saturation)
-print("7. relative error of the result: max of k = 0:", rho_e)
-print("   k != 0:", rho_k)
+rho_x = sp.Max(rho_e, rho_neg, rho_pos, saturation)
+print("7. relative error of the result: k = 0:", rho_e)
+print("   k <= -1:", rho_neg)
+print("   k = 1:", rho_pos)
 print("   x <= L:", sp.N(saturation, 4))
 
 # 8. One entry.  P_ij = delta_ij + R_ij sum_l U_il U_jl E_l, with float-float
@@ -155,11 +175,21 @@ print("8. float-float entry error <=", entry_ff)
 #    place) and two products; the sum adds S - 1; the two final products by
 #    inv_sqrt_pi and sqrt_pi add two.  So each term carries at most S + 5
 #    factors (1 + delta), and by (3.5) the error is gamma_(S+5)(v) T_exp, with
-#    T_exp = inv_sqrt_pi_i sqrt_pi_j sum_l |U_il U_jl e^(lambda_l t)|.  The
-#    error is relative to the exact exp form of the float64 eigensystem.
+#    T_exp = inv_sqrt_pi_i sqrt_pi_j sum_l |U_il U_jl e^(lambda_l t)|.
+#    The argument x = lambda_l t is itself rounded, to x (1 + delta) with
+#    |delta| <= v, which changes e^x by a factor e^(x delta), within
+#    |x| v e^(|x| v) <= |x| v (1 + 2v) of 1 for |x| v <= 1/2.  That adds at most
+#    |x| e^x v (1 + 2v) |U_il U_jl| R_ij to the term, carried by the same S + 5
+#    factors, and |x| e^x <= 1/e for x <= 0.  So, with C as in item 8, the
+#    error is at most gamma_(S+5)(v) T_exp + C v (1 + 2v)(1 + gamma_(S+5)(v)) / e,
+#    relative to the exact exp form of the float64 eigensystem.  The positive
+#    rounding residue of a zero eigenvalue, near v, makes x and its share
+#    negligible.
+xs = sp.Symbol("x", nonpositive=True)
+assert sp.maximum(-xs * sp.exp(xs), xs, sp.Interval(-sp.oo, 0)) == sp.exp(-1)
 T_exp = sp.symbols("T_exp", positive=True)
 gamma = lambda k: k * v / (1 - k * v)
-entry_64 = gamma(S + 5) * T_exp
+entry_64 = gamma(S + 5) * T_exp + C * v * (1 + 2 * v) * (1 + gamma(S + 5)) / sp.E
 print("9. float64 entry error <=", entry_64)
 
 # 10. The two forms for a float64 eigensystem.  With e^x = 1 + expm1(x), the
@@ -196,6 +226,8 @@ print("11. rounding of Omega_ij <=", omega_64)
 # 12. The absolute term of expm1: each of at most 3N + 6 operations may flush
 #     a subnormal value, an error of at most 2^-126 each, which the contracting
 #     Horner chain and the scaling by 2^k (k <= 0) do not enlarge by more than 2.
+#     For k = 1, |r| >= ln 2 - 1/2 and the result lies in [m1, 1], so no value
+#     of the chain or the result is near the subnormal range.
 A_x_value = 2 * (3 * N + 6) / sp.Integer(2)**126
 print("12. A_x =", A_x_value, "<= 2^-119:", A_x_value <= sp.Rational(1, 2**119))
 assert A_x_value <= sp.Rational(1, 2**119)

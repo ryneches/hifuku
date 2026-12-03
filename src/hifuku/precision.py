@@ -225,6 +225,9 @@ def weighted_product_log_error(weights, magnitudes, workgroup: int) -> float:
 # The error of a float64 value split into two float32 parts, relative to the
 # real value it stands for: 2^-48 from the split and 2^-53 from float64.
 _FF_SPLIT_ERROR = 2.0 ** -48 + 2.0 ** -53
+# The margin beyond r_max for which the derivation chooses the Taylor degree
+# of the float-float expm1; the reduction error must stay within it.
+_REDUCTION_MARGIN = 1e-11
 
 
 def ff_expm1_error() -> tuple:
@@ -245,15 +248,26 @@ def ff_expm1_error() -> tuple:
     k_max = math.floor(abs(FF_EXPM1_FLOOR) / ln2 + 0.5)
     # k is rounded from a float32 product, so |r| can pass ln 2 / 2 a little.
     r_max = ln2 / 2.0 + abs(FF_EXPM1_FLOOR) * _gamma(3, UNIT_ROUNDOFF["float32"])
-    delta_r = k_max * ln2 * (dc + em + dc * em) * (1.0 + ea) + ea * r_max
-    r_bound = r_max + 1e-11
+
+    def delta_r(k):
+        return abs(k) * ln2 * (dc + em + dc * em) * (1.0 + ea) + ea * r_max
+
+    # The derivation fixes the Taylor degree for |r| up to r_max + margin.
+    if delta_r(k_max) > _REDUCTION_MARGIN:
+        raise AssertionError("the reduction error exceeds the margin the Taylor "
+                             "degree was derived for")
+    r_bound = r_max + _REDUCTION_MARGIN
     rho_e = dc / 2.0 + 1.5 * ea + 2.0 * em + 2.0 ** -48
+    # k <= -1: the scale 2^k shrinks the reduction error faster than |k| grows it.
     lower = 1.0 - math.exp(r_bound) / 2.0
     e_max = (math.exp(r_bound) - 1.0) / 2.0
-    rho_k = (e_max * rho_e + math.exp(r_bound) / 2.0 * delta_r) / lower + ea
+    rho_neg = (e_max * rho_e + math.exp(r_bound) / 2.0 * delta_r(1)) / lower + ea
+    # k = 1: r lies in [-r_bound, 1/2 - ln 2] and the result is 2 e^r - 1.
+    lower_1 = 2.0 * math.exp(-r_bound) - 1.0
+    rho_pos = (2.0 * (1.0 - math.exp(-r_bound)) * rho_e + 2.0 * delta_r(1)) / lower_1 + ea
     saturation = math.exp(FF_EXPM1_FLOOR) / (1.0 - math.exp(FF_EXPM1_FLOOR))
     absolute = 2.0 * (3 * FF_EXPM1_TERMS + 6) * 2.0 ** -126
-    return max(rho_e, rho_k, saturation), absolute
+    return max(rho_e, rho_neg, rho_pos, saturation), absolute
 
 
 def transition_matrix_error(terms: float, kind: str, n_states: int,
@@ -264,7 +278,8 @@ def transition_matrix_error(terms: float, kind: str, n_states: int,
     ``terms = R_ij sum_l |U_il U_jl expm1(lambda_l t)|`` and
     ``coefficients = R_ij sum_l |U_il U_jl|``, where
     ``R_ij = sqrt(pi_j / pi_i)``.  It is ``"float64"`` for the CUDA engine's
-    exp form, with ``terms = R_ij sum_l |U_il U_jl exp(lambda_l t)|``.  The
+    exp form, with ``terms = R_ij sum_l |U_il U_jl exp(lambda_l t)|`` and the
+    same ``coefficients``, which carry the rounding of ``lambda_l t``.  The
     exact value is the one for the float64 eigensystem.
 
     Derived in
@@ -277,7 +292,10 @@ def transition_matrix_error(terms: float, kind: str, n_states: int,
         If ``kind`` is neither ``"float-float"`` nor ``"float64"``.
     """
     if kind == "float64":
-        return _gamma(n_states + 5, UNIT_ROUNDOFF["float64"]) * terms
+        v = UNIT_ROUNDOFF["float64"]
+        g = _gamma(n_states + 5, v)
+        # The rounding of lambda t, at most |x| e^x v <= v / e for each term.
+        return g * terms + coefficients * v * (1.0 + 2.0 * v) * (1.0 + g) / math.e
     if kind != "float-float":
         raise ValueError(f"{kind!r} is not a kind this bound covers; it covers "
                          f"'float-float' and 'float64', and not float32.")

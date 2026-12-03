@@ -50,10 +50,14 @@ def _lengths(count, seed=0):
 def wgsl_time(model, lengths, repeats):
     from hifuku.wgsl.device import clear_pipeline_cache, profiling
     from hifuku.wgsl.pmat import transition_matrices_ff
+    from hifuku.wgsl.likelihood import choose_arithmetic
+    # The first choice in a process runs probe kernels; run them before timing.
+    choose_arithmetic()
     clear_pipeline_cache()
     with profiling() as records:
         for _ in range(repeats + 1):
             transition_matrices_ff(model, lengths)
+    records = [r for r in records if r.name == "transition matrices"]
     # A count above workgroup_limit() takes several dispatches, each a record.
     per_call = len(records) // (repeats + 1)
     calls = [records[k:k + per_call] for k in range(0, len(records), per_call)]

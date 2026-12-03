@@ -60,6 +60,17 @@ def test_expm1_on_a_grid(arithmetic):
     _check(arithmetic, values)
 
 
+def test_the_bound_detects_a_taylor_degree_two_below(monkeypatch):
+    # The truncation error of degree N - 2 is far above the bound, so the grid
+    # test fails if the polynomial is two terms short.
+    import hifuku.wgsl.library as library
+    from hifuku.constants import FF_EXPM1_TERMS
+    monkeypatch.setattr(library, "FF_EXPM1_TERMS", FF_EXPM1_TERMS - 2)
+    magnitudes = np.logspace(-3, math.log10(70), 2000)
+    with pytest.raises(AssertionError):
+        _check(ARITHMETICS[-1], np.concatenate([-magnitudes, magnitudes[magnitudes <= 0.5]]))
+
+
 @pytest.mark.parametrize("arithmetic", ARITHMETICS, ids=str)
 def test_expm1_at_reduction_boundaries_and_saturation(arithmetic):
     skip_unfused(arithmetic)
