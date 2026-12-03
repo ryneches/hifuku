@@ -363,8 +363,10 @@ def fitness_log_error(magnitude: float) -> float:
     joldes2017tight; muller2022formalization.
     """
     exponent_term = magnitude + math.log(2.0)
+    # E ln 2 is formed from E_hi, a multiple of 2^12, and E_lo < 2^12.
     return (2.0 ** -21 + 2.0 ** -23
-            + (FF_MUL_RELATIVE_ERROR + _FF_SPLIT_ERROR) * exponent_term
+            + (FF_MUL_RELATIVE_ERROR + _FF_SPLIT_ERROR) * (exponent_term + 2.0 ** 13 * math.log(2.0))
+            + FF_ADD_RELATIVE_ERROR * exponent_term
             + FF_ADD_RELATIVE_ERROR * (exponent_term + 1.0))
 
 

@@ -178,14 +178,62 @@ def test_a_site_of_likelihood_zero_takes_the_floor(tmp_path):
     assert result.log_likelihood[0] == pytest.approx(want, abs=1e-6)
 
 
-def test_a_total_exponent_past_the_transfer_limit_raises(tmp_path, monkeypatch):
-    # E ln 2 needs E exact as a float32; a larger total exponent is refused.
-    import hifuku.wgsl.walker as walker
-    trees, aln, model, table = _case(tmp_path, "jc69", 32, 400, 2, seed=9)
-    _ctrees, states, rows = _walkers(trees, aln, model, table)
-    monkeypatch.setattr(walker, "WGSL_EXPONENT_TRANSFER_LIMIT", 64)
-    with pytest.raises(ValueError, match="walker 0"):
-        walker.walker_fitness(states, rows, aln, model)
+FITNESS_KERNEL = """
+@group(0) @binding(0) var<storage, read> inputs: array<vec2<u32>>;
+@group(0) @binding(1) var<storage, read_write> out: array<vec2<u32>>;
+@compute @workgroup_size(64)
+fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
+    ff_prelude();
+    if (gid.x < arrayLength(&inputs)) {
+        let h = bitcast<f32>(inputs[gid.x].x);
+        let e = bitcast<i32>(inputs[gid.x].y);
+        out[gid.x] = vec2<u32>(bitcast<u32>(fitness_of(h, e)), select(0u, 1u, past_limit(e)));
+    }
+}
+"""
+
+
+def _run_fitness(h, e):
+    from hifuku.wgsl.device import run_kernel
+    from hifuku.wgsl.likelihood import choose_arithmetic
+    from hifuku.wgsl.walker import fitness_source
+    arithmetic = choose_arithmetic()
+    inputs = np.stack([np.asarray(h, np.float32).view(np.uint32),
+                       np.asarray(e, np.int32).view(np.uint32)], axis=1)
+    raw = run_kernel(fitness_source(arithmetic) + FITNESS_KERNEL, [inputs], 8 * len(inputs),
+                     -(-len(inputs) // 64), arithmetic)
+    out = np.frombuffer(raw, dtype=np.uint32).reshape(-1, 2)
+    return out[:, 0].view(np.float32), out[:, 1].astype(bool)
+
+
+def test_the_fitness_holds_its_bound_for_every_exponent_below_the_limit():
+    # E ln 2 is formed from two parts of E that float32 holds exactly, so an
+    # exponent past 2^24 keeps the bound of fitness_log_error.
+    import mpmath
+    from hifuku.constants import WGSL_PRODUCT_EXPONENT_LIMIT
+    from hifuku.precision import fitness_log_error
+    mpmath.mp.prec = 200
+    rng = np.random.default_rng(3)
+    limit = WGSL_PRODUCT_EXPONENT_LIMIT
+    exponents = np.array([0, 1, -1, 4095, -4096, 2**24 + 1, -(2**24 + 3), 2**25 + 7,
+                          -(2**29 + 12345), limit, -limit] + list(rng.integers(-limit, limit, 200)),
+                         dtype=np.int64)
+    h = rng.uniform(0.5, 1.0, len(exponents)).astype(np.float32)
+    fitness, _ = _run_fitness(h, exponents)
+    for hk, ek, fk in zip(h, exponents, fitness):
+        exact = mpmath.log(mpmath.mpf(float(hk))) + int(ek) * mpmath.log(2)
+        bound = (fitness_log_error(abs(int(ek)) * math.log(2.0))
+                 + float(np.spacing(np.float32(abs(float(exact))))) / 2)
+        assert abs(mpmath.mpf(float(fk)) - exact) <= bound, (float(hk), int(ek), float(fk))
+
+
+def test_the_exponent_flag_covers_the_most_negative_integer():
+    # abs() of the most negative i32 is itself in WGSL, so the flag compares
+    # with both signs of the limit.
+    from hifuku.constants import WGSL_PRODUCT_EXPONENT_LIMIT as limit
+    e = [-2**31, -limit - 1, -limit, 0, limit, limit + 1, 2**31 - 1]
+    _, flags = _run_fitness(np.full(len(e), 0.75), e)
+    assert flags.tolist() == [True, True, False, False, False, True, True]
 
 
 def test_an_exponent_past_the_limit_raises(tmp_path, monkeypatch):

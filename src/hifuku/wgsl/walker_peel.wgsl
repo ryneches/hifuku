@@ -1,9 +1,9 @@
 // The log-likelihood fitness of each walker, one workgroup per walker.
-// hifuku.wgsl.walker puts a float-float library and these constants before
-// this source: N_STATES, N_LEAVES, N_NODES, N_INNER, N_PATTERNS, WORKGROUP
-// (u32), AMINO (bool), FF_LOW_PART_MIN (f32), EXPONENT_LIMIT and
-// EXPONENT_TRANSFER_LIMIT (i32), FLOOR (a float-float mantissa in [1/2, 1)),
-// FLOOR_EXPONENT (i32) and LN2 (float-float).
+// hifuku.wgsl.walker puts before this source a float-float library,
+// fitness.wgsl with its constants, and these constants: N_STATES, N_LEAVES,
+// N_NODES, N_INNER, N_PATTERNS, WORKGROUP (u32), AMINO (bool),
+// FF_LOW_PART_MIN (f32), FLOOR (a float-float mantissa in [1/2, 1)) and
+// FLOOR_EXPONENT (i32).
 //
 // Invocation lid takes patterns lid, lid + WORKGROUP, ...  For each it peels
 // the walker's post-order as pruning.wgsl does: float32 partials, scaled by a
@@ -87,7 +87,7 @@ fn keep(m: vec2<f32>, exponent: i32, flag: u32) -> Part {
         low = 0.0;
     }
     let e = exponent + parts.exp;
-    return Part(parts.fract, low, e, flag | select(0u, 1u, abs(e) > EXPONENT_LIMIT));
+    return Part(parts.fract, low, e, flag | select(0u, 1u, past_limit(e)));
 }
 
 fn times(a: Part, b: Part) -> Part {
@@ -174,9 +174,7 @@ fn main(@builtin(local_invocation_index) lid: u32,
     }
     if (lid == 0u) {
         let e = group_exponent[0];
-        // E ln 2 needs E exact as an f32.
-        let flag = group_flag[0] | select(0u, 1u, abs(e) >= EXPONENT_TRANSFER_LIMIT);
-        let fitness = ff_add(vec2<f32>(log(group_hi[0]), 0.0), ff_mul_f(LN2, f32(e)));
-        out[w] = WalkerOut(group_hi[0], group_lo[0], e, flag, fitness.x, 0u, 0u, 0u);
+        out[w] = WalkerOut(group_hi[0], group_lo[0], e, group_flag[0],
+                           fitness_of(group_hi[0], e), 0u, 0u, 0u);
     }
 }

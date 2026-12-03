@@ -13,8 +13,9 @@ workgroup multiplies the W running products by a tree reduction.  Invocation
 
     fitness = fl32( log(h) + E ln 2 ),
 
-with log(h) from WGSL's float32 log, E ln 2 as ff_mul_f of a float-float
-ln 2 by the float32 value of E, and one ff_add.
+with log(h) from WGSL's float32 log, and E ln 2 in float-float from the two
+parts E_hi = 4096 floor(E / 4096) and E_lo = E - E_hi, each an exact float32
+value: two ff_mul_f of a float-float ln 2, and two ff_add.
 
 CUDA: each of T threads adds, in float64, w_p (log(site_L) + log_scale) over
 its patterns p = t, t + T, ...; the block adds the T sums by a tree reduction
@@ -30,7 +31,8 @@ WGSL product carries relative error at most delta = (1 + eps')^K - 1 with
 and its log is off by at most -log(1 - delta).  The fitness adds, before its
 rounding, at most
 
-    2^-21 + 2^-23 + (eps_m + delta_c) |E| ln 2 + eps_a (|E| ln 2 + 1),
+    2^-21 + 2^-23 + (eps_m + delta_c)(|E| + 2^13) ln 2
+    + eps_a |E| ln 2 + eps_a (|E| ln 2 + 1),
 
 and the CUDA total adds gamma_(ceil(n/T) + log2(T) + 1)(v) sum_p w_p |l_p|.
 The distance between the two float32 fitness values is the sum of these, the
@@ -54,10 +56,14 @@ The argument
    section 15.7.4.1, log on [0.5, 2.0]).  The low part l satisfies
    |l| <= ulp(h)/2 = 2^-25, so |log(h + l) - log(h)| <= |l| / (h - |l|),
    below 2^-23.
-3. E ln 2.  E is an integer with |E| < 2^24, so float32 holds it exactly.
-   ff_mul_f of the float-float ln 2 (within delta_c of ln 2) by E has
-   relative error at most eps_m + delta_c to first order.  ff_add adds eps_a
-   relative to the exact sum, whose magnitude is at most |E| ln 2 + 1.
+3. E ln 2.  The kernel flags |E| > 2^30, so |E| <= 2^30.  E_hi =
+   4096 floor(E / 4096) is 2^12 times an integer of magnitude at most
+   2^18 + 1, and 0 <= E_lo < 2^12, so float32 holds both exactly.  Each
+   ff_mul_f of the float-float ln 2 (within delta_c of ln 2) has relative
+   error at most eps_m + delta_c to first order, on |E_hi| ln 2 <=
+   (|E| + 2^12) ln 2 and on E_lo ln 2 < 2^12 ln 2.  The ff_add of the two
+   products adds eps_a relative to |E| ln 2, and the ff_add of log(h) adds
+   eps_a relative to the exact sum, whose magnitude is at most |E| ln 2 + 1.
 4. The CUDA total.  Each term w_p (log + scale) is a product (one rounding),
    added to a chain of at most ceil(n/T) terms and then through log2(T)
    levels of the tree.  The per-pattern log and scale sum are inside
@@ -120,9 +126,18 @@ print("2. log of the high part: 2^-21 (w3c2025wgsl) + low part <=", worst, "<= 2
 
 # 3. E ln 2 and the sum.
 eps_m, eps_a, delta_c, E_abs = sp.symbols("eps_m eps_a delta_c E_abs", positive=True)
-assert sp.Integer(2)**24 - 1 < sp.Integer(2)**24       # |E| < 2^24 is a float32 integer
+# The split, at the ends of the range and around multiples of 4096.  A float32
+# holds every integer of magnitude at most 2^24, and 2^12 times such an integer.
+for E in [0, 1, -1, 4095, 4096, -4096, -4097, 2**24 + 1, -(2**24 + 1),
+          2**30, -2**30, 2**30 - 1, -(2**30 - 1)]:
+    E_hi = 4096 * sp.floor(sp.Rational(E, 4096))
+    E_lo = E - E_hi
+    assert 0 <= E_lo < 2**12
+    assert abs(E_hi) <= abs(E) + 2**12
+    assert abs(E_hi) / 2**12 <= 2**18 + 1 < 2**24
 fitness_log = (sp.Rational(1, 2**21) + sp.Rational(1, 2**23)
-               + (eps_m + delta_c) * E_abs * sp.log(2) + eps_a * (E_abs * sp.log(2) + 1))
+               + (eps_m + delta_c) * (E_abs + 2**13) * sp.log(2)
+               + eps_a * E_abs * sp.log(2) + eps_a * (E_abs * sp.log(2) + 1))
 print("3. fitness before rounding, error <=", fitness_log)
 
 # 4. The CUDA total.

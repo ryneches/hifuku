@@ -16,7 +16,6 @@ import numpy as np
 
 from hifuku.constants import (
     FF_LOW_PART_MIN,
-    WGSL_EXPONENT_TRANSFER_LIMIT,
     WGSL_PRODUCT_EXPONENT_LIMIT,
     WGSL_WORKGROUP_SIZE,
     _SITE_L_FLOOR,
@@ -98,6 +97,18 @@ def walker_orders(states: np.ndarray, n_leaves: int) -> np.ndarray:
     return np.concatenate(pieces).reshape(M, n_leaves - 1, 3)
 
 
+def fitness_source(arithmetic: Arithmetic) -> str:
+    """Return the float-float library and ``fitness.wgsl`` with its constants.
+
+    ``fitness.wgsl`` holds ``past_limit``, the exponent check of the product,
+    and ``fitness_of``, which forms ``fl32(log(h) + e ln 2)``.
+    """
+    header = (f"const EXPONENT_LIMIT: i32 = {WGSL_PRODUCT_EXPONENT_LIMIT}i;\n"
+              f"const LN2: vec2<f32> = {wgsl_ff(math.log(2.0))};\n")
+    return (wgsl_source(arithmetic) + "\n" + header
+            + (files("hifuku.wgsl") / "fitness.wgsl").read_text(encoding="utf-8"))
+
+
 def peel_source(n_leaves: int, n_nodes: int, n_patterns: int, n_states: int,
                 arithmetic: Arithmetic) -> str:
     """Return the WGSL source of the peel kernel for one tree and alignment size."""
@@ -110,12 +121,9 @@ def peel_source(n_leaves: int, n_nodes: int, n_patterns: int, n_states: int,
               f"const WORKGROUP: u32 = {WGSL_WORKGROUP_SIZE}u;\n"
               f"const AMINO: bool = {'true' if n_states == 20 else 'false'};\n"
               f"const FF_LOW_PART_MIN: f32 = {wgsl_f32(FF_LOW_PART_MIN)};\n"
-              f"const EXPONENT_LIMIT: i32 = {WGSL_PRODUCT_EXPONENT_LIMIT}i;\n"
-              f"const EXPONENT_TRANSFER_LIMIT: i32 = {WGSL_EXPONENT_TRANSFER_LIMIT}i;\n"
               f"const FLOOR: vec2<f32> = {wgsl_ff(floor_mantissa)};\n"
-              f"const FLOOR_EXPONENT: i32 = {floor_exponent}i;\n"
-              f"const LN2: vec2<f32> = {wgsl_ff(math.log(2.0))};\n")
-    return (wgsl_source(arithmetic) + "\n" + header
+              f"const FLOOR_EXPONENT: i32 = {floor_exponent}i;\n")
+    return (fitness_source(arithmetic) + header
             + (files("hifuku.wgsl") / "walker_peel.wgsl").read_text(encoding="utf-8"))
 
 
@@ -181,9 +189,8 @@ def walker_fitness(states: np.ndarray, leaf_rows: np.ndarray, alignment, model,
     if flagged.size:
         raise ValueError(
             f"walker {int(flagged[0])}: an exponent of its likelihood product passed "
-            f"{WGSL_PRODUCT_EXPONENT_LIMIT}, or its total exponent passed "
-            f"{WGSL_EXPONENT_TRANSFER_LIMIT}, beyond which the kernel's integers "
-            f"and the fitness are not exact.")
+            f"{WGSL_PRODUCT_EXPONENT_LIMIT} in magnitude, beyond which the kernel's "
+            f"integer sums can overflow.")
     return WalkerResult(out["fitness"].copy(),
                         np.stack([out["hi"], out["lo"]], axis=1),
                         out["exponent"].copy())
