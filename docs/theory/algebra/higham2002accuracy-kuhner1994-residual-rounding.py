@@ -1,9 +1,12 @@
-"""Bound how far the device and the host residual z^2 of one tree can differ.
+"""Bound how far the readings of z^2 of one tree by Hifuku's engines can differ.
 
-Both engines read one tree, with the same float32 branch lengths, against the same
-three anchors, through the same formulas.  They differ in precision.
+Every engine reads one tree, with the same float32 branch lengths, against the
+same three anchors, through the same formulas.  They differ in precision, which
+each records as a kind: float32 (the CUDA device), float-float (the WGSL
+device) and float64 (the host).  Each reading is bounded against the exact
+value, so any two readings differ by at most the sum of their bounds.
 
-The device, for each anchor:
+The CUDA device (kind float32), for each anchor:
   - adds each run of merged edges in float32 (a run of r nonnegative lengths),
     and joins the two root-child runs of one split in float64;
   - reads the anchor's split lengths rounded from float64 to float32;
@@ -11,15 +14,27 @@ The device, for each anchor:
     product of two float32 values is exact;
   - forms cos = B / sqrt(A C), s^2 = (1 - w)(1 - min(1, cos)) + w t, clamped at 0.
 
-The host does the same in float64, adds the run lengths in float64, uses the
-anchor's float64 split lengths, and forms A, B and C with Python's compensated
-sum.  The topology term t, the weight w and 1 - w are the same float64 operations
-on the same exact inputs, so they are bitwise equal on both engines.
+The WGSL device (kind float-float) adds each run in float32 as the CUDA device
+does, and joins the two root-child runs in float-float, which is exact for two
+float32 values.  It reads the anchor's split lengths rounded to float32, forms
+A and B in float-float, and takes C as the host's float64 value split into two
+float32 parts.  It forms cos = B rsqrt(A) rsqrt(C) with the float-float
+reciprocal square root, and s^2 = W (1 - min(1, cos)) + T rf in float-float,
+with W = fl64(1 - w) and T = fl64(w / rf_max) split into two float32 parts and
+rf an exact integer.
 
-Both engines then map the three squared distances to z^2 with one float64 closed
-form, with the first anchor at the origin:
+The host does the same as the CUDA device in float64, adds the run lengths in
+float64, uses the anchor's float64 split lengths, and forms A, B and C with
+Python's compensated sum.
+
+The CUDA device and the host then map the three squared distances to z^2 with
+one float64 closed form, with the first anchor at the origin, and the WGSL
+device with the same closed form in float-float, its float64 constants split:
 
     X = M (o - (s2^2 - s1^2, s3^2 - s1^2)),   c = |X|^2 - s1^2,   z^2 = max(0, -c).
+
+The WGSL device returns z = (-c) rsqrt(-c) as a float-float value, or 0 when
+-c < 2^-60, and the host squares the float64 value of z.
 
 This script confirms, with SymPy, each step of the bound in hifuku/precision.py:
 
@@ -30,22 +45,33 @@ This script confirms, with SymPy, each step of the bound in hifuku/precision.py:
 3.  The computed cosine is the exact cosine times a factor F that increases with
     the rounding of B and decreases with the rounding of A, C and the three
     float64 operations.  Its extremes lie at the corners of the intervals, and
-    to first order the device factor is 1 + 2 r u.
+    to first order the device factor is 1 + 2 r u.  The float-float cosine
+    B rsqrt(A) rsqrt(C) is the exact cosine times a factor monotone in each of
+    its factors, also 1 + 2 r u to first order.
 4.  The clamps min(1, .) and max(0, .) do not increase a difference.
 5.  The difference of the two squared distances expands into terms that the
-    rounding intervals bound.
+    rounding intervals bound, for the float-float engine with its split
+    constants as for the others.
 6.  The exact identity z^2(s + D) - z^2(s) = D1 - 2 X . DX - |DX|^2 with
     DX = -M (D2 - D1, D3 - D1), and |M v| <= ||M||_F |v|.
-7.  The per-operation identities of the running error bound for the closed form.
-8.  A stored z gives z^2 back within gamma_3 in float64.
-9.  The assembled bound vanishes when both unit roundoffs do.
+7.  The per-operation identities of the running error bound for the closed form,
+    with the split constants of the float-float closed form.
+8.  A stored z gives z^2 back within gamma_3 in float64, and a float-float z
+    within (1 + rho)^2 (1 + u_f)^2 (1 + v), or 2^-60 when it is returned as 0.
+9.  The assembled bound vanishes when the unit roundoffs do.
 
-u and v are free symbols for the unit roundoffs of float32 and float64.  The run
-length r and the term counts are free symbols.  No measured number enters.
+u and v are free symbols for the unit roundoffs of float32 and float64; u_f is
+the float-float unit roundoff, the larger of the relative bounds of ff_add and
+ff_mul, which satisfy the standard model (2.4) with it; rho is the relative
+bound of the float-float reciprocal square root; and delta_s bounds the
+relative error of a float64 value split into two float32 parts.  The run length
+r and the term counts are free symbols.  No measured number enters.
 
 Ref: higham2002accuracy (Theorem 2.2; model (2.4) and (2.5); Lemma 3.1;
 Lemma 3.3; exact products, section 3.1; (3.5); (4.3), (4.4), (4.10); running
 error analysis, section 3.3).
+Ref: joldes2017tight and muller2022formalization (the float-float bounds);
+w3c2026wgsl (section 15.7.4.1).
 Ref: kuhner1994branch (branch score), robinson1981rf (Robinson-Foulds count).
 Implements hifuku/precision.py.
 """
@@ -141,6 +167,32 @@ first_order = sp.series(F_hi_dev.subs(v, 0) - 1, u, 0, 2).removeO()
 check_zero("device cosine factor to first order is 1 + 2 r u",
            sp.simplify(first_order - 2 * r * u))
 
+# The float-float form: cos = B rsqrt(A) rsqrt(C), with each reciprocal square
+# root within a relative rho and each of the two products within u_f.
+u_f, rho, delta_s = sp.symbols("u_f rho delta_s", positive=True)
+g1, g2, h1, h2 = sp.symbols("g1 g2 h1 h2", positive=True)   # 1 + delta of rsqrt, rsqrt, *, *
+cos_ff = (B * b) * (g1 / sp.sqrt(A * a)) * (g2 / sp.sqrt(C * c)) * h1 * h2
+F_ff = b * g1 * g2 * h1 * h2 / sp.sqrt(a * c)
+check_zero("float-float cosine = exact cosine * F_ff", cos_ff - cos_exact * F_ff)
+for name, sym, power in (("b", b, 1), ("a", a, sp.Rational(-1, 2)),
+                         ("c", c, sp.Rational(-1, 2)), ("g1", g1, 1), ("g2", g2, 1),
+                         ("h1", h1, 1), ("h2", h2, 1)):
+    check_zero(f"dF_ff/d{name} = ({power}) F_ff / {name}",
+               sp.diff(F_ff, sym) - power * F_ff / sym)
+# Float-float intervals.  The runs are float32 sums, as on the CUDA device; the
+# join of the two root-child runs is exact.  A is a float-float sum of n_A
+# products and B of n_B products of float32 values, each operation within u_f,
+# so gamma_(n_A)(u_f) and gamma_(n_B)(u_f) by Lemma 3.1.  C is the host's float64
+# value, gamma_(n_C - 1)(v) as on the CUDA device, split into float-float.
+a_lo_ff = (1 - g_run32) ** 2 * (1 - gamma(n_a, u_f))
+b_hi_ff = (1 + g_run32) * (1 + u) * (1 + gamma(n_b, u_f))
+c_lo_ff = (1 - u) ** 2 * (1 - gamma(n_c - 1, v)) * (1 - delta_s)
+F_hi_ff = b_hi_ff * (1 + rho) ** 2 * (1 + u_f) ** 2 / sp.sqrt(a_lo_ff * c_lo_ff)
+first_order_ff = sp.series(F_hi_ff.subs({v: 0, u_f: 0, rho: 0, delta_s: 0}) - 1,
+                           u, 0, 2).removeO()
+check_zero("float-float cosine factor to first order is 1 + 2 r u",
+           sp.simplify(first_order_ff - 2 * r * u))
+
 # ---------------------------------------------------------------------------
 print("4. The clamps do not increase a difference")
 pp, qq = sp.symbols("pp qq", positive=True)
@@ -183,6 +235,20 @@ check_zero("s_engine - s_exact = (1-w)(L - (1-c)) + (1-w) L theta3 + w t theta3'
            s_engine - s_exact
            - ((1 - wv) * (Lc - (1 - ce)) + (1 - wv) * Lc * theta3
               + wv * tv * theta3p))
+# The float-float engine: W = fl64(1 - w) split (dw, ds1), its product with L
+# (d5) and the sum (d6) in float-float; T = fl64(w / rf_max) split (dt1, ds2)
+# times the exact integer rf (d5p) in float-float.  Each term then carries
+# theta_f <= (1 + v)(1 + delta_s)(1 + u_f)^2 - 1, the same identity with these
+# factors.
+ds1, ds2, d5p, rf_, rf_max_ = sp.symbols("ds1 ds2 d5p rf rf_max", real=True)
+s_ff = ((1 - wv) * (1 + dw) * (1 + ds1) * Lc * (1 + d5)
+        + wv / rf_max_ * (1 + dt1) * (1 + ds2) * rf_ * (1 + d5p)) * (1 + d6)
+theta_f = (1 + dw) * (1 + ds1) * (1 + d5) * (1 + d6) - 1
+theta_fp = (1 + dt1) * (1 + ds2) * (1 + d5p) * (1 + d6) - 1
+check_zero("s_ff - s_exact has the same form, with t = rf / rf_max",
+           (s_ff - s_exact.subs(tv, rf_ / rf_max_))
+           - ((1 - wv) * (Lc - (1 - ce)) + (1 - wv) * Lc * theta_f
+              + wv * rf_ / rf_max_ * theta_fp))
 
 # ---------------------------------------------------------------------------
 print("6. The perturbation identity for z^2, and the Frobenius bound")
@@ -235,6 +301,16 @@ mag, e_in = sp.symbols("magnitude e_in", positive=True)
 err_solved = (v * mag + e_in) / (1 - v)
 check_zero("err = (v mag + e_in)/(1 - v) solves err = v (mag + err) + e_in",
            err_solved - (v * (mag + err_solved) + e_in))
+# The float-float closed form uses the same identities with u_f for v.  Its
+# constants are float64 values split into float-float, so a constant k enters
+# as k (1 + delta_k), |delta_k| <= delta_s, which adds delta_s |k x| to a
+# product and delta_s |k| to a difference with k.
+dk = sp.symbols("dk", real=True)
+check_zero("product by a split constant: rounding + mk ea + mk dk (xa + ea)",
+           (mk * (1 + dk) * (xa + ea) + fr) - mk * xa
+           - (fr + mk * ea + mk * dk * (xa + ea)))
+check_zero("difference with a split constant: rounding + mk dk - ea",
+           ((mk * (1 + dk) - (xa + ea)) + fr) - (mk - xa) - (fr + mk * dk - ea))
 
 # ---------------------------------------------------------------------------
 print("8. A stored z gives z^2 back within gamma_3(v)")
@@ -242,6 +318,16 @@ zeta, d7, d8 = sp.symbols("zeta d7 d8", positive=True)
 z_stored = sp.sqrt(zeta) * d7                           # fl(sqrt(zeta)), d7 = 1 + delta
 check_zero("fl(z z) = zeta (1 + delta7)^2 (1 + delta8), three factors",
            (z_stored * z_stored) * d8 - zeta * d7**2 * d8)
+# The WGSL device: z = zeta rsqrt(zeta) (1 + delta), with the reciprocal square
+# root within rho and the product within u_f, for zeta >= 2^-60.  Its two
+# float32 parts add exactly in float64 (the low part is at most half a unit of
+# the high part), and the host's square rounds once.  So z^2 carries
+# (1 + rho)^2 (1 + u_f)^2 (1 + v), and below 2^-60 the device returns 0, off by
+# at most 2^-60 in z^2.
+g_r, h_m = sp.symbols("g_r h_m", positive=True)
+z_ff = zeta / sp.sqrt(zeta) * g_r * h_m
+check_zero("fl(z_ff z_ff) = zeta g_r^2 h_m^2 (1 + delta8)",
+           (z_ff * z_ff) * d8 - zeta * g_r**2 * h_m**2 * d8)
 
 # ---------------------------------------------------------------------------
 print("9. The assembled bound vanishes when u and v do")
@@ -276,5 +362,17 @@ d_c = d_s2 + 2 * (X_norm + v * K_host) * d_X + d_X**2
 running = v * (K_dev + K_host)
 bound = (d_c + running) + gamma(3, v) * (z2_host + d_c + running)
 check_zero("bound at u = v = 0", bound.subs({u: 0, v: 0}))
+# The float-float cosine factor and the stored z vanish in the same limit.
+a_hi_ff = (1 + g_run32) ** 2 * (1 + gamma(n_a, u_f))
+b_lo_ff = (1 - g_run32) * (1 - u) * (1 - gamma(n_b, u_f))
+c_hi_ff = (1 + u) ** 2 * (1 + gamma(n_c - 1, v)) * (1 + delta_s)
+F_lo_ff = b_lo_ff * (1 - rho) ** 2 * (1 - u_f) ** 2 / sp.sqrt(a_hi_ff * c_hi_ff)
+zero = {u: 0, v: 0, u_f: 0, rho: 0, delta_s: 0}
+check_zero("float-float cosine factor at zero unit roundoffs, high side",
+           F_hi_ff.subs(zero) - 1)
+check_zero("float-float cosine factor at zero unit roundoffs, low side",
+           F_lo_ff.subs(zero) - 1)
+check_zero("float-float stored z at zero unit roundoffs",
+           ((1 + rho) ** 2 * (1 + u_f) ** 2 * (1 + v) - 1).subs(zero))
 
 print("\nThe residual rounding bound is verified.")

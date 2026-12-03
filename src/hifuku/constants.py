@@ -29,7 +29,8 @@ _UNIT_FLOAT32_SCALE: float = 2.0 ** -24
 
 # ---- Rounding error ----
 # The float types that a recorded precision can name, coarsest first.
-FLOAT_TYPES: tuple = ("float32", "float64")
+# "float-float" is a value held as two float32 parts (the WGSL engine).
+FLOAT_TYPES: tuple = ("float32", "float-float", "float64")
 # The unit roundoff of each float type: half its machine epsilon, and the largest
 # relative error of rounding a real number in range to the nearest float.  It
 # shares a magnitude with _UNIT_FLOAT32_SCALE, which is a draw scale and moves
@@ -96,6 +97,10 @@ FF_ADD_RELATIVE_ERROR: float = (
 # docs/theory/algebra/joldes2017tight-ff-chain-bounds.py.
 FF_MUL_RELATIVE_ERROR: float = (
     11 * UNIT_ROUNDOFF["float32"] ** 2 / (2 * (1 + UNIT_ROUNDOFF["float32"]) ** 2))
+# The unit roundoff of float-float arithmetic: the larger of the bounds of its
+# sum and product, so that each satisfies the standard model with it.
+# Derived in docs/theory/algebra/higham2002accuracy-kuhner1994-residual-rounding.py.
+UNIT_ROUNDOFF["float-float"] = max(FF_ADD_RELATIVE_ERROR, FF_MUL_RELATIVE_ERROR)
 # The smallest low part that the WGSL product kernel keeps.  The kernel holds
 # each float-float value as a high part in [1/2, 1) and a low part, times a
 # power of two, and sets a low part below this to zero.  Every TwoSum operand
