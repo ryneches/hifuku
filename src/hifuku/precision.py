@@ -608,7 +608,12 @@ def _lambda_error(readings, triangle, errors, reference_errors, kind):
         m0, m1 = abs(M[2 * row]), abs(M[2 * row + 1])
         p0 = rounded(m0 * dx_mag[0], m0 * dx_err[0] + split * m0 * (dx_mag[0] + dx_err[0]))
         p1 = rounded(m1 * dx_mag[1], m1 * dx_err[1] + split * m1 * (dx_mag[1] + dx_err[1]))
-        worst = max(worst, rounded(m0 * dx_mag[0] + m1 * dx_mag[1], p0 + p1))
+        magnitude = m0 * dx_mag[0] + m1 * dx_mag[1]
+        error = rounded(magnitude, p0 + p1)
+        if kind == "float-float":
+            # The host forms the float64 value of the two parts: one rounding.
+            error += UNIT_ROUNDOFF["float64"] * (magnitude + error)
+        worst = max(worst, error)
     return math.sqrt(float(np.dot(M, M))) * p["d_x"] + worst
 
 
@@ -682,6 +687,6 @@ def _residual_squared_error(readings, triangle, errors, reference_errors, kind):
     if kind == "float-float":
         # z = (-c) rsqrt(-c) in float-float, squared on the host in float64, or
         # 0 below 2^-60.  Section 8 of the derivation.
-        storage = (1 + ff_rsqrt_error()) ** 2 * (1 + unit) ** 2 * (1 + v) - 1
+        storage = (1 + ff_rsqrt_error()) ** 2 * (1 + unit) ** 2 * (1 + v) ** 3 - 1
         return c_err + d_z2 + storage * (c_mag + c_err) + 2.0 ** -60
     return c_err + d_z2 + g3 * (c_mag + c_err)

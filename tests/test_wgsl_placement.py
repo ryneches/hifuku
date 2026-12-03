@@ -42,8 +42,13 @@ def _case(n_taxa, n_walkers, subset, seed=0, zero_length=False):
              for _ in range(n_walkers)]
     anchors = [_anchor(labels, table, rng, subset) for _ in range(3)]
     if zero_length:
+        # An internal edge below a non-root node keeps its own split, so its
+        # length reaches the anchor's table; a root-child edge would merge
+        # with its sibling's.
         a = anchors[0]
-        a.edge_len[a.n_leaves] = 0.0          # an internal edge of length zero
+        v = next(node for node in range(a.n_leaves, a.n_nodes)
+                 if a.parent[node] >= 0 and a.parent[node] != a.root)
+        a.edge_len[v] = 0.0
     for t in trees + anchors:
         _set_global_leaf_indices(t, table)
     canon = _canon_leaf_names(trees[0], table)
@@ -148,11 +153,18 @@ def test_parts_agree_with_the_host(subset):
 def test_a_shared_split_of_zero_reference_length_counts(tmp_path):
     from hifuku.metric.branch_score import _shared_parts
     from hifuku.wgsl.placement import anchor_parts, chart_data
-    states, ctrees, anchors, table = _case(32, 4, "all", seed=7, zero_length=True)
-    got = anchor_parts(states, chart_data(ctrees[0], anchors))
+    states, ctrees, anchors, table = _case(40, 4, "all", seed=7, zero_length=True)
+    chart = chart_data(ctrees[0], anchors)
+    assert np.any(chart.anchors[0].lengths == 0.0)
+    got = anchor_parts(states, chart)
+    u, uf = UNIT_ROUNDOFF["float32"], UNIT_ROUNDOFF["float-float"]
     for m, tree in enumerate(ctrees):
-        _A, _B, _C, rf, n_shared = _shared_parts(tree, anchors[0])
+        _A, B, _C, rf, n_shared = _shared_parts(tree, anchors[0])
         assert int(got.shared[m, 0]) == (2 * (2 * n_shared - 3) - rf) // 2
+        # The zero-length split adds nothing to B; the rest agrees within the
+        # float32 lengths of the anchor and the float-float sum.
+        n = int(got.n_split[m, 0])
+        assert abs(_ff(got.B[m, 0]) - B) <= ((1 + u) * (1 + _gamma(n, uf)) - 1) * B + 1e-300
 
 
 def _chart_walkers(three_gene_anchors, n_random=8, seed=11):
@@ -304,6 +316,21 @@ def test_walkers_beyond_one_dispatch_are_all_placed(three_gene_anchors, monkeypa
     monkeypatch.setattr(placement, "workgroup_limit", lambda: 2)
     parts = _placement(s, states, ctrees)
     assert np.array_equal(parts.niche, whole.niche) and np.array_equal(parts.z, whole.z)
+
+
+def test_scratch_handoffs_are_ordered_for_storage_memory():
+    # Invocation 0 writes the sweep into the storage scratch, and every
+    # invocation reads it after the barrier; the next anchor's sweep then
+    # overwrites it.  workgroupBarrier orders workgroup memory only
+    # (w3c2026wgsl, section 14.5), so each hand-off needs storageBarrier too.
+    # No test device reorders the writes, so the source is checked.
+    from importlib.resources import files
+    text = (files("hifuku.wgsl") / "placement.wgsl").read_text(encoding="utf-8")
+    body = text[text.index("fn read_anchor"):text.index("fn ff_sub")]
+    after_sweep = body[body.index("sweep(w, k)"):body.index("let t = table(k);")]
+    assert "storageBarrier();" in after_sweep
+    tail = body[body.rindex("out[row + 7u]"):]
+    assert "storageBarrier();" in tail
 
 
 def test_an_anchor_reads_itself_as_identical():

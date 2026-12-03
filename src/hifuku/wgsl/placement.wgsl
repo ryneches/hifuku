@@ -158,7 +158,11 @@ fn sweep(w: u32, k: u32) {
 // The parts of walker w against anchor k, written to its output row.
 fn read_anchor(w: u32, k: u32, lid: u32) {
     if (lid == 0u) { sweep(w, k); }
+    // The sweep writes the storage scratch, which every invocation then
+    // reads; workgroupBarrier orders only workgroup memory (seat, full_value),
+    // so storageBarrier orders the scratch (w3c2026wgsl, section 14.5).
     workgroupBarrier();
+    storageBarrier();
     let t = table(k);
     let full = full_value;
     let rc1 = u32(seat.x);
@@ -216,7 +220,10 @@ fn read_anchor(w: u32, k: u32, lid: u32) {
             out[row + 7u] = bitcast<u32>(s2.y);
         }
     }
+    // The next anchor's sweep overwrites the scratch that every invocation
+    // read above.
     workgroupBarrier();
+    storageBarrier();
 }
 
 fn ff_sub(x: vec2<f32>, y: vec2<f32>) -> vec2<f32> {

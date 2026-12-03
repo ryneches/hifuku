@@ -59,7 +59,8 @@ This script confirms, with SymPy, each step of the bound in hifuku/precision.py:
 7.  The per-operation identities of the running error bound for the closed form,
     with the split constants of the float-float closed form.
 8.  A stored z gives z^2 back within gamma_3 in float64, and a float-float z
-    within (1 + rho)^2 (1 + u_f)^2 (1 + v), or 2^-60 when it is returned as 0.
+    within (1 + rho)^2 (1 + u_f)^2 (1 + v)^3, or 2^-60 when it is returned as
+    0; a float-float coordinate returned in float64 adds one rounding.
 9.  The assembled bound vanishes when the unit roundoffs do.
 
 u and v are free symbols for the unit roundoffs of float32 and float64; u_f is
@@ -330,15 +331,16 @@ z_stored = sp.sqrt(zeta) * d7                           # fl(sqrt(zeta)), d7 = 1
 check_zero("fl(z z) = zeta (1 + delta7)^2 (1 + delta8), three factors",
            (z_stored * z_stored) * d8 - zeta * d7**2 * d8)
 # The WGSL device: z = zeta rsqrt(zeta) (1 + delta), with the reciprocal square
-# root within rho and the product within u_f, for zeta >= 2^-60.  Its two
-# float32 parts add exactly in float64 (the low part is at most half a unit of
-# the high part), and the host's square rounds once.  So z^2 carries
-# (1 + rho)^2 (1 + u_f)^2 (1 + v), and below 2^-60 the device returns 0, off by
-# at most 2^-60 in z^2.
-g_r, h_m = sp.symbols("g_r h_m", positive=True)
-z_ff = zeta / sp.sqrt(zeta) * g_r * h_m
-check_zero("fl(z_ff z_ff) = zeta g_r^2 h_m^2 (1 + delta8)",
-           (z_ff * z_ff) * d8 - zeta * g_r**2 * h_m**2 * d8)
+# root within rho and the product within u_f, for zeta >= 2^-60.  The host
+# forms the float64 value of its two float32 parts with one rounding (a low
+# part far below the high part spans more than 53 bits), and squares it with
+# one more.  So z^2 carries (1 + rho)^2 (1 + u_f)^2 (1 + v)^3, and below 2^-60
+# the device returns 0, off by at most 2^-60 in z^2.  A coordinate returned the
+# same way carries one rounding v of its magnitude.
+g_r, h_m, d9 = sp.symbols("g_r h_m d9", positive=True)
+z_ff = zeta / sp.sqrt(zeta) * g_r * h_m * d9            # d9 = 1 + delta of hi + lo
+check_zero("fl(z_ff z_ff) = zeta g_r^2 h_m^2 d9^2 (1 + delta8)",
+           (z_ff * z_ff) * d8 - zeta * g_r**2 * h_m**2 * d9**2 * d8)
 
 # ---------------------------------------------------------------------------
 print("9. The assembled bound vanishes when u and v do")
@@ -384,6 +386,6 @@ check_zero("float-float cosine factor at zero unit roundoffs, high side",
 check_zero("float-float cosine factor at zero unit roundoffs, low side",
            F_lo_ff.subs(zero) - 1)
 check_zero("float-float stored z at zero unit roundoffs",
-           ((1 + rho) ** 2 * (1 + u_f) ** 2 * (1 + v) - 1).subs(zero))
+           ((1 + rho) ** 2 * (1 + u_f) ** 2 * (1 + v) ** 3 - 1).subs(zero))
 
 print("\nThe residual rounding bound is verified.")
