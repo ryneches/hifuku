@@ -64,6 +64,15 @@ describe only what is current.
   engine's seed-evaluation kernel.
 - `docs/theory/literature/w3c2026wgsl.md` reviews the floating-point rules of
   the WGSL specification that the WGSL kernels rely on.
+- `hifuku.wgsl.placement.walker_placement` reads each walker against a chart's
+  three anchors and places it on the chart on a WebGPU device: the
+  branch-score parts, the squared distances, the barycentric coordinates, z
+  and the niche. It uses `ff_rsqrt`, a float-float reciprocal square root.
+- `"float-float"` is a recorded precision kind. `z_squared_tolerance` accepts
+  it, and `hifuku.precision.lambda_tolerance` bounds how far two readings put
+  each barycentric coordinate.
+- `scripts/wgsl_placement_bench.py` times the placement against the CUDA
+  engine's seed-evaluation kernel.
 
 ### Fixed
 - Processes that start at the same time no longer fill Numba's on-disk cache
