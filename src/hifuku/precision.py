@@ -306,6 +306,60 @@ def ff_rsqrt_error() -> float:
     return e + flush
 
 
+def normal_draw_error(u1, z_wgsl, z_cuda) -> np.ndarray:
+    """Return a bound on the distance between the two walks' normal draws.
+
+    For float32 uniforms ``u1`` (and any ``u2``), the WGSL walk's float32
+    Box-Muller draw ``z_wgsl`` and the CUDA walk's ``z_cuda`` differ by at
+    most the returned value.  The bound reads the two draws only for the
+    rounding of their final products.  Arrays broadcast.
+
+    Derived in docs/theory/algebra/w3c2026wgsl-higham2002accuracy-walk-draws.py.
+    Ref: w3c2026wgsl (section 15.7.4.1); higham2002accuracy (Theorem 2.2).
+    """
+    from hifuku.constants import _BOX_MULLER_U_FLOOR
+    u = UNIT_ROUNDOFF["float32"]
+    v = UNIT_ROUNDOFF["float64"]
+    floor = np.float64(np.float32(_BOX_MULLER_U_FLOOR))
+    u1 = np.maximum(np.asarray(u1, dtype=np.float64), floor)
+    log_u1 = np.log(u1)
+    q = -2.0 * log_u1
+    r_c = np.sqrt(q)
+    d_log = np.where(u1 >= 0.5, 2.0 ** -21, 3.0 * 2.0 ** -23 * np.abs(log_u1))
+    d_q = 2.0 * d_log + 2.0 * v * q
+    sqrt_rel = (1 + 2 * 2.0 ** -23) * (1 + 2.5 * 2.0 ** -23) - 1
+    r_w = np.sqrt(q + d_q)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        lipschitz = np.where(r_c > 0, d_q / r_c, np.inf)
+    d_r = np.minimum(lipschitz, np.sqrt(d_q)) + sqrt_rel * r_w + u * r_c
+    d_c = 2.0 ** -11 + math.pi * (2 * u + u * u) + 2.0 ** -22 + u + 4 * v
+    return ((1.0 + d_c) * d_r + r_c * d_c
+            + u * (np.abs(np.asarray(z_wgsl, np.float64)) + np.abs(np.asarray(z_cuda, np.float64))))
+
+
+def scale_factor_band(u: float, w: float) -> float:
+    """Return how close to a float32 rounding boundary the two walks' scale
+    factors must lie to round apart.
+
+    For a float32 uniform ``u`` and the scale width ``w`` (at most 1), the
+    CUDA walk's float64 ``exp((u - 1/2) w)`` and the WGSL walk's float-float
+    value both lie within the returned distance of the exact factor, so their
+    float32 roundings agree unless a rounding boundary lies that close to it.
+
+    Derived in docs/theory/algebra/w3c2026wgsl-higham2002accuracy-walk-draws.py.
+    Ref: higham2002accuracy (Theorem 2.2); joldes2017tight.
+    """
+    v = UNIT_ROUNDOFF["float64"]
+    U = (float(u) - 0.5) * float(w)
+    c = math.exp(U)
+    relative, absolute = ff_expm1_error()
+    cuda = 3.0 * v * c + abs(U) * v * c
+    wgsl = (relative * abs(c - 1.0) + absolute
+            + (_FF_SPLIT_ERROR + FF_MUL_RELATIVE_ERROR) * abs(U) * c
+            + FF_ADD_RELATIVE_ERROR * c)
+    return cuda + wgsl
+
+
 def transition_matrix_error(terms: float, kind: str, n_states: int,
                             coefficients: float = 0.0) -> float:
     """Return a bound on the error of one transition matrix entry before rounding.
