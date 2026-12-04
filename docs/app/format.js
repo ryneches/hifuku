@@ -1,0 +1,69 @@
+// The files the browser reads, and the survey JSON it writes.
+// The survey JSON follows the fields of hifuku.survey_io.SurveyRecord.
+
+/** @param {string} url */
+export async function loadFramework(url) {
+  const response = await fetch(url);
+  if (!response.ok) throw new Error(`${url}: ${response.status}`);
+  return response.json();
+}
+
+/**
+ * A copy of value in which every number that is not finite is null, so that
+ * the result is strict JSON.
+ * @param {any} value
+ * @returns {any}
+ */
+function finite(value) {
+  if (typeof value === "number") return Number.isFinite(value) ? value : null;
+  if (Array.isArray(value)) return value.map(finite);
+  if (value && typeof value === "object") {
+    return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, finite(v)]));
+  }
+  return value;
+}
+
+/**
+ * The survey as JSON: the framework and task it ran, the engine and device,
+ * every per-checkpoint row, how it stopped, and the elites with their trees.
+ * Seals are not computed, but every field a seal is computed from is here.
+ * @param {any} framework
+ * @param {any} task
+ * @param {import("./driver.js").SurveyResult} result
+ * @param {{engine: string, adapter: string, arithmetic: string}} device
+ */
+export function surveyJson(framework, task, result, device) {
+  const p = task.params;
+  return finite({
+    format: "hifuku-web-survey",
+    schema_version: 1,
+    dataset: framework.dataset,
+    framework_digest: framework.framework_digest,
+    model: framework.model,
+    chart: task.chart,
+    chart_anchors: framework.chart.anchors,
+    gene: task.gene,
+    task_digest: task.task_digest,
+    seed: p.seed,
+    n_iters: p.n_iters,
+    n_walkers: task.M,
+    checkpoint_every: task.per_checkpoint,
+    params: p,
+    engine: device.engine,
+    device: { adapter: device.adapter, arithmetic: device.arithmetic },
+    precision: { logL: "float32", z: "float-float", edge_len: "float32" },
+    history: result.history,
+    landscape: result.landscape,
+    qd: result.qd,
+    moves: result.moves,
+    checkpoint_seconds: result.checkpointSeconds,
+    converged: result.converged,
+    halt_iter: result.haltIter,
+    stop_reason: result.stopReason,
+    wall_seconds: result.wallSeconds,
+    host_rng: result.hostRng,
+    elites: result.elites.map((e) => ({ i: e.i, j: e.j, logL: e.logl, z: e.z, newick: e.newick })),
+    dropped: result.dropped,
+    capacity: result.capacity,
+  });
+}
