@@ -86,3 +86,6 @@ docs/talks/*/*.toc
 # the seal is a source asset, not a scratch preview; the poster will not build
 # without it
 !docs/posters/isme2026/kyoto-university_logo*.png
+
+# development dependencies of the browser application (web/package.json)
+web/node_modules/
