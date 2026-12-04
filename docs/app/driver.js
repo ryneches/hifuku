@@ -1,0 +1,196 @@
+// The checkpoint loop of a survey.
+// Mirrors hifuku.driver.run_survey for a survey that starts from its seed,
+// with the live view in place of a monitor, and without resume.
+
+import { landscapeRow } from "./landscape.js";
+import { qdDecision, qdRow } from "./halt.js";
+
+/**
+ * What the driver hands the view at each checkpoint.
+ * @typedef {{index: number, iters: number, nFilled: number, best: number, beta: number|null,
+ *   map: {r0: number, c0: number, rows: number, cols: number, values: Float64Array}|null,
+ *   final: boolean}} Checkpoint
+ */
+
+/**
+ * The outcome of a survey.
+ * @typedef {{stopReason: "halted"|"budget"|"stopped"|"device-lost"|"no-keys",
+ *   converged: boolean, haltIter: number, history: number[][], landscape: (number|null)[][],
+ *   qd: number[][], moves: number[][], checkpointSeconds: number[], wallSeconds: number,
+ *   elites: {i: number, j: number, logl: number, z: number|null, newick: string|null}[],
+ *   dropped: number|null, capacity: number|null, hostRng: object, lostMessage: string|null}} SurveyResult
+ */
+
+/** The device was lost; carries the browser's message. */
+class DeviceLost extends Error {}
+
+/**
+ * The trailing-window coverage and precision rates of the history row, as
+ * driver.windowed_rates.
+ * @param {number[]} cpNew
+ * @param {number[]} cpGain
+ * @param {number} eliteRange
+ * @param {number} window
+ * @param {number} nFilled
+ */
+function windowedRates(cpNew, cpGain, eliteRange, window, nFilled) {
+  if (cpNew.length < window || nFilled === 0) return [NaN, NaN];
+  const denom = window * nFilled;
+  const add = (/** @type {number} */ s, /** @type {number} */ x) => s + x;
+  return [cpNew.slice(-window).reduce(add, 0) / denom,
+          cpGain.slice(-window).reduce(add, 0) / (denom * eliteRange)];
+}
+
+/**
+ * Run a survey from its seed until the halt rule stops it, the budget ends,
+ * the signal aborts it, or the device is lost.
+ * @param {import("./backend.js").Backend} b
+ * @param {any} framework
+ * @param {any} task
+ * @param {{onCheckpoint?: (cp: Checkpoint) => void|Promise<void>, signal?: AbortSignal, lost?: Promise<string>}} [options]
+ * @returns {Promise<SurveyResult>}
+ */
+export async function runSurvey(b, framework, task, { onCheckpoint, signal, lost } = {}) {
+  const p = task.params;
+  const C = framework.constants;
+  if (p.halt_rule !== "qd_score") throw new Error(`the halt rule ${p.halt_rule} is not supported here`);
+  const started = performance.now();
+
+  /** @template T @param {Promise<T>} promise @returns {Promise<T>} */
+  const watched = (promise) => (lost
+    ? Promise.race([promise, lost.then((m) => { throw new DeviceLost(m); })])
+    : promise);
+
+  /** The gate floor, as driver._floor. @param {number} best */
+  const floorOf = (best) => {
+    if (p.logl_floor !== null && p.logl_floor !== undefined) return p.logl_floor;
+    if (p.logl_margin !== null && p.logl_margin !== undefined) return best - p.logl_margin;
+    if (p.logl_margin_coeff !== null && p.logl_margin_coeff !== undefined) {
+      return best - p.logl_margin_coeff * Math.sqrt(Math.max(task.n_sites, 1));
+    }
+    return -Infinity;
+  };
+
+  /** The elites and the floor of a landscape row, as driver._elites. @param {number} floor */
+  const elitesAt = async (floor) => {
+    const { ij, logl } = await watched(b.readElites());
+    if (!Number.isFinite(floor)) floor = logl.length ? Math.min(...logl) : 0;
+    return { ij, logl, floor };
+  };
+
+  /** @type {number[][]} */
+  const history = [];
+  /** @type {(number|null)[][]} */
+  const landscape = [];
+  /** @type {[number, number, number][]} */
+  const qd = [];
+  /** @type {number[][]} */
+  const moves = [];
+  /** @type {number[]} */
+  const checkpointSeconds = [];
+  let converged = false;
+  let haltIter = -1;
+  /** @type {SurveyResult["stopReason"]} */
+  let stopReason = "budget";
+  let last = { ij: new Int32Array(0), logl: new Float64Array(0), floor: 0 };
+  /** @type {string|null} */
+  let lostMessage = null;
+
+  try {
+    let stats = await watched(b.readStats());
+    let keys = await watched(b.readKeys(0));
+    history.push([0, stats.nKeys, stats.best, NaN, NaN]);
+    last = await elitesAt(floorOf(stats.best));
+    landscape.push(landscapeRow(last.ij, last.logl, last.floor, C));
+    qd.push(qdRow(last.logl, []));
+    moves.push(new Array(stats.moves.length).fill(0));
+    /** @type {number[]} */
+    const cpNew = [];
+    /** @type {number[]} */
+    const cpGain = [];
+    let total = 0;
+    let nCopied = stats.nKeys;
+    let prevKeys = stats.nKeys;
+    let prevGain = stats.gain;
+    let prevMoves = stats.moves;
+
+    const submit = async (/** @type {number} */ floor) => {
+      const begun = performance.now();
+      await watched(b.submitBatch(keys, task.per_checkpoint, floor));
+      return (performance.now() - begun) / 1000;
+    };
+
+    if (keys.length === 0) {
+      stopReason = "no-keys";
+    } else {
+      let seconds = await submit(floorOf(stats.best));
+      for (let cp = 0; cp < task.n_checkpoints; cp++) {
+        stats = await watched(b.readStats());
+        total += task.per_checkpoint;
+        checkpointSeconds.push(seconds);
+        cpNew.push(stats.nKeys - prevKeys);
+        cpGain.push(stats.gain - prevGain);
+        prevKeys = stats.nKeys;
+        prevGain = stats.gain;
+        moves.push(Array.from(stats.moves, (m, k) => Number(m - prevMoves[k])));
+        prevMoves = stats.moves;
+        const [coverage, precision] = windowedRates(cpNew, cpGain, stats.eliteRange || 1,
+          p.rate_window, stats.nKeys);
+        history.push([total, stats.nKeys, stats.best, coverage, precision]);
+        last = await elitesAt(floorOf(stats.best));
+        qd.push(qdRow(last.logl, qd));
+        const { halts, beta } = qdDecision(history.slice(-qd.length).map((r) => r[0]), qd,
+          p.qd_tau, C.halt_qd_guard_doublings);
+        const halting = task.asks_for_a_halt && halts;
+        if (halting) {
+          converged = true;
+          haltIter = total;
+        }
+        if (stats.nKeys > nCopied) {
+          const fresh = await watched(b.readKeys(nCopied));
+          keys = Int32Array.from([...keys, ...fresh]);
+          nCopied = stats.nKeys;
+        }
+        landscape.push(landscapeRow(last.ij, last.logl, last.floor, C));
+        const more = cp + 1 < task.n_checkpoints && !halting && keys.length > 0;
+        if (onCheckpoint) {
+          await onCheckpoint({ index: cp + 1, iters: total, nFilled: stats.nKeys, best: stats.best,
+            beta, map: await watched(b.readMap()), final: !more || Boolean(signal?.aborted) });
+        }
+        if (halting) {
+          stopReason = "halted";
+          break;
+        }
+        if (signal?.aborted) {
+          stopReason = "stopped";
+          break;
+        }
+        if (!more) break;
+        seconds = await submit(floorOf(stats.best));
+      }
+    }
+  } catch (error) {
+    if (!(error instanceof DeviceLost)) throw error;
+    stopReason = "device-lost";
+    lostMessage = error.message;
+  }
+
+  /** @type {SurveyResult["elites"]} */
+  let elites;
+  let dropped = null;
+  let capacity = null;
+  if (stopReason === "device-lost") {
+    // The device is gone, so the elites of the last checkpoint stand, without
+    // their trees.
+    elites = Array.from(last.logl, (logl, k) =>
+      ({ i: last.ij[2 * k], j: last.ij[2 * k + 1], logl, z: null, newick: null }));
+  } else {
+    const done = await b.finalize();
+    elites = done.elites;
+    dropped = done.dropped;
+    capacity = done.capacity;
+  }
+  return { stopReason, converged, haltIter, history, landscape, qd, moves, checkpointSeconds,
+    wallSeconds: (performance.now() - started) / 1000, elites, dropped, capacity,
+    hostRng: b.hostRngState(), lostMessage };
+}

@@ -1,0 +1,47 @@
+import { expect, test } from "vitest";
+import { readFileSync } from "node:fs";
+import { openDevice, chooseArithmetic } from "../../docs/app/gpu/device.js";
+import { Kernels } from "../../docs/app/gpu/kernels.js";
+import { Backend } from "../../docs/app/backend.js";
+import { runSurvey } from "../../docs/app/driver.js";
+
+/** @param {string} p */
+const read = (p) => JSON.parse(readFileSync(new URL(p, import.meta.url), "utf8"));
+
+/**
+ * @param {string} dataset
+ * @param {(tasks: any[]) => any} pick
+ */
+async function setup(dataset, pick) {
+  const fw = read(`../../docs/app/data/examples/${dataset}/framework.json`);
+  const task = pick(fw.tasks);
+  const { device } = await openDevice({ allowSoftware: true });
+  const arithmetic = await chooseArithmetic(device, read("../../docs/app/data/probe.json"));
+  const kernels = new Kernels(read(`../../docs/app/data/examples/${dataset}/kernels-${arithmetic.name}.json`));
+  return { fw, task, device, b: await Backend.open(device, kernels, arithmetic, fw, task) };
+}
+
+test("a synthetic survey agrees with Python's WGSL survey", async () => {
+  const F = read("../fixtures/survey.json");
+  const { fw, task, device, b } = await setup("synthetic_2d",
+    (tasks) => tasks.find((t) => t.gene === F.gene));
+  const result = await runSurvey(b, fw, task);
+  const nKeys = result.elites.length;
+  expect(Math.abs(nKeys - F.n_keys)).toBeLessThanOrEqual(0.1 * F.n_keys);
+  const best = Math.max(...result.elites.map((e) => e.logl));
+  expect(Math.abs(best - F.best)).toBeLessThanOrEqual(1e-3 * Math.abs(F.best));
+  expect(result.converged).toBe(F.converged);
+  if (F.converged) expect(Math.abs(result.history.length - F.n_history)).toBeLessThanOrEqual(2);
+  b.release();
+  device.destroy();
+});
+
+test("no submission of the largest example comes near the browser's limit", async () => {
+  const { task, device, b } = await setup("ncldv_markers",
+    (tasks) => tasks.reduce((a, t) => (t.n_sites > a.n_sites ? t : a)));
+  const keys = await b.readKeys(0);
+  await b.submitBatch(keys, task.per_checkpoint, -Infinity);
+  expect(b.lastSubmitSeconds).toBeLessThan(1.0);
+  b.release();
+  device.destroy();
+});
