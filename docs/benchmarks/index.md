@@ -144,4 +144,5 @@ larger size.
 |---|---|---|---|---|
 | [`bench-stumpy-20261204T070421Z.jsonl`](runs/bench-stumpy-20261204T070421Z.jsonl) | NVIDIA GB10 (Cortex-X925 + Cortex-A725, 20 cores, 122 GiB); Ubuntu 24.04; Python 3.13.12 | CUDA; WGSL on Vulkan | small | `fbe4d61` |
 | [`bench-LixuandeMac-mini.local-20261204T081120Z.jsonl`](runs/bench-LixuandeMac-mini.local-20261204T081120Z.jsonl) | Apple M4 Pro, 12 cores, 24 GiB; macOS 27.2.1; Python 3.15.2 | WGSL on Metal | medium | `f19409e` |
+| [`bench-provner-20261204T141145Z.jsonl`](runs/bench-provner-20261204T141145Z.jsonl) | Intel Core i7-1165G7, 8 threads, 61 GiB; Linux 7.3 (x86_64); Python 3.12.11 | WGSL on Vulkan (Intel Iris Xe, Mesa 26.0.3) | medium | `ddc70c3` |
 | [`bench-zaideMacBook-Pro.local-20261204T074308Z.jsonl`](runs/bench-zaideMacBook-Pro.local-20261204T074308Z.jsonl) | Apple M2 Pro, 12 cores, 16 GiB; macOS 26.6.2; Python 3.15.2 | WGSL on Metal | small | `5155983` |
