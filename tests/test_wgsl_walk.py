@@ -274,6 +274,20 @@ def test_a_grid_in_two_dimensions_gives_the_same_pass(three_gene_anchors, monkey
         np.testing.assert_array_equal(got[name], want[name], err_msg=name)
 
 
+def test_a_parent_slot_outside_the_claimed_slots_is_refused(three_gene_anchors):
+    """A slot past the claimed ones holds a tree of zeros, which the walk
+    would read as a parent and place with an impossible fitness."""
+    s = three_gene_anchors
+    trees = _walkers(s, 4, seed=23)
+    walk, slots, _start, _ = _walk(s, trees, 2, EVERY)
+    niches = np.arange(4, dtype=np.int32)
+    for bad in (walk.archive.occupied_slots(), -1):
+        wrong = slots.copy()
+        wrong[0] = bad
+        with pytest.raises(ValueError, match="slot"):
+            walk.run_pass(wrong, niches)
+
+
 def test_a_pool_too_small_for_a_pass_is_refused(three_gene_anchors):
     from hifuku.constants import ARCHIVE_CELL, ARCHIVE_GPU_EXTENT
     from hifuku.substitution import jc69

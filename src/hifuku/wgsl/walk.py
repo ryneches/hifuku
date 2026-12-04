@@ -263,6 +263,15 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>,
         if slots.shape != (self.M,) or len(parent_niches) != self.M:
             raise ValueError(f"a pass of {self.M} walkers needs {self.M} slots and "
                              f"{self.M} parent niches")
+        # A slot past the claimed ones holds a tree of zeros, which the walk
+        # would read as a parent and place with an impossible fitness.  The
+        # count is one word of the device.
+        claimed = self.archive.occupied_slots()
+        outside = (slots < 0) | (slots >= claimed)
+        if outside.any():
+            m = int(np.flatnonzero(outside)[0])
+            raise ValueError(f"walker {m} names pool slot {int(slots[m])}, and the "
+                             f"pool has claimed slots 0 to {claimed - 1}")
         floor_on = 0 if np.isneginf(logl_floor) else 1
         floor_bits = (0 if not floor_on
                       else int(np.array(parent_threshold(logl_floor, 0.0)).view(np.uint32)))
