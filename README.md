@@ -79,39 +79,48 @@ cd hifuku
 
 Then follow the steps for your platform below.
 
-Hifuku has three engines. The CUDA engine runs on an NVIDIA GPU. The WGSL
-engine runs on any GPU that WebGPU reaches, through Metal, Vulkan or Direct3D
-12. The CPU engine runs anywhere, more slowly. `--device auto`, the default,
-uses CUDA when it is there, then a GPU through WebGPU, then the CPU. To choose
-one engine, give `--device cuda`, `--device wgsl` or `--device cpu`.
-
 ### macOS
 
-A Mac has no CUDA, so the WGSL engine runs Hifuku on the Mac's GPU, through
-Metal. The install includes wgpu, which the WGSL engine needs.
+Use conda if you have it (Miniforge, Miniconda or Anaconda). Otherwise use
+Homebrew. If you have neither, install
+[Miniforge](https://github.com/conda-forge/miniforge) and use conda.
 
-Hifuku reads and writes survey files through h5py, which needs the HDF5
-library. When h5py has no prebuilt macOS wheel for your Python version, pip
-must build it, and the build stops with `pkg-config probably not installed`.
-Use one of these two routes to avoid that.
-
-With conda, use the environment file. conda-forge supplies h5py with its own
-HDF5 for each Python version:
+With conda:
 
 ```
 conda env create -f environment.yml
 conda activate hifuku
 ```
 
-With Homebrew, install HDF5 and `pkg-config`, so that pip can build h5py:
+With Homebrew:
 
 ```
 brew install hdf5 pkg-config
 pip install -e .
 ```
 
-If pip still does not find HDF5, give it the location of the library:
-`HDF5_DIR="$(brew --prefix hdf5)" pip install -e .`.
+If the Homebrew install stops with an error about HDF5, run this:
+
+```
+HDF5_DIR="$(brew --prefix hdf5)" pip install -e .
+```
+
+To check the install, run `hifuku --help`.
+
+<details>
+<summary>Why these steps</summary>
+
+Hifuku stores its results with the Python package h5py, which needs the HDF5
+library. For some Python versions, pip has no ready-made copy of h5py for
+macOS, so it compiles h5py itself, and that needs HDF5 and `pkg-config` on the
+Mac. conda supplies h5py already compiled, with its own HDF5, for every Python
+version. Homebrew supplies HDF5 and `pkg-config`, so that pip can compile
+h5py.
+
+A Mac has no CUDA. Hifuku runs on the Mac's GPU with its WGSL engine, through
+Metal. Both routes install wgpu, which the WGSL engine needs.
+
+</details>
 
 ### Linux
 
@@ -131,6 +140,14 @@ Blackwell GPU (sm_121). `env.lock` records that environment.
 pip install -e ".[analysis]"     # pandas and scikit-learn
 pip install -e ".[dev,docs]"     # the test and documentation tools
 ```
+
+### Engines
+
+Hifuku has three engines. The CUDA engine runs on an NVIDIA GPU. The WGSL
+engine runs on any GPU that WebGPU reaches, through Metal, Vulkan or Direct3D
+12. The CPU engine runs anywhere, more slowly. `--device auto`, the default,
+uses CUDA when it is there, then a GPU through WebGPU, then the CPU. To choose
+one engine, give `--device cuda`, `--device wgsl` or `--device cpu`.
 
 ## Quick start
 
