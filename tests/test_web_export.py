@@ -1,8 +1,15 @@
 """The pieces of the browser export: limits, the recorder, and the files."""
+import hashlib
+import importlib.util
+import json
+from pathlib import Path
+
 import numpy as np
 import pytest
 
 from tests.wgsl_support import device_reason
+
+ROOT = Path(__file__).resolve().parents[1]
 
 pytestmark = pytest.mark.skipif(device_reason() is not None,
                                 reason=device_reason() or "")
@@ -54,3 +61,45 @@ def test_nothing_is_logged_outside_recording():
     r.alloc("c", np.uint32, (4,))
     assert log == []
     r.release()
+
+
+def _exporter():
+    spec = importlib.util.spec_from_file_location(
+        "hifuku_web_export", ROOT / "scripts" / "web_export.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+#: Fixtures that hold what a GPU computed.  Another device can round
+#: differently, so they are compared with tolerances by the JavaScript tests,
+#: not byte for byte here.
+_DEVICE_FIXTURES = {"pass.json", "newick.json", "survey.json"}
+
+
+@pytest.mark.slow
+def test_the_committed_export_is_what_the_code_writes(tmp_path):
+    """A change to Hifuku that changes a kernel or a framework must be
+    exported again, and this fails until it is."""
+    _exporter().main(["--app", str(tmp_path / "app"),
+                      "--fixtures", str(tmp_path / "fixtures")])
+    for kind, fresh, committed in (
+            ("app", tmp_path / "app", ROOT / "docs" / "app" / "data"),
+            ("fixtures", tmp_path / "fixtures", ROOT / "web" / "fixtures")):
+        names = sorted(p.relative_to(fresh) for p in fresh.rglob("*.json"))
+        assert names == sorted(p.relative_to(committed)
+                               for p in committed.rglob("*.json")), kind
+        for name in names:
+            if name.name in _DEVICE_FIXTURES:
+                continue
+            assert (fresh / name).read_text() == (committed / name).read_text(), \
+                f"{kind}/{name} is out of date; run python scripts/web_export.py"
+
+
+def test_every_kernel_source_matches_its_digest():
+    paths = list((ROOT / "docs" / "app" / "data" / "examples").rglob("kernels-*.json"))
+    assert paths
+    for path in paths:
+        data = json.loads(path.read_text())
+        for digest, source in data["sources"].items():
+            assert hashlib.sha256(source.encode()).hexdigest() == digest, path

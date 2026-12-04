@@ -1,0 +1,469 @@
+"""Write the browser application's data and the JavaScript test fixtures.
+
+    python scripts/web_export.py
+
+writes ``docs/app/data/``, which holds the example datasets with their
+frameworks, prepared surveys and WGSL sources, and ``web/fixtures/``, which
+holds the values that the JavaScript tests compare with.  Everything comes
+from the Python code of this checkout, run on this machine's WebGPU device
+and sized to the WebGPU default limits.  ``tests/test_web_export.py`` fails
+while the committed files differ from what this script writes.
+
+A prepared survey is what ``DeviceBackend.prepare`` and ``seed`` leave on the
+device: the script records every buffer allocation, write and kernel run of
+those two calls with :func:`hifuku.wgsl.resident.recording`, and the browser
+replays the record.  The record names each kernel by its role, so that the
+browser runs it in the arithmetic variant that its own device passes.
+"""
+from __future__ import annotations
+
+import argparse
+import base64
+import hashlib
+import json
+import math
+import warnings
+from pathlib import Path
+
+import numpy as np
+
+ROOT = Path(__file__).resolve().parents[1]
+#: dataset -> (alignment folder, file pattern, substitution model)
+DATASETS = {
+    "synthetic_2d": (ROOT / "datasets" / "synthetic_2d", "gene*.fasta", "auto"),
+    "ncldv_markers": (ROOT / "datasets" / "ncldv_markers" / "core", "*.faa", "lg"),
+}
+#: The survey seed of every exported task.
+SEED = 0
+#: The roles whose kernels use the float-float arithmetic.
+ARITHMETIC_ROLES = frozenset({"stage.moves", "stage.matrices", "stage.peel",
+                              "stage.placement", "archive.write_winners"})
+
+
+def _b64(words) -> str:
+    data = np.ascontiguousarray(words).view(np.uint32).astype("<u4")
+    return base64.b64encode(data.tobytes()).decode()
+
+
+def _sha(text: str) -> str:
+    return hashlib.sha256(text.encode()).hexdigest()
+
+
+def _finite(x):
+    """A float for JSON, with NaN and the infinities written as None."""
+    x = float(x)
+    return x if math.isfinite(x) else None
+
+
+def _dump(path: Path, value) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(value, indent=1, sort_keys=True, allow_nan=False) + "\n")
+
+
+def _variant_name(a) -> str:
+    return f"{a.two_sum}-{a.two_prod}"
+
+
+def _rng_state(generator) -> dict:
+    s = generator.bit_generator.state
+    return {"state": str(s["state"]["state"]), "inc": str(s["state"]["inc"]),
+            "has_uint32": int(s["has_uint32"]), "uinteger": int(s["uinteger"])}
+
+
+# -- the arithmetic self-test -------------------------------------------------
+
+def probe() -> dict:
+    """The inputs and answers of the arithmetic self-test, as
+    ``hifuku.wgsl.likelihood.choose_arithmetic`` runs it."""
+    from hifuku.constants import WGSL_WORKGROUP_SIZE
+    from hifuku.precision import weighted_product_log_error
+    from hifuku.wgsl import device, likelihood
+    from hifuku.wgsl.arithmetic import ARITHMETICS, Arithmetic, wgsl_source
+
+    ulp = 2.0 ** -23
+    addends = np.array([1.0, 0.75 * ulp, 1.0, 0.25 * ulp,
+                        -1.0, -0.75 * ulp, -1.0, -0.25 * ulp], dtype=np.float32)
+    expected = np.array([1.0 + ulp, 1.0, -(1.0 + ulp), -1.0], dtype=np.float32)
+    sites, weights = likelihood._self_test_input()
+    norm = likelihood.normalized_sites(sites)
+    magnitudes = np.abs(np.log(norm[:, 0].astype(np.float64))
+                        + norm[:, 1].astype(np.float64) * math.log(2.0))
+    variants = []
+    for a in ARITHMETICS:
+        variants.append({
+            "name": _variant_name(a), "two_sum": a.two_sum, "two_prod": a.two_prod,
+            "needs_runtime": bool(a.needs_runtime),
+            "product_source": likelihood.product_kernel_source(wgsl_source(a)),
+            "sites": [[float(h), float(e)] for h, e in norm.astype(np.float32)],
+            "weights": [int(w) for w in np.asarray(weights, np.uint32)],
+            "want": float(likelihood.host_log_product(sites, weights)),
+            "bound": float(weighted_product_log_error(weights, magnitudes,
+                                                      WGSL_WORKGROUP_SIZE)),
+        })
+    return {"schema": 1,
+            "rounding": {"source": wgsl_source(Arithmetic("int", "split"))
+                         + device._ROUNDING_PROBE,
+                         "addends": [float(x) for x in addends],
+                         "expected_words": [int(w) for w in expected.view(np.uint32)]},
+            "variants": variants}
+
+
+# -- frameworks and prepared surveys -------------------------------------------
+
+def framework_for(dataset: str):
+    """The framework, spec and batch that ``hifuku run`` chooses for the dataset."""
+    from hifuku.cli import _labels_for, _select_charts, build_parser
+    from hifuku.framework import Framework
+
+    folder, pattern, model = DATASETS[dataset]
+    paths = sorted(folder.glob(pattern))
+    if not paths:
+        raise FileNotFoundError(f"no alignments match {folder / pattern}")
+    labels = _labels_for(paths, "stems")
+    args = build_parser().parse_args(["run", *map(str, paths), "unused.h5",
+                                      "--model", model])
+    spec, batch, _table, _chosen = _select_charts(args, paths, labels)
+    return Framework.build(spec), spec, batch
+
+
+def _roles(handle) -> dict:
+    from hifuku.wgsl import resident
+    roles = {f"archive.{k}": v for k, v in handle.archive._sources.items()}
+    roles.update({f"stage.{k}": v for k, v in handle.walk._stage.items()})
+    roles.update({f"walk.{k}": v for k, v in handle.walk._glue.items()})
+    roles["resident.fill"] = resident._FILL
+    return roles
+
+
+def _ops(log, role_of: dict, needs_runtime: bool) -> list:
+    """The recorded operations as setup ops, with each kernel named by role."""
+    ops = []
+    for entry in log:
+        if entry[0] == "alloc":
+            ops.append({"op": "alloc", "name": entry[1], "words": int(entry[2])})
+        elif entry[0] == "write":
+            words = np.asarray(entry[3], dtype=np.uint32)
+            if words.size > 1 and (words == words[0]).all():
+                # A constant write, such as the empty fitness of every pool
+                # slot, is one word and a count.
+                ops.append({"op": "fill", "name": entry[1], "offset": int(entry[2]),
+                            "count": int(words.size), "word": int(words[0])})
+            else:
+                ops.append({"op": "write", "name": entry[1], "offset": int(entry[2]),
+                            "data": _b64(words)})
+        else:
+            steps = []
+            for code, groups, bindings, runtime, _name in entry[1]:
+                role = role_of.get(code)
+                if role is None:
+                    raise RuntimeError("a recorded kernel has no role")
+                uses = role in ARITHMETIC_ROLES
+                if runtime != (uses and needs_runtime):
+                    raise RuntimeError(f"{role}: the recorded runtime binding does "
+                                       f"not follow from its role")
+                steps.append({
+                    "role": role,
+                    "workgroups": list(groups) if isinstance(groups, tuple) else int(groups),
+                    "bindings": [b if isinstance(b, str) else {"data": _b64(b)}
+                                 for b in bindings],
+                    "arithmetic": uses})
+            ops.append({"op": "run", "steps": steps})
+    return ops
+
+
+def prepare_task(run, task, variant) -> tuple:
+    """Prepare and seed one survey in ``variant``, recorded; return the task's
+    record, its kernels by role, and the open handle and backend."""
+    from hifuku import driver
+    from hifuku.constants import WEBGPU_DEFAULT_LIMITS
+    from hifuku.seal import params_dict
+    from hifuku.wgsl import archive as warchive
+    from hifuku.wgsl import device, likelihood
+    from hifuku.wgsl.backend import WgslBackend
+    from hifuku.wgsl.resident import recording
+
+    saved = likelihood._CHOSEN.get("choice")
+    likelihood._CHOSEN["choice"] = variant
+    try:
+        with device.limited(**WEBGPU_DEFAULT_LIMITS):
+            backend = WgslBackend()
+            ctx = run.context(task)
+            params = driver._resolve_cell(ctx, run.params)
+            params = backend.fit(ctx, params)
+            placed = {}
+            place = backend._place
+
+            def capture(handle, niches, fits, states, zs):
+                placed.update(niches=[int(n) for n in niches],
+                              fits=[float(f) for f in fits],
+                              zs=[float(z) for z in zs])
+                return place(handle, niches, fits, states, zs)
+            backend._place = capture
+            with recording() as log:
+                handle = backend.prepare(ctx, params)
+                backend.seed(handle)
+    finally:
+        if saved is None:
+            likelihood._CHOSEN.pop("choice", None)
+        else:
+            likelihood._CHOSEN["choice"] = saved
+    roles = _roles(handle)
+    role_of = {code: role for role, code in roles.items()}
+    arch = handle.archive
+    per_checkpoint = params.passes_per_checkpoint * params.variations_per_pass
+    n_off, n_side, grid_lo, sink = handle.grid
+    n_stats = 2 * (warchive._MOVES_PAIR + warchive.N_MOVE_TYPES
+                   * len(warchive.MOVE_COUNTERS))
+    record = {
+        "gene": task.gene, "chart": int(task.chart), "task_digest": task.digest,
+        "params": params_dict(params),
+        "per_checkpoint": int(per_checkpoint),
+        "n_checkpoints": int(max(1, params.n_iters // per_checkpoint)),
+        "asks_for_a_halt": bool(params.converge and not params.force_full_run),
+        "n_sites": int(driver._site_count(ctx)),
+        "M": int(params.n_walkers), "K": int(params.walk_steps),
+        "n_nodes": int(handle.n_nodes), "n_leaves": int(handle.n_leaves),
+        "canon": list(handle.canon),
+        "grid": {"n_off": int(n_off), "n_side": int(n_side),
+                 "grid_lo": float(grid_lo), "sink": int(sink)},
+        "pool": {"capacity": arch.capacity, "state_dim": arch.state_dim,
+                 "n_cand": arch.n_cand, "n_niche": arch.n_niche,
+                 "cand": {k: int(v) for k, v in arch._cand.items()},
+                 "pool": {k: int(v) for k, v in arch._pool.items()},
+                 "stats": {"S_SLOTS": warchive._S_SLOTS, "S_DROPPED": warchive._S_DROPPED,
+                           "S_BEST": warchive._S_BEST, "S_MIN": warchive._S_MIN,
+                           "GAIN_PAIR": warchive._GAIN_PAIR,
+                           "MOVES_PAIR": warchive._MOVES_PAIR, "words": n_stats}},
+        "walk": {"sink": int(handle.walk.sink), "n_side": int(handle.walk.n_side),
+                 "move_stride": int(handle.walk._move_stride)},
+        "host_rng": _rng_state(handle.rng),
+        "setup": _ops(log, role_of, bool(variant.needs_runtime)),
+        "seed": placed,
+    }
+    return record, roles, handle, backend
+
+
+def export_dataset(dataset: str, out: Path) -> None:
+    """Write the framework file and the kernel file of each variant."""
+    from hifuku.constants import (
+        GAIN_FIXED_BITS, HALT_QD_GUARD_DOUBLINGS, LANDSCAPE_PEAKS,
+        LANDSCAPE_QUANTILES, MOVE_COUNTERS, PARENT_TIER_TOP, WGSL_RUNTIME_GROUP,
+        WGSL_WORKGROUP_SIZE)
+    from hifuku.device_backend import _OCCUPIED
+    from hifuku.survey_io import SurveyRun
+    from hifuku.walk_state import EMPTY_FITNESS
+    from hifuku.wgsl.archive import N_MOVE_TYPES
+    from hifuku.wgsl.arithmetic import ARITHMETICS
+
+    from hifuku.batch import WorkSpec
+
+    framework, _spec, batch = framework_for(dataset)
+    # The genes that the chart choice assigns to chart 0.  Any gene of the
+    # dataset can be surveyed on any chart, so every gene gets a task on
+    # chart 0, and the assignment is kept for the page to show.
+    chart_genes = list(batch.work[0].genes)
+    batch.work = [WorkSpec(chart=0, genes=list(framework.labels))]
+    batch.params = {**batch.params, "seed": SEED}
+    run = SurveyRun.prepare(batch, framework, device="wgsl")
+    tasks = [t for t in run.tasks if t.chart == 0]
+
+    records, kernels = [], {}
+    for task in tasks:
+        first = None
+        for variant in ARITHMETICS:
+            record, roles, handle, _backend = prepare_task(run, task, variant)
+            handle.archive.resident.release()
+            name = _variant_name(variant)
+            k = kernels.setdefault(name, {"schema": 1, "variant": name,
+                                          "roles": {}, "sources": {}})
+            k["roles"][task.gene] = {role: _sha(code) for role, code in roles.items()}
+            k["sources"].update({_sha(code): code for code in roles.values()})
+            # The setup names kernels by role, so it is the same in every
+            # variant; one record serves them all.
+            if first is None:
+                first = record
+                records.append(record)
+            elif record != first:
+                raise RuntimeError(f"{dataset}/{task.gene}: the setup of variant "
+                                   f"{name} differs from that of {_variant_name(ARITHMETICS[0])}")
+    chart = framework.charts[0]
+    tri = chart.triangle
+    framework_file = {
+        "schema": 1, "dataset": dataset,
+        "framework_digest": framework.digest(), "model": framework.model,
+        "metric_w": float(framework.metric_w),
+        "taxa": list(framework.taxon_table.labels),
+        "chart": {"index": 0, "anchors": list(chart.anchors), "label": chart.label,
+                  "vertices": [[float(v) for v in np.asarray(p).ravel()[:2]]
+                               for p in (tri.P1, tri.P2, tri.P3)],
+                  "genes": chart_genes},
+        "anchors": {a: framework.alignment(a).nj_tree.as_newick() for a in chart.anchors},
+        "constants": {
+            "workgroup_size": WGSL_WORKGROUP_SIZE, "runtime_group": WGSL_RUNTIME_GROUP,
+            "gain_fixed_bits": GAIN_FIXED_BITS, "n_move_types": N_MOVE_TYPES,
+            "move_counters": list(MOVE_COUNTERS),
+            "empty_fitness": float(EMPTY_FITNESS), "occupied": float(_OCCUPIED),
+            "landscape_levels": [float(x) for x in np.linspace(0.0, 1.0, LANDSCAPE_QUANTILES)],
+            "landscape_peaks": LANDSCAPE_PEAKS,
+            "halt_qd_guard_doublings": HALT_QD_GUARD_DOUBLINGS,
+            "parent_tier_top": PARENT_TIER_TOP},
+        "tasks": records,
+    }
+    _dump(out / "examples" / dataset / "framework.json", framework_file)
+    for name, k in kernels.items():
+        _dump(out / "examples" / dataset / f"kernels-{name}.json", k)
+
+
+# -- fixtures for the JavaScript tests -------------------------------------------
+
+def numeric_fixture() -> dict:
+    rng = np.random.default_rng(1234)
+    fsum = []
+    for _ in range(200):
+        n = int(rng.integers(0, 51))
+        values = rng.normal(size=n) * 10.0 ** rng.uniform(-20, 20, size=n)
+        if n:
+            values = np.concatenate([values, -values[: n // 3] * (1 + 1e-15)])
+        fsum.append({"values": values.tolist(), "sum": math.fsum(values.tolist())})
+    levels = np.linspace(0.0, 1.0, 21)
+    quantile = []
+    for _ in range(100):
+        x = np.sort(rng.normal(-1500.0, 40.0, size=int(rng.integers(1, 61))))
+        quantile.append({"sorted": x.tolist(), "levels": levels.tolist(),
+                         "result": np.quantile(x, levels).tolist()})
+    values = [0.0, 1.0, 1e-5, 123456789.0, 1e17, 0.1, 2.5e-7, 1e-4, 9.999999e16]
+    values += [float(np.float32(v)) for v in 10.0 ** rng.uniform(-12, 6, size=150)]
+    values += [float(v) for v in 10.0 ** rng.uniform(-12, 6, size=150)]
+    g17 = [{"value": v, "text": format(v, ".17g")} for v in values]
+    return {"fsum": fsum, "quantile": quantile, "g17": g17}
+
+
+def rng_fixture() -> dict:
+    cases = []
+    for seed in (0, 1, 12345):
+        g = np.random.default_rng(seed)
+        case = {"initial": _rng_state(g), "blocks": []}
+        for n in (1, 2, 3, 7, 100, 4097, 999983):
+            case["blocks"].append({"n": n, "draws": g.integers(0, n, size=40).tolist()})
+        case["final"] = _rng_state(g)
+        cases.append(case)
+    return {"cases": cases}
+
+
+def landscape_fixture(constants: dict) -> dict:
+    from hifuku.landscape import landscape_row
+    rng = np.random.default_rng(99)
+    cases = []
+    for _ in range(50):
+        n = int(rng.integers(0, 80))
+        cells = rng.choice(169, size=min(n, 169), replace=False)
+        ij = np.stack([cells // 13 - 6, cells % 13 - 6], axis=1)
+        logl = np.round(rng.normal(-1500.0, 8.0, size=len(cells)) * 2) / 2
+        floor = float(logl.min() + rng.uniform(0, 10)) if len(cells) else -1510.0
+        row = landscape_row(ij, logl, floor)
+        cases.append({"ij": ij.tolist(), "logl": logl.tolist(), "floor": floor,
+                      "row": [_finite(v) for v in row]})
+    return {"constants": {k: constants[k] for k in ("landscape_levels", "landscape_peaks")},
+            "cases": cases}
+
+
+def halt_fixture() -> dict:
+    from hifuku.constants import HALT_QD_GUARD_DOUBLINGS
+    from hifuku.driver import _qd_decision
+    rng = np.random.default_rng(7)
+    cases = []
+    for _ in range(30):
+        n = int(rng.integers(3, 40))
+        per = int(rng.integers(256, 4096))
+        v = np.arange(n) * per
+        scale = rng.uniform(2, 20) * per
+        counts = np.floor(50 * (1 - np.exp(-v / scale))) + 1
+        sums = -1500.0 * counts + rng.uniform(50, 500) * (1 - np.exp(-v / scale))
+        minima = np.full(n, -1505.0)
+        tau = float(rng.uniform(0.1, 0.5))
+        history = [(float(x), 0, 0.0, float("nan"), float("nan")) for x in v]
+        rows = list(zip(sums.tolist(), counts.tolist(), minima.tolist()))
+        halts, beta = [], []
+        for i in range(n):
+            h, b, _, _ = _qd_decision(history[: i + 1], rows[: i + 1], tau)
+            halts.append(bool(h))
+            beta.append(None if b is None else float(b))
+        cases.append({"variations": v.astype(float).tolist(), "sums": sums.tolist(),
+                      "counts": counts.tolist(), "minima": minima.tolist(), "tau": tau,
+                      "halts": halts, "beta": beta})
+    return {"guard_doublings": HALT_QD_GUARD_DOUBLINGS, "cases": cases}
+
+
+def gpu_fixtures() -> dict:
+    """The pass, Newick and survey fixtures, from the synthetic dataset's
+    task of gene B, in the arithmetic this device chooses."""
+    from hifuku.constants import WEBGPU_DEFAULT_LIMITS
+    from hifuku.driver import run_survey
+    from hifuku.survey_io import SurveyRun
+    from hifuku.walk_state import tree_from_state
+    from hifuku.wgsl import device
+    from hifuku.wgsl.backend import WgslBackend
+    from hifuku.wgsl.likelihood import choose_arithmetic
+
+    framework, _spec, batch = framework_for("synthetic_2d")
+    batch.work = [w for w in batch.work if w.chart == 0]
+    batch.params = {**batch.params, "seed": SEED}
+    run = SurveyRun.prepare(batch, framework, device="wgsl")
+    task = next(t for t in run.tasks if t.gene == "geneB")
+    record, _roles, handle, _backend = prepare_task(run, task, choose_arithmetic())
+    with device.limited(**WEBGPU_DEFAULT_LIMITS):
+        M = record["M"]
+        slots = [0] * M
+        parents = [record["seed"]["niches"][0]] * M
+        handle.walk.run_pass(slots, parents)
+        cand = handle.walk.candidates()
+        _gain, best, _moves = handle.archive.counters()
+        pass_fixture = {"gene": "geneB", "slots": slots, "parent_niches": parents,
+                        "niche": cand["niche"].reshape(-1).tolist(),
+                        "fitness": [float(f) for f in cand["fitness"].reshape(-1)],
+                        "flag": cand["flag"].reshape(-1).tolist(),
+                        "best": float(best)}
+        # Threads claim pool slots in the order they finish, so the slots are
+        # read in niche order, which a run does not change.
+        n = handle.archive.occupied_slots()
+        order = np.argsort(handle.archive.read("niche", 0, n), kind="stable")[:50]
+        all_states = handle.archive.read_states(0, n)
+        states = [all_states[int(s)] for s in order]
+        newick = {"cases": [{"state": [float(x) for x in s], "canon": record["canon"],
+                             "n_nodes": record["n_nodes"], "n_leaves": record["n_leaves"],
+                             "newick": tree_from_state(s, record["canon"], record["n_nodes"],
+                                                       record["n_leaves"],
+                                                       framework.taxon_table).as_newick()}
+                            for s in states]}
+        handle.archive.resident.release()
+        result = run_survey(WgslBackend(), run.context(task), run.params, monitor=False)
+    logl = [e.logL for e in result.archive.elites.values()]
+    survey = {"gene": "geneB", "n_keys": int(result.archive.n_filled),
+              "best": float(max(logl)), "converged": bool(result.converged),
+              "n_history": int(len(result.history)), "halt_iter": int(result.halt_iter)}
+    return {"pass": pass_fixture, "newick": newick, "survey": survey}
+
+
+def main(argv=None) -> None:
+    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    parser.add_argument("--app", type=Path, default=ROOT / "docs" / "app" / "data")
+    parser.add_argument("--fixtures", type=Path, default=ROOT / "web" / "fixtures")
+    args = parser.parse_args(argv)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        _dump(args.app / "probe.json", probe())
+        for dataset in DATASETS:
+            export_dataset(dataset, args.app)
+        constants = json.loads((args.app / "examples" / "synthetic_2d"
+                                / "framework.json").read_text())["constants"]
+        _dump(args.fixtures / "numeric.json", numeric_fixture())
+        _dump(args.fixtures / "rng.json", rng_fixture())
+        _dump(args.fixtures / "landscape.json", landscape_fixture(constants))
+        _dump(args.fixtures / "halt.json", halt_fixture())
+        for name, value in gpu_fixtures().items():
+            _dump(args.fixtures / f"{name}.json", value)
+    print(f"wrote {args.app} and {args.fixtures}")
+
+
+if __name__ == "__main__":
+    main()

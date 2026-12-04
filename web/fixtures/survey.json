@@ -1,0 +1,8 @@
+{
+ "best": -1565.8934326171875,
+ "converged": true,
+ "gene": "geneB",
+ "halt_iter": 57344,
+ "n_history": 15,
+ "n_keys": 40
+}
