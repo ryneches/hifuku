@@ -18,6 +18,27 @@ describe only what is current.
   not match the recorded runs.
 - A recorded benchmark run on an Intel Iris Xe GPU (WGSL on Vulkan, size
   medium).
+- The page "Try It in Your Browser" (`docs/app.md`) runs a survey on the
+  reader's GPU through WebGPU: one gene of an example dataset on its chart,
+  drawn live, with the trace of each niche on hover, the elite's unrooted
+  tree on click, the QD-score halt or a stop, and the survey as a JSON file.
+  The code is plain JavaScript in `docs/app/`, served as it is.
+- `scripts/web_export.py` prepares the page's surveys with Python's own
+  code and writes them to `docs/app/data/`: the frameworks, the device setup
+  of each survey as a replayable record, and the WGSL sources by SHA-256. It
+  also writes the fixtures that the JavaScript tests compare with.
+- `hifuku.wgsl.device.limited` caps the device limits inside a `with`
+  block, and `buffer_limit` gives the largest buffer.
+  `hifuku.constants.WEBGPU_DEFAULT_LIMITS` holds the limits WebGPU grants
+  every device.
+- `hifuku.wgsl.resident.recording` logs every buffer allocation, write and
+  kernel run of a `Resident` in a `with` block.
+- CI runs the browser application's type check and tests under Node with
+  Dawn, on Linux (llvmpipe) and on macOS (Metal).
+
+### Changed
+- `datasets/ncldv_markers/core/`, the processed marker alignments, is in
+  the repository, because the browser export and the surveys read it.
 
 ## [0.27.2] - 2026-12-04
 

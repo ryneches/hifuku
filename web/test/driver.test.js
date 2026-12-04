@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import { readFileSync } from "node:fs";
-import { openDevice, chooseArithmetic } from "../../docs/app/gpu/device.js";
+import { openDevice, chooseArithmetic, isSoftware } from "../../docs/app/gpu/device.js";
 import { Kernels } from "../../docs/app/gpu/kernels.js";
 import { Backend } from "../../docs/app/backend.js";
 import { runSurvey } from "../../docs/app/driver.js";
@@ -15,10 +15,11 @@ const read = (p) => JSON.parse(readFileSync(new URL(p, import.meta.url), "utf8")
 async function setup(dataset, pick) {
   const fw = read(`../../docs/app/data/examples/${dataset}/framework.json`);
   const task = pick(fw.tasks);
-  const { device } = await openDevice({ allowSoftware: true });
+  const { device, adapterInfo } = await openDevice({ allowSoftware: true });
   const arithmetic = await chooseArithmetic(device, read("../../docs/app/data/probe.json"));
   const kernels = new Kernels(read(`../../docs/app/data/examples/${dataset}/kernels-${arithmetic.name}.json`));
-  return { fw, task, device, b: await Backend.open(device, kernels, arithmetic, fw, task) };
+  return { fw, task, device, software: isSoftware({ info: adapterInfo }),
+           b: await Backend.open(device, kernels, arithmetic, fw, task) };
 }
 
 test("a synthetic survey agrees with Python's WGSL survey", async () => {
@@ -36,12 +37,18 @@ test("a synthetic survey agrees with Python's WGSL survey", async () => {
   device.destroy();
 });
 
+// A browser stops a GPU task that runs about 2 s.  The page refuses a
+// software adapter, so the limit applies to a hardware one, which must stay
+// well under it.  A software adapter, as in CI, must still stay under it.
+const BROWSER_LIMIT_SECONDS = 2.0;
+const HARDWARE_MARGIN_SECONDS = 1.0;
+
 test("no submission of the largest example comes near the browser's limit", async () => {
-  const { task, device, b } = await setup("ncldv_markers",
+  const { task, device, b, software } = await setup("ncldv_markers",
     (tasks) => tasks.reduce((a, t) => (t.n_sites > a.n_sites ? t : a)));
   const keys = await b.readKeys(0);
   await b.submitBatch(keys, task.per_checkpoint, -Infinity);
-  expect(b.lastSubmitSeconds).toBeLessThan(1.0);
+  expect(b.lastSubmitSeconds).toBeLessThan(software ? BROWSER_LIMIT_SECONDS : HARDWARE_MARGIN_SECONDS);
   b.release();
   device.destroy();
 });

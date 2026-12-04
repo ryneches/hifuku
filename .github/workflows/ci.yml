@@ -105,3 +105,42 @@ jobs:
 
       - name: Run the test suite
         run: pytest -q
+
+  web:
+    name: browser app (JavaScript) · ${{ matrix.os }}
+    # The browser application in docs/app runs under Node with Dawn, the
+    # WebGPU of Chrome.  Linux has no GPU and runs Mesa's llvmpipe; macOS runs
+    # Dawn on Metal.  Each compares the browser engine with fixtures that
+    # Python wrote.
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04-arm, macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v7
+
+      - name: Install a software Vulkan driver
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y mesa-vulkan-drivers
+
+      - name: Set up Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Install the development dependencies
+        run: npm ci
+
+      - name: Check the types
+        run: npm run check
+
+      - name: Run the tests
+        run: npm test
