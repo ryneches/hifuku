@@ -9,6 +9,14 @@ describe only what is current.
 
 ## [Unreleased]
 
+## [0.27.1] - 2026-12-04
+
+### Changed
+- The installation section of the README gives the steps for each platform
+  first. On macOS, it says which route to take (conda or Homebrew), gives the
+  commands, one fix for an HDF5 error and a check of the install. The reasons
+  for the steps are in a separate block after them.
+
 ## [0.27.0] - 2026-12-04
 
 ### Added
