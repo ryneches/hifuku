@@ -81,6 +81,39 @@ def test_an_error_in_one_workload_is_recorded_and_the_run_goes_on(bench, tmp_pat
                if line["workload"] != "submission")
 
 
+@pytest.mark.parametrize("level", ["kernel"])
+def test_every_workload_of_a_level_runs_at_the_smallest_size(bench, tmp_path, level):
+    out = tmp_path / "run.jsonl"
+    bench.main(["run", "--level", level, "--size", "smoke", "--repeats", "1",
+                "--out", str(out)])
+    lines = _lines(out)
+    names = {w.name for (lv, _n), w in bench.WORKLOADS.items() if lv == level}
+    assert {line["workload"] for line in lines} == names
+    errors = [(line["workload"], line["engine"], line["reason"]) for line in lines
+              if line["status"] == "error"]
+    assert not errors, errors
+
+
+def test_a_wgsl_time_holds_no_probe_kernel(bench, tmp_path, monkeypatch):
+    """The first WGSL call in a process runs probe kernels to choose the
+    arithmetic.  The run chooses it first, and a timing holds only its own
+    kernels."""
+    from tests.wgsl_support import device_reason
+    if device_reason() is not None:
+        pytest.skip(device_reason())
+    import hifuku.wgsl.likelihood as likelihood
+    from hifuku.wgsl.device import profiling
+    monkeypatch.setattr(likelihood, "_CHOSEN", {})
+    out = tmp_path / "run.jsonl"
+    with profiling() as records:
+        bench.main(["run", "--workload", "transition_matrices", "--engine", "wgsl",
+                    "--size", "smoke", "--repeats", "2", "--out", str(out)])
+    assert any(r.name != "transition matrices" for r in records)     # the probes ran
+    rebuilds = [r.run_s for r in records if r.name == "transition matrices"]
+    timed = [v for line in _lines(out) for v in line["warmup"] + line["values"]]
+    assert sorted(timed) == sorted(rebuilds)
+
+
 def test_runs_concatenate_into_one_table(bench, tmp_path):
     paths = []
     for k in range(2):

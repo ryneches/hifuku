@@ -350,6 +350,498 @@ def _submission(engine, size, repeats):
     yield record
 
 
+# -- shared cases -------------------------------------------------------------
+
+#: Walkers, taxa and alignment patterns of the walker workloads.
+_WALKERS = {"smoke": (8, 16, 50), "small": (64, 64, 200), "medium": (256, 512, 500),
+            "large": (1024, 1024, 1000)}
+_SYMBOLS = {4: "ACGT", 20: "ACDEFGHIKLMNPQRSTVWY"}
+
+
+@dataclasses.dataclass
+class Case:
+    """Walkers in one leaf order, their alignment and model, and a chart."""
+
+    states: np.ndarray          # float32 (M, 4 n_nodes), canonical
+    trees: list                 # the walkers, in the shared leaf order
+    anchors: tuple
+    triangle: object
+    alignment: object
+    model: object
+    table: object
+    leaf_rows: np.ndarray
+
+
+def _case(walkers: int, taxa: int, patterns: int, n_states: int = 4, seed: int = 0) -> Case:
+    from hifuku.alignment import load_alignment
+    from hifuku.anchor_triangle import AnchorTriangle
+    from hifuku.archive import _set_global_leaf_indices
+    from hifuku.pruning import _leaf_rows
+    from hifuku.substitution import jc69, lg
+    from hifuku.synthetic_trees import ordered_random_newick
+    from hifuku.taxa import TaxonTable
+    from hifuku.tree_io import read_tree
+    from hifuku.walk_state import canon_leaf_names, canonical_flat, flatten_host, relabel_to
+
+    rng = np.random.default_rng(seed)
+    table = TaxonTable()
+    labels = [f"t{i}" for i in range(taxa)]
+    trees = [read_tree(ordered_random_newick(labels, rng), table, from_string=True)
+             for _ in range(walkers + 3)]
+    for t in trees:
+        _set_global_leaf_indices(t, table)
+    canon = canon_leaf_names(trees[0], table)
+    walking = [relabel_to(t, canon, table) for t in trees[:walkers]]
+    for t in walking:
+        _set_global_leaf_indices(t, table)
+    states = np.stack([canonical_flat(flatten_host(
+        t.parent, t.left_child, t.right_child, np.nan_to_num(t.edge_len), t.n_nodes),
+        t.n_nodes, t.n_leaves) for t in walking])
+    symbols = list(_SYMBOLS[n_states])
+    with tempfile.TemporaryDirectory() as folder:
+        fasta = pathlib.Path(folder) / "case.fasta"
+        fasta.write_text("".join(f">{name}\n{''.join(rng.choice(symbols, patterns))}\n"
+                                 for name in labels))
+        alignment = load_alignment(str(fasta), table)
+    model = jc69() if n_states == 4 else lg()
+    anchors = tuple(trees[walkers:])
+    return Case(states, walking, anchors, AnchorTriangle.from_anchors(*anchors),
+                alignment, model, table, _leaf_rows(walking[0], alignment, model))
+
+
+def _time_cuda_kernel(module, factory: str, call: Callable, repeats: int,
+                      warmup: int = 1) -> tuple[list, list]:
+    """``(warmup, values)``: seconds of the kernels that ``module.factory``
+    makes, launch to synchronize, summed over each call of ``call``.
+
+    The arguments are on the device before a timed launch, so the times hold
+    the kernels and not the uploads around them.
+    """
+    from numba import cuda
+    calls: list = []
+    real = getattr(module, factory)
+
+    class Timed:
+        def __init__(self, kernel):
+            self.kernel = kernel
+
+        def __getitem__(self, config):
+            launch = self.kernel[config]
+
+            def timed(*args):
+                cuda.synchronize()
+                start = time.perf_counter()
+                launch(*args)
+                cuda.synchronize()
+                calls[-1] += time.perf_counter() - start
+            return timed
+
+    setattr(module, factory, lambda *a: Timed(real(*a)))
+    try:
+        for _ in range(warmup + repeats):
+            calls.append(0.0)
+            call()
+    finally:
+        setattr(module, factory, real)
+    return calls[:warmup], calls[warmup:]
+
+
+# -- kernels: the survey primitives -------------------------------------------
+
+_DRAWS = """
+@group(0) @binding(0) var<storage, read> states: array<vec4<u32>>;
+@group(0) @binding(1) var<storage, read_write> out: array<vec2<u32>>;
+@compute @workgroup_size(64)
+fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
+    if (gid.x >= arrayLength(&states)) { return; }
+    let w = states[gid.x];
+    var state = Xoroshiro(w.xy, w.zw);
+    var acc = vec2<u32>(0u);
+    for (var k = 0u; k < 1024u; k = k + 1u) { acc = acc ^ xoroshiro_next(&state); }
+    out[gid.x] = acc;
+}
+"""
+
+_KEYS = """
+@group(0) @binding(0) var<storage, read> leaves: array<u32>;
+@group(0) @binding(1) var<storage, read> order: array<vec4<u32>>;
+@group(0) @binding(2) var<storage, read_write> out: array<vec2<u32>>;
+@group(0) @binding(3) var<storage, read_write> clade: array<vec2<u32>>;
+@compute @workgroup_size(64)
+fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
+    if (gid.x >= WALKERSu) { return; }
+    let base = gid.x * NODESu;
+    var acc = vec2<u32>(0u);
+    for (var i = 0u; i < LEAVESu; i = i + 1u) { clade[base + i] = leaf_value(leaves[i]); }
+    for (var i = 0u; i < arrayLength(&order); i = i + 1u) {
+        let o = order[i];
+        let c = combine_leaf_values(clade[base + o.y], clade[base + o.z]);
+        clade[base + o.x] = c;
+        acc = acc ^ c;
+    }
+    out[gid.x] = acc;
+}
+"""
+
+_SEARCH = """
+@group(0) @binding(0) var<storage, read> data: array<u32>;
+@group(0) @binding(1) var<storage, read_write> out: array<i32>;
+@compute @workgroup_size(64)
+fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
+    if (gid.x >= WALKERSu) { return; }
+    var acc = 0i;
+    for (var q = 0u; q < QUERIESu; q = q + 1u) {
+        let at = IN_QUERY + 2u * ((gid.x * 7919u + q) % QUERIESu);
+        acc = acc ^ ref_index(vec2<u32>(data[at], data[at + 1u]), IN_TABLE, TABLE_SIZEi);
+    }
+    out[gid.x] = acc;
+}
+"""
+
+
+def _primitive_tree(n_taxa, seed=0):
+    from hifuku.archive import _set_global_leaf_indices
+    from hifuku.synthetic_trees import random_newick
+    from hifuku.taxa import TaxonTable
+    from hifuku.tree_io import read_tree
+    table = TaxonTable()
+    tree = read_tree(random_newick(n_taxa, seed), table, from_string=True)
+    _set_global_leaf_indices(tree, table)
+    order = np.array([(k, tree.left_child[k], tree.right_child[k], 0)
+                      for k in list(tree.node_order) + [tree.root]], dtype=np.uint32)
+    return tree, order
+
+
+def _key_table(n_taxa, seed=0):
+    rng = np.random.default_rng(seed)
+    table = np.unique(rng.integers(0, 2**63, 2 * n_taxa - 3, dtype=np.uint64))
+    queries = np.concatenate([table, table[:3] + np.uint64(1)])[:2 * n_taxa]
+    return table, queries
+
+
+def _primitive(name):
+    """One survey primitive, each walker folding its results into one word."""
+    def run(engine, size, repeats):
+        walkers, taxa, _patterns = _WALKERS[size]
+        tree, order = _primitive_tree(taxa)
+        table, queries = _key_table(taxa)
+        work = {"draws": 1024 * walkers, "split_keys": walkers * tree.n_nodes,
+                "key_search": walkers * len(queries)}[name]
+        params = {"walkers": walkers, "taxa": taxa}
+        if engine == "wgsl":
+            from hifuku.wgsl.device import run_kernel
+            from hifuku.wgsl.library import library
+            from hifuku.wgsl.packing import pack, wgsl_offsets
+            from hifuku.wgsl.xoroshiro import initial_states
+            groups = -(-walkers // 64)
+            if name == "draws":
+                states = initial_states(walkers, 1).view(np.uint32).reshape(-1, 4)
+                args = (library("xoroshiro") + _DRAWS, [states], 8 * walkers, groups)
+                extra = {}
+            elif name == "split_keys":
+                code = (library("splits") + _KEYS).replace("WALKERS", str(walkers)) \
+                    .replace("NODES", str(tree.n_nodes)).replace("LEAVES", str(tree.n_leaves))
+                args = (code, [tree.global_leaf_indices.astype(np.uint32), order],
+                        8 * walkers, groups)
+                extra = {"scratch": [8 * walkers * tree.n_nodes]}
+            else:
+                packed = pack({"table": table, "query": queries})
+                code = (library("split_search") + wgsl_offsets(packed, "IN") + _SEARCH) \
+                    .replace("WALKERS", str(walkers)).replace("QUERIES", str(len(queries))) \
+                    .replace("TABLE_SIZE", str(len(table)))
+                args = (code, [packed.words], 4 * walkers, groups)
+                extra = {}
+            record = measured(params, *time_wgsl(lambda: run_kernel(*args, **extra),
+                                                 repeats), "host")
+        else:
+            record = measured(params, *time_cuda(_cuda_primitive(name, walkers, tree,
+                                                                 order, table, queries),
+                                                 repeats), "device")
+        yield record
+        yield rate(record, "rate", "1/s", work)
+    return run
+
+
+def _cuda_primitive(name, walkers, tree, order, table, queries):
+    import numba
+    from numba import cuda
+    from numba.cuda.random import create_xoroshiro128p_states, xoroshiro128p_next
+
+    from hifuku.chain_tree import combine_leaf_values_device, leaf_value_device
+    from hifuku.metric.device import ref_index_device
+    groups = -(-walkers // 64)
+    out = cuda.device_array(walkers, dtype=np.uint64)
+    if name == "draws":
+        @cuda.jit
+        def draws(states, out):
+            m = cuda.grid(1)
+            if m < out.size:
+                acc = numba.uint64(0)
+                for _ in range(1024):
+                    acc ^= xoroshiro128p_next(states, m)
+                out[m] = acc
+        states = create_xoroshiro128p_states(walkers, seed=1)
+        return lambda: draws[groups, 64](states, out)
+    if name == "split_keys":
+        @cuda.jit
+        def keys(leaves, order, clade, out):
+            m = cuda.grid(1)
+            if m < out.size:
+                acc = numba.uint64(0)
+                for i in range(leaves.size):
+                    clade[m, i] = leaf_value_device(numba.int32(leaves[i]))
+                for i in range(order.shape[0]):
+                    c = combine_leaf_values_device(clade[m, order[i, 1]],
+                                                   clade[m, order[i, 2]])
+                    clade[m, order[i, 0]] = c
+                    acc ^= c
+                out[m] = acc
+        leaves = cuda.to_device(tree.global_leaf_indices.astype(np.int32))
+        d_order = cuda.to_device(order.astype(np.int32))
+        clade = cuda.device_array((walkers, tree.n_nodes), dtype=np.uint64)
+        return lambda: keys[groups, 64](leaves, d_order, clade, out)
+
+    @cuda.jit
+    def search(table, queries, out):
+        m = cuda.grid(1)
+        if m < out.size:
+            acc = numba.int32(0)
+            n = queries.size
+            for q in range(n):
+                acc ^= ref_index_device(queries[(m * 7919 + q) % n], table,
+                                        numba.int32(table.size))
+            out[m] = acc
+    d_table, d_queries = cuda.to_device(table), cuda.to_device(queries)
+    found = cuda.device_array(walkers, dtype=np.int32)
+    return lambda: search[groups, 64](d_table, d_queries, found)
+
+
+for _name in ("draws", "split_keys", "key_search"):
+    workload("kernel", _name, ("wgsl", "cuda"))(_primitive(_name))
+
+
+# -- kernels: the walk's stages -----------------------------------------------
+
+#: Matrices rebuilt at once: one walker's edges up to a pass of walkers'.
+_MATRICES = {"smoke": 30, "small": 510, "medium": 8190, "large": 65534}
+
+
+@workload("kernel", "transition_matrices", ("wgsl", "cuda"))
+def _transition_matrices(engine, size, repeats):
+    from hifuku.substitution import jc69, lg
+    count = _MATRICES[size]
+    lengths = np.random.default_rng(0).uniform(0.01, 0.9, count).astype(np.float32)
+    for model in (jc69(), lg()):
+        S = model.n_states
+        params = {"matrices": count, "states": S}
+        if engine == "wgsl":
+            from hifuku.wgsl.pmat import transition_matrices_ff
+            record = measured(params, *time_wgsl(
+                lambda: transition_matrices_ff(model, lengths), repeats,
+                names=("transition matrices",)), "host")
+        else:
+            from numba import cuda
+
+            from hifuku.gpu_walk import _recompute_p_mat_device
+
+            @cuda.jit
+            def rebuild(edge_len, P, U, eigvals, inv_sqrt_pi, sqrt_pi, n_states):
+                k = cuda.grid(1)
+                if k < edge_len.shape[1]:
+                    _recompute_p_mat_device(0, k, edge_len, P, U, eigvals,
+                                            inv_sqrt_pi, sqrt_pi, n_states)
+
+            args = (cuda.to_device(lengths.reshape(1, count)),
+                    cuda.device_array((1, count, S, S), dtype=np.float32),
+                    cuda.to_device(model.U), cuda.to_device(model.eigvals),
+                    cuda.to_device(model.inv_sqrt_pi), cuda.to_device(model.sqrt_pi), S)
+            record = measured(params, *time_cuda(
+                lambda: rebuild[-(-count // 64), 64](*args), repeats), "device")
+        yield record
+
+
+def _stage_records(params, calls, names: dict, repeats):
+    """One record per stage, and their total, from ``time_wgsl`` per stage."""
+    totals = None
+    for stage, kernel in names.items():
+        warm, values = calls[kernel]
+        yield measured({**params, "stage": stage}, warm, values, "host")
+        totals = values if totals is None else [a + b for a, b in zip(totals, values)]
+    warm_total = [sum(calls[k][0][0] for k in names.values())]
+    yield measured({**params, "stage": "total"}, warm_total, totals, "host")
+
+
+def _per_kernel(call, repeats, names):
+    """``{kernel: (warmup, values)}`` from one series of calls."""
+    from hifuku.wgsl.device import profiling
+    series = {name: [] for name in names}
+    for _ in range(1 + repeats):
+        with profiling() as records:
+            call()
+        for name in names:
+            series[name].append(sum(r.run_s for r in records if r.name == name))
+    return {name: (v[:1], v[1:]) for name, v in series.items()}
+
+
+@workload("kernel", "walker_fitness", ("wgsl",))
+def _walker_fitness(engine, size, repeats):
+    from hifuku.wgsl.walker import walker_fitness
+    walkers, taxa, patterns = _WALKERS[size]
+    for n_states in (4, 20):
+        c = _case(walkers, taxa, patterns, n_states)
+        names = {"orders": "walker orders", "matrices": "transition matrices",
+                 "peel": "walker peel"}
+        calls = _per_kernel(lambda: walker_fitness(c.states, c.leaf_rows, c.alignment,
+                                                   c.model), repeats, names.values())
+        yield from _stage_records({"walkers": walkers, "taxa": taxa,
+                                   "patterns": int(c.alignment.patterns.shape[1]),
+                                   "states": n_states}, calls, names, repeats)
+
+
+@workload("kernel", "walker_placement", ("wgsl",))
+def _walker_placement(engine, size, repeats):
+    from hifuku.wgsl.placement import chart_data, walker_placement
+    walkers, taxa, patterns = _WALKERS[size]
+    c = _case(walkers, taxa, patterns)
+    chart = chart_data(c.trees[0], c.anchors, c.triangle)
+    names = {"orders": "walker orders", "placement": "walker placement"}
+    calls = _per_kernel(lambda: walker_placement(c.states, chart), repeats, names.values())
+    yield from _stage_records({"walkers": walkers, "taxa": taxa}, calls, names, repeats)
+
+
+@workload("kernel", "walker_evaluation", ("wgsl", "cuda"))
+def _walker_evaluation(engine, size, repeats):
+    """A walker's fitness and its place on the chart, from its tree.
+
+    The CUDA engine does both in one kernel; the WGSL engine's stages are
+    summed, the post-order counted once.
+    """
+    walkers, taxa, patterns = _WALKERS[size]
+    c = _case(walkers, taxa, patterns)
+    params = {"walkers": walkers, "taxa": taxa,
+              "patterns": int(c.alignment.patterns.shape[1])}
+    if engine == "wgsl":
+        from hifuku.wgsl.placement import chart_data, walker_placement
+        from hifuku.wgsl.walker import walker_fitness
+        chart = chart_data(c.trees[0], c.anchors, c.triangle)
+
+        def both():
+            walker_fitness(c.states, c.leaf_rows, c.alignment, c.model)
+            walker_placement(c.states, chart)
+        names = ("walker orders", "transition matrices", "walker peel",
+                 "walker placement")
+        warm, values = time_wgsl(both, repeats, names=names)
+        yield measured(params, warm, values, "host")
+    else:
+        import hifuku.gpu_walk as gpu_walk
+        yield measured(params, *_time_cuda_kernel(
+            gpu_walk, "_eval_kernel_for",
+            lambda: gpu_walk.evaluate_gpu(c.trees, *c.anchors, c.alignment, c.model,
+                                          c.triangle, c.table), repeats), "device")
+
+
+#: Steps of the moves workload.
+_MOVE_STEPS = {"smoke": 4, "small": 16, "medium": 32, "large": 32}
+
+
+@workload("kernel", "walker_moves", ("wgsl",))
+def _walker_moves(engine, size, repeats):
+    """The moves alone; the CUDA walk kernel also evaluates every step, so its
+    comparison is the walk_pass workload."""
+    from hifuku.params import ArchiveParams
+    from hifuku.wgsl.moves import walk_moves
+    from hifuku.wgsl.xoroshiro import initial_states
+    walkers, taxa, patterns = _WALKERS[size]
+    steps = _MOVE_STEPS[size]
+    c = _case(walkers, taxa, patterns)
+    rng = initial_states(walkers, 3)
+    params = ArchiveParams()
+    yield measured({"walkers": walkers, "taxa": taxa, "steps": steps}, *time_wgsl(
+        lambda: walk_moves(c.states, rng, steps, params), repeats,
+        names=("walker moves",)), "host")
+
+
+# -- kernels: the elite pool --------------------------------------------------
+
+#: Candidates per batch, and the cells they fall on.
+_POOL = {"smoke": (64, 256), "small": (512, 4096), "medium": (2048, 4096),
+         "large": (8192, 4096)}
+
+
+def _pool_batch(rng, n, state_dim, cells):
+    niches = rng.integers(0, cells, n).astype(np.int32)
+    fits = (-5000.0 + rng.standard_normal(n) * 20.0).astype(np.float32)
+    states = rng.standard_normal((n, state_dim)).astype(np.float32)
+    return niches, fits, states, rng.uniform(0.0, 0.3, n)
+
+
+def _pool(engine, size, repeats, which):
+    n, cells = _POOL[size]
+    walkers, taxa, _patterns = _WALKERS[size]
+    sdim = 4 * (2 * taxa - 1)
+    rng = np.random.default_rng(0)
+    params = {"candidates": n, "taxa": taxa, "cells": cells}
+    moves = rng.integers(0, 4, n).astype(np.int32)
+    flags = np.zeros(n, np.int32)
+    parents = np.zeros(-(-n // 4), np.int32)
+    if engine == "wgsl":
+        from hifuku.wgsl.archive import WgslArchive
+        arch = WgslArchive(n_niche=cells + 1, capacity=cells, state_dim=sdim, n_cand=n)
+        batches = [_pool_batch(rng, n, sdim, cells) for _ in range(repeats + 1)]
+        it = iter(batches)
+
+        def place():
+            arch.write_candidates(*next(it))
+            queue = arch.resident.device.queue
+            queue.submit([])                  # finish the upload before the timing
+            queue.on_submitted_work_done_sync()
+            arch.resident.run(arch.placement_steps(cells))
+
+        def tally():
+            arch.write_tally_fields(moves, flags, batches[0][1])
+            arch.resident.run([arch.tally_step(parents, 4, 64, -4900.0, 20.0)])
+
+        arch.place_candidates(*batches[0], sink=cells)
+        # One submission each; its record holds the whole placement or tally.
+        record = measured(params, *time_wgsl(place if which == "place" else tally,
+                                             repeats), "host")
+        arch.resident.release()
+    else:
+        from numba import cuda
+
+        from hifuku import gpu_archive as ga
+        dev = ga.new_device_archive(cells + 1, cells, sdim)
+        slot = cuda.device_array(n, np.int32)
+        out = cuda.device_array(n, np.int32)
+        gain = cuda.device_array(n, np.int64)
+        batch = [cuda.to_device(a) for a in _pool_batch(rng, n, sdim, cells)]
+        d_moves, d_flags = cuda.to_device(moves), cuda.to_device(flags)
+        d_parents = cuda.to_device(parents)
+
+        def place():
+            ga.place_candidates(dev, *batch, slot, cells, cand_outcome=out, cand_gain=gain)
+
+        def tally():
+            ga.tally_moves[-(-n // 128), 128](
+                d_moves, d_flags, out, gain, batch[1], batch[0], d_parents,
+                np.int32(4), np.int32(64), np.float64(-4900.0), np.float64(20.0),
+                dev["stat_moves"])
+        place()
+        record = measured(params, *time_cuda(place if which == "place" else tally,
+                                             repeats), "device")
+    yield record
+
+
+@workload("kernel", "pool_placement", ("wgsl", "cuda"))
+def _pool_placement(engine, size, repeats):
+    yield from _pool(engine, size, repeats, "place")
+
+
+@workload("kernel", "move_tally", ("wgsl", "cuda"))
+def _move_tally(engine, size, repeats):
+    yield from _pool(engine, size, repeats, "tally")
+
+
 # -- the run ------------------------------------------------------------------
 
 def _select(levels, names) -> list:
