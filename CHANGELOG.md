@@ -9,6 +9,8 @@ describe only what is current.
 
 ## [Unreleased]
 
+## [0.27.0] - 2026-12-04
+
 ### Added
 - `hifuku.wgsl` holds float-float arithmetic in WGSL, for kernels that run
   through wgpu on GPUs without CUDA. `wgsl_source` assembles the library for
