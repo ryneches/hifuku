@@ -98,6 +98,17 @@ describe only what is current.
   the CUDA pool.
 - The `dev` extra installs `mpmath`, which the tests of the WGSL kernels use
   as an exact reference.
+- `hifuku.wgsl.walk.WgslWalk` runs a survey pass on a WebGPU device in one
+  submission: it loads each walker's parent from the pool, walks `K` steps,
+  and places and tallies the candidates. From the same parents and generator
+  words, it draws the same moves and generator stream as the CUDA walk.
+- `WgslArchive.placement_steps` and `tally_step` give the pool's placement
+  and tally as dispatches for another submission.
+- The WGSL transition-matrix kernel takes a grid of workgroups in two
+  dimensions, so that a walk can rebuild more matrices than one dispatch
+  dimension holds.
+- `scripts/wgsl_walk_bench.py` times a WGSL pass against the CUDA walk and
+  reports the longest dispatch.
 
 ### Changed
 - `CudaBackend` is a subclass of `DeviceBackend`, and supplies the CUDA
