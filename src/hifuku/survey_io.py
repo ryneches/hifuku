@@ -156,7 +156,17 @@ def _provenance(device: str, author: str | None) -> dict:
     import numba
     entry, entry_sha = _entry_point()
     cuda_version = "cpu"
-    if device != "cpu":
+    # A WebGPU run names the adapter that did the work, and no CUDA device.
+    extra = {}
+    if device == "wgsl":
+        cuda_version = "none"
+        try:
+            import wgpu
+            from hifuku.wgsl.device import adapter_summary
+            extra["wgsl_adapter"] = f"{adapter_summary()}; wgpu {wgpu.__version__}"
+        except Exception:
+            extra["wgsl_adapter"] = "unknown"
+    elif device != "cpu":
         try:
             from numba import cuda
             ctx = cuda.current_context()
@@ -179,21 +189,26 @@ def _provenance(device: str, author: str | None) -> dict:
         "entry_sha256": entry_sha,
         "timestamp": datetime.datetime.now(datetime.timezone.utc).isoformat(),
         "argv": " ".join(sys.argv),
+        **extra,
     }
 
 
 def _resolve_backend(device, gpu_params=None):
     """Map a device name to its backend.
 
-    ``"cuda"`` and ``"gpu"`` select the device backend; ``"cpu"`` selects the
-    host backend.  An unknown name raises, so a typo never falls through to the
-    host engine without notice.  A device parameter on a host run raises for the
-    same reason: a setting that does nothing is worse than an error.
+    ``"cuda"`` and ``"gpu"`` select the CUDA backend; ``"wgsl"`` selects the
+    WebGPU backend, which needs the extra ``hifuku[wgsl]``; ``"cpu"`` selects
+    the host backend.  An unknown name raises, so a typo never falls through to
+    the host engine without notice.  A device parameter on a host run raises for
+    the same reason: a setting that does nothing is worse than an error.
     """
     from hifuku.params import GpuParams
     if device in ("cuda", "gpu"):
         from hifuku.gpu_backend import CudaBackend
         return CudaBackend(GpuParams.resolve(gpu_params or {}))
+    if device == "wgsl":
+        from hifuku.wgsl.backend import WgslBackend
+        return WgslBackend(GpuParams.resolve(gpu_params or {}))
     if device == "cpu":
         from hifuku.cpu_backend import CpuBackend
         if gpu_params:
@@ -201,7 +216,7 @@ def _resolve_backend(device, gpu_params=None):
                 f"gpu_params {sorted(gpu_params)} were given for a cpu run; "
                 "they would have no effect")
         return CpuBackend()
-    raise ValueError(f"unknown device {device!r}; use 'cuda'/'gpu' or 'cpu'")
+    raise ValueError(f"unknown device {device!r}; use 'cuda'/'gpu', 'wgsl' or 'cpu'")
 
 
 @dataclass(frozen=True)
@@ -390,7 +405,10 @@ class SurveyRecord:
     #: runs is held up by the host, and a gene whose processor time falls well
     #: below its elapsed time waits on something else.
     cpu_seconds: float = 0.0
-    #: Seconds between the first and last device call, and zero on a host run.
+    #: Seconds between the first and last device call.  Zero when the engine
+    #: does not measure device time: the host engine, and the WebGPU engine,
+    #: whose device work the host waits for, so that it is in ``wall_seconds``.
+    #: ``engine`` says which.
     device_seconds: float = 0.0
     #: The run holding the illumination this one continues, or ``AB_INITIO``.
     #: It has no default.  A record says where it started, because a default
@@ -803,7 +821,8 @@ class Survey:
 
     @property
     def device_seconds(self) -> float:
-        """Seconds spent inside the device engine, and zero on a host run."""
+        """Seconds spent inside the device engine.  Zero when the engine does
+        not measure device time: the host engine and the WebGPU engine."""
         return float(self.timing.get("total/device", 0.0))
 
     def variations_per_second(self) -> float:
@@ -1540,7 +1559,7 @@ class SurveyRun:
         # which is what a later mismatch report reads.
         provenance = dict(_provenance(self.device, author),
                           framework_digest=self.framework.digest(),
-                          device=self.device, device_arch=_device_arch())
+                          device=self.device, device_arch=_device_arch(self.device))
         return Run(label=self.batch.label, surveys=records,
                    provenance=provenance, timing=self.timing())
 
@@ -1720,8 +1739,8 @@ def _write_snapshot(g, snapshot) -> None:
 
     g.attrs["variations"] = int(snapshot.variations)
     g.attrs["gain"] = float(snapshot.gain)
-    # The engine that wrote it.  A survey continues on the engine that wrote
-    # it, and this is what a resume checks that against.
+    # The engine that wrote it.  A survey continues on an engine that restores
+    # that engine's random state, and this is what a resume checks.
     g.attrs["engine"] = str(snapshot.rng.get("engine", ""))
     g.attrs["host_rng"] = json.dumps(snapshot.rng.get("host", {}),
                                      sort_keys=True)

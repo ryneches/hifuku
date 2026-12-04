@@ -182,6 +182,11 @@ class TestTheDeviceClock:
         from hifuku.timing import CudaWork, work_timer_for
         assert isinstance(work_timer_for("cuda"), CudaWork)
 
+    def test_a_wgsl_run_needs_no_cuda_timer(self):
+        """CUDA events need CUDA, which a WebGPU device need not have."""
+        from hifuku.timing import HostWork, work_timer_for
+        assert isinstance(work_timer_for("wgsl"), HostWork)
+
     def test_host_work_alone_reports_no_device_time(self):
         """The clock reads the engine's timer, and an idle engine adds nothing.
 

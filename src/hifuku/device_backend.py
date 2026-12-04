@@ -352,10 +352,11 @@ class DeviceBackend:
 
     def submit_batch(self, handle: DeviceHandle, keys, n_variations: int,
                      logl_floor: float) -> None:
-        """Draw the parents of whole passes and queue them.  Do not synchronize.
+        """Draw the parents of whole passes and hand them to the engine.
 
         The assignments for the whole chunk are drawn at once and the gate holds
-        for the chunk, so no pass waits on the host.
+        for the chunk, so no pass waits on the host.  The engine's ``_launch``
+        queues the passes, or runs them and waits when it cannot queue.
         """
         params = handle.params
         M, K = params.n_walkers, params.walk_steps
@@ -591,9 +592,10 @@ class DeviceBackend:
 
     def _launch(self, handle, slots, parent_niches, logl_floor: float,
                 top_band: float) -> None:
-        """Queue one pass per row of ``slots``, an int32 ``(passes, M)`` array
-        of parent pool slots, and do not wait.  ``parent_niches`` holds the
-        niche of each parent, for the move tally."""
+        """Run one pass per row of ``slots``, an int32 ``(passes, M)`` array of
+        parent pool slots: queue the passes, or run them and wait when the
+        engine cannot queue.  ``parent_niches`` holds the niche of each
+        parent, for the move tally."""
         raise NotImplementedError
 
     def sync(self) -> None:

@@ -404,9 +404,11 @@ def _shape_of(resume, params, backend):
     the shape makes that exact by construction, and a device that cannot hold it
     refuses in ``prepare`` rather than quietly running something else.
 
-    A survey can only continue on the engine that wrote it.  Restoring a
-    device's per-walker states onto a host generator, or the reverse, is not a
-    continuation of anything.
+    A survey can only continue on an engine that restores the random state of
+    the engine that wrote it: that engine itself, or one its
+    ``Capabilities.resumes_from`` names.  Restoring a device's per-walker
+    states onto a host generator, or the reverse, is not a continuation of
+    anything.
     """
     from dataclasses import replace
 
@@ -415,11 +417,12 @@ def _shape_of(resume, params, backend):
         return params
     engine = getattr(backend.caps, "name", "")
     wrote = resume.rng.get("engine", engine)
-    if wrote != engine:
+    if wrote != engine and wrote not in getattr(backend.caps, "resumes_from", ()):
         raise ValueError(
             f"this survey was written by the {wrote!r} engine and is being "
-            f"resumed on {engine!r}. A survey continues on the engine that "
-            f"wrote it, because the random state it carries is that engine's.")
+            f"resumed on {engine!r}. A survey continues on an engine that "
+            f"restores the random state it carries, and {engine!r} does not "
+            f"restore {wrote!r}'s.")
     if params.n_walkers != was.n_walkers or (
             params.checkpoint_every != was.checkpoint_every):
         # Not a warning: a different shape is a different run, and silently

@@ -159,18 +159,23 @@ class WgslArchive:
         self._count = 0
         self._check_sizes(cand_words, pool_words)
         self.resident = r = Resident()
-        r.alloc("cand", np.uint32, (cand_words,))
-        r.alloc("cand_state", np.float32, (self.n_cand * self.state_dim,))
-        r.alloc("pool", np.uint32, (pool_words,))
-        r.write("pool", np.full(self.capacity, EMPTY_FITNESS, np.float32).view(np.uint32),
-                self._pool["P_FIT"])
-        r.write("pool", np.full(self.capacity, -1, np.int32).view(np.uint32),
-                self._pool["P_NICHE"])
-        r.alloc("pool_state", np.float32, (self.capacity * self.state_dim,))
-        r.alloc("slot_map", np.int32, (self.n_niche,), fill=_EMPTY_CELL)
-        r.alloc("winners", np.uint32, (2 * self.capacity,))
-        n_stats = 2 * (_MOVES_PAIR + N_MOVE_TYPES * len(MOVE_COUNTERS))
-        r.alloc("stats", np.uint32, (n_stats,))
+        try:
+            r.alloc("cand", np.uint32, (cand_words,))
+            r.alloc("cand_state", np.float32, (self.n_cand * self.state_dim,))
+            r.alloc("pool", np.uint32, (pool_words,))
+            r.write("pool", np.full(self.capacity, EMPTY_FITNESS,
+                                    np.float32).view(np.uint32), self._pool["P_FIT"])
+            r.write("pool", np.full(self.capacity, -1, np.int32).view(np.uint32),
+                    self._pool["P_NICHE"])
+            r.alloc("pool_state", np.float32, (self.capacity * self.state_dim,))
+            r.alloc("slot_map", np.int32, (self.n_niche,), fill=_EMPTY_CELL)
+            r.alloc("winners", np.uint32, (2 * self.capacity,))
+            n_stats = 2 * (_MOVES_PAIR + N_MOVE_TYPES * len(MOVE_COUNTERS))
+            r.alloc("stats", np.uint32, (n_stats,))
+        except BaseException:
+            # A device that ran out of memory partway gets back what it gave.
+            r.release()
+            raise
         self._sources = {name: self._source(name) for name in _KERNELS}
 
     def _check_sizes(self, cand_words: int, pool_words: int) -> None:
@@ -422,4 +427,8 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>,
         self.resident.write("stats", fixed.view(np.uint32), 2 * _GAIN_PAIR)
         if moves is not None:
             tally = np.asarray(moves, np.int64).reshape(-1)
+            if tally.size != N_MOVE_TYPES * len(MOVE_COUNTERS):
+                raise ValueError(f"a move tally holds {N_MOVE_TYPES} x "
+                                 f"{len(MOVE_COUNTERS)} counters, and {tally.size} "
+                                 f"were given")
             self.resident.write("stats", tally.view(np.uint32), 2 * _MOVES_PAIR)

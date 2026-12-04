@@ -350,3 +350,38 @@ differs only at a cell edge, within `lambda_tolerance`. Every step rebuilds
 every transition matrix and peels the whole tree.
 
 ::: hifuku.wgsl.walk.WgslWalk
+
+## The survey backend
+
+`WgslBackend` runs a whole survey through the shared driver, selected as
+`device="wgsl"`. It seeds its walker generators as the CUDA engine does. A
+survey of one seed therefore draws one generator stream on both engines, and
+a snapshot of either engine continues on the other. With prune-regraft and
+interchange moves only, a WGSL survey reaches the same niches with the same
+trees as a CUDA survey, and each fitness is within the walker bound.
+`scripts/wgsl_survey_compare.py` compares the CPU, CUDA and WGSL engines on
+one budget.
+
+A resume across the two engines restores the elites, the parent draw and the
+walker generators exactly, with two differences in the counters it carries.
+The WGSL pool holds its gain in units of 2^-20, so a CUDA gain counter
+resumed on WGSL is rounded to that unit, which is exact where
+`gain_is_exact` holds. The WGSL pool holds each residual as a float-float
+pair, so the residual of a restored elite is the pair nearest the CUDA
+float64 value. Neither changes what the walk does next.
+
+The WGSL engine does not measure device time. A WGSL record's
+`device_seconds` is zero, as on the host, and its device work is in
+`wall_seconds`. Each pass is one submission, which the host waits for, so
+that a browser or a driver does not stop a long one.
+
+WebGPU reports neither the total nor the free memory of a device, for reasons
+of portability and privacy. The engine therefore checks each buffer against
+the storage limit of one binding before it allocates, and finds the total by
+allocation. `WgslBackend.fit` allocates the walkers' largest buffers and halves
+a walker count left to the engine until they allocate. `prepare` halves the
+pool's capacity the same way, but never below the trees it must place. A
+walker count the caller states is not lowered: a device that cannot hold it
+refuses the run. This method relies on the driver to report an out-of-memory
+error. Some drivers stop the device instead. On a device that shares the
+host's memory, the host can begin to swap before the driver reports anything.

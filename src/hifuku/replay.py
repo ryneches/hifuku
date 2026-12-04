@@ -17,6 +17,10 @@ from dataclasses import dataclass
 
 from hifuku.digest import AB_INITIO
 
+#: The device that runs each engine a record can name.  A record is replayed on
+#: the engine that wrote it, because the engines' last bits differ.
+_DEVICE_OF_ENGINE = {"cpu": "cpu", "numba-cuda": "cuda", "wgsl": "wgsl"}
+
 
 @dataclass(frozen=True)
 class Replay:
@@ -109,8 +113,11 @@ def replay_record(survey, run, gene: str, chart: int = 0, *,
         resume = parent.snapshot
 
     if backend is None:
-        device = "cpu" if record.engine == "cpu" else "cuda"
-        backend = _resolve_backend(device, stored_fields(record.gpu_params))
+        if record.engine not in _DEVICE_OF_ENGINE:
+            raise ProvenanceError(f"the record names the engine {record.engine!r}, "
+                                  f"which this version cannot run")
+        backend = _resolve_backend(_DEVICE_OF_ENGINE[record.engine],
+                                   stored_fields(record.gpu_params))
     params = ArchiveParams.from_record(record.params)
     session = SurveyRun(None, survey.framework, record.device, backend, params,
                         tasks=[])

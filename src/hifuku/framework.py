@@ -70,14 +70,22 @@ def toml_value(value) -> str:
 
 
 
-def _device_arch() -> str:
+def _device_arch(device: str | None = None) -> str:
     """What the host can compute on, as one string.
 
     On a machine with a usable device this is the compute capability, because
     that is the thing that decides which kernels run and how they round.  On a
-    host without one it is the platform machine string.  A framework records it
-    so that two frameworks which disagree can say whether the machines did.
+    host without one it is the platform machine string.  For a run on
+    ``device="wgsl"`` it is the WebGPU adapter that did the work.  A framework
+    records it so that two frameworks which disagree can say whether the
+    machines did.
     """
+    if device == "wgsl":
+        try:
+            from hifuku.wgsl.device import adapter_summary
+            return adapter_summary()
+        except Exception:
+            return "unknown"
     try:
         from numba import cuda
         if cuda.is_available():

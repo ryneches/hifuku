@@ -61,6 +61,12 @@ class Capabilities:
         ``"float32"`` or ``"float64"``.  A survey record copies this, and a
         comparison between two records reads it.  An empty mapping records
         nothing, and a comparison refuses it.
+    resumes_from : tuple of str
+        The other engines whose snapshots this backend continues.  A snapshot
+        carries its engine's random state, so a backend continues only a
+        snapshot whose state it restores exactly.  The CUDA and WebGPU engines
+        hold the same host generator and the same xoroshiro128+ word pair per
+        walker, so each continues the other's.
     """
 
     name: str
@@ -68,6 +74,7 @@ class Capabilities:
     defaults: Mapping[str, Any] = field(default_factory=dict)
     can_read_trees: bool = True
     precision: Mapping[str, str] = field(default_factory=dict)
+    resumes_from: tuple = ()
 
 
 @dataclass(frozen=True)
@@ -220,13 +227,16 @@ class Backend(Protocol):
 
     def submit_batch(self, handle, keys, n_variations: int,
                      logl_floor: float) -> None:
-        """Queue ``n_variations`` variations.  Do not synchronize.
+        """Run ``n_variations`` variations, or queue them.
 
         Draw the parents from ``keys``, which holds the niche keys the driver
         knows about.  Apply ``logl_floor`` as the log-likelihood gate: a
         variation below it does not make a niche.  Place every candidate before
         this call returns control to the driver, or queue the placement on the
-        same stream.
+        same stream.  A backend that can queue work returns without waiting,
+        so that the driver can call the monitor while the device works; one
+        that cannot may finish the work before it returns.  Either way, the
+        driver calls ``sync`` before it reads.
         """
 
     def sync(self) -> None:

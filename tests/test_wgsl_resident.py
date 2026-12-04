@@ -147,6 +147,21 @@ def test_an_unknown_buffer_is_refused():
         r.run([Step(_COUNT, 1, ("nothing",))])
 
 
+def test_release_destroys_every_buffer(monkeypatch):
+    destroyed = []
+    r = _resident()
+    r.alloc("a", np.uint32, (8,))
+    r.alloc("b", np.float32, (8,))
+    # The backend's own buffer class, which overrides destroy.
+    kind = type(r._buffers["a"].buffer)
+    real = kind.destroy
+    monkeypatch.setattr(kind, "destroy", lambda self: destroyed.append(self) or real(self))
+    r.release()
+    assert len(destroyed) == 2
+    with pytest.raises(KeyError, match="a"):
+        r.read("a", 0, 1)
+
+
 def test_a_read_past_the_end_is_refused():
     r = _resident()
     r.alloc("a", np.uint32, (8,))

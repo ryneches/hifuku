@@ -147,7 +147,10 @@ class CudaBackend(DeviceBackend):
                                  # packed state holds float32 branch lengths,
                                  # and the residual is read from those lengths.
                                  precision={"logL": "float32", "z": "float32",
-                                            "edge_len": "float32"})
+                                            "edge_len": "float32"},
+                                 # The same host generator and the same
+                                 # xoroshiro128+ word pair per walker.
+                                 resumes_from=("wgsl",))
         from hifuku.timing import CudaWork
         #: Adds up how long the device worked.  ``_launch`` wraps its launches
         #: in this and nothing else, so the total is the device's own rather
