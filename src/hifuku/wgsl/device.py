@@ -142,14 +142,50 @@ def adapter_summary() -> str:
     return f"{info['device']} ({info['backend_type']}, {info['adapter_type']})"
 
 
+#: Caps that :func:`limited` sets on the device limits, by name.
+_CAPS: dict = {}
+
+
+@contextmanager
+def limited(*, storage: int | None = None, buffer: int | None = None,
+            workgroups: int | None = None):
+    """Cap the limit functions of this module inside the ``with`` block.
+
+    A survey that is prepared inside the block is sized as on a device with
+    these limits, for example the WebGPU defaults that a browser grants.  A
+    cap above the device's own limit has no effect.
+    """
+    saved = dict(_CAPS)
+    for key, value in (("storage", storage), ("buffer", buffer),
+                       ("workgroups", workgroups)):
+        if value is not None:
+            _CAPS[key] = int(value)
+    try:
+        yield
+    finally:
+        _CAPS.clear()
+        _CAPS.update(saved)
+
+
+def _capped(key: str, own: int) -> int:
+    return min(own, _CAPS[key]) if key in _CAPS else own
+
+
 def storage_limit() -> int:
     """Return the largest storage buffer, in bytes, that one binding can hold."""
-    return int(default_device().limits["max-storage-buffer-binding-size"])
+    return _capped("storage",
+                   int(default_device().limits["max-storage-buffer-binding-size"]))
+
+
+def buffer_limit() -> int:
+    """Return the largest buffer, in bytes, that the device creates."""
+    return _capped("buffer", int(default_device().limits["max-buffer-size"]))
 
 
 def workgroup_limit() -> int:
     """Return the largest workgroup count that one dispatch dimension can hold."""
-    return int(default_device().limits["max-compute-workgroups-per-dimension"])
+    return _capped("workgroups",
+                   int(default_device().limits["max-compute-workgroups-per-dimension"]))
 
 
 def run_kernel(code: str, inputs: Sequence[np.ndarray], out_nbytes: int,

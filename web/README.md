@@ -1,0 +1,72 @@
+# The browser application: development notes
+
+The page `docs/app.md` runs a Hifuku survey in the browser on the WGSL
+kernels, through WebGPU. Its code is the plain JavaScript in `docs/app/`,
+which the site serves as it is: there is no build step, so the files under
+`docs/app/` are the source and what runs. This folder, `web/`, holds only the
+tools that check that code. Nothing in it is served.
+
+## What Python writes
+
+Python prepares every survey the page runs, and the page replays it. Run
+this after any change to the WGSL kernels, the survey parameters or the
+framework code:
+
+```
+python scripts/web_export.py
+```
+
+It writes `docs/app/data/` (the example datasets, their frameworks and
+prepared surveys, and the WGSL sources stored by SHA-256) and `web/fixtures/`
+(the values the JavaScript tests compare with). `tests/test_web_export.py`
+fails while the committed files differ from what it writes. Three fixtures,
+`pass.json`, `newick.json` and `survey.json`, hold what a GPU computed, so
+they are compared with tolerances by the JavaScript tests, not byte for byte.
+
+## Checks
+
+```
+cd web
+npm ci
+npm run check    # tsc --noEmit --checkJs over docs/app and the tests
+npm test         # Vitest, under Node with Dawn (the webgpu package)
+```
+
+The tests run the kernels on the machine's WebGPU adapter, a software one
+included. On Linux, `VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json`
+runs them on Mesa's llvmpipe, as CI does. Each JavaScript module is compared
+with what Python computes:
+
+| Module | Compared with | Strictness |
+|---|---|---|
+| `numeric.js` | `math.fsum`, `np.quantile`, `.17g` | bit for bit |
+| `rng.js` | numpy's PCG64 and `Generator.integers` | bit for bit |
+| `walkstate.js`, `landscape.js` | Newick and landscape rows | bit for bit |
+| `halt.js` | the QD-score rule | decisions equal; the growth exponent within 4 ulp |
+| `gpu/walk.js`, `gpu/archive.js` | one pass of 512 walkers | 99% of niches equal; fitness within 1e-4 |
+| `driver.js` | a whole survey of the synthetic gene B | elite count within 10%, best within 1e-3 |
+
+On an NVIDIA GB10 the pass and the survey match Python exactly.
+
+## The page in a browser
+
+`smoke.mjs` serves a built site and runs the page in headless Chromium:
+a survey of the synthetic gene B to its halt, a hover trace, a click tree,
+the JSON download, the reset when the gene changes, and Stop on an NCLDV
+gene. It needs Playwright's Chromium (`npx playwright install --with-deps
+chromium`):
+
+```
+mkdocs build -d /tmp/hifuku-site
+cd web && npm run smoke -- /tmp/hifuku-site --software
+```
+
+Headless Chromium on Linux does not reach every GPU; on an NVIDIA GB10 it
+offers only its software adapter, SwiftShader, which `--software` allows.
+The page refuses that adapter without it, as it should. Safari, and Chrome on
+a desktop, are checked by hand.
+
+## Vendored libraries
+
+`npm run vendor` copies uPlot from `node_modules` into `docs/app/vendor/`,
+with its version and license in `docs/app/vendor/VENDOR.md`.

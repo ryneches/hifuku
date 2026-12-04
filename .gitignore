@@ -38,9 +38,12 @@ datasets/survey_v019/*.fa
 datasets/survey_v019/*.log
 datasets/survey_v019/*_ml.*
 notebooks/__marimo__/
-# processed alignments that notebooks/chart-selection.py writes from the
-# marker alignments
-datasets/ncldv_markers/core/
+# notebooks/chart-selection.py writes the processed marker alignments to
+# datasets/ncldv_markers/core/.  Those are tracked: the browser export and the
+# surveys read them.  A survey file that notebooks/illumination.py writes
+# there is not.
+datasets/ncldv_markers/core/*.h5
+datasets/ncldv_markers/core/*.toml
 
 # downloaded input data, too large for the repository
 datasets/gtdb/
@@ -86,3 +89,6 @@ docs/talks/*/*.toc
 # the seal is a source asset, not a scratch preview; the poster will not build
 # without it
 !docs/posters/isme2026/kyoto-university_logo*.png
+
+# development dependencies of the browser application (web/package.json)
+web/node_modules/

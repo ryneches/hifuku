@@ -1,0 +1,97 @@
+import { expect, test } from "vitest";
+import { readFileSync } from "node:fs";
+import { openDevice, chooseArithmetic } from "../../docs/app/gpu/device.js";
+import { Kernels } from "../../docs/app/gpu/kernels.js";
+import { Backend } from "../../docs/app/backend.js";
+import { runSurvey } from "../../docs/app/driver.js";
+import { surveyJson } from "../../docs/app/format.js";
+
+/** @param {string} p */
+const read = (p) => JSON.parse(readFileSync(new URL(p, import.meta.url), "utf8"));
+
+async function setup() {
+  const fw = read("../../docs/app/data/examples/synthetic_2d/framework.json");
+  const task = fw.tasks.find((/** @type {any} */ t) => t.gene === "geneB");
+  const opened = await openDevice({ allowSoftware: true });
+  const arithmetic = await chooseArithmetic(opened.device, read("../../docs/app/data/probe.json"));
+  const kernels = new Kernels(read(`../../docs/app/data/examples/synthetic_2d/kernels-${arithmetic.name}.json`));
+  return { fw, task, opened, arithmetic,
+           b: await Backend.open(opened.device, kernels, arithmetic, fw, task) };
+}
+
+test("the survey JSON has every field of the format, and is strict JSON", async () => {
+  const { fw, task, b, arithmetic, opened } = await setup();
+  const out = surveyJson(fw, task, await runSurvey(b, fw, task),
+    { engine: "wgsl-browser", adapter: "test", arithmetic: arithmetic.name });
+  for (const key of ["framework_digest", "task_digest", "history", "landscape", "qd", "elites",
+                     "stop_reason", "host_rng", "params", "precision"])
+    expect(out).toHaveProperty(key);
+  expect(JSON.parse(JSON.stringify(out))).toEqual(out);
+  expect(out.elites.every((/** @type {any} */ e) => typeof e.newick === "string")).toBe(true);
+  b.release();
+  opened.device.destroy();
+});
+
+test("stop after the first checkpoint still gives survey JSON", async () => {
+  const { fw, task, b, opened } = await setup();
+  const control = new AbortController();
+  const result = await runSurvey(b, fw, task, { signal: control.signal, onCheckpoint: () => control.abort() });
+  expect(result.stopReason).toBe("stopped");
+  expect(result.history.length).toBe(2);
+  expect(result.elites.length).toBeGreaterThan(0);
+  b.release();
+  opened.device.destroy();
+});
+
+/**
+ * A backend whose submission fails after the first checkpoint, before the
+ * device reports its loss: in a browser, a pending read can reject before
+ * device.lost resolves.
+ * @param {() => void} loseDevice
+ */
+function failingBackend(loseDevice) {
+  let submits = 0;
+  const stats = { nKeys: 2, gain: 0, best: -10, eliteRange: 1, moves: new BigInt64Array(4) };
+  return /** @type {any} */ ({
+    readStats: async () => stats,
+    readKeys: async (/** @type {number} */ since) => (since ? new Int32Array(0) : Int32Array.of(5, 9)),
+    readElites: async () => ({ ij: Int32Array.of(0, 0, 0, 1), logl: Float64Array.of(-10, -11) }),
+    readMap: async () => ({ r0: 0, c0: 0, rows: 1, cols: 2, values: Float64Array.of(-10, -11) }),
+    submitBatch: async () => {
+      if (++submits === 2) {
+        setTimeout(loseDevice, 5);
+        throw new Error("AbortError: the buffer was destroyed before its map completed");
+      }
+    },
+    finalize: async () => { throw new Error("unreachable"); },
+    hostRngState: () => ({}),
+  });
+}
+
+test("a read that fails before the loss is reported still ends as device-lost", async () => {
+  /** @type {(m: string) => void} */
+  let lose = () => {};
+  const lost = new Promise((resolve) => { lose = resolve; });
+  const fw = { constants: { landscape_levels: [0, 0.5, 1], landscape_peaks: 1, halt_qd_guard_doublings: 2 } };
+  const task = { params: { halt_rule: "qd_score", qd_tau: 0.25, rate_window: 10, logl_floor: null,
+    logl_margin: null, logl_margin_coeff: 5 }, n_sites: 100, per_checkpoint: 64, n_checkpoints: 5,
+    asks_for_a_halt: true };
+  const result = await runSurvey(failingBackend(() => lose("the GPU was reset")), fw, task, { lost });
+  expect(result.stopReason).toBe("device-lost");
+  expect(result.lostMessage).toBe("the GPU was reset");
+  expect(result.elites.length).toBe(2);
+  const lengths = [result.history.length, result.qd.length, result.landscape.length, result.moves.length];
+  expect(new Set(lengths).size).toBe(1);
+});
+
+test("a lost device stops the run and keeps its checkpoints", async () => {
+  const { fw, task, b, opened } = await setup();
+  let fired = 0;
+  const result = await runSurvey(b, fw, task, {
+    lost: opened.lost,
+    onCheckpoint: () => { if (++fired === 1) opened.device.destroy(); },
+  });
+  expect(result.stopReason).toBe("device-lost");
+  expect(result.history.length).toBeGreaterThanOrEqual(2);
+  expect(result.elites.length).toBeGreaterThan(0);
+});

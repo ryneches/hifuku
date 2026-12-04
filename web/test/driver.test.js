@@ -1,0 +1,60 @@
+import { expect, test } from "vitest";
+import { readFileSync } from "node:fs";
+import { openDevice, chooseArithmetic, isSoftware } from "../../docs/app/gpu/device.js";
+import { Kernels } from "../../docs/app/gpu/kernels.js";
+import { Backend } from "../../docs/app/backend.js";
+import { runSurvey } from "../../docs/app/driver.js";
+
+/** @param {string} p */
+const read = (p) => JSON.parse(readFileSync(new URL(p, import.meta.url), "utf8"));
+
+/**
+ * @param {string} dataset
+ * @param {(tasks: any[]) => any} pick
+ */
+async function setup(dataset, pick) {
+  const fw = read(`../../docs/app/data/examples/${dataset}/framework.json`);
+  const task = pick(fw.tasks);
+  const { device, adapterInfo } = await openDevice({ allowSoftware: true });
+  const arithmetic = await chooseArithmetic(device, read("../../docs/app/data/probe.json"));
+  const kernels = new Kernels(read(`../../docs/app/data/examples/${dataset}/kernels-${arithmetic.name}.json`));
+  return { fw, task, device, software: isSoftware({ info: adapterInfo }),
+           b: await Backend.open(device, kernels, arithmetic, fw, task) };
+}
+
+test("a synthetic survey agrees with Python's WGSL survey", async () => {
+  const F = read("../fixtures/survey.json");
+  const { fw, task, device, b } = await setup("synthetic_2d",
+    (tasks) => tasks.find((t) => t.gene === F.gene));
+  const result = await runSurvey(b, fw, task);
+  const nKeys = result.elites.length;
+  expect(Math.abs(nKeys - F.n_keys)).toBeLessThanOrEqual(0.1 * F.n_keys);
+  const best = Math.max(...result.elites.map((e) => e.logl));
+  expect(Math.abs(best - F.best)).toBeLessThanOrEqual(1e-3 * Math.abs(F.best));
+  expect(result.converged).toBe(F.converged);
+  if (F.converged) expect(Math.abs(result.history.length - F.n_history)).toBeLessThanOrEqual(2);
+  b.release();
+  device.destroy();
+});
+
+// A browser stops a GPU task that runs about 2 s.  The page refuses a
+// software adapter, so the limit applies to a hardware one, which must stay
+// well under it.  A software adapter, as in CI, must still stay under it.
+const BROWSER_LIMIT_SECONDS = 2.0;
+const HARDWARE_MARGIN_SECONDS = 1.0;
+
+test("no submission of any NCLDV gene comes near the browser's limit", { timeout: 600000 }, async () => {
+  // The cost of a pass grows with the walker count and the pattern count,
+  // which differ from gene to gene, so every gene's first batch is timed.
+  const fw = read("../../docs/app/data/examples/ncldv_markers/framework.json");
+  for (const t of fw.tasks) {
+    const { task, device, b, software } = await setup("ncldv_markers",
+      (tasks) => tasks.find((x) => x.gene === t.gene));
+    const keys = await b.readKeys(0);
+    await b.submitBatch(keys, task.per_checkpoint, -Infinity);
+    expect(b.lastSubmitSeconds, task.gene)
+      .toBeLessThan(software ? BROWSER_LIMIT_SECONDS : HARDWARE_MARGIN_SECONDS);
+    b.release();
+    device.destroy();
+  }
+});

@@ -1,0 +1,13 @@
+/* The application page (docs/app.md).  Every rule is scoped to it. */
+.hifuku-app .controls { display: flex; flex-wrap: wrap; gap: 0.6rem; align-items: center; }
+.hifuku-app select, .hifuku-app button { font: inherit; padding: 0.2rem 0.5rem; }
+.hifuku-app .status.error { color: #b3261e; }
+.hifuku-app .readout { min-height: 2.6em; }
+.hifuku-app .panels { display: flex; flex-wrap: wrap; gap: 1rem; align-items: flex-start; }
+.hifuku-app canvas { width: min(100%, 720px); height: auto; border: 1px solid #ccc; }
+.hifuku-app .side { flex: 1 1 260px; min-width: 260px; }
+.hifuku-app .trace { min-height: 190px; }
+.hifuku-app svg.tree { width: 100%; aspect-ratio: 1; }
+.hifuku-app svg.tree .edge { stroke: currentColor; }
+.hifuku-app svg.tree text { fill: currentColor; font-family: sans-serif; }
+.hifuku-app .note { font-size: 0.9em; opacity: 0.8; }

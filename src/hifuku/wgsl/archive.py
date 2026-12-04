@@ -185,10 +185,9 @@ class WgslArchive:
         CUDA pool sizes its capacity from free memory, so a capacity carried
         over from it can pass this limit, which a browser sets at 128 MiB.
         """
-        from hifuku.wgsl.device import default_device, storage_limit
+        from hifuku.wgsl.device import buffer_limit, storage_limit
 
-        limit = min(storage_limit(),
-                    int(default_device().limits["max-buffer-size"]))
+        limit = min(storage_limit(), buffer_limit())
         sizes = {
             f"the tree states of a capacity of {self.capacity} slots":
                 4 * self.capacity * self.state_dim,

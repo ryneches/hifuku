@@ -1,0 +1,79 @@
+import { describe, expect, test } from "vitest";
+import { readFileSync } from "node:fs";
+import { openDevice, chooseArithmetic } from "../../docs/app/gpu/device.js";
+import { Kernels } from "../../docs/app/gpu/kernels.js";
+import { Resident, replaySetup } from "../../docs/app/gpu/resident.js";
+
+/** @param {string} p */
+const data = (p) => JSON.parse(readFileSync(new URL(`../../docs/app/data/${p}`, import.meta.url), "utf8"));
+
+/** @param {any} value */
+function withGpu(value) {
+  const saved = globalThis.navigator.gpu;
+  Object.defineProperty(globalThis.navigator, "gpu", { value, configurable: true });
+  return () => Object.defineProperty(globalThis.navigator, "gpu", { value: saved, configurable: true });
+}
+
+describe("device", () => {
+  test("no WebGPU is refused with a reason", async () => {
+    const restore = withGpu(undefined);
+    try {
+      await expect(openDevice()).rejects.toMatchObject({ reason: "no-webgpu" });
+    } finally { restore(); }
+  });
+
+  test("a software adapter is refused unless asked for", async () => {
+    const fake = { requestAdapter: async () => ({ info: { vendor: "mesa", device: "llvmpipe" },
+      isFallbackAdapter: false, requestDevice: async () => { throw new Error("unused"); } }) };
+    const restore = withGpu(fake);
+    try {
+      await expect(openDevice()).rejects.toMatchObject({ reason: "software-only" });
+    } finally { restore(); }
+  });
+
+  test("a variant passes the self-test on this device", async () => {
+    const { device } = await openDevice({ allowSoftware: true });
+    const chosen = await chooseArithmetic(device, data("probe.json"));
+    expect(["fast-fma", "fast-split", "int-split"]).toContain(chosen.name);
+    device.destroy();
+  });
+});
+
+describe("kernels", () => {
+  test("a source whose digest does not match is refused", async () => {
+    const file = data("examples/synthetic_2d/kernels-int-split.json");
+    const role = "archive.claim";
+    const digest = file.roles.geneB[role];
+    file.sources[digest] = file.sources[digest] + "\n// changed";
+    await expect(new Kernels(file).source("geneB", role)).rejects.toThrow(/digest/);
+  });
+});
+
+describe("resident", () => {
+  test("write and read back words", async () => {
+    const { device } = await openDevice({ allowSoftware: true });
+    const kernels = new Kernels(data("examples/synthetic_2d/kernels-int-split.json"));
+    const r = new Resident(device, kernels, "geneB", { needsRuntime: false, runtimeGroup: 1 });
+    r.alloc("a", 10);
+    r.write("a", 2, new Uint32Array([7, 8, 9]));
+    expect(Array.from(await r.read("a", 0, 6))).toEqual([0, 0, 7, 8, 9, 0]);
+    r.release();
+    device.destroy();
+  });
+
+  test("a recorded setup replays: the seeded pool holds the seed", async () => {
+    const fw = data("examples/synthetic_2d/framework.json");
+    const task = fw.tasks.find((/** @type {any} */ t) => t.gene === "geneB");
+    const { device } = await openDevice({ allowSoftware: true });
+    const arithmetic = await chooseArithmetic(device, data("probe.json"));
+    const kernels = new Kernels(data(`examples/synthetic_2d/kernels-${arithmetic.name}.json`));
+    const r = new Resident(device, kernels, task.gene, arithmetic);
+    await replaySetup(r, task.setup);
+    const slots = (await r.read("stats", task.pool.stats.S_SLOTS, task.pool.stats.S_SLOTS + 1))[0];
+    expect(slots).toBe(task.seed.niches.length);
+    const niche = new Int32Array((await r.read("pool", task.pool.pool.P_NICHE, task.pool.pool.P_NICHE + 1)).buffer)[0];
+    expect(niche).toBe(task.seed.niches[0]);
+    r.release();
+    device.destroy();
+  });
+});
