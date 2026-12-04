@@ -43,12 +43,18 @@ test("a synthetic survey agrees with Python's WGSL survey", async () => {
 const BROWSER_LIMIT_SECONDS = 2.0;
 const HARDWARE_MARGIN_SECONDS = 1.0;
 
-test("no submission of the largest example comes near the browser's limit", async () => {
-  const { task, device, b, software } = await setup("ncldv_markers",
-    (tasks) => tasks.reduce((a, t) => (t.n_sites > a.n_sites ? t : a)));
-  const keys = await b.readKeys(0);
-  await b.submitBatch(keys, task.per_checkpoint, -Infinity);
-  expect(b.lastSubmitSeconds).toBeLessThan(software ? BROWSER_LIMIT_SECONDS : HARDWARE_MARGIN_SECONDS);
-  b.release();
-  device.destroy();
+test("no submission of any NCLDV gene comes near the browser's limit", { timeout: 600000 }, async () => {
+  // The cost of a pass grows with the walker count and the pattern count,
+  // which differ from gene to gene, so every gene's first batch is timed.
+  const fw = read("../../docs/app/data/examples/ncldv_markers/framework.json");
+  for (const t of fw.tasks) {
+    const { task, device, b, software } = await setup("ncldv_markers",
+      (tasks) => tasks.find((x) => x.gene === t.gene));
+    const keys = await b.readKeys(0);
+    await b.submitBatch(keys, task.per_checkpoint, -Infinity);
+    expect(b.lastSubmitSeconds, task.gene)
+      .toBeLessThan(software ? BROWSER_LIMIT_SECONDS : HARDWARE_MARGIN_SECONDS);
+    b.release();
+    device.destroy();
+  }
 });

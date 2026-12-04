@@ -21,8 +21,12 @@ import { qdDecision, qdRow } from "./halt.js";
  *   dropped: number|null, capacity: number|null, hostRng: object, lostMessage: string|null}} SurveyResult
  */
 
-/** The device was lost; carries the browser's message. */
-class DeviceLost extends Error {}
+/**
+ * How long an operation's error waits for the device to report its loss.  A
+ * pending read can reject before device.lost resolves, so an error is a loss
+ * when the report comes within this time.
+ */
+const LOSS_REPORT_MS = 1000;
 
 /**
  * The trailing-window coverage and precision rates of the history row, as
@@ -55,11 +59,9 @@ export async function runSurvey(b, framework, task, { onCheckpoint, signal, lost
   const C = framework.constants;
   if (p.halt_rule !== "qd_score") throw new Error(`the halt rule ${p.halt_rule} is not supported here`);
   const started = performance.now();
-
-  /** @template T @param {Promise<T>} promise @returns {Promise<T>} */
-  const watched = (promise) => (lost
-    ? Promise.race([promise, lost.then((m) => { throw new DeviceLost(m); })])
-    : promise);
+  /** @type {string|null} */
+  let lostMessage = null;
+  lost?.then((m) => { lostMessage = m; });
 
   /** The gate floor, as driver._floor. @param {number} best */
   const floorOf = (best) => {
@@ -73,7 +75,7 @@ export async function runSurvey(b, framework, task, { onCheckpoint, signal, lost
 
   /** The elites and the floor of a landscape row, as driver._elites. @param {number} floor */
   const elitesAt = async (floor) => {
-    const { ij, logl } = await watched(b.readElites());
+    const { ij, logl } = await b.readElites();
     if (!Number.isFinite(floor)) floor = logl.length ? Math.min(...logl) : 0;
     return { ij, logl, floor };
   };
@@ -93,12 +95,10 @@ export async function runSurvey(b, framework, task, { onCheckpoint, signal, lost
   /** @type {SurveyResult["stopReason"]} */
   let stopReason = "budget";
   let last = { ij: new Int32Array(0), logl: new Float64Array(0), floor: 0 };
-  /** @type {string|null} */
-  let lostMessage = null;
 
   try {
-    let stats = await watched(b.readStats());
-    let keys = await watched(b.readKeys(0));
+    let stats = await b.readStats();
+    let keys = await b.readKeys(0);
     history.push([0, stats.nKeys, stats.best, NaN, NaN]);
     last = await elitesAt(floorOf(stats.best));
     landscape.push(landscapeRow(last.ij, last.logl, last.floor, C));
@@ -116,7 +116,7 @@ export async function runSurvey(b, framework, task, { onCheckpoint, signal, lost
 
     const submit = async (/** @type {number} */ floor) => {
       const begun = performance.now();
-      await watched(b.submitBatch(keys, task.per_checkpoint, floor));
+      await b.submitBatch(keys, task.per_checkpoint, floor);
       return (performance.now() - begun) / 1000;
     };
 
@@ -125,8 +125,16 @@ export async function runSurvey(b, framework, task, { onCheckpoint, signal, lost
     } else {
       let seconds = await submit(floorOf(stats.best));
       for (let cp = 0; cp < task.n_checkpoints; cp++) {
-        stats = await watched(b.readStats());
+        // Every read of the checkpoint comes first, and its rows are pushed
+        // together after them, so a device lost during a read leaves the
+        // rows of every earlier checkpoint whole and of equal length.
+        stats = await b.readStats();
+        const elites = await elitesAt(floorOf(stats.best));
+        const fresh = stats.nKeys > nCopied ? await b.readKeys(nCopied) : null;
+        const map = onCheckpoint ? await b.readMap() : null;
+
         total += task.per_checkpoint;
+        last = elites;
         checkpointSeconds.push(seconds);
         cpNew.push(stats.nKeys - prevKeys);
         cpGain.push(stats.gain - prevGain);
@@ -137,8 +145,8 @@ export async function runSurvey(b, framework, task, { onCheckpoint, signal, lost
         const [coverage, precision] = windowedRates(cpNew, cpGain, stats.eliteRange || 1,
           p.rate_window, stats.nKeys);
         history.push([total, stats.nKeys, stats.best, coverage, precision]);
-        last = await elitesAt(floorOf(stats.best));
         qd.push(qdRow(last.logl, qd));
+        landscape.push(landscapeRow(last.ij, last.logl, last.floor, C));
         const { halts, beta } = qdDecision(history.slice(-qd.length).map((r) => r[0]), qd,
           p.qd_tau, C.halt_qd_guard_doublings);
         const halting = task.asks_for_a_halt && halts;
@@ -146,17 +154,16 @@ export async function runSurvey(b, framework, task, { onCheckpoint, signal, lost
           converged = true;
           haltIter = total;
         }
-        if (stats.nKeys > nCopied) {
-          const fresh = await watched(b.readKeys(nCopied));
+        if (fresh) {
           keys = Int32Array.from([...keys, ...fresh]);
           nCopied = stats.nKeys;
         }
-        landscape.push(landscapeRow(last.ij, last.logl, last.floor, C));
         const more = cp + 1 < task.n_checkpoints && !halting && keys.length > 0;
         if (onCheckpoint) {
           await onCheckpoint({ index: cp + 1, iters: total, nFilled: stats.nKeys, best: stats.best,
-            beta, map: await watched(b.readMap()), final: !more || Boolean(signal?.aborted) });
+            beta, map, final: !more || Boolean(signal?.aborted) });
         }
+        if (lostMessage !== null) throw new Error(lostMessage);
         if (halting) {
           stopReason = "halted";
           break;
@@ -170,9 +177,15 @@ export async function runSurvey(b, framework, task, { onCheckpoint, signal, lost
       }
     }
   } catch (error) {
-    if (!(error instanceof DeviceLost)) throw error;
+    // A device that is lost makes its pending reads fail, before or after it
+    // reports the loss.  An error is a loss when the report comes in time.
+    if (lost && lostMessage === null) {
+      const reported = await Promise.race([lost,
+        new Promise((resolve) => setTimeout(() => resolve(null), LOSS_REPORT_MS))]);
+      if (reported !== null) lostMessage = /** @type {string} */ (reported);
+    }
+    if (lostMessage === null) throw error;
     stopReason = "device-lost";
-    lostMessage = error.message;
   }
 
   /** @type {SurveyResult["elites"]} */

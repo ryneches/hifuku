@@ -81,8 +81,17 @@ _DEVICE_FIXTURES = {"pass.json", "newick.json", "survey.json"}
 def test_the_committed_export_is_what_the_code_writes(tmp_path):
     """A change to Hifuku that changes a kernel or a framework must be
     exported again, and this fails until it is."""
+    import sys
+
     from hifuku.constants import WEBGPU_DEFAULT_LIMITS
     from hifuku.wgsl.device import buffer_limit, storage_limit, workgroup_limit
+    # The export holds host float results (eigenvectors of the rate matrix,
+    # the chart's inverse, seed log-likelihoods).  numpy on macOS uses another
+    # linear algebra library, which can round one of them in its last place,
+    # so the files are compared on Linux, where they are written.
+    if not sys.platform.startswith("linux"):
+        pytest.skip("the export is written and compared on Linux; another "
+                    "platform's linear algebra can round a value differently")
     own = {"storage": storage_limit(), "buffer": buffer_limit(),
            "workgroups": workgroup_limit()}
     short = {k: v for k, v in own.items() if v < WEBGPU_DEFAULT_LIMITS[k]}

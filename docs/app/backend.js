@@ -67,7 +67,19 @@ export class Backend {
    */
   static async open(device, kernels, arithmetic, framework, task) {
     const resident = new Resident(device, kernels, task.gene, arithmetic);
+    // WebGPU does not throw when it cannot make a buffer: the buffer is
+    // invalid, and the work that uses it is dropped.  The error scopes catch
+    // that here, where every buffer of the survey is made.
+    device.pushErrorScope("out-of-memory");
+    device.pushErrorScope("validation");
     await replaySetup(resident, task.setup);
+    const invalid = await device.popErrorScope();
+    const memory = await device.popErrorScope();
+    const error = memory ?? invalid;
+    if (error) {
+      resident.release();
+      throw new Error(`the survey's buffers could not be set up on this GPU: ${error.message}`);
+    }
     const archive = new Archive(resident, task, framework.constants);
     return new Backend(resident, archive, new Walk(resident, archive, task), framework, task);
   }

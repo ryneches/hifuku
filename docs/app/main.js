@@ -4,6 +4,7 @@
 import { Backend } from "./backend.js";
 import { runSurvey } from "./driver.js";
 import { loadFramework, surveyJson } from "./format.js";
+import { Session } from "./session.js";
 import { chooseArithmetic, GpuUnavailable, openDevice } from "./gpu/device.js";
 import { Kernels } from "./gpu/kernels.js";
 import { ChartView } from "./view/chart.js";
@@ -80,12 +81,7 @@ async function main() {
   let view = null;
   /** @type {Backend|null} */
   let backend = null;
-  /** @type {Map<string, {iters: number[], logl: number[]}>} */
-  let traces = new Map();
-  /** @type {Map<string, string>} */
-  let trees = new Map();
-  /** @type {object|null} */
-  let output = null;
+  const session = new Session();
   /** @type {AbortController|null} */
   let control = null;
 
@@ -103,6 +99,13 @@ async function main() {
 
   function selectGene() {
     const task = framework.tasks.find((/** @type {any} */ t) => t.gene === gene.value);
+    // A new gene or example starts a new run: nothing of the last run's
+    // traces, trees or survey may be shown or saved as this one's.
+    backend?.release();
+    backend = null;
+    session.reset();
+    save.disabled = true;
+    treeNote.textContent = "Click a niche to see its tree.";
     view = new ChartView(canvas, framework, task);
     view.draw();
     trace.show(null);
@@ -111,11 +114,6 @@ async function main() {
 
   async function illuminate() {
     const task = framework.tasks.find((/** @type {any} */ t) => t.gene === gene.value);
-    backend?.release();
-    traces = new Map();
-    trees = new Map();
-    output = null;
-    save.disabled = true;
     go.disabled = true;
     stop.disabled = false;
     example.disabled = gene.disabled = true;
@@ -128,25 +126,19 @@ async function main() {
         signal: control.signal, lost: opened.lost,
         onCheckpoint: (cp) => {
           if (cp.map) chart.update(cp.map);
-          for (const [key, v] of chart.values) {
-            const t = traces.get(key) ?? { iters: [], logl: [] };
-            t.iters.push(cp.iters);
-            t.logl.push(v);
-            traces.set(key, t);
-          }
+          session.recordCheckpoint(cp.iters, chart.values);
           readout.textContent = `Checkpoint ${cp.index} of ${task.n_checkpoints}: ` +
             `${cp.iters.toLocaleString()} variations, ${cp.nFilled} niches, ` +
             `best log-likelihood ${cp.best.toFixed(2)}` +
             (cp.beta === null ? "" : `, growth exponent ${cp.beta.toFixed(3)}`) + ".";
         },
       });
-      for (const e of result.elites) if (e.newick) trees.set(`${e.i},${e.j}`, e.newick);
       const reason = { halted: "The halt rule stopped the survey.", budget: "The survey used its whole budget.",
         stopped: "Stopped.", "device-lost": `The GPU was lost: ${result.lostMessage}.`,
         "no-keys": "The seed tree did not land on the chart." }[result.stopReason];
       readout.textContent += ` ${reason} ${result.elites.length} elites in ${result.wallSeconds.toFixed(1)} s.`;
-      output = surveyJson(framework, task, result,
-        { engine: "wgsl-browser", adapter, arithmetic: arithmetic.name });
+      session.finish(result.elites, surveyJson(framework, task, result,
+        { engine: "wgsl-browser", adapter, arithmetic: arithmetic.name }));
       save.disabled = false;
     } catch (error) {
       readout.textContent = `The survey failed: ${error instanceof Error ? error.message : String(error)}`;
@@ -161,7 +153,7 @@ async function main() {
     if (!view) return;
     const r = canvas.getBoundingClientRect();
     const [i, j] = view.nicheAt(event.clientX - r.left, event.clientY - r.top);
-    const t = traces.get(`${i},${j}`);
+    const t = session.traceOf(`${i},${j}`);
     view.hover = view.valueAt(i, j) === undefined ? null : [i, j];
     view.draw();
     trace.show(t ? { title: `Niche (${i}, ${j})`, iters: t.iters, logl: t.logl } : null);
@@ -170,7 +162,7 @@ async function main() {
     if (!view) return;
     const r = canvas.getBoundingClientRect();
     const [i, j] = view.nicheAt(event.clientX - r.left, event.clientY - r.top);
-    const newick = trees.get(`${i},${j}`) ?? (backend ? await backend.readTree(i, j) : null);
+    const newick = session.treeOf(`${i},${j}`) ?? (backend ? await backend.readTree(i, j) : null);
     if (newick) {
       treeNote.textContent = `The elite of niche (${i}, ${j}), log-likelihood ${view.valueAt(i, j)?.toFixed(2)}.`;
       drawTree(treeSvg, newick);
@@ -181,11 +173,12 @@ async function main() {
   go.addEventListener("click", illuminate);
   stop.addEventListener("click", () => control?.abort());
   save.addEventListener("click", () => {
-    if (!output) return;
-    const blob = new Blob([JSON.stringify(output)], { type: "application/json" });
-    const a = el("a", { href: URL.createObjectURL(blob), download: `${example.value}-${gene.value}.json` });
-    a.click();
-    URL.revokeObjectURL(a.getAttribute("href") ?? "");
+    if (!session.output) return;
+    const blob = new Blob([JSON.stringify(session.output)], { type: "application/json" });
+    const href = URL.createObjectURL(blob);
+    el("a", { href, download: `${example.value}-${gene.value}.json` }).click();
+    // Safari reads the file after the click returns, so the link outlives it.
+    setTimeout(() => URL.revokeObjectURL(href), 60000);
   });
   await loadExample();
 }

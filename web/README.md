@@ -48,6 +48,24 @@ with what Python computes:
 
 On an NVIDIA GB10 the pass and the survey match Python exactly.
 
+## The page in a browser
+
+`smoke.mjs` serves a built site and runs the page in headless Chromium:
+a survey of the synthetic gene B to its halt, a hover trace, a click tree,
+the JSON download, the reset when the gene changes, and Stop on an NCLDV
+gene. It needs Playwright's Chromium (`npx playwright install --with-deps
+chromium`):
+
+```
+mkdocs build -d /tmp/hifuku-site
+cd web && npm run smoke -- /tmp/hifuku-site --software
+```
+
+Headless Chromium on Linux does not reach every GPU; on an NVIDIA GB10 it
+offers only its software adapter, SwiftShader, which `--software` allows.
+The page refuses that adapter without it, as it should. Safari, and Chrome on
+a desktop, are checked by hand.
+
 ## Vendored libraries
 
 `npm run vendor` copies uPlot from `node_modules` into `docs/app/vendor/`,
