@@ -24,6 +24,7 @@ classifiers = [
     "Programming Language :: Python :: 3.15",
     "Topic :: Scientific/Engineering :: Bio-Informatics",
     "Operating System :: POSIX :: Linux",
+    "Operating System :: MacOS",
 ]
 dependencies = [
     "numpy",
@@ -33,6 +34,9 @@ dependencies = [
     "numba",
     "h5py",
     "polars",
+    # A Mac has no CUDA, so the WGSL engine (on Metal) is its only GPU engine.
+    # Elsewhere it is the optional extra "wgsl" below.
+    "wgpu>=0.33; sys_platform == 'darwin'",
 ]
 
 [project.scripts]
