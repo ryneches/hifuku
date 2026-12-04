@@ -15,10 +15,12 @@ python scripts/bench.py load runs/*.jsonl --to table.parquet
 ```
 
 `--size` is one of `smoke`, `small`, `medium` and `large`. `--repeats` sets
-the number of timed repeats after one warm-up. A CPU survey costs about a
-millisecond per variation, so the `survey` workload on the CPU engine runs for
-tens of minutes at `medium` and for hours at `large`; `--engine cuda wgsl`
-leaves it out. The default output file is
+the number of timed repeats after one warm-up. The `survey` workload on the
+CPU engine runs one checkpoint of each survey, on at most two timed seeds. Its
+time per checkpoint changes by about 1% between checkpoints and between seeds,
+so the shorter survey gives the same rate. Its survey results (niches, best
+log-likelihood) come from that shorter survey, and do not compare with the
+results of the GPU engines. The default output file is
 `bench-<host>-<UTC time>.jsonl` in the current folder. An engine that is not
 present gives a `skipped` record. A workload that fails gives an `error`
 record, and the run continues with the next workload.
@@ -141,4 +143,5 @@ larger size.
 | Run | Machine | GPU engines | Size | Commit |
 |---|---|---|---|---|
 | [`bench-stumpy-20261204T070421Z.jsonl`](runs/bench-stumpy-20261204T070421Z.jsonl) | NVIDIA GB10 (Cortex-X925 + Cortex-A725, 20 cores, 122 GiB); Ubuntu 24.04; Python 3.13.12 | CUDA; WGSL on Vulkan | small | `fbe4d61` |
+| [`bench-LixuandeMac-mini.local-20261204T081120Z.jsonl`](runs/bench-LixuandeMac-mini.local-20261204T081120Z.jsonl) | Apple M4 Pro, 12 cores, 24 GiB; macOS 27.2.1; Python 3.15.2 | WGSL on Metal | medium | `f19409e` |
 | [`bench-zaideMacBook-Pro.local-20261204T074308Z.jsonl`](runs/bench-zaideMacBook-Pro.local-20261204T074308Z.jsonl) | Apple M2 Pro, 12 cores, 16 GiB; macOS 26.6.2; Python 3.15.2 | WGSL on Metal | small | `5155983` |

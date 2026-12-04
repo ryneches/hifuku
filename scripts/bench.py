@@ -1142,6 +1142,24 @@ def _longest_dispatch(handle, params: dict, repeats: int) -> dict:
 #: The variation budget of the survey workload.
 _BUDGET = {"smoke": 256, "small": 4096, "medium": 16384, "large": 65536}
 
+#: The most timed seeds a CPU survey runs.
+_CPU_SEEDS = 2
+
+
+def _survey_plan(engine: str, budget: int, checkpoint: int, repeats: int):
+    """The budget of each survey and the number of timed seeds.
+
+    A GPU engine runs the whole budget on every seed.  The CPU engine costs
+    about a millisecond per variation at size small and some tens of
+    milliseconds at medium, and its time per checkpoint holds to about 1%
+    across the checkpoints of a survey and across seeds.  A CPU survey
+    therefore runs one checkpoint on at most two timed seeds, which gives
+    its rate as closely as the full budget would.
+    """
+    if engine != "cpu":
+        return budget, repeats
+    return min(budget, checkpoint), min(repeats, _CPU_SEEDS)
+
 
 @workload("survey", "survey", ("cpu", "cuda", "wgsl"))
 def _survey(engine, size, repeats):
@@ -1152,9 +1170,9 @@ def _survey(engine, size, repeats):
     Two datasets: random walkers and alignment of the preset's size, and the
     three synthetic genes with their neighbor-joining anchors, whose chart has
     a real likelihood landscape.  Seed 0 is the warm-up; seeds 1 to
-    ``repeats`` are timed.  A CPU survey costs about a millisecond per
-    variation, so the CPU engine at the medium and large sizes runs for tens
-    of minutes to hours.
+    ``repeats`` are timed.  The CPU engine runs a shorter survey on fewer
+    seeds (see ``_survey_plan``), so what its surveys find does not compare
+    with the GPU engines' results.
     """
     walkers, taxa, patterns = _WALKERS[size]
     walkers = min(walkers, 256)
@@ -1192,13 +1210,15 @@ def _surveys(engine, ctx, sizes: dict, walkers: int, budget: int, repeats: int):
     from hifuku.constants import MOVE_COUNTERS
     from hifuku.driver import run_survey
     from hifuku.params import ArchiveParams
+    checkpoint = walkers * _PASS_STEPS * 4
+    budget, repeats = _survey_plan(engine, budget, checkpoint, repeats)
     base = {**sizes, "walkers": walkers, "steps": _PASS_STEPS, "budget": budget,
+            "checkpoint_every": checkpoint,
             "warmup_seed": 0, "seeds": list(range(1, 1 + repeats))}
     runs = []
     for seed in range(1 + repeats):            # the first survey is the warm-up
         params = ArchiveParams(cell=0.02, n_iters=budget, seed=seed, n_walkers=walkers,
-                               walk_steps=_PASS_STEPS,
-                               checkpoint_every=walkers * _PASS_STEPS * 4,
+                               walk_steps=_PASS_STEPS, checkpoint_every=checkpoint,
                                logl_margin=30.0, force_full_run=True)
         start = time.perf_counter()
         with warnings.catch_warnings():
