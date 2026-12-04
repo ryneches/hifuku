@@ -28,6 +28,9 @@ from hifuku.wgsl.walker import walker_orders
 #: Words of output per walker: eight per anchor (A, B, shared and split counts,
 #: squared distance), then the placement (lambda1, lambda2, z, niche, unused).
 _OUT_STRIDE = 32
+#: Where the placement's fields start in a walker's output: each a float-float
+#: pair but the flat niche.  placement.wgsl writes them in this order.
+OUT_LAMBDA1, OUT_LAMBDA2, OUT_Z, OUT_NICHE = 24, 26, 28, 30
 
 
 def math_source(arithmetic: Arithmetic) -> str:
@@ -192,6 +195,7 @@ def placement_source(chart: ChartData, packed: Packed, n_leaves: int,
               f"const N_NODES: u32 = {2 * n_leaves - 1}u;\n"
               f"const WORKGROUP: u32 = {WGSL_WORKGROUP_SIZE}u;\n"
               f"const OUT_STRIDE: u32 = {_OUT_STRIDE}u;\n"
+              f"const OUT_PLACE: u32 = {OUT_LAMBDA1}u;\n"
               + "".join(f"const N_REF{k}: i32 = {len(a.keys)}i;\n"
                         for k, a in enumerate(chart.anchors))
               + wgsl_offsets(packed, "DATA") + _chart_constants(chart))
@@ -283,9 +287,11 @@ def walker_placement(states: np.ndarray, chart: ChartData,
     words = _run(states, chart, arithmetic)
     anchors = np.ascontiguousarray(words[:, :24]).reshape(len(words), 3, 8)
     s2 = _ff64(anchors[:, :, 6:8])
-    flat = words[:, 30].view(np.int32).astype(np.int64)
+    flat = words[:, OUT_NICHE].view(np.int32).astype(np.int64)
     n_side, n_off = chart.chart["n_side"], chart.chart["n_off"]
     niche = np.stack([flat // n_side - n_off, flat % n_side - n_off], axis=1)
     niche[flat == chart.chart["sink"]] = np.iinfo(np.int64).min
-    return Placement(_ff64(words[:, 24:26]), _ff64(words[:, 26:28]), _ff64(words[:, 28:30]),
+    return Placement(_ff64(words[:, OUT_LAMBDA1:OUT_LAMBDA1 + 2]),
+                     _ff64(words[:, OUT_LAMBDA2:OUT_LAMBDA2 + 2]),
+                     _ff64(words[:, OUT_Z:OUT_Z + 2]),
                      s2, niche)

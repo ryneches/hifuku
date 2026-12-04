@@ -462,6 +462,31 @@ def test_a_restored_gain_counter_continues_from_its_value():
     assert arch.counters()[0] == restored + 10.0
 
 
+def test_the_placement_and_tally_run_as_steps_of_another_submission():
+    """A walk on the device writes the candidate fields itself and runs the
+    pool's placement and tally in its own submission."""
+    rng = np.random.default_rng(29)
+    K, M = 2, 16
+    n = K * M
+    arch, host = _archive(64, n), HostPool(64)
+    niches, fits, states, zs = _batch(rng, n, sink=0.0)
+    outcome, gain = host.place(niches, fits, states, zs)
+    moves = rng.integers(0, 4, n).astype(np.int32)
+    flags = np.zeros(n, np.int32)
+    parent_fit = fits.copy()
+    parent_niche = rng.integers(0, 60, M).astype(np.int32)
+    host.tally(niches, moves, flags, outcome, gain, parent_fit, parent_niche, K,
+               _threshold(-990.0, 3.0))
+    # The fields a walk writes on the device, written here from the host.
+    arch.write_candidates(niches, fits, states, zs)
+    arch.write_tally_fields(moves, flags, parent_fit)
+    arch.resident.run(arch.placement_steps(SINK)
+                      + [arch.tally_step(parent_niche, K, N_SIDE, -990.0, 3.0)])
+    np.testing.assert_array_equal(arch.outcomes()[0], outcome)
+    np.testing.assert_array_equal(arch.counters()[2], host.moves)
+    _assert_same_pool(_device_by_niche(arch), host.by_niche())
+
+
 def test_the_counters_can_be_restored():
     arch = _archive(8, 8)
     moves = np.arange(4 * len(MOVE_COUNTERS), dtype=np.int64).reshape(4, -1) - 20

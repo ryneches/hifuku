@@ -4,7 +4,7 @@
 // normalized_s_sq_device, _barycentric_device and niche_of_device).
 // hifuku.wgsl.placement puts before this source the float-float library with
 // ff_rsqrt, the u64 and split libraries, and the constants N_LEAVES, N_NODES,
-// WORKGROUP, OUT_STRIDE (u32), N_REF<k> (i32), the start of each packed table
+// WORKGROUP, OUT_STRIDE, OUT_PLACE (u32), N_REF<k> (i32), the start of each packed table
 // (DATA_KEYS<k>, DATA_LENGTHS<k>, DATA_LEAVES<k>), and the chart: C<k>, T<k>
 // and S_COUNT<k> per anchor, ONE_MINUS_W, A_INV<i>, MBARY<i>, RHS_OFF<i>,
 // P3_<i>, BIN_ORIGIN, INV_CELL, BIN_OFFSET, N_GRID, SINK and PLACE,
@@ -243,7 +243,7 @@ fn place(w: u32) {
     if (i >= 0 && i < N_GRID && j >= 0 && j < N_GRID) {
         niche = i * N_GRID + j;
     }
-    let row = w * OUT_STRIDE + 24u;
+    let row = w * OUT_STRIDE + OUT_PLACE;
     out[row] = bitcast<u32>(lam1.x);
     out[row + 1u] = bitcast<u32>(lam1.y);
     out[row + 2u] = bitcast<u32>(lam2.x);

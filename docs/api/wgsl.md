@@ -328,3 +328,25 @@ NaN and no infinity, and a fitness can be `-inf`.
 ::: hifuku.precision.gain_is_exact
 
 ::: hifuku.precision.gain_error
+
+## The walk on the device
+
+`WgslWalk` runs one survey pass in one submission. Each walker loads its
+parent from a pool slot and walks `K` steps. Every step's candidate goes into
+the pool's candidate buffers, and the pool's placement and move tally follow.
+The host reads nothing during the pass.
+
+A step is a sequence of dispatches of the move, post-order, matrix, peel and
+placement kernels, which are the kernels the separate functions above run and
+test. Small kernels join them, and write each candidate in the canonical form
+and with the flags of the CUDA walk kernel. Each dispatch is short. This
+matters because a browser or Windows stops a GPU task that runs for about two
+seconds.
+
+From the same parents and generator words, the pass draws the same moves and
+the same generator stream as the CUDA walk. Topology moves give the same
+trees, bit for bit. The fitness is within `walker_fitness_error`, and a niche
+differs only at a cell edge, within `lambda_tolerance`. Every step rebuilds
+every transition matrix and peels the whole tree.
+
+::: hifuku.wgsl.walk.WgslWalk
