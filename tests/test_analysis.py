@@ -6,11 +6,10 @@ import pytest
 
 from hifuku import analysis
 
-RUN = Path(__file__).parents[1] / "surveys/move-mix/explore-20261120T063308Z"
-needs_run = pytest.mark.skipif(not RUN.exists(), reason="run not present")
+RUN = (Path(__file__).parents[1] / "datasets/reference-surveys"
+       / "explore-20261120T063308Z")
 
 
-@needs_run
 def test_load_takes_files_directories_globs_and_mixtures():
     files = sorted(RUN.glob("*.h5"))
     by_dir = analysis.load(RUN)
@@ -26,7 +25,6 @@ def test_load_refuses_a_path_that_matches_nothing(tmp_path):
         analysis.load(tmp_path / "missing.h5")
 
 
-@needs_run
 def test_run_chain_follows_parent_links_not_labels():
     survey = analysis.load(sorted(RUN.glob("*.h5"))[0]).popitem()[1]
     chain = analysis.run_chain(survey)
@@ -35,7 +33,6 @@ def test_run_chain_follows_parent_links_not_labels():
         assert child.surveys[0].parent == parent.run_id
 
 
-@needs_run
 def test_qd_history_rises_and_beta_is_nan_where_undecided():
     survey = analysis.load(sorted(RUN.glob("*.h5"))[0]).popitem()[1]
     v, q, beta = analysis.qd_history(survey)

@@ -39,6 +39,12 @@ describe only what is current.
   and `scripts/survey_gtdb_rnapol.sh` write there. The GTDB script keeps its
   inputs in `datasets/gtdb/rnapol` and writes its survey and log to
   `surveys/gtdb-rnapol`.
+- The repository holds the small synthetic move-mix run
+  `explore-20261120T063308Z` (5.9 MB) in `datasets/reference-surveys/`. The
+  tests that read it no longer skip where it was absent, so CI runs them, and
+  `scripts/survey_schematic.py` draws the survey schematic from a clone.
+- `notebooks/data/` holds notebook inputs only: the marker alignments in
+  `ncldv_markers/` and the simulated genes in `survey_v019/`.
 
 ### Removed
 - `datasets/multigene_overlap`, `datasets/example.nex` and

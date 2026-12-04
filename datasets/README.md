@@ -13,7 +13,20 @@ not move or rename an input that a survey has read.
 Three genes simulated on eight taxa, with the trees that generated them.
 `synthetic_2d/README.md` describes how they were made. The quick start of the
 README, most of the test suite and `scripts/bench.py` read them, and the
-surveys in `surveys/move-mix/explore-20261120T063308Z` record their paths.
+surveys in `reference-surveys/` record their paths.
+
+## `reference-surveys/`
+
+Survey files that tests and figures read, kept in the repository so that a
+clone can run those tests and draw those figures.
+
+`explore-20261120T063308Z/` is a move-mix run of `scripts/move_mix.sh` (5.9
+MB). It surveys gene B of `synthetic_2d/` on the chart of the three genes, with
+three move mixes and three seeds each, and each file holds every segment of
+one survey. `tests/test_analysis.py`,
+`tests/test_seal.py` and `tests/test_replay.py` read it, and so does
+`notebooks/move_mix_explore.py`. `scripts/survey_schematic.py` draws the
+survey schematic of the theory overview from `geneB__m0-s0.h5`.
 
 ## `fixtures/`
 
@@ -46,12 +59,18 @@ alignments and the taxonomy.
   `rnapol.toml` and the batch `rnapol-batch.toml`. The surveys in
   `surveys/gtdb-rnapol/` record these paths.
 
-## Inputs in other folders
+## Inputs in `notebooks/data/`
 
-The *Nucleocytoviricota* marker alignments of Guglielmini et al. (2019) are in
-`notebooks/data/ncldv_markers/`. The surveys in `surveys/move-mix/` and
-`surveys/ncldv-ordination/` record paths in `notebooks/data/ncldv_markers/core/`,
-so these alignments stay there.
+`notebooks/data/` holds the inputs of the notebooks. It holds no survey
+files.
+
+- `ncldv_markers/` holds the ten *Nucleocytoviricota* marker alignments of
+  Guglielmini et al. (2019). The notebook `chart-selection.py` writes the
+  processed alignments to `ncldv_markers/core/`, which git ignores. The
+  surveys in `surveys/move-mix/` and `surveys/ncldv-ordination/` record paths
+  in `ncldv_markers/core/`, so these alignments stay there.
+- `survey_v019/` holds three simulated genes and the trees that generated
+  them, which the notebook `alisim.py` makes and `illumination.py` reads.
 
 ## `surveys/`
 

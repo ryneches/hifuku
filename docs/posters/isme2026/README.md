@@ -37,8 +37,8 @@ Full digests:
 d533cb2f46cf88963df2608a8d950b575dd412ee1176b5da8a77837e08fd738a  figures/fig2_ordination.png
 ```
 
-The data files are in `notebooks/data/ncldv_markers/core/`, which git does not
-track.
+The data files were written to `notebooks/data/ncldv_markers/core/`, which git
+does not track.
 
 - `illumination_demo.h5` is one survey on the chart (capsid, tf2s, vltf3) of
   the genes capsid, rnapol1 and primase: LG model, cell 0.03, 1,000,000

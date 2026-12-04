@@ -1,0 +1,360 @@
+wrote /home/russell/Projects/hifuku/datasets/move-mix/explore-20261120T063308Z/geneB__m0-s0.h5: framework 6e40468de85e, 1 charts, 8 taxa, no runs.
+  built in 0.1 s; survey into it with 'hifuku survey BATCH.toml /home/russell/Projects/hifuku/datasets/move-mix/explore-20261120T063308Z/geneB__m0-s0.h5'
+== geneB__m0-s0-L1: mix 0 (0.043 0.107 0.800 0.050), seed 0, segment 1, 6144 variations
+/home/russell/Projects/hifuku/src/hifuku/survey_io.py:1559: RuntimeWarning: this budget gives 2 checkpoints.  The QD-score rule judges a checkpoint only at 4 or more times the variations of the first checkpoint, so this survey can halt at 0 checkpoints at most and will probably run the full budget.  Raise n_iters or lower checkpoint_every.
+  result = run_survey(self.backend, self.context(task), self.params,
+/home/russell/Projects/hifuku/src/hifuku/survey_io.py:1559: RuntimeWarning: The growth of the QD-score has not been measured past the guard after 6,100 variations, so the survey could not halt at tau = 0.1. No fitted model can project the cost.
+  result = run_survey(self.backend, self.context(task), self.params,
+  geneB: 384 walkers, checkpoint every 3072, 22 elites in 2 s
+appended to /home/russell/Projects/hifuku/datasets/move-mix/explore-20261120T063308Z/geneB__m0-s0.h5: 1 surveys, 1 charts, 22 elites.
+  project 'geneB__m0-s0', run 'geneB__m0-s0-L1'; the file now holds 1 runs
+== geneB__m0-s0-L2: mix 0 (0.043 0.107 0.800 0.050), seed 0, segment 2, 12288 variations
+/home/russell/Projects/hifuku/src/hifuku/survey_io.py:1559: RuntimeWarning: The QD-score is still growing (beta = 0.22 per doubling at 18,000 variations); the landscape has not settled to tau = 0.1. Projected total variations to the halt: about 38,000 (negative exponential), about 56,000 (Clench (Michaelis-Menten)), about 2.2 million (logarithmic). The models disagree by design; read them as a range, not an estimate.
+  result = run_survey(self.backend, self.context(task), self.params,
+  geneB: 384 walkers, checkpoint every 3072, 28 elites in 3 s
+appended to /home/russell/Projects/hifuku/datasets/move-mix/explore-20261120T063308Z/geneB__m0-s0.h5: 1 surveys, 1 charts, 28 elites.
+  project 'geneB__m0-s0', run 'geneB__m0-s0-L2'; the file now holds 2 runs
+== geneB__m0-s0-L3: mix 0 (0.043 0.107 0.800 0.050), seed 0, segment 3, 24576 variations
+/home/russell/Projects/hifuku/src/hifuku/survey_io.py:1559: RuntimeWarning: The QD-score is still growing (beta = 0.18 per doubling at 43,000 variations); the landscape has not settled to tau = 0.1. Projected total variations to the halt: about 110,000 (Clench (Michaelis-Menten)), about 8.3 million (logarithmic). The models disagree by design; read them as a range, not an estimate. The fitted negative exponential model puts the growth exponent at or below tau already, so it does not describe the growth of this survey.
+  result = run_survey(self.backend, self.context(task), self.params,
+  geneB: 384 walkers, checkpoint every 3072, 33 elites in 2 s
+appended to /home/russell/Projects/hifuku/datasets/move-mix/explore-20261120T063308Z/geneB__m0-s0.h5: 1 surveys, 1 charts, 33 elites.
+  project 'geneB__m0-s0', run 'geneB__m0-s0-L3'; the file now holds 3 runs
+== geneB__m0-s0-L4: mix 0 (0.043 0.107 0.800 0.050), seed 0, segment 4, 49152 variations
+/home/russell/Projects/hifuku/src/hifuku/survey_io.py:1559: RuntimeWarning: The QD-score is still growing (beta = 0.22 per doubling at 92,000 variations); the landscape has not settled to tau = 0.1. Projected total variations to the halt: about 10 million (logarithmic). The models disagree by design; read them as a range, not an estimate. The fitted negative exponential and Clench (Michaelis-Menten) models put the growth exponent at or below tau already, so they do not describe the growth of this survey.
+  result = run_survey(self.backend, self.context(task), self.params,
+  geneB: 384 walkers, checkpoint every 3072, 42 elites in 2 s
+appended to /home/russell/Projects/hifuku/datasets/move-mix/explore-20261120T063308Z/geneB__m0-s0.h5: 1 surveys, 1 charts, 42 elites.
+  project 'geneB__m0-s0', run 'geneB__m0-s0-L4'; the file now holds 4 runs
+== geneB__m0-s0-L5: mix 0 (0.043 0.107 0.800 0.050), seed 0, segment 5, 98304 variations
+/home/russell/Projects/hifuku/src/hifuku/survey_io.py:1559: RuntimeWarning: The QD-score is still growing (beta = 0.02 per doubling at 190,000 variations); the landscape has not settled to tau = 0.1. Projected total variations to the halt: about 2.7 million (logarithmic). The models disagree by design; read them as a range, not an estimate. The fitted negative exponential and Clench (Michaelis-Menten) models put the growth exponent at or below tau already, so they do not describe the growth of this survey.
+  result = run_survey(self.backend, self.context(task), self.params,
+  geneB: 384 walkers, checkpoint every 3072, 42 elites in 2 s
+appended to /home/russell/Projects/hifuku/datasets/move-mix/explore-20261120T063308Z/geneB__m0-s0.h5: 1 surveys, 1 charts, 42 elites.
+  project 'geneB__m0-s0', run 'geneB__m0-s0-L5'; the file now holds 5 runs
+== geneB__m0-s0-L6: mix 0 (0.043 0.107 0.800 0.050), seed 0, segment 6, 196608 variations
+  geneB: 384 walkers, checkpoint every 3072, 42 elites in 2 s
+appended to /home/russell/Projects/hifuku/datasets/move-mix/explore-20261120T063308Z/geneB__m0-s0.h5: 1 surveys, 1 charts, 42 elites.
+  project 'geneB__m0-s0', run 'geneB__m0-s0-L6'; the file now holds 6 runs
+== geneB__m0-s0-L6 halted
+== geneB__m0-s0-C4: continuation from 258048 to 1032192 variations, halt off
+  geneB: 384 walkers, checkpoint every 3072, 42 elites in 4 s
+appended to /home/russell/Projects/hifuku/datasets/move-mix/explore-20261120T063308Z/geneB__m0-s0.h5: 1 surveys, 1 charts, 42 elites.
+  project 'geneB__m0-s0', run 'geneB__m0-s0-C4'; the file now holds 7 runs
+wrote /home/russell/Projects/hifuku/datasets/move-mix/explore-20261120T063308Z/geneB__m0-s1.h5: framework 6e40468de85e, 1 charts, 8 taxa, no runs.
+  built in 0.1 s; survey into it with 'hifuku survey BATCH.toml /home/russell/Projects/hifuku/datasets/move-mix/explore-20261120T063308Z/geneB__m0-s1.h5'
+== geneB__m0-s1-L1: mix 0 (0.043 0.107 0.800 0.050), seed 1, segment 1, 6144 variations
+/home/russell/Projects/hifuku/src/hifuku/survey_io.py:1559: RuntimeWarning: this budget gives 2 checkpoints.  The QD-score rule judges a checkpoint only at 4 or more times the variations of the first checkpoint, so this survey can halt at 0 checkpoints at most and will probably run the full budget.  Raise n_iters or lower checkpoint_every.
+  result = run_survey(self.backend, self.context(task), self.params,
+/home/russell/Projects/hifuku/src/hifuku/survey_io.py:1559: RuntimeWarning: The growth of the QD-score has not been measured past the guard after 6,100 variations, so the survey could not halt at tau = 0.1. No fitted model can project the cost.
+  result = run_survey(self.backend, self.context(task), self.params,
+  geneB: 384 walkers, checkpoint every 3072, 23 elites in 2 s
+appended to /home/russell/Projects/hifuku/datasets/move-mix/explore-20261120T063308Z/geneB__m0-s1.h5: 1 surveys, 1 charts, 23 elites.
+  project 'geneB__m0-s1', run 'geneB__m0-s1-L1'; the file now holds 1 runs
+== geneB__m0-s1-L2: mix 0 (0.043 0.107 0.800 0.050), seed 1, segment 2, 12288 variations
+/home/russell/Projects/hifuku/src/hifuku/survey_io.py:1559: RuntimeWarning: The QD-score is still growing (beta = 0.31 per doubling at 18,000 variations); the landscape has not settled to tau = 0.1. Projected total variations to the halt: about 51,000 (Clench (Michaelis-Menten)), about 1.2 million (logarithmic). The models disagree by design; read them as a range, not an estimate. The fitted negative exponential model puts the growth exponent at or below tau already, so it does not describe the growth of this survey.
+  result = run_survey(self.backend, self.context(task), self.params,
+  geneB: 384 walkers, checkpoint every 3072, 32 elites in 2 s
+appended to /home/russell/Projects/hifuku/datasets/move-mix/explore-20261120T063308Z/geneB__m0-s1.h5: 1 surveys, 1 charts, 32 elites.
+  project 'geneB__m0-s1', run 'geneB__m0-s1-L2'; the file now holds 2 runs
+== geneB__m0-s1-L3: mix 0 (0.043 0.107 0.800 0.050), seed 1, segment 3, 24576 variations
+/home/russell/Projects/hifuku/src/hifuku/survey_io.py:1559: RuntimeWarning: The QD-score is still growing (beta = 0.16 per doubling at 43,000 variations); the landscape has not settled to tau = 0.1. Projected total variations to the halt: about 87,000 (Clench (Michaelis-Menten)), about 3.6 million (logarithmic). The models disagree by design; read them as a range, not an estimate. The fitted negative exponential model puts the growth exponent at or below tau already, so it does not describe the growth of this survey.
+  result = run_survey(self.backend, self.context(task), self.params,
+  geneB: 384 walkers, checkpoint every 3072, 37 elites in 3 s
+appended to /home/russell/Projects/hifuku/datasets/move-mix/explore-20261120T063308Z/geneB__m0-s1.h5: 1 surveys, 1 charts, 37 elites.
+  project 'geneB__m0-s1', run 'geneB__m0-s1-L3'; the file now holds 3 runs
+== geneB__m0-s1-L4: mix 0 (0.043 0.107 0.800 0.050), seed 1, segment 4, 49152 variations
+/home/russell/Projects/hifuku/src/hifuku/survey_io.py:1559: RuntimeWarning: The QD-score is still growing (beta = 0.06 per doubling at 92,000 variations); the landscape has not settled to tau = 0.1. Projected total variations to the halt: about 180,000 (logarithmic). The models disagree by design; read them as a range, not an estimate. The fitted negative exponential and Clench (Michaelis-Menten) models put the growth exponent at or below tau already, so they do not describe the growth of this survey.
+  result = run_survey(self.backend, self.context(task), self.params,
+  geneB: 384 walkers, checkpoint every 3072, 38 elites in 2 s
+appended to /home/russell/Projects/hifuku/datasets/move-mix/explore-20261120T063308Z/geneB__m0-s1.h5: 1 surveys, 1 charts, 38 elites.
+  project 'geneB__m0-s1', run 'geneB__m0-s1-L4'; the file now holds 4 runs
+== geneB__m0-s1-L5: mix 0 (0.043 0.107 0.800 0.050), seed 1, segment 5, 98304 variations
+  geneB: 384 walkers, checkpoint every 3072, 38 elites in 2 s
+appended to /home/russell/Projects/hifuku/datasets/move-mix/explore-20261120T063308Z/geneB__m0-s1.h5: 1 surveys, 1 charts, 38 elites.
+  project 'geneB__m0-s1', run 'geneB__m0-s1-L5'; the file now holds 5 runs
+== geneB__m0-s1-L5 halted
+== geneB__m0-s1-C4: continuation from 110592 to 442368 variations, halt off
+  geneB: 384 walkers, checkpoint every 3072, 41 elites in 3 s
+appended to /home/russell/Projects/hifuku/datasets/move-mix/explore-20261120T063308Z/geneB__m0-s1.h5: 1 surveys, 1 charts, 41 elites.
+  project 'geneB__m0-s1', run 'geneB__m0-s1-C4'; the file now holds 6 runs
+wrote /home/russell/Projects/hifuku/datasets/move-mix/explore-20261120T063308Z/geneB__m0-s2.h5: framework 6e40468de85e, 1 charts, 8 taxa, no runs.
+  built in 0.1 s; survey into it with 'hifuku survey BATCH.toml /home/russell/Projects/hifuku/datasets/move-mix/explore-20261120T063308Z/geneB__m0-s2.h5'
+== geneB__m0-s2-L1: mix 0 (0.043 0.107 0.800 0.050), seed 2, segment 1, 6144 variations
+/home/russell/Projects/hifuku/src/hifuku/survey_io.py:1559: RuntimeWarning: this budget gives 2 checkpoints.  The QD-score rule judges a checkpoint only at 4 or more times the variations of the first checkpoint, so this survey can halt at 0 checkpoints at most and will probably run the full budget.  Raise n_iters or lower checkpoint_every.
+  result = run_survey(self.backend, self.context(task), self.params,
+/home/russell/Projects/hifuku/src/hifuku/survey_io.py:1559: RuntimeWarning: The growth of the QD-score has not been measured past the guard after 6,100 variations, so the survey could not halt at tau = 0.1. No fitted model can project the cost.
+  result = run_survey(self.backend, self.context(task), self.params,
+  geneB: 384 walkers, checkpoint every 3072, 24 elites in 2 s
+appended to /home/russell/Projects/hifuku/datasets/move-mix/explore-20261120T063308Z/geneB__m0-s2.h5: 1 surveys, 1 charts, 24 elites.
+  project 'geneB__m0-s2', run 'geneB__m0-s2-L1'; the file now holds 1 runs
+== geneB__m0-s2-L2: mix 0 (0.043 0.107 0.800 0.050), seed 2, segment 2, 12288 variations
+/home/russell/Projects/hifuku/src/hifuku/survey_io.py:1559: RuntimeWarning: The QD-score is still growing (beta = 0.23 per doubling at 18,000 variations); the landscape has not settled to tau = 0.1. Projected total variations to the halt: about 48,000 (negative exponential), about 97,000 (Clench (Michaelis-Menten)), about 17 million (logarithmic). The models disagree by design; read them as a range, not an estimate.
+  result = run_survey(self.backend, self.context(task), self.params,
+  geneB: 384 walkers, checkpoint every 3072, 34 elites in 2 s
+appended to /home/russell/Projects/hifuku/datasets/move-mix/explore-20261120T063308Z/geneB__m0-s2.h5: 1 surveys, 1 charts, 34 elites.
+  project 'geneB__m0-s2', run 'geneB__m0-s2-L2'; the file now holds 2 runs
+== geneB__m0-s2-L3: mix 0 (0.043 0.107 0.800 0.050), seed 2, segment 3, 24576 variations
+/home/russell/Projects/hifuku/src/hifuku/survey_io.py:1559: RuntimeWarning: The QD-score is still growing (beta = 0.15 per doubling at 43,000 variations); the landscape has not settled to tau = 0.1. Projected total variations to the halt: about 110,000 (Clench (Michaelis-Menten)), about 10 million (logarithmic). The models disagree by design; read them as a range, not an estimate. The fitted negative exponential model puts the growth exponent at or below tau already, so it does not describe the growth of this survey.
+  result = run_survey(self.backend, self.context(task), self.params,
+  geneB: 384 walkers, checkpoint every 3072, 39 elites in 2 s
+appended to /home/russell/Projects/hifuku/datasets/move-mix/explore-20261120T063308Z/geneB__m0-s2.h5: 1 surveys, 1 charts, 39 elites.
+  project 'geneB__m0-s2', run 'geneB__m0-s2-L3'; the file now holds 3 runs
+== geneB__m0-s2-L4: mix 0 (0.043 0.107 0.800 0.050), seed 2, segment 4, 49152 variations
+/home/russell/Projects/hifuku/src/hifuku/survey_io.py:1559: RuntimeWarning: The QD-score is still growing (beta = 0.13 per doubling at 92,000 variations); the landscape has not settled to tau = 0.1. Projected total variations to the halt: about 2.7 million (logarithmic). The models disagree by design; read them as a range, not an estimate. The fitted negative exponential and Clench (Michaelis-Menten) models put the growth exponent at or below tau already, so they do not describe the growth of this survey.
+  result = run_survey(self.backend, self.context(task), self.params,
+  geneB: 384 walkers, checkpoint every 3072, 43 elites in 2 s
+appended to /home/russell/Projects/hifuku/datasets/move-mix/explore-20261120T063308Z/geneB__m0-s2.h5: 1 surveys, 1 charts, 43 elites.
+  project 'geneB__m0-s2', run 'geneB__m0-s2-L4'; the file now holds 4 runs
+== geneB__m0-s2-L5: mix 0 (0.043 0.107 0.800 0.050), seed 2, segment 5, 98304 variations
+/home/russell/Projects/hifuku/src/hifuku/survey_io.py:1559: RuntimeWarning: The QD-score is still growing (beta = 0.08 per doubling at 190,000 variations); the landscape has not settled to tau = 0.1. Projected total variations to the halt: about 1 million (logarithmic). The models disagree by design; read them as a range, not an estimate. The fitted negative exponential and Clench (Michaelis-Menten) models put the growth exponent at or below tau already, so they do not describe the growth of this survey.
+  result = run_survey(self.backend, self.context(task), self.params,
+  geneB: 384 walkers, checkpoint every 3072, 45 elites in 2 s
+appended to /home/russell/Projects/hifuku/datasets/move-mix/explore-20261120T063308Z/geneB__m0-s2.h5: 1 surveys, 1 charts, 45 elites.
+  project 'geneB__m0-s2', run 'geneB__m0-s2-L5'; the file now holds 5 runs
+== geneB__m0-s2-L6: mix 0 (0.043 0.107 0.800 0.050), seed 2, segment 6, 196608 variations
+  geneB: 384 walkers, checkpoint every 3072, 46 elites in 2 s
+appended to /home/russell/Projects/hifuku/datasets/move-mix/explore-20261120T063308Z/geneB__m0-s2.h5: 1 surveys, 1 charts, 46 elites.
+  project 'geneB__m0-s2', run 'geneB__m0-s2-L6'; the file now holds 6 runs
+== geneB__m0-s2-L6 halted
+== geneB__m0-s2-C4: continuation from 294912 to 1179648 variations, halt off
+  geneB: 384 walkers, checkpoint every 3072, 46 elites in 3 s
+appended to /home/russell/Projects/hifuku/datasets/move-mix/explore-20261120T063308Z/geneB__m0-s2.h5: 1 surveys, 1 charts, 46 elites.
+  project 'geneB__m0-s2', run 'geneB__m0-s2-C4'; the file now holds 7 runs
+wrote /home/russell/Projects/hifuku/datasets/move-mix/explore-20261120T063308Z/geneB__m1-s0.h5: framework 6e40468de85e, 1 charts, 8 taxa, no runs.
+  built in 0.1 s; survey into it with 'hifuku survey BATCH.toml /home/russell/Projects/hifuku/datasets/move-mix/explore-20261120T063308Z/geneB__m1-s0.h5'
+== geneB__m1-s0-L1: mix 1 (0.100 0.250 0.600 0.050), seed 0, segment 1, 6144 variations
+/home/russell/Projects/hifuku/src/hifuku/survey_io.py:1559: RuntimeWarning: this budget gives 2 checkpoints.  The QD-score rule judges a checkpoint only at 4 or more times the variations of the first checkpoint, so this survey can halt at 0 checkpoints at most and will probably run the full budget.  Raise n_iters or lower checkpoint_every.
+  result = run_survey(self.backend, self.context(task), self.params,
+/home/russell/Projects/hifuku/src/hifuku/survey_io.py:1559: RuntimeWarning: The growth of the QD-score has not been measured past the guard after 6,100 variations, so the survey could not halt at tau = 0.1. No fitted model can project the cost.
+  result = run_survey(self.backend, self.context(task), self.params,
+  geneB: 384 walkers, checkpoint every 3072, 28 elites in 2 s
+appended to /home/russell/Projects/hifuku/datasets/move-mix/explore-20261120T063308Z/geneB__m1-s0.h5: 1 surveys, 1 charts, 28 elites.
+  project 'geneB__m1-s0', run 'geneB__m1-s0-L1'; the file now holds 1 runs
+== geneB__m1-s0-L2: mix 1 (0.100 0.250 0.600 0.050), seed 0, segment 2, 12288 variations
+/home/russell/Projects/hifuku/src/hifuku/survey_io.py:1559: RuntimeWarning: The QD-score is still growing (beta = 0.15 per doubling at 18,000 variations); the landscape has not settled to tau = 0.1. No fitted model can project the cost. The fitted negative exponential, Clench (Michaelis-Menten) and logarithmic models put the growth exponent at or below tau already, so they do not describe the growth of this survey.
+  result = run_survey(self.backend, self.context(task), self.params,
+  geneB: 384 walkers, checkpoint every 3072, 35 elites in 2 s
+appended to /home/russell/Projects/hifuku/datasets/move-mix/explore-20261120T063308Z/geneB__m1-s0.h5: 1 surveys, 1 charts, 35 elites.
+  project 'geneB__m1-s0', run 'geneB__m1-s0-L2'; the file now holds 2 runs
+== geneB__m1-s0-L3: mix 1 (0.100 0.250 0.600 0.050), seed 0, segment 3, 24576 variations
+/home/russell/Projects/hifuku/src/hifuku/survey_io.py:1559: RuntimeWarning: The QD-score is still growing (beta = 0.15 per doubling at 43,000 variations); the landscape has not settled to tau = 0.1. Projected total variations to the halt: about 660,000 (logarithmic). The models disagree by design; read them as a range, not an estimate. The fitted negative exponential and Clench (Michaelis-Menten) models put the growth exponent at or below tau already, so they do not describe the growth of this survey.
+  result = run_survey(self.backend, self.context(task), self.params,
+  geneB: 384 walkers, checkpoint every 3072, 41 elites in 2 s
+appended to /home/russell/Projects/hifuku/datasets/move-mix/explore-20261120T063308Z/geneB__m1-s0.h5: 1 surveys, 1 charts, 41 elites.
+  project 'geneB__m1-s0', run 'geneB__m1-s0-L3'; the file now holds 3 runs
+== geneB__m1-s0-L4: mix 1 (0.100 0.250 0.600 0.050), seed 0, segment 4, 49152 variations
+/home/russell/Projects/hifuku/src/hifuku/survey_io.py:1559: RuntimeWarning: The QD-score is still growing (beta = 0.02 per doubling at 92,000 variations); the landscape has not settled to tau = 0.1. No fitted model can project the cost. The fitted negative exponential, Clench (Michaelis-Menten) and logarithmic models put the growth exponent at or below tau already, so they do not describe the growth of this survey.
+  result = run_survey(self.backend, self.context(task), self.params,
+  geneB: 384 walkers, checkpoint every 3072, 41 elites in 2 s
+appended to /home/russell/Projects/hifuku/datasets/move-mix/explore-20261120T063308Z/geneB__m1-s0.h5: 1 surveys, 1 charts, 41 elites.
+  project 'geneB__m1-s0', run 'geneB__m1-s0-L4'; the file now holds 4 runs
+== geneB__m1-s0-L5: mix 1 (0.100 0.250 0.600 0.050), seed 0, segment 5, 98304 variations
+  geneB: 384 walkers, checkpoint every 3072, 41 elites in 2 s
+appended to /home/russell/Projects/hifuku/datasets/move-mix/explore-20261120T063308Z/geneB__m1-s0.h5: 1 surveys, 1 charts, 41 elites.
+  project 'geneB__m1-s0', run 'geneB__m1-s0-L5'; the file now holds 5 runs
+== geneB__m1-s0-L5 halted
+== geneB__m1-s0-C4: continuation from 122880 to 491520 variations, halt off
+  geneB: 384 walkers, checkpoint every 3072, 42 elites in 3 s
+appended to /home/russell/Projects/hifuku/datasets/move-mix/explore-20261120T063308Z/geneB__m1-s0.h5: 1 surveys, 1 charts, 42 elites.
+  project 'geneB__m1-s0', run 'geneB__m1-s0-C4'; the file now holds 6 runs
+wrote /home/russell/Projects/hifuku/datasets/move-mix/explore-20261120T063308Z/geneB__m1-s1.h5: framework 6e40468de85e, 1 charts, 8 taxa, no runs.
+  built in 0.1 s; survey into it with 'hifuku survey BATCH.toml /home/russell/Projects/hifuku/datasets/move-mix/explore-20261120T063308Z/geneB__m1-s1.h5'
+== geneB__m1-s1-L1: mix 1 (0.100 0.250 0.600 0.050), seed 1, segment 1, 6144 variations
+/home/russell/Projects/hifuku/src/hifuku/survey_io.py:1559: RuntimeWarning: this budget gives 2 checkpoints.  The QD-score rule judges a checkpoint only at 4 or more times the variations of the first checkpoint, so this survey can halt at 0 checkpoints at most and will probably run the full budget.  Raise n_iters or lower checkpoint_every.
+  result = run_survey(self.backend, self.context(task), self.params,
+/home/russell/Projects/hifuku/src/hifuku/survey_io.py:1559: RuntimeWarning: The growth of the QD-score has not been measured past the guard after 6,100 variations, so the survey could not halt at tau = 0.1. No fitted model can project the cost.
+  result = run_survey(self.backend, self.context(task), self.params,
+  geneB: 384 walkers, checkpoint every 3072, 27 elites in 2 s
+appended to /home/russell/Projects/hifuku/datasets/move-mix/explore-20261120T063308Z/geneB__m1-s1.h5: 1 surveys, 1 charts, 27 elites.
+  project 'geneB__m1-s1', run 'geneB__m1-s1-L1'; the file now holds 1 runs
+== geneB__m1-s1-L2: mix 1 (0.100 0.250 0.600 0.050), seed 1, segment 2, 12288 variations
+/home/russell/Projects/hifuku/src/hifuku/survey_io.py:1559: RuntimeWarning: The QD-score is still growing (beta = 0.25 per doubling at 18,000 variations); the landscape has not settled to tau = 0.1. Projected total variations to the halt: about 37,000 (negative exponential), about 55,000 (Clench (Michaelis-Menten)), about 1.8 million (logarithmic). The models disagree by design; read them as a range, not an estimate.
+  result = run_survey(self.backend, self.context(task), self.params,
+  geneB: 384 walkers, checkpoint every 3072, 35 elites in 2 s
+appended to /home/russell/Projects/hifuku/datasets/move-mix/explore-20261120T063308Z/geneB__m1-s1.h5: 1 surveys, 1 charts, 35 elites.
+  project 'geneB__m1-s1', run 'geneB__m1-s1-L2'; the file now holds 2 runs
+== geneB__m1-s1-L3: mix 1 (0.100 0.250 0.600 0.050), seed 1, segment 3, 24576 variations
+/home/russell/Projects/hifuku/src/hifuku/survey_io.py:1559: RuntimeWarning: The QD-score is still growing (beta = 0.10 per doubling at 43,000 variations); the landscape has not settled to tau = 0.1. Projected total variations to the halt: about 94,000 (Clench (Michaelis-Menten)), about 4.9 million (logarithmic). The models disagree by design; read them as a range, not an estimate. The fitted negative exponential model puts the growth exponent at or below tau already, so it does not describe the growth of this survey.
+  result = run_survey(self.backend, self.context(task), self.params,
+  geneB: 384 walkers, checkpoint every 3072, 38 elites in 2 s
+appended to /home/russell/Projects/hifuku/datasets/move-mix/explore-20261120T063308Z/geneB__m1-s1.h5: 1 surveys, 1 charts, 38 elites.
+  project 'geneB__m1-s1', run 'geneB__m1-s1-L3'; the file now holds 3 runs
+== geneB__m1-s1-L4: mix 1 (0.100 0.250 0.600 0.050), seed 1, segment 4, 49152 variations
+  geneB: 384 walkers, checkpoint every 3072, 39 elites in 2 s
+appended to /home/russell/Projects/hifuku/datasets/move-mix/explore-20261120T063308Z/geneB__m1-s1.h5: 1 surveys, 1 charts, 39 elites.
+  project 'geneB__m1-s1', run 'geneB__m1-s1-L4'; the file now holds 4 runs
+== geneB__m1-s1-L4 halted
+== geneB__m1-s1-C4: continuation from 92160 to 368640 variations, halt off
+  geneB: 384 walkers, checkpoint every 3072, 42 elites in 3 s
+appended to /home/russell/Projects/hifuku/datasets/move-mix/explore-20261120T063308Z/geneB__m1-s1.h5: 1 surveys, 1 charts, 42 elites.
+  project 'geneB__m1-s1', run 'geneB__m1-s1-C4'; the file now holds 5 runs
+wrote /home/russell/Projects/hifuku/datasets/move-mix/explore-20261120T063308Z/geneB__m1-s2.h5: framework 6e40468de85e, 1 charts, 8 taxa, no runs.
+  built in 0.1 s; survey into it with 'hifuku survey BATCH.toml /home/russell/Projects/hifuku/datasets/move-mix/explore-20261120T063308Z/geneB__m1-s2.h5'
+== geneB__m1-s2-L1: mix 1 (0.100 0.250 0.600 0.050), seed 2, segment 1, 6144 variations
+/home/russell/Projects/hifuku/src/hifuku/survey_io.py:1559: RuntimeWarning: this budget gives 2 checkpoints.  The QD-score rule judges a checkpoint only at 4 or more times the variations of the first checkpoint, so this survey can halt at 0 checkpoints at most and will probably run the full budget.  Raise n_iters or lower checkpoint_every.
+  result = run_survey(self.backend, self.context(task), self.params,
+/home/russell/Projects/hifuku/src/hifuku/survey_io.py:1559: RuntimeWarning: The growth of the QD-score has not been measured past the guard after 6,100 variations, so the survey could not halt at tau = 0.1. No fitted model can project the cost.
+  result = run_survey(self.backend, self.context(task), self.params,
+  geneB: 384 walkers, checkpoint every 3072, 23 elites in 2 s
+appended to /home/russell/Projects/hifuku/datasets/move-mix/explore-20261120T063308Z/geneB__m1-s2.h5: 1 surveys, 1 charts, 23 elites.
+  project 'geneB__m1-s2', run 'geneB__m1-s2-L1'; the file now holds 1 runs
+== geneB__m1-s2-L2: mix 1 (0.100 0.250 0.600 0.050), seed 2, segment 2, 12288 variations
+/home/russell/Projects/hifuku/src/hifuku/survey_io.py:1559: RuntimeWarning: The QD-score is still growing (beta = 0.32 per doubling at 18,000 variations); the landscape has not settled to tau = 0.1. Projected total variations to the halt: about 49,000 (negative exponential), about 100,000 (Clench (Michaelis-Menten)), about 18 million (logarithmic). The models disagree by design; read them as a range, not an estimate.
+  result = run_survey(self.backend, self.context(task), self.params,
+  geneB: 384 walkers, checkpoint every 3072, 33 elites in 2 s
+appended to /home/russell/Projects/hifuku/datasets/move-mix/explore-20261120T063308Z/geneB__m1-s2.h5: 1 surveys, 1 charts, 33 elites.
+  project 'geneB__m1-s2', run 'geneB__m1-s2-L2'; the file now holds 2 runs
+== geneB__m1-s2-L3: mix 1 (0.100 0.250 0.600 0.050), seed 2, segment 3, 24576 variations
+/home/russell/Projects/hifuku/src/hifuku/survey_io.py:1559: RuntimeWarning: The QD-score is still growing (beta = 0.21 per doubling at 43,000 variations); the landscape has not settled to tau = 0.1. Projected total variations to the halt: about 130,000 (Clench (Michaelis-Menten)), about 17 million (logarithmic). The models disagree by design; read them as a range, not an estimate. The fitted negative exponential model puts the growth exponent at or below tau already, so it does not describe the growth of this survey.
+  result = run_survey(self.backend, self.context(task), self.params,
+  geneB: 384 walkers, checkpoint every 3072, 39 elites in 2 s
+appended to /home/russell/Projects/hifuku/datasets/move-mix/explore-20261120T063308Z/geneB__m1-s2.h5: 1 surveys, 1 charts, 39 elites.
+  project 'geneB__m1-s2', run 'geneB__m1-s2-L3'; the file now holds 3 runs
+== geneB__m1-s2-L4: mix 1 (0.100 0.250 0.600 0.050), seed 2, segment 4, 49152 variations
+/home/russell/Projects/hifuku/src/hifuku/survey_io.py:1559: RuntimeWarning: The QD-score is still growing (beta = 0.13 per doubling at 92,000 variations); the landscape has not settled to tau = 0.1. Projected total variations to the halt: about 7.2 million (logarithmic). The models disagree by design; read them as a range, not an estimate. The fitted negative exponential and Clench (Michaelis-Menten) models put the growth exponent at or below tau already, so they do not describe the growth of this survey.
+  result = run_survey(self.backend, self.context(task), self.params,
+  geneB: 384 walkers, checkpoint every 3072, 45 elites in 2 s
+appended to /home/russell/Projects/hifuku/datasets/move-mix/explore-20261120T063308Z/geneB__m1-s2.h5: 1 surveys, 1 charts, 45 elites.
+  project 'geneB__m1-s2', run 'geneB__m1-s2-L4'; the file now holds 4 runs
+== geneB__m1-s2-L5: mix 1 (0.100 0.250 0.600 0.050), seed 2, segment 5, 98304 variations
+/home/russell/Projects/hifuku/src/hifuku/survey_io.py:1559: RuntimeWarning: The QD-score is still growing (beta = 0.04 per doubling at 190,000 variations); the landscape has not settled to tau = 0.1. Projected total variations to the halt: about 1.3 million (logarithmic). The models disagree by design; read them as a range, not an estimate. The fitted negative exponential and Clench (Michaelis-Menten) models put the growth exponent at or below tau already, so they do not describe the growth of this survey.
+  result = run_survey(self.backend, self.context(task), self.params,
+  geneB: 384 walkers, checkpoint every 3072, 46 elites in 2 s
+appended to /home/russell/Projects/hifuku/datasets/move-mix/explore-20261120T063308Z/geneB__m1-s2.h5: 1 surveys, 1 charts, 46 elites.
+  project 'geneB__m1-s2', run 'geneB__m1-s2-L5'; the file now holds 5 runs
+== geneB__m1-s2-L6: mix 1 (0.100 0.250 0.600 0.050), seed 2, segment 6, 196608 variations
+  geneB: 384 walkers, checkpoint every 3072, 46 elites in 3 s
+appended to /home/russell/Projects/hifuku/datasets/move-mix/explore-20261120T063308Z/geneB__m1-s2.h5: 1 surveys, 1 charts, 46 elites.
+  project 'geneB__m1-s2', run 'geneB__m1-s2-L6'; the file now holds 6 runs
+== geneB__m1-s2-L6 halted
+== geneB__m1-s2-C4: continuation from 258048 to 1032192 variations, halt off
+  geneB: 384 walkers, checkpoint every 3072, 46 elites in 4 s
+appended to /home/russell/Projects/hifuku/datasets/move-mix/explore-20261120T063308Z/geneB__m1-s2.h5: 1 surveys, 1 charts, 46 elites.
+  project 'geneB__m1-s2', run 'geneB__m1-s2-C4'; the file now holds 7 runs
+wrote /home/russell/Projects/hifuku/datasets/move-mix/explore-20261120T063308Z/geneB__m2-s0.h5: framework 6e40468de85e, 1 charts, 8 taxa, no runs.
+  built in 0.1 s; survey into it with 'hifuku survey BATCH.toml /home/russell/Projects/hifuku/datasets/move-mix/explore-20261120T063308Z/geneB__m2-s0.h5'
+== geneB__m2-s0-L1: mix 2 (0.186 0.464 0.300 0.050), seed 0, segment 1, 6144 variations
+/home/russell/Projects/hifuku/src/hifuku/survey_io.py:1559: RuntimeWarning: this budget gives 2 checkpoints.  The QD-score rule judges a checkpoint only at 4 or more times the variations of the first checkpoint, so this survey can halt at 0 checkpoints at most and will probably run the full budget.  Raise n_iters or lower checkpoint_every.
+  result = run_survey(self.backend, self.context(task), self.params,
+/home/russell/Projects/hifuku/src/hifuku/survey_io.py:1559: RuntimeWarning: The growth of the QD-score has not been measured past the guard after 6,100 variations, so the survey could not halt at tau = 0.1. No fitted model can project the cost.
+  result = run_survey(self.backend, self.context(task), self.params,
+  geneB: 384 walkers, checkpoint every 3072, 32 elites in 2 s
+appended to /home/russell/Projects/hifuku/datasets/move-mix/explore-20261120T063308Z/geneB__m2-s0.h5: 1 surveys, 1 charts, 32 elites.
+  project 'geneB__m2-s0', run 'geneB__m2-s0-L1'; the file now holds 1 runs
+== geneB__m2-s0-L2: mix 2 (0.186 0.464 0.300 0.050), seed 0, segment 2, 12288 variations
+/home/russell/Projects/hifuku/src/hifuku/survey_io.py:1559: RuntimeWarning: The QD-score is still growing (beta = 0.21 per doubling at 18,000 variations); the landscape has not settled to tau = 0.1. Projected total variations to the halt: about 47,000 (Clench (Michaelis-Menten)), about 780,000 (logarithmic). The models disagree by design; read them as a range, not an estimate. The fitted negative exponential model puts the growth exponent at or below tau already, so it does not describe the growth of this survey.
+  result = run_survey(self.backend, self.context(task), self.params,
+  geneB: 384 walkers, checkpoint every 3072, 38 elites in 2 s
+appended to /home/russell/Projects/hifuku/datasets/move-mix/explore-20261120T063308Z/geneB__m2-s0.h5: 1 surveys, 1 charts, 38 elites.
+  project 'geneB__m2-s0', run 'geneB__m2-s0-L2'; the file now holds 2 runs
+== geneB__m2-s0-L3: mix 2 (0.186 0.464 0.300 0.050), seed 0, segment 3, 24576 variations
+/home/russell/Projects/hifuku/src/hifuku/survey_io.py:1559: RuntimeWarning: The QD-score is still growing (beta = 0.14 per doubling at 43,000 variations); the landscape has not settled to tau = 0.1. Projected total variations to the halt: about 610,000 (logarithmic). The models disagree by design; read them as a range, not an estimate. The fitted negative exponential and Clench (Michaelis-Menten) models put the growth exponent at or below tau already, so they do not describe the growth of this survey.
+  result = run_survey(self.backend, self.context(task), self.params,
+  geneB: 384 walkers, checkpoint every 3072, 41 elites in 2 s
+appended to /home/russell/Projects/hifuku/datasets/move-mix/explore-20261120T063308Z/geneB__m2-s0.h5: 1 surveys, 1 charts, 41 elites.
+  project 'geneB__m2-s0', run 'geneB__m2-s0-L3'; the file now holds 3 runs
+== geneB__m2-s0-L4: mix 2 (0.186 0.464 0.300 0.050), seed 0, segment 4, 49152 variations
+/home/russell/Projects/hifuku/src/hifuku/survey_io.py:1559: RuntimeWarning: The QD-score is still growing (beta = 0.08 per doubling at 92,000 variations); the landscape has not settled to tau = 0.1. Projected total variations to the halt: about 200,000 (logarithmic). The models disagree by design; read them as a range, not an estimate. The fitted negative exponential and Clench (Michaelis-Menten) models put the growth exponent at or below tau already, so they do not describe the growth of this survey.
+  result = run_survey(self.backend, self.context(task), self.params,
+  geneB: 384 walkers, checkpoint every 3072, 44 elites in 2 s
+appended to /home/russell/Projects/hifuku/datasets/move-mix/explore-20261120T063308Z/geneB__m2-s0.h5: 1 surveys, 1 charts, 44 elites.
+  project 'geneB__m2-s0', run 'geneB__m2-s0-L4'; the file now holds 4 runs
+== geneB__m2-s0-L5: mix 2 (0.186 0.464 0.300 0.050), seed 0, segment 5, 98304 variations
+  geneB: 384 walkers, checkpoint every 3072, 44 elites in 2 s
+appended to /home/russell/Projects/hifuku/datasets/move-mix/explore-20261120T063308Z/geneB__m2-s0.h5: 1 surveys, 1 charts, 44 elites.
+  project 'geneB__m2-s0', run 'geneB__m2-s0-L5'; the file now holds 5 runs
+== geneB__m2-s0-L5 halted
+== geneB__m2-s0-C4: continuation from 110592 to 442368 variations, halt off
+  geneB: 384 walkers, checkpoint every 3072, 45 elites in 3 s
+appended to /home/russell/Projects/hifuku/datasets/move-mix/explore-20261120T063308Z/geneB__m2-s0.h5: 1 surveys, 1 charts, 45 elites.
+  project 'geneB__m2-s0', run 'geneB__m2-s0-C4'; the file now holds 6 runs
+wrote /home/russell/Projects/hifuku/datasets/move-mix/explore-20261120T063308Z/geneB__m2-s1.h5: framework 6e40468de85e, 1 charts, 8 taxa, no runs.
+  built in 0.1 s; survey into it with 'hifuku survey BATCH.toml /home/russell/Projects/hifuku/datasets/move-mix/explore-20261120T063308Z/geneB__m2-s1.h5'
+== geneB__m2-s1-L1: mix 2 (0.186 0.464 0.300 0.050), seed 1, segment 1, 6144 variations
+/home/russell/Projects/hifuku/src/hifuku/survey_io.py:1559: RuntimeWarning: this budget gives 2 checkpoints.  The QD-score rule judges a checkpoint only at 4 or more times the variations of the first checkpoint, so this survey can halt at 0 checkpoints at most and will probably run the full budget.  Raise n_iters or lower checkpoint_every.
+  result = run_survey(self.backend, self.context(task), self.params,
+/home/russell/Projects/hifuku/src/hifuku/survey_io.py:1559: RuntimeWarning: The growth of the QD-score has not been measured past the guard after 6,100 variations, so the survey could not halt at tau = 0.1. No fitted model can project the cost.
+  result = run_survey(self.backend, self.context(task), self.params,
+  geneB: 384 walkers, checkpoint every 3072, 30 elites in 2 s
+appended to /home/russell/Projects/hifuku/datasets/move-mix/explore-20261120T063308Z/geneB__m2-s1.h5: 1 surveys, 1 charts, 30 elites.
+  project 'geneB__m2-s1', run 'geneB__m2-s1-L1'; the file now holds 1 runs
+== geneB__m2-s1-L2: mix 2 (0.186 0.464 0.300 0.050), seed 1, segment 2, 12288 variations
+/home/russell/Projects/hifuku/src/hifuku/survey_io.py:1559: RuntimeWarning: The QD-score is still growing (beta = 0.34 per doubling at 18,000 variations); the landscape has not settled to tau = 0.1. Projected total variations to the halt: about 43,000 (negative exponential), about 77,000 (Clench (Michaelis-Menten)), about 7.7 million (logarithmic). The models disagree by design; read them as a range, not an estimate.
+  result = run_survey(self.backend, self.context(task), self.params,
+  geneB: 384 walkers, checkpoint every 3072, 37 elites in 2 s
+appended to /home/russell/Projects/hifuku/datasets/move-mix/explore-20261120T063308Z/geneB__m2-s1.h5: 1 surveys, 1 charts, 37 elites.
+  project 'geneB__m2-s1', run 'geneB__m2-s1-L2'; the file now holds 2 runs
+== geneB__m2-s1-L3: mix 2 (0.186 0.464 0.300 0.050), seed 1, segment 3, 24576 variations
+/home/russell/Projects/hifuku/src/hifuku/survey_io.py:1559: RuntimeWarning: The QD-score is still growing (beta = 0.14 per doubling at 43,000 variations); the landscape has not settled to tau = 0.1. Projected total variations to the halt: about 1.8 million (logarithmic). The models disagree by design; read them as a range, not an estimate. The fitted negative exponential and Clench (Michaelis-Menten) models put the growth exponent at or below tau already, so they do not describe the growth of this survey.
+  result = run_survey(self.backend, self.context(task), self.params,
+  geneB: 384 walkers, checkpoint every 3072, 41 elites in 2 s
+appended to /home/russell/Projects/hifuku/datasets/move-mix/explore-20261120T063308Z/geneB__m2-s1.h5: 1 surveys, 1 charts, 41 elites.
+  project 'geneB__m2-s1', run 'geneB__m2-s1-L3'; the file now holds 3 runs
+== geneB__m2-s1-L4: mix 2 (0.186 0.464 0.300 0.050), seed 1, segment 4, 49152 variations
+/home/russell/Projects/hifuku/src/hifuku/survey_io.py:1559: RuntimeWarning: The QD-score is still growing (beta = 0.03 per doubling at 92,000 variations); the landscape has not settled to tau = 0.1. No fitted model can project the cost. The fitted negative exponential, Clench (Michaelis-Menten) and logarithmic models put the growth exponent at or below tau already, so they do not describe the growth of this survey.
+  result = run_survey(self.backend, self.context(task), self.params,
+  geneB: 384 walkers, checkpoint every 3072, 41 elites in 2 s
+appended to /home/russell/Projects/hifuku/datasets/move-mix/explore-20261120T063308Z/geneB__m2-s1.h5: 1 surveys, 1 charts, 41 elites.
+  project 'geneB__m2-s1', run 'geneB__m2-s1-L4'; the file now holds 4 runs
+== geneB__m2-s1-L5: mix 2 (0.186 0.464 0.300 0.050), seed 1, segment 5, 98304 variations
+  geneB: 384 walkers, checkpoint every 3072, 41 elites in 2 s
+appended to /home/russell/Projects/hifuku/datasets/move-mix/explore-20261120T063308Z/geneB__m2-s1.h5: 1 surveys, 1 charts, 41 elites.
+  project 'geneB__m2-s1', run 'geneB__m2-s1-L5'; the file now holds 5 runs
+== geneB__m2-s1-L5 halted
+== geneB__m2-s1-C4: continuation from 98304 to 393216 variations, halt off
+  geneB: 384 walkers, checkpoint every 3072, 42 elites in 3 s
+appended to /home/russell/Projects/hifuku/datasets/move-mix/explore-20261120T063308Z/geneB__m2-s1.h5: 1 surveys, 1 charts, 42 elites.
+  project 'geneB__m2-s1', run 'geneB__m2-s1-C4'; the file now holds 6 runs
+wrote /home/russell/Projects/hifuku/datasets/move-mix/explore-20261120T063308Z/geneB__m2-s2.h5: framework 6e40468de85e, 1 charts, 8 taxa, no runs.
+  built in 0.1 s; survey into it with 'hifuku survey BATCH.toml /home/russell/Projects/hifuku/datasets/move-mix/explore-20261120T063308Z/geneB__m2-s2.h5'
+== geneB__m2-s2-L1: mix 2 (0.186 0.464 0.300 0.050), seed 2, segment 1, 6144 variations
+/home/russell/Projects/hifuku/src/hifuku/survey_io.py:1559: RuntimeWarning: this budget gives 2 checkpoints.  The QD-score rule judges a checkpoint only at 4 or more times the variations of the first checkpoint, so this survey can halt at 0 checkpoints at most and will probably run the full budget.  Raise n_iters or lower checkpoint_every.
+  result = run_survey(self.backend, self.context(task), self.params,
+/home/russell/Projects/hifuku/src/hifuku/survey_io.py:1559: RuntimeWarning: The growth of the QD-score has not been measured past the guard after 6,100 variations, so the survey could not halt at tau = 0.1. No fitted model can project the cost.
+  result = run_survey(self.backend, self.context(task), self.params,
+  geneB: 384 walkers, checkpoint every 3072, 29 elites in 2 s
+appended to /home/russell/Projects/hifuku/datasets/move-mix/explore-20261120T063308Z/geneB__m2-s2.h5: 1 surveys, 1 charts, 29 elites.
+  project 'geneB__m2-s2', run 'geneB__m2-s2-L1'; the file now holds 1 runs
+== geneB__m2-s2-L2: mix 2 (0.186 0.464 0.300 0.050), seed 2, segment 2, 12288 variations
+/home/russell/Projects/hifuku/src/hifuku/survey_io.py:1559: RuntimeWarning: The QD-score is still growing (beta = 0.23 per doubling at 18,000 variations); the landscape has not settled to tau = 0.1. Projected total variations to the halt: about 50,000 (Clench (Michaelis-Menten)), about 1.1 million (logarithmic). The models disagree by design; read them as a range, not an estimate. The fitted negative exponential model puts the growth exponent at or below tau already, so it does not describe the growth of this survey.
+  result = run_survey(self.backend, self.context(task), self.params,
+  geneB: 384 walkers, checkpoint every 3072, 36 elites in 2 s
+appended to /home/russell/Projects/hifuku/datasets/move-mix/explore-20261120T063308Z/geneB__m2-s2.h5: 1 surveys, 1 charts, 36 elites.
+  project 'geneB__m2-s2', run 'geneB__m2-s2-L2'; the file now holds 2 runs
+== geneB__m2-s2-L3: mix 2 (0.186 0.464 0.300 0.050), seed 2, segment 3, 24576 variations
+/home/russell/Projects/hifuku/src/hifuku/survey_io.py:1559: RuntimeWarning: The QD-score is still growing (beta = 0.13 per doubling at 43,000 variations); the landscape has not settled to tau = 0.1. Projected total variations to the halt: about 340,000 (logarithmic). The models disagree by design; read them as a range, not an estimate. The fitted negative exponential and Clench (Michaelis-Menten) models put the growth exponent at or below tau already, so they do not describe the growth of this survey.
+  result = run_survey(self.backend, self.context(task), self.params,
+  geneB: 384 walkers, checkpoint every 3072, 40 elites in 2 s
+appended to /home/russell/Projects/hifuku/datasets/move-mix/explore-20261120T063308Z/geneB__m2-s2.h5: 1 surveys, 1 charts, 40 elites.
+  project 'geneB__m2-s2', run 'geneB__m2-s2-L3'; the file now holds 3 runs
+== geneB__m2-s2-L4: mix 2 (0.186 0.464 0.300 0.050), seed 2, segment 4, 49152 variations
+/home/russell/Projects/hifuku/src/hifuku/survey_io.py:1559: RuntimeWarning: The QD-score is still growing (beta = 0.13 per doubling at 92,000 variations); the landscape has not settled to tau = 0.1. Projected total variations to the halt: about 700,000 (logarithmic). The models disagree by design; read them as a range, not an estimate. The fitted negative exponential and Clench (Michaelis-Menten) models put the growth exponent at or below tau already, so they do not describe the growth of this survey.
+  result = run_survey(self.backend, self.context(task), self.params,
+  geneB: 384 walkers, checkpoint every 3072, 44 elites in 2 s
+appended to /home/russell/Projects/hifuku/datasets/move-mix/explore-20261120T063308Z/geneB__m2-s2.h5: 1 surveys, 1 charts, 44 elites.
+  project 'geneB__m2-s2', run 'geneB__m2-s2-L4'; the file now holds 4 runs
+== geneB__m2-s2-L5: mix 2 (0.186 0.464 0.300 0.050), seed 2, segment 5, 98304 variations
+/home/russell/Projects/hifuku/src/hifuku/survey_io.py:1559: RuntimeWarning: The QD-score is still growing (beta = 0.09 per doubling at 190,000 variations); the landscape has not settled to tau = 0.1. Projected total variations to the halt: about 900,000 (logarithmic). The models disagree by design; read them as a range, not an estimate. The fitted negative exponential and Clench (Michaelis-Menten) models put the growth exponent at or below tau already, so they do not describe the growth of this survey.
+  result = run_survey(self.backend, self.context(task), self.params,
+  geneB: 384 walkers, checkpoint every 3072, 46 elites in 2 s
+appended to /home/russell/Projects/hifuku/datasets/move-mix/explore-20261120T063308Z/geneB__m2-s2.h5: 1 surveys, 1 charts, 46 elites.
+  project 'geneB__m2-s2', run 'geneB__m2-s2-L5'; the file now holds 5 runs
+== geneB__m2-s2-L6: mix 2 (0.186 0.464 0.300 0.050), seed 2, segment 6, 196608 variations
+  geneB: 384 walkers, checkpoint every 3072, 46 elites in 3 s
+appended to /home/russell/Projects/hifuku/datasets/move-mix/explore-20261120T063308Z/geneB__m2-s2.h5: 1 surveys, 1 charts, 46 elites.
+  project 'geneB__m2-s2', run 'geneB__m2-s2-L6'; the file now holds 6 runs
+== geneB__m2-s2-L6 halted
+== geneB__m2-s2-C4: continuation from 356352 to 1425408 variations, halt off
+  geneB: 384 walkers, checkpoint every 3072, 51 elites in 3 s
+appended to /home/russell/Projects/hifuku/datasets/move-mix/explore-20261120T063308Z/geneB__m2-s2.h5: 1 surveys, 1 charts, 51 elites.
+  project 'geneB__m2-s2', run 'geneB__m2-s2-C4'; the file now holds 7 runs
+/home/russell/Projects/hifuku/datasets/move-mix/explore-20261120T063308Z/geneB__m0-s0.h5: 7 runs, 7 records, 0 problems
+/home/russell/Projects/hifuku/datasets/move-mix/explore-20261120T063308Z/geneB__m0-s1.h5: 6 runs, 6 records, 0 problems
+/home/russell/Projects/hifuku/datasets/move-mix/explore-20261120T063308Z/geneB__m0-s2.h5: 7 runs, 7 records, 0 problems
+/home/russell/Projects/hifuku/datasets/move-mix/explore-20261120T063308Z/geneB__m1-s0.h5: 6 runs, 6 records, 0 problems
+/home/russell/Projects/hifuku/datasets/move-mix/explore-20261120T063308Z/geneB__m1-s1.h5: 5 runs, 5 records, 0 problems
+/home/russell/Projects/hifuku/datasets/move-mix/explore-20261120T063308Z/geneB__m1-s2.h5: 7 runs, 7 records, 0 problems
+/home/russell/Projects/hifuku/datasets/move-mix/explore-20261120T063308Z/geneB__m2-s0.h5: 6 runs, 6 records, 0 problems
+/home/russell/Projects/hifuku/datasets/move-mix/explore-20261120T063308Z/geneB__m2-s1.h5: 6 runs, 6 records, 0 problems
+/home/russell/Projects/hifuku/datasets/move-mix/explore-20261120T063308Z/geneB__m2-s2.h5: 7 runs, 7 records, 0 problems

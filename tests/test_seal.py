@@ -16,8 +16,10 @@ from hifuku.survey_io import Survey
 DATA = Path(__file__).parent / "data"
 RUNS = Path(__file__).parents[1] / "surveys" / "move-mix"
 
-#: The synthetic run.  It is small, so every file of it is checked.
-SYNTHETIC = "explore-20261120T063308Z"
+#: The synthetic run, which the repository holds.  It is small, so every file
+#: of it is checked.
+SYNTHETIC = (Path(__file__).parents[1] / "datasets" / "reference-surveys"
+             / "explore-20261120T063308Z")
 
 #: The NCLDV run.  It holds sixty files, so one file of each gene is checked.
 NCLDV = "explore-20261124T041851Z"
@@ -37,9 +39,8 @@ def test_a_schema_11_file_is_refused_with_the_commit_that_reads_it():
 
 
 def test_every_synthetic_move_mix_file_still_verifies():
-    files = sorted((RUNS / SYNTHETIC).glob("*.h5"))
-    if not files:
-        pytest.skip(f"{SYNTHETIC} is not present on this machine")
+    files = sorted(SYNTHETIC.glob("*.h5"))
+    assert files, f"{SYNTHETIC} holds no survey files"
     for f in files:
         assert _verified(f) == [], f.name
 

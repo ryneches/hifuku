@@ -40,7 +40,6 @@ notebooks/data/**/*.log
 notebooks/data/**/*.h5
 # reconstructed ML trees and IQ-TREE intermediates (regenerated on demand)
 notebooks/data/**/*_ml.*
-notebooks/data/shared/
 notebooks/__marimo__/
 # notebook-generated processed alignments (regenerated from the ncldv inputs)
 notebooks/data/ncldv_markers/core/
@@ -58,7 +57,6 @@ graphify-out/
 
 # generated artifacts, not source
 /hifuku_validation_v2.pdf
-notebooks/data/demo_2d/
 
 # editor swap files
 *.swp
