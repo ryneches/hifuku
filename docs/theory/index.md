@@ -590,12 +590,12 @@ the survey may go. It does not test which trees the data can tell apart.
 [Datums and shorelines](datum.md) compares the elites of an archive on the
 same scale.
 
-!!! figure "Region of the chart filled by each NCLDV survey"
+!!! figure "Region of the chart filled by each Nucleocytoviricota survey"
 
-    ![The explored region of each NCLDV survey on the anchor triangle of its chart, one panel per gene](figures/move-mix-explored-region.png){ loading=lazy }
+    ![The explored region of each Nucleocytoviricota survey on the anchor triangle of its chart, one panel per gene](figures/move-mix-explored-region.png){ loading=lazy }
 
     The edge of the filled niches (lines) and the niche of the best tree
-    (circles) of each of 100 NCLDV surveys at its stop, on the anchor triangle
+    (circles) of each of 100 *Nucleocytoviricota* surveys at its stop, on the anchor triangle
     of the chart in Cartesian chart coordinates, one panel per gene. Each
     corner carries the name of its anchor gene. Two of the genes are anchors of
     the chart, and their footprints reach their own corners. The other two lie
@@ -699,11 +699,11 @@ same meaning for every gene, cell size and gate margin.
     ![The QD-score and its growth exponent at every checkpoint of 25 surveys of one gene](figures/halt-qd-growth-one-gene.png){ loading=lazy }
 
     The QD-score $Q$ (left) and its growth exponent $\beta$ (right) at every
-    checkpoint of the surveys of the NCLDV gene capsid-polinto, colored by the
+    checkpoint of the surveys of the *Nucleocytoviricota* gene capsid-polinto, colored by the
     share of topological moves. $Q$ bends over on logarithmic axes as the
     archive settles, and $\beta$ falls with it. Open diamonds mark where
     $\tau = 0.25$ halts each survey, and circles where $\tau = 0.1$ halts it.
-    The [page on stopping a survey](halt.md#2-the-qd-score-rule-on-surveys-of-ncldv-genes)
+    The [page on stopping a survey](halt.md#2-the-qd-score-rule-on-surveys-of-nucleocytoviricota-genes)
     shows the same figure for four genes.
 
     [:material-file-pdf-box: PDF](figures/halt-qd-growth-one-gene.pdf) · [:material-notebook-outline: `notebooks/halt_rule.py`](https://github.com/ryneches/hifuku/blob/main/notebooks/halt_rule.py)
@@ -1027,9 +1027,9 @@ tree space.
 
 !!! figure "Neighbor rank on the t-SNE map and on classical scaling"
 
-    ![The NCLDV elite cloud on the t-SNE map (top) and by classical scaling (bottom), colored by gene (left) and by the mean neighbor rank of each tree (right)](figures/ncldv-ordination-neighbor-rank.png){ loading=lazy }
+    ![The Nucleocytoviricota elite cloud on the t-SNE map (top) and by classical scaling (bottom), colored by gene (left) and by the mean neighbor rank of each tree (right)](figures/ncldv-ordination-neighbor-rank.png){ loading=lazy }
 
-    The 7714 elite trees of ten NCLDV core genes in two planes: t-SNE (top),
+    The 7714 elite trees of ten *Nucleocytoviricota* core genes in two planes: t-SNE (top),
     started from classical scaling with perplexity 500, and classical scaling
     (bottom). Left: each gene in its color. Right: the mean true rank of the 15
     trees that the plane puts nearest to each tree, on one logarithmic scale
@@ -1070,11 +1070,11 @@ on the map, and where a line crosses a gap, trees that are adjacent on the
 chart lie apart. The map of all genes, with its graticule, is the final product
 of a study.
 
-!!! figure "Ten NCLDV core genes on one map"
+!!! figure "Ten Nucleocytoviricota core genes on one map"
 
     ![Ten genes surveyed on their own charts (left) and their elites projected together by t-SNE with each chart's coordinate lines drawn as a graticule (right)](figures/ncldv-ordination-map.png){ loading=lazy }
 
-    Left: the survey of each of ten NCLDV core genes on its chart, the two
+    Left: the survey of each of ten *Nucleocytoviricota* core genes on its chart, the two
     alignments of the capsid and of the packaging ATPase side by side. Dashed
     triangles join the anchor trees of each chart, and the scale bar gives
     their size in tree distance. Right: the elites of all ten genes, 7714

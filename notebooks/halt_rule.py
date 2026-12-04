@@ -14,11 +14,11 @@ def imports():
 @app.cell(hide_code=True)
 def _(halt_params, mo, ncldv_projects, ncldv_stops):
     mo.md(rf"""
-    # The QD-score halt on the NCLDV move-mix surveys
+    # The QD-score halt on the *Nucleocytoviricota* move-mix surveys
 
     This notebook asks how well the QD-score halt, the default halt of a hifuku
     survey, decides when a survey should stop. It reads the
-    {ncldv_stops.height} NCLDV move-mix surveys
+    {ncldv_stops.height} *Nucleocytoviricota* move-mix surveys
     ({ncldv_stops["gene"].n_unique()} genes, {ncldv_stops["topological"].n_unique()}
     move mixes, {ncldv_stops["seed"].n_unique()} seeds), which ran with
     $\tau$ = {halt_params(ncldv_projects).qd_tau:g} and a cap of
@@ -441,7 +441,7 @@ def qd_halt_figure(
     mo.vstack([
         mo.md(rf"""
     **Figure 1.** The QD-score $Q$ (left) and its growth exponent $\beta$ (right)
-    at every checkpoint of the {ncldv_stops.height} NCLDV surveys, one row per
+    at every checkpoint of the {ncldv_stops.height} *Nucleocytoviricota* surveys, one row per
     gene, anchor genes first, one line per survey colored by its share of
     topological moves. Both axes of $Q$ are logarithmic, so the slope of a curve
     is $\beta$. $\beta$ is drawn from the guard on, where the rule reads it;
@@ -695,7 +695,7 @@ def post_stop_hypsometry(
     save_figure,
     segment_runs,
 ):
-    # The hypsometric curve of every NCLDV survey through the whole record, past
+    # The hypsometric curve of every Nucleocytoviricota survey through the whole record, past
     # the stop as well, from the exact archives a survey stores at each segment end.
     # The segments are of equal length, so the archives drawn are the segment ends
     # nearest 1, 2, 4, 8, 16 ... million variations, which are spaced about evenly
@@ -782,8 +782,8 @@ def post_stop_hypsometry(
 
     mo.vstack([
         mo.md(f"""
-    **Figure 4.** The hypsometric curve of each of the {len(_surveys)} NCLDV
-    surveys through the whole record, the segments past the stop included, from
+    **Figure 4.** The hypsometric curve of each of the {len(_surveys)}
+    *Nucleocytoviricota* surveys through the whole record, the segments past the stop included, from
     the exact archives stored at segment ends: every elite in the archive, against
     the niches at or above it. One figure per gene, with a row per mix and a
     column per seed, and one vertical scale within a gene. The blue curves are the

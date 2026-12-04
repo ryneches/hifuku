@@ -27,13 +27,16 @@
 ---
 
 This paper supplies both the marker genes and the motivating problem for Hifuku's
-NCLDV survey. It reconstructs the phylogeny of the giant viruses from their most
-conserved proteins, and its central methodological difficulty, measuring how well
-the single-gene trees agree, is the difficulty Hifuku's map is built to answer.
+survey of the *Nucleocytoviricota*. It reconstructs the phylogeny of the giant
+viruses from their most conserved proteins, and its central methodological
+difficulty, measuring how well the single-gene trees agree, is the difficulty
+Hifuku's map is built to answer. The paper calls the group the
+nucleocytoplasmic large DNA viruses (NCLDV), and this review calls it
+*Nucleocytoviricota*.
 
 ## The eight core genes
 
-Guglielmini et al. identify the NCLDV core gene set by orthology across a curated
+Guglielmini et al. identify the core gene set of the *Nucleocytoviricota* by orthology across a curated
 collection of genomes (96 collected, 73 retained for the conservation survey).
 Three proteins are strictly conserved in every genome: the family-B DNA
 polymerase (DNApol B), the D5-like primase-helicase, and a homolog of the
@@ -54,15 +57,16 @@ factors).
 Two independent reconstructions from the eight-gene set recover the same topology:
 a Bayesian CAT-GTR analysis of the concatenation, and a subtree prune-and-regraft
 supertree built from the single-gene trees. The authors read this concordance as
-the group's true vertical history. In that tree the NCLDVs fall into two
+the group's true vertical history. In that tree the *Nucleocytoviricota* fall into two
 superclades: MAPI (Marseilleviridae, Ascoviridae, the Pitho-like viruses, and
 Iridoviridae) and PAM (Phycodnaviridae, Asfarviridae, and the Megavirales). A
 shared, congruent signal argues that the core genes descend vertically from one
 common ancestor rather than being assembled piecemeal by later transfer.
 Positioning the viruses against the cellular RNA polymerases then dates that
-ancestor: the diversification of the NCLDVs predates the last eukaryotic common
+ancestor: the diversification of the *Nucleocytoviricota* predates the last eukaryotic common
 ancestor, and two of the three eukaryotic RNA polymerases (RNAP-II, and probably
-RNAP-I) appear to have been transferred from NCLDV lineages into proto-eukaryotes.
+RNAP-I) appear to have been transferred from *Nucleocytoviricota* lineages into
+proto-eukaryotes.
 The viruses are placed near the root of the eukaryotic informational machinery,
 not derived from it.
 
@@ -82,17 +86,17 @@ step Hifuku replaces.
 
 ## The marker set in Hifuku
 
-The ten NCLDV alignments surveyed in this project are this core set. Eight are the
+The ten *Nucleocytoviricota* alignments surveyed in this project are this core set. Eight are the
 core genes above: `capsid` (MCP), `dnapol` (DNApol B), `primase`, `vltf3`
 (VLTF3), `tf2s` (TFIIS), `pATPase`, and `rnapol1`/`rnapol2` (the two RNAP
 subunits). The remaining two, `capsid-polinto` and `pATPase-polinto`, are the
 alignments of the capsid and the packaging ATPase that also hold the
 Polinton-encoded homologs, which Guglielmini et al. use as the outgroup to root
-the NCLDV tree.
+the *Nucleocytoviricota* tree.
 
 Hifuku restricts every alignment to the 49 taxa that all ten share, and no
 Polinton is among them. In the restricted files, `capsid-polinto` therefore
-holds the same NCLDV capsid proteins as `capsid`, and `pATPase-polinto` the
+holds the same *Nucleocytoviricota* capsid proteins as `capsid`, and `pATPase-polinto` the
 same packaging ATPases as `pATPase`. Each pair is one protein in two
 alignments, built and trimmed with different sequences, and neither alignment
 of a pair holds an outgroup.

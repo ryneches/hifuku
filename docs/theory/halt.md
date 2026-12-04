@@ -8,7 +8,8 @@ a survey that uses its whole variation budget without stopping, and the
 alternative stopping rule. The theory of the stopping rules, with their sources,
 is in [Section 6](index.md#6-stopping-rules-for-a-survey) of the theory overview.
 
-The measurements on this page come from one set of surveys of NCLDV core genes,
+The measurements on this page come from one set of surveys of core genes of the
+*Nucleocytoviricota*,
 made in `notebooks/halt_rule.py`. They describe those surveys and are not
 properties of the rules.
 
@@ -45,11 +46,11 @@ run. `hifuku.analysis.qd_history` reads the QD-score and the growth exponent at
 every checkpoint of a survey file. Use it to see how far a survey was from
 stopping.
 
-## 2. The QD-score rule on surveys of NCLDV genes
+## 2. The QD-score rule on surveys of *Nucleocytoviricota* genes
 
-!!! figure "QD-score and growth exponent of 100 surveys of four NCLDV core genes"
+!!! figure "QD-score and growth exponent of 100 surveys of four Nucleocytoviricota core genes"
 
-    ![The QD-score and its growth exponent at every checkpoint of the NCLDV surveys, one row per gene](figures/halt-qd-growth.png){ loading=lazy }
+    ![The QD-score and its growth exponent at every checkpoint of the Nucleocytoviricota surveys, one row per gene](figures/halt-qd-growth.png){ loading=lazy }
 
     The QD-score $Q$ (left) and its growth exponent $\beta$ (right) at every
     checkpoint, one row per gene and one line per survey, colored by the share
@@ -91,7 +92,7 @@ gives a more settled archive at the cost of more variations.
 
     ![Variations, niche share and later gain at the stopping point, for six values of tau](figures/halt-tau-sweep.png){ loading=lazy }
 
-    The stopping point of each NCLDV survey at six values of $\tau$, found
+    The stopping point of each *Nucleocytoviricota* survey at six values of $\tau$, found
     exactly from its recorded QD-scores. Left: the variations at the stopping
     point. Middle: the niches filled at the stopping point, as a share of the
     niches in the survey's final archive. Right: the best log-likelihood that
@@ -101,7 +102,7 @@ gives a more settled archive at the cost of more variations.
 
     [:material-file-pdf-box: PDF](figures/halt-tau-sweep.pdf) · [:material-notebook-outline: `notebooks/halt_rule.py`](https://github.com/ryneches/hifuku/blob/main/notebooks/halt_rule.py)
 
-On the NCLDV surveys, the default $\tau = 0.25$ stops most surveys with about
+On the *Nucleocytoviricota* surveys, the default $\tau = 0.25$ stops most surveys with about
 78% to 97% of the niches of the final archive filled, and a few surveys of
 primase with about 61% to 67%. The best log-likelihood gains up to about 176
 log units after that point. At $\tau = 0.1$ at least 93% of the niches are
@@ -109,7 +110,7 @@ filled, and the later gain is below 0.25 log units. The default suits a survey w
 map or a measure of feasibility. A survey whose archive is the result to report
 needs a smaller $\tau$.
 
-The NCLDV surveys on this page ran with $\tau = 0.1$. Because every checkpoint
+The *Nucleocytoviricota* surveys on this page ran with $\tau = 0.1$. Because every checkpoint
 records the rows of the QD-score rule, the stopping point at any larger $\tau$
 can be found from the record of a survey that ran with a smaller one. A survey
 run with a small $\tau$ therefore also shows where a larger $\tau$ would have
@@ -146,7 +147,7 @@ same data and disagree when they extrapolate.
     ![The predicted over the observed QD-score at the end of the record, for each accumulation function fitted up to the stopping point](figures/halt-predictive-check.png){ loading=lazy }
 
     Each of the three accumulation functions is fitted to the QD-scores of one
-    NCLDV survey up to its stopping point, and compared with the QD-score that
+    *Nucleocytoviricota* survey up to its stopping point, and compared with the QD-score that
     the survey reached at the end of its record. A ratio above 1 is an
     over-prediction. (a) Fitted at the stopping point for $\tau = 0.25$.
     (b) Fitted at the stopping point for $\tau = 0.1$, closer to the end of the
@@ -156,7 +157,7 @@ same data and disagree when they extrapolate.
 
     [:material-file-pdf-box: PDF](figures/halt-predictive-check.pdf) · [:material-notebook-outline: `notebooks/halt_rule.py`](https://github.com/ryneches/hifuku/blob/main/notebooks/halt_rule.py)
 
-The projections were tested on the NCLDV surveys at $\tau = 0.25$. Each survey
+The projections were tested on the *Nucleocytoviricota* surveys at $\tau = 0.25$. Each survey
 was cut short at variation budgets below its stopping point, and the
 projections of the warning at each budget were compared with the actual
 stopping point. The 91 surveys that reach the stopping point at
@@ -183,7 +184,7 @@ filled niche.
 
     The projected stopping point over the actual stopping point, against the
     variation budget as a fraction of the actual stopping point, one line per
-    NCLDV survey and function, at $\tau = 0.25$. The gray band is a factor of
+    *Nucleocytoviricota* survey and function, at $\tau = 0.25$. The gray band is a factor of
     10 on either side of the actual stopping point. Above the line at 1 a
     projection is pessimistic: it asks for more variations than the survey
     needed. Below the line it is optimistic, and a budget taken from it ends
@@ -210,12 +211,12 @@ so that the variation budget holds a full window. A variation budget that holds
 fewer checkpoints than the window gives a `RuntimeWarning` before the survey
 starts.
 
-!!! figure "Stopping points of the rate rule and the QD-score rule on the NCLDV surveys"
+!!! figure "Stopping points of the rate rule and the QD-score rule on the Nucleocytoviricota surveys"
 
     ![The stopping point of the rate rule against that of the QD-score rule, and the niche share at each](figures/halt-rate-rule.png){ loading=lazy }
 
     (a) The variations at which the rate rule, at its default thresholds, would
-    have stopped each NCLDV survey, against the stopping point of the QD-score
+    have stopped each *Nucleocytoviricota* survey, against the stopping point of the QD-score
     rule at $\tau = 0.25$ (open) and $\tau = 0.1$ (filled). Every checkpoint
     records both rates, so both stopping points are found from the record.
     (b) The niches filled at each stopping point, as a share of the final
@@ -225,7 +226,7 @@ starts.
 
     [:material-file-pdf-box: PDF](figures/halt-rate-rule.pdf) · [:material-notebook-outline: `notebooks/halt_rule.py`](https://github.com/ryneches/hifuku/blob/main/notebooks/halt_rule.py)
 
-On the NCLDV surveys, the rate rule stops at about the same effort for every
+On the *Nucleocytoviricota* surveys, the rate rule stops at about the same effort for every
 gene, so it does not follow the differences among genes that Section 2 shows.
 Its thresholds are rates per checkpoint, so their meaning changes with the
 checkpoint cadence. The threshold of the QD-score rule has no unit

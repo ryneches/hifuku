@@ -10,9 +10,9 @@ GPU-accelerated mapping of the phylogenetic likelihood landscape over tree space
 
 **Documentation, theory and API reference: [hifuku.vort.org](https://hifuku.vort.org/)**
 
-[![Ten NCLDV core genes, each surveyed on its own chart (left), and the elite trees of all ten projected onto one map (right)](https://raw.githubusercontent.com/ryneches/hifuku/main/docs/theory/figures/ncldv-ordination-map.png)](https://hifuku.vort.org/theory/)
+[![Ten Nucleocytoviricota core genes, each surveyed on its own chart (left), and the elite trees of all ten projected onto one map (right)](https://raw.githubusercontent.com/ryneches/hifuku/main/docs/theory/figures/ncldv-ordination-map.png)](https://hifuku.vort.org/theory/)
 
-*Ten core genes of the nucleocytoplasmic large DNA viruses. Left: each gene
+*Ten core genes of the Nucleocytoviricota. Left: each gene
 surveyed on its own chart, the plane fixed by three anchor trees. Right: the
 7714 elite trees of all ten genes on one t-SNE map, with the coordinate lines of
 each chart carried onto the map. The theory overview explains how to read it.*
@@ -134,8 +134,8 @@ mkdocs build --strict # static site in site/
 The [marimo](https://marimo.io) notebooks in `notebooks/` make the figures of
 the documentation from stored survey data:
 
-- `chart-selection.py`: choosing the charts for the NCLDV study.
-- `ordination.py`: the map of all ten NCLDV genes, and how faithful it is.
+- `chart-selection.py`: choosing the charts for the *Nucleocytoviricota* study.
+- `ordination.py`: the map of all ten *Nucleocytoviricota* genes, and how faithful it is.
 - `halt_rule.py`: the halt rule, tested on 100 surveys.
 - `move_mix_explore.py`: the effect of the mix of tree moves on a survey.
 
