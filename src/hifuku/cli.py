@@ -354,13 +354,7 @@ def _cmd_survey(args):
     from hifuku.framework import Framework
     from hifuku.survey_io import Survey, SurveyRun
 
-    device = args.device
-    if device == "cuda":
-        from numba import cuda
-        if not cuda.is_available():
-            print("warning: CUDA unavailable; falling back to CPU.",
-                  file=sys.stderr)
-            device = "cpu"
+    device = _resolve_device(args.device)
 
     inputs = args.alignments
     try:
@@ -578,13 +572,29 @@ def _cmd_run(args):
 
 
 def _resolve_device(name):
-    """Fall back to the host engine when the device is not there."""
+    """Fall back to the host engine when CUDA is not there, and check a
+    WebGPU device before any work.
+
+    A WebGPU device that is not there stops the command with one line, rather
+    than with a traceback after the framework is built.  A software adapter,
+    which runs the kernels on the CPU, gives a warning.
+    """
     if name == "cuda":
         from numba import cuda
         if not cuda.is_available():
             print("warning: CUDA unavailable; falling back to CPU.",
                   file=sys.stderr)
             return "cpu"
+    if name == "wgsl":
+        try:
+            from hifuku.wgsl import device
+            info = device.default_device().adapter.info
+        except Exception as exc:
+            print(f"error: no usable WebGPU device: {exc}", file=sys.stderr)
+            sys.exit(1)
+        if info["adapter_type"] == "CPU":
+            print(f"warning: the WebGPU adapter {info['device']} runs in software "
+                  f"on the CPU; a survey will be slow.", file=sys.stderr)
     return name
 
 

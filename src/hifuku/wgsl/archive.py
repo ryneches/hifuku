@@ -427,4 +427,8 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>,
         self.resident.write("stats", fixed.view(np.uint32), 2 * _GAIN_PAIR)
         if moves is not None:
             tally = np.asarray(moves, np.int64).reshape(-1)
+            if tally.size != N_MOVE_TYPES * len(MOVE_COUNTERS):
+                raise ValueError(f"a move tally holds {N_MOVE_TYPES} x "
+                                 f"{len(MOVE_COUNTERS)} counters, and {tally.size} "
+                                 f"were given")
             self.resident.write("stats", tally.view(np.uint32), 2 * _MOVES_PAIR)

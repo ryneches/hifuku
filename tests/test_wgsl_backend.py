@@ -43,6 +43,60 @@ def test_the_provenance_of_a_wgsl_run_names_its_adapter_and_no_cuda():
     assert _device_arch("wgsl") == adapter_summary()
 
 
+def test_a_wgsl_read_is_never_free_so_memory_is_not_unified():
+    """Every read maps a staging buffer, so a ``trees`` monitor costs a copy
+    on any adapter, and the driver should warn of it."""
+    assert _backend().caps.unified_memory is False
+
+
+def test_a_tally_of_the_wrong_shape_is_refused():
+    from hifuku.constants import MOVE_COUNTERS
+    from hifuku.wgsl.archive import WgslArchive
+    arch = WgslArchive(n_niche=16, capacity=4, state_dim=12, n_cand=4)
+    with pytest.raises(ValueError, match="tally"):
+        arch.set_counters(0.0, np.zeros((4, len(MOVE_COUNTERS) - 1), np.int64))
+
+
+def test_a_chunk_reads_the_claimed_slot_count_once(ctx, monkeypatch):
+    """A pass checks its parent slots against the claimed count; a chunk of
+    many passes reads that count from the device once."""
+    from hifuku.wgsl.archive import WgslArchive
+    backend = _backend()
+    handle = backend.prepare(ctx, _params(n_walkers=4, walk_steps=1, n_iters=64))
+    backend.seed(handle)
+    keys = backend.read_keys(handle, 0)
+    reads = []
+    real = WgslArchive.occupied_slots
+    monkeypatch.setattr(WgslArchive, "occupied_slots",
+                        lambda self: reads.append(1) or real(self))
+    backend.submit_batch(handle, keys, 4 * 1 * 6, float("-inf"))
+    assert len(reads) == 1
+
+
+def test_the_cli_stops_at_once_when_no_webgpu_device_is_there(monkeypatch, capsys):
+    import hifuku.wgsl.device as device
+    from hifuku.cli import _resolve_device
+
+    def none():
+        raise RuntimeError("wgpu found no adapter other than OpenGL")
+    monkeypatch.setattr(device, "default_device", none)
+    with pytest.raises(SystemExit) as stop:
+        _resolve_device("wgsl")
+    assert stop.value.code == 1
+    assert "error:" in capsys.readouterr().err
+
+
+def test_the_cli_warns_of_a_software_adapter(monkeypatch, capsys):
+    import types
+    import hifuku.wgsl.device as device
+    from hifuku.cli import _resolve_device
+    fake = types.SimpleNamespace(adapter=types.SimpleNamespace(
+        info={"adapter_type": "CPU", "device": "llvmpipe", "backend_type": "Vulkan"}))
+    monkeypatch.setattr(device, "default_device", lambda: fake)
+    assert _resolve_device("wgsl") == "wgsl"
+    assert "software" in capsys.readouterr().err
+
+
 def test_the_backend_records_the_precision_of_what_it_stores():
     caps = _backend().caps
     assert caps.name == "wgsl"

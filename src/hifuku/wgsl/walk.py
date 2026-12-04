@@ -262,14 +262,16 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>,
         ]
 
     def pass_steps(self, slots, parent_niches, logl_floor: float, best: float,
-                   top_band: float) -> list:
+                   top_band: float, claimed: int | None = None) -> list:
         """The dispatches of one pass, for one submission.
 
         Walker ``m`` starts from pool slot ``slots[m]``, whose niche is
         ``parent_niches[m]``.  A candidate below ``logl_floor`` is flagged and
         carries ``EMPTY_FITNESS``; ``-inf`` applies no floor.  ``best`` and
         ``top_band`` set the near-summit count of the move tally, as in
-        :meth:`WgslArchive.tally_step`.
+        :meth:`WgslArchive.tally_step`.  ``claimed`` is the pool's count of
+        claimed slots, which a caller that runs many passes reads once; when
+        it is None, it is read from the device.
         """
         slots = np.asarray(slots, dtype=np.int32)
         if slots.shape != (self.M,) or len(parent_niches) != self.M:
@@ -278,7 +280,8 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>,
         # A slot past the claimed ones holds a tree of zeros, which the walk
         # would read as a parent and place with an impossible fitness.  The
         # count is one word of the device.
-        claimed = self.archive.occupied_slots()
+        if claimed is None:
+            claimed = self.archive.occupied_slots()
         outside = (slots < 0) | (slots >= claimed)
         if outside.any():
             m = int(np.flatnonzero(outside)[0])

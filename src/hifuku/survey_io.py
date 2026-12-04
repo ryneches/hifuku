@@ -405,7 +405,10 @@ class SurveyRecord:
     #: runs is held up by the host, and a gene whose processor time falls well
     #: below its elapsed time waits on something else.
     cpu_seconds: float = 0.0
-    #: Seconds between the first and last device call, and zero on a host run.
+    #: Seconds between the first and last device call.  Zero when the engine
+    #: does not measure device time: the host engine, and the WebGPU engine,
+    #: whose device work the host waits for, so that it is in ``wall_seconds``.
+    #: ``engine`` says which.
     device_seconds: float = 0.0
     #: The run holding the illumination this one continues, or ``AB_INITIO``.
     #: It has no default.  A record says where it started, because a default
@@ -818,7 +821,8 @@ class Survey:
 
     @property
     def device_seconds(self) -> float:
-        """Seconds spent inside the device engine, and zero on a host run."""
+        """Seconds spent inside the device engine.  Zero when the engine does
+        not measure device time: the host engine and the WebGPU engine."""
         return float(self.timing.get("total/device", 0.0))
 
     def variations_per_second(self) -> float:

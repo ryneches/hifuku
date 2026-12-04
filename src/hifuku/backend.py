@@ -227,13 +227,16 @@ class Backend(Protocol):
 
     def submit_batch(self, handle, keys, n_variations: int,
                      logl_floor: float) -> None:
-        """Queue ``n_variations`` variations.  Do not synchronize.
+        """Run ``n_variations`` variations, or queue them.
 
         Draw the parents from ``keys``, which holds the niche keys the driver
         knows about.  Apply ``logl_floor`` as the log-likelihood gate: a
         variation below it does not make a niche.  Place every candidate before
         this call returns control to the driver, or queue the placement on the
-        same stream.
+        same stream.  A backend that can queue work returns without waiting,
+        so that the driver can call the monitor while the device works; one
+        that cannot may finish the work before it returns.  Either way, the
+        driver calls ``sync`` before it reads.
         """
 
     def sync(self) -> None:

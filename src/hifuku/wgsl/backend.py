@@ -70,23 +70,15 @@ def _probe(walkers: int, sizes: dict) -> None:
         r.release()
 
 
-def _unified_memory() -> bool:
-    """True when the adapter shares its memory with the host."""
-    try:
-        from hifuku.wgsl.device import default_device
-        kind = default_device().adapter.info["adapter_type"]
-    except Exception:
-        return False
-    return kind in ("IntegratedGPU", "CPU")
-
-
 class WgslBackend(DeviceBackend):
     """Run the survey on a WebGPU device through the shared driver."""
 
     def __init__(self, gpu_params: GpuParams | None = None):
         super().__init__(gpu_params)
         self.caps = Capabilities(name="wgsl",
-                                 unified_memory=_unified_memory(),
+                                 # Every read maps a staging buffer, whatever
+                                 # the adapter, so a read is never free.
+                                 unified_memory=False,
                                  defaults=dict(_DEFAULTS),
                                  can_read_trees=True,
                                  # The pool stores each fitness and each branch
@@ -205,13 +197,20 @@ class WgslBackend(DeviceBackend):
 
     def _launch(self, handle: WgslHandle, slots, parent_niches, logl_floor: float,
                 top_band: float) -> None:
-        """Run every pass of the chunk in one submission."""
+        """Run each pass of the chunk as one submission, and wait for it.
+
+        A pass is about ten dispatches per step.  One submission per pass,
+        not per chunk, keeps each submission short, because a browser or the
+        Metal and Direct3D 12 drivers stop a GPU task that runs too long.
+        The parents of the chunk were drawn from slots claimed before it, so
+        the count of claimed slots that checks them is read once.
+        """
         walk = handle.walk
-        steps = []
+        claimed = handle.archive.occupied_slots()
         for b in range(slots.shape[0]):
-            steps += walk.pass_steps(slots[b], parent_niches[b], logl_floor,
-                                     handle.last_best, top_band)
-        handle.archive.resident.run(steps)
+            handle.archive.resident.run(walk.pass_steps(
+                slots[b], parent_niches[b], logl_floor, handle.last_best, top_band,
+                claimed=claimed))
 
     def sync(self) -> None:
         """Nothing to wait for: each submission waits for its work."""
