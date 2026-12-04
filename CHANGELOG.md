@@ -9,6 +9,16 @@ describe only what is current.
 
 ## [Unreleased]
 
+### Added
+- `scripts/bench_report.py` builds `docs/benchmarks/summary.md` and its two
+  figures from the runs in `docs/benchmarks/runs/`: the runs, the device
+  calibration and the survey speed of each engine with its gain over the CPU
+  engine of the same machine. It runs outside the documentation build, so it
+  works with any site generator. A test fails while the committed page does
+  not match the recorded runs.
+- A recorded benchmark run on an Intel Iris Xe GPU (WGSL on Vulkan, size
+  medium).
+
 ## [0.27.2] - 2026-12-04
 
 ### Added

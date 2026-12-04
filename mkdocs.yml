@@ -43,7 +43,9 @@ plugins:
 nav:
   - Home: index.md
   - Naming & Terminology: naming.md
-  - Benchmarks: benchmarks/index.md
+  - Benchmarks:
+    - benchmarks/index.md
+    - Summary: benchmarks/summary.md
   - API Reference:
     - Overview: api/index.md
     - Taxa & Namespace: api/taxa.md
