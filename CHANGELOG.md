@@ -107,8 +107,18 @@ describe only what is current.
   on every record, and `bench.py load` reads runs from many machines into one
   table. The engines are compared through the WGSL engine, which runs on both
   NVIDIA and Apple hardware.
+- `environment.yml` creates a conda environment from conda-forge with one
+  command. conda-forge supplies h5py with its own HDF5 library, so a Mac needs
+  no HDF5 or `pkg-config` from the system.
 
 ### Changed
+- `--device` of `hifuku survey` and `hifuku run` takes `auto`, which is the
+  default. `auto` uses CUDA when it is there, then a hardware WebGPU adapter,
+  then the CPU. An explicit `cuda` falls back to the CPU only, as before.
+- `--device wgsl` without wgpu stops with a message that names
+  `pip install 'hifuku[wgsl]'`.
+- On macOS, wgpu is a dependency of Hifuku, so `pip install -e .` installs
+  the WGSL engine. On other platforms it stays in the extra `hifuku[wgsl]`.
 - `timing.work_timer_for` gives a CUDA event timer only for `"cuda"` and
   `"gpu"`, so that a WebGPU run needs no CUDA.
 - `CudaBackend` is a subclass of `DeviceBackend`, and supplies the CUDA

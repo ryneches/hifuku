@@ -1,0 +1,26 @@
+# A conda environment for Hifuku, from conda-forge:
+#
+#   conda env create -f environment.yml
+#   conda activate hifuku
+#
+# conda-forge builds h5py with its own HDF5 library for every Python version,
+# so the environment needs no HDF5 or pkg-config from the system.  wgpu-py
+# gives the WGSL engine, which runs on Metal, Vulkan or Direct3D 12.  The CUDA
+# engine needs the NVIDIA driver and toolkit, which this file does not
+# install; env.lock records the CUDA environment that Hifuku is developed in.
+name: hifuku
+channels:
+  - conda-forge
+dependencies:
+  - python>=3.11
+  - numpy
+  - scipy
+  - contourpy
+  - numba
+  - h5py
+  - polars
+  - wgpu-py>=0.33
+  - pip
+  - pip:
+      - dendropy
+      - -e .

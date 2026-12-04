@@ -15,6 +15,10 @@ from hifuku.constants import MIN_TAXON_OCCUPANCY
 #: Shared by the three commands that build a plan.  The flag exists because a
 #: run that warns about capped distances usually wants it raised, and the
 #: warning says so.
+_DEVICE_HELP = (
+    "the engine (default %(default)s: CUDA when it is there, then a GPU "
+    "through WebGPU, then the CPU)")
+
 _OCCUPANCY_HELP = (
     "fraction of a gene's alignment a taxon must carry to enter that gene's "
     "tree (default %(default)g). A taxon carrying none of the gene is left out "
@@ -571,21 +575,54 @@ def _cmd_run(args):
               file=sys.stderr)
 
 
-def _resolve_device(name):
-    """Fall back to the host engine when CUDA is not there, and check a
-    WebGPU device before any work.
+def _wgpu_installed() -> bool:
+    import importlib.util
+    return importlib.util.find_spec("wgpu") is not None
 
-    A WebGPU device that is not there stops the command with one line, rather
-    than with a traceback after the framework is built.  A software adapter,
-    which runs the kernels on the CPU, gives a warning.
+
+def _webgpu_gpu():
+    """The name of a hardware WebGPU adapter, or None.
+
+    A software adapter runs the kernels on the CPU, more slowly than the CPU
+    engine, so it counts as no adapter here.
     """
-    if name == "cuda":
+    if not _wgpu_installed():
+        return None
+    try:
+        from hifuku.wgsl import device
+        info = device.default_device().adapter.info
+    except Exception:
+        return None
+    return None if info["adapter_type"] == "CPU" else info["device"]
+
+
+def _resolve_device(name):
+    """Choose the engine for ``--device``, and check a WebGPU device before
+    any work.
+
+    ``auto`` takes CUDA when it is there, then a hardware WebGPU adapter, then
+    the CPU.  An explicit ``cuda`` falls back to the CPU only.  A WebGPU
+    device that is not there stops the command with one line, rather than
+    with a traceback after the framework is built.  A software adapter, which
+    runs the kernels on the CPU, gives a warning.
+    """
+    if name in ("auto", "cuda"):
         from numba import cuda
-        if not cuda.is_available():
-            print("warning: CUDA unavailable; falling back to CPU.",
+        if cuda.is_available():
+            return "cuda"
+        gpu = _webgpu_gpu() if name == "auto" else None
+        if gpu is not None:
+            print(f"CUDA unavailable; using {gpu} through WebGPU (--device wgsl).",
                   file=sys.stderr)
-            return "cpu"
+            return "wgsl"
+        print("warning: CUDA unavailable; falling back to CPU.",
+              file=sys.stderr)
+        return "cpu"
     if name == "wgsl":
+        if not _wgpu_installed():
+            print("error: the WGSL engine needs wgpu; install it with "
+                  "pip install 'hifuku[wgsl]'", file=sys.stderr)
+            sys.exit(1)
         try:
             from hifuku.wgsl import device
             info = device.default_device().adapter.info
@@ -615,7 +652,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("output", help="output survey file (.h5)")
     p.add_argument("--model", default="auto",
                    choices=["auto", "jc69", "lg", "wag", "jtt"])
-    p.add_argument("--device", default="cuda", choices=["cpu", "cuda", "wgsl"])
+    p.add_argument("--device", default="auto",
+                   choices=["auto", "cpu", "cuda", "wgsl"], help=_DEVICE_HELP)
     p.add_argument("--w", type=float, default=METRIC_W,
                    help="topology weight of the tree metric, in [0, 1]")
     p.add_argument("--min-occupancy", type=float, default=MIN_TAXON_OCCUPANCY,
@@ -668,7 +706,8 @@ def build_parser() -> argparse.ArgumentParser:
     pr.add_argument("output", help="output survey file (.h5)")
     pr.add_argument("--model", default="auto",
                     choices=["auto", "jc69", "lg", "wag", "jtt"])
-    pr.add_argument("--device", default="cuda", choices=["cpu", "cuda", "wgsl"])
+    pr.add_argument("--device", default="auto",
+                    choices=["auto", "cpu", "cuda", "wgsl"], help=_DEVICE_HELP)
     pr.add_argument("--w", type=float, default=METRIC_W,
                     help="topology weight of the tree metric, in [0, 1]")
     pr.add_argument("--min-occupancy", type=float,

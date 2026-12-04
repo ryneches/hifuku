@@ -104,9 +104,15 @@ archives land in one common frame.
 
 ## Requirements
 
-- aarch64 (Arm), Ubuntu 24.04, CUDA 13, NVIDIA Blackwell (sm_12x)
-- Python environment pinned in `env.lock` (conda, miniforge3)
-- Install: `pip install -e .`
+- Python 3.11 or later, on Linux or macOS
+- A GPU is optional. The CUDA engine needs an NVIDIA GPU. The WGSL engine
+  runs on a GPU through Metal, Vulkan or Direct3D 12. The CPU engine needs no
+  GPU.
+- Install: `pip install -e .`, or `conda env create -f environment.yml`. The
+  README gives the steps for each platform, including the HDF5 library on
+  macOS.
+- Development environment, pinned in `env.lock`: aarch64 Ubuntu 24.04,
+  CUDA 13, NVIDIA Blackwell (sm_12x)
 - Run tests: `pytest tests/`
 
 ## License
