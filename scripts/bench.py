@@ -64,41 +64,6 @@ SIZES = ("smoke", "small", "medium", "large")
 
 # -- the machine --------------------------------------------------------------
 
-def _cpu_model() -> str:
-    try:
-        for line in pathlib.Path("/proc/cpuinfo").read_text().splitlines():
-            if line.startswith(("model name", "Model", "Hardware")):
-                return line.split(":", 1)[1].strip()
-    except OSError:
-        pass
-    # ARM Linux names no model in /proc/cpuinfo; lscpu reads it from the part
-    # numbers, one name per core type.
-    try:
-        out = subprocess.run(["lscpu"], capture_output=True, text=True, timeout=5,
-                             env={**os.environ, "LC_ALL": "C"})
-        names = [line.split(":", 1)[1].strip() for line in out.stdout.splitlines()
-                 if line.strip().startswith("Model name")]
-        if names:
-            return " + ".join(dict.fromkeys(names))
-    except (OSError, subprocess.SubprocessError):
-        pass
-    try:
-        out = subprocess.run(["sysctl", "-n", "machdep.cpu.brand_string"],
-                             capture_output=True, text=True, timeout=5)
-        if out.returncode == 0 and out.stdout.strip():
-            return out.stdout.strip()
-    except (OSError, subprocess.SubprocessError):
-        pass
-    return platform.processor() or platform.machine()
-
-
-def _memory_bytes() -> int | None:
-    try:
-        return os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES")
-    except (ValueError, OSError, AttributeError):
-        return None
-
-
 def _git(*args) -> str | None:
     try:
         out = subprocess.run(["git", *args], capture_output=True, text=True, timeout=5,
@@ -166,12 +131,14 @@ def machine() -> dict:
     when it is installed, so it can name an older commit.
     """
     import numba
+
+    from hifuku.system import cpu_model, memory_bytes
     try:
         from hifuku._version import __version__ as hifuku_version
     except Exception:  # noqa: BLE001 - an uninstalled tree
         hifuku_version = None
     return {"host": socket.gethostname(), "os": platform.platform(),
-            "cpu": _cpu_model(), "cpus": os.cpu_count(), "memory_bytes": _memory_bytes(),
+            "cpu": cpu_model(), "cpus": os.cpu_count(), "memory_bytes": memory_bytes(),
             "python": platform.python_version(), "numpy": np.__version__,
             "numba": numba.__version__, "wgpu": _wgpu_version(),
             "hifuku_installed": hifuku_version, "commit": _git_commit(),
@@ -1284,7 +1251,8 @@ def _describe(present: dict) -> str:
             a = _adapter()
             parts.append(f"wgsl on {a['device']} ({a['backend']}, {a['type']})")
         else:
-            parts.append(f"cpu on {_cpu_model()}")
+            from hifuku.system import cpu_model
+            parts.append(f"cpu on {cpu_model()}")
     return "; ".join(parts)
 
 

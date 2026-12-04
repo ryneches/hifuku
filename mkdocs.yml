@@ -60,6 +60,7 @@ nav:
     - Elite Archive (GPU): api/gpu_walk.md
     - Run Parameters: api/params.md
     - Backend Protocol: api/backend.md
+    - Machine and Engines: api/system.md
     - Survey Driver: api/driver.md
     - Halt Rule: api/halt.md
     - Checkpoint Monitors: api/monitor.md

@@ -9,6 +9,29 @@ describe only what is current.
 
 ## [Unreleased]
 
+### Added
+- `hifuku info` prints the Hifuku version, the machine, each engine with
+  the device it runs on or why it cannot run, the engine of `--device auto`,
+  and the versions of the main packages.
+- `hifuku.system` tells which engines can run on the machine:
+  `cpu_status`, `cuda_status`, `wgsl_status` and `auto_engine`. An absent
+  engine is a status, not an exception. `cpu_model` and `memory_bytes`
+  describe the host, for `hifuku info` and `scripts/bench.py`.
+- The test suite runs the quick starts of the README and of the docs home
+  page as written.
+
+### Changed
+- `--device auto` names the engine it uses in one line, for example
+  "Using the WGSL engine on Apple M2 Pro through Metal." When no GPU engine
+  can run, the line says that the CPU engine is in use and that `hifuku info`
+  shows each engine. Neither line is a warning.
+- A warning during a command prints as one line, `warning: <message>`,
+  without the file, line number and source line of Python's default format.
+- The quick starts of the README and of the docs home page use the three
+  synthetic genes in `datasets/synthetic_2d`, with paths that work from the
+  repository root. The Python example of the docs home page runs with the CPU
+  engine on any machine.
+
 ## [0.27.1] - 2026-12-04
 
 ### Changed

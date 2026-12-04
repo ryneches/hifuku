@@ -105,7 +105,7 @@ If the Homebrew install stops with an error about HDF5, run this:
 HDF5_DIR="$(brew --prefix hdf5)" pip install -e .
 ```
 
-To check the install, run `hifuku --help`.
+Then go to [Check the install](#check-the-install).
 
 <details>
 <summary>Why these steps</summary>
@@ -134,6 +134,8 @@ developed and tested on aarch64 Ubuntu 24.04 with CUDA 13 and an NVIDIA
 Blackwell GPU (sm_121). `env.lock` records that environment.
 `environment.yml` also works on Linux, for the WGSL and CPU engines.
 
+Then go to [Check the install](#check-the-install).
+
 ### Optional extras
 
 ```
@@ -141,7 +143,32 @@ pip install -e ".[analysis]"     # pandas and scikit-learn
 pip install -e ".[dev,docs]"     # the test and documentation tools
 ```
 
-### Engines
+### Check the install
+
+```
+hifuku info
+```
+
+This prints the Hifuku version, the machine, and the engines that can run on
+it. On a Mac, the engines part looks like this:
+
+```
+Engines:
+  cpu   available: Apple M2 Pro
+  cuda  not available: needs an NVIDIA GPU and its driver, and found none
+  wgsl  available: Apple M2 Pro through Metal
+
+hifuku run and hifuku survey use the wgsl engine (--device auto).
+```
+
+An engine that is not available is normal: a Mac has no CUDA, and a machine
+without a GPU uses the CPU engine. If a GPU engine that you expect is not
+available, the line for that engine says why.
+
+Installation is complete. Go on to the [Quick start](#quick-start).
+
+<details>
+<summary>About the engines</summary>
 
 Hifuku has three engines. The CUDA engine runs on an NVIDIA GPU. The WGSL
 engine runs on any GPU that WebGPU reaches, through Metal, Vulkan or Direct3D
@@ -149,15 +176,21 @@ engine runs on any GPU that WebGPU reaches, through Metal, Vulkan or Direct3D
 uses CUDA when it is there, then a GPU through WebGPU, then the CPU. To choose
 one engine, give `--device cuda`, `--device wgsl` or `--device cpu`.
 
+</details>
+
 ## Quick start
 
-Survey three genes, then read the result:
+In the `hifuku` folder that you cloned, survey three small simulated genes,
+then read the result. The survey takes a few seconds.
 
 ```
-hifuku run tf2s.faa vltf3.faa rnapol1.faa survey.h5 --n-iters 20000
+hifuku run datasets/synthetic_2d/geneA.fasta datasets/synthetic_2d/geneB.fasta \
+    datasets/synthetic_2d/geneC.fasta survey.h5
 hifuku inspect survey.h5
 hifuku verify survey.h5
 ```
+
+`hifuku run` names the engine it uses, and then the file it wrote.
 
 In Python:
 
