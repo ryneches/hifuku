@@ -16,7 +16,7 @@ from hifuku.wgsl.arithmetic import Arithmetic, wgsl_source
 
 # Each file and the files whose functions it calls.
 _DEPENDS = {"u64": (), "xoroshiro": ("u64",), "splits": ("u64",),
-            "split_search": ("splits",)}
+            "split_search": ("splits",), "counters": ()}
 
 
 def wgsl_f32(value: float) -> str:
@@ -64,6 +64,31 @@ def library(*names: str) -> str:
     return "\n".join(_constants(name)
                      + (files("hifuku.wgsl") / f"{name}.wgsl").read_text(encoding="utf-8")
                      for name in ordered)
+
+
+def atomic_i64_source(buffer: str) -> str:
+    """Return the WGSL function ``<buffer>_add_i64(index, value)``.
+
+    ``buffer`` is a storage ``array<atomic<u32>>`` that holds 64-bit counters
+    as word pairs, low word first, and ``value`` is a ``vec2<u32>`` in two's
+    complement.  The function adds the low word, takes the carry from the
+    value the low word held before the add, and adds it with the high word.
+    Each word is added atomically, so once every add has finished the counter
+    holds the exact sum modulo 2^64, in any order of the adds.  A read during
+    the adds can see the low word without its carry.
+
+    The function names its buffer because a WGSL function cannot take a
+    pointer to storage memory.
+    """
+    if not buffer.isidentifier():
+        raise ValueError(f"{buffer!r} is not a WGSL identifier")
+    return f"""
+fn {buffer}_add_i64(index: u32, value: vec2<u32>) {{
+    let old = atomicAdd(&{buffer}[2u * index], value.x);
+    let carry = select(0u, 1u, old > 0xFFFFFFFFu - value.x);
+    atomicAdd(&{buffer}[2u * index + 1u], value.y + carry);
+}}
+"""
 
 
 def wgsl_ff(value: float) -> str:

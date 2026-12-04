@@ -84,6 +84,20 @@ describe only what is current.
   survey. It implements the backend protocol from a small set of engine
   methods, so another device engine can use it.
 - A test pins the output of a fixed-seed CUDA survey and of its resume.
+- `hifuku.wgsl.resident.Resident` keeps storage buffers on a WebGPU device
+  between kernels, and runs a sequence of dispatches in one submission.
+- `hifuku.wgsl.archive.WgslArchive` keeps a survey's elite pool and its
+  counters on a WebGPU device. From the same candidates it gives the same pool,
+  outcomes, move tally, best and smallest fitness as the CUDA pool. Its gain
+  counter is the exact sum of the fixed-point gains.
+- `hifuku.wgsl.library.atomic_i64_source` writes an exact 64-bit atomic add
+  for WGSL, which has 32-bit atomics only.
+- `hifuku.precision.gain_is_exact` and `gain_error` state when the fixed-point
+  gain counter equals the float64 one, and bound the difference elsewhere.
+- `scripts/wgsl_archive_bench.py` times a placement and a move tally against
+  the CUDA pool.
+- The `dev` extra installs `mpmath`, which the tests of the WGSL kernels use
+  as an exact reference.
 
 ### Changed
 - `CudaBackend` is a subclass of `DeviceBackend`, and supplies the CUDA

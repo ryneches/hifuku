@@ -174,19 +174,7 @@ def run_kernel(code: str, inputs: Sequence[np.ndarray], out_nbytes: int,
     device = default_device()
     storage = wgpu.BufferUsage.STORAGE
     start = time.perf_counter()
-    key = (id(device), code)
-    pipeline = _PIPELINES.get(key)
-    compiled = pipeline is None
-    if compiled:
-        pipeline = device.create_compute_pipeline(
-            layout="auto",
-            compute={"module": device.create_shader_module(code=code), "entry_point": "main"})
-        _PIPELINES[key] = (device, pipeline)
-        while len(_PIPELINES) > WGSL_PIPELINE_CACHE_SIZE:
-            _PIPELINES.popitem(last=False)
-    else:
-        _PIPELINES.move_to_end(key)
-        pipeline = pipeline[1]
+    pipeline, compiled = compute_pipeline(device, code)
     compiled_at = time.perf_counter()
     buffers = [device.create_buffer_with_data(data=np.ascontiguousarray(a), usage=storage)
                for a in inputs]
@@ -202,8 +190,7 @@ def run_kernel(code: str, inputs: Sequence[np.ndarray], out_nbytes: int,
 
     groups = [(0, bind(0, buffers))]
     if arithmetic is not None and arithmetic.needs_runtime:
-        zero = device.create_buffer_with_data(data=np.zeros(1, np.uint32), usage=storage)
-        groups.append((WGSL_RUNTIME_GROUP, bind(WGSL_RUNTIME_GROUP, [zero])))
+        groups.append((WGSL_RUNTIME_GROUP, runtime_group(device, pipeline)))
     uploaded_at = time.perf_counter()
     encoder = device.create_command_encoder()
     compute_pass = encoder.begin_compute_pass()
@@ -214,11 +201,47 @@ def run_kernel(code: str, inputs: Sequence[np.ndarray], out_nbytes: int,
     compute_pass.end()
     device.queue.submit([encoder.finish()])
     result = bytes(device.queue.read_buffer(output))
-    if _RECORDS is not None:
-        _RECORDS.append(KernelRecord(name or "kernel", compiled, compiled_at - start,
-                                     uploaded_at - compiled_at,
-                                     time.perf_counter() - uploaded_at))
+    record(KernelRecord(name or "kernel", compiled, compiled_at - start,
+                        uploaded_at - compiled_at, time.perf_counter() - uploaded_at))
     return result
+
+
+def compute_pipeline(device, code: str):
+    """Return ``(pipeline, compiled)`` for the entry point ``main`` of ``code``.
+
+    The pipeline comes from the cache when the device has compiled this source
+    before, and ``compiled`` is then False.  The cache holds at most
+    :data:`~hifuku.constants.WGSL_PIPELINE_CACHE_SIZE` pipelines and drops the
+    least recently used one first.
+    """
+    key = (id(device), code)
+    cached = _PIPELINES.get(key)
+    if cached is not None:
+        _PIPELINES.move_to_end(key)
+        return cached[1], False
+    pipeline = device.create_compute_pipeline(
+        layout="auto",
+        compute={"module": device.create_shader_module(code=code), "entry_point": "main"})
+    _PIPELINES[key] = (device, pipeline)
+    while len(_PIPELINES) > WGSL_PIPELINE_CACHE_SIZE:
+        _PIPELINES.popitem(last=False)
+    return pipeline, True
+
+
+def runtime_group(device, pipeline):
+    """The bind group that holds the runtime zero of the float-float library."""
+    zero = device.create_buffer_with_data(data=np.zeros(1, np.uint32),
+                                          usage=_wgpu().BufferUsage.STORAGE)
+    return device.create_bind_group(
+        layout=pipeline.get_bind_group_layout(WGSL_RUNTIME_GROUP),
+        entries=[{"binding": 0, "resource": {"buffer": zero, "offset": 0,
+                                             "size": zero.size}}])
+
+
+def record(entry: KernelRecord) -> None:
+    """Give ``entry`` to the innermost :func:`profiling`, if one is active."""
+    if _RECORDS is not None:
+        _RECORDS.append(entry)
 
 
 _ROUNDING_PROBE = """
