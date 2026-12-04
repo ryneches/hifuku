@@ -45,6 +45,14 @@ calls the engine.
 
 ::: hifuku.gpu_backend.CudaBackend
 
+::: hifuku.wgsl.backend.WgslBackend
+
+The CUDA and WebGPU engines hold the same random state: the host generator
+that draws parents, and one xoroshiro128+ word pair per walker. Each names the
+other in `Capabilities.resumes_from`, so a snapshot that either one writes
+continues on the other. A host snapshot does not continue on a device, and a
+device snapshot does not continue on the host.
+
 ## Walk state
 
 `hifuku.walk_state` packs a tree into the flat row that a walker and a pool

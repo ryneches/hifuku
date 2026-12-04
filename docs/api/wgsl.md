@@ -350,3 +350,17 @@ differs only at a cell edge, within `lambda_tolerance`. Every step rebuilds
 every transition matrix and peels the whole tree.
 
 ::: hifuku.wgsl.walk.WgslWalk
+
+## The survey backend
+
+`WgslBackend` runs a whole survey through the shared driver, selected as
+`device="wgsl"`. It seeds its walker generators as the CUDA engine does. A
+survey of one seed therefore draws one generator stream on both engines, and
+a snapshot of either engine continues on the other. With prune-regraft and
+interchange moves only, a WGSL survey reaches the same niches with the same
+trees as a CUDA survey, and each fitness is within the walker bound.
+`scripts/wgsl_survey_compare.py` compares the CPU, CUDA and WGSL engines on
+one budget.
+
+WebGPU reports no free memory. `WgslBackend.fit` therefore sizes the walker
+count from the storage limit of one binding and the dispatch limit.

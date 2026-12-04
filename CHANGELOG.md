@@ -109,8 +109,18 @@ describe only what is current.
   dimension holds.
 - `scripts/wgsl_walk_bench.py` times a WGSL pass against the CUDA walk and
   reports the longest dispatch.
+- `hifuku.wgsl.backend.WgslBackend` runs a whole survey on a WebGPU device
+  through the shared driver. `device="wgsl"` selects it, in `survey_io` and
+  in the `--device` option of the CLI.
+- `Capabilities.resumes_from` names the other engines whose snapshots a
+  backend continues. A CUDA snapshot continues on the WebGPU engine, and the
+  reverse.
+- `scripts/wgsl_survey_compare.py` compares CPU, CUDA and WGSL surveys of one
+  budget.
 
 ### Changed
+- `timing.work_timer_for` gives a CUDA event timer only for `"cuda"` and
+  `"gpu"`, so that a WebGPU run needs no CUDA.
 - `CudaBackend` is a subclass of `DeviceBackend`, and supplies the CUDA
   allocations, launches and reads. A survey gives the same results as before.
 - `DeviceBackend.seed`, which `CudaBackend` uses, packs each start tree on the
