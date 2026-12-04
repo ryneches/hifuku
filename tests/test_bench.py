@@ -274,6 +274,28 @@ def test_the_survey_records_its_seeds_and_its_datasets(bench, tmp_path):
     assert {"proposals", "landscape_rows"} <= metrics
 
 
+def test_a_cpu_survey_runs_one_checkpoint_on_two_timed_seeds(bench, tmp_path):
+    """The CPU engine's rate per variation holds to about 1% from checkpoint
+    to checkpoint and from seed to seed, so a full budget and five seeds buy
+    no precision for the hour they cost at the larger sizes."""
+    lines = _run(bench, tmp_path, "--workload", "survey", "--engine", "cpu",
+                 "--repeats", "4")
+    ok = [line for line in lines if line["status"] == "ok"]
+    walkers, steps = ok[0]["params"]["walkers"], ok[0]["params"]["steps"]
+    for line in ok:
+        assert line["params"]["budget"] == walkers * steps * 4
+        assert line["params"]["checkpoint_every"] == walkers * steps * 4
+        assert line["params"]["seeds"] == [1, 2]
+        assert len(line["values"]) == 2
+
+
+@pytest.mark.parametrize("engine", ["cuda", "wgsl"])
+def test_a_gpu_survey_runs_the_whole_budget_on_every_seed(bench, engine):
+    assert bench._survey_plan(engine, 65536, 4096, 5) == (65536, 5)
+    assert bench._survey_plan("cpu", 65536, 4096, 5) == (4096, 2)
+    assert bench._survey_plan("cpu", 256, 4096, 1) == (256, 1)
+
+
 def test_the_compile_and_upload_times_are_recorded(bench, tmp_path):
     from tests.wgsl_support import device_reason
     if device_reason() is not None:
