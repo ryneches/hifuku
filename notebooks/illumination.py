@@ -113,7 +113,7 @@ def load_synthetic(
     mo,
     nj_tree,
 ):
-    DATA_DIR = Path("notebooks/data/survey_v019")
+    DATA_DIR = Path("datasets/survey_v019")
     GENES = ["geneA", "geneB", "geneC"]
     METRIC_W = 0.5   # topology weight in [0,1]: 0 = branch length, 1 = pure topology
 
@@ -502,7 +502,7 @@ def ncldv_survey(Path, mo, np, time):
 
     from hifuku.survey_io import Survey, SurveyPlan, ChartSpec
 
-    _core = Path("notebooks/data/ncldv_markers/core")
+    _core = Path("datasets/ncldv_markers/core")
     _ill_path = _core / "illumination_demo.h5"
     ill_anchors = ("capsid", "tf2s", "vltf3")
     ill_genes = ["capsid", "rnapol1", "primase"]

@@ -9,6 +9,73 @@ describe only what is current.
 
 ## [Unreleased]
 
+### Added
+- `hifuku info` prints the Hifuku version, the machine, each engine with
+  the device it runs on or why it cannot run, the engine of `--device auto`,
+  and the versions of the main packages.
+- `hifuku.system` tells which engines can run on the machine:
+  `cpu_status`, `cuda_status`, `wgsl_status` and `auto_engine`. An absent
+  engine is a status, not an exception. `cpu_model` and `memory_bytes`
+  describe the host, for `hifuku info` and `scripts/bench.py`.
+- The test suite runs the quick starts of the README and of the docs home
+  page as written.
+- `hifuku survey` and `hifuku verify` take `--data DIR`, a folder to search for
+  an alignment that a survey file does not hold. `hifuku inspect` says, for
+  each alignment, whether the file holds it. `alignment_from_text` reads an
+  alignment from the text of a file.
+
+### Changed
+- `--device auto` names the engine it uses in one line, for example
+  "Using the WGSL engine on Apple M2 Pro through Metal." When no GPU engine
+  can run, the line says that the CPU engine is in use and that `hifuku info`
+  shows each engine. Neither line is a warning.
+- A warning during a command prints as one line, `warning: <message>`,
+  without the file, line number and source line of Python's default format.
+- The quick starts of the README and of the docs home page use the three
+  synthetic genes in `datasets/synthetic_2d`, with paths that work from the
+  repository root. The Python example of the docs home page runs with the CPU
+  engine on any machine.
+- `datasets/` holds input data only, and `datasets/README.md` describes each
+  dataset, its source and what reads it. The IQ-TREE test fixtures and their
+  `MANIFEST` are in `datasets/fixtures/`, where `scripts/make_test_data.sh`
+  writes them. Survey files and logs go in `surveys/` at the repository root,
+  which git ignores: `scripts/move_mix.sh`, `scripts/survey_ncldv_ordination.py`
+  and `scripts/survey_gtdb_rnapol.sh` write there. The GTDB script keeps its
+  inputs in `datasets/gtdb/rnapol` and writes its survey and log to
+  `surveys/gtdb-rnapol`.
+- The repository holds the small synthetic move-mix run
+  `explore-20261120T063308Z` (5.9 MB) in `datasets/reference-surveys/`. The
+  tests that read it no longer skip where it was absent, so CI runs them, and
+  `scripts/survey_schematic.py` draws the survey schematic from a clone.
+- The inputs of the notebooks are in `datasets/`: the marker alignments in
+  `datasets/ncldv_markers/` and the simulated genes in
+  `datasets/survey_v019/`. `notebooks/data/` is gone. `scripts/move_mix.sh`
+  adds the repository's `datasets/` to `HIFUKU_DATA`, so that a resumed
+  launch written before survey files held their alignments finds them.
+
+### Removed
+- `datasets/multigene_overlap`, `datasets/example.nex` and
+  `datasets/example.phy`, which nothing read. `scripts/make_test_data.sh` no
+  longer makes `multigene_overlap`.
+
+### Fixed
+- A survey no longer depends on where its input alignments are. A survey
+  file now holds the bytes of each alignment its framework was built from,
+  compressed, in `framework/alignments/<label>/source`, and continuing or
+  replaying the survey reads them from there. For a survey file written
+  before, which holds only each alignment's path and SHA-256 digest,
+  `hifuku.framework.alignment_source` finds the alignment by its digest: at
+  the recorded path, at the path the batch names, then in folders named by
+  `--data` or by the environment variable `HIFUKU_DATA`. Before, an
+  alignment that had moved stopped the survey from continuing or replaying.
+- `hifuku survey`, continuing a survey file, no longer needs each alignment
+  at the path its framework file names. A file at that path must still be
+  the recorded alignment.
+- The calibration workloads of `scripts/bench.py` double the dispatch count
+  again when the timed repeats show a submission shorter than half the
+  target. Another process on the same device could slow both runs that chose
+  the count, which left the count too small.
+
 ## [0.27.1] - 2026-12-04
 
 ### Changed

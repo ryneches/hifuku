@@ -71,31 +71,46 @@ coordinates for joint analysis.
 
 ## Quick start
 
-The Python API runs a survey and exposes the intermediate objects:
+The command line surveys a set of genes in one step. Run this in the
+`hifuku` folder that you cloned; the survey takes a few seconds:
+
+```
+hifuku run datasets/synthetic_2d/geneA.fasta datasets/synthetic_2d/geneB.fasta \
+    datasets/synthetic_2d/geneC.fasta survey.h5
+hifuku inspect survey.h5
+```
+
+The Python API runs a survey and exposes the intermediate objects. This
+example surveys gene A on the chart of the three genes, with the CPU engine,
+which runs on every machine:
 
 ```python
 from hifuku.alignment import load_alignment
 from hifuku.anchor_triangle import AnchorTriangle
+from hifuku.backend import RunContext
+from hifuku.cpu_backend import CpuBackend
+from hifuku.driver import run_survey
 from hifuku.nj import nj_tree
+from hifuku.params import ArchiveParams
 from hifuku.substitution import jc69
-from hifuku.gpu_walk import run_archive_gpu
 from hifuku.taxa import TaxonTable
 
 taxa = TaxonTable()
-paths = ("geneA.fasta", "geneB.fasta", "geneC.fasta")
+paths = [f"datasets/synthetic_2d/gene{g}.fasta" for g in "ABC"]
 alignments = [load_alignment(p, taxa) for p in paths]
 anchors = [nj_tree(a, taxa) for a in alignments]      # one NJ anchor per gene
-r1, r2, r3 = anchors
 
-triangle = AnchorTriangle.from_anchors(r1, r2, r3)    # chart + owned metric
-model = jc69()
-
-result = run_archive_gpu(
-    r1, r2, r3, alignments[0], model, start_trees=[r1],
-    triangle=triangle, taxon_table=taxa, seed=0,
+context = RunContext(
+    anchors=tuple(anchors), alignment=alignments[0], model=jc69(),
+    start_trees=[anchors[0]], triangle=AnchorTriangle.from_anchors(*anchors),
+    taxon_table=taxa,
 )
+result = run_survey(CpuBackend(), context, ArchiveParams(seed=0))
 archive = result.archive                              # EliteArchive
 ```
+
+To run on a GPU, give `run_survey` a `CudaBackend` (from `hifuku.gpu_backend`)
+or a `WgslBackend` (from `hifuku.wgsl.backend`) in place of `CpuBackend`.
 
 `archive` is an `EliteArchive`. Read its elites, coordinates, and surface with
 the accessors in the [Elite Archive (CPU)](api/archive.md) reference. The

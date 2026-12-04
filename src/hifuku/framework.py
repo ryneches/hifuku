@@ -181,6 +181,14 @@ class AlignmentInfo:
     """One member of a framework's alignment pool: a label, its NJ tree, the
     alignment file it came from, and what the distance correction did.
 
+    ``alignment_path`` is where the file was when the framework was built, and
+    ``alignment_sha256`` is the digest of its bytes, which identifies the
+    alignment wherever the file is now.  ``source`` holds those bytes.  A
+    framework built here, or read from a survey file that holds them, has
+    them.  A framework read from a survey file written before survey files held
+    them has ``None``, and :func:`alignment_source` finds the file by its
+    digest.
+
     ``correction`` is a :class:`~hifuku.nj.DistanceCorrectionStats`.  A pair the
     correction could not invert was capped, and the capped value is neither that
     pair's distance nor an additive estimate of it, so the count and the
@@ -192,6 +200,89 @@ class AlignmentInfo:
     alignment_path: str = ""
     alignment_sha256: str = ""
     correction: object = None       # DistanceCorrectionStats | None
+    source: bytes | None = None
+
+
+#: The environment variable that names folders to search for an alignment by
+#: its digest, separated as in ``PATH``.
+DATA_PATH_VARIABLE = "HIFUKU_DATA"
+
+
+def alignment_source(info: AlignmentInfo, *, paths=(), data_dirs=()) -> bytes:
+    """The bytes of one alignment of a framework, checked against its digest.
+
+    The bytes come from the first of these that holds them:
+
+    1. ``info.source``, the bytes a survey file holds.
+    2. The file at ``info.alignment_path``, then at each of ``paths``.
+    3. A file in one of ``data_dirs``, or of the folders that the environment
+       variable ``HIFUKU_DATA`` names, searched with their subfolders: first
+       the files with the recorded file name, then the files with its
+       extension.
+
+    Every candidate must digest to ``info.alignment_sha256``, so a file that
+    has moved is found and a file that has changed is not taken.
+
+    Raises
+    ------
+    ValueError
+        The held bytes do not match the digest, or no candidate does.  The
+        message names the digest, each path tried, and the environment
+        variable.
+    """
+    import os
+
+    want = info.alignment_sha256
+    if info.source is not None:
+        if want and hashlib.sha256(info.source).hexdigest() != want:
+            raise ValueError(
+                f"the alignment held for {info.label!r} does not match its "
+                f"recorded digest {want[:12]}; the survey file is damaged")
+        return info.source
+    tried = []
+    for path in (info.alignment_path, *paths):
+        if not path:
+            continue
+        p = Path(path)
+        if not p.is_file():
+            tried.append(f"{p} (missing)")
+            continue
+        data = p.read_bytes()
+        if not want or hashlib.sha256(data).hexdigest() == want:
+            return data
+        tried.append(f"{p} (different content)")
+    folders = [Path(d) for d in data_dirs]
+    folders += [Path(d) for d in os.environ.get(DATA_PATH_VARIABLE, "").split(os.pathsep)
+                if d]
+    found = _find_by_digest(want, Path(info.alignment_path).name, folders) if want else None
+    if found is not None:
+        return found.read_bytes()
+    searched = ", ".join(str(d) for d in folders) or "none"
+    raise ValueError(
+        f"the alignment {info.label!r} (SHA-256 {want[:12]}) is not held in "
+        f"this survey file, and no file with that digest was found. Tried: "
+        f"{'; '.join(tried) or 'no path'}. Folders searched: {searched}. Name "
+        f"the folder that holds it with the environment variable "
+        f"{DATA_PATH_VARIABLE} or with --data")
+
+
+def _find_by_digest(want: str, name: str, folders) -> Path | None:
+    """The first file under ``folders`` whose bytes digest to ``want``: files
+    called ``name`` first, then files with its extension."""
+    suffix = Path(name).suffix
+    patterns = [name] + ([f"*{suffix}"] if suffix else [])
+    seen = set()
+    for pattern in patterns:
+        for folder in folders:
+            if not folder.is_dir():
+                continue
+            for p in sorted(folder.rglob(pattern)):
+                if p in seen or not p.is_file():
+                    continue
+                seen.add(p)
+                if _sha256(p) == want:
+                    return p
+    return None
 
 
 @dataclass
@@ -415,8 +506,12 @@ class Framework:
                      for label in labels}
 
         with clock.span("prepare/digests"):
+            # The bytes are read once, and the digest is of the bytes the
+            # framework holds, so the two cannot disagree.
+            sources = {label: Path(paths[label]).read_bytes() for label in labels}
             infos = [AlignmentInfo(label, trees[label], paths[label],
-                                   _sha256(paths[label]), corrections[label])
+                                   hashlib.sha256(sources[label]).hexdigest(),
+                                   corrections[label], source=sources[label])
                      for label in labels]
 
         with clock.span("prepare/charts"):
@@ -498,6 +593,12 @@ class Framework:
             g.attrs["sha256"] = info.alignment_sha256 or ""
             g.create_dataset("nj_newick", data=info.nj_tree.as_newick(),
                              dtype=_STR_DTYPE)
+            # The bytes of the alignment file, so that the survey needs no file
+            # outside this one.  They digest to the sha256 attribute.
+            if info.source is not None:
+                g.create_dataset("source",
+                                 data=np.frombuffer(info.source, dtype=np.uint8),
+                                 compression="gzip", compression_opts=6)
             # What the distance correction did before neighbor joining ran.  A
             # capped pair is neither its own distance nor an additive estimate
             # of it, so the count, the pairs, and the distances the cap sits
@@ -593,7 +694,8 @@ class Framework:
                     d_max=float(k.attrs["d_max"]))
             alignments.append(AlignmentInfo(
                 _s(g.attrs["label"]), tree, _s(g.attrs["path"]),
-                _s(g.attrs["sha256"]), correction))
+                _s(g.attrs["sha256"]), correction,
+                source=bytes(g["source"][()]) if "source" in g else None))
 
         by_label = {a.label: a.nj_tree for a in alignments}
         charts = []
@@ -654,6 +756,11 @@ class Framework:
         Every one of those is recorded, so the check costs a file digest per
         alignment rather than a neighbor-joining pass.
 
+        A spec names each alignment by the path it had when the spec was
+        written.  A file at that path must be the recorded alignment.  A path
+        with no file there is not checked: the alignment has moved, and the
+        framework holds it or finds it by its digest.
+
         Raises
         ------
         ValueError
@@ -661,7 +768,7 @@ class Framework:
             first thing that differs.
         """
         from hifuku.cli import _resolve_model
-        from hifuku.alignment import peek_seq_type
+        from hifuku.alignment import _read_character_matrix
 
         labels = sorted(spec.alignments)
         if labels != sorted(self.labels):
@@ -670,6 +777,8 @@ class Framework:
                 f"asks for {labels}")
         for label in labels:
             path = str(spec.alignments[label])
+            if not Path(path).is_file():
+                continue
             found = _sha256(path)
             recorded = self.alignment(label).alignment_sha256
             if recorded and found != recorded:
@@ -685,8 +794,13 @@ class Framework:
                 f"asks for {[tuple(c) for c in spec.charts]}; a chart is "
                 "referred to by position, so the order has to agree too")
 
-        _model, model_label = _resolve_model(
-            spec.model, peek_seq_type(str(spec.alignments[labels[0]])))
+        # DNA or protein, read from the alignment this framework holds or
+        # finds, which the loop above has checked against any file the spec
+        # names.
+        first = self.alignment(labels[0])
+        text = alignment_source(first, paths=[str(spec.alignments[labels[0]])])
+        seq_type = _read_character_matrix(None, "fasta", data=text.decode())[1]
+        _model, model_label = _resolve_model(spec.model, seq_type)
         for name, mine, theirs in (("model", self.model, model_label),
                                    ("metric weight", self.metric_w, spec.w),
                                    ("occupancy floor", self.min_occupancy,

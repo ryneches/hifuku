@@ -65,8 +65,8 @@
 #   DATASET=ncldv WALKERS=auto MIX_INDEXES=1 SEEDS=0 scripts/move_mix.sh
 #   DATASET=ncldv SEEDS=0 POST_SEGMENTS=6 scripts/move_mix.sh
 #   DATASET=ncldv SEEDS="0 1 2 3 4" QD_TAU=0.1 scripts/move_mix.sh
-#   MIX_INDEXES="0 1 2 3 4" scripts/move_mix.sh --resume datasets/move-mix/explore-...
-#   scripts/move_mix.sh --resume datasets/move-mix/explore-... --dry-run
+#   MIX_INDEXES="0 1 2 3 4" scripts/move_mix.sh --resume surveys/move-mix/explore-...
+#   scripts/move_mix.sh --resume surveys/move-mix/explore-... --dry-run
 set -euo pipefail
 
 RESUME=""
@@ -113,6 +113,10 @@ if [[ -n "$RESUME" ]]; then
 fi
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# A survey file written before survey files held their alignments finds each
+# one by its digest.  A resumed launch may name paths the inputs have left, so
+# the inputs of this repository are searched too.
+export HIFUKU_DATA="$ROOT/datasets${HIFUKU_DATA:+:$HIFUKU_DATA}"
 DATASET="${DATASET:-synthetic}"
 WALKERS="${WALKERS:-384}"
 WALK_STEPS="${WALK_STEPS:-1}"
@@ -127,7 +131,7 @@ DEVICE="${DEVICE:-cuda}"
 if [[ -n "$RESUME" ]]; then
   OUT="$RESUME"
 else
-  OUT="${OUT:-$ROOT/datasets/move-mix/explore-$(date -u +%Y%m%dT%H%M%SZ)}"
+  OUT="${OUT:-$ROOT/surveys/move-mix/explore-$(date -u +%Y%m%dT%H%M%SZ)}"
 fi
 
 # One mix per line: prune-regraft, interchange, branch slide, branch scale.
@@ -168,7 +172,7 @@ label = \"synthetic\""
     # The chart anchored by capsid-polinto, tf2s and vltf3.  capsid-polinto
     # and vltf3 are surveyed as anchor genes, primase and rnapol2 as genes
     # that anchor no side of the chart.
-    DATA="$ROOT/notebooks/data/ncldv_markers/core"
+    DATA="$ROOT/datasets/ncldv_markers/core"
     GENES="${GENES:-capsid-polinto vltf3 primase rnapol2}"
     # The NCLDV surveys halted at about 1.4 to 5.7 million variations under
     # the rate rule.

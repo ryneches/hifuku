@@ -300,7 +300,7 @@ def load_marker_cloud(Survey, mo):
     # here, and "all-anchors", in which primase anchors a chart.  The file is only
     # read; nothing here saves the survey.
     NC_RUN = "20261127T103435Z-no-primase-anchor"
-    nc_path = (mo.notebook_dir().parent / "datasets" / "ncldv-ordination" / NC_RUN
+    nc_path = (mo.notebook_dir().parent / "surveys" / "ncldv-ordination" / NC_RUN
                / "ncldv_ordination.h5")
     nc_survey = Survey.load(nc_path)
     nc_cloud = nc_survey.points()
@@ -332,7 +332,7 @@ def chart_set_replicates(Survey, mo, nc_survey):
     import dendropy as _dp
 
     REPLICATE_MIN_SPLIT = 1e-3
-    _root = mo.notebook_dir().parent / "datasets" / "ncldv-ordination"
+    _root = mo.notebook_dir().parent / "surveys" / "ncldv-ordination"
     _variants = {"all-anchors": "all anchors", "no-primase-anchor": "no primase anchor"}
     _runs = {}
     for _d in sorted(_root.iterdir()):

@@ -1362,7 +1362,7 @@ class SurveyRun:
     """
 
     def __init__(self, batch, framework, device, backend, params, tasks,
-                 clock=None, resume=None):
+                 clock=None, resume=None, data_dirs=()):
         from hifuku.timing import RunClock
         #: What each gene of this run cost.  :meth:`execute` adds one span per
         #: gene.  Building the charts is the framework's cost, not the run's.
@@ -1377,6 +1377,12 @@ class SurveyRun:
         self.tasks = tasks
         self._records = {}                  # (chart, gene) -> SurveyRecord
         self._alignments = {}               # gene -> Alignment, read on demand
+        #: Folders to search for an alignment that the framework does not hold
+        #: and that is not at its recorded path.
+        self.data_dirs = tuple(data_dirs)
+        #: gene -> the path the batch's framework names for it, which is where
+        #: the user says the alignment is now.
+        self._batch_paths = _batch_paths(batch)
         #: (chart, gene) -> (RunSnapshot, the parent's state digest) for each
         #: task that continues one.
         self._resume = dict(resume or {})
@@ -1388,7 +1394,7 @@ class SurveyRun:
 
     @classmethod
     def prepare(cls, batch, framework, *, device="gpu", backend=None,
-                survey=None) -> "SurveyRun":
+                survey=None, data_dirs=()) -> "SurveyRun":
         """Resolve the engine and the parameters, and enumerate the work.
 
         ``backend`` defaults to the host or device backend that ``device``
@@ -1404,6 +1410,10 @@ class SurveyRun:
         in.  A batch that continues nothing does not need it.  The illuminations
         to continue are read here, because what a task asks for includes where
         it starts and that is hashed before any of it runs.
+
+        ``data_dirs`` names folders to search for an alignment that the
+        framework does not hold and that is not at its recorded path; see
+        :func:`~hifuku.framework.alignment_source`.
         """
         from hifuku.params import ArchiveParams, GpuParams
         from hifuku.timing import RunClock
@@ -1442,28 +1452,26 @@ class SurveyRun:
                     f"with, so it cannot be continued")
             resume[(task.chart, task.gene)] = (rec.snapshot, rec.state_digest)
         return cls(batch, framework, device, backend, params, tasks,
-                   clock=clock, resume=resume)
+                   clock=clock, resume=resume, data_dirs=data_dirs)
 
     def alignment(self, gene: str):
         """The compressed alignment for one gene, read once and kept.
 
-        The framework stores a path and a digest rather than the sequences, so
-        the run reads them.  The digest is checked, because an alignment that
-        moved under the framework would put a survey on coordinates that no
-        longer describe it.
+        The bytes come from :func:`~hifuku.framework.alignment_source`: those
+        the framework holds, or a file found by the recorded digest, first at
+        the recorded path, then where the batch names it, then in the data
+        folders of this run.  The digest is checked, because a different
+        alignment would put a survey on coordinates that do not describe it.
         """
         if gene not in self._alignments:
-            from hifuku.alignment import load_alignment
+            from hifuku.alignment import alignment_from_text
+            from hifuku.framework import alignment_source
             info = self.framework.alignment(gene)
-            found = _sha256(info.alignment_path)
-            if info.alignment_sha256 and found != info.alignment_sha256:
-                raise ValueError(
-                    f"the alignment for {gene!r} at {info.alignment_path} has "
-                    f"changed since the framework was built: the framework "
-                    f"records {info.alignment_sha256[:12]} and the file digests "
-                    f"to {found[:12]}")
-            self._alignments[gene] = load_alignment(
-                info.alignment_path, self.framework.taxon_table)
+            named = self._batch_paths.get(gene)
+            data = alignment_source(info, paths=[named] if named else [],
+                                    data_dirs=self.data_dirs)
+            self._alignments[gene] = alignment_from_text(
+                data.decode(), self.framework.taxon_table)
         return self._alignments[gene]
 
     def context(self, task: SurveyTask):
@@ -1586,6 +1594,18 @@ class SurveyRun:
         out["finished"] = datetime.datetime.now(
             datetime.timezone.utc).isoformat()
         return out
+
+
+def _batch_paths(batch) -> dict:
+    """gene -> the alignment path that a batch's framework names, or nothing
+    when the batch names no framework that can be read."""
+    if batch is None:
+        return {}
+    try:
+        spec = batch.resolve_framework()
+    except (OSError, ValueError, KeyError, TypeError):
+        return {}
+    return {label: str(path) for label, path in spec.alignments.items()}
 
 
 def _digest_problems(runs, framework) -> list:

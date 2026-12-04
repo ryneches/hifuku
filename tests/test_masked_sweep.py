@@ -44,8 +44,7 @@ from hifuku.metric.splits import build_split_ref
 from hifuku.nj import nj_tree
 from hifuku.taxa import TaxonTable
 
-_MARKERS = Path(__file__).resolve().parents[1] / "notebooks" / "data" / \
-    "ncldv_markers"
+_MARKERS = Path(__file__).resolve().parents[1] / "datasets" / "ncldv_markers"
 NAMES = ("pATPase-polinto", "rnapol1", "tf2s", "capsid", "dnapol")
 
 pytestmark = pytest.mark.skipif(

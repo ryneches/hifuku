@@ -32,24 +32,20 @@ docs/theory/literature/*.pdf
 # mkdocs build output
 site/
 
-# validation notebook generated data (large alignments and field files)
-notebooks/data/*.fa
-notebooks/data/*.log
-notebooks/data/**/*.fa
-notebooks/data/**/*.log
-notebooks/data/**/*.h5
-# reconstructed ML trees and IQ-TREE intermediates (regenerated on demand)
-notebooks/data/**/*_ml.*
-notebooks/data/shared/
+# simulated genes that notebooks/alisim.py writes, with the IQ-TREE logs and
+# reconstructed ML trees (regenerated on demand)
+datasets/survey_v019/*.fa
+datasets/survey_v019/*.log
+datasets/survey_v019/*_ml.*
 notebooks/__marimo__/
-# notebook-generated processed alignments (regenerated from the ncldv inputs)
-notebooks/data/ncldv_markers/core/
+# processed alignments that notebooks/chart-selection.py writes from the
+# marker alignments
+datasets/ncldv_markers/core/
 
-# large dataset directories (downloaded/generated data, not source)
-datasets/phylome205/
+# downloaded input data, too large for the repository
 datasets/gtdb/
-datasets/move-mix/
-datasets/ncldv-ordination/
+# survey files and logs that Hifuku writes
+surveys/
 
 # generated knowledge graph (graphify output)
 graphify-out/
@@ -59,7 +55,6 @@ graphify-out/
 
 # generated artifacts, not source
 /hifuku_validation_v2.pdf
-notebooks/data/demo_2d/
 
 # editor swap files
 *.swp

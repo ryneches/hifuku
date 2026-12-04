@@ -120,13 +120,36 @@ def load_alignment(
 
     - Ref: sukumaran2010dendropy (CharacterMatrix API; taxon registration).
     """
-    path = Path(path)
-    schema = schema.lower()
-
     # Try DNA first, fall back to protein
     # Ref: sukumaran2010dendropy (CharacterMatrix API)
-    cm, seq_type = _read_character_matrix(path, schema)
+    cm, seq_type = _read_character_matrix(Path(path), schema.lower())
+    return _from_matrix(cm, seq_type, taxon_table)
 
+
+def alignment_from_text(
+    text: str,
+    taxon_table: TaxonTable,
+    *,
+    schema: str = "fasta",
+) -> Alignment:
+    """
+    Read an alignment from the text of a file, as :func:`load_alignment` reads
+    the file.
+
+    A survey file holds the bytes of each alignment it read, and this reads
+    them without writing them to a file first.
+
+    Parameters
+    ----------
+    text        : The FASTA or PHYLIP text.
+    taxon_table : Shared global TaxonTable; taxa are registered here.
+    schema      : ``'fasta'`` (default) or ``'phylip'``.
+    """
+    cm, seq_type = _read_character_matrix(None, schema.lower(), data=text)
+    return _from_matrix(cm, seq_type, taxon_table)
+
+
+def _from_matrix(cm, seq_type: str, taxon_table: TaxonTable) -> Alignment:
     labels = [t.label.strip() for t in cm.taxon_namespace]
     index = AlignmentIndex(taxon_table, labels)
 
@@ -155,21 +178,24 @@ def peek_seq_type(path: str | Path, *, schema: str = "fasta") -> str:
 # Internal helpers
 
 def _read_character_matrix(
-    path: Path, schema: str
+    path: Path | None, schema: str, *, data: str | None = None
 ) -> tuple[dendropy.CharacterMatrix, str]:
-    """Return (CharacterMatrix, seq_type_str).  Tries DNA first."""
+    """Return (CharacterMatrix, seq_type_str) from a file, or from ``data``,
+    the text of one.  Tries DNA first."""
     # Ref: sukumaran2010dendropy
+    source = {"data": data} if data is not None else {"path": str(path)}
     try:
-        cm = dendropy.DnaCharacterMatrix.get(path=str(path), schema=schema)
+        cm = dendropy.DnaCharacterMatrix.get(schema=schema, **source)
         return cm, "DNA"
     except Exception:
         pass
     try:
-        cm = dendropy.ProteinCharacterMatrix.get(path=str(path), schema=schema)
+        cm = dendropy.ProteinCharacterMatrix.get(schema=schema, **source)
         return cm, "AA"
     except Exception as exc:
+        where = path if data is None else "the alignment text"
         raise ValueError(
-            f"Cannot parse {path} as DNA or protein alignment ({schema!r}): {exc}"
+            f"Cannot parse {where} as DNA or protein alignment ({schema!r}): {exc}"
         ) from exc
 
 

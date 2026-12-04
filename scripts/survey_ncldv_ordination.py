@@ -23,7 +23,7 @@ of their neighbor-joining trees, so that the effect of a poorly resolved
 anchor tree on the surveys and the map can be measured.
 
 Each launch writes a new directory,
-``datasets/ncldv-ordination/<UTC time>-<variant>``, with ``-s<seed>`` added
+``surveys/ncldv-ordination/<UTC time>-<variant>``, with ``-s<seed>`` added
 for a seed other than 0.  It holds the run file of each chart that carries a
 gene, ``chart<i>.h5``, the merged file ``ncldv_ordination.h5``, and
 ``launch.txt``, which records the commit and the settings.  The script never
@@ -47,7 +47,7 @@ from hifuku.merge import duplicate_report, merge
 from hifuku.survey_io import Survey
 
 _ROOT = Path(__file__).resolve().parents[1]
-CORE = _ROOT / "notebooks" / "data" / "ncldv_markers" / "core"
+CORE = _ROOT / "datasets" / "ncldv_markers" / "core"
 
 MARKERS = ["capsid", "capsid-polinto", "dnapol", "pATPase", "pATPase-polinto",
            "primase", "rnapol1", "rnapol2", "tf2s", "vltf3"]
@@ -164,7 +164,7 @@ def main():
 
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     name = f"{stamp}-{args.variant}" + (f"-s{args.seed}" if args.seed else "")
-    out = args.out_dir or (_ROOT / "datasets" / "ncldv-ordination" / name)
+    out = args.out_dir or (_ROOT / "surveys" / "ncldv-ordination" / name)
     if out.exists():
         raise SystemExit(f"{out} exists; this script does not write into an "
                          "existing directory")

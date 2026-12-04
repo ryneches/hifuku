@@ -280,15 +280,13 @@ def test_a_device_leg_replays_its_landscape_and_tally(device_project):
 #: retired fields ``legacy_qd_halt`` and ``legacy_binning`` as False.  A test
 #: copies a file to its own directory before it opens it, and never writes the
 #: original.
-SYNTHETIC_RUN = (Path(__file__).parents[1] / "datasets" / "move-mix"
+SYNTHETIC_RUN = (Path(__file__).parents[1] / "datasets" / "reference-surveys"
                  / "explore-20261120T063308Z")
 
 
 def _copied(name, tmp_path):
     import shutil
     source = SYNTHETIC_RUN / name
-    if not source.exists():
-        pytest.skip("the synthetic run is not present on this machine")
     path = tmp_path / source.name
     shutil.copy(source, path)
     return Survey.load(path)

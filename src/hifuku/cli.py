@@ -19,6 +19,11 @@ _DEVICE_HELP = (
     "the engine (default %(default)s: CUDA when it is there, then a GPU "
     "through WebGPU, then the CPU)")
 
+_DATA_HELP = (
+    "a folder to search for an alignment that the survey file does not hold "
+    "and that is not at its recorded path; the file is found by its digest. "
+    "Repeatable. The environment variable HIFUKU_DATA names more folders")
+
 _OCCUPANCY_HELP = (
     "fraction of a gene's alignment a taxon must carry to enter that gene's "
     "tree (default %(default)g). A taxon carrying none of the gene is left out "
@@ -59,8 +64,11 @@ def _cmd_inspect(args):
     print(f"namespace: {s.n_taxa} taxa")
     print("sequence alignments:")
     for a in s.alignments:
+        held = ("held in this file" if a.source is not None
+                else "found by digest")
         print(f"  {a.label}: {a.alignment_path or '(no path)'}  "
-              f"taxa-present={a.nj_tree.n_leaves}  sha={a.alignment_sha256[:12]}")
+              f"taxa-present={a.nj_tree.n_leaves}  sha={a.alignment_sha256[:12]}  "
+              f"{held}")
     for ci, chart in enumerate(s.charts):
         tri = chart.triangle
         m = tri.tree_metric
@@ -309,7 +317,8 @@ def _cmd_verify(args):
             sys.exit(2)
         chart = int(parts[2]) if len(parts) == 3 else 0
         try:
-            replay = replay_record(survey, parts[0], parts[1], chart)
+            replay = replay_record(survey, parts[0], parts[1], chart,
+                                   data_dirs=args.data)
         except (ProvenanceError, KeyError, ValueError) as exc:
             print(f"  replay {target}: not replayed: {exc}")
             failed = True
@@ -389,7 +398,8 @@ def _cmd_survey(args):
         else:
             framework = Framework.build(spec)
         # The project file is where a batch that resumes finds its parents.
-        run = SurveyRun.prepare(batch, framework, device=device, survey=survey)
+        run = SurveyRun.prepare(batch, framework, device=device, survey=survey,
+                                data_dirs=args.data)
     except (ValueError, KeyError, OSError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         sys.exit(1)
@@ -575,25 +585,7 @@ def _cmd_run(args):
               file=sys.stderr)
 
 
-def _wgpu_installed() -> bool:
-    import importlib.util
-    return importlib.util.find_spec("wgpu") is not None
-
-
-def _webgpu_gpu():
-    """The name of a hardware WebGPU adapter, or None.
-
-    A software adapter runs the kernels on the CPU, more slowly than the CPU
-    engine, so it counts as no adapter here.
-    """
-    if not _wgpu_installed():
-        return None
-    try:
-        from hifuku.wgsl import device
-        info = device.default_device().adapter.info
-    except Exception:
-        return None
-    return None if info["adapter_type"] == "CPU" else info["device"]
+_ENGINE_LABEL = {"cpu": "CPU", "cuda": "CUDA", "wgsl": "WGSL"}
 
 
 def _resolve_device(name):
@@ -601,38 +593,54 @@ def _resolve_device(name):
     any work.
 
     ``auto`` takes CUDA when it is there, then a hardware WebGPU adapter, then
-    the CPU.  An explicit ``cuda`` falls back to the CPU only.  A WebGPU
-    device that is not there stops the command with one line, rather than
+    the CPU, and names the engine it takes.  A machine without a GPU engine is
+    a normal case, so that line is not a warning.  An explicit ``cuda`` falls
+    back to the CPU only, with a warning, because the user asked for CUDA.  A
+    WGSL engine that cannot run stops the command with one line, rather than
     with a traceback after the framework is built.  A software adapter, which
     runs the kernels on the CPU, gives a warning.
     """
-    if name in ("auto", "cuda"):
-        from numba import cuda
-        if cuda.is_available():
+    from hifuku import system
+    if name == "auto":
+        chosen = system.auto_engine()
+        if chosen.name == "cpu":
+            print("Using the CPU engine. No GPU engine can run on this machine; "
+                  "hifuku info shows each engine.", file=sys.stderr)
+        else:
+            print(f"Using the {_ENGINE_LABEL[chosen.name]} engine on "
+                  f"{chosen.note}.", file=sys.stderr)
+        return chosen.name
+    if name == "cuda":
+        cuda = system.cuda_status()
+        if cuda.usable:
             return "cuda"
-        gpu = _webgpu_gpu() if name == "auto" else None
-        if gpu is not None:
-            print(f"CUDA unavailable; using {gpu} through WebGPU (--device wgsl).",
-                  file=sys.stderr)
-            return "wgsl"
-        print("warning: CUDA unavailable; falling back to CPU.",
+        print(f"warning: --device cuda was given, but the CUDA engine {cuda.note}. "
+              f"Using the CPU engine; hifuku info shows each engine.",
               file=sys.stderr)
         return "cpu"
     if name == "wgsl":
-        if not _wgpu_installed():
-            print("error: the WGSL engine needs wgpu; install it with "
-                  "pip install 'hifuku[wgsl]'", file=sys.stderr)
+        wgsl = system.wgsl_status()
+        if not wgsl.usable:
+            print(f"error: the WGSL engine {wgsl.note}", file=sys.stderr)
             sys.exit(1)
-        try:
-            from hifuku.wgsl import device
-            info = device.default_device().adapter.info
-        except Exception as exc:
-            print(f"error: no usable WebGPU device: {exc}", file=sys.stderr)
-            sys.exit(1)
-        if info["adapter_type"] == "CPU":
-            print(f"warning: the WebGPU adapter {info['device']} runs in software "
-                  f"on the CPU; a survey will be slow.", file=sys.stderr)
+        if wgsl.software:
+            print(f"warning: the WGSL engine runs on {wgsl.note}; a survey will "
+                  f"be slow.", file=sys.stderr)
     return name
+
+
+def _cmd_info(args) -> None:
+    from hifuku import system
+    print(system.report())
+
+
+def _show_warning(message, category, filename, lineno, file=None, line=None):
+    """Print a warning as one line, ``warning: <message>``.
+
+    Python's default format adds the file, the line number, the category and
+    a line of source, which reads as a crash to a user of the command line.
+    """
+    print(f"warning: {message}", file=file or sys.stderr)
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -671,6 +679,8 @@ def build_parser() -> argparse.ArgumentParser:
                    help="a name for the survey file as a whole; "
                         "defaults to the output file's name")
     p.add_argument("--description", default="")
+    p.add_argument("--data", action="append", default=[], metavar="DIR",
+                   help=_DATA_HELP)
     p.add_argument("--progress", action="store_true",
                    help="report survey statistics to stderr while running")
     _add_parameter_flags(p)
@@ -791,6 +801,11 @@ def build_parser() -> argparse.ArgumentParser:
     pm.add_argument("--description", default="")
     pm.set_defaults(func=_cmd_merge)
 
+    p_info = sub.add_parser(
+        "info", help="Print this machine, the engines that can run on it, and "
+                     "the installed packages.")
+    p_info.set_defaults(func=_cmd_info)
+
     p_inspect = sub.add_parser(
         "inspect", help="Print a summary of a survey file.")
     p_inspect.add_argument("file", help="survey HDF5 written by 'hifuku survey'")
@@ -806,6 +821,8 @@ def build_parser() -> argparse.ArgumentParser:
         help="run this leg again from its parent's stored state, or from the "
              "seed, and compare where it ends; RUN is a run label or id; "
              "repeatable")
+    p_verify.add_argument("--data", action="append", default=[], metavar="DIR",
+                          help=_DATA_HELP)
     p_verify.set_defaults(func=_cmd_verify)
 
     return parser
@@ -819,7 +836,10 @@ def main(argv: "list[str] | None" = None) -> None:
     if func is None:
         parser.print_help(sys.stderr)
         sys.exit(1)
-    func(args)
+    import warnings
+    with warnings.catch_warnings():
+        warnings.showwarning = _show_warning
+        func(args)
 
 
 if __name__ == "__main__":

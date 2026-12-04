@@ -1,0 +1,13 @@
+[framework]
+model = "jc69"
+w = 0.5
+min_occupancy = 0.0
+
+[alignments]
+geneA = "/home/russell/Projects/hifuku/datasets/synthetic_2d/geneA.fasta"
+geneB = "/home/russell/Projects/hifuku/datasets/synthetic_2d/geneB.fasta"
+geneC = "/home/russell/Projects/hifuku/datasets/synthetic_2d/geneC.fasta"
+
+[[charts]]
+anchors = ["geneA", "geneB", "geneC"]
+label = "synthetic"
