@@ -9,6 +9,8 @@ describe only what is current.
 
 ## [Unreleased]
 
+## [0.27.2] - 2026-12-04
+
 ### Added
 - `hifuku info` prints the Hifuku version, the machine, each engine with
   the device it runs on or why it cannot run, the engine of `--device auto`,
