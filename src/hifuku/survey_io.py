@@ -185,15 +185,19 @@ def _provenance(device: str, author: str | None) -> dict:
 def _resolve_backend(device, gpu_params=None):
     """Map a device name to its backend.
 
-    ``"cuda"`` and ``"gpu"`` select the device backend; ``"cpu"`` selects the
-    host backend.  An unknown name raises, so a typo never falls through to the
-    host engine without notice.  A device parameter on a host run raises for the
-    same reason: a setting that does nothing is worse than an error.
+    ``"cuda"`` and ``"gpu"`` select the CUDA backend; ``"wgsl"`` selects the
+    WebGPU backend, which needs the extra ``hifuku[wgsl]``; ``"cpu"`` selects
+    the host backend.  An unknown name raises, so a typo never falls through to
+    the host engine without notice.  A device parameter on a host run raises for
+    the same reason: a setting that does nothing is worse than an error.
     """
     from hifuku.params import GpuParams
     if device in ("cuda", "gpu"):
         from hifuku.gpu_backend import CudaBackend
         return CudaBackend(GpuParams.resolve(gpu_params or {}))
+    if device == "wgsl":
+        from hifuku.wgsl.backend import WgslBackend
+        return WgslBackend(GpuParams.resolve(gpu_params or {}))
     if device == "cpu":
         from hifuku.cpu_backend import CpuBackend
         if gpu_params:
@@ -201,7 +205,7 @@ def _resolve_backend(device, gpu_params=None):
                 f"gpu_params {sorted(gpu_params)} were given for a cpu run; "
                 "they would have no effect")
         return CpuBackend()
-    raise ValueError(f"unknown device {device!r}; use 'cuda'/'gpu' or 'cpu'")
+    raise ValueError(f"unknown device {device!r}; use 'cuda'/'gpu', 'wgsl' or 'cpu'")
 
 
 @dataclass(frozen=True)

@@ -605,7 +605,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("output", help="output survey file (.h5)")
     p.add_argument("--model", default="auto",
                    choices=["auto", "jc69", "lg", "wag", "jtt"])
-    p.add_argument("--device", default="cuda", choices=["cpu", "cuda"])
+    p.add_argument("--device", default="cuda", choices=["cpu", "cuda", "wgsl"])
     p.add_argument("--w", type=float, default=METRIC_W,
                    help="topology weight of the tree metric, in [0, 1]")
     p.add_argument("--min-occupancy", type=float, default=MIN_TAXON_OCCUPANCY,
@@ -658,7 +658,7 @@ def build_parser() -> argparse.ArgumentParser:
     pr.add_argument("output", help="output survey file (.h5)")
     pr.add_argument("--model", default="auto",
                     choices=["auto", "jc69", "lg", "wag", "jtt"])
-    pr.add_argument("--device", default="cuda", choices=["cpu", "cuda"])
+    pr.add_argument("--device", default="cuda", choices=["cpu", "cuda", "wgsl"])
     pr.add_argument("--w", type=float, default=METRIC_W,
                     help="topology weight of the tree metric, in [0, 1]")
     pr.add_argument("--min-occupancy", type=float,

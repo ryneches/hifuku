@@ -1,0 +1,84 @@
+"""The survey backend on a WebGPU device.
+
+The protocol itself is checked in ``test_backend``, which runs its suite over
+every backend.  What is left here is what only this engine claims: its sizing
+from the binding limit, its single-batch seeding and resume, and its name.
+"""
+import numpy as np
+import pytest
+
+from hifuku.params import ArchiveParams
+from tests.wgsl_support import needs_device
+
+pytestmark = needs_device
+
+
+def _params(**kw):
+    base = dict(cell=0.125, n_iters=1024, seed=0, logl_margin=15.0,
+                checkpoint_every=256, converge=False)
+    base.update(kw)
+    return ArchiveParams(**base)
+
+
+def _backend():
+    from hifuku.wgsl.backend import WgslBackend
+    return WgslBackend()
+
+
+def test_the_device_name_selects_the_backend():
+    from hifuku.survey_io import _resolve_backend
+    from hifuku.wgsl.backend import WgslBackend
+    assert isinstance(_resolve_backend("wgsl"), WgslBackend)
+
+
+def test_the_backend_records_the_precision_of_what_it_stores():
+    caps = _backend().caps
+    assert caps.name == "wgsl"
+    assert caps.precision == {"logL": "float32", "z": "float-float",
+                              "edge_len": "float32"}
+
+
+def test_fit_keeps_every_walker_buffer_within_one_binding(ctx, monkeypatch):
+    """A small binding limit makes the matrices of a few walkers the bound."""
+    import hifuku.wgsl.backend as wb
+    params = ArchiveParams.resolve(_backend().caps.defaults,
+                                   dict(cell=0.125, n_iters=1024, converge=False))
+    per_walker = max(wb._walker_bytes(ctx, params.walk_steps).values())
+    monkeypatch.setattr(wb, "storage_limit", lambda: 5 * per_walker + 7)
+    fitted = _backend().fit(ctx, params)
+    assert fitted.n_walkers == 5
+
+
+def test_a_stated_walker_count_past_the_binding_limit_is_refused(ctx, monkeypatch):
+    import hifuku.wgsl.backend as wb
+    per_walker = max(wb._walker_bytes(ctx, 2).values())
+    monkeypatch.setattr(wb, "storage_limit", lambda: 2 * per_walker)
+    backend = _backend()
+    with pytest.raises(ValueError, match="binding"):
+        backend.prepare(ctx, _params(n_walkers=64, walk_steps=2))
+
+
+def test_a_resume_of_more_elites_than_one_pass_places_them_all(ctx):
+    """Four walkers of one step write four candidates; a resume of more elites
+    places them in one batch, as the CUDA engine does."""
+    from hifuku.driver import run_survey
+    backend = _backend()
+    params = _params(n_walkers=4, walk_steps=1, checkpoint_every=4, n_iters=256,
+                     cell=0.02, logl_margin=200.0, force_full_run=True)
+    first = run_survey(backend, ctx, params, monitor=False)
+    assert first.archive.n_filled > 4
+    again = run_survey(_backend(), ctx, ArchiveParams(**{**params.__dict__, "n_iters": 4}),
+                       monitor=False, resume=first.snapshot)
+    assert set(first.archive.keys) <= set(again.archive.keys)
+
+
+def test_two_surveys_of_one_seed_are_the_same(ctx):
+    from hifuku.driver import run_survey
+    params = _params(n_walkers=8, walk_steps=2, n_iters=256, checkpoint_every=64)
+    a = run_survey(_backend(), ctx, params, monitor=False)
+    b = run_survey(_backend(), ctx, params, monitor=False)
+    assert a.archive.keys == b.archive.keys
+    for key in a.archive.keys:
+        assert a.archive.elites[key].logL == b.archive.elites[key].logL
+        assert a.archive.newick_at(key) == b.archive.newick_at(key)
+    np.testing.assert_array_equal(a.snapshot.rng["device"], b.snapshot.rng["device"])

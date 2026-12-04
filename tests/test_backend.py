@@ -48,11 +48,18 @@ _SYNTH = Path(__file__).resolve().parents[1] / "datasets" / "synthetic_2d"
 _BACKENDS = ["cpu"]
 if _CUDA:
     _BACKENDS.append("cuda")
+from tests.wgsl_support import device_reason  # noqa: E402
+
+if device_reason() is None:
+    _BACKENDS.append("wgsl")
 
 
 def _make_backend(name):
     if name == "cpu":
         return CpuBackend()
+    if name == "wgsl":
+        from hifuku.wgsl.backend import WgslBackend
+        return WgslBackend()
     from hifuku.gpu_backend import CudaBackend
     return CudaBackend()
 
@@ -125,7 +132,8 @@ def test_every_engine_declares_the_precision_of_what_it_stores(backend):
     """A record copies these, and a comparison between records reads them."""
     precision = backend.caps.precision
     assert set(precision) == {"logL", "z", "edge_len"}
-    assert set(precision.values()) <= {"float32", "float64"}
+    from hifuku.constants import FLOAT_TYPES
+    assert set(precision.values()) <= set(FLOAT_TYPES)
 
 
 def test_capability_defaults_name_real_parameters(backend):
@@ -355,7 +363,7 @@ _MIN_NICHES_TO_RACE = 200
 #: reaches several hundred niches on a fifth of the budget.  Giving both the
 #: larger figure spends twelve seconds a survey on the host to reach a count it
 #: passed long before.
-_RACING_BUDGET = {"cpu": 4000, "numba-cuda": 20000}
+_RACING_BUDGET = {"cpu": 4000, "numba-cuda": 20000, "wgsl": 20000}
 
 
 def _reproducibility_params(backend, ctx):

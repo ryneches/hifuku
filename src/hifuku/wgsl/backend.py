@@ -1,0 +1,202 @@
+"""The survey backend on a WebGPU device.
+
+:class:`WgslBackend` runs the elite-archive survey through the shared driver
+on any GPU that WebGPU reaches: Metal, Vulkan or Direct3D 12.  The survey
+bookkeeping is :class:`~hifuku.device_backend.DeviceBackend`'s; this module
+supplies the device: the elite pool of :class:`~hifuku.wgsl.archive.WgslArchive`
+and the walkers of :class:`~hifuku.wgsl.walk.WgslWalk`.
+
+The walker generators are seeded as the CUDA engine seeds them, so a survey of
+one seed draws one generator stream on both engines, and a snapshot of either
+resumes on the other.
+
+This module needs the extra ``hifuku[wgsl]``.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Any
+
+import numpy as np
+
+from hifuku.backend import Capabilities, RunContext
+from hifuku.constants import ARCHIVE_WALK_K, ARCHIVE_WALK_M
+from hifuku.device_backend import DeviceBackend, DeviceHandle
+from hifuku.params import AUTO, GpuParams
+from hifuku.wgsl.device import storage_limit, workgroup_limit
+
+_DEFAULTS = {"n_walkers": AUTO, "walk_steps": ARCHIVE_WALK_K, "checkpoint_every": AUTO}
+#: Slots one readback copies at a time, as in the CUDA backend.
+_READBACK_SLOTS = 256
+
+
+@dataclass(kw_only=True)
+class WgslHandle(DeviceHandle):
+    """The elite pool and the walkers of one survey on the device."""
+
+    archive: Any
+    walk: Any
+
+
+def _walker_bytes(ctx: RunContext, walk_steps: int) -> dict:
+    """The bytes one walker adds to each of the largest bindings of a pass.
+
+    A binding holds one buffer for every walker, so each of these times the
+    walker count must stay within the storage limit of one binding.
+    """
+    tree = ctx.start_trees[0]
+    L, N = tree.n_leaves, tree.n_nodes
+    S = int(ctx.model.n_states)
+    P = int(ctx.alignment.patterns.shape[1])
+    return {
+        "transition matrices": 4 * N * S * S,
+        "partial likelihoods": 4 * max(L - 2, 1) * S * P,
+        "candidate states": 4 * 4 * N * walk_steps,
+        "walker states": 4 * 4 * N,
+    }
+
+
+def _unified_memory() -> bool:
+    """True when the adapter shares its memory with the host."""
+    try:
+        from hifuku.wgsl.device import default_device
+        kind = default_device().adapter.info["adapter_type"]
+    except Exception:
+        return False
+    return kind in ("IntegratedGPU", "CPU")
+
+
+class WgslBackend(DeviceBackend):
+    """Run the survey on a WebGPU device through the shared driver."""
+
+    def __init__(self, gpu_params: GpuParams | None = None):
+        super().__init__(gpu_params)
+        self.caps = Capabilities(name="wgsl",
+                                 unified_memory=_unified_memory(),
+                                 defaults=dict(_DEFAULTS),
+                                 can_read_trees=True,
+                                 # The pool stores each fitness and each branch
+                                 # length as float32, and each residual as a
+                                 # float-float pair.
+                                 precision={"logL": "float32", "z": "float-float",
+                                            "edge_len": "float32"})
+
+    # -- setup ------------------------------------------------------------
+
+    def fit(self, ctx: RunContext, params):
+        """Size the walker count to the device's bindings.
+
+        WebGPU reports no free memory, so the count is the largest whose
+        per-walker buffers stay within one storage binding and whose walkers
+        stay within one dispatch dimension, capped at ``ARCHIVE_WALK_M``.  A
+        count a layer stated is not measured; ``prepare`` refuses it if a
+        binding cannot hold it.
+        """
+        if not params.needs_fitting:
+            return params
+        if not ctx.start_trees:
+            raise ValueError("a survey needs at least one start tree to seed")
+        limit = storage_limit()
+        per_walker = max(_walker_bytes(ctx, params.walk_steps).values())
+        walkers = min(ARCHIVE_WALK_M, workgroup_limit(), limit // per_walker)
+        if walkers < 1:
+            raise ValueError(f"one walker needs {per_walker} bytes in one binding, and "
+                             f"this device's bindings hold {limit}")
+        return params.fitted(int(walkers))
+
+    def _allocate(self, ctx: RunContext, params, common: dict,
+                  n_restored: int) -> WgslHandle:
+        """Make the elite pool and the walkers, and seed the walker generators."""
+        from hifuku.walk_state import state_dim
+        from hifuku.wgsl.archive import WgslArchive
+        from hifuku.wgsl.walk import WgslWalk
+        from hifuku.wgsl.xoroshiro import initial_states
+
+        M, K = params.n_walkers, params.walk_steps
+        limit = storage_limit()
+        for what, nbytes in _walker_bytes(ctx, K).items():
+            if M * nbytes > limit:
+                raise ValueError(
+                    f"the {what} of {M} walkers need {M * nbytes} bytes, and one "
+                    f"storage binding of this device holds {limit}.  Lower n_walkers.")
+        n_off, n_side, _grid_lo, sink = common["grid"]
+        sdim = state_dim(common["n_nodes"])
+        n_seeds = len(common["canon_seeds"])
+        # The pool holds what the run can reach: each seed, each restored elite
+        # and one niche per variation, within what one binding holds.
+        reachable = params.variation_budget + n_seeds + n_restored
+        capacity = min(reachable, limit // (4 * sdim))
+        if capacity < n_seeds + n_restored:
+            raise ValueError(f"the pool would hold {capacity} trees, fewer than the "
+                             f"{n_seeds + n_restored} seeds and restored elites; one "
+                             f"storage binding of this device holds {limit} bytes")
+        # A seed or resume placement is one batch, as on the CUDA engine, so the
+        # candidate buffer holds the largest of the three.
+        archive = WgslArchive(n_niche=n_side * n_side + 1, capacity=capacity,
+                              state_dim=sdim, n_cand=max(M * K, n_seeds, n_restored))
+        r1, r2, r3 = common["anchors"]
+        walk = WgslWalk(archive, common["canon_seeds"][0], (r1, r2, r3), ctx.triangle,
+                        ctx.alignment, ctx.model, params, M, K, params.cell,
+                        params.origin, self._extent(ctx, params.origin),
+                        arithmetic=archive.arithmetic)
+        walk.set_rng(initial_states(M, params.seed))
+        return WgslHandle(**common, archive=archive, walk=walk)
+
+    # -- the engine -------------------------------------------------------
+
+    def _place(self, handle: WgslHandle, niches, fits, states, zs) -> None:
+        handle.archive.place_candidates(niches, fits, states, zs, sink=handle.grid[3])
+
+    def _launch(self, handle: WgslHandle, slots, parent_niches, logl_floor: float,
+                top_band: float) -> None:
+        """Run every pass of the chunk in one submission."""
+        walk = handle.walk
+        steps = []
+        for b in range(slots.shape[0]):
+            steps += walk.pass_steps(slots[b], parent_niches[b], logl_floor,
+                                     handle.last_best, top_band)
+        handle.archive.resident.run(steps)
+
+    def sync(self) -> None:
+        """Nothing to wait for: each submission waits for its work."""
+
+    def _n_slots(self, handle: WgslHandle) -> int:
+        return handle.archive.occupied_slots()
+
+    def _read_pool(self, handle: WgslHandle, name: str, lo: int, hi: int):
+        return handle.archive.read(name, lo, hi)
+
+    def _each_state(self, handle: WgslHandle, slots):
+        """Yield ``(slot, row)`` in blocks of contiguous slots."""
+        slots = np.asarray(slots, dtype=np.int64)
+        for start in range(0, slots.size, _READBACK_SLOTS):
+            chunk = slots[start:start + _READBACK_SLOTS]
+            lo, hi = int(chunk[0]), int(chunk[-1]) + 1
+            if hi - lo > 4 * chunk.size:
+                for slot in chunk:            # scattered; the span is not worth it
+                    yield int(slot), handle.archive.read_state(int(slot))
+                continue
+            rows = handle.archive.read_states(lo, hi)
+            for slot in chunk:
+                yield int(slot), rows[int(slot) - lo]
+
+    def _counters(self, handle: WgslHandle) -> tuple:
+        return handle.archive.counters()
+
+    def _set_counters(self, handle: WgslHandle, gain: float, moves) -> None:
+        handle.archive.set_counters(gain, moves)
+
+    def _min_occupied(self, handle: WgslHandle) -> float:
+        return handle.archive.min_occupied_fitness()
+
+    def _dropped(self, handle: WgslHandle) -> int:
+        return handle.archive.saturated()
+
+    def _capacity(self, handle: WgslHandle) -> int:
+        return handle.archive.capacity
+
+    def _walker_rng(self, handle: WgslHandle) -> np.ndarray:
+        return handle.walk.rng()
+
+    def _set_walker_rng(self, handle: WgslHandle, words) -> None:
+        handle.walk.set_rng(words)

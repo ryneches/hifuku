@@ -110,8 +110,10 @@ class HostWork:
 
 
 def work_timer_for(device: str):
-    """The timer that suits *device*: CUDA events, or nothing on the host."""
-    return CudaWork() if device not in ("cpu", "", None) else HostWork()
+    """The timer that suits *device*: CUDA events on a CUDA device, and
+    otherwise a timer that measures nothing, so that a host or WebGPU run
+    needs no CUDA."""
+    return CudaWork() if device in ("cuda", "gpu") else HostWork()
 
 
 @dataclass
