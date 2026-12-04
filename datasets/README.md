@@ -4,9 +4,13 @@ This folder holds the input data of Hifuku: alignments, trees and test
 fixtures. The files that Hifuku writes, survey files and their logs, go in
 `surveys/` at the repository root, which git ignores.
 
-A survey file records the path of each alignment that it reads, and Hifuku
-reads the alignment from that path again to continue or replay the survey. Do
-not move or rename an input that a survey has read.
+A survey file holds a copy of each alignment that it reads, so an input can
+move without breaking a survey. Survey files written by Hifuku 0.27.1 or
+earlier hold only each alignment's path and SHA-256 digest. To continue or replay one of
+those after its inputs have moved, name the folder that holds them with
+`--data` or with the environment variable `HIFUKU_DATA`, and Hifuku finds each
+alignment by its digest. The surveys in `surveys/` are of that kind, and their
+inputs are in this folder, so `HIFUKU_DATA=datasets` finds them.
 
 ## `synthetic_2d/`
 
@@ -59,18 +63,20 @@ alignments and the taxonomy.
   `rnapol.toml` and the batch `rnapol-batch.toml`. The surveys in
   `surveys/gtdb-rnapol/` record these paths.
 
-## Inputs in `notebooks/data/`
+## `ncldv_markers/`
 
-`notebooks/data/` holds the inputs of the notebooks. It holds no survey
-files.
+The ten *Nucleocytoviricota* marker alignments of Guglielmini et al. (2019).
+The notebook `chart-selection.py` restricts them to the taxa that all ten
+share and writes the result to `ncldv_markers/core/`, which git ignores. The
+surveys in `surveys/move-mix/` and `surveys/ncldv-ordination/` read the
+alignments in `core/`, and `scripts/move_mix.sh`,
+`scripts/survey_ncldv_ordination.py` and four tests read them too.
 
-- `ncldv_markers/` holds the ten *Nucleocytoviricota* marker alignments of
-  Guglielmini et al. (2019). The notebook `chart-selection.py` writes the
-  processed alignments to `ncldv_markers/core/`, which git ignores. The
-  surveys in `surveys/move-mix/` and `surveys/ncldv-ordination/` record paths
-  in `ncldv_markers/core/`, so these alignments stay there.
-- `survey_v019/` holds three simulated genes and the trees that generated
-  them, which the notebook `alisim.py` makes and `illumination.py` reads.
+## `survey_v019/`
+
+Three simulated genes and the trees that generated them. The notebook
+`alisim.py` writes the alignments, which git ignores, and `illumination.py`
+reads them.
 
 ## `surveys/`
 

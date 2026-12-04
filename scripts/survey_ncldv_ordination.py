@@ -47,7 +47,7 @@ from hifuku.merge import duplicate_report, merge
 from hifuku.survey_io import Survey
 
 _ROOT = Path(__file__).resolve().parents[1]
-CORE = _ROOT / "notebooks" / "data" / "ncldv_markers" / "core"
+CORE = _ROOT / "datasets" / "ncldv_markers" / "core"
 
 MARKERS = ["capsid", "capsid-polinto", "dnapol", "pATPase", "pATPase-polinto",
            "primase", "rnapol1", "rnapol2", "tf2s", "vltf3"]

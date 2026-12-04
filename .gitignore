@@ -32,17 +32,15 @@ docs/theory/literature/*.pdf
 # mkdocs build output
 site/
 
-# validation notebook generated data (large alignments and field files)
-notebooks/data/*.fa
-notebooks/data/*.log
-notebooks/data/**/*.fa
-notebooks/data/**/*.log
-notebooks/data/**/*.h5
-# reconstructed ML trees and IQ-TREE intermediates (regenerated on demand)
-notebooks/data/**/*_ml.*
+# simulated genes that notebooks/alisim.py writes, with the IQ-TREE logs and
+# reconstructed ML trees (regenerated on demand)
+datasets/survey_v019/*.fa
+datasets/survey_v019/*.log
+datasets/survey_v019/*_ml.*
 notebooks/__marimo__/
-# notebook-generated processed alignments (regenerated from the ncldv inputs)
-notebooks/data/ncldv_markers/core/
+# processed alignments that notebooks/chart-selection.py writes from the
+# marker alignments
+datasets/ncldv_markers/core/
 
 # downloaded input data, too large for the repository
 datasets/gtdb/

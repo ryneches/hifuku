@@ -113,6 +113,10 @@ if [[ -n "$RESUME" ]]; then
 fi
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# A survey file written before survey files held their alignments finds each
+# one by its digest.  A resumed launch may name paths the inputs have left, so
+# the inputs of this repository are searched too.
+export HIFUKU_DATA="$ROOT/datasets${HIFUKU_DATA:+:$HIFUKU_DATA}"
 DATASET="${DATASET:-synthetic}"
 WALKERS="${WALKERS:-384}"
 WALK_STEPS="${WALK_STEPS:-1}"
@@ -168,7 +172,7 @@ label = \"synthetic\""
     # The chart anchored by capsid-polinto, tf2s and vltf3.  capsid-polinto
     # and vltf3 are surveyed as anchor genes, primase and rnapol2 as genes
     # that anchor no side of the chart.
-    DATA="$ROOT/notebooks/data/ncldv_markers/core"
+    DATA="$ROOT/datasets/ncldv_markers/core"
     GENES="${GENES:-capsid-polinto vltf3 primase rnapol2}"
     # The NCLDV surveys halted at about 1.4 to 5.7 million variations under
     # the rate rule.

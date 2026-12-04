@@ -49,8 +49,7 @@ import pytest
 #: Real alignments, for the cases that are about how much a real correction
 #: caps.  A synthetic alignment can be made to cap any fraction, which says
 #: nothing about where the threshold should sit.
-_MARKERS = Path(__file__).resolve().parents[1] / "notebooks" / "data" / \
-    "ncldv_markers"
+_MARKERS = Path(__file__).resolve().parents[1] / "datasets" / "ncldv_markers"
 
 from hifuku.taxa import TaxonTable
 from hifuku.alignment import load_alignment

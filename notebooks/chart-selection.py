@@ -76,7 +76,7 @@ def _(mo):
     The ten marker alignments cover overlapping but unequal sets of taxa.  A chart
     places trees by the distances between them, and a distance needs a common leaf
     set, so the first step restricts every alignment to the taxa all ten share and
-    writes the result to `notebooks/data/ncldv_markers/core`.  The other two
+    writes the result to `datasets/ncldv_markers/core`.  The other two
     notebooks read that directory, so this cell is the step that makes them
     comparable.
 
@@ -92,7 +92,7 @@ def prepare_pool(BranchScoreMetric, TaxonTable, load_alignment, mo, nj_tree):
     # one leaf set and its pairwise distances are defined.
     # Relative to this notebook, so the cell reads the same files whatever the
     # working directory of the kernel.
-    nc_dir = mo.notebook_dir() / "data" / "ncldv_markers"
+    nc_dir = mo.notebook_dir().parent / "datasets" / "ncldv_markers"
     nc_markers = sorted(p.stem for p in nc_dir.glob("*.faa"))
 
     def _read_faa(path):
@@ -345,7 +345,7 @@ def _(mo):
     each chart to a batch file; `hifuku survey` then surveys the batch.
 
     ```
-    hifuku charts notebooks/data/ncldv_markers/core/*.faa \
+    hifuku charts datasets/ncldv_markers/core/*.faa \
         --model lg --w 0.5 --q-min 0.5 --out plan.toml
     ```
 

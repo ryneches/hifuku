@@ -47,8 +47,11 @@ describe only what is current.
   `explore-20261120T063308Z` (5.9 MB) in `datasets/reference-surveys/`. The
   tests that read it no longer skip where it was absent, so CI runs them, and
   `scripts/survey_schematic.py` draws the survey schematic from a clone.
-- `notebooks/data/` holds notebook inputs only: the marker alignments in
-  `ncldv_markers/` and the simulated genes in `survey_v019/`.
+- The inputs of the notebooks are in `datasets/`: the marker alignments in
+  `datasets/ncldv_markers/` and the simulated genes in
+  `datasets/survey_v019/`. `notebooks/data/` is gone. `scripts/move_mix.sh`
+  adds the repository's `datasets/` to `HIFUKU_DATA`, so that a resumed
+  launch written before survey files held their alignments finds them.
 
 ### Removed
 - `datasets/multigene_overlap`, `datasets/example.nex` and
