@@ -110,8 +110,13 @@ def test_a_wgsl_time_holds_no_probe_kernel(bench, tmp_path, monkeypatch):
                     "--size", "smoke", "--repeats", "2", "--out", str(out)])
     assert any(r.name != "transition matrices" for r in records)     # the probes ran
     rebuilds = [r.run_s for r in records if r.name == "transition matrices"]
-    timed = [v for line in _lines(out) for v in line["warmup"] + line["values"]]
-    assert sorted(timed) == sorted(rebuilds)
+    lines = _lines(out)
+    timed = [v for line in lines if line["metric"] == "seconds"
+             for v in line["warmup"] + line["values"]]
+    # Each compile record runs the rebuild once more, untimed.
+    compiles = sum(1 for line in lines if line["metric"] == "compile_seconds")
+    assert set(timed) <= set(rebuilds)
+    assert len(rebuilds) == len(timed) + compiles
 
 
 def _run(bench, tmp_path, *args):
@@ -213,6 +218,70 @@ def test_a_failed_arithmetic_probe_skips_the_wgsl_engine(bench, tmp_path, monkey
     wgsl = [line for line in lines if line["engine"] == "wgsl"]
     assert wgsl and all(line["status"] == "skipped" for line in wgsl)
     assert "self-test" in wgsl[0]["reason"]
+
+
+def test_the_fingerprint_names_the_tree_and_the_cpu(bench):
+    import platform
+    import shutil
+    m = bench.machine()
+    assert {"commit", "dirty", "hifuku_installed", "wgpu"} <= set(m)
+    assert m["dirty"] in (True, False, None)
+    if shutil.which("lscpu"):
+        # On ARM Linux, /proc/cpuinfo names no model; lscpu does.
+        assert m["cpu"] != platform.machine()
+
+
+def test_an_unknown_workload_name_is_refused(bench, tmp_path):
+    with pytest.raises(SystemExit):
+        bench.main(["run", "--workload", "no_such_workload", "--out",
+                    str(tmp_path / "x.jsonl")])
+
+
+def test_a_machine_without_webgpu_skips_the_wgsl_engine(bench, tmp_path, monkeypatch):
+    monkeypatch.setattr(bench, "_adapter", lambda: None)
+    lines = _run(bench, tmp_path, "--workload", "submission")
+    wgsl = [line for line in lines if line["engine"] == "wgsl"]
+    assert wgsl and all(line["status"] == "skipped" for line in wgsl)
+
+
+def test_the_survey_records_its_seeds_and_its_datasets(bench, tmp_path):
+    lines = _run(bench, tmp_path, "--workload", "survey", "--engine", "cpu")
+    ok = [line for line in lines if line["status"] == "ok"]
+    assert {line["params"]["dataset"] for line in ok} == {"random", "synthetic_2d"}
+    for line in ok:
+        assert line["params"]["warmup_seed"] == 0
+        assert line["params"]["seeds"] == [1, 2]
+    metrics = {line["metric"] for line in ok}
+    assert {"proposals", "landscape_rows"} <= metrics
+
+
+def test_the_compile_and_upload_times_are_recorded(bench, tmp_path):
+    from tests.wgsl_support import device_reason
+    if device_reason() is not None:
+        pytest.skip(device_reason())
+    lines = _run(bench, tmp_path, "--workload", "transition_matrices", "draws",
+                 "pool_placement", "--engine", "wgsl")
+    by = {(line["workload"], line["metric"]) for line in lines if line["status"] == "ok"}
+    assert ("transition_matrices", "compile_seconds") in by
+    assert ("draws", "compile_seconds") in by
+    assert ("pool_placement", "upload_seconds") in by
+    counts = {line["params"]["matrices"] for line in lines
+              if line["workload"] == "transition_matrices" and line["status"] == "ok"}
+    assert 3 in counts and len(counts) >= 2
+
+
+def test_load_can_keep_the_skipped_and_failed_measurements(bench, tmp_path, monkeypatch):
+    real = bench.engines_present
+    monkeypatch.setattr(bench, "engines_present",
+                        lambda: {**real(), "cuda": "no CUDA device (test)"})
+    out = tmp_path / "run.jsonl"
+    bench.main(["run", "--workload", "submission", "--size", "smoke", "--repeats", "1",
+                "--out", str(out)])
+    kept = bench.load([out], keep_missing=True)
+    skipped = kept.filter(kept["status"] == "skipped")
+    assert skipped.height >= 1 and skipped["value"].null_count() == skipped.height
+    assert "cuda" in skipped["engine"].to_list()
+    assert bench.load([out]).filter(bench.load([out])["engine"] == "cuda").height == 0
 
 
 def test_runs_concatenate_into_one_table(bench, tmp_path):

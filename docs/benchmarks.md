@@ -15,7 +15,10 @@ python scripts/bench.py load runs/*.jsonl --to table.parquet
 ```
 
 `--size` is one of `smoke`, `small`, `medium` and `large`. `--repeats` sets
-the number of timed repeats after one warm-up. The default output file is
+the number of timed repeats after one warm-up. A CPU survey costs about a
+millisecond per variation, so the `survey` workload on the CPU engine runs for
+tens of minutes at `medium` and for hours at `large`; `--engine cuda wgsl`
+leaves it out. The default output file is
 `bench-<host>-<UTC time>.jsonl` in the current folder. An engine that is not
 present gives a `skipped` record. A workload that fails gives an `error`
 record, and the run continues with the next workload.
@@ -60,7 +63,13 @@ performance in practice, without any normalization.
 | kernel | `pool_placement`, `move_tally` | WGSL, CUDA | the elite pool |
 | engine | `likelihood` | CPU, CUDA, WGSL | one log-likelihood, the whole call |
 | engine | `walk_pass` | WGSL, CUDA | one survey pass through the engine's backend; on WGSL also the longest single dispatch and its stage, against the two-second limit of a browser or of Windows |
-| survey | `survey` | CPU, CUDA, WGSL | whole surveys: time per variation and per checkpoint, and what they found |
+| survey | `survey` | CPU, CUDA, WGSL | whole surveys on random data of the preset's size and on the three synthetic genes with their neighbor-joining anchors: time per variation and per checkpoint, and what they found |
+
+The WGSL workloads of `transition_matrices` and the survey primitives also
+record `compile_seconds`, the time to compile their pipelines, and
+`pool_placement` records `upload_seconds`, the upload of a batch, apart from
+the placement. A survey record names its timed seeds in `params.seeds`; seed 0
+is the warm-up.
 
 A workload that names only WGSL has no CUDA counterpart that does the same
 work. The CUDA engine evaluates a walker in one kernel, and its walk kernel
@@ -74,7 +83,7 @@ also evaluates every step. Those comparisons are `walker_evaluation` and
 | `schema` | the version of this format, 1 |
 | `run` | one id for every record of one invocation |
 | `time` | the UTC time of the measurement |
-| `machine` | the host, OS, CPU and memory; the Python, NumPy, Numba, wgpu and hifuku versions and the git commit; the WebGPU adapter and its limits; the CUDA device; each null when absent |
+| `machine` | the host, OS, CPU and memory; the Python, NumPy, Numba and wgpu versions; the git `commit` and `dirty`, which is true when the tree holds changes the commit does not; `hifuku_installed`, the version in the package metadata, which can name an older commit; the WebGPU adapter and its limits; the CUDA device; each null when absent |
 | `level`, `workload`, `engine` | as in the table above |
 | `params` | the sizes of the measurement, and `size`, the preset |
 | `metric`, `unit` | for example `seconds` and `s`, or `bandwidth` and `GB/s` |
@@ -104,5 +113,7 @@ either.
 `bench.py load` reads any number of record files into one polars table with
 one row per value. The machine and the params become columns with the
 prefixes `machine_` and `params_`. `--to` writes the table as Parquet, CSV or
-JSON Lines. A run that adds a field later still loads beside an older one:
+JSON Lines. Skipped and failed measurements are left out, or with
+`--keep-missing` kept as one row each, with a null value and their `reason`,
+so that the table shows which engines were absent. A run that adds a field later still loads beside an older one:
 the new column is null in the older rows.

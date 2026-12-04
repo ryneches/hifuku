@@ -71,6 +71,17 @@ def _cpu_model() -> str:
                 return line.split(":", 1)[1].strip()
     except OSError:
         pass
+    # ARM Linux names no model in /proc/cpuinfo; lscpu reads it from the part
+    # numbers, one name per core type.
+    try:
+        out = subprocess.run(["lscpu"], capture_output=True, text=True, timeout=5,
+                             env={**os.environ, "LC_ALL": "C"})
+        names = [line.split(":", 1)[1].strip() for line in out.stdout.splitlines()
+                 if line.strip().startswith("Model name")]
+        if names:
+            return " + ".join(dict.fromkeys(names))
+    except (OSError, subprocess.SubprocessError):
+        pass
     try:
         out = subprocess.run(["sysctl", "-n", "machdep.cpu.brand_string"],
                              capture_output=True, text=True, timeout=5)
@@ -88,12 +99,31 @@ def _memory_bytes() -> int | None:
         return None
 
 
-def _git_commit() -> str | None:
+def _git(*args) -> str | None:
     try:
-        out = subprocess.run(["git", "rev-parse", "HEAD"], capture_output=True,
-                             text=True, timeout=5, cwd=pathlib.Path(__file__).parent)
-        return out.stdout.strip() or None
+        out = subprocess.run(["git", *args], capture_output=True, text=True, timeout=5,
+                             cwd=pathlib.Path(__file__).parent)
+        return out.stdout if out.returncode == 0 else None
     except (OSError, subprocess.SubprocessError):
+        return None
+
+
+def _git_commit() -> str | None:
+    out = _git("rev-parse", "HEAD")
+    return out.strip() or None if out is not None else None
+
+
+def _git_dirty() -> bool | None:
+    """True when the tree has changes that the commit does not hold."""
+    out = _git("status", "--porcelain", "--untracked-files=no")
+    return None if out is None else bool(out.strip())
+
+
+def _wgpu_version() -> str | None:
+    try:
+        import wgpu
+        return wgpu.__version__
+    except Exception:  # noqa: BLE001 - not installed
         return None
 
 
@@ -129,7 +159,12 @@ def _cuda_device() -> dict | None:
 
 
 def machine() -> dict:
-    """What this machine is, for every record of the run."""
+    """What this machine is, for every record of the run.
+
+    ``commit`` and ``dirty`` name the code that ran.  ``hifuku_installed`` is
+    the version the package metadata holds, which an editable install sets
+    when it is installed, so it can name an older commit.
+    """
     import numba
     try:
         from hifuku._version import __version__ as hifuku_version
@@ -138,8 +173,9 @@ def machine() -> dict:
     return {"host": socket.gethostname(), "os": platform.platform(),
             "cpu": _cpu_model(), "cpus": os.cpu_count(), "memory_bytes": _memory_bytes(),
             "python": platform.python_version(), "numpy": np.__version__,
-            "numba": numba.__version__, "hifuku": hifuku_version,
-            "commit": _git_commit(), "adapter": _adapter(), "cuda": _cuda_device()}
+            "numba": numba.__version__, "wgpu": _wgpu_version(),
+            "hifuku_installed": hifuku_version, "commit": _git_commit(),
+            "dirty": _git_dirty(), "adapter": _adapter(), "cuda": _cuda_device()}
 
 
 def engines_present() -> dict:
@@ -172,14 +208,33 @@ def time_wgsl(call: Callable, repeats: int, names: Iterable[str] | None = None,
     (every kernel when None), from the submission to the end of the device
     work.  Compilation is not in a record's run time.
     """
-    from hifuku.wgsl.device import profiling
     names = None if names is None else set(names)
+    out = [sum(r.run_s for r in records if names is None or r.name in names)
+           for records in wgsl_records(call, warmup + repeats)]
+    return out[:warmup], out[warmup:]
+
+
+def wgsl_records(call: Callable, calls: int) -> list:
+    """The kernel records of each of ``calls`` calls, one list per call."""
+    from hifuku.wgsl.device import profiling
     out = []
-    for _ in range(warmup + repeats):
+    for _ in range(calls):
         with profiling() as records:
             call()
-        out.append(sum(r.run_s for r in records if names is None or r.name in names))
-    return out[:warmup], out[warmup:]
+        out.append(list(records))
+    return out
+
+
+def compile_record(params: dict, call: Callable, names: Iterable[str] | None = None) -> dict:
+    """The time to compile the pipelines of ``call``'s kernels, from a first
+    call with no pipeline in the cache.  The kernels are then cached, so a
+    later timing holds none of this."""
+    from hifuku.wgsl.device import clear_pipeline_cache
+    names = None if names is None else set(names)
+    clear_pipeline_cache()
+    (records,) = wgsl_records(call, 1)
+    seconds = sum(r.compile_s for r in records if names is None or r.name in names)
+    return measured(params, [], [seconds], "wall", metric="compile_seconds")
 
 
 def time_cuda(call: Callable, repeats: int, warmup: int = 1,
@@ -624,8 +679,10 @@ def _primitive(name):
                     .replace("TABLE_SIZE", str(len(table)))
                 args = (code, [packed.words], 4 * walkers, groups)
                 extra = {}
-            record = measured(params, *time_wgsl(lambda: run_kernel(*args, **extra),
-                                                 repeats), "host")
+            def call():
+                run_kernel(*args, **extra)
+            yield compile_record(params, call)
+            record = measured(params, *time_wgsl(call, repeats), "host")
         else:
             record = measured(params, *time_cuda(_cuda_primitive(name, walkers, tree,
                                                                  order, table, queries),
@@ -695,23 +752,31 @@ for _name in ("draws", "split_keys", "key_search"):
 
 # -- kernels: the walk's stages -----------------------------------------------
 
-#: Matrices rebuilt at once: one walker's edges up to a pass of walkers'.
-_MATRICES = {"smoke": 30, "small": 510, "medium": 8190, "large": 65534}
+#: Matrices rebuilt at once, from one move's three edges to a pass of walkers'.
+_MATRICES = {"smoke": (3, 30), "small": (3, 510), "medium": (3072, 8190),
+             "large": (8190, 65534)}
 
 
 @workload("kernel", "transition_matrices", ("wgsl", "cuda"))
 def _transition_matrices(engine, size, repeats):
+    for count in _MATRICES[size]:
+        yield from _matrices(engine, count, repeats)
+
+
+def _matrices(engine, count, repeats):
     from hifuku.substitution import jc69, lg
-    count = _MATRICES[size]
     lengths = np.random.default_rng(0).uniform(0.01, 0.9, count).astype(np.float32)
     for model in (jc69(), lg()):
         S = model.n_states
         params = {"matrices": count, "states": S}
         if engine == "wgsl":
             from hifuku.wgsl.pmat import transition_matrices_ff
-            record = measured(params, *time_wgsl(
-                lambda: transition_matrices_ff(model, lengths), repeats,
-                names=("transition matrices",)), "host")
+
+            def call():
+                transition_matrices_ff(model, lengths)
+            yield compile_record(params, call, names=("transition matrices",))
+            record = measured(params, *time_wgsl(call, repeats,
+                                                 names=("transition matrices",)), "host")
         else:
             from numba import cuda
 
@@ -733,7 +798,7 @@ def _transition_matrices(engine, size, repeats):
         yield record
 
 
-def _stage_records(params, calls, names: dict, repeats):
+def _stage_records(params, calls, names: dict):
     """One record per stage, and their total, from ``time_wgsl`` per stage."""
     totals = None
     for stage, kernel in names.items():
@@ -745,14 +810,11 @@ def _stage_records(params, calls, names: dict, repeats):
 
 
 def _per_kernel(call, repeats, names):
-    """``{kernel: (warmup, values)}`` from one series of calls."""
-    from hifuku.wgsl.device import profiling
-    series = {name: [] for name in names}
-    for _ in range(1 + repeats):
-        with profiling() as records:
-            call()
-        for name in names:
-            series[name].append(sum(r.run_s for r in records if r.name == name))
+    """``{kernel: (warmup, values)}`` from one series of calls, each kernel's
+    time read from the same calls."""
+    calls = wgsl_records(call, 1 + repeats)
+    series = {name: [sum(r.run_s for r in records if r.name == name)
+                     for records in calls] for name in names}
     return {name: (v[:1], v[1:]) for name, v in series.items()}
 
 
@@ -768,7 +830,7 @@ def _walker_fitness(engine, size, repeats):
                                                    c.model), repeats, names.values())
         yield from _stage_records({"walkers": walkers, "taxa": taxa,
                                    "patterns": int(c.alignment.patterns.shape[1]),
-                                   "states": n_states}, calls, names, repeats)
+                                   "states": n_states}, calls, names)
 
 
 @workload("kernel", "walker_placement", ("wgsl",))
@@ -779,7 +841,7 @@ def _walker_placement(engine, size, repeats):
     chart = chart_data(c.trees[0], c.anchors, c.triangle)
     names = {"orders": "walker orders", "placement": "walker placement"}
     calls = _per_kernel(lambda: walker_placement(c.states, chart), repeats, names.values())
-    yield from _stage_records({"walkers": walkers, "taxa": taxa}, calls, names, repeats)
+    yield from _stage_records({"walkers": walkers, "taxa": taxa}, calls, names)
 
 
 def _evaluation_seconds(records) -> float:
@@ -816,13 +878,11 @@ def _walker_evaluation(engine, size, repeats):
         from hifuku.wgsl.walker import walker_fitness
         chart = chart_data(c.trees[0], c.anchors, c.triangle)
 
-        from hifuku.wgsl.device import profiling
-        series = []
-        for _ in range(1 + repeats):
-            with profiling() as records:
-                walker_fitness(c.states, c.leaf_rows, c.alignment, c.model)
-                walker_placement(c.states, chart)
-            series.append(_evaluation_seconds(records))
+        def both():
+            walker_fitness(c.states, c.leaf_rows, c.alignment, c.model)
+            walker_placement(c.states, chart)
+        series = [_evaluation_seconds(records)
+                  for records in wgsl_records(both, 1 + repeats)]
         yield measured(params, series[:1], series[1:], "host")
     else:
         import hifuku.gpu_walk as gpu_walk
@@ -873,6 +933,7 @@ def _pool(engine, size, repeats, which):
     sdim = 4 * (2 * taxa - 1)
     rng = np.random.default_rng(0)
     params = {"candidates": n, "taxa": taxa, "cells": cells}
+    uploads: list = []
     moves = rng.integers(0, 4, n).astype(np.int32)
     flags = np.zeros(n, np.int32)
     parents = np.zeros(-(-n // 4), np.int32)
@@ -883,10 +944,12 @@ def _pool(engine, size, repeats, which):
         it = iter(batches)
 
         def place():
+            start = time.perf_counter()
             arch.write_candidates(*next(it))
             queue = arch.resident.device.queue
             queue.submit([])                  # finish the upload before the timing
             queue.on_submitted_work_done_sync()
+            uploads.append(time.perf_counter() - start)
             arch.resident.run(arch.placement_steps(cells))
 
         def tally():
@@ -919,7 +982,11 @@ def _pool(engine, size, repeats, which):
         def fresh():
             # A new batch for each placement, as on the WGSL engine, on the
             # device before the timing.
-            batch[:] = [cuda.to_device(a) for a in _pool_batch(rng, n, sdim, cells)]
+            host = _pool_batch(rng, n, sdim, cells)
+            start = time.perf_counter()
+            batch[:] = [cuda.to_device(a) for a in host]
+            cuda.synchronize()
+            uploads.append(time.perf_counter() - start)
 
         def place():
             ga.place_candidates(dev, *batch, slot, cells, cand_outcome=out, cand_gain=gain)
@@ -935,6 +1002,10 @@ def _pool(engine, size, repeats, which):
         else:
             record = measured(params, *time_cuda(tally, repeats), "device")
     yield record
+    if which == "place":
+        # The batch's upload, timed apart from the placement.
+        yield measured(params, uploads[:1], uploads[1:], "wall",
+                       metric="upload_seconds")
 
 
 @workload("kernel", "pool_placement", ("wgsl", "cuda"))
@@ -1073,18 +1144,54 @@ _BUDGET = {"smoke": 256, "small": 4096, "medium": 16384, "large": 65536}
 @workload("survey", "survey", ("cpu", "cuda", "wgsl"))
 def _survey(engine, size, repeats):
     """Whole surveys, one per seed: the time per variation and per checkpoint,
-    and the measures a reader compares (niches, best, range, improvements)."""
+    and what a reader compares (niches, best, range, improvements, proposals,
+    landscape rows).
+
+    Two datasets: random walkers and alignment of the preset's size, and the
+    three synthetic genes with their neighbor-joining anchors, whose chart has
+    a real likelihood landscape.  Seed 0 is the warm-up; seeds 1 to
+    ``repeats`` are timed.  A CPU survey costs about a millisecond per
+    variation, so the CPU engine at the medium and large sizes runs for tens
+    of minutes to hours.
+    """
+    walkers, taxa, patterns = _WALKERS[size]
+    walkers = min(walkers, 256)
+    c = _case(walkers, taxa, patterns)
+    budget = _BUDGET[size]
+    datasets = (("random", _context(c), {"taxa": taxa,
+                                          "patterns": int(c.alignment.patterns.shape[1])}),
+                ("synthetic_2d", *_synthetic_context()))
+    for dataset, ctx, sizes in datasets:
+        yield from _surveys(engine, ctx, {"dataset": dataset, **sizes}, walkers,
+                            budget, repeats)
+
+
+def _synthetic_context():
+    """Gene A on the chart of the three synthetic genes, and its sizes."""
+    from hifuku.alignment import load_alignment
+    from hifuku.anchor_triangle import AnchorTriangle
+    from hifuku.backend import RunContext
+    from hifuku.nj import nj_tree
+    from hifuku.substitution import jc69
+    from hifuku.taxa import TaxonTable
+    folder = pathlib.Path(__file__).resolve().parents[1] / "datasets" / "synthetic_2d"
+    table = TaxonTable()
+    alns = {g: load_alignment(str(folder / f"gene{g}.fasta"), table) for g in "ABC"}
+    anchors = tuple(nj_tree(alns[g], table) for g in "ABC")
+    ctx = RunContext(anchors=anchors, alignment=alns["A"], model=jc69(),
+                     start_trees=[anchors[0]],
+                     triangle=AnchorTriangle.from_anchors(*anchors), taxon_table=table)
+    return ctx, {"taxa": anchors[0].n_leaves, "patterns": int(alns["A"].patterns.shape[1])}
+
+
+def _surveys(engine, ctx, sizes: dict, walkers: int, budget: int, repeats: int):
     import warnings
 
     from hifuku.constants import MOVE_COUNTERS
     from hifuku.driver import run_survey
     from hifuku.params import ArchiveParams
-    walkers, taxa, patterns = _WALKERS[size]
-    walkers = min(walkers, 256)
-    c = _case(walkers, taxa, patterns)
-    budget = _BUDGET[size]
-    base = {"walkers": walkers, "taxa": taxa, "steps": _PASS_STEPS, "budget": budget,
-            "patterns": int(c.alignment.patterns.shape[1])}
+    base = {**sizes, "walkers": walkers, "steps": _PASS_STEPS, "budget": budget,
+            "warmup_seed": 0, "seeds": list(range(1, 1 + repeats))}
     runs = []
     for seed in range(1 + repeats):            # the first survey is the warm-up
         params = ArchiveParams(cell=0.02, n_iters=budget, seed=seed, n_walkers=walkers,
@@ -1094,8 +1201,7 @@ def _survey(engine, size, repeats):
         start = time.perf_counter()
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
-            result = run_survey(_device_backend(engine), _context(c), params,
-                                monitor=False)
+            result = run_survey(_device_backend(engine), ctx, params, monitor=False)
         runs.append((time.perf_counter() - start, result))
     warm, timed = runs[:1], runs[1:]
 
@@ -1122,6 +1228,11 @@ def _survey(engine, size, repeats):
                    metric="elite_range", unit="nat")
     yield measured(base, *series(lambda r: int(r[1].moves[..., improved].sum())),
                    None, metric="improvements", unit="count")
+    proposals = MOVE_COUNTERS.index("proposals")
+    yield measured(base, *series(lambda r: int(r[1].moves[..., proposals].sum())),
+                   None, metric="proposals", unit="count")
+    yield measured(base, *series(lambda r: len(r[1].landscape)), None,
+                   metric="landscape_rows", unit="count")
 
 
 # -- the run ------------------------------------------------------------------
@@ -1184,12 +1295,14 @@ def run(levels, names, engines, size: str, repeats: int, out: pathlib.Path) -> i
     return count
 
 
-def load(paths):
+def load(paths, keep_missing: bool = False):
     """Read runs into one polars table, one row per value.
 
     The machine and the params are flattened into columns prefixed
-    ``machine_`` and ``params_``.  Skipped and failed measurements, which hold
-    no value, are left out.
+    ``machine_`` and ``params_``.  Skipped and failed measurements hold no
+    value.  They are left out, or with ``keep_missing`` kept as one row each
+    with a null value and their ``reason``, so that a table shows which
+    engines were absent.
     """
     import polars as pl
 
@@ -1204,12 +1317,16 @@ def load(paths):
     for path in paths:
         for line in pathlib.Path(path).read_text(encoding="utf-8").splitlines():
             record = json.loads(line)
-            if record["status"] != "ok":
+            if record["status"] != "ok" and not keep_missing:
                 continue
             base = {k: record[k] for k in ("schema", "run", "time", "level", "workload",
-                                           "engine", "metric", "unit", "timing")}
+                                           "engine", "metric", "unit", "timing",
+                                           "status")}
+            base["reason"] = record.get("reason")
             flat("machine", record["machine"], base)
             flat("params", record["params"], base)
+            if record["status"] != "ok":
+                rows.append({**base, "repeat": None, "value": None})
             for k, value in enumerate(record["values"]):
                 rows.append({**base, "repeat": k, "value": float(value)})
     return pl.DataFrame(rows, infer_schema_length=None)
@@ -1229,16 +1346,23 @@ def main(argv=None):
     pl_.add_argument("paths", nargs="+", type=pathlib.Path)
     pl_.add_argument("--to", type=pathlib.Path,
                      help="write the table as Parquet, CSV or JSON Lines")
+    pl_.add_argument("--keep-missing", action="store_true",
+                     help="keep skipped and failed measurements, with a null value")
     args = parser.parse_args(argv)
 
     if args.command == "run":
+        known = sorted({name for _level, name in WORKLOADS})
+        unknown = sorted(set(args.workload or ()) - set(known))
+        if unknown:
+            parser.error(f"unknown workload {', '.join(unknown)}; the workloads are "
+                         f"{', '.join(known)}")
         out = args.out or pathlib.Path(
             f"bench-{socket.gethostname()}-"
             f"{datetime.datetime.now(datetime.timezone.utc):%Y%m%dT%H%M%SZ}.jsonl")
         n = run(args.level, args.workload, args.engine, args.size, args.repeats, out)
         print(f"wrote {n} records to {out}", file=sys.stderr)
         return
-    table = load(args.paths)
+    table = load(args.paths, keep_missing=args.keep_missing)
     if args.to is None:
         print(table)
     elif args.to.suffix == ".parquet":
