@@ -1248,6 +1248,24 @@ def _select(levels, names) -> list:
     return sorted(chosen, key=lambda w: (LEVELS.index(w.level), w.name))
 
 
+def _describe(present: dict) -> str:
+    """One line naming each engine's device, or why the engine is absent."""
+    parts = []
+    for engine in ENGINES:
+        state = present.get(engine)
+        if state is not True:
+            parts.append(f"{engine} absent ({state})")
+        elif engine == "cuda":
+            dev = _cuda_device()
+            parts.append(f"cuda on {dev['name']} (compute {dev['compute_capability']})")
+        elif engine == "wgsl":
+            a = _adapter()
+            parts.append(f"wgsl on {a['device']} ({a['backend']}, {a['type']})")
+        else:
+            parts.append(f"cpu on {_cpu_model()}")
+    return "; ".join(parts)
+
+
 def run(levels, names, engines, size: str, repeats: int, out: pathlib.Path) -> int:
     """Run the chosen workloads and append their records to ``out``."""
     import warnings
@@ -1257,7 +1275,16 @@ def run(levels, names, engines, size: str, repeats: int, out: pathlib.Path) -> i
         warnings.simplefilter("ignore", NumbaPerformanceWarning)
     except ImportError:
         pass
+    # The Vulkan loader asks every installed driver to open a device, and a
+    # driver for hardware that is not there (a Mesa driver for another GPU, say)
+    # can print an error.  Saying so first, and naming what was found after,
+    # puts any such message in context.
+    print("Looking for GPU engines: CUDA, and WebGPU through every installed "
+          "Vulkan, Metal or Direct3D driver.\nA driver for hardware this machine "
+          "does not have may print an error here; that is harmless.",
+          file=sys.stderr, flush=True)
     present = engines_present()
+    print(f"Engines: {_describe(present)}", file=sys.stderr, flush=True)
     base = {"schema": SCHEMA, "run": uuid.uuid4().hex, "machine": machine()}
     count = 0
     with open(out, "a", encoding="utf-8") as stream:

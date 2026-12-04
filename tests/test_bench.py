@@ -284,6 +284,20 @@ def test_load_can_keep_the_skipped_and_failed_measurements(bench, tmp_path, monk
     assert bench.load([out]).filter(bench.load([out])["engine"] == "cuda").height == 0
 
 
+def test_the_gpu_search_is_announced_and_its_result_named(bench, tmp_path, capsys):
+    """The Vulkan loader asks every installed driver to open a device, and a
+    driver for hardware that is not there can print an error.  The run says
+    so before the search and names what it found after it, so that such a
+    message reads in context."""
+    _run(bench, tmp_path, "--workload", "submission")
+    err = capsys.readouterr().err
+    before = err.index("Looking for GPU engines")
+    after = err.index("Engines:")
+    assert before < after
+    for engine in ("cpu", "cuda", "wgsl"):
+        assert engine in err[after:].splitlines()[0]
+
+
 def test_runs_concatenate_into_one_table(bench, tmp_path):
     paths = []
     for k in range(2):
