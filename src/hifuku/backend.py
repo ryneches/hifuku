@@ -61,6 +61,12 @@ class Capabilities:
         ``"float32"`` or ``"float64"``.  A survey record copies this, and a
         comparison between two records reads it.  An empty mapping records
         nothing, and a comparison refuses it.
+    resumes_from : tuple of str
+        The other engines whose snapshots this backend continues.  A snapshot
+        carries its engine's random state, so a backend continues only a
+        snapshot whose state it restores exactly.  The CUDA and WebGPU engines
+        hold the same host generator and the same xoroshiro128+ word pair per
+        walker, so each continues the other's.
     """
 
     name: str
@@ -68,6 +74,7 @@ class Capabilities:
     defaults: Mapping[str, Any] = field(default_factory=dict)
     can_read_trees: bool = True
     precision: Mapping[str, str] = field(default_factory=dict)
+    resumes_from: tuple = ()
 
 
 @dataclass(frozen=True)

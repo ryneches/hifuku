@@ -1724,8 +1724,8 @@ def _write_snapshot(g, snapshot) -> None:
 
     g.attrs["variations"] = int(snapshot.variations)
     g.attrs["gain"] = float(snapshot.gain)
-    # The engine that wrote it.  A survey continues on the engine that wrote
-    # it, and this is what a resume checks that against.
+    # The engine that wrote it.  A survey continues on an engine that restores
+    # that engine's random state, and this is what a resume checks.
     g.attrs["engine"] = str(snapshot.rng.get("engine", ""))
     g.attrs["host_rng"] = json.dumps(snapshot.rng.get("host", {}),
                                      sort_keys=True)

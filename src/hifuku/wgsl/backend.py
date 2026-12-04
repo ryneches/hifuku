@@ -79,7 +79,10 @@ class WgslBackend(DeviceBackend):
                                  # length as float32, and each residual as a
                                  # float-float pair.
                                  precision={"logL": "float32", "z": "float-float",
-                                            "edge_len": "float32"})
+                                            "edge_len": "float32"},
+                                 # The same host generator and the same
+                                 # xoroshiro128+ word pair per walker.
+                                 resumes_from=("numba-cuda",))
 
     # -- setup ------------------------------------------------------------
 
