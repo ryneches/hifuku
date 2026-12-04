@@ -124,8 +124,15 @@ the new column is null in the older rows.
 
 The runs collected for the comparison are in `docs/benchmarks/runs/`, each under
 the name `bench.py` gave it, which holds the host and the UTC time of the run.
-To add a run, copy its file there and add a row to the table below. To read all
-of them:
+The [summary](summary.md) lists them, with tables and figures that compare the
+machines. To add a run:
+
+1. Copy its file into `docs/benchmarks/runs/`.
+2. Run `python scripts/bench_report.py`, which rebuilds the summary page and
+   its figures.
+
+The test suite fails while the summary page does not match the recorded runs.
+To read all of the runs into one table:
 
 ```
 python scripts/bench.py load docs/benchmarks/runs/*.jsonl --to runs.parquet
@@ -139,9 +146,3 @@ a factor of two or three between runs on the same machine. The calibration
 values and the walk pass change by less than 2%. Compare the short kernel
 times across machines only with that spread in mind, or measure them at a
 larger size.
-
-| Run | Machine | GPU engines | Size | Commit |
-|---|---|---|---|---|
-| [`bench-stumpy-20261204T070421Z.jsonl`](runs/bench-stumpy-20261204T070421Z.jsonl) | NVIDIA GB10 (Cortex-X925 + Cortex-A725, 20 cores, 122 GiB); Ubuntu 24.04; Python 3.13.12 | CUDA; WGSL on Vulkan | small | `fbe4d61` |
-| [`bench-LixuandeMac-mini.local-20261204T081120Z.jsonl`](runs/bench-LixuandeMac-mini.local-20261204T081120Z.jsonl) | Apple M4 Pro, 12 cores, 24 GiB; macOS 27.2.1; Python 3.15.2 | WGSL on Metal | medium | `f19409e` |
-| [`bench-zaideMacBook-Pro.local-20261204T074308Z.jsonl`](runs/bench-zaideMacBook-Pro.local-20261204T074308Z.jsonl) | Apple M2 Pro, 12 cores, 16 GiB; macOS 26.6.2; Python 3.15.2 | WGSL on Metal | small | `5155983` |
