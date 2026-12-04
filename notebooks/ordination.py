@@ -97,7 +97,8 @@ def _(mo):
 
     This is the third of three steps.  `chart-selection.py` chooses the anchor charts,
     `illumination.py` surveys each gene on its chart, and this notebook assembles those
-    surveys into one projection of the ten NCLDV marker genes and measures its fidelity.
+    surveys into one projection of the ten *Nucleocytoviricota* marker genes and measures
+    its fidelity.
     """)
     return
 
@@ -711,9 +712,9 @@ def embeddings(
 
     # Two pairs of the ten are one protein in two alignments: capsid and
     # capsid-polinto, and pATPase and pATPase-polinto.  The -polinto alignments
-    # were built with the Polinton sequences that root the NCLDV tree, and the
-    # restriction to the 49 shared taxa removes those sequences, so the two
-    # alignments of a pair hold the same NCLDV proteins, aligned and trimmed
+    # were built with the Polinton sequences that root the Nucleocytoviricota tree,
+    # and the restriction to the 49 shared taxa removes those sequences, so the two
+    # alignments of a pair hold the same proteins, aligned and trimmed
     # differently.  Each reading is the share of a point's 15 nearest neighbors
     # that come from the other alignment of its pair, measured once in the plane
     # and once in tree space.  The reading runs from the smaller cloud of the

@@ -469,7 +469,7 @@ def survey_summary(GENES, archives, elite_time, mo):
 @app.cell(hide_code=True)
 def _(mo):
     mo.md(r"""
-    ## 2. Illuminate real NCLDV genes
+    ## 2. Illuminate real *Nucleocytoviricota* genes
 
     The same engine runs on real protein alignments from nucleocytoplasmic large DNA
     viruses, drawn from the marker set of Guglielmini et al. (2019) and scored under

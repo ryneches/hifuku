@@ -46,7 +46,7 @@ sit offset from the true tree while the concatenation centers on it; two Bayesia
 runs that sample the same region have converged; and the progress of an MCMC
 chain, colored by likelihood, moves from a low-scoring start toward a
 high-scoring basin. The multi-gene layout is the direct predecessor of Hifuku's
-NCLDV marker map, and the likelihood-colored chain prefigures reading elevation
+*Nucleocytoviricota* marker map, and the likelihood-colored chain prefigures reading elevation
 from the log-likelihood.
 
 ## Distortion in a two-dimensional picture of tree space

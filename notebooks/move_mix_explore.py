@@ -28,7 +28,7 @@ def _(mo):
 
     The work uses three datasets of increasing size, each for one purpose.
     Simulated alignments validate the survey protocol. Conserved core genes of the
-    nucleocytoplasmic large DNA viruses (NCLDV) are used for exploratory analysis,
+    *Nucleocytoviricota* are used for exploratory analysis,
     to suggest hypotheses about the dynamics. Those hypotheses are then tested on
     an independent and larger dataset: the nine RNA polymerase genes among the
     122 conserved genes that the Genome Taxonomy Database (GTDB, release 202)
@@ -140,7 +140,7 @@ def protocol(
         _stopping = _stop(_syn, "All surveys")
     else:
         _stopping = (_stop(_syn, "The simulated-data surveys") + "; "
-                     + _stop(_ncl, "the NCLDV surveys"))
+                     + _stop(_ncl, "the *Nucleocytoviricota* surveys"))
 
     if (_syn.n_walkers, _syn.checkpoint_every) == (_ncl.n_walkers,
                                                    _ncl.checkpoint_every):
@@ -151,7 +151,8 @@ def protocol(
         _cadence = (f"{_syn.n_walkers} walkers and a checkpoint every "
                     f"{_syn.checkpoint_every} variations for the simulated data, "
                     f"and {_ncl.n_walkers} walkers and a checkpoint every "
-                    f"{_ncl.checkpoint_every} variations for the NCLDV genes")
+                    f"{_ncl.checkpoint_every} variations for the "
+                    f"*Nucleocytoviricota* genes")
 
     mo.md(rf"""
     ## Survey protocol
@@ -166,7 +167,7 @@ def protocol(
     stops when the halt rule fires or when it reaches the cap. In the run labels,
     `L` numbers the segment.
     {_schedule(synthetic_segments, synthetic_projects, SYNTHETIC_RUN, "The simulated-data surveys")}
-    {_schedule(ncldv_segments, ncldv_projects, NCLDV_RUNS[0], "The NCLDV surveys")}
+    {_schedule(ncldv_segments, ncldv_projects, NCLDV_RUNS[0], "The *Nucleocytoviricota* surveys")}
 
     **Walkers and checkpoint cadence.** On the GPU engine, a walker draws its
     parent from the list of occupied niches as it stood at the last checkpoint,
@@ -286,15 +287,15 @@ def ncldv_data(alignment_width, mo, ncldv_curves, pl):
          "Alignment columns": alignment_width(_core / f"{_g}.faa")}
         for _g, _protein, _role in _genes])
     mo.vstack([mo.md(rf"""
-    ## Exploratory analysis: NCLDV core genes
+    ## Exploratory analysis: *Nucleocytoviricota* core genes
 
-    **Data.** Ten conserved genes used to infer the phylogeny of the NCLDV,
-    aligned over 49 taxa (Guglielmini et al. 2019, *PNAS* 116:19585). Eight are
-    the genes of the NCLDV core set. The other two, capsid-polinto and
+    **Data.** Ten conserved genes used to infer the phylogeny of the
+    *Nucleocytoviricota*, aligned over 49 taxa (Guglielmini et al. 2019, *PNAS*
+    116:19585). Eight are the genes of the core set. The other two, capsid-polinto and
     pATPase-polinto, are alignments of the major capsid protein and the packaging
     ATPase that also hold the Polinton homologs which root the viral tree. The
     restriction to the 49 shared taxa removes the Polinton sequences, so each of
-    these is the same NCLDV protein as capsid or pATPase, in a second alignment.
+    these is the same protein as capsid or pATPase, in a second alignment.
 
     The surveys run on one chart, fixed for this study: the chart anchored by
     capsid-polinto, the TFIIS transcription elongation factor and the VLTF3-like
@@ -439,7 +440,7 @@ def ncldv_best(
     _fig = plot_best(ncldv_curves, ncldv_topology)
     save_figure(_fig, "move-mix-best-logl")
     mo.vstack([
-        mo.md("**Figure 2.** NCLDV core genes. Best log-likelihood at the stop "
+        mo.md("**Figure 2.** *Nucleocytoviricota* core genes. Best log-likelihood at the stop "
               "of every replicate survey, below the best survey of its gene, "
               "against topological share, spread "
               "sideways by seed. Filled points halted; open points reached their "
@@ -459,7 +460,7 @@ def ncldv_plots(mo, ncldv_curves, plot_curves, save_figure):
     _fig, _halts, _total = plot_curves(ncldv_curves)
     save_figure(_fig, "move-mix-ncldv-growth")
     mo.vstack([
-        mo.md("**Figure 3.** NCLDV core genes, one row per gene, anchor genes "
+        mo.md("**Figure 3.** *Nucleocytoviricota* core genes, one row per gene, anchor genes "
               "first. Panels, lines and colors as in Figure 1. Dashed vertical "
               "lines mark surveys that reached the cap without halting."),
         _fig,
@@ -472,7 +473,7 @@ def ncldv_extent(mo, ncldv_projects, plot_extent, save_figure):
     _fig = plot_extent(ncldv_projects)
     save_figure(_fig, "move-mix-explored-region")
     mo.vstack([
-        mo.md("**Figure 4.** NCLDV core genes. The explored region of every "
+        mo.md("**Figure 4.** *Nucleocytoviricota* core genes. The explored region of every "
               "replicate survey at its stop, on the anchor plane in Cartesian "
               "chart coordinates: each line is the edge of one survey's filled "
               "niches, and each open circle the niche of its best tree, "
@@ -489,7 +490,7 @@ def ncldv_hypsometry(mo, ncldv_projects, plot_hypsometry, save_figure):
     _fig, _common = plot_hypsometry(ncldv_projects)
     save_figure(_fig, "move-mix-hypsometry")
     mo.vstack([
-        mo.md("**Figure 5.** NCLDV core genes. The absolute hypsometric curve "
+        mo.md("**Figure 5.** *Nucleocytoviricota* core genes. The absolute hypsometric curve "
               "(Strahler 1952) of every replicate survey's archive at its stop: "
               "the log-likelihood of an elite against the number of filled niches "
               "whose elites reach it, colored by topological share. Every niche "
@@ -673,9 +674,9 @@ def appendix_runs(
         run_commits([SYNTHETIC_RUN, *NCLDV_RUNS]),
         mo.md("**Segments of the simulated-data surveys.**"),
         synthetic_segments,
-        mo.md("**Segments of the NCLDV surveys.**"),
+        mo.md("**Segments of the *Nucleocytoviricota* surveys.**"),
         ncldv_segments,
-        mo.md("**Replicate surveys of the NCLDV analysis.**"),
+        mo.md("**Replicate surveys of the *Nucleocytoviricota* analysis.**"),
         replicate_table(ncldv_curves),
     ])
     return

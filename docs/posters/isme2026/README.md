@@ -48,7 +48,8 @@ track.
   `scripts/survey_ncldv_ordination.py`: LG model, cell 0.02, 2,500,000
   variations, seed 0, metric weight 0.5. The script at `94432b9` is the same
   as at `fbe469a`, which made the file before the poster figures were drawn.
-- Both read the ten NCLDV marker alignments of Guglielmini et al. (2019),
+- Both read the ten *Nucleocytoviricota* marker alignments of Guglielmini et
+  al. (2019),
   `notebooks/data/ncldv_markers/core/*.faa`.
 
 ## Regenerating the figures
