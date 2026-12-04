@@ -75,7 +75,7 @@ def _rng_state(generator) -> dict:
 def probe() -> dict:
     """The inputs and answers of the arithmetic self-test, as
     ``hifuku.wgsl.likelihood.choose_arithmetic`` runs it."""
-    from hifuku.constants import WGSL_WORKGROUP_SIZE
+    from hifuku.constants import WGSL_RUNTIME_GROUP, WGSL_WORKGROUP_SIZE
     from hifuku.precision import weighted_product_log_error
     from hifuku.wgsl import device, likelihood
     from hifuku.wgsl.arithmetic import ARITHMETICS, Arithmetic, wgsl_source
@@ -94,15 +94,17 @@ def probe() -> dict:
             "name": _variant_name(a), "two_sum": a.two_sum, "two_prod": a.two_prod,
             "needs_runtime": bool(a.needs_runtime),
             "product_source": likelihood.product_kernel_source(wgsl_source(a)),
+            "sha256": _sha(likelihood.product_kernel_source(wgsl_source(a))),
             "sites": [[float(h), float(e)] for h, e in norm.astype(np.float32)],
             "weights": [int(w) for w in np.asarray(weights, np.uint32)],
             "want": float(likelihood.host_log_product(sites, weights)),
             "bound": float(weighted_product_log_error(weights, magnitudes,
                                                       WGSL_WORKGROUP_SIZE)),
         })
-    return {"schema": 1,
-            "rounding": {"source": wgsl_source(Arithmetic("int", "split"))
-                         + device._ROUNDING_PROBE,
+    rounding =wgsl_source(Arithmetic("int", "split")) + device._ROUNDING_PROBE
+    return {"schema": 1, "runtime_group": WGSL_RUNTIME_GROUP,
+            "workgroup_size": WGSL_WORKGROUP_SIZE,
+            "rounding": {"source": rounding, "sha256": _sha(rounding),
                          "addends": [float(x) for x in addends],
                          "expected_words": [int(w) for w in expected.view(np.uint32)]},
             "variants": variants}
@@ -186,6 +188,9 @@ def _fitted(ctx, params):
         return params
     per_walker = max(_walker_bytes(ctx, params.walk_steps).values())
     walkers = min(ARCHIVE_WALK_M, workgroup_limit(), storage_limit() // per_walker)
+    if walkers < 1:
+        raise ValueError(f"one walker needs {per_walker} bytes in one binding, and the "
+                         f"browser's bindings hold {storage_limit()}")
     return params.fitted(int(walkers))
 
 

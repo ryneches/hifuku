@@ -1,7 +1,7 @@
 // The QD-score halt rule.
 // Mirrors hifuku.driver._qd_row and _qd_decision, and hifuku.halt.
 
-import { fsum } from "./numeric.js";
+import { fsum, minOf } from "./numeric.js";
 
 /**
  * The QD-score row (S, N, m) of one checkpoint: the exact sum and the count
@@ -12,7 +12,7 @@ import { fsum } from "./numeric.js";
  * @returns {[number, number, number]}
  */
 export function qdRow(logl, rows) {
-  let lowest = logl.length ? Math.min(...logl) : Infinity;
+  let lowest = minOf(logl);
   if (rows.length) lowest = Math.min(rows[rows.length - 1][2], lowest);
   return [fsum(logl), logl.length, lowest];
 }

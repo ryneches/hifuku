@@ -4,6 +4,7 @@
 
 import { landscapeRow } from "./landscape.js";
 import { qdDecision, qdRow } from "./halt.js";
+import { minOf } from "./numeric.js";
 
 /**
  * What the driver hands the view at each checkpoint.
@@ -76,7 +77,7 @@ export async function runSurvey(b, framework, task, { onCheckpoint, signal, lost
   /** The elites and the floor of a landscape row, as driver._elites. @param {number} floor */
   const elitesAt = async (floor) => {
     const { ij, logl } = await b.readElites();
-    if (!Number.isFinite(floor)) floor = logl.length ? Math.min(...logl) : 0;
+    if (!Number.isFinite(floor)) floor = logl.length ? minOf(logl) : 0;
     return { ij, logl, floor };
   };
 

@@ -56,6 +56,7 @@ WGSL_RUNTIME_GROUP: int = 1
 #: any WebGPU device.
 WEBGPU_DEFAULT_LIMITS: dict = {"storage": 134217728, "buffer": 268435456,
                                "workgroups": 65535}
+
 # Invocations per workgroup in the WGSL likelihood kernels, one invocation per
 # site pattern.  64 is a multiple of the SIMD width of NVIDIA, Apple and AMD
 # GPUs (32 or 64 lanes) and is within the WebGPU default limit of 256.  The

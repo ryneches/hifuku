@@ -4,8 +4,6 @@
 import { fromBase64Words } from "../numeric.js";
 import { computePipeline, runtimeGroup } from "./device.js";
 
-const WORKGROUP = 64;
-
 /**
  * One dispatch: a kernel by role, its workgroups, and group 0's bindings in
  * order, each a resident buffer's name or host words for this submission.
@@ -18,7 +16,7 @@ export class Resident {
    * @param {GPUDevice} device
    * @param {import("./kernels.js").Kernels} kernels
    * @param {string} gene
-   * @param {{needsRuntime: boolean}} arithmetic
+   * @param {{needsRuntime: boolean, runtimeGroup: number}} arithmetic
    */
   constructor(device, kernels, gene, arithmetic) {
     this.device = device;
@@ -127,7 +125,8 @@ export class Resident {
       pass.setPipeline(pipeline);
       pass.setBindGroup(0, this.device.createBindGroup({ layout: pipeline.getBindGroupLayout(0), entries }));
       if (step.arithmetic && this.arithmetic.needsRuntime) {
-        pass.setBindGroup(1, runtimeGroup(this.device, pipeline));
+        const group = this.arithmetic.runtimeGroup;
+        pass.setBindGroup(group, runtimeGroup(this.device, pipeline, group));
       }
       const [x, y = 1] = Array.isArray(step.workgroups) ? step.workgroups : [step.workgroups];
       pass.dispatchWorkgroups(x, y);
@@ -171,5 +170,3 @@ export async function replaySetup(resident, ops) {
     }
   }
 }
-
-export { WORKGROUP };

@@ -1,3 +1,5 @@
+import { maxOf, minOf } from "../numeric.js";
+
 // The chart: the anchor triangle and the niches of the archive on it.
 // A point of the chart is X = P3 + l1 (P1 - P3) + l2 (P2 - P3), with the
 // barycentric coordinates (l1, l2) of anchor_triangle.barycentric, and niche
@@ -100,7 +102,7 @@ export class ChartView {
       pts.push(...this.geometry.corners(i, j));
     }
     const xs = pts.map((p) => p[0]), ys = pts.map((p) => p[1]);
-    const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
+    const x0 = minOf(xs), x1 = maxOf(xs), y0 = minOf(ys), y1 = maxOf(ys);
     const { width, height } = this.canvas;
     const pad = 40;
     const s = Math.min((width - 2 * pad) / (x1 - x0 || 1), (height - 2 * pad) / (y1 - y0 || 1));
@@ -153,13 +155,14 @@ export class ChartView {
   }
 
   /**
-   * The niche under a canvas position, given in CSS pixels.
+   * The niche under a position in the canvas, in CSS pixels from its content
+   * box (a pointer event's offsetX and offsetY), so the border is not counted.
    * @param {number} cssX
    * @param {number} cssY
    * @returns {[number, number]}
    */
   nicheAt(cssX, cssY) {
-    const scale = this.canvas.width / this.canvas.getBoundingClientRect().width;
+    const scale = this.canvas.width / this.canvas.clientWidth;
     const [x, y] = this.frame().from(cssX * scale, cssY * scale);
     return /** @type {[number, number]} */ (this.geometry.nicheOfPoint(x, y));
   }

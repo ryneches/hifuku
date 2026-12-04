@@ -122,6 +122,27 @@ function digits17(x) {
   return { digits: keep, e };
 }
 
+/**
+ * The least of values, or Infinity for none.  A loop, because spreading a
+ * large array into Math.min overflows the argument list of an engine.
+ * @param {ArrayLike<number>} values
+ */
+export function minOf(values) {
+  let m = Infinity;
+  for (let k = 0; k < values.length; k++) if (values[k] < m) m = values[k];
+  return m;
+}
+
+/**
+ * The greatest of values, or -Infinity for none.
+ * @param {ArrayLike<number>} values
+ */
+export function maxOf(values) {
+  let m = -Infinity;
+  for (let k = 0; k < values.length; k++) if (values[k] > m) m = values[k];
+  return m;
+}
+
 /** @param {Uint32Array} words */
 export const f32Words = (words) =>
   new Float32Array(words.buffer, words.byteOffset, words.length);

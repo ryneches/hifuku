@@ -1,7 +1,7 @@
 // The landscape row of a checkpoint.
 // Mirrors hifuku.landscape.landscape_row and its peaks.
 
-import { fsum, quantileLinear } from "./numeric.js";
+import { fsum, maxOf, quantileLinear } from "./numeric.js";
 
 /**
  * The landscape row of an archive whose niches are ij with logl: the floor,
@@ -22,7 +22,7 @@ export function landscapeRow(ij, logl, floor, constants) {
   const above = Array.from(logl).filter((v) => v >= floor).sort((a, b) => a - b);
   row[2] = above.length;
   row[3] = above.length ? fsum(above.map((v) => v - floor)) : 0;
-  if (logl.length) row[1] = Math.max(...logl);
+  if (logl.length) row[1] = maxOf(logl);
   if (above.length) levels.forEach((q, k) => { row[4 + k] = quantileLinear(above, q); });
   peaks(ij, logl, nPeaks).forEach((p, k) => {
     row[4 + levels.length + 3 * k] = p[0];

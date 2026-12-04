@@ -101,6 +101,8 @@ export function equalAngleLayout(newick) {
   return { nodes, edges };
 }
 
+import { maxOf, minOf } from "../numeric.js";
+
 const SVG = "http://www.w3.org/2000/svg";
 
 /**
@@ -111,9 +113,9 @@ const SVG = "http://www.w3.org/2000/svg";
 export function drawTree(svg, newick) {
   const { nodes, edges } = equalAngleLayout(newick);
   const xs = nodes.map((n) => n.x), ys = nodes.map((n) => n.y);
-  const pad = 0.18 * Math.max(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys), 1e-9);
-  const x0 = Math.min(...xs) - pad, y0 = Math.min(...ys) - pad;
-  const w = Math.max(...xs) - x0 + pad, h = Math.max(...ys) - y0 + pad;
+  const pad = 0.18 * Math.max(maxOf(xs) - minOf(xs), maxOf(ys) - minOf(ys), 1e-9);
+  const x0 = minOf(xs) - pad, y0 = minOf(ys) - pad;
+  const w = maxOf(xs) - x0 + pad, h = maxOf(ys) - y0 + pad;
   svg.replaceChildren();
   svg.setAttribute("viewBox", `${x0} ${y0} ${w} ${h}`);
   const stroke = Math.max(w, h) / 400;

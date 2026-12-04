@@ -1,9 +1,6 @@
 // The WebGPU device: adapter choice, pipelines, and the arithmetic self-test.
 // Mirrors hifuku.wgsl.device and hifuku.wgsl.likelihood.choose_arithmetic.
 
-/** The binding group of the float-float library's runtime zero. */
-const RUNTIME_GROUP = 1;
-
 /** Why WebGPU cannot run a survey here. */
 export class GpuUnavailable extends Error {
   /**
@@ -23,7 +20,7 @@ export class GpuUnavailable extends Error {
  */
 export function isSoftware(adapter) {
   const info = adapter.info ?? {};
-  const name = `${info.vendor ?? ""} ${info.device ?? ""} ${info.description ?? ""}`;
+  const name = `${info.vendor ?? ""} ${info.device ?? ""} ${info.architecture ?? ""} ${info.description ?? ""}`;
   return Boolean(adapter.isFallbackAdapter || info.isFallbackAdapter || info.type === "cpu"
     || /llvmpipe|lavapipe|swiftshader/i.test(name));
 }
@@ -38,16 +35,20 @@ export async function openDevice({ allowSoftware = false } = {}) {
   const gpu = globalThis.navigator?.gpu;
   if (!gpu) {
     throw new GpuUnavailable("no-webgpu",
-      "This browser has no WebGPU. Recent Chrome, Edge and Safari have it.");
+      "This browser has no WebGPU. Recent Chrome, Edge and Safari have it; in Firefox, " +
+      "set dom.webgpu.enabled to true in about:config. The page also needs to be served " +
+      "over https or from localhost.");
   }
   const adapter = await gpu.requestAdapter({ powerPreference: "high-performance" });
   if (!adapter) {
     throw new GpuUnavailable("no-adapter",
-      "WebGPU found no graphics adapter. It may be turned off in this browser's settings.");
+      "WebGPU found no graphics adapter. Hardware acceleration may be turned off in this " +
+      "browser's settings, or the graphics driver may not be supported.");
   }
   if (isSoftware(adapter) && !allowSoftware) {
     throw new GpuUnavailable("software-only",
-      "The only WebGPU adapter here runs on the CPU, which is too slow for a survey.");
+      "The only WebGPU adapter here runs on the CPU, which is too slow for a survey. " +
+      "Turn on hardware acceleration in the browser's settings, or try another browser.");
   }
   const device = await adapter.requestDevice({ requiredLimits: {} });
   const lost = device.lost.then((info) => info.message || "the GPU device was lost");
@@ -85,14 +86,16 @@ export function computePipeline(device, code) {
 }
 
 /**
- * The bind group that holds the runtime zero of the float-float library.
+ * The bind group that holds the runtime zero of the float-float library, at
+ * the group index that the exported kernels declare.
  * @param {GPUDevice} device
  * @param {GPUComputePipeline} pipeline
+ * @param {number} group
  */
-export function runtimeGroup(device, pipeline) {
+export function runtimeGroup(device, pipeline, group) {
   const zero = device.createBuffer({ size: 4, usage: GPUBufferUsage.STORAGE });
   return device.createBindGroup({
-    layout: pipeline.getBindGroupLayout(RUNTIME_GROUP),
+    layout: pipeline.getBindGroupLayout(group),
     entries: [{ binding: 0, resource: { buffer: zero } }] });
 }
 
@@ -104,10 +107,10 @@ export function runtimeGroup(device, pipeline) {
  * @param {ArrayBufferView[]} inputs
  * @param {number} outBytes
  * @param {number} workgroups
- * @param {boolean} needsRuntime
+ * @param {number|null} group  the runtime zero's group, or null when the code needs none
  * @returns {Promise<ArrayBuffer>}
  */
-export async function runKernel(device, code, inputs, outBytes, workgroups, needsRuntime) {
+export async function runKernel(device, code, inputs, outBytes, workgroups, group) {
   const pipeline = await computePipeline(device, code);
   const buffers = inputs.map((a) => {
     const b = device.createBuffer({ size: Math.max(4, a.byteLength), usage: GPUBufferUsage.STORAGE,
@@ -120,13 +123,13 @@ export async function runKernel(device, code, inputs, outBytes, workgroups, need
     usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC });
   const staging = device.createBuffer({ size: outBytes,
     usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST });
-  const group = device.createBindGroup({ layout: pipeline.getBindGroupLayout(0),
+  const io = device.createBindGroup({ layout: pipeline.getBindGroupLayout(0),
     entries: [...buffers, output].map((buffer, binding) => ({ binding, resource: { buffer } })) });
   const encoder = device.createCommandEncoder();
   const pass = encoder.beginComputePass();
   pass.setPipeline(pipeline);
-  pass.setBindGroup(0, group);
-  if (needsRuntime) pass.setBindGroup(RUNTIME_GROUP, runtimeGroup(device, pipeline));
+  pass.setBindGroup(0, io);
+  if (group !== null) pass.setBindGroup(group, runtimeGroup(device, pipeline, group));
   pass.dispatchWorkgroups(workgroups);
   pass.end();
   encoder.copyBufferToBuffer(output, 0, staging, 0, outBytes);
@@ -139,16 +142,30 @@ export async function runKernel(device, code, inputs, outBytes, workgroups, need
 }
 
 /**
+ * Refuse a kernel source whose SHA-256 is not the digest it was exported with.
+ * @param {string} text
+ * @param {string} digest
+ * @param {string} what
+ */
+export async function checkDigest(text, digest, what) {
+  const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
+  const hex = Array.from(new Uint8Array(hash), (b) => b.toString(16).padStart(2, "0")).join("");
+  if (hex !== digest) throw new Error(`the source of ${what} does not match its digest`);
+}
+
+/**
  * The arithmetic variant of the float-float library that this device runs
  * exactly, as choose_arithmetic: the device must round to nearest, and the
  * first variant whose product kernel is within its bound is chosen.
  * @param {GPUDevice} device
  * @param {any} probe  the contents of probe.json
- * @returns {Promise<{name: string, needsRuntime: boolean}>}
+ * @returns {Promise<{name: string, needsRuntime: boolean, runtimeGroup: number}>}
  */
 export async function chooseArithmetic(device, probe) {
+  const group = probe.runtime_group;
   const r = probe.rounding;
-  const raw = await runKernel(device, r.source, [Float32Array.from(r.addends)], 16, 1, false);
+  await checkDigest(r.source, r.sha256, "the rounding probe");
+  const raw = await runKernel(device, r.source, [Float32Array.from(r.addends)], 16, 1, null);
   const words = Array.from(new Uint32Array(raw));
   if (words.some((w, k) => w !== r.expected_words[k])) {
     throw new GpuUnavailable("not-round-to-nearest",
@@ -157,12 +174,13 @@ export async function chooseArithmetic(device, probe) {
   /** @type {string[]} */
   const reasons = [];
   for (const v of probe.variants) {
+    await checkDigest(v.product_source, v.sha256, `the self-test of ${v.name}`);
     try {
       const n = v.sites.length;
       const groups = Math.ceil(n / 64);
       const raw = await runKernel(device, v.product_source,
         [Float32Array.from(v.sites.flat()), Uint32Array.from(v.weights), Uint32Array.from([n])],
-        16 * groups, groups, v.needs_runtime);
+        16 * groups, groups, v.needs_runtime ? group : null);
       const f32 = new Float32Array(raw);
       const i32 = new Int32Array(raw);
       let total = 0;
@@ -170,7 +188,9 @@ export async function chooseArithmetic(device, probe) {
       let exponent = 0;
       for (let g = 0; g < groups; g++) exponent += i32[4 * g + 2];
       total += exponent * Math.LN2;
-      if (Math.abs(total - v.want) <= v.bound) return { name: v.name, needsRuntime: v.needs_runtime };
+      if (Math.abs(total - v.want) <= v.bound) {
+        return { name: v.name, needsRuntime: v.needs_runtime, runtimeGroup: group };
+      }
       reasons.push(`${v.name}: off by ${Math.abs(total - v.want).toExponential(3)}`);
     } catch (error) {
       reasons.push(`${v.name}: ${error instanceof Error ? error.message : String(error)}`);

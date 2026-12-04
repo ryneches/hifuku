@@ -3,8 +3,6 @@
 
 import { f32Words, i32Words, orderedToFloat } from "../numeric.js";
 
-const WORKGROUP = 64;
-
 /** The buffers of each pool kernel, in binding order (archive._KERNELS). */
 const KERNELS = {
   claim: ["cand", "slot_map", "pool", "stats", "params"],
@@ -84,6 +82,8 @@ export class Archive {
     this.stateDim = task.pool.state_dim;
     this.nCand = task.pool.n_cand;
     this.constants = constants;
+    /** The workgroup size of every exported kernel. */
+    this.workgroup = constants.workgroup_size;
     this.count = 0;
   }
 
@@ -105,7 +105,7 @@ export class Archive {
       return b;
     });
     return { role: `archive.${name}`, bindings, arithmetic: name === "write_winners",
-             workgroups: this.resident.grid(Math.max(1, Math.ceil(invocations / WORKGROUP))) };
+             workgroups: this.resident.grid(Math.max(1, Math.ceil(invocations / this.workgroup))) };
   }
 
   /**
@@ -120,7 +120,7 @@ export class Archive {
     this.count = count;
     const params = [count, sink];
     return PLACEMENT.map((name) => this.step(/** @type {keyof typeof KERNELS} */ (name),
-      count * (name === "copy_states" ? WORKGROUP : 1), params));
+      count * (name === "copy_states" ? this.workgroup : 1), params));
   }
 
   /**

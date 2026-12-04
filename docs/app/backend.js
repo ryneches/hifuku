@@ -5,6 +5,7 @@
 import { Archive } from "./gpu/archive.js";
 import { Resident, replaySetup } from "./gpu/resident.js";
 import { Walk } from "./gpu/walk.js";
+import { maxOf, minOf } from "./numeric.js";
 import { Pcg64 } from "./rng.js";
 import { stateToNewick } from "./walkstate.js";
 
@@ -61,7 +62,7 @@ export class Backend {
    * which holds the seed placement, replayed on this device.
    * @param {GPUDevice} device
    * @param {import("./gpu/kernels.js").Kernels} kernels
-   * @param {{needsRuntime: boolean}} arithmetic
+   * @param {{needsRuntime: boolean, runtimeGroup: number}} arithmetic
    * @param {any} framework
    * @param {any} task
    */
@@ -167,8 +168,8 @@ export class Backend {
     if (!niches.length) return { r0: 0, c0: 0, rows: 1, cols: 1, values: Float64Array.of(NaN) };
     const rows = niches.map((n) => Math.floor(n / nSide));
     const cols = niches.map((n) => n % nSide);
-    const r0 = Math.min(...rows), c0 = Math.min(...cols);
-    const nRows = Math.max(...rows) - r0 + 1, nCols = Math.max(...cols) - c0 + 1;
+    const r0 = minOf(rows), c0 = minOf(cols);
+    const nRows = maxOf(rows) - r0 + 1, nCols = maxOf(cols) - c0 + 1;
     const values = new Float64Array(nRows * nCols).fill(NaN);
     niches.forEach((_, k) => { values[(rows[k] - r0) * nCols + (cols[k] - c0)] = fits[k]; });
     return { r0, c0, rows: nRows, cols: nCols, values };

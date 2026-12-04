@@ -56,6 +56,7 @@ export function surveyJson(framework, task, result, device) {
     landscape: result.landscape,
     qd: result.qd,
     moves: result.moves,
+    moves_shape: [framework.constants.n_move_types, framework.constants.move_counters.length],
     checkpoint_seconds: result.checkpointSeconds,
     converged: result.converged,
     halt_iter: result.haltIter,

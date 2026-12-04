@@ -37,7 +37,7 @@ async function main() {
 
   /** @type {Awaited<ReturnType<typeof openDevice>>} */
   let opened;
-  /** @type {{name: string, needsRuntime: boolean}} */
+  /** @type {Awaited<ReturnType<typeof chooseArithmetic>>} */
   let arithmetic;
   try {
     opened = await openDevice({ allowSoftware: new URLSearchParams(location.search).has("software") });
@@ -84,6 +84,10 @@ async function main() {
   const session = new Session();
   /** @type {AbortController|null} */
   let control = null;
+  let deviceLost = false;
+  opened.lost.then(() => { deviceLost = true; go.disabled = true; });
+  /** The niche whose trace is shown, so a move within it does not redraw the plot. */
+  let traced = "";
 
   async function loadExample() {
     readout.textContent = "Loading...";
@@ -106,6 +110,7 @@ async function main() {
     session.reset();
     save.disabled = true;
     treeNote.textContent = "Click a niche to see its tree.";
+    traced = "";
     view = new ChartView(canvas, framework, task);
     view.draw();
     trace.show(null);
@@ -134,7 +139,8 @@ async function main() {
         },
       });
       const reason = { halted: "The halt rule stopped the survey.", budget: "The survey used its whole budget.",
-        stopped: "Stopped.", "device-lost": `The GPU was lost: ${result.lostMessage}.`,
+        stopped: "Stopped.",
+        "device-lost": `The GPU was lost (${result.lostMessage}). Reload the page to start again.`,
         "no-keys": "The seed tree did not land on the chart." }[result.stopReason];
       readout.textContent += ` ${reason} ${result.elites.length} elites in ${result.wallSeconds.toFixed(1)} s.`;
       session.finish(result.elites, surveyJson(framework, task, result,
@@ -143,7 +149,7 @@ async function main() {
     } catch (error) {
       readout.textContent = `The survey failed: ${error instanceof Error ? error.message : String(error)}`;
     } finally {
-      go.disabled = false;
+      go.disabled = deviceLost;
       stop.disabled = true;
       example.disabled = gene.disabled = false;
     }
@@ -151,24 +157,35 @@ async function main() {
 
   canvas.addEventListener("mousemove", (event) => {
     if (!view) return;
-    const r = canvas.getBoundingClientRect();
-    const [i, j] = view.nicheAt(event.clientX - r.left, event.clientY - r.top);
-    const t = session.traceOf(`${i},${j}`);
+    const [i, j] = view.nicheAt(event.offsetX, event.offsetY);
+    const key = `${i},${j}`;
+    if (key === traced) return;
+    traced = key;
+    const t = session.traceOf(key);
     view.hover = view.valueAt(i, j) === undefined ? null : [i, j];
     view.draw();
     trace.show(t ? { title: `Niche (${i}, ${j})`, iters: t.iters, logl: t.logl } : null);
   });
   canvas.addEventListener("click", async (event) => {
     if (!view) return;
-    const r = canvas.getBoundingClientRect();
-    const [i, j] = view.nicheAt(event.clientX - r.left, event.clientY - r.top);
-    const newick = session.treeOf(`${i},${j}`) ?? (backend ? await backend.readTree(i, j) : null);
-    if (newick) {
-      treeNote.textContent = `The elite of niche (${i}, ${j}), log-likelihood ${view.valueAt(i, j)?.toFixed(2)}.`;
-      drawTree(treeSvg, newick);
+    const chart = view;
+    const [i, j] = chart.nicheAt(event.offsetX, event.offsetY);
+    try {
+      const newick = session.treeOf(`${i},${j}`)
+        ?? (backend && !deviceLost ? await backend.readTree(i, j) : null);
+      if (newick) {
+        treeNote.textContent = `The elite of niche (${i}, ${j}), log-likelihood ${chart.valueAt(i, j)?.toFixed(2)}.`;
+        drawTree(treeSvg, newick);
+      }
+    } catch (error) {
+      treeNote.textContent = `The tree of niche (${i}, ${j}) could not be read: ` +
+        `${error instanceof Error ? error.message : String(error)}`;
     }
   });
-  example.addEventListener("change", loadExample);
+  const load = () => loadExample().catch((error) => {
+    readout.textContent = `The example could not be loaded: ${error instanceof Error ? error.message : String(error)}`;
+  });
+  example.addEventListener("change", load);
   gene.addEventListener("change", selectGene);
   go.addEventListener("click", illuminate);
   stop.addEventListener("click", () => control?.abort());
@@ -180,7 +197,7 @@ async function main() {
     // Safari reads the file after the click returns, so the link outlives it.
     setTimeout(() => URL.revokeObjectURL(href), 60000);
   });
-  await loadExample();
+  await load();
 }
 
 main();

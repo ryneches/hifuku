@@ -4,8 +4,6 @@
 import { f32Words, i32Words } from "../numeric.js";
 import { parentThreshold, thresholdBits } from "./archive.js";
 
-const WORKGROUP = 64;
-
 /** The buffers of each joining kernel, in binding order (walk._KERNELS). */
 const GLUE = {
   load_parents: ["slots", "pool", "pool_state", "states", "parent_fit", "params"],
@@ -35,6 +33,7 @@ export class Walk {
     this.N = task.n_nodes;
     this.sink = task.walk.sink;
     this.nSide = task.walk.n_side;
+    this.workgroup = archive.workgroup;
   }
 
   /**
@@ -55,7 +54,7 @@ export class Walk {
       return residentName(b);
     });
     return { role: `walk.${name}`, bindings, arithmetic: false,
-             workgroups: this.resident.grid(Math.max(1, Math.ceil(invocations / WORKGROUP))) };
+             workgroups: this.resident.grid(Math.max(1, Math.ceil(invocations / this.workgroup))) };
   }
 
   /**
@@ -67,7 +66,7 @@ export class Walk {
    */
   walkSteps(k, floorOn, floorBits) {
     const { M, N } = this;
-    const perWalker = Math.ceil(M / WORKGROUP);
+    const perWalker = Math.ceil(M / this.workgroup);
     return [
       { role: "stage.moves", workgroups: perWalker, arithmetic: true,
         bindings: ["walk_states", "walk_rng", "walk_moves_out", "walk_moves_scratch"] },

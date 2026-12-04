@@ -1,6 +1,8 @@
 // The WGSL sources of one dataset in one arithmetic variant, by role.
 // Python writes them (scripts/web_export.py); the browser never assembles WGSL.
 
+import { checkDigest } from "./device.js";
+
 /**
  * @typedef {{variant: string, roles: Record<string, Record<string, string>>, sources: Record<string, string>}} KernelFile
  */
@@ -34,11 +36,7 @@ export class Kernels {
     const known = this.checked.get(digest);
     if (known !== undefined) return known;
     const text = this.file.sources[digest];
-    const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
-    const hex = Array.from(new Uint8Array(hash), (b) => b.toString(16).padStart(2, "0")).join("");
-    if (hex !== digest) {
-      throw new Error(`the source of ${role} does not match its digest ${digest.slice(0, 12)}`);
-    }
+    await checkDigest(text, digest, `${role} (${digest.slice(0, 12)})`);
     this.checked.set(digest, text);
     return text;
   }

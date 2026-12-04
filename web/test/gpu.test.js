@@ -53,7 +53,7 @@ describe("resident", () => {
   test("write and read back words", async () => {
     const { device } = await openDevice({ allowSoftware: true });
     const kernels = new Kernels(data("examples/synthetic_2d/kernels-int-split.json"));
-    const r = new Resident(device, kernels, "geneB", { needsRuntime: false });
+    const r = new Resident(device, kernels, "geneB", { needsRuntime: false, runtimeGroup: 1 });
     r.alloc("a", 10);
     r.write("a", 2, new Uint32Array([7, 8, 9]));
     expect(Array.from(await r.read("a", 0, 6))).toEqual([0, 0, 7, 8, 9, 0]);
