@@ -1,0 +1,223 @@
+// The survey bookkeeping of the device engine: the Backend protocol.
+// Mirrors hifuku.device_backend.DeviceBackend with the engine hooks of
+// hifuku.wgsl.backend.WgslBackend.
+
+import { Archive } from "./gpu/archive.js";
+import { Resident, replaySetup } from "./gpu/resident.js";
+import { Walk } from "./gpu/walk.js";
+import { Pcg64 } from "./rng.js";
+import { stateToNewick } from "./walkstate.js";
+
+/**
+ * The indices of values in ascending order, ties by index, as a stable sort.
+ * @param {ArrayLike<number>} values
+ */
+function stableOrder(values) {
+  return Array.from({ length: values.length }, (_, k) => k)
+    .sort((a, b) => values[a] - values[b] || a - b);
+}
+
+/**
+ * The first index at which sorted holds value or more, as np.searchsorted.
+ * @param {Int32Array} sorted
+ * @param {number} value
+ */
+function searchLeft(sorted, value) {
+  let lo = 0;
+  let hi = sorted.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (sorted[mid] < value) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo;
+}
+
+export class Backend {
+  /**
+   * @param {Resident} resident
+   * @param {Archive} archive
+   * @param {Walk} walk
+   * @param {any} framework
+   * @param {any} task
+   */
+  constructor(resident, archive, walk, framework, task) {
+    this.resident = resident;
+    this.archive = archive;
+    this.walk = walk;
+    this.framework = framework;
+    this.task = task;
+    this.rng = new Pcg64(task.host_rng);
+    /** Every niche the driver has been given, sorted, and the slot of each. */
+    this.knownNiche = new Int32Array(0);
+    this.knownSlot = new Int32Array(0);
+    this.lastBest = -Infinity;
+    /** The longest submission of the last batch, in seconds. */
+    this.lastSubmitSeconds = 0;
+  }
+
+  /**
+   * A backend where Python's prepare and seed end: the recorded setup,
+   * which holds the seed placement, replayed on this device.
+   * @param {GPUDevice} device
+   * @param {import("./gpu/kernels.js").Kernels} kernels
+   * @param {{needsRuntime: boolean}} arithmetic
+   * @param {any} framework
+   * @param {any} task
+   */
+  static async open(device, kernels, arithmetic, framework, task) {
+    const resident = new Resident(device, kernels, task.gene, arithmetic);
+    await replaySetup(resident, task.setup);
+    const archive = new Archive(resident, task, framework.constants);
+    return new Backend(resident, archive, new Walk(resident, archive, task), framework, task);
+  }
+
+  /**
+   * Draw the parents of whole passes, and run the passes, one submission
+   * each.  The parents are drawn as niches and turned into pool slots.
+   * @param {Int32Array} keys
+   * @param {number} nVariations
+   * @param {number} loglFloor
+   */
+  async submitBatch(keys, nVariations, loglFloor) {
+    const { M, K } = this.task;
+    const passes = Math.max(1, Math.floor(nVariations / (M * K)));
+    if (keys.length === 0) return;
+    const draws = this.rng.drawMany(keys.length, passes * M);
+    const assigns = Int32Array.from(draws, (d) => keys[d]);
+    const slots = Int32Array.from(assigns, (n) => this.knownSlot[searchLeft(this.knownNiche, n)]);
+    const topBand = Number.isFinite(loglFloor)
+      ? this.framework.constants.parent_tier_top * (this.lastBest - loglFloor) : Infinity;
+    const claimed = await this.archive.occupiedSlots();
+    this.lastSubmitSeconds = 0;
+    for (let p = 0; p < passes; p++) {
+      const s = slots.subarray(p * M, (p + 1) * M);
+      const bad = s.findIndex((x) => x < 0 || x >= claimed);
+      if (bad >= 0) {
+        throw new Error(`walker ${bad} names pool slot ${s[bad]}, and the pool has claimed slots 0 to ${claimed - 1}`);
+      }
+      await this.resident.run(this.walk.passSteps(s, assigns.subarray(p * M, (p + 1) * M),
+        loglFloor, this.lastBest, topBand));
+      this.lastSubmitSeconds = Math.max(this.lastSubmitSeconds, this.resident.lastSubmitSeconds);
+    }
+  }
+
+  /** The survey statistics, as read_stats. */
+  async readStats() {
+    const nKeys = await this.archive.occupiedSlots();
+    const { gain, best, moves } = await this.archive.counters();
+    if (nKeys === 0) {
+      this.lastBest = -Infinity;
+      return { nKeys: 0, gain, best: -Infinity, eliteRange: 0, moves };
+    }
+    this.lastBest = best;
+    const eliteRange = best - await this.archive.minOccupiedFitness();
+    return { nKeys, gain, best, eliteRange: Math.max(eliteRange, 0), moves };
+  }
+
+  /**
+   * The niche keys added at or after since, sorted, as read_keys.  The slot
+   * of each is kept for submitBatch, and never returned.
+   * @param {number} since
+   */
+  async readKeys(since) {
+    const nSlots = await this.archive.occupiedSlots();
+    if (nSlots <= since) return new Int32Array(0);
+    const niche = /** @type {Int32Array} */ (await this.archive.readPool("niche", since, nSlots));
+    const order = stableOrder(niche);
+    const freshNiche = Int32Array.from(order, (k) => niche[k]);
+    const freshSlot = Int32Array.from(order, (k) => since + k);
+    const mergedNiche = Int32Array.from([...this.knownNiche, ...freshNiche]);
+    const mergedSlot = Int32Array.from([...this.knownSlot, ...freshSlot]);
+    const keep = stableOrder(mergedNiche);
+    this.knownNiche = Int32Array.from(keep, (k) => mergedNiche[k]);
+    this.knownSlot = Int32Array.from(keep, (k) => mergedSlot[k]);
+    return freshNiche;
+  }
+
+  /** The occupied slots, their niches and their fitness, as _occupied. */
+  async occupied() {
+    const nSlots = await this.archive.occupiedSlots();
+    const niche = /** @type {Int32Array} */ (await this.archive.readPool("niche", 0, nSlots));
+    const fit = /** @type {Float32Array} */ (await this.archive.readPool("fitness", 0, nSlots));
+    const live = [];
+    for (let k = 0; k < nSlots; k++) if (fit[k] > this.framework.constants.occupied) live.push(k);
+    return { nSlots, slots: live, niches: live.map((k) => niche[k]), fits: live.map((k) => fit[k]) };
+  }
+
+  /**
+   * The elite log-likelihoods over the bounding window of the filled
+   * niches, row-major, NaN where empty, as read_map.
+   */
+  async readMap() {
+    const nSide = this.task.grid.n_side;
+    const { niches, fits } = await this.occupied();
+    if (!niches.length) return { r0: 0, c0: 0, rows: 1, cols: 1, values: Float64Array.of(NaN) };
+    const rows = niches.map((n) => Math.floor(n / nSide));
+    const cols = niches.map((n) => n % nSide);
+    const r0 = Math.min(...rows), c0 = Math.min(...cols);
+    const nRows = Math.max(...rows) - r0 + 1, nCols = Math.max(...cols) - c0 + 1;
+    const values = new Float64Array(nRows * nCols).fill(NaN);
+    niches.forEach((_, k) => { values[(rows[k] - r0) * nCols + (cols[k] - c0)] = fits[k]; });
+    return { r0, c0, rows: nRows, cols: nCols, values };
+  }
+
+  /** The occupied niches (i, j) and their log-likelihoods, sorted by (i, j). */
+  async readElites() {
+    const { n_off: nOff, n_side: nSide } = this.task.grid;
+    const { niches, fits } = await this.occupied();
+    const order = niches.map((_, k) => k).sort((a, b) =>
+      niches[a] - niches[b]);
+    const ij = new Int32Array(2 * order.length);
+    const logl = new Float64Array(order.length);
+    order.forEach((k, r) => {
+      ij[2 * r] = Math.floor(niches[k] / nSide) - nOff;
+      ij[2 * r + 1] = (niches[k] % nSide) - nOff;
+      logl[r] = fits[k];
+    });
+    return { ij, logl };
+  }
+
+  /**
+   * The Newick of the elite in niche (i, j), or null when it is empty.
+   * @param {number} i
+   * @param {number} j
+   */
+  async readTree(i, j) {
+    const { n_off: nOff, n_side: nSide } = this.task.grid;
+    const flat = (i + nOff) * nSide + (j + nOff);
+    const { slots, niches } = await this.occupied();
+    const k = niches.indexOf(flat);
+    if (k < 0) return null;
+    const state = await this.archive.readStates(slots[k], slots[k] + 1);
+    return stateToNewick(state, this.task.canon, this.task.n_nodes, this.task.n_leaves);
+  }
+
+  /** Every elite with its niche, log-likelihood, z and Newick, as finalize. */
+  async finalize() {
+    const { n_off: nOff, n_side: nSide } = this.task.grid;
+    const { nSlots, slots, niches, fits } = await this.occupied();
+    const zs = nSlots ? /** @type {Float64Array} */ (await this.archive.readPool("z", 0, nSlots)) : new Float64Array(0);
+    const states = nSlots ? await this.archive.readStates(0, nSlots) : new Float32Array(0);
+    const d = this.task.pool.state_dim;
+    const elites = slots.map((slot, k) => ({
+      i: Math.floor(niches[k] / nSide) - nOff,
+      j: (niches[k] % nSide) - nOff,
+      logl: fits[k],
+      z: zs[slot],
+      newick: stateToNewick(states.subarray(slot * d, (slot + 1) * d), this.task.canon,
+        this.task.n_nodes, this.task.n_leaves),
+    })).sort((a, b) => a.i - b.i || a.j - b.j);
+    return { elites, dropped: await this.archive.saturated(), capacity: this.archive.capacity };
+  }
+
+  /** The host generator's state. */
+  hostRngState() {
+    return this.rng.state;
+  }
+
+  /** Destroy the device buffers. */
+  release() {
+    this.resident.release();
+  }
+}
