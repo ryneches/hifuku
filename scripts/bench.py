@@ -324,14 +324,16 @@ def _amortized(run_n: Callable, timer: Callable, target: float, repeats: int):
     and the doubling runs are the warm-up.  A submission costs the same
     whatever it holds, so this divides that cost among many dispatches, where
     one dispatch of a small kernel would be mostly submission.  A first run,
-    which compiles the kernel, is not part of the doubling.
+    which compiles the kernel, is not part of the doubling.  Each count is
+    judged by the faster of two runs, so that one run the host slowed, for
+    example by preempting the process, cannot stop the doubling early.
     """
     _w, (first,) = timer(lambda: run_n(1), 1, warmup=0)
     n, warmup = 1, [first]
     while True:
-        _w, (seconds,) = timer(lambda: run_n(n), 1, warmup=0)
-        warmup.append(seconds / n)
-        if seconds >= target or n >= _CALIBRATION_DISPATCHES:
+        _w, pair = timer(lambda: run_n(n), 2, warmup=0)
+        warmup.extend(s / n for s in pair)
+        if min(pair) >= target or n >= _CALIBRATION_DISPATCHES:
             break
         n *= 2
     _w, values = timer(lambda: run_n(n), repeats, warmup=0)

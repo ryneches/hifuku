@@ -140,6 +140,25 @@ def test_a_calibration_time_is_device_work_not_the_submission(bench, tmp_path):
             assert value * p["dispatches"] >= 0.5 * p["target_seconds"], (line["engine"], p)
 
 
+def test_one_slow_reading_does_not_set_the_dispatch_count(bench):
+    """A preempted host can make one reading slow.  The count of dispatches
+    must not stop doubling on it, or the timed repeats fall short of the
+    target and measure the submission again."""
+    per_dispatch, target = 1e-4, 1e-3
+    readings = iter([0.5, 0.5])                   # the compile run, then an outlier
+
+    def timer(call, repeats, warmup=0):
+        out = []
+        for _ in range(warmup + repeats):
+            n = call()
+            out.append(next(readings, None) or n * per_dispatch)
+        return out[:warmup], out[warmup:]
+
+    n, _warm, values = bench._amortized(lambda k: k, timer, target, 3)
+    assert n * per_dispatch >= target
+    assert all(v * n >= 0.5 * target for v in values)
+
+
 def test_both_engines_copy_with_a_kernel_within_one_binding(bench, tmp_path):
     lines = _run(bench, tmp_path, "--workload", "copy_bandwidth")
     copies = [line for line in lines if line["status"] == "ok"]
