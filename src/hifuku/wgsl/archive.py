@@ -280,11 +280,25 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>,
 
     def place(self, sink: int) -> None:
         """Merge the candidates in the buffers into the pool, in one submission."""
+        self.resident.run(self.placement_steps(sink))
+
+    def placement_steps(self, sink: int, count: int | None = None) -> list:
+        """The dispatches that merge the candidates in the buffers into the pool,
+        for a submission of the caller's.
+
+        ``count`` is the number of candidates in the buffers, when a walk on
+        the device wrote them; it then becomes the batch that
+        :meth:`outcomes` and :meth:`tally_step` read.
+        """
+        if count is not None:
+            if count > self.n_cand:
+                raise ValueError(f"a batch of {count} candidates exceeds the buffer "
+                                 f"of {self.n_cand}")
+            self._count = int(count)
         params = (self._count, np.int32(sink).view(np.uint32))
-        self.resident.run([
-            self._step(name, self._count * (WGSL_WORKGROUP_SIZE if name == "copy_states"
-                                             else 1), params)
-            for name in _PLACEMENT])
+        return [self._step(name, self._count * (WGSL_WORKGROUP_SIZE
+                                                if name == "copy_states" else 1), params)
+                for name in _PLACEMENT]
 
     def place_candidates(self, niches, fits, states, zs, sink: int) -> None:
         """Copy a batch into the candidate buffers and place it."""
@@ -307,23 +321,37 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>,
         the last batch; candidate ``i`` belongs to walker ``i // walk_steps``,
         whose parent niche is ``parent_niche[walker]``.
         """
+        if self._count == 0:
+            _same_length(0, move=moves, flag=flags, parent_fitness=parent_fits)
+            return
+        self.write_tally_fields(moves, flags, parent_fits)
+        self.resident.run([self.tally_step(parent_niche, walk_steps, n_side, best,
+                                           top_band)])
+
+    def write_tally_fields(self, moves, flags, parent_fits) -> None:
+        """Copy the move, flag and parent fitness of the last batch's candidates
+        into the candidate buffer.  A walk on the device writes them itself."""
         r, c, n = self.resident, self._cand, self._count
         _same_length(n, move=moves, flag=flags, parent_fitness=parent_fits)
-        if -(-n // walk_steps) > len(parent_niche):
-            raise ValueError(f"{n} candidates of {walk_steps} steps need "
-                             f"{-(-n // walk_steps)} parent niches, and "
-                             f"{len(parent_niche)} were given")
-        if n == 0:
-            return
         r.write("cand", np.asarray(moves, np.int32).view(np.uint32), c["C_MOVE"])
         r.write("cand", np.asarray(flags, np.int32).view(np.uint32), c["C_FLAG"])
         r.write("cand", np.asarray(parent_fits, np.float32).view(np.uint32),
                 c["C_PARENT_FIT"])
+
+    def tally_step(self, parent_niche, walk_steps: int, n_side: int, best: float,
+                   top_band: float) -> Step:
+        """The dispatch that adds the last batch's outcomes to the move tally,
+        for a submission of the caller's."""
+        n = self._count
+        if -(-n // walk_steps) > len(parent_niche):
+            raise ValueError(f"{n} candidates of {walk_steps} steps need "
+                             f"{-(-n // walk_steps)} parent niches, and "
+                             f"{len(parent_niche)} were given")
         t = parent_threshold(best, top_band)
         every = 1 if np.isneginf(t) else 0
         bits = 0 if every else int(np.array(t, np.float32).view(np.uint32))
         params = (n, walk_steps, n_side, every, bits)
-        r.run([self._step("tally_moves", n, params, extra=parent_niche)])
+        return self._step("tally_moves", n, params, extra=parent_niche)
 
     # -- reads --------------------------------------------------------------
 

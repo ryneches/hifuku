@@ -122,6 +122,27 @@ def test_matrices_beyond_one_dispatch_are_all_rebuilt(monkeypatch):
     _assert_within(model, LENGTHS, got, want)
 
 
+def test_a_grid_in_two_dimensions_rebuilds_every_matrix():
+    """A walk rebuilds one matrix per edge of every walker, more than one
+    dispatch dimension holds; the kernel then takes an (x, y) grid of
+    workgroups, of which the last row may run past the matrices."""
+    from hifuku.substitution import jc69
+    from hifuku.wgsl.likelihood import choose_arithmetic
+    from hifuku.wgsl.pmat import _model_buffer, kernel_source, transition_matrices_ff
+    from hifuku.wgsl.resident import Resident, Step
+
+    model = jc69()
+    arithmetic = choose_arithmetic()
+    lengths = np.linspace(0.01, 1.5, 23).astype(np.float32)
+    packed = _model_buffer(model)
+    r = Resident()
+    r.alloc("out", np.float32, (lengths.size * 16,))
+    r.run([Step(kernel_source(model, packed, arithmetic), (5, 5),
+                (packed.words, lengths, "out"), arithmetic=arithmetic)])
+    got = r.read("out", 0, lengths.size * 16).reshape(-1, 4, 4)
+    np.testing.assert_array_equal(got, transition_matrices_ff(model, lengths, arithmetic))
+
+
 #: The sequence type of each model.
 SEQ_TYPES = {"jc69": "DNA", "gtr": "DNA", "lg": "AA", "wag": "AA"}
 
