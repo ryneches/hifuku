@@ -37,8 +37,6 @@ describe only what is current.
   log-likelihood with float32 partials, for the CPU, CUDA and WGSL engines.
   `weighted_product_log_error` bounds the error of the WGSL total. The tests
   compare the three engines within these bounds.
-- `scripts/wgsl_likelihood_bench.py` times the CPU, CUDA and WGSL likelihood
-  engines on the same random trees.
 - `hifuku.wgsl.device.run_kernel` compiles each kernel source once.
   `profiling` records the compile, upload and run time of each call.
 - `hifuku.wgsl.packing` lays many typed arrays in one storage buffer, for the
@@ -47,21 +45,16 @@ describe only what is current.
   generator and uniform draw of the CUDA engine, split keys, and the search of
   a sorted key table. Each gives the same bits as the CUDA engine.
   `hifuku.wgsl.xoroshiro` seeds the walkers as Numba seeds them, without CUDA.
-- `scripts/wgsl_primitives_bench.py` times the primitives against the CUDA
-  engine's device functions.
 - `hifuku.wgsl.pmat.transition_matrices_ff` rebuilds transition matrices on a
   WebGPU device in the expm1 form, in float-float, with a float-float
   `ff_expm1`. Its entries agree with the CUDA engine's float64 rebuild within
   derived bounds. `hifuku.precision` gives these bounds:
   `ff_expm1_error`, `transition_matrix_error` and `form_difference`.
-- `scripts/wgsl_pmat_bench.py` times the rebuild against the CUDA engine's.
 - `hifuku.wgsl.walker.walker_fitness` computes each walker's log-likelihood
   fitness on a WebGPU device from the archive's walker states. It orders each
   tree as the CUDA walk does, rebuilds its matrices and peels it in one
   workgroup per walker. Its fitness agrees with the CUDA engine's within
   `hifuku.precision.walker_fitness_error`.
-- `scripts/wgsl_walker_bench.py` times the walker fitness against the CUDA
-  engine's seed-evaluation kernel.
 - `docs/theory/literature/w3c2026wgsl.md` reviews the floating-point rules of
   the WGSL specification that the WGSL kernels rely on.
 - `hifuku.wgsl.placement.walker_placement` reads each walker against a chart's
@@ -71,15 +64,12 @@ describe only what is current.
 - `"float-float"` is a recorded precision kind. `z_squared_tolerance` accepts
   it, and `hifuku.precision.lambda_tolerance` bounds how far two readings put
   each barycentric coordinate.
-- `scripts/wgsl_placement_bench.py` times the placement against the CUDA
-  engine's seed-evaluation kernel.
 - `hifuku.wgsl.moves.walk_moves` applies the walk's moves to walker states on a
   WebGPU device. Its topology and generator stream are bit-identical to the
   CUDA walk's from the same states, and its slide and scale lengths agree
   within `hifuku.precision.normal_draw_error` and `scale_factor_band`.
 - `hifuku.gpu_walk.walk_gpu` runs the CUDA walk kernel from given trees and
   generator states, and returns every candidate.
-- `scripts/wgsl_moves_bench.py` times the moves against the CUDA walk kernel.
 - `hifuku.device_backend.DeviceBackend` holds the host bookkeeping of a device
   survey. It implements the backend protocol from a small set of engine
   methods, so another device engine can use it.
@@ -94,8 +84,6 @@ describe only what is current.
   for WGSL, which has 32-bit atomics only.
 - `hifuku.precision.gain_is_exact` and `gain_error` state when the fixed-point
   gain counter equals the float64 one, and bound the difference elsewhere.
-- `scripts/wgsl_archive_bench.py` times a placement and a move tally against
-  the CUDA pool.
 - The `dev` extra installs `mpmath`, which the tests of the WGSL kernels use
   as an exact reference.
 - `hifuku.wgsl.walk.WgslWalk` runs a survey pass on a WebGPU device in one
@@ -107,16 +95,18 @@ describe only what is current.
 - The WGSL transition-matrix kernel takes a grid of workgroups in two
   dimensions, so that a walk can rebuild more matrices than one dispatch
   dimension holds.
-- `scripts/wgsl_walk_bench.py` times a WGSL pass against the CUDA walk and
-  reports the longest dispatch.
 - `hifuku.wgsl.backend.WgslBackend` runs a whole survey on a WebGPU device
   through the shared driver. `device="wgsl"` selects it, in `survey_io` and
   in the `--device` option of the CLI.
 - `Capabilities.resumes_from` names the other engines whose snapshots a
   backend continues. A CUDA snapshot continues on the WebGPU engine, and the
   reverse.
-- `scripts/wgsl_survey_compare.py` compares CPU, CUDA and WGSL surveys of one
-  budget.
+- `scripts/bench.py` benchmarks the CPU, CUDA and WGSL engines on any
+  machine, at four levels: device calibration, kernels, engines and whole
+  surveys. It writes one JSON Lines record per measurement, with the machine
+  on every record, and `bench.py load` reads runs from many machines into one
+  table. The engines are compared through the WGSL engine, which runs on both
+  NVIDIA and Apple hardware.
 
 ### Changed
 - `timing.work_timer_for` gives a CUDA event timer only for `"cuda"` and
