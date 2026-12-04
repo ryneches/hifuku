@@ -85,7 +85,9 @@ class HostPool:
                 outcome[i] = 2
                 d = np.float64(fits[i]) - np.float64(old)
                 self.gain += d
-                gain[i] = math.floor(d * SCALE + 0.5)
+                g = math.floor(d * SCALE + 0.5)
+                # Past the int64 range CUDA's conversion is undefined.
+                gain[i] = g if abs(g) < 2**63 else 0
             self.best = max(self.best, float(fits[i]))
         return outcome, gain
 
@@ -364,6 +366,100 @@ def test_far_outside_the_exact_range_each_gain_is_within_one_unit():
     for g, a, b in zip(gain, new, old):
         exact = (Fraction(float(a)) - Fraction(float(b))) * 2**GAIN_FIXED_BITS
         assert abs(g - exact) <= 1
+
+
+def test_an_elite_exactly_at_the_gate_is_an_elite():
+    """A NaN claims a cell, a candidate at exactly -1e29 fills it, and a
+    better one then counts as an improvement, as in the CUDA pool, whose test
+    for an empty slot is ``fitness < -1e29``."""
+    arch, host = _archive(4, 4), HostPool(4)
+    states = np.ones((1, SDIM), np.float32)
+    for fit in (np.nan, np.float32(-1.0e29), -100.0):
+        batch = (np.array([2], np.int32), np.array([fit], np.float32), states,
+                 np.zeros(1))
+        outcome, _ = host.place(*batch)
+        arch.place_candidates(*batch, sink=SINK)
+        np.testing.assert_array_equal(arch.outcomes()[0], outcome)
+    assert list(outcome) == [2]
+
+
+def test_infinite_fitnesses_follow_the_cuda_comparisons():
+    """-inf is gated and claims nothing; +inf fills and holds its niche."""
+    arch, host = _archive(8, 8), HostPool(8)
+    batch = (np.array([1, 2, 2], np.int32),
+             np.array([-np.inf, np.inf, -50.0], np.float32),
+             np.ones((3, SDIM), np.float32), np.zeros(3))
+    outcome, _ = host.place(*batch)
+    arch.place_candidates(*batch, sink=SINK)
+    np.testing.assert_array_equal(arch.outcomes()[0], outcome)
+    assert list(outcome) == [0, 1, 0]
+    assert arch.occupied_slots() == 1
+
+
+def test_a_nan_or_infinite_parent_fitness_in_the_tally():
+    """A NaN parent is never near the summit; -inf is near it only when every
+    parent counts."""
+    arch, host = _archive(8, 4), HostPool(8)
+    niches = np.array([1, 2, 3, 4], np.int32)
+    fits = np.full(4, -50.0, np.float32)
+    batch = (niches, fits, np.ones((4, SDIM), np.float32), np.zeros(4))
+    outcome, gain = host.place(*batch)
+    arch.place_candidates(*batch, sink=SINK)
+    parent_fit = np.array([np.nan, -np.inf, -40.0, np.inf], np.float32)
+    moves, flags = np.zeros(4, np.int32), np.zeros(4, np.int32)
+    parent_niche = np.array([0, 0], np.int32)
+    for band in (5.0, np.inf):
+        t = _threshold(-40.0, band)
+        host.tally(niches, moves, flags, outcome, gain, parent_fit, parent_niche,
+                   2, t)
+        arch.tally_moves(moves, flags, parent_fit, parent_niche, 2, N_SIDE,
+                         -40.0, band)
+    np.testing.assert_array_equal(arch.counters()[2], host.moves)
+    assert arch.counters()[2][0, 8] == 2 + 3
+
+
+def test_a_tally_of_an_empty_batch_adds_nothing():
+    arch = _archive(8, 4)
+    empty = np.empty(0)
+    arch.place_candidates(np.empty(0, np.int32), empty.astype(np.float32),
+                          np.empty((0, SDIM), np.float32), empty, sink=SINK)
+    arch.tally_moves(empty.astype(np.int32), empty.astype(np.int32),
+                     empty.astype(np.float32), np.empty(0, np.int32), 2, N_SIDE,
+                     -1.0, 1.0)
+    assert not arch.counters()[2].any()
+
+
+def test_a_grid_laid_out_in_two_dimensions_places_every_candidate(monkeypatch):
+    """A batch larger than one dispatch dimension holds, simulated by a limit
+    of one workgroup per dimension."""
+    from hifuku.wgsl.resident import Resident
+
+    real = Resident.grid
+    monkeypatch.setattr(Resident, "grid",
+                        lambda self, groups, limit=1: real(self, groups, limit))
+    rng = np.random.default_rng(23)
+    arch, host = _archive(256, 200), HostPool(256)
+    for _ in range(5):
+        batch = _batch(rng, 200)
+        outcome, gain = host.place(*batch)
+        arch.place_candidates(*batch, sink=SINK)
+        np.testing.assert_array_equal(arch.outcomes()[0], outcome)
+    _assert_same_pool(_device_by_niche(arch), host.by_niche())
+
+
+def test_a_restored_gain_counter_continues_from_its_value():
+    """A restored counter is rounded to the unit 2^-20, and the gains of later
+    improvements add to it exactly."""
+    arch = _archive(8, 4)
+    niches = np.array([1], np.int32)
+    states = np.ones((1, SDIM), np.float32)
+    arch.place_candidates(niches, np.array([-60.0], np.float32), states,
+                          np.zeros(1), sink=SINK)
+    arch.set_counters(0.1)
+    arch.place_candidates(niches, np.array([-50.0], np.float32), states,
+                          np.zeros(1), sink=SINK)
+    restored = round(0.1 * 2**GAIN_FIXED_BITS) / 2**GAIN_FIXED_BITS
+    assert arch.counters()[0] == restored + 10.0
 
 
 def test_the_counters_can_be_restored():

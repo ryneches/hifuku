@@ -6,9 +6,10 @@ its counters on the device, and gives the operations of
 read the slot count, the dropped cells, the smallest elite and the counters.
 From the same candidates it gives the same pool, outcomes, tally, best and
 smallest fitness as the CUDA pool.  Its gain counter is the exact sum of the
-fixed-point gains, which equals the CUDA float64 counter where
-:func:`hifuku.precision.gain_is_exact` holds and is within
-:func:`hifuku.precision.gain_error` of it elsewhere.
+fixed-point gains.  It equals the CUDA float64 counter when both start at
+zero, :func:`hifuku.precision.gain_is_exact` holds for every improvement and
+the sum of the absolute gains stays below ``2^33``.  Elsewhere it is within
+:func:`hifuku.precision.gain_error` of it.
 
 WGSL has 32-bit atomics only and a browser allows 8 storage buffers to a
 kernel, so the scalars of a candidate and of a slot are packed into one buffer
@@ -26,13 +27,12 @@ from importlib.resources import files
 
 import numpy as np
 
-from hifuku.constants import GAIN_FIXED_BITS, MOVE_COUNTERS
+from hifuku.constants import GAIN_FIXED_BITS, MOVE_COUNTERS, WGSL_WORKGROUP_SIZE
 from hifuku.walk_state import EMPTY_FITNESS
 from hifuku.wgsl.arithmetic import Arithmetic, wgsl_source
 from hifuku.wgsl.library import atomic_i64_source, library, wgsl_f32
 from hifuku.wgsl.resident import Resident, Step
 
-_WORKGROUP = 64
 #: The move types of the walk: prune-regraft, interchange, slide and scale.
 N_MOVE_TYPES = 4
 _EMPTY_CELL = -1
@@ -57,9 +57,11 @@ _KERNELS = {
     "best_fitness": (("cand", "read"), ("winners", "atomic"), ("params", "read")),
     "best_index": (("cand", "read"), ("pool", "read"), ("winners", "atomic"),
                    ("params", "read")),
-    "write_winners": (("cand", "read_write"), ("cand_state", "read"),
-                      ("pool", "read_write"), ("pool_state", "read_write"),
+    "write_winners": (("cand", "read_write"), ("pool", "read_write"),
                       ("winners", "atomic"), ("stats", "atomic"), ("params", "read")),
+    "copy_states": (("cand", "read"), ("cand_state", "read"),
+                    ("pool_state", "read_write"), ("winners", "atomic"),
+                    ("params", "read")),
     "tally_moves": (("cand", "read"), ("stats", "atomic"), ("parent_niche", "read"),
                     ("params", "read")),
     "smallest_elite": (("pool", "read"), ("stats", "atomic"), ("params", "read")),
@@ -67,7 +69,7 @@ _KERNELS = {
 _ELEMENT = {"cand": "u32", "pool": "u32", "cand_state": "f32", "pool_state": "f32",
             "params": "u32", "parent_niche": "i32"}
 _PLACEMENT = ("claim", "resolve", "seed_winners", "best_fitness", "best_index",
-              "write_winners")
+              "write_winners", "copy_states")
 
 
 @lru_cache(maxsize=None)
@@ -101,7 +103,10 @@ def parent_threshold(best: float, top_band: float) -> np.float32:
     The CUDA tally makes the test in float64.  For a float32 parent fitness
     it holds exactly when the parent is at or above the smallest float32 at
     or above ``best - top_band``, which this returns.  With no finite band,
-    every parent passes, and this returns ``-inf``.
+    every parent passes, and this returns ``-inf``.  A threshold of zero is
+    returned as ``-0``, so that the device, which compares ordered words in
+    which ``-0`` lies below ``+0``, passes a parent of either zero, as the
+    float comparison does.
     """
     if not math.isfinite(top_band):
         return np.float32(-np.inf)
@@ -109,6 +114,8 @@ def parent_threshold(best: float, top_band: float) -> np.float32:
     t = np.float32(exact)
     if float(t) < exact:
         t = np.nextafter(t, np.float32(np.inf))
+    if t == 0:
+        t = np.float32(-0.0)
     return t
 
 
@@ -196,7 +203,7 @@ class WgslArchive:
     def _source(self, name: str) -> str:
         consts = {**self._cand, **self._pool,
                   "W_FIT": 0, "W_INDEX": self.capacity, "CAP": self.capacity,
-                  "SDIM": self.state_dim, "WORKGROUP": _WORKGROUP,
+                  "SDIM": self.state_dim, "WORKGROUP": WGSL_WORKGROUP_SIZE,
                   "S_SLOTS": _S_SLOTS, "S_DROPPED": _S_DROPPED, "S_BEST": _S_BEST,
                   "S_MIN": _S_MIN, "GAIN_PAIR": _GAIN_PAIR,
                   "MOVES_PAIR": _MOVES_PAIR, "N_COUNTERS": len(MOVE_COUNTERS)}
@@ -217,9 +224,10 @@ class WgslArchive:
             parts.append(_sections()["common"])
         else:
             parts.append(_sections()["common"].split("fn cand_fit")[0])
+        parts.append(_sections()["gate"])
         parts.append(_sections()[name])
         parts.append(f"""
-@compute @workgroup_size({_WORKGROUP})
+@compute @workgroup_size({WGSL_WORKGROUP_SIZE})
 fn main(@builtin(global_invocation_id) id: vec3<u32>,
         @builtin(num_workgroups) groups: vec3<u32>) {{
     {prelude}{name}(invocation(id, groups));
@@ -227,8 +235,8 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>,
 """)
         return "\n".join(parts)
 
-    def _step(self, name: str, count: int, params, extra=()):
-        groups = self.resident._grid(max(1, -(-count // _WORKGROUP)))
+    def _step(self, name: str, invocations: int, params, extra=()):
+        groups = self.resident.grid(max(1, -(-invocations // WGSL_WORKGROUP_SIZE)))
         names = [b for b, _ in _KERNELS[name]]
         bindings = []
         for b in names:
@@ -273,8 +281,10 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>,
     def place(self, sink: int) -> None:
         """Merge the candidates in the buffers into the pool, in one submission."""
         params = (self._count, np.int32(sink).view(np.uint32))
-        self.resident.run([self._step(name, self._count, params)
-                           for name in _PLACEMENT])
+        self.resident.run([
+            self._step(name, self._count * (WGSL_WORKGROUP_SIZE if name == "copy_states"
+                                             else 1), params)
+            for name in _PLACEMENT])
 
     def place_candidates(self, niches, fits, states, zs, sink: int) -> None:
         """Copy a batch into the candidate buffers and place it."""
@@ -303,6 +313,8 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>,
             raise ValueError(f"{n} candidates of {walk_steps} steps need "
                              f"{-(-n // walk_steps)} parent niches, and "
                              f"{len(parent_niche)} were given")
+        if n == 0:
+            return
         r.write("cand", np.asarray(moves, np.int32).view(np.uint32), c["C_MOVE"])
         r.write("cand", np.asarray(flags, np.int32).view(np.uint32), c["C_FLAG"])
         r.write("cand", np.asarray(parent_fits, np.float32).view(np.uint32),
@@ -369,7 +381,15 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>,
         return gain, best, moves
 
     def set_counters(self, gain: float, moves=None) -> None:
-        """Set the gain counter, and the move tally unless ``moves`` is None."""
+        """Set the gain counter, and the move tally unless ``moves`` is None.
+
+        The counter holds whole units of ``2^-GAIN_FIXED_BITS``, so ``gain``
+        is rounded to the nearest unit.  A gain saved by this pool is already
+        whole, and restores exactly.  A float64 gain saved by the CUDA pool
+        may not be, and then the two counters no longer start from the same
+        value, which the equality of :func:`hifuku.precision.gain_is_exact`
+        assumes.
+        """
         fixed = np.array([round(gain * 2.0 ** GAIN_FIXED_BITS)], np.int64)
         self.resident.write("stats", fixed.view(np.uint32), 2 * _GAIN_PAIR)
         if moves is not None:

@@ -309,10 +309,15 @@ WGSL has 32-bit atomics only. A 64-bit counter is a pair of words, and
 `atomic_i64_source` writes the add for one buffer of them. The winner of a slot
 comes from two atomic maxima, one of the ordered fitness and one of the index,
 where the CUDA pool uses one 64-bit maximum. The gain counter is the exact sum
-of the fixed-point gains. It equals the CUDA float64 counter where
-`gain_is_exact` holds, which every survey so far meets, and it is within
-`gain_error` of it elsewhere. The derivation is in
+of the fixed-point gains. It equals the CUDA float64 counter under three
+conditions: both counters start at zero, `gain_is_exact` holds for every
+improvement, and the sum of the absolute gains stays below 2^33. Elsewhere it
+is within `gain_error` of it. The derivation is in
 `docs/theory/algebra/higham2002accuracy-fixed-point-gain.py`.
+
+The kernels compare fitnesses through their ordered words, not as floats,
+because WGSL lets an implementation assume that a float comparison sees no
+NaN and no infinity, and a fitness can be `-inf`.
 
 ::: hifuku.wgsl.archive.WgslArchive
 

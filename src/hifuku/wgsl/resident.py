@@ -30,21 +30,20 @@ from hifuku.wgsl.device import (
     record,
     runtime_group,
 )
-from hifuku.constants import WGSL_RUNTIME_GROUP
+from hifuku.constants import WGSL_RUNTIME_GROUP, WGSL_WORKGROUP_SIZE
 
 # Fills a buffer with one 32-bit word, so that a buffer is filled without a
 # host array of its size.
-_FILL = """
+_FILL = f"""
 @group(0) @binding(0) var<storage, read_write> words: array<u32>;
 @group(0) @binding(1) var<storage, read> value: array<u32>;
-@compute @workgroup_size(64)
+@compute @workgroup_size({WGSL_WORKGROUP_SIZE})
 fn main(@builtin(global_invocation_id) id: vec3<u32>,
-        @builtin(num_workgroups) groups: vec3<u32>) {
-    let i = id.x + id.y * groups.x * 64u;
-    if (i < arrayLength(&words)) { words[i] = value[0]; }
-}
+        @builtin(num_workgroups) groups: vec3<u32>) {{
+    let i = id.x + id.y * groups.x * {WGSL_WORKGROUP_SIZE}u;
+    if (i < arrayLength(&words)) {{ words[i] = value[0]; }}
+}}
 """
-_FILL_GROUP = 64
 
 
 @dataclass(frozen=True)
@@ -114,15 +113,21 @@ class Resident:
             return
         value = np.array([fill], dtype=dtype)
         if dtype.itemsize == 4:
-            groups = -(-size // _FILL_GROUP)
-            self.run([Step(_FILL, self._grid(groups),
+            groups = -(-size // WGSL_WORKGROUP_SIZE)
+            self.run([Step(_FILL, self.grid(groups),
                            (name, value.view(np.uint32)), name="fill")])
         else:
             self.write(name, np.full(size, fill, dtype=dtype))
 
-    def _grid(self, groups: int):
-        """A workgroup count as ``(x, y)`` within the per-dimension limit."""
-        limit = int(self.device.limits["max-compute-workgroups-per-dimension"])
+    def grid(self, groups: int, limit: int | None = None):
+        """A workgroup count as ``(x, y)`` within the per-dimension limit.
+
+        A kernel that takes ``(x, y)`` numbers its invocations
+        ``id.x + id.y * x * WGSL_WORKGROUP_SIZE``.  ``limit`` defaults to the
+        device's limit.
+        """
+        if limit is None:
+            limit = int(self.device.limits["max-compute-workgroups-per-dimension"])
         if groups <= limit:
             return groups
         return (limit, -(-groups // limit))

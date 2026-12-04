@@ -16,9 +16,10 @@ Usage
 
 Reading the result
 ------------------
-``place_ms`` runs from the submission of the six placement dispatches to the
-end of the device work; the upload of the batch is timed apart as
-``upload_ms``.  ``tally_ms`` is the tally submission.  Each is the shortest
+``place_ms`` runs from the submission of the seven placement dispatches to
+the end of the device work.  ``upload_ms`` is the upload of the batch, to the
+end of its copy to the device; WebGPU applies a buffer write at the next
+submission, so the script submits an empty one to finish the copy.  ``tally_ms`` is the tally submission.  Each is the shortest
 of ``--repeats`` calls after one warm-up.  A time taken on one adapter does
 not compare with one taken on another.
 """
@@ -54,6 +55,11 @@ def wgsl_time(n, state_dim, repeats, seed):
         niches, fits, states, zs, moves, flags = _batch(rng, n, state_dim)
         start = time.perf_counter()
         arch.write_candidates(niches, fits, states, zs)
+        # A buffer write is applied at the next submission, so an empty one
+        # completes the upload here rather than inside the placement.
+        queue = arch.resident.device.queue
+        queue.submit([])
+        queue.on_submitted_work_done_sync()
         uploaded = time.perf_counter() - start
         with profiling() as records:
             arch.place(_CELLS)

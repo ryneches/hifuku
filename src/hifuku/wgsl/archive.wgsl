@@ -30,19 +30,36 @@ fn cand_slot(i: u32) -> i32 {
     return bitcast<i32>(cand[C_SLOT + i]);
 }
 
+// @section gate
+// The comparisons of the CUDA pool, made on the ordered words.  WGSL lets an
+// implementation assume that a float comparison sees no NaN and no infinity,
+// and a fitness can be -inf.  The ordered map preserves the order of every
+// value but a NaN, which these tests exclude first; the gate is not zero, so
+// the order of -0 and +0 does not arise.
+fn is_nan(f: f32) -> bool {
+    return (bitcast<u32>(f) & 0x7FFFFFFFu) > 0x7F800000u;
+}
+
+// CUDA: f <= -1e29, false for a NaN.
+fn at_or_below_gate(f: f32) -> bool {
+    return !is_nan(f) && ordered_u32(f) <= ordered_u32(GATE);
+}
+
+// CUDA: f < -1e29, the test for an empty slot.  A slot never holds a NaN.
+fn below_gate(f: f32) -> bool {
+    return ordered_u32(f) < ordered_u32(GATE);
+}
+
 // @section claim
 // Give each cell that the batch reaches for the first time one pool slot.
 // The cell goes from EMPTY_CELL to NO_ROOM by compare-and-exchange, and only
 // the invocation that makes the exchange draws a slot, so one cell costs one
 // slot however many candidates reach it.  A candidate the gate rejected holds
 // EMPTY_FITNESS and claims nothing; a NaN is not rejected, as in the CUDA
-// pool.  The NaN test reads the bits, because WGSL lets an implementation
-// assume that a float comparison sees no NaN.
+// pool.
 fn claim(i: u32) {
     if (i >= params[0]) { return; }
-    let bits = cand[C_FIT + i];
-    let is_nan = (bits & 0x7FFFFFFFu) > 0x7F800000u;
-    if (!is_nan && bitcast<f32>(bits) <= GATE) { return; }
+    if (at_or_below_gate(cand_fit(i))) { return; }
     let n = bitcast<i32>(cand[C_NICHE + i]);
     if (n == bitcast<i32>(params[1])) { return; }
     if (atomicLoad(&slot_map[u32(n)]) != EMPTY_CELL) { return; }
@@ -134,9 +151,10 @@ fn fixed_gain(a: f32, b: f32) -> vec2<u32> {
     return u64_add(i64_from_integer_f32(whole), i64_from_integer_f32(rest));
 }
 
-// The winner of each slot writes its fitness, residual and state.  Every
-// candidate writes its outcome: 0 placed nothing, 1 filled an empty slot,
-// 2 improved an elite, with the gain of an improvement.
+// The winner of each slot writes its fitness and residual; copy_states
+// writes its state.  Every candidate writes its outcome: 0 placed nothing,
+// 1 filled an empty slot, 2 improved an elite, with the gain of an
+// improvement.
 fn write_winners(i: u32) {
     if (i >= params[0]) { return; }
     cand[C_OUTCOME + i] = 0u;
@@ -151,10 +169,7 @@ fn write_winners(i: u32) {
     pool[P_FIT + slot] = bitcast<u32>(cf);
     pool[P_Z + 2u * slot] = cand[C_Z + 2u * i];
     pool[P_Z + 2u * slot + 1u] = cand[C_Z + 2u * i + 1u];
-    for (var c = 0u; c < SDIM; c = c + 1u) {
-        pool_state[slot * SDIM + c] = cand_state[i * SDIM + c];
-    }
-    if (old > GATE) {
+    if (!below_gate(old)) {
         let g = fixed_gain(cf, old);
         stats_add_i64(GAIN_PAIR, g);
         cand[C_OUTCOME + i] = 2u;
@@ -164,6 +179,21 @@ fn write_winners(i: u32) {
         cand[C_OUTCOME + i] = 1u;
     }
     atomicMax(&stats[S_BEST], ordered_u32(cf));
+}
+
+// @section copy_states
+// One workgroup per candidate: the workgroup of a slot's winner copies its
+// state into the slot, each invocation striding over the words.  A losing
+// candidate's workgroup stops after one test.
+fn copy_states(i: u32) {
+    let c = i / WORKGROUP;
+    if (c >= params[0]) { return; }
+    let s = cand_slot(c);
+    if (s < 0) { return; }
+    if (atomicLoad(&winners[W_INDEX + u32(s)]) != c + 1u) { return; }
+    for (var word = i % WORKGROUP; word < SDIM; word = word + WORKGROUP) {
+        pool_state[u32(s) * SDIM + word] = cand_state[c * SDIM + word];
+    }
 }
 
 // @section tally_moves
@@ -211,9 +241,13 @@ fn tally_moves(i: u32) {
         count(k, 12u, i64_product(dj, dj));
         count(k, 13u, i64_product(di, dj));
     }
-    let bits = cand[C_PARENT_FIT + i];
-    let is_nan = (bits & 0x7FFFFFFFu) > 0x7F800000u;
-    if (!is_nan && (params[3] == 1u || bitcast<f32>(bits) >= bitcast<f32>(params[4]))) {
+    // CUDA: parent >= best - band in float64, false for a NaN.  The host
+    // gives the float32 threshold, never +0, so the ordered words compare as
+    // the floats do.
+    let parent = bitcast<f32>(cand[C_PARENT_FIT + i]);
+    let near = params[3] == 1u
+        || ordered_u32(parent) >= ordered_u32(bitcast<f32>(params[4]));
+    if (!is_nan(parent) && near) {
         count(k, 8u, one);
     }
 }
@@ -224,5 +258,5 @@ fn tally_moves(i: u32) {
 fn smallest_elite(i: u32) {
     if (i >= params[0]) { return; }
     let f = bitcast<f32>(pool[P_FIT + i]);
-    if (f > GATE) { atomicMin(&stats[S_MIN], ordered_u32(f)); }
+    if (ordered_u32(f) > ordered_u32(GATE)) { atomicMin(&stats[S_MIN], ordered_u32(f)); }
 }
