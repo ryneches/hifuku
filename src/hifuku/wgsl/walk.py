@@ -31,12 +31,15 @@ from hifuku.walk_state import EMPTY_FITNESS
 from hifuku.wgsl.archive import WgslArchive, parent_threshold
 from hifuku.wgsl.arithmetic import Arithmetic
 from hifuku.wgsl.library import library
+from hifuku.wgsl.placement import OUT_NICHE as _PLACE_NICHE
+from hifuku.wgsl.placement import OUT_Z as _PLACE_Z
 from hifuku.wgsl.resident import Step
+from hifuku.wgsl.walker import _OUT as _PEEL_RECORD
 
 #: The words of the peel's output per walker, and where its fields lie.
-_PEEL_STRIDE, _PEEL_FLAG, _PEEL_FITNESS = 8, 3, 4
-#: Where the placement writes the residual (two words) and the flat niche.
-_PLACE_Z, _PLACE_NICHE = 28, 30
+_PEEL_STRIDE = _PEEL_RECORD.itemsize // 4
+_PEEL_FLAG = _PEEL_RECORD.fields["flag"][1] // 4
+_PEEL_FITNESS = _PEEL_RECORD.fields["fitness"][1] // 4
 
 # The buffers of each joining kernel: WGSL name, element type and access, in
 # binding order.  "host" marks an array the host binds for one submission.
@@ -98,10 +101,18 @@ class WgslWalk:
         from hifuku.wgsl import moves, placement, pmat, walker
         from hifuku.wgsl.device import storage_limit, workgroup_limit
 
+        self.M, self.K = int(n_walkers), int(walk_steps)
+        if self.M < 1 or self.K < 1:
+            raise ValueError(f"a walk needs at least one walker and one step; it was "
+                             f"given {self.M} walkers and {self.K} steps")
+        # The walker buffers live beside the pool's under fixed names, so a
+        # second walk would replace the first one's.
+        if getattr(archive, "walk", None) is not None:
+            raise ValueError("this pool already has a walk; a pool holds the "
+                             "buffers of one walk")
         self.archive = archive
         self.resident = r = archive.resident
         self.arithmetic = arithmetic = arithmetic or archive.arithmetic
-        self.M, self.K = int(n_walkers), int(walk_steps)
         L = self.n_leaves = walk_tree.n_leaves
         N = self.n_nodes = walk_tree.n_nodes
         S = model.n_states
@@ -176,6 +187,7 @@ class WgslWalk:
         header = "".join(f"const {k}: u32 = {v}u;\n" for k, v in consts.items())
         header += f"const SINK: i32 = {self.sink}i;\n"
         self._glue = {name: self._glue_source(name, header) for name in _KERNELS}
+        archive.walk = self
 
     @staticmethod
     def _glue_source(name: str, header: str) -> str:

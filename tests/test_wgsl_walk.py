@@ -288,6 +288,187 @@ def test_a_parent_slot_outside_the_claimed_slots_is_refused(three_gene_anchors):
             walk.run_pass(wrong, niches)
 
 
+def _new_walk(s, arch, walk_tree, M, K):
+    from hifuku.constants import ARCHIVE_CELL, ARCHIVE_GPU_EXTENT
+    from hifuku.substitution import jc69
+    from hifuku.wgsl.walk import WgslWalk
+    return WgslWalk(arch, walk_tree, (s["r1"], s["r2"], s["r3"]), s["triangle"],
+                    s["alns"]["A"], jc69(), ArchiveParams(**EVERY), M, K,
+                    ARCHIVE_CELL, 0.0, ARCHIVE_GPU_EXTENT)
+
+
+def test_a_second_walk_on_one_pool_is_refused(three_gene_anchors):
+    """Both would own the same device buffers, and the second would replace
+    the first's."""
+    s = three_gene_anchors
+    trees = _walkers(s, 4, seed=29)
+    walk, _slots, _start, _ = _walk(s, trees, 2, EVERY)
+    walk_tree, _ = _walk_tree(s, trees)
+    with pytest.raises(ValueError, match="already"):
+        _new_walk(s, walk.archive, walk_tree, 4, 2)
+
+
+@pytest.mark.parametrize("M, K", [(0, 2), (4, 0)])
+def test_a_walk_without_walkers_or_steps_is_refused(three_gene_anchors, M, K):
+    from hifuku.wgsl.archive import WgslArchive
+    s = three_gene_anchors
+    trees = _walkers(s, 4, seed=31)
+    walk_tree, parents = _parents(s, trees)
+    arch = WgslArchive(n_niche=16, capacity=8, state_dim=parents.shape[1], n_cand=8)
+    with pytest.raises(ValueError, match="at least one"):
+        _new_walk(s, arch, walk_tree, M, K)
+
+
+def test_walkers_up_to_the_dispatch_limit_and_no_more(three_gene_anchors, monkeypatch):
+    import hifuku.wgsl.device as device
+    from hifuku.wgsl.archive import WgslArchive
+    s = three_gene_anchors
+    trees = _walkers(s, 4, seed=37)
+    walk_tree, parents = _parents(s, trees)
+    monkeypatch.setattr(device, "workgroup_limit", lambda: 3)
+    arch = WgslArchive(n_niche=16, capacity=8, state_dim=parents.shape[1], n_cand=8)
+    _new_walk(s, arch, walk_tree, 3, 2)
+    arch = WgslArchive(n_niche=16, capacity=8, state_dim=parents.shape[1], n_cand=8)
+    with pytest.raises(ValueError, match="dispatch dimension"):
+        _new_walk(s, arch, walk_tree, 4, 2)
+
+
+def test_each_flag_and_the_fitness_a_candidate_is_written_with(three_gene_anchors):
+    """The candidate write against crafted stage outputs: off the chart, a peel
+    past its exponent limit, NaN, -inf below a floor, a fitness exactly at the
+    floor, one below it, and a valid one."""
+    from hifuku.wgsl.archive import parent_threshold
+    from hifuku.wgsl.placement import _OUT_STRIDE
+    from hifuku.wgsl.walk import _PEEL_FITNESS, _PEEL_FLAG, _PEEL_STRIDE, _PLACE_NICHE
+    s = three_gene_anchors
+    trees = _walkers(s, 7, seed=41)
+    walk, _slots, _start, _ = _walk(s, trees, 1, EVERY)
+    floor = -1000.0
+    at = parent_threshold(floor, 0.0)
+    cases = [  # (fitness, overflow, off chart, flag, written fitness)
+        (-50.0, 0, True, 1, EMPTY_FITNESS),
+        (-50.0, 1, False, 3, EMPTY_FITNESS),
+        (np.nan, 0, False, 3, np.nan),
+        (-np.inf, 0, False, 3, EMPTY_FITNESS),
+        (float(at), 0, False, 0, float(at)),
+        (float(np.nextafter(at, np.float32(-np.inf))), 0, False, 2, EMPTY_FITNESS),
+        (-50.0, 0, False, 0, -50.0),
+    ]
+    peel = np.zeros((7, _PEEL_STRIDE), np.uint32)
+    place = np.zeros((7, _OUT_STRIDE), np.uint32)
+    for m, (fit, overflow, off, _flag, _kept) in enumerate(cases):
+        peel[m, _PEEL_FITNESS] = np.array(fit, np.float32).view(np.uint32)
+        peel[m, _PEEL_FLAG] = overflow
+        place[m, _PLACE_NICHE] = walk.sink if off else 5
+    walk.resident.write("walk_peel_out", peel.ravel())
+    walk.resident.write("walk_place_out", place.ravel())
+    floor_bits = int(np.array(at).view(np.uint32))
+    walk.resident.run([walk._glue_step("write_scalars", 7, (7, 1, 0, 1, floor_bits))])
+    walk.archive.placement_steps(walk.sink, 7)       # makes the batch 7 for reading
+    got = walk.candidates()
+    np.testing.assert_array_equal(got["flag"][:, 0], [c[3] for c in cases])
+    np.testing.assert_array_equal(got["fitness"][:, 0],
+                                  np.array([c[4] for c in cases], np.float32))
+
+
+def test_every_candidate_has_the_fitness_of_its_tree(three_gene_anchors):
+    """After slides and scales too: each candidate's fitness is the fitness
+    kernel's reading of the candidate's own tree."""
+    from hifuku.pruning import _leaf_rows
+    from hifuku.substitution import jc69
+    from hifuku.wgsl.walker import walker_fitness
+    s = three_gene_anchors
+    trees = _walkers(s, 16, seed=43)
+    K = 6
+    walk, slots, _start, _ = _walk(s, trees, K, EVERY)
+    walk.run_pass(slots, np.arange(16, dtype=np.int32))
+    got = walk.candidates()
+    assert (got["move"] >= 2).any()
+    walk_tree, _ = _walk_tree(s, trees)
+    rows = _leaf_rows(walk_tree, s["alns"]["A"], jc69())
+    states = got["state"].reshape(-1, got["state"].shape[-1])
+    want = walker_fitness(states, rows, s["alns"]["A"], jc69()).fitness.reshape(16, K)
+    np.testing.assert_array_equal(got["fitness"], want)
+
+
+def test_a_protein_walk_has_the_fitness_of_its_trees(tmp_path):
+    from hifuku.alignment import load_alignment
+    from hifuku.anchor_triangle import AnchorTriangle
+    from hifuku.archive import _set_global_leaf_indices
+    from hifuku.pruning import _leaf_rows
+    from hifuku.substitution import lg
+    from hifuku.synthetic_trees import random_newick
+    from hifuku.taxa import TaxonTable
+    from hifuku.walk_state import canon_leaf_names, device_grid, flatten_host, relabel_to
+    from hifuku.wgsl.archive import WgslArchive
+    from hifuku.wgsl.walk import WgslWalk
+    from hifuku.wgsl.walker import walker_fitness
+    from hifuku.wgsl.xoroshiro import initial_states
+
+    rng = np.random.default_rng(3)
+    taxa, M, K = 12, 8, 3
+    fasta = tmp_path / "protein.fasta"
+    fasta.write_text("".join(f">t{i}\n{''.join(rng.choice(list('ACDEFGHIKLMNPQRSTVWY'), 40))}\n"
+                             for i in range(taxa)))
+    table = TaxonTable()
+    trees = [read_tree(random_newick(taxa, 5 + k), table, from_string=True)
+             for k in range(M + 3)]
+    aln, model = load_alignment(str(fasta), table), lg()
+    for t in trees:
+        _set_global_leaf_indices(t, table)
+    canon = canon_leaf_names(trees[0], table)
+    walk_tree = relabel_to(trees[0], canon, table)
+    rows = []
+    for t in trees[:M]:
+        c = relabel_to(t, canon, table)
+        rows.append(canonical_flat(flatten_host(c.parent, c.left_child, c.right_child,
+                                                np.nan_to_num(c.edge_len), c.n_nodes),
+                                   c.n_nodes, c.n_leaves))
+    parents = np.stack(rows)
+    _n_off, _n_side, _lo, sink = device_grid(0.02, 0.0, 4.0)
+    arch = WgslArchive(n_niche=sink + 1, capacity=M * (K + 1), state_dim=parents.shape[1],
+                       n_cand=M * K)
+    arch.place_candidates(np.arange(M, dtype=np.int32), np.full(M, -1.0e5, np.float32),
+                          parents, np.zeros(M), sink=sink)
+    by_niche = dict(zip(arch.read("niche", 0, M).tolist(), range(M)))
+    slots = np.array([by_niche[m] for m in range(M)], np.int32)
+    walk = WgslWalk(arch, walk_tree, trees[M:M + 3], AnchorTriangle.from_anchors(*trees[M:]),
+                    aln, model, ArchiveParams(**EVERY), M, K, 0.02, 0.0, 4.0)
+    walk.set_rng(initial_states(M, 4))
+    walk.run_pass(slots, np.arange(M, dtype=np.int32))
+    got = walk.candidates()
+    states = got["state"].reshape(-1, parents.shape[1])
+    want = walker_fitness(states, _leaf_rows(walk_tree, aln, model), aln, model)
+    np.testing.assert_array_equal(got["fitness"].ravel(), want.fitness)
+
+
+@needs_cuda
+def test_a_pass_from_the_elites_of_the_last_pass(three_gene_anchors):
+    """The second pass walks from the trees the first one placed."""
+    from hifuku.walk_state import tree_from_state
+    s = three_gene_anchors
+    trees = _walkers(s, 16, seed=47)
+    K = 3
+    walk, slots, start, _ = _walk(s, trees, K, TOPOLOGY)
+    walk.run_pass(slots, np.arange(16, dtype=np.int32))
+    arch = walk.archive
+    n = arch.occupied_slots()
+    fresh = np.arange(16, n, dtype=np.int32)
+    fresh = fresh[arch.read("fitness", 16, n) > np.float32(-1.0e29)][:16]
+    assert fresh.size == 16
+    # Read before the pass, which can improve the very slots it walks from.
+    walk_tree, _ = _walk_tree(s, trees)
+    names = list(walk_tree.names[:walk_tree.n_leaves])
+    elites = [tree_from_state(arch.read_state(int(slot)), names, walk_tree.n_nodes,
+                              walk_tree.n_leaves, s["tt"]) for slot in fresh]
+    walk.run_pass(fresh, arch.read("niche", 0, n)[fresh])
+    got = walk.candidates()
+    first = _cuda(s, trees, start, K, TOPOLOGY)
+    want = _cuda(s, elites, first.rng_states, K, TOPOLOGY)
+    np.testing.assert_array_equal(got["move"], want.move)
+    np.testing.assert_array_equal(got["state"], want.state)
+
+
 def test_a_pool_too_small_for_a_pass_is_refused(three_gene_anchors):
     from hifuku.constants import ARCHIVE_CELL, ARCHIVE_GPU_EXTENT
     from hifuku.substitution import jc69

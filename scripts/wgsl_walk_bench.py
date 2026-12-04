@@ -20,7 +20,10 @@ Usage
 Reading the result
 ------------------
 ``pass_ms`` runs from the submission to the end of the device work, and is
-the shortest of ``--repeats`` passes after one warm-up.  Every WGSL step
+the shortest of ``--repeats`` passes after one warm-up.  ``longest_ms`` is
+host time from a dispatch's own submission to the end of its work, so it
+includes about a millisecond of submission and wait: it is an upper bound on
+the dispatch, which suits the check against the two-second limit.  Every WGSL step
 rebuilds every transition matrix and peels the whole tree, where the CUDA
 walk rebuilds the changed edges only.  A time taken on one adapter does not
 compare with one taken on another.
@@ -62,7 +65,6 @@ def _setup(walkers, taxa, patterns, steps, folder):
     arch.place_candidates(np.arange(walkers, dtype=np.int32),
                           np.full(walkers, -1.0e6, np.float32), states,
                           np.zeros(walkers), sink=sink)
-    slots = np.arange(walkers, dtype=np.int32)
     by_niche = dict(zip(arch.read("niche", 0, walkers).tolist(), range(walkers)))
     slots = np.array([by_niche[m] for m in range(walkers)], dtype=np.int32)
     walk = WgslWalk(arch, walk_tree, anchors, triangle, alignment, model, ArchiveParams(),
@@ -76,11 +78,12 @@ def wgsl_time(walk, slots, repeats, seed):
 
     niches = np.arange(walk.M, dtype=np.int32)
     best = float("inf")
-    for _ in range(repeats + 1):
+    for attempt in range(repeats + 1):
         walk.set_rng(initial_states(walk.M, seed))
         with profiling() as records:
             walk.run_pass(slots, niches)
-        best = min(best, records[0].run_s)
+        if attempt > 0:                 # the first pass is the warm-up
+            best = min(best, records[0].run_s)
     walk.set_rng(initial_states(walk.M, seed))
     longest, stage = 0.0, ""
     with profiling() as records:
