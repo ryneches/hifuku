@@ -14,7 +14,7 @@ import pytest
 from hifuku.survey_io import Survey
 
 DATA = Path(__file__).parent / "data"
-RUNS = Path(__file__).parents[1] / "datasets" / "move-mix"
+RUNS = Path(__file__).parents[1] / "surveys" / "move-mix"
 
 #: The synthetic run.  It is small, so every file of it is checked.
 SYNTHETIC = "explore-20261120T063308Z"

@@ -69,13 +69,16 @@
 #     scripts/survey_gtdb_rnapol.sh [N_ITERS]
 #
 # Follow it with:
-#     tail -f datasets/gtdb/rnapol/rnapol.log
+#     tail -f surveys/gtdb-rnapol/rnapol.log
 #
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 AR="$ROOT/datasets/gtdb/ar"
+# The inputs of the survey (the staged alignments, the framework and the batch)
+# go in WORK, and the survey file and the log go in OUT.
 WORK="$ROOT/datasets/gtdb/rnapol"
+OUT="$ROOT/surveys/gtdb-rnapol"
 
 PROJECT="GTDB-archaea"
 RUN_LABEL="RNApol"
@@ -97,10 +100,10 @@ MARKERS=("${ANCHORS[@]}" "${RIDERS[@]}")
 
 FRAMEWORK="$WORK/rnapol.toml"
 BATCH="$WORK/rnapol-batch.toml"
-PROJECT_FILE="$WORK/$PROJECT.h5"
-LOG="$WORK/rnapol.log"
+PROJECT_FILE="$OUT/$PROJECT.h5"
+LOG="$OUT/rnapol.log"
 
-mkdir -p "$WORK"
+mkdir -p "$WORK" "$OUT"
 : > "$LOG"
 
 echo "log:     $LOG"

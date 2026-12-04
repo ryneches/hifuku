@@ -31,6 +31,19 @@ describe only what is current.
   synthetic genes in `datasets/synthetic_2d`, with paths that work from the
   repository root. The Python example of the docs home page runs with the CPU
   engine on any machine.
+- `datasets/` holds input data only, and `datasets/README.md` describes each
+  dataset, its source and what reads it. The IQ-TREE test fixtures and their
+  `MANIFEST` are in `datasets/fixtures/`, where `scripts/make_test_data.sh`
+  writes them. Survey files and logs go in `surveys/` at the repository root,
+  which git ignores: `scripts/move_mix.sh`, `scripts/survey_ncldv_ordination.py`
+  and `scripts/survey_gtdb_rnapol.sh` write there. The GTDB script keeps its
+  inputs in `datasets/gtdb/rnapol` and writes its survey and log to
+  `surveys/gtdb-rnapol`.
+
+### Removed
+- `datasets/multigene_overlap`, `datasets/example.nex` and
+  `datasets/example.phy`, which nothing read. `scripts/make_test_data.sh` no
+  longer makes `multigene_overlap`.
 
 ## [0.27.1] - 2026-12-04
 

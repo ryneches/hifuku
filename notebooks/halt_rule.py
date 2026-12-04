@@ -204,7 +204,7 @@ def halt_data(
     # tau, and the check at the end of the cell reproduces each recorded halt.
     from hifuku.constants import HALT_QD_GUARD_DOUBLINGS as _GUARD
 
-    NCLDV_RUN = mo.notebook_dir().parent / "datasets/move-mix/explore-20261124T041851Z"
+    NCLDV_RUN = mo.notebook_dir().parent / "surveys/move-mix/explore-20261124T041851Z"
     ncldv_projects = read_surveys(NCLDV_RUN)
 
 

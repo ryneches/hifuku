@@ -22,7 +22,7 @@ set -euo pipefail
 
 IQTREE="${IQTREE:-iqtree3}"
 SEED="${SEED:-20240601}"
-ROOT="${1:-datasets}"
+ROOT="${1:-datasets/fixtures}"
 mkdir -p "$ROOT"
 
 VER="$("$IQTREE" --version 2>/dev/null | head -1 || echo 'iqtree-not-found')"
@@ -77,56 +77,7 @@ sim "$d/prot" "$d/prot.true.treefile" "$M_AA" 800
 ref_loglik "$d/prot.fa" "$d/prot.true.treefile" "$M_AA" "$d/prot.ref"
 
 # ---------------------------------------------------------------------------
-# 4) multigene_overlap: exercises the GLOBAL TAXON NAMESPACE + restriction.
-#    Global taxa: T01..T15.
-#      geneA taxa: T01..T10     geneB taxa: T06..T15   (shared: T06..T10)
-#    Two scenarios:
-#      parallel/      both genes simulated on the SAME global tree (restricted)
-#      nonparallel/   geneB simulated on a DIFFERENT topology
-#    Ground truth: parallel/ should localize at small CV separation; nonparallel/
-#    should not. This is the validation target for the collective variable.
-# ---------------------------------------------------------------------------
-base="$ROOT/multigene_overlap"; mkdir -p "$base/parallel" "$base/nonparallel"
-
-# A global tree on T01..T15 (balanced-ish), and a perturbed alternative.
-GLOBAL="(((T01:0.1,T02:0.1):0.05,(T03:0.1,T04:0.1):0.05):0.05,((T05:0.1,T06:0.1):0.05,(T07:0.1,T08:0.1):0.05):0.05,(((T09:0.1,T10:0.1):0.05,(T11:0.1,T12:0.1):0.05):0.05,(T13:0.1,(T14:0.1,T15:0.1):0.05):0.05):0.05);"
-ALT="(((T01:0.1,T03:0.1):0.05,(T02:0.1,T04:0.1):0.05):0.05,((T05:0.1,T07:0.1):0.05,(T06:0.1,T08:0.1):0.05):0.05,(((T09:0.1,T11:0.1):0.05,(T10:0.1,T12:0.1):0.05):0.05,(T13:0.1,(T15:0.1,T14:0.1):0.05):0.05):0.05);"
-echo "$GLOBAL" > "$base/global.true.treefile"
-echo "$ALT"    > "$base/alt.true.treefile"
-
-# Restrict a newick to a taxon subset using DendroPy (a tiny inline helper).
-restrict () {  # restrict <in.nwk> <comma,sep,taxa> <out.nwk>
-  python3 - "$1" "$2" "$3" <<'PY'
-import sys, dendropy
-src, keep, out = sys.argv[1], sys.argv[2].split(","), sys.argv[3]
-t = dendropy.Tree.get(path=src, schema="newick")
-taxa = {x.label for x in t.taxon_namespace}
-t.retain_taxa_with_labels([k for k in keep if k in taxa])
-t.write(path=out, schema="newick")
-PY
-}
-
-A_TAXA="T01,T02,T03,T04,T05,T06,T07,T08,T09,T10"
-B_TAXA="T06,T07,T08,T09,T10,T11,T12,T13,T14,T15"
-
-# parallel: both genes from the SAME global history
-restrict "$base/global.true.treefile" "$A_TAXA" "$base/parallel/geneA.true.treefile"
-restrict "$base/global.true.treefile" "$B_TAXA" "$base/parallel/geneB.true.treefile"
-sim "$base/parallel/geneA" "$base/parallel/geneA.true.treefile" "$M_NT" 1200
-sim "$base/parallel/geneB" "$base/parallel/geneB.true.treefile" "$M_NT" 1200
-ref_loglik "$base/parallel/geneA.fa" "$base/parallel/geneA.true.treefile" "$M_NT" "$base/parallel/geneA.ref"
-ref_loglik "$base/parallel/geneB.fa" "$base/parallel/geneB.true.treefile" "$M_NT" "$base/parallel/geneB.ref"
-
-# nonparallel: geneA from global, geneB from the ALTERNATIVE history
-restrict "$base/global.true.treefile" "$A_TAXA" "$base/nonparallel/geneA.true.treefile"
-restrict "$base/alt.true.treefile"    "$B_TAXA" "$base/nonparallel/geneB.true.treefile"
-sim "$base/nonparallel/geneA" "$base/nonparallel/geneA.true.treefile" "$M_NT" 1200
-sim "$base/nonparallel/geneB" "$base/nonparallel/geneB.true.treefile" "$M_NT" 1200
-ref_loglik "$base/nonparallel/geneA.fa" "$base/nonparallel/geneA.true.treefile" "$M_NT" "$base/nonparallel/geneA.ref"
-ref_loglik "$base/nonparallel/geneB.fa" "$base/nonparallel/geneB.true.treefile" "$M_NT" "$base/nonparallel/geneB.ref"
-
-# ---------------------------------------------------------------------------
-# 5) medium: ~100 taxa, a few thousand sites, for GPU saturation / bandwidth
+# 4) medium: ~100 taxa, a few thousand sites, for GPU saturation / bandwidth
 #    profiling (NOT a correctness oracle; logL still recorded for regression).
 # ---------------------------------------------------------------------------
 d="$ROOT/medium"; mkdir -p "$d"
@@ -146,11 +97,6 @@ IQ-TREE: $VER
 Seed: $SEED
 Nucleotide model: $M_NT
 Protein model:    $M_AA
-Global namespace (multigene_overlap): T01..T15
-  geneA: $A_TAXA
-  geneB: $B_TAXA  (shared: T06..T10)
-Real-data smoke fixture lives in datasets/real_smoke/ (IQ-TREE bundled example;
-  cite minh2020iqtree2). It is fetched by setup, not generated here.
 EOF
 
 echo "Done. Fixtures under $ROOT/. Reference logL in each *.ref.iqtree / *.ref.sitelh."

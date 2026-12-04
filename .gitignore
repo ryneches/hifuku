@@ -45,11 +45,10 @@ notebooks/__marimo__/
 # notebook-generated processed alignments (regenerated from the ncldv inputs)
 notebooks/data/ncldv_markers/core/
 
-# large dataset directories (downloaded/generated data, not source)
-datasets/phylome205/
+# downloaded input data, too large for the repository
 datasets/gtdb/
-datasets/move-mix/
-datasets/ncldv-ordination/
+# survey files and logs that Hifuku writes
+surveys/
 
 # generated knowledge graph (graphify output)
 graphify-out/

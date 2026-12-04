@@ -212,7 +212,7 @@ def _(mo):
 @app.cell
 def synthetic_load(build_curves, mo, read_surveys, segment_table):
     SYNTHETIC_RUN = (mo.notebook_dir().parent
-                     / "datasets/move-mix/explore-20261120T063308Z")
+                     / "surveys/move-mix/explore-20261120T063308Z")
     synthetic_projects = read_surveys(SYNTHETIC_RUN)
     synthetic_segments = segment_table(synthetic_projects)
     synthetic_curves = build_curves(synthetic_projects)
@@ -316,7 +316,7 @@ def ncldv_data(alignment_width, mo, ncldv_curves, pl):
 @app.cell
 def ncldv_load(build_curves, mo, read_surveys, segment_table):
     NCLDV_RUNS = [
-        mo.notebook_dir().parent / "datasets/move-mix/explore-20261124T041851Z",
+        mo.notebook_dir().parent / "surveys/move-mix/explore-20261124T041851Z",
     ]
     ncldv_projects = read_surveys(*NCLDV_RUNS)
     ncldv_segments = segment_table(ncldv_projects)

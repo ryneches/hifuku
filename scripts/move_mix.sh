@@ -65,8 +65,8 @@
 #   DATASET=ncldv WALKERS=auto MIX_INDEXES=1 SEEDS=0 scripts/move_mix.sh
 #   DATASET=ncldv SEEDS=0 POST_SEGMENTS=6 scripts/move_mix.sh
 #   DATASET=ncldv SEEDS="0 1 2 3 4" QD_TAU=0.1 scripts/move_mix.sh
-#   MIX_INDEXES="0 1 2 3 4" scripts/move_mix.sh --resume datasets/move-mix/explore-...
-#   scripts/move_mix.sh --resume datasets/move-mix/explore-... --dry-run
+#   MIX_INDEXES="0 1 2 3 4" scripts/move_mix.sh --resume surveys/move-mix/explore-...
+#   scripts/move_mix.sh --resume surveys/move-mix/explore-... --dry-run
 set -euo pipefail
 
 RESUME=""
@@ -127,7 +127,7 @@ DEVICE="${DEVICE:-cuda}"
 if [[ -n "$RESUME" ]]; then
   OUT="$RESUME"
 else
-  OUT="${OUT:-$ROOT/datasets/move-mix/explore-$(date -u +%Y%m%dT%H%M%SZ)}"
+  OUT="${OUT:-$ROOT/surveys/move-mix/explore-$(date -u +%Y%m%dT%H%M%SZ)}"
 fi
 
 # One mix per line: prune-regraft, interchange, branch slide, branch scale.

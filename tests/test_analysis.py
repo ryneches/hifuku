@@ -6,7 +6,7 @@ import pytest
 
 from hifuku import analysis
 
-RUN = Path(__file__).parents[1] / "datasets/move-mix/explore-20261120T063308Z"
+RUN = Path(__file__).parents[1] / "surveys/move-mix/explore-20261120T063308Z"
 needs_run = pytest.mark.skipif(not RUN.exists(), reason="run not present")
 
 
