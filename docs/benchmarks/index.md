@@ -132,9 +132,13 @@ python scripts/bench.py load docs/benchmarks/runs/*.jsonl --to runs.parquet
 Every record holds its machine and the commit it ran, so a run stays readable
 after the script changes.
 
+At size `small`, a WGSL kernel time below about one millisecond can change by
+a factor of two or three between runs on the same machine. The calibration
+values and the walk pass change by less than 2%. Compare the short kernel
+times across machines only with that spread in mind, or measure them at a
+larger size.
+
 | Run | Machine | GPU engines | Size | Commit |
 |---|---|---|---|---|
-| [`bench-stumpy-20261204T065606Z.jsonl`](runs/bench-stumpy-20261204T065606Z.jsonl) | NVIDIA GB10 (Cortex-X925 + Cortex-A725, 20 cores, 122 GiB); Ubuntu 24.04; Python 3.13.12 | CUDA; WGSL on Vulkan | small | `e282f2e` |
-| [`bench-stumpy-20261204T070047Z.jsonl`](runs/bench-stumpy-20261204T070047Z.jsonl) | the same machine | CUDA; WGSL on Vulkan | small | `437e977` |
-| [`bench-stumpy-20261204T070421Z.jsonl`](runs/bench-stumpy-20261204T070421Z.jsonl) | the same machine | CUDA; WGSL on Vulkan | small | `fbe4d61` |
+| [`bench-stumpy-20261204T070421Z.jsonl`](runs/bench-stumpy-20261204T070421Z.jsonl) | NVIDIA GB10 (Cortex-X925 + Cortex-A725, 20 cores, 122 GiB); Ubuntu 24.04; Python 3.13.12 | CUDA; WGSL on Vulkan | small | `fbe4d61` |
 | [`bench-zaideMacBook-Pro.local-20261204T074308Z.jsonl`](runs/bench-zaideMacBook-Pro.local-20261204T074308Z.jsonl) | Apple M2 Pro, 12 cores, 16 GiB; macOS 26.6.2; Python 3.15.2 | WGSL on Metal | small | `5155983` |
