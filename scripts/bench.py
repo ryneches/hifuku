@@ -31,7 +31,8 @@ the warm-up), ``warmup``, ``status`` (ok, skipped or error, with ``reason``)
 and ``timing``.  ``timing`` says what a time holds: ``host`` runs from the
 submission to the end of the device work, waited on the host, and holds the
 cost of the submission; ``device`` runs from a CUDA launch to its
-synchronize; ``wall`` is host time of host work.
+synchronize; ``wall`` is elapsed host time of a whole call; it is null for a
+metric that is not a time, such as the niches a survey filled.
 """
 from __future__ import annotations
 
@@ -840,6 +841,156 @@ def _pool_placement(engine, size, repeats):
 @workload("kernel", "move_tally", ("wgsl", "cuda"))
 def _move_tally(engine, size, repeats):
     yield from _pool(engine, size, repeats, "tally")
+
+
+# -- engines ------------------------------------------------------------------
+
+#: Taxa and alignment sites of the likelihood workload.
+_LIKELIHOOD = {"smoke": (16, 100), "small": (64, 1000), "medium": (256, 1000),
+               "large": (1024, 1000)}
+
+
+@workload("engine", "likelihood", ("cpu", "cuda", "wgsl"))
+def _likelihood(engine, size, repeats):
+    """The log-likelihood of one tree, the whole call, transfers included."""
+    from hifuku.alignment import load_alignment
+    from hifuku.substitution import gtr, lg
+    from hifuku.synthetic_trees import random_newick
+    from hifuku.taxa import TaxonTable
+    from hifuku.tree_io import read_tree
+    taxa, sites = _LIKELIHOOD[size]
+    for n_states, model in ((4, gtr(np.array([1.0, 2.0, 0.5, 1.5, 1.0, 0.8]),
+                                    np.array([0.3, 0.2, 0.25, 0.25]))), (20, lg())):
+        rng = np.random.default_rng(taxa + 1)
+        table = TaxonTable()
+        tree = read_tree(random_newick(taxa, taxa), table, from_string=True)
+        with tempfile.TemporaryDirectory() as folder:
+            fasta = pathlib.Path(folder) / "likelihood.fasta"
+            fasta.write_text("".join(
+                f">t{i}\n{''.join(rng.choice(list(_SYMBOLS[n_states]), sites))}\n"
+                for i in range(taxa)))
+            aln = load_alignment(str(fasta), table)
+        if engine == "cpu":
+            from hifuku.pruning import log_likelihood as call
+        elif engine == "cuda":
+            from hifuku.gpu_pruning import log_likelihood_gpu as call
+        else:
+            from hifuku.wgsl.likelihood import log_likelihood as call
+        params = {"taxa": taxa, "patterns": int(aln.patterns.shape[1]), "states": n_states}
+        yield measured(params, *time_host(lambda: call(tree, aln, model), repeats), "wall")
+
+
+def _context(c: Case):
+    from hifuku.backend import RunContext
+    return RunContext(anchors=c.anchors, alignment=c.alignment, model=c.model,
+                      start_trees=list(c.trees), triangle=c.triangle,
+                      taxon_table=c.table)
+
+
+def _device_backend(engine):
+    if engine == "cuda":
+        from hifuku.gpu_backend import CudaBackend
+        return CudaBackend()
+    if engine == "wgsl":
+        from hifuku.wgsl.backend import WgslBackend
+        return WgslBackend()
+    from hifuku.cpu_backend import CpuBackend
+    return CpuBackend()
+
+
+#: Steps per walker in a pass.
+_PASS_STEPS = 4
+
+
+@workload("engine", "walk_pass", ("wgsl", "cuda"))
+def _walk_pass(engine, size, repeats):
+    """One survey pass through the engine's own backend: draw the parents,
+    walk, place and tally, and wait for the device."""
+    import warnings
+
+    from hifuku.params import ArchiveParams
+    walkers, taxa, patterns = _WALKERS[size]
+    c = _case(walkers, taxa, patterns)
+    backend = _device_backend(engine)
+    params = ArchiveParams(cell=0.02, n_iters=walkers * _PASS_STEPS * (repeats + 2),
+                           seed=0, n_walkers=walkers, walk_steps=_PASS_STEPS,
+                           checkpoint_every=walkers * _PASS_STEPS, logl_margin=1.0e9,
+                           force_full_run=True)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        handle = backend.prepare(_context(c), params)
+        backend.seed(handle)
+        backend.sync()
+        keys = backend.read_keys(handle, 0)
+        backend.read_stats(handle)
+
+        def one_pass():
+            backend.submit_batch(handle, keys, walkers * _PASS_STEPS, float("-inf"))
+            backend.sync()
+        record = measured({"walkers": walkers, "taxa": taxa, "steps": _PASS_STEPS,
+                           "patterns": int(c.alignment.patterns.shape[1])},
+                          *time_host(one_pass, repeats), "wall")
+    yield record
+    yield rate(record, "variations", "1/s", walkers * _PASS_STEPS)
+
+
+# -- surveys ------------------------------------------------------------------
+
+#: The variation budget of the survey workload.
+_BUDGET = {"smoke": 256, "small": 4096, "medium": 16384, "large": 65536}
+
+
+@workload("survey", "survey", ("cpu", "cuda", "wgsl"))
+def _survey(engine, size, repeats):
+    """Whole surveys, one per seed: the time per variation and per checkpoint,
+    and the measures a reader compares (niches, best, range, improvements)."""
+    import warnings
+
+    from hifuku.constants import MOVE_COUNTERS
+    from hifuku.driver import run_survey
+    from hifuku.params import ArchiveParams
+    walkers, taxa, patterns = _WALKERS[size]
+    walkers = min(walkers, 256)
+    c = _case(walkers, taxa, patterns)
+    budget = _BUDGET[size]
+    base = {"walkers": walkers, "taxa": taxa, "steps": _PASS_STEPS, "budget": budget,
+            "patterns": int(c.alignment.patterns.shape[1])}
+    runs = []
+    for seed in range(1 + repeats):            # the first survey is the warm-up
+        params = ArchiveParams(cell=0.02, n_iters=budget, seed=seed, n_walkers=walkers,
+                               walk_steps=_PASS_STEPS,
+                               checkpoint_every=walkers * _PASS_STEPS * 4,
+                               logl_margin=30.0, force_full_run=True)
+        start = time.perf_counter()
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            result = run_survey(_device_backend(engine), _context(c), params,
+                                monitor=False)
+        runs.append((time.perf_counter() - start, result))
+    warm, timed = runs[:1], runs[1:]
+
+    def series(read):
+        return [read(w) for w in warm], [read(r) for r in timed]
+
+    def fits(r):
+        return [r[1].archive.elites[k].logL for k in r[1].archive.keys]
+    improved = MOVE_COUNTERS.index("improved")
+    # The driver's checkpoint time is device time on CUDA, the host's wait on
+    # the WGSL engine, and elapsed host work on the CPU engine.
+    timing = {"cuda": "device", "wgsl": "host", "cpu": "wall"}[engine]
+    yield measured(base, *series(lambda r: r[0] / budget), "wall",
+                   metric="seconds_per_variation", unit="s")
+    yield measured(base, *series(lambda r: float(np.mean(r[1].checkpoint_seconds))),
+                   timing, metric="seconds_per_checkpoint", unit="s")
+    # The rest are what the surveys found, not times.
+    yield measured(base, *series(lambda r: r[1].archive.n_filled), None,
+                   metric="niches", unit="count")
+    yield measured(base, *series(lambda r: max(fits(r))), None,
+                   metric="best_log_likelihood", unit="nat")
+    yield measured(base, *series(lambda r: max(fits(r)) - min(fits(r))), None,
+                   metric="elite_range", unit="nat")
+    yield measured(base, *series(lambda r: int(r[1].moves[..., improved].sum())),
+                   None, metric="improvements", unit="count")
 
 
 # -- the run ------------------------------------------------------------------

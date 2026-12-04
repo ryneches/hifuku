@@ -81,7 +81,7 @@ def test_an_error_in_one_workload_is_recorded_and_the_run_goes_on(bench, tmp_pat
                if line["workload"] != "submission")
 
 
-@pytest.mark.parametrize("level", ["kernel"])
+@pytest.mark.parametrize("level", ["kernel", "engine", "survey"])
 def test_every_workload_of_a_level_runs_at_the_smallest_size(bench, tmp_path, level):
     out = tmp_path / "run.jsonl"
     bench.main(["run", "--level", level, "--size", "smoke", "--repeats", "1",
