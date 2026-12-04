@@ -65,7 +65,7 @@ def _find_run(survey, run):
 
 
 def replay_record(survey, run, gene: str, chart: int = 0, *,
-                  backend=None) -> Replay:
+                  backend=None, data_dirs=()) -> Replay:
     """Run the survey of ``gene`` in ``run`` again and compare its end state.
 
     Parameters
@@ -82,6 +82,10 @@ def replay_record(survey, run, gene: str, chart: int = 0, *,
         The engine to replay on.  Defaults to the engine the record names,
         with the device parameters it records.  A backend given here is used
         as it is.
+    data_dirs : sequence of paths
+        Folders to search for an alignment that the survey file does not hold
+        and that is not at its recorded path; see
+        :func:`~hifuku.framework.alignment_source`.
 
     Raises
     ------
@@ -120,7 +124,7 @@ def replay_record(survey, run, gene: str, chart: int = 0, *,
                                    stored_fields(record.gpu_params))
     params = ArchiveParams.from_record(record.params)
     session = SurveyRun(None, survey.framework, record.device, backend, params,
-                        tasks=[])
+                        tasks=[], data_dirs=data_dirs)
     task = SurveyTask(chart=chart, gene=gene, digest=record.task_digest,
                       parent=record.parent, parent_seal=record.parent_seal)
     result = run_survey(backend, session.context(task), params, monitor=False,

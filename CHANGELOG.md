@@ -19,6 +19,10 @@ describe only what is current.
   describe the host, for `hifuku info` and `scripts/bench.py`.
 - The test suite runs the quick starts of the README and of the docs home
   page as written.
+- `hifuku survey` and `hifuku verify` take `--data DIR`, a folder to search for
+  an alignment that a survey file does not hold. `hifuku inspect` says, for
+  each alignment, whether the file holds it. `alignment_from_text` reads an
+  alignment from the text of a file.
 
 ### Changed
 - `--device auto` names the engine it uses in one line, for example
@@ -52,6 +56,18 @@ describe only what is current.
   longer makes `multigene_overlap`.
 
 ### Fixed
+- A survey no longer depends on where its input alignments are. A survey
+  file now holds the bytes of each alignment its framework was built from,
+  compressed, in `framework/alignments/<label>/source`, and continuing or
+  replaying the survey reads them from there. For a survey file written
+  before, which holds only each alignment's path and SHA-256 digest,
+  `hifuku.framework.alignment_source` finds the alignment by its digest: at
+  the recorded path, at the path the batch names, then in folders named by
+  `--data` or by the environment variable `HIFUKU_DATA`. Before, an
+  alignment that had moved stopped the survey from continuing or replaying.
+- `hifuku survey`, continuing a survey file, no longer needs each alignment
+  at the path its framework file names. A file at that path must still be
+  the recorded alignment.
 - The calibration workloads of `scripts/bench.py` double the dispatch count
   again when the timed repeats show a submission shorter than half the
   target. Another process on the same device could slow both runs that chose

@@ -100,21 +100,25 @@ def test_two_batches_meet_in_one_file(tmp_path, synthetic_spec):
             for l in index["label"]} == {"sketch", "deep"}
 
 
-def test_an_alignment_that_moved_is_refused(tmp_path, synthetic_spec):
-    """A framework records a digest per alignment, so an edited file is caught.
+def test_an_edit_after_the_build_does_not_reach_the_survey(tmp_path, synthetic_spec):
+    """A framework holds the bytes of each alignment it was built from.
 
     Surveying against changed sequences would put the results on coordinates
-    that no longer describe them.
+    that no longer describe them, so the survey reads the bytes the framework
+    holds, and an edit to the file after the build changes nothing.
     """
     framework = Framework.build(synthetic_spec)
     batch = Batch(framework=synthetic_spec, label="x",
                   work=[WorkSpec(chart=0, genes=["gA"])],
-                  params={"n_iters": 200, "converge": False}, gpu_params={})
+                  params={"n_iters": 200, "converge": False, "seed": 0},
+                  gpu_params={})
+    before = Survey.run(batch, framework, device="cpu").runs[0].surveys[0]
     from pathlib import Path
     p = Path(synthetic_spec.alignments["gA"])
     p.write_text(p.read_text().replace("EEEEFFFFPP", "EEEEFFFFPY"))
-    with pytest.raises(ValueError, match="has changed since"):
-        Survey.run(batch, framework, device="cpu")
+    after = Survey.run(batch, framework, device="cpu").runs[0].surveys[0]
+    assert after.archive.n_filled == before.archive.n_filled
+    assert after.state_digest == before.state_digest
 
 
 def test_the_run_records_what_each_gene_cost(batch, framework):

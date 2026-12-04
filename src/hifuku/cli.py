@@ -19,6 +19,11 @@ _DEVICE_HELP = (
     "the engine (default %(default)s: CUDA when it is there, then a GPU "
     "through WebGPU, then the CPU)")
 
+_DATA_HELP = (
+    "a folder to search for an alignment that the survey file does not hold "
+    "and that is not at its recorded path; the file is found by its digest. "
+    "Repeatable. The environment variable HIFUKU_DATA names more folders")
+
 _OCCUPANCY_HELP = (
     "fraction of a gene's alignment a taxon must carry to enter that gene's "
     "tree (default %(default)g). A taxon carrying none of the gene is left out "
@@ -59,8 +64,11 @@ def _cmd_inspect(args):
     print(f"namespace: {s.n_taxa} taxa")
     print("sequence alignments:")
     for a in s.alignments:
+        held = ("held in this file" if a.source is not None
+                else "found by digest")
         print(f"  {a.label}: {a.alignment_path or '(no path)'}  "
-              f"taxa-present={a.nj_tree.n_leaves}  sha={a.alignment_sha256[:12]}")
+              f"taxa-present={a.nj_tree.n_leaves}  sha={a.alignment_sha256[:12]}  "
+              f"{held}")
     for ci, chart in enumerate(s.charts):
         tri = chart.triangle
         m = tri.tree_metric
@@ -309,7 +317,8 @@ def _cmd_verify(args):
             sys.exit(2)
         chart = int(parts[2]) if len(parts) == 3 else 0
         try:
-            replay = replay_record(survey, parts[0], parts[1], chart)
+            replay = replay_record(survey, parts[0], parts[1], chart,
+                                   data_dirs=args.data)
         except (ProvenanceError, KeyError, ValueError) as exc:
             print(f"  replay {target}: not replayed: {exc}")
             failed = True
@@ -389,7 +398,8 @@ def _cmd_survey(args):
         else:
             framework = Framework.build(spec)
         # The project file is where a batch that resumes finds its parents.
-        run = SurveyRun.prepare(batch, framework, device=device, survey=survey)
+        run = SurveyRun.prepare(batch, framework, device=device, survey=survey,
+                                data_dirs=args.data)
     except (ValueError, KeyError, OSError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         sys.exit(1)
@@ -669,6 +679,8 @@ def build_parser() -> argparse.ArgumentParser:
                    help="a name for the survey file as a whole; "
                         "defaults to the output file's name")
     p.add_argument("--description", default="")
+    p.add_argument("--data", action="append", default=[], metavar="DIR",
+                   help=_DATA_HELP)
     p.add_argument("--progress", action="store_true",
                    help="report survey statistics to stderr while running")
     _add_parameter_flags(p)
@@ -809,6 +821,8 @@ def build_parser() -> argparse.ArgumentParser:
         help="run this leg again from its parent's stored state, or from the "
              "seed, and compare where it ends; RUN is a run label or id; "
              "repeatable")
+    p_verify.add_argument("--data", action="append", default=[], metavar="DIR",
+                          help=_DATA_HELP)
     p_verify.set_defaults(func=_cmd_verify)
 
     return parser
