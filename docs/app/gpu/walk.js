@@ -1,0 +1,124 @@
+// One survey pass of the walkers on the device, as a list of dispatches.
+// Mirrors hifuku.wgsl.walk.WgslWalk.pass_steps.
+
+import { f32Words, i32Words } from "../numeric.js";
+import { parentThreshold, thresholdBits } from "./archive.js";
+
+const WORKGROUP = 64;
+
+/** The buffers of each joining kernel, in binding order (walk._KERNELS). */
+const GLUE = {
+  load_parents: ["slots", "pool", "pool_state", "states", "parent_fit", "params"],
+  commit: ["moves_out", "states", "rng", "params"],
+  lengths: ["states", "edge_lengths", "params"],
+  canon: ["orders", "canon_of", "params"],
+  write_state: ["states", "canon_of", "cand_state", "params"],
+  write_scalars: ["place_out", "peel_out", "moves_out", "parent_fit", "cand", "params"],
+};
+/** The pool's buffers keep their names; the walker's carry the prefix walk_. */
+const POOL_BUFFERS = new Set(["pool", "pool_state", "cand", "cand_state"]);
+
+/** @param {string} name */
+const residentName = (name) => (POOL_BUFFERS.has(name) ? name : `walk_${name}`);
+
+export class Walk {
+  /**
+   * @param {import("./resident.js").Resident} resident
+   * @param {import("./archive.js").Archive} archive
+   * @param {any} task  a task of framework.json
+   */
+  constructor(resident, archive, task) {
+    this.resident = resident;
+    this.archive = archive;
+    this.M = task.M;
+    this.K = task.K;
+    this.N = task.n_nodes;
+    this.sink = task.walk.sink;
+    this.nSide = task.walk.n_side;
+  }
+
+  /**
+   * A dispatch of a joining kernel.
+   * @param {keyof typeof GLUE} name
+   * @param {number} invocations
+   * @param {number[]} params
+   * @param {Int32Array} [host]  the host words of a host binding
+   * @returns {import("./resident.js").Step}
+   */
+  glue(name, invocations, params, host) {
+    const bindings = GLUE[name].map((b) => {
+      if (b === "params") return Uint32Array.from(params, (p) => p >>> 0);
+      if (b === "slots") {
+        const h = /** @type {Int32Array} */ (host);
+        return new Uint32Array(h.buffer, h.byteOffset, h.length);
+      }
+      return residentName(b);
+    });
+    return { role: `walk.${name}`, bindings, arithmetic: false,
+             workgroups: this.resident.grid(Math.max(1, Math.ceil(invocations / WORKGROUP))) };
+  }
+
+  /**
+   * The ten dispatches of step k of every walker.
+   * @param {number} k
+   * @param {number} floorOn
+   * @param {number} floorBits
+   * @returns {import("./resident.js").Step[]}
+   */
+  walkSteps(k, floorOn, floorBits) {
+    const { M, N } = this;
+    const perWalker = Math.ceil(M / WORKGROUP);
+    return [
+      { role: "stage.moves", workgroups: perWalker, arithmetic: true,
+        bindings: ["walk_states", "walk_rng", "walk_moves_out", "walk_moves_scratch"] },
+      this.glue("commit", M * 4 * N, [M]),
+      { role: "stage.orders", workgroups: perWalker, arithmetic: false,
+        bindings: ["walk_states", "walk_orders", "walk_stacks"] },
+      this.glue("lengths", M * N, [M]),
+      { role: "stage.matrices", workgroups: this.resident.grid(M * N), arithmetic: true,
+        bindings: ["walk_model", "walk_edge_lengths", "walk_pmat"] },
+      { role: "stage.peel", workgroups: M, arithmetic: true,
+        bindings: ["walk_peel_inputs", "walk_orders", "walk_pmat", "walk_peel_out", "walk_partials"] },
+      { role: "stage.placement", workgroups: M, arithmetic: true,
+        bindings: ["walk_place_data", "walk_states", "walk_orders", "walk_place_out", "walk_place_scratch"] },
+      this.glue("canon", M * N, [M]),
+      this.glue("write_state", M * N, [M, this.K, k]),
+      this.glue("write_scalars", M, [M, this.K, k, floorOn, floorBits]),
+    ];
+  }
+
+  /**
+   * The dispatches of one pass, for one submission.  Walker m starts from
+   * pool slot slots[m], whose niche is parentNiches[m].  A candidate below
+   * loglFloor is flagged; -Infinity applies no floor.
+   * @param {Int32Array} slots
+   * @param {Int32Array} parentNiches
+   * @param {number} loglFloor
+   * @param {number} best
+   * @param {number} topBand
+   */
+  passSteps(slots, parentNiches, loglFloor, best, topBand) {
+    if (slots.length !== this.M || parentNiches.length !== this.M) {
+      throw new Error(`a pass of ${this.M} walkers needs ${this.M} slots and parent niches`);
+    }
+    const floorOn = loglFloor === -Infinity ? 0 : 1;
+    const floorBits = floorOn ? thresholdBits(parentThreshold(loglFloor, 0)) : 0;
+    const steps = [this.glue("load_parents", this.M * 4 * this.N, [this.M], slots)];
+    for (let k = 0; k < this.K; k++) steps.push(...this.walkSteps(k, floorOn, floorBits));
+    steps.push(...this.archive.placementSteps(this.sink, this.M * this.K));
+    steps.push(this.archive.tallyStep(parentNiches, this.K, this.nSide, best, topBand));
+    return steps;
+  }
+
+  /** The last pass's candidates: niche, fitness and flag of each. */
+  async candidates() {
+    const c = this.archive.cand;
+    const n = this.M * this.K;
+    const r = this.resident;
+    return {
+      niche: i32Words(await r.read("cand", c.C_NICHE, c.C_NICHE + n)),
+      fitness: f32Words(await r.read("cand", c.C_FIT, c.C_FIT + n)),
+      flag: i32Words(await r.read("cand", c.C_FLAG, c.C_FLAG + n)),
+    };
+  }
+}
