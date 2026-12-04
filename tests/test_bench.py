@@ -114,6 +114,107 @@ def test_a_wgsl_time_holds_no_probe_kernel(bench, tmp_path, monkeypatch):
     assert sorted(timed) == sorted(rebuilds)
 
 
+def _run(bench, tmp_path, *args):
+    out = tmp_path / "run.jsonl"
+    bench.main(["run", "--size", "smoke", "--repeats", "2", "--out", str(out), *args])
+    return _lines(out)
+
+
+def test_a_calibration_time_is_device_work_not_the_submission(bench, tmp_path):
+    """Each submission of a calibration runs enough dispatches to take at least
+    the target time, so the submission's cost is a small part of it."""
+    lines = _run(bench, tmp_path, "--level", "calibration",
+                 "--workload", "copy_bandwidth", "fma_throughput")
+    timed = [line for line in lines if line["status"] == "ok"
+             and line["metric"] == "seconds"]
+    assert timed
+    for line in timed:
+        p = line["params"]
+        assert p["dispatches"] >= 1
+        for value in line["values"]:
+            assert value * p["dispatches"] >= 0.5 * p["target_seconds"], (line["engine"], p)
+
+
+def test_both_engines_copy_with_a_kernel_within_one_binding(bench, tmp_path):
+    lines = _run(bench, tmp_path, "--workload", "copy_bandwidth")
+    copies = [line for line in lines if line["status"] == "ok"]
+    assert copies and all(line["params"]["method"] == "kernel" for line in copies)
+    for line in copies:
+        if line["engine"] == "wgsl":
+            limit = line["machine"]["adapter"]["max_binding_bytes"]
+            assert line["params"]["bytes_moved"] <= 2 * limit
+
+
+def test_the_wgsl_evaluation_counts_the_post_order_once(bench):
+    record = type("R", (), {})
+
+    def r(name, s):
+        x = record()
+        x.name, x.run_s = name, s
+        return x
+    records = [r("walker orders", 1.0), r("transition matrices", 2.0),
+               r("walker peel", 4.0), r("walker orders", 8.0),
+               r("walker placement", 16.0)]
+    assert bench._evaluation_seconds(records) == 1.0 + 2.0 + 4.0 + 16.0
+
+
+def test_each_cuda_pool_placement_meets_a_fresh_batch(bench, tmp_path, monkeypatch):
+    from tests.test_backend import _CUDA
+    if not _CUDA:
+        pytest.skip("needs a CUDA device")
+    import hifuku.gpu_archive as ga
+    seen = []
+    real = ga.place_candidates
+    monkeypatch.setattr(ga, "place_candidates",
+                        lambda dev, niche, *a, **k: seen.append(
+                            niche.copy_to_host().tobytes()) or real(dev, niche, *a, **k))
+    _run(bench, tmp_path, "--workload", "pool_placement", "--engine", "cuda")
+    assert len(seen) >= 3 and len(set(seen)) == len(seen)
+
+
+def test_the_wgsl_tally_uploads_its_fields_before_the_timing(bench, tmp_path, monkeypatch):
+    from tests.wgsl_support import device_reason
+    if device_reason() is not None:
+        pytest.skip(device_reason())
+    from hifuku.wgsl.archive import WgslArchive
+    writes = []
+    real = WgslArchive.write_tally_fields
+    monkeypatch.setattr(WgslArchive, "write_tally_fields",
+                        lambda self, *a: writes.append(1) or real(self, *a))
+    _run(bench, tmp_path, "--workload", "move_tally", "--engine", "wgsl")
+    assert len(writes) == 1
+
+
+def test_the_checkpoint_time_says_what_it_holds(bench, tmp_path):
+    lines = _run(bench, tmp_path, "--workload", "survey")
+    timing = {line["engine"]: line["timing"] for line in lines
+              if line["metric"] == "seconds_per_checkpoint"}
+    want = {"cpu": "wall", "cuda": "events", "wgsl": "wall"}
+    assert {e: want[e] for e in timing} == timing
+
+
+def test_a_wgsl_pass_reports_its_longest_dispatch(bench, tmp_path):
+    from tests.wgsl_support import device_reason
+    if device_reason() is not None:
+        pytest.skip(device_reason())
+    lines = _run(bench, tmp_path, "--workload", "walk_pass", "--engine", "wgsl")
+    longest = [line for line in lines if line["metric"] == "longest_dispatch"]
+    assert len(longest) == 1
+    assert longest[0]["params"]["stage"] and all(v > 0 for v in longest[0]["values"])
+
+
+def test_a_failed_arithmetic_probe_skips_the_wgsl_engine(bench, tmp_path, monkeypatch):
+    import hifuku.wgsl.likelihood as likelihood
+
+    def broken(*a, **k):
+        raise RuntimeError("no variant passed its self-test")
+    monkeypatch.setattr(likelihood, "choose_arithmetic", broken)
+    lines = _run(bench, tmp_path, "--workload", "submission")
+    wgsl = [line for line in lines if line["engine"] == "wgsl"]
+    assert wgsl and all(line["status"] == "skipped" for line in wgsl)
+    assert "self-test" in wgsl[0]["reason"]
+
+
 def test_runs_concatenate_into_one_table(bench, tmp_path):
     paths = []
     for k in range(2):

@@ -32,9 +32,12 @@ which runs on both:
   engine and its API, with the hardware held fixed.
 - **Across machines**, the WGSL engine runs the same kernels. The calibration
   workloads measure each device: its copy bandwidth, its float32 fma
-  throughput and the cost of one submission. A time divided by a calibration
-  value is a fraction of the device's own capability, which compares between
-  devices more fairly than a raw time.
+  throughput and the cost of one submission. Each bandwidth and throughput
+  submission runs as many dispatches as it needs to last a target time
+  (`target_seconds`, with the count in `dispatches`). This makes the cost of
+  the submission a small part of each value. A time divided by the calibration
+  time of the same device is a fraction of that device's own capability, which
+  compares between devices more fairly than a raw time.
 - **On every machine**, the CPU engine is a local reference: what a GPU gains
   over the host on that machine.
 
@@ -56,7 +59,7 @@ performance in practice, without any normalization.
 | kernel | `walker_moves` | WGSL | the moves alone |
 | kernel | `pool_placement`, `move_tally` | WGSL, CUDA | the elite pool |
 | engine | `likelihood` | CPU, CUDA, WGSL | one log-likelihood, the whole call |
-| engine | `walk_pass` | WGSL, CUDA | one survey pass through the engine's backend |
+| engine | `walk_pass` | WGSL, CUDA | one survey pass through the engine's backend; on WGSL also the longest single dispatch and its stage, against the two-second limit of a browser or of Windows |
 | survey | `survey` | CPU, CUDA, WGSL | whole surveys: time per variation and per checkpoint, and what they found |
 
 A workload that names only WGSL has no CUDA counterpart that does the same
@@ -86,6 +89,8 @@ also evaluates every step. Those comparisons are `walker_evaluation` and
   host. This is how every WGSL time is taken. It includes the cost of the
   submission, which the `submission` calibration measures.
 - `device`: from a CUDA launch to its synchronize.
+- `events`: GPU time between two CUDA events, which the survey driver
+  records around each checkpoint's work on the CUDA engine.
 - `wall`: the elapsed host time of a whole call, transfers included.
 - null: the metric is not a time, for example the niches a survey filled.
 

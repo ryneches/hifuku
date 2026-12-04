@@ -31,8 +31,9 @@ the warm-up), ``warmup``, ``status`` (ok, skipped or error, with ``reason``)
 and ``timing``.  ``timing`` says what a time holds: ``host`` runs from the
 submission to the end of the device work, waited on the host, and holds the
 cost of the submission; ``device`` runs from a CUDA launch to its
-synchronize; ``wall`` is elapsed host time of a whole call; it is null for a
-metric that is not a time, such as the niches a survey filled.
+synchronize; ``events`` is GPU time between two CUDA events; ``wall`` is
+elapsed host time of a whole call; it is null for a metric that is not a
+time, such as the niches a survey filled.
 """
 from __future__ import annotations
 
@@ -149,10 +150,15 @@ def engines_present() -> dict:
         present["wgsl"] = "no WebGPU device, or wgpu is not installed"
     else:
         # The first WGSL call chooses the float-float arithmetic by running
-        # probe kernels.  Choosing it here keeps them out of every timing.
-        from hifuku.wgsl.likelihood import choose_arithmetic
-        choose_arithmetic()
-        present["wgsl"] = True
+        # probe kernels.  Choosing it here keeps them out of every timing.  An
+        # adapter on which no variant passes cannot run the engine, and the
+        # rest of the run goes on without it.
+        import hifuku.wgsl.likelihood as likelihood
+        try:
+            likelihood.choose_arithmetic()
+            present["wgsl"] = True
+        except Exception as exc:  # noqa: BLE001 - recorded as the skip reason
+            present["wgsl"] = f"no float-float arithmetic: {type(exc).__name__}: {exc}"
     return present
 
 
@@ -176,11 +182,18 @@ def time_wgsl(call: Callable, repeats: int, names: Iterable[str] | None = None,
     return out[:warmup], out[warmup:]
 
 
-def time_cuda(call: Callable, repeats: int, warmup: int = 1) -> tuple[list, list]:
-    """``(warmup, values)``: seconds from a launch to its synchronize."""
+def time_cuda(call: Callable, repeats: int, warmup: int = 1,
+              before: Callable | None = None) -> tuple[list, list]:
+    """``(warmup, values)``: seconds from a launch to its synchronize.
+
+    ``before``, when given, runs before each call and outside its timing, for
+    example to put a new input on the device.
+    """
     from numba import cuda
     out = []
     for _ in range(warmup + repeats):
+        if before is not None:
+            before()
         cuda.synchronize()
         start = time.perf_counter()
         call()
@@ -239,8 +252,44 @@ def workload(level: str, name: str, engines: tuple):
 #: Words copied by the bandwidth workload, invocations of the fma workload.
 _CALIBRATION = {"smoke": (1 << 18, 1 << 12), "small": (1 << 24, 1 << 16),
                 "medium": (1 << 26, 1 << 18), "large": (1 << 28, 1 << 20)}
+#: The least time one submission of a calibration takes.  A submission runs as
+#: many dispatches as this needs, so that its own cost is a small part of it.
+_CALIBRATION_SECONDS = {"smoke": 0.002, "small": 0.05, "medium": 0.1, "large": 0.2}
+#: The most dispatches one calibration submission runs.
+_CALIBRATION_DISPATCHES = 4096
 #: Iterations of the fma loop; each does four independent fma chains.
 _FMA_LOOP = 1024
+
+
+def _amortized(run_n: Callable, timer: Callable, target: float, repeats: int):
+    """``(dispatches, warmup, values)`` for a kernel run ``dispatches`` times
+    in one submission, with each value the time of one dispatch.
+
+    The count doubles from one until a submission takes ``target`` seconds,
+    and the doubling runs are the warm-up.  A submission costs the same
+    whatever it holds, so this divides that cost among many dispatches, where
+    one dispatch of a small kernel would be mostly submission.  A first run,
+    which compiles the kernel, is not part of the doubling.
+    """
+    _w, (first,) = timer(lambda: run_n(1), 1, warmup=0)
+    n, warmup = 1, [first]
+    while True:
+        _w, (seconds,) = timer(lambda: run_n(n), 1, warmup=0)
+        warmup.append(seconds / n)
+        if seconds >= target or n >= _CALIBRATION_DISPATCHES:
+            break
+        n *= 2
+    _w, values = timer(lambda: run_n(n), repeats, warmup=0)
+    return n, warmup, [v / n for v in values]
+
+
+def _binding_words(words: int) -> int:
+    """``words`` within one storage binding of the WebGPU adapter, if any, so
+    that both engines copy the same amount on one machine."""
+    adapter = _adapter()
+    if adapter is None:
+        return words
+    return min(words, adapter["max_binding_bytes"] // 4)
 
 
 def _wgsl_kernels():
@@ -267,8 +316,10 @@ def _wgsl_kernels():
 
 @workload("calibration", "copy_bandwidth", ("wgsl", "cuda"))
 def _copy_bandwidth(engine, size, repeats):
-    words = _CALIBRATION[size][0]
-    params = {"bytes_moved": 8 * words}
+    """A copy by a compute kernel, one word per invocation, on both engines."""
+    words = _binding_words(_CALIBRATION[size][0])
+    target = _CALIBRATION_SECONDS[size]
+    params = {"bytes_moved": 8 * words, "method": "kernel", "target_seconds": target}
     if engine == "wgsl":
         from hifuku.wgsl.resident import Resident, Step
         from hifuku.constants import WGSL_WORKGROUP_SIZE as G
@@ -277,30 +328,47 @@ def _copy_bandwidth(engine, size, repeats):
         r.alloc("sink", np.uint32, (words,))
         step = Step(_wgsl_kernels()[0], r.grid(-(-words // G)), ("source", "sink"),
                     name="copy")
-        record = measured(params, *time_wgsl(lambda: r.run([step]), repeats), "host")
+        n, warm, values = _amortized(lambda k: r.run([step] * k), time_wgsl, target,
+                                     repeats)
+        record = measured({**params, "dispatches": n}, warm, values, "host")
         r.release()
     else:
         from numba import cuda
+
+        @cuda.jit
+        def copy(source, sink):
+            i = cuda.grid(1)
+            if i < sink.size:
+                sink[i] = source[i]
+
         source = cuda.device_array(words, np.uint32)
         sink = cuda.device_array(words, np.uint32)
-        record = measured(params, *time_cuda(lambda: sink.copy_to_device(source),
-                                             repeats), "device")
+
+        def run_n(k):
+            for _ in range(k):
+                copy[-(-words // 256), 256](source, sink)
+        n, warm, values = _amortized(run_n, time_cuda, target, repeats)
+        record = measured({**params, "dispatches": n}, warm, values, "device")
     yield record
     yield rate(record, "bandwidth", "GB/s", 8 * words / 1e9)
 
 
 @workload("calibration", "fma_throughput", ("wgsl", "cuda"))
 def _fma_throughput(engine, size, repeats):
-    n = _CALIBRATION[size][1]
-    flops = 2 * 4 * _FMA_LOOP * n
-    params = {"invocations": n, "loop": _FMA_LOOP, "flops": flops}
+    n_inv = _CALIBRATION[size][1]
+    target = _CALIBRATION_SECONDS[size]
+    flops = 2 * 4 * _FMA_LOOP * n_inv
+    params = {"invocations": n_inv, "loop": _FMA_LOOP, "flops": flops,
+              "target_seconds": target}
     if engine == "wgsl":
         from hifuku.wgsl.resident import Resident, Step
         from hifuku.constants import WGSL_WORKGROUP_SIZE as G
         r = Resident()
-        r.alloc("sink", np.float32, (n,))
-        step = Step(_wgsl_kernels()[1], r.grid(-(-n // G)), ("sink",), name="fma")
-        record = measured(params, *time_wgsl(lambda: r.run([step]), repeats), "host")
+        r.alloc("sink", np.float32, (n_inv,))
+        step = Step(_wgsl_kernels()[1], r.grid(-(-n_inv // G)), ("sink",), name="fma")
+        n, warm, values = _amortized(lambda k: r.run([step] * k), time_wgsl, target,
+                                     repeats)
+        record = measured({**params, "dispatches": n}, warm, values, "host")
         r.release()
     else:
         from numba import cuda, float32
@@ -321,9 +389,13 @@ def _fma_throughput(engine, size, repeats):
                 d = cuda.fma(d, float32(0.999), float32(1e-7))
             sink[i] = a + b + c + d
 
-        sink = cuda.device_array(n, np.float32)
-        record = measured(params, *time_cuda(lambda: fma_loop[-(-n // 128), 128](sink),
-                                             repeats), "device")
+        sink = cuda.device_array(n_inv, np.float32)
+
+        def run_n(k):
+            for _ in range(k):
+                fma_loop[-(-n_inv // 128), 128](sink)
+        n, warm, values = _amortized(run_n, time_cuda, target, repeats)
+        record = measured({**params, "dispatches": n}, warm, values, "device")
     yield record
     yield rate(record, "fma_throughput", "GFLOP/s", flops / 1e9)
 
@@ -710,6 +782,24 @@ def _walker_placement(engine, size, repeats):
     yield from _stage_records({"walkers": walkers, "taxa": taxa}, calls, names, repeats)
 
 
+def _evaluation_seconds(records) -> float:
+    """The WGSL stages of one evaluation, with the post-order counted once.
+
+    The fitness and the placement each order the trees, where the CUDA
+    kernel orders each tree once, so only the first post-order counts.
+    """
+    total, ordered = 0.0, False
+    for r in records:
+        if r.name == "walker orders":
+            if ordered:
+                continue
+            ordered = True
+        if r.name in ("walker orders", "transition matrices", "walker peel",
+                      "walker placement"):
+            total += r.run_s
+    return total
+
+
 @workload("kernel", "walker_evaluation", ("wgsl", "cuda"))
 def _walker_evaluation(engine, size, repeats):
     """A walker's fitness and its place on the chart, from its tree.
@@ -726,13 +816,14 @@ def _walker_evaluation(engine, size, repeats):
         from hifuku.wgsl.walker import walker_fitness
         chart = chart_data(c.trees[0], c.anchors, c.triangle)
 
-        def both():
-            walker_fitness(c.states, c.leaf_rows, c.alignment, c.model)
-            walker_placement(c.states, chart)
-        names = ("walker orders", "transition matrices", "walker peel",
-                 "walker placement")
-        warm, values = time_wgsl(both, repeats, names=names)
-        yield measured(params, warm, values, "host")
+        from hifuku.wgsl.device import profiling
+        series = []
+        for _ in range(1 + repeats):
+            with profiling() as records:
+                walker_fitness(c.states, c.leaf_rows, c.alignment, c.model)
+                walker_placement(c.states, chart)
+            series.append(_evaluation_seconds(records))
+        yield measured(params, series[:1], series[1:], "host")
     else:
         import hifuku.gpu_walk as gpu_walk
         yield measured(params, *_time_cuda_kernel(
@@ -799,10 +890,16 @@ def _pool(engine, size, repeats, which):
             arch.resident.run(arch.placement_steps(cells))
 
         def tally():
-            arch.write_tally_fields(moves, flags, batches[0][1])
             arch.resident.run([arch.tally_step(parents, 4, 64, -4900.0, 20.0)])
 
         arch.place_candidates(*batches[0], sink=cells)
+        if which == "tally":
+            # The fields go up once, before the timing, as the CUDA tally's
+            # inputs are on the device before its timing.
+            arch.write_tally_fields(moves, flags, batches[0][1])
+            queue = arch.resident.device.queue
+            queue.submit([])
+            queue.on_submitted_work_done_sync()
         # One submission each; its record holds the whole placement or tally.
         record = measured(params, *time_wgsl(place if which == "place" else tally,
                                              repeats), "host")
@@ -819,6 +916,11 @@ def _pool(engine, size, repeats, which):
         d_moves, d_flags = cuda.to_device(moves), cuda.to_device(flags)
         d_parents = cuda.to_device(parents)
 
+        def fresh():
+            # A new batch for each placement, as on the WGSL engine, on the
+            # device before the timing.
+            batch[:] = [cuda.to_device(a) for a in _pool_batch(rng, n, sdim, cells)]
+
         def place():
             ga.place_candidates(dev, *batch, slot, cells, cand_outcome=out, cand_gain=gain)
 
@@ -828,8 +930,10 @@ def _pool(engine, size, repeats, which):
                 np.int32(4), np.int32(64), np.float64(-4900.0), np.float64(20.0),
                 dev["stat_moves"])
         place()
-        record = measured(params, *time_cuda(place if which == "place" else tally,
-                                             repeats), "device")
+        if which == "place":
+            record = measured(params, *time_cuda(place, repeats, before=fresh), "device")
+        else:
+            record = measured(params, *time_cuda(tally, repeats), "device")
     yield record
 
 
@@ -932,6 +1036,32 @@ def _walk_pass(engine, size, repeats):
                           *time_host(one_pass, repeats), "wall")
     yield record
     yield rate(record, "variations", "1/s", walkers * _PASS_STEPS)
+    if engine == "wgsl":
+        yield _longest_dispatch(handle, record["params"], repeats)
+
+
+def _longest_dispatch(handle, params: dict, repeats: int) -> dict:
+    """The longest single dispatch of a WGSL pass, and its stage.
+
+    A browser and the Windows driver stop a GPU task that runs for about two
+    seconds.  Each dispatch of the pass runs here in a submission of its own,
+    so each value is the longest of one pass, with the cost of a submission.
+    """
+    from hifuku.wgsl.device import profiling
+    walk, M = handle.walk, handle.walk.M
+    slots = np.resize(handle.known_slot, M).astype(np.int32)
+    niches = np.resize(handle.known_niche, M).astype(np.int32)
+    series, worst = [], (0.0, "")
+    for _ in range(1 + repeats):
+        with profiling() as records:
+            for step in walk.pass_steps(slots, niches, float("-inf"), float("-inf"),
+                                        float("inf")):
+                walk.resident.run([step])
+        top = max(records, key=lambda r: r.run_s)
+        series.append(top.run_s)
+        worst = max(worst, (top.run_s, top.name))
+    return measured({**params, "stage": worst[1]}, series[:1], series[1:], "host",
+                    metric="longest_dispatch", unit="s")
 
 
 # -- surveys ------------------------------------------------------------------
@@ -975,9 +1105,10 @@ def _survey(engine, size, repeats):
     def fits(r):
         return [r[1].archive.elites[k].logL for k in r[1].archive.keys]
     improved = MOVE_COUNTERS.index("improved")
-    # The driver's checkpoint time is device time on CUDA, the host's wait on
-    # the WGSL engine, and elapsed host work on the CPU engine.
-    timing = {"cuda": "device", "wgsl": "host", "cpu": "wall"}[engine]
+    # The driver's checkpoint time is GPU time between CUDA events on the CUDA
+    # engine.  The WGSL and CPU engines measure no device time, so the driver
+    # takes the elapsed time of the whole call, host work included.
+    timing = {"cuda": "events", "wgsl": "wall", "cpu": "wall"}[engine]
     yield measured(base, *series(lambda r: r[0] / budget), "wall",
                    metric="seconds_per_variation", unit="s")
     yield measured(base, *series(lambda r: float(np.mean(r[1].checkpoint_seconds))),
