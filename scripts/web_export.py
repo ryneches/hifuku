@@ -171,6 +171,24 @@ def _ops(log, role_of: dict, needs_runtime: bool) -> list:
     return ops
 
 
+def _fitted(ctx, params):
+    """The parameters sized as WgslBackend.fit sizes them, without its probe
+    of the device's memory: the walker count is the largest whose buffers fit
+    one storage binding and one dispatch dimension, at most ARCHIVE_WALK_M.
+    The probe halves the count on a device that runs out of memory, which
+    would make the export depend on the machine that runs it; the browser's
+    default limits alone decide it here."""
+    from hifuku.constants import ARCHIVE_WALK_M
+    from hifuku.wgsl.backend import _walker_bytes
+    from hifuku.wgsl.device import storage_limit, workgroup_limit
+
+    if not params.needs_fitting:
+        return params
+    per_walker = max(_walker_bytes(ctx, params.walk_steps).values())
+    walkers = min(ARCHIVE_WALK_M, workgroup_limit(), storage_limit() // per_walker)
+    return params.fitted(int(walkers))
+
+
 def prepare_task(run, task, variant) -> tuple:
     """Prepare and seed one survey in ``variant``, recorded; return the task's
     record, its kernels by role, and the open handle and backend."""
@@ -189,7 +207,7 @@ def prepare_task(run, task, variant) -> tuple:
             backend = WgslBackend()
             ctx = run.context(task)
             params = driver._resolve_cell(ctx, run.params)
-            params = backend.fit(ctx, params)
+            params = _fitted(ctx, params)
             placed = {}
             place = backend._place
 

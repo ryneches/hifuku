@@ -81,6 +81,14 @@ _DEVICE_FIXTURES = {"pass.json", "newick.json", "survey.json"}
 def test_the_committed_export_is_what_the_code_writes(tmp_path):
     """A change to Hifuku that changes a kernel or a framework must be
     exported again, and this fails until it is."""
+    from hifuku.constants import WEBGPU_DEFAULT_LIMITS
+    from hifuku.wgsl.device import buffer_limit, storage_limit, workgroup_limit
+    own = {"storage": storage_limit(), "buffer": buffer_limit(),
+           "workgroups": workgroup_limit()}
+    short = {k: v for k, v in own.items() if v < WEBGPU_DEFAULT_LIMITS[k]}
+    if short:
+        pytest.skip(f"this device's limits {short} are below the WebGPU defaults that "
+                    f"the export is sized to, so it cannot reproduce the export")
     _exporter().main(["--app", str(tmp_path / "app"),
                       "--fixtures", str(tmp_path / "fixtures")])
     for kind, fresh, committed in (
