@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import time
 from collections.abc import Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass
 
 import numpy as np
@@ -29,6 +30,7 @@ from hifuku.wgsl.device import (
     default_device,
     record,
     runtime_group,
+    workgroup_limit,
 )
 from hifuku.constants import WGSL_RUNTIME_GROUP, WGSL_WORKGROUP_SIZE
 
@@ -75,6 +77,34 @@ def _words(nbytes: int) -> int:
     return max(4, (nbytes + 3) // 4 * 4)
 
 
+#: The logs that :func:`recording` has open.
+_LOGS: list = []
+
+
+@contextmanager
+def recording():
+    """Log every allocation, write and run of every :class:`Resident` in the
+    ``with`` block, in 32-bit words, and yield the log.
+
+    An entry is ``("alloc", name, n_words)``, ``("write", name, word_offset,
+    words)`` or ``("run", steps)``.  Each step is ``(code, workgroups,
+    bindings, needs_runtime, name)``, and a binding is a buffer name or the
+    host words that the step binds for its submission.  The browser export
+    replays such a log to set up a survey on another WebGPU device.
+    """
+    log: list = []
+    _LOGS.append(log)
+    try:
+        yield log
+    finally:
+        _LOGS.remove(log)
+
+
+def _log(entry) -> None:
+    for log in _LOGS:
+        log.append(entry)
+
+
 class Resident:
     """Named storage buffers on the process's WebGPU device.
 
@@ -109,6 +139,7 @@ class Resident:
         buffer = self.device.create_buffer(size=_words(size * dtype.itemsize),
                                            usage=usage)
         self._buffers[name] = _Buffer(buffer, dtype, size)
+        _log(("alloc", name, size * dtype.itemsize // 4))
         if fill is None or size == 0:
             return
         value = np.array([fill], dtype=dtype)
@@ -134,7 +165,7 @@ class Resident:
         device's limit.
         """
         if limit is None:
-            limit = int(self.device.limits["max-compute-workgroups-per-dimension"])
+            limit = workgroup_limit()
         if groups <= limit:
             return groups
         return (limit, -(-groups // limit))
@@ -147,6 +178,8 @@ class Resident:
             raise ValueError(f"a write of {data.size} elements at {offset} runs "
                              f"past the end of {name!r}, which holds {b.size}")
         if data.size:
+            _log(("write", name, offset * b.dtype.itemsize // 4,
+                  data.view(np.uint32).copy()))
             self.device.queue.write_buffer(b.buffer, offset * b.dtype.itemsize,
                                            data)
 
@@ -176,6 +209,15 @@ class Resident:
             compiled = compiled or fresh
             prepared.append((step, pipeline))
         compiled_at = time.perf_counter()
+        if _LOGS:
+            _log(("run", [
+                (step.code, step.workgroups,
+                 tuple(entry if isinstance(entry, str)
+                       else np.ascontiguousarray(entry).view(np.uint32).copy()
+                       for entry in step.bindings),
+                 bool(step.arithmetic is not None and step.arithmetic.needs_runtime),
+                 step.name)
+                for step in steps]))
 
         encoder = self.device.create_command_encoder()
         compute_pass = encoder.begin_compute_pass()
