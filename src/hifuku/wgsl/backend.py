@@ -56,6 +56,20 @@ def _walker_bytes(ctx: RunContext, walk_steps: int) -> dict:
     }
 
 
+def _probe(walkers: int, sizes: dict) -> None:
+    """Allocate the walkers' largest buffers once, and give them back.
+
+    Raises ``wgpu.GPUOutOfMemoryError`` when the device cannot hold them.
+    """
+    from hifuku.wgsl.resident import Resident
+    r = Resident()
+    try:
+        for i, nbytes in enumerate(sizes.values()):
+            r.alloc(f"probe{i}", np.uint32, (-(-walkers * nbytes // 4),))
+    finally:
+        r.release()
+
+
 def _unified_memory() -> bool:
     """True when the adapter shares its memory with the host."""
     try:
@@ -89,22 +103,39 @@ class WgslBackend(DeviceBackend):
     def fit(self, ctx: RunContext, params):
         """Size the walker count to the device's bindings.
 
-        WebGPU reports no free memory, so the count is the largest whose
-        per-walker buffers stay within one storage binding and whose walkers
-        stay within one dispatch dimension, capped at ``ARCHIVE_WALK_M``.  A
-        count a layer stated is not measured; ``prepare`` refuses it if a
-        binding cannot hold it.
+        WebGPU reports no device memory.  The count starts at the largest
+        whose per-walker buffers stay within one storage binding and whose
+        walkers stay within one dispatch dimension, capped at
+        ``ARCHIVE_WALK_M``.  The walkers' largest buffers are then allocated,
+        and the count is halved on each out-of-memory error until they
+        allocate.  A count the caller stated is not measured; ``prepare``
+        refuses it if the device cannot hold it.
         """
         if not params.needs_fitting:
             return params
         if not ctx.start_trees:
             raise ValueError("a survey needs at least one start tree to seed")
+        import wgpu
+
         limit = storage_limit()
-        per_walker = max(_walker_bytes(ctx, params.walk_steps).values())
+        sizes = _walker_bytes(ctx, params.walk_steps)
+        per_walker = max(sizes.values())
         walkers = min(ARCHIVE_WALK_M, workgroup_limit(), limit // per_walker)
         if walkers < 1:
             raise ValueError(f"one walker needs {per_walker} bytes in one binding, and "
                              f"this device's bindings hold {limit}")
+        # WebGPU reports no device memory, so the count is found by allocating
+        # the walkers' largest buffers, halving it on each out-of-memory error.
+        while True:
+            try:
+                _probe(walkers, sizes)
+                break
+            except wgpu.GPUOutOfMemoryError:
+                if walkers == 1:
+                    raise ValueError(
+                        f"one walker's buffers ({sum(sizes.values())} bytes) do not "
+                        f"allocate on this device") from None
+                walkers //= 2
         return params.fitted(int(walkers))
 
     def _allocate(self, ctx: RunContext, params, common: dict,
@@ -134,14 +165,36 @@ class WgslBackend(DeviceBackend):
                              f"{n_seeds + n_restored} seeds and restored elites; one "
                              f"storage binding of this device holds {limit} bytes")
         # A seed or resume placement is one batch, as on the CUDA engine, so the
-        # candidate buffer holds the largest of the three.
-        archive = WgslArchive(n_niche=n_side * n_side + 1, capacity=capacity,
-                              state_dim=sdim, n_cand=max(M * K, n_seeds, n_restored))
+        # candidate buffer holds the largest of the three.  WebGPU reports no
+        # device memory, so a pool the device cannot hold is halved until it
+        # allocates, but never below the trees it must place.
+        import wgpu
+
+        needed = n_seeds + n_restored
+        while True:
+            try:
+                archive = WgslArchive(n_niche=n_side * n_side + 1, capacity=capacity,
+                                      state_dim=sdim,
+                                      n_cand=max(M * K, n_seeds, n_restored))
+                break
+            except wgpu.GPUOutOfMemoryError:
+                if capacity <= needed:
+                    raise ValueError(
+                        f"a pool of {capacity} trees of {sdim} words, the seeds and "
+                        f"restored elites, does not allocate on this device") from None
+                capacity = max(needed, capacity // 2)
         r1, r2, r3 = common["anchors"]
-        walk = WgslWalk(archive, common["canon_seeds"][0], (r1, r2, r3), ctx.triangle,
-                        ctx.alignment, ctx.model, params, M, K, params.cell,
-                        params.origin, self._extent(ctx, params.origin),
-                        arithmetic=archive.arithmetic)
+        try:
+            walk = WgslWalk(archive, common["canon_seeds"][0], (r1, r2, r3),
+                            ctx.triangle, ctx.alignment, ctx.model, params, M, K,
+                            params.cell, params.origin, self._extent(ctx, params.origin),
+                            arithmetic=archive.arithmetic)
+        except wgpu.GPUOutOfMemoryError:
+            archive.resident.release()
+            raise ValueError(
+                f"the buffers of {M} walkers do not allocate on this device beside a "
+                f"pool of {capacity} trees.  Lower n_walkers, or leave it to the "
+                f"engine.") from None
         walk.set_rng(initial_states(M, params.seed))
         return WgslHandle(**common, archive=archive, walk=walk)
 

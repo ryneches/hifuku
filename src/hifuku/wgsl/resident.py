@@ -119,6 +119,13 @@ class Resident:
         else:
             self.write(name, np.full(size, fill, dtype=dtype))
 
+    def release(self) -> None:
+        """Destroy every buffer, so that the device can give its memory back
+        at once rather than when Python collects the objects."""
+        for b in self._buffers.values():
+            b.buffer.destroy()
+        self._buffers.clear()
+
     def grid(self, groups: int, limit: int | None = None):
         """A workgroup count as ``(x, y)`` within the per-dimension limit.
 

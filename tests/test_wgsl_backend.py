@@ -70,6 +70,84 @@ def test_a_stated_walker_count_past_the_binding_limit_is_refused(ctx, monkeypatc
         backend.prepare(ctx, _params(n_walkers=64, walk_steps=2))
 
 
+@pytest.fixture
+def small_device(monkeypatch):
+    """A device that runs out of memory past a total, as a driver reports it.
+
+    WebGPU reports no device memory, so the engine learns the limit only from
+    an allocation that fails.  Each Resident counts what it holds; one that
+    would pass the total raises GPUOutOfMemoryError, and release frees it.
+    """
+    import wgpu
+    from hifuku.wgsl.resident import Resident
+
+    held = {"bytes": 0, "total": None, "refused": []}
+    real_alloc, real_release = Resident.alloc, Resident.release
+
+    def alloc(self, name, dtype, shape, fill=None):
+        nbytes = int(np.prod(shape)) * np.dtype(dtype).itemsize
+        if held["total"] is not None and held["bytes"] + nbytes > held["total"]:
+            held["refused"].append(nbytes)
+            raise wgpu.GPUOutOfMemoryError(f"out of memory for {name}")
+        real_alloc(self, name, dtype, shape, fill)
+        held["bytes"] += nbytes
+        self._held = getattr(self, "_held", 0) + nbytes
+
+    def release(self):
+        held["bytes"] -= getattr(self, "_held", 0)
+        self._held = 0
+        real_release(self)
+
+    monkeypatch.setattr(Resident, "alloc", alloc)
+    monkeypatch.setattr(Resident, "release", release)
+    return held
+
+
+def test_fit_halves_the_walker_count_until_the_walkers_allocate(ctx, small_device):
+    import hifuku.wgsl.backend as wb
+    params = ArchiveParams.resolve(_backend().caps.defaults,
+                                   dict(cell=0.125, n_iters=1024, converge=False))
+    per_walker = sum(wb._walker_bytes(ctx, params.walk_steps).values())
+    small_device["total"] = 10 * per_walker
+    fitted = _backend().fit(ctx, params)
+    assert fitted.n_walkers <= 10
+    assert fitted.n_walkers * 2 > 10 or fitted.n_walkers == wb.ARCHIVE_WALK_M
+    assert small_device["refused"]
+    assert small_device["bytes"] == 0          # the probe gave its memory back
+
+
+def test_fit_refuses_when_one_walker_does_not_allocate(ctx, small_device):
+    small_device["total"] = 1000
+    params = ArchiveParams.resolve(_backend().caps.defaults,
+                                   dict(cell=0.125, n_iters=1024, converge=False))
+    with pytest.raises(ValueError, match="one walker"):
+        _backend().fit(ctx, params)
+
+
+def test_prepare_halves_the_pool_until_it_allocates(ctx, small_device):
+    """The pool's capacity is what the run can reach; on a device that cannot
+    hold that much, it shrinks, and never below the seeds."""
+    from hifuku.walk_state import state_dim
+    backend = _backend()
+    params = _params(n_walkers=4, walk_steps=1, n_iters=200000, cell=0.02)
+    sdim = state_dim(ctx.start_trees[0].n_nodes)
+    small_device["total"] = 16 * 1024 * 1024
+    handle = backend.prepare(ctx, params)
+    assert handle.archive.capacity < params.variation_budget + 1
+    assert handle.archive.capacity * 4 * sdim < small_device["total"]
+    assert small_device["refused"]
+
+
+def test_prepare_refuses_a_stated_walker_count_the_device_cannot_hold(ctx, small_device):
+    """A stated shape is refused, not lowered, as on the CUDA engine."""
+    import hifuku.wgsl.backend as wb
+    per_walker = sum(wb._walker_bytes(ctx, 2).values())
+    small_device["total"] = 4 * per_walker
+    with pytest.raises(ValueError, match="64 walkers"):
+        _backend().prepare(ctx, _params(n_walkers=64, walk_steps=2, n_iters=256))
+    assert small_device["bytes"] == 0
+
+
 def test_a_resume_of_more_elites_than_one_pass_places_them_all(ctx):
     """Four walkers of one step write four candidates; a resume of more elites
     places them in one batch, as the CUDA engine does."""

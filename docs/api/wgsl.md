@@ -362,5 +362,13 @@ trees as a CUDA survey, and each fitness is within the walker bound.
 `scripts/wgsl_survey_compare.py` compares the CPU, CUDA and WGSL engines on
 one budget.
 
-WebGPU reports no free memory. `WgslBackend.fit` therefore sizes the walker
-count from the storage limit of one binding and the dispatch limit.
+WebGPU reports neither the total nor the free memory of a device, for reasons
+of portability and privacy. The engine therefore checks each buffer against
+the storage limit of one binding before it allocates, and finds the total by
+allocation. `WgslBackend.fit` allocates the walkers' largest buffers and halves
+a walker count left to the engine until they allocate. `prepare` halves the
+pool's capacity the same way, but never below the trees it must place. A
+walker count the caller states is not lowered: a device that cannot hold it
+refuses the run. This method relies on the driver to report an out-of-memory
+error. Some drivers stop the device instead. On a device that shares the
+host's memory, the host can begin to swap before the driver reports anything.
