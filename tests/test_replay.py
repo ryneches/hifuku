@@ -200,6 +200,30 @@ except Exception:                       # pragma: no cover
 @pytest.fixture(scope="module")
 def device_project(tmp_path_factory):
     """Two sealed device legs of geneB through the file, and the framework."""
+    return _device_legs(tmp_path_factory, "cuda", n_iters=20000)
+
+
+@pytest.fixture(scope="module")
+def wgsl_project(tmp_path_factory):
+    """Two sealed WebGPU legs of geneB through the file, and the framework."""
+    return _device_legs(tmp_path_factory, "wgsl", n_iters=4096)
+
+
+def _wgsl_ok():
+    from tests.wgsl_support import device_reason
+    return device_reason() is None
+
+
+@pytest.mark.skipif(not _wgsl_ok(), reason="needs a WebGPU device")
+def test_a_wgsl_leg_replays_on_the_wgsl_engine(wgsl_project):
+    """A record names the engine that wrote it, and a replay runs that one."""
+    project, _ = wgsl_project
+    assert project.run_by_label("leg1").surveys[0].engine == "wgsl"
+    assert replay_record(project, "leg1", "geneB").matches
+    assert replay_record(project, "leg2", "geneB").matches
+
+
+def _device_legs(tmp_path_factory, device, n_iters):
     from pathlib import Path
 
     from hifuku.framework import Framework, FrameworkSpec
@@ -210,15 +234,15 @@ def device_project(tmp_path_factory):
                          charts=[genes], model="auto", min_occupancy=0.0)
     framework = Framework.build(spec)
     params = dict(seed=0, force_full_run=True, logl_margin=50.0, n_walkers=32,
-                  walk_steps=8, n_iters=20000)
-    path = tmp_path_factory.mktemp("device") / "device.h5"
+                  walk_steps=8, n_iters=n_iters)
+    path = tmp_path_factory.mktemp(device) / "device.h5"
     for leg in (1, 2):
         survey = Survey.load(path) if path.exists() else None
         batch = Batch(framework=spec, label=f"leg{leg}",
                       work=[WorkSpec(chart=0, genes=["geneB"],
                                      resume="leg1" if leg == 2 else "")],
                       params=params)
-        run = SurveyRun.prepare(batch, framework, device="cuda", survey=survey)
+        run = SurveyRun.prepare(batch, framework, device=device, survey=survey)
         run.execute(run.tasks[0], monitor=False)
         if survey is None:
             Survey(framework=framework, runs=[run.finish()]).save(path)

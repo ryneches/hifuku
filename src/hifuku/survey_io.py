@@ -156,7 +156,17 @@ def _provenance(device: str, author: str | None) -> dict:
     import numba
     entry, entry_sha = _entry_point()
     cuda_version = "cpu"
-    if device != "cpu":
+    # A WebGPU run names the adapter that did the work, and no CUDA device.
+    extra = {}
+    if device == "wgsl":
+        cuda_version = "none"
+        try:
+            import wgpu
+            from hifuku.wgsl.device import adapter_summary
+            extra["wgsl_adapter"] = f"{adapter_summary()}; wgpu {wgpu.__version__}"
+        except Exception:
+            extra["wgsl_adapter"] = "unknown"
+    elif device != "cpu":
         try:
             from numba import cuda
             ctx = cuda.current_context()
@@ -179,6 +189,7 @@ def _provenance(device: str, author: str | None) -> dict:
         "entry_sha256": entry_sha,
         "timestamp": datetime.datetime.now(datetime.timezone.utc).isoformat(),
         "argv": " ".join(sys.argv),
+        **extra,
     }
 
 
@@ -1544,7 +1555,7 @@ class SurveyRun:
         # which is what a later mismatch report reads.
         provenance = dict(_provenance(self.device, author),
                           framework_digest=self.framework.digest(),
-                          device=self.device, device_arch=_device_arch())
+                          device=self.device, device_arch=_device_arch(self.device))
         return Run(label=self.batch.label, surveys=records,
                    provenance=provenance, timing=self.timing())
 

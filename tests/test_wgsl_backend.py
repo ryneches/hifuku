@@ -31,6 +31,18 @@ def test_the_device_name_selects_the_backend():
     assert isinstance(_resolve_backend("wgsl"), WgslBackend)
 
 
+def test_the_provenance_of_a_wgsl_run_names_its_adapter_and_no_cuda():
+    """Two runs that disagree should say which machines did the work."""
+    import wgpu
+    from hifuku.framework import _device_arch
+    from hifuku.survey_io import _provenance
+    from hifuku.wgsl.device import adapter_summary
+    record = _provenance("wgsl", "tester")
+    assert record["cuda_version"] == "none"
+    assert record["wgsl_adapter"] == f"{adapter_summary()}; wgpu {wgpu.__version__}"
+    assert _device_arch("wgsl") == adapter_summary()
+
+
 def test_the_backend_records_the_precision_of_what_it_stores():
     caps = _backend().caps
     assert caps.name == "wgsl"
