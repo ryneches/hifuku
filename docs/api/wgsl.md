@@ -144,7 +144,8 @@ engines' matrices can differ by this much at t = 0.
 `docs/theory/algebra/joldes2017tight-higham2002accuracy-expm1.py` derives
 every bound in this section.
 
-`scripts/wgsl_pmat_bench.py` times the rebuild against the CUDA engine's.
+The `transition_matrices` workload of `scripts/bench.py` times the rebuild
+against the CUDA engine's.
 
 ::: hifuku.wgsl.pmat.transition_matrices_ff
 
@@ -176,8 +177,9 @@ The fitness uses WGSL's float32 `log`, whose absolute error the WGSL
 specification bounds by 2^-21 on [0.5, 2.0]. `walker_fitness_error` gives the
 allowed distance from the CUDA engine's fitness for the same tree.
 `docs/theory/algebra/joldes2017tight-higham2002accuracy-walker-fitness.py`
-derives it. `scripts/wgsl_walker_bench.py` times the three kernels against the
-CUDA engine's seed-evaluation kernel.
+derives it. The `walker_fitness` workload of `scripts/bench.py` times the three
+kernels, and `walker_evaluation` times them with the placement against the CUDA
+engine's seed-evaluation kernel.
 
 ::: hifuku.wgsl.walker.walker_fitness
 
@@ -216,7 +218,8 @@ anchors' lengths in float32, and that rounding sets the bound of each device
 against the exact value. Float-float arithmetic does not reduce that bound
 below the float32 kind's.
 `docs/theory/algebra/higham2002accuracy-kuhner1994-residual-rounding.py`
-derives the bounds. `scripts/wgsl_placement_bench.py` times the placement.
+derives the bounds. The `walker_placement` workload of `scripts/bench.py` times
+the placement.
 
 ::: hifuku.wgsl.placement.walker_placement
 
@@ -256,7 +259,7 @@ first slide or scale.
 
 `hifuku.gpu_walk.walk_gpu` runs the CUDA walk kernel from given trees and
 generator states, and is the reference for these comparisons.
-`scripts/wgsl_moves_bench.py` times the moves.
+The `walker_moves` workload of `scripts/bench.py` times the moves.
 
 ::: hifuku.wgsl.moves.walk_moves
 
@@ -359,8 +362,8 @@ survey of one seed therefore draws one generator stream on both engines, and
 a snapshot of either engine continues on the other. With prune-regraft and
 interchange moves only, a WGSL survey reaches the same niches with the same
 trees as a CUDA survey, and each fitness is within the walker bound.
-`scripts/wgsl_survey_compare.py` compares the CPU, CUDA and WGSL engines on
-one budget.
+The `survey` workload of `scripts/bench.py` compares the CPU, CUDA and WGSL
+engines on one budget.
 
 A resume across the two engines restores the elites, the parent draw and the
 walker generators exactly, with two differences in the counters it carries.
