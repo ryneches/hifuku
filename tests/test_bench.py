@@ -140,6 +140,24 @@ def test_a_calibration_time_is_device_work_not_the_submission(bench, tmp_path):
             assert value * p["dispatches"] >= 0.5 * p["target_seconds"], (line["engine"], p)
 
 
+def test_a_calibration_slowed_throughout_is_corrected_by_the_repeats(bench):
+    """Another process on the same device can slow both runs of a count.  The
+    timed repeats then show a submission far shorter than the target, and the
+    count doubles again until they do not."""
+    per_dispatch, target = 1e-4, 1e-3
+    slow = iter([0.5, 0.5, 0.5])          # the compile run, then a slowed pair
+
+    def timer(call, repeats, warmup=0):
+        out = []
+        for _ in range(warmup + repeats):
+            n = call()
+            out.append(next(slow, None) or n * per_dispatch)
+        return out[:warmup], out[warmup:]
+
+    n, _warm, values = bench._amortized(lambda k: k, timer, target, 3)
+    assert all(v * n >= 0.5 * target for v in values)
+
+
 def test_one_slow_reading_does_not_set_the_dispatch_count(bench):
     """A preempted host can make one reading slow.  The count of dispatches
     must not stop doubling on it, or the timed repeats fall short of the

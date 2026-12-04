@@ -51,6 +51,12 @@ describe only what is current.
   `datasets/example.phy`, which nothing read. `scripts/make_test_data.sh` no
   longer makes `multigene_overlap`.
 
+### Fixed
+- The calibration workloads of `scripts/bench.py` double the dispatch count
+  again when the timed repeats show a submission shorter than half the
+  target. Another process on the same device could slow both runs that chose
+  the count, which left the count too small.
+
 ## [0.27.1] - 2026-12-04
 
 ### Changed

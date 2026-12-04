@@ -294,6 +294,11 @@ def _amortized(run_n: Callable, timer: Callable, target: float, repeats: int):
     which compiles the kernel, is not part of the doubling.  Each count is
     judged by the faster of two runs, so that one run the host slowed, for
     example by preempting the process, cannot stop the doubling early.
+
+    Another process on the same device can slow both runs of a count.  The
+    timed repeats then show it: a submission much shorter than the target.
+    The count then doubles again, the repeats it replaces join the warm-up,
+    and the repeats are timed again.
     """
     _w, (first,) = timer(lambda: run_n(1), 1, warmup=0)
     n, warmup = 1, [first]
@@ -303,8 +308,12 @@ def _amortized(run_n: Callable, timer: Callable, target: float, repeats: int):
         if min(pair) >= target or n >= _CALIBRATION_DISPATCHES:
             break
         n *= 2
-    _w, values = timer(lambda: run_n(n), repeats, warmup=0)
-    return n, warmup, [v / n for v in values]
+    while True:
+        _w, values = timer(lambda: run_n(n), repeats, warmup=0)
+        if min(values) >= 0.5 * target or n >= _CALIBRATION_DISPATCHES:
+            return n, warmup, [v / n for v in values]
+        warmup.extend(v / n for v in values)
+        n *= 2
 
 
 def _binding_words(words: int) -> int:
