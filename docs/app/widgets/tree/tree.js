@@ -171,6 +171,7 @@ function draw(svg, newick) {
     line.setAttribute("x2", String(nodes[c].x));
     line.setAttribute("y2", String(nodes[c].y));
     line.setAttribute("stroke-width", String(stroke));
+    line.setAttribute("stroke", "currentColor");
     line.setAttribute("class", "edge");
     svg.append(line);
   }
@@ -183,6 +184,8 @@ function draw(svg, newick) {
     text.setAttribute("y", String(n.y + size * 0.35));
     text.setAttribute("font-size", String(size));
     text.setAttribute("text-anchor", right ? "start" : "end");
+    text.setAttribute("fill", "currentColor");
+    text.setAttribute("font-family", "sans-serif");
     text.textContent = n.name;
     svg.append(text);
   }
@@ -198,6 +201,10 @@ const asEntry = (entry) => (typeof entry === "string" ? { newick: entry, caption
 function render({ model, el }) {
   const svg = /** @type {SVGSVGElement} */ (/** @type {unknown} */ (document.createElementNS(SVG, "svg")));
   svg.setAttribute("class", "tree");
+  // The widget sets its own size and colors, so a host without a style sheet
+  // shows it; a host's style sheet can still change them.
+  svg.style.width = "100%";
+  svg.style.aspectRatio = "1";
   const note = document.createElement("p");
   note.className = "note";
   note.textContent = "Select an item to see its tree.";

@@ -128,10 +128,17 @@ class View {
     this.hover = null;
   }
 
-  /** @param {{vertices: number[][], origin: number, cell: number, labels?: string[]}|null} g */
+  /**
+   * Take the geometry field.  A field without three vertices (null, or the
+   * empty object that a notebook host gives before the geometry is set)
+   * draws nothing.
+   * @param {{vertices?: number[][], origin?: number, cell?: number, labels?: string[]}|null} g
+   */
   setGeometry(g) {
-    this.geometry = g ? simplexGeometry(g.vertices, g.origin, g.cell) : null;
-    this.labels = g?.labels ?? [];
+    const ok = Array.isArray(g?.vertices) && g.vertices.length === 3;
+    this.geometry = ok ? simplexGeometry(/** @type {number[][]} */ (g?.vertices),
+      Number(g?.origin ?? 0), Number(g?.cell)) : null;
+    this.labels = ok ? g?.labels ?? [] : [];
   }
 
   /** @param {Int32Array} cells @param {Float32Array} values */

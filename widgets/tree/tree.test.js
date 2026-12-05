@@ -31,6 +31,18 @@ test("a select event draws the tree the model holds for the key", async () => {
   cleanup();
 });
 
+test("the drawing carries its own stroke and size, so a host without a style sheet shows it", async () => {
+  const model = createModel({ trees: { k: "(a:1,b:1,c:1);" }, requested: null, group: "t6" });
+  const el = fresh();
+  const cleanup = await mount(tree, el, model);
+  channel("t6").publish({ kind: "select", key: "k" });
+  const svg = /** @type {SVGSVGElement} */ (el.querySelector("svg"));
+  expect(svg.style.width).toBe("100%");
+  for (const line of Array.from(el.querySelectorAll("line"))) expect(line.getAttribute("stroke")).toBe("currentColor");
+  for (const text of Array.from(el.querySelectorAll("text"))) expect(text.getAttribute("fill")).toBe("currentColor");
+  cleanup();
+});
+
 test("a select event for a missing tree requests it, and the tree is drawn when it arrives", async () => {
   const model = createModel({ trees: {}, requested: null, group: "t2" });
   const el = fresh();

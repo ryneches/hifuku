@@ -10,6 +10,20 @@ describe only what is current.
 ## [Unreleased]
 
 ### Added
+- `hifuku.widgets.SurveyView` shows the chart, a trace and a tree of one
+  gene in a notebook (Jupyter or marimo). Give the view as the monitor of a
+  live run, or give it a stored survey. A hover on the chart shows the
+  trace of a niche, and a click shows its tree. It needs the new extra
+  `hifuku[notebook]`, which installs anywidget.
+- Three widgets in `widgets/`, which know nothing of surveys: `simplex`
+  (values on a triangular grid in barycentric coordinates), `trace` (a line
+  plot) and `tree` (an unrooted tree from Newick). Each one is an anywidget
+  front-end module, so it works in any anywidget host and on a static page.
+  Widgets of one group share hover and select events in the page.
+- A monitor can name `elite_ij`, `elite_logL` and `grid` at no cost: the
+  occupied niches and their log-likelihoods, which the driver reads at each
+  checkpoint, and the niche grid.
+- `SurveyRun.record(chart, gene)` gives the record of an executed task.
 - `scripts/bench_report.py` builds `docs/benchmarks/summary.md` and its two
   figures from the runs in `docs/benchmarks/runs/`: the runs, the device
   calibration and the survey speed of each engine with its gain over the CPU

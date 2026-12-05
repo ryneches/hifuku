@@ -1552,6 +1552,11 @@ class SurveyRun:
         self._records[(task.chart, task.gene)] = record
         return record
 
+    def record(self, chart: int, gene: str):
+        """Return the record of the task that surveyed ``gene`` on ``chart``,
+        or None before that task runs."""
+        return self._records.get((chart, gene))
+
     def finish(self, *, author=None) -> Run:
         """Assemble the executed records into a :class:`Run`.
 

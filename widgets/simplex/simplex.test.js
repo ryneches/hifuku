@@ -80,6 +80,20 @@ test("with no cells, the triangle is drawn and nothing throws", async () => {
   cleanup();
 });
 
+test("an empty geometry draws nothing, and a geometry set later is drawn", async () => {
+  const model = createModel({ geometry: {}, cells: new Int32Array(0), values: new Float32Array(0),
+    selected: null, group: "s6" });
+  const el = document.createElement("div");
+  const cleanup = await mount(simplex, el, model);
+  expect(viewOf(el).geometry).toBe(null);
+  model.set("geometry", geometry);
+  model.set("cells", Int32Array.from([1, 1]));
+  model.set("values", Float32Array.from([-2]));
+  expect(viewOf(el).geometry).not.toBe(null);
+  expect(viewOf(el).values.get("1,1")).toBe(-2);
+  cleanup();
+});
+
 test("binary fields arrive as a DataView in a notebook, and read the same", async () => {
   const cells = Int32Array.from([1, 2]);
   const values = Float32Array.from([-3]);
