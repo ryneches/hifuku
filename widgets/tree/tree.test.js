@@ -1,0 +1,85 @@
+// @vitest-environment happy-dom
+import { expect, test } from "vitest";
+import { readFileSync } from "node:fs";
+import { createModel, mount } from "../host.js";
+import { channel } from "../link.js";
+import tree, { equalAngleLayout, parseNewick } from "./tree.js";
+
+const fresh = () => document.createElement("div");
+
+test("the equal-angle layout places every leaf, and an edge's length is its branch length", () => {
+  const { nodes, edges } = equalAngleLayout("((a:1,b:2):0.5,(c:1,d:1):0.5,e:3);");
+  expect(nodes.filter((n) => n.name).map((n) => n.name).sort()).toEqual(["a", "b", "c", "d", "e"]);
+  const e = /** @type {any} */ (nodes.find((n) => n.name === "e"));
+  expect(Math.hypot(e.x - nodes[0].x, e.y - nodes[0].y)).toBeCloseTo(3, 10);
+  expect(edges.length).toBe(nodes.length - 1);
+  for (const [p, c] of edges) {
+    expect(Math.hypot(nodes[c].x - nodes[p].x, nodes[c].y - nodes[p].y)).toBeCloseTo(nodes[c].length, 10);
+  }
+});
+
+test("a quoted label with a quote reads back as written", () => {
+  expect(parseNewick("('it''s here':1,b:2,c:3);").children[0].name).toBe("it's here");
+});
+
+test("a select event draws the tree the model holds for the key", async () => {
+  const model = createModel({ trees: { k1: "(a:1,b:1,c:1);" }, requested: null, group: "t1" });
+  const el = fresh();
+  const cleanup = await mount(tree, el, model);
+  channel("t1").publish({ kind: "select", key: "k1" });
+  expect(el.querySelectorAll("line").length).toBe(3);
+  cleanup();
+});
+
+test("a select event for a missing tree requests it, and the tree is drawn when it arrives", async () => {
+  const model = createModel({ trees: {}, requested: null, group: "t2" });
+  const el = fresh();
+  const cleanup = await mount(tree, el, model);
+  channel("t2").publish({ kind: "select", key: "k2" });
+  expect(model.get("requested")).toBe("k2");
+  model.set("trees", { k2: { newick: "(a:1,b:1,c:1);", caption: "the elite" } });
+  expect(el.querySelectorAll("line").length).toBe(3);
+  expect(el.textContent).toContain("the elite");
+  cleanup();
+});
+
+test("a Newick string that does not parse gives a message, and the widget keeps working", async () => {
+  const model = createModel({ trees: { bad: "((a:1,b:1", good: "(a:1,b:1,c:1);" }, requested: null, group: "t3" });
+  const el = fresh();
+  const cleanup = await mount(tree, el, model);
+  channel("t3").publish({ kind: "select", key: "bad" });
+  expect(el.textContent).toMatch(/could not be read/);
+  channel("t3").publish({ kind: "select", key: "good" });
+  expect(el.querySelectorAll("line").length).toBe(3);
+  cleanup();
+});
+
+test("a caption replaces the parse message", async () => {
+  const model = createModel({ trees: { k: { newick: "", caption: "The tree could not be found." } },
+    requested: null, group: "t5" });
+  const el = fresh();
+  const cleanup = await mount(tree, el, model);
+  channel("t5").publish({ kind: "select", key: "k" });
+  expect(el.textContent).toBe("The tree could not be found.");
+  cleanup();
+});
+
+test("after its cleanup, a rendered copy no longer reacts to the channel", async () => {
+  const model = createModel({ trees: { k: "(a:1,b:1,c:1);" }, requested: null, group: "t4" });
+  const first = fresh(), second = fresh();
+  const cleanupFirst = await mount(tree, first, model);
+  const cleanupSecond = await mount(tree, second, model);
+  cleanupFirst();
+  channel("t4").publish({ kind: "select", key: "k" });
+  expect(first.querySelectorAll("line").length).toBe(0);
+  expect(second.querySelectorAll("line").length).toBe(3);
+  cleanupSecond();
+});
+
+test("the link block is the same as widgets/link.js", () => {
+  const block = (/** @type {string} */ p) => {
+    const t = readFileSync(new URL(p, import.meta.url), "utf8");
+    return t.slice(t.indexOf("// link begin"), t.indexOf("// link end"));
+  };
+  expect(block("./tree.js")).toBe(block("../link.js"));
+});

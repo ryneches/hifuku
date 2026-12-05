@@ -1,0 +1,45 @@
+# tree
+
+An unrooted tree drawn from Newick in the equal-angle layout (Felsenstein
+2004, *Inferring Phylogenies*, chapter 34). Each subtree gets an arc of the
+circle in proportion to its leaf count. Each edge points at the middle of
+the arc of its subtree, and its length is its branch length.
+
+The widget shows the tree of the key of the last `select` event in its
+group.
+
+## Model contract
+
+| Field | Direction | Content |
+|---|---|---|
+| `trees` | read | an object from key to a Newick string, or to `{ newick, caption }` |
+| `requested` | write | the key of a tree that the widget needs and does not have, or null |
+| `group` | read | the name of the linked-selection group |
+
+| Event | Direction | Effect |
+|---|---|---|
+| `select` | read | show the tree of the event's key |
+
+When `trees` has no entry for the selected key, the widget sets
+`requested` to the key. The code that feeds the widget then adds the entry
+to `trees`, and the widget draws it. A `caption` shows above the tree. When
+the Newick string is empty or does not parse, the widget shows the caption,
+or else a message that gives the reason.
+
+## Newick
+
+Labels are plain or in single quotes, with a quote in a quoted label
+written twice. A branch length follows a colon. Only the leaves get labels
+in the drawing.
+
+## On a static page
+
+```js
+import { createModel, mount } from "../host.js";
+import tree from "./tree.js";
+
+const model = createModel({ trees: { a: "((x:1,y:2):0.5,z:1);" }, requested: null, group: "main" });
+await mount(tree, document.getElementById("tree"), model);
+```
+
+The module also exports `parseNewick(text)` and `equalAngleLayout(newick)`.
