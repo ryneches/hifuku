@@ -22,6 +22,7 @@ import argparse
 import importlib.util
 import re
 import sys
+import textwrap
 from pathlib import Path
 
 import numpy as np
@@ -135,21 +136,39 @@ def calibration(table: pl.DataFrame) -> pl.DataFrame:
             .sort("_order", "machine", "engine").drop("_order"))
 
 
+#: The survey figures of a run, by metric.  The illumination rate and the
+#: setup time are recorded since the driver times the phases of a survey;
+#: an older run has only the whole-survey time, setup included.
+_SURVEY_METRICS = ("seconds_per_variation", "illumination_seconds_per_variation",
+                   "setup_seconds")
+
+
 def survey_rates(table: pl.DataFrame) -> pl.DataFrame:
-    """The time per variation of each engine's surveys, and its gain over the
-    CPU engine of the same machine, at the same size, on the same dataset."""
-    rates = (table.filter((pl.col("workload") == "survey")
-                          & (pl.col("metric") == "seconds_per_variation"))
-             .group_by("machine", "params_size", "params_dataset", "engine")
-             .agg(pl.col("value").median().alias("seconds_per_variation"))
-             .rename({"params_size": "size", "params_dataset": "dataset"}))
+    """The surveys of each engine: the time per variation of the illumination,
+    the setup time, the time per variation of the whole survey, and the gain
+    of each time per variation over the CPU engine of the same machine, at the
+    same size, on the same dataset."""
+    keys = ["machine", "params_size", "params_dataset", "engine"]
+    parts = []
+    for metric in _SURVEY_METRICS:
+        rows = table.filter((pl.col("workload") == "survey") & (pl.col("metric") == metric))
+        parts.append(rows.group_by(*keys).agg(pl.col("value").median().alias(metric))
+                     if rows.height else None)
+    rates = parts[0]
+    for part, metric in zip(parts[1:], _SURVEY_METRICS[1:]):
+        rates = (rates.with_columns(pl.lit(None, dtype=pl.Float64).alias(metric)) if part is None
+                 else rates.join(part, on=keys, how="left"))
+    rates = rates.rename({"params_size": "size", "params_dataset": "dataset"})
     cpu = (rates.filter(pl.col("engine") == "cpu")
            .select("machine", "size", "dataset",
-                   pl.col("seconds_per_variation").alias("_cpu")))
+                   pl.col("seconds_per_variation").alias("_cpu"),
+                   pl.col("illumination_seconds_per_variation").alias("_cpu_illumination")))
     return (rates.join(cpu, on=["machine", "size", "dataset"], how="left")
-            .with_columns((pl.col("_cpu") / pl.col("seconds_per_variation"))
-                          .alias("gain_over_cpu"))
-            .drop("_cpu")
+            .with_columns(
+                (pl.col("_cpu") / pl.col("seconds_per_variation")).alias("gain_over_cpu"),
+                (pl.col("_cpu_illumination") / pl.col("illumination_seconds_per_variation"))
+                .alias("illumination_gain_over_cpu"))
+            .drop("_cpu", "_cpu_illumination")
             .with_columns(_size_order().alias("_order"))
             .sort("_order", "dataset", "machine", "engine").drop("_order"))
 
@@ -202,24 +221,40 @@ def render(table: pl.DataFrame, figures: list) -> str:
         "",
         "## Survey speed",
         "",
-        "The time per variation of whole surveys, and how many times faster each "
-        "engine is than the CPU engine of the same machine, at the same size, on "
-        "the same dataset. The random dataset has the taxa and sites of the size; "
-        "the synthetic dataset is the eight-taxon genes of `datasets/synthetic_2d`.",
+        "A survey has a setup (the engine's preparation and the log-likelihood "
+        "of each walker's start tree), an illumination (the checkpoints) and a "
+        "finish. The illumination is the work that grows with the survey, so its "
+        "time per variation is the rate of a long survey. The setup is a fixed "
+        "cost, which dominates a short survey such as these. The whole survey is "
+        "the time of the call divided by its variations, setup included. Each "
+        "gain is how many times faster an engine is than the CPU engine of the "
+        "same machine, at the same size, on the same dataset. The random dataset "
+        "has the taxa and sites of the size; the synthetic dataset is the "
+        "eight-taxon genes of `datasets/synthetic_2d`. Runs recorded before the "
+        "driver timed the phases of a survey have the whole-survey time only: "
+        "their illumination and setup are not measured.",
         "",
-        _markdown(["Machine", "Size", "Dataset", "Engine", "Time per variation (ms)",
-                   "Gain over the CPU engine"],
+        _markdown(["Machine", "Size", "Dataset", "Engine",
+                   "Illumination per variation (ms)", "Gain (illumination)",
+                   "Setup (s)", "Whole survey per variation (ms)", "Gain (whole survey)"],
                   [[r["machine"], r["size"], r["dataset"], _ENGINE[r["engine"]],
+                    _sig(r["illumination_seconds_per_variation"] * 1e3)
+                    if r["illumination_seconds_per_variation"] is not None else "not measured",
+                    _sig(r["illumination_gain_over_cpu"]),
+                    _sig(r["setup_seconds"]) if r["setup_seconds"] is not None else "not measured",
                     _sig(r["seconds_per_variation"] * 1e3),
-                    _sig(r["gain_over_cpu"]) if r["gain_over_cpu"] is not None else ""]
+                    _sig(r["gain_over_cpu"])]
                    for r in rates.iter_rows(named=True)]),
     ]
     captions = {
-        "survey-rates": "Time per variation of surveys of the random dataset, "
-                        "by machine and engine, on a logarithmic scale.",
-        "survey-against-bandwidth": "Time per variation of WGSL surveys of the "
-                                    "random dataset against the copy bandwidth of "
-                                    "the same device, by size.",
+        "survey-rates": "Time per variation of the illumination of surveys of the "
+                        "random dataset, by machine and engine, on a logarithmic "
+                        "scale. A hatched bar is the whole survey, setup included, "
+                        "for a run that did not time the phases of its surveys.",
+        "survey-against-bandwidth": "Time per variation of the illumination of WGSL "
+                                    "surveys of the random dataset against the copy "
+                                    "bandwidth of the same device, by size. A hollow "
+                                    "mark is the whole survey, setup included.",
     }
     if figures:
         out += ["", "## Figures", ""]
@@ -250,7 +285,13 @@ def draw(table: pl.DataFrame, folder: Path) -> None:
     meta = {"pdf": {"CreationDate": None, "Producer": None},
             "png": {"Software": None}}
 
-    rates = survey_rates(table).filter(pl.col("dataset") == "random")
+    # The illumination rate where a run measured it; else the whole survey,
+    # setup included, drawn apart so the two are not read as one quantity.
+    rates = (survey_rates(table).filter(pl.col("dataset") == "random")
+             .with_columns(
+                 pl.col("illumination_seconds_per_variation").is_null().alias("whole"),
+                 pl.coalesce("illumination_seconds_per_variation", "seconds_per_variation")
+                 .alias("shown")))
     groups = rates.select("machine", "size").unique(maintain_order=True)
     fig, ax = plt.subplots(figsize=(7, 0.45 * len(rates) + 1.2))
     y, ticks, labels = 0, [], []
@@ -258,10 +299,13 @@ def draw(table: pl.DataFrame, folder: Path) -> None:
         part = rates.filter((pl.col("machine") == machine) & (pl.col("size") == size))
         start = y
         for r in part.iter_rows(named=True):
-            ax.barh(y, r["seconds_per_variation"] * 1e3, color=colors[r["engine"]])
+            ax.barh(y, r["shown"] * 1e3, color=colors[r["engine"]],
+                    hatch="///" if r["whole"] else None, edgecolor="white",
+                    alpha=0.55 if r["whole"] else 1.0)
             y += 1
         ticks.append((start + y - 1) / 2)
-        labels.append(f"{machine}\n({size})")
+        # A long device name wraps, so it does not narrow the plot.
+        labels.append(f"{textwrap.fill(machine, 26)}\n({size})")
         y += 0.6
     ax.set_yticks(ticks, labels)
     ax.invert_yaxis()
@@ -269,9 +313,13 @@ def draw(table: pl.DataFrame, folder: Path) -> None:
     ax.xaxis.set_major_formatter(_plain)
     ax.set_xlabel("time per variation (ms)")
     present = [e for e in ("cpu", "cuda", "wgsl") if e in set(rates["engine"])]
-    ax.legend([Patch(color=colors[e]) for e in present],
-              [_ENGINE[e] for e in present], frameon=False, loc="lower center",
-              bbox_to_anchor=(0.5, 1.0), ncol=len(present))
+    handles = [Patch(color=colors[e]) for e in present]
+    names = [_ENGINE[e] for e in present]
+    if rates["whole"].any():
+        handles.append(Patch(facecolor="#bbbbbb", hatch="///", edgecolor="white"))
+        names.append("whole survey, setup included")
+    ax.legend(handles, names, frameon=False, loc="lower center",
+              bbox_to_anchor=(0.5, 1.0), ncol=min(len(names), 3))
     fig.tight_layout()
     for ext in ("png", "pdf"):
         fig.savefig(folder / f"survey-rates.{ext}", dpi=150, metadata=meta[ext])
@@ -287,11 +335,16 @@ def draw(table: pl.DataFrame, folder: Path) -> None:
         part = wgsl.filter(pl.col("size") == size)
         if part.height == 0:
             continue
-        ax.scatter(part["bandwidth_gbs"], part["seconds_per_variation"] * 1e3,
-                   marker=markers[size], s=50, color=colors["wgsl"], label=size)
+        for whole in (False, True):
+            dots = part.filter(pl.col("whole") == whole)
+            if dots.height == 0:
+                continue
+            ax.scatter(dots["bandwidth_gbs"], dots["shown"] * 1e3, marker=markers[size], s=50,
+                       facecolors="none" if whole else colors["wgsl"],
+                       edgecolors=colors["wgsl"],
+                       label=f"{size}, whole survey" if whole else size)
         for r in part.iter_rows(named=True):
-            ax.annotate(r["machine"], (r["bandwidth_gbs"],
-                                       r["seconds_per_variation"] * 1e3),
+            ax.annotate(r["machine"], (r["bandwidth_gbs"], r["shown"] * 1e3),
                         xytext=(6, 4), textcoords="offset points", fontsize=8)
     ax.set_xscale("log")
     ax.set_yscale("log")

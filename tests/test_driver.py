@@ -417,6 +417,30 @@ def test_free_names_trigger_no_extra_read():
     assert "trees" not in backend.calls
 
 
+def test_the_result_times_the_setup_the_illumination_and_the_finish():
+    import time
+    backend = FakeBackend([(50, 5.0)] * 20)
+    seed, submit, finalize = backend.seed, backend.submit_batch, backend.finalize
+
+    def slow(fn, seconds):
+        def wrapped(*args, **kwargs):
+            time.sleep(seconds)
+            return fn(*args, **kwargs)
+        return wrapped
+    backend.seed = slow(seed, 0.2)
+    backend.submit_batch = slow(submit, 0.02)
+    backend.finalize = slow(finalize, 0.1)
+    started = time.perf_counter()
+    result = run_survey(backend, ctx=None, params=_params(), monitor=False)
+    elapsed = time.perf_counter() - started
+    phases = result.phase_seconds
+    assert set(phases) == {"setup", "illumination", "finish"}
+    assert phases["setup"] >= 0.2
+    assert phases["illumination"] >= 10 * 0.02
+    assert phases["finish"] >= 0.1
+    assert sum(phases.values()) <= elapsed
+
+
 def test_logl_map_triggers_exactly_one_map_read_per_checkpoint():
     backend = FakeBackend([(50, 5.0)] * 20)
     seen = []

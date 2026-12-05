@@ -1215,6 +1215,13 @@ def _surveys(engine, ctx, sizes: dict, walkers: int, budget: int, repeats: int):
     timing = {"cuda": "events", "wgsl": "wall", "cpu": "wall"}[engine]
     yield measured(base, *series(lambda r: r[0] / budget), "wall",
                    metric="seconds_per_variation", unit="s")
+    # The phases of the survey, timed the same way on every engine.  The
+    # illumination is the work that grows with a survey; the setup (the
+    # engine's preparation and the seed) is a fixed cost.
+    yield measured(base, *series(lambda r: r[1].phase_seconds["illumination"] / budget),
+                   "wall", metric="illumination_seconds_per_variation", unit="s")
+    yield measured(base, *series(lambda r: r[1].phase_seconds["setup"]), "wall",
+                   metric="setup_seconds", unit="s")
     yield measured(base, *series(lambda r: float(np.mean(r[1].checkpoint_seconds))),
                    timing, metric="seconds_per_checkpoint", unit="s")
     # The rest are what the surveys found, not times.

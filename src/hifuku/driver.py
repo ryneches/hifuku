@@ -96,6 +96,12 @@ class ArchiveResult:
     #: of the chunk.  A resumed call lists its own checkpoints only.  This
     #: varies between runs, so it is a fact of a record and not its state.
     checkpoint_seconds: tuple = ()
+    #: The elapsed seconds of the three phases of this call, the same on every
+    #: engine: ``setup`` (the grid, the engine's preparation, the seed or the
+    #: restore, and the first reads), ``illumination`` (the checkpoints) and
+    #: ``finish`` (the final read of the archive and the result).  Like
+    #: ``checkpoint_seconds``, these vary between runs.
+    phase_seconds: dict = dataclasses.field(default_factory=dict)
     converged: bool = False
     halt_iter: int = -1
     params: object = None
@@ -476,6 +482,7 @@ def run_survey(backend, ctx, params, *, monitor=None, task=None,
         The monitor names an unknown value, or a value this backend cannot
         serve.  The check runs before any survey work starts.
     """
+    called = time.perf_counter()
     # The cell comes first, and it comes from the data rather than from the
     # engine: it is the step one nearest-neighbor interchange makes across this
     # chart for this gene.  Both engines are then given the same grid, which is
@@ -701,6 +708,8 @@ def run_survey(backend, ctx, params, *, monitor=None, task=None,
             if not more:
                 break
 
+    illuminated = time.perf_counter()
+
     # A budget that ends before the QD-score rule halts gets a warning.  It
     # gives the growth exponent at the last checkpoint and what three
     # accumulation functions fitted to this survey project.
@@ -756,6 +765,9 @@ def run_survey(backend, ctx, params, *, monitor=None, task=None,
         moves=moves_rows,
         qd=qd_array,
         checkpoint_seconds=tuple(checkpoint_seconds),
+        phase_seconds={"setup": started - called,
+                       "illumination": illuminated - started,
+                       "finish": time.perf_counter() - illuminated},
         converged=converged,
         halt_iter=halt_iter,
         params=params,

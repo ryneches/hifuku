@@ -31,47 +31,47 @@ Copy bandwidth and float32 fma throughput are measured with as many dispatches i
 
 ## Survey speed
 
-The time per variation of whole surveys, and how many times faster each engine is than the CPU engine of the same machine, at the same size, on the same dataset. The random dataset has the taxa and sites of the size; the synthetic dataset is the eight-taxon genes of `datasets/synthetic_2d`.
+A survey has a setup (the engine's preparation and the log-likelihood of each walker's start tree), an illumination (the checkpoints) and a finish. The illumination is the work that grows with the survey, so its time per variation is the rate of a long survey. The setup is a fixed cost, which dominates a short survey such as these. The whole survey is the time of the call divided by its variations, setup included. Each gain is how many times faster an engine is than the CPU engine of the same machine, at the same size, on the same dataset. The random dataset has the taxa and sites of the size; the synthetic dataset is the eight-taxon genes of `datasets/synthetic_2d`. Runs recorded before the driver timed the phases of a survey have the whole-survey time only: their illumination and setup are not measured.
 
-| Machine | Size | Dataset | Engine | Time per variation (ms) | Gain over the CPU engine |
-|---|---|---|---|---|---|
-| Apple M2 Pro | small | random | CPU | 1.37 | 1 |
-| Apple M2 Pro | small | random | WGSL | 0.117 | 11.7 |
-| NVIDIA GB10 | small | random | CPU | 1.19 | 1 |
-| NVIDIA GB10 | small | random | CUDA | 0.0411 | 28.9 |
-| NVIDIA GB10 | small | random | WGSL | 0.07 | 17 |
-| Apple M2 Pro | small | synthetic_2d | CPU | 0.205 | 1 |
-| Apple M2 Pro | small | synthetic_2d | WGSL | 0.0583 | 3.52 |
-| NVIDIA GB10 | small | synthetic_2d | CPU | 0.177 | 1 |
-| NVIDIA GB10 | small | synthetic_2d | CUDA | 0.00714 | 24.7 |
-| NVIDIA GB10 | small | synthetic_2d | WGSL | 0.0273 | 6.47 |
-| Apple M4 Pro | medium | random | CPU | 10.6 | 1 |
-| Apple M4 Pro | medium | random | WGSL | 0.397 | 26.6 |
-| Intel Iris Xe Graphics (TGL GT2) | medium | random | CPU | 30.3 | 1 |
-| Intel Iris Xe Graphics (TGL GT2) | medium | random | WGSL | 1.1 | 27.6 |
-| NVIDIA GeForce RTX 4080 | medium | random | CPU | 20.2 | 1 |
-| NVIDIA GeForce RTX 4080 | medium | random | CUDA | 0.505 | 40.1 |
-| NVIDIA GeForce RTX 4080 | medium | random | WGSL | 0.379 | 53.4 |
-| NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition | medium | random | CPU | 12.9 | 1 |
-| NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition | medium | random | CUDA | 0.306 | 42.2 |
-| NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition | medium | random | WGSL | 0.282 | 45.8 |
-| Apple M4 Pro | medium | synthetic_2d | CPU | 0.158 | 1 |
-| Apple M4 Pro | medium | synthetic_2d | WGSL | 0.0188 | 8.43 |
-| Intel Iris Xe Graphics (TGL GT2) | medium | synthetic_2d | CPU | 0.568 | 1 |
-| Intel Iris Xe Graphics (TGL GT2) | medium | synthetic_2d | WGSL | 0.0266 | 21.3 |
-| NVIDIA GeForce RTX 4080 | medium | synthetic_2d | CPU | 0.363 | 1 |
-| NVIDIA GeForce RTX 4080 | medium | synthetic_2d | CUDA | 0.00783 | 46.4 |
-| NVIDIA GeForce RTX 4080 | medium | synthetic_2d | WGSL | 0.00514 | 70.7 |
-| NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition | medium | synthetic_2d | CPU | 0.205 | 1 |
-| NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition | medium | synthetic_2d | CUDA | 0.00498 | 41.3 |
-| NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition | medium | synthetic_2d | WGSL | 0.00407 | 50.5 |
+| Machine | Size | Dataset | Engine | Illumination per variation (ms) | Gain (illumination) | Setup (s) | Whole survey per variation (ms) | Gain (whole survey) |
+|---|---|---|---|---|---|---|---|---|
+| Apple M2 Pro | small | random | CPU | not measured |  | not measured | 1.37 | 1 |
+| Apple M2 Pro | small | random | WGSL | not measured |  | not measured | 0.117 | 11.7 |
+| NVIDIA GB10 | small | random | CPU | not measured |  | not measured | 1.19 | 1 |
+| NVIDIA GB10 | small | random | CUDA | not measured |  | not measured | 0.0411 | 28.9 |
+| NVIDIA GB10 | small | random | WGSL | not measured |  | not measured | 0.07 | 17 |
+| Apple M2 Pro | small | synthetic_2d | CPU | not measured |  | not measured | 0.205 | 1 |
+| Apple M2 Pro | small | synthetic_2d | WGSL | not measured |  | not measured | 0.0583 | 3.52 |
+| NVIDIA GB10 | small | synthetic_2d | CPU | not measured |  | not measured | 0.177 | 1 |
+| NVIDIA GB10 | small | synthetic_2d | CUDA | not measured |  | not measured | 0.00714 | 24.7 |
+| NVIDIA GB10 | small | synthetic_2d | WGSL | not measured |  | not measured | 0.0273 | 6.47 |
+| Apple M4 Pro | medium | random | CPU | not measured |  | not measured | 10.6 | 1 |
+| Apple M4 Pro | medium | random | WGSL | not measured |  | not measured | 0.397 | 26.6 |
+| Intel Iris Xe Graphics (TGL GT2) | medium | random | CPU | not measured |  | not measured | 30.3 | 1 |
+| Intel Iris Xe Graphics (TGL GT2) | medium | random | WGSL | not measured |  | not measured | 1.1 | 27.6 |
+| NVIDIA GeForce RTX 4080 | medium | random | CPU | not measured |  | not measured | 20.2 | 1 |
+| NVIDIA GeForce RTX 4080 | medium | random | CUDA | not measured |  | not measured | 0.505 | 40.1 |
+| NVIDIA GeForce RTX 4080 | medium | random | WGSL | not measured |  | not measured | 0.379 | 53.4 |
+| NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition | medium | random | CPU | not measured |  | not measured | 12.9 | 1 |
+| NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition | medium | random | CUDA | not measured |  | not measured | 0.306 | 42.2 |
+| NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition | medium | random | WGSL | not measured |  | not measured | 0.282 | 45.8 |
+| Apple M4 Pro | medium | synthetic_2d | CPU | not measured |  | not measured | 0.158 | 1 |
+| Apple M4 Pro | medium | synthetic_2d | WGSL | not measured |  | not measured | 0.0188 | 8.43 |
+| Intel Iris Xe Graphics (TGL GT2) | medium | synthetic_2d | CPU | not measured |  | not measured | 0.568 | 1 |
+| Intel Iris Xe Graphics (TGL GT2) | medium | synthetic_2d | WGSL | not measured |  | not measured | 0.0266 | 21.3 |
+| NVIDIA GeForce RTX 4080 | medium | synthetic_2d | CPU | not measured |  | not measured | 0.363 | 1 |
+| NVIDIA GeForce RTX 4080 | medium | synthetic_2d | CUDA | not measured |  | not measured | 0.00783 | 46.4 |
+| NVIDIA GeForce RTX 4080 | medium | synthetic_2d | WGSL | not measured |  | not measured | 0.00514 | 70.7 |
+| NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition | medium | synthetic_2d | CPU | not measured |  | not measured | 0.205 | 1 |
+| NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition | medium | synthetic_2d | CUDA | not measured |  | not measured | 0.00498 | 41.3 |
+| NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition | medium | synthetic_2d | WGSL | not measured |  | not measured | 0.00407 | 50.5 |
 
 ## Figures
 
-![Time per variation of surveys of the random dataset, by machine and engine, on a logarithmic scale.](figures/survey-rates.png)
+![Time per variation of the illumination of surveys of the random dataset, by machine and engine, on a logarithmic scale. A hatched bar is the whole survey, setup included, for a run that did not time the phases of its surveys.](figures/survey-rates.png)
 
-*Time per variation of surveys of the random dataset, by machine and engine, on a logarithmic scale.* [PDF](figures/survey-rates.pdf)
+*Time per variation of the illumination of surveys of the random dataset, by machine and engine, on a logarithmic scale. A hatched bar is the whole survey, setup included, for a run that did not time the phases of its surveys.* [PDF](figures/survey-rates.pdf)
 
-![Time per variation of WGSL surveys of the random dataset against the copy bandwidth of the same device, by size.](figures/survey-against-bandwidth.png)
+![Time per variation of the illumination of WGSL surveys of the random dataset against the copy bandwidth of the same device, by size. A hollow mark is the whole survey, setup included.](figures/survey-against-bandwidth.png)
 
-*Time per variation of WGSL surveys of the random dataset against the copy bandwidth of the same device, by size.* [PDF](figures/survey-against-bandwidth.pdf)
+*Time per variation of the illumination of WGSL surveys of the random dataset against the copy bandwidth of the same device, by size. A hollow mark is the whole survey, setup included.* [PDF](figures/survey-against-bandwidth.pdf)
