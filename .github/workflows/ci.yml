@@ -16,6 +16,7 @@ jobs:
     # GitHub-hosted aarch64 runner matches the project target arch.  These
     # runners have no NVIDIA GPU, so the CUDA tests skip; the CPU tests run.
     runs-on: ubuntu-24.04-arm
+    timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix:
@@ -106,12 +107,57 @@ jobs:
       - name: Run the test suite
         run: pytest -q
 
+  export:
+    name: browser export
+    # scripts/web_export.py writes what the browser application runs (the
+    # frameworks, the prepared surveys and the WGSL kernels) and the fixtures
+    # its tests compare with, from the code of this commit.  The export is not
+    # in the repository, so it cannot fall behind the code.
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 20
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v7
+        with:
+          # hatch-vcs reads the version from git history and tags.
+          fetch-depth: 0
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+
+      - name: Install a software Vulkan driver
+        # The export records each survey's setup on a WebGPU device; the
+        # runner has no GPU, so Mesa's llvmpipe is that device.
+        run: sudo apt-get update && sudo apt-get install -y mesa-vulkan-drivers
+
+      - name: Install the package
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[wgsl]"
+
+      - name: Write the export
+        run: python scripts/web_export.py
+
+      - name: Keep the export for the browser tests
+        uses: actions/upload-artifact@v4
+        with:
+          name: browser-export
+          path: |
+            docs/app/data
+            web/fixtures
+          if-no-files-found: error
+
   web:
     name: browser app (JavaScript) · ${{ matrix.os }}
     # The browser application in docs/app runs under Node with Dawn, the
     # WebGPU of Chrome.  Linux has no GPU and runs Mesa's llvmpipe; macOS runs
     # Dawn on Metal.  Each compares the browser engine with fixtures that
-    # Python wrote.
+    # Python wrote in the export job of the same commit.
+    needs: export
     strategy:
       fail-fast: false
       matrix:
@@ -124,6 +170,14 @@ jobs:
     steps:
       - name: Check out the repository
         uses: actions/checkout@v7
+
+      - name: Get the export of this commit
+        uses: actions/download-artifact@v4
+        with:
+          name: browser-export
+          # The artifact holds docs/app/data and web/fixtures from the
+          # repository root.
+          path: ${{ github.workspace }}
 
       - name: Install a software Vulkan driver
         if: runner.os == 'Linux'

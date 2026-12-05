@@ -35,10 +35,21 @@ jobs:
           cache: pip
           cache-dependency-path: pyproject.toml
 
+      - name: Install a software Vulkan driver
+        # The export records each survey's setup on a WebGPU device; the
+        # runner has no GPU, so Mesa's llvmpipe is that device.
+        run: sudo apt-get update && sudo apt-get install -y mesa-vulkan-drivers
+
       - name: Install the package and documentation dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install -e ".[docs,notebook]"
+          pip install -e ".[docs,notebook,wgsl]"
+
+      - name: Write the browser application's export
+        # The page "Try It in Your Browser" runs what this writes into
+        # docs/app/data.  It is not in the repository, so the site always
+        # runs the code it is built from.
+        run: python scripts/web_export.py
 
       - name: Build the site
         run: mkdocs build --strict
