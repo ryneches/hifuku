@@ -1,6 +1,6 @@
 // The trace of one niche: its elite's log-likelihood at each checkpoint.
 
-import uPlotModule from "../vendor/uPlot.esm.js";
+import uPlotModule from "../../../widgets/trace/vendor/uPlot.esm.js";
 
 /** The vendored module is not type-checked, so its constructor is typed here. */
 const uPlot = /** @type {new (options: object, data: unknown[], target: HTMLElement) => {destroy(): void}} */ (

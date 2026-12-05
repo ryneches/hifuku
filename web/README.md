@@ -68,5 +68,6 @@ a desktop, are checked by hand.
 
 ## Vendored libraries
 
-`npm run vendor` copies uPlot from `node_modules` into `docs/app/vendor/`,
-with its version and license in `docs/app/vendor/VENDOR.md`.
+`npm run vendor` copies uPlot from `node_modules` into
+`widgets/trace/vendor/`, with its version and license in
+`widgets/trace/vendor/VENDOR.md`.

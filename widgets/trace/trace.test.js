@@ -1,0 +1,56 @@
+// @vitest-environment happy-dom
+import { expect, test } from "vitest";
+import { readFileSync } from "node:fs";
+import { createModel, mount } from "../host.js";
+import { channel } from "../link.js";
+import trace from "./trace.js";
+
+/** @param {Record<string, any>} extra */
+const model = (extra) => createModel({
+  series: { a: { x: [1, 2], y: [-10, -9], title: "row a" } }, fallback: null,
+  labels: { x: "variations", y: "log-likelihood" }, empty: "Nothing to show.", group: "g", ...extra,
+});
+
+test("a hover event shows the row of its key", async () => {
+  const m = model({ group: "tr1" });
+  const el = document.createElement("div");
+  const cleanup = await mount(trace, el, m);
+  channel("tr1").publish({ kind: "hover", key: "a" });
+  expect(el.dataset.shown).toBe("a");
+  expect(el.textContent).toContain("row a");
+  cleanup();
+});
+
+test("a key with no row shows the fallback row, or the empty message", async () => {
+  const m = model({ group: "tr2", fallback: "a" });
+  const el = document.createElement("div");
+  const cleanup = await mount(trace, el, m);
+  channel("tr2").publish({ kind: "hover", key: "missing" });
+  expect(el.dataset.shown).toBe("a");
+  m.set("fallback", null);
+  channel("tr2").publish({ kind: "hover", key: "other" });
+  expect(el.dataset.shown).toBe("");
+  expect(el.textContent).toContain("Nothing to show.");
+  cleanup();
+});
+
+test("an extend message adds points, and makes a row for a new key", async () => {
+  const m = model({ group: "tr3" });
+  const el = document.createElement("div");
+  const cleanup = await mount(trace, el, m);
+  m.receive({ kind: "extend", points: [["a", 3, -8], ["b", 3, -20]] });
+  channel("tr3").publish({ kind: "hover", key: "b" });
+  expect(el.dataset.shown).toBe("b");
+  expect(el.dataset.length).toBe("1");
+  channel("tr3").publish({ kind: "hover", key: "a" });
+  expect(el.dataset.length).toBe("3");
+  cleanup();
+});
+
+test("the link block is the same as widgets/link.js", () => {
+  const block = (/** @type {string} */ p) => {
+    const t = readFileSync(new URL(p, import.meta.url), "utf8");
+    return t.slice(t.indexOf("// link begin"), t.indexOf("// link end"));
+  };
+  expect(block("./trace.js")).toBe(block("../link.js"));
+});
