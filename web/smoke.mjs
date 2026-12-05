@@ -109,6 +109,11 @@ try {
   const firstFrame = await vertexAt();
   console.log(`     frame: empty ${emptyFrame}, first checkpoint ${firstFrame}`);
   check(JSON.stringify(firstFrame) === JSON.stringify(emptyFrame), "the chart does not move when the first cells arrive");
+  const bar = await page.locator(".hifuku-app [role=progressbar]").evaluate((p) =>
+    [p.getAttribute("aria-label"), Number(p.getAttribute("aria-valuenow")), Number(p.getAttribute("aria-valuemax"))]);
+  const live = await page.locator(".hifuku-app [aria-live=polite]").evaluate((r) => r.textContent ?? "");
+  check(bar[0] === "Survey progress" && bar[1] >= 1 && bar[2] === 14 && /Checkpoint 1 of 14/.test(live),
+    "the progress bar states its progress, and a live region announces the first checkpoint");
   const sheen = await primary.evaluate((b) =>
     [getComputedStyle(b).animationName, getComputedStyle(b, "::after").animationName]);
   check(sheen[0] === "none" && sheen[1] === "hifuku-sheen", "the sheen moves a layer of its own, not the button's background");
@@ -123,14 +128,21 @@ try {
   console.log(`     readout: ${done}`);
   check(/halt rule stopped|whole budget/.test(done), "the synthetic gene B runs to its end");
 
-  // Hover over the canvas until a filled niche shows a trace, then click it.
+  // Hover over the canvas until the pointer is on a filled niche (the chart
+  // outlines it at once), rest there, and then the trace and tree follow it.
   const canvas = page.locator(".hifuku-app canvas.simplex");
   const box = await canvas.boundingBox();
+  const onNiche = () => page.evaluate(async () => {
+    const m = await import(new URL("widgets/simplex/simplex.js", location.href).href);
+    return m.viewOf(document.querySelector(".hifuku-app canvas.simplex"))?.hover != null;
+  });
   let traced = false;
   if (box) {
     for (let y = 0.1; y < 0.95 && !traced; y += 0.02) {
       for (let x = 0.1; x < 0.95 && !traced; x += 0.02) {
         await page.mouse.move(box.x + x * box.width, box.y + y * box.height);
+        if (!(await onNiche())) continue;
+        await page.waitForTimeout(150);
         if (await page.locator(".hifuku-app .trace-panel").getAttribute("data-shown")) {
           traced = true;
           await page.waitForTimeout(400);
@@ -261,8 +273,22 @@ try {
   await still.locator(".hifuku-app .md-button--primary").click();
   await still.locator(".hifuku-app .md-button--primary.running").waitFor({ timeout: 60000 });
   const animation = await still.locator(".hifuku-app .md-button--primary").evaluate(
-    (b) => [getComputedStyle(b).animationName, getComputedStyle(b, "::after").animationName]);
-  check(animation[0] === "none" && animation[1] === "none", "reduced motion stops the animations");
+    (b) => [getComputedStyle(b).animationName, getComputedStyle(b, "::after").animationName,
+      getComputedStyle(b, "::after").transform]);
+  const barMotion = await still.locator(".hifuku-app .progress .bar").evaluate((b) => getComputedStyle(b).transitionDuration);
+  check(animation[0] === "none" && animation[1] === "hifuku-pulse" && animation[2] === "none" && barMotion === "0s",
+    "under reduced motion the glint pulses in place and the progress bar steps");
+  await still.setViewportSize({ width: 390, height: 844 });
+  await still.waitForTimeout(300);
+  const sheetMotion = await still.locator(".hifuku-app .side").evaluate((s) => {
+    s.classList.add("open");
+    const style = getComputedStyle(s);
+    const seen = [style.transform, style.animationName];
+    s.classList.remove("open");
+    return seen;
+  });
+  check(sheetMotion[0] === "none" && sheetMotion[1] === "hifuku-fade-in",
+    "under reduced motion the bottom sheet fades in rather than slides");
   await still.close();
 
   // A phone: a tap on a niche opens the bottom sheet with its trace and tree.
@@ -316,6 +342,13 @@ try {
   check(await phone.locator(".hifuku-app .side.open").count() === 0
     && (await phone.locator(".hifuku-app .side .pin").first().textContent()) === "",
     "closing the bottom sheet clears the selection");
+  const sheetNames = await phone.evaluate(() => {
+    const s = /** @type {Element} */ (document.querySelector(".hifuku-app .side"));
+    const c = /** @type {Element} */ (document.querySelector(".hifuku-app .sheet-close"));
+    return [s.getAttribute("role"), s.getAttribute("aria-modal"), s.getAttribute("aria-label"), c.getAttribute("aria-label")];
+  });
+  check(sheetNames[0] === "dialog" && sheetNames[1] === "false" && Boolean(sheetNames[2]) && Boolean(sheetNames[3]),
+    "on a phone the bottom sheet is a named dialog that does not block the page, with a named Close button");
   const pixels = await phone.locator(".hifuku-app canvas.simplex").evaluate((c) =>
     [/** @type {HTMLCanvasElement} */ (c).width, /** @type {HTMLCanvasElement} */ (c).height]);
   check(pixels[0] === 1440 && pixels[1] === 1240, "on a screen of pixel ratio 2 the chart has twice the pixels");

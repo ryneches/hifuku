@@ -1,9 +1,19 @@
 // @vitest-environment happy-dom
-import { expect, test } from "vitest";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { readFileSync } from "node:fs";
 import { createModel, mount } from "../host.js";
 import { channel } from "../link.js";
 import trace from "./trace.js";
+
+// A hover takes effect after the pointer rests, so the tests move a clock.
+beforeEach(() => { vi.useFakeTimers(); });
+afterEach(() => { vi.useRealTimers(); });
+
+/** A hover on key, and a rest long enough for it to take effect. @param {string} group @param {string|null} key */
+const hover = (group, key) => {
+  channel(group).publish({ kind: "hover", key });
+  vi.advanceTimersByTime(100);
+};
 
 /** @param {Record<string, any>} extra */
 const model = (extra) => createModel({
@@ -15,7 +25,7 @@ test("a hover event shows the row of its key", async () => {
   const m = model({ group: "tr1" });
   const el = document.createElement("div");
   const cleanup = await mount(trace, el, m);
-  channel("tr1").publish({ kind: "hover", key: "a" });
+  hover("tr1", "a");
   expect(el.dataset.shown).toBe("a");
   expect(el.textContent).toContain("row a");
   cleanup();
@@ -25,10 +35,10 @@ test("a key with no row shows the fallback row, or the empty message", async () 
   const m = model({ group: "tr2", fallback: "a" });
   const el = document.createElement("div");
   const cleanup = await mount(trace, el, m);
-  channel("tr2").publish({ kind: "hover", key: "missing" });
+  hover("tr2", "missing");
   expect(el.dataset.shown).toBe("a");
   m.set("fallback", null);
-  channel("tr2").publish({ kind: "hover", key: "other" });
+  hover("tr2", "other");
   expect(el.dataset.shown).toBe("");
   expect(el.textContent).toContain("Nothing to show.");
   cleanup();
@@ -39,10 +49,10 @@ test("an extend message adds points, and makes a row for a new key", async () =>
   const el = document.createElement("div");
   const cleanup = await mount(trace, el, m);
   m.receive({ kind: "extend", points: [["a", 3, -8], ["b", 3, -20]] });
-  channel("tr3").publish({ kind: "hover", key: "b" });
+  hover("tr3", "b");
   expect(el.dataset.shown).toBe("b");
   expect(el.dataset.length).toBe("1");
-  channel("tr3").publish({ kind: "hover", key: "a" });
+  hover("tr3", "a");
   expect(el.dataset.length).toBe("3");
   cleanup();
 });
@@ -78,7 +88,7 @@ test("in compact form, the title row is gone and a line of text gives the row's 
   const m = model({ group: "tr5", compact: true });
   const el = document.createElement("div");
   const cleanup = await mount(trace, el, m);
-  channel("tr5").publish({ kind: "hover", key: "a" });
+  hover("tr5", "a");
   const info = /** @type {HTMLElement} */ (el.querySelector(".trace-info"));
   expect(info.textContent).toContain("row a");
   expect(info.textContent).toContain("-9.00");
@@ -95,10 +105,10 @@ test("a selection pins the row, and clearing it shows the hovered row again", as
   const el = document.createElement("div");
   const cleanup = await mount(trace, el, m);
   const link = channel("tr6");
-  link.publish({ kind: "hover", key: "a" });
+  hover("tr6", "a");
   link.publish({ kind: "select", key: "b" });
   expect(el.dataset.shown).toBe("b");
-  link.publish({ kind: "hover", key: "a" });
+  hover("tr6", "a");
   expect(el.dataset.shown).toBe("b");
   m.receive({ kind: "extend", points: [["b", 2, -1.5]] });
   expect(el.dataset.length).toBe("2");
@@ -111,8 +121,8 @@ test("a hover that leaves every cell keeps the row shown", async () => {
   const m = model({ group: "tr7" });
   const el = document.createElement("div");
   const cleanup = await mount(trace, el, m);
-  channel("tr7").publish({ kind: "hover", key: "a" });
-  channel("tr7").publish({ kind: "hover", key: null });
+  hover("tr7", "a");
+  hover("tr7", null);
   expect(el.dataset.shown).toBe("a");
   cleanup();
 });
@@ -126,6 +136,51 @@ test("with nothing to show, an empty plot of the same size keeps the card's heig
   expect(el.dataset.height).toBe("120");
   expect(el.textContent).toContain("Nothing to show.");
   cleanup();
+});
+
+test("a quick pass over a key does not change the row; a rest does; a selection does at once", async () => {
+  const m = model({ group: "tr9", series: { a: { x: [1], y: [-1] }, b: { x: [1], y: [-2] } } });
+  const el = document.createElement("div");
+  const cleanup = await mount(trace, el, m);
+  const link = channel("tr9");
+  link.publish({ kind: "hover", key: "a" });
+  vi.advanceTimersByTime(40);
+  link.publish({ kind: "hover", key: "b" });
+  vi.advanceTimersByTime(40);
+  expect(el.dataset.shown).toBe("");
+  vi.advanceTimersByTime(60);
+  expect(el.dataset.shown).toBe("b");
+  link.publish({ kind: "select", key: "a" });
+  expect(el.dataset.shown).toBe("a");
+  cleanup();
+});
+
+test("a change of row fades in, gently under reduced motion", async () => {
+  /** @type {{opacity: number, duration: number}[]} */
+  const fades = [];
+  const saved = HTMLElement.prototype.animate;
+  HTMLElement.prototype.animate = /** @type {any} */ (function (/** @type {any[]} */ frames, /** @type {any} */ options) {
+    fades.push({ opacity: frames[0].opacity, duration: options.duration });
+    return { cancel() {} };
+  });
+  const media = window.matchMedia;
+  try {
+    const m = model({ group: "tr10", series: { a: { x: [1], y: [-1] }, b: { x: [1], y: [-2] } } });
+    const el = document.createElement("div");
+    const cleanup = await mount(trace, el, m);
+    hover("tr10", "a");
+    expect(fades.at(-1)).toEqual({ opacity: 0, duration: 180 });
+    window.matchMedia = /** @type {any} */ ((/** @type {string} */ q) => ({ matches: q.includes("reduce") }));
+    hover("tr10", "b");
+    expect(fades.at(-1)).toEqual({ opacity: 0.4, duration: 120 });
+    const count = fades.length;
+    m.receive({ kind: "extend", points: [["b", 2, -1]] });
+    expect(fades.length).toBe(count);       // new points on the same row do not fade
+    cleanup();
+  } finally {
+    HTMLElement.prototype.animate = saved;
+    window.matchMedia = media;
+  }
 });
 
 test("the link block is the same as widgets/link.js", () => {

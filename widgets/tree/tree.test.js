@@ -1,11 +1,21 @@
 // @vitest-environment happy-dom
-import { expect, test, vi } from "vitest";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { readFileSync } from "node:fs";
 import { createModel, mount } from "../host.js";
 import { channel } from "../link.js";
 import tree, { equalAngleLayout, parseNewick } from "./tree.js";
 
 const fresh = () => document.createElement("div");
+
+// A hover takes effect after the pointer rests, so the tests move a clock.
+beforeEach(() => { vi.useFakeTimers(); });
+afterEach(() => { vi.useRealTimers(); });
+
+/** A hover on key, and a rest long enough for it to take effect. @param {string} group @param {string|null} key */
+const hover = (group, key) => {
+  channel(group).publish({ kind: "hover", key });
+  vi.advanceTimersByTime(100);
+};
 
 test("the equal-angle layout places every leaf, and an edge's length is its branch length", () => {
   const { nodes, edges } = equalAngleLayout("((a:1,b:2):0.5,(c:1,d:1):0.5,e:3);");
@@ -60,35 +70,60 @@ test("with labels off, the tree has no leaf labels, and turning them on draws th
 const star = "(a:1,b:1,c:1,d:1);";       // four edges
 const three = "(a:1,b:1,c:1);";          // three edges
 
-test("a hover draws a tree the model holds at once", async () => {
+test("a hover draws a tree the model holds once the pointer rests, and a quick pass draws nothing", async () => {
   const model = createModel({ trees: { k: three }, requested: null, group: "t9" });
   const el = fresh();
   const cleanup = await mount(tree, el, model);
   channel("t9").publish({ kind: "hover", key: "k" });
+  vi.advanceTimersByTime(40);
+  channel("t9").publish({ kind: "hover", key: null });
+  vi.advanceTimersByTime(200);
+  expect(el.querySelectorAll("line").length).toBe(0);
+  hover("t9", "k");
   expect(el.querySelectorAll("line").length).toBe(3);
   cleanup();
 });
 
-test("a hover asks for a missing tree only once the pointer rests", async () => {
-  vi.useFakeTimers();
+test("a new tree fades in, gently under reduced motion", async () => {
+  /** @type {{opacity: number, duration: number}[]} */
+  const fades = [];
+  const saved = HTMLElement.prototype.animate;
+  HTMLElement.prototype.animate = /** @type {any} */ (function (/** @type {any[]} */ frames, /** @type {any} */ options) {
+    fades.push({ opacity: frames[0].opacity, duration: options.duration });
+    return { cancel() {} };
+  });
+  const media = window.matchMedia;
   try {
-    const model = createModel({ trees: {}, requested: null, group: "t10" });
+    const model = createModel({ trees: { a: three, b: star }, requested: null, group: "t13" });
     const el = fresh();
     const cleanup = await mount(tree, el, model);
-    /** @type {string[]} */
-    const asked = [];
-    model.on("change:requested", () => { if (model.get("requested")) asked.push(model.get("requested")); });
-    const link = channel("t10");
-    link.publish({ kind: "hover", key: "k1" });
-    vi.advanceTimersByTime(100);
-    link.publish({ kind: "hover", key: "k2" });
-    expect(asked).toEqual([]);
-    vi.advanceTimersByTime(200);
-    expect(asked).toEqual(["k2"]);
+    hover("t13", "a");
+    expect(fades.at(-1)).toEqual({ opacity: 0, duration: 180 });
+    window.matchMedia = /** @type {any} */ ((/** @type {string} */ q) => ({ matches: q.includes("reduce") }));
+    channel("t13").publish({ kind: "select", key: "b" });
+    expect(fades.at(-1)).toEqual({ opacity: 0.4, duration: 120 });
     cleanup();
   } finally {
-    vi.useRealTimers();
+    HTMLElement.prototype.animate = saved;
+    window.matchMedia = media;
   }
+});
+
+test("a hover asks for a missing tree only once the pointer rests", async () => {
+  const model = createModel({ trees: {}, requested: null, group: "t10" });
+  const el = fresh();
+  const cleanup = await mount(tree, el, model);
+  /** @type {string[]} */
+  const asked = [];
+  model.on("change:requested", () => { if (model.get("requested")) asked.push(model.get("requested")); });
+  const link = channel("t10");
+  link.publish({ kind: "hover", key: "k1" });
+  vi.advanceTimersByTime(100);
+  link.publish({ kind: "hover", key: "k2" });
+  expect(asked).toEqual([]);
+  vi.advanceTimersByTime(200);
+  expect(asked).toEqual(["k2"]);
+  cleanup();
 });
 
 test("a selection pins the tree, and clearing it shows the hovered tree", async () => {
@@ -97,7 +132,7 @@ test("a selection pins the tree, and clearing it shows the hovered tree", async 
   const cleanup = await mount(tree, el, model);
   const link = channel("t11");
   link.publish({ kind: "select", key: "s" });
-  link.publish({ kind: "hover", key: "h" });
+  hover("t11", "h");
   expect(el.querySelectorAll("line").length).toBe(3);
   link.publish({ kind: "select", key: null });
   expect(el.querySelectorAll("line").length).toBe(4);

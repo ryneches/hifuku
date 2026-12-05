@@ -108,8 +108,27 @@
   .hifuku-app .side svg.tree { max-height: 30vh; }
 }
 
+/* Text for screen readers only. */
+.hifuku-app .visually-hidden {
+  position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; border: 0;
+  overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap;
+}
+
+/* Under reduced motion, nothing slides: the glint becomes a slow, soft
+   change of brightness, the progress bar steps, and the bottom sheet fades
+   in place. */
+@keyframes hifuku-pulse { from { opacity: 0; } 50% { opacity: 1; } to { opacity: 0; } }
 @media (prefers-reduced-motion: reduce) {
-  .hifuku-app .md-button--primary.running::after { animation: none; display: none; }
+  .hifuku-app .md-button--primary.running::after {
+    transform: none; background: rgb(255 255 255 / 0.12);
+    animation: hifuku-pulse 3s ease-in-out infinite;
+  }
   .hifuku-app .progress .bar { transition: none; }
-  .hifuku-app .side, .hifuku-app .side.open { transition: none; }
+}
+/* Material turns every transition off under reduced motion, so the sheet
+   fades in with an animation; it closes at once. */
+@keyframes hifuku-fade-in { from { opacity: 0; } to { opacity: 1; } }
+@media screen and (max-width: 59.9375em) and (prefers-reduced-motion: reduce) {
+  .hifuku-app .side { transform: none; }
+  .hifuku-app .side.open { animation: hifuku-fade-in 0.2s ease-out; }
 }

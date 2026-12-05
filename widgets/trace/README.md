@@ -3,6 +3,10 @@
 A line plot of one row at a time, drawn with uPlot. The widget shows the
 row of the selected key of its group, or, with no selection, the row of
 the last key hovered. A hover that leaves every key keeps the row shown.
+A hover takes effect once the pointer has rested on a key for 80 ms, so a
+pointer that crosses a chart does not flick through every row; a selection
+takes effect at once. A new row fades in over 180 ms, or, under
+`prefers-reduced-motion`, over 120 ms from part of its opacity.
 
 ## Model contract
 

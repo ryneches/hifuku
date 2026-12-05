@@ -213,8 +213,21 @@ function draw(svg, newick, labels) {
   }
 }
 
+/** How long the pointer rests on an item before the tree follows it. */
+const DWELL_MS = 80;
 /** How long the pointer rests on an item before its missing tree is requested. */
 const REST_MS = 150;
+
+/**
+ * Fade an element in after its content changes.  Under reduced motion the
+ * fade is shorter and starts from part of the opacity; a fade moves nothing.
+ * @param {HTMLElement} el
+ */
+function fadeIn(el) {
+  const reduce = globalThis.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches === true;
+  el.animate?.([{ opacity: reduce ? 0.4 : 0 }, { opacity: 1 }],
+    { duration: reduce ? 120 : 180, easing: "ease-out" });
+}
 
 /**
  * A trees entry as a Newick string and a caption.
@@ -240,6 +253,10 @@ function render({ model, el }) {
   let selected = null;
   /** @type {ReturnType<typeof setTimeout>|undefined} */
   let resting;
+  /** @type {ReturnType<typeof setTimeout>|undefined} */
+  let dwell;
+  /** The item whose tree was last drawn, so that a new tree fades in. @type {string|null} */
+  let drawnKey = null;
   /**
    * The trees that came as tree messages.  A new value of the field trees
    * replaces them.
@@ -269,7 +286,8 @@ function render({ model, el }) {
         model.set("requested", shown);
         model.save_changes();
       };
-      if (wait) resting = setTimeout(ask, REST_MS);
+      // The rest began DWELL_MS before a hover took effect.
+      if (wait) resting = setTimeout(ask, REST_MS - DWELL_MS);
       else ask();
       return;
     }
@@ -277,6 +295,10 @@ function render({ model, el }) {
       if (!entry.newick) throw new Error("the entry has no Newick string");
       draw(svg, entry.newick, model.get("labels") !== false);
       note.textContent = entry.caption ?? "";
+      if (shown !== drawnKey) {
+        drawnKey = shown;
+        fadeIn(el);
+      }
     } catch (error) {
       svg.replaceChildren();
       note.textContent = entry.caption ||
@@ -308,10 +330,18 @@ function render({ model, el }) {
   });
   resize?.observe(svg);
   const off = channel(model.get("group")).subscribe((event) => {
+    // A hover takes effect once the pointer has rested for DWELL_MS; a
+    // selection at once.
     if (event.kind === "hover") {
-      if (event.key === null || event.key === hovered) return;
-      hovered = event.key;
-      if (selected === null) show(true);
+      clearTimeout(dwell);
+      clearTimeout(resting);
+      const key = event.key;
+      if (key === null) return;
+      dwell = setTimeout(() => {
+        if (key === hovered) return;
+        hovered = key;
+        if (selected === null) show(true);
+      }, DWELL_MS);
     } else if (event.key !== selected) {
       selected = event.key;
       show();
@@ -320,6 +350,7 @@ function render({ model, el }) {
   return () => {
     off();
     clearTimeout(resting);
+    clearTimeout(dwell);
     resize?.disconnect();
     model.off("change:trees", onTrees);
     model.off("change:labels", onLabels);

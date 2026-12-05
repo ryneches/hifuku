@@ -42,6 +42,19 @@ function channel(group) {
 
 /** The plot width, in CSS pixels, before the host lays the widget out. */
 const DEFAULT_WIDTH = 480;
+/** How long the pointer rests on a key before the row follows it. */
+const DWELL_MS = 80;
+
+/**
+ * Fade an element in after its content changes.  Under reduced motion the
+ * fade is shorter and starts from part of the opacity; a fade moves nothing.
+ * @param {HTMLElement} el
+ */
+function fadeIn(el) {
+  const reduce = globalThis.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches === true;
+  el.animate?.([{ opacity: reduce ? 0.4 : 0 }, { opacity: 1 }],
+    { duration: reduce ? 120 : 180, easing: "ease-out" });
+}
 
 /** @param {{model: any, el: HTMLElement}} args */
 function render({ model, el }) {
@@ -62,6 +75,10 @@ function render({ model, el }) {
   let hovered = null;
   /** The selected cell, which the row follows while it is set. @type {string|null} */
   let selected = null;
+  /** The key of the row last drawn, so that a new row fades in. @type {string|null} */
+  let drawnKey = null;
+  /** @type {ReturnType<typeof setTimeout>|undefined} */
+  let dwell;
 
   const load = () => {
     /** @type {Record<string, Row>} */
@@ -77,6 +94,10 @@ function render({ model, el }) {
     plot?.destroy();
     plot = null;
     el.dataset.shown = key ?? "";
+    if (key !== drawnKey) {
+      drawnKey = key;
+      fadeIn(el);
+    }
     info.textContent = "";
     // With nothing to show, an empty plot of the same size keeps the place,
     // so that the widget does not change height.
@@ -134,21 +155,30 @@ function render({ model, el }) {
   model.on("change:fallback", draw);
   model.on("change:compact", draw);
   model.on("msg:custom", onMessage);
-  // The row shown is the selected cell's, else the last hovered cell's.
+  // The row shown is the selected cell's, else the last hovered cell's.  A
+  // hover takes effect once the pointer has rested for DWELL_MS, so that a
+  // pointer crossing the chart does not flick through every row on its way;
+  // a selection takes effect at once.
   const off = channel(model.get("group")).subscribe((event) => {
     if (event.kind === "hover") {
-      if (event.key === null || event.key === hovered) return;
-      hovered = event.key;
-      if (selected !== null) return;
-    } else {
-      if (event.key === selected) return;
-      selected = event.key;
+      clearTimeout(dwell);
+      const key = event.key;
+      if (key === null) return;
+      dwell = setTimeout(() => {
+        if (key === hovered) return;
+        hovered = key;
+        if (selected === null) draw();
+      }, DWELL_MS);
+      return;
     }
+    if (event.key === selected) return;
+    selected = event.key;
     draw();
   });
   return () => {
     off();
     resize?.disconnect();
+    clearTimeout(dwell);
     model.off("change:series", onSeries);
     model.off("change:fallback", draw);
     model.off("change:compact", draw);

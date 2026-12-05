@@ -7,7 +7,10 @@ the arc of its subtree, and its length is its branch length.
 
 The widget shows the tree of the selected key of its group, or, with no
 selection, the tree of the last key hovered. A hover that leaves every key
-keeps the tree shown.
+keeps the tree shown. A hover takes effect once the pointer has rested on a
+key for 80 ms; a selection takes effect at once. A new tree fades in over
+180 ms, or, under `prefers-reduced-motion`, over 120 ms from part of its
+opacity.
 
 ## Model contract
 
