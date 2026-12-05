@@ -113,11 +113,32 @@ function numbers(value, Type) {
   return /** @type {any} */ (Type.from(value ?? []));
 }
 
-/** The drawing of a triangle and its cells on a canvas. */
+/** The drawing size of the chart, in CSS pixels. */
+const WIDTH = 720;
+const HEIGHT = 620;
+/** The outline colors of the hovered and the selected cell. */
+const OUTLINE = "#e4572e";
+/** The margin of the empty chart around the triangle, as a fraction of its size. */
+const MARGIN = 0.25;
+/** The automatic gap: none for cells smaller than this many pixels across. */
+const GAP_FROM = 12;
+/** The automatic gap for larger cells: this fraction of a cell, in these bounds. */
+const GAP_FRACTION = 0.05, GAP_MIN = 1, GAP_MAX = 2;
+/** The distance of an anchor label from its vertex, in CSS pixels. */
+const LABEL_GAP = 6;
+
+/**
+ * The drawing of a triangle and its cells on a canvas.  It draws in CSS
+ * pixels on a buffer of devicePixelRatio device pixels for each, so that the
+ * chart is sharp on a screen of high density.
+ */
 class View {
   /** @param {HTMLCanvasElement} canvas */
   constructor(canvas) {
     this.canvas = canvas;
+    this.ratio = Math.max(1, Number(globalThis.devicePixelRatio) || 1);
+    canvas.width = Math.round(WIDTH * this.ratio);
+    canvas.height = Math.round(HEIGHT * this.ratio);
     /** @type {ReturnType<typeof simplexGeometry>|null} */
     this.geometry = null;
     /** @type {string[]} */
@@ -126,22 +147,40 @@ class View {
     this.values = new Map();
     /** @type {string|null} */
     this.hover = null;
+    /** @type {string|null} */
+    this.selected = null;
     this.cell = NaN;
+    /** The gap field: a number of CSS pixels, or "auto". @type {number|"auto"} */
+    this.gap = "auto";
+    /** The region of the plane in view, which only grows. @type {{x0: number, x1: number, y0: number, y1: number}|null} */
+    this.bounds = null;
+    /** The geometry field last taken, so that an unchanged one keeps the view. */
+    this.geometryText = "";
   }
 
   /**
    * Take the geometry field.  A field without three vertices (null, or the
    * empty object that a notebook host gives before the geometry is set)
-   * draws nothing.
+   * draws nothing.  A new geometry starts the view again from the triangle
+   * and its margin.
    * @param {{vertices?: number[][], origin?: number, cell?: number, labels?: string[]}|null} g
    */
   setGeometry(g) {
+    const text = JSON.stringify(g ?? null);
+    if (text === this.geometryText) return;
+    this.geometryText = text;
     const ok = Array.isArray(g?.vertices) && g.vertices.length === 3;
     // A geometry with no cell side (null) is a triangle with no grid yet.
     this.cell = g?.cell === null || g?.cell === undefined ? NaN : Number(g.cell);
     this.geometry = ok ? simplexGeometry(/** @type {number[][]} */ (g?.vertices),
       Number(g?.origin ?? 0), this.cell) : null;
     this.labels = ok ? g?.labels ?? [] : [];
+    this.bounds = null;
+    if (!this.geometry) return;
+    const xs = this.geometry.vertices.map((p) => p[0]), ys = this.geometry.vertices.map((p) => p[1]);
+    const x0 = minOf(xs), x1 = maxOf(xs), y0 = minOf(ys), y1 = maxOf(ys);
+    const mx = MARGIN * (x1 - x0), my = MARGIN * (y1 - y0);
+    this.bounds = { x0: x0 - mx, x1: x1 + mx, y0: y0 - my, y1: y1 + my };
   }
 
   /** @param {Int32Array} cells @param {Float32Array} values */
@@ -151,25 +190,100 @@ class View {
     for (let k = 0; k < n; k++) {
       if (!Number.isNaN(values[k])) this.values.set(`${cells[2 * k]},${cells[2 * k + 1]}`, values[k]);
     }
-  }
-
-  /** CSS pixels to canvas pixels. */
-  scale() {
-    return this.canvas.clientWidth ? this.canvas.width / this.canvas.clientWidth : 1;
-  }
-
-  /** The transform from the plane to the canvas, fitted to the triangle and the cells. */
-  frame() {
-    const g = /** @type {ReturnType<typeof simplexGeometry>} */ (this.geometry);
-    const pts = [...g.vertices];
+    // The view grows to hold every cell, and does not shrink, so that the
+    // chart does not move as a survey goes on.
+    const b = this.bounds, g = this.geometry;
+    if (!b || !g || !Number.isFinite(this.cell)) return;
     for (const key of this.values.keys()) {
       const [i, j] = key.split(",").map(Number);
-      pts.push(...g.corners(i, j));
+      for (const [x, y] of g.corners(i, j)) {
+        b.x0 = Math.min(b.x0, x); b.x1 = Math.max(b.x1, x);
+        b.y0 = Math.min(b.y0, y); b.y1 = Math.max(b.y1, y);
+      }
     }
-    const xs = pts.map((p) => p[0]), ys = pts.map((p) => p[1]);
-    const x0 = minOf(xs), x1 = maxOf(xs), y0 = minOf(ys), y1 = maxOf(ys);
-    const { width, height } = this.canvas;
-    const pad = 40;
+  }
+
+  /**
+   * The gap between cells, in CSS pixels: the gap field, or, for "auto",
+   * none for small cells and a part of the cell for large ones.
+   */
+  gapPixels() {
+    if (typeof this.gap === "number") return Math.max(0, this.gap);
+    const g = this.geometry;
+    if (!g || !Number.isFinite(this.cell)) return 0;
+    const { to } = this.frame();
+    const [a, b, , d] = g.corners(0, 0).map(to);
+    const across = Math.min(Math.hypot(b[0] - a[0], b[1] - a[1]), Math.hypot(d[0] - a[0], d[1] - a[1]));
+    if (!(across >= GAP_FROM)) return 0;
+    return Math.min(GAP_MAX, Math.max(GAP_MIN, GAP_FRACTION * across));
+  }
+
+  /**
+   * The corners of cell (i, j) on the canvas, each side moved half the gap
+   * toward the cell's inside, at right angles to it.  The gap between two
+   * cells is then centered on their grid line, so a side of the triangle
+   * that lies on a grid line lies in the middle of the gaps.
+   * @param {number} i
+   * @param {number} j
+   * @param {number} gap  in CSS pixels
+   * @param {(p: number[]) => number[]} to  the plane to the canvas
+   */
+  insetCorners(i, j, gap, to) {
+    const g = /** @type {ReturnType<typeof simplexGeometry>} */ (this.geometry);
+    const c = g.corners(i, j).map(to);
+    if (!(gap > 0)) return c;
+    const a = [c[1][0] - c[0][0], c[1][1] - c[0][1]];      // along l1
+    const b = [c[3][0] - c[0][0], c[3][1] - c[0][1]];      // along l2
+    const area = Math.abs(a[0] * b[1] - a[1] * b[0]);
+    if (!(area > 0)) return c;
+    // The sides along b are area / |b| apart, the sides along a area / |a|.
+    const fa = Math.min(0.45, (gap / 2) * Math.hypot(b[0], b[1]) / area);
+    const fb = Math.min(0.45, (gap / 2) * Math.hypot(a[0], a[1]) / area);
+    /** @param {number[]} p @param {number} sa @param {number} sb */
+    const move = (p, sa, sb) => [p[0] + sa * fa * a[0] + sb * fb * b[0], p[1] + sa * fa * a[1] + sb * fb * b[1]];
+    return [move(c[0], 1, 1), move(c[1], -1, 1), move(c[2], -1, -1), move(c[3], 1, -1)];
+  }
+
+  /**
+   * Where each anchor label goes, outside the triangle.  When the triangle's
+   * base is horizontal, the labels of its two ends are centered below them
+   * and the apex label above it; else each label is out from the triangle's
+   * center along the line through its vertex.
+   * @returns {{x: number, y: number, baseline: CanvasTextBaseline}[]}
+   */
+  labelPlaces() {
+    const g = /** @type {ReturnType<typeof simplexGeometry>} */ (this.geometry);
+    const { to } = this.frame();
+    const v = g.vertices.map(to);
+    const level = (/** @type {number} */ p, /** @type {number} */ q) => Math.abs(v[p][1] - v[q][1]) < 0.5;
+    for (const [p, q, r] of [[0, 1, 2], [1, 2, 0], [0, 2, 1]]) {
+      // A horizontal base, with the apex above it on the canvas.
+      if (level(p, q) && v[r][1] < v[p][1]) {
+        const places = [];
+        places[p] = { x: v[p][0], y: v[p][1] + LABEL_GAP, baseline: /** @type {CanvasTextBaseline} */ ("top") };
+        places[q] = { x: v[q][0], y: v[q][1] + LABEL_GAP, baseline: /** @type {CanvasTextBaseline} */ ("top") };
+        places[r] = { x: v[r][0], y: v[r][1] - LABEL_GAP, baseline: /** @type {CanvasTextBaseline} */ ("bottom") };
+        return places;
+      }
+    }
+    const cx = (v[0][0] + v[1][0] + v[2][0]) / 3, cy = (v[0][1] + v[1][1] + v[2][1]) / 3;
+    return v.map(([x, y]) => {
+      const d = Math.hypot(x - cx, y - cy) || 1;
+      return { x: x + (2 * LABEL_GAP * (x - cx)) / d, y: y + (2 * LABEL_GAP * (y - cy)) / d,
+        baseline: /** @type {CanvasTextBaseline} */ ("middle") };
+    });
+  }
+
+  /** The pixels of the canvas as laid out to the drawing's CSS pixels. */
+  scale() {
+    return this.canvas.clientWidth ? WIDTH / this.canvas.clientWidth : 1;
+  }
+
+  /** The transform from the plane to the canvas, fitted to the region in view. */
+  frame() {
+    const { x0, x1, y0, y1 } = /** @type {NonNullable<View["bounds"]>} */ (this.bounds);
+    const width = WIDTH, height = HEIGHT;
+    const pad = 20;
     const s = Math.min((width - 2 * pad) / (x1 - x0 || 1), (height - 2 * pad) / (y1 - y0 || 1));
     const ox = (width - s * (x1 - x0)) / 2, oy = (height - s * (y1 - y0)) / 2;
     return {
@@ -182,7 +296,8 @@ class View {
 
   draw() {
     const ctx = /** @type {CanvasRenderingContext2D} */ (this.canvas.getContext("2d"));
-    ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
+    ctx.setTransform(this.ratio, 0, 0, this.ratio, 0, 0);
+    ctx.clearRect(0, 0, WIDTH, HEIGHT);
     const g = this.geometry;
     if (!g) return;
     const { to } = this.frame();
@@ -194,17 +309,37 @@ class View {
       corners.forEach(([x, y], k) => (k ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
       ctx.closePath();
     };
+    // With a gap, each cell shrinks toward its center; with none, a hairline
+    // in the cell's own color closes the seams that antialiasing leaves.
+    const gap = this.gapPixels();
     for (const [key, v] of this.values) {
       const [i, j] = key.split(",").map(Number);
-      path(g.corners(i, j).map(to));
+      path(this.insetCorners(i, j, gap, to));
       ctx.fillStyle = color((v - low) / span);
       ctx.fill();
+      if (gap === 0) {
+        ctx.lineWidth = 0.6;
+        ctx.strokeStyle = ctx.fillStyle;
+        ctx.stroke();
+      }
     }
-    if (this.hover !== null && this.values.has(this.hover)) {
+    // The hovered cell has a thin outline; the selected one a thick outline
+    // with a white edge inside, which shows on the dark colors too.
+    if (this.hover !== null && this.hover !== this.selected && this.values.has(this.hover)) {
       const [i, j] = this.hover.split(",").map(Number);
       path(g.corners(i, j).map(to));
-      ctx.lineWidth = 2;
-      ctx.strokeStyle = "#e4572e";
+      ctx.lineWidth = 1.5;
+      ctx.strokeStyle = OUTLINE;
+      ctx.stroke();
+    }
+    if (this.selected !== null && this.values.has(this.selected)) {
+      const [i, j] = this.selected.split(",").map(Number);
+      path(g.corners(i, j).map(to));
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = OUTLINE;
+      ctx.stroke();
+      ctx.lineWidth = 1;
+      ctx.strokeStyle = "#fff";
       ctx.stroke();
     }
     const corners = g.vertices.map(to);
@@ -213,10 +348,22 @@ class View {
     ctx.strokeStyle = "#888";
     ctx.stroke();
     ctx.fillStyle = getComputedStyle(this.canvas).color || "#333";
+    // Each label outside the triangle, with a halo of the background so that
+    // cells under it do not hide it.
+    const text = ctx.fillStyle;
     ctx.font = "12px sans-serif";
     ctx.textAlign = "center";
+    ctx.lineJoin = "round";
+    const places = this.labelPlaces();
     this.labels.forEach((name, k) => {
-      if (corners[k]) ctx.fillText(name, corners[k][0], corners[k][1] - 8);
+      const at = places[k];
+      if (!at) return;
+      ctx.textBaseline = at.baseline;
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = "rgb(255 255 255 / 0.85)";
+      ctx.strokeText(name, at.x, at.y);
+      ctx.fillStyle = text;
+      ctx.fillText(name, at.x, at.y);
     });
   }
 
@@ -260,19 +407,21 @@ function viewOf(canvas) {
 /** @param {{model: any, el: HTMLElement}} args */
 function render({ model, el }) {
   const canvas = document.createElement("canvas");
-  canvas.width = 720;
-  canvas.height = 620;
   canvas.className = "simplex";
   // The canvas fits the width of its host, up to its drawing size, and keeps
   // its shape; a host's style sheet can still change this.
   canvas.style.width = "100%";
-  canvas.style.maxWidth = "720px";
+  canvas.style.maxWidth = `${WIDTH}px`;
   canvas.style.height = "auto";
+  // Focusable, so that Escape can clear the selection.
+  canvas.tabIndex = 0;
   el.replaceChildren(canvas);
   const view = new View(canvas);
   views.set(canvas, view);
   const link = channel(model.get("group"));
   const read = () => {
+    const gap = model.get("gap");
+    view.gap = typeof gap === "number" ? gap : "auto";
     view.setGeometry(model.get("geometry"));
     view.setValues(numbers(model.get("cells"), Int32Array), numbers(model.get("values"), Float32Array));
     view.draw();
@@ -294,29 +443,44 @@ function render({ model, el }) {
     last = key;
     link.publish({ kind: "hover", key });
   };
-  /** @param {MouseEvent} event */
-  const onClick = (event) => {
-    const key = keyAt(event);
-    if (key === null) return;
+  /** Select a cell, or clear the selection with null. @param {string|null} key */
+  const select = (key) => {
     model.set("selected", key);
     model.save_changes();
     link.publish({ kind: "select", key });
   };
+  /** @param {MouseEvent} event */
+  const onClick = (event) => {
+    const key = keyAt(event);
+    // A click on the selected cell, or where there is no cell, clears the
+    // selection; a click on another cell selects it.
+    if (key === null || key === view.selected) {
+      if (view.selected !== null) select(null);
+    } else {
+      select(key);
+    }
+  };
+  /** @param {KeyboardEvent} event */
+  const onKey = (event) => {
+    if (event.key === "Escape" && view.selected !== null) select(null);
+  };
   const off = link.subscribe((event) => {
-    if (event.kind !== "hover") return;
-    view.hover = event.key;
+    if (event.kind === "hover") view.hover = event.key;
+    else view.selected = event.key;
     view.draw();
   });
   read();
-  const fields = ["geometry", "cells", "values"];
+  const fields = ["geometry", "cells", "values", "gap"];
   for (const f of fields) model.on(`change:${f}`, read);
   canvas.addEventListener("mousemove", onMove);
   canvas.addEventListener("click", onClick);
+  canvas.addEventListener("keydown", onKey);
   return () => {
     off();
     for (const f of fields) model.off(`change:${f}`, read);
     canvas.removeEventListener("mousemove", onMove);
     canvas.removeEventListener("click", onClick);
+    canvas.removeEventListener("keydown", onKey);
   };
 }
 

@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 import { readFileSync } from "node:fs";
 import { createModel, mount } from "../host.js";
 import { channel } from "../link.js";
@@ -42,6 +42,82 @@ test("a tree message adds a tree without sending them all again", async () => {
   model.receive({ kind: "tree", key: "k", entry: { newick: "(a:1,b:1,c:1);", caption: "sent" } });
   expect(el.querySelectorAll("line").length).toBe(3);
   expect(el.textContent).toContain("sent");
+  cleanup();
+});
+
+test("with labels off, the tree has no leaf labels, and turning them on draws them", async () => {
+  const model = createModel({ trees: { k: "(a:1,b:1,c:1);" }, requested: null, labels: false, group: "t8" });
+  const el = fresh();
+  const cleanup = await mount(tree, el, model);
+  channel("t8").publish({ kind: "select", key: "k" });
+  expect(el.querySelectorAll("text").length).toBe(0);
+  expect(el.querySelectorAll("line").length).toBe(3);
+  model.set("labels", true);
+  expect(el.querySelectorAll("text").length).toBe(3);
+  cleanup();
+});
+
+const star = "(a:1,b:1,c:1,d:1);";       // four edges
+const three = "(a:1,b:1,c:1);";          // three edges
+
+test("a hover draws a tree the model holds at once", async () => {
+  const model = createModel({ trees: { k: three }, requested: null, group: "t9" });
+  const el = fresh();
+  const cleanup = await mount(tree, el, model);
+  channel("t9").publish({ kind: "hover", key: "k" });
+  expect(el.querySelectorAll("line").length).toBe(3);
+  cleanup();
+});
+
+test("a hover asks for a missing tree only once the pointer rests", async () => {
+  vi.useFakeTimers();
+  try {
+    const model = createModel({ trees: {}, requested: null, group: "t10" });
+    const el = fresh();
+    const cleanup = await mount(tree, el, model);
+    /** @type {string[]} */
+    const asked = [];
+    model.on("change:requested", () => { if (model.get("requested")) asked.push(model.get("requested")); });
+    const link = channel("t10");
+    link.publish({ kind: "hover", key: "k1" });
+    vi.advanceTimersByTime(100);
+    link.publish({ kind: "hover", key: "k2" });
+    expect(asked).toEqual([]);
+    vi.advanceTimersByTime(200);
+    expect(asked).toEqual(["k2"]);
+    cleanup();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test("a selection pins the tree, and clearing it shows the hovered tree", async () => {
+  const model = createModel({ trees: { s: three, h: star }, requested: null, group: "t11" });
+  const el = fresh();
+  const cleanup = await mount(tree, el, model);
+  const link = channel("t11");
+  link.publish({ kind: "select", key: "s" });
+  link.publish({ kind: "hover", key: "h" });
+  expect(el.querySelectorAll("line").length).toBe(3);
+  link.publish({ kind: "select", key: null });
+  expect(el.querySelectorAll("line").length).toBe(4);
+  cleanup();
+});
+
+test("every tree has the same stroke width and label size, whatever its shape", async () => {
+  const model = createModel({ trees: { wide: "((a:5,b:5):0.1,c:5);", tall: "(a:0.1,b:0.1,(c:0.1,d:9):0.1);" },
+    requested: null, labels: true, group: "t12" });
+  const el = fresh();
+  const cleanup = await mount(tree, el, model);
+  /** @type {Set<string>} */
+  const widths = new Set(), sizes = new Set();
+  for (const key of ["wide", "tall"]) {
+    channel("t12").publish({ kind: "select", key });
+    for (const line of Array.from(el.querySelectorAll("line"))) widths.add(String(line.getAttribute("stroke-width")));
+    for (const text of Array.from(el.querySelectorAll("text"))) sizes.add(String(text.getAttribute("font-size")));
+  }
+  expect([...widths]).toEqual(["1.25"]);
+  expect([...sizes]).toEqual(["11"]);
   cleanup();
 });
 

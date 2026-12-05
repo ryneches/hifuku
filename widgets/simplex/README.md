@@ -22,6 +22,7 @@ use this key to find their data for the cell.
 | `cells` | read | the cells that have a value, as int32 pairs `i0, j0, i1, j1, ...` |
 | `values` | read | the value of each cell, as float32, in the order of `cells`; a NaN value is not drawn |
 | `selected` | write | the key of the cell last clicked, or null |
+| `gap` | read | the gap between cells in CSS pixels, or `"auto"` (also when missing): no gap for cells under 12 pixels across, else 5% of a cell, between 1 and 2 pixels. Each side of a cell moves half the gap inward, at right angles to it, so a gap is centered on its grid line |
 | `group` | read | the name of the linked-selection group |
 
 `cells` and `values` can be an `Int32Array` and a `Float32Array`, an
@@ -38,8 +39,22 @@ The canvas fits the width of its host, up to its drawing size of 720 by
 | Event | Direction | When |
 |---|---|---|
 | `hover` | publish | the pointer moves into a cell that has a value (its key), or out of one (null) |
-| `select` | publish | a click on a cell that has a value |
-| `hover` | read | outline the cell of the event's key |
+| `select` | publish | a click on a cell that has a value selects it (its key); a click on the selected cell, a click where there is no cell, or Escape while the chart has focus clears the selection (null) |
+| `hover` | read | outline the cell of the event's key, thin |
+| `select` | read | outline the cell of the event's key, thick, with a white line inside; null removes the outline |
+
+The canvas draws in CSS pixels on a buffer of `devicePixelRatio` device
+pixels for each, so the chart is sharp on a screen of high density.
+
+The vertex labels are outside the triangle. When the triangle has a
+horizontal base, the labels of its two ends are centered below them and the
+apex label is above it; otherwise each label is out from the triangle's
+center along the line through its vertex.
+
+The view shows the triangle with a margin of a quarter of its size on each
+side. It grows to hold cells outside that region, and does not shrink, so
+the chart does not move as cells arrive. A new `geometry` starts the view
+again.
 
 ## On a static page
 

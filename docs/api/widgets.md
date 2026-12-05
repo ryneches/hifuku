@@ -41,15 +41,16 @@ example replicate runs, name one with `run=`, a run id or label.
 
 ## What the views show
 
-- Hover over a niche to see the trace of its best log-likelihood. A live
-  run adds a point when the niche is new or its log-likelihood changes, and
-  a point at the last checkpoint. A stored survey has a point for each
-  segment of the chain of records of the gene. A survey that ran in one
-  segment has one point for each niche.
-- With no niche under the pointer, the trace of a stored survey shows the
-  best log-likelihood of the survey at each checkpoint.
-- Click a niche to see the tree of its elite. During a live run, the tree
-  can be read after the run ends.
+- Hover over a niche to see the trace of its best log-likelihood and the
+  tree of its elite. A live run adds a trace point when the niche is new or
+  its log-likelihood changes, and a point at the last checkpoint. A stored
+  survey has a point for each segment of the chain of records of the gene.
+  A survey that ran in one segment has one point for each niche.
+- Before any niche is hovered, the trace of a stored survey shows the best
+  log-likelihood of the survey at each checkpoint.
+- Click a niche to keep it: the trace and the tree follow it until you
+  click it again, click where there is no niche, or press Escape with the
+  chart in focus. During a live run, a tree can be read after the run ends.
 
 The view sends the page only what changes. It sets the full trace rows and
 trees on its widgets at the last checkpoint of a run and when it is

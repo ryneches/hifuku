@@ -63,6 +63,8 @@ class Trace(anywidget.AnyWidget):
     fallback = traitlets.Unicode(None, allow_none=True).tag(sync=True)
     labels = traitlets.Dict({"x": "", "y": ""}).tag(sync=True)
     empty = traitlets.Unicode("").tag(sync=True)
+    #: A smaller plot, with one line of text in place of the title.
+    compact = traitlets.Bool(False).tag(sync=True)
     group = traitlets.Unicode("").tag(sync=True)
 
     def __init__(self, **kwargs):
@@ -122,6 +124,8 @@ class Tree(anywidget.AnyWidget):
     _esm = module_source("tree")
     trees = traitlets.Dict().tag(sync=True)
     requested = traitlets.Unicode(None, allow_none=True).tag(sync=True)
+    #: Show the leaf labels.
+    labels = traitlets.Bool(True).tag(sync=True)
     group = traitlets.Unicode("").tag(sync=True)
 
     def __init__(self, **kwargs):

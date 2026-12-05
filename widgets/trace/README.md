@@ -1,7 +1,8 @@
 # trace
 
 A line plot of one row at a time, drawn with uPlot. The widget shows the
-row of the key of the last `hover` event in its group.
+row of the selected key of its group, or, with no selection, the row of
+the last key hovered. A hover that leaves every key keeps the row shown.
 
 ## Model contract
 
@@ -11,11 +12,13 @@ row of the key of the last `hover` event in its group.
 | `fallback` | read | the key of the row to show when the hovered key has no row or nothing is hovered, or null |
 | `labels` | read | the axis labels `{ x, y }` |
 | `empty` | read | the message to show when there is no row to show |
+| `compact` | read | a smaller plot without axis labels, with one line of text in place of the title: the row's title, its last y value and its number of points; false when the field is missing |
 | `group` | read | the name of the linked-selection group |
 
 | Event or message | Direction | Effect |
 |---|---|---|
-| `hover` event | read | show the row of the event's key |
+| `hover` event | read | show the row of the event's key, unless a key is selected |
+| `select` event | read | show the row of the event's key until the selection changes; null clears the selection |
 | `{ kind: "extend", points }` custom message | read | add each `[key, x, y]` point to the end of the row of its key, and make the row when the key is new |
 
 Each row has its own `x` values, so rows can have different lengths and
@@ -23,8 +26,9 @@ different x positions. The `extend` message lets the code that feeds the
 widget add points without sending all rows again. A row's `title` shows
 under the plot.
 
-The plot takes the width of its host, and is drawn again when that width
-changes. A host that renders the widget before it lays it out gives it a
+With no row to show, the widget draws an empty plot of the same size, so
+that it keeps its height. The plot takes the width of its host, and is
+drawn again when that width changes. A host that renders the widget before it lays it out gives it a
 width of 0; the plot is then 480 pixels wide until the host resizes it.
 
 ## uPlot

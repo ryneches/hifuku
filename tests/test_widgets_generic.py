@@ -57,6 +57,11 @@ def test_tree_add_sends_one_tree_and_sync_sets_them_all():
     assert w.trees == {} and w.entry("1,2") is None
 
 
+def test_the_tree_shows_labels_and_the_trace_is_full_size_by_default():
+    assert Tree(group="g").labels is True
+    assert Trace(group="g").compact is False
+
+
 def test_the_generic_module_imports_nothing_from_hifuku_but_its_modules():
     path = Path(__file__).resolve().parents[1] / "src/hifuku/widgets/generic.py"
     tree = ast.parse(path.read_text())

@@ -76,11 +76,50 @@ try {
   if (!/Running on/.test(statusText ?? "")) throw new Error("no device; nothing more to check");
 
   const readout = page.locator(".hifuku-app .readout");
+  const primary = page.locator(".hifuku-app .md-button--primary");
   await readout.filter({ hasText: "Chart of" }).waitFor({ timeout: 60000 });
   await page.selectOption(".hifuku-app select >> nth=1", "geneB");
-  await page.getByRole("button", { name: "Illuminate" }).click();
+  check((await primary.textContent()) === "Illuminate", "the primary button reads Illuminate before a run");
+
+  // The help note closes, stays closed after a reload, and the help button
+  // shows it again.
+  const helpNote = page.locator(".hifuku-help");
+  const helpShown = await helpNote.isVisible();
+  await page.locator(".hifuku-help .help-close").click();
+  const helpClosed = await helpNote.isHidden();
+  await page.reload();
+  await readout.filter({ hasText: "Chart of" }).waitFor({ timeout: 120000 });
+  const helpStaysClosed = await helpNote.isHidden();
+  await page.locator(".hifuku-app .help-button").click();
+  check(helpShown && helpClosed && helpStaysClosed && await helpNote.isVisible(),
+    "the help note closes, stays closed after a reload, and the help button shows it again");
+  await page.selectOption(".hifuku-app select >> nth=1", "geneB");
+
+  // The empty chart's frame, read from the widget's own drawing state.
+  const vertexAt = () => page.evaluate(async () => {
+    const m = await import(new URL("widgets/simplex/simplex.js", location.href).href);
+    const view = m.viewOf(document.querySelector(".hifuku-app canvas.simplex"));
+    return view.toCss(view.geometry.vertices[2]).map((/** @type {number} */ v) => Math.round(v));
+  });
+  const traceHeight = () => page.locator(".hifuku-app .side > .card").first().evaluate((c) => c.getBoundingClientRect().height);
+  const emptyFrame = await vertexAt();
+  const emptyTrace = await traceHeight();
+  await primary.click();
+  await readout.filter({ hasText: /Checkpoint 1 / }).waitFor({ timeout: 120000 });
+  const firstFrame = await vertexAt();
+  console.log(`     frame: empty ${emptyFrame}, first checkpoint ${firstFrame}`);
+  check(JSON.stringify(firstFrame) === JSON.stringify(emptyFrame), "the chart does not move when the first cells arrive");
+  const sheen = await primary.evaluate((b) =>
+    [getComputedStyle(b).animationName, getComputedStyle(b, "::after").animationName]);
+  check(sheen[0] === "none" && sheen[1] === "hifuku-sheen", "the sheen moves a layer of its own, not the button's background");
   await readout.filter({ hasText: /elites in|failed/ }).waitFor({ timeout: 300000 });
   const done = (await readout.textContent()) ?? "";
+  const heights = await page.evaluate(() => {
+    const h = (/** @type {string} */ s) => /** @type {Element} */ (document.querySelector(s)).getBoundingClientRect().height;
+    return [h(".hifuku-app .panels > .card"), h(".hifuku-app .side")];
+  });
+  check(Math.abs(heights[0] - heights[1]) < 2, "the trace and tree cards stack to the chart card's height");
+  check(Math.abs((await traceHeight()) - emptyTrace) < 2, "the trace card keeps its height with or without a trace");
   console.log(`     readout: ${done}`);
   check(/halt rule stopped|whole budget/.test(done), "the synthetic gene B runs to its end");
 
@@ -92,8 +131,10 @@ try {
     for (let y = 0.1; y < 0.95 && !traced; y += 0.02) {
       for (let x = 0.1; x < 0.95 && !traced; x += 0.02) {
         await page.mouse.move(box.x + x * box.width, box.y + y * box.height);
-        if (await page.locator(".hifuku-app .trace .uplot").count()) {
+        if (await page.locator(".hifuku-app .trace-panel").getAttribute("data-shown")) {
           traced = true;
+          await page.waitForTimeout(400);
+          check(await page.locator(".hifuku-app svg.tree line").count() > 0, "hovering over a niche draws its tree too");
           await page.mouse.click(box.x + x * box.width, box.y + y * box.height);
         }
       }
@@ -101,7 +142,32 @@ try {
   }
   check(traced, "hovering over a filled niche shows its trace");
   await page.waitForTimeout(500);
-  check(await page.locator(".hifuku-app svg.tree line").count() > 0, "clicking a niche draws its tree");
+  const pin = page.locator(".hifuku-app .side .pin").first();
+  check(await page.locator(".hifuku-app svg.tree line").count() > 0 && /Niche \(/.test((await pin.textContent()) ?? ""),
+    "clicking a niche selects it, and the headings name it");
+  await page.keyboard.press("Escape");
+  check((await pin.textContent()) === "", "Escape clears the selection");
+  // Select again, then clear by a click in the chart's card outside the chart.
+  const reselect = async () => {
+    for (let y = 0.1; y < 0.95; y += 0.02) {
+      for (let x = 0.1; x < 0.95; x += 0.02) {
+        if (!box) return false;
+        await page.mouse.click(box.x + x * box.width, box.y + y * box.height);
+        if ((await pin.textContent()) !== "") return { x, y };
+      }
+    }
+    return false;
+  };
+  await reselect();
+  await page.locator(".hifuku-app .panels > .card .card-head").click();
+  check((await pin.textContent()) === "", "a click in the chart's card outside the chart clears the selection");
+  const at = await reselect();
+  if (at && box) await page.mouse.click(box.x + at.x * box.width, box.y + at.y * box.height);
+  check(Boolean(at) && (await pin.textContent()) === "", "a second click on the selected niche clears the selection");
+  const labelCount = () => page.locator(".hifuku-app svg.tree text").count();
+  const hidden = await labelCount();
+  await page.getByRole("checkbox", { name: "Labels" }).check();
+  check(hidden === 0 && await labelCount() > 0, "the leaf labels are off at first, and the Labels toggle shows them");
 
   const [download] = await Promise.all([page.waitForEvent("download"), page.getByRole("button", { name: "Download JSON" }).click()]);
   const text = await readFile(await download.path(), "utf8");
@@ -109,17 +175,156 @@ try {
   check(survey.gene === "geneB" && survey.elites.length > 0 && survey.elites.every(
     (/** @type {any} */ e) => typeof e.newick === "string"), "the survey downloads as JSON with its trees");
 
-  await page.selectOption(".hifuku-app select >> nth=1", "geneA");
-  check(await page.getByRole("button", { name: "Download JSON" }).isDisabled(), "a new gene disables the last run's download");
-  check(await page.locator(".hifuku-app .trace .uplot").count() === 0, "a new gene clears the trace");
-
-  await page.selectOption(".hifuku-app select >> nth=0", "ncldv_markers");
-  await readout.filter({ hasText: "Chart of" }).waitFor({ timeout: 60000 });
-  await page.getByRole("button", { name: "Illuminate" }).click();
+  // The same gene again, paused at checkpoint 3 and resumed.
+  check((await primary.textContent()) === "Restart", "after a run the primary button reads Restart");
+  check(await page.locator(".hifuku-app .controls .md-button:not(.md-button--primary)", { hasText: "Restart" })
+    .isHidden(), "after a run only one Restart button shows");
+  await primary.click();
   await readout.filter({ hasText: /Checkpoint 3 / }).waitFor({ timeout: 120000 });
-  await page.getByRole("button", { name: "Stop" }).click();
-  await readout.filter({ hasText: /Stopped\.|failed/ }).waitFor({ timeout: 120000 });
-  check(/Stopped\./.test((await readout.textContent()) ?? ""), "Stop stops an NCLDV run at a checkpoint");
+  await primary.click();
+  await page.getByRole("button", { name: "Resume" }).waitFor({ timeout: 120000 });
+  const [pausedFile] = await Promise.all([page.waitForEvent("download"),
+    page.getByRole("button", { name: "Download JSON" }).click()]);
+  const pausedSurvey = JSON.parse(await readFile(await pausedFile.path(), "utf8"));
+  check(pausedSurvey.stop_reason === "paused" && /Paused/.test((await readout.textContent()) ?? ""),
+    "Stop pauses the run, and the survey so far downloads");
+  await page.getByRole("button", { name: "Resume" }).click();
+  await readout.filter({ hasText: /elites in|failed/ }).waitFor({ timeout: 300000 });
+  const resumed = (await readout.textContent()) ?? "";
+  console.log(`     readout: ${resumed}`);
+  check(/ 40 niches/.test(resumed) && /-1565\.89/.test(resumed),
+    "a paused and resumed run ends with the survey of a run with no pause");
+
+  // A double click starts a run; it does not also stop it.
+  await primary.dblclick();
+  await page.waitForTimeout(1500);
+  check((await primary.textContent()) === "Stop", "a double click on the primary button starts a run and does not pause it");
+  await primary.click();
+  await page.getByRole("button", { name: "Resume" }).waitFor({ timeout: 120000 });
+  // A double click on Restart while paused starts one run, which can pause.
+  const secondaryRestart = page.locator(".hifuku-app .controls .md-button:not(.md-button--primary)", { hasText: "Restart" });
+  await secondaryRestart.dblclick();
+  await readout.filter({ hasText: /Checkpoint 2 / }).waitFor({ timeout: 120000 });
+  const afterRestart = await primary.textContent();
+  await primary.click();
+  await page.getByRole("button", { name: "Resume" }).waitFor({ timeout: 120000 });
+  check(afterRestart === "Stop", "a double click on Restart while paused starts one run that can pause");
+
+  // The error text has a solid color.
+  const errorAlpha = await page.locator(".hifuku-app .status").evaluate((s) => {
+    s.classList.add("error");
+    const color = getComputedStyle(s).color;
+    s.classList.remove("error");
+    const parts = color.match(/[\d.]+/g) ?? [];
+    return parts.length === 4 ? Number(parts[3]) : 1;
+  });
+  check(errorAlpha === 1, "the error text has a solid color");
+
+  await page.selectOption(".hifuku-app select >> nth=1", "geneA");
+  // A paused run ends before the page clears its views.
+  await page.waitForFunction(() => {
+    const b = /** @type {HTMLButtonElement|null} */ (document.querySelector(".hifuku-app .md-button--primary"));
+    return b?.textContent === "Illuminate" && !b.disabled;
+  }, null, { timeout: 60000 });
+  check(await page.getByRole("button", { name: "Download JSON" }).isDisabled(), "a new gene disables the last run's download");
+  check(!(await page.locator(".hifuku-app .trace-panel").getAttribute("data-shown")), "a new gene clears the trace");
+
+  // While an example loads, a run cannot start.  The kernels arrive late here.
+  await page.route("**/ncldv_markers/kernels-*.json", async (route) => {
+    await new Promise((resolve) => setTimeout(resolve, 1500));
+    await route.continue();
+  });
+  await page.selectOption(".hifuku-app select >> nth=0", "ncldv_markers");
+  await page.waitForTimeout(300);
+  const duringLoad = await primary.isDisabled() && await page.locator(".hifuku-app select >> nth=0").isDisabled();
+  await readout.filter({ hasText: "Chart of" }).waitFor({ timeout: 60000 });
+  await page.unroute("**/ncldv_markers/kernels-*.json");
+  check(duringLoad && (await primary.textContent()) === "Illuminate" && await primary.isEnabled(),
+    "the controls wait while an example loads");
+  await primary.click();
+  await readout.filter({ hasText: /Checkpoint 3 / }).waitFor({ timeout: 120000 });
+  await primary.click();
+  await page.getByRole("button", { name: "Resume" }).waitFor({ timeout: 120000 });
+  check(/Paused/.test((await readout.textContent()) ?? ""), "Stop pauses an NCLDV run at a checkpoint");
+  const genes = await page.locator(".hifuku-app select >> nth=1").locator("option").evaluateAll(
+    (options) => options.map((o) => /** @type {HTMLOptionElement} */ (o).value));
+  await page.selectOption(".hifuku-app select >> nth=1", genes[1]);
+  await page.waitForTimeout(1000);
+  check((await primary.textContent()) === "Illuminate" && await primary.isEnabled(),
+    "a new gene while paused discards the paused run");
+
+  // Reduced motion: the running button does not move.
+  const still = await browser.newPage({ reducedMotion: "reduce", viewport: { width: 1280, height: 1100 } });
+  still.on("pageerror", (e) => errors.push(e.message));
+  await still.goto(`${base}/app/${software ? "?software" : ""}`);
+  await still.locator(".hifuku-app .readout").filter({ hasText: "Chart of" }).waitFor({ timeout: 120000 });
+  await still.locator(".hifuku-app .md-button--primary").click();
+  await still.locator(".hifuku-app .md-button--primary.running").waitFor({ timeout: 60000 });
+  const animation = await still.locator(".hifuku-app .md-button--primary").evaluate(
+    (b) => [getComputedStyle(b).animationName, getComputedStyle(b, "::after").animationName]);
+  check(animation[0] === "none" && animation[1] === "none", "reduced motion stops the animations");
+  await still.close();
+
+  // A phone: a tap on a niche opens the bottom sheet with its trace and tree.
+  const phone = await browser.newPage({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true,
+    deviceScaleFactor: 2 });
+  phone.on("pageerror", (e) => errors.push(e.message));
+  await phone.goto(`${base}/app/${software ? "?software" : ""}`);
+  const phoneReadout = phone.locator(".hifuku-app .readout");
+  await phoneReadout.filter({ hasText: "Chart of" }).waitFor({ timeout: 120000 });
+  await phone.selectOption(".hifuku-app select >> nth=1", "geneB");
+  await phone.locator(".hifuku-app .md-button--primary").click();
+  await phoneReadout.filter({ hasText: /elites in|failed/ }).waitFor({ timeout: 300000 });
+  const sheet = phone.locator(".hifuku-app .side");
+  const tapUntilOpen = async () => {
+    // On a phone the chart starts below the first screen.
+    await phone.locator(".hifuku-app canvas.simplex").scrollIntoViewIfNeeded();
+    const area = await phone.locator(".hifuku-app canvas.simplex").boundingBox();
+    if (!area) return false;
+    for (let y = 0.1; y < 0.95; y += 0.03) {
+      for (let x = 0.1; x < 0.95; x += 0.03) {
+        await phone.touchscreen.tap(area.x + x * area.width, area.y + y * area.height);
+        if (await phone.locator(".hifuku-app .side.open").count()) return true;
+      }
+    }
+    return false;
+  };
+  const opened = await tapUntilOpen();
+  await phone.waitForTimeout(600);
+  check(opened && await sheet.isVisible() && Boolean(await sheet.locator(".trace-panel").getAttribute("data-shown"))
+    && await sheet.locator("svg.tree line").count() > 0,
+    "on a phone, a tap opens the bottom sheet with a trace and a tree");
+  // A finger that scrolls the sheet back up does not close it; a swipe down
+  // from the top of the sheet does.
+  const swipe = (/** @type {number} */ scrollTop) => phone.evaluate((top) => {
+    const s = /** @type {HTMLElement} */ (document.querySelector(".hifuku-app .side"));
+    s.scrollTop = top;
+    const at = s.scrollTop;
+    const touch = (/** @type {number} */ y) => new Touch({ identifier: 1, target: s, clientX: 100, clientY: y });
+    s.dispatchEvent(new TouchEvent("touchstart", { touches: [touch(300)], changedTouches: [touch(300)], bubbles: true }));
+    s.dispatchEvent(new TouchEvent("touchend", { touches: [], changedTouches: [touch(420)], bubbles: true }));
+    return { at, open: s.classList.contains("open") };
+  }, scrollTop);
+  const scrolled = await swipe(80);
+  check(scrolled.at > 0 && scrolled.open, "scrolling the sheet back up does not close it");
+  const fromTop = await swipe(0);
+  check(!fromTop.open, "a swipe down from the top of the sheet closes it");
+  await tapUntilOpen();
+  await phone.waitForTimeout(400);
+  await phone.locator(".hifuku-app .sheet-close").click();
+  await phone.waitForTimeout(400);
+  check(await phone.locator(".hifuku-app .side.open").count() === 0
+    && (await phone.locator(".hifuku-app .side .pin").first().textContent()) === "",
+    "closing the bottom sheet clears the selection");
+  const pixels = await phone.locator(".hifuku-app canvas.simplex").evaluate((c) =>
+    [/** @type {HTMLCanvasElement} */ (c).width, /** @type {HTMLCanvasElement} */ (c).height]);
+  check(pixels[0] === 1440 && pixels[1] === 1240, "on a screen of pixel ratio 2 the chart has twice the pixels");
+  await tapUntilOpen();
+  await phone.setViewportSize({ width: 1280, height: 1000 });
+  await phone.waitForTimeout(400);
+  const position = await sheet.evaluate((s) => getComputedStyle(s).position);
+  check(position !== "fixed", "a wide window puts the trace and tree back in the grid");
+  await phone.close();
 
   check(errors.length === 0, `no page errors${errors.length ? ": " + errors.join(" | ") : ""}`);
 } catch (error) {

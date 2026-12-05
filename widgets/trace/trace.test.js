@@ -74,6 +74,60 @@ test("the plot follows the width of its host, and stops when cleaned up", async 
   }
 });
 
+test("in compact form, the title row is gone and a line of text gives the row's last value", async () => {
+  const m = model({ group: "tr5", compact: true });
+  const el = document.createElement("div");
+  const cleanup = await mount(trace, el, m);
+  channel("tr5").publish({ kind: "hover", key: "a" });
+  const info = /** @type {HTMLElement} */ (el.querySelector(".trace-info"));
+  expect(info.textContent).toContain("row a");
+  expect(info.textContent).toContain("-9.00");
+  expect(info.textContent).toContain("2 points");
+  expect(el.dataset.height).toBe("120");
+  m.set("compact", false);
+  expect(el.dataset.height).toBe("180");
+  expect(info.textContent).toBe("");
+  cleanup();
+});
+
+test("a selection pins the row, and clearing it shows the hovered row again", async () => {
+  const m = model({ group: "tr6", series: { a: { x: [1], y: [-1] }, b: { x: [1], y: [-2] } } });
+  const el = document.createElement("div");
+  const cleanup = await mount(trace, el, m);
+  const link = channel("tr6");
+  link.publish({ kind: "hover", key: "a" });
+  link.publish({ kind: "select", key: "b" });
+  expect(el.dataset.shown).toBe("b");
+  link.publish({ kind: "hover", key: "a" });
+  expect(el.dataset.shown).toBe("b");
+  m.receive({ kind: "extend", points: [["b", 2, -1.5]] });
+  expect(el.dataset.length).toBe("2");
+  link.publish({ kind: "select", key: null });
+  expect(el.dataset.shown).toBe("a");
+  cleanup();
+});
+
+test("a hover that leaves every cell keeps the row shown", async () => {
+  const m = model({ group: "tr7" });
+  const el = document.createElement("div");
+  const cleanup = await mount(trace, el, m);
+  channel("tr7").publish({ kind: "hover", key: "a" });
+  channel("tr7").publish({ kind: "hover", key: null });
+  expect(el.dataset.shown).toBe("a");
+  cleanup();
+});
+
+test("with nothing to show, an empty plot of the same size keeps the card's height", async () => {
+  const m = model({ group: "tr8", compact: true, series: {} });
+  const el = document.createElement("div");
+  const cleanup = await mount(trace, el, m);
+  expect(el.dataset.shown).toBe("");
+  expect(el.querySelectorAll(".uplot").length).toBe(1);
+  expect(el.dataset.height).toBe("120");
+  expect(el.textContent).toContain("Nothing to show.");
+  cleanup();
+});
+
 test("the link block is the same as widgets/link.js", () => {
   const block = (/** @type {string} */ p) => {
     const t = readFileSync(new URL(p, import.meta.url), "utf8");

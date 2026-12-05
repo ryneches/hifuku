@@ -1,6 +1,6 @@
 // The checkpoint loop of a survey.
 // Mirrors hifuku.driver.run_survey for a survey that starts from its seed,
-// with the live view in place of a monitor, and without resume.
+// with the live view in place of a monitor, a pause, and no resume from a file.
 
 import { landscapeRow } from "./landscape.js";
 import { qdDecision, qdRow } from "./halt.js";
@@ -15,7 +15,7 @@ import { minOf } from "./numeric.js";
 
 /**
  * The outcome of a survey.
- * @typedef {{stopReason: "halted"|"budget"|"stopped"|"device-lost"|"no-keys",
+ * @typedef {{stopReason: "halted"|"budget"|"stopped"|"device-lost"|"no-keys"|"paused",
  *   converged: boolean, haltIter: number, history: number[][], landscape: (number|null)[][],
  *   qd: number[][], moves: number[][], checkpointSeconds: number[], wallSeconds: number,
  *   elites: {i: number, j: number, logl: number, z: number|null, newick: string|null}[],
@@ -47,15 +47,43 @@ function windowedRates(cpNew, cpGain, eliteRange, window, nFilled) {
 }
 
 /**
+ * A pause that the page controls.  request asks the driver to pause before
+ * its next submission; resume lets it go on.
+ * @returns {{requested: boolean, request(): void, resume(): void, waitForResume(): Promise<void>}}
+ */
+export function createPause() {
+  /** @type {(() => void)|null} */
+  let release = null;
+  return {
+    requested: false,
+    request() { this.requested = true; },
+    resume() {
+      this.requested = false;
+      release?.();
+      release = null;
+    },
+    /** Wait for the resume; a resume that came first ends the wait at once. */
+    waitForResume() {
+      if (!this.requested) return Promise.resolve();
+      return new Promise((resolve) => { release = () => resolve(undefined); });
+    },
+  };
+}
+
+/**
  * Run a survey from its seed until the halt rule stops it, the budget ends,
- * the signal aborts it, or the device is lost.
+ * the signal aborts it, or the device is lost.  When pause asks for it, the
+ * run pauses before its next submission, gives onPause the survey so far,
+ * and goes on at the resume.
  * @param {import("./backend.js").Backend} b
  * @param {any} framework
  * @param {any} task
- * @param {{onCheckpoint?: (cp: Checkpoint) => void|Promise<void>, signal?: AbortSignal, lost?: Promise<string>}} [options]
+ * @param {{onCheckpoint?: (cp: Checkpoint) => void|Promise<void>,
+ *   onPause?: (result: SurveyResult) => void|Promise<void>,
+ *   pause?: ReturnType<typeof createPause>, signal?: AbortSignal, lost?: Promise<string>}} [options]
  * @returns {Promise<SurveyResult>}
  */
-export async function runSurvey(b, framework, task, { onCheckpoint, signal, lost } = {}) {
+export async function runSurvey(b, framework, task, { onCheckpoint, onPause, pause, signal, lost } = {}) {
   const p = task.params;
   const C = framework.constants;
   if (p.halt_rule !== "qd_score") throw new Error(`the halt rule ${p.halt_rule} is not supported here`);
@@ -96,6 +124,20 @@ export async function runSurvey(b, framework, task, { onCheckpoint, signal, lost
   /** @type {SurveyResult["stopReason"]} */
   let stopReason = "budget";
   let last = { ij: new Int32Array(0), logl: new Float64Array(0), floor: 0 };
+
+  /**
+   * The survey as it stands.  The rows are copied, so a survey that the page
+   * keeps at a pause does not change when the run goes on.
+   * @param {SurveyResult["stopReason"]} reason
+   * @param {{elites: SurveyResult["elites"], dropped: number|null, capacity: number|null}} done
+   * @returns {SurveyResult}
+   */
+  const resultOf = (reason, done) => ({ stopReason: reason, converged, haltIter,
+    history: history.map((r) => [...r]), landscape: landscape.map((r) => [...r]),
+    qd: qd.map((r) => [...r]), moves: moves.map((r) => [...r]),
+    checkpointSeconds: [...checkpointSeconds],
+    wallSeconds: (performance.now() - started) / 1000, elites: done.elites,
+    dropped: done.dropped, capacity: done.capacity, hostRng: b.hostRngState(), lostMessage });
 
   try {
     let stats = await b.readStats();
@@ -174,6 +216,20 @@ export async function runSurvey(b, framework, task, { onCheckpoint, signal, lost
           break;
         }
         if (!more) break;
+        if (pause?.requested) {
+          // The device is idle here: the next batch is not yet submitted.  A
+          // pause reads and draws nothing that the run uses, so the run that
+          // goes on after it is the run with no pause.
+          if (onPause) await onPause(resultOf("paused", await b.finalize()));
+          /** @type {Promise<unknown>} */
+          const never = new Promise(() => {});
+          await Promise.race([pause.waitForResume(), lost ?? never]);
+          if (lostMessage !== null) throw new Error(lostMessage);
+          if (signal?.aborted) {
+            stopReason = "stopped";
+            break;
+          }
+        }
         seconds = await submit(floorOf(stats.best));
       }
     }
@@ -204,7 +260,5 @@ export async function runSurvey(b, framework, task, { onCheckpoint, signal, lost
     dropped = done.dropped;
     capacity = done.capacity;
   }
-  return { stopReason, converged, haltIter, history, landscape, qd, moves, checkpointSeconds,
-    wallSeconds: (performance.now() - started) / 1000, elites, dropped, capacity,
-    hostRng: b.hostRngState(), lostMessage };
+  return resultOf(stopReason, { elites, dropped, capacity });
 }

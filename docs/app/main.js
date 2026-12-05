@@ -1,13 +1,15 @@
 // The Hifuku application page: choose an example and a gene, illuminate it
-// live on its chart, and download the survey.
+// live on its chart, pause and resume it, and download the survey.
 
 import { Backend } from "./backend.js";
-import { runSurvey } from "./driver.js";
+import { controlsFor, nextState } from "./controls.js";
+import { createPause, runSurvey } from "./driver.js";
 import { loadFramework, surveyJson } from "./format.js";
 import { Session } from "./session.js";
 import { chooseArithmetic, GpuUnavailable, openDevice } from "./gpu/device.js";
 import { Kernels } from "./gpu/kernels.js";
 import { createModel, mount } from "./widgets/host.js";
+import { channel } from "./widgets/link.js";
 import simplex from "./widgets/simplex/simplex.js";
 import trace from "./widgets/trace/trace.js";
 import tree from "./widgets/tree/tree.js";
@@ -29,6 +31,51 @@ function el(tag, attrs = {}, children = []) {
   for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, v);
   node.append(...children);
   return node;
+}
+
+/**
+ * A card: a frame with a small heading, as the site draws its admonitions.
+ * @param {string} title
+ * @param {Node} body
+ * @param {Node[]} [extra]  controls at the right of the heading
+ */
+function card(title, body, extra = []) {
+  return el("section", { class: "card" }, [
+    el("div", { class: "card-head" }, [el("span", {}, [title]), ...extra]), body]);
+}
+
+/** The storage key of a dismissed help note. */
+const HELP_HIDDEN = "hifuku-app-help-hidden";
+
+/**
+ * Give the page's help note a close button, and the help button the power
+ * to show it again.  A dismissed note stays dismissed on the next visit
+ * when the browser keeps local storage; without it, the note shows.
+ * @param {HTMLButtonElement} button
+ */
+function helpNote(button) {
+  const note = /** @type {HTMLElement|null} */ (document.querySelector(".hifuku-help"));
+  if (!note) {
+    button.hidden = true;
+    return;
+  }
+  const remember = (/** @type {boolean} */ hidden) => {
+    try {
+      if (hidden) localStorage.setItem(HELP_HIDDEN, "1");
+      else localStorage.removeItem(HELP_HIDDEN);
+    } catch { /* no storage: the note shows next time */ }
+  };
+  const show = (/** @type {boolean} */ visible) => {
+    note.hidden = !visible;
+    button.setAttribute("aria-expanded", String(visible));
+  };
+  let hidden = false;
+  try { hidden = localStorage.getItem(HELP_HIDDEN) === "1"; } catch { /* no storage */ }
+  const close = el("button", { class: "help-close", type: "button", "aria-label": "Close" }, ["×"]);
+  note.querySelector(".admonition-title")?.append(close);
+  close.addEventListener("click", () => { show(false); remember(true); });
+  button.addEventListener("click", () => { show(note.hidden); remember(!note.hidden); });
+  show(!hidden);
 }
 
 async function main() {
@@ -56,31 +103,94 @@ async function main() {
   const example = /** @type {HTMLSelectElement} */ (el("select", {},
     Object.entries(EXAMPLES).map(([k, v]) => el("option", { value: k }, [v]))));
   const gene = /** @type {HTMLSelectElement} */ (el("select"));
-  const go = /** @type {HTMLButtonElement} */ (el("button", {}, ["Illuminate"]));
-  const stop = /** @type {HTMLButtonElement} */ (el("button", { disabled: "" }, ["Stop"]));
-  const save = /** @type {HTMLButtonElement} */ (el("button", { disabled: "" }, ["Download JSON"]));
+  const go = /** @type {HTMLButtonElement} */ (el("button",
+    { class: "md-button md-button--primary", type: "button" }, ["Illuminate"]));
+  const restart = /** @type {HTMLButtonElement} */ (el("button",
+    { class: "md-button", type: "button", hidden: "" }, ["Restart"]));
+  const save = /** @type {HTMLButtonElement} */ (el("button",
+    { class: "md-button", type: "button", disabled: "" }, ["Download JSON"]));
+  const help = /** @type {HTMLButtonElement} */ (el("button",
+    { class: "help-button", type: "button", title: "About this page", "aria-label": "About this page" }, ["?"]));
   const readout = el("p", { class: "readout" }, ["Choose an example and a gene."]);
+  const bar = el("div", { class: "bar" });
+  const progress = el("div", { class: "progress" }, [bar]);
   const chartBox = el("div", { class: "chart" });
   const traceBox = el("div", { class: "trace-panel" });
   const treeBox = el("div", { class: "tree-panel" });
+  const labelsBox = /** @type {HTMLInputElement} */ (el("input", { type: "checkbox" }));
+  const labelsToggle = el("label", { class: "toggle" }, [labelsBox, " Labels"]);
   root.append(
     el("div", { class: "controls" }, [el("label", {}, ["Example ", example]),
-      el("label", {}, ["Gene ", gene]), go, stop, save]),
+      el("label", {}, ["Gene ", gene]), go, restart, save, help]),
     readout,
-    el("div", { class: "panels" }, [chartBox, traceBox, treeBox]));
+    el("div", { class: "panels" }, [
+      card("Chart", el("div", {}, [progress, chartBox])),
+      el("div", { class: "side" }, [card("Trace", traceBox), card("Tree", treeBox, [labelsToggle])]),
+    ]));
+  helpNote(help);
 
   // The three widgets share one group, so a hover or a click on the chart
   // reaches the trace and the tree in the page.  This code feeds their models.
   const GROUP = "hifuku-app";
   const chartModel = createModel({ geometry: null, cells: new Int32Array(0),
     values: new Float32Array(0), selected: null, group: GROUP });
-  const traceModel = createModel({ series: {}, fallback: null,
+  const traceModel = createModel({ series: {}, fallback: null, compact: true,
     labels: { x: "variations", y: "log-likelihood" },
     empty: "Hover over a niche to see how its best log-likelihood rose.", group: GROUP });
-  const treeModel = createModel({ trees: {}, requested: null, group: GROUP });
+  const treeModel = createModel({ trees: {}, requested: null, labels: false, group: GROUP });
   await mount(simplex, chartBox, chartModel);
   await mount(trace, traceBox, traceModel);
   await mount(tree, treeBox, treeModel);
+  labelsBox.addEventListener("change", () => treeModel.set("labels", labelsBox.checked));
+
+  // A hover shows a niche's trace and tree; a click selects the niche, and
+  // the trace and tree follow it until the selection is cleared.  On a
+  // narrow screen the trace and the tree are in a bottom sheet, which shows
+  // the selection: a tap selects and opens it, and closing it clears the
+  // selection.  The width is Material's breakpoint for its sidebars, as in
+  // app.css.
+  const narrow = window.matchMedia("(max-width: 59.9375em)");
+  const side = /** @type {HTMLElement} */ (root.querySelector(".side"));
+  const close = el("button", { class: "md-button sheet-close", type: "button" }, ["Close"]);
+  side.prepend(el("div", { class: "sheet-head" }, [el("span", { class: "grip" }), close]));
+  const link = channel(GROUP);
+  /** The labels in the trace and tree card headings that name the selected niche. */
+  const pins = Array.from(root.querySelectorAll(".side .card-head > span:first-child")).map((span) => {
+    const pin = el("span", { class: "pin" });
+    span.after(pin);
+    return pin;
+  });
+  /** @type {string|null} */
+  let selectedKey = null;
+  const clearSelection = () => { if (selectedKey !== null) link.publish({ kind: "select", key: null }); };
+  link.subscribe((event) => {
+    if (event.kind !== "select") return;
+    selectedKey = event.key;
+    for (const pin of pins) pin.textContent = event.key === null ? "" : `Niche (${event.key.replace(",", ", ")})`;
+    if (event.key === null) side.classList.remove("open");
+    else if (narrow.matches) side.classList.add("open");
+  });
+  close.addEventListener("click", clearSelection);
+  let touchY = 0;
+  let atTop = true;
+  side.addEventListener("touchstart", (e) => {
+    touchY = e.touches[0].clientY;
+    atTop = side.scrollTop === 0;
+  }, { passive: true });
+  side.addEventListener("touchend", (e) => {
+    // A downward swipe that starts at the top of the sheet closes it; one that
+    // starts lower scrolls the sheet back up.
+    if (atTop && e.changedTouches[0].clientY - touchY > 60) clearSelection();
+  });
+  narrow.addEventListener("change", () => { if (!narrow.matches) side.classList.remove("open"); });
+  // Escape clears the selection anywhere on the page but in a text field.
+  document.addEventListener("keydown", (e) => {
+    const target = /** @type {HTMLElement} */ (e.target);
+    if (e.key === "Escape" && !["INPUT", "SELECT", "TEXTAREA"].includes(target.tagName)) clearSelection();
+  });
+  // A click in the chart's card, outside the chart, also clears the selection.
+  const chartCard = /** @type {HTMLElement} */ (root.querySelector(".panels > .card"));
+  chartCard.addEventListener("click", (e) => { if (e.target !== root.querySelector("canvas.simplex")) clearSelection(); });
 
   /** @type {any} */
   let framework = null;
@@ -91,10 +201,59 @@ async function main() {
   const session = new Session();
   /** @type {AbortController|null} */
   let control = null;
+  let pause = createPause();
+  /** The run that is going or paused, until it ends. @type {Promise<void>|null} */
+  let current = null;
   let deviceLost = false;
-  /** Advanced by each new gene or run, so a late tree read can tell it is stale. */
+  /** Advanced by each new gene or run, so a late result can tell it is stale. */
   let generation = 0;
-  opened.lost.then(() => { deviceLost = true; go.disabled = true; });
+  /** @type {import("./controls.js").RunState} */
+  let state = "ready";
+  /** True while an action is under way: a discard, a load, or a start. */
+  let busy = false;
+  /** When the primary button was last pressed, so that a double click is one press. */
+  let pressedAt = -Infinity;
+  /** A press of the primary button this soon after the last one is ignored. */
+  const SETTLE_MS = 500;
+
+  /** Draw the controls of the state.  While an action is under way, none is enabled. */
+  function apply() {
+    const c = controlsFor(state);
+    go.textContent = c.primary.label;
+    go.disabled = !c.primary.enabled || deviceLost || busy;
+    go.classList.toggle("running", c.primary.animated);
+    progress.classList.toggle("running", c.primary.animated);
+    restart.hidden = !c.restart || deviceLost;
+    restart.disabled = busy;
+    save.disabled = !c.download || !session.output || busy;
+    example.disabled = gene.disabled = !c.selectors || busy;
+  }
+  /** @param {import("./controls.js").RunEvent} event */
+  function move(event) {
+    state = nextState(state, event);
+    apply();
+  }
+
+  /**
+   * Do one action of the user, with every control disabled until it ends.
+   * A click that comes while an action is under way is ignored, and an error
+   * goes to the readout.
+   * @param {() => Promise<void>|void} action
+   */
+  async function act(action) {
+    if (busy) return;
+    busy = true;
+    apply();
+    try {
+      await action();
+    } catch (error) {
+      readout.textContent = `The page could not do that: ${error instanceof Error ? error.message : String(error)}`;
+    } finally {
+      busy = false;
+      apply();
+    }
+  }
+  opened.lost.then(() => { deviceLost = true; apply(); });
 
   /**
    * The filled niches of a checkpoint map, as the simplex widget's fields,
@@ -119,6 +278,27 @@ async function main() {
     return { cells: Int32Array.from(ij), values: Float32Array.from(byKey.values()), byKey };
   }
 
+  /** @param {number} i @param {number} j @param {number|undefined} logl */
+  function caption(i, j, logl) {
+    return `The elite of niche (${i}, ${j})` +
+      (logl === undefined ? "." : `, log-likelihood ${logl.toFixed(2)}.`);
+  }
+
+  /**
+   * Keep a survey (at a pause or at the end): its download, the traces with
+   * titles, and the elites' trees.
+   * @param {any} task
+   * @param {import("./driver.js").SurveyResult} result
+   */
+  function keep(task, result) {
+    session.finish(result.elites, surveyJson(framework, task, result,
+      { engine: "wgsl-browser", adapter, arithmetic: arithmetic.name }));
+    traceModel.set("series", Object.fromEntries([...session.traces].map(([key, t]) =>
+      [key, { x: t.iters, y: t.logl, title: `Niche (${key.replace(",", ", ")})` }])));
+    treeModel.set("trees", Object.fromEntries(result.elites.filter((e) => e.newick).map((e) =>
+      [`${e.i},${e.j}`, { newick: /** @type {string} */ (e.newick), caption: caption(e.i, e.j, e.logl) }])));
+  }
+
   async function loadExample() {
     readout.textContent = "Loading...";
     framework = await loadFramework(data(`examples/${example.value}/framework.json`));
@@ -139,7 +319,8 @@ async function main() {
     backend?.release();
     backend = null;
     session.reset();
-    save.disabled = true;
+    clearSelection();
+    bar.style.width = "0";
     chartModel.set("geometry", { vertices: framework.chart.vertices, origin: task.params.origin,
       cell: task.params.cell, labels: framework.chart.anchors });
     chartModel.set("cells", new Int32Array(0));
@@ -147,66 +328,88 @@ async function main() {
     traceModel.set("series", {});
     treeModel.set("trees", {});
     treeModel.set("requested", null);
+    apply();
   }
 
-  async function illuminate() {
-    const task = framework.tasks.find((/** @type {any} */ t) => t.gene === gene.value);
-    go.disabled = true;
-    stop.disabled = false;
-    example.disabled = gene.disabled = true;
+  /**
+   * End a run that is going or paused, and wait until it has ended, so that
+   * its backend can be released.  Its result is then ignored.
+   */
+  async function discard() {
+    if (!current) return;
+    generation += 1;
+    control?.abort();
+    pause.resume();
+    await current.catch(() => {});
+    current = null;
+  }
+
+  /**
+   * Start a new run of the selected gene from its seed.  It returns when the
+   * run has started; current holds the run until it ends.
+   * @param {"primary"|"restart"} event
+   */
+  async function start(event) {
+    await discard();
     selectGene();
+    move(event);
+    const task = framework.tasks.find((/** @type {any} */ t) => t.gene === gene.value);
+    const asked = generation;
+    pause = createPause();
     control = new AbortController();
-    try {
-      backend = await Backend.open(opened.device, /** @type {Kernels} */ (kernels), arithmetic, framework, task);
-      const result = await runSurvey(backend, framework, task, {
-        signal: control.signal, lost: opened.lost,
-        onCheckpoint: (cp) => {
-          if (cp.map) {
-            const { cells, values, byKey } = cellsOf(cp.map, task.grid.n_off);
-            chartModel.set("cells", cells);
-            chartModel.set("values", values);
-            session.recordCheckpoint(cp.iters, byKey);
-            traceModel.receive({ kind: "extend",
-              points: [...byKey].map(([key, v]) => [key, cp.iters, v]) });
-            // A tree read during the run is the elite of an earlier
-            // checkpoint, so the tree widget asks again for the one it shows.
-            treeModel.set("trees", {});
-          }
-          readout.textContent = `Checkpoint ${cp.index} of ${task.n_checkpoints}: ` +
-            `${cp.iters.toLocaleString()} variations, ${cp.nFilled} niches, ` +
-            `best log-likelihood ${cp.best.toFixed(2)}` +
-            (cp.beta === null ? "" : `, growth exponent ${cp.beta.toFixed(3)}`) + ".";
-        },
-      });
-      const reason = { halted: "The halt rule stopped the survey.", budget: "The survey used its whole budget.",
-        stopped: "Stopped.",
-        "device-lost": `The GPU was lost (${result.lostMessage}). Reload the page to start again.`,
-        "no-keys": "The seed tree did not land on the chart." }[result.stopReason];
-      readout.textContent += ` ${reason} ${result.elites.length} elites in ${result.wallSeconds.toFixed(1)} s.`;
-      session.finish(result.elites, surveyJson(framework, task, result,
-        { engine: "wgsl-browser", adapter, arithmetic: arithmetic.name }));
-      traceModel.set("series", Object.fromEntries([...session.traces].map(([key, t]) =>
-        [key, { x: t.iters, y: t.logl, title: `Niche (${key.replace(",", ", ")})` }])));
-      treeModel.set("trees", Object.fromEntries(result.elites.filter((e) => e.newick).map((e) =>
-        [`${e.i},${e.j}`, { newick: /** @type {string} */ (e.newick), caption: caption(e.i, e.j, e.logl) }])));
-      save.disabled = false;
-    } catch (error) {
-      readout.textContent = `The survey failed: ${error instanceof Error ? error.message : String(error)}`;
-    } finally {
-      go.disabled = deviceLost;
-      stop.disabled = true;
-      example.disabled = gene.disabled = false;
-    }
+    const signal = control.signal;
+    const thisPause = pause;
+    current = (async () => {
+      try {
+        backend = await Backend.open(opened.device, /** @type {Kernels} */ (kernels), arithmetic, framework, task);
+        const result = await runSurvey(backend, framework, task, {
+          signal, lost: opened.lost, pause: thisPause,
+          onCheckpoint: (cp) => {
+            if (asked !== generation) return;
+            if (cp.map) {
+              const { cells, values, byKey } = cellsOf(cp.map, task.grid.n_off);
+              chartModel.set("cells", cells);
+              chartModel.set("values", values);
+              session.recordCheckpoint(cp.iters, byKey);
+              traceModel.receive({ kind: "extend",
+                points: [...byKey].map(([key, v]) => [key, cp.iters, v]) });
+              // A tree read during the run is the elite of an earlier
+              // checkpoint, so the tree widget asks again for the one it shows.
+              treeModel.set("trees", {});
+            }
+            bar.style.width = `${(100 * cp.index) / task.n_checkpoints}%`;
+            readout.textContent = `Checkpoint ${cp.index} of ${task.n_checkpoints}: ` +
+              `${cp.iters.toLocaleString()} variations, ${cp.nFilled} niches, ` +
+              `best log-likelihood ${cp.best.toFixed(2)}` +
+              (cp.beta === null ? "" : `, growth exponent ${cp.beta.toFixed(3)}`) + ".";
+          },
+          onPause: (r) => {
+            if (asked !== generation) return;
+            keep(task, r);
+            readout.textContent = `Paused at checkpoint ${r.history.length - 1} of ${task.n_checkpoints}. ` +
+              "Resume goes on with the survey; Restart begins it again.";
+            move("paused");
+          },
+        });
+        if (asked !== generation) return;
+        const reason = { halted: "The halt rule stopped the survey.", budget: "The survey used its whole budget.",
+          stopped: "Stopped.", paused: "Paused.",
+          "device-lost": `The GPU was lost (${result.lostMessage}). Reload the page to start again.`,
+          "no-keys": "The seed tree did not land on the chart." }[result.stopReason];
+        readout.textContent += ` ${reason} ${result.elites.length} elites in ${result.wallSeconds.toFixed(1)} s.`;
+        keep(task, result);
+        move("finished");
+      } catch (error) {
+        if (asked !== generation) return;
+        readout.textContent = `The survey failed: ${error instanceof Error ? error.message : String(error)}`;
+        move("finished");
+      }
+    })();
   }
 
-  /** @param {number} i @param {number} j @param {number|undefined} logl */
-  function caption(i, j, logl) {
-    return `The elite of niche (${i}, ${j})` +
-      (logl === undefined ? "." : `, log-likelihood ${logl.toFixed(2)}.`);
-  }
-
-  // The tree widget asks for a tree that it does not have.  A finished run
-  // keeps its elites' trees; during a run, the tree is read from the GPU.
+  // The tree widget asks for a tree that it does not have.  A finished or
+  // paused run keeps its elites' trees; during a run, the tree is read from
+  // the GPU.
   treeModel.on("change:requested", async () => {
     const key = treeModel.get("requested");
     if (key === null) return;
@@ -229,22 +432,53 @@ async function main() {
     // A cleared request lets the widget ask for the same key again.
     treeModel.set("requested", null);
   });
+
+  go.addEventListener("click", () => {
+    // The second click of a double click is not a second press.
+    const now = performance.now();
+    if (now - pressedAt < SETTLE_MS) return;
+    pressedAt = now;
+    act(async () => {
+      if (state === "ready" || state === "finished") {
+        await start("primary");
+      } else if (state === "running") {
+        pause.request();
+        move("primary");
+      } else if (state === "paused") {
+        // The trees and the survey kept at the pause are not those of the
+        // run that goes on.
+        session.trees = new Map();
+        session.output = null;
+        move("primary");
+        readout.textContent = "Resuming...";
+        pause.resume();
+      }
+    });
+  });
+  restart.addEventListener("click", () => act(() => start("restart")));
   const load = () => loadExample().catch((error) => {
     readout.textContent = `The example could not be loaded: ${error instanceof Error ? error.message : String(error)}`;
   });
-  example.addEventListener("change", load);
-  gene.addEventListener("change", selectGene);
-  go.addEventListener("click", illuminate);
-  stop.addEventListener("click", () => control?.abort());
+  example.addEventListener("change", () => act(async () => {
+    await discard();
+    move("select");
+    await load();
+  }));
+  gene.addEventListener("change", () => act(async () => {
+    await discard();
+    move("select");
+    selectGene();
+  }));
   save.addEventListener("click", () => {
     if (!session.output) return;
     const blob = new Blob([JSON.stringify(session.output)], { type: "application/json" });
     const href = URL.createObjectURL(blob);
-    el("a", { href, download: `${example.value}-${gene.value}.json` }).click();
+    const suffix = state === "paused" ? "-paused" : "";
+    el("a", { href, download: `${example.value}-${gene.value}${suffix}.json` }).click();
     // Safari reads the file after the click returns, so the link outlives it.
     setTimeout(() => URL.revokeObjectURL(href), 60000);
   });
-  await load();
+  await act(load);
 }
 
 main();

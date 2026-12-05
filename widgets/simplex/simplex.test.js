@@ -115,6 +115,178 @@ test("the canvas fits the width of its host and keeps its shape", async () => {
   cleanup();
 });
 
+test("a click selects a cell, and a second click on it clears the selection", async () => {
+  const model = modelOf("s9", [1, 1], [-10]);
+  const el = document.createElement("div");
+  const cleanup = await mount(simplex, el, model);
+  /** @type {any[]} */
+  const seen = [];
+  const off = channel("s9").subscribe((e) => seen.push(e));
+  pointAt(el, "click", 1, 1);
+  expect(viewOf(el).selected).toBe("1,1");
+  pointAt(el, "click", 1, 1);
+  expect(seen.filter((e) => e.kind === "select")).toEqual([
+    { kind: "select", key: "1,1" }, { kind: "select", key: null }]);
+  expect(model.get("selected")).toBe(null);
+  expect(viewOf(el).selected).toBe(null);
+  off();
+  cleanup();
+});
+
+test("a click where there is no cell clears the selection", async () => {
+  const model = modelOf("s10", [1, 1], [-10]);
+  const el = document.createElement("div");
+  const cleanup = await mount(simplex, el, model);
+  pointAt(el, "click", 1, 1);
+  pointAt(el, "click", 9, 9);
+  expect(viewOf(el).selected).toBe(null);
+  expect(model.get("selected")).toBe(null);
+  cleanup();
+});
+
+test("Escape on the chart clears the selection", async () => {
+  const model = modelOf("s11", [1, 1], [-10]);
+  const el = document.createElement("div");
+  const cleanup = await mount(simplex, el, model);
+  pointAt(el, "click", 1, 1);
+  const canvas = /** @type {HTMLCanvasElement} */ (el.querySelector("canvas"));
+  expect(canvas.tabIndex).toBe(0);
+  canvas.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+  expect(viewOf(el).selected).toBe(null);
+  cleanup();
+});
+
+test("a selection from another widget of the group is outlined, and the hover is kept apart", async () => {
+  const model = modelOf("s12", [1, 1, 2, 2], [-10, -11]);
+  const el = document.createElement("div");
+  const cleanup = await mount(simplex, el, model);
+  channel("s12").publish({ kind: "select", key: "2,2" });
+  pointAt(el, "mousemove", 1, 1);
+  expect(viewOf(el).selected).toBe("2,2");
+  expect(viewOf(el).hover).toBe("1,1");
+  cleanup();
+});
+
+test("on a screen of pixel ratio 2 the canvas has twice the pixels and the same cells", async () => {
+  const saved = window.devicePixelRatio;
+  Object.defineProperty(window, "devicePixelRatio", { value: 2, configurable: true });
+  try {
+    const model = modelOf("s13", [1, 1], [-10]);
+    const el = document.createElement("div");
+    const cleanup = await mount(simplex, el, model);
+    const canvas = /** @type {HTMLCanvasElement} */ (el.querySelector("canvas"));
+    expect([canvas.width, canvas.height]).toEqual([1440, 1240]);
+    pointAt(el, "click", 1, 1);
+    expect(model.get("selected")).toBe("1,1");
+    cleanup();
+  } finally {
+    Object.defineProperty(window, "devicePixelRatio", { value: saved, configurable: true });
+  }
+});
+
+test("the empty chart has a margin, so cells near the triangle do not move it, and it never shrinks", async () => {
+  const model = modelOf("s14", [], []);
+  const el = document.createElement("div");
+  const cleanup = await mount(simplex, el, model);
+  const corner = () => viewOf(el).toCss(geometry.vertices[2]);
+  const before = corner();
+  // A cell just outside the triangle, inside the margin.
+  model.set("cells", Int32Array.from([-1, 1]));
+  model.set("values", Float32Array.from([-5]));
+  expect(corner()).toEqual(before);
+  // A cell far outside the margin grows the frame.
+  model.set("cells", Int32Array.from([12, 12]));
+  model.set("values", Float32Array.from([-5]));
+  const grown = corner();
+  expect(grown).not.toEqual(before);
+  // Fewer cells do not shrink it.
+  model.set("cells", new Int32Array(0));
+  model.set("values", new Float32Array(0));
+  expect(corner()).toEqual(grown);
+  // A new geometry starts again from the margin.
+  model.set("geometry", { ...geometry, labels: ["X", "Y", "Z"] });
+  expect(corner()).toEqual(before);
+  cleanup();
+});
+
+test("the gap between cells is a field: a number of pixels, or automatic by the cells' size", async () => {
+  const model = modelOf("s15", [1, 1], [-10]);
+  const el = document.createElement("div");
+  const cleanup = await mount(simplex, el, model);
+  const auto = viewOf(el).gapPixels();
+  expect(auto).toBeGreaterThanOrEqual(1.5);
+  expect(auto).toBeLessThanOrEqual(3);
+  model.set("gap", 4);
+  expect(viewOf(el).gapPixels()).toBe(4);
+  model.set("gap", 0);
+  expect(viewOf(el).gapPixels()).toBe(0);
+  model.set("gap", "auto");
+  model.set("geometry", { ...geometry, cell: 0.004 });
+  expect(viewOf(el).gapPixels()).toBe(0);
+  cleanup();
+});
+
+test("each gap is centered on its grid line, so the triangle's sides on the grid lie in the gaps", async () => {
+  const model = modelOf("s16", [0, 0], [-10]);
+  model.set("gap", 4);
+  const el = document.createElement("div");
+  const cleanup = await mount(simplex, el, model);
+  const view = viewOf(el);
+  const { to } = view.frame();
+  // Cell (0, 0) touches the sides l1 = 0 and l2 = 0 of the triangle.
+  const drawn = view.insetCorners(0, 0, 4, to);
+  const full = view.geometry.corners(0, 0).map(to);
+  /** The distance from p to the line through a and b. */
+  const off = (/** @type {number[]} */ p, /** @type {number[]} */ a, /** @type {number[]} */ b) =>
+    Math.abs((b[0] - a[0]) * (a[1] - p[1]) - (a[0] - p[0]) * (b[1] - a[1])) / Math.hypot(b[0] - a[0], b[1] - a[1]);
+  // Each side of the drawn cell is half the gap inside its grid line.
+  expect(off(drawn[0], full[0], full[1])).toBeCloseTo(2, 6);
+  expect(off(drawn[0], full[3], full[0])).toBeCloseTo(2, 6);
+  expect(off(drawn[2], full[1], full[2])).toBeCloseTo(2, 6);
+  expect(off(drawn[2], full[2], full[3])).toBeCloseTo(2, 6);
+  cleanup();
+});
+
+test("the automatic gap is at most 2 pixels", async () => {
+  const model = modelOf("s17", [1, 1], [-10]);
+  const el = document.createElement("div");
+  const cleanup = await mount(simplex, el, model);
+  const gap = viewOf(el).gapPixels();
+  expect(gap).toBeGreaterThanOrEqual(1);
+  expect(gap).toBeLessThanOrEqual(2);
+  cleanup();
+});
+
+test("the anchor labels fall outside the triangle: below a horizontal base, above the apex", async () => {
+  const model = modelOf("s18", [], []);
+  const el = document.createElement("div");
+  const cleanup = await mount(simplex, el, model);
+  const view = viewOf(el);
+  const { to } = view.frame();
+  const at = view.labelPlaces();
+  const corners = geometry.vertices.map(to);
+  // P1 and P2 make the horizontal base: their labels are centered below them.
+  for (const k of [0, 1]) {
+    expect(at[k].x).toBeCloseTo(corners[k][0], 6);
+    expect(at[k].y).toBeGreaterThan(corners[k][1]);
+  }
+  expect(at[2].x).toBeCloseTo(corners[2][0], 6);
+  expect(at[2].y).toBeLessThan(corners[2][1]);
+  // A triangle with no horizontal side: each label is outside it.
+  model.set("geometry", { vertices: [[0, 0], [1, 0.3], [0.2, 0.9]], origin: 0, cell: 0.25, labels: ["A", "B", "C"] });
+  const tilted = viewOf(el);
+  const turned = [[0, 0], [1, 0.3], [0.2, 0.9]].map(tilted.frame().to);
+  /** Whether p is inside the triangle t. */
+  const inside = (/** @type {number[]} */ p, /** @type {number[][]} */ t) => {
+    const s = (/** @type {number[]} */ a, /** @type {number[]} */ b) =>
+      Math.sign((b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0]));
+    const d = [s(t[0], t[1]), s(t[1], t[2]), s(t[2], t[0])];
+    return d.every((v) => v >= 0) || d.every((v) => v <= 0);
+  };
+  for (const place of tilted.labelPlaces()) expect(inside([place.x, place.y], turned)).toBe(false);
+  cleanup();
+});
+
 test("binary fields arrive as a DataView in a notebook, and read the same", async () => {
   const cells = Int32Array.from([1, 2]);
   const values = Float32Array.from([-3]);
