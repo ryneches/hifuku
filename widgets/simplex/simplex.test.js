@@ -226,6 +226,67 @@ test("the gap between cells is a field: a number of pixels, or automatic by the 
   cleanup();
 });
 
+test("each gap is centered on its grid line, so the triangle's sides on the grid lie in the gaps", async () => {
+  const model = modelOf("s16", [0, 0], [-10]);
+  model.set("gap", 4);
+  const el = document.createElement("div");
+  const cleanup = await mount(simplex, el, model);
+  const view = viewOf(el);
+  const { to } = view.frame();
+  // Cell (0, 0) touches the sides l1 = 0 and l2 = 0 of the triangle.
+  const drawn = view.insetCorners(0, 0, 4, to);
+  const full = view.geometry.corners(0, 0).map(to);
+  /** The distance from p to the line through a and b. */
+  const off = (/** @type {number[]} */ p, /** @type {number[]} */ a, /** @type {number[]} */ b) =>
+    Math.abs((b[0] - a[0]) * (a[1] - p[1]) - (a[0] - p[0]) * (b[1] - a[1])) / Math.hypot(b[0] - a[0], b[1] - a[1]);
+  // Each side of the drawn cell is half the gap inside its grid line.
+  expect(off(drawn[0], full[0], full[1])).toBeCloseTo(2, 6);
+  expect(off(drawn[0], full[3], full[0])).toBeCloseTo(2, 6);
+  expect(off(drawn[2], full[1], full[2])).toBeCloseTo(2, 6);
+  expect(off(drawn[2], full[2], full[3])).toBeCloseTo(2, 6);
+  cleanup();
+});
+
+test("the automatic gap is at most 2 pixels", async () => {
+  const model = modelOf("s17", [1, 1], [-10]);
+  const el = document.createElement("div");
+  const cleanup = await mount(simplex, el, model);
+  const gap = viewOf(el).gapPixels();
+  expect(gap).toBeGreaterThanOrEqual(1);
+  expect(gap).toBeLessThanOrEqual(2);
+  cleanup();
+});
+
+test("the anchor labels fall outside the triangle: below a horizontal base, above the apex", async () => {
+  const model = modelOf("s18", [], []);
+  const el = document.createElement("div");
+  const cleanup = await mount(simplex, el, model);
+  const view = viewOf(el);
+  const { to } = view.frame();
+  const at = view.labelPlaces();
+  const corners = geometry.vertices.map(to);
+  // P1 and P2 make the horizontal base: their labels are centered below them.
+  for (const k of [0, 1]) {
+    expect(at[k].x).toBeCloseTo(corners[k][0], 6);
+    expect(at[k].y).toBeGreaterThan(corners[k][1]);
+  }
+  expect(at[2].x).toBeCloseTo(corners[2][0], 6);
+  expect(at[2].y).toBeLessThan(corners[2][1]);
+  // A triangle with no horizontal side: each label is outside it.
+  model.set("geometry", { vertices: [[0, 0], [1, 0.3], [0.2, 0.9]], origin: 0, cell: 0.25, labels: ["A", "B", "C"] });
+  const tilted = viewOf(el);
+  const turned = [[0, 0], [1, 0.3], [0.2, 0.9]].map(tilted.frame().to);
+  /** Whether p is inside the triangle t. */
+  const inside = (/** @type {number[]} */ p, /** @type {number[][]} */ t) => {
+    const s = (/** @type {number[]} */ a, /** @type {number[]} */ b) =>
+      Math.sign((b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0]));
+    const d = [s(t[0], t[1]), s(t[1], t[2]), s(t[2], t[0])];
+    return d.every((v) => v >= 0) || d.every((v) => v <= 0);
+  };
+  for (const place of tilted.labelPlaces()) expect(inside([place.x, place.y], turned)).toBe(false);
+  cleanup();
+});
+
 test("binary fields arrive as a DataView in a notebook, and read the same", async () => {
   const cells = Int32Array.from([1, 2]);
   const values = Float32Array.from([-3]);

@@ -158,9 +158,16 @@ function equalAngleLayout(newick) {
 
 const SVG = "http://www.w3.org/2000/svg";
 
+/** The tree's line width and label size, in CSS pixels, for every tree. */
+const STROKE = 1.25, FONT = 11;
+/** The drawing size when the SVG element is not laid out yet. */
+const FALLBACK = 400;
+
 /**
- * Draw a tree into an SVG element, scaled to its width and height, with the
- * leaf labels when labels is true.
+ * Draw a tree into an SVG element, fitted to the element's size in CSS
+ * pixels, with the leaf labels when labels is true.  The drawing is in
+ * pixels, not scaled to fit, so every tree has the same line width and
+ * label size.
  * @param {SVGSVGElement} svg
  * @param {string} newick
  * @param {boolean} labels
@@ -168,30 +175,35 @@ const SVG = "http://www.w3.org/2000/svg";
 function draw(svg, newick, labels) {
   const { nodes, edges } = equalAngleLayout(newick);
   const xs = nodes.map((n) => n.x), ys = nodes.map((n) => n.y);
-  const pad = 0.18 * Math.max(maxOf(xs) - minOf(xs), maxOf(ys) - minOf(ys), 1e-9);
-  const x0 = minOf(xs) - pad, y0 = minOf(ys) - pad;
-  const w = maxOf(xs) - x0 + pad, h = maxOf(ys) - y0 + pad;
+  const cw = svg.clientWidth || FALLBACK, ch = svg.clientHeight || FALLBACK;
+  // Room at the sides for the labels, or for the line ends without them.
+  const pad = labels ? 5 * FONT : 2 * STROKE + 4;
+  const w = Math.max(maxOf(xs) - minOf(xs), 1e-9), h = Math.max(maxOf(ys) - minOf(ys), 1e-9);
+  const k = Math.max(0, Math.min((cw - 2 * pad) / w, (ch - 2 * pad) / h));
+  const ox = (cw - k * w) / 2 - k * minOf(xs), oy = (ch - k * h) / 2 - k * minOf(ys);
+  const px = (/** @type {number} */ x) => String(ox + k * x);
+  const py = (/** @type {number} */ y) => String(oy + k * y);
   svg.replaceChildren();
-  svg.setAttribute("viewBox", `${x0} ${y0} ${w} ${h}`);
-  const stroke = Math.max(w, h) / 400;
+  svg.setAttribute("viewBox", `0 0 ${cw} ${ch}`);
   for (const [p, c] of edges) {
     const line = document.createElementNS(SVG, "line");
-    line.setAttribute("x1", String(nodes[p].x));
-    line.setAttribute("y1", String(nodes[p].y));
-    line.setAttribute("x2", String(nodes[c].x));
-    line.setAttribute("y2", String(nodes[c].y));
-    line.setAttribute("stroke-width", String(stroke));
+    line.setAttribute("x1", px(nodes[p].x));
+    line.setAttribute("y1", py(nodes[p].y));
+    line.setAttribute("x2", px(nodes[c].x));
+    line.setAttribute("y2", py(nodes[c].y));
+    line.setAttribute("stroke-width", String(STROKE));
     line.setAttribute("stroke", "currentColor");
+    line.setAttribute("stroke-linecap", "round");
     line.setAttribute("class", "edge");
     svg.append(line);
   }
-  const size = Math.max(w, h) / 45;
+  const size = FONT;
   for (const n of nodes) {
     if (!labels || !n.name) continue;
     const text = document.createElementNS(SVG, "text");
     const right = Math.cos(n.angle) >= 0;
-    text.setAttribute("x", String(n.x + (right ? 1 : -1) * size * 0.3));
-    text.setAttribute("y", String(n.y + size * 0.35));
+    text.setAttribute("x", String(ox + k * n.x + (right ? 1 : -1) * size * 0.3));
+    text.setAttribute("y", String(oy + k * n.y + size * 0.35));
     text.setAttribute("font-size", String(size));
     text.setAttribute("text-anchor", right ? "start" : "end");
     text.setAttribute("fill", "currentColor");
@@ -285,6 +297,16 @@ function render({ model, el }) {
   model.on("change:trees", onTrees);
   model.on("change:labels", onLabels);
   model.on("msg:custom", onMessage);
+  // The drawing is in pixels, so it is drawn again when the element's size
+  // changes.
+  let size = [svg.clientWidth, svg.clientHeight].join("x");
+  const resize = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(() => {
+    const now = [svg.clientWidth, svg.clientHeight].join("x");
+    if (now === size) return;
+    size = now;
+    show();
+  });
+  resize?.observe(svg);
   const off = channel(model.get("group")).subscribe((event) => {
     if (event.kind === "hover") {
       if (event.key === null || event.key === hovered) return;
@@ -298,6 +320,7 @@ function render({ model, el }) {
   return () => {
     off();
     clearTimeout(resting);
+    resize?.disconnect();
     model.off("change:trees", onTrees);
     model.off("change:labels", onLabels);
     model.off("msg:custom", onMessage);

@@ -47,6 +47,10 @@ written twice. A branch length follows a colon and must be a finite number.
 Only white space and one `;` can follow the tree. Only the leaves get
 labels in the drawing.
 
+The widget draws in CSS pixels, fitted to the size of its SVG element, so
+every tree has 1.25-pixel lines and 11-pixel labels whatever its shape. It
+draws again when the element's size changes.
+
 ## On a static page
 
 ```js

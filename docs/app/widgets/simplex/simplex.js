@@ -123,7 +123,9 @@ const MARGIN = 0.25;
 /** The automatic gap: none for cells smaller than this many pixels across. */
 const GAP_FROM = 12;
 /** The automatic gap for larger cells: this fraction of a cell, in these bounds. */
-const GAP_FRACTION = 0.08, GAP_MIN = 1.5, GAP_MAX = 3;
+const GAP_FRACTION = 0.05, GAP_MIN = 1, GAP_MAX = 2;
+/** The distance of an anchor label from its vertex, in CSS pixels. */
+const LABEL_GAP = 6;
 
 /**
  * The drawing of a triangle and its cells on a canvas.  It draws in CSS
@@ -216,6 +218,62 @@ class View {
     return Math.min(GAP_MAX, Math.max(GAP_MIN, GAP_FRACTION * across));
   }
 
+  /**
+   * The corners of cell (i, j) on the canvas, each side moved half the gap
+   * toward the cell's inside, at right angles to it.  The gap between two
+   * cells is then centered on their grid line, so a side of the triangle
+   * that lies on a grid line lies in the middle of the gaps.
+   * @param {number} i
+   * @param {number} j
+   * @param {number} gap  in CSS pixels
+   * @param {(p: number[]) => number[]} to  the plane to the canvas
+   */
+  insetCorners(i, j, gap, to) {
+    const g = /** @type {ReturnType<typeof simplexGeometry>} */ (this.geometry);
+    const c = g.corners(i, j).map(to);
+    if (!(gap > 0)) return c;
+    const a = [c[1][0] - c[0][0], c[1][1] - c[0][1]];      // along l1
+    const b = [c[3][0] - c[0][0], c[3][1] - c[0][1]];      // along l2
+    const area = Math.abs(a[0] * b[1] - a[1] * b[0]);
+    if (!(area > 0)) return c;
+    // The sides along b are area / |b| apart, the sides along a area / |a|.
+    const fa = Math.min(0.45, (gap / 2) * Math.hypot(b[0], b[1]) / area);
+    const fb = Math.min(0.45, (gap / 2) * Math.hypot(a[0], a[1]) / area);
+    /** @param {number[]} p @param {number} sa @param {number} sb */
+    const move = (p, sa, sb) => [p[0] + sa * fa * a[0] + sb * fb * b[0], p[1] + sa * fa * a[1] + sb * fb * b[1]];
+    return [move(c[0], 1, 1), move(c[1], -1, 1), move(c[2], -1, -1), move(c[3], 1, -1)];
+  }
+
+  /**
+   * Where each anchor label goes, outside the triangle.  When the triangle's
+   * base is horizontal, the labels of its two ends are centered below them
+   * and the apex label above it; else each label is out from the triangle's
+   * center along the line through its vertex.
+   * @returns {{x: number, y: number, baseline: CanvasTextBaseline}[]}
+   */
+  labelPlaces() {
+    const g = /** @type {ReturnType<typeof simplexGeometry>} */ (this.geometry);
+    const { to } = this.frame();
+    const v = g.vertices.map(to);
+    const level = (/** @type {number} */ p, /** @type {number} */ q) => Math.abs(v[p][1] - v[q][1]) < 0.5;
+    for (const [p, q, r] of [[0, 1, 2], [1, 2, 0], [0, 2, 1]]) {
+      // A horizontal base, with the apex above it on the canvas.
+      if (level(p, q) && v[r][1] < v[p][1]) {
+        const places = [];
+        places[p] = { x: v[p][0], y: v[p][1] + LABEL_GAP, baseline: /** @type {CanvasTextBaseline} */ ("top") };
+        places[q] = { x: v[q][0], y: v[q][1] + LABEL_GAP, baseline: /** @type {CanvasTextBaseline} */ ("top") };
+        places[r] = { x: v[r][0], y: v[r][1] - LABEL_GAP, baseline: /** @type {CanvasTextBaseline} */ ("bottom") };
+        return places;
+      }
+    }
+    const cx = (v[0][0] + v[1][0] + v[2][0]) / 3, cy = (v[0][1] + v[1][1] + v[2][1]) / 3;
+    return v.map(([x, y]) => {
+      const d = Math.hypot(x - cx, y - cy) || 1;
+      return { x: x + (2 * LABEL_GAP * (x - cx)) / d, y: y + (2 * LABEL_GAP * (y - cy)) / d,
+        baseline: /** @type {CanvasTextBaseline} */ ("middle") };
+    });
+  }
+
   /** The pixels of the canvas as laid out to the drawing's CSS pixels. */
   scale() {
     return this.canvas.clientWidth ? WIDTH / this.canvas.clientWidth : 1;
@@ -256,16 +314,7 @@ class View {
     const gap = this.gapPixels();
     for (const [key, v] of this.values) {
       const [i, j] = key.split(",").map(Number);
-      let corners = g.corners(i, j).map(to);
-      if (gap > 0) {
-        const cx = corners.reduce((s, p) => s + p[0], 0) / 4, cy = corners.reduce((s, p) => s + p[1], 0) / 4;
-        corners = corners.map(([x, y]) => {
-          const d = Math.hypot(cx - x, cy - y) || 1;
-          const t = Math.min(0.45, (0.7 * gap) / d);
-          return [x + t * (cx - x), y + t * (cy - y)];
-        });
-      }
-      path(corners);
+      path(this.insetCorners(i, j, gap, to));
       ctx.fillStyle = color((v - low) / span);
       ctx.fill();
       if (gap === 0) {
@@ -299,10 +348,22 @@ class View {
     ctx.strokeStyle = "#888";
     ctx.stroke();
     ctx.fillStyle = getComputedStyle(this.canvas).color || "#333";
+    // Each label outside the triangle, with a halo of the background so that
+    // cells under it do not hide it.
+    const text = ctx.fillStyle;
     ctx.font = "12px sans-serif";
     ctx.textAlign = "center";
+    ctx.lineJoin = "round";
+    const places = this.labelPlaces();
     this.labels.forEach((name, k) => {
-      if (corners[k]) ctx.fillText(name, corners[k][0], corners[k][1] - 8);
+      const at = places[k];
+      if (!at) return;
+      ctx.textBaseline = at.baseline;
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = "rgb(255 255 255 / 0.85)";
+      ctx.strokeText(name, at.x, at.y);
+      ctx.fillStyle = text;
+      ctx.fillText(name, at.x, at.y);
     });
   }
 

@@ -104,6 +104,23 @@ test("a selection pins the tree, and clearing it shows the hovered tree", async 
   cleanup();
 });
 
+test("every tree has the same stroke width and label size, whatever its shape", async () => {
+  const model = createModel({ trees: { wide: "((a:5,b:5):0.1,c:5);", tall: "(a:0.1,b:0.1,(c:0.1,d:9):0.1);" },
+    requested: null, labels: true, group: "t12" });
+  const el = fresh();
+  const cleanup = await mount(tree, el, model);
+  /** @type {Set<string>} */
+  const widths = new Set(), sizes = new Set();
+  for (const key of ["wide", "tall"]) {
+    channel("t12").publish({ kind: "select", key });
+    for (const line of Array.from(el.querySelectorAll("line"))) widths.add(String(line.getAttribute("stroke-width")));
+    for (const text of Array.from(el.querySelectorAll("text"))) sizes.add(String(text.getAttribute("font-size")));
+  }
+  expect([...widths]).toEqual(["1.25"]);
+  expect([...sizes]).toEqual(["11"]);
+  cleanup();
+});
+
 test("a select event draws the tree the model holds for the key", async () => {
   const model = createModel({ trees: { k1: "(a:1,b:1,c:1);" }, requested: null, group: "t1" });
   const el = fresh();
