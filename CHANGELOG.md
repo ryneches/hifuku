@@ -53,6 +53,15 @@ describe only what is current.
 ### Changed
 - `datasets/ncldv_markers/core/`, the processed marker alignments, is in
   the repository, because the browser export and the surveys read it.
+- The page "Try It in Your Browser" follows the look of the site: full
+  width, cards, Material's buttons and colors. On a wide screen the chart
+  is beside the trace and the tree; on a phone a tap on a niche opens them
+  in a panel at the bottom of the screen. One button starts a survey, stops
+  it at its next checkpoint, and resumes it; a resumed survey is the same
+  as one that never stopped. The survey so far can be downloaded at a
+  stop, and Restart begins the survey again.
+- The tree widget has a `labels` field (leaf labels, on by default), and
+  the trace widget a `compact` field (a smaller plot with one line of text).
 
 ## [0.27.2] - 2026-12-04
 

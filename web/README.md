@@ -67,9 +67,11 @@ On an NVIDIA GB10 the pass and the survey match Python exactly.
 
 `smoke.mjs` serves a built site and runs the page in headless Chromium:
 a survey of the synthetic gene B to its halt, a hover trace, a click tree,
-the JSON download, the reset when the gene changes, and Stop on an NCLDV
-gene. It needs Playwright's Chromium (`npx playwright install --with-deps
-chromium`):
+the Labels toggle, the JSON download, a run that pauses and resumes and
+ends with the same survey, the reset when the gene changes, a pause on an
+NCLDV gene and a new gene while paused, reduced motion, and the bottom
+sheet at a phone viewport. It needs Playwright's Chromium (`npx playwright
+install --with-deps chromium`):
 
 ```
 mkdocs build -d /tmp/hifuku-site
