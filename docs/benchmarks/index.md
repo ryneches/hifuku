@@ -25,6 +25,15 @@ results of the GPU engines. The default output file is
 present gives a `skipped` record. A workload that fails gives an `error`
 record, and the run continues with the next workload.
 
+Each record names the commit of the checkout that holds the script. Thus the
+script runs only when Python imports `hifuku` from that checkout. If the
+environment has a different copy installed, the script stops and gives the
+command that installs the checkout:
+
+```
+python -m pip install --no-deps -e .
+```
+
 ## Comparing machines
 
 CUDA runs on NVIDIA hardware, and Metal on Apple hardware. One machine

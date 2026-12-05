@@ -64,6 +64,27 @@ SIZES = ("smoke", "small", "medium", "large")
 
 # -- the machine --------------------------------------------------------------
 
+# The checkout that holds this script.  Its commit goes into every record.
+_CHECKOUT = pathlib.Path(__file__).resolve().parents[1]
+
+
+def _package_outside_checkout() -> str | None:
+    """A message when hifuku is not imported from the checkout, else None.
+
+    A record names the commit of the checkout.  When Python imports hifuku from
+    another place, for example a copy installed without ``-e``, the run times
+    code that the commit does not hold.
+    """
+    import hifuku
+    package = pathlib.Path(hifuku.__file__).resolve().parent
+    source = _CHECKOUT / "src"
+    if package.is_relative_to(source):
+        return None
+    return (f"hifuku is imported from {package}, not from {source}.  The records "
+            f"would name the commit of the checkout, but the run would time other "
+            f"code.  Install the checkout in this environment with\n"
+            f"  python -m pip install --no-deps -e {_CHECKOUT}")
+
 def _git(*args) -> str | None:
     try:
         out = subprocess.run(["git", *args], capture_output=True, text=True, timeout=5,
@@ -1389,6 +1410,9 @@ def main(argv=None):
         if unknown:
             parser.error(f"unknown workload {', '.join(unknown)}; the workloads are "
                          f"{', '.join(known)}")
+        outside = _package_outside_checkout()
+        if outside is not None:
+            parser.exit(1, f"bench.py: {outside}\n")
         out = args.out or pathlib.Path(
             f"bench-{socket.gethostname()}-"
             f"{datetime.datetime.now(datetime.timezone.utc):%Y%m%dT%H%M%SZ}.jsonl")
