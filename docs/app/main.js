@@ -2,6 +2,7 @@
 // live on its chart, pause and resume it, and download the survey.
 
 import { Backend } from "./backend.js";
+import { createAnnouncer } from "./announce.js";
 import { controlsFor, nextState } from "./controls.js";
 import { createPause, runSurvey } from "./driver.js";
 import { loadFramework, surveyJson } from "./format.js";
@@ -113,7 +114,12 @@ async function main() {
     { class: "help-button", type: "button", title: "About this page", "aria-label": "About this page" }, ["?"]));
   const readout = el("p", { class: "readout" }, ["Choose an example and a gene."]);
   const bar = el("div", { class: "bar" });
-  const progress = el("div", { class: "progress" }, [bar]);
+  const progress = el("div", { class: "progress", role: "progressbar", "aria-label": "Survey progress",
+    "aria-valuemin": "0", "aria-valuemax": "1", "aria-valuenow": "0" }, [bar]);
+  // What a screen reader hears: progress at most once in ten seconds of
+  // wall-clock time, and a pause, an end or an error at once.
+  const spoken = el("p", { class: "visually-hidden", "aria-live": "polite", "aria-atomic": "true" });
+  const announce = createAnnouncer(spoken);
   const chartBox = el("div", { class: "chart" });
   const traceBox = el("div", { class: "trace-panel" });
   const treeBox = el("div", { class: "tree-panel" });
@@ -123,6 +129,7 @@ async function main() {
     el("div", { class: "controls" }, [el("label", {}, ["Example ", example]),
       el("label", {}, ["Gene ", gene]), go, restart, save, help]),
     readout,
+    spoken,
     el("div", { class: "panels" }, [
       card("Chart", el("div", {}, [progress, chartBox])),
       el("div", { class: "side" }, [card("Trace", traceBox), card("Tree", treeBox, [labelsToggle])]),
@@ -151,7 +158,21 @@ async function main() {
   // app.css.
   const narrow = window.matchMedia("(max-width: 59.9375em)");
   const side = /** @type {HTMLElement} */ (root.querySelector(".side"));
-  const close = el("button", { class: "md-button sheet-close", type: "button" }, ["Close"]);
+  const close = el("button", { class: "md-button sheet-close", type: "button",
+    "aria-label": "Close the trace and tree" }, ["Close"]);
+  // On a narrow screen the sheet is a dialog that does not block the page.
+  // The roles are set only there, so a wide layout has no stray dialog.
+  const sheetRoles = () => {
+    if (narrow.matches) {
+      side.setAttribute("role", "dialog");
+      side.setAttribute("aria-modal", "false");
+      side.setAttribute("aria-label", "Trace and tree of the selected niche");
+    } else {
+      for (const name of ["role", "aria-modal", "aria-label"]) side.removeAttribute(name);
+    }
+  };
+  sheetRoles();
+  narrow.addEventListener("change", sheetRoles);
   side.prepend(el("div", { class: "sheet-head" }, [el("span", { class: "grip" }), close]));
   const link = channel(GROUP);
   /** The labels in the trace and tree card headings that name the selected niche. */
@@ -321,6 +342,8 @@ async function main() {
     session.reset();
     clearSelection();
     bar.style.width = "0";
+    progress.setAttribute("aria-valuemax", String(task.n_checkpoints));
+    progress.setAttribute("aria-valuenow", "0");
     chartModel.set("geometry", { vertices: framework.chart.vertices, origin: task.params.origin,
       cell: task.params.cell, labels: framework.chart.anchors });
     chartModel.set("cells", new Int32Array(0));
@@ -378,16 +401,20 @@ async function main() {
               treeModel.set("trees", {});
             }
             bar.style.width = `${(100 * cp.index) / task.n_checkpoints}%`;
+            progress.setAttribute("aria-valuenow", String(cp.index));
             readout.textContent = `Checkpoint ${cp.index} of ${task.n_checkpoints}: ` +
               `${cp.iters.toLocaleString()} variations, ${cp.nFilled} niches, ` +
               `best log-likelihood ${cp.best.toFixed(2)}` +
               (cp.beta === null ? "" : `, growth exponent ${cp.beta.toFixed(3)}`) + ".";
+            announce.progress(`Checkpoint ${cp.index} of ${task.n_checkpoints}, ${cp.nFilled} niches, ` +
+              `best log-likelihood ${cp.best.toFixed(1)}.`);
           },
           onPause: (r) => {
             if (asked !== generation) return;
             keep(task, r);
             readout.textContent = `Paused at checkpoint ${r.history.length - 1} of ${task.n_checkpoints}. ` +
               "Resume goes on with the survey; Restart begins it again.";
+            announce.urgent(readout.textContent);
             move("paused");
           },
         });
@@ -397,11 +424,13 @@ async function main() {
           "device-lost": `The GPU was lost (${result.lostMessage}). Reload the page to start again.`,
           "no-keys": "The seed tree did not land on the chart." }[result.stopReason];
         readout.textContent += ` ${reason} ${result.elites.length} elites in ${result.wallSeconds.toFixed(1)} s.`;
+        announce.urgent(`${reason} ${result.elites.length} elites.`);
         keep(task, result);
         move("finished");
       } catch (error) {
         if (asked !== generation) return;
         readout.textContent = `The survey failed: ${error instanceof Error ? error.message : String(error)}`;
+        announce.urgent(readout.textContent);
         move("finished");
       }
     })();
