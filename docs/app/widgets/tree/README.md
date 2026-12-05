@@ -14,6 +14,7 @@ group.
 |---|---|---|
 | `trees` | read | an object from key to a Newick string, or to `{ newick, caption }` |
 | `requested` | write | the key of a tree that the widget needs and does not have, or null |
+| `labels` | read | show the leaf labels; true when the field is missing |
 | `group` | read | the name of the linked-selection group |
 
 | Event or message | Direction | Effect |

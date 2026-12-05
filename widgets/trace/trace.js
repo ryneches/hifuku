@@ -49,7 +49,11 @@ function render({ model, el }) {
   box.className = "trace";
   const message = document.createElement("p");
   message.className = "note";
-  el.replaceChildren(box, message);
+  // In compact form, one line of text in place of the title: the row's title,
+  // its last value and its number of points.
+  const info = document.createElement("p");
+  info.className = "trace-info note";
+  el.replaceChildren(box, info, message);
   /** @type {Map<string, Row>} */
   let rows = new Map();
   /** @type {{destroy(): void}|null} */
@@ -70,23 +74,34 @@ function render({ model, el }) {
     plot?.destroy();
     plot = null;
     el.dataset.shown = key ?? "";
+    info.textContent = "";
     if (key === null) {
       el.dataset.length = "0";
       message.textContent = model.get("empty") ?? "";
       return;
     }
     const row = /** @type {Row} */ (rows.get(key));
+    const compact = model.get("compact") === true;
     el.dataset.length = String(row.x.length);
-    message.textContent = row.title ?? "";
+    if (compact) {
+      const y = row.y.at(-1);
+      const last = typeof y === "number" && Number.isFinite(y) ? y.toFixed(2) : "none";
+      message.textContent = "";
+      info.textContent = `${row.title ?? key} · ${last} · ${row.x.length} points`;
+    } else {
+      message.textContent = row.title ?? "";
+    }
     const labels = model.get("labels") ?? { x: "", y: "" };
     // A host can render the widget before it lays it out, when its width is
     // still 0; the plot then takes a default width until the host resizes it.
     const width = box.clientWidth ? Math.max(240, box.clientWidth) : DEFAULT_WIDTH;
+    const height = compact ? 120 : 180;
     el.dataset.width = String(width);
+    el.dataset.height = String(height);
     plot = new uPlot({
-      width, height: 180,
+      width, height,
       scales: { x: { time: false } },
-      axes: [{ label: labels.x }, { label: labels.y, size: 70 }],
+      axes: compact ? [{ size: 30 }, { size: 50 }] : [{ label: labels.x }, { label: labels.y, size: 70 }],
       series: [{}, { stroke: "#3a6ea5", width: 1.5 }],
       legend: { show: false },
     }, [row.x, row.y], box);
@@ -115,6 +130,7 @@ function render({ model, el }) {
   resize?.observe(box);
   model.on("change:series", onSeries);
   model.on("change:fallback", draw);
+  model.on("change:compact", draw);
   model.on("msg:custom", onMessage);
   const off = channel(model.get("group")).subscribe((event) => {
     if (event.kind !== "hover" || event.key === hovered) return;
@@ -126,6 +142,7 @@ function render({ model, el }) {
     resize?.disconnect();
     model.off("change:series", onSeries);
     model.off("change:fallback", draw);
+    model.off("change:compact", draw);
     model.off("msg:custom", onMessage);
     plot?.destroy();
   };

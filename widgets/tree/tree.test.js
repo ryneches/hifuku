@@ -45,6 +45,18 @@ test("a tree message adds a tree without sending them all again", async () => {
   cleanup();
 });
 
+test("with labels off, the tree has no leaf labels, and turning them on draws them", async () => {
+  const model = createModel({ trees: { k: "(a:1,b:1,c:1);" }, requested: null, labels: false, group: "t8" });
+  const el = fresh();
+  const cleanup = await mount(tree, el, model);
+  channel("t8").publish({ kind: "select", key: "k" });
+  expect(el.querySelectorAll("text").length).toBe(0);
+  expect(el.querySelectorAll("line").length).toBe(3);
+  model.set("labels", true);
+  expect(el.querySelectorAll("text").length).toBe(3);
+  cleanup();
+});
+
 test("a select event draws the tree the model holds for the key", async () => {
   const model = createModel({ trees: { k1: "(a:1,b:1,c:1);" }, requested: null, group: "t1" });
   const el = fresh();

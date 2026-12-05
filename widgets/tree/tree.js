@@ -159,11 +159,13 @@ function equalAngleLayout(newick) {
 const SVG = "http://www.w3.org/2000/svg";
 
 /**
- * Draw a tree into an SVG element, scaled to its width and height.
+ * Draw a tree into an SVG element, scaled to its width and height, with the
+ * leaf labels when labels is true.
  * @param {SVGSVGElement} svg
  * @param {string} newick
+ * @param {boolean} labels
  */
-function draw(svg, newick) {
+function draw(svg, newick, labels) {
   const { nodes, edges } = equalAngleLayout(newick);
   const xs = nodes.map((n) => n.x), ys = nodes.map((n) => n.y);
   const pad = 0.18 * Math.max(maxOf(xs) - minOf(xs), maxOf(ys) - minOf(ys), 1e-9);
@@ -185,7 +187,7 @@ function draw(svg, newick) {
   }
   const size = Math.max(w, h) / 45;
   for (const n of nodes) {
-    if (!n.name) continue;
+    if (!labels || !n.name) continue;
     const text = document.createElementNS(SVG, "text");
     const right = Math.cos(n.angle) >= 0;
     text.setAttribute("x", String(n.x + (right ? 1 : -1) * size * 0.3));
@@ -240,7 +242,7 @@ function render({ model, el }) {
     }
     try {
       if (!entry.newick) throw new Error("the entry has no Newick string");
-      draw(svg, entry.newick);
+      draw(svg, entry.newick, model.get("labels") !== false);
       note.textContent = entry.caption ?? "";
     } catch (error) {
       svg.replaceChildren();
@@ -259,6 +261,7 @@ function render({ model, el }) {
     if (msg.key === shown) show();
   };
   model.on("change:trees", onTrees);
+  model.on("change:labels", show);
   model.on("msg:custom", onMessage);
   const off = channel(model.get("group")).subscribe((event) => {
     if (event.kind !== "select" || event.key === null) return;
@@ -268,6 +271,7 @@ function render({ model, el }) {
   return () => {
     off();
     model.off("change:trees", onTrees);
+    model.off("change:labels", show);
     model.off("msg:custom", onMessage);
   };
 }

@@ -74,6 +74,22 @@ test("the plot follows the width of its host, and stops when cleaned up", async 
   }
 });
 
+test("in compact form, the title row is gone and a line of text gives the row's last value", async () => {
+  const m = model({ group: "tr5", compact: true });
+  const el = document.createElement("div");
+  const cleanup = await mount(trace, el, m);
+  channel("tr5").publish({ kind: "hover", key: "a" });
+  const info = /** @type {HTMLElement} */ (el.querySelector(".trace-info"));
+  expect(info.textContent).toContain("row a");
+  expect(info.textContent).toContain("-9.00");
+  expect(info.textContent).toContain("2 points");
+  expect(el.dataset.height).toBe("120");
+  m.set("compact", false);
+  expect(el.dataset.height).toBe("180");
+  expect(info.textContent).toBe("");
+  cleanup();
+});
+
 test("the link block is the same as widgets/link.js", () => {
   const block = (/** @type {string} */ p) => {
     const t = readFileSync(new URL(p, import.meta.url), "utf8");

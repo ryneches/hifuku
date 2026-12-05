@@ -11,6 +11,7 @@ row of the key of the last `hover` event in its group.
 | `fallback` | read | the key of the row to show when the hovered key has no row or nothing is hovered, or null |
 | `labels` | read | the axis labels `{ x, y }` |
 | `empty` | read | the message to show when there is no row to show |
+| `compact` | read | a smaller plot without axis labels, with one line of text in place of the title: the row's title, its last y value and its number of points; false when the field is missing |
 | `group` | read | the name of the linked-selection group |
 
 | Event or message | Direction | Effect |
