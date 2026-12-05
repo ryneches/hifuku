@@ -62,6 +62,7 @@ export function surveyJson(framework, task, result, device) {
     halt_iter: result.haltIter,
     stop_reason: result.stopReason,
     wall_seconds: result.wallSeconds,
+    paused_seconds: result.pausedSeconds,
     host_rng: result.hostRng,
     elites: result.elites.map((e) => ({ i: e.i, j: e.j, logL: e.logl, z: e.z, newick: e.newick })),
     dropped: result.dropped,

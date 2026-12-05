@@ -46,6 +46,23 @@ test("a run paused at checkpoint 3 and resumed gives the survey of a run with no
   expect(timeless(got)).toEqual(timeless(want));
 });
 
+test("the time spent paused is not in wall_seconds, and is recorded apart", async () => {
+  const s = await setup();
+  const pause = createPause();
+  const started = performance.now();
+  const got = await runSurvey(s.b, s.fw, s.task, {
+    pause,
+    onCheckpoint: (cp) => { if (cp.index === 2) pause.request(); },
+    onPause: () => { setTimeout(() => pause.resume(), 400); },
+  });
+  const total = (performance.now() - started) / 1000;
+  s.b.release();
+  s.device.destroy();
+  expect(got.pausedSeconds).toBeGreaterThanOrEqual(0.4);
+  expect(got.wallSeconds).toBeLessThanOrEqual(total - got.pausedSeconds + 0.05);
+  expect(got.wallSeconds + got.pausedSeconds).toBeGreaterThanOrEqual(total - 0.05);
+});
+
 test("an abort during a pause ends the run as stopped", async () => {
   const s = await setup();
   const pause = createPause();
