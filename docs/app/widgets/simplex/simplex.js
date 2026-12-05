@@ -113,11 +113,24 @@ function numbers(value, Type) {
   return /** @type {any} */ (Type.from(value ?? []));
 }
 
-/** The drawing of a triangle and its cells on a canvas. */
+/** The drawing size of the chart, in CSS pixels. */
+const WIDTH = 720;
+const HEIGHT = 620;
+/** The outline colors of the hovered and the selected cell. */
+const OUTLINE = "#e4572e";
+
+/**
+ * The drawing of a triangle and its cells on a canvas.  It draws in CSS
+ * pixels on a buffer of devicePixelRatio device pixels for each, so that the
+ * chart is sharp on a screen of high density.
+ */
 class View {
   /** @param {HTMLCanvasElement} canvas */
   constructor(canvas) {
     this.canvas = canvas;
+    this.ratio = Math.max(1, Number(globalThis.devicePixelRatio) || 1);
+    canvas.width = Math.round(WIDTH * this.ratio);
+    canvas.height = Math.round(HEIGHT * this.ratio);
     /** @type {ReturnType<typeof simplexGeometry>|null} */
     this.geometry = null;
     /** @type {string[]} */
@@ -126,6 +139,8 @@ class View {
     this.values = new Map();
     /** @type {string|null} */
     this.hover = null;
+    /** @type {string|null} */
+    this.selected = null;
     this.cell = NaN;
   }
 
@@ -153,9 +168,9 @@ class View {
     }
   }
 
-  /** CSS pixels to canvas pixels. */
+  /** The pixels of the canvas as laid out to the drawing's CSS pixels. */
   scale() {
-    return this.canvas.clientWidth ? this.canvas.width / this.canvas.clientWidth : 1;
+    return this.canvas.clientWidth ? WIDTH / this.canvas.clientWidth : 1;
   }
 
   /** The transform from the plane to the canvas, fitted to the triangle and the cells. */
@@ -168,7 +183,7 @@ class View {
     }
     const xs = pts.map((p) => p[0]), ys = pts.map((p) => p[1]);
     const x0 = minOf(xs), x1 = maxOf(xs), y0 = minOf(ys), y1 = maxOf(ys);
-    const { width, height } = this.canvas;
+    const width = WIDTH, height = HEIGHT;
     const pad = 40;
     const s = Math.min((width - 2 * pad) / (x1 - x0 || 1), (height - 2 * pad) / (y1 - y0 || 1));
     const ox = (width - s * (x1 - x0)) / 2, oy = (height - s * (y1 - y0)) / 2;
@@ -182,7 +197,8 @@ class View {
 
   draw() {
     const ctx = /** @type {CanvasRenderingContext2D} */ (this.canvas.getContext("2d"));
-    ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
+    ctx.setTransform(this.ratio, 0, 0, this.ratio, 0, 0);
+    ctx.clearRect(0, 0, WIDTH, HEIGHT);
     const g = this.geometry;
     if (!g) return;
     const { to } = this.frame();
@@ -200,11 +216,23 @@ class View {
       ctx.fillStyle = color((v - low) / span);
       ctx.fill();
     }
-    if (this.hover !== null && this.values.has(this.hover)) {
+    // The hovered cell has a thin outline; the selected one a thick outline
+    // with a white edge inside, which shows on the dark colors too.
+    if (this.hover !== null && this.hover !== this.selected && this.values.has(this.hover)) {
       const [i, j] = this.hover.split(",").map(Number);
       path(g.corners(i, j).map(to));
-      ctx.lineWidth = 2;
-      ctx.strokeStyle = "#e4572e";
+      ctx.lineWidth = 1.5;
+      ctx.strokeStyle = OUTLINE;
+      ctx.stroke();
+    }
+    if (this.selected !== null && this.values.has(this.selected)) {
+      const [i, j] = this.selected.split(",").map(Number);
+      path(g.corners(i, j).map(to));
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = OUTLINE;
+      ctx.stroke();
+      ctx.lineWidth = 1;
+      ctx.strokeStyle = "#fff";
       ctx.stroke();
     }
     const corners = g.vertices.map(to);
@@ -260,14 +288,14 @@ function viewOf(canvas) {
 /** @param {{model: any, el: HTMLElement}} args */
 function render({ model, el }) {
   const canvas = document.createElement("canvas");
-  canvas.width = 720;
-  canvas.height = 620;
   canvas.className = "simplex";
   // The canvas fits the width of its host, up to its drawing size, and keeps
   // its shape; a host's style sheet can still change this.
   canvas.style.width = "100%";
-  canvas.style.maxWidth = "720px";
+  canvas.style.maxWidth = `${WIDTH}px`;
   canvas.style.height = "auto";
+  // Focusable, so that Escape can clear the selection.
+  canvas.tabIndex = 0;
   el.replaceChildren(canvas);
   const view = new View(canvas);
   views.set(canvas, view);
@@ -294,17 +322,30 @@ function render({ model, el }) {
     last = key;
     link.publish({ kind: "hover", key });
   };
-  /** @param {MouseEvent} event */
-  const onClick = (event) => {
-    const key = keyAt(event);
-    if (key === null) return;
+  /** Select a cell, or clear the selection with null. @param {string|null} key */
+  const select = (key) => {
     model.set("selected", key);
     model.save_changes();
     link.publish({ kind: "select", key });
   };
+  /** @param {MouseEvent} event */
+  const onClick = (event) => {
+    const key = keyAt(event);
+    // A click on the selected cell, or where there is no cell, clears the
+    // selection; a click on another cell selects it.
+    if (key === null || key === view.selected) {
+      if (view.selected !== null) select(null);
+    } else {
+      select(key);
+    }
+  };
+  /** @param {KeyboardEvent} event */
+  const onKey = (event) => {
+    if (event.key === "Escape" && view.selected !== null) select(null);
+  };
   const off = link.subscribe((event) => {
-    if (event.kind !== "hover") return;
-    view.hover = event.key;
+    if (event.kind === "hover") view.hover = event.key;
+    else view.selected = event.key;
     view.draw();
   });
   read();
@@ -312,11 +353,13 @@ function render({ model, el }) {
   for (const f of fields) model.on(`change:${f}`, read);
   canvas.addEventListener("mousemove", onMove);
   canvas.addEventListener("click", onClick);
+  canvas.addEventListener("keydown", onKey);
   return () => {
     off();
     for (const f of fields) model.off(`change:${f}`, read);
     canvas.removeEventListener("mousemove", onMove);
     canvas.removeEventListener("click", onClick);
+    canvas.removeEventListener("keydown", onKey);
   };
 }
 

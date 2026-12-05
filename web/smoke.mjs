@@ -96,6 +96,8 @@ try {
         await page.mouse.move(box.x + x * box.width, box.y + y * box.height);
         if (await page.locator(".hifuku-app .trace .uplot").count()) {
           traced = true;
+          await page.waitForTimeout(400);
+          check(await page.locator(".hifuku-app svg.tree line").count() > 0, "hovering over a niche draws its tree too");
           await page.mouse.click(box.x + x * box.width, box.y + y * box.height);
         }
       }
@@ -103,7 +105,28 @@ try {
   }
   check(traced, "hovering over a filled niche shows its trace");
   await page.waitForTimeout(500);
-  check(await page.locator(".hifuku-app svg.tree line").count() > 0, "clicking a niche draws its tree");
+  const pin = page.locator(".hifuku-app .side .pin").first();
+  check(await page.locator(".hifuku-app svg.tree line").count() > 0 && /Niche \(/.test((await pin.textContent()) ?? ""),
+    "clicking a niche selects it, and the headings name it");
+  await page.keyboard.press("Escape");
+  check((await pin.textContent()) === "", "Escape clears the selection");
+  // Select again, then clear by a click in the chart's card outside the chart.
+  const reselect = async () => {
+    for (let y = 0.1; y < 0.95; y += 0.02) {
+      for (let x = 0.1; x < 0.95; x += 0.02) {
+        if (!box) return false;
+        await page.mouse.click(box.x + x * box.width, box.y + y * box.height);
+        if ((await pin.textContent()) !== "") return { x, y };
+      }
+    }
+    return false;
+  };
+  await reselect();
+  await page.locator(".hifuku-app .panels > .card .card-head").click();
+  check((await pin.textContent()) === "", "a click in the chart's card outside the chart clears the selection");
+  const at = await reselect();
+  if (at && box) await page.mouse.click(box.x + at.x * box.width, box.y + at.y * box.height);
+  check(Boolean(at) && (await pin.textContent()) === "", "a second click on the selected niche clears the selection");
   const labelCount = () => page.locator(".hifuku-app svg.tree text").count();
   const hidden = await labelCount();
   await page.getByRole("checkbox", { name: "Labels" }).check();
@@ -206,7 +229,8 @@ try {
   await still.close();
 
   // A phone: a tap on a niche opens the bottom sheet with its trace and tree.
-  const phone = await browser.newPage({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+  const phone = await browser.newPage({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true,
+    deviceScaleFactor: 2 });
   phone.on("pageerror", (e) => errors.push(e.message));
   await phone.goto(`${base}/app/${software ? "?software" : ""}`);
   const phoneReadout = phone.locator(".hifuku-app .readout");
@@ -252,7 +276,12 @@ try {
   await phone.waitForTimeout(400);
   await phone.locator(".hifuku-app .sheet-close").click();
   await phone.waitForTimeout(400);
-  check(await phone.locator(".hifuku-app .side.open").count() === 0, "the bottom sheet closes");
+  check(await phone.locator(".hifuku-app .side.open").count() === 0
+    && (await phone.locator(".hifuku-app .side .pin").first().textContent()) === "",
+    "closing the bottom sheet clears the selection");
+  const pixels = await phone.locator(".hifuku-app canvas.simplex").evaluate((c) =>
+    [/** @type {HTMLCanvasElement} */ (c).width, /** @type {HTMLCanvasElement} */ (c).height]);
+  check(pixels[0] === 1440 && pixels[1] === 1240, "on a screen of pixel ratio 2 the chart has twice the pixels");
   await tapUntilOpen();
   await phone.setViewportSize({ width: 1280, height: 1000 });
   await phone.waitForTimeout(400);

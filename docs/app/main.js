@@ -106,21 +106,34 @@ async function main() {
   await mount(tree, treeBox, treeModel);
   labelsBox.addEventListener("change", () => treeModel.set("labels", labelsBox.checked));
 
-  // On a narrow screen the trace and the tree are in a bottom sheet, which a
-  // selection opens.  A touch screen has no hover, so the selection is also
-  // the hover that the trace and the chart's outline follow.  The width is
-  // Material's breakpoint for its sidebars, as in app.css.
+  // A hover shows a niche's trace and tree; a click selects the niche, and
+  // the trace and tree follow it until the selection is cleared.  On a
+  // narrow screen the trace and the tree are in a bottom sheet, which shows
+  // the selection: a tap selects and opens it, and closing it clears the
+  // selection.  The width is Material's breakpoint for its sidebars, as in
+  // app.css.
   const narrow = window.matchMedia("(max-width: 59.9375em)");
   const side = /** @type {HTMLElement} */ (root.querySelector(".side"));
   const close = el("button", { class: "md-button sheet-close", type: "button" }, ["Close"]);
   side.prepend(el("div", { class: "sheet-head" }, [el("span", { class: "grip" }), close]));
   const link = channel(GROUP);
-  close.addEventListener("click", closeSheet);
-  link.subscribe((event) => {
-    if (event.kind !== "select" || !narrow.matches) return;
-    link.publish({ kind: "hover", key: event.key });
-    side.classList.add("open");
+  /** The labels in the trace and tree card headings that name the selected niche. */
+  const pins = Array.from(root.querySelectorAll(".side .card-head > span:first-child")).map((span) => {
+    const pin = el("span", { class: "pin" });
+    span.after(pin);
+    return pin;
   });
+  /** @type {string|null} */
+  let selectedKey = null;
+  const clearSelection = () => { if (selectedKey !== null) link.publish({ kind: "select", key: null }); };
+  link.subscribe((event) => {
+    if (event.kind !== "select") return;
+    selectedKey = event.key;
+    for (const pin of pins) pin.textContent = event.key === null ? "" : `Niche (${event.key.replace(",", ", ")})`;
+    if (event.key === null) side.classList.remove("open");
+    else if (narrow.matches) side.classList.add("open");
+  });
+  close.addEventListener("click", clearSelection);
   let touchY = 0;
   let atTop = true;
   side.addEventListener("touchstart", (e) => {
@@ -130,12 +143,17 @@ async function main() {
   side.addEventListener("touchend", (e) => {
     // A downward swipe that starts at the top of the sheet closes it; one that
     // starts lower scrolls the sheet back up.
-    if (atTop && e.changedTouches[0].clientY - touchY > 60) closeSheet();
+    if (atTop && e.changedTouches[0].clientY - touchY > 60) clearSelection();
   });
-  narrow.addEventListener("change", () => { if (!narrow.matches) closeSheet(); });
-  function closeSheet() {
-    side.classList.remove("open");
-  }
+  narrow.addEventListener("change", () => { if (!narrow.matches) side.classList.remove("open"); });
+  // Escape clears the selection anywhere on the page but in a text field.
+  document.addEventListener("keydown", (e) => {
+    const target = /** @type {HTMLElement} */ (e.target);
+    if (e.key === "Escape" && !["INPUT", "SELECT", "TEXTAREA"].includes(target.tagName)) clearSelection();
+  });
+  // A click in the chart's card, outside the chart, also clears the selection.
+  const chartCard = /** @type {HTMLElement} */ (root.querySelector(".panels > .card"));
+  chartCard.addEventListener("click", (e) => { if (e.target !== root.querySelector("canvas.simplex")) clearSelection(); });
 
   /** @type {any} */
   let framework = null;
@@ -264,7 +282,7 @@ async function main() {
     backend?.release();
     backend = null;
     session.reset();
-    closeSheet();
+    clearSelection();
     bar.style.width = "0";
     chartModel.set("geometry", { vertices: framework.chart.vertices, origin: task.params.origin,
       cell: task.params.cell, labels: framework.chart.anchors });

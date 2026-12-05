@@ -58,8 +58,10 @@ function render({ model, el }) {
   let rows = new Map();
   /** @type {{destroy(): void}|null} */
   let plot = null;
-  /** @type {string|null} */
+  /** The last cell hovered; a hover that leaves every cell keeps it. @type {string|null} */
   let hovered = null;
+  /** The selected cell, which the row follows while it is set. @type {string|null} */
+  let selected = null;
 
   const load = () => {
     /** @type {Record<string, Row>} */
@@ -69,7 +71,8 @@ function render({ model, el }) {
   };
   const draw = () => {
     const fallback = model.get("fallback");
-    const key = hovered !== null && rows.has(hovered) ? hovered
+    const wanted = selected ?? hovered;
+    const key = wanted !== null && rows.has(wanted) ? wanted
       : fallback !== null && fallback !== undefined && rows.has(fallback) ? fallback : null;
     plot?.destroy();
     plot = null;
@@ -132,9 +135,16 @@ function render({ model, el }) {
   model.on("change:fallback", draw);
   model.on("change:compact", draw);
   model.on("msg:custom", onMessage);
+  // The row shown is the selected cell's, else the last hovered cell's.
   const off = channel(model.get("group")).subscribe((event) => {
-    if (event.kind !== "hover" || event.key === hovered) return;
-    hovered = event.key;
+    if (event.kind === "hover") {
+      if (event.key === null || event.key === hovered) return;
+      hovered = event.key;
+      if (selected !== null) return;
+    } else {
+      if (event.key === selected) return;
+      selected = event.key;
+    }
     draw();
   });
   return () => {

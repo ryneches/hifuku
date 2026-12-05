@@ -90,6 +90,33 @@ test("in compact form, the title row is gone and a line of text gives the row's 
   cleanup();
 });
 
+test("a selection pins the row, and clearing it shows the hovered row again", async () => {
+  const m = model({ group: "tr6", series: { a: { x: [1], y: [-1] }, b: { x: [1], y: [-2] } } });
+  const el = document.createElement("div");
+  const cleanup = await mount(trace, el, m);
+  const link = channel("tr6");
+  link.publish({ kind: "hover", key: "a" });
+  link.publish({ kind: "select", key: "b" });
+  expect(el.dataset.shown).toBe("b");
+  link.publish({ kind: "hover", key: "a" });
+  expect(el.dataset.shown).toBe("b");
+  m.receive({ kind: "extend", points: [["b", 2, -1.5]] });
+  expect(el.dataset.length).toBe("2");
+  link.publish({ kind: "select", key: null });
+  expect(el.dataset.shown).toBe("a");
+  cleanup();
+});
+
+test("a hover that leaves every cell keeps the row shown", async () => {
+  const m = model({ group: "tr7" });
+  const el = document.createElement("div");
+  const cleanup = await mount(trace, el, m);
+  channel("tr7").publish({ kind: "hover", key: "a" });
+  channel("tr7").publish({ kind: "hover", key: null });
+  expect(el.dataset.shown).toBe("a");
+  cleanup();
+});
+
 test("the link block is the same as widgets/link.js", () => {
   const block = (/** @type {string} */ p) => {
     const t = readFileSync(new URL(p, import.meta.url), "utf8");

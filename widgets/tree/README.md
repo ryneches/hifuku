@@ -5,8 +5,9 @@ An unrooted tree drawn from Newick in the equal-angle layout (Felsenstein
 circle in proportion to its leaf count. Each edge points at the middle of
 the arc of its subtree, and its length is its branch length.
 
-The widget shows the tree of the key of the last `select` event in its
-group.
+The widget shows the tree of the selected key of its group, or, with no
+selection, the tree of the last key hovered. A hover that leaves every key
+keeps the tree shown.
 
 ## Model contract
 
@@ -19,11 +20,14 @@ group.
 
 | Event or message | Direction | Effect |
 |---|---|---|
-| `select` event | read | show the tree of the event's key |
+| `hover` event | read | show the tree of the event's key, unless a key is selected |
+| `select` event | read | show the tree of the event's key until the selection changes; null clears the selection |
 | `{ kind: "tree", key, entry }` custom message | read | add one entry, without a new value of `trees` |
 
-When the widget has no entry for the selected key, it sets `requested` to
-the key. The code that feeds the widget then gives the entry, as a `tree`
+When the widget has no entry for the key it shows, it sets `requested` to
+the key: at once for a selection, and for a hover only after the pointer
+has rested on the key for 150 ms, so that a pointer moving across a chart
+does not ask for every tree on its way. The code that feeds the widget then gives the entry, as a `tree`
 message or in a new value of `trees`, and the widget draws it. The code
 that feeds the widget can set `requested` back to null after it answers,
 so that the widget can ask for the same key again. A new value of `trees`

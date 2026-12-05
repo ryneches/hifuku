@@ -115,6 +115,75 @@ test("the canvas fits the width of its host and keeps its shape", async () => {
   cleanup();
 });
 
+test("a click selects a cell, and a second click on it clears the selection", async () => {
+  const model = modelOf("s9", [1, 1], [-10]);
+  const el = document.createElement("div");
+  const cleanup = await mount(simplex, el, model);
+  /** @type {any[]} */
+  const seen = [];
+  const off = channel("s9").subscribe((e) => seen.push(e));
+  pointAt(el, "click", 1, 1);
+  expect(viewOf(el).selected).toBe("1,1");
+  pointAt(el, "click", 1, 1);
+  expect(seen.filter((e) => e.kind === "select")).toEqual([
+    { kind: "select", key: "1,1" }, { kind: "select", key: null }]);
+  expect(model.get("selected")).toBe(null);
+  expect(viewOf(el).selected).toBe(null);
+  off();
+  cleanup();
+});
+
+test("a click where there is no cell clears the selection", async () => {
+  const model = modelOf("s10", [1, 1], [-10]);
+  const el = document.createElement("div");
+  const cleanup = await mount(simplex, el, model);
+  pointAt(el, "click", 1, 1);
+  pointAt(el, "click", 9, 9);
+  expect(viewOf(el).selected).toBe(null);
+  expect(model.get("selected")).toBe(null);
+  cleanup();
+});
+
+test("Escape on the chart clears the selection", async () => {
+  const model = modelOf("s11", [1, 1], [-10]);
+  const el = document.createElement("div");
+  const cleanup = await mount(simplex, el, model);
+  pointAt(el, "click", 1, 1);
+  const canvas = /** @type {HTMLCanvasElement} */ (el.querySelector("canvas"));
+  expect(canvas.tabIndex).toBe(0);
+  canvas.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+  expect(viewOf(el).selected).toBe(null);
+  cleanup();
+});
+
+test("a selection from another widget of the group is outlined, and the hover is kept apart", async () => {
+  const model = modelOf("s12", [1, 1, 2, 2], [-10, -11]);
+  const el = document.createElement("div");
+  const cleanup = await mount(simplex, el, model);
+  channel("s12").publish({ kind: "select", key: "2,2" });
+  pointAt(el, "mousemove", 1, 1);
+  expect(viewOf(el).selected).toBe("2,2");
+  expect(viewOf(el).hover).toBe("1,1");
+  cleanup();
+});
+
+test("on a screen of pixel ratio 2 the canvas has twice the pixels and the same cells", async () => {
+  const saved = window.devicePixelRatio;
+  Object.defineProperty(window, "devicePixelRatio", { value: 2, configurable: true });
+  try {
+    const model = modelOf("s13", [1, 1], [-10]);
+    const el = document.createElement("div");
+    const cleanup = await mount(simplex, el, model);
+    const canvas = /** @type {HTMLCanvasElement} */ (el.querySelector("canvas"));
+    expect([canvas.width, canvas.height]).toEqual([1440, 1240]);
+    pointAt(el, "click", 1, 1);
+    expect(model.get("selected")).toBe("1,1");
+    cleanup();
+  } finally {
+    Object.defineProperty(window, "devicePixelRatio", { value: saved, configurable: true });
+  }
+});
+
 test("binary fields arrive as a DataView in a notebook, and read the same", async () => {
   const cells = Int32Array.from([1, 2]);
   const values = Float32Array.from([-3]);

@@ -201,6 +201,9 @@ function draw(svg, newick, labels) {
   }
 }
 
+/** How long the pointer rests on an item before its missing tree is requested. */
+const REST_MS = 150;
+
 /**
  * A trees entry as a Newick string and a caption.
  * @param {string|{newick: string, caption?: string}|undefined} entry
@@ -217,27 +220,45 @@ function render({ model, el }) {
   svg.style.aspectRatio = "1";
   const note = document.createElement("p");
   note.className = "note";
-  note.textContent = "Select an item to see its tree.";
+  note.textContent = "Hover over an item to see its tree; click it to keep it.";
   el.replaceChildren(note, svg);
-  /** @type {string|null} */
-  let shown = null;
+  /** The last item hovered; a hover that leaves every item keeps it. @type {string|null} */
+  let hovered = null;
+  /** The selected item, which the tree follows while it is set. @type {string|null} */
+  let selected = null;
+  /** @type {ReturnType<typeof setTimeout>|undefined} */
+  let resting;
   /**
    * The trees that came as tree messages.  A new value of the field trees
    * replaces them.
    * @type {Map<string, string|{newick: string, caption?: string}>}
    */
   let sent = new Map();
+  /** The item whose tree is shown: the selected one, else the last hovered. */
+  const shownKey = () => selected ?? hovered;
 
-  const show = () => {
+  /**
+   * Draw the tree of the shown item.  A tree that the model does not hold is
+   * requested at once, or, for a hover, once the pointer has rested on the
+   * item for REST_MS, so that a pointer moving across the chart does not ask
+   * for every tree on its way.
+   * @param {boolean} [wait]
+   */
+  const show = (wait = false) => {
+    clearTimeout(resting);
+    const shown = shownKey();
     if (shown === null) return;
     const entry = asEntry(sent.get(shown) ?? model.get("trees")?.[shown]);
     if (!entry) {
       note.textContent = "Reading the tree...";
       svg.replaceChildren();
-      if (model.get("requested") !== shown) {
+      const ask = () => {
+        if (shownKey() !== shown || model.get("requested") === shown) return;
         model.set("requested", shown);
         model.save_changes();
-      }
+      };
+      if (wait) resting = setTimeout(ask, REST_MS);
+      else ask();
       return;
     }
     try {
@@ -254,24 +275,31 @@ function render({ model, el }) {
     sent = new Map();
     show();
   };
+  const onLabels = () => show();
   /** @param {any} msg */
   const onMessage = (msg) => {
     if (msg?.kind !== "tree") return;
     sent.set(msg.key, msg.entry);
-    if (msg.key === shown) show();
+    if (msg.key === shownKey()) show();
   };
   model.on("change:trees", onTrees);
-  model.on("change:labels", show);
+  model.on("change:labels", onLabels);
   model.on("msg:custom", onMessage);
   const off = channel(model.get("group")).subscribe((event) => {
-    if (event.kind !== "select" || event.key === null) return;
-    shown = event.key;
-    show();
+    if (event.kind === "hover") {
+      if (event.key === null || event.key === hovered) return;
+      hovered = event.key;
+      if (selected === null) show(true);
+    } else if (event.key !== selected) {
+      selected = event.key;
+      show();
+    }
   });
   return () => {
     off();
+    clearTimeout(resting);
     model.off("change:trees", onTrees);
-    model.off("change:labels", show);
+    model.off("change:labels", onLabels);
     model.off("msg:custom", onMessage);
   };
 }

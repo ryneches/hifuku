@@ -1,7 +1,8 @@
 # trace
 
 A line plot of one row at a time, drawn with uPlot. The widget shows the
-row of the key of the last `hover` event in its group.
+row of the selected key of its group, or, with no selection, the row of
+the last key hovered. A hover that leaves every key keeps the row shown.
 
 ## Model contract
 
@@ -16,7 +17,8 @@ row of the key of the last `hover` event in its group.
 
 | Event or message | Direction | Effect |
 |---|---|---|
-| `hover` event | read | show the row of the event's key |
+| `hover` event | read | show the row of the event's key, unless a key is selected |
+| `select` event | read | show the row of the event's key until the selection changes; null clears the selection |
 | `{ kind: "extend", points }` custom message | read | add each `[key, x, y]` point to the end of the row of its key, and make the row when the key is new |
 
 Each row has its own `x` values, so rows can have different lengths and

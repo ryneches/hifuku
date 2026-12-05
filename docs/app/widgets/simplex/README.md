@@ -38,8 +38,12 @@ The canvas fits the width of its host, up to its drawing size of 720 by
 | Event | Direction | When |
 |---|---|---|
 | `hover` | publish | the pointer moves into a cell that has a value (its key), or out of one (null) |
-| `select` | publish | a click on a cell that has a value |
-| `hover` | read | outline the cell of the event's key |
+| `select` | publish | a click on a cell that has a value selects it (its key); a click on the selected cell, a click where there is no cell, or Escape while the chart has focus clears the selection (null) |
+| `hover` | read | outline the cell of the event's key, thin |
+| `select` | read | outline the cell of the event's key, thick, with a white line inside; null removes the outline |
+
+The canvas draws in CSS pixels on a buffer of `devicePixelRatio` device
+pixels for each, so the chart is sharp on a screen of high density.
 
 ## On a static page
 

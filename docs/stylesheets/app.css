@@ -29,10 +29,15 @@
   box-shadow: var(--md-shadow-z1); padding: 0.6rem 0.8rem; min-width: 0;
 }
 .hifuku-app .card-head {
-  display: flex; justify-content: space-between; align-items: center;
+  display: flex; justify-content: space-between; align-items: center; gap: 0.6rem;
   font-size: 0.65rem; font-weight: 700; color: var(--md-default-fg-color--light);
   text-transform: uppercase; letter-spacing: 0.04em; margin-bottom: 0.4rem;
 }
+/* The selected niche, beside the heading of the trace and the tree. */
+.hifuku-app .card-head .pin { margin-right: auto; color: #e4572e; text-transform: none; letter-spacing: 0; }
+/* A click focuses the chart (for Escape) without an outline; the keyboard
+   still shows one. */
+.hifuku-app canvas.simplex:focus:not(:focus-visible) { outline: none; }
 .hifuku-app .toggle { font-weight: 400; text-transform: none; letter-spacing: 0; cursor: pointer; }
 
 /* The progress of the run, along the top of the chart. */

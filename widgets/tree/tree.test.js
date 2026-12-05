@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 import { readFileSync } from "node:fs";
 import { createModel, mount } from "../host.js";
 import { channel } from "../link.js";
@@ -54,6 +54,53 @@ test("with labels off, the tree has no leaf labels, and turning them on draws th
   expect(el.querySelectorAll("line").length).toBe(3);
   model.set("labels", true);
   expect(el.querySelectorAll("text").length).toBe(3);
+  cleanup();
+});
+
+const star = "(a:1,b:1,c:1,d:1);";       // four edges
+const three = "(a:1,b:1,c:1);";          // three edges
+
+test("a hover draws a tree the model holds at once", async () => {
+  const model = createModel({ trees: { k: three }, requested: null, group: "t9" });
+  const el = fresh();
+  const cleanup = await mount(tree, el, model);
+  channel("t9").publish({ kind: "hover", key: "k" });
+  expect(el.querySelectorAll("line").length).toBe(3);
+  cleanup();
+});
+
+test("a hover asks for a missing tree only once the pointer rests", async () => {
+  vi.useFakeTimers();
+  try {
+    const model = createModel({ trees: {}, requested: null, group: "t10" });
+    const el = fresh();
+    const cleanup = await mount(tree, el, model);
+    /** @type {string[]} */
+    const asked = [];
+    model.on("change:requested", () => { if (model.get("requested")) asked.push(model.get("requested")); });
+    const link = channel("t10");
+    link.publish({ kind: "hover", key: "k1" });
+    vi.advanceTimersByTime(100);
+    link.publish({ kind: "hover", key: "k2" });
+    expect(asked).toEqual([]);
+    vi.advanceTimersByTime(200);
+    expect(asked).toEqual(["k2"]);
+    cleanup();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test("a selection pins the tree, and clearing it shows the hovered tree", async () => {
+  const model = createModel({ trees: { s: three, h: star }, requested: null, group: "t11" });
+  const el = fresh();
+  const cleanup = await mount(tree, el, model);
+  const link = channel("t11");
+  link.publish({ kind: "select", key: "s" });
+  link.publish({ kind: "hover", key: "h" });
+  expect(el.querySelectorAll("line").length).toBe(3);
+  link.publish({ kind: "select", key: null });
+  expect(el.querySelectorAll("line").length).toBe(4);
   cleanup();
 });
 
