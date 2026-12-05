@@ -1,0 +1,114 @@
+"""Three linked widgets: a ternary heat map, a trace plot and a tree.
+
+These widgets do not know what a survey is.  Their front ends are the
+modules in ``widgets/`` at the root of the repository, and the README of
+each module gives its fields.  Widgets with the same ``group`` share hover
+and select events in the page, with no round trip to the kernel.  Thus the
+widgets stay linked while a cell runs.
+
+This module imports nothing from Hifuku except the module loader, so that
+it can move to a package of its own.
+"""
+from __future__ import annotations
+
+import anywidget
+import numpy as np
+import traitlets
+
+from ._modules import module_css, module_source
+
+
+class Simplex(anywidget.AnyWidget):
+    """Values on a triangular grid in barycentric coordinates.
+
+    ``geometry`` holds the three vertices, the grid origin, the cell side
+    and a label for each vertex.  The key of cell ``(i, j)`` is the string
+    ``"i,j"``.  ``selected`` is the key of the cell that the user clicked
+    last.
+    """
+
+    _esm = module_source("simplex")
+    geometry = traitlets.Dict().tag(sync=True)
+    cells = traitlets.Bytes(b"").tag(sync=True)
+    values = traitlets.Bytes(b"").tag(sync=True)
+    selected = traitlets.Unicode(None, allow_none=True).tag(sync=True)
+    group = traitlets.Unicode("").tag(sync=True)
+
+    def set_cells(self, ij, values) -> None:
+        """Show ``values`` in the cells ``ij``.
+
+        ``ij`` is an integer array of shape ``(n, 2)``, and ``values`` has
+        one value for each cell.  A NaN value is not drawn.
+        """
+        ij = np.asarray(ij, dtype="<i4").reshape(-1, 2)
+        values = np.asarray(values, dtype="<f4").ravel()
+        if len(ij) != len(values):
+            raise ValueError(f"{len(ij)} cells and {len(values)} values")
+        with self.hold_sync():
+            self.cells = ij.tobytes()
+            self.values = values.tobytes()
+
+
+class Trace(anywidget.AnyWidget):
+    """A line plot of the row of the hovered key.
+
+    ``series`` maps a key to a row ``{"x": [...], "y": [...]}`` with an
+    optional ``"title"``.  ``fallback`` is the key of the row to show when
+    the hovered key has no row.
+    """
+
+    _esm = module_source("trace")
+    _css = module_css("trace")
+    series = traitlets.Dict().tag(sync=True)
+    fallback = traitlets.Unicode(None, allow_none=True).tag(sync=True)
+    labels = traitlets.Dict({"x": "", "y": ""}).tag(sync=True)
+    empty = traitlets.Unicode("").tag(sync=True)
+    group = traitlets.Unicode("").tag(sync=True)
+
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+        self._rows = {}
+
+    def extend(self, points) -> None:
+        """Add each ``(key, x, y)`` point to the row of its key, and send
+        the points to the page.
+
+        The page adds the points to the rows that it shows.  ``series`` does
+        not change until :meth:`sync`, so the rows are not all sent again.
+        """
+        points = [[str(k), x, y] for k, x, y in points]
+        for key, x, y in points:
+            row = self._rows.setdefault(key, {"x": [], "y": []})
+            row["x"].append(x)
+            row["y"].append(y)
+        self.send({"kind": "extend", "points": points})
+
+    def set_row(self, key, x, y, title="") -> None:
+        """Replace the row of ``key``.  :meth:`sync` sends it."""
+        row = {"x": list(x), "y": list(y)}
+        if title:
+            row["title"] = title
+        self._rows[str(key)] = row
+
+    def sync(self) -> None:
+        """Set ``series`` from the rows that this widget keeps, so that a new
+        display of the widget shows all of them."""
+        self.series = {k: dict(v, x=list(v["x"]), y=list(v["y"]))
+                       for k, v in self._rows.items()}
+
+
+class Tree(anywidget.AnyWidget):
+    """An unrooted tree, from Newick, for the selected key.
+
+    When the page has no tree for the selected key, it sets ``requested``
+    to the key.  The code that feeds the widget then calls :meth:`add`.
+    """
+
+    _esm = module_source("tree")
+    trees = traitlets.Dict().tag(sync=True)
+    requested = traitlets.Unicode(None, allow_none=True).tag(sync=True)
+    group = traitlets.Unicode("").tag(sync=True)
+
+    def add(self, key, newick, caption="") -> None:
+        """Give the page the tree of ``key``, with a caption."""
+        self.trees = {**self.trees, str(key): {"newick": newick, "caption": caption}}
