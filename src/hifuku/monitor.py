@@ -8,6 +8,9 @@ device read is only read when a monitor names it.
     def watch(iters, n_filled, best_logL):    # free
         bar.update(iters)
 
+    def watch(iters, elite_ij, elite_logL, grid):   # free: read for the landscape
+        chart.show(elite_ij, elite_logL)
+
     def watch(iters, logL_map):               # one bounded transfer
         queue.put((iters, logL_map))
 
@@ -45,6 +48,7 @@ from hifuku.constants import _DEFAULT_REPORTS
 FREE_NAMES = frozenset({
     "task", "iters", "n_filled", "best_logL", "coverage", "precision",
     "beta", "converged", "final", "elapsed", "closing",
+    "elite_ij", "elite_logL", "grid",
 })
 
 #: Values that cost a device read or a host computation.  A monitor must name
@@ -87,6 +91,13 @@ class Checkpoint:
     elapsed: float
     logL_map: np.ndarray | None = None
     trees: dict | None = None
+    #: The occupied niches ``(i, j)``, shape ``(n, 2)``, and the
+    #: log-likelihood of each, as the driver read them for the landscape row
+    #: of this checkpoint.  They are copies.
+    elite_ij: np.ndarray | None = None
+    elite_logL: np.ndarray | None = None
+    #: The origin and the cell side of the niche grid.
+    grid: tuple | None = None
     beta: float | None = None
     closing: bool = False
     shoreline: Any = None

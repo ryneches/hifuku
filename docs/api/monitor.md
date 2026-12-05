@@ -8,6 +8,9 @@ keyword with exactly those values.
 def watch(iters, n_filled, best_logL):    # free
     bar.update(iters)
 
+def watch(iters, elite_ij, elite_logL, grid):   # free: read for the landscape
+    chart.show(elite_ij, elite_logL)
+
 def watch(iters, logL_map):               # one bounded transfer
     queue.put((iters, logL_map))
 

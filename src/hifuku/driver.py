@@ -693,7 +693,9 @@ def run_survey(backend, ctx, params, *, monitor=None, task=None,
                     best_logL=stats.best, coverage=coverage, precision=precision,
                     converged=converged, final=not more,
                     elapsed=time.perf_counter() - started,
-                    logL_map=logL_map, trees=trees, beta=beta)
+                    logL_map=logL_map, trees=trees, beta=beta,
+                    elite_ij=elites[0], elite_logL=elites[1],
+                    grid=(float(params.origin), float(params.cell)))
                 bound(last_checkpoint)
 
             if not more:
