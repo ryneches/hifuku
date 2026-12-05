@@ -29,7 +29,8 @@ const NEXT = {
   ready: { primary: "running", select: "ready" },
   running: { primary: "stopping", finished: "finished" },
   stopping: { paused: "paused", finished: "finished" },
-  paused: { primary: "running", restart: "running", select: "ready" },
+  // A run can end during a pause, when the device is lost.
+  paused: { primary: "running", restart: "running", select: "ready", finished: "finished" },
   finished: { primary: "running", select: "ready" },
 };
 

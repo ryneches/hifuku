@@ -2,7 +2,8 @@
    shadows and buttons come from Material for MkDocs, so the page follows the
    site's palette. */
 .hifuku-app .status { font-size: 0.75rem; color: var(--md-default-fg-color--light); }
-.hifuku-app .status.error { color: var(--md-typeset-del-color, #b3261e); }
+/* A solid red: Material's deletion color is a translucent background. */
+.hifuku-app .status.error { color: #b3261e; }
 
 /* The controls. */
 .hifuku-app .controls { display: flex; flex-wrap: wrap; gap: 0.6rem; align-items: center; }

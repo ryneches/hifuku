@@ -27,6 +27,10 @@ test("a run that ends while a pause is asked for is finished, not stopping", () 
   expect(nextState("running", "finished")).toBe("finished");
 });
 
+test("a run that ends during a pause, as when the device is lost, is finished", () => {
+  expect(nextState("paused", "finished")).toBe("finished");
+});
+
 test("restart and a new selection discard a paused or finished run", () => {
   expect(nextState("paused", "restart")).toBe("running");
   expect(nextState("paused", "select")).toBe("ready");

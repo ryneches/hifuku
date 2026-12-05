@@ -122,10 +122,15 @@ async function main() {
     side.classList.add("open");
   });
   let touchY = 0;
-  side.addEventListener("touchstart", (e) => { touchY = e.touches[0].clientY; }, { passive: true });
+  let atTop = true;
+  side.addEventListener("touchstart", (e) => {
+    touchY = e.touches[0].clientY;
+    atTop = side.scrollTop === 0;
+  }, { passive: true });
   side.addEventListener("touchend", (e) => {
-    // A downward swipe closes the sheet.
-    if (e.changedTouches[0].clientY - touchY > 60) closeSheet();
+    // A downward swipe that starts at the top of the sheet closes it; one that
+    // starts lower scrolls the sheet back up.
+    if (atTop && e.changedTouches[0].clientY - touchY > 60) closeSheet();
   });
   narrow.addEventListener("change", () => { if (!narrow.matches) closeSheet(); });
   function closeSheet() {
@@ -149,22 +154,49 @@ async function main() {
   let generation = 0;
   /** @type {import("./controls.js").RunState} */
   let state = "ready";
+  /** True while an action is under way: a discard, a load, or a start. */
+  let busy = false;
+  /** When the primary button was last pressed, so that a double click is one press. */
+  let pressedAt = -Infinity;
+  /** A press of the primary button this soon after the last one is ignored. */
+  const SETTLE_MS = 500;
 
-  /** Draw the controls of the state. */
+  /** Draw the controls of the state.  While an action is under way, none is enabled. */
   function apply() {
     const c = controlsFor(state);
     go.textContent = c.primary.label;
-    go.disabled = !c.primary.enabled || deviceLost;
+    go.disabled = !c.primary.enabled || deviceLost || busy;
     go.classList.toggle("running", c.primary.animated);
     progress.classList.toggle("running", c.primary.animated);
     restart.hidden = !c.restart || deviceLost;
-    save.disabled = !c.download || !session.output;
-    example.disabled = gene.disabled = !c.selectors;
+    restart.disabled = busy;
+    save.disabled = !c.download || !session.output || busy;
+    example.disabled = gene.disabled = !c.selectors || busy;
   }
   /** @param {import("./controls.js").RunEvent} event */
   function move(event) {
     state = nextState(state, event);
     apply();
+  }
+
+  /**
+   * Do one action of the user, with every control disabled until it ends.
+   * A click that comes while an action is under way is ignored, and an error
+   * goes to the readout.
+   * @param {() => Promise<void>|void} action
+   */
+  async function act(action) {
+    if (busy) return;
+    busy = true;
+    apply();
+    try {
+      await action();
+    } catch (error) {
+      readout.textContent = `The page could not do that: ${error instanceof Error ? error.message : String(error)}`;
+    } finally {
+      busy = false;
+      apply();
+    }
   }
   opened.lost.then(() => { deviceLost = true; apply(); });
 
@@ -258,7 +290,8 @@ async function main() {
   }
 
   /**
-   * Start a new run of the selected gene from its seed.
+   * Start a new run of the selected gene from its seed.  It returns when the
+   * run has started; current holds the run until it ends.
    * @param {"primary"|"restart"} event
    */
   async function start(event) {
@@ -317,7 +350,6 @@ async function main() {
         move("finished");
       }
     })();
-    await current;
   }
 
   // The tree widget asks for a tree that it does not have.  A finished or
@@ -347,35 +379,41 @@ async function main() {
   });
 
   go.addEventListener("click", () => {
-    if (state === "ready" || state === "finished") {
-      start("primary");
-    } else if (state === "running") {
-      pause.request();
-      move("primary");
-    } else if (state === "paused") {
-      // The trees and the survey kept at the pause are not those of the run
-      // that goes on.
-      session.trees = new Map();
-      session.output = null;
-      move("primary");
-      readout.textContent = "Resuming...";
-      pause.resume();
-    }
+    // The second click of a double click is not a second press.
+    const now = performance.now();
+    if (now - pressedAt < SETTLE_MS) return;
+    pressedAt = now;
+    act(async () => {
+      if (state === "ready" || state === "finished") {
+        await start("primary");
+      } else if (state === "running") {
+        pause.request();
+        move("primary");
+      } else if (state === "paused") {
+        // The trees and the survey kept at the pause are not those of the
+        // run that goes on.
+        session.trees = new Map();
+        session.output = null;
+        move("primary");
+        readout.textContent = "Resuming...";
+        pause.resume();
+      }
+    });
   });
-  restart.addEventListener("click", () => start("restart"));
+  restart.addEventListener("click", () => act(() => start("restart")));
   const load = () => loadExample().catch((error) => {
     readout.textContent = `The example could not be loaded: ${error instanceof Error ? error.message : String(error)}`;
   });
-  example.addEventListener("change", async () => {
+  example.addEventListener("change", () => act(async () => {
     await discard();
     move("select");
     await load();
-  });
-  gene.addEventListener("change", async () => {
+  }));
+  gene.addEventListener("change", () => act(async () => {
     await discard();
     move("select");
     selectGene();
-  });
+  }));
   save.addEventListener("click", () => {
     if (!session.output) return;
     const blob = new Blob([JSON.stringify(session.output)], { type: "application/json" });
@@ -385,8 +423,7 @@ async function main() {
     // Safari reads the file after the click returns, so the link outlives it.
     setTimeout(() => URL.revokeObjectURL(href), 60000);
   });
-  await load();
-  apply();
+  await act(load);
 }
 
 main();

@@ -135,12 +135,52 @@ try {
   check(/ 40 niches/.test(resumed) && /-1565\.89/.test(resumed),
     "a paused and resumed run ends with the survey of a run with no pause");
 
+  // A double click starts a run; it does not also stop it.
+  await primary.dblclick();
+  await page.waitForTimeout(1500);
+  check((await primary.textContent()) === "Stop", "a double click on the primary button starts a run and does not pause it");
+  await primary.click();
+  await page.getByRole("button", { name: "Resume" }).waitFor({ timeout: 120000 });
+  // A double click on Restart while paused starts one run, which can pause.
+  const secondaryRestart = page.locator(".hifuku-app .controls .md-button:not(.md-button--primary)", { hasText: "Restart" });
+  await secondaryRestart.dblclick();
+  await readout.filter({ hasText: /Checkpoint 2 / }).waitFor({ timeout: 120000 });
+  const afterRestart = await primary.textContent();
+  await primary.click();
+  await page.getByRole("button", { name: "Resume" }).waitFor({ timeout: 120000 });
+  check(afterRestart === "Stop", "a double click on Restart while paused starts one run that can pause");
+
+  // The error text has a solid color.
+  const errorAlpha = await page.locator(".hifuku-app .status").evaluate((s) => {
+    s.classList.add("error");
+    const color = getComputedStyle(s).color;
+    s.classList.remove("error");
+    const parts = color.match(/[\d.]+/g) ?? [];
+    return parts.length === 4 ? Number(parts[3]) : 1;
+  });
+  check(errorAlpha === 1, "the error text has a solid color");
+
   await page.selectOption(".hifuku-app select >> nth=1", "geneA");
+  // A paused run ends before the page clears its views.
+  await page.waitForFunction(() => {
+    const b = /** @type {HTMLButtonElement|null} */ (document.querySelector(".hifuku-app .md-button--primary"));
+    return b?.textContent === "Illuminate" && !b.disabled;
+  }, null, { timeout: 60000 });
   check(await page.getByRole("button", { name: "Download JSON" }).isDisabled(), "a new gene disables the last run's download");
   check(await page.locator(".hifuku-app .trace .uplot").count() === 0, "a new gene clears the trace");
 
+  // While an example loads, a run cannot start.  The kernels arrive late here.
+  await page.route("**/ncldv_markers/kernels-*.json", async (route) => {
+    await new Promise((resolve) => setTimeout(resolve, 1500));
+    await route.continue();
+  });
   await page.selectOption(".hifuku-app select >> nth=0", "ncldv_markers");
+  await page.waitForTimeout(300);
+  const duringLoad = await primary.isDisabled() && await page.locator(".hifuku-app select >> nth=0").isDisabled();
   await readout.filter({ hasText: "Chart of" }).waitFor({ timeout: 60000 });
+  await page.unroute("**/ncldv_markers/kernels-*.json");
+  check(duringLoad && (await primary.textContent()) === "Illuminate" && await primary.isEnabled(),
+    "the controls wait while an example loads");
   await primary.click();
   await readout.filter({ hasText: /Checkpoint 3 / }).waitFor({ timeout: 120000 });
   await primary.click();
@@ -193,6 +233,23 @@ try {
   check(opened && await sheet.isVisible() && await sheet.locator(".trace .uplot").count() > 0
     && await sheet.locator("svg.tree line").count() > 0,
     "on a phone, a tap opens the bottom sheet with a trace and a tree");
+  // A finger that scrolls the sheet back up does not close it; a swipe down
+  // from the top of the sheet does.
+  const swipe = (/** @type {number} */ scrollTop) => phone.evaluate((top) => {
+    const s = /** @type {HTMLElement} */ (document.querySelector(".hifuku-app .side"));
+    s.scrollTop = top;
+    const at = s.scrollTop;
+    const touch = (/** @type {number} */ y) => new Touch({ identifier: 1, target: s, clientX: 100, clientY: y });
+    s.dispatchEvent(new TouchEvent("touchstart", { touches: [touch(300)], changedTouches: [touch(300)], bubbles: true }));
+    s.dispatchEvent(new TouchEvent("touchend", { touches: [], changedTouches: [touch(420)], bubbles: true }));
+    return { at, open: s.classList.contains("open") };
+  }, scrollTop);
+  const scrolled = await swipe(80);
+  check(scrolled.at > 0 && scrolled.open, "scrolling the sheet back up does not close it");
+  const fromTop = await swipe(0);
+  check(!fromTop.open, "a swipe down from the top of the sheet closes it");
+  await tapUntilOpen();
+  await phone.waitForTimeout(400);
   await phone.locator(".hifuku-app .sheet-close").click();
   await phone.waitForTimeout(400);
   check(await phone.locator(".hifuku-app .side.open").count() === 0, "the bottom sheet closes");
