@@ -27,6 +27,20 @@ best tree in each region of a feature space, revealing how fitness varies across
 it. Hifuku applies this quality-diversity view to phylogenetics, so the output is
 a map of the likelihood landscape rather than a point estimate.
 
+!!! tip "Try it in your browser"
+    [The browser page](app.md) runs a survey on your computer's GPU, through
+    WebGPU, with no installation. Choose an example and a gene, press
+    Illuminate, and watch the elite archive fill the chart; hover over a niche
+    to see how its best log-likelihood rose and the tree of its elite. The
+    survey runs on your machine, and nothing is sent anywhere.
+
+    The page is a demonstration for now. It runs two bundled examples, one gene
+    at a time on one chart, and does not yet read your own alignments. It needs
+    a browser with WebGPU and a GPU that the browser can reach: Chrome or Edge,
+    Firefox with `dom.webgpu.enabled` set to `true` in `about:config`, or
+    Safari. For a study, install the Python package (see
+    [Quick start](#quick-start)).
+
 !!! note "Conference poster"
     A one-page overview of the approach: [*Shedding light on the dark landscape of
     tree space*](posters/isme2026/isme20.pdf).

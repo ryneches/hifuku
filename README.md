@@ -17,6 +17,47 @@ surveyed on its own chart, the plane fixed by three anchor trees. Right: the
 7714 elite trees of all ten genes on one t-SNE map, with the coordinate lines of
 each chart carried onto the map. The theory overview explains how to read it.*
 
+## Try it in your browser
+
+**[hifuku.vort.org/app](https://hifuku.vort.org/app/)** runs a survey on your
+computer's GPU, through WebGPU, with no installation. Choose an example and a
+gene, press Illuminate, and watch the elite archive fill the chart. Hover over a
+niche to see how its best log-likelihood rose and the tree of its elite; click a
+niche to keep it. The survey can be paused, resumed and downloaded as JSON. It
+runs on your machine, and nothing is sent anywhere.
+
+The page is a demonstration for now. It runs the two bundled examples (three
+simulated genes, and ten Nucleocytoviricota marker genes), one gene at a time on
+one chart that Hifuku chooses. It does not yet read your own alignments or join
+charts into a map. For a study, install the Python package below.
+
+### Browser and hardware requirements
+
+What we have observed so far:
+
+- **A browser with WebGPU,** on a page served over HTTPS (as the site is) or
+  from `localhost`.
+- **Chrome and Edge** include WebGPU, on by default on Windows and macOS; on
+  Linux it may have to be turned on at `chrome://flags`. We have not yet
+  checked them by hand with a desktop GPU. The automated tests run the page in
+  headless Chromium.
+- **Firefox** works on Linux with an Intel Iris Xe GPU once WebGPU is turned on:
+  open `about:config` and set `dom.webgpu.enabled` to `true`.
+- **Safari** failed in an earlier version with a shader error ("field may not
+  be qualified with an address space"). The cause is in Safari's WGSL compiler,
+  which on some versions of macOS emits Metal code for the WGSL built-in
+  `atomicCompareExchangeWeak` that the Metal compiler refuses. Hifuku 0.28.0 no
+  longer uses that built-in. We have not yet confirmed the fix in Safari, so
+  please report what you see.
+- **A GPU that the browser's WebGPU can reach.** The page refuses a software
+  adapter, which runs on the CPU and is too slow for a survey. Headless browsers
+  on Linux often offer only such an adapter.
+- **Phones and tablets:** the page lays itself out for a narrow screen, but we
+  have not tested a mobile browser's WebGPU.
+
+The browser's kernels give the same results as the Python engine's: on an
+NVIDIA GB10, a survey of the synthetic example matches bit for bit.
+
 ## What Hifuku does
 
 Hifuku measures how the alignment log-likelihood varies across tree space, and
@@ -140,6 +181,7 @@ Then go to [Check the install](#check-the-install).
 
 ```
 pip install -e ".[analysis]"     # pandas and scikit-learn
+pip install -e ".[notebook]"     # anywidget, for the live views in hifuku.widgets
 pip install -e ".[dev,docs]"     # the test and documentation tools
 ```
 
