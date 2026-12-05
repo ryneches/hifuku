@@ -42,10 +42,19 @@ def test_trace_set_row_replaces_a_row_with_its_title():
     assert w.series["best"] == {"x": [1, 2], "y": [-5.0, -4.0], "title": "best log-likelihood"}
 
 
-def test_tree_add_sets_the_entry():
+def test_tree_add_sends_one_tree_and_sync_sets_them_all():
     w = Tree(group="g")
+    sent = []
+    w.send = lambda content, buffers=None: sent.append(content)
     w.add("1,2", "(a:1,b:1,c:1);", caption="the elite")
-    assert w.trees["1,2"] == {"newick": "(a:1,b:1,c:1);", "caption": "the elite"}
+    entry = {"newick": "(a:1,b:1,c:1);", "caption": "the elite"}
+    assert sent == [{"kind": "tree", "key": "1,2", "entry": entry}]
+    assert w.entry("1,2") == entry
+    assert w.trees == {}
+    w.sync()
+    assert w.trees == {"1,2": entry}
+    w.clear()
+    assert w.trees == {} and w.entry("1,2") is None
 
 
 def test_the_generic_module_imports_nothing_from_hifuku_but_its_modules():

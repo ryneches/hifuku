@@ -22,6 +22,29 @@ test("a quoted label with a quote reads back as written", () => {
   expect(parseNewick("('it''s here':1,b:2,c:3);").children[0].name).toBe("it's here");
 });
 
+test("a branch length that is not a finite number is refused", () => {
+  expect(() => parseNewick("(a:x,b:1,c:1);")).toThrow(/branch length/);
+  expect(() => parseNewick("(a:,b:1,c:1);")).toThrow(/branch length/);
+});
+
+test("text after the end of the tree is refused", () => {
+  expect(() => parseNewick("(a:1,b:1,c:1);(d:1,e:1);")).toThrow(/after the end/);
+  expect(parseNewick("(a:1,b:1,c:1);\n").children.length).toBe(3);
+  expect(parseNewick("(a:1,b:1,c:1)").children.length).toBe(3);
+});
+
+test("a tree message adds a tree without sending them all again", async () => {
+  const model = createModel({ trees: {}, requested: null, group: "t7" });
+  const el = fresh();
+  const cleanup = await mount(tree, el, model);
+  channel("t7").publish({ kind: "select", key: "k" });
+  expect(model.get("requested")).toBe("k");
+  model.receive({ kind: "tree", key: "k", entry: { newick: "(a:1,b:1,c:1);", caption: "sent" } });
+  expect(el.querySelectorAll("line").length).toBe(3);
+  expect(el.textContent).toContain("sent");
+  cleanup();
+});
+
 test("a select event draws the tree the model holds for the key", async () => {
   const model = createModel({ trees: { k1: "(a:1,b:1,c:1);" }, requested: null, group: "t1" });
   const el = fresh();

@@ -126,6 +126,7 @@ class View {
     this.values = new Map();
     /** @type {string|null} */
     this.hover = null;
+    this.cell = NaN;
   }
 
   /**
@@ -136,8 +137,10 @@ class View {
    */
   setGeometry(g) {
     const ok = Array.isArray(g?.vertices) && g.vertices.length === 3;
+    // A geometry with no cell side (null) is a triangle with no grid yet.
+    this.cell = g?.cell === null || g?.cell === undefined ? NaN : Number(g.cell);
     this.geometry = ok ? simplexGeometry(/** @type {number[][]} */ (g?.vertices),
-      Number(g?.origin ?? 0), Number(g?.cell)) : null;
+      Number(g?.origin ?? 0), this.cell) : null;
     this.labels = ok ? g?.labels ?? [] : [];
   }
 
@@ -224,7 +227,7 @@ class View {
    * @returns {[number, number]|null}
    */
   cellAt(cssX, cssY) {
-    if (!this.geometry) return null;
+    if (!this.geometry || !Number.isFinite(this.cell)) return null;
     const s = this.scale();
     const [x, y] = this.frame().from(cssX * s, cssY * s);
     return /** @type {[number, number]} */ (this.geometry.cellOfPoint(x, y));
@@ -241,15 +244,33 @@ class View {
   }
 }
 
+/** The view of each canvas that render made. */
+const views = new WeakMap();
+
+/**
+ * The drawing state of a canvas that this module rendered, or undefined.
+ * Tests and a host's own code can read it: its geometry, its values by key,
+ * and its pixel mapping (cellAt, toCss).
+ * @param {HTMLCanvasElement} canvas
+ */
+function viewOf(canvas) {
+  return views.get(canvas);
+}
+
 /** @param {{model: any, el: HTMLElement}} args */
 function render({ model, el }) {
   const canvas = document.createElement("canvas");
   canvas.width = 720;
   canvas.height = 620;
   canvas.className = "simplex";
+  // The canvas fits the width of its host, up to its drawing size, and keeps
+  // its shape; a host's style sheet can still change this.
+  canvas.style.width = "100%";
+  canvas.style.maxWidth = "720px";
+  canvas.style.height = "auto";
   el.replaceChildren(canvas);
   const view = new View(canvas);
-  /** @type {any} */ (canvas).__simplex = view;
+  views.set(canvas, view);
   const link = channel(model.get("group"));
   const read = () => {
     view.setGeometry(model.get("geometry"));
@@ -300,4 +321,4 @@ function render({ model, el }) {
 }
 
 export default { render };
-export { simplexGeometry };
+export { simplexGeometry, viewOf };

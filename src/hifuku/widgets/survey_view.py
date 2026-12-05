@@ -64,13 +64,19 @@ class SurveyView:
         self.tree.observe(self._answer, names="requested")
         self._task = _NO_TASK
         self._last = {}
+        # The triangle and its labels show before the first checkpoint; the
+        # grid (origin and cell side) comes with it.
+        self._set_geometry(0.0, None)
         self._stored = hasattr(source, "records")
         if self._stored:
             self._replay()
 
     def _set_geometry(self, origin, cell) -> None:
+        """Set the chart's geometry.  A cell side of None draws the triangle
+        with no grid."""
         self.chart.geometry = {"vertices": self._vertices, "origin": float(origin),
-                               "cell": float(cell), "labels": self._labels}
+                               "cell": None if cell is None else float(cell),
+                               "labels": self._labels}
 
     def _start(self, task, grid) -> None:
         """Start the view again for a new task of its gene."""
@@ -78,7 +84,7 @@ class SurveyView:
         self._last = {}
         self._set_geometry(*grid)
         self.trace.clear()
-        self.tree.trees = {}
+        self.tree.clear()
         self.tree.requested = None
 
     def __call__(self, iters, elite_ij, elite_logL, grid, final, task=None):
@@ -99,7 +105,18 @@ class SurveyView:
         if final:
             self.trace.add([(key, int(iters), v) for key, v in self._last.items()
                             if self.trace.last_x(key) != int(iters)])
-            self.trace.sync()
+            self.sync()
+
+    def sync(self) -> None:
+        """Set the trace rows and the trees that the view keeps on its
+        widgets, so that a display of the widgets holds all of them.
+
+        The view does this at the last checkpoint of a run and when it is
+        displayed.  Call it after a run that stopped before its last
+        checkpoint, for example after an interrupt.
+        """
+        self.trace.sync()
+        self.tree.sync()
 
     def _archive(self):
         """The archive that answers a tree request, or None before a live
@@ -169,6 +186,8 @@ class SurveyView:
         self.chart.set_cells(np.array([k for k, _ in cells], dtype=np.int64).reshape(-1, 2),
                              np.array([e.logL for _, e in cells], dtype=np.float64))
         for rec in chain:
+            if len(rec.history) == 0:       # a record with no checkpoint
+                continue
             x = int(rec.history[-1, 0])
             self.trace.add([(_key(*k), x, float(e.logL)) for k, e in rec.archive.elites.items()])
         for name, column in _HISTORY_ROWS.items():
@@ -180,7 +199,9 @@ class SurveyView:
     def display(self):
         """Return the three widgets, laid out as the browser page lays them
         out: the chart on the left, and the trace above the tree on the
-        right."""
+        right.  The widgets hold every trace point and tree that the view
+        keeps, so a view displayed again during a run is complete."""
+        self.sync()
         try:
             import marimo as mo
             in_marimo = mo.running_in_notebook()

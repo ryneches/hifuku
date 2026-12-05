@@ -92,6 +92,8 @@ async function main() {
   /** @type {AbortController|null} */
   let control = null;
   let deviceLost = false;
+  /** Advanced by each new gene or run, so a late tree read can tell it is stale. */
+  let generation = 0;
   opened.lost.then(() => { deviceLost = true; go.disabled = true; });
 
   /**
@@ -133,6 +135,7 @@ async function main() {
     const task = framework.tasks.find((/** @type {any} */ t) => t.gene === gene.value);
     // A new gene or example starts a new run: nothing of the last run's
     // traces, trees or survey may be shown or saved as this one's.
+    generation += 1;
     backend?.release();
     backend = null;
     session.reset();
@@ -209,6 +212,7 @@ async function main() {
     if (key === null) return;
     const [i, j] = key.split(",").map(Number);
     const logl = session.traceOf(key)?.logl.at(-1);
+    const asked = generation;
     /** @type {{newick: string, caption: string}} */
     let entry;
     try {
@@ -219,6 +223,8 @@ async function main() {
       entry = { newick: "", caption: `The tree of niche (${i}, ${j}) could not be read: ` +
         `${error instanceof Error ? error.message : String(error)}` };
     }
+    // A read that ends after the gene or the run changed is the last run's.
+    if (asked !== generation) return;
     treeModel.set("trees", { ...treeModel.get("trees"), [key]: entry });
     // A cleared request lets the widget ask for the same key again.
     treeModel.set("requested", null);
