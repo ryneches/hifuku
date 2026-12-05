@@ -117,6 +117,17 @@ test("a hover that leaves every cell keeps the row shown", async () => {
   cleanup();
 });
 
+test("with nothing to show, an empty plot of the same size keeps the card's height", async () => {
+  const m = model({ group: "tr8", compact: true, series: {} });
+  const el = document.createElement("div");
+  const cleanup = await mount(trace, el, m);
+  expect(el.dataset.shown).toBe("");
+  expect(el.querySelectorAll(".uplot").length).toBe(1);
+  expect(el.dataset.height).toBe("120");
+  expect(el.textContent).toContain("Nothing to show.");
+  cleanup();
+});
+
 test("the link block is the same as widgets/link.js", () => {
   const block = (/** @type {string} */ p) => {
     const t = readFileSync(new URL(p, import.meta.url), "utf8");

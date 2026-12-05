@@ -26,8 +26,9 @@ different x positions. The `extend` message lets the code that feeds the
 widget add points without sending all rows again. A row's `title` shows
 under the plot.
 
-The plot takes the width of its host, and is drawn again when that width
-changes. A host that renders the widget before it lays it out gives it a
+With no row to show, the widget draws an empty plot of the same size, so
+that it keeps its height. The plot takes the width of its host, and is
+drawn again when that width changes. A host that renders the widget before it lays it out gives it a
 width of 0; the plot is then 480 pixels wide until the host resizes it.
 
 ## uPlot

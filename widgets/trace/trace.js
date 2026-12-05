@@ -78,19 +78,18 @@ function render({ model, el }) {
     plot = null;
     el.dataset.shown = key ?? "";
     info.textContent = "";
-    if (key === null) {
-      el.dataset.length = "0";
-      message.textContent = model.get("empty") ?? "";
-      return;
-    }
-    const row = /** @type {Row} */ (rows.get(key));
+    // With nothing to show, an empty plot of the same size keeps the place,
+    // so that the widget does not change height.
+    const row = key === null ? { x: [], y: [] } : /** @type {Row} */ (rows.get(key));
     const compact = model.get("compact") === true;
     el.dataset.length = String(row.x.length);
-    if (compact) {
+    if (key === null) {
+      message.textContent = model.get("empty") ?? "";
+    } else if (compact) {
       const y = row.y.at(-1);
       const last = typeof y === "number" && Number.isFinite(y) ? y.toFixed(2) : "none";
       message.textContent = "";
-      info.textContent = `${row.title ?? key} · ${last} · ${row.x.length} points`;
+      info.textContent = `${"title" in row && row.title ? row.title : key} · ${last} · ${row.x.length} points`;
     } else {
       message.textContent = row.title ?? "";
     }

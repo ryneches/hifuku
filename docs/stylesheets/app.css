@@ -15,12 +15,29 @@
 /* Material's md-button sets display, which would show a hidden button. */
 .hifuku-app [hidden] { display: none !important; }
 .hifuku-app .controls .md-button[disabled] { opacity: 0.45; cursor: default; pointer-events: none; }
-/* The primary button glints while a run goes on. */
-.hifuku-app .md-button--primary.running {
-  background-image: linear-gradient(110deg, transparent 35%, rgb(255 255 255 / 0.35) 50%, transparent 65%);
-  background-size: 250% 100%; animation: hifuku-sheen 1.8s linear infinite;
+/* The primary button glints while a run goes on.  The glint is a layer that
+   moves by transform, which the browser animates apart from the page's
+   script, so the work of a checkpoint does not make it stutter. */
+.hifuku-app .md-button--primary { position: relative; overflow: hidden; }
+.hifuku-app .md-button--primary.running::after {
+  content: ""; position: absolute; inset: 0; pointer-events: none;
+  background: linear-gradient(110deg, transparent 35%, rgb(255 255 255 / 0.35) 50%, transparent 65%);
+  transform: translateX(-100%); will-change: transform;
+  animation: hifuku-sheen 1.8s linear infinite;
 }
-@keyframes hifuku-sheen { from { background-position: 125% 0; } to { background-position: -125% 0; } }
+@keyframes hifuku-sheen { from { transform: translateX(-100%); } to { transform: translateX(100%); } }
+/* The help button, and the close button of the help note. */
+.hifuku-app .help-button {
+  width: 1.6rem; height: 1.6rem; border-radius: 50%; cursor: pointer; font-weight: 700;
+  border: 1px solid var(--md-default-fg-color--lighter); background: var(--md-default-bg-color);
+  color: var(--md-default-fg-color--light);
+}
+.hifuku-app .help-button[aria-expanded="true"] { color: var(--md-primary-fg-color); border-color: var(--md-primary-fg-color); }
+.md-typeset .hifuku-help[hidden] { display: none; }
+.md-typeset .hifuku-help .help-close {
+  float: right; border: 0; background: none; cursor: pointer; font-size: 1rem; line-height: 1;
+  color: var(--md-default-fg-color--light);
+}
 .hifuku-app .readout { min-height: 2.6em; font-size: 0.75rem; color: var(--md-default-fg-color--light); }
 
 /* Cards, as Material draws its admonitions. */
@@ -52,7 +69,13 @@
 .hifuku-app .panels { display: grid; gap: 1rem; grid-template-columns: minmax(0, 1fr); margin-top: 0.4rem; }
 .hifuku-app .side { display: grid; gap: 1rem; align-content: start; min-width: 0; }
 @media screen and (min-width: 60em) {
-  .hifuku-app .panels { grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); align-items: start; }
+  /* The right column stretches to the chart card's height: the trace card
+     keeps its height, and the tree card takes the rest, the tree filling it. */
+  .hifuku-app .panels { grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); align-items: stretch; }
+  .hifuku-app .side { display: flex; flex-direction: column; }
+  .hifuku-app .side > .card:last-child { flex: 1; display: flex; flex-direction: column; min-height: 0; }
+  .hifuku-app .tree-panel { flex: 1; display: flex; flex-direction: column; min-height: 0; }
+  .hifuku-app .tree-panel svg.tree { flex: 1; min-height: 12rem; height: auto; aspect-ratio: auto !important; }
 }
 
 /* The widgets in their cards. */
@@ -86,7 +109,7 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .hifuku-app .md-button--primary.running { animation: none; }
+  .hifuku-app .md-button--primary.running::after { animation: none; display: none; }
   .hifuku-app .progress .bar { transition: none; }
   .hifuku-app .side, .hifuku-app .side.open { transition: none; }
 }

@@ -118,6 +118,12 @@ const WIDTH = 720;
 const HEIGHT = 620;
 /** The outline colors of the hovered and the selected cell. */
 const OUTLINE = "#e4572e";
+/** The margin of the empty chart around the triangle, as a fraction of its size. */
+const MARGIN = 0.25;
+/** The automatic gap: none for cells smaller than this many pixels across. */
+const GAP_FROM = 12;
+/** The automatic gap for larger cells: this fraction of a cell, in these bounds. */
+const GAP_FRACTION = 0.08, GAP_MIN = 1.5, GAP_MAX = 3;
 
 /**
  * The drawing of a triangle and its cells on a canvas.  It draws in CSS
@@ -142,21 +148,37 @@ class View {
     /** @type {string|null} */
     this.selected = null;
     this.cell = NaN;
+    /** The gap field: a number of CSS pixels, or "auto". @type {number|"auto"} */
+    this.gap = "auto";
+    /** The region of the plane in view, which only grows. @type {{x0: number, x1: number, y0: number, y1: number}|null} */
+    this.bounds = null;
+    /** The geometry field last taken, so that an unchanged one keeps the view. */
+    this.geometryText = "";
   }
 
   /**
    * Take the geometry field.  A field without three vertices (null, or the
    * empty object that a notebook host gives before the geometry is set)
-   * draws nothing.
+   * draws nothing.  A new geometry starts the view again from the triangle
+   * and its margin.
    * @param {{vertices?: number[][], origin?: number, cell?: number, labels?: string[]}|null} g
    */
   setGeometry(g) {
+    const text = JSON.stringify(g ?? null);
+    if (text === this.geometryText) return;
+    this.geometryText = text;
     const ok = Array.isArray(g?.vertices) && g.vertices.length === 3;
     // A geometry with no cell side (null) is a triangle with no grid yet.
     this.cell = g?.cell === null || g?.cell === undefined ? NaN : Number(g.cell);
     this.geometry = ok ? simplexGeometry(/** @type {number[][]} */ (g?.vertices),
       Number(g?.origin ?? 0), this.cell) : null;
     this.labels = ok ? g?.labels ?? [] : [];
+    this.bounds = null;
+    if (!this.geometry) return;
+    const xs = this.geometry.vertices.map((p) => p[0]), ys = this.geometry.vertices.map((p) => p[1]);
+    const x0 = minOf(xs), x1 = maxOf(xs), y0 = minOf(ys), y1 = maxOf(ys);
+    const mx = MARGIN * (x1 - x0), my = MARGIN * (y1 - y0);
+    this.bounds = { x0: x0 - mx, x1: x1 + mx, y0: y0 - my, y1: y1 + my };
   }
 
   /** @param {Int32Array} cells @param {Float32Array} values */
@@ -166,6 +188,32 @@ class View {
     for (let k = 0; k < n; k++) {
       if (!Number.isNaN(values[k])) this.values.set(`${cells[2 * k]},${cells[2 * k + 1]}`, values[k]);
     }
+    // The view grows to hold every cell, and does not shrink, so that the
+    // chart does not move as a survey goes on.
+    const b = this.bounds, g = this.geometry;
+    if (!b || !g || !Number.isFinite(this.cell)) return;
+    for (const key of this.values.keys()) {
+      const [i, j] = key.split(",").map(Number);
+      for (const [x, y] of g.corners(i, j)) {
+        b.x0 = Math.min(b.x0, x); b.x1 = Math.max(b.x1, x);
+        b.y0 = Math.min(b.y0, y); b.y1 = Math.max(b.y1, y);
+      }
+    }
+  }
+
+  /**
+   * The gap between cells, in CSS pixels: the gap field, or, for "auto",
+   * none for small cells and a part of the cell for large ones.
+   */
+  gapPixels() {
+    if (typeof this.gap === "number") return Math.max(0, this.gap);
+    const g = this.geometry;
+    if (!g || !Number.isFinite(this.cell)) return 0;
+    const { to } = this.frame();
+    const [a, b, , d] = g.corners(0, 0).map(to);
+    const across = Math.min(Math.hypot(b[0] - a[0], b[1] - a[1]), Math.hypot(d[0] - a[0], d[1] - a[1]));
+    if (!(across >= GAP_FROM)) return 0;
+    return Math.min(GAP_MAX, Math.max(GAP_MIN, GAP_FRACTION * across));
   }
 
   /** The pixels of the canvas as laid out to the drawing's CSS pixels. */
@@ -173,18 +221,11 @@ class View {
     return this.canvas.clientWidth ? WIDTH / this.canvas.clientWidth : 1;
   }
 
-  /** The transform from the plane to the canvas, fitted to the triangle and the cells. */
+  /** The transform from the plane to the canvas, fitted to the region in view. */
   frame() {
-    const g = /** @type {ReturnType<typeof simplexGeometry>} */ (this.geometry);
-    const pts = [...g.vertices];
-    for (const key of this.values.keys()) {
-      const [i, j] = key.split(",").map(Number);
-      pts.push(...g.corners(i, j));
-    }
-    const xs = pts.map((p) => p[0]), ys = pts.map((p) => p[1]);
-    const x0 = minOf(xs), x1 = maxOf(xs), y0 = minOf(ys), y1 = maxOf(ys);
+    const { x0, x1, y0, y1 } = /** @type {NonNullable<View["bounds"]>} */ (this.bounds);
     const width = WIDTH, height = HEIGHT;
-    const pad = 40;
+    const pad = 20;
     const s = Math.min((width - 2 * pad) / (x1 - x0 || 1), (height - 2 * pad) / (y1 - y0 || 1));
     const ox = (width - s * (x1 - x0)) / 2, oy = (height - s * (y1 - y0)) / 2;
     return {
@@ -210,11 +251,28 @@ class View {
       corners.forEach(([x, y], k) => (k ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
       ctx.closePath();
     };
+    // With a gap, each cell shrinks toward its center; with none, a hairline
+    // in the cell's own color closes the seams that antialiasing leaves.
+    const gap = this.gapPixels();
     for (const [key, v] of this.values) {
       const [i, j] = key.split(",").map(Number);
-      path(g.corners(i, j).map(to));
+      let corners = g.corners(i, j).map(to);
+      if (gap > 0) {
+        const cx = corners.reduce((s, p) => s + p[0], 0) / 4, cy = corners.reduce((s, p) => s + p[1], 0) / 4;
+        corners = corners.map(([x, y]) => {
+          const d = Math.hypot(cx - x, cy - y) || 1;
+          const t = Math.min(0.45, (0.7 * gap) / d);
+          return [x + t * (cx - x), y + t * (cy - y)];
+        });
+      }
+      path(corners);
       ctx.fillStyle = color((v - low) / span);
       ctx.fill();
+      if (gap === 0) {
+        ctx.lineWidth = 0.6;
+        ctx.strokeStyle = ctx.fillStyle;
+        ctx.stroke();
+      }
     }
     // The hovered cell has a thin outline; the selected one a thick outline
     // with a white edge inside, which shows on the dark colors too.
@@ -301,6 +359,8 @@ function render({ model, el }) {
   views.set(canvas, view);
   const link = channel(model.get("group"));
   const read = () => {
+    const gap = model.get("gap");
+    view.gap = typeof gap === "number" ? gap : "auto";
     view.setGeometry(model.get("geometry"));
     view.setValues(numbers(model.get("cells"), Int32Array), numbers(model.get("values"), Float32Array));
     view.draw();
@@ -349,7 +409,7 @@ function render({ model, el }) {
     view.draw();
   });
   read();
-  const fields = ["geometry", "cells", "values"];
+  const fields = ["geometry", "cells", "values", "gap"];
   for (const f of fields) model.on(`change:${f}`, read);
   canvas.addEventListener("mousemove", onMove);
   canvas.addEventListener("click", onClick);

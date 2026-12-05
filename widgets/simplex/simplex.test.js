@@ -184,6 +184,48 @@ test("on a screen of pixel ratio 2 the canvas has twice the pixels and the same 
   }
 });
 
+test("the empty chart has a margin, so cells near the triangle do not move it, and it never shrinks", async () => {
+  const model = modelOf("s14", [], []);
+  const el = document.createElement("div");
+  const cleanup = await mount(simplex, el, model);
+  const corner = () => viewOf(el).toCss(geometry.vertices[2]);
+  const before = corner();
+  // A cell just outside the triangle, inside the margin.
+  model.set("cells", Int32Array.from([-1, 1]));
+  model.set("values", Float32Array.from([-5]));
+  expect(corner()).toEqual(before);
+  // A cell far outside the margin grows the frame.
+  model.set("cells", Int32Array.from([12, 12]));
+  model.set("values", Float32Array.from([-5]));
+  const grown = corner();
+  expect(grown).not.toEqual(before);
+  // Fewer cells do not shrink it.
+  model.set("cells", new Int32Array(0));
+  model.set("values", new Float32Array(0));
+  expect(corner()).toEqual(grown);
+  // A new geometry starts again from the margin.
+  model.set("geometry", { ...geometry, labels: ["X", "Y", "Z"] });
+  expect(corner()).toEqual(before);
+  cleanup();
+});
+
+test("the gap between cells is a field: a number of pixels, or automatic by the cells' size", async () => {
+  const model = modelOf("s15", [1, 1], [-10]);
+  const el = document.createElement("div");
+  const cleanup = await mount(simplex, el, model);
+  const auto = viewOf(el).gapPixels();
+  expect(auto).toBeGreaterThanOrEqual(1.5);
+  expect(auto).toBeLessThanOrEqual(3);
+  model.set("gap", 4);
+  expect(viewOf(el).gapPixels()).toBe(4);
+  model.set("gap", 0);
+  expect(viewOf(el).gapPixels()).toBe(0);
+  model.set("gap", "auto");
+  model.set("geometry", { ...geometry, cell: 0.004 });
+  expect(viewOf(el).gapPixels()).toBe(0);
+  cleanup();
+});
+
 test("binary fields arrive as a DataView in a notebook, and read the same", async () => {
   const cells = Int32Array.from([1, 2]);
   const values = Float32Array.from([-3]);

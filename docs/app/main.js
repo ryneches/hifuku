@@ -44,6 +44,40 @@ function card(title, body, extra = []) {
     el("div", { class: "card-head" }, [el("span", {}, [title]), ...extra]), body]);
 }
 
+/** The storage key of a dismissed help note. */
+const HELP_HIDDEN = "hifuku-app-help-hidden";
+
+/**
+ * Give the page's help note a close button, and the help button the power
+ * to show it again.  A dismissed note stays dismissed on the next visit
+ * when the browser keeps local storage; without it, the note shows.
+ * @param {HTMLButtonElement} button
+ */
+function helpNote(button) {
+  const note = /** @type {HTMLElement|null} */ (document.querySelector(".hifuku-help"));
+  if (!note) {
+    button.hidden = true;
+    return;
+  }
+  const remember = (/** @type {boolean} */ hidden) => {
+    try {
+      if (hidden) localStorage.setItem(HELP_HIDDEN, "1");
+      else localStorage.removeItem(HELP_HIDDEN);
+    } catch { /* no storage: the note shows next time */ }
+  };
+  const show = (/** @type {boolean} */ visible) => {
+    note.hidden = !visible;
+    button.setAttribute("aria-expanded", String(visible));
+  };
+  let hidden = false;
+  try { hidden = localStorage.getItem(HELP_HIDDEN) === "1"; } catch { /* no storage */ }
+  const close = el("button", { class: "help-close", type: "button", "aria-label": "Close" }, ["×"]);
+  note.querySelector(".admonition-title")?.append(close);
+  close.addEventListener("click", () => { show(false); remember(true); });
+  button.addEventListener("click", () => { show(note.hidden); remember(!note.hidden); });
+  show(!hidden);
+}
+
 async function main() {
   const root = /** @type {HTMLElement} */ (document.getElementById("app"));
   const status = el("p", { class: "status" }, ["Looking for a WebGPU device..."]);
@@ -75,6 +109,8 @@ async function main() {
     { class: "md-button", type: "button", hidden: "" }, ["Restart"]));
   const save = /** @type {HTMLButtonElement} */ (el("button",
     { class: "md-button", type: "button", disabled: "" }, ["Download JSON"]));
+  const help = /** @type {HTMLButtonElement} */ (el("button",
+    { class: "help-button", type: "button", title: "About this page", "aria-label": "About this page" }, ["?"]));
   const readout = el("p", { class: "readout" }, ["Choose an example and a gene."]);
   const bar = el("div", { class: "bar" });
   const progress = el("div", { class: "progress" }, [bar]);
@@ -85,12 +121,13 @@ async function main() {
   const labelsToggle = el("label", { class: "toggle" }, [labelsBox, " Labels"]);
   root.append(
     el("div", { class: "controls" }, [el("label", {}, ["Example ", example]),
-      el("label", {}, ["Gene ", gene]), go, restart, save]),
+      el("label", {}, ["Gene ", gene]), go, restart, save, help]),
     readout,
     el("div", { class: "panels" }, [
       card("Chart", el("div", {}, [progress, chartBox])),
       el("div", { class: "side" }, [card("Trace", traceBox), card("Tree", treeBox, [labelsToggle])]),
     ]));
+  helpNote(help);
 
   // The three widgets share one group, so a hover or a click on the chart
   // reaches the trace and the tree in the page.  This code feeds their models.

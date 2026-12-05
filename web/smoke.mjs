@@ -80,9 +80,46 @@ try {
   await readout.filter({ hasText: "Chart of" }).waitFor({ timeout: 60000 });
   await page.selectOption(".hifuku-app select >> nth=1", "geneB");
   check((await primary.textContent()) === "Illuminate", "the primary button reads Illuminate before a run");
+
+  // The help note closes, stays closed after a reload, and the help button
+  // shows it again.
+  const helpNote = page.locator(".hifuku-help");
+  const helpShown = await helpNote.isVisible();
+  await page.locator(".hifuku-help .help-close").click();
+  const helpClosed = await helpNote.isHidden();
+  await page.reload();
+  await readout.filter({ hasText: "Chart of" }).waitFor({ timeout: 120000 });
+  const helpStaysClosed = await helpNote.isHidden();
+  await page.locator(".hifuku-app .help-button").click();
+  check(helpShown && helpClosed && helpStaysClosed && await helpNote.isVisible(),
+    "the help note closes, stays closed after a reload, and the help button shows it again");
+  await page.selectOption(".hifuku-app select >> nth=1", "geneB");
+
+  // The empty chart's frame, read from the widget's own drawing state.
+  const vertexAt = () => page.evaluate(async () => {
+    const m = await import(new URL("widgets/simplex/simplex.js", location.href).href);
+    const view = m.viewOf(document.querySelector(".hifuku-app canvas.simplex"));
+    return view.toCss(view.geometry.vertices[2]).map((/** @type {number} */ v) => Math.round(v));
+  });
+  const traceHeight = () => page.locator(".hifuku-app .side > .card").first().evaluate((c) => c.getBoundingClientRect().height);
+  const emptyFrame = await vertexAt();
+  const emptyTrace = await traceHeight();
   await primary.click();
+  await readout.filter({ hasText: /Checkpoint 1 / }).waitFor({ timeout: 120000 });
+  const firstFrame = await vertexAt();
+  console.log(`     frame: empty ${emptyFrame}, first checkpoint ${firstFrame}`);
+  check(JSON.stringify(firstFrame) === JSON.stringify(emptyFrame), "the chart does not move when the first cells arrive");
+  const sheen = await primary.evaluate((b) =>
+    [getComputedStyle(b).animationName, getComputedStyle(b, "::after").animationName]);
+  check(sheen[0] === "none" && sheen[1] === "hifuku-sheen", "the sheen moves a layer of its own, not the button's background");
   await readout.filter({ hasText: /elites in|failed/ }).waitFor({ timeout: 300000 });
   const done = (await readout.textContent()) ?? "";
+  const heights = await page.evaluate(() => {
+    const h = (/** @type {string} */ s) => /** @type {Element} */ (document.querySelector(s)).getBoundingClientRect().height;
+    return [h(".hifuku-app .panels > .card"), h(".hifuku-app .side")];
+  });
+  check(Math.abs(heights[0] - heights[1]) < 2, "the trace and tree cards stack to the chart card's height");
+  check(Math.abs((await traceHeight()) - emptyTrace) < 2, "the trace card keeps its height with or without a trace");
   console.log(`     readout: ${done}`);
   check(/halt rule stopped|whole budget/.test(done), "the synthetic gene B runs to its end");
 
@@ -94,7 +131,7 @@ try {
     for (let y = 0.1; y < 0.95 && !traced; y += 0.02) {
       for (let x = 0.1; x < 0.95 && !traced; x += 0.02) {
         await page.mouse.move(box.x + x * box.width, box.y + y * box.height);
-        if (await page.locator(".hifuku-app .trace .uplot").count()) {
+        if (await page.locator(".hifuku-app .trace-panel").getAttribute("data-shown")) {
           traced = true;
           await page.waitForTimeout(400);
           check(await page.locator(".hifuku-app svg.tree line").count() > 0, "hovering over a niche draws its tree too");
@@ -190,7 +227,7 @@ try {
     return b?.textContent === "Illuminate" && !b.disabled;
   }, null, { timeout: 60000 });
   check(await page.getByRole("button", { name: "Download JSON" }).isDisabled(), "a new gene disables the last run's download");
-  check(await page.locator(".hifuku-app .trace .uplot").count() === 0, "a new gene clears the trace");
+  check(!(await page.locator(".hifuku-app .trace-panel").getAttribute("data-shown")), "a new gene clears the trace");
 
   // While an example loads, a run cannot start.  The kernels arrive late here.
   await page.route("**/ncldv_markers/kernels-*.json", async (route) => {
@@ -224,8 +261,8 @@ try {
   await still.locator(".hifuku-app .md-button--primary").click();
   await still.locator(".hifuku-app .md-button--primary.running").waitFor({ timeout: 60000 });
   const animation = await still.locator(".hifuku-app .md-button--primary").evaluate(
-    (b) => getComputedStyle(b).animationName);
-  check(animation === "none", "reduced motion stops the animations");
+    (b) => [getComputedStyle(b).animationName, getComputedStyle(b, "::after").animationName]);
+  check(animation[0] === "none" && animation[1] === "none", "reduced motion stops the animations");
   await still.close();
 
   // A phone: a tap on a niche opens the bottom sheet with its trace and tree.
@@ -254,7 +291,7 @@ try {
   };
   const opened = await tapUntilOpen();
   await phone.waitForTimeout(600);
-  check(opened && await sheet.isVisible() && await sheet.locator(".trace .uplot").count() > 0
+  check(opened && await sheet.isVisible() && Boolean(await sheet.locator(".trace-panel").getAttribute("data-shown"))
     && await sheet.locator("svg.tree line").count() > 0,
     "on a phone, a tap opens the bottom sheet with a trace and a tree");
   // A finger that scrolls the sheet back up does not close it; a swipe down
