@@ -9,6 +9,7 @@ import { Session } from "./session.js";
 import { chooseArithmetic, GpuUnavailable, openDevice } from "./gpu/device.js";
 import { Kernels } from "./gpu/kernels.js";
 import { createModel, mount } from "./widgets/host.js";
+import { channel } from "./widgets/link.js";
 import simplex from "./widgets/simplex/simplex.js";
 import trace from "./widgets/trace/trace.js";
 import tree from "./widgets/tree/tree.js";
@@ -104,6 +105,32 @@ async function main() {
   await mount(trace, traceBox, traceModel);
   await mount(tree, treeBox, treeModel);
   labelsBox.addEventListener("change", () => treeModel.set("labels", labelsBox.checked));
+
+  // On a narrow screen the trace and the tree are in a bottom sheet, which a
+  // selection opens.  A touch screen has no hover, so the selection is also
+  // the hover that the trace and the chart's outline follow.  The width is
+  // Material's breakpoint for its sidebars, as in app.css.
+  const narrow = window.matchMedia("(max-width: 59.9375em)");
+  const side = /** @type {HTMLElement} */ (root.querySelector(".side"));
+  const close = el("button", { class: "md-button sheet-close", type: "button" }, ["Close"]);
+  side.prepend(el("div", { class: "sheet-head" }, [el("span", { class: "grip" }), close]));
+  const link = channel(GROUP);
+  close.addEventListener("click", closeSheet);
+  link.subscribe((event) => {
+    if (event.kind !== "select" || !narrow.matches) return;
+    link.publish({ kind: "hover", key: event.key });
+    side.classList.add("open");
+  });
+  let touchY = 0;
+  side.addEventListener("touchstart", (e) => { touchY = e.touches[0].clientY; }, { passive: true });
+  side.addEventListener("touchend", (e) => {
+    // A downward swipe closes the sheet.
+    if (e.changedTouches[0].clientY - touchY > 60) closeSheet();
+  });
+  narrow.addEventListener("change", () => { if (!narrow.matches) closeSheet(); });
+  function closeSheet() {
+    side.classList.remove("open");
+  }
 
   /** @type {any} */
   let framework = null;
@@ -205,6 +232,7 @@ async function main() {
     backend?.release();
     backend = null;
     session.reset();
+    closeSheet();
     bar.style.width = "0";
     chartModel.set("geometry", { vertices: framework.chart.vertices, origin: task.params.origin,
       cell: task.params.cell, labels: framework.chart.anchors });

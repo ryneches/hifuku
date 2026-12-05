@@ -165,6 +165,44 @@ try {
   check(animation === "none", "reduced motion stops the animations");
   await still.close();
 
+  // A phone: a tap on a niche opens the bottom sheet with its trace and tree.
+  const phone = await browser.newPage({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+  phone.on("pageerror", (e) => errors.push(e.message));
+  await phone.goto(`${base}/app/${software ? "?software" : ""}`);
+  const phoneReadout = phone.locator(".hifuku-app .readout");
+  await phoneReadout.filter({ hasText: "Chart of" }).waitFor({ timeout: 120000 });
+  await phone.selectOption(".hifuku-app select >> nth=1", "geneB");
+  await phone.locator(".hifuku-app .md-button--primary").click();
+  await phoneReadout.filter({ hasText: /elites in|failed/ }).waitFor({ timeout: 300000 });
+  const sheet = phone.locator(".hifuku-app .side");
+  const tapUntilOpen = async () => {
+    // On a phone the chart starts below the first screen.
+    await phone.locator(".hifuku-app canvas.simplex").scrollIntoViewIfNeeded();
+    const area = await phone.locator(".hifuku-app canvas.simplex").boundingBox();
+    if (!area) return false;
+    for (let y = 0.1; y < 0.95; y += 0.03) {
+      for (let x = 0.1; x < 0.95; x += 0.03) {
+        await phone.touchscreen.tap(area.x + x * area.width, area.y + y * area.height);
+        if (await phone.locator(".hifuku-app .side.open").count()) return true;
+      }
+    }
+    return false;
+  };
+  const opened = await tapUntilOpen();
+  await phone.waitForTimeout(600);
+  check(opened && await sheet.isVisible() && await sheet.locator(".trace .uplot").count() > 0
+    && await sheet.locator("svg.tree line").count() > 0,
+    "on a phone, a tap opens the bottom sheet with a trace and a tree");
+  await phone.locator(".hifuku-app .sheet-close").click();
+  await phone.waitForTimeout(400);
+  check(await phone.locator(".hifuku-app .side.open").count() === 0, "the bottom sheet closes");
+  await tapUntilOpen();
+  await phone.setViewportSize({ width: 1280, height: 1000 });
+  await phone.waitForTimeout(400);
+  const position = await sheet.evaluate((s) => getComputedStyle(s).position);
+  check(position !== "fixed", "a wide window puts the trace and tree back in the grid");
+  await phone.close();
+
   check(errors.length === 0, `no page errors${errors.length ? ": " + errors.join(" | ") : ""}`);
 } catch (error) {
   check(false, `the smoke test ran to its end (${error instanceof Error ? error.message.split("\n")[0] : String(error)})`);
