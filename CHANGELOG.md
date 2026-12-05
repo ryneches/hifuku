@@ -9,6 +9,8 @@ describe only what is current.
 
 ## [Unreleased]
 
+## [0.28.0] - 2026-12-05
+
 ### Added
 - `hifuku.widgets.SurveyView` shows the chart, a trace and a tree of one
   gene in a notebook (Jupyter or marimo). Give the view as the monitor of a
@@ -62,6 +64,22 @@ describe only what is current.
   stop, and Restart begins the survey again.
 - The tree widget has a `labels` field (leaf labels, on by default), and
   the trace widget a `compact` field (a smaller plot with one line of text).
+- On the page and in `SurveyView`, a hover over a niche shows its trace and
+  its tree, and a click keeps them on that niche as the survey goes on. A
+  second click, a click where there is no niche, or Escape clears the
+  selection. The simplex widget has a `gap` field, is sharp on screens of
+  high density, and does not move its frame as cells arrive.
+- The page tells a screen reader its progress at most once in 10 seconds
+  of wall-clock time, and a pause, the end of a run or an error at once.
+  Its motion is gentler, not removed, under reduced motion.
+- A browser survey's `wall_seconds` leaves out the time it spent paused,
+  and its JSON records that time as `paused_seconds`.
+
+### Fixed
+- The claim step of the WGSL elite pool uses `atomicExchange` in place of
+  `atomicCompareExchangeWeak`. Safari's WGSL compiler emits Metal source
+  for the latter that some Metal compilers refuse, so the browser page
+  failed in Safari. Each cell still claims one pool slot.
 
 ## [0.27.2] - 2026-12-04
 
