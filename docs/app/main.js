@@ -90,10 +90,15 @@ async function main() {
   let arithmetic;
   try {
     opened = await openDevice({ allowSoftware: new URLSearchParams(location.search).has("software") });
-    arithmetic = await chooseArithmetic(opened.device, await (await fetch(data("probe.json"))).json());
+    const probe = await fetch(data("probe.json"));
+    if (!probe.ok) {
+      throw new Error("this copy of the site was built without the page's data. " +
+        "Run python scripts/web_export.py, then build the site again");
+    }
+    arithmetic = await chooseArithmetic(opened.device, await probe.json());
   } catch (error) {
     status.textContent = error instanceof GpuUnavailable ? error.message
-      : `WebGPU could not start: ${error instanceof Error ? error.message : String(error)}`;
+      : `The page could not start: ${error instanceof Error ? error.message : String(error)}`;
     status.classList.add("error");
     return;
   }

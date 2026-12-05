@@ -8,9 +8,8 @@ tools that check that code. Nothing in it is served.
 
 ## What Python writes
 
-Python prepares every survey the page runs, and the page replays it. Run
-this after any change to the WGSL kernels, the survey parameters or the
-framework code:
+Python prepares every survey the page runs, and the page replays it. Before
+you run the tests or build the site, and after any change to Hifuku, run:
 
 ```
 python scripts/web_export.py
@@ -18,10 +17,18 @@ python scripts/web_export.py
 
 It writes `docs/app/data/` (the example datasets, their frameworks and
 prepared surveys, and the WGSL sources stored by SHA-256) and `web/fixtures/`
-(the values the JavaScript tests compare with). `tests/test_web_export.py`
-fails while the committed files differ from what it writes. Three fixtures,
-`pass.json`, `newick.json` and `survey.json`, hold what a GPU computed, so
-they are compared with tolerances by the JavaScript tests, not byte for byte.
+(the values the JavaScript tests compare with). It needs a WebGPU device:
+a GPU, or Mesa's llvmpipe on Linux.
+
+The export is not in the repository. It holds floating-point results that
+differ in their last bits from one CPU to another, and a committed copy
+could fall behind the code. CI writes it from each commit: once for the
+JavaScript tests, and again in the documentation build, so the deployed page
+runs the code it is built from. Without it, the tests stop and name the
+command, and the page says that the site was built without its data.
+
+Three fixtures, `pass.json`, `newick.json` and `survey.json`, hold what a GPU
+computed, so the JavaScript tests compare with them within tolerances.
 
 ## The widgets
 

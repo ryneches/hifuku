@@ -1,3 +1,13 @@
+// The tests read the export that scripts/web_export.py writes.  It is not in
+// the repository, so a missing export is said plainly.
+import { existsSync } from "node:fs";
+for (const path of ["../docs/app/data/probe.json", "./fixtures/rng.json"]) {
+  if (!existsSync(new URL(path, import.meta.url))) {
+    throw new Error("the browser export is missing: run `python scripts/web_export.py` " +
+      "at the repository root first");
+  }
+}
+
 // Dawn for Node, as navigator.gpu is in a browser.
 import { create, globals } from "webgpu";
 Object.assign(globalThis, globals);

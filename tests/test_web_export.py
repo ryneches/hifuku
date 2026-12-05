@@ -71,52 +71,37 @@ def _exporter():
     return module
 
 
-#: Fixtures that hold what a GPU computed.  Another device can round
-#: differently, so they are compared with tolerances by the JavaScript tests,
-#: not byte for byte here.
-_DEVICE_FIXTURES = {"pass.json", "newick.json", "survey.json"}
+#: The files that the application page and its tests read.  The export is
+#: not in the repository: CI writes it before it builds the site and before
+#: it runs the JavaScript tests, so it is always made from the code at hand.
+_PAGE_FILES = {"probe.json", "examples/synthetic_2d/framework.json",
+               "examples/ncldv_markers/framework.json"}
+_FIXTURES = {"numeric.json", "rng.json", "landscape.json", "halt.json",
+             "pass.json", "newick.json", "survey.json"}
 
 
 @pytest.mark.slow
-def test_the_committed_export_is_what_the_code_writes(tmp_path):
-    """A change to Hifuku that changes a kernel or a framework must be
-    exported again, and this fails until it is."""
-    import sys
-
+def test_the_export_writes_every_file_the_page_and_its_tests_read(tmp_path):
     from hifuku.constants import WEBGPU_DEFAULT_LIMITS
     from hifuku.wgsl.device import buffer_limit, storage_limit, workgroup_limit
-    # The export holds host float results (eigenvectors of the rate matrix,
-    # the chart's inverse, seed log-likelihoods).  numpy on macOS uses another
-    # linear algebra library, which can round one of them in its last place,
-    # so the files are compared on Linux, where they are written.
-    if not sys.platform.startswith("linux"):
-        pytest.skip("the export is written and compared on Linux; another "
-                    "platform's linear algebra can round a value differently")
     own = {"storage": storage_limit(), "buffer": buffer_limit(),
            "workgroups": workgroup_limit()}
     short = {k: v for k, v in own.items() if v < WEBGPU_DEFAULT_LIMITS[k]}
     if short:
-        pytest.skip(f"this device's limits {short} are below the WebGPU defaults that "
-                    f"the export is sized to, so it cannot reproduce the export")
-    _exporter().main(["--app", str(tmp_path / "app"),
-                      "--fixtures", str(tmp_path / "fixtures")])
-    for kind, fresh, committed in (
-            ("app", tmp_path / "app", ROOT / "docs" / "app" / "data"),
-            ("fixtures", tmp_path / "fixtures", ROOT / "web" / "fixtures")):
-        names = sorted(p.relative_to(fresh) for p in fresh.rglob("*.json"))
-        assert names == sorted(p.relative_to(committed)
-                               for p in committed.rglob("*.json")), kind
-        for name in names:
-            if name.name in _DEVICE_FIXTURES:
-                continue
-            assert (fresh / name).read_text() == (committed / name).read_text(), \
-                f"{kind}/{name} is out of date; run python scripts/web_export.py"
-
-
-def test_every_kernel_source_matches_its_digest():
-    paths = list((ROOT / "docs" / "app" / "data" / "examples").rglob("kernels-*.json"))
-    assert paths
-    for path in paths:
+        pytest.skip(f"this device's limits {short} are below the WebGPU defaults "
+                    f"that the export is sized to")
+    app, fixtures = tmp_path / "app", tmp_path / "fixtures"
+    _exporter().main(["--app", str(app), "--fixtures", str(fixtures)])
+    written = {p.relative_to(app).as_posix() for p in app.rglob("*.json")}
+    assert _PAGE_FILES <= written, sorted(_PAGE_FILES - written)
+    for example in ("synthetic_2d", "ncldv_markers"):
+        kernels = [n for n in written if n.startswith(f"examples/{example}/kernels-")]
+        assert kernels, f"no kernel file for {example}"
+    assert {p.name for p in fixtures.glob("*.json")} == _FIXTURES
+    # Each kernel source matches the digest it is stored under; the page
+    # refuses a source that does not.
+    for path in app.rglob("kernels-*.json"):
         data = json.loads(path.read_text())
-        for digest, source in data["sources"].items():
-            assert hashlib.sha256(source.encode()).hexdigest() == digest, path
+        wrong = [d for d, source in data["sources"].items()
+                 if hashlib.sha256(source.encode()).hexdigest() != d]
+        assert not wrong, f"{path.name}: {len(wrong)} sources do not match their digests"

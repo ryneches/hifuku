@@ -9,6 +9,22 @@ describe only what is current.
 
 ## [Unreleased]
 
+### Changed
+- The browser application's export (`docs/app/data/` and `web/fixtures/`)
+  is no longer in the repository. CI writes it with `scripts/web_export.py`
+  from each commit, for the JavaScript tests and for the documentation
+  build, so the deployed page always runs the code it is built from. The
+  test that compared a fresh export with the committed one byte for byte
+  is removed: the export holds floating-point results that differ in their
+  last bits between CPUs, so the test failed on some CI runners, and its
+  failure message, a diff of files of several megabytes, could hold a
+  runner for hours. A new test checks that the export writes every file
+  that the page and its tests read.
+- The browser test of the time of a GPU submission holds its limit only
+  on a hardware adapter. On a software adapter, which the page refuses,
+  it prints the times.
+- Each CI job has a time limit.
+
 ## [0.28.0] - 2026-12-05
 
 ### Added

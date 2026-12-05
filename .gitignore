@@ -92,3 +92,9 @@ docs/talks/*/*.toc
 
 # development dependencies of the browser application (web/package.json)
 web/node_modules/
+
+# the browser application's export, which scripts/web_export.py writes from
+# the code at hand; CI writes it before it builds the site and before it runs
+# the JavaScript tests
+docs/app/data/
+web/fixtures/
