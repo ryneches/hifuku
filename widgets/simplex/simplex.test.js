@@ -3,7 +3,7 @@ import { expect, test } from "vitest";
 import { readFileSync } from "node:fs";
 import { createModel, mount } from "../host.js";
 import { channel } from "../link.js";
-import simplex, { simplexGeometry } from "./simplex.js";
+import simplex, { simplexGeometry, viewOf as viewOfCanvas } from "./simplex.js";
 
 const geometry = { vertices: [[0, 0], [1, 0], [0.5, 0.8]], origin: 0, cell: 0.25, labels: ["A", "B", "C"] };
 
@@ -21,7 +21,7 @@ const modelOf = (group, cells, values) => createModel({
 });
 
 /** The view a widget keeps on its canvas, for the tests. @param {HTMLElement} el */
-const viewOf = (el) => /** @type {any} */ (el.querySelector("canvas")).__simplex;
+const viewOf = (el) => /** @type {any} */ (viewOfCanvas(/** @type {HTMLCanvasElement} */ (el.querySelector("canvas"))));
 
 /**
  * Dispatch a mouse event at the center of cell (i, j).
@@ -91,6 +91,27 @@ test("an empty geometry draws nothing, and a geometry set later is drawn", async
   model.set("values", Float32Array.from([-2]));
   expect(viewOf(el).geometry).not.toBe(null);
   expect(viewOf(el).values.get("1,1")).toBe(-2);
+  cleanup();
+});
+
+test("a geometry with no cell side draws the triangle, and no cell is found", async () => {
+  const model = createModel({ geometry: { ...geometry, cell: null }, cells: new Int32Array(0),
+    values: new Float32Array(0), selected: null, group: "s7" });
+  const el = document.createElement("div");
+  const cleanup = await mount(simplex, el, model);
+  expect(viewOf(el).geometry).not.toBe(null);
+  expect(viewOf(el).labels).toEqual(["A", "B", "C"]);
+  expect(viewOf(el).cellAt(100, 100)).toBe(null);
+  cleanup();
+});
+
+test("the canvas fits the width of its host and keeps its shape", async () => {
+  const el = document.createElement("div");
+  const cleanup = await mount(simplex, el, modelOf("s8", [], []));
+  const canvas = /** @type {HTMLCanvasElement} */ (el.querySelector("canvas"));
+  expect(canvas.style.width).toBe("100%");
+  expect(canvas.style.maxWidth).toBe("720px");
+  expect(canvas.style.height).toBe("auto");
   cleanup();
 });
 

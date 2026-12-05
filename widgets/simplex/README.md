@@ -28,6 +28,13 @@ use this key to find their data for the cell.
 `ArrayBuffer`, or a `DataView`, which is what an anywidget host gives for
 binary data. The byte order is little-endian.
 
+A `geometry` with a `cell` of null draws the triangle and its labels with
+no grid, for example before the grid of a survey is known. A `geometry`
+without three vertices draws nothing.
+
+The canvas fits the width of its host, up to its drawing size of 720 by
+620 pixels, and keeps its shape. A host's style sheet can change this.
+
 | Event | Direction | When |
 |---|---|---|
 | `hover` | publish | the pointer moves into a cell that has a value (its key), or out of one (null) |
@@ -48,4 +55,7 @@ const model = createModel({
 await mount(simplex, document.getElementById("chart"), model);
 ```
 
-The module also exports `simplexGeometry(vertices, origin, cell)`.
+The module also exports `simplexGeometry(vertices, origin, cell)`, and
+`viewOf(canvas)`, which gives the drawing state of a canvas that the
+module rendered: its geometry, its values by key, and its mapping from
+pixels to cells (`cellAt`, `toCss`).

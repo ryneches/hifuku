@@ -51,6 +51,11 @@ example replicate runs, name one with `run=`, a run id or label.
 - Click a niche to see the tree of its elite. During a live run, the tree
   can be read after the run ends.
 
+The view sends the page only what changes. It sets the full trace rows and
+trees on its widgets at the last checkpoint of a run and when it is
+displayed. After a run that stops early, for example at an interrupt, call
+`view.sync()` so that a new display of the widgets is complete.
+
 `view.chart`, `view.trace` and `view.tree` are the widgets themselves, so
 that you can put them in a layout of your own. The widgets of one view
 share hover and select events in the page, so a hover gets an answer while

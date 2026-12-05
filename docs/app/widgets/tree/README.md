@@ -16,21 +16,31 @@ group.
 | `requested` | write | the key of a tree that the widget needs and does not have, or null |
 | `group` | read | the name of the linked-selection group |
 
-| Event | Direction | Effect |
+| Event or message | Direction | Effect |
 |---|---|---|
-| `select` | read | show the tree of the event's key |
+| `select` event | read | show the tree of the event's key |
+| `{ kind: "tree", key, entry }` custom message | read | add one entry, without a new value of `trees` |
 
-When `trees` has no entry for the selected key, the widget sets
-`requested` to the key. The code that feeds the widget then adds the entry
-to `trees`, and the widget draws it. A `caption` shows above the tree. When
-the Newick string is empty or does not parse, the widget shows the caption,
-or else a message that gives the reason.
+When the widget has no entry for the selected key, it sets `requested` to
+the key. The code that feeds the widget then gives the entry, as a `tree`
+message or in a new value of `trees`, and the widget draws it. The code
+that feeds the widget can set `requested` back to null after it answers,
+so that the widget can ask for the same key again. A new value of `trees`
+replaces the entries that came as messages.
+
+A `caption` shows above the tree. When the Newick string is empty or does
+not parse, the widget shows the caption, or else a message that gives the
+reason.
+
+The widget sets its own width, stroke and label color, so a host without
+a style sheet shows it. A host's style sheet can change them.
 
 ## Newick
 
 Labels are plain or in single quotes, with a quote in a quoted label
-written twice. A branch length follows a colon. Only the leaves get labels
-in the drawing.
+written twice. A branch length follows a colon and must be a finite number.
+Only white space and one `;` can follow the tree. Only the leaves get
+labels in the drawing.
 
 ## On a static page
 

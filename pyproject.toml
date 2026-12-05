@@ -99,9 +99,23 @@ version-file = "src/hifuku/_version.py"
 packages = ["src/hifuku"]
 
 # The widget modules have one source, in widgets/ at the repository root.
-# The wheel holds them in the package, where hifuku.widgets reads them.
+# The wheel holds them in the package, where hifuku.widgets reads them.  Each
+# file is named, because an exclude does not apply to force-include and the
+# widget tests stay out of the wheel; tests/test_widgets_sync.py checks that
+# this list names every file of widgets/ except the tests.
 [tool.hatch.build.targets.wheel.force-include]
-"widgets" = "hifuku/widgets/static"
+"widgets/README.md" = "hifuku/widgets/static/README.md"
+"widgets/host.js" = "hifuku/widgets/static/host.js"
+"widgets/link.js" = "hifuku/widgets/static/link.js"
+"widgets/simplex/README.md" = "hifuku/widgets/static/simplex/README.md"
+"widgets/simplex/simplex.js" = "hifuku/widgets/static/simplex/simplex.js"
+"widgets/trace/README.md" = "hifuku/widgets/static/trace/README.md"
+"widgets/trace/trace.js" = "hifuku/widgets/static/trace/trace.js"
+"widgets/trace/vendor/VENDOR.md" = "hifuku/widgets/static/trace/vendor/VENDOR.md"
+"widgets/trace/vendor/uPlot.esm.js" = "hifuku/widgets/static/trace/vendor/uPlot.esm.js"
+"widgets/trace/vendor/uPlot.min.css" = "hifuku/widgets/static/trace/vendor/uPlot.min.css"
+"widgets/tree/README.md" = "hifuku/widgets/static/tree/README.md"
+"widgets/tree/tree.js" = "hifuku/widgets/static/tree/tree.js"
 
 [tool.pytest.ini_options]
 # "src" puts the package on the path; "." puts the repo root on it so tests can

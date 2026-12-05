@@ -47,6 +47,33 @@ test("an extend message adds points, and makes a row for a new key", async () =>
   cleanup();
 });
 
+test("the plot follows the width of its host, and stops when cleaned up", async () => {
+  /** @type {any[]} */
+  const observers = [];
+  const saved = globalThis.ResizeObserver;
+  globalThis.ResizeObserver = /** @type {any} */ (class {
+    /** @param {Function} callback */
+    constructor(callback) { this.callback = callback; this.stopped = false; observers.push(this); }
+    /** @param {Element} target */
+    observe(target) { this.target = target; }
+    disconnect() { this.stopped = true; }
+  });
+  try {
+    const m = model({ group: "tr4", fallback: "a" });
+    const el = document.createElement("div");
+    const cleanup = await mount(trace, el, m);
+    expect(el.dataset.width).toBe("480");
+    const box = observers[0].target;
+    Object.defineProperty(box, "clientWidth", { value: 600, configurable: true });
+    observers[0].callback();
+    expect(el.dataset.width).toBe("600");
+    cleanup();
+    expect(observers[0].stopped).toBe(true);
+  } finally {
+    globalThis.ResizeObserver = saved;
+  }
+});
+
 test("the link block is the same as widgets/link.js", () => {
   const block = (/** @type {string} */ p) => {
     const t = readFileSync(new URL(p, import.meta.url), "utf8");

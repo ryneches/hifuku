@@ -124,6 +124,30 @@ class Tree(anywidget.AnyWidget):
     requested = traitlets.Unicode(None, allow_none=True).tag(sync=True)
     group = traitlets.Unicode("").tag(sync=True)
 
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+        self._trees = {}
+
     def add(self, key, newick, caption="") -> None:
-        """Give the page the tree of ``key``, with a caption."""
-        self.trees = {**self.trees, str(key): {"newick": newick, "caption": caption}}
+        """Send the page the tree of ``key``, with a caption, and keep it.
+
+        Only this tree goes to the page.  ``trees`` does not change until
+        :meth:`sync`, so the other trees are not sent again.
+        """
+        entry = {"newick": newick, "caption": caption}
+        self._trees[str(key)] = entry
+        self.send({"kind": "tree", "key": str(key), "entry": entry})
+
+    def entry(self, key):
+        """Return the tree entry of ``key`` that this widget keeps, or None."""
+        return self._trees.get(str(key))
+
+    def sync(self) -> None:
+        """Set ``trees`` from the trees that this widget keeps, so that a new
+        display of the widget has all of them."""
+        self.trees = dict(self._trees)
+
+    def clear(self) -> None:
+        """Remove every tree, here and on the page."""
+        self._trees = {}
+        self.trees = {}

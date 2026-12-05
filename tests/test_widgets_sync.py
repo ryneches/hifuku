@@ -40,6 +40,15 @@ def test_a_copy_leaves_out_tests_and_removes_stale_files(tmp_path):
     assert not (dst / "old").exists()
 
 
+def test_the_wheel_holds_each_widget_file_and_no_test():
+    import tomllib
+    config = tomllib.loads((ROOT / "pyproject.toml").read_text())
+    included = config["tool"]["hatch"]["build"]["targets"]["wheel"]["force-include"]
+    want = {f"widgets/{rel.as_posix()}": f"hifuku/widgets/static/{rel.as_posix()}"
+            for rel in _sync().expected_files(ROOT / "widgets")}
+    assert included == want, "list the files of widgets/ in [tool.hatch.build.targets.wheel.force-include]"
+
+
 def test_each_notebook_module_has_no_imports():
     from hifuku.widgets._modules import module_source
     for name in ("simplex", "trace", "tree"):

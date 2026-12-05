@@ -80,7 +80,12 @@ function parseNewick(text) {
     at++;
     const start = at;
     while (at < text.length && !"(),;".includes(text[at])) at++;
-    return Number(text.slice(start, at));
+    const field = text.slice(start, at).trim();
+    const value = Number(field);
+    if (field === "" || !Number.isFinite(value)) {
+      throw new Error(`a branch length is not a number: '${field}' at ${start}`);
+    }
+    return value;
   };
   /** @returns {TreeNode} */
   const node = () => {
@@ -96,7 +101,10 @@ function parseNewick(text) {
     const name = label();
     return { name, length: length(), children };
   };
-  return node();
+  const root = node();
+  const rest = text.slice(at).trim();
+  if (rest !== "" && rest !== ";") throw new Error(`a Newick string has text after the end of the tree, at ${at}`);
+  return root;
 }
 
 /**
@@ -211,10 +219,16 @@ function render({ model, el }) {
   el.replaceChildren(note, svg);
   /** @type {string|null} */
   let shown = null;
+  /**
+   * The trees that came as tree messages.  A new value of the field trees
+   * replaces them.
+   * @type {Map<string, string|{newick: string, caption?: string}>}
+   */
+  let sent = new Map();
 
   const show = () => {
     if (shown === null) return;
-    const entry = asEntry(model.get("trees")?.[shown]);
+    const entry = asEntry(sent.get(shown) ?? model.get("trees")?.[shown]);
     if (!entry) {
       note.textContent = "Reading the tree...";
       svg.replaceChildren();
@@ -234,8 +248,18 @@ function render({ model, el }) {
         `The tree could not be read: ${error instanceof Error ? error.message : String(error)}`;
     }
   };
-  const onTrees = () => show();
+  const onTrees = () => {
+    sent = new Map();
+    show();
+  };
+  /** @param {any} msg */
+  const onMessage = (msg) => {
+    if (msg?.kind !== "tree") return;
+    sent.set(msg.key, msg.entry);
+    if (msg.key === shown) show();
+  };
   model.on("change:trees", onTrees);
+  model.on("msg:custom", onMessage);
   const off = channel(model.get("group")).subscribe((event) => {
     if (event.kind !== "select" || event.key === null) return;
     shown = event.key;
@@ -244,6 +268,7 @@ function render({ model, el }) {
   return () => {
     off();
     model.off("change:trees", onTrees);
+    model.off("msg:custom", onMessage);
   };
 }
 
