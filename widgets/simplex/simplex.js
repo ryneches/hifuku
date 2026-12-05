@@ -1,0 +1,296 @@
+// Values on a triangular grid in barycentric coordinates (a ternary heat
+// map), as an anywidget front-end module.  A point of the plane is
+// X = P3 + l1 (P1 - P3) + l2 (P2 - P3), with barycentric coordinates
+// (l1, l2), and cell (i, j) covers l1 in [origin + i cell, origin + (i + 1)
+// cell) and l2 likewise.  The key of cell (i, j) is the string "i,j".  The
+// model contract is in README.md.
+
+// link begin
+/** @typedef {{kind: "hover"|"select", key: string|null}} LinkEvent */
+/**
+ * The channel of a group.
+ * @param {string} group
+ */
+function channel(group) {
+  const global = /** @type {any} */ (globalThis);
+  global.__linkedSelectionChannels ??= new Map();
+  /** @type {Map<string, Set<(event: LinkEvent) => void>>} */
+  const registry = global.__linkedSelectionChannels;
+  if (!registry.has(group)) registry.set(group, new Set());
+  const subscribers = /** @type {Set<(event: LinkEvent) => void>} */ (registry.get(group));
+  return {
+    /** Send an event to every subscriber of the group. @param {LinkEvent} event */
+    publish(event) {
+      for (const fn of [...subscribers]) fn(event);
+    },
+    /**
+     * Receive the group's events until the returned function is called.
+     * @param {(event: LinkEvent) => void} fn
+     */
+    subscribe(fn) {
+      subscribers.add(fn);
+      return () => { subscribers.delete(fn); };
+    },
+  };
+}
+// link end
+
+/** @param {number[]} values */
+function minOf(values) {
+  let m = Infinity;
+  for (const v of values) if (v < m) m = v;
+  return m;
+}
+
+/** @param {number[]} values */
+function maxOf(values) {
+  let m = -Infinity;
+  for (const v of values) if (v > m) m = v;
+  return m;
+}
+
+/**
+ * The geometry of a triangle and its cell grid.
+ * @param {number[][]} vertices  P1, P2, P3 in the plane
+ * @param {number} origin
+ * @param {number} cell
+ */
+function simplexGeometry(vertices, origin, cell) {
+  const [p1, p2, p3] = vertices;
+  const a = [p1[0] - p3[0], p1[1] - p3[1]];
+  const b = [p2[0] - p3[0], p2[1] - p3[1]];
+  const det = a[0] * b[1] - a[1] * b[0];
+  /** @param {number} l1 @param {number} l2 */
+  const point = (l1, l2) => [p3[0] + l1 * a[0] + l2 * b[0], p3[1] + l1 * a[1] + l2 * b[1]];
+  return {
+    vertices,
+    point,
+    /** The four corners of cell (i, j). @param {number} i @param {number} j */
+    corners(i, j) {
+      const l1 = origin + i * cell, l2 = origin + j * cell;
+      return [point(l1, l2), point(l1 + cell, l2), point(l1 + cell, l2 + cell), point(l1, l2 + cell)];
+    },
+    /** @param {number} i @param {number} j */
+    center(i, j) {
+      return point(origin + (i + 0.5) * cell, origin + (j + 0.5) * cell);
+    },
+    /** The cell of a point of the plane. @param {number} x @param {number} y */
+    cellOfPoint(x, y) {
+      const dx = x - p3[0], dy = y - p3[1];
+      const l1 = (dx * b[1] - dy * b[0]) / det;
+      const l2 = (a[0] * dy - a[1] * dx) / det;
+      return [Math.floor((l1 - origin) / cell), Math.floor((l2 - origin) / cell)];
+    },
+  };
+}
+
+/** Stops of a sequential color scale, low to high (viridis). */
+const STOPS = [[68, 1, 84], [59, 82, 139], [33, 145, 140], [94, 201, 98], [253, 231, 37]];
+
+/** @param {number} t  in [0, 1] */
+function color(t) {
+  const x = Math.min(1, Math.max(0, t)) * (STOPS.length - 1);
+  const k = Math.min(STOPS.length - 2, Math.floor(x));
+  const f = x - k;
+  const c = STOPS[k].map((v, n) => Math.round(v + f * (STOPS[k + 1][n] - v)));
+  return `rgb(${c[0]},${c[1]},${c[2]})`;
+}
+
+/**
+ * The numbers of a binary field, from any form a host gives it in.
+ * @template {Int32ArrayConstructor|Float32ArrayConstructor} T
+ * @param {any} value
+ * @param {T} Type
+ * @returns {InstanceType<T>}
+ */
+function numbers(value, Type) {
+  if (value instanceof Type) return /** @type {any} */ (value);
+  if (value instanceof DataView) {
+    const buffer = /** @type {ArrayBuffer} */ (value.buffer);
+    return /** @type {any} */ (new Type(buffer, value.byteOffset, value.byteLength / Type.BYTES_PER_ELEMENT));
+  }
+  if (value instanceof ArrayBuffer) return /** @type {any} */ (new Type(value));
+  return /** @type {any} */ (Type.from(value ?? []));
+}
+
+/** The drawing of a triangle and its cells on a canvas. */
+class View {
+  /** @param {HTMLCanvasElement} canvas */
+  constructor(canvas) {
+    this.canvas = canvas;
+    /** @type {ReturnType<typeof simplexGeometry>|null} */
+    this.geometry = null;
+    /** @type {string[]} */
+    this.labels = [];
+    /** @type {Map<string, number>} */
+    this.values = new Map();
+    /** @type {string|null} */
+    this.hover = null;
+  }
+
+  /** @param {{vertices: number[][], origin: number, cell: number, labels?: string[]}|null} g */
+  setGeometry(g) {
+    this.geometry = g ? simplexGeometry(g.vertices, g.origin, g.cell) : null;
+    this.labels = g?.labels ?? [];
+  }
+
+  /** @param {Int32Array} cells @param {Float32Array} values */
+  setValues(cells, values) {
+    this.values = new Map();
+    const n = Math.min(values.length, Math.floor(cells.length / 2));
+    for (let k = 0; k < n; k++) {
+      if (!Number.isNaN(values[k])) this.values.set(`${cells[2 * k]},${cells[2 * k + 1]}`, values[k]);
+    }
+  }
+
+  /** CSS pixels to canvas pixels. */
+  scale() {
+    return this.canvas.clientWidth ? this.canvas.width / this.canvas.clientWidth : 1;
+  }
+
+  /** The transform from the plane to the canvas, fitted to the triangle and the cells. */
+  frame() {
+    const g = /** @type {ReturnType<typeof simplexGeometry>} */ (this.geometry);
+    const pts = [...g.vertices];
+    for (const key of this.values.keys()) {
+      const [i, j] = key.split(",").map(Number);
+      pts.push(...g.corners(i, j));
+    }
+    const xs = pts.map((p) => p[0]), ys = pts.map((p) => p[1]);
+    const x0 = minOf(xs), x1 = maxOf(xs), y0 = minOf(ys), y1 = maxOf(ys);
+    const { width, height } = this.canvas;
+    const pad = 40;
+    const s = Math.min((width - 2 * pad) / (x1 - x0 || 1), (height - 2 * pad) / (y1 - y0 || 1));
+    const ox = (width - s * (x1 - x0)) / 2, oy = (height - s * (y1 - y0)) / 2;
+    return {
+      /** @param {number[]} p */
+      to: (p) => [ox + s * (p[0] - x0), height - (oy + s * (p[1] - y0))],
+      /** @param {number} cx @param {number} cy */
+      from: (cx, cy) => [(cx - ox) / s + x0, (height - cy - oy) / s + y0],
+    };
+  }
+
+  draw() {
+    const ctx = /** @type {CanvasRenderingContext2D} */ (this.canvas.getContext("2d"));
+    ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
+    const g = this.geometry;
+    if (!g) return;
+    const { to } = this.frame();
+    const vs = [...this.values.values()];
+    const low = minOf(vs), span = maxOf(vs) - low || 1;
+    /** @param {number[][]} corners */
+    const path = (corners) => {
+      ctx.beginPath();
+      corners.forEach(([x, y], k) => (k ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
+      ctx.closePath();
+    };
+    for (const [key, v] of this.values) {
+      const [i, j] = key.split(",").map(Number);
+      path(g.corners(i, j).map(to));
+      ctx.fillStyle = color((v - low) / span);
+      ctx.fill();
+    }
+    if (this.hover !== null && this.values.has(this.hover)) {
+      const [i, j] = this.hover.split(",").map(Number);
+      path(g.corners(i, j).map(to));
+      ctx.lineWidth = 2;
+      ctx.strokeStyle = "#e4572e";
+      ctx.stroke();
+    }
+    const corners = g.vertices.map(to);
+    path(corners);
+    ctx.lineWidth = 1;
+    ctx.strokeStyle = "#888";
+    ctx.stroke();
+    ctx.fillStyle = getComputedStyle(this.canvas).color || "#333";
+    ctx.font = "12px sans-serif";
+    ctx.textAlign = "center";
+    this.labels.forEach((name, k) => {
+      if (corners[k]) ctx.fillText(name, corners[k][0], corners[k][1] - 8);
+    });
+  }
+
+  /**
+   * The cell under a position in CSS pixels from the canvas's content box.
+   * @param {number} cssX
+   * @param {number} cssY
+   * @returns {[number, number]|null}
+   */
+  cellAt(cssX, cssY) {
+    if (!this.geometry) return null;
+    const s = this.scale();
+    const [x, y] = this.frame().from(cssX * s, cssY * s);
+    return /** @type {[number, number]} */ (this.geometry.cellOfPoint(x, y));
+  }
+
+  /**
+   * A point of the plane in CSS pixels from the canvas's content box.
+   * @param {number[]} point
+   */
+  toCss(point) {
+    const s = this.scale();
+    const [x, y] = this.frame().to(point);
+    return [x / s, y / s];
+  }
+}
+
+/** @param {{model: any, el: HTMLElement}} args */
+function render({ model, el }) {
+  const canvas = document.createElement("canvas");
+  canvas.width = 720;
+  canvas.height = 620;
+  canvas.className = "simplex";
+  el.replaceChildren(canvas);
+  const view = new View(canvas);
+  /** @type {any} */ (canvas).__simplex = view;
+  const link = channel(model.get("group"));
+  const read = () => {
+    view.setGeometry(model.get("geometry"));
+    view.setValues(numbers(model.get("cells"), Int32Array), numbers(model.get("values"), Float32Array));
+    view.draw();
+  };
+  /** @param {MouseEvent} event */
+  const keyAt = (event) => {
+    const r = canvas.getBoundingClientRect();
+    const cell = view.cellAt(event.clientX - r.left - canvas.clientLeft, event.clientY - r.top - canvas.clientTop);
+    if (!cell) return null;
+    const key = `${cell[0]},${cell[1]}`;
+    return view.values.has(key) ? key : null;
+  };
+  /** @type {string|null} */
+  let last = null;
+  /** @param {MouseEvent} event */
+  const onMove = (event) => {
+    const key = keyAt(event);
+    if (key === last) return;
+    last = key;
+    link.publish({ kind: "hover", key });
+  };
+  /** @param {MouseEvent} event */
+  const onClick = (event) => {
+    const key = keyAt(event);
+    if (key === null) return;
+    model.set("selected", key);
+    model.save_changes();
+    link.publish({ kind: "select", key });
+  };
+  const off = link.subscribe((event) => {
+    if (event.kind !== "hover") return;
+    view.hover = event.key;
+    view.draw();
+  });
+  read();
+  const fields = ["geometry", "cells", "values"];
+  for (const f of fields) model.on(`change:${f}`, read);
+  canvas.addEventListener("mousemove", onMove);
+  canvas.addEventListener("click", onClick);
+  return () => {
+    off();
+    for (const f of fields) model.off(`change:${f}`, read);
+    canvas.removeEventListener("mousemove", onMove);
+    canvas.removeEventListener("click", onClick);
+  };
+}
+
+export default { render };
+export { simplexGeometry };

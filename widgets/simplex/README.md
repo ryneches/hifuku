@@ -1,0 +1,51 @@
+# simplex
+
+Values on a triangular grid in barycentric coordinates: a ternary heat
+map. A point of the plane is
+
+    X = P3 + l1 (P1 - P3) + l2 (P2 - P3)
+
+with barycentric coordinates `(l1, l2)`. Cell `(i, j)` covers `l1` in
+`[origin + i cell, origin + (i + 1) cell)`, and `l2` in the same way. The
+grid has no edge, so a cell can be outside the triangle. A sequential
+color scale (viridis) maps each value to a color between the lowest and
+the highest value shown.
+
+The key of cell `(i, j)` is the string `"i,j"`. Other widgets in the group
+use this key to find their data for the cell.
+
+## Model contract
+
+| Field | Direction | Content |
+|---|---|---|
+| `geometry` | read | `{ vertices, origin, cell, labels }`: the vertices P1, P2 and P3 as `[x, y]`, the grid, and a label for each vertex |
+| `cells` | read | the cells that have a value, as int32 pairs `i0, j0, i1, j1, ...` |
+| `values` | read | the value of each cell, as float32, in the order of `cells`; a NaN value is not drawn |
+| `selected` | write | the key of the cell last clicked, or null |
+| `group` | read | the name of the linked-selection group |
+
+`cells` and `values` can be an `Int32Array` and a `Float32Array`, an
+`ArrayBuffer`, or a `DataView`, which is what an anywidget host gives for
+binary data. The byte order is little-endian.
+
+| Event | Direction | When |
+|---|---|---|
+| `hover` | publish | the pointer moves into a cell that has a value (its key), or out of one (null) |
+| `select` | publish | a click on a cell that has a value |
+| `hover` | read | outline the cell of the event's key |
+
+## On a static page
+
+```js
+import { createModel, mount } from "../host.js";
+import simplex from "./simplex.js";
+
+const model = createModel({
+  geometry: { vertices: [[0, 0], [1, 0], [0.5, 0.87]], origin: 0, cell: 0.1, labels: ["A", "B", "C"] },
+  cells: Int32Array.from([1, 2, 3, 3]), values: Float32Array.from([0.4, 0.9]),
+  selected: null, group: "main",
+});
+await mount(simplex, document.getElementById("chart"), model);
+```
+
+The module also exports `simplexGeometry(vertices, origin, cell)`.
