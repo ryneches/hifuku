@@ -157,6 +157,12 @@ try {
   const pin = page.locator(".hifuku-app .side .pin").first();
   check(await page.locator(".hifuku-app svg.tree line").count() > 0 && /Niche \(/.test((await pin.textContent()) ?? ""),
     "clicking a niche selects it, and the headings name it");
+  const selectedHeights = await page.evaluate(() => {
+    const h = (/** @type {string} */ s) => /** @type {Element} */ (document.querySelector(s)).getBoundingClientRect().height;
+    return [h(".hifuku-app .panels > .card"), h(".hifuku-app .side")];
+  });
+  check(Math.abs(selectedHeights[0] - heights[0]) < 2 && Math.abs(selectedHeights[1] - heights[1]) < 2,
+    "a selected niche's tree does not make the cards taller");
   await page.keyboard.press("Escape");
   check((await pin.textContent()) === "", "Escape clears the selection");
   // Select again, then clear by a click in the chart's card outside the chart.
@@ -320,6 +326,12 @@ try {
   check(opened && await sheet.isVisible() && Boolean(await sheet.locator(".trace-panel").getAttribute("data-shown"))
     && await sheet.locator("svg.tree line").count() > 0,
     "on a phone, a tap opens the bottom sheet with a trace and a tree");
+  const stacked = await phone.evaluate(() => {
+    const r = (/** @type {string} */ s) => /** @type {Element} */ (document.querySelector(s)).getBoundingClientRect();
+    return { header: r(".md-header").bottom, chart: r(".hifuku-app canvas.simplex"), sheet: r(".hifuku-app .side").top };
+  });
+  check(stacked.chart.top >= stacked.header - 1 && stacked.chart.bottom <= stacked.sheet + 1,
+    "on a phone the whole chart shows between the header and the open sheet");
   // A finger that scrolls the sheet back up does not close it; a swipe down
   // from the top of the sheet does.
   const swipe = (/** @type {number} */ scrollTop) => phone.evaluate((top) => {
