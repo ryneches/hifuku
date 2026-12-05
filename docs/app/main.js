@@ -186,6 +186,21 @@ async function main() {
     span.after(pin);
     return pin;
   });
+  const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
+  /**
+   * Open the sheet below the chart: the sheet takes the height that the chart
+   * leaves when it sits just below the page header, and the page scrolls the
+   * chart there if the sheet would cover part of it.
+   */
+  const openSheet = () => {
+    const margin = parseFloat(getComputedStyle(chartBox).scrollMarginTop) || 0;
+    side.style.setProperty("--chart-room", `${Math.ceil(chartBox.getBoundingClientRect().height + margin)}px`);
+    side.classList.add("open");
+    const chartAt = chartBox.getBoundingClientRect();
+    if (chartAt.top < margin || chartAt.bottom > window.innerHeight - side.offsetHeight) {
+      chartBox.scrollIntoView({ block: "start", behavior: reduceMotion.matches ? "auto" : "smooth" });
+    }
+  };
   /** @type {string|null} */
   let selectedKey = null;
   const clearSelection = () => { if (selectedKey !== null) link.publish({ kind: "select", key: null }); };
@@ -194,7 +209,7 @@ async function main() {
     selectedKey = event.key;
     for (const pin of pins) pin.textContent = event.key === null ? "" : `Niche (${event.key.replace(",", ", ")})`;
     if (event.key === null) side.classList.remove("open");
-    else if (narrow.matches) side.classList.add("open");
+    else if (narrow.matches) openSheet();
   });
   close.addEventListener("click", clearSelection);
   let touchY = 0;
