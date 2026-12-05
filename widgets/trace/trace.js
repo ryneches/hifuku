@@ -101,7 +101,7 @@ function render({ model, el }) {
     plot = new uPlot({
       width, height,
       scales: { x: { time: false } },
-      axes: compact ? [{ size: 30 }, { size: 50 }] : [{ label: labels.x }, { label: labels.y, size: 70 }],
+      axes: compact ? [{ size: 30 }, { size: 64 }] : [{ label: labels.x }, { label: labels.y, size: 70 }],
       series: [{}, { stroke: "#3a6ea5", width: 1.5 }],
       legend: { show: false },
     }, [row.x, row.y], box);

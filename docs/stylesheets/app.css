@@ -1,27 +1,62 @@
-/* The application page (docs/app.md).  Every rule is scoped to it. */
+/* The application page (docs/app.md).  Every rule is scoped to it.  Colors,
+   shadows and buttons come from Material for MkDocs, so the page follows the
+   site's palette. */
+.hifuku-app .status { font-size: 0.75rem; color: var(--md-default-fg-color--light); }
+.hifuku-app .status.error { color: var(--md-typeset-del-color, #b3261e); }
+
+/* The controls. */
 .hifuku-app .controls { display: flex; flex-wrap: wrap; gap: 0.6rem; align-items: center; }
-.hifuku-app select, .hifuku-app button { font: inherit; padding: 0.2rem 0.5rem; }
-.hifuku-app .status.error { color: #b3261e; }
-.hifuku-app .readout { min-height: 2.6em; }
-
-/* The chart on the left, the trace and the tree on the right; one column on
-   a narrow screen. */
-.hifuku-app .panels {
-  display: grid; gap: 1rem;
-  grid-template-columns: minmax(0, 3fr) minmax(260px, 2fr);
-  grid-template-areas: "chart trace" "chart tree";
-  align-items: start;
+.hifuku-app .controls label { font-size: 0.75rem; }
+.hifuku-app select { font: inherit; padding: 0.2rem 0.4rem; border-radius: 0.2rem;
+  border: 1px solid var(--md-default-fg-color--lighter); background: var(--md-default-bg-color);
+  color: var(--md-default-fg-color); }
+.hifuku-app .controls .md-button { margin: 0; cursor: pointer; }
+/* Material's md-button sets display, which would show a hidden button. */
+.hifuku-app [hidden] { display: none !important; }
+.hifuku-app .controls .md-button[disabled] { opacity: 0.45; cursor: default; pointer-events: none; }
+/* The primary button glints while a run goes on. */
+.hifuku-app .md-button--primary.running {
+  background-image: linear-gradient(110deg, transparent 35%, rgb(255 255 255 / 0.35) 50%, transparent 65%);
+  background-size: 250% 100%; animation: hifuku-sheen 1.8s linear infinite;
 }
-.hifuku-app .chart { grid-area: chart; }
-.hifuku-app .trace-panel { grid-area: trace; min-height: 200px; }
-.hifuku-app .tree-panel { grid-area: tree; }
-@media (max-width: 760px) {
-  .hifuku-app .panels { grid-template-columns: minmax(0, 1fr); grid-template-areas: "chart" "trace" "tree"; }
+@keyframes hifuku-sheen { from { background-position: 125% 0; } to { background-position: -125% 0; } }
+.hifuku-app .readout { min-height: 2.6em; font-size: 0.75rem; color: var(--md-default-fg-color--light); }
+
+/* Cards, as Material draws its admonitions. */
+.hifuku-app .card {
+  background: var(--md-default-bg-color); border-radius: 0.4rem;
+  box-shadow: var(--md-shadow-z1); padding: 0.6rem 0.8rem; min-width: 0;
+}
+.hifuku-app .card-head {
+  display: flex; justify-content: space-between; align-items: center;
+  font-size: 0.65rem; font-weight: 700; color: var(--md-default-fg-color--light);
+  text-transform: uppercase; letter-spacing: 0.04em; margin-bottom: 0.4rem;
+}
+.hifuku-app .toggle { font-weight: 400; text-transform: none; letter-spacing: 0; cursor: pointer; }
+
+/* The progress of the run, along the top of the chart. */
+.hifuku-app .progress { height: 3px; background: var(--md-default-fg-color--lightest);
+  border-radius: 2px; overflow: hidden; margin-bottom: 0.4rem; }
+.hifuku-app .progress .bar { height: 100%; width: 0; background: var(--md-primary-fg-color);
+  transition: width 0.4s ease; }
+
+/* One column on a narrow screen; on a wide one, the chart on the left and
+   the trace above the tree on the right.  60em is Material's breakpoint for
+   its sidebars. */
+.hifuku-app .panels { display: grid; gap: 1rem; grid-template-columns: minmax(0, 1fr); margin-top: 0.4rem; }
+.hifuku-app .side { display: grid; gap: 1rem; align-content: start; min-width: 0; }
+@media screen and (min-width: 60em) {
+  .hifuku-app .panels { grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); align-items: start; }
 }
 
-/* The widgets. */
-.hifuku-app canvas.simplex { width: 100%; height: auto; border: 1px solid #ccc; }
+/* The widgets in their cards. */
+.hifuku-app canvas.simplex { display: block; margin: 0 auto; }
 .hifuku-app svg.tree { width: 100%; aspect-ratio: 1; }
 .hifuku-app svg.tree .edge { stroke: currentColor; }
-.hifuku-app svg.tree text { fill: currentColor; font-family: sans-serif; }
-.hifuku-app .note { font-size: 0.9em; opacity: 0.8; }
+.hifuku-app svg.tree text { fill: currentColor; font-family: var(--md-text-font-family, sans-serif); }
+.hifuku-app .note { font-size: 0.7rem; color: var(--md-default-fg-color--light); margin: 0.3rem 0; }
+
+@media (prefers-reduced-motion: reduce) {
+  .hifuku-app .md-button--primary.running { animation: none; }
+  .hifuku-app .progress .bar { transition: none; }
+}

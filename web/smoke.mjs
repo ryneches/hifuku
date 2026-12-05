@@ -76,9 +76,11 @@ try {
   if (!/Running on/.test(statusText ?? "")) throw new Error("no device; nothing more to check");
 
   const readout = page.locator(".hifuku-app .readout");
+  const primary = page.locator(".hifuku-app .md-button--primary");
   await readout.filter({ hasText: "Chart of" }).waitFor({ timeout: 60000 });
   await page.selectOption(".hifuku-app select >> nth=1", "geneB");
-  await page.getByRole("button", { name: "Illuminate" }).click();
+  check((await primary.textContent()) === "Illuminate", "the primary button reads Illuminate before a run");
+  await primary.click();
   await readout.filter({ hasText: /elites in|failed/ }).waitFor({ timeout: 300000 });
   const done = (await readout.textContent()) ?? "";
   console.log(`     readout: ${done}`);
@@ -102,6 +104,10 @@ try {
   check(traced, "hovering over a filled niche shows its trace");
   await page.waitForTimeout(500);
   check(await page.locator(".hifuku-app svg.tree line").count() > 0, "clicking a niche draws its tree");
+  const labelCount = () => page.locator(".hifuku-app svg.tree text").count();
+  const hidden = await labelCount();
+  await page.getByRole("checkbox", { name: "Labels" }).check();
+  check(hidden === 0 && await labelCount() > 0, "the leaf labels are off at first, and the Labels toggle shows them");
 
   const [download] = await Promise.all([page.waitForEvent("download"), page.getByRole("button", { name: "Download JSON" }).click()]);
   const text = await readFile(await download.path(), "utf8");
@@ -109,17 +115,55 @@ try {
   check(survey.gene === "geneB" && survey.elites.length > 0 && survey.elites.every(
     (/** @type {any} */ e) => typeof e.newick === "string"), "the survey downloads as JSON with its trees");
 
+  // The same gene again, paused at checkpoint 3 and resumed.
+  check((await primary.textContent()) === "Restart", "after a run the primary button reads Restart");
+  check(await page.locator(".hifuku-app .controls .md-button:not(.md-button--primary)", { hasText: "Restart" })
+    .isHidden(), "after a run only one Restart button shows");
+  await primary.click();
+  await readout.filter({ hasText: /Checkpoint 3 / }).waitFor({ timeout: 120000 });
+  await primary.click();
+  await page.getByRole("button", { name: "Resume" }).waitFor({ timeout: 120000 });
+  const [pausedFile] = await Promise.all([page.waitForEvent("download"),
+    page.getByRole("button", { name: "Download JSON" }).click()]);
+  const pausedSurvey = JSON.parse(await readFile(await pausedFile.path(), "utf8"));
+  check(pausedSurvey.stop_reason === "paused" && /Paused/.test((await readout.textContent()) ?? ""),
+    "Stop pauses the run, and the survey so far downloads");
+  await page.getByRole("button", { name: "Resume" }).click();
+  await readout.filter({ hasText: /elites in|failed/ }).waitFor({ timeout: 300000 });
+  const resumed = (await readout.textContent()) ?? "";
+  console.log(`     readout: ${resumed}`);
+  check(/ 40 niches/.test(resumed) && /-1565\.89/.test(resumed),
+    "a paused and resumed run ends with the survey of a run with no pause");
+
   await page.selectOption(".hifuku-app select >> nth=1", "geneA");
   check(await page.getByRole("button", { name: "Download JSON" }).isDisabled(), "a new gene disables the last run's download");
   check(await page.locator(".hifuku-app .trace .uplot").count() === 0, "a new gene clears the trace");
 
   await page.selectOption(".hifuku-app select >> nth=0", "ncldv_markers");
   await readout.filter({ hasText: "Chart of" }).waitFor({ timeout: 60000 });
-  await page.getByRole("button", { name: "Illuminate" }).click();
+  await primary.click();
   await readout.filter({ hasText: /Checkpoint 3 / }).waitFor({ timeout: 120000 });
-  await page.getByRole("button", { name: "Stop" }).click();
-  await readout.filter({ hasText: /Stopped\.|failed/ }).waitFor({ timeout: 120000 });
-  check(/Stopped\./.test((await readout.textContent()) ?? ""), "Stop stops an NCLDV run at a checkpoint");
+  await primary.click();
+  await page.getByRole("button", { name: "Resume" }).waitFor({ timeout: 120000 });
+  check(/Paused/.test((await readout.textContent()) ?? ""), "Stop pauses an NCLDV run at a checkpoint");
+  const genes = await page.locator(".hifuku-app select >> nth=1").locator("option").evaluateAll(
+    (options) => options.map((o) => /** @type {HTMLOptionElement} */ (o).value));
+  await page.selectOption(".hifuku-app select >> nth=1", genes[1]);
+  await page.waitForTimeout(1000);
+  check((await primary.textContent()) === "Illuminate" && await primary.isEnabled(),
+    "a new gene while paused discards the paused run");
+
+  // Reduced motion: the running button does not move.
+  const still = await browser.newPage({ reducedMotion: "reduce", viewport: { width: 1280, height: 1100 } });
+  still.on("pageerror", (e) => errors.push(e.message));
+  await still.goto(`${base}/app/${software ? "?software" : ""}`);
+  await still.locator(".hifuku-app .readout").filter({ hasText: "Chart of" }).waitFor({ timeout: 120000 });
+  await still.locator(".hifuku-app .md-button--primary").click();
+  await still.locator(".hifuku-app .md-button--primary.running").waitFor({ timeout: 60000 });
+  const animation = await still.locator(".hifuku-app .md-button--primary").evaluate(
+    (b) => getComputedStyle(b).animationName);
+  check(animation === "none", "reduced motion stops the animations");
+  await still.close();
 
   check(errors.length === 0, `no page errors${errors.length ? ": " + errors.join(" | ") : ""}`);
 } catch (error) {

@@ -1,3 +1,9 @@
+---
+hide:
+  - navigation
+  - toc
+---
+
 # Hifuku in your browser
 
 This page runs a Hifuku survey on your computer's GPU, through WebGPU.
