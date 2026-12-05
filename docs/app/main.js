@@ -165,6 +165,9 @@ async function main() {
             session.recordCheckpoint(cp.iters, byKey);
             traceModel.receive({ kind: "extend",
               points: [...byKey].map(([key, v]) => [key, cp.iters, v]) });
+            // A tree read during the run is the elite of an earlier
+            // checkpoint, so the tree widget asks again for the one it shows.
+            treeModel.set("trees", {});
           }
           readout.textContent = `Checkpoint ${cp.index} of ${task.n_checkpoints}: ` +
             `${cp.iters.toLocaleString()} variations, ${cp.nFilled} niches, ` +
@@ -217,6 +220,8 @@ async function main() {
         `${error instanceof Error ? error.message : String(error)}` };
     }
     treeModel.set("trees", { ...treeModel.get("trees"), [key]: entry });
+    // A cleared request lets the widget ask for the same key again.
+    treeModel.set("requested", null);
   });
   const load = () => loadExample().catch((error) => {
     readout.textContent = `The example could not be loaded: ${error instanceof Error ? error.message : String(error)}`;

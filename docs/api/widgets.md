@@ -11,27 +11,39 @@ pip install 'hifuku[notebook]'
 
 ## A live run
 
-Give the view as the monitor of a run. The chart fills while the cell runs.
+Show the view in one cell. In the next cell, give it as the monitor of a
+run. The chart fills while the second cell runs.
 
 ```python
 from hifuku.widgets import SurveyView
 
 view = SurveyView(run, gene="geneB", chart=0)      # run is a SurveyRun
-view.display()
+view
+```
+
+```python
 run.execute(task, monitor=view)
 ```
+
+The view shows only the tasks of its gene and chart, so one monitor can
+watch a loop over all the tasks of a run. A new task of the gene starts
+the view again.
 
 ## A stored survey
 
 ```python
 view = SurveyView(survey, gene="geneB", chart=0)   # survey is a Survey
-view.display()
+view
 ```
+
+When the survey holds more than one chain of records for the gene, for
+example replicate runs, name one with `run=`, a run id or label.
 
 ## What the views show
 
 - Hover over a niche to see the trace of its best log-likelihood. A live
-  run has a point for each checkpoint. A stored survey has a point for each
+  run adds a point when the niche is new or its log-likelihood changes, and
+  a point at the last checkpoint. A stored survey has a point for each
   segment of the chain of records of the gene. A survey that ran in one
   segment has one point for each niche.
 - With no niche under the pointer, the trace of a stored survey shows the

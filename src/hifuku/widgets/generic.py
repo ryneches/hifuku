@@ -69,6 +69,16 @@ class Trace(anywidget.AnyWidget):
         super().__init__(**kwargs)
         self._rows = {}
 
+    def add(self, points) -> list:
+        """Add each ``(key, x, y)`` point to the row of its key, and return
+        the points as lists.  Nothing goes to the page until :meth:`sync`."""
+        points = [[str(k), x, y] for k, x, y in points]
+        for key, x, y in points:
+            row = self._rows.setdefault(key, {"x": [], "y": []})
+            row["x"].append(x)
+            row["y"].append(y)
+        return points
+
     def extend(self, points) -> None:
         """Add each ``(key, x, y)`` point to the row of its key, and send
         the points to the page.
@@ -76,12 +86,17 @@ class Trace(anywidget.AnyWidget):
         The page adds the points to the rows that it shows.  ``series`` does
         not change until :meth:`sync`, so the rows are not all sent again.
         """
-        points = [[str(k), x, y] for k, x, y in points]
-        for key, x, y in points:
-            row = self._rows.setdefault(key, {"x": [], "y": []})
-            row["x"].append(x)
-            row["y"].append(y)
-        self.send({"kind": "extend", "points": points})
+        self.send({"kind": "extend", "points": self.add(points)})
+
+    def last_x(self, key):
+        """Return the last x of the row of ``key``, or None."""
+        row = self._rows.get(str(key))
+        return row["x"][-1] if row and row["x"] else None
+
+    def clear(self) -> None:
+        """Remove every row, here and on the page."""
+        self._rows = {}
+        self.series = {}
 
     def set_row(self, key, x, y, title="") -> None:
         """Replace the row of ``key``.  :meth:`sync` sends it."""
