@@ -52,22 +52,27 @@ fn below_gate(f: f32) -> bool {
 
 // @section claim
 // Give each cell that the batch reaches for the first time one pool slot.
-// The cell goes from EMPTY_CELL to NO_ROOM by compare-and-exchange, and only
-// the invocation that makes the exchange draws a slot, so one cell costs one
-// slot however many candidates reach it.  A candidate the gate rejected holds
-// EMPTY_FITNESS and claims nothing; a NaN is not rejected, as in the CUDA
-// pool.
+// Each invocation that finds the cell at EMPTY_CELL writes NO_ROOM by
+// exchange, and only the one that reads EMPTY_CELL back draws a slot, so one
+// cell costs one slot however many candidates reach it.  An invocation that
+// reads back a slot, which the winner stored after its exchange, writes the
+// slot back; within this dispatch only claim reads the cell, so the cell ends
+// at the winner's slot, or at NO_ROOM when the pool is full.  A candidate the
+// gate rejected holds EMPTY_FITNESS and claims nothing; a NaN is not
+// rejected, as in the CUDA pool.
+//
+// The exchange takes the place of atomicCompareExchangeWeak, for which the
+// WGSL compiler of Safari (WebKit) emits Metal source that some Metal
+// compilers refuse.
 fn claim(i: u32) {
     if (i >= params[0]) { return; }
     if (at_or_below_gate(cand_fit(i))) { return; }
     let n = bitcast<i32>(cand[C_NICHE + i]);
     if (n == bitcast<i32>(params[1])) { return; }
     if (atomicLoad(&slot_map[u32(n)]) != EMPTY_CELL) { return; }
-    loop {
-        let swap = atomicCompareExchangeWeak(&slot_map[u32(n)], EMPTY_CELL, NO_ROOM);
-        if (swap.exchanged) { break; }
-        if (swap.old_value != EMPTY_CELL) { return; }
-    }
+    let old = atomicExchange(&slot_map[u32(n)], NO_ROOM);
+    if (old >= 0) { atomicStore(&slot_map[u32(n)], old); }
+    if (old != EMPTY_CELL) { return; }
     let r = atomicAdd(&stats[S_SLOTS], 1u);
     if (r < CAP) {
         pool[P_NICHE + r] = bitcast<u32>(n);
