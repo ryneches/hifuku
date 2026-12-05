@@ -367,6 +367,20 @@ def test_the_gpu_search_is_announced_and_its_result_named(bench, tmp_path, capsy
         assert engine in err[after:].splitlines()[0]
 
 
+def test_a_run_stops_when_the_package_is_not_from_the_checkout(bench, tmp_path,
+                                                                monkeypatch, capsys):
+    # Each record names the commit of the checkout.  A package imported from
+    # another place (an installed copy) runs code that the commit does not hold.
+    monkeypatch.setattr(bench, "_CHECKOUT", tmp_path)
+    out = tmp_path / "run.jsonl"
+    with pytest.raises(SystemExit):
+        bench.main(["run", "--level", "calibration", "--workload", "submission",
+                    "--size", "smoke", "--repeats", "3", "--out", str(out)])
+    err = capsys.readouterr().err
+    assert str(tmp_path / "src") in err
+    assert not out.exists()
+
+
 def test_runs_concatenate_into_one_table(bench, tmp_path):
     paths = []
     for k in range(2):
