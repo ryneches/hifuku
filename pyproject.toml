@@ -98,6 +98,11 @@ version-file = "src/hifuku/_version.py"
 [tool.hatch.build.targets.wheel]
 packages = ["src/hifuku"]
 
+# The widget modules have one source, in widgets/ at the repository root.
+# The wheel holds them in the package, where hifuku.widgets reads them.
+[tool.hatch.build.targets.wheel.force-include]
+"widgets" = "hifuku/widgets/static"
+
 [tool.pytest.ini_options]
 # "src" puts the package on the path; "." puts the repo root on it so tests can
 # import shared helpers from the tests package (for example

@@ -28,7 +28,7 @@
     "setup.js"
   ],
   "exclude": [
-    "../docs/app/vendor/**",
+    "../docs/app/widgets/**",
     "../widgets/**/vendor/**"
   ]
 }
