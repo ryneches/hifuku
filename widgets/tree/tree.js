@@ -1,17 +1,63 @@
-// An unrooted tree, drawn by the equal-angle algorithm.
-// Felsenstein (2004), Inferring Phylogenies, chapter 34: each subtree gets an
-// arc of the circle in proportion to its leaf count, and each edge points at
-// the middle of its subtree's arc, drawn at its branch length.
+// An unrooted tree drawn from Newick by the equal-angle algorithm, as an
+// anywidget front-end module.  Felsenstein (2004), Inferring Phylogenies,
+// chapter 34: each subtree gets an arc of the circle in proportion to its
+// leaf count, and each edge points at the middle of its subtree's arc, drawn
+// at its branch length.  The tree shown follows the select events of the
+// widget's group.  The model contract is in README.md.
+
+// link begin
+/** @typedef {{kind: "hover"|"select", key: string|null}} LinkEvent */
+/**
+ * The channel of a group.
+ * @param {string} group
+ */
+function channel(group) {
+  const global = /** @type {any} */ (globalThis);
+  global.__linkedSelectionChannels ??= new Map();
+  /** @type {Map<string, Set<(event: LinkEvent) => void>>} */
+  const registry = global.__linkedSelectionChannels;
+  if (!registry.has(group)) registry.set(group, new Set());
+  const subscribers = /** @type {Set<(event: LinkEvent) => void>} */ (registry.get(group));
+  return {
+    /** Send an event to every subscriber of the group. @param {LinkEvent} event */
+    publish(event) {
+      for (const fn of [...subscribers]) fn(event);
+    },
+    /**
+     * Receive the group's events until the returned function is called.
+     * @param {(event: LinkEvent) => void} fn
+     */
+    subscribe(fn) {
+      subscribers.add(fn);
+      return () => { subscribers.delete(fn); };
+    },
+  };
+}
+// link end
+
+/** @param {number[]} values */
+function minOf(values) {
+  let m = Infinity;
+  for (const v of values) if (v < m) m = v;
+  return m;
+}
+
+/** @param {number[]} values */
+function maxOf(values) {
+  let m = -Infinity;
+  for (const v of values) if (v > m) m = v;
+  return m;
+}
 
 /** @typedef {{name: string, length: number, children: TreeNode[]}} TreeNode */
 
 /**
- * Read a Newick string as Hifuku writes it: labels plain or single-quoted
- * (a quote doubled inside), and each length after a colon.
+ * Read a Newick string: labels plain or single-quoted (a quote doubled
+ * inside), and each length after a colon.
  * @param {string} text
  * @returns {TreeNode}
  */
-export function parseNewick(text) {
+function parseNewick(text) {
   let at = 0;
   const peek = () => text[at];
   const label = () => {
@@ -21,6 +67,7 @@ export function parseNewick(text) {
       for (;;) {
         if (text[at] === "'" && text[at + 1] === "'") { out += "'"; at += 2; }
         else if (text[at] === "'") { at++; return out; }
+        else if (at >= text.length) throw new Error("a quoted Newick label has no closing quote");
         else out += text[at++];
       }
     }
@@ -58,7 +105,7 @@ export function parseNewick(text) {
  * @param {string} newick
  * @returns {{nodes: {x: number, y: number, name: string, length: number, angle: number}[], edges: [number, number][]}}
  */
-export function equalAngleLayout(newick) {
+function equalAngleLayout(newick) {
   const root = parseNewick(newick);
   /** @type {Map<TreeNode, number>} */
   const leafCount = new Map();
@@ -101,8 +148,6 @@ export function equalAngleLayout(newick) {
   return { nodes, edges };
 }
 
-import { maxOf, minOf } from "../numeric.js";
-
 const SVG = "http://www.w3.org/2000/svg";
 
 /**
@@ -110,7 +155,7 @@ const SVG = "http://www.w3.org/2000/svg";
  * @param {SVGSVGElement} svg
  * @param {string} newick
  */
-export function drawTree(svg, newick) {
+function draw(svg, newick) {
   const { nodes, edges } = equalAngleLayout(newick);
   const xs = nodes.map((n) => n.x), ys = nodes.map((n) => n.y);
   const pad = 0.18 * Math.max(maxOf(xs) - minOf(xs), maxOf(ys) - minOf(ys), 1e-9);
@@ -126,6 +171,7 @@ export function drawTree(svg, newick) {
     line.setAttribute("x2", String(nodes[c].x));
     line.setAttribute("y2", String(nodes[c].y));
     line.setAttribute("stroke-width", String(stroke));
+    line.setAttribute("stroke", "currentColor");
     line.setAttribute("class", "edge");
     svg.append(line);
   }
@@ -138,7 +184,68 @@ export function drawTree(svg, newick) {
     text.setAttribute("y", String(n.y + size * 0.35));
     text.setAttribute("font-size", String(size));
     text.setAttribute("text-anchor", right ? "start" : "end");
+    text.setAttribute("fill", "currentColor");
+    text.setAttribute("font-family", "sans-serif");
     text.textContent = n.name;
     svg.append(text);
   }
 }
+
+/**
+ * A trees entry as a Newick string and a caption.
+ * @param {string|{newick: string, caption?: string}|undefined} entry
+ */
+const asEntry = (entry) => (typeof entry === "string" ? { newick: entry, caption: "" } : entry);
+
+/** @param {{model: any, el: HTMLElement}} args */
+function render({ model, el }) {
+  const svg = /** @type {SVGSVGElement} */ (/** @type {unknown} */ (document.createElementNS(SVG, "svg")));
+  svg.setAttribute("class", "tree");
+  // The widget sets its own size and colors, so a host without a style sheet
+  // shows it; a host's style sheet can still change them.
+  svg.style.width = "100%";
+  svg.style.aspectRatio = "1";
+  const note = document.createElement("p");
+  note.className = "note";
+  note.textContent = "Select an item to see its tree.";
+  el.replaceChildren(note, svg);
+  /** @type {string|null} */
+  let shown = null;
+
+  const show = () => {
+    if (shown === null) return;
+    const entry = asEntry(model.get("trees")?.[shown]);
+    if (!entry) {
+      note.textContent = "Reading the tree...";
+      svg.replaceChildren();
+      if (model.get("requested") !== shown) {
+        model.set("requested", shown);
+        model.save_changes();
+      }
+      return;
+    }
+    try {
+      if (!entry.newick) throw new Error("the entry has no Newick string");
+      draw(svg, entry.newick);
+      note.textContent = entry.caption ?? "";
+    } catch (error) {
+      svg.replaceChildren();
+      note.textContent = entry.caption ||
+        `The tree could not be read: ${error instanceof Error ? error.message : String(error)}`;
+    }
+  };
+  const onTrees = () => show();
+  model.on("change:trees", onTrees);
+  const off = channel(model.get("group")).subscribe((event) => {
+    if (event.kind !== "select" || event.key === null) return;
+    shown = event.key;
+    show();
+  });
+  return () => {
+    off();
+    model.off("change:trees", onTrees);
+  };
+}
+
+export default { render };
+export { parseNewick, equalAngleLayout };

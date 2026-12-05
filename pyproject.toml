@@ -66,6 +66,11 @@ analysis = [
 wgsl = [
     "wgpu>=0.33",
 ]
+# The notebook widgets (hifuku.widgets): the chart, trace and tree views of a
+# survey, live or stored, in Jupyter and marimo.
+notebook = [
+    "anywidget>=0.9",
+]
 # mpmath gives the tests of the WGSL kernels an exact reference for the
 # float-float results.
 dev = [
@@ -92,6 +97,11 @@ version-file = "src/hifuku/_version.py"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/hifuku"]
+
+# The widget modules have one source, in widgets/ at the repository root.
+# The wheel holds them in the package, where hifuku.widgets reads them.
+[tool.hatch.build.targets.wheel.force-include]
+"widgets" = "hifuku/widgets/static"
 
 [tool.pytest.ini_options]
 # "src" puts the package on the path; "." puts the repo root on it so tests can

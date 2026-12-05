@@ -633,3 +633,19 @@ class TestARecordHoldsItsQdRows:
         survey.runs[0].surveys[0] = dataclasses.replace(rec, qd=None)
         with pytest.raises(ValueError, match="lacks qd"):
             survey.save(tmp_path / "again.h5")
+
+
+def test_a_run_gives_the_record_of_an_executed_task_and_none_before(
+        synthetic_spec, framework):
+    from hifuku.batch import Batch, WorkSpec
+    from hifuku.survey_io import SurveyRun
+
+    batch = Batch(framework=synthetic_spec, label="one",
+                  work=[WorkSpec(chart=0, genes=["gA"])],
+                  params=dict(cell=0.05, seed=0, force_full_run=True,
+                              logl_margin=50.0, n_iters=1000))
+    run = SurveyRun.prepare(batch, framework, device="cpu")
+    task = run.tasks[0]
+    assert run.record(task.chart, task.gene) is None
+    record = run.execute(task, monitor=False)
+    assert run.record(task.chart, task.gene) is record

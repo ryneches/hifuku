@@ -15,14 +15,20 @@
       "@webgpu/types",
       "node"
     ],
-    "skipLibCheck": true
+    "skipLibCheck": true,
+    "baseUrl": ".",
+    "paths": {
+      "vitest": ["./node_modules/vitest"]
+    }
   },
   "include": [
     "../docs/app/**/*.js",
+    "../widgets/**/*.js",
     "test/**/*.js",
     "setup.js"
   ],
   "exclude": [
-    "../docs/app/vendor/**"
+    "../docs/app/widgets/**",
+    "../widgets/**/vendor/**"
   ]
 }

@@ -1,0 +1,220 @@
+"""SurveyView on a live run and on a stored survey, without a browser."""
+import importlib
+import sys
+from types import SimpleNamespace
+
+import numpy as np
+import pytest
+
+pytest.importorskip("anywidget")
+
+from hifuku.digest import AB_INITIO  # noqa: E402
+from hifuku.widgets import SurveyView  # noqa: E402
+
+
+def _framework():
+    tri = SimpleNamespace(P1=np.array([0.0, 0.0]), P2=np.array([1.0, 0.0]), P3=np.array([0.5, 0.8]))
+    return SimpleNamespace(charts=[SimpleNamespace(triangle=tri, anchors=("a", "b", "c"))])
+
+
+def _archive(cells, cell=0.1, origin=0.0):
+    elites = {k: SimpleNamespace(logL=v) for k, v in cells.items()}
+    return SimpleNamespace(elites=elites, cell=cell, origin=origin,
+                           newick_at=lambda key: f"(x{key[0]}:1,y:1,z:{key[1]});")
+
+
+def test_a_live_view_shows_each_checkpoint_and_adds_trace_points():
+    run = SimpleNamespace(framework=_framework(), record=lambda chart, gene: None)
+    view = SurveyView(run, gene="g", chart=0)
+    sent = []
+    view.trace.send = lambda content, buffers=None: sent.append(content)
+    view(iters=100, elite_ij=np.array([[1, 2]]), elite_logL=np.array([-5.0]),
+         grid=(0.0, 0.1), final=False)
+    view(iters=200, elite_ij=np.array([[1, 2], [0, 0]]), elite_logL=np.array([-4.0, -9.0]),
+         grid=(0.0, 0.1), final=True)
+    assert np.frombuffer(view.chart.values, dtype="<f4").tolist() == [-4.0, -9.0]
+    assert view.chart.geometry["cell"] == 0.1
+    assert view.chart.geometry["labels"] == ["a", "b", "c"]
+    points = [p for m in sent for p in m["points"]]
+    assert ["1,2", 100, -5.0] in points and ["0,0", 200, -9.0] in points
+    assert view.trace.series["1,2"]["y"] == [-5.0, -4.0]     # synced on the final checkpoint
+
+
+def test_a_tree_request_on_a_finished_live_run_is_answered_from_its_archive():
+    record = SimpleNamespace(archive=_archive({(1, 2): -4.0}))
+    run = SimpleNamespace(framework=_framework(),
+                          record=lambda chart, gene: record if (chart, gene) == (0, "g") else None)
+    view = SurveyView(run, gene="g", chart=0)
+    view.tree.requested = "1,2"
+    assert view.tree.trees["1,2"]["newick"] == "(x1:1,y:1,z:2);"
+    assert "-4.00" in view.tree.trees["1,2"]["caption"]
+
+
+def test_a_tree_request_before_the_run_ends_says_so():
+    run = SimpleNamespace(framework=_framework(), record=lambda chart, gene: None)
+    view = SurveyView(run, gene="g", chart=0)
+    view.tree.requested = "1,2"
+    assert view.tree.trees["1,2"]["newick"] == ""
+    assert "after the run" in view.tree.trees["1,2"]["caption"]
+
+
+def test_a_stored_chain_gives_one_point_per_segment_and_the_history_rows():
+    history_1 = np.array([[100, 1, -9.0, 0.1, 0.1], [200, 1, -8.0, 0.1, 0.1]])
+    history_2 = np.vstack([history_1, [[300, 2, -4.0, 0.1, 0.1]]])
+    first = SimpleNamespace(gene="g", chart=0, parent=AB_INITIO, history=history_1,
+                            archive=_archive({(1, 2): -8.0}))
+    second = SimpleNamespace(gene="g", chart=0, parent="run-1", history=history_2,
+                             archive=_archive({(1, 2): -6.0, (0, 0): -4.0}))
+    runs = [SimpleNamespace(run_id="run-1"), SimpleNamespace(run_id="run-2")]
+    survey = SimpleNamespace(framework=_framework(),
+                             records=lambda: [(runs[0], first), (runs[1], second)])
+    view = SurveyView(survey, gene="g", chart=0)
+    assert view.trace.series["1,2"] == {"x": [200, 300], "y": [-8.0, -6.0]}
+    assert view.trace.series["0,0"] == {"x": [300], "y": [-4.0]}
+    best = view.trace.series["best log-likelihood"]
+    assert best["x"] == [100, 200, 300] and best["y"] == [-9.0, -8.0, -4.0]
+    assert view.trace.fallback == "best log-likelihood"
+    assert sorted(np.frombuffer(view.chart.values, dtype="<f4").tolist()) == [-6.0, -4.0]
+    view.tree.requested = "0,0"
+    assert view.tree.trees["0,0"]["newick"] == "(x0:1,y:1,z:0);"
+
+
+def test_a_survey_with_no_record_of_the_gene_raises():
+    survey = SimpleNamespace(framework=_framework(), records=lambda: [])
+    with pytest.raises(KeyError, match="no survey of 'g' on chart 0"):
+        SurveyView(survey, gene="g", chart=0)
+
+
+def test_two_views_get_different_groups():
+    run = SimpleNamespace(framework=_framework(), record=lambda chart, gene: None)
+    a, b = SurveyView(run, gene="g"), SurveyView(run, gene="g")
+    assert a.chart.group != b.chart.group
+    assert a.chart.group == a.trace.group == a.tree.group
+
+
+def _live(record=None):
+    run = SimpleNamespace(framework=_framework(), record=lambda chart, gene: record)
+    view = SurveyView(run, gene="g", chart=0)
+    sent = []
+    view.trace.send = lambda content, buffers=None: sent.append(content)
+    return view, sent
+
+
+def _checkpoint(view, task, iters, cells, final=False, cell=0.1):
+    ij = np.array(list(cells), dtype=np.int64).reshape(-1, 2)
+    view(task=task, iters=iters, elite_ij=ij, elite_logL=np.array(list(cells.values()), dtype=float),
+         grid=(0.0, cell), final=final)
+
+
+def test_group_names_are_unique_across_kernels():
+    view, _ = _live()
+    suffix = view.chart.group.rsplit("-", 1)[-1]
+    assert len(suffix) == 32 and int(suffix, 16) >= 0
+
+
+def test_the_live_view_ignores_other_genes_and_charts():
+    view, _ = _live()
+    mine = SimpleNamespace(chart=0, gene="g")
+    _checkpoint(view, mine, 100, {(1, 2): -5.0})
+    _checkpoint(view, SimpleNamespace(chart=0, gene="other"), 100, {(3, 3): -1.0, (4, 4): -2.0})
+    _checkpoint(view, SimpleNamespace(chart=1, gene="g"), 100, {(3, 3): -1.0})
+    assert np.frombuffer(view.chart.values, dtype="<f4").tolist() == [-5.0]
+
+
+def test_a_new_task_of_the_gene_starts_the_view_again():
+    view, _ = _live()
+    first, second = SimpleNamespace(chart=0, gene="g"), SimpleNamespace(chart=0, gene="g")
+    _checkpoint(view, first, 100, {(1, 2): -5.0}, final=True, cell=0.1)
+    view.tree.add("1,2", "(a:1,b:1,c:1);")
+    _checkpoint(view, second, 50, {(0, 0): -7.0}, final=True, cell=0.2)
+    assert view.chart.geometry["cell"] == 0.2
+    assert set(view.trace.series) == {"0,0"}
+    assert view.tree.trees == {}
+
+
+def test_only_new_or_changed_values_are_sent_and_the_final_checkpoint_closes_each_row():
+    view, sent = _live()
+    task = SimpleNamespace(chart=0, gene="g")
+    _checkpoint(view, task, 100, {(1, 2): -5.0, (0, 0): -9.0})
+    _checkpoint(view, task, 200, {(1, 2): -5.0, (0, 0): -8.0})
+    _checkpoint(view, task, 300, {(1, 2): -5.0, (0, 0): -8.0}, final=True)
+    points = [p for m in sent for p in m["points"]]
+    assert ["1,2", 200, -5.0] not in points
+    assert ["0,0", 200, -8.0] in points
+    assert view.trace.series["1,2"] == {"x": [100, 300], "y": [-5.0, -5.0]}
+    assert view.trace.series["0,0"] == {"x": [100, 200, 300], "y": [-9.0, -8.0, -8.0]}
+
+
+def test_a_stored_survey_sends_no_messages(monkeypatch):
+    from hifuku.widgets.generic import Trace
+    history = np.array([[100, 1, -9.0, 0.1, 0.1]])
+    rec = SimpleNamespace(gene="g", chart=0, parent=AB_INITIO, history=history,
+                          archive=_archive({(1, 2): -9.0}))
+    survey = SimpleNamespace(framework=_framework(),
+                             records=lambda: [(SimpleNamespace(run_id="r", label="r"), rec)])
+    sent = []
+    monkeypatch.setattr(Trace, "send", lambda self, content, buffers=None: sent.append(content))
+    view = SurveyView(survey, gene="g")
+    assert view.trace.series["1,2"] == {"x": [100], "y": [-9.0]}
+    assert sent == []
+
+
+def test_a_replicate_is_chosen_by_run_and_the_error_names_the_runs():
+    history = np.array([[100, 1, -9.0, 0.1, 0.1]])
+    a = SimpleNamespace(gene="g", chart=0, parent=AB_INITIO, history=history, archive=_archive({(1, 1): -3.0}))
+    b = SimpleNamespace(gene="g", chart=0, parent=AB_INITIO, history=history, archive=_archive({(2, 2): -4.0}))
+    runs = [SimpleNamespace(run_id="id-a", label="rep-a"), SimpleNamespace(run_id="id-b", label="rep-b")]
+    survey = SimpleNamespace(framework=_framework(), records=lambda: [(runs[0], a), (runs[1], b)])
+    with pytest.raises(ValueError, match="rep-a.*rep-b"):
+        SurveyView(survey, gene="g")
+    view = SurveyView(survey, gene="g", run="rep-b")
+    assert np.frombuffer(view.chart.values, dtype="<f4").tolist() == [-4.0]
+    assert SurveyView(survey, gene="g", run="id-a").trace.series["1,1"]["y"] == [-3.0]
+
+
+def test_after_an_answer_the_request_is_cleared_so_the_key_can_be_asked_again():
+    record = SimpleNamespace(archive=_archive({(1, 2): -4.0}))
+    view, _ = _live(record)
+    view.tree.requested = "1,2"
+    assert view.tree.requested is None
+    view.tree.trees = {}
+    view.tree.requested = "1,2"
+    assert "1,2" in view.tree.trees
+
+
+def test_the_view_displays_itself_as_the_last_expression_of_a_cell():
+    view, _ = _live()
+    assert hasattr(view, "_display_") and hasattr(view, "_ipython_display_")
+    assert type(view._display_()).__name__ in ("HBox", "Html")
+
+
+def test_a_real_run_feeds_the_view_live_and_as_a_stored_survey(synthetic_spec, framework):
+    from hifuku.batch import Batch, WorkSpec
+    from hifuku.survey_io import Survey, SurveyRun
+
+    batch = Batch(framework=synthetic_spec, label="one",
+                  work=[WorkSpec(chart=0, genes=["gA"])],
+                  params=dict(cell=0.05, seed=0, force_full_run=True,
+                              logl_margin=50.0, n_iters=1000))
+    run = SurveyRun.prepare(batch, framework, device="cpu")
+    task = run.tasks[0]
+    live = SurveyView(run, gene="gA", chart=0)
+    live.trace.send = lambda content, buffers=None: None
+    record = run.execute(task, monitor=live)
+    n = len(record.archive.elites)
+    assert len(np.frombuffer(live.chart.values, dtype="<f4")) == n
+    key = next(iter(live.trace.series))
+    live.tree.requested = key
+    assert live.tree.trees[key]["newick"].endswith(";")
+
+    stored = SurveyView(Survey(framework=framework, runs=[run.finish()]), gene="gA", chart=0)
+    assert len(np.frombuffer(stored.chart.values, dtype="<f4")) == n
+    assert len(stored.trace.series["best log-likelihood"]["x"]) == len(record.history)
+
+
+def test_without_the_extra_the_import_names_it(monkeypatch):
+    monkeypatch.setitem(sys.modules, "anywidget", None)
+    for name in [n for n in sys.modules if n.startswith("hifuku.widgets")]:
+        monkeypatch.delitem(sys.modules, name)
+    with pytest.raises(ImportError, match=r"hifuku\[notebook\]"):
+        importlib.import_module("hifuku.widgets")

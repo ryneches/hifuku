@@ -432,6 +432,26 @@ def test_logl_map_triggers_exactly_one_map_read_per_checkpoint():
     assert all(m.shape == (4, 4) for m in seen)
 
 
+def test_the_elites_are_free_and_cost_no_extra_read():
+    backend = FakeBackend([(50, 5.0)] * 20)
+    seen = []
+
+    def watch(iters, elite_ij, elite_logL, grid):
+        seen.append((elite_ij, elite_logL, grid))
+
+    run_survey(backend, ctx=None, params=_params(), monitor=watch)
+    assert len(seen) == 10
+    assert "map" not in backend.calls and "trees" not in backend.calls
+
+    plain = FakeBackend([(50, 5.0)] * 20)
+    run_survey(plain, ctx=None, params=_params(), monitor=lambda iters: None)
+    assert plain.calls.count("elites") == backend.calls.count("elites")
+    ij, logl, grid = seen[-1]
+    assert ij.shape == (len(logl), 2) and ij.dtype.kind == "i"
+    assert logl.dtype == np.float64
+    assert grid == (_STATED_GRID["origin"], _STATED_GRID["cell"])
+
+
 def test_trees_triggers_exactly_one_state_read_per_checkpoint():
     backend = FakeBackend([(50, 5.0)] * 20)
 

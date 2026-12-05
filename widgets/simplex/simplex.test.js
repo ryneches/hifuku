@@ -1,0 +1,114 @@
+// @vitest-environment happy-dom
+import { expect, test } from "vitest";
+import { readFileSync } from "node:fs";
+import { createModel, mount } from "../host.js";
+import { channel } from "../link.js";
+import simplex, { simplexGeometry } from "./simplex.js";
+
+const geometry = { vertices: [[0, 0], [1, 0], [0.5, 0.8]], origin: 0, cell: 0.25, labels: ["A", "B", "C"] };
+
+test("a cell maps to the plane and back", () => {
+  const g = simplexGeometry([[0, 0], [1, 0], [0.5, 0.8]], 0.0, 0.1);
+  for (const [i, j] of [[0, 0], [3, 2], [-1, 4], [5, -2]]) {
+    const [x, y] = g.center(i, j);
+    expect(g.cellOfPoint(x, y)).toEqual([i, j]);
+  }
+});
+
+/** @param {string} group @param {number[]} cells @param {number[]} values */
+const modelOf = (group, cells, values) => createModel({
+  geometry, cells: Int32Array.from(cells), values: Float32Array.from(values), selected: null, group,
+});
+
+/** The view a widget keeps on its canvas, for the tests. @param {HTMLElement} el */
+const viewOf = (el) => /** @type {any} */ (el.querySelector("canvas")).__simplex;
+
+/**
+ * Dispatch a mouse event at the center of cell (i, j).
+ * @param {HTMLElement} el @param {string} type @param {number} i @param {number} j
+ */
+function pointAt(el, type, i, j) {
+  const canvas = /** @type {HTMLCanvasElement} */ (el.querySelector("canvas"));
+  const view = viewOf(el);
+  const [x, y] = view.toCss(view.geometry.center(i, j));
+  canvas.dispatchEvent(new MouseEvent(type, { clientX: x, clientY: y }));
+}
+
+test("hovering over a cell with a value publishes its key", async () => {
+  const model = modelOf("s1", [1, 1], [-10]);
+  const el = document.createElement("div");
+  const cleanup = await mount(simplex, el, model);
+  /** @type {any[]} */
+  const seen = [];
+  const off = channel("s1").subscribe((e) => seen.push(e));
+  pointAt(el, "mousemove", 1, 1);
+  expect(seen).toContainEqual({ kind: "hover", key: "1,1" });
+  off();
+  cleanup();
+});
+
+test("a click publishes select and writes selected", async () => {
+  const model = modelOf("s2", [1, 1], [-10]);
+  const el = document.createElement("div");
+  const cleanup = await mount(simplex, el, model);
+  /** @type {any[]} */
+  const seen = [];
+  const off = channel("s2").subscribe((e) => seen.push(e));
+  pointAt(el, "click", 1, 1);
+  expect(seen).toContainEqual({ kind: "select", key: "1,1" });
+  expect(model.get("selected")).toBe("1,1");
+  off();
+  cleanup();
+});
+
+test("new values replace the cells drawn", async () => {
+  const model = modelOf("s3", [1, 1], [-10]);
+  const el = document.createElement("div");
+  const cleanup = await mount(simplex, el, model);
+  model.set("cells", Int32Array.from([0, 0, 2, 1]));
+  model.set("values", Float32Array.from([-5, -7]));
+  expect([...viewOf(el).values.keys()].sort()).toEqual(["0,0", "2,1"]);
+  cleanup();
+});
+
+test("with no cells, the triangle is drawn and nothing throws", async () => {
+  const model = modelOf("s4", [], []);
+  const el = document.createElement("div");
+  const cleanup = await mount(simplex, el, model);
+  expect(viewOf(el).values.size).toBe(0);
+  pointAt(el, "mousemove", 0, 0);
+  cleanup();
+});
+
+test("an empty geometry draws nothing, and a geometry set later is drawn", async () => {
+  const model = createModel({ geometry: {}, cells: new Int32Array(0), values: new Float32Array(0),
+    selected: null, group: "s6" });
+  const el = document.createElement("div");
+  const cleanup = await mount(simplex, el, model);
+  expect(viewOf(el).geometry).toBe(null);
+  model.set("geometry", geometry);
+  model.set("cells", Int32Array.from([1, 1]));
+  model.set("values", Float32Array.from([-2]));
+  expect(viewOf(el).geometry).not.toBe(null);
+  expect(viewOf(el).values.get("1,1")).toBe(-2);
+  cleanup();
+});
+
+test("binary fields arrive as a DataView in a notebook, and read the same", async () => {
+  const cells = Int32Array.from([1, 2]);
+  const values = Float32Array.from([-3]);
+  const model = createModel({ geometry, cells: new DataView(cells.buffer),
+    values: new DataView(values.buffer), selected: null, group: "s5" });
+  const el = document.createElement("div");
+  const cleanup = await mount(simplex, el, model);
+  expect(viewOf(el).values.get("1,2")).toBe(-3);
+  cleanup();
+});
+
+test("the link block is the same as widgets/link.js", () => {
+  const block = (/** @type {string} */ p) => {
+    const t = readFileSync(new URL(p, import.meta.url), "utf8");
+    return t.slice(t.indexOf("// link begin"), t.indexOf("// link end"));
+  };
+  expect(block("./simplex.js")).toBe(block("../link.js"));
+});

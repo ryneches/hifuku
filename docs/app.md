@@ -8,6 +8,6 @@ log-likelihood in it rose; click a niche to see its tree.
 The page needs a browser with WebGPU: recent Chrome, Edge or Safari. The
 survey runs on your machine; nothing is sent anywhere.
 
-<link rel="stylesheet" href="../app/vendor/uPlot.min.css">
+<link rel="stylesheet" href="../app/widgets/trace/vendor/uPlot.min.css">
 <div class="hifuku-app" id="app"></div>
 <script type="module" src="../app/main.js"></script>

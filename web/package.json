@@ -11,6 +11,7 @@
   "devDependencies": {
     "@types/node": "^24.0.0",
     "@webgpu/types": "^0.1.60",
+    "happy-dom": "^18.0.1",
     "playwright-core": "^1.60.0",
     "typescript": "^5.9.0",
     "uplot": "^1.6.32",
