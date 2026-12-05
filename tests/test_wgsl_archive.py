@@ -285,6 +285,34 @@ def test_a_full_pool_drops_each_refused_cell_once():
     assert len(_device_by_niche(arch)) == 4
 
 
+def test_many_candidates_on_few_cells_claim_one_slot_each():
+    """Thousands of candidates of one batch reach three new cells at once, so
+    the claims of each cell race; each cell still costs one slot, and a cell
+    the full pool refuses is counted once."""
+    n = 4096
+    niches = (np.arange(n) % 3).astype(np.int32)
+    fits = (-100.0 + 0.001 * np.arange(n)).astype(np.float32)
+    states = np.ones((n, SDIM), np.float32)
+    for capacity, slots, dropped in ((8, 3, 0), (2, 2, 1)):
+        arch = _archive(capacity, n)
+        arch.place_candidates(niches, fits, states, np.zeros(n), sink=SINK)
+        assert (arch.occupied_slots(), arch.saturated()) == (slots, dropped)
+        claimed = [int(x) for x in arch.read("niche", 0, slots)]
+        assert len(set(claimed)) == slots and set(claimed) <= {0, 1, 2}
+
+
+def test_no_kernel_uses_compare_exchange():
+    """Safari's WGSL compiler (WebKit) emits Metal source for
+    atomicCompareExchangeWeak that some Metal compilers refuse, so the
+    kernels claim a cell with atomicExchange."""
+    from pathlib import Path
+    import hifuku.wgsl
+    def code(path):
+        return "\n".join(line.split("//")[0] for line in path.read_text().splitlines())
+    sources = Path(hifuku.wgsl.__file__).parent.glob("*.wgsl")
+    assert [p.name for p in sources if "atomicCompareExchange" in code(p)] == []
+
+
 def _threshold(best, top_band):
     from hifuku.wgsl.archive import parent_threshold
     return parent_threshold(best, top_band)
