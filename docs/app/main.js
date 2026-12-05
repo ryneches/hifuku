@@ -179,7 +179,7 @@ async function main() {
         },
       });
       const reason = { halted: "The halt rule stopped the survey.", budget: "The survey used its whole budget.",
-        stopped: "Stopped.",
+        stopped: "Stopped.", paused: "Paused.",
         "device-lost": `The GPU was lost (${result.lostMessage}). Reload the page to start again.`,
         "no-keys": "The seed tree did not land on the chart." }[result.stopReason];
       readout.textContent += ` ${reason} ${result.elites.length} elites in ${result.wallSeconds.toFixed(1)} s.`;
