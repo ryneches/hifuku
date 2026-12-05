@@ -6,6 +6,7 @@
 
 | Machine | GPU engines | Size | CPU | Cores | Memory | OS | Python | Commit | Run |
 |---|---|---|---|---|---|---|---|---|---|
+| Intel Iris Xe Graphics (TGL GT2) | WGSL on Vulkan | medium | 11th Gen Intel Core i7-1165G7 @ 2.80GHz | 8 | 61 GiB | Linux 7.3.5 (x86_64) | 3.12.11 | `d4fb18e` | [`bench-provner-20261205T161559Z.jsonl`](runs/bench-provner-20261205T161559Z.jsonl) |
 | NVIDIA GB10 | CUDA; WGSL on Vulkan | medium | Cortex-X925 + Cortex-A725 | 20 | 122 GiB | Linux 7.0.0 (aarch64) | 3.13.12 | `8c33c58` | [`bench-stumpy-20261205T153701Z.jsonl`](runs/bench-stumpy-20261205T153701Z.jsonl) |
 
 ## Device calibration
@@ -14,6 +15,7 @@ Copy bandwidth and float32 fma throughput are measured with as many dispatches i
 
 | Machine | Size | Engine | Copy bandwidth (GB/s) | fma throughput (GFLOP/s) | One submission (ms) |
 |---|---|---|---|---|---|
+| Intel Iris Xe Graphics (TGL GT2) | medium | WGSL | 36.2 | 429 | 0.339 |
 | NVIDIA GB10 | medium | CUDA | 232 | 16,108 | 0.0154 |
 | NVIDIA GB10 | medium | WGSL | 224 | 26,925 | 1.24 |
 
@@ -23,9 +25,13 @@ A survey has a setup (the engine's preparation and the log-likelihood of each wa
 
 | Machine | Size | Dataset | Engine | Illumination per variation (ms) | Gain (illumination) | Setup (s) | Whole survey per variation (ms) | Gain (whole survey) |
 |---|---|---|---|---|---|---|---|---|
+| Intel Iris Xe Graphics (TGL GT2) | medium | random | CPU | 21.5 | 1 | 5.18 | 22.8 | 1 |
+| Intel Iris Xe Graphics (TGL GT2) | medium | random | WGSL | 0.616 | 34.9 | 5.74 | 0.969 | 23.5 |
 | NVIDIA GB10 | medium | random | CPU | 12.3 | 1 | 2.97 | 13 | 1 |
 | NVIDIA GB10 | medium | random | CUDA | 0.068 | 180 | 4.97 | 0.375 | 34.6 |
 | NVIDIA GB10 | medium | random | WGSL | 0.118 | 104 | 3.17 | 0.311 | 41.7 |
+| Intel Iris Xe Graphics (TGL GT2) | medium | synthetic_2d | CPU | 0.398 | 1 | 0.000758 | 0.398 | 1 |
+| Intel Iris Xe Graphics (TGL GT2) | medium | synthetic_2d | WGSL | 0.0158 | 25.2 | 0.0152 | 0.0179 | 22.3 |
 | NVIDIA GB10 | medium | synthetic_2d | CPU | 0.179 | 1 | 0.000366 | 0.179 | 1 |
 | NVIDIA GB10 | medium | synthetic_2d | CUDA | 0.000948 | 189 | 0.0551 | 0.00461 | 38.8 |
 | NVIDIA GB10 | medium | synthetic_2d | WGSL | 0.00539 | 33.2 | 0.00675 | 0.0062 | 28.9 |
