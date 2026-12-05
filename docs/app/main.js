@@ -7,9 +7,10 @@ import { loadFramework, surveyJson } from "./format.js";
 import { Session } from "./session.js";
 import { chooseArithmetic, GpuUnavailable, openDevice } from "./gpu/device.js";
 import { Kernels } from "./gpu/kernels.js";
-import { ChartView } from "./view/chart.js";
-import { Trace } from "./view/trace.js";
-import { drawTree } from "./view/tree.js";
+import { createModel, mount } from "./widgets/host.js";
+import simplex from "./widgets/simplex/simplex.js";
+import trace from "./widgets/trace/trace.js";
+import tree from "./widgets/tree/tree.js";
 
 const EXAMPLES = {
   synthetic_2d: "Three simulated genes (8 taxa)",
@@ -59,26 +60,32 @@ async function main() {
   const stop = /** @type {HTMLButtonElement} */ (el("button", { disabled: "" }, ["Stop"]));
   const save = /** @type {HTMLButtonElement} */ (el("button", { disabled: "" }, ["Download JSON"]));
   const readout = el("p", { class: "readout" }, ["Choose an example and a gene."]);
-  const canvas = /** @type {HTMLCanvasElement} */ (el("canvas", { width: "720", height: "620" }));
-  const traceBox = el("div", { class: "trace" });
-  const treeSvg = /** @type {SVGSVGElement} */ (/** @type {unknown} */ (
-    document.createElementNS("http://www.w3.org/2000/svg", "svg")));
-  treeSvg.setAttribute("class", "tree");
-  const treeNote = el("p", { class: "note" }, ["Click a niche to see its tree."]);
+  const chartBox = el("div", { class: "chart" });
+  const traceBox = el("div", { class: "trace-panel" });
+  const treeBox = el("div", { class: "tree-panel" });
   root.append(
     el("div", { class: "controls" }, [el("label", {}, ["Example ", example]),
       el("label", {}, ["Gene ", gene]), go, stop, save]),
     readout,
-    el("div", { class: "panels" }, [canvas,
-      el("div", { class: "side" }, [traceBox, treeNote, treeSvg])]));
+    el("div", { class: "panels" }, [chartBox, traceBox, treeBox]));
 
-  const trace = new Trace(traceBox);
+  // The three widgets share one group, so a hover or a click on the chart
+  // reaches the trace and the tree in the page.  This code feeds their models.
+  const GROUP = "hifuku-app";
+  const chartModel = createModel({ geometry: null, cells: new Int32Array(0),
+    values: new Float32Array(0), selected: null, group: GROUP });
+  const traceModel = createModel({ series: {}, fallback: null,
+    labels: { x: "variations", y: "log-likelihood" },
+    empty: "Hover over a niche to see how its best log-likelihood rose.", group: GROUP });
+  const treeModel = createModel({ trees: {}, requested: null, group: GROUP });
+  await mount(simplex, chartBox, chartModel);
+  await mount(trace, traceBox, traceModel);
+  await mount(tree, treeBox, treeModel);
+
   /** @type {any} */
   let framework = null;
   /** @type {Kernels|null} */
   let kernels = null;
-  /** @type {ChartView|null} */
-  let view = null;
   /** @type {Backend|null} */
   let backend = null;
   const session = new Session();
@@ -86,8 +93,29 @@ async function main() {
   let control = null;
   let deviceLost = false;
   opened.lost.then(() => { deviceLost = true; go.disabled = true; });
-  /** The niche whose trace is shown, so a move within it does not redraw the plot. */
-  let traced = "";
+
+  /**
+   * The filled niches of a checkpoint map, as the simplex widget's fields,
+   * and each niche's value by key.
+   * @param {{r0: number, c0: number, rows: number, cols: number, values: Float64Array}} map
+   * @param {number} nOff
+   */
+  function cellsOf(map, nOff) {
+    /** @type {number[]} */
+    const ij = [];
+    /** @type {Map<string, number>} */
+    const byKey = new Map();
+    for (let r = 0; r < map.rows; r++) {
+      for (let c = 0; c < map.cols; c++) {
+        const v = map.values[r * map.cols + c];
+        if (Number.isNaN(v)) continue;
+        const i = map.r0 + r - nOff, j = map.c0 + c - nOff;
+        ij.push(i, j);
+        byKey.set(`${i},${j}`, v);
+      }
+    }
+    return { cells: Int32Array.from(ij), values: Float32Array.from(byKey.values()), byKey };
+  }
 
   async function loadExample() {
     readout.textContent = "Loading...";
@@ -109,12 +137,13 @@ async function main() {
     backend = null;
     session.reset();
     save.disabled = true;
-    treeNote.textContent = "Click a niche to see its tree.";
-    traced = "";
-    view = new ChartView(canvas, framework, task);
-    view.draw();
-    trace.show(null);
-    treeSvg.replaceChildren();
+    chartModel.set("geometry", { vertices: framework.chart.vertices, origin: task.params.origin,
+      cell: task.params.cell, labels: framework.chart.anchors });
+    chartModel.set("cells", new Int32Array(0));
+    chartModel.set("values", new Float32Array(0));
+    traceModel.set("series", {});
+    treeModel.set("trees", {});
+    treeModel.set("requested", null);
   }
 
   async function illuminate() {
@@ -123,15 +152,20 @@ async function main() {
     stop.disabled = false;
     example.disabled = gene.disabled = true;
     selectGene();
-    const chart = /** @type {ChartView} */ (view);
     control = new AbortController();
     try {
       backend = await Backend.open(opened.device, /** @type {Kernels} */ (kernels), arithmetic, framework, task);
       const result = await runSurvey(backend, framework, task, {
         signal: control.signal, lost: opened.lost,
         onCheckpoint: (cp) => {
-          if (cp.map) chart.update(cp.map);
-          session.recordCheckpoint(cp.iters, chart.values);
+          if (cp.map) {
+            const { cells, values, byKey } = cellsOf(cp.map, task.grid.n_off);
+            chartModel.set("cells", cells);
+            chartModel.set("values", values);
+            session.recordCheckpoint(cp.iters, byKey);
+            traceModel.receive({ kind: "extend",
+              points: [...byKey].map(([key, v]) => [key, cp.iters, v]) });
+          }
           readout.textContent = `Checkpoint ${cp.index} of ${task.n_checkpoints}: ` +
             `${cp.iters.toLocaleString()} variations, ${cp.nFilled} niches, ` +
             `best log-likelihood ${cp.best.toFixed(2)}` +
@@ -145,6 +179,10 @@ async function main() {
       readout.textContent += ` ${reason} ${result.elites.length} elites in ${result.wallSeconds.toFixed(1)} s.`;
       session.finish(result.elites, surveyJson(framework, task, result,
         { engine: "wgsl-browser", adapter, arithmetic: arithmetic.name }));
+      traceModel.set("series", Object.fromEntries([...session.traces].map(([key, t]) =>
+        [key, { x: t.iters, y: t.logl, title: `Niche (${key.replace(",", ", ")})` }])));
+      treeModel.set("trees", Object.fromEntries(result.elites.filter((e) => e.newick).map((e) =>
+        [`${e.i},${e.j}`, { newick: /** @type {string} */ (e.newick), caption: caption(e.i, e.j, e.logl) }])));
       save.disabled = false;
     } catch (error) {
       readout.textContent = `The survey failed: ${error instanceof Error ? error.message : String(error)}`;
@@ -155,32 +193,30 @@ async function main() {
     }
   }
 
-  canvas.addEventListener("mousemove", (event) => {
-    if (!view) return;
-    const [i, j] = view.nicheAt(event.offsetX, event.offsetY);
-    const key = `${i},${j}`;
-    if (key === traced) return;
-    traced = key;
-    const t = session.traceOf(key);
-    view.hover = view.valueAt(i, j) === undefined ? null : [i, j];
-    view.draw();
-    trace.show(t ? { title: `Niche (${i}, ${j})`, iters: t.iters, logl: t.logl } : null);
-  });
-  canvas.addEventListener("click", async (event) => {
-    if (!view) return;
-    const chart = view;
-    const [i, j] = chart.nicheAt(event.offsetX, event.offsetY);
+  /** @param {number} i @param {number} j @param {number|undefined} logl */
+  function caption(i, j, logl) {
+    return `The elite of niche (${i}, ${j})` +
+      (logl === undefined ? "." : `, log-likelihood ${logl.toFixed(2)}.`);
+  }
+
+  // The tree widget asks for a tree that it does not have.  A finished run
+  // keeps its elites' trees; during a run, the tree is read from the GPU.
+  treeModel.on("change:requested", async () => {
+    const key = treeModel.get("requested");
+    if (key === null) return;
+    const [i, j] = key.split(",").map(Number);
+    const logl = session.traceOf(key)?.logl.at(-1);
+    /** @type {{newick: string, caption: string}} */
+    let entry;
     try {
-      const newick = session.treeOf(`${i},${j}`)
-        ?? (backend && !deviceLost ? await backend.readTree(i, j) : null);
-      if (newick) {
-        treeNote.textContent = `The elite of niche (${i}, ${j}), log-likelihood ${chart.valueAt(i, j)?.toFixed(2)}.`;
-        drawTree(treeSvg, newick);
-      }
+      const newick = session.treeOf(key) ?? (backend && !deviceLost ? await backend.readTree(i, j) : null);
+      entry = newick ? { newick, caption: caption(i, j, logl) }
+        : { newick: "", caption: `The tree of niche (${i}, ${j}) is not available.` };
     } catch (error) {
-      treeNote.textContent = `The tree of niche (${i}, ${j}) could not be read: ` +
-        `${error instanceof Error ? error.message : String(error)}`;
+      entry = { newick: "", caption: `The tree of niche (${i}, ${j}) could not be read: ` +
+        `${error instanceof Error ? error.message : String(error)}` };
     }
+    treeModel.set("trees", { ...treeModel.get("trees"), [key]: entry });
   });
   const load = () => loadExample().catch((error) => {
     readout.textContent = `The example could not be loaded: ${error instanceof Error ? error.message : String(error)}`;

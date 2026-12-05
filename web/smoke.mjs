@@ -85,7 +85,7 @@ try {
   check(/halt rule stopped|whole budget/.test(done), "the synthetic gene B runs to its end");
 
   // Hover over the canvas until a filled niche shows a trace, then click it.
-  const canvas = page.locator(".hifuku-app canvas");
+  const canvas = page.locator(".hifuku-app canvas.simplex");
   const box = await canvas.boundingBox();
   let traced = false;
   if (box) {
