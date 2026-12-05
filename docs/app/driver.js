@@ -17,7 +17,7 @@ import { minOf } from "./numeric.js";
  * The outcome of a survey.
  * @typedef {{stopReason: "halted"|"budget"|"stopped"|"device-lost"|"no-keys"|"paused",
  *   converged: boolean, haltIter: number, history: number[][], landscape: (number|null)[][],
- *   qd: number[][], moves: number[][], checkpointSeconds: number[], wallSeconds: number,
+ *   qd: number[][], moves: number[][], checkpointSeconds: number[], wallSeconds: number, pausedSeconds: number,
  *   elites: {i: number, j: number, logl: number, z: number|null, newick: string|null}[],
  *   dropped: number|null, capacity: number|null, hostRng: object, lostMessage: string|null}} SurveyResult
  */
@@ -88,6 +88,8 @@ export async function runSurvey(b, framework, task, { onCheckpoint, onPause, pau
   const C = framework.constants;
   if (p.halt_rule !== "qd_score") throw new Error(`the halt rule ${p.halt_rule} is not supported here`);
   const started = performance.now();
+  /** The milliseconds spent paused, which wall_seconds leaves out. */
+  let pausedMs = 0;
   /** @type {string|null} */
   let lostMessage = null;
   lost?.then((m) => { lostMessage = m; });
@@ -136,7 +138,8 @@ export async function runSurvey(b, framework, task, { onCheckpoint, onPause, pau
     history: history.map((r) => [...r]), landscape: landscape.map((r) => [...r]),
     qd: qd.map((r) => [...r]), moves: moves.map((r) => [...r]),
     checkpointSeconds: [...checkpointSeconds],
-    wallSeconds: (performance.now() - started) / 1000, elites: done.elites,
+    wallSeconds: (performance.now() - started - pausedMs) / 1000, pausedSeconds: pausedMs / 1000,
+    elites: done.elites,
     dropped: done.dropped, capacity: done.capacity, hostRng: b.hostRngState(), lostMessage });
 
   try {
@@ -219,11 +222,20 @@ export async function runSurvey(b, framework, task, { onCheckpoint, onPause, pau
         if (pause?.requested) {
           // The device is idle here: the next batch is not yet submitted.  A
           // pause reads and draws nothing that the run uses, so the run that
-          // goes on after it is the run with no pause.
-          if (onPause) await onPause(resultOf("paused", await b.finalize()));
+          // goes on after it is the run with no pause.  The time from here
+          // to the resume, the read of the paused survey included, is paused
+          // time, which wall_seconds leaves out.
+          let since = performance.now();
+          if (onPause) {
+            const done = await b.finalize();
+            pausedMs += performance.now() - since;
+            since = performance.now();
+            await onPause(resultOf("paused", done));
+          }
           /** @type {Promise<unknown>} */
           const never = new Promise(() => {});
           await Promise.race([pause.waitForResume(), lost ?? never]);
+          pausedMs += performance.now() - since;
           if (lostMessage !== null) throw new Error(lostMessage);
           if (signal?.aborted) {
             stopReason = "stopped";
