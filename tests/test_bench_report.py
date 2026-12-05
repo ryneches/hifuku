@@ -57,6 +57,37 @@ def test_a_gpu_gain_is_against_the_cpu_of_its_own_machine(report, tmp_path):
     assert gain[("GPU A", "cpu")] == pytest.approx(1.0)
 
 
+def _phased(machine, engine, whole, illumination, setup):
+    """The survey records of a run that times the phases of its surveys."""
+    return [_record(machine, engine, "survey", "survey", metric, value,
+                    dataset="random", taxa=64, patterns=200)
+            for metric, value in (("seconds_per_variation", whole),
+                                  ("illumination_seconds_per_variation", illumination),
+                                  ("setup_seconds", setup))]
+
+
+def test_the_illumination_rate_and_the_setup_are_reported_apart(report, tmp_path):
+    m = _machine("a", "GPU A")
+    _write(tmp_path / "a.jsonl", _phased(m, "cpu", 2e-3, 1e-3, 4.0)
+           + _phased(m, "wgsl", 4e-4, 1e-4, 3.5))
+    table = report.survey_rates(report.load_runs(tmp_path))
+    row = {r["engine"]: r for r in table.iter_rows(named=True)}
+    assert row["wgsl"]["illumination_seconds_per_variation"] == pytest.approx(1e-4)
+    assert row["wgsl"]["setup_seconds"] == pytest.approx(3.5)
+    # The illumination gain compares illumination with illumination; the
+    # whole-survey gain compares whole surveys, setup included.
+    assert row["wgsl"]["illumination_gain_over_cpu"] == pytest.approx(10.0)
+    assert row["wgsl"]["gain_over_cpu"] == pytest.approx(5.0)
+
+
+def test_a_run_that_did_not_time_its_phases_has_no_illumination_rate(report, tmp_path):
+    _write(tmp_path / "a.jsonl", _surveys(_machine("a", "GPU A"), 1e-3, 1e-4))
+    table = report.survey_rates(report.load_runs(tmp_path))
+    assert table["illumination_seconds_per_variation"].null_count() == table.height
+    page = report.render(report.load_runs(tmp_path), figures=[])
+    assert "not measured" in page
+
+
 def test_runs_of_different_sizes_stay_apart(report, tmp_path):
     small = _surveys(_machine("a", "GPU A"), 1e-3, 1e-4)
     medium = [{**r, "params": {**r["params"], "size": "medium"}}

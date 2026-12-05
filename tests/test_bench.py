@@ -290,6 +290,16 @@ def test_the_survey_records_its_seeds_and_its_datasets(bench, tmp_path):
         assert line["params"]["seeds"] == [1, 2]
     metrics = {line["metric"] for line in ok}
     assert {"proposals", "landscape_rows"} <= metrics
+    # The illumination rate and the setup time are recorded apart from the
+    # whole survey, and they add up to no more than it.
+    assert {"illumination_seconds_per_variation", "setup_seconds"} <= metrics
+    for dataset in ("random", "synthetic_2d"):
+        by = {line["metric"]: line for line in ok if line["params"]["dataset"] == dataset}
+        budget = by["seconds_per_variation"]["params"]["budget"]
+        for k, whole in enumerate(by["seconds_per_variation"]["values"]):
+            parts = (by["illumination_seconds_per_variation"]["values"][k] * budget
+                     + by["setup_seconds"]["values"][k])
+            assert parts <= whole * budget
 
 
 def test_a_cpu_survey_runs_one_checkpoint_on_two_timed_seeds(bench, tmp_path):
