@@ -10,6 +10,7 @@
 | NVIDIA GB10 | CUDA; WGSL on Vulkan | small | Cortex-X925 + Cortex-A725 | 20 | 122 GiB | Linux 7.0.0 (aarch64) | 3.13.12 | `fbe4d61` | [`bench-stumpy-20261204T070421Z.jsonl`](runs/bench-stumpy-20261204T070421Z.jsonl) |
 | Apple M4 Pro | WGSL on Metal | medium | Apple M4 Pro | 12 | 24 GiB | macOS 27.2.1 (arm64) | 3.15.2 | `f19409e` | [`bench-LixuandeMac-mini.local-20261204T081120Z.jsonl`](runs/bench-LixuandeMac-mini.local-20261204T081120Z.jsonl) |
 | Intel Iris Xe Graphics (TGL GT2) | WGSL on Vulkan | medium | 11th Gen Intel Core i7-1165G7 @ 2.80GHz | 8 | 61 GiB | Linux 7.3.5 (x86_64) | 3.12.11 | `ddc70c3` | [`bench-provner-20261204T141145Z.jsonl`](runs/bench-provner-20261204T141145Z.jsonl) |
+| NVIDIA GB10 | CUDA; WGSL on Vulkan | medium | Cortex-X925 + Cortex-A725 | 20 | 122 GiB | Linux 7.0.0 (aarch64) | 3.13.12 | `8c33c58` | [`bench-stumpy-20261205T153701Z.jsonl`](runs/bench-stumpy-20261205T153701Z.jsonl) |
 | NVIDIA GeForce RTX 4080 | CUDA; WGSL on Vulkan | medium | AMD Ryzen 9 5900XT 16-Core Processor | 32 | 63 GiB | Linux 7.3.6 (x86_64) | 3.15.2 | `6acbd3c` | [`bench-yavanna-20261205T082031Z.jsonl`](runs/bench-yavanna-20261205T082031Z.jsonl) |
 | NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition | CUDA; WGSL on Vulkan | medium | AMD EPYC 9575F 64-Core Processor | 64 | 755 GiB | Linux 7.0.12 (x86_64) | 3.15.2 | `6acbd3c` | [`bench-hive-as-11-2-34-20261205T085009Z.jsonl`](runs/bench-hive-as-11-2-34-20261205T085009Z.jsonl) |
 
@@ -24,6 +25,8 @@ Copy bandwidth and float32 fma throughput are measured with as many dispatches i
 | NVIDIA GB10 | small | WGSL | 198 | 22,778 | 0.676 |
 | Apple M4 Pro | medium | WGSL | 228 | 1,419 | 1.35 |
 | Intel Iris Xe Graphics (TGL GT2) | medium | WGSL | 31.1 | 498 | 0.392 |
+| NVIDIA GB10 | medium | CUDA | 232 | 16,108 | 0.0154 |
+| NVIDIA GB10 | medium | WGSL | 224 | 26,925 | 1.24 |
 | NVIDIA GeForce RTX 4080 | medium | CUDA | 603 | 16,016 | 0.0281 |
 | NVIDIA GeForce RTX 4080 | medium | WGSL | 581 | 12,701 | 0.0967 |
 | NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition | medium | CUDA | 1,490 | 55,214 | 0.0167 |
@@ -49,6 +52,9 @@ A survey has a setup (the engine's preparation and the log-likelihood of each wa
 | Apple M4 Pro | medium | random | WGSL | not measured |  | not measured | 0.397 | 26.6 |
 | Intel Iris Xe Graphics (TGL GT2) | medium | random | CPU | not measured |  | not measured | 30.3 | 1 |
 | Intel Iris Xe Graphics (TGL GT2) | medium | random | WGSL | not measured |  | not measured | 1.1 | 27.6 |
+| NVIDIA GB10 | medium | random | CPU | 12.3 | 1 | 2.97 | 13 | 1 |
+| NVIDIA GB10 | medium | random | CUDA | 0.068 | 180 | 4.97 | 0.375 | 34.6 |
+| NVIDIA GB10 | medium | random | WGSL | 0.118 | 104 | 3.17 | 0.311 | 41.7 |
 | NVIDIA GeForce RTX 4080 | medium | random | CPU | not measured |  | not measured | 20.2 | 1 |
 | NVIDIA GeForce RTX 4080 | medium | random | CUDA | not measured |  | not measured | 0.505 | 40.1 |
 | NVIDIA GeForce RTX 4080 | medium | random | WGSL | not measured |  | not measured | 0.379 | 53.4 |
@@ -59,6 +65,9 @@ A survey has a setup (the engine's preparation and the log-likelihood of each wa
 | Apple M4 Pro | medium | synthetic_2d | WGSL | not measured |  | not measured | 0.0188 | 8.43 |
 | Intel Iris Xe Graphics (TGL GT2) | medium | synthetic_2d | CPU | not measured |  | not measured | 0.568 | 1 |
 | Intel Iris Xe Graphics (TGL GT2) | medium | synthetic_2d | WGSL | not measured |  | not measured | 0.0266 | 21.3 |
+| NVIDIA GB10 | medium | synthetic_2d | CPU | 0.179 | 1 | 0.000366 | 0.179 | 1 |
+| NVIDIA GB10 | medium | synthetic_2d | CUDA | 0.000948 | 189 | 0.0551 | 0.00461 | 38.8 |
+| NVIDIA GB10 | medium | synthetic_2d | WGSL | 0.00539 | 33.2 | 0.00675 | 0.0062 | 28.9 |
 | NVIDIA GeForce RTX 4080 | medium | synthetic_2d | CPU | not measured |  | not measured | 0.363 | 1 |
 | NVIDIA GeForce RTX 4080 | medium | synthetic_2d | CUDA | not measured |  | not measured | 0.00783 | 46.4 |
 | NVIDIA GeForce RTX 4080 | medium | synthetic_2d | WGSL | not measured |  | not measured | 0.00514 | 70.7 |
