@@ -10,6 +10,8 @@
 | NVIDIA GB10 | CUDA; WGSL on Vulkan | small | Cortex-X925 + Cortex-A725 | 20 | 122 GiB | Linux 7.0.0 (aarch64) | 3.13.12 | `fbe4d61` | [`bench-stumpy-20261204T070421Z.jsonl`](runs/bench-stumpy-20261204T070421Z.jsonl) |
 | Apple M4 Pro | WGSL on Metal | medium | Apple M4 Pro | 12 | 24 GiB | macOS 27.2.1 (arm64) | 3.15.2 | `f19409e` | [`bench-LixuandeMac-mini.local-20261204T081120Z.jsonl`](runs/bench-LixuandeMac-mini.local-20261204T081120Z.jsonl) |
 | Intel Iris Xe Graphics (TGL GT2) | WGSL on Vulkan | medium | 11th Gen Intel Core i7-1165G7 @ 2.80GHz | 8 | 61 GiB | Linux 7.3.5 (x86_64) | 3.12.11 | `ddc70c3` | [`bench-provner-20261204T141145Z.jsonl`](runs/bench-provner-20261204T141145Z.jsonl) |
+| NVIDIA GeForce RTX 4080 | CUDA; WGSL on Vulkan | medium | AMD Ryzen 9 5900XT 16-Core Processor | 32 | 63 GiB | Linux 7.3.6 (x86_64) | 3.15.2 | `6acbd3c` | [`bench-yavanna-20261205T082031Z.jsonl`](runs/bench-yavanna-20261205T082031Z.jsonl) |
+| NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition | CUDA; WGSL on Vulkan | medium | AMD EPYC 9575F 64-Core Processor | 64 | 755 GiB | Linux 7.0.12 (x86_64) | 3.15.2 | `6acbd3c` | [`bench-hive-as-11-2-34-20261205T085009Z.jsonl`](runs/bench-hive-as-11-2-34-20261205T085009Z.jsonl) |
 
 ## Device calibration
 
@@ -22,6 +24,10 @@ Copy bandwidth and float32 fma throughput are measured with as many dispatches i
 | NVIDIA GB10 | small | WGSL | 198 | 22,778 | 0.676 |
 | Apple M4 Pro | medium | WGSL | 228 | 1,419 | 1.35 |
 | Intel Iris Xe Graphics (TGL GT2) | medium | WGSL | 31.1 | 498 | 0.392 |
+| NVIDIA GeForce RTX 4080 | medium | CUDA | 603 | 16,016 | 0.0281 |
+| NVIDIA GeForce RTX 4080 | medium | WGSL | 581 | 12,701 | 0.0967 |
+| NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition | medium | CUDA | 1,490 | 55,214 | 0.0167 |
+| NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition | medium | WGSL | 901 | 91,435 | 0.0378 |
 
 ## Survey speed
 
@@ -43,10 +49,22 @@ The time per variation of whole surveys, and how many times faster each engine i
 | Apple M4 Pro | medium | random | WGSL | 0.397 | 26.6 |
 | Intel Iris Xe Graphics (TGL GT2) | medium | random | CPU | 30.3 | 1 |
 | Intel Iris Xe Graphics (TGL GT2) | medium | random | WGSL | 1.1 | 27.6 |
+| NVIDIA GeForce RTX 4080 | medium | random | CPU | 20.2 | 1 |
+| NVIDIA GeForce RTX 4080 | medium | random | CUDA | 0.505 | 40.1 |
+| NVIDIA GeForce RTX 4080 | medium | random | WGSL | 0.379 | 53.4 |
+| NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition | medium | random | CPU | 12.9 | 1 |
+| NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition | medium | random | CUDA | 0.306 | 42.2 |
+| NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition | medium | random | WGSL | 0.282 | 45.8 |
 | Apple M4 Pro | medium | synthetic_2d | CPU | 0.158 | 1 |
 | Apple M4 Pro | medium | synthetic_2d | WGSL | 0.0188 | 8.43 |
 | Intel Iris Xe Graphics (TGL GT2) | medium | synthetic_2d | CPU | 0.568 | 1 |
 | Intel Iris Xe Graphics (TGL GT2) | medium | synthetic_2d | WGSL | 0.0266 | 21.3 |
+| NVIDIA GeForce RTX 4080 | medium | synthetic_2d | CPU | 0.363 | 1 |
+| NVIDIA GeForce RTX 4080 | medium | synthetic_2d | CUDA | 0.00783 | 46.4 |
+| NVIDIA GeForce RTX 4080 | medium | synthetic_2d | WGSL | 0.00514 | 70.7 |
+| NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition | medium | synthetic_2d | CPU | 0.205 | 1 |
+| NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition | medium | synthetic_2d | CUDA | 0.00498 | 41.3 |
+| NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition | medium | synthetic_2d | WGSL | 0.00407 | 50.5 |
 
 ## Figures
 
