@@ -12,7 +12,6 @@ common sequence of operations alike; these tests check that on each device
 they run on.  They compare the fitness, the product and its exponent, and the
 partials each kernel leaves in storage.
 """
-from importlib.resources import files
 from pathlib import Path
 
 import numpy as np
@@ -39,9 +38,12 @@ def _prepared(states, leaf_rows, alignment, model, oracle, arithmetic):
     pmat = transition_matrices_ff(model, setup.lengths.ravel(), arithmetic)
     source = setup.source
     if oracle:
-        kernel = (files("hifuku.wgsl") / "walker_peel.wgsl").read_text(encoding="utf-8")
-        assert source.endswith(kernel)
-        source = source[:-len(kernel)] + _ORACLE.read_text(encoding="utf-8")
+        # The oracle forms the product and the fitness itself, in float-float,
+        # so it takes the float-float library in front of the peel's constants.
+        source = (walker.fitness_source(arithmetic)
+                  + walker._peel_header(setup.n_leaves, setup.n_nodes, setup.n_patterns,
+                                        model.n_states)
+                  + _ORACLE.read_text(encoding="utf-8"))
     return setup, pmat, source
 
 
@@ -81,12 +83,17 @@ def peel_partials(states, leaf_rows, alignment, model, oracle: bool, arithmetic=
         r.alloc("partials", np.float32, (count,))
         given = (setup.inputs.words, setup.orders.ravel(), pmat.ravel())
         if oracle:
-            bindings = (*given, "out", "partials")
+            bindings, groups = (*given, "out", "partials"), M
         else:
-            # A peel state of zeros peels every node.
+            # One row of site values per walker, one workgroup per walker and
+            # block of patterns; a peel state of zeros peels every node.
+            from hifuku.wgsl.walker import SITE_BYTES, peel_blocks
+            r.alloc("sites", np.uint32, (M * setup.n_patterns * SITE_BYTES // 4,))
             r.alloc("state", np.int32, (M * setup.per_state // 4,))
-            bindings = (*given, "out", "partials", "state")
-        r.run([Step(source, M, bindings, name="peel", arithmetic=arithmetic)])
+            bindings = (*given, "sites", "partials", "state")
+            groups = r.grid(M * peel_blocks(setup.n_patterns))
+        r.run([Step(source, groups, bindings, name="peel",
+                    arithmetic=arithmetic if oracle else None)])
         return r.read("partials", 0, count)
     finally:
         r.release()
@@ -111,6 +118,27 @@ def test_the_peel_equals_the_oracle_bit_for_bit(tmp_path, name, n_taxa):
     _ctrees, states, rows = _walkers(trees, aln, model, table)
     _assert_same(walker_fitness(states, rows, aln, model),
                  reference_result(states, rows, aln, model))
+
+
+@pytest.mark.parametrize("n_patterns", [1, 63, 64, 65, 300])
+def test_the_peel_equals_the_oracle_at_the_edges_of_its_blocks(tmp_path, n_patterns):
+    # The peel takes WORKGROUP (64) patterns per workgroup.  Column i spells i
+    # in base 4 over the 8 taxa, so the columns are distinct, and a copy of
+    # column 0 gives one pattern a weight of 2.
+    from hifuku.wgsl import walker
+    from hifuku.wgsl.likelihood import choose_arithmetic
+    columns = ["".join("ACGT"[(i >> (2 * t)) & 3] for t in range(8))
+               for i in range(n_patterns)] + ["AAAAAAAA"]
+    trees, aln, model, table = _case(tmp_path, "jc69", 8, n_patterns + 1, 5,
+                                     seed=n_patterns, columns=columns)
+    _ctrees, states, rows = _walkers(trees, aln, model, table)
+    setup = walker._peel_setup(np.ascontiguousarray(states, dtype=np.float32), rows, aln,
+                               model, choose_arithmetic())
+    assert setup.n_patterns == n_patterns
+    _assert_same(walker.walker_fitness(states, rows, aln, model),
+                 reference_result(states, rows, aln, model))
+    assert _same_bits(peel_partials(states, rows, aln, model, oracle=False),
+                      peel_partials(states, rows, aln, model, oracle=True))
 
 
 @pytest.mark.parametrize("name", ["jc69", "lg"])

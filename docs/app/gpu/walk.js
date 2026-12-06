@@ -34,6 +34,8 @@ export class Walk {
     this.N = task.n_nodes;
     this.sink = task.walk.sink;
     this.nSide = task.walk.n_side;
+    /** Peel workgroups per walker: one per block of patterns. */
+    this.peelBlocks = task.walk.peel_blocks;
     this.workgroup = archive.workgroup;
   }
 
@@ -59,7 +61,7 @@ export class Walk {
   }
 
   /**
-   * The eleven dispatches of step k of every walker.  The dirty kernel finds
+   * The twelve dispatches of step k of every walker.  The dirty kernel finds
    * the matrices to rebuild and the nodes to peel by comparison with the step
    * before; the first step of a pass rebuilds and peels everything.
    * @param {number} k
@@ -80,9 +82,12 @@ export class Walk {
       this.glue("dirty", M, [M, k === 0 ? 1 : 0]),
       { role: "stage.matrices", workgroups: this.resident.grid(M * N), arithmetic: true,
         bindings: ["walk_model", "walk_edge_lengths", "walk_pmat", "walk_rebuild"] },
-      { role: "stage.peel", workgroups: M, arithmetic: true,
-        bindings: ["walk_peel_inputs", "walk_orders", "walk_pmat", "walk_peel_out",
+      { role: "stage.peel", workgroups: this.resident.grid(M * this.peelBlocks),
+        arithmetic: false,
+        bindings: ["walk_peel_inputs", "walk_orders", "walk_pmat", "walk_sites",
                    "walk_partials", "walk_peel_state"] },
+      { role: "stage.product", workgroups: M, arithmetic: true,
+        bindings: ["walk_peel_inputs", "walk_sites", "walk_peel_out"] },
       { role: "stage.placement", workgroups: M, arithmetic: true,
         bindings: ["walk_place_data", "walk_states", "walk_orders", "walk_place_out", "walk_place_scratch"] },
       this.glue("canon", M * N, [M]),

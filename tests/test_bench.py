@@ -10,6 +10,8 @@ import pathlib
 
 import pytest
 
+from tests.wgsl_support import needs_device
+
 _SCRIPT = pathlib.Path(__file__).parent.parent / "scripts" / "bench.py"
 _FIELDS = {"schema", "run", "time", "machine", "level", "workload", "engine",
            "params", "metric", "unit", "values", "warmup", "status", "timing"}
@@ -195,9 +197,24 @@ def test_the_wgsl_evaluation_counts_the_post_order_once(bench):
         x.name, x.run_s = name, s
         return x
     records = [r("walker orders", 1.0), r("transition matrices", 2.0),
-               r("walker peel", 4.0), r("walker orders", 8.0),
+               r("walker peel", 4.0), r("walker product", 32.0), r("walker orders", 8.0),
                r("walker placement", 16.0)]
-    assert bench._evaluation_seconds(records) == 1.0 + 2.0 + 4.0 + 16.0
+    assert bench._evaluation_seconds(records) == 1.0 + 2.0 + 4.0 + 32.0 + 16.0
+
+
+@needs_device
+def test_the_fitness_workload_times_every_kernel_of_walker_fitness(bench, tmp_path):
+    from hifuku.wgsl.device import profiling
+    from hifuku.wgsl.walker import walker_fitness
+    from tests.test_wgsl_walker_likelihood import _case, _walkers
+    trees, aln, model, table = _case(tmp_path, "gtr", 8, 100, 2, seed=3)
+    _ctrees, states, rows = _walkers(trees, aln, model, table)
+    # The first call can also run the probe that chooses the arithmetic, as
+    # the benchmark's warm-up call does.
+    walker_fitness(states, rows, aln, model)
+    with profiling() as records:
+        walker_fitness(states, rows, aln, model)
+    assert {r.name for r in records} == set(bench._FITNESS_KERNELS.values())
 
 
 def test_each_cuda_pool_placement_meets_a_fresh_batch(bench, tmp_path, monkeypatch):

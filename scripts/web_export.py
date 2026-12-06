@@ -36,7 +36,7 @@ DATASETS = {
 #: The survey seed of every exported task.
 SEED = 0
 #: The roles whose kernels use the float-float arithmetic.
-ARITHMETIC_ROLES = frozenset({"stage.moves", "stage.matrices", "stage.peel",
+ARITHMETIC_ROLES = frozenset({"stage.moves", "stage.matrices", "stage.product",
                               "stage.placement", "archive.write_winners"})
 
 
@@ -258,7 +258,8 @@ def prepare_task(run, task, variant) -> tuple:
                            "GAIN_PAIR": warchive._GAIN_PAIR,
                            "MOVES_PAIR": warchive._MOVES_PAIR, "words": n_stats}},
         "walk": {"sink": int(handle.walk.sink), "n_side": int(handle.walk.n_side),
-                 "move_stride": int(handle.walk._move_stride)},
+                 "move_stride": int(handle.walk._move_stride),
+                 "peel_blocks": int(handle.walk._peel_blocks)},
         "host_rng": _rng_state(handle.rng),
         "setup": _ops(log, role_of, bool(variant.needs_runtime)),
         "seed": placed,

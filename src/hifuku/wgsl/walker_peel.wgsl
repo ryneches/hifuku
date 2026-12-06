@@ -1,23 +1,19 @@
-// The log-likelihood fitness of each walker, one workgroup per walker.
-// hifuku.wgsl.walker puts before this source a float-float library,
-// fitness.wgsl with its constants, and these constants: N_STATES, N_LEAVES,
-// N_NODES, N_INNER, N_PATTERNS, PEEL_BLOCK, WORKGROUP (u32), AMINO (bool),
-// FF_LOW_PART_MIN (f32), FLOOR (a float-float mantissa in [1/2, 1)) and
-// FLOOR_EXPONENT (i32).
+// The site value of each pattern of each walker, one workgroup per walker and
+// block of WORKGROUP patterns.  hifuku.wgsl.walker puts before this source
+// exponent_limit.wgsl with its constant, and these constants: N_STATES,
+// N_LEAVES, N_NODES, N_INNER, N_PATTERNS, PEEL_BLOCK, BLOCKS, WORKGROUP (u32),
+// AMINO (bool), FF_LOW_PART_MIN (f32), FLOOR (a float-float mantissa in
+// [1/2, 1)) and FLOOR_EXPONENT (i32).
 //
-// Invocation lid takes patterns lid, lid + WORKGROUP, ...  For each it peels
-// the walker's post-order as pruning.wgsl does: float32 partials, scaled by a
-// power of two after each internal node, with an integer exponent.  Each node
-// reads its children's partials once and writes its own once.  It raises
-// the site value m 2^E to the pattern's weight by the right-to-left binary
-// method and multiplies the power into its running product, in float-float,
-// as product.wgsl does.  The workgroup reduces the running products by a
-// tree, and invocation 0 writes the product and the fitness
-// fl32(log(h) + E ln 2).  The bound is in
-// docs/theory/algebra/joldes2017tight-higham2002accuracy-walker-fitness.py.
-// Ref: felsenstein1981pruning; joldes2017tight; muller2022formalization;
-// knuth1997seminumerical (section 4.6.3, Algorithm A); w3c2026wgsl
-// (section 15.7.4.1, log).
+// Invocation lid of a block peels one pattern of the walker's post-order as
+// pruning.wgsl does: float32 partials, scaled by a power of two after each
+// internal node, with an integer exponent.  Each node reads its children's
+// partials once and writes its own once.  It writes the site value m 2^E of
+// the pattern, normalized, to the walker's row of `sites`;
+// walker_product.wgsl raises each to its weight and multiplies them.  The
+// workgroups of one walker run apart, so a walker that peels every node
+// does not hold back the others.
+// Ref: felsenstein1981pruning; w3c2026wgsl.
 
 struct Part {
     hi: f32,
@@ -26,24 +22,18 @@ struct Part {
     flag: u32,
 }
 
-struct WalkerOut {
-    hi: f32,
-    lo: f32,
-    exponent: i32,
-    flag: u32,
-    fitness: f32,
-    unused0: u32,
-    unused1: u32,
-    unused2: u32,
-}
-
 // The tip codes (leaf * N_PATTERNS + pattern), the weights and the state
 // frequencies, packed (hifuku.wgsl.packing), starting at INPUT_CODES,
 // INPUT_WEIGHTS and INPUT_FREQS.
 @group(0) @binding(0) var<storage, read> inputs: array<u32>;
-@group(0) @binding(1) var<storage, read> orders: array<i32>;    // (walker, row, 3), root last
+// The post-orders, (walker, row, 3), root last.  The kernel takes the number
+// of walkers from the length of this binding, so it must hold exactly the
+// walkers that `sites`, `partials` and `peel_state` hold.
+@group(0) @binding(1) var<storage, read> orders: array<i32>;
 @group(0) @binding(2) var<storage, read> pmat: array<f32>;      // ((walker, node, s), x)
-@group(0) @binding(3) var<storage, read_write> out: array<WalkerOut>;
+// Four words per (walker, pattern): the high part, the low part, the exponent
+// and the flag of the site value, as a Part.
+@group(0) @binding(3) var<storage, read_write> sites: array<u32>;
 @group(0) @binding(4) var<storage, read_write> partials: array<f32>;
 // A block of PEEL_BLOCK words per walker.  Word `node` is 1 when the node keeps
 // the partials and the subtree exponent that the buffers already hold, and 0
@@ -52,11 +42,6 @@ struct WalkerOut {
 // the rescale exponents of the node's subtree.  One buffer holds both, because
 // a browser allows 8 storage buffers to a shader stage.
 @group(0) @binding(5) var<storage, read_write> peel_state: array<i32>;
-
-var<workgroup> group_hi: array<f32, WORKGROUP>;
-var<workgroup> group_lo: array<f32, WORKGROUP>;
-var<workgroup> group_exponent: array<i32, WORKGROUP>;
-var<workgroup> group_flag: array<u32, WORKGROUP>;
 
 fn tip(leaf: u32, s: u32, p: u32) -> f32 {
     let code = inputs[INPUT_CODES + leaf * N_PATTERNS + p];
@@ -115,11 +100,6 @@ fn keep(m: vec2<f32>, exponent: i32, flag: u32) -> Part {
     }
     let e = exponent + parts.exp;
     return Part(parts.fract, low, e, flag | select(0u, 1u, past_limit(e)));
-}
-
-fn times(a: Part, b: Part) -> Part {
-    return keep(ff_mul(vec2<f32>(a.hi, a.lo), vec2<f32>(b.hi, b.lo)),
-                a.exponent + b.exponent, a.flag | b.flag);
 }
 
 // The site value of pattern p, normalized, or the floor when it is zero.
@@ -183,46 +163,27 @@ fn site(w: u32, p: u32) -> Part {
 
 @compute @workgroup_size(WORKGROUP)
 fn main(@builtin(local_invocation_index) lid: u32,
-        @builtin(workgroup_id) wid: vec3<u32>) {
-    ff_prelude();
-    let w = wid.x;
-    var acc = Part(0.5, 0.0, 1, 0u);
-    // Every invocation runs the same number of rounds and skips a pattern
-    // past the end inside the loop.  Mesa's llvmpipe (LLVM 20.1.2) crashes
-    // when a whole group of its vector lanes skips a loop that calls site().
-    for (var round = 0u; round < (N_PATTERNS + WORKGROUP - 1u) / WORKGROUP; round = round + 1u) {
+        @builtin(workgroup_id) wid: vec3<u32>,
+        @builtin(num_workgroups) groups: vec3<u32>) {
+    // Workgroup g of an (X, Y) grid peels block g % BLOCKS of WORKGROUP
+    // patterns of walker g / BLOCKS.  A workgroup past the last block returns
+    // at once; the test is the same for every invocation of a workgroup.
+    let g = wid.x + wid.y * groups.x;
+    let walkers = arrayLength(&orders) / ((N_LEAVES - 1u) * 3u);
+    if (g >= walkers * BLOCKS) { return; }
+    let w = g / BLOCKS;
+    let block = g % BLOCKS;
+    // The loop runs one round, and skips a pattern past the end inside it.
+    // Mesa's llvmpipe (LLVM 20.1.2) crashes when a whole group of its vector
+    // lanes skips a loop that calls site().
+    for (var round = block; round < block + 1u; round = round + 1u) {
         let p = round * WORKGROUP + lid;
         if (p >= N_PATTERNS) { continue; }
-        var base = site(w, p);
-        var weight = inputs[INPUT_WEIGHTS + p];
-        loop {
-            if (weight == 0u) { break; }
-            if ((weight & 1u) == 1u) { acc = times(acc, base); }
-            weight = weight >> 1u;
-            if (weight == 0u) { break; }
-            base = times(base, base);
-        }
-    }
-    group_hi[lid] = acc.hi;
-    group_lo[lid] = acc.lo;
-    group_exponent[lid] = acc.exponent;
-    group_flag[lid] = acc.flag;
-    workgroupBarrier();
-    for (var stride = WORKGROUP / 2u; stride > 0u; stride = stride / 2u) {
-        if (lid < stride) {
-            let c = times(Part(group_hi[lid], group_lo[lid], group_exponent[lid], group_flag[lid]),
-                          Part(group_hi[lid + stride], group_lo[lid + stride],
-                               group_exponent[lid + stride], group_flag[lid + stride]));
-            group_hi[lid] = c.hi;
-            group_lo[lid] = c.lo;
-            group_exponent[lid] = c.exponent;
-            group_flag[lid] = c.flag;
-        }
-        workgroupBarrier();
-    }
-    if (lid == 0u) {
-        let e = group_exponent[0];
-        out[w] = WalkerOut(group_hi[0], group_lo[0], e, group_flag[0],
-                           fitness_of(group_hi[0], e), 0u, 0u, 0u);
+        let value = site(w, p);
+        let at = 4u * (w * N_PATTERNS + p);
+        sites[at] = bitcast<u32>(value.hi);
+        sites[at + 1u] = bitcast<u32>(value.lo);
+        sites[at + 2u] = bitcast<u32>(value.exponent);
+        sites[at + 3u] = value.flag;
     }
 }

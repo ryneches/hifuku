@@ -157,7 +157,7 @@ fn read_anchor(w: u32, k: u32, lid: u32) {
     var b = vec2<f32>(0.0, 0.0);
     var n_shared = 0i;
     var n_split = 0i;
-    // Every invocation runs the same number of rounds (see walker_peel.wgsl).
+    // Every invocation runs the same number of rounds (see walker_product.wgsl).
     for (var round = 0u; round < (N_NODES - 1u + WORKGROUP - 1u) / WORKGROUP; round = round + 1u) {
         let v = round * WORKGROUP + lid;
         if (v >= N_NODES - 1u) { continue; }

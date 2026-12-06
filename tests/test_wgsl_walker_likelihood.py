@@ -148,15 +148,16 @@ def test_leaf_rows_of_the_wrong_length_are_refused(tmp_path):
 
 
 def test_the_peel_leaves_storage_bindings_free():
-    # A browser allows 8 storage buffers per stage; the peel reads its tips,
+    # A browser allows 8 storage buffers per stage.  The peel reads its tips,
     # weights and frequencies from one packed buffer and keeps its node flags
-    # and subtree exponents in one more, so it declares six, and the
-    # float-float library at most one more, for its runtime zero.  That
-    # leaves one buffer free.
+    # and subtree exponents in one more, so it declares six, and it uses no
+    # float-float arithmetic, so it binds no runtime zero.  The product kernel
+    # declares three, and the float-float library at most one more.
     from hifuku.wgsl.arithmetic import ARITHMETICS
-    from hifuku.wgsl.walker import peel_source
+    from hifuku.wgsl.walker import peel_source, product_source
+    assert peel_source(8, 15, 50, 4).count("var<storage") == 6
     for arithmetic in ARITHMETICS:
-        assert peel_source(8, 15, 50, 4, arithmetic).count("var<storage") <= 7
+        assert product_source(8, 50, 4, arithmetic).count("var<storage") <= 4
 
 
 @pytest.mark.parametrize("n_patterns", [1, 63, 64, 65, 400])
@@ -301,10 +302,22 @@ def test_walkers_beyond_one_dispatch(tmp_path, monkeypatch):
     trees, aln, model, table = _case(tmp_path, "gtr", 16, 200, 5, seed=11)
     _ctrees, states, rows = _walkers(trees, aln, model, table)
     whole = walker.walker_fitness(states, rows, aln, model)
-    monkeypatch.setattr(walker, "workgroup_limit", lambda: 1)
+    # A limit of one walker's peel workgroups: one walker per dispatch.
+    monkeypatch.setattr(walker, "workgroup_limit", lambda: walker.peel_blocks(200))
     parts = walker.walker_fitness(states, rows, aln, model)
     assert np.array_equal(parts.fitness, whole.fitness)
     assert np.array_equal(parts.exponent, whole.exponent)
+
+
+def test_a_walker_past_the_workgroup_limit_is_refused(tmp_path, monkeypatch):
+    # The peel of one walker takes one workgroup per block of 64 patterns, so
+    # 200 patterns need 4, and a limit of 3 cannot hold one walker.
+    import hifuku.wgsl.walker as walker
+    trees, aln, model, table = _case(tmp_path, "gtr", 16, 200, 2, seed=11)
+    _ctrees, states, rows = _walkers(trees, aln, model, table)
+    monkeypatch.setattr(walker, "workgroup_limit", lambda: 3)
+    with pytest.raises(ValueError, match="workgroups"):
+        walker.walker_fitness(states, rows, aln, model)
 
 
 def _partials_per_walker(n_taxa, n_states, n_patterns):
