@@ -336,7 +336,8 @@ class TestGPUMatchesCPU_Protein:
 def test_each_scaled_node_is_scaled_by_a_power_of_two(tmp_path, monkeypatch, seq_type):
     """A node whose largest partial passes the rescale threshold is scaled by
     the power of two of that element, so its largest scaled partial lies in
-    [1/2, 1), and the scaling rounds nothing."""
+    [1/2, 1).  A scale by the reciprocal of that element gives 1 or the
+    float32 number below it."""
     import hifuku.gpu_pruning as gpu_pruning
     from hifuku.constants import _RESCALE_THRESHOLD
     from tests.likelihood_cases import MODELS, random_case
@@ -357,6 +358,8 @@ def test_each_scaled_node_is_scaled_by_a_power_of_two(tmp_path, monkeypatch, seq
     nodes = gpu_pruning._build_node_order(tree)[:, 0]
     largest = partials[nodes].max(axis=1)
     scaled = largest[largest > _RESCALE_THRESHOLD]
+    # Each node rescales, so its children's partials are at most 1, and the
+    # edges of this case are too short to bring a node below the threshold.
     assert scaled.size == largest.size
     assert np.all((scaled >= 0.5) & (scaled < 1.0)), (scaled.min(), scaled.max())
 
