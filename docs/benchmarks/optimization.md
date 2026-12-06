@@ -59,6 +59,10 @@ below.
   float32, and refine it in float-float only near a decision. The product
   above took less than 1% of a pass, so the filter could save less than
   that. It was not built.
+  References: [:material-note-text-outline: Fortune & Van Wyk 1996](../theory/literature/fortune1996static.md)
+  (the static filter and its cost model) ·
+  [:material-note-text-outline: Joldes et al. 2017](../theory/literature/joldes2017tight.md)
+  (the float-float product that the filter would replace).
 - **2026-12-07, accepted:** peel each block of 64 patterns of a walker in
   its own workgroup
   ([06285c2](https://github.com/ryneches/hifuku/commit/06285c2),
@@ -70,6 +74,8 @@ below.
   (`walker_product.wgsl`) in the same order as before, so the results are
   the same bit for bit. A pass at 256 × 128, 20 states went from 428 ms to
   128 ms (3.34×), and at 256 × 512, 4 states from 130 ms to 67 ms (1.95×).
+  References: [:material-note-text-outline: Ayres et al. 2019](../theory/literature/ayres2019.md)
+  (p. 1053: the site pattern as the unit of GPU parallelism within a node).
 
 ### Transition matrices (`pmat.wgsl`)
 
@@ -82,6 +88,12 @@ below.
   them in float-float only where a result is close to a decision. A
   refinement of a matrix would force the nodes above it to be peeled again,
   which costs more than the float-float matrices it saves. It was not built.
+  References: [:material-note-text-outline: Shewchuk 1997](../theory/literature/shewchuk1997adaptive.md)
+  (an approximation and its corrections, T₀, T₁, ...) ·
+  [:material-note-text-outline: Ogita et al. 2005](../theory/literature/ogita2005accurate.md)
+  (Dot2: a float32 dot product and a separate error term) ·
+  [:material-note-text-outline: Fortune & Van Wyk 1996](../theory/literature/fortune1996static.md)
+  (the cost of a filter).
 
 ### Change detection (`walk.wgsl`, kernels `rebuild_flags` and `dirty`)
 
@@ -139,6 +151,9 @@ seeds.
   pattern. A pass at 256 × 512, 4 states went from 71 ms to 58 ms (1.23×).
   The last bits of the CUDA fitness changed, so the surveys recorded before
   this change do not replay bit for bit.
+  References: [:material-note-text-outline: Higham 2002](../theory/literature/higham2002.md)
+  (equation 2.1: a product by a power of the base changes only the
+  exponent, so it is exact while the exponent stays in range).
 
 ### Stand-alone likelihood (`gpu_pruning.py`)
 
@@ -148,6 +163,8 @@ seeds.
   The same change as in the survey walk. One kernel launch at 512 taxa,
   2000 patterns and 20 states went from 13.4 ms to 10.8 ms (1.24×), and at
   4 states from 1.25 ms to 0.79 ms.
+  References: [:material-note-text-outline: Higham 2002](../theory/literature/higham2002.md)
+  (equation 2.1).
 
 ### Result
 
