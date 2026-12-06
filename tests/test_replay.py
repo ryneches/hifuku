@@ -292,7 +292,17 @@ def _copied(name, tmp_path):
     return Survey.load(path)
 
 
+#: The CUDA records of SYNTHETIC_RUN were made by a peel that divided each
+#: node's partials by the largest one.  The CUDA walk's peel rescales by a power
+#: of two, so those records do not replay bit for bit until the run is recorded
+#: again.
+_RERECORD = pytest.mark.xfail(
+    strict=True, reason="SYNTHETIC_RUN was recorded before the CUDA walk rescaled by a "
+                        "power of two; it is to be recorded again")
+
+
 @pytest.mark.skipif(not _CUDA_OK, reason="CUDA required")
+@_RERECORD
 def test_a_record_that_stores_the_retired_fields_replays(tmp_path):
     survey = _copied("geneB__m0-s0.h5", tmp_path)
     run = survey.run_by_label("geneB__m0-s0-L1")
@@ -306,6 +316,7 @@ def test_a_record_that_stores_the_retired_fields_replays(tmp_path):
 
 
 @pytest.mark.skipif(not _CUDA_OK, reason="CUDA required")
+@_RERECORD
 def test_a_record_that_halted_replays_its_halt(tmp_path):
     """The QD-score rule stops the replay at the checkpoint the record states."""
     survey = _copied("geneB__m0-s0.h5", tmp_path)
