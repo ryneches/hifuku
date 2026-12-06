@@ -119,6 +119,12 @@ def _inputs(codes: np.ndarray, weights: np.ndarray, freqs: np.ndarray) -> Packed
                  "freqs": np.ascontiguousarray(freqs, dtype=np.float32)})
 
 
+def peel_state_words(n_leaves: int, n_patterns: int) -> int:
+    """Words of the peel state per walker: one flag per node, then the subtree
+    exponent of each internal node and pattern (``PEEL_BLOCK`` in the kernel)."""
+    return (2 * n_leaves - 1) + max(n_leaves - 2, 1) * n_patterns
+
+
 def peel_source(n_leaves: int, n_nodes: int, n_patterns: int, n_states: int,
                 arithmetic: Arithmetic) -> str:
     """Return the WGSL source of the peel kernel for one tree and alignment size."""
@@ -153,6 +159,7 @@ class _PeelSetup:
     n_nodes: int
     n_patterns: int
     per_partials: int         # bytes of partials per walker
+    per_state: int            # bytes of the peel state (flags, exponents) per walker
     most: int                 # walkers per dispatch
 
 
@@ -192,6 +199,7 @@ def _peel_setup(states: np.ndarray, leaf_rows: np.ndarray, alignment, model,
             f"storage limit of {limit} bytes of the device.")
     return _PeelSetup(peel_source(n_leaves, n_nodes, n_patterns, S, arithmetic), inputs,
                       orders, lengths, n_leaves, n_nodes, n_patterns, per_partials,
+                      peel_state_words(n_leaves, n_patterns) * 4,
                       min(fit, workgroup_limit()))
 
 
@@ -233,11 +241,13 @@ def walker_fitness(states: np.ndarray, leaf_rows: np.ndarray, alignment, model,
         count = min(setup.most, M - first)
         pmat = transition_matrices_ff(model, setup.lengths[first:first + count].ravel(),
                                       arithmetic)
+        # The peel state starts as zeros, so the kernel peels every node.
         raw = run_kernel(setup.source, [setup.inputs.words,
                                         setup.orders[first:first + count].ravel(),
                                         pmat.ravel()],
                          _OUT.itemsize * count, count, arithmetic,
-                         scratch=(setup.per_partials * count,), name="walker peel")
+                         scratch=(setup.per_partials * count,
+                                  setup.per_state * count), name="walker peel")
         pieces.append(np.frombuffer(raw, dtype=_OUT))
     out = np.concatenate(pieces)
     flagged = np.flatnonzero(out["flag"])

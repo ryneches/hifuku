@@ -61,19 +61,22 @@ fn lengths(i: u32) {
 // is peeled when its children differ from the step before, or when the matrix
 // or the partials of a child changed.  The rows are in post-order, so the flags
 // of each child are set before those of its parent.  The flags compare node
-// indices, so they hold however a move numbers its nodes.  params: M, and 1
-// when every matrix and node is new, at the first step of a pass.
+// indices, so they hold however a move numbers its nodes.  A node's word in the
+// peel state (walker_peel.wgsl) is 1 when it keeps its partials and 0 when it
+// is peeled; a leaf is always kept.  params: M, and 1 when every matrix and
+// node is new, at the first step of a pass.
 fn dirty(m: u32) {
     if (m >= params[0]) { return; }
     let full = params[1] == 1u;
     let base = m * N_NODES;
+    let keep = m * PEEL_BLOCK;
     for (var v = 0u; v < N_NODES; v = v + 1u) {
         var t = 0.0;
         if (v != N_NODES - 1u) { t = states[m * N4 + 3u * N_NODES + v]; }
         let changed = full || bitcast<u32>(t) != bitcast<u32>(prev_lengths[base + v]);
         rebuild[base + v] = select(0u, 1u, changed);
         prev_lengths[base + v] = t;
-        peel_flags[base + v] = 0u;
+        peel_state[keep + v] = 1;
     }
     for (var row = 0u; row < N_LEAVES - 1u; row = row + 1u) {
         let o = (m * (N_LEAVES - 1u) + row) * 3u;
@@ -84,8 +87,8 @@ fn dirty(m: u32) {
         let moved = full || orders[o + 1u] != prev_children[at]
                     || orders[o + 2u] != prev_children[at + 1u];
         let d = moved || rebuild[base + l] == 1u || rebuild[base + r] == 1u
-                || peel_flags[base + l] == 1u || peel_flags[base + r] == 1u;
-        peel_flags[base + node] = select(0u, 1u, d);
+                || peel_state[keep + l] == 0 || peel_state[keep + r] == 0;
+        peel_state[keep + node] = select(1, 0, d);
         prev_children[at] = orders[o + 1u];
         prev_children[at + 1u] = orders[o + 2u];
     }

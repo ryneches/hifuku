@@ -59,9 +59,41 @@ def test_a_later_step_rebuilds_only_the_changed_matrices(three_gene_anchors):
     walk.archive.walk = None
 
 
+def test_a_later_step_peels_fewer_nodes_than_all(three_gene_anchors):
+    """After topology moves, the last step of a pass peels the nodes above the
+    change, not every internal node of every walker."""
+    s = three_gene_anchors
+    walk, slots, _start, _parents = _walk(s, _walkers(s, 16, seed=9), 4, TOPOLOGY)
+    walk.run_pass(slots, np.arange(16, dtype=np.int32))
+    from hifuku.wgsl.walker import peel_state_words
+    block = peel_state_words(walk.n_leaves, s["alns"]["A"].patterns.shape[1])
+    state = walk.resident.read("walk_peel_state", 0, walk.M * block).reshape(walk.M, block)
+    peeled = state[:, walk.n_leaves:walk.n_nodes] == 0
+    assert 0 < peeled.sum() < peeled.size
+    walk.archive.walk = None
+
+
 @pytest.mark.parametrize("mix", [TOPOLOGY, EVERY], ids=["topology", "every"])
 def test_the_incremental_pass_equals_the_full_pass(three_gene_anchors, monkeypatch, mix):
     s = three_gene_anchors
     trees = _walkers(s, 24, seed=11)
+    _assert_same_pass(_pass(s, trees, 8, mix, False, monkeypatch),
+                      _pass(s, trees, 8, mix, True, monkeypatch))
+
+
+def test_a_pass_of_prune_regrafts_equals_the_full_pass(three_gene_anchors, monkeypatch):
+    s = three_gene_anchors
+    trees = _walkers(s, 16, seed=5)
+    mix = dict(p_move_spr=1.0, p_move_nni=0.0, p_move_slide=0.0, p_move_scale=0.0)
+    _assert_same_pass(_pass(s, trees, 8, mix, False, monkeypatch),
+                      _pass(s, trees, 8, mix, True, monkeypatch))
+
+
+def test_a_pass_of_branch_scales_equals_the_full_pass(three_gene_anchors, monkeypatch):
+    """A branch scale writes every edge length, so the step after it rebuilds
+    and peels everything; a slide after it is incremental again."""
+    s = three_gene_anchors
+    trees = _walkers(s, 16, seed=13)
+    mix = dict(p_move_spr=0.0, p_move_nni=0.0, p_move_slide=0.5, p_move_scale=0.5)
     _assert_same_pass(_pass(s, trees, 8, mix, False, monkeypatch),
                       _pass(s, trees, 8, mix, True, monkeypatch))

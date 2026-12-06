@@ -45,6 +45,15 @@ struct WalkerOut {
 @group(0) @binding(2) var<storage, read> pmat: array<f32>;      // ((walker, node, s), x)
 @group(0) @binding(3) var<storage, read_write> out: array<WalkerOut>;
 @group(0) @binding(4) var<storage, read_write> partials: array<f32>;
+// A block of PEEL_BLOCK words per walker.  Word `node` is 1 when the node keeps
+// the partials and the subtree exponent of the step before, and 0 when the
+// peel computes them; a buffer of zeros peels every node.  The words after
+// N_NODES hold, for each internal node and pattern, the sum of the rescale
+// exponents of the node's subtree.  One buffer holds both, because a browser
+// allows 8 storage buffers to a shader stage.
+@group(0) @binding(5) var<storage, read_write> peel_state: array<i32>;
+
+const PEEL_BLOCK: u32 = N_NODES + N_INNER * N_PATTERNS;
 
 var<workgroup> group_hi: array<f32, WORKGROUP>;
 var<workgroup> group_lo: array<f32, WORKGROUP>;
@@ -61,6 +70,16 @@ fn tip(leaf: u32, s: u32, p: u32) -> f32 {
 
 fn partial_at(w: u32, node: u32, s: u32, p: u32) -> u32 {
     return ((w * N_INNER + node - N_LEAVES) * N_STATES + s) * N_PATTERNS + p;
+}
+
+fn sub_at(w: u32, node: u32, p: u32) -> u32 {
+    return w * PEEL_BLOCK + N_NODES + (node - N_LEAVES) * N_PATTERNS + p;
+}
+
+// The sum of the rescale exponents of node's subtree; zero for a leaf.
+fn sub_exp(w: u32, node: u32, p: u32) -> i32 {
+    if (node < N_LEAVES) { return 0; }
+    return peel_state[sub_at(w, node, p)];
 }
 
 fn value(w: u32, node: u32, s: u32, p: u32) -> f32 {
@@ -109,10 +128,12 @@ fn times(a: Part, b: Part) -> Part {
 // Each internal node reads the partials of its two children once, forms its S
 // products, scales them by the power of two of the largest (exact for normal
 // results), and writes each partial once.  A node with no positive product
-// stores its products as they are.
+// stores its products as they are.  A node whose word in peel_state is 1 keeps the
+// partials and the subtree exponent of the step before.  Each node stores the
+// sum of the exponents of its subtree; integer sums are exact and do not
+// depend on order, so the root's sum equals a running sum over every node.
 fn site(w: u32, p: u32) -> Part {
     let first = w * (N_LEAVES - 1u) * 3u;
-    var exponent: i32 = 0;
     var left_partials: array<f32, N_STATES>;
     var right_partials: array<f32, N_STATES>;
     var products: array<f32, N_STATES>;
@@ -120,6 +141,9 @@ fn site(w: u32, p: u32) -> Part {
         let node = u32(orders[first + 3u * i]);
         let left = u32(orders[first + 3u * i + 1u]);
         let right = u32(orders[first + 3u * i + 2u]);
+        // The flag is the same for every invocation of the workgroup, which
+        // peels one walker, so control flow stays uniform.
+        if (peel_state[w * PEEL_BLOCK + node] == 1) { continue; }
         load(w, left, p, &left_partials);
         load(w, right, p, &right_partials);
         var largest = 0.0;
@@ -127,21 +151,23 @@ fn site(w: u32, p: u32) -> Part {
             products[s] = edge(w, left, s, &left_partials) * edge(w, right, s, &right_partials);
             largest = max(largest, products[s]);
         }
+        var shift: i32 = 0;
         if (largest > 0.0) {
-            let shift = frexp(largest).exp;
+            shift = frexp(largest).exp;
             for (var s = 0u; s < N_STATES; s = s + 1u) {
                 partials[partial_at(w, node, s, p)] = ldexp(products[s], -shift);
             }
-            exponent = exponent + shift;
         } else {
             for (var s = 0u; s < N_STATES; s = s + 1u) {
                 partials[partial_at(w, node, s, p)] = products[s];
             }
         }
+        peel_state[sub_at(w, node, p)] = shift + sub_exp(w, left, p) + sub_exp(w, right, p);
     }
     let root = first + 3u * (N_LEAVES - 2u);
     let left = u32(orders[root + 1u]);
     let right = u32(orders[root + 2u]);
+    let exponent = sub_exp(w, left, p) + sub_exp(w, right, p);
     load(w, left, p, &left_partials);
     load(w, right, p, &right_partials);
     var total = 0.0;
