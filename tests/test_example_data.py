@@ -44,7 +44,7 @@ SYNTHETIC = (Path(__file__).parents[1] / "datasets" / "reference-surveys"
 
 SURVEYS = Path(__file__).parents[1] / "surveys"
 
-#: The NCLDV move-mix survey holds sixty files, so one file of each gene is
+#: The NCLDV move-mix survey holds a hundred files, so one file of each gene is
 #: checked.  The ordination survey holds a chart file per chart and the
 #: ordination file; one chart file and the ordination file are checked.
 NCLDV_FILES = tuple(
@@ -85,30 +85,81 @@ def _records(survey) -> dict:
 
 # ---- integrity -----------------------------------------------------------------
 
-def _manifest(name: str) -> dict:
-    """The manifest of an example dataset in ``datasets/README.md``: each file's
-    gene and the labels of its runs, from the fenced block headed
-    ``manifest <name>``."""
-    text = (Path(__file__).parents[1] / "datasets" / "README.md").read_text(
-        encoding="utf-8")
-    head = f"```manifest {name}\n"
-    assert head in text, f"datasets/README.md has no manifest of {name}"
-    block = text.split(head, 1)[1].split("```", 1)[0]
+ROOT = Path(__file__).parents[1]
+
+#: The READMEs beside the inputs of the example surveys, which hold their
+#: manifests.
+MANIFEST_READMES = (ROOT / "datasets" / "synthetic_2d" / "README.md",
+                    ROOT / "datasets" / "ncldv_markers" / "README.md")
+
+
+def _segments(stem: str, tokens) -> list:
+    """Run labels from segment tokens: ``L1-L<k>`` is ``<stem>-L1`` to
+    ``<stem>-L<k>``, and any other token ``t`` is ``<stem>-t``."""
+    labels = []
+    for token in tokens:
+        if token.startswith("L1-L"):
+            labels += [f"{stem}-L{k}" for k in range(1, int(token[4:]) + 1)]
+        else:
+            labels.append(f"{stem}-{token}")
+    return labels
+
+
+def _manifests() -> dict:
+    """Every manifest: for each folder, by its path from the repository root,
+    each file's path in it and its runs, as {label: set of genes}.
+
+    A ``manifest-segments`` line is a file, its one gene and its segment
+    tokens; a ``manifest-runs`` line is a file and its runs as
+    ``label:gene,gene``.
+    """
     out = {}
-    for line in block.strip().splitlines():
-        file, gene, *segments = line.split()
-        stem = file.removesuffix(".h5")
-        out[file] = (gene, sorted(f"{stem}-{s}" for s in segments))
+    for readme in MANIFEST_READMES:
+        text = readme.read_text(encoding="utf-8")
+        for kind in ("manifest-segments", "manifest-runs"):
+            for part in text.split(f"```{kind} ")[1:]:
+                head, block = part.split("\n", 1)
+                block = block.split("```", 1)[0]
+                files = {}
+                for line in block.strip().splitlines():
+                    name, *fields = line.split()
+                    if kind == "manifest-segments":
+                        gene, *tokens = fields
+                        stem = Path(name).stem
+                        files[name] = {label: {gene} for label in _segments(stem, tokens)}
+                    else:
+                        files[name] = {label: set(genes.split(","))
+                                       for label, genes in (f.rsplit(":", 1) for f in fields)}
+                out[head.strip()] = files
     return out
 
 
-def test_the_synthetic_survey_holds_what_its_manifest_lists():
-    manifest = _manifest(SYNTHETIC.name)
-    assert sorted(p.name for p in SYNTHETIC.glob("*.h5")) == sorted(manifest)
-    for file, (gene, labels) in manifest.items():
-        survey = Survey.load(SYNTHETIC / file)
-        assert sorted(run.label for run in survey.runs) == labels, file
-        assert {r.gene for run in survey.runs for r in run.surveys} == {gene}, file
+def _holdings(path: Path) -> dict:
+    """The runs of a survey file, as {label: set of genes}."""
+    survey = Survey.load(path, verify=False)
+    return {run.label: {r.gene for r in run.surveys} for run in survey.runs}
+
+
+def test_every_example_survey_has_a_manifest():
+    assert {"datasets/reference-surveys/explore-20261120T063308Z",
+            "surveys/move-mix/explore-20261124T041851Z",
+            "surveys/ncldv-ordination"} <= set(_manifests())
+
+
+@pytest.mark.parametrize("folder", sorted(_manifests()))
+def test_an_example_survey_holds_what_its_manifest_lists(folder):
+    """The folder holds exactly the files listed, and each file holds exactly
+    the runs and genes listed.  The synthetic survey is in the repository; a
+    survey under surveys/ is skipped where a machine does not hold it."""
+    manifest = _manifests()[folder]
+    root = ROOT / folder
+    if not root.exists():
+        if folder.startswith("surveys/"):
+            pytest.skip(f"{folder} is not present on this machine")
+        pytest.fail(f"{folder} is missing")
+    assert sorted(str(p.relative_to(root)) for p in root.rglob("*.h5")) == sorted(manifest)
+    for name, runs in manifest.items():
+        assert _holdings(root / name) == runs, name
 
 
 @pytest.mark.parametrize("path", EXAMPLE_FILES, ids=_id)

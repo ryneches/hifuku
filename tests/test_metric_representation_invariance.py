@@ -23,7 +23,7 @@ from hifuku.nj import nj_tree
 from hifuku.taxa import TaxonTable
 from hifuku.tree_io import read_tree
 
-_SYNTH = Path(__file__).resolve().parents[1] / "datasets" / "synthetic_2d"
+_SYNTH = Path(__file__).resolve().parents[1] / "datasets" / "fixtures" / "synthetic_2d"
 
 
 @pytest.fixture(scope="module")

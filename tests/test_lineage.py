@@ -453,7 +453,7 @@ class TestOnTheDeviceAResumeReachesTheSamePlaceByEveryRoute:
         from hifuku.framework import Framework, FrameworkSpec
         from hifuku.survey_io import Run, Survey, SurveyRecord, SurveyRun
 
-        data = Path(__file__).resolve().parents[1] / "datasets" / "synthetic_2d"
+        data = Path(__file__).resolve().parents[1] / "datasets" / "fixtures" / "synthetic_2d"
         genes = ("geneA", "geneB", "geneC")
         spec = FrameworkSpec(
             alignments={g: str(data / f"{g}.fasta") for g in genes},

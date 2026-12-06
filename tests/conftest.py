@@ -73,12 +73,52 @@ def four_taxon_spec(folder: Path) -> FrameworkSpec:
 
 
 @pytest.fixture
+def schema11_record():
+    """A survey file of schema 11, which this build refuses.
+
+    The current code cannot write schema 11, so the fixture gives the stored
+    file ``datasets/fixtures/old_schema/schema11_record.h5``.  To make it again,
+    check out commit 80ab8b8, the last build that writes schema 11, and run,
+    from the repository root with the package installed from that checkout::
+
+        from pathlib import Path
+        from hifuku.batch import Batch, WorkSpec
+        from hifuku.framework import Framework, FrameworkSpec
+        from hifuku.survey_io import Survey, SurveyRun
+
+        rows = {"gA": ["EEEEFFFFPP", "EEEEFFFFPW", "EEEEFFFFWW", "EEEEFFWWWW"],
+                "gB": ["EEFFFFPPPP", "EEFFFFPPWW", "EEFFFFWWWW", "EEFFWWWWWW"],
+                "gC": ["EFFFFPPPPP", "EFFFFPPWWW", "EFFFFWWWWW", "EFFWWWWWWW"]}
+        paths = {}
+        for label, seqs in rows.items():
+            p = Path(f"{label}.faa")
+            p.write_text("".join(f">t{i}\\n{s}\\n" for i, s in enumerate(seqs)))
+            paths[label] = str(p)
+        spec = FrameworkSpec(alignments=paths, charts=[("gA", "gB", "gC")],
+                             model="lg", w=0.5, min_occupancy=0.0)
+        framework = Framework.build(spec)
+        batch = Batch(framework=spec, label="one",
+                      work=[WorkSpec(chart=0, genes=["gA"])],
+                      params=dict(cell=0.05, seed=0, force_full_run=True,
+                                  logl_margin=50.0, n_iters=1000))
+        run = SurveyRun.prepare(batch, framework, device="cpu")
+        run.execute(run.tasks[0], monitor=False)
+        Survey(framework=framework, runs=[run.finish()]).save("schema11_record.h5")
+
+    Commit 08b855182747 is the last build that reads schema 11, which the
+    refusal names.
+    """
+    from tests.fixture_inputs import OLD_SCHEMA
+    return OLD_SCHEMA / "schema11_record.h5"
+
+
+@pytest.fixture
 def synthetic_spec(tmp_path):
     """The four-taxon spec of :func:`four_taxon_spec`, in the test's folder."""
     return four_taxon_spec(tmp_path)
 
 
-_SYNTH_2D = Path(__file__).resolve().parents[1] / "datasets" / "synthetic_2d"
+from tests.fixture_inputs import SYNTHETIC_2D as _SYNTH_2D  # noqa: E402
 
 
 @pytest.fixture(scope="module")

@@ -22,7 +22,7 @@ from hifuku.pruning import log_likelihood
 from hifuku.substitution import jc69
 from hifuku.taxa import TaxonTable
 
-_SYNTH = Path(__file__).resolve().parents[1] / "datasets" / "synthetic_2d"
+_SYNTH = Path(__file__).resolve().parents[1] / "datasets" / "fixtures" / "synthetic_2d"
 
 
 @pytest.fixture(scope="module")

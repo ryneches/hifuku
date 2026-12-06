@@ -220,7 +220,7 @@ def _device_legs(tmp_path_factory, device, n_iters):
 
     from hifuku.framework import Framework, FrameworkSpec
 
-    data = Path(__file__).resolve().parents[1] / "datasets" / "synthetic_2d"
+    data = Path(__file__).resolve().parents[1] / "datasets" / "fixtures" / "synthetic_2d"
     genes = ("geneA", "geneB", "geneC")
     spec = FrameworkSpec(alignments={g: str(data / f"{g}.fasta") for g in genes},
                          charts=[genes], model="auto", min_occupancy=0.0)

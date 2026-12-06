@@ -5,20 +5,16 @@ The stored example surveys have tests of their own in
 """
 from __future__ import annotations
 
-from pathlib import Path
-
 import pytest
 
 from hifuku.survey_io import Survey
 
-DATA = Path(__file__).parent / "data"
 
-
-def test_a_schema_11_file_is_refused_with_the_commit_that_reads_it():
+def test_a_schema_11_file_is_refused_with_the_commit_that_reads_it(schema11_record):
     """A file written before this build is not read, and the refusal says
     where it can be read."""
     with pytest.raises(ValueError, match="schema version 11.*08b855182747"):
-        Survey.load(DATA / "schema11_record.h5")
+        Survey.load(schema11_record)
 
 
 def test_a_small_survey_file_verifies(synthetic_spec, framework, tmp_path):
