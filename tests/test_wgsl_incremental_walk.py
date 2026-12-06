@@ -31,6 +31,34 @@ def _pass(s, trees, K, mix, incremental, monkeypatch):
     return out
 
 
+def _two_passes(s, trees, K, mix, incremental, monkeypatch):
+    """The candidates of the second of two passes, each from the same slots."""
+    import hifuku.wgsl.walk as walk_module
+    original = walk_module.WgslWalk.__init__
+
+    def init(self, *args, **kwargs):
+        original(self, *args, incremental=incremental, **kwargs)
+    with monkeypatch.context() as patch:
+        patch.setattr(walk_module.WgslWalk, "__init__", init)
+        walk, slots, _start, _parents = _walk(s, trees, K, mix)
+    niches = np.arange(len(trees), dtype=np.int32)
+    walk.run_pass(slots, niches)
+    walk.run_pass(slots[::-1].copy(), niches[::-1].copy())
+    out = walk.candidates()
+    walk.archive.walk = None
+    return out
+
+
+def _zero_leaf_edges(trees):
+    """Every leaf edge of length zero.  The first step must then rebuild those
+    matrices although the zeroed history holds the same length, and sister
+    leaves that differ at a site give it the likelihood zero, so the peel
+    takes the floor."""
+    for t in trees:
+        t.edge_len[:t.n_leaves] = 0.0
+    return trees
+
+
 def _bits(a):
     return np.ascontiguousarray(a).view(np.uint8)
 
@@ -79,6 +107,30 @@ def test_the_incremental_pass_equals_the_full_pass(three_gene_anchors, monkeypat
     trees = _walkers(s, 24, seed=11)
     _assert_same_pass(_pass(s, trees, 8, mix, False, monkeypatch),
                       _pass(s, trees, 8, mix, True, monkeypatch))
+
+
+def test_a_second_pass_equals_the_full_walk(three_gene_anchors, monkeypatch):
+    """A pass that starts from the history of the pass before."""
+    s = three_gene_anchors
+    trees = _walkers(s, 16, seed=17)
+    _assert_same_pass(_two_passes(s, trees, 4, EVERY, False, monkeypatch),
+                      _two_passes(s, trees, 4, EVERY, True, monkeypatch))
+
+
+def test_zero_length_leaf_edges_give_the_full_pass(three_gene_anchors, monkeypatch):
+    import math
+    from hifuku.constants import _SITE_L_FLOOR
+    from hifuku.pruning import pattern_log_likelihoods
+    from hifuku.substitution import jc69
+    s = three_gene_anchors
+    trees = _zero_leaf_edges(_walkers(s, 16, seed=19))
+    # The fixture reaches the floor: on the host, some parent has a site of
+    # likelihood zero, which the host floors.
+    lowest = min(float(np.min(pattern_log_likelihoods(t, s["alns"]["A"], jc69())))
+                 for t in trees)
+    assert lowest <= math.log(_SITE_L_FLOOR) + 1.0
+    _assert_same_pass(_pass(s, trees, 6, TOPOLOGY, False, monkeypatch),
+                      _pass(s, trees, 6, TOPOLOGY, True, monkeypatch))
 
 
 def test_a_pass_of_prune_regrafts_equals_the_full_pass(three_gene_anchors, monkeypatch):

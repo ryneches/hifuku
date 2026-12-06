@@ -349,8 +349,11 @@ seconds.
 From the same parents and generator words, the pass draws the same moves and
 the same generator stream as the CUDA walk. Topology moves give the same
 trees, bit for bit. The fitness is within `walker_fitness_error`, and a niche
-differs only at a cell edge, within `lambda_tolerance`. Every step rebuilds
-every transition matrix and peels the whole tree.
+differs only at a cell edge, within `lambda_tolerance`. The first step of a
+pass rebuilds every transition matrix and peels every node. A later step
+rebuilds only the matrices whose edge length changed, and peels only the
+internal nodes whose children, child matrices or child partials changed. The
+candidates are the same, bit for bit, as when every step does everything.
 
 ::: hifuku.wgsl.walk.WgslWalk
 
