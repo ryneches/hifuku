@@ -106,6 +106,9 @@ nav:
       - Formalized Double-Word Bounds (Muller & Rideau 2022): theory/literature/muller2022formalization.md
       - WGSL Floating-Point Evaluation (W3C 2026): theory/literature/w3c2026wgsl.md
       - Double Rounding (Figueroa 1995): theory/literature/figueroa1995double.md
+      - Floating-Point Filters (Fortune & Van Wyk 1996): theory/literature/fortune1996static.md
+      - Adaptive Precision (Shewchuk 1997): theory/literature/shewchuk1997adaptive.md
+      - Accurate Dot Products (Ogita et al. 2005): theory/literature/ogita2005accurate.md
     - Surface and Chart Geometry:
       - Shepard Interpolation (Shepard 1968): theory/literature/shepard1968.md
       - GDOP (Spilker 1996): theory/literature/spilker1996gdop.md
