@@ -73,14 +73,18 @@ fn rebuild_flags(i: u32) {
 }
 
 // @section dirty
-// For walker m, after the rebuild flags of this step: which internal nodes to
-// peel.  An internal node is peeled when its children differ from the step
-// before, or when the matrix or the partials of a child changed.  The rows are
-// in post-order, so the flags of each child are set before those of its
-// parent.  The flags compare node indices, so they hold however a move numbers
-// its nodes.  A node's word in the peel state is 1 when it keeps its partials
-// and 0 when it is peeled.  params: M, and 1 at the first step of a pass, which
-// peels everything.
+// For row i % (N_LEAVES - 1) of the post-order of walker i / (N_LEAVES - 1),
+// after the rebuild flags of this step: which internal nodes to peel.  An
+// internal node is peeled when its children differ from the step before, or
+// when the matrix of a child is rebuilt, or when a child is peeled; that is,
+// when the first test holds for some internal node of its subtree.  So each
+// invocation tests its own node, and when the test holds it clears the keep
+// flag of the node and of each ancestor, along the parent links of the
+// walker's state.  It stops at a flag already cleared, because the invocation
+// that cleared it clears the rest of the path.  The flags compare node
+// indices, so they hold however a move numbers its nodes.  A node's word in
+// the peel state is 1 when it keeps its partials and 0 when it is peeled.
+// params: M, and 1 at the first step of a pass, which peels everything.
 //
 // The scheme holds because prev_lengths and prev_children describe what
 // walk_pmat, walk_partials and the peel state hold: only the rebuild and the
@@ -88,24 +92,32 @@ fn rebuild_flags(i: u32) {
 // rebuild_flags flag.  The first step of a pass sets every flag, because the
 // history of a newly allocated walk is zeros, which would match an edge of
 // length zero.
-fn dirty(m: u32) {
+fn dirty(i: u32) {
+    let m = i / (N_LEAVES - 1u);
     if (m >= params[0]) { return; }
-    let full = params[1] == 1u;
     let base = m * N_NODES;
     let keep = m * PEEL_BLOCK;
-    for (var row = 0u; row < N_LEAVES - 1u; row = row + 1u) {
-        let o = (m * (N_LEAVES - 1u) + row) * 3u;
-        let node = u32(orders[o]);
-        let l = u32(orders[o + 1u]);
-        let r = u32(orders[o + 2u]);
-        let at = 2u * (base + node);
-        let moved = full || orders[o + 1u] != prev_children[at]
-                    || orders[o + 2u] != prev_children[at + 1u];
-        let d = moved || rebuild[base + l] == 1u || rebuild[base + r] == 1u
-                || peel_state[keep + l] == 0 || peel_state[keep + r] == 0;
-        peel_state[keep + node] = select(1, 0, d);
-        prev_children[at] = orders[o + 1u];
-        prev_children[at + 1u] = orders[o + 2u];
+    let o = i * 3u;
+    let node = u32(orders[o]);
+    let l = u32(orders[o + 1u]);
+    let r = u32(orders[o + 2u]);
+    let at = 2u * (base + node);
+    let local = params[1] == 1u || orders[o + 1u] != prev_children[at]
+                || orders[o + 2u] != prev_children[at + 1u]
+                || rebuild[base + l] == 1u || rebuild[base + r] == 1u;
+    prev_children[at] = orders[o + 1u];
+    prev_children[at + 1u] = orders[o + 2u];
+    if (!local) { return; }
+    // A path to the root holds fewer than N_NODES nodes.  The walk stops at a
+    // node it has cleared before, so parent links that form a cycle end it
+    // too; the bound and the range check of the parent index guard links
+    // that are not a tree in other ways.
+    var v = node;
+    for (var hop = 0u; hop < N_NODES; hop = hop + 1u) {
+        if (atomicExchange(&peel_state[keep + v], 0) == 0) { break; }
+        let parent = i32(round(states[m * N4 + v]));
+        if (parent < 0 || u32(parent) >= N_NODES) { break; }
+        v = u32(parent);
     }
 }
 
