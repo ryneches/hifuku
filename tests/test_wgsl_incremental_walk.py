@@ -198,15 +198,19 @@ def test_the_peel_keeps_the_partials_of_a_kept_node(three_gene_anchors):
     P = s["alns"]["A"].patterns.shape[1]
     S = r._get("walk_pmat").size // (M * N * 4)
     block = peel_state_words(L, P)
-    peel = Step(walk._stage["peel"], M,
-                ("walk_peel_inputs", "walk_orders", "walk_pmat", "walk_peel_out",
-                 "walk_partials", "walk_peel_state"), name="peel", arithmetic=walk.arithmetic)
+    from hifuku.wgsl.walker import peel_blocks
+    peel = Step(walk._stage["peel"], r.grid(M * peel_blocks(P)),
+                ("walk_peel_inputs", "walk_orders", "walk_pmat", "walk_sites",
+                 "walk_partials", "walk_peel_state"), name="peel")
+    product = Step(walk._stage["product"], M,
+                   ("walk_peel_inputs", "walk_sites", "walk_peel_out"),
+                   name="product", arithmetic=walk.arithmetic)
 
     def fitness(keep_all):
         state = r.read("walk_peel_state", 0, M * block).reshape(M, block)
         state[:, :N] = 1 if keep_all else 0
         r.write("walk_peel_state", state.ravel())
-        r.run([peel])
+        r.run([peel, product])
         out = r.read("walk_peel_out", 0, M * 8).reshape(M, 8)
         return out[:, 4].view(np.float32).copy()
 
