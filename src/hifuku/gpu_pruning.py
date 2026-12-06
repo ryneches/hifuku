@@ -3,11 +3,10 @@ GPU Felsenstein pruning via numba.cuda — stateless kernel functions.
 
 Parallelism model
 -----------------
-One CUDA thread per site pattern.  The entire post-order traversal, root
-reduction, and weighted log-likelihood sum are fused into a single kernel
-launch.  Each thread processes all internal nodes sequentially for its
-pattern column, then computes site_logL and contributes to the block-level
-parallel sum, which is accumulated via a single atomic add per block.
+One CUDA thread per site pattern.  Each thread walks the non-root internal
+nodes of the post-order in one kernel launch, for its pattern column, and
+scales each node's partials by a power of two.  The host reads the partials
+of the root's children and forms the site likelihoods and the weighted sum.
 
 Stateless path
 --------------
@@ -38,17 +37,14 @@ import numba
 from numba import cuda
 
 from hifuku.alignment import Alignment
-from hifuku.constants import _N_THREADS, _RESCALE_THRESHOLD, _SITE_L_FLOOR
+from hifuku.constants import _N_THREADS, _RESCALE_THRESHOLD
 from hifuku.substitution import EigenDecomp
 from hifuku.tree_io import HifukuTree
 from hifuku.pruning import _tip_partials_dna, _tip_partials_aa
 
 _RESCALE_THRESHOLD_F32 = numba.float32(_RESCALE_THRESHOLD)
-_SITE_L_FLOOR_F64 = numba.float64(_SITE_L_FLOOR)
-# The device sites below floor site_L with an explicit conditional rather
-# than max().  Two-argument max() and min() fail to resolve under
-# @cuda.jit.  Workaround for https://github.com/numba/numba/issues/10753
-# Sizes the shared-memory reduction of every kernel in this module.
+_LN2_F64 = numba.float64(math.log(2.0))
+# Threads per block of every kernel in this module.
 _THREADS_PER_BLOCK = _N_THREADS
 
 
@@ -97,352 +93,23 @@ def _build_P_mat_batch(tree: HifukuTree, model: EigenDecomp) -> np.ndarray:
 
 
 # ---------------------------------------------------------------------------
-# Fused DNA kernel (traversal + root reduction + parallel sum)
-
-@cuda.jit
-def _pruning_fused_dna_root(
-    partials,    # float32 (n_nodes, 4, n_patterns)
-    P_mat,       # float32 (n_nodes, 4, 4)
-    log_scale,   # float64 (n_patterns,)   zeroed before call
-    node_order,  # int32  (n_internal, 3)
-    n_internal,  # int32
-    root_lc,     # int32
-    root_rc,     # int32
-    freqs,       # float64 (4,)
-    weights,     # float64 (n_patterns,)
-    logL_out,    # float64 (1,)   zeroed before call; atomic accumulator
-    n_patterns,  # int32
-    threshold,   # float32
-):
-    """
-    Fused DNA (4-state) Felsenstein traversal, root reduction, and parallel
-    block-level weighted log-likelihood sum.
-
-    Each thread handles one pattern.  The sum is reduced within the block
-    via shared memory (parallel reduction), then accumulated atomically.
-
-    Ref: felsenstein1981pruning. Ref: ayres2019beagle3 (p. 1053, site-pattern
-    parallelism).
-    """
-    p = cuda.grid(1)
-    tx = cuda.threadIdx.x
-    shmem = cuda.shared.array(_THREADS_PER_BLOCK, numba.float64)
-
-    # --- Post-order traversal ---
-    if p < n_patterns:
-        for i in range(n_internal):
-            k  = node_order[i, 0]
-            lc = node_order[i, 1]
-            rc = node_order[i, 2]
-            pk = cuda.local.array(4, numba.float32)
-            for s in range(4):
-                acc_l = numba.float32(0.0)
-                acc_r = numba.float32(0.0)
-                for x in range(4):
-                    acc_l += P_mat[lc, s, x] * partials[lc, x, p]
-                    acc_r += P_mat[rc, s, x] * partials[rc, x, p]
-                pk[s] = acc_l * acc_r
-            max_val = pk[0]
-            for s in range(1, 4):
-                if pk[s] > max_val:
-                    max_val = pk[s]
-            if max_val > threshold:
-                inv = numba.float32(1.0) / max_val
-                for s in range(4):
-                    partials[k, s, p] = pk[s] * inv
-                log_scale[p] += math.log(numba.float64(max_val))
-            else:
-                for s in range(4):
-                    partials[k, s, p] = pk[s]
-
-        # --- Root reduction ---
-        site_L = numba.float64(0.0)
-        for s in range(4):
-            pl = numba.float32(0.0)
-            pr = numba.float32(0.0)
-            for x in range(4):
-                pl += P_mat[root_lc, s, x] * partials[root_lc, x, p]
-                pr += P_mat[root_rc, s, x] * partials[root_rc, x, p]
-            site_L += freqs[s] * numba.float64(pl * pr)
-
-        floored = site_L if site_L > _SITE_L_FLOOR_F64 else _SITE_L_FLOOR_F64
-        contrib = (math.log(floored) + log_scale[p]) * weights[p]
-    else:
-        contrib = numba.float64(0.0)
-
-    # --- Parallel block reduction into shared memory ---
-    shmem[tx] = contrib
-    cuda.syncthreads()
-    s = _THREADS_PER_BLOCK // 2
-    while s >= 1:
-        if tx < s:
-            shmem[tx] += shmem[tx + s]
-        cuda.syncthreads()
-        s //= 2
-
-    if tx == 0:
-        cuda.atomic.add(logL_out, 0, shmem[0])
-
-
-# ---------------------------------------------------------------------------
-# Fused AA kernel (traversal + root reduction + parallel sum)
-
-@cuda.jit
-def _pruning_fused_aa_root(
-    partials,    # float32 (n_nodes, 20, n_patterns)
-    P_mat,       # float32 (n_nodes, 20, 20)
-    log_scale,   # float64 (n_patterns,)
-    node_order,  # int32  (n_internal, 3)
-    n_internal,  # int32
-    root_lc,     # int32
-    root_rc,     # int32
-    freqs,       # float64 (20,)
-    weights,     # float64 (n_patterns,)
-    logL_out,    # float64 (1,)
-    n_patterns,  # int32
-    threshold,   # float32
-):
-    """
-    Fused AA (20-state) Felsenstein traversal, root reduction, and parallel sum.
-
-    Ref: felsenstein1981pruning. Ref: ayres2019beagle3 (p. 1053, site-pattern
-    parallelism).
-    """
-    p = cuda.grid(1)
-    tx = cuda.threadIdx.x
-    shmem = cuda.shared.array(_THREADS_PER_BLOCK, numba.float64)
-
-    if p < n_patterns:
-        for i in range(n_internal):
-            k  = node_order[i, 0]
-            lc = node_order[i, 1]
-            rc = node_order[i, 2]
-            pk = cuda.local.array(20, numba.float32)
-            for s in range(20):
-                acc_l = numba.float32(0.0)
-                acc_r = numba.float32(0.0)
-                for x in range(20):
-                    acc_l += P_mat[lc, s, x] * partials[lc, x, p]
-                    acc_r += P_mat[rc, s, x] * partials[rc, x, p]
-                pk[s] = acc_l * acc_r
-            max_val = pk[0]
-            for s in range(1, 20):
-                if pk[s] > max_val:
-                    max_val = pk[s]
-            if max_val > threshold:
-                inv = numba.float32(1.0) / max_val
-                for s in range(20):
-                    partials[k, s, p] = pk[s] * inv
-                log_scale[p] += math.log(numba.float64(max_val))
-            else:
-                for s in range(20):
-                    partials[k, s, p] = pk[s]
-
-        # --- Root reduction ---
-        site_L = numba.float64(0.0)
-        for s in range(20):
-            pl = numba.float32(0.0)
-            pr = numba.float32(0.0)
-            for x in range(20):
-                pl += P_mat[root_lc, s, x] * partials[root_lc, x, p]
-                pr += P_mat[root_rc, s, x] * partials[root_rc, x, p]
-            site_L += freqs[s] * numba.float64(pl * pr)
-
-        floored = site_L if site_L > _SITE_L_FLOOR_F64 else _SITE_L_FLOOR_F64
-        contrib = (math.log(floored) + log_scale[p]) * weights[p]
-    else:
-        contrib = numba.float64(0.0)
-
-    shmem[tx] = contrib
-    cuda.syncthreads()
-    s = _THREADS_PER_BLOCK // 2
-    while s >= 1:
-        if tx < s:
-            shmem[tx] += shmem[tx + s]
-        cuda.syncthreads()
-        s //= 2
-
-    if tx == 0:
-        cuda.atomic.add(logL_out, 0, shmem[0])
-
-
-# ---------------------------------------------------------------------------
-# Batched kernels — one launch evaluates n_walkers trees simultaneously
-#
-# Grid layout: n_walkers * n_blocks_pw blocks.
-#   wi = blockIdx.x // n_blocks_pw   (walker index)
-#   bi = blockIdx.x %  n_blocks_pw   (block within walker)
-#   p  = bi * blockDim.x + threadIdx.x  (pattern index)
-#
-# All walkers are independent; each block contributes one block-level sum
-# to logL_out[wi] via atomic add.  n_walkers * n_blocks_pw blocks keep the
-# GPU occupied far better than n_walkers separate small-grid kernel calls.
-
-@cuda.jit
-def _pruning_batched_dna_root(
-    partials,    # float32 (n_walkers, n_nodes, 4, n_patterns)
-    P_mat,       # float32 (n_walkers, n_nodes, 4, 4)
-    log_scale,   # float64 (n_walkers, n_patterns)
-    node_order,  # int32   (n_walkers, n_internal, 3)
-    n_internal,  # int32
-    lc_arr,      # int32   (n_walkers,)
-    rc_arr,      # int32   (n_walkers,)
-    freqs,       # float64 (4,)
-    weights,     # float64 (n_patterns,)
-    logL_out,    # float64 (n_walkers,)
-    n_patterns,  # int32
-    n_walkers,   # int32
-    n_blocks_pw, # int32
-    threshold,   # float32
-):
-    tx = cuda.threadIdx.x
-    bx = cuda.blockIdx.x
-    wi = bx // n_blocks_pw
-    bi = bx %  n_blocks_pw
-    p  = bi * cuda.blockDim.x + tx
-    shmem = cuda.shared.array(_THREADS_PER_BLOCK, numba.float64)
-
-    if wi < n_walkers and p < n_patterns:
-        for i in range(n_internal):
-            k  = node_order[wi, i, 0]
-            lc = node_order[wi, i, 1]
-            rc = node_order[wi, i, 2]
-            pk = cuda.local.array(4, numba.float32)
-            for s in range(4):
-                acc_l = numba.float32(0.0)
-                acc_r = numba.float32(0.0)
-                for x in range(4):
-                    acc_l += P_mat[wi, lc, s, x] * partials[wi, lc, x, p]
-                    acc_r += P_mat[wi, rc, s, x] * partials[wi, rc, x, p]
-                pk[s] = acc_l * acc_r
-            max_val = pk[0]
-            for s in range(1, 4):
-                if pk[s] > max_val:
-                    max_val = pk[s]
-            if max_val > threshold:
-                inv = numba.float32(1.0) / max_val
-                for s in range(4):
-                    partials[wi, k, s, p] = pk[s] * inv
-                log_scale[wi, p] += math.log(numba.float64(max_val))
-            else:
-                for s in range(4):
-                    partials[wi, k, s, p] = pk[s]
-
-        lc = lc_arr[wi]
-        rc = rc_arr[wi]
-        site_L = numba.float64(0.0)
-        for s in range(4):
-            pl = numba.float32(0.0)
-            pr = numba.float32(0.0)
-            for x in range(4):
-                pl += P_mat[wi, lc, s, x] * partials[wi, lc, x, p]
-                pr += P_mat[wi, rc, s, x] * partials[wi, rc, x, p]
-            site_L += freqs[s] * numba.float64(pl * pr)
-        floored = site_L if site_L > _SITE_L_FLOOR_F64 else _SITE_L_FLOOR_F64
-        contrib = (math.log(floored) + log_scale[wi, p]) * weights[p]
-    else:
-        contrib = numba.float64(0.0)
-
-    shmem[tx] = contrib
-    cuda.syncthreads()
-    s = _THREADS_PER_BLOCK // 2
-    while s >= 1:
-        if tx < s:
-            shmem[tx] += shmem[tx + s]
-        cuda.syncthreads()
-        s //= 2
-    if tx == 0 and wi < n_walkers:
-        cuda.atomic.add(logL_out, wi, shmem[0])
-
-
-@cuda.jit
-def _pruning_batched_aa_root(
-    partials,    # float32 (n_walkers, n_nodes, 20, n_patterns)
-    P_mat,       # float32 (n_walkers, n_nodes, 20, 20)
-    log_scale,   # float64 (n_walkers, n_patterns)
-    node_order,  # int32   (n_walkers, n_internal, 3)
-    n_internal,  # int32
-    lc_arr,      # int32   (n_walkers,)
-    rc_arr,      # int32   (n_walkers,)
-    freqs,       # float64 (20,)
-    weights,     # float64 (n_patterns,)
-    logL_out,    # float64 (n_walkers,)
-    n_patterns,  # int32
-    n_walkers,   # int32
-    n_blocks_pw, # int32
-    threshold,   # float32
-):
-    tx = cuda.threadIdx.x
-    bx = cuda.blockIdx.x
-    wi = bx // n_blocks_pw
-    bi = bx %  n_blocks_pw
-    p  = bi * cuda.blockDim.x + tx
-    shmem = cuda.shared.array(_THREADS_PER_BLOCK, numba.float64)
-
-    if wi < n_walkers and p < n_patterns:
-        for i in range(n_internal):
-            k  = node_order[wi, i, 0]
-            lc = node_order[wi, i, 1]
-            rc = node_order[wi, i, 2]
-            pk = cuda.local.array(20, numba.float32)
-            for s in range(20):
-                acc_l = numba.float32(0.0)
-                acc_r = numba.float32(0.0)
-                for x in range(20):
-                    acc_l += P_mat[wi, lc, s, x] * partials[wi, lc, x, p]
-                    acc_r += P_mat[wi, rc, s, x] * partials[wi, rc, x, p]
-                pk[s] = acc_l * acc_r
-            max_val = pk[0]
-            for s in range(1, 20):
-                if pk[s] > max_val:
-                    max_val = pk[s]
-            if max_val > threshold:
-                inv = numba.float32(1.0) / max_val
-                for s in range(20):
-                    partials[wi, k, s, p] = pk[s] * inv
-                log_scale[wi, p] += math.log(numba.float64(max_val))
-            else:
-                for s in range(20):
-                    partials[wi, k, s, p] = pk[s]
-
-        lc = lc_arr[wi]
-        rc = rc_arr[wi]
-        site_L = numba.float64(0.0)
-        for s in range(20):
-            pl = numba.float32(0.0)
-            pr = numba.float32(0.0)
-            for x in range(20):
-                pl += P_mat[wi, lc, s, x] * partials[wi, lc, x, p]
-                pr += P_mat[wi, rc, s, x] * partials[wi, rc, x, p]
-            site_L += freqs[s] * numba.float64(pl * pr)
-        floored = site_L if site_L > _SITE_L_FLOOR_F64 else _SITE_L_FLOOR_F64
-        contrib = (math.log(floored) + log_scale[wi, p]) * weights[p]
-    else:
-        contrib = numba.float64(0.0)
-
-    shmem[tx] = contrib
-    cuda.syncthreads()
-    s = _THREADS_PER_BLOCK // 2
-    while s >= 1:
-        if tx < s:
-            shmem[tx] += shmem[tx + s]
-        cuda.syncthreads()
-        s //= 2
-    if tx == 0 and wi < n_walkers:
-        cuda.atomic.add(logL_out, wi, shmem[0])
-
-
-# ---------------------------------------------------------------------------
-# Stateless fused kernels (no root reduction; D->H path for tests)
+# Traversal kernels (the host forms the root and the sum)
 
 @cuda.jit
 def _pruning_fused_dna(
     partials, P_mat, log_scale, node_order, n_internal, n_patterns, threshold
 ):
-    """Post-order traversal only; root reduction done on host."""
+    """Post-order traversal only; root reduction done on host.
+
+    A node whose largest partial passes ``threshold`` is scaled by the power
+    of two of that element, which rounds nothing for normal results, and its
+    exponent is added to an integer sum.  ``log_scale[p]`` receives the sum
+    times ln 2 once.
+    """
     p = cuda.grid(1)
     if p >= n_patterns:
         return
+    exponent_sum = numba.int32(0)
     for i in range(n_internal):
         k  = node_order[i, 0]
         lc = node_order[i, 1]
@@ -460,23 +127,26 @@ def _pruning_fused_dna(
             if pk[s] > max_val:
                 max_val = pk[s]
         if max_val > threshold:
-            inv = numba.float32(1.0) / max_val
+            _mantissa, e = math.frexp(max_val)
             for s in range(4):
-                partials[k, s, p] = pk[s] * inv
-            log_scale[p] += math.log(numba.float64(max_val))
+                partials[k, s, p] = math.ldexp(pk[s], -e)
+            exponent_sum += e
         else:
             for s in range(4):
                 partials[k, s, p] = pk[s]
+    log_scale[p] += numba.float64(exponent_sum) * _LN2_F64
 
 
 @cuda.jit
 def _pruning_fused_aa(
     partials, P_mat, log_scale, node_order, n_internal, n_patterns, threshold
 ):
-    """Post-order traversal only; root reduction done on host."""
+    """Post-order traversal only; root reduction done on host.  Scales as
+    ``_pruning_fused_dna`` does."""
     p = cuda.grid(1)
     if p >= n_patterns:
         return
+    exponent_sum = numba.int32(0)
     for i in range(n_internal):
         k  = node_order[i, 0]
         lc = node_order[i, 1]
@@ -494,13 +164,14 @@ def _pruning_fused_aa(
             if pk[s] > max_val:
                 max_val = pk[s]
         if max_val > threshold:
-            inv = numba.float32(1.0) / max_val
+            _mantissa, e = math.frexp(max_val)
             for s in range(20):
-                partials[k, s, p] = pk[s] * inv
-            log_scale[p] += math.log(numba.float64(max_val))
+                partials[k, s, p] = math.ldexp(pk[s], -e)
+            exponent_sum += e
         else:
             for s in range(20):
                 partials[k, s, p] = pk[s]
+    log_scale[p] += numba.float64(exponent_sum) * _LN2_F64
 
 
 # ---------------------------------------------------------------------------
