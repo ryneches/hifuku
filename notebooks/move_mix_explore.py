@@ -212,7 +212,7 @@ def _(mo):
 @app.cell
 def synthetic_load(build_curves, mo, read_surveys, segment_table):
     SYNTHETIC_RUN = (mo.notebook_dir().parent
-                     / "datasets/reference-surveys/explore-20261120T063308Z")
+                     / "datasets/reference-surveys/explore-20261206T173445Z")
     synthetic_projects = read_surveys(SYNTHETIC_RUN)
     synthetic_segments = segment_table(synthetic_projects)
     synthetic_curves = build_curves(synthetic_projects)
