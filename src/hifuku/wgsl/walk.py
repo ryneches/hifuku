@@ -59,9 +59,9 @@ _KERNELS = {
     "rebuild_flags": (("edge_lengths", "f32", "read"), ("prev_lengths", "f32", "read_write"),
                       ("rebuild", "u32", "read_write"), ("peel_state", "i32", "read_write"),
                       ("params", "u32", "host")),
-    "dirty": (("orders", "i32", "read"), ("prev_children", "i32", "read_write"),
-              ("rebuild", "u32", "read"), ("peel_state", "i32", "read_write"),
-              ("params", "u32", "host")),
+    "dirty": (("orders", "i32", "read"), ("states", "f32", "read"),
+              ("prev_children", "i32", "read_write"), ("rebuild", "u32", "read"),
+              ("peel_state", "atomic<i32>", "read_write"), ("params", "u32", "host")),
     "canon": (("orders", "i32", "read"), ("canon_of", "i32", "read_write"),
               ("params", "u32", "host")),
     "write_state": (("states", "f32", "read"), ("canon_of", "i32", "read"),
@@ -275,7 +275,7 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>,
         if self.incremental:
             first = (M, 1 if k == 0 else 0)
             flags = [self._glue_step("rebuild_flags", M * N, first),
-                     self._glue_step("dirty", M, first)]
+                     self._glue_step("dirty", M * (L - 1), first)]
             matrices += ("walk_rebuild",)
         return [
             Step(self._stage["moves"], per_walker,

@@ -10,7 +10,7 @@ const GLUE = {
   commit: ["moves_out", "states", "rng", "params"],
   lengths: ["states", "edge_lengths", "params"],
   rebuild_flags: ["edge_lengths", "prev_lengths", "rebuild", "peel_state", "params"],
-  dirty: ["orders", "prev_children", "rebuild", "peel_state", "params"],
+  dirty: ["orders", "states", "prev_children", "rebuild", "peel_state", "params"],
   canon: ["orders", "canon_of", "params"],
   write_state: ["states", "canon_of", "cand_state", "params"],
   write_scalars: ["place_out", "peel_out", "moves_out", "parent_fit", "cand", "params"],
@@ -33,6 +33,7 @@ export class Walk {
     this.M = task.M;
     this.K = task.K;
     this.N = task.n_nodes;
+    this.L = task.n_leaves;
     this.sink = task.walk.sink;
     this.nSide = task.walk.n_side;
     /** Peel workgroups per walker: one per block of patterns. */
@@ -82,7 +83,7 @@ export class Walk {
         bindings: ["walk_states", "walk_orders", "walk_stacks"] },
       this.glue("lengths", M * N, [M]),
       this.glue("rebuild_flags", M * N, [M, k === 0 ? 1 : 0]),
-      this.glue("dirty", M, [M, k === 0 ? 1 : 0]),
+      this.glue("dirty", M * (this.L - 1), [M, k === 0 ? 1 : 0]),
       { role: "stage.matrices", workgroups: this.resident.grid(M * N), arithmetic: true,
         bindings: ["walk_model", "walk_edge_lengths", "walk_pmat", "walk_rebuild"] },
       { role: "stage.peel", workgroups: this.resident.grid(M * this.peelBlocks),
