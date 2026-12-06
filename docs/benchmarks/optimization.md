@@ -154,6 +154,12 @@ seeds.
   References: [:material-note-text-outline: Higham 2002](../theory/literature/higham2002.md)
   (equation 2.1: a product by a power of the base changes only the
   exponent, so it is exact while the exponent stays in range).
+  Derivations: [`felsenstein1981-per-node-rescaling.py`](../theory/algebra/felsenstein1981-per-node-rescaling.py)
+  (the site log-likelihood is the same for any positive scale factor, so a
+  power of two can replace the largest value) ·
+  [`higham2002accuracy-felsenstein1981-pruning-rounding.py`](../theory/algebra/higham2002accuracy-felsenstein1981-pruning-rounding.py)
+  (the error bound of the peel, which counts no rounding for a scale by a
+  power of two, so the bound does not grow).
 
 ### Stand-alone likelihood (`gpu_pruning.py`)
 
@@ -165,6 +171,10 @@ seeds.
   4 states from 1.25 ms to 0.79 ms.
   References: [:material-note-text-outline: Higham 2002](../theory/literature/higham2002.md)
   (equation 2.1).
+  Derivations: [`felsenstein1981-per-node-rescaling.py`](../theory/algebra/felsenstein1981-per-node-rescaling.py) ·
+  [`higham2002accuracy-felsenstein1981-pruning-rounding.py`](../theory/algebra/higham2002accuracy-felsenstein1981-pruning-rounding.py)
+  (step 6: the kernels sum the exponents as integers, which the float64
+  rounding count covers).
 
 ### Result
 
