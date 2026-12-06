@@ -26,7 +26,10 @@ struct Part {
 // frequencies, packed (hifuku.wgsl.packing), starting at INPUT_CODES,
 // INPUT_WEIGHTS and INPUT_FREQS.
 @group(0) @binding(0) var<storage, read> inputs: array<u32>;
-@group(0) @binding(1) var<storage, read> orders: array<i32>;    // (walker, row, 3), root last
+// The post-orders, (walker, row, 3), root last.  The kernel takes the number
+// of walkers from the length of this binding, so it must hold exactly the
+// walkers that `sites`, `partials` and `peel_state` hold.
+@group(0) @binding(1) var<storage, read> orders: array<i32>;
 @group(0) @binding(2) var<storage, read> pmat: array<f32>;      // ((walker, node, s), x)
 // Four words per (walker, pattern): the high part, the low part, the exponent
 // and the flag of the site value, as a Part.

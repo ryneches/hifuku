@@ -142,7 +142,11 @@ def peel_source(n_leaves: int, n_nodes: int, n_patterns: int, n_states: int) -> 
     """Return the WGSL source of the peel kernel for one tree and alignment size.
 
     The peel computes in float32 and uses no float-float arithmetic, so it
-    takes no arithmetic variant and binds no run-time zero.
+    takes no arithmetic variant and binds no run-time zero.  It takes the
+    number of walkers from the length of its orders binding, so that binding
+    must hold exactly the walkers of its site, partial and peel-state
+    bindings.  A larger orders buffer makes the extra workgroups peel walkers
+    that the other buffers do not hold.
     """
     return (exponent_limit_source() + _peel_header(n_leaves, n_nodes, n_patterns, n_states)
             + (files("hifuku.wgsl") / "walker_peel.wgsl").read_text(encoding="utf-8"))
