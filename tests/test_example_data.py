@@ -2,16 +2,19 @@
 this commit.
 
 The example data are stored surveys, not part of hifuku itself: the synthetic
-three-gene survey in ``datasets/reference-surveys/`` and the NCLDV surveys in
-``surveys/move-mix/`` when a machine holds them.  They take more than a few
-minutes to make again, so these tests run only with ``pytest --datasets``, in
-CI and before a release is tagged.  The default suite tests the same behavior
-on small surveys that it makes itself (``tests/small_surveys.py``).
+three-gene survey in ``datasets/reference-surveys/``, and the NCLDV surveys in
+``surveys/move-mix/`` and ``surveys/ncldv-ordination/`` when a machine holds
+them.  They take more than a few minutes to make again, so these tests run only
+with ``pytest --datasets``, in CI and before a release is tagged.  The default
+suite tests the same behavior on small surveys that it makes itself
+(``tests/small_surveys.py``).
 
-The tests check that every record still matches its seal, that this commit
-reads each file and writes it to a new file that reads back with the same
-records, that the analysis functions read the surveys, and that a stored leg
-replays.
+For each file, the tests check that every record still matches its seal, and
+that this commit reads the file and writes it to a new file that reads back
+with the same runs, records and contents.  They also check that the analysis
+functions read the synthetic survey, and that its stored legs replay.  A file
+that a machine does not hold is skipped; the synthetic files are in the
+repository, so they are always tested.
 """
 from __future__ import annotations
 
@@ -39,11 +42,31 @@ except Exception:  # noqa: BLE001 - any failure to load CUDA means no CUDA
 SYNTHETIC = (Path(__file__).parents[1] / "datasets" / "reference-surveys"
              / "explore-20261120T063308Z")
 
-#: The NCLDV survey.  It holds sixty files, so one file of each gene is checked.
-RUNS = Path(__file__).parents[1] / "surveys" / "move-mix"
-NCLDV = "explore-20261124T041851Z"
-NCLDV_FILES = ("capsid-polinto__m1-s0.h5", "vltf3__m1-s0.h5",
-               "primase__m1-s0.h5", "rnapol2__m1-s0.h5")
+SURVEYS = Path(__file__).parents[1] / "surveys"
+
+#: The NCLDV move-mix survey holds sixty files, so one file of each gene is
+#: checked.  The ordination survey holds a chart file per chart and the
+#: ordination file; one chart file and the ordination file are checked.
+NCLDV_FILES = tuple(
+    SURVEYS / "move-mix" / "explore-20261124T041851Z" / name
+    for name in ("capsid-polinto__m1-s0.h5", "vltf3__m1-s0.h5",
+                 "primase__m1-s0.h5", "rnapol2__m1-s0.h5")
+) + tuple(
+    SURVEYS / "ncldv-ordination" / "20261127T075548Z" / name
+    for name in ("chart0.h5", "ncldv_ordination.h5"))
+
+#: Every example file: the synthetic ones by name, so that a missing one fails.
+EXAMPLE_FILES = tuple(sorted(SYNTHETIC.glob("*.h5"))) + NCLDV_FILES
+
+
+def _id(path: Path) -> str:
+    return f"{path.parent.name}/{path.name}"
+
+
+def _present(path: Path) -> Path:
+    if not path.exists():
+        pytest.skip(f"{_id(path)} is not present on this machine")
+    return path
 
 
 def _copied(name, tmp_path):
@@ -54,38 +77,37 @@ def _copied(name, tmp_path):
     return Survey.load(path)
 
 
-def _seals(survey) -> dict:
-    return {(run.label, record.gene, record.chart): record.seal
+def _records(survey) -> dict:
+    """Each record's seal, by the id of its run, its gene and its chart."""
+    return {(run.run_id, record.gene, record.chart): record.seal
             for run in survey.runs for record in run.surveys}
 
 
 # ---- integrity -----------------------------------------------------------------
 
-def test_every_synthetic_file_verifies():
-    files = sorted(SYNTHETIC.glob("*.h5"))
-    assert files, f"{SYNTHETIC} holds no survey files"
-    for f in files:
-        assert Survey.load(f).verify() == [], f.name
+def test_the_synthetic_survey_holds_its_files():
+    assert len(list(SYNTHETIC.glob("*.h5"))) == 9
 
 
-@pytest.mark.parametrize("name", NCLDV_FILES)
-def test_one_ncldv_file_of_each_gene_verifies(name):
-    path = RUNS / NCLDV / name
-    if not path.exists():
-        pytest.skip(f"{NCLDV}/{name} is not present on this machine")
-    assert Survey.load(path).verify() == []
+@pytest.mark.parametrize("path", EXAMPLE_FILES, ids=_id)
+def test_every_record_matches_its_seal(path):
+    assert Survey.load(_present(path)).verify() == []
 
 
 # ---- read and write -------------------------------------------------------------
 
-def test_every_synthetic_file_is_written_again_with_the_same_records(tmp_path):
-    for f in sorted(SYNTHETIC.glob("*.h5")):
-        survey = Survey.load(f)
-        out = tmp_path / f.name
-        survey.save(out)
-        again = Survey.load(out)
-        assert again.verify() == [], f.name
-        assert _seals(again) == _seals(survey), f.name
+@pytest.mark.parametrize("path", EXAMPLE_FILES, ids=_id)
+def test_a_file_is_written_again_with_the_same_contents(path, tmp_path):
+    survey = Survey.load(_present(path))
+    out = tmp_path / path.name
+    survey.save(out)
+    again = Survey.load(out)
+    assert again.verify() == []
+    assert [r.run_id for r in again.runs] == [r.run_id for r in survey.runs]
+    assert _records(again) == _records(survey)
+    assert again.index().equals(survey.index())
+    assert len(again.clouds) == len(survey.clouds)
+    assert len(again.ordinations) == len(survey.ordinations)
 
 
 def test_the_analysis_functions_read_files_directories_globs_and_mixtures():

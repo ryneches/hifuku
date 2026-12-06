@@ -19,11 +19,10 @@ import pytest
 
 from conftest import make_run
 
-from hifuku.batch import Batch, WorkSpec
 from hifuku.digest import AB_INITIO
 from hifuku.replay import replay_record
 from hifuku.seal import ProvenanceError, record_task_digest, seal_record
-from hifuku.survey_io import Survey, SurveyRun
+from hifuku.survey_io import Survey
 
 from tests.small_surveys import HALTING
 from tests.small_surveys import sealed_legs as _legs
@@ -229,19 +228,8 @@ def _device_legs(tmp_path_factory, device, n_iters):
     params = dict(seed=0, force_full_run=True, logl_margin=50.0, n_walkers=32,
                   walk_steps=8, n_iters=n_iters)
     path = tmp_path_factory.mktemp(device) / "device.h5"
-    for leg in (1, 2):
-        survey = Survey.load(path) if path.exists() else None
-        batch = Batch(framework=spec, label=f"leg{leg}",
-                      work=[WorkSpec(chart=0, genes=["geneB"],
-                                     resume="leg1" if leg == 2 else "")],
-                      params=params)
-        run = SurveyRun.prepare(batch, framework, device=device, survey=survey)
-        run.execute(run.tasks[0], monitor=False)
-        if survey is None:
-            Survey(framework=framework, runs=[run.finish()]).save(path)
-        else:
-            survey.append_run(path, run.finish())
-    return Survey.load(path), framework
+    survey = _legs(spec, framework, path, 2, params=params, gene="geneB", device=device)
+    return survey, framework
 
 
 @pytest.mark.skipif(not _CUDA_OK, reason="CUDA required")

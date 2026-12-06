@@ -21,16 +21,20 @@ surveys in `reference-surveys/` record their paths.
 
 ## `reference-surveys/`
 
-Survey files that tests and figures read, kept in the repository so that a
-clone can run those tests and draw those figures.
+Example surveys distributed with hifuku, kept in the repository so that a
+clone can draw the figures that read them.
 
 `explore-20261120T063308Z/` is a move-mix run of `scripts/move_mix.sh` (5.9
 MB). It surveys gene B of `synthetic_2d/` on the chart of the three genes, with
 three move mixes and three seeds each, and each file holds every segment of
-one survey. `tests/test_analysis.py`,
-`tests/test_seal.py` and `tests/test_replay.py` read it, and so does
-`notebooks/move_mix_explore.py`. `scripts/survey_schematic.py` draws the
-survey schematic of the theory overview from `geneB__m0-s0.h5`.
+one survey. `notebooks/move_mix_explore.py` reads it, and
+`scripts/survey_schematic.py` draws the survey schematic of the theory overview
+from `geneB__m0-s0.h5`.
+
+The default test suite does not read these surveys. `tests/test_example_data.py`
+tests them: every record matches its seal, this commit reads each file and
+writes it again with the same contents, and the stored legs replay. Those tests
+run with `pytest --datasets -m datasets`.
 
 ## `fixtures/`
 

@@ -47,13 +47,13 @@ def pytest_collection_modifyitems(config, items):
         return
     skip = pytest.mark.skip(reason="a test of the example data; run pytest --datasets")
     for item in items:
-        if "datasets" in item.keywords:
+        if item.get_closest_marker("datasets") is not None:
             item.add_marker(skip)
 
 
-@pytest.fixture
-def synthetic_spec(tmp_path):
-    """Three four-taxon alignments and one chart over them.
+def four_taxon_spec(folder: Path) -> FrameworkSpec:
+    """Three four-taxon alignments, written into ``folder``, and one chart over
+    them.
 
     The three differ in where the conserved block ends, so their trees differ
     and the chart they span is not degenerate.
@@ -65,11 +65,17 @@ def synthetic_spec(tmp_path):
     }
     paths = {}
     for label, seqs in rows.items():
-        p = tmp_path / f"{label}.faa"
+        p = folder / f"{label}.faa"
         p.write_text("".join(f">t{i}\n{s}\n" for i, s in enumerate(seqs)))
         paths[label] = str(p)
     return FrameworkSpec(alignments=paths, charts=[("gA", "gB", "gC")],
                          model="lg", w=0.5, min_occupancy=0.0)
+
+
+@pytest.fixture
+def synthetic_spec(tmp_path):
+    """The four-taxon spec of :func:`four_taxon_spec`, in the test's folder."""
+    return four_taxon_spec(tmp_path)
 
 
 _SYNTH_2D = Path(__file__).resolve().parents[1] / "datasets" / "synthetic_2d"
