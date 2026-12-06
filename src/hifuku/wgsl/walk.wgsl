@@ -54,6 +54,43 @@ fn lengths(i: u32) {
     edge_lengths[i] = t;
 }
 
+// @section dirty
+// For walker m, after the post-order of this step: which matrices to rebuild
+// and which internal nodes to peel.  A matrix is rebuilt when the length of its
+// edge differs, as bits, from the length at the step before.  An internal node
+// is peeled when its children differ from the step before, or when the matrix
+// or the partials of a child changed.  The rows are in post-order, so the flags
+// of each child are set before those of its parent.  The flags compare node
+// indices, so they hold however a move numbers its nodes.  params: M, and 1
+// when every matrix and node is new, at the first step of a pass.
+fn dirty(m: u32) {
+    if (m >= params[0]) { return; }
+    let full = params[1] == 1u;
+    let base = m * N_NODES;
+    for (var v = 0u; v < N_NODES; v = v + 1u) {
+        var t = 0.0;
+        if (v != N_NODES - 1u) { t = states[m * N4 + 3u * N_NODES + v]; }
+        let changed = full || bitcast<u32>(t) != bitcast<u32>(prev_lengths[base + v]);
+        rebuild[base + v] = select(0u, 1u, changed);
+        prev_lengths[base + v] = t;
+        peel_flags[base + v] = 0u;
+    }
+    for (var row = 0u; row < N_LEAVES - 1u; row = row + 1u) {
+        let o = (m * (N_LEAVES - 1u) + row) * 3u;
+        let node = u32(orders[o]);
+        let l = u32(orders[o + 1u]);
+        let r = u32(orders[o + 2u]);
+        let at = 2u * (base + node);
+        let moved = full || orders[o + 1u] != prev_children[at]
+                    || orders[o + 2u] != prev_children[at + 1u];
+        let d = moved || rebuild[base + l] == 1u || rebuild[base + r] == 1u
+                || peel_flags[base + l] == 1u || peel_flags[base + r] == 1u;
+        peel_flags[base + node] = select(0u, 1u, d);
+        prev_children[at] = orders[o + 1u];
+        prev_children[at + 1u] = orders[o + 2u];
+    }
+}
+
 // @section canon
 // The canonical index of each node: a leaf keeps its own, and an internal node
 // takes N_LEAVES plus its row in the post-order, so that the root is

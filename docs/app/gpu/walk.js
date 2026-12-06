@@ -9,6 +9,7 @@ const GLUE = {
   load_parents: ["slots", "pool", "pool_state", "states", "parent_fit", "params"],
   commit: ["moves_out", "states", "rng", "params"],
   lengths: ["states", "edge_lengths", "params"],
+  dirty: ["orders", "states", "prev_lengths", "prev_children", "rebuild", "peel_flags", "params"],
   canon: ["orders", "canon_of", "params"],
   write_state: ["states", "canon_of", "cand_state", "params"],
   write_scalars: ["place_out", "peel_out", "moves_out", "parent_fit", "cand", "params"],
@@ -58,7 +59,9 @@ export class Walk {
   }
 
   /**
-   * The ten dispatches of step k of every walker.
+   * The eleven dispatches of step k of every walker.  The dirty kernel finds
+   * the matrices to rebuild; at the first step of a pass every walker holds a
+   * new parent, so every matrix is new.
    * @param {number} k
    * @param {number} floorOn
    * @param {number} floorBits
@@ -74,8 +77,9 @@ export class Walk {
       { role: "stage.orders", workgroups: perWalker, arithmetic: false,
         bindings: ["walk_states", "walk_orders", "walk_stacks"] },
       this.glue("lengths", M * N, [M]),
+      this.glue("dirty", M, [M, k === 0 ? 1 : 0]),
       { role: "stage.matrices", workgroups: this.resident.grid(M * N), arithmetic: true,
-        bindings: ["walk_model", "walk_edge_lengths", "walk_pmat"] },
+        bindings: ["walk_model", "walk_edge_lengths", "walk_pmat", "walk_rebuild"] },
       { role: "stage.peel", workgroups: M, arithmetic: true,
         bindings: ["walk_peel_inputs", "walk_orders", "walk_pmat", "walk_peel_out", "walk_partials"] },
       { role: "stage.placement", workgroups: M, arithmetic: true,

@@ -14,7 +14,9 @@ the transition matrices (:mod:`hifuku.wgsl.pmat`), the peel and fitness
 (:mod:`hifuku.wgsl.placement`).  The kernels of ``walk.wgsl`` join them: they
 load the parents, carry a moved tree back into its walker, gather the edge
 lengths, and write the candidates in the CUDA walk's canonical form and with
-its flags.  Every step rebuilds every matrix and peels the whole tree.
+its flags.  The first step of a pass rebuilds every transition matrix; a later
+step rebuilds only the matrices whose edge length changed, which gives the same
+matrices bit for bit.
 
 This module needs the extra ``hifuku[wgsl]``.
 """
@@ -51,6 +53,10 @@ _KERNELS = {
                ("rng", "u32", "read_write"), ("params", "u32", "host")),
     "lengths": (("states", "f32", "read"), ("edge_lengths", "f32", "read_write"),
                 ("params", "u32", "host")),
+    "dirty": (("orders", "i32", "read"), ("states", "f32", "read"),
+              ("prev_lengths", "f32", "read_write"), ("prev_children", "i32", "read_write"),
+              ("rebuild", "u32", "read_write"), ("peel_flags", "u32", "read_write"),
+              ("params", "u32", "host")),
     "canon": (("orders", "i32", "read"), ("canon_of", "i32", "read_write"),
               ("params", "u32", "host")),
     "write_state": (("states", "f32", "read"), ("canon_of", "i32", "read"),
@@ -84,7 +90,8 @@ class WgslWalk:
     ``triangle`` its chart; ``cell``, ``origin`` and ``extent`` lay out the
     niche grid, as the pool's.  ``params`` gives the move mix and step sizes.
     The pool's candidate buffer must hold ``n_walkers * walk_steps``
-    candidates.
+    candidates.  ``incremental=False`` rebuilds every matrix at every step,
+    as the reference that the incremental walk must equal bit for bit.
 
     Raises
     ------
@@ -96,12 +103,14 @@ class WgslWalk:
 
     def __init__(self, archive: WgslArchive, walk_tree, anchors, triangle, alignment,
                  model, params, n_walkers: int, walk_steps: int, cell: float,
-                 origin: float, extent: float, arithmetic: Arithmetic | None = None):
+                 origin: float, extent: float, arithmetic: Arithmetic | None = None,
+                 incremental: bool = True):
         from hifuku.pruning import _leaf_rows
         from hifuku.wgsl import moves, placement, pmat, walker
         from hifuku.wgsl.device import storage_limit, workgroup_limit
 
         self.M, self.K = int(n_walkers), int(walk_steps)
+        self.incremental = bool(incremental)
         if self.M < 1 or self.K < 1:
             raise ValueError(f"a walk needs at least one walker and one step; it was "
                              f"given {self.M} walkers and {self.K} steps")
@@ -153,6 +162,10 @@ class WgslWalk:
             "walk_place_out": (np.uint32, self.M * place_stride),
             "walk_place_scratch": (np.uint32, self.M * 3 * N),
             "walk_canon_of": (np.int32, self.M * N),
+            "walk_prev_lengths": (np.float32, self.M * N),
+            "walk_prev_children": (np.int32, self.M * 2 * N),
+            "walk_rebuild": (np.uint32, self.M * N),
+            "walk_peel_flags": (np.uint32, self.M * N),
         }
         limit = storage_limit()
         for name, (dtype, count) in sizes.items():
@@ -171,7 +184,8 @@ class WgslWalk:
         self._stage = {
             "moves": moves.moves_source(L, 1, params, arithmetic),
             "orders": walker.traversal_source(L, N),
-            "matrices": pmat.kernel_source(model, model_words, arithmetic),
+            "matrices": pmat.kernel_source(model, model_words, arithmetic,
+                                           masked=self.incremental),
             "peel": walker.peel_source(L, N, n_patterns, S, arithmetic),
             "placement": placement.placement_source(chart, tables, L, arithmetic),
         }
@@ -239,6 +253,14 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>,
         a = self.arithmetic
         per_walker = -(-M // WGSL_WORKGROUP_SIZE)
         params = (M,)
+        matrices = ("walk_model", "walk_edge_lengths", "walk_pmat")
+        # The incremental walk finds the matrices to rebuild and the nodes to
+        # peel; at the first step of a pass, each walker holds a new parent,
+        # so every matrix and node is new.
+        flags = []
+        if self.incremental:
+            flags = [self._glue_step("dirty", M, (M, 1 if k == 0 else 0))]
+            matrices += ("walk_rebuild",)
         return [
             Step(self._stage["moves"], per_walker,
                  ("walk_states", "walk_rng", "walk_moves_out", "walk_moves_scratch"),
@@ -247,9 +269,9 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>,
             Step(self._stage["orders"], per_walker,
                  ("walk_states", "walk_orders", "walk_stacks"), name="orders"),
             self._glue_step("lengths", M * N, params),
-            Step(self._stage["matrices"], self.resident.grid(M * N),
-                 ("walk_model", "walk_edge_lengths", "walk_pmat"), name="matrices",
-                 arithmetic=a),
+            *flags,
+            Step(self._stage["matrices"], self.resident.grid(M * N), matrices,
+                 name="matrices", arithmetic=a),
             Step(self._stage["peel"], M,
                  ("walk_peel_inputs", "walk_orders", "walk_pmat", "walk_peel_out",
                   "walk_partials"), name="peel", arithmetic=a),

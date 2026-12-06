@@ -19,7 +19,9 @@ fn pair(hi: u32, lo: u32, k: u32) -> vec2<f32> {
 // Workgroup (x, y) of an (X, Y) grid rebuilds matrix x + y X, so that a walk's
 // matrices can pass the per-dimension limit of a dispatch.  A workgroup past
 // the last matrix returns at once; the test is the same for every invocation
-// of a workgroup, so the barrier below stays in uniform control flow.
+// of a workgroup, so the barrier below stays in uniform control flow.  A
+// masked rebuild (hifuku.wgsl.pmat.kernel_source) also returns at once for a
+// matrix that it leaves as it is, by a test of the same kind.
 @compute @workgroup_size(WORKGROUP)
 fn main(@builtin(workgroup_id) wid: vec3<u32>,
         @builtin(num_workgroups) groups: vec3<u32>,
