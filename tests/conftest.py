@@ -29,6 +29,28 @@ from hifuku.seal import params_dict, record_task_digest, seal_record
 from hifuku.survey_io import Run, Survey, SurveyRecord
 
 
+def pytest_addoption(parser):
+    parser.addoption(
+        "--datasets", action="store_true", default=False,
+        help="also run the tests of the example data distributed with hifuku "
+             "(the stored synthetic and NCLDV surveys): that the files are "
+             "intact, and that this commit reads and writes them")
+
+
+def pytest_collection_modifyitems(config, items):
+    """Skip the tests of the example data unless pytest runs with --datasets.
+
+    The example data are surveys distributed with hifuku, not part of it, and
+    they take more than a few minutes to make again.
+    """
+    if config.getoption("--datasets"):
+        return
+    skip = pytest.mark.skip(reason="a test of the example data; run pytest --datasets")
+    for item in items:
+        if "datasets" in item.keywords:
+            item.add_marker(skip)
+
+
 @pytest.fixture
 def synthetic_spec(tmp_path):
     """Three four-taxon alignments and one chart over them.

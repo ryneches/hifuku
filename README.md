@@ -282,9 +282,17 @@ the documentation from stored survey data:
 
 ```
 pytest tests/
+pytest tests/ --datasets -m datasets
 ```
 
 The GPU tests need a CUDA device.
+
+The second command tests the example data distributed with hifuku: the stored
+synthetic and *Nucleocytoviricota* surveys. It checks that every record matches
+its seal, and that this commit reads each file and writes it again. These
+surveys take more than a few minutes to make again, so the default suite skips
+their tests. CI runs them, and so does the release procedure, on a machine with
+a CUDA device, before a release is tagged.
 
 ## References
 
