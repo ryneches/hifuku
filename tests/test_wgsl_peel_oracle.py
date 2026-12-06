@@ -1,9 +1,10 @@
 """The peel kernel equals the oracle kernel bit for bit.
 
-The oracle, ``tests/wgsl_reference/walker_peel_reference.wgsl``, is the peel as
-it read its child partials before its reads were restructured: once per parent
-state.  Both kernels run on the same device, from the same post-orders and
-matrices, so any difference is a change in the arithmetic, not in the device.
+The oracle, ``tests/wgsl_reference/walker_peel_reference.wgsl``, reads each
+child partial from storage once per parent state; the package's peel reads each
+child's partials once per node.  Both kernels run on the same device, from the
+same post-orders and matrices, so any difference is a difference in the
+arithmetic, not in the device.
 
 The equality holds per device.  WGSL lets a compiler fuse and reassociate
 floating-point operations, so the kernels agree where the compiler treats their
@@ -78,8 +79,14 @@ def peel_partials(states, leaf_rows, alignment, model, oracle: bool, arithmetic=
     try:
         r.alloc("out", np.uint32, (M * walker._OUT.itemsize // 4,))
         r.alloc("partials", np.float32, (count,))
-        r.run([Step(source, M, (setup.inputs.words, setup.orders.ravel(), pmat.ravel(),
-                                "out", "partials"), name="peel", arithmetic=arithmetic)])
+        given = (setup.inputs.words, setup.orders.ravel(), pmat.ravel())
+        if oracle:
+            bindings = (*given, "out", "partials")
+        else:
+            # A peel state of zeros peels every node.
+            r.alloc("state", np.int32, (M * setup.per_state // 4,))
+            bindings = (*given, "out", "partials", "state")
+        r.run([Step(source, M, bindings, name="peel", arithmetic=arithmetic)])
         return r.read("partials", 0, count)
     finally:
         r.release()

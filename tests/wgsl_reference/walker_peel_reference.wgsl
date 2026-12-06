@@ -1,6 +1,7 @@
-// The peel kernel as it was before its reads were restructured, kept as the
-// oracle that the restructured kernel must equal bit for bit.  Not used by the
-// package.
+// A peel kernel that reads each child partial from storage once per parent
+// state and rescales each node's partials in place, with the bindings
+// inputs, orders, pmat, out and partials.  The tests require the package's
+// peel kernel to equal it bit for bit.  Not used by the package.
 // The log-likelihood fitness of each walker, one workgroup per walker.
 // hifuku.wgsl.walker puts before this source a float-float library,
 // fitness.wgsl with its constants, and these constants: N_STATES, N_LEAVES,

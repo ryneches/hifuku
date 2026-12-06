@@ -44,6 +44,7 @@ def _walker_bytes(ctx: RunContext, walk_steps: int) -> dict:
     A binding holds one buffer for every walker, so each of these times the
     walker count must stay within the storage limit of one binding.
     """
+    from hifuku.wgsl.walker import peel_state_words
     tree = ctx.start_trees[0]
     L, N = tree.n_leaves, tree.n_nodes
     S = int(ctx.model.n_states)
@@ -51,8 +52,12 @@ def _walker_bytes(ctx: RunContext, walk_steps: int) -> dict:
     return {
         "transition matrices": 4 * N * S * S,
         "partial likelihoods": 4 * max(L - 2, 1) * S * P,
+        "peel state": 4 * peel_state_words(L, P),
         "candidate states": 4 * 4 * N * walk_steps,
         "walker states": 4 * 4 * N,
+        # Each node's edge length and two children at the step before, and
+        # its rebuild flag: four words per node, in three bindings.
+        "step history": 4 * 4 * N,
     }
 
 

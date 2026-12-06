@@ -115,6 +115,18 @@ def test_fit_keeps_every_walker_buffer_within_one_binding(ctx, monkeypatch):
     assert fitted.n_walkers == 5
 
 
+def test_the_walker_sizes_count_the_peel_state_and_the_step_history(ctx):
+    """The incremental walk keeps a peel state of about a quarter of the
+    partials at 4 states, and a history of each node's edge and children."""
+    import hifuku.wgsl.backend as wb
+    from hifuku.wgsl.walker import peel_state_words
+    tree = ctx.start_trees[0]
+    sizes = wb._walker_bytes(ctx, 2)
+    P = int(ctx.alignment.patterns.shape[1])
+    assert sizes["peel state"] == 4 * peel_state_words(tree.n_leaves, P)
+    assert sizes["step history"] == 4 * 4 * tree.n_nodes
+
+
 def test_a_stated_walker_count_past_the_binding_limit_is_refused(ctx, monkeypatch):
     import hifuku.wgsl.backend as wb
     per_walker = max(wb._walker_bytes(ctx, 2).values())

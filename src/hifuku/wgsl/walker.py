@@ -119,6 +119,13 @@ def _inputs(codes: np.ndarray, weights: np.ndarray, freqs: np.ndarray) -> Packed
                  "freqs": np.ascontiguousarray(freqs, dtype=np.float32)})
 
 
+def peel_state_words(n_leaves: int, n_patterns: int) -> int:
+    """Words of the peel state per walker: one flag per node, then the subtree
+    exponent of each non-root internal node and pattern.  :func:`peel_source`
+    gives the peel kernel this count as ``PEEL_BLOCK``."""
+    return (2 * n_leaves - 1) + max(n_leaves - 2, 1) * n_patterns
+
+
 def peel_source(n_leaves: int, n_nodes: int, n_patterns: int, n_states: int,
                 arithmetic: Arithmetic) -> str:
     """Return the WGSL source of the peel kernel for one tree and alignment size."""
@@ -131,6 +138,7 @@ def peel_source(n_leaves: int, n_nodes: int, n_patterns: int, n_states: int,
               f"const N_NODES: u32 = {n_nodes}u;\n"
               f"const N_INNER: u32 = {max(n_leaves - 2, 1)}u;\n"
               f"const N_PATTERNS: u32 = {n_patterns}u;\n"
+              f"const PEEL_BLOCK: u32 = {peel_state_words(n_leaves, n_patterns)}u;\n"
               f"const WORKGROUP: u32 = {WGSL_WORKGROUP_SIZE}u;\n"
               f"const AMINO: bool = {'true' if n_states == 20 else 'false'};\n"
               f"const FF_LOW_PART_MIN: f32 = {wgsl_f32(FF_LOW_PART_MIN)};\n"
@@ -153,6 +161,7 @@ class _PeelSetup:
     n_nodes: int
     n_patterns: int
     per_partials: int         # bytes of partials per walker
+    per_state: int            # bytes of the peel state (flags, exponents) per walker
     most: int                 # walkers per dispatch
 
 
@@ -184,15 +193,16 @@ def _peel_setup(states: np.ndarray, leaf_rows: np.ndarray, alignment, model,
     per_partials = max(n_leaves - 2, 1) * S * n_patterns * 4
     per_matrices = n_nodes * S * S * 4
     limit = storage_limit()
-    fit = min(limit // per_partials, limit // per_matrices)
+    per_state = peel_state_words(n_leaves, n_patterns) * 4
+    fit = min(limit // per_partials, limit // per_matrices, limit // per_state)
     if fit < 1:
         raise ValueError(
             f"one walker of a {n_leaves}-taxon tree and {n_patterns} patterns needs "
-            f"{max(per_partials, per_matrices)} bytes in one binding, more than the "
-            f"storage limit of {limit} bytes of the device.")
+            f"{max(per_partials, per_matrices, per_state)} bytes in one binding, more "
+            f"than the storage limit of {limit} bytes of the device.")
     return _PeelSetup(peel_source(n_leaves, n_nodes, n_patterns, S, arithmetic), inputs,
                       orders, lengths, n_leaves, n_nodes, n_patterns, per_partials,
-                      min(fit, workgroup_limit()))
+                      per_state, min(fit, workgroup_limit()))
 
 
 def walker_fitness(states: np.ndarray, leaf_rows: np.ndarray, alignment, model,
@@ -233,11 +243,13 @@ def walker_fitness(states: np.ndarray, leaf_rows: np.ndarray, alignment, model,
         count = min(setup.most, M - first)
         pmat = transition_matrices_ff(model, setup.lengths[first:first + count].ravel(),
                                       arithmetic)
+        # The peel state starts as zeros, so the kernel peels every node.
         raw = run_kernel(setup.source, [setup.inputs.words,
                                         setup.orders[first:first + count].ravel(),
                                         pmat.ravel()],
                          _OUT.itemsize * count, count, arithmetic,
-                         scratch=(setup.per_partials * count,), name="walker peel")
+                         scratch=(setup.per_partials * count,
+                                  setup.per_state * count), name="walker peel")
         pieces.append(np.frombuffer(raw, dtype=_OUT))
     out = np.concatenate(pieces)
     flagged = np.flatnonzero(out["flag"])
