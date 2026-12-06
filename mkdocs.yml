@@ -47,6 +47,7 @@ nav:
   - Benchmarks:
     - benchmarks/index.md
     - Summary: benchmarks/summary.md
+    - Optimization History: benchmarks/optimization.md
   - API Reference:
     - Overview: api/index.md
     - Taxa & Namespace: api/taxa.md
