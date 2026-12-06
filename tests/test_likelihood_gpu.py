@@ -333,6 +333,36 @@ class TestGPUMatchesCPU_Protein:
 
 @cuda_required
 @pytest.mark.parametrize("seq_type", ["DNA", "AA"])
+def test_each_scaled_node_is_scaled_by_a_power_of_two(tmp_path, monkeypatch, seq_type):
+    """A node whose largest partial passes the rescale threshold is scaled by
+    the power of two of that element, so its largest scaled partial lies in
+    [1/2, 1), and the scaling rounds nothing."""
+    import hifuku.gpu_pruning as gpu_pruning
+    from hifuku.constants import _RESCALE_THRESHOLD
+    from tests.likelihood_cases import MODELS, random_case
+
+    make, _ = {"DNA": MODELS["jc69"], "AA": MODELS["lg"]}[seq_type]
+    model = make()
+    tree, aln = random_case(tmp_path, 40, 50, seq_type, seed=5)
+    held = []
+    real = gpu_pruning._device_partials
+
+    def device_partials(*args, **kwargs):
+        held.append(real(*args, **kwargs))
+        return held[-1]
+
+    monkeypatch.setattr(gpu_pruning, "_device_partials", device_partials)
+    gpu_pruning.log_likelihood_gpu(tree, aln, model)
+    partials = held[0].copy_to_host()
+    nodes = gpu_pruning._build_node_order(tree)[:, 0]
+    largest = partials[nodes].max(axis=1)
+    scaled = largest[largest > _RESCALE_THRESHOLD]
+    assert scaled.size == largest.size
+    assert np.all((scaled >= 0.5) & (scaled < 1.0)), (scaled.min(), scaled.max())
+
+
+@cuda_required
+@pytest.mark.parametrize("seq_type", ["DNA", "AA"])
 def test_only_the_leaf_partials_are_uploaded(tmp_path, monkeypatch, seq_type):
     """The kernel writes every internal node's partials before it reads them,
     so the host sends only the leaf rows.  A host buffer that holds every node,

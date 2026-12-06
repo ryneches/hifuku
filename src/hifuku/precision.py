@@ -162,10 +162,9 @@ def pruning_log_error(n_leaves: int, n_states: int, kind: str, magnitude: float)
     so the relative error of the site likelihood is at most ``gamma_K``, with
     ``K = N (2S + 3) + S + 1`` for ``N = n_leaves - 1`` internal nodes and
     ``S = n_states`` states.  The count covers the rescaling of each of
-    Hifuku's engines: a power of two (WGSL and the CUDA survey walk), a
-    reciprocal and a product (the stand-alone CUDA likelihood kernels of
-    :mod:`hifuku.gpu_pruning`) or a division (CPU), and frequencies held in
-    float32.  The logs and the log-scale sums are float64.  ``magnitude`` is a bound on the absolute
+    Hifuku's engines: a power of two (WGSL, the CUDA survey walk and the
+    stand-alone CUDA likelihood kernels of :mod:`hifuku.gpu_pruning`) or a
+    division (CPU), and frequencies held in float32.  The logs and the log-scale sums are float64.  ``magnitude`` is a bound on the absolute
     value of the computed site log-likelihood.
 
     The bound assumes rounding to nearest, no subnormal partial element, and

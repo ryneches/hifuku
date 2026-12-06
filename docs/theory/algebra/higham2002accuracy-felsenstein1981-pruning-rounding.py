@@ -15,16 +15,17 @@ matrices and tips and the model's float64 state frequencies, satisfy
 where gamma_k(u) = k u / (1 - k u) and M bounds |l^|.  M is a property of
 the data, not of the arithmetic, and is not derived here.
 
-The count covers three ways to rescale a node and two precisions of the
-state frequencies, so that one bound holds for each of Hifuku's engines:
+The count covers a rescale of up to two roundings per node and two
+precisions of the state frequencies, so that one bound holds for each of
+Hifuku's engines:
 
 - the WGSL engine scales by a power of two, which is exact, and holds the
   frequencies in float32;
 - the CUDA survey walk (hifuku.gpu_walk) scales by a power of two and holds
   the frequencies in float64;
-- the stand-alone CUDA likelihood kernels (hifuku.gpu_pruning) multiply by a
-  float32 reciprocal of the largest element, two roundings, and hold the
-  frequencies in float64;
+- the stand-alone CUDA likelihood kernels (hifuku.gpu_pruning) scale by a
+  power of two, and the host forms the site likelihood with the frequencies
+  in float32;
 - the CPU engine divides by the largest element, one rounding, and holds the
   frequencies in float32.
 
@@ -85,8 +86,9 @@ print("2. inner product of S terms: at most S factors (1 + delta) on each term")
 
 # 3. The count recurrence.  An element of P x for the edge above a child
 #    carries the child's count plus S.  The node multiplies two such elements
-#    (one rounding) and rescales them (at most two roundings: a reciprocal
-#    and a product; one for a division; none for a power of two).  So
+#    (one rounding) and rescales them (one rounding for a division, none for
+#    a power of two; the count allows two, which also covers a reciprocal
+#    and a product).  So
 #    c <= c_l + c_r + 2S + 3, and by induction c <= (2S + 3) (internal nodes
 #    of the subtree).
 c = ((2 * S + 3) * a) + ((2 * S + 3) * b) + 2 * S + 3
