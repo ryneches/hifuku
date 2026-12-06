@@ -108,10 +108,12 @@ fn dirty(i: u32) {
     prev_children[at] = orders[o + 1u];
     prev_children[at + 1u] = orders[o + 2u];
     if (!local) { return; }
-    // A path to the root holds fewer than N_NODES nodes, so the bound ends
-    // the walk even on parent links that form a cycle.
+    // A path to the root holds fewer than N_NODES nodes.  The walk stops at a
+    // node it has cleared before, so parent links that form a cycle end it
+    // too; the bound and the range check of the parent index guard links
+    // that are not a tree in other ways.
     var v = node;
-    for (var step = 0u; step < N_NODES; step = step + 1u) {
+    for (var hop = 0u; hop < N_NODES; hop = hop + 1u) {
         if (atomicExchange(&peel_state[keep + v], 0) == 0) { break; }
         let parent = i32(round(states[m * N4 + v]));
         if (parent < 0 || u32(parent) >= N_NODES) { break; }
