@@ -134,6 +134,7 @@ testpaths = ["tests"]
 addopts = ["-n", "4", "--dist", "loadfile"]
 markers = [
     "slow: marks tests as slow (deselect with '-m \"not slow\"')",
+    "datasets: tests the example data distributed with hifuku (stored surveys): that the files are intact and that this commit reads and writes them; run with --datasets",
 ]
 filterwarnings = [
     "ignore::numba.core.errors.NumbaPerformanceWarning",

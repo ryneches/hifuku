@@ -19,7 +19,7 @@ from hifuku.cli import build_parser, main
 from hifuku.params import UNSET, ArchiveParams, GpuParams
 from hifuku.survey_io import Survey
 
-_SYNTH = Path(__file__).resolve().parents[1] / "datasets" / "synthetic_2d"
+_SYNTH = Path(__file__).resolve().parents[1] / "datasets" / "fixtures" / "synthetic_2d"
 
 pytestmark = pytest.mark.skipif(not (_SYNTH / "geneA.fasta").exists(),
                                 reason="synthetic dataset absent")

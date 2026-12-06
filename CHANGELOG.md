@@ -9,6 +9,14 @@ describe only what is current.
 
 ## [Unreleased]
 
+### Added
+- `pytest --datasets -m datasets` tests the example data distributed with
+  hifuku: the stored synthetic and *Nucleocytoviricota* surveys. Every
+  record matches its seal, and this commit reads each file and writes it
+  again with the same contents. The default suite does not read these
+  surveys; it tests the same behavior on small surveys that its fixtures
+  make. A CI job, "example data", runs the example-data tests.
+
 ### Changed
 - The browser application's export (`docs/app/data/` and `web/fixtures/`)
   is no longer in the repository. CI writes it with `scripts/web_export.py`

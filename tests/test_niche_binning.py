@@ -116,7 +116,7 @@ def test_a_device_survey_finds_the_same_niches_under_two_extents():
     from hifuku.substitution import jc69
     from hifuku.taxa import TaxonTable
 
-    synth = Path(__file__).resolve().parents[1] / "datasets" / "synthetic_2d"
+    synth = Path(__file__).resolve().parents[1] / "datasets" / "fixtures" / "synthetic_2d"
     tt = TaxonTable()
     alns = {g: load_alignment(str(synth / f"gene{g}.fasta"), tt)
             for g in ("A", "B", "C")}

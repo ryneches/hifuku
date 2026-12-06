@@ -14,28 +14,39 @@ inputs are in this folder, so `HIFUKU_DATA=datasets` finds them.
 
 ## `synthetic_2d/`
 
-Three genes simulated on eight taxa, with the trees that generated them.
-`synthetic_2d/README.md` describes how they were made. The quick start of the
-README, most of the test suite and `scripts/bench.py` read them, and the
-surveys in `reference-surveys/` record their paths.
+Three genes simulated on eight taxa, with the trees that generated them: the
+inputs of the synthetic example survey. `synthetic_2d/README.md` describes how
+they were made, and holds the manifest of the example survey. The quick start
+of the README and `scripts/bench.py` read them, and the surveys in
+`reference-surveys/` record their paths. The tests read copies in
+`fixtures/synthetic_2d/`.
 
 ## `reference-surveys/`
 
-Survey files that tests and figures read, kept in the repository so that a
-clone can run those tests and draw those figures.
+Example surveys distributed with hifuku, kept in the repository so that a
+clone can draw the figures that read them.
 
 `explore-20261120T063308Z/` is a move-mix run of `scripts/move_mix.sh` (5.9
 MB). It surveys gene B of `synthetic_2d/` on the chart of the three genes, with
 three move mixes and three seeds each, and each file holds every segment of
-one survey. `tests/test_analysis.py`,
-`tests/test_seal.py` and `tests/test_replay.py` read it, and so does
-`notebooks/move_mix_explore.py`. `scripts/survey_schematic.py` draws the
-survey schematic of the theory overview from `geneB__m0-s0.h5`.
+one survey. `notebooks/move_mix_explore.py` reads it, and
+`scripts/survey_schematic.py` draws the survey schematic of the theory overview
+from `geneB__m0-s0.h5`.
+
+The default test suite does not read these surveys. `tests/test_example_data.py`
+tests them: every record matches its seal, this commit reads each file and
+writes it again with the same contents, the stored legs replay, and the survey
+holds what its manifest lists. The manifest is in `synthetic_2d/README.md`,
+with the inputs. Those tests run with `pytest --datasets -m datasets`.
 
 ## `fixtures/`
 
-Small alignments with reference log-likelihoods from IQ-TREE, for tests that
-compare a likelihood with an exact number. `scripts/make_test_data.sh`
+The inputs of test fixtures, apart from the example data. A file here may be
+changed, or broken on purpose to exercise a code path, so none of it is an
+example.
+
+The small alignments with reference log-likelihoods from IQ-TREE are for tests
+that compare a likelihood with an exact number. `scripts/make_test_data.sh`
 simulates them with AliSim and writes `fixtures/MANIFEST`, which records the
 IQ-TREE version, the seed and the models. The IQ-TREE logs in each folder
 record the paths at which the files were made.
@@ -47,6 +58,9 @@ record the paths at which the files were made.
 | `polytomy/` | five taxa with a zero-length internal branch | no test at present |
 | `protein/` | seven taxa, amino acids, LG+G4 | no test at present |
 | `medium/` | 100 taxa, 4000 sites, for throughput measurements | no test at present |
+| `synthetic_2d/` | copies of the three synthetic genes and their trees | most of the test suite |
+| `ncldv_markers/` | copies of the ten *Nucleocytoviricota* marker alignments | the tests of neighbor joining and of the metric |
+| `old_schema/` | a record of schema 11, which the current code cannot write | `tests/test_seal.py`, through the `schema11_record` fixture |
 
 ## `gtdb/`
 

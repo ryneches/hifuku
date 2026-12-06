@@ -72,7 +72,7 @@ def chart_and_tree():
     from hifuku.params import ArchiveParams
     from hifuku.taxa import TaxonTable
 
-    data = Path(__file__).resolve().parents[1] / "datasets" / "synthetic_2d"
+    data = Path(__file__).resolve().parents[1] / "datasets" / "fixtures" / "synthetic_2d"
     tt = TaxonTable()
     alns = {g: load_alignment(str(data / f"gene{g}.fasta"), tt) for g in "ABC"}
     r1, r2, r3 = (nj_tree(alns[g], tt) for g in "ABC")

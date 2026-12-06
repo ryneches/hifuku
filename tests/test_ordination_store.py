@@ -22,7 +22,7 @@ from hifuku.framework import Framework, FrameworkSpec
 from hifuku.ordination import distances, faithfulness, mds
 from hifuku.survey_io import Ordination, Survey, SurveyRun
 
-_SYNTH = Path(__file__).resolve().parents[1] / "datasets" / "synthetic_2d"
+_SYNTH = Path(__file__).resolve().parents[1] / "datasets" / "fixtures" / "synthetic_2d"
 
 pytestmark = pytest.mark.skipif(not (_SYNTH / "geneA.fasta").exists(),
                                 reason="synthetic dataset absent")

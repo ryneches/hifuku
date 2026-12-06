@@ -19,31 +19,13 @@ import pytest
 
 from conftest import make_run
 
-from hifuku.batch import Batch, WorkSpec
 from hifuku.digest import AB_INITIO
 from hifuku.replay import replay_record
 from hifuku.seal import ProvenanceError, record_task_digest, seal_record
-from hifuku.survey_io import Survey, SurveyRun
+from hifuku.survey_io import Survey
 
-PARAMS = dict(cell=0.05, seed=0, force_full_run=True, logl_margin=50.0,
-              n_iters=1000)
-
-
-def _legs(spec, framework, path, n_legs, params=PARAMS):
-    """``n_legs`` sealed legs of gA through the file, and the project."""
-    for leg in range(1, n_legs + 1):
-        survey = Survey.load(path) if path.exists() else None
-        batch = Batch(framework=spec, label=f"leg{leg}",
-                      work=[WorkSpec(chart=0, genes=["gA"],
-                                     resume=f"leg{leg - 1}" if leg > 1 else "")],
-                      params=dict(params))
-        run = SurveyRun.prepare(batch, framework, device="cpu", survey=survey)
-        run.execute(run.tasks[0], monitor=False)
-        if survey is None:
-            Survey(framework=framework, runs=[run.finish()]).save(path)
-        else:
-            survey.append_run(path, run.finish())
-    return Survey.load(path)
+from tests.small_surveys import HALTING
+from tests.small_surveys import sealed_legs as _legs
 
 
 def _told_as(framework, record, *, n_iters):
@@ -128,6 +110,16 @@ def _with_tally_changed(framework, record):
                                  precision=dict(record.precision))
     seal_record(forged, framework)
     return forged
+
+
+def test_a_leg_that_halted_replays_its_halt(synthetic_spec, framework, tmp_path):
+    """The QD-score rule stops the replay at the checkpoint the record states."""
+    project = _legs(synthetic_spec, framework, tmp_path / "p.h5", 1, params=HALTING)
+    record = project.run_by_label("leg1").surveys[0]
+    assert record.converged
+    checkpoints = HALTING["n_iters"] // HALTING["checkpoint_every"]
+    assert len(record.qd) < checkpoints
+    assert replay_record(project, "leg1", "gA").matches
 
 
 def test_a_leg_replays_its_landscape_and_tally(synthetic_spec, framework,
@@ -228,7 +220,7 @@ def _device_legs(tmp_path_factory, device, n_iters):
 
     from hifuku.framework import Framework, FrameworkSpec
 
-    data = Path(__file__).resolve().parents[1] / "datasets" / "synthetic_2d"
+    data = Path(__file__).resolve().parents[1] / "datasets" / "fixtures" / "synthetic_2d"
     genes = ("geneA", "geneB", "geneC")
     spec = FrameworkSpec(alignments={g: str(data / f"{g}.fasta") for g in genes},
                          charts=[genes], model="auto", min_occupancy=0.0)
@@ -236,19 +228,8 @@ def _device_legs(tmp_path_factory, device, n_iters):
     params = dict(seed=0, force_full_run=True, logl_margin=50.0, n_walkers=32,
                   walk_steps=8, n_iters=n_iters)
     path = tmp_path_factory.mktemp(device) / "device.h5"
-    for leg in (1, 2):
-        survey = Survey.load(path) if path.exists() else None
-        batch = Batch(framework=spec, label=f"leg{leg}",
-                      work=[WorkSpec(chart=0, genes=["geneB"],
-                                     resume="leg1" if leg == 2 else "")],
-                      params=params)
-        run = SurveyRun.prepare(batch, framework, device=device, survey=survey)
-        run.execute(run.tasks[0], monitor=False)
-        if survey is None:
-            Survey(framework=framework, runs=[run.finish()]).save(path)
-        else:
-            survey.append_run(path, run.finish())
-    return Survey.load(path), framework
+    survey = _legs(spec, framework, path, 2, params=params, gene="geneB", device=device)
+    return survey, framework
 
 
 @pytest.mark.skipif(not _CUDA_OK, reason="CUDA required")
@@ -272,57 +253,3 @@ def test_a_device_leg_replays_its_landscape_and_tally(device_project):
     replay = replay_record(survey, run, "geneB")
     assert not replay.matches
     assert replay.differs == ("moves",)
-
-
-# ---- records on disk -----------------------------------------------------------
-
-#: The synthetic move-mix run.  Its records are of schema 15 and store the
-#: retired fields ``legacy_qd_halt`` and ``legacy_binning`` as False.  A test
-#: copies a file to its own directory before it opens it, and never writes the
-#: original.
-SYNTHETIC_RUN = (Path(__file__).parents[1] / "datasets" / "reference-surveys"
-                 / "explore-20261120T063308Z")
-
-
-def _copied(name, tmp_path):
-    import shutil
-    source = SYNTHETIC_RUN / name
-    path = tmp_path / source.name
-    shutil.copy(source, path)
-    return Survey.load(path)
-
-
-#: The CUDA records of SYNTHETIC_RUN were made by a peel that multiplied each
-#: node's partials by a float32 reciprocal of the largest one.  The CUDA walk's
-#: peel rescales by a power of two, so those records do not replay bit for bit
-#: until the run is recorded again.  Only the replay's comparison may fail: an
-#: error while the file loads or the replay runs is a failure of its own.
-_RERECORD = pytest.mark.xfail(
-    strict=True, raises=AssertionError,
-    reason="SYNTHETIC_RUN was recorded before the CUDA walk rescaled by a "
-           "power of two; it is to be recorded again")
-
-
-@pytest.mark.skipif(not _CUDA_OK, reason="CUDA required")
-@_RERECORD
-def test_a_record_that_stores_the_retired_fields_replays(tmp_path):
-    survey = _copied("geneB__m0-s0.h5", tmp_path)
-    run = survey.run_by_label("geneB__m0-s0-L1")
-    record = run.surveys[0]
-    assert record.params["legacy_qd_halt"] is False
-    assert record.gpu_params["legacy_binning"] is False
-    # The segment ends before the QD-score rule can halt, so the driver warns.
-    with pytest.warns(RuntimeWarning):
-        replayed = replay_record(survey, run.label, record.gene)
-    assert replayed.matches
-
-
-@pytest.mark.skipif(not _CUDA_OK, reason="CUDA required")
-@_RERECORD
-def test_a_record_that_halted_replays_its_halt(tmp_path):
-    """The QD-score rule stops the replay at the checkpoint the record states."""
-    survey = _copied("geneB__m0-s0.h5", tmp_path)
-    run = survey.run_by_label("geneB__m0-s0-L6")
-    record = run.surveys[0]
-    assert record.converged
-    assert replay_record(survey, run.label, record.gene).matches

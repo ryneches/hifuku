@@ -65,7 +65,7 @@ from hifuku.synthetic_trees import ordered_random_newick
 from hifuku.taxa import TaxonTable
 from hifuku.tree_io import read_tree
 
-_MARKERS = Path(__file__).resolve().parents[1] / "datasets" / "ncldv_markers"
+_MARKERS = Path(__file__).resolve().parents[1] / "datasets" / "fixtures" / "ncldv_markers"
 MARKERS = ("pATPase-polinto", "rnapol1", "tf2s", "capsid", "dnapol", "vltf3",
            "primase", "rnapol2")
 

@@ -75,6 +75,36 @@ jobs:
           token: ${{ secrets.CODECOV_TOKEN }}
           fail_ci_if_error: false
 
+  example-data:
+    name: example data
+    # The stored example surveys distributed with hifuku: every record matches
+    # its seal, and this commit reads each file and writes it again.  The
+    # default suite skips these tests (they need data that takes more than a
+    # few minutes to make again); pytest --datasets runs them.  Tests that
+    # need CUDA, or data this repository does not hold, skip here.
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 20
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+
+      - name: Install the package and test dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[dev]"
+
+      - name: Test the example data
+        run: pytest -q --datasets -m datasets
+
   test-macos:
     name: tests (CPU, Metal) · macOS · py3.13
     # The macOS runner has Apple silicon and no CUDA, so the CUDA tests skip

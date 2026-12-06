@@ -6,15 +6,29 @@ import pytest
 
 from hifuku import analysis
 
-RUN = (Path(__file__).parents[1] / "datasets/reference-surveys"
-       / "explore-20261120T063308Z")
+@pytest.fixture(scope="module")
+def run_dir(tmp_path_factory):
+    """Three small survey files of two chained legs each, named as the
+    move-mix runs name theirs, and one leg that the QD-score rule halts."""
+    from hifuku.framework import Framework
+    from tests.conftest import four_taxon_spec
+    from tests.small_surveys import HALTING, sealed_legs
+    spec = four_taxon_spec(tmp_path_factory.mktemp("alignments"))
+    framework = Framework.build(spec)
+    folder = tmp_path_factory.mktemp("run")
+    for name in ("gA__m0-s0", "gA__m0-s1", "gA__m1-s0"):
+        sealed_legs(spec, framework, folder / f"{name}.h5", 2, prefix=f"{name}-L")
+    halted = tmp_path_factory.mktemp("halted") / "halted.h5"
+    sealed_legs(spec, framework, halted, 1, params=HALTING)
+    return folder, halted
 
 
-def test_load_takes_files_directories_globs_and_mixtures():
-    files = sorted(RUN.glob("*.h5"))
-    by_dir = analysis.load(RUN)
-    by_glob = analysis.load(str(RUN / "*m0*.h5"))
-    mixed = analysis.load(files[0], str(RUN / "*m1*.h5"))
+def test_load_takes_files_directories_globs_and_mixtures(run_dir):
+    run_dir, _halted = run_dir
+    files = sorted(run_dir.glob("*.h5"))
+    by_dir = analysis.load(run_dir)
+    by_glob = analysis.load(str(run_dir / "*m0*.h5"))
+    mixed = analysis.load(files[0], str(run_dir / "*m1*.h5"))
     assert set(by_dir) == set(files)
     assert all("m0" in p.name for p in by_glob)
     assert files[0] in mixed and len(mixed) > 1
@@ -25,19 +39,24 @@ def test_load_refuses_a_path_that_matches_nothing(tmp_path):
         analysis.load(tmp_path / "missing.h5")
 
 
-def test_run_chain_follows_parent_links_not_labels():
-    survey = analysis.load(sorted(RUN.glob("*.h5"))[0]).popitem()[1]
+def test_run_chain_follows_parent_links_not_labels(run_dir):
+    run_dir, _halted = run_dir
+    survey = analysis.load(sorted(run_dir.glob("*.h5"))[0]).popitem()[1]
     chain = analysis.run_chain(survey)
     assert len(chain) > 1
     for parent, child in zip(chain, chain[1:]):
         assert child.surveys[0].parent == parent.run_id
 
 
-def test_qd_history_rises_and_beta_is_nan_where_undecided():
-    survey = analysis.load(sorted(RUN.glob("*.h5"))[0]).popitem()[1]
+def test_qd_history_rises_and_beta_is_nan_where_undecided(run_dir):
+    """A leg that runs past the guard of the QD-score rule has a decided growth
+    exponent at its end, and none at its start."""
+    _folder, halted = run_dir
+    survey = analysis.load(halted).popitem()[1]
     v, q, beta = analysis.qd_history(survey)
     assert np.all(np.diff(q) >= -1e-9)
     assert np.isnan(beta[0])
+    assert np.isfinite(beta[-1])
 
 
 def test_the_hypsometric_curve_is_best_first():

@@ -45,7 +45,7 @@ from hifuku.nj import nj_tree
 from hifuku.substitution import lg
 from hifuku.taxa import TaxonTable
 
-_MARKERS = Path(__file__).resolve().parents[1] / "datasets" / "ncldv_markers"
+_MARKERS = Path(__file__).resolve().parents[1] / "datasets" / "fixtures" / "ncldv_markers"
 #: Three markers with no taxon common to all three, every pair still sharing
 #: enough taxa for the distance to be defined.
 ANCHORS = ("pATPase-polinto", "rnapol1", "tf2s")

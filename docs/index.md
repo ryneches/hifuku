@@ -142,7 +142,9 @@ archives land in one common frame.
   macOS.
 - Development environment, pinned in `env.lock`: aarch64 Ubuntu 24.04,
   CUDA 13, NVIDIA Blackwell (sm_12x)
-- Run tests: `pytest tests/`
+- Run tests: `pytest tests/`. The tests of the example data distributed with
+  hifuku (the stored synthetic and *Nucleocytoviricota* surveys) run with
+  `pytest tests/ --datasets -m datasets`.
 
 ## License
 
