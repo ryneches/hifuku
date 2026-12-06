@@ -1,0 +1,93 @@
+"""The peel kernel equals the oracle kernel bit for bit.
+
+The oracle, ``tests/wgsl_reference/walker_peel_reference.wgsl``, is the peel as
+it read its child partials before its reads were restructured: once per parent
+state.  Both kernels run on the same device, from the same post-orders and
+matrices, so any difference is a change in the arithmetic, not in the device.
+"""
+from importlib.resources import files
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+from tests.test_wgsl_pmat import ALL_MODELS
+from tests.test_wgsl_walker_likelihood import _case, _walkers
+from tests.wgsl_support import needs_device
+
+pytestmark = needs_device
+
+_ORACLE = Path(__file__).parent / "wgsl_reference" / "walker_peel_reference.wgsl"
+
+
+def reference_result(states, leaf_rows, alignment, model, arithmetic=None):
+    """The oracle kernel's WalkerResult for the inputs of ``walker_fitness``."""
+    from hifuku.wgsl import walker
+    from hifuku.wgsl.device import run_kernel
+    from hifuku.wgsl.likelihood import choose_arithmetic
+    from hifuku.wgsl.pmat import transition_matrices_ff
+    arithmetic = arithmetic or choose_arithmetic()
+    states = np.ascontiguousarray(states, dtype=np.float32)
+    M, n_nodes = states.shape[0], states.shape[1] // 4
+    n_leaves = (n_nodes + 1) // 2
+    S = model.n_states
+    codes = alignment.patterns[leaf_rows]
+    n_patterns = codes.shape[1]
+    inputs = walker._inputs(codes, alignment.weights, model.freqs)
+    orders = walker.walker_orders(states, n_leaves)
+    lengths = states[:, 3 * n_nodes:].copy()
+    lengths[:, n_nodes - 1] = 0.0
+    pmat = transition_matrices_ff(model, lengths.ravel(), arithmetic)
+    kernel = (files("hifuku.wgsl") / "walker_peel.wgsl").read_text(encoding="utf-8")
+    source = walker.peel_source(n_leaves, n_nodes, n_patterns, S, arithmetic)
+    assert source.endswith(kernel)
+    source = source[:-len(kernel)] + _ORACLE.read_text(encoding="utf-8")
+    per_partials = max(n_leaves - 2, 1) * S * n_patterns * 4
+    raw = run_kernel(source, [inputs.words, orders.ravel(), pmat.ravel()],
+                     walker._OUT.itemsize * M, M, arithmetic,
+                     scratch=(per_partials * M,), name="oracle peel")
+    out = np.frombuffer(raw, dtype=walker._OUT)
+    return walker.WalkerResult(out["fitness"].copy(),
+                               np.stack([out["hi"], out["lo"]], axis=1),
+                               out["exponent"].copy())
+
+
+def _same_bits(a, b):
+    return np.array_equal(np.ascontiguousarray(a).view(np.uint8),
+                          np.ascontiguousarray(b).view(np.uint8))
+
+
+def _assert_same(got, want):
+    assert _same_bits(got.fitness, want.fitness)
+    assert _same_bits(got.product, want.product)
+    assert np.array_equal(got.exponent, want.exponent)
+
+
+@pytest.mark.parametrize("n_taxa", [4, 32, 128])
+@pytest.mark.parametrize("name", list(ALL_MODELS))
+def test_the_peel_equals_the_oracle_bit_for_bit(tmp_path, name, n_taxa):
+    from hifuku.wgsl.walker import walker_fitness
+    trees, aln, model, table = _case(tmp_path, name, n_taxa, 300, 12, seed=n_taxa + 1)
+    _ctrees, states, rows = _walkers(trees, aln, model, table)
+    _assert_same(walker_fitness(states, rows, aln, model),
+                 reference_result(states, rows, aln, model))
+
+
+def test_a_site_of_likelihood_zero_takes_the_oracle_floor(tmp_path):
+    # As in test_wgsl_walker_likelihood: two leaves joined by edges of length
+    # zero see the identity matrix, so the column in which they differ has site
+    # likelihood zero, and the long edges of the other pair give their node a
+    # nonzero scale exponent that the floor must carry.
+    from hifuku.alignment import load_alignment
+    from hifuku.taxa import TaxonTable
+    from hifuku.tree_io import read_tree
+    from hifuku.wgsl.walker import walker_fitness
+    table = TaxonTable()
+    tree = read_tree("((t0:0,t1:0):0.1,(t2:3,t3:3):0.1);", table, from_string=True)
+    fasta = tmp_path / "zero.fasta"
+    fasta.write_text(">t0\nAC\n>t1\nGC\n>t2\nAC\n>t3\nAC\n")
+    aln = load_alignment(str(fasta), table)
+    model = ALL_MODELS["jc69"]()
+    _ctrees, states, rows = _walkers([tree], aln, model, table)
+    _assert_same(walker_fitness(states, rows, aln, model),
+                 reference_result(states, rows, aln, model))

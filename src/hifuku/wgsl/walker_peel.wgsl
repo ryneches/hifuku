@@ -7,7 +7,8 @@
 //
 // Invocation lid takes patterns lid, lid + WORKGROUP, ...  For each it peels
 // the walker's post-order as pruning.wgsl does: float32 partials, scaled by a
-// power of two after each internal node, with an integer exponent.  It raises
+// power of two after each internal node, with an integer exponent.  Each node
+// reads its children's partials once and writes its own once.  It raises
 // the site value m 2^E to the pattern's weight by the right-to-left binary
 // method and multiplies the power into its running product, in float-float,
 // as product.wgsl does.  The workgroup reduces the running products by a
@@ -69,12 +70,20 @@ fn value(w: u32, node: u32, s: u32, p: u32) -> f32 {
     return partials[partial_at(w, node, s, p)];
 }
 
-// Element s of P(t) times the partial of node, for the edge above node.
-fn edge(w: u32, node: u32, s: u32, p: u32) -> f32 {
+// The S partials of a child: the tip states of a leaf, or the stored partials.
+fn load(w: u32, node: u32, p: u32, out: ptr<function, array<f32, N_STATES>>) {
+    for (var x = 0u; x < N_STATES; x = x + 1u) {
+        (*out)[x] = value(w, node, x, p);
+    }
+}
+
+// Element s of P(t) for the edge above node, times the partials v of node,
+// summed over the states of node in increasing order.
+fn edge(w: u32, node: u32, s: u32, v: ptr<function, array<f32, N_STATES>>) -> f32 {
     let row = ((w * N_NODES + node) * N_STATES + s) * N_STATES;
     var sum = 0.0;
     for (var x = 0u; x < N_STATES; x = x + 1u) {
-        sum = sum + pmat[row + x] * value(w, node, x, p);
+        sum = sum + pmat[row + x] * (*v)[x];
     }
     return sum;
 }
@@ -97,35 +106,46 @@ fn times(a: Part, b: Part) -> Part {
 }
 
 // The site value of pattern p, normalized, or the floor when it is zero.
+// Each internal node reads the partials of its two children once, forms its S
+// products, scales them by the power of two of the largest, which is exact,
+// and writes each partial once.
 fn site(w: u32, p: u32) -> Part {
     let first = w * (N_LEAVES - 1u) * 3u;
     var exponent: i32 = 0;
+    var lv: array<f32, N_STATES>;
+    var rv: array<f32, N_STATES>;
+    var pk: array<f32, N_STATES>;
     for (var i = 0u; i < N_LEAVES - 2u; i = i + 1u) {
         let node = u32(orders[first + 3u * i]);
         let left = u32(orders[first + 3u * i + 1u]);
         let right = u32(orders[first + 3u * i + 2u]);
+        load(w, left, p, &lv);
+        load(w, right, p, &rv);
         var largest = 0.0;
         for (var s = 0u; s < N_STATES; s = s + 1u) {
-            let product = edge(w, left, s, p) * edge(w, right, s, p);
-            partials[partial_at(w, node, s, p)] = product;
-            largest = max(largest, product);
+            pk[s] = edge(w, left, s, &lv) * edge(w, right, s, &rv);
+            largest = max(largest, pk[s]);
         }
+        // A node with no positive product keeps its values: ldexp by zero is
+        // exact.
+        var shift: i32 = 0;
         if (largest > 0.0) {
-            let parts = frexp(largest);
-            for (var s = 0u; s < N_STATES; s = s + 1u) {
-                let at = partial_at(w, node, s, p);
-                partials[at] = ldexp(partials[at], -parts.exp);
-            }
-            exponent = exponent + parts.exp;
+            shift = frexp(largest).exp;
+            exponent = exponent + shift;
+        }
+        for (var s = 0u; s < N_STATES; s = s + 1u) {
+            partials[partial_at(w, node, s, p)] = ldexp(pk[s], -shift);
         }
     }
     let root = first + 3u * (N_LEAVES - 2u);
     let left = u32(orders[root + 1u]);
     let right = u32(orders[root + 2u]);
+    load(w, left, p, &lv);
+    load(w, right, p, &rv);
     var total = 0.0;
     for (var s = 0u; s < N_STATES; s = s + 1u) {
         total = total + bitcast<f32>(inputs[INPUT_FREQS + s])
-                        * (edge(w, left, s, p) * edge(w, right, s, p));
+                        * (edge(w, left, s, &lv) * edge(w, right, s, &rv));
     }
     if (total > 0.0) {
         return keep(vec2<f32>(total, 0.0), exponent, 0u);
