@@ -85,8 +85,30 @@ def _records(survey) -> dict:
 
 # ---- integrity -----------------------------------------------------------------
 
-def test_the_synthetic_survey_holds_its_files():
-    assert len(list(SYNTHETIC.glob("*.h5"))) == 9
+def _manifest(name: str) -> dict:
+    """The manifest of an example dataset in ``datasets/README.md``: each file's
+    gene and the labels of its runs, from the fenced block headed
+    ``manifest <name>``."""
+    text = (Path(__file__).parents[1] / "datasets" / "README.md").read_text(
+        encoding="utf-8")
+    head = f"```manifest {name}\n"
+    assert head in text, f"datasets/README.md has no manifest of {name}"
+    block = text.split(head, 1)[1].split("```", 1)[0]
+    out = {}
+    for line in block.strip().splitlines():
+        file, gene, *segments = line.split()
+        stem = file.removesuffix(".h5")
+        out[file] = (gene, sorted(f"{stem}-{s}" for s in segments))
+    return out
+
+
+def test_the_synthetic_survey_holds_what_its_manifest_lists():
+    manifest = _manifest(SYNTHETIC.name)
+    assert sorted(p.name for p in SYNTHETIC.glob("*.h5")) == sorted(manifest)
+    for file, (gene, labels) in manifest.items():
+        survey = Survey.load(SYNTHETIC / file)
+        assert sorted(run.label for run in survey.runs) == labels, file
+        assert {r.gene for run in survey.runs for r in run.surveys} == {gene}, file
 
 
 @pytest.mark.parametrize("path", EXAMPLE_FILES, ids=_id)

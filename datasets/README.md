@@ -33,8 +33,26 @@ from `geneB__m0-s0.h5`.
 
 The default test suite does not read these surveys. `tests/test_example_data.py`
 tests them: every record matches its seal, this commit reads each file and
-writes it again with the same contents, and the stored legs replay. Those tests
-run with `pytest --datasets -m datasets`.
+writes it again with the same contents, the stored legs replay, and the survey
+holds what its manifest lists. Those tests run with
+`pytest --datasets -m datasets`.
+
+The manifest of `explore-20261120T063308Z/` lists each file, the gene it
+surveys, and the segments its runs hold: segment `L<k>` of file `<name>.h5` is
+the run labeled `<name>-L<k>`, and `C4` is the continuation of a halted survey
+to four times its variations. Each file holds exactly these runs, of this gene.
+
+```manifest explore-20261120T063308Z
+geneB__m0-s0.h5  geneB  L1 L2 L3 L4 L5 L6 C4
+geneB__m0-s1.h5  geneB  L1 L2 L3 L4 L5 C4
+geneB__m0-s2.h5  geneB  L1 L2 L3 L4 L5 L6 C4
+geneB__m1-s0.h5  geneB  L1 L2 L3 L4 L5 C4
+geneB__m1-s1.h5  geneB  L1 L2 L3 L4 C4
+geneB__m1-s2.h5  geneB  L1 L2 L3 L4 L5 L6 C4
+geneB__m2-s0.h5  geneB  L1 L2 L3 L4 L5 C4
+geneB__m2-s1.h5  geneB  L1 L2 L3 L4 L5 C4
+geneB__m2-s2.h5  geneB  L1 L2 L3 L4 L5 L6 C4
+```
 
 ## `fixtures/`
 
