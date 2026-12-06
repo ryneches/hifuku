@@ -32,6 +32,25 @@ describe only what is current.
   on a hardware adapter. On a software adapter, which the page refuses,
   it prints the times.
 - Each CI job has a time limit.
+- The WGSL survey walk is faster. The peel reads the partials of each child
+  once per node. A step after the first rebuilds only the matrices of the
+  edges that changed, and peels only the nodes above a change. Two kernels
+  find those edges and nodes in parallel. The peel runs one workgroup for
+  each block of 64 patterns of a walker, and a separate kernel forms the
+  product of the site values and the fitness. The fitness, the partials and
+  the candidates of a pass do not change, bit for bit. On an NVIDIA GB10,
+  one pass of 4 steps at 256 walkers of 128 taxa and 20 states takes
+  127 ms in place of 857 ms. At 256 walkers of 512 taxa and 4 states, it
+  takes 61 ms in place of 175 ms.
+- The CUDA survey walk and the stand-alone CUDA likelihood kernels
+  (`hifuku.gpu_pruning`) scale the partials of a node by a power of two.
+  They add the exponents as integers and multiply the sum by ln 2 once for
+  each pattern. The last bits of a CUDA fitness change, so a survey that
+  the CUDA engine recorded before this change does not replay bit for bit.
+  On the GB10, a pass of the CUDA walk at 256 walkers of 512 taxa takes
+  58 ms in place of 71 ms.
+- `hifuku.gpu_pruning` holds only the two kernels that
+  `log_likelihood_gpu` uses. Four kernels that nothing called are removed.
 
 ## [0.28.0] - 2026-12-05
 
