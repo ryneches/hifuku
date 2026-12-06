@@ -73,7 +73,8 @@ fn main(@builtin(local_invocation_index) lid: u32,
     let w = wid.x;
     var acc = Part(0.5, 0.0, 1, 0u);
     // Every invocation runs the same number of rounds and skips a pattern
-    // past the end inside the loop, as the peel does.
+    // past the end inside the loop.  Mesa's llvmpipe (LLVM 20.1.2) crashes
+    // when a whole group of its vector lanes skips a loop of this kind.
     for (var round = 0u; round < (N_PATTERNS + WORKGROUP - 1u) / WORKGROUP; round = round + 1u) {
         let p = round * WORKGROUP + lid;
         if (p >= N_PATTERNS) { continue; }

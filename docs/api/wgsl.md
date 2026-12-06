@@ -161,23 +161,25 @@ against the CUDA engine's.
 
 The CUDA walk kernel computes each walker's log-likelihood fitness after
 every move. `walker_fitness` computes it on a WebGPU device from the walker
-states that the archive stores, with three kernels, each timed by
+states that the archive stores, with four kernels, each timed by
 `profiling`:
 
 1. `walker_orders` gives the post-order of each tree by the depth-first
    search of the CUDA walk, bit for bit.
 2. `transition_matrices_ff` rebuilds the matrix of every edge.
-3. A peel kernel with one workgroup per walker peels every pattern, with
-   float32 partials scaled by powers of two. It raises each site value to its
-   weight and multiplies the powers in float-float, and it reduces them by a
-   tree. One invocation then forms the fitness `log(h) + E ln 2` from the
+3. A peel kernel with one workgroup per walker and block of 64 patterns peels
+   each pattern, with float32 partials scaled by powers of two, and writes the
+   site value of the pattern.
+4. A product kernel with one workgroup per walker raises each site value to
+   its weight and multiplies the powers in float-float, and it reduces them by
+   a tree. One invocation then forms the fitness `log(h) + E ln 2` from the
    product `(h + l) 2^E`.
 
 The fitness uses WGSL's float32 `log`, whose absolute error the WGSL
 specification bounds by 2^-21 on [0.5, 2.0]. `walker_fitness_error` gives the
 allowed distance from the CUDA engine's fitness for the same tree.
 `docs/theory/algebra/joldes2017tight-higham2002accuracy-walker-fitness.py`
-derives it. The `walker_fitness` workload of `scripts/bench.py` times the three
+derives it. The `walker_fitness` workload of `scripts/bench.py` times the four
 kernels, and `walker_evaluation` times them with the placement against the CUDA
 engine's seed-evaluation kernel.
 

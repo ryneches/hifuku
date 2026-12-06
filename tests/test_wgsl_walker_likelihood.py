@@ -150,14 +150,14 @@ def test_leaf_rows_of_the_wrong_length_are_refused(tmp_path):
 def test_the_peel_leaves_storage_bindings_free():
     # A browser allows 8 storage buffers per stage.  The peel reads its tips,
     # weights and frequencies from one packed buffer and keeps its node flags
-    # and subtree exponents in one more, so it declares seven, and it uses no
+    # and subtree exponents in one more, so it declares six, and it uses no
     # float-float arithmetic, so it binds no runtime zero.  The product kernel
-    # declares four, and the float-float library at most one more.
+    # declares three, and the float-float library at most one more.
     from hifuku.wgsl.arithmetic import ARITHMETICS
     from hifuku.wgsl.walker import peel_source, product_source
-    assert peel_source(8, 15, 50, 4).count("var<storage") <= 7
+    assert peel_source(8, 15, 50, 4).count("var<storage") == 6
     for arithmetic in ARITHMETICS:
-        assert product_source(8, 50, 4, arithmetic).count("var<storage") <= 5
+        assert product_source(8, 50, 4, arithmetic).count("var<storage") <= 4
 
 
 @pytest.mark.parametrize("n_patterns", [1, 63, 64, 65, 400])

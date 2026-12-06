@@ -257,7 +257,11 @@ def test_a_candidate_off_the_chart_is_flagged_and_claims_nothing(three_gene_anch
     assert walk.archive.occupied_slots() == before + reached
 
 
-def test_a_grid_in_two_dimensions_gives_the_same_pass(three_gene_anchors, monkeypatch):
+@pytest.mark.parametrize("limit", [3, 5])
+def test_a_grid_in_two_dimensions_gives_the_same_pass(three_gene_anchors, monkeypatch,
+                                                       limit):
+    # A limit of 3 divides the workgroup counts of the pass; a limit of 5 gives
+    # grids with workgroups past the last, which must do nothing.
     from hifuku.wgsl.resident import Resident
     s = three_gene_anchors
     trees = _walkers(s, 12, seed=17)
@@ -265,7 +269,7 @@ def test_a_grid_in_two_dimensions_gives_the_same_pass(three_gene_anchors, monkey
     walk.run_pass(slots, np.arange(12, dtype=np.int32))
     want = walk.candidates()
     real = Resident.grid
-    monkeypatch.setattr(Resident, "grid", lambda self, g, limit=3: real(self, g, limit))
+    monkeypatch.setattr(Resident, "grid", lambda self, g, _limit=limit: real(self, g, _limit))
     walk2, slots2, _start, _ = _walk(s, trees, 2, EVERY)
     walk2.set_rng(start)
     walk2.run_pass(slots2, np.arange(12, dtype=np.int32))

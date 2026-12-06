@@ -817,14 +817,18 @@ def _per_kernel(call, repeats, names):
     return {name: (v[:1], v[1:]) for name, v in series.items()}
 
 
+#: The kernels of one walker_fitness call, by the stage name of their records.
+_FITNESS_KERNELS = {"orders": "walker orders", "matrices": "transition matrices",
+                    "peel": "walker peel", "product": "walker product"}
+
+
 @workload("kernel", "walker_fitness", ("wgsl",))
 def _walker_fitness(engine, size, repeats):
     from hifuku.wgsl.walker import walker_fitness
     walkers, taxa, patterns = _WALKERS[size]
     for n_states in (4, 20):
         c = _case(walkers, taxa, patterns, n_states)
-        names = {"orders": "walker orders", "matrices": "transition matrices",
-                 "peel": "walker peel"}
+        names = _FITNESS_KERNELS
         calls = _per_kernel(lambda: walker_fitness(c.states, c.leaf_rows, c.alignment,
                                                    c.model), repeats, names.values())
         yield from _stage_records({"walkers": walkers, "taxa": taxa,
@@ -855,8 +859,7 @@ def _evaluation_seconds(records) -> float:
             if ordered:
                 continue
             ordered = True
-        if r.name in ("walker orders", "transition matrices", "walker peel",
-                      "walker placement"):
+        if r.name in (*_FITNESS_KERNELS.values(), "walker placement"):
             total += r.run_s
     return total
 

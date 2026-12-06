@@ -81,7 +81,7 @@ Ref: joldes2017tight (Algorithm 10, DWTimesDW1); muller2022formalization
 (Theorems 2.7 and 2.8); knuth1997seminumerical (section 4.6.3, Algorithm A);
 higham2002accuracy (Lemma 3.1; eq. (3.5)); w3c2026wgsl (section 15.7.4.1).
 Implemented in hifuku.precision.walker_product_log_error, fitness_log_error
-and walker_fitness_error, and hifuku/wgsl/walker_peel.wgsl.
+and walker_fitness_error, and hifuku/wgsl/walker_product.wgsl.
 """
 import sympy as sp
 
