@@ -59,7 +59,7 @@ warnings.simplefilter("ignore")
 
 ROOT = Path(__file__).resolve().parents[1]
 OUT = Path(sys.argv[1]) if len(sys.argv) > 1 else ROOT / "docs/theory/figures"
-RUN = ROOT / "datasets/reference-surveys/explore-20261120T063308Z/geneB__m0-s0.h5"
+RUN = ROOT / "datasets/reference-surveys/explore-20261206T173445Z/geneB__m0-s0.h5"
 #: The segment whose archive panels (b) to (e) are drawn on.
 EARLY = "geneB__m0-s0-L1"
 

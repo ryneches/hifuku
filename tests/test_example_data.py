@@ -37,10 +37,9 @@ except Exception:  # noqa: BLE001 - any failure to load CUDA means no CUDA
     _CUDA_OK = False
 
 #: The synthetic survey, which the repository holds.  Its records are of
-#: schema 15 and store the retired fields ``legacy_qd_halt`` and
-#: ``legacy_binning`` as False.  It is small, so every file of it is checked.
+#: schema 15.  It is small, so every file of it is checked.
 SYNTHETIC = (Path(__file__).parents[1] / "datasets" / "reference-surveys"
-             / "explore-20261120T063308Z")
+             / "explore-20261206T173445Z")
 
 SURVEYS = Path(__file__).parents[1] / "surveys"
 
@@ -141,7 +140,7 @@ def _holdings(path: Path) -> dict:
 
 
 def test_every_example_survey_has_a_manifest():
-    assert {"datasets/reference-surveys/explore-20261120T063308Z",
+    assert {"datasets/reference-surveys/explore-20261206T173445Z",
             "surveys/move-mix/explore-20261124T041851Z",
             "surveys/ncldv-ordination"} <= set(_manifests())
 
@@ -210,25 +209,11 @@ def test_a_stored_qd_history_rises():
 
 # ---- replay -----------------------------------------------------------------------
 
-#: The CUDA records of SYNTHETIC were made by a peel that multiplied each node's
-#: partials by a float32 reciprocal of the largest one.  The CUDA walk's peel
-#: rescales by a power of two, so those records do not replay bit for bit until
-#: the survey is made again.  Only the replay's comparison may fail: an error
-#: while the file loads or the replay runs is a failure of its own.
-_REMAKE = pytest.mark.xfail(
-    strict=True, raises=AssertionError,
-    reason="the synthetic example survey was made before the CUDA walk rescaled "
-           "by a power of two; it is to be made again")
-
-
 @pytest.mark.skipif(not _CUDA_OK, reason="CUDA required")
-@_REMAKE
-def test_a_record_that_stores_the_retired_fields_replays(tmp_path):
+def test_the_first_segment_replays(tmp_path):
     survey = _copied("geneB__m0-s0.h5", tmp_path)
     run = survey.run_by_label("geneB__m0-s0-L1")
     record = run.surveys[0]
-    assert record.params["legacy_qd_halt"] is False
-    assert record.gpu_params["legacy_binning"] is False
     # The segment ends before the QD-score rule can halt, so the driver warns.
     with pytest.warns(RuntimeWarning):
         replayed = replay_record(survey, run.label, record.gene)
@@ -236,7 +221,6 @@ def test_a_record_that_stores_the_retired_fields_replays(tmp_path):
 
 
 @pytest.mark.skipif(not _CUDA_OK, reason="CUDA required")
-@_REMAKE
 def test_a_record_that_halted_replays_its_halt(tmp_path):
     """The QD-score rule stops the replay at the checkpoint the record states."""
     survey = _copied("geneB__m0-s0.h5", tmp_path)

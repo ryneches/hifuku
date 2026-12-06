@@ -26,10 +26,11 @@ of the README and `scripts/bench.py` read them, and the surveys in
 Example surveys distributed with hifuku, kept in the repository so that a
 clone can draw the figures that read them.
 
-`explore-20261120T063308Z/` is a move-mix run of `scripts/move_mix.sh` (5.9
-MB). It surveys gene B of `synthetic_2d/` on the chart of the three genes, with
-three move mixes and three seeds each, and each file holds every segment of
-one survey. `notebooks/move_mix_explore.py` reads it, and
+`explore-20261206T173445Z/` is a move-mix run (5.9 MB) of the copy of
+`scripts/move_mix.sh` that the folder holds, with `QD_TAU=0.1` and
+`CONTINUE_FACTOR=4`. It surveys gene B of `synthetic_2d/` on the chart of the
+three genes, with three move mixes and three seeds each, and each file holds
+every segment of one survey. `notebooks/move_mix_explore.py` reads it, and
 `scripts/survey_schematic.py` draws the survey schematic of the theory overview
 from `geneB__m0-s0.h5`.
 
