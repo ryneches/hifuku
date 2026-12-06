@@ -384,14 +384,37 @@ class TestTheStaleParentWarning:
             assert hint in text
 
 
-def test_the_walk_scales_partials_by_a_power_of_two():
-    """The CUDA walk's peel rescales each node by the power of two of its
-    largest partial, which is exact, and adds the exponent to an integer
-    sum: no division by the largest partial and no logarithm per node."""
-    import inspect
+@cuda_required
+def test_the_walk_scales_partials_by_a_power_of_two(setup, monkeypatch):
+    """The CUDA walk's peel rescales each non-root internal node by the power
+    of two of its largest partial: a rescaled node's largest stored partial
+    lies in [1/2, 1), and a pattern's log scale is a whole multiple of ln 2."""
+    import math
 
     import hifuku.gpu_walk as gw
-    source = inspect.getsource(gw)
-    assert "inv_max" not in source
-    assert "math.log(numba.float64(max_val))" not in source
-    assert "math.frexp(max_val)" in source
+    from hifuku.constants import _RESCALE_THRESHOLD
+    s = setup
+    made = []
+    real = gw.init_chain_trees_2d
+
+    def capture(*args, **kwargs):
+        made.append(real(*args, **kwargs))
+        return made[-1]
+    monkeypatch.setattr(gw, "init_chain_trees_2d", capture)
+    trees = [s["r1"], s["r2"], s["r3"]]
+    gw.evaluate_gpu(trees, s["r1"], s["r2"], s["r3"], s["aln"], s["model"],
+                    s["triangle"], s["tt"])
+    ct = made[-1]
+    scratch = ct.scratch.copy_to_host()
+    order = ct.node_order.copy_to_host()
+    units = ct.scratch_log_scale.copy_to_host() / math.log(2.0)
+    assert np.allclose(units, np.round(units), rtol=0.0, atol=1e-9)
+    assert np.any(np.round(units) != 0)
+    rescaled = 0
+    for m in range(len(trees)):
+        for k in order[m, :-1, 0]:                    # every row but the root's
+            largest = scratch[m, k].max(axis=0)       # over states, per pattern
+            kept = largest <= np.float32(_RESCALE_THRESHOLD)
+            assert np.all(kept | ((largest >= 0.5) & (largest < 1.0)))
+            rescaled += int(np.sum(~kept))
+    assert rescaled > 0

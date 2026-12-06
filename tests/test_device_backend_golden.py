@@ -1,9 +1,8 @@
 """A fixed-seed CUDA survey, pinned so that a change to the host side of the
 CUDA backend cannot change its results without a test failing.
 
-The digests were recorded on the branch that made the CUDA walk's peel scale
-each node by a power of two, after the cross-engine agreement tests passed
-within their derived bounds.  A survey runs two checkpoints, then a resume leg of
+The digests were recorded at commit ca6d9ce, whose CUDA walk scales each
+node's partials by a power of two.  A survey runs two checkpoints, then a resume leg of
 one more checkpoint from its snapshot.  The digest covers the final archive
 (niches, log-likelihoods and residuals as float bits, and each tree's newick),
 the history, the move tally and the QD-score rows of each leg, and the walker

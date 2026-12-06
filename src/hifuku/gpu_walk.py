@@ -273,10 +273,11 @@ def _compile_kernels(n_states: int):
         Each node reads its two child partials once into ``pl`` and ``pr``, and
         the inner product over parent states reuses them.  The state count then
         multiplies the arithmetic but not the reads, which is what the traversal
-        is limited by.  A node scales its partials by the power of two of the
-        largest, which is exact for normal results, and adds the exponent to
-        an integer sum; the log scale of a pattern is that sum times ln 2, and
-        reaches ``scratch_log_scale`` once per pattern.
+        is limited by.  A non-root internal node scales its partials by the
+        power of two of the largest, which is exact for normal results, and
+        adds the exponent to an integer sum; the root is not scaled.  The log
+        scale of a pattern is that sum times ln 2, and reaches
+        ``scratch_log_scale`` once per pattern.
         """
         local_logL = numba.float64(0.0)
         pl = cuda.local.array(N, numba.float32)

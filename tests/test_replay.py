@@ -292,13 +292,15 @@ def _copied(name, tmp_path):
     return Survey.load(path)
 
 
-#: The CUDA records of SYNTHETIC_RUN were made by a peel that divided each
-#: node's partials by the largest one.  The CUDA walk's peel rescales by a power
-#: of two, so those records do not replay bit for bit until the run is recorded
-#: again.
+#: The CUDA records of SYNTHETIC_RUN were made by a peel that multiplied each
+#: node's partials by a float32 reciprocal of the largest one.  The CUDA walk's
+#: peel rescales by a power of two, so those records do not replay bit for bit
+#: until the run is recorded again.  Only the replay's comparison may fail: an
+#: error while the file loads or the replay runs is a failure of its own.
 _RERECORD = pytest.mark.xfail(
-    strict=True, reason="SYNTHETIC_RUN was recorded before the CUDA walk rescaled by a "
-                        "power of two; it is to be recorded again")
+    strict=True, raises=AssertionError,
+    reason="SYNTHETIC_RUN was recorded before the CUDA walk rescaled by a "
+           "power of two; it is to be recorded again")
 
 
 @pytest.mark.skipif(not _CUDA_OK, reason="CUDA required")

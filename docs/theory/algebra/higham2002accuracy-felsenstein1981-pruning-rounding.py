@@ -15,18 +15,18 @@ matrices and tips and the model's float64 state frequencies, satisfy
 where gamma_k(u) = k u / (1 - k u) and M bounds |l^|.  M is a property of
 the data, not of the arithmetic, and is not derived here.
 
-The count covers two ways to rescale a node and two precisions of the state
-frequencies, so that one bound holds for each of Hifuku's engines:
+The count covers three ways to rescale a node and two precisions of the
+state frequencies, so that one bound holds for each of Hifuku's engines:
 
 - the WGSL engine scales by a power of two, which is exact, and holds the
   frequencies in float32;
-- the CUDA engine scales by a power of two and holds the frequencies in
-  float64;
+- the CUDA survey walk (hifuku.gpu_walk) scales by a power of two and holds
+  the frequencies in float64;
+- the stand-alone CUDA likelihood kernels (hifuku.gpu_pruning) multiply by a
+  float32 reciprocal of the largest element, two roundings, and hold the
+  frequencies in float64;
 - the CPU engine divides by the largest element, one rounding, and holds the
   frequencies in float32.
-
-The count reserves two roundings for the rescale of a node, one more than
-any engine needs.
 
 Assumptions
 -----------
@@ -85,9 +85,10 @@ print("2. inner product of S terms: at most S factors (1 + delta) on each term")
 
 # 3. The count recurrence.  An element of P x for the edge above a child
 #    carries the child's count plus S.  The node multiplies two such elements
-#    (one rounding) and rescales them (one rounding for a division, none for
-#    a power of two; the count reserves two).  So c <= c_l + c_r + 2S + 3,
-#    and by induction c <= (2S + 3) (internal nodes of the subtree).
+#    (one rounding) and rescales them (at most two roundings: a reciprocal
+#    and a product; one for a division; none for a power of two).  So
+#    c <= c_l + c_r + 2S + 3, and by induction c <= (2S + 3) (internal nodes
+#    of the subtree).
 c = ((2 * S + 3) * a) + ((2 * S + 3) * b) + 2 * S + 3
 assert sp.expand(c - (2 * S + 3) * (a + b + 1)) == 0
 print("3. count recurrence: c <= (2S + 3) * (internal nodes in the subtree)")
@@ -113,24 +114,25 @@ margin = sp.logcombine(-sp.log(1 - g) - sp.log(1 + g), force=True)
 assert sp.simplify(sp.exp(-margin) - (1 - g**2)) == 0
 print("5. |log(1 + theta)| <= -log(1 - g) for |theta| <= g < 1")
 
-# 6. The float64 part.  Rounding count: the CPU engine adds one log per
-#    rescaled node into an accumulator, then the log of the site likelihood;
-#    a term carries its log (two roundings), at most N - 1 additions in the
-#    accumulator and one final addition, so at most N + 2.  The WGSL host and
-#    the CUDA engine sum the exponents of the scales exactly, as integers, and
-#    form log L + E fl(log 2): at most three roundings per term, which N + 2
-#    covers for N >= 1.
+# 6. The float64 part.  Rounding count: the CPU engine and the stand-alone
+#    CUDA kernels add one log per rescaled node into an accumulator, then the
+#    log of the site likelihood; a term carries its log (two roundings), at
+#    most N - 1 additions in the accumulator and one final addition, so at
+#    most N + 2.  The WGSL host and the CUDA survey walk sum the exponents of
+#    the scales exactly, as integers, and form log L + E fl(log 2): at most
+#    three roundings per term, which N + 2 covers for N >= 1.
 #
 #    Magnitude.  Every partial element is at most 1 up to rounding, so a
 #    node's largest element is below 2.
-#    - CPU: each log of a scale, and log L, is at most a few unit roundoffs
-#      above zero, so the absolute values sum to at most |l^| + 1.
-#    - WGSL and CUDA: the frexp exponent of a largest element below 2 is at
-#      most 1, so E <= N and E log 2 <= N log 2, and log L is at most a few
-#      unit roundoffs above zero.  From l = log L + E log 2,
+#    - CPU and the stand-alone CUDA kernels: each log of a scale, and log L,
+#      is at most a few unit roundoffs above zero, so the absolute values sum
+#      to at most |l^| + 1.
+#    - WGSL and the CUDA survey walk: the frexp exponent of a largest element
+#      below 2 is at most 1, so E <= N and E log 2 <= N log 2, and log L is at
+#      most a few unit roundoffs above zero.  From l = log L + E log 2,
 #      |log L| <= |l| + N log 2 and |E log 2| <= |l| + |log L|, so
 #      |log L| + |E log 2| <= 3|l| + 2N log 2.
-#    The larger, 3M + 2N log 2 + 1, holds for all three engines.  By (3.5)
+#    The larger, 3M + 2N log 2 + 1, holds for every engine.  By (3.5)
 #    with the logs as terms, the float64 error is at most
 #    gamma_(N+2)(v) (3M + 2N log 2 + 1).
 l, logL, E_ln2 = sp.symbols("l logL E_ln2", real=True)
