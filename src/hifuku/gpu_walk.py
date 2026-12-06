@@ -83,6 +83,7 @@ from hifuku.walk_state import (
 
 _RESCALE_THRESHOLD_F32 = numba.float32(_RESCALE_THRESHOLD)
 _SITE_L_FLOOR_F64 = numba.float64(_SITE_L_FLOOR)
+_LN2_F64 = numba.float64(math.log(2.0))
 # The device sites below floor site_L with an explicit conditional rather
 # than max().  Two-argument max() and min() fail to resolve under
 # @cuda.jit.  Workaround for https://github.com/numba/numba/issues/10753
@@ -272,8 +273,11 @@ def _compile_kernels(n_states: int):
         Each node reads its two child partials once into ``pl`` and ``pr``, and
         the inner product over parent states reuses them.  The state count then
         multiplies the arithmetic but not the reads, which is what the traversal
-        is limited by.  The running log scale stays in a local variable and
-        reaches ``scratch_log_scale`` once per pattern.
+        is limited by.  A non-root internal node scales its partials by the
+        power of two of the largest, which is exact for normal results, and
+        adds the exponent to an integer sum; the root is not scaled.  The log
+        scale of a pattern is that sum times ln 2, and reaches
+        ``scratch_log_scale`` once per pattern.
         """
         local_logL = numba.float64(0.0)
         pl = cuda.local.array(N, numba.float32)
@@ -281,7 +285,7 @@ def _compile_kernels(n_states: int):
         pk = cuda.local.array(N, numba.float32)
         last_row = numba.int32(n_internal) - numba.int32(1)
         for p in range(ti, n_patterns, n_threads):
-            log_scale = numba.float64(0.0)
+            exponent_sum = numba.int32(0)
             for i in range(n_internal):
                 k = numba.int32(node_order[m, i, 0])
                 lc = numba.int32(node_order[m, i, 1])
@@ -316,14 +320,15 @@ def _compile_kernels(n_states: int):
                         if pk[s_idx] > max_val:
                             max_val = pk[s_idx]
                 if max_val > _RESCALE_THRESHOLD_F32:
-                    inv_max = numba.float32(1.0) / max_val
+                    _mantissa, e = math.frexp(max_val)
                     for s_idx in range(N):
-                        scratch[m, k, s_idx, p] = pk[s_idx] * inv_max
-                    log_scale += math.log(numba.float64(max_val))
+                        scratch[m, k, s_idx, p] = math.ldexp(pk[s_idx], -e)
+                    exponent_sum += e
                 else:
                     for s_idx in range(N):
                         scratch[m, k, s_idx, p] = pk[s_idx]
 
+            log_scale = numba.float64(exponent_sum) * _LN2_F64
             # ``pk`` holds the root after the traversal.
             site_L = numba.float64(0.0)
             for s_idx in range(N):

@@ -1,8 +1,8 @@
 """A fixed-seed CUDA survey, pinned so that a change to the host side of the
 CUDA backend cannot change its results without a test failing.
 
-The digests were recorded at commit 726200c, before the engine-independent host
-logic left ``CudaBackend``.  A survey runs two checkpoints, then a resume leg of
+The digests were recorded at commit ca6d9ce, whose CUDA walk scales each
+node's partials by a power of two.  A survey runs two checkpoints, then a resume leg of
 one more checkpoint from its snapshot.  The digest covers the final archive
 (niches, log-likelihoods and residuals as float bits, and each tree's newick),
 the history, the move tally and the QD-score rows of each leg, and the walker
@@ -31,10 +31,10 @@ except Exception:  # noqa: BLE001 - any failure to load CUDA means no CUDA
 
 pytestmark = pytest.mark.skipif(not _CUDA, reason="needs a CUDA device")
 
-#: The digests of each leg, recorded at commit 726200c.
+#: The digests of each leg.
 GOLDEN = {
-    "first": "27e56a06fdee28b7c6751968deaddaaf6951e3dbb9e21c69d6f148f91fb5b800",
-    "resumed": "e084cb5d385c8f073ed9d0e7545a302fc37a7c53c2bb46c61a53c857809b041e",
+    "first": "d2c9aa504c145dea935ef7a8029054ab60c57b7c0347414ecf26d2ed51ac0301",
+    "resumed": "9785aec523df8624ae1965f3f5be5e451289cef392f61fc693977095f928de65",
 }
 
 

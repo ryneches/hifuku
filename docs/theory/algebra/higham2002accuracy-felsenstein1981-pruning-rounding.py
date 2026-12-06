@@ -20,10 +20,13 @@ state frequencies, so that one bound holds for each of Hifuku's engines:
 
 - the WGSL engine scales by a power of two, which is exact, and holds the
   frequencies in float32;
+- the CUDA survey walk (hifuku.gpu_walk) scales by a power of two and holds
+  the frequencies in float64;
+- the stand-alone CUDA likelihood kernels (hifuku.gpu_pruning) multiply by a
+  float32 reciprocal of the largest element, two roundings, and hold the
+  frequencies in float64;
 - the CPU engine divides by the largest element, one rounding, and holds the
-  frequencies in float32;
-- the CUDA engine multiplies by a float32 reciprocal of the largest element,
-  two roundings, and holds the frequencies in float64.
+  frequencies in float32.
 
 Assumptions
 -----------
@@ -111,23 +114,25 @@ margin = sp.logcombine(-sp.log(1 - g) - sp.log(1 + g), force=True)
 assert sp.simplify(sp.exp(-margin) - (1 - g**2)) == 0
 print("5. |log(1 + theta)| <= -log(1 - g) for |theta| <= g < 1")
 
-# 6. The float64 part.  Rounding count: the CPU and CUDA engines add one
-#    log per rescaled node into an accumulator, then the log of the site
-#    likelihood; a term carries its log (two roundings), at most N - 1
-#    additions in the accumulator and one final addition, so at most N + 2.
-#    The WGSL host forms log L + E fl(log 2): at most three roundings per
-#    term, which N + 2 covers for N >= 1.
+# 6. The float64 part.  Rounding count: the CPU engine and the stand-alone
+#    CUDA kernels add one log per rescaled node into an accumulator, then the
+#    log of the site likelihood; a term carries its log (two roundings), at
+#    most N - 1 additions in the accumulator and one final addition, so at
+#    most N + 2.  The WGSL host and the CUDA survey walk sum the exponents of
+#    the scales exactly, as integers, and form log L + E fl(log 2): at most
+#    three roundings per term, which N + 2 covers for N >= 1.
 #
 #    Magnitude.  Every partial element is at most 1 up to rounding, so a
 #    node's largest element is below 2.
-#    - CPU and CUDA: each log of a scale, and log L, is at most a few unit
-#      roundoffs above zero, so the absolute values sum to at most |l^| + 1.
-#    - WGSL: the frexp exponent of a largest element below 2 is at most 1,
-#      so E <= N and E log 2 <= N log 2, and log L is at most a few unit
-#      roundoffs above zero.  From l = log L + E log 2,
+#    - CPU and the stand-alone CUDA kernels: each log of a scale, and log L,
+#      is at most a few unit roundoffs above zero, so the absolute values sum
+#      to at most |l^| + 1.
+#    - WGSL and the CUDA survey walk: the frexp exponent of a largest element
+#      below 2 is at most 1, so E <= N and E log 2 <= N log 2, and log L is at
+#      most a few unit roundoffs above zero.  From l = log L + E log 2,
 #      |log L| <= |l| + N log 2 and |E log 2| <= |l| + |log L|, so
 #      |log L| + |E log 2| <= 3|l| + 2N log 2.
-#    The larger, 3M + 2N log 2 + 1, holds for all three engines.  By (3.5)
+#    The larger, 3M + 2N log 2 + 1, holds for every engine.  By (3.5)
 #    with the logs as terms, the float64 error is at most
 #    gamma_(N+2)(v) (3M + 2N log 2 + 1).
 l, logL, E_ln2 = sp.symbols("l logL E_ln2", real=True)
