@@ -4,6 +4,12 @@ The oracle, ``tests/wgsl_reference/walker_peel_reference.wgsl``, is the peel as
 it read its child partials before its reads were restructured: once per parent
 state.  Both kernels run on the same device, from the same post-orders and
 matrices, so any difference is a change in the arithmetic, not in the device.
+
+The equality holds per device.  WGSL lets a compiler fuse and reassociate
+floating-point operations, so the kernels agree where the compiler treats their
+common sequence of operations alike; these tests check that on each device
+they run on.  They compare the fitness, the product and its exponent, and the
+partials each kernel leaves in storage.
 """
 from importlib.resources import files
 from pathlib import Path
@@ -52,6 +58,44 @@ def reference_result(states, leaf_rows, alignment, model, arithmetic=None):
                                out["exponent"].copy())
 
 
+def peel_partials(states, leaf_rows, alignment, model, oracle: bool, arithmetic=None):
+    """The partials that the peel, or the oracle, leaves in its storage buffer.
+
+    ``run_kernel`` does not read a scratch buffer back, so this runs the peel
+    on resident buffers and reads the partials after it.
+    """
+    from hifuku.wgsl import walker
+    from hifuku.wgsl.likelihood import choose_arithmetic
+    from hifuku.wgsl.pmat import transition_matrices_ff
+    from hifuku.wgsl.resident import Resident, Step
+    arithmetic = arithmetic or choose_arithmetic()
+    states = np.ascontiguousarray(states, dtype=np.float32)
+    M, n_nodes = states.shape[0], states.shape[1] // 4
+    n_leaves = (n_nodes + 1) // 2
+    S = model.n_states
+    codes = alignment.patterns[leaf_rows]
+    n_patterns = codes.shape[1]
+    inputs = walker._inputs(codes, alignment.weights, model.freqs)
+    orders = walker.walker_orders(states, n_leaves)
+    lengths = states[:, 3 * n_nodes:].copy()
+    lengths[:, n_nodes - 1] = 0.0
+    pmat = transition_matrices_ff(model, lengths.ravel(), arithmetic)
+    source = walker.peel_source(n_leaves, n_nodes, n_patterns, S, arithmetic)
+    if oracle:
+        kernel = (files("hifuku.wgsl") / "walker_peel.wgsl").read_text(encoding="utf-8")
+        source = source[:-len(kernel)] + _ORACLE.read_text(encoding="utf-8")
+    count = M * max(n_leaves - 2, 1) * S * n_patterns
+    r = Resident()
+    try:
+        r.alloc("out", np.uint32, (M * walker._OUT.itemsize // 4,))
+        r.alloc("partials", np.float32, (count,))
+        r.run([Step(source, M, (inputs.words, orders.ravel(), pmat.ravel(), "out", "partials"),
+                    name="peel", arithmetic=arithmetic)])
+        return r.read("partials", 0, count)
+    finally:
+        r.release()
+
+
 def _same_bits(a, b):
     return np.array_equal(np.ascontiguousarray(a).view(np.uint8),
                           np.ascontiguousarray(b).view(np.uint8))
@@ -71,6 +115,14 @@ def test_the_peel_equals_the_oracle_bit_for_bit(tmp_path, name, n_taxa):
     _ctrees, states, rows = _walkers(trees, aln, model, table)
     _assert_same(walker_fitness(states, rows, aln, model),
                  reference_result(states, rows, aln, model))
+
+
+@pytest.mark.parametrize("name", ["jc69", "lg"])
+def test_the_stored_partials_equal_the_oracle_bit_for_bit(tmp_path, name):
+    trees, aln, model, table = _case(tmp_path, name, 32, 200, 6, seed=7)
+    _ctrees, states, rows = _walkers(trees, aln, model, table)
+    assert _same_bits(peel_partials(states, rows, aln, model, oracle=False),
+                      peel_partials(states, rows, aln, model, oracle=True))
 
 
 def test_a_site_of_likelihood_zero_takes_the_oracle_floor(tmp_path):
