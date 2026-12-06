@@ -1,7 +1,7 @@
 // The log-likelihood fitness of each walker, one workgroup per walker.
 // hifuku.wgsl.walker puts before this source a float-float library,
 // fitness.wgsl with its constants, and these constants: N_STATES, N_LEAVES,
-// N_NODES, N_INNER, N_PATTERNS, WORKGROUP (u32), AMINO (bool),
+// N_NODES, N_INNER, N_PATTERNS, PEEL_BLOCK, WORKGROUP (u32), AMINO (bool),
 // FF_LOW_PART_MIN (f32), FLOOR (a float-float mantissa in [1/2, 1)) and
 // FLOOR_EXPONENT (i32).
 //
@@ -46,14 +46,12 @@ struct WalkerOut {
 @group(0) @binding(3) var<storage, read_write> out: array<WalkerOut>;
 @group(0) @binding(4) var<storage, read_write> partials: array<f32>;
 // A block of PEEL_BLOCK words per walker.  Word `node` is 1 when the node keeps
-// the partials and the subtree exponent of the step before, and 0 when the
-// peel computes them; a buffer of zeros peels every node.  The words after
-// N_NODES hold, for each internal node and pattern, the sum of the rescale
-// exponents of the node's subtree.  One buffer holds both, because a browser
-// allows 8 storage buffers to a shader stage.
+// the partials and the subtree exponent that the buffers already hold, and 0
+// when the peel computes them; a buffer of zeros peels every node.  The words
+// after N_NODES hold, for each non-root internal node and pattern, the sum of
+// the rescale exponents of the node's subtree.  One buffer holds both, because
+// a browser allows 8 storage buffers to a shader stage.
 @group(0) @binding(5) var<storage, read_write> peel_state: array<i32>;
-
-const PEEL_BLOCK: u32 = N_NODES + N_INNER * N_PATTERNS;
 
 var<workgroup> group_hi: array<f32, WORKGROUP>;
 var<workgroup> group_lo: array<f32, WORKGROUP>;

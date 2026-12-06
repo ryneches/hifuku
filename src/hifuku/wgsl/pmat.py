@@ -54,7 +54,8 @@ def kernel_source(model, packed, arithmetic: Arithmetic, masked: bool = False) -
         header += "@group(0) @binding(3) var<storage, read> rebuild: array<u32>;\n"
         marker = "    let t = lengths[b];\n"
         if marker not in kernel:
-            raise RuntimeError("pmat.wgsl no longer reads the length where the mask goes")
+            raise RuntimeError("pmat.wgsl has no line that reads the length, where the "
+                               "masked rebuild puts its test")
         kernel = kernel.replace(marker, "    if (rebuild[b] == 0u) { return; }\n" + marker)
     return expm1_source(arithmetic) + header + wgsl_offsets(packed, "MODEL") + kernel
 

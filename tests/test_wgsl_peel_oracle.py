@@ -1,9 +1,10 @@
 """The peel kernel equals the oracle kernel bit for bit.
 
-The oracle, ``tests/wgsl_reference/walker_peel_reference.wgsl``, is the peel as
-it read its child partials before its reads were restructured: once per parent
-state.  Both kernels run on the same device, from the same post-orders and
-matrices, so any difference is a change in the arithmetic, not in the device.
+The oracle, ``tests/wgsl_reference/walker_peel_reference.wgsl``, reads each
+child partial from storage once per parent state; the package's peel reads each
+child's partials once per node.  Both kernels run on the same device, from the
+same post-orders and matrices, so any difference is a difference in the
+arithmetic, not in the device.
 
 The equality holds per device.  WGSL lets a compiler fuse and reassociate
 floating-point operations, so the kernels agree where the compiler treats their

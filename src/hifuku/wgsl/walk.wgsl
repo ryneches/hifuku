@@ -63,16 +63,21 @@ fn lengths(i: u32) {
 // of each child are set before those of its parent.  The flags compare node
 // indices, so they hold however a move numbers its nodes.  A node's word in the
 // peel state (walker_peel.wgsl) is 1 when it keeps its partials and 0 when it
-// is peeled; a leaf is always kept.  params: M, and 1 when every matrix and
-// node is new, at the first step of a pass.
+// is peeled; a leaf is always kept.  params: M, and 1 at the first step of a
+// pass, which rebuilds and peels everything.
+//
+// The scheme holds because prev_lengths and prev_children describe what
+// walk_pmat, walk_partials and the peel state hold: only the rebuild and the
+// peel write those buffers, and they write exactly what this kernel flags.
+// The first step of a pass sets every flag, because the history of a newly
+// allocated walk is zeros, which would match an edge of length zero.
 fn dirty(m: u32) {
     if (m >= params[0]) { return; }
     let full = params[1] == 1u;
     let base = m * N_NODES;
     let keep = m * PEEL_BLOCK;
     for (var v = 0u; v < N_NODES; v = v + 1u) {
-        var t = 0.0;
-        if (v != N_NODES - 1u) { t = states[m * N4 + 3u * N_NODES + v]; }
+        let t = edge_lengths[base + v];
         let changed = full || bitcast<u32>(t) != bitcast<u32>(prev_lengths[base + v]);
         rebuild[base + v] = select(0u, 1u, changed);
         prev_lengths[base + v] = t;

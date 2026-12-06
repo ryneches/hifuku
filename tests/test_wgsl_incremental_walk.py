@@ -49,6 +49,56 @@ def _two_passes(s, trees, K, mix, incremental, monkeypatch):
     return out
 
 
+def _protein_pass(tmp_path, incremental, taxa=24, M=8, K=6):
+    """One pass of a 20-state walk under LG, on a random protein alignment."""
+    from hifuku.alignment import load_alignment
+    from hifuku.anchor_triangle import AnchorTriangle
+    from hifuku.archive import _set_global_leaf_indices
+    from hifuku.params import ArchiveParams
+    from hifuku.substitution import lg
+    from hifuku.synthetic_trees import random_newick
+    from hifuku.taxa import TaxonTable
+    from hifuku.tree_io import read_tree
+    from hifuku.walk_state import (canon_leaf_names, canonical_flat, device_grid,
+                                   flatten_host, relabel_to)
+    from hifuku.wgsl.archive import WgslArchive
+    from hifuku.wgsl.walk import WgslWalk
+    from hifuku.wgsl.xoroshiro import initial_states
+
+    rng = np.random.default_rng(3)
+    fasta = tmp_path / "protein.fasta"
+    fasta.write_text("".join(f">t{i}\n{''.join(rng.choice(list('ACDEFGHIKLMNPQRSTVWY'), 60))}\n"
+                             for i in range(taxa)))
+    table = TaxonTable()
+    trees = [read_tree(random_newick(taxa, 5 + k), table, from_string=True)
+             for k in range(M + 3)]
+    aln = load_alignment(str(fasta), table)
+    for t in trees:
+        _set_global_leaf_indices(t, table)
+    canon = canon_leaf_names(trees[0], table)
+    walk_tree = relabel_to(trees[0], canon, table)
+    rows = []
+    for t in trees[:M]:
+        c = relabel_to(t, canon, table)
+        rows.append(canonical_flat(flatten_host(c.parent, c.left_child, c.right_child,
+                                                np.nan_to_num(c.edge_len), c.n_nodes),
+                                   c.n_nodes, c.n_leaves))
+    parents = np.stack(rows)
+    _n_off, _n_side, _lo, sink = device_grid(0.02, 0.0, 4.0)
+    arch = WgslArchive(n_niche=sink + 1, capacity=M * (K + 1), state_dim=parents.shape[1],
+                       n_cand=M * K)
+    arch.place_candidates(np.arange(M, dtype=np.int32), np.full(M, -1.0e5, np.float32),
+                          parents, np.zeros(M), sink=sink)
+    by_niche = dict(zip(arch.read("niche", 0, M).tolist(), range(M)))
+    slots = np.array([by_niche[m] for m in range(M)], np.int32)
+    walk = WgslWalk(arch, walk_tree, trees[M:M + 3], AnchorTriangle.from_anchors(*trees[M:]),
+                    aln, lg(), ArchiveParams(**EVERY), M, K, 0.02, 0.0, 4.0,
+                    incremental=incremental)
+    walk.set_rng(initial_states(M, 4))
+    walk.run_pass(slots, np.arange(M, dtype=np.int32))
+    return walk.candidates()
+
+
 def _zero_leaf_edges(trees):
     """Every leaf edge of length zero.  The first step must then rebuild those
     matrices although the zeroed history holds the same length, and sister
@@ -81,7 +131,8 @@ def test_a_later_step_rebuilds_only_the_changed_matrices(three_gene_anchors):
     walk, slots, _start, _parents = _walk(s, _walkers(s, 16, seed=3), 4, TOPOLOGY)
     walk.run_pass(slots, np.arange(16, dtype=np.int32))
     rebuilt = _flags(walk, "walk_rebuild").sum(axis=1)
-    assert np.all(rebuilt <= 4), rebuilt
+    # A prune-regraft writes three lengths and an interchange none.
+    assert np.all(rebuilt <= 3), rebuilt
     # A prune-regraft writes edge lengths, and some walker drew one.
     assert rebuilt.sum() > 0
     walk.archive.walk = None
@@ -107,6 +158,70 @@ def test_the_incremental_pass_equals_the_full_pass(three_gene_anchors, monkeypat
     trees = _walkers(s, 24, seed=11)
     _assert_same_pass(_pass(s, trees, 8, mix, False, monkeypatch),
                       _pass(s, trees, 8, mix, True, monkeypatch))
+
+
+def test_a_protein_pass_equals_the_full_pass(tmp_path):
+    _assert_same_pass(_protein_pass(tmp_path, False), _protein_pass(tmp_path, True))
+
+
+def test_the_rebuild_leaves_an_unflagged_matrix_as_it_is(three_gene_anchors):
+    """The masked rebuild writes no matrix whose flag is zero."""
+    from hifuku.wgsl.resident import Step
+    s = three_gene_anchors
+    walk, _slots, _start, _parents = _walk(s, _walkers(s, 4, seed=23), 2, TOPOLOGY)
+    r, count = walk.resident, walk.M * walk.n_nodes
+    S2 = r._get("walk_pmat").size // count
+    sentinel = np.float32(-7.0)
+    r.write("walk_pmat", np.full(count * S2, sentinel, np.float32))
+    r.write("walk_edge_lengths", np.full(count, 0.1, np.float32))
+    flags = np.zeros(count, np.uint32)
+    flags[3] = 1
+    r.write("walk_rebuild", flags)
+    r.run([Step(walk._stage["matrices"], r.grid(count),
+                ("walk_model", "walk_edge_lengths", "walk_pmat", "walk_rebuild"),
+                name="matrices", arithmetic=walk.arithmetic)])
+    pmat = r.read("walk_pmat", 0, count * S2).reshape(count, S2)
+    assert np.all(pmat[3] >= 0.0)
+    assert np.all(np.delete(pmat, 3, axis=0) == sentinel)
+    walk.archive.walk = None
+
+
+def test_the_peel_keeps_the_partials_of_a_kept_node(three_gene_anchors):
+    """A kept node's stored partials reach the root as they are: changing them
+    changes the fitness, and peeling the node again restores it."""
+    from hifuku.wgsl.resident import Step
+    from hifuku.wgsl.walker import peel_state_words
+    s = three_gene_anchors
+    walk, slots, _start, _parents = _walk(s, _walkers(s, 4, seed=29), 2, TOPOLOGY)
+    walk.run_pass(slots, np.arange(4, dtype=np.int32))
+    r, M, L, N = walk.resident, walk.M, walk.n_leaves, walk.n_nodes
+    P = s["alns"]["A"].patterns.shape[1]
+    S = r._get("walk_pmat").size // (M * N * 4)
+    block = peel_state_words(L, P)
+    peel = Step(walk._stage["peel"], M,
+                ("walk_peel_inputs", "walk_orders", "walk_pmat", "walk_peel_out",
+                 "walk_partials", "walk_peel_state"), name="peel", arithmetic=walk.arithmetic)
+
+    def fitness(keep_all):
+        state = r.read("walk_peel_state", 0, M * block).reshape(M, block)
+        state[:, :N] = 1 if keep_all else 0
+        r.write("walk_peel_state", state.ravel())
+        r.run([peel])
+        out = r.read("walk_peel_out", 0, M * 8).reshape(M, 8)
+        return out[:, 4].view(np.float32).copy()
+
+    exact = fitness(keep_all=False)
+    # The root's children: the last row of walker 0's post-order.
+    root_row = r.read("walk_orders", 0, 3 * (L - 1)).reshape(L - 1, 3)[-1]
+    child = int(max(root_row[1], root_row[2]))
+    assert child >= L, "the root of walker 0 has two leaf children"
+    at = (child - L) * S * P
+    partials = r.read("walk_partials", 0, max(L - 2, 1) * S * P)
+    partials[at:at + S * P] *= np.float32(0.5)
+    r.write("walk_partials", partials)
+    assert fitness(keep_all=True)[0] != exact[0]
+    assert fitness(keep_all=False)[0] == exact[0]
+    walk.archive.walk = None
 
 
 def test_a_second_pass_equals_the_full_walk(three_gene_anchors, monkeypatch):
@@ -142,8 +257,8 @@ def test_a_pass_of_prune_regrafts_equals_the_full_pass(three_gene_anchors, monke
 
 
 def test_a_pass_of_branch_scales_equals_the_full_pass(three_gene_anchors, monkeypatch):
-    """A branch scale writes every edge length, so the step after it rebuilds
-    and peels everything; a slide after it is incremental again."""
+    """A branch scale writes every edge length, so the step that draws it
+    rebuilds and peels everything; a slide after it rebuilds one matrix."""
     s = three_gene_anchors
     trees = _walkers(s, 16, seed=13)
     mix = dict(p_move_spr=0.0, p_move_nni=0.0, p_move_slide=0.5, p_move_scale=0.5)

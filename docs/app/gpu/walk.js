@@ -9,7 +9,7 @@ const GLUE = {
   load_parents: ["slots", "pool", "pool_state", "states", "parent_fit", "params"],
   commit: ["moves_out", "states", "rng", "params"],
   lengths: ["states", "edge_lengths", "params"],
-  dirty: ["orders", "states", "prev_lengths", "prev_children", "rebuild", "peel_state", "params"],
+  dirty: ["orders", "edge_lengths", "prev_lengths", "prev_children", "rebuild", "peel_state", "params"],
   canon: ["orders", "canon_of", "params"],
   write_state: ["states", "canon_of", "cand_state", "params"],
   write_scalars: ["place_out", "peel_out", "moves_out", "parent_fit", "cand", "params"],
@@ -60,8 +60,8 @@ export class Walk {
 
   /**
    * The eleven dispatches of step k of every walker.  The dirty kernel finds
-   * the matrices to rebuild and the nodes to peel; at the first step of a pass
-   * every walker holds a new parent, so every matrix and node is new.
+   * the matrices to rebuild and the nodes to peel by comparison with the step
+   * before; the first step of a pass rebuilds and peels everything.
    * @param {number} k
    * @param {number} floorOn
    * @param {number} floorBits

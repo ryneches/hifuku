@@ -55,7 +55,7 @@ _KERNELS = {
                ("rng", "u32", "read_write"), ("params", "u32", "host")),
     "lengths": (("states", "f32", "read"), ("edge_lengths", "f32", "read_write"),
                 ("params", "u32", "host")),
-    "dirty": (("orders", "i32", "read"), ("states", "f32", "read"),
+    "dirty": (("orders", "i32", "read"), ("edge_lengths", "f32", "read"),
               ("prev_lengths", "f32", "read_write"), ("prev_children", "i32", "read_write"),
               ("rebuild", "u32", "read_write"), ("peel_state", "i32", "read_write"),
               ("params", "u32", "host")),
@@ -259,8 +259,8 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>,
         params = (M,)
         matrices = ("walk_model", "walk_edge_lengths", "walk_pmat")
         # The incremental walk finds the matrices to rebuild and the nodes to
-        # peel; at the first step of a pass, each walker holds a new parent,
-        # so every matrix and node is new.
+        # peel by comparison with the step before (walk.wgsl, section dirty);
+        # the first step of a pass rebuilds and peels everything.
         flags = []
         if self.incremental:
             flags = [self._glue_step("dirty", M, (M, 1 if k == 0 else 0))]
