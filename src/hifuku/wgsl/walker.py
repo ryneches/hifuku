@@ -100,15 +100,21 @@ def walker_orders(states: np.ndarray, n_leaves: int) -> np.ndarray:
     return np.concatenate(pieces).reshape(M, n_leaves - 1, 3)
 
 
-def fitness_source(arithmetic: Arithmetic) -> str:
-    """Return the float-float library and ``fitness.wgsl`` with its constants.
+def exponent_limit_source() -> str:
+    """Return ``exponent_limit.wgsl`` with its constant: ``past_limit``, the
+    exponent check of the likelihood product."""
+    return (f"const EXPONENT_LIMIT: i32 = {WGSL_PRODUCT_EXPONENT_LIMIT}i;\n"
+            + (files("hifuku.wgsl") / "exponent_limit.wgsl").read_text(encoding="utf-8"))
 
-    ``fitness.wgsl`` holds ``past_limit``, the exponent check of the product,
-    and ``fitness_of``, which forms ``fl32(log(h) + e ln 2)``.
+
+def fitness_source(arithmetic: Arithmetic) -> str:
+    """Return the float-float library, ``past_limit`` and ``fitness.wgsl``.
+
+    ``fitness.wgsl`` holds ``fitness_of``, which forms
+    ``fl32(log(h) + e ln 2)``.
     """
-    header = (f"const EXPONENT_LIMIT: i32 = {WGSL_PRODUCT_EXPONENT_LIMIT}i;\n"
-              f"const LN2: vec2<f32> = {wgsl_ff(math.log(2.0))};\n")
-    return (wgsl_source(arithmetic) + "\n" + header
+    header = f"const LN2: vec2<f32> = {wgsl_ff(math.log(2.0))};\n"
+    return (wgsl_source(arithmetic) + "\n" + exponent_limit_source() + header
             + (files("hifuku.wgsl") / "fitness.wgsl").read_text(encoding="utf-8"))
 
 
@@ -126,9 +132,18 @@ def peel_state_words(n_leaves: int, n_patterns: int) -> int:
     return (2 * n_leaves - 1) + max(n_leaves - 2, 1) * n_patterns
 
 
-def peel_source(n_leaves: int, n_nodes: int, n_patterns: int, n_states: int,
-                arithmetic: Arithmetic) -> str:
-    """Return the WGSL source of the peel kernel for one tree and alignment size."""
+def peel_source(n_leaves: int, n_nodes: int, n_patterns: int, n_states: int) -> str:
+    """Return the WGSL source of the peel kernel for one tree and alignment size.
+
+    The peel computes in float32 and uses no float-float arithmetic, so it
+    takes no arithmetic variant and binds no run-time zero.
+    """
+    return (exponent_limit_source() + _peel_header(n_leaves, n_nodes, n_patterns, n_states)
+            + (files("hifuku.wgsl") / "walker_peel.wgsl").read_text(encoding="utf-8"))
+
+
+def _peel_header(n_leaves: int, n_nodes: int, n_patterns: int, n_states: int) -> str:
+    """The constants that the peel kernel reads."""
     floor_mantissa, floor_exponent = math.frexp(_SITE_L_FLOOR)
     # The layout depends only on the sizes, so zeros of those sizes give it.
     layout = _inputs(np.zeros(n_leaves * n_patterns), np.zeros(n_patterns),
@@ -145,8 +160,26 @@ def peel_source(n_leaves: int, n_nodes: int, n_patterns: int, n_states: int,
               f"const FLOOR: vec2<f32> = {wgsl_ff(floor_mantissa)};\n"
               f"const FLOOR_EXPONENT: i32 = {floor_exponent}i;\n"
               + wgsl_offsets(layout, "INPUT"))
+    return header
+
+
+#: Bytes of one site value as the peel writes it: high part, low part,
+#: exponent and flag.
+SITE_BYTES = 16
+
+
+def product_source(n_leaves: int, n_patterns: int, n_states: int,
+                   arithmetic: Arithmetic) -> str:
+    """Return the WGSL source of the kernel that forms each walker's fitness
+    from the site values that the peel writes."""
+    layout = _inputs(np.zeros(n_leaves * n_patterns), np.zeros(n_patterns),
+                     np.zeros(n_states))
+    header = (f"const N_PATTERNS: u32 = {n_patterns}u;\n"
+              f"const WORKGROUP: u32 = {WGSL_WORKGROUP_SIZE}u;\n"
+              f"const FF_LOW_PART_MIN: f32 = {wgsl_f32(FF_LOW_PART_MIN)};\n"
+              + wgsl_offsets(layout, "INPUT"))
     return (fitness_source(arithmetic) + header
-            + (files("hifuku.wgsl") / "walker_peel.wgsl").read_text(encoding="utf-8"))
+            + (files("hifuku.wgsl") / "walker_product.wgsl").read_text(encoding="utf-8"))
 
 
 @dataclass(frozen=True)
@@ -154,6 +187,7 @@ class _PeelSetup:
     """The inputs of the peel for a batch of walkers, and how to split it."""
 
     source: str
+    product: str              # the source of the product kernel
     inputs: Packed
     orders: np.ndarray        # int32 (M, n_leaves - 1, 3)
     lengths: np.ndarray       # float32 (M, n_nodes); the root's length is zero
@@ -200,7 +234,8 @@ def _peel_setup(states: np.ndarray, leaf_rows: np.ndarray, alignment, model,
             f"one walker of a {n_leaves}-taxon tree and {n_patterns} patterns needs "
             f"{max(per_partials, per_matrices, per_state)} bytes in one binding, more "
             f"than the storage limit of {limit} bytes of the device.")
-    return _PeelSetup(peel_source(n_leaves, n_nodes, n_patterns, S, arithmetic), inputs,
+    return _PeelSetup(peel_source(n_leaves, n_nodes, n_patterns, S),
+                      product_source(n_leaves, n_patterns, S, arithmetic), inputs,
                       orders, lengths, n_leaves, n_nodes, n_patterns, per_partials,
                       per_state, min(fit, workgroup_limit()))
 
@@ -243,13 +278,18 @@ def walker_fitness(states: np.ndarray, leaf_rows: np.ndarray, alignment, model,
         count = min(setup.most, M - first)
         pmat = transition_matrices_ff(model, setup.lengths[first:first + count].ravel(),
                                       arithmetic)
-        # The peel state starts as zeros, so the kernel peels every node.
-        raw = run_kernel(setup.source, [setup.inputs.words,
-                                        setup.orders[first:first + count].ravel(),
-                                        pmat.ravel()],
-                         _OUT.itemsize * count, count, arithmetic,
-                         scratch=(setup.per_partials * count,
-                                  setup.per_state * count), name="walker peel")
+        # One row of site values per walker.  The peel state starts as zeros,
+        # so the peel computes every node.
+        one_row = np.array([1, 0], dtype=np.uint32)
+        sites = run_kernel(setup.source, [setup.inputs.words,
+                                          setup.orders[first:first + count].ravel(),
+                                          pmat.ravel(), one_row],
+                           SITE_BYTES * setup.n_patterns * count, count, None,
+                           scratch=(setup.per_partials * count,
+                                    setup.per_state * count), name="walker peel")
+        raw = run_kernel(setup.product, [setup.inputs.words, one_row,
+                                         np.frombuffer(sites, dtype=np.uint32)],
+                         _OUT.itemsize * count, count, arithmetic, name="walker product")
         pieces.append(np.frombuffer(raw, dtype=_OUT))
     out = np.concatenate(pieces)
     flagged = np.flatnonzero(out["flag"])

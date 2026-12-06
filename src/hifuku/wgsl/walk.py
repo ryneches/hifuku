@@ -9,8 +9,9 @@ tallies them, in one submission and without a read by the host.
 A step is a sequence of dispatches of the stage kernels that the separate
 functions of this package run and test against the CUDA walk: the move
 (:mod:`hifuku.wgsl.moves`), the post-order (:func:`~hifuku.wgsl.walker.walker_orders`),
-the transition matrices (:mod:`hifuku.wgsl.pmat`), the peel and fitness
-(:func:`~hifuku.wgsl.walker.walker_fitness`) and the placement
+the transition matrices (:mod:`hifuku.wgsl.pmat`), the peel, which writes each
+pattern's site value, and the product of the site values, which gives the
+fitness (:func:`~hifuku.wgsl.walker.walker_fitness`), and the placement
 (:mod:`hifuku.wgsl.placement`).  The kernels of ``walk.wgsl`` join them: they
 load the parents, carry a moved tree back into its walker, gather the edge
 lengths, and write the candidates in the CUDA walk's canonical form and with
@@ -169,6 +170,10 @@ class WgslWalk:
             "walk_prev_children": (np.int32, self.M * 2 * N),
             "walk_rebuild": (np.uint32, self.M * N),
             "walk_peel_state": (np.int32, self.M * walker.peel_state_words(L, n_patterns)),
+            # The site values of every candidate of a pass: row m K + k holds
+            # walker m's values at step k.
+            "walk_sites": (np.uint32,
+                           self.M * self.K * n_patterns * walker.SITE_BYTES // 4),
         }
         limit = storage_limit()
         for name, (dtype, count) in sizes.items():
@@ -189,7 +194,8 @@ class WgslWalk:
             "orders": walker.traversal_source(L, N),
             "matrices": pmat.kernel_source(model, model_words, arithmetic,
                                            masked=self.incremental),
-            "peel": walker.peel_source(L, N, n_patterns, S, arithmetic),
+            "peel": walker.peel_source(L, N, n_patterns, S),
+            "product": walker.product_source(L, n_patterns, S, arithmetic),
             "placement": placement.placement_source(chart, tables, L, arithmetic),
         }
         consts = {"N_LEAVES": L, "N_NODES": N, "N4": 4 * N,
@@ -257,6 +263,8 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>,
         a = self.arithmetic
         per_walker = -(-M // WGSL_WORKGROUP_SIZE)
         params = (M,)
+        # The row of this step's site values: walker m's row is m K + k.
+        row = np.array([self.K, k], dtype=np.uint32)
         matrices = ("walk_model", "walk_edge_lengths", "walk_pmat")
         # The incremental walk finds the matrices to rebuild and the nodes to
         # peel by comparison with the step before (walk.wgsl, section dirty);
@@ -277,8 +285,11 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>,
             Step(self._stage["matrices"], self.resident.grid(M * N), matrices,
                  name="matrices", arithmetic=a),
             Step(self._stage["peel"], M,
-                 ("walk_peel_inputs", "walk_orders", "walk_pmat", "walk_peel_out",
-                  "walk_partials", "walk_peel_state"), name="peel", arithmetic=a),
+                 ("walk_peel_inputs", "walk_orders", "walk_pmat", row,
+                  "walk_sites", "walk_partials", "walk_peel_state"), name="peel"),
+            Step(self._stage["product"], M,
+                 ("walk_peel_inputs", row, "walk_sites", "walk_peel_out"),
+                 name="product", arithmetic=a),
             Step(self._stage["placement"], M,
                  ("walk_place_data", "walk_states", "walk_orders", "walk_place_out",
                   "walk_place_scratch"), name="placement", arithmetic=a),

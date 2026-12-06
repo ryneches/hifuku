@@ -36,7 +36,7 @@ DATASETS = {
 #: The survey seed of every exported task.
 SEED = 0
 #: The roles whose kernels use the float-float arithmetic.
-ARITHMETIC_ROLES = frozenset({"stage.moves", "stage.matrices", "stage.peel",
+ARITHMETIC_ROLES = frozenset({"stage.moves", "stage.matrices", "stage.product",
                               "stage.placement", "archive.write_winners"})
 
 

@@ -12,7 +12,6 @@ common sequence of operations alike; these tests check that on each device
 they run on.  They compare the fitness, the product and its exponent, and the
 partials each kernel leaves in storage.
 """
-from importlib.resources import files
 from pathlib import Path
 
 import numpy as np
@@ -39,9 +38,12 @@ def _prepared(states, leaf_rows, alignment, model, oracle, arithmetic):
     pmat = transition_matrices_ff(model, setup.lengths.ravel(), arithmetic)
     source = setup.source
     if oracle:
-        kernel = (files("hifuku.wgsl") / "walker_peel.wgsl").read_text(encoding="utf-8")
-        assert source.endswith(kernel)
-        source = source[:-len(kernel)] + _ORACLE.read_text(encoding="utf-8")
+        # The oracle forms the product and the fitness itself, in float-float,
+        # so it takes the float-float library in front of the peel's constants.
+        source = (walker.fitness_source(arithmetic)
+                  + walker._peel_header(setup.n_leaves, setup.n_nodes, setup.n_patterns,
+                                        model.n_states)
+                  + _ORACLE.read_text(encoding="utf-8"))
     return setup, pmat, source
 
 
@@ -83,10 +85,15 @@ def peel_partials(states, leaf_rows, alignment, model, oracle: bool, arithmetic=
         if oracle:
             bindings = (*given, "out", "partials")
         else:
-            # A peel state of zeros peels every node.
+            # One row of site values per walker; a peel state of zeros peels
+            # every node.
+            from hifuku.wgsl.walker import SITE_BYTES
+            r.alloc("sites", np.uint32, (M * setup.n_patterns * SITE_BYTES // 4,))
             r.alloc("state", np.int32, (M * setup.per_state // 4,))
-            bindings = (*given, "out", "partials", "state")
-        r.run([Step(source, M, bindings, name="peel", arithmetic=arithmetic)])
+            bindings = (*given, np.array([1, 0], dtype=np.uint32), "sites", "partials",
+                        "state")
+        r.run([Step(source, M, bindings, name="peel",
+                    arithmetic=arithmetic if oracle else None)])
         return r.read("partials", 0, count)
     finally:
         r.release()
