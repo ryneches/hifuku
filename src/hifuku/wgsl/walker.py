@@ -141,6 +141,60 @@ def peel_source(n_leaves: int, n_nodes: int, n_patterns: int, n_states: int,
             + (files("hifuku.wgsl") / "walker_peel.wgsl").read_text(encoding="utf-8"))
 
 
+@dataclass(frozen=True)
+class _PeelSetup:
+    """The inputs of the peel for a batch of walkers, and how to split it."""
+
+    source: str
+    inputs: Packed
+    orders: np.ndarray        # int32 (M, n_leaves - 1, 3)
+    lengths: np.ndarray       # float32 (M, n_nodes); the root's length is zero
+    n_leaves: int
+    n_nodes: int
+    n_patterns: int
+    per_partials: int         # bytes of partials per walker
+    most: int                 # walkers per dispatch
+
+
+def _peel_setup(states: np.ndarray, leaf_rows: np.ndarray, alignment, model,
+                arithmetic: Arithmetic) -> _PeelSetup:
+    """Check the walkers and prepare the inputs of the peel.
+
+    Raises
+    ------
+    ValueError
+        As :func:`walker_fitness` states.
+    """
+    M, n_nodes = states.shape[0], states.shape[1] // 4
+    n_leaves = (n_nodes + 1) // 2
+    if n_leaves < 3:
+        raise ValueError(f"a tree of {n_leaves} leaves has no internal node to peel.")
+    leaf_rows = np.asarray(leaf_rows)
+    if leaf_rows.shape != (n_leaves,):
+        raise ValueError(f"leaf_rows holds {leaf_rows.size} rows; a tree of {n_leaves} "
+                         f"leaves needs one row per leaf.")
+    S = model.n_states
+    codes = alignment.patterns[leaf_rows]
+    n_patterns = codes.shape[1]
+    inputs = _inputs(codes, alignment.weights, model.freqs)
+    orders = walker_orders(states, n_leaves) if M else np.zeros((0, n_leaves - 1, 3), np.int32)
+    # The root's length is not an edge; its matrix is never read.
+    lengths = states[:, 3 * n_nodes:].copy()
+    lengths[:, n_nodes - 1] = 0.0
+    per_partials = max(n_leaves - 2, 1) * S * n_patterns * 4
+    per_matrices = n_nodes * S * S * 4
+    limit = storage_limit()
+    fit = min(limit // per_partials, limit // per_matrices)
+    if fit < 1:
+        raise ValueError(
+            f"one walker of a {n_leaves}-taxon tree and {n_patterns} patterns needs "
+            f"{max(per_partials, per_matrices)} bytes in one binding, more than the "
+            f"storage limit of {limit} bytes of the device.")
+    return _PeelSetup(peel_source(n_leaves, n_nodes, n_patterns, S, arithmetic), inputs,
+                      orders, lengths, n_leaves, n_nodes, n_patterns, per_partials,
+                      min(fit, workgroup_limit()))
+
+
 def walker_fitness(states: np.ndarray, leaf_rows: np.ndarray, alignment, model,
                    arithmetic: Arithmetic | None = None) -> WalkerResult:
     """Return each walker's log-likelihood fitness, computed on the device.
@@ -169,44 +223,21 @@ def walker_fitness(states: np.ndarray, leaf_rows: np.ndarray, alignment, model,
         from hifuku.wgsl.likelihood import choose_arithmetic
         arithmetic = choose_arithmetic()
     states = np.ascontiguousarray(states, dtype=np.float32)
-    M, n_nodes = states.shape[0], states.shape[1] // 4
-    n_leaves = (n_nodes + 1) // 2
-    if n_leaves < 3:
-        raise ValueError(f"a tree of {n_leaves} leaves has no internal node to peel.")
-    leaf_rows = np.asarray(leaf_rows)
-    if leaf_rows.shape != (n_leaves,):
-        raise ValueError(f"leaf_rows holds {leaf_rows.size} rows; a tree of {n_leaves} "
-                         f"leaves needs one row per leaf.")
+    M = states.shape[0]
+    setup = _peel_setup(states, leaf_rows, alignment, model, arithmetic)
     if M == 0:
         return WalkerResult(np.zeros(0, np.float32), np.zeros((0, 2), np.float32),
                             np.zeros(0, np.int32))
-    S = model.n_states
-    codes = alignment.patterns[leaf_rows]
-    n_patterns = codes.shape[1]
-    inputs = _inputs(codes, alignment.weights, model.freqs)
-    orders = walker_orders(states, n_leaves)
-    # The root's length is not an edge; its matrix is never read.
-    lengths = states[:, 3 * n_nodes:].copy()
-    lengths[:, n_nodes - 1] = 0.0
-    per_partials = max(n_leaves - 2, 1) * S * n_patterns * 4
-    per_matrices = n_nodes * S * S * 4
-    limit = storage_limit()
-    fit = min(limit // per_partials, limit // per_matrices)
-    if fit < 1:
-        raise ValueError(
-            f"one walker of a {n_leaves}-taxon tree and {n_patterns} patterns needs "
-            f"{max(per_partials, per_matrices)} bytes in one binding, more than the "
-            f"storage limit of {limit} bytes of the device.")
-    most = min(fit, workgroup_limit())
-    source = peel_source(n_leaves, n_nodes, n_patterns, S, arithmetic)
     pieces = []
-    for first in range(0, M, most):
-        count = min(most, M - first)
-        pmat = transition_matrices_ff(model, lengths[first:first + count].ravel(), arithmetic)
-        raw = run_kernel(source, [inputs.words, orders[first:first + count].ravel(),
-                                  pmat.ravel()],
+    for first in range(0, M, setup.most):
+        count = min(setup.most, M - first)
+        pmat = transition_matrices_ff(model, setup.lengths[first:first + count].ravel(),
+                                      arithmetic)
+        raw = run_kernel(setup.source, [setup.inputs.words,
+                                        setup.orders[first:first + count].ravel(),
+                                        pmat.ravel()],
                          _OUT.itemsize * count, count, arithmetic,
-                         scratch=(per_partials * count,), name="walker peel")
+                         scratch=(setup.per_partials * count,), name="walker peel")
         pieces.append(np.frombuffer(raw, dtype=_OUT))
     out = np.concatenate(pieces)
     flagged = np.flatnonzero(out["flag"])

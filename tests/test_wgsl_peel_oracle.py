@@ -26,32 +26,35 @@ pytestmark = needs_device
 _ORACLE = Path(__file__).parent / "wgsl_reference" / "walker_peel_reference.wgsl"
 
 
+def _prepared(states, leaf_rows, alignment, model, oracle, arithmetic):
+    """The peel's inputs as ``walker_fitness`` prepares them, its matrices, and
+    the source of the peel or of the oracle.  One dispatch only: the cases
+    here are small, and a larger one is refused rather than split."""
+    from hifuku.wgsl import walker
+    from hifuku.wgsl.pmat import transition_matrices_ff
+    states = np.ascontiguousarray(states, dtype=np.float32)
+    setup = walker._peel_setup(states, leaf_rows, alignment, model, arithmetic)
+    assert states.shape[0] <= setup.most, "the oracle helpers run one dispatch"
+    pmat = transition_matrices_ff(model, setup.lengths.ravel(), arithmetic)
+    source = setup.source
+    if oracle:
+        kernel = (files("hifuku.wgsl") / "walker_peel.wgsl").read_text(encoding="utf-8")
+        assert source.endswith(kernel)
+        source = source[:-len(kernel)] + _ORACLE.read_text(encoding="utf-8")
+    return setup, pmat, source
+
+
 def reference_result(states, leaf_rows, alignment, model, arithmetic=None):
     """The oracle kernel's WalkerResult for the inputs of ``walker_fitness``."""
     from hifuku.wgsl import walker
     from hifuku.wgsl.device import run_kernel
     from hifuku.wgsl.likelihood import choose_arithmetic
-    from hifuku.wgsl.pmat import transition_matrices_ff
     arithmetic = arithmetic or choose_arithmetic()
-    states = np.ascontiguousarray(states, dtype=np.float32)
-    M, n_nodes = states.shape[0], states.shape[1] // 4
-    n_leaves = (n_nodes + 1) // 2
-    S = model.n_states
-    codes = alignment.patterns[leaf_rows]
-    n_patterns = codes.shape[1]
-    inputs = walker._inputs(codes, alignment.weights, model.freqs)
-    orders = walker.walker_orders(states, n_leaves)
-    lengths = states[:, 3 * n_nodes:].copy()
-    lengths[:, n_nodes - 1] = 0.0
-    pmat = transition_matrices_ff(model, lengths.ravel(), arithmetic)
-    kernel = (files("hifuku.wgsl") / "walker_peel.wgsl").read_text(encoding="utf-8")
-    source = walker.peel_source(n_leaves, n_nodes, n_patterns, S, arithmetic)
-    assert source.endswith(kernel)
-    source = source[:-len(kernel)] + _ORACLE.read_text(encoding="utf-8")
-    per_partials = max(n_leaves - 2, 1) * S * n_patterns * 4
-    raw = run_kernel(source, [inputs.words, orders.ravel(), pmat.ravel()],
+    setup, pmat, source = _prepared(states, leaf_rows, alignment, model, True, arithmetic)
+    M = setup.orders.shape[0]
+    raw = run_kernel(source, [setup.inputs.words, setup.orders.ravel(), pmat.ravel()],
                      walker._OUT.itemsize * M, M, arithmetic,
-                     scratch=(per_partials * M,), name="oracle peel")
+                     scratch=(setup.per_partials * M,), name="oracle peel")
     out = np.frombuffer(raw, dtype=walker._OUT)
     return walker.WalkerResult(out["fitness"].copy(),
                                np.stack([out["hi"], out["lo"]], axis=1),
@@ -66,31 +69,17 @@ def peel_partials(states, leaf_rows, alignment, model, oracle: bool, arithmetic=
     """
     from hifuku.wgsl import walker
     from hifuku.wgsl.likelihood import choose_arithmetic
-    from hifuku.wgsl.pmat import transition_matrices_ff
     from hifuku.wgsl.resident import Resident, Step
     arithmetic = arithmetic or choose_arithmetic()
-    states = np.ascontiguousarray(states, dtype=np.float32)
-    M, n_nodes = states.shape[0], states.shape[1] // 4
-    n_leaves = (n_nodes + 1) // 2
-    S = model.n_states
-    codes = alignment.patterns[leaf_rows]
-    n_patterns = codes.shape[1]
-    inputs = walker._inputs(codes, alignment.weights, model.freqs)
-    orders = walker.walker_orders(states, n_leaves)
-    lengths = states[:, 3 * n_nodes:].copy()
-    lengths[:, n_nodes - 1] = 0.0
-    pmat = transition_matrices_ff(model, lengths.ravel(), arithmetic)
-    source = walker.peel_source(n_leaves, n_nodes, n_patterns, S, arithmetic)
-    if oracle:
-        kernel = (files("hifuku.wgsl") / "walker_peel.wgsl").read_text(encoding="utf-8")
-        source = source[:-len(kernel)] + _ORACLE.read_text(encoding="utf-8")
-    count = M * max(n_leaves - 2, 1) * S * n_patterns
+    setup, pmat, source = _prepared(states, leaf_rows, alignment, model, oracle, arithmetic)
+    M = setup.orders.shape[0]
+    count = M * setup.per_partials // 4
     r = Resident()
     try:
         r.alloc("out", np.uint32, (M * walker._OUT.itemsize // 4,))
         r.alloc("partials", np.float32, (count,))
-        r.run([Step(source, M, (inputs.words, orders.ravel(), pmat.ravel(), "out", "partials"),
-                    name="peel", arithmetic=arithmetic)])
+        r.run([Step(source, M, (setup.inputs.words, setup.orders.ravel(), pmat.ravel(),
+                                "out", "partials"), name="peel", arithmetic=arithmetic)])
         return r.read("partials", 0, count)
     finally:
         r.release()

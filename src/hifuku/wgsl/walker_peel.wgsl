@@ -71,9 +71,9 @@ fn value(w: u32, node: u32, s: u32, p: u32) -> f32 {
 }
 
 // The S partials of a child: the tip states of a leaf, or the stored partials.
-fn load(w: u32, node: u32, p: u32, out: ptr<function, array<f32, N_STATES>>) {
+fn load(w: u32, node: u32, p: u32, dst: ptr<function, array<f32, N_STATES>>) {
     for (var x = 0u; x < N_STATES; x = x + 1u) {
-        (*out)[x] = value(w, node, x, p);
+        (*dst)[x] = value(w, node, x, p);
     }
 }
 
@@ -107,45 +107,47 @@ fn times(a: Part, b: Part) -> Part {
 
 // The site value of pattern p, normalized, or the floor when it is zero.
 // Each internal node reads the partials of its two children once, forms its S
-// products, scales them by the power of two of the largest, which is exact,
-// and writes each partial once.
+// products, scales them by the power of two of the largest (exact for normal
+// results), and writes each partial once.  A node with no positive product
+// stores its products as they are.
 fn site(w: u32, p: u32) -> Part {
     let first = w * (N_LEAVES - 1u) * 3u;
     var exponent: i32 = 0;
-    var lv: array<f32, N_STATES>;
-    var rv: array<f32, N_STATES>;
-    var pk: array<f32, N_STATES>;
+    var left_partials: array<f32, N_STATES>;
+    var right_partials: array<f32, N_STATES>;
+    var products: array<f32, N_STATES>;
     for (var i = 0u; i < N_LEAVES - 2u; i = i + 1u) {
         let node = u32(orders[first + 3u * i]);
         let left = u32(orders[first + 3u * i + 1u]);
         let right = u32(orders[first + 3u * i + 2u]);
-        load(w, left, p, &lv);
-        load(w, right, p, &rv);
+        load(w, left, p, &left_partials);
+        load(w, right, p, &right_partials);
         var largest = 0.0;
         for (var s = 0u; s < N_STATES; s = s + 1u) {
-            pk[s] = edge(w, left, s, &lv) * edge(w, right, s, &rv);
-            largest = max(largest, pk[s]);
+            products[s] = edge(w, left, s, &left_partials) * edge(w, right, s, &right_partials);
+            largest = max(largest, products[s]);
         }
-        // A node with no positive product keeps its values: ldexp by zero is
-        // exact.
-        var shift: i32 = 0;
         if (largest > 0.0) {
-            shift = frexp(largest).exp;
+            let shift = frexp(largest).exp;
+            for (var s = 0u; s < N_STATES; s = s + 1u) {
+                partials[partial_at(w, node, s, p)] = ldexp(products[s], -shift);
+            }
             exponent = exponent + shift;
-        }
-        for (var s = 0u; s < N_STATES; s = s + 1u) {
-            partials[partial_at(w, node, s, p)] = ldexp(pk[s], -shift);
+        } else {
+            for (var s = 0u; s < N_STATES; s = s + 1u) {
+                partials[partial_at(w, node, s, p)] = products[s];
+            }
         }
     }
     let root = first + 3u * (N_LEAVES - 2u);
     let left = u32(orders[root + 1u]);
     let right = u32(orders[root + 2u]);
-    load(w, left, p, &lv);
-    load(w, right, p, &rv);
+    load(w, left, p, &left_partials);
+    load(w, right, p, &right_partials);
     var total = 0.0;
     for (var s = 0u; s < N_STATES; s = s + 1u) {
         total = total + bitcast<f32>(inputs[INPUT_FREQS + s])
-                        * (edge(w, left, s, &lv) * edge(w, right, s, &rv));
+                        * (edge(w, left, s, &left_partials) * edge(w, right, s, &right_partials));
     }
     if (total > 0.0) {
         return keep(vec2<f32>(total, 0.0), exponent, 0u);

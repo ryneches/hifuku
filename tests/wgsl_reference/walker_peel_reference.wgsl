@@ -1,4 +1,6 @@
-// The peel kernel as it was before its reads were restructured, kept as the oracle that the restructured kernel must equal bit for bit.  Not used by the package.
+// The peel kernel as it was before its reads were restructured, kept as the
+// oracle that the restructured kernel must equal bit for bit.  Not used by the
+// package.
 // The log-likelihood fitness of each walker, one workgroup per walker.
 // hifuku.wgsl.walker puts before this source a float-float library,
 // fitness.wgsl with its constants, and these constants: N_STATES, N_LEAVES,
