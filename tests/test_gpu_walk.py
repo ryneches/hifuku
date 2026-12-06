@@ -382,3 +382,16 @@ class TestTheStaleParentWarning:
         text = str(caught[0].message)
         for hint in ("n_walkers", "checkpoint_every", "CPU backend"):
             assert hint in text
+
+
+def test_the_walk_scales_partials_by_a_power_of_two():
+    """The CUDA walk's peel rescales each node by the power of two of its
+    largest partial, which is exact, and adds the exponent to an integer
+    sum: no division by the largest partial and no logarithm per node."""
+    import inspect
+
+    import hifuku.gpu_walk as gw
+    source = inspect.getsource(gw)
+    assert "inv_max" not in source
+    assert "math.log(numba.float64(max_val))" not in source
+    assert "math.frexp(max_val)" in source
