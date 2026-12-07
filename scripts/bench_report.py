@@ -259,7 +259,7 @@ def render(table: pl.DataFrame, figures: list) -> str:
     if figures:
         out += ["", "## Figures", ""]
         for name in figures:
-            out += [f"![{captions[name]}](figures/{name}.png)", "",
+            out += [f"![{captions[name]}](figures/{name}.svg)", "",
                     f"*{captions[name]}* [PDF](figures/{name}.pdf)", ""]
         out.pop()
     return "\n".join(out) + "\n"
@@ -281,9 +281,20 @@ def draw(table: pl.DataFrame, folder: Path) -> None:
     _plain = FuncFormatter(plain)
 
     folder.mkdir(parents=True, exist_ok=True)
-    colors = {"cpu": "#7f7f7f", "cuda": "#2a9d8f", "wgsl": "#3a6ea5"}
+    # Colors of the site's Material theme: teal (its primary color), blue and
+    # blue grey.
+    colors = {"cpu": "#78909c", "cuda": "#1e88e5", "wgsl": "#009688"}
+    # The page shows SVG, which stays sharp at any screen density, and links the
+    # PDF.  A fixed salt and no dates make a figure of the same data the same file.
+    plt.rcParams["svg.hashsalt"] = "hifuku-bench"
     meta = {"pdf": {"CreationDate": None, "Producer": None},
-            "png": {"Software": None}}
+            "svg": {"Date": None}}
+
+    def save(fig, name):
+        for ext in ("svg", "pdf"):
+            fig.savefig(folder / f"{name}.{ext}", bbox_inches="tight",
+                        metadata=meta[ext])
+        plt.close(fig)
 
     # The illumination rate where a run measured it; else the whole survey,
     # setup included, drawn apart so the two are not read as one quantity.
@@ -321,9 +332,7 @@ def draw(table: pl.DataFrame, folder: Path) -> None:
     ax.legend(handles, names, frameon=False, loc="lower center",
               bbox_to_anchor=(0.5, 1.0), ncol=min(len(names), 3))
     fig.tight_layout()
-    for ext in ("png", "pdf"):
-        fig.savefig(folder / f"survey-rates.{ext}", dpi=150, metadata=meta[ext])
-    plt.close(fig)
+    save(fig, "survey-rates")
 
     wgsl = (rates.filter(pl.col("engine") == "wgsl")
             .join(calibration(table).filter(pl.col("engine") == "wgsl")
@@ -331,6 +340,7 @@ def draw(table: pl.DataFrame, folder: Path) -> None:
                   on=["machine", "size"], how="inner"))
     fig, ax = plt.subplots(figsize=(6, 4))
     markers = {"smoke": "v", "small": "o", "medium": "s", "large": "D"}
+    points = []
     for size in _SIZES:
         part = wgsl.filter(pl.col("size") == size)
         if part.height == 0:
@@ -343,22 +353,63 @@ def draw(table: pl.DataFrame, folder: Path) -> None:
                        facecolors="none" if whole else colors["wgsl"],
                        edgecolors=colors["wgsl"],
                        label=f"{size}, whole survey" if whole else size)
-        for r in part.iter_rows(named=True):
-            ax.annotate(r["machine"], (r["bandwidth_gbs"], r["shown"] * 1e3),
-                        xytext=(6, 4), textcoords="offset points", fontsize=8)
+        points += [(r["machine"], r["bandwidth_gbs"], r["shown"] * 1e3)
+                   for r in part.iter_rows(named=True)]
     ax.set_xscale("log")
     ax.set_yscale("log")
+    # Room inside the axes for the labels of the points nearest the edges.
+    ax.margins(x=0.25, y=0.2)
     for axis in (ax.xaxis, ax.yaxis):
         axis.set_major_formatter(_plain)
         axis.set_minor_formatter(_plain)
     ax.set_xlabel("copy bandwidth (GB/s)")
     ax.set_ylabel("time per variation (ms)")
-    ax.legend(title="size", frameon=False)
-    fig.tight_layout()
-    for ext in ("png", "pdf"):
-        fig.savefig(folder / f"survey-against-bandwidth.{ext}", dpi=150,
-                    metadata=meta[ext])
-    plt.close(fig)
+    ax.legend(title="size", frameon=False, loc="upper left", bbox_to_anchor=(1.02, 1.0))
+    _label_points(fig, ax, points)
+    save(fig, "survey-against-bandwidth")
+
+
+def _label_points(fig, ax, points, fontsize=7):
+    """Name each point beside it, inside the axes, clear of the other labels.
+
+    ``points`` holds (text, x, y) in data coordinates.  Each label takes the
+    first of eight positions around its point whose box lies inside the axes
+    and overlaps no label placed before it and no point.  A label that fits
+    nowhere takes the first position.
+    """
+    from matplotlib.transforms import Bbox
+    # Offsets in points, with the alignment that puts the text on that side.
+    spots = [((6, 3), "left", "bottom"), ((6, -3), "left", "top"),
+             ((-6, 3), "right", "bottom"), ((-6, -3), "right", "top"),
+             ((0, 8), "center", "bottom"), ((0, -8), "center", "top"),
+             ((8, 0), "left", "center"), ((-8, 0), "right", "center")]
+    fig.canvas.draw()
+    renderer = fig.canvas.get_renderer()
+    frame = ax.get_window_extent(renderer)
+    pad = 6 * fig.dpi / 72
+    marks = [Bbox.from_bounds(*(ax.transData.transform((x, y)) - pad), 2 * pad, 2 * pad)
+             for _t, x, y in points]
+    placed = []
+    for text, x, y in points:
+        label = None
+        for offset, ha, va in spots:
+            if label is not None:
+                label.remove()
+            label = ax.annotate(textwrap.fill(text, 22), (x, y), xytext=offset,
+                                textcoords="offset points", ha=ha, va=va,
+                                fontsize=fontsize)
+            box = label.get_window_extent(renderer)
+            inside = (box.x0 >= frame.x0 and box.x1 <= frame.x1
+                      and box.y0 >= frame.y0 and box.y1 <= frame.y1)
+            if inside and not any(box.overlaps(b) for b in placed + marks):
+                break
+        else:
+            label.remove()
+            offset, ha, va = spots[0]
+            label = ax.annotate(textwrap.fill(text, 22), (x, y), xytext=offset,
+                                textcoords="offset points", ha=ha, va=va,
+                                fontsize=fontsize)
+        placed.append(label.get_window_extent(renderer))
 
 
 def main(argv=None) -> None:
