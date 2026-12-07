@@ -27,7 +27,7 @@ line gives a file, the gene it surveys, and the segments of its runs:
 `C4` is the run labeled `<file stem>-C4`, the continuation of a halted survey
 to four times its variations.
 
-```manifest-segments datasets/reference-surveys/explore-20261120T063308Z
+```manifest-segments datasets/reference-surveys/explore-20261206T173445Z
 geneB__m0-s0.h5  geneB  L1-L6 C4
 geneB__m0-s1.h5  geneB  L1-L5 C4
 geneB__m0-s2.h5  geneB  L1-L6 C4

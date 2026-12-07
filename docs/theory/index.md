@@ -1029,17 +1029,17 @@ tree space.
 
     ![The Nucleocytoviricota elite cloud on the t-SNE map (top) and by classical scaling (bottom), colored by gene (left) and by the mean neighbor rank of each tree (right)](figures/ncldv-ordination-neighbor-rank.png){ loading=lazy }
 
-    The 7714 elite trees of ten *Nucleocytoviricota* core genes in two planes: t-SNE (top),
+    The 7703 elite trees of ten *Nucleocytoviricota* core genes in two planes: t-SNE (top),
     started from classical scaling with perplexity 500, and classical scaling
     (bottom). Left: each gene in its color. Right: the mean true rank of the 15
     trees that the plane puts nearest to each tree, on one logarithmic scale
-    for both planes. A faithful plane gives 8. The t-SNE map gives 22.7 on
-    average. Its highest ranks, 26.8 to 34.5 per gene, are in the two
+    for both planes. A faithful plane gives 8. The t-SNE map gives 22.6 on
+    average. Its highest ranks, 27.9 to 37.1 per gene, are in the two
     alignments of the packaging ATPase and of the capsid, where the map
-    interleaves the two alignments of one protein. The other genes give 11.7
-    to 25.3. Classical scaling gives 602.8, because it lays the polymerases,
+    interleaves the two alignments of one protein. The other genes give 13.1
+    to 22.5. Classical scaling gives 533.2, because it lays the polymerases,
     tf2s, vltf3 and primase over one another. Data:
-    `surveys/ncldv-ordination/20261127T103435Z-no-primase-anchor`.
+    `surveys/ncldv-ordination/20261206T191525Z-no-primase-anchor`.
 
     [:material-file-pdf-box: PDF](figures/ncldv-ordination-neighbor-rank.pdf) · [:material-notebook-outline: `notebooks/ordination.py`](https://github.com/ryneches/hifuku/blob/main/notebooks/ordination.py)
 
@@ -1077,13 +1077,13 @@ of a study.
     Left: the survey of each of ten *Nucleocytoviricota* core genes on its chart, the two
     alignments of the capsid and of the packaging ATPase side by side. Dashed
     triangles join the anchor trees of each chart, and the scale bar gives
-    their size in tree distance. Right: the elites of all ten genes, 7714
+    their size in tree distance. Right: the elites of all ten genes, 7703
     trees, projected into one plane by t-SNE, started from classical scaling
     with perplexity 500, each gene in its color with opacity for
     log-likelihood. Circles mark the anchor trees. On both sides, lines in a
     darker shade of the gene's color are the lines of constant barycentric
     coordinate on the gene's chart, every 0.2, where the gene has elites.
-    Data: `surveys/ncldv-ordination/20261127T103435Z-no-primase-anchor`.
+    Data: `surveys/ncldv-ordination/20261206T191525Z-no-primase-anchor`.
 
     [:material-file-pdf-box: PDF](figures/ncldv-ordination-map.pdf) · [:material-notebook-outline: `notebooks/ordination.py`](https://github.com/ryneches/hifuku/blob/main/notebooks/ordination.py)
 

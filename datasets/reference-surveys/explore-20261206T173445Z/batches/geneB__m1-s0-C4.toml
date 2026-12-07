@@ -8,7 +8,7 @@ resume = "geneB__m1-s0-L5"
 
 [params]
 cell = "auto"
-n_iters = 368640
+n_iters = 331776
 n_walkers = 384
 checkpoint_every = 3072
 walk_steps = 1
