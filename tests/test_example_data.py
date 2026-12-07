@@ -51,7 +51,7 @@ NCLDV_FILES = tuple(
     for name in ("capsid-polinto__m1-s0.h5", "vltf3__m1-s0.h5",
                  "primase__m1-s0.h5", "rnapol2__m1-s0.h5")
 ) + tuple(
-    SURVEYS / "ncldv-ordination" / "20261127T075548Z" / name
+    SURVEYS / "ncldv-ordination" / "20261206T174900Z-all-anchors" / name
     for name in ("chart0.h5", "ncldv_ordination.h5"))
 
 #: Every example file: the synthetic ones by name, so that a missing one fails.

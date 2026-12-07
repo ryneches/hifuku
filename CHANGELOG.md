@@ -51,6 +51,16 @@ describe only what is current.
   58 ms in place of 71 ms.
 - `hifuku.gpu_pruning` holds only the two kernels that
   `log_likelihood_gpu` uses. Four kernels that nothing called are removed.
+- The synthetic example survey is recorded again with the current engines,
+  in `datasets/reference-surveys/explore-20261206T173445Z`. It has the same
+  design and the same segments as the survey it replaces, and its records
+  replay bit for bit. The figures that read it are drawn again.
+- The *Nucleocytoviricota* ordination surveys are recorded again with the
+  current engines, in eleven new folders of `surveys/ncldv-ordination/`. The
+  eleven launches took 10.8 hours on an NVIDIA GB10, in place of 21.4 hours.
+  The ordination figures and the numbers that the theory overview quotes from
+  them come from the new surveys. The *Nucleocytoviricota* move-mix survey is
+  not recorded again.
 
 ## [0.28.0] - 2026-12-05
 
