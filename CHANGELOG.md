@@ -57,8 +57,9 @@ describe only what is current.
   replay bit for bit. The figures that read it are drawn again.
 - The *Nucleocytoviricota* ordination surveys are recorded again with the
   current engines, in eleven new folders of `surveys/ncldv-ordination/`. The
-  eleven launches took 10.8 hours on an NVIDIA GB10, in place of 21.4 hours.
-  The ordination figures and the numbers that the theory overview quotes from
+  surveys took 10.8 hours on an NVIDIA GB10, as the earlier ones did: these
+  are CUDA surveys of 49 taxa and 20 states, and the time per variation is
+  about 1% shorter. The ordination figures and the numbers that the theory overview quotes from
   them come from the new surveys. The *Nucleocytoviricota* move-mix survey is
   not recorded again.
 
