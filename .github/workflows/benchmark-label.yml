@@ -1,0 +1,29 @@
+name: Label benchmark issues
+
+# The issue form labels a run it receives, but a link can open GitHub's plain
+# issue editor (the GitHub app on a phone, for example), which ignores the
+# form.  Any issue that holds a packed run (bench.py's "hifuku-bench-run") is
+# labelled here instead.  The issue's text is read only in the condition,
+# never in a shell command.
+
+on:
+  issues:
+    types: [opened, edited]
+
+permissions:
+  issues: write
+
+jobs:
+  label:
+    if: >-
+      contains(github.event.issue.body, 'hifuku-bench-run')
+      && !contains(github.event.issue.labels.*.name, 'benchmark')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Add the benchmark label
+        run: gh issue edit "$NUMBER" --repo "$REPOSITORY" --add-label benchmark
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NUMBER: ${{ github.event.issue.number }}
+          REPOSITORY: ${{ github.repository }}

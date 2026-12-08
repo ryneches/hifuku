@@ -92,11 +92,55 @@ export function calibrationTarget(target, floor) {
  * @param {number} fill
  */
 function storage(device, words, fill = 0) {
-  const buffer = device.createBuffer({ size: 4 * words, usage: GPUBufferUsage.STORAGE,
-    mappedAtCreation: true });
+  const buffer = device.createBuffer({ size: 4 * words,
+    usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC, mappedAtCreation: true });
   if (fill) new Uint32Array(buffer.getMappedRange()).fill(fill);
   buffer.unmap();
   return buffer;
+}
+
+/**
+ * The contents of a storage buffer, copied to the host.
+ * @param {GPUDevice} device
+ * @param {GPUBuffer} buffer
+ */
+async function readBack(device, buffer) {
+  const staging = device.createBuffer({ size: buffer.size,
+    usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST });
+  const encoder = device.createCommandEncoder();
+  encoder.copyBufferToBuffer(buffer, 0, staging, 0, buffer.size);
+  device.queue.submit([encoder.finish()]);
+  await staging.mapAsync(GPUMapMode.READ);
+  const bytes = staging.getMappedRange().slice(0);
+  staging.unmap();
+  staging.destroy();
+  return bytes;
+}
+
+/**
+ * Why the fma loop's results do not show its work, or null, as
+ * bench.fma_check_reason: the device's result at each sampled invocation
+ * must match the host's within the tolerance, and the workgroups the kernel
+ * counted must be those submitted.
+ * @param {Float32Array} sink
+ * @param {{indices: number[], expected: number[], tolerance: number}} check
+ * @param {number} launched
+ * @param {number} counted
+ */
+export function fmaCheckReason(sink, check, launched, counted) {
+  for (let k = 0; k < check.indices.length; k++) {
+    const i = check.indices[k];
+    const want = check.expected[k];
+    if (!(Math.abs(sink[i] - want) / want <= check.tolerance)) {
+      return `the fma loop's result at invocation ${i} is ${sink[i].toPrecision(6)}, not ` +
+        `${want.toPrecision(6)}: the device did not run the loop as written`;
+    }
+  }
+  if (counted !== launched % 2 ** 32) {
+    return `the kernel counted ${counted} workgroups of the ${launched} submitted: ` +
+      "some dispatches did not run";
+  }
+  return null;
 }
 
 /**
@@ -114,15 +158,21 @@ async function dispatcher(device, kernel, buffers, groups) {
     entries: buffers.map((buffer, binding) => ({ binding, resource: { buffer } })) });
   const limit = device.limits.maxComputeWorkgroupsPerDimension;
   const [x, y] = groups <= limit ? [groups, 1] : [limit, Math.ceil(groups / limit)];
-  return (/** @type {number} */ k) => timeSubmission(device, () => {
-    const encoder = device.createCommandEncoder();
-    const pass = encoder.beginComputePass();
-    pass.setPipeline(pipeline);
-    pass.setBindGroup(0, bind);
-    for (let i = 0; i < k; i++) pass.dispatchWorkgroups(x, y);
-    pass.end();
-    return encoder.finish();
-  });
+  const run = (/** @type {number} */ k) => {
+    run.workgroups += k * x * y;
+    return timeSubmission(device, () => {
+      const encoder = device.createCommandEncoder();
+      const pass = encoder.beginComputePass();
+      pass.setPipeline(pipeline);
+      pass.setBindGroup(0, bind);
+      for (let i = 0; i < k; i++) pass.dispatchWorkgroups(x, y);
+      pass.end();
+      return encoder.finish();
+    });
+  };
+  /** The workgroups submitted so far. */
+  run.workgroups = 0;
+  return run;
 }
 
 /**
@@ -161,16 +211,21 @@ export async function fmaThroughput(device, bench, repeats) {
   const n = bench.fma.invocations;
   const flops = 2 * 4 * bench.fma.loop * n;
   const sink = storage(device, n);
+  const counter = storage(device, 1);
   try {
-    const run = await dispatcher(device, bench.fma, [sink], Math.ceil(n / bench.workgroup_size));
+    const run = await dispatcher(device, bench.fma, [sink, counter], Math.ceil(n / bench.workgroup_size));
     const [count, warmup, values] = await amortized(run, bench.target_seconds, repeats,
       bench.max_dispatches);
+    const reason = fmaCheckReason(new Float32Array(await readBack(device, sink)), bench.fma.check,
+      run.workgroups, new Uint32Array(await readBack(device, counter))[0]);
+    if (reason !== null) throw new Error(reason);
     const m = { params: { invocations: n, loop: bench.fma.loop, flops,
-      target_seconds: bench.target_seconds, dispatches: count },
+      target_seconds: bench.target_seconds, dispatches: count, checked: true },
     metric: "seconds", unit: "s", values, warmup, timing: "host" };
     return [m, rate(m, "fma_throughput", "GFLOP/s", flops / 1e9)];
   } finally {
     sink.destroy();
+    counter.destroy();
   }
 }
 

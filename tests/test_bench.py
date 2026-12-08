@@ -497,3 +497,27 @@ def test_an_issue_is_imported_into_the_runs(bench, tmp_path):
     assert json.loads(other.read_text())["run"] == "r3"
     with pytest.raises(ValueError, match="holds no benchmark run"):
         bench.import_issue(9, folder=tmp_path, body=lambda n, repo: "nothing here")
+
+
+def test_the_fma_check_passes_the_loop_as_written_and_nothing_less(bench, monkeypatch):
+    import numpy as np
+    n = 4096
+    full = bench.fma_expected(np.arange(n))
+    assert bench.fma_check_reason(full, 64, 64) is None
+    # A loop one iteration short, as a compiler that cut it would give.
+    monkeypatch.setattr(bench, "_FMA_LOOP", bench._FMA_LOOP - 1)
+    short = bench.fma_expected(np.arange(n))
+    monkeypatch.undo()
+    assert "did not run the loop" in bench.fma_check_reason(short)
+    assert "some dispatches did not run" in bench.fma_check_reason(full, 64, 63)
+
+
+@needs_device
+def test_a_wgsl_fma_loop_cut_short_is_an_error_not_a_throughput(bench, tmp_path, monkeypatch):
+    copy, fma, empty = bench._wgsl_kernels()
+    assert "k < 1024u" in fma
+    monkeypatch.setattr(bench, "_wgsl_kernels",
+                        lambda: (copy, fma.replace("k < 1024u", "k < 1000u"), empty))
+    lines = _run(bench, tmp_path, "--workload", "fma_throughput", "--engine", "wgsl")
+    assert [line["status"] for line in lines] == ["error"]
+    assert "did not run the loop" in lines[0]["reason"]

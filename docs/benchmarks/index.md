@@ -71,7 +71,7 @@ performance in practice, without any normalization.
 | Level | Workload | Engines | What it times |
 |---|---|---|---|
 | calibration | `copy_bandwidth` | WGSL, CUDA | a device-to-device copy, as seconds and GB/s |
-| calibration | `fma_throughput` | WGSL, CUDA | float32 fma chains, as seconds and GFLOP/s |
+| calibration | `fma_throughput` | WGSL, CUDA | float32 fma chains, as seconds and GFLOP/s; the results are read back and compared with the host's, and on WGSL every dispatch is counted, so a compiler that shortens the loop or a driver that skips a dispatch gives an `error` record, not a throughput |
 | calibration | `submission` | WGSL, CUDA | one submission, or launch, of a kernel that does nothing |
 | kernel | `draws`, `split_keys`, `key_search` | WGSL, CUDA | the survey primitives |
 | kernel | `transition_matrices` | WGSL, CUDA | the matrix rebuild, JC69 and LG |
