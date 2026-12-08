@@ -38,7 +38,7 @@ from hifuku.synthetic_trees import random_newick
 from hifuku.taxa import TaxonTable
 from hifuku.tree_io import read_tree
 
-from test_metric_representation_invariance import _reroot_variants
+from tests.test_metric_representation_invariance import _reroot_variants
 
 #: Shapes that stress different parts of the layout: a balanced tree, a
 #: caterpillar, one whose root children are very unequal, and one with a leaf

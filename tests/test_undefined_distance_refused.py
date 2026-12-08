@@ -30,7 +30,7 @@ from hifuku.metric import (
 )
 from hifuku.nj import nj_tree
 from hifuku.taxa import TaxonTable
-from test_metric_properties import tree_on as _tree_on
+from tests.test_metric_properties import tree_on as _tree_on
 
 try:
     from numba import cuda

@@ -13,7 +13,7 @@ import pytest
 
 from hifuku.survey_io import Survey, _SCHEMA_VERSION
 
-from conftest import make_record, make_run
+from tests.conftest import make_record, make_run
 
 
 def test_the_index_is_one_sortable_table(tmp_path, two_run_survey):

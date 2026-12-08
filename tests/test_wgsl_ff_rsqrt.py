@@ -5,7 +5,7 @@ import pytest
 
 from hifuku.constants import FF_RSQRT_DOMAIN
 from hifuku.wgsl.arithmetic import ARITHMETICS
-from tests.wgsl_support import needs_device, skip_unfused
+from tests.wgsl_support import needs_device, skip_unsupported
 
 pytestmark = needs_device
 mpmath.mp.prec = 200
@@ -44,14 +44,14 @@ def _worst(arithmetic, pairs):
 
 @pytest.mark.parametrize("arithmetic", ARITHMETICS, ids=str)
 def test_ff_rsqrt_on_a_grid(arithmetic):
-    skip_unfused(arithmetic)
+    skip_unsupported(arithmetic)
     rng = np.random.default_rng(1)
     _worst(arithmetic, _pairs(2.0 ** rng.uniform(-60, 100, 10000), rng))
 
 
 @pytest.mark.parametrize("arithmetic", ARITHMETICS, ids=str)
 def test_ff_rsqrt_at_powers_of_four_and_their_neighbors(arithmetic):
-    skip_unfused(arithmetic)
+    skip_unsupported(arithmetic)
     rng = np.random.default_rng(2)
     centers = np.float32(4.0) ** np.arange(-30, 51).astype(np.float32)
     values = np.concatenate([centers, np.nextafter(centers, np.float32(0)),
@@ -64,7 +64,7 @@ def test_ff_rsqrt_at_powers_of_four_and_their_neighbors(arithmetic):
 def test_ff_rsqrt_with_a_subnormal_low_part(arithmetic):
     # At the low end of the domain a low part can be subnormal, which a
     # device may flush; the bound holds either way.
-    skip_unfused(arithmetic)
+    skip_unsupported(arithmetic)
     hi = np.float32(2.0 ** -59) * np.float32(1.5)
     pairs = np.array([[hi, np.float32(2.0 ** -130)], [hi, np.float32(-(2.0 ** -140))]],
                      dtype=np.float32)

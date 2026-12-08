@@ -8,7 +8,7 @@ import pytest
 from hifuku.constants import FF_RSQRT_DOMAIN, UNIT_ROUNDOFF
 from tests.wgsl_support import needs_device
 
-pytestmark = needs_device
+pytestmark = [needs_device, pytest.mark.usefixtures("each_arithmetic")]
 mpmath.mp.prec = 200
 
 FLOOR = """

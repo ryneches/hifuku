@@ -285,6 +285,22 @@ def test_the_fingerprint_names_the_tree_and_the_cpu(bench):
         assert m["cpu"] != platform.machine()
 
 
+@needs_device
+def test_the_machine_holds_the_device_profile(bench):
+    m = bench.machine()
+    assert m["runtime"] == "python"
+    profile = m["profile"]
+    assert profile["summary"]["fma"] in ("fused", "unfused", "mixed")
+    assert set(profile["variants"]) == {"fast-fma", "fast-split", "int-split"}
+    assert profile["chosen"] in profile["variants"]
+    json.dumps(profile)
+
+
+def test_a_machine_without_webgpu_has_no_profile(bench, monkeypatch):
+    monkeypatch.setattr(bench, "_adapter", lambda: None)
+    assert bench._profile() is None
+
+
 def test_an_unknown_workload_name_is_refused(bench, tmp_path):
     with pytest.raises(SystemExit):
         bench.main(["run", "--workload", "no_such_workload", "--out",

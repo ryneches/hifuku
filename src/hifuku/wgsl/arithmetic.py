@@ -55,6 +55,16 @@ class Arithmetic:
     two_prod: str
 
     @property
+    def needs_fused_fma(self) -> bool:
+        """True when the TwoProduct is exact only on a device that fuses fma.
+
+        WGSL lets ``fma`` round twice (section 15.7.4.1), and the ``"fma"``
+        TwoProduct then returns no error term.
+        :func:`hifuku.wgsl.device.fused_fma` checks the device.
+        """
+        return self.two_prod == "fma"
+
+    @property
     def needs_runtime(self) -> bool:
         """True when the library reads the runtime zero of bind group 1."""
         return self.two_sum == "fast"

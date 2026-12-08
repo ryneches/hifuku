@@ -95,3 +95,22 @@ a desktop, are checked by hand.
 `npm run vendor` copies uPlot from `node_modules` into
 `widgets/trace/vendor/`, with its version and license in
 `widgets/trace/vendor/VENDOR.md`.
+
+## The browser benchmark
+
+`docs/benchmarks/browser.md` runs `docs/app/bench.js`: the device profile
+(`docs/app/gpu/profile.js`, which runs the probes Python exports in
+`profile.json`), the calibration workloads of `scripts/bench.py`
+(`docs/app/gpu/calibrate.js`, with the kernels of `bench.json`) and the
+app's survey, and writes records in `bench.py`'s format (`docs/app/host.js`).
+`test/bench.test.js` checks the modules under Dawn, and a smoke test runs the
+whole page in headless Chromium:
+
+```
+mkdocs build -d /tmp/hifuku-site && cd web && npm run smoke:bench -- /tmp/hifuku-site --out records.jsonl
+```
+
+On a system that the pinned Playwright does not support yet, set
+`HIFUKU_CHROMIUM` to another Chromium, for example the headless shell that a
+newer `npx playwright install chromium-headless-shell` downloads. The
+headless shell runs WebGPU on SwiftShader, Chrome's software adapter.

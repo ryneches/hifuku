@@ -21,7 +21,7 @@ from tests.test_wgsl_pmat import ALL_MODELS
 from tests.test_wgsl_walker_likelihood import _case, _walkers
 from tests.wgsl_support import needs_device
 
-pytestmark = needs_device
+pytestmark = [needs_device, pytest.mark.usefixtures("each_arithmetic")]
 
 _ORACLE = Path(__file__).parent / "wgsl_reference" / "walker_peel_reference.wgsl"
 

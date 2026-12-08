@@ -20,6 +20,7 @@ Usage
     python scripts/bench.py run --size medium --level kernel
     python scripts/bench.py run --workload walk_pass --engine wgsl cuda
     python scripts/bench.py load runs/*.jsonl --to table.parquet
+    python scripts/bench.py profile                   # the WebGPU device's profile
 
 The record
 ----------
@@ -129,6 +130,19 @@ def _adapter() -> dict | None:
             "max_buffer_bytes": int(device.limits["max-buffer-size"])}
 
 
+def _profile() -> dict | None:
+    """The WebGPU device's profile (:func:`hifuku.wgsl.profile.profile`):
+    what WGSL leaves to it, how it meets the accuracy rules, and the
+    float-float variants it supports.  None without a device."""
+    if _adapter() is None:
+        return None
+    try:
+        from hifuku.wgsl.profile import profile
+        return profile()
+    except Exception as exc:  # noqa: BLE001 - recorded in place of the profile
+        return {"error": f"{type(exc).__name__}: {exc}"}
+
+
 def _cuda_device() -> dict | None:
     try:
         from numba import cuda
@@ -149,7 +163,10 @@ def machine() -> dict:
 
     ``commit`` and ``dirty`` name the code that ran.  ``hifuku_installed`` is
     the version the package metadata holds, which an editable install sets
-    when it is installed, so it can name an older commit.
+    when it is installed, so it can name an older commit.  ``runtime`` is
+    ``python`` here and ``browser`` in a record of the browser benchmark.
+    ``profile`` is the WebGPU device's profile, whose ``summary`` and
+    ``behavior`` the platforms page shows.
     """
     import numba
 
@@ -163,7 +180,8 @@ def machine() -> dict:
             "python": platform.python_version(), "numpy": np.__version__,
             "numba": numba.__version__, "wgpu": _wgpu_version(),
             "hifuku_installed": hifuku_version, "commit": _git_commit(),
-            "dirty": _git_dirty(), "adapter": _adapter(), "cuda": _cuda_device()}
+            "dirty": _git_dirty(), "adapter": _adapter(), "cuda": _cuda_device(),
+            "runtime": "python", "profile": _profile()}
 
 
 def engines_present() -> dict:
@@ -1264,6 +1282,58 @@ def _surveys(engine, ctx, sizes: dict, walkers: int, budget: int, repeats: int):
                    metric="landscape_rows", unit="count")
 
 
+def _web_export():
+    """``scripts/web_export.py``, which holds the browser page's survey."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("hifuku_web_export_for_bench",
+                                                  _CHECKOUT / "scripts" / "web_export.py")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+@workload("survey", "app_survey", ("wgsl",))
+def _app_survey(engine, size, repeats):
+    """The survey that the browser page runs, at the WebGPU default limits:
+    gene B of the synthetic example, seed 0.  The browser benchmark times the
+    same survey, so a browser's run and a native run of one device compare,
+    and so do phones and computers.  The survey is the same at every size;
+    the first is the warm-up."""
+    import warnings
+
+    from hifuku.constants import WEBGPU_DEFAULT_LIMITS
+    from hifuku.driver import run_survey
+    from hifuku.wgsl import device
+    from hifuku.wgsl.backend import WgslBackend
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        run_, task, _framework = _web_export().app_task()
+    runs = []
+    for _ in range(1 + repeats):
+        with warnings.catch_warnings(), device.limited(**WEBGPU_DEFAULT_LIMITS):
+            warnings.simplefilter("ignore")
+            start = time.perf_counter()
+            result = run_survey(WgslBackend(), run_.context(task), run_.params, monitor=False)
+            runs.append((time.perf_counter() - start, result))
+    variations = int(runs[0][1].history[-1][0])
+    params = {"example": "synthetic_2d", "gene": task.gene, "seed": 0,
+              "variations": variations, "limits": "webgpu-default"}
+
+    def series(read):
+        return [read(r) for r in runs[:1]], [read(r) for r in runs[1:]]
+    yield measured(params, *series(lambda r: r[0] / variations), "wall",
+                   metric="seconds_per_variation", unit="s")
+    yield measured(params, *series(lambda r: r[1].phase_seconds["illumination"] / variations),
+                   "wall", metric="illumination_seconds_per_variation", unit="s")
+    yield measured(params, *series(lambda r: r[1].phase_seconds["setup"]), "wall",
+                   metric="setup_seconds", unit="s")
+    yield measured(params, *series(lambda r: float(np.mean(r[1].checkpoint_seconds))),
+                   "wall", metric="seconds_per_checkpoint", unit="s")
+    yield measured(params, *series(lambda r: r[1].archive.n_filled), None,
+                   metric="niches", unit="count")
+
+
 # -- the run ------------------------------------------------------------------
 
 def _select(levels, names) -> list:
@@ -1356,7 +1426,8 @@ def load(paths, keep_missing: bool = False):
     """Read runs into one polars table, one row per value.
 
     The machine and the params are flattened into columns prefixed
-    ``machine_`` and ``params_``.  Skipped and failed measurements hold no
+    ``machine_`` and ``params_``; of the device profile, only its summary
+    and its chosen variant.  Skipped and failed measurements hold no
     value.  They are left out, or with ``keep_missing`` kept as one row each
     with a null value and their ``reason``, so that a table shows which
     engines were absent.
@@ -1380,7 +1451,14 @@ def load(paths, keep_missing: bool = False):
                                            "engine", "metric", "unit", "timing",
                                            "status")}
             base["reason"] = record.get("reason")
-            flat("machine", record["machine"], base)
+            machine = dict(record["machine"])
+            profile = machine.pop("profile", None)
+            if isinstance(profile, dict):
+                # The summary and the chosen variant only; the whole profile
+                # is in the record, and the platforms page reads it there.
+                machine["profile"] = {"summary": profile.get("summary"),
+                                      "chosen": profile.get("chosen")}
+            flat("machine", machine, base)
             flat("params", record["params"], base)
             if record["status"] != "ok":
                 rows.append({**base, "repeat": None, "value": None})
@@ -1405,8 +1483,20 @@ def main(argv=None):
                      help="write the table as Parquet, CSV or JSON Lines")
     pl_.add_argument("--keep-missing", action="store_true",
                      help="keep skipped and failed measurements, with a null value")
+    pp = sub.add_parser("profile", help="print the WebGPU device's profile")
+    pp.add_argument("--json", action="store_true", help="print the whole profile as JSON")
     args = parser.parse_args(argv)
 
+    if args.command == "profile":
+        profile = _profile()
+        if profile is None:
+            parser.exit(1, "bench.py: no WebGPU device, or wgpu is not installed\n")
+        if args.json or "error" in profile:
+            print(json.dumps(profile, indent=1))
+        else:
+            from hifuku.wgsl.profile import report_lines
+            print("\n".join(report_lines(profile)))
+        return
     if args.command == "run":
         known = sorted({name for _level, name in WORKLOADS})
         unknown = sorted(set(args.workload or ()) - set(known))

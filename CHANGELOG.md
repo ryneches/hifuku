@@ -10,6 +10,30 @@ describe only what is current.
 ## [Unreleased]
 
 ### Added
+- `hifuku.wgsl.profile` records what a WebGPU device does where WGSL leaves
+  it a choice (rounding mode, `fma` fusion in three settings, subnormal
+  flushing, signed zero, reassociation) and how it meets the accuracy rules
+  the kernels rely on. The probes are data, which the tests, the pytest
+  header, `scripts/bench.py` and the browser share. Every `bench.py` record
+  holds the profile in `machine.profile`, and `bench.py profile` prints it.
+- `docs/benchmarks/platforms.md`, built by `scripts/bench_report.py`, lists
+  each recorded platform with its profile, and what may differ on platforms
+  not tested yet.
+- A browser benchmark page (`docs/benchmarks/browser.md`) runs the device
+  profile, the calibration workloads and the app's survey in a browser, and
+  writes records in `bench.py`'s format, so phones and browsers join the
+  summary and the platforms page. `bench.py`'s new `app_survey` workload
+  times the same survey natively, and the summary compares the two.
+- The WGSL tests are sorted by what a failure means. The kernel tests run
+  every float-float variant the device supports, against analytic bounds,
+  and a failure is a fault in the code. `tests/test_wgsl_support.py` checks
+  that production chooses a variant the device supports and that each
+  variant it refuses does fail on the device. `tests/test_wgsl_conformance.py`
+  checks the accuracy rules of the WGSL specification that the kernels rely
+  on, and a failure there is a device outside the specification. The pytest
+  header reports the adapter, what the specification leaves to it (rounding
+  mode, `fma` fusion, flushing of subnormal values) and the variants it
+  supports.
 - `pytest --datasets -m datasets` tests the example data distributed with
   hifuku: the stored synthetic and *Nucleocytoviricota* surveys. Every
   record matches its seal, and this commit reads each file and writes it
@@ -62,6 +86,19 @@ describe only what is current.
   about 1% shorter. The ordination figures and the numbers that the theory overview quotes from
   them come from the new surveys. The *Nucleocytoviricota* move-mix survey is
   not recorded again.
+
+### Fixed
+- The WGSL engine refuses the float-float variant whose TwoProduct uses
+  `fma` on a device that does not fuse `fma`. WGSL lets `fma` round twice,
+  and such a device then loses the error term of each product, so the
+  results had only float32 accuracy. `choose_arithmetic` checks each
+  variant's requirements before its self-test, and the self-test checks
+  TwoSum and TwoProduct for exactness and runs the product on a second
+  input whose bound is tight. Mesa 26.0's Vulkan driver for Intel Xe fuses
+  `fma` in some kernels and not in others, and passed the old self-test.
+  The browser application chooses its variant with the same checks.
+- The tests import their shared modules from the `tests` package, so that a
+  `tests` package installed by another distribution does not shadow them.
 
 ## [0.28.0] - 2026-12-05
 

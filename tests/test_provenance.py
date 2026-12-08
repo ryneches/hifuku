@@ -27,7 +27,7 @@ import h5py
 import numpy as np
 import pytest
 
-from conftest import make_record, make_run
+from tests.conftest import make_record, make_run
 
 from hifuku.batch import Batch, WorkSpec
 from hifuku.digest import AB_INITIO

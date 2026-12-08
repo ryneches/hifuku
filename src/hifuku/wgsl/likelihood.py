@@ -28,7 +28,14 @@ from hifuku.constants import (
 from hifuku.precision import weighted_product_log_error
 from hifuku.pruning import _leaf_rows
 from hifuku.wgsl.arithmetic import ARITHMETICS, Arithmetic, wgsl_source
-from hifuku.wgsl.device import rounds_to_nearest, run_kernel, storage_limit, workgroup_limit
+from hifuku.wgsl.device import (
+    error_free_reason,
+    fused_fma,
+    rounds_to_nearest,
+    run_kernel,
+    storage_limit,
+    workgroup_limit,
+)
 from hifuku.wgsl.library import wgsl_f32
 
 #: The precision of each quantity this engine returns, as an engine records it.
@@ -255,50 +262,86 @@ def _random_sites(n, seed):
     return np.stack([m, exponent], axis=1), weights
 
 
-def _self_test_input():
-    return _random_sites(1000, seed=0)
+def _sharp_sites(n, seed):
+    """Site values ``(m, E)`` of small exponents, and weights of 1 to 3.
+
+    The total is small, so the bound of the product is dominated by the
+    float-float rounding, not by the magnitude of the total, and a
+    TwoProduct that loses part of its error terms shows.  On Mesa 26.0's
+    Vulkan driver for Intel Xe, which fuses fma in some kernels and not in
+    others, the fma variant stays within the bound on the broad input (at
+    96% of it) and exceeds it on this input some 1700-fold.
+    """
+    rng = np.random.default_rng(seed)
+    m = (0.5 + 0.5 * rng.random(n)).astype(np.float32)
+    exponent = rng.integers(-2, 1, n).astype(np.float32)
+    weights = rng.choice([1, 2, 3], n).astype(np.uint32)
+    return np.stack([m, exponent], axis=1), weights
+
+
+def _self_test_inputs():
+    """The inputs of the product check: one broad, one sharp."""
+    return [_random_sites(1000, seed=0), _sharp_sites(1000, seed=1)]
 
 
 def self_test(arithmetic: Arithmetic, run=None) -> str | None:
-    """Run the product kernel in ``arithmetic`` on a fixed input, and say why it fails.
+    """Check ``arithmetic`` on this device, and say why it fails.
 
-    The kernel's total is compared with the host's float64 sum of the same
-    site values, within :func:`hifuku.precision.weighted_product_log_error`.
-    Both sides start from the same values, so the comparison measures the
-    float-float arithmetic alone.  ``run(sites, weights)`` replaces the
-    production kernel of ``arithmetic``.
+    Two checks run.  First, :func:`hifuku.wgsl.device.error_free_reason`
+    requires TwoSum and TwoProduct to be exact on fixed pairs.  Second, the
+    product kernel's total is compared with the host's float64 sum of the
+    same site values, within
+    :func:`hifuku.precision.weighted_product_log_error`, on two inputs.  The
+    broad input covers zero weights and long powering chains, and its bound
+    is dominated by the magnitude of its total.  The sharp input has a small
+    total, so its bound is tight on the float-float rounding (see
+    :func:`_sharp_sites`).  Both sides
+    start from the same values, so the comparison measures the float-float
+    arithmetic alone.  ``run(sites, weights)`` replaces the production
+    kernel of ``arithmetic``, and skips the first check.
 
-    Returns None when the total is within the bound, and the reason when it
-    is not.
+    The checks are a sample: WGSL lets a compiler treat one expression
+    differently in different kernels, so passing them is evidence, not proof.
+
+    Returns None when every check passes, and the reason when one does not.
     """
-    sites, weights = _self_test_input()
-    norm = normalized_sites(sites)
     if run is None:
+        reason = error_free_reason(arithmetic)
+        if reason is not None:
+            return reason
         source = product_kernel_source(wgsl_source(arithmetic))
 
         def run(s, w):
             return run_product(source, s, w, arithmetic)
 
-    got = run(norm, weights)
-    want = host_log_product(sites, weights)
-    magnitudes = np.abs(np.log(norm[:, 0].astype(np.float64))
-                        + norm[:, 1].astype(np.float64) * math.log(2.0))
-    bound = weighted_product_log_error(weights, magnitudes, WGSL_WORKGROUP_SIZE)
-    if abs(got - want) <= bound:
-        return None
-    return (f"the total differs from the host sum by {abs(got - want):.3e}, "
-            f"past the bound of {bound:.3e}")
+    for name, (sites, weights) in zip(("broad", "sharp"), _self_test_inputs()):
+        norm = normalized_sites(sites)
+        got = run(norm, weights)
+        want = host_log_product(sites, weights)
+        magnitudes = np.abs(np.log(norm[:, 0].astype(np.float64))
+                            + norm[:, 1].astype(np.float64) * math.log(2.0))
+        bound = weighted_product_log_error(weights, magnitudes, WGSL_WORKGROUP_SIZE)
+        if abs(got - want) > bound:
+            return (f"on the {name} input, the product differs from the host sum by "
+                    f"{abs(got - want):.3e}, past the bound of {bound:.3e}")
+    return None
 
 
-def choose_arithmetic(candidates=ARITHMETICS, check=None, rounding=None) -> Arithmetic:
-    """Return the first variant whose self-test passes on this device.
+def choose_arithmetic(candidates=ARITHMETICS, check=None, rounding=None,
+                      fused=None) -> Arithmetic:
+    """Return the first variant that this device supports.
 
-    ``check(arithmetic)`` returns None for a variant that passes, and
-    defaults to :func:`self_test`.  ``rounding()`` says whether the device
-    rounds to nearest, and defaults to
-    :func:`hifuku.wgsl.device.rounds_to_nearest`.  A variant whose check
-    raises, for example because the shader does not compile, is skipped.
-    With the defaults, the choice is made once per process.
+    A variant is supported when the device meets its requirements and its
+    self-test passes.  Every variant requires rounding to nearest, which
+    ``rounding()`` reports; a variant with ``needs_fused_fma`` also requires
+    a fused fma, which ``fused()`` reports.  These default to
+    :func:`hifuku.wgsl.device.rounds_to_nearest` and
+    :func:`hifuku.wgsl.device.fused_fma`.  A variant whose requirements are
+    not met is refused without a self-test, since a self-test is a finite
+    sample and can pass by chance.  ``check(arithmetic)`` returns None for a
+    variant that passes, and defaults to :func:`self_test`.  A variant whose
+    check raises, for example because the shader does not compile, is
+    skipped.  With the defaults, the choice is made once per process.
 
     Raises
     ------
@@ -307,14 +350,23 @@ def choose_arithmetic(candidates=ARITHMETICS, check=None, rounding=None) -> Arit
         assumes, or if no variant passes.  The message names each variant
         and the reason it failed.
     """
-    default = check is None and rounding is None and candidates is ARITHMETICS
+    default = (check is None and rounding is None and fused is None
+               and candidates is ARITHMETICS)
     if default and "choice" in _CHOSEN:
         return _CHOSEN["choice"]
     if not (rounding or rounds_to_nearest)():
         raise RuntimeError("the device does not round float32 addition to nearest, "
                            "and every float-float variant assumes that it does.")
     reasons = []
+    fuses = None
     for arithmetic in candidates:
+        if arithmetic.needs_fused_fma:
+            if fuses is None:
+                fuses = bool((fused or fused_fma)())
+            if not fuses:
+                reasons.append(f"{arithmetic}: the device does not fuse fma, which its "
+                               f"TwoProduct requires")
+                continue
         try:
             reason = (check or self_test)(arithmetic)
         except Exception as exc:
@@ -324,8 +376,28 @@ def choose_arithmetic(candidates=ARITHMETICS, check=None, rounding=None) -> Arit
                 _CHOSEN["choice"] = arithmetic
             return arithmetic
         reasons.append(f"{arithmetic}: {reason}")
-    raise RuntimeError("no float-float variant is exact on this device.  "
+    raise RuntimeError("no float-float variant is supported on this device.  "
                        + "  ".join(reasons))
+
+
+def variant_support() -> dict:
+    """Each float-float variant, mapped to ``"supported"`` or to why this
+    device does not support it.
+
+    The answer for each is what :func:`choose_arithmetic` decides with that
+    variant as the only candidate.  It is computed once per process.
+    """
+    if "support" not in _CHOSEN:
+        support = {}
+        for arithmetic in ARITHMETICS:
+            try:
+                choose_arithmetic(candidates=(arithmetic,))
+                support[str(arithmetic)] = "supported"
+            except RuntimeError as exc:
+                # The message names each candidate; keep only this one's reason.
+                support[str(arithmetic)] = str(exc).split(f"{arithmetic}: ", 1)[-1]
+        _CHOSEN["support"] = support
+    return dict(_CHOSEN["support"])
 
 
 def log_likelihood(tree, alignment, model, *, arithmetic: Arithmetic | None = None,

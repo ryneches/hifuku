@@ -327,7 +327,7 @@ class TestTheDistanceDoesNotSeeTheRepresentation:
 
     def test_rerooting_neither_tree_moves_it(self, markers_differing):
         """A split is a property of the unrooted tree, and so is the distance."""
-        from test_metric_representation_invariance import _reroot_variants
+        from tests.test_metric_representation_invariance import _reroot_variants
         tt, trees = markers_differing
         metric = BranchScoreMetric()
         a, b = MARKERS[0], MARKERS[1]

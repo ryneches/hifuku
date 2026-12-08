@@ -16,7 +16,7 @@ import pytest
 
 from hifuku.survey_io import Cloud, Survey
 
-from conftest import make_record, make_run
+from tests.conftest import make_record, make_run
 
 
 # ---- the fetcher -----------------------------------------------------------

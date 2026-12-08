@@ -15,7 +15,7 @@ import pytest
 from hifuku.merge import check_frameworks, duplicate_report, merge
 from hifuku.survey_io import Survey
 
-from conftest import make_record, make_run
+from tests.conftest import make_record, make_run
 
 
 @pytest.fixture

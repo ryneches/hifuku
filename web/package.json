@@ -6,7 +6,8 @@
     "check": "tsc --noEmit -p tsconfig.json",
     "test": "vitest run",
     "vendor": "node vendor.mjs",
-    "smoke": "node smoke.mjs"
+    "smoke": "node smoke.mjs",
+    "smoke:bench": "node smoke-bench.mjs"
   },
   "devDependencies": {
     "@types/node": "^24.0.0",

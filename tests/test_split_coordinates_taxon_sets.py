@@ -26,7 +26,7 @@ from hifuku.constants import METRIC_MIN_SHARED_TAXA
 from hifuku.metric import BranchScoreMetric
 from hifuku.ordination import split_coordinates
 from hifuku.taxa import TaxonTable
-from test_undefined_distance_refused import _random_tree
+from tests.test_undefined_distance_refused import _random_tree
 
 #: More taxa than the metric needs to measure a pair, with room to drop some.
 _N_WIDE = METRIC_MIN_SHARED_TAXA + 20

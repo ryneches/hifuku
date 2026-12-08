@@ -1,0 +1,115 @@
+import { describe, expect, test } from "vitest";
+import { readFileSync } from "node:fs";
+import { openDevice } from "../../docs/app/gpu/device.js";
+import { checkProbe, fmaSummary, runProfile, subnormalSummary } from "../../docs/app/gpu/profile.js";
+import { amortized, copyBandwidth, fmaThroughput, submission } from "../../docs/app/gpu/calibrate.js";
+import { browserOf, inferredBackend, machineOf, osOf, recordsOf, usefulRenderer } from "../../docs/app/host.js";
+
+/** @param {string} p */
+const data = (p) => JSON.parse(readFileSync(new URL(`../../docs/app/data/${p}`, import.meta.url), "utf8"));
+
+/** @param {ArrayLike<number>} values @param {"f32"|"f64"} kind */
+const b64 = (values, kind) => Buffer.from((kind === "f32" ? Float32Array : Float64Array)
+  .from(values).buffer).toString("base64");
+
+describe("profile", () => {
+  test("a rule probe counts results outside their interval", () => {
+    const probe = { kind: "rule", out: "f32", exact: b64([1, 2, 3], "f64"),
+      lo: b64([0.5, 2, 2], "f64"), hi: b64([1.5, 2, 4], "f64") };
+    const raw = Float32Array.from([1.25, 2.5, 3]).buffer;
+    const result = /** @type {any} */ (checkProbe(probe, raw));
+    expect(result.violations).toBe(1);
+    expect(result.worst).toBe(Infinity);
+  });
+
+  test("a behavior probe names the outcome whose words it gave", () => {
+    const probe = { kind: "behavior", outcomes: { kept: [1, 2], flushed: [0, 0] } };
+    expect(checkProbe(probe, Uint32Array.from([0, 0]).buffer)).toMatchObject({ outcome: "flushed" });
+    expect(checkProbe(probe, Uint32Array.from([0, 1]).buffer)).toMatchObject({ outcome: "other" });
+  });
+
+  test("the summaries agree with Python's", () => {
+    expect(fmaSummary({ fma_expression: "fused", fma_function: "fused", fma_from_memory: "fused" }))
+      .toBe("fused");
+    expect(fmaSummary({ fma_expression: "unfused", fma_function: "unfused", fma_from_memory: "fused" }))
+      .toBe("mixed");
+    expect(subnormalSummary({ subnormal_load: "kept", subnormal_add: "flushed" })).toBe("mixed");
+  });
+
+  test("the profile of this device has every probe and meets every rule", async () => {
+    const { device, adapter } = await openDevice({ allowSoftware: true });
+    const probes = data("profile.json");
+    const profile = await runProfile(device, adapter, probes, data("probe.json"));
+    const names = probes.probes.map((/** @type {any} */ p) => p.name);
+    expect([...Object.keys(profile.behavior), ...Object.keys(profile.rules)].sort()).toEqual([...names].sort());
+    for (const [name, rule] of Object.entries(profile.rules)) {
+      expect(/** @type {any} */ (rule).violations, name).toBe(0);
+    }
+    expect(profile.variants["int-split"]).toBe("supported");
+    expect(profile.chosen).not.toBeNull();
+    expect(JSON.parse(JSON.stringify(profile)).runtime).toBe("browser");
+    device.destroy();
+  });
+});
+
+describe("calibration", () => {
+  test("the count doubles until a submission lasts the target", async () => {
+    const seen = /** @type {number[]} */ ([]);
+    const [n, warmup, values] = await amortized(async (k) => { seen.push(k); return k * 0.001; },
+      0.004, 3, 4096);
+    expect(n).toBe(4);
+    expect(values).toEqual([0.001, 0.001, 0.001]);
+    expect(warmup.length).toBe(1 + 2 * 3);
+  });
+
+  test("each workload runs and gives bench.py's metrics", async () => {
+    const { device } = await openDevice({ allowSoftware: true });
+    const bench = { ...data("bench.json"), target_seconds: 0.001, max_dispatches: 4 };
+    bench.copy = { ...bench.copy, words: 1 << 14 };
+    bench.fma = { ...bench.fma, invocations: 1 << 10 };
+    const copy = await copyBandwidth(device, bench, 2);
+    expect(copy.map((m) => m.metric)).toEqual(["seconds", "bandwidth"]);
+    expect(copy[0].params.bytes_moved).toBe(8 * (1 << 14));
+    const fma = await fmaThroughput(device, bench, 2);
+    expect(fma[1].unit).toBe("GFLOP/s");
+    const one = await submission(device, bench, 2);
+    expect(one[0].values).toHaveLength(2);
+    expect(one[0].timing).toBe("host");
+    device.destroy();
+  });
+});
+
+describe("host", () => {
+  test("the browser and the OS come from the hints or the user agent", () => {
+    const pixel = "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) " +
+      "Chrome/131.0.0.0 Mobile Safari/537.36";
+    expect(browserOf(pixel)).toEqual({ name: "Chrome", version: "131.0.0.0" });
+    expect(browserOf(pixel, [{ brand: "Not_A Brand", version: "8" },
+      { brand: "Google Chrome", version: "131.0.6778.81" }])).toEqual({ name: "Chrome", version: "131.0.6778.81" });
+    expect(osOf(pixel, { platform: "Android", platformVersion: "15.0.0" })).toBe("Android 15.0.0");
+    const iphone = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_2 like Mac OS X) AppleWebKit/605.1.15 " +
+      "(KHTML, like Gecko) Version/18.2 Mobile/15E148 Safari/604.1";
+    expect(browserOf(iphone)).toEqual({ name: "Safari", version: "18.2" });
+    expect(osOf(iphone)).toBe("iOS 18.2");
+    expect(osOf("", { platform: "Windows", platformVersion: "15.0.0" })).toBe("Windows 11");
+    expect(inferredBackend("iOS 18.2")).toBe("Metal (inferred)");
+  });
+
+  test("a masked WebGL renderer is not offered as the GPU", () => {
+    expect(usefulRenderer("Apple GPU")).toBeNull();
+    expect(usefulRenderer("ANGLE (Qualcomm, Adreno (TM) 740, OpenGL ES 3.2)")).toBe("Adreno (TM) 740");
+  });
+
+  test("a record has bench.py's fields, and never a host name", () => {
+    const host = { ua: "x", hints: null, cores: 8, device_memory_gib: 8, screen: null,
+      webgl: { vendor: null, renderer: null } };
+    const machine = machineOf({ host, adapterInfo: { vendor: "qualcomm", architecture: "adreno-7xx" },
+      limits: {}, profile: null, user: { device: "Phone" }, bench: { commit: "abc" } });
+    const [record] = recordsOf(machine, "small", [{ level: "calibration", workload: "submission",
+      body: { params: {}, metric: "seconds", unit: "s", values: [1], warmup: [], timing: "host" } }]);
+    expect(Object.keys(record).sort()).toEqual(["engine", "level", "machine", "metric", "params", "run",
+      "schema", "status", "time", "timing", "unit", "values", "warmup", "workload"]);
+    expect(record.machine.host).toBeNull();
+    expect(record.params.size).toBe("small");
+  });
+});

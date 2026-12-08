@@ -112,3 +112,49 @@ def test_the_committed_page_is_what_the_recorded_runs_give(report):
     committed = (ROOT / "docs" / "benchmarks" / "summary.md").read_text()
     assert committed == page, ("docs/benchmarks/summary.md is out of date; "
                                "run python scripts/bench_report.py")
+
+
+def _profiled(machine, fma="fused", rules_worst=0.5):
+    behavior = {"rounding_add": "nearest-even", "rounding_multiply": "nearest-even",
+                "fma_expression": fma, "fma_function": fma, "fma_from_memory": fma,
+                "subnormal_load": "kept", "subnormal_add": "kept",
+                "subnormal_multiply": "kept", "subnormal_ldexp": "kept",
+                "frexp_subnormal": "exact", "signed_zero": "kept",
+                "reassociation": "not observed"}
+    rules = {name: {"violations": 0, "worst": rules_worst}
+             for name in ("add", "divide", "exp", "log", "cos", "inverse_sqrt", "sqrt")}
+    return {**machine, "profile": {
+        "schema": 1, "info": {"description": "Driver 1.2.3"}, "features": [], "limits": {},
+        "behavior": behavior, "rules": rules,
+        "summary": {"rounding": "nearest-even", "fma": fma, "subnormals": "kept",
+                    "rules_met": True},
+        "variants": {"fast-fma": "supported", "fast-split": "supported",
+                     "int-split": "supported"}, "chosen": "fast-fma"}}
+
+
+def test_the_platforms_page_shows_each_profile_and_never_the_host(report, tmp_path):
+    _write(tmp_path / "a.jsonl", _surveys(_profiled(_machine("a", "GPU A"), "mixed"), 1, 1))
+    _write(tmp_path / "b.jsonl", _surveys(_machine("b", "GPU B"), 1, 1))
+    page = report.render_platforms(tmp_path)
+    row_a = next(line for line in page.splitlines() if line.startswith("| GPU A"))
+    assert "mixed" in row_a and "fast-fma" in row_a and "all met" in row_a
+    row_b = next(line for line in page.splitlines() if line.startswith("| GPU B"))
+    assert "not recorded" in row_b
+    assert "host-a" not in page and "host-b" not in page
+
+
+def test_a_browser_run_is_named_by_what_its_runner_entered(report, tmp_path):
+    machine = {**_machine("c", None), "runtime": "browser", "os": "Android 15", "cpu": None,
+               "browser": {"name": "Chrome", "version": "143"},
+               "adapter": {"device": "", "vendor": "qualcomm", "architecture": "adreno-7xx"},
+               "user": {"device": "Phone X", "gpu": "Adreno 750"}}
+    _write(tmp_path / "c.jsonl", _surveys(_profiled(machine), 1, 1))
+    page = report.render_platforms(tmp_path)
+    assert "| Adreno 750 (Phone X) | Android 15 | Chrome 143 |" in page
+
+
+def test_the_committed_platforms_page_is_what_the_recorded_runs_give(report):
+    page = report.render_platforms(RUNS)
+    committed = (ROOT / "docs" / "benchmarks" / "platforms.md").read_text()
+    assert committed == page, ("docs/benchmarks/platforms.md is out of date; "
+                               "run python scripts/bench_report.py")

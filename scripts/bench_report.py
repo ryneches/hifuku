@@ -1,7 +1,9 @@
 """Build the benchmark summary page from the recorded runs.
 
 Reads every run in ``docs/benchmarks/runs/`` and writes
-``docs/benchmarks/summary.md`` and its figures in ``docs/benchmarks/figures/``.
+``docs/benchmarks/summary.md`` and its figures in ``docs/benchmarks/figures/``,
+and ``docs/benchmarks/platforms.md``, which lists the platforms the runs come
+from and what each device does where WGSL leaves it a choice.
 Run it after adding a run::
 
     python scripts/bench_report.py
@@ -20,6 +22,7 @@ from __future__ import annotations
 
 import argparse
 import importlib.util
+import json
 import re
 import sys
 import textwrap
@@ -66,14 +69,28 @@ def _clean(name: str) -> str:
 
 
 def _machine_label(row: dict) -> str:
-    """The GPU's name, or the CPU's on a machine with no GPU engine."""
-    for key in ("machine_adapter_device", "machine_cuda_name", "machine_cpu"):
-        if row.get(key):
-            return _clean(row[key])
+    """The GPU's name, or the CPU's on a machine with no GPU engine.
+
+    A browser often hides the adapter's name, so a browser run falls back to
+    the GPU its runner entered, the WebGL renderer, or the adapter's vendor
+    and architecture."""
+    vendor = " ".join(filter(None, (row.get("machine_adapter_vendor"),
+                                    row.get("machine_adapter_architecture"))))
+    for name in (row.get("machine_adapter_device"), row.get("machine_cuda_name"),
+                 row.get("machine_user_gpu"), row.get("machine_adapter_renderer"),
+                 vendor if row.get("machine_runtime") == "browser" else None,
+                 row.get("machine_cpu")):
+        if name:
+            label = _clean(name)
+            if row.get("machine_runtime") == "browser":
+                label += f" in {row.get('machine_browser_name') or 'a browser'}"
+            return label
     return "unknown machine"
 
 
 def _os(name: str) -> str:
+    if "-" not in name:           # a browser record names the OS as it is
+        return name.strip()
     parts = name.split("-")
     arch = next((p for p in parts if p in ("x86_64", "aarch64", "arm64", "AMD64")), "")
     system = {"macOS": "macOS", "Linux": "Linux", "Windows": "Windows"}.get(
@@ -116,7 +133,8 @@ def runs_table(table: pl.DataFrame) -> pl.DataFrame:
             "size": first["params_size"], "cpu": _clean(first["machine_cpu"] or ""),
             "cores": first["machine_cpus"],
             "memory": f"{memory / 2**30:.0f} GiB" if memory else "",
-            "os": _os(first["machine_os"]), "python": first["machine_python"],
+            "os": _os(first["machine_os"] or ""),
+            "python": first.get("machine_python") or first.get("machine_browser_name") or "",
             "commit": (first["machine_commit"] or "")[:7], "file": file})
     return (pl.DataFrame(rows).with_columns(_size_order().alias("_order"))
             .sort("_order", "machine").drop("_order"))
@@ -155,6 +173,12 @@ def survey_rates(table: pl.DataFrame) -> pl.DataFrame:
         parts.append(rows.group_by(*keys).agg(pl.col("value").median().alias(metric))
                      if rows.height else None)
     rates = parts[0]
+    if rates is None:
+        return pl.DataFrame(schema={"machine": pl.String, "size": pl.String,
+                                    "dataset": pl.String, "engine": pl.String,
+                                    **{m: pl.Float64 for m in _SURVEY_METRICS},
+                                    "gain_over_cpu": pl.Float64,
+                                    "illumination_gain_over_cpu": pl.Float64})
     for part, metric in zip(parts[1:], _SURVEY_METRICS[1:]):
         rates = (rates.with_columns(pl.lit(None, dtype=pl.Float64).alias(metric)) if part is None
                  else rates.join(part, on=keys, how="left"))
@@ -173,6 +197,27 @@ def survey_rates(table: pl.DataFrame) -> pl.DataFrame:
             .sort("_order", "dataset", "machine", "engine").drop("_order"))
 
 
+def app_survey(table: pl.DataFrame) -> pl.DataFrame:
+    """The app's survey on each machine: the time per variation of the whole
+    survey and of its illumination, the setup time and the niches filled.
+    The survey is the same on every machine, native or in a browser."""
+    rows = table.filter(pl.col("workload") == "app_survey")
+    if not rows.height:
+        return pl.DataFrame(schema={"machine": pl.String, "runtime": pl.String,
+                                    **{m: pl.Float64 for m in (*_SURVEY_METRICS, "niches")}})
+    runtime = (pl.when(pl.col("machine_runtime") == "browser")
+               .then(pl.lit("browser")).otherwise(pl.lit("native")).alias("runtime")
+               if "machine_runtime" in rows.columns else pl.lit("native").alias("runtime"))
+    rows = rows.with_columns(runtime)
+    out = (rows.group_by("machine", "runtime", "metric")
+           .agg(pl.col("value").median())
+           .pivot(on="metric", index=["machine", "runtime"], values="value"))
+    for m in (*_SURVEY_METRICS, "niches"):
+        if m not in out.columns:
+            out = out.with_columns(pl.lit(None, dtype=pl.Float64).alias(m))
+    return out.sort("illumination_seconds_per_variation", "machine")
+
+
 def _markdown(header: list, rows: list) -> str:
     lines = ["| " + " | ".join(header) + " |",
              "|" + "|".join("---" for _ in header) + "|"]
@@ -185,6 +230,7 @@ def render(table: pl.DataFrame, figures: list) -> str:
     runs = runs_table(table)
     cal = calibration(table)
     rates = survey_rates(table)
+    app = app_survey(table)
     out = [
         "# Benchmark summary",
         "",
@@ -246,6 +292,29 @@ def render(table: pl.DataFrame, figures: list) -> str:
                     _sig(r["gain_over_cpu"])]
                    for r in rates.iter_rows(named=True)]),
     ]
+    if app.height:
+        out += [
+            "",
+            "## The app's survey",
+            "",
+            "The survey that [the app](../app.md) runs, gene B of the synthetic "
+            "example at the WebGPU default limits, timed natively by `bench.py`'s "
+            "`app_survey` workload and in a browser by the "
+            "[browser benchmark](browser.md). It is the same survey everywhere, so "
+            "this table compares phones, browsers and native runs directly. In a "
+            "browser, the illumination is the time of the survey after its setup.",
+            "",
+            _markdown(["Machine", "Runtime", "Illumination per variation (µs)",
+                       "Setup (s)", "Whole survey per variation (µs)", "Niches"],
+                      [[r["machine"], r["runtime"],
+                        _sig(r["illumination_seconds_per_variation"] * 1e6)
+                        if r["illumination_seconds_per_variation"] is not None else "",
+                        _sig(r["setup_seconds"]),
+                        _sig(r["seconds_per_variation"] * 1e6)
+                        if r["seconds_per_variation"] is not None else "",
+                        _sig(r["niches"])]
+                       for r in app.iter_rows(named=True)]),
+        ]
     captions = {
         "survey-rates": "Time per variation of the illumination of surveys of the "
                         "random dataset, by machine and engine, on a logarithmic "
@@ -412,6 +481,178 @@ def _label_points(fig, ax, points, fontsize=7):
         placed.append(label.get_window_extent(renderer))
 
 
+# -- the platforms page -------------------------------------------------------
+
+#: The rule probes whose worst error the platforms page shows: the functions
+#: with an error bound, where devices differ.  The others are exact or
+#: correctly rounded, and the page shows only whether every rule was met.
+_BOUNDED = ("divide", "exp", "log", "cos", "inverse_sqrt", "sqrt")
+
+PLATFORMS_INTRO = """\
+# Tested platforms
+
+`scripts/bench_report.py` builds this page from the runs in
+`docs/benchmarks/runs/`, so do not edit it by hand. Each run records the
+profile of its WebGPU device (`hifuku.wgsl.profile`): what the device does
+where the WGSL specification leaves it a choice, how it meets the accuracy
+rules the specification fixes, and which float-float variants it supports.
+`python scripts/bench.py profile` prints the profile of the machine it runs
+on, and the [browser benchmark](browser.md) records the same profile for a
+browser and its GPU. A run made before the profile was recorded shows
+"not recorded".
+"""
+
+PLATFORMS_GLOSSARY = """\
+## What the columns mean
+
+- **Rounding**: the rounding mode of f32 addition. WGSL does not specify one
+  (section 15.7.2), and every float-float variant needs `nearest-even` or
+  `nearest-away`.
+- **fma**: whether `fma(x, y, z)` rounds once. WGSL lets it round twice
+  ("Inherited from x * y + z"), and a compiler may fuse in one kernel and not
+  in another, so the profile tries three settings: the expression written
+  out, inside a function as the `fma` TwoProduct has it, and with the
+  product's rounding read from memory, where the compiler cannot cancel it.
+  `mixed` means the settings disagree. Production uses the `fma`
+  TwoProduct only where `hifuku.wgsl.device.fused_fma` finds fusion and the
+  self-test passes; the Variant column shows the outcome.
+- **Subnormals**: whether subnormal values survive a load, an addition, a
+  multiplication and `ldexp`. WGSL lets a device flush them to zero.
+  `mixed` means some survive and some do not.
+- **Reassociation**: whether the compiler regrouped `(x + y) - x` as `y` in
+  FastTwoSum written without the float-float library's opaque zero.
+  WGSL allows it (section 15.7.5); the library's TwoSum forms are immune.
+- **Rules**: whether every accuracy rule of the profile held, and the worst
+  error of each function with an error bound, as a fraction of what the
+  specification allows. A value above 1 is outside the specification.
+- **Variant**: the float-float variant that production chooses.
+
+## What may differ on platforms not tested yet
+
+The profile records each of these rather than assuming it, because the
+specification allows each to differ, and the devices tested so far are few.
+
+- **Rounding mode.** The GPUs tested so far round f32 addition and
+  multiplication to nearest, ties to even. A device that rounds another way
+  cannot run the float-float arithmetic, and is refused.
+- **fma fusion.** Hardware with a fused multiply-add may still return an
+  unfused result when the compiler splits `fma` or cancels its terms. Metal
+  compiles with fast math unless the WebGPU implementation turns it off, and
+  Direct3D's HLSL `mad` may be fused or not, so Apple and Windows platforms
+  can differ from Linux on the same GPU family.
+- **Subnormal values.** Whether f32 subnormal values are kept depends on the
+  driver's floating-point controls (for Vulkan, `shaderDenormPreserveFloat32`
+  and `shaderDenormFlushToZeroFloat32`), so it can differ between drivers for
+  one GPU, and between a load and an arithmetic result on one driver. Mobile
+  GPUs may flush where desktop GPUs keep them.
+- **Reassociation and contraction.** Shader compilers that optimize
+  floating-point expressions aggressively, such as Metal's with fast math or
+  a mobile driver's, may regroup more than the compilers tested here.
+- **Accuracy of built-in functions.** `exp`, `log`, `cos`, `inverseSqrt` and
+  division are approximations whose error differs between vendors, and
+  software adapters (SwiftShader, WARP, llvmpipe) differ again.
+- **Limits and features.** Phones and browsers often grant only the WebGPU
+  default limits, and may lack `timestamp-query`, `shader-f16` or subgroups.
+  Subgroup sizes differ by vendor, from 4 to 128.
+- **Sustained speed.** Phones run the app's surveys very quickly, with no
+  visible effect on other GPU work, and the surveys are too short to warm
+  them. A problem much larger than these could slow a phone as it warms, so
+  a long run of a large survey may not match a short one.
+"""
+
+
+def _first_records(folder: Path) -> list:
+    """The file name and the first record of every run in ``folder``."""
+    out = []
+    for path in sorted(Path(folder).glob("*.jsonl")):
+        with path.open(encoding="utf-8") as stream:
+            line = stream.readline()
+        if line.strip():
+            out.append((path.name, json.loads(line)))
+    return out
+
+
+def _platform_label(machine: dict) -> str:
+    """The GPU's name, from the adapter, CUDA, the person who ran the browser
+    benchmark, or the CPU, in that order."""
+    adapter = machine.get("adapter") or {}
+    user = machine.get("user") or {}
+    for name in (adapter.get("device"), (machine.get("cuda") or {}).get("name"),
+                 user.get("gpu"), adapter.get("renderer"),
+                 " ".join(filter(None, (adapter.get("vendor"), adapter.get("architecture")))),
+                 machine.get("cpu")):
+        if name:
+            return _clean(name)
+    return "unknown machine"
+
+
+def _runtime(machine: dict) -> str:
+    browser = machine.get("browser") or {}
+    if machine.get("runtime") == "browser":
+        return f"{browser.get('name', 'browser')} {browser.get('version', '')}".strip()
+    return f"wgpu {machine['wgpu']}" if machine.get("wgpu") else "Python"
+
+
+def _cell(value) -> str:
+    return "" if value is None else str(value).replace("|", "/")
+
+
+def platform_rows(folder: Path) -> list:
+    """One row per run: the platform, and its profile's summary."""
+    rows = []
+    for name, record in _first_records(folder):
+        m = record["machine"]
+        adapter = m.get("adapter") or {}
+        profile = m.get("profile") if isinstance(m.get("profile"), dict) else None
+        info = (profile or {}).get("info") or {}
+        device = (m.get("user") or {}).get("device")
+        row = {"platform": _platform_label(m) + (f" ({device})" if device else ""),
+               "os": _os(m.get("os") or ""), "runtime": _runtime(m),
+               "backend": adapter.get("backend") or info.get("backend_type") or "",
+               "driver": adapter.get("description") or info.get("description") or "",
+               "file": name}
+        if profile is None or "error" in profile:
+            row["profile"] = None
+            row["reason"] = (profile or {}).get("error", "not recorded")
+        else:
+            row["profile"] = profile
+        rows.append(row)
+    return sorted(rows, key=lambda r: (r["platform"], r["file"]))
+
+
+def render_platforms(folder: Path) -> str:
+    """The Markdown of the platforms page."""
+    rows = platform_rows(folder)
+    features = []
+    accuracy = []
+    for r in rows:
+        p = r["profile"]
+        head = [r["platform"], r["os"], r["runtime"], r["backend"], _cell(r["driver"])]
+        if p is None:
+            features.append(head + [r["reason"]] + [""] * 6)
+            continue
+        b, s = p["behavior"], p["summary"]
+        broken = [k for k, v in p["rules"].items() if v["violations"]]
+        features.append(head + [
+            b.get("rounding_add", ""), s.get("fma", ""), s.get("subnormals", ""),
+            b.get("signed_zero", ""), b.get("reassociation", ""),
+            "all met" if not broken else "outside: " + ", ".join(broken),
+            p.get("chosen") or "none"])
+        accuracy.append([r["platform"], r["runtime"]]
+                        + [_sig(p["rules"].get(k, {}).get("worst"), 2) for k in _BOUNDED])
+    out = [PLATFORMS_INTRO, "## Platforms", "",
+           _markdown(["Platform", "OS", "Runtime", "Backend", "Driver", "Rounding", "fma",
+                      "Subnormals", "Signed zero", "Reassociation", "Rules", "Variant"],
+                     features), ""]
+    if accuracy:
+        out += ["## Accuracy of the bounded functions", "",
+                "The worst error of each function on the profile's inputs, as a "
+                "fraction of what the specification allows.", "",
+                _markdown(["Platform", "Runtime", *_BOUNDED], accuracy), ""]
+    out += [PLATFORMS_GLOSSARY.rstrip(), ""]
+    return "\n".join(out)
+
+
 def main(argv=None) -> None:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--runs", type=Path, default=RUNS,
@@ -423,8 +664,9 @@ def main(argv=None) -> None:
     table = load_runs(args.runs)
     draw(table, args.out / "figures")
     (args.out / "summary.md").write_text(render(table, FIGURES))
-    print(f"wrote {args.out / 'summary.md'} and {len(FIGURES)} figures "
-          f"from {table['file'].n_unique()} runs")
+    (args.out / "platforms.md").write_text(render_platforms(args.runs))
+    print(f"wrote {args.out / 'summary.md'}, {args.out / 'platforms.md'} and "
+          f"{len(FIGURES)} figures from {table['file'].n_unique()} runs")
 
 
 if __name__ == "__main__":

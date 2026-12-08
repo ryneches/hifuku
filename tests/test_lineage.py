@@ -15,7 +15,7 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from conftest import make_archive, make_record, make_run
+from tests.conftest import make_archive, make_record, make_run
 
 from hifuku.digest import AB_INITIO
 from hifuku.survey_io import Survey

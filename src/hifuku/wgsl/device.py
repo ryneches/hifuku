@@ -11,6 +11,7 @@ functions, so that ``import hifuku.wgsl.device`` works without it.
 """
 from __future__ import annotations
 
+import math
 import time
 from collections import OrderedDict
 from collections.abc import Sequence
@@ -329,9 +330,118 @@ def fused_fma() -> bool:
     The probe multiplies 1 + 2^-12 by itself.  The exact product is
     1 + 2^-11 + 2^-24, and rounding to float32 drops the 2^-24.  A fused fma
     returns that 2^-24 as the residual; an unfused one returns zero.
+
+    WGSL lets ``fma`` round twice (section 15.7.4.1), and a compiler may fuse
+    it in one kernel and not in another: Mesa 26.0's Vulkan driver for Intel
+    Xe fuses it in a kernel that only runs TwoProduct, and not in this probe
+    or in the likelihood kernels.  A True result is therefore evidence, not
+    proof, and a False result is enough to refuse the ``"fma"`` TwoProduct.
     """
     arithmetic = Arithmetic("int", "split")
     factor = np.float32(1.0 + 2.0 ** -12)
     raw = run_kernel(wgsl_source(arithmetic) + _FMA_PROBE,
                      [np.array([factor, factor], dtype=np.float32)], 4, 1, arithmetic)
     return float(np.frombuffer(raw, dtype=np.float32)[0]) != 0.0
+
+
+_ERROR_FREE_PROBE = """
+@group(0) @binding(0) var<storage, read> first: array<f32>;
+@group(0) @binding(1) var<storage, read> second: array<f32>;
+@group(0) @binding(2) var<storage, read_write> result: array<vec4<f32>>;
+@compute @workgroup_size(64)
+fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
+    ff_prelude();
+    let i = gid.x;
+    if (i < arrayLength(&first)) {
+        result[i] = vec4<f32>(ff_two_sum(first[i], second[i]),
+                              ff_two_prod(first[i], second[i]));
+    }
+}
+"""
+
+
+def _error_free_pairs() -> tuple[np.ndarray, np.ndarray]:
+    """Fixed operand pairs inside the domains of TwoSum and TwoProduct.
+
+    The magnitudes span 2^-30 to 2^31, so every sum and every product lies
+    in the domain (FF_TWO_SUM_MIN, FF_TWO_PROD_MIN).  A quarter of the pairs
+    nearly cancel, where FastTwoSum loses its error term to a compiler that
+    regroups it, and the first pair is the probe of :func:`fused_fma`, whose
+    product has a nonzero error.
+    """
+    rng = np.random.default_rng(0)
+    n = 4096
+    a = ((rng.random(n) + 0.5) * np.exp2(rng.integers(-30, 31, n))).astype(np.float32)
+    b = ((rng.random(n) + 0.5) * np.exp2(rng.integers(-30, 31, n))
+         * rng.choice([-1.0, 1.0], n)).astype(np.float32)
+    quarter = n // 4
+    b[:quarter] = (-a[:quarter].astype(np.float64)
+                   * (1 + rng.normal(0, 1e-6, quarter))).astype(np.float32)
+    a[0] = b[0] = np.float32(1.0 + 2.0 ** -12)
+    return a, b
+
+
+def error_free_reason(arithmetic: Arithmetic, library: str | None = None) -> str | None:
+    """Run TwoSum and TwoProduct of ``arithmetic`` on this device, and say if either is inexact.
+
+    Each result must hold the exact sum or product: high + low equals it with
+    no error, which ``math.fsum`` checks exactly.  ``library`` replaces the
+    WGSL source of ``arithmetic``, so that a test can give a broken one.
+
+    Returns None when both transformations are exact on every pair, and the
+    reason when they are not.
+    """
+    a, b = _error_free_pairs()
+    code = (library or wgsl_source(arithmetic)) + _ERROR_FREE_PROBE
+    raw = run_kernel(code, [a, b], 16 * len(a), -(-len(a) // 64), arithmetic,
+                     name="error-free probe")
+    got = np.frombuffer(raw, dtype=np.float32).reshape(len(a), 4).astype(np.float64)
+    a64, b64 = a.astype(np.float64), b.astype(np.float64)
+    reasons = []
+    for name, exact, high, low in (("TwoSum", None, got[:, 0], got[:, 1]),
+                                   ("TwoProduct", a64 * b64, got[:, 2], got[:, 3])):
+        terms = ((lambda i: [a64[i], b64[i]]) if exact is None
+                 else (lambda i, exact=exact: [exact[i]]))
+        inexact = sum(math.fsum([*terms(i), -high[i], -low[i]]) != 0.0
+                      for i in range(len(a)))
+        if inexact:
+            reasons.append(f"{name} is inexact on {inexact} of {len(a)} pairs")
+    return "; ".join(reasons) or None
+
+
+def error_free_expected() -> dict:
+    """The pairs of :func:`error_free_reason` with the exact result of each
+    transformation, for a host that cannot check exactness itself (the
+    browser compares the device's words with these).
+
+    Each pair whose sum or product is a tie between two f32 values is left
+    out, so that the rounded high part is the same under rounding to
+    nearest with either tie rule.  The low parts are the exact errors, which
+    f32 holds.  Returns float32 arrays ``a``, ``b``, ``sum_hi``, ``sum_lo``,
+    ``product_hi`` and ``product_lo``.
+    """
+    a, b = _error_free_pairs()
+    keep, out = [], {k: [] for k in ("sum_hi", "sum_lo", "product_hi", "product_lo")}
+    for x, y in zip(a.astype(np.float64), b.astype(np.float64)):
+        total = math.fsum([x, y])            # the exact sum, correctly rounded
+        product = x * y                      # exact: two 24-bit significands
+        parts = []
+        for value, name in ((total, "sum"), (product, "product")):
+            high = np.float32(value)
+            if float(high) != value:
+                other = np.nextafter(high, np.float32(np.inf if value > high else -np.inf))
+                if abs(value - float(high)) == abs(value - float(other)):
+                    break                    # a tie, or a double rounding near one
+            parts.append((name, float(high)))
+        else:
+            keep.append(True)
+            (_, s), (_, p) = parts
+            out["sum_hi"].append(s)
+            out["sum_lo"].append(math.fsum([x, y, -s]))
+            out["product_hi"].append(p)
+            out["product_lo"].append(product - p)
+            continue
+        keep.append(False)
+    keep = np.array(keep)
+    return {"a": a[keep], "b": b[keep],
+            **{k: np.array(v, dtype=np.float32) for k, v in out.items()}}
