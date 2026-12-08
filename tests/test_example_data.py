@@ -47,7 +47,7 @@ SURVEYS = Path(__file__).parents[1] / "surveys"
 #: checked.  The ordination survey holds a chart file per chart and the
 #: ordination file; one chart file and the ordination file are checked.
 NCLDV_FILES = tuple(
-    SURVEYS / "move-mix" / "explore-20261124T041851Z" / name
+    SURVEYS / "move-mix" / "explore-20261207T050920Z" / name
     for name in ("capsid-polinto__m1-s0.h5", "vltf3__m1-s0.h5",
                  "primase__m1-s0.h5", "rnapol2__m1-s0.h5")
 ) + tuple(
@@ -141,7 +141,7 @@ def _holdings(path: Path) -> dict:
 
 def test_every_example_survey_has_a_manifest():
     assert {"datasets/reference-surveys/explore-20261206T173445Z",
-            "surveys/move-mix/explore-20261124T041851Z",
+            "surveys/move-mix/explore-20261207T050920Z",
             "surveys/ncldv-ordination"} <= set(_manifests())
 
 

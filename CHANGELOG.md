@@ -60,8 +60,16 @@ describe only what is current.
   surveys took 10.8 hours on an NVIDIA GB10, as the earlier ones did: these
   are CUDA surveys of 49 taxa and 20 states, and the time per variation is
   about 1% shorter. The ordination figures and the numbers that the theory overview quotes from
-  them come from the new surveys. The *Nucleocytoviricota* move-mix survey is
-  not recorded again.
+  them come from the new surveys.
+- The *Nucleocytoviricota* move-mix survey is recorded again with the current
+  engines, in `surveys/move-mix/explore-20261207T050920Z`: 100 surveys of four
+  genes, five move mixes and five seeds, 30.2 hours of survey time on an
+  NVIDIA GB10, as before. 40 of the surveys stop at the halt within their 24
+  segments. 40 surveys stop at a different segment than they did before,
+  because their trajectories differ from the step at which the CUDA engine's
+  arithmetic changed. The figures that read it are drawn again, and the
+  numbers that the page on stopping a survey quotes from it come from the new
+  survey. Its conclusions do not change.
 
 ## [0.28.0] - 2026-12-05
 
