@@ -74,10 +74,8 @@ can therefore refuse the `fma` TwoProduct but cannot prove it exact.
 `sqrt` inherits from `1.0 / inverseSqrt(x)`: within 2 ULP and then 2.5 ULP
 of the quotient, so at most \( 4.5 \cdot 2^{-23} (1 + 2^{-21}) \) relative.
 
-The entries above were checked against the Editor's Draft of 4 December
-2026 (gpuweb commit 3a0b16f), which agrees with the cited version on each.
-`tests/test_wgsl_conformance.py` checks each entry on the device that runs
-the tests.
+The Editor's Draft of 4 December 2026 gives the same entries as the cited
+version.
 
 The `log` bound applies to the argument range [0.5, 2.0], which holds the
 normalized high part of every float-float product in the WGSL likelihood
@@ -139,7 +137,3 @@ indeterminate value.
 - The walker fitness: the absolute error \( 2^{-21} \) of `log` on [0.5, 2.0].
 - The walk's draws (`draws.wgsl`): `cos` on [-π, π], `log` and `sqrt`.
 - The float-float reciprocal square root (`ff_rsqrt.wgsl`): `inverseSqrt`.
-- The tests of the WGSL engine: `tests/test_wgsl_conformance.py` checks the
-  accuracy entries above on the device at hand; what the specification
-  leaves to the device (rounding mode, `fma` fusion, flushing) is reported
-  in the pytest header.
