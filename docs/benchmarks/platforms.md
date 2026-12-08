@@ -15,11 +15,22 @@ browser and its GPU. A run made before the profile was recorded shows
 | Platform | OS | Runtime | Backend | Driver | Rounding | fma | Subnormals | Signed zero | Reassociation | Rules | Variant |
 |---|---|---|---|---|---|---|---|---|---|---|---|
 | Intel Iris Xe Graphics (TGL GT2) | Linux 7.3.5 (x86_64) | wgpu 0.33.0 | Vulkan | Mesa 26.0.3-1ubuntu1 | not recorded |  |  |  |  |  |  |
+| Intel Iris Xe Graphics (TGL GT2) | Linux 7.3.5 (x86_64) | wgpu 0.33.0 | Vulkan | Mesa 26.0.3-1ubuntu1 | nearest-even | mixed | mixed | kept | reassociated | all met | fast-split |
+| Intel Iris Xe Graphics (TGL GT2) (Framework 13 11th Gen Intel(R) Core(TM) i7-1165G7 @ 2.80GHz) | Linux | Firefox 161.0 | Vulkan (inferred) |  | nearest-even | mixed | mixed | kept | reassociated | all met | fast-split |
 | NVIDIA GB10 | Linux 7.0.0 (aarch64) | wgpu 0.33.0 | Vulkan | 580.178.04 | not recorded |  |  |  |  |  |  |
 | NVIDIA GeForce RTX 4080 | Linux 7.3.6 (x86_64) | wgpu 0.33.0 | Vulkan | 620.73.04 | not recorded |  |  |  |  |  |  |
 | NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition | Linux 7.0.12 (x86_64) | wgpu 0.33.0 | Vulkan | 580.167.08 | not recorded |  |  |  |  |  |  |
 
-## What the columns mean
+## Accuracy of bounded functions
+
+The worst error of each function on the profile's inputs, as a fraction of what the specification allows.
+
+| Platform | Runtime | divide | exp | log | cos | inverse_sqrt | sqrt |
+|---|---|---|---|---|---|---|---|
+| Intel Iris Xe Graphics (TGL GT2) | wgpu 0.33.0 | 0.6 | 0.52 | 0.4 | 0.062 | 0.42 | 0.15 |
+| Intel Iris Xe Graphics (TGL GT2) (Framework 13 11th Gen Intel(R) Core(TM) i7-1165G7 @ 2.80GHz) | Firefox 161.0 | 0.6 | 0.52 | 0.4 | 0.062 | 0.42 | 0.15 |
+
+## Columns
 
 - **Rounding**: the rounding mode of f32 addition. WGSL does not specify one
   (section 15.7.2), and every float-float variant needs `nearest-even` or
@@ -43,7 +54,7 @@ browser and its GPU. A run made before the profile was recorded shows
   specification allows. A value above 1 is outside the specification.
 - **Variant**: the float-float variant that production chooses.
 
-## What may differ on platforms not tested yet
+## Possible differences on untested platforms
 
 The profile records each of these rather than assuming it, because the
 specification allows each to differ, and the devices tested so far are few.

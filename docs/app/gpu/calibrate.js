@@ -72,6 +72,20 @@ export function rate(m, metric, unit, amount) {
 }
 
 /**
+ * The least time of a calibration submission on a device whose empty
+ * submission takes floor seconds: bench.json's target, or ten times the
+ * floor when that is longer, so that the cost of a submission is at most a
+ * tenth of each measurement.  A browser can take far longer than a native
+ * runtime to report that a submission's work is done (Firefox about 0.1 s),
+ * and a target below that would time the wait, not the GPU.
+ * @param {number} target
+ * @param {number} floor
+ */
+export function calibrationTarget(target, floor) {
+  return Math.max(target, 10 * floor);
+}
+
+/**
  * A storage buffer of words, each set to fill.
  * @param {GPUDevice} device
  * @param {number} words

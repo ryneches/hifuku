@@ -21,8 +21,8 @@ with any site generator.
 from __future__ import annotations
 
 import argparse
+import functools
 import importlib.util
-import json
 import re
 import sys
 import textwrap
@@ -42,6 +42,7 @@ _ENGINE = {"cpu": "CPU", "cuda": "CUDA", "wgsl": "WGSL"}
 _SIZES = ("smoke", "small", "medium", "large")
 
 
+@functools.cache
 def _bench():
     """The loader of ``scripts/bench.py``, which this script shares."""
     spec = importlib.util.spec_from_file_location(
@@ -57,7 +58,7 @@ def load_runs(folder: Path) -> pl.DataFrame:
     machine label."""
     load = _bench().load
     parts = [load([path]).with_columns(pl.lit(path.name).alias("file"))
-             for path in sorted(Path(folder).glob("*.jsonl"))]
+             for path in _bench().run_files(folder)]
     table = pl.concat(parts, how="diagonal_relaxed")
     return table.with_columns(
         pl.struct(pl.all()).map_elements(_machine_label, return_dtype=pl.String)
@@ -295,7 +296,7 @@ def render(table: pl.DataFrame, figures: list) -> str:
     if app.height:
         out += [
             "",
-            "## The app's survey",
+            "## App survey",
             "",
             "The survey that [the app](../app.md) runs, gene B of the synthetic "
             "example at the WebGPU default limits, timed natively by `bench.py`'s "
@@ -503,7 +504,7 @@ browser and its GPU. A run made before the profile was recorded shows
 """
 
 PLATFORMS_GLOSSARY = """\
-## What the columns mean
+## Columns
 
 - **Rounding**: the rounding mode of f32 addition. WGSL does not specify one
   (section 15.7.2), and every float-float variant needs `nearest-even` or
@@ -527,7 +528,7 @@ PLATFORMS_GLOSSARY = """\
   specification allows. A value above 1 is outside the specification.
 - **Variant**: the float-float variant that production chooses.
 
-## What may differ on platforms not tested yet
+## Possible differences on untested platforms
 
 The profile records each of these rather than assuming it, because the
 specification allows each to differ, and the devices tested so far are few.
@@ -564,11 +565,11 @@ specification allows each to differ, and the devices tested so far are few.
 def _first_records(folder: Path) -> list:
     """The file name and the first record of every run in ``folder``."""
     out = []
-    for path in sorted(Path(folder).glob("*.jsonl")):
-        with path.open(encoding="utf-8") as stream:
-            line = stream.readline()
-        if line.strip():
-            out.append((path.name, json.loads(line)))
+    bench = _bench()
+    for path in bench.run_files(folder):
+        records = bench.read_records(path)
+        if records:
+            out.append((path.name, records[0]))
     return out
 
 
@@ -645,7 +646,7 @@ def render_platforms(folder: Path) -> str:
                       "Subnormals", "Signed zero", "Reassociation", "Rules", "Variant"],
                      features), ""]
     if accuracy:
-        out += ["## Accuracy of the bounded functions", "",
+        out += ["## Accuracy of bounded functions", "",
                 "The worst error of each function on the profile's inputs, as a "
                 "fraction of what the specification allows.", "",
                 _markdown(["Platform", "Runtime", *_BOUNDED], accuracy), ""]

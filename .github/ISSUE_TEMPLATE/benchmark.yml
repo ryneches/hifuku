@@ -1,0 +1,52 @@
+name: Benchmark run
+description: Contribute a run of the browser benchmark or of scripts/bench.py.
+title: "Benchmark: "
+labels: ["benchmark"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for running the benchmark. A maintainer adds each run to
+        `docs/benchmarks/runs/`, where it appears on the summary and the
+        tested platforms pages. A browser run names no host.
+  - type: input
+    id: device
+    attributes:
+      label: Device
+      description: The phone, tablet or computer, and its GPU if you know it.
+      placeholder: Pixel 8 (Mali-G715), ThinkPad T14 (Iris Xe)
+    validations:
+      required: true
+  - type: dropdown
+    id: runtime
+    attributes:
+      label: Benchmark
+      options:
+        - Browser benchmark page
+        - scripts/bench.py
+      default: 0
+  - type: input
+    id: browser
+    attributes:
+      label: Browser and OS
+      description: For a browser run.
+      placeholder: Chrome 143 on Android 16
+  - type: textarea
+    id: records
+    attributes:
+      label: Records
+      description: >-
+        Paste what the benchmark page's "Submit on GitHub" button copied.
+      render: json
+  - type: textarea
+    id: files
+    attributes:
+      label: Files
+      description: >-
+        For a run of scripts/bench.py, drag its .json file here. bench.py
+        writes one when a run ends.
+  - type: textarea
+    id: notes
+    attributes:
+      label: Notes
+      description: Anything else worth knowing, such as a power mode or a browser flag.

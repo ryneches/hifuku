@@ -364,8 +364,7 @@ def choose_arithmetic(candidates=ARITHMETICS, check=None, rounding=None,
             if fuses is None:
                 fuses = bool((fused or fused_fma)())
             if not fuses:
-                reasons.append(f"{arithmetic}: the device does not fuse fma, which its "
-                               f"TwoProduct requires")
+                reasons.append(f"{arithmetic}: fma not fused (TwoProduct requires it)")
                 continue
         try:
             reason = (check or self_test)(arithmetic)
@@ -395,7 +394,9 @@ def variant_support() -> dict:
                 support[str(arithmetic)] = "supported"
             except RuntimeError as exc:
                 # The message names each candidate; keep only this one's reason.
-                support[str(arithmetic)] = str(exc).split(f"{arithmetic}: ", 1)[-1]
+                message = str(exc)
+                support[str(arithmetic)] = ("float32 addition not rounded to nearest" if "does not round" in message
+                                            else message.split(f"{arithmetic}: ", 1)[-1])
         _CHOSEN["support"] = support
     return dict(_CHOSEN["support"])
 

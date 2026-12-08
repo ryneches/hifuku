@@ -11,8 +11,10 @@ many machines read into one table for plotting and analysis.
 python scripts/bench.py run                              # every workload, size small
 python scripts/bench.py run --size medium --level kernel engine
 python scripts/bench.py run --workload walk_pass survey --engine wgsl cuda
-python scripts/bench.py load runs/*.jsonl --to table.parquet
+python scripts/bench.py load runs/*.json --to table.parquet
 python scripts/bench.py profile                          # the WebGPU device's profile
+python scripts/bench.py pack run.jsonl                   # an older run as one JSON document
+python scripts/bench.py import 123                       # the run of benchmark issue 123
 ```
 
 `--size` is one of `smoke`, `small`, `medium` and `large`. `--repeats` sets
@@ -22,7 +24,12 @@ time per checkpoint changes by about 1% between checkpoints and between seeds,
 so the shorter survey gives the same rate. Its survey results (niches, best
 log-likelihood) come from that shorter survey, and do not compare with the
 results of the GPU engines. The default output file is
-`bench-<host>-<UTC time>.jsonl` in the current folder. An engine that is not
+`bench-<host>-<UTC time>.json` in the current folder. While the run goes on,
+its records go to a JSON Lines file of the same name ending `.jsonl`, one
+record per line as each is measured, so a run that stops early keeps what it
+measured. When the run ends, `bench.py` packs them into the `.json` file, one
+JSON document with the machine written once, and removes the `.jsonl` file.
+`--out` with a name ending `.jsonl` keeps the JSON Lines file instead. An engine that is not
 present gives a `skipped` record. A workload that fails gives an `error`
 record, and the run continues with the next workload.
 
@@ -75,7 +82,7 @@ performance in practice, without any normalization.
 | kernel | `pool_placement`, `move_tally` | WGSL, CUDA | the elite pool |
 | engine | `likelihood` | CPU, CUDA, WGSL | one log-likelihood, the whole call |
 | engine | `walk_pass` | WGSL, CUDA | one survey pass through the engine's backend; on WGSL also the longest single dispatch and its stage, against the two-second limit of a browser or of Windows |
-| survey | `app_survey` | WGSL | the survey the [browser app](../app.md) runs (gene B of the synthetic example, seed 0, at the WebGPU default limits), timed as the [browser benchmark](browser.md) times it, so native and browser runs compare |
+| survey | `app_survey` | WGSL | survey run by the [browser app](../app.md) (gene B of the synthetic example, seed 0, at the WebGPU default limits), timed as the [browser benchmark](browser.md) times it, so native and browser runs compare |
 | survey | `survey` | CPU, CUDA, WGSL | whole surveys on random data of the preset's size and on the three synthetic genes with their neighbor-joining anchors: time per variation and per checkpoint, and what they found |
 
 The WGSL workloads of `transition_matrices` and the survey primitives also
@@ -121,7 +128,7 @@ arithmetic. The script chooses the arithmetic before it times anything, so no
 WGSL time holds a probe kernel. Pipeline compilation is not in a WGSL time
 either.
 
-## The device profile
+## Device profile
 
 Each run records the profile of its WebGPU device in `machine.profile`
 (`hifuku.wgsl.profile`). The WGSL specification leaves some floating-point
@@ -160,6 +167,11 @@ the new column is null in the older rows.
 
 ## Recorded runs
 
+To contribute a run from another machine, attach its `.json` file to a
+[benchmark issue](https://github.com/ryneches/hifuku/issues/new?template=benchmark.yml) on GitHub. A maintainer adds it with
+`python scripts/bench.py import <issue number>`, which writes the run into
+`docs/benchmarks/runs/`.
+
 The runs collected for the comparison are in `docs/benchmarks/runs/`, each under
 the name `bench.py` gave it, which holds the host and the UTC time of the run.
 The [summary](summary.md) lists them, with tables and figures that compare the
@@ -175,7 +187,7 @@ recorded runs.
 To read all of the runs into one table:
 
 ```
-python scripts/bench.py load docs/benchmarks/runs/*.jsonl --to runs.parquet
+python scripts/bench.py load docs/benchmarks/runs/*.json* --to runs.parquet
 ```
 
 Every record holds its machine and the commit it ran, so a run stays readable

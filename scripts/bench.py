@@ -21,6 +21,18 @@ Usage
     python scripts/bench.py run --workload walk_pass --engine wgsl cuda
     python scripts/bench.py load runs/*.jsonl --to table.parquet
     python scripts/bench.py profile                   # the WebGPU device's profile
+    python scripts/bench.py pack run.jsonl            # one JSON document, to share
+    python scripts/bench.py import 123                # the run in GitHub issue 123
+
+Files
+-----
+A run writes its records to a JSON Lines file as it goes, one record per
+line, flushed as each is measured, so that a run that stops early keeps what
+it measured.  When the run ends, ``run`` packs them into one JSON document
+(:func:`pack`): the schema, the run and the machine once, then the
+measurements.  That is the file to share and to record.  ``--out`` with a
+``.jsonl`` name keeps the JSON Lines file instead.  ``load`` reads both.  The
+browser benchmark writes the same JSON document.
 
 The record
 ----------
@@ -1422,6 +1434,52 @@ def run(levels, names, engines, size: str, repeats: int, out: pathlib.Path) -> i
     return count
 
 
+#: The ``format`` of a packed run.
+PACKED = "hifuku-bench-run"
+
+
+def pack(records: list) -> dict:
+    """One run's records as one JSON document: ``schema``, ``run`` and
+    ``machine`` once, then ``measurements``, each a record without them.
+
+    Raises
+    ------
+    ValueError
+        If the records are of more than one run.
+    """
+    if not records:
+        raise ValueError("there are no records to pack")
+    first = records[0]
+    if any(r["run"] != first["run"] for r in records):
+        raise ValueError("the records are of more than one run; pack each run alone")
+    shared = ("schema", "run", "machine")
+    return {"format": PACKED, "schema": first["schema"], "run": first["run"],
+            "machine": first["machine"],
+            "measurements": [{k: v for k, v in r.items() if k not in shared} for r in records]}
+
+
+def unpack(document: dict) -> list:
+    """The records of a packed run."""
+    if document.get("format") != PACKED:
+        raise ValueError(f"not a packed run: its format is {document.get('format')!r}")
+    shared = {k: document[k] for k in ("schema", "run", "machine")}
+    return [{**shared, **m} for m in document["measurements"]]
+
+
+def read_records(path) -> list:
+    """The records of a run file: a packed run (``.json``) or JSON Lines."""
+    text = pathlib.Path(path).read_text(encoding="utf-8")
+    if pathlib.Path(path).suffix == ".json":
+        return unpack(json.loads(text))
+    return [json.loads(line) for line in text.splitlines() if line.strip()]
+
+
+def run_files(folder) -> list:
+    """The run files in ``folder``, packed and JSON Lines, by name."""
+    folder = pathlib.Path(folder)
+    return sorted([*folder.glob("*.json"), *folder.glob("*.jsonl")], key=lambda p: p.name)
+
+
 def load(paths, keep_missing: bool = False):
     """Read runs into one polars table, one row per value.
 
@@ -1443,8 +1501,7 @@ def load(paths, keep_missing: bool = False):
 
     rows = []
     for path in paths:
-        for line in pathlib.Path(path).read_text(encoding="utf-8").splitlines():
-            record = json.loads(line)
+        for record in read_records(path):
             if record["status"] != "ok" and not keep_missing:
                 continue
             base = {k: record[k] for k in ("schema", "run", "time", "level", "workload",
@@ -1467,6 +1524,92 @@ def load(paths, keep_missing: bool = False):
     return pl.DataFrame(rows, infer_schema_length=None)
 
 
+# -- contributed runs ---------------------------------------------------------
+
+#: The repository whose benchmark issues ``import`` reads.
+REPOSITORY = "ryneches/hifuku"
+#: Where recorded runs live.
+RUNS = _CHECKOUT / "docs" / "benchmarks" / "runs"
+
+
+def submission_from_text(text: str) -> tuple:
+    """``(document, urls)`` from the body of a benchmark issue.
+
+    ``document`` is the packed run pasted into the body, in a code block or
+    bare, or None; ``urls`` are links to attached ``.json`` or ``.jsonl``
+    files.  The issue form's layout is not relied on: every code block is
+    tried, then the text from its first brace to its last.
+    """
+    import re
+    candidates = re.findall(r"```[a-zA-Z]*\n(.*?)```", text, flags=re.S)
+    if "{" in text:
+        candidates.append(text[text.index("{"):text.rindex("}") + 1])
+    for candidate in candidates:
+        try:
+            document = json.loads(candidate)
+        except ValueError:
+            continue
+        if isinstance(document, dict) and document.get("format") == PACKED:
+            return document, []
+    urls = re.findall(r"https://github\.com/[^\s)\]]+?\.jsonl?\b", text)
+    return None, list(dict.fromkeys(urls))
+
+
+def _issue_body(number: int, repository: str) -> str:
+    """The body of an issue, through the GitHub CLI."""
+    result = subprocess.run(["gh", "issue", "view", str(number), "--repo", repository,
+                             "--json", "body", "--jq", ".body"],
+                            capture_output=True, text=True, check=True)
+    return result.stdout
+
+
+def _download(url: str) -> str:
+    import urllib.request
+    with urllib.request.urlopen(url, timeout=60) as response:
+        return response.read().decode("utf-8")
+
+
+def run_file_name(records: list) -> str:
+    """``bench-<host or runtime>-<UTC time of the first record>.json``."""
+    first = records[0]
+    machine = first["machine"]
+    who = machine.get("host") or machine.get("runtime") or "run"
+    when = datetime.datetime.fromisoformat(first["time"].replace("Z", "+00:00"))
+    return f"bench-{who}-{when.astimezone(datetime.timezone.utc):%Y%m%dT%H%M%SZ}.json"
+
+
+def import_issue(number: int, repository: str = REPOSITORY, folder=RUNS,
+                 body: Callable = _issue_body, download: Callable = _download) -> pathlib.Path:
+    """Write the run of a benchmark issue into ``folder``, packed.
+
+    The run is pasted into the issue, or attached as a ``.json`` or
+    ``.jsonl`` file.  Returns the path written.
+
+    Raises
+    ------
+    ValueError
+        If the issue holds no run, or holds a file that is not one.
+    FileExistsError
+        If ``folder`` already holds a run of that name.
+    """
+    document, urls = submission_from_text(body(number, repository))
+    if document is not None:
+        records = unpack(document)
+    elif urls:
+        text = download(urls[0])
+        try:
+            records = unpack(json.loads(text))
+        except ValueError:
+            records = [json.loads(line) for line in text.splitlines() if line.strip()]
+    else:
+        raise ValueError(f"issue {number} holds no benchmark run: paste one, or attach its file")
+    path = pathlib.Path(folder) / run_file_name(records)
+    if path.exists():
+        raise FileExistsError(f"{path} exists")
+    path.write_text(json.dumps(pack(records), indent=1) + "\n", encoding="utf-8")
+    return path
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = parser.add_subparsers(dest="command", required=True)
@@ -1478,15 +1621,35 @@ def main(argv=None):
     pr.add_argument("--repeats", type=int, default=5)
     pr.add_argument("--out", type=pathlib.Path)
     pl_ = sub.add_parser("load", help="read runs into one table")
-    pl_.add_argument("paths", nargs="+", type=pathlib.Path)
+    pl_.add_argument("paths", nargs="+", type=pathlib.Path,
+                     help="run files, packed (.json) or JSON Lines (.jsonl)")
     pl_.add_argument("--to", type=pathlib.Path,
                      help="write the table as Parquet, CSV or JSON Lines")
     pl_.add_argument("--keep-missing", action="store_true",
                      help="keep skipped and failed measurements, with a null value")
+    pk = sub.add_parser("pack", help="pack a JSON Lines run into one JSON document")
+    pk.add_argument("path", type=pathlib.Path)
+    pk.add_argument("--out", type=pathlib.Path,
+                    help="the packed file (default: the same name, ending .json)")
+    pi = sub.add_parser("import", help="write the run of a benchmark issue into the runs")
+    pi.add_argument("issue", type=int)
+    pi.add_argument("--repo", default=REPOSITORY)
+    pi.add_argument("--runs", type=pathlib.Path, default=RUNS)
     pp = sub.add_parser("profile", help="print the WebGPU device's profile")
     pp.add_argument("--json", action="store_true", help="print the whole profile as JSON")
     args = parser.parse_args(argv)
 
+    if args.command == "pack":
+        out = args.out or args.path.with_suffix(".json")
+        out.write_text(json.dumps(pack(read_records(args.path)), indent=1) + "\n",
+                       encoding="utf-8")
+        print(f"wrote {out}", file=sys.stderr)
+        return
+    if args.command == "import":
+        path = import_issue(args.issue, args.repo, args.runs)
+        print(f"wrote {path}; run python scripts/bench_report.py to add it to the pages",
+              file=sys.stderr)
+        return
     if args.command == "profile":
         profile = _profile()
         if profile is None:
@@ -1508,8 +1671,20 @@ def main(argv=None):
             parser.exit(1, f"bench.py: {outside}\n")
         out = args.out or pathlib.Path(
             f"bench-{socket.gethostname()}-"
-            f"{datetime.datetime.now(datetime.timezone.utc):%Y%m%dT%H%M%SZ}.jsonl")
-        n = run(args.level, args.workload, args.engine, args.size, args.repeats, out)
+            f"{datetime.datetime.now(datetime.timezone.utc):%Y%m%dT%H%M%SZ}.json")
+        if out.suffix == ".jsonl":
+            n = run(args.level, args.workload, args.engine, args.size, args.repeats, out)
+            print(f"wrote {n} records to {out}", file=sys.stderr)
+            return
+        if out.exists():
+            parser.exit(1, f"bench.py: {out} exists\n")
+        # The records go to a JSON Lines file as they are measured, and are
+        # packed when the run ends; a run that stops early leaves that file.
+        working = out.with_suffix(".jsonl")
+        n = run(args.level, args.workload, args.engine, args.size, args.repeats, working)
+        out.write_text(json.dumps(pack(read_records(working)), indent=1) + "\n",
+                       encoding="utf-8")
+        working.unlink()
         print(f"wrote {n} records to {out}", file=sys.stderr)
         return
     table = load(args.paths, keep_missing=args.keep_missing)
