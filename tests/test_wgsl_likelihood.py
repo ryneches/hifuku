@@ -10,7 +10,7 @@ from hifuku.pruning import pattern_log_likelihoods as cpu_patterns
 from hifuku.substitution import jc69, lg
 from hifuku.wgsl.arithmetic import ARITHMETICS
 from tests.likelihood_cases import MODELS, random_case
-from tests.wgsl_support import needs_device, skip_unfused
+from tests.wgsl_support import needs_device, skip_unsupported
 
 pytestmark = needs_device
 
@@ -145,14 +145,14 @@ def _assert_product_agrees(sites, weights, arithmetic):
 @pytest.mark.parametrize("arithmetic", ARITHMETICS, ids=str)
 @pytest.mark.parametrize("n", [1, 65, 1000])
 def test_the_product_matches_the_host_sum(arithmetic, n):
-    skip_unfused(arithmetic)
+    skip_unsupported(arithmetic)
     sites, weights = _fixed_sites(n, seed=n)
     _assert_product_agrees(sites, weights, arithmetic)
 
 
 @pytest.mark.parametrize("arithmetic", ARITHMETICS, ids=str)
 def test_weight_zero_contributes_nothing(arithmetic):
-    skip_unfused(arithmetic)
+    skip_unsupported(arithmetic)
     from hifuku.wgsl.likelihood import weighted_log_product
     sites = np.array([[0.75, -3.0], [0.6, -9.0]], dtype=np.float32)
     weights = np.array([0, 0], dtype=np.uint32)
@@ -161,7 +161,7 @@ def test_weight_zero_contributes_nothing(arithmetic):
 
 @pytest.mark.parametrize("arithmetic", ARITHMETICS, ids=str)
 def test_a_weight_zero_among_weighted_sites_changes_nothing(arithmetic):
-    skip_unfused(arithmetic)
+    skip_unsupported(arithmetic)
     from hifuku.wgsl.likelihood import weighted_log_product
     sites, weights = _fixed_sites(65, seed=7)
     weights = np.maximum(weights, 1)

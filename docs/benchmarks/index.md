@@ -12,6 +12,7 @@ python scripts/bench.py run                              # every workload, size 
 python scripts/bench.py run --size medium --level kernel engine
 python scripts/bench.py run --workload walk_pass survey --engine wgsl cuda
 python scripts/bench.py load runs/*.jsonl --to table.parquet
+python scripts/bench.py profile                          # the WebGPU device's profile
 ```
 
 `--size` is one of `smoke`, `small`, `medium` and `large`. `--repeats` sets
@@ -74,6 +75,7 @@ performance in practice, without any normalization.
 | kernel | `pool_placement`, `move_tally` | WGSL, CUDA | the elite pool |
 | engine | `likelihood` | CPU, CUDA, WGSL | one log-likelihood, the whole call |
 | engine | `walk_pass` | WGSL, CUDA | one survey pass through the engine's backend; on WGSL also the longest single dispatch and its stage, against the two-second limit of a browser or of Windows |
+| survey | `app_survey` | WGSL | the survey the [browser app](../app.md) runs (gene B of the synthetic example, seed 0, at the WebGPU default limits), timed as the [browser benchmark](browser.md) times it, so native and browser runs compare |
 | survey | `survey` | CPU, CUDA, WGSL | whole surveys on random data of the preset's size and on the three synthetic genes with their neighbor-joining anchors: time per variation and per checkpoint, and what they found |
 
 The WGSL workloads of `transition_matrices` and the survey primitives also
@@ -94,7 +96,7 @@ also evaluates every step. Those comparisons are `walker_evaluation` and
 | `schema` | the version of this format, 1 |
 | `run` | one id for every record of one invocation |
 | `time` | the UTC time of the measurement |
-| `machine` | the host, OS, CPU and memory; the Python, NumPy, Numba and wgpu versions; the git `commit` and `dirty`, which is true when the tree holds changes the commit does not; `hifuku_installed`, the version in the package metadata, which can name an older commit; the WebGPU adapter and its limits; the CUDA device; each null when absent |
+| `machine` | the host, OS, CPU and memory; the Python, NumPy, Numba and wgpu versions; the git `commit` and `dirty`, which is true when the tree holds changes the commit does not; `hifuku_installed`, the version in the package metadata, which can name an older commit; the WebGPU adapter and its limits; the CUDA device; `runtime`, `python` or `browser`; `profile`, the WebGPU device's profile (below); each null when absent. A browser run also has `browser` (its name, version, user agent and client hints) and `user` (the device, GPU, power and notes its runner entered), and its `host` is always null |
 | `level`, `workload`, `engine` | as in the table above |
 | `params` | the sizes of the measurement, and `size`, the preset |
 | `metric`, `unit` | for example `seconds` and `s`, or `bandwidth` and `GB/s` |
@@ -119,11 +121,38 @@ arithmetic. The script chooses the arithmetic before it times anything, so no
 WGSL time holds a probe kernel. Pipeline compilation is not in a WGSL time
 either.
 
+## The device profile
+
+Each run records the profile of its WebGPU device in `machine.profile`
+(`hifuku.wgsl.profile`). The WGSL specification leaves some floating-point
+behavior to the device and fixes the rest, and the float-float arithmetic of
+the kernels depends on both. The profile holds:
+
+- `behavior`: what the device does where the specification leaves it a
+  choice: the rounding mode of addition and multiplication, whether `fma`
+  rounds once (written out, inside a function, and with an operand read from
+  memory), whether subnormal values are flushed (on a load, an addition, a
+  multiplication, `ldexp` and `frexp`), whether signed zero is kept, and
+  whether the compiler reassociates an unguarded FastTwoSum.
+- `rules`: for each accuracy rule the kernels rely on, the count of results
+  outside what the specification allows, and the worst error as a fraction
+  of what it allows.
+- `variants`: each float-float variant, and whether production would use it
+  on this device or why not; `chosen`, the one it uses.
+- `info`, `features` and `limits`: the adapter as wgpu or the browser
+  describes it.
+
+`python scripts/bench.py profile` prints it, and `--json` prints all of it.
+The [tested platforms](platforms.md) page lists the profile of every
+recorded run. The [browser benchmark](browser.md) runs the same probes, which
+`scripts/web_export.py` exports, and records the same profile.
+
 ## Combining runs
 
 `bench.py load` reads any number of record files into one polars table with
 one row per value. The machine and the params become columns with the
-prefixes `machine_` and `params_`. `--to` writes the table as Parquet, CSV or
+prefixes `machine_` and `params_`; of the device profile, only its summary
+and its chosen variant become columns. `--to` writes the table as Parquet, CSV or
 JSON Lines. Skipped and failed measurements are left out, or with
 `--keep-missing` kept as one row each, with a null value and their `reason`,
 so that the table shows which engines were absent. A run that adds a field later still loads beside an older one:
@@ -137,10 +166,12 @@ The [summary](summary.md) lists them, with tables and figures that compare the
 machines. To add a run:
 
 1. Copy its file into `docs/benchmarks/runs/`.
-2. Run `python scripts/bench_report.py`, which rebuilds the summary page and
-   its figures.
+2. Run `python scripts/bench_report.py`, which rebuilds the summary page, its
+   figures and the tested platforms page.
 
-The test suite fails while the summary page does not match the recorded runs.
+A run of the [browser benchmark](browser.md) is added the same way. The test
+suite fails while the summary or the platforms page does not match the
+recorded runs.
 To read all of the runs into one table:
 
 ```

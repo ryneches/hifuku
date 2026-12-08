@@ -75,14 +75,6 @@ def test_runtime_binding_follows_the_variant(arithmetic):
 
 
 @needs_device
-def test_rounds_to_nearest_on_this_device():
-    from hifuku.wgsl.device import rounds_to_nearest
-    # Every device the library was tested on rounds to nearest; the library's
-    # exactness and its error bounds assume it.
-    assert rounds_to_nearest() is True
-
-
-@needs_device
 def test_fused_fma_reports_this_device():
     from hifuku.wgsl.device import fused_fma
     assert fused_fma() in (True, False)

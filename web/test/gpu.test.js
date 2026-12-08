@@ -1,6 +1,7 @@
 import { describe, expect, test } from "vitest";
 import { readFileSync } from "node:fs";
-import { openDevice, chooseArithmetic } from "../../docs/app/gpu/device.js";
+import { createHash } from "node:crypto";
+import { openDevice, chooseArithmetic, variantSupport } from "../../docs/app/gpu/device.js";
 import { Kernels } from "../../docs/app/gpu/kernels.js";
 import { Resident, replaySetup } from "../../docs/app/gpu/resident.js";
 
@@ -37,7 +38,46 @@ describe("device", () => {
     expect(["fast-fma", "fast-split", "int-split"]).toContain(chosen.name);
     device.destroy();
   });
+
+  test("the variant exact by the specification is supported", async () => {
+    const { device } = await openDevice({ allowSoftware: true });
+    const support = await variantSupport(device, data("probe.json"));
+    expect(support["int-split"]).toBe("supported");
+    device.destroy();
+  });
+
+  test("a device that does not fuse fma is refused the fma variant", async () => {
+    const probe = data("probe.json");
+    // An fma probe whose residual is zero, as a device that rounds fma twice gives.
+    probe.fma.source = probe.fma.source.replace(/residual\[0\] = [^;]+;/, "residual[0] = 0.0 * p;");
+    probe.fma.sha256 = sha(probe.fma.source);
+    const { device } = await openDevice({ allowSoftware: true });
+    const support = await variantSupport(device, probe);
+    expect(support["fast-fma"]).toMatch(/does not fuse fma/);
+    expect(support["int-split"]).toBe("supported");
+    device.destroy();
+  });
+
+  test("a TwoProduct that drops its error term is refused", async () => {
+    const probe = data("probe.json");
+    const v = probe.variants.find((/** @type {any} */ x) => x.name === "int-split");
+    const start = v.error_free_source.indexOf("fn ff_two_prod(");
+    const end = v.error_free_source.indexOf("\n}\n", start) + 3;
+    v.error_free_source = v.error_free_source.slice(0, start) +
+      "fn ff_two_prod(a: f32, b: f32) -> vec2<f32> {\n    return vec2<f32>(a * b, 0.0);\n}\n" +
+      v.error_free_source.slice(end);
+    v.error_free_sha256 = sha(v.error_free_source);
+    const { device } = await openDevice({ allowSoftware: true });
+    const support = await variantSupport(device, probe);
+    expect(support["int-split"]).toMatch(/TwoProduct is inexact/);
+    device.destroy();
+  });
 });
+
+/** @param {string} text */
+function sha(text) {
+  return createHash("sha256").update(text).digest("hex");
+}
 
 describe("kernels", () => {
   test("a source whose digest does not match is refused", async () => {

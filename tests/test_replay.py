@@ -17,7 +17,7 @@ from pathlib import Path
 
 import pytest
 
-from conftest import make_run
+from tests.conftest import make_run
 
 from hifuku.digest import AB_INITIO
 from hifuku.replay import replay_record

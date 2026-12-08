@@ -7,7 +7,7 @@ import pytest
 
 from hifuku.constants import FF_EXPM1_FLOOR
 from hifuku.wgsl.arithmetic import ARITHMETICS
-from tests.wgsl_support import needs_device, skip_unfused
+from tests.wgsl_support import needs_device, skip_unsupported
 
 pytestmark = needs_device
 mpmath.mp.prec = 200
@@ -54,7 +54,7 @@ def _check(arithmetic, values):
 
 @pytest.mark.parametrize("arithmetic", ARITHMETICS, ids=str)
 def test_expm1_on_a_grid(arithmetic):
-    skip_unfused(arithmetic)
+    skip_unsupported(arithmetic)
     magnitudes = np.logspace(-30 * math.log10(2), math.log10(70), 10000)
     values = np.concatenate([-magnitudes, magnitudes[magnitudes <= 0.5]])
     _check(arithmetic, values)
@@ -73,7 +73,7 @@ def test_the_bound_detects_a_taylor_degree_two_below(monkeypatch):
 
 @pytest.mark.parametrize("arithmetic", ARITHMETICS, ids=str)
 def test_expm1_at_reduction_boundaries_and_saturation(arithmetic):
-    skip_unfused(arithmetic)
+    skip_unsupported(arithmetic)
     ln2 = math.log(2)
     centers = [k * ln2 for k in range(-60, 1)] + [(k + 0.5) * ln2 for k in range(-60, 0)]
     centers += [FF_EXPM1_FLOOR]
@@ -89,7 +89,7 @@ def test_expm1_at_reduction_boundaries_and_saturation(arithmetic):
 def test_expm1_of_tiny_arguments(arithmetic):
     from hifuku.wgsl.device import run_kernel
     from hifuku.wgsl.library import expm1_source
-    skip_unfused(arithmetic)
+    skip_unsupported(arithmetic)
     values = [s * 2.0 ** -e for e in range(30, 150) for s in (1.0, -1.0)]
     _check(arithmetic, values)
     raw = run_kernel(expm1_source(arithmetic) + KERNEL, [np.zeros((1, 2), np.float32)],

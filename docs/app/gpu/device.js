@@ -29,7 +29,7 @@ export function isSoftware(adapter) {
  * Open a device with the default limits, which the exported surveys are
  * sized to.  lost resolves with a message when the device is lost.
  * @param {{allowSoftware?: boolean}} [options]
- * @returns {Promise<{device: GPUDevice, adapterInfo: GPUAdapterInfo, limits: GPUSupportedLimits, lost: Promise<string>}>}
+ * @returns {Promise<{device: GPUDevice, adapter: GPUAdapter, adapterInfo: GPUAdapterInfo, limits: GPUSupportedLimits, lost: Promise<string>}>}
  */
 export async function openDevice({ allowSoftware = false } = {}) {
   const gpu = globalThis.navigator?.gpu;
@@ -52,7 +52,7 @@ export async function openDevice({ allowSoftware = false } = {}) {
   }
   const device = await adapter.requestDevice({ requiredLimits: {} });
   const lost = device.lost.then((info) => info.message || "the GPU device was lost");
-  return { device, adapterInfo: adapter.info, limits: device.limits, lost };
+  return { device, adapter, adapterInfo: adapter.info, limits: device.limits, lost };
 }
 
 /** @type {WeakMap<GPUDevice, Map<string, Promise<GPUComputePipeline>>>} */
@@ -154,48 +154,154 @@ export async function checkDigest(text, digest, what) {
 }
 
 /**
+ * Bytes from base64.
+ * @param {string} text
+ */
+export function bytesOf(text) {
+  return Uint8Array.from(atob(text), (c) => c.charCodeAt(0));
+}
+
+/** @param {string} text */
+const floatsOf = (text) => new Float32Array(bytesOf(text).buffer);
+
+/**
+ * Whether this device fuses fma, as device.fused_fma: the residual of
+ * (1 + 2^-12)^2 is 2^-24 when fma rounds once, and zero when it rounds twice.
+ * @param {GPUDevice} device
+ * @param {any} probe  the contents of probe.json
+ */
+export async function fusedFma(device, probe) {
+  await checkDigest(probe.fma.source, probe.fma.sha256, "the fma probe");
+  const raw = await runKernel(device, probe.fma.source, [Float32Array.from(probe.fma.factors)],
+    4, 1, null);
+  return new Float32Array(raw)[0] !== 0;
+}
+
+/**
+ * Why a variant fails its checks on this device, or null, as self_test: its
+ * TwoSum and TwoProduct must give the exact results the export holds, and
+ * its product of site values must be within its bound on both inputs.
+ * @param {GPUDevice} device
+ * @param {any} probe  the contents of probe.json
+ * @param {any} v  one of probe.variants
+ * @returns {Promise<string|null>}
+ */
+export async function variantReason(device, probe, v) {
+  const group = v.needs_runtime ? probe.runtime_group : null;
+  const e = probe.error_free;
+  await checkDigest(v.error_free_source, v.error_free_sha256, `the error-free check of ${v.name}`);
+  const n = e.count;
+  const got = new Float32Array(await runKernel(device, v.error_free_source,
+    [floatsOf(e.a), floatsOf(e.b)], 16 * n, Math.ceil(n / 64), group));
+  /** @type {string[]} */
+  const inexact = [];
+  /** @type {[string, number, string, string][]} */
+  const checks = [["TwoSum", 0, "sum_hi", "sum_lo"], ["TwoProduct", 2, "product_hi", "product_lo"]];
+  for (const [name, offset, high, low] of checks) {
+    const hi = floatsOf(e[high]);
+    const lo = floatsOf(e[low]);
+    let bad = 0;
+    for (let k = 0; k < n; k++) {
+      if (got[4 * k + offset] !== hi[k] || got[4 * k + offset + 1] !== lo[k]) bad++;
+    }
+    if (bad) inexact.push(`${name} is inexact on ${bad} of ${n} pairs`);
+  }
+  if (inexact.length) return inexact.join("; ");
+  await checkDigest(v.product_source, v.sha256, `the self-test of ${v.name}`);
+  for (const input of probe.inputs) {
+    const m = input.sites.length;
+    const groups = Math.ceil(m / 64);
+    const raw = await runKernel(device, v.product_source,
+      [Float32Array.from(input.sites.flat()), Uint32Array.from(input.weights), Uint32Array.from([m])],
+      16 * groups, groups, group);
+    const f32 = new Float32Array(raw);
+    const i32 = new Int32Array(raw);
+    let total = 0;
+    for (let g = 0; g < groups; g++) total += Math.log(f32[4 * g] + f32[4 * g + 1]);
+    let exponent = 0;
+    for (let g = 0; g < groups; g++) exponent += i32[4 * g + 2];
+    total += exponent * Math.LN2;
+    const off = Math.abs(total - input.want);
+    if (!(off <= input.bound)) {
+      return `on the ${input.name} input, the product differs from the host sum by ` +
+        `${off.toExponential(3)}, past the bound of ${input.bound.toExponential(3)}`;
+    }
+  }
+  return null;
+}
+
+/**
+ * Whether the device rounds float32 addition to nearest, as rounds_to_nearest.
+ * @param {GPUDevice} device
+ * @param {any} probe  the contents of probe.json
+ */
+export async function roundsToNearest(device, probe) {
+  const r = probe.rounding;
+  await checkDigest(r.source, r.sha256, "the rounding probe");
+  const raw = await runKernel(device, r.source, [Float32Array.from(r.addends)], 16, 1, null);
+  const words = Array.from(new Uint32Array(raw));
+  return words.every((w, k) => w === r.expected_words[k]);
+}
+
+/**
+ * Each variant, mapped to "supported" or to why this device does not support
+ * it, as likelihood.variant_support.  A variant that needs a fused fma is
+ * refused on a device that does not fuse fma, without its checks, since the
+ * checks are a sample and could pass by chance.  With first, the search
+ * stops at the first supported variant.
+ * @param {GPUDevice} device
+ * @param {any} probe  the contents of probe.json
+ * @param {{first?: boolean}} [options]
+ * @returns {Promise<Record<string, string>>}
+ */
+export async function variantSupport(device, probe, { first = false } = {}) {
+  if (probe.schema !== 2) throw new Error(`probe.json has schema ${probe.schema}; this page reads 2`);
+  /** @type {Record<string, string>} */
+  const support = {};
+  if (!(await roundsToNearest(device, probe))) {
+    for (const v of probe.variants) {
+      support[v.name] = "the device does not round float32 addition to nearest";
+    }
+    return support;
+  }
+  /** @type {boolean|null} */
+  let fused = null;
+  for (const v of probe.variants) {
+    if (v.needs_fused_fma) {
+      if (fused === null) fused = await fusedFma(device, probe);
+      if (!fused) {
+        support[v.name] = "the device does not fuse fma, which its TwoProduct requires";
+        continue;
+      }
+    }
+    try {
+      support[v.name] = (await variantReason(device, probe, v)) ?? "supported";
+    } catch (error) {
+      support[v.name] = error instanceof Error ? error.message : String(error);
+    }
+    if (first && support[v.name] === "supported") break;
+  }
+  return support;
+}
+
+/**
  * The arithmetic variant of the float-float library that this device runs
- * exactly, as choose_arithmetic: the device must round to nearest, and the
- * first variant whose product kernel is within its bound is chosen.
+ * exactly, as choose_arithmetic: the first variant the device supports.
  * @param {GPUDevice} device
  * @param {any} probe  the contents of probe.json
  * @returns {Promise<{name: string, needsRuntime: boolean, runtimeGroup: number}>}
  */
 export async function chooseArithmetic(device, probe) {
-  const group = probe.runtime_group;
-  const r = probe.rounding;
-  await checkDigest(r.source, r.sha256, "the rounding probe");
-  const raw = await runKernel(device, r.source, [Float32Array.from(r.addends)], 16, 1, null);
-  const words = Array.from(new Uint32Array(raw));
-  if (words.some((w, k) => w !== r.expected_words[k])) {
+  const support = await variantSupport(device, probe, { first: true });
+  const chosen = probe.variants.find((/** @type {any} */ v) => support[v.name] === "supported");
+  if (chosen) {
+    return { name: chosen.name, needsRuntime: chosen.needs_runtime, runtimeGroup: probe.runtime_group };
+  }
+  if (Object.values(support).every((r) => r.includes("round float32 addition to nearest"))) {
     throw new GpuUnavailable("not-round-to-nearest",
       "This GPU does not round float32 addition to nearest, which the survey arithmetic needs.");
   }
-  /** @type {string[]} */
-  const reasons = [];
-  for (const v of probe.variants) {
-    await checkDigest(v.product_source, v.sha256, `the self-test of ${v.name}`);
-    try {
-      const n = v.sites.length;
-      const groups = Math.ceil(n / 64);
-      const raw = await runKernel(device, v.product_source,
-        [Float32Array.from(v.sites.flat()), Uint32Array.from(v.weights), Uint32Array.from([n])],
-        16 * groups, groups, v.needs_runtime ? group : null);
-      const f32 = new Float32Array(raw);
-      const i32 = new Int32Array(raw);
-      let total = 0;
-      for (let g = 0; g < groups; g++) total += Math.log(f32[4 * g] + f32[4 * g + 1]);
-      let exponent = 0;
-      for (let g = 0; g < groups; g++) exponent += i32[4 * g + 2];
-      total += exponent * Math.LN2;
-      if (Math.abs(total - v.want) <= v.bound) {
-        return { name: v.name, needsRuntime: v.needs_runtime, runtimeGroup: group };
-      }
-      reasons.push(`${v.name}: off by ${Math.abs(total - v.want).toExponential(3)}`);
-    } catch (error) {
-      reasons.push(`${v.name}: ${error instanceof Error ? error.message : String(error)}`);
-    }
-  }
   throw new GpuUnavailable("no-exact-arithmetic",
-    `No float-float arithmetic is exact on this GPU. ${reasons.join(" ")}`);
+    "No float-float arithmetic is exact on this GPU. " +
+    Object.entries(support).map(([name, reason]) => `${name}: ${reason}.`).join(" "));
 }

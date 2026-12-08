@@ -15,7 +15,7 @@ from tests.likelihood_cases import AA_SYMBOLS, DNA_SYMBOLS
 from tests.test_wgsl_pmat import ALL_MODELS, SEQ_TYPES, _relative_bound
 from tests.wgsl_support import needs_device
 
-pytestmark = needs_device
+pytestmark = [needs_device, pytest.mark.usefixtures("each_arithmetic")]
 
 try:
     from numba import cuda

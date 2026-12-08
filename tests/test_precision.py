@@ -38,7 +38,7 @@ def test_an_unknown_float_type_is_refused():
 
 
 def test_two_records_compare_at_the_coarser_precision(framework):
-    from conftest import make_record
+    from tests.conftest import make_record
 
     device = make_record(framework, "gA")
     device.precision = {"logL": "float32", "z": "float32", "edge_len": "float32"}
@@ -51,7 +51,7 @@ def test_two_records_compare_at_the_coarser_precision(framework):
 def test_a_record_without_a_precision_is_named_when_it_is_refused(framework):
     """The error says which record lacks it, so a reader knows which file to
     rewrite."""
-    from conftest import make_record
+    from tests.conftest import make_record
 
     recorded = make_record(framework, "gA")
     recorded.precision = {"z": "float32"}

@@ -22,6 +22,7 @@ import base64
 import hashlib
 import json
 import math
+import sys
 import warnings
 from pathlib import Path
 
@@ -70,11 +71,23 @@ def _rng_state(generator) -> dict:
             "has_uint32": int(s["has_uint32"]), "uinteger": int(s["uinteger"])}
 
 
-# -- the arithmetic self-test -------------------------------------------------
+# -- the arithmetic self-test ------------------------------------------------
+
+def _b64_array(values, dtype) -> str:
+    """``values`` as little-endian ``dtype`` bytes, in base64."""
+    data = np.ascontiguousarray(values, dtype=np.dtype(dtype).newbyteorder("<"))
+    return base64.b64encode(data.tobytes()).decode()
+
 
 def probe() -> dict:
-    """The inputs and answers of the arithmetic self-test, as
-    ``hifuku.wgsl.likelihood.choose_arithmetic`` runs it."""
+    """The inputs and answers of the checks ``choose_arithmetic`` runs, for
+    the browser's ``chooseArithmetic``.
+
+    The rounding probe; the fma probe; and for each variant, its error-free
+    check, which compares the device's TwoSum and TwoProduct with their exact
+    results (:func:`hifuku.wgsl.device.error_free_expected`), and its product
+    check on the broad and the sharp input of the self-test.
+    """
     from hifuku.constants import WGSL_RUNTIME_GROUP, WGSL_WORKGROUP_SIZE
     from hifuku.precision import weighted_product_log_error
     from hifuku.wgsl import device, likelihood
@@ -84,30 +97,85 @@ def probe() -> dict:
     addends = np.array([1.0, 0.75 * ulp, 1.0, 0.25 * ulp,
                         -1.0, -0.75 * ulp, -1.0, -0.25 * ulp], dtype=np.float32)
     expected = np.array([1.0 + ulp, 1.0, -(1.0 + ulp), -1.0], dtype=np.float32)
-    sites, weights = likelihood._self_test_input()
-    norm = likelihood.normalized_sites(sites)
-    magnitudes = np.abs(np.log(norm[:, 0].astype(np.float64))
-                        + norm[:, 1].astype(np.float64) * math.log(2.0))
-    variants = []
-    for a in ARITHMETICS:
-        variants.append({
-            "name": _variant_name(a), "two_sum": a.two_sum, "two_prod": a.two_prod,
-            "needs_runtime": bool(a.needs_runtime),
-            "product_source": likelihood.product_kernel_source(wgsl_source(a)),
-            "sha256": _sha(likelihood.product_kernel_source(wgsl_source(a))),
+    inputs = []
+    for name, (sites, weights) in zip(("broad", "sharp"), likelihood._self_test_inputs()):
+        norm = likelihood.normalized_sites(sites)
+        magnitudes = np.abs(np.log(norm[:, 0].astype(np.float64))
+                            + norm[:, 1].astype(np.float64) * math.log(2.0))
+        inputs.append({
+            "name": name,
             "sites": [[float(h), float(e)] for h, e in norm.astype(np.float32)],
             "weights": [int(w) for w in np.asarray(weights, np.uint32)],
             "want": float(likelihood.host_log_product(sites, weights)),
             "bound": float(weighted_product_log_error(weights, magnitudes,
-                                                      WGSL_WORKGROUP_SIZE)),
-        })
-    rounding =wgsl_source(Arithmetic("int", "split")) + device._ROUNDING_PROBE
-    return {"schema": 1, "runtime_group": WGSL_RUNTIME_GROUP,
+                                                      WGSL_WORKGROUP_SIZE))})
+    exact = device.error_free_expected()
+    pairs = {k: _b64_array(v, np.float32) for k, v in exact.items()}
+    variants = []
+    for a in ARITHMETICS:
+        product = likelihood.product_kernel_source(wgsl_source(a))
+        error_free = wgsl_source(a) + device._ERROR_FREE_PROBE
+        variants.append({
+            "name": _variant_name(a), "two_sum": a.two_sum, "two_prod": a.two_prod,
+            "needs_runtime": bool(a.needs_runtime),
+            "needs_fused_fma": bool(a.needs_fused_fma),
+            "error_free_source": error_free, "error_free_sha256": _sha(error_free),
+            "product_source": product, "sha256": _sha(product)})
+    rounding = wgsl_source(Arithmetic("int", "split")) + device._ROUNDING_PROBE
+    fma = wgsl_source(Arithmetic("int", "split")) + device._FMA_PROBE
+    factor = float(np.float32(1.0 + 2.0 ** -12))
+    return {"schema": 2, "runtime_group": WGSL_RUNTIME_GROUP,
             "workgroup_size": WGSL_WORKGROUP_SIZE,
             "rounding": {"source": rounding, "sha256": _sha(rounding),
                          "addends": [float(x) for x in addends],
                          "expected_words": [int(w) for w in expected.view(np.uint32)]},
+            "fma": {"source": fma, "sha256": _sha(fma), "factors": [factor, factor]},
+            "error_free": {"count": int(len(exact["a"])), **pairs},
+            "inputs": inputs,
             "variants": variants}
+
+
+def profile_probes() -> dict:
+    """The probes of :mod:`hifuku.wgsl.profile`, for the browser benchmark,
+    which runs them on its own device and checks them as ``check`` does."""
+    from hifuku.wgsl import profile
+    probes = []
+    for p in profile.behavior_probes() + profile.rule_probes():
+        x, y, z = p.inputs()
+        entry = {"name": p.name, "kind": p.kind, "rule": p.rule, "out": p.out,
+                 "source": p.source, "sha256": _sha(p.source), "count": int(len(x)),
+                 "x": _b64_array(x, np.float32), "y": _b64_array(y, np.float32),
+                 "z": _b64_array(z, np.float32)}
+        if p.kind == "rule":
+            entry.update({k: _b64_array(getattr(p, k), np.float64)
+                          for k in ("exact", "lo", "hi")})
+        else:
+            entry["outcomes"] = p.outcomes
+        probes.append(entry)
+    return {"schema": 1, "probes": probes}
+
+
+def bench_kernels() -> dict:
+    """The calibration workloads of ``scripts/bench.py`` at size ``small``,
+    for the browser benchmark: the kernels and the sizes."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("hifuku_bench_for_export",
+                                                  ROOT / "scripts" / "bench.py")
+    bench = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = bench
+    spec.loader.exec_module(bench)
+    from hifuku.constants import WGSL_WORKGROUP_SIZE
+    copy, fma, empty = bench._wgsl_kernels()
+    words, invocations = bench._CALIBRATION["small"]
+    return {"schema": bench.SCHEMA, "size": "small", "workgroup_size": WGSL_WORKGROUP_SIZE,
+            "commit": bench._git_commit(), "dirty": bench._git_dirty(),
+            "app_survey": {"example": "synthetic_2d", "gene": APP_GENE},
+            "target_seconds": bench._CALIBRATION_SECONDS["small"],
+            "max_dispatches": bench._CALIBRATION_DISPATCHES,
+            "copy": {"source": copy, "sha256": _sha(copy), "words": words},
+            "fma": {"source": fma, "sha256": _sha(fma), "invocations": invocations,
+                    "loop": bench._FMA_LOOP},
+            "submission": {"source": empty, "sha256": _sha(empty)}}
 
 
 # -- frameworks and prepared surveys -------------------------------------------
@@ -418,22 +486,36 @@ def halt_fixture() -> dict:
     return {"guard_doublings": HALT_QD_GUARD_DOUBLINGS, "cases": cases}
 
 
+#: The gene of the synthetic example whose survey the fixtures and the
+#: benchmarks run.
+APP_GENE = "geneB"
+
+
+def app_task():
+    """``(run, task, framework)``: the survey of gene B of the synthetic
+    example, as the page exports it.  The JavaScript fixtures come from it,
+    and ``scripts/bench.py``'s ``app_survey`` workload and the browser
+    benchmark both time it."""
+    from hifuku.survey_io import SurveyRun
+    framework, _spec, batch = framework_for("synthetic_2d")
+    batch.work = [w for w in batch.work if w.chart == 0]
+    batch.params = {**batch.params, "seed": SEED}
+    run = SurveyRun.prepare(batch, framework, device="wgsl")
+    task = next(t for t in run.tasks if t.gene == APP_GENE)
+    return run, task, framework
+
+
 def gpu_fixtures() -> dict:
     """The pass, Newick and survey fixtures, from the synthetic dataset's
     task of gene B, in the arithmetic this device chooses."""
     from hifuku.constants import WEBGPU_DEFAULT_LIMITS
     from hifuku.driver import run_survey
-    from hifuku.survey_io import SurveyRun
     from hifuku.walk_state import tree_from_state
     from hifuku.wgsl import device
     from hifuku.wgsl.backend import WgslBackend
     from hifuku.wgsl.likelihood import choose_arithmetic
 
-    framework, _spec, batch = framework_for("synthetic_2d")
-    batch.work = [w for w in batch.work if w.chart == 0]
-    batch.params = {**batch.params, "seed": SEED}
-    run = SurveyRun.prepare(batch, framework, device="wgsl")
-    task = next(t for t in run.tasks if t.gene == "geneB")
+    run, task, framework = app_task()
     record, _roles, handle, _backend = prepare_task(run, task, choose_arithmetic())
     with device.limited(**WEBGPU_DEFAULT_LIMITS):
         M = record["M"]
@@ -476,6 +558,8 @@ def main(argv=None) -> None:
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         _dump(args.app / "probe.json", probe())
+        _dump(args.app / "profile.json", profile_probes())
+        _dump(args.app / "bench.json", bench_kernels())
         for dataset in DATASETS:
             export_dataset(dataset, args.app)
         constants = json.loads((args.app / "examples" / "synthetic_2d"

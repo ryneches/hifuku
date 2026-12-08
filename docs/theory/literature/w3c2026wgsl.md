@@ -51,7 +51,11 @@ for the built-in functions that Hifuku's kernels use:
 | `max(x, y)`, `min(x, y)` | Correctly rounded. "If both x and y are subnormal, the result may be either input." |
 | `frexp(x)` | "Correctly rounded, when x is zero or normal." |
 | `fma(x, y, z)` | "Inherited from x * y + z" |
+| `clamp(x, low, high)` | Correctly rounded |
 | `exp(x)` | 3 + 2 * \|x\| ULP |
+| `cos(x)` | Absolute error at most 2^-11 when x is in the interval [-π, π] |
+| `inverseSqrt(x)` | 2 ULP |
+| `sqrt(x)` | "Inherited from 1.0 / inverseSqrt(x)" |
 | `log(x)` | "Absolute error at most 2^-21 when x is in the interval [0.5, 2.0]." 3 ULP outside that interval. |
 
 A correctly rounded result of an exact value is that value. So `ldexp`,
@@ -61,7 +65,19 @@ and `frexp` is exact for a zero or normal argument. The table does not cover
 
 `fma` inherits its accuracy from `x * y + z`, so an implementation may compute
 it with two roundings. TwoProduct by `fma` is exact only where the device
-fuses it, which `hifuku.wgsl.device.fused_fma` checks.
+fuses it, which `hifuku.wgsl.device.fused_fma` checks, and
+`choose_arithmetic` refuses the `fma` TwoProduct on a device that fails the
+check. Fusion need not be a property of the device: Mesa 26.0's Vulkan
+driver for Intel Xe fuses `fma` in some kernels and not in others. A probe
+can therefore refuse the `fma` TwoProduct but cannot prove it exact.
+
+`sqrt` inherits from `1.0 / inverseSqrt(x)`: within 2 ULP and then 2.5 ULP
+of the quotient, so at most \( 4.5 \cdot 2^{-23} (1 + 2^{-21}) \) relative.
+
+The entries above were checked against the Editor's Draft of 4 December
+2026 (gpuweb commit 3a0b16f), which agrees with the cited version on each.
+`tests/test_wgsl_conformance.py` checks each entry on the device that runs
+the tests.
 
 The `log` bound applies to the argument range [0.5, 2.0], which holds the
 normalized high part of every float-float product in the WGSL likelihood
@@ -121,3 +137,9 @@ indeterminate value.
 - The float-float `expm1` (`ff_expm1.wgsl`): exact `round`, `ldexp` and
   conversion of an integer-valued `k`; flushing, in its absolute error term.
 - The walker fitness: the absolute error \( 2^{-21} \) of `log` on [0.5, 2.0].
+- The walk's draws (`draws.wgsl`): `cos` on [-π, π], `log` and `sqrt`.
+- The float-float reciprocal square root (`ff_rsqrt.wgsl`): `inverseSqrt`.
+- The tests of the WGSL engine: `tests/test_wgsl_conformance.py` checks the
+  accuracy entries above on the device at hand; what the specification
+  leaves to the device (rounding mode, `fma` fusion, flushing) is reported
+  in the pytest header.

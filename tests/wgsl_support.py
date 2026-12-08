@@ -1,4 +1,16 @@
-"""Shared skips for the tests that run WGSL on a device."""
+"""Shared skips for the tests that run WGSL on a device.
+
+The WGSL tests answer three questions, each in its own place:
+
+- Is the code correct?  The kernel tests (test_wgsl_*.py) run every
+  float-float variant that this device supports, against analytic bounds.
+- Do the kernels support this device?  test_wgsl_support.py: the variant
+  that production chooses is one the device supports, and every variant the
+  device does not support is refused, for a reason that holds.
+- Does the device meet the WGSL specification?  test_wgsl_conformance.py
+  probes the rules of section 15.7 that the kernels rely on.  What the
+  specification leaves to the device is reported in the pytest header.
+"""
 import pytest
 
 
@@ -27,8 +39,39 @@ _REASON = device_reason()
 needs_device = pytest.mark.skipif(_REASON is not None, reason=_REASON or "")
 
 
-def skip_unfused(arithmetic):
-    """Skip the calling test when ``arithmetic`` needs an fma the device does not fuse."""
-    from hifuku.wgsl.device import fused_fma
-    if arithmetic.two_prod == "fma" and not fused_fma():
-        pytest.skip("this device does not fuse fma")
+def unsupported_reason(arithmetic):
+    """Return why this device does not support ``arithmetic``, or None.
+
+    The answer is the one production gets (``variant_support``).
+    """
+    from hifuku.wgsl.likelihood import variant_support
+    state = variant_support()[str(arithmetic)]
+    return None if state == "supported" else state
+
+
+def skip_unsupported(arithmetic):
+    """Skip the calling test when this device does not support ``arithmetic``.
+
+    Whether the refusal is right is the business of test_wgsl_support.py,
+    which runs every variant that a device refuses and checks that it fails.
+    """
+    reason = unsupported_reason(arithmetic)
+    if reason is not None:
+        pytest.skip(f"this device does not support {arithmetic}: {reason}")
+
+
+def device_report():
+    """Lines for the pytest header: the device, and what WGSL leaves to it.
+
+    The specification leaves the rounding mode, the fusion of fma and the
+    flushing of subnormal values to the device (section 15.7), so none is a
+    failure; the kernels adapt to each, and the header says what this
+    device does and which float-float variants it supports.
+    """
+    if _REASON is not None:
+        return [f"wgsl: {_REASON}"]
+    try:
+        from hifuku.wgsl.profile import profile, report_lines
+        return [f"wgsl: {line}" for line in report_lines(profile())]
+    except Exception as exc:
+        return [f"wgsl: the device report failed: {type(exc).__name__}: {exc}"]

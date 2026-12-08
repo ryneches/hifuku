@@ -8,7 +8,7 @@ import pytest
 
 from hifuku.constants import FF_ADD_RELATIVE_ERROR, FF_MUL_RELATIVE_ERROR
 from hifuku.wgsl.arithmetic import ARITHMETICS, wgsl_source
-from tests.wgsl_support import needs_device, skip_unfused
+from tests.wgsl_support import needs_device, skip_unsupported
 
 pytestmark = needs_device
 THREADS, TERMS = 64, 512
@@ -45,7 +45,7 @@ def _run(arithmetic, body, terms):
 
 @pytest.mark.parametrize("arithmetic", ARITHMETICS, ids=str)
 def test_sum_chain_within_bound(arithmetic):
-    skip_unfused(arithmetic)
+    skip_unsupported(arithmetic)
     rng = np.random.default_rng(11)
     terms = ((rng.random((THREADS, TERMS)) - 0.5)
              * np.exp2(rng.integers(-8, 9, (THREADS, TERMS)))).astype(np.float32)
@@ -61,7 +61,7 @@ def test_sum_chain_within_bound(arithmetic):
 
 @pytest.mark.parametrize("arithmetic", ARITHMETICS, ids=str)
 def test_product_chain_within_bound(arithmetic):
-    skip_unfused(arithmetic)
+    skip_unsupported(arithmetic)
     rng = np.random.default_rng(13)
     terms = (0.5 + 0.5 * rng.random((THREADS, TERMS))).astype(np.float32)
     result = _run(arithmetic, PRODUCT_BODY, terms.ravel())

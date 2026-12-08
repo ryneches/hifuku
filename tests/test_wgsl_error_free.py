@@ -10,7 +10,7 @@ import pytest
 
 from hifuku.constants import FF_TWO_PROD_MIN, FF_TWO_SUM_MIN
 from hifuku.wgsl.arithmetic import ARITHMETICS, Arithmetic, wgsl_source
-from tests.wgsl_support import needs_device, skip_unfused
+from tests.wgsl_support import needs_device, skip_unsupported
 
 PAIRS = """
 @group(0) @binding(0) var<storage, read> first: array<f32>;
@@ -84,7 +84,7 @@ def test_two_sum_exact_on_edge_cases(arithmetic):
 @needs_device
 @pytest.mark.parametrize("arithmetic", ARITHMETICS, ids=str)
 def test_two_prod_exact(arithmetic):
-    skip_unfused(arithmetic)
+    skip_unsupported(arithmetic)
     rng = np.random.default_rng(5)
     n = 1 << 14
     a = ((rng.random(n) + 0.5) * np.exp2(rng.integers(-40, 41, n))).astype(np.float32)
@@ -101,7 +101,7 @@ def test_two_prod_exact(arithmetic):
 @needs_device
 @pytest.mark.parametrize("arithmetic", ARITHMETICS, ids=str)
 def test_two_prod_exact_at_the_domain_bound(arithmetic):
-    skip_unfused(arithmetic)
+    skip_unsupported(arithmetic)
     rng = np.random.default_rng(7)
     n = 1 << 13
     # Factors in [1, 2) 2^-40, so that their products lie in [2^-80, 2^-78);
@@ -163,3 +163,31 @@ def test_domains_are_stated():
         assert constant in text, name
     assert FF_TWO_SUM_MIN == 2.0 ** -103
     assert FF_TWO_PROD_MIN == 2.0 ** -79
+
+
+def test_the_exported_exact_results_are_exact():
+    # The browser compares its device's words with these, so they must hold
+    # the exact sum and product.
+    from hifuku.wgsl.device import error_free_expected
+    e = error_free_expected()
+    assert len(e["a"]) > 4000
+    for k in range(len(e["a"])):
+        a, b = float(e["a"][k]), float(e["b"][k])
+        assert math.fsum([a, b, -float(e["sum_hi"][k]), -float(e["sum_lo"][k])]) == 0.0
+        assert math.fsum([a * b, -float(e["product_hi"][k]), -float(e["product_lo"][k])]) == 0.0
+
+
+@needs_device
+@pytest.mark.parametrize("arithmetic", ARITHMETICS, ids=str)
+def test_a_supported_variant_gives_the_exported_words(arithmetic):
+    # What the browser checks, run here: a supported variant's TwoSum and
+    # TwoProduct give exactly the exported results.
+    from hifuku.wgsl.device import _ERROR_FREE_PROBE, error_free_expected, run_kernel
+    skip_unsupported(arithmetic)
+    e = error_free_expected()
+    n = len(e["a"])
+    raw = run_kernel(wgsl_source(arithmetic) + _ERROR_FREE_PROBE, [e["a"], e["b"]], 16 * n,
+                     -(-n // 64), arithmetic)
+    got = np.frombuffer(raw, dtype=np.float32).reshape(n, 4)
+    for column, name in enumerate(("sum_hi", "sum_lo", "product_hi", "product_lo")):
+        assert np.array_equal(got[:, column], e[name]), name

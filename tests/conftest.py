@@ -37,6 +37,11 @@ def pytest_addoption(parser):
              "intact, and that this commit reads and writes them")
 
 
+def pytest_report_header(config):
+    from tests.wgsl_support import device_report
+    return device_report()
+
+
 def pytest_collection_modifyitems(config, items):
     """Skip the tests of the example data unless pytest runs with --datasets.
 
@@ -264,3 +269,24 @@ def foreign_run(synthetic_spec):
     other = Framework.build(
         FrameworkSpec(**{**synthetic_spec.__dict__, "w": 0.25}))
     return make_run(other, "elsewhere", [make_record(other, "gA")])
+
+
+def _arithmetic_params():
+    from hifuku.wgsl.arithmetic import ARITHMETICS
+    return [pytest.param(a, id=str(a)) for a in ARITHMETICS]
+
+
+@pytest.fixture(params=_arithmetic_params())
+def each_arithmetic(request, monkeypatch):
+    """Run the test once for each float-float variant this device supports.
+
+    The fixture pins the process's choice, so that every call of
+    ``choose_arithmetic()`` in the test, in the test's helpers and in the
+    production code it calls, returns this variant.  A variant the device
+    does not support is skipped, with the reason.
+    """
+    from hifuku.wgsl import likelihood
+    from tests.wgsl_support import skip_unsupported
+    skip_unsupported(request.param)
+    monkeypatch.setitem(likelihood._CHOSEN, "choice", request.param)
+    return request.param

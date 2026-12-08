@@ -8,7 +8,7 @@ from hifuku.precision import form_difference, pruning_log_error, transition_matr
 from hifuku.substitution import wag
 from hifuku.wgsl.arithmetic import ARITHMETICS
 from tests.likelihood_cases import MODELS, random_case
-from tests.wgsl_support import needs_device, skip_unfused
+from tests.wgsl_support import needs_device, skip_unsupported
 
 pytestmark = needs_device
 
@@ -94,13 +94,14 @@ def test_entries_agree_with_the_cuda_engine(name):
 @pytest.mark.parametrize("name", ALL_MODELS)
 def test_entries_agree_with_float64_on_the_host(name, arithmetic):
     from hifuku.wgsl.pmat import transition_matrices_ff
-    skip_unfused(arithmetic)
+    skip_unsupported(arithmetic)
     model = ALL_MODELS[name]()
     got = transition_matrices_ff(model, LENGTHS, arithmetic)
     want = np.stack([model.p_t(float(t)) for t in LENGTHS])
     _assert_within(model, LENGTHS, got, want)
 
 
+@pytest.mark.usefixtures("each_arithmetic")
 @pytest.mark.parametrize("name", ALL_MODELS)
 def test_a_zero_length_branch_gives_the_identity(name):
     from hifuku.wgsl.pmat import transition_matrices_ff
@@ -110,6 +111,7 @@ def test_a_zero_length_branch_gives_the_identity(name):
                                                got.shape))
 
 
+@pytest.mark.usefixtures("each_arithmetic")
 def test_matrices_beyond_one_dispatch_are_all_rebuilt(monkeypatch):
     # A dispatch holds at most workgroup_limit() groups, one per matrix; a
     # smaller limit forces several dispatches on few matrices.
@@ -122,6 +124,7 @@ def test_matrices_beyond_one_dispatch_are_all_rebuilt(monkeypatch):
     _assert_within(model, LENGTHS, got, want)
 
 
+@pytest.mark.usefixtures("each_arithmetic")
 def test_a_grid_in_two_dimensions_rebuilds_every_matrix():
     """A walk rebuilds one matrix per edge of every walker, more than one
     dispatch dimension holds; the kernel then takes an (x, y) grid of

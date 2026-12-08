@@ -149,3 +149,15 @@
   .hifuku-app .side { transform: none; }
   .hifuku-app .side.open { animation: hifuku-fade-in 0.2s ease-out; }
 }
+
+/* The browser benchmark page. */
+.hifuku-bench .form { display: grid; gap: 0.6rem; margin: 0.8rem 0; max-width: 36rem; }
+.hifuku-bench .field { display: grid; gap: 0.15rem; font-size: 0.75rem; }
+.hifuku-bench .field > span { font-weight: 700; }
+.hifuku-bench .field small { color: var(--md-default-fg-color--light); }
+.hifuku-bench input[type="text"] { font: inherit; padding: 0.25rem 0.4rem; border-radius: 0.2rem;
+  border: 1px solid var(--md-default-fg-color--lighter); background: var(--md-default-bg-color);
+  color: var(--md-default-fg-color); }
+.hifuku-bench .log { font-size: 0.75rem; color: var(--md-default-fg-color--light); }
+.hifuku-bench .results table { font-size: 0.75rem; }
+.hifuku-bench .results th { text-align: left; padding-right: 1rem; }

@@ -47,6 +47,8 @@ nav:
   - Benchmarks:
     - benchmarks/index.md
     - Summary: benchmarks/summary.md
+    - Tested Platforms: benchmarks/platforms.md
+    - Benchmark Your Browser: benchmarks/browser.md
     - Optimization History: benchmarks/optimization.md
   - API Reference:
     - Overview: api/index.md

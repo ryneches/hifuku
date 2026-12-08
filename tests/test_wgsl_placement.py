@@ -11,7 +11,7 @@ from hifuku.taxa import TaxonTable
 from hifuku.tree_io import read_tree
 from tests.wgsl_support import needs_device
 
-pytestmark = needs_device
+pytestmark = [needs_device, pytest.mark.usefixtures("each_arithmetic")]
 
 try:
     from numba import cuda
