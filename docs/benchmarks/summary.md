@@ -6,6 +6,8 @@
 
 | Machine | GPU engines | Size | CPU | Cores | Memory | OS | Python | Commit | Run |
 |---|---|---|---|---|---|---|---|---|---|
+| Intel Iris Xe Graphics (TGL GT2) | WGSL on Vulkan | small | 11th Gen Intel Core i7-1165G7 @ 2.80GHz | 8 | 61 GiB | Linux 7.3.5 (x86_64) | 3.12.11 | `3127c6f` | [`bench-provner-20261208T093345Z.json`](runs/bench-provner-20261208T093345Z.json) |
+| Intel Iris Xe Graphics (TGL GT2) in Firefox | WGSL on Vulkan (inferred) | small |  | 8 |  | Linux | Firefox | `00b3387` | [`bench-browser-20261208T100330Z.json`](runs/bench-browser-20261208T100330Z.json) |
 | Intel Iris Xe Graphics (TGL GT2) | WGSL on Vulkan | medium | 11th Gen Intel Core i7-1165G7 @ 2.80GHz | 8 | 61 GiB | Linux 7.3.5 (x86_64) | 3.12.11 | `d4fb18e` | [`bench-provner-20261205T161559Z.jsonl`](runs/bench-provner-20261205T161559Z.jsonl) |
 | NVIDIA GB10 | CUDA; WGSL on Vulkan | medium | Cortex-X925 + Cortex-A725 | 20 | 122 GiB | Linux 7.0.0 (aarch64) | 3.13.12 | `8c33c58` | [`bench-stumpy-20261205T153701Z.jsonl`](runs/bench-stumpy-20261205T153701Z.jsonl) |
 | NVIDIA GeForce RTX 4080 | CUDA; WGSL on Vulkan | medium | AMD Ryzen 9 5900XT 16-Core Processor | 32 | 63 GiB | Linux 7.3.6 (x86_64) | 3.15.2 | `2467fd9` | [`bench-yavanna-20261206T185150Z.jsonl`](runs/bench-yavanna-20261206T185150Z.jsonl) |
@@ -17,6 +19,8 @@ Copy bandwidth and float32 fma throughput are measured with as many dispatches i
 
 | Machine | Size | Engine | Copy bandwidth (GB/s) | fma throughput (GFLOP/s) | One submission (ms) |
 |---|---|---|---|---|---|
+| Intel Iris Xe Graphics (TGL GT2) | small | WGSL | 30.4 | 493 | 0.115 |
+| Intel Iris Xe Graphics (TGL GT2) in Firefox | small | WGSL | 38 | 609 | 100 |
 | Intel Iris Xe Graphics (TGL GT2) | medium | WGSL | 36.2 | 429 | 0.339 |
 | NVIDIA GB10 | medium | CUDA | 232 | 16,108 | 0.0154 |
 | NVIDIA GB10 | medium | WGSL | 224 | 26,925 | 1.24 |
@@ -31,6 +35,10 @@ A survey has a setup (the engine's preparation and the log-likelihood of each wa
 
 | Machine | Size | Dataset | Engine | Illumination per variation (ms) | Gain (illumination) | Setup (s) | Whole survey per variation (ms) | Gain (whole survey) |
 |---|---|---|---|---|---|---|---|---|
+| Intel Iris Xe Graphics (TGL GT2) | small | random | CPU | 2.18 | 1 | 0.136 | 2.31 | 1 |
+| Intel Iris Xe Graphics (TGL GT2) | small | random | WGSL | 0.0923 | 23.6 | 0.162 | 0.13 | 17.7 |
+| Intel Iris Xe Graphics (TGL GT2) | small | synthetic_2d | CPU | 0.384 | 1 | 0.000755 | 0.384 | 1 |
+| Intel Iris Xe Graphics (TGL GT2) | small | synthetic_2d | WGSL | 0.0437 | 8.77 | 0.0131 | 0.0483 | 7.95 |
 | Intel Iris Xe Graphics (TGL GT2) | medium | random | CPU | 21.5 | 1 | 5.18 | 22.8 | 1 |
 | Intel Iris Xe Graphics (TGL GT2) | medium | random | WGSL | 0.616 | 34.9 | 5.74 | 0.969 | 23.5 |
 | NVIDIA GB10 | medium | random | CPU | 12.3 | 1 | 2.97 | 13 | 1 |
@@ -53,6 +61,15 @@ A survey has a setup (the engine's preparation and the log-likelihood of each wa
 | NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition | medium | synthetic_2d | CPU | 0.218 | 1 | 0.000483 | 0.218 | 1 |
 | NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition | medium | synthetic_2d | CUDA | 0.000688 | 317 | 0.0711 | 0.0053 | 41.2 |
 | NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition | medium | synthetic_2d | WGSL | 0.00317 | 68.9 | 0.0169 | 0.00444 | 49.1 |
+
+## App survey
+
+The survey that [the app](../app.md) runs, gene B of the synthetic example at the WebGPU default limits, timed natively by `bench.py`'s `app_survey` workload and in a browser by the [browser benchmark](browser.md). It is the same survey everywhere, so this table compares phones, browsers and native runs directly. In a browser, the illumination is the time of the survey after its setup.
+
+| Machine | Runtime | Illumination per variation (µs) | Setup (s) | Whole survey per variation (µs) | Niches |
+|---|---|---|---|---|---|
+| Intel Iris Xe Graphics (TGL GT2) | native | 16.8 | 0.0177 | 17.1 | 40 |
+| Intel Iris Xe Graphics (TGL GT2) in Firefox | browser | 469 | 0.2 | 472 | 40 |
 
 ## Figures
 

@@ -53,7 +53,11 @@ const browser = await chromium.launch({
   args: ["--enable-unsafe-webgpu", "--enable-features=Vulkan", "--ignore-gpu-blocklist"],
 });
 try {
-  const page = await browser.newPage({ acceptDownloads: true });
+  const context = await browser.newContext({ acceptDownloads: true });
+  await context.grantPermissions(["clipboard-read", "clipboard-write"], { origin: base });
+  // The issue form opens on GitHub; the smoke test only reads its address.
+  await context.route("https://github.com/**", (route) => route.abort());
+  const page = await context.newPage();
   /** @type {string[]} */
   const errors = [];
   page.on("pageerror", (e) => errors.push(e.message));
@@ -72,7 +76,7 @@ try {
   await page.locator(".hifuku-bench select").nth(1).selectOption("1");
   await page.locator(".hifuku-bench input[type=text]").first().fill("smoke-test machine");
   const started = Date.now();
-  await page.getByRole("button", { name: "Run the benchmark" }).click();
+  await page.getByRole("button", { name: "Run benchmark" }).click();
   await page.locator(".hifuku-bench .log li").filter({ hasText: /^(Done|The benchmark failed)/ })
     .waitFor({ timeout: 15 * 60000 });
   console.log(`     ran in ${((Date.now() - started) / 1000).toFixed(1)} s`);
@@ -80,11 +84,18 @@ try {
   check((await page.locator(".hifuku-bench .log li").last().textContent())?.startsWith("Done") ?? false,
     "the benchmark runs to its end");
 
+  for (const line of (await page.locator(".hifuku-bench .results").innerText()).split("\n")) {
+    if (line.trim()) console.log(`     | ${line}`);
+  }
   const [download] = await Promise.all([page.waitForEvent("download"),
-    page.getByRole("button", { name: "Download the records" }).click()]);
+    page.getByRole("button", { name: "Download records" }).click()]);
   const text = await readFile(/** @type {string} */ (await download.path()), "utf8");
   if (out) await writeFile(out, text);
-  const records = text.trim().split("\n").map((l) => JSON.parse(l));
+  const packed = JSON.parse(text);
+  check(packed.format === "hifuku-bench-run", "the download is a packed run");
+  const records = packed.measurements.map((/** @type {any} */ m) =>
+    ({ schema: packed.schema, run: packed.run, machine: packed.machine, ...m }));
+  console.log(`     download: ${(text.length / 1024).toFixed(1)} KB`);
   const workloads = new Set(records.filter((r) => r.status === "ok").map((r) => r.workload));
   check(["copy_bandwidth", "fma_throughput", "submission", "app_survey"].every((w) => workloads.has(w)),
     `every workload has a record (${[...workloads].join(", ")})`);
@@ -92,6 +103,15 @@ try {
     "no record names a host");
   check(records[0].machine.profile?.summary?.rules_met === true, "the device meets every accuracy rule");
   for (const r of records.filter((x) => x.status !== "ok")) console.log(`     ${r.workload}: ${r.status} ${r.reason}`);
+  const [request] = await Promise.all([
+    context.waitForEvent("request", (r) => r.url().startsWith("https://github.com/")),
+    page.getByRole("button", { name: "Submit on GitHub" }).click()]);
+  const opened = new URL(request.url());
+  check(opened.pathname === "/ryneches/hifuku/issues/new" && opened.searchParams.get("template") === "benchmark.yml"
+    && (opened.searchParams.get("device") ?? "").startsWith("smoke-test machine"),
+    `Submit on GitHub opens the issue form (${opened.searchParams.get("title")})`);
+  const copied = await page.evaluate(() => navigator.clipboard.readText());
+  check(copied === JSON.stringify(packed), `Submit on GitHub copies the packed run (${(copied.length / 1024).toFixed(1)} KB)`);
   check(errors.length === 0, `no page errors${errors.length ? `: ${errors.join("; ")}` : ""}`);
 } finally {
   await browser.close();

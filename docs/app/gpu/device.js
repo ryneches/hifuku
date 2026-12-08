@@ -260,7 +260,7 @@ export async function variantSupport(device, probe, { first = false } = {}) {
   const support = {};
   if (!(await roundsToNearest(device, probe))) {
     for (const v of probe.variants) {
-      support[v.name] = "the device does not round float32 addition to nearest";
+      support[v.name] = "float32 addition not rounded to nearest";
     }
     return support;
   }
@@ -270,7 +270,7 @@ export async function variantSupport(device, probe, { first = false } = {}) {
     if (v.needs_fused_fma) {
       if (fused === null) fused = await fusedFma(device, probe);
       if (!fused) {
-        support[v.name] = "the device does not fuse fma, which its TwoProduct requires";
+        support[v.name] = "fma not fused (TwoProduct requires it)";
         continue;
       }
     }
@@ -297,7 +297,7 @@ export async function chooseArithmetic(device, probe) {
   if (chosen) {
     return { name: chosen.name, needsRuntime: chosen.needs_runtime, runtimeGroup: probe.runtime_group };
   }
-  if (Object.values(support).every((r) => r.includes("round float32 addition to nearest"))) {
+  if (Object.values(support).every((r) => r === "float32 addition not rounded to nearest")) {
     throw new GpuUnavailable("not-round-to-nearest",
       "This GPU does not round float32 addition to nearest, which the survey arithmetic needs.");
   }

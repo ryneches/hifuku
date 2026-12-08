@@ -184,11 +184,34 @@ export function recordsOf(machine, size, measurements) {
   });
 }
 
+/** The format of a packed run, as bench.PACKED. */
+export const PACKED = "hifuku-bench-run";
+
 /**
- * The records as JSON Lines, with every number JSON holds: an infinite or
- * missing value becomes null.
+ * One run's records as one JSON document, as bench.pack: schema, run and
+ * machine once, then the measurements.
  * @param {any[]} records
  */
-export function jsonLines(records) {
-  return records.map((r) => JSON.stringify(r)).join("\n") + "\n";
+export function pack(records) {
+  const [first] = records;
+  return { format: PACKED, schema: first.schema, run: first.run, machine: first.machine,
+    measurements: records.map(({ schema, run, machine, ...rest }) => rest) };
+}
+
+/** The GitHub issue form for a benchmark run. */
+export const ISSUE_FORM = "https://github.com/ryneches/hifuku/issues/new?template=benchmark.yml";
+
+/**
+ * The link that opens the benchmark issue form with its text fields filled
+ * in.  Issue forms take a text field's value from the query parameter named
+ * by its id.  There is no labels parameter: GitHub refuses one from anyone
+ * who may not label issues, and the form labels the issue itself.
+ * @param {{device?: string, gpu?: string, browser?: string, os?: string, notes?: string}} fields
+ */
+export function issueUrl({ device = "", gpu = "", browser = "", os = "", notes = "" }) {
+  const named = [device, gpu && `(${gpu})`].filter(Boolean).join(" ");
+  const params = new URLSearchParams({
+    title: `Benchmark: ${named || "a device"}${browser ? ` in ${browser}` : ""}`,
+    device: named, browser: [browser, os].filter(Boolean).join(" on "), notes });
+  return `${ISSUE_FORM}&${params}`;
 }

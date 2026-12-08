@@ -49,7 +49,7 @@ def test_a_refused_variant_fails_when_run_anyway(arithmetic):
     reason = unsupported_reason(arithmetic)
     if reason is None:
         pytest.skip(f"this device supports {arithmetic}")
-    if "does not round" in reason:
+    if reason == "float32 addition not rounded to nearest":
         pytest.skip("the device does not round to nearest, which every variant needs")
     assert self_test(arithmetic) is not None, (
         f"{arithmetic} was refused ({reason}), but its self-test passes on this device")

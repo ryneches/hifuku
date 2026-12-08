@@ -1,0 +1,3239 @@
+{
+ "format": "hifuku-bench-run",
+ "schema": 1,
+ "run": "3e97fb6c230e458d9c41cb153e078348",
+ "machine": {
+  "host": "provner",
+  "os": "Linux-7.3.5-070305-generic-x86_64-with-glibc2.43",
+  "cpu": "11th Gen Intel(R) Core(TM) i7-1165G7 @ 2.80GHz",
+  "cpus": 8,
+  "memory_bytes": 65853444096,
+  "python": "3.12.11",
+  "numpy": "2.4.3",
+  "numba": "0.64.0",
+  "wgpu": "0.33.0",
+  "hifuku_installed": "0.27.3.dev114+g00b3387a1",
+  "commit": "3127c6f7306a67bd18bdb72fd1b43edbb7e57f0a",
+  "dirty": false,
+  "adapter": {
+   "device": "Intel(R) Iris(R) Xe Graphics (TGL GT2)",
+   "vendor": "Intel open-source Mesa driver",
+   "architecture": "",
+   "backend": "Vulkan",
+   "type": "IntegratedGPU",
+   "description": "Mesa 26.0.3-1ubuntu1",
+   "wgpu": "0.33.0",
+   "max_binding_bytes": 2147483644,
+   "max_buffer_bytes": 2147483647
+  },
+  "cuda": null,
+  "runtime": "python",
+  "profile": {
+   "schema": 1,
+   "info": {
+    "vendor": "Intel open-source Mesa driver",
+    "architecture": "",
+    "device": "Intel(R) Iris(R) Xe Graphics (TGL GT2)",
+    "description": "Mesa 26.0.3-1ubuntu1",
+    "stackgroup_min_size": 4,
+    "stackgroup_max_size": 128,
+    "vendor_id": 32902,
+    "device_id": 39497,
+    "adapter_type": "IntegratedGPU",
+    "backend_type": "Vulkan"
+   },
+   "features": [
+    "address-mode-clamp-to-border",
+    "address-mode-clamp-to-zero",
+    "bgra8unorm-storage",
+    "buffer-binding-array",
+    "clear-texture",
+    "clip-distances",
+    "conservative-rasterization",
+    "depth-clip-control",
+    "depth32float-stencil8",
+    "dual-source-blending",
+    "float32-blendable",
+    "float32-filterable",
+    "immediates",
+    "indirect-first-instance",
+    "mappable-primary-buffers",
+    "memory-decoration-coherent",
+    "memory-decoration-volatile",
+    "multi-draw-indirect-count",
+    "multisample-array",
+    "multiview",
+    "partially-bound-binding-array",
+    "pipeline-cache",
+    "pipeline-statistics-query",
+    "polygon-mode-line",
+    "polygon-mode-point",
+    "primitive-index",
+    "rg11b10ufloat-renderable",
+    "sampled-texture-and-storage-buffer-array-non-uniform-indexing",
+    "selective-multiview",
+    "shader-draw-index",
+    "shader-early-depth-test",
+    "shader-f16",
+    "shader-i16",
+    "shader-int64",
+    "storage-resource-binding-array",
+    "storage-texture-array-non-uniform-indexing",
+    "subgroup",
+    "subgroup-barrier",
+    "subgroup-vertex",
+    "texture-adapter-specific-format-features",
+    "texture-atomic",
+    "texture-binding-array",
+    "texture-compression-astc",
+    "texture-compression-astc-sliced-3d",
+    "texture-compression-bc",
+    "texture-compression-bc-sliced-3d",
+    "texture-compression-etc2",
+    "texture-format-nv12",
+    "texture-format-p010",
+    "texture-format16bit-norm",
+    "texture-int64-atomic",
+    "timestamp-query",
+    "timestamp-query-inside-encoders",
+    "timestamp-query-inside-passes",
+    "vertex-writable-storage"
+   ],
+   "limits": {
+    "max-bind-groups": 8,
+    "max-bind-groups-plus-vertex-buffers": 0,
+    "max-binding-array-elements-per-shader-stage": 0,
+    "max-binding-array-sampler-elements-per-shader-stage": 0,
+    "max-bindings-per-bind-group": 1024,
+    "max-buffer-size": 2147483647,
+    "max-color-attachment-bytes-per-sample": 128,
+    "max-color-attachments": 8,
+    "max-compute-invocations-per-workgroup": 1024,
+    "max-compute-workgroup-size-x": 1024,
+    "max-compute-workgroup-size-y": 1024,
+    "max-compute-workgroup-size-z": 1024,
+    "max-compute-workgroup-storage-size": 49152,
+    "max-compute-workgroups-per-dimension": 65535,
+    "max-dynamic-storage-buffers-per-pipeline-layout": 8,
+    "max-dynamic-uniform-buffers-per-pipeline-layout": 8,
+    "max-immediate-size": 256,
+    "max-inter-stage-shader-variables": 28,
+    "max-multiview-view-count": 0,
+    "max-non-sampler-bindings": 1000000,
+    "max-sampled-textures-per-shader-stage": 102,
+    "max-samplers-per-shader-stage": 103,
+    "max-storage-buffer-binding-size": 2147483644,
+    "max-storage-buffers-per-shader-stage": 103,
+    "max-storage-textures-per-shader-stage": 102,
+    "max-texture-array-layers": 2048,
+    "max-texture-dimension-1d": 16384,
+    "max-texture-dimension-2d": 16384,
+    "max-texture-dimension-3d": 2048,
+    "max-uniform-buffer-binding-size": 1073741824,
+    "max-uniform-buffers-per-shader-stage": 102,
+    "max-vertex-attributes": 29,
+    "max-vertex-buffer-array-stride": 4092,
+    "max-vertex-buffers": 16,
+    "min-storage-buffer-offset-alignment": 32,
+    "min-uniform-buffer-offset-alignment": 64
+   },
+   "runtime": "wgpu-native",
+   "behavior": {
+    "rounding_add": "nearest-even",
+    "rounding_multiply": "nearest-even",
+    "fma_expression": "unfused",
+    "fma_function": "unfused",
+    "fma_from_memory": "fused",
+    "subnormal_load": "kept",
+    "subnormal_add": "flushed",
+    "subnormal_multiply": "flushed",
+    "subnormal_ldexp": "flushed",
+    "frexp_subnormal": "flushed",
+    "signed_zero": "kept",
+    "reassociation": "reassociated"
+   },
+   "summary": {
+    "rounding": "nearest-even",
+    "fma": "mixed",
+    "subnormals": "mixed",
+    "rules_met": true
+   },
+   "rules": {
+    "add": {
+     "violations": 0,
+     "worst": 1.0
+    },
+    "subtract": {
+     "violations": 0,
+     "worst": 1.0
+    },
+    "multiply": {
+     "violations": 0,
+     "worst": 0.9993898346451888
+    },
+    "divide": {
+     "violations": 0,
+     "worst": 0.5978674113750457
+    },
+    "exp": {
+     "violations": 0,
+     "worst": 0.5171726768910454
+    },
+    "log": {
+     "violations": 0,
+     "worst": 0.3981594244639079
+    },
+    "cos": {
+     "violations": 0,
+     "worst": 0.06245510937924337
+    },
+    "inverse_sqrt": {
+     "violations": 0,
+     "worst": 0.4161880165338516
+    },
+    "sqrt": {
+     "violations": 0,
+     "worst": 0.15301789979198516
+    },
+    "abs": {
+     "violations": 0,
+     "worst": 0.0
+    },
+    "floor": {
+     "violations": 0,
+     "worst": 0.0
+    },
+    "round": {
+     "violations": 0,
+     "worst": 0.0
+    },
+    "min": {
+     "violations": 0,
+     "worst": 0.0
+    },
+    "max": {
+     "violations": 0,
+     "worst": 0.0
+    },
+    "ldexp": {
+     "violations": 0,
+     "worst": 0.0
+    },
+    "frexp_fract": {
+     "violations": 0,
+     "worst": 0.0
+    },
+    "frexp_exp": {
+     "violations": 0,
+     "worst": 0.0
+    },
+    "clamp": {
+     "violations": 0,
+     "worst": 0.0
+    },
+    "fma": {
+     "violations": 0,
+     "worst": 3.1328000193815893e-06
+    },
+    "to_i32": {
+     "violations": 0,
+     "worst": 0.0
+    }
+   },
+   "variants": {
+    "fast-fma": "the device does not fuse fma, which its TwoProduct requires",
+    "fast-split": "supported",
+    "int-split": "supported"
+   },
+   "chosen": "fast-split"
+  }
+ },
+ "measurements": [
+  {
+   "time": "2026-12-08T09:33:45.106002+00:00",
+   "level": "calibration",
+   "workload": "copy_bandwidth",
+   "engine": "wgsl",
+   "params": {
+    "bytes_moved": 134217728,
+    "method": "kernel",
+    "target_seconds": 0.05,
+    "dispatches": 16,
+    "size": "small"
+   },
+   "metric": "seconds",
+   "unit": "s",
+   "values": [
+    0.00440788949981652,
+    0.0044768498755729524,
+    0.004440821812750073,
+    0.004340450062954915,
+    0.00440109549981571
+   ],
+   "warmup": [
+    0.029703692998737097,
+    0.0037443449982674792,
+    0.003865067003061995,
+    0.004777526497491635,
+    0.003945995500544086,
+    0.004526655498921173,
+    0.004452058998140274,
+    0.0043433636255940655,
+    0.004040109624838806,
+    0.0044747886877303245,
+    0.0044280823749431875
+   ],
+   "timing": "host",
+   "status": "ok"
+  },
+  {
+   "time": "2026-12-08T09:33:45.106220+00:00",
+   "level": "calibration",
+   "workload": "copy_bandwidth",
+   "engine": "wgsl",
+   "params": {
+    "bytes_moved": 134217728,
+    "method": "kernel",
+    "target_seconds": 0.05,
+    "dispatches": 16,
+    "size": "small"
+   },
+   "metric": "bandwidth",
+   "unit": "GB/s",
+   "values": [
+    30.44943118596482,
+    29.98039508367983,
+    30.223623837967693,
+    30.922537076403213,
+    30.49643617268023
+   ],
+   "warmup": [
+    4.518553568598575,
+    35.84544908711751,
+    34.72584767448265,
+    28.093560144662494,
+    34.01365459780521,
+    29.650528526411566,
+    30.147338131876914,
+    30.90179399419783,
+    33.22130844540019,
+    29.994204724799445,
+    30.310576144537517
+   ],
+   "timing": "host",
+   "status": "ok"
+  },
+  {
+   "time": "2026-12-08T09:33:45.106388+00:00",
+   "level": "calibration",
+   "workload": "copy_bandwidth",
+   "engine": "cuda",
+   "params": {
+    "size": "small"
+   },
+   "metric": null,
+   "unit": null,
+   "values": [],
+   "warmup": [],
+   "timing": null,
+   "status": "skipped",
+   "reason": "no CUDA device"
+  },
+  {
+   "time": "2026-12-08T09:33:45.772474+00:00",
+   "level": "calibration",
+   "workload": "fma_throughput",
+   "engine": "wgsl",
+   "params": {
+    "invocations": 65536,
+    "loop": 1024,
+    "flops": 536870912,
+    "target_seconds": 0.05,
+    "dispatches": 64,
+    "size": "small"
+   },
+   "metric": "seconds",
+   "unit": "s",
+   "values": [
+    0.0010791216873258236,
+    0.0010879315311740356,
+    0.0010484582969638723,
+    0.0010902397968948208,
+    0.001145308562399805
+   ],
+   "warmup": [
+    0.0014174769894452766,
+    0.0015450939972652122,
+    0.001200733007863164,
+    0.0010598415028653108,
+    0.0009675955006969161,
+    0.0013376107490330469,
+    0.0010989744987455197,
+    0.000972775374975754,
+    0.0011238561255595414,
+    0.0011073414998463704,
+    0.0010983644997395459,
+    0.001114335937472788,
+    0.0010928219376182824,
+    0.0011041111563372397,
+    0.0010755086250355816
+   ],
+   "timing": "host",
+   "status": "ok"
+  },
+  {
+   "time": "2026-12-08T09:33:45.772617+00:00",
+   "level": "calibration",
+   "workload": "fma_throughput",
+   "engine": "wgsl",
+   "params": {
+    "invocations": 65536,
+    "loop": 1024,
+    "flops": 536870912,
+    "target_seconds": 0.05,
+    "dispatches": 64,
+    "size": "small"
+   },
+   "metric": "fma_throughput",
+   "unit": "GFLOP/s",
+   "values": [
+    497.50729533610087,
+    493.478584466284,
+    512.0574786376072,
+    492.4337870706015,
+    468.7565688630457
+   ],
+   "warmup": [
+    378.7510598038717,
+    347.46812359005446,
+    447.1193083593335,
+    506.5577358015842,
+    554.85056680536,
+    401.36557843012383,
+    488.51989979097664,
+    551.8960757136573,
+    477.7043073308914,
+    484.8286748708362,
+    488.79120922727174,
+    481.78551363745316,
+    491.2702550335575,
+    486.24715810408696,
+    499.1786207035192
+   ],
+   "timing": "host",
+   "status": "ok"
+  },
+  {
+   "time": "2026-12-08T09:33:45.772692+00:00",
+   "level": "calibration",
+   "workload": "fma_throughput",
+   "engine": "cuda",
+   "params": {
+    "size": "small"
+   },
+   "metric": null,
+   "unit": null,
+   "values": [],
+   "warmup": [],
+   "timing": null,
+   "status": "skipped",
+   "reason": "no CUDA device"
+  },
+  {
+   "time": "2026-12-08T09:33:45.774648+00:00",
+   "level": "calibration",
+   "workload": "submission",
+   "engine": "wgsl",
+   "params": {
+    "size": "small"
+   },
+   "metric": "seconds",
+   "unit": "s",
+   "values": [
+    0.00013473098806571215,
+    0.00022966200776863843,
+    0.00011458100925665349,
+    0.0001045219978550449,
+    0.0001044670061673969
+   ],
+   "warmup": [
+    0.0002238890010630712
+   ],
+   "timing": "host",
+   "status": "ok"
+  },
+  {
+   "time": "2026-12-08T09:33:45.774761+00:00",
+   "level": "calibration",
+   "workload": "submission",
+   "engine": "cuda",
+   "params": {
+    "size": "small"
+   },
+   "metric": null,
+   "unit": null,
+   "values": [],
+   "warmup": [],
+   "timing": null,
+   "status": "skipped",
+   "reason": "no CUDA device"
+  },
+  {
+   "time": "2026-12-08T09:33:46.376186+00:00",
+   "level": "kernel",
+   "workload": "draws",
+   "engine": "wgsl",
+   "params": {
+    "walkers": 64,
+    "taxa": 64,
+    "size": "small"
+   },
+   "metric": "compile_seconds",
+   "unit": "s",
+   "values": [
+    0.00089714300702326
+   ],
+   "warmup": [],
+   "timing": "wall",
+   "status": "ok"
+  },
+  {
+   "time": "2026-12-08T09:33:46.381137+00:00",
+   "level": "kernel",
+   "workload": "draws",
+   "engine": "wgsl",
+   "params": {
+    "walkers": 64,
+    "taxa": 64,
+    "size": "small"
+   },
+   "metric": "seconds",
+   "unit": "s",
+   "values": [
+    0.0006848009943496436,
+    0.0006398580007953569,
+    0.0007871879934100434,
+    0.0007112900057109073,
+    0.0006424399907700717
+   ],
+   "warmup": [
+    0.000714300011168234
+   ],
+   "timing": "host",
+   "status": "ok"
+  },
+  {
+   "time": "2026-12-08T09:33:46.381242+00:00",
+   "level": "kernel",
+   "workload": "draws",
+   "engine": "wgsl",
+   "params": {
+    "walkers": 64,
+    "taxa": 64,
+    "size": "small"
+   },
+   "metric": "rate",
+   "unit": "1/s",
+   "values": [
+    95700795.61908293,
+    102422724.91480513,
+    83253302.32248923,
+    92136821.09099686,
+    102011084.21261907
+   ],
+   "warmup": [
+    91748563.59419091
+   ],
+   "timing": "host",
+   "status": "ok"
+  },
+  {
+   "time": "2026-12-08T09:33:46.381334+00:00",
+   "level": "kernel",
+   "workload": "draws",
+   "engine": "cuda",
+   "params": {
+    "size": "small"
+   },
+   "metric": null,
+   "unit": null,
+   "values": [],
+   "warmup": [],
+   "timing": null,
+   "status": "skipped",
+   "reason": "no CUDA device"
+  },
+  {
+   "time": "2026-12-08T09:33:46.393484+00:00",
+   "level": "kernel",
+   "workload": "key_search",
+   "engine": "wgsl",
+   "params": {
+    "walkers": 64,
+    "taxa": 64,
+    "size": "small"
+   },
+   "metric": "compile_seconds",
+   "unit": "s",
+   "values": [
+    0.006758051997167058
+   ],
+   "warmup": [],
+   "timing": "wall",
+   "status": "ok"
+  },
+  {
+   "time": "2026-12-08T09:33:46.404482+00:00",
+   "level": "kernel",
+   "workload": "key_search",
+   "engine": "wgsl",
+   "params": {
+    "walkers": 64,
+    "taxa": 64,
+    "size": "small"
+   },
+   "metric": "seconds",
+   "unit": "s",
+   "values": [
+    0.0008431500027654693,
+    0.0009424879972357303,
+    0.0008658989972900599,
+    0.0008313849975820631,
+    0.0031923729984555393
+   ],
+   "warmup": [
+    0.0032561910047661513
+   ],
+   "timing": "host",
+   "status": "ok"
+  },
+  {
+   "time": "2026-12-08T09:33:46.404659+00:00",
+   "level": "kernel",
+   "workload": "key_search",
+   "engine": "wgsl",
+   "params": {
+    "walkers": 64,
+    "taxa": 64,
+    "size": "small"
+   },
+   "metric": "rate",
+   "unit": "1/s",
+   "values": [
+    9715946.122434739,
+    8691887.879767936,
+    9460687.707963511,
+    9853437.365149708,
+    2566116.1787683535
+   ],
+   "warmup": [
+    2515822.931765737
+   ],
+   "timing": "host",
+   "status": "ok"
+  },
+  {
+   "time": "2026-12-08T09:33:46.404755+00:00",
+   "level": "kernel",
+   "workload": "key_search",
+   "engine": "cuda",
+   "params": {
+    "size": "small"
+   },
+   "metric": null,
+   "unit": null,
+   "values": [],
+   "warmup": [],
+   "timing": null,
+   "status": "skipped",
+   "reason": "no CUDA device"
+  },
+  {
+   "time": "2026-12-08T09:33:46.543605+00:00",
+   "level": "kernel",
+   "workload": "move_tally",
+   "engine": "wgsl",
+   "params": {
+    "candidates": 512,
+    "taxa": 64,
+    "cells": 4096,
+    "size": "small"
+   },
+   "metric": "seconds",
+   "unit": "s",
+   "values": [
+    0.002246757998364046,
+    0.00040944799548015,
+    0.0003035830013686791,
+    0.00026730800163932145,
+    0.00025400098820682615
+   ],
+   "warmup": [
+    0.001962651003850624
+   ],
+   "timing": "host",
+   "status": "ok"
+  },
+  {
+   "time": "2026-12-08T09:33:46.543949+00:00",
+   "level": "kernel",
+   "workload": "move_tally",
+   "engine": "cuda",
+   "params": {
+    "size": "small"
+   },
+   "metric": null,
+   "unit": null,
+   "values": [],
+   "warmup": [],
+   "timing": null,
+   "status": "skipped",
+   "reason": "no CUDA device"
+  },
+  {
+   "time": "2026-12-08T09:33:46.582965+00:00",
+   "level": "kernel",
+   "workload": "pool_placement",
+   "engine": "wgsl",
+   "params": {
+    "candidates": 512,
+    "taxa": 64,
+    "cells": 4096,
+    "size": "small"
+   },
+   "metric": "seconds",
+   "unit": "s",
+   "values": [
+    0.0022966190008446574,
+    0.00044051599979866296,
+    0.0005723799986299127,
+    0.0005190480005694553,
+    0.0005853559996467084
+   ],
+   "warmup": [
+    0.001239202989381738
+   ],
+   "timing": "host",
+   "status": "ok"
+  },
+  {
+   "time": "2026-12-08T09:33:46.583096+00:00",
+   "level": "kernel",
+   "workload": "pool_placement",
+   "engine": "wgsl",
+   "params": {
+    "candidates": 512,
+    "taxa": 64,
+    "cells": 4096,
+    "size": "small"
+   },
+   "metric": "upload_seconds",
+   "unit": "s",
+   "values": [
+    0.00427468100679107,
+    0.0006314170022960752,
+    0.0005160099972272292,
+    0.000448272010544315,
+    0.0006759880052413791
+   ],
+   "warmup": [
+    0.0007148550066631287
+   ],
+   "timing": "wall",
+   "status": "ok"
+  },
+  {
+   "time": "2026-12-08T09:33:46.583403+00:00",
+   "level": "kernel",
+   "workload": "pool_placement",
+   "engine": "cuda",
+   "params": {
+    "size": "small"
+   },
+   "metric": null,
+   "unit": null,
+   "values": [],
+   "warmup": [],
+   "timing": null,
+   "status": "skipped",
+   "reason": "no CUDA device"
+  },
+  {
+   "time": "2026-12-08T09:33:46.597611+00:00",
+   "level": "kernel",
+   "workload": "split_keys",
+   "engine": "wgsl",
+   "params": {
+    "walkers": 64,
+    "taxa": 64,
+    "size": "small"
+   },
+   "metric": "compile_seconds",
+   "unit": "s",
+   "values": [
+    0.008957500001997687
+   ],
+   "warmup": [],
+   "timing": "wall",
+   "status": "ok"
+  },
+  {
+   "time": "2026-12-08T09:33:46.612176+00:00",
+   "level": "kernel",
+   "workload": "split_keys",
+   "engine": "wgsl",
+   "params": {
+    "walkers": 64,
+    "taxa": 64,
+    "size": "small"
+   },
+   "metric": "seconds",
+   "unit": "s",
+   "values": [
+    0.0008048020099522546,
+    0.0009304470004281029,
+    0.0037754740042146295,
+    0.003472975004115142,
+    0.0034717290109256282
+   ],
+   "warmup": [
+    0.0008194679976440966
+   ],
+   "timing": "host",
+   "status": "ok"
+  },
+  {
+   "time": "2026-12-08T09:33:46.612293+00:00",
+   "level": "kernel",
+   "workload": "split_keys",
+   "engine": "wgsl",
+   "params": {
+    "walkers": 64,
+    "taxa": 64,
+    "size": "small"
+   },
+   "metric": "rate",
+   "unit": "1/s",
+   "values": [
+    10099378.35577995,
+    8735586.22496528,
+    2152842.2632301445,
+    2340356.607913705,
+    2341196.554921469
+   ],
+   "warmup": [
+    9918630.164164232
+   ],
+   "timing": "host",
+   "status": "ok"
+  },
+  {
+   "time": "2026-12-08T09:33:46.612365+00:00",
+   "level": "kernel",
+   "workload": "split_keys",
+   "engine": "cuda",
+   "params": {
+    "size": "small"
+   },
+   "metric": null,
+   "unit": null,
+   "values": [],
+   "warmup": [],
+   "timing": null,
+   "status": "skipped",
+   "reason": "no CUDA device"
+  },
+  {
+   "time": "2026-12-08T09:33:46.616040+00:00",
+   "level": "kernel",
+   "workload": "transition_matrices",
+   "engine": "wgsl",
+   "params": {
+    "matrices": 3,
+    "states": 4,
+    "size": "small"
+   },
+   "metric": "compile_seconds",
+   "unit": "s",
+   "values": [
+    0.0011291539994999766
+   ],
+   "warmup": [],
+   "timing": "wall",
+   "status": "ok"
+  },
+  {
+   "time": "2026-12-08T09:33:46.628249+00:00",
+   "level": "kernel",
+   "workload": "transition_matrices",
+   "engine": "wgsl",
+   "params": {
+    "matrices": 3,
+    "states": 4,
+    "size": "small"
+   },
+   "metric": "seconds",
+   "unit": "s",
+   "values": [
+    0.004179774987278506,
+    0.0020419160136952996,
+    0.0005134679959155619,
+    0.0004908159899059683,
+    0.0005959049885859713
+   ],
+   "warmup": [
+    0.0007846530061215162
+   ],
+   "timing": "host",
+   "status": "ok"
+  },
+  {
+   "time": "2026-12-08T09:33:46.630960+00:00",
+   "level": "kernel",
+   "workload": "transition_matrices",
+   "engine": "wgsl",
+   "params": {
+    "matrices": 3,
+    "states": 20,
+    "size": "small"
+   },
+   "metric": "compile_seconds",
+   "unit": "s",
+   "values": [
+    0.001132899007643573
+   ],
+   "warmup": [],
+   "timing": "wall",
+   "status": "ok"
+  },
+  {
+   "time": "2026-12-08T09:33:46.645699+00:00",
+   "level": "kernel",
+   "workload": "transition_matrices",
+   "engine": "wgsl",
+   "params": {
+    "matrices": 3,
+    "states": 20,
+    "size": "small"
+   },
+   "metric": "seconds",
+   "unit": "s",
+   "values": [
+    0.0012236280017532408,
+    0.004610005998983979,
+    0.0019576189952204004,
+    0.000980429002083838,
+    0.0008909439929993823
+   ],
+   "warmup": [
+    0.0009298220102209598
+   ],
+   "timing": "host",
+   "status": "ok"
+  },
+  {
+   "time": "2026-12-08T09:33:46.649484+00:00",
+   "level": "kernel",
+   "workload": "transition_matrices",
+   "engine": "wgsl",
+   "params": {
+    "matrices": 510,
+    "states": 4,
+    "size": "small"
+   },
+   "metric": "compile_seconds",
+   "unit": "s",
+   "values": [
+    0.001498409008490853
+   ],
+   "warmup": [],
+   "timing": "wall",
+   "status": "ok"
+  },
+  {
+   "time": "2026-12-08T09:33:46.663961+00:00",
+   "level": "kernel",
+   "workload": "transition_matrices",
+   "engine": "wgsl",
+   "params": {
+    "matrices": 510,
+    "states": 4,
+    "size": "small"
+   },
+   "metric": "seconds",
+   "unit": "s",
+   "values": [
+    0.004743700003018603,
+    0.0024709159915801138,
+    0.0007923789962660521,
+    0.0007556750060757622,
+    0.0007080950017552823
+   ],
+   "warmup": [
+    0.0008178480056812987
+   ],
+   "timing": "host",
+   "status": "ok"
+  },
+  {
+   "time": "2026-12-08T09:33:46.681391+00:00",
+   "level": "kernel",
+   "workload": "transition_matrices",
+   "engine": "wgsl",
+   "params": {
+    "matrices": 510,
+    "states": 20,
+    "size": "small"
+   },
+   "metric": "compile_seconds",
+   "unit": "s",
+   "values": [
+    0.0017502380069345236
+   ],
+   "warmup": [],
+   "timing": "wall",
+   "status": "ok"
+  },
+  {
+   "time": "2026-12-08T09:33:46.726065+00:00",
+   "level": "kernel",
+   "workload": "transition_matrices",
+   "engine": "wgsl",
+   "params": {
+    "matrices": 510,
+    "states": 20,
+    "size": "small"
+   },
+   "metric": "seconds",
+   "unit": "s",
+   "values": [
+    0.004795500994077884,
+    0.005247943990980275,
+    0.006086630004574545,
+    0.004805001997738145,
+    0.0063376299949595705
+   ],
+   "warmup": [
+    0.0075575539958663285
+   ],
+   "timing": "host",
+   "status": "ok"
+  },
+  {
+   "time": "2026-12-08T09:33:46.726318+00:00",
+   "level": "kernel",
+   "workload": "transition_matrices",
+   "engine": "cuda",
+   "params": {
+    "size": "small"
+   },
+   "metric": null,
+   "unit": null,
+   "values": [],
+   "warmup": [],
+   "timing": null,
+   "status": "skipped",
+   "reason": "no CUDA device"
+  },
+  {
+   "time": "2026-12-08T09:33:47.222737+00:00",
+   "level": "kernel",
+   "workload": "walker_evaluation",
+   "engine": "wgsl",
+   "params": {
+    "walkers": 64,
+    "taxa": 64,
+    "patterns": 200,
+    "size": "small"
+   },
+   "metric": "seconds",
+   "unit": "s",
+   "values": [
+    0.015149769998970442,
+    0.01010585499170702,
+    0.01067149500886444,
+    0.01097154697345104,
+    0.01385464399936609
+   ],
+   "warmup": [
+    0.015159066009800881
+   ],
+   "timing": "host",
+   "status": "ok"
+  },
+  {
+   "time": "2026-12-08T09:33:47.223231+00:00",
+   "level": "kernel",
+   "workload": "walker_evaluation",
+   "engine": "cuda",
+   "params": {
+    "size": "small"
+   },
+   "metric": null,
+   "unit": null,
+   "values": [],
+   "warmup": [],
+   "timing": null,
+   "status": "skipped",
+   "reason": "no CUDA device"
+  },
+  {
+   "time": "2026-12-08T09:33:47.395396+00:00",
+   "level": "kernel",
+   "workload": "walker_fitness",
+   "engine": "wgsl",
+   "params": {
+    "walkers": 64,
+    "taxa": 64,
+    "patterns": 200,
+    "states": 4,
+    "stage": "orders",
+    "size": "small"
+   },
+   "metric": "seconds",
+   "unit": "s",
+   "values": [
+    0.0007222989952424541,
+    0.0005247630033409223,
+    0.001568199004395865,
+    0.001489390997448936,
+    0.0007266149914357811
+   ],
+   "warmup": [
+    0.004774044005898759
+   ],
+   "timing": "host",
+   "status": "ok"
+  },
+  {
+   "time": "2026-12-08T09:33:47.395561+00:00",
+   "level": "kernel",
+   "workload": "walker_fitness",
+   "engine": "wgsl",
+   "params": {
+    "walkers": 64,
+    "taxa": 64,
+    "patterns": 200,
+    "states": 4,
+    "stage": "matrices",
+    "size": "small"
+   },
+   "metric": "seconds",
+   "unit": "s",
+   "values": [
+    0.005926338999415748,
+    0.0026696389977587387,
+    0.0025638140068622306,
+    0.0022418699954869226,
+    0.0027204860089113936
+   ],
+   "warmup": [
+    0.003940932001569308
+   ],
+   "timing": "host",
+   "status": "ok"
+  },
+  {
+   "time": "2026-12-08T09:33:47.395650+00:00",
+   "level": "kernel",
+   "workload": "walker_fitness",
+   "engine": "wgsl",
+   "params": {
+    "walkers": 64,
+    "taxa": 64,
+    "patterns": 200,
+    "states": 4,
+    "stage": "peel",
+    "size": "small"
+   },
+   "metric": "seconds",
+   "unit": "s",
+   "values": [
+    0.0026763170026242733,
+    0.006430478999391198,
+    0.003052187996217981,
+    0.002862827997887507,
+    0.00706006700056605
+   ],
+   "warmup": [
+    0.002865153001039289
+   ],
+   "timing": "host",
+   "status": "ok"
+  },
+  {
+   "time": "2026-12-08T09:33:47.395736+00:00",
+   "level": "kernel",
+   "workload": "walker_fitness",
+   "engine": "wgsl",
+   "params": {
+    "walkers": 64,
+    "taxa": 64,
+    "patterns": 200,
+    "states": 4,
+    "stage": "product",
+    "size": "small"
+   },
+   "metric": "seconds",
+   "unit": "s",
+   "values": [
+    0.0006310149910859764,
+    0.0012700799998128787,
+    0.002618037993670441,
+    0.0005544019950320944,
+    0.0005511280032806098
+   ],
+   "warmup": [
+    0.0006244529940886423
+   ],
+   "timing": "host",
+   "status": "ok"
+  },
+  {
+   "time": "2026-12-08T09:33:47.395830+00:00",
+   "level": "kernel",
+   "workload": "walker_fitness",
+   "engine": "wgsl",
+   "params": {
+    "walkers": 64,
+    "taxa": 64,
+    "patterns": 200,
+    "states": 4,
+    "stage": "total",
+    "size": "small"
+   },
+   "metric": "seconds",
+   "unit": "s",
+   "values": [
+    0.009955969988368452,
+    0.010894961000303738,
+    0.009802239001146518,
+    0.00714849098585546,
+    0.011058296004193835
+   ],
+   "warmup": [
+    0.012204582002595998
+   ],
+   "timing": "host",
+   "status": "ok"
+  },
+  {
+   "time": "2026-12-08T09:33:48.253790+00:00",
+   "level": "kernel",
+   "workload": "walker_fitness",
+   "engine": "wgsl",
+   "params": {
+    "walkers": 64,
+    "taxa": 64,
+    "patterns": 200,
+    "states": 20,
+    "stage": "orders",
+    "size": "small"
+   },
+   "metric": "seconds",
+   "unit": "s",
+   "values": [
+    0.0005012619949411601,
+    0.001928345998749137,
+    0.0007381050090771168,
+    0.0007093039894243702,
+    0.00037301798874977976
+   ],
+   "warmup": [
+    0.00422634300775826
+   ],
+   "timing": "host",
+   "status": "ok"
+  },
+  {
+   "time": "2026-12-08T09:33:48.253965+00:00",
+   "level": "kernel",
+   "workload": "walker_fitness",
+   "engine": "wgsl",
+   "params": {
+    "walkers": 64,
+    "taxa": 64,
+    "patterns": 200,
+    "states": 20,
+    "stage": "matrices",
+    "size": "small"
+   },
+   "metric": "seconds",
+   "unit": "s",
+   "values": [
+    0.06752309200237505,
+    0.08420315700641368,
+    0.0875369720015442,
+    0.06556269299471751,
+    0.07261238098726608
+   ],
+   "warmup": [
+    0.07539972099766601
+   ],
+   "timing": "host",
+   "status": "ok"
+  },
+  {
+   "time": "2026-12-08T09:33:48.254054+00:00",
+   "level": "kernel",
+   "workload": "walker_fitness",
+   "engine": "wgsl",
+   "params": {
+    "walkers": 64,
+    "taxa": 64,
+    "patterns": 200,
+    "states": 20,
+    "stage": "peel",
+    "size": "small"
+   },
+   "metric": "seconds",
+   "unit": "s",
+   "values": [
+    0.014669490003143437,
+    0.02239523400203325,
+    0.02199118200223893,
+    0.013284069995279424,
+    0.01047946501057595
+   ],
+   "warmup": [
+    0.021632433999911882
+   ],
+   "timing": "host",
+   "status": "ok"
+  },
+  {
+   "time": "2026-12-08T09:33:48.254132+00:00",
+   "level": "kernel",
+   "workload": "walker_fitness",
+   "engine": "wgsl",
+   "params": {
+    "walkers": 64,
+    "taxa": 64,
+    "patterns": 200,
+    "states": 20,
+    "stage": "product",
+    "size": "small"
+   },
+   "metric": "seconds",
+   "unit": "s",
+   "values": [
+    0.0007982990064192563,
+    0.0006737749936291948,
+    0.0008878959924913943,
+    0.0005221570027060807,
+    0.0008569249912397936
+   ],
+   "warmup": [
+    0.000785979995271191
+   ],
+   "timing": "host",
+   "status": "ok"
+  },
+  {
+   "time": "2026-12-08T09:33:48.254210+00:00",
+   "level": "kernel",
+   "workload": "walker_fitness",
+   "engine": "wgsl",
+   "params": {
+    "walkers": 64,
+    "taxa": 64,
+    "patterns": 200,
+    "states": 20,
+    "stage": "total",
+    "size": "small"
+   },
+   "metric": "seconds",
+   "unit": "s",
+   "values": [
+    0.0834921430068789,
+    0.10920051200082526,
+    0.11115415500535164,
+    0.08007822398212738,
+    0.0843217889778316
+   ],
+   "warmup": [
+    0.10204447800060734
+   ],
+   "timing": "host",
+   "status": "ok"
+  },
+  {
+   "time": "2026-12-08T09:33:48.778469+00:00",
+   "level": "kernel",
+   "workload": "walker_moves",
+   "engine": "wgsl",
+   "params": {
+    "walkers": 64,
+    "taxa": 64,
+    "steps": 16,
+    "size": "small"
+   },
+   "metric": "seconds",
+   "unit": "s",
+   "values": [
+    0.010805006008013152,
+    0.013363689999096096,
+    0.01377005799440667,
+    0.013789730001008138,
+    0.014575246008462273
+   ],
+   "warmup": [
+    0.018001256001298316
+   ],
+   "timing": "host",
+   "status": "ok"
+  },
+  {
+   "time": "2026-12-08T09:33:48.867223+00:00",
+   "level": "kernel",
+   "workload": "walker_placement",
+   "engine": "wgsl",
+   "params": {
+    "walkers": 64,
+    "taxa": 64,
+    "stage": "orders",
+    "size": "small"
+   },
+   "metric": "seconds",
+   "unit": "s",
+   "values": [
+    0.0012014279927825555,
+    0.002087240995024331,
+    0.0005557940021390095,
+    0.0006412410002667457,
+    0.0013351399975363165
+   ],
+   "warmup": [
+    0.0007974870095495135
+   ],
+   "timing": "host",
+   "status": "ok"
+  },
+  {
+   "time": "2026-12-08T09:33:48.867420+00:00",
+   "level": "kernel",
+   "workload": "walker_placement",
+   "engine": "wgsl",
+   "params": {
+    "walkers": 64,
+    "taxa": 64,
+    "stage": "placement",
+    "size": "small"
+   },
+   "metric": "seconds",
+   "unit": "s",
+   "values": [
+    0.003647399993496947,
+    0.001123075999203138,
+    0.0012436270044418052,
+    0.0014868470025248826,
+    0.00356064600055106
+   ],
+   "warmup": [
+    0.0013668239989783615
+   ],
+   "timing": "host",
+   "status": "ok"
+  },
+  {
+   "time": "2026-12-08T09:33:48.867490+00:00",
+   "level": "kernel",
+   "workload": "walker_placement",
+   "engine": "wgsl",
+   "params": {
+    "walkers": 64,
+    "taxa": 64,
+    "stage": "total",
+    "size": "small"
+   },
+   "metric": "seconds",
+   "unit": "s",
+   "values": [
+    0.0048488279862795025,
+    0.003210316994227469,
+    0.0017994210065808147,
+    0.0021280880027916282,
+    0.004895785998087376
+   ],
+   "warmup": [
+    0.002164311008527875
+   ],
+   "timing": "host",
+   "status": "ok"
+  },
+  {
+   "time": "2026-12-08T09:33:48.929880+00:00",
+   "level": "engine",
+   "workload": "likelihood",
+   "engine": "cpu",
+   "params": {
+    "taxa": 64,
+    "patterns": 1000,
+    "states": 4,
+    "size": "small"
+   },
+   "metric": "seconds",
+   "unit": "s",
+   "values": [
+    0.0028996259934501722,
+    0.00261107599362731,
+    0.002433745001326315,
+    0.0025592340098228306,
+    0.002788194004097022
+   ],
+   "warmup": [
+    0.003386059994227253
+   ],
+   "timing": "wall",
+   "status": "ok"
+  },
+  {
+   "time": "2026-12-08T09:33:49.013384+00:00",
+   "level": "engine",
+   "workload": "likelihood",
+   "engine": "cpu",
+   "params": {
+    "taxa": 64,
+    "patterns": 1000,
+    "states": 20,
+    "size": "small"
+   },
+   "metric": "seconds",
+   "unit": "s",
+   "values": [
+    0.006325654991087504,
+    0.005536903001484461,
+    0.007518318991060369,
+    0.006241819995921105,
+    0.00596368100377731
+   ],
+   "warmup": [
+    0.006163070007460192
+   ],
+   "timing": "wall",
+   "status": "ok"
+  },
+  {
+   "time": "2026-12-08T09:33:49.013553+00:00",
+   "level": "engine",
+   "workload": "likelihood",
+   "engine": "cuda",
+   "params": {
+    "size": "small"
+   },
+   "metric": null,
+   "unit": null,
+   "values": [],
+   "warmup": [],
+   "timing": null,
+   "status": "skipped",
+   "reason": "no CUDA device"
+  },
+  {
+   "time": "2026-12-08T09:33:49.088557+00:00",
+   "level": "engine",
+   "workload": "likelihood",
+   "engine": "wgsl",
+   "params": {
+    "taxa": 64,
+    "patterns": 1000,
+    "states": 4,
+    "size": "small"
+   },
+   "metric": "seconds",
+   "unit": "s",
+   "values": [
+    0.005202118001761846,
+    0.003442353001446463,
+    0.003456070990068838,
+    0.007182690009358339,
+    0.003662666989839636
+   ],
+   "warmup": [
+    0.007468041003448889
+   ],
+   "timing": "wall",
+   "status": "ok"
+  },
+  {
+   "time": "2026-12-08T09:33:49.439225+00:00",
+   "level": "engine",
+   "workload": "likelihood",
+   "engine": "wgsl",
+   "params": {
+    "taxa": 64,
+    "patterns": 1000,
+    "states": 20,
+    "size": "small"
+   },
+   "metric": "seconds",
+   "unit": "s",
+   "values": [
+    0.02258507299120538,
+    0.02298875698761549,
+    0.022503929998492822,
+    0.024432039994280785,
+    0.024976212007459253
+   ],
+   "warmup": [
+    0.18842527299420908
+   ],
+   "timing": "wall",
+   "status": "ok"
+  },
+  {
+   "time": "2026-12-08T09:33:50.389870+00:00",
+   "level": "engine",
+   "workload": "walk_pass",
+   "engine": "wgsl",
+   "params": {
+    "walkers": 64,
+    "taxa": 64,
+    "steps": 4,
+    "patterns": 200,
+    "size": "small"
+   },
+   "metric": "seconds",
+   "unit": "s",
+   "values": [
+    0.017308583002886735,
+    0.01679418599815108,
+    0.01625708700157702,
+    0.016948803997365758,
+    0.016684334987076
+   ],
+   "warmup": [
+    0.6185716439940734
+   ],
+   "timing": "wall",
+   "status": "ok"
+  },
+  {
+   "time": "2026-12-08T09:33:50.390048+00:00",
+   "level": "engine",
+   "workload": "walk_pass",
+   "engine": "wgsl",
+   "params": {
+    "walkers": 64,
+    "taxa": 64,
+    "steps": 4,
+    "patterns": 200,
+    "size": "small"
+   },
+   "metric": "variations",
+   "unit": "1/s",
+   "values": [
+    14790.349964367631,
+    15243.370534790063,
+    15746.978531588513,
+    15104.310607390848,
+    15343.734119358214
+   ],
+   "warmup": [
+    413.85666880399833
+   ],
+   "timing": "wall",
+   "status": "ok"
+  },
+  {
+   "time": "2026-12-08T09:33:50.782651+00:00",
+   "level": "engine",
+   "workload": "walk_pass",
+   "engine": "wgsl",
+   "params": {
+    "walkers": 64,
+    "taxa": 64,
+    "steps": 4,
+    "patterns": 200,
+    "stage": "moves",
+    "size": "small"
+   },
+   "metric": "longest_dispatch",
+   "unit": "s",
+   "values": [
+    0.01385224900150206,
+    0.010307734002708457,
+    0.010566773999016732,
+    0.009982496994780377,
+    0.011797074010246433
+   ],
+   "warmup": [
+    0.008278638997580856
+   ],
+   "timing": "host",
+   "status": "ok"
+  },
+  {
+   "time": "2026-12-08T09:33:50.783023+00:00",
+   "level": "engine",
+   "workload": "walk_pass",
+   "engine": "cuda",
+   "params": {
+    "size": "small"
+   },
+   "metric": null,
+   "unit": null,
+   "values": [],
+   "warmup": [],
+   "timing": null,
+   "status": "skipped",
+   "reason": "no CUDA device"
+  },
+  {
+   "time": "2026-12-08T09:33:56.994833+00:00",
+   "level": "survey",
+   "workload": "app_survey",
+   "engine": "wgsl",
+   "params": {
+    "example": "synthetic_2d",
+    "gene": "geneB",
+    "seed": 0,
+    "variations": 57344,
+    "limits": "webgpu-default",
+    "size": "small"
+   },
+   "metric": "seconds_per_variation",
+   "unit": "s",
+   "values": [
+    1.8521458984415468e-05,
+    1.657830053731451e-05,
+    1.7110876587115138e-05,
+    1.8564941563222908e-05,
+    1.699210001047748e-05
+   ],
+   "warmup": [
+    1.8611999058139516e-05
+   ],
+   "timing": "wall",
+   "status": "ok"
+  },
+  {
+   "time": "2026-12-08T09:33:56.994957+00:00",
+   "level": "survey",
+   "workload": "app_survey",
+   "engine": "wgsl",
+   "params": {
+    "example": "synthetic_2d",
+    "gene": "geneB",
+    "seed": 0,
+    "variations": 57344,
+    "limits": "webgpu-default",
+    "size": "small"
+   },
+   "metric": "illumination_seconds_per_variation",
+   "unit": "s",
+   "values": [
+    1.804465836003593e-05,
+    1.625386692590983e-05,
+    1.6833832990416552e-05,
+    1.8047651611396986e-05,
+    1.6608664481054802e-05
+   ],
+   "warmup": [
+    1.8043323869930206e-05
+   ],
+   "timing": "wall",
+   "status": "ok"
+  },
+  {
+   "time": "2026-12-08T09:33:56.995017+00:00",
+   "level": "survey",
+   "workload": "app_survey",
+   "engine": "wgsl",
+   "params": {
+    "example": "synthetic_2d",
+    "gene": "geneB",
+    "seed": 0,
+    "variations": 57344,
+    "limits": "webgpu-default",
+    "size": "small"
+   },
+   "metric": "setup_seconds",
+   "unit": "s",
+   "values": [
+    0.023575037004775368,
+    0.015926459003821947,
+    0.012368445997708477,
+    0.01809609800693579,
+    0.017749603997799568
+   ],
+   "warmup": [
+    0.021420068995212205
+   ],
+   "timing": "wall",
+   "status": "ok"
+  },
+  {
+   "time": "2026-12-08T09:33:56.995133+00:00",
+   "level": "survey",
+   "workload": "app_survey",
+   "engine": "wgsl",
+   "params": {
+    "example": "synthetic_2d",
+    "gene": "geneB",
+    "seed": 0,
+    "variations": 57344,
+    "limits": "webgpu-default",
+    "size": "small"
+   },
+   "metric": "seconds_per_checkpoint",
+   "unit": "s",
+   "values": [
+    0.06779912914498709,
+    0.061698901286165765,
+    0.06320856078673387,
+    0.0686285885021789,
+    0.06170570278482046
+   ],
+   "warmup": [
+    0.06787366378453694
+   ],
+   "timing": "wall",
+   "status": "ok"
+  },
+  {
+   "time": "2026-12-08T09:33:56.995193+00:00",
+   "level": "survey",
+   "workload": "app_survey",
+   "engine": "wgsl",
+   "params": {
+    "example": "synthetic_2d",
+    "gene": "geneB",
+    "seed": 0,
+    "variations": 57344,
+    "limits": "webgpu-default",
+    "size": "small"
+   },
+   "metric": "niches",
+   "unit": "count",
+   "values": [
+    40,
+    40,
+    40,
+    40,
+    40
+   ],
+   "warmup": [
+    40
+   ],
+   "timing": null,
+   "status": "ok"
+  },
+  {
+   "time": "2026-12-08T09:34:04.116836+00:00",
+   "level": "survey",
+   "workload": "survey",
+   "engine": "cpu",
+   "params": {
+    "dataset": "random",
+    "taxa": 64,
+    "patterns": 200,
+    "walkers": 64,
+    "steps": 4,
+    "budget": 1024,
+    "checkpoint_every": 1024,
+    "warmup_seed": 0,
+    "seeds": [
+     1,
+     2
+    ],
+    "size": "small"
+   },
+   "metric": "seconds_per_variation",
+   "unit": "s",
+   "values": [
+    0.0022972841572226343,
+    0.0023250929697269385
+   ],
+   "warmup": [
+    0.002271909644520065
+   ],
+   "timing": "wall",
+   "status": "ok"
+  },
+  {
+   "time": "2026-12-08T09:34:04.117001+00:00",
+   "level": "survey",
+   "workload": "survey",
+   "engine": "cpu",
+   "params": {
+    "dataset": "random",
+    "taxa": 64,
+    "patterns": 200,
+    "walkers": 64,
+    "steps": 4,
+    "budget": 1024,
+    "checkpoint_every": 1024,
+    "warmup_seed": 0,
+    "seeds": [
+     1,
+     2
+    ],
+    "size": "small"
+   },
+   "metric": "illumination_seconds_per_variation",
+   "unit": "s",
+   "values": [
+    0.0021635449941470597,
+    0.0021930131445344614
+   ],
+   "warmup": [
+    0.0021416039648443075
+   ],
+   "timing": "wall",
+   "status": "ok"
+  },
+  {
+   "time": "2026-12-08T09:34:04.117059+00:00",
+   "level": "survey",
+   "workload": "survey",
+   "engine": "cpu",
+   "params": {
+    "dataset": "random",
+    "taxa": 64,
+    "patterns": 200,
+    "walkers": 64,
+    "steps": 4,
+    "budget": 1024,
+    "checkpoint_every": 1024,
+    "warmup_seed": 0,
+    "seeds": [
+     1,
+     2
+    ],
+    "size": "small"
+   },
+   "metric": "setup_seconds",
+   "unit": "s",
+   "values": [
+    0.13688964500033762,
+    0.13517193499137647
+   ],
+   "warmup": [
+    0.13254444200720172
+   ],
+   "timing": "wall",
+   "status": "ok"
+  },
+  {
+   "time": "2026-12-08T09:34:04.117149+00:00",
+   "level": "survey",
+   "workload": "survey",
+   "engine": "cpu",
+   "params": {
+    "dataset": "random",
+    "taxa": 64,
+    "patterns": 200,
+    "walkers": 64,
+    "steps": 4,
+    "budget": 1024,
+    "checkpoint_every": 1024,
+    "warmup_seed": 0,
+    "seeds": [
+     1,
+     2
+    ],
+    "size": "small"
+   },
+   "metric": "seconds_per_checkpoint",
+   "unit": "s",
+   "values": [
+    2.2151728909957455,
+    2.245318695990136
+   ],
+   "warmup": [
+    2.192716117002419
+   ],
+   "timing": "wall",
+   "status": "ok"
+  },
+  {
+   "time": "2026-12-08T09:34:04.117203+00:00",
+   "level": "survey",
+   "workload": "survey",
+   "engine": "cpu",
+   "params": {
+    "dataset": "random",
+    "taxa": 64,
+    "patterns": 200,
+    "walkers": 64,
+    "steps": 4,
+    "budget": 1024,
+    "checkpoint_every": 1024,
+    "warmup_seed": 0,
+    "seeds": [
+     1,
+     2
+    ],
+    "size": "small"
+   },
+   "metric": "niches",
+   "unit": "count",
+   "values": [
+    42,
+    45
+   ],
+   "warmup": [
+    49
+   ],
+   "timing": null,
+   "status": "ok"
+  },
+  {
+   "time": "2026-12-08T09:34:04.117287+00:00",
+   "level": "survey",
+   "workload": "survey",
+   "engine": "cpu",
+   "params": {
+    "dataset": "random",
+    "taxa": 64,
+    "patterns": 200,
+    "walkers": 64,
+    "steps": 4,
+    "budget": 1024,
+    "checkpoint_every": 1024,
+    "warmup_seed": 0,
+    "seeds": [
+     1,
+     2
+    ],
+    "size": "small"
+   },
+   "metric": "best_log_likelihood",
+   "unit": "nat",
+   "values": [
+    -19309.313241930162,
+    -19268.828514447443
+   ],
+   "warmup": [
+    -19181.564861349703
+   ],
+   "timing": null,
+   "status": "ok"
+  },
+  {
+   "time": "2026-12-08T09:34:04.117349+00:00",
+   "level": "survey",
+   "workload": "survey",
+   "engine": "cpu",
+   "params": {
+    "dataset": "random",
+    "taxa": 64,
+    "patterns": 200,
+    "walkers": 64,
+    "steps": 4,
+    "budget": 1024,
+    "checkpoint_every": 1024,
+    "warmup_seed": 0,
+    "seeds": [
+     1,
+     2
+    ],
+    "size": "small"
+   },
+   "metric": "elite_range",
+   "unit": "nat",
+   "values": [
+    1065.8751256840042,
+    1106.359853166723
+   ],
+   "warmup": [
+    1193.6235062644628
+   ],
+   "timing": null,
+   "status": "ok"
+  },
+  {
+   "time": "2026-12-08T09:34:04.117404+00:00",
+   "level": "survey",
+   "workload": "survey",
+   "engine": "cpu",
+   "params": {
+    "dataset": "random",
+    "taxa": 64,
+    "patterns": 200,
+    "walkers": 64,
+    "steps": 4,
+    "budget": 1024,
+    "checkpoint_every": 1024,
+    "warmup_seed": 0,
+    "seeds": [
+     1,
+     2
+    ],
+    "size": "small"
+   },
+   "metric": "improvements",
+   "unit": "count",
+   "values": [
+    3,
+    8
+   ],
+   "warmup": [
+    13
+   ],
+   "timing": null,
+   "status": "ok"
+  },
+  {
+   "time": "2026-12-08T09:34:04.117463+00:00",
+   "level": "survey",
+   "workload": "survey",
+   "engine": "cpu",
+   "params": {
+    "dataset": "random",
+    "taxa": 64,
+    "patterns": 200,
+    "walkers": 64,
+    "steps": 4,
+    "budget": 1024,
+    "checkpoint_every": 1024,
+    "warmup_seed": 0,
+    "seeds": [
+     1,
+     2
+    ],
+    "size": "small"
+   },
+   "metric": "proposals",
+   "unit": "count",
+   "values": [
+    1024,
+    1024
+   ],
+   "warmup": [
+    1024
+   ],
+   "timing": null,
+   "status": "ok"
+  },
+  {
+   "time": "2026-12-08T09:34:04.117509+00:00",
+   "level": "survey",
+   "workload": "survey",
+   "engine": "cpu",
+   "params": {
+    "dataset": "random",
+    "taxa": 64,
+    "patterns": 200,
+    "walkers": 64,
+    "steps": 4,
+    "budget": 1024,
+    "checkpoint_every": 1024,
+    "warmup_seed": 0,
+    "seeds": [
+     1,
+     2
+    ],
+    "size": "small"
+   },
+   "metric": "landscape_rows",
+   "unit": "count",
+   "values": [
+    2,
+    2
+   ],
+   "warmup": [
+    2
+   ],
+   "timing": null,
+   "status": "ok"
+  },
+  {
+   "time": "2026-12-08T09:34:05.297196+00:00",
+   "level": "survey",
+   "workload": "survey",
+   "engine": "cpu",
+   "params": {
+    "dataset": "synthetic_2d",
+    "taxa": 8,
+    "patterns": 152,
+    "walkers": 64,
+    "steps": 4,
+    "budget": 1024,
+    "checkpoint_every": 1024,
+    "warmup_seed": 0,
+    "seeds": [
+     1,
+     2
+    ],
+    "size": "small"
+   },
+   "metric": "seconds_per_variation",
+   "unit": "s",
+   "values": [
+    0.00038560688867050885,
+    0.0003832298456956096
+   ],
+   "warmup": [
+    0.00038275975390433814
+   ],
+   "timing": "wall",
+   "status": "ok"
+  },
+  {
+   "time": "2026-12-08T09:34:05.297337+00:00",
+   "level": "survey",
+   "workload": "survey",
+   "engine": "cpu",
+   "params": {
+    "dataset": "synthetic_2d",
+    "taxa": 8,
+    "patterns": 152,
+    "walkers": 64,
+    "steps": 4,
+    "budget": 1024,
+    "checkpoint_every": 1024,
+    "warmup_seed": 0,
+    "seeds": [
+     1,
+     2
+    ],
+    "size": "small"
+   },
+   "metric": "illumination_seconds_per_variation",
+   "unit": "s",
+   "values": [
+    0.00038478241796724433,
+    0.0003824416123023866
+   ],
+   "warmup": [
+    0.00038189675781552523
+   ],
+   "timing": "wall",
+   "status": "ok"
+  },
+  {
+   "time": "2026-12-08T09:34:05.297398+00:00",
+   "level": "survey",
+   "workload": "survey",
+   "engine": "cpu",
+   "params": {
+    "dataset": "synthetic_2d",
+    "taxa": 8,
+    "patterns": 152,
+    "walkers": 64,
+    "steps": 4,
+    "budget": 1024,
+    "checkpoint_every": 1024,
+    "warmup_seed": 0,
+    "seeds": [
+     1,
+     2
+    ],
+    "size": "small"
+   },
+   "metric": "setup_seconds",
+   "unit": "s",
+   "values": [
+    0.0007894400041550398,
+    0.0007210890034912154
+   ],
+   "warmup": [
+    0.0008263639901997522
+   ],
+   "timing": "wall",
+   "status": "ok"
+  },
+  {
+   "time": "2026-12-08T09:34:05.297487+00:00",
+   "level": "survey",
+   "workload": "survey",
+   "engine": "cpu",
+   "params": {
+    "dataset": "synthetic_2d",
+    "taxa": 8,
+    "patterns": 152,
+    "walkers": 64,
+    "steps": 4,
+    "budget": 1024,
+    "checkpoint_every": 1024,
+    "warmup_seed": 0,
+    "seeds": [
+     1,
+     2
+    ],
+    "size": "small"
+   },
+   "metric": "seconds_per_checkpoint",
+   "unit": "s",
+   "values": [
+    0.3937337779934751,
+    0.39126827201107517
+   ],
+   "warmup": [
+    0.39076748900697567
+   ],
+   "timing": "wall",
+   "status": "ok"
+  },
+  {
+   "time": "2026-12-08T09:34:05.297547+00:00",
+   "level": "survey",
+   "workload": "survey",
+   "engine": "cpu",
+   "params": {
+    "dataset": "synthetic_2d",
+    "taxa": 8,
+    "patterns": 152,
+    "walkers": 64,
+    "steps": 4,
+    "budget": 1024,
+    "checkpoint_every": 1024,
+    "warmup_seed": 0,
+    "seeds": [
+     1,
+     2
+    ],
+    "size": "small"
+   },
+   "metric": "niches",
+   "unit": "count",
+   "values": [
+    47,
+    45
+   ],
+   "warmup": [
+    48
+   ],
+   "timing": null,
+   "status": "ok"
+  },
+  {
+   "time": "2026-12-08T09:34:05.297632+00:00",
+   "level": "survey",
+   "workload": "survey",
+   "engine": "cpu",
+   "params": {
+    "dataset": "synthetic_2d",
+    "taxa": 8,
+    "patterns": 152,
+    "walkers": 64,
+    "steps": 4,
+    "budget": 1024,
+    "checkpoint_every": 1024,
+    "warmup_seed": 0,
+    "seeds": [
+     1,
+     2
+    ],
+    "size": "small"
+   },
+   "metric": "best_log_likelihood",
+   "unit": "nat",
+   "values": [
+    -1557.5087265910827,
+    -1557.7061392588485
+   ],
+   "warmup": [
+    -1557.669321041034
+   ],
+   "timing": null,
+   "status": "ok"
+  },
+  {
+   "time": "2026-12-08T09:34:05.297705+00:00",
+   "level": "survey",
+   "workload": "survey",
+   "engine": "cpu",
+   "params": {
+    "dataset": "synthetic_2d",
+    "taxa": 8,
+    "patterns": 152,
+    "walkers": 64,
+    "steps": 4,
+    "budget": 1024,
+    "checkpoint_every": 1024,
+    "warmup_seed": 0,
+    "seeds": [
+     1,
+     2
+    ],
+    "size": "small"
+   },
+   "metric": "elite_range",
+   "unit": "nat",
+   "values": [
+    28.306665002409545,
+    29.70918846193922
+   ],
+   "warmup": [
+    29.813434713690185
+   ],
+   "timing": null,
+   "status": "ok"
+  },
+  {
+   "time": "2026-12-08T09:34:05.297793+00:00",
+   "level": "survey",
+   "workload": "survey",
+   "engine": "cpu",
+   "params": {
+    "dataset": "synthetic_2d",
+    "taxa": 8,
+    "patterns": 152,
+    "walkers": 64,
+    "steps": 4,
+    "budget": 1024,
+    "checkpoint_every": 1024,
+    "warmup_seed": 0,
+    "seeds": [
+     1,
+     2
+    ],
+    "size": "small"
+   },
+   "metric": "improvements",
+   "unit": "count",
+   "values": [
+    51,
+    41
+   ],
+   "warmup": [
+    44
+   ],
+   "timing": null,
+   "status": "ok"
+  },
+  {
+   "time": "2026-12-08T09:34:05.297857+00:00",
+   "level": "survey",
+   "workload": "survey",
+   "engine": "cpu",
+   "params": {
+    "dataset": "synthetic_2d",
+    "taxa": 8,
+    "patterns": 152,
+    "walkers": 64,
+    "steps": 4,
+    "budget": 1024,
+    "checkpoint_every": 1024,
+    "warmup_seed": 0,
+    "seeds": [
+     1,
+     2
+    ],
+    "size": "small"
+   },
+   "metric": "proposals",
+   "unit": "count",
+   "values": [
+    1024,
+    1024
+   ],
+   "warmup": [
+    1024
+   ],
+   "timing": null,
+   "status": "ok"
+  },
+  {
+   "time": "2026-12-08T09:34:05.297905+00:00",
+   "level": "survey",
+   "workload": "survey",
+   "engine": "cpu",
+   "params": {
+    "dataset": "synthetic_2d",
+    "taxa": 8,
+    "patterns": 152,
+    "walkers": 64,
+    "steps": 4,
+    "budget": 1024,
+    "checkpoint_every": 1024,
+    "warmup_seed": 0,
+    "seeds": [
+     1,
+     2
+    ],
+    "size": "small"
+   },
+   "metric": "landscape_rows",
+   "unit": "count",
+   "values": [
+    2,
+    2
+   ],
+   "warmup": [
+    2
+   ],
+   "timing": null,
+   "status": "ok"
+  },
+  {
+   "time": "2026-12-08T09:34:05.298314+00:00",
+   "level": "survey",
+   "workload": "survey",
+   "engine": "cuda",
+   "params": {
+    "size": "small"
+   },
+   "metric": null,
+   "unit": null,
+   "values": [],
+   "warmup": [],
+   "timing": null,
+   "status": "skipped",
+   "reason": "no CUDA device"
+  },
+  {
+   "time": "2026-12-08T09:34:08.571044+00:00",
+   "level": "survey",
+   "workload": "survey",
+   "engine": "wgsl",
+   "params": {
+    "dataset": "random",
+    "taxa": 64,
+    "patterns": 200,
+    "walkers": 64,
+    "steps": 4,
+    "budget": 4096,
+    "checkpoint_every": 1024,
+    "warmup_seed": 0,
+    "seeds": [
+     1,
+     2,
+     3,
+     4,
+     5
+    ],
+    "size": "small"
+   },
+   "metric": "seconds_per_variation",
+   "unit": "s",
+   "values": [
+    0.00011836420483390953,
+    0.0001345114206543485,
+    0.0001299408720711881,
+    0.0001302084750989252,
+    0.0001334109130866068
+   ],
+   "warmup": [
+    0.00013736766821281776
+   ],
+   "timing": "wall",
+   "status": "ok"
+  },
+  {
+   "time": "2026-12-08T09:34:08.571158+00:00",
+   "level": "survey",
+   "workload": "survey",
+   "engine": "wgsl",
+   "params": {
+    "dataset": "random",
+    "taxa": 64,
+    "patterns": 200,
+    "walkers": 64,
+    "steps": 4,
+    "budget": 4096,
+    "checkpoint_every": 1024,
+    "warmup_seed": 0,
+    "seeds": [
+     1,
+     2,
+     3,
+     4,
+     5
+    ],
+    "size": "small"
+   },
+   "metric": "illumination_seconds_per_variation",
+   "unit": "s",
+   "values": [
+    7.665909301479701e-05,
+    9.309416113367774e-05,
+    8.869914428899506e-05,
+    9.230590893594126e-05,
+    9.436465649415027e-05
+   ],
+   "warmup": [
+    8.470702221785587e-05
+   ],
+   "timing": "wall",
+   "status": "ok"
+  },
+  {
+   "time": "2026-12-08T09:34:08.571216+00:00",
+   "level": "survey",
+   "workload": "survey",
+   "engine": "wgsl",
+   "params": {
+    "dataset": "random",
+    "taxa": 64,
+    "patterns": 200,
+    "walkers": 64,
+    "steps": 4,
+    "budget": 4096,
+    "checkpoint_every": 1024,
+    "warmup_seed": 0,
+    "seeds": [
+     1,
+     2,
+     3,
+     4,
+     5
+    ],
+    "size": "small"
+   },
+   "metric": "setup_seconds",
+   "unit": "s",
+   "values": [
+    0.16220304000307806,
+    0.16450680600246415,
+    0.16217245100415312,
+    0.14982974600570742,
+    0.15380345098674297
+   ],
+   "warmup": [
+    0.20974443899467587
+   ],
+   "timing": "wall",
+   "status": "ok"
+  },
+  {
+   "time": "2026-12-08T09:34:08.571316+00:00",
+   "level": "survey",
+   "workload": "survey",
+   "engine": "wgsl",
+   "params": {
+    "dataset": "random",
+    "taxa": 64,
+    "patterns": 200,
+    "walkers": 64,
+    "steps": 4,
+    "budget": 4096,
+    "checkpoint_every": 1024,
+    "warmup_seed": 0,
+    "seeds": [
+     1,
+     2,
+     3,
+     4,
+     5
+    ],
+    "size": "small"
+   },
+   "metric": "seconds_per_checkpoint",
+   "unit": "s",
+   "values": [
+    0.07138438300535199,
+    0.0892734355002176,
+    0.08270945050389855,
+    0.08695358250042773,
+    0.08938368150120368
+   ],
+   "warmup": [
+    0.07946267375155003
+   ],
+   "timing": "wall",
+   "status": "ok"
+  },
+  {
+   "time": "2026-12-08T09:34:08.571369+00:00",
+   "level": "survey",
+   "workload": "survey",
+   "engine": "wgsl",
+   "params": {
+    "dataset": "random",
+    "taxa": 64,
+    "patterns": 200,
+    "walkers": 64,
+    "steps": 4,
+    "budget": 4096,
+    "checkpoint_every": 1024,
+    "warmup_seed": 0,
+    "seeds": [
+     1,
+     2,
+     3,
+     4,
+     5
+    ],
+    "size": "small"
+   },
+   "metric": "niches",
+   "unit": "count",
+   "values": [
+    50,
+    50,
+    48,
+    53,
+    49
+   ],
+   "warmup": [
+    48
+   ],
+   "timing": null,
+   "status": "ok"
+  },
+  {
+   "time": "2026-12-08T09:34:08.571452+00:00",
+   "level": "survey",
+   "workload": "survey",
+   "engine": "wgsl",
+   "params": {
+    "dataset": "random",
+    "taxa": 64,
+    "patterns": 200,
+    "walkers": 64,
+    "steps": 4,
+    "budget": 4096,
+    "checkpoint_every": 1024,
+    "warmup_seed": 0,
+    "seeds": [
+     1,
+     2,
+     3,
+     4,
+     5
+    ],
+    "size": "small"
+   },
+   "metric": "best_log_likelihood",
+   "unit": "nat",
+   "values": [
+    -18779.109375,
+    -18860.25390625,
+    -18706.708984375,
+    -18907.12109375,
+    -18626.94140625
+   ],
+   "warmup": [
+    -18454.47265625
+   ],
+   "timing": null,
+   "status": "ok"
+  },
+  {
+   "time": "2026-12-08T09:34:08.571530+00:00",
+   "level": "survey",
+   "workload": "survey",
+   "engine": "wgsl",
+   "params": {
+    "dataset": "random",
+    "taxa": 64,
+    "patterns": 200,
+    "walkers": 64,
+    "steps": 4,
+    "budget": 4096,
+    "checkpoint_every": 1024,
+    "warmup_seed": 0,
+    "seeds": [
+     1,
+     2,
+     3,
+     4,
+     5
+    ],
+    "size": "small"
+   },
+   "metric": "elite_range",
+   "unit": "nat",
+   "values": [
+    1596.078125,
+    1514.93359375,
+    1559.373046875,
+    1468.06640625,
+    1748.24609375
+   ],
+   "warmup": [
+    1920.71484375
+   ],
+   "timing": null,
+   "status": "ok"
+  },
+  {
+   "time": "2026-12-08T09:34:08.571589+00:00",
+   "level": "survey",
+   "workload": "survey",
+   "engine": "wgsl",
+   "params": {
+    "dataset": "random",
+    "taxa": 64,
+    "patterns": 200,
+    "walkers": 64,
+    "steps": 4,
+    "budget": 4096,
+    "checkpoint_every": 1024,
+    "warmup_seed": 0,
+    "seeds": [
+     1,
+     2,
+     3,
+     4,
+     5
+    ],
+    "size": "small"
+   },
+   "metric": "improvements",
+   "unit": "count",
+   "values": [
+    55,
+    53,
+    43,
+    70,
+    58
+   ],
+   "warmup": [
+    27
+   ],
+   "timing": null,
+   "status": "ok"
+  },
+  {
+   "time": "2026-12-08T09:34:08.571642+00:00",
+   "level": "survey",
+   "workload": "survey",
+   "engine": "wgsl",
+   "params": {
+    "dataset": "random",
+    "taxa": 64,
+    "patterns": 200,
+    "walkers": 64,
+    "steps": 4,
+    "budget": 4096,
+    "checkpoint_every": 1024,
+    "warmup_seed": 0,
+    "seeds": [
+     1,
+     2,
+     3,
+     4,
+     5
+    ],
+    "size": "small"
+   },
+   "metric": "proposals",
+   "unit": "count",
+   "values": [
+    4096,
+    4096,
+    4096,
+    4096,
+    4096
+   ],
+   "warmup": [
+    4096
+   ],
+   "timing": null,
+   "status": "ok"
+  },
+  {
+   "time": "2026-12-08T09:34:08.571686+00:00",
+   "level": "survey",
+   "workload": "survey",
+   "engine": "wgsl",
+   "params": {
+    "dataset": "random",
+    "taxa": 64,
+    "patterns": 200,
+    "walkers": 64,
+    "steps": 4,
+    "budget": 4096,
+    "checkpoint_every": 1024,
+    "warmup_seed": 0,
+    "seeds": [
+     1,
+     2,
+     3,
+     4,
+     5
+    ],
+    "size": "small"
+   },
+   "metric": "landscape_rows",
+   "unit": "count",
+   "values": [
+    5,
+    5,
+    5,
+    5,
+    5
+   ],
+   "warmup": [
+    5
+   ],
+   "timing": null,
+   "status": "ok"
+  },
+  {
+   "time": "2026-12-08T09:34:09.856861+00:00",
+   "level": "survey",
+   "workload": "survey",
+   "engine": "wgsl",
+   "params": {
+    "dataset": "synthetic_2d",
+    "taxa": 8,
+    "patterns": 152,
+    "walkers": 64,
+    "steps": 4,
+    "budget": 4096,
+    "checkpoint_every": 1024,
+    "warmup_seed": 0,
+    "seeds": [
+     1,
+     2,
+     3,
+     4,
+     5
+    ],
+    "size": "small"
+   },
+   "metric": "seconds_per_variation",
+   "unit": "s",
+   "values": [
+    5.63654018570503e-05,
+    4.834344433390925e-05,
+    5.242697289986609e-05,
+    4.6899495604435515e-05,
+    4.6806167969037915e-05
+   ],
+   "warmup": [
+    6.275991869841846e-05
+   ],
+   "timing": "wall",
+   "status": "ok"
+  },
+  {
+   "time": "2026-12-08T09:34:09.856986+00:00",
+   "level": "survey",
+   "workload": "survey",
+   "engine": "wgsl",
+   "params": {
+    "dataset": "synthetic_2d",
+    "taxa": 8,
+    "patterns": 152,
+    "walkers": 64,
+    "steps": 4,
+    "budget": 4096,
+    "checkpoint_every": 1024,
+    "warmup_seed": 0,
+    "seeds": [
+     1,
+     2,
+     3,
+     4,
+     5
+    ],
+    "size": "small"
+   },
+   "metric": "illumination_seconds_per_variation",
+   "unit": "s",
+   "values": [
+    5.246403832970259e-05,
+    4.3737467041893296e-05,
+    4.778393676829751e-05,
+    4.155454858434382e-05,
+    4.269038329951513e-05
+   ],
+   "warmup": [
+    5.6807982911522004e-05
+   ],
+   "timing": "wall",
+   "status": "ok"
+  },
+  {
+   "time": "2026-12-08T09:34:09.857043+00:00",
+   "level": "survey",
+   "workload": "survey",
+   "engine": "wgsl",
+   "params": {
+    "dataset": "synthetic_2d",
+    "taxa": 8,
+    "patterns": 152,
+    "walkers": 64,
+    "steps": 4,
+    "budget": 4096,
+    "checkpoint_every": 1024,
+    "warmup_seed": 0,
+    "seeds": [
+     1,
+     2,
+     3,
+     4,
+     5
+    ],
+    "size": "small"
+   },
+   "metric": "setup_seconds",
+   "unit": "s",
+   "values": [
+    0.010547344994847663,
+    0.013099575997330248,
+    0.013570565002737567,
+    0.015206273994408548,
+    0.011325022001983598
+   ],
+   "warmup": [
+    0.018436265003401786
+   ],
+   "timing": "wall",
+   "status": "ok"
+  },
+  {
+   "time": "2026-12-08T09:34:09.857147+00:00",
+   "level": "survey",
+   "workload": "survey",
+   "engine": "wgsl",
+   "params": {
+    "dataset": "synthetic_2d",
+    "taxa": 8,
+    "patterns": 152,
+    "walkers": 64,
+    "steps": 4,
+    "budget": 4096,
+    "checkpoint_every": 1024,
+    "warmup_seed": 0,
+    "seeds": [
+     1,
+     2,
+     3,
+     4,
+     5
+    ],
+    "size": "small"
+   },
+   "metric": "seconds_per_checkpoint",
+   "unit": "s",
+   "values": [
+    0.04762381875116262,
+    0.03939581574741169,
+    0.04373446526005864,
+    0.0372485100015183,
+    0.03875647024688078
+   ],
+   "warmup": [
+    0.05425778924836777
+   ],
+   "timing": "wall",
+   "status": "ok"
+  },
+  {
+   "time": "2026-12-08T09:34:09.857202+00:00",
+   "level": "survey",
+   "workload": "survey",
+   "engine": "wgsl",
+   "params": {
+    "dataset": "synthetic_2d",
+    "taxa": 8,
+    "patterns": 152,
+    "walkers": 64,
+    "steps": 4,
+    "budget": 4096,
+    "checkpoint_every": 1024,
+    "warmup_seed": 0,
+    "seeds": [
+     1,
+     2,
+     3,
+     4,
+     5
+    ],
+    "size": "small"
+   },
+   "metric": "niches",
+   "unit": "count",
+   "values": [
+    96,
+    108,
+    111,
+    112,
+    118
+   ],
+   "warmup": [
+    117
+   ],
+   "timing": null,
+   "status": "ok"
+  },
+  {
+   "time": "2026-12-08T09:34:09.857351+00:00",
+   "level": "survey",
+   "workload": "survey",
+   "engine": "wgsl",
+   "params": {
+    "dataset": "synthetic_2d",
+    "taxa": 8,
+    "patterns": 152,
+    "walkers": 64,
+    "steps": 4,
+    "budget": 4096,
+    "checkpoint_every": 1024,
+    "warmup_seed": 0,
+    "seeds": [
+     1,
+     2,
+     3,
+     4,
+     5
+    ],
+    "size": "small"
+   },
+   "metric": "best_log_likelihood",
+   "unit": "nat",
+   "values": [
+    -1557.455078125,
+    -1557.37451171875,
+    -1557.271728515625,
+    -1557.2733154296875,
+    -1557.3304443359375
+   ],
+   "warmup": [
+    -1557.1888427734375
+   ],
+   "timing": null,
+   "status": "ok"
+  },
+  {
+   "time": "2026-12-08T09:34:09.857476+00:00",
+   "level": "survey",
+   "workload": "survey",
+   "engine": "wgsl",
+   "params": {
+    "dataset": "synthetic_2d",
+    "taxa": 8,
+    "patterns": 152,
+    "walkers": 64,
+    "steps": 4,
+    "budget": 4096,
+    "checkpoint_every": 1024,
+    "warmup_seed": 0,
+    "seeds": [
+     1,
+     2,
+     3,
+     4,
+     5
+    ],
+    "size": "small"
+   },
+   "metric": "elite_range",
+   "unit": "nat",
+   "values": [
+    29.4814453125,
+    28.69775390625,
+    29.75048828125,
+    28.677490234375,
+    30.0592041015625
+   ],
+   "warmup": [
+    29.246337890625
+   ],
+   "timing": null,
+   "status": "ok"
+  },
+  {
+   "time": "2026-12-08T09:34:09.857538+00:00",
+   "level": "survey",
+   "workload": "survey",
+   "engine": "wgsl",
+   "params": {
+    "dataset": "synthetic_2d",
+    "taxa": 8,
+    "patterns": 152,
+    "walkers": 64,
+    "steps": 4,
+    "budget": 4096,
+    "checkpoint_every": 1024,
+    "warmup_seed": 0,
+    "seeds": [
+     1,
+     2,
+     3,
+     4,
+     5
+    ],
+    "size": "small"
+   },
+   "metric": "improvements",
+   "unit": "count",
+   "values": [
+    255,
+    248,
+    235,
+    252,
+    248
+   ],
+   "warmup": [
+    263
+   ],
+   "timing": null,
+   "status": "ok"
+  },
+  {
+   "time": "2026-12-08T09:34:09.857596+00:00",
+   "level": "survey",
+   "workload": "survey",
+   "engine": "wgsl",
+   "params": {
+    "dataset": "synthetic_2d",
+    "taxa": 8,
+    "patterns": 152,
+    "walkers": 64,
+    "steps": 4,
+    "budget": 4096,
+    "checkpoint_every": 1024,
+    "warmup_seed": 0,
+    "seeds": [
+     1,
+     2,
+     3,
+     4,
+     5
+    ],
+    "size": "small"
+   },
+   "metric": "proposals",
+   "unit": "count",
+   "values": [
+    4096,
+    4096,
+    4096,
+    4096,
+    4096
+   ],
+   "warmup": [
+    4096
+   ],
+   "timing": null,
+   "status": "ok"
+  },
+  {
+   "time": "2026-12-08T09:34:09.857645+00:00",
+   "level": "survey",
+   "workload": "survey",
+   "engine": "wgsl",
+   "params": {
+    "dataset": "synthetic_2d",
+    "taxa": 8,
+    "patterns": 152,
+    "walkers": 64,
+    "steps": 4,
+    "budget": 4096,
+    "checkpoint_every": 1024,
+    "warmup_seed": 0,
+    "seeds": [
+     1,
+     2,
+     3,
+     4,
+     5
+    ],
+    "size": "small"
+   },
+   "metric": "landscape_rows",
+   "unit": "count",
+   "values": [
+    5,
+    5,
+    5,
+    5,
+    5
+   ],
+   "warmup": [
+    5
+   ],
+   "timing": null,
+   "status": "ok"
+  }
+ ]
+}

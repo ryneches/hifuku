@@ -2,8 +2,8 @@ import { describe, expect, test } from "vitest";
 import { readFileSync } from "node:fs";
 import { openDevice } from "../../docs/app/gpu/device.js";
 import { checkProbe, fmaSummary, runProfile, subnormalSummary } from "../../docs/app/gpu/profile.js";
-import { amortized, copyBandwidth, fmaThroughput, submission } from "../../docs/app/gpu/calibrate.js";
-import { browserOf, inferredBackend, machineOf, osOf, recordsOf, usefulRenderer } from "../../docs/app/host.js";
+import { amortized, calibrationTarget, copyBandwidth, fmaThroughput, submission } from "../../docs/app/gpu/calibrate.js";
+import { browserOf, inferredBackend, issueUrl, machineOf, osOf, pack, PACKED, recordsOf, usefulRenderer } from "../../docs/app/host.js";
 
 /** @param {string} p */
 const data = (p) => JSON.parse(readFileSync(new URL(`../../docs/app/data/${p}`, import.meta.url), "utf8"));
@@ -62,6 +62,19 @@ describe("calibration", () => {
     expect(warmup.length).toBe(1 + 2 * 3);
   });
 
+  test("a slow report of finished work raises the target", async () => {
+    // Firefox reports finished work about every 0.1 s, so a 0.05 s target
+    // would stop at one dispatch, and time the wait.
+    expect(calibrationTarget(0.05, 0.0001)).toBe(0.05);
+    expect(calibrationTarget(0.05, 0.1)).toBeCloseTo(1.0);
+    // With every submission floored at 0.1 s, the raised target groups
+    // dispatches until the floor is a small part of each.
+    const run = async (/** @type {number} */ k) => Math.max(0.1, k * 0.004);
+    const [n, , values] = await amortized(run, calibrationTarget(0.05, 0.1), 3, 4096);
+    expect(n).toBe(256);
+    expect(values[0]).toBeCloseTo(0.004);
+  });
+
   test("each workload runs and gives bench.py's metrics", async () => {
     const { device } = await openDevice({ allowSoftware: true });
     const bench = { ...data("bench.json"), target_seconds: 0.001, max_dispatches: 4 };
@@ -111,5 +124,30 @@ describe("host", () => {
       "schema", "status", "time", "timing", "unit", "values", "warmup", "workload"]);
     expect(record.machine.host).toBeNull();
     expect(record.params.size).toBe("small");
+  });
+
+  test("a packed run holds the machine once, as bench.pack writes it", () => {
+    const machine = { host: null, runtime: "browser" };
+    const records = recordsOf(machine, "small", [
+      { level: "calibration", workload: "submission", body: { metric: "seconds", values: [1] } },
+      { level: "survey", workload: "app_survey", status: "error", reason: "lost" }]);
+    const packed = pack(records);
+    expect(packed.format).toBe(PACKED);
+    expect(Object.keys(packed).sort()).toEqual(["format", "machine", "measurements", "run", "schema"]);
+    expect(packed.measurements.every((/** @type {any} */ m) => !("machine" in m) && !("run" in m))).toBe(true);
+    const unpacked = packed.measurements.map((/** @type {any} */ m) =>
+      ({ schema: packed.schema, run: packed.run, machine: packed.machine, ...m }));
+    expect(unpacked).toEqual(records);
+  });
+
+  test("the issue link fills the form's text fields and asks for no label", () => {
+    const url = new URL(issueUrl({ device: "Pixel 8", gpu: "Mali-G715", browser: "Chrome 143",
+      os: "Android 16", notes: "charging" }));
+    expect(url.pathname).toBe("/ryneches/hifuku/issues/new");
+    expect(url.searchParams.get("template")).toBe("benchmark.yml");
+    expect(url.searchParams.get("device")).toBe("Pixel 8 (Mali-G715)");
+    expect(url.searchParams.get("browser")).toBe("Chrome 143 on Android 16");
+    expect(url.searchParams.get("title")).toBe("Benchmark: Pixel 8 (Mali-G715) in Chrome 143");
+    expect(url.searchParams.has("labels")).toBe(false);
   });
 });

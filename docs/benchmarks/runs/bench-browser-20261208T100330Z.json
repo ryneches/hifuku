@@ -1,0 +1,584 @@
+{
+ "format": "hifuku-bench-run",
+ "schema": 1,
+ "run": "d17cd72ca6d44cbf95bb7b73c06896ed",
+ "machine": {
+  "host": null,
+  "os": "Linux",
+  "cpu": null,
+  "cpus": 8,
+  "memory_bytes": null,
+  "python": null,
+  "numpy": null,
+  "numba": null,
+  "wgpu": null,
+  "hifuku_installed": null,
+  "commit": "00b3387a17908209f0bbd130111ca263553b53d0",
+  "dirty": true,
+  "runtime": "browser",
+  "browser": {
+   "name": "Firefox",
+   "version": "161.0",
+   "ua": "Mozilla/5.0 (X11; Linux x86_64; rv:161.0) Gecko/20100101 Firefox/161.0",
+   "hints": null,
+   "device_memory_gib": null,
+   "screen": {
+    "width": 1920,
+    "height": 1080,
+    "pixel_ratio": 2
+   }
+  },
+  "adapter": {
+   "device": null,
+   "vendor": null,
+   "architecture": null,
+   "description": null,
+   "backend": "Vulkan (inferred)",
+   "type": null,
+   "renderer": "Intel(R) HD Graphics, or similar",
+   "webgl": {
+    "vendor": "Intel",
+    "renderer": "Intel(R) HD Graphics, or similar"
+   },
+   "max_binding_bytes": 2147483644,
+   "max_buffer_bytes": 2147483644
+  },
+  "cuda": null,
+  "user": {
+   "device": "Framework 13 11th Gen Intel(R) Core(TM) i7-1165G7 @ 2.80GHz",
+   "gpu": "Intel Iris Xe Graphics (TGL GT2)",
+   "power": "charging",
+   "notes": ""
+  },
+  "profile": {
+   "schema": 1,
+   "info": {
+    "vendor": "",
+    "architecture": "",
+    "device": "",
+    "description": "",
+    "subgroupMinSize": 4,
+    "subgroupMaxSize": 128,
+    "isFallbackAdapter": false
+   },
+   "features": [
+    "bgra8unorm-storage",
+    "clip-distances",
+    "core-features-and-limits",
+    "depth-clip-control",
+    "depth32float-stencil8",
+    "dual-source-blending",
+    "float32-blendable",
+    "float32-filterable",
+    "indirect-first-instance",
+    "rg11b10ufloat-renderable",
+    "shader-f16",
+    "texture-compression-astc",
+    "texture-compression-astc-sliced-3d",
+    "texture-compression-bc",
+    "texture-compression-bc-sliced-3d",
+    "texture-compression-etc2",
+    "timestamp-query"
+   ],
+   "limits": {
+    "maxTextureDimension1D": 16384,
+    "maxTextureDimension2D": 16384,
+    "maxTextureDimension3D": 2048,
+    "maxTextureArrayLayers": 2048,
+    "maxBindGroups": 8,
+    "maxBindGroupsPlusVertexBuffers": 24,
+    "maxBindingsPerBindGroup": 1024,
+    "maxDynamicUniformBuffersPerPipelineLayout": 8,
+    "maxDynamicStorageBuffersPerPipelineLayout": 8,
+    "maxSampledTexturesPerShaderStage": 64,
+    "maxSamplersPerShaderStage": 64,
+    "maxStorageBuffersInVertexStage": 64,
+    "maxStorageBuffersInFragmentStage": 64,
+    "maxStorageBuffersPerShaderStage": 64,
+    "maxStorageTexturesInVertexStage": 64,
+    "maxStorageTexturesInFragmentStage": 64,
+    "maxStorageTexturesPerShaderStage": 64,
+    "maxUniformBuffersPerShaderStage": 64,
+    "maxUniformBufferBindingSize": 1073741824,
+    "maxStorageBufferBindingSize": 2147483644,
+    "minUniformBufferOffsetAlignment": 64,
+    "minStorageBufferOffsetAlignment": 32,
+    "maxVertexBuffers": 16,
+    "maxBufferSize": 2147483644,
+    "maxVertexAttributes": 29,
+    "maxVertexBufferArrayStride": 4092,
+    "maxInterStageShaderVariables": 28,
+    "maxColorAttachments": 8,
+    "maxColorAttachmentBytesPerSample": 128,
+    "maxComputeWorkgroupStorageSize": 49152,
+    "maxComputeInvocationsPerWorkgroup": 1024,
+    "maxComputeWorkgroupSizeX": 1024,
+    "maxComputeWorkgroupSizeY": 1024,
+    "maxComputeWorkgroupSizeZ": 1024,
+    "maxComputeWorkgroupsPerDimension": 65535
+   },
+   "runtime": "browser",
+   "behavior": {
+    "rounding_add": "nearest-even",
+    "rounding_multiply": "nearest-even",
+    "fma_expression": "unfused",
+    "fma_function": "unfused",
+    "fma_from_memory": "fused",
+    "subnormal_load": "kept",
+    "subnormal_add": "flushed",
+    "subnormal_multiply": "flushed",
+    "subnormal_ldexp": "flushed",
+    "frexp_subnormal": "flushed",
+    "signed_zero": "kept",
+    "reassociation": "reassociated"
+   },
+   "summary": {
+    "rounding": "nearest-even",
+    "fma": "mixed",
+    "subnormals": "mixed",
+    "rules_met": true
+   },
+   "rules": {
+    "add": {
+     "violations": 0,
+     "worst": 1
+    },
+    "subtract": {
+     "violations": 0,
+     "worst": 1
+    },
+    "multiply": {
+     "violations": 0,
+     "worst": 0.9993898346451888
+    },
+    "divide": {
+     "violations": 0,
+     "worst": 0.5978674113750457
+    },
+    "exp": {
+     "violations": 0,
+     "worst": 0.5171726768910454
+    },
+    "log": {
+     "violations": 0,
+     "worst": 0.3981594244639079
+    },
+    "cos": {
+     "violations": 0,
+     "worst": 0.06245510937924337
+    },
+    "inverse_sqrt": {
+     "violations": 0,
+     "worst": 0.4161880165338516
+    },
+    "sqrt": {
+     "violations": 0,
+     "worst": 0.15301789979198516
+    },
+    "abs": {
+     "violations": 0,
+     "worst": 0
+    },
+    "floor": {
+     "violations": 0,
+     "worst": 0
+    },
+    "round": {
+     "violations": 0,
+     "worst": 0
+    },
+    "min": {
+     "violations": 0,
+     "worst": 0
+    },
+    "max": {
+     "violations": 0,
+     "worst": 0
+    },
+    "ldexp": {
+     "violations": 0,
+     "worst": 0
+    },
+    "frexp_fract": {
+     "violations": 0,
+     "worst": 0
+    },
+    "frexp_exp": {
+     "violations": 0,
+     "worst": 0
+    },
+    "clamp": {
+     "violations": 0,
+     "worst": 0
+    },
+    "fma": {
+     "violations": 0,
+     "worst": 3.1328000193815893e-06
+    },
+    "to_i32": {
+     "violations": 0,
+     "worst": 0
+    }
+   },
+   "variants": {
+    "fast-fma": "fma not fused (TwoProduct requires it)",
+    "fast-split": "supported",
+    "int-split": "supported"
+   },
+   "chosen": "fast-split"
+  }
+ },
+ "measurements": [
+  {
+   "time": "2026-12-08T10:03:15.825Z",
+   "level": "calibration",
+   "workload": "submission",
+   "engine": "wgsl",
+   "params": {
+    "size": "small"
+   },
+   "metric": "seconds",
+   "unit": "s",
+   "values": [
+    0.099,
+    0.1,
+    0.101,
+    0.101,
+    0.1
+   ],
+   "warmup": [
+    0.093
+   ],
+   "timing": "host",
+   "status": "ok"
+  },
+  {
+   "time": "2026-12-08T10:03:15.825Z",
+   "level": "calibration",
+   "workload": "copy_bandwidth",
+   "engine": "wgsl",
+   "params": {
+    "bytes_moved": 134217728,
+    "method": "kernel",
+    "target_seconds": 1,
+    "dispatches": 512,
+    "size": "small"
+   },
+   "metric": "seconds",
+   "unit": "s",
+   "values": [
+    0.003533203125,
+    0.00353125,
+    0.00353125,
+    0.00353125,
+    0.003533203125
+   ],
+   "warmup": [
+    0.102,
+    0.098,
+    0.101,
+    0.05,
+    0.0505,
+    0.025,
+    0.02475,
+    0.012625,
+    0.0125,
+    0.00625,
+    0.0063125,
+    0.00625,
+    0.00628125,
+    0.004703125,
+    0.004703125,
+    0.003921875,
+    0.003921875,
+    0.00353125,
+    0.00353515625,
+    0.00353125,
+    0.003529296875
+   ],
+   "timing": "host",
+   "status": "ok"
+  },
+  {
+   "time": "2026-12-08T10:03:15.825Z",
+   "level": "calibration",
+   "workload": "copy_bandwidth",
+   "engine": "wgsl",
+   "params": {
+    "bytes_moved": 134217728,
+    "method": "kernel",
+    "target_seconds": 1,
+    "dispatches": 512,
+    "size": "small"
+   },
+   "metric": "bandwidth",
+   "unit": "GB/s",
+   "values": [
+    37.987549328911,
+    38.00856014159292,
+    38.00856014159292,
+    38.00856014159292,
+    37.987549328911
+   ],
+   "warmup": [
+    1.3158600784313728,
+    1.3695686530612246,
+    1.3288883960396038,
+    2.68435456,
+    2.6577767920792077,
+    5.36870912,
+    5.422938505050505,
+    10.63110716831683,
+    10.73741824,
+    21.47483648,
+    21.26221433663366,
+    21.47483648,
+    21.367996497512436,
+    28.537988677740866,
+    28.537988677740866,
+    34.22284698007968,
+    34.22284698007968,
+    38.00856014159292,
+    37.96656173259669,
+    38.00856014159292,
+    38.0295942091865
+   ],
+   "timing": "host",
+   "status": "ok"
+  },
+  {
+   "time": "2026-12-08T10:03:15.825Z",
+   "level": "calibration",
+   "workload": "fma_throughput",
+   "engine": "wgsl",
+   "params": {
+    "invocations": 65536,
+    "loop": 1024,
+    "flops": 536870912,
+    "target_seconds": 1,
+    "dispatches": 2048,
+    "size": "small"
+   },
+   "metric": "seconds",
+   "unit": "s",
+   "values": [
+    0.00088037109375,
+    0.000880859375,
+    0.00088134765625,
+    0.00088037109375,
+    0.00088134765625
+   ],
+   "warmup": [
+    0.094,
+    0.1,
+    0.099,
+    0.05,
+    0.05,
+    0.02525,
+    0.025,
+    0.012625,
+    0.0125,
+    0.0064375,
+    0.0060625,
+    0.003125,
+    0.003125,
+    0.0015625,
+    0.001578125,
+    0.0015625,
+    0.0015625,
+    0.00117578125,
+    0.0011796875,
+    0.0009765625,
+    0.000978515625,
+    0.0008798828125,
+    0.0008818359375,
+    0.0008798828125,
+    0.000880859375
+   ],
+   "timing": "host",
+   "status": "ok"
+  },
+  {
+   "time": "2026-12-08T10:03:15.825Z",
+   "level": "calibration",
+   "workload": "fma_throughput",
+   "engine": "wgsl",
+   "params": {
+    "invocations": 65536,
+    "loop": 1024,
+    "flops": 536870912,
+    "target_seconds": 1,
+    "dispatches": 2048,
+    "size": "small"
+   },
+   "metric": "fma_throughput",
+   "unit": "GFLOP/s",
+   "values": [
+    609.8234208408209,
+    609.4853812505544,
+    609.1477162193906,
+    609.8234208408209,
+    609.1477162193906
+   ],
+   "warmup": [
+    5.711392680851064,
+    5.36870912,
+    5.422938505050505,
+    10.73741824,
+    10.73741824,
+    21.26221433663366,
+    21.47483648,
+    42.52442867326732,
+    42.94967296,
+    83.39742322330098,
+    88.55602672164949,
+    171.79869184,
+    171.79869184,
+    343.59738368,
+    340.1954293861386,
+    343.59738368,
+    343.59738368,
+    456.60781884385386,
+    455.0958724238411,
+    549.755813888,
+    548.6584968942116,
+    610.1618356137625,
+    608.8104251251384,
+    610.1618356137625,
+    609.4853812505544
+   ],
+   "timing": "host",
+   "status": "ok"
+  },
+  {
+   "time": "2026-12-08T10:03:15.825Z",
+   "level": "survey",
+   "workload": "app_survey",
+   "engine": "wgsl",
+   "params": {
+    "example": "synthetic_2d",
+    "gene": "geneB",
+    "seed": 0,
+    "variations": 57344,
+    "limits": "webgpu-default",
+    "size": "small"
+   },
+   "metric": "seconds_per_variation",
+   "unit": "s",
+   "values": [
+    0.0004723423549107143,
+    0.0004722377232142857,
+    0.0004723597935267857
+   ],
+   "warmup": [
+    0.00047195870535714283
+   ],
+   "timing": "wall",
+   "status": "ok"
+  },
+  {
+   "time": "2026-12-08T10:03:15.825Z",
+   "level": "survey",
+   "workload": "app_survey",
+   "engine": "wgsl",
+   "params": {
+    "example": "synthetic_2d",
+    "gene": "geneB",
+    "seed": 0,
+    "variations": 57344,
+    "limits": "webgpu-default",
+    "size": "small"
+   },
+   "metric": "illumination_seconds_per_variation",
+   "unit": "s",
+   "values": [
+    0.0004688720703125,
+    0.00046875,
+    0.0004688720703125
+   ],
+   "warmup": [
+    0.00046883719308035715
+   ],
+   "timing": "wall",
+   "status": "ok"
+  },
+  {
+   "time": "2026-12-08T10:03:15.825Z",
+   "level": "survey",
+   "workload": "app_survey",
+   "engine": "wgsl",
+   "params": {
+    "example": "synthetic_2d",
+    "gene": "geneB",
+    "seed": 0,
+    "variations": 57344,
+    "limits": "webgpu-default",
+    "size": "small"
+   },
+   "metric": "setup_seconds",
+   "unit": "s",
+   "values": [
+    0.199,
+    0.2,
+    0.2
+   ],
+   "warmup": [
+    0.179
+   ],
+   "timing": "wall",
+   "status": "ok"
+  },
+  {
+   "time": "2026-12-08T10:03:15.825Z",
+   "level": "survey",
+   "workload": "app_survey",
+   "engine": "wgsl",
+   "params": {
+    "example": "synthetic_2d",
+    "gene": "geneB",
+    "seed": 0,
+    "variations": 57344,
+    "limits": "webgpu-default",
+    "size": "small"
+   },
+   "metric": "seconds_per_checkpoint",
+   "unit": "s",
+   "values": [
+    0.9023571428571427,
+    0.9022857142857141,
+    0.9025714285714287
+   ],
+   "warmup": [
+    0.9023571428571427
+   ],
+   "timing": "wall",
+   "status": "ok"
+  },
+  {
+   "time": "2026-12-08T10:03:15.825Z",
+   "level": "survey",
+   "workload": "app_survey",
+   "engine": "wgsl",
+   "params": {
+    "example": "synthetic_2d",
+    "gene": "geneB",
+    "seed": 0,
+    "variations": 57344,
+    "limits": "webgpu-default",
+    "size": "small"
+   },
+   "metric": "niches",
+   "unit": "count",
+   "values": [
+    40,
+    40,
+    40
+   ],
+   "warmup": [
+    40
+   ],
+   "timing": null,
+   "status": "ok"
+  }
+ ]
+}

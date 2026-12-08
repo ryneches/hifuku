@@ -158,3 +158,12 @@ def test_the_committed_platforms_page_is_what_the_recorded_runs_give(report):
     committed = (ROOT / "docs" / "benchmarks" / "platforms.md").read_text()
     assert committed == page, ("docs/benchmarks/platforms.md is out of date; "
                                "run python scripts/bench_report.py")
+
+
+def test_a_packed_run_is_read_as_a_json_lines_run_is(report, tmp_path):
+    records = _surveys(_profiled(_machine("a", "GPU A"), "fused"), 1, 1)
+    bench = report._bench()
+    (tmp_path / "a.json").write_text(json.dumps(bench.pack(records)))
+    page = report.render_platforms(tmp_path)
+    assert "| GPU A" in page and "fused" in page
+    assert report.load_runs(tmp_path).height == 4

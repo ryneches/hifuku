@@ -108,6 +108,6 @@ def test_a_variant_that_needs_a_fused_fma_is_refused_without_a_self_test():
     chosen = choose_arithmetic(check=check, rounding=lambda: True, fused=lambda: False)
     assert not chosen.needs_fused_fma
     assert all(not a.needs_fused_fma for a in checked)
-    with pytest.raises(RuntimeError, match="does not fuse fma"):
+    with pytest.raises(RuntimeError, match="fma not fused"):
         choose_arithmetic(candidates=tuple(a for a in ARITHMETICS if a.needs_fused_fma),
                           check=check, rounding=lambda: True, fused=lambda: False)

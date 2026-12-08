@@ -11,15 +11,18 @@ or a laptop can be compared with the machines on the
 [summary](summary.md) and [tested platforms](platforms.md) pages. It runs
 three parts:
 
-1. **The device profile**: what your GPU does where the WGSL specification
+1. **Device profile**: what your GPU does where the WGSL specification
    leaves it a choice (the rounding mode, whether `fma` rounds once, whether
    tiny values are flushed to zero), how it meets the accuracy rules the
    specification fixes, and which float-float arithmetic it supports. The
    probes are the ones `python scripts/bench.py profile` runs.
 2. **Calibration**: the copy bandwidth, the float32 fma throughput and the
    cost of one submission, with the kernels and sizes of `bench.py`'s
-   `small` preset.
-3. **The app's survey**: the survey that [the app](../app.md) runs on gene B
+   `small` preset. Some browsers take long to report that the GPU has
+   finished (Firefox about 0.1 s), so the page times an empty submission
+   first, and runs each bandwidth and throughput submission for at least
+   ten times that long.
+3. **App survey**: the survey that [the app](../app.md) runs on gene B
    of the synthetic example, timed after one warm-up. `bench.py`'s
    `app_survey` workload times the same survey natively.
 
@@ -28,7 +31,7 @@ on other GPU work such as the interface's animation, and it is far too short
 to warm a phone enough to slow it. A much larger problem could; the form
 records whether the device was charging, for that case.
 
-## What is recorded, and what is not
+## Recorded information
 
 Browsers hide much about the machine on purpose, so that a page cannot
 recognize a visitor. The page reads what a browser does give: the client
@@ -44,12 +47,15 @@ you send it. In Chrome, the flag
 `chrome://flags/#enable-webgpu-developer-features` makes WebGPU report the
 GPU and its driver in full; turn it on if you want the record to name them.
 
-## Sending a run
+## Submitting runs
 
-Download the records, and attach the file to an issue in the Hifuku
-repository, or send it to the maintainers. A maintainer copies it into
-`docs/benchmarks/runs/` and runs `python scripts/bench_report.py`, which adds
-it to the summary and to the tested platforms.
+When the run ends, press **Submit on GitHub**. It copies the results, a
+few kilobytes of JSON, and opens a [benchmark issue](https://github.com/ryneches/hifuku/issues/new?template=benchmark.yml) with the device
+and the browser filled in; paste the results into its Records field and
+submit. **Download records** saves the same results as a `.json` file, which
+can be attached to the issue instead. A maintainer adds the run with
+`python scripts/bench.py import <issue number>` and
+`python scripts/bench_report.py`.
 
 <div class="hifuku-app hifuku-bench" id="bench"></div>
 <script type="module" src="../../app/bench.js"></script>

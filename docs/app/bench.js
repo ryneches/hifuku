@@ -6,8 +6,8 @@
 import { Backend } from "./backend.js";
 import { createPause, runSurvey } from "./driver.js";
 import { loadFramework } from "./format.js";
-import { hostInfo, jsonLines, machineOf, recordsOf, usefulRenderer } from "./host.js";
-import { copyBandwidth, fmaThroughput, submission } from "./gpu/calibrate.js";
+import { browserOf, hostInfo, issueUrl, machineOf, osOf, pack, recordsOf, usefulRenderer } from "./host.js";
+import { calibrationTarget, copyBandwidth, fmaThroughput, submission } from "./gpu/calibrate.js";
 import { GpuUnavailable, openDevice } from "./gpu/device.js";
 import { Kernels } from "./gpu/kernels.js";
 import { runProfile } from "./gpu/profile.js";
@@ -50,13 +50,21 @@ async function json(path) {
  */
 async function appSurvey(device, arithmetic, bench, repeats, say) {
   const { example, gene } = bench.app_survey;
-  const framework = await loadFramework(data(`examples/${example}/framework.json`));
-  const kernels = await Kernels.load(data(`examples/${example}/kernels-${arithmetic.name}.json`));
+  /** @type {<T>(path: string, load: (url: string) => Promise<T>) => Promise<T>} */
+  const fetched = async (path, load) => {
+    try {
+      return await load(data(path));
+    } catch (error) {
+      throw new Error(`${path}: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  };
+  const framework = await fetched(`examples/${example}/framework.json`, loadFramework);
+  const kernels = await fetched(`examples/${example}/kernels-${arithmetic.name}.json`, Kernels.load);
   const task = framework.tasks.find((/** @type {any} */ t) => t.gene === gene);
   /** @type {{open: number, wall: number, checkpoints: number[], variations: number, niches: number}[]} */
   const runs = [];
   for (let r = 0; r <= repeats; r++) {
-    say(r === 0 ? "The survey: the warm-up" : `The survey: ${r} of ${repeats}`);
+    say(r === 0 ? "Survey: warm-up" : `Survey: ${r} of ${repeats}`);
     const started = performance.now();
     const backend = await Backend.open(device, kernels, arithmetic, framework, task);
     const open = (performance.now() - started) / 1000;
@@ -137,11 +145,11 @@ async function main() {
     el("option", { value: "1" }, ["1 timed survey (quicker)"])]));
   const awake = /** @type {HTMLInputElement} */ (el("input", { type: "checkbox", checked: "" }));
   const go = /** @type {HTMLButtonElement} */ (el("button",
-    { class: "md-button md-button--primary", type: "button" }, ["Run the benchmark"]));
+    { class: "md-button md-button--primary", type: "button" }, ["Run benchmark"]));
   const save = /** @type {HTMLButtonElement} */ (el("button",
-    { class: "md-button", type: "button", disabled: "" }, ["Download the records"]));
-  const copy = /** @type {HTMLButtonElement} */ (el("button",
-    { class: "md-button", type: "button", disabled: "" }, ["Copy the records"]));
+    { class: "md-button", type: "button", disabled: "" }, ["Download records"]));
+  const submit = /** @type {HTMLButtonElement} */ (el("button",
+    { class: "md-button", type: "button", disabled: "" }, ["Submit on GitHub"]));
   const log = el("ol", { class: "log" });
   const results = el("div", { class: "results" });
   root.append(
@@ -153,18 +161,20 @@ async function main() {
       field("Power", power, "recorded with the run"),
       field("Notes", notes, "optional"),
       field("Length", repeats, "each survey is the one the app runs"),
-      el("label", { class: "toggle" }, [awake, " Keep the screen on while it runs"])]),
-    el("div", { class: "controls" }, [go, save, copy]), log, results);
+      el("label", { class: "toggle" }, [awake, " Keep screen on during run"])]),
+    el("div", { class: "controls" }, [go, save, submit]), log, results);
 
-  /** @type {string} */
-  let lines = "";
+  /** The packed run, as JSON. @type {string} */
+  let packed = "";
+  /** The fields the issue form is opened with. @type {Parameters<typeof issueUrl>[0]} */
+  let fields = {};
   /** @param {string} text */
   const say = (text) => { log.append(el("li", {}, [text])); };
 
   go.addEventListener("click", async () => {
     go.disabled = true;
     save.disabled = true;
-    copy.disabled = true;
+    submit.disabled = true;
     log.replaceChildren();
     results.replaceChildren();
     /** @type {any} */
@@ -175,17 +185,24 @@ async function main() {
     /** @type {{level: string, workload: string, status?: string, reason?: string, body?: any}[]} */
     const measured = [];
     try {
-      say("The device profile");
+      say("Device profile");
       const profile = await runProfile(opened.device, opened.adapter, probes, probe);
       const arithmetic = profile.chosen ? { name: profile.chosen,
         needsRuntime: probe.variants.find((/** @type {any} */ v) => v.name === profile.chosen).needs_runtime,
         runtimeGroup: probe.runtime_group } : null;
-      for (const [workload, run] of /** @type {[string, Function][]} */ ([["copy_bandwidth", copyBandwidth],
-        ["fma_throughput", fmaThroughput], ["submission", submission]])) {
+      // The empty submission comes first: its time sets the target of the
+      // other two (calibrationTarget).
+      /** @type {number} */
+      let floor = 0;
+      for (const [workload, run] of /** @type {[string, Function][]} */ ([["submission", submission],
+        ["copy_bandwidth", copyBandwidth], ["fma_throughput", fmaThroughput]])) {
         say(`Calibration: ${workload.replace("_", " ")}`);
         try {
-          for (const body of await run(opened.device, bench, CALIBRATION_REPEATS)) {
+          const target = calibrationTarget(bench.target_seconds, floor);
+          for (const body of await run(opened.device, { ...bench, target_seconds: target },
+            CALIBRATION_REPEATS)) {
             measured.push({ level: "calibration", workload, body });
+            if (workload === "submission") floor = median(body.values);
           }
         } catch (error) {
           measured.push({ level: "calibration", workload, status: "error",
@@ -210,11 +227,15 @@ async function main() {
       const machine = machineOf({ host, adapterInfo: info, limits: opened.adapter.limits,
         profile, user, bench });
       const records = recordsOf(machine, bench.size, measured);
-      lines = jsonLines(records);
+      packed = JSON.stringify(pack(records));
+      const browser = browserOf(host.ua, host.hints?.fullVersionList ?? null);
+      fields = { device: user.device, gpu: user.gpu, browser: `${browser.name} ${browser.version}`.trim(),
+        os: osOf(host.ua, host.hints), notes: [user.power !== "unknown" ? user.power : "", user.notes]
+          .filter(Boolean).join("; ") };
       showResults(results, profile, records);
-      say("Done. Download the records, and send the file as the page above says.");
+      say("Done. Submit on GitHub copies the results and opens an issue; paste them into its Records field.");
       save.disabled = false;
-      copy.disabled = false;
+      submit.disabled = false;
     } catch (error) {
       say(`The benchmark failed: ${error instanceof Error ? error.message : String(error)}`);
     } finally {
@@ -225,17 +246,31 @@ async function main() {
 
   save.addEventListener("click", () => {
     const stamp = new Date().toISOString().replace(/[-:]/g, "").replace(/\.\d+Z$/, "Z");
-    const link = el("a", { href: URL.createObjectURL(new Blob([lines], { type: "application/x-ndjson" })),
-      download: `bench-browser-${stamp}.jsonl` });
+    const link = el("a", { href: URL.createObjectURL(new Blob([packed], { type: "application/json" })),
+      download: `bench-browser-${stamp}.json` });
     link.click();
     setTimeout(() => URL.revokeObjectURL(/** @type {HTMLAnchorElement} */ (link).href), 1000);
   });
-  copy.addEventListener("click", async () => {
+  // The results go through the clipboard: a few kilobytes, too long for the
+  // link that opens the issue form.  The copy comes first, while the click
+  // still allows it, then the form opens in a new tab.
+  submit.addEventListener("click", async () => {
+    const url = issueUrl(fields);
+    const kilobytes = (packed.length / 1024).toFixed(1);
     try {
-      await navigator.clipboard.writeText(lines);
-      copy.textContent = "Copied";
+      await navigator.clipboard.writeText(packed);
+      say(`Copied the results (${kilobytes} KB). Paste them into the issue's Records field.`);
+      window.open(url, "_blank", "noopener");
     } catch {
-      copy.textContent = "Copying was refused; download instead";
+      // No clipboard: the text is shown, selected, to copy by hand.
+      const box = /** @type {HTMLTextAreaElement} */ (el("textarea",
+        { class: "manual-copy", readonly: "", rows: "6" }));
+      box.value = packed;
+      results.prepend(el("p", {}, ["This browser refused to copy. Copy the text below, then ",
+        el("a", { href: url, target: "_blank", rel: "noopener" }, ["open the issue form"]),
+        " and paste it into the Records field."]), box);
+      box.focus();
+      box.select();
     }
   });
 }
@@ -252,13 +287,19 @@ function showResults(box, profile, records) {
   const table = (rows) => el("table", {}, rows.map(([k, v]) => el("tr", {}, [el("th", {}, [k]), el("td", {}, [v])])));
   const broken = Object.entries(profile.rules).filter(([, r]) => /** @type {any} */ (r).violations)
     .map(([k]) => k);
-  /** @param {string} workload @param {string} metric */
-  const value = (workload, metric) => {
+  /**
+   * The median of a workload's metric, scaled and with its unit, or why the
+   * workload has none.
+   * @param {string} workload @param {string} metric @param {number} scale @param {string} unit
+   */
+  const value = (workload, metric, scale, unit) => {
     const r = records.find((x) => x.workload === workload && x.metric === metric && x.status === "ok");
-    return r ? median(r.values) : NaN;
+    if (r) return `${sig(scale * median(r.values))} ${unit}`;
+    const failed = records.find((x) => x.workload === workload && x.status !== "ok");
+    return failed ? `${failed.status}: ${failed.reason}` : "not measured";
   };
   box.append(
-    el("h3", {}, ["The device"]),
+    el("h3", {}, ["Device"]),
     table([["Rounding", `add ${b.rounding_add}, multiply ${b.rounding_multiply}`],
       ["fma", `${profile.summary.fma} (expression ${b.fma_expression}, function ${b.fma_function}, ` +
         `from memory ${b.fma_from_memory})`],
@@ -266,12 +307,12 @@ function showResults(box, profile, records) {
       ["Signed zero", b.signed_zero], ["Reassociation", b.reassociation],
       ["Accuracy rules", broken.length ? `outside the specification: ${broken.join(", ")}` : "all met"],
       ...Object.entries(profile.variants).map(([k, v]) => /** @type {[string, string]} */ ([k, String(v)]))]),
-    el("h3", {}, ["The timings (medians)"]),
-    table([["Copy bandwidth", `${sig(value("copy_bandwidth", "bandwidth"))} GB/s`],
-      ["fma throughput", `${sig(value("fma_throughput", "fma_throughput"))} GFLOP/s`],
-      ["One submission", `${sig(1e6 * value("submission", "seconds"))} µs`],
-      ["The app's survey", `${sig(1e6 * value("app_survey", "seconds_per_variation"))} µs per variation`],
-      ["Its setup", `${sig(value("app_survey", "setup_seconds"))} s`]]));
+    el("h3", {}, ["Timings (medians)"]),
+    table([["Copy bandwidth", value("copy_bandwidth", "bandwidth", 1, "GB/s")],
+      ["fma throughput", value("fma_throughput", "fma_throughput", 1, "GFLOP/s")],
+      ["Empty submission", value("submission", "seconds", 1e6, "µs")],
+      ["App survey", value("app_survey", "seconds_per_variation", 1e6, "µs per variation")],
+      ["Survey setup", value("app_survey", "setup_seconds", 1, "s")]]));
 }
 
 main();

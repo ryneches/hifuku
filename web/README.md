@@ -96,7 +96,7 @@ a desktop, are checked by hand.
 `widgets/trace/vendor/`, with its version and license in
 `widgets/trace/vendor/VENDOR.md`.
 
-## The browser benchmark
+## Browser benchmark
 
 `docs/benchmarks/browser.md` runs `docs/app/bench.js`: the device profile
 (`docs/app/gpu/profile.js`, which runs the probes Python exports in
@@ -107,7 +107,7 @@ app's survey, and writes records in `bench.py`'s format (`docs/app/host.js`).
 whole page in headless Chromium:
 
 ```
-mkdocs build -d /tmp/hifuku-site && cd web && npm run smoke:bench -- /tmp/hifuku-site --out records.jsonl
+mkdocs build -d /tmp/hifuku-site && cd web && npm run smoke:bench -- /tmp/hifuku-site --out run.json
 ```
 
 On a system that the pinned Playwright does not support yet, set

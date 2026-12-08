@@ -427,3 +427,73 @@ def test_runs_concatenate_into_one_table(bench, tmp_path):
                                if line["status"] == "ok")
     assert table["run"].n_unique() == 2
     assert {"machine_host", "workload", "engine", "metric", "value"} <= set(table.columns)
+
+
+def _records(run="r1", n=3):
+    machine = {"host": "h", "runtime": "python"}
+    return [{"schema": 1, "run": run, "time": f"2026-12-08T10:0{k}:00+00:00",
+             "machine": machine, "level": "calibration", "workload": "submission",
+             "engine": "wgsl", "params": {"size": "small"}, "metric": "seconds",
+             "unit": "s", "values": [0.1 * k], "warmup": [], "timing": "host",
+             "status": "ok"} for k in range(n)]
+
+
+def test_a_packed_run_holds_the_machine_once_and_unpacks_to_its_records(bench):
+    records = _records()
+    packed = bench.pack(records)
+    assert packed["format"] == bench.PACKED
+    assert all("machine" not in m for m in packed["measurements"])
+    assert bench.unpack(json.loads(json.dumps(packed))) == records
+    with pytest.raises(ValueError, match="more than one run"):
+        bench.pack(records + _records(run="r2", n=1))
+
+
+def test_a_run_is_packed_when_it_ends(bench, tmp_path):
+    out = tmp_path / "run.json"
+    bench.main(["run", "--size", "smoke", "--repeats", "2", "--workload", "submission",
+                "--engine", "cpu", "wgsl", "--out", str(out)])
+    document = json.loads(out.read_text())
+    assert document["format"] == bench.PACKED
+    assert not (tmp_path / "run.jsonl").exists()
+    assert {r["workload"] for r in bench.read_records(out)} == {"submission"}
+
+
+def test_load_reads_packed_and_json_lines_runs_alike(bench, tmp_path):
+    records = _records()
+    (tmp_path / "a.jsonl").write_text("".join(json.dumps(r) + "\n" for r in records))
+    (tmp_path / "b.json").write_text(json.dumps(bench.pack(records)))
+    a = bench.load([tmp_path / "a.jsonl"])
+    b = bench.load([tmp_path / "b.json"])
+    assert a.equals(b)
+    assert [p.name for p in bench.run_files(tmp_path)] == ["a.jsonl", "b.json"]
+
+
+def test_a_run_is_found_in_an_issue_body_however_it_was_pasted(bench):
+    packed = bench.pack(_records())
+    text = json.dumps(packed)
+    fenced = f"### Device\n\nPhone\n\n### Records\n\n```json\n{text}\n```\n\n### Notes\n\n_No response_"
+    assert bench.submission_from_text(fenced)[0] == packed
+    assert bench.submission_from_text(f"### Records\n\n{text}\n")[0] == packed
+    url = "https://github.com/user-attachments/files/123/bench-provner.json"
+    assert bench.submission_from_text(f"### Files\n\n[bench-provner.json]({url})") == (None, [url])
+
+
+def test_an_issue_is_imported_into_the_runs(bench, tmp_path):
+    packed = bench.pack(_records())
+    path = bench.import_issue(7, folder=tmp_path,
+                              body=lambda n, repo: f"```json\n{json.dumps(packed)}\n```")
+    assert path.name == "bench-h-20261208T100000Z.json"
+    assert bench.read_records(path) == bench.unpack(packed)
+    with pytest.raises(FileExistsError):
+        bench.import_issue(7, folder=tmp_path,
+                           body=lambda n, repo: f"```json\n{json.dumps(packed)}\n```")
+    # An attached JSON Lines file is packed as it is written.
+    lines = "".join(json.dumps(r) + "\n" for r in _records(run="r3"))
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    other = bench.import_issue(8, folder=elsewhere,
+                               body=lambda n, repo: "https://github.com/u/f/run.jsonl",
+                               download=lambda url: lines)
+    assert json.loads(other.read_text())["run"] == "r3"
+    with pytest.raises(ValueError, match="holds no benchmark run"):
+        bench.import_issue(9, folder=tmp_path, body=lambda n, repo: "nothing here")

@@ -23,7 +23,14 @@ describe only what is current.
   profile, the calibration workloads and the app's survey in a browser, and
   writes records in `bench.py`'s format, so phones and browsers join the
   summary and the platforms page. `bench.py`'s new `app_survey` workload
-  times the same survey natively, and the summary compares the two.
+  times the same survey natively, and the summary compares the two. Runs are
+  contributed through a GitHub issue form, labelled `benchmark`: the page
+  copies its results and opens the form, and `bench.py import` writes the
+  run of an issue into the recorded runs.
+- `bench.py` packs each run into one JSON document when it ends (`.json`),
+  with the machine written once; the records go to a JSON Lines file while
+  the run goes on, so a run that stops early keeps what it measured.
+  `bench.py pack` packs an older run, and every reader takes both forms.
 - The WGSL tests are sorted by what a failure means. The kernel tests run
   every float-float variant the device supports, against analytic bounds,
   and a failure is a fault in the code. `tests/test_wgsl_support.py` checks

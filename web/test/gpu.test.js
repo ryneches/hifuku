@@ -53,7 +53,7 @@ describe("device", () => {
     probe.fma.sha256 = sha(probe.fma.source);
     const { device } = await openDevice({ allowSoftware: true });
     const support = await variantSupport(device, probe);
-    expect(support["fast-fma"]).toMatch(/does not fuse fma/);
+    expect(support["fast-fma"]).toMatch(/fma not fused/);
     expect(support["int-split"]).toBe("supported");
     device.destroy();
   });
