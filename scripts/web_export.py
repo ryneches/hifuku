@@ -167,6 +167,7 @@ def bench_kernels() -> dict:
     from hifuku.constants import WGSL_WORKGROUP_SIZE
     copy, fma, empty = bench._wgsl_kernels()
     words, invocations = bench._CALIBRATION["small"]
+    indices = np.unique(np.linspace(0, invocations - 1, 257).astype(np.int64))
     return {"schema": bench.SCHEMA, "size": "small", "workgroup_size": WGSL_WORKGROUP_SIZE,
             "commit": bench._git_commit(), "dirty": bench._git_dirty(),
             "app_survey": {"example": "synthetic_2d", "gene": APP_GENE},
@@ -174,7 +175,12 @@ def bench_kernels() -> dict:
             "max_dispatches": bench._CALIBRATION_DISPATCHES,
             "copy": {"source": copy, "sha256": _sha(copy), "words": words},
             "fma": {"source": fma, "sha256": _sha(fma), "invocations": invocations,
-                    "loop": bench._FMA_LOOP},
+                    "loop": bench._FMA_LOOP,
+                    # The host's results at a sample of invocations, which the
+                    # browser compares with the device's (bench.fma_check_reason).
+                    "check": {"indices": [int(i) for i in indices],
+                              "expected": [float(x) for x in bench.fma_expected(indices)],
+                              "tolerance": bench.FMA_TOLERANCE}},
             "submission": {"source": empty, "sha256": _sha(empty)}}
 
 

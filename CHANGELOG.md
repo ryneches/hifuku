@@ -31,6 +31,13 @@ describe only what is current.
   with the machine written once; the records go to a JSON Lines file while
   the run goes on, so a run that stops early keeps what it measured.
   `bench.py pack` packs an older run, and every reader takes both forms.
+- The fma calibration checks its work, natively and in the browser: the
+  results are read back and compared with the host's, and the kernel counts
+  its workgroups, so that a compiler that shortens the loop or a driver that
+  skips a dispatch gives an error, not a throughput. A Pixel 9a had reported
+  4.2 TFLOP/s.
+- A workflow labels every issue that holds a benchmark run, since the GitHub
+  app opens a plain issue in place of the form.
 - The WGSL tests are sorted by what a failure means. The kernel tests run
   every float-float variant the device supports, against analytic bounds,
   and a failure is a fault in the code. `tests/test_wgsl_support.py` checks

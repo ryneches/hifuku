@@ -384,9 +384,14 @@ def _wgsl_kernels():
     copy = ("@group(0) @binding(0) var<storage, read> source: array<u32>;\n"
             "@group(0) @binding(1) var<storage, read_write> sink: array<u32>;\n"
             + head + "    if (i < arrayLength(&sink)) { sink[i] = source[i]; }\n}\n")
+    # One count per workgroup, so that the host can tell that every dispatch
+    # ran: _fma_checked compares the count with the dispatches it submitted.
     fma_loop = ("@group(0) @binding(0) var<storage, read_write> sink: array<f32>;\n"
-                + head
-                + "    if (i >= arrayLength(&sink)) { return; }\n"
+                "@group(0) @binding(1) var<storage, read_write> count: atomic<u32>;\n"
+                + head.replace("vec3<u32>)", "vec3<u32>,\n        @builtin(local_invocation_index) "
+                               "lid: u32)", 1)
+                + "    if (lid == 0u) { atomicAdd(&count, 1u); }\n"
+                "    if (i >= arrayLength(&sink)) { return; }\n"
                 "    var a = f32(i) * 1e-9; var b = a + 1e-9; var c = b + 1e-9; "
                 "var d = c + 1e-9;\n"
                 f"    for (var k = 0u; k < {_FMA_LOOP}u; k = k + 1u) {{\n"
@@ -437,6 +442,53 @@ def _copy_bandwidth(engine, size, repeats):
     yield rate(record, "bandwidth", "GB/s", 8 * words / 1e9)
 
 
+#: The largest relative difference between an fma loop's result on the
+#: device and on the host.  The host rounds the multiply and the add apart;
+#: a device may fuse them, which moves a step by at most half a unit in the
+#: last place, 6e-8 relative, and the loop's contraction (0.999 per step)
+#: keeps the sum of those moves over 1024 steps below 641 of them, 3.8e-5
+#: relative.  A loop one iteration short misses by 5.6e-4.
+FMA_TOLERANCE = 2e-4
+
+
+def fma_expected(indices) -> np.ndarray:
+    """The fma kernel's result at each invocation index, on the host.
+
+    The kernel's float32 recurrence, with the multiply and the add rounded
+    apart: ``x = fma(x, 0.999, 1e-7)``, 1024 times, from four starts.
+    """
+    f = np.float32
+    i = np.asarray(indices, dtype=np.float32)
+    a = i * f(1e-9)
+    b = a + f(1e-9)
+    c = b + f(1e-9)
+    d = c + f(1e-9)
+    chains = [a, b, c, d]
+    for _ in range(_FMA_LOOP):
+        chains = [x * f(0.999) + f(1e-7) for x in chains]
+    a, b, c, d = chains
+    return (a + b + c + d).astype(np.float64)
+
+
+def fma_check_reason(sink, launched: int | None = None, counted: int | None = None):
+    """Why the fma loop's results do not show its work, or None.
+
+    ``sink`` must match :func:`fma_expected` within :data:`FMA_TOLERANCE`,
+    and ``counted``, the workgroups the kernel counted, must be ``launched``.
+    """
+    sink = np.asarray(sink, dtype=np.float64)
+    expected = fma_expected(np.arange(len(sink)))
+    off = np.abs(sink - expected) / expected
+    if not np.all(off <= FMA_TOLERANCE):
+        k = int(np.argmax(np.where(np.isfinite(off), off, np.inf)))
+        return (f"the fma loop's result at invocation {k} is {sink[k]:.6g}, not "
+                f"{expected[k]:.6g}: the device did not run the loop as written")
+    if launched is not None and counted != launched % 2**32:
+        return (f"the kernel counted {counted} workgroups of the {launched} submitted: "
+                f"some dispatches did not run")
+    return None
+
+
 @workload("calibration", "fma_throughput", ("wgsl", "cuda"))
 def _fma_throughput(engine, size, repeats):
     n_inv = _CALIBRATION[size][1]
@@ -449,11 +501,23 @@ def _fma_throughput(engine, size, repeats):
         from hifuku.constants import WGSL_WORKGROUP_SIZE as G
         r = Resident()
         r.alloc("sink", np.float32, (n_inv,))
-        step = Step(_wgsl_kernels()[1], r.grid(-(-n_inv // G)), ("sink",), name="fma")
-        n, warm, values = _amortized(lambda k: r.run([step] * k), time_wgsl, target,
-                                     repeats)
-        record = measured({**params, "dispatches": n}, warm, values, "host")
+        r.alloc("count", np.uint32, (1,))
+        grid = r.grid(-(-n_inv // G))
+        step = Step(_wgsl_kernels()[1], grid, ("sink", "count"), name="fma")
+        per_dispatch = int(np.prod(grid))
+        submitted = 0
+
+        def run_n(k):
+            nonlocal submitted
+            submitted += k
+            r.run([step] * k)
+        n, warm, values = _amortized(run_n, time_wgsl, target, repeats)
+        reason = fma_check_reason(r.read("sink", 0, n_inv), submitted * per_dispatch,
+                                  int(r.read("count", 0, 1)[0]))
         r.release()
+        if reason is not None:
+            raise RuntimeError(reason)
+        record = measured({**params, "dispatches": n, "checked": True}, warm, values, "host")
     else:
         from numba import cuda, float32
 
@@ -479,7 +543,10 @@ def _fma_throughput(engine, size, repeats):
             for _ in range(k):
                 fma_loop[-(-n_inv // 128), 128](sink)
         n, warm, values = _amortized(run_n, time_cuda, target, repeats)
-        record = measured({**params, "dispatches": n}, warm, values, "device")
+        reason = fma_check_reason(sink.copy_to_host())
+        if reason is not None:
+            raise RuntimeError(reason)
+        record = measured({**params, "dispatches": n, "checked": True}, warm, values, "device")
     yield record
     yield rate(record, "fma_throughput", "GFLOP/s", flops / 1e9)
 

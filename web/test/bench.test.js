@@ -2,7 +2,8 @@ import { describe, expect, test } from "vitest";
 import { readFileSync } from "node:fs";
 import { openDevice } from "../../docs/app/gpu/device.js";
 import { checkProbe, fmaSummary, runProfile, subnormalSummary } from "../../docs/app/gpu/profile.js";
-import { amortized, calibrationTarget, copyBandwidth, fmaThroughput, submission } from "../../docs/app/gpu/calibrate.js";
+import { amortized, calibrationTarget, copyBandwidth, fmaCheckReason, fmaThroughput, submission } from "../../docs/app/gpu/calibrate.js";
+import { createHash } from "node:crypto";
 import { browserOf, inferredBackend, issueUrl, machineOf, osOf, pack, PACKED, recordsOf, usefulRenderer } from "../../docs/app/host.js";
 
 /** @param {string} p */
@@ -75,16 +76,38 @@ describe("calibration", () => {
     expect(values[0]).toBeCloseTo(0.004);
   });
 
+  test("the fma check refuses a short loop and a missing dispatch", () => {
+    const check = { indices: [0, 1], expected: [2.5e-4, 2.5e-4], tolerance: 2e-4 };
+    expect(fmaCheckReason(Float32Array.from([2.5e-4, 2.5e-4]), check, 8, 8)).toBeNull();
+    expect(fmaCheckReason(Float32Array.from([2.5e-4, 2.4e-4]), check, 8, 8)).toMatch(/did not run the loop/);
+    expect(fmaCheckReason(Float32Array.from([2.5e-4, 2.5e-4]), check, 8, 7)).toMatch(/dispatches did not run/);
+  });
+
+  test("an fma loop cut short on the device is an error, not a throughput", async () => {
+    const { device } = await openDevice({ allowSoftware: true });
+    const bench = { ...data("bench.json"), target_seconds: 0.001, max_dispatches: 2 };
+    const source = bench.fma.source.replace("k < 1024u", "k < 1000u");
+    bench.fma = { ...bench.fma, source, sha256: createHash("sha256").update(source).digest("hex") };
+    await expect(fmaThroughput(device, bench, 1)).rejects.toThrow(/did not run the loop/);
+    device.destroy();
+  });
+
   test("each workload runs and gives bench.py's metrics", async () => {
     const { device } = await openDevice({ allowSoftware: true });
     const bench = { ...data("bench.json"), target_seconds: 0.001, max_dispatches: 4 };
     bench.copy = { ...bench.copy, words: 1 << 14 };
-    bench.fma = { ...bench.fma, invocations: 1 << 10 };
+    // A smaller run, checked at the sampled invocations it holds.
+    const inside = bench.fma.check.indices.map((/** @type {number} */ i, /** @type {number} */ k) => [i, k])
+      .filter((/** @type {number[]} */ [i]) => i < 1 << 10);
+    bench.fma = { ...bench.fma, invocations: 1 << 10, check: { ...bench.fma.check,
+      indices: inside.map((/** @type {number[]} */ [i]) => i),
+      expected: inside.map((/** @type {number[]} */ [, k]) => bench.fma.check.expected[k]) } };
     const copy = await copyBandwidth(device, bench, 2);
     expect(copy.map((m) => m.metric)).toEqual(["seconds", "bandwidth"]);
     expect(copy[0].params.bytes_moved).toBe(8 * (1 << 14));
     const fma = await fmaThroughput(device, bench, 2);
     expect(fma[1].unit).toBe("GFLOP/s");
+    expect(fma[0].params.checked).toBe(true);
     const one = await submission(device, bench, 2);
     expect(one[0].values).toHaveLength(2);
     expect(one[0].timing).toBe("host");
