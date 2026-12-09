@@ -74,16 +74,17 @@ export function createPause() {
  * Run a survey from its seed until the halt rule stops it, the budget ends,
  * the signal aborts it, or the device is lost.  When pause asks for it, the
  * run pauses before its next submission, gives onPause the survey so far,
- * and goes on at the resume.
+ * and goes on at the resume.  The task is the backend's, sized to its
+ * walker count.
  * @param {import("./backend.js").Backend} b
  * @param {any} framework
- * @param {any} task
  * @param {{onCheckpoint?: (cp: Checkpoint) => void|Promise<void>,
  *   onPause?: (result: SurveyResult) => void|Promise<void>,
  *   pause?: ReturnType<typeof createPause>, signal?: AbortSignal, lost?: Promise<string>}} [options]
  * @returns {Promise<SurveyResult>}
  */
-export async function runSurvey(b, framework, task, { onCheckpoint, onPause, pause, signal, lost } = {}) {
+export async function runSurvey(b, framework, { onCheckpoint, onPause, pause, signal, lost } = {}) {
+  const task = b.task;
   const p = task.params;
   const C = framework.constants;
   if (p.halt_rule !== "qd_score") throw new Error(`the halt rule ${p.halt_rule} is not supported here`);

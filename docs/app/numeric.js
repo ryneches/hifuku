@@ -161,6 +161,18 @@ export function fromBase64Words(text) {
 }
 
 /**
+ * Base64 of little-endian 32-bit words, as web_export.py writes it.
+ * @param {Uint32Array} words
+ */
+export function toBase64Words(words) {
+  const bytes = new Uint8Array(words.buffer, words.byteOffset, words.byteLength);
+  let text = "";
+  for (let i = 0; i < bytes.length; i += 0x8000)
+    text += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(text);
+}
+
+/**
  * The float32 that WGSL's ordered_u32 maps to word, as archive._unordered.
  * @param {number} word
  */

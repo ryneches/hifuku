@@ -362,10 +362,13 @@ async function main() {
     session.reset();
     clearSelection();
     bar.style.width = "0";
-    progress.setAttribute("aria-valuemax", String(task.n_checkpoints));
+    // The run's checkpoints follow the walker count this device holds, which
+    // is known once the backend is open (start).
+    progress.setAttribute("aria-valuemax", "1");
     progress.setAttribute("aria-valuenow", "0");
-    chartModel.set("geometry", { vertices: framework.chart.vertices, origin: task.params.origin,
-      cell: task.params.cell, labels: framework.chart.anchors });
+    chartModel.set("geometry", { vertices: framework.chart.vertices,
+      origin: task.inputs.requested.origin, cell: task.inputs.requested.cell,
+      labels: framework.chart.anchors });
     chartModel.set("cells", new Int32Array(0));
     chartModel.set("values", new Float32Array(0));
     traceModel.set("series", {});
@@ -396,7 +399,7 @@ async function main() {
     await discard();
     selectGene();
     move(event);
-    const task = framework.tasks.find((/** @type {any} */ t) => t.gene === gene.value);
+    const exported = framework.tasks.find((/** @type {any} */ t) => t.gene === gene.value);
     const asked = generation;
     pause = createPause();
     control = new AbortController();
@@ -404,8 +407,11 @@ async function main() {
     const thisPause = pause;
     current = (async () => {
       try {
-        backend = await Backend.open(opened.device, /** @type {Kernels} */ (kernels), arithmetic, framework, task);
-        const result = await runSurvey(backend, framework, task, {
+        backend = await Backend.open(opened.device, /** @type {Kernels} */ (kernels), arithmetic, framework, exported);
+        // The task sized to the walker count this device holds.
+        const task = backend.task;
+        progress.setAttribute("aria-valuemax", String(task.n_checkpoints));
+        const result = await runSurvey(backend, framework, {
           signal, lost: opened.lost, pause: thisPause,
           onCheckpoint: (cp) => {
             if (asked !== generation) return;

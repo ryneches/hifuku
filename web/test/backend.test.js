@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { openDevice, chooseArithmetic } from "../../docs/app/gpu/device.js";
 import { Kernels } from "../../docs/app/gpu/kernels.js";
 import { Backend } from "../../docs/app/backend.js";
+import { buildSetup, chooseWalkers } from "../../docs/app/gpu/setup.js";
 
 /** @param {string} p */
 const read = (p) => JSON.parse(readFileSync(new URL(p, import.meta.url), "utf8"));
@@ -22,9 +23,123 @@ test("a setup whose buffers the device cannot make is refused with the reason", 
   const { device } = await openDevice({ allowSoftware: true });
   const arithmetic = await chooseArithmetic(device, read("../../docs/app/data/probe.json"));
   const kernels = new Kernels(read(`../../docs/app/data/examples/synthetic_2d/kernels-${arithmetic.name}.json`));
-  const pool = task.setup.find((/** @type {any} */ op) => op.op === "alloc" && op.name === "pool_state");
-  pool.words = device.limits.maxBufferSize;   // four times the largest buffer
+  // The walkers' partials, at the largest buffer per walker: far past what
+  // the device holds.
+  const partials = task.inputs.walk_buffers.find((/** @type {any} */ b) => b[0] === "walk_partials");
+  partials[1] = device.limits.maxBufferSize;
   await expect(Backend.open(device, kernels, arithmetic, fw, task)).rejects.toThrow(/could not be set up/);
+  device.destroy();
+});
+
+/**
+ * The device, with the out-of-memory error scopes whose turn fail(k) names
+ * (k counts them from 1, as they are pushed) reporting an error.  With
+ * invalidToo, a validation scope pushed inside a failing out-of-memory scope
+ * reports an error as well, as on a real device, where every later use of a
+ * buffer that could not be made is invalid.
+ * @param {GPUDevice} device
+ * @param {(k: number) => boolean} fail
+ * @param {{invalidToo?: boolean}} [options]
+ */
+function tight(device, fail, { invalidToo = false } = {}) {
+  /** @type {{filter: string, k: number}[]} */
+  const scopes = [];
+  let k = 0;
+  return /** @type {GPUDevice} */ (new Proxy(device, {
+    get(target, key) {
+      if (key === "pushErrorScope") {
+        return (/** @type {GPUErrorFilter} */ filter) => {
+          scopes.push({ filter, k: filter === "out-of-memory" ? ++k : k });
+          target.pushErrorScope(filter);
+        };
+      }
+      if (key === "popErrorScope") {
+        return async () => {
+          const real = await target.popErrorScope();
+          const scope = /** @type {{filter: string, k: number}} */ (scopes.pop());
+          if (scope.filter === "out-of-memory" && fail(scope.k)) {
+            return { message: "out of memory (simulated)" };
+          }
+          if (scope.filter === "validation" && invalidToo && scope.k > 0 && fail(scope.k)) {
+            return { message: "invalid buffer (simulated)" };
+          }
+          return real;
+        };
+      }
+      const value = Reflect.get(target, key, target);
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+  }));
+}
+
+/** The synthetic example's gene B, on a device of this machine. */
+async function geneB() {
+  const fw = read("../../docs/app/data/examples/synthetic_2d/framework.json");
+  const task = fw.tasks.find((/** @type {any} */ t) => t.gene === "geneB");
+  const { device } = await openDevice({ allowSoftware: true });
+  const arithmetic = await chooseArithmetic(device, read("../../docs/app/data/probe.json"));
+  const kernels = new Kernels(read(`../../docs/app/data/examples/synthetic_2d/kernels-${arithmetic.name}.json`));
+  const limits = { storage: device.limits.maxStorageBufferBindingSize,
+                   workgroups: device.limits.maxComputeWorkgroupsPerDimension };
+  return { fw, task, device, arithmetic, kernels, limits };
+}
+
+test("on an out-of-memory error of the walkers' buffers the walker count halves", async () => {
+  const { fw, task, device, arithmetic, kernels, limits } = await geneB();
+  const first = chooseWalkers(fw, task, limits);
+  // The probe of the walkers' buffers fails twice; the setup then fits.
+  const b = await Backend.open(tight(device, (k) => k <= 2), kernels, arithmetic, fw, task);
+  expect(b.task.M).toBe(Math.floor(Math.floor(first / 2) / 2));
+  expect((await b.readStats()).nKeys).toBe(task.seed.niches.length);
+  b.release();
+  device.destroy();
+});
+
+test("on an out-of-memory error of the setup the pool's capacity halves", async () => {
+  const { fw, task, device, arithmetic, kernels, limits } = await geneB();
+  const first = chooseWalkers(fw, task, limits);
+  const full = buildSetup(fw, task, { M: first, limits }).capacity;
+  // The probe passes, and the first setup fails, with the validation errors
+  // that follow from a buffer that could not be made.
+  const b = await Backend.open(tight(device, (k) => k === 2, { invalidToo: true }),
+                               kernels, arithmetic, fw, task);
+  expect(b.task.M).toBe(first);
+  expect(b.task.pool.capacity).toBe(Math.floor(full / 2));
+  expect((await b.readStats()).nKeys).toBe(task.seed.niches.length);
+  b.release();
+  device.destroy();
+});
+
+test("a stated walker count is not probed: its setup's capacity halves instead", async () => {
+  const { fw, device, arithmetic, kernels, task: exported } = await geneB();
+  const task = structuredClone(exported);
+  task.inputs.requested.n_walkers = 64;
+  // The first out-of-memory scope fails: it would be the probe's, had the
+  // stated count been probed, and is the setup's.
+  const b = await Backend.open(tight(device, (k) => k === 1), kernels, arithmetic, fw, task);
+  expect(b.task.M).toBe(64);
+  expect(b.task.params.n_walkers).toBe(64);
+  b.release();
+  device.destroy();
+});
+
+test("a setup that throws gives back its error scopes and its buffers", async () => {
+  const { fw, task, device, arithmetic } = await geneB();
+  const file = read(`../../docs/app/data/examples/synthetic_2d/kernels-${arithmetic.name}.json`);
+  const digest = file.templates.geneB["resident.fill"];
+  file.sources[digest] += "\n// changed";
+  await expect(Backend.open(device, new Kernels(file), arithmetic, fw, task)).rejects.toThrow(/digest/);
+  // No scope is left open: a pop with none to pop is refused.
+  await expect(device.popErrorScope()).rejects.toThrow();
+  device.destroy();
+});
+
+test("a stated walker count is kept, and a setup that never fits is refused", async () => {
+  const { fw, task, device, arithmetic, kernels } = await geneB();
+  // Every setup fails: the capacity halves down to the seeds, and then the
+  // setup is refused, with the stated walker count kept throughout.
+  await expect(Backend.open(tight(device, () => true), kernels, arithmetic, fw, task, { M: 64 }))
+    .rejects.toThrow(/could not be set up/);
   device.destroy();
 });
 
@@ -38,9 +153,9 @@ test("the seeded backend reads back the seed", async () => {
 });
 
 test("after a batch, keys come sorted and every elite unpacks to a tree", async () => {
-  const { b, task, device } = await opened();
+  const { b, device } = await opened();
   const keys = await b.readKeys(0);
-  await b.submitBatch(keys, task.per_checkpoint, -Infinity);
+  await b.submitBatch(keys, b.task.per_checkpoint, -Infinity);
   const stats = await b.readStats();
   expect(stats.nKeys).toBeGreaterThan(keys.length);
   const fresh = await b.readKeys(keys.length);

@@ -82,7 +82,7 @@ performance in practice, without any normalization.
 | kernel | `pool_placement`, `move_tally` | WGSL, CUDA | the elite pool |
 | engine | `likelihood` | CPU, CUDA, WGSL | one log-likelihood, the whole call |
 | engine | `walk_pass` | WGSL, CUDA | one survey pass through the engine's backend; on WGSL also the longest single dispatch and its stage, against the two-second limit of a browser or of Windows |
-| survey | `app_survey` | WGSL | survey run by the [browser app](../app.md) (gene B of the synthetic example, seed 0, at the WebGPU default limits), timed as the [browser benchmark](browser.md) times it, so native and browser runs compare |
+| survey | `app_survey` | WGSL | survey run by the [browser app](../app.md) (gene B of the synthetic example, seed 0, with as many walkers as the device holds, at most 512, which is recorded), timed as the [browser benchmark](browser.md) times it, so native and browser runs of one walker count compare |
 | survey | `survey` | CPU, CUDA, WGSL | whole surveys on random data of the preset's size and on the three synthetic genes with their neighbor-joining anchors: time per variation and per checkpoint, and what they found |
 
 The WGSL workloads of `transition_matrices` and the survey primitives also

@@ -22,6 +22,7 @@ import base64
 import hashlib
 import json
 import math
+import re
 import sys
 import warnings
 from pathlib import Path
@@ -268,6 +269,72 @@ def _fitted(ctx, params):
     return params.fitted(int(walkers))
 
 
+def layout_names() -> list:
+    """The constants of a kernel's header that depend on the walker count:
+    the offsets of the candidate buffer's fields, which scale with its slots,
+    and of the pool's fields, which scale with its capacity, with the
+    capacity itself."""
+    from hifuku.wgsl.archive import _CAND_FIELDS, _POOL_FIELDS
+    return ([name for name, _ in _CAND_FIELDS] + [name for name, _ in _POOL_FIELDS]
+            + ["CAP", "W_INDEX"])
+
+
+def layout_values(archive) -> dict:
+    """The values of :func:`layout_names` for one archive."""
+    return {**archive._cand, **archive._pool, "CAP": int(archive.capacity),
+            "W_INDEX": int(archive.capacity)}
+
+
+_LAYOUT_LINE = re.compile(r"^const ([A-Z_]+): u32 = (\d+)u;$", re.M)
+
+
+def kernel_template(source: str) -> str:
+    """``source`` with the value of each constant of :func:`layout_names` in
+    its header replaced by ``{NAME}``."""
+    names = set(layout_names())
+    return _LAYOUT_LINE.sub(
+        lambda m: f"const {m[1]}: u32 = {{{m[1]}}}u;" if m[1] in names else m[0], source)
+
+
+def fill_template(template: str, values: dict) -> str:
+    """The source of a kernel template, for the layout ``values``."""
+    return re.sub(r"\{([A-Z_]+)\}", lambda m: str(int(values[m[1]])), template)
+
+
+def device_inputs(ctx, params, handle, backend, start_states) -> dict:
+    """The data from which the browser builds a task's setup for any walker
+    count: the task's sizes, the packed alignment, the chart's placement
+    tables, the model's words, the seed of the walkers' generators and the
+    state of the start tree.  They are computed with the helpers that
+    ``WgslWalk`` calls, apart from the recorded setup, which writes the same
+    words."""
+    from hifuku.pruning import _leaf_rows
+    from hifuku.wgsl import placement, pmat, walker
+    from hifuku.wgsl.walk import walker_buffers
+
+    walk_tree = handle.canon_seeds[0]
+    alignment, model = ctx.alignment, ctx.model
+    codes = alignment.patterns[_leaf_rows(walk_tree, alignment, model)]
+    buffers = walker_buffers(int(handle.n_leaves), int(handle.n_nodes),
+                             int(model.n_states), int(codes.shape[1]))
+    chart = placement.chart_data(walk_tree, ctx.anchors, ctx.triangle, params.cell,
+                                 params.origin, backend._extent(ctx, params.origin))
+    return {
+        "sizes": {"n_leaves": int(handle.n_leaves), "n_nodes": int(handle.n_nodes),
+                  "n_patterns": int(codes.shape[1]), "n_states": int(model.n_states),
+                  "K": int(params.walk_steps)},
+        "peel_inputs": _b64(walker._inputs(codes, alignment.weights, model.freqs).words),
+        "place_data": _b64(placement._tables(chart).words),
+        "model": _b64(pmat._model_buffer(model).words),
+        "rng_seed": int(params.seed),
+        "start_state": _b64(np.asarray(start_states, dtype=np.float32).ravel()),
+        # The walk's buffers in the order they are made, as 32-bit words per
+        # walker.
+        "walk_buffers": [[name, int(count * np.dtype(dtype).itemsize // 4)]
+                         for name, (dtype, count) in buffers.items()],
+    }
+
+
 def prepare_task(run, task, variant) -> tuple:
     """Prepare and seed one survey in ``variant``, recorded; return the task's
     record, its kernels by role, and the open handle and backend."""
@@ -276,7 +343,7 @@ def prepare_task(run, task, variant) -> tuple:
     from hifuku.seal import params_dict
     from hifuku.wgsl import archive as warchive
     from hifuku.wgsl import device, likelihood
-    from hifuku.wgsl.backend import WgslBackend
+    from hifuku.wgsl.backend import WgslBackend, _walker_bytes
     from hifuku.wgsl.resident import recording
 
     saved = likelihood._CHOSEN.get("choice")
@@ -285,15 +352,16 @@ def prepare_task(run, task, variant) -> tuple:
         with device.limited(**WEBGPU_DEFAULT_LIMITS):
             backend = WgslBackend()
             ctx = run.context(task)
-            params = driver._resolve_cell(ctx, run.params)
-            params = _fitted(ctx, params)
+            requested = driver._resolve_cell(ctx, run.params)
+            params = _fitted(ctx, requested)
             placed = {}
             place = backend._place
 
             def capture(handle, niches, fits, states, zs):
                 placed.update(niches=[int(n) for n in niches],
                               fits=[float(f) for f in fits],
-                              zs=[float(z) for z in zs])
+                              zs=[float(z) for z in zs],
+                              states=np.asarray(states, dtype=np.float32))
                 return place(handle, niches, fits, states, zs)
             backend._place = capture
             with recording() as log:
@@ -336,21 +404,45 @@ def prepare_task(run, task, variant) -> tuple:
                  "peel_blocks": int(handle.walk._peel_blocks)},
         "host_rng": _rng_state(handle.rng),
         "setup": _ops(log, role_of, bool(variant.needs_runtime)),
+        "inputs": {**device_inputs(ctx, params, handle, backend, placed.pop("states")),
+                   "requested": params_dict(requested),
+                   # The bytes one walker adds to each of the largest bindings,
+                   # from which a device's walker count follows.
+                   "walker_bytes": [int(b) for b in
+                                    _walker_bytes(ctx, requested.walk_steps).values()]},
         "seed": placed,
     }
     return record, roles, handle, backend
 
 
-def export_dataset(dataset: str, out: Path) -> None:
-    """Write the framework file and the kernel file of each variant."""
+#: The fields of a task's record that follow its walker count.  The page sizes
+#: each task to the walker count its device holds (setup.js, sizedTask), so
+#: the export leaves them out.
+_SIZED = ("M", "params", "per_checkpoint", "n_checkpoints")
+_SIZED_POOL = ("capacity", "n_cand", "cand", "pool")
+
+
+def _unsized(record: dict) -> dict:
+    """``record`` without the fields that follow its walker count."""
+    out = {k: v for k, v in record.items() if k not in _SIZED}
+    out["pool"] = {k: v for k, v in record["pool"].items() if k not in _SIZED_POOL}
+    return out
+
+
+def export_dataset(dataset: str, out: Path) -> dict:
+    """Write the framework file and the kernel file of each variant, and
+    return, by gene, what Python made at the export's walker count: the
+    walker count, the recorded setup, and the digest of each kernel in each
+    variant."""
     from hifuku.constants import (
-        GAIN_FIXED_BITS, HALT_QD_GUARD_DOUBLINGS, LANDSCAPE_PEAKS,
-        LANDSCAPE_QUANTILES, MOVE_COUNTERS, PARENT_TIER_TOP, WGSL_RUNTIME_GROUP,
-        WGSL_WORKGROUP_SIZE)
+        ARCHIVE_WALK_M, DEVICE_PASSES_PER_CHECKPOINT, GAIN_FIXED_BITS,
+        HALT_QD_GUARD_DOUBLINGS, HALT_QD_MIN_CHECKPOINTS, LANDSCAPE_PEAKS,
+        LANDSCAPE_QUANTILES, MOVE_COUNTERS, PARENT_TIER_TOP, WEBGPU_DEFAULT_LIMITS,
+        WGSL_RUNTIME_GROUP, WGSL_WORKGROUP_SIZE)
     from hifuku.device_backend import _OCCUPIED
     from hifuku.survey_io import SurveyRun
     from hifuku.walk_state import EMPTY_FITNESS
-    from hifuku.wgsl.archive import N_MOVE_TYPES
+    from hifuku.wgsl.archive import _CAND_FIELDS, _POOL_FIELDS, N_MOVE_TYPES
     from hifuku.wgsl.arithmetic import ARITHMETICS
 
     from hifuku.batch import WorkSpec
@@ -366,22 +458,34 @@ def export_dataset(dataset: str, out: Path) -> None:
     tasks = [t for t in run.tasks if t.chart == 0]
 
     records, kernels = [], {}
+    # What Python made for each task at the export's walker count: its setup,
+    # and the digest of each kernel in each variant.  The page builds both
+    # itself; web/test/setup.test.js compares them with these.
+    recorded = {}
     for task in tasks:
         first = None
         for variant in ARITHMETICS:
             record, roles, handle, _backend = prepare_task(run, task, variant)
             handle.archive.resident.release()
             name = _variant_name(variant)
-            k = kernels.setdefault(name, {"schema": 1, "variant": name,
-                                          "roles": {}, "sources": {}})
-            k["roles"][task.gene] = {role: _sha(code) for role, code in roles.items()}
-            k["sources"].update({_sha(code): code for code in roles.values()})
+            k = kernels.setdefault(name, {"schema": 2, "variant": name,
+                                          "templates": {}, "sources": {}})
+            # Each kernel as a template of its walker-count layout, from which
+            # the page makes it for the walker count it chooses.
+            templates = {role: kernel_template(code) for role, code in roles.items()}
+            k["templates"][task.gene] = {role: _sha(t) for role, t in templates.items()}
+            k["sources"].update({_sha(t): t for t in templates.values()})
+            made = recorded.setdefault(task.gene, {"M": record["M"], "params": record["params"],
+                                                   "kernels": {}})
+            made["kernels"][name] = {role: _sha(code) for role, code in roles.items()}
             # The setup names kernels by role, so it is the same in every
             # variant; one record serves them all.
+            setup = record.pop("setup")
             if first is None:
                 first = record
-                records.append(record)
-            elif record != first:
+                made["setup"] = setup
+                records.append(_unsized(record))
+            elif record != first or setup != made["setup"]:
                 raise RuntimeError(f"{dataset}/{task.gene}: the setup of variant "
                                    f"{name} differs from that of {_variant_name(ARITHMETICS[0])}")
     chart = framework.charts[0]
@@ -404,15 +508,50 @@ def export_dataset(dataset: str, out: Path) -> None:
             "landscape_levels": [float(x) for x in np.linspace(0.0, 1.0, LANDSCAPE_QUANTILES)],
             "landscape_peaks": LANDSCAPE_PEAKS,
             "halt_qd_guard_doublings": HALT_QD_GUARD_DOUBLINGS,
-            "parent_tier_top": PARENT_TIER_TOP},
+            "parent_tier_top": PARENT_TIER_TOP,
+            # What the page needs to size a survey for its own walker count:
+            # the walker cap, the rule of the fitted cadence, and the limits
+            # under which the recorded setups were made.
+            "archive_walk_m": ARCHIVE_WALK_M,
+            "device_passes_per_checkpoint": DEVICE_PASSES_PER_CHECKPOINT,
+            "halt_qd_min_checkpoints": HALT_QD_MIN_CHECKPOINTS,
+            "export_limits": dict(WEBGPU_DEFAULT_LIMITS)},
+        # The fields of the candidate buffer and of the pool, in order, with
+        # their words per slot: the offsets of a kernel template's layout.
+        "layout": {"cand_fields": [[n, int(w)] for n, w in _CAND_FIELDS],
+                   "pool_fields": [[n, int(w)] for n, w in _POOL_FIELDS]},
         "tasks": records,
     }
     _dump(out / "examples" / dataset / "framework.json", framework_file)
     for name, k in kernels.items():
         _dump(out / "examples" / dataset / f"kernels-{name}.json", k)
+    return recorded
 
 
 # -- fixtures for the JavaScript tests -------------------------------------------
+
+def params_fixture(requested: dict) -> dict:
+    """Python's fitted parameters and variation budget, for the requested
+    parameters of an exported task varied over every field that the fit
+    reads, at two walker counts."""
+    import itertools
+    from hifuku.params import ArchiveParams
+    from hifuku.seal import params_dict
+    cases = []
+    for walkers, cadence, converge, full, rule, window, steps, n in itertools.product(
+            ("auto", 64), ("auto", 5000), (True, False), (False, True),
+            ("qd_score", "rate"), (requested["rate_window"], 7), (1, 3), (96, 512)):
+        asked = {**requested, "n_walkers": walkers, "checkpoint_every": cadence,
+                 "converge": converge, "force_full_run": full, "halt_rule": rule,
+                 "rate_window": window, "walk_steps": steps}
+        try:
+            fitted = ArchiveParams.from_record(asked).fitted(n)
+        except ValueError:
+            continue    # a combination the parameters refuse
+        cases.append({"requested": asked, "n": n, "fitted": params_dict(fitted),
+                      "variation_budget": int(fitted.variation_budget)})
+    return {"cases": cases}
+
 
 def numeric_fixture() -> dict:
     rng = np.random.default_rng(1234)
@@ -530,7 +669,7 @@ def gpu_fixtures() -> dict:
         handle.walk.run_pass(slots, parents)
         cand = handle.walk.candidates()
         _gain, best, _moves = handle.archive.counters()
-        pass_fixture = {"gene": "geneB", "slots": slots, "parent_niches": parents,
+        pass_fixture = {"gene": "geneB", "M": M, "slots": slots, "parent_niches": parents,
                         "niche": cand["niche"].reshape(-1).tolist(),
                         "fitness": [float(f) for f in cand["fitness"].reshape(-1)],
                         "flag": cand["flag"].reshape(-1).tolist(),
@@ -553,7 +692,40 @@ def gpu_fixtures() -> dict:
     survey = {"gene": "geneB", "n_keys": int(result.archive.n_filled),
               "best": float(max(logl)), "converged": bool(result.converged),
               "n_history": int(len(result.history)), "halt_iter": int(result.halt_iter)}
-    return {"pass": pass_fixture, "newick": newick, "survey": survey}
+    return {"pass": pass_fixture, "pass_m96": pass_at(run, task, OTHER_WALKERS),
+            "newick": newick, "survey": survey}
+
+
+#: A walker count other than the export's, at which the page builds a setup
+#: and runs one pass, to compare with Python's pass at the same count.
+OTHER_WALKERS = 96
+
+
+def pass_at(run, task, walkers: int) -> dict:
+    """One pass from the seeded pool of ``task`` at ``walkers`` walkers, with
+    every walker's parent the seed: the candidates and the best fitness."""
+    import dataclasses
+    import types
+    from hifuku.constants import WEBGPU_DEFAULT_LIMITS
+    from hifuku.wgsl import device
+    from hifuku.wgsl.likelihood import choose_arithmetic
+
+    # prepare_task reads a run's context and parameters only.
+    sized = types.SimpleNamespace(
+        context=run.context, params=dataclasses.replace(run.params, n_walkers=walkers))
+    record, _roles, handle, _backend = prepare_task(sized, task, choose_arithmetic())
+    with device.limited(**WEBGPU_DEFAULT_LIMITS):
+        M = record["M"]
+        slots = [0] * M
+        parents = [record["seed"]["niches"][0]] * M
+        handle.walk.run_pass(slots, parents)
+        cand = handle.walk.candidates()
+        _gain, best, _moves = handle.archive.counters()
+        handle.archive.resident.release()
+    return {"gene": task.gene, "M": M, "slots": slots, "parent_niches": parents,
+            "niche": cand["niche"].reshape(-1).tolist(),
+            "fitness": [float(f) for f in cand["fitness"].reshape(-1)],
+            "flag": cand["flag"].reshape(-1).tolist(), "best": float(best)}
 
 
 def main(argv=None) -> None:
@@ -566,8 +738,12 @@ def main(argv=None) -> None:
         _dump(args.app / "probe.json", probe())
         _dump(args.app / "profile.json", profile_probes())
         _dump(args.app / "bench.json", bench_kernels())
-        for dataset in DATASETS:
-            export_dataset(dataset, args.app)
+        recorded = {dataset: export_dataset(dataset, args.app) for dataset in DATASETS}
+        _dump(args.fixtures / "setup.json", recorded)
+        synthetic = json.loads((args.app / "examples" / "synthetic_2d"
+                                / "framework.json").read_text())
+        _dump(args.fixtures / "params.json",
+              params_fixture(synthetic["tasks"][0]["inputs"]["requested"]))
         constants = json.loads((args.app / "examples" / "synthetic_2d"
                                 / "framework.json").read_text())["constants"]
         _dump(args.fixtures / "numeric.json", numeric_fixture())

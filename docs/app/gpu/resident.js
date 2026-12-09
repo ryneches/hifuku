@@ -14,7 +14,7 @@ import { computePipeline, runtimeGroup } from "./device.js";
 export class Resident {
   /**
    * @param {GPUDevice} device
-   * @param {import("./kernels.js").Kernels} kernels
+   * @param {import("./kernels.js").KernelSource} kernels
    * @param {string} gene
    * @param {{needsRuntime: boolean, runtimeGroup: number}} arithmetic
    */
@@ -147,24 +147,26 @@ export class Resident {
 }
 
 /**
- * Replay a setup that Python recorded: allocations, writes, constant fills
- * and runs, in order.
+ * Run a setup's ops in order: allocations, writes, constant fills and runs.
+ * Data is words, or base64 of words as web_export.py records it.
  * @param {Resident} resident
  * @param {any[]} ops
  */
 export async function replaySetup(resident, ops) {
+  /** @param {string|Uint32Array<ArrayBuffer>} data */
+  const words = (data) => (typeof data === "string" ? fromBase64Words(data) : data);
   for (const op of ops) {
     if (op.op === "alloc") {
       resident.alloc(op.name, op.words);
     } else if (op.op === "write") {
-      resident.write(op.name, op.offset, fromBase64Words(op.data));
+      resident.write(op.name, op.offset, words(op.data));
     } else if (op.op === "fill") {
       resident.write(op.name, op.offset, new Uint32Array(op.count).fill(op.word));
     } else if (op.op === "run") {
       await resident.run(op.steps.map((/** @type {any} */ s) => ({
         role: s.role, workgroups: s.workgroups, arithmetic: s.arithmetic,
         bindings: s.bindings.map((/** @type {any} */ b) =>
-          typeof b === "string" ? b : fromBase64Words(b.data)) })));
+          typeof b === "string" ? b : words(b.data)) })));
     } else {
       throw new Error(`a setup op ${op.op} is not known`);
     }

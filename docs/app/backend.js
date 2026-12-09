@@ -4,6 +4,7 @@
 
 import { Archive } from "./gpu/archive.js";
 import { Resident, replaySetup } from "./gpu/resident.js";
+import { buildSetup, chooseWalkers, sizedTask } from "./gpu/setup.js";
 import { Walk } from "./gpu/walk.js";
 import { maxOf, minOf } from "./numeric.js";
 import { Pcg64 } from "./rng.js";
@@ -34,6 +35,34 @@ function searchLeft(sorted, value) {
   return lo;
 }
 
+/**
+ * The walker count whose largest buffers this device makes, as
+ * WgslBackend.fit finds it: the walkers' largest buffers are made once, and
+ * the count is halved on each out-of-memory error until they are made.
+ * WebGPU reports no device memory, so the count is found by trying.
+ * @param {GPUDevice} device
+ * @param {any} task
+ * @param {number} walkers  the count the limits allow
+ */
+async function fitWalkers(device, task, walkers) {
+  const sizes = task.inputs.walker_bytes;
+  for (;;) {
+    device.pushErrorScope("out-of-memory");
+    device.pushErrorScope("validation");
+    const buffers = sizes.map((/** @type {number} */ bytes) => device.createBuffer({
+      size: Math.max(4, 4 * Math.ceil((walkers * bytes) / 4)), usage: GPUBufferUsage.STORAGE }));
+    const invalid = await device.popErrorScope();
+    const memory = await device.popErrorScope();
+    for (const b of buffers) b.destroy();
+    if (invalid) throw new Error(`the walkers' buffers could not be made on this GPU: ${invalid.message}`);
+    if (!memory) return walkers;
+    if (walkers === 1) {
+      throw new Error(`one walker's buffers do not fit on this GPU: ${memory.message}`);
+    }
+    walkers = Math.floor(walkers / 2);
+  }
+}
+
 export class Backend {
   /**
    * @param {Resident} resident
@@ -58,31 +87,73 @@ export class Backend {
   }
 
   /**
-   * A backend where Python's prepare and seed end: the recorded setup,
-   * which holds the seed placement, replayed on this device.
+   * A backend where Python's prepare and seed end: the setup of the task,
+   * built from its device inputs, with the seed placed in the pool, on this
+   * device.  The walker count is the one given, or else the largest the
+   * device's limits hold, halved on each out-of-memory error while the
+   * walkers' largest buffers are tried (WgslBackend.fit).  The pool's
+   * capacity is then halved on each out-of-memory error of the setup, down
+   * to what the seeds need (WgslBackend._allocate).
    * @param {GPUDevice} device
    * @param {import("./gpu/kernels.js").Kernels} kernels
    * @param {{needsRuntime: boolean, runtimeGroup: number}} arithmetic
    * @param {any} framework
    * @param {any} task
+   * @param {{M?: number}} [options]
    */
-  static async open(device, kernels, arithmetic, framework, task) {
-    const resident = new Resident(device, kernels, task.gene, arithmetic);
-    // WebGPU does not throw when it cannot make a buffer: the buffer is
-    // invalid, and the work that uses it is dropped.  The error scopes catch
-    // that here, where every buffer of the survey is made.
-    device.pushErrorScope("out-of-memory");
-    device.pushErrorScope("validation");
-    await replaySetup(resident, task.setup);
-    const invalid = await device.popErrorScope();
-    const memory = await device.popErrorScope();
-    const error = memory ?? invalid;
-    if (error) {
+  static async open(device, kernels, arithmetic, framework, task, { M } = {}) {
+    // A buffer larger than either limit cannot be made, as in
+    // WgslArchive._check_sizes.
+    const limits = { storage: Math.min(device.limits.maxStorageBufferBindingSize,
+                                       device.limits.maxBufferSize),
+                     workgroups: device.limits.maxComputeWorkgroupsPerDimension };
+    const stated = M ?? (task.inputs.requested.n_walkers === "auto"
+      ? undefined : task.inputs.requested.n_walkers);
+    // A stated walker count is not measured (WgslBackend.fit).
+    const walkers = stated ?? await fitWalkers(device, task, chooseWalkers(framework, task, limits));
+    const needed = task.seed.niches.length;
+    /** @type {number|undefined} */
+    let capacity;
+    for (;;) {
+      const built = buildSetup(framework, task, { M: walkers, limits, capacity });
+      const sized = sizedTask(task, built);
+      const resident = new Resident(device, kernels.sized(built.layout), sized.gene, arithmetic);
+      // WebGPU does not throw when it cannot make a buffer: the buffer is
+      // invalid, and the work that uses it is dropped.  The error scopes
+      // catch that here, where every buffer of the survey is made; both are
+      // popped whatever the setup does.
+      device.pushErrorScope("out-of-memory");
+      device.pushErrorScope("validation");
+      /** @type {GPUError|null} */
+      let invalid = null;
+      /** @type {GPUError|null} */
+      let memory = null;
+      let made = false;
+      try {
+        await replaySetup(resident, built.ops);
+        made = true;
+      } finally {
+        invalid = await device.popErrorScope();
+        memory = await device.popErrorScope();
+        if (!made) resident.release();
+      }
+      if (!memory && !invalid) {
+        const archive = new Archive(resident, sized, framework.constants);
+        return new Backend(resident, archive, new Walk(resident, archive, sized), framework, sized);
+      }
       resident.release();
-      throw new Error(`the survey's buffers could not be set up on this GPU: ${error.message}`);
+      // A buffer that could not be made makes every later use of it
+      // invalid, so an out-of-memory error comes with validation errors.
+      // Either way the pool halves, down to what the seeds need
+      // (WgslBackend._allocate); an out-of-memory error of the walkers'
+      // buffers, which Python refuses at once, halves the pool too.
+      if (memory && built.capacity > needed) {
+        capacity = Math.max(needed, Math.floor(built.capacity / 2));
+        continue;
+      }
+      const reasons = [memory, invalid].filter((e) => e).map((e) => /** @type {GPUError} */ (e).message);
+      throw new Error(`the survey's buffers could not be set up on this GPU: ${reasons.join("; ")}`);
     }
-    const archive = new Archive(resident, task, framework.constants);
-    return new Backend(resident, archive, new Walk(resident, archive, task), framework, task);
   }
 
   /**

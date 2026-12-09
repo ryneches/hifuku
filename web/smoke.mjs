@@ -112,7 +112,10 @@ try {
   const bar = await page.locator(".hifuku-app [role=progressbar]").evaluate((p) =>
     [p.getAttribute("aria-label"), Number(p.getAttribute("aria-valuenow")), Number(p.getAttribute("aria-valuemax"))]);
   const live = await page.locator(".hifuku-app [aria-live=polite]").evaluate((r) => r.textContent ?? "");
-  check(bar[0] === "Survey progress" && bar[1] >= 1 && bar[2] === 14 && /Checkpoint 1 of 14/.test(live),
+  // The checkpoints follow the walker count this device holds; the bar and
+  // the announcement state the same count.
+  const of = Number(/Checkpoint 1 of (\d+)/.exec(live)?.[1]);
+  check(bar[0] === "Survey progress" && bar[1] >= 1 && of > 0 && bar[2] === of,
     "the progress bar states its progress, and a live region announces the first checkpoint");
   const sheen = await primary.evaluate((b) =>
     [getComputedStyle(b).animationName, getComputedStyle(b, "::after").animationName]);

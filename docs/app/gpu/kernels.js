@@ -1,11 +1,17 @@
-// The WGSL sources of one dataset in one arithmetic variant, by role.
-// Python writes them (scripts/web_export.py); the browser never assembles WGSL.
+// The WGSL kernels of one dataset in one arithmetic variant, by role, as
+// templates of the layout that the walker count sets.  Python writes them
+// (scripts/web_export.py); the page fills each template for the walker count
+// it chooses (setup.js), and assembles nothing else.
 
 import { checkDigest } from "./device.js";
+import { kernelSource } from "./setup.js";
 
 /**
- * @typedef {{variant: string, roles: Record<string, Record<string, string>>, sources: Record<string, string>}} KernelFile
+ * @typedef {{variant: string, templates: Record<string, Record<string, string>>,
+ *            sources: Record<string, string>}} KernelFile
  */
+
+/** @typedef {{source(gene: string, role: string): Promise<string>}} KernelSource */
 
 export class Kernels {
   /** @param {KernelFile} file */
@@ -24,20 +30,32 @@ export class Kernels {
   }
 
   /**
-   * The source of a role for a gene, after its SHA-256 is checked against
-   * the digest it is stored under.
-   * @param {string} gene
-   * @param {string} role
-   * @returns {Promise<string>}
+   * The text stored under a digest, after its SHA-256 is checked against it.
+   * @param {string} digest
+   * @param {string} what  the kernel, for an error
    */
-  async source(gene, role) {
-    const digest = this.file.roles[gene]?.[role];
-    if (!digest) throw new Error(`there is no kernel ${role} for ${gene}`);
+  async checkedText(digest, what) {
     const known = this.checked.get(digest);
     if (known !== undefined) return known;
     const text = this.file.sources[digest];
-    await checkDigest(text, digest, `${role} (${digest.slice(0, 12)})`);
+    await checkDigest(text, digest, `${what} (${digest.slice(0, 12)})`);
     this.checked.set(digest, text);
     return text;
+  }
+
+  /**
+   * The kernels for a layout of buildSetup: each source made from its
+   * template, after the template's digest is checked.
+   * @param {Record<string, number>} layout
+   * @returns {KernelSource}
+   */
+  sized(layout) {
+    return {
+      source: async (gene, role) => {
+        const digest = this.file.templates[gene]?.[role];
+        if (!digest) throw new Error(`there is no kernel ${role} for ${gene}`);
+        return kernelSource(await this.checkedText(digest, role), layout);
+      },
+    };
   }
 }

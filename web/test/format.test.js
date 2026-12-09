@@ -21,7 +21,7 @@ async function setup() {
 
 test("the survey JSON has every field of the format, and is strict JSON", async () => {
   const { fw, task, b, arithmetic, opened } = await setup();
-  const out = surveyJson(fw, task, await runSurvey(b, fw, task),
+  const out = surveyJson(fw, b.task, await runSurvey(b, fw),
     { engine: "wgsl-browser", adapter: "test", arithmetic: arithmetic.name });
   for (const key of ["framework_digest", "task_digest", "history", "landscape", "qd", "elites",
                      "stop_reason", "host_rng", "params", "precision"])
@@ -35,7 +35,7 @@ test("the survey JSON has every field of the format, and is strict JSON", async 
 test("stop after the first checkpoint still gives survey JSON", async () => {
   const { fw, task, b, opened } = await setup();
   const control = new AbortController();
-  const result = await runSurvey(b, fw, task, { signal: control.signal, onCheckpoint: () => control.abort() });
+  const result = await runSurvey(b, fw, { signal: control.signal, onCheckpoint: () => control.abort() });
   expect(result.stopReason).toBe("stopped");
   expect(result.history.length).toBe(2);
   expect(result.elites.length).toBeGreaterThan(0);
@@ -48,11 +48,13 @@ test("stop after the first checkpoint still gives survey JSON", async () => {
  * device reports its loss: in a browser, a pending read can reject before
  * device.lost resolves.
  * @param {() => void} loseDevice
+ * @param {any} task
  */
-function failingBackend(loseDevice) {
+function failingBackend(loseDevice, task) {
   let submits = 0;
   const stats = { nKeys: 2, gain: 0, best: -10, eliteRange: 1, moves: new BigInt64Array(4) };
   return /** @type {any} */ ({
+    task,
     readStats: async () => stats,
     readKeys: async (/** @type {number} */ since) => (since ? new Int32Array(0) : Int32Array.of(5, 9)),
     readElites: async () => ({ ij: Int32Array.of(0, 0, 0, 1), logl: Float64Array.of(-10, -11) }),
@@ -76,7 +78,7 @@ test("a read that fails before the loss is reported still ends as device-lost", 
   const task = { params: { halt_rule: "qd_score", qd_tau: 0.25, rate_window: 10, logl_floor: null,
     logl_margin: null, logl_margin_coeff: 5 }, n_sites: 100, per_checkpoint: 64, n_checkpoints: 5,
     asks_for_a_halt: true };
-  const result = await runSurvey(failingBackend(() => lose("the GPU was reset")), fw, task, { lost });
+  const result = await runSurvey(failingBackend(() => lose("the GPU was reset"), task), fw, { lost });
   expect(result.stopReason).toBe("device-lost");
   expect(result.lostMessage).toBe("the GPU was reset");
   expect(result.elites.length).toBe(2);
@@ -87,7 +89,7 @@ test("a read that fails before the loss is reported still ends as device-lost", 
 test("a lost device stops the run and keeps its checkpoints", async () => {
   const { fw, task, b, opened } = await setup();
   let fired = 0;
-  const result = await runSurvey(b, fw, task, {
+  const result = await runSurvey(b, fw, {
     lost: opened.lost,
     onCheckpoint: () => { if (++fired === 1) opened.device.destroy(); },
   });

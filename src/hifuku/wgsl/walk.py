@@ -75,6 +75,36 @@ _KERNELS = {
 _POOL_BUFFERS = ("pool", "pool_state", "cand", "cand_state")
 
 
+def walker_buffers(n_leaves: int, n_nodes: int, n_states: int, n_patterns: int) -> dict:
+    """The walk's buffers, in the order they are made, as
+    ``{name: (dtype, elements per walker)}``.  Every walk buffer holds the
+    same number of elements for each walker."""
+    from hifuku.wgsl import moves, placement, walker
+    L, N, S = n_leaves, n_nodes, n_states
+    return {
+        "walk_states": (np.float32, 4 * N),
+        "walk_rng": (np.uint32, 4),
+        "walk_parent_fit": (np.float32, 1),
+        "walk_moves_out": (np.uint32, moves._out_words(L, 1)),
+        "walk_moves_scratch": (np.int32, moves._scratch_words(L)),
+        "walk_orders": (np.int32, (L - 1) * 3),
+        "walk_stacks": (np.int32, 2 * N),
+        "walk_edge_lengths": (np.float32, N),
+        "walk_pmat": (np.float32, N * S * S),
+        "walk_partials": (np.float32, max(L - 2, 1) * S * n_patterns),
+        "walk_peel_out": (np.uint32, _PEEL_STRIDE),
+        "walk_place_out": (np.uint32, placement._OUT_STRIDE),
+        "walk_place_scratch": (np.uint32, 3 * N),
+        "walk_canon_of": (np.int32, N),
+        "walk_prev_lengths": (np.float32, N),
+        "walk_prev_children": (np.int32, 2 * N),
+        "walk_rebuild": (np.uint32, N),
+        "walk_peel_state": (np.int32, walker.peel_state_words(L, n_patterns)),
+        # The site values of a step, one row per walker.
+        "walk_sites": (np.uint32, n_patterns * walker.SITE_BYTES // 4),
+    }
+
+
 def _resident_name(name: str) -> str:
     return name if name in _POOL_BUFFERS else f"walk_{name}"
 
@@ -153,28 +183,8 @@ class WgslWalk:
         self._move_stride = moves._out_words(L, 1)
         place_stride = placement._OUT_STRIDE
 
-        sizes = {
-            "walk_states": (np.float32, self.M * 4 * N),
-            "walk_rng": (np.uint32, self.M * 4),
-            "walk_parent_fit": (np.float32, self.M),
-            "walk_moves_out": (np.uint32, self.M * self._move_stride),
-            "walk_moves_scratch": (np.int32, self.M * moves._scratch_words(L)),
-            "walk_orders": (np.int32, self.M * (L - 1) * 3),
-            "walk_stacks": (np.int32, self.M * 2 * N),
-            "walk_edge_lengths": (np.float32, self.M * N),
-            "walk_pmat": (np.float32, self.M * N * S * S),
-            "walk_partials": (np.float32, self.M * max(L - 2, 1) * S * n_patterns),
-            "walk_peel_out": (np.uint32, self.M * _PEEL_STRIDE),
-            "walk_place_out": (np.uint32, self.M * place_stride),
-            "walk_place_scratch": (np.uint32, self.M * 3 * N),
-            "walk_canon_of": (np.int32, self.M * N),
-            "walk_prev_lengths": (np.float32, self.M * N),
-            "walk_prev_children": (np.int32, self.M * 2 * N),
-            "walk_rebuild": (np.uint32, self.M * N),
-            "walk_peel_state": (np.int32, self.M * walker.peel_state_words(L, n_patterns)),
-            # The site values of this step, one row per walker.
-            "walk_sites": (np.uint32, self.M * n_patterns * walker.SITE_BYTES // 4),
-        }
+        sizes = {name: (dtype, self.M * count) for name, (dtype, count)
+                 in walker_buffers(L, N, S, n_patterns).items()}
         limit = storage_limit()
         for name, (dtype, count) in sizes.items():
             if count * np.dtype(dtype).itemsize > limit:
