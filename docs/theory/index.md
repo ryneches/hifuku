@@ -602,7 +602,7 @@ same scale.
     inside the triangle. The five move mixes, in color, from 1% to 65%
     topological moves, trace nearly the same region. At 1% the region is
     slightly smaller on the two anchor genes. Data:
-    `surveys/move-mix/explore-20261124T041851Z`.
+    `surveys/move-mix/explore-20261207T050920Z`.
 
     [:material-file-pdf-box: PDF](figures/move-mix-explored-region.pdf) · [:material-notebook-outline: `notebooks/move_mix_explore.py`](https://github.com/ryneches/hifuku/blob/main/notebooks/move_mix_explore.py)
 

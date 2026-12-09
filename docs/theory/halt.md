@@ -61,7 +61,7 @@ stopping.
     $\tau = 0.25$ would have stopped the same survey. $\beta$ is drawn from the
     guard on. Faint lines are segments that each survey ran past its stopping
     point with the stopping rule turned off. Data:
-    `surveys/move-mix/explore-20261124T041851Z`.
+    `surveys/move-mix/explore-20261207T050920Z`.
 
     [:material-file-pdf-box: PDF](figures/halt-qd-growth.pdf) · [:material-notebook-outline: `notebooks/halt_rule.py`](https://github.com/ryneches/hifuku/blob/main/notebooks/halt_rule.py)
 
@@ -72,15 +72,15 @@ it again late in the run. The QD-score rule requires a low reading at two
 consecutive doublings, so a survey does not stop on one low reading.
 
 The genes differ in the effort that stopping needs. At $\tau = 0.1$ the surveys
-of rnapol2 with 5% or more topological moves stop between about 2 and 7 million
-variations. Only 1 of the 25 surveys of vltf3 stops before its variation budget
-of about 24 million. A variation budget that suffices for one gene therefore
+of rnapol2 with 5% or more topological moves stop between about 2.5 and 8
+million variations. None of the 25 surveys of vltf3 stops before its variation
+budget of about 24 million. A variation budget that suffices for one gene therefore
 does not suffice for every gene.
 
 The move mix also changes the effort. With fewer topological moves the growth
-exponent stays high for longer. At 1% topological moves, only the surveys of
-rnapol2 stop at $\tau = 0.1$ within their records, and they need about 17 to 28
-million variations. Section 4 describes what a survey reports when it uses its
+exponent stays high for longer. At 1% topological moves, only 3 of the 20
+surveys stop at $\tau = 0.1$ within their records: two of rnapol2, at about 11
+and 18 million variations, and one of capsid-polinto, at about 28 million. Section 4 describes what a survey reports when it uses its
 whole variation budget.
 
 ## 3. Choosing the threshold τ: effort against a settled archive
@@ -103,10 +103,10 @@ gives a more settled archive at the cost of more variations.
     [:material-file-pdf-box: PDF](figures/halt-tau-sweep.pdf) · [:material-notebook-outline: `notebooks/halt_rule.py`](https://github.com/ryneches/hifuku/blob/main/notebooks/halt_rule.py)
 
 On the *Nucleocytoviricota* surveys, the default $\tau = 0.25$ stops most surveys with about
-78% to 97% of the niches of the final archive filled, and a few surveys of
-primase with about 61% to 67%. The best log-likelihood gains up to about 176
+78% to 100% of the niches of the final archive filled, and 7 surveys of
+primase with about 60% to 71%. The best log-likelihood gains up to about 177
 log units after that point. At $\tau = 0.1$ at least 93% of the niches are
-filled, and the later gain is below 0.25 log units. The default suits a survey whose purpose is a first
+filled, and the later gain is below 1 log unit. The default suits a survey whose purpose is a first
 map or a measure of feasibility. A survey whose archive is the result to report
 needs a smaller $\tau$.
 
@@ -160,14 +160,14 @@ same data and disagree when they extrapolate.
 The projections were tested on the *Nucleocytoviricota* surveys at $\tau = 0.25$. Each survey
 was cut short at variation budgets below its stopping point, and the
 projections of the warning at each budget were compared with the actual
-stopping point. The 91 surveys that reach the stopping point at
-$\tau = 0.25$ within their records were used. The other 9 have no actual
+stopping point. The 90 surveys that reach the stopping point at
+$\tau = 0.25$ within their records were used. The other 10 have no actual
 stopping point to compare with. On these surveys:
 
 - The logarithmic projection was within a factor of 10 of the stopping point
   for 90% or more of the budgets from about 50 variations per filled niche. From
   about 1/256 of the stopping point on, it erred high, by a median factor of
-  about 1.2 to 1.8.
+  about 1.4 to 1.7.
 - The Clench and negative-exponential projections erred low at almost every
   stage. They reached the same reliability only from about 800 and about 1,600
   variations per filled niche.
@@ -235,5 +235,5 @@ overview).
 
 !!! info "Sources"
     - The theory of the stopping rules and its sources are in [Section 6 of the theory overview](index.md#6-stopping-rules-for-a-survey).
-    - The measurements and figures on this page are made in [:material-notebook-outline: `notebooks/halt_rule.py`](https://github.com/ryneches/hifuku/blob/main/notebooks/halt_rule.py), from `surveys/move-mix/explore-20261124T041851Z`.
+    - The measurements and figures on this page are made in [:material-notebook-outline: `notebooks/halt_rule.py`](https://github.com/ryneches/hifuku/blob/main/notebooks/halt_rule.py), from `surveys/move-mix/explore-20261207T050920Z`.
     - [:material-code-tags: `hifuku.halt`][hifuku.halt] · [:material-code-tags: `qd_halts`][hifuku.halt.qd_halts] · [:material-code-tags: `budget_message`][hifuku.halt.budget_message] · [:material-code-tags: `run_survey`][hifuku.driver.run_survey] · [:material-code-tags: `qd_history`][hifuku.analysis.qd_history]
