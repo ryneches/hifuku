@@ -615,7 +615,8 @@ def one_class(tmp_path):
     if not source.exists():
         pytest.skip("the benchmark classes are not present")
     folder = tmp_path / "classes"
-    shutil.copytree(source, folder / _SMALLEST)
+    # The inputs only: a recorded halting result would mark the survey done.
+    shutil.copytree(source, folder / _SMALLEST, ignore=shutil.ignore_patterns("halting"))
     return folder
 
 

@@ -1641,7 +1641,7 @@ def _classes(engine, size, repeats):
     :data:`CLASS_SETTINGS`.
 
     Each class yields one record: ``values`` are the times (s, from the start
-    of the class) at its checkpoints, and ``params.variations`` the variations
+    of the class) at its checkpoints, and ``params.checkpoint_variations`` the variations
     made by each.  A class that does not fit, is predicted beyond reach, or
     comes after the run's cap yields a ``skipped`` record with the reason.
     ``size`` and ``repeats`` do not apply: every class is surveyed once.
@@ -1704,7 +1704,8 @@ def _classes(engine, size, repeats):
         print(f" {v[-1]:>7} variations in {t[-1]:6.1f} s ({result['outcome']})",
               end="", flush=True, file=sys.stderr)
         yield {**base, "values": list(t),
-               "params": {**params, "outcome": result["outcome"], "variations": list(v),
+               "params": {**params, "outcome": result["outcome"],
+                          "checkpoint_variations": list(v),
                           "setup_seconds": result["setup"], "walkers": result["walkers"],
                           "checkpoint_every": result["checkpoint_every"],
                           "warm_seconds_per_variation": rate}}
