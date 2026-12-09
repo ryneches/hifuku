@@ -1610,6 +1610,30 @@ def warm_rate(curve: list) -> float | None:
     return float(np.polyfit(v, t, 1)[0])
 
 
+def warm_engine(engine: str, classes: list) -> None:
+    """Run one untimed checkpoint of the smallest class of each data type.
+
+    An engine compiles its kernels at its first survey of each state count;
+    the CUDA engine takes about 4 s on an NVIDIA GB10.  A class that included
+    that time would take its early rate from it and stop far short of its
+    horizon.  ``classes`` is in the order of :func:`problem_classes`, smallest
+    first.  A class that fails here fails again when it is timed, and is
+    recorded there.
+    """
+    seen = set()
+    for name, data, _taxa, _sites in classes:
+        if data in seen:
+            continue
+        seen.add(data)
+        try:
+            ctx = class_context(name)
+            if engine == "wgsl" and _wgsl_fits(ctx) is not None:
+                continue
+            class_survey(engine, ctx, horizon=1, cap=float("inf"))
+        except Exception:  # noqa: BLE001 - the timed survey records the failure
+            continue
+
+
 @workload("survey", "classes", ("wgsl", "cuda", "cpu"), default=True)
 def _classes(engine, size, repeats):
     """The time-to-variations curve of every problem class in
@@ -1624,9 +1648,11 @@ def _classes(engine, size, repeats):
     """
     settings = CLASS_SETTINGS
     class_cap, run_cap = settings.caps(engine)
+    classes = list(problem_classes(chosen=settings.classes))
+    warm_engine(engine, classes)
     began = time.perf_counter()
     done = []
-    for name, data, taxa, sites in problem_classes(chosen=settings.classes):
+    for name, data, taxa, sites in classes:
         params = {"class": name, "data": data, "taxa": taxa, "sites": sites,
                   "horizon": settings.horizon, "class_cap_seconds": class_cap}
         base = {"metric": "time_to_variations", "unit": "s", "timing": "wall",
@@ -2182,7 +2208,7 @@ def main(argv=None):
     ph.add_argument("--engine", choices=ENGINES,
                     help="default: the first present of cuda, wgsl and cpu")
     ph.add_argument("--tau", type=float, default=0.1, help="the QD-score halt's tau")
-    ph.add_argument("--max-variations", type=int, default=2_000_000,
+    ph.add_argument("--max-variations", type=int, default=24_000_000,
                     help="a survey that has not halted by then stops (default %(default)s)")
     ph.add_argument("--max-hours", type=float, default=4.0,
                     help="hours of survey time after which a survey stops (default "
