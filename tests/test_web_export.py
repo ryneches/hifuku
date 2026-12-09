@@ -169,7 +169,7 @@ def test_a_kernel_template_holds_all_that_depends_on_the_walker_count():
 _PAGE_FILES = {"probe.json", "profile.json", "bench.json", "examples/synthetic_2d/framework.json",
                "examples/ncldv_markers/framework.json"}
 _FIXTURES = {"numeric.json", "rng.json", "landscape.json", "halt.json",
-             "pass.json", "newick.json", "survey.json"}
+             "pass.json", "pass_m96.json", "newick.json", "survey.json"}
 
 
 @pytest.mark.slow

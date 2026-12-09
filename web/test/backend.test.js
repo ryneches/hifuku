@@ -22,8 +22,10 @@ test("a setup whose buffers the device cannot make is refused with the reason", 
   const { device } = await openDevice({ allowSoftware: true });
   const arithmetic = await chooseArithmetic(device, read("../../docs/app/data/probe.json"));
   const kernels = new Kernels(read(`../../docs/app/data/examples/synthetic_2d/kernels-${arithmetic.name}.json`));
-  const pool = task.setup.find((/** @type {any} */ op) => op.op === "alloc" && op.name === "pool_state");
-  pool.words = device.limits.maxBufferSize;   // four times the largest buffer
+  // The walkers' partials, at the largest buffer per walker: far past what
+  // the device holds.
+  const partials = task.inputs.walk_buffers.find((/** @type {any} */ b) => b[0] === "walk_partials");
+  partials[1] = device.limits.maxBufferSize;
   await expect(Backend.open(device, kernels, arithmetic, fw, task)).rejects.toThrow(/could not be set up/);
   device.destroy();
 });

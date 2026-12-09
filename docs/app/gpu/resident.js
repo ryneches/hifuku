@@ -14,7 +14,7 @@ import { computePipeline, runtimeGroup } from "./device.js";
 export class Resident {
   /**
    * @param {GPUDevice} device
-   * @param {import("./kernels.js").Kernels} kernels
+   * @param {import("./kernels.js").KernelSource} kernels
    * @param {string} gene
    * @param {{needsRuntime: boolean, runtimeGroup: number}} arithmetic
    */

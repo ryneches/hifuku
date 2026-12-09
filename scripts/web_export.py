@@ -640,7 +640,40 @@ def gpu_fixtures() -> dict:
     survey = {"gene": "geneB", "n_keys": int(result.archive.n_filled),
               "best": float(max(logl)), "converged": bool(result.converged),
               "n_history": int(len(result.history)), "halt_iter": int(result.halt_iter)}
-    return {"pass": pass_fixture, "newick": newick, "survey": survey}
+    return {"pass": pass_fixture, "pass_m96": pass_at(run, task, OTHER_WALKERS),
+            "newick": newick, "survey": survey}
+
+
+#: A walker count other than the export's, at which the page builds a setup
+#: and runs one pass, to compare with Python's pass at the same count.
+OTHER_WALKERS = 96
+
+
+def pass_at(run, task, walkers: int) -> dict:
+    """One pass from the seeded pool of ``task`` at ``walkers`` walkers, with
+    every walker's parent the seed: the candidates and the best fitness."""
+    import dataclasses
+    import types
+    from hifuku.constants import WEBGPU_DEFAULT_LIMITS
+    from hifuku.wgsl import device
+    from hifuku.wgsl.likelihood import choose_arithmetic
+
+    # prepare_task reads a run's context and parameters only.
+    sized = types.SimpleNamespace(
+        context=run.context, params=dataclasses.replace(run.params, n_walkers=walkers))
+    record, _roles, handle, _backend = prepare_task(sized, task, choose_arithmetic())
+    with device.limited(**WEBGPU_DEFAULT_LIMITS):
+        M = record["M"]
+        slots = [0] * M
+        parents = [record["seed"]["niches"][0]] * M
+        handle.walk.run_pass(slots, parents)
+        cand = handle.walk.candidates()
+        _gain, best, _moves = handle.archive.counters()
+        handle.archive.resident.release()
+    return {"gene": task.gene, "M": M, "slots": slots, "parent_niches": parents,
+            "niche": cand["niche"].reshape(-1).tolist(),
+            "fitness": [float(f) for f in cand["fitness"].reshape(-1)],
+            "flag": cand["flag"].reshape(-1).tolist(), "best": float(best)}
 
 
 def main(argv=None) -> None:

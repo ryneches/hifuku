@@ -206,7 +206,8 @@ function stepOf(role, workgroups, bindings) {
  * @param {any} framework  framework.json
  * @param {any} task  a task of framework.json, with its device inputs
  * @param {{M: number, limits: {storage: number, workgroups: number}}} options
- * @returns {{ops: any[], params: Record<string, any>, layout: Record<string, number>,
+ * @returns {{ops: any[], params: Record<string, any>, M: number, layout: Record<string, number>,
+ *            cand: Record<string, number>, pool: Record<string, number>,
  *            capacity: number, nCand: number}}
  */
 export function buildSetup(framework, task, { M, limits }) {
@@ -282,8 +283,25 @@ export function buildSetup(framework, task, { M, limits }) {
                   buffers.map((b) => (b === "params" ? Uint32Array.of(n, sink >>> 0) : b)));
   }));
 
-  return { ops: ops.ops, params, capacity, nCand,
+  return { ops: ops.ops, params, M, capacity, nCand, cand: cand.offsets, pool: pool.offsets,
            layout: { ...cand.offsets, ...pool.offsets, CAP: capacity, W_INDEX: capacity } };
+}
+
+/**
+ * The task with the fields that depend on the walker count taken from a
+ * setup of buildSetup: the walker count, the fitted parameters, the cadence
+ * and the pool's layout.
+ * @param {any} task
+ * @param {ReturnType<typeof buildSetup>} built
+ */
+export function sizedTask(task, built) {
+  const { params, M } = built;
+  const perPass = M * params.walk_steps;
+  const perCheckpoint = Math.max(1, Math.floor(params.checkpoint_every / perPass)) * perPass;
+  return { ...task, M, params, per_checkpoint: perCheckpoint,
+           n_checkpoints: Math.max(1, Math.floor(params.n_iters / perCheckpoint)),
+           pool: { ...task.pool, capacity: built.capacity, n_cand: built.nCand,
+                   cand: built.cand, pool: built.pool } };
 }
 
 /**

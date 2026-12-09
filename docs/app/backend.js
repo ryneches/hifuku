@@ -4,6 +4,7 @@
 
 import { Archive } from "./gpu/archive.js";
 import { Resident, replaySetup } from "./gpu/resident.js";
+import { buildSetup, sizedTask } from "./gpu/setup.js";
 import { Walk } from "./gpu/walk.js";
 import { maxOf, minOf } from "./numeric.js";
 import { Pcg64 } from "./rng.js";
@@ -58,22 +59,29 @@ export class Backend {
   }
 
   /**
-   * A backend where Python's prepare and seed end: the recorded setup,
-   * which holds the seed placement, replayed on this device.
+   * A backend where Python's prepare and seed end: the setup of the task
+   * for M walkers, built from its device inputs, with the seed placed in the
+   * pool, on this device.  M is the task's exported walker count unless
+   * given.
    * @param {GPUDevice} device
    * @param {import("./gpu/kernels.js").Kernels} kernels
    * @param {{needsRuntime: boolean, runtimeGroup: number}} arithmetic
    * @param {any} framework
    * @param {any} task
+   * @param {{M?: number}} [options]
    */
-  static async open(device, kernels, arithmetic, framework, task) {
-    const resident = new Resident(device, kernels, task.gene, arithmetic);
+  static async open(device, kernels, arithmetic, framework, task, { M = task.M } = {}) {
+    const built = buildSetup(framework, task, { M, limits: {
+      storage: device.limits.maxStorageBufferBindingSize,
+      workgroups: device.limits.maxComputeWorkgroupsPerDimension } });
+    task = sizedTask(task, built);
+    const resident = new Resident(device, kernels.sized(built.layout), task.gene, arithmetic);
     // WebGPU does not throw when it cannot make a buffer: the buffer is
     // invalid, and the work that uses it is dropped.  The error scopes catch
     // that here, where every buffer of the survey is made.
     device.pushErrorScope("out-of-memory");
     device.pushErrorScope("validation");
-    await replaySetup(resident, task.setup);
+    await replaySetup(resident, built.ops);
     const invalid = await device.popErrorScope();
     const memory = await device.popErrorScope();
     const error = memory ?? invalid;
