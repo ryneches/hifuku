@@ -4,6 +4,7 @@ import { createHash } from "node:crypto";
 import { openDevice, chooseArithmetic, variantSupport } from "../../docs/app/gpu/device.js";
 import { Kernels } from "../../docs/app/gpu/kernels.js";
 import { Resident, replaySetup } from "../../docs/app/gpu/resident.js";
+import { buildSetup } from "../../docs/app/gpu/setup.js";
 
 /** @param {string} p */
 const data = (p) => JSON.parse(readFileSync(new URL(`../../docs/app/data/${p}`, import.meta.url), "utf8"));
@@ -80,19 +81,19 @@ function sha(text) {
 }
 
 describe("kernels", () => {
-  test("a source whose digest does not match is refused", async () => {
+  test("a template whose digest does not match is refused", async () => {
     const file = data("examples/synthetic_2d/kernels-int-split.json");
     const role = "archive.claim";
-    const digest = file.roles.geneB[role];
+    const digest = file.templates.geneB[role];
     file.sources[digest] = file.sources[digest] + "\n// changed";
-    await expect(new Kernels(file).source("geneB", role)).rejects.toThrow(/digest/);
+    await expect(new Kernels(file).sized({}).source("geneB", role)).rejects.toThrow(/digest/);
   });
 });
 
 describe("resident", () => {
   test("write and read back words", async () => {
     const { device } = await openDevice({ allowSoftware: true });
-    const kernels = new Kernels(data("examples/synthetic_2d/kernels-int-split.json"));
+    const kernels = new Kernels(data("examples/synthetic_2d/kernels-int-split.json")).sized({});
     const r = new Resident(device, kernels, "geneB", { needsRuntime: false, runtimeGroup: 1 });
     r.alloc("a", 10);
     r.write("a", 2, new Uint32Array([7, 8, 9]));
@@ -104,14 +105,19 @@ describe("resident", () => {
   test("a recorded setup replays: the seeded pool holds the seed", async () => {
     const fw = data("examples/synthetic_2d/framework.json");
     const task = fw.tasks.find((/** @type {any} */ t) => t.gene === "geneB");
+    const made = JSON.parse(readFileSync(new URL("../fixtures/setup.json", import.meta.url), "utf8"))
+      .synthetic_2d[task.gene];
     const { device } = await openDevice({ allowSoftware: true });
     const arithmetic = await chooseArithmetic(device, data("probe.json"));
-    const kernels = new Kernels(data(`examples/synthetic_2d/kernels-${arithmetic.name}.json`));
+    // The kernels for the layout of the recording's walker count.
+    const built = buildSetup(fw, task, { M: made.M, limits: fw.constants.export_limits });
+    const kernels = new Kernels(data(`examples/synthetic_2d/kernels-${arithmetic.name}.json`))
+      .sized(built.layout);
     const r = new Resident(device, kernels, task.gene, arithmetic);
-    await replaySetup(r, task.setup);
+    await replaySetup(r, made.setup);
     const slots = (await r.read("stats", task.pool.stats.S_SLOTS, task.pool.stats.S_SLOTS + 1))[0];
     expect(slots).toBe(task.seed.niches.length);
-    const niche = new Int32Array((await r.read("pool", task.pool.pool.P_NICHE, task.pool.pool.P_NICHE + 1)).buffer)[0];
+    const niche = new Int32Array((await r.read("pool", built.pool.P_NICHE, built.pool.P_NICHE + 1)).buffer)[0];
     expect(niche).toBe(task.seed.niches[0]);
     r.release();
     device.destroy();

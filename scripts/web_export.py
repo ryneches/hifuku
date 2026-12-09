@@ -415,8 +415,11 @@ def prepare_task(run, task, variant) -> tuple:
     return record, roles, handle, backend
 
 
-def export_dataset(dataset: str, out: Path) -> None:
-    """Write the framework file and the kernel file of each variant."""
+def export_dataset(dataset: str, out: Path) -> dict:
+    """Write the framework file and the kernel file of each variant, and
+    return, by gene, what Python made at the export's walker count: the
+    walker count, the recorded setup, and the digest of each kernel in each
+    variant."""
     from hifuku.constants import (
         ARCHIVE_WALK_M, DEVICE_PASSES_PER_CHECKPOINT, GAIN_FIXED_BITS,
         HALT_QD_GUARD_DOUBLINGS, HALT_QD_MIN_CHECKPOINTS, LANDSCAPE_PEAKS,
@@ -441,27 +444,33 @@ def export_dataset(dataset: str, out: Path) -> None:
     tasks = [t for t in run.tasks if t.chart == 0]
 
     records, kernels = [], {}
+    # What Python made for each task at the export's walker count: its setup,
+    # and the digest of each kernel in each variant.  The page builds both
+    # itself; its golden-path test compares them with these.
+    recorded = {}
     for task in tasks:
         first = None
         for variant in ARITHMETICS:
             record, roles, handle, _backend = prepare_task(run, task, variant)
             handle.archive.resident.release()
             name = _variant_name(variant)
-            k = kernels.setdefault(name, {"schema": 1, "variant": name,
-                                          "roles": {}, "templates": {}, "sources": {}})
-            k["roles"][task.gene] = {role: _sha(code) for role, code in roles.items()}
-            k["sources"].update({_sha(code): code for code in roles.values()})
+            k = kernels.setdefault(name, {"schema": 2, "variant": name,
+                                          "templates": {}, "sources": {}})
             # Each kernel as a template of its walker-count layout, from which
             # the page makes it for the walker count it chooses.
             templates = {role: kernel_template(code) for role, code in roles.items()}
             k["templates"][task.gene] = {role: _sha(t) for role, t in templates.items()}
             k["sources"].update({_sha(t): t for t in templates.values()})
+            made = recorded.setdefault(task.gene, {"M": record["M"], "kernels": {}})
+            made["kernels"][name] = {role: _sha(code) for role, code in roles.items()}
             # The setup names kernels by role, so it is the same in every
             # variant; one record serves them all.
+            setup = record.pop("setup")
             if first is None:
                 first = record
+                made["setup"] = setup
                 records.append(record)
-            elif record != first:
+            elif record != first or setup != made["setup"]:
                 raise RuntimeError(f"{dataset}/{task.gene}: the setup of variant "
                                    f"{name} differs from that of {_variant_name(ARITHMETICS[0])}")
     chart = framework.charts[0]
@@ -501,6 +510,7 @@ def export_dataset(dataset: str, out: Path) -> None:
     _dump(out / "examples" / dataset / "framework.json", framework_file)
     for name, k in kernels.items():
         _dump(out / "examples" / dataset / f"kernels-{name}.json", k)
+    return recorded
 
 
 # -- fixtures for the JavaScript tests -------------------------------------------
@@ -690,8 +700,8 @@ def main(argv=None) -> None:
         _dump(args.app / "probe.json", probe())
         _dump(args.app / "profile.json", profile_probes())
         _dump(args.app / "bench.json", bench_kernels())
-        for dataset in DATASETS:
-            export_dataset(dataset, args.app)
+        recorded = {dataset: export_dataset(dataset, args.app) for dataset in DATASETS}
+        _dump(args.fixtures / "setup.json", recorded)
         constants = json.loads((args.app / "examples" / "synthetic_2d"
                                 / "framework.json").read_text())["constants"]
         _dump(args.fixtures / "numeric.json", numeric_fixture())

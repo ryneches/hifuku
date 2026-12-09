@@ -1,14 +1,13 @@
-// The WGSL sources of one dataset in one arithmetic variant, by role.
-// Python writes them (scripts/web_export.py), each also as a template of the
-// layout that the walker count sets; the page fills a template for the
-// walker count it chooses (setup.js), and assembles nothing else.
+// The WGSL kernels of one dataset in one arithmetic variant, by role, as
+// templates of the layout that the walker count sets.  Python writes them
+// (scripts/web_export.py); the page fills each template for the walker count
+// it chooses (setup.js), and assembles nothing else.
 
 import { checkDigest } from "./device.js";
 import { kernelSource } from "./setup.js";
 
 /**
- * @typedef {{variant: string, roles: Record<string, Record<string, string>>,
- *            templates?: Record<string, Record<string, string>>,
+ * @typedef {{variant: string, templates: Record<string, Record<string, string>>,
  *            sources: Record<string, string>}} KernelFile
  */
 
@@ -45,30 +44,17 @@ export class Kernels {
   }
 
   /**
-   * The source of a role for a gene, as Python wrote it for the walker
-   * count of the export.
-   * @param {string} gene
-   * @param {string} role
-   * @returns {Promise<string>}
-   */
-  async source(gene, role) {
-    const digest = this.file.roles[gene]?.[role];
-    if (!digest) throw new Error(`there is no kernel ${role} for ${gene}`);
-    return this.checkedText(digest, role);
-  }
-
-  /**
    * The kernels for a layout of buildSetup: each source made from its
-   * template.
+   * template, after the template's digest is checked.
    * @param {Record<string, number>} layout
    * @returns {KernelSource}
    */
   sized(layout) {
     return {
       source: async (gene, role) => {
-        const digest = this.file.templates?.[gene]?.[role];
-        if (!digest) throw new Error(`there is no kernel template ${role} for ${gene}`);
-        return kernelSource(await this.checkedText(digest, `${role} template`), layout);
+        const digest = this.file.templates[gene]?.[role];
+        if (!digest) throw new Error(`there is no kernel ${role} for ${gene}`);
+        return kernelSource(await this.checkedText(digest, role), layout);
       },
     };
   }

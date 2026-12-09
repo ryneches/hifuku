@@ -174,7 +174,7 @@ def test_a_kernel_template_holds_all_that_depends_on_the_walker_count():
 _PAGE_FILES = {"probe.json", "profile.json", "bench.json", "examples/synthetic_2d/framework.json",
                "examples/ncldv_markers/framework.json"}
 _FIXTURES = {"numeric.json", "rng.json", "landscape.json", "halt.json",
-             "pass.json", "pass_m96.json", "newick.json", "survey.json"}
+             "pass.json", "pass_m96.json", "newick.json", "survey.json", "setup.json"}
 
 
 @pytest.mark.slow
@@ -202,3 +202,11 @@ def test_the_export_writes_every_file_the_page_and_its_tests_read(tmp_path):
         wrong = [d for d, source in data["sources"].items()
                  if hashlib.sha256(source.encode()).hexdigest() != d]
         assert not wrong, f"{path.name}: {len(wrong)} sources do not match their digests"
+        # The page makes each kernel from its template, so only templates
+        # are exported.
+        assert set(data) == {"schema", "variant", "templates", "sources"}, path.name
+    # The page builds each setup from the device inputs; the setups Python
+    # recorded are a fixture of the golden-path test only.
+    for path in app.rglob("framework.json"):
+        tasks = json.loads(path.read_text())["tasks"]
+        assert all("setup" not in t and "inputs" in t for t in tasks), path
