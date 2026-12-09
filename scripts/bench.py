@@ -1778,13 +1778,16 @@ def halting_survey(name: str, engine: str, seed: int, tau: float, max_variations
     import pickle
     import warnings
 
-    from hifuku.driver import run_survey
+    from hifuku.driver import _resolve_cell, run_survey
     from hifuku.params import ArchiveParams
     ctx = class_context(name, folder)
     backend = _device_backend(engine)
     asked = ArchiveParams.resolve(backend.caps.defaults, {
         "n_iters": max_variations, "seed": seed, "qd_tau": tau,
         "halt_rule": "qd_score", "converge": True, "force_full_run": False})
+    # The cell first, from the data, as run_survey settles it: the CUDA
+    # engine's fit reads it to size the grid.
+    asked = _resolve_cell(ctx, asked)
     fitted = backend.fit(ctx, asked) if asked.needs_fitting else asked
     settings = {"class": name, "engine": engine, "seed": seed, "tau": tau,
                 "max_variations": max_variations, "walkers": int(fitted.n_walkers),
