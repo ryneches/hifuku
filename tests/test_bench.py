@@ -86,7 +86,11 @@ def test_an_error_in_one_workload_is_recorded_and_the_run_goes_on(bench, tmp_pat
 @pytest.mark.parametrize("level", ["kernel", "engine", "survey"])
 def test_every_workload_of_a_level_runs_at_the_smallest_size(bench, tmp_path, level):
     out = tmp_path / "run.jsonl"
+    # The problem classes, at their smallest: one class, a short horizon and
+    # short caps.
     bench.main(["run", "--level", level, "--size", "smoke", "--repeats", "1",
+                "--classes", "dna-16taxa-100sites", "--horizon", "1000",
+                "--class-cap", "5", "--cpu-class-cap", "5", "--cpu-run-cap", "10",
                 "--out", str(out)])
     lines = _lines(out)
     names = {w.name for (lv, _n), w in bench.WORKLOADS.items() if lv == level}
@@ -521,3 +525,116 @@ def test_a_wgsl_fma_loop_cut_short_is_an_error_not_a_throughput(bench, tmp_path,
     lines = _run(bench, tmp_path, "--workload", "fma_throughput", "--engine", "wgsl")
     assert [line["status"] for line in lines] == ["error"]
     assert "did not run the loop" in lines[0]["reason"]
+
+
+def test_a_plain_run_runs_the_problem_classes_only(bench):
+    assert [w.name for w in bench._select(None, None)] == ["classes"]
+    assert {w.name for w in bench._select(["calibration"], None)} >= {"copy_bandwidth"}
+
+
+def test_the_classes_run_smallest_first_and_a_prefix_chooses_them(bench, tmp_path):
+    for name in ("protein-16taxa-100sites", "dna-64taxa-100sites", "dna-16taxa-1000sites",
+                 "dna-16taxa-100sites", "notes"):
+        (tmp_path / name).mkdir()
+    names = [c[0] for c in bench.problem_classes(tmp_path)]
+    assert names == ["dna-16taxa-100sites", "dna-64taxa-100sites", "protein-16taxa-100sites",
+                     "dna-16taxa-1000sites"]
+    assert [c[0] for c in bench.problem_classes(tmp_path, ["dna-16"])] == [
+        "dna-16taxa-100sites", "dna-16taxa-1000sites"]
+
+
+def test_the_guard_scales_the_largest_class_measured(bench):
+    done = [{"data": "dna", "taxa": 16, "sites": 100, "rate": 1e-3, "checkpoint_every": 500},
+            {"data": "dna", "taxa": 64, "sites": 100, "rate": 2e-3, "checkpoint_every": 500}]
+    assert bench.predicted_first_checkpoint(done, "protein", 16, 100) is None
+    # From the 64-taxon class: 2 ms, times 4 for the taxa, times 500.
+    assert bench.predicted_first_checkpoint(done, "dna", 256, 100) == pytest.approx(4.0)
+
+
+def test_the_warm_rate_leaves_out_the_first_checkpoint(bench):
+    curve = [(500, 3.0), (1000, 3.5), (1500, 4.0), (2000, 4.5)]
+    assert bench.warm_rate(curve) == pytest.approx(1e-3)
+    assert bench.warm_rate(curve[:2]) is None
+
+
+_SMALLEST = "dna-16taxa-100sites"
+
+
+@pytest.mark.skipif(not (pathlib.Path(__file__).resolve().parents[1] / "datasets" / "benchmark"
+                         / _SMALLEST).exists(), reason="the benchmark classes are not present")
+def test_a_class_survey_reaches_its_horizon_in_whole_checkpoints(bench):
+    ctx = bench.class_context(_SMALLEST)
+    result = bench.class_survey("cpu", ctx, horizon=1200, cap=60.0)
+    v, t = zip(*result["curve"])
+    assert v[0] == result["checkpoint_every"] == 500
+    assert v[-1] == 1500 and result["outcome"] == "horizon"
+    assert all(b > a for a, b in zip(t, t[1:])) and t[0] > result["setup"]
+
+
+@pytest.mark.skipif(not (pathlib.Path(__file__).resolve().parents[1] / "datasets" / "benchmark"
+                         / _SMALLEST).exists(), reason="the benchmark classes are not present")
+def test_a_class_that_does_not_fit_is_recorded_and_the_run_goes_on(bench, tmp_path, monkeypatch):
+    monkeypatch.setattr(bench, "_wgsl_fits", lambda ctx: "too large for this test")
+    monkeypatch.setattr(bench, "engines_present",
+                        lambda: {"cpu": True, "cuda": "absent", "wgsl": True})
+    out = tmp_path / "run.jsonl"
+    bench.main(["run", "--workload", "classes", "--engine", "wgsl", "--classes", _SMALLEST,
+                "dna-64taxa-100sites", "--out", str(out)])
+    lines = _lines(out)
+    assert [line["status"] for line in lines] == ["skipped", "skipped"]
+    assert all(line["params"]["outcome"] == "does not fit" for line in lines)
+
+
+@pytest.fixture
+def one_class(tmp_path):
+    """The smallest benchmark class, copied into a folder of its own."""
+    import shutil
+    source = pathlib.Path(__file__).resolve().parents[1] / "datasets" / "benchmark" / _SMALLEST
+    if not source.exists():
+        pytest.skip("the benchmark classes are not present")
+    folder = tmp_path / "classes"
+    shutil.copytree(source, folder / _SMALLEST)
+    return folder
+
+
+def test_a_halting_survey_stops_at_its_cap_and_is_not_run_twice(bench, one_class, tmp_path):
+    work = tmp_path / "work"
+    args = ((), [0], "cpu", 0.1, 1500, 1.0, 0.001, False, one_class, work)
+    assert bench.halting(*args) == 1
+    result = json.loads(bench.halting_result_path(_SMALLEST, 0.1, 0, one_class).read_text())
+    assert result["halted"] is False and result["stopped_by"] == "max_variations"
+    assert result["variations"] == 1500 and result["checkpoint_every"] == 500
+    assert result["variations_to_halt"] is None and result["history"]
+    assert not list(work.rglob("*.pkl"))
+    assert bench.halting(*args) == 0
+
+
+def test_a_stopped_halting_survey_carries_on_from_its_last_segment(bench, one_class, tmp_path):
+    work = tmp_path / "work"
+    said = []
+
+    def stop_after_two(text):
+        said.append(text)
+        if text.startswith("segment 2"):
+            raise KeyboardInterrupt
+
+    with pytest.raises(KeyboardInterrupt):
+        bench.halting_survey(_SMALLEST, "cpu", 0, 0.1, 2500, 1.0, 0.001, one_class, work,
+                             say=stop_after_two)
+    assert bench.halting_work_path(_SMALLEST, 0.1, 0, work).exists()
+    said.clear()
+    result = bench.halting_survey(_SMALLEST, "cpu", 0, 0.1, 2500, 1.0, 0.001, one_class,
+                                  work, say=said.append)
+    assert said[0].startswith("carrying on from")
+    assert result["variations"] == 2500 and len(result["segments"]) >= 3
+
+
+def test_a_halting_survey_of_other_settings_is_not_carried_on(bench, one_class, tmp_path):
+    import pickle
+    work = tmp_path / "work"
+    path = bench.halting_work_path(_SMALLEST, 0.1, 0, work)
+    path.parent.mkdir(parents=True)
+    path.write_bytes(pickle.dumps({"settings": {"engine": "elsewhere"}}))
+    with pytest.raises(ValueError, match="remove it"):
+        bench.halting_survey(_SMALLEST, "cpu", 0, 0.1, 1500, 1.0, 0.001, one_class, work,
+                             say=lambda text: None)

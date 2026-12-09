@@ -10,6 +10,22 @@ describe only what is current.
 ## [Unreleased]
 
 ### Added
+- Benchmark problem classes: `scripts/generate_benchmark_classes.py`
+  simulates 22 classes (DNA under JC, protein under LG; 16 to 1024 taxa;
+  100 to 10000 sites) on random trees with IQ-TREE AliSim, into
+  `datasets/benchmark/`. A plain `bench.py run` now surveys them: for each
+  class and engine, the time a survey takes to make each checkpoint's
+  variations, up to a horizon (60 000 variations) or a time cap (30 s; 10 s
+  and 3 minutes in all on the CPU engine). A class that does not fit, or
+  whose first checkpoint is predicted to take more than twice its cap, is
+  recorded as skipped with the reason. The other workloads run only when a
+  level or a workload names them.
+- `bench.py halting` surveys the benchmark classes until the QD-score rule
+  halts them (tau 0.1 by default; seeds 0 to 2), and records, beside each
+  class, how many variations each survey needed. It saves each survey's
+  state every few minutes under `surveys/benchmark-halting/`, so it can be
+  stopped at any time and run again to carry on; a survey with a result is
+  not run again.
 - `hifuku.wgsl.profile` records what a WebGPU device does where WGSL leaves
   it a choice (rounding mode, `fma` fusion in three settings, subnormal
   flushing, signed zero, reassociation) and how it meets the accuracy rules

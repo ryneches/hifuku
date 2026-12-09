@@ -1,9 +1,16 @@
 """Benchmark the hifuku engines on this machine, in one record format.
 
 Each run times the workloads of the CPU, CUDA and WGSL engines that are
-present on the machine, and writes one JSON object per measurement to a JSON
-Lines file.  Runs from many machines concatenate into one table, with
-``load``, for plotting and analysis.
+present on the machine, and writes one JSON object per measurement.  Runs
+from many machines concatenate into one table, with ``load``, for plotting
+and analysis.
+
+A plain ``run`` surveys the problem classes of ``datasets/benchmark/`` (the
+``classes`` workload): for each class and engine, how long a survey takes to
+make a given number of variations, up to a horizon or a time cap.  The other
+workloads (calibration, kernels, engine calls and whole surveys) serve the
+development of the engines, and run only when a level or a workload names
+them.
 
 CUDA and Metal rarely share a machine, so the engines are compared through
 the WGSL engine, which runs on both.  On an NVIDIA machine, the WGSL engine
@@ -16,13 +23,16 @@ as performance in practice.  The CPU engine is a reference on every machine.
 
 Usage
 -----
-    python scripts/bench.py run                       # every workload, size small
+    python scripts/bench.py run                       # the problem classes
+    python scripts/bench.py run --classes dna --engine wgsl
+    python scripts/bench.py run --level calibration kernel --size medium
     python scripts/bench.py run --size medium --level kernel
     python scripts/bench.py run --workload walk_pass --engine wgsl cuda
     python scripts/bench.py load runs/*.jsonl --to table.parquet
     python scripts/bench.py profile                   # the WebGPU device's profile
     python scripts/bench.py pack run.jsonl            # one JSON document, to share
     python scripts/bench.py import 123                # the run in GitHub issue 123
+    python scripts/bench.py halting --classes dna     # surveys to the halt, once
 
 Files
 -----
@@ -57,6 +67,7 @@ import json
 import os
 import pathlib
 import platform
+import re
 import socket
 import subprocess
 import sys
@@ -302,20 +313,25 @@ def rate(record: dict, metric: str, unit: str, amount: float) -> dict:
 
 @dataclasses.dataclass(frozen=True)
 class Workload:
-    """One workload: ``run(engine, size, repeats)`` yields measured records."""
+    """One workload: ``run(engine, size, repeats)`` yields measured records.
+
+    A workload with ``default`` runs when ``run`` names no level and no
+    workload; the others run only when asked for, by level or by name.
+    """
 
     level: str
     name: str
     engines: tuple
     run: Callable
+    default: bool = False
 
 
 WORKLOADS: dict = {}
 
 
-def workload(level: str, name: str, engines: tuple):
+def workload(level: str, name: str, engines: tuple, default: bool = False):
     def register(fn):
-        WORKLOADS[(level, name)] = Workload(level, name, engines, fn)
+        WORKLOADS[(level, name)] = Workload(level, name, engines, fn, default)
         return fn
     return register
 
@@ -1413,11 +1429,454 @@ def _app_survey(engine, size, repeats):
                    metric="niches", unit="count")
 
 
+# -- the problem classes -------------------------------------------------------
+
+#: The simulated problem classes, one folder each
+#: (scripts/generate_benchmark_classes.py).
+CLASSES = _CHECKOUT / "datasets" / "benchmark"
+_CLASS_NAME = re.compile(r"^(dna|protein)-(\d+)taxa-(\d+)sites$")
+
+
+@dataclasses.dataclass
+class ClassSettings:
+    """How far each class runs.
+
+    A class runs until its survey has made ``horizon`` variations or its time
+    cap has passed.  The CPU engine has caps of its own, shorter ones: it is
+    the reference for users with no GPU, not the subject of the benchmark, and
+    a large class would otherwise take most of a run.  A class whose first
+    checkpoint is predicted to take more than ``skip_factor`` times its cap
+    does not run (:func:`predicted_first_checkpoint`).
+    """
+
+    horizon: int = 60000
+    class_cap: float = 30.0
+    run_cap: float = 1200.0
+    cpu_class_cap: float = 10.0
+    cpu_run_cap: float = 180.0
+    skip_factor: float = 2.0
+    classes: tuple = ()
+
+    def caps(self, engine: str) -> tuple:
+        """``(class cap, run cap)`` in seconds for ``engine``."""
+        if engine == "cpu":
+            return self.cpu_class_cap, self.cpu_run_cap
+        return self.class_cap, self.run_cap
+
+
+#: The settings of this invocation; ``main`` sets them from the command line.
+CLASS_SETTINGS = ClassSettings()
+
+
+def problem_classes(folder=CLASSES, chosen: Iterable[str] = ()) -> list:
+    """The classes in ``folder`` as ``(name, data, taxa, sites)``, smallest
+    first: by taxa times sites, a protein class counting as five times a DNA
+    class of the same size.  ``chosen`` keeps the classes whose name starts
+    with any of its entries (``dna``, ``protein-64taxa``)."""
+    out = []
+    for path in pathlib.Path(folder).iterdir():
+        m = _CLASS_NAME.match(path.name)
+        if m and path.is_dir():
+            name, data, taxa, sites = path.name, m[1], int(m[2]), int(m[3])
+            if not chosen or any(name.startswith(c) for c in chosen):
+                out.append((name, data, taxa, sites))
+    return sorted(out, key=lambda c: (c[2] * c[3] * (5 if c[1] == "protein" else 1), c[0]))
+
+
+def class_context(name: str, folder=CLASSES):
+    """The survey of a class: its alignment on the chart of its three trees,
+    starting from the neighbor-joining tree of the alignment."""
+    from hifuku.alignment import load_alignment
+    from hifuku.anchor_triangle import AnchorTriangle
+    from hifuku.backend import RunContext
+    from hifuku.nj import nj_tree
+    from hifuku.substitution import jc69, lg
+    from hifuku.taxa import TaxonTable
+    from hifuku.tree_io import read_tree
+    import warnings
+    path = pathlib.Path(folder) / name
+    table = TaxonTable()
+    alignment = load_alignment(str(next(path.glob("alignment.*"))), table)
+    anchors = tuple(read_tree(str(path / f), table)
+                    for f in ("base.nwk", "anchorB.nwk", "anchorC.nwk"))
+    # The start tree only starts the survey; a warning about how well the
+    # alignment supports it says nothing about the benchmark.
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        start = nj_tree(alignment, table)
+    return RunContext(anchors=anchors, alignment=alignment,
+                      model=lg() if name.startswith("protein") else jc69(),
+                      start_trees=[start],
+                      triangle=AnchorTriangle.from_anchors(*anchors), taxon_table=table)
+
+
+def predicted_first_checkpoint(done: list, data: str, taxa: int, sites: int):
+    """Seconds the first checkpoint of a class is predicted to take, from the
+    classes of the same data type already measured, or None before there are
+    any.
+
+    The rate of the largest class measured is scaled by taxa times sites and
+    multiplied by the checkpoint interval it ran with.  The largest class is
+    the nearest in regime: a small class leaves a GPU mostly idle, and its
+    rate per taxon per site would predict a large class many times too slow.
+    The cost of a variation grows no faster than taxa times sites, so the
+    prediction errs long, the safe side for a guard against a class that
+    would not finish.
+    """
+    same = [d for d in done if d["data"] == data and d.get("rate")]
+    if not same:
+        return None
+    nearest = max(same, key=lambda d: (d["taxa"] * d["sites"], d["rate"]))
+    return (nearest["rate"] * taxa * sites / (nearest["taxa"] * nearest["sites"])
+            * nearest["checkpoint_every"])
+
+
+def _wgsl_fits(ctx) -> str | None:
+    """Why the WGSL engine cannot hold one walker of this class, or None."""
+    from hifuku.wgsl.backend import _walker_bytes
+    from hifuku.wgsl.device import storage_limit
+    need = max(_walker_bytes(ctx, 1).values())
+    limit = storage_limit()
+    if need > limit:
+        return (f"one walker needs {need} bytes in one storage binding, and this "
+                f"device's binding holds {limit}")
+    return None
+
+
+def class_survey(engine: str, ctx, horizon: int, cap: float) -> dict:
+    """Run the survey of one class, and return its time-to-variations curve.
+
+    The survey runs in two calls of ``run_survey``, with the engine's own
+    defaults.  The first makes one checkpoint, which measures the setup and
+    the early rate.  The second resumes it with the budget that reaches
+    ``horizon`` or fills the rest of ``cap`` at the early rate, whichever is
+    smaller.  Times run from the start of the class.
+
+    The curve comes from the driver's own timing: a call's start, its setup,
+    and the running sum of its checkpoints' seconds, which the driver measures
+    as the device's work (or, on the CPU engine, as each chunk's call).  A
+    monitor's clock would not do: the driver reads each checkpoint while the
+    next chunk runs, and a read that waits for the device makes a monitor see
+    one chunk late.  The curve costs nothing beyond the survey.
+    """
+    import warnings
+
+    from hifuku.driver import run_survey
+    from hifuku.params import ArchiveParams
+    curve = []
+    began = time.perf_counter()
+
+    def call(n_iters, resume=None):
+        backend = _device_backend(engine)
+        params = ArchiveParams.resolve(backend.caps.defaults, {
+            "n_iters": n_iters, "seed": 0, "force_full_run": True})
+        start = time.perf_counter() - began
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            result = run_survey(backend, ctx, params, monitor=False, resume=resume)
+        done = curve[-1][0] if curve else 0
+        at = start + float(result.phase_seconds["setup"])
+        every = int(result.params.checkpoint_every)
+        for k, seconds in enumerate(result.checkpoint_seconds, start=1):
+            at += float(seconds)
+            curve.append((done + k * every, at))
+        return result
+
+    first = call(1)
+    v1, t1 = curve[-1]
+    fitted = first.params
+    every = int(fitted.checkpoint_every)
+    setup = float(first.phase_seconds["setup"])
+    early = (t1 - setup) / v1
+    # A budget is made in whole checkpoints: up to the horizon, so that the
+    # curve reaches it, and down to the cap, so that the class stays inside it.
+    to_horizon = -(-max(horizon - v1, 0) // every) * every
+    to_cap = int((cap - t1) / early) // every * every if early > 0 else to_horizon
+    budget = min(to_horizon, to_cap)
+    if budget >= every:
+        call(budget, first.snapshot)
+    return {"curve": curve, "setup": setup, "walkers": int(fitted.n_walkers),
+            "checkpoint_every": every,
+            "outcome": "horizon" if curve[-1][0] >= horizon else "capped"}
+
+
+def warm_rate(curve: list) -> float | None:
+    """Seconds per variation over the warm checkpoints (all after the
+    first), or None with fewer than two of them."""
+    warm = curve[1:]
+    if len(warm) < 2:
+        return None
+    v, t = np.array(warm, dtype=np.float64).T
+    return float(np.polyfit(v, t, 1)[0])
+
+
+@workload("survey", "classes", ("wgsl", "cuda", "cpu"), default=True)
+def _classes(engine, size, repeats):
+    """The time-to-variations curve of every problem class in
+    ``datasets/benchmark/``, smallest first, within the caps of
+    :data:`CLASS_SETTINGS`.
+
+    Each class yields one record: ``values`` are the times (s, from the start
+    of the class) at its checkpoints, and ``params.variations`` the variations
+    made by each.  A class that does not fit, is predicted beyond reach, or
+    comes after the run's cap yields a ``skipped`` record with the reason.
+    ``size`` and ``repeats`` do not apply: every class is surveyed once.
+    """
+    settings = CLASS_SETTINGS
+    class_cap, run_cap = settings.caps(engine)
+    began = time.perf_counter()
+    done = []
+    for name, data, taxa, sites in problem_classes(chosen=settings.classes):
+        params = {"class": name, "data": data, "taxa": taxa, "sites": sites,
+                  "horizon": settings.horizon, "class_cap_seconds": class_cap}
+        base = {"metric": "time_to_variations", "unit": "s", "timing": "wall",
+                "values": [], "warmup": []}
+        left = run_cap - (time.perf_counter() - began)
+        if left < class_cap:
+            yield {**base, "params": {**params, "outcome": "run capped"},
+                   "status": "skipped", "reason": f"the run's cap of {run_cap:.0f} s was reached"}
+            continue
+        predicted = predicted_first_checkpoint(done, data, taxa, sites)
+        if predicted is not None and predicted > settings.skip_factor * class_cap:
+            yield {**base, "params": {**params, "outcome": "beyond reach"}, "status": "skipped",
+                   "reason": f"its first checkpoint is predicted to take {predicted:.0f} s, "
+                             f"past {settings.skip_factor:g} times the class cap of "
+                             f"{class_cap:.0f} s"}
+            continue
+        print(f"\n{'':>11} {name:<28}", end="", flush=True, file=sys.stderr)
+        # One class that fails is recorded and the run goes on with the next.
+        try:
+            ctx = class_context(name)
+            params["patterns"] = int(ctx.alignment.patterns.shape[1])
+            why = _wgsl_fits(ctx) if engine == "wgsl" else None
+            if why is not None:
+                print(" does not fit", end="", flush=True, file=sys.stderr)
+                yield {**base, "params": {**params, "outcome": "does not fit"},
+                       "status": "skipped", "reason": f"does not fit: {why}"}
+                continue
+            result = class_survey(engine, ctx, settings.horizon, class_cap)
+        except Exception as exc:  # noqa: BLE001 - recorded, and the run goes on
+            message = f"{type(exc).__name__}: {exc}"
+            fits = isinstance(exc, MemoryError) or "OutOfMemory" in type(exc).__name__ or (
+                isinstance(exc, ValueError) and "bytes" in str(exc))
+            print(f" {'does not fit' if fits else 'error'}", end="", flush=True, file=sys.stderr)
+            if fits:
+                yield {**base, "params": {**params, "outcome": "does not fit"},
+                       "status": "skipped", "reason": f"does not fit: {message}"}
+            else:
+                yield {**base, "params": {**params, "outcome": "error"},
+                       "status": "error", "reason": message}
+            continue
+        v, t = zip(*result["curve"])
+        rate = warm_rate(result["curve"])
+        # A class capped early may have no warm rate; its rate after the setup
+        # still informs the guard, and the slowest classes matter most to it.
+        overall = (t[-1] - result["setup"]) / v[-1]
+        done.append({"data": data, "taxa": taxa, "sites": sites,
+                     "rate": rate if rate is not None else overall,
+                     "checkpoint_every": result["checkpoint_every"]})
+        print(f" {v[-1]:>7} variations in {t[-1]:6.1f} s ({result['outcome']})",
+              end="", flush=True, file=sys.stderr)
+        yield {**base, "values": list(t),
+               "params": {**params, "outcome": result["outcome"], "variations": list(v),
+                          "setup_seconds": result["setup"], "walkers": result["walkers"],
+                          "checkpoint_every": result["checkpoint_every"],
+                          "warm_seconds_per_variation": rate}}
+
+
+# -- halting surveys ------------------------------------------------------------
+
+#: Where a halting survey keeps its state between segments: under surveys/,
+#: which git ignores.  A survey's finished result goes beside its class.
+HALTING_WORK = _CHECKOUT / "surveys" / "benchmark-halting"
+
+
+def halting_name(tau: float, seed: int) -> str:
+    return f"tau{tau:g}-seed{seed}"
+
+
+def halting_result_path(name: str, tau: float, seed: int, folder=CLASSES) -> pathlib.Path:
+    """The finished result of a halting survey of class ``name``."""
+    return pathlib.Path(folder) / name / "halting" / f"{halting_name(tau, seed)}.json"
+
+
+def halting_work_path(name: str, tau: float, seed: int, work=None) -> pathlib.Path:
+    """The state of an unfinished halting survey of class ``name``."""
+    return pathlib.Path(work or HALTING_WORK) / name / f"{halting_name(tau, seed)}.pkl"
+
+
+def _write_atomically(path: pathlib.Path, data: bytes) -> None:
+    """Write ``data`` to ``path`` so that a kill leaves the old file or the
+    new one, never a part of either."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_name(path.name + ".partial")
+    with open(temporary, "wb") as stream:
+        stream.write(data)
+        stream.flush()
+        os.fsync(stream.fileno())
+    os.replace(temporary, path)
+
+
+def _device_name(engine: str) -> str | None:
+    if engine == "wgsl":
+        return (_adapter() or {}).get("device")
+    if engine == "cuda":
+        return (_cuda_device() or {}).get("name")
+    from hifuku.system import cpu_model
+    return cpu_model()
+
+
+def halting_survey(name: str, engine: str, seed: int, tau: float, max_variations: int,
+                   max_hours: float, segment_minutes: float, folder=CLASSES, work=None,
+                   say=print) -> dict:
+    """Run, or carry on, the halting survey of one class and seed, and return
+    its result once it has halted or reached a cap.
+
+    The survey runs until the QD-score rule halts it at ``tau``, with the
+    engine's defaults, in segments of about ``segment_minutes``: each segment
+    is one call of ``run_survey`` resuming the last.  After each segment the
+    survey's state (its snapshot and what has been measured) is written,
+    atomically, to its work file, so a kill loses at most the segment in
+    progress, and the next call carries on from the last segment.  The walker
+    count and the checkpoint interval are fitted once, against the whole
+    budget ``max_variations``, and kept for every segment: left to the engine,
+    a halting survey's interval follows each call's budget.  A survey that
+    has not halted by ``max_variations`` or ``max_hours`` of survey time is
+    done, as not halted.
+
+    Raises
+    ------
+    ValueError
+        If the work file holds a survey made with other settings.
+    """
+    import pickle
+    import warnings
+
+    from hifuku.driver import run_survey
+    from hifuku.params import ArchiveParams
+    ctx = class_context(name, folder)
+    backend = _device_backend(engine)
+    asked = ArchiveParams.resolve(backend.caps.defaults, {
+        "n_iters": max_variations, "seed": seed, "qd_tau": tau,
+        "halt_rule": "qd_score", "converge": True, "force_full_run": False})
+    fitted = backend.fit(ctx, asked) if asked.needs_fitting else asked
+    settings = {"class": name, "engine": engine, "seed": seed, "tau": tau,
+                "max_variations": max_variations, "walkers": int(fitted.n_walkers),
+                "checkpoint_every": int(fitted.checkpoint_every)}
+    path = halting_work_path(name, tau, seed, work)
+    if path.exists():
+        state = pickle.loads(path.read_bytes())
+        if state["settings"] != settings:
+            raise ValueError(
+                f"{path} holds a survey made with {state['settings']}, not "
+                f"{settings}; remove it to begin again")
+        say(f"carrying on from {state['variations']} variations, "
+            f"{state['seconds']:.0f} s of survey time")
+    else:
+        state = {"settings": settings, "snapshot": None, "variations": 0, "seconds": 0.0,
+                 "segments": []}
+    every = settings["checkpoint_every"]
+    result = None
+    while True:
+        rate = (state["seconds"] / state["variations"]) if state["variations"] else None
+        left = max_variations - state["variations"]
+        if rate is None:
+            budget = every                       # one checkpoint, to measure the rate
+        else:
+            budget = int(segment_minutes * 60 / rate) // every * every
+        budget = max(every, min(budget, -(-left // every) * every))
+        params = dataclasses.replace(fitted, n_iters=budget)
+        begun = time.perf_counter()
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            result = run_survey(_device_backend(engine), ctx, params, monitor=False,
+                                resume=state["snapshot"])
+        seconds = time.perf_counter() - begun
+        state["snapshot"] = result.snapshot
+        state["variations"] = int(result.snapshot.variations)
+        state["seconds"] += seconds
+        state["segments"].append({"variations": state["variations"], "seconds": seconds})
+        state["converged"] = bool(result.converged)
+        state["halt_iter"] = int(result.halt_iter)
+        _write_atomically(path, pickle.dumps(state))
+        say(f"segment {len(state['segments'])}: {state['variations']} variations, "
+            f"{state['seconds']:.0f} s" + (", halted" if result.converged else ""))
+        if (result.converged or state["variations"] >= max_variations
+                or state["seconds"] >= max_hours * 3600):
+            break
+    history = np.asarray(result.history, dtype=np.float64)
+    archive = result.archive
+    logl = [archive.elites[k].logL for k in archive.keys]
+    alignment = ctx.alignment
+    m = _CLASS_NAME.match(name)
+    return {
+        "schema": 1, "class": name, "data": m[1], "taxa": int(m[2]), "sites": int(m[3]),
+        "patterns": int(alignment.patterns.shape[1]), "seed": seed, "tau": tau,
+        "engine": engine, "device": _device_name(engine), "commit": _git_commit(),
+        "time": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+        "walkers": settings["walkers"], "checkpoint_every": every,
+        "halted": state["converged"],
+        "variations_to_halt": state["halt_iter"] if state["converged"] else None,
+        "variations": state["variations"], "survey_seconds": state["seconds"],
+        "stopped_by": ("halt" if state["converged"] else "max_variations"
+                       if state["variations"] >= max_variations else "max_hours"),
+        "max_variations": max_variations, "max_hours": max_hours,
+        "segments": state["segments"], "niches": int(archive.n_filled),
+        "best_logL": float(max(logl)) if logl else None,
+        # Each checkpoint: variations, niches filled, best log-likelihood,
+        # and the rows the rate rule reads.
+        "history": [[float(x) for x in row] for row in history],
+    }
+
+
+def halting(classes, seeds, engine: str, tau: float, max_variations: int, max_hours: float,
+            segment_minutes: float, dry_run: bool = False, folder=CLASSES, work=None) -> int:
+    """Run every halting survey that has no result yet, smallest class first,
+    each seed of every class before the next seed.  Returns the number of
+    surveys finished in this call.
+
+    A survey with a result is skipped; one with a work file carries on from
+    it.  So the command can be stopped at any time and run again, with the
+    same or other classes and seeds, to fill out the data.
+    """
+    import pickle
+    finished = 0
+    for seed in seeds:
+        for name, *_ in problem_classes(folder, classes):
+            result_path = halting_result_path(name, tau, seed, folder)
+            work_path = halting_work_path(name, tau, seed, work)
+            label = f"{name} seed {seed}"
+            if result_path.exists():
+                print(f"{label}: done", file=sys.stderr)
+                continue
+            if dry_run:
+                state = (pickle.loads(work_path.read_bytes()) if work_path.exists() else None)
+                print(f"{label}: " + ("to begin" if state is None else
+                      f"to carry on from {state['variations']} variations"), file=sys.stderr)
+                continue
+            print(f"{label}:", file=sys.stderr, flush=True)
+            try:
+                result = halting_survey(
+                    name, engine, seed, tau, max_variations, max_hours, segment_minutes,
+                    folder, work, say=lambda text: print(f"  {text}", file=sys.stderr,
+                                                         flush=True))
+            except ValueError as exc:
+                print(f"  not run: {exc}", file=sys.stderr)
+                continue
+            _write_atomically(result_path, (json.dumps(result, indent=1) + "\n").encode())
+            work_path.unlink(missing_ok=True)
+            finished += 1
+            print(f"  wrote {result_path}", file=sys.stderr)
+    return finished
+
+
 # -- the run ------------------------------------------------------------------
 
 def _select(levels, names) -> list:
     chosen = []
     for (level, name), w in WORKLOADS.items():
+        if not levels and not names and not w.default:
+            continue
         if levels and level not in levels:
             continue
         if names and name not in names:
@@ -1687,6 +2146,18 @@ def main(argv=None):
     pr.add_argument("--size", default="small", choices=SIZES)
     pr.add_argument("--repeats", type=int, default=5)
     pr.add_argument("--out", type=pathlib.Path)
+    pr.add_argument("--classes", nargs="+", default=(),
+                    help="run only the problem classes whose names start with these "
+                         "(dna, protein-64taxa, ...)")
+    pr.add_argument("--horizon", type=int, default=ClassSettings.horizon,
+                    help="variations each class runs to (default %(default)s)")
+    pr.add_argument("--class-cap", type=float, default=ClassSettings.class_cap,
+                    help="seconds each class may run on a GPU engine (default %(default)s)")
+    pr.add_argument("--cpu-class-cap", type=float, default=ClassSettings.cpu_class_cap,
+                    help="seconds each class may run on the CPU engine (default %(default)s)")
+    pr.add_argument("--cpu-run-cap", type=float, default=ClassSettings.cpu_run_cap,
+                    help="seconds the CPU engine's classes may run in all "
+                         "(default %(default)s)")
     pl_ = sub.add_parser("load", help="read runs into one table")
     pl_.add_argument("paths", nargs="+", type=pathlib.Path,
                      help="run files, packed (.json) or JSON Lines (.jsonl)")
@@ -1702,10 +2173,49 @@ def main(argv=None):
     pi.add_argument("issue", type=int)
     pi.add_argument("--repo", default=REPOSITORY)
     pi.add_argument("--runs", type=pathlib.Path, default=RUNS)
+    ph = sub.add_parser(
+        "halting", help="survey the problem classes until they halt (run once, on a "
+                        "capable machine); stop it at any time and run it again to go on")
+    ph.add_argument("--classes", nargs="+", default=(),
+                    help="only the classes whose names start with these")
+    ph.add_argument("--seeds", nargs="+", type=int, default=[0, 1, 2])
+    ph.add_argument("--engine", choices=ENGINES,
+                    help="default: the first present of cuda, wgsl and cpu")
+    ph.add_argument("--tau", type=float, default=0.1, help="the QD-score halt's tau")
+    ph.add_argument("--max-variations", type=int, default=2_000_000,
+                    help="a survey that has not halted by then stops (default %(default)s)")
+    ph.add_argument("--max-hours", type=float, default=4.0,
+                    help="hours of survey time after which a survey stops (default "
+                         "%(default)s)")
+    ph.add_argument("--segment-minutes", type=float, default=5.0,
+                    help="minutes between the saves of a survey's state (default "
+                         "%(default)s)")
+    ph.add_argument("--work", type=pathlib.Path, default=HALTING_WORK,
+                    help="where unfinished surveys keep their state")
+    ph.add_argument("--dry-run", action="store_true",
+                    help="say what each survey would do, and run nothing")
     pp = sub.add_parser("profile", help="print the WebGPU device's profile")
     pp.add_argument("--json", action="store_true", help="print the whole profile as JSON")
     args = parser.parse_args(argv)
 
+    if args.command == "halting":
+        outside = _package_outside_checkout()
+        if outside is not None:
+            parser.exit(1, f"bench.py: {outside}\n")
+        engine = args.engine
+        if engine is None and not args.dry_run:
+            present = engines_present()
+            engine = next((e for e in ("cuda", "wgsl", "cpu") if present.get(e) is True))
+        print(f"halting surveys at tau {args.tau:g}"
+              + (f" on {engine}" if engine else " (a dry run; no engine chosen)"),
+              file=sys.stderr)
+        try:
+            n = halting(args.classes, args.seeds, engine, args.tau, args.max_variations,
+                        args.max_hours, args.segment_minutes, args.dry_run, work=args.work)
+        except KeyboardInterrupt:
+            parser.exit(130, "\nstopped; run the same command again to carry on\n")
+        print(f"finished {n} surveys", file=sys.stderr)
+        return
     if args.command == "pack":
         out = args.out or args.path.with_suffix(".json")
         out.write_text(json.dumps(pack(read_records(args.path)), indent=1) + "\n",
@@ -1728,6 +2238,11 @@ def main(argv=None):
             print("\n".join(report_lines(profile)))
         return
     if args.command == "run":
+        global CLASS_SETTINGS
+        CLASS_SETTINGS = ClassSettings(
+            horizon=args.horizon, class_cap=args.class_cap,
+            cpu_class_cap=args.cpu_class_cap, cpu_run_cap=args.cpu_run_cap,
+            classes=tuple(args.classes))
         known = sorted({name for _level, name in WORKLOADS})
         unknown = sorted(set(args.workload or ()) - set(known))
         if unknown:
