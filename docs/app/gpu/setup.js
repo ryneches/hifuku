@@ -238,6 +238,14 @@ export function buildSetup(framework, task, options) {
   const { M, limits } = options;
   const constants = framework.constants;
   const inputs = task.inputs;
+  const stated = inputs.requested.n_walkers;
+  if (stated !== AUTO && stated !== M) {
+    throw new Error(`the parameters state ${stated} walkers, and the setup was asked for ${M}`);
+  }
+  if (!Number.isSafeInteger(inputs.rng_seed)) {
+    throw new Error(`the generator seed ${inputs.rng_seed} is not an integer that this page ` +
+                    "holds exactly");
+  }
   const params = fittedParams(inputs.requested, M, constants);
   const K = params.walk_steps;
   const workgroup = constants.workgroup_size;
@@ -245,6 +253,10 @@ export function buildSetup(framework, task, options) {
   const stateDim = 4 * nNodes;
   const start = fromBase64Words(inputs.start_state);
   const nSeeds = start.length / stateDim;
+  if (nSeeds !== task.seed.niches.length) {
+    throw new Error(`the task holds ${nSeeds} start states and a seed placement of ` +
+                    `${task.seed.niches.length}`);
+  }
   const { n_side: nSide, sink } = task.grid;
   const nNiche = nSide * nSide + 1;
 

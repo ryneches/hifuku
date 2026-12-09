@@ -33,27 +33,35 @@ test("a setup whose buffers the device cannot make is refused with the reason", 
 
 /**
  * The device, with the out-of-memory error scopes whose turn fail(k) names
- * (k counts them from 1) reporting an error.
+ * (k counts them from 1, as they are pushed) reporting an error.  With
+ * invalidToo, a validation scope pushed inside a failing out-of-memory scope
+ * reports an error as well, as on a real device, where every later use of a
+ * buffer that could not be made is invalid.
  * @param {GPUDevice} device
  * @param {(k: number) => boolean} fail
+ * @param {{invalidToo?: boolean}} [options]
  */
-function tight(device, fail) {
-  /** @type {string[]} */
+function tight(device, fail, { invalidToo = false } = {}) {
+  /** @type {{filter: string, k: number}[]} */
   const scopes = [];
   let k = 0;
   return /** @type {GPUDevice} */ (new Proxy(device, {
     get(target, key) {
       if (key === "pushErrorScope") {
         return (/** @type {GPUErrorFilter} */ filter) => {
-          scopes.push(filter);
+          scopes.push({ filter, k: filter === "out-of-memory" ? ++k : k });
           target.pushErrorScope(filter);
         };
       }
       if (key === "popErrorScope") {
         return async () => {
           const real = await target.popErrorScope();
-          if (scopes.pop() === "out-of-memory" && fail(++k)) {
+          const scope = /** @type {{filter: string, k: number}} */ (scopes.pop());
+          if (scope.filter === "out-of-memory" && fail(scope.k)) {
             return { message: "out of memory (simulated)" };
+          }
+          if (scope.filter === "validation" && invalidToo && scope.k > 0 && fail(scope.k)) {
+            return { message: "invalid buffer (simulated)" };
           }
           return real;
         };
@@ -91,12 +99,38 @@ test("on an out-of-memory error of the setup the pool's capacity halves", async 
   const { fw, task, device, arithmetic, kernels, limits } = await geneB();
   const first = chooseWalkers(fw, task, limits);
   const full = buildSetup(fw, task, { M: first, limits }).capacity;
-  // The probe passes, and the first setup fails.
-  const b = await Backend.open(tight(device, (k) => k === 2), kernels, arithmetic, fw, task);
+  // The probe passes, and the first setup fails, with the validation errors
+  // that follow from a buffer that could not be made.
+  const b = await Backend.open(tight(device, (k) => k === 2, { invalidToo: true }),
+                               kernels, arithmetic, fw, task);
   expect(b.task.M).toBe(first);
   expect(b.task.pool.capacity).toBe(Math.floor(full / 2));
   expect((await b.readStats()).nKeys).toBe(task.seed.niches.length);
   b.release();
+  device.destroy();
+});
+
+test("a stated walker count is not probed: its setup's capacity halves instead", async () => {
+  const { fw, device, arithmetic, kernels, task: exported } = await geneB();
+  const task = structuredClone(exported);
+  task.inputs.requested.n_walkers = 64;
+  // The first out-of-memory scope fails: it would be the probe's, had the
+  // stated count been probed, and is the setup's.
+  const b = await Backend.open(tight(device, (k) => k === 1), kernels, arithmetic, fw, task);
+  expect(b.task.M).toBe(64);
+  expect(b.task.params.n_walkers).toBe(64);
+  b.release();
+  device.destroy();
+});
+
+test("a setup that throws gives back its error scopes and its buffers", async () => {
+  const { fw, task, device, arithmetic } = await geneB();
+  const file = read(`../../docs/app/data/examples/synthetic_2d/kernels-${arithmetic.name}.json`);
+  const digest = file.templates.geneB["resident.fill"];
+  file.sources[digest] += "\n// changed";
+  await expect(Backend.open(device, new Kernels(file), arithmetic, fw, task)).rejects.toThrow(/digest/);
+  // No scope is left open: a pop with none to pop is refused.
+  await expect(device.popErrorScope()).rejects.toThrow();
   device.destroy();
 });
 

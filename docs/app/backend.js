@@ -102,9 +102,16 @@ export class Backend {
    * @param {{M?: number}} [options]
    */
   static async open(device, kernels, arithmetic, framework, task, { M } = {}) {
-    const limits = { storage: device.limits.maxStorageBufferBindingSize,
+    // A buffer larger than either limit cannot be made, as in
+    // WgslArchive._check_sizes.
+    const limits = { storage: Math.min(device.limits.maxStorageBufferBindingSize,
+                                       device.limits.maxBufferSize),
                      workgroups: device.limits.maxComputeWorkgroupsPerDimension };
-    const walkers = M ?? await fitWalkers(device, task, chooseWalkers(framework, task, limits));
+    const stated = M ?? (task.inputs.requested.n_walkers === "auto"
+      ? undefined : task.inputs.requested.n_walkers);
+    // A stated walker count is not measured (WgslBackend.fit).
+    const walkers = stated ?? await fitWalkers(device, task, chooseWalkers(framework, task, limits));
+    const needed = task.seed.niches.length;
     /** @type {number|undefined} */
     let capacity;
     for (;;) {
@@ -113,24 +120,39 @@ export class Backend {
       const resident = new Resident(device, kernels.sized(built.layout), sized.gene, arithmetic);
       // WebGPU does not throw when it cannot make a buffer: the buffer is
       // invalid, and the work that uses it is dropped.  The error scopes
-      // catch that here, where every buffer of the survey is made.
+      // catch that here, where every buffer of the survey is made; both are
+      // popped whatever the setup does.
       device.pushErrorScope("out-of-memory");
       device.pushErrorScope("validation");
-      await replaySetup(resident, built.ops);
-      const invalid = await device.popErrorScope();
-      const memory = await device.popErrorScope();
+      /** @type {GPUError|null} */
+      let invalid = null;
+      /** @type {GPUError|null} */
+      let memory = null;
+      let made = false;
+      try {
+        await replaySetup(resident, built.ops);
+        made = true;
+      } finally {
+        invalid = await device.popErrorScope();
+        memory = await device.popErrorScope();
+        if (!made) resident.release();
+      }
       if (!memory && !invalid) {
         const archive = new Archive(resident, sized, framework.constants);
         return new Backend(resident, archive, new Walk(resident, archive, sized), framework, sized);
       }
       resident.release();
-      const needed = task.seed.niches.length;
-      if (memory && !invalid && built.capacity > needed) {
+      // A buffer that could not be made makes every later use of it
+      // invalid, so an out-of-memory error comes with validation errors.
+      // Either way the pool halves, down to what the seeds need
+      // (WgslBackend._allocate); an out-of-memory error of the walkers'
+      // buffers, which Python refuses at once, halves the pool too.
+      if (memory && built.capacity > needed) {
         capacity = Math.max(needed, Math.floor(built.capacity / 2));
         continue;
       }
-      const error = /** @type {GPUError} */ (memory ?? invalid);
-      throw new Error(`the survey's buffers could not be set up on this GPU: ${error.message}`);
+      const reasons = [memory, invalid].filter((e) => e).map((e) => /** @type {GPUError} */ (e).message);
+      throw new Error(`the survey's buffers could not be set up on this GPU: ${reasons.join("; ")}`);
     }
   }
 

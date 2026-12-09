@@ -14,7 +14,8 @@ test("one pass from the seeded pool agrees with Python's", async () => {
   const { device } = await openDevice({ allowSoftware: true });
   const arithmetic = await chooseArithmetic(device, read("../../docs/app/data/probe.json"));
   const kernels = new Kernels(read(`../../docs/app/data/examples/synthetic_2d/kernels-${arithmetic.name}.json`));
-  const b = await Backend.open(device, kernels, arithmetic, fw, task);
+  // The walker count of Python's pass, which the comparison needs.
+  const b = await Backend.open(device, kernels, arithmetic, fw, task, { M: F.M });
   const { resident: r, archive, walk } = b;
   expect(await archive.occupiedSlots()).toBe(task.seed.niches.length);
   await r.run(walk.passSteps(Int32Array.from(F.slots), Int32Array.from(F.parent_niches),

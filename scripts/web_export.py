@@ -446,7 +446,7 @@ def export_dataset(dataset: str, out: Path) -> dict:
     records, kernels = [], {}
     # What Python made for each task at the export's walker count: its setup,
     # and the digest of each kernel in each variant.  The page builds both
-    # itself; its golden-path test compares them with these.
+    # itself; web/test/setup.test.js compares them with these.
     recorded = {}
     for task in tasks:
         first = None
@@ -514,6 +514,29 @@ def export_dataset(dataset: str, out: Path) -> dict:
 
 
 # -- fixtures for the JavaScript tests -------------------------------------------
+
+def params_fixture(requested: dict) -> dict:
+    """Python's fitted parameters and variation budget, for the requested
+    parameters of an exported task varied over every field that the fit
+    reads, at two walker counts."""
+    import itertools
+    from hifuku.params import ArchiveParams
+    from hifuku.seal import params_dict
+    cases = []
+    for walkers, cadence, converge, full, rule, window, steps, n in itertools.product(
+            ("auto", 64), ("auto", 5000), (True, False), (False, True),
+            ("qd_score", "rate"), (requested["rate_window"], 7), (1, 3), (96, 512)):
+        asked = {**requested, "n_walkers": walkers, "checkpoint_every": cadence,
+                 "converge": converge, "force_full_run": full, "halt_rule": rule,
+                 "rate_window": window, "walk_steps": steps}
+        try:
+            fitted = ArchiveParams.from_record(asked).fitted(n)
+        except ValueError:
+            continue    # a combination the parameters refuse
+        cases.append({"requested": asked, "n": n, "fitted": params_dict(fitted),
+                      "variation_budget": int(fitted.variation_budget)})
+    return {"cases": cases}
+
 
 def numeric_fixture() -> dict:
     rng = np.random.default_rng(1234)
@@ -631,7 +654,7 @@ def gpu_fixtures() -> dict:
         handle.walk.run_pass(slots, parents)
         cand = handle.walk.candidates()
         _gain, best, _moves = handle.archive.counters()
-        pass_fixture = {"gene": "geneB", "slots": slots, "parent_niches": parents,
+        pass_fixture = {"gene": "geneB", "M": M, "slots": slots, "parent_niches": parents,
                         "niche": cand["niche"].reshape(-1).tolist(),
                         "fitness": [float(f) for f in cand["fitness"].reshape(-1)],
                         "flag": cand["flag"].reshape(-1).tolist(),
@@ -702,6 +725,10 @@ def main(argv=None) -> None:
         _dump(args.app / "bench.json", bench_kernels())
         recorded = {dataset: export_dataset(dataset, args.app) for dataset in DATASETS}
         _dump(args.fixtures / "setup.json", recorded)
+        synthetic = json.loads((args.app / "examples" / "synthetic_2d"
+                                / "framework.json").read_text())
+        _dump(args.fixtures / "params.json",
+              params_fixture(synthetic["tasks"][0]["inputs"]["requested"]))
         constants = json.loads((args.app / "examples" / "synthetic_2d"
                                 / "framework.json").read_text())["constants"]
         _dump(args.fixtures / "numeric.json", numeric_fixture())
