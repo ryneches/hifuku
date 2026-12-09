@@ -585,6 +585,28 @@ def test_a_class_that_does_not_fit_is_recorded_and_the_run_goes_on(bench, tmp_pa
     assert all(line["params"]["outcome"] == "does not fit" for line in lines)
 
 
+@pytest.mark.skipif(not (pathlib.Path(__file__).resolve().parents[1] / "datasets" / "benchmark"
+                         / _SMALLEST).exists(), reason="the benchmark classes are not present")
+def test_the_first_class_of_each_data_type_is_not_timed_with_the_compile(bench, tmp_path):
+    """The CUDA engine compiles its kernels at the first survey of each state
+    count, about 4 s on an NVIDIA GB10.  Inside a class, that time would make
+    the early rate look about a thousand times too slow, and the class would
+    stop far short of its horizon and its cap.  A fresh process, so that no
+    earlier test has compiled the kernels."""
+    import subprocess
+    import sys
+    from tests.test_likelihood_gpu import _cuda_available
+    if not _cuda_available():
+        pytest.skip("CUDA not available")
+    out = tmp_path / "run.jsonl"
+    subprocess.run([sys.executable, str(_SCRIPT), "run", "--workload", "classes",
+                    "--engine", "cuda", "--classes", _SMALLEST, "protein-16taxa-100sites",
+                    "--out", str(out)], check=True, capture_output=True)
+    lines = _lines(out)
+    assert [line["params"]["class"] for line in lines] == [_SMALLEST, "protein-16taxa-100sites"]
+    assert [line["params"]["outcome"] for line in lines] == ["horizon", "horizon"]
+
+
 @pytest.fixture
 def one_class(tmp_path):
     """The smallest benchmark class, copied into a folder of its own."""
