@@ -8,7 +8,7 @@ many machines read into one table for plotting and analysis.
 ## Running it
 
 ```
-python scripts/bench.py run                              # every workload, size small
+python scripts/bench.py run                              # the problem classes
 python scripts/bench.py run --size medium --level kernel engine
 python scripts/bench.py run --workload walk_pass survey --engine wgsl cuda
 python scripts/bench.py load runs/*.json --to table.parquet

@@ -21,6 +21,18 @@ of the README and `scripts/bench.py` read them, and the surveys in
 `reference-surveys/` record their paths. The tests read copies in
 `fixtures/synthetic_2d/`.
 
+## `benchmark/`
+
+The problem classes of the benchmark: alignments simulated on random trees,
+one folder for each data type (DNA or protein), number of taxa (16 to 1024)
+and alignment length (100 to 10000 sites), 22 classes in all.
+`benchmark/README.md` describes how they were made, with
+`scripts/generate_benchmark_classes.py`, and lists each class with its seed.
+Each folder holds the tree the alignment was simulated on and two trees
+perturbed from it, which are the anchors of the survey's chart, and, in
+`halting/`, the results of surveys of the class run to the QD-score halt
+(`scripts/bench.py halting`). The benchmark reads them; the tests do not.
+
 ## `reference-surveys/`
 
 Example surveys distributed with hifuku, kept in the repository so that a
