@@ -10,6 +10,7 @@
 | Intel Iris Xe Graphics (TGL GT2) in Firefox | WGSL on Vulkan (inferred) | small |  | 8 |  | Linux | Firefox | `00b3387` | [`bench-browser-20261208T100330Z.json`](runs/bench-browser-20261208T100330Z.json) |
 | Intel Iris Xe Graphics (TGL GT2) | WGSL on Vulkan | medium | 11th Gen Intel Core i7-1165G7 @ 2.80GHz | 8 | 61 GiB | Linux 7.3.5 (x86_64) | 3.12.11 | `d4fb18e` | [`bench-provner-20261205T161559Z.jsonl`](runs/bench-provner-20261205T161559Z.jsonl) |
 | NVIDIA GB10 | CUDA; WGSL on Vulkan | medium | Cortex-X925 + Cortex-A725 | 20 | 122 GiB | Linux 7.0.0 (aarch64) | 3.13.12 | `8c33c58` | [`bench-stumpy-20261205T153701Z.jsonl`](runs/bench-stumpy-20261205T153701Z.jsonl) |
+| NVIDIA GB10 | CUDA; WGSL on Vulkan | medium | Cortex-X925 + Cortex-A725 | 20 | 122 GiB | Linux 7.0.0 (aarch64) | 3.13.12 | `645fc0b` | [`bench-stumpy-20261209T075906Z.json`](runs/bench-stumpy-20261209T075906Z.json) |
 | NVIDIA GeForce RTX 4080 | CUDA; WGSL on Vulkan | medium | AMD Ryzen 9 5900XT 16-Core Processor | 32 | 63 GiB | Linux 7.3.6 (x86_64) | 3.15.2 | `2467fd9` | [`bench-yavanna-20261206T185150Z.jsonl`](runs/bench-yavanna-20261206T185150Z.jsonl) |
 | NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition | CUDA; WGSL on Vulkan | medium | AMD EPYC 9535 64-Core Processor | 128 | 2267 GiB | Linux 7.0.12 (x86_64) | 3.15.2 | `2467fd9` | [`bench-hive-dc-7-6-54-20261206T190334Z.jsonl`](runs/bench-hive-dc-7-6-54-20261206T190334Z.jsonl) |
 
@@ -41,9 +42,9 @@ A survey has a setup (the engine's preparation and the log-likelihood of each wa
 | Intel Iris Xe Graphics (TGL GT2) | small | synthetic_2d | WGSL | 0.0437 | 8.77 | 0.0131 | 0.0483 | 7.95 |
 | Intel Iris Xe Graphics (TGL GT2) | medium | random | CPU | 21.5 | 1 | 5.18 | 22.8 | 1 |
 | Intel Iris Xe Graphics (TGL GT2) | medium | random | WGSL | 0.616 | 34.9 | 5.74 | 0.969 | 23.5 |
-| NVIDIA GB10 | medium | random | CPU | 12.3 | 1 | 2.97 | 13 | 1 |
-| NVIDIA GB10 | medium | random | CUDA | 0.068 | 180 | 4.97 | 0.375 | 34.6 |
-| NVIDIA GB10 | medium | random | WGSL | 0.118 | 104 | 3.17 | 0.311 | 41.7 |
+| NVIDIA GB10 | medium | random | CPU | 12.2 | 1 | 2.97 | 12.9 | 1 |
+| NVIDIA GB10 | medium | random | CUDA | 0.0616 | 198 | 4.92 | 0.365 | 35.4 |
+| NVIDIA GB10 | medium | random | WGSL | 0.0802 | 152 | 3.17 | 0.293 | 44.1 |
 | NVIDIA GeForce RTX 4080 | medium | random | CPU | 19.7 | 1 | 4.9 | 20.9 | 1 |
 | NVIDIA GeForce RTX 4080 | medium | random | CUDA | 0.0223 | 882 | 7.86 | 0.503 | 41.5 |
 | NVIDIA GeForce RTX 4080 | medium | random | WGSL | 0.0433 | 454 | 5.09 | 0.353 | 59 |
@@ -52,9 +53,9 @@ A survey has a setup (the engine's preparation and the log-likelihood of each wa
 | NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition | medium | random | WGSL | 0.0307 | 432 | 3.34 | 0.235 | 59.6 |
 | Intel Iris Xe Graphics (TGL GT2) | medium | synthetic_2d | CPU | 0.398 | 1 | 0.000758 | 0.398 | 1 |
 | Intel Iris Xe Graphics (TGL GT2) | medium | synthetic_2d | WGSL | 0.0158 | 25.2 | 0.0152 | 0.0179 | 22.3 |
-| NVIDIA GB10 | medium | synthetic_2d | CPU | 0.179 | 1 | 0.000366 | 0.179 | 1 |
-| NVIDIA GB10 | medium | synthetic_2d | CUDA | 0.000948 | 189 | 0.0551 | 0.00461 | 38.8 |
-| NVIDIA GB10 | medium | synthetic_2d | WGSL | 0.00539 | 33.2 | 0.00675 | 0.0062 | 28.9 |
+| NVIDIA GB10 | medium | synthetic_2d | CPU | 0.177 | 1 | 0.000369 | 0.177 | 1 |
+| NVIDIA GB10 | medium | synthetic_2d | CUDA | 0.00087 | 204 | 0.0552 | 0.00456 | 38.9 |
+| NVIDIA GB10 | medium | synthetic_2d | WGSL | 0.00542 | 32.7 | 0.00749 | 0.00621 | 28.6 |
 | NVIDIA GeForce RTX 4080 | medium | synthetic_2d | CPU | 0.373 | 1 | 0.000704 | 0.373 | 1 |
 | NVIDIA GeForce RTX 4080 | medium | synthetic_2d | CUDA | 0.00101 | 370 | 0.107 | 0.00794 | 47 |
 | NVIDIA GeForce RTX 4080 | medium | synthetic_2d | WGSL | 0.00494 | 75.6 | 0.00662 | 0.00573 | 65.1 |

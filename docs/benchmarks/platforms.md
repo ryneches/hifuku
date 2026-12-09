@@ -18,6 +18,7 @@ browser and its GPU. A run made before the profile was recorded shows
 | Intel Iris Xe Graphics (TGL GT2) | Linux 7.3.5 (x86_64) | wgpu 0.33.0 | Vulkan | Mesa 26.0.3-1ubuntu1 | nearest-even | mixed | mixed | kept | reassociated | all met | fast-split |
 | Intel Iris Xe Graphics (TGL GT2) (Framework 13 11th Gen Intel(R) Core(TM) i7-1165G7 @ 2.80GHz) | Linux | Firefox 161.0 | Vulkan (inferred) |  | nearest-even | mixed | mixed | kept | reassociated | all met | fast-split |
 | NVIDIA GB10 | Linux 7.0.0 (aarch64) | wgpu 0.33.0 | Vulkan | 580.178.04 | not recorded |  |  |  |  |  |  |
+| NVIDIA GB10 | Linux 7.0.0 (aarch64) | wgpu 0.33.0 | Vulkan | 580.196.07 | nearest-even | fused | mixed | kept | reassociated | all met | fast-fma |
 | NVIDIA GeForce RTX 4080 | Linux 7.3.6 (x86_64) | wgpu 0.33.0 | Vulkan | 620.73.04 | not recorded |  |  |  |  |  |  |
 | NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition | Linux 7.0.12 (x86_64) | wgpu 0.33.0 | Vulkan | 580.167.08 | not recorded |  |  |  |  |  |  |
 
@@ -29,6 +30,7 @@ The worst error of each function on the profile's inputs, as a fraction of what 
 |---|---|---|---|---|---|---|---|
 | Intel Iris Xe Graphics (TGL GT2) | wgpu 0.33.0 | 0.6 | 0.52 | 0.4 | 0.062 | 0.42 | 0.15 |
 | Intel Iris Xe Graphics (TGL GT2) (Framework 13 11th Gen Intel(R) Core(TM) i7-1165G7 @ 2.80GHz) | Firefox 161.0 | 0.6 | 0.52 | 0.4 | 0.062 | 0.42 | 0.15 |
+| NVIDIA GB10 | wgpu 0.33.0 | 0.61 | 0.51 | 0.74 | 0.00071 | 0.6 | 0.18 |
 
 ## Columns
 

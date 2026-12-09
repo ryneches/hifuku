@@ -9,7 +9,7 @@
     <dc:format>image/svg+xml</dc:format>
     <dc:creator>
      <cc:Agent>
-      <dc:title>Matplotlib v3.10.6, https://matplotlib.org/</dc:title>
+      <dc:title>Matplotlib v3.10.8, https://matplotlib.org/</dc:title>
      </cc:Agent>
     </dc:creator>
    </cc:Work>
@@ -65,7 +65,7 @@ z
     </defs>
     <g clip-path="url(#p117e458833)">
      <use xlink:href="#m9b23c072df" x="115.693362" y="38.88" style="fill: #009688; stroke: #009688"/>
-     <use xlink:href="#m9b23c072df" x="235.726855" y="126.366525" style="fill: #009688; stroke: #009688"/>
+     <use xlink:href="#m9b23c072df" x="235.726855" y="146.507236" style="fill: #009688; stroke: #009688"/>
      <use xlink:href="#m9b23c072df" x="297.202976" y="179.063944" style="fill: #009688; stroke: #009688"/>
      <use xlink:href="#m9b23c072df" x="327.54375" y="197.28" style="fill: #009688; stroke: #009688"/>
     </g>
@@ -1229,7 +1229,7 @@ z
    </g>
    <g id="text_18">
     <!-- NVIDIA GB10 -->
-    <g transform="translate(212.880605 116.910744) scale(0.07 -0.07)">
+    <g transform="translate(212.880605 137.051455) scale(0.07 -0.07)">
      <defs>
       <path id="DejaVuSans-4e" d="M 628 4666 
 L 1478 4666 
