@@ -117,6 +117,22 @@ def test_the_device_inputs_are_the_data_the_setup_writes(synthetic_task):
         "n_leaves": record["n_leaves"], "n_nodes": record["n_nodes"], "K": record["K"]}
 
 
+def test_the_walk_buffers_and_the_requested_parameters_size_the_setup(synthetic_task):
+    """Each walk buffer is its words per walker times the walker count, and
+    the requested parameters, fitted to the walker count, are the task's."""
+    from hifuku.params import ArchiveParams
+    from hifuku.seal import params_dict
+    record = synthetic_task
+    allocs = {op["name"]: op["words"] for op in record["setup"] if op["op"] == "alloc"}
+    buffers = record["inputs"]["walk_buffers"]
+    assert [name for name, _ in buffers] == [n for n in allocs if n.startswith("walk_")
+                                            and n in dict(buffers)]
+    for name, words in buffers:
+        assert allocs[name] == record["M"] * words, name
+    requested = ArchiveParams.from_record(record["inputs"]["requested"])
+    assert params_dict(requested.fitted(record["M"])) == record["params"]
+
+
 def test_a_kernel_template_holds_all_that_depends_on_the_walker_count():
     """One task prepared at two walker counts gives the same template for
     every kernel, and each template, filled with its own layout, gives back

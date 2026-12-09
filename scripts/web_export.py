@@ -310,10 +310,13 @@ def device_inputs(ctx, params, handle, backend, start_states) -> dict:
     words."""
     from hifuku.pruning import _leaf_rows
     from hifuku.wgsl import placement, pmat, walker
+    from hifuku.wgsl.walk import walker_buffers
 
     walk_tree = handle.canon_seeds[0]
     alignment, model = ctx.alignment, ctx.model
     codes = alignment.patterns[_leaf_rows(walk_tree, alignment, model)]
+    buffers = walker_buffers(int(handle.n_leaves), int(handle.n_nodes),
+                             int(model.n_states), int(codes.shape[1]))
     chart = placement.chart_data(walk_tree, ctx.anchors, ctx.triangle, params.cell,
                                  params.origin, backend._extent(ctx, params.origin))
     return {
@@ -325,6 +328,10 @@ def device_inputs(ctx, params, handle, backend, start_states) -> dict:
         "model": _b64(pmat._model_buffer(model).words),
         "rng_seed": int(params.seed),
         "start_state": _b64(np.asarray(start_states, dtype=np.float32).ravel()),
+        # The walk's buffers in the order they are made, as 32-bit words per
+        # walker.
+        "walk_buffers": [[name, int(count * np.dtype(dtype).itemsize // 4)]
+                         for name, (dtype, count) in buffers.items()],
     }
 
 
@@ -345,8 +352,8 @@ def prepare_task(run, task, variant) -> tuple:
         with device.limited(**WEBGPU_DEFAULT_LIMITS):
             backend = WgslBackend()
             ctx = run.context(task)
-            params = driver._resolve_cell(ctx, run.params)
-            params = _fitted(ctx, params)
+            requested = driver._resolve_cell(ctx, run.params)
+            params = _fitted(ctx, requested)
             placed = {}
             place = backend._place
 
@@ -397,7 +404,8 @@ def prepare_task(run, task, variant) -> tuple:
                  "peel_blocks": int(handle.walk._peel_blocks)},
         "host_rng": _rng_state(handle.rng),
         "setup": _ops(log, role_of, bool(variant.needs_runtime)),
-        "inputs": device_inputs(ctx, params, handle, backend, placed.pop("states")),
+        "inputs": {**device_inputs(ctx, params, handle, backend, placed.pop("states")),
+                   "requested": params_dict(requested)},
         "seed": placed,
     }
     return record, roles, handle, backend
@@ -406,9 +414,10 @@ def prepare_task(run, task, variant) -> tuple:
 def export_dataset(dataset: str, out: Path) -> None:
     """Write the framework file and the kernel file of each variant."""
     from hifuku.constants import (
-        GAIN_FIXED_BITS, HALT_QD_GUARD_DOUBLINGS, LANDSCAPE_PEAKS,
-        LANDSCAPE_QUANTILES, MOVE_COUNTERS, PARENT_TIER_TOP, WGSL_RUNTIME_GROUP,
-        WGSL_WORKGROUP_SIZE)
+        ARCHIVE_WALK_M, DEVICE_PASSES_PER_CHECKPOINT, GAIN_FIXED_BITS,
+        HALT_QD_GUARD_DOUBLINGS, HALT_QD_MIN_CHECKPOINTS, LANDSCAPE_PEAKS,
+        LANDSCAPE_QUANTILES, MOVE_COUNTERS, PARENT_TIER_TOP, WEBGPU_DEFAULT_LIMITS,
+        WGSL_RUNTIME_GROUP, WGSL_WORKGROUP_SIZE)
     from hifuku.device_backend import _OCCUPIED
     from hifuku.survey_io import SurveyRun
     from hifuku.walk_state import EMPTY_FITNESS
@@ -471,7 +480,14 @@ def export_dataset(dataset: str, out: Path) -> None:
             "landscape_levels": [float(x) for x in np.linspace(0.0, 1.0, LANDSCAPE_QUANTILES)],
             "landscape_peaks": LANDSCAPE_PEAKS,
             "halt_qd_guard_doublings": HALT_QD_GUARD_DOUBLINGS,
-            "parent_tier_top": PARENT_TIER_TOP},
+            "parent_tier_top": PARENT_TIER_TOP,
+            # What the page needs to size a survey for its own walker count:
+            # the walker cap, the rule of the fitted cadence, and the limits
+            # under which the recorded setups were made.
+            "archive_walk_m": ARCHIVE_WALK_M,
+            "device_passes_per_checkpoint": DEVICE_PASSES_PER_CHECKPOINT,
+            "halt_qd_min_checkpoints": HALT_QD_MIN_CHECKPOINTS,
+            "export_limits": dict(WEBGPU_DEFAULT_LIMITS)},
         # The fields of the candidate buffer and of the pool, in order, with
         # their words per slot: the offsets of a kernel template's layout.
         "layout": {"cand_fields": [[n, int(w)] for n, w in _CAND_FIELDS],
