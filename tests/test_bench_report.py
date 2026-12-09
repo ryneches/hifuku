@@ -46,6 +46,27 @@ def _surveys(machine, cpu_seconds, wgsl_seconds):
             for engine, s in (("cpu", cpu_seconds), ("wgsl", wgsl_seconds))]
 
 
+def test_a_class_curve_reads_beside_a_count_of_variations(report, tmp_path):
+    """A class record holds the variations at each checkpoint as a list,
+    ``checkpoint_variations``; an app survey holds its total as ``variations``.
+    One name for each, so that the runs read into one table."""
+    bench = report._bench()
+    if not (bench.CLASSES / "dna-16taxa-100sites").exists():
+        pytest.skip("the benchmark classes are not present")
+    runs = tmp_path / "runs"
+    runs.mkdir()
+    bench.main(["run", "--workload", "classes", "--engine", "cpu",
+                "--classes", "dna-16taxa-100sites", "--horizon", "1000",
+                "--out", str(runs / "classes.jsonl")])
+    machine = _machine("b", "GPU B")
+    _write(runs / "app.jsonl", [_record(machine, "wgsl", "survey", "app_survey",
+                                        "seconds_per_variation", 1e-4, variations=6144)])
+    curve = json.loads((runs / "classes.jsonl").read_text().splitlines()[0])["params"]
+    assert curve["checkpoint_variations"] == [500, 1000] and "variations" not in curve
+    table = report.load_runs(runs)
+    assert table.height > 0
+
+
 def test_a_gpu_gain_is_against_the_cpu_of_its_own_machine(report, tmp_path):
     _write(tmp_path / "a.jsonl", _surveys(_machine("a", "GPU A"), 1e-3, 1e-4))
     _write(tmp_path / "b.jsonl", _surveys(_machine("b", "GPU B"), 4e-3, 1e-4))

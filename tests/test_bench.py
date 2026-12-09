@@ -615,7 +615,8 @@ def one_class(tmp_path):
     if not source.exists():
         pytest.skip("the benchmark classes are not present")
     folder = tmp_path / "classes"
-    shutil.copytree(source, folder / _SMALLEST)
+    # The inputs only: a recorded halting result would mark the survey done.
+    shutil.copytree(source, folder / _SMALLEST, ignore=shutil.ignore_patterns("halting"))
     return folder
 
 
@@ -629,6 +630,17 @@ def test_a_halting_survey_stops_at_its_cap_and_is_not_run_twice(bench, one_class
     assert result["variations_to_halt"] is None and result["history"]
     assert not list(work.rglob("*.pkl"))
     assert bench.halting(*args) == 0
+
+
+def test_a_halting_survey_runs_on_the_cuda_engine(bench, one_class, tmp_path):
+    """The CUDA engine's fit reads the cell, which the data settles first."""
+    from tests.test_likelihood_gpu import _cuda_available
+    if not _cuda_available():
+        pytest.skip("CUDA not available")
+    result = bench.halting_survey(_SMALLEST, "cuda", 0, 0.1, 6144, 1.0, 0.001, one_class,
+                                  tmp_path / "work", say=lambda text: None)
+    assert result["engine"] == "cuda" and result["stopped_by"] == "max_variations"
+    assert result["variations"] >= 6144 and result["niches"] > 0
 
 
 def test_a_stopped_halting_survey_carries_on_from_its_last_segment(bench, one_class, tmp_path):
