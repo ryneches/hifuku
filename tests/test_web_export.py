@@ -71,6 +71,82 @@ def _exporter():
     return module
 
 
+def _words(b64: str) -> np.ndarray:
+    import base64
+    return np.frombuffer(base64.b64decode(b64), dtype="<u4")
+
+
+@pytest.fixture(scope="module")
+def synthetic_task():
+    """Gene A of the synthetic example, prepared and recorded as the export
+    prepares it."""
+    from hifuku.batch import WorkSpec
+    from hifuku.survey_io import SurveyRun
+    from hifuku.wgsl.arithmetic import ARITHMETICS
+    web = _exporter()
+    framework, _spec, batch = web.framework_for("synthetic_2d")
+    batch.work = [WorkSpec(chart=0, genes=list(framework.labels))]
+    batch.params = {**batch.params, "seed": web.SEED}
+    run = SurveyRun.prepare(batch, framework, device="wgsl")
+    task = [t for t in run.tasks if t.chart == 0][0]
+    record, _roles, handle, _backend = web.prepare_task(run, task, ARITHMETICS[0])
+    handle.archive.resident.release()
+    return record
+
+
+def test_the_device_inputs_are_the_data_the_setup_writes(synthetic_task):
+    """Each data write of the recorded setup is a device input, computed apart
+    from the recording: the browser builds the setup from these inputs."""
+    from hifuku.wgsl.xoroshiro import initial_states
+    record = synthetic_task
+    inputs = record["inputs"]
+    written = {}
+    for op in record["setup"]:
+        if op["op"] == "write":
+            written.setdefault(op["name"], []).append((op["offset"], _words(op["data"])))
+    for buffer, key in (("walk_peel_inputs", "peel_inputs"),
+                        ("walk_place_data", "place_data"), ("walk_model", "model")):
+        (offset, words), = written[buffer]
+        assert offset == 0 and np.array_equal(words, _words(inputs[key])), buffer
+    (offset, rng), = written["walk_rng"]
+    want = initial_states(record["M"], inputs["rng_seed"]).view(np.uint32).ravel()
+    assert offset == 0 and np.array_equal(rng, want)
+    (offset, state), = written["cand_state"]
+    assert offset == 0 and np.array_equal(state, _words(inputs["start_state"]))
+    assert {k: inputs["sizes"][k] for k in ("n_leaves", "n_nodes", "K")} == {
+        "n_leaves": record["n_leaves"], "n_nodes": record["n_nodes"], "K": record["K"]}
+
+
+def test_a_kernel_template_holds_all_that_depends_on_the_walker_count():
+    """One task prepared at two walker counts gives the same template for
+    every kernel, and each template, filled with its own layout, gives back
+    the source: so the browser makes the kernels for any walker count."""
+    import dataclasses
+    from hifuku.batch import WorkSpec
+    from hifuku.survey_io import SurveyRun
+    from hifuku.wgsl.arithmetic import ARITHMETICS
+    web = _exporter()
+    framework, _spec, batch = web.framework_for("synthetic_2d")
+    batch.work = [WorkSpec(chart=0, genes=list(framework.labels))]
+    run = SurveyRun.prepare(batch, framework, device="wgsl")
+    task = [t for t in run.tasks if t.chart == 0][0]
+    made = {}
+    for walkers in (512, 96):
+        run.params = dataclasses.replace(run.params, n_walkers=walkers)
+        record, roles, handle, _ = web.prepare_task(run, task, ARITHMETICS[0])
+        layout = web.layout_values(handle.archive)
+        handle.archive.resident.release()
+        made[walkers] = (record["M"], roles, layout)
+    (m1, roles1, layout1), (m2, roles2, layout2) = made[512], made[96]
+    assert (m1, m2) == (512, 96) and layout1 != layout2
+    assert roles1.keys() == roles2.keys()
+    for role in roles1:
+        template = web.kernel_template(roles1[role])
+        assert web.kernel_template(roles2[role]) == template, role
+        assert web.fill_template(template, layout1) == roles1[role], role
+        assert web.fill_template(template, layout2) == roles2[role], role
+
+
 #: The files that the application page and its tests read.  The export is
 #: not in the repository: CI writes it before it builds the site and before
 #: it runs the JavaScript tests, so it is always made from the code at hand.

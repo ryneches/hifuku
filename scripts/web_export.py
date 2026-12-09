@@ -22,6 +22,7 @@ import base64
 import hashlib
 import json
 import math
+import re
 import sys
 import warnings
 from pathlib import Path
@@ -268,6 +269,65 @@ def _fitted(ctx, params):
     return params.fitted(int(walkers))
 
 
+def layout_names() -> list:
+    """The constants of a kernel's header that depend on the walker count:
+    the offsets of the candidate buffer's fields, which scale with its slots,
+    and of the pool's fields, which scale with its capacity, with the
+    capacity itself."""
+    from hifuku.wgsl.archive import _CAND_FIELDS, _POOL_FIELDS
+    return ([name for name, _ in _CAND_FIELDS] + [name for name, _ in _POOL_FIELDS]
+            + ["CAP", "W_INDEX"])
+
+
+def layout_values(archive) -> dict:
+    """The values of :func:`layout_names` for one archive."""
+    return {**archive._cand, **archive._pool, "CAP": int(archive.capacity),
+            "W_INDEX": int(archive.capacity)}
+
+
+_LAYOUT_LINE = re.compile(r"^const ([A-Z_]+): u32 = (\d+)u;$", re.M)
+
+
+def kernel_template(source: str) -> str:
+    """``source`` with the value of each constant of :func:`layout_names` in
+    its header replaced by ``{NAME}``."""
+    names = set(layout_names())
+    return _LAYOUT_LINE.sub(
+        lambda m: f"const {m[1]}: u32 = {{{m[1]}}}u;" if m[1] in names else m[0], source)
+
+
+def fill_template(template: str, values: dict) -> str:
+    """The source of a kernel template, for the layout ``values``."""
+    return re.sub(r"\{([A-Z_]+)\}", lambda m: str(int(values[m[1]])), template)
+
+
+def device_inputs(ctx, params, handle, backend, start_states) -> dict:
+    """The data from which the browser builds a task's setup for any walker
+    count: the task's sizes, the packed alignment, the chart's placement
+    tables, the model's words, the seed of the walkers' generators and the
+    state of the start tree.  They are computed with the helpers that
+    ``WgslWalk`` calls, apart from the recorded setup, which writes the same
+    words."""
+    from hifuku.pruning import _leaf_rows
+    from hifuku.wgsl import placement, pmat, walker
+
+    walk_tree = handle.canon_seeds[0]
+    alignment, model = ctx.alignment, ctx.model
+    codes = alignment.patterns[_leaf_rows(walk_tree, alignment, model)]
+    chart = placement.chart_data(walk_tree, ctx.anchors, ctx.triangle, params.cell,
+                                 params.origin, backend._extent(ctx, params.origin))
+    return {
+        "sizes": {"n_leaves": int(handle.n_leaves), "n_nodes": int(handle.n_nodes),
+                  "n_patterns": int(codes.shape[1]), "n_states": int(model.n_states),
+                  "K": int(params.walk_steps)},
+        "peel_inputs": _b64(walker._inputs(codes, alignment.weights, model.freqs).words),
+        "place_data": _b64(placement._tables(chart).words),
+        "model": _b64(pmat._model_buffer(model).words),
+        "rng_seed": int(params.seed),
+        "start_state": _b64(np.asarray(start_states, dtype=np.float32).ravel()),
+    }
+
+
 def prepare_task(run, task, variant) -> tuple:
     """Prepare and seed one survey in ``variant``, recorded; return the task's
     record, its kernels by role, and the open handle and backend."""
@@ -293,7 +353,8 @@ def prepare_task(run, task, variant) -> tuple:
             def capture(handle, niches, fits, states, zs):
                 placed.update(niches=[int(n) for n in niches],
                               fits=[float(f) for f in fits],
-                              zs=[float(z) for z in zs])
+                              zs=[float(z) for z in zs],
+                              states=np.asarray(states, dtype=np.float32))
                 return place(handle, niches, fits, states, zs)
             backend._place = capture
             with recording() as log:
@@ -336,6 +397,7 @@ def prepare_task(run, task, variant) -> tuple:
                  "peel_blocks": int(handle.walk._peel_blocks)},
         "host_rng": _rng_state(handle.rng),
         "setup": _ops(log, role_of, bool(variant.needs_runtime)),
+        "inputs": device_inputs(ctx, params, handle, backend, placed.pop("states")),
         "seed": placed,
     }
     return record, roles, handle, backend
@@ -350,7 +412,7 @@ def export_dataset(dataset: str, out: Path) -> None:
     from hifuku.device_backend import _OCCUPIED
     from hifuku.survey_io import SurveyRun
     from hifuku.walk_state import EMPTY_FITNESS
-    from hifuku.wgsl.archive import N_MOVE_TYPES
+    from hifuku.wgsl.archive import _CAND_FIELDS, _POOL_FIELDS, N_MOVE_TYPES
     from hifuku.wgsl.arithmetic import ARITHMETICS
 
     from hifuku.batch import WorkSpec
@@ -373,9 +435,14 @@ def export_dataset(dataset: str, out: Path) -> None:
             handle.archive.resident.release()
             name = _variant_name(variant)
             k = kernels.setdefault(name, {"schema": 1, "variant": name,
-                                          "roles": {}, "sources": {}})
+                                          "roles": {}, "templates": {}, "sources": {}})
             k["roles"][task.gene] = {role: _sha(code) for role, code in roles.items()}
             k["sources"].update({_sha(code): code for code in roles.values()})
+            # Each kernel as a template of its walker-count layout, from which
+            # the page makes it for the walker count it chooses.
+            templates = {role: kernel_template(code) for role, code in roles.items()}
+            k["templates"][task.gene] = {role: _sha(t) for role, t in templates.items()}
+            k["sources"].update({_sha(t): t for t in templates.values()})
             # The setup names kernels by role, so it is the same in every
             # variant; one record serves them all.
             if first is None:
@@ -405,6 +472,10 @@ def export_dataset(dataset: str, out: Path) -> None:
             "landscape_peaks": LANDSCAPE_PEAKS,
             "halt_qd_guard_doublings": HALT_QD_GUARD_DOUBLINGS,
             "parent_tier_top": PARENT_TIER_TOP},
+        # The fields of the candidate buffer and of the pool, in order, with
+        # their words per slot: the offsets of a kernel template's layout.
+        "layout": {"cand_fields": [[n, int(w)] for n, w in _CAND_FIELDS],
+                   "pool_fields": [[n, int(w)] for n, w in _POOL_FIELDS]},
         "tasks": records,
     }
     _dump(out / "examples" / dataset / "framework.json", framework_file)
