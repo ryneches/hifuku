@@ -65,12 +65,12 @@ A survey has a setup (the engine's preparation and the log-likelihood of each wa
 
 ## App survey
 
-The survey that [the app](../app.md) runs, gene B of the synthetic example at the WebGPU default limits, timed natively by `bench.py`'s `app_survey` workload and in a browser by the [browser benchmark](browser.md). It is the same survey everywhere, so this table compares phones, browsers and native runs directly. In a browser, the illumination is the time of the survey after its setup.
+The survey that [the app](../app.md) runs, gene B of the synthetic example, timed natively by `bench.py`'s `app_survey` workload and in a browser by the [browser benchmark](browser.md). It runs with as many walkers as the device holds, at most 512. Rows with the same walker count are the same survey, so they compare phones, browsers and native runs directly; a device that holds fewer walkers runs a different survey, and its row stands apart. Runs that did not record the walker count leave it blank. In a browser, the illumination is the time of the survey after its setup.
 
-| Machine | Runtime | Illumination per variation (µs) | Setup (s) | Whole survey per variation (µs) | Niches |
-|---|---|---|---|---|---|
-| Intel Iris Xe Graphics (TGL GT2) | native | 16.8 | 0.0177 | 17.1 | 40 |
-| Intel Iris Xe Graphics (TGL GT2) in Firefox | browser | 469 | 0.2 | 472 | 40 |
+| Machine | Runtime | Walkers | Illumination per variation (µs) | Setup (s) | Whole survey per variation (µs) | Niches |
+|---|---|---|---|---|---|---|
+| Intel Iris Xe Graphics (TGL GT2) | native |  | 16.8 | 0.0177 | 17.1 | 40 |
+| Intel Iris Xe Graphics (TGL GT2) in Firefox | browser |  | 469 | 0.2 | 472 | 40 |
 
 ## Figures
 

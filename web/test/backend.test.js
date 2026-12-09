@@ -153,9 +153,9 @@ test("the seeded backend reads back the seed", async () => {
 });
 
 test("after a batch, keys come sorted and every elite unpacks to a tree", async () => {
-  const { b, task, device } = await opened();
+  const { b, device } = await opened();
   const keys = await b.readKeys(0);
-  await b.submitBatch(keys, task.per_checkpoint, -Infinity);
+  await b.submitBatch(keys, b.task.per_checkpoint, -Infinity);
   const stats = await b.readStats();
   expect(stats.nKeys).toBeGreaterThan(keys.length);
   const fresh = await b.readKeys(keys.length);

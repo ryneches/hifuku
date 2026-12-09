@@ -8,12 +8,29 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { buildSetup, chooseWalkers, fittedParams, kernelSource, variationBudget }
   from "../../docs/app/gpu/setup.js";
+import { toBase64Words } from "../../docs/app/numeric.js";
 
 /** @param {string} p */
 const read = (p) => JSON.parse(readFileSync(new URL(p, import.meta.url), "utf8"));
 
 /** @param {string} text */
 const sha = (text) => createHash("sha256").update(text).digest("hex");
+
+/**
+ * An op of a built setup in the form web_export.py records: data as base64.
+ * @param {any} op
+ */
+function recordedForm(op) {
+  /** @param {any} data */
+  const text = (data) => (data instanceof Uint32Array ? toBase64Words(data) : data);
+  if (op.op === "write") return { ...op, data: text(op.data) };
+  if (op.op === "run") {
+    return { ...op, steps: op.steps.map((/** @type {any} */ s) => ({ ...s,
+      bindings: s.bindings.map((/** @type {any} */ b) =>
+        (typeof b === "string" ? b : { data: text(b.data) })) })) };
+  }
+  return op;
+}
 
 const VARIANTS = ["fast-fma", "fast-split", "int-split"];
 const RECORDED = read("../fixtures/setup.json");
@@ -70,13 +87,25 @@ for (const dataset of ["synthetic_2d", "ncldv_markers"]) {
       });
 
       test(`${task.gene}: the fitted parameters are Python's`, () => {
-        expect(fittedParams(task.inputs.requested, made.M, fw.constants)).toEqual(task.params);
+        expect(fittedParams(task.inputs.requested, made.M, fw.constants)).toEqual(made.params);
       });
 
       test(`${task.gene}: the built setup is the recorded setup`, () => {
         const built = buildSetup(fw, task, { M: made.M, limits });
         expect(built.ops.length).toBe(made.setup.length);
-        built.ops.forEach((op, i) => expect(op, `op ${i}`).toEqual(made.setup[i]));
+        built.ops.forEach((op, i) => expect(recordedForm(op), `op ${i}`).toEqual(made.setup[i]));
+      });
+
+      test(`${task.gene}: the built setup holds its data as words, not text`, () => {
+        const built = buildSetup(fw, task, { M: made.M, limits });
+        for (const op of built.ops) {
+          if (op.op === "write") expect(op.data).toBeInstanceOf(Uint32Array);
+          if (op.op === "run") {
+            for (const s of op.steps) {
+              for (const b of s.bindings) if (typeof b !== "string") expect(b.data).toBeInstanceOf(Uint32Array);
+            }
+          }
+        }
       });
 
       test(`${task.gene}: every kernel from its template is Python's`, () => {

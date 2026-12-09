@@ -200,19 +200,24 @@ def survey_rates(table: pl.DataFrame) -> pl.DataFrame:
 
 def app_survey(table: pl.DataFrame) -> pl.DataFrame:
     """The app's survey on each machine: the time per variation of the whole
-    survey and of its illumination, the setup time and the niches filled.
-    The survey is the same on every machine, native or in a browser."""
+    survey and of its illumination, the setup time and the niches filled, by
+    walker count.  The survey runs at the device's own limits, so a device
+    that holds fewer walkers runs a different survey; its rows are apart.
+    Runs recorded before the walker count was recorded have none."""
     rows = table.filter(pl.col("workload") == "app_survey")
     if not rows.height:
         return pl.DataFrame(schema={"machine": pl.String, "runtime": pl.String,
+                                    "walkers": pl.Int64,
                                     **{m: pl.Float64 for m in (*_SURVEY_METRICS, "niches")}})
     runtime = (pl.when(pl.col("machine_runtime") == "browser")
                .then(pl.lit("browser")).otherwise(pl.lit("native")).alias("runtime")
                if "machine_runtime" in rows.columns else pl.lit("native").alias("runtime"))
-    rows = rows.with_columns(runtime)
-    out = (rows.group_by("machine", "runtime", "metric")
+    walkers = (pl.col("params_walkers").cast(pl.Int64) if "params_walkers" in rows.columns
+               else pl.lit(None, dtype=pl.Int64)).alias("walkers")
+    rows = rows.with_columns(runtime, walkers)
+    out = (rows.group_by("machine", "runtime", "walkers", "metric")
            .agg(pl.col("value").median())
-           .pivot(on="metric", index=["machine", "runtime"], values="value"))
+           .pivot(on="metric", index=["machine", "runtime", "walkers"], values="value"))
     for m in (*_SURVEY_METRICS, "niches"):
         if m not in out.columns:
             out = out.with_columns(pl.lit(None, dtype=pl.Float64).alias(m))
@@ -299,15 +304,19 @@ def render(table: pl.DataFrame, figures: list) -> str:
             "## App survey",
             "",
             "The survey that [the app](../app.md) runs, gene B of the synthetic "
-            "example at the WebGPU default limits, timed natively by `bench.py`'s "
-            "`app_survey` workload and in a browser by the "
-            "[browser benchmark](browser.md). It is the same survey everywhere, so "
-            "this table compares phones, browsers and native runs directly. In a "
-            "browser, the illumination is the time of the survey after its setup.",
+            "example, timed natively by `bench.py`'s `app_survey` workload and in "
+            "a browser by the [browser benchmark](browser.md). It runs with as many "
+            "walkers as the device holds, at most 512. Rows with the same walker "
+            "count are the same survey, so they compare phones, browsers and native "
+            "runs directly; a device that holds fewer walkers runs a different "
+            "survey, and its row stands apart. Runs that did not record the walker "
+            "count leave it blank. In a browser, the illumination is the time of "
+            "the survey after its setup.",
             "",
-            _markdown(["Machine", "Runtime", "Illumination per variation (µs)",
+            _markdown(["Machine", "Runtime", "Walkers", "Illumination per variation (µs)",
                        "Setup (s)", "Whole survey per variation (µs)", "Niches"],
                       [[r["machine"], r["runtime"],
+                        "" if r["walkers"] is None else str(r["walkers"]),
                         _sig(r["illumination_seconds_per_variation"] * 1e6)
                         if r["illumination_seconds_per_variation"] is not None else "",
                         _sig(r["setup_seconds"]),

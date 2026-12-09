@@ -366,8 +366,9 @@ async function main() {
     // is known once the backend is open (start).
     progress.setAttribute("aria-valuemax", "1");
     progress.setAttribute("aria-valuenow", "0");
-    chartModel.set("geometry", { vertices: framework.chart.vertices, origin: task.params.origin,
-      cell: task.params.cell, labels: framework.chart.anchors });
+    chartModel.set("geometry", { vertices: framework.chart.vertices,
+      origin: task.inputs.requested.origin, cell: task.inputs.requested.cell,
+      labels: framework.chart.anchors });
     chartModel.set("cells", new Int32Array(0));
     chartModel.set("values", new Float32Array(0));
     traceModel.set("series", {});

@@ -211,3 +211,8 @@ def test_the_export_writes_every_file_the_page_and_its_tests_read(tmp_path):
     for path in app.rglob("framework.json"):
         tasks = json.loads(path.read_text())["tasks"]
         assert all("setup" not in t and "inputs" in t for t in tasks), path
+        # Nothing sized to a walker count: the page sizes each task to the
+        # walker count its device holds.
+        for t in tasks:
+            assert not {"M", "params", "per_checkpoint", "n_checkpoints"} & set(t), path
+            assert set(t["pool"]) == {"state_dim", "n_niche", "stats"}, path

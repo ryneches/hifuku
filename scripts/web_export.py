@@ -415,6 +415,20 @@ def prepare_task(run, task, variant) -> tuple:
     return record, roles, handle, backend
 
 
+#: The fields of a task's record that follow its walker count.  The page sizes
+#: each task to the walker count its device holds (setup.js, sizedTask), so
+#: the export leaves them out.
+_SIZED = ("M", "params", "per_checkpoint", "n_checkpoints")
+_SIZED_POOL = ("capacity", "n_cand", "cand", "pool")
+
+
+def _unsized(record: dict) -> dict:
+    """``record`` without the fields that follow its walker count."""
+    out = {k: v for k, v in record.items() if k not in _SIZED}
+    out["pool"] = {k: v for k, v in record["pool"].items() if k not in _SIZED_POOL}
+    return out
+
+
 def export_dataset(dataset: str, out: Path) -> dict:
     """Write the framework file and the kernel file of each variant, and
     return, by gene, what Python made at the export's walker count: the
@@ -461,7 +475,8 @@ def export_dataset(dataset: str, out: Path) -> dict:
             templates = {role: kernel_template(code) for role, code in roles.items()}
             k["templates"][task.gene] = {role: _sha(t) for role, t in templates.items()}
             k["sources"].update({_sha(t): t for t in templates.values()})
-            made = recorded.setdefault(task.gene, {"M": record["M"], "kernels": {}})
+            made = recorded.setdefault(task.gene, {"M": record["M"], "params": record["params"],
+                                                   "kernels": {}})
             made["kernels"][name] = {role: _sha(code) for role, code in roles.items()}
             # The setup names kernels by role, so it is the same in every
             # variant; one record serves them all.
@@ -469,7 +484,7 @@ def export_dataset(dataset: str, out: Path) -> dict:
             if first is None:
                 first = record
                 made["setup"] = setup
-                records.append(record)
+                records.append(_unsized(record))
             elif record != first or setup != made["setup"]:
                 raise RuntimeError(f"{dataset}/{task.gene}: the setup of variant "
                                    f"{name} differs from that of {_variant_name(ARITHMETICS[0])}")

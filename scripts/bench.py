@@ -1390,30 +1390,31 @@ def _web_export():
 
 @workload("survey", "app_survey", ("wgsl",))
 def _app_survey(engine, size, repeats):
-    """The survey that the browser page runs, at the WebGPU default limits:
-    gene B of the synthetic example, seed 0.  The browser benchmark times the
+    """The survey that the browser page runs, at the device's own limits, as
+    the page runs it: gene B of the synthetic example, seed 0, with as many
+    walkers as the device holds, at most 512.  The browser benchmark times the
     same survey, so a browser's run and a native run of one device compare,
-    and so do phones and computers.  The survey is the same at every size;
-    the first is the warm-up."""
+    and so do phones and computers of the same walker count, which is
+    recorded.  The survey is the same at every size; the first is the
+    warm-up."""
     import warnings
 
-    from hifuku.constants import WEBGPU_DEFAULT_LIMITS
     from hifuku.driver import run_survey
-    from hifuku.wgsl import device
     from hifuku.wgsl.backend import WgslBackend
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         run_, task, _framework = _web_export().app_task()
     runs = []
     for _ in range(1 + repeats):
-        with warnings.catch_warnings(), device.limited(**WEBGPU_DEFAULT_LIMITS):
+        with warnings.catch_warnings():
             warnings.simplefilter("ignore")
             start = time.perf_counter()
             result = run_survey(WgslBackend(), run_.context(task), run_.params, monitor=False)
             runs.append((time.perf_counter() - start, result))
     variations = int(runs[0][1].history[-1][0])
     params = {"example": "synthetic_2d", "gene": task.gene, "seed": 0,
-              "variations": variations, "limits": "webgpu-default"}
+              "variations": variations, "limits": "adapter",
+              "walkers": int(runs[0][1].params.n_walkers)}
 
     def series(read):
         return [read(r) for r in runs[:1]], [read(r) for r in runs[1:]]

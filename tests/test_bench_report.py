@@ -67,6 +67,20 @@ def test_a_class_curve_reads_beside_a_count_of_variations(report, tmp_path):
     assert table.height > 0
 
 
+def test_app_surveys_of_other_walker_counts_are_kept_apart(report, tmp_path):
+    """A device that holds fewer walkers runs a different survey, so its
+    rows are not pooled with those of the full walker count."""
+    machine = _machine("a", "GPU A")
+    records = [_record(machine, "wgsl", "survey", "app_survey",
+                       "illumination_seconds_per_variation", s, walkers=w, limits="adapter")
+               for s, w in ((1e-5, 512), (4e-5, 128))]
+    _write(tmp_path / "a.jsonl", records)
+    table = report.app_survey(report.load_runs(tmp_path))
+    rows = {r["walkers"]: r["illumination_seconds_per_variation"]
+            for r in table.iter_rows(named=True)}
+    assert rows == {512: pytest.approx(1e-5), 128: pytest.approx(4e-5)}
+
+
 def test_a_gpu_gain_is_against_the_cpu_of_its_own_machine(report, tmp_path):
     _write(tmp_path / "a.jsonl", _surveys(_machine("a", "GPU A"), 1e-3, 1e-4))
     _write(tmp_path / "b.jsonl", _surveys(_machine("b", "GPU B"), 4e-3, 1e-4))

@@ -52,7 +52,7 @@ test("no submission of any NCLDV gene comes near the browser's limit", { timeout
     const { task, device, b, software } = await setup("ncldv_markers",
       (tasks) => tasks.find((x) => x.gene === t.gene));
     const keys = await b.readKeys(0);
-    await b.submitBatch(keys, task.per_checkpoint, -Infinity);
+    await b.submitBatch(keys, b.task.per_checkpoint, -Infinity);
     if (software) {
       console.log(`${task.gene}: ${b.lastSubmitSeconds.toFixed(2)} s on a software adapter`);
     } else {

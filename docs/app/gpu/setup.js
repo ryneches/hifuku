@@ -7,7 +7,7 @@
 // scripts/web_export.py records, so that the two compare operation for
 // operation.
 
-import { fromBase64Words, toBase64Words } from "../numeric.js";
+import { fromBase64Words } from "../numeric.js";
 
 /**
  * The buffers of the pool kernels that seed the pool, in binding order (archive._KERNELS).
@@ -182,8 +182,9 @@ export function initialStates(n, seed) {
 const f32Bits = (x) => new Uint32Array(new Float32Array([x]).buffer)[0];
 
 /**
- * The op stream of a setup, as web_export._ops writes it: a write of more
- * than one word that holds one value throughout is a fill.
+ * The op stream of a setup, in the order and with the ops web_export._ops
+ * records: a write of more than one word that holds one value throughout is
+ * a fill.  Data is held as words, which replaySetup writes as they are.
  */
 class Ops {
   constructor() {
@@ -201,7 +202,7 @@ class Ops {
     if (words.length > 1 && words.every((w) => w === words[0])) {
       this.ops.push({ op: "fill", name, offset, count: words.length, word: words[0] });
     } else {
-      this.ops.push({ op: "write", name, offset, data: toBase64Words(words) });
+      this.ops.push({ op: "write", name, offset, data: words });
     }
   }
 
@@ -212,14 +213,14 @@ class Ops {
 }
 
 /**
- * One step of a run, with its data bindings as base64.
+ * One step of a run, with its data bindings as words.
  * @param {string} role
  * @param {number|number[]} workgroups
  * @param {(string|Uint32Array)[]} bindings
  */
 function stepOf(role, workgroups, bindings) {
   return { role, workgroups,
-           bindings: bindings.map((b) => (typeof b === "string" ? b : { data: toBase64Words(b) })),
+           bindings: bindings.map((b) => (typeof b === "string" ? b : { data: b })),
            arithmetic: ARITHMETIC_ROLES.has(role) };
 }
 

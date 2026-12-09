@@ -4,6 +4,7 @@ import { qdRow } from "../../docs/app/halt.js";
 import { landscapeRow } from "../../docs/app/landscape.js";
 import { chooseArithmetic, isSoftware, openDevice } from "../../docs/app/gpu/device.js";
 import { surveyJson } from "../../docs/app/format.js";
+import { buildSetup, sizedTask } from "../../docs/app/gpu/setup.js";
 
 /** @param {string} p */
 const read = (p) => JSON.parse(readFileSync(new URL(p, import.meta.url), "utf8"));
@@ -45,7 +46,9 @@ test("the arithmetic carries the runtime group of the export", async () => {
 
 test("the survey JSON gives the shape of the move tally", () => {
   const fw = read("../../docs/app/data/examples/synthetic_2d/framework.json");
-  const task = fw.tasks[0];
+  // A task sized to a walker count, as a backend holds it.
+  const task = sizedTask(fw.tasks[0], buildSetup(fw, fw.tasks[0],
+    { M: 64, limits: fw.constants.export_limits }));
   const out = /** @type {any} */ (surveyJson(fw, task, /** @type {any} */ ({ history: [], landscape: [],
     qd: [], moves: [], checkpointSeconds: [], converged: false, haltIter: -1, stopReason: "stopped",
     wallSeconds: 0, hostRng: {}, elites: [], dropped: 0, capacity: 0 }), { engine: "e", adapter: "a", arithmetic: "x" }));

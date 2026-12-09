@@ -39,7 +39,7 @@ test("one pass at another walker count, from a setup the page builds, agrees wit
   const F = read("../fixtures/pass_m96.json");
   const fw = read("../../docs/app/data/examples/synthetic_2d/framework.json");
   const task = fw.tasks.find((/** @type {any} */ t) => t.gene === F.gene);
-  expect(F.M).not.toBe(task.M);
+  expect(F.M).not.toBe(read("../fixtures/pass.json").M);
   const { device } = await openDevice({ allowSoftware: true });
   const arithmetic = await chooseArithmetic(device, read("../../docs/app/data/probe.json"));
   const kernels = new Kernels(read(`../../docs/app/data/examples/synthetic_2d/kernels-${arithmetic.name}.json`));
