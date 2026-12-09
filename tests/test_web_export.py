@@ -131,6 +131,11 @@ def test_the_walk_buffers_and_the_requested_parameters_size_the_setup(synthetic_
         assert allocs[name] == record["M"] * words, name
     requested = ArchiveParams.from_record(record["inputs"]["requested"])
     assert params_dict(requested.fitted(record["M"])) == record["params"]
+    # The fit's rule, under the limits of the export, gives the walker count.
+    from hifuku.constants import ARCHIVE_WALK_M, WEBGPU_DEFAULT_LIMITS
+    walkers = min(ARCHIVE_WALK_M, WEBGPU_DEFAULT_LIMITS["workgroups"],
+                  WEBGPU_DEFAULT_LIMITS["storage"] // max(record["inputs"]["walker_bytes"]))
+    assert walkers == record["M"]
 
 
 def test_a_kernel_template_holds_all_that_depends_on_the_walker_count():

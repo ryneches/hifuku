@@ -4,7 +4,7 @@
 // character.
 import { describe, expect, test } from "vitest";
 import { readFileSync } from "node:fs";
-import { buildSetup, fittedParams, kernelSource } from "../../docs/app/gpu/setup.js";
+import { buildSetup, chooseWalkers, fittedParams, kernelSource } from "../../docs/app/gpu/setup.js";
 
 /** @param {string} p */
 const read = (p) => JSON.parse(readFileSync(new URL(p, import.meta.url), "utf8"));
@@ -17,6 +17,13 @@ for (const dataset of ["synthetic_2d", "ncldv_markers"]) {
     const limits = fw.constants.export_limits;
 
     for (const task of fw.tasks) {
+      test(`${task.gene}: the walker count is the fit's, and grows with the binding`, () => {
+        expect(chooseWalkers(fw, task, limits)).toBe(task.M);
+        const wide = chooseWalkers(fw, task, { ...limits, storage: 16 * limits.storage });
+        expect(wide).toBeGreaterThanOrEqual(Math.min(fw.constants.archive_walk_m, 16 * task.M));
+        expect(wide).toBeLessThanOrEqual(fw.constants.archive_walk_m);
+      });
+
       test(`${task.gene}: the fitted parameters are Python's`, () => {
         expect(fittedParams(task.inputs.requested, task.M, fw.constants)).toEqual(task.params);
       });

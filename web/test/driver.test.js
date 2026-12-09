@@ -26,7 +26,7 @@ test("a synthetic survey agrees with Python's WGSL survey", async () => {
   const F = read("../fixtures/survey.json");
   const { fw, task, device, b } = await setup("synthetic_2d",
     (tasks) => tasks.find((t) => t.gene === F.gene));
-  const result = await runSurvey(b, fw, task);
+  const result = await runSurvey(b, fw);
   const nKeys = result.elites.length;
   expect(Math.abs(nKeys - F.n_keys)).toBeLessThanOrEqual(0.1 * F.n_keys);
   const best = Math.max(...result.elites.map((e) => e.logl));

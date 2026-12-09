@@ -61,7 +61,7 @@ async function appSurvey(device, arithmetic, bench, repeats, say) {
   const framework = await fetched(`examples/${example}/framework.json`, loadFramework);
   const kernels = await fetched(`examples/${example}/kernels-${arithmetic.name}.json`, Kernels.load);
   const task = framework.tasks.find((/** @type {any} */ t) => t.gene === gene);
-  /** @type {{open: number, wall: number, checkpoints: number[], variations: number, niches: number}[]} */
+  /** @type {{open: number, wall: number, checkpoints: number[], variations: number, niches: number, walkers: number}[]} */
   const runs = [];
   for (let r = 0; r <= repeats; r++) {
     say(r === 0 ? "Survey: warm-up" : `Survey: ${r} of ${repeats}`);
@@ -69,16 +69,18 @@ async function appSurvey(device, arithmetic, bench, repeats, say) {
     const backend = await Backend.open(device, kernels, arithmetic, framework, task);
     const open = (performance.now() - started) / 1000;
     try {
-      const result = await runSurvey(backend, framework, task, { pause: createPause() });
+      const result = await runSurvey(backend, framework, { pause: createPause() });
       if (result.stopReason === "device-lost") throw new Error(`the GPU was lost: ${result.lostMessage}`);
       runs.push({ open, wall: result.wallSeconds, checkpoints: result.checkpointSeconds,
-        variations: result.history.at(-1)?.[0] ?? 0, niches: result.elites.length });
+        variations: result.history.at(-1)?.[0] ?? 0, niches: result.elites.length,
+        walkers: backend.task.M });
     } finally {
       backend.release();
     }
   }
   const variations = runs[0].variations;
-  const params = { example, gene, seed: 0, variations, limits: "webgpu-default" };
+  const params = { example, gene, seed: 0, variations, limits: "adapter",
+                   walkers: runs.length ? runs[0].walkers : null };
   /** @param {(r: typeof runs[number]) => number} read */
   const series = (read) => ({ warmup: runs.slice(0, 1).map(read), values: runs.slice(1).map(read) });
   const mean = (/** @type {number[]} */ xs) => xs.reduce((a, b) => a + b, 0) / Math.max(xs.length, 1);

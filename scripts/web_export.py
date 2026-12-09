@@ -343,7 +343,7 @@ def prepare_task(run, task, variant) -> tuple:
     from hifuku.seal import params_dict
     from hifuku.wgsl import archive as warchive
     from hifuku.wgsl import device, likelihood
-    from hifuku.wgsl.backend import WgslBackend
+    from hifuku.wgsl.backend import WgslBackend, _walker_bytes
     from hifuku.wgsl.resident import recording
 
     saved = likelihood._CHOSEN.get("choice")
@@ -405,7 +405,11 @@ def prepare_task(run, task, variant) -> tuple:
         "host_rng": _rng_state(handle.rng),
         "setup": _ops(log, role_of, bool(variant.needs_runtime)),
         "inputs": {**device_inputs(ctx, params, handle, backend, placed.pop("states")),
-                   "requested": params_dict(requested)},
+                   "requested": params_dict(requested),
+                   # The bytes one walker adds to each of the largest bindings,
+                   # from which a device's walker count follows.
+                   "walker_bytes": [int(b) for b in
+                                    _walker_bytes(ctx, requested.walk_steps).values()]},
         "seed": placed,
     }
     return record, roles, handle, backend

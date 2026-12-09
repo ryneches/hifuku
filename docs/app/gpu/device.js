@@ -26,8 +26,9 @@ export function isSoftware(adapter) {
 }
 
 /**
- * Open a device with the default limits, which the exported surveys are
- * sized to.  lost resolves with a message when the device is lost.
+ * Open a device with the adapter's limits on a storage binding and on a
+ * buffer, so that a survey sizes its walkers and its pool to the hardware.
+ * lost resolves with a message when the device is lost.
  * @param {{allowSoftware?: boolean}} [options]
  * @returns {Promise<{device: GPUDevice, adapter: GPUAdapter, adapterInfo: GPUAdapterInfo, limits: GPUSupportedLimits, lost: Promise<string>}>}
  */
@@ -50,7 +51,9 @@ export async function openDevice({ allowSoftware = false } = {}) {
       "The only WebGPU adapter here runs on the CPU, which is too slow for a survey. " +
       "Turn on hardware acceleration in the browser's settings, or try another browser.");
   }
-  const device = await adapter.requestDevice({ requiredLimits: {} });
+  const device = await adapter.requestDevice({ requiredLimits: {
+    maxStorageBufferBindingSize: adapter.limits.maxStorageBufferBindingSize,
+    maxBufferSize: adapter.limits.maxBufferSize } });
   const lost = device.lost.then((info) => info.message || "the GPU device was lost");
   return { device, adapter, adapterInfo: adapter.info, limits: device.limits, lost };
 }

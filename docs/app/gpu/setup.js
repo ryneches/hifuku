@@ -58,6 +58,28 @@ export function fittedParams(requested, n, constants) {
 }
 
 /**
+ * The walker count a device holds, as WgslBackend.fit sizes it: the largest
+ * at most the walker cap whose largest per-walker buffer fits one storage
+ * binding and whose walkers fit one dispatch dimension.  A count that the
+ * requested parameters state is kept.
+ * @param {any} framework
+ * @param {any} task
+ * @param {{storage: number, workgroups: number}} limits
+ */
+export function chooseWalkers(framework, task, limits) {
+  const stated = task.inputs.requested.n_walkers;
+  if (stated !== AUTO) return stated;
+  const perWalker = Math.max(...task.inputs.walker_bytes);
+  const walkers = Math.min(framework.constants.archive_walk_m, limits.workgroups,
+                           Math.floor(limits.storage / perWalker));
+  if (walkers < 1) {
+    throw new Error(`one walker needs ${perWalker} bytes in one binding, and this device's ` +
+                    `bindings hold ${limits.storage}`);
+  }
+  return walkers;
+}
+
+/**
  * The variations the full budget makes, as ArchiveParams.variation_budget:
  * a whole number of checkpoints of whole passes, at least one checkpoint.
  * @param {Record<string, any>} params  fitted parameters
@@ -205,12 +227,15 @@ function stepOf(role, workgroups, bindings) {
  * The setup of a task for M walkers.
  * @param {any} framework  framework.json
  * @param {any} task  a task of framework.json, with its device inputs
- * @param {{M: number, limits: {storage: number, workgroups: number}}} options
+ * @param {{M: number, limits: {storage: number, workgroups: number}, capacity?: number}} options
+ *   capacity, when given, bounds the pool's capacity further, as
+ *   WgslBackend._allocate halves it on an out-of-memory error.
  * @returns {{ops: any[], params: Record<string, any>, M: number, layout: Record<string, number>,
  *            cand: Record<string, number>, pool: Record<string, number>,
  *            capacity: number, nCand: number}}
  */
-export function buildSetup(framework, task, { M, limits }) {
+export function buildSetup(framework, task, options) {
+  const { M, limits } = options;
   const constants = framework.constants;
   const inputs = task.inputs;
   const params = fittedParams(inputs.requested, M, constants);
@@ -226,7 +251,8 @@ export function buildSetup(framework, task, { M, limits }) {
   // The pool holds what the run can reach, each seed and one niche per
   // variation, within one storage binding (WgslBackend._allocate).
   const reachable = variationBudget(params) + nSeeds;
-  const capacity = Math.min(reachable, Math.floor(limits.storage / (4 * stateDim)));
+  const capacity = Math.min(reachable, Math.floor(limits.storage / (4 * stateDim)),
+                            options.capacity ?? Infinity);
   if (capacity < nSeeds) {
     throw new Error(`the pool would hold ${capacity} trees, fewer than the ${nSeeds} seeds`);
   }

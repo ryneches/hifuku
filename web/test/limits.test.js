@@ -16,6 +16,13 @@ test("a pool of 300000 elites does not overflow an argument list", () => {
   expect(row[1]).toBe(-1000);
 });
 
+test("the device opens with the adapter's binding and buffer limits", async () => {
+  const { device, adapter } = await openDevice({ allowSoftware: true });
+  expect(device.limits.maxStorageBufferBindingSize).toBe(adapter.limits.maxStorageBufferBindingSize);
+  expect(device.limits.maxBufferSize).toBe(adapter.limits.maxBufferSize);
+  device.destroy();
+});
+
 test("Chrome's SwiftShader is known by its architecture", () => {
   expect(isSoftware({ info: { vendor: "google", architecture: "swiftshader" } })).toBe(true);
   expect(isSoftware({ info: { vendor: "nvidia", architecture: "blackwell" } })).toBe(false);

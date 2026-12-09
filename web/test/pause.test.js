@@ -24,7 +24,7 @@ const timeless = (r) => ({ stopReason: r.stopReason, converged: r.converged, hal
 
 test("a run paused at checkpoint 3 and resumed gives the survey of a run with no pause", async () => {
   const plain = await setup();
-  const want = await runSurvey(plain.b, plain.fw, plain.task);
+  const want = await runSurvey(plain.b, plain.fw);
   plain.b.release();
   plain.device.destroy();
 
@@ -32,7 +32,7 @@ test("a run paused at checkpoint 3 and resumed gives the survey of a run with no
   const pause = createPause();
   /** @type {any[]} */
   const paused = [];
-  const got = await runSurvey(s.b, s.fw, s.task, {
+  const got = await runSurvey(s.b, s.fw, {
     pause,
     onCheckpoint: (cp) => { if (cp.index === 3) pause.request(); },
     onPause: (r) => { paused.push(r); setTimeout(() => pause.resume(), 10); },
@@ -50,7 +50,7 @@ test("the time spent paused is not in wall_seconds, and is recorded apart", asyn
   const s = await setup();
   const pause = createPause();
   const started = performance.now();
-  const got = await runSurvey(s.b, s.fw, s.task, {
+  const got = await runSurvey(s.b, s.fw, {
     pause,
     onCheckpoint: (cp) => { if (cp.index === 2) pause.request(); },
     onPause: () => { setTimeout(() => pause.resume(), 400); },
@@ -67,7 +67,7 @@ test("an abort during a pause ends the run as stopped", async () => {
   const s = await setup();
   const pause = createPause();
   const control = new AbortController();
-  const got = await runSurvey(s.b, s.fw, s.task, {
+  const got = await runSurvey(s.b, s.fw, {
     pause, signal: control.signal,
     onCheckpoint: (cp) => { if (cp.index === 2) pause.request(); },
     onPause: () => { control.abort(); pause.resume(); },
@@ -85,7 +85,7 @@ test("a device lost during a pause ends the run as device-lost", async () => {
   let reportLoss = () => {};
   /** @type {Promise<string>} */
   const lost = new Promise((resolve) => { reportLoss = resolve; });
-  const got = await runSurvey(s.b, s.fw, s.task, {
+  const got = await runSurvey(s.b, s.fw, {
     pause, lost,
     onCheckpoint: (cp) => { if (cp.index === 2) pause.request(); },
     onPause: () => { reportLoss("the device was lost"); },

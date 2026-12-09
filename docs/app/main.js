@@ -396,7 +396,7 @@ async function main() {
     await discard();
     selectGene();
     move(event);
-    const task = framework.tasks.find((/** @type {any} */ t) => t.gene === gene.value);
+    const exported = framework.tasks.find((/** @type {any} */ t) => t.gene === gene.value);
     const asked = generation;
     pause = createPause();
     control = new AbortController();
@@ -404,8 +404,10 @@ async function main() {
     const thisPause = pause;
     current = (async () => {
       try {
-        backend = await Backend.open(opened.device, /** @type {Kernels} */ (kernels), arithmetic, framework, task);
-        const result = await runSurvey(backend, framework, task, {
+        backend = await Backend.open(opened.device, /** @type {Kernels} */ (kernels), arithmetic, framework, exported);
+        // The task sized to the walker count this device holds.
+        const task = backend.task;
+        const result = await runSurvey(backend, framework, {
           signal, lost: opened.lost, pause: thisPause,
           onCheckpoint: (cp) => {
             if (asked !== generation) return;
