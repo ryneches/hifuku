@@ -326,6 +326,10 @@ def device_inputs(ctx, params, handle, backend, start_states) -> dict:
         "peel_inputs": _b64(walker._inputs(codes, alignment.weights, model.freqs).words),
         "place_data": _b64(placement._tables(chart).words),
         "model": _b64(pmat._model_buffer(model).words),
+        # The model as given, from which the page builds the words above with
+        # the shared construction and eigensolver (docs/app/model.js).
+        "model_params": {"exchangeabilities": [float(x) for x in model.exchangeabilities],
+                         "freqs": [float(x) for x in model.given_freqs]},
         "rng_seed": int(params.seed),
         "start_state": _b64(np.asarray(start_states, dtype=np.float32).ravel()),
         # The walk's buffers in the order they are made, as 32-bit words per
@@ -436,7 +440,7 @@ def export_dataset(dataset: str, out: Path) -> dict:
     variant."""
     from hifuku.constants import (
         ARCHIVE_WALK_M, DEVICE_PASSES_PER_CHECKPOINT, GAIN_FIXED_BITS,
-        HALT_QD_GUARD_DOUBLINGS, HALT_QD_MIN_CHECKPOINTS, LANDSCAPE_PEAKS,
+        HALT_QD_GUARD_DOUBLINGS, HALT_QD_MIN_CHECKPOINTS, JACOBI_MAX_SWEEPS, LANDSCAPE_PEAKS,
         LANDSCAPE_QUANTILES, MOVE_COUNTERS, PARENT_TIER_TOP, WEBGPU_DEFAULT_LIMITS,
         WGSL_RUNTIME_GROUP, WGSL_WORKGROUP_SIZE)
     from hifuku.device_backend import _OCCUPIED
@@ -530,6 +534,8 @@ def export_dataset(dataset: str, out: Path) -> dict:
             "archive_walk_m": ARCHIVE_WALK_M,
             "device_passes_per_checkpoint": DEVICE_PASSES_PER_CHECKPOINT,
             "halt_qd_min_checkpoints": HALT_QD_MIN_CHECKPOINTS,
+            # The sweep cap of the shared eigensolver (docs/app/model.js).
+            "jacobi_max_sweeps": JACOBI_MAX_SWEEPS,
             "export_limits": dict(WEBGPU_DEFAULT_LIMITS)},
         # The fields of the candidate buffer and of the pool, in order, with
         # their words per slot: the offsets of a kernel template's layout.
@@ -566,6 +572,47 @@ def params_fixture(requested: dict) -> dict:
         cases.append({"requested": asked, "n": n, "fitted": params_dict(fitted),
                       "variation_budget": int(fitted.variation_budget)})
     return {"cases": cases}
+
+
+def host_math_fixture(vertex_sets: dict) -> dict:
+    """Python's model and chart constants, for the page to equal bit for bit.
+
+    Every shipped model, and a GTR model with unequal rates and frequencies:
+    the inputs, the symmetric matrix, the eigensystem, the roots of the
+    frequencies and the packed words.  For each chart of ``vertex_sets``,
+    the trilateration constants.  JSON holds each binary64 value exactly.
+    """
+    from types import SimpleNamespace
+
+    from hifuku import substitution
+    from hifuku.anchor_triangle import trilateration_arrays
+    from hifuku.wgsl import pmat
+
+    models = {"jc69": substitution.jc69(),
+              "gtr": substitution.gtr([1.3, 4.1, 0.7, 1.1, 5.2, 1.0],
+                                      [0.31, 0.19, 0.22, 0.28]),
+              "lg": substitution.lg(), "wag": substitution.wag(), "jtt": substitution.jtt()}
+
+    def floats(a):
+        return np.asarray(a, dtype=np.float64).tolist()
+
+    from hifuku.constants import JACOBI_MAX_SWEEPS
+
+    out = {"jacobi_max_sweeps": JACOBI_MAX_SWEEPS, "models": {}, "charts": {}}
+    for name, m in models.items():
+        out["models"][name] = {
+            "exchangeabilities": floats(m.exchangeabilities), "freqs": floats(m.given_freqs),
+            "pi": floats(m.freqs), "sqrt_pi": floats(m.sqrt_pi),
+            "inv_sqrt_pi": floats(m.inv_sqrt_pi), "S": floats(m.S),
+            "eigvals": floats(m.eigvals), "U": floats(m.U),
+            "words": _b64(pmat._model_buffer(m).words)}
+    for name, (p1, p2, p3) in vertex_sets.items():
+        A_inv, M_inv, rhs_off, P3 = trilateration_arrays(
+            SimpleNamespace(P1=np.array(p1), P2=np.array(p2), P3=np.array(p3)))
+        out["charts"][name] = {"vertices": [list(p1), list(p2), list(p3)],
+                               "a_inv": floats(A_inv), "m_bary_inv": floats(M_inv),
+                               "rhs_off": floats(rhs_off), "p3": floats(P3)}
+    return out
 
 
 def numeric_fixture() -> dict:
@@ -764,6 +811,14 @@ def main(argv=None) -> None:
         constants = json.loads((args.app / "examples" / "synthetic_2d"
                                 / "framework.json").read_text())["constants"]
         _dump(args.fixtures / "numeric.json", numeric_fixture())
+        # The charts of the exported datasets, and two thin triangles whose
+        # determinants cancel.
+        vertex_sets = {dataset: json.loads((args.app / "examples" / dataset
+                                            / "framework.json").read_text())["chart"]["vertices"]
+                       for dataset in DATASETS}
+        vertex_sets.update({"thin": [[0.0, 0.0], [0.6180339887, 0.0], [0.31, 0.000123]],
+                            "thinner": [[0.0, 0.0], [2.5, 0.0], [1.2499, 2.0e-6]]})
+        _dump(args.fixtures / "host_math.json", host_math_fixture(vertex_sets))
         _dump(args.fixtures / "rng.json", rng_fixture())
         _dump(args.fixtures / "landscape.json", landscape_fixture(constants))
         _dump(args.fixtures / "halt.json", halt_fixture())

@@ -178,7 +178,7 @@ _PAGE_FILES = {"probe.json", "profile.json", "bench.json", "examples/synthetic_2
                "examples/ncldv_markers/framework.json"}
 _FIXTURES = {"numeric.json", "rng.json", "landscape.json", "halt.json",
              "pass.json", "pass_m96.json", "newick.json", "survey.json", "setup.json",
-             "params.json"}
+             "params.json", "host_math.json"}
 
 
 @pytest.mark.slow
