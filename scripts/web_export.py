@@ -341,6 +341,7 @@ def prepare_task(run, task, variant) -> tuple:
     from hifuku import driver
     from hifuku.constants import WEBGPU_DEFAULT_LIMITS
     from hifuku.seal import params_dict
+    from hifuku.device_backend import seed_state
     from hifuku.wgsl import archive as warchive
     from hifuku.wgsl import device, likelihood
     from hifuku.wgsl.backend import WgslBackend, _walker_bytes
@@ -354,19 +355,18 @@ def prepare_task(run, task, variant) -> tuple:
             ctx = run.context(task)
             requested = driver._resolve_cell(ctx, run.params)
             params = _fitted(ctx, requested)
-            placed = {}
-            place = backend._place
-
-            def capture(handle, niches, fits, states, zs):
-                placed.update(niches=[int(n) for n in niches],
-                              fits=[float(f) for f in fits],
-                              zs=[float(z) for z in zs],
-                              states=np.asarray(states, dtype=np.float32))
-                return place(handle, niches, fits, states, zs)
-            backend._place = capture
             with recording() as log:
                 handle = backend.prepare(ctx, params)
                 backend.seed(handle)
+            # The seed placement the device made: the browser makes its own
+            # with the same kernels, and web/test/setup.test.js compares it.
+            arch = handle.archive
+            n = arch.occupied_slots()
+            placed = {"niches": [int(v) for v in arch.read("niche", 0, n)],
+                      "fits": [float(v) for v in arch.read("fitness", 0, n)],
+                      "zs": [float(v) for v in arch.read("z", 0, n)]}
+            start_states = [seed_state(t, handle.n_nodes, handle.n_leaves)
+                            for t in handle.canon_seeds]
     finally:
         if saved is None:
             likelihood._CHOSEN.pop("choice", None)
@@ -404,7 +404,7 @@ def prepare_task(run, task, variant) -> tuple:
                  "peel_blocks": int(handle.walk._peel_blocks)},
         "host_rng": _rng_state(handle.rng),
         "setup": _ops(log, role_of, bool(variant.needs_runtime)),
-        "inputs": {**device_inputs(ctx, params, handle, backend, placed.pop("states")),
+        "inputs": {**device_inputs(ctx, params, handle, backend, start_states),
                    "requested": params_dict(requested),
                    # The bytes one walker adds to each of the largest bindings,
                    # from which a device's walker count follows.
@@ -444,6 +444,7 @@ def export_dataset(dataset: str, out: Path) -> dict:
     from hifuku.walk_state import EMPTY_FITNESS
     from hifuku.wgsl.archive import _CAND_FIELDS, _POOL_FIELDS, N_MOVE_TYPES
     from hifuku.wgsl.arithmetic import ARITHMETICS
+    from hifuku.wgsl.likelihood import choose_arithmetic
 
     from hifuku.batch import WorkSpec
 
@@ -462,6 +463,7 @@ def export_dataset(dataset: str, out: Path) -> dict:
     # and the digest of each kernel in each variant.  The page builds both
     # itself; web/test/setup.test.js compares them with these.
     recorded = {}
+    chosen = choose_arithmetic()
     for task in tasks:
         first = None
         for variant in ARITHMETICS:
@@ -481,13 +483,26 @@ def export_dataset(dataset: str, out: Path) -> dict:
             # The setup names kernels by role, so it is the same in every
             # variant; one record serves them all.
             setup = record.pop("setup")
+            # The seed placement is the device's, which the page makes
+            # itself, so it goes to the fixture only.  A variant that this
+            # device does not support can give other bits, so the fixture
+            # holds the seed of the variant the device chooses, which the
+            # page chooses too.
+            seed = record.pop("seed")
+            if variant == chosen:
+                made["seed"] = seed
             if first is None:
                 first = record
                 made["setup"] = setup
                 records.append(_unsized(record))
-            elif record != first or setup != made["setup"]:
-                raise RuntimeError(f"{dataset}/{task.gene}: the setup of variant "
-                                   f"{name} differs from that of {_variant_name(ARITHMETICS[0])}")
+            else:
+                differs = [part for part, same in (("record", record == first),
+                                                   ("setup", setup == made["setup"]))
+                           if not same]
+                if differs:
+                    raise RuntimeError(
+                        f"{dataset}/{task.gene}: the {' and '.join(differs)} of variant "
+                        f"{name} differ from those of {_variant_name(ARITHMETICS[0])}")
     chart = framework.charts[0]
     tri = chart.triangle
     framework_file = {
@@ -670,6 +685,7 @@ def gpu_fixtures() -> dict:
         cand = handle.walk.candidates()
         _gain, best, _moves = handle.archive.counters()
         pass_fixture = {"gene": "geneB", "M": M, "slots": slots, "parent_niches": parents,
+                        "seed": record["seed"],
                         "niche": cand["niche"].reshape(-1).tolist(),
                         "fitness": [float(f) for f in cand["fitness"].reshape(-1)],
                         "flag": cand["flag"].reshape(-1).tolist(),
@@ -723,6 +739,7 @@ def pass_at(run, task, walkers: int) -> dict:
         _gain, best, _moves = handle.archive.counters()
         handle.archive.resident.release()
     return {"gene": task.gene, "M": M, "slots": slots, "parent_niches": parents,
+            "seed": record["seed"],
             "niche": cand["niche"].reshape(-1).tolist(),
             "fitness": [float(f) for f in cand["fitness"].reshape(-1)],
             "flag": cand["flag"].reshape(-1).tolist(), "best": float(best)}

@@ -21,6 +21,72 @@ const POOL_BUFFERS = new Set(["pool", "pool_state", "cand", "cand_state"]);
 /** @param {string} name */
 const residentName = (name) => (POOL_BUFFERS.has(name) ? name : `walk_${name}`);
 
+/**
+ * A dispatch of a joining kernel.
+ * @param {(groups: number) => number|number[]} grid  workgroups within the limit of a dimension
+ * @param {number} workgroup
+ * @param {keyof typeof GLUE} name
+ * @param {number} invocations
+ * @param {number[]} params
+ * @param {Int32Array} [host]  the host words of a host binding
+ * @returns {import("./resident.js").Step}
+ */
+function glueStep(grid, workgroup, name, invocations, params, host) {
+  const bindings = GLUE[name].map((b) => {
+    if (b === "params") return Uint32Array.from(params, (p) => p >>> 0);
+    if (b === "slots") {
+      const h = /** @type {Int32Array} */ (host);
+      return new Uint32Array(h.buffer, h.byteOffset, h.length);
+    }
+    return residentName(b);
+  });
+  return { role: `walk.${name}`, bindings, arithmetic: false,
+           workgroups: grid(Math.max(1, Math.ceil(invocations / workgroup))) };
+}
+
+/**
+ * The dispatches from the walkers' states to candidates, as
+ * WgslWalk._score_steps.  The stages score and place every walker.  Walker m
+ * below count then writes its candidate to row m * stride + row.  first is
+ * true for the first step after the states changed other than by a move, and
+ * then every matrix is rebuilt and every node peeled.
+ * @param {{M: number, N: number, L: number, peelBlocks: number, workgroup: number,
+ *          grid: (groups: number) => number|number[]}} walk
+ * @param {boolean} first
+ * @param {number} count
+ * @param {number} stride
+ * @param {number} row
+ * @param {number} floorOn
+ * @param {number} floorBits
+ * @returns {import("./resident.js").Step[]}
+ */
+export function scoreSteps(walk, first, count, stride, row, floorOn, floorBits) {
+  const { M, N, L, grid, workgroup } = walk;
+  const glue = glueStep.bind(null, grid, workgroup);
+  const perWalker = Math.ceil(M / workgroup);
+  const flag = first ? 1 : 0;
+  return [
+    { role: "stage.orders", workgroups: perWalker, arithmetic: false,
+      bindings: ["walk_states", "walk_orders", "walk_stacks"] },
+    glue("lengths", M * N, [M]),
+    glue("rebuild_flags", M * N, [M, flag]),
+    glue("dirty", M * (L - 1), [M, flag]),
+    { role: "stage.matrices", workgroups: grid(M * N), arithmetic: true,
+      bindings: ["walk_model", "walk_edge_lengths", "walk_pmat", "walk_rebuild"] },
+    { role: "stage.peel", workgroups: grid(M * walk.peelBlocks), arithmetic: false,
+      bindings: ["walk_peel_inputs", "walk_orders", "walk_pmat", "walk_sites",
+                 "walk_partials", "walk_peel_state"] },
+    { role: "stage.product", workgroups: M, arithmetic: true,
+      bindings: ["walk_peel_inputs", "walk_sites", "walk_peel_out"] },
+    { role: "stage.placement", workgroups: M, arithmetic: true,
+      bindings: ["walk_place_data", "walk_states", "walk_orders", "walk_place_out",
+                 "walk_place_scratch"] },
+    glue("canon", M * N, [count]),
+    glue("write_state", M * N, [count, stride, row]),
+    glue("write_scalars", M, [count, stride, row, floorOn, floorBits]),
+  ];
+}
+
 export class Walk {
   /**
    * @param {import("./resident.js").Resident} resident
@@ -50,16 +116,8 @@ export class Walk {
    * @returns {import("./resident.js").Step}
    */
   glue(name, invocations, params, host) {
-    const bindings = GLUE[name].map((b) => {
-      if (b === "params") return Uint32Array.from(params, (p) => p >>> 0);
-      if (b === "slots") {
-        const h = /** @type {Int32Array} */ (host);
-        return new Uint32Array(h.buffer, h.byteOffset, h.length);
-      }
-      return residentName(b);
-    });
-    return { role: `walk.${name}`, bindings, arithmetic: false,
-             workgroups: this.resident.grid(Math.max(1, Math.ceil(invocations / this.workgroup))) };
+    return glueStep((g) => this.resident.grid(g), this.workgroup, name, invocations, params,
+                    host);
   }
 
   /**
@@ -74,29 +132,13 @@ export class Walk {
    */
   walkSteps(k, floorOn, floorBits) {
     const { M, N } = this;
-    const perWalker = Math.ceil(M / this.workgroup);
+    const walk = { M, N, L: this.L, peelBlocks: this.peelBlocks, workgroup: this.workgroup,
+                   grid: (/** @type {number} */ g) => this.resident.grid(g) };
     return [
-      { role: "stage.moves", workgroups: perWalker, arithmetic: true,
+      { role: "stage.moves", workgroups: Math.ceil(M / this.workgroup), arithmetic: true,
         bindings: ["walk_states", "walk_rng", "walk_moves_out", "walk_moves_scratch"] },
       this.glue("commit", M * 4 * N, [M]),
-      { role: "stage.orders", workgroups: perWalker, arithmetic: false,
-        bindings: ["walk_states", "walk_orders", "walk_stacks"] },
-      this.glue("lengths", M * N, [M]),
-      this.glue("rebuild_flags", M * N, [M, k === 0 ? 1 : 0]),
-      this.glue("dirty", M * (this.L - 1), [M, k === 0 ? 1 : 0]),
-      { role: "stage.matrices", workgroups: this.resident.grid(M * N), arithmetic: true,
-        bindings: ["walk_model", "walk_edge_lengths", "walk_pmat", "walk_rebuild"] },
-      { role: "stage.peel", workgroups: this.resident.grid(M * this.peelBlocks),
-        arithmetic: false,
-        bindings: ["walk_peel_inputs", "walk_orders", "walk_pmat", "walk_sites",
-                   "walk_partials", "walk_peel_state"] },
-      { role: "stage.product", workgroups: M, arithmetic: true,
-        bindings: ["walk_peel_inputs", "walk_sites", "walk_peel_out"] },
-      { role: "stage.placement", workgroups: M, arithmetic: true,
-        bindings: ["walk_place_data", "walk_states", "walk_orders", "walk_place_out", "walk_place_scratch"] },
-      this.glue("canon", M * N, [M]),
-      this.glue("write_state", M * N, [M, this.K, k]),
-      this.glue("write_scalars", M, [M, this.K, k, floorOn, floorBits]),
+      ...scoreSteps(walk, k === 0, M, this.K, k, floorOn, floorBits),
     ];
   }
 

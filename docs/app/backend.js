@@ -111,7 +111,6 @@ export class Backend {
       ? undefined : task.inputs.requested.n_walkers);
     // A stated walker count is not measured (WgslBackend.fit).
     const walkers = stated ?? await fitWalkers(device, task, chooseWalkers(framework, task, limits));
-    const needed = task.seed.niches.length;
     /** @type {number|undefined} */
     let capacity;
     for (;;) {
@@ -139,6 +138,11 @@ export class Backend {
       }
       if (!memory && !invalid) {
         const archive = new Archive(resident, sized, framework.constants);
+        // A start tree off the grid is not placed (WgslBackend.seed).
+        if (await archive.occupiedSlots() === 0) {
+          resident.release();
+          throw new Error("no start tree landed on the niche grid of this survey");
+        }
         return new Backend(resident, archive, new Walk(resident, archive, sized), framework, sized);
       }
       resident.release();
@@ -147,8 +151,8 @@ export class Backend {
       // Either way the pool halves, down to what the seeds need
       // (WgslBackend._allocate); an out-of-memory error of the walkers'
       // buffers, which Python refuses at once, halves the pool too.
-      if (memory && built.capacity > needed) {
-        capacity = Math.max(needed, Math.floor(built.capacity / 2));
+      if (memory && built.capacity > built.nSeeds) {
+        capacity = Math.max(built.nSeeds, Math.floor(built.capacity / 2));
         continue;
       }
       const reasons = [memory, invalid].filter((e) => e).map((e) => /** @type {GPUError} */ (e).message);

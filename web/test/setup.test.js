@@ -8,7 +8,7 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { buildSetup, chooseWalkers, fittedParams, kernelSource, variationBudget }
   from "../../docs/app/gpu/setup.js";
-import { toBase64Words } from "../../docs/app/numeric.js";
+import { fromBase64Words, toBase64Words } from "../../docs/app/numeric.js";
 
 /** @param {string} p */
 const read = (p) => JSON.parse(readFileSync(new URL(p, import.meta.url), "utf8"));
@@ -58,10 +58,29 @@ describe("a setup that cannot be built as asked is refused", () => {
     expect(buildSetup(fw, t, { M: 64, limits }).M).toBe(64);
   });
 
-  test("start states and a seed placement of different counts", () => {
+  test("start states that are not a whole number of trees", () => {
     const t = task();
-    t.seed.niches = [...t.seed.niches, t.seed.niches[0]];
-    expect(() => buildSetup(fw, t, { M: 64, limits })).toThrow(/seed/);
+    t.inputs.start_state = toBase64Words(new Uint32Array(4 * t.inputs.sizes.n_nodes + 1));
+    expect(() => buildSetup(fw, t, { M: 64, limits })).toThrow(/whole number of states/);
+  });
+
+  test("more start trees than walkers go through the walkers in groups", () => {
+    const t = task();
+    const one = fromBase64Words(t.inputs.start_state);
+    const three = new Uint32Array(3 * one.length);
+    for (let i = 0; i < 3; i++) three.set(one, i * one.length);
+    t.inputs.start_state = toBase64Words(three);
+    const built = buildSetup(fw, t, { M: 2, limits });
+    expect(built.nSeeds).toBe(3);
+    // Each group writes the walkers' states and runs the stages; the last
+    // group holds one tree, which both walkers hold.
+    const writes = built.ops.filter((op) => op.op === "write" && op.name === "walk_states");
+    expect(writes.length).toBe(2);
+    expect(writes[1].data).toEqual(new Uint32Array([...one, ...one]));
+    const rows = built.ops.filter((op) => op.op === "run")
+      .flatMap((op) => op.steps).filter((s) => s.role === "walk.write_state")
+      .map((s) => Array.from(s.bindings.at(-1).data));
+    expect(rows).toEqual([[2, 1, 0], [1, 1, 2]]);
   });
 
   test("a generator seed past the integers a double holds exactly", () => {

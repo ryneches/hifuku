@@ -271,6 +271,25 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>,
     # -- the pass -----------------------------------------------------------
 
     def _walk_steps(self, k: int, floor_on: int, floor_bits: int) -> list:
+        M, N = self.M, self.n_nodes
+        per_walker = -(-M // WGSL_WORKGROUP_SIZE)
+        return [
+            Step(self._stage["moves"], per_walker,
+                 ("walk_states", "walk_rng", "walk_moves_out", "walk_moves_scratch"),
+                 name="moves", arithmetic=self.arithmetic),
+            self._glue_step("commit", M * 4 * N, (M,)),
+            *self._score_steps(k == 0, M, self.K, k, floor_on, floor_bits),
+        ]
+
+    def _score_steps(self, first: bool, count: int, stride: int, row: int,
+                     floor_on: int, floor_bits: int) -> list:
+        """The dispatches from the walkers' states to candidates.
+
+        The stages score and place every walker.  Walker ``m`` below ``count``
+        then writes its candidate to row ``m * stride + row``.  ``first`` is
+        true for the first step after the states changed other than by a
+        move, and then every matrix is rebuilt and every node peeled.
+        """
         M, N, L = self.M, self.n_nodes, self.n_leaves
         a = self.arithmetic
         per_walker = -(-M // WGSL_WORKGROUP_SIZE)
@@ -283,15 +302,11 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>,
         # peels everything.
         flags = []
         if self.incremental:
-            first = (M, 1 if k == 0 else 0)
-            flags = [self._glue_step("rebuild_flags", M * N, first),
-                     self._glue_step("dirty", M * (L - 1), first)]
+            flag = (M, 1 if first else 0)
+            flags = [self._glue_step("rebuild_flags", M * N, flag),
+                     self._glue_step("dirty", M * (L - 1), flag)]
             matrices += ("walk_rebuild",)
         return [
-            Step(self._stage["moves"], per_walker,
-                 ("walk_states", "walk_rng", "walk_moves_out", "walk_moves_scratch"),
-                 name="moves", arithmetic=a),
-            self._glue_step("commit", M * 4 * N, params),
             Step(self._stage["orders"], per_walker,
                  ("walk_states", "walk_orders", "walk_stacks"), name="orders"),
             self._glue_step("lengths", M * N, params),
@@ -307,10 +322,40 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>,
             Step(self._stage["placement"], M,
                  ("walk_place_data", "walk_states", "walk_orders", "walk_place_out",
                   "walk_place_scratch"), name="placement", arithmetic=a),
-            self._glue_step("canon", M * N, params),
-            self._glue_step("write_state", M * N, (M, self.K, k)),
-            self._glue_step("write_scalars", M, (M, self.K, k, floor_on, floor_bits)),
+            self._glue_step("canon", M * N, (count,)),
+            self._glue_step("write_state", M * N, (count, stride, row)),
+            self._glue_step("write_scalars", M, (count, stride, row, floor_on, floor_bits)),
         ]
+
+    def place_trees(self, states) -> None:
+        """Score the trees ``states`` with the walk's kernels and place them in
+        the pool, with no move.
+
+        ``states`` is float32 ``(n, 4 n_nodes)``, one canonical flat row for
+        each tree.  The fitness, the niche and the residual of each tree come
+        from the same stages as those of a candidate of a pass.  The trees go
+        through the walkers in groups of at most M.  Each walker of a group
+        holds one tree of the group, in turn, so that every walker holds a
+        tree.  Tree ``i`` is candidate ``i``, and one placement merges all of
+        them into the pool.  The walkers' generators do not change.
+        """
+        N4 = 4 * self.n_nodes
+        rows = np.asarray(states, dtype=np.float32).reshape(-1, N4)
+        n = rows.shape[0]
+        if n < 1:
+            raise ValueError("there are no trees to place")
+        if n > self.archive.n_cand:
+            raise ValueError(f"{n} trees exceed the pool's candidate buffer of "
+                             f"{self.archive.n_cand}")
+        for lo in range(0, n, self.M):
+            group = rows[lo:lo + self.M]
+            self.resident.write("walk_states",
+                                group[np.arange(self.M) % group.shape[0]])
+            # The states changed without a move, so the stages start again
+            # from the full rebuild.  Each group is run before the next one
+            # writes the walkers' states.
+            self.resident.run(self._score_steps(True, group.shape[0], 1, lo, 0, 0))
+        self.resident.run(self.archive.placement_steps(self.sink, n))
 
     def pass_steps(self, slots, parent_niches, logl_floor: float, best: float,
                    top_band: float, claimed: int | None = None) -> list:

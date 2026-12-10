@@ -8,6 +8,7 @@
 // operation.
 
 import { fromBase64Words } from "../numeric.js";
+import { scoreSteps } from "./walk.js";
 
 /**
  * The buffers of the pool kernels that seed the pool, in binding order (archive._KERNELS).
@@ -233,7 +234,7 @@ function stepOf(role, workgroups, bindings) {
  *   WgslBackend._allocate halves it on an out-of-memory error.
  * @returns {{ops: any[], params: Record<string, any>, M: number, layout: Record<string, number>,
  *            cand: Record<string, number>, pool: Record<string, number>,
- *            capacity: number, nCand: number}}
+ *            capacity: number, nCand: number, nSeeds: number}}
  */
 export function buildSetup(framework, task, options) {
   const { M, limits } = options;
@@ -254,9 +255,9 @@ export function buildSetup(framework, task, options) {
   const stateDim = 4 * nNodes;
   const start = fromBase64Words(inputs.start_state);
   const nSeeds = start.length / stateDim;
-  if (nSeeds !== task.seed.niches.length) {
-    throw new Error(`the task holds ${nSeeds} start states and a seed placement of ` +
-                    `${task.seed.niches.length}`);
+  if (!Number.isInteger(nSeeds) || nSeeds < 1) {
+    throw new Error(`the task's start states hold ${start.length} words, which is not a ` +
+                    `whole number of states of ${stateDim} words`);
   }
   const { n_side: nSide, sink } = task.grid;
   const nNiche = nSide * nSide + 1;
@@ -300,21 +301,24 @@ export function buildSetup(framework, task, options) {
   }
   ops.write("walk_rng", initialStates(M, inputs.rng_seed));
 
-  // The seed, written to the candidate buffers and placed in the pool
-  // (WgslArchive.place_candidates).
-  const seed = task.seed;
-  const n = seed.niches.length;
-  const zs = new Uint32Array(2 * n);
-  seed.zs.forEach((/** @type {number} */ z, /** @type {number} */ i) => {
-    const hi = Math.fround(z);
-    zs[2 * i] = f32Bits(hi);
-    zs[2 * i + 1] = f32Bits(Math.fround(z - hi));
-  });
-  ops.write("cand", Uint32Array.from(seed.niches, (/** @type {number} */ v) => v >>> 0),
-            cand.offsets.C_NICHE);
-  ops.write("cand", Uint32Array.from(seed.fits, f32Bits), cand.offsets.C_FIT);
-  ops.write("cand", zs, cand.offsets.C_Z);
-  ops.write("cand_state", start);
+  // The start trees, scored by the walk's stages with no move and placed in
+  // the pool (WgslBackend.seed, WgslWalk.place_trees).  The trees go through
+  // the walkers in groups of at most M, each walker holding one tree of its
+  // group in turn, and tree i becomes candidate i.
+  const walk = { M, N: nNodes, L: inputs.sizes.n_leaves, peelBlocks: task.walk.peel_blocks,
+                 workgroup, grid: (/** @type {number} */ g) => grid(g, limits.workgroups) };
+  for (let lo = 0; lo < nSeeds; lo += M) {
+    const count = Math.min(M, nSeeds - lo);
+    const states = new Uint32Array(M * stateDim);
+    for (let m = 0; m < M; m++) {
+      const tree = lo + (m % count);
+      states.set(start.subarray(tree * stateDim, (tree + 1) * stateDim), m * stateDim);
+    }
+    ops.write("walk_states", states);
+    ops.run(scoreSteps(walk, true, count, 1, lo, 0, 0)
+      .map((s) => stepOf(s.role, s.workgroups, s.bindings)));
+  }
+  const n = nSeeds;
   ops.run(PLACEMENT.map(([name, buffers]) => {
     const invocations = n * (name === "copy_states" ? workgroup : 1);
     return stepOf(`archive.${name}`,
@@ -322,7 +326,8 @@ export function buildSetup(framework, task, options) {
                   buffers.map((b) => (b === "params" ? Uint32Array.of(n, sink >>> 0) : b)));
   }));
 
-  return { ops: ops.ops, params, M, capacity, nCand, cand: cand.offsets, pool: pool.offsets,
+  return { ops: ops.ops, params, M, capacity, nCand, nSeeds, cand: cand.offsets,
+           pool: pool.offsets,
            layout: { ...cand.offsets, ...pool.offsets, CAP: capacity, W_INDEX: capacity } };
 }
 

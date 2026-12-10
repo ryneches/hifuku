@@ -116,9 +116,9 @@ describe("resident", () => {
     const r = new Resident(device, kernels, task.gene, arithmetic);
     await replaySetup(r, made.setup);
     const slots = (await r.read("stats", task.pool.stats.S_SLOTS, task.pool.stats.S_SLOTS + 1))[0];
-    expect(slots).toBe(task.seed.niches.length);
+    expect(slots).toBe(made.seed.niches.length);
     const niche = new Int32Array((await r.read("pool", built.pool.P_NICHE, built.pool.P_NICHE + 1)).buffer)[0];
-    expect(niche).toBe(task.seed.niches[0]);
+    expect(niche).toBe(made.seed.niches[0]);
     r.release();
     device.destroy();
   });
