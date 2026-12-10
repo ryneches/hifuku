@@ -17,13 +17,12 @@ from hifuku.chain_tree import (archive_slot_bytes,
                                index_bytes,
                                init_staging_bytes,
                                max_supported_leaf_count,
-                               pool_reserve_slots,
                                require_supported_leaf_count,
                                resident_blocks_per_sm,
                                round_down_to_wave,
                                walker_wave)
 from hifuku.constants import (ARCHIVE_WALK_M, DEVICE_MEMORY_HEADROOM,
-                              DEVICE_POOL_RESERVE_FRACTION, DEVICE_WALK_WAVES)
+                              DEVICE_WALK_WAVES, DEVICE_WALKER_MEMORY_SHARE)
 
 GIB = 2 ** 30
 
@@ -268,9 +267,13 @@ class TestTheFitSizesTheRunToTheDevice:
         assert need <= int(free * DEVICE_MEMORY_HEADROOM)
 
     def test_one_walker_more_does_not_fit(self):
-        """The fit is the largest count that fits, not merely one that does."""
+        """The fit is the largest count that fits, not merely one that does.
+
+        The walkers are given all of the memory here, so that memory is the
+        only limit.
+        """
         free = 115 * GIB
-        walkers = self._fit(free)
+        walkers = self._fit(free, share=1.0)
         assert walkers < ARCHIVE_WALK_M           # the ceiling does not bind
         need = device_bytes_needed(1958, 867, 20, walkers + 1, 1, N_NICHE, 0)
         assert need > int(free * DEVICE_MEMORY_HEADROOM)
@@ -385,13 +388,15 @@ class TestTheWalkerCountIsAWholeNumberOfWaves:
 
         Sized so that the rounding is what produces the answer. A budget that
         holds more than the stated number of waves would be capped to a whole
-        number of them whether or not anything rounded.
+        number of them whether or not anything rounded. The walkers are given
+        all of the memory, so that the count is the one stated above.
         """
         free = 60 * GIB
-        unquantized = fit_walker_count(free, 1719, 367, 20, n_niche=N_NICHE)
+        unquantized = fit_walker_count(free, 1719, 367, 20, n_niche=N_NICHE,
+                                       share=1.0)
         assert GB10_WAVE < unquantized < 2 * GB10_WAVE
         assert fit_walker_count(free, 1719, 367, 20, n_niche=N_NICHE,
-                                wave=GB10_WAVE) == GB10_WAVE
+                                wave=GB10_WAVE, share=1.0) == GB10_WAVE
 
     def test_the_fit_stops_at_the_stated_number_of_waves(self):
         """Room for more waves does not buy more, because the gain is spent.
@@ -405,7 +410,7 @@ class TestTheWalkerCountIsAWholeNumberOfWaves:
         assert walkers == DEVICE_WALK_WAVES * GB10_WAVE
 
     def test_a_gene_that_cannot_fill_one_wave_keeps_what_it_can_hold(self):
-        """The widest marker holds 164 walkers, and 164 is what it runs.
+        """The widest marker holds 30 walkers in its share, and 30 is what it runs.
 
         Below a wave there is no second wave to avoid, so the largest count the
         memory allows is also the fastest the device can run.
@@ -435,58 +440,64 @@ class TestTheWalkerCountIsAWholeNumberOfWaves:
         assert walkers <= 100
 
 
-class TestThePoolIsReservedRoomBeforeTheWalkers:
+class TestTheWalkersLeaveThePoolItsShare:
     """A gene must not starve the archive its own search fills.
 
-    Walkers and elites come out of one pool of memory. Fitted with no reserve,
-    the widest archaeal RNA polymerase marker gave its walkers 93 of 94 GiB and
-    had room for 2787 elites, having found 3352 by 24576 variations of a 500000
-    variation budget.
+    Walkers and elites come out of one pool of memory. With no limit on the
+    walkers, the widest archaeal RNA polymerase marker gave its walkers 93 of
+    94 GiB and had room for 2787 elites, having found 3352 by 24576 variations.
     """
 
-    def test_the_reserve_is_a_fraction_of_what_the_run_can_reach(self):
-        assert pool_reserve_slots(100000, 1 << 30) == int(
-            100000 * DEVICE_POOL_RESERVE_FRACTION)
+    def _budget_after_fixed(self, free, n_leaves, n_patterns, n_niche):
+        return (int(free * DEVICE_MEMORY_HEADROOM) - index_bytes(n_niche)
+                - chain_bytes_per_walker(n_leaves, n_patterns, 20))
 
-    def test_the_reserve_never_exceeds_the_grid(self):
-        assert pool_reserve_slots(100000, 40) == 40
-
-    def test_the_reserve_never_exceeds_what_the_run_can_occupy(self):
-        """A fraction above one would promise more niches than there are variations."""
-        assert pool_reserve_slots(3, 1 << 30, fraction=5.0) == 3
-
-    def test_no_budget_asks_for_no_reserve(self):
-        assert pool_reserve_slots(0, 1 << 30) == 0
-
-    def test_the_reserve_costs_the_walkers_something(self):
+    def test_the_walkers_take_no_more_than_their_share(self):
         free = 115 * GIB
-        reserve = 100000 * archive_slot_bytes(1958)
-        with_reserve = fit_walker_count(free, 1958, 867, 20, n_niche=N_NICHE,
-                                        reserve_bytes=reserve)
-        without = fit_walker_count(free, 1958, 867, 20, n_niche=N_NICHE)
-        assert with_reserve < without
+        walkers = fit_walker_count(free, 1958, 867, 20, n_niche=N_NICHE)
+        per_walker = chain_bytes_per_walker(1958, 867, 20) + archive_slot_bytes(1958)
+        left = self._budget_after_fixed(free, 1958, 867, N_NICHE)
+        assert walkers * per_walker <= DEVICE_WALKER_MEMORY_SHARE * left
+        assert (walkers + 1) * per_walker > DEVICE_WALKER_MEMORY_SHARE * left
 
-    def test_the_room_it_asks_for_is_still_there_afterwards(self):
-        """What the reserve holds back is what the pool can then be given."""
-        free = 115 * GIB
-        slots = 100000
-        walkers = fit_walker_count(free, 1958, 867, 20, n_niche=N_NICHE_FINE,
-                                   reserve_bytes=slots * archive_slot_bytes(1958))
+    def test_the_pool_gets_the_rest(self):
+        """The polymerase marker keeps room for far more than it found."""
+        free = 94 * GIB
+        walkers = fit_walker_count(free, 1958, 867, 20, n_niche=N_NICHE_FINE)
         capacity = fit_archive_capacity(free, 1958, 867, 20, n_walkers=walkers,
                                         n_niche=N_NICHE_FINE)
-        assert capacity >= slots
+        assert capacity > 100 * 3352
 
-    def test_a_reserve_is_dropped_before_the_run_is(self):
-        """A device that holds the reserve or a walker, but not both, walks.
+    def test_a_large_budget_no_longer_costs_the_walkers(self):
+        """The 1024-taxon halting classes run two full waves.
 
-        A survey that cannot walk finds nothing to keep room for, so the reserve
-        is the cost that gives way. The refusal is for a device that cannot hold
-        one walker even with no reserve at all.
+        A reserve set as a quarter of a 24 million variation budget asked for
+        6 million slots of 32 KiB, more than the 97 GiB free, and left those
+        surveys one walker. They found at most 3993 niches.
         """
-        free = 4 * GIB
-        walkers = fit_walker_count(free, 1958, 867, 20, n_niche=N_NICHE,
-                                   reserve_bytes=1000 * GIB)
-        assert walkers >= 1
+        for n_patterns, n_states in ((1000, 4), (100, 4), (100, 20)):
+            walkers = fit_walker_count(97 * GIB, 1024, n_patterns, n_states,
+                                       n_niche=N_NICHE, wave=GB10_WAVE)
+            assert walkers == DEVICE_WALK_WAVES * GB10_WAVE
+            capacity = fit_archive_capacity(97 * GIB, 1024, n_patterns, n_states,
+                                            n_walkers=walkers, n_niche=N_NICHE_FINE)
+            assert capacity > 100 * 3993
+
+    def test_a_share_of_one_gives_the_walkers_everything(self):
+        free = 115 * GIB
+        walkers = fit_walker_count(free, 1958, 867, 20, n_niche=N_NICHE, share=1.0)
+        need = device_bytes_needed(1958, 867, 20, walkers + 1, 1, N_NICHE, 0)
+        assert need > int(free * DEVICE_MEMORY_HEADROOM)
+
+    def test_a_device_that_holds_one_walker_runs_it(self):
+        """The share yields before the run does.
+
+        One walker fits this device but not inside half of it. A survey that
+        cannot walk finds nothing to keep room for, so it runs one walker.
+        """
+        one = chain_bytes_per_walker(1958, 867, 20) + archive_slot_bytes(1958)
+        free = int(2.5 * one / DEVICE_MEMORY_HEADROOM)
+        assert fit_walker_count(free, 1958, 867, 20, n_niche=N_NICHE) == 1
 
 
 class TestTheCapacityIsBoundedByTheWorkNotTheGrid:

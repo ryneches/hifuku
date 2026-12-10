@@ -264,11 +264,17 @@ two thirds busy.
   smallest M near the plateau. The Roofline model and Hong and Kim's
   MWP/CWP tell which limit the peel or the placement meets, which is what
   a change to a kernel would have to move.
-- **How much memory the pool needs.** None of these sources answers it.
-  The question is how many niches a budget of variations will fill, which
-  the accumulation functions the halting rule already fits
-  (colwell1994extrapolation, soberon1993accumulation) can predict from a
-  short probe.
+- **How much memory the pool needs.** None of these sources answers it,
+  and the accumulation functions the halting rule fits
+  (colwell1994extrapolation, soberon1993accumulation) do not answer it
+  safely. They describe how the growth of the niche count slows on
+  average. A bound for memory needs the growth exponent to stay below an
+  early value, and in the halting surveys it reached 1.04 over one
+  doubling late in a run. The highest ratio of niches to variations also
+  varied tenfold across the benchmark classes. The CUDA fit therefore
+  divides memory instead of predicting the count: the walkers may take
+  half of what is left after the fixed costs, and the pool gets the rest
+  (`DEVICE_WALKER_MEMORY_SHARE`).
 - **How M changes the answer.** M is the batch size of a MAP-Elites
   generation. Lim et al. find that batch size leaves the final QD-score
   unchanged but can slow convergence in evaluations. The halting benchmark

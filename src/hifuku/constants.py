@@ -354,21 +354,28 @@ DEVICE_MEMORY_HEADROOM: float = 0.8
 # the fourth, so two waves take 95% of the rate four reach and the memory the
 # further waves would take is left unallocated.
 DEVICE_WALK_WAVES: int = 2
-# Fraction of the variation budget the elite pool is reserved room for, before
-# the walkers are fitted to what is left.  Without a reserve the walkers are fitted
-# first and take everything, which costs a gene nothing when its walkers are
-# cheap and costs it the result when they are not: over the archaeal RNA
-# polymerase markers the widest gene, 1958 taxa at 867 patterns, gave its
-# walkers 93 of 94 GiB and had room for 2787 elites.  The reserve is a floor and
-# not a cap, so a gene with memory to spare still gets a pool sized to what it
-# could reach.  Elites grow more slowly than the variations that find them,
-# measured over eight of the nine markers at 192 walkers as an exponent between
-# 0.82 and 0.93 on the variation count, so the ratio of elites to variations
-# falls as a survey runs and its highest value is early.  At 24576 variations
-# that ratio ran from 0.055 to 0.136, and the same fits put a 500000 variation
-# budget at between 16000 and 50000 elites, a tenth of the budget at the most.
-# This is twice the highest ratio measured at the point where it is highest.
-DEVICE_POOL_RESERVE_FRACTION: float = 0.25
+# Largest share of the memory left after the fixed costs that the walkers may
+# take.  The elite pool gets what the walkers leave, so this share divides one
+# pool of memory between the search and what it finds.  Without a limit, a gene
+# whose walkers are expensive takes all of the memory: the widest archaeal RNA
+# polymerase marker, 1958 taxa at 867 patterns, gave its walkers 93 of 94 GiB
+# and had room for 2787 elites, having found 3352 by 24576 variations.
+#
+# The share divides memory.  It does not predict the elite count, which the
+# budget does not predict either.  Over the halting benchmark on an NVIDIA GB10
+# (18 classes of 16 to 1024 taxa, 3 seeds, up to 24 million variations), no
+# survey kept more than 0.2% of its variations as elites, and the largest count
+# was 7778.  The highest ratio of elites to variations ran from 0.002 to 0.02
+# across the classes, against 0.136 on the polymerase markers.  The growth
+# exponent over one doubling late in a survey reached 1.04, so an early
+# exponent does not bound the growth that follows.  A reserve set as a fraction
+# of the budget asked for 6 million slots at 1024 taxa, more than the device
+# holds, and left those surveys one walker.
+#
+# Fewer walkers cost speed, not results: in MAP-Elites a smaller batch reaches
+# the same QD-score in no more evaluations (Lim et al. 2022).  A full pool
+# drops the niches it has no room for, and the survey reports how many.
+DEVICE_WALKER_MEMORY_SHARE: float = 0.5
 # Device passes between two checkpoints when the survey sizes itself.  The
 # checkpoint cadence follows the walker count so that this holds whatever the
 # gene costs, which keeps a fitted run clear of _MAX_PASSES_PER_SNAPSHOT.  The
