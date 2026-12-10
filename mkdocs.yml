@@ -134,6 +134,7 @@ nav:
       - Generators, Draws and Testing (Blackman & Vigna 2021; Goualard 2022; L'Ecuyer & Simard 2007): theory/literature/random-number-generation.md
     - Numerical Methods:
       - Rounding Error (Higham 2002): theory/literature/higham2002.md
+      - Latency Hiding and Batch Size (Little 1961; Volkov 2016; Hong & Kim 2009; Williams et al. 2009; Lim et al. 2022; Cantú-Paz 2001): theory/literature/walker-allocation.md
     - Coevolution and Cophylogeny:
       - Coevolution (Hafner & Nadler 1988): theory/literature/hafner1988coevolution.md
       - Cospeciation (Hafner et al. 1994): theory/literature/hafner1994cospeciating.md
