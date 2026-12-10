@@ -17,6 +17,12 @@ Eigendecomposition of reversible (time-reversible) rate matrix Q via the
 symmetric intermediate S = D_sqrt Q D_inv_sqrt (where D = diag(π)).
 P(t) = D_inv_sqrt @ U @ diag(exp(λt)) @ U.T @ D_sqrt
 
+S is built and its eigensystem computed by fixed sequences of binary64
+operations that the browser repeats, so both hold the same model: the
+construction of _symmetric_matrix and the cyclic Jacobi method of
+jacobi_eigh.
+
+- Ref: rutishauser1966jacobi (the Jacobi method).
 - Ref: felsenstein1981pruning (transition probability via matrix exponentiation).
 - Ref: tavare1986gtr (GTR rate matrix parameterization).
 - Concept from: torchtree 0faf715, torchtree/evolution/substitution_model/
@@ -24,7 +30,7 @@ P(t) = D_inv_sqrt @ U @ diag(exp(λt)) @ U.T @ D_sqrt
   The concepts are the computation of P(t) through the symmetrized matrix
   sqrt(pi) Q sqrt(pi)^-1 and a symmetric eigensolver, the normalization of Q by
   the mean rate -sum_i pi_i Q_ii, and the method name p_t.  The implementation
-  here is Hifuku's own, in NumPy and SciPy.
+  here is Hifuku's own.
 - Ref: le2008lg (LG amino-acid model).
 - Ref: whelan2001wag (WAG amino-acid model).
 - Ref: jones1992jtt (JTT amino-acid model).
@@ -32,10 +38,12 @@ P(t) = D_inv_sqrt @ U @ diag(exp(λt)) @ U.T @ D_sqrt
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 
 import numpy as np
-from scipy.linalg import eigh
+
+from hifuku.constants import JACOBI_MAX_SWEEPS as _JACOBI_MAX_SWEEPS
 
 # DNA state order: A=0, C=1, G=2, T=3 (bit positions in 4-bit encoding)
 # (concept from libpll-2 9be0d0a, src/maps.c, pll_map_nt; see alignment.py)
@@ -43,7 +51,8 @@ _N_DNA: int = 4
 
 # GTR exchangeability index for each unordered pair {i,j}, 0-based.
 # Order: AC=0, AG=1, AT=2, CG=3, CT=4, GT=5
-# (upper-triangle reading order for states A<C<G<T)
+# (upper-triangle reading order for states A<C<G<T, the order in which
+# _symmetric_matrix reads the rates; a test builds Q directly with it)
 _GTR_RATE_IDX: dict[tuple[int, int], int] = {
     (0, 1): 0, (1, 0): 0,
     (0, 2): 1, (2, 0): 1,
@@ -73,8 +82,19 @@ class EigenDecomp:
         float64, shape (n_states,). Eigenvalues of the symmetrised matrix S,
         in ascending order.
     U : np.ndarray
-        float64, shape (n_states, n_states). Orthonormal eigenvectors of S
-        (columns); used in the P(t) computation.
+        float64, shape (n_states, n_states). Eigenvectors of S (columns),
+        orthonormal to within the rounding that
+        :func:`hifuku.precision.model_transition_error` measures; used in the
+        P(t) computation.
+    S : np.ndarray
+        float64, shape (n_states, n_states). The symmetric matrix
+        D^(1/2) Q D^(-1/2) the eigensystem was computed from.
+    exchangeabilities : np.ndarray
+        float64, shape (n_states (n_states - 1) / 2,). The exchangeabilities
+        r_ij, i < j, in row order, as the model was given them.
+    given_freqs : np.ndarray
+        float64, shape (n_states,). The frequencies as the model was given
+        them, before normalization.
     """
 
     n_states: int           # 4 for DNA, 20 for protein
@@ -83,6 +103,9 @@ class EigenDecomp:
     inv_sqrt_pi: np.ndarray # shape (n_states,)
     eigvals: np.ndarray     # shape (n_states,)
     U: np.ndarray           # shape (n_states, n_states)
+    S: np.ndarray           # shape (n_states, n_states)
+    exchangeabilities: np.ndarray  # shape (n_states (n_states - 1) / 2,)
+    given_freqs: np.ndarray        # shape (n_states,)
 
     def p_t(self, t: float) -> np.ndarray:
         """
@@ -113,35 +136,180 @@ class EigenDecomp:
 # ---------------------------------------------------------------------------
 # Internal builder
 
-def _build_eigen(Q: np.ndarray, freqs: np.ndarray) -> EigenDecomp:
-    """
-    Compute eigendecomposition of the reversible rate matrix Q.
+def _symmetric_matrix(exchangeabilities, freqs) -> tuple:
+    """Return ``(pi, sqrt_pi, inv_sqrt_pi, S)`` of a reversible model, as lists.
 
-    Symmetrises Q via the standard phylogenetic transformation
-    S = D_sqrt @ Q @ D_inv_sqrt, then uses scipy.linalg.eigh for real,
-    orthonormal eigenpairs.
+    ``exchangeabilities`` holds r_ij for i < j in row order, and ``freqs``
+    the frequencies, which need not sum to one.  The steps are those of the
+    derivation, one rounded binary64 operation each, in this order, so that
+    every implementation that follows them gets the same bits:
+
+    1. the sum of the frequencies, from left to right;
+    2. pi_i = f_i / sum;
+    3. sqrt_pi_i = sqrt(pi_i) and inv_sqrt_pi_i = 1 / sqrt_pi_i;
+    4. d_i = the sum over j != i, in increasing j, of r_ij * pi_j;
+    5. mu = the sum over i, in increasing i, of pi_i * d_i, the mean rate;
+    6. S_ij = S_ji = ((r_ij * sqrt_pi_i) * sqrt_pi_j) / mu for i < j;
+    7. S_ii = -(d_i / mu).
+
+    Each sum starts from its first term.  S is the symmetric matrix
+    D^(1/2) Q D^(-1/2) of the rate matrix Q, normalized to a mean rate of
+    one, with D = diag(pi).
+
+    Derived in
+    docs/theory/algebra/higham2002accuracy-tavare1986gtr-model-construction.py.
+    Ref: tavare1986gtr (Eq. 2.11; q_ij = r_ij pi_j).
+    """
+    f = [float(x) for x in freqs]
+    n = len(f)
+    r = [float(x) for x in exchangeabilities]
+    if len(r) != n * (n - 1) // 2:
+        raise ValueError(f"{n} states need {n * (n - 1) // 2} exchangeabilities, "
+                         f"and {len(r)} were given")
+    if not all(x > 0.0 for x in f) or not all(x > 0.0 for x in r):
+        raise ValueError("every frequency and every exchangeability must be positive")
+    rate = [[0.0] * n for _ in range(n)]
+    k = 0
+    for i in range(n):
+        for j in range(i + 1, n):
+            rate[i][j] = rate[j][i] = r[k]
+            k += 1
+    total = f[0]
+    for x in f[1:]:
+        total = total + x
+    pi = [x / total for x in f]
+    sqrt_pi = [math.sqrt(p) for p in pi]
+    inv_sqrt_pi = [1.0 / q for q in sqrt_pi]
+    d = []
+    for i in range(n):
+        acc = None
+        for j in range(n):
+            if j != i:
+                term = rate[i][j] * pi[j]
+                acc = term if acc is None else acc + term
+        d.append(acc)
+    mu = pi[0] * d[0]
+    for i in range(1, n):
+        mu = mu + pi[i] * d[i]
+    S = [[0.0] * n for _ in range(n)]
+    for i in range(n):
+        S[i][i] = -(d[i] / mu)
+        for j in range(i + 1, n):
+            S[i][j] = S[j][i] = ((rate[i][j] * sqrt_pi[i]) * sqrt_pi[j]) / mu
+    return pi, sqrt_pi, inv_sqrt_pi, S
+
+
+def jacobi_eigh(S) -> tuple:
+    """Return ``(eigvals, U)`` of the symmetric matrix ``S``, as lists.
+
+    The cyclic Jacobi method of Rutishauser (1966), with his rotation, his
+    updates that limit rounding error, his thresholds in the first three
+    sweeps, his zeroing of a negligible element after the fourth, and his
+    termination when every off-diagonal element is exactly zero.  It uses
+    only addition, subtraction, multiplication, division, the absolute value
+    and the square root, in a fixed order, so every implementation that
+    follows it in binary64 with rounding to nearest gets the same bits.
+    ``U[i][k]`` is component ``i`` of eigenvector ``k``.  The eigenpairs are
+    in ascending order of eigenvalue, and equal eigenvalues in the order of
+    their diagonal position.
+
+    Derived in
+    docs/theory/algebra/rutishauser1966jacobi-golub2013matrix-jacobi-rotation.py.
+    Ref: rutishauser1966jacobi (the procedure jacobi, pp. 3-5);
+    golub2013matrix (Section 8.5).
+
+    Raises
+    ------
+    RuntimeError
+        If 50 sweeps leave an off-diagonal element other than zero.
+    """
+    n = len(S)
+    a = [[float(x) for x in row] for row in S]
+    v = [[1.0 if i == j else 0.0 for j in range(n)] for i in range(n)]
+    d = [a[p][p] for p in range(n)]
+    b = list(d)
+    z = [0.0] * n
+
+    def rotate(x, y, s, tau):
+        return x - s * (y + x * tau), y + s * (x - y * tau)
+
+    for sweep in range(1, _JACOBI_MAX_SWEEPS + 1):
+        sm = 0.0
+        for p in range(n - 1):
+            for q in range(p + 1, n):
+                sm = sm + abs(a[p][q])
+        if sm == 0.0:
+            break
+        tresh = 0.2 * sm / (n * n) if sweep < 4 else 0.0
+        for p in range(n - 1):
+            for q in range(p + 1, n):
+                g = 100.0 * abs(a[p][q])
+                if (sweep > 4 and abs(d[p]) + g == abs(d[p])
+                        and abs(d[q]) + g == abs(d[q])):
+                    a[p][q] = 0.0
+                elif abs(a[p][q]) > tresh:
+                    h = d[q] - d[p]
+                    if abs(h) + g == abs(h):
+                        t = a[p][q] / h
+                    else:
+                        theta = 0.5 * h / a[p][q]
+                        t = 1.0 / (abs(theta) + math.sqrt(1.0 + theta * theta))
+                        if theta < 0.0:
+                            t = -t
+                    c = 1.0 / math.sqrt(1.0 + t * t)
+                    s = t * c
+                    tau = s / (1.0 + c)
+                    h = t * a[p][q]
+                    z[p] = z[p] - h
+                    z[q] = z[q] + h
+                    d[p] = d[p] - h
+                    d[q] = d[q] + h
+                    a[p][q] = 0.0
+                    for j in range(p):
+                        a[j][p], a[j][q] = rotate(a[j][p], a[j][q], s, tau)
+                    for j in range(p + 1, q):
+                        a[p][j], a[j][q] = rotate(a[p][j], a[j][q], s, tau)
+                    for j in range(q + 1, n):
+                        a[p][j], a[q][j] = rotate(a[p][j], a[q][j], s, tau)
+                    for j in range(n):
+                        v[j][p], v[j][q] = rotate(v[j][p], v[j][q], s, tau)
+        for p in range(n):
+            b[p] = b[p] + z[p]
+            d[p] = b[p]
+            z[p] = 0.0
+    else:
+        if any(a[p][q] != 0.0 for p in range(n - 1) for q in range(p + 1, n)):
+            raise RuntimeError(f"the Jacobi method did not converge in "
+                               f"{_JACOBI_MAX_SWEEPS} sweeps")
+    order = sorted(range(n), key=lambda k: (d[k], k))
+    return [d[k] for k in order], [[v[i][k] for k in order] for i in range(n)]
+
+
+def _build_model(exchangeabilities, freqs) -> EigenDecomp:
+    """The eigensystem of a reversible model, from its exchangeabilities r_ij
+    (i < j, in row order) and its frequencies.
+
+    Both steps are shared with the browser, operation for operation, so the
+    two hold the same model words.  The model's distance from its exact
+    eigensystem is bounded by :func:`hifuku.precision.model_transition_error`.
 
     - Ref: tavare1986gtr (GTR rate matrix parameterization).
     - Concept from: torchtree 0faf715, torchtree/evolution/substitution_model/
       abstract.py, SymmetricSubstitutionModel.p_t (eigendecomposition via
       symmetrization).
     """
-    freqs = np.asarray(freqs, dtype=np.float64)
-    sqrt_pi = np.sqrt(freqs)
-    inv_sqrt_pi = 1.0 / sqrt_pi
-
-    S = sqrt_pi[:, None] * Q * inv_sqrt_pi[None, :]
-    S = (S + S.T) * 0.5  # enforce exact symmetry before passing to eigh
-
-    eigvals, U = eigh(S)  # real eigenvalues, orthonormal columns
-
+    pi, sqrt_pi, inv_sqrt_pi, S = _symmetric_matrix(exchangeabilities, freqs)
+    eigvals, U = jacobi_eigh(S)
     return EigenDecomp(
-        n_states=Q.shape[0],
-        freqs=freqs.copy(),
-        sqrt_pi=sqrt_pi,
-        inv_sqrt_pi=inv_sqrt_pi,
-        eigvals=eigvals,
-        U=U,
+        n_states=len(pi),
+        freqs=np.array(pi, dtype=np.float64),
+        sqrt_pi=np.array(sqrt_pi, dtype=np.float64),
+        inv_sqrt_pi=np.array(inv_sqrt_pi, dtype=np.float64),
+        eigvals=np.array(eigvals, dtype=np.float64),
+        U=np.array(U, dtype=np.float64),
+        S=np.array(S, dtype=np.float64),
+        exchangeabilities=np.array(exchangeabilities, dtype=np.float64),
+        given_freqs=np.array(freqs, dtype=np.float64),
     )
 
 
@@ -164,12 +332,9 @@ def jc69() -> EigenDecomp:
     -----
     - Ref: felsenstein1981pruning (JC69 as special case of GTR).
     """
-    freqs = np.full(_N_DNA, 0.25)
-    # Normalised JC69: Q_ii = -1, Q_ij = 1/3 for i ≠ j
-    # Mean rate = -sum_i pi_i Q_ii = -4*(1/4)*(-1) = 1  ✓
-    Q = np.full((_N_DNA, _N_DNA), 1.0 / 3.0)
-    np.fill_diagonal(Q, -1.0)
-    return _build_eigen(Q, freqs)
+    # Equal exchangeabilities and frequencies; normalized, Q_ij = 1/3 and
+    # Q_ii = -1.
+    return _build_model(np.ones(_N_DNA * (_N_DNA - 1) // 2), np.full(_N_DNA, 0.25))
 
 
 def gtr(rates: np.ndarray, freqs: np.ndarray) -> EigenDecomp:
@@ -202,21 +367,11 @@ def gtr(rates: np.ndarray, freqs: np.ndarray) -> EigenDecomp:
     if np.any(freqs <= 0):
         raise ValueError("All stationary frequencies must be positive")
 
-    freqs = freqs / freqs.sum()  # normalize
-
-    Q = np.zeros((_N_DNA, _N_DNA), dtype=np.float64)
-    for i in range(_N_DNA):
-        for j in range(_N_DNA):
-            if i != j:
-                Q[i, j] = rates[_GTR_RATE_IDX[(i, j)]] * freqs[j]
-    np.fill_diagonal(Q, -Q.sum(axis=1))
-
-    # Normalise: mean substitution rate = 1
+    # The rates are in the row order of the upper triangle of the states
+    # A < C < G < T, the order _symmetric_matrix reads.  The mean rate is
+    # normalized to one there.
     # Concept from: torchtree 0faf715, abstract.py, AbstractSubstitutionModel.norm
-    mean_rate = -np.dot(freqs, np.diag(Q))
-    Q /= mean_rate
-
-    return _build_eigen(Q, freqs)
+    return _build_model(rates, freqs)
 
 
 # ---------------------------------------------------------------------------
@@ -231,20 +386,10 @@ _N_AA: int = 20
 
 def _build_aa_model(upper_tri_flat: np.ndarray, freqs: np.ndarray) -> EigenDecomp:
     """Build EigenDecomp from a 190-entry upper-triangle exchangeability array."""
-    n = _N_AA
-    R = np.zeros((n, n), dtype=np.float64)
-    k = 0
-    for i in range(n):
-        for j in range(i + 1, n):
-            R[i, j] = R[j, i] = upper_tri_flat[k]
-            k += 1
-    freqs = np.asarray(freqs, dtype=np.float64)
-    freqs = freqs / freqs.sum()
-    Q = R * freqs[np.newaxis, :]
-    np.fill_diagonal(Q, -Q.sum(axis=1))
-    mean_rate = -np.dot(freqs, np.diag(Q))
-    Q /= mean_rate
-    return _build_eigen(Q, freqs)
+    if len(upper_tri_flat) != _N_AA * (_N_AA - 1) // 2 or len(freqs) != _N_AA:
+        raise ValueError(f"an amino-acid model needs {_N_AA * (_N_AA - 1) // 2} "
+                         f"exchangeabilities and {_N_AA} frequencies")
+    return _build_model(upper_tri_flat, freqs)
 
 
 def _paml_lower_to_upper_flat(flat_lower) -> np.ndarray:

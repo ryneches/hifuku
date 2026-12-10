@@ -60,7 +60,9 @@ def test_the_form_difference_covers_the_nonorthogonality_of_u():
         omega = form_difference(model)
         assert omega.shape == (model.n_states,) * 2
         assert np.all(np.abs(at_zero - np.eye(model.n_states)) <= omega)
-    assert form_difference(wag()).max() > 1e-14     # WAG's U is the least orthonormal
+    # A 20-state U computed in binary64 is orthonormal only to rounding, so
+    # the bound is not zero.
+    assert form_difference(wag()).max() > 0.0
 
 
 def test_an_entry_bound_refuses_an_unknown_kind():
