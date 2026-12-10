@@ -71,15 +71,6 @@ describe("charts", () => {
   });
 });
 
-describe("exported tasks", () => {
-  for (const dataset of ["synthetic_2d", "ncldv_markers"]) {
-    const fw = read(`../../docs/app/data/examples/${dataset}/framework.json`);
-    for (const task of fw.tasks) {
-      test(`${dataset} ${task.gene}: the model words built from the model as given are the export's`, () => {
-        const { exchangeabilities, freqs } = task.inputs.model_params;
-        const model = buildModel(exchangeabilities, freqs, fw.constants.jacobi_max_sweeps);
-        expect(toBase64Words(modelWords(model))).toBe(task.inputs.model);
-      });
-    }
-  }
-});
+// The model words of each exported task are written by the setup the page
+// builds, which web/test/setup.test.js compares with Python's recorded setup,
+// write for write.

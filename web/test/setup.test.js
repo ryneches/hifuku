@@ -1,14 +1,15 @@
-// The page's setup against Python's: from a task's device inputs and
-// its walker count, the page builds the setup that Python recorded for it,
-// operation for operation, and the kernels that Python made, digest for
-// digest.  What Python made is the fixture setup.json, which web_export.py
-// writes beside the export.
+// The page's setup against Python's: from a task's parsed data and its
+// walker count, the page computes the device inputs and builds the setup
+// that Python recorded for it, operation for operation, and the kernels that
+// Python made, digest for digest.  What Python made is the fixture
+// setup.json, which web_export.py writes beside the export.
 import { describe, expect, test } from "vitest";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { buildSetup, chooseWalkers, fittedParams, kernelSource, variationBudget }
   from "../../docs/app/gpu/setup.js";
-import { fromBase64Words, toBase64Words } from "../../docs/app/numeric.js";
+import { completeTask } from "../../docs/app/inputs.js";
+import { toBase64Words } from "../../docs/app/numeric.js";
 
 /** @param {string} p */
 const read = (p) => JSON.parse(readFileSync(new URL(p, import.meta.url), "utf8"));
@@ -59,17 +60,17 @@ describe("a setup that cannot be built as asked is refused", () => {
   });
 
   test("start states that are not a whole number of trees", () => {
-    const t = task();
-    t.inputs.start_state = toBase64Words(new Uint32Array(4 * t.inputs.sizes.n_nodes + 1));
+    const t = completeTask(fw, task());
+    t.inputs.start_state = new Uint32Array(4 * t.inputs.sizes.n_nodes + 1);
     expect(() => buildSetup(fw, t, { M: 64, limits })).toThrow(/whole number of states/);
   });
 
   test("more start trees than walkers go through the walkers in groups", () => {
-    const t = task();
-    const one = fromBase64Words(t.inputs.start_state);
+    const t = completeTask(fw, task());
+    const one = t.inputs.start_state;
     const three = new Uint32Array(3 * one.length);
     for (let i = 0; i < 3; i++) three.set(one, i * one.length);
-    t.inputs.start_state = toBase64Words(three);
+    t.inputs.start_state = three;
     const built = buildSetup(fw, t, { M: 2, limits });
     expect(built.nSeeds).toBe(3);
     // Each group writes the walkers' states and runs the stages; the last

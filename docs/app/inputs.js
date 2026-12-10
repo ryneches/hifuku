@@ -8,6 +8,7 @@
 // wgsl.placement._tables.  None of them uses an approximated Math function.
 
 import { pack } from "./packing.js";
+import { buildModel, modelWords } from "./model.js";
 
 const M64 = (1n << 64n) - 1n;
 
@@ -296,4 +297,38 @@ export function placementData(walkTree, anchors, taxa) {
     arrays.push([`keys${k}`, keys], [`lengths${k}`, lengths], [`leaves${k}`, leaves]);
   });
   return pack(arrays).words;
+}
+
+/**
+ * The task with its device inputs computed from its parsed data: the sizes,
+ * the peel inputs, the placement tables, the model words and the start
+ * states, each as words, and the niche grid.  The export gives a task's
+ * parsed data (web_export.parsed_task) and the framework's taxa and anchor
+ * trees; this makes what DeviceBackend.prepare and WgslWalk make from them.
+ * A task already completed is returned as it is.
+ * @param {any} framework  framework.json
+ * @param {any} task  a task of framework.json
+ */
+export function completeTask(framework, task) {
+  if (task.completed) return task;
+  const parsed = task.parsed;
+  const requested = task.inputs.requested;
+  const trees = parsed.start_trees.map(treeOf);
+  const walkTree = relabelTo(trees[0], trees[0].names.slice(0, trees[0].nLeaves));
+  const { exchangeabilities, freqs } = task.inputs.model_params;
+  const model = buildModel(exchangeabilities, freqs, framework.constants.jacobi_max_sweeps);
+  const anchors = framework.chart.anchors.map((/** @type {string} */ a) => treeOf(framework.anchor_trees[a]));
+  const leaves = walkTree.names.slice(0, walkTree.nLeaves);
+  const inputs = {
+    ...task.inputs,
+    sizes: { n_leaves: walkTree.nLeaves, n_nodes: walkTree.nNodes,
+             n_patterns: parsed.alignment.n_patterns, n_states: model.nStates,
+             K: requested.walk_steps },
+    peel_inputs: peelInputs(leaves, parsed.alignment, model.freqs),
+    place_data: placementData(walkTree, anchors, framework.taxa),
+    model: modelWords(model),
+    start_state: startState(trees),
+  };
+  return { ...task, inputs, grid: deviceGrid(requested.cell, requested.origin, parsed.extent),
+           completed: true };
 }

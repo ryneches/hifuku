@@ -415,6 +415,7 @@ def prepare_task(run, task, variant) -> tuple:
                    "walker_bytes": [int(b) for b in
                                     _walker_bytes(ctx, requested.walk_steps).values()]},
         "seed": placed,
+        "parsed": parsed_task(ctx, params, backend._extent(ctx, params.origin)),
     }
     return record, roles, handle, backend
 
@@ -424,12 +425,18 @@ def prepare_task(run, task, variant) -> tuple:
 #: the export leaves them out.
 _SIZED = ("M", "params", "per_checkpoint", "n_checkpoints")
 _SIZED_POOL = ("capacity", "n_cand", "cand", "pool")
+#: The device inputs the page computes from a task's parsed data
+#: (docs/app/inputs.js, completeTask), and so the export leaves out.
+_COMPUTED_INPUTS = ("sizes", "peel_inputs", "place_data", "model", "start_state")
 
 
 def _unsized(record: dict) -> dict:
-    """``record`` without the fields that follow its walker count."""
-    out = {k: v for k, v in record.items() if k not in _SIZED}
+    """``record`` as the export holds it: without the fields that follow its
+    walker count, and without the device inputs and the grid, which the page
+    computes from the parsed data."""
+    out = {k: v for k, v in record.items() if k not in _SIZED and k != "grid"}
     out["pool"] = {k: v for k, v in record["pool"].items() if k not in _SIZED_POOL}
+    out["inputs"] = {k: v for k, v in record["inputs"].items() if k not in _COMPUTED_INPUTS}
     return out
 
 
@@ -519,6 +526,9 @@ def export_dataset(dataset: str, out: Path) -> dict:
                                for p in (tri.P1, tri.P2, tri.P3)],
                   "genes": chart_genes},
         "anchors": {a: framework.alignment(a).nj_tree.as_newick() for a in chart.anchors},
+        # The anchors as parsed trees, from which the page computes each
+        # task's placement tables.
+        "anchor_trees": {a: tree_record(framework.alignment(a).nj_tree) for a in chart.anchors},
         "constants": {
             "workgroup_size": WGSL_WORKGROUP_SIZE, "runtime_group": WGSL_RUNTIME_GROUP,
             "gain_fixed_bits": GAIN_FIXED_BITS, "n_move_types": N_MOVE_TYPES,

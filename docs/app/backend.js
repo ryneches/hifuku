@@ -5,6 +5,7 @@
 import { Archive } from "./gpu/archive.js";
 import { Resident, replaySetup } from "./gpu/resident.js";
 import { buildSetup, chooseWalkers, sizedTask } from "./gpu/setup.js";
+import { completeTask } from "./inputs.js";
 import { Walk } from "./gpu/walk.js";
 import { maxOf, minOf } from "./numeric.js";
 import { Pcg64 } from "./rng.js";
@@ -98,10 +99,13 @@ export class Backend {
    * @param {import("./gpu/kernels.js").Kernels} kernels
    * @param {{needsRuntime: boolean, runtimeGroup: number}} arithmetic
    * @param {any} framework
-   * @param {any} task
+   * @param {any} exported  a task of framework.json, with its parsed data
    * @param {{M?: number}} [options]
    */
-  static async open(device, kernels, arithmetic, framework, task, { M } = {}) {
+  static async open(device, kernels, arithmetic, framework, exported, { M } = {}) {
+    // The device inputs, computed once from the task's parsed data, for every
+    // setup the loop below tries.
+    const task = completeTask(framework, exported);
     // A buffer larger than either limit cannot be made, as in
     // WgslArchive._check_sizes.
     const limits = { storage: Math.min(device.limits.maxStorageBufferBindingSize,
@@ -115,7 +119,7 @@ export class Backend {
     let capacity;
     for (;;) {
       const built = buildSetup(framework, task, { M: walkers, limits, capacity });
-      const sized = sizedTask(task, built);
+      const sized = sizedTask(built);
       const resident = new Resident(device, kernels.sized(built.layout), sized.gene, arithmetic);
       // WebGPU does not throw when it cannot make a buffer: the buffer is
       // invalid, and the work that uses it is dropped.  The error scopes
