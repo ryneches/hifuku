@@ -124,6 +124,16 @@ KEYS=(
   fortune1996static
   shewchuk1997adaptive
   ogita2005accurate
+  rutishauser1966jacobi
+  demmel1992jacobi
+  #golub2013matrix
+  vanloan1977sensitivity
+  higham2008functions
+  little1961queuing
+  hong2009analytical
+  #lim2022accelerated
+  cantupaz2000efficient
+  williams2009roofline
 )
 
 declare -A DOI=(
@@ -221,6 +231,16 @@ declare -A DOI=(
   [fortune1996static]="10.1145/231731.231735"
   [shewchuk1997adaptive]="10.1007/PL00009321"
   [ogita2005accurate]="10.1137/030601818"
+  [rutishauser1966jacobi]="10.1007/BF02165223"
+  [demmel1992jacobi]="10.1137/0613074"
+  [golub2013matrix]="10.56021/9781421407944"
+  [vanloan1977sensitivity]="10.1137/0714065"
+  [higham2008functions]="10.1137/1.9780898717778"
+  [little1961queuing]="10.1287/opre.9.3.383"
+  [hong2009analytical]="10.1145/1555754.1555775"
+  #[lim2022accelerated]="10.48550/arXiv.2202.01258"
+  [cantupaz2000efficient]="10.1007/978-1-4615-4369-5_9"
+  [williams2009roofline]="10.1145/1498765.1498785"
 )
 
 TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
@@ -428,11 +448,60 @@ cat >> "$OUT" <<'EOF'
   url          = {https://www.w3.org/TR/WGSL/},
   note         = {Version CRD-WGSL-20261128, sections on floating-point evaluation and accuracy of built-in functions}
 }
+
+@misc{ecma2026,
+  title        = {{ECMAScript 2026 Language Specification}},
+  author       = {{Ecma International}},
+  howpublished = {Standard ECMA-262, 17th edition},
+  year         = {2026},
+  url          = {https://262.ecma-international.org/17.0/},
+  note         = {Sections 6.1.6.1 (Number arithmetic in IEEE 754-2019 binary64, round ties to even), 21.3.2.17 (Math.fround) and 21.3.2.33 (Math.sqrt)}
+}
+
+@book{golub2013matrix,
+  author = {Golub, Gene H. and Van Loan, Charles F.},
+  title = {Matrix Computations - 4th Edition},
+  publisher = {Johns Hopkins University Press},
+  year = {2013},
+  doi = {10.1137/1.9781421407944},
+  address = {Philadelphia, PA},
+  edition   = {},
+  URL = {https://epubs.siam.org/doi/abs/10.1137/1.9781421407944},
+  eprint = {https://epubs.siam.org/doi/pdf/10.1137/1.9781421407944}
+}
+
+@phdthesis{volkov2016understanding,
+  author = {Volkov, Vasily},
+  title  = {Understanding Latency Hiding on {GPUs}},
+  school = {University of California, Berkeley},
+  year   = {2016},
+  month  = aug,
+  note   = {Technical Report UCB/EECS-2016-143},
+  url    = {https://www2.eecs.berkeley.edu/Pubs/TechRpts/2016/EECS-2016-143.html}
+}
+
+@article{lim2022accelerated,
+  title={Accelerated quality-diversity through massive parallelism},
+  author={Lim, Bryan and Allard, Maxime and Grillotti, Luca and Cully, Antoine},
+  journal={arXiv preprint arXiv:2202.01258},
+  year={2022}
+}
+
+@phdthesis{cantupaz1999designing,
+  author = {Cant{\'u}-Paz, Erick},
+  title  = {Designing Efficient and Accurate Parallel Genetic Algorithms},
+  school = {University of Illinois at Urbana-Champaign},
+  year   = {1999},
+  month  = jul,
+  note   = {IlliGAL Report No. 99017. Published in revised form as
+            \emph{Efficient and Accurate Parallel Genetic Algorithms},
+            Kluwer, 2001}
+}
 EOF
 
 echo ""
 total=$(grep -c '^@' "$OUT" 2>/dev/null || echo 0)
-echo "Wrote $OUT ($total entries including 1 hand-maintained)."
+echo "Wrote $OUT ($total entries, plus hand-maintained entries)."
 
 if [ "${#FAILED[@]}" -gt 0 ]; then
   echo ""
