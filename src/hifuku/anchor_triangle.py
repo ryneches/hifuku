@@ -593,8 +593,22 @@ def barycentric_from_squared(
     the first anchor at the origin, where that subtraction leaves the position
     unchanged bit for bit and the result equals the device's.
 
+    A squared distance of zero to anchor k means the tree is that anchor
+    under the chart's metric, and its place is vertex k by definition:
+    lambda is the k-th unit vector and z is zero, exactly, without the solve.
+    Every engine applies this rule after the same decision that the distance
+    is zero (the self-distance snap), so all of them place an anchor tree at
+    its vertex.  The solve would place it within rounding of the vertex,
+    which is a corner of the niche grid, on a side that depends on the
+    engine's arithmetic.
+
     Ref: spilker1996gdop.
     """
+    for k, s_sq in enumerate((s1_sq, s2_sq, s3_sq)):
+        if s_sq == 0.0:
+            vertex = np.zeros(3)
+            vertex[k] = 1.0
+            return vertex, 0.0
     A_inv, Mbary_inv, rhs_off, P3 = trilateration_arrays(triangle)
     P1 = triangle.P1
     rhs0 = rhs_off[0] - (s2_sq - s1_sq)

@@ -1,8 +1,12 @@
 """A fixed-seed CUDA survey, pinned so that a change to the host side of the
 CUDA backend cannot change its results without a test failing.
 
-The digests were recorded at commit ca6d9ce, whose CUDA walk scales each
-node's partials by a power of two.  A survey runs two checkpoints, then a resume leg of
+The digests were recorded with the model's eigensystem from the shared
+Jacobi method (substitution.jacobi_eigh), the chart's trilateration
+constants from the closed-form inverse, and an anchor tree placed at its
+vertex.  Each of these changed the device's results in their last bits, or
+an anchor tree's niche, from the digests recorded before them, at commit
+ca6d9ce.  A survey runs two checkpoints, then a resume leg of
 one more checkpoint from its snapshot.  The digest covers the final archive
 (niches, log-likelihoods and residuals as float bits, and each tree's newick),
 the history, the move tally and the QD-score rows of each leg, and the walker
@@ -10,7 +14,7 @@ generator states in each snapshot.
 
 The log-likelihoods and residuals in the digest come from the device, so the
 digests hold for the machine that recorded them: an NVIDIA GB10 with driver
-580.178.04, CUDA 13.0 and numba 0.68.1.  On another device or toolchain the
+580.196.07, CUDA 13.0 and numba 0.68.1.  On another device or toolchain the
 float32 results can differ in the last places, and the digests with them.
 That difference is not a change in the host logic, so record new digests
 there from a commit that is known to be correct.
@@ -33,8 +37,8 @@ pytestmark = pytest.mark.skipif(not _CUDA, reason="needs a CUDA device")
 
 #: The digests of each leg.
 GOLDEN = {
-    "first": "d2c9aa504c145dea935ef7a8029054ab60c57b7c0347414ecf26d2ed51ac0301",
-    "resumed": "9785aec523df8624ae1965f3f5be5e451289cef392f61fc693977095f928de65",
+    "first": "a55aa406d9d79349f5eaf35b841522681e4bcf424cbc16175cb16cb4db6a80c2",
+    "resumed": "36d99c319658e9a0953ca5bdce741c262f7e0a96c8ed764860085a5b2d81d448",
 }
 
 
