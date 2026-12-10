@@ -124,6 +124,11 @@ KEYS=(
   fortune1996static
   shewchuk1997adaptive
   ogita2005accurate
+  rutishauser1966jacobi
+  demmel1992jacobi
+  #golub2013matrix
+  vanloan1977sensitivity
+  higham2008functions
 )
 
 declare -A DOI=(
@@ -221,6 +226,11 @@ declare -A DOI=(
   [fortune1996static]="10.1145/231731.231735"
   [shewchuk1997adaptive]="10.1007/PL00009321"
   [ogita2005accurate]="10.1137/030601818"
+  [rutishauser1966jacobi]="10.1007/BF02165223"
+  [demmel1992jacobi]="10.1137/0613074"
+  [golub2013matrix]="10.56021/9781421407944"
+  [vanloan1977sensitivity]="10.1137/0714065"
+  [higham2008functions]="10.1137/1.9780898717778"
 )
 
 TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
@@ -428,11 +438,32 @@ cat >> "$OUT" <<'EOF'
   url          = {https://www.w3.org/TR/WGSL/},
   note         = {Version CRD-WGSL-20261128, sections on floating-point evaluation and accuracy of built-in functions}
 }
+
+@misc{ecma2026,
+  title        = {{ECMAScript 2026 Language Specification}},
+  author       = {{Ecma International}},
+  howpublished = {Standard ECMA-262, 17th edition},
+  year         = {2026},
+  url          = {https://262.ecma-international.org/17.0/},
+  note         = {Sections 6.1.6.1 (Number arithmetic in IEEE 754-2019 binary64, round ties to even), 21.3.2.17 (Math.fround) and 21.3.2.33 (Math.sqrt)}
+}
+
+@book{doi:10.1137/1.9781421407944,
+  author = {Golub, Gene H. and Van Loan, Charles F.},
+  title = {Matrix Computations - 4th Edition},
+  publisher = {Johns Hopkins University Press},
+  year = {2013},
+  doi = {10.1137/1.9781421407944},
+  address = {Philadelphia, PA},
+  edition   = {},
+  URL = {https://epubs.siam.org/doi/abs/10.1137/1.9781421407944},
+  eprint = {https://epubs.siam.org/doi/pdf/10.1137/1.9781421407944}
+}
 EOF
 
 echo ""
 total=$(grep -c '^@' "$OUT" 2>/dev/null || echo 0)
-echo "Wrote $OUT ($total entries including 1 hand-maintained)."
+echo "Wrote $OUT ($total entries, plus hand-maintained entries)."
 
 if [ "${#FAILED[@]}" -gt 0 ]; then
   echo ""
