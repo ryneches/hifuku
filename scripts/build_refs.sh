@@ -448,7 +448,7 @@ cat >> "$OUT" <<'EOF'
   note         = {Sections 6.1.6.1 (Number arithmetic in IEEE 754-2019 binary64, round ties to even), 21.3.2.17 (Math.fround) and 21.3.2.33 (Math.sqrt)}
 }
 
-@book{doi:10.1137/1.9781421407944,
+@book{golub2013matrix,
   author = {Golub, Gene H. and Van Loan, Charles F.},
   title = {Matrix Computations - 4th Edition},
   publisher = {Johns Hopkins University Press},
