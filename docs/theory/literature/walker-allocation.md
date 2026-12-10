@@ -193,7 +193,12 @@ Lim et al. run MAP-Elites with batch sizes from 256 to 131,072 on one GPU
 at a fixed number of evaluations (§5.2, p. 5). The final QD-score does not
 differ significantly between batch sizes (Wilcoxon rank-sum test with a
 Bonferroni correction, p > 0.05), but larger batches "have a trend to be
-slower in terms of number of evaluations to converge" (p. 5). A larger
+slower in terms of number of evaluations to converge" (p. 5). Their
+"converge" describes the shape of the QD-score curve within a fixed
+evaluation budget. It is not a limit that the curve reaches: a
+quality-diversity search can continue to find new niches without end. What
+transfers to Hifuku is the observation that a larger batch makes the
+QD-score rise more slowly per evaluation. A larger
 batch makes fewer iterations of the archive for the same evaluations, and
 the authors find that the iteration count itself matters little as long as
 the evaluations are the same (pp. 6-7). Throughput in evaluations per
@@ -277,10 +282,14 @@ two thirds busy.
   (`DEVICE_WALKER_MEMORY_SHARE`).
 - **How M changes the answer.** M is the batch size of a MAP-Elites
   generation. Lim et al. find that batch size leaves the final QD-score
-  unchanged but can slow convergence in evaluations. The halting benchmark
-  measures variations to halt, a convergence quantity, so M belongs to the
-  design of that experiment: fixed and stated, or recorded and its effect
-  measured. Cantú-Paz's synchronous master-slave model shows the method
+  unchanged but makes the QD-score rise more slowly per evaluation. The
+  halt is not a convergence condition. The QD-score rule stops a survey
+  when a doubling of effort adds less than a set fraction to its
+  QD-score, which limits the cost of the information a survey gains. The
+  halting benchmark measures the variations a survey makes before it
+  reaches that limit, and how fast the QD-score rises sets that count. M
+  therefore belongs to the design of that experiment: fixed and stated,
+  or recorded and its effect measured. Cantú-Paz's synchronous master-slave model shows the method
   for the cost side, though not its form: the time of one unit of work,
   written as computation plus coordination and minimized over the
   parallelism. His terms do not carry over. The host's work in one pass is
