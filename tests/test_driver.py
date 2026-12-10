@@ -1032,6 +1032,27 @@ def test_an_archive_with_no_elites_leaves_the_qd_rule_undecided():
     assert halts is False and beta is None
 
 
+def test_the_qd_series_gives_the_decision_of_the_row_lists_at_every_checkpoint():
+    """The survey loop decides on arrays it adds one value to per checkpoint.
+    Each decision equals the one made from the row lists, across the arrays'
+    growth and from a resumed series whose history is longer than its rows."""
+    from hifuku.driver import _QDSeries, _qd_decide, _qd_decision, _qd_row
+    rng = np.random.default_rng(7)
+    history = [(100 * k, 0, 0.0, 0.0, 0.0) for k in range(5)]   # rows of a parent without qd
+    rows = [_qd_row(rng.normal(-1000.0, 5.0, 3), [])]
+    history.append((500, 0, 0.0, 0.0, 0.0))
+    series = _QDSeries(history, rows)
+    for k in range(6, 120):
+        history.append((100 * k, 0, 0.0, 0.0, 0.0))
+        rows.append(_qd_row(rng.normal(-1000.0, 5.0, 3 + k // 4), rows))
+        series.append(history[-1][0], rows[-1])
+        want = _qd_decision(history, rows, 0.25)
+        got = _qd_decide(*series.arrays(), 0.25)
+        assert got[0] == want[0] and got[1] == want[1], k
+        np.testing.assert_array_equal(got[2], want[2])
+        np.testing.assert_array_equal(got[3], want[3])
+
+
 def test_the_driver_decision_needs_a_persistent_reading():
     """One low reading at a checkpoint does not halt the rule."""
     from hifuku.driver import _qd_decision
