@@ -194,11 +194,11 @@ at a fixed number of evaluations (§5.2, p. 5). The final QD-score does not
 differ significantly between batch sizes (Wilcoxon rank-sum test with a
 Bonferroni correction, p > 0.05), but larger batches "have a trend to be
 slower in terms of number of evaluations to converge" (p. 5). Their
-"converge" describes the shape of the QD-score curve within a fixed
-evaluation budget. It is not a limit that the curve reaches: a
-quality-diversity search can continue to find new niches without end. What
-transfers to Hifuku is the observation that a larger batch makes the
-QD-score rise more slowly per evaluation. A larger
+archives are small: the QD-RL tasks use 625 to 10,000 cells (Table 2,
+p. 16). The QD-score of such an archive is bounded by its cell count times
+the best objective, and a long run approaches that bound. "The same final
+score" is therefore every batch size reaching one ceiling within the
+budget, and a larger batch only delays the approach. A larger
 batch makes fewer iterations of the archive for the same evaluations, and
 the authors find that the iteration count itself matters little as long as
 the evaluations are the same (pp. 6-7). Throughput in evaluations per
@@ -257,7 +257,7 @@ slots of 32 KB, 183 GiB, against 97 GiB free. At one walker each pass made
 8 variations, the host's work per checkpoint dominated, and the device was
 two thirds busy.
 
-### The three questions, and what each source answers
+### The questions, and what each source answers
 
 - **How many walkers keep the device busy.** Little's law and Volkov's two
   modes give the shape: throughput rises with M while the walk is latency
@@ -282,15 +282,40 @@ two thirds busy.
   (`DEVICE_WALKER_MEMORY_SHARE`).
 - **How M changes the answer.** M is the batch size of a MAP-Elites
   generation. Lim et al. find that batch size leaves the final QD-score
-  unchanged but makes the QD-score rise more slowly per evaluation. The
-  halt is not a convergence condition. The QD-score rule stops a survey
-  when a doubling of effort adds less than a set fraction to its
-  QD-score, which limits the cost of the information a survey gains. The
-  halting benchmark measures the variations a survey makes before it
-  reaches that limit, and how fast the QD-score rises sets that count. M
-  therefore belongs to the design of that experiment: fixed and stated,
-  or recorded and its effect measured. Cantú-Paz's synchronous master-slave model shows the method
-  for the cost side, though not its form: the time of one unit of work,
+  unchanged, in archives small enough to approach their bound, and that
+  a larger batch makes the QD-score rise more slowly per evaluation. A
+  Hifuku survey of a large gene is not in that regime. Its grid holds far
+  more cells than a survey fills, and the halt is not a convergence
+  condition: the QD-score rule stops a survey when a doubling of effort
+  adds less than a set fraction to its QD-score, which limits the cost of
+  the information the survey gains. In the halting surveys the 16-taxon
+  classes came close to saturation, with growth exponents of 0.0 to 0.4
+  over one late doubling, but the 256- and 1024-taxon classes did not,
+  with 0.56 to 1.04. Without a ceiling there is no final score at which
+  the batch sizes agree, and what matters is how M enters the curve.
+  Two forms bound the possibilities
+  (`docs/theory/algebra/lim2022accelerated-soberon1993accumulation-batch-effort-scale.py`).
+  If a batch costs a fixed number of variations, a lag, the variations
+  to halt grow by an amount that becomes small beside their total as tau
+  falls. If a batch divides the effective effort by a factor s(M), as
+  when progress is set by the number of sequential generations, the
+  growth exponent at v is the unbatched one at v/s, so the variations to
+  halt are multiplied by s for every tau. For a curve that does not
+  saturate, the QD-score at a given v then falls short by a constant
+  factor that no budget removes. Hifuku has evidence for the second form:
+  with 4096 device passes sharing one parent snapshot, a walk cannot
+  chain outward from what the batch found, and the niche count fell to
+  0.74 of the host survey's (`_MAX_PASSES_PER_SNAPSHOT`). Under that
+  form the best M is not the throughput plateau but the M that maximizes
+  throughput(M)/s(M), which can lie below the plateau, and the variations
+  to halt depend on M however long the survey runs. M therefore belongs
+  to the design of the halting benchmark: fixed and stated, or recorded
+  and its effect measured.
+- **How the host and the device share the work.** Cantú-Paz's synchronous
+  master-slave model shows the method for the cost side, though not its
+  form. His master-slave algorithm, by construction, explores the search
+  space as the serial algorithm does, whatever the processor count
+  (p. 33); M changes Hifuku's search. The method is the time of one unit of work,
   written as computation plus coordination and minimized over the
   parallelism. His terms do not carry over. The host's work in one pass is
   mostly fixed, with parts in proportion to M (the parent draws and the
@@ -314,6 +339,7 @@ two thirds busy.
 | Williams et al. | pp. 66-69 | The Roofline bound, the ridge point and the ceilings |
 | Lim et al. | 5.2, pp. 5-7 | Batch size against QD-score, evaluations and iterations |
 | Lim et al. | 5.3, pp. 7-8 | Throughput against batch size on two GPUs |
+| Lim et al. | B.2, Table 2, p. 16 | Archive sizes of the QD-RL tasks |
 | Cantú-Paz (1999) | 3.2.1, pp. 38-40 | The time of one generation (3.1) and the optimal processors (3.2) |
 | Cantú-Paz (1999) | 3.2.2, pp. 40-44 | Speedup, efficiency, P_l and the largest speedup (3.3-3.8) |
 | Cantú-Paz (1999) | 3.3, pp. 44-45 | The model against measurement on networked workstations |
