@@ -59,3 +59,115 @@ geneB__m2-s0.h5  geneB  L1-L3 P1 P2 P3
 geneB__m2-s1.h5  geneB  L1-L2 P1 P2 P3
 geneB__m2-s2.h5  geneB  L1-L6 P1 P2 P3
 ```
+
+## Manifest of the NCLDV run
+
+The *Nucleocytoviricota* run was made before the study moved here, into
+`surveys/move-mix/`, which the repository does not hold. Its records are of
+survey schema 15, which this build does not read; it is to be made again.
+The example-data tests check it on a machine that holds it.
+
+A token such as `P1` in a line is the run labeled `<file stem>-P1`.
+
+```manifest-segments surveys/move-mix/explore-20261207T050920Z
+capsid-polinto__m0-s0.h5  capsid-polinto  L1-L24 P1 P2 P3 P4 P5 P6
+capsid-polinto__m0-s1.h5  capsid-polinto  L1-L24 P1 P2 P3 P4 P5 P6
+capsid-polinto__m0-s2.h5  capsid-polinto  L1-L24 P1 P2 P3 P4 P5 P6
+capsid-polinto__m0-s3.h5  capsid-polinto  L1-L13 P1 P2 P3 P4 P5 P6
+capsid-polinto__m0-s4.h5  capsid-polinto  L1-L24 P1 P2 P3 P4 P5 P6
+capsid-polinto__m1-s0.h5  capsid-polinto  L1-L19 P1 P2 P3 P4 P5 P6
+capsid-polinto__m1-s1.h5  capsid-polinto  L1-L24 P1 P2 P3 P4 P5 P6
+capsid-polinto__m1-s2.h5  capsid-polinto  L1-L15 P1 P2 P3 P4 P5 P6
+capsid-polinto__m1-s3.h5  capsid-polinto  L1-L24 P1 P2 P3 P4 P5 P6
+capsid-polinto__m1-s4.h5  capsid-polinto  L1-L24 P1 P2 P3 P4 P5 P6
+capsid-polinto__m2-s0.h5  capsid-polinto  L1-L11 P1 P2 P3 P4 P5 P6
+capsid-polinto__m2-s1.h5  capsid-polinto  L1-L24 P1 P2 P3 P4 P5 P6
+capsid-polinto__m2-s2.h5  capsid-polinto  L1-L21 P1 P2 P3 P4 P5 P6
+capsid-polinto__m2-s3.h5  capsid-polinto  L1-L15 P1 P2 P3 P4 P5 P6
+capsid-polinto__m2-s4.h5  capsid-polinto  L1-L24 P1 P2 P3 P4 P5 P6
+capsid-polinto__m3-s0.h5  capsid-polinto  L1-L24 P1 P2 P3 P4 P5 P6
+capsid-polinto__m3-s1.h5  capsid-polinto  L1-L24 P1 P2 P3 P4 P5 P6
+capsid-polinto__m3-s2.h5  capsid-polinto  L1-L20 P1 P2 P3 P4 P5 P6
+capsid-polinto__m3-s3.h5  capsid-polinto  L1-L24 P1 P2 P3 P4 P5 P6
+capsid-polinto__m3-s4.h5  capsid-polinto  L1-L24 P1 P2 P3 P4 P5 P6
+capsid-polinto__m4-s0.h5  capsid-polinto  L1-L24 P1 P2 P3 P4 P5 P6
+capsid-polinto__m4-s1.h5  capsid-polinto  L1-L24 P1 P2 P3 P4 P5 P6
+capsid-polinto__m4-s2.h5  capsid-polinto  L1-L24 P1 P2 P3 P4 P5 P6
+capsid-polinto__m4-s3.h5  capsid-polinto  L1-L24 P1 P2 P3 P4 P5 P6
+capsid-polinto__m4-s4.h5  capsid-polinto  L1-L24 P1 P2 P3 P4 P5 P6
+primase__m0-s0.h5  primase  L1-L9 P1 P2 P3 P4 P5 P6
+primase__m0-s1.h5  primase  L1-L11 P1 P2 P3 P4 P5 P6
+primase__m0-s2.h5  primase  L1-L24 P1 P2 P3 P4 P5 P6
+primase__m0-s3.h5  primase  L1-L12 P1 P2 P3 P4 P5 P6
+primase__m0-s4.h5  primase  L1-L24 P1 P2 P3 P4 P5 P6
+primase__m1-s0.h5  primase  L1-L17 P1 P2 P3 P4 P5 P6
+primase__m1-s1.h5  primase  L1-L12 P1 P2 P3 P4 P5 P6
+primase__m1-s2.h5  primase  L1-L24 P1 P2 P3 P4 P5 P6
+primase__m1-s3.h5  primase  L1-L11 P1 P2 P3 P4 P5 P6
+primase__m1-s4.h5  primase  L1-L24 P1 P2 P3 P4 P5 P6
+primase__m2-s0.h5  primase  L1-L24 P1 P2 P3 P4 P5 P6
+primase__m2-s1.h5  primase  L1-L18 P1 P2 P3 P4 P5 P6
+primase__m2-s2.h5  primase  L1-L24 P1 P2 P3 P4 P5 P6
+primase__m2-s3.h5  primase  L1-L8 P1 P2 P3 P4 P5 P6
+primase__m2-s4.h5  primase  L1-L24 P1 P2 P3 P4 P5 P6
+primase__m3-s0.h5  primase  L1-L24 P1 P2 P3 P4 P5 P6
+primase__m3-s1.h5  primase  L1-L24 P1 P2 P3 P4 P5 P6
+primase__m3-s2.h5  primase  L1-L24 P1 P2 P3 P4 P5 P6
+primase__m3-s3.h5  primase  L1-L24 P1 P2 P3 P4 P5 P6
+primase__m3-s4.h5  primase  L1-L24 P1 P2 P3 P4 P5 P6
+primase__m4-s0.h5  primase  L1-L24 P1 P2 P3 P4 P5 P6
+primase__m4-s1.h5  primase  L1-L24 P1 P2 P3 P4 P5 P6
+primase__m4-s2.h5  primase  L1-L24 P1 P2 P3 P4 P5 P6
+primase__m4-s3.h5  primase  L1-L24 P1 P2 P3 P4 P5 P6
+primase__m4-s4.h5  primase  L1-L24 P1 P2 P3 P4 P5 P6
+rnapol2__m0-s0.h5  rnapol2  L1-L3 P1 P2 P3 P4 P5 P6
+rnapol2__m0-s1.h5  rnapol2  L1-L5 P1 P2 P3 P4 P5 P6
+rnapol2__m0-s2.h5  rnapol2  L1-L3 P1 P2 P3 P4 P5 P6
+rnapol2__m0-s3.h5  rnapol2  L1-L5 P1 P2 P3 P4 P5 P6
+rnapol2__m0-s4.h5  rnapol2  L1-L4 P1 P2 P3 P4 P5 P6
+rnapol2__m1-s0.h5  rnapol2  L1-L4 P1 P2 P3 P4 P5 P6
+rnapol2__m1-s1.h5  rnapol2  L1-L6 P1 P2 P3 P4 P5 P6
+rnapol2__m1-s2.h5  rnapol2  L1-L5 P1 P2 P3 P4 P5 P6
+rnapol2__m1-s3.h5  rnapol2  L1-L4 P1 P2 P3 P4 P5 P6
+rnapol2__m1-s4.h5  rnapol2  L1-L5 P1 P2 P3 P4 P5 P6
+rnapol2__m2-s0.h5  rnapol2  L1-L7 P1 P2 P3 P4 P5 P6
+rnapol2__m2-s1.h5  rnapol2  L1-L6 P1 P2 P3 P4 P5 P6
+rnapol2__m2-s2.h5  rnapol2  L1-L5 P1 P2 P3 P4 P5 P6
+rnapol2__m2-s3.h5  rnapol2  L1-L9 P1 P2 P3 P4 P5 P6
+rnapol2__m2-s4.h5  rnapol2  L1-L9 P1 P2 P3 P4 P5 P6
+rnapol2__m3-s0.h5  rnapol2  L1-L3 P1 P2 P3 P4 P5 P6
+rnapol2__m3-s1.h5  rnapol2  L1-L5 P1 P2 P3 P4 P5 P6
+rnapol2__m3-s2.h5  rnapol2  L1-L5 P1 P2 P3 P4 P5 P6
+rnapol2__m3-s3.h5  rnapol2  L1-L5 P1 P2 P3 P4 P5 P6
+rnapol2__m3-s4.h5  rnapol2  L1-L5 P1 P2 P3 P4 P5 P6
+rnapol2__m4-s0.h5  rnapol2  L1-L18 P1 P2 P3 P4 P5 P6
+rnapol2__m4-s1.h5  rnapol2  L1-L24 P1 P2 P3 P4 P5 P6
+rnapol2__m4-s2.h5  rnapol2  L1-L24 P1 P2 P3 P4 P5 P6
+rnapol2__m4-s3.h5  rnapol2  L1-L11 P1 P2 P3 P4 P5 P6
+rnapol2__m4-s4.h5  rnapol2  L1-L24 P1 P2 P3 P4 P5 P6
+vltf3__m0-s0.h5  vltf3  L1-L24 P1 P2 P3 P4 P5 P6
+vltf3__m0-s1.h5  vltf3  L1-L24 P1 P2 P3 P4 P5 P6
+vltf3__m0-s2.h5  vltf3  L1-L24 P1 P2 P3 P4 P5 P6
+vltf3__m0-s3.h5  vltf3  L1-L24 P1 P2 P3 P4 P5 P6
+vltf3__m0-s4.h5  vltf3  L1-L24 P1 P2 P3 P4 P5 P6
+vltf3__m1-s0.h5  vltf3  L1-L24 P1 P2 P3 P4 P5 P6
+vltf3__m1-s1.h5  vltf3  L1-L24 P1 P2 P3 P4 P5 P6
+vltf3__m1-s2.h5  vltf3  L1-L24 P1 P2 P3 P4 P5 P6
+vltf3__m1-s3.h5  vltf3  L1-L24 P1 P2 P3 P4 P5 P6
+vltf3__m1-s4.h5  vltf3  L1-L24 P1 P2 P3 P4 P5 P6
+vltf3__m2-s0.h5  vltf3  L1-L24 P1 P2 P3 P4 P5 P6
+vltf3__m2-s1.h5  vltf3  L1-L24 P1 P2 P3 P4 P5 P6
+vltf3__m2-s2.h5  vltf3  L1-L24 P1 P2 P3 P4 P5 P6
+vltf3__m2-s3.h5  vltf3  L1-L24 P1 P2 P3 P4 P5 P6
+vltf3__m2-s4.h5  vltf3  L1-L24 P1 P2 P3 P4 P5 P6
+vltf3__m3-s0.h5  vltf3  L1-L24 P1 P2 P3 P4 P5 P6
+vltf3__m3-s1.h5  vltf3  L1-L24 P1 P2 P3 P4 P5 P6
+vltf3__m3-s2.h5  vltf3  L1-L24 P1 P2 P3 P4 P5 P6
+vltf3__m3-s3.h5  vltf3  L1-L24 P1 P2 P3 P4 P5 P6
+vltf3__m3-s4.h5  vltf3  L1-L24 P1 P2 P3 P4 P5 P6
+vltf3__m4-s0.h5  vltf3  L1-L24 P1 P2 P3 P4 P5 P6
+vltf3__m4-s1.h5  vltf3  L1-L24 P1 P2 P3 P4 P5 P6
+vltf3__m4-s2.h5  vltf3  L1-L24 P1 P2 P3 P4 P5 P6
+vltf3__m4-s3.h5  vltf3  L1-L24 P1 P2 P3 P4 P5 P6
+vltf3__m4-s4.h5  vltf3  L1-L24 P1 P2 P3 P4 P5 P6
+```

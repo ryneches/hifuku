@@ -67,6 +67,7 @@ taxa all ten share. [README](ncldv-markers/README.md).
 ```inventory ncldv-markers
 build.py                             shipped
 results_alignments/20260807T095843Z  shipped
+results_core/20261211T084338Z        shipped
 ```
 
 ### `move-mix`
@@ -79,6 +80,16 @@ build.sh                             shipped
 resume.py                            shipped
 results_survey/20261211T065635Z      shipped
 results_survey/<time>                generated: DATASET=ncldv SEEDS="0 1 2 3 4" QD_TAU=0.1 studies/move-mix/build.sh
+```
+
+### `ncldv-ordination`
+
+The ten *Nucleocytoviricota* marker genes surveyed for the ordination map.
+[README](ncldv-ordination/README.md).
+
+```inventory ncldv-ordination
+build.py                             shipped
+results_survey/<time>-<variant>      generated: python studies/ncldv-ordination/build.py --variant all-anchors
 ```
 
 ### `benchmark-classes`

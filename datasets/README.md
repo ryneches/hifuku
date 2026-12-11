@@ -57,14 +57,7 @@ alignments and the taxonomy.
   `rnapol.toml` and the batch `rnapol-batch.toml`. The surveys in
   `surveys/gtdb-rnapol/` record these paths.
 
-## `ncldv_markers/`
-
-The ten *Nucleocytoviricota* marker alignments of Guglielmini et al. (2019).
-The notebook `chart-selection.py` restricts them to the taxa that all ten
-share and writes the result to `ncldv_markers/core/`, which git ignores. The
-surveys in `surveys/move-mix/` and `surveys/ncldv-ordination/` read the
-alignments in `core/`, and `studies/move-mix/build.sh`,
-`scripts/survey_ncldv_ordination.py` and four tests read them too.
+The *Nucleocytoviricota* marker alignments are now the study `ncldv-markers`.
 
 ## `survey_v019/`
 
@@ -79,5 +72,5 @@ runs surveys wrote a new folder in it, named by the UTC time of the run; the
 move-mix study now writes into its own folder, `studies/move-mix/`:
 
 - `surveys/move-mix/` from the move-mix study's driver, before it moved;
-- `surveys/ncldv-ordination/` from `scripts/survey_ncldv_ordination.py`;
+- `surveys/ncldv-ordination/` from the ncldv-ordination study's driver, before it moved;
 - `surveys/gtdb-rnapol/` from `scripts/survey_gtdb_rnapol.sh`.

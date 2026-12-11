@@ -75,10 +75,10 @@ def _(mo):
 
     The ten marker alignments cover overlapping but unequal sets of taxa.  A chart
     places trees by the distances between them, and a distance needs a common leaf
-    set, so the first step restricts every alignment to the taxa all ten share and
-    writes the result to `datasets/ncldv_markers/core`.  The other two
-    notebooks read that directory, so this cell is the step that makes them
-    comparable.
+    set, so every alignment is restricted to the taxa all ten share.  The study
+    `ncldv-markers` makes that restriction (its `core` step), and this cell reads
+    a named run of it, as the surveys do, so the charts chosen here describe the
+    alignments they survey.
 
     Each restricted alignment then gets a neighbor-joining tree.  Those ten trees
     are the pool: every candidate chart is three of them.
@@ -88,30 +88,15 @@ def _(mo):
 
 @app.cell
 def prepare_pool(BranchScoreMetric, TaxonTable, load_alignment, mo, nj_tree):
-    # Restrict every alignment to the taxa all of them share, so the pool lives on
-    # one leaf set and its pairwise distances are defined.
-    # Relative to this notebook, so the cell reads the same files whatever the
-    # working directory of the kernel.
-    nc_dir = mo.notebook_dir().parent / "datasets" / "ncldv_markers"
-    nc_markers = sorted(p.stem for p in nc_dir.glob("*.faa"))
-
-    def _read_faa(path):
-        seqs, name = {}, None
-        for line in open(path):
-            line = line.rstrip("\n")
-            if line.startswith(">"):
-                name = line[1:].strip(); seqs[name] = []
-            elif name:
-                seqs[name].append(line)
-        return {k: "".join(v) for k, v in seqs.items()}
-
-    nc_fa = {m: _read_faa(nc_dir / f"{m}.faa") for m in nc_markers}
-    nc_common = sorted(set.intersection(*(set(s) for s in nc_fa.values())))
-
-    nc_core = nc_dir / "core"; nc_core.mkdir(exist_ok=True)
-    for _m in nc_markers:
-        (nc_core / f"{_m}.faa").write_text(
-            "".join(f">{_t}\n{nc_fa[_m][_t]}\n" for _t in nc_common))
+    # The alignments restricted to the taxa all of them share, so the pool lives
+    # on one leaf set and its pairwise distances are defined: a named run of the
+    # core step of the study ncldv-markers.  Relative to this notebook, so the
+    # cell reads the same files whatever the working directory of the kernel.
+    nc_core = (mo.notebook_dir().parent / "studies" / "ncldv-markers"
+               / "results_core" / "20261211T084338Z")
+    nc_markers = sorted(p.stem for p in nc_core.glob("*.faa"))
+    nc_common = [_line[1:].strip() for _line in open(nc_core / f"{nc_markers[0]}.faa")
+                 if _line.startswith(">")]
 
     nc_tt = TaxonTable()
     nc_alns = {m: load_alignment(str(nc_core / f"{m}.faa"), nc_tt) for m in nc_markers}
@@ -345,7 +330,7 @@ def _(mo):
     each chart to a batch file; `hifuku survey` then surveys the batch.
 
     ```
-    hifuku charts datasets/ncldv_markers/core/*.faa \
+    hifuku charts studies/ncldv-markers/results_core/20261211T084338Z/*.faa \
         --model lg --w 0.5 --q-min 0.5 --out plan.toml
     ```
 
@@ -396,7 +381,7 @@ def cli_equivalent(Path, mo, nc_charts, nc_core, nc_markers, nc_sel):
            + "```" + chr(10) + "notebook: %r" % (_here,) + chr(10)
            + "cli:      %r" % (_cli,) + chr(10) + "```" + chr(10) + chr(10))
         + "`illumination.py` surveys one hand-picked chart to show what a chart "
-        "does to the genes on it.  `scripts/survey_ncldv_ordination.py` surveys the "
+        "does to the genes on it.  The study `ncldv-ordination` surveys the "
         "assignment above, and `ordination.py` reads its surveys to draw the ten "
         "genes on one map."
     )

@@ -122,8 +122,11 @@ export PYTHONPATH="$ROOT/src${PYTHONPATH:+:$PYTHONPATH}"
 # one by its digest.  A resumed launch may name paths the inputs have left, so
 # the studies of this repository are searched too.
 export HIFUKU_DATA="$ROOT/studies${HIFUKU_DATA:+:$HIFUKU_DATA}"
-# The synthetic genes: a named run of the synthetic-2d study.
+# The inputs: named runs of other studies.  The synthetic genes of
+# synthetic-2d, and the marker alignments of ncldv-markers restricted to the
+# taxa all ten share.
 SYNTHETIC_RUN="$ROOT/studies/synthetic-2d/results_alignments/20261211T083210Z"
+NCLDV_RUN="$ROOT/studies/ncldv-markers/results_core/20261211T084338Z"
 DATASET="${DATASET:-synthetic}"
 WALKERS="${WALKERS:-384}"
 WALK_STEPS="${WALK_STEPS:-1}"
@@ -179,7 +182,7 @@ label = \"synthetic\""
     # The chart anchored by capsid-polinto, tf2s and vltf3.  capsid-polinto
     # and vltf3 are surveyed as anchor genes, primase and rnapol2 as genes
     # that anchor no side of the chart.
-    DATA="$ROOT/datasets/ncldv_markers/core"
+    DATA="$NCLDV_RUN"
     GENES="${GENES:-capsid-polinto vltf3 primase rnapol2}"
     # The NCLDV surveys halted at about 1.4 to 5.7 million variations under
     # the rate rule.

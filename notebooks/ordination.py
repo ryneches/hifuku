@@ -295,7 +295,8 @@ def _(mo):
 
 @app.cell
 def load_marker_cloud(Survey, mo):
-    # The survey this notebook maps, from scripts/survey_ncldv_ordination.py.  Two
+    # The survey this notebook maps, from the study ncldv-ordination, made before
+    # that study wrote into studies/ncldv-ordination/results_survey/.  Two
     # variants hold all 49 taxa and give comparable maps: "no-primase-anchor", read
     # here, and "all-anchors", in which primase anchors a chart.  The file is only
     # read; nothing here saves the survey.

@@ -275,7 +275,8 @@ def synthetic_limits(
 
 @app.cell(hide_code=True)
 def ncldv_data(alignment_width, mo, ncldv_curves, pl):
-    _core = mo.notebook_dir().parent / "datasets/ncldv_markers/core"
+    _core = (mo.notebook_dir().parent
+             / "studies/ncldv-markers/results_core/20261211T084338Z")
     _genes = [
         ("capsid-polinto", "major capsid protein, from the alignment built with the Polinton outgroup", "anchor"),
         ("vltf3", "VLTF3-like late transcription factor", "anchor"),

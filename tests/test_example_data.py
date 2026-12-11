@@ -88,7 +88,7 @@ ROOT = Path(__file__).parents[1]
 
 #: The READMEs that hold the manifests of the example surveys.
 MANIFEST_READMES = (ROOT / "studies" / "move-mix" / "README.md",
-                    ROOT / "datasets" / "ncldv_markers" / "README.md")
+                    ROOT / "studies" / "ncldv-ordination" / "README.md")
 
 
 def _segments(stem: str, tokens) -> list:
