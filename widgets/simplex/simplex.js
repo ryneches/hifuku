@@ -50,6 +50,32 @@ function maxOf(values) {
 }
 
 /**
+ * The triangle turned about its centroid so that its longest side is
+ * horizontal and the third vertex is above it.  A rotation moves every
+ * point of the plane with the vertices, so each cell keeps its barycentric
+ * coordinates and its place in the triangle; only the drawing turns.
+ * @param {number[][]} vertices  P1, P2, P3 in the plane
+ * @returns {number[][]}
+ */
+export function onLongestSide(vertices) {
+  const sides = [[0, 1, 2], [1, 2, 0], [2, 0, 1]];
+  const length = (/** @type {number[]} */ s) =>
+    Math.hypot(vertices[s[1]][0] - vertices[s[0]][0], vertices[s[1]][1] - vertices[s[0]][1]);
+  const [p, q, r] = sides.reduce((a, b) => (length(b) > length(a) ? b : a));
+  const cx = (vertices[0][0] + vertices[1][0] + vertices[2][0]) / 3;
+  const cy = (vertices[0][1] + vertices[1][1] + vertices[2][1]) / 3;
+  const angle = Math.atan2(vertices[q][1] - vertices[p][1], vertices[q][0] - vertices[p][0]);
+  /** @param {number} theta */
+  const turn = (theta) => vertices.map(([x, y]) => {
+    const dx = x - cx, dy = y - cy;
+    return [cx + dx * Math.cos(theta) - dy * Math.sin(theta), cy + dx * Math.sin(theta) + dy * Math.cos(theta)];
+  });
+  const level = turn(-angle);
+  // The third vertex below the base: a half turn puts it above.
+  return level[r][1] >= level[p][1] ? level : turn(Math.PI - angle);
+}
+
+/**
  * The geometry of a triangle and its cell grid.
  * @param {number[][]} vertices  P1, P2, P3 in the plane
  * @param {number} origin
@@ -172,7 +198,7 @@ class View {
     const ok = Array.isArray(g?.vertices) && g.vertices.length === 3;
     // A geometry with no cell side (null) is a triangle with no grid yet.
     this.cell = g?.cell === null || g?.cell === undefined ? NaN : Number(g.cell);
-    this.geometry = ok ? simplexGeometry(/** @type {number[][]} */ (g?.vertices),
+    this.geometry = ok ? simplexGeometry(onLongestSide(/** @type {number[][]} */ (g?.vertices)),
       Number(g?.origin ?? 0), this.cell) : null;
     this.labels = ok ? g?.labels ?? [] : [];
     this.bounds = null;

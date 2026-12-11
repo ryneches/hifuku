@@ -46,6 +46,11 @@ The canvas fits the width of its host, up to its drawing size of 720 by
 The canvas draws in CSS pixels on a buffer of `devicePixelRatio` device
 pixels for each, so the chart is sharp on a screen of high density.
 
+The triangle is drawn with its longest side as a horizontal base and the
+third vertex above it, whatever the orientation of the vertices given. The
+drawing turns the plane about the triangle's centroid, so each cell keeps
+its place in the triangle (`onLongestSide`).
+
 The vertex labels are outside the triangle. When the triangle has a
 horizontal base, the labels of its two ends are centered below them and the
 apex label is above it; otherwise each label is out from the triangle's
@@ -70,7 +75,8 @@ const model = createModel({
 await mount(simplex, document.getElementById("chart"), model);
 ```
 
-The module also exports `simplexGeometry(vertices, origin, cell)`, and
+The module also exports `simplexGeometry(vertices, origin, cell)`,
+`onLongestSide(vertices)`, and
 `viewOf(canvas)`, which gives the drawing state of a canvas that the
 module rendered: its geometry, its values by key, and its mapping from
 pixels to cells (`cellAt`, `toCss`).

@@ -131,6 +131,8 @@ async function main() {
   const treeBox = el("div", { class: "tree-panel" });
   const labelsBox = /** @type {HTMLInputElement} */ (el("input", { type: "checkbox" }));
   const labelsToggle = el("label", { class: "toggle" }, [labelsBox, " Labels"]);
+  /** The gene on the chart, beside the chart card's heading, as the niche beside the others. */
+  const genePin = el("span", { class: "pin" });
   const diagnostics = createDiagnostics();
   diagnostics.setDevice(opened.adapterInfo, arithmetic.name, opened.limits);
   root.append(
@@ -140,7 +142,7 @@ async function main() {
     diagnostics.element,
     spoken,
     el("div", { class: "panels" }, [
-      card("Chart", el("div", {}, [progress, chartBox])),
+      card("Chart", el("div", {}, [progress, chartBox]), [genePin]),
       el("div", { class: "side" }, [card("Trace", traceBox), card("Tree", treeBox, [labelsToggle])]),
     ]));
   helpNote(help);
@@ -360,6 +362,7 @@ async function main() {
 
   function selectGene() {
     const task = framework.tasks.find((/** @type {any} */ t) => t.gene === gene.value);
+    genePin.textContent = task.gene;
     // A new gene or example starts a new run: nothing of the last run's
     // traces, trees or survey may be shown or saved as this one's.
     generation += 1;

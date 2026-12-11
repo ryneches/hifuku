@@ -3,7 +3,7 @@ import { expect, test } from "vitest";
 import { readFileSync } from "node:fs";
 import { createModel, mount } from "../host.js";
 import { channel } from "../link.js";
-import simplex, { simplexGeometry, viewOf as viewOfCanvas } from "./simplex.js";
+import simplex, { onLongestSide, simplexGeometry, viewOf as viewOfCanvas } from "./simplex.js";
 
 const geometry = { vertices: [[0, 0], [1, 0], [0.5, 0.8]], origin: 0, cell: 0.25, labels: ["A", "B", "C"] };
 
@@ -12,6 +12,39 @@ test("a cell maps to the plane and back", () => {
   for (const [i, j] of [[0, 0], [3, 2], [-1, 4], [5, -2]]) {
     const [x, y] = g.center(i, j);
     expect(g.cellOfPoint(x, y)).toEqual([i, j]);
+  }
+});
+
+test("the triangle is drawn on its longest side, with the third vertex above it", () => {
+  // A tall triangle: the side from P1 to P2 is the shortest, and P3 is far
+  // up; the longest side is P1 to P3.
+  const tall = [[0, 0], [0.3, 0], [0.4, 1]];
+  const turned = onLongestSide(tall);
+  const side = (/** @type {number[][]} */ v, /** @type {number} */ a, /** @type {number} */ b) =>
+    Math.hypot(v[b][0] - v[a][0], v[b][1] - v[a][1]);
+  expect(side(tall, 0, 2)).toBeGreaterThan(Math.max(side(tall, 0, 1), side(tall, 1, 2)));
+  // The sides keep their lengths.
+  for (const [a, b] of [[0, 1], [1, 2], [2, 0]]) expect(side(turned, a, b)).toBeCloseTo(side(tall, a, b), 12);
+  // The longest side, P1 to P3, is level, and P2 is above it.
+  expect(turned[2][1]).toBeCloseTo(turned[0][1], 12);
+  expect(turned[1][1]).toBeGreaterThan(turned[0][1]);
+  // A triangle already on its longest side is unchanged; one upside down is turned over.
+  const flat = [[0, 0], [1, 0], [0.5, 0.8]];
+  onLongestSide(flat).forEach((p, k) => p.forEach((x, n) => expect(x).toBeCloseTo(flat[k][n], 12)));
+  const under = onLongestSide([[0, 0], [1, 0], [0.5, -0.8]]);
+  expect(under[2][1]).toBeGreaterThan(under[0][1]);
+});
+
+test("turning the triangle keeps each cell in its place in the triangle", () => {
+  const tall = [[0, 0], [0.3, 0], [0.1, 1]];
+  const before = simplexGeometry(tall, 0, 0.1), after = simplexGeometry(onLongestSide(tall), 0, 0.1);
+  for (const [i, j] of [[0, 0], [3, 2], [5, 1]]) {
+    const [x, y] = after.center(i, j);
+    expect(after.cellOfPoint(x, y)).toEqual([i, j]);
+    // The center's distances to the vertices are the same before and after.
+    const d = (/** @type {number[]} */ p, /** @type {number[][]} */ v) => v.map((q) => Math.hypot(p[0] - q[0], p[1] - q[1]));
+    d(after.center(i, j), onLongestSide(tall)).forEach((x2, k) =>
+      expect(x2).toBeCloseTo(d(before.center(i, j), tall)[k], 12));
   }
 });
 
