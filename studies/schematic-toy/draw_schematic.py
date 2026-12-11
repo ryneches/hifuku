@@ -831,6 +831,10 @@ def _reach(arch):
 #: grid covers the triangle and only the sides where niches lie outside it.
 REACH = np.maximum(_reach(loop), _reach(archive)) + 0.02
 
+#: How far each grid line runs past the region the graticule covers, as a
+#: fraction of a cell.
+GRID_OVERHANG = 0.2
+
 #: The corners of the region the graticule covers, where every lambda_k is at
 #: least -REACH[k]: the extent that panels (b) to (f) must show.
 GRID_EXTENT = np.column_stack(to_xy(
@@ -846,16 +850,19 @@ def graticule(ax, arch=loop):
     a pattern behind it.
     """
     m1, m2, m3 = REACH
+    # Each line runs GRID_OVERHANG of a cell past the region at both ends, so
+    # that the short lines near the corners read as lines of the grid.
+    over = GRID_OVERHANG * arch.cell
     for i in np.arange(-60, 61):
         lam = arch.origin + i * arch.cell
         # lambda_1 = lam, with lambda_2 >= -m2 and lambda_3 >= -m3.
         if -m1 <= lam <= 1.0 + m2 + m3:
             x, y = to_xy(np.array([lam, lam]),
-                         np.array([-m2, 1.0 + m3 - lam]))
+                         np.array([-m2 - over, 1.0 + m3 - lam + over]))
             ax.plot(x, y, color=GRID, lw=0.5, zorder=1)
         # lambda_2 = lam, with lambda_1 >= -m1 and lambda_3 >= -m3.
         if -m2 <= lam <= 1.0 + m1 + m3:
-            x, y = to_xy(np.array([-m1, 1.0 + m3 - lam]),
+            x, y = to_xy(np.array([-m1 - over, 1.0 + m3 - lam + over]),
                          np.array([lam, lam]))
             ax.plot(x, y, color=GRID, lw=0.5, zorder=1)
 
@@ -929,18 +936,19 @@ pmarks, cmarks = parent_and_candidate(FILLS)
 ax = loop_panel(1, "(b) Elite selection and permutation")
 ax.add_patch(Polygon(cell_polygon(parent), closed=True, fc=RAMP[3], ec=INK_2,
                      lw=0.8, zorder=3))
-# The parent's bubble points sideways at its niche, from the right, so that the
-# grid, which the reader meets in this panel, stays in view.  The thought rises
-# straight up from the bubble, and the menu sits to the left of the trail.
-fixed, pc, t = bubble(ax, center(parent), (1.0, 0.0),
+# The parent's bubble points sideways at its niche, from the left, where the
+# grid is narrow, so that most of the grid, which the reader meets in this
+# panel, stays in view.  The thought rises straight up from the bubble, and
+# the menu sits to the right of the trail.
+fixed, pc, t = bubble(ax, center(parent), (-1.0, 0.0),
                       nwk(loop.tree_at(parent)), "parent", marks=pmarks)
 cloud = pc + np.array([0.0, 2.0 * BUBBLE_R + 34.0])
 fixed += thought_bubble(ax, t, cloud, nwk(cand), "candidate", marks=cmarks)
 trail, middle = thought_trail(ax, t, pc + np.array([0.0, BUBBLE_R + 2.0]),
                               cloud - np.array([0.0, 1.09 * BUBBLE_R + 2.0]))
 fixed += trail
-fixed += move_menu(ax, t, middle - np.array([48.0, 0.0]),
-                   middle - np.array([6.0, 0.0]))
+fixed += move_menu(ax, t, middle + np.array([48.0, 0.0]),
+                   middle + np.array([6.0, 0.0]))
 panels.append(dict(ax=ax, notes=[], obstacles=[], fixed=fixed,
                    points=np.vstack([corners, GRID_EXTENT])))
 
@@ -954,20 +962,20 @@ panels.append(dict(ax=ax, notes=[], obstacles=[], fixed=fixed,
 #: radius of its circle in points, and the direction on the page it loops out
 #: to.
 LOOKS = {
-    "kept": {"candidate": (155.0, 120.0, 100.0, None),
-             "other": (25.0, 60.0, 100.0, 60.0),
+    "kept": {"candidate": (145.0, 110.0, 100.0, None),
+             "other": (35.0, 70.0, 100.0, 70.0),
              "arrow": (9.0, (0.0, -1.0))},
-    "discarded": {"candidate": (155.0, 120.0, 100.0, None),
-                  "other": (25.0, 60.0, 90.0, None),
+    "discarded": {"candidate": (145.0, 110.0, 100.0, None),
+                  "other": (35.0, 70.0, 90.0, None),
                   "arrow": (8.5, (0.0, -1.0))},
-    "replaces": {"candidate": (155.0, 120.0, 100.0, None),
-                 "other": (25.0, 60.0, 90.0, None),
+    "replaces": {"candidate": (145.0, 110.0, 100.0, None),
+                 "other": (35.0, 70.0, 90.0, None),
                  "arrow": (7.7, (0.0, -1.0))},
 }
 #: How far short of the niche center the tails of the outcome panels stop, in
 #: points: far enough that the tails cross the niche's border without reaching
 #: in to the move arrow.
-OUTCOME_TIP_GAP = 9.0
+OUTCOME_TIP_GAP = 13.0
 
 
 def outcome_panel(position, title, move, verdict):
@@ -1039,19 +1047,19 @@ for key, p in zip(archive.elites, final_cells):
                          fc=cmap_a(norm(archive.elites[key].logL)),
                          ec=SURFACE, lw=0.6, zorder=3))
 best = max(archive.elites, key=lambda k: archive.elites[k].logL)
-# The best tree: a ring on its niche, and a label in the upper right of the
-# grid, joined by a gentle arc that reads across the grid lines.
+# The best tree: a ring on its niche, and a label in the upper left of the
+# grid, joined by a gentle arc that crosses as little of the grid as it can.
 ax.plot(*center(best, archive), "o", mfc="none", mec=INK, mew=1.4, ms=8,
         zorder=4)
 corner_points = np.vstack(final_cells)
-label_at = (corner_points[:, 0].max(),
+label_at = (corner_points[:, 0].min(),
             corner_points[:, 1].max() + 0.04 * np.ptp(corners[:, 1]))
 best_label = ax.annotate(
     "best tree", center(best, archive), xytext=label_at, textcoords="data",
     ha="center", va="bottom", fontsize=8, color=INK, zorder=7,
     bbox=dict(boxstyle="square,pad=0.15", fc=SURFACE, ec="none"),
     arrowprops=dict(arrowstyle="-", color=INK, lw=1.0, shrinkA=2.0,
-                    shrinkB=5.0, connectionstyle="arc3,rad=-0.25"))
+                    shrinkB=5.0, connectionstyle="arc3,rad=0.25"))
 panels.append(dict(ax=ax, notes=[], obstacles=[], fixed=[best_label],
                    points=np.vstack([corners, GRID_EXTENT] + final_cells)))
 
