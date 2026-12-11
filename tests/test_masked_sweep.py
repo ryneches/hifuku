@@ -23,7 +23,6 @@ Ref: robinson1981rf (topological distance).
 from __future__ import annotations
 
 import itertools
-from pathlib import Path
 
 import numpy as np
 import pytest
@@ -44,7 +43,7 @@ from hifuku.metric.splits import build_split_ref
 from hifuku.nj import nj_tree
 from hifuku.taxa import TaxonTable
 
-_MARKERS = Path(__file__).resolve().parents[1] / "datasets" / "fixtures" / "ncldv_markers"
+from tests.fixture_inputs import NCLDV_MARKERS as _MARKERS  # noqa: E402
 NAMES = ("pATPase-polinto", "rnapol1", "tf2s", "capsid", "dnapol")
 
 pytestmark = pytest.mark.skipif(

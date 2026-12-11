@@ -49,7 +49,7 @@ test("the survey JSON gives the shape of the move tally", () => {
   // A task sized to a walker count, as a backend holds it.
   const task = sizedTask(buildSetup(fw, fw.tasks[0], { M: 64, limits: fw.constants.export_limits }));
   const out = /** @type {any} */ (surveyJson(fw, task, /** @type {any} */ ({ history: [], landscape: [],
-    qd: [], moves: [], checkpointSeconds: [], converged: false, haltIter: -1, stopReason: "stopped",
+    qd: [], moves: [], checkpointSeconds: [], halted: false, haltIter: -1, stopReason: "stopped",
     wallSeconds: 0, hostRng: {}, elites: [], dropped: 0, capacity: 0 }), { engine: "e", adapter: "a", arithmetic: "x" }));
   expect(out.moves_shape).toEqual([fw.constants.n_move_types, fw.constants.move_counters.length]);
 });

@@ -21,7 +21,6 @@ CUDA required; skipped otherwise.
 """
 from __future__ import annotations
 
-from pathlib import Path
 
 import numpy as np
 import pytest
@@ -43,7 +42,7 @@ from hifuku.params import ArchiveParams
 from hifuku.substitution import jc69
 from hifuku.taxa import TaxonTable
 
-_SYNTH = Path(__file__).resolve().parents[1] / "datasets" / "fixtures" / "synthetic_2d"
+from tests.fixture_inputs import SYNTHETIC_2D as _SYNTH  # noqa: E402
 
 pytestmark = cuda_required
 
@@ -439,8 +438,8 @@ def test_rate_window_changes_the_gpu_halt():
     # A longer window needs more quiet checkpoints in a row, so it halts later
     # or does not reach saturation inside the budget at all.  Either outcome
     # shows that the parameter reaches the halt.
-    assert short.converged, "the short window must saturate inside the budget"
-    assert not long.converged or long.halt_iter > short.halt_iter
+    assert short.halted, "the short window must saturate inside the budget"
+    assert not long.halted or long.halt_iter > short.halt_iter
 
 
 def test_the_gpu_history_holds_windowed_rates():
@@ -491,7 +490,7 @@ def test_run_archive_gpu_still_returns_an_archive_result():
     tri = AnchorTriangle.from_anchors(r1, r2, r3)
     res = run_archive_gpu(r1, r2, r3, alns["A"], jc69(), [r1], tri, tt,
                           cell=0.125, seed=0, n_iters=20_000, logl_margin=15.0,
-                          converge=False)
+                          halt=False)
     assert isinstance(res, ArchiveResult)
     assert res.archive.n_filled > 0
     assert res.history.shape[1] == 5
@@ -512,7 +511,7 @@ def test_a_full_archive_warns_and_still_finalizes(ctx, monkeypatch):
     params = backend.fit(ctx, ArchiveParams.resolve(
         backend.caps.defaults,
         {"cell": 0.02, "n_iters": 4096, "logl_margin": 40.0,
-         "converge": False}))
+         "halt": False}))
     handle = backend.prepare(ctx, params)
     # Leave room for a couple of niches and no more.
     handle.archive_dev["capacity"] = 2
@@ -713,7 +712,7 @@ def _qd_rows_and_elites_read(backend, ctx, monkeypatch):
         return ij, logl
 
     monkeypatch.setattr(backend, "read_elites", spy)
-    result = run_survey(backend, ctx, _params(n_iters=4096, converge=False),
+    result = run_survey(backend, ctx, _params(n_iters=4096, halt=False),
                         monitor=False)
     assert result.qd.shape == (len(result.landscape), 3)
     return result.qd, seen

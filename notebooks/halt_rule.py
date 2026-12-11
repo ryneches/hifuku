@@ -261,7 +261,7 @@ def halt_data(
             "growth_rate": _h[:, 3], "refinement_rate": _h[:, 4],
             "past_stop": _v > _stop_v}))
         _stops.append({"gene": _stop.gene, "topological": _share,
-                       "seed": _stop.seed, "stop": _stop_v, "halted": bool(_stop.converged),
+                       "seed": _stop.seed, "stop": _stop_v, "halted": bool(_stop.halted),
                        "segments": len(_segments), "post_stop_segments": len(_past),
                        "end": int(_last.snapshot.variations)})
     ncldv_checkpoints = pl.concat(_tables)
@@ -725,7 +725,7 @@ def post_stop_hypsometry(
         _surveys[(_stop.gene, _share, _stop.seed)] = {
             "doubling": [(_v[_k], _curve(_runs[_k].surveys[0])) for _k in _picked],
             "stop": _curve(_stop), "final": _curve(_runs[-1].surveys[0]),
-            "halted": bool(_stop.converged)}
+            "halted": bool(_stop.halted)}
     _genes = sorted({_g for _g, _s, _seed in _surveys},
                     key=lambda _g: (_g not in _anchors, _g))
     _shares = sorted({_s for _g, _s, _seed in _surveys})
@@ -817,7 +817,7 @@ def rate_rule(
     # Where the rate rule would have halted the same surveys.  Every checkpoint
     # records the two trailing-window rates whatever rule the survey ran under, and
     # the rate rule halts at the first checkpoint where both are at or below their
-    # thresholds (hifuku.driver.survey_converged), with no guard.  The thresholds
+    # thresholds (hifuku.driver.survey_halted), with no guard.  The thresholds
     # are the ones these surveys carry in their parameters.
     _p = halt_params(ncldv_projects)
     _eps_c, _eps_p = float(_p.rate_coverage_eps), float(_p.rate_precision_eps)

@@ -522,7 +522,7 @@ def run_archive(
     implementation.
 
     The survey runs ``batch`` variations between two checkpoints, up to
-    ``n_iters``.  When ``converge`` is set, it halts by ``halt_rule``.  The
+    ``n_iters``.  When ``halt`` is set, it halts by ``halt_rule``.  The
     QD-score rule, the default, halts when a doubling of effort multiplies
     the QD-score of the archive by ``2**qd_tau`` or less.  The rate rule halts
     when the trailing-window coverage rate and precision rate both fall to or

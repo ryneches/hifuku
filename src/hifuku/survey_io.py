@@ -42,19 +42,25 @@ from hifuku.framework import (
 #: The version :meth:`Survey.save` writes and the only version
 #: :meth:`Survey.load` reads.  Each record also states its own version,
 #: because appending a run stamps the file and leaves the records it already
-#: held as they were.  A file stamped 15 can therefore hold an earlier record,
+#: held as they were.  A file stamped 16 can therefore hold an earlier record,
 #: and that record is refused as well.
 #:
-#: A record of version 15 holds its landscape, its move tally, the seconds of
+#: A record of version 16 holds its landscape, its move tally, the seconds of
 #: each checkpoint, its QD-score rows, its parameters, its digests and its
 #: seal.  Its device niches bin against the origin, and under the QD-score
 #: rule it halts only when the growth exponent is at or below ``qd_tau`` at a
-#: checkpoint and at its half checkpoint.
-_SCHEMA_VERSION = 15
+#: checkpoint and at its half checkpoint.  It states whether the survey halted
+#: as ``halted`` and asks for a halt with the parameter ``halt``.  Version 15
+#: named these ``converged`` and ``converge``.
+_SCHEMA_VERSION = 16
 
-#: The last commit of hifuku that reads a file or a record of a version before
-#: 15.  A refusal names it, so an earlier file stays readable by a checkout.
-_LAST_COMMIT_FOR_EARLIER_VERSIONS = "08b855182747c2f49ebfedcafec2506851bdf78f"
+#: The last commit of hifuku that reads each earlier version, as
+#: ``(first version, last version, commit)``.  A refusal names the commit, so
+#: an earlier file stays readable by a checkout.
+_LAST_COMMIT_FOR_EARLIER_VERSIONS = (
+    (6, 14, "08b855182747c2f49ebfedcafec2506851bdf78f"),
+    (15, 15, "f2eb532eb71952eacd560d54f12e13d30a4497e5"),
+)
 _FIELD_TYPE = "survey"
 _STR_DTYPE = h5py.string_dtype(encoding="utf-8")
 
@@ -79,7 +85,7 @@ _INDEX_SCHEMA = {
     "parent": pl.Utf8,
     "n_filled": pl.Int64,
     "best_logL": pl.Float64,
-    "converged": pl.Boolean,
+    "halted": pl.Boolean,
     "halt_iter": pl.Int64,
     "n_iters": pl.Int64,
     "seed": pl.Int64,
@@ -390,7 +396,7 @@ class SurveyRecord:
     #: sealed fact and not part of the state, so a replay does not compare it.
     #: A stored record holds them.
     checkpoint_seconds: tuple = None
-    converged: bool = False
+    halted: bool = False
     halt_iter: int = -1
     model: str = ""
     n_iters: int = 0
@@ -1275,7 +1281,7 @@ class Survey:
 
         Columns: ``run``, ``label``, ``chart``, ``chart_label``, ``gene``, both
         digests, ``seal``, ``parent``, ``n_filled``, ``best_logL``,
-        ``converged``, ``halt_iter``,
+        ``halted``, ``halt_iter``,
         ``n_iters``, ``seed``, ``n_walkers``, ``checkpoint_every``,
         ``capacity``, ``n_dropped``, ``cell``, ``origin``, ``device`` and
         ``wall_seconds``.
@@ -1533,7 +1539,7 @@ class SurveyRun:
             task_digest=task.digest, history=result.history,
             landscape=result.landscape, moves=result.moves, qd=result.qd,
             checkpoint_seconds=tuple(result.checkpoint_seconds),
-            converged=result.converged, halt_iter=result.halt_iter,
+            halted=result.halted, halt_iter=result.halt_iter,
             model=self.framework.model, n_iters=int(shape.n_iters),
             seed=int(shape.seed), n_walkers=int(shape.n_walkers),
             checkpoint_every=int(shape.checkpoint_every), device=self.device,
@@ -1652,11 +1658,15 @@ def _missing_problems(rec) -> list:
 def _refuse_version(version: int, where: str) -> None:
     """Raise ``ValueError`` for a file or record of an earlier version."""
     if version != _SCHEMA_VERSION:
-        raise ValueError(
-            f"{where} is of schema version {version}, and this build reads "
-            f"version {_SCHEMA_VERSION} only.  Commit "
-            f"{_LAST_COMMIT_FOR_EARLIER_VERSIONS[:12]} of hifuku is the last "
-            f"that reads versions 6 to 14.  Check it out to read this file.")
+        message = (f"{where} is of schema version {version}, and this build "
+                   f"reads version {_SCHEMA_VERSION} only.")
+        for first, last, commit in _LAST_COMMIT_FOR_EARLIER_VERSIONS:
+            if first <= version <= last:
+                span = (f"version {first}" if first == last
+                        else f"versions {first} to {last}")
+                message += (f"  Commit {commit[:12]} of hifuku is the last that "
+                            f"reads {span}.  Check it out to read this file.")
+        raise ValueError(message)
 
 
 def _refuse_unverified(runs, framework, *, where="") -> None:
@@ -1698,7 +1708,7 @@ def _write_run(runs, run) -> None:
         s.attrs["origin"] = rec.origin
         s.attrs["n_filled"] = arch.n_filled
         s.attrs["best_logL"] = arch.best_logL()
-        s.attrs["converged"] = int(rec.converged)
+        s.attrs["halted"] = int(rec.halted)
         s.attrs["halt_iter"] = int(rec.halt_iter)
         s.attrs["device"] = rec.device
         s.attrs["model"] = rec.model
@@ -1919,7 +1929,7 @@ def _read_run(g, framework) -> Run:
             history=s["history"][:],
             landscape=landscape, moves=moves, qd=qd,
             checkpoint_seconds=seconds,
-            converged=bool(s.attrs["converged"]),
+            halted=bool(s.attrs["halted"]),
             halt_iter=int(s.attrs["halt_iter"]),
             model=_s(s.attrs["model"]),
             n_iters=int(s.attrs["n_iters"]),
@@ -1970,7 +1980,7 @@ def _index_of(runs, framework) -> pl.DataFrame:
             rows.append((run.run_id, run.label, rec.chart,
                          labels[rec.chart], rec.gene,
                          rec.task_digest, rec.result_digest,
-                         rec.seal, rec.parent, arch.n_filled, arch.best_logL(), rec.converged,
+                         rec.seal, rec.parent, arch.n_filled, arch.best_logL(), rec.halted,
                          rec.halt_iter, rec.n_iters, rec.seed,
                          rec.n_walkers, rec.checkpoint_every,
                          rec.capacity, rec.n_dropped, rec.cell,

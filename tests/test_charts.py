@@ -11,7 +11,6 @@ Ref: deleeuw2009smacof for the weighted re-embedding, verified in
 from __future__ import annotations
 
 import itertools
-from pathlib import Path
 
 import numpy as np
 import pytest
@@ -25,7 +24,7 @@ from hifuku.ordination import mds
 from hifuku.params import ArchiveParams
 from hifuku.taxa import TaxonTable
 
-_SYNTH = Path(__file__).resolve().parents[1] / "datasets" / "fixtures" / "synthetic_2d"
+from tests.fixture_inputs import SYNTHETIC_2D as _SYNTH  # noqa: E402
 
 pytestmark = pytest.mark.skipif(not (_SYNTH / "geneA.fasta").exists(),
                                 reason="synthetic dataset absent")

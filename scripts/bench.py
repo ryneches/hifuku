@@ -5,7 +5,7 @@ present on the machine, and writes one JSON object per measurement.  Runs
 from many machines concatenate into one table, with ``load``, for plotting
 and analysis.
 
-A plain ``run`` surveys the problem classes of ``datasets/benchmark/`` (the
+A plain ``run`` surveys the problem classes of the study benchmark-classes (the
 ``classes`` workload): for each class and engine, how long a survey takes to
 make a given number of variations, up to a horizon or a time cap.  The other
 workloads (calibration, kernels, engine calls and whole surveys) serve the
@@ -32,7 +32,7 @@ Usage
     python scripts/bench.py profile                   # the WebGPU device's profile
     python scripts/bench.py pack run.jsonl            # one JSON document, to share
     python scripts/bench.py import 123                # the run in GitHub issue 123
-    python scripts/bench.py halting --classes dna     # surveys to the halt, once
+    python studies/halting/build.py survey            # surveys to the halt, once
 
 Files
 -----
@@ -1307,7 +1307,8 @@ def _synthetic_context():
     from hifuku.nj import nj_tree
     from hifuku.substitution import jc69
     from hifuku.taxa import TaxonTable
-    folder = pathlib.Path(__file__).resolve().parents[1] / "datasets" / "synthetic_2d"
+    folder = (pathlib.Path(__file__).resolve().parents[1] / "studies" / "synthetic-2d"
+              / "results_alignments" / "20261211T083210Z")
     table = TaxonTable()
     alns = {g: load_alignment(str(folder / f"gene{g}.fasta"), table) for g in "ABC"}
     anchors = tuple(nj_tree(alns[g], table) for g in "ABC")
@@ -1391,8 +1392,10 @@ def _web_export():
 @workload("survey", "app_survey", ("wgsl",))
 def _app_survey(engine, size, repeats):
     """The survey that the browser page runs, at the device's own limits, as
-    the page runs it: gene B of the synthetic example, seed 0, with as many
-    walkers as the device holds, at most 512.  The browser benchmark times the
+    the page runs it: gene B of the synthetic example, seed 0, with the walker
+    count that the walker probe chooses for the device, at most 512.  The
+    probe runs in the warm-up, and its result is cached.  The browser benchmark
+    times the
     same survey, so a browser's run and a native run of one device compare,
     and so do phones and computers of the same walker count, which is
     recorded.  The survey is the same at every size; the first is the
@@ -1432,9 +1435,10 @@ def _app_survey(engine, size, repeats):
 
 # -- the problem classes -------------------------------------------------------
 
-#: The simulated problem classes, one folder each
-#: (scripts/generate_benchmark_classes.py).
-CLASSES = _CHECKOUT / "datasets" / "benchmark"
+#: The simulated problem classes, one folder each: a named run of the study
+#: benchmark-classes.
+CLASSES = (_CHECKOUT / "studies" / "benchmark-classes" / "results_classes"
+           / "20261209T064731Z")
 _CLASS_NAME = re.compile(r"^(dna|protein)-(\d+)taxa-(\d+)sites$")
 
 
@@ -1638,7 +1642,7 @@ def warm_engine(engine: str, classes: list) -> None:
 @workload("survey", "classes", ("wgsl", "cuda", "cpu"), default=True)
 def _classes(engine, size, repeats):
     """The time-to-variations curve of every problem class in
-    ``datasets/benchmark/``, smallest first, within the caps of
+    :data:`CLASSES`, smallest first, within the caps of
     :data:`CLASS_SETTINGS`.
 
     Each class yields one record: ``values`` are the times (s, from the start
@@ -1714,23 +1718,20 @@ def _classes(engine, size, repeats):
 
 # -- halting surveys ------------------------------------------------------------
 
-#: Where a halting survey keeps its state between segments: under surveys/,
-#: which git ignores.  A survey's finished result goes beside its class.
-HALTING_WORK = _CHECKOUT / "surveys" / "benchmark-halting"
-
-
 def halting_name(tau: float, seed: int) -> str:
     return f"tau{tau:g}-seed{seed}"
 
 
-def halting_result_path(name: str, tau: float, seed: int, folder=CLASSES) -> pathlib.Path:
-    """The finished result of a halting survey of class ``name``."""
-    return pathlib.Path(folder) / name / "halting" / f"{halting_name(tau, seed)}.json"
+def halting_result_path(name: str, tau: float, seed: int, out) -> pathlib.Path:
+    """The finished result of a halting survey of class ``name``, in the
+    folder ``out`` of a halting run."""
+    return pathlib.Path(out) / name / f"{halting_name(tau, seed)}.json"
 
 
-def halting_work_path(name: str, tau: float, seed: int, work=None) -> pathlib.Path:
-    """The state of an unfinished halting survey of class ``name``."""
-    return pathlib.Path(work or HALTING_WORK) / name / f"{halting_name(tau, seed)}.pkl"
+def halting_work_path(name: str, tau: float, seed: int, work) -> pathlib.Path:
+    """The state of an unfinished halting survey of class ``name``, in the
+    folder ``work``."""
+    return pathlib.Path(work) / name / f"{halting_name(tau, seed)}.pkl"
 
 
 def _write_atomically(path: pathlib.Path, data: bytes) -> None:
@@ -1755,7 +1756,7 @@ def _device_name(engine: str) -> str | None:
 
 
 def halting_survey(name: str, engine: str, seed: int, tau: float, max_variations: int,
-                   max_hours: float, segment_minutes: float, folder=CLASSES, work=None,
+                   max_hours: float, segment_minutes: float, folder, work,
                    say=print) -> dict:
     """Run, or carry on, the halting survey of one class and seed, and return
     its result once it has halted or reached a cap.
@@ -1765,12 +1766,11 @@ def halting_survey(name: str, engine: str, seed: int, tau: float, max_variations
     is one call of ``run_survey`` resuming the last.  After each segment the
     survey's state (its snapshot and what has been measured) is written,
     atomically, to its work file, so a kill loses at most the segment in
-    progress, and the next call carries on from the last segment.  The walker
-    count and the checkpoint interval are fitted once, against the whole
-    budget ``max_variations``, and kept for every segment: left to the engine,
-    a halting survey's interval follows each call's budget.  A survey that
-    has not halted by ``max_variations`` or ``max_hours`` of survey time is
-    done, as not halted.
+    progress, and the next call carries on from the last segment.  The driver
+    fits the walker count and the checkpoint interval once, against the whole
+    budget ``max_variations`` (:func:`hifuku.driver.fit_survey`), and every
+    segment keeps them.  A survey that has not halted by ``max_variations``
+    or ``max_hours`` of survey time is done, as not halted.
 
     Raises
     ------
@@ -1780,17 +1780,14 @@ def halting_survey(name: str, engine: str, seed: int, tau: float, max_variations
     import pickle
     import warnings
 
-    from hifuku.driver import _resolve_cell, run_survey
+    from hifuku.driver import fit_survey, run_survey
     from hifuku.params import ArchiveParams
     ctx = class_context(name, folder)
     backend = _device_backend(engine)
     asked = ArchiveParams.resolve(backend.caps.defaults, {
         "n_iters": max_variations, "seed": seed, "qd_tau": tau,
-        "halt_rule": "qd_score", "converge": True, "force_full_run": False})
-    # The cell first, from the data, as run_survey settles it: the CUDA
-    # engine's fit reads it to size the grid.
-    asked = _resolve_cell(ctx, asked)
-    fitted = backend.fit(ctx, asked) if asked.needs_fitting else asked
+        "halt_rule": "qd_score", "halt": True, "force_full_run": False})
+    fitted = fit_survey(backend, ctx, asked)
     settings = {"class": name, "engine": engine, "seed": seed, "tau": tau,
                 "max_variations": max_variations, "walkers": int(fitted.n_walkers),
                 "checkpoint_every": int(fitted.checkpoint_every)}
@@ -1827,12 +1824,12 @@ def halting_survey(name: str, engine: str, seed: int, tau: float, max_variations
         state["variations"] = int(result.snapshot.variations)
         state["seconds"] += seconds
         state["segments"].append({"variations": state["variations"], "seconds": seconds})
-        state["converged"] = bool(result.converged)
+        state["halted"] = bool(result.halted)
         state["halt_iter"] = int(result.halt_iter)
         _write_atomically(path, pickle.dumps(state))
         say(f"segment {len(state['segments'])}: {state['variations']} variations, "
-            f"{state['seconds']:.0f} s" + (", halted" if result.converged else ""))
-        if (result.converged or state["variations"] >= max_variations
+            f"{state['seconds']:.0f} s" + (", halted" if result.halted else ""))
+        if (result.halted or state["variations"] >= max_variations
                 or state["seconds"] >= max_hours * 3600):
             break
     history = np.asarray(result.history, dtype=np.float64)
@@ -1841,15 +1838,15 @@ def halting_survey(name: str, engine: str, seed: int, tau: float, max_variations
     alignment = ctx.alignment
     m = _CLASS_NAME.match(name)
     return {
-        "schema": 1, "class": name, "data": m[1], "taxa": int(m[2]), "sites": int(m[3]),
+        "schema": 2, "class": name, "data": m[1], "taxa": int(m[2]), "sites": int(m[3]),
         "patterns": int(alignment.patterns.shape[1]), "seed": seed, "tau": tau,
         "engine": engine, "device": _device_name(engine), "commit": _git_commit(),
         "time": datetime.datetime.now(datetime.timezone.utc).isoformat(),
         "walkers": settings["walkers"], "checkpoint_every": every,
-        "halted": state["converged"],
-        "variations_to_halt": state["halt_iter"] if state["converged"] else None,
+        "halted": state["halted"],
+        "variations_to_halt": state["halt_iter"] if state["halted"] else None,
         "variations": state["variations"], "survey_seconds": state["seconds"],
-        "stopped_by": ("halt" if state["converged"] else "max_variations"
+        "stopped_by": ("halt" if state["halted"] else "max_variations"
                        if state["variations"] >= max_variations else "max_hours"),
         "max_variations": max_variations, "max_hours": max_hours,
         "segments": state["segments"], "niches": int(archive.n_filled),
@@ -1857,24 +1854,32 @@ def halting_survey(name: str, engine: str, seed: int, tau: float, max_variations
         # Each checkpoint: variations, niches filled, best log-likelihood,
         # and the rows the rate rule reads.
         "history": [[float(x) for x in row] for row in history],
+        # The QD-score rows (S, N, m) of hifuku.halt, which match the last
+        # rows of the history.  The growth exponent at every checkpoint, and
+        # so the halt at any tau, can be read from them afterwards.
+        "qd": [[float(x) for x in row] for row in np.asarray(result.qd, np.float64)],
     }
 
 
 def halting(classes, seeds, engine: str, tau: float, max_variations: int, max_hours: float,
-            segment_minutes: float, dry_run: bool = False, folder=CLASSES, work=None) -> int:
+            segment_minutes: float, dry_run: bool = False, folder=CLASSES, *,
+            out, work=None) -> int:
     """Run every halting survey that has no result yet, smallest class first,
     each seed of every class before the next seed.  Returns the number of
     surveys finished in this call.
 
-    A survey with a result is skipped; one with a work file carries on from
-    it.  So the command can be stopped at any time and run again, with the
-    same or other classes and seeds, to fill out the data.
+    Each result goes to ``out/<class>/``, and each unfinished survey keeps its
+    state in ``work`` (``out/work`` by default).  A survey with a result is
+    skipped; one with a work file carries on from it.  So the command can be
+    stopped at any time and run again, with the same or other classes and
+    seeds, to fill out the data.
     """
     import pickle
+    work = work or pathlib.Path(out) / "work"
     finished = 0
     for seed in seeds:
         for name, *_ in problem_classes(folder, classes):
-            result_path = halting_result_path(name, tau, seed, folder)
+            result_path = halting_result_path(name, tau, seed, out)
             work_path = halting_work_path(name, tau, seed, work)
             label = f"{name} seed {seed}"
             if result_path.exists():
@@ -2168,6 +2173,7 @@ def import_issue(number: int, repository: str = REPOSITORY, folder=RUNS,
 
 
 def main(argv=None):
+    from hifuku.constants import HALT_QD_TAU
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = parser.add_subparsers(dest="command", required=True)
     pr = sub.add_parser("run", help="run workloads and write their records")
@@ -2212,7 +2218,9 @@ def main(argv=None):
     ph.add_argument("--seeds", nargs="+", type=int, default=[0, 1, 2])
     ph.add_argument("--engine", choices=ENGINES,
                     help="default: the first present of cuda, wgsl and cpu")
-    ph.add_argument("--tau", type=float, default=0.1, help="the QD-score halt's tau")
+    ph.add_argument("--tau", type=float, default=HALT_QD_TAU,
+                    help="the QD-score halt's tau (default %(default)s, the survey "
+                         "default)")
     ph.add_argument("--max-variations", type=int, default=24_000_000,
                     help="a survey that has not halted by then stops (default %(default)s)")
     ph.add_argument("--max-hours", type=float, default=4.0,
@@ -2221,8 +2229,12 @@ def main(argv=None):
     ph.add_argument("--segment-minutes", type=float, default=5.0,
                     help="minutes between the saves of a survey's state (default "
                          "%(default)s)")
-    ph.add_argument("--work", type=pathlib.Path, default=HALTING_WORK,
-                    help="where unfinished surveys keep their state")
+    ph.add_argument("--out", type=pathlib.Path, required=True,
+                    help="the folder for the results, one folder per class "
+                         "(the halting study's run folder)")
+    ph.add_argument("--work", type=pathlib.Path,
+                    help="where unfinished surveys keep their state (default: "
+                         "work/ in the --out folder)")
     ph.add_argument("--dry-run", action="store_true",
                     help="say what each survey would do, and run nothing")
     pp = sub.add_parser("profile", help="print the WebGPU device's profile")
@@ -2242,7 +2254,8 @@ def main(argv=None):
               file=sys.stderr)
         try:
             n = halting(args.classes, args.seeds, engine, args.tau, args.max_variations,
-                        args.max_hours, args.segment_minutes, args.dry_run, work=args.work)
+                        args.max_hours, args.segment_minutes, args.dry_run,
+                        out=args.out, work=args.work)
         except KeyboardInterrupt:
             parser.exit(130, "\nstopped; run the same command again to carry on\n")
         print(f"finished {n} surveys", file=sys.stderr)

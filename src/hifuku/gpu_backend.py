@@ -27,11 +27,9 @@ from numba import cuda
 
 from hifuku.backend import Capabilities, RunContext
 from hifuku.chain_tree import (
-    archive_slot_bytes,
     fit_archive_capacity,
     fit_walker_count,
     init_chain_trees_2d,
-    pool_reserve_slots,
     require_supported_leaf_count,
     walker_wave,
 )
@@ -84,6 +82,16 @@ def _unified_memory() -> bool:
         return bool(cuda.get_current_device().INTEGRATED)
     except Exception:
         return False
+
+
+def _device_identity() -> str:
+    """The device, for the walker probe's cache: its name, compute
+    capability and multiprocessor count, and the driver version."""
+    dev = cuda.get_current_device()
+    name = dev.name.decode() if isinstance(dev.name, bytes) else str(dev.name)
+    driver = ".".join(map(str, cuda.cudadrv.driver.driver.get_version()))
+    return (f"{name} / sm {dev.compute_capability[0]}.{dev.compute_capability[1]} / "
+            f"{dev.MULTIPROCESSOR_COUNT} multiprocessors / driver {driver}")
 
 
 @dataclass(kw_only=True)
@@ -175,12 +183,22 @@ class CudaBackend(DeviceBackend):
         the device to several times it.  A batch therefore cannot state one
         count that suits every gene in it, and this measures each one instead.
 
+        Memory, the waves and ``ARCHIVE_WALK_M`` give a bound
+        (:func:`fit_walker_count`).  The walker probe
+        (:mod:`hifuku.walker_probe`) then times passes at counts up to the
+        bound, and the fit keeps the smallest count near the best throughput.
+        Throughput can fall below the bound: on an NVIDIA GB10 it fell to a
+        third once the walkers' partials passed about 20 GiB.
+
         A count that a layer stated is not measured.  It goes to ``prepare``,
         which refuses it if the device cannot hold it, so a caller who named a
         shape is told rather than quietly given another.
         """
         if not params.needs_fitting:
             return params
+        if params.n_walkers != AUTO:
+            # Only the cadence is left to settle, from the stated count.
+            return params.fitted(params.n_walkers)
         if not ctx.start_trees:
             raise ValueError("a survey needs at least one start tree to seed")
 
@@ -190,35 +208,35 @@ class CudaBackend(DeviceBackend):
         _n_off, n_side, _grid_lo, _sink = device_grid(
             params.cell, params.origin, self._extent(ctx, params.origin))
         n_niche = n_side * n_side + 1
-        n_leaves = ctx.start_trees[0].n_leaves
 
-        # Room for the elites comes out of the budget before the walkers do.
-        # Both come from one pool of memory, and a gene whose walkers are
-        # expensive will otherwise take all of it and leave the survey nowhere to
-        # put what it finds: the widest archaeal RNA polymerase marker, 1958 taxa
-        # at 867 patterns, gave its walkers 93 of 94 GiB and had room for 2787
-        # elites, having found 3352 by 24576 variations of a 500000 budget.
-        #
-        # The reserve is taken from the budget the caller asked for rather than
-        # from the count the run will make, which is that budget rounded to whole
-        # passes and so depends on the walker count this call is about to settle.
-        # The two differ only for a budget shorter than one checkpoint, and this
-        # is a floor rather than a bound, so the difference costs nothing.
-        reserve = pool_reserve_slots(
-            params.n_iters + len(ctx.start_trees), n_niche)
-
+        # The walkers take at most DEVICE_WALKER_MEMORY_SHARE of the memory
+        # left after the fixed costs, and the elite pool is fitted to the rest.
         walkers = fit_walker_count(
             free_bytes,
-            n_leaves,
+            ctx.start_trees[0].n_leaves,
             int(ctx.alignment.patterns.shape[1]),
             int(ctx.model.n_states),
             n_niche=n_niche,
             walk_steps=params.walk_steps,
             ceiling=ARCHIVE_WALK_M,
             unified=self.caps.unified_memory,
-            wave=self._walker_wave(),
-            reserve_bytes=reserve * archive_slot_bytes(n_leaves))
+            wave=self._walker_wave())
+        from hifuku.walker_probe import gene_shape, probe
+        walkers = probe(self, ctx, params, walkers, engine="cuda",
+                        device=_device_identity(), shape=gene_shape(ctx, params))
         return params.fitted(walkers)
+
+    def release(self, handle: CudaHandle) -> None:
+        """Drop the survey's device arrays and free them now, rather than
+        when Numba's deallocation queue next fills."""
+        handle.archive_dev.clear()
+        handle.device_arrays.clear()
+        handle.candidates.clear()
+        handle.chains = None
+        handle.walk_kernel = None
+        import gc
+        gc.collect()
+        cuda.current_context().deallocations.clear()
 
     @staticmethod
     def _walker_wave() -> int:

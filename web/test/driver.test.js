@@ -11,28 +11,30 @@ const read = (p) => JSON.parse(readFileSync(new URL(p, import.meta.url), "utf8")
 /**
  * @param {string} dataset
  * @param {(tasks: any[]) => any} pick
+ * @param {number} [M]  a stated walker count, or the device's fit
  */
-async function setup(dataset, pick) {
+async function setup(dataset, pick, M = undefined) {
   const fw = read(`../../docs/app/data/examples/${dataset}/framework.json`);
   const task = pick(fw.tasks);
   const { device, adapterInfo } = await openDevice({ allowSoftware: true });
   const arithmetic = await chooseArithmetic(device, read("../../docs/app/data/probe.json"));
   const kernels = new Kernels(read(`../../docs/app/data/examples/${dataset}/kernels-${arithmetic.name}.json`));
   return { fw, task, device, software: isSoftware({ info: adapterInfo }),
-           b: await Backend.open(device, kernels, arithmetic, fw, task) };
+           b: await Backend.open(device, kernels, arithmetic, fw, task, { M }) };
 }
 
 test("a synthetic survey agrees with Python's WGSL survey", async () => {
   const F = read("../fixtures/survey.json");
+  // At Python's walker count, so that both run the same survey.
   const { fw, task, device, b } = await setup("synthetic_2d",
-    (tasks) => tasks.find((t) => t.gene === F.gene));
+    (tasks) => tasks.find((t) => t.gene === F.gene), F.M);
   const result = await runSurvey(b, fw);
   const nKeys = result.elites.length;
   expect(Math.abs(nKeys - F.n_keys)).toBeLessThanOrEqual(0.1 * F.n_keys);
   const best = Math.max(...result.elites.map((e) => e.logl));
   expect(Math.abs(best - F.best)).toBeLessThanOrEqual(1e-3 * Math.abs(F.best));
-  expect(result.converged).toBe(F.converged);
-  if (F.converged) expect(Math.abs(result.history.length - F.n_history)).toBeLessThanOrEqual(2);
+  expect(result.halted).toBe(F.halted);
+  if (F.halted) expect(Math.abs(result.history.length - F.n_history)).toBeLessThanOrEqual(2);
   b.release();
   device.destroy();
 });

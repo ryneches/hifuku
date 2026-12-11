@@ -41,7 +41,6 @@ DNA fixture topology derivation (stored as DNA_FASTA_4TAX):
 import math
 import textwrap
 import warnings
-from pathlib import Path
 
 import numpy as np
 import pytest
@@ -49,7 +48,7 @@ import pytest
 #: Real alignments, for the cases that are about how much a real correction
 #: caps.  A synthetic alignment can be made to cap any fraction, which says
 #: nothing about where the threshold should sit.
-_MARKERS = Path(__file__).resolve().parents[1] / "datasets" / "fixtures" / "ncldv_markers"
+from tests.fixture_inputs import NCLDV_MARKERS as _MARKERS  # noqa: E402
 
 from hifuku.taxa import TaxonTable
 from hifuku.alignment import load_alignment

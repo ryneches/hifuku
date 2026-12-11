@@ -17,7 +17,6 @@ Ref: gower1966pcoa, with the construction verified in
 from __future__ import annotations
 
 import itertools
-from pathlib import Path
 
 import numpy as np
 import pytest
@@ -30,7 +29,7 @@ from hifuku.ordination import distances, mds, split_coordinates
 from hifuku.taxa import TaxonTable
 from hifuku.tree_io import read_tree
 
-_SYNTH = Path(__file__).resolve().parents[1] / "datasets" / "fixtures" / "synthetic_2d"
+from tests.fixture_inputs import SYNTHETIC_2D as _SYNTH  # noqa: E402
 
 pytestmark = pytest.mark.skipif(not (_SYNTH / "geneA.fasta").exists(),
                                 reason="synthetic dataset absent")
@@ -140,7 +139,7 @@ def test_distances_accepts_a_survey(tmp_path):
     batch = Batch(framework=spec, label="one",
                   work=[WorkSpec(chart=0, genes=["A"])],
                   params={"cell": 0.125, "n_iters": 2000, "seed": 0,
-                          "logl_margin": 15.0, "converge": False},
+                          "logl_margin": 15.0, "halt": False},
                   gpu_params={})
     survey = Survey.run(batch, Framework.build(spec), device="cpu")
     D = distances(survey)

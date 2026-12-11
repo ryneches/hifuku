@@ -32,8 +32,10 @@ import numpy as np
 ROOT = Path(__file__).resolve().parents[1]
 #: dataset -> (alignment folder, file pattern, substitution model)
 DATASETS = {
-    "synthetic_2d": (ROOT / "datasets" / "synthetic_2d", "gene*.fasta", "auto"),
-    "ncldv_markers": (ROOT / "datasets" / "ncldv_markers" / "core", "*.faa", "lg"),
+    "synthetic_2d": (ROOT / "studies" / "synthetic-2d" / "results_alignments"
+                     / "20261211T083210Z", "gene*.fasta", "auto"),
+    "ncldv_markers": (ROOT / "studies" / "ncldv-markers" / "results_core"
+                      / "20261211T084338Z", "*.faa", "lg"),
 }
 #: The survey seed of every exported task.
 SEED = 0
@@ -388,7 +390,7 @@ def prepare_task(run, task, variant) -> tuple:
         "params": params_dict(params),
         "per_checkpoint": int(per_checkpoint),
         "n_checkpoints": int(max(1, params.n_iters // per_checkpoint)),
-        "asks_for_a_halt": bool(params.converge and not params.force_full_run),
+        "asks_for_a_halt": bool(params.halt and not params.force_full_run),
         "n_sites": int(driver._site_count(ctx)),
         "M": int(params.n_walkers), "K": int(params.walk_steps),
         "n_nodes": int(handle.n_nodes), "n_leaves": int(handle.n_leaves),
@@ -447,9 +449,12 @@ def export_dataset(dataset: str, out: Path) -> dict:
     variant."""
     from hifuku.constants import (
         ARCHIVE_WALK_M, DEVICE_PASSES_PER_CHECKPOINT, GAIN_FIXED_BITS,
-        HALT_QD_GUARD_DOUBLINGS, HALT_QD_MIN_CHECKPOINTS, JACOBI_MAX_SWEEPS, LANDSCAPE_PEAKS,
-        LANDSCAPE_QUANTILES, MOVE_COUNTERS, PARENT_TIER_TOP, WEBGPU_DEFAULT_LIMITS,
-        WGSL_RUNTIME_GROUP, WGSL_WORKGROUP_SIZE)
+        HALT_QD_GUARD_DOUBLINGS, HALT_QD_GUARD_VARIATIONS, HALT_QD_MIN_CHECKPOINTS,
+        JACOBI_MAX_SWEEPS, LANDSCAPE_PEAKS,
+        LANDSCAPE_QUANTILES, MOVE_COUNTERS, PARENT_TIER_TOP, WALKER_PROBE_FRACTION,
+        WALKER_PROBE_PASSES, WALKER_PROBE_SMALLEST, WALKER_PROBE_WARMUP,
+        WEBGPU_DEFAULT_LIMITS, WGSL_RUNTIME_GROUP, WGSL_WORKGROUP_SIZE)
+    from hifuku.walker_probe import _version
     from hifuku.device_backend import _OCCUPIED
     from hifuku.survey_io import SurveyRun
     from hifuku.walk_state import EMPTY_FITNESS
@@ -537,6 +542,7 @@ def export_dataset(dataset: str, out: Path) -> dict:
             "landscape_levels": [float(x) for x in np.linspace(0.0, 1.0, LANDSCAPE_QUANTILES)],
             "landscape_peaks": LANDSCAPE_PEAKS,
             "halt_qd_guard_doublings": HALT_QD_GUARD_DOUBLINGS,
+            "halt_qd_guard_variations": HALT_QD_GUARD_VARIATIONS,
             "parent_tier_top": PARENT_TIER_TOP,
             # What the page needs to size a survey for its own walker count:
             # the walker cap, the rule of the fitted cadence, and the limits
@@ -546,7 +552,14 @@ def export_dataset(dataset: str, out: Path) -> dict:
             "halt_qd_min_checkpoints": HALT_QD_MIN_CHECKPOINTS,
             # The sweep cap of the shared eigensolver (docs/app/model.js).
             "jacobi_max_sweeps": JACOBI_MAX_SWEEPS,
-            "export_limits": dict(WEBGPU_DEFAULT_LIMITS)},
+            "export_limits": dict(WEBGPU_DEFAULT_LIMITS),
+            # The walker probe's rule (hifuku.walker_probe), and the version
+            # that keys its cache, as it keys Python's.
+            "walker_probe_fraction": WALKER_PROBE_FRACTION,
+            "walker_probe_smallest": WALKER_PROBE_SMALLEST,
+            "walker_probe_passes": WALKER_PROBE_PASSES,
+            "walker_probe_warmup": WALKER_PROBE_WARMUP,
+            "hifuku_version": _version()},
         # The fields of the candidate buffer and of the pool, in order, with
         # their words per slot: the offsets of a kernel template's layout.
         "layout": {"cand_fields": [[n, int(w)] for n, w in _CAND_FIELDS],
@@ -569,11 +582,11 @@ def params_fixture(requested: dict) -> dict:
     from hifuku.params import ArchiveParams
     from hifuku.seal import params_dict
     cases = []
-    for walkers, cadence, converge, full, rule, window, steps, n in itertools.product(
+    for walkers, cadence, halt, full, rule, window, steps, n in itertools.product(
             ("auto", 64), ("auto", 5000), (True, False), (False, True),
             ("qd_score", "rate"), (requested["rate_window"], 7), (1, 3), (96, 512)):
         asked = {**requested, "n_walkers": walkers, "checkpoint_every": cadence,
-                 "converge": converge, "force_full_run": full, "halt_rule": rule,
+                 "halt": halt, "force_full_run": full, "halt_rule": rule,
                  "rate_window": window, "walk_steps": steps}
         try:
             fitted = ArchiveParams.from_record(asked).fitted(n)
@@ -820,13 +833,15 @@ def landscape_fixture(constants: dict) -> dict:
 
 
 def halt_fixture() -> dict:
-    from hifuku.constants import HALT_QD_GUARD_DOUBLINGS
+    from hifuku.constants import HALT_QD_GUARD_DOUBLINGS, HALT_QD_GUARD_VARIATIONS
     from hifuku.driver import _qd_decision
     rng = np.random.default_rng(7)
     cases = []
-    for _ in range(30):
-        n = int(rng.integers(3, 40))
-        per = int(rng.integers(256, 4096))
+    # The last ten cases have checkpoints of a few variations, as a device
+    # fit at one walker has, so that the guard in variations decides there.
+    for k in range(40):
+        n = int(rng.integers(3, 40)) if k < 30 else int(rng.integers(20, 300))
+        per = int(rng.integers(256, 4096)) if k < 30 else int(rng.integers(8, 400))
         v = np.arange(n) * per
         scale = rng.uniform(2, 20) * per
         counts = np.floor(50 * (1 - np.exp(-v / scale))) + 1
@@ -843,7 +858,8 @@ def halt_fixture() -> dict:
         cases.append({"variations": v.astype(float).tolist(), "sums": sums.tolist(),
                       "counts": counts.tolist(), "minima": minima.tolist(), "tau": tau,
                       "halts": halts, "beta": beta})
-    return {"guard_doublings": HALT_QD_GUARD_DOUBLINGS, "cases": cases}
+    return {"guard_doublings": HALT_QD_GUARD_DOUBLINGS,
+            "guard_variations": HALT_QD_GUARD_VARIATIONS, "cases": cases}
 
 
 #: The gene of the synthetic example whose survey the fixtures and the
@@ -868,6 +884,8 @@ def app_task():
 def gpu_fixtures() -> dict:
     """The pass, Newick and survey fixtures, from the synthetic dataset's
     task of gene B, in the arithmetic this device chooses."""
+    import dataclasses
+
     from hifuku.constants import WEBGPU_DEFAULT_LIMITS
     from hifuku.driver import run_survey
     from hifuku.walk_state import tree_from_state
@@ -903,10 +921,13 @@ def gpu_fixtures() -> dict:
                                                        framework.taxon_table).as_newick()}
                             for s in states]}
         handle.archive.resident.release()
-        result = run_survey(WgslBackend(), run.context(task), run.params, monitor=False)
+        # At the export's walker count, not at one the walker probe times on
+        # this machine, so that the page's test can run the same survey.
+        params = dataclasses.replace(run.params, n_walkers=M)
+        result = run_survey(WgslBackend(), run.context(task), params, monitor=False)
     logl = [e.logL for e in result.archive.elites.values()]
-    survey = {"gene": "geneB", "n_keys": int(result.archive.n_filled),
-              "best": float(max(logl)), "converged": bool(result.converged),
+    survey = {"gene": "geneB", "M": int(M), "n_keys": int(result.archive.n_filled),
+              "best": float(max(logl)), "halted": bool(result.halted),
               "n_history": int(len(result.history)), "halt_iter": int(result.halt_iter)}
     return {"pass": pass_fixture, "pass_m96": pass_at(run, task, OTHER_WALKERS),
             "newick": newick, "survey": survey}

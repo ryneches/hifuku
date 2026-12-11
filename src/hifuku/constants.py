@@ -273,7 +273,7 @@ ARCHIVE_CELL: float = 0.02
 ARCHIVE_GPU_EXTENT: float = 4.0
 # Survey budget cap in variations.
 ARCHIVE_N_ITERS: int = 60000
-# Variations per convergence batch (CPU survey).
+# Variations between two checkpoints of the CPU survey.
 ARCHIVE_BATCH: int = 500
 # The halt rule a survey runs when the caller names none.  The QD-score rule
 # halts when a doubling of effort multiplies the archive's QD-score by
@@ -290,6 +290,16 @@ HALT_QD_TAU: float = 0.25
 # stopping rule on an estimated rate needs a minimum run so that an early
 # dip cannot stop it (Chow and Robbins 1965; Dalal and Mallows 1988).
 HALT_QD_GUARD_DOUBLINGS: int = 2
+# Variations before a QD-score halt can count, whatever the checkpoint size.
+# The guard in doublings scales with the first checkpoint, and a device fit
+# that lands at one walker has a checkpoint of a few variations: such surveys
+# of 1024-taxon classes halted after 32 variations, when the archive had
+# changed in a few niches and the growth exponent measured nothing.  Surveys
+# of the same classes at 48 walkers read beta near 0.8 from 768 variations
+# on.  The value (2000) is the guard the host survey has at its batch size,
+# so the host survey is unchanged and a device survey gets at least the same
+# minimum run.
+HALT_QD_GUARD_VARIATIONS: int = 2 ** HALT_QD_GUARD_DOUBLINGS * ARCHIVE_BATCH
 # Checkpoints the automatic cadence leaves in a budget under the QD-score
 # rule: enough to pass the guard (two doublings need at least four
 # checkpoints) and to measure the growth exponent at several checkpoints
@@ -325,6 +335,20 @@ SHORELINE_GATE_MIN_ELITES: int = 10
 # together.  The GPU runs the walkers in parallel blocks.  The CPU runs them in
 # a loop.  ARCHIVE_WALK_M = 1 gives one parent and one move per pass, which is
 # the mode that compares the two engines walker by walker.
+#
+# The walkers of one pass are the batch of a MAP-Elites generation.  Lim et al.
+# (2022, §5.2) find that the batch size leaves the final QD-score unchanged in
+# archives that approach their bound, and that a larger batch makes the
+# QD-score rise more slowly per evaluation.  A Hifuku archive of a large gene
+# does not approach its bound, so the batch could instead stretch the curve and
+# move the halt.  On an NVIDIA GB10, at 48 to 384 walkers and 8 passes between
+# parent snapshots, the QD-score curves of dna-256taxa-100sites and
+# dna-1024taxa-100sites agree to within the spread between seeds
+# (the study studies/batch-effort-scale/).  At the batch sizes a fitted survey uses,
+# the walker count therefore changes the speed of a survey and not its curve.
+# On a device this is a bound: the device fits choose the count below it
+# (hifuku.walker_probe).
+# Ref: lim2022accelerated (§5.2, pp. 5-7).
 ARCHIVE_WALK_M: int = 512
 ARCHIVE_WALK_K: int = 1
 # Variations between two checkpoints.  A checkpoint reads the survey statistics,
@@ -360,22 +384,57 @@ DEVICE_MEMORY_HEADROOM: float = 0.8
 # gains 9.5% from the first wave to the second, 3.4% to the third and 1.7% to
 # the fourth, so two waves take 95% of the rate four reach and the memory the
 # further waves would take is left unallocated.
+#
+# This is the shape that Volkov (2016, §3.5) gives through Little's law:
+# throughput rises with the concurrent work while latency limits it, and
+# approaches a constant, gradually, once a throughput limit binds.  The
+# occupancy needed is about the latency times the throughput (§3.10), and it
+# depends on the code of the walk, so it is measured and not predicted.  The
+# waves give a bound; the walker probe measures the count below it.
+# Ref: little1961queuing (Theorem 2, p. 386); volkov2016latency
+# (§3.1, p. 22; §3.5, pp. 26-28; §3.10, p. 36).
 DEVICE_WALK_WAVES: int = 2
-# Fraction of the variation budget the elite pool is reserved room for, before
-# the walkers are fitted to what is left.  Without a reserve the walkers are fitted
-# first and take everything, which costs a gene nothing when its walkers are
-# cheap and costs it the result when they are not: over the archaeal RNA
-# polymerase markers the widest gene, 1958 taxa at 867 patterns, gave its
-# walkers 93 of 94 GiB and had room for 2787 elites.  The reserve is a floor and
-# not a cap, so a gene with memory to spare still gets a pool sized to what it
-# could reach.  Elites grow more slowly than the variations that find them,
-# measured over eight of the nine markers at 192 walkers as an exponent between
-# 0.82 and 0.93 on the variation count, so the ratio of elites to variations
-# falls as a survey runs and its highest value is early.  At 24576 variations
-# that ratio ran from 0.055 to 0.136, and the same fits put a 500000 variation
-# budget at between 16000 and 50000 elites, a tenth of the budget at the most.
-# This is twice the highest ratio measured at the point where it is highest.
-DEVICE_POOL_RESERVE_FRACTION: float = 0.25
+# Largest share of the memory left after the fixed costs that the walkers may
+# take.  The elite pool gets what the walkers leave, so this share divides one
+# pool of memory between the search and what it finds.  Without a limit, a gene
+# whose walkers are expensive takes all of the memory: the widest archaeal RNA
+# polymerase marker, 1958 taxa at 867 patterns, gave its walkers 93 of 94 GiB
+# and had room for 2787 elites, having found 3352 by 24576 variations.
+#
+# The share divides memory.  It does not predict the elite count, which the
+# budget does not predict either.  Over the halting benchmark on an NVIDIA GB10
+# (18 classes of 16 to 1024 taxa, 3 seeds, up to 24 million variations), no
+# survey kept more than 0.2% of its variations as elites, and the largest count
+# was 7778.  The highest ratio of elites to variations ran from 0.002 to 0.02
+# across the classes, against 0.136 on the polymerase markers.  The growth
+# exponent over one doubling late in a survey reached 1.04, so an early
+# exponent does not bound the growth that follows.  A reserve set as a fraction
+# of the budget asked for 6 million slots at 1024 taxa, more than the device
+# holds, and left those surveys one walker.
+#
+# Fewer walkers cost speed, not results: in MAP-Elites a smaller batch reaches
+# the same QD-score in no more evaluations (Lim et al. 2022), and on the
+# halting benchmark's classes the QD-score curve did not depend on the walker
+# count (see ARCHIVE_WALK_M).  A full pool drops the niches it has no room for,
+# and the survey reports how many.
+DEVICE_WALKER_MEMORY_SHARE: float = 0.5
+# The throughput probe (hifuku.walker_probe).  A device fit bounds the walker
+# count by memory, the bindings and the waves, then times survey passes at the
+# bound and at each halving of it, down to WALKER_PROBE_SMALLEST, and keeps the
+# smallest count whose pass throughput is at least WALKER_PROBE_FRACTION of the
+# best measured.  Volkov (2016, pp. 52 and 91) reports the occupancy needed to
+# reach a peak the same way, as the smallest that attains 90% of the best
+# throughput, because throughput approaches the peak gradually and a threshold
+# closer to it is sensitive to noise (p. 83).  Throughput can also fall at large
+# working sets, which no device query reports (§6.7, p. 90): on an NVIDIA GB10
+# the CUDA walk ran at a third of its best rate once the walkers' partials passed
+# about 20 GiB, so dna-256taxa-10000sites ran fastest at 96 walkers where the
+# memory and wave bounds gave 192.  Each count is timed over WALKER_PROBE_PASSES
+# passes after WALKER_PROBE_WARMUP untimed ones, and the fastest pass counts.
+WALKER_PROBE_FRACTION: float = 0.9
+WALKER_PROBE_SMALLEST: int = 8
+WALKER_PROBE_PASSES: int = 5
+WALKER_PROBE_WARMUP: int = 2
 # Device passes between two checkpoints when the survey sizes itself.  The
 # checkpoint cadence follows the walker count so that this holds whatever the
 # gene costs, which keeps a fitted run clear of _MAX_PASSES_PER_SNAPSHOT.  The

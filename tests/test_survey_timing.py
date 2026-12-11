@@ -17,7 +17,6 @@ time falls well below its wall time waits on something else.
 """
 from __future__ import annotations
 
-from pathlib import Path
 
 import numpy as np
 import pytest
@@ -26,7 +25,7 @@ from hifuku.batch import Batch, WorkSpec
 from hifuku.framework import Framework, FrameworkSpec
 from hifuku.survey_io import Survey
 
-_SYNTH = Path(__file__).resolve().parents[1] / "datasets" / "fixtures" / "synthetic_2d"
+from tests.fixture_inputs import SYNTHETIC_2D as _SYNTH  # noqa: E402
 
 pytestmark = pytest.mark.skipif(not (_SYNTH / "geneA.fasta").exists(),
                                 reason="synthetic dataset absent")
@@ -40,7 +39,7 @@ def survey():
     batch = Batch(framework=spec, label="timed",
                   work=[WorkSpec(chart=0, genes=["A", "B"])],
                   params={"cell": 0.125, "n_iters": 3000, "seed": 0,
-                          "converge": False},
+                          "halt": False},
                   gpu_params={})
     return Survey.run(batch, Framework.build(spec), device="cpu")
 

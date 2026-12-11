@@ -167,14 +167,14 @@ def test_halt_fires_when_both_windowed_rates_fall_below_threshold():
     script = [(50, 5.0)] * 4 + [(0, 0.0)] * 8
     backend = FakeBackend(script)
     result = run_survey(backend, ctx=None, params=_params(), monitor=False)
-    assert result.converged
+    assert result.halted
     assert result.halt_iter == 7 * 100
 
 
 def test_no_halt_while_discovery_continues():
     backend = FakeBackend([(50, 5.0)] * 20)
     result = run_survey(backend, ctx=None, params=_params(), monitor=False)
-    assert not result.converged
+    assert not result.halted
     assert result.halt_iter == -1
 
 
@@ -183,7 +183,7 @@ def test_force_full_run_ignores_the_halt():
     backend = FakeBackend(script)
     result = run_survey(backend, ctx=None, params=_params(force_full_run=True),
                         monitor=False)
-    assert not result.converged
+    assert not result.halted
     assert result.history[-1][0] == 1000
 
 
@@ -760,7 +760,7 @@ def test_bind_monitor_reports_what_the_callback_wants():
 
 def test_a_checkpoint_carries_every_free_value():
     cp = Checkpoint(task=None, iters=1, n_filled=2, best_logL=-3.0,
-                    coverage=0.1, precision=0.2, converged=False, final=False,
+                    coverage=0.1, precision=0.2, halted=False, final=False,
                     elapsed=0.5)
     assert cp.logL_map is None
     assert cp.trees is None
@@ -823,7 +823,7 @@ def test_a_stated_shape_reaches_the_backend_unchanged():
 # ---- a budget too short to halt --------------------------------------------
 
 def test_a_budget_shorter_than_the_window_warns():
-    """The halt cannot fire, so converge=True would quietly do nothing."""
+    """The halt cannot fire, so halt=True would quietly do nothing."""
     backend = FakeBackend([(50, 5.0)] * 20)
     with pytest.warns(RuntimeWarning, match="rate_window"):
         run_survey(backend, ctx=None,
@@ -839,14 +839,14 @@ def test_no_warning_when_the_budget_covers_the_window():
                    params=_params(n_iters=1000, rate_window=10), monitor=False)
 
 
-def test_no_warning_when_convergence_is_off():
+def test_no_warning_when_the_halt_is_off():
     """A caller who turned the halt off is not asking for saturation."""
     backend = FakeBackend([(50, 5.0)] * 20)
     import warnings
     with warnings.catch_warnings():
         warnings.simplefilter("error")
         run_survey(backend, ctx=None,
-                   params=_params(n_iters=400, rate_window=10, converge=False),
+                   params=_params(n_iters=400, rate_window=10, halt=False),
                    monitor=False)
 
 
@@ -888,6 +888,11 @@ def test_the_default_monitor_shows_the_rates_once_they_exist(capsys):
 #: grows ever more slowly and halts inside a budget of ten checkpoints.
 _SLOWING = [(int(round(40 / (k * k))), 8.0 / (k * k)) for k in range(1, 40)]
 
+#: The checkpoint of the QD-score tests: the host survey's batch.  At it the
+#: guard in doublings, and not HALT_QD_GUARD_VARIATIONS, sets the first
+#: checkpoint the rule judges, as on the host engine.
+_QD_EVERY = constants.ARCHIVE_BATCH
+
 #: The stream the rate-rule tests above halt on at 700 variations.
 _SATURATING = [(50, 5.0)] * 4 + [(0, 0.0)] * 8
 
@@ -908,9 +913,11 @@ def fake_survey():
     def run(halt_rule="qd_score", *, force_full_run=False, split_at=None,
             n_iters_small=False, n_checkpoints=20, parent_without_qd=False):
         script = _SATURATING if halt_rule == "rate" else _SLOWING
+        every = 100 if halt_rule == "rate" else _QD_EVERY
         if n_iters_small:
             n_checkpoints = 5
-        kw = dict(halt_rule=halt_rule, force_full_run=force_full_run)
+        kw = dict(halt_rule=halt_rule, force_full_run=force_full_run,
+                  checkpoint_every=every)
         if halt_rule == "qd_score":
             kw.update(rate_window=constants.HALT_RATE_WINDOW,
                       rate_coverage_eps=constants.HALT_RATE_COVERAGE_EPS,
@@ -919,20 +926,20 @@ def fake_survey():
             split_at = 3
         if split_at is None:
             return run_survey(FakeBackend(script), ctx=None,
-                              params=_params(n_iters=100 * n_checkpoints, **kw),
+                              params=_params(n_iters=every * n_checkpoints, **kw),
                               monitor=False)
         with warnings.catch_warnings():
             # The first leg is too short to halt, and says so.
             warnings.simplefilter("ignore", RuntimeWarning)
             first = run_survey(FakeBackend(script), ctx=None,
-                               params=_params(n_iters=100 * split_at, **kw),
+                               params=_params(n_iters=every * split_at, **kw),
                                monitor=False)
         snapshot = first.snapshot
         if parent_without_qd:
             snapshot = dataclasses.replace(snapshot, qd=None)
         return run_survey(
             FakeBackend(script), ctx=None,
-            params=_params(n_iters=100 * (n_checkpoints - split_at), **kw),
+            params=_params(n_iters=every * (n_checkpoints - split_at), **kw),
             monitor=False, resume=snapshot)
 
     return run
@@ -979,12 +986,12 @@ def test_the_survey_halts_where_the_rule_names(fake_survey):
     S, N, m = result.qd.T
     first = next(i for i in range(len(v))
                  if qd_halts(v, S, N, m, i, result.params.qd_tau))
-    assert result.converged and result.halt_iter == int(v[first])
+    assert result.halted and result.halt_iter == int(v[first])
 
 
 def test_the_rate_rule_still_halts_as_it_did(fake_survey):
     a = fake_survey(halt_rule="rate")
-    assert a.converged  # the existing rate-rule expectations, unchanged
+    assert a.halted  # the existing rate-rule expectations, unchanged
     assert a.halt_iter == 7 * 100
 
 
@@ -998,13 +1005,13 @@ def test_a_restarted_survey_halts_where_an_unbroken_one_does(fake_survey):
 def test_a_budget_that_ends_first_warns_with_the_projections(fake_survey):
     with pytest.warns(RuntimeWarning, match="range, not an estimate|could be fitted"):
         result = fake_survey(halt_rule="qd_score", n_iters_small=True)
-    assert not result.converged
+    assert not result.halted
 
 
 def test_a_budget_too_short_for_the_guard_warns_sensibly(fake_survey):
     with pytest.warns(RuntimeWarning) as caught:
         result = fake_survey(halt_rule="qd_score", n_checkpoints=2)
-    assert not result.converged
+    assert not result.halted
     text = " ".join(str(w.message) for w in caught)
     assert "has not been measured past the guard" in text
     assert "still growing" not in text
@@ -1077,17 +1084,19 @@ def test_no_budget_warning_when_the_survey_halts():
         warnings.simplefilter("error")
         result = run_survey(FakeBackend(_SLOWING), ctx=None,
                             params=_params(
-                                n_iters=2000, halt_rule="qd_score",
+                                n_iters=20 * _QD_EVERY, checkpoint_every=_QD_EVERY,
+                                halt_rule="qd_score",
                                 rate_window=constants.HALT_RATE_WINDOW,
                                 rate_coverage_eps=constants.HALT_RATE_COVERAGE_EPS,
                                 rate_precision_eps=constants.HALT_RATE_PRECISION_EPS),
                             monitor=False)
-    assert result.converged
+    assert result.halted
 
 
 def test_the_default_monitor_reports_beta_under_the_qd_score_rule(capsys):
     run_survey(FakeBackend(_SLOWING), ctx=None,
-               params=_params(halt_rule="qd_score",
+               params=_params(halt_rule="qd_score", n_iters=10 * _QD_EVERY,
+                              checkpoint_every=_QD_EVERY,
                               rate_window=constants.HALT_RATE_WINDOW,
                               rate_coverage_eps=constants.HALT_RATE_COVERAGE_EPS,
                               rate_precision_eps=constants.HALT_RATE_PRECISION_EPS,
@@ -1105,7 +1114,8 @@ def test_a_monitor_can_name_beta():
         seen.append(beta)
 
     run_survey(FakeBackend(_SLOWING), ctx=None,
-               params=_params(halt_rule="qd_score",
+               params=_params(halt_rule="qd_score", n_iters=10 * _QD_EVERY,
+                              checkpoint_every=_QD_EVERY,
                               rate_window=constants.HALT_RATE_WINDOW,
                               rate_coverage_eps=constants.HALT_RATE_COVERAGE_EPS,
                               rate_precision_eps=constants.HALT_RATE_PRECISION_EPS,

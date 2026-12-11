@@ -36,7 +36,7 @@ export function surveyJson(framework, task, result, device) {
   const p = task.params;
   return finite({
     format: "hifuku-web-survey",
-    schema_version: 1,
+    schema_version: 2,
     dataset: framework.dataset,
     framework_digest: framework.framework_digest,
     model: framework.model,
@@ -58,7 +58,7 @@ export function surveyJson(framework, task, result, device) {
     moves: result.moves,
     moves_shape: [framework.constants.n_move_types, framework.constants.move_counters.length],
     checkpoint_seconds: result.checkpointSeconds,
-    converged: result.converged,
+    halted: result.halted,
     halt_iter: result.haltIter,
     stop_reason: result.stopReason,
     wall_seconds: result.wallSeconds,

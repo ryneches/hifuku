@@ -9,7 +9,6 @@ Covers:
 
 from __future__ import annotations
 
-from pathlib import Path
 
 import numpy as np
 import pytest
@@ -20,7 +19,7 @@ from hifuku.substitution import EigenDecomp, jc69, jtt, lg, wag
 from hifuku.taxa import TaxonTable
 from hifuku.tree_io import read_tree
 
-_DATA = Path(__file__).parent.parent / "datasets" / "fixtures"
+from tests.fixture_inputs import FIXTURES as _DATA  # noqa: E402
 _AA_FA = _DATA / "minimal_aa_4taxon" / "min_aa.fa"
 _AA_TREE = _DATA / "minimal_aa_4taxon" / "min_aa.ref.treefile"
 _DNA_FA = _DATA / "minimal_4taxon" / "min.fa"
@@ -28,7 +27,7 @@ _DNA_TREE = _DATA / "minimal_4taxon" / "min.ref.treefile"
 
 datasets_required = pytest.mark.skipif(
     not (_DATA / "minimal_aa_4taxon").exists(),
-    reason="datasets/fixtures/minimal_aa_4taxon not present",
+    reason="the fixture minimal_aa_4taxon is not present",
 )
 
 
@@ -99,7 +98,7 @@ def test_tip_partials_aa_shape():
 def aa_setup():
     pytest.importorskip("hifuku")  # always available
     if not _AA_FA.exists():
-        pytest.skip("datasets/fixtures/minimal_aa_4taxon not present")
+        pytest.skip("the fixture minimal_aa_4taxon is not present")
     tt = TaxonTable()
     aln = load_alignment(_AA_FA, tt)
     tree = read_tree(_AA_TREE, tt)
@@ -135,7 +134,7 @@ def test_dna_model_rejected_for_aa_alignment(aa_setup):
 @datasets_required
 def test_aa_model_rejected_for_dna_alignment():
     if not _DNA_FA.exists():
-        pytest.skip("datasets/fixtures/minimal_4taxon not present")
+        pytest.skip("the fixture minimal_4taxon is not present")
     tt = TaxonTable()
     aln = load_alignment(_DNA_FA, tt)
     tree = read_tree(_DNA_TREE, tt)

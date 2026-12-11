@@ -13,7 +13,6 @@ copied out, surveyed on each node, and merged back.
 from __future__ import annotations
 
 import textwrap
-from pathlib import Path
 
 import pytest
 
@@ -22,13 +21,13 @@ from hifuku.cli import main
 from hifuku.framework import FrameworkSpec
 from hifuku.survey_io import Survey
 
-_SYNTH = Path(__file__).resolve().parents[1] / "datasets" / "fixtures" / "synthetic_2d"
+from tests.fixture_inputs import SYNTHETIC_2D as _SYNTH  # noqa: E402
 
 pytestmark = pytest.mark.skipif(not (_SYNTH / "geneA.fasta").exists(),
                                 reason="synthetic dataset absent")
 
 _ALNS = [str(_SYNTH / f"gene{g}.fasta") for g in ("A", "B", "C")]
-_FAST = ["--n-iters", "600", "--cell", "0.2", "--no-converge",
+_FAST = ["--n-iters", "600", "--cell", "0.2", "--no-halt",
          "--device", "cpu"]
 
 
@@ -54,7 +53,7 @@ def batch_file(tmp_path, framework_file):
         [params]
         n_iters = 600
         cell = 0.2
-        converge = false
+        halt = false
     """))
     return path
 
@@ -131,10 +130,10 @@ def test_a_second_survey_appends_to_the_project_file(tmp_path, batch_file):
     out = tmp_path / "s.h5"
     main(["survey", str(batch_file), str(out), "--label", "sketch",
           "--device", "cpu", "--n-iters", "600", "--cell", "0.4",
-          "--no-converge"])
+          "--no-halt"])
     main(["survey", str(batch_file), str(out), "--label", "deep",
           "--device", "cpu", "--n-iters", "600", "--cell", "0.1",
-          "--no-converge"])
+          "--no-halt"])
     index = Survey.load(out).index()
     assert index["run"].n_unique() == 2
     assert sorted(index["cell"]) == [0.1, 0.4]
@@ -162,7 +161,7 @@ def test_appending_leaves_the_first_run_untouched(tmp_path, batch_file):
 
     main(["survey", str(batch_file), str(out), "--label", "two",
           "--device", "cpu", "--n-iters", "700", "--cell", "0.2",
-          "--no-converge"])
+          "--no-halt"])
     assert _payload(out, name) == before
 
 
@@ -177,7 +176,7 @@ def test_surveying_into_another_framework_refuses(tmp_path, batch_file):
     other_batch.write_text(
         f'framework = "{other.name}"\nlabel = "x"\n\n'
         '[[work]]\nchart = 0\ngenes = ["geneA"]\n\n'
-        '[params]\nn_iters = 600\nconverge = false\n')
+        '[params]\nn_iters = 600\nhalt = false\n')
     with pytest.raises(SystemExit):
         main(["survey", str(other_batch), str(out), "--device", "cpu"])
 
@@ -214,7 +213,7 @@ def test_merge_puts_two_files_together(tmp_path, batch_file):
     main(["survey", str(batch_file), str(a), "--label", "one", *_FAST])
     main(["survey", str(batch_file), str(b), "--label", "two",
           "--device", "cpu", "--n-iters", "700", "--cell", "0.2",
-          "--no-converge"])
+          "--no-halt"])
     out = tmp_path / "merged.h5"
     main(["merge", str(out), str(a), str(b)])
     index = Survey.load(out).index()

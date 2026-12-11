@@ -20,9 +20,11 @@ The order of the loop carries the design.
         call the monitor
 
 The next chunk goes to the device before the landscape row is built and before
-the monitor runs.  Thus host work overlaps device work and costs no device idle
-time.  Only the reads must come first, because the next chunk changes the
-archive.
+the monitor runs.  Thus that host work overlaps device work, and it costs no
+device idle time while it takes less time than one chunk.  The reads, the halt
+test and the key refresh must come first, because the next chunk changes the
+archive, so the device is idle for them.  In the terms of Volkov (2016, §3.9),
+the host's latency is hidden when the device stays at its throughput limit.
 
 One driver runs two halt rules, and ``halt_rule`` selects one.  The QD-score
 rule is the default.  At each checkpoint the driver records the sum, the count
@@ -47,7 +49,8 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from hifuku.constants import HALT_QD_GUARD_DOUBLINGS, LANDSCAPE_WIDTH
+from hifuku.constants import (HALT_QD_GUARD_DOUBLINGS, HALT_QD_GUARD_VARIATIONS,
+                              LANDSCAPE_WIDTH)
 from hifuku.halt import (budget_message, growth_exponent, past_guard,
                          qd_halts, qd_scores)
 from hifuku.landscape import landscape_row
@@ -102,7 +105,7 @@ class ArchiveResult:
     #: ``finish`` (the final read of the archive and the result).  Like
     #: ``checkpoint_seconds``, these vary between runs.
     phase_seconds: dict = dataclasses.field(default_factory=dict)
-    converged: bool = False
+    halted: bool = False
     halt_iter: int = -1
     params: object = None
     #: Everything a further call needs to carry this survey on.  See
@@ -228,9 +231,9 @@ def windowed_rates(cp_new, cp_gain, elite_range, rate_window, n_filled):
     return coverage_rate, precision_rate
 
 
-def survey_converged(coverage_rate, precision_rate, rate_coverage_eps,
-                     rate_precision_eps):
-    """Discovery saturation: both windowed rates at or below their thresholds.
+def survey_halted(coverage_rate, precision_rate, rate_coverage_eps,
+                  rate_precision_eps):
+    """The rate rule: both windowed rates at or below their thresholds.
 
     Coverage is the crisp signal.  Precision uses a loose threshold because
     refinement inside a niche never fully stops.
@@ -438,6 +441,32 @@ def _resolve_cell(ctx, params):
     return params.with_cell(resonant_cell(triangle, seeds[0], ctx.taxon_table))
 
 
+def fit_survey(backend, ctx, params):
+    """The parameters a survey runs at, with every ``"auto"`` field settled.
+
+    The cell comes first, and it comes from the data rather than from the
+    engine (``_resolve_cell``).  Both engines are then given the same grid,
+    which keeps the host survey a parity oracle for the device survey.
+
+    The engine then settles the walker count and the checkpoint cadence.  A
+    walker count is bounded by the memory of the machine and by the cost of
+    the gene, and only the engine knows both.  The CUDA engine bounds the
+    count by two waves of resident walkers (``walker_wave``,
+    ``DEVICE_WALK_WAVES``), by ``ARCHIVE_WALK_M`` and by
+    ``DEVICE_WALKER_MEMORY_SHARE`` of the device memory; the WebGPU engine
+    by one storage binding and ``ARCHIVE_WALK_M``.  The walker probe
+    (:mod:`hifuku.walker_probe`) then times passes up to the bound.  So
+    each device runs the smallest count near its best throughput.
+
+    :func:`run_survey` calls this first.  A caller that runs one survey in
+    segments calls it once, against the budget of the whole survey, and
+    gives each segment the result with the segment's own ``n_iters``.  Under
+    a halt rule the cadence depends on the budget, so a segment fitted alone
+    gets the cadence of its own short budget.
+    """
+    return backend.fit(ctx, _resolve_cell(ctx, params))
+
+
 def _shape_of(resume, params, backend):
     """The parameters a continued survey runs at: the shape it is continuing.
 
@@ -521,16 +550,9 @@ def run_survey(backend, ctx, params, *, monitor=None, task=None,
         serve.  The check runs before any survey work starts.
     """
     called = time.perf_counter()
-    # The cell comes first, and it comes from the data rather than from the
-    # engine: it is the step one nearest-neighbor interchange makes across this
-    # chart for this gene.  Both engines are then given the same grid, which is
-    # what keeps the host survey a parity oracle for the device survey.
-    params = _resolve_cell(ctx, params)
-
-    # The engine settles what is left.  A walker count is bounded by the memory
-    # the machine has and by what the gene costs, and both are known only here,
-    # so the driver asks rather than assumes.  Every line below reads the answer.
-    params = backend.fit(ctx, params)
+    # The cell, then the walker count and the cadence.  Every line below reads
+    # the answer.
+    params = fit_survey(backend, ctx, params)
 
     per_checkpoint = params.passes_per_checkpoint * params.variations_per_pass
     n_checkpoints = max(1, params.n_iters // per_checkpoint)
@@ -539,7 +561,7 @@ def run_survey(backend, ctx, params, *, monitor=None, task=None,
     # that holds fewer cannot fire it.  Say so before the run, because the
     # caller asked for a halt and would otherwise wait for one that cannot
     # come.
-    asks_for_a_halt = params.converge and not params.force_full_run
+    asks_for_a_halt = params.halt and not params.force_full_run
     if (asks_for_a_halt and params.halt_rule == "rate"
             and n_checkpoints < params.rate_window):
         warnings.warn(
@@ -550,17 +572,19 @@ def run_survey(backend, ctx, params, *, monitor=None, task=None,
             RuntimeWarning, stacklevel=2)
     # The QD-score rule judges no checkpoint before the guard.  A resume that
     # carries QD-score rows may be past the guard already.
-    guard = 2 ** HALT_QD_GUARD_DOUBLINGS
+    guard = max(2 ** HALT_QD_GUARD_DOUBLINGS,
+                -(-HALT_QD_GUARD_VARIATIONS // per_checkpoint))
     if (asks_for_a_halt and params.halt_rule == "qd_score"
             and (resume is None or resume.qd is None)
             and n_checkpoints < guard + 1):
         warnings.warn(
             f"this budget gives {n_checkpoints} checkpoints.  The QD-score "
-            f"rule judges a checkpoint only at {guard} or more times the "
-            f"variations of the first checkpoint, so this survey can halt at "
+            f"rule judges a checkpoint only at {2 ** HALT_QD_GUARD_DOUBLINGS} "
+            f"or more times the variations of the first checkpoint and at "
+            f"{HALT_QD_GUARD_VARIATIONS} or more variations, which is "
+            f"checkpoint {guard} here, so this survey can halt at "
             f"{max(0, n_checkpoints - guard + 1)} checkpoints at most and "
-            f"will probably run the full budget.  Raise n_iters or lower "
-            f"checkpoint_every.",
+            f"will probably run the full budget.  Raise n_iters.",
             RuntimeWarning, stacklevel=2)
 
     # Validate the monitor before the run starts.  A typo must not surface
@@ -659,7 +683,7 @@ def run_survey(backend, ctx, params, *, monitor=None, task=None,
     # The tally is read the same way: a resumed engine starts its counters at
     # the snapshot's tally, so these differences are the unbroken run's too.
     prev_moves = stats.moves
-    converged, halt_iter = False, -1
+    halted, halt_iter = False, -1
     started = time.perf_counter()
 
     # A device engine times its own launches, and a checkpoint's seconds are
@@ -708,15 +732,15 @@ def run_survey(backend, ctx, params, *, monitor=None, task=None,
             qd_series.append(total, qd_rows[-1])
 
             if params.halt_rule == "rate":
-                rule_met = survey_converged(coverage, precision,
-                                            params.rate_coverage_eps,
-                                            params.rate_precision_eps)
+                rule_met = survey_halted(coverage, precision,
+                                         params.rate_coverage_eps,
+                                         params.rate_precision_eps)
                 beta = None
             else:
                 rule_met, beta, _, _ = _qd_decide(*qd_series.arrays(), params.qd_tau)
             halting = asks_for_a_halt and rule_met
             if halting:
-                converged, halt_iter = True, total
+                halted, halt_iter = True, total
 
             if stats.n_keys > n_copied:
                 fresh = backend.read_keys(handle, n_copied)
@@ -739,7 +763,7 @@ def run_survey(backend, ctx, params, *, monitor=None, task=None,
                 last_checkpoint = Checkpoint(
                     task=task, iters=total, n_filled=stats.n_keys,
                     best_logL=stats.best, coverage=coverage, precision=precision,
-                    converged=converged, final=not more,
+                    halted=halted, final=not more,
                     elapsed=time.perf_counter() - started,
                     logL_map=logL_map, trees=trees, beta=beta,
                     elite_ij=elites[0], elite_logL=elites[1],
@@ -754,7 +778,7 @@ def run_survey(backend, ctx, params, *, monitor=None, task=None,
     # A budget that ends before the QD-score rule halts gets a warning.  It
     # gives the growth exponent at the last checkpoint and what three
     # accumulation functions fitted to this survey project.
-    if (asks_for_a_halt and not converged and params.halt_rule == "qd_score"
+    if (asks_for_a_halt and not halted and params.halt_rule == "qd_score"
             and qd_rows):
         _, beta, variations, qd = _qd_decide(*qd_series.arrays(), params.qd_tau)
         warnings.warn(budget_message(variations, qd, beta, params.qd_tau),
@@ -808,7 +832,7 @@ def run_survey(backend, ctx, params, *, monitor=None, task=None,
         phase_seconds={"setup": started - called,
                        "illumination": illuminated - started,
                        "finish": time.perf_counter() - illuminated},
-        converged=converged,
+        halted=halted,
         halt_iter=halt_iter,
         params=params,
         snapshot=snapshot,

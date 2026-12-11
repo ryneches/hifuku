@@ -212,7 +212,7 @@ def _(mo):
 @app.cell
 def synthetic_load(build_curves, mo, read_surveys, segment_table):
     SYNTHETIC_RUN = (mo.notebook_dir().parent
-                     / "datasets/reference-surveys/explore-20261206T173445Z")
+                     / "studies/move-mix/results_survey/20261211T065635Z")
     synthetic_projects = read_surveys(SYNTHETIC_RUN)
     synthetic_segments = segment_table(synthetic_projects)
     synthetic_curves = build_curves(synthetic_projects)
@@ -275,7 +275,8 @@ def synthetic_limits(
 
 @app.cell(hide_code=True)
 def ncldv_data(alignment_width, mo, ncldv_curves, pl):
-    _core = mo.notebook_dir().parent / "datasets/ncldv_markers/core"
+    _core = (mo.notebook_dir().parent
+             / "studies/ncldv-markers/results_core/20261211T084338Z")
     _genes = [
         ("capsid-polinto", "major capsid protein, from the alignment built with the Polinton outgroup", "anchor"),
         ("vltf3", "VLTF3-like late transcription factor", "anchor"),
@@ -559,7 +560,7 @@ def synthetic_checks(
         _on_schedule(_k, _run)
         for _project in synthetic_projects.values()
         for _k, _run in enumerate(segment_runs(_project), start=1)
-        if not _run.surveys[0].converged)
+        if not _run.surveys[0].halted)
 
     _continued = []
     for _project in synthetic_projects.values():
@@ -726,7 +727,7 @@ def analysis_functions(mo):
         return (pl.concat([
                     _project.index()
                     .select("label", "gene", "n_filled", "best_logL",
-                            "converged", "n_iters", "seed", "n_walkers",
+                            "halted", "n_iters", "seed", "n_walkers",
                             "checkpoint_every")
                     .with_columns(pl.lit(_file).alias("file"))
                     for _file, _project in projects.items()])
@@ -857,7 +858,7 @@ def analysis_functions(mo):
                     "mix": _mix, "seed": _seed,
                     "topological": round(_p["p_move_spr"] + _p["p_move_nni"], 3),
                     "segment": 1 + int(np.searchsorted(_ends, _variations)),
-                    "halted": bool(_last.converged),
+                    "halted": bool(_last.halted),
                     "p_spr": _p["p_move_spr"], "p_nni": _p["p_move_nni"],
                     "p_slide": _p["p_move_slide"], "p_scale": _p["p_move_scale"],
                     "checkpoint_every": _p["checkpoint_every"],

@@ -402,7 +402,7 @@ def halt_status(record) -> HaltStatus:
     params = ArchiveParams.from_record(record.params)
     history = np.asarray(record.history, float)
     variations = int(history[-1, 0]) if len(history) else 0
-    halted = bool(record.converged)
+    halted = bool(record.halted)
     halted_at = int(record.halt_iter) if halted else None
     if params.halt_rule != "qd_score":
         return HaltStatus(params.halt_rule, halted, halted_at, variations,

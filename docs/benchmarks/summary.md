@@ -32,7 +32,7 @@ Copy bandwidth and float32 fma throughput are measured with as many dispatches i
 
 ## Survey speed
 
-A survey has a setup (the engine's preparation and the log-likelihood of each walker's start tree), an illumination (the checkpoints) and a finish. The illumination is the work that grows with the survey, so its time per variation is the rate of a long survey. The setup is a fixed cost, which dominates a short survey such as these. The whole survey is the time of the call divided by its variations, setup included. Each gain is how many times faster an engine is than the CPU engine of the same machine, at the same size, on the same dataset. The random dataset has the taxa and sites of the size; the synthetic dataset is the eight-taxon genes of `datasets/synthetic_2d`. Runs recorded before the driver timed the phases of a survey have the whole-survey time only: their illumination and setup are not measured.
+A survey has a setup (the engine's preparation and the log-likelihood of each walker's start tree), an illumination (the checkpoints) and a finish. The illumination is the work that grows with the survey, so its time per variation is the rate of a long survey. The setup is a fixed cost, which dominates a short survey such as these. The whole survey is the time of the call divided by its variations, setup included. Each gain is how many times faster an engine is than the CPU engine of the same machine, at the same size, on the same dataset. The random dataset has the taxa and sites of the size; the synthetic dataset is the eight-taxon genes of the study `synthetic-2d`. Runs recorded before the driver timed the phases of a survey have the whole-survey time only: their illumination and setup are not measured.
 
 | Machine | Size | Dataset | Engine | Illumination per variation (ms) | Gain (illumination) | Setup (s) | Whole survey per variation (ms) | Gain (whole survey) |
 |---|---|---|---|---|---|---|---|---|
@@ -65,7 +65,7 @@ A survey has a setup (the engine's preparation and the log-likelihood of each wa
 
 ## App survey
 
-The survey that [the app](../app.md) runs, gene B of the synthetic example, timed natively by `bench.py`'s `app_survey` workload and in a browser by the [browser benchmark](browser.md). It runs with as many walkers as the device holds, at most 512. Rows with the same walker count are the same survey, so they compare phones, browsers and native runs directly; a device that holds fewer walkers runs a different survey, and its row stands apart. Runs that did not record the walker count leave it blank. In a browser, the illumination is the time of the survey after its setup.
+The survey that [the app](../app.md) runs, gene B of the synthetic example, timed natively by `bench.py`'s `app_survey` workload and in a browser by the [browser benchmark](browser.md). It runs with the walker count that the device's walker probe chooses, at most 512: the smallest count within 90% of the best throughput the device holds. Rows with the same walker count are the same survey, so they compare phones, browsers and native runs directly; a device that chooses another count runs a different survey, and its row stands apart. Runs that did not record the walker count leave it blank. In a browser, the illumination is the time of the survey after its setup.
 
 | Machine | Runtime | Walkers | Illumination per variation (µs) | Setup (s) | Whole survey per variation (µs) | Niches |
 |---|---|---|---|---|---|---|

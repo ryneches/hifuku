@@ -12,20 +12,22 @@ describe only what is current.
 ### Added
 - Benchmark problem classes: `scripts/generate_benchmark_classes.py`
   simulates 22 classes (DNA under JC, protein under LG; 16 to 1024 taxa;
-  100 to 10000 sites) on random trees with IQ-TREE AliSim, into
-  `datasets/benchmark/`. A plain `bench.py run` now surveys them: for each
+  100 to 10000 sites) on random trees with IQ-TREE AliSim; the study
+  `benchmark-classes` runs it. A plain `bench.py run` now surveys them: for each
   class and engine, the time a survey takes to make each checkpoint's
   variations, up to a horizon (60 000 variations) or a time cap (30 s; 10 s
   and 3 minutes in all on the CPU engine). A class that does not fit, or
   whose first checkpoint is predicted to take more than twice its cap, is
   recorded as skipped with the reason. The other workloads run only when a
   level or a workload names them.
-- `bench.py halting` surveys the benchmark classes until the QD-score rule
-  halts them (tau 0.1 by default; seeds 0 to 2), and records, beside each
-  class, how many variations each survey needed. It saves each survey's
-  state every few minutes under `surveys/benchmark-halting/`, so it can be
-  stopped at any time and run again to carry on; a survey with a result is
-  not run again.
+- `bench.py halting`, which the study `halting` runs, surveys the benchmark
+  classes until the QD-score rule halts them (tau `HALT_QD_TAU`, 0.25, by
+  default; seeds 0 to 2), and records, in the folder `--out` names, how
+  many variations each survey needed and the QD-score rows of every
+  checkpoint (results schema 2), so the growth exponent and the halt at any
+  tau can be read afterwards. It saves each survey's state every few
+  minutes under `work/` in that folder, so it can be stopped at any time
+  and run again to carry on; a survey with a result is not run again.
 - `hifuku.wgsl.profile` records what a WebGPU device does where WGSL leaves
   it a choice (rounding mode, `fma` fusion in three settings, subnormal
   flushing, signed zero, reassociation) and how it meets the accuracy rules
@@ -70,8 +72,77 @@ describe only what is current.
   again with the same contents. The default suite does not read these
   surveys; it tests the same behavior on small surveys that its fixtures
   make. A CI job, "example data", runs the example-data tests.
+- The walker probe (`hifuku.walker_probe`). Each device engine (CUDA, WGSL
+  and the browser) bounds the walker count by its memory or its bindings,
+  then times survey passes at the bound and at each halving of it, down to
+  8 walkers, and keeps the smallest count within 90% of the best rate
+  (`WALKER_PROBE_FRACTION`). The result is cached for each device, Hifuku
+  version and gene shape, in `HIFUKU_CACHE_DIR` or the platform's cache
+  folder, and in `localStorage` in the browser. A sweep takes 1 to 13 s on
+  an NVIDIA GB10. There the CUDA walk falls to a third of its best rate
+  once the walkers' partials pass about 20 GiB, and the probe chooses 96
+  walkers for dna-256taxa-10000sites, where the bound is 192. A walker
+  count that the caller states is not measured.
+- `hifuku.driver.fit_survey` settles the cell, the walker count and the
+  checkpoint cadence of a survey before it starts. `run_survey` and the
+  benchmark scripts call it.
+- The study `batch-effort-scale` measures how the walker count changes the
+  QD-score curve (`build.py run`) and analyzes the result (`build.py
+  analyze`). Its first measurement is shipped, as
+  `results_runs/20261211T031452Z`.
+- `studies/`: every piece of data that Hifuku ships, and every script that
+  makes data, belongs to a study, following the principles of Noble
+  (2009). A study is a pipeline of steps or a downloader. Its driver
+  (`build.py` or `build.sh`) holds every path, and each run of a step goes
+  to a new folder, `results_<step>/<UTC time>/`, with the settings, the
+  commit of the checkout and the log; a step reads a named run of an
+  earlier step or of another study. `studies/README.md` lists every study
+  and marks each of its pieces as shipped or generated, and a test checks
+  that the inventories match the repository. The documentation includes
+  each study's README under Studies. The studies are `synthetic-2d`,
+  `ncldv-markers`, `gtdb-archaea`, `benchmark-classes`, `test-fixtures`,
+  `survey-v019`, `move-mix`, `ncldv-ordination`, `gtdb-rnapol`,
+  `halting`, `batch-effort-scale` and `schematic-toy`, which makes the
+  survey schematic of the theory overview from simulated alignments to
+  the figure.
 
 ### Changed
+- `datasets/` is removed: its inputs are the shipped runs of studies,
+  unchanged, and the scripts that made data or surveys
+  (`scripts/move_mix.sh`, `survey_ncldv_ordination.py`,
+  `survey_gtdb_rnapol.sh`, `fetch_gtdb_archaea.sh`, `make_test_data.sh`,
+  `batch_effort_scale.py`, `survey_schematic.py`) are the drivers of
+  their studies. A study's driver imports hifuku from the checkout's
+  `src/`, so the code that runs is the commit the run records.
+  `HIFUKU_DATA` in the move-mix driver searches `studies/`. The quick
+  start reads the genes of `synthetic-2d`. `bench.py halting` needs
+  `--out`. Surveys made before, in `surveys/`, stay where they are.
+- The halt parameter and its result are named for what they are: the halt
+  limits the cost of what a survey gains, and is not a convergence test.
+  `ArchiveParams.converge` is now `halt` (the CLI flags `--halt` and
+  `--no-halt`, the batch key `halt`), the result fields `converged` of
+  `ArchiveResult`, `SurveyRecord` and `Checkpoint` are now `halted`, and
+  `survey_converged` is now `survey_halted`. The survey file is schema 16:
+  its records store `halted`, and the index column is `halted`. This build
+  does not read schema 15; commit f2eb532eb719 is the last that does. The
+  browser's survey JSON is schema 2, with the field `halted`.
+- The synthetic reference surveys are made again at schema 16, in
+  `studies/move-mix/results_survey/20261211T065635Z` (6.8 MB), with the
+  driver of the move-mix study: `QD_TAU=0.1`, segments of 50,000
+  variations until the survey halts, and three segments past the halt.
+  All nine surveys halt, after 2 to 6 segments. The folder replaces
+  `explore-20261206T173445Z`.
+- The QD-score rule judges no checkpoint before
+  `HALT_QD_GUARD_VARIATIONS` (2000) variations, as well as not before four
+  times the first checkpoint. A device survey fitted to few walkers has
+  checkpoints of a few variations, and in the halting benchmark four
+  1024-taxon surveys halted after 32 variations. Host surveys, whose
+  checkpoint is 500 variations, are unchanged.
+- The CUDA fit gives the walkers at most half of the device memory left
+  after the fixed costs (`DEVICE_WALKER_MEMORY_SHARE`), and the elite pool
+  the rest. It no longer reserves a quarter of the variation budget for
+  the pool before it sizes the walkers, which at 24 million variations
+  left the 1024-taxon classes one walker.
 - The browser application's export (`docs/app/data/` and `web/fixtures/`)
   is no longer in the repository. CI writes it with `scripts/web_export.py`
   from each commit, for the JavaScript tests and for the documentation

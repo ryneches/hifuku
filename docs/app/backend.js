@@ -4,6 +4,7 @@
 
 import { Archive } from "./gpu/archive.js";
 import { Resident, replaySetup } from "./gpu/resident.js";
+import { probeWalkers } from "./gpu/probe.js";
 import { buildSetup, chooseWalkers, sizedTask } from "./gpu/setup.js";
 import { completeTask } from "./inputs.js";
 import { Walk } from "./gpu/walk.js";
@@ -64,6 +65,62 @@ async function fitWalkers(device, task, walkers) {
   }
 }
 
+/**
+ * The walker probe's cache key: the adapter, the version of Hifuku that
+ * exported the page's data, and what the cost of a pass depends on.  Null
+ * when the device names no adapter, so that no result is shared between
+ * adapters the page cannot tell apart.
+ * @param {GPUDevice} device
+ * @param {any} framework
+ * @param {any} task
+ * @returns {string|null}
+ */
+function probeKey(device, framework, task) {
+  const info = /** @type {any} */ (device).adapterInfo;
+  if (!info || !(info.vendor || info.architecture || info.device || info.description)) return null;
+  const C = framework.constants;
+  return JSON.stringify({
+    adapter: [info.vendor, info.architecture, info.device, info.description],
+    hifuku: C.hifuku_version, fraction: C.walker_probe_fraction,
+    smallest: C.walker_probe_smallest,
+    shape: { taxa: task.n_leaves, walkerBytes: task.inputs.walker_bytes, K: task.K } });
+}
+
+/**
+ * Variations per second of one survey pass at walkers walkers, as
+ * hifuku.walker_probe.pass_rate: a survey opened at that count with a pool
+ * of a few passes, untimed warm-up passes, then the fastest of the timed
+ * passes.  The survey's buffers are destroyed before the return.
+ * @param {GPUDevice} device
+ * @param {import("./gpu/kernels.js").Kernels} kernels
+ * @param {{needsRuntime: boolean, runtimeGroup: number}} arithmetic
+ * @param {any} framework
+ * @param {any} task  a task that completeTask has completed
+ * @param {number} walkers
+ */
+async function passRate(device, kernels, arithmetic, framework, task, walkers) {
+  const C = framework.constants;
+  const perPass = walkers * task.K;
+  // One start state of 4 words a node for each seed (buildSetup).
+  const nSeeds = task.inputs.start_state.length / (4 * task.inputs.sizes.n_nodes);
+  const backend = await Backend.open(device, kernels, arithmetic, framework, task, {
+    M: walkers,
+    capacity: nSeeds + perPass * (C.walker_probe_warmup + C.walker_probe_passes + 1) });
+  try {
+    const keys = await backend.readKeys(0);
+    await backend.readStats();
+    let best = Infinity;
+    for (let i = 0; i < C.walker_probe_warmup + C.walker_probe_passes; i++) {
+      const started = performance.now();
+      await backend.submitBatch(keys, perPass, -Infinity);
+      if (i >= C.walker_probe_warmup) best = Math.min(best, (performance.now() - started) / 1000);
+    }
+    return perPass / best;
+  } finally {
+    backend.resident.release();
+  }
+}
+
 export class Backend {
   /**
    * @param {Resident} resident
@@ -90,21 +147,26 @@ export class Backend {
   /**
    * A backend where Python's prepare and seed end: the setup of the task,
    * built from its device inputs, with the seed placed in the pool, on this
-   * device.  The walker count is the one given, or else the largest the
-   * device's limits hold, halved on each out-of-memory error while the
-   * walkers' largest buffers are tried (WgslBackend.fit).  The pool's
-   * capacity is then halved on each out-of-memory error of the setup, down
-   * to what the seeds need (WgslBackend._allocate).
+   * device.  The walker count is the one given.  Otherwise the bound is the
+   * largest count the device's limits hold, halved on each out-of-memory
+   * error while the walkers' largest buffers are tried, and the walker
+   * probe times passes at counts up to the bound and keeps the smallest
+   * count near the best throughput (WgslBackend.fit).  The pool's capacity
+   * is then halved on each out-of-memory error of the setup, down to what
+   * the seeds need (WgslBackend._allocate).  capacity, when given, is the
+   * pool's capacity to begin with.  probe false keeps the bound, for a
+   * caller that needs the count to follow from the device's limits alone.
    * @param {GPUDevice} device
    * @param {import("./gpu/kernels.js").Kernels} kernels
    * @param {{needsRuntime: boolean, runtimeGroup: number}} arithmetic
    * @param {any} framework
    * @param {any} exported  a task of framework.json, with its parsed data
-   * @param {{M?: number}} [options]
+   * @param {{M?: number, capacity?: number, probe?: boolean}} [options]
    */
-  static async open(device, kernels, arithmetic, framework, exported, { M } = {}) {
+  static async open(device, kernels, arithmetic, framework, exported,
+                    { M, capacity: asked, probe = true } = {}) {
     // The device inputs, computed once from the task's parsed data, for every
-    // setup the loop below tries.
+    // setup the loop below tries, and for every count the walker probe times.
     const task = completeTask(framework, exported);
     // A buffer larger than either limit cannot be made, as in
     // WgslArchive._check_sizes.
@@ -114,9 +176,19 @@ export class Backend {
     const stated = M ?? (task.inputs.requested.n_walkers === "auto"
       ? undefined : task.inputs.requested.n_walkers);
     // A stated walker count is not measured (WgslBackend.fit).
-    const walkers = stated ?? await fitWalkers(device, task, chooseWalkers(framework, task, limits));
+    let walkers = stated;
+    if (walkers === undefined) {
+      walkers = await fitWalkers(device, task, chooseWalkers(framework, task, limits));
+      if (probe) {
+        walkers = await probeWalkers(walkers,
+          { fraction: framework.constants.walker_probe_fraction,
+            smallest: framework.constants.walker_probe_smallest },
+          probeKey(device, framework, task),
+          (m) => passRate(device, kernels, arithmetic, framework, task, m));
+      }
+    }
     /** @type {number|undefined} */
-    let capacity;
+    let capacity = asked;
     for (;;) {
       const built = buildSetup(framework, task, { M: walkers, limits, capacity });
       const sized = sizedTask(built);

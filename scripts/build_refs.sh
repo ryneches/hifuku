@@ -129,6 +129,12 @@ KEYS=(
   #golub2013matrix
   vanloan1977sensitivity
   higham2008functions
+  little1961queuing
+  hong2009analytical
+  #lim2022accelerated
+  cantupaz2000efficient
+  williams2009roofline
+  noble2009organizing
 )
 
 declare -A DOI=(
@@ -231,6 +237,12 @@ declare -A DOI=(
   [golub2013matrix]="10.56021/9781421407944"
   [vanloan1977sensitivity]="10.1137/0714065"
   [higham2008functions]="10.1137/1.9780898717778"
+  [little1961queuing]="10.1287/opre.9.3.383"
+  [hong2009analytical]="10.1145/1555754.1555775"
+  #[lim2022accelerated]="10.48550/arXiv.2202.01258"
+  [cantupaz2000efficient]="10.1007/978-1-4615-4369-5_9"
+  [williams2009roofline]="10.1145/1498765.1498785"
+  [noble2009organizing]="10.1371/journal.pcbi.1000424"
 )
 
 TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
@@ -458,6 +470,34 @@ cat >> "$OUT" <<'EOF'
   edition   = {},
   URL = {https://epubs.siam.org/doi/abs/10.1137/1.9781421407944},
   eprint = {https://epubs.siam.org/doi/pdf/10.1137/1.9781421407944}
+}
+
+@phdthesis{volkov2016latency,
+  author = {Volkov, Vasily},
+  title  = {Understanding Latency Hiding on {GPUs}},
+  school = {University of California, Berkeley},
+  year   = {2016},
+  month  = aug,
+  note   = {Technical Report UCB/EECS-2016-143},
+  url    = {https://www2.eecs.berkeley.edu/Pubs/TechRpts/2016/EECS-2016-143.html}
+}
+
+@article{lim2022accelerated,
+  title={Accelerated quality-diversity through massive parallelism},
+  author={Lim, Bryan and Allard, Maxime and Grillotti, Luca and Cully, Antoine},
+  journal={arXiv preprint arXiv:2202.01258},
+  year={2022}
+}
+
+@phdthesis{cantupaz1999designing,
+  author = {Cant{\'u}-Paz, Erick},
+  title  = {Designing Efficient and Accurate Parallel Genetic Algorithms},
+  school = {University of Illinois at Urbana-Champaign},
+  year   = {1999},
+  month  = jul,
+  note   = {IlliGAL Report No. 99017. Published in revised form as
+            \emph{Efficient and Accurate Parallel Genetic Algorithms},
+            Kluwer, 2001}
 }
 EOF
 

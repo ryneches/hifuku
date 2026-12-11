@@ -13,7 +13,7 @@ def _(mo):
     illumination notebook surveys.  A common base tree is perturbed by
     nearest-neighbor interchanges into three related topologies, and AliSim
     simulates a JC69 alignment along each.  The trees and alignments cache to
-    `datasets/survey_v019`.  Every step is idempotent: it skips when the
+    the shipped run of the study `survey-v019`.  Every step is idempotent: it skips when the
     cached file is already present, so re-running the notebook is safe.
     """)
     return
@@ -43,7 +43,7 @@ def _():
 @app.cell
 def _(Path):
 
-    DATA_DIR = Path("datasets/survey_v019")
+    DATA_DIR = Path("studies/survey-v019/results_trees/20260730T063953Z")
     DATA_DIR.mkdir(parents=True, exist_ok=True)
 
     IQTREE  = "iqtree"

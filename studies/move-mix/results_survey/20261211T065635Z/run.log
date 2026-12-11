@@ -1,0 +1,310 @@
+wrote /home/russell/Projects/hifuku-allocation/datasets/reference-surveys/explore-20261211T065635Z/geneB__m0-s0.h5: framework 6e40468de85e, 1 charts, 8 taxa, no runs.
+  built in 0.1 s; survey into it with 'hifuku survey BATCH.toml /home/russell/Projects/hifuku-allocation/datasets/reference-surveys/explore-20261211T065635Z/geneB__m0-s0.h5'
+== geneB__m0-s0-L1: mix 0 (0.043 0.107 0.800 0.050), seed 0, segment 1, 52224 variations
+warning: The QD-score is still growing (beta = 0.16 per doubling at 52,000 variations); the landscape has not settled to tau = 0.1. Projected total variations to the halt: about 5.3 million (logarithmic). The models disagree by design; read them as a range, not an estimate. The fitted negative exponential and Clench (Michaelis-Menten) models put the growth exponent at or below tau already, so they do not describe the growth of this survey.
+  geneB: 384 walkers, checkpoint every 3072, 34 elites in 3 s
+appended to /home/russell/Projects/hifuku-allocation/datasets/reference-surveys/explore-20261211T065635Z/geneB__m0-s0.h5: 1 surveys, 1 charts, 34 elites.
+  project 'geneB__m0-s0', run 'geneB__m0-s0-L1'; the file now holds 1 runs
+== geneB__m0-s0-L2: mix 0 (0.043 0.107 0.800 0.050), seed 0, segment 2, 52224 variations
+warning: The QD-score is still growing (beta = 0.20 per doubling at 100,000 variations); the landscape has not settled to tau = 0.1. Projected total variations to the halt: about 9.9 million (logarithmic). The models disagree by design; read them as a range, not an estimate. The fitted negative exponential and Clench (Michaelis-Menten) models put the growth exponent at or below tau already, so they do not describe the growth of this survey.
+  geneB: 384 walkers, checkpoint every 3072, 42 elites in 2 s
+appended to /home/russell/Projects/hifuku-allocation/datasets/reference-surveys/explore-20261211T065635Z/geneB__m0-s0.h5: 1 surveys, 1 charts, 42 elites.
+  project 'geneB__m0-s0', run 'geneB__m0-s0-L2'; the file now holds 2 runs
+== geneB__m0-s0-L3: mix 0 (0.043 0.107 0.800 0.050), seed 0, segment 3, 52224 variations
+warning: The QD-score is still growing (beta = 0.04 per doubling at 160,000 variations); the landscape has not settled to tau = 0.1. Projected total variations to the halt: about 160,000 (Clench (Michaelis-Menten)), about 5 million (logarithmic). The models disagree by design; read them as a range, not an estimate. The fitted negative exponential model puts the growth exponent at or below tau already, so it does not describe the growth of this survey.
+  geneB: 384 walkers, checkpoint every 3072, 42 elites in 3 s
+appended to /home/russell/Projects/hifuku-allocation/datasets/reference-surveys/explore-20261211T065635Z/geneB__m0-s0.h5: 1 surveys, 1 charts, 42 elites.
+  project 'geneB__m0-s0', run 'geneB__m0-s0-L3'; the file now holds 3 runs
+== geneB__m0-s0-L4: mix 0 (0.043 0.107 0.800 0.050), seed 0, segment 4, 52224 variations
+warning: The QD-score is still growing (beta = 0.01 per doubling at 210,000 variations); the landscape has not settled to tau = 0.1. Projected total variations to the halt: about 2 million (logarithmic). The models disagree by design; read them as a range, not an estimate. The fitted negative exponential and Clench (Michaelis-Menten) models put the growth exponent at or below tau already, so they do not describe the growth of this survey.
+  geneB: 384 walkers, checkpoint every 3072, 42 elites in 3 s
+appended to /home/russell/Projects/hifuku-allocation/datasets/reference-surveys/explore-20261211T065635Z/geneB__m0-s0.h5: 1 surveys, 1 charts, 42 elites.
+  project 'geneB__m0-s0', run 'geneB__m0-s0-L4'; the file now holds 4 runs
+== geneB__m0-s0-L5: mix 0 (0.043 0.107 0.800 0.050), seed 0, segment 5, 52224 variations
+  geneB: 384 walkers, checkpoint every 3072, 42 elites in 2 s
+appended to /home/russell/Projects/hifuku-allocation/datasets/reference-surveys/explore-20261211T065635Z/geneB__m0-s0.h5: 1 surveys, 1 charts, 42 elites.
+  project 'geneB__m0-s0', run 'geneB__m0-s0-L5'; the file now holds 5 runs
+== geneB__m0-s0-L5 halted
+== geneB__m0-s0-P1: post-stop segment 1 of 3, 52224 variations, halt off
+  geneB: 384 walkers, checkpoint every 3072, 42 elites in 3 s
+appended to /home/russell/Projects/hifuku-allocation/datasets/reference-surveys/explore-20261211T065635Z/geneB__m0-s0.h5: 1 surveys, 1 charts, 42 elites.
+  project 'geneB__m0-s0', run 'geneB__m0-s0-P1'; the file now holds 6 runs
+== geneB__m0-s0-P2: post-stop segment 2 of 3, 52224 variations, halt off
+  geneB: 384 walkers, checkpoint every 3072, 42 elites in 2 s
+appended to /home/russell/Projects/hifuku-allocation/datasets/reference-surveys/explore-20261211T065635Z/geneB__m0-s0.h5: 1 surveys, 1 charts, 42 elites.
+  project 'geneB__m0-s0', run 'geneB__m0-s0-P2'; the file now holds 7 runs
+== geneB__m0-s0-P3: post-stop segment 3 of 3, 52224 variations, halt off
+  geneB: 384 walkers, checkpoint every 3072, 42 elites in 3 s
+appended to /home/russell/Projects/hifuku-allocation/datasets/reference-surveys/explore-20261211T065635Z/geneB__m0-s0.h5: 1 surveys, 1 charts, 42 elites.
+  project 'geneB__m0-s0', run 'geneB__m0-s0-P3'; the file now holds 8 runs
+wrote /home/russell/Projects/hifuku-allocation/datasets/reference-surveys/explore-20261211T065635Z/geneB__m0-s1.h5: framework 6e40468de85e, 1 charts, 8 taxa, no runs.
+  built in 0.1 s; survey into it with 'hifuku survey BATCH.toml /home/russell/Projects/hifuku-allocation/datasets/reference-surveys/explore-20261211T065635Z/geneB__m0-s1.h5'
+== geneB__m0-s1-L1: mix 0 (0.043 0.107 0.800 0.050), seed 1, segment 1, 52224 variations
+warning: The QD-score is still growing (beta = 0.11 per doubling at 52,000 variations); the landscape has not settled to tau = 0.1. Projected total variations to the halt: about 1.7 million (logarithmic). The models disagree by design; read them as a range, not an estimate. The fitted negative exponential and Clench (Michaelis-Menten) models put the growth exponent at or below tau already, so they do not describe the growth of this survey.
+  geneB: 384 walkers, checkpoint every 3072, 37 elites in 2 s
+appended to /home/russell/Projects/hifuku-allocation/datasets/reference-surveys/explore-20261211T065635Z/geneB__m0-s1.h5: 1 surveys, 1 charts, 37 elites.
+  project 'geneB__m0-s1', run 'geneB__m0-s1-L1'; the file now holds 1 runs
+== geneB__m0-s1-L2: mix 0 (0.043 0.107 0.800 0.050), seed 1, segment 2, 52224 variations
+warning: The QD-score is still growing (beta = 0.09 per doubling at 100,000 variations); the landscape has not settled to tau = 0.1. Projected total variations to the halt: about 320,000 (logarithmic). The models disagree by design; read them as a range, not an estimate. The fitted negative exponential and Clench (Michaelis-Menten) models put the growth exponent at or below tau already, so they do not describe the growth of this survey.
+  geneB: 384 walkers, checkpoint every 3072, 39 elites in 2 s
+appended to /home/russell/Projects/hifuku-allocation/datasets/reference-surveys/explore-20261211T065635Z/geneB__m0-s1.h5: 1 surveys, 1 charts, 39 elites.
+  project 'geneB__m0-s1', run 'geneB__m0-s1-L2'; the file now holds 2 runs
+== geneB__m0-s1-L3: mix 0 (0.043 0.107 0.800 0.050), seed 1, segment 3, 52224 variations
+  geneB: 384 walkers, checkpoint every 3072, 39 elites in 2 s
+appended to /home/russell/Projects/hifuku-allocation/datasets/reference-surveys/explore-20261211T065635Z/geneB__m0-s1.h5: 1 surveys, 1 charts, 39 elites.
+  project 'geneB__m0-s1', run 'geneB__m0-s1-L3'; the file now holds 3 runs
+== geneB__m0-s1-L3 halted
+== geneB__m0-s1-P1: post-stop segment 1 of 3, 52224 variations, halt off
+  geneB: 384 walkers, checkpoint every 3072, 40 elites in 2 s
+appended to /home/russell/Projects/hifuku-allocation/datasets/reference-surveys/explore-20261211T065635Z/geneB__m0-s1.h5: 1 surveys, 1 charts, 40 elites.
+  project 'geneB__m0-s1', run 'geneB__m0-s1-P1'; the file now holds 4 runs
+== geneB__m0-s1-P2: post-stop segment 2 of 3, 52224 variations, halt off
+  geneB: 384 walkers, checkpoint every 3072, 40 elites in 3 s
+appended to /home/russell/Projects/hifuku-allocation/datasets/reference-surveys/explore-20261211T065635Z/geneB__m0-s1.h5: 1 surveys, 1 charts, 40 elites.
+  project 'geneB__m0-s1', run 'geneB__m0-s1-P2'; the file now holds 5 runs
+== geneB__m0-s1-P3: post-stop segment 3 of 3, 52224 variations, halt off
+  geneB: 384 walkers, checkpoint every 3072, 40 elites in 2 s
+appended to /home/russell/Projects/hifuku-allocation/datasets/reference-surveys/explore-20261211T065635Z/geneB__m0-s1.h5: 1 surveys, 1 charts, 40 elites.
+  project 'geneB__m0-s1', run 'geneB__m0-s1-P3'; the file now holds 6 runs
+wrote /home/russell/Projects/hifuku-allocation/datasets/reference-surveys/explore-20261211T065635Z/geneB__m0-s2.h5: framework 6e40468de85e, 1 charts, 8 taxa, no runs.
+  built in 0.1 s; survey into it with 'hifuku survey BATCH.toml /home/russell/Projects/hifuku-allocation/datasets/reference-surveys/explore-20261211T065635Z/geneB__m0-s2.h5'
+== geneB__m0-s2-L1: mix 0 (0.043 0.107 0.800 0.050), seed 2, segment 1, 52224 variations
+warning: The QD-score is still growing (beta = 0.12 per doubling at 52,000 variations); the landscape has not settled to tau = 0.1. Projected total variations to the halt: about 110,000 (Clench (Michaelis-Menten)), about 5.9 million (logarithmic). The models disagree by design; read them as a range, not an estimate. The fitted negative exponential model puts the growth exponent at or below tau already, so it does not describe the growth of this survey.
+  geneB: 384 walkers, checkpoint every 3072, 39 elites in 2 s
+appended to /home/russell/Projects/hifuku-allocation/datasets/reference-surveys/explore-20261211T065635Z/geneB__m0-s2.h5: 1 surveys, 1 charts, 39 elites.
+  project 'geneB__m0-s2', run 'geneB__m0-s2-L1'; the file now holds 1 runs
+== geneB__m0-s2-L2: mix 0 (0.043 0.107 0.800 0.050), seed 2, segment 2, 52224 variations
+warning: The QD-score is still growing (beta = 0.13 per doubling at 100,000 variations); the landscape has not settled to tau = 0.1. Projected total variations to the halt: about 2.4 million (logarithmic). The models disagree by design; read them as a range, not an estimate. The fitted negative exponential and Clench (Michaelis-Menten) models put the growth exponent at or below tau already, so they do not describe the growth of this survey.
+  geneB: 384 walkers, checkpoint every 3072, 43 elites in 2 s
+appended to /home/russell/Projects/hifuku-allocation/datasets/reference-surveys/explore-20261211T065635Z/geneB__m0-s2.h5: 1 surveys, 1 charts, 43 elites.
+  project 'geneB__m0-s2', run 'geneB__m0-s2-L2'; the file now holds 2 runs
+== geneB__m0-s2-L3: mix 0 (0.043 0.107 0.800 0.050), seed 2, segment 3, 52224 variations
+warning: The QD-score is still growing (beta = 0.06 per doubling at 160,000 variations); the landscape has not settled to tau = 0.1. Projected total variations to the halt: about 1.6 million (logarithmic). The models disagree by design; read them as a range, not an estimate. The fitted negative exponential and Clench (Michaelis-Menten) models put the growth exponent at or below tau already, so they do not describe the growth of this survey.
+  geneB: 384 walkers, checkpoint every 3072, 44 elites in 2 s
+appended to /home/russell/Projects/hifuku-allocation/datasets/reference-surveys/explore-20261211T065635Z/geneB__m0-s2.h5: 1 surveys, 1 charts, 44 elites.
+  project 'geneB__m0-s2', run 'geneB__m0-s2-L3'; the file now holds 3 runs
+== geneB__m0-s2-L4: mix 0 (0.043 0.107 0.800 0.050), seed 2, segment 4, 52224 variations
+warning: The QD-score is still growing (beta = 0.07 per doubling at 210,000 variations); the landscape has not settled to tau = 0.1. Projected total variations to the halt: about 830,000 (logarithmic). The models disagree by design; read them as a range, not an estimate. The fitted negative exponential and Clench (Michaelis-Menten) models put the growth exponent at or below tau already, so they do not describe the growth of this survey.
+  geneB: 384 walkers, checkpoint every 3072, 45 elites in 2 s
+appended to /home/russell/Projects/hifuku-allocation/datasets/reference-surveys/explore-20261211T065635Z/geneB__m0-s2.h5: 1 surveys, 1 charts, 45 elites.
+  project 'geneB__m0-s2', run 'geneB__m0-s2-L4'; the file now holds 4 runs
+== geneB__m0-s2-L5: mix 0 (0.043 0.107 0.800 0.050), seed 2, segment 5, 52224 variations
+warning: The QD-score is still growing (beta = 0.05 per doubling at 260,000 variations); the landscape has not settled to tau = 0.1. Projected total variations to the halt: about 450,000 (logarithmic). The models disagree by design; read them as a range, not an estimate. The fitted negative exponential and Clench (Michaelis-Menten) models put the growth exponent at or below tau already, so they do not describe the growth of this survey.
+  geneB: 384 walkers, checkpoint every 3072, 46 elites in 2 s
+appended to /home/russell/Projects/hifuku-allocation/datasets/reference-surveys/explore-20261211T065635Z/geneB__m0-s2.h5: 1 surveys, 1 charts, 46 elites.
+  project 'geneB__m0-s2', run 'geneB__m0-s2-L5'; the file now holds 5 runs
+== geneB__m0-s2-L6: mix 0 (0.043 0.107 0.800 0.050), seed 2, segment 6, 52224 variations
+  geneB: 384 walkers, checkpoint every 3072, 46 elites in 2 s
+appended to /home/russell/Projects/hifuku-allocation/datasets/reference-surveys/explore-20261211T065635Z/geneB__m0-s2.h5: 1 surveys, 1 charts, 46 elites.
+  project 'geneB__m0-s2', run 'geneB__m0-s2-L6'; the file now holds 6 runs
+== geneB__m0-s2-L6 halted
+== geneB__m0-s2-P1: post-stop segment 1 of 3, 52224 variations, halt off
+  geneB: 384 walkers, checkpoint every 3072, 46 elites in 2 s
+appended to /home/russell/Projects/hifuku-allocation/datasets/reference-surveys/explore-20261211T065635Z/geneB__m0-s2.h5: 1 surveys, 1 charts, 46 elites.
+  project 'geneB__m0-s2', run 'geneB__m0-s2-P1'; the file now holds 7 runs
+== geneB__m0-s2-P2: post-stop segment 2 of 3, 52224 variations, halt off
+  geneB: 384 walkers, checkpoint every 3072, 46 elites in 3 s
+appended to /home/russell/Projects/hifuku-allocation/datasets/reference-surveys/explore-20261211T065635Z/geneB__m0-s2.h5: 1 surveys, 1 charts, 46 elites.
+  project 'geneB__m0-s2', run 'geneB__m0-s2-P2'; the file now holds 8 runs
+== geneB__m0-s2-P3: post-stop segment 3 of 3, 52224 variations, halt off
+  geneB: 384 walkers, checkpoint every 3072, 46 elites in 3 s
+appended to /home/russell/Projects/hifuku-allocation/datasets/reference-surveys/explore-20261211T065635Z/geneB__m0-s2.h5: 1 surveys, 1 charts, 46 elites.
+  project 'geneB__m0-s2', run 'geneB__m0-s2-P3'; the file now holds 9 runs
+wrote /home/russell/Projects/hifuku-allocation/datasets/reference-surveys/explore-20261211T065635Z/geneB__m1-s0.h5: framework 6e40468de85e, 1 charts, 8 taxa, no runs.
+  built in 0.1 s; survey into it with 'hifuku survey BATCH.toml /home/russell/Projects/hifuku-allocation/datasets/reference-surveys/explore-20261211T065635Z/geneB__m1-s0.h5'
+== geneB__m1-s0-L1: mix 1 (0.100 0.250 0.600 0.050), seed 0, segment 1, 52224 variations
+warning: The QD-score is still growing (beta = 0.11 per doubling at 52,000 variations); the landscape has not settled to tau = 0.1. Projected total variations to the halt: about 600,000 (logarithmic). The models disagree by design; read them as a range, not an estimate. The fitted negative exponential and Clench (Michaelis-Menten) models put the growth exponent at or below tau already, so they do not describe the growth of this survey.
+  geneB: 384 walkers, checkpoint every 3072, 41 elites in 2 s
+appended to /home/russell/Projects/hifuku-allocation/datasets/reference-surveys/explore-20261211T065635Z/geneB__m1-s0.h5: 1 surveys, 1 charts, 41 elites.
+  project 'geneB__m1-s0', run 'geneB__m1-s0-L1'; the file now holds 1 runs
+== geneB__m1-s0-L2: mix 1 (0.100 0.250 0.600 0.050), seed 0, segment 2, 52224 variations
+warning: The QD-score is still growing (beta = 0.02 per doubling at 100,000 variations); the landscape has not settled to tau = 0.1. No fitted model can project the cost. The fitted negative exponential, Clench (Michaelis-Menten) and logarithmic models put the growth exponent at or below tau already, so they do not describe the growth of this survey.
+  geneB: 384 walkers, checkpoint every 3072, 41 elites in 2 s
+appended to /home/russell/Projects/hifuku-allocation/datasets/reference-surveys/explore-20261211T065635Z/geneB__m1-s0.h5: 1 surveys, 1 charts, 41 elites.
+  project 'geneB__m1-s0', run 'geneB__m1-s0-L2'; the file now holds 2 runs
+== geneB__m1-s0-L3: mix 1 (0.100 0.250 0.600 0.050), seed 0, segment 3, 52224 variations
+  geneB: 384 walkers, checkpoint every 3072, 41 elites in 2 s
+appended to /home/russell/Projects/hifuku-allocation/datasets/reference-surveys/explore-20261211T065635Z/geneB__m1-s0.h5: 1 surveys, 1 charts, 41 elites.
+  project 'geneB__m1-s0', run 'geneB__m1-s0-L3'; the file now holds 3 runs
+== geneB__m1-s0-L3 halted
+== geneB__m1-s0-P1: post-stop segment 1 of 3, 52224 variations, halt off
+  geneB: 384 walkers, checkpoint every 3072, 41 elites in 2 s
+appended to /home/russell/Projects/hifuku-allocation/datasets/reference-surveys/explore-20261211T065635Z/geneB__m1-s0.h5: 1 surveys, 1 charts, 41 elites.
+  project 'geneB__m1-s0', run 'geneB__m1-s0-P1'; the file now holds 4 runs
+== geneB__m1-s0-P2: post-stop segment 2 of 3, 52224 variations, halt off
+  geneB: 384 walkers, checkpoint every 3072, 42 elites in 2 s
+appended to /home/russell/Projects/hifuku-allocation/datasets/reference-surveys/explore-20261211T065635Z/geneB__m1-s0.h5: 1 surveys, 1 charts, 42 elites.
+  project 'geneB__m1-s0', run 'geneB__m1-s0-P2'; the file now holds 5 runs
+== geneB__m1-s0-P3: post-stop segment 3 of 3, 52224 variations, halt off
+  geneB: 384 walkers, checkpoint every 3072, 42 elites in 2 s
+appended to /home/russell/Projects/hifuku-allocation/datasets/reference-surveys/explore-20261211T065635Z/geneB__m1-s0.h5: 1 surveys, 1 charts, 42 elites.
+  project 'geneB__m1-s0', run 'geneB__m1-s0-P3'; the file now holds 6 runs
+wrote /home/russell/Projects/hifuku-allocation/datasets/reference-surveys/explore-20261211T065635Z/geneB__m1-s1.h5: framework 6e40468de85e, 1 charts, 8 taxa, no runs.
+  built in 0.1 s; survey into it with 'hifuku survey BATCH.toml /home/russell/Projects/hifuku-allocation/datasets/reference-surveys/explore-20261211T065635Z/geneB__m1-s1.h5'
+== geneB__m1-s1-L1: mix 1 (0.100 0.250 0.600 0.050), seed 1, segment 1, 52224 variations
+warning: The QD-score is still growing (beta = 0.06 per doubling at 52,000 variations); the landscape has not settled to tau = 0.1. Projected total variations to the halt: about 59,000 (negative exponential), about 86,000 (Clench (Michaelis-Menten)), about 2.2 million (logarithmic). The models disagree by design; read them as a range, not an estimate.
+  geneB: 384 walkers, checkpoint every 3072, 38 elites in 2 s
+appended to /home/russell/Projects/hifuku-allocation/datasets/reference-surveys/explore-20261211T065635Z/geneB__m1-s1.h5: 1 surveys, 1 charts, 38 elites.
+  project 'geneB__m1-s1', run 'geneB__m1-s1-L1'; the file now holds 1 runs
+== geneB__m1-s1-L2: mix 1 (0.100 0.250 0.600 0.050), seed 1, segment 2, 52224 variations
+  geneB: 384 walkers, checkpoint every 3072, 39 elites in 2 s
+appended to /home/russell/Projects/hifuku-allocation/datasets/reference-surveys/explore-20261211T065635Z/geneB__m1-s1.h5: 1 surveys, 1 charts, 39 elites.
+  project 'geneB__m1-s1', run 'geneB__m1-s1-L2'; the file now holds 2 runs
+== geneB__m1-s1-L2 halted
+== geneB__m1-s1-P1: post-stop segment 1 of 3, 52224 variations, halt off
+  geneB: 384 walkers, checkpoint every 3072, 42 elites in 2 s
+appended to /home/russell/Projects/hifuku-allocation/datasets/reference-surveys/explore-20261211T065635Z/geneB__m1-s1.h5: 1 surveys, 1 charts, 42 elites.
+  project 'geneB__m1-s1', run 'geneB__m1-s1-P1'; the file now holds 3 runs
+== geneB__m1-s1-P2: post-stop segment 2 of 3, 52224 variations, halt off
+  geneB: 384 walkers, checkpoint every 3072, 42 elites in 2 s
+appended to /home/russell/Projects/hifuku-allocation/datasets/reference-surveys/explore-20261211T065635Z/geneB__m1-s1.h5: 1 surveys, 1 charts, 42 elites.
+  project 'geneB__m1-s1', run 'geneB__m1-s1-P2'; the file now holds 4 runs
+== geneB__m1-s1-P3: post-stop segment 3 of 3, 52224 variations, halt off
+  geneB: 384 walkers, checkpoint every 3072, 42 elites in 2 s
+appended to /home/russell/Projects/hifuku-allocation/datasets/reference-surveys/explore-20261211T065635Z/geneB__m1-s1.h5: 1 surveys, 1 charts, 42 elites.
+  project 'geneB__m1-s1', run 'geneB__m1-s1-P3'; the file now holds 5 runs
+wrote /home/russell/Projects/hifuku-allocation/datasets/reference-surveys/explore-20261211T065635Z/geneB__m1-s2.h5: framework 6e40468de85e, 1 charts, 8 taxa, no runs.
+  built in 0.1 s; survey into it with 'hifuku survey BATCH.toml /home/russell/Projects/hifuku-allocation/datasets/reference-surveys/explore-20261211T065635Z/geneB__m1-s2.h5'
+== geneB__m1-s2-L1: mix 1 (0.100 0.250 0.600 0.050), seed 2, segment 1, 52224 variations
+warning: The QD-score is still growing (beta = 0.17 per doubling at 52,000 variations); the landscape has not settled to tau = 0.1. Projected total variations to the halt: about 130,000 (Clench (Michaelis-Menten)), about 13 million (logarithmic). The models disagree by design; read them as a range, not an estimate. The fitted negative exponential model puts the growth exponent at or below tau already, so it does not describe the growth of this survey.
+  geneB: 384 walkers, checkpoint every 3072, 41 elites in 2 s
+appended to /home/russell/Projects/hifuku-allocation/datasets/reference-surveys/explore-20261211T065635Z/geneB__m1-s2.h5: 1 surveys, 1 charts, 41 elites.
+  project 'geneB__m1-s2', run 'geneB__m1-s2-L1'; the file now holds 1 runs
+== geneB__m1-s2-L2: mix 1 (0.100 0.250 0.600 0.050), seed 2, segment 2, 52224 variations
+warning: The QD-score is still growing (beta = 0.13 per doubling at 100,000 variations); the landscape has not settled to tau = 0.1. Projected total variations to the halt: about 6.3 million (logarithmic). The models disagree by design; read them as a range, not an estimate. The fitted negative exponential and Clench (Michaelis-Menten) models put the growth exponent at or below tau already, so they do not describe the growth of this survey.
+  geneB: 384 walkers, checkpoint every 3072, 45 elites in 2 s
+appended to /home/russell/Projects/hifuku-allocation/datasets/reference-surveys/explore-20261211T065635Z/geneB__m1-s2.h5: 1 surveys, 1 charts, 45 elites.
+  project 'geneB__m1-s2', run 'geneB__m1-s2-L2'; the file now holds 2 runs
+== geneB__m1-s2-L3: mix 1 (0.100 0.250 0.600 0.050), seed 2, segment 3, 52224 variations
+warning: The QD-score is still growing (beta = 0.06 per doubling at 160,000 variations); the landscape has not settled to tau = 0.1. Projected total variations to the halt: about 2.5 million (logarithmic). The models disagree by design; read them as a range, not an estimate. The fitted negative exponential and Clench (Michaelis-Menten) models put the growth exponent at or below tau already, so they do not describe the growth of this survey.
+  geneB: 384 walkers, checkpoint every 3072, 46 elites in 2 s
+appended to /home/russell/Projects/hifuku-allocation/datasets/reference-surveys/explore-20261211T065635Z/geneB__m1-s2.h5: 1 surveys, 1 charts, 46 elites.
+  project 'geneB__m1-s2', run 'geneB__m1-s2-L3'; the file now holds 3 runs
+== geneB__m1-s2-L4: mix 1 (0.100 0.250 0.600 0.050), seed 2, segment 4, 52224 variations
+warning: The QD-score is still growing (beta = 0.01 per doubling at 210,000 variations); the landscape has not settled to tau = 0.1. Projected total variations to the halt: about 910,000 (logarithmic). The models disagree by design; read them as a range, not an estimate. The fitted negative exponential and Clench (Michaelis-Menten) models put the growth exponent at or below tau already, so they do not describe the growth of this survey.
+  geneB: 384 walkers, checkpoint every 3072, 46 elites in 2 s
+appended to /home/russell/Projects/hifuku-allocation/datasets/reference-surveys/explore-20261211T065635Z/geneB__m1-s2.h5: 1 surveys, 1 charts, 46 elites.
+  project 'geneB__m1-s2', run 'geneB__m1-s2-L4'; the file now holds 4 runs
+== geneB__m1-s2-L5: mix 1 (0.100 0.250 0.600 0.050), seed 2, segment 5, 52224 variations
+  geneB: 384 walkers, checkpoint every 3072, 46 elites in 2 s
+appended to /home/russell/Projects/hifuku-allocation/datasets/reference-surveys/explore-20261211T065635Z/geneB__m1-s2.h5: 1 surveys, 1 charts, 46 elites.
+  project 'geneB__m1-s2', run 'geneB__m1-s2-L5'; the file now holds 5 runs
+== geneB__m1-s2-L5 halted
+== geneB__m1-s2-P1: post-stop segment 1 of 3, 52224 variations, halt off
+  geneB: 384 walkers, checkpoint every 3072, 46 elites in 2 s
+appended to /home/russell/Projects/hifuku-allocation/datasets/reference-surveys/explore-20261211T065635Z/geneB__m1-s2.h5: 1 surveys, 1 charts, 46 elites.
+  project 'geneB__m1-s2', run 'geneB__m1-s2-P1'; the file now holds 6 runs
+== geneB__m1-s2-P2: post-stop segment 2 of 3, 52224 variations, halt off
+  geneB: 384 walkers, checkpoint every 3072, 46 elites in 2 s
+appended to /home/russell/Projects/hifuku-allocation/datasets/reference-surveys/explore-20261211T065635Z/geneB__m1-s2.h5: 1 surveys, 1 charts, 46 elites.
+  project 'geneB__m1-s2', run 'geneB__m1-s2-P2'; the file now holds 7 runs
+== geneB__m1-s2-P3: post-stop segment 3 of 3, 52224 variations, halt off
+  geneB: 384 walkers, checkpoint every 3072, 46 elites in 3 s
+appended to /home/russell/Projects/hifuku-allocation/datasets/reference-surveys/explore-20261211T065635Z/geneB__m1-s2.h5: 1 surveys, 1 charts, 46 elites.
+  project 'geneB__m1-s2', run 'geneB__m1-s2-P3'; the file now holds 8 runs
+wrote /home/russell/Projects/hifuku-allocation/datasets/reference-surveys/explore-20261211T065635Z/geneB__m2-s0.h5: framework 6e40468de85e, 1 charts, 8 taxa, no runs.
+  built in 0.1 s; survey into it with 'hifuku survey BATCH.toml /home/russell/Projects/hifuku-allocation/datasets/reference-surveys/explore-20261211T065635Z/geneB__m2-s0.h5'
+== geneB__m2-s0-L1: mix 2 (0.186 0.464 0.300 0.050), seed 0, segment 1, 52224 variations
+warning: The QD-score is still growing (beta = 0.13 per doubling at 52,000 variations); the landscape has not settled to tau = 0.1. Projected total variations to the halt: about 520,000 (logarithmic). The models disagree by design; read them as a range, not an estimate. The fitted negative exponential and Clench (Michaelis-Menten) models put the growth exponent at or below tau already, so they do not describe the growth of this survey.
+  geneB: 384 walkers, checkpoint every 3072, 42 elites in 2 s
+appended to /home/russell/Projects/hifuku-allocation/datasets/reference-surveys/explore-20261211T065635Z/geneB__m2-s0.h5: 1 surveys, 1 charts, 42 elites.
+  project 'geneB__m2-s0', run 'geneB__m2-s0-L1'; the file now holds 1 runs
+== geneB__m2-s0-L2: mix 2 (0.186 0.464 0.300 0.050), seed 0, segment 2, 52224 variations
+warning: The QD-score is still growing (beta = 0.08 per doubling at 100,000 variations); the landscape has not settled to tau = 0.1. Projected total variations to the halt: about 150,000 (logarithmic). The models disagree by design; read them as a range, not an estimate. The fitted negative exponential and Clench (Michaelis-Menten) models put the growth exponent at or below tau already, so they do not describe the growth of this survey.
+  geneB: 384 walkers, checkpoint every 3072, 44 elites in 2 s
+appended to /home/russell/Projects/hifuku-allocation/datasets/reference-surveys/explore-20261211T065635Z/geneB__m2-s0.h5: 1 surveys, 1 charts, 44 elites.
+  project 'geneB__m2-s0', run 'geneB__m2-s0-L2'; the file now holds 2 runs
+== geneB__m2-s0-L3: mix 2 (0.186 0.464 0.300 0.050), seed 0, segment 3, 52224 variations
+  geneB: 384 walkers, checkpoint every 3072, 44 elites in 2 s
+appended to /home/russell/Projects/hifuku-allocation/datasets/reference-surveys/explore-20261211T065635Z/geneB__m2-s0.h5: 1 surveys, 1 charts, 44 elites.
+  project 'geneB__m2-s0', run 'geneB__m2-s0-L3'; the file now holds 3 runs
+== geneB__m2-s0-L3 halted
+== geneB__m2-s0-P1: post-stop segment 1 of 3, 52224 variations, halt off
+  geneB: 384 walkers, checkpoint every 3072, 45 elites in 2 s
+appended to /home/russell/Projects/hifuku-allocation/datasets/reference-surveys/explore-20261211T065635Z/geneB__m2-s0.h5: 1 surveys, 1 charts, 45 elites.
+  project 'geneB__m2-s0', run 'geneB__m2-s0-P1'; the file now holds 4 runs
+== geneB__m2-s0-P2: post-stop segment 2 of 3, 52224 variations, halt off
+  geneB: 384 walkers, checkpoint every 3072, 45 elites in 2 s
+appended to /home/russell/Projects/hifuku-allocation/datasets/reference-surveys/explore-20261211T065635Z/geneB__m2-s0.h5: 1 surveys, 1 charts, 45 elites.
+  project 'geneB__m2-s0', run 'geneB__m2-s0-P2'; the file now holds 5 runs
+== geneB__m2-s0-P3: post-stop segment 3 of 3, 52224 variations, halt off
+  geneB: 384 walkers, checkpoint every 3072, 45 elites in 2 s
+appended to /home/russell/Projects/hifuku-allocation/datasets/reference-surveys/explore-20261211T065635Z/geneB__m2-s0.h5: 1 surveys, 1 charts, 45 elites.
+  project 'geneB__m2-s0', run 'geneB__m2-s0-P3'; the file now holds 6 runs
+wrote /home/russell/Projects/hifuku-allocation/datasets/reference-surveys/explore-20261211T065635Z/geneB__m2-s1.h5: framework 6e40468de85e, 1 charts, 8 taxa, no runs.
+  built in 0.1 s; survey into it with 'hifuku survey BATCH.toml /home/russell/Projects/hifuku-allocation/datasets/reference-surveys/explore-20261211T065635Z/geneB__m2-s1.h5'
+== geneB__m2-s1-L1: mix 2 (0.186 0.464 0.300 0.050), seed 1, segment 1, 52224 variations
+warning: The QD-score is still growing (beta = 0.07 per doubling at 52,000 variations); the landscape has not settled to tau = 0.1. Projected total variations to the halt: about 55,000 (negative exponential), about 75,000 (Clench (Michaelis-Menten)), about 1 million (logarithmic). The models disagree by design; read them as a range, not an estimate.
+  geneB: 384 walkers, checkpoint every 3072, 41 elites in 2 s
+appended to /home/russell/Projects/hifuku-allocation/datasets/reference-surveys/explore-20261211T065635Z/geneB__m2-s1.h5: 1 surveys, 1 charts, 41 elites.
+  project 'geneB__m2-s1', run 'geneB__m2-s1-L1'; the file now holds 1 runs
+== geneB__m2-s1-L2: mix 2 (0.186 0.464 0.300 0.050), seed 1, segment 2, 52224 variations
+  geneB: 384 walkers, checkpoint every 3072, 41 elites in 2 s
+appended to /home/russell/Projects/hifuku-allocation/datasets/reference-surveys/explore-20261211T065635Z/geneB__m2-s1.h5: 1 surveys, 1 charts, 41 elites.
+  project 'geneB__m2-s1', run 'geneB__m2-s1-L2'; the file now holds 2 runs
+== geneB__m2-s1-L2 halted
+== geneB__m2-s1-P1: post-stop segment 1 of 3, 52224 variations, halt off
+  geneB: 384 walkers, checkpoint every 3072, 42 elites in 2 s
+appended to /home/russell/Projects/hifuku-allocation/datasets/reference-surveys/explore-20261211T065635Z/geneB__m2-s1.h5: 1 surveys, 1 charts, 42 elites.
+  project 'geneB__m2-s1', run 'geneB__m2-s1-P1'; the file now holds 3 runs
+== geneB__m2-s1-P2: post-stop segment 2 of 3, 52224 variations, halt off
+  geneB: 384 walkers, checkpoint every 3072, 42 elites in 2 s
+appended to /home/russell/Projects/hifuku-allocation/datasets/reference-surveys/explore-20261211T065635Z/geneB__m2-s1.h5: 1 surveys, 1 charts, 42 elites.
+  project 'geneB__m2-s1', run 'geneB__m2-s1-P2'; the file now holds 4 runs
+== geneB__m2-s1-P3: post-stop segment 3 of 3, 52224 variations, halt off
+  geneB: 384 walkers, checkpoint every 3072, 42 elites in 2 s
+appended to /home/russell/Projects/hifuku-allocation/datasets/reference-surveys/explore-20261211T065635Z/geneB__m2-s1.h5: 1 surveys, 1 charts, 42 elites.
+  project 'geneB__m2-s1', run 'geneB__m2-s1-P3'; the file now holds 5 runs
+wrote /home/russell/Projects/hifuku-allocation/datasets/reference-surveys/explore-20261211T065635Z/geneB__m2-s2.h5: framework 6e40468de85e, 1 charts, 8 taxa, no runs.
+  built in 0.1 s; survey into it with 'hifuku survey BATCH.toml /home/russell/Projects/hifuku-allocation/datasets/reference-surveys/explore-20261211T065635Z/geneB__m2-s2.h5'
+== geneB__m2-s2-L1: mix 2 (0.186 0.464 0.300 0.050), seed 2, segment 1, 52224 variations
+warning: The QD-score is still growing (beta = 0.13 per doubling at 52,000 variations); the landscape has not settled to tau = 0.1. Projected total variations to the halt: about 400,000 (logarithmic). The models disagree by design; read them as a range, not an estimate. The fitted negative exponential and Clench (Michaelis-Menten) models put the growth exponent at or below tau already, so they do not describe the growth of this survey.
+  geneB: 384 walkers, checkpoint every 3072, 40 elites in 2 s
+appended to /home/russell/Projects/hifuku-allocation/datasets/reference-surveys/explore-20261211T065635Z/geneB__m2-s2.h5: 1 surveys, 1 charts, 40 elites.
+  project 'geneB__m2-s2', run 'geneB__m2-s2-L1'; the file now holds 1 runs
+== geneB__m2-s2-L2: mix 2 (0.186 0.464 0.300 0.050), seed 2, segment 2, 52224 variations
+warning: The QD-score is still growing (beta = 0.13 per doubling at 100,000 variations); the landscape has not settled to tau = 0.1. Projected total variations to the halt: about 720,000 (logarithmic). The models disagree by design; read them as a range, not an estimate. The fitted negative exponential and Clench (Michaelis-Menten) models put the growth exponent at or below tau already, so they do not describe the growth of this survey.
+  geneB: 384 walkers, checkpoint every 3072, 46 elites in 2 s
+appended to /home/russell/Projects/hifuku-allocation/datasets/reference-surveys/explore-20261211T065635Z/geneB__m2-s2.h5: 1 surveys, 1 charts, 46 elites.
+  project 'geneB__m2-s2', run 'geneB__m2-s2-L2'; the file now holds 2 runs
+== geneB__m2-s2-L3: mix 2 (0.186 0.464 0.300 0.050), seed 2, segment 3, 52224 variations
+warning: The QD-score is still growing (beta = 0.07 per doubling at 160,000 variations); the landscape has not settled to tau = 0.1. Projected total variations to the halt: about 560,000 (logarithmic). The models disagree by design; read them as a range, not an estimate. The fitted negative exponential and Clench (Michaelis-Menten) models put the growth exponent at or below tau already, so they do not describe the growth of this survey.
+  geneB: 384 walkers, checkpoint every 3072, 46 elites in 2 s
+appended to /home/russell/Projects/hifuku-allocation/datasets/reference-surveys/explore-20261211T065635Z/geneB__m2-s2.h5: 1 surveys, 1 charts, 46 elites.
+  project 'geneB__m2-s2', run 'geneB__m2-s2-L3'; the file now holds 3 runs
+== geneB__m2-s2-L4: mix 2 (0.186 0.464 0.300 0.050), seed 2, segment 4, 52224 variations
+warning: The QD-score is still growing (beta = 0.03 per doubling at 210,000 variations); the landscape has not settled to tau = 0.1. Projected total variations to the halt: about 240,000 (logarithmic). The models disagree by design; read them as a range, not an estimate. The fitted negative exponential and Clench (Michaelis-Menten) models put the growth exponent at or below tau already, so they do not describe the growth of this survey.
+  geneB: 384 walkers, checkpoint every 3072, 46 elites in 2 s
+appended to /home/russell/Projects/hifuku-allocation/datasets/reference-surveys/explore-20261211T065635Z/geneB__m2-s2.h5: 1 surveys, 1 charts, 46 elites.
+  project 'geneB__m2-s2', run 'geneB__m2-s2-L4'; the file now holds 4 runs
+== geneB__m2-s2-L5: mix 2 (0.186 0.464 0.300 0.050), seed 2, segment 5, 52224 variations
+warning: The QD-score is still growing (beta = 0.02 per doubling at 260,000 variations); the landscape has not settled to tau = 0.1. No fitted model can project the cost. The fitted negative exponential, Clench (Michaelis-Menten) and logarithmic models put the growth exponent at or below tau already, so they do not describe the growth of this survey.
+  geneB: 384 walkers, checkpoint every 3072, 46 elites in 2 s
+appended to /home/russell/Projects/hifuku-allocation/datasets/reference-surveys/explore-20261211T065635Z/geneB__m2-s2.h5: 1 surveys, 1 charts, 46 elites.
+  project 'geneB__m2-s2', run 'geneB__m2-s2-L5'; the file now holds 5 runs
+== geneB__m2-s2-L6: mix 2 (0.186 0.464 0.300 0.050), seed 2, segment 6, 52224 variations
+  geneB: 384 walkers, checkpoint every 3072, 46 elites in 2 s
+appended to /home/russell/Projects/hifuku-allocation/datasets/reference-surveys/explore-20261211T065635Z/geneB__m2-s2.h5: 1 surveys, 1 charts, 46 elites.
+  project 'geneB__m2-s2', run 'geneB__m2-s2-L6'; the file now holds 6 runs
+== geneB__m2-s2-L6 halted
+== geneB__m2-s2-P1: post-stop segment 1 of 3, 52224 variations, halt off
+  geneB: 384 walkers, checkpoint every 3072, 46 elites in 2 s
+appended to /home/russell/Projects/hifuku-allocation/datasets/reference-surveys/explore-20261211T065635Z/geneB__m2-s2.h5: 1 surveys, 1 charts, 46 elites.
+  project 'geneB__m2-s2', run 'geneB__m2-s2-P1'; the file now holds 7 runs
+== geneB__m2-s2-P2: post-stop segment 2 of 3, 52224 variations, halt off
+  geneB: 384 walkers, checkpoint every 3072, 46 elites in 2 s
+appended to /home/russell/Projects/hifuku-allocation/datasets/reference-surveys/explore-20261211T065635Z/geneB__m2-s2.h5: 1 surveys, 1 charts, 46 elites.
+  project 'geneB__m2-s2', run 'geneB__m2-s2-P2'; the file now holds 8 runs
+== geneB__m2-s2-P3: post-stop segment 3 of 3, 52224 variations, halt off
+  geneB: 384 walkers, checkpoint every 3072, 51 elites in 3 s
+appended to /home/russell/Projects/hifuku-allocation/datasets/reference-surveys/explore-20261211T065635Z/geneB__m2-s2.h5: 1 surveys, 1 charts, 51 elites.
+  project 'geneB__m2-s2', run 'geneB__m2-s2-P3'; the file now holds 9 runs
+/home/russell/Projects/hifuku-allocation/datasets/reference-surveys/explore-20261211T065635Z/geneB__m0-s0.h5: 8 runs, 8 records, 0 problems
+/home/russell/Projects/hifuku-allocation/datasets/reference-surveys/explore-20261211T065635Z/geneB__m0-s1.h5: 6 runs, 6 records, 0 problems
+/home/russell/Projects/hifuku-allocation/datasets/reference-surveys/explore-20261211T065635Z/geneB__m0-s2.h5: 9 runs, 9 records, 0 problems
+/home/russell/Projects/hifuku-allocation/datasets/reference-surveys/explore-20261211T065635Z/geneB__m1-s0.h5: 6 runs, 6 records, 0 problems
+/home/russell/Projects/hifuku-allocation/datasets/reference-surveys/explore-20261211T065635Z/geneB__m1-s1.h5: 5 runs, 5 records, 0 problems
+/home/russell/Projects/hifuku-allocation/datasets/reference-surveys/explore-20261211T065635Z/geneB__m1-s2.h5: 8 runs, 8 records, 0 problems
+/home/russell/Projects/hifuku-allocation/datasets/reference-surveys/explore-20261211T065635Z/geneB__m2-s0.h5: 6 runs, 6 records, 0 problems
+/home/russell/Projects/hifuku-allocation/datasets/reference-surveys/explore-20261211T065635Z/geneB__m2-s1.h5: 5 runs, 5 records, 0 problems
+/home/russell/Projects/hifuku-allocation/datasets/reference-surveys/explore-20261211T065635Z/geneB__m2-s2.h5: 9 runs, 9 records, 0 problems

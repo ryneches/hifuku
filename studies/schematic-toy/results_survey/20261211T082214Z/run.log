@@ -1,0 +1,15 @@
+$ /home/russell/miniforge3/bin/python -m hifuku.cli framework build framework.toml --out schematic.h5
+wrote schematic.h5: framework 6e40468de85e, 1 charts, 8 taxa, no runs.
+  built in 0.1 s; survey into it with 'hifuku survey BATCH.toml schematic.h5'
+$ /home/russell/miniforge3/bin/python -m hifuku.cli survey schematic-L1.toml schematic.h5 --device cuda
+warning: this budget gives 2 checkpoints.  The QD-score rule judges a checkpoint only at 4 or more times the variations of the first checkpoint and at 2000 or more variations, which is checkpoint 4 here, so this survey can halt at 0 checkpoints at most and will probably run the full budget.  Raise n_iters.
+warning: The growth of the QD-score has not been measured past the guard after 6,100 variations, so the survey could not halt at tau = 0.1. No fitted model can project the cost.
+  geneB: 384 walkers, checkpoint every 3072, 22 elites in 2 s
+appended to schematic.h5: 1 surveys, 1 charts, 22 elites.
+  project 'schematic', run 'schematic-L1'; the file now holds 1 runs
+$ /home/russell/miniforge3/bin/python -m hifuku.cli survey schematic-L2.toml schematic.h5 --device cuda
+  geneB: 384 walkers, checkpoint every 3072, 42 elites in 3 s
+appended to schematic.h5: 1 surveys, 1 charts, 42 elites.
+  project 'schematic', run 'schematic-L2'; the file now holds 2 runs
+$ /home/russell/miniforge3/bin/python -m hifuku.cli verify schematic.h5
+schematic.h5: 2 runs, 2 records, 0 problems

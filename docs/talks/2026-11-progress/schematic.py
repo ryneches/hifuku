@@ -34,9 +34,9 @@ OUT = Path(sys.argv[1] if len(sys.argv) > 1 else ".")
 # The figures in figures/ are those shown at the talk.  They were drawn at
 # commit 07cd182 from the synthetic survey explore-20261120T063308Z, which the
 # CUDA engine recorded before it rescaled by powers of two.  That survey was
-# replaced in the repository by explore-20261206T173445Z, which this script now
-# reads, so a new run draws a figure that differs from the talk's in small
-# details.  To draw the talk's figure again:
+# replaced in the repository by later runs of the same design, the latest of
+# which this script now reads, so a new run draws a figure that differs from
+# the talk's in its details.  To draw the talk's figure again:
 #
 #     git worktree add /tmp/talk-2026-11 07cd182
 #     cd /tmp/talk-2026-11
@@ -48,8 +48,8 @@ OUT = Path(sys.argv[1] if len(sys.argv) > 1 else ".")
 # commit names it by an absolute path in the main checkout) and run
 # "python schematic.py figures" from docs/talks/2026-11-progress, with
 # PYTHONPATH set to the worktree's src.
-RUN = (Path(__file__).resolve().parents[3] / "datasets" / "reference-surveys"
-       / "explore-20261206T173445Z" / "geneB__m0-s0.h5")
+RUN = (Path(__file__).resolve().parents[3] / "studies" / "move-mix"
+       / "results_survey" / "20261211T065635Z" / "geneB__m0-s0.h5")
 
 # Tokens of the reference palette: surface, ink, and one sequential ramp.
 SURFACE = "#fcfcfb"
@@ -88,7 +88,7 @@ plt.rcParams.update({
     "savefig.facecolor": SURFACE})
 
 survey = Survey.load(RUN)
-halted = next(r for r in survey.runs if r.surveys[0].converged)
+halted = next(r for r in survey.runs if r.surveys[0].halted)
 archive = halted.surveys[0].archive
 tri = archive.anchors
 labels = survey.charts[0].anchors

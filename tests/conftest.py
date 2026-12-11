@@ -37,6 +37,22 @@ def pytest_addoption(parser):
              "intact, and that this commit reads and writes them")
 
 
+@pytest.fixture(autouse=True, scope="session")
+def _walker_probe_cache(tmp_path_factory):
+    """Keep the walker probe's cache in a folder of the test session, so the
+    tests never read or write the cache of the user who runs them."""
+    import os
+
+    from hifuku.walker_probe import CACHE_VARIABLE
+    before = os.environ.get(CACHE_VARIABLE)
+    os.environ[CACHE_VARIABLE] = str(tmp_path_factory.mktemp("walker-probe-cache"))
+    yield
+    if before is None:
+        os.environ.pop(CACHE_VARIABLE, None)
+    else:
+        os.environ[CACHE_VARIABLE] = before
+
+
 def pytest_report_header(config):
     from tests.wgsl_support import device_report
     return device_report()
@@ -82,7 +98,8 @@ def schema11_record():
     """A survey file of schema 11, which this build refuses.
 
     The current code cannot write schema 11, so the fixture gives the stored
-    file ``datasets/fixtures/old_schema/schema11_record.h5``.  To make it again,
+    file ``old_schema/schema11_record.h5`` of the test fixtures
+    (``tests/fixture_inputs.py``).  To make it again,
     check out commit 80ab8b8, the last build that writes schema 11, and run,
     from the repository root with the package installed from that checkout::
 
@@ -210,7 +227,7 @@ def make_record(framework, gene, *, cell=0.02, logL=-100.0, keys=((0, 0),),
         landscape=np.zeros((2, LANDSCAPE_WIDTH)),
         moves=np.zeros((2, 4, len(MOVE_COUNTERS)), dtype=np.int64),
         qd=np.array([[logL, 1.0, logL]] * 2),
-        checkpoint_seconds=(1.0,), converged=True,
+        checkpoint_seconds=(1.0,), halted=True,
         halt_iter=1, model="lg", n_iters=100, seed=asked.seed, device="cpu",
         n_walkers=n_walkers, checkpoint_every=checkpoint_every,
         wall_seconds=1.0, cpu_seconds=1.0,

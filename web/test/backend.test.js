@@ -90,8 +90,10 @@ async function geneB() {
 test("on an out-of-memory error of the walkers' buffers the walker count halves", async () => {
   const { fw, task, device, arithmetic, kernels, limits } = await geneB();
   const first = chooseWalkers(fw, task, limits);
-  // The probe of the walkers' buffers fails twice; the setup then fits.
-  const b = await Backend.open(tight(device, (k) => k <= 2), kernels, arithmetic, fw, task);
+  // The probe of the walkers' buffers fails twice; the setup then fits.  The
+  // throughput probe is off, so the count is the memory fit's.
+  const b = await Backend.open(tight(device, (k) => k <= 2), kernels, arithmetic, fw, task,
+                               { probe: false });
   expect(b.task.M).toBe(Math.floor(Math.floor(first / 2) / 2));
   expect((await b.readStats()).nKeys).toBe(SEED.niches.length);
   b.release();
@@ -105,9 +107,20 @@ test("on an out-of-memory error of the setup the pool's capacity halves", async 
   // The probe passes, and the first setup fails, with the validation errors
   // that follow from a buffer that could not be made.
   const b = await Backend.open(tight(device, (k) => k === 2, { invalidToo: true }),
-                               kernels, arithmetic, fw, task);
+                               kernels, arithmetic, fw, task, { probe: false });
   expect(b.task.M).toBe(first);
   expect(b.task.pool.capacity).toBe(Math.floor(full / 2));
+  expect((await b.readStats()).nKeys).toBe(SEED.niches.length);
+  b.release();
+  device.destroy();
+});
+
+test("the throughput probe keeps a count within the memory fit's bound", async () => {
+  const { fw, task, device, arithmetic, kernels, limits } = await geneB();
+  const bound = chooseWalkers(fw, task, limits);
+  const b = await Backend.open(device, kernels, arithmetic, fw, task);
+  expect(b.task.M).toBeLessThanOrEqual(bound);
+  expect(b.task.M).toBeGreaterThanOrEqual(Math.min(bound, fw.constants.walker_probe_smallest));
   expect((await b.readStats()).nKeys).toBe(SEED.niches.length);
   b.release();
   device.destroy();

@@ -21,7 +21,7 @@ def framework(synthetic_spec):
 def batch(synthetic_spec):
     return Batch(framework=synthetic_spec, label="pass1",
                  work=[WorkSpec(chart=0, genes=["gA", "gB"])],
-                 params={"n_iters": 200, "converge": False}, gpu_params={})
+                 params={"n_iters": 200, "halt": False}, gpu_params={})
 
 
 def test_a_run_carries_the_digest_of_the_framework_it_ran_in(batch, framework):
@@ -66,7 +66,7 @@ def test_a_gene_is_surveyed_on_a_chart_it_does_not_anchor(synthetic_spec):
     framework = Framework.build(synthetic_spec)
     batch = Batch(framework=synthetic_spec, label="one",
                   work=[WorkSpec(chart=0, genes=["gB"])],
-                  params={"n_iters": 200, "converge": False}, gpu_params={})
+                  params={"n_iters": 200, "halt": False}, gpu_params={})
     survey = Survey.run(batch, framework, device="cpu")
     assert [r.gene for r in survey.runs[0].surveys] == ["gB"]
     assert framework.charts[0].anchors == ("gA", "gB", "gC")
@@ -81,11 +81,11 @@ def test_two_batches_meet_in_one_file(tmp_path, synthetic_spec):
     framework = Framework.build(synthetic_spec)
     first = Batch(framework=synthetic_spec, label="sketch",
                   work=[WorkSpec(chart=0, genes=["gA"])],
-                  params={"n_iters": 200, "cell": 0.05, "converge": False},
+                  params={"n_iters": 200, "cell": 0.05, "halt": False},
                   gpu_params={})
     second = Batch(framework=synthetic_spec, label="deep",
                    work=[WorkSpec(chart=0, genes=["gB"])],
-                   params={"n_iters": 400, "cell": 0.01, "converge": False},
+                   params={"n_iters": 400, "cell": 0.01, "halt": False},
                    gpu_params={})
     path = tmp_path / "project.h5"
     survey = Survey.run(first, framework, device="cpu")
@@ -110,7 +110,7 @@ def test_an_edit_after_the_build_does_not_reach_the_survey(tmp_path, synthetic_s
     framework = Framework.build(synthetic_spec)
     batch = Batch(framework=synthetic_spec, label="x",
                   work=[WorkSpec(chart=0, genes=["gA"])],
-                  params={"n_iters": 200, "converge": False, "seed": 0},
+                  params={"n_iters": 200, "halt": False, "seed": 0},
                   gpu_params={})
     before = Survey.run(batch, framework, device="cpu").runs[0].surveys[0]
     from pathlib import Path

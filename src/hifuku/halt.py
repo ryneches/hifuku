@@ -13,7 +13,8 @@ of effort multiplies the QD-score by ``2**beta``.  A survey halts at a
 checkpoint when ``beta <= tau`` there and at its half checkpoint, so the low
 reading holds across two consecutive doublings and a one-doubling stall of
 growth does not halt it.  Only checkpoints at least
-``HALT_QD_GUARD_DOUBLINGS`` doublings past the first are judged.
+``HALT_QD_GUARD_DOUBLINGS`` doublings past the first, and at least
+``HALT_QD_GUARD_VARIATIONS`` variations into the survey, are judged.
 
 When a budget ends before the halt, three accumulation functions (Soberon
 and Llorente 1993) are fitted to the survey's QD-score history and each
@@ -31,7 +32,7 @@ import warnings
 import numpy as np
 from scipy.optimize import OptimizeWarning, brentq, curve_fit
 
-from hifuku.constants import HALT_QD_GUARD_DOUBLINGS
+from hifuku.constants import HALT_QD_GUARD_DOUBLINGS, HALT_QD_GUARD_VARIATIONS
 
 
 def qd_scores(sums, counts, offset: float) -> np.ndarray:
@@ -63,11 +64,12 @@ def growth_exponent(variations, qd, i: int) -> float | None:
 
 def past_guard(variations, i: int) -> bool:
     """True when checkpoint ``i`` is at least ``HALT_QD_GUARD_DOUBLINGS``
-    doublings past the first checkpoint with positive variations."""
+    doublings past the first checkpoint with positive variations, and at
+    least ``HALT_QD_GUARD_VARIATIONS`` variations into the survey."""
     variations = np.asarray(variations, float)
     positive = variations[variations > 0.0]
-    return bool(positive.size and variations[i] >= positive[0] * 2.0 ** (
-        HALT_QD_GUARD_DOUBLINGS))
+    return bool(positive.size and variations[i] >= max(
+        positive[0] * 2.0 ** HALT_QD_GUARD_DOUBLINGS, HALT_QD_GUARD_VARIATIONS))
 
 
 def qd_halts(variations, sums, counts, minima, i: int, tau: float, *,

@@ -191,7 +191,7 @@ def _params(backend):
     from hifuku.params import ArchiveParams
     return ArchiveParams.resolve(backend.caps.defaults, dict(
         cell=0.1, n_iters=256, seed=0, logl_margin=25.0,
-        checkpoint_every=128, converge=False))
+        checkpoint_every=128, halt=False))
 
 
 class TestBothEnginesRefuseAtPrepare:

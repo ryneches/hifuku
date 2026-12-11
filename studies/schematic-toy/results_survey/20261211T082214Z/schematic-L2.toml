@@ -1,0 +1,21 @@
+framework = "framework.toml"
+label = "schematic-L2"
+
+[[work]]
+chart = 0
+genes = ["geneB"]
+resume = "schematic-L1"
+
+[params]
+n_iters = 3000000
+cell = "auto"
+n_walkers = 384
+checkpoint_every = 3072
+walk_steps = 1
+seed = 0
+p_move_spr = 0.043
+p_move_nni = 0.107
+p_move_slide = 0.800
+p_move_scale = 0.050
+qd_tau = 0.100
+force_full_run = false

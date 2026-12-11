@@ -16,7 +16,7 @@ import { minOf } from "./numeric.js";
 /**
  * The outcome of a survey.
  * @typedef {{stopReason: "halted"|"budget"|"stopped"|"device-lost"|"no-keys"|"paused",
- *   converged: boolean, haltIter: number, history: number[][], landscape: (number|null)[][],
+ *   halted: boolean, haltIter: number, history: number[][], landscape: (number|null)[][],
  *   qd: number[][], moves: number[][], checkpointSeconds: number[], wallSeconds: number, pausedSeconds: number,
  *   elites: {i: number, j: number, logl: number, z: number|null, newick: string|null}[],
  *   dropped: number|null, capacity: number|null, hostRng: object, lostMessage: string|null}} SurveyResult
@@ -122,7 +122,7 @@ export async function runSurvey(b, framework, { onCheckpoint, onPause, pause, si
   const moves = [];
   /** @type {number[]} */
   const checkpointSeconds = [];
-  let converged = false;
+  let halted = false;
   let haltIter = -1;
   /** @type {SurveyResult["stopReason"]} */
   let stopReason = "budget";
@@ -135,7 +135,7 @@ export async function runSurvey(b, framework, { onCheckpoint, onPause, pause, si
    * @param {{elites: SurveyResult["elites"], dropped: number|null, capacity: number|null}} done
    * @returns {SurveyResult}
    */
-  const resultOf = (reason, done) => ({ stopReason: reason, converged, haltIter,
+  const resultOf = (reason, done) => ({ stopReason: reason, halted, haltIter,
     history: history.map((r) => [...r]), landscape: landscape.map((r) => [...r]),
     qd: qd.map((r) => [...r]), moves: moves.map((r) => [...r]),
     checkpointSeconds: [...checkpointSeconds],
@@ -195,10 +195,10 @@ export async function runSurvey(b, framework, { onCheckpoint, onPause, pause, si
         qd.push(qdRow(last.logl, qd));
         landscape.push(landscapeRow(last.ij, last.logl, last.floor, C));
         const { halts, beta } = qdDecision(history.slice(-qd.length).map((r) => r[0]), qd,
-          p.qd_tau, C.halt_qd_guard_doublings);
+          p.qd_tau, C.halt_qd_guard_doublings, C.halt_qd_guard_variations);
         const halting = task.asks_for_a_halt && halts;
         if (halting) {
-          converged = true;
+          halted = true;
           haltIter = total;
         }
         if (fresh) {

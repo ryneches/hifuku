@@ -51,7 +51,7 @@ from hifuku.taxa import TaxonTable
 
 MARKERS = ("pATPase-polinto", "rnapol1", "tf2s", "capsid", "dnapol", "vltf3",
            "primase", "rnapol2")
-_M = Path("datasets/ncldv_markers")
+_M = Path("studies/ncldv-markers/results_alignments/20260807T095843Z")
 
 tt = TaxonTable()
 trees = {n: nj_tree(load_alignment(str(_M / f"{n}.faa"), tt), tt)

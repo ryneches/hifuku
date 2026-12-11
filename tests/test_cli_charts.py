@@ -23,7 +23,7 @@ from hifuku.framework import FrameworkSpec
 from hifuku.params import SelectionParams
 from hifuku.survey_io import Survey
 
-_SYNTH = Path(__file__).resolve().parents[1] / "datasets" / "fixtures" / "synthetic_2d"
+from tests.fixture_inputs import SYNTHETIC_2D as _SYNTH  # noqa: E402
 
 pytestmark = pytest.mark.skipif(not (_SYNTH / "geneA.fasta").exists(),
                                 reason="synthetic dataset absent")
@@ -97,7 +97,7 @@ def test_the_written_files_need_no_edits(tmp_path):
     main(["charts", *_ALNS, "--out", str(fpath), "--model", "jc69"])
     out = tmp_path / "s.h5"
     main(["survey", str(_batch_beside(fpath)), str(out), "--device", "cpu",
-          "--n-iters", "1500", "--cell", "0.2", "--no-converge"])
+          "--n-iters", "1500", "--cell", "0.2", "--no-halt"])
     assert Survey.load(out).charts
 
 
@@ -130,7 +130,7 @@ def test_a_pool_of_two_alignments_exits(tmp_path, capsys):
 def test_run_produces_a_survey(tmp_path):
     out = tmp_path / "s.h5"
     main(["run", *_ALNS, str(out), "--device", "cpu", "--model", "jc69",
-          "--n-iters", "1500", "--cell", "0.2", "--no-converge"])
+          "--n-iters", "1500", "--cell", "0.2", "--no-halt"])
     survey = Survey.load(out)
     assert survey.charts
     assert survey.runs[0].surveys
@@ -140,7 +140,7 @@ def test_save_plan_records_the_selection(tmp_path):
     out = tmp_path / "s.h5"
     plan_path = tmp_path / "plan.toml"
     main(["run", *_ALNS, str(out), "--device", "cpu", "--model", "jc69",
-          "--n-iters", "1500", "--cell", "0.2", "--no-converge",
+          "--n-iters", "1500", "--cell", "0.2", "--no-halt",
           "--save-plan", str(plan_path)])
     assert plan_path.exists()
     assert FrameworkSpec.from_toml(plan_path).charts
@@ -152,7 +152,7 @@ def test_the_saved_plan_reproduces_the_same_charts(tmp_path):
     first = tmp_path / "a.h5"
     plan_path = tmp_path / "plan.toml"
     main(["run", *_ALNS, str(first), "--device", "cpu", "--model", "jc69",
-          "--n-iters", "1500", "--cell", "0.2", "--no-converge",
+          "--n-iters", "1500", "--cell", "0.2", "--no-halt",
           "--save-plan", str(plan_path)])
     second = tmp_path / "b.h5"
     main(["survey", str(_batch_beside(plan_path)), str(second),
@@ -175,14 +175,14 @@ def test_run_equals_the_two_step_path(tmp_path):
     one = tmp_path / "one.h5"
     main(["run", *_ALNS, str(one), "--device", "cpu", "--model", "jc69",
           "--n-iters", "1500", "--cell", "0.2", "--seed", "0",
-          "--no-converge"])
+          "--no-halt"])
 
     plan_path = tmp_path / "plan.toml"
     main(["charts", *_ALNS, "--out", str(plan_path), "--model", "jc69"])
     two = tmp_path / "two.h5"
     main(["survey", str(_batch_beside(plan_path)), str(two), "--device", "cpu",
           "--n-iters", "1500", "--cell", "0.2", "--seed", "0",
-          "--no-converge"])
+          "--no-halt"])
 
     a, b = Survey.load(one), Survey.load(two)
     assert a.framework.digest() == b.framework.digest()
@@ -203,13 +203,13 @@ def test_the_two_paths_agree_on_the_task_digest(tmp_path):
     one = tmp_path / "one.h5"
     main(["run", *_ALNS, str(one), "--device", "cpu", "--model", "jc69",
           "--n-iters", "1500", "--cell", "0.2", "--seed", "0",
-          "--no-converge"])
+          "--no-halt"])
     plan_path = tmp_path / "plan.toml"
     main(["charts", *_ALNS, "--out", str(plan_path), "--model", "jc69"])
     two = tmp_path / "two.h5"
     main(["survey", str(_batch_beside(plan_path)), str(two), "--device", "cpu",
           "--n-iters", "1500", "--cell", "0.2", "--seed", "0",
-          "--no-converge"])
+          "--no-halt"])
 
     a, b = Survey.load(one), Survey.load(two)
     assert sorted(a.index()["task_digest"]) == sorted(b.index()["task_digest"])
@@ -218,7 +218,7 @@ def test_the_two_paths_agree_on_the_task_digest(tmp_path):
 def test_run_accepts_a_selection_threshold(tmp_path):
     out = tmp_path / "s.h5"
     main(["run", *_ALNS, str(out), "--device", "cpu", "--model", "jc69",
-          "--n-iters", "1500", "--cell", "0.2", "--no-converge",
+          "--n-iters", "1500", "--cell", "0.2", "--no-halt",
           "--tol", "0.5"])
     assert Survey.load(out).charts
 

@@ -46,14 +46,15 @@ function growth(v, qd, i) {
 
 /**
  * True when checkpoint i is guard doublings past the first checkpoint with
- * positive variations.
+ * positive variations, and at least floor variations into the survey.
  * @param {number[]} v
  * @param {number} i
  * @param {number} guard
+ * @param {number} floor
  */
-function pastGuard(v, i, guard) {
+function pastGuard(v, i, guard, floor) {
   const first = v.find((x) => x > 0);
-  return first !== undefined && v[i] >= first * 2 ** guard;
+  return first !== undefined && v[i] >= Math.max(first * 2 ** guard, floor);
 }
 
 /**
@@ -62,15 +63,19 @@ function pastGuard(v, i, guard) {
  * @param {number[]} variations
  * @param {[number, number, number][]} rows
  * @param {number} tau
- * @param {number} guard
+ * @param {number} guard the guard in doublings past the first checkpoint
+ * @param {number} floor the guard in variations
  * @returns {{halts: boolean, beta: number|null}}
  */
-export function qdDecision(variations, rows, tau, guard) {
+export function qdDecision(variations, rows, tau, guard, floor) {
+  if (!Number.isFinite(guard) || !Number.isFinite(floor)) {
+    throw new Error("the QD-score rule needs its guard in doublings and in variations");
+  }
   const i = rows.length - 1;
   if (rows[i][1] === 0) return { halts: false, beta: null };
   const offset = rows[i][2];
   const qd = rows.map(([s, n]) => s - n * offset);
-  const past = pastGuard(variations, i, guard);
+  const past = pastGuard(variations, i, guard, floor);
   const beta = past ? growth(variations, qd, i) : null;
   let halts = false;
   if (past && beta !== null && beta <= tau) {

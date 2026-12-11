@@ -20,7 +20,6 @@ moment's thought about which of the two it is.
 """
 from __future__ import annotations
 
-from pathlib import Path
 
 import numpy as np
 import pytest
@@ -43,7 +42,7 @@ from hifuku.substitution import jc69
 from hifuku.taxa import TaxonTable
 from hifuku.tree_io import HifukuTree
 
-_SYNTH = Path(__file__).resolve().parents[1] / "datasets" / "fixtures" / "synthetic_2d"
+from tests.fixture_inputs import SYNTHETIC_2D as _SYNTH  # noqa: E402
 
 _BACKENDS = ["cpu"]
 if _CUDA:
@@ -98,7 +97,7 @@ def _params(backend, ctx, **kw):
     protocol by hand asks in the same order the driver does.
     """
     base = dict(cell=0.125, n_iters=4096, seed=0, logl_margin=15.0,
-                checkpoint_every=512, converge=False)
+                checkpoint_every=512, halt=False)
     base.update(kw)
     return backend.fit(ctx, ArchiveParams.resolve(backend.caps.defaults, base))
 
@@ -142,6 +141,16 @@ def test_capability_defaults_name_real_parameters(backend):
     known = {f.name for f in dataclasses.fields(ArchiveParams)}
     assert set(backend.caps.defaults) <= known
     ArchiveParams.resolve(backend.caps.defaults)      # must not raise
+
+
+def test_a_stated_walker_count_is_kept_and_not_probed(backend, ctx, monkeypatch):
+    """The fit settles the cadence of a stated count without timing passes."""
+    from hifuku import walker_probe
+    monkeypatch.setattr(walker_probe, "pass_rate",
+                        lambda *a: pytest.fail("a stated walker count was probed"))
+    fitted = backend.fit(ctx, ArchiveParams.resolve(backend.caps.defaults, {
+        "cell": 0.125, "n_iters": 4096, "seed": 0, "n_walkers": 24}))
+    assert fitted.n_walkers == 24 and not fitted.needs_fitting
 
 
 def test_prepare_runs_no_survey_work(backend, ctx):

@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import dataclasses
 import textwrap
-from pathlib import Path
 
 import pytest
 
@@ -19,7 +18,7 @@ from hifuku.cli import build_parser, main
 from hifuku.params import UNSET, ArchiveParams, GpuParams
 from hifuku.survey_io import Survey
 
-_SYNTH = Path(__file__).resolve().parents[1] / "datasets" / "fixtures" / "synthetic_2d"
+from tests.fixture_inputs import SYNTHETIC_2D as _SYNTH  # noqa: E402
 
 pytestmark = pytest.mark.skipif(not (_SYNTH / "geneA.fasta").exists(),
                                 reason="synthetic dataset absent")
@@ -56,7 +55,7 @@ def _batch_file(tmp_path, extra_params="", work=None, charts=None):
         n_iters = 2000
         seed = 0
         logl_margin = 15.0
-        converge = false
+        halt = false
         {extra_params}
 
         [framework]
@@ -147,10 +146,10 @@ def test_a_supplied_flag_is_read():
 
 def test_a_boolean_parameter_has_a_negative_flag():
     parser = build_parser()
-    on = parser.parse_args(["survey", "p.toml", "o.h5", "--converge"])
-    off = parser.parse_args(["survey", "p.toml", "o.h5", "--no-converge"])
-    assert on.converge is True
-    assert off.converge is False
+    on = parser.parse_args(["survey", "p.toml", "o.h5", "--halt"])
+    off = parser.parse_args(["survey", "p.toml", "o.h5", "--no-halt"])
+    assert on.halt is True
+    assert off.halt is False
 
 
 def test_an_optional_float_accepts_none():
@@ -229,7 +228,7 @@ def test_four_alignments_are_accepted(tmp_path):
           str(_SYNTH / "geneA.fasta"), str(_SYNTH / "geneB.fasta"),
           str(_SYNTH / "geneC.fasta"), str(d), str(out),
           "--device", "cpu", "--model", "jc69", "--cell", "0.125",
-          "--n-iters", "2000", "--no-converge",
+          "--n-iters", "2000", "--no-halt",
           "--chart", "geneA,geneB,geneC"])
     survey = Survey.load(out)
     assert len(survey.alignments) == 4
@@ -245,7 +244,7 @@ def test_the_chart_flag_repeats_for_more_charts(tmp_path):
           str(_SYNTH / "geneA.fasta"), str(_SYNTH / "geneB.fasta"),
           str(_SYNTH / "geneC.fasta"), str(d), str(out),
           "--device", "cpu", "--model", "jc69", "--cell", "0.125",
-          "--n-iters", "2000", "--no-converge",
+          "--n-iters", "2000", "--no-halt",
           "--chart", "geneA,geneB,geneC", "--chart", "geneB,geneC,geneD",
           "--gene", "geneA"])
     survey = Survey.load(out)

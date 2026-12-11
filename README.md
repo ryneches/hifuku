@@ -223,11 +223,12 @@ one engine, give `--device cuda`, `--device wgsl` or `--device cpu`.
 ## Quick start
 
 In the `hifuku` folder that you cloned, survey three small simulated genes,
-then read the result. The survey takes a few seconds.
+then read the result. The survey takes a few seconds. The genes are a run of
+the study `studies/synthetic-2d/`.
 
 ```
-hifuku run datasets/synthetic_2d/geneA.fasta datasets/synthetic_2d/geneB.fasta \
-    datasets/synthetic_2d/geneC.fasta survey.h5
+GENES=studies/synthetic-2d/results_alignments/20261211T083210Z
+hifuku run $GENES/geneA.fasta $GENES/geneB.fasta $GENES/geneC.fasta survey.h5
 hifuku inspect survey.h5
 hifuku verify survey.h5
 ```

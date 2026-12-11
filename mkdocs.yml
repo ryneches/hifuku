@@ -44,6 +44,20 @@ nav:
   - Home: index.md
   - Try It in Your Browser: app.md
   - Naming & Terminology: naming.md
+  - Studies:
+    - studies/README.md
+    - Synthetic Example: studies/synthetic-2d/README.md
+    - Nucleocytoviricota Markers: studies/ncldv-markers/README.md
+    - Move Mix: studies/move-mix/README.md
+    - Nucleocytoviricota Ordination: studies/ncldv-ordination/README.md
+    - GTDB Archaea: studies/gtdb-archaea/README.md
+    - GTDB RNA Polymerase: studies/gtdb-rnapol/README.md
+    - Benchmark Classes: studies/benchmark-classes/README.md
+    - Batch Effort Scale: studies/batch-effort-scale/README.md
+    - Halting Benchmark: studies/halting/README.md
+    - Survey Schematic: studies/schematic-toy/README.md
+    - Illumination Demo: studies/survey-v019/README.md
+    - Test Fixtures: studies/test-fixtures/README.md
   - Benchmarks:
     - benchmarks/index.md
     - Summary: benchmarks/summary.md
@@ -124,6 +138,8 @@ nav:
       - Quality Diversity and the QD-score (Pugh et al. 2016): theory/literature/pugh2016quality.md
       - Quality-Diversity Optimization (Chatzilygeroudis et al. 2021): theory/literature/chatzilygeroudis2021qd.md
       - Bayesian Optimization (Shahriari et al. 2016): theory/literature/shahriari2016bayesopt.md
+    - Research Practice:
+      - Organizing a Project (Noble 2009): theory/literature/noble2009organizing.md
     - Sequential Stopping:
       - Fixed-Width Intervals (Chow & Robbins 1965): theory/literature/chow1965asymptotic.md
       - Stopping Rules for Simulation (Glynn & Whitt 1992): theory/literature/glynn1992asymptotic.md
@@ -135,6 +151,7 @@ nav:
     - Numerical Methods:
       - Rounding Error (Higham 2002): theory/literature/higham2002.md
       - Jacobi Eigensolver and the Matrix Exponential (Rutishauser 1966; Demmel & Veselić 1992; Golub & Van Loan 2013; Van Loan 1977; Higham 2008; ECMA-262): theory/literature/eigensystems-and-transition-matrices.md
+      - Latency Hiding and Batch Size (Little 1961; Volkov 2016; Hong & Kim 2009; Williams et al. 2009; Lim et al. 2022; Cantú-Paz 2001): theory/literature/walker-allocation.md
     - Coevolution and Cophylogeny:
       - Coevolution (Hafner & Nadler 1988): theory/literature/hafner1988coevolution.md
       - Cospeciation (Hafner et al. 1994): theory/literature/hafner1994cospeciating.md
@@ -168,6 +185,13 @@ markdown_extensions:
       anchor_linenums: true
   - pymdownx.superfences
   - pymdownx.inlinehilite
+  # docs/studies/ mirrors studies/: each README.md there includes the README
+  # of the same path under studies/ at build time, so the relative links
+  # between them work on the site as in the repository.  A missing file
+  # stops the build.
+  - pymdownx.snippets:
+      base_path: ["."]
+      check_paths: true
   - pymdownx.emoji:
       emoji_index: !!python/name:material.extensions.emoji.twemoji
       emoji_generator: !!python/name:material.extensions.emoji.to_svg

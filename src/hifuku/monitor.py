@@ -47,7 +47,7 @@ from hifuku.constants import _DEFAULT_REPORTS
 #: Values already on the host for the halt test.  These cost nothing.
 FREE_NAMES = frozenset({
     "task", "iters", "n_filled", "best_logL", "coverage", "precision",
-    "beta", "converged", "final", "elapsed", "closing",
+    "beta", "halted", "final", "elapsed", "closing",
     "elite_ij", "elite_logL", "grid",
 })
 
@@ -86,7 +86,7 @@ class Checkpoint:
     best_logL: float
     coverage: float
     precision: float
-    converged: bool
+    halted: bool
     final: bool
     elapsed: float
     logL_map: np.ndarray | None = None

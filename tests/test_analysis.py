@@ -104,7 +104,7 @@ def _survey(*runs):
 
 def test_qd_history_reads_the_rows_of_a_record_with_fewer_rows_than_history():
     history = np.zeros((6, 5))
-    history[:, 0] = [0, 100, 200, 400, 800, 1600]
+    history[:, 0] = [0, 1000, 2000, 4000, 8000, 16000]
     # The record continues a parent with no rows, so it holds four rows.
     sums = np.array([10.0, 20.0, 40.0, 80.0])
     counts = np.array([2.0, 3.0, 4.0, 5.0])
@@ -112,7 +112,7 @@ def test_qd_history_reads_the_rows_of_a_record_with_fewer_rows_than_history():
     qd = np.column_stack([sums, counts, minima])
     survey = _survey(_run("a", "ab initio", qd=qd, history=history))
     v, q, beta = analysis.qd_history(survey)
-    assert np.array_equal(v, [200, 400, 800, 1600])
+    assert np.array_equal(v, [2000, 4000, 8000, 16000])
     assert np.allclose(q, sums - counts * -2.0)
     # The guard is two doublings past the first positive variation count.
     assert np.all(np.isnan(beta[:2])) and np.all(np.isfinite(beta[2:]))
@@ -388,7 +388,7 @@ def test_the_datum_range_refuses_an_empty_study_and_a_missing_shoreline():
         datum_range({"a": _shore(1.5), "b": None})
 
 
-def _status_record(*, halt_rule="qd_score", converged=False, halt_iter=-1,
+def _status_record(*, halt_rule="qd_score", halted=False, halt_iter=-1,
                    betas=(0.6, 0.6, 0.6, 0.6, 0.5, 0.45, 0.4),
                    with_qd=True):
     from hifuku.params import ArchiveParams
@@ -399,7 +399,7 @@ def _status_record(*, halt_rule="qd_score", converged=False, halt_iter=-1,
         q.append(q[-1] * 2.0 ** b)
     history = np.array([(x, 1, 0.0, 0.0, 0.0) for x in v])
     qd = np.array([(s, 1.0, 0.0) for s in q]) if with_qd else None
-    return SimpleNamespace(params=params, history=history, qd=qd, converged=converged,
+    return SimpleNamespace(params=params, history=history, qd=qd, halted=halted,
                            halt_iter=halt_iter)
 
 
@@ -414,7 +414,7 @@ def test_halt_status_of_a_survey_still_growing():
 
 def test_halt_status_of_a_halted_survey_has_no_projections():
     from hifuku.analysis import halt_status
-    s = halt_status(_status_record(converged=True, halt_iter=12800))
+    s = halt_status(_status_record(halted=True, halt_iter=12800))
     assert s.halted and s.halted_at == 12800 and s.projections == {}
 
 

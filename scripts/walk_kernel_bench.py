@@ -89,7 +89,7 @@ def measure(n_taxa, n_patterns, n_walkers, n_passes, n_repeat, restricted):
     backend = CudaBackend()
     params = ArchiveParams.resolve(backend.caps.defaults, dict(
         cell=0.1, n_iters=4096, seed=0, logl_margin=25.0,
-        checkpoint_every=1024, converge=False, n_walkers=n_walkers))
+        checkpoint_every=1024, halt=False, n_walkers=n_walkers))
     handle = backend.prepare(ctx, params)
     backend.seed(handle)
 

@@ -1,0 +1,5 @@
+$ /home/russell/miniforge3/bin/python ../../draw_schematic.py --survey ../../results_survey/20261211T082214Z/schematic.h5 --early schematic-L1 --out .
+kept      (1, 6) -> (0, 5): candidate -1634.35
+discarded (-1, 7) -> (0, 7): candidate -1593.08, elite -1569.06
+replaces  (-2, 10) -> (-2, 9): candidate -1587.92, elite -1603.99
+gate -1645.02 .. -1565.96; final archive 42 niches

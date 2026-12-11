@@ -4,7 +4,7 @@ import warnings
 
 import numpy as np
 import pytest
-from hifuku.constants import HALT_QD_GUARD_DOUBLINGS
+from hifuku.constants import HALT_QD_GUARD_DOUBLINGS, HALT_QD_GUARD_VARIATIONS
 from hifuku.halt import (_count, budget_message, fit_models, growth_exponent,
                          qd_halts, qd_scores, variations_to_tau)
 
@@ -39,6 +39,16 @@ def test_a_slow_survey_halts_after_the_guard_and_not_before():
                  if qd_halts(v, q, counts, minima, i, 0.25))
     assert v[first] >= v[1] * 2 ** HALT_QD_GUARD_DOUBLINGS
     assert not qd_halts(v, q, counts, minima, 2, 0.25)
+
+
+def test_a_survey_with_small_checkpoints_halts_no_sooner_than_the_floor():
+    """A device fit at one walker checkpoints every few variations.  Its
+    guard in doublings ends after a few dozen, and the floor holds it."""
+    v = np.array([0.0] + [8.0 * k for k in range(1, 1001)])
+    q = np.maximum(v, 1.0) ** 0.01
+    counts = np.ones_like(v); minima = np.zeros_like(v)
+    first = next(i for i in range(len(v)) if qd_halts(v, q, counts, minima, i, 0.25))
+    assert v[first] >= HALT_QD_GUARD_VARIATIONS > v[1] * 2 ** HALT_QD_GUARD_DOUBLINGS
 
 
 def test_a_fast_survey_never_halts():
@@ -121,9 +131,10 @@ def _totals(msg):
 def test_no_projected_total_is_at_or_below_the_variations_spent():
     # A pure power law has beta = 0.4 at every checkpoint, but each fitted
     # model saturates, so its exponent can fall to tau before the end.
-    v = np.array([0.0] + [125.0 * 2 ** k for k in range(8)])
+    # The first checkpoint is at the floor, so the guard in doublings decides.
+    v = np.array([0.0] + [HALT_QD_GUARD_VARIATIONS * 2.0 ** k for k in range(8)])
     q = 100.0 * v ** 0.4
-    assert v[-1] == 16000.0
+    assert v[-1] == 128 * HALT_QD_GUARD_VARIATIONS
     msg = budget_message(v, q, 0.40, 0.25)
     assert _totals(msg) == []
     assert "No fitted model can project the cost." in msg

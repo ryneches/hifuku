@@ -2,7 +2,7 @@
 this commit.
 
 The example data are stored surveys, not part of hifuku itself: the synthetic
-three-gene survey in ``datasets/reference-surveys/``, and the NCLDV surveys in
+three-gene survey in ``studies/move-mix/results_survey/``, and the NCLDV surveys in
 ``surveys/move-mix/`` and ``surveys/ncldv-ordination/`` when a machine holds
 them.  They take more than a few minutes to make again, so these tests run only
 with ``pytest --datasets``, in CI and before a release is tagged.  The default
@@ -37,9 +37,9 @@ except Exception:  # noqa: BLE001 - any failure to load CUDA means no CUDA
     _CUDA_OK = False
 
 #: The synthetic survey, which the repository holds.  Its records are of
-#: schema 15.  It is small, so every file of it is checked.
-SYNTHETIC = (Path(__file__).parents[1] / "datasets" / "reference-surveys"
-             / "explore-20261206T173445Z")
+#: schema 16.  It is small, so every file of it is checked.
+SYNTHETIC = (Path(__file__).parents[1] / "studies" / "move-mix" / "results_survey"
+             / "20261211T065635Z")
 
 SURVEYS = Path(__file__).parents[1] / "surveys"
 
@@ -86,10 +86,9 @@ def _records(survey) -> dict:
 
 ROOT = Path(__file__).parents[1]
 
-#: The READMEs beside the inputs of the example surveys, which hold their
-#: manifests.
-MANIFEST_READMES = (ROOT / "datasets" / "synthetic_2d" / "README.md",
-                    ROOT / "datasets" / "ncldv_markers" / "README.md")
+#: The READMEs that hold the manifests of the example surveys.
+MANIFEST_READMES = (ROOT / "studies" / "move-mix" / "README.md",
+                    ROOT / "studies" / "ncldv-ordination" / "README.md")
 
 
 def _segments(stem: str, tokens) -> list:
@@ -140,7 +139,7 @@ def _holdings(path: Path) -> dict:
 
 
 def test_every_example_survey_has_a_manifest():
-    assert {"datasets/reference-surveys/explore-20261206T173445Z",
+    assert {"studies/move-mix/results_survey/20261211T065635Z",
             "surveys/move-mix/explore-20261207T050920Z",
             "surveys/ncldv-ordination"} <= set(_manifests())
 
@@ -224,7 +223,7 @@ def test_the_first_segment_replays(tmp_path):
 def test_a_record_that_halted_replays_its_halt(tmp_path):
     """The QD-score rule stops the replay at the checkpoint the record states."""
     survey = _copied("geneB__m0-s0.h5", tmp_path)
-    run = survey.run_by_label("geneB__m0-s0-L6")
+    run = next(r for r in survey.runs if r.surveys[0].halted)
     record = run.surveys[0]
-    assert record.converged
+    assert "-L" in run.label
     assert replay_record(survey, run.label, record.gene).matches

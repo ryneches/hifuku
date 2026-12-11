@@ -3,7 +3,7 @@
 
 A problem class is a data type (DNA or protein), a number of taxa and an
 alignment length in sites.  For each class this script writes, in its own
-folder under ``datasets/benchmark/``:
+folder under the folder given with ``--out``:
 
   base.nwk                 a random tree: a pure-birth topology, with branch
                            lengths drawn from an exponential distribution and
@@ -24,10 +24,10 @@ class can be made again alone.  The folder's README.md records the classes,
 the seeds, the command and the IQ-TREE version.
 
 Requirements: dendropy and an IQ-TREE binary (``iqtree3`` by default, or
-``--iqtree``).  The benchmark reads the files this script wrote; it never
-runs the script itself.
+``--iqtree``).  The study benchmark-classes runs this script; the benchmark
+reads a named run of that study.
 
-    python scripts/generate_benchmark_classes.py
+    python scripts/generate_benchmark_classes.py --out FOLDER
 """
 from __future__ import annotations
 
@@ -66,7 +66,7 @@ _MODEL = {"dna": ("JC", "DNA", "fasta"), "protein": ("LG", "AA", "faa")}
 
 def _nni_perturb():
     """``nni_perturb`` of scripts/generate_test_dataset.py, which made the
-    anchors of datasets/synthetic_2d the same way."""
+    anchors of the synthetic-2d study the same way."""
     spec = importlib.util.spec_from_file_location(
         "hifuku_generate_test_dataset", ROOT / "scripts" / "generate_test_dataset.py")
     module = importlib.util.module_from_spec(spec)
@@ -166,7 +166,8 @@ def make(folder: Path, data: str, taxa: int, sites: int, seed: int, iqtree: str)
 
 def main(argv=None) -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--out", type=Path, default=ROOT / "datasets" / "benchmark")
+    parser.add_argument("--out", type=Path, required=True,
+                        help="the folder that the classes and README.md go to")
     parser.add_argument("--iqtree", default="iqtree3")
     args = parser.parse_args(argv)
     version = subprocess.run([args.iqtree, "--version"], capture_output=True,
@@ -210,16 +211,9 @@ The three trees are the anchors of a survey's chart, and the alignment is
 the gene it surveys. Real alignments differ from these: they have gaps, rate
 variation and missing data, and their trees are not random.
 
-A class's `halting/` folder, where present, holds the results of
-`python scripts/bench.py halting`: surveys of the class run until the
-QD-score rule halts them, one file per tau and seed
-(`tau0.1-seed0.json`). Each records how many variations the survey needed
-to halt (or the cap it reached instead), its survey time, the engine and
-device it ran on, the commit, and the survey's history at every checkpoint.
-
 Base seed {seed}; each class's seed is the base seed plus its index.
 
-Command: `python scripts/generate_benchmark_classes.py`
+Command: `python scripts/generate_benchmark_classes.py --out <folder>`
 
 | Folder | Data | Taxa | Sites | Model | Seed |
 |---|---|---|---|---|---|

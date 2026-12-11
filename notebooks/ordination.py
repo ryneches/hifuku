@@ -295,7 +295,8 @@ def _(mo):
 
 @app.cell
 def load_marker_cloud(Survey, mo):
-    # The survey this notebook maps, from scripts/survey_ncldv_ordination.py.  Two
+    # The survey this notebook maps, from the study ncldv-ordination, made before
+    # that study wrote into studies/ncldv-ordination/results_survey/.  Two
     # variants hold all 49 taxa and give comparable maps: "no-primase-anchor", read
     # here, and "all-anchors", in which primase anchors a chart.  The file is only
     # read; nothing here saves the survey.
@@ -308,7 +309,7 @@ def load_marker_cloud(Survey, mo):
     _index = nc_survey.index().sort("chart", "gene")
     _rows = ["| %s | %s | %d | %.1f | %s |" % (
         _r["gene"], _r["chart_label"], _r["n_filled"], _r["best_logL"],
-        "halt" if _r["converged"] else "budget") for _r in _index.iter_rows(named=True)]
+        "halt" if _r["halted"] else "budget") for _r in _index.iter_rows(named=True)]
     mo.md(
         "Loaded `%s` from run `%s`.  %d surveys on %d charts, each gene on a chart; "
         "the union of their elites is the marker cloud, **%d** trees."
@@ -358,7 +359,7 @@ def chart_set_replicates(Survey, mo, nc_survey):
             _t.encode_bipartitions()
             _splits = {_e.bipartition: _e.length for _e in _t.postorder_edge_iter()
                        if _e.head_node.child_nodes() and _e.tail_node is not None}
-            _rec[(_g, _v, _s)] = dict(logL=_idx[_g]["best_logL"], halted=_idx[_g]["converged"],
+            _rec[(_g, _v, _s)] = dict(logL=_idx[_g]["best_logL"], halted=_idx[_g]["halted"],
                                       niches=_idx[_g]["n_filled"], chart=_idx[_g]["chart_label"],
                                       splits=_splits)
     # The genes surveyed under every seed of both variants.

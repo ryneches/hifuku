@@ -1,0 +1,176 @@
+# Studies
+
+Every piece of data that Hifuku ships, and every script that makes data,
+belongs to a study. The organization follows the principles of Noble (2009),
+*A Quick Guide to Organizing Computational Biology Projects*: someone who
+does not know the project can see from the files what was done and why, and
+anything can be done again.
+
+Ref: noble2009organizing
+
+## Layout
+
+```
+studies/
+  README.md                  this index
+  <name>/
+    README.md                the question or the source, each step, and what
+                             reads the results
+    build.py or build.sh     the driver: a pipeline of steps, or a downloader
+    <helper>.py              scripts that only this driver calls
+    results_<step>/<time>/   one run of one step
+```
+
+A study is a pipeline of one or more steps, or a downloader. Its driver
+holds every path, and each step writes a new folder,
+`results_<step>/<time>/`, with `<time>` in UTC as `YYYYMMDDTHHMMSSZ`. A run
+folder holds the step's output, the settings it ran with, the commit of the
+checkout (`code.txt`) and the log of its commands. A step reads a named run,
+of an earlier step of its own study or of another study, and records the
+name, so a chain of results can be followed back to its source. A run is
+never overwritten. A step builds its run under a temporary name and renames
+it when the step is complete, so a partial run is never taken for a full
+one.
+
+There is no separate folder of input data: a simulated alignment is the
+result of a simulation step, and a downloaded one of a download step, whose
+README gives the source, the release and the date.
+
+## Shipped and generated
+
+Results are not committed, except the runs that the documentation, the
+examples and the tests read. Each study below lists its pieces, and marks
+each one **shipped** (in the repository) or **generated** (made by the
+command given). `.gitignore` allows each shipped run by name, and
+`tests/test_studies.py` checks the inventories against the repository.
+
+The same layout suits a study of your own genes: a folder, a driver that
+holds every path, and a new dated folder for each run of each step.
+
+## Inventory
+
+### `synthetic-2d`
+
+Three genes simulated on eight taxa, the inputs of the synthetic examples.
+[README](synthetic-2d/README.md).
+
+```inventory synthetic-2d
+build.py                             shipped
+results_alignments/20261211T083210Z  shipped
+```
+
+### `ncldv-markers`
+
+The ten *Nucleocytoviricota* marker alignments, and their core subset on the
+taxa all ten share. [README](ncldv-markers/README.md).
+
+```inventory ncldv-markers
+build.py                             shipped
+results_alignments/20260807T095843Z  shipped
+results_core/20261211T084338Z        shipped
+```
+
+### `move-mix`
+
+Surveys of each gene under several move mixes and seeds, in segments.
+[README](move-mix/README.md).
+
+```inventory move-mix
+build.sh                             shipped
+resume.py                            shipped
+results_survey/20261211T065635Z      shipped
+results_survey/<time>                generated: DATASET=ncldv SEEDS="0 1 2 3 4" QD_TAU=0.1 studies/move-mix/build.sh
+```
+
+### `ncldv-ordination`
+
+The ten *Nucleocytoviricota* marker genes surveyed for the ordination map.
+[README](ncldv-ordination/README.md).
+
+```inventory ncldv-ordination
+build.py                             shipped
+results_survey/<time>-<variant>      generated: python studies/ncldv-ordination/build.py --variant all-anchors
+```
+
+### `gtdb-archaea`
+
+The 122 archaeal marker alignments of GTDB release 202, downloaded.
+[README](gtdb-archaea/README.md).
+
+```inventory gtdb-archaea
+build.sh                             shipped
+results_download/<time>              generated: studies/gtdb-archaea/build.sh
+```
+
+### `gtdb-rnapol`
+
+The nine archaeal RNA polymerase markers on one chart.
+[README](gtdb-rnapol/README.md).
+
+```inventory gtdb-rnapol
+build.sh                             shipped
+results_survey/<time>                generated: GTDB_RUN=<time> studies/gtdb-rnapol/build.sh
+```
+
+### `benchmark-classes`
+
+The 22 simulated problem classes of the benchmark.
+[README](benchmark-classes/README.md).
+
+```inventory benchmark-classes
+build.py                             shipped
+results_classes/20261209T064731Z     shipped
+```
+
+### `batch-effort-scale`
+
+Whether the walker count changes the QD-score curve.
+[README](batch-effort-scale/README.md).
+
+```inventory batch-effort-scale
+build.py                             shipped
+results_runs/20261211T031452Z        shipped
+```
+
+### `halting`
+
+The variations and the time each problem class needs to halt.
+[README](halting/README.md).
+
+```inventory halting
+build.py                             shipped
+results_survey/<time>                generated: python studies/halting/build.py survey
+```
+
+### `survey-v019`
+
+Three simulated genes for the illumination notebook, which does not run at
+present. [README](survey-v019/README.md).
+
+```inventory survey-v019
+results_trees/20260730T063953Z       shipped
+results_trees/<time>/*.fa            generated: run notebooks/alisim.py
+```
+
+### `test-fixtures`
+
+The inputs of the test suite. [README](test-fixtures/README.md).
+
+```inventory test-fixtures
+build.sh                             shipped
+results_fixtures/20261206T123506Z    shipped
+```
+
+### `schematic-toy`
+
+The survey schematic of the theory overview, from simulated alignments to
+the figure. [README](schematic-toy/README.md).
+
+```inventory schematic-toy
+build.py                         shipped
+draw_schematic.py                shipped
+assets/material-icons/           shipped
+results_alignments/20261211T082214Z  shipped
+results_survey/20261211T082214Z      shipped
+results_figure/20261211T082223Z      shipped
+```

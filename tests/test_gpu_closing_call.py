@@ -21,7 +21,7 @@ def test_the_device_survey_log_closes_with_the_shoreline(synthetic_spec,
     framework = Framework.build(synthetic_spec)
     batch = Batch(framework=synthetic_spec, label="gpu",
                   work=[WorkSpec(chart=0, genes=["gA"])],
-                  params={"n_iters": 2000, "converge": False}, gpu_params={})
+                  params={"n_iters": 2000, "halt": False}, gpu_params={})
     run = SurveyRun.prepare(batch, framework, device="cuda")
     record = run.execute(run.tasks[0], monitor=None)
     err = capsys.readouterr().err.splitlines()

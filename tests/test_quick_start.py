@@ -24,10 +24,17 @@ def _blocks(section: str, language: str = "") -> list:
 
 
 def _commands(block: str) -> list:
-    """The hifuku commands of a shell block, with continuation lines joined."""
+    """The hifuku commands of a shell block, with continuation lines joined
+    and the block's variable assignments (``NAME=value``) substituted."""
     joined = block.replace("\\\n", " ")
-    return [shlex.split(line) for line in joined.splitlines()
-            if line.strip().startswith("hifuku ")]
+    names, commands = {}, []
+    for line in joined.splitlines():
+        if m := re.fullmatch(r"\s*([A-Z_]+)=(\S+)\s*", line):
+            names[m[1]] = m[2]
+        elif line.strip().startswith("hifuku "):
+            line = re.sub(r"\$([A-Z_]+)", lambda v: names[v[1]], line)
+            commands.append(shlex.split(line))
+    return commands
 
 
 @pytest.mark.parametrize("page, heading", [("README.md", "Quick start"),

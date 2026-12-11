@@ -1,0 +1,28 @@
+# GTDB archaeal marker alignments
+
+The 122 archaeal marker gene alignments of GTDB release 202, over the
+species representative genomes, with the marker table and the taxonomy.
+They are too large to ship; `build.sh` downloads them.
+
+## Steps
+
+`build.sh` runs one step, a download, into a new folder,
+`results_download/<UTC time>/`:
+
+- from `https://data.gtdb.ecogenomic.org/releases/release202/202.0/`, the
+  marker table (`ar122_marker_info_r202.tsv`), the taxonomy
+  (`ar122_taxonomy_r202.tsv`) and the marker alignment archive, about 26 MB;
+- `ar/`: the 122 alignments, extracted;
+- `rnapol/`: links to the nine RNA polymerase markers, under short names,
+  chosen by the rule that their description in GTDB's table names an RNA
+  polymerase;
+- `source.txt`, the URL and the time of each download, and `code.txt`, the
+  commit of the checkout.
+
+```
+studies/gtdb-archaea/build.sh          # a new download
+studies/gtdb-archaea/build.sh <time>   # carry on an interrupted one
+```
+
+The genome metadata table of the release (`ar122_metadata_r202.tsv`) is not
+downloaded.

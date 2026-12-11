@@ -1,0 +1,16 @@
+{
+  "alignments": "20260807T095843Z",
+  "markers": [
+    "capsid",
+    "capsid-polinto",
+    "dnapol",
+    "pATPase",
+    "pATPase-polinto",
+    "primase",
+    "rnapol1",
+    "rnapol2",
+    "tf2s",
+    "vltf3"
+  ],
+  "shared_taxa": 49
+}
