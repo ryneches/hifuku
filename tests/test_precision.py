@@ -63,7 +63,6 @@ def test_a_record_without_a_precision_is_named_when_it_is_refused(framework):
 @pytest.fixture(scope="module")
 def chart_and_tree():
     """A tree a few moves from an anchor, read on the eight-taxon chart."""
-    from pathlib import Path
 
     from hifuku.alignment import load_alignment
     from hifuku.anchor_triangle import AnchorTriangle
@@ -72,7 +71,7 @@ def chart_and_tree():
     from hifuku.params import ArchiveParams
     from hifuku.taxa import TaxonTable
 
-    data = Path(__file__).resolve().parents[1] / "datasets" / "fixtures" / "synthetic_2d"
+    from tests.fixture_inputs import SYNTHETIC_2D as data
     tt = TaxonTable()
     alns = {g: load_alignment(str(data / f"gene{g}.fasta"), tt) for g in "ABC"}
     r1, r2, r3 = (nj_tree(alns[g], tt) for g in "ABC")

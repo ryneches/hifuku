@@ -446,14 +446,13 @@ class TestOnTheDeviceAResumeReachesTheSamePlaceByEveryRoute:
     @pytest.fixture(scope="class")
     def three_ways(self, tmp_path_factory):
         from dataclasses import replace
-        from pathlib import Path
 
         from hifuku.batch import Batch, WorkSpec
         from hifuku.driver import _resolve_cell, run_survey
         from hifuku.framework import Framework, FrameworkSpec
         from hifuku.survey_io import Run, Survey, SurveyRecord, SurveyRun
 
-        data = Path(__file__).resolve().parents[1] / "datasets" / "fixtures" / "synthetic_2d"
+        from tests.fixture_inputs import SYNTHETIC_2D as data
         genes = ("geneA", "geneB", "geneC")
         spec = FrameworkSpec(
             alignments={g: str(data / f"{g}.fasta") for g in genes},

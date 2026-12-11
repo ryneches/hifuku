@@ -1,0 +1,1 @@
+--8<-- "studies/test-fixtures/README.md"

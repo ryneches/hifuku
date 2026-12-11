@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# make_test_data.sh: generate ground-truth phylogenetic test fixtures for Hifuku
+# Generate ground-truth phylogenetic test fixtures for Hifuku
 # using IQ-TREE 2's AliSim simulator, then compute reference per-site and total
 # log-likelihoods on the EXACT generating tree+model so unit tests can assert
 # against known numbers (not just self-consistency).
@@ -15,15 +15,28 @@
 #   <name>.iqtree        IQ-TREE log incl. total logL on the fixed true tree
 #   MANIFEST             exact commands + seed + iqtree version (reproducibility)
 #
-# All fixtures use a fixed SEED so regeneration is deterministic. Commit the
-# OUTPUTS as test fixtures; this script documents how they were made.
+# All fixtures use a fixed SEED so regeneration is deterministic.  Each run is
+# a new folder, results_fixtures/<UTC time>/ in this study, with the commit of
+# the checkout (code.txt).  The study README says which fixtures of the
+# shipped run this script makes, and where the others come from.
+#
+# Usage:
+#   studies/test-fixtures/build.sh
 
 set -euo pipefail
 
 IQTREE="${IQTREE:-iqtree3}"
 SEED="${SEED:-20240601}"
-ROOT="${1:-datasets/fixtures}"
+STUDY="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO="$(cd "$STUDY/../.." && pwd)"
+ROOT="$STUDY/results_fixtures/$(date -u +%Y%m%dT%H%M%SZ)"
+[ -e "$ROOT" ] && { echo "error: $ROOT exists; runs are never overwritten" >&2; exit 1; }
 mkdir -p "$ROOT"
+{
+  echo "commit $(git -C "$REPO" rev-parse HEAD)"
+  echo "tracked changes:"
+  git -C "$REPO" status --porcelain --untracked-files=no
+} > "$ROOT/code.txt"
 
 VER="$("$IQTREE" --version 2>/dev/null | head -1 || echo 'iqtree-not-found')"
 echo "Using: $VER (seed=$SEED)"

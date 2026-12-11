@@ -20,7 +20,6 @@ moment's thought about which of the two it is.
 """
 from __future__ import annotations
 
-from pathlib import Path
 
 import numpy as np
 import pytest
@@ -43,7 +42,7 @@ from hifuku.substitution import jc69
 from hifuku.taxa import TaxonTable
 from hifuku.tree_io import HifukuTree
 
-_SYNTH = Path(__file__).resolve().parents[1] / "datasets" / "fixtures" / "synthetic_2d"
+from tests.fixture_inputs import SYNTHETIC_2D as _SYNTH  # noqa: E402
 
 _BACKENDS = ["cpu"]
 if _CUDA:

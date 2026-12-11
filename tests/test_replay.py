@@ -13,7 +13,6 @@ replay of its own.
 from __future__ import annotations
 
 import dataclasses
-from pathlib import Path
 
 import pytest
 
@@ -216,11 +215,9 @@ def test_a_wgsl_leg_replays_on_the_wgsl_engine(wgsl_project):
 
 
 def _device_legs(tmp_path_factory, device, n_iters):
-    from pathlib import Path
-
     from hifuku.framework import Framework, FrameworkSpec
 
-    data = Path(__file__).resolve().parents[1] / "datasets" / "fixtures" / "synthetic_2d"
+    from tests.fixture_inputs import SYNTHETIC_2D as data
     genes = ("geneA", "geneB", "geneC")
     spec = FrameworkSpec(alignments={g: str(data / f"{g}.fasta") for g in genes},
                          charts=[genes], model="auto", min_occupancy=0.0)

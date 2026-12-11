@@ -21,7 +21,6 @@ import itertools
 import subprocess
 import sys
 import textwrap
-from pathlib import Path
 
 import numpy as np
 import pytest
@@ -31,7 +30,7 @@ from hifuku.nj import _neighbor_join, nj_tree
 from hifuku.taxa import TaxonTable
 from hifuku.tree_io import read_tree
 
-_SYNTH = Path(__file__).resolve().parents[1] / "datasets" / "fixtures" / "synthetic_2d"
+from tests.fixture_inputs import SYNTHETIC_2D as _SYNTH  # noqa: E402
 
 
 def _caterpillar_distances(n, leaf_len, internal_len):

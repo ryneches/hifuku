@@ -24,7 +24,6 @@ Ref: robinson1981rf (topological distance).
 """
 from __future__ import annotations
 
-from pathlib import Path
 
 import numpy as np
 import pytest
@@ -45,7 +44,7 @@ from hifuku.nj import nj_tree
 from hifuku.substitution import lg
 from hifuku.taxa import TaxonTable
 
-_MARKERS = Path(__file__).resolve().parents[1] / "datasets" / "fixtures" / "ncldv_markers"
+from tests.fixture_inputs import NCLDV_MARKERS as _MARKERS  # noqa: E402
 #: Three markers with no taxon common to all three, every pair still sharing
 #: enough taxa for the distance to be defined.
 ANCHORS = ("pATPase-polinto", "rnapol1", "tf2s")

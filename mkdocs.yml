@@ -57,6 +57,7 @@ nav:
     - Halting Benchmark: studies/halting/README.md
     - Survey Schematic: studies/schematic-toy/README.md
     - Illumination Demo: studies/survey-v019/README.md
+    - Test Fixtures: studies/test-fixtures/README.md
   - Benchmarks:
     - benchmarks/index.md
     - Summary: benchmarks/summary.md

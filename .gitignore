@@ -58,6 +58,7 @@ studies/*/results_*/*
 !studies/benchmark-classes/results_classes/20261209T064731Z/
 !studies/batch-effort-scale/results_runs/20261211T031452Z/
 !studies/survey-v019/results_trees/20260730T063953Z/
+!studies/test-fixtures/results_fixtures/20261206T123506Z/
 !studies/schematic-toy/results_alignments/20261211T082214Z/
 !studies/schematic-toy/results_survey/20261211T082214Z/
 !studies/schematic-toy/results_figure/20261211T082223Z/

@@ -1,8 +1,7 @@
-from pathlib import Path
 import pytest
 from hifuku.cli import main
 
-_SYNTH = Path(__file__).resolve().parents[1] / "datasets" / "fixtures" / "synthetic_2d"
+from tests.fixture_inputs import SYNTHETIC_2D as _SYNTH  # noqa: E402
 _present = pytest.mark.skipif(
     not (_SYNTH / "geneA.fasta").exists(), reason="synthetic dataset absent")
 

@@ -152,6 +152,15 @@ results_trees/20260730T063953Z       shipped
 results_trees/<time>/*.fa            generated: run notebooks/alisim.py
 ```
 
+### `test-fixtures`
+
+The inputs of the test suite. [README](test-fixtures/README.md).
+
+```inventory test-fixtures
+build.sh                             shipped
+results_fixtures/20261206T123506Z    shipped
+```
+
 ### `schematic-toy`
 
 The survey schematic of the theory overview, from simulated alignments to

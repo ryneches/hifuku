@@ -107,7 +107,6 @@ def test_the_edge_points_move_when_binned_against_the_allocation_edge(origin):
 
 
 def test_a_device_survey_finds_the_same_niches_under_two_extents():
-    from pathlib import Path
 
     from hifuku.alignment import load_alignment
     from hifuku.anchor_triangle import AnchorTriangle
@@ -116,7 +115,7 @@ def test_a_device_survey_finds_the_same_niches_under_two_extents():
     from hifuku.substitution import jc69
     from hifuku.taxa import TaxonTable
 
-    synth = Path(__file__).resolve().parents[1] / "datasets" / "fixtures" / "synthetic_2d"
+    from tests.fixture_inputs import SYNTHETIC_2D as synth
     tt = TaxonTable()
     alns = {g: load_alignment(str(synth / f"gene{g}.fasta"), tt)
             for g in ("A", "B", "C")}

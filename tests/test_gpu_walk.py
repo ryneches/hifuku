@@ -9,7 +9,6 @@ effort is insufficient.  CUDA required; skipped otherwise.
 """
 from __future__ import annotations
 
-from pathlib import Path
 
 import numpy as np
 import pytest
@@ -30,7 +29,7 @@ from hifuku.pruning import log_likelihood
 from hifuku.substitution import jc69
 from hifuku.taxa import TaxonTable
 
-_SYNTH = Path(__file__).resolve().parents[1] / "datasets" / "fixtures" / "synthetic_2d"
+from tests.fixture_inputs import SYNTHETIC_2D as _SYNTH  # noqa: E402
 
 
 @pytest.fixture(scope="module")

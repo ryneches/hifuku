@@ -17,7 +17,6 @@ Ref: gower1966pcoa, with the construction verified in
 from __future__ import annotations
 
 import itertools
-from pathlib import Path
 
 import numpy as np
 import pytest
@@ -30,7 +29,7 @@ from hifuku.ordination import distances, mds, split_coordinates
 from hifuku.taxa import TaxonTable
 from hifuku.tree_io import read_tree
 
-_SYNTH = Path(__file__).resolve().parents[1] / "datasets" / "fixtures" / "synthetic_2d"
+from tests.fixture_inputs import SYNTHETIC_2D as _SYNTH  # noqa: E402
 
 pytestmark = pytest.mark.skipif(not (_SYNTH / "geneA.fasta").exists(),
                                 reason="synthetic dataset absent")

@@ -98,7 +98,8 @@ def schema11_record():
     """A survey file of schema 11, which this build refuses.
 
     The current code cannot write schema 11, so the fixture gives the stored
-    file ``datasets/fixtures/old_schema/schema11_record.h5``.  To make it again,
+    file ``old_schema/schema11_record.h5`` of the test fixtures
+    (``tests/fixture_inputs.py``).  To make it again,
     check out commit 80ab8b8, the last build that writes schema 11, and run,
     from the repository root with the package installed from that checkout::
 

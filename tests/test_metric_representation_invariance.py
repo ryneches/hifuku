@@ -11,7 +11,6 @@ an anchor into the neighboring niche.
 """
 from __future__ import annotations
 
-from pathlib import Path
 
 import numpy as np
 import pytest
@@ -23,7 +22,7 @@ from hifuku.nj import nj_tree
 from hifuku.taxa import TaxonTable
 from hifuku.tree_io import read_tree
 
-_SYNTH = Path(__file__).resolve().parents[1] / "datasets" / "fixtures" / "synthetic_2d"
+from tests.fixture_inputs import SYNTHETIC_2D as _SYNTH  # noqa: E402
 
 
 @pytest.fixture(scope="module")
