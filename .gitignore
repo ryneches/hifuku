@@ -54,6 +54,7 @@ surveys/
 # ships is allowed by name below, and studies/README.md lists it.
 studies/*/results_*/*
 !studies/synthetic-2d/results_alignments/20261211T083210Z/
+!studies/ncldv-markers/results_alignments/20260807T095843Z/
 !studies/move-mix/results_survey/20261211T065635Z/
 !studies/benchmark-classes/results_classes/20261209T064731Z/
 !studies/batch-effort-scale/results_runs/20261211T031452Z/

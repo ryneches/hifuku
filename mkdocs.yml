@@ -47,6 +47,7 @@ nav:
   - Studies:
     - studies/README.md
     - Synthetic Example: studies/synthetic-2d/README.md
+    - Nucleocytoviricota Markers: studies/ncldv-markers/README.md
     - Move Mix: studies/move-mix/README.md
     - Benchmark Classes: studies/benchmark-classes/README.md
     - Batch Effort Scale: studies/batch-effort-scale/README.md

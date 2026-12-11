@@ -59,6 +59,16 @@ build.py                             shipped
 results_alignments/20261211T083210Z  shipped
 ```
 
+### `ncldv-markers`
+
+The ten *Nucleocytoviricota* marker alignments, and their core subset on the
+taxa all ten share. [README](ncldv-markers/README.md).
+
+```inventory ncldv-markers
+build.py                             shipped
+results_alignments/20260807T095843Z  shipped
+```
+
 ### `move-mix`
 
 Surveys of each gene under several move mixes and seeds, in segments.
