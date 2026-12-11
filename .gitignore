@@ -32,20 +32,18 @@ docs/theory/literature/*.pdf
 # mkdocs build output
 site/
 
-# simulated genes that notebooks/alisim.py writes, with the IQ-TREE logs and
-# reconstructed ML trees (regenerated on demand)
-datasets/survey_v019/*.fa
-datasets/survey_v019/*.log
-datasets/survey_v019/*_ml.*
+# simulated genes that notebooks/alisim.py writes beside the trees of the
+# study survey-v019, with the IQ-TREE logs and reconstructed ML trees
+# (regenerated on demand)
+studies/survey-v019/results_trees/*/*.fa
+studies/survey-v019/results_trees/*/*.log
+studies/survey-v019/results_trees/*/*_ml.*
 notebooks/__marimo__/
-# notebooks/chart-selection.py writes the processed marker alignments to
-# datasets/ncldv_markers/core/.  Those are tracked: the browser export and the
-# surveys read them.  A survey file that notebooks/illumination.py writes
-# there is not.
-datasets/ncldv_markers/core/*.h5
-datasets/ncldv_markers/core/*.toml
 
-# downloaded input data, too large for the repository
+# files written before the data moved to studies/: the processed marker
+# alignments and the survey files of notebooks/illumination.py, and a GTDB
+# download
+datasets/ncldv_markers/
 datasets/gtdb/
 # survey files and logs that Hifuku writes
 surveys/
@@ -59,6 +57,7 @@ studies/*/results_*/*
 !studies/move-mix/results_survey/20261211T065635Z/
 !studies/benchmark-classes/results_classes/20261209T064731Z/
 !studies/batch-effort-scale/results_runs/20261211T031452Z/
+!studies/survey-v019/results_trees/20260730T063953Z/
 !studies/schematic-toy/results_alignments/20261211T082214Z/
 !studies/schematic-toy/results_survey/20261211T082214Z/
 !studies/schematic-toy/results_figure/20261211T082223Z/

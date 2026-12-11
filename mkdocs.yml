@@ -56,6 +56,7 @@ nav:
     - Batch Effort Scale: studies/batch-effort-scale/README.md
     - Halting Benchmark: studies/halting/README.md
     - Survey Schematic: studies/schematic-toy/README.md
+    - Illumination Demo: studies/survey-v019/README.md
   - Benchmarks:
     - benchmarks/index.md
     - Summary: benchmarks/summary.md

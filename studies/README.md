@@ -142,6 +142,16 @@ build.py                             shipped
 results_survey/<time>                generated: python studies/halting/build.py survey
 ```
 
+### `survey-v019`
+
+Three simulated genes for the illumination notebook, which does not run at
+present. [README](survey-v019/README.md).
+
+```inventory survey-v019
+results_trees/20260730T063953Z       shipped
+results_trees/<time>/*.fa            generated: run notebooks/alisim.py
+```
+
 ### `schematic-toy`
 
 The survey schematic of the theory overview, from simulated alignments to

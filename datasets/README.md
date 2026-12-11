@@ -48,11 +48,7 @@ download made before, into `gtdb/` here, stays where it is; git ignores it.
 
 The *Nucleocytoviricota* marker alignments are now the study `ncldv-markers`.
 
-## `survey_v019/`
-
-Three simulated genes and the trees that generated them. The notebook
-`alisim.py` writes the alignments, which git ignores, and `illumination.py`
-reads them.
+The three genes of the illumination notebook are now the study `survey-v019`.
 
 ## `surveys/`
 
