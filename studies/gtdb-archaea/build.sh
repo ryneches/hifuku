@@ -37,24 +37,40 @@
 # markers are extracted and left alone, so a survey of a different set needs no
 # second download.
 #
-# The download is about 26 MB and is skipped when the file is already present,
-# so re-running this is cheap.  An interrupted download resumes.
+# Each download is a new run folder, results_download/<UTC time>/ in this
+# study, which records the source and the time of the download (source.txt)
+# and the commit of the checkout (code.txt).  The download is about 26 MB.
+# Given the name of an earlier run, the script carries it on instead: a file
+# already present is skipped, and an interrupted download resumes.
 #
 # Usage:
-#     scripts/fetch_gtdb_archaea.sh [DEST]
-#
-# DEST defaults to datasets/gtdb under the repository root.
+#     studies/gtdb-archaea/build.sh [RUN]
 set -euo pipefail
 
 BASE="https://data.gtdb.ecogenomic.org/releases/release202/202.0"
-ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-DEST="${1:-$ROOT/datasets/gtdb}"
+STUDY="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+ROOT="$(cd "$STUDY/../.." && pwd)"
+if [ $# -gt 0 ]; then
+    DEST="$STUDY/results_download/$1"
+    [ -d "$DEST" ] || { echo "error: no run $DEST to carry on" >&2; exit 1; }
+else
+    DEST="$STUDY/results_download/$(date -u +%Y%m%dT%H%M%SZ)"
+fi
 
 MARKER_INFO="ar122_marker_info_r202.tsv"
 MARKER_MSA="ar122_msa_marker_genes_reps_r202.tar.gz"
 TAXONOMY="ar122_taxonomy_r202.tsv"
 
 mkdir -p "$DEST/ar" "$DEST/rnapol"
+{
+    echo "source $BASE"
+    echo "downloaded $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+} >> "$DEST/source.txt"
+{
+    echo "commit $(git -C "$ROOT" rev-parse HEAD)"
+    echo "tracked changes:"
+    git -C "$ROOT" status --porcelain --untracked-files=no
+} >> "$DEST/code.txt"
 
 # --retry covers a dropped connection, and -C - resumes a partial file rather
 # than starting the 26 MB again.
@@ -118,4 +134,5 @@ for marker in $MARKERS; do
 done
 
 echo
-echo "survey them with scripts/survey_gtdb_rnapol.sh"
+echo "run $(basename "$DEST"); survey it with"
+echo "    GTDB_RUN=$(basename "$DEST") studies/gtdb-rnapol/build.sh"

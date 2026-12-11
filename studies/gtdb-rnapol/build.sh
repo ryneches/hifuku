@@ -61,24 +61,34 @@
 # 500000, so the chart now resolves the trees a survey finds rather than
 # collecting them into a handful of cells.
 #
-# At 500000 variations a gene the nine total about 1.5 hours.  Convergence is
+# At 500000 variations a gene the nine total about 1.5 hours.  The halt is
 # left on, so a gene that saturates earlier stops earlier and the whole run
 # comes in under that.
 #
+# The alignments are a named run of the study gtdb-archaea, given as
+# GTDB_RUN.  Each survey is a new run folder, results_survey/<UTC time>/ in
+# this study, which holds the staged alignments, the framework and the batch,
+# the survey file, the log and the commit of the checkout (code.txt).  Every
+# hifuku command imports hifuku from this checkout's src/.
+#
 # Usage:
-#     scripts/survey_gtdb_rnapol.sh [N_ITERS]
+#     GTDB_RUN=<time> studies/gtdb-rnapol/build.sh [N_ITERS]
 #
 # Follow it with:
-#     tail -f surveys/gtdb-rnapol/rnapol.log
+#     tail -f studies/gtdb-rnapol/results_survey/<time>/rnapol.log
 #
 set -euo pipefail
 
-ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-AR="$ROOT/datasets/gtdb/ar"
-# The inputs of the survey (the staged alignments, the framework and the batch)
-# go in WORK, and the survey file and the log go in OUT.
-WORK="$ROOT/datasets/gtdb/rnapol"
-OUT="$ROOT/surveys/gtdb-rnapol"
+STUDY="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+ROOT="$(cd "$STUDY/../.." && pwd)"
+export PYTHONPATH="$ROOT/src${PYTHONPATH:+:$PYTHONPATH}"
+: "${GTDB_RUN:?give the run of studies/gtdb-archaea/results_download/ as GTDB_RUN}"
+AR="$ROOT/studies/gtdb-archaea/results_download/$GTDB_RUN/ar"
+[ -d "$AR" ] || { echo "error: no alignments in $AR" >&2; exit 1; }
+# The inputs of the survey (the staged alignments, the framework and the
+# batch), the survey file and the log all go in the run folder.
+OUT="$STUDY/results_survey/$(date -u +%Y%m%dT%H%M%SZ)"
+WORK="$OUT"
 
 PROJECT="GTDB-archaea"
 RUN_LABEL="RNApol"
@@ -103,8 +113,15 @@ BATCH="$WORK/rnapol-batch.toml"
 PROJECT_FILE="$OUT/$PROJECT.h5"
 LOG="$OUT/rnapol.log"
 
-mkdir -p "$WORK" "$OUT"
+[ -e "$OUT" ] && { echo "error: $OUT exists; runs are never overwritten" >&2; exit 1; }
+mkdir -p "$OUT"
 : > "$LOG"
+{
+    echo "commit $(git -C "$ROOT" rev-parse HEAD)"
+    echo "tracked changes:"
+    git -C "$ROOT" status --porcelain --untracked-files=no
+    echo "alignments studies/gtdb-archaea/results_download/$GTDB_RUN"
+} > "$OUT/code.txt"
 
 echo "log:     $LOG"
 echo "project: $PROJECT_FILE"

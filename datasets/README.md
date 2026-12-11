@@ -42,20 +42,9 @@ record the paths at which the files were made.
 | `ncldv_markers/` | copies of the ten *Nucleocytoviricota* marker alignments | the tests of neighbor joining and of the metric |
 | `old_schema/` | a record of schema 11, which the current code cannot write | `tests/test_seal.py`, through the `schema11_record` fixture |
 
-## `gtdb/`
-
-Archaeal marker alignments and tables from GTDB release 202, which git
-ignores because of their size. `scripts/fetch_gtdb_archaea.sh` downloads the
-alignments and the taxonomy.
-
-- `ar/` holds the 122 marker alignments of the representative genomes.
-- `ar122_taxonomy_r202.tsv` is the taxonomy. `ar122_metadata_r202.tsv` is the
-  genome metadata table of the same release, which the script does not
-  download.
-- `rnapol/` holds the inputs of `scripts/survey_gtdb_rnapol.sh`: links to the
-  nine RNA polymerase alignments under short names, the framework
-  `rnapol.toml` and the batch `rnapol-batch.toml`. The surveys in
-  `surveys/gtdb-rnapol/` record these paths.
+The GTDB alignments are now the study `gtdb-archaea`, which downloads them,
+and the survey of the RNA polymerase markers the study `gtdb-rnapol`. A
+download made before, into `gtdb/` here, stays where it is; git ignores it.
 
 The *Nucleocytoviricota* marker alignments are now the study `ncldv-markers`.
 
@@ -73,4 +62,4 @@ move-mix study now writes into its own folder, `studies/move-mix/`:
 
 - `surveys/move-mix/` from the move-mix study's driver, before it moved;
 - `surveys/ncldv-ordination/` from the ncldv-ordination study's driver, before it moved;
-- `surveys/gtdb-rnapol/` from `scripts/survey_gtdb_rnapol.sh`.
+- `surveys/gtdb-rnapol/` from the gtdb-rnapol study's driver, before it moved.

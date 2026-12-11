@@ -1,0 +1,1 @@
+--8<-- "studies/gtdb-rnapol/README.md"

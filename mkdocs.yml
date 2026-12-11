@@ -50,6 +50,8 @@ nav:
     - Nucleocytoviricota Markers: studies/ncldv-markers/README.md
     - Move Mix: studies/move-mix/README.md
     - Nucleocytoviricota Ordination: studies/ncldv-ordination/README.md
+    - GTDB Archaea: studies/gtdb-archaea/README.md
+    - GTDB RNA Polymerase: studies/gtdb-rnapol/README.md
     - Benchmark Classes: studies/benchmark-classes/README.md
     - Batch Effort Scale: studies/batch-effort-scale/README.md
     - Halting Benchmark: studies/halting/README.md

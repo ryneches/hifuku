@@ -92,6 +92,26 @@ build.py                             shipped
 results_survey/<time>-<variant>      generated: python studies/ncldv-ordination/build.py --variant all-anchors
 ```
 
+### `gtdb-archaea`
+
+The 122 archaeal marker alignments of GTDB release 202, downloaded.
+[README](gtdb-archaea/README.md).
+
+```inventory gtdb-archaea
+build.sh                             shipped
+results_download/<time>              generated: studies/gtdb-archaea/build.sh
+```
+
+### `gtdb-rnapol`
+
+The nine archaeal RNA polymerase markers on one chart.
+[README](gtdb-rnapol/README.md).
+
+```inventory gtdb-rnapol
+build.sh                             shipped
+results_survey/<time>                generated: GTDB_RUN=<time> studies/gtdb-rnapol/build.sh
+```
+
 ### `benchmark-classes`
 
 The 22 simulated problem classes of the benchmark.
