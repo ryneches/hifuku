@@ -53,7 +53,7 @@ studies/*/results_*/*
 !studies/test-fixtures/results_fixtures/20261206T123506Z/
 !studies/schematic-toy/results_alignments/20261211T082214Z/
 !studies/schematic-toy/results_survey/20261211T101324Z/
-!studies/schematic-toy/results_figure/20261211T101337Z/
+!studies/schematic-toy/results_figure/20261211T145042Z/
 
 # generated knowledge graph (graphify output)
 graphify-out/
