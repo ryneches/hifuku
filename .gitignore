@@ -46,14 +46,14 @@ studies/*/results_*/*
 !studies/synthetic-2d/results_alignments/20261211T083210Z/
 !studies/ncldv-markers/results_alignments/20260807T095843Z/
 !studies/ncldv-markers/results_core/20261211T084338Z/
-!studies/move-mix/results_survey/20261211T090602Z/
+!studies/move-mix/results_survey/20261211T101318Z/
 !studies/benchmark-classes/results_classes/20261209T064731Z/
 !studies/batch-effort-scale/results_runs/20261211T031452Z/
 !studies/survey-v019/results_trees/20260730T063953Z/
 !studies/test-fixtures/results_fixtures/20261206T123506Z/
 !studies/schematic-toy/results_alignments/20261211T082214Z/
-!studies/schematic-toy/results_survey/20261211T090607Z/
-!studies/schematic-toy/results_figure/20261211T090620Z/
+!studies/schematic-toy/results_survey/20261211T101324Z/
+!studies/schematic-toy/results_figure/20261211T101337Z/
 
 # generated knowledge graph (graphify output)
 graphify-out/

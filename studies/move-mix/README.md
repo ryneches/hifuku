@@ -35,7 +35,8 @@ The survey step needs a CUDA device unless `DEVICE` names another engine.
 with `pytest --datasets -m datasets`: the folder holds exactly the files
 listed, and each file holds exactly the runs and the gene listed.
 
-The block names the folder by its path from the root of the repository. Each
+The title of the block is the folder, by its path from the root of the
+repository. Each
 line gives a file, the gene it surveys, and the segments of its runs:
 `L1-L<k>` are the runs labeled `<file stem>-L1` to `<file stem>-L<k>`, the
 last of which halted, and `P1` to `P3` are the runs labeled `<file stem>-P1`
@@ -44,7 +45,7 @@ to `<file stem>-P3`, the segments run after the halt with the halt off.
 The run was made by this study's driver with `QD_TAU=0.1` and
 `POST_SEGMENTS=3`, on an NVIDIA GB10.
 
-```manifest-segments studies/move-mix/results_survey/20261211T090602Z
+```manifest-segments title="studies/move-mix/results_survey/20261211T101318Z"
 geneB__m0-s0.h5  geneB  L1-L5 P1 P2 P3
 geneB__m0-s1.h5  geneB  L1-L3 P1 P2 P3
 geneB__m0-s2.h5  geneB  L1-L6 P1 P2 P3
@@ -67,7 +68,7 @@ machine that holds it.
 
 A token such as `P1` in a line is the run labeled `<file stem>-P1`.
 
-```manifest-segments studies/move-mix/results_survey/20261207T050920Z
+```manifest-segments title="studies/move-mix/results_survey/20261207T050920Z"
 capsid-polinto__m0-s0.h5  capsid-polinto  L1-L24 P1 P2 P3 P4 P5 P6
 capsid-polinto__m0-s1.h5  capsid-polinto  L1-L24 P1 P2 P3 P4 P5 P6
 capsid-polinto__m0-s2.h5  capsid-polinto  L1-L24 P1 P2 P3 P4 P5 P6

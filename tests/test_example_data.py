@@ -40,7 +40,7 @@ except Exception:  # noqa: BLE001 - any failure to load CUDA means no CUDA
 #: The synthetic survey, which the repository holds.  Its records are of
 #: schema 16.  It is small, so every file of it is checked.
 SYNTHETIC = (Path(__file__).parents[1] / "studies" / "move-mix" / "results_survey"
-             / "20261211T090602Z")
+             / "20261211T101318Z")
 
 STUDIES = Path(__file__).parents[1] / "studies"
 
@@ -124,16 +124,17 @@ def _manifests() -> dict:
     """Every manifest: for each folder, by its path from the repository root,
     each file's path in it and its runs, as {label: set of genes}.
 
-    A ``manifest-segments`` line is a file, its one gene and its segment
-    tokens; a ``manifest-runs`` line is a file and its runs as
-    ``label:gene,gene``.
+    A manifest is a fence of the language ``manifest-segments`` or
+    ``manifest-runs`` whose title is the folder.  A ``manifest-segments`` line
+    is a file, its one gene and its segment tokens; a ``manifest-runs`` line is
+    a file and its runs as ``label:gene,gene``.
     """
     out = {}
     for readme in MANIFEST_READMES:
         text = readme.read_text(encoding="utf-8")
         for kind in ("manifest-segments", "manifest-runs"):
-            for part in text.split(f"```{kind} ")[1:]:
-                head, block = part.split("\n", 1)
+            for part in text.split(f'```{kind} title="')[1:]:
+                head, block = part.split('"\n', 1)
                 block = block.split("```", 1)[0]
                 files = {}
                 for line in block.strip().splitlines():
@@ -156,7 +157,7 @@ def _holdings(path: Path) -> dict:
 
 
 def test_every_example_survey_has_a_manifest():
-    assert {"studies/move-mix/results_survey/20261211T090602Z",
+    assert {"studies/move-mix/results_survey/20261211T101318Z",
             "studies/move-mix/results_survey/20261207T050920Z",
             "studies/ncldv-ordination/results_survey"} <= set(_manifests())
 

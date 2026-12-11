@@ -54,7 +54,7 @@ holds every path, and a new dated folder for each run of each step.
 Three genes simulated on eight taxa, the inputs of the synthetic examples.
 [README](synthetic-2d/README.md).
 
-```inventory synthetic-2d
+```inventory title="synthetic-2d"
 build.py                             shipped
 results_alignments/20261211T083210Z  shipped
 ```
@@ -65,7 +65,7 @@ The ten *Nucleocytoviricota* marker alignments, from the authors' Zenodo
 record, and their core subset on the taxa all ten share.
 [README](ncldv-markers/README.md).
 
-```inventory ncldv-markers
+```inventory title="ncldv-markers"
 build.py                             shipped
 results_alignments/20260807T095843Z  shipped
 results_core/20261211T084338Z        shipped
@@ -76,10 +76,10 @@ results_core/20261211T084338Z        shipped
 Surveys of each gene under several move mixes and seeds, in segments.
 [README](move-mix/README.md).
 
-```inventory move-mix
+```inventory title="move-mix"
 build.sh                             shipped
 resume.py                            shipped
-results_survey/20261211T090602Z      shipped
+results_survey/20261211T101318Z      shipped
 results_survey/<time>                generated: DATASET=ncldv SEEDS="0 1 2 3 4" QD_TAU=0.1 studies/move-mix/build.sh
 ```
 
@@ -88,7 +88,7 @@ results_survey/<time>                generated: DATASET=ncldv SEEDS="0 1 2 3 4" 
 The ten *Nucleocytoviricota* marker genes surveyed for the ordination map.
 [README](ncldv-ordination/README.md).
 
-```inventory ncldv-ordination
+```inventory title="ncldv-ordination"
 build.py                             shipped
 results_survey/<time>-<variant>      generated: python studies/ncldv-ordination/build.py --variant all-anchors
 ```
@@ -98,7 +98,7 @@ results_survey/<time>-<variant>      generated: python studies/ncldv-ordination/
 The 122 archaeal marker alignments of GTDB release 202, downloaded.
 [README](gtdb-archaea/README.md).
 
-```inventory gtdb-archaea
+```inventory title="gtdb-archaea"
 build.sh                             shipped
 results_download/<time>              generated: studies/gtdb-archaea/build.sh
 ```
@@ -108,7 +108,7 @@ results_download/<time>              generated: studies/gtdb-archaea/build.sh
 The nine archaeal RNA polymerase markers on one chart.
 [README](gtdb-rnapol/README.md).
 
-```inventory gtdb-rnapol
+```inventory title="gtdb-rnapol"
 build.sh                             shipped
 results_survey/<time>                generated: GTDB_RUN=<time> studies/gtdb-rnapol/build.sh
 ```
@@ -118,7 +118,7 @@ results_survey/<time>                generated: GTDB_RUN=<time> studies/gtdb-rna
 The 22 simulated problem classes of the benchmark.
 [README](benchmark-classes/README.md).
 
-```inventory benchmark-classes
+```inventory title="benchmark-classes"
 build.py                             shipped
 results_classes/20261209T064731Z     shipped
 ```
@@ -128,7 +128,7 @@ results_classes/20261209T064731Z     shipped
 Whether the walker count changes the QD-score curve.
 [README](batch-effort-scale/README.md).
 
-```inventory batch-effort-scale
+```inventory title="batch-effort-scale"
 build.py                             shipped
 results_runs/20261211T031452Z        shipped
 ```
@@ -138,7 +138,7 @@ results_runs/20261211T031452Z        shipped
 The variations and the time each problem class needs to halt.
 [README](halting/README.md).
 
-```inventory halting
+```inventory title="halting"
 build.py                             shipped
 results_survey/<time>                generated: python studies/halting/build.py survey
 ```
@@ -148,7 +148,7 @@ results_survey/<time>                generated: python studies/halting/build.py 
 Three simulated genes for the illumination notebook, which does not run at
 present. [README](survey-v019/README.md).
 
-```inventory survey-v019
+```inventory title="survey-v019"
 results_trees/20260730T063953Z       shipped
 results_trees/<time>/*.fa            generated: run notebooks/alisim.py
 ```
@@ -157,7 +157,7 @@ results_trees/<time>/*.fa            generated: run notebooks/alisim.py
 
 The inputs of the test suite. [README](test-fixtures/README.md).
 
-```inventory test-fixtures
+```inventory title="test-fixtures"
 build.sh                             shipped
 results_fixtures/20261206T123506Z    shipped
 ```
@@ -167,11 +167,11 @@ results_fixtures/20261206T123506Z    shipped
 The survey schematic of the theory overview, from simulated alignments to
 the figure. [README](schematic-toy/README.md).
 
-```inventory schematic-toy
-build.py                         shipped
-draw_schematic.py                shipped
-assets/material-icons/           shipped
+```inventory title="schematic-toy"
+build.py                             shipped
+draw_schematic.py                    shipped
+assets/material-icons/               shipped
 results_alignments/20261211T082214Z  shipped
-results_survey/20261211T090607Z      shipped
-results_figure/20261211T090620Z      shipped
+results_survey/20261211T101324Z      shipped
+results_figure/20261211T101337Z      shipped
 ```

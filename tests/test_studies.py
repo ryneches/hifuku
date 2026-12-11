@@ -15,7 +15,9 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 STUDIES = ROOT / "studies"
-_BLOCK = re.compile(r"```inventory (\S+)\n(.*?)```", re.S)
+#: An inventory block: a fence of the language ``inventory`` whose title is the
+#: study, which both GitHub and the site render as a code block.
+_BLOCK = re.compile(r'```inventory title="([^"]+)"\n(.*?)```', re.S)
 
 
 def _inventories() -> dict:
