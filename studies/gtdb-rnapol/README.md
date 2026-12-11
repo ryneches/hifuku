@@ -29,5 +29,7 @@ about 1.5 hours on the GB10.
 <div class="admonition info" markdown>
 <p class="admonition-title">Sources</p>
 
+- Parks, D. H., Chuvochina, M., Rinke, C., Mussig, A. J., Chaumeil, P.-A., & Hugenholtz, P. (2022). GTDB: an ongoing census of bacterial and archaeal diversity through a phylogenetically consistent, rank normalized and complete genome-based taxonomy. *Nucleic Acids Research*, **50**(D1), D785-D794. Release R06-RS202, whose 2339 archaeal species representatives the markers span.
+- [:material-lock-open-variant: DOI](https://doi.org/10.1093/nar/gkab776)
 - [:material-code-tags: `FrameworkSpec`](https://ryneches.github.io/hifuku/api/framework/#hifuku.framework.FrameworkSpec) · [:material-code-tags: `Framework`](https://ryneches.github.io/hifuku/api/framework/#hifuku.framework.Framework) · [:material-code-tags: `Batch`](https://ryneches.github.io/hifuku/api/batch/#hifuku.batch.Batch)
 </div>

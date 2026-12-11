@@ -29,3 +29,10 @@ studies/gtdb-archaea/build.sh <time>   # carry on an interrupted one
 
 The genome metadata table of the release (`ar122_metadata_r202.tsv`) is not
 downloaded.
+
+<div class="admonition info" markdown>
+<p class="admonition-title">Sources</p>
+
+- Parks, D. H., Chuvochina, M., Rinke, C., Mussig, A. J., Chaumeil, P.-A., & Hugenholtz, P. (2022). GTDB: an ongoing census of bacterial and archaeal diversity through a phylogenetically consistent, rank normalized and complete genome-based taxonomy. *Nucleic Acids Research*, **50**(D1), D785-D794. Release R06-RS202: 4316 archaeal genomes in 2339 species clusters, and the 122 archaeal marker genes of its reference tree.
+- [:material-lock-open-variant: DOI](https://doi.org/10.1093/nar/gkab776) · [:material-database-outline: GTDB release 202](https://data.gtdb.ecogenomic.org/releases/release202/202.0/)
+</div>
