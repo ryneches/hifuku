@@ -386,6 +386,23 @@ DEVICE_WALK_WAVES: int = 2
 # the same QD-score in no more evaluations (Lim et al. 2022).  A full pool
 # drops the niches it has no room for, and the survey reports how many.
 DEVICE_WALKER_MEMORY_SHARE: float = 0.5
+# The throughput probe (hifuku.walker_probe).  A device fit bounds the walker
+# count by memory, the bindings and the waves, then times survey passes at the
+# bound and at each halving of it, down to WALKER_PROBE_SMALLEST, and keeps the
+# smallest count whose pass throughput is at least WALKER_PROBE_FRACTION of the
+# best measured.  Volkov (2016, pp. 52 and 91) reports the occupancy needed to
+# reach a peak the same way, as the smallest that attains 90% of the best
+# throughput, because throughput approaches the peak gradually and a threshold
+# closer to it is sensitive to noise (p. 83).  Throughput can also fall at large
+# working sets, which no device query reports (§6.7, p. 90): on an NVIDIA GB10
+# the CUDA walk ran at a third of its best rate once the walkers' partials passed
+# about 20 GiB, so dna-256taxa-10000sites ran fastest at 96 walkers where the
+# memory and wave bounds gave 192.  Each count is timed over WALKER_PROBE_PASSES
+# passes after WALKER_PROBE_WARMUP untimed ones, and the fastest pass counts.
+WALKER_PROBE_FRACTION: float = 0.9
+WALKER_PROBE_SMALLEST: int = 8
+WALKER_PROBE_PASSES: int = 5
+WALKER_PROBE_WARMUP: int = 2
 # Device passes between two checkpoints when the survey sizes itself.  The
 # checkpoint cadence follows the walker count so that this holds whatever the
 # gene costs, which keeps a fitted run clear of _MAX_PASSES_PER_SNAPSHOT.  The

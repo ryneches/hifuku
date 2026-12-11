@@ -84,6 +84,16 @@ def _unified_memory() -> bool:
         return False
 
 
+def _device_identity() -> str:
+    """The device, for the walker probe's cache: its name, compute
+    capability and multiprocessor count, and the driver version."""
+    dev = cuda.get_current_device()
+    name = dev.name.decode() if isinstance(dev.name, bytes) else str(dev.name)
+    driver = ".".join(map(str, cuda.cudadrv.driver.driver.get_version()))
+    return (f"{name} / sm {dev.compute_capability[0]}.{dev.compute_capability[1]} / "
+            f"{dev.MULTIPROCESSOR_COUNT} multiprocessors / driver {driver}")
+
+
 @dataclass(kw_only=True)
 class CudaHandle(DeviceHandle):
     """The device allocations of one CUDA survey."""
@@ -173,6 +183,13 @@ class CudaBackend(DeviceBackend):
         the device to several times it.  A batch therefore cannot state one
         count that suits every gene in it, and this measures each one instead.
 
+        Memory, the waves and ``ARCHIVE_WALK_M`` give a bound
+        (:func:`fit_walker_count`).  The walker probe
+        (:mod:`hifuku.walker_probe`) then times passes at counts up to the
+        bound, and the fit keeps the smallest count near the best throughput.
+        Throughput can fall below the bound: on an NVIDIA GB10 it fell to a
+        third once the walkers' partials passed about 20 GiB.
+
         A count that a layer stated is not measured.  It goes to ``prepare``,
         which refuses it if the device cannot hold it, so a caller who named a
         shape is told rather than quietly given another.
@@ -201,7 +218,22 @@ class CudaBackend(DeviceBackend):
             ceiling=ARCHIVE_WALK_M,
             unified=self.caps.unified_memory,
             wave=self._walker_wave())
+        from hifuku.walker_probe import gene_shape, probe
+        walkers = probe(self, ctx, params, walkers, engine="cuda",
+                        device=_device_identity(), shape=gene_shape(ctx, params))
         return params.fitted(walkers)
+
+    def release(self, handle: CudaHandle) -> None:
+        """Drop the survey's device arrays and free them now, rather than
+        when Numba's deallocation queue next fills."""
+        handle.archive_dev.clear()
+        handle.device_arrays.clear()
+        handle.candidates.clear()
+        handle.chains = None
+        handle.walk_kernel = None
+        import gc
+        gc.collect()
+        cuda.current_context().deallocations.clear()
 
     @staticmethod
     def _walker_wave() -> int:

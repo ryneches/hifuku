@@ -438,8 +438,10 @@ def export_dataset(dataset: str, out: Path) -> dict:
         ARCHIVE_WALK_M, DEVICE_PASSES_PER_CHECKPOINT, GAIN_FIXED_BITS,
         HALT_QD_GUARD_DOUBLINGS, HALT_QD_GUARD_VARIATIONS, HALT_QD_MIN_CHECKPOINTS,
         LANDSCAPE_PEAKS,
-        LANDSCAPE_QUANTILES, MOVE_COUNTERS, PARENT_TIER_TOP, WEBGPU_DEFAULT_LIMITS,
-        WGSL_RUNTIME_GROUP, WGSL_WORKGROUP_SIZE)
+        LANDSCAPE_QUANTILES, MOVE_COUNTERS, PARENT_TIER_TOP, WALKER_PROBE_FRACTION,
+        WALKER_PROBE_PASSES, WALKER_PROBE_SMALLEST, WALKER_PROBE_WARMUP,
+        WEBGPU_DEFAULT_LIMITS, WGSL_RUNTIME_GROUP, WGSL_WORKGROUP_SIZE)
+    from hifuku.walker_probe import _version
     from hifuku.device_backend import _OCCUPIED
     from hifuku.survey_io import SurveyRun
     from hifuku.walk_state import EMPTY_FITNESS
@@ -517,7 +519,14 @@ def export_dataset(dataset: str, out: Path) -> dict:
             "archive_walk_m": ARCHIVE_WALK_M,
             "device_passes_per_checkpoint": DEVICE_PASSES_PER_CHECKPOINT,
             "halt_qd_min_checkpoints": HALT_QD_MIN_CHECKPOINTS,
-            "export_limits": dict(WEBGPU_DEFAULT_LIMITS)},
+            "export_limits": dict(WEBGPU_DEFAULT_LIMITS),
+            # The walker probe's rule (hifuku.walker_probe), and the version
+            # that keys its cache, as it keys Python's.
+            "walker_probe_fraction": WALKER_PROBE_FRACTION,
+            "walker_probe_smallest": WALKER_PROBE_SMALLEST,
+            "walker_probe_passes": WALKER_PROBE_PASSES,
+            "walker_probe_warmup": WALKER_PROBE_WARMUP,
+            "hifuku_version": _version()},
         # The fields of the candidate buffer and of the pool, in order, with
         # their words per slot: the offsets of a kernel template's layout.
         "layout": {"cand_fields": [[n, int(w)] for n, w in _CAND_FIELDS],
@@ -658,6 +667,8 @@ def app_task():
 def gpu_fixtures() -> dict:
     """The pass, Newick and survey fixtures, from the synthetic dataset's
     task of gene B, in the arithmetic this device chooses."""
+    import dataclasses
+
     from hifuku.constants import WEBGPU_DEFAULT_LIMITS
     from hifuku.driver import run_survey
     from hifuku.walk_state import tree_from_state
@@ -692,9 +703,12 @@ def gpu_fixtures() -> dict:
                                                        framework.taxon_table).as_newick()}
                             for s in states]}
         handle.archive.resident.release()
-        result = run_survey(WgslBackend(), run.context(task), run.params, monitor=False)
+        # At the export's walker count, not at one the walker probe times on
+        # this machine, so that the page's test can run the same survey.
+        params = dataclasses.replace(run.params, n_walkers=M)
+        result = run_survey(WgslBackend(), run.context(task), params, monitor=False)
     logl = [e.logL for e in result.archive.elites.values()]
-    survey = {"gene": "geneB", "n_keys": int(result.archive.n_filled),
+    survey = {"gene": "geneB", "M": int(M), "n_keys": int(result.archive.n_filled),
               "best": float(max(logl)), "converged": bool(result.converged),
               "n_history": int(len(result.history)), "halt_iter": int(result.halt_iter)}
     return {"pass": pass_fixture, "pass_m96": pass_at(run, task, OTHER_WALKERS),

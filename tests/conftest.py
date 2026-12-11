@@ -37,6 +37,22 @@ def pytest_addoption(parser):
              "intact, and that this commit reads and writes them")
 
 
+@pytest.fixture(autouse=True, scope="session")
+def _walker_probe_cache(tmp_path_factory):
+    """Keep the walker probe's cache in a folder of the test session, so the
+    tests never read or write the cache of the user who runs them."""
+    import os
+
+    from hifuku.walker_probe import CACHE_VARIABLE
+    before = os.environ.get(CACHE_VARIABLE)
+    os.environ[CACHE_VARIABLE] = str(tmp_path_factory.mktemp("walker-probe-cache"))
+    yield
+    if before is None:
+        os.environ.pop(CACHE_VARIABLE, None)
+    else:
+        os.environ[CACHE_VARIABLE] = before
+
+
 def pytest_report_header(config):
     from tests.wgsl_support import device_report
     return device_report()

@@ -509,6 +509,16 @@ class DeviceBackend:
                 handle.ctx.taxon_table, layout)
         return out
 
+    def release(self, handle: DeviceHandle) -> None:
+        """Give back the device memory of ``handle`` at once.
+
+        A survey that is done with its handle can leave this to Python's
+        collector.  The walker probe prepares one survey after another at
+        large walker counts, and calls this so that each survey's memory is
+        free before the next one allocates.  The handle is not usable after
+        the call.  An engine overrides it; this default does nothing.
+        """
+
     def finalize(self, handle: DeviceHandle):
         """Rebuild the host archive from the device fitness and state."""
         from hifuku.archive import Elite, EliteArchive
