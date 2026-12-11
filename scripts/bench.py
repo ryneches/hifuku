@@ -5,7 +5,7 @@ present on the machine, and writes one JSON object per measurement.  Runs
 from many machines concatenate into one table, with ``load``, for plotting
 and analysis.
 
-A plain ``run`` surveys the problem classes of ``datasets/benchmark/`` (the
+A plain ``run`` surveys the problem classes of the study benchmark-classes (the
 ``classes`` workload): for each class and engine, how long a survey takes to
 make a given number of variations, up to a horizon or a time cap.  The other
 workloads (calibration, kernels, engine calls and whole surveys) serve the
@@ -32,7 +32,7 @@ Usage
     python scripts/bench.py profile                   # the WebGPU device's profile
     python scripts/bench.py pack run.jsonl            # one JSON document, to share
     python scripts/bench.py import 123                # the run in GitHub issue 123
-    python scripts/bench.py halting --classes dna     # surveys to the halt, once
+    python studies/halting/build.py survey            # surveys to the halt, once
 
 Files
 -----
@@ -1435,9 +1435,10 @@ def _app_survey(engine, size, repeats):
 
 # -- the problem classes -------------------------------------------------------
 
-#: The simulated problem classes, one folder each
-#: (scripts/generate_benchmark_classes.py).
-CLASSES = _CHECKOUT / "datasets" / "benchmark"
+#: The simulated problem classes, one folder each: a named run of the study
+#: benchmark-classes.
+CLASSES = (_CHECKOUT / "studies" / "benchmark-classes" / "results_classes"
+           / "20261209T064731Z")
 _CLASS_NAME = re.compile(r"^(dna|protein)-(\d+)taxa-(\d+)sites$")
 
 
@@ -1641,7 +1642,7 @@ def warm_engine(engine: str, classes: list) -> None:
 @workload("survey", "classes", ("wgsl", "cuda", "cpu"), default=True)
 def _classes(engine, size, repeats):
     """The time-to-variations curve of every problem class in
-    ``datasets/benchmark/``, smallest first, within the caps of
+    :data:`CLASSES`, smallest first, within the caps of
     :data:`CLASS_SETTINGS`.
 
     Each class yields one record: ``values`` are the times (s, from the start
@@ -1717,23 +1718,20 @@ def _classes(engine, size, repeats):
 
 # -- halting surveys ------------------------------------------------------------
 
-#: Where a halting survey keeps its state between segments: under surveys/,
-#: which git ignores.  A survey's finished result goes beside its class.
-HALTING_WORK = _CHECKOUT / "surveys" / "benchmark-halting"
-
-
 def halting_name(tau: float, seed: int) -> str:
     return f"tau{tau:g}-seed{seed}"
 
 
-def halting_result_path(name: str, tau: float, seed: int, folder=CLASSES) -> pathlib.Path:
-    """The finished result of a halting survey of class ``name``."""
-    return pathlib.Path(folder) / name / "halting" / f"{halting_name(tau, seed)}.json"
+def halting_result_path(name: str, tau: float, seed: int, out) -> pathlib.Path:
+    """The finished result of a halting survey of class ``name``, in the
+    folder ``out`` of a halting run."""
+    return pathlib.Path(out) / name / f"{halting_name(tau, seed)}.json"
 
 
-def halting_work_path(name: str, tau: float, seed: int, work=None) -> pathlib.Path:
-    """The state of an unfinished halting survey of class ``name``."""
-    return pathlib.Path(work or HALTING_WORK) / name / f"{halting_name(tau, seed)}.pkl"
+def halting_work_path(name: str, tau: float, seed: int, work) -> pathlib.Path:
+    """The state of an unfinished halting survey of class ``name``, in the
+    folder ``work``."""
+    return pathlib.Path(work) / name / f"{halting_name(tau, seed)}.pkl"
 
 
 def _write_atomically(path: pathlib.Path, data: bytes) -> None:
@@ -1758,7 +1756,7 @@ def _device_name(engine: str) -> str | None:
 
 
 def halting_survey(name: str, engine: str, seed: int, tau: float, max_variations: int,
-                   max_hours: float, segment_minutes: float, folder=CLASSES, work=None,
+                   max_hours: float, segment_minutes: float, folder, work,
                    say=print) -> dict:
     """Run, or carry on, the halting survey of one class and seed, and return
     its result once it has halted or reached a cap.
@@ -1864,20 +1862,24 @@ def halting_survey(name: str, engine: str, seed: int, tau: float, max_variations
 
 
 def halting(classes, seeds, engine: str, tau: float, max_variations: int, max_hours: float,
-            segment_minutes: float, dry_run: bool = False, folder=CLASSES, work=None) -> int:
+            segment_minutes: float, dry_run: bool = False, folder=CLASSES, *,
+            out, work=None) -> int:
     """Run every halting survey that has no result yet, smallest class first,
     each seed of every class before the next seed.  Returns the number of
     surveys finished in this call.
 
-    A survey with a result is skipped; one with a work file carries on from
-    it.  So the command can be stopped at any time and run again, with the
-    same or other classes and seeds, to fill out the data.
+    Each result goes to ``out/<class>/``, and each unfinished survey keeps its
+    state in ``work`` (``out/work`` by default).  A survey with a result is
+    skipped; one with a work file carries on from it.  So the command can be
+    stopped at any time and run again, with the same or other classes and
+    seeds, to fill out the data.
     """
     import pickle
+    work = work or pathlib.Path(out) / "work"
     finished = 0
     for seed in seeds:
         for name, *_ in problem_classes(folder, classes):
-            result_path = halting_result_path(name, tau, seed, folder)
+            result_path = halting_result_path(name, tau, seed, out)
             work_path = halting_work_path(name, tau, seed, work)
             label = f"{name} seed {seed}"
             if result_path.exists():
@@ -2227,8 +2229,12 @@ def main(argv=None):
     ph.add_argument("--segment-minutes", type=float, default=5.0,
                     help="minutes between the saves of a survey's state (default "
                          "%(default)s)")
-    ph.add_argument("--work", type=pathlib.Path, default=HALTING_WORK,
-                    help="where unfinished surveys keep their state")
+    ph.add_argument("--out", type=pathlib.Path, required=True,
+                    help="the folder for the results, one folder per class "
+                         "(the halting study's run folder)")
+    ph.add_argument("--work", type=pathlib.Path,
+                    help="where unfinished surveys keep their state (default: "
+                         "work/ in the --out folder)")
     ph.add_argument("--dry-run", action="store_true",
                     help="say what each survey would do, and run nothing")
     pp = sub.add_parser("profile", help="print the WebGPU device's profile")
@@ -2248,7 +2254,8 @@ def main(argv=None):
               file=sys.stderr)
         try:
             n = halting(args.classes, args.seeds, engine, args.tau, args.max_variations,
-                        args.max_hours, args.segment_minutes, args.dry_run, work=args.work)
+                        args.max_hours, args.segment_minutes, args.dry_run,
+                        out=args.out, work=args.work)
         except KeyboardInterrupt:
             parser.exit(130, "\nstopped; run the same command again to carry on\n")
         print(f"finished {n} surveys", file=sys.stderr)

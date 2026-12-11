@@ -71,6 +71,36 @@ results_survey/20261211T065635Z      shipped
 results_survey/<time>                generated: DATASET=ncldv SEEDS="0 1 2 3 4" QD_TAU=0.1 studies/move-mix/build.sh
 ```
 
+### `benchmark-classes`
+
+The 22 simulated problem classes of the benchmark.
+[README](benchmark-classes/README.md).
+
+```inventory benchmark-classes
+build.py                             shipped
+results_classes/20261209T064731Z     shipped
+```
+
+### `batch-effort-scale`
+
+Whether the walker count changes the QD-score curve.
+[README](batch-effort-scale/README.md).
+
+```inventory batch-effort-scale
+build.py                             shipped
+results_runs/20261211T031452Z        shipped
+```
+
+### `halting`
+
+The variations and the time each problem class needs to halt.
+[README](halting/README.md).
+
+```inventory halting
+build.py                             shipped
+results_survey/<time>                generated: python studies/halting/build.py survey
+```
+
 ### `schematic-toy`
 
 The survey schematic of the theory overview, from simulated alignments to

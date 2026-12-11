@@ -1,0 +1,1 @@
+--8<-- "studies/batch-effort-scale/README.md"

@@ -13,6 +13,9 @@ import pytest
 from tests.wgsl_support import needs_device
 
 _SCRIPT = pathlib.Path(__file__).parent.parent / "scripts" / "bench.py"
+#: The problem classes: the run of the benchmark-classes study that bench.py reads.
+_CLASSES = (pathlib.Path(__file__).resolve().parents[1] / "studies" / "benchmark-classes"
+            / "results_classes" / "20261209T064731Z")
 _FIELDS = {"schema", "run", "time", "machine", "level", "workload", "engine",
            "params", "metric", "unit", "values", "warmup", "status", "timing"}
 
@@ -560,8 +563,12 @@ def test_the_warm_rate_leaves_out_the_first_checkpoint(bench):
 _SMALLEST = "dna-16taxa-100sites"
 
 
-@pytest.mark.skipif(not (pathlib.Path(__file__).resolve().parents[1] / "datasets" / "benchmark"
-                         / _SMALLEST).exists(), reason="the benchmark classes are not present")
+def test_the_script_reads_the_classes_this_test_names(bench):
+    assert bench.CLASSES == _CLASSES and (_CLASSES / _SMALLEST).is_dir()
+
+
+@pytest.mark.skipif(not (_CLASSES / _SMALLEST).exists(),
+                    reason="the benchmark classes are not present")
 def test_a_class_survey_reaches_its_horizon_in_whole_checkpoints(bench):
     ctx = bench.class_context(_SMALLEST)
     result = bench.class_survey("cpu", ctx, horizon=1200, cap=60.0)
@@ -571,8 +578,8 @@ def test_a_class_survey_reaches_its_horizon_in_whole_checkpoints(bench):
     assert all(b > a for a, b in zip(t, t[1:])) and t[0] > result["setup"]
 
 
-@pytest.mark.skipif(not (pathlib.Path(__file__).resolve().parents[1] / "datasets" / "benchmark"
-                         / _SMALLEST).exists(), reason="the benchmark classes are not present")
+@pytest.mark.skipif(not (_CLASSES / _SMALLEST).exists(),
+                    reason="the benchmark classes are not present")
 def test_a_class_that_does_not_fit_is_recorded_and_the_run_goes_on(bench, tmp_path, monkeypatch):
     monkeypatch.setattr(bench, "_wgsl_fits", lambda ctx: "too large for this test")
     monkeypatch.setattr(bench, "engines_present",
@@ -585,8 +592,8 @@ def test_a_class_that_does_not_fit_is_recorded_and_the_run_goes_on(bench, tmp_pa
     assert all(line["params"]["outcome"] == "does not fit" for line in lines)
 
 
-@pytest.mark.skipif(not (pathlib.Path(__file__).resolve().parents[1] / "datasets" / "benchmark"
-                         / _SMALLEST).exists(), reason="the benchmark classes are not present")
+@pytest.mark.skipif(not (_CLASSES / _SMALLEST).exists(),
+                    reason="the benchmark classes are not present")
 def test_the_first_class_of_each_data_type_is_not_timed_with_the_compile(bench, tmp_path):
     """The CUDA engine compiles its kernels at the first survey of each state
     count, about 4 s on an NVIDIA GB10.  Inside a class, that time would make
@@ -611,20 +618,19 @@ def test_the_first_class_of_each_data_type_is_not_timed_with_the_compile(bench, 
 def one_class(tmp_path):
     """The smallest benchmark class, copied into a folder of its own."""
     import shutil
-    source = pathlib.Path(__file__).resolve().parents[1] / "datasets" / "benchmark" / _SMALLEST
+    source = _CLASSES / _SMALLEST
     if not source.exists():
         pytest.skip("the benchmark classes are not present")
     folder = tmp_path / "classes"
-    # The inputs only: a recorded halting result would mark the survey done.
-    shutil.copytree(source, folder / _SMALLEST, ignore=shutil.ignore_patterns("halting"))
+    shutil.copytree(source, folder / _SMALLEST)
     return folder
 
 
 def test_a_halting_survey_stops_at_its_cap_and_is_not_run_twice(bench, one_class, tmp_path):
-    work = tmp_path / "work"
-    args = ((), [0], "cpu", 0.1, 1500, 1.0, 0.001, False, one_class, work)
-    assert bench.halting(*args) == 1
-    result = json.loads(bench.halting_result_path(_SMALLEST, 0.1, 0, one_class).read_text())
+    out, work = tmp_path / "run", tmp_path / "work"
+    args = ((), [0], "cpu", 0.1, 1500, 1.0, 0.001, False, one_class)
+    assert bench.halting(*args, out=out, work=work) == 1
+    result = json.loads(bench.halting_result_path(_SMALLEST, 0.1, 0, out).read_text())
     assert result["halted"] is False and result["stopped_by"] == "max_variations"
     assert result["variations"] == 1500 and result["checkpoint_every"] == 500
     assert result["variations_to_halt"] is None and result["history"]
@@ -632,7 +638,15 @@ def test_a_halting_survey_stops_at_its_cap_and_is_not_run_twice(bench, one_class
     assert result["schema"] == 2 and len(result["qd"]) >= 3
     assert all(len(row) == 3 for row in result["qd"])
     assert not list(work.rglob("*.pkl"))
-    assert bench.halting(*args) == 0
+    assert bench.halting(*args, out=out, work=work) == 0
+
+
+def test_a_halting_run_keeps_its_work_in_its_own_folder(bench, one_class, tmp_path):
+    out = tmp_path / "run"
+    assert bench.halting((), [0], "cpu", 0.1, 1000, 1.0, 0.001, False, one_class,
+                         out=out) == 1
+    assert (out / _SMALLEST / "tau0.1-seed0.json").exists()
+    assert (out / "work").is_dir() and not list((out / "work").rglob("*.pkl"))
 
 
 def test_a_halting_survey_runs_on_the_cuda_engine(bench, one_class, tmp_path):

@@ -343,7 +343,7 @@ two thirds busy.
   the halting benchmark's classes, at 48 to 384 walkers and 8 passes per
   snapshot, found the log2 v shift between the QD-score curves at M and 2M
   within the spread between seeds, with no constant shift over the run
-  (`scripts/batch_effort_scale.py`). So s(M) is close to 1 at these sizes,
+  (the study `studies/batch-effort-scale/`). So s(M) is close to 1 at these sizes,
   the time-optimal M is the throughput plateau, and per-device M leaves
   halting results comparable. M can change where a survey halts only
   through the size of a checkpoint, which sets the guard and the spacing

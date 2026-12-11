@@ -337,7 +337,7 @@ SHORELINE_GATE_MIN_ELITES: int = 10
 # move the halt.  On an NVIDIA GB10, at 48 to 384 walkers and 8 passes between
 # parent snapshots, the QD-score curves of dna-256taxa-100sites and
 # dna-1024taxa-100sites agree to within the spread between seeds
-# (scripts/batch_effort_scale.py).  At the batch sizes a fitted survey uses,
+# (the study studies/batch-effort-scale/).  At the batch sizes a fitted survey uses,
 # the walker count therefore changes the speed of a survey and not its curve.
 # On a device this is a bound: the device fits choose the count below it
 # (hifuku.walker_probe).

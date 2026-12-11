@@ -12,7 +12,7 @@ The probe times survey passes at the bound and at each halving of it, down to
 ``WALKER_PROBE_SMALLEST``, and keeps the smallest count whose pass throughput
 is at least ``WALKER_PROBE_FRACTION`` of the best measured.  Fewer walkers cost
 the survey only throughput: the walker count does not change the QD-score
-curve of a survey against its variations (``scripts/batch_effort_scale.py``),
+curve of a survey against its variations (the study ``studies/batch-effort-scale/``),
 and the memory the walkers do not take goes to the elite pool.
 
 A sweep costs a few seconds to tens of seconds, so its result is cached on

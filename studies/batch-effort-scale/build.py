@@ -8,7 +8,8 @@ next one.  Two forms bound how M can change the QD-score curve Q(v)
 a lag, Q(v - c(M)), which a long survey absorbs, and an effort scale,
 Q(v / s(M)), which multiplies the variations to halt by s(M).
 
-``run`` surveys problem classes of ``datasets/benchmark/`` on the CUDA engine
+``run`` surveys problem classes of the benchmark-classes study (the run named
+in ``CLASSES``) on the CUDA engine
 at stated walker counts, to the same number of variations at every M, with
 no halt.  The checkpoint interval is 8 M walk steps, so that 8 device passes
 share each parent snapshot at every M, as in a fitted survey
@@ -16,12 +17,15 @@ share each parent snapshot at every M, as in a fitted survey
 budget is a multiple of every interval, so every run makes the same number of
 variations.
 
-Each run appends one JSON line to ``batch-effort-scale.jsonl.gz`` in the
-folder of its class: the settings, the device and commit, the survey time,
-and at every checkpoint the variations, the niche count and the QD-score row
-(S, N, m) of :mod:`hifuku.halt`.  A run already in the file is not run again.
+``run`` makes a new run folder, ``results_runs/<UTC time>/``, with the
+commit of the checkout (``code.txt``) and the settings (``settings.json``), or
+carries on the run that ``--run`` names.  Each survey appends one JSON line to
+``<class>/batch-effort-scale.jsonl.gz`` in the run folder: the settings, the
+device and commit, the survey time, and at every checkpoint the variations,
+the niche count and the QD-score row (S, N, m) of :mod:`hifuku.halt`.  A
+survey already in the file is not run again, so a stopped run carries on.
 
-``analyze`` reads those files and prints, per class:
+``analyze`` reads the run that ``--run`` names and prints, per class:
 
 - the throughput at each M;
 - the variations at which the QD-score rule halts each run, at tau 0.25
@@ -37,10 +41,12 @@ a class with one offset, the lowest ``m`` of any of them.
 
 Usage
 -----
-    python scripts/batch_effort_scale.py run \\
+    python studies/batch-effort-scale/build.py run \\
         --classes dna-16taxa-1000sites dna-256taxa-100sites \\
         --walkers 384 192 96 48 --seeds 0 1 2 --checkpoints 2731
-    python scripts/batch_effort_scale.py analyze
+    python studies/batch-effort-scale/build.py analyze --run 20261211T031452Z
+
+The surveys import hifuku from this checkout's ``src/``.
 """
 import argparse
 import datetime
@@ -51,12 +57,18 @@ import pathlib
 import sys
 import time
 import warnings
-from collections import defaultdict
 
 import numpy as np
 
-_HERE = pathlib.Path(__file__).resolve().parent
-CLASSES = _HERE.parent / "datasets" / "benchmark"
+STUDY = pathlib.Path(__file__).resolve().parent
+sys.path.insert(0, str(STUDY.parent))
+from study import ROOT, code_record, now  # noqa: E402
+
+sys.path.insert(0, str(ROOT / "src"))
+#: The problem classes: a named run of the benchmark-classes study.
+CLASSES = (ROOT / "studies" / "benchmark-classes" / "results_classes"
+           / "20261209T064731Z")
+RUNS = STUDY / "results_runs"
 FILE_NAME = "batch-effort-scale.jsonl.gz"
 
 #: Device passes that share one parent snapshot.  The same as a fitted survey.
@@ -71,7 +83,7 @@ LEVELS = range(13, 30)
 
 def _bench():
     """The benchmark script, for its problem classes and its provenance."""
-    spec = importlib.util.spec_from_file_location("bench", _HERE / "bench.py")
+    spec = importlib.util.spec_from_file_location("bench", ROOT / "scripts" / "bench.py")
     module = importlib.util.module_from_spec(spec)
     sys.modules["bench"] = module
     spec.loader.exec_module(module)
@@ -141,8 +153,22 @@ def run(args, p):
                     f"{max(args.walkers)}, so the runs would not make the same "
                     f"number of variations")
     budget = args.checkpoints * largest
+    if args.run:
+        folder = RUNS / args.run
+        if not folder.is_dir():
+            p.error(f"no run {folder.relative_to(ROOT)} to carry on")
+    else:
+        folder = RUNS / now()
+        folder.mkdir(parents=True)
+        (folder / "code.txt").write_text(code_record())
+        (folder / "settings.json").write_text(json.dumps(
+            {"classes_run": CLASSES.name, "classes": args.classes,
+             "walkers": args.walkers, "seeds": args.seeds,
+             "checkpoints": args.checkpoints}, indent=2) + "\n")
+        print(f"run {folder.relative_to(ROOT)}", flush=True)
     for name in args.classes:
-        path = args.folder / name / FILE_NAME
+        path = folder / name / FILE_NAME
+        path.parent.mkdir(exist_ok=True)
         done = {(r["walkers"], r["seed"], r["budget"]) for r in read_runs(path)}
         for seed in args.seeds:
             for m in args.walkers:
@@ -252,22 +278,25 @@ def analyze_class(name: str, runs: list[dict], say=print):
 
 
 def analyze(args, p):
-    names = args.classes or sorted(d.name for d in args.folder.iterdir()
+    folder = RUNS / args.run
+    if not folder.is_dir():
+        p.error(f"no run {folder.relative_to(ROOT)}")
+    names = args.classes or sorted(d.name for d in folder.iterdir()
                                    if (d / FILE_NAME).exists())
     if not names:
-        p.error(f"no {FILE_NAME} under {args.folder}")
+        p.error(f"no {FILE_NAME} under {folder.relative_to(ROOT)}")
     for name in names:
-        runs = read_runs(args.folder / name / FILE_NAME)
+        runs = read_runs(folder / name / FILE_NAME)
         if runs:
             analyze_class(name, runs)
 
 
 def main(argv=None):
-    p = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    p.add_argument("--folder", type=pathlib.Path, default=CLASSES,
-                   help="the folder of the problem classes")
+    p = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = p.add_subparsers(dest="command", required=True)
     r = sub.add_parser("run", help="survey classes at stated walker counts")
+    r.add_argument("--run", help="carry on this run of results_runs/, by name")
     r.add_argument("--classes", nargs="+", required=True)
     r.add_argument("--walkers", nargs="+", type=int, required=True)
     r.add_argument("--seeds", nargs="+", type=int, default=[0])
@@ -275,6 +304,7 @@ def main(argv=None):
                    help="the budget, in checkpoints of the largest walker count")
     r.set_defaults(func=run)
     a = sub.add_parser("analyze", help="compare the curves at different walker counts")
+    a.add_argument("--run", required=True, help="the run of results_runs/, by name")
     a.add_argument("--classes", nargs="*", help="default: every class with runs")
     a.set_defaults(func=analyze)
     args = p.parse_args(argv)

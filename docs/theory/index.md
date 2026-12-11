@@ -805,8 +805,8 @@ $Q_M(v) = Q(v / s(M))$, gives $\beta_M(v) = \beta(v / s)$, so it multiplies
 the variations to halt by $s$ at every $\tau$. Under the second form the
 halts of surveys with different $M$ could not be compared. A measurement on
 the halting benchmark's classes, at the batch sizes that the device fits
-choose, finds neither form (`scripts/batch_effort_scale.py`; data in
-`datasets/benchmark/`). The walker count therefore changes the speed of a
+choose, finds neither form (the study
+[`batch-effort-scale`](../studies/batch-effort-scale/README.md)). The walker count therefore changes the speed of a
 survey. It can change the checkpoint at which a survey halts in one way
 only, through the size of a checkpoint: a checkpoint of a device survey holds
 a fixed number of passes, so $v_1$ and the spacing of the checkpoints at which

@@ -1,0 +1,1 @@
+--8<-- "studies/benchmark-classes/README.md"

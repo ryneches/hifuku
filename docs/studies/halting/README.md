@@ -1,0 +1,1 @@
+--8<-- "studies/halting/README.md"
