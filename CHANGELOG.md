@@ -9,6 +9,43 @@ describe only what is current.
 
 ## [Unreleased]
 
+### Added
+- The browser application has a diagnostics panel under its readout,
+  closed by default. It shows the GPU, the float-float arithmetic and the
+  largest buffer, the state of the run, the walker count and how it was
+  chosen, the bytes of the survey's buffers on the device, the elite
+  pool's capacity, the niche grid, the throughput, and the walker probe's
+  rate at each count. The page remembers whether the panel is open.
+- While the walker probe runs, the readout names each walker count that
+  it times.
+- The chart card of the browser application names the gene on the chart.
+
+### Changed
+- A walker probe result now serves genes of other taxon and pattern
+  counts on the same device. The cache key holds the device, the version,
+  the state count and the walk steps. A result serves a gene whose walker
+  size (the bytes of one walker's partial likelihoods and transition
+  matrices) is within `WALKER_PROBE_BUCKET_OCTAVES` (1) octaves of its
+  own. Between two results the walker count is interpolated on log-log
+  axes, and from one it is scaled by `WALKER_PROBE_KNEE_EXPONENT` (-1).
+  The count is limited to the bound. The derivation is in
+  `docs/theory/algebra/little1961queuing-volkov2016latency-walker-knee-bucket.py`.
+  Results cached before this change are not read.
+- The browser keeps its probe cache for a release of Hifuku, not for each
+  build of the site. Where the browser names no adapter, the device's
+  limits identify the GPU, and the cache works; before, such a browser
+  measured on every survey.
+- The chart widget draws the anchor triangle with its longest side as a
+  horizontal base and the third vertex above it. The drawing turns about
+  the triangle's centroid, so each niche keeps its place in the triangle.
+- The survey schematic of the theory overview lies on the triangle's
+  longest side, each row of panels takes only the height that it needs,
+  and the PNG is written at 300 dpi, so it is sharp on a screen of pixel
+  ratio 2.
+- The CI workflows use actions/upload-artifact v7, actions/download-artifact
+  v8 and Node 26 for the browser tests, and the release workflow uses
+  pypa/gh-action-pypi-publish v1.14.3.
+
 ## [0.29.0] - 2026-12-11
 
 ### Added
