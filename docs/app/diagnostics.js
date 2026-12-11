@@ -3,9 +3,6 @@
 // the throughput.  The text of each line is made by the functions below, so
 // that the tests can check it without a page.
 
-/** The localStorage item that remembers whether the panel is open. */
-export const OPEN_KEY = "hifuku.diagnosticsOpen";
-
 /**
  * A byte count in binary units.
  * @param {number} bytes
@@ -93,22 +90,12 @@ function el(tag, attrs = {}, children = []) {
   return node;
 }
 
-/** @param {Storage|null} storage */
-function readOpen(storage) {
-  try {
-    return storage?.getItem(OPEN_KEY) === "1";
-  } catch {
-    return false;
-  }
-}
-
 /**
- * The panel: a details element, closed unless it was left open, whose
- * fields the page fills as the device opens, a survey is fitted and each
- * checkpoint arrives.
- * @param {Storage|null} [storage]
+ * The panel's content, whose fields the page fills as the device opens, a
+ * survey is fitted and each checkpoint arrives.  The page shows it as a
+ * tool (tools.js).
  */
-export function createDiagnostics(storage = globalThis.localStorage ?? null) {
+export function createDiagnostics() {
   /** @type {Record<string, HTMLElement>} */
   const value = {};
   const names = [["device", "GPU"], ["arithmetic", "Arithmetic"], ["limit", "Largest buffer"],
@@ -119,17 +106,7 @@ export function createDiagnostics(storage = globalThis.localStorage ?? null) {
     return [el("dt", {}, [label]), value[key]];
   }).flat();
   const rates = el("table", { class: "rates", hidden: "" });
-  const panel = /** @type {HTMLDetailsElement} */ (el("details", { class: "diagnostics" }, [
-    el("summary", {}, ["Diagnostics"]), el("div", { class: "diagnostics-body" }, [el("dl", {}, rows), rates])]));
-  panel.open = readOpen(storage);
-  panel.addEventListener("toggle", () => {
-    try {
-      if (panel.open) storage?.setItem(OPEN_KEY, "1");
-      else storage?.removeItem(OPEN_KEY);
-    } catch {
-      // A blocked storage only forgets the panel's state.
-    }
-  });
+  const panel = el("div", { class: "diagnostics" }, [el("dl", {}, rows), rates]);
   /** @param {string} key @param {string} text */
   const set = (key, text) => { value[key].textContent = text; };
 

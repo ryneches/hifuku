@@ -81,18 +81,24 @@ try {
   await page.selectOption(".hifuku-app select >> nth=1", "geneB");
   check((await primary.textContent()) === "Illuminate", "the primary button reads Illuminate before a run");
 
-  // The help note closes, stays closed after a reload, and the help button
-  // shows it again.
-  const helpNote = page.locator(".hifuku-help");
-  const helpShown = await helpNote.isVisible();
-  await page.locator(".hifuku-help .help-close").click();
-  const helpClosed = await helpNote.isHidden();
+  // The help is a tool: it closes, stays closed after a reload, and its
+  // button on the rail opens it again.
+  const helpTool = page.locator(".hifuku-app .tool-help");
+  const helpButton = page.locator(".hifuku-app .rail-button[aria-controls=panel-help]");
+  const helpShown = await helpTool.isVisible();
+  await helpTool.locator(".tool-close").click();
+  const helpClosed = await helpTool.isHidden();
   await page.reload();
   await readout.filter({ hasText: "Chart of" }).waitFor({ timeout: 120000 });
-  const helpStaysClosed = await helpNote.isHidden();
-  await page.locator(".hifuku-app .help-button").click();
-  check(helpShown && helpClosed && helpStaysClosed && await helpNote.isVisible(),
-    "the help note closes, stays closed after a reload, and the help button shows it again");
+  const helpStaysClosed = await helpTool.isHidden();
+  await helpButton.click();
+  check(helpShown && helpClosed && helpStaysClosed && await helpTool.isVisible()
+    && await helpButton.getAttribute("aria-pressed") === "true",
+    "the help tool closes, stays closed after a reload, and its rail button opens it again");
+  await helpTool.locator(".tool-close").click();
+  // On a wide screen the application fits the window: the page does not scroll.
+  const fits = await page.evaluate(() => document.documentElement.scrollHeight <= window.innerHeight + 1);
+  check(fits, "on a wide screen the application fits the window, and the page does not scroll");
   await page.selectOption(".hifuku-app select >> nth=1", "geneB");
 
   // The empty chart's frame, read from the widget's own drawing state.
@@ -101,7 +107,7 @@ try {
     const view = m.viewOf(document.querySelector(".hifuku-app canvas.simplex"));
     return view.toCss(view.geometry.vertices[2]).map((/** @type {number} */ v) => Math.round(v));
   });
-  const traceHeight = () => page.locator(".hifuku-app .side > .card").first().evaluate((c) => c.getBoundingClientRect().height);
+  const traceHeight = () => page.locator(".hifuku-app .tool-trace").evaluate((c) => c.getBoundingClientRect().height);
   const emptyFrame = await vertexAt();
   const emptyTrace = await traceHeight();
   await primary.click();
@@ -124,10 +130,10 @@ try {
   const done = (await readout.textContent()) ?? "";
   const heights = await page.evaluate(() => {
     const h = (/** @type {string} */ s) => /** @type {Element} */ (document.querySelector(s)).getBoundingClientRect().height;
-    return [h(".hifuku-app .panels > .card"), h(".hifuku-app .side")];
+    return [h(".hifuku-app .canvas"), h(".hifuku-app .side")];
   });
-  check(Math.abs(heights[0] - heights[1]) < 2, "the trace and tree cards stack to the chart card's height");
-  check(Math.abs((await traceHeight()) - emptyTrace) < 2, "the trace card keeps its height with or without a trace");
+  check(Math.abs(heights[0] - heights[1]) < 2, "the tool column is as tall as the canvas");
+  check(Math.abs((await traceHeight()) - emptyTrace) < 2, "the trace tool keeps its height with or without a trace");
   console.log(`     readout: ${done}`);
   check(/halt rule stopped|whole budget/.test(done), "the synthetic gene B runs to its end");
 
@@ -162,10 +168,10 @@ try {
     "clicking a niche selects it, and the headings name it");
   const selectedHeights = await page.evaluate(() => {
     const h = (/** @type {string} */ s) => /** @type {Element} */ (document.querySelector(s)).getBoundingClientRect().height;
-    return [h(".hifuku-app .panels > .card"), h(".hifuku-app .side")];
+    return [h(".hifuku-app .canvas"), h(".hifuku-app .side")];
   });
   check(Math.abs(selectedHeights[0] - heights[0]) < 2 && Math.abs(selectedHeights[1] - heights[1]) < 2,
-    "a selected niche's tree does not make the cards taller");
+    "a selected niche's tree does not make the canvas or the tools taller");
   await page.keyboard.press("Escape");
   check((await pin.textContent()) === "", "Escape clears the selection");
   // Select again, then clear by a click in the chart's card outside the chart.
@@ -180,8 +186,8 @@ try {
     return false;
   };
   await reselect();
-  await page.locator(".hifuku-app .panels > .card .card-head").click();
-  check((await pin.textContent()) === "", "a click in the chart's card outside the chart clears the selection");
+  await page.locator(".hifuku-app .canvas").click({ position: { x: 4, y: 4 } });
+  check((await pin.textContent()) === "", "a click on the canvas outside the chart clears the selection");
   const at = await reselect();
   if (at && box) await page.mouse.click(box.x + at.x * box.width, box.y + at.y * box.height);
   check(Boolean(at) && (await pin.textContent()) === "", "a second click on the selected niche clears the selection");
@@ -213,7 +219,10 @@ try {
   await readout.filter({ hasText: /elites in|failed/ }).waitFor({ timeout: 300000 });
   const resumed = (await readout.textContent()) ?? "";
   console.log(`     readout: ${resumed}`);
-  check(/ 40 niches/.test(resumed) && /-1565\.89/.test(resumed),
+  // The end of the run with no pause, on this device: its niches and its best
+  // log-likelihood.
+  const ending = (/** @type {string} */ text) => /(\d+) niches, best log-likelihood (-?[\d.]+)/.exec(text)?.slice(1);
+  check(Boolean(ending(done)) && JSON.stringify(ending(resumed)) === JSON.stringify(ending(done)),
     "a paused and resumed run ends with the survey of a run with no pause");
 
   // A double click starts a run; it does not also stop it.
@@ -357,6 +366,13 @@ try {
   check(await phone.locator(".hifuku-app .side.open").count() === 0
     && (await phone.locator(".hifuku-app .side .pin").first().textContent()) === "",
     "closing the bottom sheet clears the selection");
+  await phone.locator(".hifuku-app .rail-button[aria-controls=panel-diagnostics]").click();
+  await phone.waitForTimeout(400);
+  check(await phone.locator(".hifuku-app .side.open").count() === 1
+    && await phone.locator(".hifuku-app .tool-diagnostics").isVisible(),
+    "on a phone a button of the rail opens the bottom sheet with its tool");
+  await phone.locator(".hifuku-app .sheet-close").click();
+  await phone.waitForTimeout(400);
   const sheetNames = await phone.evaluate(() => {
     const s = /** @type {Element} */ (document.querySelector(".hifuku-app .side"));
     const c = /** @type {Element} */ (document.querySelector(".hifuku-app .sheet-close"));

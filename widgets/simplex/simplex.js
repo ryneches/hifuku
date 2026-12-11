@@ -110,6 +110,19 @@ function simplexGeometry(vertices, origin, cell) {
   };
 }
 
+/**
+ * The lightness of a color that a canvas gives as its fillStyle, "#rrggbb"
+ * or "rgb(a)(r, g, b...)", from 0 for black to 1 for white (the mean of the
+ * channels).  An unread color counts as dark.
+ * @param {string} color
+ */
+function lightness(color) {
+  const hex = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})/i.exec(color);
+  const rgb = /rgba?\(\s*([\d.]+)[,\s]+([\d.]+)[,\s]+([\d.]+)/.exec(color);
+  const channels = hex ? hex.slice(1).map((h) => parseInt(h, 16)) : rgb ? rgb.slice(1).map(Number) : [0, 0, 0];
+  return (channels[0] + channels[1] + channels[2]) / (3 * 255);
+}
+
 /** Stops of a sequential color scale, low to high (viridis). */
 const STOPS = [[68, 1, 84], [59, 82, 139], [33, 145, 140], [94, 201, 98], [253, 231, 37]];
 
@@ -155,8 +168,10 @@ const LABEL_GAP = 6;
 
 /**
  * The drawing of a triangle and its cells on a canvas.  It draws in CSS
- * pixels on a buffer of devicePixelRatio device pixels for each, so that the
- * chart is sharp on a screen of high density.
+ * pixels of a WIDTH x HEIGHT drawing, on a buffer of devicePixelRatio device
+ * pixels for each, so that the chart is sharp on a screen of high density.
+ * A host that shows the canvas larger than the drawing gets a buffer that
+ * grows with it (fitBuffer).
  */
 class View {
   /** @param {HTMLCanvasElement} canvas */
@@ -300,6 +315,22 @@ class View {
     });
   }
 
+  /**
+   * Size the buffer to the canvas as shown: devicePixelRatio device pixels
+   * for each CSS pixel, and more where the canvas is shown wider than the
+   * drawing.  True when the buffer changed, which clears it.
+   */
+  fitBuffer() {
+    const shown = this.canvas.clientWidth || WIDTH;
+    const ratio = Math.max(1, Number(globalThis.devicePixelRatio) || 1) * Math.max(1, shown / WIDTH);
+    const width = Math.round(WIDTH * ratio), height = Math.round(HEIGHT * ratio);
+    if (width === this.canvas.width && height === this.canvas.height) return false;
+    this.ratio = ratio;
+    this.canvas.width = width;
+    this.canvas.height = height;
+    return true;
+  }
+
   /** The pixels of the canvas as laid out to the drawing's CSS pixels. */
   scale() {
     return this.canvas.clientWidth ? WIDTH / this.canvas.clientWidth : 1;
@@ -373,10 +404,14 @@ class View {
     ctx.lineWidth = 1;
     ctx.strokeStyle = "#888";
     ctx.stroke();
-    ctx.fillStyle = getComputedStyle(this.canvas).color || "#333";
+    const style = getComputedStyle(this.canvas);
+    ctx.fillStyle = style.color || "#333";
     // Each label outside the triangle, with a halo of the background so that
-    // cells under it do not hide it.
+    // cells under it do not hide it: the host's --simplex-halo, or else a
+    // light halo for dark text and a dark one for light text.
     const text = ctx.fillStyle;
+    const halo = style.getPropertyValue("--simplex-halo").trim()
+      || (lightness(text) > 0.5 ? "rgb(0 0 0 / 0.75)" : "rgb(255 255 255 / 0.85)");
     ctx.font = "12px sans-serif";
     ctx.textAlign = "center";
     ctx.lineJoin = "round";
@@ -386,7 +421,7 @@ class View {
       if (!at) return;
       ctx.textBaseline = at.baseline;
       ctx.lineWidth = 3;
-      ctx.strokeStyle = "rgb(255 255 255 / 0.85)";
+      ctx.strokeStyle = halo;
       ctx.strokeText(name, at.x, at.y);
       ctx.fillStyle = text;
       ctx.fillText(name, at.x, at.y);
@@ -501,7 +536,13 @@ function render({ model, el }) {
   canvas.addEventListener("mousemove", onMove);
   canvas.addEventListener("click", onClick);
   canvas.addEventListener("keydown", onKey);
+  // A canvas shown at a new size gets a buffer for that size, and is drawn
+  // again.
+  const resized = typeof ResizeObserver === "undefined" ? null
+    : new ResizeObserver(() => { if (view.fitBuffer()) view.draw(); });
+  resized?.observe(canvas);
   return () => {
+    resized?.disconnect();
     off();
     for (const f of fields) model.off(`change:${f}`, read);
     canvas.removeEventListener("mousemove", onMove);

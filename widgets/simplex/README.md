@@ -44,7 +44,9 @@ The canvas fits the width of its host, up to its drawing size of 720 by
 | `select` | read | outline the cell of the event's key, thick, with a white line inside; null removes the outline |
 
 The canvas draws in CSS pixels on a buffer of `devicePixelRatio` device
-pixels for each, so the chart is sharp on a screen of high density.
+pixels for each, so the chart is sharp on a screen of high density. When a
+host shows the canvas wider than its drawing size, the buffer grows with it,
+so the chart is sharp at any size.
 
 The triangle is drawn with its longest side as a horizontal base and the
 third vertex above it, whatever the orientation of the vertices given. The

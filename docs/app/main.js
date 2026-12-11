@@ -5,6 +5,7 @@ import { Backend } from "./backend.js";
 import { createAnnouncer } from "./announce.js";
 import { controlsFor, nextState } from "./controls.js";
 import { createDiagnostics, probeMessage } from "./diagnostics.js";
+import { createTools, ICONS } from "./tools.js";
 import { createPause, runSurvey } from "./driver.js";
 import { loadFramework, surveyJson } from "./format.js";
 import { Session } from "./session.js";
@@ -36,48 +37,17 @@ function el(tag, attrs = {}, children = []) {
 }
 
 /**
- * A card: a frame with a small heading, as the site draws its admonitions.
- * @param {string} title
- * @param {Node} body
- * @param {Node[]} [extra]  controls at the right of the heading
+ * The text of the page's help note, taken out of the note, for the help
+ * tool; the note itself is removed.  Null when the page has none.
+ * @returns {HTMLElement|null}
  */
-function card(title, body, extra = []) {
-  return el("section", { class: "card" }, [
-    el("div", { class: "card-head" }, [el("span", {}, [title]), ...extra]), body]);
-}
-
-/** The storage key of a dismissed help note. */
-const HELP_HIDDEN = "hifuku-app-help-hidden";
-
-/**
- * Give the page's help note a close button, and the help button the power
- * to show it again.  A dismissed note stays dismissed on the next visit
- * when the browser keeps local storage; without it, the note shows.
- * @param {HTMLButtonElement} button
- */
-function helpNote(button) {
-  const note = /** @type {HTMLElement|null} */ (document.querySelector(".hifuku-help"));
-  if (!note) {
-    button.hidden = true;
-    return;
-  }
-  const remember = (/** @type {boolean} */ hidden) => {
-    try {
-      if (hidden) localStorage.setItem(HELP_HIDDEN, "1");
-      else localStorage.removeItem(HELP_HIDDEN);
-    } catch { /* no storage: the note shows next time */ }
-  };
-  const show = (/** @type {boolean} */ visible) => {
-    note.hidden = !visible;
-    button.setAttribute("aria-expanded", String(visible));
-  };
-  let hidden = false;
-  try { hidden = localStorage.getItem(HELP_HIDDEN) === "1"; } catch { /* no storage */ }
-  const close = el("button", { class: "help-close", type: "button", "aria-label": "Close" }, ["×"]);
-  note.querySelector(".admonition-title")?.append(close);
-  close.addEventListener("click", () => { show(false); remember(true); });
-  button.addEventListener("click", () => { show(note.hidden); remember(!note.hidden); });
-  show(!hidden);
+function helpText() {
+  const note = document.querySelector(".hifuku-help");
+  if (!note) return null;
+  const body = el("div", { class: "help-text" });
+  body.append(...Array.from(note.children).filter((c) => !c.classList.contains("admonition-title")));
+  note.remove();
+  return body;
 }
 
 async function main() {
@@ -106,6 +76,7 @@ async function main() {
   const adapter = [opened.adapterInfo.vendor, opened.adapterInfo.device || opened.adapterInfo.description]
     .filter(Boolean).join(" ");
   status.textContent = `Running on ${adapter || "this GPU"}, float-float arithmetic ${arithmetic.name}.`;
+  status.remove();
 
   const example = /** @type {HTMLSelectElement} */ (el("select", {},
     Object.entries(EXAMPLES).map(([k, v]) => el("option", { value: k }, [v]))));
@@ -116,8 +87,6 @@ async function main() {
     { class: "md-button", type: "button", hidden: "" }, ["Restart"]));
   const save = /** @type {HTMLButtonElement} */ (el("button",
     { class: "md-button", type: "button", disabled: "" }, ["Download JSON"]));
-  const help = /** @type {HTMLButtonElement} */ (el("button",
-    { class: "help-button", type: "button", title: "About this page", "aria-label": "About this page" }, ["?"]));
   const readout = el("p", { class: "readout" }, ["Choose an example and a gene."]);
   const bar = el("div", { class: "bar" });
   const progress = el("div", { class: "progress", role: "progressbar", "aria-label": "Survey progress",
@@ -131,21 +100,56 @@ async function main() {
   const treeBox = el("div", { class: "tree-panel" });
   const labelsBox = /** @type {HTMLInputElement} */ (el("input", { type: "checkbox" }));
   const labelsToggle = el("label", { class: "toggle" }, [labelsBox, " Labels"]);
-  /** The gene on the chart, beside the chart card's heading, as the niche beside the others. */
-  const genePin = el("span", { class: "pin" });
+  /** The gene on the chart, in the corner of the canvas. */
+  const genePin = el("span", { class: "gene-pin" });
   const diagnostics = createDiagnostics();
   diagnostics.setDevice(opened.adapterInfo, arithmetic.name, opened.limits);
+  // The page as an application: the commands along the top, the chart as
+  // the canvas, the tools in a column at its right with the rail that opens
+  // them, and the readout along the bottom.
+  const canvasArea = el("div", { class: "canvas" }, [genePin, chartBox]);
+  const side = el("div", { class: "side", "aria-label": "Tools" });
+  const rail = el("nav", { class: "rail", "aria-label": "Tools" });
   root.append(
     el("div", { class: "controls" }, [el("label", {}, ["Example ", example]),
-      el("label", {}, ["Gene ", gene]), go, restart, save, help]),
-    readout,
-    diagnostics.element,
-    spoken,
-    el("div", { class: "panels" }, [
-      card("Chart", el("div", {}, [progress, chartBox]), [genePin]),
-      el("div", { class: "side" }, [card("Trace", traceBox), card("Tree", treeBox, [labelsToggle])]),
-    ]));
-  helpNote(help);
+      el("label", {}, ["Gene ", gene]), el("div", { class: "actions" }, [go, restart, save])]),
+    progress,
+    el("div", { class: "workspace" }, [canvasArea, side, rail]),
+    el("div", { class: "statusbar" }, [readout, status]),
+    spoken);
+  root.classList.add("started");
+  // The narrow layout: a scrolling page, with the tools in a bottom sheet.
+  // The width is Material's breakpoint for its sidebars, as in app.css.
+  const narrow = window.matchMedia("(max-width: 59.9375em)");
+  const help = helpText();
+  /** Set by the bottom sheet below, once it exists. */
+  let onTools = (/** @type {Set<string>} */ _open) => {};
+  let onRail = (/** @type {string} */ _id) => false;
+  const tools = createTools(rail, side, [
+    { id: "trace", title: "Trace", icon: ICONS.trace, body: traceBox },
+    { id: "tree", title: "Tree", icon: ICONS.tree, body: treeBox, extra: [labelsToggle], grow: true },
+    { id: "diagnostics", title: "Diagnostics", icon: ICONS.diagnostics, body: diagnostics.element },
+    ...(help ? [{ id: "help", title: "Help", icon: ICONS.help, body: help }] : []),
+  ], { defaults: ["trace", "tree", "help"], onChange: (open) => onTools(open), onPress: (id) => onRail(id) });
+
+  // On a wide screen the application fills the window below the site's
+  // header, and the page does not scroll.  The chart is as large as its
+  // area allows, keeping its shape.
+  const fitWindow = () => {
+    root.style.setProperty("--app-top", `${Math.round(root.getBoundingClientRect().top + window.scrollY)}px`);
+  };
+  fitWindow();
+  window.addEventListener("resize", fitWindow);
+  const fitChart = () => {
+    const canvas = /** @type {HTMLCanvasElement|null} */ (chartBox.querySelector("canvas.simplex"));
+    if (!canvas) return;
+    const { width, height } = canvasArea.getBoundingClientRect();
+    const shape = canvas.width / canvas.height;
+    const size = narrow.matches ? width : Math.min(width, height * shape);
+    canvas.style.maxWidth = "none";
+    canvas.style.width = `${Math.max(120, Math.floor(size))}px`;
+  };
+  new ResizeObserver(fitChart).observe(canvasArea);
 
   // The three widgets share one group, so a hover or a click on the chart
   // reaches the trace and the tree in the page.  This code feeds their models.
@@ -157,41 +161,34 @@ async function main() {
     empty: "Hover over a niche to see how its best log-likelihood rose.", group: GROUP });
   const treeModel = createModel({ trees: {}, requested: null, labels: false, group: GROUP });
   await mount(simplex, chartBox, chartModel);
+  fitChart();
   await mount(trace, traceBox, traceModel);
   await mount(tree, treeBox, treeModel);
   labelsBox.addEventListener("change", () => treeModel.set("labels", labelsBox.checked));
 
   // A hover shows a niche's trace and tree; a click selects the niche, and
   // the trace and tree follow it until the selection is cleared.  On a
-  // narrow screen the trace and the tree are in a bottom sheet, which shows
-  // the selection: a tap selects and opens it, and closing it clears the
-  // selection.  The width is Material's breakpoint for its sidebars, as in
-  // app.css.
-  const narrow = window.matchMedia("(max-width: 59.9375em)");
-  const side = /** @type {HTMLElement} */ (root.querySelector(".side"));
+  // narrow screen the tools are in a bottom sheet, which shows the
+  // selection: a tap selects and opens it, and closing it clears the
+  // selection.  A button of the rail opens the sheet too.
   const close = el("button", { class: "md-button sheet-close", type: "button",
-    "aria-label": "Close the trace and tree" }, ["Close"]);
+    "aria-label": "Close the tools" }, ["Close"]);
   // On a narrow screen the sheet is a dialog that does not block the page.
   // The roles are set only there, so a wide layout has no stray dialog.
   const sheetRoles = () => {
     if (narrow.matches) {
       side.setAttribute("role", "dialog");
       side.setAttribute("aria-modal", "false");
-      side.setAttribute("aria-label", "Trace and tree of the selected niche");
     } else {
-      for (const name of ["role", "aria-modal", "aria-label"]) side.removeAttribute(name);
+      for (const name of ["role", "aria-modal"]) side.removeAttribute(name);
     }
   };
   sheetRoles();
   narrow.addEventListener("change", sheetRoles);
   side.prepend(el("div", { class: "sheet-head" }, [el("span", { class: "grip" }), close]));
   const link = channel(GROUP);
-  /** The labels in the trace and tree card headings that name the selected niche. */
-  const pins = Array.from(root.querySelectorAll(".side .card-head > span:first-child")).map((span) => {
-    const pin = el("span", { class: "pin" });
-    span.after(pin);
-    return pin;
-  });
+  /** The labels beside the trace and tree headings that name the selected niche. */
+  const pins = [tools.pin("trace"), tools.pin("tree")];
   const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
   /**
    * Open the sheet below the chart: the sheet takes the height that the chart
@@ -217,7 +214,25 @@ async function main() {
     if (event.key === null) side.classList.remove("open");
     else if (narrow.matches) openSheet();
   });
-  close.addEventListener("click", clearSelection);
+  const closeSheet = () => {
+    side.classList.remove("open");
+    clearSelection();
+  };
+  close.addEventListener("click", closeSheet);
+  // On a narrow screen a tool opened from the rail shows in the sheet.  With
+  // the sheet closed, a press of the rail opens the sheet with that tool in
+  // it, whether or not the tool was open.
+  onTools = (open) => {
+    if (!narrow.matches) return;
+    if (open.size > 0) openSheet();
+    else closeSheet();
+  };
+  onRail = (id) => {
+    if (!narrow.matches || side.classList.contains("open")) return false;
+    if (tools.isOpen(id)) openSheet();
+    else tools.open(id);
+    return true;
+  };
   let touchY = 0;
   let atTop = true;
   side.addEventListener("touchstart", (e) => {
@@ -227,17 +242,20 @@ async function main() {
   side.addEventListener("touchend", (e) => {
     // A downward swipe that starts at the top of the sheet closes it; one that
     // starts lower scrolls the sheet back up.
-    if (atTop && e.changedTouches[0].clientY - touchY > 60) clearSelection();
+    if (atTop && e.changedTouches[0].clientY - touchY > 60) closeSheet();
   });
-  narrow.addEventListener("change", () => { if (!narrow.matches) side.classList.remove("open"); });
+  narrow.addEventListener("change", () => {
+    if (!narrow.matches) side.classList.remove("open");
+    fitWindow();
+    fitChart();
+  });
   // Escape clears the selection anywhere on the page but in a text field.
   document.addEventListener("keydown", (e) => {
     const target = /** @type {HTMLElement} */ (e.target);
     if (e.key === "Escape" && !["INPUT", "SELECT", "TEXTAREA"].includes(target.tagName)) clearSelection();
   });
-  // A click in the chart's card, outside the chart, also clears the selection.
-  const chartCard = /** @type {HTMLElement} */ (root.querySelector(".panels > .card"));
-  chartCard.addEventListener("click", (e) => { if (e.target !== root.querySelector("canvas.simplex")) clearSelection(); });
+  // A click on the canvas area, outside the chart, also clears the selection.
+  canvasArea.addEventListener("click", (e) => { if (e.target !== root.querySelector("canvas.simplex")) clearSelection(); });
 
   /** @type {any} */
   let framework = null;
@@ -477,6 +495,9 @@ async function main() {
               "Resume goes on with the survey; Restart begins it again.";
             announce.urgent(readout.textContent);
             move("paused");
+            // The run has paused, so the next press is a new one, however
+            // soon it comes: it resumes the run.
+            pressedAt = -Infinity;
           },
         });
         if (asked !== generation) return;

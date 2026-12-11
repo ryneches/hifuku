@@ -18,9 +18,22 @@ describe only what is current.
   rate at each count. The page remembers whether the panel is open.
 - While the walker probe runs, the readout names each walker count that
   it times.
-- The chart card of the browser application names the gene on the chart.
+- The chart of the browser application names the gene on it.
 
 ### Changed
+- On a wide screen the browser application fills the window below the
+  site's header and the page does not scroll: the commands along the top,
+  the chart as the canvas, a column of tools at its right, a rail of
+  buttons that opens and closes each tool, and the readout along the
+  bottom. The tools are the trace, the tree, the diagnostics and the help.
+  Open tools stack in the column, and with every tool closed the chart
+  takes the column's width. The page remembers which tools are open. On
+  a phone the page scrolls as before, the rail is a row under the chart,
+  and the tools open in the bottom sheet.
+- The chart widget's buffer follows the size the canvas is shown at, so
+  the chart is sharp when it is wider than its 720 by 620 drawing. The
+  halo of its labels follows the text color, or a host's
+  `--simplex-halo`, so the labels read on a dark background.
 - A walker probe result now serves genes of other taxon and pattern
   counts on the same device. The cache key holds the device, the version,
   the state count and the walk steps. A result serves a gene whose walker
@@ -45,6 +58,10 @@ describe only what is current.
 - The CI workflows use actions/upload-artifact v7, actions/download-artifact
   v8 and Node 26 for the browser tests, and the release workflow uses
   pypa/gh-action-pypi-publish v1.14.3.
+
+### Fixed
+- A press of Resume less than half a second after the run paused was
+  ignored as the second click of a double click.
 
 ## [0.29.0] - 2026-12-11
 
