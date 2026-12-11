@@ -788,6 +788,29 @@ $v_g = 2000$ is $2^{g}$ times the host survey's checkpoint of 500 variations,
 so a host survey has the guard it had before and a device survey has at least
 the same minimum run.
 
+The rule measures effort in variations, and a device survey makes them in
+passes of $M$ walkers. The parents of the passes between two checkpoints are
+drawn from one snapshot of the archive, so no walker of those passes can start
+from a niche that another found. These passes are the batch of one MAP-Elites
+generation, and its size is a fixed number of passes times $M$. Lim et al. (2022)
+find that the batch size leaves the final QD-score unchanged in archives that
+approach their bound, and that with a larger batch the QD-score rises more
+slowly per evaluation. The archive of a large gene does not approach its
+bound within a survey, so there is no final score at which the batch sizes
+must agree. Two forms bound how the batch can enter the curve. A lag,
+$Q_M(v) = Q(v - c(M))$, adds a number of variations to the halt that becomes
+small beside the total as $\tau$ falls. An effort scale,
+$Q_M(v) = Q(v / s(M))$, gives $\beta_M(v) = \beta(v / s)$, so it multiplies
+the variations to halt by $s$ at every $\tau$. Under the second form the
+halts of surveys with different $M$ could not be compared. A measurement on
+the halting benchmark's classes, at the batch sizes that the device fits
+choose, finds neither form (`scripts/batch_effort_scale.py`; data in
+`datasets/benchmark/`). The walker count therefore changes the speed of a
+survey, and enters the halt only through the size of a checkpoint: a
+checkpoint of a device survey holds a fixed number of passes, so $v_1$ and
+the spacing of the readings scale with $M$. The floor $v_g$ bounds the first
+of these.
+
 ### 6.5 Projected cost of a survey that has not stopped
 
 A survey whose budget ends before the rule halts stops without a halt, and
@@ -856,10 +879,13 @@ rates follow the coverage and precision measures of Mouret and Clune (2015).
     - [:material-lock: DOI](https://doi.org/10.1080/01621459.1988.10478676)
     - Chow, Y. S., & Robbins, H. (1965). On the asymptotic theory of fixed-width sequential confidence intervals for the mean. *The Annals of Mathematical Statistics*, **36**(2), 457-462. Equation (2) (the added term); Remark 2 (a fixed minimum sample size).
     - [:material-lock-open-variant: DOI](https://doi.org/10.1214/aoms/1177700156)
+    - Lim, B., Allard, M., Grillotti, L., & Cully, A. (2022). Accelerated quality-diversity through massive parallelism. *arXiv:2202.01258*. Section 5.2 (batch size against QD-score and evaluations).
+    - [:material-lock-open-variant: arXiv](https://arxiv.org/abs/2202.01258)
     - Mouret, J.-B., & Clune, J. (2015). Illuminating search spaces by mapping elites. *arXiv:1504.04909*. Section 5 (precision, coverage).
     - [:material-lock-open-variant: DOI](https://doi.org/10.48550/arXiv.1504.04909)
-    - [:material-note-text-outline: Chatzilygeroudis et al. 2021](literature/chatzilygeroudis2021qd.md) · [:material-note-text-outline: Pugh et al. 2016](literature/pugh2016quality.md) · [:material-note-text-outline: Soberón & Llorente 1993](literature/soberon1993accumulation.md) · [:material-note-text-outline: Colwell & Coddington 1994](literature/colwell1994extrapolation.md) · [:material-note-text-outline: Dalal & Mallows 1988](literature/dalal1988testing.md) · [:material-note-text-outline: Chow & Robbins 1965](literature/chow1965asymptotic.md) · [:material-note-text-outline: Mouret & Clune 2015](literature/mouret2015mapelites.md)
+    - [:material-note-text-outline: Chatzilygeroudis et al. 2021](literature/chatzilygeroudis2021qd.md) · [:material-note-text-outline: Pugh et al. 2016](literature/pugh2016quality.md) · [:material-note-text-outline: Soberón & Llorente 1993](literature/soberon1993accumulation.md) · [:material-note-text-outline: Colwell & Coddington 1994](literature/colwell1994extrapolation.md) · [:material-note-text-outline: Dalal & Mallows 1988](literature/dalal1988testing.md) · [:material-note-text-outline: Chow & Robbins 1965](literature/chow1965asymptotic.md) · [:material-note-text-outline: Lim et al. 2022](literature/walker-allocation.md) · [:material-note-text-outline: Mouret & Clune 2015](literature/mouret2015mapelites.md)
     - The growth exponent of each accumulation function, its fall from 1 toward 0, and the Clench projection in closed form are verified in `docs/theory/algebra/soberon1993accumulation-growth-exponent.py`.
+    - The two forms of a batch effect, the lag and the effort scale, and what each does to the growth exponent and the halt, are derived in `docs/theory/algebra/lim2022accelerated-soberon1993accumulation-batch-effort-scale.py`.
     - [:material-code-tags: `hifuku.halt`][hifuku.halt] · [:material-code-tags: `qd_halts`][hifuku.halt.qd_halts] · [:material-code-tags: `budget_message`][hifuku.halt.budget_message] · [:material-code-tags: `windowed_rates`][hifuku.driver.windowed_rates] · [:material-code-tags: `qd_history`][hifuku.analysis.qd_history]
 
 ---

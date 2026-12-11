@@ -249,6 +249,13 @@ def walker_wave(sm_count: int, regs_per_sm: int, threads_per_sm: int,
     a fifth more time for a two-hundredth more work. Within a wave the cost is
     far from proportional, 48 walkers taking 0.595 s against 1.100 s for 192,
     so a partial wave is worth filling and is never worth crossing.
+
+    Within a wave, the cost follows Volkov's two modes of performance: while
+    few walkers are resident, the latency of each limits the throughput, and
+    added walkers hide it. Past the wave, a walker adds work but no
+    concurrency.
+
+    Ref: volkov2016understanding (§3.5, pp. 26-28).
     """
     return max(1, int(sm_count)) * resident_blocks_per_sm(
         regs_per_sm, threads_per_sm, block_size, regs_per_thread)
@@ -516,9 +523,14 @@ def fit_walker_count(free_bytes: int, n_leaves: int, n_patterns: int,
     the shape it has run at and its results stay comparable with earlier
     surveys. The fit only ever scales down.
 
-    Memory left over after both limits is not spent on walkers. It is left
-    unallocated, which shortens the allocation the run makes before its first
-    pass and leaves the elite pool the room it is bounded to need.
+    Memory left over after both limits is not spent on walkers. The elite pool
+    takes it, up to what the run can reach (:func:`fit_archive_capacity`).
+
+    The result is a bound. The device fit then times passes at this count and
+    at smaller ones, and keeps the smallest count near the best throughput
+    (:mod:`hifuku.walker_probe`). No device query reports the throughput. At a
+    large working set, throughput can fall before the count reaches what
+    memory allows.
 
     Parameters
     ----------

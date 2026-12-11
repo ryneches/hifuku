@@ -47,7 +47,7 @@ before the next generation can use them. This review collects what the
 sources say about each, for a principled choice of M.
 
 The parts read are: all of Little; sections 1.3 to 1.5, chapter 3, section
-5.9 and section 7.1 of Volkov; sections 1 to 3.4 of Hong and Kim; the
+5.9, section 7.1 and pp. 52, 83, 90 and 91 of Volkov; sections 1 to 3.4 of Hong and Kim; the
 Roofline model and its ceilings in Williams et al. (pp. 65-69); sections 1
 to 5.3 and 8 of Lim et al.; and chapter 3 of Cantú-Paz's dissertation,
 with the two-page previews of chapters 3 and 9 of the book. The book
@@ -266,9 +266,14 @@ two thirds busy.
   depends on the walk's code (its instruction mix and concurrency within a
   walker), so it is better measured than predicted. Volkov's and Lim et
   al.'s plots suggest the measurement: a short sweep of M, taking the
-  smallest M near the plateau. The Roofline model and Hong and Kim's
-  MWP/CWP tell which limit the peel or the placement meets, which is what
-  a change to a kernel would have to move.
+  smallest M near the plateau. Volkov states the needed occupancy that way,
+  as the smallest that attains 90% of the best throughput (pp. 52 and 91),
+  because the approach to the peak is gradual and a closer threshold is
+  sensitive to noise (p. 83). He also finds throughput falling as the
+  working set grows (§6.7, p. 90), which no device query reports. The
+  Roofline model and Hong and Kim's MWP/CWP tell which limit the peel or
+  the placement meets, which is what a change to a kernel would have to
+  move.
 - **How much memory the pool needs.** None of these sources answers it,
   and the accumulation functions the halting rule fits
   (colwell1994extrapolation, soberon1993accumulation) do not answer it
@@ -280,8 +285,9 @@ two thirds busy.
   divides memory instead of predicting the count: the walkers may take
   half of what is left after the fixed costs, and the pool gets the rest
   (`DEVICE_WALKER_MEMORY_SHARE`).
-- **How M changes the answer.** M is the batch size of a MAP-Elites
-  generation. Lim et al. find that batch size leaves the final QD-score
+- **How M changes the answer.** The passes between two checkpoints draw
+  their parents from one snapshot of the archive, so the batch of a
+  MAP-Elites generation is M times the passes per checkpoint. Lim et al. find that batch size leaves the final QD-score
   unchanged, in archives small enough to approach their bound, and that
   a larger batch makes the QD-score rise more slowly per evaluation. A
   Hifuku survey of a large gene is not in that regime. Its grid holds far
@@ -302,15 +308,12 @@ two thirds busy.
   growth exponent at v is the unbatched one at v/s, so the variations to
   halt are multiplied by s for every tau. For a curve that does not
   saturate, the QD-score at a given v then falls short by a constant
-  factor that no budget removes. Hifuku has evidence for the second form:
-  with 4096 device passes sharing one parent snapshot, a walk cannot
-  chain outward from what the batch found, and the niche count fell to
-  0.74 of the host survey's (`_MAX_PASSES_PER_SNAPSHOT`). Under that
-  form the best M is not the throughput plateau but the M that maximizes
-  throughput(M)/s(M), which can lie below the plateau, and the variations
-  to halt depend on M however long the survey runs. M therefore belongs
-  to the design of the halting benchmark: fixed and stated, or recorded
-  and its effect measured.
+  factor that no budget removes. Under that form the best M is not the
+  throughput plateau but the M that maximizes throughput(M)/s(M), which
+  can lie below the plateau. Hifuku has seen the second form at very large
+  batches: with 4096 device passes sharing one parent snapshot, a walk
+  cannot chain outward from what the batch found, and the niche count fell
+  to 0.74 of the host survey's (`_MAX_PASSES_PER_SNAPSHOT`).
 - **How the host and the device share the work.** Cantú-Paz's synchronous
   master-slave model shows the method for the cost side, though not its
   form. His master-slave algorithm, by construction, explores the search
@@ -324,6 +327,30 @@ two thirds busy.
   device survey has to be derived for those terms, so the sqrt(n gamma)
   law does not apply.
 
+### What Hifuku does with these answers
+
+- **The walker count is measured.** Each device fit computes a bound from
+  memory, the bindings, the waves and `ARCHIVE_WALK_M`. It then times
+  survey passes at the bound and at each halving of it, and keeps the
+  smallest count within `WALKER_PROBE_FRACTION` (0.9) of the best rate,
+  Volkov's threshold (`hifuku.walker_probe`). The result is cached for
+  each device, Hifuku version and gene shape. On an NVIDIA GB10 the CUDA
+  walk fell to a third of its best rate once the walkers' partials passed
+  about 20 GiB, so the probe chose 96 walkers for dna-256taxa-10000sites,
+  where the memory and wave bounds gave 192.
+- **M does not move the curve at fitted batch sizes.** A measurement on
+  the halting benchmark's classes, at 48 to 384 walkers and 8 passes per
+  snapshot, found the log2 v shift between the QD-score curves at M and 2M
+  within the spread between seeds, with no constant shift over the run
+  (`scripts/batch_effort_scale.py`). So s(M) is close to 1 at these sizes,
+  the time-optimal M is the throughput plateau, and per-device M leaves
+  halting results comparable. M enters the halt only through the size of a
+  checkpoint, which sets the guard and the spacing of the readings; the
+  guard has a floor in variations (`HALT_QD_GUARD_VARIATIONS`).
+- **The host work overlaps the device where it can.** The driver submits
+  the next chunk before it builds the landscape row and calls the monitor.
+  The reads and the halt test come first, so the device is idle for them.
+
 ## In-document navigation
 
 | Source | Section | Content |
@@ -333,7 +360,9 @@ two thirds busy.
 | Volkov | 3.1-3.3, pp. 21-24 | Little's law on a GPU; instruction concurrency against occupancy |
 | Volkov | 3.5, pp. 26-28 | The two modes, the min bound, the gradual saturation effect |
 | Volkov | 3.9-3.10, pp. 35-40 | What hidden latency means; the needed occupancy |
+| Volkov | pp. 52, 83, 91 | The needed occupancy as the smallest that attains 90% of the best throughput |
 | Volkov | 5.9, pp. 75-76 | Persistent threads against oversubscription |
+| Volkov | 6.7, p. 90 | Throughput against the size of the working set |
 | Volkov | 7.1, pp. 93-95 | The Hong and Kim model evaluated |
 | Hong & Kim | 3.1-3.3, pp. 154-157 | MWP, CWP and the three execution cases |
 | Williams et al. | pp. 66-69 | The Roofline bound, the ridge point and the ceilings |

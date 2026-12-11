@@ -266,7 +266,7 @@ ARCHIVE_CELL: float = 0.02
 ARCHIVE_GPU_EXTENT: float = 4.0
 # Survey budget cap in variations.
 ARCHIVE_N_ITERS: int = 60000
-# Variations per convergence batch (CPU survey).
+# Variations between two checkpoints of the CPU survey.
 ARCHIVE_BATCH: int = 500
 # The halt rule a survey runs when the caller names none.  The QD-score rule
 # halts when a doubling of effort multiplies the archive's QD-score by
@@ -328,6 +328,20 @@ SHORELINE_GATE_MIN_ELITES: int = 10
 # together.  The GPU runs the walkers in parallel blocks.  The CPU runs them in
 # a loop.  ARCHIVE_WALK_M = 1 gives one parent and one move per pass, which is
 # the mode that compares the two engines walker by walker.
+#
+# The walkers of one pass are the batch of a MAP-Elites generation.  Lim et al.
+# (2022, §5.2) find that the batch size leaves the final QD-score unchanged in
+# archives that approach their bound, and that a larger batch makes the
+# QD-score rise more slowly per evaluation.  A Hifuku archive of a large gene
+# does not approach its bound, so the batch could instead stretch the curve and
+# move the halt.  On an NVIDIA GB10, at 48 to 384 walkers and 8 passes between
+# parent snapshots, the QD-score curves of dna-256taxa-100sites and
+# dna-1024taxa-100sites agree to within the spread between seeds
+# (scripts/batch_effort_scale.py).  At the batch sizes a fitted survey uses,
+# the walker count therefore changes the speed of a survey and not its curve.
+# On a device this is a bound: the device fits choose the count below it
+# (hifuku.walker_probe).
+# Ref: lim2022accelerated (§5.2, pp. 5-7).
 ARCHIVE_WALK_M: int = 512
 ARCHIVE_WALK_K: int = 1
 # Variations between two checkpoints.  A checkpoint reads the survey statistics,
@@ -363,6 +377,15 @@ DEVICE_MEMORY_HEADROOM: float = 0.8
 # gains 9.5% from the first wave to the second, 3.4% to the third and 1.7% to
 # the fourth, so two waves take 95% of the rate four reach and the memory the
 # further waves would take is left unallocated.
+#
+# This is the shape that Volkov (2016, §3.5) gives through Little's law:
+# throughput rises with the concurrent work while latency limits it, and
+# approaches a constant, gradually, once a throughput limit binds.  The
+# occupancy needed is about the latency times the throughput (§3.10), and it
+# depends on the code of the walk, so it is measured and not predicted.  The
+# waves give a bound; the walker probe measures the count below it.
+# Ref: little1961queuing (Theorem 2, p. 386); volkov2016understanding
+# (§3.1, p. 22; §3.5, pp. 26-28; §3.10, p. 36).
 DEVICE_WALK_WAVES: int = 2
 # Largest share of the memory left after the fixed costs that the walkers may
 # take.  The elite pool gets what the walkers leave, so this share divides one
@@ -383,8 +406,10 @@ DEVICE_WALK_WAVES: int = 2
 # holds, and left those surveys one walker.
 #
 # Fewer walkers cost speed, not results: in MAP-Elites a smaller batch reaches
-# the same QD-score in no more evaluations (Lim et al. 2022).  A full pool
-# drops the niches it has no room for, and the survey reports how many.
+# the same QD-score in no more evaluations (Lim et al. 2022), and on the
+# halting benchmark's classes the QD-score curve did not depend on the walker
+# count (see ARCHIVE_WALK_M).  A full pool drops the niches it has no room for,
+# and the survey reports how many.
 DEVICE_WALKER_MEMORY_SHARE: float = 0.5
 # The throughput probe (hifuku.walker_probe).  A device fit bounds the walker
 # count by memory, the bindings and the waves, then times survey passes at the

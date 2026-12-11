@@ -305,13 +305,14 @@ def render(table: pl.DataFrame, figures: list) -> str:
             "",
             "The survey that [the app](../app.md) runs, gene B of the synthetic "
             "example, timed natively by `bench.py`'s `app_survey` workload and in "
-            "a browser by the [browser benchmark](browser.md). It runs with as many "
-            "walkers as the device holds, at most 512. Rows with the same walker "
-            "count are the same survey, so they compare phones, browsers and native "
-            "runs directly; a device that holds fewer walkers runs a different "
-            "survey, and its row stands apart. Runs that did not record the walker "
-            "count leave it blank. In a browser, the illumination is the time of "
-            "the survey after its setup.",
+            "a browser by the [browser benchmark](browser.md). It runs with the "
+            "walker count that the device's walker probe chooses, at most 512: the "
+            "smallest count within 90% of the best throughput the device holds. "
+            "Rows with the same walker count are the same survey, so they compare "
+            "phones, browsers and native runs directly; a device that chooses "
+            "another count runs a different survey, and its row stands apart. Runs "
+            "that did not record the walker count leave it blank. In a browser, the "
+            "illumination is the time of the survey after its setup.",
             "",
             _markdown(["Machine", "Runtime", "Walkers", "Illumination per variation (µs)",
                        "Setup (s)", "Whole survey per variation (µs)", "Niches"],

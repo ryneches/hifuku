@@ -20,9 +20,11 @@ The order of the loop carries the design.
         call the monitor
 
 The next chunk goes to the device before the landscape row is built and before
-the monitor runs.  Thus host work overlaps device work and costs no device idle
-time.  Only the reads must come first, because the next chunk changes the
-archive.
+the monitor runs.  Thus that host work overlaps device work, and it costs no
+device idle time while it takes less time than one chunk.  The reads, the halt
+test and the key refresh must come first, because the next chunk changes the
+archive, so the device is idle for them.  In the terms of Volkov (2016, §3.9),
+the host's latency is hidden when the device stays at its throughput limit.
 
 One driver runs two halt rules, and ``halt_rule`` selects one.  The QD-score
 rule is the default.  At each checkpoint the driver records the sum, the count

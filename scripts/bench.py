@@ -1391,8 +1391,10 @@ def _web_export():
 @workload("survey", "app_survey", ("wgsl",))
 def _app_survey(engine, size, repeats):
     """The survey that the browser page runs, at the device's own limits, as
-    the page runs it: gene B of the synthetic example, seed 0, with as many
-    walkers as the device holds, at most 512.  The browser benchmark times the
+    the page runs it: gene B of the synthetic example, seed 0, with the walker
+    count that the walker probe chooses for the device, at most 512.  The
+    probe runs in the warm-up, and its result is cached.  The browser benchmark
+    times the
     same survey, so a browser's run and a native run of one device compare,
     and so do phones and computers of the same walker count, which is
     recorded.  The survey is the same at every size; the first is the

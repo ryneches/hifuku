@@ -387,7 +387,9 @@ WebGPU reports neither the total nor the free memory of a device, for reasons
 of portability and privacy. The engine therefore checks each buffer against
 the storage limit of one binding before it allocates, and finds the total by
 allocation. `WgslBackend.fit` allocates the walkers' largest buffers and halves
-a walker count left to the engine until they allocate. `prepare` halves the
+a walker count left to the engine until they allocate. That count is a bound:
+the walker probe then times survey passes at counts up to it and keeps the
+smallest count near the best throughput. `prepare` halves the
 pool's capacity the same way, but never below the trees it must place. A
 walker count the caller states is not lowered: a device that cannot hold it
 refuses the run. This method relies on the driver to report an out-of-memory
