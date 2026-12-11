@@ -1,5 +1,8 @@
 # GTDB archaeal marker alignments
 
+**Files:** [`studies/gtdb-archaea/`](https://github.com/ryneches/hifuku/tree/main/studies/gtdb-archaea)
+on GitHub.
+
 The 122 archaeal marker gene alignments of GTDB release 202, over the
 species representative genomes, with the marker table and the taxonomy.
 They are too large to ship; `build.sh` downloads them.

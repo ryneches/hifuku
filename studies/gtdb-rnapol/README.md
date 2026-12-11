@@ -1,5 +1,8 @@
 # GTDB archaeal RNA polymerase
 
+**Files:** [`studies/gtdb-rnapol/`](https://github.com/ryneches/hifuku/tree/main/studies/gtdb-rnapol)
+on GitHub.
+
 The nine archaeal RNA polymerase markers of GTDB release 202, over about
 2300 representative genomes, surveyed on one chart anchored by the three
 largest subunits. The other six ride that chart. The study is also a check
@@ -22,3 +25,9 @@ GTDB_RUN=<time> studies/gtdb-rnapol/build.sh [N_ITERS]
 
 The step needs a CUDA device. At 500,000 variations a gene, the nine take
 about 1.5 hours on the GB10.
+
+<div class="admonition info" markdown>
+<p class="admonition-title">Sources</p>
+
+- [:material-code-tags: `FrameworkSpec`](https://ryneches.github.io/hifuku/api/framework/#hifuku.framework.FrameworkSpec) · [:material-code-tags: `Framework`](https://ryneches.github.io/hifuku/api/framework/#hifuku.framework.Framework) · [:material-code-tags: `Batch`](https://ryneches.github.io/hifuku/api/batch/#hifuku.batch.Batch)
+</div>

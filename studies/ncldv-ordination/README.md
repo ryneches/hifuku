@@ -1,5 +1,8 @@
 # *Nucleocytoviricota* ordination
 
+**Files:** [`studies/ncldv-ordination/`](https://github.com/ryneches/hifuku/tree/main/studies/ncldv-ordination)
+on GitHub.
+
 The ten *Nucleocytoviricota* marker genes, each surveyed on a chart it
 anchors, merged into one file for the ordination map of their elites. The
 variants differ in their charts and in the occupancy floor of their
@@ -22,6 +25,20 @@ python studies/ncldv-ordination/build.py --variant all-anchors
 ```
 
 The step needs a CUDA device and takes hours.
+
+<div class="admonition info" markdown>
+<p class="admonition-title">Sources</p>
+
+- The map is in [Section 8.3 of the theory overview](https://ryneches.github.io/hifuku/theory/#83-one-map-of-the-elites-of-all-genes-by-ordination), and the notebook is [:material-notebook-outline: `notebooks/ordination.py`](https://github.com/ryneches/hifuku/blob/main/notebooks/ordination.py).
+- Guglielmini, J., Woo, A. C., Krupovic, M., Forterre, P., & Gaia, M. (2019). Diversification of giant and large eukaryotic dsDNA viruses predated the origin of modern eukaryotes. *Proceedings of the National Academy of Sciences*, **116**(39), 19585-19592. The marker genes.
+- [:material-lock-open-variant: DOI](https://doi.org/10.1073/pnas.1912006116)
+- Gower, J. C. (1966). Some distance properties of latent root and vector methods used in multivariate analysis. *Biometrika*, **53**(3-4), 325-338. The ordination of the elites by classical scaling.
+- [:material-lock: DOI](https://doi.org/10.1093/biomet/53.3-4.325)
+- [:material-note-text-outline: Guglielmini et al. 2019](https://ryneches.github.io/hifuku/theory/literature/guglielmini2019/) · [:material-note-text-outline: Gower 1966](https://ryneches.github.io/hifuku/theory/literature/gower1966pcoa/)
+- Classical scaling is verified in [`docs/theory/algebra/gower1966pcoa-classical-mds.py`](https://github.com/ryneches/hifuku/blob/main/docs/theory/algebra/gower1966pcoa-classical-mds.py).
+- [:material-code-tags: `ordinate`](https://ryneches.github.io/hifuku/api/ordination/#hifuku.ordination.ordinate) · [:material-code-tags: `Framework`](https://ryneches.github.io/hifuku/api/framework/#hifuku.framework.Framework)
+- [:material-test-tube: `tests/test_example_data.py`](https://github.com/ryneches/hifuku/blob/main/tests/test_example_data.py) checks the runs against the manifest below, on a machine that holds them.
+</div>
 
 ## Manifest of the runs
 

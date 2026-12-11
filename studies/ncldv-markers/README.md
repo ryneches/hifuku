@@ -1,5 +1,8 @@
 # *Nucleocytoviricota* marker alignments
 
+**Files:** [`studies/ncldv-markers/`](https://github.com/ryneches/hifuku/tree/main/studies/ncldv-markers)
+on GitHub.
+
 The ten marker protein alignments of Guglielmini et al. (2019), and the same
 alignments restricted to the 49 taxa that all ten share: the inputs of the
 *Nucleocytoviricota* surveys, of the browser application's *Nucleocytoviricota*
@@ -47,4 +50,11 @@ trimmed alignments of the Zenodo archive, as a run of the alignments step
 on 11 December 2026 showed. `results_core/20261211T084338Z` is the core
 step's run of them.
 
-Ref: guglielmini2019ncldv
+<div class="admonition info" markdown>
+<p class="admonition-title">Sources</p>
+
+- Guglielmini, J., Woo, A. C., Krupovic, M., Forterre, P., & Gaia, M. (2019). Diversification of giant and large eukaryotic dsDNA viruses predated the origin of modern eukaryotes. *Proceedings of the National Academy of Sciences*, **116**(39), 19585-19592. The marker genes and their alignments.
+- [:material-lock-open-variant: DOI](https://doi.org/10.1073/pnas.1912006116) · [:material-database-outline: Zenodo](https://doi.org/10.5281/zenodo.3368642)
+- [:material-note-text-outline: Guglielmini et al. 2019](https://ryneches.github.io/hifuku/theory/literature/guglielmini2019/)
+- [:material-code-tags: `load_alignment`](https://ryneches.github.io/hifuku/api/alignment/#hifuku.alignment.load_alignment)
+</div>

@@ -1,12 +1,22 @@
 # Studies
 
+**Files:** [`studies/`](https://github.com/ryneches/hifuku/tree/main/studies)
+on GitHub.
+
 Every piece of data that Hifuku ships, and every script that makes data,
 belongs to a study. The organization follows the principles of Noble (2009),
 *A Quick Guide to Organizing Computational Biology Projects*: someone who
 does not know the project can see from the files what was done and why, and
 anything can be done again.
 
-Ref: noble2009organizing
+<div class="admonition info" markdown>
+<p class="admonition-title">Sources</p>
+
+- Noble, W. S. (2009). A quick guide to organizing computational biology projects. *PLoS Computational Biology*, **5**(7), e1000424. The principles of the layout: a README for each study, a driver that holds every path, and a dated folder for each run.
+- [:material-lock-open-variant: DOI](https://doi.org/10.1371/journal.pcbi.1000424)
+- [:material-note-text-outline: Noble 2009](https://ryneches.github.io/hifuku/theory/literature/noble2009organizing/)
+- [:material-test-tube: `tests/test_studies.py`](https://github.com/ryneches/hifuku/blob/main/tests/test_studies.py) checks each inventory below against the repository.
+</div>
 
 ## Layout
 

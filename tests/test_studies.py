@@ -3,7 +3,8 @@
 Each study has a README and an inventory block in the index.  Every piece the
 inventory marks shipped is in the repository, every tracked file of a study
 belongs to a listed piece, and a run that is listed as generated is not
-tracked.  See docs/studies.md.
+tracked.  Each README is a page of the site, and its links resolve there and
+on GitHub.
 """
 from __future__ import annotations
 
@@ -102,6 +103,76 @@ def test_a_readme_links_only_within_studies(readme):
         resolved = (STUDIES / readme).parent.joinpath(target).resolve()
         assert resolved.is_relative_to(STUDIES), f"{readme}: {target}"
         assert resolved.exists(), f"{readme}: {target}"
+
+
+def _config_url(key: str) -> str:
+    """A URL setting of mkdocs.yml, with a closing slash."""
+    text = (ROOT / "mkdocs.yml").read_text(encoding="utf-8")
+    return re.search(rf"^{key}:\s*(\S+)", text, re.M).group(1).rstrip("/") + "/"
+
+
+def _slug(heading: str) -> str:
+    """The anchor that Python-Markdown gives a heading."""
+    text = re.sub(r"[^\w\s-]", "", heading.strip().lower())
+    return re.sub(r"[-\s]+", "-", text).strip("-")
+
+
+def _site_page(path: str) -> Path:
+    """The docs source of a site path such as ``theory/halt/``."""
+    stem = path.strip("/")
+    for candidate in (f"{stem}.md", f"{stem}/index.md", f"{stem}/README.md"):
+        if (ROOT / "docs" / candidate).is_file():
+            return ROOT / "docs" / candidate
+    return ROOT / "docs" / "index.md" if not stem else None
+
+
+def _object_exists(dotted: str) -> bool:
+    """Whether a dotted name is a module or an attribute of one."""
+    import importlib
+    parts = dotted.split(".")
+    for cut in range(len(parts), 0, -1):
+        try:
+            obj = importlib.import_module(".".join(parts[:cut]))
+        except ImportError:
+            continue
+        for name in parts[cut:]:
+            if not hasattr(obj, name):
+                return False
+            obj = getattr(obj, name)
+        return True
+    return False
+
+
+@pytest.mark.parametrize("readme", _readmes(), ids=str)
+def test_a_readme_links_to_the_site_and_the_repository_resolve(readme):
+    """A README links to the site and to GitHub by absolute URL, so that a
+    link works both on GitHub and on the site.  Each such link names a page,
+    a heading, an API object or a path that exists."""
+    site, repo = _config_url("site_url"), _config_url("repo_url")
+    text = (STUDIES / readme).read_text(encoding="utf-8")
+    for url in re.findall(r"\]\((https?://[^)\s]+)\)", text):
+        if url.startswith(site):
+            path, _, anchor = url[len(site):].partition("#")
+            page = _site_page(path)
+            assert page is not None, f"{readme}: no page for {url}"
+            if anchor.startswith("hifuku"):
+                assert _object_exists(anchor), f"{readme}: {anchor} does not exist"
+                assert path.startswith("api/"), f"{readme}: {url} is not an API page"
+            elif anchor:
+                headings = re.findall(r"^#+\s+(.+)$", page.read_text(encoding="utf-8"), re.M)
+                assert anchor in {_slug(h) for h in headings}, f"{readme}: no heading {url}"
+        elif url.startswith(repo):
+            kind, _, path = url[len(repo):].partition("/main/")
+            assert kind in ("tree", "blob"), f"{readme}: {url}"
+            assert (ROOT / path).exists(), f"{readme}: {path} does not exist"
+
+
+@pytest.mark.parametrize("readme", _readmes(), ids=str)
+def test_a_readme_names_its_folder_on_github(readme):
+    folder = readme.parent.as_posix()
+    target = "studies" if folder == "." else f"studies/{folder}"
+    text = (STUDIES / readme).read_text(encoding="utf-8")
+    assert f"{_config_url('repo_url')}tree/main/{target})" in text, readme
 
 
 @pytest.mark.parametrize("study", sorted(_inventories()))

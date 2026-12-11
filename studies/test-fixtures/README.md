@@ -1,5 +1,8 @@
 # Test fixtures
 
+**Files:** [`studies/test-fixtures/`](https://github.com/ryneches/hifuku/tree/main/studies/test-fixtures)
+on GitHub.
+
 The inputs of the test suite, apart from the example data. A file here may
 be changed, or broken on purpose to exercise a code path, so none of it is
 an example. `tests/fixture_inputs.py` names the run that the tests read.
@@ -33,3 +36,19 @@ studies/test-fixtures/build.sh
 ```
 
 The step needs an `iqtree3` binary on the path.
+
+<div class="admonition info" markdown>
+<p class="admonition-title">Sources</p>
+
+- Ly-Trong, N., Naser-Khdour, S., Lanfear, R., & Minh, B. Q. (2022). AliSim: a fast and versatile phylogenetic sequence simulator for the genomic era. *Molecular Biology and Evolution*, **39**(5), msac092. The simulation of the fixtures of `build.sh`.
+- [:material-lock-open-variant: DOI](https://doi.org/10.1093/molbev/msac092)
+- Tavaré, S. (1986). Some probabilistic and statistical problems in the analysis of DNA sequences. *Lectures on Mathematics in the Life Sciences*, **17**, 57-86. American Mathematical Society. The GTR model of the nucleotide fixtures.
+- [:material-lock-open-variant: Archive](https://dn760002.eu.archive.org/0/items/someprobabilisticandstatisticalproblemsintheanalysisofdnasequences/Some%20Probabilistic%20and%20Statistical%20Problems%20in%20the%20Analysis%20of%20DNA%20Sequences.pdf)
+- Yang, Z. (1994). Maximum likelihood phylogenetic estimation from DNA sequences with variable rates over sites: approximate methods. *Journal of Molecular Evolution*, **39**(3), 306-314. The four discrete gamma rate categories (G4).
+- [:material-lock: DOI](https://doi.org/10.1007/BF00160154)
+- Le, S. Q., & Gascuel, O. (2008). An improved general amino acid replacement matrix. *Molecular Biology and Evolution*, **25**(7), 1307-1320. The LG model of the protein fixture.
+- [:material-lock-open-variant: DOI](https://doi.org/10.1093/molbev/msn067)
+- [:material-note-text-outline: Tavaré 1986](https://ryneches.github.io/hifuku/theory/literature/tavare1986/) · [:material-note-text-outline: LG](https://ryneches.github.io/hifuku/theory/literature/le2008/)
+- [:material-code-tags: `log_likelihood`](https://ryneches.github.io/hifuku/api/pruning/#hifuku.pruning.log_likelihood), which the tests compare with the reference log-likelihoods.
+- [:material-test-tube: `tests/fixture_inputs.py`](https://github.com/ryneches/hifuku/blob/main/tests/fixture_inputs.py) names the run. [:material-test-tube: `tests/test_likelihood_protein.py`](https://github.com/ryneches/hifuku/blob/main/tests/test_likelihood_protein.py) reads the quartets.
+</div>

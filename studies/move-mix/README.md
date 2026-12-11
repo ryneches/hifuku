@@ -1,5 +1,8 @@
 # Move mix
 
+**Files:** [`studies/move-mix/`](https://github.com/ryneches/hifuku/tree/main/studies/move-mix)
+on GitHub.
+
 How the share of topological moves in a survey changes what the survey
 finds and when it halts. Each gene is surveyed under several move mixes,
 with several seeds each, in segments; the theory overview's figures of the
@@ -28,6 +31,20 @@ DATASET=ncldv SEEDS="0 1 2 3 4" QD_TAU=0.1 studies/move-mix/build.sh
 ```
 
 The survey step needs a CUDA device unless `DEVICE` names another engine.
+
+<div class="admonition info" markdown>
+<p class="admonition-title">Sources</p>
+
+- The results are read in [Stopping a survey](https://ryneches.github.io/hifuku/theory/halt/#2-the-qd-score-rule-on-surveys-of-nucleocytoviricota-genes) and in [Section 6 of the theory overview](https://ryneches.github.io/hifuku/theory/#6-stopping-rules-for-a-survey). The notebooks are [:material-notebook-outline: `notebooks/halt_rule.py`](https://github.com/ryneches/hifuku/blob/main/notebooks/halt_rule.py) and [:material-notebook-outline: `notebooks/move_mix_explore.py`](https://github.com/ryneches/hifuku/blob/main/notebooks/move_mix_explore.py).
+- Pugh, J. K., Soros, L. B., & Stanley, K. O. (2016). Quality diversity: a new frontier for evolutionary computation. *Frontiers in Robotics and AI*, **3**, 40. The QD-score.
+- [:material-lock-open-variant: DOI](https://doi.org/10.3389/frobt.2016.00040)
+- Soberón M., J., & Llorente B., J. (1993). The use of species accumulation functions for the prediction of species richness. *Conservation Biology*, **7**(3), 480-488. The halt on the per-capita rate of an accumulation curve.
+- [:material-lock-open-variant: DOI](https://doi.org/10.1046/j.1523-1739.1993.07030480.x)
+- [:material-note-text-outline: Pugh et al. 2016](https://ryneches.github.io/hifuku/theory/literature/pugh2016quality/) · [:material-note-text-outline: Soberón & Llorente 1993](https://ryneches.github.io/hifuku/theory/literature/soberon1993accumulation/)
+- The growth exponent is derived in [`docs/theory/algebra/soberon1993accumulation-growth-exponent.py`](https://github.com/ryneches/hifuku/blob/main/docs/theory/algebra/soberon1993accumulation-growth-exponent.py).
+- [:material-code-tags: `qd_halts`](https://ryneches.github.io/hifuku/api/halt/#hifuku.halt.qd_halts) · [:material-code-tags: `qd_history`](https://ryneches.github.io/hifuku/api/analysis/#hifuku.analysis.qd_history) · [:material-code-tags: `Survey`](https://ryneches.github.io/hifuku/api/survey_io/#hifuku.survey_io.Survey)
+- [:material-test-tube: `tests/test_example_data.py`](https://github.com/ryneches/hifuku/blob/main/tests/test_example_data.py) checks the runs against the manifests below, and replays the stored segments of the synthetic run.
+</div>
 
 ## Manifest of the synthetic run
 
