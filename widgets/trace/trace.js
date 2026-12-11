@@ -56,6 +56,28 @@ function fadeIn(el) {
     { duration: reduce ? 120 : 180, easing: "ease-out" });
 }
 
+/** The line, when the host sets no --trace-line. */
+const LINE = "#3a6ea5";
+
+/**
+ * The colors of the plot, from the host's style sheet: the text of the axes
+ * in the element's color, and the line, the grid and the fill of the points
+ * from --trace-line, --trace-grid and --trace-surface, so that the plot
+ * follows the host's palette and its light and dark schemes.
+ * @param {HTMLElement} el
+ */
+function colorsOf(el) {
+  const style = getComputedStyle(el);
+  const custom = (/** @type {string} */ name) => style.getPropertyValue(name).trim();
+  const text = style.color || "#333";
+  return {
+    text,
+    line: custom("--trace-line") || LINE,
+    grid: custom("--trace-grid") || "rgb(128 128 128 / 0.25)",
+    surface: custom("--trace-surface") || "#fff",
+  };
+}
+
 /** @param {{model: any, el: HTMLElement}} args */
 function render({ model, el }) {
   const box = document.createElement("div");
@@ -79,6 +101,8 @@ function render({ model, el }) {
   let drawnKey = null;
   /** @type {ReturnType<typeof setTimeout>|undefined} */
   let dwell;
+  /** The text color the plot was drawn in, to tell when the scheme changes. */
+  let lastText = "";
 
   const load = () => {
     /** @type {Record<string, Row>} */
@@ -121,11 +145,15 @@ function render({ model, el }) {
     const height = compact ? 120 : 180;
     el.dataset.width = String(width);
     el.dataset.height = String(height);
+    const colors = colorsOf(el);
+    lastText = colors.text;
+    const axis = { stroke: colors.text, grid: { stroke: colors.grid, width: 1 }, ticks: { stroke: colors.grid, width: 1 } };
     plot = new uPlot({
       width, height,
       scales: { x: { time: false } },
-      axes: compact ? [{ size: 30 }, { size: 64 }] : [{ label: labels.x }, { label: labels.y, size: 70 }],
-      series: [{}, { stroke: "#3a6ea5", width: 1.5 }],
+      axes: compact ? [{ ...axis, size: 30 }, { ...axis, size: 64 }]
+        : [{ ...axis, label: labels.x }, { ...axis, label: labels.y, size: 70 }],
+      series: [{}, { stroke: colors.line, width: 1.5, points: { stroke: colors.line, fill: colors.surface } }],
       legend: { show: false },
     }, [row.x, row.y], box);
   };
@@ -151,6 +179,14 @@ function render({ model, el }) {
     draw();
   });
   resize?.observe(box);
+  // A change of the host's color scheme, which a page makes by an attribute
+  // or a class on the document, draws the plot again in the new colors.
+  const scheme = typeof MutationObserver === "undefined" ? null : new MutationObserver(() => {
+    if (getComputedStyle(el).color !== lastText) draw();
+  });
+  for (const node of [document.documentElement, document.body]) {
+    if (node) scheme?.observe(node, { attributes: true });
+  }
   model.on("change:series", onSeries);
   model.on("change:fallback", draw);
   model.on("change:compact", draw);
@@ -178,6 +214,7 @@ function render({ model, el }) {
   return () => {
     off();
     resize?.disconnect();
+    scheme?.disconnect();
     clearTimeout(dwell);
     model.off("change:series", onSeries);
     model.off("change:fallback", draw);

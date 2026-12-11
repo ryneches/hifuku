@@ -99,15 +99,17 @@
 .hifuku-app canvas.simplex:focus:not(:focus-visible) { outline: none; }
 
 /* The tools: panels in one column, each with a heading and a close button.
-   The tree grows into the column's spare height; the others take the
-   height of their content, and scroll past a part of the column. */
+   The open tools fill the column: the trace takes the height of its plot,
+   and the others share the rest, each scrolling when it holds more.  The
+   tree keeps a floor, and the help starts from a small share, so that
+   neither crowds out the other tools. */
 .hifuku-app .side { display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden;
   background: var(--md-default-bg-color); }
-.hifuku-app .tool { display: flex; flex-direction: column; min-height: 0; flex: 0 1 auto;
-  max-height: 40%; border-bottom: 1px solid var(--hf-line); }
-.hifuku-app .tool.grow { flex: 1 1 0; max-height: none; }
-/* The help is read once and then scrolled; it gives the tree the room. */
-.hifuku-app .tool.tool-help { max-height: 30%; }
+.hifuku-app .tool { display: flex; flex-direction: column; min-height: 0; flex: 1 1 auto;
+  border-bottom: 1px solid var(--hf-line); }
+.hifuku-app .tool.tool-trace { flex: 0 0 auto; }
+.hifuku-app .tool.grow { flex: 1 1 0; min-height: 10rem; }
+.hifuku-app .tool.tool-help { flex: 1 1 8rem; }
 .hifuku-app .tool-head { display: flex; align-items: center; gap: 0.5rem; padding: 0.5rem 0.4rem 0.2rem 0.8rem; }
 .md-typeset .hifuku-app .tool-title { font-size: 0.75rem; font-weight: 700; margin: 0; letter-spacing: 0;
   color: var(--md-default-fg-color); }
@@ -143,7 +145,10 @@
 .hifuku-app .statusbar .status { font-size: inherit; text-align: right; white-space: nowrap;
   overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 0 1 auto; }
 
-/* The widgets in their tools. */
+/* The widgets in their tools.  The trace takes the site's colors: its
+   line in the theme's primary color, its axes in the muted text color. */
+.hifuku-app .trace-panel { color: var(--hf-muted); --trace-line: var(--md-primary-fg-color);
+  --trace-grid: var(--hf-line); --trace-surface: var(--md-default-bg-color); }
 .hifuku-app .tool-tree .tool-body { display: flex; flex-direction: column; }
 .hifuku-app .tree-panel { flex: 1; display: flex; flex-direction: column; min-height: 0; }
 .hifuku-app svg.tree { width: 100%; flex: 1; min-height: 6rem; height: auto; aspect-ratio: auto !important; }

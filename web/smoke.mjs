@@ -372,6 +372,15 @@ try {
     "on a phone a tap on the grip raises the sheet, and a swipe moves it up and down");
   await phone.locator(".hifuku-app .tool.active .tool-close").tap();
   check(await sheetHeight() === "rest", "on a phone the close button of the showing tool lowers the sheet");
+  // A tool chosen from the tabs stays when a niche is selected.
+  await tab("diagnostics").tap();
+  await phone.keyboard.press("Escape");
+  const reselected = await tapNiche();
+  await phone.waitForTimeout(300);
+  check(reselected && await phone.locator(".hifuku-app .tool-diagnostics").isVisible()
+    && await phone.locator(".hifuku-app .tool-tree").isHidden(),
+    "on a phone a selected niche keeps the tool that is showing");
+  await tab("diagnostics").tap();
   // Restart and Download are in a menu; after a run the primary button is Restart.
   await phone.locator(".hifuku-app .more").tap();
   const menuItems = await phone.locator(".hifuku-app .menu button:visible").allTextContents();

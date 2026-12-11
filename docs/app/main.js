@@ -337,10 +337,10 @@ async function main() {
     if (event.kind !== "select") return;
     selectedKey = event.key;
     for (const pin of pins) pin.textContent = event.key === null ? "" : `Niche (${event.key.replace(",", ", ")})`;
-    // In a layout of one tool at a time, a selected niche shows its tree, or
-    // its trace if the trace is showing.
+    // In a layout of one tool at a time, a selected niche keeps the tool
+    // that is showing; with none chosen yet, it shows the niche's tree.
     if (event.key !== null && compact()) {
-      if (tools.active() !== "trace") tools.setActive("tree");
+      if (tools.active() === null) tools.setActive("tree");
       if (sheetLayout()) {
         setSheet(root.dataset.sheet === "rest" ? "half" : /** @type {any} */ (root.dataset.sheet));
       } else {

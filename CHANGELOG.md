@@ -73,6 +73,17 @@ describe only what is current.
 - On a wide screen the readout of the browser application keeps to one
   line, so a long message at the end of a run no longer makes the bar
   taller and moves the chart.
+- The open tools of the browser application fill their column: the
+  diagnostics and the help grow into spare height, where they left it
+  empty.
+- On a phone, selecting a niche keeps the tool that is showing; it
+  switched to the tree.
+- The trace widget's axis text was black, which did not read on a dark
+  background. The axes take the host's text color, and the host's style
+  sheet can set the line, the grid and the points (`--trace-line`,
+  `--trace-grid`, `--trace-surface`); the browser application draws the
+  line in the site's primary color. A change of color scheme draws the
+  trace again.
 
 ## [0.29.0] - 2026-12-11
 

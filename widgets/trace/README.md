@@ -35,6 +35,13 @@ that it keeps its height. The plot takes the width of its host, and is
 drawn again when that width changes. A host that renders the widget before it lays it out gives it a
 width of 0; the plot is then 480 pixels wide until the host resizes it.
 
+The axes take the text color of the widget's element. The host's style
+sheet can set the line (`--trace-line`), the grid (`--trace-grid`) and the
+fill of the points (`--trace-surface`); without them the line is blue, the
+grid a light gray and the points white. A change of an attribute or a class
+on the document, as a host makes when it changes its color scheme, draws the
+plot again in the new colors.
+
 ## uPlot
 
 `trace.js` imports `./vendor/uPlot.esm.js` (MIT license; see
