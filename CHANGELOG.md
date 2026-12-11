@@ -127,7 +127,7 @@ describe only what is current.
   does not read schema 15; commit f2eb532eb719 is the last that does. The
   browser's survey JSON is schema 2, with the field `halted`.
 - The synthetic reference surveys are made again at schema 16, in
-  `studies/move-mix/results_survey/20261211T065635Z` (6.8 MB), with the
+  `studies/move-mix/results_survey/20261211T090602Z` (6.8 MB), with the
   driver of the move-mix study: `QD_TAU=0.1`, segments of 50,000
   variations until the survey halts, and three segments past the halt.
   All nine surveys halt, after 2 to 6 segments. The folder replaces

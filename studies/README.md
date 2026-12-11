@@ -78,7 +78,7 @@ Surveys of each gene under several move mixes and seeds, in segments.
 ```inventory move-mix
 build.sh                             shipped
 resume.py                            shipped
-results_survey/20261211T065635Z      shipped
+results_survey/20261211T090602Z      shipped
 results_survey/<time>                generated: DATASET=ncldv SEEDS="0 1 2 3 4" QD_TAU=0.1 studies/move-mix/build.sh
 ```
 
@@ -171,6 +171,6 @@ build.py                         shipped
 draw_schematic.py                shipped
 assets/material-icons/           shipped
 results_alignments/20261211T082214Z  shipped
-results_survey/20261211T082214Z      shipped
-results_figure/20261211T082223Z      shipped
+results_survey/20261211T090607Z      shipped
+results_figure/20261211T090620Z      shipped
 ```

@@ -41,14 +41,10 @@ line gives a file, the gene it surveys, and the segments of its runs:
 last of which halted, and `P1` to `P3` are the runs labeled `<file stem>-P1`
 to `<file stem>-P3`, the segments run after the halt with the halt off.
 
-The run was made with `QD_TAU=0.1` and `POST_SEGMENTS=3`, on an NVIDIA GB10,
-before it moved to this study: its copy of the driver is `move_mix.sh`, as
-the script was named then, and its framework names the alignments by their
-former paths. Each survey file holds its alignments, so the files read and
-replay as they are. The run cannot be resumed: the driver compares a run's
-`framework.toml` with the one its settings make, and the paths differ.
+The run was made by this study's driver with `QD_TAU=0.1` and
+`POST_SEGMENTS=3`, on an NVIDIA GB10.
 
-```manifest-segments studies/move-mix/results_survey/20261211T065635Z
+```manifest-segments studies/move-mix/results_survey/20261211T090602Z
 geneB__m0-s0.h5  geneB  L1-L5 P1 P2 P3
 geneB__m0-s1.h5  geneB  L1-L3 P1 P2 P3
 geneB__m0-s2.h5  geneB  L1-L6 P1 P2 P3
