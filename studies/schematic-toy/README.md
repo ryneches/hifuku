@@ -1,8 +1,8 @@
 # Survey schematic
 
 The figure of the theory overview that follows one survey through the
-quality-diversity loop (`docs/theory/figures/survey-schematic.{pdf,png}`,
-[Section 5 of the theory overview](../../docs/theory/index.md)). The study
+quality-diversity loop (`docs/theory/figures/survey-schematic.{pdf,png}`, in
+the introduction of the theory overview). The study
 makes everything the figure shows, from the alignments on, so that the
 figure can be made again from this folder alone.
 

@@ -44,7 +44,9 @@ nav:
   - Home: index.md
   - Try It in Your Browser: app.md
   - Naming & Terminology: naming.md
-  - Studies: studies.md
+  - Studies:
+    - studies/README.md
+    - Survey Schematic: studies/schematic-toy/README.md
   - Benchmarks:
     - benchmarks/index.md
     - Summary: benchmarks/summary.md
@@ -171,8 +173,10 @@ markdown_extensions:
       anchor_linenums: true
   - pymdownx.superfences
   - pymdownx.inlinehilite
-  # docs/studies.md includes studies/README.md, the index of the studies, at
-  # build time.  A missing file stops the build.
+  # docs/studies/ mirrors studies/: each README.md there includes the README
+  # of the same path under studies/ at build time, so the relative links
+  # between them work on the site as in the repository.  A missing file
+  # stops the build.
   - pymdownx.snippets:
       base_path: ["."]
       check_paths: true

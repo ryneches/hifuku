@@ -120,7 +120,7 @@ and results then loses its use (p. 2).
 ## Relevance to Hifuku
 
 Hifuku adopts the two principles and the practices, and organizes its data
-as studies (`studies/`, described in [Studies](../../studies.md)).
+as studies (`studies/`, described in [Studies](../../studies/README.md)).
 A study is a pipeline of steps or a downloader. Its driver holds every path
 and is restartable, and each step writes a new dated results folder inside
 the study, which later steps or other studies read by name. There is no

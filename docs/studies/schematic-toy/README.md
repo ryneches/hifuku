@@ -1,0 +1,1 @@
+--8<-- "studies/schematic-toy/README.md"

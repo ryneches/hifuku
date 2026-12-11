@@ -77,13 +77,29 @@ def test_every_tracked_file_belongs_to_a_listed_piece(study):
             f"studies/{p} is tracked and no shipped piece of the inventory holds it")
 
 
-def test_the_index_links_work_from_the_docs_page():
-    """docs/studies.md includes studies/README.md as it is, so a relative
-    link in the README would point to the wrong place in the documentation."""
-    text = (STUDIES / "README.md").read_text(encoding="utf-8")
-    relative = re.findall(r"\]\((?!https?://|#)([^)]+)\)", text)
-    assert not relative, f"studies/README.md has relative links: {relative}"
-    assert "studies/README.md" in (ROOT / "docs" / "studies.md").read_text()
+def _readmes() -> list:
+    """Every README under studies/, by its path from it."""
+    return sorted(p.relative_to(STUDIES) for p in STUDIES.rglob("README.md")
+                  if "results_" not in str(p))
+
+
+@pytest.mark.parametrize("readme", _readmes(), ids=str)
+def test_every_readme_is_a_docs_page(readme):
+    """docs/studies/ mirrors studies/, and each page includes its README."""
+    page = ROOT / "docs" / "studies" / readme
+    assert page.is_file(), f"docs/studies/{readme} is missing"
+    assert page.read_text().strip() == f'--8<-- "studies/{readme.as_posix()}"'
+
+
+@pytest.mark.parametrize("readme", _readmes(), ids=str)
+def test_a_readme_links_only_within_studies(readme):
+    """A relative link that leaves studies/ resolves on GitHub and not on the
+    site, where the page sits under docs/studies/."""
+    text = (STUDIES / readme).read_text(encoding="utf-8")
+    for target in re.findall(r"\]\((?!https?://|#)([^)#]+)", text):
+        resolved = (STUDIES / readme).parent.joinpath(target).resolve()
+        assert resolved.is_relative_to(STUDIES), f"{readme}: {target}"
+        assert resolved.exists(), f"{readme}: {target}"
 
 
 @pytest.mark.parametrize("study", sorted(_inventories()))
