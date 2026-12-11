@@ -335,7 +335,14 @@ two thirds busy.
   survey passes at the bound and at each halving of it, and keeps the
   smallest count within `WALKER_PROBE_FRACTION` (0.9) of the best rate,
   Volkov's threshold (`hifuku.walker_probe`). The result is cached for
-  each device, Hifuku version and gene shape. On an NVIDIA GB10 the CUDA
+  each device, Hifuku version, state count and walk steps, and it serves
+  genes whose walkers are within an octave of its size. By Little's law
+  the knee is where the walkers keep a fixed amount of work in flight, so
+  if a walker's work in flight is in proportion to its size, the knee
+  falls as one over the size; between two cached sizes the knee is
+  interpolated on log-log axes
+  (`docs/theory/algebra/little1961queuing-volkov2016latency-walker-knee-bucket.py`).
+  On an NVIDIA GB10 the CUDA
   walk fell to a third of its best rate once the walkers' partials passed
   about 20 GiB, so the probe chose 96 walkers for dna-256taxa-10000sites,
   where the memory and wave bounds gave 192.

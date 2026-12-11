@@ -5,8 +5,8 @@ import pytest
 
 from hifuku import walker_probe
 from hifuku.constants import WALKER_PROBE_FRACTION, WALKER_PROBE_SMALLEST
-from hifuku.walker_probe import (cache_dir, cache_key, cached, candidates, knee,
-                                 probe, still_holds, store)
+from hifuku.walker_probe import (answers_for, cache_dir, cache_key, cached, candidates,
+                                 estimate, knee, probe, store, walker_size)
 
 
 @pytest.fixture
@@ -41,30 +41,71 @@ def test_the_cache_folder_follows_the_variable(cache):
     assert cache_dir() == cache
 
 
-def test_a_stored_result_is_read_back(cache):
-    key = cache_key("cuda", "a device", {"taxa": 4})
-    assert cached(key) is None
-    store(key, {"walkers": 96, "bound": 192, "fastest": 96})
-    assert cached(key)["walkers"] == 96
-    # Another device, version or shape is another key.
-    assert cached(cache_key("cuda", "another device", {"taxa": 4})) is None
-    assert cached(cache_key("cuda", "a device", {"taxa": 5})) is None
+def _point(size, walkers, bound=512, fastest=None):
+    return {"size": size, "walkers": walkers, "bound": bound,
+            "fastest": walkers if fastest is None else fastest}
+
+
+def test_the_size_is_a_walkers_partials_and_matrices():
+    # 4 taxa: 2 internal partial vectors of 4 states x 10 patterns, and 7
+    # matrices of 4 x 4, in float32.
+    assert walker_size({"taxa": 4, "patterns": 10, "states": 4}) == 4 * (2 * 4 * 10 + 7 * 16)
+
+
+def test_stored_results_are_read_back_by_size(cache):
+    key = cache_key("cuda", "a device", {"states": 4, "walk_steps": 1})
+    assert cached(key) == []
+    store(key, _point(1000, 96))
+    store(key, _point(4000, 24))
+    store(key, _point(1000, 80))
+    assert [(p["size"], p["walkers"]) for p in cached(key)] == [(1000, 80), (4000, 24)]
+    # The taxon and pattern counts are not in the key; the device, the state
+    # count and the walk steps are.
+    assert cache_key("cuda", "a device", {"states": 4, "walk_steps": 1, "taxa": 9}) == key
+    assert cached(cache_key("cuda", "another device", {"states": 4, "walk_steps": 1})) == []
+    assert cached(cache_key("cuda", "a device", {"states": 20, "walk_steps": 1})) == []
 
 
 def test_an_unreadable_cache_is_empty(cache):
     (cache / walker_probe.CACHE_FILE).write_text("not json")
-    assert cached(cache_key("cuda", "a device", {})) is None
-    store(cache_key("cuda", "a device", {}), {"walkers": 1})
+    assert cached(cache_key("cuda", "a device", {})) == []
+    store(cache_key("cuda", "a device", {}), _point(10, 1))
     assert json.loads((cache / walker_probe.CACHE_FILE).read_text())
 
 
-def test_a_cached_knee_holds_within_the_bound():
-    hit = {"walkers": 96, "bound": 192, "fastest": 96}
-    assert still_holds(hit, 192) and still_holds(hit, 150) and still_holds(hit, 384)
-    assert not still_holds(hit, 64)
+def test_a_cached_sweep_answers_unless_the_bound_grew_past_a_rising_sweep():
+    hit = _point(1000, 96, bound=192, fastest=96)
+    assert answers_for(hit, 192) and answers_for(hit, 64) and answers_for(hit, 384)
     # The sweep was fastest at its own bound, so a larger bound may do better.
-    rising = {"walkers": 384, "bound": 384, "fastest": 384}
-    assert still_holds(rising, 384) and not still_holds(rising, 512)
+    rising = _point(1000, 384, bound=384, fastest=384)
+    assert answers_for(rising, 384) and not answers_for(rising, 512)
+
+
+def test_a_result_serves_only_within_its_bucket():
+    points = [_point(1000, 96)]
+    assert estimate(points, 1000, 512)["walkers"] == 96
+    assert estimate(points, 2000, 512) is not None
+    assert estimate(points, 2001, 512) is None
+    assert estimate(points, 499, 512) is None
+
+
+def test_between_two_results_the_knee_is_read_off_the_log_log_line():
+    points = [_point(1000, 128), _point(4000, 32)]
+    # Two octaves apart, so a bucket of two octaves holds both; 2000 is half
+    # way on log axes, and the line through (1000, 128) and (4000, 32) gives 64.
+    found = estimate(points, 2000, 512, octaves=2)
+    assert found == {"walkers": 64, "how": "interpolated", "from": [1000, 4000]}
+
+
+def test_from_one_result_the_knee_is_scaled_by_the_exponent():
+    found = estimate([_point(1000, 96)], 1500, 512)
+    assert found == {"walkers": 64, "how": "scaled", "from": [1000]}
+    assert estimate([_point(1000, 96)], 1500, 512, exponent=0.0)["walkers"] == 96
+
+
+def test_an_estimate_is_limited_to_the_bound():
+    assert estimate([_point(1000, 96)], 1000, 50)["walkers"] == 50
+    assert estimate([_point(2000, 2, bound=8, fastest=2)], 4000, 8)["walkers"] == 1
 
 
 class _Timed:
@@ -88,6 +129,13 @@ def test_the_probe_sweeps_once_and_then_reads_the_cache(cache, monkeypatch):
     assert engine.timed == [12, 24, 48, 96, 192]
     engine.timed.clear()
     assert probe(engine, None, None, 150, engine="cuda", device="d", shape=shape) == 96
+    assert engine.timed == []
+    # A gene of other taxon and pattern counts in the same bucket is not timed
+    # either: its knee is scaled from the measured one.
+    larger = {**shape, "patterns": 14000}
+    assert walker_size(larger) / walker_size(shape) < 2
+    expected = round(96 * walker_size(shape) / walker_size(larger))
+    assert probe(engine, None, None, 192, engine="cuda", device="d", shape=larger) == expected
     assert engine.timed == []
 
 

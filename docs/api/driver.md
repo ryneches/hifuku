@@ -13,9 +13,13 @@ walker count and the checkpoint cadence that the engine fits. A device engine
 bounds the walker count by its memory or its bindings, then times survey
 passes below the bound and keeps the smallest count within
 `WALKER_PROBE_FRACTION` of the best throughput. The result is cached on disk
-for each device, Hifuku version and gene shape, in the folder that
-`HIFUKU_CACHE_DIR` names, or else in the platform's cache folder. A walker
-count that the caller states is not measured.
+for each device, Hifuku version, state count and walk steps, in the folder
+that `HIFUKU_CACHE_DIR` names, or else in the platform's cache folder. A
+cached result also serves genes with other taxon and pattern counts, when the
+size of a walker is within `WALKER_PROBE_BUCKET_OCTAVES` octaves of its own:
+between two results the walker count is interpolated, and from one it is
+scaled by `WALKER_PROBE_KNEE_EXPONENT`. A walker count that the caller states
+is not measured.
 
 The `halt_rule` parameter selects one of two halt rules. The driver decides the
 halt for every backend, so each parameter of each rule has one meaning on every

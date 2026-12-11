@@ -432,6 +432,21 @@ DEVICE_WALKER_MEMORY_SHARE: float = 0.5
 # memory and wave bounds gave 192.  Each count is timed over WALKER_PROBE_PASSES
 # passes after WALKER_PROBE_WARMUP untimed ones, and the fastest pass counts.
 WALKER_PROBE_FRACTION: float = 0.9
+# A probe result serves genes of other sizes on the same device (the walker
+# probe's buckets).  The size of a gene is the bytes of one walker's partial
+# likelihoods and transition matrices (walker_probe.walker_size).  By Little's
+# law the knee is where the walkers keep a fixed amount of work in flight, so
+# under the model in which a walker's work in flight is in proportion to its
+# size, the knee falls as size**WALKER_PROBE_KNEE_EXPONENT, with the exponent
+# -1 (docs/theory/algebra/little1961queuing-volkov2016latency-walker-knee-bucket.py).
+# A result serves a gene within WALKER_PROBE_BUCKET_OCTAVES octaves of its own
+# size.  Between two results the knee is interpolated on log-log axes, which is
+# exact for any power law; from one result it is scaled by the exponent.  A
+# real kernel departs from the model, so both values are starting points for
+# measurement.  Used unchanged, one result is off by at most 2**(|b| h) within
+# the bucket: a factor of 2 at these values.
+WALKER_PROBE_BUCKET_OCTAVES: float = 1.0
+WALKER_PROBE_KNEE_EXPONENT: float = -1.0
 WALKER_PROBE_SMALLEST: int = 8
 WALKER_PROBE_PASSES: int = 5
 WALKER_PROBE_WARMUP: int = 2

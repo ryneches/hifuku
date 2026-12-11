@@ -16,22 +16,31 @@ curve of a survey against its variations (the study ``studies/batch-effort-scale
 and the memory the walkers do not take goes to the elite pool.
 
 A sweep costs a few seconds to tens of seconds, so its result is cached on
-disk, per device and per gene shape, under :func:`cache_dir`.  A cached result
-is read again only for the same device, the same version of Hifuku and the
-same gene shape, and only while its count is within the fit's bound
-(:func:`still_holds`).
+disk under :func:`cache_dir`, for the device, the version of Hifuku, the state
+count and the walk steps.  One result serves genes of other taxon and pattern
+counts too: genes whose size (:func:`walker_size`) is within
+``WALKER_PROBE_BUCKET_OCTAVES`` octaves of its own.  Between two results the
+knee is interpolated on log-log axes; from one, it is scaled by
+``WALKER_PROBE_KNEE_EXPONENT`` (:func:`estimate`).  A result serves only while
+its sweep answers for the fit's bound (:func:`answers_for`), and the estimate
+is never above the bound.
+
+Ref: little1961queuing; volkov2016latency (section 3.1), derived in
+docs/theory/algebra/little1961queuing-volkov2016latency-walker-knee-bucket.py.
 """
 from __future__ import annotations
 
 import gc
 import json
+import math
 import os
 import sys
 import time
 from dataclasses import replace
 from pathlib import Path
 
-from hifuku.constants import (WALKER_PROBE_FRACTION, WALKER_PROBE_PASSES,
+from hifuku.constants import (WALKER_PROBE_BUCKET_OCTAVES, WALKER_PROBE_FRACTION,
+                              WALKER_PROBE_KNEE_EXPONENT, WALKER_PROBE_PASSES,
                               WALKER_PROBE_SMALLEST, WALKER_PROBE_WARMUP)
 
 #: The environment variable that names the cache folder.
@@ -96,29 +105,85 @@ def _version() -> str:
         return "unknown"
 
 
-def cache_key(engine: str, device: str, shape: dict) -> str:
-    """The key of one probe result: the engine, the device, the version of
-    Hifuku, the gene shape and the probe's own constants.
+def walker_size(shape: dict) -> int:
+    """The size of a gene for the probe's buckets: the bytes of one walker's
+    partial likelihoods (one vector of float32 per internal node but the
+    root's two children, as the walk keeps them) and transition matrices (one
+    per node of the rooted tree), which hold most of a walker's memory and
+    most of its work.  The same on every engine, so that each engine's cache
+    reads the same sizes."""
+    taxa, states = int(shape["taxa"]), int(shape["states"])
+    partials = max(taxa - 2, 1) * states * int(shape["patterns"])
+    matrices = (2 * taxa - 1) * states * states
+    return 4 * (partials + matrices)
 
-    The bound is not in the key.  Where memory sets it, it follows the free
+
+def cache_key(engine: str, device: str, shape: dict) -> str:
+    """The key of the probe results of a bucket family: the engine, the
+    device, the version of Hifuku, the state count and walk steps of the
+    gene, and the probe's own constants.
+
+    The taxon and pattern counts are not in the key: they set the gene's
+    size, by which :func:`estimate` chooses among the results under the key.
+    The bound is not in it either.  Where memory sets it, it follows the free
     memory at the time of the fit, which changes from run to run.
     """
     return json.dumps({"engine": engine, "device": device, "hifuku": _version(),
-                       "shape": shape, "fraction": WALKER_PROBE_FRACTION,
+                       "states": int(shape.get("states", 0)),
+                       "walk_steps": int(shape.get("walk_steps", 0)),
+                       "fraction": WALKER_PROBE_FRACTION,
                        "smallest": WALKER_PROBE_SMALLEST}, sort_keys=True)
 
 
-def still_holds(hit: dict, bound: int) -> bool:
-    """True when a cached result answers for ``bound``.
+def answers_for(point: dict, bound: int) -> bool:
+    """True when a cached sweep answers for ``bound``.
 
-    The knee belongs to the device and the gene shape, and the bound only
-    limits it.  So a cached knee holds when it is within the bound, unless
-    the bound has grown past the bound of the cached sweep and that sweep was
-    fastest at its own bound, where a larger count might be faster still.
+    The knee belongs to the device and the gene, and the bound only limits
+    it.  A sweep answers when ``bound`` is no larger than its own bound, or
+    when it was fastest below its own bound.  A sweep that was fastest at its
+    own bound says nothing about larger counts, which might be faster still.
+    The knee need not be within ``bound``: :func:`estimate` limits its count
+    to the bound.
     """
-    if hit["walkers"] > bound:
-        return False
-    return bound <= hit["bound"] or hit["fastest"] < hit["bound"]
+    return bound <= point["bound"] or point["fastest"] < point["bound"]
+
+
+def estimate(points: list, size: int, bound: int,
+             octaves: float = WALKER_PROBE_BUCKET_OCTAVES,
+             exponent: float = WALKER_PROBE_KNEE_EXPONENT) -> dict | None:
+    """The walker count for a gene of ``size`` from the results of other
+    sweeps, or None when no result is in its bucket.
+
+    A result serves when its size is within ``octaves`` octaves of ``size``
+    and it answers for ``bound`` (:func:`answers_for`).  With serving results on
+    both sides of ``size``, the knee is read off the log-log line through the
+    nearest one on each side.  Otherwise the nearest result's knee is scaled
+    by ``(size / its size) ** exponent``.  The count is rounded, and lies
+    between 1 and ``bound``.  The return also says how the count was found
+    and from which sizes.
+    """
+    serving = [p for p in points
+               if abs(math.log2(size / p["size"])) <= octaves and answers_for(p, bound)]
+    if not serving:
+        return None
+    below = [p for p in serving if p["size"] <= size]
+    above = [p for p in serving if p["size"] >= size]
+    if below and above:
+        lo = max(below, key=lambda p: p["size"])
+        hi = min(above, key=lambda p: p["size"])
+        if lo["size"] == hi["size"]:
+            knee_at, how, used = float(lo["walkers"]), "measured", [lo]
+        else:
+            t = math.log(size / lo["size"]) / math.log(hi["size"] / lo["size"])
+            knee_at = math.exp(math.log(lo["walkers"])
+                               + t * (math.log(hi["walkers"]) - math.log(lo["walkers"])))
+            how, used = "interpolated", [lo, hi]
+    else:
+        near = min(serving, key=lambda p: abs(math.log(size / p["size"])))
+        knee_at = near["walkers"] * (size / near["size"]) ** exponent
+        how, used = "scaled", [near]
+    walkers = int(min(bound, max(1, round(knee_at))))
+    return {"walkers": walkers, "how": how, "from": [int(p["size"]) for p in used]}
 
 
 def _read(path: Path) -> dict:
@@ -128,13 +193,20 @@ def _read(path: Path) -> dict:
         return {}
 
 
-def cached(key: str) -> dict | None:
-    """The cached result for ``key``, or None."""
-    return _read(cache_dir() / CACHE_FILE).get(key)
+def cached(key: str) -> list:
+    """The results cached under ``key``, one for each gene size swept: a
+    list of dicts with the size, the knee, the bound, the fastest count and
+    the rates.  Empty when there are none."""
+    entry = _read(cache_dir() / CACHE_FILE).get(key)
+    if not isinstance(entry, dict) or not isinstance(entry.get("points"), list):
+        return []
+    return [p for p in entry["points"]
+            if isinstance(p, dict) and {"size", "walkers", "bound", "fastest"} <= p.keys()]
 
 
 def store(key: str, result: dict) -> None:
-    """Add ``result`` to the cache under ``key``.
+    """Add ``result``, the sweep of one gene size, to the results under
+    ``key``, in place of an earlier sweep of the same size.
 
     The file is written to a temporary name and then renamed, so a reader
     never sees a part of it.  A cache that cannot be written is not an error:
@@ -144,7 +216,8 @@ def store(key: str, result: dict) -> None:
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
         entries = _read(path)
-        entries[key] = result
+        kept = [p for p in cached(key) if p["size"] != result["size"]]
+        entries[key] = {"points": sorted(kept + [result], key=lambda p: p["size"])}
         temporary = path.with_name(f"{path.name}.{os.getpid()}.partial")
         temporary.write_text(json.dumps(entries, indent=1, sort_keys=True) + "\n")
         os.replace(temporary, path)
@@ -187,18 +260,21 @@ def pass_rate(backend, ctx, params, walkers: int) -> float:
 
 def probe(backend, ctx, params, bound: int, *, engine: str, device: str,
           shape: dict) -> int:
-    """The walker count to run, at most ``bound``, from the cache or from a
-    sweep of :func:`candidates` timed by :func:`pass_rate`."""
+    """The walker count to run, at most ``bound``: estimated from the cached
+    sweeps of genes in the same bucket (:func:`estimate`), or from a sweep of
+    :func:`candidates` timed by :func:`pass_rate`, which is then cached."""
     counts = candidates(bound)
     if len(counts) == 1:
         return counts[0]
     key = cache_key(engine, device, shape)
-    hit = cached(key)
-    if hit is not None and still_holds(hit, bound):
-        return int(hit["walkers"])
+    size = walker_size(shape)
+    found = estimate(cached(key), size, bound)
+    if found is not None:
+        return found["walkers"]
     rates = {m: pass_rate(backend, ctx, params, m) for m in counts}
     walkers = knee(rates)
-    store(key, {"walkers": walkers, "bound": int(bound),
+    store(key, {"size": size, "taxa": int(shape["taxa"]), "patterns": int(shape["patterns"]),
+                "walkers": walkers, "bound": int(bound),
                 "fastest": max(rates, key=rates.get),
                 "rates": {str(m): r for m, r in rates.items()},
                 "time": time.strftime("%Y-%m-%dT%H:%M:%S%z")})
