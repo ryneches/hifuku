@@ -107,6 +107,25 @@ def test_a_cosine_above_one_is_clamped():
         assert float(hi) + float(lo) == pytest.approx(_host_distance(*case), abs=1e-12)
 
 
+def test_a_cosine_within_the_anchor_snap_of_one_reads_as_the_anchor():
+    """With rf zero, a cosine within the snap of one gives distance zero, as
+    rounding below one does on some devices for a walker that is the anchor;
+    a cosine just outside it, or any rf, keeps its distance."""
+    from hifuku.precision import anchor_snap
+    c0, c1 = anchor_snap()
+    count = 61
+    inside = 1.0 - 0.25 * (c0 + c1 * count)
+    outside = 1.0 - 1e-6
+    cases = [(1.0, inside, 1.0, 0.01, 0.5, count, count),
+             (1.0, outside, 1.0, 0.01, 0.5, count, count),
+             (1.0, inside, 1.0, 0.01, 0.5, count, count - 1)]
+    got = _run(DISTANCE, _distance_rows(cases), np.float32, 2)
+    distance = [float(hi) + float(lo) for hi, lo in got]
+    assert distance[0] == 0.0
+    assert distance[1] == pytest.approx(0.5 * 1e-6, rel=1e-6)
+    assert distance[2] == pytest.approx(0.01 * 2, rel=1e-6)
+
+
 def test_a_negative_distance_is_clamped_at_zero():
     # Only a negative topology weight makes the raw value negative; the clamp
     # that the CUDA engine applies must still hold.

@@ -38,10 +38,20 @@ def math_source(arithmetic: Arithmetic) -> str:
 
     ``placement_math.wgsl`` holds the placement's arithmetic as functions of
     their inputs: ``ff_sub``, ``ff_floor``, ``cosine_of``,
-    ``squared_distance_of`` and ``residual_z``.
+    ``squared_distance_of`` and ``residual_z``, with the constants of the
+    anchor snap (``hifuku.precision.anchor_snap``).
     """
+    from hifuku.precision import anchor_snap
+
+    def up(x: float) -> float:
+        """The smallest float32 value at or above ``x``."""
+        f = np.float32(x)
+        return float(f if float(f) >= x else np.nextafter(f, np.float32(np.inf)))
+    c0, c1 = (up(c) for c in anchor_snap())
     return (rsqrt_source(arithmetic)
             + f"const RSQRT_MIN: f32 = {wgsl_f32(FF_RSQRT_DOMAIN[0])};\n"
+            + f"const ANCHOR_SNAP_C0: f32 = {wgsl_f32(c0)};\n"
+            + f"const ANCHOR_SNAP_C1: f32 = {wgsl_f32(c1)};\n"
             + (files("hifuku.wgsl") / "placement_math.wgsl").read_text(encoding="utf-8"))
 
 

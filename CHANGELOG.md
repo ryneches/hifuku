@@ -253,6 +253,17 @@ describe only what is current.
   `tests` package installed by another distribution does not shadow them.
 - `bench.py halting` settles a survey's cell before the engine fits it; the
   CUDA engine's fit read the cell and failed at once on "auto".
+- A walker that is one of the chart's anchors is placed at that anchor's
+  vertex on every device. The vertex rule needs a squared distance of zero,
+  and each engine forms the length term 1 - cos from its own sums: on an
+  Apple GPU (Metal) the WebGPU engine computed a cosine just below one and
+  placed each anchor 2e-10 from its vertex. Now, with the topology term
+  zero, a length term within a derived bound of zero reads as zero on the
+  host, CUDA and WebGPU engines alike (`hifuku.precision.anchor_snap`, about
+  2.6e-13 + 5.9e-14 per split). The bound covers the rounding of each
+  engine for a walker that is the anchor, and lies 40 times or more below
+  the smallest branch slide up to 2339 taxa. The metric is scale free, so a
+  branch scale of an anchor tree now also lands at the vertex.
 
 ## [0.28.0] - 2026-12-05
 

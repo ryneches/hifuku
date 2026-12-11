@@ -3,10 +3,13 @@ CUDA backend cannot change its results without a test failing.
 
 The digests were recorded with the model's eigensystem from the shared
 Jacobi method (substitution.jacobi_eigh), the chart's trilateration
-constants from the closed-form inverse, and an anchor tree placed at its
-vertex.  Each of these changed the device's results in their last bits, or
-an anchor tree's niche, from the digests recorded before them, at commit
-ca6d9ce.  A survey runs two checkpoints, then a resume leg of
+constants from the closed-form inverse, an anchor tree placed at its
+vertex, and the anchor snap (precision.anchor_snap).  Each of these changed
+the device's results in their last bits, or an anchor tree's niche, from the
+digests recorded before them, at commit ca6d9ce.  The snap moved only the
+move tally: a branch scale of the anchor tree, which the metric reads as the
+anchor, now lands at the vertex in place of a neighboring niche, and loses to
+the elite there as before.  A survey runs two checkpoints, then a resume leg of
 one more checkpoint from its snapshot.  The digest covers the final archive
 (niches, log-likelihoods and residuals as float bits, and each tree's newick),
 the history, the move tally and the QD-score rows of each leg, and the walker
@@ -37,8 +40,8 @@ pytestmark = pytest.mark.skipif(not _CUDA, reason="needs a CUDA device")
 
 #: The digests of each leg.
 GOLDEN = {
-    "first": "a55aa406d9d79349f5eaf35b841522681e4bcf424cbc16175cb16cb4db6a80c2",
-    "resumed": "36d99c319658e9a0953ca5bdce741c262f7e0a96c8ed764860085a5b2d81d448",
+    "first": "994c3689e36296471b4aa92fafd02dd29591aa1fb47960b48bd0e332f971f49b",
+    "resumed": "33caa01fd9e56bdd0a3f78cfe62f908bbec92f7b8dae154fc585ab8a8376f4fa",
 }
 
 

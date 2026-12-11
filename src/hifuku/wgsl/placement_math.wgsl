@@ -42,7 +42,9 @@ fn cosine_of(a: vec2<f32>, b: vec2<f32>, c: vec2<f32>) -> vec2<f32> {
 // The squared distance (1 - w)(1 - min(1, cos)) + t rf, rf = 2 count - 2
 // shared, clamped at zero, as normalized_s_sq_device forms it.  count is the
 // split count 2 n - 3 of the restricted trees, shared the count of splits the
-// two hold in common, and t = w / rf_max.
+// two hold in common, and t = w / rf_max.  With rf zero, a cosine within
+// ANCHOR_SNAP_C0 + ANCHOR_SNAP_C1 count of one reads as one, so a walker that
+// is an anchor is at distance zero on every device (precision.anchor_snap).
 fn squared_distance_of(a: vec2<f32>, b: vec2<f32>, c: vec2<f32>, t: vec2<f32>,
                        one_minus_w: vec2<f32>, count: i32, shared_count: i32) -> vec2<f32> {
     var cosine = cosine_of(a, b, c);
@@ -50,6 +52,10 @@ fn squared_distance_of(a: vec2<f32>, b: vec2<f32>, c: vec2<f32>, t: vec2<f32>,
         cosine = vec2<f32>(1.0, 0.0);
     }
     let rf = 2 * count - 2 * shared_count;
+    if (rf == 0 && ff_sub(vec2<f32>(1.0, 0.0), cosine).x
+                   <= ANCHOR_SNAP_C0 + ANCHOR_SNAP_C1 * f32(count)) {
+        cosine = vec2<f32>(1.0, 0.0);
+    }
     var s2 = ff_add(ff_mul(one_minus_w, ff_sub(vec2<f32>(1.0, 0.0), cosine)),
                     ff_mul_f(t, f32(rf)));
     if (s2.x < 0.0 || (s2.x == 0.0 && s2.y < 0.0)) {

@@ -117,3 +117,41 @@ def test_the_residual_tolerance_refuses_an_unrecorded_precision(chart_and_tree):
     tree, triangle, tt = chart_and_tree
     with pytest.raises(ValueError, match="unrecorded"):
         z_squared_tolerance(tree, triangle, tt, "", "float64")
+
+
+def test_the_anchor_snap_lies_far_below_a_branch_slide():
+    """The snap bounds rounding, which is near 1e-13, and stays a factor of
+    20 or more below the length term of one branch slide of one standard
+    deviation, about sigma^2 / (2 n), up to 3000 taxa."""
+    from hifuku.constants import DEFAULT_SIGMA_SLIDE
+    from hifuku.precision import anchor_snap
+    c0, c1 = anchor_snap()
+    assert 0.0 < c0 < 1e-12 and 0.0 < c1 < 1e-13
+    for taxa in (8, 64, 1024, 3000):
+        n = 2 * taxa - 3
+        assert DEFAULT_SIGMA_SLIDE ** 2 / (2 * n) > 20 * (c0 + c1 * n)
+
+
+def test_the_snapped_cosine_reads_an_anchor_and_nothing_else():
+    from hifuku.precision import anchor_snap, snapped_cosine
+    c0, c1 = anchor_snap()
+    n = 13
+    near = 1.0 - 0.5 * (c0 + c1 * n)
+    assert snapped_cosine(near, 0.0, n) == 1.0
+    assert snapped_cosine(near, 2.0, n) == near
+    assert snapped_cosine(1.0 - 1e-6, 0.0, n) == 1.0 - 1e-6
+    assert snapped_cosine(1.0 + 1e-12, 2.0, n) == 1.0
+
+
+def test_the_host_reads_a_scaled_anchor_as_the_anchor(three_gene_anchors):
+    """The metric is scale free, so an anchor with every branch scaled is at
+    distance zero from it, and the host places it at the vertex."""
+    from hifuku.archive import _set_global_leaf_indices, locate_tree
+    from hifuku.walk_state import VERTICES
+    s = three_gene_anchors
+    for t in (s["r1"], s["r2"], s["r3"]):
+        _set_global_leaf_indices(t, s["tt"])
+    import dataclasses
+    scaled = dataclasses.replace(s["r1"], edge_len=s["r1"].edge_len * 1.37)
+    lam1, lam2, z = locate_tree(scaled, s["tt"], s["triangle"])
+    assert (lam1, lam2, z) == (*VERTICES[0], 0.0)

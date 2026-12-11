@@ -496,6 +496,27 @@ METRIC_W: float = 0.5
 # one standard deviation of a slide, sits at 2.5e-7 of it, so the two are
 # separated by seven orders of magnitude.
 _BRANCH_SCORE_SNAP: float = 1e-14
+# The anchor snap.  A walker that holds one of the chart's anchors is at squared
+# distance zero from it in exact arithmetic, and the vertex rule places it at
+# that anchor's vertex only when every engine computes the zero.  Each engine
+# forms the length term 1 - cos from its own sums, so with the topology term
+# zero (rf = 0) the length term reads as zero when it is at most
+# tau(n) = c0 + c1 n, n the split count.  tau bounds every engine's computed
+# 1 - cos for a walker that is the anchor (hifuku.precision.anchor_snap,
+# derived in docs/theory/algebra/kuhner1994branch-joldes2017tight-anchor-snap.py).
+# The bound holds for up to ANCHOR_SNAP_MAX_SPLITS splits, past the 2^22 leaves
+# that the device memory fit searches.  ANCHOR_SNAP_MARGIN multiplies it, to
+# cover the float32 evaluation of tau on a device.
+#
+# Without the snap, the WebGPU engine on an Apple GPU (Metal) placed each anchor
+# 2e-10 from its vertex, where the NVIDIA GB10 computed a cosine of exactly one.
+# With the margin, tau is about 2.6e-13 + 5.9e-14 n.  A branch slide of one
+# standard deviation (DEFAULT_SIGMA_SLIDE) on one of n splits of equal length
+# gives 1 - cos of about 5e-5 / n, which is 200 times tau at 1024 taxa and 40
+# times at 2339, the GTDB archaeal surveys.  The two meet near 29000 splits
+# (about 15000 taxa).
+ANCHOR_SNAP_MAX_SPLITS: int = 2 ** 23
+ANCHOR_SNAP_MARGIN: float = 2.0
 
 # ---- Anchor validation thresholds ----
 # Minimum per-pair B_frac quality (metric-saturation guard) and minimum triangle

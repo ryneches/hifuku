@@ -32,6 +32,10 @@ from hifuku.chain_tree import (
     masked_sweep_device,
 )
 from hifuku.constants import _BRANCH_SCORE_SNAP
+from hifuku.precision import anchor_snap
+
+#: The anchor snap's threshold, c0 + c1 n for n splits (precision.anchor_snap).
+_ANCHOR_SNAP_C0, _ANCHOR_SNAP_C1 = anchor_snap()
 
 
 @cuda.jit(device=True)
@@ -296,6 +300,8 @@ def normalized_s_sq_device(A, B, C_ref, shared, n_shared, w):
     Both terms are ratios of sums over the same splits, so the taxon count
     cancels and the distance reads dissimilarity alone.  Mirrors
     ``metric.branch_score._branch_score_dist_quality``.  The result is clamped at zero.
+    A walker of the anchor's topology whose cosine is within the anchor snap
+    of one (``precision.snapped_cosine``) reads as the anchor.
 
     Ref: kuhner1994branch, robinson1981rf.
     """
@@ -306,10 +312,13 @@ def normalized_s_sq_device(A, B, C_ref, shared, n_shared, w):
         cosine_similarity = numba.float64(0.0)
     if cosine_similarity > numba.float64(1.0):
         cosine_similarity = numba.float64(1.0)
-    length_term = numba.float64(1.0) - cosine_similarity
 
     s_count = numba.float64(2) * numba.float64(n_shared) - numba.float64(3)
     rf = numba.float64(2.0) * s_count - numba.float64(2.0) * numba.float64(shared)
+    if rf == numba.float64(0.0) and (numba.float64(1.0) - cosine_similarity
+                                     <= _ANCHOR_SNAP_C0 + _ANCHOR_SNAP_C1 * s_count):
+        cosine_similarity = numba.float64(1.0)
+    length_term = numba.float64(1.0) - cosine_similarity
     rf_max = numba.float64(2.0) * numba.float64(n_shared) - numba.float64(6.0)
     topology_term = rf / rf_max if rf_max > numba.float64(0.0) else numba.float64(0.0)
 

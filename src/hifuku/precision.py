@@ -19,6 +19,8 @@ from fractions import Fraction
 import numpy as np
 
 from hifuku.constants import (
+    ANCHOR_SNAP_MARGIN,
+    ANCHOR_SNAP_MAX_SPLITS,
     FF_ADD_RELATIVE_ERROR,
     FF_EXPM1_FLOOR,
     FF_EXPM1_TERMS,
@@ -308,6 +310,43 @@ def ff_rsqrt_error() -> float:
     t = 2.0 ** -126 / low
     flush = t * (1.0 + t) / 2.0 + 2.0 ** -126 * math.sqrt(2.0 * high)
     return e + flush
+
+
+@functools.lru_cache(maxsize=None)
+def anchor_snap() -> tuple:
+    """``(c0, c1)``: the length term ``1 - cos`` of a walker whose topology
+    matches an anchor's reads as zero when it is at most ``c0 + c1 n``, ``n``
+    the split count.
+
+    ``c0 + c1 n`` bounds the computed ``1 - cos`` of a walker that is the
+    anchor, on every engine, for ``n`` up to ``ANCHOR_SNAP_MAX_SPLITS``:
+    ``c0 = 8 u32^2 + 2 rho + 2 u_f + s / 2`` and
+    ``c1 = (3/2) u_f / (1 - N u_f) + (1/2) v / (1 - N v)``, with rho the bound
+    of the float-float reciprocal square root, u_f the float-float unit
+    roundoff, v the float64 one and s the error of splitting a float64 value
+    into float-float.  Both are multiplied by ``ANCHOR_SNAP_MARGIN``.
+
+    Derived in docs/theory/algebra/kuhner1994branch-joldes2017tight-anchor-snap.py.
+    Ref: kuhner1994branch; higham2002accuracy (Lemma 3.1); joldes2017tight.
+    """
+    u32 = UNIT_ROUNDOFF["float32"]
+    uf = UNIT_ROUNDOFF["float-float"]
+    v = UNIT_ROUNDOFF["float64"]
+    big = ANCHOR_SNAP_MAX_SPLITS
+    c0 = 8.0 * u32 * u32 + 2.0 * ff_rsqrt_error() + 2.0 * uf + _FF_SPLIT_ERROR / 2.0
+    c1 = 1.5 * uf / (1.0 - big * uf) + 0.5 * v / (1.0 - big * v)
+    return ANCHOR_SNAP_MARGIN * c0, ANCHOR_SNAP_MARGIN * c1
+
+
+def snapped_cosine(cosine: float, rf: float, n_splits: int) -> float:
+    """``cosine`` clamped at one, and one when ``rf`` is zero and ``1 - cosine``
+    is within :func:`anchor_snap` of zero for ``n_splits`` splits."""
+    if cosine > 1.0:
+        return 1.0
+    c0, c1 = anchor_snap()
+    if rf == 0.0 and 1.0 - cosine <= c0 + c1 * n_splits:
+        return 1.0
+    return cosine
 
 
 def normal_draw_error(u1, z_wgsl, z_cuda) -> np.ndarray:
@@ -669,7 +708,7 @@ def _anchor_reading(tree, anchor, w):
         raise ValueError("a tree or an anchor has no branch length on the "
                          "shared taxa, so the distance is not defined")
     cosine = B / math.sqrt(A * C)
-    clamped = 1.0 if cosine > 1.0 else cosine
+    clamped = snapped_cosine(cosine, rf, 2 * n_shared - 3)
     rf_max = 2.0 * n_shared - 6.0
     topology = (rf / rf_max) if rf_max > 0.0 else 0.0
     s2 = (1.0 - w) * (1.0 - clamped) + w * topology

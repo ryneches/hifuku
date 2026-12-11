@@ -342,10 +342,11 @@ def _branch_score_dist_quality(
     # 2 m - 3 splits, so the count cancels and only their angle is left.  A
     # branch length is never negative, so the angle never exceeds a right angle
     # and the term lands in [0, 1], as the topology term does.  Halving is one
-    # constant over every pair, so the plane embedding is unmoved.
-    cosine_similarity = B / math.sqrt(A * C)
-    if cosine_similarity > 1.0:
-        cosine_similarity = 1.0
+    # constant over every pair, so the plane embedding is unmoved.  A tree of
+    # the anchor's topology whose cosine is within rounding of one reads as the
+    # anchor, as on the devices (hifuku.precision.snapped_cosine).
+    from hifuku.precision import snapped_cosine
+    cosine_similarity = snapped_cosine(B / math.sqrt(A * C), rf, 2 * n_shared - 3)
     length_term = 1.0 - cosine_similarity
 
     # Topology term: the fraction of splits that differ.  The two trees hold
