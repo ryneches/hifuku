@@ -9,7 +9,31 @@ describe only what is current.
 
 ## [Unreleased]
 
+## [0.29.0] - 2026-12-11
+
 ### Added
+- The browser application builds each survey's device setup itself, for
+  the walker count its device holds, in place of replaying a setup that
+  Python recorded for one walker count (`docs/app/gpu/setup.js`). It asks
+  the adapter for its limits on a storage binding and a buffer (about 2 GiB
+  in place of 128 MiB on the NVIDIA GB10), sizes the walkers as
+  `WgslBackend.fit` does, and halves the pool on an out-of-memory error. A
+  stated walker count is kept. The page also computes a task's device
+  inputs from its parsed data, with the same sequences of binary64
+  operations as Python, so the words are the same bit for bit: the
+  substitution model's eigensystem and words, the chart's trilateration
+  constants, the niche grid, the start states, the peel inputs and the
+  placement tables. The export holds the parsed data and the kernel
+  templates, not recorded setups or kernel sources.
+- A page of the optimization history of the engines
+  (`docs/benchmarks/optimization.md`): each change to a kernel, its
+  measured effect, its sources, and whether it was kept.
+- Literature reviews of floating-point filters and accurate dot products,
+  of Jacobi's method and the matrix exponential, of latency hiding and
+  batch size (for the walker count), and of Noble (2009) on organizing a
+  computational project.
+- Benchmark runs on an RTX 4080, an RTX PRO 6000 Blackwell, an Intel Iris
+  Xe laptop and the NVIDIA GB10.
 - Benchmark problem classes: `scripts/generate_benchmark_classes.py`
   simulates 22 classes (DNA under JC, protein under LG; 16 to 1024 taxa;
   100 to 10000 sites) on random trees with IQ-TREE AliSim; the study
@@ -107,6 +131,25 @@ describe only what is current.
   the figure.
 
 ### Changed
+- The substitution model's eigensystem and the chart's trilateration
+  inverses are computed by fixed sequences of binary64 operations (a
+  cyclic Jacobi method for the eigensystem) in place of LAPACK, whose
+  results depend on the BLAS build and the processor. Python and the
+  browser get the same words.
+- The WebGPU engine and the browser score each start tree with the walk's
+  own kernels, in place of seeding the pool with values from the host.
+- A tree that is an anchor of the chart is placed at the anchor's vertex
+  exactly, on every engine. Before, each engine solved the trilateration
+  in its own arithmetic and put the anchor tree in a niche that depended
+  on the last bits of the solve. Surveys of an anchor gene record their
+  moves differently, so earlier records of such surveys do not replay.
+- The benchmark summary reports a survey's illumination rate apart from
+  its setup; a short survey's time was mostly setup. `bench.py run` stops
+  when it imports hifuku from outside its checkout.
+- The survey loop keeps the QD-score series as arrays that grow, in place
+  of building them again from lists at every checkpoint.
+- The application page keeps its card heights fixed and its chart visible
+  above the sheet on a narrow screen.
 - `datasets/` is removed: its inputs are the shipped runs of studies,
   unchanged, and the scripts that made data or surveys
   (`scripts/move_mix.sh`, `survey_ncldv_ordination.py`,
@@ -178,18 +221,16 @@ describe only what is current.
   58 ms in place of 71 ms.
 - `hifuku.gpu_pruning` holds only the two kernels that
   `log_likelihood_gpu` uses. Four kernels that nothing called are removed.
-- The synthetic example survey is recorded again with the current engines,
-  in `datasets/reference-surveys/explore-20261206T173445Z`. It has the same
-  design and the same segments as the survey it replaces, and its records
-  replay bit for bit. The figures that read it are drawn again.
 - The *Nucleocytoviricota* ordination surveys are recorded again with the
-  current engines, in eleven new folders of `surveys/ncldv-ordination/`. The
+  current engines, in eleven new folders, now
+  `studies/ncldv-ordination/results_survey/` (not shipped). The
   surveys took 10.8 hours on an NVIDIA GB10, as the earlier ones did: these
   are CUDA surveys of 49 taxa and 20 states, and the time per variation is
   about 1% shorter. The ordination figures and the numbers that the theory overview quotes from
   them come from the new surveys.
 - The *Nucleocytoviricota* move-mix survey is recorded again with the current
-  engines, in `surveys/move-mix/explore-20261207T050920Z`: 100 surveys of four
+  engines, now `studies/move-mix/results_survey/20261207T050920Z` (not
+  shipped): 100 surveys of four
   genes, five move mixes and five seeds, 30.2 hours of survey time on an
   NVIDIA GB10, as before. 40 of the surveys stop at the halt within their 24
   segments. 40 surveys stop at a different segment than they did before,
@@ -210,6 +251,8 @@ describe only what is current.
   The browser application chooses its variant with the same checks.
 - The tests import their shared modules from the `tests` package, so that a
   `tests` package installed by another distribution does not shadow them.
+- `bench.py halting` settles a survey's cell before the engine fits it; the
+  CUDA engine's fit read the cell and failed at once on "auto".
 
 ## [0.28.0] - 2026-12-05
 
