@@ -66,23 +66,42 @@ function readAll(storage) {
 }
 
 /**
+ * What the probe tells its caller as it goes: the walker count it is about
+ * to time (index of of), each rate it measured, or the cached result it
+ * used in place of a sweep.
+ * @typedef {{kind: "timing", walkers: number, index: number, of: number}
+ *   | {kind: "rate", walkers: number, rate: number}
+ *   | {kind: "cached", walkers: number, rates: Record<string, number>}} ProbeEvent
+ */
+
+/**
  * The walker count to run, at most bound: from the cache, or from timing
  * each of the candidates with rateOf and keeping the knee.  A key of null
- * neither reads nor writes the cache.
+ * neither reads nor writes the cache.  report, when given, hears each step.
  * @param {number} bound
  * @param {{fraction: number, smallest: number}} rule
  * @param {string|null} key  the device, the version and the gene shape
  * @param {(walkers: number) => Promise<number>} rateOf  variations per second
  * @param {Storage|null} [storage]
+ * @param {(event: ProbeEvent) => void} [report]
  */
-export async function probeWalkers(bound, rule, key, rateOf, storage = defaultStorage()) {
+export async function probeWalkers(bound, rule, key, rateOf, storage = defaultStorage(),
+                                   report = () => {}) {
   const counts = candidates(bound, rule.smallest);
   if (counts.length === 1) return counts[0];
   const hit = key === null ? undefined : readAll(storage)[key];
-  if (hit && stillHolds(hit, bound)) return hit.walkers;
+  if (hit && stillHolds(hit, bound)) {
+    report({ kind: "cached", walkers: hit.walkers, rates: hit.rates ?? {} });
+    return hit.walkers;
+  }
   /** @type {Map<number, number>} */
   const rates = new Map();
-  for (const m of counts) rates.set(m, await rateOf(m));
+  for (const [index, m] of counts.entries()) {
+    report({ kind: "timing", walkers: m, index: index + 1, of: counts.length });
+    const rate = await rateOf(m);
+    rates.set(m, rate);
+    report({ kind: "rate", walkers: m, rate });
+  }
   const walkers = knee(rates, rule.fraction);
   if (key !== null && storage) {
     const fastest = [...rates].reduce((a, b) => (b[1] > a[1] ? b : a))[0];

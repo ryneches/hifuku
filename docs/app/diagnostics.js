@@ -1,0 +1,184 @@
+// The diagnostics panel of the application page: the device, how the walker
+// count was chosen, what the survey holds on the device, the niche grid and
+// the throughput.  The text of each line is made by the functions below, so
+// that the tests can check it without a page.
+
+/** The localStorage item that remembers whether the panel is open. */
+export const OPEN_KEY = "hifuku.diagnosticsOpen";
+
+/**
+ * A byte count in binary units.
+ * @param {number} bytes
+ */
+export function formatBytes(bytes) {
+  const units = ["B", "KiB", "MiB", "GiB", "TiB"];
+  let value = bytes;
+  let unit = 0;
+  while (value >= 1024 && unit < units.length - 1) {
+    value /= 1024;
+    unit += 1;
+  }
+  return unit === 0 ? `${bytes} B` : `${value.toFixed(value < 10 ? 2 : 1)} ${units[unit]}`;
+}
+
+/**
+ * A rate in variations per second, rounded to three significant figures.
+ * @param {number} rate
+ */
+export function formatRate(rate) {
+  if (!Number.isFinite(rate) || rate <= 0) return "none";
+  return `${Number(rate.toPrecision(3)).toLocaleString("en-US")} variations/s`;
+}
+
+/**
+ * What the readout says while a survey opens, for one event of the fit.
+ * @param {import("./gpu/probe.js").ProbeEvent | {kind: "bound", walkers: number}} event
+ * @returns {string|null}  null for an event that changes nothing on screen
+ */
+export function probeMessage(event) {
+  if (event.kind === "bound") {
+    return `This GPU holds up to ${event.walkers} walkers for this gene.`;
+  }
+  if (event.kind === "timing") {
+    return `Measuring this GPU's throughput: timing ${event.walkers} walkers ` +
+      `(${event.index} of ${event.of}). This runs once for each kind of gene.`;
+  }
+  if (event.kind === "cached") {
+    return `Using the measured walker count for this GPU: ${event.walkers} walkers.`;
+  }
+  return null;
+}
+
+/**
+ * How the walker count was chosen, in words.
+ * @param {{source: string, walkers: number, bound: number|null, probeSeconds: number}} fit
+ */
+export function describeFit(fit) {
+  const of = fit.bound === null ? "" : ` of a bound of ${fit.bound}`;
+  if (fit.source === "stated") return `${fit.walkers}, as the task states`;
+  if (fit.source === "cache") return `${fit.walkers}${of}, from an earlier measurement on this GPU`;
+  if (fit.source === "probe") {
+    return `${fit.walkers}${of}, measured in ${fit.probeSeconds.toFixed(1)} s`;
+  }
+  return `${fit.walkers}, the device's bound`;
+}
+
+/**
+ * The rows of the probe's table: each walker count, its rate, and whether
+ * it is the one chosen, ascending.
+ * @param {Record<string, number>} rates
+ * @param {number} chosen
+ */
+export function rateRows(rates, chosen) {
+  return Object.entries(rates)
+    .map(([m, rate]) => ({ walkers: Number(m), rate, chosen: Number(m) === chosen }))
+    .sort((a, b) => a.walkers - b.walkers);
+}
+
+/**
+ * @param {string} tag
+ * @param {Record<string, string>} [attrs]
+ * @param {(Node|string)[]} [children]
+ */
+function el(tag, attrs = {}, children = []) {
+  const node = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, v);
+  node.append(...children);
+  return node;
+}
+
+/** @param {Storage|null} storage */
+function readOpen(storage) {
+  try {
+    return storage?.getItem(OPEN_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * The panel: a details element, closed unless it was left open, whose
+ * fields the page fills as the device opens, a survey is fitted and each
+ * checkpoint arrives.
+ * @param {Storage|null} [storage]
+ */
+export function createDiagnostics(storage = globalThis.localStorage ?? null) {
+  /** @type {Record<string, HTMLElement>} */
+  const value = {};
+  const names = [["device", "GPU"], ["arithmetic", "Arithmetic"], ["limit", "Largest buffer"],
+    ["state", "Status"], ["walkers", "Walkers"], ["memory", "Device memory"], ["pool", "Elite pool"],
+    ["grid", "Niche grid"], ["throughput", "Throughput"]];
+  const rows = names.map(([key, label]) => {
+    value[key] = el("dd", {}, ["none"]);
+    return [el("dt", {}, [label]), value[key]];
+  }).flat();
+  const rates = el("table", { class: "rates", hidden: "" });
+  const panel = /** @type {HTMLDetailsElement} */ (el("details", { class: "diagnostics" }, [
+    el("summary", {}, ["Diagnostics"]), el("div", { class: "diagnostics-body" }, [el("dl", {}, rows), rates])]));
+  panel.open = readOpen(storage);
+  panel.addEventListener("toggle", () => {
+    try {
+      if (panel.open) storage?.setItem(OPEN_KEY, "1");
+      else storage?.removeItem(OPEN_KEY);
+    } catch {
+      // A blocked storage only forgets the panel's state.
+    }
+  });
+  /** @param {string} key @param {string} text */
+  const set = (key, text) => { value[key].textContent = text; };
+
+  return {
+    element: panel,
+    /**
+     * @param {{vendor?: string, architecture?: string, device?: string, description?: string}} info
+     * @param {string} arithmetic
+     * @param {GPUSupportedLimits} limits
+     */
+    setDevice(info, arithmetic, limits) {
+      const name = [info.vendor, info.architecture, info.device || info.description].filter(Boolean).join(" ");
+      set("device", name || "not named by the browser");
+      set("arithmetic", `float-float, ${arithmetic}`);
+      set("limit", formatBytes(Math.min(limits.maxBufferSize, limits.maxStorageBufferBindingSize)));
+      set("state", "ready");
+    },
+    /** @param {string} text */
+    setState(text) { set("state", text); },
+    /**
+     * The fit of a survey that has opened.
+     * @param {NonNullable<import("./backend.js").Backend["fit"]>} fit
+     * @param {number} deviceBytes
+     * @param {{n_side: number}} grid
+     * @param {number} cell
+     */
+    setFit(fit, deviceBytes, grid, cell) {
+      set("walkers", describeFit(fit));
+      set("memory", formatBytes(deviceBytes));
+      set("pool", `${fit.capacity.toLocaleString("en-US")} trees`);
+      set("grid", `${grid.n_side} × ${grid.n_side} niches, cell ${Number(cell.toPrecision(3))}`);
+      set("throughput", "none yet");
+      const table = rateRows(fit.rates, fit.walkers);
+      rates.hidden = table.length === 0;
+      rates.replaceChildren(
+        el("caption", {}, [fit.source === "cache" ? "Probe, from the cache" : "Probe"]),
+        el("tr", {}, [el("th", {}, ["Walkers"]), el("th", {}, ["Variations/s"])]),
+        ...table.map((r) => el("tr", r.chosen ? { class: "chosen" } : {},
+          [el("td", {}, [String(r.walkers)]), el("td", {}, [formatRate(r.rate).replace(" variations/s", "")])])));
+    },
+    /** Forget the last survey's fit. */
+    clearFit() {
+      for (const key of ["walkers", "memory", "pool", "grid", "throughput"]) set(key, "none");
+      rates.hidden = true;
+      rates.replaceChildren();
+    },
+    /**
+     * @param {number} lastRate  variations per second over the last checkpoint
+     * @param {number} meanRate  variations per second since the start
+     * @param {number} filled
+     */
+    setThroughput(lastRate, meanRate, filled) {
+      set("throughput", `${formatRate(lastRate)} now, ${formatRate(meanRate)} on average`);
+      const grid = value.grid.textContent?.replace(/;.*$/, "") ?? "";
+      set("grid", `${grid}; ${filled.toLocaleString("en-US")} filled`);
+    },
+  };
+}

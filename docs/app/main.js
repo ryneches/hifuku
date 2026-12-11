@@ -4,6 +4,7 @@
 import { Backend } from "./backend.js";
 import { createAnnouncer } from "./announce.js";
 import { controlsFor, nextState } from "./controls.js";
+import { createDiagnostics, probeMessage } from "./diagnostics.js";
 import { createPause, runSurvey } from "./driver.js";
 import { loadFramework, surveyJson } from "./format.js";
 import { Session } from "./session.js";
@@ -130,10 +131,13 @@ async function main() {
   const treeBox = el("div", { class: "tree-panel" });
   const labelsBox = /** @type {HTMLInputElement} */ (el("input", { type: "checkbox" }));
   const labelsToggle = el("label", { class: "toggle" }, [labelsBox, " Labels"]);
+  const diagnostics = createDiagnostics();
+  diagnostics.setDevice(opened.adapterInfo, arithmetic.name, opened.limits);
   root.append(
     el("div", { class: "controls" }, [el("label", {}, ["Example ", example]),
       el("label", {}, ["Gene ", gene]), go, restart, save, help]),
     readout,
+    diagnostics.element,
     spoken,
     el("div", { class: "panels" }, [
       card("Chart", el("div", {}, [progress, chartBox])),
@@ -248,6 +252,8 @@ async function main() {
   let deviceLost = false;
   /** Advanced by each new gene or run, so a late result can tell it is stale. */
   let generation = 0;
+  /** Restart the throughput clock of the run that goes on after a pause. */
+  let restartClock = () => {};
   /** @type {import("./controls.js").RunState} */
   let state = "ready";
   /** True while an action is under way: a discard, a load, or a start. */
@@ -407,14 +413,39 @@ async function main() {
     const thisPause = pause;
     current = (async () => {
       try {
-        backend = await Backend.open(opened.device, /** @type {Kernels} */ (kernels), arithmetic, framework, exported);
+        diagnostics.clearFit();
+        diagnostics.setState("opening the survey");
+        readout.textContent = "Opening the survey...";
+        backend = await Backend.open(opened.device, /** @type {Kernels} */ (kernels), arithmetic, framework, exported,
+          { report: (event) => {
+            const message = probeMessage(event);
+            if (message === null || asked !== generation) return;
+            readout.textContent = message;
+            diagnostics.setState(message);
+          } });
         // The task sized to the walker count this device holds.
         const task = backend.task;
         progress.setAttribute("aria-valuemax", String(task.n_checkpoints));
+        if (backend.fit) {
+          diagnostics.setFit(backend.fit, backend.deviceBytes(), task.grid, task.inputs.requested.cell);
+        }
+        diagnostics.setState("running");
+        // The throughput counts the time between checkpoints while the run
+        // goes on; a pause restarts the clock.
+        let clock = performance.now();
+        let lastIters = 0;
+        let runSeconds = 0;
+        restartClock = () => { clock = performance.now(); diagnostics.setState("running"); };
         const result = await runSurvey(backend, framework, {
           signal, lost: opened.lost, pause: thisPause,
           onCheckpoint: (cp) => {
             if (asked !== generation) return;
+            const now = performance.now();
+            const seconds = (now - clock) / 1000;
+            clock = now;
+            runSeconds += seconds;
+            diagnostics.setThroughput((cp.iters - lastIters) / seconds, cp.iters / runSeconds, cp.nFilled);
+            lastIters = cp.iters;
             if (cp.map) {
               const { cells, values, byKey } = cellsOf(cp.map, task.grid.n_off);
               chartModel.set("cells", cells);
@@ -438,6 +469,7 @@ async function main() {
           onPause: (r) => {
             if (asked !== generation) return;
             keep(task, r);
+            diagnostics.setState("paused");
             readout.textContent = `Paused at checkpoint ${r.history.length - 1} of ${task.n_checkpoints}. ` +
               "Resume goes on with the survey; Restart begins it again.";
             announce.urgent(readout.textContent);
@@ -450,12 +482,14 @@ async function main() {
           "device-lost": `The GPU was lost (${result.lostMessage}). Reload the page to start again.`,
           "no-keys": "The seed tree did not land on the chart." }[result.stopReason];
         readout.textContent += ` ${reason} ${result.elites.length} elites in ${result.wallSeconds.toFixed(1)} s.`;
+        diagnostics.setState(reason.replace(/\.$/, "").toLowerCase());
         announce.urgent(`${reason} ${result.elites.length} elites.`);
         keep(task, result);
         move("finished");
       } catch (error) {
         if (asked !== generation) return;
         readout.textContent = `The survey failed: ${error instanceof Error ? error.message : String(error)}`;
+        diagnostics.setState("failed");
         announce.urgent(readout.textContent);
         move("finished");
       }
@@ -506,6 +540,7 @@ async function main() {
         session.output = null;
         move("primary");
         readout.textContent = "Resuming...";
+        restartClock();
         pause.resume();
       }
     });

@@ -40,6 +40,44 @@
 }
 .hifuku-app .readout { min-height: 2.6em; font-size: 0.75rem; color: var(--md-default-fg-color--light); }
 
+/* The diagnostics panel: closed by default, a small two-column list when
+   open, with the probe's rates beside it. */
+/* Material styles every details element as a collapsible admonition; these
+   rules undo that, so the panel reads as a line of the page that opens into
+   a card. */
+.md-typeset .hifuku-app details.diagnostics {
+  font-size: 0.7rem; margin: 0 0 0.6rem; padding: 0; border: 0; border-radius: 0.4rem;
+  box-shadow: none; background: none; overflow: visible; color: var(--md-default-fg-color--light);
+}
+.md-typeset .hifuku-app details.diagnostics > summary {
+  cursor: pointer; width: max-content; margin: 0; padding: 0; border: 0; background: none;
+  font-weight: 400; color: var(--md-default-fg-color--light);
+}
+.md-typeset .hifuku-app details.diagnostics > summary::before { content: "▸ "; position: static;
+  width: auto; height: auto; background: none; mask-image: none; -webkit-mask-image: none; }
+.md-typeset .hifuku-app details.diagnostics[open] > summary::before { content: "▾ "; transform: none; }
+.md-typeset .hifuku-app details.diagnostics > summary::after { display: none; }
+.md-typeset .hifuku-app details.diagnostics[open] {
+  background: var(--md-default-bg-color); box-shadow: var(--md-shadow-z1); padding: 0.5rem 0.8rem;
+}
+.md-typeset .hifuku-app details.diagnostics[open] > summary { margin-bottom: 0.4rem; }
+.md-typeset .hifuku-app .diagnostics-body { display: flex; flex-wrap: wrap; gap: 0.4rem 2.4rem; align-items: flex-start; }
+.md-typeset .hifuku-app details.diagnostics dl {
+  display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 0.15rem 0.8rem; margin: 0;
+  flex: 0 1 34rem; min-width: 0;
+}
+.md-typeset .hifuku-app details.diagnostics dt { font-weight: 700; margin: 0; }
+.md-typeset .hifuku-app details.diagnostics dd { margin: 0; overflow-wrap: anywhere; color: var(--md-default-fg-color); }
+.md-typeset .hifuku-app details.diagnostics table.rates {
+  display: table; margin: 0; border: 0; box-shadow: none; font-size: inherit; font-variant-numeric: tabular-nums;
+}
+.md-typeset .hifuku-app details.diagnostics table.rates caption { text-align: left; font-weight: 700; }
+.md-typeset .hifuku-app details.diagnostics table.rates th,
+.md-typeset .hifuku-app details.diagnostics table.rates td {
+  padding: 0.05rem 0.8rem 0.05rem 0; border: 0; text-align: right; font-weight: 400; background: none;
+}
+.md-typeset .hifuku-app details.diagnostics table.rates tr.chosen td { color: var(--md-primary-fg-color); font-weight: 700; }
+
 /* Cards, as Material draws its admonitions. */
 .hifuku-app .card {
   background: var(--md-default-bg-color); border-radius: 0.4rem;

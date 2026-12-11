@@ -142,6 +142,21 @@ export class Backend {
     this.lastBest = -Infinity;
     /** The longest submission of the last batch, in seconds. */
     this.lastSubmitSeconds = 0;
+    /**
+     * How open chose the walker count: stated, the device's bound, a probe
+     * or the probe's cache, with the rates of the probe and the pool's
+     * capacity in elites.
+     * @type {{source: string, bound: number|null, rates: Record<string, number>, probeSeconds: number,
+     *   walkers: number, capacity: number, seeds: number}|null}
+     */
+    this.fit = null;
+  }
+
+  /** The bytes of every buffer this survey holds on the device. */
+  deviceBytes() {
+    let words = 0;
+    for (const b of this.resident.buffers.values()) words += b.words;
+    return 4 * words;
   }
 
   /**
@@ -156,15 +171,18 @@ export class Backend {
    * the seeds need (WgslBackend._allocate).  capacity, when given, is the
    * pool's capacity to begin with.  probe false keeps the bound, for a
    * caller that needs the count to follow from the device's limits alone.
+   * report, when given, hears the bound and each step of the probe.  The
+   * backend's fit records how its walker count was chosen.
    * @param {GPUDevice} device
    * @param {import("./gpu/kernels.js").Kernels} kernels
    * @param {{needsRuntime: boolean, runtimeGroup: number}} arithmetic
    * @param {any} framework
    * @param {any} exported  a task of framework.json, with its parsed data
-   * @param {{M?: number, capacity?: number, probe?: boolean}} [options]
+   * @param {{M?: number, capacity?: number, probe?: boolean,
+   *   report?: (event: import("./gpu/probe.js").ProbeEvent | {kind: "bound", walkers: number}) => void}} [options]
    */
   static async open(device, kernels, arithmetic, framework, exported,
-                    { M, capacity: asked, probe = true } = {}) {
+                    { M, capacity: asked, probe = true, report = () => {} } = {}) {
     // The device inputs, computed once from the task's parsed data, for every
     // setup the loop below tries, and for every count the walker probe times.
     const task = completeTask(framework, exported);
@@ -177,14 +195,33 @@ export class Backend {
       ? undefined : task.inputs.requested.n_walkers);
     // A stated walker count is not measured (WgslBackend.fit).
     let walkers = stated;
+    /** How the walker count was chosen, for the page's diagnostics. */
+    const fit = { source: stated === undefined ? "bound" : "stated",
+      bound: /** @type {number|null} */ (null), rates: /** @type {Record<string, number>} */ ({}),
+      probeSeconds: 0 };
     if (walkers === undefined) {
       walkers = await fitWalkers(device, task, chooseWalkers(framework, task, limits));
+      fit.bound = walkers;
+      report({ kind: "bound", walkers });
       if (probe) {
+        const started = performance.now();
+        fit.source = "probe";
         walkers = await probeWalkers(walkers,
           { fraction: framework.constants.walker_probe_fraction,
             smallest: framework.constants.walker_probe_smallest },
           probeKey(device, framework, task),
-          (m) => passRate(device, kernels, arithmetic, framework, task, m));
+          (m) => passRate(device, kernels, arithmetic, framework, task, m),
+          undefined,
+          (event) => {
+            if (event.kind === "cached") {
+              fit.source = "cache";
+              fit.rates = event.rates;
+            } else if (event.kind === "rate") {
+              fit.rates[event.walkers] = event.rate;
+            }
+            report(event);
+          });
+        fit.probeSeconds = (performance.now() - started) / 1000;
       }
     }
     /** @type {number|undefined} */
@@ -219,7 +256,9 @@ export class Backend {
           resident.release();
           throw new Error("no start tree landed on the niche grid of this survey");
         }
-        return new Backend(resident, archive, new Walk(resident, archive, sized), framework, sized);
+        const opened = new Backend(resident, archive, new Walk(resident, archive, sized), framework, sized);
+        opened.fit = { ...fit, walkers, capacity: built.capacity, seeds: built.nSeeds };
+        return opened;
       }
       resident.release();
       // A buffer that could not be made makes every later use of it
