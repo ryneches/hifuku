@@ -20,6 +20,9 @@ describe("the diagnostics text", () => {
     expect(describeFit({ ...fit, source: "probe" })).toBe("128 of a bound of 512, measured in 2.0 s");
     expect(describeFit({ ...fit, source: "cache" })).toMatch(/earlier measurement/);
     expect(describeFit({ ...fit, source: "stated", bound: null })).toBe("128, as the task states");
+    expect(describeFit({ ...fit, source: "interpolated",
+      from: [{ size: 2048, walkers: 256 }, { size: 4096, walkers: 64 }] }))
+      .toBe("128 of a bound of 512, interpolated between 256 at 2.00 KiB a walker and 64 at 4.00 KiB a walker");
   });
 
   it("lists the probe's rates ascending and marks the chosen count", () => {
@@ -36,7 +39,7 @@ describe("the diagnostics text", () => {
 });
 
 describe("the probe's report", () => {
-  const rule = { fraction: 0.9, smallest: 8 };
+  const rule = { fraction: 0.9, smallest: 8, octaves: 1, exponent: -1 };
   /** A storage held in a map. */
   const memory = () => {
     /** @type {Map<string, string>} */
@@ -51,11 +54,13 @@ describe("the probe's report", () => {
     /** @type {any[]} */
     const events = [];
     const rate = async (/** @type {number} */ m) => Math.min(m, 16) * 100;
-    expect(await probeWalkers(32, rule, "k", rate, storage, (e) => events.push(e))).toBe(16);
+    expect(await probeWalkers(32, rule, "k", 1000, rate, storage, (e) => events.push(e))).toBe(16);
     expect(events.map((e) => `${e.kind}:${e.walkers}`))
       .toEqual(["timing:8", "rate:8", "timing:16", "rate:16", "timing:32", "rate:32"]);
     events.length = 0;
-    expect(await probeWalkers(32, rule, "k", rate, storage, (e) => events.push(e))).toBe(16);
-    expect(events).toEqual([{ kind: "cached", walkers: 16, rates: { 8: 800, 16: 1600, 32: 1600 } }]);
+    expect(await probeWalkers(32, rule, "k", 1000, rate, storage, (e) => events.push(e))).toBe(16);
+    expect(events).toHaveLength(1);
+    expect([events[0].kind, events[0].walkers, events[0].how, events[0].from[0].rates])
+      .toEqual(["cached", 16, "measured", { 8: 800, 16: 1600, 32: 1600 }]);
   });
 });

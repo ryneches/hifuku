@@ -4,7 +4,7 @@
 
 import { Archive } from "./gpu/archive.js";
 import { Resident, replaySetup } from "./gpu/resident.js";
-import { probeWalkers } from "./gpu/probe.js";
+import { probeWalkers, walkerSize } from "./gpu/probe.js";
 import { buildSetup, chooseWalkers, sizedTask } from "./gpu/setup.js";
 import { completeTask } from "./inputs.js";
 import { Walk } from "./gpu/walk.js";
@@ -66,24 +66,38 @@ async function fitWalkers(device, task, walkers) {
 }
 
 /**
- * The walker probe's cache key: the adapter, the version of Hifuku that
- * exported the page's data, and what the cost of a pass depends on.  Null
- * when the device names no adapter, so that no result is shared between
- * adapters the page cannot tell apart.
+ * The release that a version names: "0.29.1" of "0.29.1.dev3+g1a2b3c4".
+ * A build of the site between releases keeps the cache of the release.
+ * @param {string} version
+ */
+export function releaseOf(version) {
+  return /^\d+(\.\d+)*/.exec(String(version))?.[0] ?? String(version);
+}
+
+/**
+ * The walker probe's cache key, as walker_probe.cache_key: the adapter, the
+ * release of Hifuku that exported the page's data, the state count and the
+ * walk steps.  The taxon and pattern counts are not in it: they set the
+ * gene's size, by which the probe chooses among the sweeps under the key.
+ * An adapter that the browser does not name is known by the device's
+ * limits, which tell most GPUs apart.
  * @param {GPUDevice} device
+ * @param {any} info  the adapter's information, where the page has it
  * @param {any} framework
  * @param {any} task
- * @returns {string|null}
+ * @returns {string}
  */
-function probeKey(device, framework, task) {
-  const info = /** @type {any} */ (device).adapterInfo;
-  if (!info || !(info.vendor || info.architecture || info.device || info.description)) return null;
+export function probeKey(device, info, framework, task) {
+  const named = info ?? /** @type {any} */ (device).adapterInfo ?? {};
+  const names = [named.vendor, named.architecture, named.device, named.description];
+  const adapter = names.some(Boolean) ? names
+    : ["limits", device.limits.maxBufferSize, device.limits.maxStorageBufferBindingSize,
+       device.limits.maxComputeWorkgroupStorageSize, device.limits.maxComputeInvocationsPerWorkgroup];
   const C = framework.constants;
   return JSON.stringify({
-    adapter: [info.vendor, info.architecture, info.device, info.description],
-    hifuku: C.hifuku_version, fraction: C.walker_probe_fraction,
+    adapter, hifuku: releaseOf(C.hifuku_version), fraction: C.walker_probe_fraction,
     smallest: C.walker_probe_smallest,
-    shape: { taxa: task.n_leaves, walkerBytes: task.inputs.walker_bytes, K: task.K } });
+    states: task.inputs.sizes.n_states, walkSteps: task.K });
 }
 
 /**
@@ -143,11 +157,12 @@ export class Backend {
     /** The longest submission of the last batch, in seconds. */
     this.lastSubmitSeconds = 0;
     /**
-     * How open chose the walker count: stated, the device's bound, a probe
-     * or the probe's cache, with the rates of the probe and the pool's
-     * capacity in elites.
+     * How open chose the walker count: stated, the device's bound, a probe,
+     * or the probe's cache (a sweep of this size, or interpolated or scaled
+     * from the sweeps of others, listed in from), with the rates of the
+     * probe and the pool's capacity in elites.
      * @type {{source: string, bound: number|null, rates: Record<string, number>, probeSeconds: number,
-     *   walkers: number, capacity: number, seeds: number}|null}
+     *   from: {size: number, walkers: number}[], walkers: number, capacity: number, seeds: number}|null}
      */
     this.fit = null;
   }
@@ -178,11 +193,11 @@ export class Backend {
    * @param {{needsRuntime: boolean, runtimeGroup: number}} arithmetic
    * @param {any} framework
    * @param {any} exported  a task of framework.json, with its parsed data
-   * @param {{M?: number, capacity?: number, probe?: boolean,
+   * @param {{M?: number, capacity?: number, probe?: boolean, adapterInfo?: any,
    *   report?: (event: import("./gpu/probe.js").ProbeEvent | {kind: "bound", walkers: number}) => void}} [options]
    */
   static async open(device, kernels, arithmetic, framework, exported,
-                    { M, capacity: asked, probe = true, report = () => {} } = {}) {
+                    { M, capacity: asked, probe = true, adapterInfo, report = () => {} } = {}) {
     // The device inputs, computed once from the task's parsed data, for every
     // setup the loop below tries, and for every count the walker probe times.
     const task = completeTask(framework, exported);
@@ -198,7 +213,7 @@ export class Backend {
     /** How the walker count was chosen, for the page's diagnostics. */
     const fit = { source: stated === undefined ? "bound" : "stated",
       bound: /** @type {number|null} */ (null), rates: /** @type {Record<string, number>} */ ({}),
-      probeSeconds: 0 };
+      from: /** @type {{size: number, walkers: number}[]} */ ([]), probeSeconds: 0 };
     if (walkers === undefined) {
       walkers = await fitWalkers(device, task, chooseWalkers(framework, task, limits));
       fit.bound = walkers;
@@ -206,16 +221,20 @@ export class Backend {
       if (probe) {
         const started = performance.now();
         fit.source = "probe";
+        const C = framework.constants;
+        const sizes = task.inputs.sizes;
         walkers = await probeWalkers(walkers,
-          { fraction: framework.constants.walker_probe_fraction,
-            smallest: framework.constants.walker_probe_smallest },
-          probeKey(device, framework, task),
+          { fraction: C.walker_probe_fraction, smallest: C.walker_probe_smallest,
+            octaves: C.walker_probe_bucket_octaves, exponent: C.walker_probe_knee_exponent },
+          probeKey(device, adapterInfo, framework, task),
+          walkerSize({ taxa: sizes.n_leaves, patterns: sizes.n_patterns, states: sizes.n_states }),
           (m) => passRate(device, kernels, arithmetic, framework, task, m),
           undefined,
           (event) => {
             if (event.kind === "cached") {
-              fit.source = "cache";
-              fit.rates = event.rates;
+              fit.source = event.how === "measured" ? "cache" : event.how;
+              fit.from = event.from.map((p) => ({ size: p.size, walkers: p.walkers }));
+              fit.rates = event.how === "measured" ? event.from[0].rates ?? {} : {};
             } else if (event.kind === "rate") {
               fit.rates[event.walkers] = event.rate;
             }

@@ -451,7 +451,8 @@ def export_dataset(dataset: str, out: Path) -> dict:
         ARCHIVE_WALK_M, DEVICE_PASSES_PER_CHECKPOINT, GAIN_FIXED_BITS,
         HALT_QD_GUARD_DOUBLINGS, HALT_QD_GUARD_VARIATIONS, HALT_QD_MIN_CHECKPOINTS,
         JACOBI_MAX_SWEEPS, LANDSCAPE_PEAKS,
-        LANDSCAPE_QUANTILES, MOVE_COUNTERS, PARENT_TIER_TOP, WALKER_PROBE_FRACTION,
+        LANDSCAPE_QUANTILES, MOVE_COUNTERS, PARENT_TIER_TOP, WALKER_PROBE_BUCKET_OCTAVES,
+        WALKER_PROBE_FRACTION, WALKER_PROBE_KNEE_EXPONENT,
         WALKER_PROBE_PASSES, WALKER_PROBE_SMALLEST, WALKER_PROBE_WARMUP,
         WEBGPU_DEFAULT_LIMITS, WGSL_RUNTIME_GROUP, WGSL_WORKGROUP_SIZE)
     from hifuku.walker_probe import _version
@@ -553,10 +554,12 @@ def export_dataset(dataset: str, out: Path) -> dict:
             # The sweep cap of the shared eigensolver (docs/app/model.js).
             "jacobi_max_sweeps": JACOBI_MAX_SWEEPS,
             "export_limits": dict(WEBGPU_DEFAULT_LIMITS),
-            # The walker probe's rule (hifuku.walker_probe), and the version
-            # that keys its cache, as it keys Python's.
+            # The walker probe's rule (hifuku.walker_probe), its buckets, and
+            # the version whose release part keys its cache.
             "walker_probe_fraction": WALKER_PROBE_FRACTION,
             "walker_probe_smallest": WALKER_PROBE_SMALLEST,
+            "walker_probe_bucket_octaves": WALKER_PROBE_BUCKET_OCTAVES,
+            "walker_probe_knee_exponent": WALKER_PROBE_KNEE_EXPONENT,
             "walker_probe_passes": WALKER_PROBE_PASSES,
             "walker_probe_warmup": WALKER_PROBE_WARMUP,
             "hifuku_version": _version()},

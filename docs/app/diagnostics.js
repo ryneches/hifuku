@@ -41,22 +41,28 @@ export function probeMessage(event) {
   }
   if (event.kind === "timing") {
     return `Measuring this GPU's throughput: timing ${event.walkers} walkers ` +
-      `(${event.index} of ${event.of}). This runs once for each kind of gene.`;
+      `(${event.index} of ${event.of}). Genes of a similar size will reuse the measurement.`;
   }
   if (event.kind === "cached") {
-    return `Using the measured walker count for this GPU: ${event.walkers} walkers.`;
+    return event.how === "measured"
+      ? `Using the measured walker count for this GPU: ${event.walkers} walkers.`
+      : `Using a walker count estimated from earlier measurements on this GPU: ${event.walkers} walkers.`;
   }
   return null;
 }
 
 /**
  * How the walker count was chosen, in words.
- * @param {{source: string, walkers: number, bound: number|null, probeSeconds: number}} fit
+ * @param {{source: string, walkers: number, bound: number|null, probeSeconds: number,
+ *   from?: {size: number, walkers: number}[]}} fit
  */
 export function describeFit(fit) {
   const of = fit.bound === null ? "" : ` of a bound of ${fit.bound}`;
+  const sources = (fit.from ?? []).map((p) => `${p.walkers} at ${formatBytes(p.size)} a walker`).join(" and ");
   if (fit.source === "stated") return `${fit.walkers}, as the task states`;
   if (fit.source === "cache") return `${fit.walkers}${of}, from an earlier measurement on this GPU`;
+  if (fit.source === "interpolated") return `${fit.walkers}${of}, interpolated between ${sources}`;
+  if (fit.source === "scaled") return `${fit.walkers}${of}, scaled from ${sources}`;
   if (fit.source === "probe") {
     return `${fit.walkers}${of}, measured in ${fit.probeSeconds.toFixed(1)} s`;
   }

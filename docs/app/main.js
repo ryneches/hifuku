@@ -417,7 +417,7 @@ async function main() {
         diagnostics.setState("opening the survey");
         readout.textContent = "Opening the survey...";
         backend = await Backend.open(opened.device, /** @type {Kernels} */ (kernels), arithmetic, framework, exported,
-          { report: (event) => {
+          { adapterInfo: opened.adapterInfo, report: (event) => {
             const message = probeMessage(event);
             if (message === null || asked !== generation) return;
             readout.textContent = message;
