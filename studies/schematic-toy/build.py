@@ -15,12 +15,8 @@ before it:
   figure      the six panels of the schematic (draw_schematic.py), drawn from
               the first segment and the halted segment of the survey.
 
-Every path is set here.  Each run folder holds the settings it ran with
-(settings.json), the commit and the tracked changes of the checkout
-(code.txt), and the log of the commands it ran (run.log).  A step builds its
-run in <time>.partial and renames it when the step is complete, so a partial
-run is never taken for a full one; a failed step leaves the .partial folder
-and changes no complete run.
+Every path is set here.  How a run is made and recorded is in
+studies/study.py, which every driver shares.
 
 Usage:
 
@@ -36,17 +32,15 @@ the figure to docs/theory/figures/ when given --docs.
 from __future__ import annotations
 
 import argparse
-import datetime
-import json
-import os
 import shutil
-import subprocess
 import sys
 from pathlib import Path
 
-#: The study folder, the repository root, and the figure the docs show.
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from study import ROOT, Run, fail, hifuku, named_run, tool_version  # noqa: E402
+
+#: The study folder, and the figure the docs show.
 STUDY = Path(__file__).resolve().parent
-ROOT = STUDY.parents[1]
 DOCS_FIGURES = ROOT / "docs" / "theory" / "figures"
 
 #: The simulation: the same settings as the synthetic example's genes.
@@ -72,91 +66,13 @@ TO_HALT = "schematic-L2"
 SURVEY_FILE = "schematic.h5"
 
 
-def now() -> str:
-    """The UTC time that names a run."""
-    return datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-
-
-def fail(message: str) -> None:
-    """Stop with a message and a non-zero status."""
-    print(f"build.py: {message}", file=sys.stderr)
-    sys.exit(1)
-
-
-def code_record() -> str:
-    """The commit of the checkout and its tracked changes."""
-    def git(*args):
-        return subprocess.run(["git", "-C", str(ROOT), *args], capture_output=True,
-                              text=True, check=True).stdout
-    return (f"commit {git('rev-parse', 'HEAD').strip()}\ntracked changes:\n"
-            + git("status", "--porcelain", "--untracked-files=no"))
-
-
-class Run:
-    """A new run of one step: built in <time>.partial, renamed when complete."""
-
-    def __init__(self, step: str, settings: dict):
-        self.name = now()
-        self.final = STUDY / f"results_{step}" / self.name
-        self.path = self.final.with_name(self.name + ".partial")
-        if self.final.exists() or self.path.exists():
-            fail(f"{self.final} exists; runs are never overwritten")
-        self.path.mkdir(parents=True)
-        (self.path / "code.txt").write_text(code_record())
-        (self.path / "settings.json").write_text(json.dumps(settings, indent=2) + "\n")
-        self.log = open(self.path / "run.log", "w")
-
-    def run(self, *command, cwd=None) -> None:
-        """Run one command, log it with its output, and stop if it fails.
-
-        The command imports hifuku from this checkout's ``src/``, whatever
-        is installed, so the code that runs is the commit in code.txt.
-        """
-        # A path is passed relative to the run folder, so that the log names
-        # no absolute path of this checkout.
-        command = [os.path.relpath(c, self.path) if isinstance(c, Path) else str(c)
-                   for c in command]
-        self.log.write("$ " + " ".join(command) + "\n")
-        self.log.flush()
-        env = dict(os.environ, PYTHONPATH=os.pathsep.join(
-            [str(ROOT / "src")] + [p for p in [os.environ.get("PYTHONPATH")] if p]))
-        done = subprocess.run(command, cwd=cwd or self.path, stdout=self.log,
-                              stderr=subprocess.STDOUT, env=env)
-        if done.returncode != 0:
-            fail(f"{' '.join(command)} failed with status {done.returncode}; "
-                 f"see {self.path / 'run.log'}")
-
-    def finish(self) -> str:
-        self.log.close()
-        self.path.rename(self.final)
-        print(f"{self.final.relative_to(ROOT)}")
-        return self.name
-
-
-def named_run(step: str, name: str) -> Path:
-    """A complete run of a step, by name."""
-    path = STUDY / f"results_{step}" / name
-    if not path.is_dir():
-        fail(f"no complete run {path.relative_to(ROOT)}")
-    return path
-
-
-def hifuku(*args) -> list:
-    """The hifuku command line of the Python that runs this script."""
-    return [sys.executable, "-m", "hifuku.cli", *args]
-
-
-def iqtree_version(binary: str) -> str:
-    done = subprocess.run([binary, "--version"], capture_output=True, text=True)
-    return done.stdout.strip().splitlines()[0] if done.returncode == 0 else "unknown"
-
-
 # ---- the steps --------------------------------------------------------------
 
 def alignments() -> str:
     """Simulate the three genes into a new run."""
-    settings = dict(SIMULATE, iqtree_version=iqtree_version(SIMULATE["iqtree"]))
-    run = Run("alignments", settings)
+    settings = dict(SIMULATE,
+                    iqtree_version=tool_version(SIMULATE["iqtree"], "--version"))
+    run = Run(STUDY, "alignments", settings)
     run.run(sys.executable, ROOT / "scripts" / "generate_test_dataset.py",
             "--out", ".", "--n-taxa", SIMULATE["n_taxa"],
             "--n-sites", SIMULATE["n_sites"], "--seed", SIMULATE["seed"],
@@ -174,8 +90,8 @@ def toml(value) -> str:
 
 def survey(alignments_run: str, device: str) -> str:
     """Survey gene B in two segments into a new run."""
-    source = named_run("alignments", alignments_run)
-    run = Run("survey", {"alignments": alignments_run, "gene": GENE,
+    source = named_run(STUDY, "alignments", alignments_run)
+    run = Run(STUDY, "survey", {"alignments": alignments_run, "gene": GENE,
                          "framework": FRAMEWORK, "params": PARAMS,
                          "segments": {EARLY: EARLY_ITERS, TO_HALT: HALT_ITERS},
                          "device": device})
@@ -206,8 +122,8 @@ def survey(alignments_run: str, device: str) -> str:
 
 def figure(survey_run: str, docs: bool) -> str:
     """Draw the schematic from a survey run into a new run."""
-    source = named_run("survey", survey_run)
-    run = Run("figure", {"survey": survey_run, "early": EARLY})
+    source = named_run(STUDY, "survey", survey_run)
+    run = Run(STUDY, "figure", {"survey": survey_run, "early": EARLY})
     run.run(sys.executable, STUDY / "draw_schematic.py",
             "--survey", source / SURVEY_FILE, "--early", EARLY, "--out", ".")
     name = run.finish()

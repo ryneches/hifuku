@@ -1,0 +1,1 @@
+--8<-- "studies/synthetic-2d/README.md"

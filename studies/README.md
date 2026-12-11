@@ -49,6 +49,15 @@ holds every path, and a new dated folder for each run of each step.
 
 ## Inventory
 
+### `synthetic-2d`
+
+Three genes simulated on eight taxa, the inputs of the synthetic examples.
+[README](synthetic-2d/README.md).
+
+```inventory synthetic-2d
+build.py                         shipped
+```
+
 ### `schematic-toy`
 
 The survey schematic of the theory overview, from simulated alignments to
