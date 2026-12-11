@@ -349,15 +349,53 @@ def _qd_decision(history, qd_rows, tau):
     the last row counts no elites.  ``qd`` holds the QD-score of each row
     under the offset of the last row.
     """
-    variations = np.asarray([row[0] for row in history[-len(qd_rows):]],
-                            dtype=np.float64)
-    sums, counts, minima = (np.asarray(c, dtype=np.float64)
-                            for c in zip(*qd_rows))
-    i = len(qd_rows) - 1
+    return _qd_decide(*_QDSeries(history, qd_rows).arrays(), tau)
+
+
+class _QDSeries:
+    """The variation count and the QD-score row ``(S, N, m)`` of each
+    checkpoint, as float64 arrays that grow by doubling.
+
+    The survey loop decides on the whole series at every checkpoint.  Holding
+    the series as arrays and adding one value per checkpoint costs O(1) per
+    checkpoint, where building arrays again from the row lists costs time in
+    proportion to the checkpoints so far, so over a long survey the cost was
+    quadratic.  The values are those of the lists, so every decision is the
+    same.
+    """
+
+    def __init__(self, history, qd_rows):
+        n = len(qd_rows)
+        self._data = np.empty((4, max(16, 2 * n)), dtype=np.float64)
+        self._n = n
+        if n:
+            # The rows match the last len(qd_rows) history rows.
+            self._data[0, :n] = [row[0] for row in history[-n:]]
+            self._data[1:, :n] = np.asarray(qd_rows, dtype=np.float64).T
+
+    def append(self, variations, row) -> None:
+        """Add the checkpoint at ``variations`` with QD-score row ``row``."""
+        if self._n == self._data.shape[1]:
+            grown = np.empty((4, 2 * self._n), dtype=np.float64)
+            grown[:, :self._n] = self._data
+            self._data = grown
+        self._data[0, self._n] = variations
+        self._data[1:, self._n] = row
+        self._n += 1
+
+    def arrays(self) -> tuple:
+        """``(variations, sums, counts, minima)``, views of the checkpoints so far."""
+        n = self._n
+        return tuple(self._data[k, :n] for k in range(4))
+
+
+def _qd_decide(variations, sums, counts, minima, tau):
+    """:func:`_qd_decision` on the series as arrays, one entry per checkpoint."""
+    i = len(counts) - 1
     # An archive with no elites has m = inf, so its QD-score is NaN.  The
     # rule stays undecided until the archive holds an elite.
     if counts[i] == 0.0:
-        return False, None, variations, np.full(len(qd_rows), np.nan)
+        return False, None, variations, np.full(len(counts), np.nan)
     qd = qd_scores(sums, counts, minima[i])
     halts = qd_halts(variations, sums, counts, minima, i, tau)
     beta = (growth_exponent(variations, qd, i)
@@ -611,6 +649,9 @@ def run_survey(backend, ctx, params, *, monitor=None, task=None,
         cp_new = list(resume.cp_new)
         cp_gain = list(resume.cp_gain)
         total = int(resume.variations)
+    # The QD-score rule reads the whole series at every checkpoint, so the
+    # series is kept as arrays beside the rows.
+    qd_series = _QDSeries(history, qd_rows)
     # Only the differences of the gain counter are read.  A resumed engine
     # starts its counter where the snapshot left it, so these differences are
     # the ones an unbroken run reads.
@@ -664,6 +705,7 @@ def run_survey(backend, ctx, params, *, monitor=None, task=None,
             history.append((total, stats.n_keys, stats.best, coverage, precision))
             elites = _elites(backend, handle, _floor(params, stats.best, n_sites))
             qd_rows.append(_qd_row(elites[1], qd_rows))
+            qd_series.append(total, qd_rows[-1])
 
             if params.halt_rule == "rate":
                 rule_met = survey_converged(coverage, precision,
@@ -671,8 +713,7 @@ def run_survey(backend, ctx, params, *, monitor=None, task=None,
                                             params.rate_precision_eps)
                 beta = None
             else:
-                rule_met, beta, _, _ = _qd_decision(
-                    history, qd_rows, params.qd_tau)
+                rule_met, beta, _, _ = _qd_decide(*qd_series.arrays(), params.qd_tau)
             halting = asks_for_a_halt and rule_met
             if halting:
                 converged, halt_iter = True, total
@@ -715,8 +756,7 @@ def run_survey(backend, ctx, params, *, monitor=None, task=None,
     # accumulation functions fitted to this survey project.
     if (asks_for_a_halt and not converged and params.halt_rule == "qd_score"
             and qd_rows):
-        _, beta, variations, qd = _qd_decision(history, qd_rows,
-                                               params.qd_tau)
+        _, beta, variations, qd = _qd_decide(*qd_series.arrays(), params.qd_tau)
         warnings.warn(budget_message(variations, qd, beta, params.qd_tau),
                       RuntimeWarning, stacklevel=2)
 
