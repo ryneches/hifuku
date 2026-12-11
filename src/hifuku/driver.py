@@ -410,11 +410,13 @@ def fit_survey(backend, ctx, params):
 
     The engine then settles the walker count and the checkpoint cadence.  A
     walker count is bounded by the memory of the machine and by the cost of
-    the gene, and only the engine knows both.  The CUDA engine takes two
-    waves of resident walkers (``walker_wave``, ``DEVICE_WALK_WAVES``),
-    within ``ARCHIVE_WALK_M`` and within ``DEVICE_WALKER_MEMORY_SHARE`` of
-    the device memory.  So each device runs the walker count at which its
-    throughput levels off.
+    the gene, and only the engine knows both.  The CUDA engine bounds the
+    count by two waves of resident walkers (``walker_wave``,
+    ``DEVICE_WALK_WAVES``), by ``ARCHIVE_WALK_M`` and by
+    ``DEVICE_WALKER_MEMORY_SHARE`` of the device memory; the WebGPU engine
+    by one storage binding and ``ARCHIVE_WALK_M``.  The walker probe
+    (:mod:`hifuku.walker_probe`) then times passes up to the bound.  So
+    each device runs the smallest count near its best throughput.
 
     :func:`run_survey` calls this first.  A caller that runs one survey in
     segments calls it once, against the budget of the whole survey, and
