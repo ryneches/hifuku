@@ -797,7 +797,8 @@ find that the batch size leaves the final QD-score unchanged in archives that
 approach their bound, and that with a larger batch the QD-score rises more
 slowly per evaluation. The archive of a large gene does not approach its
 bound within a survey, so there is no final score at which the batch sizes
-must agree. Two forms bound how the batch can enter the curve. A lag,
+must agree. The question is how the batch size changes the shape of the
+QD-score curve, and two forms bound the answer. A lag,
 $Q_M(v) = Q(v - c(M))$, adds a number of variations to the halt that becomes
 small beside the total as $\tau$ falls. An effort scale,
 $Q_M(v) = Q(v / s(M))$, gives $\beta_M(v) = \beta(v / s)$, so it multiplies
@@ -806,9 +807,10 @@ halts of surveys with different $M$ could not be compared. A measurement on
 the halting benchmark's classes, at the batch sizes that the device fits
 choose, finds neither form (`scripts/batch_effort_scale.py`; data in
 `datasets/benchmark/`). The walker count therefore changes the speed of a
-survey, and enters the halt only through the size of a checkpoint: a
-checkpoint of a device survey holds a fixed number of passes, so $v_1$ and
-the spacing of the readings scale with $M$. The floor $v_g$ bounds the first
+survey. It can change the checkpoint at which a survey halts in one way
+only, through the size of a checkpoint: a checkpoint of a device survey holds
+a fixed number of passes, so $v_1$ and the spacing of the checkpoints at which
+the rule is tested scale with $M$. The floor $v_g$ bounds the first
 of these.
 
 ### 6.5 Projected cost of a survey that has not stopped

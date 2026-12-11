@@ -1,9 +1,9 @@
-"""Measure how the walker count of a device survey enters its QD-score curve.
+"""Measure how the walker count of a device survey changes its QD-score curve.
 
 The walker count M is the batch size of the survey's MAP-Elites generation:
 the device draws the parents of every pass in a batch from one snapshot of
 the archive, so a niche found during a batch cannot be walked from until the
-next one.  Two forms bound how M can enter the QD-score curve Q(v)
+next one.  Two forms bound how M can change the QD-score curve Q(v)
 (docs/theory/algebra/lim2022accelerated-soberon1993accumulation-batch-effort-scale.py):
 a lag, Q(v - c(M)), which a long survey absorbs, and an effort scale,
 Q(v / s(M)), which multiplies the variations to halt by s(M).

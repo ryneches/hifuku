@@ -298,7 +298,8 @@ two thirds busy.
   classes came close to saturation, with growth exponents of 0.0 to 0.4
   over one late doubling, but the 256- and 1024-taxon classes did not,
   with 0.56 to 1.04. Without a ceiling there is no final score at which
-  the batch sizes agree, and what matters is how M enters the curve.
+  the batch sizes agree, and what matters is how M changes the shape of
+  the curve.
   Two forms bound the possibilities
   (`docs/theory/algebra/lim2022accelerated-soberon1993accumulation-batch-effort-scale.py`).
   If a batch costs a fixed number of variations, a lag, the variations
@@ -344,8 +345,9 @@ two thirds busy.
   within the spread between seeds, with no constant shift over the run
   (`scripts/batch_effort_scale.py`). So s(M) is close to 1 at these sizes,
   the time-optimal M is the throughput plateau, and per-device M leaves
-  halting results comparable. M enters the halt only through the size of a
-  checkpoint, which sets the guard and the spacing of the readings; the
+  halting results comparable. M can change where a survey halts only
+  through the size of a checkpoint, which sets the guard and the spacing
+  of the checkpoints at which the rule is tested; the
   guard has a floor in variations (`HALT_QD_GUARD_VARIATIONS`).
 - **The host work overlaps the device where it can.** The driver submits
   the next chunk before it builds the landscape row and calls the monitor.

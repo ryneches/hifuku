@@ -1,4 +1,4 @@
-"""How the batch size of a quality-diversity search can enter its QD-score curve,
+"""How the batch size of a quality-diversity search can change its QD-score curve,
 and what each form does to the growth exponent and the halt.
 
 Q(v) is the QD-score after v variations, and beta(v) = d ln Q / d ln v is its
