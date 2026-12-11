@@ -295,14 +295,13 @@ def _(mo):
 
 @app.cell
 def load_marker_cloud(Survey, mo):
-    # The survey this notebook maps, from the study ncldv-ordination, made before
-    # that study wrote into studies/ncldv-ordination/results_survey/.  Two
+    # The survey this notebook maps, a run of the study ncldv-ordination.  Two
     # variants hold all 49 taxa and give comparable maps: "no-primase-anchor", read
     # here, and "all-anchors", in which primase anchors a chart.  The file is only
     # read; nothing here saves the survey.
     NC_RUN = "20261206T191525Z-no-primase-anchor"
-    nc_path = (mo.notebook_dir().parent / "surveys" / "ncldv-ordination" / NC_RUN
-               / "ncldv_ordination.h5")
+    nc_path = (mo.notebook_dir().parent / "studies" / "ncldv-ordination"
+               / "results_survey" / NC_RUN / "ncldv_ordination.h5")
     nc_survey = Survey.load(nc_path)
     nc_cloud = nc_survey.points()
 

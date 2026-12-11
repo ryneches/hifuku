@@ -116,7 +116,9 @@ describe only what is current.
   `src/`, so the code that runs is the commit the run records.
   `HIFUKU_DATA` in the move-mix driver searches `studies/`. The quick
   start reads the genes of `synthetic-2d`. `bench.py halting` needs
-  `--out`. Surveys made before, in `surveys/`, stay where they are.
+  `--out`. `surveys/` is gone too: the unshipped runs made before the
+  move, which only the machine that made them holds, belong in
+  `results_*/` folders of their studies, as the study READMEs describe.
 - The halt parameter and its result are named for what they are: the halt
   limits the cost of what a survey gains, and is not a convergence test.
   `ArchiveParams.converge` is now `halt` (the CLI flags `--halt` and

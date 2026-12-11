@@ -40,14 +40,6 @@ studies/survey-v019/results_trees/*/*.log
 studies/survey-v019/results_trees/*/*_ml.*
 notebooks/__marimo__/
 
-# files written before the data moved to studies/: the processed marker
-# alignments and the survey files of notebooks/illumination.py, and a GTDB
-# download
-datasets/ncldv_markers/
-datasets/gtdb/
-# survey files and logs that Hifuku writes
-surveys/
-
 # the runs of each step of a study (see studies/README.md).  A run that Hifuku
 # ships is allowed by name below, and studies/README.md lists it.
 studies/*/results_*/*

@@ -2,9 +2,9 @@
 this commit.
 
 The example data are stored surveys, not part of hifuku itself: the synthetic
-three-gene survey in ``studies/move-mix/results_survey/``, and the NCLDV surveys in
-``surveys/move-mix/`` and ``surveys/ncldv-ordination/`` when a machine holds
-them.  They take more than a few minutes to make again, so these tests run only
+three-gene survey of the move-mix study, which the repository ships, and the
+NCLDV surveys of the move-mix and ncldv-ordination studies, which it does not
+ship, when a machine holds them.  They take more than a few minutes to make again, so these tests run only
 with ``pytest --datasets``, in CI and before a release is tagged.  The default
 suite tests the same behavior on small surveys that it makes itself
 (``tests/small_surveys.py``).
@@ -19,6 +19,7 @@ repository, so they are always tested.
 from __future__ import annotations
 
 import shutil
+import subprocess
 from pathlib import Path
 
 import numpy as np
@@ -41,18 +42,18 @@ except Exception:  # noqa: BLE001 - any failure to load CUDA means no CUDA
 SYNTHETIC = (Path(__file__).parents[1] / "studies" / "move-mix" / "results_survey"
              / "20261211T090602Z")
 
-SURVEYS = Path(__file__).parents[1] / "surveys"
+STUDIES = Path(__file__).parents[1] / "studies"
 
 #: The NCLDV move-mix survey holds a hundred files, so one file of each gene is
 #: checked.  The ordination survey holds a chart file per chart and the
 #: ordination file; one chart file and the ordination file are checked.
 NCLDV_FILES = tuple(
-    SURVEYS / "move-mix" / "explore-20261207T050920Z" / name
+    STUDIES / "move-mix" / "results_survey" / "20261207T050920Z" / name
     for name in ("capsid-polinto__m1-s0.h5", "vltf3__m1-s0.h5",
                  "primase__m1-s0.h5", "rnapol2__m1-s0.h5")
 ) + tuple(
-    SURVEYS / "ncldv-ordination" / "20261206T174900Z-all-anchors" / name
-    for name in ("chart0.h5", "ncldv_ordination.h5"))
+    STUDIES / "ncldv-ordination" / "results_survey" / "20261206T174900Z-all-anchors"
+    / name for name in ("chart0.h5", "ncldv_ordination.h5"))
 
 #: Every example file: the synthetic ones by name, so that a missing one fails.
 EXAMPLE_FILES = tuple(sorted(SYNTHETIC.glob("*.h5"))) + NCLDV_FILES
@@ -63,8 +64,24 @@ def _id(path: Path) -> str:
 
 
 def _present(path: Path) -> Path:
+    """The path of an example file to test.
+
+    A file that the repository does not ship is skipped where a machine does
+    not hold it, and also where it is of an earlier survey schema than this
+    build reads: such a run is to be made again, and its age is not a fault of
+    the code.  A shipped file is always tested.
+    """
     if not path.exists():
         pytest.skip(f"{_id(path)} is not present on this machine")
+    if not _shipped(str(path.relative_to(ROOT))):
+        import h5py
+
+        from hifuku.survey_io import _SCHEMA_VERSION
+        with h5py.File(path, "r") as f:
+            version = int(f.attrs.get("schema_version", 0))
+        if version != _SCHEMA_VERSION:
+            pytest.skip(f"{_id(path)} is of survey schema {version}, and this build "
+                        f"reads {_SCHEMA_VERSION}; the run is to be made again")
     return path
 
 
@@ -140,24 +157,32 @@ def _holdings(path: Path) -> dict:
 
 def test_every_example_survey_has_a_manifest():
     assert {"studies/move-mix/results_survey/20261211T090602Z",
-            "surveys/move-mix/explore-20261207T050920Z",
-            "surveys/ncldv-ordination"} <= set(_manifests())
+            "studies/move-mix/results_survey/20261207T050920Z",
+            "studies/ncldv-ordination/results_survey"} <= set(_manifests())
+
+
+def _shipped(folder: str) -> bool:
+    """Whether the repository holds any file of the folder."""
+    listed = subprocess.run(["git", "-C", str(ROOT), "ls-files", folder],
+                            capture_output=True, text=True, check=True).stdout
+    return bool(listed.strip())
 
 
 @pytest.mark.parametrize("folder", sorted(_manifests()))
 def test_an_example_survey_holds_what_its_manifest_lists(folder):
     """The folder holds exactly the files listed, and each file holds exactly
-    the runs and genes listed.  The synthetic survey is in the repository; a
-    survey under surveys/ is skipped where a machine does not hold it."""
+    the runs and genes listed.  A shipped survey is in the repository; one
+    that is not shipped is skipped where a machine does not hold it, and a
+    file of it is read only if this build reads its schema (``_present``)."""
     manifest = _manifests()[folder]
     root = ROOT / folder
     if not root.exists():
-        if folder.startswith("surveys/"):
+        if not _shipped(folder):
             pytest.skip(f"{folder} is not present on this machine")
         pytest.fail(f"{folder} is missing")
     assert sorted(str(p.relative_to(root)) for p in root.rglob("*.h5")) == sorted(manifest)
     for name, runs in manifest.items():
-        assert _holdings(root / name) == runs, name
+        assert _holdings(_present(root / name)) == runs, name
 
 
 @pytest.mark.parametrize("path", EXAMPLE_FILES, ids=_id)

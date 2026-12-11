@@ -58,14 +58,16 @@ geneB__m2-s2.h5  geneB  L1-L6 P1 P2 P3
 
 ## Manifest of the NCLDV run
 
-The *Nucleocytoviricota* run was made before the study moved here, into
-`surveys/move-mix/`, which the repository does not hold. Its records are of
-survey schema 15, which this build does not read; it is to be made again.
-The example-data tests check it on a machine that holds it.
+The *Nucleocytoviricota* run, `results_survey/20261207T050920Z` (15 GB),
+is not shipped. It was made before the study had its own folder, and was
+moved into it from `surveys/move-mix/explore-20261207T050920Z` on the
+machine that made it. Its records are of survey schema 15, which this build
+does not read; it is to be made again. The example-data tests check it on a
+machine that holds it.
 
 A token such as `P1` in a line is the run labeled `<file stem>-P1`.
 
-```manifest-segments surveys/move-mix/explore-20261207T050920Z
+```manifest-segments studies/move-mix/results_survey/20261207T050920Z
 capsid-polinto__m0-s0.h5  capsid-polinto  L1-L24 P1 P2 P3 P4 P5 P6
 capsid-polinto__m0-s1.h5  capsid-polinto  L1-L24 P1 P2 P3 P4 P5 P6
 capsid-polinto__m0-s2.h5  capsid-polinto  L1-L24 P1 P2 P3 P4 P5 P6

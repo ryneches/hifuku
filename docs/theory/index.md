@@ -602,7 +602,7 @@ same scale.
     inside the triangle. The five move mixes, in color, from 1% to 65%
     topological moves, trace nearly the same region. At 1% the region is
     slightly smaller on the two anchor genes. Data:
-    `surveys/move-mix/explore-20261207T050920Z`.
+    `studies/move-mix/results_survey/20261207T050920Z`.
 
     [:material-file-pdf-box: PDF](figures/move-mix-explored-region.pdf) · [:material-notebook-outline: `notebooks/move_mix_explore.py`](https://github.com/ryneches/hifuku/blob/main/notebooks/move_mix_explore.py)
 
@@ -1076,7 +1076,7 @@ tree space.
     interleaves the two alignments of one protein. The other genes give 13.1
     to 22.5. Classical scaling gives 533.2, because it lays the polymerases,
     tf2s, vltf3 and primase over one another. Data:
-    `surveys/ncldv-ordination/20261206T191525Z-no-primase-anchor`.
+    `studies/ncldv-ordination/results_survey/20261206T191525Z-no-primase-anchor`.
 
     [:material-file-pdf-box: PDF](figures/ncldv-ordination-neighbor-rank.pdf) · [:material-notebook-outline: `notebooks/ordination.py`](https://github.com/ryneches/hifuku/blob/main/notebooks/ordination.py)
 
@@ -1120,7 +1120,7 @@ of a study.
     log-likelihood. Circles mark the anchor trees. On both sides, lines in a
     darker shade of the gene's color are the lines of constant barycentric
     coordinate on the gene's chart, every 0.2, where the gene has elites.
-    Data: `surveys/ncldv-ordination/20261206T191525Z-no-primase-anchor`.
+    Data: `studies/ncldv-ordination/results_survey/20261206T191525Z-no-primase-anchor`.
 
     [:material-file-pdf-box: PDF](figures/ncldv-ordination-map.pdf) · [:material-notebook-outline: `notebooks/ordination.py`](https://github.com/ryneches/hifuku/blob/main/notebooks/ordination.py)
 

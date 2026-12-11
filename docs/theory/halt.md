@@ -61,7 +61,7 @@ stopping.
     $\tau = 0.25$ would have stopped the same survey. $\beta$ is drawn from the
     guard on. Faint lines are segments that each survey ran past its stopping
     point with the stopping rule turned off. Data:
-    `surveys/move-mix/explore-20261207T050920Z`.
+    `studies/move-mix/results_survey/20261207T050920Z`.
 
     [:material-file-pdf-box: PDF](figures/halt-qd-growth.pdf) · [:material-notebook-outline: `notebooks/halt_rule.py`](https://github.com/ryneches/hifuku/blob/main/notebooks/halt_rule.py)
 
@@ -235,5 +235,5 @@ overview).
 
 !!! info "Sources"
     - The theory of the stopping rules and its sources are in [Section 6 of the theory overview](index.md#6-stopping-rules-for-a-survey).
-    - The measurements and figures on this page are made in [:material-notebook-outline: `notebooks/halt_rule.py`](https://github.com/ryneches/hifuku/blob/main/notebooks/halt_rule.py), from `surveys/move-mix/explore-20261207T050920Z`.
+    - The measurements and figures on this page are made in [:material-notebook-outline: `notebooks/halt_rule.py`](https://github.com/ryneches/hifuku/blob/main/notebooks/halt_rule.py), from `studies/move-mix/results_survey/20261207T050920Z`.
     - [:material-code-tags: `hifuku.halt`][hifuku.halt] · [:material-code-tags: `qd_halts`][hifuku.halt.qd_halts] · [:material-code-tags: `budget_message`][hifuku.halt.budget_message] · [:material-code-tags: `run_survey`][hifuku.driver.run_survey] · [:material-code-tags: `qd_history`][hifuku.analysis.qd_history]

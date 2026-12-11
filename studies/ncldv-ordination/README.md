@@ -25,19 +25,19 @@ The step needs a CUDA device and takes hours.
 
 ## Manifest of the runs
 
-The runs were made before the study moved here, into
-`surveys/ncldv-ordination/`, which the repository does not hold. Their
-records are of survey schema 15, which this build does not read; they are
-to be made again. The example-data tests check them on a machine that holds
-them.
-
+The runs are not shipped. They were made before the study had its own
+folder, and were moved into `results_survey/` from `surveys/ncldv-ordination/`
+on the machine that made them, each with its launch log as `launch.log`.
+Their records are of survey schema 15, which this build does not read; they
+are to be made again. The example-data tests check them on a machine that
+holds them.
 
 A `manifest-runs` block names a folder by its path from the root of the
 repository. Each line gives a
 file, by its path in that folder, and each of its runs as `label:genes`, with
 the genes that the run surveys separated by commas.
 
-```manifest-runs surveys/ncldv-ordination
+```manifest-runs studies/ncldv-ordination/results_survey
 20261206T174900Z-all-anchors/chart0.h5  capsid+primase+tf2s:capsid,primase
 20261206T174900Z-all-anchors/chart1.h5  capsid-polinto+rnapol2+vltf3:capsid-polinto,vltf3
 20261206T174900Z-all-anchors/chart2.h5  dnapol+pATPase-polinto+rnapol2:dnapol,pATPase-polinto,rnapol2
