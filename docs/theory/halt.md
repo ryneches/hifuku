@@ -29,16 +29,16 @@ exclusive. The default is `HALT_QD_TAU` $= 0.25$: a survey stops when a doubling
 of effort adds $2^{0.25} - 1 \approx 19\%$ or less to its QD-score, at a
 checkpoint and at its half checkpoint. Section 3 discusses the choice.
 
-The guard is the constant `HALT_QD_GUARD_DOUBLINGS` $= 2$, not a parameter.
-The QD-score rule judges no checkpoint before four times the variations of the
-first checkpoint. The variation budget must therefore hold enough checkpoints
-to pass the guard and to leave several after it. When the driver sets the
+The guard is two constants, not parameters: `HALT_QD_GUARD_DOUBLINGS` $= 2$
+and `HALT_QD_GUARD_VARIATIONS` $= 2000$. The QD-score rule judges no
+checkpoint before four times the variations of the first checkpoint, and none
+before 2000 variations. The variation budget must therefore hold enough
+checkpoints to pass the guard and to leave several after it. When the driver sets the
 checkpoint cadence, it caps the cadence at `n_iters` divided by
 `HALT_QD_MIN_CHECKPOINTS` $= 8$. When the user sets `checkpoint_every`, a
 variation budget with too few checkpoints to pass the guard gives a
 `RuntimeWarning` before the survey starts. The warning gives the number of
-checkpoints at which the survey can stop, and it asks for a larger `n_iters` or
-a smaller `checkpoint_every`.
+checkpoints at which the survey can stop, and it asks for a larger `n_iters`.
 
 A survey that resumes a record continues the QD-score rows of that record, so
 it decides when to stop from the whole record and not only from the resumed

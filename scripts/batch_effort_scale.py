@@ -95,7 +95,7 @@ def read_runs(path: pathlib.Path) -> list[dict]:
 
 def run_one(bench, name: str, walkers: int, seed: int, budget: int) -> dict:
     """Survey class ``name`` at ``walkers`` walkers to ``budget`` variations."""
-    from hifuku.driver import _resolve_cell, run_survey
+    from hifuku.driver import fit_survey, run_survey
     from hifuku.gpu_backend import CudaBackend
     from hifuku.params import ArchiveParams
     ctx = bench.class_context(name)
@@ -106,7 +106,7 @@ def run_one(bench, name: str, walkers: int, seed: int, budget: int) -> dict:
         "walk_steps": walk_steps,
         "checkpoint_every": interval(walkers, walk_steps),
         "converge": False, "force_full_run": True})
-    params = _resolve_cell(ctx, params)
+    params = fit_survey(backend, ctx, params)
     begun = time.perf_counter()
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")

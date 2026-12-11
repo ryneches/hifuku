@@ -195,7 +195,7 @@ export async function runSurvey(b, framework, { onCheckpoint, onPause, pause, si
         qd.push(qdRow(last.logl, qd));
         landscape.push(landscapeRow(last.ij, last.logl, last.floor, C));
         const { halts, beta } = qdDecision(history.slice(-qd.length).map((r) => r[0]), qd,
-          p.qd_tau, C.halt_qd_guard_doublings);
+          p.qd_tau, C.halt_qd_guard_doublings, C.halt_qd_guard_variations);
         const halting = task.asks_for_a_halt && halts;
         if (halting) {
           converged = true;

@@ -1765,12 +1765,11 @@ def halting_survey(name: str, engine: str, seed: int, tau: float, max_variations
     is one call of ``run_survey`` resuming the last.  After each segment the
     survey's state (its snapshot and what has been measured) is written,
     atomically, to its work file, so a kill loses at most the segment in
-    progress, and the next call carries on from the last segment.  The walker
-    count and the checkpoint interval are fitted once, against the whole
-    budget ``max_variations``, and kept for every segment: left to the engine,
-    a halting survey's interval follows each call's budget.  A survey that
-    has not halted by ``max_variations`` or ``max_hours`` of survey time is
-    done, as not halted.
+    progress, and the next call carries on from the last segment.  The driver
+    fits the walker count and the checkpoint interval once, against the whole
+    budget ``max_variations`` (:func:`hifuku.driver.fit_survey`), and every
+    segment keeps them.  A survey that has not halted by ``max_variations``
+    or ``max_hours`` of survey time is done, as not halted.
 
     Raises
     ------
@@ -1780,17 +1779,14 @@ def halting_survey(name: str, engine: str, seed: int, tau: float, max_variations
     import pickle
     import warnings
 
-    from hifuku.driver import _resolve_cell, run_survey
+    from hifuku.driver import fit_survey, run_survey
     from hifuku.params import ArchiveParams
     ctx = class_context(name, folder)
     backend = _device_backend(engine)
     asked = ArchiveParams.resolve(backend.caps.defaults, {
         "n_iters": max_variations, "seed": seed, "qd_tau": tau,
         "halt_rule": "qd_score", "converge": True, "force_full_run": False})
-    # The cell first, from the data, as run_survey settles it: the CUDA
-    # engine's fit reads it to size the grid.
-    asked = _resolve_cell(ctx, asked)
-    fitted = backend.fit(ctx, asked) if asked.needs_fitting else asked
+    fitted = fit_survey(backend, ctx, asked)
     settings = {"class": name, "engine": engine, "seed": seed, "tau": tau,
                 "max_variations": max_variations, "walkers": int(fitted.n_walkers),
                 "checkpoint_every": int(fitted.checkpoint_every)}
@@ -1841,7 +1837,7 @@ def halting_survey(name: str, engine: str, seed: int, tau: float, max_variations
     alignment = ctx.alignment
     m = _CLASS_NAME.match(name)
     return {
-        "schema": 1, "class": name, "data": m[1], "taxa": int(m[2]), "sites": int(m[3]),
+        "schema": 2, "class": name, "data": m[1], "taxa": int(m[2]), "sites": int(m[3]),
         "patterns": int(alignment.patterns.shape[1]), "seed": seed, "tau": tau,
         "engine": engine, "device": _device_name(engine), "commit": _git_commit(),
         "time": datetime.datetime.now(datetime.timezone.utc).isoformat(),
@@ -1857,6 +1853,10 @@ def halting_survey(name: str, engine: str, seed: int, tau: float, max_variations
         # Each checkpoint: variations, niches filled, best log-likelihood,
         # and the rows the rate rule reads.
         "history": [[float(x) for x in row] for row in history],
+        # The QD-score rows (S, N, m) of hifuku.halt, which match the last
+        # rows of the history.  The growth exponent at every checkpoint, and
+        # so the halt at any tau, can be read from them afterwards.
+        "qd": [[float(x) for x in row] for row in np.asarray(result.qd, np.float64)],
     }
 
 
@@ -2168,6 +2168,7 @@ def import_issue(number: int, repository: str = REPOSITORY, folder=RUNS,
 
 
 def main(argv=None):
+    from hifuku.constants import HALT_QD_TAU
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = parser.add_subparsers(dest="command", required=True)
     pr = sub.add_parser("run", help="run workloads and write their records")
@@ -2212,7 +2213,9 @@ def main(argv=None):
     ph.add_argument("--seeds", nargs="+", type=int, default=[0, 1, 2])
     ph.add_argument("--engine", choices=ENGINES,
                     help="default: the first present of cuda, wgsl and cpu")
-    ph.add_argument("--tau", type=float, default=0.1, help="the QD-score halt's tau")
+    ph.add_argument("--tau", type=float, default=HALT_QD_TAU,
+                    help="the QD-score halt's tau (default %(default)s, the survey "
+                         "default)")
     ph.add_argument("--max-variations", type=int, default=24_000_000,
                     help="a survey that has not halted by then stops (default %(default)s)")
     ph.add_argument("--max-hours", type=float, default=4.0,

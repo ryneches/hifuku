@@ -740,8 +740,9 @@ the survey halts when all three conditions hold:
 1. $\beta(v) \leq \tau$, where $\tau$ is the parameter `qd_tau`;
 2. $\beta(v_h) \leq \tau$, where $v_h$ is the half checkpoint of $v$, with
    both QD-scores of that reading taken under the same offset $m(v)$;
-3. $v \geq 2^{g}\, v_1$, where $v_1$ is the variation count of the first
-   checkpoint after zero and $g$ is `HALT_QD_GUARD_DOUBLINGS`.
+3. $v \geq \max(2^{g}\, v_1,\ v_g)$, where $v_1$ is the variation count of
+   the first checkpoint after zero, $g$ is `HALT_QD_GUARD_DOUBLINGS` and
+   $v_g$ is `HALT_QD_GUARD_VARIATIONS`.
 
 The second condition makes the low reading persist across two consecutive
 doublings. The growth of a QD-score can stall for one doubling and then
@@ -777,7 +778,15 @@ estimate cannot be zero at a small sample size, and their Remark 2 allows a
 fixed minimum sample size in its place. Dalal and Mallows (1988) "require a
 minimal time on test" so that their rule cannot stop before its asymptotic
 form holds. The guard of the QD-score rule is a minimum run of the same kind.
-It is stated in doublings of effort, so it has no unit.
+It has two parts. The first is stated in doublings of effort, so it has no
+unit. It scales with the first checkpoint, and a checkpoint can be very small:
+a device survey fitted to one walker checkpoints every few variations. In the
+first few dozen variations the archive changes in a few niches, and the growth
+exponent measures nothing about the survey. So the second part is a fixed
+minimum run in variations, as Chow and Robbins' Remark 2 allows. The default
+$v_g = 2000$ is $2^{g}$ times the host survey's checkpoint of 500 variations,
+so a host survey has the guard it had before and a device survey has at least
+the same minimum run.
 
 ### 6.5 Projected cost of a survey that has not stopped
 

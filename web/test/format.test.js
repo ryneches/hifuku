@@ -74,7 +74,7 @@ test("a read that fails before the loss is reported still ends as device-lost", 
   /** @type {(m: string) => void} */
   let lose = () => {};
   const lost = new Promise((resolve) => { lose = resolve; });
-  const fw = { constants: { landscape_levels: [0, 0.5, 1], landscape_peaks: 1, halt_qd_guard_doublings: 2 } };
+  const fw = { constants: { landscape_levels: [0, 0.5, 1], landscape_peaks: 1, halt_qd_guard_doublings: 2, halt_qd_guard_variations: 2000 } };
   const task = { params: { halt_rule: "qd_score", qd_tau: 0.25, rate_window: 10, logl_floor: null,
     logl_margin: null, logl_margin_coeff: 5 }, n_sites: 100, per_checkpoint: 64, n_checkpoints: 5,
     asks_for_a_halt: true };

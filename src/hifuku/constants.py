@@ -283,6 +283,16 @@ HALT_QD_TAU: float = 0.25
 # stopping rule on an estimated rate needs a minimum run so that an early
 # dip cannot stop it (Chow and Robbins 1965; Dalal and Mallows 1988).
 HALT_QD_GUARD_DOUBLINGS: int = 2
+# Variations before a QD-score halt can count, whatever the checkpoint size.
+# The guard in doublings scales with the first checkpoint, and a device fit
+# that lands at one walker has a checkpoint of a few variations: such surveys
+# of 1024-taxon classes halted after 32 variations, when the archive had
+# changed in a few niches and the growth exponent measured nothing.  Surveys
+# of the same classes at 48 walkers read beta near 0.8 from 768 variations
+# on.  The value (2000) is the guard the host survey has at its batch size,
+# so the host survey is unchanged and a device survey gets at least the same
+# minimum run.
+HALT_QD_GUARD_VARIATIONS: int = 2 ** HALT_QD_GUARD_DOUBLINGS * ARCHIVE_BATCH
 # Checkpoints the automatic cadence leaves in a budget under the QD-score
 # rule: enough to pass the guard (two doublings need at least four
 # checkpoints) and to measure the growth exponent at several checkpoints

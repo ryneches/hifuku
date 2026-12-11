@@ -104,7 +104,7 @@ def _survey(*runs):
 
 def test_qd_history_reads_the_rows_of_a_record_with_fewer_rows_than_history():
     history = np.zeros((6, 5))
-    history[:, 0] = [0, 100, 200, 400, 800, 1600]
+    history[:, 0] = [0, 1000, 2000, 4000, 8000, 16000]
     # The record continues a parent with no rows, so it holds four rows.
     sums = np.array([10.0, 20.0, 40.0, 80.0])
     counts = np.array([2.0, 3.0, 4.0, 5.0])
@@ -112,7 +112,7 @@ def test_qd_history_reads_the_rows_of_a_record_with_fewer_rows_than_history():
     qd = np.column_stack([sums, counts, minima])
     survey = _survey(_run("a", "ab initio", qd=qd, history=history))
     v, q, beta = analysis.qd_history(survey)
-    assert np.array_equal(v, [200, 400, 800, 1600])
+    assert np.array_equal(v, [2000, 4000, 8000, 16000])
     assert np.allclose(q, sums - counts * -2.0)
     # The guard is two doublings past the first positive variation count.
     assert np.all(np.isnan(beta[:2])) and np.all(np.isfinite(beta[2:]))

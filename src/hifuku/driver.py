@@ -47,7 +47,8 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from hifuku.constants import HALT_QD_GUARD_DOUBLINGS, LANDSCAPE_WIDTH
+from hifuku.constants import (HALT_QD_GUARD_DOUBLINGS, HALT_QD_GUARD_VARIATIONS,
+                              LANDSCAPE_WIDTH)
 from hifuku.halt import (budget_message, growth_exponent, past_guard,
                          qd_halts, qd_scores)
 from hifuku.landscape import landscape_row
@@ -400,6 +401,30 @@ def _resolve_cell(ctx, params):
     return params.with_cell(resonant_cell(triangle, seeds[0], ctx.taxon_table))
 
 
+def fit_survey(backend, ctx, params):
+    """The parameters a survey runs at, with every ``"auto"`` field settled.
+
+    The cell comes first, and it comes from the data rather than from the
+    engine (``_resolve_cell``).  Both engines are then given the same grid,
+    which keeps the host survey a parity oracle for the device survey.
+
+    The engine then settles the walker count and the checkpoint cadence.  A
+    walker count is bounded by the memory of the machine and by the cost of
+    the gene, and only the engine knows both.  The CUDA engine takes two
+    waves of resident walkers (``walker_wave``, ``DEVICE_WALK_WAVES``),
+    within ``ARCHIVE_WALK_M`` and within ``DEVICE_WALKER_MEMORY_SHARE`` of
+    the device memory.  So each device runs the walker count at which its
+    throughput levels off.
+
+    :func:`run_survey` calls this first.  A caller that runs one survey in
+    segments calls it once, against the budget of the whole survey, and
+    gives each segment the result with the segment's own ``n_iters``.  Under
+    a halt rule the cadence depends on the budget, so a segment fitted alone
+    gets the cadence of its own short budget.
+    """
+    return backend.fit(ctx, _resolve_cell(ctx, params))
+
+
 def _shape_of(resume, params, backend):
     """The parameters a continued survey runs at: the shape it is continuing.
 
@@ -483,16 +508,9 @@ def run_survey(backend, ctx, params, *, monitor=None, task=None,
         serve.  The check runs before any survey work starts.
     """
     called = time.perf_counter()
-    # The cell comes first, and it comes from the data rather than from the
-    # engine: it is the step one nearest-neighbor interchange makes across this
-    # chart for this gene.  Both engines are then given the same grid, which is
-    # what keeps the host survey a parity oracle for the device survey.
-    params = _resolve_cell(ctx, params)
-
-    # The engine settles what is left.  A walker count is bounded by the memory
-    # the machine has and by what the gene costs, and both are known only here,
-    # so the driver asks rather than assumes.  Every line below reads the answer.
-    params = backend.fit(ctx, params)
+    # The cell, then the walker count and the cadence.  Every line below reads
+    # the answer.
+    params = fit_survey(backend, ctx, params)
 
     per_checkpoint = params.passes_per_checkpoint * params.variations_per_pass
     n_checkpoints = max(1, params.n_iters // per_checkpoint)
@@ -512,17 +530,19 @@ def run_survey(backend, ctx, params, *, monitor=None, task=None,
             RuntimeWarning, stacklevel=2)
     # The QD-score rule judges no checkpoint before the guard.  A resume that
     # carries QD-score rows may be past the guard already.
-    guard = 2 ** HALT_QD_GUARD_DOUBLINGS
+    guard = max(2 ** HALT_QD_GUARD_DOUBLINGS,
+                -(-HALT_QD_GUARD_VARIATIONS // per_checkpoint))
     if (asks_for_a_halt and params.halt_rule == "qd_score"
             and (resume is None or resume.qd is None)
             and n_checkpoints < guard + 1):
         warnings.warn(
             f"this budget gives {n_checkpoints} checkpoints.  The QD-score "
-            f"rule judges a checkpoint only at {guard} or more times the "
-            f"variations of the first checkpoint, so this survey can halt at "
+            f"rule judges a checkpoint only at {2 ** HALT_QD_GUARD_DOUBLINGS} "
+            f"or more times the variations of the first checkpoint and at "
+            f"{HALT_QD_GUARD_VARIATIONS} or more variations, which is "
+            f"checkpoint {guard} here, so this survey can halt at "
             f"{max(0, n_checkpoints - guard + 1)} checkpoints at most and "
-            f"will probably run the full budget.  Raise n_iters or lower "
-            f"checkpoint_every.",
+            f"will probably run the full budget.  Raise n_iters.",
             RuntimeWarning, stacklevel=2)
 
     # Validate the monitor before the run starts.  A typo must not surface

@@ -213,9 +213,12 @@ variation and missing data, and their trees are not random.
 A class's `halting/` folder, where present, holds the results of
 `python scripts/bench.py halting`: surveys of the class run until the
 QD-score rule halts them, one file per tau and seed
-(`tau0.1-seed0.json`). Each records how many variations the survey needed
+(`tau0.25-seed0.json`). Each records how many variations the survey needed
 to halt (or the cap it reached instead), its survey time, the engine and
-device it ran on, the commit, and the survey's history at every checkpoint.
+device it ran on, the commit, its walker count and checkpoint interval, and
+the survey's history at every checkpoint. Results of schema 2 and later also
+hold the QD-score rows, from which the growth exponent at every checkpoint,
+and the halt at any tau, can be read.
 
 A class's `batch-effort-scale.jsonl.gz`, where present, holds the results of
 `python scripts/batch_effort_scale.py run`: surveys of the class at stated

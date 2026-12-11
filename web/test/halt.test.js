@@ -17,7 +17,8 @@ test("the QD-score rule decides as Python's", () => {
       /** @type {[number, number, number][]} */
       const rows = c.sums.slice(0, i + 1).map((/** @type {number} */ s, /** @type {number} */ k) =>
         [s, c.counts[k], c.minima[k]]);
-      const got = qdDecision(c.variations.slice(0, i + 1), rows, c.tau, F.guard_doublings);
+      const got = qdDecision(c.variations.slice(0, i + 1), rows, c.tau, F.guard_doublings,
+        F.guard_variations);
       expect(got.halts).toBe(c.halts[i]);
       if (c.beta[i] === null) {
         expect(got.beta).toBeNull();

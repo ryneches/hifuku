@@ -888,6 +888,11 @@ def test_the_default_monitor_shows_the_rates_once_they_exist(capsys):
 #: grows ever more slowly and halts inside a budget of ten checkpoints.
 _SLOWING = [(int(round(40 / (k * k))), 8.0 / (k * k)) for k in range(1, 40)]
 
+#: The checkpoint of the QD-score tests: the host survey's batch.  At it the
+#: guard in doublings, and not HALT_QD_GUARD_VARIATIONS, sets the first
+#: checkpoint the rule judges, as on the host engine.
+_QD_EVERY = constants.ARCHIVE_BATCH
+
 #: The stream the rate-rule tests above halt on at 700 variations.
 _SATURATING = [(50, 5.0)] * 4 + [(0, 0.0)] * 8
 
@@ -908,9 +913,11 @@ def fake_survey():
     def run(halt_rule="qd_score", *, force_full_run=False, split_at=None,
             n_iters_small=False, n_checkpoints=20, parent_without_qd=False):
         script = _SATURATING if halt_rule == "rate" else _SLOWING
+        every = 100 if halt_rule == "rate" else _QD_EVERY
         if n_iters_small:
             n_checkpoints = 5
-        kw = dict(halt_rule=halt_rule, force_full_run=force_full_run)
+        kw = dict(halt_rule=halt_rule, force_full_run=force_full_run,
+                  checkpoint_every=every)
         if halt_rule == "qd_score":
             kw.update(rate_window=constants.HALT_RATE_WINDOW,
                       rate_coverage_eps=constants.HALT_RATE_COVERAGE_EPS,
@@ -919,20 +926,20 @@ def fake_survey():
             split_at = 3
         if split_at is None:
             return run_survey(FakeBackend(script), ctx=None,
-                              params=_params(n_iters=100 * n_checkpoints, **kw),
+                              params=_params(n_iters=every * n_checkpoints, **kw),
                               monitor=False)
         with warnings.catch_warnings():
             # The first leg is too short to halt, and says so.
             warnings.simplefilter("ignore", RuntimeWarning)
             first = run_survey(FakeBackend(script), ctx=None,
-                               params=_params(n_iters=100 * split_at, **kw),
+                               params=_params(n_iters=every * split_at, **kw),
                                monitor=False)
         snapshot = first.snapshot
         if parent_without_qd:
             snapshot = dataclasses.replace(snapshot, qd=None)
         return run_survey(
             FakeBackend(script), ctx=None,
-            params=_params(n_iters=100 * (n_checkpoints - split_at), **kw),
+            params=_params(n_iters=every * (n_checkpoints - split_at), **kw),
             monitor=False, resume=snapshot)
 
     return run
@@ -1056,7 +1063,8 @@ def test_no_budget_warning_when_the_survey_halts():
         warnings.simplefilter("error")
         result = run_survey(FakeBackend(_SLOWING), ctx=None,
                             params=_params(
-                                n_iters=2000, halt_rule="qd_score",
+                                n_iters=20 * _QD_EVERY, checkpoint_every=_QD_EVERY,
+                                halt_rule="qd_score",
                                 rate_window=constants.HALT_RATE_WINDOW,
                                 rate_coverage_eps=constants.HALT_RATE_COVERAGE_EPS,
                                 rate_precision_eps=constants.HALT_RATE_PRECISION_EPS),
@@ -1066,7 +1074,8 @@ def test_no_budget_warning_when_the_survey_halts():
 
 def test_the_default_monitor_reports_beta_under_the_qd_score_rule(capsys):
     run_survey(FakeBackend(_SLOWING), ctx=None,
-               params=_params(halt_rule="qd_score",
+               params=_params(halt_rule="qd_score", n_iters=10 * _QD_EVERY,
+                              checkpoint_every=_QD_EVERY,
                               rate_window=constants.HALT_RATE_WINDOW,
                               rate_coverage_eps=constants.HALT_RATE_COVERAGE_EPS,
                               rate_precision_eps=constants.HALT_RATE_PRECISION_EPS,
@@ -1084,7 +1093,8 @@ def test_a_monitor_can_name_beta():
         seen.append(beta)
 
     run_survey(FakeBackend(_SLOWING), ctx=None,
-               params=_params(halt_rule="qd_score",
+               params=_params(halt_rule="qd_score", n_iters=10 * _QD_EVERY,
+                              checkpoint_every=_QD_EVERY,
                               rate_window=constants.HALT_RATE_WINDOW,
                               rate_coverage_eps=constants.HALT_RATE_COVERAGE_EPS,
                               rate_precision_eps=constants.HALT_RATE_PRECISION_EPS,

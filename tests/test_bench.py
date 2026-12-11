@@ -628,6 +628,9 @@ def test_a_halting_survey_stops_at_its_cap_and_is_not_run_twice(bench, one_class
     assert result["halted"] is False and result["stopped_by"] == "max_variations"
     assert result["variations"] == 1500 and result["checkpoint_every"] == 500
     assert result["variations_to_halt"] is None and result["history"]
+    # The QD-score rows, one per checkpoint, so beta can be read afterwards.
+    assert result["schema"] == 2 and len(result["qd"]) >= 3
+    assert all(len(row) == 3 for row in result["qd"])
     assert not list(work.rglob("*.pkl"))
     assert bench.halting(*args) == 0
 

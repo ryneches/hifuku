@@ -436,7 +436,8 @@ def export_dataset(dataset: str, out: Path) -> dict:
     variant."""
     from hifuku.constants import (
         ARCHIVE_WALK_M, DEVICE_PASSES_PER_CHECKPOINT, GAIN_FIXED_BITS,
-        HALT_QD_GUARD_DOUBLINGS, HALT_QD_MIN_CHECKPOINTS, LANDSCAPE_PEAKS,
+        HALT_QD_GUARD_DOUBLINGS, HALT_QD_GUARD_VARIATIONS, HALT_QD_MIN_CHECKPOINTS,
+        LANDSCAPE_PEAKS,
         LANDSCAPE_QUANTILES, MOVE_COUNTERS, PARENT_TIER_TOP, WEBGPU_DEFAULT_LIMITS,
         WGSL_RUNTIME_GROUP, WGSL_WORKGROUP_SIZE)
     from hifuku.device_backend import _OCCUPIED
@@ -508,6 +509,7 @@ def export_dataset(dataset: str, out: Path) -> dict:
             "landscape_levels": [float(x) for x in np.linspace(0.0, 1.0, LANDSCAPE_QUANTILES)],
             "landscape_peaks": LANDSCAPE_PEAKS,
             "halt_qd_guard_doublings": HALT_QD_GUARD_DOUBLINGS,
+            "halt_qd_guard_variations": HALT_QD_GUARD_VARIATIONS,
             "parent_tier_top": PARENT_TIER_TOP,
             # What the page needs to size a survey for its own walker count:
             # the walker cap, the rule of the fitted cadence, and the limits
@@ -605,13 +607,15 @@ def landscape_fixture(constants: dict) -> dict:
 
 
 def halt_fixture() -> dict:
-    from hifuku.constants import HALT_QD_GUARD_DOUBLINGS
+    from hifuku.constants import HALT_QD_GUARD_DOUBLINGS, HALT_QD_GUARD_VARIATIONS
     from hifuku.driver import _qd_decision
     rng = np.random.default_rng(7)
     cases = []
-    for _ in range(30):
-        n = int(rng.integers(3, 40))
-        per = int(rng.integers(256, 4096))
+    # The last ten cases have checkpoints of a few variations, as a device
+    # fit at one walker has, so that the guard in variations decides there.
+    for k in range(40):
+        n = int(rng.integers(3, 40)) if k < 30 else int(rng.integers(20, 300))
+        per = int(rng.integers(256, 4096)) if k < 30 else int(rng.integers(8, 400))
         v = np.arange(n) * per
         scale = rng.uniform(2, 20) * per
         counts = np.floor(50 * (1 - np.exp(-v / scale))) + 1
@@ -628,7 +632,8 @@ def halt_fixture() -> dict:
         cases.append({"variations": v.astype(float).tolist(), "sums": sums.tolist(),
                       "counts": counts.tolist(), "minima": minima.tolist(), "tau": tau,
                       "halts": halts, "beta": beta})
-    return {"guard_doublings": HALT_QD_GUARD_DOUBLINGS, "cases": cases}
+    return {"guard_doublings": HALT_QD_GUARD_DOUBLINGS,
+            "guard_variations": HALT_QD_GUARD_VARIATIONS, "cases": cases}
 
 
 #: The gene of the synthetic example whose survey the fixtures and the
