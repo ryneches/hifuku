@@ -196,6 +196,9 @@ class CudaBackend(DeviceBackend):
         """
         if not params.needs_fitting:
             return params
+        if params.n_walkers != AUTO:
+            # Only the cadence is left to settle, from the stated count.
+            return params.fitted(params.n_walkers)
         if not ctx.start_trees:
             raise ValueError("a survey needs at least one start tree to seed")
 

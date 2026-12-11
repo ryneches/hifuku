@@ -144,6 +144,16 @@ def test_capability_defaults_name_real_parameters(backend):
     ArchiveParams.resolve(backend.caps.defaults)      # must not raise
 
 
+def test_a_stated_walker_count_is_kept_and_not_probed(backend, ctx, monkeypatch):
+    """The fit settles the cadence of a stated count without timing passes."""
+    from hifuku import walker_probe
+    monkeypatch.setattr(walker_probe, "pass_rate",
+                        lambda *a: pytest.fail("a stated walker count was probed"))
+    fitted = backend.fit(ctx, ArchiveParams.resolve(backend.caps.defaults, {
+        "cell": 0.125, "n_iters": 4096, "seed": 0, "n_walkers": 24}))
+    assert fitted.n_walkers == 24 and not fitted.needs_fitting
+
+
 def test_prepare_runs_no_survey_work(backend, ctx):
     handle = backend.prepare(ctx, _params(backend, ctx))
     assert backend.read_stats(handle).n_keys == 0
