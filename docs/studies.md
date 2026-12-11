@@ -58,4 +58,7 @@ the figure. [README](https://github.com/ryneches/hifuku/blob/main/studies/schema
 build.py                         shipped
 draw_schematic.py                shipped
 assets/material-icons/           shipped
+results_alignments/20261211T082214Z  shipped
+results_survey/20261211T082214Z      shipped
+results_figure/20261211T082223Z      shipped
 ```

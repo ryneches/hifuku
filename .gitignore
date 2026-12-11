@@ -53,6 +53,9 @@ surveys/
 # the runs of each step of a study (see studies/README.md).  A run that Hifuku
 # ships is allowed by name below, and studies/README.md lists it.
 studies/*/results_*/*
+!studies/schematic-toy/results_alignments/20261211T082214Z/
+!studies/schematic-toy/results_survey/20261211T082214Z/
+!studies/schematic-toy/results_figure/20261211T082223Z/
 
 # generated knowledge graph (graphify output)
 graphify-out/

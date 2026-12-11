@@ -1,0 +1,13 @@
+[framework]
+model = "jc69"
+w = 0.500
+min_occupancy = 0.000
+
+[alignments]
+geneA = "../../results_alignments/20261211T082214Z/geneA.fasta"
+geneB = "../../results_alignments/20261211T082214Z/geneB.fasta"
+geneC = "../../results_alignments/20261211T082214Z/geneC.fasta"
+
+[[charts]]
+anchors = ["geneA", "geneB", "geneC"]
+label = "synthetic"

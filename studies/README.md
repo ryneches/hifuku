@@ -57,4 +57,7 @@ the figure. [README](schematic-toy/README.md).
 build.py                         shipped
 draw_schematic.py                shipped
 assets/material-icons/           shipped
+results_alignments/20261211T082214Z  shipped
+results_survey/20261211T082214Z      shipped
+results_figure/20261211T082223Z      shipped
 ```

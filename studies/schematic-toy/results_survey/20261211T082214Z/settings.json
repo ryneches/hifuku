@@ -1,0 +1,27 @@
+{
+  "alignments": "20261211T082214Z",
+  "gene": "geneB",
+  "framework": {
+    "model": "jc69",
+    "w": 0.5,
+    "min_occupancy": 0.0
+  },
+  "params": {
+    "cell": "auto",
+    "n_walkers": 384,
+    "checkpoint_every": 3072,
+    "walk_steps": 1,
+    "seed": 0,
+    "p_move_spr": 0.043,
+    "p_move_nni": 0.107,
+    "p_move_slide": 0.8,
+    "p_move_scale": 0.05,
+    "qd_tau": 0.1,
+    "force_full_run": false
+  },
+  "segments": {
+    "schematic-L1": 6144,
+    "schematic-L2": 3000000
+  },
+  "device": "cuda"
+}
