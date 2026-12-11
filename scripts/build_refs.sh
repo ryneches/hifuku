@@ -134,6 +134,7 @@ KEYS=(
   #lim2022accelerated
   cantupaz2000efficient
   williams2009roofline
+  noble2009organizing
 )
 
 declare -A DOI=(
@@ -241,6 +242,7 @@ declare -A DOI=(
   #[lim2022accelerated]="10.48550/arXiv.2202.01258"
   [cantupaz2000efficient]="10.1007/978-1-4615-4369-5_9"
   [williams2009roofline]="10.1145/1498765.1498785"
+  [noble2009organizing]="10.1371/journal.pcbi.1000424"
 )
 
 TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
@@ -470,7 +472,7 @@ cat >> "$OUT" <<'EOF'
   eprint = {https://epubs.siam.org/doi/pdf/10.1137/1.9781421407944}
 }
 
-@phdthesis{volkov2016understanding,
+@phdthesis{volkov2016latency,
   author = {Volkov, Vasily},
   title  = {Understanding Latency Hiding on {GPUs}},
   school = {University of California, Berkeley},
