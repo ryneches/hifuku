@@ -61,8 +61,9 @@ results_alignments/20261211T083210Z  shipped
 
 ### `ncldv-markers`
 
-The ten *Nucleocytoviricota* marker alignments, and their core subset on the
-taxa all ten share. [README](ncldv-markers/README.md).
+The ten *Nucleocytoviricota* marker alignments, from the authors' Zenodo
+record, and their core subset on the taxa all ten share.
+[README](ncldv-markers/README.md).
 
 ```inventory ncldv-markers
 build.py                             shipped
