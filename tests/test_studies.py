@@ -77,17 +77,13 @@ def test_every_tracked_file_belongs_to_a_listed_piece(study):
             f"studies/{p} is tracked and no shipped piece of the inventory holds it")
 
 
-def test_the_docs_page_is_the_readme():
-    """docs/studies.md is written from studies/README.md; a page left behind
-    fails here."""
-    import importlib.util
-    spec = importlib.util.spec_from_file_location(
-        "studies_page", ROOT / "scripts" / "studies_page.py")
-    page = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(page)
-    expected = page.render((STUDIES / "README.md").read_text(encoding="utf-8"))
-    assert (ROOT / "docs" / "studies.md").read_text(encoding="utf-8") == expected, (
-        "docs/studies.md is out of date; run python scripts/studies_page.py")
+def test_the_index_links_work_from_the_docs_page():
+    """docs/studies.md includes studies/README.md as it is, so a relative
+    link in the README would point to the wrong place in the documentation."""
+    text = (STUDIES / "README.md").read_text(encoding="utf-8")
+    relative = re.findall(r"\]\((?!https?://|#)([^)]+)\)", text)
+    assert not relative, f"studies/README.md has relative links: {relative}"
+    assert "studies/README.md" in (ROOT / "docs" / "studies.md").read_text()
 
 
 @pytest.mark.parametrize("study", sorted(_inventories()))

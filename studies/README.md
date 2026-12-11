@@ -3,7 +3,7 @@
 Every piece of data that Hifuku ships, and every script that makes data,
 belongs to a study. The organization follows the principles of Noble (2009),
 *A Quick Guide to Organizing Computational Biology Projects*
-([review](../docs/theory/literature/noble2009organizing.md)): someone who
+([review](https://ryneches.github.io/hifuku/theory/literature/noble2009organizing/)): someone who
 does not know the project can see from the files what was done and why, and
 anything can be done again.
 
@@ -51,7 +51,7 @@ holds every path, and a new dated folder for each run of each step.
 ### `schematic-toy`
 
 The survey schematic of the theory overview, from simulated alignments to
-the figure. [README](schematic-toy/README.md).
+the figure. [README](https://github.com/ryneches/hifuku/blob/main/studies/schematic-toy/README.md).
 
 ```inventory schematic-toy
 build.py                         shipped
