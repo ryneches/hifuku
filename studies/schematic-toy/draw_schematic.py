@@ -59,7 +59,6 @@ from hifuku.framework import alignment_source
 from hifuku.moves import nni_move
 from hifuku.pruning import log_likelihood
 from hifuku.survey_io import Survey
-from hifuku.utils import barycentric_to_cartesian
 
 warnings.simplefilter("ignore")
 
@@ -76,8 +75,10 @@ RUN = _args.survey
 #: The segment whose archive panels (b) to (e) are drawn on.
 EARLY = _args.early
 
-#: The resolution of the PNG file, in dots per inch, as for the notebook figures.
-PNG_DPI = 150
+#: The resolution of the PNG file, in dots per inch.  The site shows the figure
+#: at about the width it has at 150 dpi, so 300 dpi gives a screen of pixel
+#: ratio 2 one image pixel for each of its pixels.
+PNG_DPI = 300
 
 # Tokens of the reference palette: surface, ink, and one sequential ramp.
 SURFACE = "#fcfcfb"
@@ -141,7 +142,31 @@ archive = final.archive
 loop = early.archive
 tri = archive.anchors
 labels = survey.charts[0].anchors
-corners = np.array([tri.P1, tri.P2, tri.P3])
+
+
+def on_longest_side(points):
+    """The triangle turned about its centroid so that its longest side is
+    horizontal and the third vertex is above it, as the chart widget draws it
+    (widgets/simplex/simplex.js, onLongestSide).  A rotation moves every point
+    of the plane with the vertices, so each niche keeps its place in the
+    triangle."""
+    points = np.asarray(points, float)
+    sides = [(0, 1, 2), (1, 2, 0), (2, 0, 1)]
+    p, q, r = max(sides, key=lambda s: np.hypot(*(points[s[1]] - points[s[0]])))
+    mid = points.mean(axis=0)
+
+    def turn(theta):
+        rot = np.array([[np.cos(theta), -np.sin(theta)],
+                        [np.sin(theta), np.cos(theta)]])
+        return mid + (points - mid) @ rot.T
+
+    angle = np.arctan2(*(points[q] - points[p])[::-1])
+    level = turn(-angle)
+    return level if level[r][1] >= level[p][1] else turn(np.pi - angle)
+
+
+#: The vertices P1, P2 and P3 as the figure draws them.
+corners = on_longest_side([tri.P1, tri.P2, tri.P3])
 
 
 # ---- the three interchanges ------------------------------------------------
@@ -210,7 +235,12 @@ LOSES = max((m for m in MOVES if m[1] in loop.elites and m[3] >= FLOOR
 # ---- geometry ----------------------------------------------------------------
 
 def to_xy(lam1, lam2):
-    return barycentric_to_cartesian(lam1, lam2, tri)
+    """Barycentric coordinates to the plane of the figure, through the turned
+    vertices."""
+    lam1, lam2 = np.asarray(lam1, float), np.asarray(lam2, float)
+    lam3 = 1.0 - lam1 - lam2
+    return (lam1 * corners[0][0] + lam2 * corners[1][0] + lam3 * corners[2][0],
+            lam1 * corners[0][1] + lam2 * corners[1][1] + lam3 * corners[2][1])
 
 
 def cell_polygon(key, arch=loop):
@@ -651,6 +681,31 @@ def lay_out(panels):
     fig.canvas.draw()
     for p in panels:
         place(p["ax"], p["notes"], p["obstacles"])
+    trim_rows(panels, lo[1], MARGIN / scale)
+
+
+def trim_rows(panels, floor, margin):
+    """Give each row of panels the height that its own panels need.
+
+    The panels keep one set of x limits and one floor, so the triangle has
+    the same scale and the same place above the bottom of every panel.  The
+    top of each row is the highest content of the row's two panels, and the
+    rows of the grid are as tall as their limits, so a row with no tall
+    bubble wastes no space above its grid.
+    """
+    fig.canvas.draw()
+    tops = []
+    for row in range(0, len(panels), 2):
+        tops.append(max(extent(p["ax"], p["fixed"] + p["notes"], p["points"])[1][1]
+                        for p in panels[row:row + 2]) + margin)
+    for k, p in enumerate(panels):
+        p["ax"].set_ylim(floor, tops[k // 2])
+        p["ax"].set_anchor("S")
+    grid.set_height_ratios([top - floor for top in tops])
+    # An axes keeps the box of its grid cell from when it was made, so each
+    # takes its cell's box again under the new ratios.
+    for k, p in enumerate(panels):
+        p["ax"].set_position(SLOTS[k].get_position(fig))
 
 
 #: The triangle and vertices once the reader has met them in (a): drawn as the
@@ -825,10 +880,12 @@ panels = []
 # tree placed by its distances to the three anchors.
 ax = chart_axes(0, "(a) Charts defined by anchor trees")
 fixed = []
-# The triangle is tall, so the bubbles sit beside their vertices rather than
-# above and below them: the two at the base swing up and outward, and the one
-# at the apex swings to the right.
-ANCHOR_DIRECTIONS = [(-1.0, 0.0), (1.0, 0.0), (1.0, 0.0)]
+# The triangle lies on its longest side, so the bubbles of the two ends of the
+# base sit out along the base, and the bubble of the apex sits above it.
+_apex = int(np.argmax(corners[:, 1]))
+ANCHOR_DIRECTIONS = [(0.0, 1.0) if k == _apex
+                     else (float(np.sign(corners[k][0] - corners[_apex][0])), 0.0)
+                     for k in range(3)]
 for k, label in enumerate(labels):
     artists, _, _ = bubble(ax, corners[k], ANCHOR_DIRECTIONS[k],
                            survey.alignment(label).nj_tree.as_newick(), label,
@@ -847,8 +904,11 @@ for k, (cx, cy) in enumerate(corners, 1):
                              textcoords="offset points", xytext=(4, 2),
                              fontsize=8, color=INK_2))
 ax.plot(tx, ty, "o", color=ACCENT, ms=6, mec=SURFACE, mew=1.0, zorder=5)
+# The triangle lies on its longest side, so the tree is close to the base, and
+# its label goes below it, outside the triangle, clear of the s labels.
 fixed.append(ax.annotate("tree $T$", (tx, ty), textcoords="offset points",
-                         xytext=(7, 5), fontsize=8, color=INK))
+                         xytext=(0, -7), ha="center", va="top", fontsize=8,
+                         color=INK))
 panels.append(dict(ax=ax, notes=[], obstacles=[], fixed=fixed,
                    points=corners))
 
@@ -894,15 +954,15 @@ panels.append(dict(ax=ax, notes=[], obstacles=[], fixed=fixed,
 #: radius of its circle in points, and the direction on the page it loops out
 #: to.
 LOOKS = {
-    "kept": {"candidate": (140.0, 135.0, 100.0, None),
-             "other": (40.0, 70.0, 100.0, 70.0),
-             "arrow": (9.0, (-1.0, -0.4))},
-    "discarded": {"candidate": (220.0, 145.0, 100.0, None),
-                  "other": (320.0, 70.0, 90.0, None),
-                  "arrow": (8.5, (-1.0, 0.3))},
-    "replaces": {"candidate": (140.0, 122.0, 100.0, None),
-                 "other": (40.0, 70.0, 90.0, None),
-                 "arrow": (7.7, (-1.0, -0.4))},
+    "kept": {"candidate": (155.0, 120.0, 100.0, None),
+             "other": (25.0, 60.0, 100.0, 60.0),
+             "arrow": (9.0, (0.0, -1.0))},
+    "discarded": {"candidate": (155.0, 120.0, 100.0, None),
+                  "other": (25.0, 60.0, 90.0, None),
+                  "arrow": (8.5, (0.0, -1.0))},
+    "replaces": {"candidate": (155.0, 120.0, 100.0, None),
+                 "other": (25.0, 60.0, 90.0, None),
+                 "arrow": (7.7, (0.0, -1.0))},
 }
 #: How far short of the niche center the tails of the outcome panels stop, in
 #: points: far enough that the tails cross the niche's border without reaching
@@ -1007,13 +1067,27 @@ def fit_height():
     drawing in points, unchanged.
     """
     ax = panels[0]["ax"]
-    for _ in range(6):
+
+    def width():
         fig.canvas.draw()
-        cell = SLOTS[0].get_position(fig)
-        slack = (cell.height - ax.get_position().height) * fig.get_figheight()
-        if slack < 0.005:
+        return ax.get_position().width * fig.get_figwidth()
+
+    # The rows differ in height and the space between them follows the mean
+    # row, so the height is found by bisection: the least height at which the
+    # charts keep their width.
+    full = width()
+    tall, short = fig.get_figheight(), 0.2 * fig.get_figheight()
+    for _ in range(40):
+        middle = 0.5 * (tall + short)
+        fig.set_figheight(middle)
+        if abs(width() - full) < 1e-5:
+            tall = middle
+        else:
+            short = middle
+        if tall - short < 1e-3:
             break
-        fig.set_figheight(fig.get_figheight() - 0.9 * 3 * slack)
+    fig.set_figheight(tall)
+    width()
 
 
 width_before = panels[0]["ax"].get_position().width * fig.get_figwidth()
