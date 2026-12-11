@@ -92,6 +92,16 @@
 .hifuku-app .canvas .chart { display: grid; place-items: center; min-width: 0; }
 .hifuku-app .gene-pin { position: absolute; top: 0.6rem; left: 0.8rem; font-size: 0.8rem; font-weight: 700;
   color: var(--hf-pin); pointer-events: none; }
+/* The switch between the chart's views, in the canvas's top right corner. */
+.hifuku-app .view-switch { position: absolute; top: 0.5rem; right: 0.6rem; z-index: 2; display: flex;
+  border: 1px solid var(--md-default-fg-color--lighter); border-radius: 0.3rem; overflow: hidden;
+  background: var(--md-default-bg-color); }
+.hifuku-app .view-switch button { font: inherit; font-size: 0.7rem; padding: 0.2rem 0.6rem; border: 0;
+  background: none; cursor: pointer; color: var(--hf-muted); }
+.hifuku-app .view-switch button + button { border-left: 1px solid var(--md-default-fg-color--lighter); }
+.hifuku-app .view-switch button[aria-pressed="true"] { color: var(--md-primary-fg-color);
+  background: color-mix(in srgb, var(--md-primary-fg-color) 12%, transparent); }
+.hifuku-app .view-switch button:focus-visible { outline: 2px solid var(--md-accent-fg-color); outline-offset: -2px; }
 .hifuku-app canvas.simplex { display: block; margin: 0 auto; color: var(--md-default-fg-color);
   --simplex-halo: var(--hf-desk); }
 /* A click focuses the chart (for Escape) without an outline; the keyboard

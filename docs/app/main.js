@@ -110,7 +110,13 @@ async function main() {
   // bottom.  Sheet, for a phone held upright: compact commands, the chart,
   // and below it a sheet with a grip, the readout, the rail as tabs, and
   // one tool at a time.
-  const canvasArea = el("div", { class: "canvas" }, [genePin, chartBox]);
+  // The chart's view: the filled cells, or a contour map of their
+  // log-likelihoods.  The page remembers the choice.
+  const VIEW_KEY = "hifuku.chartView";
+  const viewButtons = ["cells", "contour"].map((mode) => /** @type {HTMLButtonElement} */ (el("button",
+    { type: "button", "data-mode": mode, "aria-pressed": "false" }, [mode === "cells" ? "Cells" : "Contours"])));
+  const viewSwitch = el("div", { class: "view-switch", role: "group", "aria-label": "Chart view" }, viewButtons);
+  const canvasArea = el("div", { class: "canvas" }, [genePin, viewSwitch, chartBox]);
   const side = el("div", { class: "side", role: "region", "aria-label": "Tools" });
   const rail = el("nav", { class: "rail", "aria-label": "Tools" });
   const grip = el("button", { class: "grip", type: "button", "aria-label": "Show more of the tools" },
@@ -215,6 +221,19 @@ async function main() {
   const treeModel = createModel({ trees: {}, requested: null, labels: false, group: GROUP });
   await mount(simplex, chartBox, chartModel);
   fitChart();
+  /** @param {string} mode */
+  const setView = (mode) => {
+    const chosen = mode === "contour" ? "contour" : "cells";
+    chartModel.set("mode", chosen);
+    for (const b of viewButtons) b.setAttribute("aria-pressed", String(b.dataset.mode === chosen));
+    try { localStorage.setItem(VIEW_KEY, chosen); } catch { /* the choice is not kept */ }
+  };
+  let savedView = "cells";
+  try { savedView = localStorage.getItem(VIEW_KEY) ?? "cells"; } catch { /* no storage */ }
+  setView(savedView);
+  for (const b of viewButtons) {
+    b.addEventListener("click", (e) => { e.stopPropagation(); setView(b.dataset.mode ?? "cells"); });
+  }
   await mount(trace, traceBox, traceModel);
   await mount(tree, treeBox, treeModel);
   labelsBox.addEventListener("change", () => treeModel.set("labels", labelsBox.checked));

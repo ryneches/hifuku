@@ -123,15 +123,116 @@ function lightness(color) {
   return (channels[0] + channels[1] + channels[2]) / (3 * 255);
 }
 
+/** A distance below which a sample counts as at the query, as hifuku.constants._SHEPARD_DIST_FLOOR. */
+const SHEPARD_DIST_FLOOR = 1e-9;
+
+/**
+ * Shepard's compact-support weight s(d) for radius r, as
+ * hifuku.utils._shepard_weight: 1/d near the point, a smooth roll-off to
+ * zero at r, and zero beyond.  Derived in
+ * docs/theory/algebra/shepard1968-weight.py.
+ * @param {number} d
+ * @param {number} r
+ */
+export function shepardWeight(d, r) {
+  if (d > 0 && d <= r / 3) return 1 / d;
+  if (d > r / 3 && d <= r) return (27 / (4 * r)) * (d / r - 1) ** 2;
+  return 0;
+}
+
+/**
+ * Shepard's density radius, as hifuku.utils.density_radius: pi r^2 = 7 A / N,
+ * so that about seven points fall within it.
+ * @param {number} n
+ * @param {number} area
+ */
+export function densityRadius(n, area) {
+  return Math.sqrt((7 * area) / (Math.PI * Math.max(Math.trunc(n), 1)));
+}
+
+/**
+ * n values from start to stop, as numpy.linspace.
+ * @param {number} start
+ * @param {number} stop
+ * @param {number} n
+ */
+export function linspace(start, stop, n) {
+  const out = new Float64Array(n);
+  const step = (stop - start) / (n - 1);
+  for (let k = 0; k < n; k++) out[k] = start + k * step;
+  if (n > 1) out[n - 1] = stop;
+  return out;
+}
+
+/**
+ * Shepard inverse-distance interpolation of scattered values onto the grid
+ * of xs by ys, as hifuku.utils.shepard_grid without the residual weight:
+ * each grid point is the average of the samples within radius, weighted by
+ * s(d) squared.  The result is row by row (ys) of columns (xs), NaN where no
+ * sample lies within radius.  The radius defaults to the density radius of
+ * the grid's extent.
+ * @param {number[][]} points  [x, y] of each sample
+ * @param {ArrayLike<number>} values
+ * @param {Float64Array} xs
+ * @param {Float64Array} ys
+ * @param {number} [radius]
+ */
+export function shepardGrid(points, values, xs, ys, radius) {
+  const out = new Float64Array(xs.length * ys.length).fill(NaN);
+  if (points.length === 0) return out;
+  const r = radius ?? densityRadius(points.length,
+    (xs[xs.length - 1] - xs[0]) * (ys[ys.length - 1] - ys[0]));
+  // The samples in buckets of side r, so that each query visits the
+  // buckets around it only.
+  /** @type {Map<string, number[]>} */
+  const buckets = new Map();
+  points.forEach(([x, y], k) => {
+    const key = `${Math.floor(x / r)},${Math.floor(y / r)}`;
+    const list = buckets.get(key);
+    if (list) list.push(k); else buckets.set(key, [k]);
+  });
+  for (let row = 0; row < ys.length; row++) {
+    const y = ys[row];
+    for (let col = 0; col < xs.length; col++) {
+      const x = xs[col];
+      const bx = Math.floor(x / r), by = Math.floor(y / r);
+      let sw = 0, swv = 0;
+      for (let dx = -1; dx <= 1; dx++) {
+        for (let dy = -1; dy <= 1; dy++) {
+          for (const k of buckets.get(`${bx + dx},${by + dy}`) ?? []) {
+            const d = Math.hypot(points[k][0] - x, points[k][1] - y);
+            if (d > r) continue;
+            const w = shepardWeight(Math.max(d, SHEPARD_DIST_FLOOR), r) ** 2;
+            sw += w;
+            swv += w * values[k];
+          }
+        }
+      }
+      if (sw > 0) out[row * xs.length + col] = swv / sw;
+    }
+  }
+  return out;
+}
+
+/** The grid side of the contour view's field, as hifuku's Archive.surface. */
+const CONTOUR_GRID = 200;
+/** The number of bands of the contour view, between the lowest and the highest elite. */
+const CONTOUR_BANDS = 12;
+
 /** Stops of a sequential color scale, low to high (viridis). */
 const STOPS = [[68, 1, 84], [59, 82, 139], [33, 145, 140], [94, 201, 98], [253, 231, 37]];
 
-/** @param {number} t  in [0, 1] */
-function color(t) {
+/** The color of t on the scale, as [r, g, b]. @param {number} t  in [0, 1] */
+function rgbOf(t) {
   const x = Math.min(1, Math.max(0, t)) * (STOPS.length - 1);
   const k = Math.min(STOPS.length - 2, Math.floor(x));
   const f = x - k;
-  const c = STOPS[k].map((v, n) => Math.round(v + f * (STOPS[k + 1][n] - v)));
+  return STOPS[k].map((v, n) => Math.round(v + f * (STOPS[k + 1][n] - v)));
+}
+
+/** @param {number} t  in [0, 1] */
+function color(t) {
+  const c = rgbOf(t);
   return `rgb(${c[0]},${c[1]},${c[2]})`;
 }
 
@@ -197,6 +298,10 @@ class View {
     this.bounds = null;
     /** The geometry field last taken, so that an unchanged one keeps the view. */
     this.geometryText = "";
+    /** The view: the filled cells, or a contour map of their values. @type {"cells"|"contour"} */
+    this.mode = "cells";
+    /** The contour map drawn last, until the values, geometry or buffer change. @type {HTMLCanvasElement|null} */
+    this.contour = null;
   }
 
   /**
@@ -217,6 +322,7 @@ class View {
       Number(g?.origin ?? 0), this.cell) : null;
     this.labels = ok ? g?.labels ?? [] : [];
     this.bounds = null;
+    this.contour = null;
     if (!this.geometry) return;
     const xs = this.geometry.vertices.map((p) => p[0]), ys = this.geometry.vertices.map((p) => p[1]);
     const x0 = minOf(xs), x1 = maxOf(xs), y0 = minOf(ys), y1 = maxOf(ys);
@@ -227,6 +333,7 @@ class View {
   /** @param {Int32Array} cells @param {Float32Array} values */
   setValues(cells, values) {
     this.values = new Map();
+    this.contour = null;
     const n = Math.min(values.length, Math.floor(cells.length / 2));
     for (let k = 0; k < n; k++) {
       if (!Number.isNaN(values[k])) this.values.set(`${cells[2 * k]},${cells[2 * k + 1]}`, values[k]);
@@ -316,6 +423,89 @@ class View {
   }
 
   /**
+   * The contour map of the values, as a canvas of the buffer's size, or null
+   * when there is nothing to contour.  The log-likelihood of each filled
+   * cell, at its center in the plane, is interpolated onto a grid of
+   * CONTOUR_GRID by CONTOUR_GRID points over the centers' extent by
+   * Shepard's method (shepardGrid, as Archive.surface), and the grid is
+   * read at each pixel by bilinear interpolation.  A pixel takes the color
+   * of its band, one of CONTOUR_BANDS equal steps from the lowest value to
+   * the highest; a pixel whose band differs from the next one's is darker,
+   * which draws the contour lines.  The map covers the filled cells only,
+   * the region the survey reached: a pixel in an empty cell, or whose grid
+   * square has a corner with no cell within the support radius, is left
+   * empty, so that the map does not extend the surface where no elite was
+   * found.  The map is kept
+   * until the values, the geometry or the buffer change.
+   * @returns {HTMLCanvasElement|null}
+   */
+  contourMap() {
+    if (this.contour) return this.contour;
+    const g = this.geometry;
+    if (!g || this.values.size < 3 || !Number.isFinite(this.cell)) return null;
+    const keys = [...this.values.keys()];
+    const points = keys.map((key) => {
+      const [i, j] = key.split(",").map(Number);
+      return g.center(i, j);
+    });
+    const vals = keys.map((key) => /** @type {number} */ (this.values.get(key)));
+    const px = points.map((p) => p[0]), py = points.map((p) => p[1]);
+    const x0 = minOf(px), x1 = maxOf(px), y0 = minOf(py), y1 = maxOf(py);
+    if (!(x1 > x0) || !(y1 > y0)) return null;
+    const n = CONTOUR_GRID;
+    const grid = shepardGrid(points, vals, linspace(x0, x1, n), linspace(y0, y1, n));
+    const low = minOf(vals), span = maxOf(vals) - low || 1;
+    const width = this.canvas.width, height = this.canvas.height;
+    const { from } = this.frame();
+    // The filled cells, by a number for each (i, j), so that the map shows
+    // only where the survey has an elite.
+    const SPAN = 1 << 16, OFFSET = 1 << 15;
+    const filled = new Set(keys.map((key) => {
+      const [i, j] = key.split(",").map(Number);
+      return (i + OFFSET) * SPAN + (j + OFFSET);
+    }));
+    const band = new Int16Array(width * height).fill(-1);
+    for (let row = 0; row < height; row++) {
+      for (let col = 0; col < width; col++) {
+        const [x, y] = from((col + 0.5) / this.ratio, (row + 0.5) / this.ratio);
+        const [ci, cj] = g.cellOfPoint(x, y);
+        if (!filled.has((ci + OFFSET) * SPAN + (cj + OFFSET))) continue;
+        const u = ((x - x0) / (x1 - x0)) * (n - 1), v = ((y - y0) / (y1 - y0)) * (n - 1);
+        if (!(u >= 0 && v >= 0 && u <= n - 1 && v <= n - 1)) continue;
+        const i = Math.min(n - 2, Math.floor(u)), j = Math.min(n - 2, Math.floor(v));
+        const fu = u - i, fv = v - j;
+        const a = grid[j * n + i], b = grid[j * n + i + 1];
+        const c = grid[(j + 1) * n + i], d = grid[(j + 1) * n + i + 1];
+        if (Number.isNaN(a) || Number.isNaN(b) || Number.isNaN(c) || Number.isNaN(d)) continue;
+        const value = a * (1 - fu) * (1 - fv) + b * fu * (1 - fv) + c * (1 - fu) * fv + d * fu * fv;
+        band[row * width + col] = Math.min(CONTOUR_BANDS - 1, Math.max(0, Math.floor(((value - low) / span) * CONTOUR_BANDS)));
+      }
+    }
+    const colors = Array.from({ length: CONTOUR_BANDS }, (_, k) => rgbOf((k + 0.5) / CONTOUR_BANDS));
+    const map = document.createElement("canvas");
+    map.width = width;
+    map.height = height;
+    const ctx = /** @type {CanvasRenderingContext2D} */ (map.getContext("2d"));
+    const image = ctx.createImageData(width, height);
+    for (let p = 0; p < band.length; p++) {
+      const k = band[p];
+      if (k < 0) continue;
+      const col = p % width;
+      const right = col + 1 < width ? band[p + 1] : k, below = p + width < band.length ? band[p + width] : k;
+      const edge = (right >= 0 && right !== k) || (below >= 0 && below !== k);
+      const [r, gr, bl] = colors[k];
+      const shade = edge ? 0.55 : 1;
+      image.data[4 * p] = r * shade;
+      image.data[4 * p + 1] = gr * shade;
+      image.data[4 * p + 2] = bl * shade;
+      image.data[4 * p + 3] = 255;
+    }
+    ctx.putImageData(image, 0, 0);
+    this.contour = map;
+    return map;
+  }
+
+  /**
    * Size the buffer to the canvas as shown: devicePixelRatio device pixels
    * for each CSS pixel, and more where the canvas is shown wider than the
    * drawing.  True when the buffer changed, which clears it.
@@ -328,6 +518,7 @@ class View {
     this.ratio = ratio;
     this.canvas.width = width;
     this.canvas.height = height;
+    this.contour = null;
     return true;
   }
 
@@ -366,18 +557,30 @@ class View {
       corners.forEach(([x, y], k) => (k ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
       ctx.closePath();
     };
-    // With a gap, each cell shrinks toward its center; with none, a hairline
-    // in the cell's own color closes the seams that antialiasing leaves.
-    const gap = this.gapPixels();
-    for (const [key, v] of this.values) {
-      const [i, j] = key.split(",").map(Number);
-      path(this.insetCorners(i, j, gap, to));
-      ctx.fillStyle = color((v - low) / span);
-      ctx.fill();
-      if (gap === 0) {
-        ctx.lineWidth = 0.6;
-        ctx.strokeStyle = ctx.fillStyle;
-        ctx.stroke();
+    if (this.mode === "contour") {
+      // The contour map, drawn once for each set of values and size of the
+      // canvas, and then copied.
+      const map = this.contourMap();
+      if (map) {
+        ctx.save();
+        ctx.setTransform(1, 0, 0, 1, 0, 0);
+        ctx.drawImage(map, 0, 0);
+        ctx.restore();
+      }
+    } else {
+      // With a gap, each cell shrinks toward its center; with none, a hairline
+      // in the cell's own color closes the seams that antialiasing leaves.
+      const gap = this.gapPixels();
+      for (const [key, v] of this.values) {
+        const [i, j] = key.split(",").map(Number);
+        path(this.insetCorners(i, j, gap, to));
+        ctx.fillStyle = color((v - low) / span);
+        ctx.fill();
+        if (gap === 0) {
+          ctx.lineWidth = 0.6;
+          ctx.strokeStyle = ctx.fillStyle;
+          ctx.stroke();
+        }
       }
     }
     // The hovered cell has a thin outline; the selected one a thick outline
@@ -483,6 +686,7 @@ function render({ model, el }) {
   const read = () => {
     const gap = model.get("gap");
     view.gap = typeof gap === "number" ? gap : "auto";
+    view.mode = model.get("mode") === "contour" ? "contour" : "cells";
     view.setGeometry(model.get("geometry"));
     view.setValues(numbers(model.get("cells"), Int32Array), numbers(model.get("values"), Float32Array));
     view.draw();
@@ -531,7 +735,7 @@ function render({ model, el }) {
     view.draw();
   });
   read();
-  const fields = ["geometry", "cells", "values", "gap"];
+  const fields = ["geometry", "cells", "values", "gap", "mode"];
   for (const f of fields) model.on(`change:${f}`, read);
   canvas.addEventListener("mousemove", onMove);
   canvas.addEventListener("click", onClick);

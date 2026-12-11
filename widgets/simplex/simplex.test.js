@@ -1,9 +1,11 @@
 // @vitest-environment happy-dom
 import { expect, test } from "vitest";
 import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { createModel, mount } from "../host.js";
 import { channel } from "../link.js";
-import simplex, { onLongestSide, simplexGeometry, viewOf as viewOfCanvas } from "./simplex.js";
+import simplex, { linspace, onLongestSide, shepardGrid, simplexGeometry, viewOf as viewOfCanvas }
+  from "./simplex.js";
 
 const geometry = { vertices: [[0, 0], [1, 0], [0.5, 0.8]], origin: 0, cell: 0.25, labels: ["A", "B", "C"] };
 
@@ -12,6 +14,26 @@ test("a cell maps to the plane and back", () => {
   for (const [i, j] of [[0, 0], [3, 2], [-1, 4], [5, -2]]) {
     const [x, y] = g.center(i, j);
     expect(g.cellOfPoint(x, y)).toEqual([i, j]);
+  }
+});
+
+test("the contour view's field equals Python's shepard_grid", () => {
+  /** @type {any} */
+  // Vite rewrites new URL(path, import.meta.url) for the browser, so the
+  // path is joined to the file's own folder.
+  const here = fileURLToPath(import.meta.url).replace(/[^/]*$/, "");
+  const F = JSON.parse(readFileSync(`${here}../../web/fixtures/shepard.json`, "utf8"));
+  for (const c of F.cases) {
+    const xs = linspace(Math.min(...c.points.map((/** @type {number[]} */ p) => p[0])),
+      Math.max(...c.points.map((/** @type {number[]} */ p) => p[0])), c.n);
+    const ys = linspace(Math.min(...c.points.map((/** @type {number[]} */ p) => p[1])),
+      Math.max(...c.points.map((/** @type {number[]} */ p) => p[1])), c.n);
+    const got = shepardGrid(c.points, c.values, xs, ys);
+    c.grid.forEach((/** @type {number|null} */ want, /** @type {number} */ k) => {
+      if (want === null) expect(got[k]).toBeNaN();
+      else expect(Math.abs(got[k] - want)).toBeLessThan(1e-9 * Math.abs(want));
+    });
+    expect(c.grid.some((/** @type {number|null} */ v) => v !== null)).toBe(true);
   }
 });
 

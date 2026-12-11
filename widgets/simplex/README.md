@@ -21,6 +21,7 @@ use this key to find their data for the cell.
 | `geometry` | read | `{ vertices, origin, cell, labels }`: the vertices P1, P2 and P3 as `[x, y]`, the grid, and a label for each vertex |
 | `cells` | read | the cells that have a value, as int32 pairs `i0, j0, i1, j1, ...` |
 | `values` | read | the value of each cell, as float32, in the order of `cells`; a NaN value is not drawn |
+| `mode` | read | `"cells"` to fill each cell with its value, or `"contour"` for a contour map of the values; cells when the field is missing |
 | `selected` | write | the key of the cell last clicked, or null |
 | `gap` | read | the gap between cells in CSS pixels, or `"auto"` (also when missing): no gap for cells under 12 pixels across, else 5% of a cell, between 1 and 2 pixels. Each side of a cell moves half the gap inward, at right angles to it, so a gap is centered on its grid line |
 | `group` | read | the name of the linked-selection group |
@@ -47,6 +48,15 @@ The canvas draws in CSS pixels on a buffer of `devicePixelRatio` device
 pixels for each, so the chart is sharp on a screen of high density. When a
 host shows the canvas wider than its drawing size, the buffer grows with it,
 so the chart is sharp at any size.
+
+The contour view interpolates the values of the filled cells, at their
+centers, onto a grid of 200 by 200 points by Shepard's method, as
+`hifuku.utils.shepard_grid` and `Archive.surface` do (`shepardGrid`), and
+draws twelve bands of the color scale between the lowest and the highest
+value, with a darker line between bands. It covers the filled cells only,
+the region that has values, so it does not extend the surface beyond them.
+The map is drawn again only when the values, the geometry or the size of
+the canvas change, so a hover does not recompute it.
 
 The triangle is drawn with its longest side as a horizontal base and the
 third vertex above it, whatever the orientation of the vertices given. The

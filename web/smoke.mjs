@@ -137,6 +137,22 @@ try {
   console.log(`     readout: ${done}`);
   check(/halt rule stopped|whole budget/.test(done), "the synthetic gene B runs to its end");
 
+  // The contour view: a map of the archive's log-likelihoods, which the page
+  // remembers, and the cell view again.
+  await page.locator(".hifuku-app .view-switch [data-mode=contour]").click();
+  const contour = await page.evaluate(async () => {
+    const m = await import(new URL("widgets/simplex/simplex.js", location.href).href);
+    const view = m.viewOf(document.querySelector(".hifuku-app canvas.simplex"));
+    const map = view.contourMap();
+    const pixels = map ? map.getContext("2d").getImageData(0, 0, map.width, map.height).data : [];
+    let painted = 0;
+    for (let k = 3; k < pixels.length; k += 4) if (pixels[k] > 0) painted++;
+    return { mode: view.mode, painted, stored: localStorage.getItem("hifuku.chartView") };
+  });
+  check(contour.mode === "contour" && contour.painted > 1000 && contour.stored === "contour",
+    "the Contours switch draws a contour map of the archive, and the page remembers it");
+  await page.locator(".hifuku-app .view-switch [data-mode=cells]").click();
+
   // Hover over the canvas until the pointer is on a filled niche (the chart
   // outlines it at once), rest there, and then the trace and tree follow it.
   const canvas = page.locator(".hifuku-app canvas.simplex");

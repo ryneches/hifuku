@@ -835,6 +835,24 @@ def landscape_fixture(constants: dict) -> dict:
             "cases": cases}
 
 
+def shepard_fixture() -> dict:
+    """Scattered values interpolated by hifuku.utils.shepard_grid onto small
+    grids, with its default radius, for the chart widget's contour view."""
+    from hifuku.utils import shepard_grid
+    rng = np.random.default_rng(7)
+    cases = []
+    for n_points, n_grid in ((3, 5), (12, 9), (40, 17), (90, 25)):
+        points = rng.uniform(-0.3, 1.2, size=(n_points, 2))
+        values = rng.normal(-1500.0, 6.0, size=n_points)
+        xs = np.linspace(points[:, 0].min(), points[:, 0].max(), n_grid)
+        ys = np.linspace(points[:, 1].min(), points[:, 1].max(), n_grid)
+        X, Y = np.meshgrid(xs, ys)
+        Z = shepard_grid(points, values, X, Y)
+        cases.append({"points": points.tolist(), "values": values.tolist(), "n": n_grid,
+                      "grid": [None if np.ma.is_masked(v) else float(v) for v in Z.ravel()]})
+    return {"cases": cases}
+
+
 def halt_fixture() -> dict:
     from hifuku.constants import HALT_QD_GUARD_DOUBLINGS, HALT_QD_GUARD_VARIATIONS
     from hifuku.driver import _qd_decision
@@ -998,6 +1016,7 @@ def main(argv=None) -> None:
         _dump(args.fixtures / "host_math.json", host_math_fixture(vertex_sets, DATASETS))
         _dump(args.fixtures / "rng.json", rng_fixture())
         _dump(args.fixtures / "landscape.json", landscape_fixture(constants))
+        _dump(args.fixtures / "shepard.json", shepard_fixture())
         _dump(args.fixtures / "halt.json", halt_fixture())
         for name, value in gpu_fixtures().items():
             _dump(args.fixtures / f"{name}.json", value)

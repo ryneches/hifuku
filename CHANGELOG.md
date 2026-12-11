@@ -19,6 +19,13 @@ describe only what is current.
 - While the walker probe runs, the readout names each walker count that
   it times.
 - The chart of the browser application names the gene on it.
+- A contour view of the chart, beside the view of cells: a switch in the
+  canvas's corner chooses it, and the page remembers the choice. The chart
+  widget's `mode` field selects it in a notebook too. The elite
+  log-likelihoods are interpolated by Shepard's method as
+  `hifuku.utils.shepard_grid` does, and drawn as twelve bands of the
+  viridis scale with a line between bands, over the filled niches only.
+  A test compares the widget's field with Python's.
 
 ### Changed
 - On a wide screen the browser application fills the window below the
