@@ -118,6 +118,10 @@ async function main() {
     el("div", { class: "statusbar" }, [readout, status]),
     spoken);
   root.classList.add("started");
+  // On a wide screen the readout is one line, cut short when it is long; its
+  // title holds the whole text.
+  new MutationObserver(() => { readout.title = readout.textContent ?? ""; })
+    .observe(readout, { childList: true, characterData: true, subtree: true });
   // The narrow layout: a scrolling page, with the tools in a bottom sheet.
   // The width is Material's breakpoint for its sidebars, as in app.css.
   const narrow = window.matchMedia("(max-width: 59.9375em)");

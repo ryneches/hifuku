@@ -154,6 +154,9 @@
   .hifuku-app .side { border-left: 1px solid var(--hf-line); overflow: hidden; }
   .hifuku-app .side.empty { border-left: 0; }
   .hifuku-app .rail { border-left: 1px solid var(--hf-line); }
+  /* The readout keeps to one line, so a long message cannot make the bar
+     taller and move the canvas; its whole text is its title. */
+  .hifuku-app .readout { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: 1 1 auto; }
   .hifuku-app svg.tree { flex: 1; min-height: 8rem; height: auto; aspect-ratio: auto !important; }
 }
 
