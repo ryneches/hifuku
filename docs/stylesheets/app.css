@@ -2,12 +2,19 @@
    type and buttons come from Material for MkDocs, so the page follows the
    site's palette and its light and dark schemes.
 
-   On a wide screen the page is an application that fills the window below
-   the site's header: the commands along the top, the chart as the canvas,
-   a column of tools at its right with the rail that opens them, and the
-   readout along the bottom.  On a narrow screen it is a page that scrolls,
-   and the tools open in a bottom sheet.  60em is Material's breakpoint for
-   its sidebars. */
+   The application fills the window below the site's header, and the page
+   does not scroll.  main.js sets one of two layouts on the application:
+
+   - wide: the commands along the top, the chart as the canvas, a column of
+     tools at its right with the rail that opens them, and the readout
+     along the bottom;
+   - sheet, for a phone held upright: compact commands, the chart, and a
+     sheet at the bottom with a grip, the readout, the tools as tabs, and
+     one tool at a time.  The sheet rests, rises to half the height, or to
+     most of it (data-sheet), and the chart takes the height it leaves.
+
+   The regions are cells of one grid, so the two layouts arrange the same
+   elements. */
 
 .hifuku-app {
   /* Hairlines between the regions, in place of cards and shadows. */
@@ -26,16 +33,42 @@
 /* Material's md-button sets display, which would show a hidden button. */
 .hifuku-app [hidden] { display: none !important; }
 
+/* The page gives the application all of its width and the window's height
+   below the header: no title (it stays for screen readers), no margins, no
+   footer.  main.js sets --app-top to where the application starts. */
+@media screen {
+  .md-main__inner:has(.hifuku-app) { max-width: none; margin-top: 0; }
+  .md-content:has(.hifuku-app) { max-width: none; }
+  .md-content__inner:has(.hifuku-app) { margin: 0; padding: 0; }
+  .md-content__inner:has(.hifuku-app)::before { display: none; }
+  .md-content__inner:has(.hifuku-app) > h1 {
+    position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); }
+  body:has(.hifuku-app.started) .md-footer { display: none; }
+}
+.hifuku-app.started { display: grid; height: calc(100dvh - var(--app-top, 0px)); overflow: hidden; }
+/* The workspace's parts are cells of the application's grid. */
+.hifuku-app .workspace { display: contents; }
+.hifuku-app .controls { grid-area: controls; }
+.hifuku-app .progress { grid-area: progress; }
+.hifuku-app .canvas { grid-area: canvas; }
+.hifuku-app .side { grid-area: side; }
+.hifuku-app .rail { grid-area: rail; }
+.hifuku-app .statusbar { grid-area: status; }
+.hifuku-app .grip { grid-area: grip; }
+
 /* The commands. */
-.hifuku-app .controls { display: flex; flex-wrap: wrap; gap: 0.6rem 1rem; align-items: center;
+.hifuku-app .controls { position: relative; display: flex; flex-wrap: wrap; gap: 0.6rem 1rem; align-items: center;
   padding: 0.5rem 0.8rem; }
+.hifuku-app .pickers { display: flex; flex-wrap: wrap; gap: 0.6rem 1rem; align-items: center; min-width: 0; }
 .hifuku-app .controls label { font-size: 0.75rem; display: flex; align-items: center; gap: 0.4rem; min-width: 0; }
-.hifuku-app .controls .actions { display: flex; gap: 0.5rem; margin-left: auto; }
+.hifuku-app .controls .actions { display: flex; gap: 0.5rem; margin-left: auto; align-items: center; }
 .hifuku-app select { font: inherit; padding: 0.2rem 0.4rem; border-radius: 0.2rem;
   border: 1px solid var(--md-default-fg-color--lighter); background: var(--md-default-bg-color);
   color: var(--md-default-fg-color); min-width: 0; max-width: 100%; }
 .hifuku-app .controls .md-button { margin: 0; cursor: pointer; padding: 0.35em 1.2em; }
 .hifuku-app .controls .md-button[disabled] { opacity: 0.45; cursor: default; pointer-events: none; }
+/* The picker, the menu button and the menu belong to the sheet layout. */
+.hifuku-app .picker, .hifuku-app .more, .hifuku-app .menu { display: none; }
 /* The primary button glints while a run goes on.  The glint is a layer that
    moves by transform, which the browser animates apart from the page's
    script, so the work of a checkpoint does not make it stutter. */
@@ -68,12 +101,13 @@
 /* The tools: panels in one column, each with a heading and a close button.
    The tree grows into the column's spare height; the others take the
    height of their content, and scroll past a part of the column. */
-.hifuku-app .side { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+.hifuku-app .side { display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden;
+  background: var(--md-default-bg-color); }
 .hifuku-app .tool { display: flex; flex-direction: column; min-height: 0; flex: 0 1 auto;
   max-height: 40%; border-bottom: 1px solid var(--hf-line); }
+.hifuku-app .tool.grow { flex: 1 1 0; max-height: none; }
 /* The help is read once and then scrolled; it gives the tree the room. */
 .hifuku-app .tool.tool-help { max-height: 30%; }
-.hifuku-app .tool.grow { flex: 1 1 0; max-height: none; }
 .hifuku-app .tool-head { display: flex; align-items: center; gap: 0.5rem; padding: 0.5rem 0.4rem 0.2rem 0.8rem; }
 .md-typeset .hifuku-app .tool-title { font-size: 0.75rem; font-weight: 700; margin: 0; letter-spacing: 0;
   color: var(--md-default-fg-color); }
@@ -86,27 +120,33 @@
 .hifuku-app .toggle { font-size: 0.7rem; color: var(--hf-muted); cursor: pointer; }
 
 /* The rail: one button for each tool, lit while its tool is open. */
-.hifuku-app .rail { display: flex; flex-direction: column; align-items: center; gap: 0.3rem; padding: 0.5rem 0; }
+.hifuku-app .rail { display: flex; flex-direction: column; align-items: center; gap: 0.3rem; padding: 0.5rem 0;
+  background: var(--md-default-bg-color); }
 .hifuku-app .rail-button { width: 2rem; height: 2rem; display: grid; place-items: center; padding: 0;
   border: 0; border-radius: 0.3rem; background: none; cursor: pointer; color: var(--hf-muted); }
 .hifuku-app .rail-button svg { width: 1.2rem; height: 1.2rem; fill: currentColor; }
 .hifuku-app .rail-button:hover { color: var(--md-default-fg-color); }
 .hifuku-app .rail-button[aria-pressed="true"] { color: var(--md-primary-fg-color);
   background: color-mix(in srgb, var(--md-primary-fg-color) 12%, transparent); }
-.hifuku-app .rail-button:focus-visible, .hifuku-app .tool-close:focus-visible {
+.hifuku-app .rail-button:focus-visible, .hifuku-app .tool-close:focus-visible,
+.hifuku-app .grip:focus-visible, .hifuku-app .picker:focus-visible, .hifuku-app .more:focus-visible {
   outline: 2px solid var(--md-accent-fg-color); outline-offset: 1px; }
 
-/* The readout along the bottom, and the device at its right. */
+/* The readout along the bottom, and the device at its right.  The readout
+   keeps to one line, so a long message cannot make the bar taller and move
+   the canvas; its whole text is its title. */
 .hifuku-app .statusbar { display: flex; justify-content: space-between; align-items: baseline; gap: 1.5rem;
-  padding: 0.35rem 0.8rem; font-size: 0.7rem; color: var(--hf-muted); border-top: 1px solid var(--hf-line); }
-.hifuku-app .readout { margin: 0; min-width: 0; }
+  padding: 0.35rem 0.8rem; font-size: 0.7rem; color: var(--hf-muted); border-top: 1px solid var(--hf-line);
+  background: var(--md-default-bg-color); min-width: 0; }
+.hifuku-app .readout { margin: 0; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  flex: 1 1 auto; }
 .hifuku-app .statusbar .status { font-size: inherit; text-align: right; white-space: nowrap;
   overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 0 1 auto; }
 
 /* The widgets in their tools. */
 .hifuku-app .tool-tree .tool-body { display: flex; flex-direction: column; }
 .hifuku-app .tree-panel { flex: 1; display: flex; flex-direction: column; min-height: 0; }
-.hifuku-app svg.tree { width: 100%; aspect-ratio: 1; }
+.hifuku-app svg.tree { width: 100%; flex: 1; min-height: 6rem; height: auto; aspect-ratio: auto !important; }
 .hifuku-app svg.tree .edge { stroke: currentColor; }
 .hifuku-app svg.tree text { fill: currentColor; font-family: var(--md-text-font-family, sans-serif); }
 .hifuku-app .note { font-size: 0.7rem; color: var(--hf-muted); margin: 0.3rem 0; }
@@ -130,72 +170,89 @@
 }
 .md-typeset .hifuku-app .diagnostics table.rates tr.chosen td { color: var(--md-primary-fg-color); font-weight: 700; }
 
-/* The bottom sheet's head shows only on a narrow screen. */
-.hifuku-app .sheet-head { display: none; }
-
-@media screen and (min-width: 60em) {
-  /* The page gives the application all of its width and the window's
-     height below the header: no title (it stays for screen readers), no
-     margins, no footer.  main.js sets --app-top to where the application
-     starts. */
-  .md-main__inner:has(.hifuku-app) { max-width: none; margin-top: 0; }
-  .md-content:has(.hifuku-app) { max-width: none; }
-  .md-content__inner:has(.hifuku-app) { margin: 0; padding: 0; }
-  .md-content__inner:has(.hifuku-app)::before { display: none; }
-  .md-content__inner:has(.hifuku-app) > h1 {
-    position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); }
-  body:has(.hifuku-app) .md-footer { display: none; }
-  .hifuku-app.started { display: grid; grid-template-rows: auto auto minmax(0, 1fr) auto;
-    height: calc(100dvh - var(--app-top, 0px)); }
-  .hifuku-app .workspace { display: grid; min-height: 0;
-    grid-template-columns: minmax(0, 1fr) var(--hf-tools-width) var(--hf-rail-width); }
-  /* With every tool closed, the chart takes the column's width. */
-  .hifuku-app .workspace:has(.side.empty) { grid-template-columns: minmax(0, 1fr) 0 var(--hf-rail-width); }
-  .hifuku-app .side { border-left: 1px solid var(--hf-line); overflow: hidden; }
-  .hifuku-app .side.empty { border-left: 0; }
-  .hifuku-app .rail { border-left: 1px solid var(--hf-line); }
-  /* The readout keeps to one line, so a long message cannot make the bar
-     taller and move the canvas; its whole text is its title. */
-  .hifuku-app .readout { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: 1 1 auto; }
-  .hifuku-app svg.tree { flex: 1; min-height: 8rem; height: auto; aspect-ratio: auto !important; }
+/* ---- The wide layout ---- */
+.hifuku-app[data-layout="wide"] {
+  grid-template-columns: minmax(0, 1fr) var(--hf-tools-width) var(--hf-rail-width);
+  grid-template-rows: auto auto minmax(0, 1fr) auto;
+  grid-template-areas: "controls controls controls" "progress progress progress"
+                       "canvas side rail" "status status status";
 }
+/* With every tool closed, the chart takes the column's width. */
+.hifuku-app[data-layout="wide"]:has(.side.empty) { grid-template-columns: minmax(0, 1fr) 0 var(--hf-rail-width); }
+.hifuku-app[data-layout="wide"] .side { border-left: 1px solid var(--hf-line); }
+.hifuku-app[data-layout="wide"] .side.empty { border-left: 0; }
+.hifuku-app[data-layout="wide"] .rail { border-left: 1px solid var(--hf-line); }
+.hifuku-app[data-layout="wide"] .grip { display: none; }
 
-@media screen and (max-width: 59.9375em) {
-  /* A smaller heading, so the chart starts higher on the screen. */
-  .md-content:has(.hifuku-app) .md-typeset h1 { font-size: 1.5em; margin-bottom: 0.4em; }
-  .hifuku-app .controls { padding: 0.2rem 0 0.5rem; gap: 0.4rem 0.6rem; }
-  .hifuku-app .controls .actions { margin-left: 0; }
-  .hifuku-app .controls .md-button { padding: 0.25em 0.8em; font-size: 0.7rem; }
-  .hifuku-app .canvas { padding: 0.4rem; border-radius: 0.3rem; margin-top: 0.4rem; }
-  /* The rail is a row of buttons under the chart.  While the sheet is
-     closed no tool is in view, so no button is lit. */
-  .hifuku-app .rail { flex-direction: row; justify-content: center; padding: 0.4rem 0; }
-  .hifuku-app:not(:has(.side.open)) .rail-button[aria-pressed="true"] { color: var(--hf-muted); background: none; }
-  .hifuku-app .statusbar { flex-direction: column; gap: 0.2rem; border-top: 0; padding: 0.2rem 0; }
-  .hifuku-app .statusbar .status { text-align: left; white-space: normal; }
-  /* The sheet leaves room above it for the chart, which scrolls to just
-     below the header when the sheet opens (main.js sets --chart-room). */
-  .hifuku-app .chart { scroll-margin-top: 3rem; }
-  .hifuku-app .side {
-    position: fixed; left: 0; right: 0; bottom: 0; z-index: 4;
-    max-height: max(14rem, calc(100dvh - var(--chart-room, 50dvh))); overflow-y: auto;
-    background: var(--md-default-bg-color); box-shadow: var(--md-shadow-z3);
-    border-radius: 0.8rem 0.8rem 0 0; padding: 0.4rem 0 1rem;
-    transform: translateY(100%); visibility: hidden;
-    transition: transform 0.25s ease, visibility 0s linear 0.25s;
-  }
-  .hifuku-app .side.open { transform: none; visibility: visible; transition: transform 0.25s ease; }
-  /* The sheet scrolls, so each tool takes the height of its content. */
-  .hifuku-app .tool, .hifuku-app .tool.grow, .hifuku-app .tool.tool-help { flex: none; max-height: none; }
-  /* Room below the chart, so it can scroll above an open sheet. */
-  .hifuku-app:has(.side.open) { padding-bottom: 50vh; }
-  .hifuku-app .sheet-head { display: flex; justify-content: space-between; align-items: center;
-    position: sticky; top: 0; z-index: 1; background: var(--md-default-bg-color); padding: 0 0.8rem; }
-  .hifuku-app .grip { width: 2.5rem; height: 0.25rem; border-radius: 1rem;
-    background: var(--md-default-fg-color--lighter); margin: 0 auto; }
-  .hifuku-app .sheet-close { padding: 0.2rem 0.6rem; font-size: 0.7rem; }
-  .hifuku-app .side svg.tree { max-height: 30vh; }
+/* ---- The sheet layout ---- */
+.hifuku-app[data-layout="sheet"] {
+  --hf-sheet: 0px;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto auto minmax(6rem, 1fr) auto auto auto var(--hf-sheet);
+  grid-template-areas: "controls" "progress" "canvas" "grip" "status" "rail" "side";
+  transition: grid-template-rows 0.25s ease;
 }
+.hifuku-app[data-layout="sheet"][data-sheet="half"] { --hf-sheet: 45%; }
+.hifuku-app[data-layout="sheet"][data-sheet="full"] { --hf-sheet: 72%; }
+.hifuku-app[data-layout="sheet"] .canvas { padding: 0.4rem; }
+.hifuku-app[data-layout="sheet"] .gene-pin { top: 0.4rem; left: 0.6rem; }
+/* The sheet: the grip, the readout, the tabs and the active tool, as one
+   surface with a rounded top over the desk. */
+.hifuku-app[data-layout="sheet"] .grip { display: grid; place-items: center; height: 1.4rem; padding: 0; border: 0;
+  cursor: pointer; background: var(--md-default-bg-color); border-radius: 0.8rem 0.8rem 0 0;
+  box-shadow: 0 -1px 4px rgb(0 0 0 / 0.12); touch-action: none; }
+.hifuku-app[data-layout="sheet"] .grip-bar { width: 2.5rem; height: 0.25rem; border-radius: 1rem;
+  background: var(--md-default-fg-color--lighter); }
+.hifuku-app[data-layout="sheet"] .statusbar { flex-direction: row; border-top: 0; padding: 0 0.8rem 0.2rem;
+  touch-action: none; }
+.hifuku-app[data-layout="sheet"] .statusbar .status { display: none; }
+.hifuku-app[data-layout="sheet"] .rail { flex-direction: row; justify-content: space-around; padding: 0.1rem 0.4rem 0.3rem;
+  border-bottom: 1px solid var(--hf-line); touch-action: none; }
+.hifuku-app[data-layout="sheet"] .rail-button { width: 3rem; height: 2.2rem; }
+.hifuku-app[data-layout="sheet"] .rail-button[aria-pressed="true"] { background: none; }
+.hifuku-app[data-layout="sheet"] .rail-button.active[aria-pressed="true"] {
+  color: var(--md-primary-fg-color); box-shadow: inset 0 -2px 0 var(--md-primary-fg-color); border-radius: 0; }
+
+/* ---- A compact window, in either layout ---- */
+/* One row of commands: a picker button for the example and the gene, the
+   primary button, and a menu for Restart and Download. */
+.hifuku-app[data-compact="true"] .controls { flex-wrap: nowrap; gap: 0.5rem; padding: 0.4rem 0.6rem; }
+.hifuku-app[data-compact="true"] .picker { display: flex; align-items: center; gap: 0.3rem; min-width: 0;
+  flex: 1 1 auto; max-width: 28rem; font: inherit; font-size: 0.75rem; padding: 0.3rem 0.5rem; border-radius: 0.2rem;
+  cursor: pointer; border: 1px solid var(--md-default-fg-color--lighter); background: var(--md-default-bg-color);
+  color: var(--md-default-fg-color); }
+.hifuku-app[data-compact="true"] .picker::after { content: "▾"; color: var(--hf-muted); }
+.hifuku-app[data-compact="true"] .picker-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  min-width: 0; flex: 1 1 auto; text-align: left; }
+.hifuku-app[data-compact="true"] .pickers { display: none; }
+.hifuku-app[data-compact="true"].picking .pickers {
+  display: grid; gap: 0.6rem; position: absolute; top: 100%; left: 0.6rem; width: min(24rem, calc(100% - 1.2rem));
+  z-index: 5; padding: 0.7rem; background: var(--md-default-bg-color); border-radius: 0.3rem;
+  box-shadow: var(--md-shadow-z2); }
+.hifuku-app[data-compact="true"].picking .pickers label { display: grid; gap: 0.2rem; }
+.hifuku-app[data-compact="true"] .controls .actions { margin-left: auto; flex: none; gap: 0.2rem; }
+.hifuku-app[data-compact="true"] .controls .md-button { padding: 0.3em 0.9em; font-size: 0.75rem; }
+.hifuku-app[data-compact="true"] .actions > .md-button:not(.md-button--primary) { display: none; }
+.hifuku-app[data-compact="true"] .more { display: grid; place-items: center; width: 1.8rem; height: 1.8rem;
+  padding: 0; border: 0; background: none; cursor: pointer; font-size: 1.1rem; color: var(--hf-muted); }
+.hifuku-app[data-compact="true"].menu-open .menu {
+  display: grid; position: absolute; top: 100%; right: 0.6rem; z-index: 5; min-width: 10rem; padding: 0.3rem 0;
+  background: var(--md-default-bg-color); border-radius: 0.3rem; box-shadow: var(--md-shadow-z2); }
+.hifuku-app[data-compact="true"] .menu button { font: inherit; font-size: 0.75rem; text-align: left;
+  padding: 0.5rem 0.9rem; border: 0; background: none; cursor: pointer; color: var(--md-default-fg-color); }
+.hifuku-app[data-compact="true"] .menu button[disabled] { color: var(--hf-muted); opacity: 0.6; cursor: default; }
+/* One tool at a time, filling its space; its close button lowers the sheet
+   or hides the column. */
+.hifuku-app[data-compact="true"] .tool { display: none; }
+.hifuku-app[data-compact="true"] .tool.active { display: flex; flex: 1 1 0; max-height: none; border-bottom: 0; }
+/* In the wide layout the column can be hidden, and the chart takes its width. */
+.hifuku-app[data-layout="wide"][data-compact="true"].tools-hidden {
+  grid-template-columns: minmax(0, 1fr) 0 var(--hf-rail-width); }
+.hifuku-app[data-layout="wide"][data-compact="true"].tools-hidden .side { border-left: 0; }
+.hifuku-app[data-layout="wide"][data-compact="true"] .rail-button[aria-pressed="true"] { background: none; }
+.hifuku-app[data-layout="wide"][data-compact="true"] .rail-button.active[aria-pressed="true"] {
+  background: color-mix(in srgb, var(--md-primary-fg-color) 12%, transparent); }
+.hifuku-app[data-layout="wide"][data-compact="true"] { --hf-tools-width: min(20rem, 42vw); }
 
 /* Text for screen readers only. */
 .hifuku-app .visually-hidden {
@@ -204,8 +261,8 @@
 }
 
 /* Under reduced motion, nothing slides: the glint becomes a slow, soft
-   change of brightness, the progress bar steps, and the bottom sheet fades
-   in place. */
+   change of brightness, the progress bar steps, and the sheet moves at
+   once. */
 @keyframes hifuku-pulse { from { opacity: 0; } 50% { opacity: 1; } to { opacity: 0; } }
 @media (prefers-reduced-motion: reduce) {
   .hifuku-app .md-button--primary.running::after {
@@ -213,13 +270,7 @@
     animation: hifuku-pulse 3s ease-in-out infinite;
   }
   .hifuku-app .progress .bar { transition: none; }
-}
-/* Material turns every transition off under reduced motion, so the sheet
-   fades in with an animation; it closes at once. */
-@keyframes hifuku-fade-in { from { opacity: 0; } to { opacity: 1; } }
-@media screen and (max-width: 59.9375em) and (prefers-reduced-motion: reduce) {
-  .hifuku-app .side { transform: none; }
-  .hifuku-app .side.open { animation: hifuku-fade-in 0.2s ease-out; }
+  .hifuku-app[data-layout="sheet"] { transition: none; }
 }
 
 /* The browser benchmark page. */

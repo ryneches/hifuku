@@ -92,6 +92,8 @@ function el(tag, attrs = {}, children = []) {
 export function createTools(rail, column, tools, { defaults, storage = globalThis.localStorage ?? null,
                                                     onChange = () => {}, onPress = () => false }) {
   const open = openAtStart(storage, tools.map((t) => t.id), defaults);
+  /** @type {string|null} */
+  let active = null;
   /** @type {Map<string, {panel: HTMLElement, button: HTMLElement, pin: HTMLElement}>} */
   const parts = new Map();
   for (const tool of tools) {
@@ -130,6 +132,23 @@ export function createTools(rail, column, tools, { defaults, storage = globalThi
     toggle(id) { if (open.has(id)) api.close(id); else api.open(id); },
     /** The label beside a tool's title, for what it shows. @param {string} id */
     pin: (id) => /** @type {HTMLElement} */ (parts.get(id)?.pin),
+    /**
+     * Mark one tool as the active one, or none: the tab that a layout of
+     * one tool at a time shows.  Its panel and its button get the class
+     * "active".
+     * @param {string|null} id
+     */
+    setActive(id) {
+      active = id !== null && parts.has(id) ? id : null;
+      for (const [key, { panel, button }] of parts) {
+        panel.classList.toggle("active", key === active);
+        button.classList.toggle("active", key === active);
+      }
+    },
+    /** The active tool, or null. */
+    active: () => active,
+    /** Draw the panels and the buttons from the open tools again. */
+    refresh: () => show(),
     /** The tools that are open. */
     openIds: () => new Set(open),
   };

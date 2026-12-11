@@ -104,41 +104,88 @@ async function main() {
   const genePin = el("span", { class: "gene-pin" });
   const diagnostics = createDiagnostics();
   diagnostics.setDevice(opened.adapterInfo, arithmetic.name, opened.limits);
-  // The page as an application: the commands along the top, the chart as
-  // the canvas, the tools in a column at its right with the rail that opens
-  // them, and the readout along the bottom.
+  // The page as an application, in one of two layouts (app.css).  Wide: the
+  // commands along the top, the chart as the canvas, the tools in a column
+  // at its right with the rail that opens them, and the readout along the
+  // bottom.  Sheet, for a phone held upright: compact commands, the chart,
+  // and below it a sheet with a grip, the readout, the rail as tabs, and
+  // one tool at a time.
   const canvasArea = el("div", { class: "canvas" }, [genePin, chartBox]);
-  const side = el("div", { class: "side", "aria-label": "Tools" });
+  const side = el("div", { class: "side", role: "region", "aria-label": "Tools" });
   const rail = el("nav", { class: "rail", "aria-label": "Tools" });
+  const grip = el("button", { class: "grip", type: "button", "aria-label": "Show more of the tools" },
+    [el("span", { class: "grip-bar" })]);
+  // In the sheet layout the two selects are behind one button, and Restart
+  // and Download behind a menu.
+  const pickers = el("div", { class: "pickers", id: "hifuku-pickers" }, [el("label", {}, ["Example ", example]),
+    el("label", {}, ["Gene ", gene])]);
+  const pickerLabel = el("span", { class: "picker-label" });
+  const picker = el("button", { class: "picker", type: "button", "aria-expanded": "false",
+    "aria-controls": "hifuku-pickers" }, [pickerLabel]);
+  const menuRestart = /** @type {HTMLButtonElement} */ (el("button", { type: "button", role: "menuitem" }, ["Restart"]));
+  const menuSave = /** @type {HTMLButtonElement} */ (el("button", { type: "button", role: "menuitem" }, ["Download JSON"]));
+  const menu = el("div", { class: "menu", role: "menu", id: "hifuku-menu" }, [menuRestart, menuSave]);
+  const more = el("button", { class: "more", type: "button", "aria-label": "More actions", "aria-haspopup": "menu",
+    "aria-expanded": "false", "aria-controls": "hifuku-menu" }, ["⋮"]);
   root.append(
-    el("div", { class: "controls" }, [el("label", {}, ["Example ", example]),
-      el("label", {}, ["Gene ", gene]), el("div", { class: "actions" }, [go, restart, save])]),
+    el("div", { class: "controls" }, [picker, pickers, el("div", { class: "actions" }, [go, restart, save, more, menu])]),
     progress,
-    el("div", { class: "workspace" }, [canvasArea, side, rail]),
+    el("div", { class: "workspace" }, [canvasArea, grip, side, rail]),
     el("div", { class: "statusbar" }, [readout, status]),
     spoken);
   root.classList.add("started");
+  /** Show or hide the selects behind the picker, and the menu. @param {boolean} show */
+  const showPickers = (show) => {
+    root.classList.toggle("picking", show);
+    picker.setAttribute("aria-expanded", String(show));
+  };
+  /** @param {boolean} show */
+  const showMenu = (show) => {
+    root.classList.toggle("menu-open", show);
+    more.setAttribute("aria-expanded", String(show));
+    if (show) {
+      // Restart shows in the menu while the run can be restarted from it;
+      // after a run the primary button is Restart itself.
+      menuRestart.hidden = restart.hidden;
+      menuRestart.disabled = restart.disabled;
+      menuSave.disabled = save.disabled;
+    }
+  };
+  picker.addEventListener("click", (e) => { e.stopPropagation(); showMenu(false); showPickers(!root.classList.contains("picking")); });
+  more.addEventListener("click", (e) => { e.stopPropagation(); showPickers(false); showMenu(!root.classList.contains("menu-open")); });
+  pickers.addEventListener("click", (e) => e.stopPropagation());
+  for (const select of [example, gene]) select.addEventListener("change", () => showPickers(false));
+  menuRestart.addEventListener("click", () => { showMenu(false); restart.click(); });
+  menuSave.addEventListener("click", () => { showMenu(false); save.click(); });
+  document.addEventListener("click", () => { showPickers(false); showMenu(false); });
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape") { showPickers(false); showMenu(false); } });
   // On a wide screen the readout is one line, cut short when it is long; its
   // title holds the whole text.
   new MutationObserver(() => { readout.title = readout.textContent ?? ""; })
     .observe(readout, { childList: true, characterData: true, subtree: true });
-  // The narrow layout: a scrolling page, with the tools in a bottom sheet.
-  // The width is Material's breakpoint for its sidebars, as in app.css.
-  const narrow = window.matchMedia("(max-width: 59.9375em)");
+  // The sheet layout is for a screen narrower than Material's breakpoint for
+  // its sidebars (60em) held upright; a phone on its side has the width
+  // for the wide layout and too little height for a sheet.
+  const wide = window.matchMedia("(min-width: 60em), (orientation: landscape) and (min-width: 36em)");
+  const sheetLayout = () => !wide.matches;
+  // A window narrower than that breakpoint, or short, is compact in either
+  // layout: the commands take one row, and the tools show one at a time.
+  const compactQuery = window.matchMedia("(max-width: 59.9375em), (max-height: 30em)");
+  const compact = () => compactQuery.matches;
   const help = helpText();
-  /** Set by the bottom sheet below, once it exists. */
-  let onTools = (/** @type {Set<string>} */ _open) => {};
+  /** Set by the sheet below, once it exists. */
   let onRail = (/** @type {string} */ _id) => false;
+  let onTools = (/** @type {Set<string>} */ _open) => {};
   const tools = createTools(rail, side, [
     { id: "trace", title: "Trace", icon: ICONS.trace, body: traceBox },
     { id: "tree", title: "Tree", icon: ICONS.tree, body: treeBox, extra: [labelsToggle], grow: true },
     { id: "diagnostics", title: "Diagnostics", icon: ICONS.diagnostics, body: diagnostics.element },
     ...(help ? [{ id: "help", title: "Help", icon: ICONS.help, body: help }] : []),
-  ], { defaults: ["trace", "tree", "help"], onChange: (open) => onTools(open), onPress: (id) => onRail(id) });
+  ], { defaults: ["trace", "tree", "help"], onPress: (id) => onRail(id), onChange: (open) => onTools(open) });
 
-  // On a wide screen the application fills the window below the site's
-  // header, and the page does not scroll.  The chart is as large as its
-  // area allows, keeping its shape.
+  // The application fills the window below the site's header, and the page
+  // does not scroll.  The chart is as large as its area allows, keeping its
+  // shape.
   const fitWindow = () => {
     root.style.setProperty("--app-top", `${Math.round(root.getBoundingClientRect().top + window.scrollY)}px`);
   };
@@ -148,10 +195,12 @@ async function main() {
     const canvas = /** @type {HTMLCanvasElement|null} */ (chartBox.querySelector("canvas.simplex"));
     if (!canvas) return;
     const { width, height } = canvasArea.getBoundingClientRect();
-    const shape = canvas.width / canvas.height;
-    const size = narrow.matches ? width : Math.min(width, height * shape);
+    const style = getComputedStyle(canvasArea);
+    const w = width - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+    const h = height - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom);
+    const size = Math.min(w, h * (canvas.width / canvas.height));
     canvas.style.maxWidth = "none";
-    canvas.style.width = `${Math.max(120, Math.floor(size))}px`;
+    canvas.style.width = `${Math.max(80, Math.floor(size))}px`;
   };
   new ResizeObserver(fitChart).observe(canvasArea);
 
@@ -171,43 +220,116 @@ async function main() {
   labelsBox.addEventListener("change", () => treeModel.set("labels", labelsBox.checked));
 
   // A hover shows a niche's trace and tree; a click selects the niche, and
-  // the trace and tree follow it until the selection is cleared.  On a
-  // narrow screen the tools are in a bottom sheet, which shows the
-  // selection: a tap selects and opens it, and closing it clears the
-  // selection.  A button of the rail opens the sheet too.
-  const close = el("button", { class: "md-button sheet-close", type: "button",
-    "aria-label": "Close the tools" }, ["Close"]);
-  // On a narrow screen the sheet is a dialog that does not block the page.
-  // The roles are set only there, so a wide layout has no stray dialog.
-  const sheetRoles = () => {
-    if (narrow.matches) {
-      side.setAttribute("role", "dialog");
-      side.setAttribute("aria-modal", "false");
-    } else {
-      for (const name of ["role", "aria-modal"]) side.removeAttribute(name);
-    }
-  };
-  sheetRoles();
-  narrow.addEventListener("change", sheetRoles);
-  side.prepend(el("div", { class: "sheet-head" }, [el("span", { class: "grip" }), close]));
+  // the trace and tree follow it until the selection is cleared.
   const link = channel(GROUP);
   /** The labels beside the trace and tree headings that name the selected niche. */
   const pins = [tools.pin("trace"), tools.pin("tree")];
-  const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
-  /**
-   * Open the sheet below the chart: the sheet takes the height that the chart
-   * leaves when it sits just below the page header, and the page scrolls the
-   * chart there if the sheet would cover part of it.
-   */
-  const openSheet = () => {
-    const margin = parseFloat(getComputedStyle(chartBox).scrollMarginTop) || 0;
-    side.style.setProperty("--chart-room", `${Math.ceil(chartBox.getBoundingClientRect().height + margin)}px`);
-    side.classList.add("open");
-    const chartAt = chartBox.getBoundingClientRect();
-    if (chartAt.top < margin || chartAt.bottom > window.innerHeight - side.offsetHeight) {
-      chartBox.scrollIntoView({ block: "start", behavior: reduceMotion.matches ? "auto" : "smooth" });
+
+  // The sheet of the sheet layout rests at the bottom showing its grip, the
+  // readout and the tabs of the tools; it rises to half the application's
+  // height, and to most of it.  The chart takes the height that the sheet
+  // leaves.  One tool shows at a time: the active one.
+  /** @type {readonly ["rest", "half", "full"]} */
+  const HEIGHTS = ["rest", "half", "full"];
+  /** Light the tab of the showing tool, in a layout of one tool at a time. */
+  const markTabs = () => {
+    const shown = sheetLayout() ? root.dataset.sheet !== "rest" : !root.classList.contains("tools-hidden");
+    for (const button of Array.from(rail.querySelectorAll(".rail-button"))) {
+      const id = button.getAttribute("aria-controls")?.replace("panel-", "") ?? "";
+      button.setAttribute("aria-pressed", String(shown && tools.active() === id));
     }
   };
+  /** Make some tool the active one, if none is. */
+  const someActive = () => {
+    if (tools.active() === null) tools.setActive([...tools.openIds()][0] ?? "trace");
+  };
+  /** @param {"rest"|"half"|"full"} height */
+  const setSheet = (height) => {
+    if (height !== "rest") someActive();
+    root.dataset.sheet = height;
+    grip.setAttribute("aria-label", height === "rest" ? "Show the tools" : "Hide the tools");
+    if (sheetLayout()) markTabs();
+  };
+  /** Show the tools' column, or hide it, in a compact wide layout. @param {boolean} show */
+  const showColumn = (show) => {
+    root.classList.toggle("tools-hidden", !show);
+    if (show) someActive();
+    markTabs();
+  };
+  /** Move the sheet one height up (+1) or down (-1). @param {number} step */
+  const stepSheet = (step) => {
+    const at = HEIGHTS.indexOf(/** @type {any} */ (root.dataset.sheet ?? "rest"));
+    setSheet(HEIGHTS[Math.min(2, Math.max(0, at + step))]);
+  };
+  const applyLayout = () => {
+    root.dataset.layout = sheetLayout() ? "sheet" : "wide";
+    root.dataset.compact = String(compact());
+    showPickers(false);
+    showMenu(false);
+    if (sheetLayout()) {
+      setSheet(/** @type {any} */ (root.dataset.sheet) ?? "rest");
+    } else if (compact()) {
+      showColumn(!root.classList.contains("tools-hidden"));
+    } else {
+      root.classList.remove("tools-hidden");
+      tools.refresh();
+    }
+    fitWindow();
+  };
+  // In a layout of one tool at a time, a press of a tab shows its tool,
+  // raising the sheet or showing the column; a press of the tab that is
+  // showing lowers the sheet or hides the column.
+  onRail = (id) => {
+    if (sheetLayout()) {
+      if (root.dataset.sheet !== "rest" && tools.active() === id) {
+        setSheet("rest");
+      } else {
+        tools.setActive(id);
+        tools.open(id);
+        setSheet(root.dataset.sheet === "rest" ? "half" : /** @type {any} */ (root.dataset.sheet));
+      }
+      return true;
+    }
+    if (compact()) {
+      if (!root.classList.contains("tools-hidden") && tools.active() === id) {
+        showColumn(false);
+      } else {
+        tools.setActive(id);
+        tools.open(id);
+        showColumn(true);
+      }
+      return true;
+    }
+    return false;
+  };
+  // In a layout of one tool at a time, the close button of the showing tool
+  // lowers the sheet or hides the column.
+  onTools = (open) => {
+    const active = tools.active();
+    if (!compact() || active === null || open.has(active)) return;
+    tools.open(active);
+    if (sheetLayout()) setSheet("rest");
+    else showColumn(false);
+  };
+  // A tap on the grip raises the resting sheet to half, and lowers a raised
+  // one.  A drag on the grip, the readout or the tabs moves it a height up
+  // or down.
+  grip.addEventListener("click", () => setSheet(root.dataset.sheet === "rest" ? "half" : "rest"));
+  let dragFrom = /** @type {number|null} */ (null);
+  for (const handle of [grip, rail, root.querySelector(".statusbar")]) {
+    handle?.addEventListener("touchstart", (e) => { dragFrom = /** @type {TouchEvent} */ (e).touches[0].clientY; },
+      { passive: true });
+    handle?.addEventListener("touchend", (e) => {
+      if (dragFrom === null) return;
+      const moved = /** @type {TouchEvent} */ (e).changedTouches[0].clientY - dragFrom;
+      dragFrom = null;
+      if (Math.abs(moved) > 40 && sheetLayout()) stepSheet(moved < 0 ? 1 : -1);
+    });
+  }
+  wide.addEventListener("change", applyLayout);
+  compactQuery.addEventListener("change", applyLayout);
+  applyLayout();
+
   /** @type {string|null} */
   let selectedKey = null;
   const clearSelection = () => { if (selectedKey !== null) link.publish({ kind: "select", key: null }); };
@@ -215,43 +337,16 @@ async function main() {
     if (event.kind !== "select") return;
     selectedKey = event.key;
     for (const pin of pins) pin.textContent = event.key === null ? "" : `Niche (${event.key.replace(",", ", ")})`;
-    if (event.key === null) side.classList.remove("open");
-    else if (narrow.matches) openSheet();
-  });
-  const closeSheet = () => {
-    side.classList.remove("open");
-    clearSelection();
-  };
-  close.addEventListener("click", closeSheet);
-  // On a narrow screen a tool opened from the rail shows in the sheet.  With
-  // the sheet closed, a press of the rail opens the sheet with that tool in
-  // it, whether or not the tool was open.
-  onTools = (open) => {
-    if (!narrow.matches) return;
-    if (open.size > 0) openSheet();
-    else closeSheet();
-  };
-  onRail = (id) => {
-    if (!narrow.matches || side.classList.contains("open")) return false;
-    if (tools.isOpen(id)) openSheet();
-    else tools.open(id);
-    return true;
-  };
-  let touchY = 0;
-  let atTop = true;
-  side.addEventListener("touchstart", (e) => {
-    touchY = e.touches[0].clientY;
-    atTop = side.scrollTop === 0;
-  }, { passive: true });
-  side.addEventListener("touchend", (e) => {
-    // A downward swipe that starts at the top of the sheet closes it; one that
-    // starts lower scrolls the sheet back up.
-    if (atTop && e.changedTouches[0].clientY - touchY > 60) closeSheet();
-  });
-  narrow.addEventListener("change", () => {
-    if (!narrow.matches) side.classList.remove("open");
-    fitWindow();
-    fitChart();
+    // In a layout of one tool at a time, a selected niche shows its tree, or
+    // its trace if the trace is showing.
+    if (event.key !== null && compact()) {
+      if (tools.active() !== "trace") tools.setActive("tree");
+      if (sheetLayout()) {
+        setSheet(root.dataset.sheet === "rest" ? "half" : /** @type {any} */ (root.dataset.sheet));
+      } else {
+        showColumn(true);
+      }
+    }
   });
   // Escape clears the selection anywhere on the page but in a text field.
   document.addEventListener("keydown", (e) => {
@@ -385,6 +480,7 @@ async function main() {
   function selectGene() {
     const task = framework.tasks.find((/** @type {any} */ t) => t.gene === gene.value);
     genePin.textContent = task.gene;
+    pickerLabel.textContent = `${task.gene} · ${EXAMPLES[/** @type {keyof typeof EXAMPLES} */ (example.value)]}`;
     // A new gene or example starts a new run: nothing of the last run's
     // traces, trees or survey may be shown or saved as this one's.
     generation += 1;

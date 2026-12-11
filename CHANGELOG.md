@@ -27,9 +27,17 @@ describe only what is current.
   buttons that opens and closes each tool, and the readout along the
   bottom. The tools are the trace, the tree, the diagnostics and the help.
   Open tools stack in the column, and with every tool closed the chart
-  takes the column's width. The page remembers which tools are open. On
-  a phone the page scrolls as before, the rail is a row under the chart,
-  and the tools open in the bottom sheet.
+  takes the column's width. The page remembers which tools are open.
+- On a phone held upright the browser application fills the screen too:
+  one row of commands (a picker for the example and the gene, the primary
+  button, and a menu for Restart and Download), the chart, and a sheet at
+  the bottom. The sheet rests showing a grip, the readout and the tools
+  as tabs; a tap on a tab or a niche raises it to half the height, and the
+  grip raises it further or lowers it. The chart takes the height that
+  the sheet leaves. A phone on its side, or any short window, has the
+  wide layout with the same one row of commands and one tool at a time.
+- The site's header has a switch between the system's color scheme,
+  light and dark.
 - The chart widget's buffer follows the size the canvas is shown at, so
   the chart is sharp when it is wider than its 720 by 620 drawing. The
   halo of its labels follows the text color, or a host's
@@ -62,6 +70,9 @@ describe only what is current.
 ### Fixed
 - A press of Resume less than half a second after the run paused was
   ignored as the second click of a double click.
+- On a wide screen the readout of the browser application keeps to one
+  line, so a long message at the end of a run no longer makes the bar
+  taller and moves the chart.
 
 ## [0.29.0] - 2026-12-11
 

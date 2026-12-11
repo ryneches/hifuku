@@ -298,96 +298,102 @@ try {
     "under reduced motion the glint pulses in place and the progress bar steps");
   await still.setViewportSize({ width: 390, height: 844 });
   await still.waitForTimeout(300);
-  const sheetMotion = await still.locator(".hifuku-app .side").evaluate((s) => {
-    s.classList.add("open");
-    const style = getComputedStyle(s);
-    const seen = [style.transform, style.animationName];
-    s.classList.remove("open");
-    return seen;
-  });
-  check(sheetMotion[0] === "none" && sheetMotion[1] === "hifuku-fade-in",
-    "under reduced motion the bottom sheet fades in rather than slides");
+  const sheetMotion = await still.locator(".hifuku-app").evaluate((a) =>
+    [/** @type {HTMLElement} */ (a).dataset.layout, getComputedStyle(a).transitionDuration]);
+  check(sheetMotion[0] === "sheet" && sheetMotion[1] === "0s",
+    "under reduced motion the sheet moves at once rather than slides");
   await still.close();
 
-  // A phone: a tap on a niche opens the bottom sheet with its trace and tree.
+  // A phone held upright: the sheet layout.  The chart fills the screen
+  // above a sheet that rests at the bottom and rises to show one tool.
   const phone = await browser.newPage({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true,
     deviceScaleFactor: 2 });
   phone.on("pageerror", (e) => errors.push(e.message));
   await phone.goto(`${base}/app/${software ? "?software" : ""}`);
   const phoneReadout = phone.locator(".hifuku-app .readout");
   await phoneReadout.filter({ hasText: "Chart of" }).waitFor({ timeout: 120000 });
+  const app = phone.locator(".hifuku-app");
+  const sheetHeight = () => app.evaluate((a) => /** @type {HTMLElement} */ (a).dataset.sheet);
+  const phoneFits = await phone.evaluate(() => document.documentElement.scrollHeight <= window.innerHeight + 1);
+  check(await app.getAttribute("data-layout") === "sheet" && phoneFits && await sheetHeight() === "rest",
+    "on a phone the application fits the screen, with the sheet at rest");
+  // The example and the gene are behind one picker.
+  await phone.locator(".hifuku-app .picker").tap();
+  const pickerOpen = await phone.locator(".hifuku-app .pickers select").first().isVisible();
   await phone.selectOption(".hifuku-app select >> nth=1", "geneB");
-  await phone.locator(".hifuku-app .md-button--primary").click();
+  check(pickerOpen && await phone.locator(".hifuku-app .pickers").isHidden()
+    && /geneB/.test((await phone.locator(".hifuku-app .picker").textContent()) ?? ""),
+    "on a phone the picker shows the selects, closes on a choice, and names the gene");
+  await phone.locator(".hifuku-app .md-button--primary").tap();
   await phoneReadout.filter({ hasText: /elites in|failed/ }).waitFor({ timeout: 300000 });
-  const sheet = phone.locator(".hifuku-app .side");
-  const tapUntilOpen = async () => {
-    // On a phone the chart starts below the first screen.
-    await phone.locator(".hifuku-app canvas.simplex").scrollIntoViewIfNeeded();
+  // A tap on a niche raises the sheet with the niche's tree.
+  const tapNiche = async () => {
     const area = await phone.locator(".hifuku-app canvas.simplex").boundingBox();
     if (!area) return false;
     for (let y = 0.1; y < 0.95; y += 0.03) {
       for (let x = 0.1; x < 0.95; x += 0.03) {
         await phone.touchscreen.tap(area.x + x * area.width, area.y + y * area.height);
-        if (await phone.locator(".hifuku-app .side.open").count()) return true;
+        if ((await phone.locator(".hifuku-app .tool-tree .pin").textContent()) !== "") return true;
       }
     }
     return false;
   };
-  const opened = await tapUntilOpen();
+  const tapped = await tapNiche();
   await phone.waitForTimeout(600);
-  check(opened && await sheet.isVisible() && Boolean(await sheet.locator(".trace-panel").getAttribute("data-shown"))
-    && await sheet.locator("svg.tree line").count() > 0,
-    "on a phone, a tap opens the bottom sheet with a trace and a tree");
+  check(tapped && await sheetHeight() === "half" && await phone.locator(".hifuku-app .tool-tree").isVisible()
+    && await phone.locator(".hifuku-app svg.tree line").count() > 0,
+    "on a phone a tap on a niche raises the sheet with its tree");
   const stacked = await phone.evaluate(() => {
     const r = (/** @type {string} */ s) => /** @type {Element} */ (document.querySelector(s)).getBoundingClientRect();
-    return { header: r(".md-header").bottom, chart: r(".hifuku-app canvas.simplex"), sheet: r(".hifuku-app .side").top };
+    return { header: r(".md-header").bottom, chart: r(".hifuku-app canvas.simplex"), sheet: r(".hifuku-app .grip").top };
   });
   check(stacked.chart.top >= stacked.header - 1 && stacked.chart.bottom <= stacked.sheet + 1,
-    "on a phone the whole chart shows between the header and the open sheet");
-  // A finger that scrolls the sheet back up does not close it; a swipe down
-  // from the top of the sheet does.
-  const swipe = (/** @type {number} */ scrollTop) => phone.evaluate((top) => {
-    const s = /** @type {HTMLElement} */ (document.querySelector(".hifuku-app .side"));
-    s.scrollTop = top;
-    const at = s.scrollTop;
-    const touch = (/** @type {number} */ y) => new Touch({ identifier: 1, target: s, clientX: 100, clientY: y });
-    s.dispatchEvent(new TouchEvent("touchstart", { touches: [touch(300)], changedTouches: [touch(300)], bubbles: true }));
-    s.dispatchEvent(new TouchEvent("touchend", { touches: [], changedTouches: [touch(420)], bubbles: true }));
-    return { at, open: s.classList.contains("open") };
-  }, scrollTop);
-  const scrolled = await swipe(80);
-  check(scrolled.at > 0 && scrolled.open, "scrolling the sheet back up does not close it");
-  const fromTop = await swipe(0);
-  check(!fromTop.open, "a swipe down from the top of the sheet closes it");
-  await tapUntilOpen();
-  await phone.waitForTimeout(400);
-  await phone.locator(".hifuku-app .sheet-close").click();
-  await phone.waitForTimeout(400);
-  check(await phone.locator(".hifuku-app .side.open").count() === 0
-    && (await phone.locator(".hifuku-app .side .pin").first().textContent()) === "",
-    "closing the bottom sheet clears the selection");
-  await phone.locator(".hifuku-app .rail-button[aria-controls=panel-diagnostics]").click();
-  await phone.waitForTimeout(400);
-  check(await phone.locator(".hifuku-app .side.open").count() === 1
-    && await phone.locator(".hifuku-app .tool-diagnostics").isVisible(),
-    "on a phone a button of the rail opens the bottom sheet with its tool");
-  await phone.locator(".hifuku-app .sheet-close").click();
-  await phone.waitForTimeout(400);
-  const sheetNames = await phone.evaluate(() => {
-    const s = /** @type {Element} */ (document.querySelector(".hifuku-app .side"));
-    const c = /** @type {Element} */ (document.querySelector(".hifuku-app .sheet-close"));
-    return [s.getAttribute("role"), s.getAttribute("aria-modal"), s.getAttribute("aria-label"), c.getAttribute("aria-label")];
-  });
-  check(sheetNames[0] === "dialog" && sheetNames[1] === "false" && Boolean(sheetNames[2]) && Boolean(sheetNames[3]),
-    "on a phone the bottom sheet is a named dialog that does not block the page, with a named Close button");
+    "on a phone the whole chart shows between the header and the raised sheet");
+  // The tabs: one shows its tool; a second press of it lowers the sheet.
+  const tab = (/** @type {string} */ id) => phone.locator(`.hifuku-app .rail-button[aria-controls=panel-${id}]`);
+  await tab("trace").tap();
+  const traceShown = await phone.locator(".hifuku-app .tool-trace").isVisible()
+    && await phone.locator(".hifuku-app .tool-tree").isHidden() && await tab("trace").getAttribute("aria-pressed") === "true";
+  await tab("trace").tap();
+  check(traceShown && await sheetHeight() === "rest" && await tab("trace").getAttribute("aria-pressed") === "false",
+    "on a phone a tab shows its tool alone, and a second press lowers the sheet");
+  // The grip: a tap raises the sheet, and a swipe moves it a height up or down.
+  const swipeGrip = (/** @type {number} */ dy) => phone.locator(".hifuku-app .grip").evaluate((g, d) => {
+    const touch = (/** @type {number} */ y) => new Touch({ identifier: 1, target: g, clientX: 100, clientY: y });
+    g.dispatchEvent(new TouchEvent("touchstart", { touches: [touch(400)], changedTouches: [touch(400)], bubbles: true }));
+    g.dispatchEvent(new TouchEvent("touchend", { touches: [], changedTouches: [touch(400 + d)], bubbles: true }));
+  }, dy);
+  await phone.locator(".hifuku-app .grip").tap();
+  const afterTap = await sheetHeight();
+  await swipeGrip(-120);
+  const afterUp = await sheetHeight();
+  await swipeGrip(120);
+  check(afterTap === "half" && afterUp === "full" && await sheetHeight() === "half",
+    "on a phone a tap on the grip raises the sheet, and a swipe moves it up and down");
+  await phone.locator(".hifuku-app .tool.active .tool-close").tap();
+  check(await sheetHeight() === "rest", "on a phone the close button of the showing tool lowers the sheet");
+  // Restart and Download are in a menu; after a run the primary button is Restart.
+  await phone.locator(".hifuku-app .more").tap();
+  const menuItems = await phone.locator(".hifuku-app .menu button:visible").allTextContents();
+  await phone.keyboard.press("Escape");
+  check(JSON.stringify(menuItems) === JSON.stringify(["Download JSON"]),
+    "on a phone the menu holds Download, and Restart only while the primary button is not Restart");
   const pixels = await phone.locator(".hifuku-app canvas.simplex").evaluate((c) =>
     [/** @type {HTMLCanvasElement} */ (c).width, /** @type {HTMLCanvasElement} */ (c).height]);
   check(pixels[0] === 1440 && pixels[1] === 1240, "on a screen of pixel ratio 2 the chart has twice the pixels");
-  await tapUntilOpen();
+  // On its side, the phone has the wide layout, compact: one row of
+  // commands and one tool at a time beside the chart.
+  await phone.setViewportSize({ width: 844, height: 390 });
+  await phone.waitForTimeout(400);
+  const sideways = await app.evaluate((a) => [/** @type {HTMLElement} */ (a).dataset.layout,
+    /** @type {HTMLElement} */ (a).dataset.compact, document.querySelectorAll(".hifuku-app .tool:not([hidden])").length,
+    Array.from(document.querySelectorAll(".hifuku-app .tool")).filter((t) => getComputedStyle(t).display !== "none").length]);
+  check(sideways[0] === "wide" && sideways[1] === "true" && sideways[3] <= 1,
+    "a phone on its side has the compact wide layout, with one tool at a time");
   await phone.setViewportSize({ width: 1280, height: 1000 });
   await phone.waitForTimeout(400);
-  const position = await sheet.evaluate((s) => getComputedStyle(s).position);
-  check(position !== "fixed", "a wide window puts the trace and tree back in the grid");
+  check(await app.getAttribute("data-layout") === "wide" && await app.getAttribute("data-compact") === "false",
+    "a wide window has the wide layout, with the tools stacked");
   await phone.close();
 
   check(errors.length === 0, `no page errors${errors.length ? ": " + errors.join(" | ") : ""}`);
