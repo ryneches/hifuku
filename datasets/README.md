@@ -43,9 +43,8 @@ clone can draw the figures that read them.
 `POST_SEGMENTS=3`, on an NVIDIA GB10. It surveys gene B of `synthetic_2d/` on
 the chart of the three genes, with three move mixes and three seeds each, and
 each file holds every segment of one survey: segments of 50,000 variations
-until the survey halts, then three more with the halt off. `notebooks/move_mix_explore.py` reads it, and
-`scripts/survey_schematic.py` draws the survey schematic of the theory overview
-from `geneB__m0-s0.h5`.
+until the survey halts, then three more with the halt off.
+`notebooks/move_mix_explore.py` and the example-data tests read it.
 
 The default test suite does not read these surveys. `tests/test_example_data.py`
 tests them: every record matches its seal, this commit reads each file and

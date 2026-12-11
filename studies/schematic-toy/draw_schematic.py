@@ -16,10 +16,10 @@ Six panels follow the quality-diversity loop that the overview states.
 (f) The elite archive: the archive at the halt, one elite per filled niche,
     shaded by log-likelihood.
 
-Every tree, niche and log-likelihood is real.  The survey is ``geneB__m0-s0``
-of the synthetic move-mix run.  Panels (b) to (e) use the archive at the end
-of the survey's first segment, which still holds all three outcomes; a settled
-archive holds no candidate that wins.  Each interchange of each elite of that
+Every tree, niche and log-likelihood is real.  The survey is the one that
+the survey step of this study writes.  Panels (b) to (e) use the archive at
+the end of the survey's first segment, which still holds all three outcomes; a
+settled archive holds no candidate that wins.  Each interchange of each elite of that
 archive is placed and scored with Hifuku's own code, and one of each outcome is
 drawn.  The interchanged branch is red in both trees, and the two subtrees it
 exchanges are orange.  A log-likelihood bar around a bubble runs from below
@@ -28,12 +28,17 @@ floor, the part below it is gray, and the needle marks the tree's
 log-likelihood.
 
 The script writes ``survey-schematic.pdf`` and ``survey-schematic.png`` to
-``docs/theory/figures``, or to the directory given as its argument:
+the folder given.  The figure step of ``build.py`` runs it:
 
-    python scripts/survey_schematic.py [OUT_DIR]
+    python studies/schematic-toy/draw_schematic.py --survey FILE \\
+        --early LABEL --out DIR
+
+``--survey`` is the survey file, ``--early`` the label of the segment whose
+archive panels (b) to (e) are drawn on.  Panel (f) is drawn from the first
+segment that halted.
 """
+import argparse
 import math
-import sys
 import warnings
 from pathlib import Path
 
@@ -49,7 +54,8 @@ from matplotlib.text import Text
 from matplotlib.transforms import Affine2D, ScaledTranslation
 
 from hifuku import substitution
-from hifuku.alignment import load_alignment
+from hifuku.alignment import alignment_from_text
+from hifuku.framework import alignment_source
 from hifuku.moves import nni_move
 from hifuku.pruning import log_likelihood
 from hifuku.survey_io import Survey
@@ -57,11 +63,18 @@ from hifuku.utils import barycentric_to_cartesian
 
 warnings.simplefilter("ignore")
 
-ROOT = Path(__file__).resolve().parents[1]
-OUT = Path(sys.argv[1]) if len(sys.argv) > 1 else ROOT / "docs/theory/figures"
-RUN = ROOT / "datasets/reference-surveys/explore-20261211T065635Z/geneB__m0-s0.h5"
+_ap = argparse.ArgumentParser(
+    description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+_ap.add_argument("--survey", required=True, type=Path, help="the survey file")
+_ap.add_argument("--early", required=True,
+                 help="the label of the segment that panels (b) to (e) draw on")
+_ap.add_argument("--out", required=True, type=Path,
+                 help="the folder that the PDF and PNG files go to")
+_args = _ap.parse_args()
+OUT = _args.out
+RUN = _args.survey
 #: The segment whose archive panels (b) to (e) are drawn on.
-EARLY = "geneB__m0-s0-L1"
+EARLY = _args.early
 
 #: The resolution of the PNG file, in dots per inch, as for the notebook figures.
 PNG_DPI = 150
@@ -133,8 +146,9 @@ corners = np.array([tri.P1, tri.P2, tri.P3])
 
 # ---- the three interchanges ------------------------------------------------
 
-alignment = load_alignment(survey.alignment("geneB").alignment_path,
-                           loop.taxon_table)
+# The alignment that the survey file holds, checked against its digest.
+alignment = alignment_from_text(
+    alignment_source(survey.alignment(early.gene)).decode(), loop.taxon_table)
 model = getattr(substitution, survey.framework.model.lower())()
 params = early.params
 if params.get("logl_margin") is not None:

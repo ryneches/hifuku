@@ -130,7 +130,7 @@ loop:
     when the survey stopped (Section 6). The trees are drawn with equal branch
     lengths.
 
-    [:material-file-pdf-box: PDF](figures/survey-schematic.pdf) · [:material-code-tags: `scripts/survey_schematic.py`](https://github.com/ryneches/hifuku/blob/main/scripts/survey_schematic.py)
+    [:material-file-pdf-box: PDF](figures/survey-schematic.pdf) · [:material-code-tags: `studies/schematic-toy/`](https://github.com/ryneches/hifuku/blob/main/studies/schematic-toy/README.md)
 
 The result is a map with one elite in each niche that the search reached. It
 shows how performance varies across the feature space, not only where the best

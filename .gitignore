@@ -50,6 +50,10 @@ datasets/gtdb/
 # survey files and logs that Hifuku writes
 surveys/
 
+# the runs of each step of a study (see studies/README.md).  A run that Hifuku
+# ships is allowed by name below, and studies/README.md lists it.
+studies/*/results_*/*
+
 # generated knowledge graph (graphify output)
 graphify-out/
 
