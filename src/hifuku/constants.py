@@ -384,7 +384,7 @@ DEVICE_MEMORY_HEADROOM: float = 0.8
 # occupancy needed is about the latency times the throughput (§3.10), and it
 # depends on the code of the walk, so it is measured and not predicted.  The
 # waves give a bound; the walker probe measures the count below it.
-# Ref: little1961queuing (Theorem 2, p. 386); volkov2016understanding
+# Ref: little1961queuing (Theorem 2, p. 386); volkov2016latency
 # (§3.1, p. 22; §3.5, pp. 26-28; §3.10, p. 36).
 DEVICE_WALK_WAVES: int = 2
 # Largest share of the memory left after the fixed costs that the walkers may

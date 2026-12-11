@@ -9,7 +9,7 @@
       thesis, University of California, Berkeley. Technical Report
       UCB/EECS-2016-143.
       [:material-web: Report](https://www2.eecs.berkeley.edu/Pubs/TechRpts/2016/EECS-2016-143.html)
-      Bibliography key `volkov2016understanding`.
+      Bibliography key `volkov2016latency`.
     - **Hong, S., & Kim, H. (2009).** An analytical model for a GPU
       architecture with memory-level and thread-level parallelism awareness.
       *Proceedings of the 36th Annual International Symposium on Computer

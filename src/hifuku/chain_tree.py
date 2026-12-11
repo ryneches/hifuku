@@ -255,7 +255,7 @@ def walker_wave(sm_count: int, regs_per_sm: int, threads_per_sm: int,
     added walkers hide it. Past the wave, a walker adds work but no
     concurrency.
 
-    Ref: volkov2016understanding (§3.5, pp. 26-28).
+    Ref: volkov2016latency (§3.5, pp. 26-28).
     """
     return max(1, int(sm_count)) * resident_blocks_per_sm(
         regs_per_sm, threads_per_sm, block_size, regs_per_thread)
