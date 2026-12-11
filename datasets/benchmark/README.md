@@ -28,6 +28,19 @@ QD-score rule halts them, one file per tau and seed
 to halt (or the cap it reached instead), its survey time, the engine and
 device it ran on, the commit, and the survey's history at every checkpoint.
 
+A class's `batch-effort-scale.jsonl.gz`, where present, holds the results of
+`python scripts/batch_effort_scale.py run`: surveys of the class at stated
+walker counts, with no halt, all to the same number of variations. Each line
+is one survey. It records the walker count, the seed, the checkpoint
+interval, the survey time, and at every checkpoint the variations, the niche
+count and the QD-score row. `python scripts/batch_effort_scale.py analyze`
+compares the curves at different walker counts.
+
+The runs of 11 December 2026 in `dna-16taxa-1000sites/`,
+`dna-256taxa-100sites/` and `dna-1024taxa-100sites/` do not record their
+device or commit. They ran on the CUDA engine on an NVIDIA GB10, from commit
+`3339a73` with the script of commit `c5c7359`. Later runs record both.
+
 Base seed 20261209; each class's seed is the base seed plus its index.
 
 Command: `python scripts/generate_benchmark_classes.py`
