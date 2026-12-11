@@ -7,6 +7,31 @@ import { Backend } from "../../docs/app/backend.js";
 /** @param {string} p */
 const read = (p) => JSON.parse(readFileSync(new URL(p, import.meta.url), "utf8"));
 
+/**
+ * The seeded pool holds Python's seed placement: the niche, the fitness and
+ * the residual that the walk's kernels gave each start tree.  Slots are
+ * claimed in the order threads finish, so both sides are taken in niche order.
+ * @param {import("../../docs/app/gpu/archive.js").Archive} archive
+ * @param {{niches: number[], fits: number[], zs: number[]}} seed
+ */
+async function expectSeed(archive, seed) {
+  const n = await archive.occupiedSlots();
+  expect(n).toBe(seed.niches.length);
+  const niche = await archive.readPool("niche", 0, n);
+  const fitness = await archive.readPool("fitness", 0, n);
+  const z = await archive.readPool("z", 0, n);
+  const byNiche = (/** @type {ArrayLike<number>} */ ns) =>
+    Array.from({ length: ns.length }, (_, k) => k).sort((a, b) => ns[a] - ns[b]);
+  const got = byNiche(niche);
+  const want = byNiche(seed.niches);
+  got.forEach((g, k) => {
+    const w = want[k];
+    expect(niche[g]).toBe(seed.niches[w]);
+    expect(fitness[g]).toBe(seed.fits[w]);
+    expect(z[g]).toBe(seed.zs[w]);
+  });
+}
+
 test("one pass from the seeded pool agrees with Python's", async () => {
   const F = read("../fixtures/pass.json");
   const fw = read("../../docs/app/data/examples/synthetic_2d/framework.json");
@@ -17,7 +42,7 @@ test("one pass from the seeded pool agrees with Python's", async () => {
   // The walker count of Python's pass, which the comparison needs.
   const b = await Backend.open(device, kernels, arithmetic, fw, task, { M: F.M });
   const { resident: r, archive, walk } = b;
-  expect(await archive.occupiedSlots()).toBe(task.seed.niches.length);
+  await expectSeed(archive, F.seed);
   await r.run(walk.passSteps(Int32Array.from(F.slots), Int32Array.from(F.parent_niches),
     -Infinity, -Infinity, Infinity));
   const got = await walk.candidates();
@@ -45,7 +70,7 @@ test("one pass at another walker count, from a setup the page builds, agrees wit
   const kernels = new Kernels(read(`../../docs/app/data/examples/synthetic_2d/kernels-${arithmetic.name}.json`));
   const b = await Backend.open(device, kernels, arithmetic, fw, task, { M: F.M });
   expect(b.task.M).toBe(F.M);
-  expect(await b.archive.occupiedSlots()).toBe(task.seed.niches.length);
+  await expectSeed(b.archive, F.seed);
   await b.resident.run(b.walk.passSteps(Int32Array.from(F.slots), Int32Array.from(F.parent_niches),
     -Infinity, -Infinity, Infinity));
   const got = await b.walk.candidates();

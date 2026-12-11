@@ -205,7 +205,17 @@ def _barycentric_device(s1_sq, s2_sq, s3_sq, A_inv, Mbary_inv, rhs_off, P3):
     """Barycentric coordinates and the out-of-plane residual from squared tree
     distances.  Mirrors ``anchor_triangle.barycentric``, verified in
     ``docs/theory/algebra/barycentric_cartesian.py``.  P1 = (0, 0) by
-    construction, so the residual is ``z = sqrt(max(0, s1^2 - |X|^2))``."""
+    construction, so the residual is ``z = sqrt(max(0, s1^2 - |X|^2))``.
+
+    A squared distance of zero to anchor k places the tree at vertex k
+    exactly, with z zero, as ``anchor_triangle.barycentric_from_squared``
+    does."""
+    if s1_sq == 0.0:
+        return numba.float64(1.0), numba.float64(0.0), numba.float64(0.0)
+    if s2_sq == 0.0:
+        return numba.float64(0.0), numba.float64(1.0), numba.float64(0.0)
+    if s3_sq == 0.0:
+        return numba.float64(0.0), numba.float64(0.0), numba.float64(0.0)
     rhs0 = rhs_off[0] - (s2_sq - s1_sq)
     rhs1 = rhs_off[1] - (s3_sq - s1_sq)
     Xu = A_inv[0] * rhs0 + A_inv[1] * rhs1

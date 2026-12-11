@@ -14,6 +14,8 @@ This script confirms, with SymPy:
 3. The out-of-plane residual z, solved by trilateration from the three tree
    distances, recovers the true perpendicular distance of a query from the
    anchor plane.
+4. A tree at distance zero from anchor k, whose other distances are then the
+   anchor-to-anchor distances, is placed at vertex k with z = 0.
 
 These back the conversions in hifuku/utils.py.  No source paper; the geometry is
 barycentric coordinates and multilateration (see anchor_triangle.barycentric).
@@ -68,5 +70,27 @@ assert sp.simplify(X_rec[1] - xy) == 0
 c = (X_rec - P1).dot(X_rec - P1) - s1sq
 assert sp.simplify(c + h**2) == 0          # c = -h^2
 print("3. trilateration recovers X; residual c = -h^2, so z = h  OK")
+
+# --- 4. A tree at distance zero from an anchor is that anchor's vertex ---------
+# If s_k = 0, the distances to the other anchors are the anchor-to-anchor
+# distances |P_k - P_j| (the metric is a distance), so the trilateration of
+# item 3 receives the squared distances of the point P_k itself with h = 0.
+# It returns X = P_k, c = 0 and the barycentric coordinates of vertex k:
+# (1, 0), (0, 1) or (0, 0).  The engines place such a tree there without the
+# solve, because the solve in floating point lands within rounding of the
+# vertex, which lies on cell edges of the niche grid
+# (anchor_triangle.barycentric_from_squared).
+Minv = sp.Matrix.hstack(P1 - P3, P2 - P3).inv()
+for k, (Pk, corner) in enumerate(((P1, (1, 0)), (P2, (0, 1)), (P3, (0, 0)))):
+    sq = [(Pk - P).dot(Pk - P) for P in (P1, P2, P3)]
+    assert sp.simplify(sq[k]) == 0                     # s_k = 0
+    rhs_k = sp.Matrix([(P2.dot(P2) - P1.dot(P1)) - (sq[1] - sq[0]),
+                       (P3.dot(P3) - P1.dot(P1)) - (sq[2] - sq[0])])
+    X_k = A_mat.inv() * rhs_k
+    assert sp.simplify(X_k - Pk) == sp.zeros(2, 1)
+    assert sp.simplify((X_k - P1).dot(X_k - P1) - sq[0]) == 0      # c = 0, z = 0
+    lam_k = (Minv * (X_k - P3)).applyfunc(sp.simplify)
+    assert tuple(lam_k) == corner, (k, tuple(lam_k))
+print("4. s_k = 0 with consistent distances gives vertex k, with z = 0  OK")
 
 print("\nAll barycentric/Cartesian identities verified.")

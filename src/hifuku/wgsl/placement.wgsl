@@ -7,7 +7,7 @@
 // WORKGROUP, OUT_STRIDE, OUT_PLACE (u32), N_REF<k> (i32), the start of each packed table
 // (DATA_KEYS<k>, DATA_LENGTHS<k>, DATA_LEAVES<k>), and the chart: C<k>, T<k>
 // and S_COUNT<k> per anchor, ONE_MINUS_W, A_INV<i>, MBARY<i>, RHS_OFF<i>,
-// P3_<i>, BIN_ORIGIN, INV_CELL, BIN_OFFSET, N_GRID, SINK and PLACE,
+// P3_<i>, BIN_ORIGIN, INV_CELL, BIN_OFFSET, N_GRID, SINK, VERTEX_NICHE<k> and PLACE,
 // which is false when only the parts are wanted.
 //
 // A walker's state is the archive's flat row of 4 N_NODES float32 values,
@@ -223,25 +223,47 @@ fn read_pair(w: u32, word: u32) -> vec2<f32> {
 // niche_of_device, except that the quotient is a product by the float64
 // value of 1 / cell split into two parts; the two differ only for a quotient
 // within about 2^-48 relative of an integer, which is a point at a cell edge.
-// Invocation 0.
+//
+// A squared distance of zero to anchor k places the walker at vertex k
+// exactly, with z zero, as anchor_triangle.barycentric_from_squared does, and
+// in the niche VERTEX_NICHE<k>, which the host bins by its own arithmetic: a
+// vertex lies on cell edges, where the product above can differ from the
+// host's division.  Invocation 0.
+fn ff_is_zero(x: vec2<f32>) -> bool {
+    return (bitcast<u32>(x.x) & 0x7FFFFFFFu) == 0u && (bitcast<u32>(x.y) & 0x7FFFFFFFu) == 0u;
+}
+
 fn place(w: u32) {
     let s1 = read_pair(w, 6u);
     let s2 = read_pair(w, 14u);
     let s3 = read_pair(w, 22u);
-    let rhs0 = ff_sub(RHS_OFF0, ff_sub(s2, s1));
-    let rhs1 = ff_sub(RHS_OFF1, ff_sub(s3, s1));
-    let xu = ff_add(ff_mul(A_INV0, rhs0), ff_mul(A_INV1, rhs1));
-    let xv = ff_add(ff_mul(A_INV2, rhs0), ff_mul(A_INV3, rhs1));
-    let dxu = ff_sub(xu, P3_0);
-    let dxv = ff_sub(xv, P3_1);
-    let lam1 = ff_add(ff_mul(MBARY0, dxu), ff_mul(MBARY1, dxv));
-    let lam2 = ff_add(ff_mul(MBARY2, dxu), ff_mul(MBARY3, dxv));
-    let z = residual_z(-ff_sub(ff_add(ff_mul(xu, xu), ff_mul(xv, xv)), s1));
-    let i = ff_floor(ff_mul(ff_sub(lam1, BIN_ORIGIN), INV_CELL)) + BIN_OFFSET;
-    let j = ff_floor(ff_mul(ff_sub(lam2, BIN_ORIGIN), INV_CELL)) + BIN_OFFSET;
+    var lam1 = vec2<f32>(0.0, 0.0);
+    var lam2 = vec2<f32>(0.0, 0.0);
+    var z = vec2<f32>(0.0, 0.0);
     var niche = SINK;
-    if (i >= 0 && i < N_GRID && j >= 0 && j < N_GRID) {
-        niche = i * N_GRID + j;
+    if (ff_is_zero(s1)) {
+        lam1 = vec2<f32>(1.0, 0.0);
+        niche = VERTEX_NICHE0;
+    } else if (ff_is_zero(s2)) {
+        lam2 = vec2<f32>(1.0, 0.0);
+        niche = VERTEX_NICHE1;
+    } else if (ff_is_zero(s3)) {
+        niche = VERTEX_NICHE2;
+    } else {
+        let rhs0 = ff_sub(RHS_OFF0, ff_sub(s2, s1));
+        let rhs1 = ff_sub(RHS_OFF1, ff_sub(s3, s1));
+        let xu = ff_add(ff_mul(A_INV0, rhs0), ff_mul(A_INV1, rhs1));
+        let xv = ff_add(ff_mul(A_INV2, rhs0), ff_mul(A_INV3, rhs1));
+        let dxu = ff_sub(xu, P3_0);
+        let dxv = ff_sub(xv, P3_1);
+        lam1 = ff_add(ff_mul(MBARY0, dxu), ff_mul(MBARY1, dxv));
+        lam2 = ff_add(ff_mul(MBARY2, dxu), ff_mul(MBARY3, dxv));
+        z = residual_z(-ff_sub(ff_add(ff_mul(xu, xu), ff_mul(xv, xv)), s1));
+        let i = ff_floor(ff_mul(ff_sub(lam1, BIN_ORIGIN), INV_CELL)) + BIN_OFFSET;
+        let j = ff_floor(ff_mul(ff_sub(lam2, BIN_ORIGIN), INV_CELL)) + BIN_OFFSET;
+        if (i >= 0 && i < N_GRID && j >= 0 && j < N_GRID) {
+            niche = i * N_GRID + j;
+        }
     }
     let row = w * OUT_STRIDE + OUT_PLACE;
     out[row] = bitcast<u32>(lam1.x);

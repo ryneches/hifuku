@@ -21,7 +21,7 @@ import numpy as np
 
 from hifuku.backend import Capabilities, RunContext
 from hifuku.constants import ARCHIVE_WALK_K, ARCHIVE_WALK_M
-from hifuku.device_backend import DeviceBackend, DeviceHandle
+from hifuku.device_backend import DeviceBackend, DeviceHandle, seed_state
 from hifuku.params import AUTO, GpuParams
 from hifuku.wgsl.device import storage_limit, workgroup_limit
 
@@ -196,6 +196,23 @@ class WgslBackend(DeviceBackend):
         return WgslHandle(**common, archive=archive, walk=walk)
 
     # -- the engine -------------------------------------------------------
+
+    def seed(self, handle: WgslHandle) -> None:
+        """Place the start trees without the gate, scored on the device.
+
+        The walk's kernels give each start tree its fitness, its niche and
+        its residual, as they give them to each candidate of a pass.  The
+        browser seeds with the same kernels, so the two seed the same pool,
+        bit for bit.  The values differ from those of the host engines by the
+        rounding of the device's arithmetic.  The precision of each value is
+        in ``caps.precision``.  A start tree off the device's grid is not
+        placed, as on the other engines.
+        """
+        states = [seed_state(tree, handle.n_nodes, handle.n_leaves)
+                  for tree in handle.canon_seeds]
+        handle.walk.place_trees(np.asarray(states, dtype=np.float32))
+        if handle.archive.occupied_slots() == 0:
+            raise ValueError("no seed tree landed on the device allocation")
 
     def _place(self, handle: WgslHandle, niches, fits, states, zs) -> None:
         handle.archive.place_candidates(niches, fits, states, zs, sink=handle.grid[3])

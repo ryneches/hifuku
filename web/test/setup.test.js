@@ -1,13 +1,14 @@
-// The page's setup against Python's: from a task's device inputs and
-// its walker count, the page builds the setup that Python recorded for it,
-// operation for operation, and the kernels that Python made, digest for
-// digest.  What Python made is the fixture setup.json, which web_export.py
-// writes beside the export.
+// The page's setup against Python's: from a task's parsed data and its
+// walker count, the page computes the device inputs and builds the setup
+// that Python recorded for it, operation for operation, and the kernels that
+// Python made, digest for digest.  What Python made is the fixture
+// setup.json, which web_export.py writes beside the export.
 import { describe, expect, test } from "vitest";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { buildSetup, chooseWalkers, fittedParams, kernelSource, variationBudget }
   from "../../docs/app/gpu/setup.js";
+import { completeTask } from "../../docs/app/inputs.js";
 import { toBase64Words } from "../../docs/app/numeric.js";
 
 /** @param {string} p */
@@ -58,10 +59,29 @@ describe("a setup that cannot be built as asked is refused", () => {
     expect(buildSetup(fw, t, { M: 64, limits }).M).toBe(64);
   });
 
-  test("start states and a seed placement of different counts", () => {
-    const t = task();
-    t.seed.niches = [...t.seed.niches, t.seed.niches[0]];
-    expect(() => buildSetup(fw, t, { M: 64, limits })).toThrow(/seed/);
+  test("start states that are not a whole number of trees", () => {
+    const t = completeTask(fw, task());
+    t.inputs.start_state = new Uint32Array(4 * t.inputs.sizes.n_nodes + 1);
+    expect(() => buildSetup(fw, t, { M: 64, limits })).toThrow(/whole number of states/);
+  });
+
+  test("more start trees than walkers go through the walkers in groups", () => {
+    const t = completeTask(fw, task());
+    const one = t.inputs.start_state;
+    const three = new Uint32Array(3 * one.length);
+    for (let i = 0; i < 3; i++) three.set(one, i * one.length);
+    t.inputs.start_state = three;
+    const built = buildSetup(fw, t, { M: 2, limits });
+    expect(built.nSeeds).toBe(3);
+    // Each group writes the walkers' states and runs the stages; the last
+    // group holds one tree, which both walkers hold.
+    const writes = built.ops.filter((op) => op.op === "write" && op.name === "walk_states");
+    expect(writes.length).toBe(2);
+    expect(writes[1].data).toEqual(new Uint32Array([...one, ...one]));
+    const rows = built.ops.filter((op) => op.op === "run")
+      .flatMap((op) => op.steps).filter((s) => s.role === "walk.write_state")
+      .map((s) => Array.from(s.bindings.at(-1).data));
+    expect(rows).toEqual([[2, 1, 0], [1, 1, 2]]);
   });
 
   test("a generator seed past the integers a double holds exactly", () => {

@@ -14,6 +14,13 @@ _N_THREADS: int = 128
 _N_DNA: int = 4
 _N_AA: int = 20
 
+# ---- Substitution model ----
+# The sweeps after which the shared Jacobi eigensolver of the substitution
+# model stops.  The method usually needs 6 to 10; this is Rutishauser's cap,
+# and the browser's solver uses the same value.
+# Ref: rutishauser1966jacobi (pp. 2-3).
+JACOBI_MAX_SWEEPS: int = 50
+
 # ---- Felsenstein pruning ----
 # Per-node rescaling floor for float32 partials (never switch partials to f64).
 _RESCALE_THRESHOLD: float = 1e-20

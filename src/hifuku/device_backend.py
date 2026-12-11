@@ -88,6 +88,18 @@ class DeviceHandle:
     last_best: float = float("-inf")
 
 
+def seed_state(tree, n_nodes: int, n_leaves: int) -> np.ndarray:
+    """The flat state of the start tree ``tree``, as the pool holds it.
+
+    A walker holds its branch lengths as float32, with zero on the root,
+    which has no branch.  The pool holds every tree in canonical form, so the
+    tree is renumbered.
+    """
+    edge = np.where(np.isfinite(tree.edge_len), tree.edge_len, 0.0)
+    return canonical_flat(flatten_host(tree.parent, tree.left_child, tree.right_child,
+                                       edge, n_nodes), n_nodes, n_leaves)
+
+
 def _warn_if_parents_go_stale(params) -> None:
     """Warn when too many device passes share one parent snapshot.
 
@@ -248,13 +260,7 @@ class DeviceBackend:
             niches.append(ci * n_side + cj)
             fits.append(float(log_likelihood(tree, ctx.alignment, ctx.model)))
             zs.append(float(z))
-            # A walker holds its branch lengths as float32, with zero on the
-            # root, which has no branch.  The pool holds every tree in
-            # canonical form, so the seed is renumbered before it goes in.
-            edge = np.where(np.isfinite(tree.edge_len), tree.edge_len, 0.0)
-            states.append(canonical_flat(flatten_host(
-                tree.parent, tree.left_child, tree.right_child, edge, n_nodes),
-                n_nodes, n_leaves))
+            states.append(seed_state(tree, n_nodes, n_leaves))
         if not niches:
             raise ValueError("no seed tree landed on the device allocation")
         self._place(handle, np.asarray(niches, dtype=np.int32),

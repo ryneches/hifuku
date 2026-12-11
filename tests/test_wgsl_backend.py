@@ -238,3 +238,69 @@ def test_two_surveys_of_one_seed_are_the_same(ctx):
         assert a.archive.elites[key].logL == b.archive.elites[key].logL
         assert a.archive.newick_at(key) == b.archive.newick_at(key)
     np.testing.assert_array_equal(a.snapshot.rng["device"], b.snapshot.rng["device"])
+
+
+def _seed_candidates(archive, n: int) -> tuple:
+    """The niche, fitness and residual of candidates 0 to n - 1."""
+    r, c = archive.resident, archive._cand
+    niche = r.read("cand", c["C_NICHE"], c["C_NICHE"] + n).view(np.int32)
+    fit = r.read("cand", c["C_FIT"], c["C_FIT"] + n).view(np.float32)
+    pair = r.read("cand", c["C_Z"], c["C_Z"] + 2 * n).view(np.float32).astype(np.float64)
+    return niche, fit, pair[0::2] + pair[1::2]
+
+
+def _reachable(lam: float, bound: float, origin: float, cell: float) -> range:
+    """The cell indices of every coordinate within ``bound`` of ``lam``."""
+    return range(int(np.floor((lam - bound - origin) / cell)),
+                 int(np.floor((lam + bound - origin) / cell)) + 1)
+
+
+def test_the_device_scores_each_seed_as_the_host_does_within_its_precision(ctx):
+    """The walk's kernels score each start tree.  Against the host's reading,
+    each fitness is within the walker bound, each residual within the
+    float-float bound, and each niche is a cell that the host's coordinates
+    reach within the float-float bound on them.  An anchor lies on a corner
+    of the grid, so its cell is decided by rounding.  More start trees than
+    walkers go through the walkers in groups, and the pool keeps the best
+    tree of each niche."""
+    import copy
+    import dataclasses
+    from hifuku.archive import locate_tree
+    from hifuku.precision import lambda_tolerance, z_squared_tolerance
+    from hifuku.pruning import log_likelihood
+    from tests.test_wgsl_walker_likelihood import _bound
+
+    # An anchor, a tree inside the chart with a residual (the anchor with two
+    # taxa exchanged), and a second anchor.
+    inside = copy.deepcopy(ctx.start_trees[0])
+    inside.names[0], inside.names[3] = inside.names[3], inside.names[0]
+    trees = [ctx.start_trees[0], inside, ctx.anchors[1]]
+    seeded = dataclasses.replace(ctx, start_trees=trees)
+    params = _params(n_walkers=2, walk_steps=1)
+    backend = _backend()
+    handle = backend.prepare(seeded, params)
+    backend.seed(handle)
+    n_off, n_side, _lo, _sink = handle.grid
+    origin, cell = handle.params.origin, handle.params.cell
+    niche, fit, z = _seed_candidates(handle.archive, len(trees))
+    for i, tree in enumerate(handle.canon_seeds):
+        lam1, lam2, _z = locate_tree(tree, seeded.taxon_table, seeded.triangle)
+        logl = float(log_likelihood(tree, seeded.alignment, seeded.model))
+        assert abs(float(fit[i]) - logl) <= _bound(tree, seeded.alignment, seeded.model), i
+        z2, bound = z_squared_tolerance(tree, seeded.triangle, seeded.taxon_table,
+                                        "float-float", "float64")
+        assert abs(z[i] ** 2 - z2) <= bound, i
+        _lam, lam_bound = lambda_tolerance(tree, seeded.triangle, seeded.taxon_table,
+                                           "float-float", "float64")
+        ci, cj = divmod(int(niche[i]), n_side)
+        assert ci - n_off in _reachable(lam1, lam_bound, origin, cell), i
+        assert cj - n_off in _reachable(lam2, lam_bound, origin, cell), i
+    # Each niche holds its best candidate.
+    best = {}
+    for i in range(len(trees)):
+        best[int(niche[i])] = max(best.get(int(niche[i]), -np.inf), float(fit[i]))
+    n = handle.archive.occupied_slots()
+    pool = dict(zip(handle.archive.read("niche", 0, n).tolist(),
+                    handle.archive.read("fitness", 0, n).tolist()))
+    assert pool == best
+    handle.archive.resident.release()

@@ -541,17 +541,42 @@ def trilateration_arrays(triangle: AnchorTriangle):
     side; and the third anchor.  Both engines place a point by multiplying by
     these, so a tolerance on the residual needs to bound only the difference in
     the squared distances that the two engines put in.
+
+    Each value is a fixed sequence of binary64 operations, which the browser
+    repeats, so the two hold the same constants: the entries are rounded
+    differences of the vertices, the inverses are the adjugate over the
+    determinant, and each dot product adds its two products from the left.
+
+    Derived in docs/theory/algebra/higham2002accuracy-two-by-two-inverse.py.
     """
-    P1, P2, P3 = triangle.P1, triangle.P2, triangle.P3
-    A_mat = 2.0 * np.array([P2 - P1, P3 - P1])
-    A_inv = np.linalg.inv(A_mat).ravel().astype(np.float64)
-    rhs_off = np.array([
-        float(np.dot(P2, P2) - np.dot(P1, P1)),
-        float(np.dot(P3, P3) - np.dot(P1, P1)),
-    ], dtype=np.float64)
-    M_bary = np.column_stack([P1 - P3, P2 - P3])
-    Mbary_inv = np.linalg.inv(M_bary).ravel().astype(np.float64)
-    return A_inv, Mbary_inv, rhs_off, np.asarray(P3, dtype=np.float64).copy()
+    (x1, y1), (x2, y2), (x3, y3) = ((float(p[0]), float(p[1]))
+                                    for p in (triangle.P1, triangle.P2, triangle.P3))
+    A_inv = _inverse_2x2(2.0 * (x2 - x1), 2.0 * (y2 - y1),
+                         2.0 * (x3 - x1), 2.0 * (y3 - y1))
+    norm1 = x1 * x1 + y1 * y1
+    rhs_off = np.array([(x2 * x2 + y2 * y2) - norm1,
+                        (x3 * x3 + y3 * y3) - norm1], dtype=np.float64)
+    Mbary_inv = _inverse_2x2(x1 - x3, x2 - x3, y1 - y3, y2 - y3)
+    return A_inv, Mbary_inv, rhs_off, np.array([x3, y3], dtype=np.float64)
+
+
+def _inverse_2x2(a: float, b: float, c: float, d: float) -> np.ndarray:
+    """The inverse of [[a, b], [c, d]], flattened by rows, as the adjugate over
+    the determinant: det = a d - b c, then d / det, -b / det, -c / det and
+    a / det, each one rounded division.
+
+    Raises
+    ------
+    numpy.linalg.LinAlgError
+        If the determinant is zero, so the matrix has no inverse.  It is a
+        ValueError, and the error ``np.linalg.inv`` raises, which callers
+        catch for a chart whose anchors are collinear.
+    """
+    det = a * d - b * c
+    if det == 0.0:
+        raise np.linalg.LinAlgError("the matrix [[a, b], [c, d]] is singular: its "
+                                    "determinant is zero")
+    return np.array([d / det, -b / det, -c / det, a / det], dtype=np.float64)
 
 
 def barycentric_from_squared(
@@ -568,8 +593,22 @@ def barycentric_from_squared(
     the first anchor at the origin, where that subtraction leaves the position
     unchanged bit for bit and the result equals the device's.
 
+    A squared distance of zero to anchor k means the tree is that anchor
+    under the chart's metric, and its place is vertex k by definition:
+    lambda is the k-th unit vector and z is zero, exactly, without the solve.
+    Every engine applies this rule after the same decision that the distance
+    is zero (the self-distance snap), so all of them place an anchor tree at
+    its vertex.  The solve would place it within rounding of the vertex,
+    which is a corner of the niche grid, on a side that depends on the
+    engine's arithmetic.
+
     Ref: spilker1996gdop.
     """
+    for k, s_sq in enumerate((s1_sq, s2_sq, s3_sq)):
+        if s_sq == 0.0:
+            vertex = np.zeros(3)
+            vertex[k] = 1.0
+            return vertex, 0.0
     A_inv, Mbary_inv, rhs_off, P3 = trilateration_arrays(triangle)
     P1 = triangle.P1
     rhs0 = rhs_off[0] - (s2_sq - s1_sq)

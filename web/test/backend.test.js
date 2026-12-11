@@ -8,6 +8,9 @@ import { buildSetup, chooseWalkers } from "../../docs/app/gpu/setup.js";
 /** @param {string} p */
 const read = (p) => JSON.parse(readFileSync(new URL(p, import.meta.url), "utf8"));
 
+/** Python's seed placement of gene B, which the page makes on the device. */
+const SEED = read("../fixtures/setup.json").synthetic_2d.geneB.seed;
+
 async function opened(gene = "geneB") {
   const fw = read("../../docs/app/data/examples/synthetic_2d/framework.json");
   const task = fw.tasks.find((/** @type {any} */ t) => t.gene === gene);
@@ -90,7 +93,7 @@ test("on an out-of-memory error of the walkers' buffers the walker count halves"
   // The probe of the walkers' buffers fails twice; the setup then fits.
   const b = await Backend.open(tight(device, (k) => k <= 2), kernels, arithmetic, fw, task);
   expect(b.task.M).toBe(Math.floor(Math.floor(first / 2) / 2));
-  expect((await b.readStats()).nKeys).toBe(task.seed.niches.length);
+  expect((await b.readStats()).nKeys).toBe(SEED.niches.length);
   b.release();
   device.destroy();
 });
@@ -105,7 +108,7 @@ test("on an out-of-memory error of the setup the pool's capacity halves", async 
                                kernels, arithmetic, fw, task);
   expect(b.task.M).toBe(first);
   expect(b.task.pool.capacity).toBe(Math.floor(full / 2));
-  expect((await b.readStats()).nKeys).toBe(task.seed.niches.length);
+  expect((await b.readStats()).nKeys).toBe(SEED.niches.length);
   b.release();
   device.destroy();
 });
@@ -143,11 +146,11 @@ test("a stated walker count is kept, and a setup that never fits is refused", as
   device.destroy();
 });
 
-test("the seeded backend reads back the seed", async () => {
-  const { b, task, device } = await opened();
+test("the seeded backend reads back the seed that Python placed", async () => {
+  const { b, device } = await opened();
   const stats = await b.readStats();
-  expect(stats.nKeys).toBe(task.seed.niches.length);
-  expect(Array.from(await b.readKeys(0))).toEqual([...task.seed.niches].sort((x, y) => x - y));
+  expect(stats.nKeys).toBe(SEED.niches.length);
+  expect(Array.from(await b.readKeys(0))).toEqual([...SEED.niches].sort((x, y) => x - y));
   b.release();
   device.destroy();
 });

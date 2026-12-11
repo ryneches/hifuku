@@ -189,3 +189,27 @@ def bin_frame(origin, n_off):
     allocation.
     """
     return float(origin), int(n_off)
+
+
+#: The barycentric coordinates (lambda1, lambda2) of the chart's three
+#: vertices, the places of the three anchors.
+VERTICES = ((1.0, 0.0), (0.0, 1.0), (0.0, 0.0))
+
+
+def vertex_niches(cell, origin, n_off, n_side, sink) -> tuple:
+    """The flat device niche of each vertex of the chart, or ``sink``.
+
+    A tree at squared distance zero from an anchor is placed at that anchor's
+    vertex exactly (anchor_triangle.barycentric_from_squared).  Its niche is
+    the host's binning of the exact vertex, ``floor((lambda - origin) / cell)``
+    by binary64 division as ``EliteArchive.niche_of`` and the CUDA engine's
+    niche_of_device compute it, shifted by ``n_off``.  An engine that bins by
+    other arithmetic takes these values instead, so that every engine puts an
+    anchor tree in one niche.
+    """
+    out = []
+    for lam1, lam2 in VERTICES:
+        i = int(np.floor((lam1 - origin) / cell)) + n_off
+        j = int(np.floor((lam2 - origin) / cell)) + n_off
+        out.append(i * n_side + j if 0 <= i < n_side and 0 <= j < n_side else sink)
+    return tuple(out)

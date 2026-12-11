@@ -136,14 +136,15 @@ def chart_data(walk_tree, anchors, triangle=None, cell: float = ARCHIVE_CELL,
     if triangle is None:
         return ChartData(tuple(tables))
     from hifuku.anchor_triangle import trilateration_arrays
-    from hifuku.walk_state import bin_frame, device_grid
+    from hifuku.walk_state import bin_frame, device_grid, vertex_niches
     A_inv, M_bary, rhs_off, P3 = trilateration_arrays(triangle)
     n_off, n_side, _grid_lo, sink = device_grid(cell, origin, extent)
     bin_origin, bin_offset = bin_frame(origin, n_off)
     w = float(triangle.tree_metric.w)
     chart = {"w": w, "A_inv": A_inv, "M_bary": M_bary, "rhs_off": rhs_off, "P3": P3,
              "cell": float(cell), "bin_origin": bin_origin, "bin_offset": bin_offset,
-             "n_off": n_off, "n_side": n_side, "sink": sink}
+             "n_off": n_off, "n_side": n_side, "sink": sink,
+             "vertex_niches": vertex_niches(cell, origin, n_off, n_side, sink)}
     return ChartData(tuple(tables), chart)
 
 
@@ -164,6 +165,7 @@ def _chart_constants(chart: ChartData) -> str:
         lines += [f"const {name}: vec2<f32> = {zero};" for name in names]
         lines += ["const BIN_OFFSET: i32 = 0i;", "const N_GRID: i32 = 1i;",
                   "const SINK: i32 = 1i;", "const PLACE: bool = false;"]
+        lines += [f"const VERTEX_NICHE{k}: i32 = 1i;" for k in range(3)]
     else:
         lines.append(f"const ONE_MINUS_W: vec2<f32> = {wgsl_ff(1.0 - c['w'])};")
         lines += [f"const A_INV{i}: vec2<f32> = {wgsl_ff(float(c['A_inv'][i]))};" for i in range(4)]
@@ -176,6 +178,8 @@ def _chart_constants(chart: ChartData) -> str:
                   f"const N_GRID: i32 = {c['n_side']}i;",
                   f"const SINK: i32 = {c['sink']}i;",
                   "const PLACE: bool = true;"]
+        lines += [f"const VERTEX_NICHE{k}: i32 = {int(v)}i;"
+                  for k, v in enumerate(c["vertex_niches"])]
     return "\n".join(lines) + "\n"
 
 

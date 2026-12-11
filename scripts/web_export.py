@@ -326,6 +326,10 @@ def device_inputs(ctx, params, handle, backend, start_states) -> dict:
         "peel_inputs": _b64(walker._inputs(codes, alignment.weights, model.freqs).words),
         "place_data": _b64(placement._tables(chart).words),
         "model": _b64(pmat._model_buffer(model).words),
+        # The model as given, from which the page builds the words above with
+        # the shared construction and eigensolver (docs/app/model.js).
+        "model_params": {"exchangeabilities": [float(x) for x in model.exchangeabilities],
+                         "freqs": [float(x) for x in model.given_freqs]},
         "rng_seed": int(params.seed),
         "start_state": _b64(np.asarray(start_states, dtype=np.float32).ravel()),
         # The walk's buffers in the order they are made, as 32-bit words per
@@ -341,6 +345,7 @@ def prepare_task(run, task, variant) -> tuple:
     from hifuku import driver
     from hifuku.constants import WEBGPU_DEFAULT_LIMITS
     from hifuku.seal import params_dict
+    from hifuku.device_backend import seed_state
     from hifuku.wgsl import archive as warchive
     from hifuku.wgsl import device, likelihood
     from hifuku.wgsl.backend import WgslBackend, _walker_bytes
@@ -354,19 +359,18 @@ def prepare_task(run, task, variant) -> tuple:
             ctx = run.context(task)
             requested = driver._resolve_cell(ctx, run.params)
             params = _fitted(ctx, requested)
-            placed = {}
-            place = backend._place
-
-            def capture(handle, niches, fits, states, zs):
-                placed.update(niches=[int(n) for n in niches],
-                              fits=[float(f) for f in fits],
-                              zs=[float(z) for z in zs],
-                              states=np.asarray(states, dtype=np.float32))
-                return place(handle, niches, fits, states, zs)
-            backend._place = capture
             with recording() as log:
                 handle = backend.prepare(ctx, params)
                 backend.seed(handle)
+            # The seed placement the device made: the browser makes its own
+            # with the same kernels, and web/test/setup.test.js compares it.
+            arch = handle.archive
+            n = arch.occupied_slots()
+            placed = {"niches": [int(v) for v in arch.read("niche", 0, n)],
+                      "fits": [float(v) for v in arch.read("fitness", 0, n)],
+                      "zs": [float(v) for v in arch.read("z", 0, n)]}
+            start_states = [seed_state(t, handle.n_nodes, handle.n_leaves)
+                            for t in handle.canon_seeds]
     finally:
         if saved is None:
             likelihood._CHOSEN.pop("choice", None)
@@ -404,13 +408,14 @@ def prepare_task(run, task, variant) -> tuple:
                  "peel_blocks": int(handle.walk._peel_blocks)},
         "host_rng": _rng_state(handle.rng),
         "setup": _ops(log, role_of, bool(variant.needs_runtime)),
-        "inputs": {**device_inputs(ctx, params, handle, backend, placed.pop("states")),
+        "inputs": {**device_inputs(ctx, params, handle, backend, start_states),
                    "requested": params_dict(requested),
                    # The bytes one walker adds to each of the largest bindings,
                    # from which a device's walker count follows.
                    "walker_bytes": [int(b) for b in
                                     _walker_bytes(ctx, requested.walk_steps).values()]},
         "seed": placed,
+        "parsed": parsed_task(ctx, params, backend._extent(ctx, params.origin)),
     }
     return record, roles, handle, backend
 
@@ -420,12 +425,18 @@ def prepare_task(run, task, variant) -> tuple:
 #: the export leaves them out.
 _SIZED = ("M", "params", "per_checkpoint", "n_checkpoints")
 _SIZED_POOL = ("capacity", "n_cand", "cand", "pool")
+#: The device inputs the page computes from a task's parsed data
+#: (docs/app/inputs.js, completeTask), and so the export leaves out.
+_COMPUTED_INPUTS = ("sizes", "peel_inputs", "place_data", "model", "start_state")
 
 
 def _unsized(record: dict) -> dict:
-    """``record`` without the fields that follow its walker count."""
-    out = {k: v for k, v in record.items() if k not in _SIZED}
+    """``record`` as the export holds it: without the fields that follow its
+    walker count, and without the device inputs and the grid, which the page
+    computes from the parsed data."""
+    out = {k: v for k, v in record.items() if k not in _SIZED and k != "grid"}
     out["pool"] = {k: v for k, v in record["pool"].items() if k not in _SIZED_POOL}
+    out["inputs"] = {k: v for k, v in record["inputs"].items() if k not in _COMPUTED_INPUTS}
     return out
 
 
@@ -436,7 +447,7 @@ def export_dataset(dataset: str, out: Path) -> dict:
     variant."""
     from hifuku.constants import (
         ARCHIVE_WALK_M, DEVICE_PASSES_PER_CHECKPOINT, GAIN_FIXED_BITS,
-        HALT_QD_GUARD_DOUBLINGS, HALT_QD_MIN_CHECKPOINTS, LANDSCAPE_PEAKS,
+        HALT_QD_GUARD_DOUBLINGS, HALT_QD_MIN_CHECKPOINTS, JACOBI_MAX_SWEEPS, LANDSCAPE_PEAKS,
         LANDSCAPE_QUANTILES, MOVE_COUNTERS, PARENT_TIER_TOP, WEBGPU_DEFAULT_LIMITS,
         WGSL_RUNTIME_GROUP, WGSL_WORKGROUP_SIZE)
     from hifuku.device_backend import _OCCUPIED
@@ -444,6 +455,7 @@ def export_dataset(dataset: str, out: Path) -> dict:
     from hifuku.walk_state import EMPTY_FITNESS
     from hifuku.wgsl.archive import _CAND_FIELDS, _POOL_FIELDS, N_MOVE_TYPES
     from hifuku.wgsl.arithmetic import ARITHMETICS
+    from hifuku.wgsl.likelihood import choose_arithmetic
 
     from hifuku.batch import WorkSpec
 
@@ -462,6 +474,7 @@ def export_dataset(dataset: str, out: Path) -> dict:
     # and the digest of each kernel in each variant.  The page builds both
     # itself; web/test/setup.test.js compares them with these.
     recorded = {}
+    chosen = choose_arithmetic()
     for task in tasks:
         first = None
         for variant in ARITHMETICS:
@@ -481,13 +494,26 @@ def export_dataset(dataset: str, out: Path) -> dict:
             # The setup names kernels by role, so it is the same in every
             # variant; one record serves them all.
             setup = record.pop("setup")
+            # The seed placement is the device's, which the page makes
+            # itself, so it goes to the fixture only.  A variant that this
+            # device does not support can give other bits, so the fixture
+            # holds the seed of the variant the device chooses, which the
+            # page chooses too.
+            seed = record.pop("seed")
+            if variant == chosen:
+                made["seed"] = seed
             if first is None:
                 first = record
                 made["setup"] = setup
                 records.append(_unsized(record))
-            elif record != first or setup != made["setup"]:
-                raise RuntimeError(f"{dataset}/{task.gene}: the setup of variant "
-                                   f"{name} differs from that of {_variant_name(ARITHMETICS[0])}")
+            else:
+                differs = [part for part, same in (("record", record == first),
+                                                   ("setup", setup == made["setup"]))
+                           if not same]
+                if differs:
+                    raise RuntimeError(
+                        f"{dataset}/{task.gene}: the {' and '.join(differs)} of variant "
+                        f"{name} differ from those of {_variant_name(ARITHMETICS[0])}")
     chart = framework.charts[0]
     tri = chart.triangle
     framework_file = {
@@ -500,6 +526,9 @@ def export_dataset(dataset: str, out: Path) -> dict:
                                for p in (tri.P1, tri.P2, tri.P3)],
                   "genes": chart_genes},
         "anchors": {a: framework.alignment(a).nj_tree.as_newick() for a in chart.anchors},
+        # The anchors as parsed trees, from which the page computes each
+        # task's placement tables.
+        "anchor_trees": {a: tree_record(framework.alignment(a).nj_tree) for a in chart.anchors},
         "constants": {
             "workgroup_size": WGSL_WORKGROUP_SIZE, "runtime_group": WGSL_RUNTIME_GROUP,
             "gain_fixed_bits": GAIN_FIXED_BITS, "n_move_types": N_MOVE_TYPES,
@@ -515,6 +544,8 @@ def export_dataset(dataset: str, out: Path) -> dict:
             "archive_walk_m": ARCHIVE_WALK_M,
             "device_passes_per_checkpoint": DEVICE_PASSES_PER_CHECKPOINT,
             "halt_qd_min_checkpoints": HALT_QD_MIN_CHECKPOINTS,
+            # The sweep cap of the shared eigensolver (docs/app/model.js).
+            "jacobi_max_sweeps": JACOBI_MAX_SWEEPS,
             "export_limits": dict(WEBGPU_DEFAULT_LIMITS)},
         # The fields of the candidate buffer and of the pool, in order, with
         # their words per slot: the offsets of a kernel template's layout.
@@ -551,6 +582,190 @@ def params_fixture(requested: dict) -> dict:
         cases.append({"requested": asked, "n": n, "fitted": params_dict(fitted),
                       "variation_budget": int(fitted.variation_budget)})
     return {"cases": cases}
+
+
+def tree_record(tree) -> dict:
+    """A parsed tree as the page reads it: the leaf names, the parent and
+    child links, and the edge lengths, with null for the root's, which has no
+    edge."""
+    return {"n_leaves": int(tree.n_leaves), "n_nodes": int(tree.n_nodes),
+            "names": list(tree.names[:tree.n_leaves]),
+            "parent": [int(v) for v in tree.parent],
+            "left_child": [int(v) for v in tree.left_child],
+            "right_child": [int(v) for v in tree.right_child],
+            "edge_len": [float(x) if np.isfinite(x) else None for x in tree.edge_len]}
+
+
+def parsed_task(ctx, params, extent: float) -> dict:
+    """The parsed data from which the page computes a task's device inputs:
+    its start trees, its alignment (labels, patterns as bytes, weights), and
+    the extent of the niche grid.  The cell and the origin are in the
+    requested parameters, and the anchors and the taxa belong to the
+    framework."""
+    aln = ctx.alignment
+    patterns = np.ascontiguousarray(aln.patterns, dtype=np.uint8)
+    return {"start_trees": [tree_record(t) for t in ctx.start_trees],
+            "alignment": {"labels": list(aln.index.labels),
+                          "n_patterns": int(patterns.shape[1]),
+                          "patterns": base64.b64encode(patterns.tobytes()).decode("ascii"),
+                          "weights": [int(w) for w in aln.weights]},
+            "extent": float(extent)}
+
+
+def host_inputs(ctx, params, extent: float) -> dict:
+    """A task's device inputs computed on the host, with the helpers that
+    DeviceBackend.prepare and WgslWalk call: the peel inputs, the placement
+    tables, the start states and the niche grid."""
+    from hifuku.device_backend import seed_state
+    from hifuku.pruning import _leaf_rows
+    from hifuku.walk_state import canon_leaf_names, device_grid, relabel_to
+    from hifuku.archive import _set_global_leaf_indices
+    from hifuku.wgsl import placement, walker
+
+    seeds = list(ctx.start_trees)
+    for t in (*seeds, *ctx.anchors):
+        _set_global_leaf_indices(t, ctx.taxon_table)
+    canon = canon_leaf_names(seeds[0], ctx.taxon_table)
+    canon_seeds = [relabel_to(t, canon, ctx.taxon_table) for t in seeds]
+    walk_tree = canon_seeds[0]
+    codes = ctx.alignment.patterns[_leaf_rows(walk_tree, ctx.alignment, ctx.model)]
+    chart = placement.chart_data(walk_tree, ctx.anchors, ctx.triangle, params.cell,
+                                 params.origin, extent)
+    n_off, n_side, grid_lo, sink = device_grid(params.cell, params.origin, extent)
+    return {
+        "peel_inputs": _b64(walker._inputs(codes, ctx.alignment.weights, ctx.model.freqs).words),
+        "place_data": _b64(placement._tables(chart).words),
+        "start_state": _b64(np.asarray([seed_state(t, walk_tree.n_nodes, walk_tree.n_leaves)
+                                        for t in canon_seeds], dtype=np.float32).ravel()),
+        "grid": {"n_off": int(n_off), "n_side": int(n_side), "grid_lo": float(grid_lo),
+                 "sink": int(sink)}}
+
+
+def restricted_cases(ctx) -> list:
+    """Placement tables for walk trees over subsets of a gene's taxa, so that
+    each anchor is restricted to fewer taxa than it holds: one leaf removed,
+    about a quarter and about three fifths removed (chains of collapsed
+    nodes), and only the taxa on one side of an anchor's root (the
+    restriction drops that anchor's root).  Each subset keeps at least the
+    taxa a distance needs (METRIC_MIN_SHARED_TAXA); a dataset whose anchors
+    have no root side that large has no case of the last kind."""
+    from hifuku.archive import _set_global_leaf_indices
+    from hifuku.constants import METRIC_MIN_SHARED_TAXA
+    from hifuku.tree_io import _collect_subtree_leaves
+    from hifuku.wgsl import placement
+
+    base = ctx.start_trees[0]
+    for t in (base, *ctx.anchors):
+        _set_global_leaf_indices(t, ctx.taxon_table)
+    names = list(base.names[:base.n_leaves])
+    least = METRIC_MIN_SHARED_TAXA
+    rng = np.random.default_rng(SEED)
+    subsets = {}
+    if len(names) - 1 >= least:
+        subsets["one removed"] = names[1:]
+    for label, size in (("a quarter removed", len(names) - len(names) // 4),
+                        ("three fifths removed", 2 * len(names) // 5)):
+        size = max(least, size)
+        if size < len(names) - 1:
+            subsets[label] = sorted(rng.choice(names, size=size, replace=False).tolist())
+    for k, a in enumerate(ctx.anchors):
+        sides = [[a.names[i] for i in _collect_subtree_leaves(int(child), a.left_child,
+                                                              a.right_child, a.n_leaves)]
+                 for child in (a.left_child[a.root], a.right_child[a.root])]
+        side = set(max(sides, key=len))
+        keep = [n for n in names if n in side]
+        if least <= len(keep) < len(names):
+            subsets[f"one side of the root of anchor {k}"] = keep
+            break
+    cases = []
+    for label, keep in subsets.items():
+        walk = base.restrict(keep)
+        tables = placement._tables(placement.chart_data(walk, ctx.anchors))
+        cases.append({"label": label, "walk": tree_record(walk),
+                      "place_data": _b64(tables.words)})
+    return cases
+
+
+def host_math_tasks(dataset: str) -> dict:
+    """The parsed data and the host-computed device inputs of every task of
+    ``dataset`` on chart 0, and the framework's taxa and anchor trees."""
+    from hifuku import driver
+    from hifuku.batch import WorkSpec
+    from hifuku.survey_io import SurveyRun
+    from hifuku.wgsl.backend import WgslBackend
+
+    framework, _spec, batch = framework_for(dataset)
+    batch.work = [WorkSpec(chart=0, genes=list(framework.labels))]
+    batch.params = {**batch.params, "seed": SEED}
+    run = SurveyRun.prepare(batch, framework, device="wgsl")
+    chart = framework.charts[0]
+    out = {"taxa": list(framework.taxon_table.labels),
+           "anchors": list(chart.anchors),
+           "anchor_trees": {a: tree_record(framework.alignment(a).nj_tree) for a in chart.anchors},
+           "tasks": {}}
+    backend = WgslBackend()
+    for task in (t for t in run.tasks if t.chart == 0):
+        ctx = run.context(task)
+        # The page takes the anchors from the framework, in the chart's order.
+        if [tree_record(t) for t in ctx.anchors] != [out["anchor_trees"][a] for a in chart.anchors]:
+            raise RuntimeError(f"{dataset}/{task.gene}: the run's anchors are not the "
+                               f"framework's, in the chart's order")
+        params = driver._resolve_cell(ctx, run.params)
+        extent = backend._extent(ctx, params.origin)
+        if not out.get("restricted"):
+            out["restricted"] = restricted_cases(ctx)
+        out["tasks"][task.gene] = {"cell": float(params.cell), "origin": float(params.origin),
+                                   "model_params": {
+                                       "exchangeabilities": [float(x) for x in
+                                                             ctx.model.exchangeabilities],
+                                       "freqs": [float(x) for x in ctx.model.given_freqs]},
+                                   "parsed": parsed_task(ctx, params, extent),
+                                   "inputs": host_inputs(ctx, params, extent)}
+    return out
+
+
+def host_math_fixture(vertex_sets: dict, datasets=()) -> dict:
+    """Python's host-computed values, for the page to equal bit for bit.
+
+    Every shipped model, and a GTR model with unequal rates and frequencies:
+    the inputs, the symmetric matrix, the eigensystem, the roots of the
+    frequencies and the packed words.  For each chart of ``vertex_sets``,
+    the trilateration constants.  For each of ``datasets``, the parsed data
+    and the device inputs of every task (:func:`host_math_tasks`).  JSON
+    holds each binary64 value exactly.
+    """
+    from types import SimpleNamespace
+
+    from hifuku import substitution
+    from hifuku.anchor_triangle import trilateration_arrays
+    from hifuku.wgsl import pmat
+
+    models = {"jc69": substitution.jc69(),
+              "gtr": substitution.gtr([1.3, 4.1, 0.7, 1.1, 5.2, 1.0],
+                                      [0.31, 0.19, 0.22, 0.28]),
+              "lg": substitution.lg(), "wag": substitution.wag(), "jtt": substitution.jtt()}
+
+    def floats(a):
+        return np.asarray(a, dtype=np.float64).tolist()
+
+    from hifuku.constants import JACOBI_MAX_SWEEPS
+
+    out = {"jacobi_max_sweeps": JACOBI_MAX_SWEEPS, "models": {}, "charts": {}}
+    for name, m in models.items():
+        out["models"][name] = {
+            "exchangeabilities": floats(m.exchangeabilities), "freqs": floats(m.given_freqs),
+            "pi": floats(m.freqs), "sqrt_pi": floats(m.sqrt_pi),
+            "inv_sqrt_pi": floats(m.inv_sqrt_pi), "S": floats(m.S),
+            "eigvals": floats(m.eigvals), "U": floats(m.U),
+            "words": _b64(pmat._model_buffer(m).words)}
+    for name, (p1, p2, p3) in vertex_sets.items():
+        A_inv, M_inv, rhs_off, P3 = trilateration_arrays(
+            SimpleNamespace(P1=np.array(p1), P2=np.array(p2), P3=np.array(p3)))
+        out["charts"][name] = {"vertices": [list(p1), list(p2), list(p3)],
+                               "a_inv": floats(A_inv), "m_bary_inv": floats(M_inv),
+                               "rhs_off": floats(rhs_off), "p3": floats(P3)}
+    out["datasets"] = {dataset: host_math_tasks(dataset) for dataset in datasets}
+    return out
 
 
 def numeric_fixture() -> dict:
@@ -670,6 +885,7 @@ def gpu_fixtures() -> dict:
         cand = handle.walk.candidates()
         _gain, best, _moves = handle.archive.counters()
         pass_fixture = {"gene": "geneB", "M": M, "slots": slots, "parent_niches": parents,
+                        "seed": record["seed"],
                         "niche": cand["niche"].reshape(-1).tolist(),
                         "fitness": [float(f) for f in cand["fitness"].reshape(-1)],
                         "flag": cand["flag"].reshape(-1).tolist(),
@@ -723,6 +939,7 @@ def pass_at(run, task, walkers: int) -> dict:
         _gain, best, _moves = handle.archive.counters()
         handle.archive.resident.release()
     return {"gene": task.gene, "M": M, "slots": slots, "parent_niches": parents,
+            "seed": record["seed"],
             "niche": cand["niche"].reshape(-1).tolist(),
             "fitness": [float(f) for f in cand["fitness"].reshape(-1)],
             "flag": cand["flag"].reshape(-1).tolist(), "best": float(best)}
@@ -747,6 +964,14 @@ def main(argv=None) -> None:
         constants = json.loads((args.app / "examples" / "synthetic_2d"
                                 / "framework.json").read_text())["constants"]
         _dump(args.fixtures / "numeric.json", numeric_fixture())
+        # The charts of the exported datasets, and two thin triangles whose
+        # determinants cancel.
+        vertex_sets = {dataset: json.loads((args.app / "examples" / dataset
+                                            / "framework.json").read_text())["chart"]["vertices"]
+                       for dataset in DATASETS}
+        vertex_sets.update({"thin": [[0.0, 0.0], [0.6180339887, 0.0], [0.31, 0.000123]],
+                            "thinner": [[0.0, 0.0], [2.5, 0.0], [1.2499, 2.0e-6]]})
+        _dump(args.fixtures / "host_math.json", host_math_fixture(vertex_sets, DATASETS))
         _dump(args.fixtures / "rng.json", rng_fixture())
         _dump(args.fixtures / "landscape.json", landscape_fixture(constants))
         _dump(args.fixtures / "halt.json", halt_fixture())

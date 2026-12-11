@@ -111,8 +111,11 @@ def test_the_device_inputs_are_the_data_the_setup_writes(synthetic_task):
     (offset, rng), = written["walk_rng"]
     want = initial_states(record["M"], inputs["rng_seed"]).view(np.uint32).ravel()
     assert offset == 0 and np.array_equal(rng, want)
-    (offset, state), = written["cand_state"]
-    assert offset == 0 and np.array_equal(state, _words(inputs["start_state"]))
+    # The start tree goes into every walker, and the walk's stages score it.
+    (offset, states), = written["walk_states"]
+    start = _words(inputs["start_state"])
+    assert offset == 0 and np.array_equal(states, np.tile(start, record["M"]))
+    assert "cand_state" not in written and "cand" not in written
     assert {k: inputs["sizes"][k] for k in ("n_leaves", "n_nodes", "K")} == {
         "n_leaves": record["n_leaves"], "n_nodes": record["n_nodes"], "K": record["K"]}
 
@@ -175,7 +178,7 @@ _PAGE_FILES = {"probe.json", "profile.json", "bench.json", "examples/synthetic_2
                "examples/ncldv_markers/framework.json"}
 _FIXTURES = {"numeric.json", "rng.json", "landscape.json", "halt.json",
              "pass.json", "pass_m96.json", "newick.json", "survey.json", "setup.json",
-             "params.json"}
+             "params.json", "host_math.json"}
 
 
 @pytest.mark.slow
@@ -209,8 +212,19 @@ def test_the_export_writes_every_file_the_page_and_its_tests_read(tmp_path):
     # The page builds each setup from the device inputs; the setups Python
     # recorded are a fixture of web/test/setup.test.js only.
     for path in app.rglob("framework.json"):
-        tasks = json.loads(path.read_text())["tasks"]
+        framework = json.loads(path.read_text())
+        tasks = framework["tasks"]
         assert all("setup" not in t and "inputs" in t for t in tasks), path
+        # The page places the seed with its own kernels.
+        assert all("seed" not in t for t in tasks), path
+        # The page computes the device inputs and the grid from the parsed
+        # data, the framework's taxa and its anchor trees.
+        assert set(framework["anchor_trees"]) == set(framework["chart"]["anchors"]), path
+        for t in tasks:
+            assert "grid" not in t and "parsed" in t, path
+            assert not {"sizes", "peel_inputs", "place_data", "model",
+                        "start_state"} & set(t["inputs"]), path
+            assert {"start_trees", "alignment", "extent"} <= set(t["parsed"]), path
         # Nothing sized to a walker count: the page sizes each task to the
         # walker count its device holds.
         for t in tasks:

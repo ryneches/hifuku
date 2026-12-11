@@ -12,7 +12,9 @@ what its engine did at the time.
 """
 from __future__ import annotations
 
+import functools
 import math
+from fractions import Fraction
 
 import numpy as np
 
@@ -456,6 +458,106 @@ def transition_matrix_error(terms: float, kind: str, n_states: int,
     return (terms * (relative + 4.0 * dc + 4.0 * em + (n_states - 1) * ea)
             + coefficients * absolute + ea * (1.0 + terms)
             + (3 * n_states + 3) * 2.0 ** -126)
+
+
+def _sqrt_up(value: Fraction) -> float:
+    """The smallest binary64 number whose square is at least ``value``, or one
+    near it from above: an upper bound on the square root of a nonnegative
+    rational."""
+    if value <= 0:
+        return 0.0
+    x = math.sqrt(float(value))
+    while Fraction(x) ** 2 < value:
+        x = math.nextafter(x, math.inf)
+    return x
+
+
+def _frobenius_up(rows) -> float:
+    """An upper bound on the Frobenius norm of a matrix of rationals."""
+    return _sqrt_up(sum((v * v for row in rows for v in row), Fraction(0)))
+
+
+@functools.lru_cache(maxsize=64)
+def _eigensystem_parts(n: int, s_bytes: bytes, u_bytes: bytes, lam_bytes: bytes) -> tuple:
+    """``(tau, phi, s, l, lambda_plus)`` of a computed eigensystem, evaluated
+    exactly in rational arithmetic from its binary64 values; see
+    :func:`model_transition_error`."""
+    S = np.frombuffer(s_bytes, dtype=np.float64).reshape(n, n)
+    U = np.frombuffer(u_bytes, dtype=np.float64).reshape(n, n)
+    lam = np.frombuffer(lam_bytes, dtype=np.float64)
+    Sq = [[Fraction(float(x)) for x in row] for row in S]
+    Uq = [[Fraction(float(x)) for x in row] for row in U]
+    lq = [Fraction(float(x)) for x in lam]
+    gram = [[sum((Uq[k][i] * Uq[k][j] for k in range(n)), Fraction(0)) - (i == j)
+             for j in range(n)] for i in range(n)]
+    resid = [[sum((Sq[i][k] * Uq[k][j] for k in range(n)), Fraction(0)) - Uq[i][j] * lq[j]
+              for j in range(n)] for i in range(n)]
+    tau = _frobenius_up(gram)
+    phi = _frobenius_up(resid)
+    s = _frobenius_up(Sq)
+    return tau, phi, s, float(np.max(np.abs(lam))), max(0.0, float(np.max(lam)))
+
+
+def model_transition_error(model, t: float, form: str = "exp") -> np.ndarray:
+    """Return a bound on the distance between each transition matrix entry that
+    the model's computed eigensystem gives and the entry of exp(Qt) for the
+    model as given, ``(S, S)``.
+
+    The model as given is the exact real model of its exchangeabilities and
+    frequencies.  The computed value is the entry of the exp form
+    ``R~_ij (U~ exp(Lambda~ t) U~^T)_ij`` (``form="exp"``) or the expm1 form
+    ``delta_ij + R~_ij (U~ expm1(Lambda~ t) U~^T)_ij`` (``form="expm1"``),
+    evaluated exactly, with ``R~_ij = inv_sqrt_pi_i sqrt_pi_j``.  The rounding
+    of an engine's evaluation adds :func:`transition_matrix_error`.
+
+    The bound is ``R_ij ((1 + rho) B + rho)``, with ``B + tau`` in place of
+    ``B`` and ``delta_ij rho`` added for the expm1 form, where
+    ``B = tau (1 + sqrt(1 + tau)) exp(lambda_+ t) + t eta exp(eta t)`` and
+    ``eta = phi + sigma + tau (s + l)``.  Here ``tau`` bounds the departure of
+    ``U~^T U~`` from the identity, ``phi`` the residual ``S~ U~ - U~ Lambda~``,
+    ``s`` the norm of ``S~``, ``l`` the largest eigenvalue modulus,
+    ``lambda_+`` the largest eigenvalue or zero, ``sigma`` the rounding of S~
+    and ``rho`` that of R~.  ``tau``, ``phi`` and ``s`` are Frobenius norms,
+    which bound the 2-norms, evaluated exactly in rational arithmetic from the
+    binary64 values and rounded up.  ``R_ij`` is bounded by
+    ``R~_ij / (1 - rho)``.
+
+    Derived in
+    docs/theory/algebra/golub2013matrix-vanloan1977sensitivity-transition-matrix.py
+    and docs/theory/algebra/higham2002accuracy-tavare1986gtr-model-construction.py.
+    Ref: golub2013matrix (eqs. (8.1.5)-(8.1.7)); vanloan1977sensitivity
+    (eq. (3.5)); higham2002accuracy (Lemma 3.1).
+
+    Raises
+    ------
+    ValueError
+        If ``t`` is negative, if ``form`` is neither ``"exp"`` nor ``"expm1"``,
+        or if the eigenvectors depart from orthogonality by 1 or more, where
+        the bound has no meaning.
+    """
+    if t < 0.0:
+        raise ValueError(f"a branch length of {t} is negative")
+    if form not in ("exp", "expm1"):
+        raise ValueError(f"{form!r} is not a form this bound covers; it covers "
+                         f"'exp' and 'expm1'")
+    n = int(model.n_states)
+    S = np.ascontiguousarray(model.S, dtype=np.float64)
+    U = np.ascontiguousarray(model.U, dtype=np.float64)
+    lam = np.ascontiguousarray(model.eigvals, dtype=np.float64)
+    tau, phi, s, l, lam_plus = _eigensystem_parts(n, S.tobytes(), U.tobytes(), lam.tobytes())
+    if tau >= 1.0:
+        raise ValueError(f"the eigenvectors depart from orthogonality by {tau}, and "
+                         f"the bound needs less than 1")
+    u = UNIT_ROUNDOFF["float64"]
+    g = _gamma(6 * n + 4, u)
+    sigma = g / (1.0 - g) * s
+    rho = _gamma(6, u)
+    eta = phi + sigma + tau * (s + l)
+    B = tau * (1.0 + math.sqrt(1.0 + tau)) * math.exp(lam_plus * t) + t * eta * math.exp(eta * t)
+    R = np.outer(model.inv_sqrt_pi, model.sqrt_pi) / (1.0 - rho)
+    if form == "exp":
+        return R * ((1.0 + rho) * B + rho)
+    return R * ((1.0 + rho) * (B + tau) + rho) + rho * np.eye(n)
 
 
 def form_difference(model) -> np.ndarray:
