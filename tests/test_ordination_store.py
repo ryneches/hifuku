@@ -38,7 +38,7 @@ def _batch(genes=("A", "B"), spec=None):
     return Batch(framework=spec or _spec(), label="one",
                  work=[WorkSpec(chart=0, genes=list(genes))],
                  params={"cell": 0.2, "n_iters": 1500, "seed": 0,
-                         "logl_margin": 12.0, "converge": False},
+                         "logl_margin": 12.0, "halt": False},
                  gpu_params={})
 
 
@@ -257,7 +257,7 @@ def test_the_cloud_grows_when_a_chart_is_added():
                   work=[WorkSpec(chart=0, genes=["A", "B"]),
                         WorkSpec(chart=1, genes=["C"])],
                   params={"cell": 0.2, "n_iters": 1500, "seed": 0,
-                          "logl_margin": 12.0, "converge": False},
+                          "logl_margin": 12.0, "halt": False},
                   gpu_params={})
     two = Survey.run(batch, Framework.build(spec), device="cpu")
     assert one.cloud().cloud_digest != two.cloud().cloud_digest

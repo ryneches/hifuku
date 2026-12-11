@@ -140,7 +140,7 @@ def test_distances_accepts_a_survey(tmp_path):
     batch = Batch(framework=spec, label="one",
                   work=[WorkSpec(chart=0, genes=["A"])],
                   params={"cell": 0.125, "n_iters": 2000, "seed": 0,
-                          "logl_margin": 15.0, "converge": False},
+                          "logl_margin": 15.0, "halt": False},
                   gpu_params={})
     survey = Survey.run(batch, Framework.build(spec), device="cpu")
     D = distances(survey)

@@ -210,7 +210,7 @@ def main():
         for _run, rec in survey.records():
             print(f"    {rec.gene:16s} niches={rec.archive.n_filled:5d}  "
                   f"best logL={rec.archive.best_logL():.0f}  "
-                  f"stopped={'halt' if rec.converged else 'budget'}",
+                  f"stopped={'halt' if rec.halted else 'budget'}",
                   flush=True)
         print(f"    batch done in "
               f"{(time.perf_counter() - started) / 60.0:.1f} min", flush=True)

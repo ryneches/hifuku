@@ -22,7 +22,7 @@ from hifuku.replay import replay_record
 from hifuku.survey_io import Survey, SurveyRun
 from hifuku.taxa import TaxonTable
 
-PARAMS = {"n_iters": 200, "converge": False, "seed": 0}
+PARAMS = {"n_iters": 200, "halt": False, "seed": 0}
 
 
 def _moved_spec(spec, folder):

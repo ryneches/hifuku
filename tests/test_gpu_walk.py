@@ -267,7 +267,7 @@ class TestLogLGate:
         return run_archive_gpu(
             s["r1"], s["r2"], s["r3"], s["aln"], s["model"], [s["r1"]],
             s["triangle"], s["tt"], cell=0.1, extent=3.0, logl_margin=margin,
-            seed=0, n_iters=120000, converge=False,
+            seed=0, n_iters=120000, halt=False,
         ).archive
 
     def test_margin_shrinks_domain_and_lifts_floor(self, setup):
@@ -302,8 +302,8 @@ class TestConvergence:
         # accumulate reliably; the halt itself, not the budget, ends the run.
         res = run_archive_gpu(s["r1"], s["r2"], s["r3"], s["aln"], s["model"],
                               [s["r1"]], s["triangle"], s["tt"], cell=0.125,
-                              logl_margin=15.0, seed=0, n_iters=600000, converge=True)
-        assert res.converged
+                              logl_margin=15.0, seed=0, n_iters=600000, halt=True)
+        assert res.halted
         assert 0 < res.halt_iter < 600000
 
     def test_force_full_run_disables_halt(self, setup):
@@ -312,20 +312,20 @@ class TestConvergence:
         res = run_archive_gpu(s["r1"], s["r2"], s["r3"], s["aln"], s["model"],
                               [s["r1"]], s["triangle"], s["tt"], cell=0.125,
                               logl_margin=15.0, seed=0, n_iters=40000,
-                              converge=True, force_full_run=True)
-        assert not res.converged
+                              halt=True, force_full_run=True)
+        assert not res.halted
         assert res.halt_iter == -1
 
-    def test_short_budget_not_converged(self, setup):
+    def test_short_budget_not_halted(self, setup):
         from hifuku.gpu_walk import run_archive_gpu
         s = setup
         with pytest.warns(RuntimeWarning, match="rate_window"):
             res = run_archive_gpu(s["r1"], s["r2"], s["r3"], s["aln"],
                                   s["model"], [s["r1"]], s["triangle"], s["tt"],
                                   cell=0.125, logl_margin=15.0, seed=0,
-                                  n_iters=512 * 3, converge=True,
+                                  n_iters=512 * 3, halt=True,
                                   halt_rule="rate")
-        assert not res.converged
+        assert not res.halted
 
 
 class TestTheStaleParentWarning:
@@ -341,7 +341,7 @@ class TestTheStaleParentWarning:
     def _params(**kw):
         from hifuku.params import ArchiveParams
         base = dict(cell=0.08, logl_margin=40.0, seed=0, n_iters=60000,
-                    n_walkers=512, walk_steps=1, converge=False)
+                    n_walkers=512, walk_steps=1, halt=False)
         base.update(kw)
         return ArchiveParams.resolve({}, base)
 

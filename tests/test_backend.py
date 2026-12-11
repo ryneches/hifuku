@@ -98,7 +98,7 @@ def _params(backend, ctx, **kw):
     protocol by hand asks in the same order the driver does.
     """
     base = dict(cell=0.125, n_iters=4096, seed=0, logl_margin=15.0,
-                checkpoint_every=512, converge=False)
+                checkpoint_every=512, halt=False)
     base.update(kw)
     return backend.fit(ctx, ArchiveParams.resolve(backend.caps.defaults, base))
 

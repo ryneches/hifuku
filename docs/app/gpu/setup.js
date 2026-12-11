@@ -47,7 +47,7 @@ export function fittedParams(requested, n, constants) {
   if (cadence === AUTO) {
     const passSize = walkers * requested.walk_steps;
     cadence = constants.device_passes_per_checkpoint * passSize;
-    if (requested.converge && !requested.force_full_run) {
+    if (requested.halt && !requested.force_full_run) {
       const checkpoints = requested.halt_rule === "rate" ? Math.max(1, requested.rate_window)
                                                           : constants.halt_qd_min_checkpoints;
       const forTheRule = Math.floor(requested.n_iters / checkpoints);

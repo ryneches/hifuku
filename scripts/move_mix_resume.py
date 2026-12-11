@@ -22,7 +22,7 @@ The file is accepted only if all of these hold:
   by name.
 
 On success it prints one line per run present, in the script's order:
-"<label> <converged>".  On any failure it prints the reason to stderr and exits
+"<label> <halted>".  On any failure it prints the reason to stderr and exits
 with status 2.  It reads the file and writes nothing.
 
 Usage:
@@ -136,8 +136,8 @@ def main(argv):
         previous_seal = record.seal
 
         if kind == "L":
-            stopped = bool(record.converged) or k == max_segments
-        print(f"{label} {bool(record.converged)}")
+            stopped = bool(record.halted) or k == max_segments
+        print(f"{label} {bool(record.halted)}")
 
 
 if __name__ == "__main__":

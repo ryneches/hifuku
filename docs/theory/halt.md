@@ -15,7 +15,7 @@ properties of the rules.
 
 ## 1. Parameters that control stopping
 
-A survey applies its stopping rule when `converge` is set and `force_full_run`
+A survey applies its stopping rule when `halt` is set and `force_full_run`
 is not. With `force_full_run`, a survey uses its whole variation budget,
 `n_iters`, and does not stop early.
 
@@ -119,7 +119,7 @@ stopped it, at no extra cost.
 ## 4. Surveys that use their whole variation budget without stopping
 
 A survey that uses its whole variation budget before the QD-score rule stops it
-ends with `converged = False`. The driver then issues a `RuntimeWarning`. The
+ends with `halted = False`. The driver then issues a `RuntimeWarning`. The
 warning gives $\beta$ at the last checkpoint, $\tau$, the variations spent, and
 three projections of the total variations at which the survey would stop, one
 for each accumulation function of

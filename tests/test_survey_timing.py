@@ -40,7 +40,7 @@ def survey():
     batch = Batch(framework=spec, label="timed",
                   work=[WorkSpec(chart=0, genes=["A", "B"])],
                   params={"cell": 0.125, "n_iters": 3000, "seed": 0,
-                          "converge": False},
+                          "halt": False},
                   gpu_params={})
     return Survey.run(batch, Framework.build(spec), device="cpu")
 

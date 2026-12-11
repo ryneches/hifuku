@@ -250,7 +250,7 @@ class TestLogLGate:
         return run_archive(
             r1=s["r1"], r2=s["r2"], r3=s["r3"], alignment=s["alns"]["A"], model=jc69(),
             start_trees=[s["r1"]], triangle=s["triangle"], taxon_table=s["tt"],
-            cell=0.125, n_iters=8000, seed=0, converge=False, **kw,
+            cell=0.125, n_iters=8000, seed=0, halt=False, **kw,
         ).archive
 
     def test_margin_shrinks_domain_and_lifts_floor(self, synthetic_setup):
@@ -310,7 +310,7 @@ def repro_pair(synthetic_setup):
             r1=s["r1"], r2=s["r2"], r3=s["r3"],
             alignment=s["alns"]["A"], model=jc69(),
             start_trees=[s["r1"]], triangle=s["triangle"], taxon_table=s["tt"],
-            cell=0.125, logl_margin=None, n_iters=2500, seed=seed, converge=False,
+            cell=0.125, logl_margin=None, n_iters=2500, seed=seed, halt=False,
         ).archive
 
     return build(0), build(1)
@@ -344,7 +344,7 @@ class TestArchiveReliability:
 # Auto-halt on discovery saturation
 
 @pytest.fixture(scope="module")
-def converged_result(synthetic_setup):
+def halted_result(synthetic_setup):
     s = synthetic_setup
     return run_archive(
         r1=s["r1"], r2=s["r2"], r3=s["r3"],
@@ -355,21 +355,21 @@ def converged_result(synthetic_setup):
 
 
 class TestArchiveConvergence:
-    def test_auto_halts_before_budget(self, converged_result):
-        r = converged_result
-        assert r.converged is True
+    def test_auto_halts_before_budget(self, halted_result):
+        r = halted_result
+        assert r.halted is True
         assert 0 < r.halt_iter < 60000
 
-    def test_halt_rates_below_thresholds(self, converged_result):
+    def test_halt_rates_below_thresholds(self, halted_result):
         from hifuku.constants import (HALT_RATE_COVERAGE_EPS,
                                       HALT_RATE_PRECISION_EPS)
-        cov, prec = converged_result.history[-1, 3], converged_result.history[-1, 4]
+        cov, prec = halted_result.history[-1, 3], halted_result.history[-1, 4]
         assert cov <= HALT_RATE_COVERAGE_EPS
         assert prec <= HALT_RATE_PRECISION_EPS
 
-    def test_deficits_decline(self, converged_result):
+    def test_deficits_decline(self, halted_result):
         # The windowed rates at the halt are below their first finite values.
-        h = converged_result.history
+        h = halted_result.history
         finite = h[np.isfinite(h[:, 4])]
         assert len(finite) >= 2
         assert finite[-1, 3] <= finite[0, 3]     # coverage rate fell (or held at ~0)
@@ -383,11 +383,11 @@ class TestArchiveConvergence:
             start_trees=[s["r1"]], triangle=s["triangle"], taxon_table=s["tt"],
             cell=0.125, logl_margin=15.0, n_iters=6000, seed=0, force_full_run=True,
         )
-        assert r.converged is False
+        assert r.halted is False
         assert r.halt_iter == -1
         assert int(r.history[-1, 0]) == 6000
 
-    def test_short_budget_not_converged(self, synthetic_setup):
+    def test_short_budget_not_halted(self, synthetic_setup):
         """A budget below the rate window cannot halt, and says so."""
         s = synthetic_setup
         with pytest.warns(RuntimeWarning, match="rate_window"):
@@ -399,7 +399,7 @@ class TestArchiveConvergence:
                 n_iters=2000, seed=0,   # 4 checkpoints, below the rate window
                 halt_rule="rate",
             )
-        assert r.converged is False
+        assert r.halted is False
 
 
 class TestLocate:

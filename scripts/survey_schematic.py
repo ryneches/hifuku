@@ -122,7 +122,7 @@ plt.rcParams.update({
     "savefig.facecolor": SURFACE})
 
 survey = Survey.load(RUN)
-final = next(r for r in survey.runs if r.surveys[0].converged).surveys[0]
+final = next(r for r in survey.runs if r.surveys[0].halted).surveys[0]
 early = survey.run_by_label(EARLY).surveys[0]
 archive = final.archive
 loop = early.archive

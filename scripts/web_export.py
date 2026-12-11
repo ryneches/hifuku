@@ -384,7 +384,7 @@ def prepare_task(run, task, variant) -> tuple:
         "params": params_dict(params),
         "per_checkpoint": int(per_checkpoint),
         "n_checkpoints": int(max(1, params.n_iters // per_checkpoint)),
-        "asks_for_a_halt": bool(params.converge and not params.force_full_run),
+        "asks_for_a_halt": bool(params.halt and not params.force_full_run),
         "n_sites": int(driver._site_count(ctx)),
         "M": int(params.n_walkers), "K": int(params.walk_steps),
         "n_nodes": int(handle.n_nodes), "n_leaves": int(handle.n_leaves),
@@ -549,11 +549,11 @@ def params_fixture(requested: dict) -> dict:
     from hifuku.params import ArchiveParams
     from hifuku.seal import params_dict
     cases = []
-    for walkers, cadence, converge, full, rule, window, steps, n in itertools.product(
+    for walkers, cadence, halt, full, rule, window, steps, n in itertools.product(
             ("auto", 64), ("auto", 5000), (True, False), (False, True),
             ("qd_score", "rate"), (requested["rate_window"], 7), (1, 3), (96, 512)):
         asked = {**requested, "n_walkers": walkers, "checkpoint_every": cadence,
-                 "converge": converge, "force_full_run": full, "halt_rule": rule,
+                 "halt": halt, "force_full_run": full, "halt_rule": rule,
                  "rate_window": window, "walk_steps": steps}
         try:
             fitted = ArchiveParams.from_record(asked).fitted(n)
@@ -709,7 +709,7 @@ def gpu_fixtures() -> dict:
         result = run_survey(WgslBackend(), run.context(task), params, monitor=False)
     logl = [e.logL for e in result.archive.elites.values()]
     survey = {"gene": "geneB", "M": int(M), "n_keys": int(result.archive.n_filled),
-              "best": float(max(logl)), "converged": bool(result.converged),
+              "best": float(max(logl)), "halted": bool(result.halted),
               "n_history": int(len(result.history)), "halt_iter": int(result.halt_iter)}
     return {"pass": pass_fixture, "pass_m96": pass_at(run, task, OTHER_WALKERS),
             "newick": newick, "survey": survey}

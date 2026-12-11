@@ -174,7 +174,7 @@ def record_facts(record) -> dict:
         "n_iters": int(record.n_iters), "seed": int(record.seed),
         "n_walkers": int(record.n_walkers),
         "checkpoint_every": int(record.checkpoint_every),
-        "converged": bool(record.converged),
+        "halted": bool(record.halted),
         "halt_iter": int(record.halt_iter),
         "cell": float(record.archive.cell),
         "origin": float(record.archive.origin),

@@ -559,7 +559,7 @@ def synthetic_checks(
         _on_schedule(_k, _run)
         for _project in synthetic_projects.values()
         for _k, _run in enumerate(segment_runs(_project), start=1)
-        if not _run.surveys[0].converged)
+        if not _run.surveys[0].halted)
 
     _continued = []
     for _project in synthetic_projects.values():
@@ -726,7 +726,7 @@ def analysis_functions(mo):
         return (pl.concat([
                     _project.index()
                     .select("label", "gene", "n_filled", "best_logL",
-                            "converged", "n_iters", "seed", "n_walkers",
+                            "halted", "n_iters", "seed", "n_walkers",
                             "checkpoint_every")
                     .with_columns(pl.lit(_file).alias("file"))
                     for _file, _project in projects.items()])
@@ -857,7 +857,7 @@ def analysis_functions(mo):
                     "mix": _mix, "seed": _seed,
                     "topological": round(_p["p_move_spr"] + _p["p_move_nni"], 3),
                     "segment": 1 + int(np.searchsorted(_ends, _variations)),
-                    "halted": bool(_last.converged),
+                    "halted": bool(_last.halted),
                     "p_spr": _p["p_move_spr"], "p_nni": _p["p_move_nni"],
                     "p_slide": _p["p_move_slide"], "p_scale": _p["p_move_scale"],
                     "checkpoint_every": _p["checkpoint_every"],

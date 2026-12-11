@@ -14,7 +14,7 @@ def test_survey_writes_loadable_file(tmp_path):
           str(_SYNTH / "geneA.fasta"), str(_SYNTH / "geneB.fasta"),
           str(_SYNTH / "geneC.fasta"), str(out),
           "--device", "cpu", "--model", "jc69", "--seed", "0",
-          "--n-iters", "3000", "--no-converge",
+          "--n-iters", "3000", "--no-halt",
           "--description", "smoke", "--author", "t"])
     assert out.exists()
     from hifuku.survey_io import Survey
@@ -45,7 +45,7 @@ def test_inspect_prints_summary(tmp_path, capsys, synthetic_spec):
     framework = Framework.build(synthetic_spec)
     batch = Batch(framework=synthetic_spec, label="tiny",
                   work=[WorkSpec(chart=0, genes=["gA"])],
-                  params={"n_iters": 200, "converge": False}, gpu_params={})
+                  params={"n_iters": 200, "halt": False}, gpu_params={})
     survey = Survey.run(batch, framework, device="cpu", description="hello")
     out = tmp_path / "s.h5"
     survey.save(out, device="cpu", author="ada")

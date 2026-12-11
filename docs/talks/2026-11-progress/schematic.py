@@ -88,7 +88,7 @@ plt.rcParams.update({
     "savefig.facecolor": SURFACE})
 
 survey = Survey.load(RUN)
-halted = next(r for r in survey.runs if r.surveys[0].converged)
+halted = next(r for r in survey.runs if r.surveys[0].halted)
 archive = halted.surveys[0].archive
 tri = archive.anchors
 labels = survey.charts[0].anchors

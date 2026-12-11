@@ -88,7 +88,7 @@ def _cmd_inspect(args):
             a = rec.archive
             print(f"  chart {rec.chart} {rec.gene}: n_filled={a.n_filled}  "
                   f"best_logL={a.best_logL():.2f}  cell={rec.cell:g}  "
-                  f"converged={rec.converged}  halt_iter={rec.halt_iter}")
+                  f"halted={rec.halted}  halt_iter={rec.halt_iter}")
     if not s.runs:
         print("no runs: this file holds a framework nobody has surveyed in yet")
 

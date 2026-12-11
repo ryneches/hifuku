@@ -25,7 +25,7 @@ belongs to one rule.
 | `rate_coverage_eps` | rate | `HALT_RATE_COVERAGE_EPS` = 2.0e-4 |
 | `rate_precision_eps` | rate | `HALT_RATE_PRECISION_EPS` = 1.0e-4 |
 
-`converge` and `force_full_run` have the same meaning under both rules.
+`halt` and `force_full_run` have the same meaning under both rules.
 `qd_tau` must lie between 0 and 1, exclusive. A parameter of the rule not in
 use must keep its default value. Otherwise validation raises `ValueError`, and
 the message names the rule in use. The guard of the QD-score rule is the

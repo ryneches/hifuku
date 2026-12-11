@@ -458,8 +458,8 @@ class TestEachQuantityCarriesItsPrecision:
         path = self._saved(tmp_path, framework)
         assert Survey.load(path).runs[0].surveys[0].precision == self.PRECISION
 
-    def test_this_build_writes_version_fifteen(self):
-        assert _SCHEMA_VERSION == 15
+    def test_this_build_writes_version_sixteen(self):
+        assert _SCHEMA_VERSION == 16
 
 
 def _bytes(value):
@@ -560,24 +560,28 @@ class TestARecordHoldsItsLandscapeAndTally:
 
 class TestARecordStatesItsSchema:
 
-    def test_a_new_record_is_of_schema_15(self, tmp_path, synthetic_spec,
+    def test_a_new_record_is_of_schema_16(self, tmp_path, synthetic_spec,
                                           framework):
         path = tmp_path / "one.h5"
         written = _write_one_record(synthetic_spec, framework, path)
-        assert written.schema_version == 15
+        assert written.schema_version == 16
         with h5py.File(path, "r") as f:
-            assert int(_record_group(f).attrs["schema_version"]) == 15
-        assert Survey.load(path).runs[0].surveys[0].schema_version == 15
+            group = _record_group(f)
+            assert int(group.attrs["schema_version"]) == 16
+            assert "halted" in group.attrs and "converged" not in group.attrs
+        assert Survey.load(path).runs[0].surveys[0].schema_version == 16
 
-    @pytest.mark.parametrize("version", [6, 11, 12, 13, 14])
+    @pytest.mark.parametrize("version, commit", [
+        (6, "08b855182747"), (11, "08b855182747"), (12, "08b855182747"),
+        (13, "08b855182747"), (14, "08b855182747"), (15, "f2eb532eb719")])
     def test_an_earlier_file_is_refused_with_the_commit_that_reads_it(
-            self, tmp_path, synthetic_spec, framework, version):
+            self, tmp_path, synthetic_spec, framework, version, commit):
         path = tmp_path / "one.h5"
         _write_one_record(synthetic_spec, framework, path)
         with h5py.File(path, "r+") as f:
             f.attrs["schema_version"] = version
         with pytest.raises(ValueError, match=f"schema version {version}.*"
-                                             f"08b855182747"):
+                                             f"{commit}"):
             Survey.load(path, verify=False)
 
     def test_an_earlier_record_in_a_current_file_is_refused(

@@ -1787,7 +1787,7 @@ def halting_survey(name: str, engine: str, seed: int, tau: float, max_variations
     backend = _device_backend(engine)
     asked = ArchiveParams.resolve(backend.caps.defaults, {
         "n_iters": max_variations, "seed": seed, "qd_tau": tau,
-        "halt_rule": "qd_score", "converge": True, "force_full_run": False})
+        "halt_rule": "qd_score", "halt": True, "force_full_run": False})
     fitted = fit_survey(backend, ctx, asked)
     settings = {"class": name, "engine": engine, "seed": seed, "tau": tau,
                 "max_variations": max_variations, "walkers": int(fitted.n_walkers),
@@ -1825,12 +1825,12 @@ def halting_survey(name: str, engine: str, seed: int, tau: float, max_variations
         state["variations"] = int(result.snapshot.variations)
         state["seconds"] += seconds
         state["segments"].append({"variations": state["variations"], "seconds": seconds})
-        state["converged"] = bool(result.converged)
+        state["halted"] = bool(result.halted)
         state["halt_iter"] = int(result.halt_iter)
         _write_atomically(path, pickle.dumps(state))
         say(f"segment {len(state['segments'])}: {state['variations']} variations, "
-            f"{state['seconds']:.0f} s" + (", halted" if result.converged else ""))
-        if (result.converged or state["variations"] >= max_variations
+            f"{state['seconds']:.0f} s" + (", halted" if result.halted else ""))
+        if (result.halted or state["variations"] >= max_variations
                 or state["seconds"] >= max_hours * 3600):
             break
     history = np.asarray(result.history, dtype=np.float64)
@@ -1844,10 +1844,10 @@ def halting_survey(name: str, engine: str, seed: int, tau: float, max_variations
         "engine": engine, "device": _device_name(engine), "commit": _git_commit(),
         "time": datetime.datetime.now(datetime.timezone.utc).isoformat(),
         "walkers": settings["walkers"], "checkpoint_every": every,
-        "halted": state["converged"],
-        "variations_to_halt": state["halt_iter"] if state["converged"] else None,
+        "halted": state["halted"],
+        "variations_to_halt": state["halt_iter"] if state["halted"] else None,
         "variations": state["variations"], "survey_seconds": state["seconds"],
-        "stopped_by": ("halt" if state["converged"] else "max_variations"
+        "stopped_by": ("halt" if state["halted"] else "max_variations"
                        if state["variations"] >= max_variations else "max_hours"),
         "max_variations": max_variations, "max_hours": max_hours,
         "segments": state["segments"], "niches": int(archive.n_filled),

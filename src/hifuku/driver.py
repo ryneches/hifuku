@@ -105,7 +105,7 @@ class ArchiveResult:
     #: ``finish`` (the final read of the archive and the result).  Like
     #: ``checkpoint_seconds``, these vary between runs.
     phase_seconds: dict = dataclasses.field(default_factory=dict)
-    converged: bool = False
+    halted: bool = False
     halt_iter: int = -1
     params: object = None
     #: Everything a further call needs to carry this survey on.  See
@@ -231,9 +231,9 @@ def windowed_rates(cp_new, cp_gain, elite_range, rate_window, n_filled):
     return coverage_rate, precision_rate
 
 
-def survey_converged(coverage_rate, precision_rate, rate_coverage_eps,
-                     rate_precision_eps):
-    """Discovery saturation: both windowed rates at or below their thresholds.
+def survey_halted(coverage_rate, precision_rate, rate_coverage_eps,
+                  rate_precision_eps):
+    """The rate rule: both windowed rates at or below their thresholds.
 
     Coverage is the crisp signal.  Precision uses a loose threshold because
     refinement inside a niche never fully stops.
@@ -523,7 +523,7 @@ def run_survey(backend, ctx, params, *, monitor=None, task=None,
     # that holds fewer cannot fire it.  Say so before the run, because the
     # caller asked for a halt and would otherwise wait for one that cannot
     # come.
-    asks_for_a_halt = params.converge and not params.force_full_run
+    asks_for_a_halt = params.halt and not params.force_full_run
     if (asks_for_a_halt and params.halt_rule == "rate"
             and n_checkpoints < params.rate_window):
         warnings.warn(
@@ -642,7 +642,7 @@ def run_survey(backend, ctx, params, *, monitor=None, task=None,
     # The tally is read the same way: a resumed engine starts its counters at
     # the snapshot's tally, so these differences are the unbroken run's too.
     prev_moves = stats.moves
-    converged, halt_iter = False, -1
+    halted, halt_iter = False, -1
     started = time.perf_counter()
 
     # A device engine times its own launches, and a checkpoint's seconds are
@@ -690,16 +690,16 @@ def run_survey(backend, ctx, params, *, monitor=None, task=None,
             qd_rows.append(_qd_row(elites[1], qd_rows))
 
             if params.halt_rule == "rate":
-                rule_met = survey_converged(coverage, precision,
-                                            params.rate_coverage_eps,
-                                            params.rate_precision_eps)
+                rule_met = survey_halted(coverage, precision,
+                                         params.rate_coverage_eps,
+                                         params.rate_precision_eps)
                 beta = None
             else:
                 rule_met, beta, _, _ = _qd_decision(
                     history, qd_rows, params.qd_tau)
             halting = asks_for_a_halt and rule_met
             if halting:
-                converged, halt_iter = True, total
+                halted, halt_iter = True, total
 
             if stats.n_keys > n_copied:
                 fresh = backend.read_keys(handle, n_copied)
@@ -722,7 +722,7 @@ def run_survey(backend, ctx, params, *, monitor=None, task=None,
                 last_checkpoint = Checkpoint(
                     task=task, iters=total, n_filled=stats.n_keys,
                     best_logL=stats.best, coverage=coverage, precision=precision,
-                    converged=converged, final=not more,
+                    halted=halted, final=not more,
                     elapsed=time.perf_counter() - started,
                     logL_map=logL_map, trees=trees, beta=beta,
                     elite_ij=elites[0], elite_logL=elites[1],
@@ -737,7 +737,7 @@ def run_survey(backend, ctx, params, *, monitor=None, task=None,
     # A budget that ends before the QD-score rule halts gets a warning.  It
     # gives the growth exponent at the last checkpoint and what three
     # accumulation functions fitted to this survey project.
-    if (asks_for_a_halt and not converged and params.halt_rule == "qd_score"
+    if (asks_for_a_halt and not halted and params.halt_rule == "qd_score"
             and qd_rows):
         _, beta, variations, qd = _qd_decision(history, qd_rows,
                                                params.qd_tau)
@@ -792,7 +792,7 @@ def run_survey(backend, ctx, params, *, monitor=None, task=None,
         phase_seconds={"setup": started - called,
                        "illumination": illuminated - started,
                        "finish": time.perf_counter() - illuminated},
-        converged=converged,
+        halted=halted,
         halt_iter=halt_iter,
         params=params,
         snapshot=snapshot,

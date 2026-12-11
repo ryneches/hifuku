@@ -33,8 +33,8 @@ test("a synthetic survey agrees with Python's WGSL survey", async () => {
   expect(Math.abs(nKeys - F.n_keys)).toBeLessThanOrEqual(0.1 * F.n_keys);
   const best = Math.max(...result.elites.map((e) => e.logl));
   expect(Math.abs(best - F.best)).toBeLessThanOrEqual(1e-3 * Math.abs(F.best));
-  expect(result.converged).toBe(F.converged);
-  if (F.converged) expect(Math.abs(result.history.length - F.n_history)).toBeLessThanOrEqual(2);
+  expect(result.halted).toBe(F.halted);
+  if (F.halted) expect(Math.abs(result.history.length - F.n_history)).toBeLessThanOrEqual(2);
   b.release();
   device.destroy();
 });

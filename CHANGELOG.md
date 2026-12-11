@@ -21,8 +21,10 @@ describe only what is current.
   recorded as skipped with the reason. The other workloads run only when a
   level or a workload names them.
 - `bench.py halting` surveys the benchmark classes until the QD-score rule
-  halts them (tau 0.1 by default; seeds 0 to 2), and records, beside each
-  class, how many variations each survey needed. It saves each survey's
+  halts them (tau `HALT_QD_TAU`, 0.25, by default; seeds 0 to 2), and
+  records, beside each class, how many variations each survey needed and
+  the QD-score rows of every checkpoint (results schema 2), so the growth
+  exponent and the halt at any tau can be read afterwards. It saves each survey's
   state every few minutes under `surveys/benchmark-halting/`, so it can be
   stopped at any time and run again to carry on; a survey with a result is
   not run again.
@@ -70,8 +72,46 @@ describe only what is current.
   again with the same contents. The default suite does not read these
   surveys; it tests the same behavior on small surveys that its fixtures
   make. A CI job, "example data", runs the example-data tests.
+- The walker probe (`hifuku.walker_probe`). Each device engine (CUDA, WGSL
+  and the browser) bounds the walker count by its memory or its bindings,
+  then times survey passes at the bound and at each halving of it, down to
+  8 walkers, and keeps the smallest count within 90% of the best rate
+  (`WALKER_PROBE_FRACTION`). The result is cached for each device, Hifuku
+  version and gene shape, in `HIFUKU_CACHE_DIR` or the platform's cache
+  folder, and in `localStorage` in the browser. A sweep takes 1 to 13 s on
+  an NVIDIA GB10. There the CUDA walk falls to a third of its best rate
+  once the walkers' partials pass about 20 GiB, and the probe chooses 96
+  walkers for dna-256taxa-10000sites, where the bound is 192. A walker
+  count that the caller states is not measured.
+- `hifuku.driver.fit_survey` settles the cell, the walker count and the
+  checkpoint cadence of a survey before it starts. `run_survey` and the
+  benchmark scripts call it.
+- `scripts/batch_effort_scale.py` measures how the walker count changes
+  the QD-score curve (`run`) and analyzes the result (`analyze`). The data
+  of its first measurement are in
+  `datasets/benchmark/<class>/batch-effort-scale.jsonl.gz`.
 
 ### Changed
+- The halt parameter and its result are named for what they are: the halt
+  limits the cost of what a survey gains, and is not a convergence test.
+  `ArchiveParams.converge` is now `halt` (the CLI flags `--halt` and
+  `--no-halt`, the batch key `halt`), the result fields `converged` of
+  `ArchiveResult`, `SurveyRecord` and `Checkpoint` are now `halted`, and
+  `survey_converged` is now `survey_halted`. The survey file is schema 16:
+  its records store `halted`, and the index column is `halted`. This build
+  does not read schema 15; commit f2eb532eb719 is the last that does. The
+  browser's survey JSON is schema 2, with the field `halted`.
+- The QD-score rule judges no checkpoint before
+  `HALT_QD_GUARD_VARIATIONS` (2000) variations, as well as not before four
+  times the first checkpoint. A device survey fitted to few walkers has
+  checkpoints of a few variations, and in the halting benchmark four
+  1024-taxon surveys halted after 32 variations. Host surveys, whose
+  checkpoint is 500 variations, are unchanged.
+- The CUDA fit gives the walkers at most half of the device memory left
+  after the fixed costs (`DEVICE_WALKER_MEMORY_SHARE`), and the elite pool
+  the rest. It no longer reserves a quarter of the variation budget for
+  the pool before it sizes the walkers, which at 24 million variations
+  left the 1024-taxon classes one walker.
 - The browser application's export (`docs/app/data/` and `web/fixtures/`)
   is no longer in the repository. CI writes it with `scripts/web_export.py`
   from each commit, for the JavaScript tests and for the documentation

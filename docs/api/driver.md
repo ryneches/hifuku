@@ -49,4 +49,4 @@ Every checkpoint also records a landscape row, a move tally and its row of
 
 ::: hifuku.driver.windowed_rates
 
-::: hifuku.driver.survey_converged
+::: hifuku.driver.survey_halted

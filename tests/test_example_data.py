@@ -37,7 +37,7 @@ except Exception:  # noqa: BLE001 - any failure to load CUDA means no CUDA
     _CUDA_OK = False
 
 #: The synthetic survey, which the repository holds.  Its records are of
-#: schema 15.  It is small, so every file of it is checked.
+#: schema 16.  It is small, so every file of it is checked.
 SYNTHETIC = (Path(__file__).parents[1] / "datasets" / "reference-surveys"
              / "explore-20261206T173445Z")
 
@@ -226,5 +226,5 @@ def test_a_record_that_halted_replays_its_halt(tmp_path):
     survey = _copied("geneB__m0-s0.h5", tmp_path)
     run = survey.run_by_label("geneB__m0-s0-L6")
     record = run.surveys[0]
-    assert record.converged
+    assert record.halted
     assert replay_record(survey, run.label, record.gene).matches

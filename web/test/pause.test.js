@@ -18,7 +18,7 @@ async function setup() {
 }
 
 /** The fields of a survey that do not depend on time. @param {any} r */
-const timeless = (r) => ({ stopReason: r.stopReason, converged: r.converged, haltIter: r.haltIter,
+const timeless = (r) => ({ stopReason: r.stopReason, halted: r.halted, haltIter: r.haltIter,
   history: r.history, landscape: r.landscape, qd: r.qd, moves: r.moves, elites: r.elites,
   dropped: r.dropped, capacity: r.capacity, hostRng: r.hostRng });
 

@@ -202,7 +202,7 @@ TAMPERS = {
     "parent seal": lambda r: setattr(r, "parent_seal", "p" * 64),
     "start state": lambda r: setattr(r, "start_state", "s" * 64),
     "engine": lambda r: setattr(r, "engine", "numba-cuda"),
-    "halt": lambda r: setattr(r, "converged", not r.converged),
+    "halt": lambda r: setattr(r, "halted", not r.halted),
     "wall time": lambda r: setattr(r, "wall_seconds", r.wall_seconds + 1),
     "precision": lambda r: r.precision.update(logL="float16"),
     "a log-likelihood": _set_logL,

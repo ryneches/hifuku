@@ -15,7 +15,7 @@ pytestmark = needs_device
 
 def _params(**kw):
     base = dict(cell=0.125, n_iters=1024, seed=0, logl_margin=15.0,
-                checkpoint_every=256, converge=False)
+                checkpoint_every=256, halt=False)
     base.update(kw)
     return ArchiveParams(**base)
 
@@ -108,7 +108,7 @@ def test_fit_keeps_every_walker_buffer_within_one_binding(ctx, monkeypatch):
     """A small binding limit makes the matrices of a few walkers the bound."""
     import hifuku.wgsl.backend as wb
     params = ArchiveParams.resolve(_backend().caps.defaults,
-                                   dict(cell=0.125, n_iters=1024, converge=False))
+                                   dict(cell=0.125, n_iters=1024, halt=False))
     per_walker = max(wb._walker_bytes(ctx, params.walk_steps).values())
     monkeypatch.setattr(wb, "storage_limit", lambda: 5 * per_walker + 7)
     fitted = _backend().fit(ctx, params)
@@ -172,7 +172,7 @@ def small_device(monkeypatch):
 def test_fit_halves_the_walker_count_until_the_walkers_allocate(ctx, small_device):
     import hifuku.wgsl.backend as wb
     params = ArchiveParams.resolve(_backend().caps.defaults,
-                                   dict(cell=0.125, n_iters=1024, converge=False))
+                                   dict(cell=0.125, n_iters=1024, halt=False))
     per_walker = sum(wb._walker_bytes(ctx, params.walk_steps).values())
     small_device["total"] = 10 * per_walker
     fitted = _backend().fit(ctx, params)
@@ -185,7 +185,7 @@ def test_fit_halves_the_walker_count_until_the_walkers_allocate(ctx, small_devic
 def test_fit_refuses_when_one_walker_does_not_allocate(ctx, small_device):
     small_device["total"] = 1000
     params = ArchiveParams.resolve(_backend().caps.defaults,
-                                   dict(cell=0.125, n_iters=1024, converge=False))
+                                   dict(cell=0.125, n_iters=1024, halt=False))
     with pytest.raises(ValueError, match="one walker"):
         _backend().fit(ctx, params)
 

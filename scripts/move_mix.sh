@@ -269,12 +269,12 @@ if ! $DRY_RUN; then
 fi
 
 # Prints True when the survey of the named run, in the named file, halted.
-converged() {
+run_halted() {
   python - "$1" "$2" <<'PY'
 import sys
 from hifuku.survey_io import Survey
 run = Survey.load(sys.argv[1]).run_by_label(sys.argv[2])
-print(run.surveys[0].converged)
+print(run.surveys[0].halted)
 PY
 }
 
@@ -332,7 +332,7 @@ write_batch() {
 # Stops the script on any mismatch or damage.
 declare -A DONE=()
 read_project() {
-  local project="$1" line label conv
+  local project="$1" line label stopped
   local -a params=(
     "n_iters=$segment_iters" "walk_steps=$WALK_STEPS" "seed=$seed"
     "p_move_spr=$spr" "p_move_nni=$nni" "p_move_slide=$slide"
@@ -344,8 +344,8 @@ read_project() {
       "${params[@]}")"; then
     exit 1
   fi
-  while read -r label conv; do
-    [[ -n "$label" ]] && DONE["$label"]="$conv"
+  while read -r label stopped; do
+    [[ -n "$label" ]] && DONE["$label"]="$stopped"
   done <<< "$report"
 }
 
@@ -411,8 +411,8 @@ for gene in $GENES; do
           "mix $i ($spr $nni $slide $scale), seed $seed, segment $segment, $segment_iters variations"
         $pending && break
         previous="$label"
-        conv="${DONE[$label]:-$(converged "$project" "$label")}"
-        if [[ "$conv" == "True" ]]; then
+        stop="${DONE[$label]:-$(run_halted "$project" "$label")}"
+        if [[ "$stop" == "True" ]]; then
           [[ -n "${DONE[$label]+x}" ]] || echo "== $label halted"
           halted="$label"
           break

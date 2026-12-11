@@ -105,7 +105,7 @@ def run_one(bench, name: str, walkers: int, seed: int, budget: int) -> dict:
         "n_iters": budget, "seed": seed, "n_walkers": walkers,
         "walk_steps": walk_steps,
         "checkpoint_every": interval(walkers, walk_steps),
-        "converge": False, "force_full_run": True})
+        "halt": False, "force_full_run": True})
     params = fit_survey(backend, ctx, params)
     begun = time.perf_counter()
     with warnings.catch_warnings():

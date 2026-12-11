@@ -93,7 +93,7 @@ _RULE_FIELDS = {
 #: ``digested_fields(ArchiveParams)``, so a field added without a schema step
 #: stops the suite.
 DIGESTED_FIELDS = (
-    "cell", "converge", "force_full_run", "halt_rule", "logl_floor",
+    "cell", "force_full_run", "halt", "halt_rule", "logl_floor",
     "logl_margin", "logl_margin_coeff", "n_iters", "origin", "p_move_nni",
     "p_move_scale", "p_move_slide", "p_move_spr", "qd_tau",
     "rate_coverage_eps", "rate_precision_eps", "rate_window", "scale_width",
@@ -282,8 +282,10 @@ class ArchiveParams:
     logl_floor : float, optional
         Absolute log-likelihood gate.  Not permitted together with
         ``logl_margin``.
-    converge : bool
-        Halt by ``halt_rule`` when set.
+    halt : bool
+        Halt by ``halt_rule`` when set.  The halt limits the cost of what a
+        survey gains, and is not a convergence test: a survey can find new
+        niches for as long as it runs.
     force_full_run : bool
         Run the full budget and ignore the halt.
     halt_rule : str
@@ -328,7 +330,7 @@ class ArchiveParams:
     logl_margin: float | None = _asked(None)
     logl_margin_coeff: float | None = _asked(ARCHIVE_LOGL_MARGIN_COEFF)
     logl_floor: float | None = _asked(None)
-    converge: bool = _asked(True)
+    halt: bool = _asked(True)
     force_full_run: bool = _asked(False)
     halt_rule: str = _asked(HALT_RULE_DEFAULT)
     qd_tau: float = _asked(HALT_QD_TAU)
@@ -538,7 +540,7 @@ class ArchiveParams:
         if cadence == AUTO:
             pass_size = walkers * self.walk_steps
             cadence = DEVICE_PASSES_PER_CHECKPOINT * pass_size
-            if self.converge and not self.force_full_run:
+            if self.halt and not self.force_full_run:
                 if self.halt_rule == "rate":
                     checkpoints = max(1, self.rate_window)
                 else:
