@@ -12,14 +12,9 @@ those after its inputs have moved, name the folder that holds them with
 alignment by its digest. The surveys in `surveys/` are of that kind, and their
 inputs are in this folder, so `HIFUKU_DATA=datasets` finds them.
 
-## `synthetic_2d/`
-
-Three genes simulated on eight taxa, with the trees that generated them: the
-inputs of the synthetic example survey. `synthetic_2d/README.md` describes how
-they were made, and holds the manifest of the example survey. The quick start
-of the README and `scripts/bench.py` read them, and the surveys in
-`reference-surveys/` record their paths. The tests read copies in
-`fixtures/synthetic_2d/`.
+The data of this folder are moving to studies (`studies/README.md`). The
+synthetic genes are now the study `synthetic-2d`, and the synthetic example
+surveys a run of the study `move-mix`.
 
 ## `benchmark/`
 
@@ -32,25 +27,6 @@ Each folder holds the tree the alignment was simulated on and two trees
 perturbed from it, which are the anchors of the survey's chart, and, in
 `halting/`, the results of surveys of the class run to the QD-score halt
 (`scripts/bench.py halting`). The benchmark reads them; the tests do not.
-
-## `reference-surveys/`
-
-Example surveys distributed with hifuku, kept in the repository so that a
-clone can draw the figures that read them.
-
-`explore-20261211T065635Z/` is a move-mix run (6.8 MB) of the copy of
-`scripts/move_mix.sh` that the folder holds, with `QD_TAU=0.1` and
-`POST_SEGMENTS=3`, on an NVIDIA GB10. It surveys gene B of `synthetic_2d/` on
-the chart of the three genes, with three move mixes and three seeds each, and
-each file holds every segment of one survey: segments of 50,000 variations
-until the survey halts, then three more with the halt off.
-`notebooks/move_mix_explore.py` and the example-data tests read it.
-
-The default test suite does not read these surveys. `tests/test_example_data.py`
-tests them: every record matches its seal, this commit reads each file and
-writes it again with the same contents, the stored legs replay, and the survey
-holds what its manifest lists. The manifest is in `synthetic_2d/README.md`,
-with the inputs. Those tests run with `pytest --datasets -m datasets`.
 
 ## `fixtures/`
 
@@ -96,7 +72,7 @@ The ten *Nucleocytoviricota* marker alignments of Guglielmini et al. (2019).
 The notebook `chart-selection.py` restricts them to the taxa that all ten
 share and writes the result to `ncldv_markers/core/`, which git ignores. The
 surveys in `surveys/move-mix/` and `surveys/ncldv-ordination/` read the
-alignments in `core/`, and `scripts/move_mix.sh`,
+alignments in `core/`, and `studies/move-mix/build.sh`,
 `scripts/survey_ncldv_ordination.py` and four tests read them too.
 
 ## `survey_v019/`
@@ -108,8 +84,9 @@ reads them.
 ## `surveys/`
 
 `surveys/` is at the repository root, next to this folder. Each script that
-runs surveys writes a new folder in it, named by the UTC time of the run:
+runs surveys wrote a new folder in it, named by the UTC time of the run; the
+move-mix study now writes into its own folder, `studies/move-mix/`:
 
-- `surveys/move-mix/` from `scripts/move_mix.sh`;
+- `surveys/move-mix/` from the move-mix study's driver, before it moved;
 - `surveys/ncldv-ordination/` from `scripts/survey_ncldv_ordination.py`;
 - `surveys/gtdb-rnapol/` from `scripts/survey_gtdb_rnapol.sh`.

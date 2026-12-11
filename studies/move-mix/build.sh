@@ -47,7 +47,7 @@
 # DIR only.  Its settings are the ones last recorded in DIR/launch.env, and a
 # setting given now overrides the recorded one, so a resume can, for example,
 # add mixes or seeds.  Each project file already in DIR is checked by
-# scripts/move_mix_resume.py: its digests and seals, its framework against
+# resume.py, beside this script: its digests and seals, its framework against
 # DIR/framework.toml, and every segment it holds against the segment this
 # script would run, with the same parameters and continuing the same segment
 # before it.  A segment the file holds is skipped; the first one it lacks runs,
@@ -61,12 +61,15 @@
 # present and where the work would start.
 #
 # Usage:
-#   scripts/move_mix.sh
-#   DATASET=ncldv WALKERS=auto MIX_INDEXES=1 SEEDS=0 scripts/move_mix.sh
-#   DATASET=ncldv SEEDS=0 POST_SEGMENTS=6 scripts/move_mix.sh
-#   DATASET=ncldv SEEDS="0 1 2 3 4" QD_TAU=0.1 scripts/move_mix.sh
-#   MIX_INDEXES="0 1 2 3 4" scripts/move_mix.sh --resume surveys/move-mix/explore-...
-#   scripts/move_mix.sh --resume surveys/move-mix/explore-... --dry-run
+#   studies/move-mix/build.sh
+#   DATASET=ncldv WALKERS=auto MIX_INDEXES=1 SEEDS=0 studies/move-mix/build.sh
+#   DATASET=ncldv SEEDS=0 POST_SEGMENTS=6 studies/move-mix/build.sh
+#   DATASET=ncldv SEEDS="0 1 2 3 4" QD_TAU=0.1 studies/move-mix/build.sh
+#   MIX_INDEXES="0 1 2 3 4" studies/move-mix/build.sh --resume studies/move-mix/results_survey/<time>
+#   studies/move-mix/build.sh --resume studies/move-mix/results_survey/<time> --dry-run
+#
+# Every hifuku command imports hifuku from this checkout's src/, whatever is
+# installed, so the code that runs is the commit that code.txt records.
 set -euo pipefail
 
 RESUME=""
@@ -112,11 +115,15 @@ if [[ -n "$RESUME" ]]; then
   fi
 fi
 
-ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+STUDY="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+ROOT="$(cd "$STUDY/../.." && pwd)"
+export PYTHONPATH="$ROOT/src${PYTHONPATH:+:$PYTHONPATH}"
 # A survey file written before survey files held their alignments finds each
 # one by its digest.  A resumed launch may name paths the inputs have left, so
-# the inputs of this repository are searched too.
-export HIFUKU_DATA="$ROOT/datasets${HIFUKU_DATA:+:$HIFUKU_DATA}"
+# the studies of this repository are searched too.
+export HIFUKU_DATA="$ROOT/studies${HIFUKU_DATA:+:$HIFUKU_DATA}"
+# The synthetic genes: a named run of the synthetic-2d study.
+SYNTHETIC_RUN="$ROOT/studies/synthetic-2d/results_alignments/20261211T083210Z"
 DATASET="${DATASET:-synthetic}"
 WALKERS="${WALKERS:-384}"
 WALK_STEPS="${WALK_STEPS:-1}"
@@ -131,7 +138,7 @@ DEVICE="${DEVICE:-cuda}"
 if [[ -n "$RESUME" ]]; then
   OUT="$RESUME"
 else
-  OUT="${OUT:-$ROOT/surveys/move-mix/explore-$(date -u +%Y%m%dT%H%M%SZ)}"
+  OUT="${OUT:-$STUDY/results_survey/$(date -u +%Y%m%dT%H%M%SZ)}"
 fi
 
 # One mix per line: prune-regraft, interchange, branch slide, branch scale.
@@ -150,7 +157,7 @@ MIXES=(
 
 case "$DATASET" in
   synthetic)
-    DATA="$ROOT/datasets/synthetic_2d"
+    DATA="$SYNTHETIC_RUN"
     GENES="${GENES:-geneB}"
     # The synthetic surveys halt at about 0.1 to 0.4 million variations.
     SEGMENT_ITERS="${SEGMENT_ITERS:-50000}"
@@ -246,11 +253,11 @@ if ! $DRY_RUN; then
   record_invocation() {
     $RECORDED_INVOCATION && return 0
     RECORDED_INVOCATION=true
-    if [[ -e "$OUT/move_mix.sh" ]]; then
-      cmp -s "${BASH_SOURCE[0]}" "$OUT/move_mix.sh" \
-        || cp "${BASH_SOURCE[0]}" "$OUT/move_mix.resumed-$STAMP.sh"
+    if [[ -e "$OUT/build.sh" ]]; then
+      cmp -s "${BASH_SOURCE[0]}" "$OUT/build.sh" \
+        || cp "${BASH_SOURCE[0]}" "$OUT/build.resumed-$STAMP.sh"
     else
-      cp "${BASH_SOURCE[0]}" "$OUT/move_mix.sh"
+      cp "${BASH_SOURCE[0]}" "$OUT/build.sh"
     fi
     {
       [[ -n "$RESUME" ]] && echo "resumed $STAMP"
@@ -328,7 +335,7 @@ write_batch() {
 }
 
 # Records the segments an existing project file holds, as checked by
-# move_mix_resume.py: DONE maps each label to True or False, whether it halted.
+# resume.py: DONE maps each label to True or False, whether it halted.
 # Stops the script on any mismatch or damage.
 declare -A DONE=()
 read_project() {
@@ -339,7 +346,7 @@ read_project() {
     "p_move_scale=$scale" "qd_tau=$QD_TAU"
     "n_walkers=$walkers" "checkpoint_every=$checkpoint")
   local report
-  if ! report="$(python "$ROOT/scripts/move_mix_resume.py" "$project" \
+  if ! report="$(python "$STUDY/resume.py" "$project" \
       "$OUT/framework.toml" "$gene" "$MAX_SEGMENTS" "$POST_SEGMENTS" \
       "${params[@]}")"; then
     exit 1

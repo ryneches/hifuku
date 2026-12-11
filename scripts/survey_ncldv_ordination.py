@@ -12,7 +12,7 @@ separately is how the work would be split across machines, and the merge
 checks that the runs share one coordinate system.
 
 The survey settings are those of the NCLDV move-mix surveys
-(``scripts/move_mix.sh``): niche side "auto", one nearest-neighbor
+(``studies/move-mix/build.sh``): niche side "auto", one nearest-neighbor
 interchange; 384 walkers of one step, with a checkpoint every 8 passes; 15%
 topological moves; the QD-score rule at tau = 0.1; and a budget of 24 million
 variations, the cap of the move-mix surveys.  At tau = 0.1 a survey of some

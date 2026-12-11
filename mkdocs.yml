@@ -47,6 +47,7 @@ nav:
   - Studies:
     - studies/README.md
     - Synthetic Example: studies/synthetic-2d/README.md
+    - Move Mix: studies/move-mix/README.md
     - Survey Schematic: studies/schematic-toy/README.md
   - Benchmarks:
     - benchmarks/index.md

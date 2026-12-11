@@ -1,22 +1,21 @@
 #!/usr/bin/env python
-"""Generate the small synthetic 2D-CV test dataset.
+"""Generate three small synthetic genes on one tree.
 
 This reproduces the generation process of the 2D demo notebook
-(notebooks/surface_demo_v2.py) at a smaller scale so the output can be committed
-and used by the test suite without regeneration.
+(notebooks/surface_demo_v2.py) at a smaller scale.  The studies synthetic-2d
+and schematic-toy run it.
 
 Process:
   1. Build a uniform base tree with dendropy.
   2. Derive three gene source trees by NNI perturbation (0, 2, and 4 moves).
   3. Simulate a JC69 DNA alignment down each source tree with IQ-TREE AliSim.
 
-Outputs (default datasets/synthetic_2d/):
+Outputs, in the folder given with --out:
   base.nwk, gene{A,B,C}_src.nwk, gene{A,B,C}.fasta, README.md.
 
-Requirements: dendropy and an ``iqtree`` binary on PATH.  Run once; the test
-suite loads the committed FASTA files and never invokes this script.
+Requirements: dendropy and an ``iqtree`` binary on PATH.
 
-    python scripts/generate_test_dataset.py
+    python scripts/generate_test_dataset.py --out FOLDER
 """
 from __future__ import annotations
 
@@ -87,7 +86,7 @@ def nni_perturb(tree_nwk: str, n_nni: int, nni_seed: int, blen_scale: float) -> 
 
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("--out", default="datasets/synthetic_2d", type=Path)
+    ap.add_argument("--out", required=True, type=Path)
     ap.add_argument("--n-taxa", type=int, default=8)
     ap.add_argument("--n-sites", type=int, default=250)
     ap.add_argument("--seed", type=int, default=42)

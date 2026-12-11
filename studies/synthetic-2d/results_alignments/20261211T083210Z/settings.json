@@ -1,0 +1,8 @@
+{
+  "n_taxa": 8,
+  "n_sites": 250,
+  "seed": 42,
+  "model": "JC",
+  "iqtree": "iqtree",
+  "iqtree_version": "IQ-TREE version 3.1.3 for Linux ARM 64-bit built Jul 26 2026"
+}

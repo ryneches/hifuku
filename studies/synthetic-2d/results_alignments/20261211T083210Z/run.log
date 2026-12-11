@@ -1,0 +1,6 @@
+$ /home/russell/miniforge3/bin/python ../../../../scripts/generate_test_dataset.py --out . --n-taxa 8 --n-sites 250 --seed 42 --model JC --iqtree iqtree
+base tree: base.nwk (8 taxa)
+geneA: 0 NNI moves -> geneA.fasta (250 sites)
+geneB: 2 NNI moves -> geneB.fasta (250 sites)
+geneC: 4 NNI moves -> geneC.fasta (250 sites)
+wrote ./README.md

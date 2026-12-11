@@ -32,7 +32,8 @@ import numpy as np
 ROOT = Path(__file__).resolve().parents[1]
 #: dataset -> (alignment folder, file pattern, substitution model)
 DATASETS = {
-    "synthetic_2d": (ROOT / "datasets" / "synthetic_2d", "gene*.fasta", "auto"),
+    "synthetic_2d": (ROOT / "studies" / "synthetic-2d" / "results_alignments"
+                     / "20261211T083210Z", "gene*.fasta", "auto"),
     "ncldv_markers": (ROOT / "datasets" / "ncldv_markers" / "core", "*.faa", "lg"),
 }
 #: The survey seed of every exported task.

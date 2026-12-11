@@ -1307,7 +1307,8 @@ def _synthetic_context():
     from hifuku.nj import nj_tree
     from hifuku.substitution import jc69
     from hifuku.taxa import TaxonTable
-    folder = pathlib.Path(__file__).resolve().parents[1] / "datasets" / "synthetic_2d"
+    folder = (pathlib.Path(__file__).resolve().parents[1] / "studies" / "synthetic-2d"
+              / "results_alignments" / "20261211T083210Z")
     table = TaxonTable()
     alns = {g: load_alignment(str(folder / f"gene{g}.fasta"), table) for g in "ABC"}
     anchors = tuple(nj_tree(alns[g], table) for g in "ABC")

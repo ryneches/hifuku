@@ -55,7 +55,20 @@ Three genes simulated on eight taxa, the inputs of the synthetic examples.
 [README](synthetic-2d/README.md).
 
 ```inventory synthetic-2d
-build.py                         shipped
+build.py                             shipped
+results_alignments/20261211T083210Z  shipped
+```
+
+### `move-mix`
+
+Surveys of each gene under several move mixes and seeds, in segments.
+[README](move-mix/README.md).
+
+```inventory move-mix
+build.sh                             shipped
+resume.py                            shipped
+results_survey/20261211T065635Z      shipped
+results_survey/<time>                generated: DATASET=ncldv SEEDS="0 1 2 3 4" QD_TAU=0.1 studies/move-mix/build.sh
 ```
 
 ### `schematic-toy`

@@ -48,7 +48,7 @@ SIMULATE = {"n_taxa": 8, "n_sites": 250, "seed": 42, "model": "JC",
             "iqtree": "iqtree"}
 
 #: The survey.  Gene B on the chart of geneA, geneB and geneC, under the first
-#: move mix of scripts/move_mix.sh, with the walker count and the checkpoint
+#: move mix of the move-mix study, with the walker count and the checkpoint
 #: stated so that the walk does not depend on the device's fit.  The first
 #: segment is two checkpoints; the second continues it until the QD-score
 #: rule halts, within its budget.

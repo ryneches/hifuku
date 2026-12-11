@@ -66,7 +66,7 @@ _MODEL = {"dna": ("JC", "DNA", "fasta"), "protein": ("LG", "AA", "faa")}
 
 def _nni_perturb():
     """``nni_perturb`` of scripts/generate_test_dataset.py, which made the
-    anchors of datasets/synthetic_2d the same way."""
+    anchors of the synthetic-2d study the same way."""
     spec = importlib.util.spec_from_file_location(
         "hifuku_generate_test_dataset", ROOT / "scripts" / "generate_test_dataset.py")
     module = importlib.util.module_from_spec(spec)

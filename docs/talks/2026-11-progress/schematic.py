@@ -48,8 +48,8 @@ OUT = Path(sys.argv[1] if len(sys.argv) > 1 else ".")
 # commit names it by an absolute path in the main checkout) and run
 # "python schematic.py figures" from docs/talks/2026-11-progress, with
 # PYTHONPATH set to the worktree's src.
-RUN = (Path(__file__).resolve().parents[3] / "datasets" / "reference-surveys"
-       / "explore-20261211T065635Z" / "geneB__m0-s0.h5")
+RUN = (Path(__file__).resolve().parents[3] / "studies" / "move-mix"
+       / "results_survey" / "20261211T065635Z" / "geneB__m0-s0.h5")
 
 # Tokens of the reference palette: surface, ink, and one sequential ramp.
 SURFACE = "#fcfcfb"

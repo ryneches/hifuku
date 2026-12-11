@@ -86,11 +86,12 @@ coordinates for joint analysis.
 ## Quick start
 
 The command line surveys a set of genes in one step. Run this in the
-`hifuku` folder that you cloned; the survey takes a few seconds:
+`hifuku` folder that you cloned; the survey takes a few seconds. The genes
+are a run of the study [`synthetic-2d`](studies/synthetic-2d/README.md).
 
 ```
-hifuku run datasets/synthetic_2d/geneA.fasta datasets/synthetic_2d/geneB.fasta \
-    datasets/synthetic_2d/geneC.fasta survey.h5
+GENES=studies/synthetic-2d/results_alignments/20261211T083210Z
+hifuku run $GENES/geneA.fasta $GENES/geneB.fasta $GENES/geneC.fasta survey.h5
 hifuku inspect survey.h5
 ```
 
@@ -110,7 +111,8 @@ from hifuku.substitution import jc69
 from hifuku.taxa import TaxonTable
 
 taxa = TaxonTable()
-paths = [f"datasets/synthetic_2d/gene{g}.fasta" for g in "ABC"]
+genes = "studies/synthetic-2d/results_alignments/20261211T083210Z"
+paths = [f"{genes}/gene{g}.fasta" for g in "ABC"]
 alignments = [load_alignment(p, taxa) for p in paths]
 anchors = [nj_tree(a, taxa) for a in alignments]      # one NJ anchor per gene
 

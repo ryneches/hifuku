@@ -1,6 +1,6 @@
 """Report which segments of one move-mix survey a project file already holds.
 
-scripts/move_mix.sh --resume calls this once for each project file that
+build.sh --resume, beside this script, calls this once for each project file that
 already exists.  The file holds one replicate survey, run in segments labeled
 <stem>-L1, <stem>-L2, ... and, after the survey stops, <stem>-P1, <stem>-P2,
 ...  where <stem> is the file name without .h5.
@@ -26,7 +26,7 @@ On success it prints one line per run present, in the script's order:
 with status 2.  It reads the file and writes nothing.
 
 Usage:
-    move_mix_resume.py PROJECT FRAMEWORK_TOML GENE MAX_SEGMENTS POST_SEGMENTS \
+    resume.py PROJECT FRAMEWORK_TOML GENE MAX_SEGMENTS POST_SEGMENTS \
         key=value ...
 
 The key=value pairs are the expected run parameters: n_iters, walk_steps,

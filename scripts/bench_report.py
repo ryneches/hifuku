@@ -282,7 +282,7 @@ def render(table: pl.DataFrame, figures: list) -> str:
         "gain is how many times faster an engine is than the CPU engine of the "
         "same machine, at the same size, on the same dataset. The random dataset "
         "has the taxa and sites of the size; the synthetic dataset is the "
-        "eight-taxon genes of `datasets/synthetic_2d`. Runs recorded before the "
+        "eight-taxon genes of the study `synthetic-2d`. Runs recorded before the "
         "driver timed the phases of a survey have the whole-survey time only: "
         "their illumination and setup are not measured.",
         "",
