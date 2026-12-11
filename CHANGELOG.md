@@ -101,6 +101,12 @@ describe only what is current.
   its records store `halted`, and the index column is `halted`. This build
   does not read schema 15; commit f2eb532eb719 is the last that does. The
   browser's survey JSON is schema 2, with the field `halted`.
+- The synthetic reference surveys are made again at schema 16, in
+  `datasets/reference-surveys/explore-20261211T065635Z` (6.8 MB), with the
+  current `scripts/move_mix.sh`: `QD_TAU=0.1`, segments of 50,000
+  variations until the survey halts, and three segments past the halt.
+  All nine surveys halt, after 2 to 6 segments. The folder replaces
+  `explore-20261206T173445Z`.
 - The QD-score rule judges no checkpoint before
   `HALT_QD_GUARD_VARIATIONS` (2000) variations, as well as not before four
   times the first checkpoint. A device survey fitted to few walkers has

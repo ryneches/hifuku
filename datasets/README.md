@@ -38,11 +38,12 @@ perturbed from it, which are the anchors of the survey's chart, and, in
 Example surveys distributed with hifuku, kept in the repository so that a
 clone can draw the figures that read them.
 
-`explore-20261206T173445Z/` is a move-mix run (5.9 MB) of the copy of
+`explore-20261211T065635Z/` is a move-mix run (6.8 MB) of the copy of
 `scripts/move_mix.sh` that the folder holds, with `QD_TAU=0.1` and
-`CONTINUE_FACTOR=4`. It surveys gene B of `synthetic_2d/` on the chart of the
-three genes, with three move mixes and three seeds each, and each file holds
-every segment of one survey. `notebooks/move_mix_explore.py` reads it, and
+`POST_SEGMENTS=3`, on an NVIDIA GB10. It surveys gene B of `synthetic_2d/` on
+the chart of the three genes, with three move mixes and three seeds each, and
+each file holds every segment of one survey: segments of 50,000 variations
+until the survey halts, then three more with the halt off. `notebooks/move_mix_explore.py` reads it, and
 `scripts/survey_schematic.py` draws the survey schematic of the theory overview
 from `geneB__m0-s0.h5`.
 

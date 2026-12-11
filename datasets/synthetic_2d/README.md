@@ -23,18 +23,18 @@ listed, and each file holds exactly the runs and the gene listed.
 
 The block names the folder by its path from the root of the repository. Each
 line gives a file, the gene it surveys, and the segments of its runs:
-`L1-L<k>` are the runs labeled `<file stem>-L1` to `<file stem>-L<k>`, and
-`C4` is the run labeled `<file stem>-C4`, the continuation of a halted survey
-to four times its variations.
+`L1-L<k>` are the runs labeled `<file stem>-L1` to `<file stem>-L<k>`, the
+last of which halted, and `P1` to `P3` are the runs labeled `<file stem>-P1`
+to `<file stem>-P3`, the segments run after the halt with the halt off.
 
-```manifest-segments datasets/reference-surveys/explore-20261206T173445Z
-geneB__m0-s0.h5  geneB  L1-L6 C4
-geneB__m0-s1.h5  geneB  L1-L5 C4
-geneB__m0-s2.h5  geneB  L1-L6 C4
-geneB__m1-s0.h5  geneB  L1-L5 C4
-geneB__m1-s1.h5  geneB  L1-L4 C4
-geneB__m1-s2.h5  geneB  L1-L6 C4
-geneB__m2-s0.h5  geneB  L1-L5 C4
-geneB__m2-s1.h5  geneB  L1-L5 C4
-geneB__m2-s2.h5  geneB  L1-L6 C4
+```manifest-segments datasets/reference-surveys/explore-20261211T065635Z
+geneB__m0-s0.h5  geneB  L1-L5 P1 P2 P3
+geneB__m0-s1.h5  geneB  L1-L3 P1 P2 P3
+geneB__m0-s2.h5  geneB  L1-L6 P1 P2 P3
+geneB__m1-s0.h5  geneB  L1-L3 P1 P2 P3
+geneB__m1-s1.h5  geneB  L1-L2 P1 P2 P3
+geneB__m1-s2.h5  geneB  L1-L5 P1 P2 P3
+geneB__m2-s0.h5  geneB  L1-L3 P1 P2 P3
+geneB__m2-s1.h5  geneB  L1-L2 P1 P2 P3
+geneB__m2-s2.h5  geneB  L1-L6 P1 P2 P3
 ```

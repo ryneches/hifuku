@@ -1,0 +1,21 @@
+framework = "../framework.toml"
+label = "geneB__m1-s2-L3"
+
+[[work]]
+chart = 0
+genes = ["geneB"]
+resume = "geneB__m1-s2-L2"
+
+[params]
+cell = "auto"
+n_iters = 52224
+n_walkers = 384
+checkpoint_every = 3072
+walk_steps = 1
+seed = 2
+p_move_spr = 0.100
+p_move_nni = 0.250
+p_move_slide = 0.600
+p_move_scale = 0.050
+qd_tau = 0.1
+force_full_run = false
