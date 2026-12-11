@@ -123,8 +123,8 @@ loop:
     log-likelihood, so the candidate is discarded. In (e) the candidate beats
     the elite and replaces it. The ribbon marks the tree that holds the niche
     after the step. (f) The finished archive holds one elite in each filled
-    niche, shaded by its log-likelihood in the blue of the bars, light for low
-    and dark for high. Every tree, niche and log-likelihood is real, from
+    niche, shaded by its log-likelihood on the color scale of the bars, dark
+    for low and light for high. Every tree, niche and log-likelihood is real, from
     a survey of a synthetic gene: (b) to (e) from its archive early in the
     survey, when all three outcomes still occurred, and (f) from its archive
     when the survey stopped (Section 6). The trees are drawn with equal branch

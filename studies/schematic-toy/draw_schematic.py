@@ -45,7 +45,8 @@ from pathlib import Path
 import dendropy
 import matplotlib.pyplot as plt
 import numpy as np
-from matplotlib.colors import LinearSegmentedColormap, Normalize, to_rgb
+from matplotlib import colormaps
+from matplotlib.colors import ListedColormap, Normalize
 from matplotlib.font_manager import FontProperties
 from matplotlib.patheffects import withStroke
 from matplotlib.patches import FancyArrowPatch, Polygon, Rectangle
@@ -87,10 +88,10 @@ INK_2 = "#52514e"
 GRID = "#d6d5d0"
 RAMP = ["#cde2fb", "#9ec5f4", "#6da7ec", "#3987e5", "#256abf", "#184f95",
         "#0d366b"]
-CMAP = LinearSegmentedColormap.from_list("blue", RAMP)
-#: The log-likelihood bars use the lighter steps of the ramp, so that the needle
-#: and the move arrow read over them.
-BAR_CMAP = LinearSegmentedColormap.from_list("blue_light", RAMP[:5])
+#: The log-likelihood scale of the bars and of the archive in (f): viridis,
+#: dark for a low log-likelihood and light for a high one.  The blue ramp above
+#: marks niches and the chosen move, which are not on the scale.
+LOGL_CMAP = colormaps["viridis"]
 ACCENT = "#2a78d6"
 MOVED = "#d6402a"       # the interchanged branch
 SWAPPED = "#e8923a"     # the two subtrees the interchange exchanges
@@ -349,9 +350,9 @@ def interchange_marks(parent_newick, cand_newick):
 # ---- the figure ----------------------------------------------------------------
 
 fig = plt.figure(figsize=(8.2, 13.2))
-# Six chart panels of one size in three rows.  The panel (f) has no color bar:
-# the log-likelihood bars of (c) to (e) use the same blue ramp, light for a low
-# log-likelihood and dark for a high one.
+# Six chart panels of one width in three rows.  The panel (f) has no color bar:
+# the log-likelihood bars of (c) to (e) use the same viridis scale, dark for a
+# low log-likelihood and light for a high one.
 grid = fig.add_gridspec(3, 2, wspace=0.06, hspace=0.12)
 SLOTS = [grid[0, 0], grid[0, 1], grid[1, 0], grid[1, 1], grid[2, 0],
          grid[2, 1]]
@@ -498,8 +499,8 @@ def logl_bar(ax, t, c, logl, center=np.pi / 2, span=np.radians(120.0)):
     over the upper half of the bubble and counterclockwise under the lower
     half, so that a more likely tree reads further to the right either way.
     Its low end, below the floor of the gate, is gray: a tree there cannot
-    create a niche.  A fine line marks the floor, and the blue ramp runs from
-    the floor to the best tree.  The needle lies within the band of the bar, so
+    create a niche.  A fine line marks the floor, and the viridis scale runs
+    from the floor to the best tree.  The needle lies within the band of the bar, so
     that it clears the tree inside and the label outside.  The word "logL"
     continues the arc past the high end.
     """
@@ -523,7 +524,7 @@ def logl_bar(ax, t, c, logl, center=np.pi / 2, span=np.radians(120.0)):
                                                     np.sin(a[::-1])])])
         value = low + (i + 0.5) / n * (BEST - low)
         fill = (BAR_BELOW if value < FLOOR
-                else BAR_CMAP((value - FLOOR) / (BEST - FLOOR)))
+                else LOGL_CMAP((value - FLOOR) / (BEST - FLOOR)))
         patch = Polygon(ring, closed=True, fc=fill, ec="none", transform=t,
                         zorder=4)
         ax.add_patch(patch)
@@ -532,9 +533,12 @@ def logl_bar(ax, t, c, logl, center=np.pi / 2, span=np.radians(120.0)):
     u = np.array([np.cos(at(FLOOR)), np.sin(at(FLOOR))])
     ax.plot(*np.column_stack([c + (r0 + 0.4) * u, c + (r1 - 0.4) * u]),
             color=INK_2, lw=0.7, solid_capstyle="butt", transform=t, zorder=5)
+    # The needle, with a light edge so that it reads over the dark end of the
+    # scale as well as the light one.
     u = np.array([np.cos(at(logl)), np.sin(at(logl))])
     ax.plot(*np.column_stack([c + r0 * u, c + r1 * u]), color=INK, lw=2.0,
-            solid_capstyle="butt", transform=t, zorder=6)
+            solid_capstyle="butt", transform=t, zorder=6,
+            path_effects=[withStroke(linewidth=3.4, foreground=SURFACE)])
     # "logL" set on the bar's own circle, starting just past its high end.
     size = 6.0
     width = sum(char_width(ch, size) for ch in "logL")
@@ -927,6 +931,11 @@ def parent_and_candidate(move):
     return (gone, swapped), (new, swapped)
 
 
+#: How far short of the parent's niche center the tail of its bubble in (b)
+#: stops, in points: the tail ends at the niche's border, not inside it.
+PARENT_TIP_GAP = 8.0
+
+
 # (b) Steps 1 and 2: the elite of one niche is selected, and an interchange
 # changes a copy of it.  The candidate is not placed yet, so it rises above the
 # parent's bubble as a thought, and the menu of moves points at the trail
@@ -941,7 +950,8 @@ ax.add_patch(Polygon(cell_polygon(parent), closed=True, fc=RAMP[3], ec=INK_2,
 # panel, stays in view.  The thought rises straight up from the bubble, and
 # the menu sits to the right of the trail.
 fixed, pc, t = bubble(ax, center(parent), (-1.0, 0.0),
-                      nwk(loop.tree_at(parent)), "parent", marks=pmarks)
+                      nwk(loop.tree_at(parent)), "parent", marks=pmarks,
+                      tip_gap=PARENT_TIP_GAP)
 cloud = pc + np.array([0.0, 2.0 * BUBBLE_R + 34.0])
 fixed += thought_bubble(ax, t, cloud, nwk(cand), "candidate", marks=cmarks)
 trail, middle = thought_trail(ax, t, pc + np.array([0.0, BUBBLE_R + 2.0]),
@@ -962,14 +972,18 @@ panels.append(dict(ax=ax, notes=[], obstacles=[], fixed=fixed,
 #: radius of its circle in points, and the direction on the page it loops out
 #: to.
 LOOKS = {
-    "kept": {"candidate": (145.0, 110.0, 100.0, None),
-             "other": (35.0, 70.0, 100.0, 70.0),
+    # The parent's niche is up and to the left of the empty niche, so the
+    # candidate stands above it and the empty bubble drops to the right.
+    "kept": {"candidate": (105.0, 90.0, 100.0, None),
+             "other": (-10.0, 60.0, 100.0, 60.0),
              "arrow": (9.0, (0.0, -1.0))},
-    "discarded": {"candidate": (145.0, 110.0, 100.0, None),
-                  "other": (35.0, 70.0, 90.0, None),
+    # The two bubbles lean together, so that their tails point down at the
+    # niche.
+    "discarded": {"candidate": (130.0, 100.0, 100.0, None),
+                  "other": (50.0, 80.0, 90.0, None),
                   "arrow": (8.5, (0.0, -1.0))},
-    "replaces": {"candidate": (145.0, 110.0, 100.0, None),
-                 "other": (35.0, 70.0, 90.0, None),
+    "replaces": {"candidate": (130.0, 100.0, 100.0, None),
+                 "other": (50.0, 80.0, 90.0, None),
                  "arrow": (7.7, (0.0, -1.0))},
 }
 #: How far short of the niche center the tails of the outcome panels stop, in
@@ -1040,8 +1054,9 @@ graticule(ax, archive)
 final_cells = [cell_polygon(k, archive) for k in archive.elites]
 logl = np.array([archive.elites[k].logL for k in archive.elites])
 norm = Normalize(vmin=logl.min(), vmax=logl.max())
-cmap_a = LinearSegmentedColormap.from_list(
-    "blue_a", [(*to_rgb(c), ALPHA) for c in RAMP])
+_steps = LOGL_CMAP(np.linspace(0.0, 1.0, 256))
+_steps[:, 3] = ALPHA
+cmap_a = ListedColormap(_steps)
 for key, p in zip(archive.elites, final_cells):
     ax.add_patch(Polygon(p, closed=True,
                          fc=cmap_a(norm(archive.elites[key].logL)),
