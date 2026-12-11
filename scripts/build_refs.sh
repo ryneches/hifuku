@@ -135,6 +135,7 @@ KEYS=(
   cantupaz2000efficient
   williams2009roofline
   noble2009organizing
+  waite2017gtdb
 )
 
 declare -A DOI=(
@@ -243,6 +244,7 @@ declare -A DOI=(
   [cantupaz2000efficient]="10.1007/978-1-4615-4369-5_9"
   [williams2009roofline]="10.1145/1498765.1498785"
   [noble2009organizing]="10.1371/journal.pcbi.1000424"
+  [waite2017gtdb]="10.3389/fmicb.2017.00682"
 )
 
 TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
