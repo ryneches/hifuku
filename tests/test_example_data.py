@@ -40,7 +40,7 @@ except Exception:  # noqa: BLE001 - any failure to load CUDA means no CUDA
 #: The synthetic survey, which the repository holds.  Its records are of
 #: schema 16.  It is small, so every file of it is checked.
 SYNTHETIC = (Path(__file__).parents[1] / "studies" / "move-mix" / "results_survey"
-             / "20261211T101318Z")
+             / "20261215T054030Z")
 
 STUDIES = Path(__file__).parents[1] / "studies"
 
@@ -157,7 +157,7 @@ def _holdings(path: Path) -> dict:
 
 
 def test_every_example_survey_has_a_manifest():
-    assert {"studies/move-mix/results_survey/20261211T101318Z",
+    assert {"studies/move-mix/results_survey/20261215T054030Z",
             "studies/move-mix/results_survey/20261207T050920Z",
             "studies/ncldv-ordination/results_survey"} <= set(_manifests())
 

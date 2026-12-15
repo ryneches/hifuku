@@ -62,7 +62,7 @@ to `<file stem>-P3`, the segments run after the halt with the halt off.
 The run was made by this study's driver with `QD_TAU=0.1` and
 `POST_SEGMENTS=3`, on an NVIDIA GB10.
 
-```manifest-segments title="studies/move-mix/results_survey/20261211T101318Z"
+```manifest-segments title="studies/move-mix/results_survey/20261215T054030Z"
 geneB__m0-s0.h5  geneB  L1-L5 P1 P2 P3
 geneB__m0-s1.h5  geneB  L1-L3 P1 P2 P3
 geneB__m0-s2.h5  geneB  L1-L6 P1 P2 P3
