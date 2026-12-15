@@ -21,6 +21,8 @@ use this key to find their data for the cell.
 | `geometry` | read | `{ vertices, origin, cell, labels }`: the vertices P1, P2 and P3 as `[x, y]`, the grid, and a label for each vertex |
 | `cells` | read | the cells that have a value, as int32 pairs `i0, j0, i1, j1, ...` |
 | `values` | read | the value of each cell, as float32, in the order of `cells`; a NaN value is not drawn |
+| `places` | read | the place `(l1, l2)` of each cell's elite in the cell, as float32 pairs in the order of `cells`; NaN, or a missing field, for the cell's center |
+| `support` | read | the support of the contour view's smoothed surface, as a multiple of Shepard's density radius; 1 when the field is missing |
 | `mode` | read | `"cells"` to fill each cell with its value, or `"contour"` for a contour map of the values; cells when the field is missing |
 | `selected` | write | the key of the cell last clicked, or null |
 | `gap` | read | the gap between cells in CSS pixels, or `"auto"` (also when missing): no gap for cells under 12 pixels across, else 5% of a cell, between 1 and 2 pixels. Each side of a cell moves half the gap inward, at right angles to it, so a gap is centered on its grid line |
@@ -34,8 +36,10 @@ A `geometry` with a `cell` of null draws the triangle and its labels with
 no grid, for example before the grid of a survey is known. A `geometry`
 without three vertices draws nothing.
 
-The canvas fits the width of its host, up to its drawing size of 720 by
-620 pixels, and keeps its shape. A host's style sheet can change this.
+The canvas fits the width of its host, up to 720 pixels, with the shape
+720 by 620. A host's style sheet can change this: a host that sets the
+canvas's height gets a drawing of that shape, between a quarter of its
+width and four times its width.
 
 | Event | Direction | When |
 |---|---|---|
@@ -44,21 +48,24 @@ The canvas fits the width of its host, up to its drawing size of 720 by
 | `hover` | read | outline the cell of the event's key, thin |
 | `select` | read | outline the cell of the event's key, thick, with a white line inside; null removes the outline |
 
-The canvas draws in CSS pixels on a buffer of `devicePixelRatio` device
-pixels for each, so the chart is sharp on a screen of high density. When a
-host shows the canvas wider than its drawing size, the buffer grows with it,
-so the chart is sharp at any size.
+The canvas draws in the CSS pixels of the canvas as shown, on a buffer of
+`devicePixelRatio` device pixels for each, so the chart is sharp on a
+screen of high density, and its lines, labels and margin have the same size
+on a phone as on a desktop.
 
-The contour view takes the filled cells as a cloud of points. It
-interpolates their values, at the cell centers, onto a grid of 200 by 200
-points by Shepard's method, as `hifuku.utils.shepard_grid` and
-`Archive.surface` do (`shepardGrid`), with Shepard's density radius of the
-area the cells span. The map covers the points within that radius of a
-cell, so it bridges empty cells inside the cloud and ends in arcs a radius
-from its edge. It draws twelve bands of the color scale between the lowest
-and the highest value, with a darker line between bands, and a dot at each
-cell's center. The map is drawn again only when the values, the geometry or
-the size of the canvas change, so a hover does not recompute it.
+The contour view takes the elites as a cloud of points, each at its place
+(`places`), or at its cell's center when its place is not known. It smooths
+their values onto a grid of 200 by 200 points by Shepard's normalized
+average with Wendland's C2 weight, as `hifuku.utils.wendland_grid` and
+`Archive.surface(method="wendland")` do (`wendlandGrid`), with a support of
+`support` times Shepard's density radius of the area the cells span. The
+map covers the points within the support of an elite, so it bridges empty
+cells inside the cloud and ends in arcs at its edge. It draws twelve bands
+of the color scale between the lowest and the highest value, with a darker
+line between bands, and a dot at each elite. The smoothed field is computed
+again only when the values or the geometry change, and the map only when
+they, the size of the canvas, or the pan and zoom change, so a hover does
+not recompute it.
 
 The triangle is drawn with its longest side as a horizontal base and the
 third vertex above it, whatever the orientation of the vertices given. The
@@ -70,10 +77,37 @@ horizontal base, the labels of its two ends are centered below them and the
 apex label is above it; otherwise each label is out from the triangle's
 center along the line through its vertex.
 
-The view shows the triangle with a margin of a quarter of its size on each
-side. It grows to hold cells outside that region, and does not shrink, so
+The home view holds the triangle grown outward by 3 cells on each side
+(each barycentric coordinate down to -3 cells), with a margin of 28 CSS
+pixels. It grows to hold cells outside that region, and does not shrink, so
 the chart does not move as cells arrive. A new `geometry` starts the view
 again.
+
+## Pan and zoom
+
+| Input | Effect |
+|---|---|
+| wheel, or a two-finger pinch on a trackpad | zoom about the pointer |
+| drag of more than 4 pixels | pan; the release is not a click |
+| one finger | pan |
+| two fingers | pinch to zoom about their midpoint, and pan with it |
+| `+` or `=`, `-` or `_` | zoom in or out by 1.5 about the center, while the chart has focus |
+| `0` | return to the home view |
+| arrow keys | pan by 48 pixels |
+| buttons in the corner | zoom in, zoom out, and fit (return to the home view; off at the home view) |
+
+The zoom is between 0.5 and 64 times the home view. The canvas has
+`touch-action: none`, so a finger on the chart pans it and does not scroll
+the page. On a coarse pointer (a touch screen) the buttons are larger and
+only the fit button shows.
+
+While a pan or a zoom goes on, the contour view moves and scales the map
+last drawn, and draws it again sharp 150 ms after the last change.
+
+The frame around the canvas has the class `simplex-frame`, and the buttons
+are in `.simplex-zoom`, as `button[data-zoom="in"]`, `"out"` and `"fit"`.
+Their default styles have no specificity (`:where()`), so any rule of a
+host's style sheet overrides them.
 
 ## On a static page
 

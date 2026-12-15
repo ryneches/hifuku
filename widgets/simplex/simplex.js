@@ -243,13 +243,35 @@ function numbers(value, Type) {
   return /** @type {any} */ (Type.from(value ?? []));
 }
 
-/** The drawing size of the chart, in CSS pixels. */
+/**
+ * The size of the chart, in CSS pixels, before it is shown, and its greatest
+ * width while the host does not set one.
+ */
 const WIDTH = 720;
 const HEIGHT = 620;
+/** The least and the greatest height of the drawing, as a fraction of its width. */
+const ASPECT_MIN = 0.25, ASPECT_MAX = 4;
 /** The outline colors of the hovered and the selected cell. */
 const OUTLINE = "#e4572e";
-/** The margin of the empty chart around the triangle, as a fraction of its size. */
-const MARGIN = 0.25;
+/**
+ * The home view holds the triangle grown outward by this many niches on
+ * each side: a barycentric coordinate down to -CHART_REACH_CELLS cells.  The
+ * shipped synthetic surveys place no elite deeper than 2 niches outside the
+ * triangle.  A filled niche beyond it grows the view.
+ */
+const CHART_REACH_CELLS = 3;
+/** The margin around the home view, in CSS pixels, which holds the anchor labels. */
+const CHART_MARGIN_PX = 28;
+/** The least and the greatest zoom, against the home view. */
+const ZOOM_MIN = 0.5, ZOOM_MAX = 64;
+/** The zoom of one press of a zoom button or key, and the pan of one arrow key, in CSS pixels. */
+const ZOOM_STEP = 1.5, PAN_STEP = 48;
+/** The zoom of a wheel, per pixel of its delta. */
+const WHEEL_ZOOM = 0.002;
+/** A press that moves farther than this, in CSS pixels, pans the chart and is not a click. */
+const DRAG_PX = 4;
+/** How long after the last pan or zoom the contour map is drawn again at the new scale. */
+const CONTOUR_SETTLE_MS = 150;
 /** The automatic gap: none for cells smaller than this many pixels across. */
 const GAP_FROM = 12;
 /** The automatic gap for larger cells: this fraction of a cell, in these bounds. */
@@ -258,17 +280,22 @@ const GAP_FRACTION = 0.05, GAP_MIN = 1, GAP_MAX = 2;
 const LABEL_GAP = 6;
 
 /**
- * The drawing of a triangle and its cells on a canvas.  It draws in CSS
- * pixels of a WIDTH x HEIGHT drawing, on a buffer of devicePixelRatio device
- * pixels for each, so that the chart is sharp on a screen of high density.
- * A host that shows the canvas larger than the drawing gets a buffer that
- * grows with it (fitBuffer).
+ * The drawing of a triangle and its cells on a canvas.  It draws in the CSS
+ * pixels of the canvas as shown, on a buffer of devicePixelRatio device
+ * pixels for each, so that the chart is sharp on a screen of high density
+ * and its lines, labels and margin have the same size on every screen.  The
+ * drawing has the shape the canvas is shown at: WIDTH x HEIGHT until it is
+ * shown, that shape while the canvas's height follows its buffer, and the
+ * host's shape when the host sets the height (fitBuffer).
  */
 class View {
   /** @param {HTMLCanvasElement} canvas */
   constructor(canvas) {
     this.canvas = canvas;
     this.ratio = Math.max(1, Number(globalThis.devicePixelRatio) || 1);
+    /** The drawing size, in CSS pixels. */
+    this.width = WIDTH;
+    this.height = HEIGHT;
     canvas.width = Math.round(WIDTH * this.ratio);
     canvas.height = Math.round(HEIGHT * this.ratio);
     /** @type {ReturnType<typeof simplexGeometry>|null} */
@@ -290,8 +317,23 @@ class View {
     this.geometryText = "";
     /** The view: the filled cells, or a contour map of their values. @type {"cells"|"contour"} */
     this.mode = "cells";
-    /** The contour map drawn last, until the values, geometry or buffer change. @type {HTMLCanvasElement|null} */
+    /**
+     * The contour map drawn last, until the values, geometry or buffer change,
+     * and the pan and zoom it was drawn at.
+     * @type {HTMLCanvasElement|null}
+     */
     this.contour = null;
+    /** @type {{k: number, dx: number, dy: number}} */
+    this.contourAt = { k: 1, dx: 0, dy: 0 };
+    /** The smoothed field of the values, until the values or geometry change. @type {any} */
+    this.field = null;
+    /**
+     * The pan and zoom: the drawing of the home view, scaled by k about the
+     * origin of the canvas and moved by (dx, dy) CSS pixels.
+     */
+    this.zoom = { k: 1, dx: 0, dy: 0 };
+    /** @type {ReturnType<typeof setTimeout>|undefined} */
+    this.settle = undefined;
     /** The place of each cell's elite, (lambda1, lambda2), by key. @type {Map<string, number[]>} */
     this.places = new Map();
     /** The contour view's support, as a multiple of Shepard's density radius. */
@@ -301,8 +343,8 @@ class View {
   /**
    * Take the geometry field.  A field without three vertices (null, or the
    * empty object that a notebook host gives before the geometry is set)
-   * draws nothing.  A new geometry starts the view again from the triangle
-   * and its margin.
+   * draws nothing.  A new geometry starts the view again from the home view
+   * (the triangle grown by CHART_REACH_CELLS niches), with no pan or zoom.
    * @param {{vertices?: number[][], origin?: number, cell?: number, labels?: string[]}|null} g
    */
   setGeometry(g) {
@@ -317,11 +359,44 @@ class View {
     this.labels = ok ? g?.labels ?? [] : [];
     this.bounds = null;
     this.contour = null;
+    this.field = null;
+    this.zoom = { k: 1, dx: 0, dy: 0 };
     if (!this.geometry) return;
-    const xs = this.geometry.vertices.map((p) => p[0]), ys = this.geometry.vertices.map((p) => p[1]);
-    const x0 = minOf(xs), x1 = maxOf(xs), y0 = minOf(ys), y1 = maxOf(ys);
-    const mx = MARGIN * (x1 - x0), my = MARGIN * (y1 - y0);
-    this.bounds = { x0: x0 - mx, x1: x1 + mx, y0: y0 - my, y1: y1 + my };
+    // The triangle grown outward: each barycentric coordinate down to -r.
+    // Without a grid it is the triangle itself.
+    const r = Number.isFinite(this.cell) ? CHART_REACH_CELLS * this.cell : 0;
+    const plane = this.geometry;
+    const reach = [plane.point(1 + 2 * r, -r), plane.point(-r, 1 + 2 * r), plane.point(-r, -r)];
+    const xs = reach.map((p) => p[0]), ys = reach.map((p) => p[1]);
+    this.bounds = { x0: minOf(xs), x1: maxOf(xs), y0: minOf(ys), y1: maxOf(ys) };
+  }
+
+  /** True when the view is the home view, with no pan or zoom. */
+  atHome() {
+    const { k, dx, dy } = this.zoom;
+    return k === 1 && dx === 0 && dy === 0;
+  }
+
+  /** Return to the home view. */
+  home() {
+    this.zoom = { k: 1, dx: 0, dy: 0 };
+  }
+
+  /**
+   * Zoom by factor f about a point of the drawing, in its CSS pixels, so that
+   * the point stays where it is.  The zoom stays within ZOOM_MIN and ZOOM_MAX.
+   * @param {number} f @param {number} x @param {number} y
+   */
+  zoomAt(f, x, y) {
+    const { k, dx, dy } = this.zoom;
+    const next = Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, k * f));
+    const s = next / k;
+    this.zoom = { k: next, dx: x - s * (x - dx), dy: y - s * (y - dy) };
+  }
+
+  /** Move the drawing by (x, y) of its CSS pixels. @param {number} x @param {number} y */
+  panBy(x, y) {
+    this.zoom = { ...this.zoom, dx: this.zoom.dx + x, dy: this.zoom.dy + y };
   }
 
   /**
@@ -333,6 +408,7 @@ class View {
     this.values = new Map();
     this.places = new Map();
     this.contour = null;
+    this.field = null;
     const n = Math.min(values.length, Math.floor(cells.length / 2));
     for (let k = 0; k < n; k++) {
       if (Number.isNaN(values[k])) continue;
@@ -442,70 +518,18 @@ class View {
    * interpolation.  A pixel takes the color of its band, one of
    * CONTOUR_BANDS equal steps from the lowest value to the highest; a pixel
    * whose band differs from the next one's is darker, which draws the
-   * contour lines.  A small dot marks each elite.  The map is kept until the
-   * values, the geometry or the buffer change.
+   * contour lines.  A small dot marks each elite.  The smoothed field is kept
+   * until the values or the geometry change, and the map until then, or
+   * until the buffer, the pan or the zoom change.
    * @returns {HTMLCanvasElement|null}
    */
   contourMap() {
     if (this.contour) return this.contour;
-    const g = this.geometry;
-    if (!g || this.values.size < 3 || !Number.isFinite(this.cell)) return null;
-    const keys = [...this.values.keys()];
-    // Each elite at its place on the chart, or at its cell's center when its
-    // place is not known.
-    const points = keys.map((key) => {
-      const place = this.places.get(key);
-      if (place) return g.point(place[0], place[1]);
-      const [i, j] = key.split(",").map(Number);
-      return g.center(i, j);
-    });
-    const vals = keys.map((key) => /** @type {number} */ (this.values.get(key)));
-    // The support: the support factor times Shepard's density radius over
-    // the area that the filled cells span (the box of their corners), so that
-    // a row of cells has an area too.
-    const corners = keys.flatMap((key) => {
-      const [i, j] = key.split(",").map(Number);
-      return g.corners(i, j);
-    });
-    const cx = corners.map((p) => p[0]), cy = corners.map((p) => p[1]);
-    const support = this.support
-      * densityRadius(points.length, (maxOf(cx) - minOf(cx)) * (maxOf(cy) - minOf(cy)));
-    if (!(support > 0)) return null;
-    // The grid reaches the support past the outermost elites, so that the
-    // field ends where the support ends, not at a box.
-    const px = points.map((p) => p[0]), py = points.map((p) => p[1]);
-    const x0 = minOf(px) - support, x1 = maxOf(px) + support;
-    const y0 = minOf(py) - support, y1 = maxOf(py) + support;
-    const n = CONTOUR_GRID;
-    const grid = wendlandGrid(points, vals, linspace(x0, x1, n), linspace(y0, y1, n), support);
-    const low = minOf(vals), span = maxOf(vals) - low || 1;
+    const field = this.contourField();
+    if (!field) return null;
+    const { points, grid, x0, x1, y0, y1, n, low, span, supported } = field;
     const width = this.canvas.width, height = this.canvas.height;
     const { from } = this.frame();
-    // The elites in buckets of side support, for the test at the edge of the
-    // support below.
-    /** @type {Map<string, number[][]>} */
-    const buckets = new Map();
-    for (const p of points) {
-      const key = `${Math.floor(p[0] / support)},${Math.floor(p[1] / support)}`;
-      const list = buckets.get(key);
-      if (list) list.push(p); else buckets.set(key, [p]);
-    }
-    /**
-     * True when an elite lies within the support of (x, y).  The weight is
-     * zero at the support itself, so the test is strict.
-     * @param {number} x @param {number} y
-     */
-    const supported = (x, y) => {
-      const bx = Math.floor(x / support), by = Math.floor(y / support);
-      for (let dx = -1; dx <= 1; dx++) {
-        for (let dy = -1; dy <= 1; dy++) {
-          for (const p of buckets.get(`${bx + dx},${by + dy}`) ?? []) {
-            if (Math.hypot(p[0] - x, p[1] - y) < support) return true;
-          }
-        }
-      }
-      return false;
-    };
     const band = new Int16Array(width * height).fill(-1);
     for (let row = 0; row < height; row++) {
       for (let col = 0; col < width; col++) {
@@ -568,18 +592,97 @@ class View {
       ctx.stroke();
     }
     this.contour = map;
+    this.contourAt = { ...this.zoom };
     return map;
   }
 
   /**
-   * Size the buffer to the canvas as shown: devicePixelRatio device pixels
-   * for each CSS pixel, and more where the canvas is shown wider than the
-   * drawing.  True when the buffer changed, which clears it.
+   * The smoothed field of the values in the plane, for contourMap, or null
+   * when there is nothing to contour.
+   */
+  contourField() {
+    if (this.field) return this.field;
+    const g = this.geometry;
+    if (!g || this.values.size < 3 || !Number.isFinite(this.cell)) return null;
+    const keys = [...this.values.keys()];
+    // Each elite at its place on the chart, or at its cell's center when its
+    // place is not known.
+    const points = keys.map((key) => {
+      const place = this.places.get(key);
+      if (place) return g.point(place[0], place[1]);
+      const [i, j] = key.split(",").map(Number);
+      return g.center(i, j);
+    });
+    const vals = keys.map((key) => /** @type {number} */ (this.values.get(key)));
+    // The support: the support factor times Shepard's density radius over
+    // the area that the filled cells span (the box of their corners), so that
+    // a row of cells has an area too.
+    const corners = keys.flatMap((key) => {
+      const [i, j] = key.split(",").map(Number);
+      return g.corners(i, j);
+    });
+    const cx = corners.map((p) => p[0]), cy = corners.map((p) => p[1]);
+    const support = this.support
+      * densityRadius(points.length, (maxOf(cx) - minOf(cx)) * (maxOf(cy) - minOf(cy)));
+    if (!(support > 0)) return null;
+    // The grid reaches the support past the outermost elites, so that the
+    // field ends where the support ends, not at a box.
+    const px = points.map((p) => p[0]), py = points.map((p) => p[1]);
+    const x0 = minOf(px) - support, x1 = maxOf(px) + support;
+    const y0 = minOf(py) - support, y1 = maxOf(py) + support;
+    const n = CONTOUR_GRID;
+    const grid = wendlandGrid(points, vals, linspace(x0, x1, n), linspace(y0, y1, n), support);
+    const low = minOf(vals), span = maxOf(vals) - low || 1;
+    // The elites in buckets of side support, for the test at the edge of the
+    // support in contourMap.
+    /** @type {Map<string, number[][]>} */
+    const buckets = new Map();
+    for (const p of points) {
+      const key = `${Math.floor(p[0] / support)},${Math.floor(p[1] / support)}`;
+      const list = buckets.get(key);
+      if (list) list.push(p); else buckets.set(key, [p]);
+    }
+    /**
+     * True when an elite lies within the support of (x, y).  The weight is
+     * zero at the support itself, so the test is strict.
+     * @param {number} x @param {number} y
+     */
+    const supported = (x, y) => {
+      const bx = Math.floor(x / support), by = Math.floor(y / support);
+      for (let dx = -1; dx <= 1; dx++) {
+        for (let dy = -1; dy <= 1; dy++) {
+          for (const p of buckets.get(`${bx + dx},${by + dy}`) ?? []) {
+            if (Math.hypot(p[0] - x, p[1] - y) < support) return true;
+          }
+        }
+      }
+      return false;
+    };
+    this.field = { points, grid, x0, x1, y0, y1, n, low, span, supported };
+    return this.field;
+  }
+
+  /**
+   * Size the drawing and its buffer to the canvas as shown: the drawing to
+   * the canvas's CSS pixels, and the buffer to devicePixelRatio device pixels
+   * for each.  The drawing takes the shape of the canvas as shown, within
+   * ASPECT_MIN and ASPECT_MAX, or keeps its shape while the canvas has no
+   * height yet.  A change of less than a pixel is not taken, so that a height
+   * that follows the buffer keeps its shape.  True when the buffer changed,
+   * which clears it.
    */
   fitBuffer() {
-    const shown = this.canvas.clientWidth || WIDTH;
-    const ratio = Math.max(1, Number(globalThis.devicePixelRatio) || 1) * Math.max(1, shown / WIDTH);
-    const width = Math.round(WIDTH * ratio), height = Math.round(HEIGHT * ratio);
+    const shownWidth = this.canvas.clientWidth, shownHeight = this.canvas.clientHeight;
+    if (shownWidth > 0) {
+      const aspect = shownHeight > 0 ? Math.min(ASPECT_MAX, Math.max(ASPECT_MIN, shownHeight / shownWidth))
+        : this.height / this.width;
+      if (Math.abs(shownWidth - this.width) >= 1 || Math.abs(shownWidth * aspect - this.height) >= 1) {
+        this.width = Math.round(shownWidth);
+        this.height = Math.round(this.width * aspect);
+      }
+    }
+    const ratio = Math.max(1, Number(globalThis.devicePixelRatio) || 1);
+    const width = Math.round(this.width * ratio), height = Math.round(this.height * ratio);
     if (width === this.canvas.width && height === this.canvas.height) return false;
     this.ratio = ratio;
     this.canvas.width = width;
@@ -590,28 +693,49 @@ class View {
 
   /** The pixels of the canvas as laid out to the drawing's CSS pixels. */
   scale() {
-    return this.canvas.clientWidth ? WIDTH / this.canvas.clientWidth : 1;
+    return this.canvas.clientWidth ? this.width / this.canvas.clientWidth : 1;
   }
 
-  /** The transform from the plane to the canvas, fitted to the region in view. */
+  /**
+   * The transform from the plane to the canvas: the home view fitted to the
+   * drawing within CHART_MARGIN_PX of its edges, then the pan and zoom.
+   */
   frame() {
     const { x0, x1, y0, y1 } = /** @type {NonNullable<View["bounds"]>} */ (this.bounds);
-    const width = WIDTH, height = HEIGHT;
-    const pad = 20;
+    const width = this.width, height = this.height;
+    const pad = CHART_MARGIN_PX;
     const s = Math.min((width - 2 * pad) / (x1 - x0 || 1), (height - 2 * pad) / (y1 - y0 || 1));
     const ox = (width - s * (x1 - x0)) / 2, oy = (height - s * (y1 - y0)) / 2;
+    const { k, dx, dy } = this.zoom;
     return {
       /** @param {number[]} p */
-      to: (p) => [ox + s * (p[0] - x0), height - (oy + s * (p[1] - y0))],
+      to: (p) => [k * (ox + s * (p[0] - x0)) + dx, k * (height - (oy + s * (p[1] - y0))) + dy],
       /** @param {number} cx @param {number} cy */
-      from: (cx, cy) => [(cx - ox) / s + x0, (height - cy - oy) / s + y0],
+      from: (cx, cy) => {
+        const hx = (cx - dx) / k, hy = (cy - dy) / k;
+        return [(hx - ox) / s + x0, (height - hy - oy) / s + y0];
+      },
     };
+  }
+
+  /**
+   * Draw the contour map again at the pan and zoom of the view, once they
+   * have been still for CONTOUR_SETTLE_MS.  Until then draw() moves and
+   * scales the map last drawn.
+   */
+  settleContour() {
+    clearTimeout(this.settle);
+    if (this.mode !== "contour") return;
+    this.settle = setTimeout(() => {
+      this.contour = null;
+      this.draw();
+    }, CONTOUR_SETTLE_MS);
   }
 
   draw() {
     const ctx = /** @type {CanvasRenderingContext2D} */ (this.canvas.getContext("2d"));
     ctx.setTransform(this.ratio, 0, 0, this.ratio, 0, 0);
-    ctx.clearRect(0, 0, WIDTH, HEIGHT);
+    ctx.clearRect(0, 0, this.width, this.height);
     const g = this.geometry;
     if (!g) return;
     const { to } = this.frame();
@@ -624,12 +748,16 @@ class View {
       ctx.closePath();
     };
     if (this.mode === "contour") {
-      // The contour map, drawn once for each set of values and size of the
-      // canvas, and then copied.
+      // The contour map, drawn once for each set of values, size of the
+      // canvas, and pan and zoom, and then copied.  A map drawn at another
+      // pan and zoom is moved and scaled to this one, until settleContour
+      // draws it again.
       const map = this.contourMap();
       if (map) {
+        const was = this.contourAt, now = this.zoom;
+        const f = now.k / was.k;
         ctx.save();
-        ctx.setTransform(1, 0, 0, 1, 0, 0);
+        ctx.setTransform(f, 0, 0, f, this.ratio * (now.dx - f * was.dx), this.ratio * (now.dy - f * was.dy));
         ctx.drawImage(map, 0, 0);
         ctx.restore();
       }
@@ -734,6 +862,29 @@ function viewOf(canvas) {
   return views.get(canvas);
 }
 
+/**
+ * The default look of the frame around the canvas and of the zoom buttons.
+ * Each rule is inside :where(), so it has no specificity, and any rule of a
+ * host's style sheet overrides it.  On a coarse pointer (a touch screen) the
+ * buttons are larger, and only the fit button shows, as a pinch zooms.
+ */
+const STYLE = `
+:where(.simplex-frame) { position: relative; width: 100%; max-width: ${WIDTH}px; }
+:where(.simplex-zoom) { position: absolute; right: 8px; bottom: 8px; display: flex; flex-direction: column;
+  border: 1px solid rgb(128 128 128 / 0.5); border-radius: 5px; overflow: hidden; background: Canvas; }
+:where(.simplex-zoom button) { display: grid; place-items: center; width: 28px; height: 28px; padding: 0;
+  border: 0; background: none; color: inherit; font: inherit; font-size: 16px; line-height: 1; cursor: pointer; }
+:where(.simplex-zoom button + button) { border-top: 1px solid rgb(128 128 128 / 0.5); }
+:where(.simplex-zoom button:disabled) { opacity: 0.4; cursor: default; }
+@media (pointer: coarse) {
+  :where(.simplex-zoom button) { width: 40px; height: 40px; }
+  :where(.simplex-zoom [data-zoom="in"], .simplex-zoom [data-zoom="out"]) { display: none; }
+}`;
+
+/** The icon of the fit button: four corners of a frame. */
+const FIT_ICON = '<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" '
+  + 'stroke-width="1.6" aria-hidden="true"><path d="M2 6V2h4M10 2h4v4M14 10v4h-4M6 14H2v-4"/></svg>';
+
 /** @param {{model: any, el: HTMLElement}} args */
 function render({ model, el }) {
   const canvas = document.createElement("canvas");
@@ -743,9 +894,37 @@ function render({ model, el }) {
   canvas.style.width = "100%";
   canvas.style.maxWidth = `${WIDTH}px`;
   canvas.style.height = "auto";
-  // Focusable, so that Escape can clear the selection.
+  // The widget pans and zooms on touch, so the browser must not scroll or
+  // zoom the page under a finger on the chart.
+  canvas.style.touchAction = "none";
+  // Focusable, so that Escape can clear the selection and the keys can pan
+  // and zoom.
   canvas.tabIndex = 0;
-  el.replaceChildren(canvas);
+  canvas.setAttribute("aria-label", "Chart. Drag to pan, wheel or pinch to zoom; keys + and - zoom, 0 fits, arrows pan.");
+  const style = document.createElement("style");
+  style.textContent = STYLE;
+  /** @param {string} name @param {string} label @param {string} html */
+  const button = (name, label, html) => {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.dataset.zoom = name;
+    b.title = label;
+    b.setAttribute("aria-label", label);
+    b.innerHTML = html;
+    return b;
+  };
+  const zoomIn = button("in", "Zoom in", "+");
+  const zoomOut = button("out", "Zoom out", "−");
+  const fit = button("fit", "Fit the chart", FIT_ICON);
+  const controls = document.createElement("div");
+  controls.className = "simplex-zoom";
+  controls.setAttribute("role", "group");
+  controls.setAttribute("aria-label", "Zoom");
+  controls.append(zoomIn, zoomOut, fit);
+  const frame = document.createElement("div");
+  frame.className = "simplex-frame";
+  frame.append(canvas, controls);
+  el.replaceChildren(style, frame);
   const view = new View(canvas);
   views.set(canvas, view);
   const link = channel(model.get("group"));
@@ -758,6 +937,7 @@ function render({ model, el }) {
     view.support = typeof support === "number" && support > 0 ? support : 1;
     view.setValues(numbers(model.get("cells"), Int32Array), numbers(model.get("values"), Float32Array),
       numbers(model.get("places"), Float32Array));
+    fit.disabled = view.atHome();
     view.draw();
   };
   /** @param {MouseEvent} event */
@@ -783,8 +963,118 @@ function render({ model, el }) {
     model.save_changes();
     link.publish({ kind: "select", key });
   };
+  /**
+   * A point of the client area in the drawing's CSS pixels.
+   * @param {number} clientX @param {number} clientY
+   */
+  const drawingAt = (clientX, clientY) => {
+    const r = canvas.getBoundingClientRect();
+    const s = view.scale();
+    return [(clientX - r.left - canvas.clientLeft) * s, (clientY - r.top - canvas.clientTop) * s];
+  };
+  /** After a pan or a zoom: draw, and let the contour map settle. */
+  const moved = () => {
+    fit.disabled = view.atHome();
+    view.draw();
+    view.settleContour();
+  };
+  /** The pointers pressed on the canvas, by id, at their last client position. @type {Map<number, number[]>} */
+  const pressed = new Map();
+  /** How far the pointer has moved since it was pressed, in client pixels. */
+  let travel = 0;
+  /** True once a press has moved farther than DRAG_PX, so that its click is not a click. */
+  let panned = false;
+  /** @param {PointerEvent} event */
+  const onDown = (event) => {
+    if (event.pointerType === "mouse" && event.button !== 0) return;
+    if (pressed.size === 0) {
+      travel = 0;
+      panned = false;
+    }
+    pressed.set(event.pointerId, [event.clientX, event.clientY]);
+    // The canvas keeps the pointer while it is pressed, so a pan goes on
+    // past its edge.  A pointer that the browser does not hold throws.
+    try { canvas.setPointerCapture?.(event.pointerId); } catch { /* no capture */ }
+  };
+  /**
+   * One pointer pans the chart once it has moved DRAG_PX.  Two pointers pan
+   * by the move of their midpoint and zoom by the change of their distance,
+   * about the midpoint.
+   * @param {PointerEvent} event
+   */
+  const onDrag = (event) => {
+    const was = pressed.get(event.pointerId);
+    if (!was) return;
+    const s = view.scale();
+    if (pressed.size === 1) {
+      const ddx = event.clientX - was[0], ddy = event.clientY - was[1];
+      pressed.set(event.pointerId, [event.clientX, event.clientY]);
+      travel += Math.hypot(ddx, ddy);
+      if (!panned && travel <= DRAG_PX) return;
+      // The move up to DRAG_PX is not lost: the first pan takes all of it.
+      if (!panned) {
+        panned = true;
+        canvas.style.cursor = "grabbing";
+      }
+      view.panBy(ddx * s, ddy * s);
+      moved();
+      return;
+    }
+    const [a, b] = [...pressed.values()];
+    const before = { x: (a[0] + b[0]) / 2, y: (a[1] + b[1]) / 2, d: Math.hypot(a[0] - b[0], a[1] - b[1]) };
+    pressed.set(event.pointerId, [event.clientX, event.clientY]);
+    const [c, d] = [...pressed.values()];
+    const after = { x: (c[0] + d[0]) / 2, y: (c[1] + d[1]) / 2, d: Math.hypot(c[0] - d[0], c[1] - d[1]) };
+    panned = true;
+    view.panBy((after.x - before.x) * s, (after.y - before.y) * s);
+    if (before.d > 0 && after.d > 0) {
+      const [x, y] = drawingAt(after.x, after.y);
+      view.zoomAt(after.d / before.d, x, y);
+    }
+    moved();
+  };
+  /** @param {PointerEvent} event */
+  const onUp = (event) => {
+    pressed.delete(event.pointerId);
+    if (pressed.size === 0) canvas.style.cursor = "";
+  };
+  /** The wheel zooms about the pointer. @param {WheelEvent} event */
+  const onWheel = (event) => {
+    event.preventDefault();
+    const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? view.height : 1;
+    const [x, y] = drawingAt(event.clientX, event.clientY);
+    view.zoomAt(Math.exp(-event.deltaY * unit * WHEEL_ZOOM), x, y);
+    moved();
+  };
+  /** @param {number} f */
+  const zoomBy = (f) => {
+    view.zoomAt(f, view.width / 2, view.height / 2);
+    moved();
+  };
+  const goHome = () => {
+    view.home();
+    moved();
+  };
+  /**
+   * A press of a zoom button acts and goes no further, so that a host that
+   * clears the selection on a click beside the chart does not.
+   * @param {() => void} act
+   */
+  const onButton = (act) => (/** @type {MouseEvent} */ event) => {
+    event.stopPropagation();
+    act();
+  };
+  const onZoomIn = onButton(() => zoomBy(ZOOM_STEP));
+  const onZoomOut = onButton(() => zoomBy(1 / ZOOM_STEP));
+  const onFit = onButton(goHome);
   /** @param {MouseEvent} event */
   const onClick = (event) => {
+    // The release of a pan is not a click.
+    if (panned) {
+      panned = false;
+      event.stopPropagation();
+      return;
+    }
     const key = keyAt(event);
     // A click on the selected cell, or where there is no cell, clears the
     // selection; a click on another cell selects it.
@@ -797,6 +1087,21 @@ function render({ model, el }) {
   /** @param {KeyboardEvent} event */
   const onKey = (event) => {
     if (event.key === "Escape" && view.selected !== null) select(null);
+    if (event.ctrlKey || event.metaKey || event.altKey) return;
+    /** @type {Record<string, () => void>} */
+    const keys = {
+      "+": () => zoomBy(ZOOM_STEP), "=": () => zoomBy(ZOOM_STEP),
+      "-": () => zoomBy(1 / ZOOM_STEP), "_": () => zoomBy(1 / ZOOM_STEP),
+      "0": goHome,
+      ArrowLeft: () => { view.panBy(PAN_STEP, 0); moved(); },
+      ArrowRight: () => { view.panBy(-PAN_STEP, 0); moved(); },
+      ArrowUp: () => { view.panBy(0, PAN_STEP); moved(); },
+      ArrowDown: () => { view.panBy(0, -PAN_STEP); moved(); },
+    };
+    const act = keys[event.key];
+    if (!act) return;
+    event.preventDefault();
+    act();
   };
   const off = link.subscribe((event) => {
     if (event.kind === "hover") view.hover = event.key;
@@ -809,6 +1114,14 @@ function render({ model, el }) {
   canvas.addEventListener("mousemove", onMove);
   canvas.addEventListener("click", onClick);
   canvas.addEventListener("keydown", onKey);
+  canvas.addEventListener("pointerdown", onDown);
+  canvas.addEventListener("pointermove", onDrag);
+  canvas.addEventListener("pointerup", onUp);
+  canvas.addEventListener("pointercancel", onUp);
+  canvas.addEventListener("wheel", onWheel, { passive: false });
+  zoomIn.addEventListener("click", onZoomIn);
+  zoomOut.addEventListener("click", onZoomOut);
+  fit.addEventListener("click", onFit);
   // A canvas shown at a new size gets a buffer for that size, and is drawn
   // again.
   const resized = typeof ResizeObserver === "undefined" ? null
@@ -821,6 +1134,15 @@ function render({ model, el }) {
     canvas.removeEventListener("mousemove", onMove);
     canvas.removeEventListener("click", onClick);
     canvas.removeEventListener("keydown", onKey);
+    canvas.removeEventListener("pointerdown", onDown);
+    canvas.removeEventListener("pointermove", onDrag);
+    canvas.removeEventListener("pointerup", onUp);
+    canvas.removeEventListener("pointercancel", onUp);
+    canvas.removeEventListener("wheel", onWheel);
+    zoomIn.removeEventListener("click", onZoomIn);
+    zoomOut.removeEventListener("click", onZoomOut);
+    fit.removeEventListener("click", onFit);
+    clearTimeout(view.settle);
   };
 }
 

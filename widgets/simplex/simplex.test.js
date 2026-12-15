@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { createModel, mount } from "../host.js";
@@ -375,6 +375,146 @@ test("binary fields arrive as a DataView in a notebook, and read the same", asyn
   const el = document.createElement("div");
   const cleanup = await mount(simplex, el, model);
   expect(viewOf(el).values.get("1,2")).toBe(-3);
+  cleanup();
+});
+
+/**
+ * A pointer event on the canvas at client position (x, y).
+ * @param {HTMLElement} el @param {string} type @param {number} id @param {number} x @param {number} y
+ */
+const pointer = (el, type, id, x, y) => /** @type {HTMLCanvasElement} */ (el.querySelector("canvas"))
+  .dispatchEvent(new PointerEvent(type, { pointerId: id, clientX: x, clientY: y, button: 0, pointerType: "touch", bubbles: true }));
+
+test("the home view holds the triangle grown by three niches, within a margin of 28 pixels", async () => {
+  const el = document.createElement("div");
+  const cleanup = await mount(simplex, el, modelOf("z1", [], []));
+  const view = viewOf(el);
+  // Barycentric coordinates down to -3 cells of 0.25.
+  const r = 0.75;
+  const reach = [view.geometry.point(1 + 2 * r, -r), view.geometry.point(-r, 1 + 2 * r), view.geometry.point(-r, -r)]
+    .map((/** @type {number[]} */ p) => view.toCss(p));
+  const xs = reach.map((p) => p[0]), ys = reach.map((p) => p[1]);
+  for (const v of [...xs, ...ys]) expect(v).toBeGreaterThanOrEqual(28 - 1e-9);
+  for (const x of xs) expect(x).toBeLessThanOrEqual(720 - 28 + 1e-9);
+  for (const y of ys) expect(y).toBeLessThanOrEqual(620 - 28 + 1e-9);
+  // The grown triangle touches the margin on its tighter side.
+  const touches = [Math.min(...xs), 720 - Math.max(...xs), Math.min(...ys), 620 - Math.max(...ys)];
+  expect(Math.min(...touches)).toBeCloseTo(28, 6);
+  cleanup();
+});
+
+test("the wheel zooms about the pointer: the point under it stays, and the rest grows", async () => {
+  const el = document.createElement("div");
+  const cleanup = await mount(simplex, el, modelOf("z2", [1, 1], [-10]));
+  const view = viewOf(el);
+  const at = view.geometry.center(1, 1), other = view.geometry.vertices[0];
+  const [x, y] = view.toCss(at);
+  const span = () => Math.hypot(...[0, 1].map((k) => view.toCss(at)[k] - view.toCss(other)[k]));
+  const before = span();
+  const wheel = new WheelEvent("wheel", { deltaY: -200, bubbles: true, cancelable: true });
+  // happy-dom's WheelEvent does not take a position, so it is set here.
+  Object.defineProperties(wheel, { clientX: { value: x }, clientY: { value: y } });
+  /** @type {HTMLCanvasElement} */ (el.querySelector("canvas")).dispatchEvent(wheel);
+  expect(wheel.defaultPrevented).toBe(true);
+  expect(view.toCss(at)[0]).toBeCloseTo(x, 9);
+  expect(view.toCss(at)[1]).toBeCloseTo(y, 9);
+  expect(span() / before).toBeCloseTo(Math.exp(200 * 0.002), 9);
+  cleanup();
+});
+
+test("a drag pans the chart and does not select; a tap still selects", async () => {
+  const model = modelOf("z3", [1, 1], [-10]);
+  const el = document.createElement("div");
+  const cleanup = await mount(simplex, el, model);
+  const view = viewOf(el);
+  const [x, y] = view.toCss(view.geometry.center(1, 1));
+  pointer(el, "pointerdown", 1, x, y);
+  pointer(el, "pointermove", 1, x + 30, y + 10);
+  pointer(el, "pointerup", 1, x + 30, y + 10);
+  el.querySelector("canvas")?.dispatchEvent(new MouseEvent("click", { clientX: x + 30, clientY: y + 10, bubbles: true }));
+  expect(model.get("selected")).toBe(null);
+  // The chart moved with the pointer: the cell is now under it.
+  const [nx, ny] = view.toCss(view.geometry.center(1, 1));
+  expect(nx).toBeCloseTo(x + 30, 9);
+  expect(ny).toBeCloseTo(y + 10, 9);
+  // A press that moves less than four pixels is a click.
+  pointer(el, "pointerdown", 2, nx, ny);
+  pointer(el, "pointermove", 2, nx + 2, ny);
+  pointer(el, "pointerup", 2, nx + 2, ny);
+  el.querySelector("canvas")?.dispatchEvent(new MouseEvent("click", { clientX: nx, clientY: ny, bubbles: true }));
+  expect(model.get("selected")).toBe("1,1");
+  cleanup();
+});
+
+test("a pinch zooms by the change of the distance between the fingers", async () => {
+  const el = document.createElement("div");
+  const cleanup = await mount(simplex, el, modelOf("z4", [1, 1], [-10]));
+  const view = viewOf(el);
+  pointer(el, "pointerdown", 1, 300, 300);
+  pointer(el, "pointerdown", 2, 400, 300);
+  pointer(el, "pointermove", 2, 500, 300);
+  pointer(el, "pointerup", 1, 300, 300);
+  pointer(el, "pointerup", 2, 500, 300);
+  expect(view.zoom.k).toBeCloseTo(2, 9);
+  cleanup();
+});
+
+test("the keys and the buttons zoom and fit; the fit button is off at the home view", async () => {
+  const el = document.createElement("div");
+  const clicks = vi.fn();
+  el.addEventListener("click", clicks);
+  const model = modelOf("z5", [1, 1], [-10]);
+  const cleanup = await mount(simplex, el, model);
+  const view = viewOf(el);
+  const canvas = /** @type {HTMLCanvasElement} */ (el.querySelector("canvas"));
+  const fit = /** @type {HTMLButtonElement} */ (el.querySelector("[data-zoom=fit]"));
+  expect(fit.disabled).toBe(true);
+  canvas.dispatchEvent(new KeyboardEvent("keydown", { key: "+", bubbles: true }));
+  expect(view.zoom.k).toBeCloseTo(1.5, 9);
+  expect(fit.disabled).toBe(false);
+  /** @type {HTMLButtonElement} */ (el.querySelector("[data-zoom=out]")).click();
+  expect(view.zoom.k).toBeCloseTo(1, 9);
+  canvas.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true }));
+  expect(view.atHome()).toBe(false);
+  fit.click();
+  expect(view.atHome()).toBe(true);
+  expect(fit.disabled).toBe(true);
+  // A press of a button does not reach the host as a click beside the chart.
+  expect(clicks).not.toHaveBeenCalled();
+  // The zoom stops at 64.
+  for (let k = 0; k < 20; k++) canvas.dispatchEvent(new KeyboardEvent("keydown", { key: "+", bubbles: true }));
+  expect(view.zoom.k).toBe(64);
+  // A new geometry starts again at the home view.
+  model.set("geometry", { ...geometry, labels: ["X", "Y", "Z"] });
+  expect(view.atHome()).toBe(true);
+  expect(fit.disabled).toBe(true);
+  cleanup();
+});
+
+test("the drawing takes the size and the shape the canvas is shown at, so the margin is in CSS pixels", async () => {
+  const el = document.createElement("div");
+  const cleanup = await mount(simplex, el, modelOf("z6", [], []));
+  const view = viewOf(el);
+  const canvas = /** @type {HTMLCanvasElement} */ (el.querySelector("canvas"));
+  /** @param {number} w @param {number} h */
+  const show = (w, h) => {
+    Object.defineProperty(canvas, "clientWidth", { value: w, configurable: true });
+    Object.defineProperty(canvas, "clientHeight", { value: h, configurable: true });
+    view.fitBuffer();
+  };
+  // A phone: narrow and tall.
+  show(390, 550);
+  expect([view.width, view.height]).toEqual([390, 550]);
+  expect(view.scale()).toBe(1);
+  const r = 0.75;
+  const xs = [view.geometry.point(1 + 2 * r, -r), view.geometry.point(-r, 1 + 2 * r), view.geometry.point(-r, -r)]
+    .map((/** @type {number[]} */ p) => view.toCss(p)[0]);
+  // The grown triangle fills the width but for 28 CSS pixels on each side.
+  expect(Math.min(...xs)).toBeCloseTo(28, 6);
+  expect(Math.max(...xs)).toBeCloseTo(390 - 28, 6);
+  // A shape beyond the limits is held at four times as tall as it is wide.
+  show(100, 1000);
+  expect([view.width, view.height]).toEqual([100, 400]);
   cleanup();
 });
 

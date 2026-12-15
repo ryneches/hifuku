@@ -403,9 +403,14 @@ try {
   await phone.keyboard.press("Escape");
   check(JSON.stringify(menuItems) === JSON.stringify(["Download JSON"]),
     "on a phone the menu holds Download, and Restart only while the primary button is not Restart");
-  const pixels = await phone.locator(".hifuku-app canvas.simplex").evaluate((c) =>
-    [/** @type {HTMLCanvasElement} */ (c).width, /** @type {HTMLCanvasElement} */ (c).height]);
-  check(pixels[0] === 1440 && pixels[1] === 1240, "on a screen of pixel ratio 2 the chart has twice the pixels");
+  // The drawing is the canvas's CSS size, and the buffer two device pixels
+  // for each of its CSS pixels.
+  const pixels = await phone.locator(".hifuku-app canvas.simplex").evaluate((c) => {
+    const canvas = /** @type {HTMLCanvasElement} */ (c);
+    return [canvas.width, canvas.height, canvas.clientWidth, canvas.clientHeight];
+  });
+  check(Math.abs(pixels[0] - 2 * pixels[2]) <= 2 && Math.abs(pixels[1] - 2 * pixels[3]) <= 2 && pixels[2] > 0,
+    "on a screen of pixel ratio 2 the chart has twice the pixels");
   // On its side, the phone has the wide layout, compact: one row of
   // commands and one tool at a time beside the chart.
   await phone.setViewportSize({ width: 844, height: 390 });

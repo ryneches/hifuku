@@ -190,8 +190,8 @@ async function main() {
   ], { defaults: ["trace", "tree", "help"], onPress: (id) => onRail(id), onChange: (open) => onTools(open) });
 
   // The application fills the window below the site's header, and the page
-  // does not scroll.  The chart is as large as its area allows, keeping its
-  // shape.
+  // does not scroll.  The chart fills its area, and its drawing takes the
+  // area's shape, so that a pan or a zoom shows the chart to the area's edges.
   const fitWindow = () => {
     root.style.setProperty("--app-top", `${Math.round(root.getBoundingClientRect().top + window.scrollY)}px`);
   };
@@ -204,9 +204,9 @@ async function main() {
     const style = getComputedStyle(canvasArea);
     const w = width - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
     const h = height - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom);
-    const size = Math.min(w, h * (canvas.width / canvas.height));
     canvas.style.maxWidth = "none";
-    canvas.style.width = `${Math.max(80, Math.floor(size))}px`;
+    canvas.style.width = `${Math.max(80, Math.floor(w))}px`;
+    canvas.style.height = `${Math.max(80, Math.floor(h))}px`;
   };
   new ResizeObserver(fitChart).observe(canvasArea);
 

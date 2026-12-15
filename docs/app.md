@@ -15,7 +15,9 @@ hide:
     niche to see how the best log-likelihood in it rose and the tree of its
     elite. Click a niche to keep it: its trace and tree then follow it as the
     survey runs, until you click it again, click an empty part of the chart,
-    or press Escape. Double-click or double-tap the tree to save it as a
+    or press Escape. Drag the chart to pan it, and zoom with the wheel, a
+    pinch, or the buttons in its corner; the fit button returns to the whole
+    chart. Double-click or double-tap the tree to save it as a
     Newick file. The buttons at the right edge open and close the tools:
     the trace, the tree, the diagnostics and this help. On a phone the tools
     are tabs in a sheet at the bottom of the screen: tap a tab or a niche to

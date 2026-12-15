@@ -88,10 +88,12 @@
 
 /* The canvas: the chart on the desk, with the gene in its corner. */
 .hifuku-app .canvas { position: relative; background: var(--hf-desk); min-width: 0; min-height: 0;
-  display: grid; place-items: center; padding: 0.8rem; overflow: hidden; }
+  display: grid; place-items: center; padding: 0; overflow: hidden; }
 .hifuku-app .canvas .chart { display: grid; place-items: center; min-width: 0; }
 .hifuku-app .gene-pin { position: absolute; top: 0.6rem; left: 0.8rem; font-size: 0.8rem; font-weight: 700;
-  color: var(--hf-pin); pointer-events: none; }
+  color: var(--hf-pin); pointer-events: none; z-index: 2;
+  /* A halo of the desk, so the name reads over a chart panned under it. */
+  text-shadow: 0 0 2px var(--hf-desk), 0 0 4px var(--hf-desk), 0 0 6px var(--hf-desk); }
 /* The switch between the chart's views, in the canvas's top right corner. */
 .hifuku-app .view-switch { position: absolute; top: 0.5rem; right: 0.6rem; z-index: 2; display: flex;
   border: 1px solid var(--md-default-fg-color--lighter); border-radius: 0.3rem; overflow: hidden;
@@ -104,6 +106,16 @@
 .hifuku-app .view-switch button:focus-visible { outline: 2px solid var(--md-accent-fg-color); outline-offset: -2px; }
 .hifuku-app canvas.simplex { display: block; margin: 0 auto; color: var(--md-default-fg-color);
   --simplex-halo: var(--hf-desk); }
+/* The chart's zoom buttons, in the canvas's bottom right corner, in the
+   style of the view switch above them.  The frame around the chart is not
+   positioned, so the buttons place against the canvas area. */
+.hifuku-app .simplex-frame { position: static; width: auto; max-width: none; }
+.hifuku-app .simplex-zoom { right: 0.6rem; bottom: 0.5rem; z-index: 2;
+  border: 1px solid var(--md-default-fg-color--lighter); border-radius: 0.3rem;
+  background: var(--md-default-bg-color); color: var(--hf-muted); }
+.hifuku-app .simplex-zoom button + button { border-top-color: var(--md-default-fg-color--lighter); }
+.hifuku-app .simplex-zoom button:not(:disabled):hover { color: var(--md-primary-fg-color); }
+.hifuku-app .simplex-zoom button:focus-visible { outline: 2px solid var(--md-accent-fg-color); outline-offset: -2px; }
 /* A click focuses the chart (for Escape) without an outline; the keyboard
    still shows one. */
 .hifuku-app canvas.simplex:focus:not(:focus-visible) { outline: none; }
@@ -209,7 +221,6 @@
 }
 .hifuku-app[data-layout="sheet"][data-sheet="half"] { --hf-sheet: 45%; }
 .hifuku-app[data-layout="sheet"][data-sheet="full"] { --hf-sheet: 72%; }
-.hifuku-app[data-layout="sheet"] .canvas { padding: 0.4rem; }
 .hifuku-app[data-layout="sheet"] .gene-pin { top: 0.4rem; left: 0.6rem; }
 /* The sheet: the grip, the readout, the tabs and the active tool, as one
    surface with a rounded top over the desk. */

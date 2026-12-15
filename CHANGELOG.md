@@ -19,6 +19,11 @@ describe only what is current.
 - While the walker probe runs, the readout names each walker count that
   it times.
 - The chart of the browser application names the gene on it.
+- The chart widget pans and zooms. A drag or one finger pans. The wheel or
+  a pinch zooms about the pointer. The keys `+`, `-`, `0` and the arrows
+  zoom, fit and pan, and buttons in the chart's corner zoom in, zoom out
+  and fit. On a touch screen only the fit button shows. The zoom is
+  between 0.5 and 64 times the home view.
 - A double click or a double tap on the tree widget saves the tree shown
   as a Newick file. The widget's `download` field gives the stem of the
   file name, and false turns the gesture off. The browser application
@@ -69,10 +74,17 @@ describe only what is current.
   wide layout with the same one row of commands and one tool at a time.
 - The site's header has a switch between the system's color scheme,
   light and dark.
-- The chart widget's buffer follows the size the canvas is shown at, so
-  the chart is sharp when it is wider than its 720 by 620 drawing. The
+- The chart widget draws in the CSS pixels of the canvas as shown, so the
+  chart is sharp at any size and its lines and labels have the same size
+  on every screen. A host that sets the canvas's height gets a drawing of
+  that shape; the browser application fills the chart's area with it. The
   halo of its labels follows the text color, or a host's
   `--simplex-halo`, so the labels read on a dark background.
+- The chart widget's home view holds the anchor triangle grown outward by
+  `CHART_REACH_CELLS` (3) niches on each side, with a margin of 28 CSS
+  pixels, in place of a margin of a quarter of the triangle's size. In the
+  nine synthetic move-mix surveys no elite is more than 2 niches outside
+  the triangle. The view still grows to hold a filled niche beyond it.
 - A walker probe result now serves genes of other taxon and pattern
   counts on the same device. The cache key holds the device, the version,
   the state count and the walk steps. A result serves a gene whose walker
