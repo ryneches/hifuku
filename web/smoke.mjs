@@ -240,15 +240,14 @@ try {
   const settingsTool = page.locator(".hifuku-app .tool-settings");
   const listed = await settingsTool.locator("dt").allTextContents();
   const labelsSaved = await page.evaluate(() => localStorage.getItem("hifuku.treeLabels"));
+  const measuredLines = await settingsTool.locator(".settings-list li").allTextContents();
+  console.log(`     measured: ${measuredLines.join(" | ")}`);
   check(saved.includes("hifuku.walkerProbe") && labelsSaved === "true" && await settingsTool.isVisible()
-    && listed.includes("Tree labels") && listed.includes("Measured walker counts"),
+    && listed.includes("Tree labels") && listed.includes("Measured walker counts")
+    && await settingsTool.getByRole("checkbox", { name: "Show leaf names" }).isChecked()
+    && measuredLines.length === 1 && /^\S.*: \d+ walkers, measured .+, Hifuku \d/.test(measuredLines[0]),
     "with consent the labels and the walker counts are saved, and the settings tool lists the settings");
-  await settingsTool.getByRole("button", { name: "Clear everything and stop saving" }).click();
-  const cleared = await storedKeys();
   await page.getByRole("checkbox", { name: "Labels", exact: true }).uncheck();
-  check(cleared.length === 0 && (await storedKeys()).length === 0 && await consentBar.isHidden()
-    && /last for this visit/.test((await settingsTool.locator(".settings-status").textContent()) ?? ""),
-    "clearing everything removes every saved item and stops saving for the visit, without asking again");
   await settingsTool.locator(".tool-close").click();
 
   const [download] = await Promise.all([page.waitForEvent("download"), page.getByRole("button", { name: "Download JSON" }).click()]);
@@ -340,6 +339,24 @@ try {
   await page.waitForTimeout(1000);
   check((await primary.textContent()) === "Illuminate" && await primary.isEnabled(),
     "a new gene while paused discards the paused run");
+  // Clear all saved data removes every item; the page does not ask again in
+  // the visit, and the next visit is the first state again: a setting asks
+  // to save.  (Last, as the runs above share the walker count it removes.)
+  await page.locator(".hifuku-app .rail-button[aria-controls=panel-settings]").click();
+  await settingsTool.getByRole("button", { name: "Clear all saved data" }).click();
+  const cleared = await storedKeys();
+  await page.locator(".hifuku-app .view-switch button[data-mode=contour]").click();
+  check(cleared.length === 0 && (await storedKeys()).length === 0 && await consentBar.isHidden()
+    && /last for this visit/.test((await settingsTool.locator(".settings-status").textContent()) ?? ""),
+    "clearing all saved data removes every item, and the page does not ask again in the visit");
+  const unsavedAfterClear = (await storedKeys()).length === 0;
+  await page.reload();
+  await readout.filter({ hasText: "Chart of" }).waitFor({ timeout: 120000 });
+  await page.locator(".hifuku-app .view-switch button[data-mode=contour]").click();
+  const askedAgain = await consentBar.isVisible() && (await storedKeys()).length === 0;
+  await consentBar.getByRole("button", { name: "Not now" }).click();
+  check(unsavedAfterClear && askedAgain && await consentBar.isHidden(),
+    "after clearing, nothing is saved in the visit, and the next visit asks again before it saves");
 
   // Reduced motion: the running button does not move.
   const still = await browser.newPage({ reducedMotion: "reduce", viewport: { width: 1280, height: 1100 } });

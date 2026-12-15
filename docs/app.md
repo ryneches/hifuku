@@ -38,8 +38,9 @@ hide:
     speed, and the walker counts it measured on this GPU, so that it does
     not measure them again. It asks before it saves anything; until you
     agree, settings last for the visit. The Settings tool (in the ⋮ menu on
-    a phone) shows each saved setting, lets you change or clear it, and can
-    clear everything and stop saving.
+    a phone) shows each saved setting and lets you change or clear it.
+    Clear all saved data returns the page to its first state: it asks
+    again on your next visit before it saves anything.
 
     The page needs a browser with WebGPU: recent Chrome, Edge or Safari. The
     survey runs on your machine; nothing is sent anywhere.

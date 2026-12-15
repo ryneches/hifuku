@@ -309,8 +309,9 @@ async function main() {
 
   // The settings tool: whether settings are saved, each setting with its
   // value, a control to change it and a button to clear it, and a button
-  // that clears everything and stops saving.  It is made once and updated,
-  // so that a change does not replace a control in use.
+  // that clears all saved data, which returns the page to its first state:
+  // the next visit asks again.  It is made once and updated, so that a
+  // change does not replace a control in use.
   const saveNow = /** @type {HTMLButtonElement} */ (el("button", { type: "button", class: "md-button" },
     ["Save in this browser"]));
   saveNow.addEventListener("click", () => { settings.grant(); consentBar.hidden = true; });
@@ -318,7 +319,7 @@ async function main() {
   const viewChoice = /** @type {HTMLSelectElement} */ (el("select", { "aria-label": "Chart view" }, [
     el("option", { value: "cells" }, ["Cells"]), el("option", { value: "contour" }, ["Contours"])]));
   viewChoice.addEventListener("change", () => setView(viewChoice.value, true));
-  const labelsChoice = /** @type {HTMLInputElement} */ (el("input", { type: "checkbox", "aria-label": "Tree labels" }));
+  const labelsChoice = /** @type {HTMLInputElement} */ (el("input", { type: "checkbox" }));
   labelsChoice.addEventListener("change", () => {
     labelsBox.checked = labelsChoice.checked;
     labelsBox.dispatchEvent(new Event("change"));
@@ -328,7 +329,7 @@ async function main() {
   const durationText = el("span");
   durationChoice.addEventListener("input", () => treeModel.set("duration", Number(durationChoice.value)));
   const toolsText = el("span");
-  const probeText = el("span");
+  const probeList = el("ul", { class: "settings-list" });
   /** @type {Map<string, HTMLButtonElement>} */
   const clears = new Map();
   /** A row of the settings: its name, its control, and its Clear button. @param {string} key @param {Node} control */
@@ -340,31 +341,46 @@ async function main() {
     return [el("dt", {}, [ITEMS[/** @type {keyof typeof ITEMS} */ (key)]]), el("dd", {}, [control, clear])];
   };
   const clearAll = /** @type {HTMLButtonElement} */ (el("button", { type: "button", class: "md-button" },
-    ["Clear everything and stop saving"]));
+    ["Clear all saved data"]));
   clearAll.addEventListener("click", () => { settings.clearAll(); consentBar.hidden = true; });
   settingsBox.append(
     el("p", { class: "settings-status" }, [savedState, " ", saveNow]),
     el("dl", {}, [
       ...row(VIEW_KEY, viewChoice),
-      ...row(LABELS_KEY, labelsChoice),
+      ...row(LABELS_KEY, el("label", { class: "settings-check" }, [labelsChoice, " Show leaf names"])),
       ...row(DURATION_KEY, el("span", {}, [durationChoice, " ", durationText])),
       ...row("hifuku.openTools", toolsText),
-      ...row("hifuku.walkerProbe", probeText)]),
-    el("p", {}, [clearAll]));
-  /** The walker counts measured on each GPU, as one line of text. */
+      ...row("hifuku.walkerProbe", probeList)]),
+    el("p", {}, [clearAll]),
+    el("p", {}, ["Clearing returns the page to its first state: it asks again before it saves anything."]));
+  /** @param {string} word */
+  const capital = (word) => word.replace(/\b\w/g, (c) => c.toUpperCase());
+  /**
+   * The walker counts measured on each GPU, one line for each: the GPU's
+   * vendor and name, the counts, the day of the last measurement, and the
+   * Hifuku release they were measured with.  For example, "Google
+   * Swiftshader: 128 walkers, measured 16 Dec 2026, Hifuku 0.27.3".
+   * @returns {string[]}
+   */
   const measured = () => {
-    /** @type {Record<string, {points?: {walkers: number}[]}>} */
+    /** @type {Record<string, {points?: {walkers: number, time?: string}[]}>} */
     let all = {};
     try { all = JSON.parse(settings.get("hifuku.walkerProbe") ?? "{}"); } catch { all = {}; }
-    const lines = Object.entries(all).map(([key, entry]) => {
+    return Object.entries(all).map(([key, entry]) => {
       /** @type {any} */
       let k = {};
       try { k = JSON.parse(key); } catch { k = {}; }
-      const gpu = (Array.isArray(k.adapter) ? k.adapter : []).filter(Boolean).join(" ") || "a GPU";
-      const counts = (entry.points ?? []).map((p) => p.walkers).join(", ");
-      return `${gpu} (Hifuku ${k.hifuku ?? "?"}): ${counts} walkers`;
+      const [vendor, architecture, device, description] = Array.isArray(k.adapter) ? k.adapter : [];
+      const name = [vendor, device || description || architecture].filter(Boolean).map(capital).join(" ") || "A GPU";
+      const points = entry.points ?? [];
+      const walkers = [...new Set(points.map((p) => p.walkers))].sort((a, b) => a - b);
+      const counts = walkers.length === 1 ? `${walkers[0]} walkers`
+        : `${walkers[0]} to ${walkers.at(-1)} walkers for ${points.length} gene sizes`;
+      const times = points.map((p) => Date.parse(p.time ?? "")).filter(Number.isFinite);
+      const day = times.length ? new Date(Math.max(...times)).toLocaleDateString(undefined,
+        { day: "numeric", month: "short", year: "numeric" }) : null;
+      return `${name}: ${counts}${day ? `, measured ${day}` : ""}${k.hifuku ? `, Hifuku ${k.hifuku}` : ""}`;
     });
-    return lines.length ? lines.join("; ") : "none yet";
   };
   showSettings = () => {
     const consent = settings.consent();
@@ -377,7 +393,8 @@ async function main() {
     if (document.activeElement !== durationChoice) durationChoice.value = String(length);
     durationText.textContent = `${(length / 1000).toFixed(2)} s`;
     toolsText.textContent = [...tools.openIds()].map((id) => id[0].toUpperCase() + id.slice(1)).join(", ") || "none";
-    probeText.textContent = measured();
+    const lines = measured();
+    probeList.replaceChildren(...(lines.length ? lines : ["None yet"]).map((line) => el("li", {}, [line])));
     const kept = new Map(settings.items().map(([key, , saved]) => [key, saved]));
     for (const [key, clear] of clears) {
       clear.disabled = !kept.has(key);
