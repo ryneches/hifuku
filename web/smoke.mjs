@@ -77,6 +77,17 @@ try {
 
   const readout = page.locator(".hifuku-app .readout");
   const primary = page.locator(".hifuku-app .md-button--primary");
+  /**
+   * Wait until a run is at checkpoint n or later.  The readout states the
+   * checkpoint only while a run goes on, and a fast run can pass a checkpoint
+   * between two polls, so the wait reads the number rather than waits for
+   * the text of one checkpoint.
+   * @param {number} n
+   */
+  const reached = (n) => page.waitForFunction((least) => {
+    const m = /^Checkpoint (\d+) of \d+:/.exec(document.querySelector(".hifuku-app .readout")?.textContent ?? "");
+    return m !== null && Number(m[1]) >= least;
+  }, n, { timeout: 120000 });
   await readout.filter({ hasText: "Chart of" }).waitFor({ timeout: 60000 });
   await page.selectOption(".hifuku-app select >> nth=1", "geneB");
   check((await primary.textContent()) === "Illuminate", "the primary button reads Illuminate before a run");
@@ -111,18 +122,18 @@ try {
   const emptyFrame = await vertexAt();
   const emptyTrace = await traceHeight();
   await primary.click();
-  await readout.filter({ hasText: /Checkpoint 1 / }).waitFor({ timeout: 120000 });
+  await reached(1);
   const firstFrame = await vertexAt();
-  console.log(`     frame: empty ${emptyFrame}, first checkpoint ${firstFrame}`);
+  console.log(`     frame: empty ${emptyFrame}, after the first checkpoints ${firstFrame}`);
   check(JSON.stringify(firstFrame) === JSON.stringify(emptyFrame), "the chart does not move when the first cells arrive");
   const bar = await page.locator(".hifuku-app [role=progressbar]").evaluate((p) =>
     [p.getAttribute("aria-label"), Number(p.getAttribute("aria-valuenow")), Number(p.getAttribute("aria-valuemax"))]);
   const live = await page.locator(".hifuku-app [aria-live=polite]").evaluate((r) => r.textContent ?? "");
   // The checkpoints follow the walker count this device holds; the bar and
   // the announcement state the same count.
-  const of = Number(/Checkpoint 1 of (\d+)/.exec(live)?.[1]);
-  check(bar[0] === "Survey progress" && bar[1] >= 1 && of > 0 && bar[2] === of,
-    "the progress bar states its progress, and a live region announces the first checkpoint");
+  const [announced, of] = (/Checkpoint (\d+) of (\d+)/.exec(live) ?? []).slice(1).map(Number);
+  check(bar[0] === "Survey progress" && bar[1] >= 1 && announced >= 1 && of > 0 && bar[2] === of,
+    "the progress bar states its progress, and a live region announces each checkpoint");
   const sheen = await primary.evaluate((b) =>
     [getComputedStyle(b).animationName, getComputedStyle(b, "::after").animationName]);
   check(sheen[0] === "none" && sheen[1] === "hifuku-sheen", "the sheen moves a layer of its own, not the button's background");
@@ -223,7 +234,7 @@ try {
   check(await page.locator(".hifuku-app .controls .md-button:not(.md-button--primary)", { hasText: "Restart" })
     .isHidden(), "after a run only one Restart button shows");
   await primary.click();
-  await readout.filter({ hasText: /Checkpoint 3 / }).waitFor({ timeout: 120000 });
+  await reached(3);
   await primary.click();
   await page.getByRole("button", { name: "Resume" }).waitFor({ timeout: 120000 });
   const [pausedFile] = await Promise.all([page.waitForEvent("download"),
@@ -250,7 +261,7 @@ try {
   // A double click on Restart while paused starts one run, which can pause.
   const secondaryRestart = page.locator(".hifuku-app .controls .md-button:not(.md-button--primary)", { hasText: "Restart" });
   await secondaryRestart.dblclick();
-  await readout.filter({ hasText: /Checkpoint 2 / }).waitFor({ timeout: 120000 });
+  await reached(2);
   const afterRestart = await primary.textContent();
   await primary.click();
   await page.getByRole("button", { name: "Resume" }).waitFor({ timeout: 120000 });
@@ -288,7 +299,7 @@ try {
   check(duringLoad && (await primary.textContent()) === "Illuminate" && await primary.isEnabled(),
     "the controls wait while an example loads");
   await primary.click();
-  await readout.filter({ hasText: /Checkpoint 3 / }).waitFor({ timeout: 120000 });
+  await reached(3);
   await primary.click();
   await page.getByRole("button", { name: "Resume" }).waitFor({ timeout: 120000 });
   check(/Paused/.test((await readout.textContent()) ?? ""), "Stop pauses an NCLDV run at a checkpoint");
