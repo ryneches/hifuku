@@ -325,6 +325,13 @@ const OUTLINE = "#e4572e";
  */
 const CHART_REACH_CELLS = 3;
 /**
+ * On a drawing narrower than NARROW_PX CSS pixels, such as a phone held
+ * upright, the home view holds the triangle grown by CHART_REACH_NARROW_CELLS
+ * niches, so that the chart is larger.  The shipped synthetic surveys place
+ * no elite deeper than that.
+ */
+const CHART_REACH_NARROW_CELLS = 2, NARROW_PX = 480;
+/**
  * The margin around the home view at its top and bottom, and at its sides,
  * in CSS pixels.  The top and the bottom hold what a host lays over the
  * chart's edges, such as the color scale; the sides hold only a little
@@ -388,6 +395,8 @@ class View {
      * and out of CHART_MARGIN_PX where that is more.
      */
     this.insets = { top: 0, right: 0, bottom: 0, left: 0 };
+    /** The reach, in niches, of the home view's region as last set. */
+    this.boundsReach = CHART_REACH_CELLS;
     /** The geometry field last taken, so that an unchanged one keeps the view. */
     this.geometryText = "";
     /** The view: the filled cells, or a contour map of their values. @type {"cells"|"contour"} */
@@ -438,14 +447,41 @@ class View {
     this.contour = null;
     this.field = null;
     this.zoom = { k: 1, dx: 0, dy: 0 };
-    if (!this.geometry) return;
-    // The triangle grown outward: each barycentric coordinate down to -r.
-    // Without a grid it is the triangle itself.
-    const r = Number.isFinite(this.cell) ? CHART_REACH_CELLS * this.cell : 0;
+    this.resetBounds();
+  }
+
+  /** The niches by which the home view grows the triangle, for the drawing's width. */
+  reachCells() {
+    return this.width < NARROW_PX ? CHART_REACH_NARROW_CELLS : CHART_REACH_CELLS;
+  }
+
+  /**
+   * Set the home view's region: the triangle grown outward by reachCells
+   * niches, each barycentric coordinate down to -reach, and grown to hold
+   * every cell with a value.  Without a grid it is the triangle itself.
+   */
+  resetBounds() {
+    this.boundsReach = this.reachCells();
+    if (!this.geometry) { this.bounds = null; return; }
+    const r = Number.isFinite(this.cell) ? this.boundsReach * this.cell : 0;
     const plane = this.geometry;
     const reach = [plane.point(1 + 2 * r, -r), plane.point(-r, 1 + 2 * r), plane.point(-r, -r)];
     const xs = reach.map((p) => p[0]), ys = reach.map((p) => p[1]);
     this.bounds = { x0: minOf(xs), x1: maxOf(xs), y0: minOf(ys), y1: maxOf(ys) };
+    this.growBounds();
+  }
+
+  /** Grow the home view's region to hold every cell with a value. */
+  growBounds() {
+    const b = this.bounds, g = this.geometry;
+    if (!b || !g || !Number.isFinite(this.cell)) return;
+    for (const key of this.values.keys()) {
+      const [i, j] = key.split(",").map(Number);
+      for (const [x, y] of g.corners(i, j)) {
+        b.x0 = Math.min(b.x0, x); b.x1 = Math.max(b.x1, x);
+        b.y0 = Math.min(b.y0, y); b.y1 = Math.max(b.y1, y);
+      }
+    }
   }
 
   /** True when the view is the home view, with no pan or zoom. */
@@ -497,15 +533,7 @@ class View {
     }
     // The view grows to hold every cell, and does not shrink, so that the
     // chart does not move as a survey goes on.
-    const b = this.bounds, g = this.geometry;
-    if (!b || !g || !Number.isFinite(this.cell)) return;
-    for (const key of this.values.keys()) {
-      const [i, j] = key.split(",").map(Number);
-      for (const [x, y] of g.corners(i, j)) {
-        b.x0 = Math.min(b.x0, x); b.x1 = Math.max(b.x1, x);
-        b.y0 = Math.min(b.y0, y); b.y1 = Math.max(b.y1, y);
-      }
-    }
+    this.growBounds();
   }
 
   /**
@@ -758,6 +786,8 @@ class View {
         this.height = Math.round(this.width * aspect);
       }
     }
+    // A width across NARROW_PX changes the home view's reach.
+    if (this.reachCells() !== this.boundsReach) this.resetBounds();
     const ratio = Math.max(1, Number(globalThis.devicePixelRatio) || 1);
     const width = Math.round(this.width * ratio), height = Math.round(this.height * ratio);
     if (width === this.canvas.width && height === this.canvas.height) return false;

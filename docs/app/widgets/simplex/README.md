@@ -80,7 +80,10 @@ apex label is above it; otherwise each label is out from the triangle's
 center along the line through its vertex.
 
 The home view holds the triangle grown outward by 3 cells on each side
-(each barycentric coordinate down to -3 cells), with a margin of 12 CSS
+(each barycentric coordinate down to -3 cells), or by 2 cells on a drawing
+narrower than 480 CSS pixels, such as a phone held upright, so that the
+chart is larger there; a width across 480 pixels sets the region again.
+It has a margin of 12 CSS
 pixels at the sides and 28 at the top and the bottom. At the bottom, while
 the color scale is on, it keeps out of the scale's row: 28 pixels, the
 scale's distance from the edge, and 2 to spare. The row is kept from before

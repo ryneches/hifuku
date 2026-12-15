@@ -19,6 +19,9 @@ describe only what is current.
 - While the walker probe runs, the readout names each walker count that
   it times.
 - The chart of the browser application names the gene on it.
+- On a drawing narrower than 480 pixels, the chart widget's home view
+  holds the triangle grown by two niches, not three. On a phone of 390 by
+  844 pixels the triangle is 217 pixels wide, not 180.
 - The chart widget's color scale is one row, 28 pixels tall: the label at
   the left of a bar of 150 pixels, with the ticks under it. It was 50
   pixels tall. The home view keeps out of its row, so at the home view the

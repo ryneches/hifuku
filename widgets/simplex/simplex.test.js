@@ -506,12 +506,20 @@ test("the drawing takes the size and the shape the canvas is shown at, so the ma
   show(390, 550);
   expect([view.width, view.height]).toEqual([390, 550]);
   expect(view.scale()).toBe(1);
-  const r = 0.75;
-  const xs = [view.geometry.point(1 + 2 * r, -r), view.geometry.point(-r, 1 + 2 * r), view.geometry.point(-r, -r)]
-    .map((/** @type {number[]} */ p) => view.toCss(p)[0]);
-  // The grown triangle fills the width but for 12 CSS pixels on each side.
-  expect(Math.min(...xs)).toBeCloseTo(12, 6);
-  expect(Math.max(...xs)).toBeCloseTo(390 - 12, 6);
+  /** The x of the corners of the triangle grown by n niches of 0.25. @param {number} n */
+  const grown = (n) => {
+    const r = 0.25 * n;
+    return [view.geometry.point(1 + 2 * r, -r), view.geometry.point(-r, 1 + 2 * r), view.geometry.point(-r, -r)]
+      .map((/** @type {number[]} */ p) => view.toCss(p)[0]);
+  };
+  // Narrower than 480 pixels, the home view holds the triangle grown by two
+  // niches, and it fills the width but for 12 CSS pixels on each side.
+  expect(Math.min(...grown(2))).toBeCloseTo(12, 6);
+  expect(Math.max(...grown(2))).toBeCloseTo(390 - 12, 6);
+  // From 480 pixels, by three.
+  show(480, 550);
+  expect(Math.min(...grown(3))).toBeCloseTo(12, 6);
+  expect(Math.max(...grown(3))).toBeCloseTo(480 - 12, 6);
   // A shape beyond the limits is held at four times as tall as it is wide.
   show(100, 1000);
   expect([view.width, view.height]).toEqual([100, 400]);
