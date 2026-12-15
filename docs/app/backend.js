@@ -186,18 +186,20 @@ export class Backend {
    * the seeds need (WgslBackend._allocate).  capacity, when given, is the
    * pool's capacity to begin with.  probe false keeps the bound, for a
    * caller that needs the count to follow from the device's limits alone.
-   * report, when given, hears the bound and each step of the probe.  The
-   * backend's fit records how its walker count was chosen.
+   * report, when given, hears the bound and each step of the probe.  storage,
+   * when given, holds the probe's results in place of the browser's
+   * localStorage, for example a store that writes only with the reader's
+   * consent.  The backend's fit records how its walker count was chosen.
    * @param {GPUDevice} device
    * @param {import("./gpu/kernels.js").Kernels} kernels
    * @param {{needsRuntime: boolean, runtimeGroup: number}} arithmetic
    * @param {any} framework
    * @param {any} exported  a task of framework.json, with its parsed data
-   * @param {{M?: number, capacity?: number, probe?: boolean, adapterInfo?: any,
+   * @param {{M?: number, capacity?: number, probe?: boolean, adapterInfo?: any, storage?: Storage|null,
    *   report?: (event: import("./gpu/probe.js").ProbeEvent | {kind: "bound", walkers: number}) => void}} [options]
    */
   static async open(device, kernels, arithmetic, framework, exported,
-                    { M, capacity: asked, probe = true, adapterInfo, report = () => {} } = {}) {
+                    { M, capacity: asked, probe = true, adapterInfo, storage, report = () => {} } = {}) {
     // The device inputs, computed once from the task's parsed data, for every
     // setup the loop below tries, and for every count the walker probe times.
     const task = completeTask(framework, exported);
@@ -229,7 +231,7 @@ export class Backend {
           probeKey(device, adapterInfo, framework, task),
           walkerSize({ taxa: sizes.n_leaves, patterns: sizes.n_patterns, states: sizes.n_states }),
           (m) => passRate(device, kernels, arithmetic, framework, task, m),
-          undefined,
+          storage,
           (event) => {
             if (event.kind === "cached") {
               fit.source = event.how === "measured" ? "cache" : event.how;

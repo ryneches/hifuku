@@ -9,9 +9,10 @@ export const OPEN_TOOLS_KEY = "hifuku.openTools";
 /**
  * Icon paths on a 24-unit square.  The tree is drawn for Hifuku: a rooted
  * phylogram of four tips, ((A,B),(C,D)), with branches of unequal length,
- * in lines 2 units wide like the others.  The others are from Material
- * Design Icons by Pictogrammers (Apache License 2.0), as Material for MkDocs
- * ships them.
+ * in lines 2 units wide like the others.  The settings icon is drawn for
+ * Hifuku too: three slider tracks, each with a knob at a different place.
+ * The others are from Material Design Icons by Pictogrammers (Apache
+ * License 2.0), as Material for MkDocs ships them.
  */
 export const ICONS = {
   trace: "m16 11.78 4.24-7.33 1.73 1-5.23 9.05-6.51-3.75L5.46 19H22v2H2V3h2v14.54L9.5 8z",
@@ -19,6 +20,7 @@ export const ICONS = {
     + "M13 14h2v8h-2zM13 14h6v2h-6zM13 20h9v2h-9z",
   diagnostics: "M12 2A10 10 0 0 0 2 12a10 10 0 0 0 10 10 10 10 0 0 0 10-10A10 10 0 0 0 12 2m0 2a8 8 0 0 1 8 8c0 2.4-1 4.5-2.7 6-1.4-1.3-3.3-2-5.3-2s-3.8.7-5.3 2C5 16.5 4 14.4 4 12a8 8 0 0 1 8-8m2 1.89c-.38.01-.74.26-.9.65l-1.29 3.23-.1.23c-.71.13-1.3.6-1.57 1.26-.41 1.03.09 2.19 1.12 2.6s2.19-.09 2.6-1.12c.26-.66.14-1.42-.29-1.98l.1-.26 1.29-3.21.01-.03c.2-.51-.05-1.09-.56-1.3-.13-.05-.26-.07-.41-.07M10 6a1 1 0 0 0-1 1 1 1 0 0 0 1 1 1 1 0 0 0 1-1 1 1 0 0 0-1-1M7 9a1 1 0 0 0-1 1 1 1 0 0 0 1 1 1 1 0 0 0 1-1 1 1 0 0 0-1-1m10 0a1 1 0 0 0-1 1 1 1 0 0 0 1 1 1 1 0 0 0 1-1 1 1 0 0 0-1-1",
   help: "M11 18h2v-2h-2zm1-16A10 10 0 0 0 2 12a10 10 0 0 0 10 10 10 10 0 0 0 10-10A10 10 0 0 0 12 2m0 18c-4.41 0-8-3.59-8-8s3.59-8 8-8 8 3.59 8 8-3.59 8-8 8m0-14a4 4 0 0 0-4 4h2a2 2 0 0 1 2-2 2 2 0 0 1 2 2c0 2-3 1.75-3 5h2c0-2.25 3-2.5 3-5a4 4 0 0 0-4-4",
+  settings: "M3 4h18v2H3zM3 11h18v2H3zM3 18h18v2H3zM7 2h4v6H7zM13 9h4v6h-4zM9 16h4v6H9z",
   close: "M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z",
 };
 

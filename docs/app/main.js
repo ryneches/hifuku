@@ -9,6 +9,7 @@ import { createTools, ICONS } from "./tools.js";
 import { createPause, runSurvey } from "./driver.js";
 import { loadFramework, surveyJson } from "./format.js";
 import { Session } from "./session.js";
+import { createSettings, ITEMS } from "./settings.js";
 import { chooseArithmetic, GpuUnavailable, openDevice } from "./gpu/device.js";
 import { Kernels } from "./gpu/kernels.js";
 import { createModel, mount } from "./widgets/host.js";
@@ -116,12 +117,28 @@ async function main() {
   const genePin = el("span", { class: "gene-pin" });
   const diagnostics = createDiagnostics();
   diagnostics.setDevice(opened.adapterInfo, arithmetic.name, opened.limits);
+  // The settings the page saves for the next visit, with the reader's
+  // consent.  The first setting that would be saved shows the consent bar;
+  // until the reader agrees, settings last for the visit.
+  // Not md-button--primary, which marks the page's one primary button.
+  const consentSave = el("button", { type: "button", class: "md-button consent-save" }, ["Save"]);
+  const consentLater = el("button", { type: "button", class: "md-button" }, ["Not now"]);
+  const consentBar = el("div", { class: "consent", role: "region", "aria-label": "Saving settings", hidden: "" }, [
+    el("p", {}, ["Save this page's settings and this GPU's measurements in this browser for your next visit?"]),
+    el("div", { class: "consent-actions" }, [consentSave, consentLater])]);
+  /** Set by the settings tool below, once it exists. */
+  let showSettings = () => {};
+  const settings = createSettings((() => { try { return globalThis.localStorage ?? null; } catch { return null; } })(), {
+    onAsk: () => { consentBar.hidden = false; },
+    onChange: () => showSettings(),
+  });
+  consentSave.addEventListener("click", () => { settings.grant(); consentBar.hidden = true; });
+  consentLater.addEventListener("click", () => { settings.decline(); consentBar.hidden = true; });
   // The page as an application, in one of two layouts (app.css).  Wide: the
   // commands along the top, the chart as the canvas, the tools in a column
   // at its right with the rail that opens them, and the readout along the
   // bottom.  Sheet, for a phone held upright: compact commands, the chart,
-  // and below it a sheet with a grip, the readout, the rail as tabs, and
-  // one tool at a time.
+  // and below it a sheet with a grip, a line, and the trace and the tree.
   // The chart's view: the filled cells, or a contour map of their
   // log-likelihoods.  The page remembers the choice.
   const VIEW_KEY = "hifuku.chartView";
@@ -146,8 +163,9 @@ async function main() {
   // each opens over the trace and the tree.
   const menuDiagnostics = el("button", { type: "button", role: "menuitem", class: "menu-tool" }, ["Diagnostics"]);
   const menuHelp = el("button", { type: "button", role: "menuitem", class: "menu-tool" }, ["Help"]);
+  const menuSettings = el("button", { type: "button", role: "menuitem", class: "menu-tool" }, ["Settings"]);
   const menu = el("div", { class: "menu", role: "menu", id: "hifuku-menu" },
-    [menuRestart, menuSave, menuDiagnostics, menuHelp]);
+    [menuRestart, menuSave, menuDiagnostics, menuHelp, menuSettings]);
   /** In the sheet layout, the niche shown, in the line at the top of the sheet. */
   const nicheLabel = el("span", { class: "niche-label" });
   const more = el("button", { class: "more", type: "button", "aria-label": "More actions", "aria-haspopup": "menu",
@@ -155,6 +173,7 @@ async function main() {
   root.append(
     el("div", { class: "controls" }, [picker, pickers, el("div", { class: "actions" }, [go, restart, save, more, menu])]),
     progress,
+    consentBar,
     el("div", { class: "workspace" }, [canvasArea, grip, side, rail]),
     el("div", { class: "statusbar" }, [nicheLabel, readout, status]),
     spoken);
@@ -198,15 +217,19 @@ async function main() {
   const compactQuery = window.matchMedia("(max-width: 59.9375em), (max-height: 30em)");
   const compact = () => compactQuery.matches;
   const help = helpText();
+  const settingsBox = el("div", { class: "settings" });
   /** Set by the sheet below, once it exists. */
   let onRail = (/** @type {string} */ _id) => false;
   let onTools = (/** @type {Set<string>} */ _open) => {};
+  // The open tools are a setting, saved through the settings store.
   const tools = createTools(rail, side, [
     { id: "trace", title: "Trace", icon: ICONS.trace, body: traceBox },
     { id: "tree", title: "Tree", icon: ICONS.tree, body: treeBox, extra: [labelsToggle], grow: true },
     { id: "diagnostics", title: "Diagnostics", icon: ICONS.diagnostics, body: diagnostics.element },
     ...(help ? [{ id: "help", title: "Help", icon: ICONS.help, body: help }] : []),
-  ], { defaults: ["trace", "tree", "help"], onPress: (id) => onRail(id), onChange: (open) => onTools(open) });
+    { id: "settings", title: "Settings", icon: ICONS.settings, body: settingsBox },
+  ], { defaults: ["trace", "tree", "help"], storage: settings.storage,
+       onPress: (id) => onRail(id), onChange: (open) => onTools(open) });
 
   // The application fills the window below the site's header, and the page
   // does not scroll.  The chart fills its area, and its drawing takes the
@@ -235,36 +258,136 @@ async function main() {
   const chartModel = createModel({ geometry: null, cells: new Int32Array(0),
     values: new Float32Array(0), places: new Float32Array(0), selected: null, scale: "log-likelihood",
     mark: null, group: GROUP });
-  const treeModel = createModel({ trees: {}, requested: null, labels: false, group: GROUP });
+  // The tree's labels and the length of its transitions are settings.
+  const LABELS_KEY = "hifuku.treeLabels", DURATION_KEY = "hifuku.treeDuration";
+  const savedDuration = Number(settings.get(DURATION_KEY));
+  const treeModel = createModel({ trees: {}, requested: null, labels: settings.get(LABELS_KEY) === "true",
+    ...(Number.isFinite(savedDuration) && savedDuration > 0 ? { duration: savedDuration } : {}), group: GROUP });
+  labelsBox.checked = treeModel.get("labels");
   // A replay on the trace steps as fast as the tree moves from one tree to
   // the next.
   const traceModel = createModel({ series: {}, fallback: null, compact: true, playhead: null,
     step: treeModel.get("duration") ?? 600, labels: { x: "variations", y: "log-likelihood" },
     empty: "Hover over a niche to see how its best log-likelihood rose.", group: GROUP });
-  treeModel.on("change:duration", () => traceModel.set("step", treeModel.get("duration")));
+  // A drag on the tree changes the length at each move; the setting is
+  // saved once the drag has been still for SAVE_DELAY_MS.
+  const SAVE_DELAY_MS = 500;
+  /** @type {ReturnType<typeof setTimeout>|undefined} */
+  let durationSave;
+  treeModel.on("change:duration", () => {
+    traceModel.set("step", treeModel.get("duration"));
+    clearTimeout(durationSave);
+    durationSave = setTimeout(() => settings.set(DURATION_KEY, String(treeModel.get("duration"))), SAVE_DELAY_MS);
+  });
   /** The niche of the last playhead, whose tree returns to the latest when the playhead goes. */
   let playKey = /** @type {string|null} */ (null);
   await mount(simplex, chartBox, chartModel);
   fitChart();
-  /** @param {string} mode */
-  const setView = (mode) => {
+  /**
+   * Show a chart view, and save it when the reader chose it.
+   * @param {string} mode @param {boolean} [chosenByReader]
+   */
+  const setView = (mode, chosenByReader = false) => {
     const chosen = mode === "contour" ? "contour" : "cells";
     chartModel.set("mode", chosen);
     for (const b of viewButtons) b.setAttribute("aria-pressed", String(b.dataset.mode === chosen));
-    try { localStorage.setItem(VIEW_KEY, chosen); } catch { /* the choice is not kept */ }
+    if (chosenByReader) settings.set(VIEW_KEY, chosen);
   };
-  let savedView = "cells";
-  try { savedView = localStorage.getItem(VIEW_KEY) ?? "cells"; } catch { /* no storage */ }
-  setView(savedView);
+  setView(settings.get(VIEW_KEY) ?? "cells");
   for (const b of viewButtons) {
-    b.addEventListener("click", (e) => { e.stopPropagation(); setView(b.dataset.mode ?? "cells"); });
+    b.addEventListener("click", (e) => { e.stopPropagation(); setView(b.dataset.mode ?? "cells", true); });
   }
   await mount(trace, traceBox, traceModel);
   // The trace's deck, which the layout puts where it covers none of the
   // plot: in the trace's heading, or in the sheet's line.
   const deck = traceBox.querySelector(".trace-deck");
   await mount(tree, treeBox, treeModel);
-  labelsBox.addEventListener("change", () => treeModel.set("labels", labelsBox.checked));
+  labelsBox.addEventListener("change", () => {
+    treeModel.set("labels", labelsBox.checked);
+    settings.set(LABELS_KEY, String(labelsBox.checked));
+  });
+
+  // The settings tool: whether settings are saved, each setting with its
+  // value, a control to change it and a button to clear it, and a button
+  // that clears everything and stops saving.  It is made once and updated,
+  // so that a change does not replace a control in use.
+  const saveNow = /** @type {HTMLButtonElement} */ (el("button", { type: "button", class: "md-button" },
+    ["Save in this browser"]));
+  saveNow.addEventListener("click", () => { settings.grant(); consentBar.hidden = true; });
+  const savedState = el("span");
+  const viewChoice = /** @type {HTMLSelectElement} */ (el("select", { "aria-label": "Chart view" }, [
+    el("option", { value: "cells" }, ["Cells"]), el("option", { value: "contour" }, ["Contours"])]));
+  viewChoice.addEventListener("change", () => setView(viewChoice.value, true));
+  const labelsChoice = /** @type {HTMLInputElement} */ (el("input", { type: "checkbox", "aria-label": "Tree labels" }));
+  labelsChoice.addEventListener("change", () => {
+    labelsBox.checked = labelsChoice.checked;
+    labelsBox.dispatchEvent(new Event("change"));
+  });
+  const durationChoice = /** @type {HTMLInputElement} */ (el("input", { type: "range", min: "100", max: "6000",
+    step: "50", "aria-label": "Tree transition length" }));
+  const durationText = el("span");
+  durationChoice.addEventListener("input", () => treeModel.set("duration", Number(durationChoice.value)));
+  const toolsText = el("span");
+  const probeText = el("span");
+  /** @type {Map<string, HTMLButtonElement>} */
+  const clears = new Map();
+  /** A row of the settings: its name, its control, and its Clear button. @param {string} key @param {Node} control */
+  const row = (key, control) => {
+    const clear = /** @type {HTMLButtonElement} */ (el("button", { type: "button", class: "settings-clear",
+      "aria-label": `Clear ${ITEMS[/** @type {keyof typeof ITEMS} */ (key)].toLowerCase()}` }, ["Clear"]));
+    clear.addEventListener("click", () => settings.clear(key));
+    clears.set(key, clear);
+    return [el("dt", {}, [ITEMS[/** @type {keyof typeof ITEMS} */ (key)]]), el("dd", {}, [control, clear])];
+  };
+  const clearAll = /** @type {HTMLButtonElement} */ (el("button", { type: "button", class: "md-button" },
+    ["Clear everything and stop saving"]));
+  clearAll.addEventListener("click", () => { settings.clearAll(); consentBar.hidden = true; });
+  settingsBox.append(
+    el("p", { class: "settings-status" }, [savedState, " ", saveNow]),
+    el("dl", {}, [
+      ...row(VIEW_KEY, viewChoice),
+      ...row(LABELS_KEY, labelsChoice),
+      ...row(DURATION_KEY, el("span", {}, [durationChoice, " ", durationText])),
+      ...row("hifuku.openTools", toolsText),
+      ...row("hifuku.walkerProbe", probeText)]),
+    el("p", {}, [clearAll]));
+  /** The walker counts measured on each GPU, as one line of text. */
+  const measured = () => {
+    /** @type {Record<string, {points?: {walkers: number}[]}>} */
+    let all = {};
+    try { all = JSON.parse(settings.get("hifuku.walkerProbe") ?? "{}"); } catch { all = {}; }
+    const lines = Object.entries(all).map(([key, entry]) => {
+      /** @type {any} */
+      let k = {};
+      try { k = JSON.parse(key); } catch { k = {}; }
+      const gpu = (Array.isArray(k.adapter) ? k.adapter : []).filter(Boolean).join(" ") || "a GPU";
+      const counts = (entry.points ?? []).map((p) => p.walkers).join(", ");
+      return `${gpu} (Hifuku ${k.hifuku ?? "?"}): ${counts} walkers`;
+    });
+    return lines.length ? lines.join("; ") : "none yet";
+  };
+  showSettings = () => {
+    const consent = settings.consent();
+    savedState.textContent = consent === "granted" ? "Settings are saved in this browser."
+      : "Settings last for this visit; nothing is saved in this browser.";
+    saveNow.hidden = consent === "granted";
+    viewChoice.value = chartModel.get("mode") === "contour" ? "contour" : "cells";
+    labelsChoice.checked = labelsBox.checked;
+    const length = Number(treeModel.get("duration") ?? 600);
+    if (document.activeElement !== durationChoice) durationChoice.value = String(length);
+    durationText.textContent = `${(length / 1000).toFixed(2)} s`;
+    toolsText.textContent = [...tools.openIds()].map((id) => id[0].toUpperCase() + id.slice(1)).join(", ") || "none";
+    probeText.textContent = measured();
+    const kept = new Map(settings.items().map(([key, , saved]) => [key, saved]));
+    for (const [key, clear] of clears) {
+      clear.disabled = !kept.has(key);
+      clear.title = !kept.has(key) ? "Not set" : kept.get(key) ? "Saved in this browser" : "Set for this visit";
+    }
+    clearAll.disabled = consent !== "granted" && kept.size === 0;
+  };
+  treeModel.on("change:duration", showSettings);
+  chartModel.on("change:mode", showSettings);
+  showSettings();
 
   // A hover shows a niche's trace and tree; a click selects the niche, and
   // the trace and tree follow it until the selection is cleared.
@@ -325,6 +448,7 @@ async function main() {
   menuDiagnostics.addEventListener("click", () => { showMenu(false); setOverlay("diagnostics"); });
   menuHelp.addEventListener("click", () => { showMenu(false); setOverlay("help"); });
   menuHelp.hidden = !help;
+  menuSettings.addEventListener("click", () => { showMenu(false); setOverlay("settings"); });
   const statusbar = /** @type {HTMLElement} */ (root.querySelector(".statusbar"));
   const applyLayout = () => {
     root.dataset.layout = sheetLayout() ? "sheet" : "wide";
@@ -628,7 +752,7 @@ async function main() {
         diagnostics.setState("opening the survey");
         readout.textContent = "Opening the survey...";
         backend = await Backend.open(opened.device, /** @type {Kernels} */ (kernels), arithmetic, framework, exported,
-          { adapterInfo: opened.adapterInfo, report: (event) => {
+          { adapterInfo: opened.adapterInfo, storage: settings.storage, report: (event) => {
             const message = probeMessage(event);
             if (message === null || asked !== generation) return;
             readout.textContent = message;

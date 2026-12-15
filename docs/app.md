@@ -33,6 +33,14 @@ hide:
     niche, or the sheet's grip, to raise it, and tap or drag the grip to
     lower it. The diagnostics and this help are in the ⋮ menu.
 
+    The page can save its settings in this browser for your next visit:
+    the chart view, the open tools, the tree's labels and transition
+    speed, and the walker counts it measured on this GPU, so that it does
+    not measure them again. It asks before it saves anything; until you
+    agree, settings last for the visit. The Settings tool (in the ⋮ menu on
+    a phone) shows each saved setting, lets you change or clear it, and can
+    clear everything and stop saving.
+
     The page needs a browser with WebGPU: recent Chrome, Edge or Safari. The
     survey runs on your machine; nothing is sent anywhere.
 

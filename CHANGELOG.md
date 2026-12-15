@@ -19,6 +19,17 @@ describe only what is current.
 - While the walker probe runs, the readout names each walker count that
   it times.
 - The chart of the browser application names the gene on it.
+- The browser application saves its settings only with the reader's
+  consent. The first setting that would be saved shows a bar: "Save this
+  page's settings and this GPU's measurements in this browser for your
+  next visit?" Until the reader chooses Save, settings last for the visit;
+  Not now asks again on the next visit. Items saved before this change
+  count as consent. The saved settings are the chart view, the open
+  tools, the tree's labels and transition length (new), and the walker
+  probe's results. A Settings tool, on the rail or in the ⋮ menu on a
+  phone, shows each setting with a control to change it and a button to
+  clear it, and can clear everything and stop saving. `Backend.open` takes
+  a `storage` option for the probe's results.
 - On a drawing narrower than 480 pixels, the chart widget's home view
   holds the triangle grown by two niches, not three. On a phone of 390 by
   844 pixels the triangle is 217 pixels wide, not 180.

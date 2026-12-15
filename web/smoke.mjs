@@ -97,8 +97,19 @@ try {
   const helpTool = page.locator(".hifuku-app .tool-help");
   const helpButton = page.locator(".hifuku-app .rail-button[aria-controls=panel-help]");
   const helpShown = await helpTool.isVisible();
+  /** The page's items in the browser's storage. */
+  const storedKeys = () => page.evaluate(() => Object.keys(localStorage).filter((k) => k.startsWith("hifuku.")).sort());
+  const consentBar = page.locator(".hifuku-app .consent");
+  const beforeAsking = await consentBar.isHidden();
   await helpTool.locator(".tool-close").click();
   const helpClosed = await helpTool.isHidden();
+  // The first setting asks to save; until the reader agrees, nothing is written.
+  const asked = await consentBar.isVisible();
+  const unwritten = await storedKeys();
+  await consentBar.getByRole("button", { name: "Save" }).click();
+  check(beforeAsking && asked && unwritten.length === 0 && await consentBar.isHidden()
+    && JSON.stringify(await storedKeys()) === JSON.stringify(["hifuku.consent", "hifuku.openTools"]),
+    "the first setting asks to save it, nothing is written before the reader agrees, and Save writes it");
   await page.reload();
   await readout.filter({ hasText: "Chart of" }).waitFor({ timeout: 120000 });
   const helpStaysClosed = await helpTool.isHidden();
@@ -222,6 +233,23 @@ try {
   const hidden = await labelCount();
   await page.getByRole("checkbox", { name: "Labels" }).check();
   check(hidden === 0 && await labelCount() > 0, "the leaf labels are off at first, and the Labels toggle shows them");
+  // With consent, the labels and the walker probe's results are saved, and
+  // the settings tool lists them; clearing everything removes every item.
+  const saved = await storedKeys();
+  await page.locator(".hifuku-app .rail-button[aria-controls=panel-settings]").click();
+  const settingsTool = page.locator(".hifuku-app .tool-settings");
+  const listed = await settingsTool.locator("dt").allTextContents();
+  const labelsSaved = await page.evaluate(() => localStorage.getItem("hifuku.treeLabels"));
+  check(saved.includes("hifuku.walkerProbe") && labelsSaved === "true" && await settingsTool.isVisible()
+    && listed.includes("Tree labels") && listed.includes("Measured walker counts"),
+    "with consent the labels and the walker counts are saved, and the settings tool lists the settings");
+  await settingsTool.getByRole("button", { name: "Clear everything and stop saving" }).click();
+  const cleared = await storedKeys();
+  await page.getByRole("checkbox", { name: "Labels", exact: true }).uncheck();
+  check(cleared.length === 0 && (await storedKeys()).length === 0 && await consentBar.isHidden()
+    && /last for this visit/.test((await settingsTool.locator(".settings-status").textContent()) ?? ""),
+    "clearing everything removes every saved item and stops saving for the visit, without asking again");
+  await settingsTool.locator(".tool-close").click();
 
   const [download] = await Promise.all([page.waitForEvent("download"), page.getByRole("button", { name: "Download JSON" }).click()]);
   const text = await readFile(await download.path(), "utf8");
@@ -412,8 +440,8 @@ try {
   // after a run the primary button is Restart.
   await phone.locator(".hifuku-app .more").tap();
   const menuItems = await phone.locator(".hifuku-app .menu button:visible").allTextContents();
-  check(JSON.stringify(menuItems) === JSON.stringify(["Download JSON", "Diagnostics", "Help"]),
-    "on a phone the menu holds Download, the diagnostics and the help, and Restart only while the primary button is not Restart");
+  check(JSON.stringify(menuItems) === JSON.stringify(["Download JSON", "Diagnostics", "Help", "Settings"]),
+    "on a phone the menu holds Download, the diagnostics, the help and the settings, and Restart only while the primary button is not Restart");
   // The diagnostics open over the trace and the tree, and their close button
   // shows the trace and the tree again.
   await phone.locator(".hifuku-app .menu button", { hasText: "Diagnostics" }).tap();
