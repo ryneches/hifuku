@@ -17,8 +17,10 @@ hide:
     survey runs, until you click it again, click an empty part of the chart,
     or press Escape. Drag the chart to pan it, and zoom with the wheel, a
     pinch, or the buttons in its corner; the fit button returns to the whole
-    chart. Double-click or double-tap the tree to save it as a
-    Newick file. The buttons at the right edge open and close the tools:
+    chart. When the tree changes, it moves to its new shape, and the
+    branches that change glow for a moment; drag the tree to the right to
+    make this faster, or to the left to make it slower. Double-click or
+    double-tap the tree to save it as a Newick file. The buttons at the right edge open and close the tools:
     the trace, the tree, the diagnostics and this help. On a phone the tools
     are tabs in a sheet at the bottom of the screen: tap a tab or a niche to
     raise the sheet, and drag its grip to raise it further or lower it.

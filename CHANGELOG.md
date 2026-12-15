@@ -19,6 +19,15 @@ describe only what is current.
 - While the walker probe runs, the readout names each walker count that
   it times.
 - The chart of the browser application names the gene on it.
+- The tree widget moves from one tree to the next over 600 ms. It matches
+  the two trees by their splits. A shared node moves to its new place, a
+  node of one tree only moves to or from the smallest clade of the other
+  tree that holds its leaves, and an edge of one tree only fades out or in
+  with a band of color that rises and falls. A new tree takes the mirror
+  image of its drawing that is nearest the last drawing. A sideways drag
+  on the tree sets the length of the transitions (the `duration` field),
+  and plays the last transition again. Under reduced motion the new tree
+  is drawn at once.
 - The tree widget turns each tree to fit its drawing at the largest
   scale. In a drawing wider than it is tall, this is the turn of least
   height. Leaf labels stay upright.

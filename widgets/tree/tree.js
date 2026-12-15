@@ -275,59 +275,322 @@ const STROKE = 1.25, FONT = 11;
 /** The drawing size when the SVG element is not laid out yet. */
 const FALLBACK = 400;
 
+/** The separator of the leaf names in a clade key, and the mark that makes a repeated key unique. */
+const NAME_SEP = "\u0000", REPEAT = "\u0001";
+
 /**
- * Draw a tree into an SVG element, fitted to the element's size in CSS
- * pixels, with the leaf labels when labels is true.  The drawing is in
- * pixels, not scaled to fit, so every tree has the same line width and
- * label size.
- * @param {SVGSVGElement} svg
- * @param {string} newick
- * @param {boolean} labels
+ * A key for each node of a layout that is the same in every tree on the
+ * same leaves.  The tree is rooted at its leaf of least name, the reference
+ * leaf.  A leaf's key is its name.  Another node's key is the sorted names
+ * of the leaves on its side of the edge toward the reference leaf, so two
+ * trees give a node the same key when they have the same split on that
+ * edge.  A node of degree 2 has the clade of its one child; of two nodes
+ * with one key, the one nearer the reference leaf gets a mark.
+ * @param {{name: string}[]} nodes
+ * @param {[number, number][]} edges
+ * @returns {{keys: string[], up: Int32Array, depth: Int32Array}}
+ *   up[i] is the next node toward the reference leaf, or -1 at that leaf.
  */
-function draw(svg, newick, labels) {
+function cladeKeys(nodes, edges) {
+  const n = nodes.length;
+  /** @type {number[][]} */
+  const adjacent = Array.from({ length: n }, () => []);
+  for (const [p, c] of edges) { adjacent[p].push(c); adjacent[c].push(p); }
+  const isLeaf = (/** @type {number} */ i) => adjacent[i].length <= 1;
+  let ref = 0;
+  for (let i = 0; i < n; i++) {
+    if (isLeaf(i) && nodes[i].name && (!isLeaf(ref) || !nodes[ref].name || nodes[i].name < nodes[ref].name)) ref = i;
+  }
+  const up = new Int32Array(n).fill(-1), depth = new Int32Array(n);
+  const order = [ref];
+  const seen = new Uint8Array(n);
+  seen[ref] = 1;
+  for (let k = 0; k < order.length; k++) {
+    const v = order[k];
+    for (const w of adjacent[v]) {
+      if (seen[w]) continue;
+      seen[w] = 1;
+      up[w] = v;
+      depth[w] = depth[v] + 1;
+      order.push(w);
+    }
+  }
+  /** @type {string[][]} */
+  const below = new Array(n);
+  const keys = new Array(n);
+  const taken = new Set();
+  // From the leaves inward, so that a leaf keeps its plain name.
+  for (let k = order.length - 1; k >= 0; k--) {
+    const v = order[k];
+    let key;
+    if (v === ref || isLeaf(v)) {
+      below[v] = [nodes[v].name || `#${v}`];
+      key = below[v][0];
+    } else {
+      below[v] = adjacent[v].filter((w) => up[w] === v).flatMap((w) => below[w]);
+      key = [...below[v]].sort().join(NAME_SEP);
+    }
+    while (taken.has(key)) key += REPEAT;
+    taken.add(key);
+    keys[v] = key;
+  }
+  return { keys, up, depth };
+}
+
+/** The leaf names of a clade key. @param {string} key */
+const namesOf = (key) => key.replace(/\u0001+$/, "").split(NAME_SEP);
+
+/**
+ * @typedef {{x: number, y: number, angle: number, name: string}} Spot
+ * @typedef {{spots: Map<string, Spot>, parent: Map<string, string>, depth: Map<string, number>,
+ *   leaves: Map<string, string>, labels: boolean}} Frame
+ *   A tree placed in pixels: each node's spot and the parent and depth of
+ *   each key toward the reference leaf, and the key of each leaf name.
+ */
+
+/**
+ * The four placements of a drawing that keep its bounding box: as it is,
+ * turned by pi, and mirrored left to right or top to bottom, about the
+ * center of a width by height box.
+ * @type {((s: Spot, w: number, h: number) => Spot)[]}
+ */
+const SAME_BOX = [
+  (s) => s,
+  (s, w, h) => ({ ...s, x: w - s.x, y: h - s.y, angle: s.angle + Math.PI }),
+  (s, w) => ({ ...s, x: w - s.x, angle: Math.PI - s.angle }),
+  (s, w, h) => ({ ...s, y: h - s.y, angle: -s.angle }),
+];
+
+/**
+ * A tree placed in a width by height box in CSS pixels, turned to fit at
+ * the largest scale (bestTurn).  With a previous frame, the placement of
+ * SAME_BOX that puts the shared leaves nearest their places in it, so
+ * that a new tree keeps the orientation of the last one.
+ * @param {string} newick
+ * @param {number} width
+ * @param {number} height
+ * @param {boolean} labels
+ * @param {Frame|null} [previous]
+ * @returns {Frame}
+ */
+function frameOf(newick, width, height, labels, previous = null) {
   const layout = equalAngleLayout(newick);
-  const edges = layout.edges;
-  const cw = svg.clientWidth || FALLBACK, ch = svg.clientHeight || FALLBACK;
+  const { keys, up, depth } = cladeKeys(layout.nodes, layout.edges);
   // Room at the sides for the labels, or for the line ends without them.
   const pad = labels ? 5 * FONT : 2 * STROKE + 4;
-  // Turn the tree to fill the room at the largest scale.
-  const turn = bestTurn(layout.nodes, cw - 2 * pad, ch - 2 * pad);
+  const turn = bestTurn(layout.nodes, width - 2 * pad, height - 2 * pad);
   const c = Math.cos(turn), s = Math.sin(turn);
-  const nodes = layout.nodes.map((n) => ({ ...n, x: c * n.x - s * n.y, y: s * n.x + c * n.y, angle: n.angle + turn }));
-  const xs = nodes.map((n) => n.x), ys = nodes.map((n) => n.y);
+  const xs = layout.nodes.map((n) => c * n.x - s * n.y), ys = layout.nodes.map((n) => s * n.x + c * n.y);
   const w = Math.max(maxOf(xs) - minOf(xs), 1e-9), h = Math.max(maxOf(ys) - minOf(ys), 1e-9);
-  const k = Math.max(0, Math.min((cw - 2 * pad) / w, (ch - 2 * pad) / h));
-  const ox = (cw - k * w) / 2 - k * minOf(xs), oy = (ch - k * h) / 2 - k * minOf(ys);
-  const px = (/** @type {number} */ x) => String(ox + k * x);
-  const py = (/** @type {number} */ y) => String(oy + k * y);
-  svg.replaceChildren();
-  svg.setAttribute("viewBox", `0 0 ${cw} ${ch}`);
-  for (const [p, c] of edges) {
-    const line = document.createElementNS(SVG, "line");
-    line.setAttribute("x1", px(nodes[p].x));
-    line.setAttribute("y1", py(nodes[p].y));
-    line.setAttribute("x2", px(nodes[c].x));
-    line.setAttribute("y2", py(nodes[c].y));
-    line.setAttribute("stroke-width", String(STROKE));
-    line.setAttribute("stroke", "currentColor");
-    line.setAttribute("stroke-linecap", "round");
-    line.setAttribute("class", "edge");
-    svg.append(line);
+  const k = Math.max(0, Math.min((width - 2 * pad) / w, (height - 2 * pad) / h));
+  const ox = (width - k * w) / 2 - k * minOf(xs), oy = (height - k * h) / 2 - k * minOf(ys);
+  /** @type {Spot[]} */
+  let spots = layout.nodes.map((n, i) => ({ x: ox + k * xs[i], y: oy + k * ys[i], angle: n.angle + turn, name: n.name }));
+  if (previous) {
+    let best = Infinity, chosen = spots;
+    for (const place of SAME_BOX) {
+      const placed = spots.map((p) => place(p, width, height));
+      let cost = 0;
+      placed.forEach((p, i) => {
+        const was = p.name ? previous.spots.get(previous.leaves.get(p.name) ?? "") : undefined;
+        if (was) cost += (p.x - was.x) ** 2 + (p.y - was.y) ** 2;
+      });
+      if (cost < best - 1e-9) { best = cost; chosen = placed; }
+    }
+    spots = chosen;
   }
-  const size = FONT;
-  for (const n of nodes) {
-    if (!labels || !n.name) continue;
+  /** @type {Frame} */
+  const frame = { spots: new Map(), parent: new Map(), depth: new Map(), leaves: new Map(), labels };
+  const inner = new Set(layout.edges.map(([p]) => p));
+  keys.forEach((key, i) => {
+    frame.spots.set(key, spots[i]);
+    frame.depth.set(key, depth[i]);
+    if (up[i] >= 0) frame.parent.set(key, keys[up[i]]);
+    if (layout.nodes[i].name && !inner.has(i)) frame.leaves.set(layout.nodes[i].name, key);
+  });
+  return frame;
+}
+
+/**
+ * The spot of the smallest clade of a frame that holds every leaf of a key:
+ * the meeting point of their paths toward the reference leaf.  Null when
+ * the frame lacks one of the leaves.
+ * @param {Frame} frame
+ * @param {string} key
+ * @returns {Spot|null}
+ */
+function meetingSpot(frame, key) {
+  /** @type {string|undefined} */
+  let a;
+  for (const name of namesOf(key)) {
+    let b = frame.leaves.get(name);
+    if (b === undefined) return null;
+    if (a === undefined) { a = b; continue; }
+    const d = (/** @type {string} */ x) => /** @type {number} */ (frame.depth.get(x));
+    const step = (/** @type {string} */ x) => /** @type {string} */ (frame.parent.get(x));
+    while (d(a) > d(b)) a = step(a);
+    while (d(b) > d(a)) b = step(b);
+    while (a !== b) { a = step(a); b = step(b); }
+  }
+  return a === undefined ? null : /** @type {Spot} */ (frame.spots.get(a));
+}
+
+/**
+ * @typedef {{from: Spot, to: Spot}} Path
+ * @typedef {{parent: Path, child: Path, change: -1|0|1}} SceneEdge
+ *   change is 0 for an edge of both trees, -1 for an edge of the first
+ *   tree only, and 1 for an edge of the second tree only.
+ * @typedef {{name: string, path: Path, change: -1|0|1}} SceneLabel
+ * @typedef {{edges: SceneEdge[], labels: SceneLabel[], paths: Map<string, Path>, to: Frame}} Scene
+ */
+
+/**
+ * The scene of a transition from one frame to another.  A node of both
+ * trees moves from its spot in the first to its spot in the second.  A
+ * node of the first tree only moves to the smallest clade of the second
+ * tree that holds its leaves, and a node of the second tree only comes from
+ * the smallest clade of the first that holds its leaves.  An edge is a
+ * split, named by the key of its child: an edge of both trees moves with
+ * its ends, from its parent in the first tree to its parent in the second,
+ * and an edge of one tree fades out or in.
+ * @param {Frame} a
+ * @param {Frame} b
+ * @returns {Scene}
+ */
+function sceneOf(a, b) {
+  /** @type {Map<string, Path>} */
+  const paths = new Map();
+  const path = (/** @type {string} */ key) => {
+    let p = paths.get(key);
+    if (!p) {
+      const sa = a.spots.get(key), sb = b.spots.get(key);
+      const from = sa ?? meetingSpot(a, key) ?? /** @type {Spot} */ (sb);
+      const to = sb ?? meetingSpot(b, key) ?? /** @type {Spot} */ (sa);
+      p = { from, to };
+      paths.set(key, p);
+    }
+    return p;
+  };
+  /** @type {SceneEdge[]} */
+  const edges = [];
+  for (const [child, parent] of a.parent) {
+    const then = b.parent.get(child);
+    edges.push(then === undefined ? { parent: path(parent), child: path(child), change: -1 }
+      : { parent: { from: path(parent).from, to: path(then).to }, child: path(child), change: 0 });
+  }
+  for (const [child, parent] of b.parent) {
+    if (!a.parent.has(child)) edges.push({ parent: path(parent), child: path(child), change: 1 });
+  }
+  /** @type {SceneLabel[]} */
+  const labels = [];
+  if (b.labels) {
+    for (const [name, key] of b.leaves) {
+      const was = a.leaves.get(name);
+      labels.push({ name, path: was === undefined || was === key ? path(key) : { from: path(was).from, to: path(key).to },
+        change: was === undefined ? 1 : 0 });
+    }
+    for (const [name, key] of a.leaves) if (!b.leaves.has(name)) labels.push({ name, path: path(key), change: -1 });
+  }
+  return { edges, labels, paths, to: b };
+}
+
+/** The color of the changes in a transition, unless a host sets --tree-change. */
+const CHANGE = "#e4572e";
+/** The width of the band of color under a changed edge, in CSS pixels. */
+const CHANGE_WIDTH = 4.5;
+
+/**
+ * Make the SVG elements of a scene in an element of a width by height box,
+ * and return a function that draws the scene at a point e of the
+ * transition, from 0 to 1.
+ * @param {SVGSVGElement} svg
+ * @param {Scene} scene
+ * @param {number} width
+ * @param {number} height
+ * @returns {(e: number) => void}
+ */
+function stage(svg, scene, width, height) {
+  const title = svg.querySelector("title");
+  svg.replaceChildren(...(title ? [title] : []));
+  svg.setAttribute("viewBox", `0 0 ${width} ${height}`);
+  const line = (/** @type {string} */ cls) => {
+    const el = document.createElementNS(SVG, "line");
+    el.setAttribute("stroke-linecap", "round");
+    el.setAttribute("class", cls);
+    return el;
+  };
+  // The bands of color go under every edge.
+  const bands = scene.edges.map((edge) => {
+    if (edge.change === 0) return null;
+    const band = line("change");
+    band.setAttribute("stroke-width", String(CHANGE_WIDTH));
+    band.style.stroke = `var(--tree-change, ${CHANGE})`;
+    svg.append(band);
+    return band;
+  });
+  const lines = scene.edges.map(() => {
+    const edge = line("edge");
+    edge.setAttribute("stroke-width", String(STROKE));
+    edge.setAttribute("stroke", "currentColor");
+    svg.append(edge);
+    return edge;
+  });
+  const texts = scene.labels.map((label) => {
     const text = document.createElementNS(SVG, "text");
-    const right = Math.cos(n.angle) >= 0;
-    text.setAttribute("x", String(ox + k * n.x + (right ? 1 : -1) * size * 0.3));
-    text.setAttribute("y", String(oy + k * n.y + size * 0.35));
-    text.setAttribute("font-size", String(size));
-    text.setAttribute("text-anchor", right ? "start" : "end");
+    text.setAttribute("font-size", String(FONT));
     text.setAttribute("fill", "currentColor");
     text.setAttribute("font-family", "sans-serif");
-    text.textContent = n.name;
+    text.textContent = label.name;
     svg.append(text);
+    return text;
+  });
+  const at = (/** @type {Path} */ p, /** @type {number} */ e) =>
+    [p.from.x + (p.to.x - p.from.x) * e, p.from.y + (p.to.y - p.from.y) * e];
+  const shown = (/** @type {-1|0|1} */ change, /** @type {number} */ e) => (change === 0 ? 1 : change > 0 ? e : 1 - e);
+  return (e) => {
+    const glow = Math.sin(Math.PI * e);
+    scene.edges.forEach((edge, i) => {
+      const [x1, y1] = at(edge.parent, e), [x2, y2] = at(edge.child, e);
+      for (const el of [lines[i], bands[i]]) {
+        if (!el) continue;
+        el.setAttribute("x1", String(x1));
+        el.setAttribute("y1", String(y1));
+        el.setAttribute("x2", String(x2));
+        el.setAttribute("y2", String(y2));
+      }
+      if (edge.change !== 0) lines[i].setAttribute("opacity", String(shown(edge.change, e)));
+      bands[i]?.setAttribute("opacity", String(glow));
+    });
+    scene.labels.forEach((label, i) => {
+      const [x, y] = at(label.path, e);
+      const angle = e < 0.5 ? label.path.from.angle : label.path.to.angle;
+      const right = Math.cos(angle) >= 0;
+      texts[i].setAttribute("x", String(x + (right ? 1 : -1) * FONT * 0.3));
+      texts[i].setAttribute("y", String(y + FONT * 0.35));
+      texts[i].setAttribute("text-anchor", right ? "start" : "end");
+      if (label.change !== 0) texts[i].setAttribute("opacity", String(shown(label.change, e)));
+    });
+  };
+}
+
+/** Ease a transition in and out, by a cubic. @param {number} t */
+const ease = (t) => (t < 0.5 ? 4 * t ** 3 : 1 - (2 - 2 * t) ** 3 / 2);
+
+/**
+ * The frame that a scene shows at point e: the second tree's keys, at the
+ * spots the scene draws them, so that a new transition can start where an
+ * unfinished one is.
+ * @param {Scene} scene
+ * @param {number} e
+ * @returns {Frame}
+ */
+function frozen(scene, e) {
+  const spots = new Map();
+  for (const [key, spot] of scene.to.spots) {
+    const p = scene.paths.get(key);
+    spots.set(key, p ? { ...spot, x: p.from.x + (p.to.x - p.from.x) * e, y: p.from.y + (p.to.y - p.from.y) * e } : spot);
   }
+  return { ...scene.to, spots };
 }
 
 /** How long the pointer rests on an item before the tree follows it. */
@@ -336,6 +599,15 @@ const DWELL_MS = 80;
 const REST_MS = 150;
 /** The longest time and the farthest distance, in CSS pixels, between the two taps of a double tap. */
 const DOUBLE_TAP_MS = 400, DOUBLE_TAP_PX = 24;
+/** The length of a transition between two trees when the model does not set one, and its bounds, in ms. */
+const TRANSITION_MS = 600, TRANSITION_MIN_MS = 100, TRANSITION_MAX_MS = 6000;
+/** The drag, in CSS pixels, that halves (to the right) or doubles (to the left) the length of a transition. */
+const SPEED_DOUBLING_PX = 80;
+/** The movement, in CSS pixels, past which a press is a drag and not a tap. */
+const DRAG_PX = 4;
+
+/** Whether the reader asks for reduced motion. */
+const reducedMotion = () => globalThis.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches === true;
 
 /**
  * Save text as a file: a link to a Blob of the text, clicked and let go.
@@ -357,7 +629,7 @@ function saveText(text, name) {
  * @param {HTMLElement} el
  */
 function fadeIn(el) {
-  const reduce = globalThis.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches === true;
+  const reduce = reducedMotion();
   el.animate?.([{ opacity: reduce ? 0.4 : 0 }, { opacity: 1 }],
     { duration: reduce ? 120 : 180, easing: "ease-out" });
 }
@@ -376,11 +648,15 @@ function render({ model, el }) {
   // shows it; a host's style sheet can still change them.
   svg.style.width = "100%";
   svg.style.aspectRatio = "1";
-  // A double tap saves the tree, so it must not zoom the page.
-  svg.style.touchAction = "manipulation";
+  // A double tap saves the tree, so it must not zoom the page, and a
+  // sideways drag sets the speed of the transitions, so it must not pan it.
+  svg.style.touchAction = "pan-y pinch-zoom";
   const note = document.createElement("p");
   note.className = "note";
-  note.textContent = "Hover over an item to see its tree; click it to keep it.";
+  /** The text of the note, which a drag replaces while it goes on. */
+  let noteText = "Hover over an item to see its tree; click it to keep it.";
+  const say = (/** @type {string} */ text) => { noteText = text; note.textContent = text; };
+  note.textContent = noteText;
   el.replaceChildren(note, svg);
   /** The last item hovered; a hover that leaves every item keeps it. @type {string|null} */
   let hovered = null;
@@ -392,6 +668,56 @@ function render({ model, el }) {
   let dwell;
   /** The item whose tree was last drawn, so that a new tree fades in. @type {string|null} */
   let drawnKey = null;
+  /** The Newick string last drawn, so that a new tree of the same item moves in. @type {string|null} */
+  let drawnNewick = null;
+  /** The frame drawn, or the end of the transition that goes on. @type {Frame|null} */
+  let current = null;
+  /** The last transition, which a drag that sets the speed plays again. @type {{from: Frame, to: Frame}|null} */
+  let lastPair = null;
+  /** @type {{scene: Scene, e: number, frame: number}|null} */
+  let moving = null;
+  const drawingSize = () => [svg.clientWidth || FALLBACK, svg.clientHeight || FALLBACK];
+  /** The length of a transition in ms; 0 turns the transitions off. */
+  const duration = () => {
+    const d = Number(model.get("duration") ?? TRANSITION_MS);
+    return Number.isFinite(d) && d >= 0 ? d : TRANSITION_MS;
+  };
+  const stop = () => {
+    if (moving) cancelAnimationFrame(moving.frame);
+    moving = null;
+  };
+  /** Draw a frame at once. @param {Frame} frame */
+  const still = (frame) => {
+    stop();
+    const [w, h] = drawingSize();
+    stage(svg, sceneOf(frame, frame), w, h)(1);
+    current = frame;
+  };
+  /** Move from one frame to another over the transition's length. @param {Frame} from @param {Frame} to */
+  const play = (from, to) => {
+    stop();
+    const [w, h] = drawingSize();
+    const scene = sceneOf(from, to);
+    const paint = stage(svg, scene, w, h);
+    paint(0);
+    lastPair = { from, to };
+    current = to;
+    const length = duration();
+    let start = -1;
+    const m = { scene, e: 0, frame: 0 };
+    /** @param {number} now */
+    const tick = (now) => {
+      if (moving !== m) return;
+      if (start < 0) start = now;
+      const t = Math.min(1, (now - start) / length);
+      m.e = ease(t);
+      paint(m.e);
+      if (t < 1) m.frame = requestAnimationFrame(tick);
+      else still(to);
+    };
+    moving = m;
+    m.frame = requestAnimationFrame(tick);
+  };
   /**
    * The trees that came as tree messages.  A new value of the field trees
    * replaces them.
@@ -422,8 +748,9 @@ function render({ model, el }) {
     if (shown === null) return;
     const entry = asEntry(sent.get(shown) ?? model.get("trees")?.[shown]);
     if (!entry) {
-      note.textContent = "Reading the tree...";
-      svg.replaceChildren();
+      // The last tree stays until the new one comes, so that the new one
+      // can move in from it.
+      say("Reading the tree...");
       const ask = () => {
         if (shownKey() !== shown || model.get("requested") === shown) return;
         model.set("requested", shown);
@@ -436,17 +763,28 @@ function render({ model, el }) {
     }
     try {
       if (!entry.newick) throw new Error("the entry has no Newick string");
-      draw(svg, entry.newick, model.get("labels") !== false);
-      tip();
-      note.textContent = entry.caption ?? "";
-      if (shown !== drawnKey) {
-        drawnKey = shown;
-        fadeIn(el);
+      const [w, h] = drawingSize();
+      const from = moving ? frozen(moving.scene, moving.e) : current;
+      const next = frameOf(entry.newick, w, h, model.get("labels") !== false, from);
+      const fresh = shown !== drawnKey || entry.newick !== drawnNewick;
+      // A new tree moves in from the last one; a new size or a change of the
+      // labels draws the same tree again at once.
+      if (from && fresh && duration() > 0 && !reducedMotion()) play(from, next);
+      else {
+        still(next);
+        if (shown !== drawnKey) fadeIn(el);
       }
+      drawnKey = shown;
+      drawnNewick = entry.newick;
+      tip();
+      say(entry.caption ?? "");
     } catch (error) {
+      stop();
+      current = null;
+      drawnKey = drawnNewick = null;
       svg.replaceChildren();
-      note.textContent = entry.caption ||
-        `The tree could not be read: ${error instanceof Error ? error.message : String(error)}`;
+      say(entry.caption ||
+        `The tree could not be read: ${error instanceof Error ? error.message : String(error)}`);
     }
   };
   const onTrees = () => {
@@ -476,7 +814,54 @@ function render({ model, el }) {
     const name = `${typeof stem === "string" && stem ? stem : "tree"}-${shown.replace(/[^\w.-]+/g, "_")}.nwk`;
     saveText(`${entry.newick.trim()}\n`, name);
   };
-  svg.addEventListener("pointerup", onTap);
+  /** A press on the drawing, while it lasts. @type {{x: number, from: number, dragging: boolean}|null} */
+  let press = null;
+  /** @param {PointerEvent} event */
+  const onDown = (event) => {
+    if (event.button > 0) return;
+    press = { x: event.clientX, from: Math.max(duration(), TRANSITION_MIN_MS), dragging: false };
+  };
+  /**
+   * A sideways drag sets the length of the transitions: each
+   * SPEED_DOUBLING_PX to the right halves it, and to the left doubles it.
+   * The note shows the length while the drag goes on.
+   * @param {PointerEvent} event
+   */
+  const onMove = (event) => {
+    if (!press) return;
+    const dx = event.clientX - press.x;
+    if (!press.dragging && Math.abs(dx) <= DRAG_PX) return;
+    if (!press.dragging) {
+      press.dragging = true;
+      try { svg.setPointerCapture(event.pointerId); } catch { /* a pointer that is not active */ }
+    }
+    const length = Math.round(Math.min(TRANSITION_MAX_MS, Math.max(TRANSITION_MIN_MS,
+      press.from * 2 ** (-dx / SPEED_DOUBLING_PX))));
+    model.set("duration", length);
+    note.textContent = `Transition ${(length / 1000).toFixed(2)} s: drag left for slower, right for faster.`;
+  };
+  /**
+   * The end of a press: a tap, or the end of a drag, which saves the new
+   * length and plays the last transition again at it.
+   * @param {PointerEvent} event
+   */
+  const onUp = (event) => {
+    const was = press;
+    press = null;
+    if (!was?.dragging) { onTap(event); return; }
+    lastTap = null;
+    model.save_changes();
+    note.textContent = noteText;
+    if (lastPair && !reducedMotion()) play(lastPair.from, lastPair.to);
+  };
+  const onCancel = () => {
+    if (press?.dragging) note.textContent = noteText;
+    press = null;
+  };
+  svg.addEventListener("pointerdown", onDown);
+  svg.addEventListener("pointermove", onMove);
+  svg.addEventListener("pointerup", onUp);
+  svg.addEventListener("pointercancel", onCancel);
   /** @param {any} msg */
   const onMessage = (msg) => {
     if (msg?.kind !== "tree") return;
@@ -524,9 +909,13 @@ function render({ model, el }) {
     model.off("change:labels", onLabels);
     model.off("change:download", tip);
     model.off("msg:custom", onMessage);
-    svg.removeEventListener("pointerup", onTap);
+    stop();
+    svg.removeEventListener("pointerdown", onDown);
+    svg.removeEventListener("pointermove", onMove);
+    svg.removeEventListener("pointerup", onUp);
+    svg.removeEventListener("pointercancel", onCancel);
   };
 }
 
 export default { render };
-export { parseNewick, equalAngleLayout, bestTurn };
+export { parseNewick, equalAngleLayout, bestTurn, cladeKeys, frameOf, sceneOf };

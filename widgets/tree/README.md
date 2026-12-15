@@ -8,9 +8,10 @@ the arc of its subtree, and its length is its branch length.
 The widget shows the tree of the selected key of its group, or, with no
 selection, the tree of the last key hovered. A hover that leaves every key
 keeps the tree shown. A hover takes effect once the pointer has rested on a
-key for 80 ms; a selection takes effect at once. A new tree fades in over
-180 ms, or, under `prefers-reduced-motion`, over 120 ms from part of its
-opacity.
+key for 80 ms; a selection takes effect at once. A new tree moves in from
+the last one (see Transitions). The first tree, and a new tree drawn
+without a transition, fades in over 180 ms, or, under
+`prefers-reduced-motion`, over 120 ms from part of its opacity.
 
 ## Model contract
 
@@ -20,6 +21,7 @@ opacity.
 | `requested` | write | the key of a tree that the widget needs and does not have, or null |
 | `labels` | read | show the leaf labels; true when the field is missing |
 | `download` | read | the stem of the name of a saved tree; `"tree"` when the field is missing; false turns the double tap off |
+| `duration` | read and write | the length of a transition between two trees in ms; 600 when the field is missing; 0 turns the transitions off. A drag on the drawing sets it |
 | `group` | read | the name of the linked-selection group |
 
 | Event or message | Direction | Effect |
@@ -41,8 +43,50 @@ A double click or a double tap on the drawing saves the tree shown as a
 Newick file, `<download>-<key>.nwk`, with each run of characters other
 than letters, digits, `.` and `-` in the key written as `_`: key `3,-1`
 gives `tree-3_-1.nwk`. The two taps must be at most 400 ms and 24 CSS
-pixels apart. The drawing has `touch-action: manipulation`, so the double
-tap does not zoom the page, and its tooltip names the gesture.
+pixels apart. The drawing's `touch-action` leaves out the double-tap zoom,
+so the double tap does not zoom the page, and its tooltip names the
+gesture.
+
+## Transitions
+
+When the tree shown changes, to the tree of another key or to a new tree
+for the same key, the drawing moves from the last tree to the new one over
+`duration` ms, eased in and out. A new size or a change of `labels` draws
+the tree again at once. While the widget waits for a tree that it
+requested, it keeps the last tree, so that the new one can move in from it.
+
+The widget matches the two trees by their splits (`cladeKeys`). It roots
+each tree at the leaf of least name. A leaf's key is its name, and another
+node's key is the sorted names of the leaves on its side of the edge toward
+that leaf. An edge is named by the key of its child, so two trees share an
+edge when they share its split, whatever the roots of their Newick strings.
+In the transition (`sceneOf`):
+
+- A node of both trees moves from its place in the first drawing to its
+  place in the second.
+- A node of one tree only moves to, or comes from, the smallest clade of
+  the other tree that holds its leaves.
+- An edge of both trees moves with its ends.
+- An edge of the first tree only fades out, and an edge of the second tree
+  only fades in. A band of color (`--tree-change`, or `#e4572e`) under each
+  of these edges rises and falls as sin(pi e) over the transition, e from
+  0 to 1.
+
+A new tree is turned to fit (`bestTurn`), and of the four placements with
+the same bounding box (as it is, turned by pi, or mirrored either way), the
+widget takes the one that puts the shared leaves nearest their last places
+(`frameOf`). A change that comes during a transition starts from the
+places drawn at that moment. Under `prefers-reduced-motion`, or with a
+`duration` of 0, the new tree is drawn at once and fades in.
+
+A drag on the drawing to the right makes the transitions faster, and to
+the left slower: each 80 CSS pixels halves or doubles `duration`, between
+100 ms and 6 s. The note above the tree shows the length during the drag.
+At the end of the drag the widget saves `duration` to the model and plays
+the last transition again at the new length. A press that moves 4 pixels
+or less is a tap. The drawing has `touch-action: pan-y pinch-zoom`, so a
+sideways drag with a finger reaches the widget, and a vertical one still
+scrolls the page.
 
 A `caption` shows above the tree. When the Newick string is empty or does
 not parse, the widget shows the caption, or else a message that gives the
@@ -83,6 +127,7 @@ await mount(tree, document.getElementById("tree"), model);
 ```
 
 The module also exports `parseNewick(text)`, `equalAngleLayout(newick)`,
-and `bestTurn(points, width, height)`, the turn in radians, in
-(-pi/2, pi/2], that fits the points in a box of that width and height at
-the largest scale.
+`bestTurn(points, width, height)`, the turn in radians, in (-pi/2, pi/2],
+that fits the points in a box of that width and height at the largest
+scale, `cladeKeys(nodes, edges)`, `frameOf(newick, width, height, labels,
+previous)`, and `sceneOf(first, second)`.

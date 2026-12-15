@@ -3,7 +3,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { readFileSync } from "node:fs";
 import { createModel, mount } from "../host.js";
 import { channel } from "../link.js";
-import tree, { bestTurn, equalAngleLayout, parseNewick } from "./tree.js";
+import tree, { bestTurn, cladeKeys, equalAngleLayout, frameOf, parseNewick, sceneOf } from "./tree.js";
 
 const fresh = () => document.createElement("div");
 
@@ -16,6 +16,9 @@ const hover = (group, key) => {
   channel(group).publish({ kind: "hover", key });
   vi.advanceTimersByTime(100);
 };
+
+/** Let every transition end. */
+const settle = () => vi.advanceTimersByTime(10000);
 
 test("the equal-angle layout places every leaf, and an edge's length is its branch length", () => {
   const { nodes, edges } = equalAngleLayout("((a:1,b:2):0.5,(c:1,d:1):0.5,e:3);");
@@ -211,6 +214,7 @@ test("a selection pins the tree, and clearing it shows the hovered tree", async 
   hover("t11", "h");
   expect(el.querySelectorAll("line").length).toBe(3);
   link.publish({ kind: "select", key: null });
+  settle();
   expect(el.querySelectorAll("line").length).toBe(4);
   cleanup();
 });
@@ -224,6 +228,7 @@ test("every tree has the same stroke width and label size, whatever its shape", 
   const widths = new Set(), sizes = new Set();
   for (const key of ["wide", "tall"]) {
     channel("t12").publish({ kind: "select", key });
+    settle();
     for (const line of Array.from(el.querySelectorAll("line"))) widths.add(String(line.getAttribute("stroke-width")));
     for (const text of Array.from(el.querySelectorAll("text"))) sizes.add(String(text.getAttribute("font-size")));
   }
@@ -352,6 +357,137 @@ test("the widget turns a wide tree upright in a tall drawing", async () => {
     Number(l.getAttribute("x2")) - Number(l.getAttribute("x1")),
     Number(l.getAttribute("y2")) - Number(l.getAttribute("y1")))));
   expect(longest).toBeGreaterThan(58 * 1.5);
+  cleanup();
+});
+
+/** The clade keys of a Newick string, sorted. @param {string} newick */
+const keysOf = (newick) => {
+  const { nodes, edges } = equalAngleLayout(newick);
+  return [...cladeKeys(nodes, edges).keys].sort();
+};
+
+test("one unrooted tree written from two roots has the same clade keys", () => {
+  // Rooted at leaf a, both strings have the clades {b, c, d} and {c, d}.
+  const sep = "\u0000";
+  const keys = keysOf("(a:1,b:1,(c:1,d:1):1);");
+  expect(keysOf("((b:1,a:1):1,d:1,c:1);")).toEqual(keys);
+  expect(keys).toEqual(["a", "b", ["b", "c", "d"].join(sep), "c", ["c", "d"].join(sep), "d"].sort());
+});
+
+// ((a,b),(c,d),e) and ((a,c),(b,d),e) share the five leaf edges and the
+// edge {a} | {b, c, d, e} at the root's side of a, and differ in two
+// splits each: ab|cde and cd|abe against ac|bde and bd|ace.
+const before = "((a:1,b:1):1,(c:1,d:1):1,e:1);", after = "((a:1,c:1):1,(b:1,d:1):1,e:1);";
+
+test("a transition keeps the shared splits and fades the others out and in", () => {
+  const a = frameOf(before, 400, 300, false), b = frameOf(after, 400, 300, false);
+  const counts = { [-1]: 0, 0: 0, 1: 0 };
+  for (const edge of sceneOf(a, b).edges) counts[edge.change]++;
+  expect(counts).toEqual({ [-1]: 2, 0: 5, 1: 2 });
+  // The same tree, written from another root, changes nothing.
+  const same = frameOf("(e:1,(d:1,c:1):1,(b:1,a:1):1);", 400, 300, false);
+  expect(sceneOf(a, same).edges.every((edge) => edge.change === 0)).toBe(true);
+  // A shared edge ends at the spots of the second tree.
+  for (const edge of sceneOf(a, b).edges.filter((e) => e.change === 0)) {
+    expect([...b.spots.values()]).toContainEqual(edge.child.to);
+    expect([...b.spots.values()]).toContainEqual(edge.parent.to);
+  }
+});
+
+test("a new tree takes the mirror image of its drawing that is nearest the last one", () => {
+  const a = frameOf(before, 400, 300, false);
+  // The same tree, mirrored left to right, as the last frame.
+  const mirrored = { ...a, spots: new Map([...a.spots].map(([k, s]) => [k, { ...s, x: 400 - s.x }])) };
+  const b = frameOf(before, 400, 300, false, mirrored);
+  for (const [key, spot] of mirrored.spots) {
+    const now = /** @type {any} */ (b.spots.get(key));
+    expect(now.x).toBeCloseTo(spot.x, 9);
+    expect(now.y).toBeCloseTo(spot.y, 9);
+  }
+});
+
+test("a new tree moves in from the last, and the changed edges glow and fade", async () => {
+  const model = createModel({ trees: { p: before, q: after }, requested: null, labels: false, group: "t14" });
+  const el = fresh();
+  const cleanup = await mount(tree, el, model);
+  channel("t14").publish({ kind: "select", key: "p" });
+  expect(el.querySelectorAll("line.change").length).toBe(0);
+  channel("t14").publish({ kind: "select", key: "q" });
+  // Seven edges of the first tree and the two new splits of the second, and
+  // a band of color under each of the four changed edges.
+  expect(el.querySelectorAll("line.edge").length).toBe(9);
+  expect(el.querySelectorAll("line.change").length).toBe(4);
+  vi.advanceTimersByTime(300);
+  const glow = Number(el.querySelector("line.change")?.getAttribute("opacity"));
+  expect(glow).toBeGreaterThan(0.9);
+  settle();
+  expect(el.querySelectorAll("line.change").length).toBe(0);
+  expect(el.querySelectorAll("line.edge").length).toBe(7);
+  cleanup();
+});
+
+test("a new tree for the selected key, after the trees are cleared and sent again, moves in", async () => {
+  const model = createModel({ trees: { k: before }, requested: null, labels: false, group: "t17" });
+  const el = fresh();
+  const cleanup = await mount(tree, el, model);
+  channel("t17").publish({ kind: "select", key: "k" });
+  // A host that clears the trees at a checkpoint; the widget keeps its drawing and asks again.
+  model.set("trees", {});
+  expect(model.get("requested")).toBe("k");
+  expect(el.querySelectorAll("line.edge").length).toBe(7);
+  model.set("trees", { k: after });
+  expect(el.querySelectorAll("line.change").length).toBe(4);
+  settle();
+  // The same tree sent again draws it at once.
+  model.set("trees", {});
+  model.set("trees", { k: after });
+  expect(el.querySelectorAll("line.change").length).toBe(0);
+  cleanup();
+});
+
+test("with a duration of 0, or under reduced motion, a new tree is drawn at once", async () => {
+  const media = window.matchMedia;
+  try {
+    const model = createModel({ trees: { p: before, q: after }, requested: null, labels: false, duration: 0, group: "t15" });
+    const el = fresh();
+    const cleanup = await mount(tree, el, model);
+    channel("t15").publish({ kind: "select", key: "p" });
+    channel("t15").publish({ kind: "select", key: "q" });
+    expect(el.querySelectorAll("line.change").length).toBe(0);
+    expect(el.querySelectorAll("line.edge").length).toBe(7);
+    model.set("duration", 600);
+    window.matchMedia = /** @type {any} */ ((/** @type {string} */ q) => ({ matches: q.includes("reduce") }));
+    channel("t15").publish({ kind: "select", key: "p" });
+    expect(el.querySelectorAll("line.change").length).toBe(0);
+    cleanup();
+  } finally {
+    window.matchMedia = media;
+  }
+});
+
+test("a sideways drag sets the transition's length, and plays the last transition again", async () => {
+  const model = createModel({ trees: { p: before, q: after }, requested: null, labels: false, group: "t16" });
+  const el = fresh();
+  const cleanup = await mount(tree, el, model);
+  channel("t16").publish({ kind: "select", key: "p" });
+  channel("t16").publish({ kind: "select", key: "q" });
+  settle();
+  const svg = /** @type {Element} */ (el.querySelector("svg"));
+  const at = (/** @type {string} */ type, /** @type {number} */ x) =>
+    svg.dispatchEvent(new PointerEvent(type, { clientX: x, clientY: 50, pointerType: "mouse", button: 0 }));
+  at("pointerdown", 100);
+  // 80 pixels to the right halves the length; 160 to the left would make it four times as long.
+  at("pointermove", 180);
+  expect(model.get("duration")).toBe(300);
+  expect(el.querySelector(".note")?.textContent).toMatch(/^Transition 0\.30 s/);
+  at("pointerup", 180);
+  expect(el.querySelectorAll("line.change").length).toBe(4);
+  expect(el.querySelector(".note")?.textContent).not.toMatch(/Transition/);
+  settle();
+  at("pointerdown", 100);
+  at("pointermove", -1000);
+  expect(model.get("duration")).toBe(6000);
+  at("pointerup", -1000);
   cleanup();
 });
 
