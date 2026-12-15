@@ -55,6 +55,82 @@ test("a tree message adds a tree without sending them all again", async () => {
   cleanup();
 });
 
+/**
+ * Two pointer releases on the drawing, ms apart, at nearby points.
+ * @param {Element} svg @param {number} ms @param {number} [dx]
+ */
+const doubleTap = (svg, ms, dx = 0) => {
+  svg.dispatchEvent(new PointerEvent("pointerup", { clientX: 50, clientY: 50, pointerType: "touch" }));
+  vi.advanceTimersByTime(ms);
+  svg.dispatchEvent(new PointerEvent("pointerup", { clientX: 50 + dx, clientY: 50, pointerType: "touch" }));
+};
+
+/** Record the downloads that the widget starts: the file name and the text. */
+const downloads = () => {
+  /** @type {{name: string, blob: Blob}[]} */
+  const seen = [];
+  /** @type {Map<string, Blob>} */
+  const blobs = new Map();
+  vi.spyOn(URL, "createObjectURL").mockImplementation((blob) => {
+    const href = `blob:${blobs.size}`;
+    blobs.set(href, /** @type {Blob} */ (blob));
+    return href;
+  });
+  vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
+  vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(/** @this {HTMLAnchorElement} */ function () {
+    seen.push({ name: this.download, blob: /** @type {Blob} */ (blobs.get(this.href)) });
+  });
+  return seen;
+};
+
+test("a double tap on the tree downloads its Newick string, named by the stem and the key", async () => {
+  const seen = downloads();
+  const newick = "(a:1,b:1,c:1);";
+  const model = createModel({ trees: { "3,-1": newick }, requested: null, download: "synth-geneB", group: "t20" });
+  const el = fresh();
+  const cleanup = await mount(tree, el, model);
+  channel("t20").publish({ kind: "select", key: "3,-1" });
+  const svg = /** @type {Element} */ (el.querySelector("svg"));
+  doubleTap(svg, 200);
+  expect(seen.map((d) => d.name)).toEqual(["synth-geneB-3_-1.nwk"]);
+  expect(await seen[0].blob.text()).toBe(`${newick}\n`);
+  cleanup();
+  vi.restoreAllMocks();
+});
+
+test("taps too far apart in time or in space, or with the download off, download nothing", async () => {
+  const seen = downloads();
+  const model = createModel({ trees: { k: "(a:1,b:1,c:1);" }, requested: null, group: "t21" });
+  const el = fresh();
+  const cleanup = await mount(tree, el, model);
+  channel("t21").publish({ kind: "select", key: "k" });
+  const svg = /** @type {Element} */ (el.querySelector("svg"));
+  doubleTap(svg, 600);
+  vi.advanceTimersByTime(1000);
+  doubleTap(svg, 100, 80);
+  vi.advanceTimersByTime(1000);
+  expect(seen).toEqual([]);
+  doubleTap(svg, 100);
+  expect(seen.map((d) => d.name)).toEqual(["tree-k.nwk"]);
+  model.set("download", false);
+  vi.advanceTimersByTime(1000);
+  doubleTap(svg, 100);
+  expect(seen.length).toBe(1);
+  cleanup();
+  vi.restoreAllMocks();
+});
+
+test("with no tree shown, a double tap downloads nothing", async () => {
+  const seen = downloads();
+  const model = createModel({ trees: {}, requested: null, group: "t22" });
+  const el = fresh();
+  const cleanup = await mount(tree, el, model);
+  doubleTap(/** @type {Element} */ (el.querySelector("svg")), 100);
+  expect(seen).toEqual([]);
+  cleanup();
+  vi.restoreAllMocks();
+});
+
 test("with labels off, the tree has no leaf labels, and turning them on draws them", async () => {
   const model = createModel({ trees: { k: "(a:1,b:1,c:1);" }, requested: null, labels: false, group: "t8" });
   const el = fresh();

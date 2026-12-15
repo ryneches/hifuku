@@ -500,6 +500,8 @@ async function main() {
   function selectGene() {
     const task = framework.tasks.find((/** @type {any} */ t) => t.gene === gene.value);
     genePin.textContent = task.gene;
+    // A tree saved from the tree tool is named by the example, the gene and the niche.
+    treeModel.set("download", `${example.value}-${task.gene}`);
     pickerLabel.textContent = `${task.gene} · ${EXAMPLES[/** @type {keyof typeof EXAMPLES} */ (example.value)]}`;
     // A new gene or example starts a new run: nothing of the last run's
     // traces, trees or survey may be shown or saved as this one's.

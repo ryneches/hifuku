@@ -19,6 +19,11 @@ describe only what is current.
 - While the walker probe runs, the readout names each walker count that
   it times.
 - The chart of the browser application names the gene on it.
+- A double click or a double tap on the tree widget saves the tree shown
+  as a Newick file. The widget's `download` field gives the stem of the
+  file name, and false turns the gesture off. The browser application
+  names the file by the example, the gene and the niche, for example
+  `synthetic_2d-geneB-2_4.nwk`.
 - A contour view of the chart, beside the view of cells: a switch in the
   canvas's corner chooses it, and the page remembers the choice. The chart
   widget's `mode` field selects it in a notebook too. Each elite is a

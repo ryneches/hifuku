@@ -217,6 +217,22 @@ function draw(svg, newick, labels) {
 const DWELL_MS = 80;
 /** How long the pointer rests on an item before its missing tree is requested. */
 const REST_MS = 150;
+/** The longest time and the farthest distance, in CSS pixels, between the two taps of a double tap. */
+const DOUBLE_TAP_MS = 400, DOUBLE_TAP_PX = 24;
+
+/**
+ * Save text as a file: a link to a Blob of the text, clicked and let go.
+ * @param {string} text
+ * @param {string} name
+ */
+function saveText(text, name) {
+  const href = URL.createObjectURL(new Blob([text], { type: "text/plain" }));
+  const link = document.createElement("a");
+  link.href = href;
+  link.download = name;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(href), 0);
+}
 
 /**
  * Fade an element in after its content changes.  Under reduced motion the
@@ -243,6 +259,8 @@ function render({ model, el }) {
   // shows it; a host's style sheet can still change them.
   svg.style.width = "100%";
   svg.style.aspectRatio = "1";
+  // A double tap saves the tree, so it must not zoom the page.
+  svg.style.touchAction = "manipulation";
   const note = document.createElement("p");
   note.className = "note";
   note.textContent = "Hover over an item to see its tree; click it to keep it.";
@@ -265,6 +283,14 @@ function render({ model, el }) {
   let sent = new Map();
   /** The item whose tree is shown: the selected one, else the last hovered. */
   const shownKey = () => selected ?? hovered;
+  /** Name the double tap in the drawing's tooltip, unless the download is off. */
+  const tip = () => {
+    svg.querySelector("title")?.remove();
+    if (model.get("download") === false) return;
+    const title = document.createElementNS(SVG, "title");
+    title.textContent = "Double-click or double-tap to save this tree as a Newick file.";
+    svg.prepend(title);
+  };
 
   /**
    * Draw the tree of the shown item.  A tree that the model does not hold is
@@ -294,6 +320,7 @@ function render({ model, el }) {
     try {
       if (!entry.newick) throw new Error("the entry has no Newick string");
       draw(svg, entry.newick, model.get("labels") !== false);
+      tip();
       note.textContent = entry.caption ?? "";
       if (shown !== drawnKey) {
         drawnKey = shown;
@@ -310,6 +337,29 @@ function render({ model, el }) {
     show();
   };
   const onLabels = () => show();
+  /** The time and place of the last tap, while it can begin a double tap. @type {{t: number, x: number, y: number}|null} */
+  let lastTap = null;
+  /**
+   * A second tap soon after a first, and near it, saves the tree shown as a
+   * Newick file.  Pointer events serve the mouse, the pen and touch alike.
+   * @param {PointerEvent} event
+   */
+  const onTap = (event) => {
+    const now = Date.now();
+    const first = lastTap;
+    lastTap = { t: now, x: event.clientX, y: event.clientY };
+    if (!first || now - first.t > DOUBLE_TAP_MS
+      || Math.hypot(event.clientX - first.x, event.clientY - first.y) > DOUBLE_TAP_PX) return;
+    lastTap = null;
+    const stem = model.get("download");
+    const shown = shownKey();
+    if (stem === false || shown === null) return;
+    const entry = asEntry(sent.get(shown) ?? model.get("trees")?.[shown]);
+    if (!entry?.newick) return;
+    const name = `${typeof stem === "string" && stem ? stem : "tree"}-${shown.replace(/[^\w.-]+/g, "_")}.nwk`;
+    saveText(`${entry.newick.trim()}\n`, name);
+  };
+  svg.addEventListener("pointerup", onTap);
   /** @param {any} msg */
   const onMessage = (msg) => {
     if (msg?.kind !== "tree") return;
@@ -318,6 +368,7 @@ function render({ model, el }) {
   };
   model.on("change:trees", onTrees);
   model.on("change:labels", onLabels);
+  model.on("change:download", tip);
   model.on("msg:custom", onMessage);
   // The drawing is in pixels, so it is drawn again when the element's size
   // changes.
@@ -354,7 +405,9 @@ function render({ model, el }) {
     resize?.disconnect();
     model.off("change:trees", onTrees);
     model.off("change:labels", onLabels);
+    model.off("change:download", tip);
     model.off("msg:custom", onMessage);
+    svg.removeEventListener("pointerup", onTap);
   };
 }
 

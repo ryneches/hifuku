@@ -19,6 +19,7 @@ opacity.
 | `trees` | read | an object from key to a Newick string, or to `{ newick, caption }` |
 | `requested` | write | the key of a tree that the widget needs and does not have, or null |
 | `labels` | read | show the leaf labels; true when the field is missing |
+| `download` | read | the stem of the name of a saved tree; `"tree"` when the field is missing; false turns the double tap off |
 | `group` | read | the name of the linked-selection group |
 
 | Event or message | Direction | Effect |
@@ -35,6 +36,13 @@ message or in a new value of `trees`, and the widget draws it. The code
 that feeds the widget can set `requested` back to null after it answers,
 so that the widget can ask for the same key again. A new value of `trees`
 replaces the entries that came as messages.
+
+A double click or a double tap on the drawing saves the tree shown as a
+Newick file, `<download>-<key>.nwk`, with each run of characters other
+than letters, digits, `.` and `-` in the key written as `_`: key `3,-1`
+gives `tree-3_-1.nwk`. The two taps must be at most 400 ms and 24 CSS
+pixels apart. The drawing has `touch-action: manipulation`, so the double
+tap does not zoom the page, and its tooltip names the gesture.
 
 A `caption` shows above the tree. When the Newick string is empty or does
 not parse, the widget shows the caption, or else a message that gives the
