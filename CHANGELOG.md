@@ -19,10 +19,15 @@ describe only what is current.
 - While the walker probe runs, the readout names each walker count that
   it times.
 - The chart of the browser application names the gene on it.
-- The trace widget has a playhead (the `playhead` field). A click on the
-  plot puts it on the nearest point, a drag scrubs it, and a double click
-  replays from a point through each later change of the value, one step
-  each `step` ms. Keys move it while the plot has focus. In the browser
+- The trace widget has a playhead (the `playhead` field), which works as
+  in a player of a live stream. It is always shown, and by default it
+  follows the latest point. A click on the plot puts it on the nearest
+  point, and a drag scrubs it. Buttons under the plot go to the first
+  point, replay through each later change of the value, one step each
+  `step` ms, or pause, and return to the latest point; the Latest button
+  is lit while the playhead follows the latest point. Before a press, the
+  pointer shows the value and the x of the nearest point. A double click
+  replays, and keys move the playhead while the plot has focus. In the browser
   application the tree shows the niche's tree at the playhead's
   checkpoint, and a replay steps at the speed of the tree's transitions.
   The application keeps the tree of each niche at each checkpoint where

@@ -92,6 +92,46 @@ function changes(ys) {
 }
 
 /**
+ * The default look of the playhead and its controls.  Each rule is inside
+ * :where(), so it has no specificity, and any rule of a host's style sheet
+ * overrides it.  On a coarse pointer (a touch screen) the buttons are
+ * larger.
+ */
+const STYLE = `
+:where(.trace-controls) { display: flex; align-items: center; gap: 6px; margin-top: 4px; }
+:where(.trace-controls[hidden]) { display: none; }
+:where(.trace-controls .trace-info) { flex: 1; min-width: 0; margin: 0; font-size: 12px; }
+:where(.trace-controls button) { display: inline-flex; align-items: center; justify-content: center; gap: 4px;
+  height: 24px; min-width: 24px; padding: 0 6px; border: 1px solid rgb(128 128 128 / 0.5); border-radius: 5px;
+  background: none; color: inherit; font: inherit; font-size: 12px; line-height: 1; cursor: pointer; }
+:where(.trace-controls button:disabled) { opacity: 0.4; cursor: default; }
+:where(.trace-latest)::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: currentColor;
+  opacity: 0.5; }
+:where(.trace-latest[aria-pressed="true"]) { border-color: var(--trace-playhead, ${PLAYHEAD}); cursor: default; }
+:where(.trace-latest[aria-pressed="true"])::before { background: var(--trace-playhead, ${PLAYHEAD}); opacity: 1; }
+:where(.trace-playhead, .trace-playhead-knob, .trace-playhead-mark, .trace-hover, .trace-hover-label) {
+  position: absolute; pointer-events: none; }
+:where(.trace-playhead) { top: 0; bottom: 0; width: 2px; margin-left: -1px; background: var(--trace-playhead, ${PLAYHEAD}); }
+:where(.trace-playhead-knob) { top: -5px; width: 10px; height: 10px; border-radius: 50%;
+  transform: translateX(-50%); background: var(--trace-playhead, ${PLAYHEAD}); }
+:where(.trace-playhead-mark) { width: ${MARK_PX}px; height: ${MARK_PX}px; box-sizing: border-box; border-radius: 50%;
+  border: 2px solid var(--trace-playhead, ${PLAYHEAD}); background: var(--trace-surface, #fff);
+  transform: translate(-50%, -50%); }
+:where(.trace-hover) { top: 0; bottom: 0; width: 1px; background: currentColor; opacity: 0.35; }
+:where(.trace-hover-label) { top: 2px; padding: 1px 4px; border-radius: 3px; font-size: 11px; white-space: nowrap;
+  background: var(--trace-surface, #fff); }
+@media (pointer: coarse) {
+  :where(.trace-controls button) { height: 36px; min-width: 36px; }
+}`;
+
+/** The icons of the controls, drawn in the text color. */
+const ICON = {
+  first: '<svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><rect x="1" y="1" width="2" height="10" fill="currentColor"/><path d="M11 1 4 6l7 5z" fill="currentColor"/></svg>',
+  play: '<svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 1l9 5-9 5z" fill="currentColor"/></svg>',
+  pause: '<svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><rect x="2" y="1" width="3" height="10" fill="currentColor"/><rect x="7" y="1" width="3" height="10" fill="currentColor"/></svg>',
+};
+
+/**
  * The colors of the plot, from the host's style sheet: the text of the axes
  * in the element's color, and the line, the grid and the fill of the points
  * from --trace-line, --trace-grid and --trace-surface, so that the plot
@@ -117,10 +157,31 @@ function render({ model, el }) {
   const message = document.createElement("p");
   message.className = "note";
   // In compact form, one line of text in place of the title: the row's title,
-  // its last value and its number of points.
+  // the value at the playhead and where the playhead is.
   const info = document.createElement("p");
   info.className = "trace-info note";
-  el.replaceChildren(box, info, message);
+  /** @param {string} cls @param {string} label */
+  const button = (cls, label) => {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = cls;
+    b.setAttribute("aria-label", label);
+    b.title = label;
+    return b;
+  };
+  // The controls of the playhead under the plot: go to the first point,
+  // replay or pause, and return to the latest point.
+  const first = button("trace-first", "Go to the first point");
+  first.innerHTML = ICON.first;
+  const play = button("trace-play", "Replay");
+  const latest = button("trace-latest", "Follow the latest point");
+  latest.append("Latest");
+  const controls = document.createElement("div");
+  controls.className = "trace-controls";
+  controls.append(first, play, info, latest);
+  const style = document.createElement("style");
+  style.textContent = STYLE;
+  el.replaceChildren(style, box, controls, message);
   // The plot takes the keys of the playhead while it has focus.
   box.tabIndex = 0;
   /** @type {Map<string, Row>} */
@@ -129,11 +190,22 @@ function render({ model, el }) {
   let plot = null;
   /** The row drawn, with its key, or null. @type {{key: string, row: Row}|null} */
   let shownRow = null;
-  /** The playhead's line and the mark on its point, in the plot's overlay. */
+  /**
+   * In the plot's overlay: the playhead's line, the knob at its top and the
+   * mark on its point, and the faint line and the label of the point under
+   * the pointer.
+   */
   const line = document.createElement("div");
   line.className = "trace-playhead";
+  const knob = document.createElement("div");
+  knob.className = "trace-playhead-knob";
   const mark = document.createElement("div");
   mark.className = "trace-playhead-mark";
+  const ghost = document.createElement("div");
+  ghost.className = "trace-hover";
+  const ghostLabel = document.createElement("div");
+  ghostLabel.className = "trace-hover-label";
+  ghost.hidden = ghostLabel.hidden = true;
   /** @type {ReturnType<typeof setTimeout>|undefined} */
   let replaying;
   /** Whether a press on the plot scrubs the playhead. */
@@ -167,31 +239,74 @@ function render({ model, el }) {
     const k = shownRow.row.x.indexOf(p.x);
     return k < 0 ? null : k;
   };
-  /** The line of text of the compact form, for the latest point or the playhead's. */
+  /** A y value as text. @param {number|null|undefined} y */
+  const valueText = (y) => (typeof y === "number" && Number.isFinite(y) ? y.toFixed(2) : "none");
+  /** Point k of the row shown as text: its value and its x, with the x label. @param {number} k */
+  const pointText = (k) => {
+    const row = /** @type {{row: Row}} */ (shownRow).row;
+    const unit = model.get("labels")?.x;
+    return `${valueText(row.y[k])} at ${row.x[k].toLocaleString()}${unit ? ` ${unit}` : ""}`;
+  };
+  /** The line of text of the compact form: the value at the playhead and where the playhead is. */
   const describe = () => {
     if (!shownRow || model.get("compact") !== true) return;
     const { key, row } = shownRow;
     const k = playheadIndex();
     const y = k === null ? row.y.at(-1) : row.y[k];
-    const value = typeof y === "number" && Number.isFinite(y) ? y.toFixed(2) : "none";
-    const where = k === null ? `${row.x.length} points` : `point ${k + 1} of ${row.x.length}`;
-    info.textContent = `${"title" in row && row.title ? row.title : key} · ${value} · ${where}`;
+    const where = k === null ? `latest of ${row.x.length} points` : `point ${k + 1} of ${row.x.length}`;
+    info.textContent = `${"title" in row && row.title ? row.title : key} · ${valueText(y)} · ${where}`;
   };
-  /** Put the playhead's line and mark on its point, or hide them. */
+  /** Show the state of the controls: Latest pressed while the playhead follows the latest point. */
+  const updateControls = () => {
+    const none = !shownRow?.row.x.length;
+    const live = playheadIndex() === null;
+    for (const b of [first, play, latest]) b.disabled = none;
+    latest.setAttribute("aria-pressed", String(!none && live));
+    latest.title = live ? "Following the latest point" : "Go to the latest point";
+    const pausing = replaying !== undefined;
+    play.innerHTML = pausing ? ICON.pause : ICON.play;
+    const label = pausing ? "Pause" : live ? "Replay from the first point" : "Replay from the playhead";
+    play.setAttribute("aria-label", label);
+    play.title = label;
+    // With no row, the empty message takes the controls' place.
+    controls.hidden = none;
+  };
+  /**
+   * Put the playhead on its point: the playhead's point, or the last point
+   * when it follows the latest point.  With no points it is hidden.
+   */
   const place = () => {
-    const k = playheadIndex();
-    line.hidden = mark.hidden = plot === null || k === null;
-    el.dataset.playhead = k === null ? "" : String(k);
+    const held = playheadIndex();
+    const n = shownRow?.row.x.length ?? 0;
+    const k = held ?? n - 1;
+    line.hidden = knob.hidden = mark.hidden = plot === null || n === 0;
+    el.dataset.playhead = held === null ? "" : String(held);
     describe();
-    if (plot === null || k === null || !shownRow) return;
+    updateControls();
+    if (plot === null || n === 0 || !shownRow) return;
     const x = plot.valToPos(shownRow.row.x[k], "x");
-    line.style.left = `${x}px`;
+    line.style.left = knob.style.left = `${x}px`;
     const y = shownRow.row.y[k];
     mark.hidden = typeof y !== "number" || !Number.isFinite(y);
     if (!mark.hidden) {
       mark.style.left = `${x}px`;
       mark.style.top = `${plot.valToPos(/** @type {number} */ (y), "y")}px`;
     }
+  };
+  /**
+   * Show the faint line and the label of a point under the pointer, or hide
+   * them with null.  The label sits on the side of the line toward the
+   * middle of the plot, so that it stays inside the plot.
+   * @param {number|null} k
+   */
+  const hint = (k) => {
+    ghost.hidden = ghostLabel.hidden = k === null || plot === null || !shownRow;
+    if (ghost.hidden || k === null || !plot || !shownRow) return;
+    const x = plot.valToPos(shownRow.row.x[k], "x");
+    ghost.style.left = ghostLabel.style.left = `${x}px`;
+    ghostLabel.textContent = pointText(k);
+    const middle = plot.valToPos((shownRow.row.x[0] + /** @type {number} */ (shownRow.row.x.at(-1))) / 2, "x");
+    ghostLabel.style.transform = x > middle ? "translateX(calc(-100% - 4px))" : "translateX(4px)";
   };
   /**
    * Move the playhead to a point of the row shown and save it to the model.
@@ -210,11 +325,12 @@ function render({ model, el }) {
   const stopReplay = () => {
     clearTimeout(replaying);
     replaying = undefined;
+    updateControls();
   };
   /**
    * Play the row from point k: the playhead moves to each later point where
    * the value changes, one step each stepMs, and then follows the latest
-   * point, whose tree is the tree of the last change.
+   * point, whose value is the value of the last change.
    * @param {number} k
    */
   const replayFrom = (k) => {
@@ -225,12 +341,24 @@ function render({ model, el }) {
     const step = () => {
       const next = steps.shift();
       replaying = undefined;
-      if (next === undefined) return;
-      setPlayhead(steps.length ? next : null);
-      if (steps.length) replaying = setTimeout(step, stepMs());
+      if (next !== undefined) {
+        setPlayhead(steps.length ? next : null);
+        if (steps.length) replaying = setTimeout(step, stepMs());
+      }
+      updateControls();
     };
     if (steps.length) replaying = setTimeout(step, stepMs());
+    updateControls();
   };
+  first.addEventListener("click", () => { stopReplay(); setPlayhead(0); });
+  // Play from the playhead, or from the first point when the playhead
+  // follows the latest point, as a player that has reached the end starts
+  // again.
+  play.addEventListener("click", () => {
+    if (replaying !== undefined) { stopReplay(); return; }
+    replayFrom(playheadIndex() ?? 0);
+  });
+  latest.addEventListener("click", () => { stopReplay(); setPlayhead(null); });
   /** The point of the row shown nearest a pointer event over the plot. @param {PointerEvent|MouseEvent} event */
   const indexAt = (event) => {
     const over = /** @type {Plot} */ (plot).over;
@@ -246,16 +374,29 @@ function render({ model, el }) {
   const listen = (over) => {
     // A sideways drag with a finger scrubs; a vertical one scrolls the page.
     over.style.touchAction = "pan-y";
+    over.style.cursor = "grab";
+    const release = () => {
+      scrubbing = false;
+      over.style.cursor = "grab";
+    };
     over.addEventListener("pointerdown", (event) => {
       if (event.button > 0 || !shownRow?.row.x.length) return;
       stopReplay();
       scrubbing = true;
+      over.style.cursor = "grabbing";
       try { over.setPointerCapture(event.pointerId); } catch { /* a pointer that is not active */ }
+      hint(null);
       setPlayhead(indexAt(event));
     });
-    over.addEventListener("pointermove", (event) => { if (scrubbing) setPlayhead(indexAt(event)); });
-    over.addEventListener("pointerup", () => { scrubbing = false; });
-    over.addEventListener("pointercancel", () => { scrubbing = false; });
+    // Before a press, the pointer shows the point that a press would take.
+    over.addEventListener("pointermove", (event) => {
+      if (!shownRow?.row.x.length) return;
+      if (scrubbing) setPlayhead(indexAt(event));
+      else if (event.pointerType !== "touch") hint(indexAt(event));
+    });
+    over.addEventListener("pointerleave", () => hint(null));
+    over.addEventListener("pointerup", release);
+    over.addEventListener("pointercancel", release);
     over.addEventListener("dblclick", (event) => {
       if (shownRow?.row.x.length) replayFrom(indexAt(event));
     });
@@ -280,7 +421,8 @@ function render({ model, el }) {
       stopReplay();
       setPlayhead(0);
     } else if (event.key === "Enter" || event.key === " ") {
-      replayFrom(playheadIndex() ?? 0);
+      if (replaying !== undefined) stopReplay();
+      else replayFrom(playheadIndex() ?? 0);
     } else if (event.key === "Escape") {
       stopReplay();
       setPlayhead(null);
@@ -340,14 +482,12 @@ function render({ model, el }) {
       legend: { show: false },
       // A drag moves the playhead; it does not zoom.
       cursor: { drag: { x: false, y: false } },
+      // uPlot sets its scales after it is made, so the playhead takes its
+      // place when the plot draws.
+      hooks: { draw: [() => place()] },
     }, [row.x, row.y], box);
-    const playhead = `var(--trace-playhead, ${PLAYHEAD})`;
-    Object.assign(line.style, { position: "absolute", top: "0", bottom: "0", width: "2px", marginLeft: "-1px",
-      background: playhead, pointerEvents: "none" });
-    Object.assign(mark.style, { position: "absolute", width: `${MARK_PX}px`, height: `${MARK_PX}px`,
-      boxSizing: "border-box", borderRadius: "50%", border: `2px solid ${playhead}`, background: colors.surface,
-      transform: "translate(-50%, -50%)", pointerEvents: "none" });
-    plot.over.append(line, mark);
+    plot.over.append(ghost, ghostLabel, line, knob, mark);
+    hint(null);
     listen(plot.over);
     place();
   };

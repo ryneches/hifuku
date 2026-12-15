@@ -19,12 +19,14 @@ hide:
     pinch, or the buttons in its corner; the fit button returns to the whole
     chart. When the tree changes, it moves to its new shape, and the
     branches that change glow for a moment; drag the tree to the right to
-    make this faster, or to the left to make it slower. Click a point of
-    the trace to see the niche's tree at that checkpoint, drag along the
-    trace to move through its trees, and double-click a point to replay
-    the changes from there. Escape, or a click on the last point, returns
-    to the latest tree. Double-click or double-tap the tree to save it as
-    a Newick file. The buttons at the right edge open and close the tools:
+    make this faster, or to the left to make it slower. The trace has a
+    playhead, like a video player: click a point to see the niche's tree
+    at that checkpoint, or drag along the trace to move through its trees.
+    The buttons under the trace go to the first point, replay the changes
+    from the playhead (or pause the replay), and return to the latest
+    tree; while the Latest button is lit, the tree follows the run.
+    Double-click or double-tap the tree to save it as a Newick file. The
+    buttons at the right edge open and close the tools:
     the trace, the tree, the diagnostics and this help. On a phone the tools
     are tabs in a sheet at the bottom of the screen: tap a tab or a niche to
     raise the sheet, and drag its grip to raise it further or lower it.

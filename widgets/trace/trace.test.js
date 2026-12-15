@@ -201,11 +201,13 @@ const playable = async (group, step = 600) => {
 
 test("the keys move the playhead between the points where the value changes", async () => {
   const { m, el, cleanup, key, line } = await playable("tp1");
+  // Following the latest point, the playhead is on the last point.
   expect(m.get("playhead")).toBeNull();
-  expect(line.hidden).toBe(true);
+  expect(line.hidden).toBe(false);
+  const atLatest = parseFloat(line.style.left);
   key("Home");
   expect(m.get("playhead")).toEqual({ key: "a", x: 100 });
-  expect(line.hidden).toBe(false);
+  expect(parseFloat(line.style.left)).toBeLessThan(atLatest);
   expect(el.querySelector(".trace-info")?.textContent).toBe("row a · -10.00 · point 1 of 5");
   key("ArrowRight");
   expect(m.get("playhead")).toEqual({ key: "a", x: 300 });
@@ -218,7 +220,51 @@ test("the keys move the playhead between the points where the value changes", as
   key("Home");
   key("Escape");
   expect(m.get("playhead")).toBeNull();
-  expect(el.querySelector(".trace-info")?.textContent).toBe("row a · -8.00 · 5 points");
+  expect(el.querySelector(".trace-info")?.textContent).toBe("row a · -8.00 · latest of 5 points");
+  cleanup();
+});
+
+test("the controls go to the first point, replay and pause, and return to the latest point", async () => {
+  const { m, el, cleanup } = await playable("tp5", 250);
+  const button = (/** @type {string} */ cls) => /** @type {HTMLButtonElement} */ (el.querySelector(cls));
+  const latest = button(".trace-latest"), play = button(".trace-play");
+  expect(latest.getAttribute("aria-pressed")).toBe("true");
+  expect(play.getAttribute("aria-label")).toBe("Replay from the first point");
+  button(".trace-first").click();
+  expect(m.get("playhead")).toEqual({ key: "a", x: 100 });
+  expect(latest.getAttribute("aria-pressed")).toBe("false");
+  expect(play.getAttribute("aria-label")).toBe("Replay from the playhead");
+  // Play, then pause after one step: the playhead stays where it is.
+  play.click();
+  expect(play.getAttribute("aria-label")).toBe("Pause");
+  vi.advanceTimersByTime(250);
+  expect(m.get("playhead")).toEqual({ key: "a", x: 300 });
+  play.click();
+  vi.advanceTimersByTime(1000);
+  expect(m.get("playhead")).toEqual({ key: "a", x: 300 });
+  expect(play.getAttribute("aria-label")).toBe("Replay from the playhead");
+  latest.click();
+  expect(m.get("playhead")).toBeNull();
+  expect(latest.getAttribute("aria-pressed")).toBe("true");
+  // From the latest point, play starts again at the first point.
+  play.click();
+  expect(m.get("playhead")).toEqual({ key: "a", x: 100 });
+  cleanup();
+});
+
+test("before a press, the pointer shows the value and the x of the point that a press would take", async () => {
+  const { el, cleanup, key, line } = await playable("tp6");
+  key("Home");
+  const p0 = parseFloat(line.style.left);
+  key("Escape");
+  const over = /** @type {HTMLElement} */ (el.querySelector(".u-over"));
+  const label = /** @type {HTMLElement} */ (el.querySelector(".trace-hover-label"));
+  expect(label.hidden).toBe(true);
+  over.dispatchEvent(new PointerEvent("pointermove", { clientX: p0, clientY: 10, pointerType: "mouse" }));
+  expect(label.hidden).toBe(false);
+  expect(label.textContent).toBe("-10.00 at 100 variations");
+  over.dispatchEvent(new PointerEvent("pointerleave", { pointerType: "mouse" }));
+  expect(label.hidden).toBe(true);
   cleanup();
 });
 

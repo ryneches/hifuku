@@ -46,28 +46,48 @@ plot again in the new colors.
 
 ## Playhead
 
-The playhead marks one point of the row shown, with a vertical line and a
-ring on the point (`--trace-playhead`, or `#e4572e`). The widget writes it
-to `playhead` as `{ key, x }`, and the code that feeds the widget reads it,
-for example to show the state of the row's item at that point. A playhead
-of null, and a playhead on the last point, follow the latest point: the
-widget writes null for the last point, and shows no line.
+The playhead works as the playhead of a player of a live stream. It is
+always on a point of the row shown, marked by a vertical line with a knob
+at its top and a ring on the point (`--trace-playhead`, or `#e4572e`). By
+default it follows the latest point: it is on the last point, and it moves
+on as points are added. Moved back, it stays on its point. The widget
+writes it to `playhead` as `{ key, x }`, or null while it follows the
+latest point, and the code that feeds the widget reads it, for example to
+show the state of the row's item at that point. A playhead put on the last
+point follows the latest point.
+
+Under the plot, a row of controls (`.trace-controls`):
+
+- a button that puts the playhead on the first point (`.trace-first`);
+- a button that replays from the playhead, or from the first point while
+  the playhead follows the latest point, and pauses a replay (`.trace-play`);
+- the line of text of the compact form (`.trace-info`): the row's title,
+  the value at the playhead, and "point k of n", or "latest of n points";
+- a button, Latest (`.trace-latest`), that returns the playhead to the
+  latest point. While the playhead follows the latest point it is pressed
+  (`aria-pressed="true"`): its border and its dot take the playhead's color.
+
+With no row, the controls are hidden and the empty message takes their
+place, so the widget keeps its height.
 
 | Input | Effect |
 |---|---|
+| pointer over the plot, before a press | a faint line and a label show the value and the x of the point that a press would take |
 | press on the plot | the playhead goes to the point nearest the pointer in x |
 | drag | the playhead follows the pointer from point to point |
 | double click | replay from the nearest point |
 | Left or Right arrow, while the plot has focus | the playhead goes to the last or the next point where the value changes; past the last change, it follows the latest point |
 | Home | the first point |
-| Enter or space | replay from the playhead, or from the first point |
+| Enter or space | replay from the playhead, or from the first point, or pause a replay |
 | Escape | stop a replay, and follow the latest point |
 
 A replay moves the playhead from its point to each later point where the
 value changes, one step each `step` ms, and ends on the latest point, whose
 value is the value of the last change. A press or a key stops it. A drag
-does not zoom the plot. The plot's overlay has `touch-action: pan-y`, so a
-sideways drag with a finger scrubs and a vertical one scrolls the page.
+does not zoom the plot. The plot's overlay has a grab cursor and
+`touch-action: pan-y`, so a sideways drag with a finger scrubs and a
+vertical one scrolls the page. The label names the x with the `labels`
+field's x label.
 
 A playhead belongs to one row: when the row shown changes to another key,
 the widget sets `playhead` to null. A playhead set from outside the widget
