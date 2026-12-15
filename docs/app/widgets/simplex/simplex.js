@@ -226,9 +226,18 @@ function color(t) {
   return `rgb(${c[0]},${c[1]},${c[2]})`;
 }
 
-/** The length of the color scale's bar, its side padding and its font size, in CSS pixels. */
-const SCALE_BAR = 180, SCALE_PAD = 12, SCALE_FONT = 11;
-/** The width of a character of a tick label, as a fraction of the font size, for the test of overlap. */
+/**
+ * The color scale is one row, so that it fits the margin of the home view:
+ * the label at the left, then the bar, with the ticks under it.  The length
+ * of the bar, the side padding, the font size of the ticks and of the
+ * label, and the height of the scale, in CSS pixels.
+ */
+const SCALE_BAR = 150, SCALE_PAD = 8, SCALE_FONT = 10, SCALE_LABEL_FONT = 11, SCALE_HEIGHT = 28;
+/** The top of the bar and its thickness, and the baseline of the tick labels, in CSS pixels. */
+const SCALE_BAR_TOP = 6, SCALE_BAR_THICK = 6, SCALE_TICK_BASE = 25;
+/** The scale's default distance from the bottom edge, in CSS pixels. */
+const SCALE_OFFSET = 4;
+/** The width of a character, as a fraction of the font size, for the test of overlap and the label's width. */
 const SCALE_CHAR = 0.62;
 /** The least space between two tick labels, in CSS pixels. */
 const SCALE_GAP = 6;
@@ -315,8 +324,13 @@ const OUTLINE = "#e4572e";
  * triangle.  A filled niche beyond it grows the view.
  */
 const CHART_REACH_CELLS = 3;
-/** The margin around the home view, in CSS pixels, which holds the anchor labels. */
-const CHART_MARGIN_PX = 28;
+/**
+ * The margin around the home view at its top and bottom, and at its sides,
+ * in CSS pixels.  The top and the bottom hold what a host lays over the
+ * chart's edges, such as the color scale; the sides hold only a little
+ * room, as the anchor labels are inside the home view.
+ */
+const CHART_MARGIN_PX = 28, CHART_SIDE_MARGIN_PX = 12;
 /** The least and the greatest zoom, against the home view. */
 const ZOOM_MIN = 0.5, ZOOM_MAX = 64;
 /** The zoom of one press of a zoom button or key, and the pan of one arrow key, in CSS pixels. */
@@ -368,6 +382,12 @@ class View {
     this.gap = "auto";
     /** The region of the plane in view, which only grows. @type {{x0: number, x1: number, y0: number, y1: number}|null} */
     this.bounds = null;
+    /**
+     * The room at each edge of the drawing that something laid over it takes,
+     * in CSS pixels, such as the color scale.  The home view keeps out of it,
+     * and out of CHART_MARGIN_PX where that is more.
+     */
+    this.insets = { top: 0, right: 0, bottom: 0, left: 0 };
     /** The geometry field last taken, so that an unchanged one keeps the view. */
     this.geometryText = "";
     /** The view: the filled cells, or a contour map of their values. @type {"cells"|"contour"} */
@@ -755,14 +775,20 @@ class View {
 
   /**
    * The transform from the plane to the canvas: the home view fitted to the
-   * drawing within CHART_MARGIN_PX of its edges, then the pan and zoom.
+   * drawing within CHART_MARGIN_PX of its edges, or within the insets where
+   * they are more, and centered in the room between them; then the pan and
+   * zoom.
    */
   frame() {
     const { x0, x1, y0, y1 } = /** @type {NonNullable<View["bounds"]>} */ (this.bounds);
     const width = this.width, height = this.height;
-    const pad = CHART_MARGIN_PX;
-    const s = Math.min((width - 2 * pad) / (x1 - x0 || 1), (height - 2 * pad) / (y1 - y0 || 1));
-    const ox = (width - s * (x1 - x0)) / 2, oy = (height - s * (y1 - y0)) / 2;
+    const left = Math.max(CHART_SIDE_MARGIN_PX, this.insets.left);
+    const right = Math.max(CHART_SIDE_MARGIN_PX, this.insets.right);
+    const top = Math.max(CHART_MARGIN_PX, this.insets.top), bottom = Math.max(CHART_MARGIN_PX, this.insets.bottom);
+    const s = Math.max(0, Math.min((width - left - right) / (x1 - x0 || 1), (height - top - bottom) / (y1 - y0 || 1)));
+    // oy is from the bottom edge, as the plane's y grows upward.
+    const ox = left + (width - left - right - s * (x1 - x0)) / 2;
+    const oy = bottom + (height - top - bottom - s * (y1 - y0)) / 2;
     const { k, dx, dy } = this.zoom;
     return {
       /** @param {number[]} p */
@@ -941,7 +967,10 @@ function viewOf(canvas) {
  * The default look of the frame around the canvas and of the zoom buttons.
  * Each rule is inside :where(), so it has no specificity, and any rule of a
  * host's style sheet overrides it.  On a coarse pointer (a touch screen) the
- * buttons are larger, and only the fit button shows, as a pinch zooms.
+ * buttons are larger, and only the fit button shows, as a pinch zooms; at
+ * the home view, where it does nothing, it is hidden, so that it does not
+ * cover the corner of the chart.  The color scale is SCALE_OFFSET from the
+ * bottom edge, in the home view's margin.
  */
 const STYLE = `
 :where(.simplex-frame) { position: relative; width: 100%; max-width: ${WIDTH}px; }
@@ -951,11 +980,12 @@ const STYLE = `
   border: 0; background: none; color: inherit; font: inherit; font-size: 16px; line-height: 1; cursor: pointer; }
 :where(.simplex-zoom button + button) { border-top: 1px solid rgb(128 128 128 / 0.5); }
 :where(.simplex-zoom button:disabled) { opacity: 0.4; cursor: default; }
-:where(.simplex-scale) { position: absolute; left: 8px; bottom: 8px; border-radius: 5px; pointer-events: none;
-  background: color-mix(in srgb, Canvas 85%, transparent); font-family: sans-serif; }
+:where(.simplex-scale) { position: absolute; left: 8px; bottom: ${SCALE_OFFSET}px; border-radius: 5px;
+  pointer-events: none; background: color-mix(in srgb, Canvas 85%, transparent); font-family: sans-serif; }
 @media (pointer: coarse) {
   :where(.simplex-zoom button) { width: 40px; height: 40px; }
   :where(.simplex-zoom [data-zoom="in"], .simplex-zoom [data-zoom="out"]) { display: none; }
+  :where(.simplex-zoom:has([data-zoom="fit"]:disabled)) { display: none; }
 }`;
 
 const SVG_NS = "http://www.w3.org/2000/svg";
@@ -987,13 +1017,18 @@ function drawScale(svg, view, label, gradient, mark = null) {
   svg.style.display = "";
   const { low, high, span } = range;
   svg.setAttribute("aria-label", `Color scale of ${label}, from ${tickText(low, 2)} to ${tickText(high, 2)}.`);
-  const width = SCALE_BAR + 2 * SCALE_PAD, height = 50;
-  const top = 18, bar = 8;
+  const top = SCALE_BAR_TOP, bar = SCALE_BAR_THICK;
+  // The bar starts after the label; the last tick label can reach past the
+  // bar's end by half its width.
+  const start = SCALE_PAD + Math.ceil(label.length * SCALE_LABEL_FONT * SCALE_CHAR) + 8;
+  const width = start + SCALE_BAR + SCALE_PAD + 16, height = SCALE_HEIGHT;
   svg.setAttribute("width", String(width));
   svg.setAttribute("height", String(height));
   svg.setAttribute("viewBox", `0 0 ${width} ${height}`);
+  svg.dataset.barStart = String(start);
+  svg.dataset.barEnd = String(start + SCALE_BAR);
   /** @param {number} v */
-  const xOf = (v) => SCALE_PAD + SCALE_BAR * (high > low ? (v - low) / span : 0.5);
+  const xOf = (v) => start + SCALE_BAR * (high > low ? (v - low) / span : 0.5);
   /** @param {string} name @param {Record<string, string|number>} attrs */
   const node = (name, attrs) => {
     const n = document.createElementNS(SVG_NS, name);
@@ -1001,12 +1036,12 @@ function drawScale(svg, view, label, gradient, mark = null) {
     return n;
   };
   const parts = [];
-  const title = node("text", { x: SCALE_PAD, y: 12, "font-size": SCALE_FONT, fill: "currentColor" });
+  const title = node("text", { x: SCALE_PAD, y: top + bar + 1, "font-size": SCALE_LABEL_FONT, fill: "currentColor" });
   title.textContent = label;
   parts.push(title);
   if (view.mode === "contour") {
     for (let k = 0; k < CONTOUR_BANDS; k++) {
-      parts.push(node("rect", { x: SCALE_PAD + (SCALE_BAR * k) / CONTOUR_BANDS, y: top,
+      parts.push(node("rect", { x: start + (SCALE_BAR * k) / CONTOUR_BANDS, y: top,
         width: SCALE_BAR / CONTOUR_BANDS + 0.5, height: bar, fill: color((k + 0.5) / CONTOUR_BANDS) }));
     }
   } else {
@@ -1016,12 +1051,12 @@ function drawScale(svg, view, label, gradient, mark = null) {
       grad.append(node("stop", { offset: k / SCALE_STOPS, "stop-color": color(k / SCALE_STOPS) }));
     }
     defs.append(grad);
-    parts.push(defs, node("rect", { x: SCALE_PAD, y: top, width: SCALE_BAR, height: bar, fill: `url(#${gradient})` }));
+    parts.push(defs, node("rect", { x: start, y: top, width: SCALE_BAR, height: bar, fill: `url(#${gradient})` }));
   }
   for (const t of niceTicks(low, high)) {
     const x = xOf(t.value);
-    parts.push(node("line", { x1: x, x2: x, y1: top + bar, y2: top + bar + 4, stroke: "currentColor", "stroke-width": 1 }));
-    const text = node("text", { x, y: top + bar + 16, "font-size": SCALE_FONT, "text-anchor": "middle",
+    parts.push(node("line", { x1: x, x2: x, y1: top + bar, y2: top + bar + 3, stroke: "currentColor", "stroke-width": 1 }));
+    const text = node("text", { x, y: SCALE_TICK_BASE, "font-size": SCALE_FONT, "text-anchor": "middle",
       fill: "currentColor" });
     text.textContent = t.text;
     parts.push(text);
@@ -1108,6 +1143,11 @@ function render({ model, el }) {
     view.support = typeof support === "number" && support > 0 ? support : 1;
     view.setValues(numbers(model.get("cells"), Int32Array), numbers(model.get("values"), Float32Array),
       numbers(model.get("places"), Float32Array));
+    // The home view keeps out of the color scale's row at the bottom, from
+    // before the first values come, so that the chart does not move then.
+    const offset = parseFloat(getComputedStyle(scale).bottom);
+    view.insets.bottom = model.get("scale") === false ? 0
+      : SCALE_HEIGHT + (Number.isFinite(offset) ? offset : SCALE_OFFSET) + 2;
     fit.disabled = view.atHome();
     view.draw();
   };

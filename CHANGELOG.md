@@ -19,6 +19,15 @@ describe only what is current.
 - While the walker probe runs, the readout names each walker count that
   it times.
 - The chart of the browser application names the gene on it.
+- The chart widget's color scale is one row, 28 pixels tall: the label at
+  the left of a bar of 150 pixels, with the ticks under it. It was 50
+  pixels tall. The home view keeps out of its row, so at the home view the
+  scale covers no cell. The home view's margin is 12 pixels at the sides,
+  where only the anchor labels' room was kept, and 28 at the top and the
+  bottom. On a touch screen the fit button hides at the home view. On a
+  phone of 390 by 844 pixels with the sheet raised, the scale covered 5 of
+  the 42 filled niches of the synthetic geneB survey and now covers none,
+  and the chart is 10% wider.
 - On a phone held upright, the browser application's sheet shows the trace
   and the tree together, so that the playhead and the tree it sets are in
   view at once. It has two heights, lowered and raised to half the application, and no tabs. Its

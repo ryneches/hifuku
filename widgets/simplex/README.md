@@ -80,19 +80,27 @@ apex label is above it; otherwise each label is out from the triangle's
 center along the line through its vertex.
 
 The home view holds the triangle grown outward by 3 cells on each side
-(each barycentric coordinate down to -3 cells), with a margin of 28 CSS
-pixels. It grows to hold cells outside that region, and does not shrink, so
-the chart does not move as cells arrive. A new `geometry` starts the view
-again.
+(each barycentric coordinate down to -3 cells), with a margin of 12 CSS
+pixels at the sides and 28 at the top and the bottom. At the bottom, while
+the color scale is on, it keeps out of the scale's row: 28 pixels, the
+scale's distance from the edge, and 2 to spare. The row is kept from before
+the first values come, so that the chart does not move then. The anchor
+labels are inside the home view, and a host's overlays at the top corners,
+such as a name or a switch, fall beside the triangle's apex, where there
+are no cells. The home view grows to hold cells outside that region, and
+does not shrink, so the chart does not move as cells arrive. A new
+`geometry` starts the view again.
 
 ## Color scale
 
-The color scale, in the chart's bottom left corner, has the `scale` label
-over a bar of the colors from the lowest value to the highest: continuous
-for the cells, and the twelve bands of the contour view. Its ticks are at
-round values (`niceTicks`): multiples of a step of 1, 2 or 5 times a power
-of ten, the smallest step at which two labels on the 180-pixel bar are at
-least the widest label plus 6 pixels apart. Each label has the decimals of
+The color scale, in the chart's bottom left corner, is one row, 28 pixels
+tall, so that it fits the home view's bottom margin: the `scale` label at
+the left, then a bar of 150 pixels of the colors from the lowest value to
+the highest, continuous for the cells and the twelve bands of the contour
+view, with its ticks under it. Its ticks are at round values (`niceTicks`):
+multiples of a step of 1, 2 or 5 times a power of ten, the smallest step at
+which two labels on the bar are at least the widest label plus 6 pixels
+apart. Each label has the decimals of
 the step and a true minus sign, so a range of -1571.3 to -1561.2 has ticks
 at −1570 and −1565. A mark on the bar shows the value of the selected
 cell, or else the hovered one, or the `mark` field's value for that cell,
@@ -115,7 +123,8 @@ held to the bar's range. The scale is an SVG element of class
 The zoom is between 0.5 and 64 times the home view. The canvas has
 `touch-action: none`, so a finger on the chart pans it and does not scroll
 the page. On a coarse pointer (a touch screen) the buttons are larger and
-only the fit button shows.
+only the fit button shows, and only away from the home view, so that at
+the home view nothing covers the chart's bottom right corner.
 
 While a pan or a zoom goes on, the contour view moves and scales the map
 last drawn, and draws it again sharp 150 ms after the last change.

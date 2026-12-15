@@ -385,7 +385,7 @@ test("binary fields arrive as a DataView in a notebook, and read the same", asyn
 const pointer = (el, type, id, x, y) => /** @type {HTMLCanvasElement} */ (el.querySelector("canvas"))
   .dispatchEvent(new PointerEvent(type, { pointerId: id, clientX: x, clientY: y, button: 0, pointerType: "touch", bubbles: true }));
 
-test("the home view holds the triangle grown by three niches, within a margin of 28 pixels", async () => {
+test("the home view holds the triangle grown by three niches, within its margins", async () => {
   const el = document.createElement("div");
   const cleanup = await mount(simplex, el, modelOf("z1", [], []));
   const view = viewOf(el);
@@ -394,12 +394,12 @@ test("the home view holds the triangle grown by three niches, within a margin of
   const reach = [view.geometry.point(1 + 2 * r, -r), view.geometry.point(-r, 1 + 2 * r), view.geometry.point(-r, -r)]
     .map((/** @type {number[]} */ p) => view.toCss(p));
   const xs = reach.map((p) => p[0]), ys = reach.map((p) => p[1]);
-  for (const v of [...xs, ...ys]) expect(v).toBeGreaterThanOrEqual(28 - 1e-9);
-  for (const x of xs) expect(x).toBeLessThanOrEqual(720 - 28 + 1e-9);
-  for (const y of ys) expect(y).toBeLessThanOrEqual(620 - 28 + 1e-9);
-  // The grown triangle touches the margin on its tighter side.
-  const touches = [Math.min(...xs), 720 - Math.max(...xs), Math.min(...ys), 620 - Math.max(...ys)];
-  expect(Math.min(...touches)).toBeCloseTo(28, 6);
+  // 12 pixels at the sides, 28 at the top, and at the bottom the color
+  // scale's row: 28 pixels, 4 from the edge, and 2 to spare.
+  const room = [Math.min(...xs) - 12, 720 - 12 - Math.max(...xs), Math.min(...ys) - 28, 620 - 34 - Math.max(...ys)];
+  for (const v of room) expect(v).toBeGreaterThanOrEqual(-1e-9);
+  // The grown triangle touches the margins on its tighter axis.
+  expect(Math.min(...room)).toBeCloseTo(0, 6);
   cleanup();
 });
 
@@ -509,9 +509,9 @@ test("the drawing takes the size and the shape the canvas is shown at, so the ma
   const r = 0.75;
   const xs = [view.geometry.point(1 + 2 * r, -r), view.geometry.point(-r, 1 + 2 * r), view.geometry.point(-r, -r)]
     .map((/** @type {number[]} */ p) => view.toCss(p)[0]);
-  // The grown triangle fills the width but for 28 CSS pixels on each side.
-  expect(Math.min(...xs)).toBeCloseTo(28, 6);
-  expect(Math.max(...xs)).toBeCloseTo(390 - 28, 6);
+  // The grown triangle fills the width but for 12 CSS pixels on each side.
+  expect(Math.min(...xs)).toBeCloseTo(12, 6);
+  expect(Math.max(...xs)).toBeCloseTo(390 - 12, 6);
   // A shape beyond the limits is held at four times as tall as it is wide.
   show(100, 1000);
   expect([view.width, view.height]).toEqual([100, 400]);
@@ -520,24 +520,24 @@ test("the drawing takes the size and the shape the canvas is shown at, so the ma
 
 test("the ticks of the color scale are the roundest values whose labels do not touch", () => {
   const texts = (/** @type {number} */ lo, /** @type {number} */ hi) => niceTicks(lo, hi).map((t) => t.text);
-  // On a bar of 180 pixels, at 6.82 pixels a character and a gap of 6: a
-  // range of 10.1 puts steps of 5 89 pixels apart, and labels of 5
-  // characters need 40.1; a step of 2 is 35.6 apart, too close.
+  // On a bar of 150 pixels, at 6.2 pixels a character and a gap of 6: a
+  // range of 10.1 puts steps of 5 74.3 pixels apart, and labels of 5
+  // characters need 37; a step of 2 is 29.7 apart, too close.
   expect(texts(-1571.3, -1561.2)).toEqual(["−1570", "−1565"]);
-  // A step of 0.2 is 62 pixels apart; labels of 7 characters need 53.7.
+  // A step of 0.2 is 51.7 pixels apart; labels of 7 characters need 49.4.
   expect(texts(-1565.89, -1565.31)).toEqual(["−1565.8", "−1565.6", "−1565.4"]);
-  // A step of 0.02 is 40 pixels apart; "-0.04" needs 40.1.
+  // A step of 0.02 is 33.3 pixels apart; "-0.04" needs 37.
   expect(texts(-0.04, 0.05)).toEqual(["0.00", "0.05"]);
-  // A step of 500 is 75.6 pixels apart; a step of 200, 30.3.
+  // A step of 500 is 63 pixels apart; a step of 200, 25.2.
   expect(texts(-48210, -47020)).toEqual(["−48000", "−47500"]);
   // Every tick is in the range, and no two labels touch.
   for (const [lo, hi] of [[-1571.3, -1561.2], [3, 3.0004], [-9e5, -1e3], [0.1, 0.9], [-1e-6, 2e-6]]) {
     const ticks = niceTicks(lo, hi);
     expect(ticks.length).toBeGreaterThanOrEqual(1);
     for (const t of ticks) expect(t.value >= lo - 1e-9 && t.value <= hi + 1e-9).toBe(true);
-    const widest = Math.max(...ticks.map((t) => t.text.length)) * 11 * 0.62;
+    const widest = Math.max(...ticks.map((t) => t.text.length)) * 10 * 0.62;
     for (let k = 1; k < ticks.length; k++) {
-      expect((180 * (ticks[k].value - ticks[k - 1].value)) / (hi - lo)).toBeGreaterThanOrEqual(widest + 6);
+      expect((150 * (ticks[k].value - ticks[k - 1].value)) / (hi - lo)).toBeGreaterThanOrEqual(widest + 6);
     }
   }
   // A single value has one tick, with two decimals.
@@ -567,16 +567,20 @@ test("the color scale names its values, ticks round values, and marks the select
   channel("c1").publish({ kind: "select", key: "1,1" });
   const mark = /** @type {SVGPathElement} */ (svg.querySelector("path"));
   const x = Number(/** @type {string} */ (mark.getAttribute("d")).slice(1).split(",")[0]) + 4;
+  // One row: the label, then the bar.  "log-likelihood" has 14 characters,
+  // ceil(14 * 11 * 0.62) = 96 pixels, so the bar starts at 8 + 96 + 8 = 112
+  // and ends 150 pixels on, and the scale is 28 pixels tall.
+  expect([svg.dataset.barStart, svg.dataset.barEnd, svg.getAttribute("height")]).toEqual(["112", "262", "28"]);
   // The value of cell (1, 1) is the highest, at the bar's right end.
-  expect(x).toBeCloseTo(12 + 180, 3);
+  expect(x).toBeCloseTo(262, 3);
   // A mark of the model for the cell moves the mark to the mark's value:
   // -1566.25 is halfway along the bar from -1571.3 to -1561.2.
   const markX = () => Number(/** @type {string} */ (svg.querySelector("path")?.getAttribute("d")).slice(1).split(",")[0]) + 4;
   model.set("mark", { key: "1,1", value: -1566.25 });
-  expect(markX()).toBeCloseTo(12 + 90, 3);
+  expect(markX()).toBeCloseTo(112 + 75, 3);
   // A mark for another cell does not move it.
   model.set("mark", { key: "0,0", value: -1571.3 });
-  expect(markX()).toBeCloseTo(12 + 180, 3);
+  expect(markX()).toBeCloseTo(262, 3);
   model.set("mark", null);
   // False hides the scale, and so do no values.
   model.set("scale", false);
@@ -585,6 +589,26 @@ test("the color scale names its values, ticks round values, and marks the select
   model.set("cells", new Int32Array(0));
   model.set("values", new Float32Array(0));
   expect(svg.style.display).toBe("none");
+  cleanup();
+});
+
+test("the home view keeps out of the color scale's row at the bottom, before any values come", async () => {
+  const model = createModel({ geometry, cells: new Int32Array(0), values: new Float32Array(0), selected: null,
+    scale: "log-likelihood", group: "c2" });
+  const el = document.createElement("div");
+  const cleanup = await mount(simplex, el, model);
+  const view = /** @type {any} */ (viewOfCanvas(/** @type {HTMLCanvasElement} */ (el.querySelector("canvas"))));
+  // The scale's 28 pixels, its offset of 4 from the edge, and 2 to spare.
+  expect(view.insets.bottom).toBe(34);
+  const lowest = () => {
+    const { x0, x1, y0, y1 } = view.bounds, { to } = view.frame();
+    return Math.max(...[[x0, y0], [x1, y0], [x0, y1], [x1, y1]].map((p) => to(p)[1]));
+  };
+  expect(lowest()).toBeLessThanOrEqual(view.height - 34 + 1e-9);
+  // Without a scale, the margin alone: 28 pixels.
+  model.set("scale", false);
+  expect(view.insets.bottom).toBe(0);
+  expect(lowest()).toBeLessThanOrEqual(view.height - 28 + 1e-9);
   cleanup();
 });
 
