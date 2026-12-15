@@ -89,35 +89,47 @@ try {
     return m !== null && Number(m[1]) >= least;
   }, n, { timeout: 120000 });
   await readout.filter({ hasText: "Chart of" }).waitFor({ timeout: 60000 });
+
+  // The first visit opens with the welcome, over the page: a few steps and
+  // the request to save.  Nothing is saved before the reader agrees, and
+  // once the reader agrees the welcome does not show again.
+  /** The page's items in the browser's storage. */
+  const storedKeys = () => page.evaluate(() => Object.keys(localStorage).filter((k) => k.startsWith("hifuku.")).sort());
+  const welcome = page.locator(".hifuku-app dialog.welcome");
+  const welcomed = await welcome.isVisible() && (await welcome.locator("ol li").count()) === 3
+    && /Welcome/.test((await welcome.locator("h2").textContent()) ?? "");
+  const unwritten = await storedKeys();
+  await welcome.getByRole("button", { name: "Save settings and start" }).click();
+  check(welcomed && unwritten.length === 0 && await welcome.isHidden()
+    && JSON.stringify(await storedKeys()) === JSON.stringify(["hifuku.consent"]),
+    "the first visit opens with the welcome, nothing is saved before the reader agrees, and Save writes the consent");
+  await page.reload();
+  await readout.filter({ hasText: "Chart of" }).waitFor({ timeout: 120000 });
+  check(await welcome.isHidden(), "once the reader agrees to save, the welcome does not show again");
   await page.selectOption(".hifuku-app select >> nth=1", "geneB");
   check((await primary.textContent()) === "Illuminate", "the primary button reads Illuminate before a run");
 
-  // The help is a tool: it closes, stays closed after a reload, and its
-  // button on the rail opens it again.
-  const helpTool = page.locator(".hifuku-app .tool-help");
-  const helpButton = page.locator(".hifuku-app .rail-button[aria-controls=panel-help]");
-  const helpShown = await helpTool.isVisible();
-  /** The page's items in the browser's storage. */
-  const storedKeys = () => page.evaluate(() => Object.keys(localStorage).filter((k) => k.startsWith("hifuku.")).sort());
-  const consentBar = page.locator(".hifuku-app .consent");
-  const beforeAsking = await consentBar.isHidden();
-  await helpTool.locator(".tool-close").click();
-  const helpClosed = await helpTool.isHidden();
-  // The first setting asks to save; until the reader agrees, nothing is written.
-  const asked = await consentBar.isVisible();
-  const unwritten = await storedKeys();
-  await consentBar.getByRole("button", { name: "Save" }).click();
-  check(beforeAsking && asked && unwritten.length === 0 && await consentBar.isHidden()
-    && JSON.stringify(await storedKeys()) === JSON.stringify(["hifuku.consent", "hifuku.openTools"]),
-    "the first setting asks to save it, nothing is written before the reader agrees, and Save writes it");
-  await page.reload();
-  await readout.filter({ hasText: "Chart of" }).waitFor({ timeout: 120000 });
-  const helpStaysClosed = await helpTool.isHidden();
+  // The help is a dialog of sections, opened from the rail.
+  const helpButton = page.locator(".hifuku-app .rail .help-button");
+  const helpDialog = page.locator(".hifuku-app dialog.help");
   await helpButton.click();
-  check(helpShown && helpClosed && helpStaysClosed && await helpTool.isVisible()
-    && await helpButton.getAttribute("aria-pressed") === "true",
-    "the help tool closes, stays closed after a reload, and its rail button opens it again");
-  await helpTool.locator(".tool-close").click();
+  const sections = await helpDialog.locator("h3").allTextContents();
+  await helpDialog.getByRole("button", { name: "Close", exact: true }).click();
+  check(sections.length >= 5 && sections.includes("Run a survey") && await helpDialog.isHidden(),
+    "the help button opens the help, in sections with headings, and Close closes it");
+  // The settings show alone in the tool column, and the tools open before
+  // show again when they close; the settings are never one of the open tools.
+  const settingsButton = page.locator(".hifuku-app .rail-button[aria-controls=panel-settings]");
+  const toolShown = (/** @type {string} */ id) => page.locator(`.hifuku-app .tool-${id}`).isVisible();
+  await settingsButton.click();
+  const alone = await toolShown("settings") && !(await toolShown("trace")) && !(await toolShown("tree"));
+  await settingsButton.click();
+  const back = !(await toolShown("settings")) && await toolShown("trace") && await toolShown("tree");
+  await settingsButton.click();
+  await page.locator(".hifuku-app .tool-settings .tool-close").click();
+  check(alone && back && !(await toolShown("settings")) && await toolShown("trace")
+    && !(await page.evaluate(() => localStorage.getItem("hifuku.openTools") ?? "")).includes("settings"),
+    "the settings show alone in the tool column, and the other tools show again when they close");
   // On a wide screen the application fits the window: the page does not scroll.
   const fits = await page.evaluate(() => document.documentElement.scrollHeight <= window.innerHeight + 1);
   check(fits, "on a wide screen the application fits the window, and the page does not scroll");
@@ -247,8 +259,8 @@ try {
     && await settingsTool.getByRole("checkbox", { name: "Show leaf names" }).isChecked()
     && measuredLines.length === 1 && /^\S.*: \d+ walkers, measured .+, Hifuku \d/.test(measuredLines[0]),
     "with consent the labels and the walker counts are saved, and the settings tool lists the settings");
-  await page.getByRole("checkbox", { name: "Labels", exact: true }).uncheck();
   await settingsTool.locator(".tool-close").click();
+  await page.getByRole("checkbox", { name: "Labels", exact: true }).uncheck();
 
   const [download] = await Promise.all([page.waitForEvent("download"), page.getByRole("button", { name: "Download JSON" }).click()]);
   const text = await readFile(await download.path(), "utf8");
@@ -339,30 +351,35 @@ try {
   await page.waitForTimeout(1000);
   check((await primary.textContent()) === "Illuminate" && await primary.isEnabled(),
     "a new gene while paused discards the paused run");
-  // Clear all saved data removes every item; the page does not ask again in
-  // the visit, and the next visit is the first state again: a setting asks
-  // to save.  (Last, as the runs above share the walker count it removes.)
+  // Clear all saved data removes every item, and nothing is saved for the
+  // rest of the visit.  The next visit is the first state again: the
+  // welcome shows, and without Save it shows at each visit.  (Last, as the
+  // runs above share the walker count it removes.)
   await page.locator(".hifuku-app .rail-button[aria-controls=panel-settings]").click();
   await settingsTool.getByRole("button", { name: "Clear all saved data" }).click();
   const cleared = await storedKeys();
   await page.locator(".hifuku-app .view-switch button[data-mode=contour]").click();
-  check(cleared.length === 0 && (await storedKeys()).length === 0 && await consentBar.isHidden()
+  check(cleared.length === 0 && (await storedKeys()).length === 0 && await welcome.isHidden()
     && /last for this visit/.test((await settingsTool.locator(".settings-status").textContent()) ?? ""),
-    "clearing all saved data removes every item, and the page does not ask again in the visit");
-  const unsavedAfterClear = (await storedKeys()).length === 0;
+    "clearing all saved data removes every item, and nothing more is saved in the visit");
   await page.reload();
   await readout.filter({ hasText: "Chart of" }).waitFor({ timeout: 120000 });
+  const welcomedAgain = await welcome.isVisible();
+  await welcome.getByRole("button", { name: "Start without saving" }).click();
   await page.locator(".hifuku-app .view-switch button[data-mode=contour]").click();
-  const askedAgain = await consentBar.isVisible() && (await storedKeys()).length === 0;
-  await consentBar.getByRole("button", { name: "Not now" }).click();
-  check(unsavedAfterClear && askedAgain && await consentBar.isHidden(),
-    "after clearing, nothing is saved in the visit, and the next visit asks again before it saves");
+  const unsaved = (await storedKeys()).length === 0;
+  await page.reload();
+  await readout.filter({ hasText: "Chart of" }).waitFor({ timeout: 120000 });
+  check(welcomedAgain && unsaved && await welcome.isVisible(),
+    "after clearing, the next visit shows the welcome, and without Save it shows again at the next");
+  await welcome.getByRole("button", { name: "Start without saving" }).click();
 
   // Reduced motion: the running button does not move.
   const still = await browser.newPage({ reducedMotion: "reduce", viewport: { width: 1280, height: 1100 } });
   still.on("pageerror", (e) => errors.push(e.message));
   await still.goto(`${base}/app/${software ? "?software" : ""}`);
   await still.locator(".hifuku-app .readout").filter({ hasText: "Chart of" }).waitFor({ timeout: 120000 });
+  await still.getByRole("button", { name: "Start without saving" }).click();
   await still.locator(".hifuku-app .md-button--primary").click();
   await still.locator(".hifuku-app .md-button--primary.running").waitFor({ timeout: 60000 });
   const animation = await still.locator(".hifuku-app .md-button--primary").evaluate(
@@ -388,6 +405,13 @@ try {
   await phone.goto(`${base}/app/${software ? "?software" : ""}`);
   const phoneReadout = phone.locator(".hifuku-app .readout");
   await phoneReadout.filter({ hasText: "Chart of" }).waitFor({ timeout: 120000 });
+  // The welcome fits the phone's screen.
+  const welcomeFits = await phone.locator(".hifuku-app dialog.welcome").evaluate((d) => {
+    const b = d.getBoundingClientRect();
+    return b.left >= 0 && b.right <= window.innerWidth && b.top >= 0 && b.bottom <= window.innerHeight;
+  });
+  check(welcomeFits, "on a phone the welcome fits the screen");
+  await phone.getByRole("button", { name: "Start without saving" }).click();
   const app = phone.locator(".hifuku-app");
   const sheetHeight = () => app.evaluate((a) => /** @type {HTMLElement} */ (a).dataset.sheet);
   const phoneFits = await phone.evaluate(() => document.documentElement.scrollHeight <= window.innerHeight + 1);

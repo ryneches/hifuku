@@ -55,22 +55,27 @@
 .hifuku-app .rail { grid-area: rail; }
 .hifuku-app .statusbar { grid-area: status; }
 .hifuku-app .grip { grid-area: grip; }
-.hifuku-app .consent { grid-area: consent; }
-/* The bar that asks to save the settings: a row under the commands, until
-   the reader answers. */
-.hifuku-app .consent { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem 1rem;
-  padding: 0.4rem 0.8rem; font-size: 0.7rem; background: color-mix(in srgb, var(--md-primary-fg-color) 8%,
-  var(--md-default-bg-color)); border-bottom: 1px solid var(--hf-line); }
-.hifuku-app .consent[hidden] { display: none; }
-.hifuku-app .consent p { margin: 0; flex: 1 1 12rem; }
-/* On a phone, the buttons beside the question, so the bar takes less of the chart's height. */
-.hifuku-app[data-layout="sheet"] .consent { flex-wrap: nowrap; padding: 0.3rem 0.6rem; gap: 0.5rem; }
-.hifuku-app[data-layout="sheet"] .consent p { flex: 1 1 0; min-width: 0; }
-.hifuku-app .consent-actions { display: flex; gap: 0.5rem; }
-.hifuku-app .consent .consent-save { color: var(--md-primary-bg-color); background: var(--md-primary-fg-color);
-  border-color: var(--md-primary-fg-color); }
-.hifuku-app .consent .md-button, .hifuku-app .settings .md-button { margin: 0; padding: 0.25em 0.9em;
+/* The page's dialogs, the welcome and the help: the browser's dialog
+   element, in the site's colors, over a dimmed page.  The help scrolls in
+   its body, so its buttons stay in view. */
+.hifuku-app .hifuku-dialog { width: min(34rem, calc(100vw - 2rem)); max-height: min(40rem, calc(100vh - 2rem));
+  padding: 0; border: 0; border-radius: 0.4rem; color: var(--md-default-fg-color);
+  background: var(--md-default-bg-color); box-shadow: var(--md-shadow-z3); }
+.hifuku-app .hifuku-dialog[open] { display: flex; flex-direction: column; }
+.hifuku-app .hifuku-dialog::backdrop { background: rgb(0 0 0 / 0.45); }
+.md-typeset .hifuku-app .hifuku-dialog h2 { margin: 0; padding: 1rem 1.2rem 0.4rem; font-size: 1rem;
+  font-weight: 700; color: var(--md-default-fg-color); }
+.md-typeset .hifuku-app .dialog-body { padding: 0 1.2rem; overflow: auto; font-size: 0.75rem; }
+.md-typeset .hifuku-app .dialog-body h3 { margin: 1rem 0 0.3rem; font-size: 0.8rem; font-weight: 700; }
+.md-typeset .hifuku-app .dialog-body h3:first-child { margin-top: 0.2rem; }
+.md-typeset .hifuku-app .dialog-body p, .md-typeset .hifuku-app .dialog-body ol { margin: 0 0 0.6em; }
+.md-typeset .hifuku-app .dialog-note { color: var(--hf-muted); font-size: 0.7rem; }
+.hifuku-app .dialog-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 0.5rem;
+  padding: 0.8rem 1.2rem 1rem; }
+.hifuku-app .dialog-actions .md-button, .hifuku-app .settings .md-button { margin: 0; padding: 0.25em 0.9em;
   font-size: 0.7rem; cursor: pointer; }
+.hifuku-app .dialog-actions .dialog-primary { color: var(--md-primary-bg-color); background: var(--md-primary-fg-color);
+  border-color: var(--md-primary-fg-color); }
 /* The settings tool: a two-column list like the diagnostics. */
 .md-typeset .hifuku-app .settings { font-size: 0.7rem; color: var(--hf-muted); }
 .md-typeset .hifuku-app .settings p { margin: 0 0 0.6rem; }
@@ -171,8 +176,6 @@
   border-bottom: 1px solid var(--hf-line); }
 .hifuku-app .tool.tool-trace { flex: 0 0 auto; }
 .hifuku-app .tool.grow { flex: 1 1 0; min-height: 10rem; }
-.hifuku-app .tool.tool-help { flex: 1 1 8rem; }
-.hifuku-app .tool.tool-settings { flex: 2 1 14rem; min-height: 9rem; }
 .hifuku-app .tool-head { display: flex; align-items: center; gap: 0.5rem; padding: 0.5rem 0.4rem 0.2rem 0.8rem; }
 .md-typeset .hifuku-app .tool-title { font-size: 0.75rem; font-weight: 700; margin: 0; letter-spacing: 0;
   color: var(--md-default-fg-color); }
@@ -227,8 +230,6 @@
 .hifuku-app svg.tree .edge { stroke: currentColor; }
 .hifuku-app svg.tree text { fill: currentColor; font-family: var(--md-text-font-family, sans-serif); }
 .hifuku-app .note { font-size: 0.7rem; color: var(--hf-muted); margin: 0.3rem 0; }
-.md-typeset .hifuku-app .help-text { font-size: 0.7rem; }
-.md-typeset .hifuku-app .help-text p { margin: 0 0 0.6em; }
 
 /* The diagnostics: a two-column list, and the probe's rates below it. */
 .md-typeset .hifuku-app .diagnostics { font-size: 0.7rem; color: var(--hf-muted); }
@@ -250,12 +251,15 @@
 /* ---- The wide layout ---- */
 .hifuku-app[data-layout="wide"] {
   grid-template-columns: minmax(0, 1fr) var(--hf-tools-width) var(--hf-rail-width);
-  grid-template-rows: auto auto auto minmax(0, 1fr) auto;
-  grid-template-areas: "controls controls controls" "progress progress progress" "consent consent consent"
+  grid-template-rows: auto auto minmax(0, 1fr) auto;
+  grid-template-areas: "controls controls controls" "progress progress progress"
                        "canvas side rail" "status status status";
 }
 /* With every tool closed, the chart takes the column's width. */
 .hifuku-app[data-layout="wide"]:has(.side.empty) { grid-template-columns: minmax(0, 1fr) 0 var(--hf-rail-width); }
+/* The settings, alone in the column (the tools module hides the others,
+   which keep their state), fill it. */
+.hifuku-app[data-layout="wide"][data-overlay="settings"] .side .tool.tool-settings { flex: 1 1 0; max-height: none; }
 .hifuku-app[data-layout="wide"] .side { border-left: 1px solid var(--hf-line); }
 .hifuku-app[data-layout="wide"] .side.empty { border-left: 0; }
 .hifuku-app[data-layout="wide"] .rail { border-left: 1px solid var(--hf-line); }
@@ -270,8 +274,8 @@
 .hifuku-app[data-layout="sheet"] {
   --hf-sheet: 0px;
   grid-template-columns: minmax(0, 1fr);
-  grid-template-rows: auto auto auto minmax(6rem, 1fr) auto auto var(--hf-sheet);
-  grid-template-areas: "controls" "progress" "consent" "canvas" "grip" "status" "side";
+  grid-template-rows: auto auto minmax(6rem, 1fr) auto auto var(--hf-sheet);
+  grid-template-areas: "controls" "progress" "canvas" "grip" "status" "side";
   transition: grid-template-rows 0.25s ease;
 }
 .hifuku-app[data-layout="sheet"][data-sheet="open"] { --hf-sheet: 50%; }
@@ -292,7 +296,6 @@
 .hifuku-app[data-layout="sheet"] .tool.tool-trace { flex: 0 0 auto; }
 .hifuku-app[data-layout="sheet"] .tool.tool-tree { flex: 1 1 0; min-height: 0; position: relative; }
 .hifuku-app[data-layout="sheet"] .tool.tool-diagnostics,
-.hifuku-app[data-layout="sheet"] .tool.tool-help,
 .hifuku-app[data-layout="sheet"] .tool.tool-settings { display: none; }
 .hifuku-app[data-layout="sheet"] .tool-trace .tool-head { display: none; }
 .hifuku-app[data-layout="sheet"] .tool-trace .tool-body { padding-top: 0.4rem; padding-bottom: 0; }
@@ -300,13 +303,12 @@
   padding: 0; z-index: 1; }
 .hifuku-app[data-layout="sheet"] .tool-tree .tool-head > :not(.toggle) { display: none; }
 .hifuku-app[data-layout="sheet"] .tool-tree .tree-panel .note { padding-right: 4rem; }
-/* The diagnostics or the help over the trace and the tree, with its
+/* The diagnostics or the settings over the trace and the tree, with its
    heading and its close button. */
 .hifuku-app[data-layout="sheet"][data-overlay] .tool { display: none; }
 .hifuku-app[data-layout="sheet"][data-overlay="diagnostics"] .tool.tool-diagnostics,
-.hifuku-app[data-layout="sheet"][data-overlay="help"] .tool.tool-help,
 .hifuku-app[data-layout="sheet"][data-overlay="settings"] .tool.tool-settings { display: flex; flex: 1 1 0; }
-/* The menu's Diagnostics and Help belong to the sheet layout. */
+/* The menu's Diagnostics, Help and Settings belong to the sheet layout. */
 .hifuku-app:not([data-layout="sheet"]) .menu .menu-tool { display: none; }
 /* The sheet's grip, as the top of the surface. */
 .hifuku-app[data-layout="sheet"] .grip { display: grid; place-items: center; height: 1.4rem; padding: 0; border: 0;

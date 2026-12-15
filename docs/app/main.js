@@ -5,7 +5,7 @@ import { Backend } from "./backend.js";
 import { createAnnouncer } from "./announce.js";
 import { controlsFor, nextState } from "./controls.js";
 import { createDiagnostics, probeMessage } from "./diagnostics.js";
-import { createTools, ICONS } from "./tools.js";
+import { createTools, icon, ICONS } from "./tools.js";
 import { createPause, runSurvey } from "./driver.js";
 import { loadFramework, surveyJson } from "./format.js";
 import { Session } from "./session.js";
@@ -50,17 +50,40 @@ function el(tag, attrs = {}, children = []) {
 }
 
 /**
- * The text of the page's help note, taken out of the note, for the help
- * tool; the note itself is removed.  Null when the page has none.
- * @returns {HTMLElement|null}
+ * The text and the title of one of the page's notes (the welcome, or the
+ * help), taken out of the note for a dialog; the note itself is removed.
+ * Null when the page has none.
+ * @param {string} selector
+ * @returns {{title: string, body: HTMLElement}|null}
  */
-function helpText() {
-  const note = document.querySelector(".hifuku-help");
+function takeNote(selector) {
+  const note = document.querySelector(selector);
   if (!note) return null;
-  const body = el("div", { class: "help-text" });
+  const title = note.querySelector(".admonition-title")?.textContent?.trim() ?? "";
+  const body = el("div", { class: "dialog-text" });
   body.append(...Array.from(note.children).filter((c) => !c.classList.contains("admonition-title")));
+  // The theme's permalinks of the headings point into the page, not the dialog.
+  for (const link of Array.from(body.querySelectorAll("a.headerlink"))) link.remove();
   note.remove();
-  return body;
+  return { title, body };
+}
+
+/**
+ * A modal dialog of the page: a heading, a body, and buttons, on the
+ * browser's dialog element, which keeps the focus in it and closes on
+ * Escape.  The dialog is in root, so that the page's styles reach it.
+ * @param {HTMLElement} root
+ * @param {string} cls
+ * @param {string} title
+ * @param {Node[]} body
+ * @param {Node[]} actions
+ */
+function dialog(root, cls, title, body, actions) {
+  const id = `hifuku-${cls}-title`;
+  const box = /** @type {HTMLDialogElement} */ (el("dialog", { class: `hifuku-dialog ${cls}`, "aria-labelledby": id }, [
+    el("h2", { id }, [title]), el("div", { class: "dialog-body" }, body), el("div", { class: "dialog-actions" }, actions)]));
+  root.append(box);
+  return box;
 }
 
 async function main() {
@@ -118,22 +141,35 @@ async function main() {
   const diagnostics = createDiagnostics();
   diagnostics.setDevice(opened.adapterInfo, arithmetic.name, opened.limits);
   // The settings the page saves for the next visit, with the reader's
-  // consent.  The first setting that would be saved shows the consent bar;
-  // until the reader agrees, settings last for the visit.
-  // Not md-button--primary, which marks the page's one primary button.
-  const consentSave = el("button", { type: "button", class: "md-button consent-save" }, ["Save"]);
-  const consentLater = el("button", { type: "button", class: "md-button" }, ["Not now"]);
-  const consentBar = el("div", { class: "consent", role: "region", "aria-label": "Saving settings", hidden: "" }, [
-    el("p", {}, ["Save this page's settings and this GPU's measurements in this browser for your next visit?"]),
-    el("div", { class: "consent-actions" }, [consentSave, consentLater])]);
+  // consent, which the welcome asks for.  Until the reader agrees, settings
+  // last for the visit.
   /** Set by the settings tool below, once it exists. */
   let showSettings = () => {};
   const settings = createSettings((() => { try { return globalThis.localStorage ?? null; } catch { return null; } })(), {
-    onAsk: () => { consentBar.hidden = false; },
     onChange: () => showSettings(),
   });
-  consentSave.addEventListener("click", () => { settings.grant(); consentBar.hidden = true; });
-  consentLater.addEventListener("click", () => { settings.decline(); consentBar.hidden = true; });
+  // The welcome: a few steps, and the request to save settings.  It shows at
+  // each visit until the reader agrees to save.  Not md-button--primary,
+  // which marks the page's one primary button.
+  const welcomeNote = takeNote(".hifuku-welcome");
+  const welcomeSave = el("button", { type: "button", class: "md-button dialog-primary" }, ["Save settings and start"]);
+  const welcomeStart = el("button", { type: "button", class: "md-button" }, ["Start without saving"]);
+  const welcome = dialog(root, "welcome", welcomeNote?.title ?? "Welcome to Hifuku", [
+    ...(welcomeNote ? [welcomeNote.body] : []),
+    el("p", { class: "dialog-note" }, ["The page can save its settings and this GPU's measurements in this "
+      + "browser, so that they are here next time. It saves nothing unless you agree."])],
+  [welcomeSave, welcomeStart]);
+  welcomeSave.addEventListener("click", () => { settings.grant(); welcome.close(); });
+  welcomeStart.addEventListener("click", () => welcome.close());
+  // Escape, or the dialog closed any other way without Save, starts without
+  // saving.
+  welcome.addEventListener("close", () => { if (settings.consent() !== "granted") settings.decline(); });
+  // The help: the page's help note, in sections, opened from the rail or the
+  // menu.
+  const helpNote = takeNote(".hifuku-help");
+  const helpClose = el("button", { type: "button", class: "md-button" }, ["Close"]);
+  const helpDialog = dialog(root, "help", helpNote?.title ?? "Help", helpNote ? [helpNote.body] : [], [helpClose]);
+  helpClose.addEventListener("click", () => helpDialog.close());
   // The page as an application, in one of two layouts (app.css).  Wide: the
   // commands along the top, the chart as the canvas, the tools in a column
   // at its right with the rail that opens them, and the readout along the
@@ -159,8 +195,9 @@ async function main() {
     "aria-controls": "hifuku-pickers" }, [pickerLabel]);
   const menuRestart = /** @type {HTMLButtonElement} */ (el("button", { type: "button", role: "menuitem" }, ["Restart"]));
   const menuSave = /** @type {HTMLButtonElement} */ (el("button", { type: "button", role: "menuitem" }, ["Download JSON"]));
-  // In the sheet layout, the diagnostics and the help are in the menu, and
-  // each opens over the trace and the tree.
+  // In the sheet layout, the diagnostics, the help and the settings are in
+  // the menu.  The diagnostics and the settings open over the trace and the
+  // tree; the help opens its dialog.
   const menuDiagnostics = el("button", { type: "button", role: "menuitem", class: "menu-tool" }, ["Diagnostics"]);
   const menuHelp = el("button", { type: "button", role: "menuitem", class: "menu-tool" }, ["Help"]);
   const menuSettings = el("button", { type: "button", role: "menuitem", class: "menu-tool" }, ["Settings"]);
@@ -173,7 +210,6 @@ async function main() {
   root.append(
     el("div", { class: "controls" }, [picker, pickers, el("div", { class: "actions" }, [go, restart, save, more, menu])]),
     progress,
-    consentBar,
     el("div", { class: "workspace" }, [canvasArea, grip, side, rail]),
     el("div", { class: "statusbar" }, [nicheLabel, readout, status]),
     spoken);
@@ -216,20 +252,26 @@ async function main() {
   // layout: the commands take one row, and the tools show one at a time.
   const compactQuery = window.matchMedia("(max-width: 59.9375em), (max-height: 30em)");
   const compact = () => compactQuery.matches;
-  const help = helpText();
   const settingsBox = el("div", { class: "settings" });
   /** Set by the sheet below, once it exists. */
   let onRail = (/** @type {string} */ _id) => false;
   let onTools = (/** @type {Set<string>} */ _open) => {};
-  // The open tools are a setting, saved through the settings store.
+  let onAlone = (/** @type {string|null} */ _id) => {};
+  // The open tools are a setting, saved through the settings store.  The
+  // settings tool is never one of them: it shows alone, over the others
+  // (setOverlay).
   const tools = createTools(rail, side, [
     { id: "trace", title: "Trace", icon: ICONS.trace, body: traceBox },
     { id: "tree", title: "Tree", icon: ICONS.tree, body: treeBox, extra: [labelsToggle], grow: true },
     { id: "diagnostics", title: "Diagnostics", icon: ICONS.diagnostics, body: diagnostics.element },
-    ...(help ? [{ id: "help", title: "Help", icon: ICONS.help, body: help }] : []),
     { id: "settings", title: "Settings", icon: ICONS.settings, body: settingsBox },
-  ], { defaults: ["trace", "tree", "help"], storage: settings.storage,
-       onPress: (id) => onRail(id), onChange: (open) => onTools(open) });
+  ], { defaults: ["trace", "tree"], storage: settings.storage,
+       onPress: (id) => onRail(id), onChange: (open) => onTools(open), onAlone: (id) => onAlone(id) });
+  // The help is a dialog, opened by a button at the end of the rail.
+  const helpButton = el("button", { class: "rail-button help-button", type: "button", title: "Help",
+    "aria-label": "Help", "aria-haspopup": "dialog" }, [icon(ICONS.help)]);
+  rail.append(helpButton);
+  helpButton.addEventListener("click", () => helpDialog.showModal());
 
   // The application fills the window below the site's header, and the page
   // does not scroll.  The chart fills its area, and its drawing takes the
@@ -314,7 +356,7 @@ async function main() {
   // change does not replace a control in use.
   const saveNow = /** @type {HTMLButtonElement} */ (el("button", { type: "button", class: "md-button" },
     ["Save in this browser"]));
-  saveNow.addEventListener("click", () => { settings.grant(); consentBar.hidden = true; });
+  saveNow.addEventListener("click", () => settings.grant());
   const savedState = el("span");
   const viewChoice = /** @type {HTMLSelectElement} */ (el("select", { "aria-label": "Chart view" }, [
     el("option", { value: "cells" }, ["Cells"]), el("option", { value: "contour" }, ["Contours"])]));
@@ -342,7 +384,7 @@ async function main() {
   };
   const clearAll = /** @type {HTMLButtonElement} */ (el("button", { type: "button", class: "md-button" },
     ["Clear all saved data"]));
-  clearAll.addEventListener("click", () => { settings.clearAll(); consentBar.hidden = true; });
+  clearAll.addEventListener("click", () => settings.clearAll());
   settingsBox.append(
     el("p", { class: "settings-status" }, [savedState, " ", saveNow]),
     el("dl", {}, [
@@ -430,21 +472,30 @@ async function main() {
     setSheet(HEIGHTS[Math.min(HEIGHTS.length - 1, Math.max(0, at + step))]);
   };
   /**
-   * In the sheet layout, show the diagnostics or the help over the trace and
-   * the tree, raising the sheet; null shows the trace and the tree again.
+   * Show one tool alone, over the others, which keep their state and show
+   * again when it closes: the settings in either layout, as the settings
+   * are visited and not kept beside the data, and on a phone the
+   * diagnostics, over the trace and the tree.  In the sheet layout it
+   * raises the sheet.  null shows the other tools again.
    * @param {string|null} id
    */
   const setOverlay = (id) => {
+    tools.showAlone(id);
+    if (id !== null && sheetLayout()) setSheet("open");
+    else if (id !== null && compact()) showColumn(true);
+  };
+  const settingsButton = rail.querySelector(".rail-button[aria-controls=panel-settings]");
+  // The tool shown alone, set here or ended by its close button, marks the
+  // page for the layouts' styles.
+  onAlone = (id) => {
     if (id === null) delete root.dataset.overlay;
-    else {
-      root.dataset.overlay = id;
-      tools.open(id);
-      setSheet("open");
-    }
+    else root.dataset.overlay = id;
+    settingsButton?.setAttribute("aria-expanded", String(id === "settings"));
   };
   menuDiagnostics.addEventListener("click", () => { showMenu(false); setOverlay("diagnostics"); });
-  menuHelp.addEventListener("click", () => { showMenu(false); setOverlay("help"); });
-  menuHelp.hidden = !help;
+  menuHelp.addEventListener("click", () => { showMenu(false); helpDialog.showModal(); });
+  menuHelp.hidden = !helpNote;
+  helpButton.hidden = !helpNote;
   menuSettings.addEventListener("click", () => { showMenu(false); setOverlay("settings"); });
   const statusbar = /** @type {HTMLElement} */ (root.querySelector(".statusbar"));
   const applyLayout = () => {
@@ -461,7 +512,8 @@ async function main() {
     if (sheetLayout()) {
       setSheet(root.dataset.sheet === "open" ? "open" : "rest");
     } else {
-      setOverlay(null);
+      // The diagnostics show alone only on a phone; the settings in either layout.
+      if (root.dataset.overlay && root.dataset.overlay !== "settings") setOverlay(null);
       if (compact()) {
         showColumn(!root.classList.contains("tools-hidden"));
       } else {
@@ -471,10 +523,19 @@ async function main() {
     }
     fitWindow();
   };
-  // In a compact wide layout, a press of a tab shows its tool, and a press of
-  // the tab that is showing hides the column.  The sheet layout has no tabs.
+  // The settings button shows the settings alone in the column, and a second
+  // press, like the settings' close button, shows the other tools again.  A
+  // press of another tool's button while the settings show closes them
+  // first.  In a compact wide layout, a press of a tab shows its tool, and a
+  // press of the tab that is showing hides the column.  The sheet layout has
+  // no tabs.
   onRail = (id) => {
     if (sheetLayout()) return true;
+    if (id === "settings") {
+      setOverlay(root.dataset.overlay === "settings" ? null : "settings");
+      return true;
+    }
+    if (root.dataset.overlay === "settings") setOverlay(null);
     if (compact()) {
       if (!root.classList.contains("tools-hidden") && tools.active() === id) {
         showColumn(false);
@@ -487,19 +548,11 @@ async function main() {
     }
     return false;
   };
-  // In the sheet layout, the close button of the diagnostics or the help
-  // shows the trace and the tree again, and the tool stays open for the wide
-  // layout.  In a compact wide layout, the close button of the showing tool
-  // hides the column.
+  // In a compact wide layout, the close button of the showing tool hides the
+  // column.  (A tool shown alone, in either layout, ends with its close
+  // button, which the tools module handles.)
   onTools = (open) => {
-    if (sheetLayout()) {
-      const over = root.dataset.overlay;
-      if (over && !open.has(over)) {
-        setOverlay(null);
-        tools.open(over);
-      }
-      return;
-    }
+    if (sheetLayout()) return;
     const active = tools.active();
     if (!compact() || active === null || open.has(active)) return;
     tools.open(active);
@@ -522,6 +575,8 @@ async function main() {
   wide.addEventListener("change", applyLayout);
   compactQuery.addEventListener("change", applyLayout);
   applyLayout();
+  // The welcome, at each visit until the reader agrees to save settings.
+  if (settings.consent() !== "granted") welcome.showModal();
 
   /** @type {string|null} */
   let selectedKey = null;

@@ -6,43 +6,77 @@ hide:
 
 # Hifuku in your browser
 
-!!! note hifuku-help "About this page"
+!!! note hifuku-welcome "Welcome to Hifuku"
 
-    This page runs a Hifuku survey on your computer's GPU, through WebGPU.
-    Choose an example dataset and a gene, then press Illuminate, and watch
-    the elite archive fill on the chart. The same button stops the survey at
-    its next checkpoint and resumes it; Restart begins it again. Hover over a
-    niche to see how the best log-likelihood in it rose and the tree of its
-    elite. Click a niche to keep it: its trace and tree then follow it as the
-    survey runs, until you click it again, click an empty part of the chart,
-    or press Escape. Drag the chart to pan it, and zoom with the wheel, a
-    pinch, or the buttons in its corner; the fit button returns to the whole
-    chart. When the tree changes, it moves to its new shape, and the
-    branches that change glow for a moment; drag the tree to the right to
-    make this faster, or to the left to make it slower. The trace has a
-    playhead, like a video player: click a point to see the niche's tree
-    at that checkpoint, or drag along the trace to move through its trees.
-    The buttons beside the niche's name rewind to the first point, replay
-    the changes from the playhead (or pause the replay), and fast-forward
-    to the latest tree; while the playhead is on the last point, the tree
+    Hifuku searches for good trees for a gene, and maps where it finds them.
+
+    1. Choose an example and a gene.
+    2. Press **Illuminate**.
+    3. Click a colored cell on the chart to see its tree.
+
+    For more, open **Help**.
+
+!!! note hifuku-help "Help"
+
+    ### Run a survey
+
+    Choose an example dataset and a gene, then press **Illuminate**. The
+    chart fills as the survey finds trees. The same button stops the survey
+    at its next checkpoint, and resumes it. **Restart** begins it again.
+    **Download JSON** saves the survey.
+
+    ### Read the chart
+
+    Each colored cell is a niche: a region of the chart, whose corners are
+    three anchor trees. Its color is the best log-likelihood of the trees
+    found in it; the scale is in the chart's corner. **Cells** and
+    **Contours** switch between the cells and a smoothed map of them.
+
+    Hover over a niche to see its trace and its tree. Click it to keep
+    them: they follow it as the survey runs, until you click it again,
+    click an empty part of the chart, or press Escape. Drag the chart to
+    pan it. Zoom with the wheel, a pinch, or the buttons in its corner; the
+    fit button returns to the whole chart.
+
+    ### The trace
+
+    The trace shows how the niche's best log-likelihood rose. Its playhead
+    works like a video player's: click a point to see the niche's tree at
+    that checkpoint, or drag along the trace to move through its trees. The
+    buttons beside the niche's name rewind to the first point, replay the
+    changes from the playhead (or pause the replay), and fast-forward to
+    the latest tree. While the playhead is on the last point, the tree
     follows the run.
-    Double-click or double-tap the tree to save it as a Newick file. The
-    buttons at the right edge open and close the tools:
-    the trace, the tree, the diagnostics and this help. On a phone the
+
+    ### The tree
+
+    When the tree changes, it moves to its new shape, and the branches that
+    change glow for a moment. Drag the tree to the right to make this
+    faster, or to the left to make it slower. **Labels** shows the leaf
+    names. Double-click or double-tap the tree to save it as a Newick file.
+
+    ### Tools
+
+    The buttons at the right edge open and close the trace, the tree and
+    the diagnostics, open the settings, and open this help. On a phone, the
     trace and the tree share a sheet at the bottom of the screen: tap a
     niche, or the sheet's grip, to raise it, and tap or drag the grip to
-    lower it. The diagnostics and this help are in the ⋮ menu.
+    lower it. The diagnostics, the settings and this help are in the ⋮
+    menu.
 
-    The page can save its settings in this browser for your next visit:
-    the chart view, the open tools, the tree's labels and transition
-    speed, and the walker counts it measured on this GPU, so that it does
-    not measure them again. It asks before it saves anything; until you
-    agree, settings last for the visit. The Settings tool (in the ⋮ menu on
-    a phone) shows each saved setting and lets you change or clear it.
-    Clear all saved data returns the page to its first state: it asks
-    again on your next visit before it saves anything.
+    ### Saved settings
 
-    The page needs a browser with WebGPU: recent Chrome, Edge or Safari. The
+    The page can save its settings in this browser for your next visit: the
+    chart view, the open tools, the tree's labels and transition speed, and
+    the walker counts it measured on this GPU, so that it does not measure
+    them again. It saves nothing until you agree; until then, settings last
+    for the visit. **Settings** shows each setting and lets you change or
+    clear it. **Clear all saved data** returns the page to its first state.
+
+    ### What the page needs
+
+    A browser with WebGPU: Chrome or Edge, Firefox with `dom.webgpu.enabled`
+    set to `true` in `about:config`, or Safari. The
     survey runs on your machine; nothing is sent anywhere.
 
 <link rel="stylesheet" href="../app/widgets/trace/vendor/uPlot.min.css">

@@ -1,7 +1,9 @@
 // The page's saved settings: the items it keeps in the browser's storage
 // for the next visit, and the reader's consent to keep them.  Nothing is
 // written until the reader agrees.  Before that, a setting lasts for the
-// visit: the store holds it in memory, and the first one asks for consent.
+// visit: the store holds it in memory.  A page asks for consent where it
+// chooses (the browser application asks in its welcome); the store's onAsk
+// hook can also ask at the first setting.
 
 /** The item that holds the reader's consent. */
 export const CONSENT_KEY = "hifuku.consent";

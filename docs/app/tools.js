@@ -55,8 +55,8 @@ function remember(storage, open) {
   }
 }
 
-/** @param {string} path */
-function icon(path) {
+/** An icon of ICONS, as an SVG element. @param {string} path */
+export function icon(path) {
   const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
   svg.setAttribute("viewBox", "0 0 24 24");
   svg.setAttribute("aria-hidden", "true");
@@ -87,19 +87,28 @@ function el(tag, attrs = {}, children = []) {
  * Build the panels of tools into column and their buttons into rail.  A
  * tool with grow takes a share of the column's spare height; the others
  * take the height of their content, up to a part of the column.
+ *
+ * One tool can also show alone (showAlone): its panel shows and the others
+ * hide, and the open tools do not change, so that they show again when it
+ * ends.  While a tool shows alone, its close button ends that, and does not
+ * close it.
  * @param {HTMLElement} rail
  * @param {HTMLElement} column
  * @param {Tool[]} tools
  * onPress, when given, hears a press of a rail button first, and returns
- * true when it has handled the press itself.
+ * true when it has handled the press itself.  onAlone hears each change of
+ * the tool that shows alone.
  * @param {{defaults: string[], storage?: Storage|null, onChange?: (open: Set<string>) => void,
- *   onPress?: (id: string) => boolean}} options
+ *   onPress?: (id: string) => boolean, onAlone?: (id: string|null) => void}} options
  */
 export function createTools(rail, column, tools, { defaults, storage = globalThis.localStorage ?? null,
-                                                    onChange = () => {}, onPress = () => false }) {
+                                                    onChange = () => {}, onPress = () => false,
+                                                    onAlone = () => {} }) {
   const open = openAtStart(storage, tools.map((t) => t.id), defaults);
   /** @type {string|null} */
   let active = null;
+  /** The tool that shows alone, or null. @type {string|null} */
+  let alone = null;
   /** @type {Map<string, {panel: HTMLElement, button: HTMLElement, pin: HTMLElement}>} */
   const parts = new Map();
   for (const tool of tools) {
@@ -114,7 +123,7 @@ export function createTools(rail, column, tools, { defaults, storage = globalThi
     const button = el("button", { class: "rail-button", type: "button", title: tool.title,
       "aria-label": tool.title, "aria-controls": `panel-${tool.id}` }, [icon(tool.icon)]);
     panel.id = `panel-${tool.id}`;
-    close.addEventListener("click", () => api.close(tool.id));
+    close.addEventListener("click", () => { if (alone === tool.id) api.showAlone(null); else api.close(tool.id); });
     button.addEventListener("click", () => { if (!onPress(tool.id)) api.toggle(tool.id); });
     column.append(panel);
     rail.append(button);
@@ -122,10 +131,11 @@ export function createTools(rail, column, tools, { defaults, storage = globalThi
   }
   const show = () => {
     for (const [id, { panel, button }] of parts) {
-      panel.hidden = !open.has(id);
-      button.setAttribute("aria-pressed", String(open.has(id)));
+      const shown = alone !== null ? id === alone : open.has(id);
+      panel.hidden = !shown;
+      button.setAttribute("aria-pressed", String(shown));
     }
-    column.classList.toggle("empty", open.size === 0);
+    column.classList.toggle("empty", alone === null && open.size === 0);
   };
   const api = {
     /** @param {string} id */
@@ -136,6 +146,20 @@ export function createTools(rail, column, tools, { defaults, storage = globalThi
     close(id) { if (open.delete(id)) { show(); remember(storage, open); onChange(open); } },
     /** @param {string} id */
     toggle(id) { if (open.has(id)) api.close(id); else api.open(id); },
+    /**
+     * Show one tool alone, or, with null, the open tools again.  The open
+     * tools do not change.
+     * @param {string|null} id
+     */
+    showAlone(id) {
+      const next = id !== null && parts.has(id) ? id : null;
+      if (next === alone) return;
+      alone = next;
+      show();
+      onAlone(alone);
+    },
+    /** The tool that shows alone, or null. */
+    alone: () => alone,
     /** The label beside a tool's title, for what it shows. @param {string} id */
     pin: (id) => /** @type {HTMLElement} */ (parts.get(id)?.pin),
     /**

@@ -71,6 +71,23 @@ describe("the tool dock", () => {
     expect(pressed).toEqual(["trace", "help"]);
   });
 
+  it("shows one tool alone without changing the open tools, and its close button ends that", () => {
+    const storage = memory();
+    const { tools, column, changes, button, panel } = dock(storage);
+    tools.showAlone("help");
+    expect([panel("trace").hidden, panel("tree").hidden, panel("help").hidden]).toEqual([true, true, false]);
+    expect(button("help").getAttribute("aria-pressed")).toBe("true");
+    expect(button("trace").getAttribute("aria-pressed")).toBe("false");
+    expect(column.classList.contains("empty")).toBe(false);
+    expect(tools.openIds()).toEqual(new Set(["trace", "tree"]));
+    // The close button of the tool shown alone ends that, and closes nothing.
+    /** @type {HTMLButtonElement} */ (panel("help").querySelector(".tool-close")).click();
+    expect(tools.alone()).toBeNull();
+    expect([panel("trace").hidden, panel("tree").hidden, panel("help").hidden]).toEqual([false, false, true]);
+    expect(changes).toEqual([]);
+    expect(storage.getItem(OPEN_TOOLS_KEY)).toBeNull();
+  });
+
   it("gives each tool a heading that labels its panel, and a label beside it", () => {
     const { tools, panel } = dock(memory());
     expect(panel("tree").getAttribute("aria-labelledby")).toBe("tool-tree");
