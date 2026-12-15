@@ -343,9 +343,10 @@ const namesOf = (key) => key.replace(/\u0001+$/, "").split(NAME_SEP);
 /**
  * @typedef {{x: number, y: number, angle: number, name: string}} Spot
  * @typedef {{spots: Map<string, Spot>, parent: Map<string, string>, depth: Map<string, number>,
- *   leaves: Map<string, string>, labels: boolean}} Frame
- *   A tree placed in pixels: each node's spot and the parent and depth of
- *   each key toward the reference leaf, and the key of each leaf name.
+ *   leaves: Map<string, string>, labels: boolean, width: number, height: number}} Frame
+ *   A tree placed in a width by height box of pixels: each node's spot and
+ *   the parent and depth of each key toward the reference leaf, and the key
+ *   of each leaf name.
  */
 
 /**
@@ -400,7 +401,7 @@ function frameOf(newick, width, height, labels, previous = null) {
     spots = chosen;
   }
   /** @type {Frame} */
-  const frame = { spots: new Map(), parent: new Map(), depth: new Map(), leaves: new Map(), labels };
+  const frame = { spots: new Map(), parent: new Map(), depth: new Map(), leaves: new Map(), labels, width, height };
   const inner = new Set(layout.edges.map(([p]) => p));
   keys.forEach((key, i) => {
     frame.spots.set(key, spots[i]);
@@ -764,12 +765,24 @@ function render({ model, el }) {
     try {
       if (!entry.newick) throw new Error("the entry has no Newick string");
       const [w, h] = drawingSize();
-      const from = moving ? frozen(moving.scene, moving.e) : current;
-      const next = frameOf(entry.newick, w, h, model.get("labels") !== false, from);
+      const labels = model.get("labels") !== false;
       const fresh = shown !== drawnKey || entry.newick !== drawnNewick;
-      // A new tree moves in from the last one; a new size or a change of the
-      // labels draws the same tree again at once.
-      if (from && fresh && duration() > 0 && !reducedMotion()) play(from, next);
+      const target = moving?.scene.to;
+      // The same tree again, at the size and with the labels of the
+      // transition that goes on, for example after a click selects the item
+      // whose tree is moving in: the transition goes on.
+      if (!fresh && target && target.width === w && target.height === h && target.labels === labels) {
+        tip();
+        say(entry.caption ?? "");
+        return;
+      }
+      const from = moving ? frozen(moving.scene, moving.e) : current;
+      const next = frameOf(entry.newick, w, h, labels, from);
+      // A new tree moves in from the last one, and so does the same tree
+      // when a new size or a change of the labels comes during a transition.
+      // Otherwise a new size or a change of the labels draws the tree again
+      // at once.
+      if (from && (fresh || moving) && duration() > 0 && !reducedMotion()) play(from, next);
       else {
         still(next);
         if (shown !== drawnKey) fadeIn(el);

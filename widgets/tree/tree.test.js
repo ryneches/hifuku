@@ -445,6 +445,27 @@ test("a new tree for the selected key, after the trees are cleared and sent agai
   cleanup();
 });
 
+test("a click that selects the item whose tree is moving in lets the transition go on", async () => {
+  const model = createModel({ trees: { p: before, q: after }, requested: null, labels: false, group: "t18" });
+  const el = fresh();
+  const cleanup = await mount(tree, el, model);
+  hover("t18", "p");
+  settle();
+  hover("t18", "q");
+  vi.advanceTimersByTime(100);
+  const first = el.querySelector("line.edge");
+  const was = Number(el.querySelector("line.change")?.getAttribute("opacity"));
+  channel("t18").publish({ kind: "select", key: "q" });
+  // The same elements, still in the transition, and the glow still rising.
+  expect(el.querySelector("line.edge")).toBe(first);
+  expect(el.querySelectorAll("line.change").length).toBe(4);
+  vi.advanceTimersByTime(100);
+  expect(Number(el.querySelector("line.change")?.getAttribute("opacity"))).toBeGreaterThan(was);
+  settle();
+  expect(el.querySelectorAll("line.edge").length).toBe(7);
+  cleanup();
+});
+
 test("with a duration of 0, or under reduced motion, a new tree is drawn at once", async () => {
   const media = window.matchMedia;
   try {
