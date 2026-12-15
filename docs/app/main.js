@@ -23,6 +23,18 @@ const EXAMPLES = {
 };
 const data = (/** @type {string} */ path) => new URL(`./data/${path}`, import.meta.url).href;
 
+/** The size of a log-likelihood from which the page shows it as a whole number. */
+const LOGL_WHOLE = 100;
+
+/**
+ * A log-likelihood as text, with a true minus sign: a whole number when its
+ * size is LOGL_WHOLE or more, where the decimals tell a reader little, else
+ * to two decimals.
+ * @param {number} v
+ */
+export const loglText = (v) =>
+  (Math.abs(v) >= LOGL_WHOLE ? Math.round(v).toFixed(0) : v.toFixed(2)).replace("-", "−");
+
 /**
  * Make an element.
  * @param {string} tag
@@ -130,14 +142,21 @@ async function main() {
     "aria-controls": "hifuku-pickers" }, [pickerLabel]);
   const menuRestart = /** @type {HTMLButtonElement} */ (el("button", { type: "button", role: "menuitem" }, ["Restart"]));
   const menuSave = /** @type {HTMLButtonElement} */ (el("button", { type: "button", role: "menuitem" }, ["Download JSON"]));
-  const menu = el("div", { class: "menu", role: "menu", id: "hifuku-menu" }, [menuRestart, menuSave]);
+  // In the sheet layout, the diagnostics and the help are in the menu, and
+  // each opens over the trace and the tree.
+  const menuDiagnostics = el("button", { type: "button", role: "menuitem", class: "menu-tool" }, ["Diagnostics"]);
+  const menuHelp = el("button", { type: "button", role: "menuitem", class: "menu-tool" }, ["Help"]);
+  const menu = el("div", { class: "menu", role: "menu", id: "hifuku-menu" },
+    [menuRestart, menuSave, menuDiagnostics, menuHelp]);
+  /** In the sheet layout, the niche shown, in the line at the top of the sheet. */
+  const nicheLabel = el("span", { class: "niche-label" });
   const more = el("button", { class: "more", type: "button", "aria-label": "More actions", "aria-haspopup": "menu",
     "aria-expanded": "false", "aria-controls": "hifuku-menu" }, ["⋮"]);
   root.append(
     el("div", { class: "controls" }, [picker, pickers, el("div", { class: "actions" }, [go, restart, save, more, menu])]),
     progress,
     el("div", { class: "workspace" }, [canvasArea, grip, side, rail]),
-    el("div", { class: "statusbar" }, [readout, status]),
+    el("div", { class: "statusbar" }, [nicheLabel, readout, status]),
     spoken);
   root.classList.add("started");
   /** Show or hide the selects behind the picker, and the menu. @param {boolean} show */
@@ -215,7 +234,7 @@ async function main() {
   const GROUP = "hifuku-app";
   const chartModel = createModel({ geometry: null, cells: new Int32Array(0),
     values: new Float32Array(0), places: new Float32Array(0), selected: null, scale: "log-likelihood",
-    group: GROUP });
+    mark: null, group: GROUP });
   const treeModel = createModel({ trees: {}, requested: null, labels: false, group: GROUP });
   // A replay on the trace steps as fast as the tree moves from one tree to
   // the next.
@@ -241,6 +260,9 @@ async function main() {
     b.addEventListener("click", (e) => { e.stopPropagation(); setView(b.dataset.mode ?? "cells"); });
   }
   await mount(trace, traceBox, traceModel);
+  // The trace's deck, which the layout puts where it covers none of the
+  // plot: in the trace's heading, or in the sheet's line.
+  const deck = traceBox.querySelector(".trace-deck");
   await mount(tree, treeBox, treeModel);
   labelsBox.addEventListener("change", () => treeModel.set("labels", labelsBox.checked));
 
@@ -250,15 +272,18 @@ async function main() {
   /** The labels beside the trace and tree headings that name the selected niche. */
   const pins = [tools.pin("trace"), tools.pin("tree")];
 
-  // The sheet of the sheet layout rests at the bottom showing its grip, the
-  // readout and the tabs of the tools; it rises to half the application's
-  // height, and to most of it.  The chart takes the height that the sheet
-  // leaves.  One tool shows at a time: the active one.
-  /** @type {readonly ["rest", "half", "full"]} */
-  const HEIGHTS = ["rest", "half", "full"];
-  /** Light the tab of the showing tool, in a layout of one tool at a time. */
+  // The sheet of the sheet layout rests at the bottom showing its grip and
+  // one line: the run's readout, or, while a niche is shown, the niche's
+  // name and the trace's deck.  Raised, it shows the trace and the tree of
+  // the niche together, so that the playhead and the tree it sets are in
+  // view at once.  The diagnostics and the help are in the menu, and each
+  // opens over the trace and the tree until its close button.  The chart
+  // takes the height that the sheet leaves.
+  /** @type {readonly ["rest", "open"]} */
+  const HEIGHTS = ["rest", "open"];
+  /** Light the tab of the showing tool, in a compact wide layout. */
   const markTabs = () => {
-    const shown = sheetLayout() ? root.dataset.sheet !== "rest" : !root.classList.contains("tools-hidden");
+    const shown = !root.classList.contains("tools-hidden");
     for (const button of Array.from(rail.querySelectorAll(".rail-button"))) {
       const id = button.getAttribute("aria-controls")?.replace("panel-", "") ?? "";
       button.setAttribute("aria-pressed", String(shown && tools.active() === id));
@@ -268,12 +293,10 @@ async function main() {
   const someActive = () => {
     if (tools.active() === null) tools.setActive([...tools.openIds()][0] ?? "trace");
   };
-  /** @param {"rest"|"half"|"full"} height */
+  /** @param {"rest"|"open"} height */
   const setSheet = (height) => {
-    if (height !== "rest") someActive();
     root.dataset.sheet = height;
-    grip.setAttribute("aria-label", height === "rest" ? "Show the tools" : "Hide the tools");
-    if (sheetLayout()) markTabs();
+    grip.setAttribute("aria-label", height === "rest" ? "Show the trace and the tree" : "Hide the trace and the tree");
   };
   /** Show the tools' column, or hide it, in a compact wide layout. @param {boolean} show */
   const showColumn = (show) => {
@@ -284,37 +307,53 @@ async function main() {
   /** Move the sheet one height up (+1) or down (-1). @param {number} step */
   const stepSheet = (step) => {
     const at = HEIGHTS.indexOf(/** @type {any} */ (root.dataset.sheet ?? "rest"));
-    setSheet(HEIGHTS[Math.min(2, Math.max(0, at + step))]);
+    setSheet(HEIGHTS[Math.min(HEIGHTS.length - 1, Math.max(0, at + step))]);
   };
+  /**
+   * In the sheet layout, show the diagnostics or the help over the trace and
+   * the tree, raising the sheet; null shows the trace and the tree again.
+   * @param {string|null} id
+   */
+  const setOverlay = (id) => {
+    if (id === null) delete root.dataset.overlay;
+    else {
+      root.dataset.overlay = id;
+      tools.open(id);
+      setSheet("open");
+    }
+  };
+  menuDiagnostics.addEventListener("click", () => { showMenu(false); setOverlay("diagnostics"); });
+  menuHelp.addEventListener("click", () => { showMenu(false); setOverlay("help"); });
+  menuHelp.hidden = !help;
+  const statusbar = /** @type {HTMLElement} */ (root.querySelector(".statusbar"));
   const applyLayout = () => {
     root.dataset.layout = sheetLayout() ? "sheet" : "wide";
     root.dataset.compact = String(compact());
     showPickers(false);
     showMenu(false);
+    // The trace's deck: in the sheet's line in the sheet layout, else in the
+    // trace's heading.
+    if (deck) {
+      if (sheetLayout()) statusbar.insertBefore(deck, readout);
+      else tools.pin("trace").after(deck);
+    }
     if (sheetLayout()) {
-      setSheet(/** @type {any} */ (root.dataset.sheet) ?? "rest");
-    } else if (compact()) {
-      showColumn(!root.classList.contains("tools-hidden"));
+      setSheet(root.dataset.sheet === "open" ? "open" : "rest");
     } else {
-      root.classList.remove("tools-hidden");
-      tools.refresh();
+      setOverlay(null);
+      if (compact()) {
+        showColumn(!root.classList.contains("tools-hidden"));
+      } else {
+        root.classList.remove("tools-hidden");
+        tools.refresh();
+      }
     }
     fitWindow();
   };
-  // In a layout of one tool at a time, a press of a tab shows its tool,
-  // raising the sheet or showing the column; a press of the tab that is
-  // showing lowers the sheet or hides the column.
+  // In a compact wide layout, a press of a tab shows its tool, and a press of
+  // the tab that is showing hides the column.  The sheet layout has no tabs.
   onRail = (id) => {
-    if (sheetLayout()) {
-      if (root.dataset.sheet !== "rest" && tools.active() === id) {
-        setSheet("rest");
-      } else {
-        tools.setActive(id);
-        tools.open(id);
-        setSheet(root.dataset.sheet === "rest" ? "half" : /** @type {any} */ (root.dataset.sheet));
-      }
-      return true;
-    }
+    if (sheetLayout()) return true;
     if (compact()) {
       if (!root.classList.contains("tools-hidden") && tools.active() === id) {
         showColumn(false);
@@ -327,21 +366,29 @@ async function main() {
     }
     return false;
   };
-  // In a layout of one tool at a time, the close button of the showing tool
-  // lowers the sheet or hides the column.
+  // In the sheet layout, the close button of the diagnostics or the help
+  // shows the trace and the tree again, and the tool stays open for the wide
+  // layout.  In a compact wide layout, the close button of the showing tool
+  // hides the column.
   onTools = (open) => {
+    if (sheetLayout()) {
+      const over = root.dataset.overlay;
+      if (over && !open.has(over)) {
+        setOverlay(null);
+        tools.open(over);
+      }
+      return;
+    }
     const active = tools.active();
     if (!compact() || active === null || open.has(active)) return;
     tools.open(active);
-    if (sheetLayout()) setSheet("rest");
-    else showColumn(false);
+    showColumn(false);
   };
-  // A tap on the grip raises the resting sheet to half, and lowers a raised
-  // one.  A drag on the grip, the readout or the tabs moves it a height up
-  // or down.
-  grip.addEventListener("click", () => setSheet(root.dataset.sheet === "rest" ? "half" : "rest"));
+  // A tap on the grip raises the resting sheet, and lowers a raised one.  A
+  // drag on the grip or on the sheet's line moves it up or down.
+  grip.addEventListener("click", () => setSheet(root.dataset.sheet === "rest" ? "open" : "rest"));
   let dragFrom = /** @type {number|null} */ (null);
-  for (const handle of [grip, rail, root.querySelector(".statusbar")]) {
+  for (const handle of [grip, statusbar]) {
     handle?.addEventListener("touchstart", (e) => { dragFrom = /** @type {TouchEvent} */ (e).touches[0].clientY; },
       { passive: true });
     handle?.addEventListener("touchend", (e) => {
@@ -362,17 +409,25 @@ async function main() {
     if (event.kind !== "select") return;
     selectedKey = event.key;
     for (const pin of pins) pin.textContent = event.key === null ? "" : `Niche (${event.key.replace(",", ", ")})`;
-    // In a layout of one tool at a time, a selected niche keeps the tool
-    // that is showing; with none chosen yet, it shows the niche's tree.
-    if (event.key !== null && compact()) {
+    // A selected niche raises the sheet, showing its trace and its tree.  In
+    // a compact wide layout it keeps the tool that is showing; with none
+    // chosen yet, it shows the niche's tree.
+    if (event.key !== null && sheetLayout()) {
+      setOverlay(null);
+      setSheet("open");
+    } else if (event.key !== null && compact()) {
       if (tools.active() === null) tools.setActive("tree");
-      if (sheetLayout()) {
-        setSheet(root.dataset.sheet === "rest" ? "half" : /** @type {any} */ (root.dataset.sheet));
-      } else {
-        showColumn(true);
-      }
+      showColumn(true);
     }
   });
+  // In the sheet layout, the sheet's line names the niche whose trace shows,
+  // in place of the readout, beside the trace's deck.
+  new MutationObserver(() => {
+    const shown = traceBox.dataset.shown ?? "";
+    nicheLabel.textContent = shown ? `Niche (${shown.replace(",", ", ")})` : "";
+    if (shown) statusbar.dataset.niche = shown;
+    else delete statusbar.dataset.niche;
+  }).observe(traceBox, { attributes: true, attributeFilter: ["data-shown"] });
   // Escape clears the selection anywhere on the page but in a text field.
   document.addEventListener("keydown", (e) => {
     const target = /** @type {HTMLElement} */ (e.target);
@@ -469,10 +524,14 @@ async function main() {
     return { cells: Int32Array.from(ij), values: Float32Array.from(byKey.values()), byKey };
   }
 
-  /** @param {number} i @param {number} j @param {number|undefined} logl */
-  function caption(i, j, logl) {
-    return `The elite of niche (${i}, ${j})` +
-      (logl === undefined ? "." : `, log-likelihood ${logl.toFixed(2)}.`);
+  /**
+   * The tree's caption: when the tree is from, and its log-likelihood.  The
+   * headings of the trace and the tree name the niche.
+   * @param {string} when  "Latest", or the variations of a checkpoint
+   * @param {number|undefined} logl
+   */
+  function caption(when, logl) {
+    return logl === undefined ? when : `${when} · log-likelihood ${loglText(logl)}`;
   }
 
   /**
@@ -487,7 +546,7 @@ async function main() {
     traceModel.set("series", Object.fromEntries([...session.traces].map(([key, t]) =>
       [key, { x: t.iters, y: t.logl, title: `Niche (${key.replace(",", ", ")})` }])));
     treeModel.set("trees", Object.fromEntries(result.elites.filter((e) => e.newick).map((e) =>
-      [`${e.i},${e.j}`, { newick: /** @type {string} */ (e.newick), caption: caption(e.i, e.j, e.logl) }])));
+      [`${e.i},${e.j}`, { newick: /** @type {string} */ (e.newick), caption: caption("Latest", e.logl) }])));
   }
 
   async function loadExample() {
@@ -631,10 +690,10 @@ async function main() {
             progress.setAttribute("aria-valuenow", String(cp.index));
             readout.textContent = `Checkpoint ${cp.index} of ${task.n_checkpoints}: ` +
               `${cp.iters.toLocaleString()} variations, ${cp.nFilled} niches, ` +
-              `best log-likelihood ${cp.best.toFixed(2)}` +
+              `best log-likelihood ${loglText(cp.best)}` +
               (cp.beta === null ? "" : `, growth exponent ${cp.beta.toFixed(3)}`) + ".";
             announce.progress(`Checkpoint ${cp.index} of ${task.n_checkpoints}, ${cp.nFilled} niches, ` +
-              `best log-likelihood ${cp.best.toFixed(1)}.`);
+              `best log-likelihood ${loglText(cp.best)}.`);
           },
           onPause: (r) => {
             if (asked !== generation) return;
@@ -688,15 +747,14 @@ async function main() {
       const newick = session.treeAt(key, head.x);
       const k = trace?.iters.indexOf(head.x) ?? -1;
       const logl = k >= 0 ? trace?.logl[k] : undefined;
-      return newick ? { newick, caption: `The elite of niche (${i}, ${j}) at ${head.x.toLocaleString()} variations` +
-          (logl === undefined ? "." : `, log-likelihood ${logl.toFixed(2)}.`) }
+      return newick ? { newick, caption: caption(`${head.x.toLocaleString()} variations`, logl) }
         : { newick: "", caption: `The tree of niche (${i}, ${j}) at ${head.x.toLocaleString()} variations is not available.` };
     }
     const logl = trace?.logl.at(-1);
     try {
       const newick = session.treeOf(key) ?? session.history.get(key)?.newick.at(-1)
         ?? (backend && !deviceLost ? await backend.readTree(i, j) : null);
-      return newick ? { newick, caption: caption(i, j, logl) }
+      return newick ? { newick, caption: caption("Latest", logl) }
         : { newick: "", caption: `The tree of niche (${i}, ${j}) is not available.` };
     } catch (error) {
       return { newick: "", caption: `The tree of niche (${i}, ${j}) could not be read: ` +
@@ -720,8 +778,13 @@ async function main() {
   // its checkpoint, and the latest tree again when the playhead returns to
   // the latest point.
   traceModel.on("change:playhead", async () => {
-    const key = traceModel.get("playhead")?.key ?? playKey;
-    playKey = traceModel.get("playhead")?.key ?? null;
+    const head = traceModel.get("playhead");
+    const key = head?.key ?? playKey;
+    playKey = head?.key ?? null;
+    // The chart's color scale marks the niche's value at the playhead.
+    const trace = head ? session.traceOf(head.key) : undefined;
+    const at = head && trace ? trace.iters.indexOf(head.x) : -1;
+    chartModel.set("mark", head && trace && at >= 0 ? { key: head.key, value: trace.logl[at] } : null);
     if (key === null || key === undefined) return;
     const asked = generation;
     const entry = await entryFor(key);

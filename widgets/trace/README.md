@@ -57,9 +57,11 @@ while it follows the latest point, and the code that feeds the widget reads
 it, for example to show the state of the row's item at that point. A
 playhead put on the last point follows the latest point.
 
-A deck of three buttons, as on a tape deck, is a pill in the top left
-corner of the plotting area (`.trace-deck`), where a rising trace leaves
-room:
+A deck of three buttons, as on a tape deck, is a pill (`.trace-deck`) in
+a bar above the plot, at its right (`.trace-bar`), where it covers no
+data. A host can move the deck's element elsewhere, for example into its
+own heading; the deck keeps working there, and the empty bar is hidden.
+Its buttons:
 
 - rewind (`.trace-first`): the playhead goes to the first point;
 - play or pause (`.trace-play`): replay from the playhead, or from the
@@ -89,7 +91,9 @@ value is the value of the last change. A press or a key stops it. A drag
 does not zoom the plot. The plot's overlay has a grab cursor and
 `touch-action: pan-y`, so a sideways drag with a finger scrubs and a
 vertical one scrolls the page. The label names the x with the `labels`
-field's x label.
+field's x label. It gives a value of size 100 or more as a whole number,
+where the decimals tell a reader little, and a smaller one to two
+decimals, with a true minus sign.
 
 A playhead belongs to one row: when the row shown changes to another key,
 the widget sets `playhead` to null. A playhead set from outside the widget

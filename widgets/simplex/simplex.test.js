@@ -569,6 +569,15 @@ test("the color scale names its values, ticks round values, and marks the select
   const x = Number(/** @type {string} */ (mark.getAttribute("d")).slice(1).split(",")[0]) + 4;
   // The value of cell (1, 1) is the highest, at the bar's right end.
   expect(x).toBeCloseTo(12 + 180, 3);
+  // A mark of the model for the cell moves the mark to the mark's value:
+  // -1566.25 is halfway along the bar from -1571.3 to -1561.2.
+  const markX = () => Number(/** @type {string} */ (svg.querySelector("path")?.getAttribute("d")).slice(1).split(",")[0]) + 4;
+  model.set("mark", { key: "1,1", value: -1566.25 });
+  expect(markX()).toBeCloseTo(12 + 90, 3);
+  // A mark for another cell does not move it.
+  model.set("mark", { key: "0,0", value: -1571.3 });
+  expect(markX()).toBeCloseTo(12 + 180, 3);
+  model.set("mark", null);
   // False hides the scale, and so do no values.
   model.set("scale", false);
   expect(svg.style.display).toBe("none");

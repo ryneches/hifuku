@@ -70,6 +70,8 @@ const PLAYHEAD = "#e4572e";
 const STEP_MS = 600;
 /** The diameter of the playhead's mark on its point, in CSS pixels. */
 const MARK_PX = 9;
+/** The size of a value from which its label is a whole number. */
+const WHOLE_FROM = 100;
 
 /**
  * The index of the point of xs nearest to x.
@@ -91,21 +93,24 @@ function changes(ys) {
   return ys.flatMap((y, k) => (k === 0 || y !== ys[k - 1] ? [k] : []));
 }
 
-/** The top of the label of the point under the pointer, below the deck, in CSS pixels. */
-const HINT_TOP = 32;
+/** The top of the label of the point under the pointer, in CSS pixels. */
+const HINT_TOP = 2;
 
 /**
  * The default look of the playhead and its deck.  Each rule is inside
  * :where(), so it has no specificity, and any rule of a host's style sheet
- * overrides it.  The deck is a pill in the top left corner of the plotting
- * area, where a rising trace leaves room.  On a coarse pointer (a touch
- * screen) its buttons are larger.
+ * overrides it.  The deck is a pill in a bar above the plot, right-aligned,
+ * where it covers no data; a host can move the deck's element elsewhere,
+ * for example into its own heading.  On a coarse pointer (a touch screen)
+ * its buttons are larger.
  */
 const STYLE = `
 :where(.trace) { position: relative; }
 :where(.trace-empty) { position: absolute; inset: 0; display: grid; place-items: center; margin: 0; padding: 0 1em;
   text-align: center; pointer-events: none; }
-:where(.trace-deck) { position: absolute; top: 4px; left: 4px; z-index: 1; display: flex; overflow: hidden;
+:where(.trace-bar) { display: flex; justify-content: flex-end; margin-bottom: 4px; }
+:where(.trace-bar:empty) { display: none; }
+:where(.trace-deck) { display: inline-flex; flex: none; overflow: hidden;
   border: 1px solid rgb(128 128 128 / 0.5); border-radius: 999px; background: var(--trace-surface, #fff); }
 :where(.trace-deck[hidden]) { display: none; }
 :where(.trace-deck button) { display: grid; place-items: center; width: 28px; height: 22px; padding: 0;
@@ -172,8 +177,8 @@ function render({ model, el }) {
     b.title = label;
     return b;
   };
-  // The deck of the playhead, in the plot: go to the first point, replay or
-  // pause, and go to the latest point.
+  // The deck of the playhead, above the plot: go to the first point, replay
+  // or pause, and go to the latest point.
   const first = button("trace-first", "Go to the first point");
   first.innerHTML = ICON.first;
   const play = button("trace-play", "Replay");
@@ -184,13 +189,12 @@ function render({ model, el }) {
   deck.setAttribute("role", "group");
   deck.setAttribute("aria-label", "Playhead");
   deck.append(first, play, latest);
-  // A press on the deck is not a press on the plot.
-  for (const type of ["pointerdown", "pointermove", "dblclick"]) {
-    deck.addEventListener(type, (event) => event.stopPropagation());
-  }
+  const bar = document.createElement("div");
+  bar.className = "trace-bar";
+  bar.append(deck);
   const style = document.createElement("style");
   style.textContent = STYLE;
-  el.replaceChildren(style, box, message);
+  el.replaceChildren(style, bar, box, message);
   // The plot takes the keys of the playhead while it has focus.
   box.tabIndex = 0;
   /** @type {Map<string, Row>} */
@@ -200,9 +204,8 @@ function render({ model, el }) {
   /** The row drawn, with its key, or null. @type {{key: string, row: Row}|null} */
   let shownRow = null;
   /**
-   * In the plot's overlay: the deck, the playhead's line and the solid mark
-   * on its point, and the faint line and the label of the point under the
-   * pointer.
+   * In the plot's overlay: the playhead's line and the solid mark on its
+   * point, and the faint line and the label of the point under the pointer.
    */
   const line = document.createElement("div");
   line.className = "trace-playhead";
@@ -246,8 +249,13 @@ function render({ model, el }) {
     const k = shownRow.row.x.indexOf(p.x);
     return k < 0 ? null : k;
   };
-  /** A y value as text. @param {number|null|undefined} y */
-  const valueText = (y) => (typeof y === "number" && Number.isFinite(y) ? y.toFixed(2) : "none");
+  /**
+   * A y value as text, with a true minus sign: a whole number from a size
+   * of WHOLE_FROM, where decimals tell a reader little, else two decimals.
+   * @param {number|null|undefined} y
+   */
+  const valueText = (y) => (typeof y === "number" && Number.isFinite(y)
+    ? (Math.abs(y) >= WHOLE_FROM ? Math.round(y).toFixed(0) : y.toFixed(2)).replace("-", "−") : "none");
   /** Point k of the row shown as text: its value and its x, with the x label. @param {number} k */
   const pointText = (k) => {
     const row = /** @type {{row: Row}} */ (shownRow).row;
@@ -487,7 +495,7 @@ function render({ model, el }) {
       // place when the plot draws.
       hooks: { draw: [() => place()] },
     }, [row.x, row.y], box);
-    plot.over.append(ghost, ghostLabel, line, mark, deck);
+    plot.over.append(ghost, ghostLabel, line, mark);
     box.append(empty);
     hint(null);
     listen(plot.over);

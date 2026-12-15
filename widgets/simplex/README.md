@@ -23,6 +23,7 @@ use this key to find their data for the cell.
 | `values` | read | the value of each cell, as float32, in the order of `cells`; a NaN value is not drawn |
 | `places` | read | the place `(l1, l2)` of each cell's elite in the cell, as float32 pairs in the order of `cells`; NaN, or a missing field, for the cell's center |
 | `scale` | read | the label of the color scale; `"value"` when the field is missing; false hides the scale |
+| `mark` | read | `{ key, value }`: while the scale marks the cell of `key`, it marks `value` in place of the cell's own value, for example the cell's value at an earlier time; null or missing for the cell's own value |
 | `support` | read | the support of the contour view's smoothed surface, as a multiple of Shepard's density radius; 1 when the field is missing |
 | `mode` | read | `"cells"` to fill each cell with its value, or `"contour"` for a contour map of the values; cells when the field is missing |
 | `selected` | write | the key of the cell last clicked, or null |
@@ -94,7 +95,8 @@ of ten, the smallest step at which two labels on the 180-pixel bar are at
 least the widest label plus 6 pixels apart. Each label has the decimals of
 the step and a true minus sign, so a range of -1571.3 to -1561.2 has ticks
 at −1570 and −1565. A mark on the bar shows the value of the selected
-cell, or else the hovered one. The scale is an SVG element of class
+cell, or else the hovered one, or the `mark` field's value for that cell,
+held to the bar's range. The scale is an SVG element of class
 `simplex-scale`, and it is hidden while there are no values.
 
 ## Pan and zoom

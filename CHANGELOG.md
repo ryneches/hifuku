@@ -19,6 +19,26 @@ describe only what is current.
 - While the walker probe runs, the readout names each walker count that
   it times.
 - The chart of the browser application names the gene on it.
+- On a phone held upright, the browser application's sheet shows the trace
+  and the tree together, so that the playhead and the tree it sets are in
+  view at once. It has two heights, lowered and raised, and no tabs. Its
+  line shows the run's readout, or, while a niche is shown, the niche's
+  name and the trace's deck. The diagnostics and the help are in the ⋮
+  menu, and each opens over the trace and the tree until its close button.
+- The trace's deck is outside the plot: in the trace's heading in the wide
+  layout, and in the sheet's line on a phone. The trace widget puts it in
+  a bar above the plot, and a host can move it.
+- The tree's caption in the browser application names when the tree is
+  from and its log-likelihood: "Latest · log-likelihood −1589", or
+  "9,216 variations · log-likelihood −1590". The headings name the niche.
+- The chart widget has a `mark` field, a value to mark on the color scale
+  in place of the marked cell's own. In the browser application it is the
+  niche's value at the trace's playhead.
+- The browser application gives log-likelihoods of size 100 or more as
+  whole numbers, with a true minus sign, in the readout, the tree's
+  caption and the trace's label. The smoke test now checks that a paused
+  and resumed run ends with the survey of a run with no pause by each
+  elite's log-likelihood in the two downloads.
 - The trace widget has a playhead (the `playhead` field), which works as
   in a player of a live stream. It is always shown, as a line and a solid
   point, and by default it follows the latest point. A click on the plot

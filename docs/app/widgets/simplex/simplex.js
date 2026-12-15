@@ -969,14 +969,16 @@ let scaleCount = 0;
  * scale from the lowest value to the highest (continuous for the cells, the
  * CONTOUR_BANDS bands for the contour view), a labeled tick at each round
  * value (niceTicks), and a mark at the value of the selected cell, or else
- * the hovered one.  With no values, or with the label false, the scale is
- * hidden.
+ * the hovered one.  A mark of the model for that cell gives the value to
+ * mark in place of the cell's own, for example its value at an earlier
+ * time.  With no values, or with the label false, the scale is hidden.
  * @param {SVGSVGElement} svg
  * @param {View} view
  * @param {string|false} label
  * @param {string} gradient  the id of the bar's gradient
+ * @param {{key: string, value: number}|null} [mark]
  */
-function drawScale(svg, view, label, gradient) {
+function drawScale(svg, view, label, gradient, mark = null) {
   const range = view.range();
   if (label === false || !range) {
     svg.style.display = "none";
@@ -1028,7 +1030,9 @@ function drawScale(svg, view, label, gradient) {
   const key = view.selected !== null && view.values.has(view.selected) ? view.selected
     : view.hover !== null && view.values.has(view.hover) ? view.hover : null;
   if (key !== null) {
-    const x = xOf(/** @type {number} */ (view.values.get(key)));
+    const value = mark && mark.key === key && Number.isFinite(mark.value) ? mark.value
+      : /** @type {number} */ (view.values.get(key));
+    const x = xOf(Math.min(high, Math.max(low, value)));
     parts.push(node("path", { d: `M${x - 4},${top - 5}h8l-4,5z`, fill: OUTLINE }));
     parts.push(node("line", { x1: x, x2: x, y1: top, y2: top + bar, stroke: OUTLINE, "stroke-width": 2 }));
   }
@@ -1085,11 +1089,14 @@ function render({ model, el }) {
   el.replaceChildren(style, frame);
   const view = new View(canvas);
   // The color scale follows every drawing: its range, its view and the
-  // value of the selected or hovered cell.
-  view.onDrawn = () => {
+  // value of the selected or hovered cell, or the model's mark for it.
+  const drawTheScale = () => {
     const label = model.get("scale");
-    drawScale(scale, view, label === false ? false : typeof label === "string" ? label : "value", gradient);
+    drawScale(scale, view, label === false ? false : typeof label === "string" ? label : "value", gradient,
+      model.get("mark") ?? null);
   };
+  view.onDrawn = drawTheScale;
+  model.on("change:mark", drawTheScale);
   views.set(canvas, view);
   const link = channel(model.get("group"));
   const read = () => {
@@ -1295,6 +1302,7 @@ function render({ model, el }) {
     resized?.disconnect();
     off();
     for (const f of fields) model.off(`change:${f}`, read);
+    model.off("change:mark", drawTheScale);
     canvas.removeEventListener("mousemove", onMove);
     canvas.removeEventListener("click", onClick);
     canvas.removeEventListener("keydown", onKey);

@@ -228,8 +228,10 @@ test("the deck goes to the first point, replays and pauses, and goes to the late
   const { m, el, cleanup } = await playable("tp5", 250);
   const button = (/** @type {string} */ cls) => /** @type {HTMLButtonElement} */ (el.querySelector(cls));
   const first = button(".trace-first"), latest = button(".trace-latest"), play = button(".trace-play");
-  // The deck is in the plot; following the latest point, its button is off.
-  expect(el.querySelector(".u-over .trace-deck")).not.toBeNull();
+  // The deck is in a bar above the plot, off the data; following the latest
+  // point, its fast-forward button is off.
+  expect(el.querySelector(".trace-bar > .trace-deck")).not.toBeNull();
+  expect(el.querySelector(".u-over .trace-deck")).toBeNull();
   expect(latest.disabled).toBe(true);
   expect(first.disabled).toBe(false);
   expect(play.getAttribute("aria-label")).toBe("Replay from the first point");
@@ -266,7 +268,7 @@ test("before a press, the pointer shows the value and the x of the point that a 
   expect(label.hidden).toBe(true);
   over.dispatchEvent(new PointerEvent("pointermove", { clientX: p0, clientY: 10, pointerType: "mouse" }));
   expect(label.hidden).toBe(false);
-  expect(label.textContent).toBe("-10.00 at 100 variations");
+  expect(label.textContent).toBe("−10.00 at 100 variations");
   over.dispatchEvent(new PointerEvent("pointerleave", { pointerType: "mouse" }));
   expect(label.hidden).toBe(true);
   cleanup();

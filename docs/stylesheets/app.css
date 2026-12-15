@@ -223,18 +223,50 @@
 .hifuku-app[data-layout="wide"] .grip { display: none; }
 
 /* ---- The sheet layout ---- */
+/* The sheet: the grip, one line, and, raised, the trace and the tree
+   together, as one surface with a rounded top over the desk.  The line is
+   the readout, or the niche shown and the trace's deck.  The diagnostics
+   and the help come from the menu, over the trace and the tree. */
 .hifuku-app[data-layout="sheet"] {
   --hf-sheet: 0px;
   grid-template-columns: minmax(0, 1fr);
-  grid-template-rows: auto auto minmax(6rem, 1fr) auto auto auto var(--hf-sheet);
-  grid-template-areas: "controls" "progress" "canvas" "grip" "status" "rail" "side";
+  grid-template-rows: auto auto minmax(6rem, 1fr) auto auto var(--hf-sheet);
+  grid-template-areas: "controls" "progress" "canvas" "grip" "status" "side";
   transition: grid-template-rows 0.25s ease;
 }
-.hifuku-app[data-layout="sheet"][data-sheet="half"] { --hf-sheet: 45%; }
-.hifuku-app[data-layout="sheet"][data-sheet="full"] { --hf-sheet: 72%; }
+.hifuku-app[data-layout="sheet"][data-sheet="open"] { --hf-sheet: 58%; }
 .hifuku-app[data-layout="sheet"] .gene-pin { top: 0.4rem; left: 0.6rem; }
-/* The sheet: the grip, the readout, the tabs and the active tool, as one
-   surface with a rounded top over the desk. */
+.hifuku-app[data-layout="sheet"] .rail { display: none; }
+.hifuku-app .niche-label { display: none; }
+.hifuku-app[data-layout="sheet"] .statusbar { align-items: center; gap: 0.5rem; min-height: 2.2rem;
+  border-bottom: 1px solid var(--hf-line); }
+.hifuku-app[data-layout="sheet"] .statusbar[data-niche] .niche-label { display: block; margin-right: auto;
+  font-size: 0.75rem; font-weight: 700; color: var(--hf-pin); white-space: nowrap; }
+.hifuku-app[data-layout="sheet"] .statusbar[data-niche] .readout,
+.hifuku-app[data-layout="sheet"] .statusbar:not([data-niche]) .trace-deck { display: none; }
+/* The trace and the tree, together; the trace's heading is the sheet's
+   line, and of the tree's heading only the Labels toggle shows, at the
+   right of the tree's caption. */
+.hifuku-app[data-layout="sheet"] .tool.tool-trace,
+.hifuku-app[data-layout="sheet"] .tool.tool-tree { display: flex; border-bottom: 0; }
+.hifuku-app[data-layout="sheet"] .tool.tool-trace { flex: 0 0 auto; }
+.hifuku-app[data-layout="sheet"] .tool.tool-tree { flex: 1 1 0; min-height: 0; position: relative; }
+.hifuku-app[data-layout="sheet"] .tool.tool-diagnostics,
+.hifuku-app[data-layout="sheet"] .tool.tool-help { display: none; }
+.hifuku-app[data-layout="sheet"] .tool-trace .tool-head { display: none; }
+.hifuku-app[data-layout="sheet"] .tool-trace .tool-body { padding-top: 0.4rem; padding-bottom: 0; }
+.hifuku-app[data-layout="sheet"] .tool-tree .tool-head { position: absolute; top: 0.15rem; right: 0.8rem;
+  padding: 0; z-index: 1; }
+.hifuku-app[data-layout="sheet"] .tool-tree .tool-head > :not(.toggle) { display: none; }
+.hifuku-app[data-layout="sheet"] .tool-tree .tree-panel .note { padding-right: 4rem; }
+/* The diagnostics or the help over the trace and the tree, with its
+   heading and its close button. */
+.hifuku-app[data-layout="sheet"][data-overlay] .tool { display: none; }
+.hifuku-app[data-layout="sheet"][data-overlay="diagnostics"] .tool.tool-diagnostics,
+.hifuku-app[data-layout="sheet"][data-overlay="help"] .tool.tool-help { display: flex; flex: 1 1 0; }
+/* The menu's Diagnostics and Help belong to the sheet layout. */
+.hifuku-app:not([data-layout="sheet"]) .menu .menu-tool { display: none; }
+/* The sheet's grip, as the top of the surface. */
 .hifuku-app[data-layout="sheet"] .grip { display: grid; place-items: center; height: 1.4rem; padding: 0; border: 0;
   cursor: pointer; background: var(--md-default-bg-color); border-radius: 0.8rem 0.8rem 0 0;
   box-shadow: 0 -1px 4px rgb(0 0 0 / 0.12); touch-action: none; }
@@ -243,12 +275,6 @@
 .hifuku-app[data-layout="sheet"] .statusbar { flex-direction: row; border-top: 0; padding: 0 0.8rem 0.2rem;
   touch-action: none; }
 .hifuku-app[data-layout="sheet"] .statusbar .status { display: none; }
-.hifuku-app[data-layout="sheet"] .rail { flex-direction: row; justify-content: space-around; padding: 0.1rem 0.4rem 0.3rem;
-  border-bottom: 1px solid var(--hf-line); touch-action: none; }
-.hifuku-app[data-layout="sheet"] .rail-button { width: 3rem; height: 2.2rem; }
-.hifuku-app[data-layout="sheet"] .rail-button[aria-pressed="true"] { background: none; }
-.hifuku-app[data-layout="sheet"] .rail-button.active[aria-pressed="true"] {
-  color: var(--md-primary-fg-color); box-shadow: inset 0 -2px 0 var(--md-primary-fg-color); border-radius: 0; }
 
 /* ---- A compact window, in either layout ---- */
 /* One row of commands: a picker button for the example and the gene, the
