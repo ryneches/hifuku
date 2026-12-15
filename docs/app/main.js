@@ -9,7 +9,7 @@ import { createTools, ICONS } from "./tools.js";
 import { createPause, runSurvey } from "./driver.js";
 import { loadFramework, surveyJson } from "./format.js";
 import { Session } from "./session.js";
-import { createSettings, ITEMS } from "./settings.js";
+import { createSettings, describeMeasurements, ITEMS } from "./settings.js";
 import { chooseArithmetic, GpuUnavailable, openDevice } from "./gpu/device.js";
 import { Kernels } from "./gpu/kernels.js";
 import { createModel, mount } from "./widgets/host.js";
@@ -353,36 +353,9 @@ async function main() {
       ...row("hifuku.walkerProbe", probeList)]),
     el("p", {}, [clearAll]),
     el("p", {}, ["Clearing returns the page to its first state: it asks again before it saves anything."]));
-  /** @param {string} word */
-  const capital = (word) => word.replace(/\b\w/g, (c) => c.toUpperCase());
-  /**
-   * The walker counts measured on each GPU, one line for each: the GPU's
-   * vendor and name, the counts, the day of the last measurement, and the
-   * Hifuku release they were measured with.  For example, "Google
-   * Swiftshader: 128 walkers, measured 16 Dec 2026, Hifuku 0.27.3".
-   * @returns {string[]}
-   */
-  const measured = () => {
-    /** @type {Record<string, {points?: {walkers: number, time?: string}[]}>} */
-    let all = {};
-    try { all = JSON.parse(settings.get("hifuku.walkerProbe") ?? "{}"); } catch { all = {}; }
-    return Object.entries(all).map(([key, entry]) => {
-      /** @type {any} */
-      let k = {};
-      try { k = JSON.parse(key); } catch { k = {}; }
-      const [vendor, architecture, device, description] = Array.isArray(k.adapter) ? k.adapter : [];
-      const name = [vendor, device || description || architecture].filter(Boolean).map(capital).join(" ") || "A GPU";
-      const points = entry.points ?? [];
-      const walkers = [...new Set(points.map((p) => p.walkers))].sort((a, b) => a - b);
-      const counts = walkers.length === 1 ? `${walkers[0]} walkers`
-        : `${walkers[0]} to ${walkers.at(-1)} walkers for ${points.length} gene sizes`;
-      const times = points.map((p) => Date.parse(p.time ?? "")).filter(Number.isFinite);
-      const day = times.length ? new Date(Math.max(...times)).toLocaleDateString(undefined,
-        { day: "numeric", month: "short", year: "numeric" }) : null;
-      return `${name}: ${counts}${day ? `, measured ${day}` : ""}${k.hifuku ? `, Hifuku ${k.hifuku}` : ""}`;
-    });
-  };
-  showSettings = () => {
+  // The settings tool is drawn at start and at each change of a setting; a
+  // failure to draw it is reported in the console and stops nothing else.
+  const drawSettings = () => {
     const consent = settings.consent();
     savedState.textContent = consent === "granted" ? "Settings are saved in this browser."
       : "Settings last for this visit; nothing is saved in this browser.";
@@ -393,7 +366,7 @@ async function main() {
     if (document.activeElement !== durationChoice) durationChoice.value = String(length);
     durationText.textContent = `${(length / 1000).toFixed(2)} s`;
     toolsText.textContent = [...tools.openIds()].map((id) => id[0].toUpperCase() + id.slice(1)).join(", ") || "none";
-    const lines = measured();
+    const lines = describeMeasurements(settings.get("hifuku.walkerProbe"));
     probeList.replaceChildren(...(lines.length ? lines : ["None yet"]).map((line) => el("li", {}, [line])));
     const kept = new Map(settings.items().map(([key, , saved]) => [key, saved]));
     for (const [key, clear] of clears) {
@@ -401,6 +374,13 @@ async function main() {
       clear.title = !kept.has(key) ? "Not set" : kept.get(key) ? "Saved in this browser" : "Set for this visit";
     }
     clearAll.disabled = consent !== "granted" && kept.size === 0;
+  };
+  showSettings = () => {
+    try {
+      drawSettings();
+    } catch (error) {
+      console.error("The settings tool could not be drawn:", error);
+    }
   };
   treeModel.on("change:duration", showSettings);
   chartModel.on("change:mode", showSettings);

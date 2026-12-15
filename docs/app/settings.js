@@ -19,6 +19,51 @@ export const ITEMS = {
   "hifuku.walkerProbe": "Measured walker counts",
 };
 
+/** @param {string} word */
+const capital = (word) => word.replace(/\b\w/g, (c) => c.toUpperCase());
+
+/**
+ * The walker counts of the probe's saved results, one line for each GPU:
+ * its vendor and name, the walker count (or the range and the number of
+ * gene sizes), the day of the last measurement, and the Hifuku release.
+ * For example, "Google Swiftshader: 256 walkers, measured Dec 16, 2026,
+ * Hifuku 0.27.3".  The probe's key names the adapter by [vendor,
+ * architecture, device, description], or, for an adapter that the browser
+ * does not name, by ["limits", ...the device's limits], which reads as
+ * "Unknown GPU"; a field of any other type is read as text.  An entry that
+ * cannot be read gives no line.
+ * @param {string|null} text  the probe's saved item, JSON
+ * @param {(ms: number) => string} [day]  a time, in ms since the epoch, as a day
+ * @returns {string[]}
+ */
+export function describeMeasurements(text, day = (ms) => new Date(ms).toLocaleDateString(undefined,
+  { day: "numeric", month: "short", year: "numeric" })) {
+  /** @type {any} */
+  let all = {};
+  try { all = JSON.parse(text ?? "{}"); } catch { return []; }
+  if (!all || typeof all !== "object") return [];
+  const word = (/** @type {any} */ v) => (v === null || v === undefined ? "" : String(v));
+  return Object.entries(all).flatMap(([key, entry]) => {
+    /** @type {any} */
+    let k = {};
+    try { k = JSON.parse(key); } catch { return []; }
+    const adapter = Array.isArray(k?.adapter) ? k.adapter : [];
+    const [vendor, architecture, device, description] = adapter.map(word);
+    const name = vendor === "limits" ? "Unknown GPU"
+      : [vendor, device || description || architecture].filter(Boolean).map(capital).join(" ") || "A GPU";
+    const points = Array.isArray(entry?.points) ? entry.points.filter((/** @type {any} */ p) =>
+      typeof p?.walkers === "number") : [];
+    if (!points.length) return [];
+    const walkers = [...new Set(points.map((/** @type {any} */ p) => p.walkers))].sort((a, b) => a - b);
+    const counts = walkers.length === 1 ? `${walkers[0]} walkers`
+      : `${walkers[0]} to ${walkers.at(-1)} walkers for ${points.length} gene sizes`;
+    const times = points.map((/** @type {any} */ p) => Date.parse(word(p.time))).filter(Number.isFinite);
+    const when = times.length ? `, measured ${day(Math.max(...times))}` : "";
+    const release = k.hifuku ? `, Hifuku ${word(k.hifuku)}` : "";
+    return [`${name}: ${counts}${when}${release}`];
+  });
+}
+
 /**
  * @typedef {"granted"|"unknown"|"declined"} Consent
  *   granted: saved items are written; unknown: not asked, or asked and not

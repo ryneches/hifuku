@@ -1,5 +1,5 @@
 import { expect, test, vi } from "vitest";
-import { CONSENT_KEY, createSettings } from "../../docs/app/settings.js";
+import { CONSENT_KEY, createSettings, describeMeasurements } from "../../docs/app/settings.js";
 
 /** A Storage in memory. */
 const memoryStorage = () => {
@@ -93,4 +93,26 @@ test("a store over no storage, or a storage that throws, keeps the visit's setti
   const b = createSettings(broken);
   b.set("hifuku.chartView", "contour");
   expect(b.get("hifuku.chartView")).toBe("contour");
+});
+
+test("the walker counts read as one line for each GPU, whatever the types of the adapter's fields", () => {
+  const day = (/** @type {number} */ ms) => new Date(ms).toISOString().slice(0, 10);
+  const key = (/** @type {any[]} */ adapter) => JSON.stringify({ adapter, hifuku: "0.27.3", states: 4 });
+  const saved = JSON.stringify({
+    // Chromium names the adapter.
+    [key(["google", "swiftshader", "", ""])]: { points: [{ size: 1, walkers: 256, time: "2026-12-16T10:00:00Z" }] },
+    // Firefox does not: the key holds the device's limits, which are numbers.
+    [key(["limits", 268435456, 134217728, 32768, 1024])]: { points: [
+      { size: 1, walkers: 64, time: "2026-12-10T10:00:00Z" }, { size: 4, walkers: 256, time: "2026-12-12T10:00:00Z" }] },
+    // An entry with no points, and one whose key is not JSON, give no line.
+    [key(["nvidia", "", "", ""])]: { points: [] },
+    "not json": { points: [{ walkers: 8 }] },
+  });
+  expect(describeMeasurements(saved, day)).toEqual([
+    "Google Swiftshader: 256 walkers, measured 2026-12-16, Hifuku 0.27.3",
+    "Unknown GPU: 64 to 256 walkers for 2 gene sizes, measured 2026-12-12, Hifuku 0.27.3",
+  ]);
+  expect(describeMeasurements(null)).toEqual([]);
+  expect(describeMeasurements("{broken")).toEqual([]);
+  expect(describeMeasurements("[1, 2]")).toEqual([]);
 });
