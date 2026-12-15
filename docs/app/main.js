@@ -214,7 +214,8 @@ async function main() {
   // reaches the trace and the tree in the page.  This code feeds their models.
   const GROUP = "hifuku-app";
   const chartModel = createModel({ geometry: null, cells: new Int32Array(0),
-    values: new Float32Array(0), places: new Float32Array(0), selected: null, group: GROUP });
+    values: new Float32Array(0), places: new Float32Array(0), selected: null, scale: "log-likelihood",
+    group: GROUP });
   const traceModel = createModel({ series: {}, fallback: null, compact: true,
     labels: { x: "variations", y: "log-likelihood" },
     empty: "Hover over a niche to see how its best log-likelihood rose.", group: GROUP });

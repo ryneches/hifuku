@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { createModel, mount } from "../host.js";
 import { channel } from "../link.js";
-import simplex, { linspace, onLongestSide, simplexGeometry, viewOf as viewOfCanvas, wendlandGrid }
+import simplex, { linspace, niceTicks, onLongestSide, simplexGeometry, viewOf as viewOfCanvas, wendlandGrid }
   from "./simplex.js";
 
 const geometry = { vertices: [[0, 0], [1, 0], [0.5, 0.8]], origin: 0, cell: 0.25, labels: ["A", "B", "C"] };
@@ -515,6 +515,67 @@ test("the drawing takes the size and the shape the canvas is shown at, so the ma
   // A shape beyond the limits is held at four times as tall as it is wide.
   show(100, 1000);
   expect([view.width, view.height]).toEqual([100, 400]);
+  cleanup();
+});
+
+test("the ticks of the color scale are the roundest values whose labels do not touch", () => {
+  const texts = (/** @type {number} */ lo, /** @type {number} */ hi) => niceTicks(lo, hi).map((t) => t.text);
+  // On a bar of 180 pixels, at 6.82 pixels a character and a gap of 6: a
+  // range of 10.1 puts steps of 5 89 pixels apart, and labels of 5
+  // characters need 40.1; a step of 2 is 35.6 apart, too close.
+  expect(texts(-1571.3, -1561.2)).toEqual(["−1570", "−1565"]);
+  // A step of 0.2 is 62 pixels apart; labels of 7 characters need 53.7.
+  expect(texts(-1565.89, -1565.31)).toEqual(["−1565.8", "−1565.6", "−1565.4"]);
+  // A step of 0.02 is 40 pixels apart; "-0.04" needs 40.1.
+  expect(texts(-0.04, 0.05)).toEqual(["0.00", "0.05"]);
+  // A step of 500 is 75.6 pixels apart; a step of 200, 30.3.
+  expect(texts(-48210, -47020)).toEqual(["−48000", "−47500"]);
+  // Every tick is in the range, and no two labels touch.
+  for (const [lo, hi] of [[-1571.3, -1561.2], [3, 3.0004], [-9e5, -1e3], [0.1, 0.9], [-1e-6, 2e-6]]) {
+    const ticks = niceTicks(lo, hi);
+    expect(ticks.length).toBeGreaterThanOrEqual(1);
+    for (const t of ticks) expect(t.value >= lo - 1e-9 && t.value <= hi + 1e-9).toBe(true);
+    const widest = Math.max(...ticks.map((t) => t.text.length)) * 11 * 0.62;
+    for (let k = 1; k < ticks.length; k++) {
+      expect((180 * (ticks[k].value - ticks[k - 1].value)) / (hi - lo)).toBeGreaterThanOrEqual(widest + 6);
+    }
+  }
+  // A single value has one tick, with two decimals.
+  expect(texts(-12.5, -12.5)).toEqual(["−12.50"]);
+});
+
+test("the color scale names its values, ticks round values, and marks the selected cell", async () => {
+  // Two cells: the contour view needs three for its map, which happy-dom
+  // cannot draw, and the scale is the same without it.
+  const model = createModel({ geometry, cells: Int32Array.from([0, 0, 1, 1]),
+    values: Float32Array.from([-1571.3, -1561.2]), selected: null, scale: "log-likelihood", group: "c1" });
+  const el = document.createElement("div");
+  const cleanup = await mount(simplex, el, model);
+  const svg = /** @type {SVGSVGElement} */ (el.querySelector("svg.simplex-scale"));
+  const texts = () => Array.from(svg.querySelectorAll("text")).map((t) => t.textContent);
+  expect(svg.style.display).toBe("");
+  expect(texts()[0]).toBe("log-likelihood");
+  // A labeled tick at -1570 and at -1565.
+  expect(svg.querySelectorAll("line").length).toBe(2);
+  expect(texts().slice(1)).toEqual(["−1570", "−1565"]);
+  // The cells view has a continuous bar; the contour view its twelve bands.
+  expect(svg.querySelectorAll("linearGradient").length).toBe(1);
+  model.set("mode", "contour");
+  expect(svg.querySelectorAll("rect").length).toBe(12);
+  // A selected cell has a mark on the bar, at its value.
+  expect(svg.querySelectorAll("path").length).toBe(0);
+  channel("c1").publish({ kind: "select", key: "1,1" });
+  const mark = /** @type {SVGPathElement} */ (svg.querySelector("path"));
+  const x = Number(/** @type {string} */ (mark.getAttribute("d")).slice(1).split(",")[0]) + 4;
+  // The value of cell (1, 1) is the highest, at the bar's right end.
+  expect(x).toBeCloseTo(12 + 180, 3);
+  // False hides the scale, and so do no values.
+  model.set("scale", false);
+  expect(svg.style.display).toBe("none");
+  model.set("scale", "logL");
+  model.set("cells", new Int32Array(0));
+  model.set("values", new Float32Array(0));
+  expect(svg.style.display).toBe("none");
   cleanup();
 });
 

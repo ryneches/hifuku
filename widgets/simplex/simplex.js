@@ -226,6 +226,61 @@ function color(t) {
   return `rgb(${c[0]},${c[1]},${c[2]})`;
 }
 
+/** The length of the color scale's bar, its side padding and its font size, in CSS pixels. */
+const SCALE_BAR = 180, SCALE_PAD = 12, SCALE_FONT = 11;
+/** The width of a character of a tick label, as a fraction of the font size, for the test of overlap. */
+const SCALE_CHAR = 0.62;
+/** The least space between two tick labels, in CSS pixels. */
+const SCALE_GAP = 6;
+
+/**
+ * Round values from low to high for the ticks of a color scale `length`
+ * pixels long: the multiples, within [low, high], of a step of 1, 2 or 5
+ * times a power of ten.  The step is the smallest at which the labels do not
+ * touch: two ticks are at least the widest label apart, at `charWidth`
+ * pixels a character, plus `gap`.  The text of each tick has the decimals of
+ * the step and no more, with a minus sign for a negative value.  A range of
+ * one value has one tick, with two decimals.
+ * @param {number} low @param {number} high
+ * @param {number} [length] @param {number} [charWidth] @param {number} [gap]
+ * @returns {{value: number, text: string}[]}
+ */
+export function niceTicks(low, high, length = SCALE_BAR, charWidth = SCALE_FONT * SCALE_CHAR, gap = SCALE_GAP) {
+  if (!(Number.isFinite(low) && Number.isFinite(high))) return [];
+  if (!(high > low)) return [{ value: low, text: tickText(low, 2) }];
+  const span = high - low;
+  /** @type {{value: number, text: string}[]} */
+  let best = [];
+  let power = 10 ** Math.ceil(Math.log10(span));
+  // The steps, largest first: each power of ten, then half and a fifth of
+  // it, down to the first whose labels would touch.
+  for (let k = 0; k < 64; k++) {
+    for (const f of [1, 0.5, 0.2]) {
+      const step = power * f;
+      const first = Math.ceil(low / step - 1e-9), last = Math.floor(high / step + 1e-9);
+      const decimals = Math.max(0, -Math.floor(Math.log10(step) + 1e-9));
+      const ticks = Array.from({ length: Math.max(0, last - first + 1) }, (_, n) => {
+        const value = (first + n) * step;
+        return { value, text: tickText(value, decimals) };
+      });
+      const widest = Math.max(0, ...ticks.map((t) => t.text.length)) * charWidth;
+      if (ticks.length > 1 && (length * step) / span < widest + gap) return best;
+      if (ticks.length) best = ticks;
+    }
+    power /= 10;
+  }
+  return best;
+}
+
+/**
+ * A tick value with a fixed number of decimals and a true minus sign.
+ * @param {number} value @param {number} decimals
+ */
+function tickText(value, decimals) {
+  const text = Math.abs(value).toFixed(decimals);
+  return value < 0 && Number(text) !== 0 ? `−${text}` : text;
+}
+
 /**
  * The numbers of a binary field, from any form a host gives it in.
  * @template {Int32ArrayConstructor|Float32ArrayConstructor} T
@@ -334,6 +389,8 @@ class View {
     this.zoom = { k: 1, dx: 0, dy: 0 };
     /** @type {ReturnType<typeof setTimeout>|undefined} */
     this.settle = undefined;
+    /** Called after each draw. @type {(() => void)|null} */
+    this.onDrawn = null;
     /** The place of each cell's elite, (lambda1, lambda2), by key. @type {Map<string, number[]>} */
     this.places = new Map();
     /** The contour view's support, as a multiple of Shepard's density radius. */
@@ -732,7 +789,25 @@ class View {
     }, CONTOUR_SETTLE_MS);
   }
 
+  /** Draw the chart, then call onDrawn, which a host part such as the color scale follows. */
   draw() {
+    this.paint();
+    this.onDrawn?.();
+  }
+
+  /**
+   * The range of the color scale: the lowest value and the span to the
+   * highest, as draw and contourMap map values to colors.  A span of zero
+   * counts as 1.  Null with no values.
+   */
+  range() {
+    if (this.values.size === 0) return null;
+    const vs = [...this.values.values()];
+    const low = minOf(vs);
+    return { low, high: maxOf(vs), span: maxOf(vs) - low || 1 };
+  }
+
+  paint() {
     const ctx = /** @type {CanvasRenderingContext2D} */ (this.canvas.getContext("2d"));
     ctx.setTransform(this.ratio, 0, 0, this.ratio, 0, 0);
     ctx.clearRect(0, 0, this.width, this.height);
@@ -876,10 +951,89 @@ const STYLE = `
   border: 0; background: none; color: inherit; font: inherit; font-size: 16px; line-height: 1; cursor: pointer; }
 :where(.simplex-zoom button + button) { border-top: 1px solid rgb(128 128 128 / 0.5); }
 :where(.simplex-zoom button:disabled) { opacity: 0.4; cursor: default; }
+:where(.simplex-scale) { position: absolute; left: 8px; bottom: 8px; border-radius: 5px; pointer-events: none;
+  background: color-mix(in srgb, Canvas 85%, transparent); font-family: sans-serif; }
 @media (pointer: coarse) {
   :where(.simplex-zoom button) { width: 40px; height: 40px; }
   :where(.simplex-zoom [data-zoom="in"], .simplex-zoom [data-zoom="out"]) { display: none; }
 }`;
+
+const SVG_NS = "http://www.w3.org/2000/svg";
+/** The number of color stops of the continuous bar. */
+const SCALE_STOPS = 24;
+/** A number for the id of each color scale's gradient, unique in the page. */
+let scaleCount = 0;
+
+/**
+ * Draw the color scale of the view into svg: the label, a bar of the color
+ * scale from the lowest value to the highest (continuous for the cells, the
+ * CONTOUR_BANDS bands for the contour view), a labeled tick at each round
+ * value (niceTicks), and a mark at the value of the selected cell, or else
+ * the hovered one.  With no values, or with the label false, the scale is
+ * hidden.
+ * @param {SVGSVGElement} svg
+ * @param {View} view
+ * @param {string|false} label
+ * @param {string} gradient  the id of the bar's gradient
+ */
+function drawScale(svg, view, label, gradient) {
+  const range = view.range();
+  if (label === false || !range) {
+    svg.style.display = "none";
+    return;
+  }
+  svg.style.display = "";
+  const { low, high, span } = range;
+  svg.setAttribute("aria-label", `Color scale of ${label}, from ${tickText(low, 2)} to ${tickText(high, 2)}.`);
+  const width = SCALE_BAR + 2 * SCALE_PAD, height = 50;
+  const top = 18, bar = 8;
+  svg.setAttribute("width", String(width));
+  svg.setAttribute("height", String(height));
+  svg.setAttribute("viewBox", `0 0 ${width} ${height}`);
+  /** @param {number} v */
+  const xOf = (v) => SCALE_PAD + SCALE_BAR * (high > low ? (v - low) / span : 0.5);
+  /** @param {string} name @param {Record<string, string|number>} attrs */
+  const node = (name, attrs) => {
+    const n = document.createElementNS(SVG_NS, name);
+    for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, String(v));
+    return n;
+  };
+  const parts = [];
+  const title = node("text", { x: SCALE_PAD, y: 12, "font-size": SCALE_FONT, fill: "currentColor" });
+  title.textContent = label;
+  parts.push(title);
+  if (view.mode === "contour") {
+    for (let k = 0; k < CONTOUR_BANDS; k++) {
+      parts.push(node("rect", { x: SCALE_PAD + (SCALE_BAR * k) / CONTOUR_BANDS, y: top,
+        width: SCALE_BAR / CONTOUR_BANDS + 0.5, height: bar, fill: color((k + 0.5) / CONTOUR_BANDS) }));
+    }
+  } else {
+    const defs = node("defs", {});
+    const grad = node("linearGradient", { id: gradient });
+    for (let k = 0; k <= SCALE_STOPS; k++) {
+      grad.append(node("stop", { offset: k / SCALE_STOPS, "stop-color": color(k / SCALE_STOPS) }));
+    }
+    defs.append(grad);
+    parts.push(defs, node("rect", { x: SCALE_PAD, y: top, width: SCALE_BAR, height: bar, fill: `url(#${gradient})` }));
+  }
+  for (const t of niceTicks(low, high)) {
+    const x = xOf(t.value);
+    parts.push(node("line", { x1: x, x2: x, y1: top + bar, y2: top + bar + 4, stroke: "currentColor", "stroke-width": 1 }));
+    const text = node("text", { x, y: top + bar + 16, "font-size": SCALE_FONT, "text-anchor": "middle",
+      fill: "currentColor" });
+    text.textContent = t.text;
+    parts.push(text);
+  }
+  // The mark of the selected cell's value, or else the hovered cell's.
+  const key = view.selected !== null && view.values.has(view.selected) ? view.selected
+    : view.hover !== null && view.values.has(view.hover) ? view.hover : null;
+  if (key !== null) {
+    const x = xOf(/** @type {number} */ (view.values.get(key)));
+    parts.push(node("path", { d: `M${x - 4},${top - 5}h8l-4,5z`, fill: OUTLINE }));
+    parts.push(node("line", { x1: x, x2: x, y1: top, y2: top + bar, stroke: OUTLINE, "stroke-width": 2 }));
+  }
+  svg.replaceChildren(...parts);
+}
 
 /** The icon of the fit button: four corners of a frame. */
 const FIT_ICON = '<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" '
@@ -921,11 +1075,21 @@ function render({ model, el }) {
   controls.setAttribute("role", "group");
   controls.setAttribute("aria-label", "Zoom");
   controls.append(zoomIn, zoomOut, fit);
+  const scale = /** @type {SVGSVGElement} */ (/** @type {unknown} */ (document.createElementNS(SVG_NS, "svg")));
+  scale.setAttribute("class", "simplex-scale");
+  scale.setAttribute("role", "img");
+  const gradient = `simplex-scale-${++scaleCount}`;
   const frame = document.createElement("div");
   frame.className = "simplex-frame";
-  frame.append(canvas, controls);
+  frame.append(canvas, scale, controls);
   el.replaceChildren(style, frame);
   const view = new View(canvas);
+  // The color scale follows every drawing: its range, its view and the
+  // value of the selected or hovered cell.
+  view.onDrawn = () => {
+    const label = model.get("scale");
+    drawScale(scale, view, label === false ? false : typeof label === "string" ? label : "value", gradient);
+  };
   views.set(canvas, view);
   const link = channel(model.get("group"));
   const read = () => {
@@ -1109,7 +1273,7 @@ function render({ model, el }) {
     view.draw();
   });
   read();
-  const fields = ["geometry", "cells", "values", "places", "gap", "mode", "support"];
+  const fields = ["geometry", "cells", "values", "places", "gap", "mode", "support", "scale"];
   for (const f of fields) model.on(`change:${f}`, read);
   canvas.addEventListener("mousemove", onMove);
   canvas.addEventListener("click", onClick);

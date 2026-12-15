@@ -22,6 +22,7 @@ use this key to find their data for the cell.
 | `cells` | read | the cells that have a value, as int32 pairs `i0, j0, i1, j1, ...` |
 | `values` | read | the value of each cell, as float32, in the order of `cells`; a NaN value is not drawn |
 | `places` | read | the place `(l1, l2)` of each cell's elite in the cell, as float32 pairs in the order of `cells`; NaN, or a missing field, for the cell's center |
+| `scale` | read | the label of the color scale; `"value"` when the field is missing; false hides the scale |
 | `support` | read | the support of the contour view's smoothed surface, as a multiple of Shepard's density radius; 1 when the field is missing |
 | `mode` | read | `"cells"` to fill each cell with its value, or `"contour"` for a contour map of the values; cells when the field is missing |
 | `selected` | write | the key of the cell last clicked, or null |
@@ -82,6 +83,19 @@ The home view holds the triangle grown outward by 3 cells on each side
 pixels. It grows to hold cells outside that region, and does not shrink, so
 the chart does not move as cells arrive. A new `geometry` starts the view
 again.
+
+## Color scale
+
+The color scale, in the chart's bottom left corner, has the `scale` label
+over a bar of the colors from the lowest value to the highest: continuous
+for the cells, and the twelve bands of the contour view. Its ticks are at
+round values (`niceTicks`): multiples of a step of 1, 2 or 5 times a power
+of ten, the smallest step at which two labels on the 180-pixel bar are at
+least the widest label plus 6 pixels apart. Each label has the decimals of
+the step and a true minus sign, so a range of -1571.3 to -1561.2 has ticks
+at −1570 and −1565. A mark on the bar shows the value of the selected
+cell, or else the hovered one. The scale is an SVG element of class
+`simplex-scale`, and it is hidden while there are no values.
 
 ## Pan and zoom
 

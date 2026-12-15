@@ -19,6 +19,14 @@ describe only what is current.
 - While the walker probe runs, the readout names each walker count that
   it times.
 - The chart of the browser application names the gene on it.
+- The chart widget has a color scale in its bottom left corner: a bar of
+  the colors from the lowest value to the highest, continuous for the
+  cells and in twelve bands for the contour view, with a label (the
+  `scale` field; "log-likelihood" in the browser application). Its ticks
+  are at round values, the smallest step of 1, 2 or 5 times a power of ten
+  whose labels do not touch, so the labels have no more digits than the
+  step needs. A mark on the bar shows the value of the selected or hovered
+  niche.
 - The chart widget pans and zooms. A drag or one finger pans. The wheel or
   a pinch zooms about the pointer. The keys `+`, `-`, `0` and the arrows
   zoom, fit and pan, and buttons in the chart's corner zoom in, zoom out

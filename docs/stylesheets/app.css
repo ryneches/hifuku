@@ -113,6 +113,8 @@
 .hifuku-app .simplex-zoom { right: 0.6rem; bottom: 0.5rem; z-index: 2;
   border: 1px solid var(--md-default-fg-color--lighter); border-radius: 0.3rem;
   background: var(--md-default-bg-color); color: var(--hf-muted); }
+.hifuku-app .simplex-scale { left: 0.6rem; bottom: 0.5rem; z-index: 2; color: var(--hf-muted);
+  font-family: inherit; background: color-mix(in srgb, var(--hf-desk) 85%, transparent); }
 .hifuku-app .simplex-zoom button + button { border-top-color: var(--md-default-fg-color--lighter); }
 .hifuku-app .simplex-zoom button:not(:disabled):hover { color: var(--md-primary-fg-color); }
 .hifuku-app .simplex-zoom button:focus-visible { outline: 2px solid var(--md-accent-fg-color); outline-offset: -2px; }
