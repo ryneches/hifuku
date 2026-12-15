@@ -31,6 +31,11 @@ describe only what is current.
 - The tree widget turns each tree to fit its drawing at the largest
   scale. In a drawing wider than it is tall, this is the turn of least
   height. Leaf labels stay upright.
+- With leaf labels on, the tree widget leaves room for each label on its
+  own side of its leaf, as wide as the label, and a line of text above and
+  below. It no longer leaves 55 pixels on every side. In the browser
+  application's tree panel of 407 by 120 pixels, a tree with labels is now
+  107 pixels tall, not about 10.
 - The chart widget has a color scale in its bottom left corner: a bar of
   the colors from the lowest value to the highest, continuous for the
   cells and in twelve bands for the contour view, with a label (the

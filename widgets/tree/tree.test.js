@@ -3,7 +3,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { readFileSync } from "node:fs";
 import { createModel, mount } from "../host.js";
 import { channel } from "../link.js";
-import tree, { bestTurn, cladeKeys, equalAngleLayout, frameOf, parseNewick, sceneOf } from "./tree.js";
+import tree, { bestTurn, cladeKeys, equalAngleLayout, fitWithReach, frameOf, parseNewick, sceneOf } from "./tree.js";
 
 const fresh = () => document.createElement("div");
 
@@ -519,6 +519,44 @@ test("a drawing whose size depends on the last drawing is drawn again at most th
   channel("t21").publish({ kind: "select", key: "p" });
   settle();
   expect(draws).toBe(4);
+  cleanup();
+});
+
+test("the fit with labels is the largest scale at which the points and their reach fit", () => {
+  // Points at x = 0 and x = 1, one reaching 2 to the left and the other 10
+  // to the right, in a box 100 wide: k + 2 + 10 = 100, so k = 88, and the
+  // extent from -2 to 98 is centered at ox = 2.
+  const reach = [{ left: 2, right: 0, up: 1, down: 1 }, { left: 0, right: 10, up: 1, down: 1 }];
+  const fit = fitWithReach([0, 1], [0, 0], reach, 100, 50);
+  expect(fit.k).toBeCloseTo(88, 9);
+  expect(fit.ox).toBeCloseTo(2, 9);
+  expect(fit.oy).toBeCloseTo(25, 9);
+  // Reach that cannot fit leaves a fifth of the scale without reach.
+  expect(fitWithReach([0, 1], [0, 0], reach, 10, 50).k).toBeCloseTo(0.2 * 10, 9);
+});
+
+test("with labels in a short, wide drawing, the labels stay inside it and the tree keeps its room", async () => {
+  const model = createModel({ trees: { k: "((alpha:1,beta:1):1,(gamma:1,delta:1):1,epsilon:1);" },
+    requested: null, labels: true, group: "t22" });
+  const el = fresh();
+  const cleanup = await mount(tree, el, model);
+  const svg = /** @type {SVGSVGElement} */ (el.querySelector("svg"));
+  Object.defineProperties(svg, { clientWidth: { value: 407 }, clientHeight: { value: 120 } });
+  channel("t22").publish({ kind: "select", key: "k" });
+  settle();
+  // Without a canvas the widget takes 0.6 of the font size for each character.
+  for (const text of Array.from(el.querySelectorAll("text"))) {
+    const x = Number(text.getAttribute("x")), y = Number(text.getAttribute("y"));
+    const width = (text.textContent ?? "").length * 11 * 0.6;
+    const [left, right] = text.getAttribute("text-anchor") === "end" ? [x - width, x] : [x, x + width];
+    expect(left).toBeGreaterThanOrEqual(-1e-6);
+    expect(right).toBeLessThanOrEqual(407 + 1e-6);
+    expect(y).toBeLessThanOrEqual(120);
+    expect(y).toBeGreaterThanOrEqual(0);
+  }
+  // A margin of 55 pixels on each side left the tree 10 pixels of height.
+  const ys = Array.from(el.querySelectorAll("line.edge")).flatMap((l) => [Number(l.getAttribute("y1")), Number(l.getAttribute("y2"))]);
+  expect(Math.max(...ys) - Math.min(...ys)).toBeGreaterThan(80);
   cleanup();
 });
 

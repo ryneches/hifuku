@@ -362,9 +362,69 @@ const SAME_BOX = [
   (s, w, h) => ({ ...s, y: h - s.y, angle: -s.angle }),
 ];
 
+/** The room, in CSS pixels, around a line end. */
+const LINE_END = 2 * STROKE + 4;
+/**
+ * The gap between a leaf and its label, and the reach of a label above and
+ * below its leaf, in CSS pixels.  The reach is the same both ways, so a
+ * drawing mirrored top to bottom (SAME_BOX) still fits.
+ */
+const LABEL_GAP = 0.3 * FONT, LABEL_REACH = 0.6 * FONT;
+/** The average width of a character, as a fraction of the font size, when the text cannot be measured. */
+const CHAR_WIDTH = 0.6;
+/** The smallest scale of a fit, as a fraction of the scale without labels, when the labels cannot fit. */
+const FIT_FLOOR = 0.2;
+/** The steps of the bisection that finds the scale of a fit. */
+const FIT_STEPS = 50;
+
+/** @param {string} name */
+const guessWidth = (name) => name.length * FONT * CHAR_WIDTH;
+
+/**
+ * The largest scale k at which points (xs, ys), each with a fixed reach in
+ * pixels to the left, right, top and bottom, fit a width by height box, and
+ * the offsets that center them.  The extent of the points at scale k,
+ * max(k x + right) - min(k x - left), grows with k, so a bisection finds k.
+ * When the reach alone does not fit, k is FIT_FLOOR of the scale without
+ * reach, so that the tree stays in view and the labels run over the edge.
+ * @param {number[]} xs
+ * @param {number[]} ys
+ * @param {{left: number, right: number, up: number, down: number}[]} reach
+ * @param {number} width
+ * @param {number} height
+ */
+function fitWithReach(xs, ys, reach, width, height) {
+  const span = (/** @type {number} */ k) => {
+    let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+    xs.forEach((x, i) => {
+      const r = reach[i], y = ys[i];
+      x0 = Math.min(x0, k * x - r.left); x1 = Math.max(x1, k * x + r.right);
+      y0 = Math.min(y0, k * y - r.up); y1 = Math.max(y1, k * y + r.down);
+    });
+    return { x0, x1, y0, y1 };
+  };
+  const fits = (/** @type {number} */ k) => {
+    const b = span(k);
+    return b.x1 - b.x0 <= width && b.y1 - b.y0 <= height;
+  };
+  const w = Math.max(maxOf(xs) - minOf(xs), 1e-9), h = Math.max(maxOf(ys) - minOf(ys), 1e-9);
+  const most = Math.max(0, Math.min(width / w, height / h));
+  let lo = 0, hi = most;
+  for (let i = 0; i < FIT_STEPS; i++) {
+    const mid = (lo + hi) / 2;
+    if (fits(mid)) lo = mid;
+    else hi = mid;
+  }
+  const k = fits(0) ? lo : FIT_FLOOR * most;
+  const b = span(k);
+  return { k, ox: (width - (b.x1 - b.x0)) / 2 - b.x0, oy: (height - (b.y1 - b.y0)) / 2 - b.y0 };
+}
+
 /**
  * A tree placed in a width by height box in CSS pixels, turned to fit at
- * the largest scale (bestTurn).  With a previous frame, the placement of
+ * the largest scale (bestTurn).  The fit leaves room for each leaf's label
+ * on the side of the leaf away from the tree, as wide as measure gives,
+ * and for the line ends.  With a previous frame, the placement of
  * SAME_BOX that puts the shared leaves nearest their places in it, so
  * that a new tree keeps the orientation of the last one.
  * @param {string} newick
@@ -372,19 +432,29 @@ const SAME_BOX = [
  * @param {number} height
  * @param {boolean} labels
  * @param {Frame|null} [previous]
+ * @param {(name: string) => number} [measure] the width of a label in CSS pixels
  * @returns {Frame}
  */
-function frameOf(newick, width, height, labels, previous = null) {
+function frameOf(newick, width, height, labels, previous = null, measure = guessWidth) {
   const layout = equalAngleLayout(newick);
   const { keys, up, depth } = cladeKeys(layout.nodes, layout.edges);
-  // Room at the sides for the labels, or for the line ends without them.
-  const pad = labels ? 5 * FONT : 2 * STROKE + 4;
-  const turn = bestTurn(layout.nodes, width - 2 * pad, height - 2 * pad);
+  const inner = new Set(layout.edges.map(([p]) => p));
+  const isLabeled = (/** @type {number} */ i) => labels && Boolean(layout.nodes[i].name) && !inner.has(i);
+  const widths = layout.nodes.map((n, i) => (isLabeled(i) ? measure(n.name) : 0));
+  // The turn sees the room less a margin for the widest labels at the
+  // sides and a line of text at the top and bottom.
+  const side = labels ? Math.min(LABEL_GAP + maxOf(widths), width / 4) : LINE_END;
+  const turn = bestTurn(layout.nodes, width - 2 * side, height - 2 * (labels ? LABEL_REACH : LINE_END));
   const c = Math.cos(turn), s = Math.sin(turn);
   const xs = layout.nodes.map((n) => c * n.x - s * n.y), ys = layout.nodes.map((n) => s * n.x + c * n.y);
-  const w = Math.max(maxOf(xs) - minOf(xs), 1e-9), h = Math.max(maxOf(ys) - minOf(ys), 1e-9);
-  const k = Math.max(0, Math.min((width - 2 * pad) / w, (height - 2 * pad) / h));
-  const ox = (width - k * w) / 2 - k * minOf(xs), oy = (height - k * h) / 2 - k * minOf(ys);
+  const reach = layout.nodes.map((n, i) => {
+    if (!isLabeled(i)) return { left: LINE_END, right: LINE_END, up: LINE_END, down: LINE_END };
+    const out = LABEL_GAP + widths[i];
+    const right = Math.cos(n.angle + turn) >= 0;
+    return { left: right ? LINE_END : out, right: right ? out : LINE_END,
+      up: Math.max(LINE_END, LABEL_REACH), down: Math.max(LINE_END, LABEL_REACH) };
+  });
+  const { k, ox, oy } = fitWithReach(xs, ys, reach, width, height);
   /** @type {Spot[]} */
   let spots = layout.nodes.map((n, i) => ({ x: ox + k * xs[i], y: oy + k * ys[i], angle: n.angle + turn, name: n.name }));
   if (previous) {
@@ -402,7 +472,6 @@ function frameOf(newick, width, height, labels, previous = null) {
   }
   /** @type {Frame} */
   const frame = { spots: new Map(), parent: new Map(), depth: new Map(), leaves: new Map(), labels, width, height };
-  const inner = new Set(layout.edges.map(([p]) => p));
   keys.forEach((key, i) => {
     frame.spots.set(key, spots[i]);
     frame.depth.set(key, depth[i]);
@@ -566,7 +635,7 @@ function stage(svg, scene, width, height) {
       const [x, y] = at(label.path, e);
       const angle = e < 0.5 ? label.path.from.angle : label.path.to.angle;
       const right = Math.cos(angle) >= 0;
-      texts[i].setAttribute("x", String(x + (right ? 1 : -1) * FONT * 0.3));
+      texts[i].setAttribute("x", String(x + (right ? 1 : -1) * LABEL_GAP));
       texts[i].setAttribute("y", String(y + FONT * 0.35));
       texts[i].setAttribute("text-anchor", right ? "start" : "end");
       if (label.change !== 0) texts[i].setAttribute("opacity", String(shown(label.change, e)));
@@ -680,6 +749,18 @@ function render({ model, el }) {
   /** @type {{scene: Scene, e: number, frame: number}|null} */
   let moving = null;
   const drawingSize = () => [svg.clientWidth || FALLBACK, svg.clientHeight || FALLBACK];
+  /** A 2D context that measures label widths, or null where there is no canvas. */
+  let ruler = /** @type {CanvasRenderingContext2D|null|undefined} */ (undefined);
+  /** The width of a label in CSS pixels, in the drawing's font. @param {string} name */
+  const measure = (name) => {
+    if (ruler === undefined) {
+      try { ruler = document.createElement("canvas").getContext("2d"); } catch { ruler = null; }
+    }
+    if (!ruler || typeof ruler.measureText !== "function") return guessWidth(name);
+    ruler.font = `${FONT}px ${getComputedStyle(svg).fontFamily || "sans-serif"}`;
+    const width = ruler.measureText(name).width;
+    return Number.isFinite(width) && width > 0 ? width : guessWidth(name);
+  };
   /** The length of a transition in ms; 0 turns the transitions off. */
   const duration = () => {
     const d = Number(model.get("duration") ?? TRANSITION_MS);
@@ -805,7 +886,7 @@ function render({ model, el }) {
       // whose tree is moving in: the transition goes on.
       if (!fresh && target && target.width === w && target.height === h && target.labels === labels) return;
       const from = moving ? frozen(moving.scene, moving.e) : current;
-      const next = frameOf(entry.newick, w, h, labels, from);
+      const next = frameOf(entry.newick, w, h, labels, from, measure);
       // A new tree moves in from the last one, and so does the same tree
       // when a new size or a change of the labels comes during a transition.
       // Otherwise a new size or a change of the labels draws the tree again
@@ -959,4 +1040,4 @@ function render({ model, el }) {
 }
 
 export default { render };
-export { parseNewick, equalAngleLayout, bestTurn, cladeKeys, frameOf, sceneOf };
+export { parseNewick, equalAngleLayout, bestTurn, cladeKeys, fitWithReach, frameOf, sceneOf };

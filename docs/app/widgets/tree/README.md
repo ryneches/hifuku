@@ -120,6 +120,18 @@ or where the width and the height limit the scale equally. The widget tries
 both kinds, and of equal turns it keeps the smallest. A leaf label stays
 upright and is on the side of its leaf away from the tree.
 
+The fit leaves room for each label where the label is (`fitWithReach`).
+Each leaf reaches past its point by its label's width and a gap of 3.3
+pixels on its label's side, and by 6.6 pixels above and below. Every other
+point reaches 6.5 pixels each way, for the line ends. The scale is the
+largest at which every point and its reach fit the element. The widget
+measures a label's width in the element's font with a canvas, or takes 0.6
+of the font size for each character where there is no canvas. The turn
+sees the element less the widest label at each side, up to a quarter of
+the width, and less a line of text at the top and bottom. When the labels
+cannot fit at any scale, the scale is a fifth of the scale without them,
+and the labels run over the edge.
+
 ## On a static page
 
 ```js
@@ -133,5 +145,6 @@ await mount(tree, document.getElementById("tree"), model);
 The module also exports `parseNewick(text)`, `equalAngleLayout(newick)`,
 `bestTurn(points, width, height)`, the turn in radians, in (-pi/2, pi/2],
 that fits the points in a box of that width and height at the largest
-scale, `cladeKeys(nodes, edges)`, `frameOf(newick, width, height, labels,
-previous)`, and `sceneOf(first, second)`.
+scale, `cladeKeys(nodes, edges)`, `fitWithReach(xs, ys, reach, width,
+height)`, `frameOf(newick, width, height, labels, previous, measure)`, and
+`sceneOf(first, second)`.
