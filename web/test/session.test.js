@@ -17,6 +17,27 @@ test("a session keeps each niche's trace and the run's trees, until it is reset"
   expect(s.output).toBeNull();
 });
 
+test("a session keeps the tree of each niche from each checkpoint where its elite changed", () => {
+  const s = new Session();
+  const first = new Map([["0,0", -10], ["0,1", -12]]);
+  expect(s.changed(first)).toEqual(["0,0", "0,1"]);
+  s.recordCheckpoint(64, first);
+  s.recordTrees(64, new Map([["0,0", "(a,b,c);"], ["0,1", "(a,c,b);"]]));
+  // At the next checkpoint only niche 0,0 improved.
+  const second = new Map([["0,0", -9], ["0,1", -12]]);
+  expect(s.changed(second)).toEqual(["0,0"]);
+  s.recordCheckpoint(128, second);
+  s.recordTrees(128, new Map([["0,0", "((a,b),c);"]]));
+  expect(s.treeAt("0,0", 64)).toBe("(a,b,c);");
+  expect(s.treeAt("0,0", 100)).toBe("(a,b,c);");
+  expect(s.treeAt("0,0", 128)).toBe("((a,b),c);");
+  expect(s.treeAt("0,1", 128)).toBe("(a,c,b);");
+  expect(s.treeAt("0,0", 10)).toBeUndefined();
+  expect(s.treeAt("5,5", 128)).toBeUndefined();
+  s.reset();
+  expect(s.treeAt("0,0", 128)).toBeUndefined();
+});
+
 test("an elite without a tree, after a lost device, has no tree", () => {
   const s = new Session();
   s.finish([{ i: 1, j: 2, newick: null }], null);

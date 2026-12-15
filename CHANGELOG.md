@@ -19,6 +19,16 @@ describe only what is current.
 - While the walker probe runs, the readout names each walker count that
   it times.
 - The chart of the browser application names the gene on it.
+- The trace widget has a playhead (the `playhead` field). A click on the
+  plot puts it on the nearest point, a drag scrubs it, and a double click
+  replays from a point through each later change of the value, one step
+  each `step` ms. Keys move it while the plot has focus. In the browser
+  application the tree shows the niche's tree at the playhead's
+  checkpoint, and a replay steps at the speed of the tree's transitions.
+  The application keeps the tree of each niche at each checkpoint where
+  its elite changed: in one read of the GPU at each checkpoint, about 2%
+  of the run's time. A run of the NCLDV example kept 11,434 trees, 28 MiB
+  of Newick text.
 - The tree widget moves from one tree to the next over 600 ms. It matches
   the two trees by their splits. A shared node moves to its new place, a
   node of one tree only moves to or from the smallest clade of the other

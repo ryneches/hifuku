@@ -16,7 +16,9 @@ takes effect at once. A new row fades in over 180 ms, or, under
 | `fallback` | read | the key of the row to show when the hovered key has no row or nothing is hovered, or null |
 | `labels` | read | the axis labels `{ x, y }` |
 | `empty` | read | the message to show when there is no row to show |
-| `compact` | read | a smaller plot without axis labels, with one line of text in place of the title: the row's title, its last y value and its number of points; false when the field is missing |
+| `compact` | read | a smaller plot without axis labels, with one line of text in place of the title: the row's title, its last y value and its number of points, or the playhead's y value and its point; false when the field is missing |
+| `playhead` | read and write | `{ key, x }`: a point of the row shown, or null to follow the latest point |
+| `step` | read | the time of one step of a replay, in ms; 600 when the field is missing |
 | `group` | read | the name of the linked-selection group |
 
 | Event or message | Direction | Effect |
@@ -41,6 +43,35 @@ fill of the points (`--trace-surface`); without them the line is blue, the
 grid a light gray and the points white. A change of an attribute or a class
 on the document, as a host makes when it changes its color scheme, draws the
 plot again in the new colors.
+
+## Playhead
+
+The playhead marks one point of the row shown, with a vertical line and a
+ring on the point (`--trace-playhead`, or `#e4572e`). The widget writes it
+to `playhead` as `{ key, x }`, and the code that feeds the widget reads it,
+for example to show the state of the row's item at that point. A playhead
+of null, and a playhead on the last point, follow the latest point: the
+widget writes null for the last point, and shows no line.
+
+| Input | Effect |
+|---|---|
+| press on the plot | the playhead goes to the point nearest the pointer in x |
+| drag | the playhead follows the pointer from point to point |
+| double click | replay from the nearest point |
+| Left or Right arrow, while the plot has focus | the playhead goes to the last or the next point where the value changes; past the last change, it follows the latest point |
+| Home | the first point |
+| Enter or space | replay from the playhead, or from the first point |
+| Escape | stop a replay, and follow the latest point |
+
+A replay moves the playhead from its point to each later point where the
+value changes, one step each `step` ms, and ends on the latest point, whose
+value is the value of the last change. A press or a key stops it. A drag
+does not zoom the plot. The plot's overlay has `touch-action: pan-y`, so a
+sideways drag with a finger scrubs and a vertical one scrolls the page.
+
+A playhead belongs to one row: when the row shown changes to another key,
+the widget sets `playhead` to null. A playhead set from outside the widget
+moves the line.
 
 ## uPlot
 

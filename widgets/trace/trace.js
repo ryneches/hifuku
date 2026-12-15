@@ -4,8 +4,14 @@
 
 import uPlotModule from "./vendor/uPlot.esm.js";
 
+/**
+ * The part of a uPlot instance that the widget uses: the overlay over the
+ * plotting area, and the maps between values and CSS pixels in it.
+ * @typedef {{destroy(): void, over: HTMLElement,
+ *   valToPos(value: number, scale: string): number, posToVal(pos: number, scale: string): number}} Plot
+ */
 /** The vendored module is not type-checked, so its constructor is typed here. */
-const uPlot = /** @type {new (options: object, data: unknown[], target: HTMLElement) => {destroy(): void}} */ (
+const uPlot = /** @type {new (options: object, data: unknown[], target: HTMLElement) => Plot} */ (
   /** @type {unknown} */ (uPlotModule));
 
 // link begin
@@ -58,6 +64,32 @@ function fadeIn(el) {
 
 /** The line, when the host sets no --trace-line. */
 const LINE = "#3a6ea5";
+/** The playhead, when the host sets no --trace-playhead. */
+const PLAYHEAD = "#e4572e";
+/** The time of one step of a replay when the model sets no step, in ms. */
+const STEP_MS = 600;
+/** The diameter of the playhead's mark on its point, in CSS pixels. */
+const MARK_PX = 9;
+
+/**
+ * The index of the point of xs nearest to x.
+ * @param {number[]} xs  increasing
+ * @param {number} x
+ */
+function nearest(xs, x) {
+  let best = 0;
+  for (let k = 1; k < xs.length; k++) if (Math.abs(xs[k] - x) < Math.abs(xs[best] - x)) best = k;
+  return best;
+}
+
+/**
+ * The indices of the points where the row's value changes: the first point,
+ * and each point whose y is not the y before it.
+ * @param {(number|null)[]} ys
+ */
+function changes(ys) {
+  return ys.flatMap((y, k) => (k === 0 || y !== ys[k - 1] ? [k] : []));
+}
 
 /**
  * The colors of the plot, from the host's style sheet: the text of the axes
@@ -89,10 +121,23 @@ function render({ model, el }) {
   const info = document.createElement("p");
   info.className = "trace-info note";
   el.replaceChildren(box, info, message);
+  // The plot takes the keys of the playhead while it has focus.
+  box.tabIndex = 0;
   /** @type {Map<string, Row>} */
   let rows = new Map();
-  /** @type {{destroy(): void}|null} */
+  /** @type {Plot|null} */
   let plot = null;
+  /** The row drawn, with its key, or null. @type {{key: string, row: Row}|null} */
+  let shownRow = null;
+  /** The playhead's line and the mark on its point, in the plot's overlay. */
+  const line = document.createElement("div");
+  line.className = "trace-playhead";
+  const mark = document.createElement("div");
+  mark.className = "trace-playhead-mark";
+  /** @type {ReturnType<typeof setTimeout>|undefined} */
+  let replaying;
+  /** Whether a press on the plot scrubs the playhead. */
+  let scrubbing = false;
   /** The last cell hovered; a hover that leaves every cell keeps it. @type {string|null} */
   let hovered = null;
   /** The selected cell, which the row follows while it is set. @type {string|null} */
@@ -110,6 +155,139 @@ function render({ model, el }) {
     rows = new Map(Object.entries(series).map(([k, r]) =>
       [k, { x: [...r.x], y: [...r.y], title: r.title }]));
   };
+  /** The time of one step of a replay, in ms. */
+  const stepMs = () => {
+    const s = Number(model.get("step") ?? STEP_MS);
+    return Number.isFinite(s) && s >= 0 ? s : STEP_MS;
+  };
+  /** The playhead's point in the row shown, or null when it follows the latest point. */
+  const playheadIndex = () => {
+    const p = model.get("playhead");
+    if (!p || !shownRow || p.key !== shownRow.key) return null;
+    const k = shownRow.row.x.indexOf(p.x);
+    return k < 0 ? null : k;
+  };
+  /** The line of text of the compact form, for the latest point or the playhead's. */
+  const describe = () => {
+    if (!shownRow || model.get("compact") !== true) return;
+    const { key, row } = shownRow;
+    const k = playheadIndex();
+    const y = k === null ? row.y.at(-1) : row.y[k];
+    const value = typeof y === "number" && Number.isFinite(y) ? y.toFixed(2) : "none";
+    const where = k === null ? `${row.x.length} points` : `point ${k + 1} of ${row.x.length}`;
+    info.textContent = `${"title" in row && row.title ? row.title : key} · ${value} · ${where}`;
+  };
+  /** Put the playhead's line and mark on its point, or hide them. */
+  const place = () => {
+    const k = playheadIndex();
+    line.hidden = mark.hidden = plot === null || k === null;
+    el.dataset.playhead = k === null ? "" : String(k);
+    describe();
+    if (plot === null || k === null || !shownRow) return;
+    const x = plot.valToPos(shownRow.row.x[k], "x");
+    line.style.left = `${x}px`;
+    const y = shownRow.row.y[k];
+    mark.hidden = typeof y !== "number" || !Number.isFinite(y);
+    if (!mark.hidden) {
+      mark.style.left = `${x}px`;
+      mark.style.top = `${plot.valToPos(/** @type {number} */ (y), "y")}px`;
+    }
+  };
+  /**
+   * Move the playhead to a point of the row shown and save it to the model.
+   * The last point, like null, follows the latest point.
+   * @param {number|null} k
+   */
+  const setPlayhead = (k) => {
+    const last = shownRow ? shownRow.row.x.length - 1 : -1;
+    const value = shownRow && k !== null && k < last ? { key: shownRow.key, x: shownRow.row.x[k] } : null;
+    if (JSON.stringify(model.get("playhead") ?? null) !== JSON.stringify(value)) {
+      model.set("playhead", value);
+      model.save_changes();
+    }
+    place();
+  };
+  const stopReplay = () => {
+    clearTimeout(replaying);
+    replaying = undefined;
+  };
+  /**
+   * Play the row from point k: the playhead moves to each later point where
+   * the value changes, one step each stepMs, and then follows the latest
+   * point, whose tree is the tree of the last change.
+   * @param {number} k
+   */
+  const replayFrom = (k) => {
+    stopReplay();
+    if (!shownRow) return;
+    const steps = changes(shownRow.row.y).filter((j) => j > k);
+    setPlayhead(k);
+    const step = () => {
+      const next = steps.shift();
+      replaying = undefined;
+      if (next === undefined) return;
+      setPlayhead(steps.length ? next : null);
+      if (steps.length) replaying = setTimeout(step, stepMs());
+    };
+    if (steps.length) replaying = setTimeout(step, stepMs());
+  };
+  /** The point of the row shown nearest a pointer event over the plot. @param {PointerEvent|MouseEvent} event */
+  const indexAt = (event) => {
+    const over = /** @type {Plot} */ (plot).over;
+    const left = over.getBoundingClientRect().left;
+    return nearest(/** @type {{row: Row}} */ (shownRow).row.x, /** @type {Plot} */ (plot).posToVal(event.clientX - left, "x"));
+  };
+  /**
+   * The playhead's handlers on the plot's overlay: a press puts the playhead
+   * on the nearest point and a drag scrubs it; a double click replays from
+   * the point.
+   * @param {HTMLElement} over
+   */
+  const listen = (over) => {
+    // A sideways drag with a finger scrubs; a vertical one scrolls the page.
+    over.style.touchAction = "pan-y";
+    over.addEventListener("pointerdown", (event) => {
+      if (event.button > 0 || !shownRow?.row.x.length) return;
+      stopReplay();
+      scrubbing = true;
+      try { over.setPointerCapture(event.pointerId); } catch { /* a pointer that is not active */ }
+      setPlayhead(indexAt(event));
+    });
+    over.addEventListener("pointermove", (event) => { if (scrubbing) setPlayhead(indexAt(event)); });
+    over.addEventListener("pointerup", () => { scrubbing = false; });
+    over.addEventListener("pointercancel", () => { scrubbing = false; });
+    over.addEventListener("dblclick", (event) => {
+      if (shownRow?.row.x.length) replayFrom(indexAt(event));
+    });
+  };
+  /**
+   * The playhead's keys while the plot has focus: the arrows move it to the
+   * point of the last or the next change, Home to the first point, Enter or
+   * the space bar replays from it, and Escape returns it to the latest point.
+   * @param {KeyboardEvent} event
+   */
+  const onKey = (event) => {
+    if (!shownRow?.row.x.length) return;
+    const points = changes(shownRow.row.y);
+    const k = playheadIndex() ?? shownRow.row.x.length - 1;
+    if (event.key === "ArrowLeft") {
+      stopReplay();
+      setPlayhead(points.filter((j) => j < k).at(-1) ?? 0);
+    } else if (event.key === "ArrowRight") {
+      stopReplay();
+      setPlayhead(points.find((j) => j > k) ?? null);
+    } else if (event.key === "Home") {
+      stopReplay();
+      setPlayhead(0);
+    } else if (event.key === "Enter" || event.key === " ") {
+      replayFrom(playheadIndex() ?? 0);
+    } else if (event.key === "Escape") {
+      stopReplay();
+      setPlayhead(null);
+    } else return;
+    event.preventDefault();
+  };
+  box.addEventListener("keydown", onKey);
   const draw = () => {
     const fallback = model.get("fallback");
     const wanted = selected ?? hovered;
@@ -122,19 +300,24 @@ function render({ model, el }) {
       drawnKey = key;
       fadeIn(el);
     }
+    // A playhead belongs to one row; a new row returns it to the latest point.
+    const head = model.get("playhead");
+    if (head && head.key !== key) {
+      stopReplay();
+      model.set("playhead", null);
+      model.save_changes();
+    }
     info.textContent = "";
     // With nothing to show, an empty plot of the same size keeps the place,
     // so that the widget does not change height.
     const row = key === null ? { x: [], y: [] } : /** @type {Row} */ (rows.get(key));
+    shownRow = key === null ? null : { key, row };
     const compact = model.get("compact") === true;
     el.dataset.length = String(row.x.length);
     if (key === null) {
       message.textContent = model.get("empty") ?? "";
     } else if (compact) {
-      const y = row.y.at(-1);
-      const last = typeof y === "number" && Number.isFinite(y) ? y.toFixed(2) : "none";
       message.textContent = "";
-      info.textContent = `${"title" in row && row.title ? row.title : key} · ${last} · ${row.x.length} points`;
     } else {
       message.textContent = row.title ?? "";
     }
@@ -155,7 +338,18 @@ function render({ model, el }) {
         : [{ ...axis, label: labels.x }, { ...axis, label: labels.y, size: 70 }],
       series: [{}, { stroke: colors.line, width: 1.5, points: { stroke: colors.line, fill: colors.surface } }],
       legend: { show: false },
+      // A drag moves the playhead; it does not zoom.
+      cursor: { drag: { x: false, y: false } },
     }, [row.x, row.y], box);
+    const playhead = `var(--trace-playhead, ${PLAYHEAD})`;
+    Object.assign(line.style, { position: "absolute", top: "0", bottom: "0", width: "2px", marginLeft: "-1px",
+      background: playhead, pointerEvents: "none" });
+    Object.assign(mark.style, { position: "absolute", width: `${MARK_PX}px`, height: `${MARK_PX}px`,
+      boxSizing: "border-box", borderRadius: "50%", border: `2px solid ${playhead}`, background: colors.surface,
+      transform: "translate(-50%, -50%)", pointerEvents: "none" });
+    plot.over.append(line, mark);
+    listen(plot.over);
+    place();
   };
   /** @param {any} msg */
   const onMessage = (msg) => {
@@ -190,6 +384,7 @@ function render({ model, el }) {
   model.on("change:series", onSeries);
   model.on("change:fallback", draw);
   model.on("change:compact", draw);
+  model.on("change:playhead", place);
   model.on("msg:custom", onMessage);
   // The row shown is the selected cell's, else the last hovered cell's.  A
   // hover takes effect once the pointer has rested for DWELL_MS, so that a
@@ -219,6 +414,9 @@ function render({ model, el }) {
     model.off("change:series", onSeries);
     model.off("change:fallback", draw);
     model.off("change:compact", draw);
+    model.off("change:playhead", place);
+    stopReplay();
+    box.removeEventListener("keydown", onKey);
     model.off("msg:custom", onMessage);
     plot?.destroy();
   };

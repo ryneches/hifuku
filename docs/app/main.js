@@ -216,10 +216,15 @@ async function main() {
   const chartModel = createModel({ geometry: null, cells: new Int32Array(0),
     values: new Float32Array(0), places: new Float32Array(0), selected: null, scale: "log-likelihood",
     group: GROUP });
-  const traceModel = createModel({ series: {}, fallback: null, compact: true,
-    labels: { x: "variations", y: "log-likelihood" },
-    empty: "Hover over a niche to see how its best log-likelihood rose.", group: GROUP });
   const treeModel = createModel({ trees: {}, requested: null, labels: false, group: GROUP });
+  // A replay on the trace steps as fast as the tree moves from one tree to
+  // the next.
+  const traceModel = createModel({ series: {}, fallback: null, compact: true, playhead: null,
+    step: treeModel.get("duration") ?? 600, labels: { x: "variations", y: "log-likelihood" },
+    empty: "Hover over a niche to see how its best log-likelihood rose.", group: GROUP });
+  treeModel.on("change:duration", () => traceModel.set("step", treeModel.get("duration")));
+  /** The niche of the last playhead, whose tree returns to the latest when the playhead goes. */
+  let playKey = /** @type {string|null} */ (null);
   await mount(simplex, chartBox, chartModel);
   fitChart();
   /** @param {string} mode */
@@ -522,6 +527,8 @@ async function main() {
     chartModel.set("places", new Float32Array(0));
     chartModel.set("cells", new Int32Array(0));
     chartModel.set("values", new Float32Array(0));
+    playKey = null;
+    traceModel.set("playhead", null);
     traceModel.set("series", {});
     treeModel.set("trees", {});
     treeModel.set("requested", null);
@@ -589,14 +596,20 @@ async function main() {
             // submission, which the driver holds until this returns.
             const places = cp.map ? await /** @type {Backend} */ (backend).readPlaces() : null;
             if (asked !== generation) return;
+            const mapped = cp.map ? cellsOf(cp.map, task.grid.n_off) : null;
+            // The trees of the niches whose elite changed, for the trace's
+            // playhead, read at the same point.
+            const changed = mapped ? session.changed(mapped.byKey) : [];
+            const trees = changed.length ? await /** @type {Backend} */ (backend).readTrees(changed) : null;
+            if (asked !== generation) return;
             const now = performance.now();
             const seconds = (now - clock) / 1000;
             clock = now;
             runSeconds += seconds;
             diagnostics.setThroughput((cp.iters - lastIters) / seconds, cp.iters / runSeconds, cp.nFilled);
             lastIters = cp.iters;
-            if (cp.map) {
-              const { cells, values, byKey } = cellsOf(cp.map, task.grid.n_off);
+            if (mapped) {
+              const { cells, values, byKey } = mapped;
               // The place of each cell's elite, in the order of the cells.
               const placed = new Float32Array(cells.length).fill(NaN);
               for (let k = 0; k < cells.length / 2; k++) {
@@ -607,6 +620,7 @@ async function main() {
               chartModel.set("cells", cells);
               chartModel.set("values", values);
               session.recordCheckpoint(cp.iters, byKey);
+              if (trees) session.recordTrees(cp.iters, trees);
               traceModel.receive({ kind: "extend",
                 points: [...byKey].map(([key, v]) => [key, cp.iters, v]) });
               // A tree read during the run is the elite of an earlier
@@ -658,27 +672,61 @@ async function main() {
   // The tree widget asks for a tree that it does not have.  A finished or
   // paused run keeps its elites' trees; during a run, the tree is read from
   // the GPU.
+  /**
+   * The tree widget's entry for a niche: its tree at the trace's playhead
+   * when the playhead is on the niche, else its latest tree.  The latest
+   * tree is the finished run's, else the one kept at the last checkpoint,
+   * else one read from the GPU.
+   * @param {string} key
+   * @returns {Promise<{newick: string, caption: string}>}
+   */
+  async function entryFor(key) {
+    const [i, j] = key.split(",").map(Number);
+    const trace = session.traceOf(key);
+    const head = traceModel.get("playhead");
+    if (head && head.key === key) {
+      const newick = session.treeAt(key, head.x);
+      const k = trace?.iters.indexOf(head.x) ?? -1;
+      const logl = k >= 0 ? trace?.logl[k] : undefined;
+      return newick ? { newick, caption: `The elite of niche (${i}, ${j}) at ${head.x.toLocaleString()} variations` +
+          (logl === undefined ? "." : `, log-likelihood ${logl.toFixed(2)}.`) }
+        : { newick: "", caption: `The tree of niche (${i}, ${j}) at ${head.x.toLocaleString()} variations is not available.` };
+    }
+    const logl = trace?.logl.at(-1);
+    try {
+      const newick = session.treeOf(key) ?? session.history.get(key)?.newick.at(-1)
+        ?? (backend && !deviceLost ? await backend.readTree(i, j) : null);
+      return newick ? { newick, caption: caption(i, j, logl) }
+        : { newick: "", caption: `The tree of niche (${i}, ${j}) is not available.` };
+    } catch (error) {
+      return { newick: "", caption: `The tree of niche (${i}, ${j}) could not be read: ` +
+        `${error instanceof Error ? error.message : String(error)}` };
+    }
+  }
+
   treeModel.on("change:requested", async () => {
     const key = treeModel.get("requested");
     if (key === null) return;
-    const [i, j] = key.split(",").map(Number);
-    const logl = session.traceOf(key)?.logl.at(-1);
     const asked = generation;
-    /** @type {{newick: string, caption: string}} */
-    let entry;
-    try {
-      const newick = session.treeOf(key) ?? (backend && !deviceLost ? await backend.readTree(i, j) : null);
-      entry = newick ? { newick, caption: caption(i, j, logl) }
-        : { newick: "", caption: `The tree of niche (${i}, ${j}) is not available.` };
-    } catch (error) {
-      entry = { newick: "", caption: `The tree of niche (${i}, ${j}) could not be read: ` +
-        `${error instanceof Error ? error.message : String(error)}` };
-    }
+    const entry = await entryFor(key);
     // A read that ends after the gene or the run changed is the last run's.
     if (asked !== generation) return;
     treeModel.set("trees", { ...treeModel.get("trees"), [key]: entry });
     // A cleared request lets the widget ask for the same key again.
     treeModel.set("requested", null);
+  });
+
+  // The trace's playhead sets the tree: the tree of the playhead's niche at
+  // its checkpoint, and the latest tree again when the playhead returns to
+  // the latest point.
+  traceModel.on("change:playhead", async () => {
+    const key = traceModel.get("playhead")?.key ?? playKey;
+    playKey = traceModel.get("playhead")?.key ?? null;
+    if (key === null || key === undefined) return;
+    const asked = generation;
+    const entry = await entryFor(key);
+    if (asked !== generation) return;
+    treeModel.receive({ kind: "tree", key, entry });
   });
 
   go.addEventListener("click", () => {

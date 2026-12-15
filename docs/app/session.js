@@ -1,6 +1,7 @@
-// What the page keeps of one run: each niche's trace, the elites' trees, and
-// the survey to download.  The page resets it whenever the gene or the
-// example changes, so that nothing of one run is shown as another's.
+// What the page keeps of one run: each niche's trace, the elites' trees, the
+// tree of each niche at each checkpoint where its elite changed, and the
+// survey to download.  The page resets it whenever the gene or the example
+// changes, so that nothing of one run is shown as another's.
 
 export class Session {
   constructor() {
@@ -8,6 +9,12 @@ export class Session {
     this.traces = new Map();
     /** @type {Map<string, string>} */
     this.trees = new Map();
+    /**
+     * The tree of each niche from each checkpoint where its elite changed,
+     * in the order of the checkpoints.
+     * @type {Map<string, {iters: number[], newick: string[]}>}
+     */
+    this.history = new Map();
     /** @type {object|null} */
     this.output = null;
   }
@@ -16,7 +23,47 @@ export class Session {
   reset() {
     this.traces = new Map();
     this.trees = new Map();
+    this.history = new Map();
     this.output = null;
+  }
+
+  /**
+   * The niches whose value at a checkpoint is not the last value of their
+   * trace: the niches filled since the last checkpoint, and those whose
+   * elite improved.  Call it before recordCheckpoint.
+   * @param {Map<string, number>} values  niche key "i,j" -> log-likelihood
+   * @returns {string[]}
+   */
+  changed(values) {
+    return [...values].filter(([key, v]) => this.traces.get(key)?.logl.at(-1) !== v).map(([key]) => key);
+  }
+
+  /**
+   * Keep the trees of some niches at a checkpoint.
+   * @param {number} iters
+   * @param {Map<string, string>} trees  niche key -> Newick
+   */
+  recordTrees(iters, trees) {
+    for (const [key, newick] of trees) {
+      const h = this.history.get(key) ?? { iters: [], newick: [] };
+      h.iters.push(iters);
+      h.newick.push(newick);
+      this.history.set(key, h);
+    }
+  }
+
+  /**
+   * The tree of a niche at a checkpoint: the last one kept at or before it,
+   * or undefined.
+   * @param {string} key
+   * @param {number} iters
+   */
+  treeAt(key, iters) {
+    const h = this.history.get(key);
+    if (!h) return undefined;
+    let found;
+    for (let k = 0; k < h.iters.length && h.iters[k] <= iters; k++) found = h.newick[k];
+    return found;
   }
 
   /**

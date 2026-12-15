@@ -430,6 +430,35 @@ export class Backend {
     return stateToNewick(state, this.task.canon, this.task.n_nodes, this.task.n_leaves);
   }
 
+  /**
+   * The Newick strings of the elites of some niches, in one read of the
+   * states of the slots from the first of them to the last.
+   * @param {Iterable<string>} keys  niche keys "i,j"
+   * @returns {Promise<Map<string, string>>}  key -> Newick, for each key with an elite
+   */
+  async readTrees(keys) {
+    const { n_off: nOff, n_side: nSide } = this.task.grid;
+    const wanted = new Set(keys);
+    const out = new Map();
+    if (!wanted.size) return out;
+    const { slots, niches } = await this.occupied();
+    /** @type {[string, number][]} */
+    const found = [];
+    niches.forEach((flat, k) => {
+      const key = `${Math.floor(flat / nSide) - nOff},${(flat % nSide) - nOff}`;
+      if (wanted.has(key)) found.push([key, slots[k]]);
+    });
+    if (!found.length) return out;
+    const first = Math.min(...found.map(([, s]) => s)), last = Math.max(...found.map(([, s]) => s));
+    const states = await this.archive.readStates(first, last + 1);
+    const d = this.task.pool.state_dim;
+    for (const [key, slot] of found) {
+      const at = (slot - first) * d;
+      out.set(key, stateToNewick(states.subarray(at, at + d), this.task.canon, this.task.n_nodes, this.task.n_leaves));
+    }
+    return out;
+  }
+
   /** Every elite with its niche, log-likelihood, z, chart place and Newick, as finalize. */
   async finalize() {
     const { n_off: nOff, n_side: nSide } = this.task.grid;

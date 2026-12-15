@@ -183,6 +183,92 @@ test("a change of row fades in, gently under reduced motion", async () => {
   }
 });
 
+/** A row whose value changes at its points 0, 2 and 4. */
+const steps = { a: { x: [100, 200, 300, 400, 500], y: [-10, -10, -9, -9, -8], title: "row a" },
+  b: { x: [100], y: [-5] } };
+
+/** Mount a trace of the row steps.a, shown, with the given step of a replay. @param {string} group */
+const playable = async (group, step = 600) => {
+  const m = model({ group, compact: true, series: steps, playhead: null, step });
+  const el = document.createElement("div");
+  const cleanup = await mount(trace, el, m);
+  hover(group, "a");
+  const box = /** @type {HTMLElement} */ (el.querySelector(".trace"));
+  const key = (/** @type {string} */ k) => box.dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true }));
+  const line = /** @type {HTMLElement} */ (el.querySelector(".trace-playhead"));
+  return { m, el, cleanup, key, line };
+};
+
+test("the keys move the playhead between the points where the value changes", async () => {
+  const { m, el, cleanup, key, line } = await playable("tp1");
+  expect(m.get("playhead")).toBeNull();
+  expect(line.hidden).toBe(true);
+  key("Home");
+  expect(m.get("playhead")).toEqual({ key: "a", x: 100 });
+  expect(line.hidden).toBe(false);
+  expect(el.querySelector(".trace-info")?.textContent).toBe("row a · -10.00 · point 1 of 5");
+  key("ArrowRight");
+  expect(m.get("playhead")).toEqual({ key: "a", x: 300 });
+  key("ArrowLeft");
+  expect(m.get("playhead")).toEqual({ key: "a", x: 100 });
+  // The next change is the last point, which follows the latest point.
+  key("ArrowRight");
+  key("ArrowRight");
+  expect(m.get("playhead")).toBeNull();
+  key("Home");
+  key("Escape");
+  expect(m.get("playhead")).toBeNull();
+  expect(el.querySelector(".trace-info")?.textContent).toBe("row a · -8.00 · 5 points");
+  cleanup();
+});
+
+test("a press puts the playhead on the nearest point, and a drag scrubs it", async () => {
+  const { m, el, cleanup, key, line } = await playable("tp2");
+  // The pixels of points 0 and 2, from the playhead's line.
+  key("Home");
+  const p0 = parseFloat(line.style.left);
+  key("ArrowRight");
+  const p2 = parseFloat(line.style.left);
+  key("Escape");
+  expect(p2).toBeGreaterThan(p0);
+  const over = /** @type {HTMLElement} */ (el.querySelector(".u-over"));
+  const at = (/** @type {string} */ type, /** @type {number} */ x) =>
+    over.dispatchEvent(new PointerEvent(type, { clientX: x, clientY: 10, button: 0, pointerType: "mouse" }));
+  at("pointerdown", p2 + 1);
+  expect(m.get("playhead")).toEqual({ key: "a", x: 300 });
+  at("pointermove", p0 + (p2 - p0) / 2 - 1);
+  expect(m.get("playhead")).toEqual({ key: "a", x: 200 });
+  at("pointerup", p0);
+  // A move after the release does not scrub.
+  at("pointermove", p2);
+  expect(m.get("playhead")).toEqual({ key: "a", x: 200 });
+  cleanup();
+});
+
+test("a double click replays from its point through each change, one step each step ms", async () => {
+  const { m, el, cleanup, key, line } = await playable("tp3", 250);
+  key("Home");
+  const p0 = parseFloat(line.style.left);
+  key("Escape");
+  const over = /** @type {HTMLElement} */ (el.querySelector(".u-over"));
+  over.dispatchEvent(new MouseEvent("dblclick", { clientX: p0, clientY: 10 }));
+  expect(m.get("playhead")).toEqual({ key: "a", x: 100 });
+  vi.advanceTimersByTime(250);
+  expect(m.get("playhead")).toEqual({ key: "a", x: 300 });
+  // The last change is the last point: the replay ends on the latest point.
+  vi.advanceTimersByTime(250);
+  expect(m.get("playhead")).toBeNull();
+  cleanup();
+});
+
+test("a new row returns the playhead to the latest point", async () => {
+  const { m, cleanup, key } = await playable("tp4");
+  key("Home");
+  hover("tp4", "b");
+  expect(m.get("playhead")).toBeNull();
+  cleanup();
+});
+
 test("the link block is the same as widgets/link.js", () => {
   const block = (/** @type {string} */ p) => {
     const t = readFileSync(new URL(p, import.meta.url), "utf8");
