@@ -3,7 +3,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { readFileSync } from "node:fs";
 import { createModel, mount } from "../host.js";
 import { channel } from "../link.js";
-import tree, { equalAngleLayout, parseNewick } from "./tree.js";
+import tree, { bestTurn, equalAngleLayout, parseNewick } from "./tree.js";
 
 const fresh = () => document.createElement("div");
 
@@ -296,6 +296,63 @@ test("after its cleanup, a rendered copy no longer reacts to the channel", async
   expect(first.querySelectorAll("line").length).toBe(0);
   expect(second.querySelectorAll("line").length).toBe(3);
   cleanupSecond();
+});
+
+test("a tree that fits its box at the largest scale unturned is not turned", () => {
+  // A 2 by 1 rectangle in a 3 by 2 box: scale min(3/2, 2/1) = 1.5 unturned.
+  // A quarter turn gives min(3/1, 2/2) = 1, and a turn between gives less.
+  const rect = [{ x: 0, y: 0 }, { x: 2, y: 0 }, { x: 2, y: 1 }, { x: 0, y: 1 }];
+  expect(bestTurn(rect, 3, 2)).toBe(0);
+  // A square fits a square box best unturned; a turn by 45 degrees makes its box root 2 wider.
+  expect(bestTurn([{ x: 0, y: 0 }, { x: 1, y: 0 }, { x: 1, y: 1 }, { x: 0, y: 1 }], 1, 1)).toBe(0);
+});
+
+test("a long tree turns along the long side of its box", () => {
+  // A 10 by 0.1 bar in a box 0.1 wide and 10 tall: a quarter turn gives
+  // scale min(0.1/0.1, 10/10) = 1, and any other turn makes the bar's box
+  // wider than 0.1 and less.
+  const bar = [{ x: 0, y: 0 }, { x: 10, y: 0 }, { x: 10, y: 0.1 }, { x: 0, y: 0.1 }];
+  expect(Math.abs(bestTurn(bar, 0.1, 10))).toBeCloseTo(Math.PI / 2, 12);
+  // The bar at 30 degrees, in a box of its own flat size, turns back by 30
+  // degrees to lie flat.
+  const c = Math.cos(Math.PI / 6), s = Math.sin(Math.PI / 6);
+  const tilted = bar.map(({ x, y }) => ({ x: c * x - s * y, y: s * x + c * y }));
+  expect(bestTurn(tilted, 10, 0.1)).toBeCloseTo(-Math.PI / 6, 12);
+});
+
+test("a thin tree in a square box lies along a diagonal, where its width and height bind equally", () => {
+  // A segment of length L turned by t has a box L|cos t| by L|sin t|, so in a
+  // 1 by 1 box its scale is 1 / (L max(|cos t|, |sin t|)), largest at 45 degrees.
+  const segment = [{ x: 0, y: 0 }, { x: 10, y: 0 }, { x: 5, y: 1e-9 }];
+  expect(Math.abs(bestTurn(segment, 1, 1))).toBeCloseTo(Math.PI / 4, 6);
+});
+
+test("the widget turns a wide tree upright in a tall drawing", async () => {
+  // The equal-angle layout of this tree puts a at (5, 8.66), b at (-10, 0)
+  // and c near the root: 15 wide and about 8.7 tall.
+  const model = createModel({ trees: { k: "(a:10,b:10,c:0.1);" }, requested: null, labels: false, group: "t9" });
+  const el = fresh();
+  const cleanup = await mount(tree, el, model);
+  const svg = /** @type {SVGSVGElement} */ (el.querySelector("svg"));
+  Object.defineProperties(svg, { clientWidth: { value: 100 }, clientHeight: { value: 400 } });
+  channel("t9").publish({ kind: "select", key: "k" });
+  const xs = [], ys = [];
+  for (const line of Array.from(el.querySelectorAll("line"))) {
+    xs.push(Number(line.getAttribute("x1")), Number(line.getAttribute("x2")));
+    ys.push(Number(line.getAttribute("y1")), Number(line.getAttribute("y2")));
+  }
+  const w = Math.max(...xs) - Math.min(...xs), h = Math.max(...ys) - Math.min(...ys);
+  expect(h).toBeGreaterThan(w);
+  // The tree touches one pair of sides of the room inside the padding.
+  const room = (/** @type {number} */ n) => n - 2 * (2 * 1.25 + 4);
+  expect(Math.max(w / room(100), h / room(400))).toBeCloseTo(1, 9);
+  // Unturned, the 15-wide layout would get a scale of 87 / 15 = 5.8, so its
+  // longest edge, of length 10, would be 58 pixels long.
+  const longest = Math.max(...Array.from(el.querySelectorAll("line")).map((l) => Math.hypot(
+    Number(l.getAttribute("x2")) - Number(l.getAttribute("x1")),
+    Number(l.getAttribute("y2")) - Number(l.getAttribute("y1")))));
+  expect(longest).toBeGreaterThan(58 * 1.5);
+  cleanup();
 });
 
 test("the link block is the same as widgets/link.js", () => {

@@ -19,6 +19,9 @@ describe only what is current.
 - While the walker probe runs, the readout names each walker count that
   it times.
 - The chart of the browser application names the gene on it.
+- The tree widget turns each tree to fit its drawing at the largest
+  scale. In a drawing wider than it is tall, this is the turn of least
+  height. Leaf labels stay upright.
 - The chart widget has a color scale in its bottom left corner: a bar of
   the colors from the lowest value to the highest, continuous for the
   cells and in twelve bands for the contour view, with a label (the

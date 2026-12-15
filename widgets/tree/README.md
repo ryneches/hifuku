@@ -62,6 +62,16 @@ The widget draws in CSS pixels, fitted to the size of its SVG element, so
 every tree has 1.25-pixel lines and 11-pixel labels whatever its shape. It
 draws again when the element's size changes.
 
+An unrooted tree has no preferred direction, so the widget turns the
+layout to fit the element at the largest scale (`bestTurn`). In an element
+wider than it is tall, this is the turn of least height. Between two turns
+where a side of the layout's convex hull is parallel to an axis, the width
+and the height of the turned layout are positive sinusoids of the turn,
+with no minimum inside the interval. The best turn is then at such a turn,
+or where the width and the height limit the scale equally. The widget tries
+both kinds, and of equal turns it keeps the smallest. A leaf label stays
+upright and is on the side of its leaf away from the tree.
+
 ## On a static page
 
 ```js
@@ -72,4 +82,7 @@ const model = createModel({ trees: { a: "((x:1,y:2):0.5,z:1);" }, requested: nul
 await mount(tree, document.getElementById("tree"), model);
 ```
 
-The module also exports `parseNewick(text)` and `equalAngleLayout(newick)`.
+The module also exports `parseNewick(text)`, `equalAngleLayout(newick)`,
+and `bestTurn(points, width, height)`, the turn in radians, in
+(-pi/2, pi/2], that fits the points in a box of that width and height at
+the largest scale.

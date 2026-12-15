@@ -156,6 +156,118 @@ function equalAngleLayout(newick) {
   return { nodes, edges };
 }
 
+/**
+ * The convex hull of points, counterclockwise, by Andrew's monotone chain.
+ * @param {{x: number, y: number}[]} points
+ * @returns {{x: number, y: number}[]}
+ */
+function convexHull(points) {
+  const p = [...points].sort((a, b) => a.x - b.x || a.y - b.y);
+  if (p.length < 3) return p;
+  /** @type {(o: {x: number, y: number}, a: {x: number, y: number}, b: {x: number, y: number}) => number} */
+  const cross = (o, a, b) => (a.x - o.x) * (b.y - o.y) - (a.y - o.y) * (b.x - o.x);
+  /** @type {{x: number, y: number}[]} */
+  const lower = [], upper = [];
+  for (const q of p) {
+    while (lower.length >= 2 && cross(lower[lower.length - 2], lower[lower.length - 1], q) <= 0) lower.pop();
+    lower.push(q);
+  }
+  for (let i = p.length - 1; i >= 0; i--) {
+    const q = p[i];
+    while (upper.length >= 2 && cross(upper[upper.length - 2], upper[upper.length - 1], q) <= 0) upper.pop();
+    upper.push(q);
+  }
+  return lower.slice(0, -1).concat(upper.slice(0, -1));
+}
+
+/**
+ * The width and height of the bounding box of points turned by theta.
+ * @param {{x: number, y: number}[]} points
+ * @param {number} theta
+ */
+function boxAt(points, theta) {
+  const c = Math.cos(theta), s = Math.sin(theta);
+  let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+  for (const { x, y } of points) {
+    const u = c * x - s * y, v = s * x + c * y;
+    if (u < x0) x0 = u;
+    if (u > x1) x1 = u;
+    if (v < y0) y0 = v;
+    if (v > y1) y1 = v;
+  }
+  return { w: x1 - x0, h: y1 - y0 };
+}
+
+/** The angles of the scan that finds where the width and the height bind equally. */
+const TURN_SCAN = 256;
+
+/**
+ * The turn of the points that fits them in a box of width and height at
+ * the largest scale, min(width / w, height / h) for the turned box (w, h).
+ * In a box wider than it is tall, this is the turn of least height.
+ *
+ * Between two angles where a side of the hull is parallel to an axis, each
+ * extent is a positive sinusoid of the turn, so it has no minimum inside the
+ * interval.  The best scale is then at such an angle, or where the two terms
+ * are equal.  The function tries both kinds of angle, and of turns that give
+ * the same scale it keeps the smallest, so a tree that needs no turn gets
+ * none.  A turn by pi gives the same box, so the result is in (-pi/2, pi/2].
+ * @param {{x: number, y: number}[]} points
+ * @param {number} width
+ * @param {number} height
+ * @returns {number}
+ */
+function bestTurn(points, width, height) {
+  const hull = convexHull(points);
+  if (hull.length < 2 || !(width > 0) || !(height > 0)) return 0;
+  const scale = (/** @type {number} */ t) => {
+    const { w, h } = boxAt(hull, t);
+    return Math.min(width / Math.max(w, 1e-12), height / Math.max(h, 1e-12));
+  };
+  const turns = [0];
+  for (let i = 0; i < hull.length; i++) {
+    const a = hull[i], b = hull[(i + 1) % hull.length];
+    const phi = Math.atan2(b.y - a.y, b.x - a.x);
+    turns.push(-phi, Math.PI / 2 - phi);
+  }
+  // The difference of the two terms changes sign where they are equal.
+  const gap = (/** @type {number} */ t) => {
+    const { w, h } = boxAt(hull, t);
+    return width * h - height * w;
+  };
+  let t0 = -Math.PI / 2, g0 = gap(t0);
+  for (let i = 1; i <= TURN_SCAN; i++) {
+    const t1 = -Math.PI / 2 + (Math.PI * i) / TURN_SCAN, g1 = gap(t1);
+    if (g0 === 0) turns.push(t0);
+    else if (g0 * g1 < 0) {
+      let lo = t0, hi = t1, glo = g0;
+      for (let j = 0; j < 50; j++) {
+        const mid = (lo + hi) / 2, gm = gap(mid);
+        if (glo * gm <= 0) hi = mid;
+        else { lo = mid; glo = gm; }
+      }
+      turns.push((lo + hi) / 2);
+    }
+    t0 = t1;
+    g0 = g1;
+  }
+  const wrap = (/** @type {number} */ t) => {
+    let u = t % Math.PI;
+    if (u <= -Math.PI / 2) u += Math.PI;
+    if (u > Math.PI / 2) u -= Math.PI;
+    return u;
+  };
+  let best = 0, bestScale = scale(0);
+  for (const raw of turns) {
+    const t = wrap(raw), k = scale(t);
+    if (k > bestScale * (1 + 1e-9) || (k >= bestScale * (1 - 1e-9) && Math.abs(t) < Math.abs(best))) {
+      best = t;
+      bestScale = Math.max(k, bestScale);
+    }
+  }
+  return best;
+}
+
 const SVG = "http://www.w3.org/2000/svg";
 
 /** The tree's line width and label size, in CSS pixels, for every tree. */
@@ -173,11 +285,16 @@ const FALLBACK = 400;
  * @param {boolean} labels
  */
 function draw(svg, newick, labels) {
-  const { nodes, edges } = equalAngleLayout(newick);
-  const xs = nodes.map((n) => n.x), ys = nodes.map((n) => n.y);
+  const layout = equalAngleLayout(newick);
+  const edges = layout.edges;
   const cw = svg.clientWidth || FALLBACK, ch = svg.clientHeight || FALLBACK;
   // Room at the sides for the labels, or for the line ends without them.
   const pad = labels ? 5 * FONT : 2 * STROKE + 4;
+  // Turn the tree to fill the room at the largest scale.
+  const turn = bestTurn(layout.nodes, cw - 2 * pad, ch - 2 * pad);
+  const c = Math.cos(turn), s = Math.sin(turn);
+  const nodes = layout.nodes.map((n) => ({ ...n, x: c * n.x - s * n.y, y: s * n.x + c * n.y, angle: n.angle + turn }));
+  const xs = nodes.map((n) => n.x), ys = nodes.map((n) => n.y);
   const w = Math.max(maxOf(xs) - minOf(xs), 1e-9), h = Math.max(maxOf(ys) - minOf(ys), 1e-9);
   const k = Math.max(0, Math.min((cw - 2 * pad) / w, (ch - 2 * pad) / h));
   const ox = (cw - k * w) / 2 - k * minOf(xs), oy = (ch - k * h) / 2 - k * minOf(ys);
@@ -412,4 +529,4 @@ function render({ model, el }) {
 }
 
 export default { render };
-export { parseNewick, equalAngleLayout };
+export { parseNewick, equalAngleLayout, bestTurn };
