@@ -176,7 +176,7 @@ def test_a_kernel_template_holds_all_that_depends_on_the_walker_count():
 #: it runs the JavaScript tests, so it is always made from the code at hand.
 _PAGE_FILES = {"probe.json", "profile.json", "bench.json", "examples/synthetic_2d/framework.json",
                "examples/ncldv_markers/framework.json"}
-_FIXTURES = {"numeric.json", "rng.json", "landscape.json", "halt.json",
+_FIXTURES = {"numeric.json", "rng.json", "landscape.json", "shepard.json", "halt.json",
              "pass.json", "pass_m96.json", "newick.json", "survey.json", "setup.json",
              "params.json", "host_math.json"}
 
