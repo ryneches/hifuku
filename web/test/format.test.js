@@ -28,6 +28,16 @@ test("the survey JSON has every field of the format, and is strict JSON", async 
     expect(out).toHaveProperty(key);
   expect(JSON.parse(JSON.stringify(out))).toEqual(out);
   expect(out.elites.every((/** @type {any} */ e) => typeof e.newick === "string")).toBe(true);
+  // Each elite's chart coordinates lie within its niche.
+  const { origin, cell } = b.task.inputs.requested;
+  for (const e of out.elites) {
+    expect(e.lam).toHaveLength(2);
+    [e.i, e.j].forEach((k, n) => {
+      expect(e.lam[n]).toBeGreaterThanOrEqual(origin + k * cell - 1e-12);
+      expect(e.lam[n]).toBeLessThanOrEqual(origin + (k + 1) * cell + 1e-12);
+    });
+  }
+  expect(out.schema_version).toBe(3);
   b.release();
   opened.device.destroy();
 });

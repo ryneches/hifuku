@@ -368,6 +368,21 @@ export class Backend {
   }
 
   /**
+   * The chart place of each elite: a map from the key "i,j" of its niche to
+   * its (lambda1, lambda2), where placement put it within the niche.
+   * @returns {Promise<Map<string, number[]>>}
+   */
+  async readPlaces() {
+    const { n_off: nOff, n_side: nSide } = this.task.grid;
+    const { nSlots, slots, niches } = await this.occupied();
+    const places = nSlots ? /** @type {Float64Array} */ (await this.archive.readPool("place", 0, nSlots))
+      : new Float64Array(0);
+    return new Map(slots.map((slot, k) => [
+      `${Math.floor(niches[k] / nSide) - nOff},${(niches[k] % nSide) - nOff}`,
+      [places[3 * slot + 1], places[3 * slot + 2]]]));
+  }
+
+  /**
    * The elite log-likelihoods over the bounding window of the filled
    * niches, row-major, NaN where empty, as read_map.
    */
@@ -415,18 +430,20 @@ export class Backend {
     return stateToNewick(state, this.task.canon, this.task.n_nodes, this.task.n_leaves);
   }
 
-  /** Every elite with its niche, log-likelihood, z and Newick, as finalize. */
+  /** Every elite with its niche, log-likelihood, z, chart place and Newick, as finalize. */
   async finalize() {
     const { n_off: nOff, n_side: nSide } = this.task.grid;
     const { nSlots, slots, niches, fits } = await this.occupied();
-    const zs = nSlots ? /** @type {Float64Array} */ (await this.archive.readPool("z", 0, nSlots)) : new Float64Array(0);
+    const places = nSlots ? /** @type {Float64Array} */ (await this.archive.readPool("place", 0, nSlots))
+      : new Float64Array(0);
     const states = nSlots ? await this.archive.readStates(0, nSlots) : new Float32Array(0);
     const d = this.task.pool.state_dim;
     const elites = slots.map((slot, k) => ({
       i: Math.floor(niches[k] / nSide) - nOff,
       j: (niches[k] % nSide) - nOff,
       logl: fits[k],
-      z: zs[slot],
+      z: places[3 * slot],
+      lam: [places[3 * slot + 1], places[3 * slot + 2]],
       newick: stateToNewick(states.subarray(slot * d, (slot + 1) * d), this.task.canon,
         this.task.n_nodes, this.task.n_leaves),
     })).sort((a, b) => a.i - b.i || a.j - b.j);

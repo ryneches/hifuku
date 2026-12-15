@@ -28,7 +28,7 @@ class _FakeArchive(str):
         self = super().__new__(cls, "archive")
         self.n_filled = n_keys
         self.keys = [(i, 0) for i in range(n_keys)]
-        self.elites = {k: SimpleNamespace(logL=best, z=0.0) for k in self.keys}
+        self.elites = {k: SimpleNamespace(logL=best, z=0.0, lam=None) for k in self.keys}
         return self
 
     def newick_at(self, key):

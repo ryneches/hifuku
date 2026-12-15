@@ -5,6 +5,7 @@ and calls a small set of engine methods for what the device holds.  These tests
 drive it through an engine whose pool is a set of NumPy arrays, so that the
 shared logic is tested on any machine.
 """
+import math
 import subprocess
 import sys
 import warnings
@@ -25,7 +26,7 @@ class PoolHandle(DeviceHandle):
 
     niche: np.ndarray
     fitness: np.ndarray
-    z: np.ndarray
+    place: np.ndarray
     state: np.ndarray
     walkers: np.ndarray
     n_slots: int = 0
@@ -57,16 +58,16 @@ class PoolBackend(DeviceBackend):
             **common,
             niche=np.full(cap, -1, dtype=np.int32),
             fitness=np.full(cap, EMPTY_FITNESS, dtype=np.float32),
-            z=np.zeros(cap, dtype=np.float64),
+            place=np.zeros((cap, 3), dtype=np.float64),
             state=np.zeros((cap, 4 * n_nodes), dtype=np.float32),
             walkers=np.arange(2 * params.n_walkers,
                               dtype=np.uint64).reshape(-1, 2),
             moves=np.zeros((4, 3), dtype=np.int64),
             launches=[])
 
-    def _place(self, handle, niches, fits, states, zs):
+    def _place(self, handle, niches, fits, states, places):
         sink = handle.grid[3]
-        for niche, fit, state, z in zip(niches, fits, states, zs):
+        for niche, fit, state, place in zip(niches, fits, states, places):
             if niche == sink:
                 continue
             held = np.flatnonzero(handle.niche[:handle.n_slots] == niche)
@@ -84,7 +85,7 @@ class PoolBackend(DeviceBackend):
                 handle.niche[slot] = niche
             handle.fitness[slot] = fit
             handle.state[slot] = state
-            handle.z[slot] = z
+            handle.place[slot] = place
             handle.best = max(handle.best, float(fit))
 
     def _launch(self, handle, slots, parent_niches, logl_floor, top_band):
@@ -191,7 +192,7 @@ def test_read_keys_returns_each_slice_sorted_and_remembers_the_slots(seeded):
     base = handle.n_slots
     fresh = [_flat(handle, 3, 1), _flat(handle, -2, 0), _flat(handle, 1, 1)]
     backend._place(handle, fresh, [-5.0e3] * 3,
-                   [handle.state[0]] * 3, [0.0] * 3)
+                   [handle.state[0]] * 3, [(0.0, 0.0, 0.0)] * 3)
     seed_niche = int(handle.niche[0])
     got = backend.read_keys(handle, base)
     assert list(got) == sorted(fresh)
@@ -205,7 +206,7 @@ def test_a_drawn_parent_niche_reaches_the_engine_as_its_own_slot(seeded):
     """``submit_batch`` draws niches with the host generator and passes slots."""
     backend, handle = seeded
     backend._place(handle, [_flat(handle, 2, 2), _flat(handle, -1, 3)],
-                   [-5.0e3] * 2, [handle.state[0]] * 2, [0.0] * 2)
+                   [-5.0e3] * 2, [handle.state[0]] * 2, [(0.0, 0.0, 0.0)] * 2)
     keys = backend.read_keys(handle, 0)
     expected = keys[np.random.default_rng(7).integers(0, keys.size,
                                                       size=(2, 4))]
@@ -237,7 +238,7 @@ def test_the_statistics_read_the_pool(seeded):
     backend, handle = seeded
     best = handle.best
     backend._place(handle, [_flat(handle, 4, 4)], [best - 12.5],
-                   [handle.state[0]], [0.0])
+                   [handle.state[0]], [(0.0, 0.0, 0.0)])
     stats = backend.read_stats(handle)
     assert stats.n_keys == 2
     assert stats.best == best
@@ -258,7 +259,7 @@ def test_finalize_warns_when_the_pool_filled(ctx):
     handle = backend.prepare(ctx, _params())
     backend.seed(handle)
     backend._place(handle, [_flat(handle, 5, 5)], [-1.0], [handle.state[0]],
-                   [0.0])
+                   [(0.0, 0.0, 0.0)])
     with pytest.warns(RuntimeWarning, match="elite archive filled"):
         archive = backend.finalize(handle)
     assert archive.n_dropped == 1
@@ -268,7 +269,7 @@ def test_finalize_warns_when_the_pool_filled(ctx):
 def test_finalize_warns_at_the_allocation_edge(seeded):
     backend, handle = seeded
     n_side = handle.grid[1]
-    backend._place(handle, [n_side - 1], [-1.0e4], [handle.state[0]], [0.0])
+    backend._place(handle, [n_side - 1], [-1.0e4], [handle.state[0]], [(0.0, 0.0, 0.0)])
     with pytest.warns(RuntimeWarning, match="allocation edge"):
         backend.finalize(handle)
 
@@ -280,22 +281,26 @@ def _scaled(handle, factor):
     return row
 
 
-def test_finalize_pairs_each_elite_with_its_own_state_fitness_and_z(seeded):
-    """Each elite keeps the fitness, residual and tree of its own slot."""
+def test_finalize_pairs_each_elite_with_its_own_state_fitness_and_place(seeded):
+    """Each elite keeps the fitness, place (residual and chart coordinates)
+    and tree of its own slot; a place not known (NaN) reads back as None."""
     backend, handle = seeded
-    placed = {(2, -3): (-4.0e3, 0.25, 2.0), (-1, 4): (-4.5e3, 0.75, 3.0)}
-    for (i, j), (fit, z, factor) in placed.items():
+    placed = {(2, -3): (-4.0e3, (0.25, 0.41, 0.37), 2.0),
+              (-1, 4): (-4.5e3, (0.75, math.nan, math.nan), 3.0)}
+    for (i, j), (fit, place, factor) in placed.items():
         backend._place(handle, [_flat(handle, i, j)], [fit],
-                       [_scaled(handle, factor)], [z])
+                       [_scaled(handle, factor)], [place])
     with warnings.catch_warnings():
         warnings.simplefilter("error")
         archive = backend.finalize(handle)
     assert len(archive.keys) == 3
     seed_edges = handle.state[0][3 * handle.n_nodes:]
-    for key, (fit, z, factor) in placed.items():
+    assert archive.elites[(2, -3)].lam == (0.41, 0.37)
+    assert archive.elites[(-1, 4)].lam is None
+    for key, (fit, place, factor) in placed.items():
         elite = archive.elites[key]
         assert elite.logL == pytest.approx(fit)
-        assert elite.z == z
+        assert elite.z == place[0]
         # The archive renumbers a tree, so compare the sorted lengths.
         got = np.sort(archive.tree_at(key).edge_len[np.isfinite(
             archive.tree_at(key).edge_len)])
@@ -319,7 +324,7 @@ def test_the_map_spans_the_filled_niches(seeded):
     backend, handle = seeded
     (i0, j0), = map(tuple, backend.read_elites(handle)[0])
     backend._place(handle, [_flat(handle, i0 + 2, j0 - 1)], [-4.0e3],
-                   [handle.state[0]], [0.0])
+                   [handle.state[0]], [(0.0, 0.0, 0.0)])
     grid = backend.read_map(handle)
     assert grid.shape == (3, 2)
     assert grid[0, 1] == pytest.approx(float(handle.fitness[0]))
@@ -331,7 +336,7 @@ def test_a_resume_restores_the_pool_and_both_generators(ctx, seeded):
     """The elites, the host generator, the counters and the walker words."""
     backend, handle = seeded
     backend._place(handle, [_flat(handle, 2, -3)], [-4.0e3], [handle.state[0]],
-                   [0.5])
+                   [(0.5, 0.0, 0.0)])
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         saved = backend.finalize(handle)
@@ -389,4 +394,4 @@ def test_the_cuda_backend_is_a_device_backend():
     assert isinstance(backend, Backend)
     assert backend.caps.name == "numba-cuda"
     assert backend.caps.precision == {"logL": "float32", "z": "float32",
-                                      "edge_len": "float32"}
+                                      "lam": "float32", "edge_len": "float32"}

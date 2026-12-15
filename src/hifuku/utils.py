@@ -226,6 +226,78 @@ def shepard_grid(points, values, grid_x, grid_y, *,
     return np.ma.masked_invalid(out)
 
 
+def wendland_weight(r):
+    """Wendland's compactly supported C2 function ``(1 - r)^4 (4 r + 1)`` on
+    ``[0, 1]`` and zero beyond, for ``r`` the distance over the support.
+
+    Ref: wendland1995rbf (Table 1, d <= 3).  Verified in
+    ``docs/theory/algebra/wendland1995rbf-shepard1968-smoothed-surface.py``.
+    """
+    r = np.asarray(r, dtype=float)
+    inside = np.clip(1.0 - r, 0.0, None)
+    return inside ** 4 * (4.0 * r + 1.0)
+
+
+def wendland_grid(points, values, grid_x, grid_y, *, support=None) -> np.ma.MaskedArray:
+    """A smoothed surface of scattered values on a grid.
+
+    Each grid point is Shepard's normalized average of the samples within
+    ``support`` of it, weighted by Wendland's C2 function of the distance
+    over the support (:func:`wendland_weight`).  The weight of a sample is
+    finite at the sample, so the surface does not pass through each value:
+    it smooths them, and it lies between their least and greatest.  A grid
+    point with no sample within ``support`` is masked.
+
+    Parameters
+    ----------
+    points : (N, 2) array
+        Scattered sample coordinates.
+    values : (N,) array
+        Sample values.
+    grid_x, grid_y : (H, W) arrays
+        Query coordinate meshgrids, as from ``np.meshgrid(xs, ys)``.
+    support : float, optional
+        The support of the weight.  Defaults to ``WENDLAND_SUPPORT_FACTOR``
+        times Shepard's density radius over the grid extent.
+
+    Returns
+    -------
+    np.ma.MaskedArray, shape (H, W)
+        The smoothed field, masked where no sample lies within ``support``.
+
+    Ref: shepard1968 (the normalized average); wendland1995rbf (the weight).
+    Derived in ``docs/theory/algebra/wendland1995rbf-shepard1968-smoothed-surface.py``.
+    """
+    from scipy.spatial import cKDTree
+
+    from hifuku.constants import WENDLAND_SUPPORT_FACTOR
+
+    points = np.asarray(points, dtype=float)
+    values = np.asarray(values, dtype=float)
+    gx = np.asarray(grid_x, dtype=float)
+    gy = np.asarray(grid_y, dtype=float)
+    if points.shape[0] == 0:
+        return np.ma.masked_all(gx.shape, dtype=float)
+    if support is None:
+        area = (gx.max() - gx.min()) * (gy.max() - gy.min())
+        support = WENDLAND_SUPPORT_FACTOR * density_radius(points.shape[0], area)
+    tree = cKDTree(points)
+    out = np.full(gx.shape, np.nan)
+    fx = gx.ravel()
+    fy = gy.ravel()
+    for k in range(fx.size):
+        near = tree.query_ball_point((fx[k], fy[k]), support)
+        if not near:
+            continue
+        near = np.asarray(near, dtype=np.int64)
+        d = np.hypot(points[near, 0] - fx[k], points[near, 1] - fy[k])
+        w = wendland_weight(d / support)
+        sw = w.sum()
+        if sw > 0.0:
+            out.flat[k] = float((w * values[near]).sum() / sw)
+    return np.ma.masked_invalid(out)
+
+
 def anchor_corners(anchors, space: str = "cartesian") -> np.ndarray:
     """The three anchor points as a ``(3, 2)`` array, rows ``r1, r2, r3``.
 

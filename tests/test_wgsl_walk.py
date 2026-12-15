@@ -75,7 +75,7 @@ def _walk(s, trees, K, mix, capacity=None, seed=7, extent=None):
                        state_dim=parents.shape[1], n_cand=max(M * K, M))
     # The parents go to niches of the first row, which no walker reaches.
     arch.place_candidates(np.arange(M, dtype=np.int32), np.full(M, -5000.0, np.float32),
-                          parents, np.zeros(M), sink=sink)
+                          parents, np.zeros((M, 3)), sink=sink)
     by_niche = dict(zip(arch.read("niche", 0, M).tolist(), range(M)))
     slots = np.array([by_niche[m] for m in range(M)], dtype=np.int32)
     walk = WgslWalk(arch, walk_tree, (s["r1"], s["r2"], s["r3"]), s["triangle"],
@@ -200,14 +200,21 @@ def test_the_candidates_are_in_canonical_form_and_placed_in_the_pool(three_gene_
     assert np.isfinite(got["fitness"]).all()
     assert (got["parent_fitness"] == np.float32(-5000.0)).all()
     assert np.isfinite(got["z"]).all() and (got["z"] >= 0).all() and (got["z"] > 0).any()
-    # The residual keeps both words of the placement's float-float value: the
-    # placement's output still holds the last step's.
-    from hifuku.wgsl.walk import _PLACE_Z
-    from hifuku.wgsl.placement import _OUT_STRIDE
+    # The residual and the chart coordinates keep both words of the
+    # placement's float-float values: the placement's output still holds the
+    # last step's.
+    from hifuku.wgsl.placement import _OUT_STRIDE, OUT_LAMBDA1, OUT_LAMBDA2, OUT_Z
     place = walk.resident.read("walk_place_out", 0, 70 * _OUT_STRIDE).reshape(70, -1)
-    words = place[:, _PLACE_Z:_PLACE_Z + 2].view(np.float32).astype(np.float64)
-    np.testing.assert_array_equal(got["z"][:, K - 1], words[:, 0] + words[:, 1])
-    assert (words[:, 1] != 0).any()
+
+    def value(at):
+        words = place[:, at:at + 2].view(np.float32).astype(np.float64)
+        return words[:, 0] + words[:, 1], words[:, 1]
+
+    z, z_low = value(OUT_Z)
+    np.testing.assert_array_equal(got["z"][:, K - 1], z)
+    assert (z_low != 0).any()
+    np.testing.assert_array_equal(got["lam"][:, K - 1, 0], value(OUT_LAMBDA1)[0])
+    np.testing.assert_array_equal(got["lam"][:, K - 1, 1], value(OUT_LAMBDA2)[0])
     # Each niche the pass reached holds its best candidate.
     best = {}
     for niche, fit in zip(got["niche"].ravel(), got["fitness"].ravel()):
@@ -433,7 +440,7 @@ def test_a_protein_walk_has_the_fitness_of_its_trees(tmp_path):
     arch = WgslArchive(n_niche=sink + 1, capacity=M * (K + 1), state_dim=parents.shape[1],
                        n_cand=M * K)
     arch.place_candidates(np.arange(M, dtype=np.int32), np.full(M, -1.0e5, np.float32),
-                          parents, np.zeros(M), sink=sink)
+                          parents, np.zeros((M, 3)), sink=sink)
     by_niche = dict(zip(arch.read("niche", 0, M).tolist(), range(M)))
     slots = np.array([by_niche[m] for m in range(M)], np.int32)
     walk = WgslWalk(arch, walk_tree, trees[M:M + 3], AnchorTriangle.from_anchors(*trees[M:]),

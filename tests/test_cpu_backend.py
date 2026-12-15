@@ -140,7 +140,7 @@ def test_the_host_declares_float32_likelihoods_and_float64_geometry():
     from hifuku.cpu_backend import CpuBackend
 
     assert dict(CpuBackend().caps.precision) == {
-        "logL": "float32", "z": "float64", "edge_len": "float64"}
+        "logL": "float32", "z": "float64", "lam": "float64", "edge_len": "float64"}
 
 
 def test_cpu_capabilities_describe_a_host_backend():

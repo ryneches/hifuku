@@ -447,7 +447,7 @@ def _compile_kernels(n_states: int):
         d_A_inv, d_Mbary_inv, d_rhs_off, d_P3,
         C1_ref, C2_ref, C3_ref,
         metric_w,
-        out_niche, out_fit, out_z, out_state,
+        out_niche, out_fit, out_place, out_state,
         out_move, out_flag, out_parent_fit,
         K, n_leaves, n_nodes, n_internal, n_patterns,
         n_ref1, n_ref2, n_ref3, n_shared1, n_shared2, n_shared3,
@@ -744,7 +744,10 @@ def _compile_kernels(n_states: int):
             if ti == 0:
                 niche = sflag[0]
                 out_niche[cand] = niche
-                out_z[cand] = sh[3]
+                # The candidate's place: residual, then chart coordinates.
+                out_place[cand, 0] = sh[3]
+                out_place[cand, 1] = sh[1]
+                out_place[cand, 2] = sh[2]
                 # Route off-grid and sub-floor candidates to the empty fitness so
                 # they never win a niche: the domain is the log-likelihood contour.
                 if niche == numba.int32(sink_niche) or sh[0] < logl_floor:
@@ -1075,7 +1078,7 @@ def walk_gpu(trees, rng_states, K, r1, r2, r3, alignment, model, triangle, taxon
     n_cand = M * K
     out = {"niche": cuda.device_array(n_cand, dtype=np.int32),
            "fit": cuda.device_array(n_cand, dtype=np.float32),
-           "z": cuda.device_array(n_cand, dtype=np.float64),
+           "place": cuda.device_array((n_cand, 3), dtype=np.float64),
            "state": cuda.device_array((n_cand, sdim), dtype=np.float32),
            "move": cuda.device_array(n_cand, dtype=np.int32),
            "flag": cuda.device_array(n_cand, dtype=np.int32),
@@ -1104,7 +1107,7 @@ def walk_gpu(trees, rng_states, K, r1, r2, r3, alignment, model, triangle, taxon
         cuda.to_device(rhs_off), cuda.to_device(P3_arr),
         np.float64(ct.C1), np.float64(ct.C2), np.float64(ct.C3),
         np.float64(triangle.tree_metric.w),
-        out["niche"], out["fit"], out["z"], out["state"],
+        out["niche"], out["fit"], out["place"], out["state"],
         out["move"], out["flag"], out["parent_fit"],
         np.int32(K), np.int32(n_leaves), np.int32(n_nodes),
         np.int32(ct.n_internal), np.int32(ct.n_patterns),

@@ -370,7 +370,7 @@ def prepare_task(run, task, variant) -> tuple:
             n = arch.occupied_slots()
             placed = {"niches": [int(v) for v in arch.read("niche", 0, n)],
                       "fits": [float(v) for v in arch.read("fitness", 0, n)],
-                      "zs": [float(v) for v in arch.read("z", 0, n)]}
+                      "places": [[float(v) for v in row] for row in arch.read("place", 0, n)]}
             start_states = [seed_state(t, handle.n_nodes, handle.n_leaves)
                             for t in handle.canon_seeds]
     finally:
@@ -454,6 +454,7 @@ def export_dataset(dataset: str, out: Path) -> dict:
         LANDSCAPE_QUANTILES, MOVE_COUNTERS, PARENT_TIER_TOP, WALKER_PROBE_BUCKET_OCTAVES,
         WALKER_PROBE_FRACTION, WALKER_PROBE_KNEE_EXPONENT,
         WALKER_PROBE_PASSES, WALKER_PROBE_SMALLEST, WALKER_PROBE_WARMUP,
+        WENDLAND_SUPPORT_FACTOR,
         WEBGPU_DEFAULT_LIMITS, WGSL_RUNTIME_GROUP, WGSL_WORKGROUP_SIZE)
     from hifuku.walker_probe import _version
     from hifuku.device_backend import _OCCUPIED
@@ -562,6 +563,9 @@ def export_dataset(dataset: str, out: Path) -> dict:
             "walker_probe_knee_exponent": WALKER_PROBE_KNEE_EXPONENT,
             "walker_probe_passes": WALKER_PROBE_PASSES,
             "walker_probe_warmup": WALKER_PROBE_WARMUP,
+            # The support of the contour view's smoothed surface, as a
+            # multiple of Shepard's density radius (utils.wendland_grid).
+            "wendland_support_factor": WENDLAND_SUPPORT_FACTOR,
             "hifuku_version": _version()},
         # The fields of the candidate buffer and of the pool, in order, with
         # their words per slot: the offsets of a kernel template's layout.
@@ -835,10 +839,11 @@ def landscape_fixture(constants: dict) -> dict:
             "cases": cases}
 
 
-def shepard_fixture() -> dict:
-    """Scattered values interpolated by hifuku.utils.shepard_grid onto small
-    grids, with its default radius, for the chart widget's contour view."""
-    from hifuku.utils import shepard_grid
+def wendland_fixture() -> dict:
+    """Scattered values smoothed by hifuku.utils.wendland_grid onto small
+    grids, with its default support, for the chart widget's contour view."""
+    from hifuku.constants import WENDLAND_SUPPORT_FACTOR
+    from hifuku.utils import density_radius, wendland_grid
     rng = np.random.default_rng(7)
     cases = []
     for n_points, n_grid in ((3, 5), (12, 9), (40, 17), (90, 25)):
@@ -847,8 +852,11 @@ def shepard_fixture() -> dict:
         xs = np.linspace(points[:, 0].min(), points[:, 0].max(), n_grid)
         ys = np.linspace(points[:, 1].min(), points[:, 1].max(), n_grid)
         X, Y = np.meshgrid(xs, ys)
-        Z = shepard_grid(points, values, X, Y)
+        area = (xs[-1] - xs[0]) * (ys[-1] - ys[0])
+        support = WENDLAND_SUPPORT_FACTOR * density_radius(n_points, area)
+        Z = wendland_grid(points, values, X, Y, support=support)
         cases.append({"points": points.tolist(), "values": values.tolist(), "n": n_grid,
+                      "support": float(support),
                       "grid": [None if np.ma.is_masked(v) else float(v) for v in Z.ravel()]})
     return {"cases": cases}
 
@@ -1016,7 +1024,7 @@ def main(argv=None) -> None:
         _dump(args.fixtures / "host_math.json", host_math_fixture(vertex_sets, DATASETS))
         _dump(args.fixtures / "rng.json", rng_fixture())
         _dump(args.fixtures / "landscape.json", landscape_fixture(constants))
-        _dump(args.fixtures / "shepard.json", shepard_fixture())
+        _dump(args.fixtures / "wendland.json", wendland_fixture())
         _dump(args.fixtures / "halt.json", halt_fixture())
         for name, value in gpu_fixtures().items():
             _dump(args.fixtures / f"{name}.json", value)

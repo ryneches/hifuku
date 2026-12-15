@@ -27,6 +27,8 @@ from hifuku.utils import (
     shepard_grid,
     triangle_path,
     usable_mask,
+    wendland_grid,
+    wendland_weight,
 )
 
 
@@ -76,6 +78,48 @@ class TestShepard:
         X, Y = _grid((0, 1, 0, 1), 8)
         Z = shepard_grid(np.empty((0, 2)), np.empty(0), X, Y)
         assert Z.mask.all()
+
+
+class TestWendland:
+    def test_the_weight_is_wendlands_c2_function(self):
+        r = np.array([0.0, 0.25, 0.5, 1.0, 1.5])
+        w = wendland_weight(r)
+        assert np.allclose(w[:4], (1 - r[:4]) ** 4 * (4 * r[:4] + 1))
+        assert w[0] == 1.0 and w[3] == 0.0 and w[4] == 0.0
+        assert np.all(np.diff(w) <= 0)
+
+    def test_the_surface_lies_between_the_values_and_smooths_them(self):
+        X, Y = _grid((0, 1, 0, 1), 41)
+        pts, vals = [[0.25, 0.5], [0.75, 0.5]], [-100.0, -50.0]
+        Z = wendland_grid(pts, vals, X, Y, support=0.6)
+        u = Z.compressed()
+        assert u.min() >= -100.0 - 1e-9 and u.max() <= -50.0 + 1e-9
+        # At the first point the second, within the support, pulls it up: a
+        # smoother, not an interpolant.
+        at_first = float(Z[20, 10])
+        assert -100.0 < at_first < -75.0
+
+    def test_a_single_value_is_constant(self):
+        X, Y = _grid((0, 1, 0, 1), 16)
+        Z = wendland_grid([[0.5, 0.5]], [-42.0], X, Y, support=0.3)
+        assert np.allclose(Z.compressed(), -42.0)
+
+    def test_blank_where_no_sample_lies_within_the_support(self):
+        X, Y = _grid((0, 1, 0, 1), 16)
+        Z = wendland_grid([[0.2, 0.2]], [-10.0], X, Y, support=0.1)
+        assert Z.mask[15, 15] and Z.count() > 0
+
+    def test_the_archive_surface_offers_both_methods(self, tmp_path):
+        from hifuku.archive import Elite, EliteArchive
+        arch = EliteArchive(cell=0.1, origin=0.0)
+        for k, (i, j) in enumerate([(1, 1), (2, 1), (1, 2), (3, 3)]):
+            arch.place((i, j), Elite(logL=-100.0 + k, tree=None, z=0.0,
+                                     lam=(0.1 * i + 0.03, 0.1 * j + 0.07)))
+        _, _, smooth = arch.surface(n=12, method="wendland")
+        _, _, exact = arch.surface(n=12, method="shepard")
+        assert smooth.count() > 0 and exact.count() > 0
+        with pytest.raises(ValueError, match="method"):
+            arch.surface(method="nearest")
 
 # A scalene, non-right anchor triangle (rows r1, r2, r3).
 _PTS = np.array([[0.0, 0.0], [2.0, 0.0], [0.5, 1.5]])

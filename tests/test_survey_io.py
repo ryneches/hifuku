@@ -458,8 +458,8 @@ class TestEachQuantityCarriesItsPrecision:
         path = self._saved(tmp_path, framework)
         assert Survey.load(path).runs[0].surveys[0].precision == self.PRECISION
 
-    def test_this_build_writes_version_sixteen(self):
-        assert _SCHEMA_VERSION == 16
+    def test_this_build_writes_version_seventeen(self):
+        assert _SCHEMA_VERSION == 17
 
 
 def _bytes(value):
@@ -560,20 +560,37 @@ class TestARecordHoldsItsLandscapeAndTally:
 
 class TestARecordStatesItsSchema:
 
-    def test_a_new_record_is_of_schema_16(self, tmp_path, synthetic_spec,
+    def test_a_new_record_is_of_schema_17(self, tmp_path, synthetic_spec,
                                           framework):
         path = tmp_path / "one.h5"
         written = _write_one_record(synthetic_spec, framework, path)
-        assert written.schema_version == 16
+        assert written.schema_version == 17
         with h5py.File(path, "r") as f:
             group = _record_group(f)
-            assert int(group.attrs["schema_version"]) == 16
+            assert int(group.attrs["schema_version"]) == 17
             assert "halted" in group.attrs and "converged" not in group.attrs
-        assert Survey.load(path).runs[0].surveys[0].schema_version == 16
+        assert Survey.load(path).runs[0].surveys[0].schema_version == 17
+
+    def test_each_elite_keeps_its_place_through_the_file(self, tmp_path, synthetic_spec,
+                                                         framework):
+        """The chart coordinates the engine gave each elite are written, read
+        back unchanged, and covered by the seal."""
+        path = tmp_path / "one.h5"
+        written = _write_one_record(synthetic_spec, framework, path)
+        read = Survey.load(path).runs[0].surveys[0]
+        places = {k: written.archive.elites[k].lam for k in written.archive.keys}
+        assert all(p is not None for p in places.values())
+        assert {k: read.archive.elites[k].lam for k in read.archive.keys} == places
+        with h5py.File(path, "r+") as f:
+            lam = _record_group(f)["lam"]
+            lam[0, 0] = lam[0, 0] + 1e-6
+        with pytest.raises(ValueError):
+            Survey.load(path)
 
     @pytest.mark.parametrize("version, commit", [
         (6, "08b855182747"), (11, "08b855182747"), (12, "08b855182747"),
-        (13, "08b855182747"), (14, "08b855182747"), (15, "f2eb532eb719")])
+        (13, "08b855182747"), (14, "08b855182747"), (15, "f2eb532eb719"),
+        (16, "731c50c9c2ba")])
     def test_an_earlier_file_is_refused_with_the_commit_that_reads_it(
             self, tmp_path, synthetic_spec, framework, version, commit):
         path = tmp_path / "one.h5"

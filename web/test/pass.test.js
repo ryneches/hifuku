@@ -9,17 +9,18 @@ const read = (p) => JSON.parse(readFileSync(new URL(p, import.meta.url), "utf8")
 
 /**
  * The seeded pool holds Python's seed placement: the niche, the fitness and
- * the residual that the walk's kernels gave each start tree.  Slots are
- * claimed in the order threads finish, so both sides are taken in niche order.
+ * the place (residual and chart coordinates) that the walk's kernels gave
+ * each start tree.  Slots are claimed in the order threads finish, so both
+ * sides are taken in niche order.
  * @param {import("../../docs/app/gpu/archive.js").Archive} archive
- * @param {{niches: number[], fits: number[], zs: number[]}} seed
+ * @param {{niches: number[], fits: number[], places: number[][]}} seed
  */
 async function expectSeed(archive, seed) {
   const n = await archive.occupiedSlots();
   expect(n).toBe(seed.niches.length);
   const niche = await archive.readPool("niche", 0, n);
   const fitness = await archive.readPool("fitness", 0, n);
-  const z = await archive.readPool("z", 0, n);
+  const place = await archive.readPool("place", 0, n);
   const byNiche = (/** @type {ArrayLike<number>} */ ns) =>
     Array.from({ length: ns.length }, (_, k) => k).sort((a, b) => ns[a] - ns[b]);
   const got = byNiche(niche);
@@ -28,7 +29,7 @@ async function expectSeed(archive, seed) {
     const w = want[k];
     expect(niche[g]).toBe(seed.niches[w]);
     expect(fitness[g]).toBe(seed.fits[w]);
-    expect(z[g]).toBe(seed.zs[w]);
+    expect(Array.from(place.subarray(3 * g, 3 * g + 3))).toEqual(seed.places[w]);
   });
 }
 

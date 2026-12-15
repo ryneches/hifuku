@@ -39,10 +39,30 @@ _EMPTY_CELL = -1
 #: A candidate whose fitness is at or below this was rejected by the gate.
 _GATE = float(np.float32(-1.0e29))
 # Words of the per-candidate fields, in units of the candidate count.
-_CAND_FIELDS = (("C_NICHE", 1), ("C_FIT", 1), ("C_Z", 2), ("C_SLOT", 1),
+# A place is three float-float pairs in the order placement writes them,
+# lambda1, lambda2, z: six words.
+_CAND_FIELDS = (("C_NICHE", 1), ("C_FIT", 1), ("C_PLACE", 6), ("C_SLOT", 1),
                 ("C_OUTCOME", 1), ("C_GAIN", 2), ("C_MOVE", 1), ("C_FLAG", 1),
                 ("C_PARENT_FIT", 1))
-_POOL_FIELDS = (("P_FIT", 1), ("P_NICHE", 1), ("P_Z", 2))
+_POOL_FIELDS = (("P_FIT", 1), ("P_NICHE", 1), ("P_PLACE", 6))
+
+
+def _place_words(places) -> np.ndarray:
+    """The words of float64 places ``(z, lambda1, lambda2)``, one row each, as
+    the device stores them: float-float pairs in the order lambda1, lambda2,
+    z."""
+    ordered = np.asarray(places, dtype=np.float64)[:, [1, 2, 0]]
+    hi = ordered.astype(np.float32)
+    lo = (ordered - hi.astype(np.float64)).astype(np.float32)
+    return np.stack([hi, lo], axis=2).reshape(-1).view(np.uint32)
+
+
+def _places_of(words) -> np.ndarray:
+    """Float64 places ``(z, lambda1, lambda2)``, one row each, from the
+    device's words (``_place_words``)."""
+    pairs = np.asarray(words).view(np.float32).reshape(-1, 3, 2).astype(np.float64)
+    ordered = pairs[:, :, 0] + pairs[:, :, 1]
+    return ordered[:, [2, 0, 1]]
 # The scalar words of the stats buffer, then the 64-bit counters as pairs.
 _S_SLOTS, _S_DROPPED, _S_BEST, _S_MIN = 0, 1, 2, 3
 _GAIN_PAIR, _MOVES_PAIR = 2, 3
@@ -256,10 +276,11 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>,
 
     # -- placement ----------------------------------------------------------
 
-    def write_candidates(self, niches, fits, states, zs) -> None:
+    def write_candidates(self, niches, fits, states, places) -> None:
         """Copy a batch of candidates into the candidate buffers.
 
-        ``zs`` are float64 residuals, stored as float-float pairs.
+        ``places`` are float64 rows ``(z, lambda1, lambda2)``, stored as
+        float-float pairs (``_place_words``).
         """
         niches = np.asarray(niches, dtype=np.int32)
         n = niches.size
@@ -268,17 +289,18 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>,
                              f"{self.n_cand}")
         fits = np.asarray(fits, np.float32)
         states = np.asarray(states, np.float32)
-        zs = np.asarray(zs, dtype=np.float64)
-        _same_length(n, fitness=fits, residual=zs)
+        places = np.asarray(places, dtype=np.float64)
+        if places.ndim != 2 or places.shape[1] != 3:
+            raise ValueError(f"the places have shape {places.shape}; each candidate "
+                             f"needs one row (z, lambda1, lambda2)")
+        _same_length(n, fitness=fits, place=places)
         if states.shape != (n, self.state_dim):
             raise ValueError(f"the states have shape {states.shape}, and a batch "
                              f"of {n} needs ({n}, {self.state_dim})")
-        hi = zs.astype(np.float32)
-        lo = (zs - hi.astype(np.float64)).astype(np.float32)
         r, c = self.resident, self._cand
         r.write("cand", niches.view(np.uint32), c["C_NICHE"])
         r.write("cand", fits.view(np.uint32), c["C_FIT"])
-        r.write("cand", np.stack([hi, lo], axis=1).reshape(-1).view(np.uint32), c["C_Z"])
+        r.write("cand", _place_words(places), c["C_PLACE"])
         r.write("cand_state", states.reshape(-1))
         self._count = n
 
@@ -304,9 +326,9 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>,
                                                 if name == "copy_states" else 1), params)
                 for name in _PLACEMENT]
 
-    def place_candidates(self, niches, fits, states, zs, sink: int) -> None:
+    def place_candidates(self, niches, fits, states, places, sink: int) -> None:
         """Copy a batch into the candidate buffers and place it."""
-        self.write_candidates(niches, fits, states, zs)
+        self.write_candidates(niches, fits, states, places)
         self.place(sink)
 
     def outcomes(self) -> tuple:
@@ -372,15 +394,15 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>,
 
     def read(self, name: str, lo: int, hi: int) -> np.ndarray:
         """Slots ``[lo, hi)`` of ``"niche"`` (int32), ``"fitness"`` (float32)
-        or ``"z"`` (float64, from its float-float pair)."""
+        or ``"place"`` (float64 rows ``(z, lambda1, lambda2)``, from their
+        float-float pairs)."""
         r, p = self.resident, self._pool
         if name == "niche":
             return r.read("pool", p["P_NICHE"] + lo, p["P_NICHE"] + hi).view(np.int32)
         if name == "fitness":
             return r.read("pool", p["P_FIT"] + lo, p["P_FIT"] + hi).view(np.float32)
-        if name == "z":
-            pair = r.read("pool", p["P_Z"] + 2 * lo, p["P_Z"] + 2 * hi).view(np.float32)
-            return pair[0::2].astype(np.float64) + pair[1::2].astype(np.float64)
+        if name == "place":
+            return _places_of(r.read("pool", p["P_PLACE"] + 6 * lo, p["P_PLACE"] + 6 * hi))
         raise KeyError(f"the pool has no field {name!r}")
 
     def read_state(self, slot: int) -> np.ndarray:

@@ -101,7 +101,7 @@ def test_the_backend_records_the_precision_of_what_it_stores():
     caps = _backend().caps
     assert caps.name == "wgsl"
     assert caps.precision == {"logL": "float32", "z": "float-float",
-                              "edge_len": "float32"}
+                              "lam": "float-float", "edge_len": "float32"}
 
 
 def test_fit_keeps_every_walker_buffer_within_one_binding(ctx, monkeypatch):
@@ -241,12 +241,13 @@ def test_two_surveys_of_one_seed_are_the_same(ctx):
 
 
 def _seed_candidates(archive, n: int) -> tuple:
-    """The niche, fitness and residual of candidates 0 to n - 1."""
+    """The niche, fitness and place ``(z, lambda1, lambda2)`` of candidates 0
+    to n - 1."""
+    from hifuku.wgsl.archive import _places_of
     r, c = archive.resident, archive._cand
     niche = r.read("cand", c["C_NICHE"], c["C_NICHE"] + n).view(np.int32)
     fit = r.read("cand", c["C_FIT"], c["C_FIT"] + n).view(np.float32)
-    pair = r.read("cand", c["C_Z"], c["C_Z"] + 2 * n).view(np.float32).astype(np.float64)
-    return niche, fit, pair[0::2] + pair[1::2]
+    return niche, fit, _places_of(r.read("cand", c["C_PLACE"], c["C_PLACE"] + 6 * n))
 
 
 def _reachable(lam: float, bound: float, origin: float, cell: float) -> range:
@@ -282,16 +283,19 @@ def test_the_device_scores_each_seed_as_the_host_does_within_its_precision(ctx):
     backend.seed(handle)
     n_off, n_side, _lo, _sink = handle.grid
     origin, cell = handle.params.origin, handle.params.cell
-    niche, fit, z = _seed_candidates(handle.archive, len(trees))
+    niche, fit, place = _seed_candidates(handle.archive, len(trees))
     for i, tree in enumerate(handle.canon_seeds):
         lam1, lam2, _z = locate_tree(tree, seeded.taxon_table, seeded.triangle)
         logl = float(log_likelihood(tree, seeded.alignment, seeded.model))
         assert abs(float(fit[i]) - logl) <= _bound(tree, seeded.alignment, seeded.model), i
         z2, bound = z_squared_tolerance(tree, seeded.triangle, seeded.taxon_table,
                                         "float-float", "float64")
-        assert abs(z[i] ** 2 - z2) <= bound, i
+        assert abs(place[i, 0] ** 2 - z2) <= bound, i
         _lam, lam_bound = lambda_tolerance(tree, seeded.triangle, seeded.taxon_table,
                                            "float-float", "float64")
+        # The stored chart coordinates are the host's, within the precision.
+        assert abs(place[i, 1] - lam1) <= lam_bound, i
+        assert abs(place[i, 2] - lam2) <= lam_bound, i
         ci, cj = divmod(int(niche[i]), n_side)
         assert ci - n_off in _reachable(lam1, lam_bound, origin, cell), i
         assert cj - n_off in _reachable(lam2, lam_bound, origin, cell), i

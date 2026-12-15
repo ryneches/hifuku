@@ -88,7 +88,7 @@ def _protein_pass(tmp_path, incremental, taxa=24, M=8, K=6):
     arch = WgslArchive(n_niche=sink + 1, capacity=M * (K + 1), state_dim=parents.shape[1],
                        n_cand=M * K)
     arch.place_candidates(np.arange(M, dtype=np.int32), np.full(M, -1.0e5, np.float32),
-                          parents, np.zeros(M), sink=sink)
+                          parents, np.zeros((M, 3)), sink=sink)
     by_niche = dict(zip(arch.read("niche", 0, M).tolist(), range(M)))
     slots = np.array([by_niche[m] for m in range(M)], np.int32)
     walk = WgslWalk(arch, walk_tree, trees[M:M + 3], AnchorTriangle.from_anchors(*trees[M:]),

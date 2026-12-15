@@ -903,7 +903,10 @@ is drawn, how its elites are compared, and what the map can and cannot say.
 ### 7.1 Drawing an archive as a likelihood surface
 
 **Niche values.** The value of a niche is the log-likelihood of its elite, the
-best tree the survey found there.
+best tree the survey found there. The elite sits at its own place on the
+chart, the barycentric coordinates that placement computed for its tree,
+anywhere within its niche. The elites are therefore a cloud of points, not a
+lattice, and a surface is built from their places.
 
 **Interpolated surface.** For a smooth surface the scattered elite
 log-likelihoods are interpolated onto a regular grid by Shepard's inverse-distance
@@ -921,6 +924,40 @@ factor \( e^{-z/z_s} \) down-weights elites far from the chart plane. The grid
 is masked where no elite lies within \( r \). The result is a plain gridded
 field that drops into a contour, mesh, or surface plot. Hifuku computes the
 field; the caller draws it.
+
+**Smoothed surface.** Shepard's weight grows without bound near an elite, so
+his surface passes through every elite's value. In a cloud where neighboring
+elites differ, each elite then becomes its own small peak or pit. The smoothed
+surface replaces the weight with Wendland's compactly supported function
+
+\[
+\phi(\rho) = (1 - \rho)_+^4 \, (4\rho + 1), \qquad \rho = d / h,
+\]
+
+and keeps Shepard's normalized average:
+
+\[
+f(x) = \frac{\sum_i \phi(\lVert x - x_i \rVert / h)\, v_i}
+            {\sum_i \phi(\lVert x - x_i \rVert / h)}.
+\]
+
+The weight is 1 at an elite and falls smoothly to zero at the support \( h \),
+with three continuous derivatives there, so the surface is a weighted mean of
+the elites near each point. It does not pass through each value, and it lies
+between the least and the greatest of them. A grid point with no elite within
+\( h \) is masked, as for Shepard's surface. By default \( h \) is
+`WENDLAND_SUPPORT_FACTOR` times Shepard's radius \( r \); at a factor of 1 the
+two surfaces cover the same points. The contour view of the browser
+application draws this surface.
+
+!!! info "Sources"
+    - Shepard, D. (1968). A two-dimensional interpolation function for irregularly-spaced data. *Proceedings of the 1968 23rd ACM National Conference*, 517-524. The weight \( s(d) \), the normalized average, and the initial radius.
+    - [:material-lock: DOI](https://doi.org/10.1145/800186.810616)
+    - Wendland, H. (1995). Piecewise polynomial, positive definite and compactly supported radial functions of minimal degree. *Advances in Computational Mathematics*, **4**(1), 389-396. Table 1 (the C2 function for \( d \le 3 \)); Lemma 2.4 (its smoothness at zero and at the support).
+    - [:material-lock: DOI](https://doi.org/10.1007/BF02123482)
+    - [:material-note-text-outline: Shepard 1968](literature/shepard1968.md)
+    - Shepard's weight is verified in `docs/theory/algebra/shepard1968-weight.py`, and the smoothed surface (the weight's form, its bounds, and its mask) in `docs/theory/algebra/wendland1995rbf-shepard1968-smoothed-surface.py`.
+    - [:material-code-tags: `EliteArchive.surface`][hifuku.archive.EliteArchive.surface], which calls `hifuku.utils.shepard_grid` or `hifuku.utils.wendland_grid`
 
 ### 7.2 Comparing log-likelihoods across genes
 

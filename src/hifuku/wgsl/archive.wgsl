@@ -172,8 +172,10 @@ fn write_winners(i: u32) {
     let old = bitcast<f32>(pool[P_FIT + slot]);
     let cf = cand_fit(i);
     pool[P_FIT + slot] = bitcast<u32>(cf);
-    pool[P_Z + 2u * slot] = cand[C_Z + 2u * i];
-    pool[P_Z + 2u * slot + 1u] = cand[C_Z + 2u * i + 1u];
+    // The place: lambda1, lambda2 and z, three float-float pairs.
+    for (var w = 0u; w < 6u; w++) {
+        pool[P_PLACE + 6u * slot + w] = cand[C_PLACE + 6u * i + w];
+    }
     if (!below_gate(old)) {
         let g = fixed_gain(cf, old);
         stats_add_i64(GAIN_PAIR, g);

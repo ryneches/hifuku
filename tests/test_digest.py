@@ -148,6 +148,7 @@ def _snapshot(**overrides):
 
 def _state(**overrides):
     parts = dict(result_digest="r" * 64, z=np.array([0.1, 0.2]),
+                 lam=np.array([[0.31, 0.42], [0.55, np.nan]]),
                  history=np.array([[0.0, 1, -5.0, np.nan, np.nan],
                                    [100.0, 2, -4.0, 0.5, 0.1]]),
                  snapshot=_snapshot())
@@ -158,6 +159,7 @@ def _state(**overrides):
 @pytest.mark.parametrize("change", [
     dict(result_digest="s" * 64),
     dict(z=np.array([0.1, 0.3])),
+    dict(lam=np.array([[0.31, 0.43], [0.55, np.nan]])),
     dict(history=np.array([[0.0, 1, -5.0, np.nan, np.nan],
                            [100.0, 3, -4.0, 0.5, 0.1]])),
     dict(history=np.array([[0.0, 1, -5.0, np.nan, np.nan]])),

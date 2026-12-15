@@ -18,7 +18,7 @@ import { minOf } from "./numeric.js";
  * @typedef {{stopReason: "halted"|"budget"|"stopped"|"device-lost"|"no-keys"|"paused",
  *   halted: boolean, haltIter: number, history: number[][], landscape: (number|null)[][],
  *   qd: number[][], moves: number[][], checkpointSeconds: number[], wallSeconds: number, pausedSeconds: number,
- *   elites: {i: number, j: number, logl: number, z: number|null, newick: string|null}[],
+ *   elites: {i: number, j: number, logl: number, z: number|null, lam: number[]|null, newick: string|null}[],
  *   dropped: number|null, capacity: number|null, hostRng: object, lostMessage: string|null}} SurveyResult
  */
 
@@ -266,7 +266,7 @@ export async function runSurvey(b, framework, { onCheckpoint, onPause, pause, si
     // The device is gone, so the elites of the last checkpoint stand, without
     // their trees.
     elites = Array.from(last.logl, (logl, k) =>
-      ({ i: last.ij[2 * k], j: last.ij[2 * k + 1], logl, z: null, newick: null }));
+      ({ i: last.ij[2 * k], j: last.ij[2 * k + 1], logl, z: null, lam: null, newick: null }));
   } else {
     const done = await b.finalize();
     elites = done.elites;

@@ -57,11 +57,18 @@ class Elite:
 
     ``tree`` is None for an elite loaded from disk until its niche is touched;
     see ``EliteArchive.tree_at``.
+
+    ``lam`` is the tree's place on the chart, ``(lambda1, lambda2)``, as the
+    placement that chose its niche computed it: anywhere within the niche.
+    Every engine sets it.  It is None for an elite whose place is not known,
+    such as one built by hand; ``EliteArchive.points`` then uses the niche's
+    center.
     """
 
     logL: float
     tree: "HifukuTree | None"
     z: float
+    lam: "tuple[float, float] | None" = None
 
 
 @dataclass
@@ -292,7 +299,7 @@ class EliteArchive:
             from hifuku.tree_io import canonical
             elite = Elite(logL=elite.logL,
                           tree=canonical(elite.tree, self.leaf_order),
-                          z=elite.z)
+                          z=elite.z, lam=elite.lam)
         # The text of the elite this one displaces no longer describes the
         # niche, whether it was written here or read from a file.
         self._newick.pop(key, None)
@@ -348,7 +355,9 @@ class EliteArchive:
     def points(self, coords: str = "barycentric", anchors=None):
         """Scattered elite points as ``(x, y, logL, z)`` arrays.
 
-        ``coords="barycentric"`` returns the niche centers ``(lam1, lam2)``;
+        ``coords="barycentric"`` returns each elite's place ``(lam1, lam2)``,
+        where its placement put it within its niche, or the niche's center
+        for an elite whose place is not known (``Elite.lam``).
         ``coords="cartesian"`` maps them through the anchor triangle into the
         Euclidean chart plane.  ``anchors`` defaults to the archive's stored
         ``anchors``; a cartesian request with neither is an error.
@@ -357,8 +366,11 @@ class EliteArchive:
         if anchors is None:
             anchors = self.anchors
         keys = list(self.elites)
-        lam1 = np.array([self.origin + (k[0] + 0.5) * self.cell for k in keys])
-        lam2 = np.array([self.origin + (k[1] + 0.5) * self.cell for k in keys])
+        places = [self.elites[k].lam
+                  or (self.origin + (k[0] + 0.5) * self.cell, self.origin + (k[1] + 0.5) * self.cell)
+                  for k in keys]
+        lam1 = np.array([p[0] for p in places], dtype=float)
+        lam2 = np.array([p[1] for p in places], dtype=float)
         logL = np.array([self.elites[k].logL for k in keys])
         z = np.array([self.elites[k].z for k in keys])
         if coords == "barycentric":
@@ -411,24 +423,35 @@ class EliteArchive:
         return elite_frame(self, anchors=anchors, backend=backend)
 
     def surface(self, n: int = 200, coords: str = "barycentric",
-                anchors=None, radius=None, z_scale=None):
-        """Interpolated elevation surface as ``(X, Y, Z)`` meshgrids.
+                anchors=None, radius=None, z_scale=None, method: str = "shepard"):
+        """Elevation surface as ``(X, Y, Z)`` meshgrids.
 
-        Shepard-interpolates the elite log-likelihoods over a regular ``n`` by
-        ``n`` grid spanning the filled region, in barycentric or Cartesian
-        coordinates.  ``Z`` is masked beyond the support radius.  The result is a
-        plain gridded field: it drops into ``ax.contourf(X, Y, Z)``,
-        ``ax.pcolormesh(X, Y, Z)``, ``ax.plot_surface(X, Y, Z)``, and the like.
+        The elite log-likelihoods, at each elite's place (:meth:`points`), are
+        put on a regular ``n`` by ``n`` grid spanning the elites, in
+        barycentric or Cartesian coordinates.  ``method="shepard"``
+        interpolates them by Shepard's method (:func:`~hifuku.utils.shepard_grid`),
+        through each value; ``method="wendland"`` smooths them by Shepard's
+        normalized average with Wendland's C2 weight
+        (:func:`~hifuku.utils.wendland_grid`), with ``radius`` as its support.
+        ``z_scale`` applies to the Shepard method only.  ``Z`` is masked where
+        no elite lies within the radius.  The result is a plain gridded field:
+        it drops into ``ax.contourf(X, Y, Z)``, ``ax.pcolormesh(X, Y, Z)``,
+        ``ax.plot_surface(X, Y, Z)``, and the like.
         """
-        from hifuku.utils import shepard_grid
+        from hifuku.utils import shepard_grid, wendland_grid
         if self.n_filled == 0:
             raise ValueError("empty archive")
+        if method not in ("shepard", "wendland"):
+            raise ValueError(f"method must be 'shepard' or 'wendland', got {method!r}")
         px, py, logL, z = self.points(coords=coords, anchors=anchors)
         xs = np.linspace(px.min(), px.max(), n)
         ys = np.linspace(py.min(), py.max(), n)
         X, Y = np.meshgrid(xs, ys)
-        Z = shepard_grid(np.column_stack([px, py]), logL, X, Y,
-                         radius=radius, z=(z if z_scale else None), z_scale=z_scale)
+        if method == "wendland":
+            Z = wendland_grid(np.column_stack([px, py]), logL, X, Y, support=radius)
+        else:
+            Z = shepard_grid(np.column_stack([px, py]), logL, X, Y,
+                             radius=radius, z=(z if z_scale else None), z_scale=z_scale)
         return X, Y, Z
 
 

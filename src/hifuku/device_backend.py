@@ -25,6 +25,7 @@ claimed in order, so the occupied slots are the first ``_n_slots`` of them.
 """
 from __future__ import annotations
 
+import math
 import warnings
 from dataclasses import dataclass, field
 from typing import Any
@@ -250,7 +251,7 @@ class DeviceBackend:
         n_nodes, n_leaves = handle.n_nodes, handle.n_leaves
 
         scratch = EliteArchive(cell=params.cell, origin=params.origin)
-        niches, fits, states, zs = [], [], [], []
+        niches, fits, states, places = [], [], [], []
         for tree in handle.canon_seeds:
             lam1, lam2, z = locate_tree(tree, ctx.taxon_table, ctx.triangle)
             i, j = scratch.niche_of(lam1, lam2)
@@ -259,14 +260,14 @@ class DeviceBackend:
                 continue          # outside the allocation; extreme, so skip
             niches.append(ci * n_side + cj)
             fits.append(float(log_likelihood(tree, ctx.alignment, ctx.model)))
-            zs.append(float(z))
+            places.append((float(z), float(lam1), float(lam2)))
             states.append(seed_state(tree, n_nodes, n_leaves))
         if not niches:
             raise ValueError("no seed tree landed on the device allocation")
         self._place(handle, np.asarray(niches, dtype=np.int32),
                     np.asarray(fits, dtype=np.float32),
                     np.asarray(states, dtype=np.float32),
-                    np.asarray(zs, dtype=np.float64))
+                    np.asarray(places, dtype=np.float64))
 
     def resume(self, handle: DeviceHandle, archive, rng_state,
                gain: float = 0.0, moves=None) -> None:
@@ -294,7 +295,7 @@ class DeviceBackend:
         # pass over every node of every tree.
         in_order = (archive.leaf_order is not None
                     and list(archive.leaf_order) == list(handle.canon))
-        niches, fits, states, zs = [], [], [], []
+        niches, fits, states, places = [], [], [], []
         for key in archive.keys:
             elite = archive.elites[key]
             ci, cj = key[0] + n_off, key[1] + n_off
@@ -307,7 +308,10 @@ class DeviceBackend:
                 tree = relabel_to(tree, handle.canon, ctx.taxon_table)
             niches.append(ci * n_side + cj)
             fits.append(float(elite.logL))
-            zs.append(float(elite.z))
+            # An elite whose place is not known keeps NaN, which the harvest
+            # reads back as not known.
+            lam = elite.lam if elite.lam is not None else (math.nan, math.nan)
+            places.append((float(elite.z), float(lam[0]), float(lam[1])))
             states.append(flatten_host(tree.parent, tree.left_child,
                                        tree.right_child, tree.edge_len,
                                        n_nodes))
@@ -319,7 +323,7 @@ class DeviceBackend:
         self._place(handle, np.asarray(niches, dtype=np.int32),
                     np.asarray(fits, dtype=np.float32),
                     np.asarray(states, dtype=np.float32),
-                    np.asarray(zs, dtype=np.float64))
+                    np.asarray(places, dtype=np.float64))
 
         # Record where each restored niche landed.  ``submit_batch`` turns the
         # niches the driver draws back into pool slots through this table, and
@@ -557,16 +561,20 @@ class DeviceBackend:
         # Read once, not once a tree: every elite shares the leaf order.
         layout = leaf_layout(handle.canon, handle.n_nodes, handle.n_leaves,
                              ctx.taxon_table)
-        # The residual of each elite is the kernel's own reading of its tree,
-        # the same reading that chose its niche.  That reading sums float32
-        # branch lengths, so a host reading of the same tree differs in the
-        # last places; ``Capabilities.precision`` records which is which.
-        zs =(self._read_pool(handle, "z", 0, n_slots)[slots]
-              if n_slots else np.empty(0, dtype=np.float64))
+        # The residual and the place of each elite are the kernel's own
+        # reading of its tree, the same reading that chose its niche.  That
+        # reading sums float32 branch lengths, so a host reading of the same
+        # tree differs in the last places; ``Capabilities.precision`` records
+        # which is which.
+        places = (self._read_pool(handle, "place", 0, n_slots)[slots]
+                  if n_slots else np.empty((0, 3), dtype=np.float64))
 
         at_edge = False
         rows = self._each_state(handle, slots)
-        for (_slot, row), flat, fit, z in zip(rows, niches, fits, zs):
+        for (_slot, row), flat, fit, place in zip(rows, niches, fits, places):
+            z = place[0]
+            lam = (None if math.isnan(place[1]) or math.isnan(place[2])
+                   else (float(place[1]), float(place[2])))
             ci, cj = int(flat) // n_side, int(flat) % n_side
             if ci in (0, n_side - 1) or cj in (0, n_side - 1):
                 at_edge = True
@@ -576,7 +584,7 @@ class DeviceBackend:
             tree = tree_from_state(row, handle.canon, handle.n_nodes,
                                    handle.n_leaves, ctx.taxon_table, layout)
             archive.place((ci - n_off, cj - n_off),
-                          Elite(logL=float(fit), tree=tree, z=float(z)))
+                          Elite(logL=float(fit), tree=tree, z=float(z), lam=lam))
         if at_edge:
             warnings.warn(
                 "elite archive reached the device allocation edge; the "
@@ -600,10 +608,11 @@ class DeviceBackend:
         """
         raise NotImplementedError
 
-    def _place(self, handle, niches, fits, states, zs) -> None:
+    def _place(self, handle, niches, fits, states, places) -> None:
         """Place host-made elites in the pool: int32 flat niches, float32
-        fitness, float32 flat states and float64 residuals.  A niche equal to
-        the sink is dropped, and a niche held already keeps the better one."""
+        fitness, float32 flat states and float64 places, one row
+        ``(z, lambda1, lambda2)`` for each elite.  A niche equal to the sink
+        is dropped, and a niche held already keeps the better one."""
         raise NotImplementedError
 
     def _launch(self, handle, slots, parent_niches, logl_floor: float,
@@ -624,7 +633,8 @@ class DeviceBackend:
 
     def _read_pool(self, handle, name: str, lo: int, hi: int) -> np.ndarray:
         """Copy slots ``[lo, hi)`` of one pool field to the host: ``"niche"``
-        (int32), ``"fitness"`` (float32) or ``"z"`` (float64)."""
+        (int32), ``"fitness"`` (float32) or ``"place"`` (float64, one row
+        ``(z, lambda1, lambda2)`` for each slot)."""
         raise NotImplementedError
 
     def _each_state(self, handle, slots):

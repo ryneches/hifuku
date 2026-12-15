@@ -1039,7 +1039,9 @@ def _pool_batch(rng, n, state_dim, cells):
     niches = rng.integers(0, cells, n).astype(np.int32)
     fits = (-5000.0 + rng.standard_normal(n) * 20.0).astype(np.float32)
     states = rng.standard_normal((n, state_dim)).astype(np.float32)
-    return niches, fits, states, rng.uniform(0.0, 0.3, n)
+    # Each place: a residual, then chart coordinates.
+    places = np.column_stack([rng.uniform(0.0, 0.3, n), rng.uniform(-0.5, 1.5, (n, 2))])
+    return niches, fits, states, places
 
 
 def _pool(engine, size, repeats, which):

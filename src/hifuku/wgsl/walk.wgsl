@@ -196,8 +196,11 @@ fn write_scalars(m: u32) {
     if (off_chart || below || overflow) { kept = bitcast<f32>(EMPTY_BITS); }
     cand[C_NICHE + row] = bitcast<u32>(niche);
     cand[C_FIT + row] = bitcast<u32>(kept);
-    cand[C_Z + 2u * row] = place_out[m * PLACE_STRIDE + PLACE_Z];
-    cand[C_Z + 2u * row + 1u] = place_out[m * PLACE_STRIDE + PLACE_Z + 1u];
+    // The place: the six words of lambda1, lambda2 and z, which placement
+    // writes in that order.
+    for (var w = 0u; w < 6u; w++) {
+        cand[C_PLACE + 6u * row + w] = place_out[m * PLACE_STRIDE + PLACE_LAMBDA1 + w];
+    }
     cand[C_MOVE + row] = moves_out[m * MOVE_STRIDE + N4];
     cand[C_FLAG + row] = flag;
     cand[C_PARENT_FIT + row] = bitcast<u32>(parent_fit[m]);

@@ -86,17 +86,21 @@ def snapshot_parts(snapshot):
 
 def archive_state(archive, history, snapshot, landscape=None,
                   moves=None, qd=None) -> str:
-    """The state digest of an archive, its history, its snapshot, its
-    landscape, its move tally and its QD-score rows.
+    """The state digest of an archive (with each elite's residual and chart
+    coordinates), its history, its snapshot, its landscape, its move tally
+    and its QD-score rows.
 
     A record of schema 11 gives no landscape and no tally, and a record of
     schema 12 or earlier gives no QD-score rows.  Each part that is not given
     does not enter, so the digest is the one the record was sealed with.
     """
     keys = sorted(archive.keys)
+    unknown = (np.nan, np.nan)
     return state_digest(
         result_digest=archive_digest(archive),
         z=np.asarray([archive.elites[k].z for k in keys], dtype=np.float64),
+        lam=np.asarray([archive.elites[k].lam or unknown for k in keys],
+                       dtype=np.float64).reshape(-1, 2),
         history=np.asarray(history, dtype=np.float64),
         snapshot=snapshot_parts(snapshot),
         landscape=None if landscape is None else np.asarray(

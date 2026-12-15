@@ -214,7 +214,7 @@ async function main() {
   // reaches the trace and the tree in the page.  This code feeds their models.
   const GROUP = "hifuku-app";
   const chartModel = createModel({ geometry: null, cells: new Int32Array(0),
-    values: new Float32Array(0), selected: null, group: GROUP });
+    values: new Float32Array(0), places: new Float32Array(0), selected: null, group: GROUP });
   const traceModel = createModel({ series: {}, fallback: null, compact: true,
     labels: { x: "variations", y: "log-likelihood" },
     empty: "Hover over a niche to see how its best log-likelihood rose.", group: GROUP });
@@ -488,6 +488,7 @@ async function main() {
     readout.textContent = "Loading...";
     framework = await loadFramework(data(`examples/${example.value}/framework.json`));
     kernels = await Kernels.load(data(`examples/${example.value}/kernels-${arithmetic.name}.json`));
+    chartModel.set("support", framework.constants.wendland_support_factor);
     const assigned = new Set(framework.chart.genes);
     gene.replaceChildren(...framework.tasks.map((/** @type {any} */ t) =>
       el("option", { value: t.gene }, [assigned.has(t.gene) ? `${t.gene} (assigned)` : t.gene])));
@@ -515,6 +516,7 @@ async function main() {
     chartModel.set("geometry", { vertices: framework.chart.vertices,
       origin: task.inputs.requested.origin, cell: task.inputs.requested.cell,
       labels: framework.chart.anchors });
+    chartModel.set("places", new Float32Array(0));
     chartModel.set("cells", new Int32Array(0));
     chartModel.set("values", new Float32Array(0));
     traceModel.set("series", {});
@@ -578,7 +580,11 @@ async function main() {
         restartClock = () => { clock = performance.now(); diagnostics.setState("running"); };
         const result = await runSurvey(backend, framework, {
           signal, lost: opened.lost, pause: thisPause,
-          onCheckpoint: (cp) => {
+          onCheckpoint: async (cp) => {
+            if (asked !== generation) return;
+            // Each elite's place, for the contour view: read before the next
+            // submission, which the driver holds until this returns.
+            const places = cp.map ? await /** @type {Backend} */ (backend).readPlaces() : null;
             if (asked !== generation) return;
             const now = performance.now();
             const seconds = (now - clock) / 1000;
@@ -588,6 +594,13 @@ async function main() {
             lastIters = cp.iters;
             if (cp.map) {
               const { cells, values, byKey } = cellsOf(cp.map, task.grid.n_off);
+              // The place of each cell's elite, in the order of the cells.
+              const placed = new Float32Array(cells.length).fill(NaN);
+              for (let k = 0; k < cells.length / 2; k++) {
+                const lam = places?.get(`${cells[2 * k]},${cells[2 * k + 1]}`);
+                if (lam) { placed[2 * k] = lam[0]; placed[2 * k + 1] = lam[1]; }
+              }
+              chartModel.set("places", placed);
               chartModel.set("cells", cells);
               chartModel.set("values", values);
               session.recordCheckpoint(cp.iters, byKey);

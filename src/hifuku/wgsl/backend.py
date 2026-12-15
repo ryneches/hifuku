@@ -99,10 +99,10 @@ class WgslBackend(DeviceBackend):
                                  defaults=dict(_DEFAULTS),
                                  can_read_trees=True,
                                  # The pool stores each fitness and each branch
-                                 # length as float32, and each residual as a
-                                 # float-float pair.
+                                 # length as float32, and each residual and
+                                 # chart coordinate as a float-float pair.
                                  precision={"logL": "float32", "z": "float-float",
-                                            "edge_len": "float32"},
+                                            "lam": "float-float", "edge_len": "float32"},
                                  # The same host generator and the same
                                  # xoroshiro128+ word pair per walker.
                                  resumes_from=("numba-cuda",))
@@ -234,8 +234,8 @@ class WgslBackend(DeviceBackend):
         if handle.archive.occupied_slots() == 0:
             raise ValueError("no seed tree landed on the device allocation")
 
-    def _place(self, handle: WgslHandle, niches, fits, states, zs) -> None:
-        handle.archive.place_candidates(niches, fits, states, zs, sink=handle.grid[3])
+    def _place(self, handle: WgslHandle, niches, fits, states, places) -> None:
+        handle.archive.place_candidates(niches, fits, states, places, sink=handle.grid[3])
 
     def _launch(self, handle: WgslHandle, slots, parent_niches, logl_floor: float,
                 top_band: float) -> None:

@@ -55,18 +55,19 @@ class _CpuArchive:
                     self.keys.append(n)
 
 
-def _place(gpu, cn, cf, cs, sink=-1, cz=None):
+def _place(gpu, cn, cf, cs, sink=-1, places=None):
     """One placement, allocating the per-call slot scratch the archive needs.
 
-    ``cz`` holds the residual of each candidate.  A test that does not read the
-    residuals leaves it out, and each candidate then carries zero.
+    ``places`` holds the place of each candidate, a row ``(z, lambda1,
+    lambda2)``.  A test that does not read the places leaves it out, and each
+    candidate then carries zeros.
     """
     cand_slot = cuda.device_array(len(cn), dtype=np.int32)
-    if cz is None:
-        cz = np.zeros(len(cn), dtype=np.float64)
+    if places is None:
+        places = np.zeros((len(cn), 3), dtype=np.float64)
     place_candidates(gpu, cuda.to_device(cn), cuda.to_device(cf),
                      cuda.to_device(cs),
-                     cuda.to_device(np.asarray(cz, dtype=np.float64)),
+                     cuda.to_device(np.asarray(places, dtype=np.float64)),
                      cand_slot, sink)
 
 
@@ -89,25 +90,26 @@ def test_a_pool_slot_costs_no_more_than_the_memory_fit_counts():
 
 
 @cuda_required
-def test_a_winning_candidate_brings_its_residual_into_the_pool():
-    """The residual is stored with the elite it belongs to, and only a win moves it.
+def test_a_winning_candidate_brings_its_place_into_the_pool():
+    """The place (residual and chart coordinates) is stored with the elite it
+    belongs to, and only a win moves it.
 
     Two candidates compete for niche 3 and one takes niche 5.  A later candidate
-    that loses niche 3 must not replace the residual of the elite it lost to.
+    that loses niche 3 must not replace the place of the elite it lost to.
     """
     gpu = new_device_archive(16, 16, 4)
     states = np.zeros((3, 4), dtype=np.float32)
     _place(gpu, np.array([3, 3, 5], dtype=np.int32),
            np.array([-10.0, -5.0, -7.0], dtype=np.float32), states,
-           cz=[0.1, 0.2, 0.3])
+           places=[(0.1, 0.31, 0.42), (0.2, 0.32, 0.43), (0.3, 0.5, 0.6)])
     _place(gpu, np.array([3], dtype=np.int32),
-           np.array([-20.0], dtype=np.float32), states[:1], cz=[0.9])
+           np.array([-20.0], dtype=np.float32), states[:1], places=[(0.9, 0.9, 0.9)])
 
     n_occupied = occupied_slots(gpu)
     niche = gpu["niche"].copy_to_host()[:n_occupied]
-    z = gpu["z"].copy_to_host()[:n_occupied]
-    held = {int(n): float(v) for n, v in zip(niche, z)}
-    assert held == {3: 0.2, 5: 0.3}
+    place = gpu["place"].copy_to_host()[:n_occupied]
+    held = {int(n): tuple(float(v) for v in p) for n, p in zip(niche, place)}
+    assert held == {3: (0.2, 0.32, 0.43), 5: (0.3, 0.5, 0.6)}
 
 
 def _as_grid(gpu, n_niche, state_dim):

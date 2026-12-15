@@ -42,17 +42,19 @@ from hifuku.framework import (
 #: The version :meth:`Survey.save` writes and the only version
 #: :meth:`Survey.load` reads.  Each record also states its own version,
 #: because appending a run stamps the file and leaves the records it already
-#: held as they were.  A file stamped 16 can therefore hold an earlier record,
+#: held as they were.  A file stamped 17 can therefore hold an earlier record,
 #: and that record is refused as well.
 #:
-#: A record of version 16 holds its landscape, its move tally, the seconds of
+#: A record of version 17 holds its landscape, its move tally, the seconds of
 #: each checkpoint, its QD-score rows, its parameters, its digests and its
 #: seal.  Its device niches bin against the origin, and under the QD-score
 #: rule it halts only when the growth exponent is at or below ``qd_tau`` at a
 #: checkpoint and at its half checkpoint.  It states whether the survey halted
 #: as ``halted`` and asks for a halt with the parameter ``halt``.  Version 15
-#: named these ``converged`` and ``converge``.
-_SCHEMA_VERSION = 16
+#: named these ``converged`` and ``converge``.  Each elite has its chart
+#: coordinates, ``lam``, where placement put it within its niche, and its seal
+#: covers them; version 16 had none.
+_SCHEMA_VERSION = 17
 
 #: The last commit of hifuku that reads each earlier version, as
 #: ``(first version, last version, commit)``.  A refusal names the commit, so
@@ -60,6 +62,7 @@ _SCHEMA_VERSION = 16
 _LAST_COMMIT_FOR_EARLIER_VERSIONS = (
     (6, 14, "08b855182747c2f49ebfedcafec2506851bdf78f"),
     (15, 15, "f2eb532eb71952eacd560d54f12e13d30a4497e5"),
+    (16, 16, "731c50c9c2baeb36de580d18595e329d59ad7b54"),
 )
 _FIELD_TYPE = "survey"
 _STR_DTYPE = h5py.string_dtype(encoding="utf-8")
@@ -927,7 +930,10 @@ class Survey:
         """Every elite niche across every run, one row each.
 
         Columns: ``run``, ``label``, ``gene``, ``chart``, ``chart_label``,
-        ``i``, ``j``, ``lam1``, ``lam2``, ``logL`` and ``z``.  Where
+        ``i``, ``j``, ``lam1``, ``lam2``, ``logL`` and ``z``.  ``lam1`` and
+        ``lam2`` are the elite's chart coordinates, where placement put it
+        within its niche (``Elite.lam``), or the niche's center for an elite
+        whose place is not known.  Where
         :meth:`index` has a row per survey, this has a row per niche, so it is
         the table to reach for when the question is about where the elites sit
         rather than about which surveys are here.
@@ -942,8 +948,8 @@ class Survey:
         for run, rec in self.records():
             arch = rec.archive
             for key in arch.keys:
-                lam1, lam2 = arch.niche_center(key)
                 elite = arch.elites[key]
+                lam1, lam2 = elite.lam or arch.niche_center(key)
                 rows.append((run.run_id, run.label, rec.gene, rec.chart,
                              labels[rec.chart], key[0], key[1],
                              lam1, lam2, elite.logL, elite.z))
@@ -1738,6 +1744,10 @@ def _write_run(runs, run) -> None:
             [arch.elites[k].logL for k in keys], dtype=np.float64))
         s.create_dataset("z", data=np.array(
             [arch.elites[k].z for k in keys], dtype=np.float64))
+        # Each elite's chart coordinates, NaN where its place is not known.
+        s.create_dataset("lam", data=np.array(
+            [arch.elites[k].lam or (np.nan, np.nan) for k in keys],
+            dtype=np.float64).reshape(-1, 2))
         s.create_dataset("tree", data=np.array(
             [arch.newick_at(k) for k in keys], dtype=object),
             dtype=_STR_DTYPE, compression="gzip",
@@ -1901,6 +1911,7 @@ def _read_run(g, framework) -> Run:
         niche = s["niche_ij"][:]
         logL = s["logL"][:]
         z = s["z"][:]
+        lam = s["lam"][:]
         newick = s["tree"][:]
         source = {}
         arch = EliteArchive(cell=float(s.attrs["cell"]),
@@ -1918,7 +1929,8 @@ def _read_run(g, framework) -> Run:
                             capacity=int(s.attrs["capacity"]))
         for row in range(niche.shape[0]):
             key = (int(niche[row, 0]), int(niche[row, 1]))
-            arch.elites[key] = Elite(float(logL[row]), None, float(z[row]))
+            place = None if np.isnan(lam[row]).any() else (float(lam[row, 0]), float(lam[row, 1]))
+            arch.elites[key] = Elite(float(logL[row]), None, float(z[row]), lam=place)
             arch.keys.append(key)
             source[key] = _s(newick[row])
         landscape, moves, seconds, qd = _checkpoint_record(s)

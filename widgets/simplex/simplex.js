@@ -123,23 +123,6 @@ function lightness(color) {
   return (channels[0] + channels[1] + channels[2]) / (3 * 255);
 }
 
-/** A distance below which a sample counts as at the query, as hifuku.constants._SHEPARD_DIST_FLOOR. */
-const SHEPARD_DIST_FLOOR = 1e-9;
-
-/**
- * Shepard's compact-support weight s(d) for radius r, as
- * hifuku.utils._shepard_weight: 1/d near the point, a smooth roll-off to
- * zero at r, and zero beyond.  Derived in
- * docs/theory/algebra/shepard1968-weight.py.
- * @param {number} d
- * @param {number} r
- */
-export function shepardWeight(d, r) {
-  if (d > 0 && d <= r / 3) return 1 / d;
-  if (d > r / 3 && d <= r) return (27 / (4 * r)) * (d / r - 1) ** 2;
-  return 0;
-}
-
 /**
  * Shepard's density radius, as hifuku.utils.density_radius: pi r^2 = 7 A / N,
  * so that about seven points fall within it.
@@ -165,29 +148,36 @@ export function linspace(start, stop, n) {
 }
 
 /**
- * Shepard inverse-distance interpolation of scattered values onto the grid
- * of xs by ys, as hifuku.utils.shepard_grid without the residual weight:
- * each grid point is the average of the samples within radius, weighted by
- * s(d) squared.  The result is row by row (ys) of columns (xs), NaN where no
- * sample lies within radius.  The radius defaults to the density radius of
- * the grid's extent.
+ * Wendland's compactly supported C2 function (1 - r)^4 (4 r + 1) on [0, 1]
+ * and zero beyond, as hifuku.utils.wendland_weight.  Derived in
+ * docs/theory/algebra/wendland1995rbf-shepard1968-smoothed-surface.py.
+ * @param {number} r  the distance over the support
+ */
+export function wendlandWeight(r) {
+  const inside = Math.max(0, 1 - r);
+  return inside ** 4 * (4 * r + 1);
+}
+
+/**
+ * A smoothed surface of scattered values on the grid of xs by ys, as
+ * hifuku.utils.wendland_grid: each grid point is Shepard's normalized average
+ * of the samples within support of it, weighted by Wendland's C2 function of
+ * the distance over the support.  It smooths the values rather than passing
+ * through them.  The result is row by row (ys) of columns (xs), NaN where no
+ * sample lies within the support.
  * @param {number[][]} points  [x, y] of each sample
  * @param {ArrayLike<number>} values
  * @param {Float64Array} xs
  * @param {Float64Array} ys
- * @param {number} [radius]
+ * @param {number} support
  */
-export function shepardGrid(points, values, xs, ys, radius) {
+export function wendlandGrid(points, values, xs, ys, support) {
   const out = new Float64Array(xs.length * ys.length).fill(NaN);
-  if (points.length === 0) return out;
-  const r = radius ?? densityRadius(points.length,
-    (xs[xs.length - 1] - xs[0]) * (ys[ys.length - 1] - ys[0]));
-  // The samples in buckets of side r, so that each query visits the
-  // buckets around it only.
+  if (points.length === 0 || !(support > 0)) return out;
   /** @type {Map<string, number[]>} */
   const buckets = new Map();
   points.forEach(([x, y], k) => {
-    const key = `${Math.floor(x / r)},${Math.floor(y / r)}`;
+    const key = `${Math.floor(x / support)},${Math.floor(y / support)}`;
     const list = buckets.get(key);
     if (list) list.push(k); else buckets.set(key, [k]);
   });
@@ -195,14 +185,14 @@ export function shepardGrid(points, values, xs, ys, radius) {
     const y = ys[row];
     for (let col = 0; col < xs.length; col++) {
       const x = xs[col];
-      const bx = Math.floor(x / r), by = Math.floor(y / r);
+      const bx = Math.floor(x / support), by = Math.floor(y / support);
       let sw = 0, swv = 0;
       for (let dx = -1; dx <= 1; dx++) {
         for (let dy = -1; dy <= 1; dy++) {
           for (const k of buckets.get(`${bx + dx},${by + dy}`) ?? []) {
             const d = Math.hypot(points[k][0] - x, points[k][1] - y);
-            if (d > r) continue;
-            const w = shepardWeight(Math.max(d, SHEPARD_DIST_FLOOR), r) ** 2;
+            if (d > support) continue;
+            const w = wendlandWeight(d / support);
             sw += w;
             swv += w * values[k];
           }
@@ -302,6 +292,10 @@ class View {
     this.mode = "cells";
     /** The contour map drawn last, until the values, geometry or buffer change. @type {HTMLCanvasElement|null} */
     this.contour = null;
+    /** The place of each cell's elite, (lambda1, lambda2), by key. @type {Map<string, number[]>} */
+    this.places = new Map();
+    /** The contour view's support, as a multiple of Shepard's density radius. */
+    this.support = 1;
   }
 
   /**
@@ -330,13 +324,23 @@ class View {
     this.bounds = { x0: x0 - mx, x1: x1 + mx, y0: y0 - my, y1: y1 + my };
   }
 
-  /** @param {Int32Array} cells @param {Float32Array} values */
-  setValues(cells, values) {
+  /**
+   * @param {Int32Array} cells
+   * @param {Float32Array} values
+   * @param {Float32Array} [places]  (lambda1, lambda2) of each cell's elite, in the order of cells; NaN where not known
+   */
+  setValues(cells, values, places = new Float32Array(0)) {
     this.values = new Map();
+    this.places = new Map();
     this.contour = null;
     const n = Math.min(values.length, Math.floor(cells.length / 2));
     for (let k = 0; k < n; k++) {
-      if (!Number.isNaN(values[k])) this.values.set(`${cells[2 * k]},${cells[2 * k + 1]}`, values[k]);
+      if (Number.isNaN(values[k])) continue;
+      const key = `${cells[2 * k]},${cells[2 * k + 1]}`;
+      this.values.set(key, values[k]);
+      if (2 * k + 1 < places.length && !Number.isNaN(places[2 * k]) && !Number.isNaN(places[2 * k + 1])) {
+        this.places.set(key, [places[2 * k], places[2 * k + 1]]);
+      }
     }
     // The view grows to hold every cell, and does not shrink, so that the
     // chart does not move as a survey goes on.
@@ -424,20 +428,22 @@ class View {
 
   /**
    * The contour map of the values, as a canvas of the buffer's size, or null
-   * when there is nothing to contour.  The filled cells are taken as a
-   * cloud of points: the value of each, at its center in the plane, is
-   * interpolated onto a grid of CONTOUR_GRID by CONTOUR_GRID points by
-   * Shepard's method (shepardGrid, as Archive.surface), with the density
-   * radius of the area the cells span.  The grid reaches that radius past
-   * the outermost cells, and is masked where no cell lies within it, so the
-   * map covers the union of discs of that radius around the cells: it
-   * bridges empty cells inside the cloud and ends a radius from its edge.
-   * The grid is read at each pixel by bilinear interpolation.  A pixel takes
-   * the color of its band, one of CONTOUR_BANDS equal steps from the lowest
-   * value to the highest; a pixel whose band differs from the next one's is
-   * darker, which draws the contour lines.  A small dot marks each cell's
-   * center.  The map is kept until the values, the geometry or the buffer
-   * change.
+   * when there is nothing to contour.  The elites are a cloud of points,
+   * each at its place on the chart (the places field), or at its cell's
+   * center when its place is not known.  Their values are smoothed onto a
+   * grid of CONTOUR_GRID by CONTOUR_GRID points by Shepard's normalized
+   * average with Wendland's C2 weight (wendlandGrid, as Archive.surface with
+   * method "wendland"), with a support of the support field times
+   * Shepard's density radius of the area the cells span.  The grid reaches
+   * the support past the outermost elites, and is masked where no elite lies
+   * within it, so the map covers the union of discs of that radius around
+   * the elites: it bridges empty cells inside the cloud and ends a support
+   * from its edge.  The grid is read at each pixel by bilinear
+   * interpolation.  A pixel takes the color of its band, one of
+   * CONTOUR_BANDS equal steps from the lowest value to the highest; a pixel
+   * whose band differs from the next one's is darker, which draws the
+   * contour lines.  A small dot marks each elite.  The map is kept until the
+   * values, the geometry or the buffer change.
    * @returns {HTMLCanvasElement|null}
    */
   contourMap() {
@@ -445,47 +451,56 @@ class View {
     const g = this.geometry;
     if (!g || this.values.size < 3 || !Number.isFinite(this.cell)) return null;
     const keys = [...this.values.keys()];
+    // Each elite at its place on the chart, or at its cell's center when its
+    // place is not known.
     const points = keys.map((key) => {
+      const place = this.places.get(key);
+      if (place) return g.point(place[0], place[1]);
       const [i, j] = key.split(",").map(Number);
       return g.center(i, j);
     });
     const vals = keys.map((key) => /** @type {number} */ (this.values.get(key)));
-    // The support radius, Shepard's density radius over the area that the
-    // filled cells span (the box of their corners), so that a row of cells
-    // has an area too.
+    // The support: the support factor times Shepard's density radius over
+    // the area that the filled cells span (the box of their corners), so that
+    // a row of cells has an area too.
     const corners = keys.flatMap((key) => {
       const [i, j] = key.split(",").map(Number);
       return g.corners(i, j);
     });
     const cx = corners.map((p) => p[0]), cy = corners.map((p) => p[1]);
-    const radius = densityRadius(points.length, (maxOf(cx) - minOf(cx)) * (maxOf(cy) - minOf(cy)));
-    if (!(radius > 0)) return null;
-    // The grid reaches the radius past the outermost elites, so that the
+    const support = this.support
+      * densityRadius(points.length, (maxOf(cx) - minOf(cx)) * (maxOf(cy) - minOf(cy)));
+    if (!(support > 0)) return null;
+    // The grid reaches the support past the outermost elites, so that the
     // field ends where the support ends, not at a box.
     const px = points.map((p) => p[0]), py = points.map((p) => p[1]);
-    const x0 = minOf(px) - radius, x1 = maxOf(px) + radius;
-    const y0 = minOf(py) - radius, y1 = maxOf(py) + radius;
+    const x0 = minOf(px) - support, x1 = maxOf(px) + support;
+    const y0 = minOf(py) - support, y1 = maxOf(py) + support;
     const n = CONTOUR_GRID;
-    const grid = shepardGrid(points, vals, linspace(x0, x1, n), linspace(y0, y1, n), radius);
+    const grid = wendlandGrid(points, vals, linspace(x0, x1, n), linspace(y0, y1, n), support);
     const low = minOf(vals), span = maxOf(vals) - low || 1;
     const width = this.canvas.width, height = this.canvas.height;
     const { from } = this.frame();
-    // The elites in buckets of side radius, for the test at the edge of the
+    // The elites in buckets of side support, for the test at the edge of the
     // support below.
     /** @type {Map<string, number[][]>} */
     const buckets = new Map();
     for (const p of points) {
-      const key = `${Math.floor(p[0] / radius)},${Math.floor(p[1] / radius)}`;
+      const key = `${Math.floor(p[0] / support)},${Math.floor(p[1] / support)}`;
       const list = buckets.get(key);
       if (list) list.push(p); else buckets.set(key, [p]);
     }
-    /** True when an elite lies within the radius of (x, y). @param {number} x @param {number} y */
+    /**
+     * True when an elite lies within the support of (x, y).  The weight is
+     * zero at the support itself, so the test is strict.
+     * @param {number} x @param {number} y
+     */
     const supported = (x, y) => {
-      const bx = Math.floor(x / radius), by = Math.floor(y / radius);
+      const bx = Math.floor(x / support), by = Math.floor(y / support);
       for (let dx = -1; dx <= 1; dx++) {
         for (let dy = -1; dy <= 1; dy++) {
           for (const p of buckets.get(`${bx + dx},${by + dy}`) ?? []) {
-            if (Math.hypot(p[0] - x, p[1] - y) <= radius) return true;
+            if (Math.hypot(p[0] - x, p[1] - y) < support) return true;
           }
         }
       }
@@ -739,7 +754,10 @@ function render({ model, el }) {
     view.gap = typeof gap === "number" ? gap : "auto";
     view.mode = model.get("mode") === "contour" ? "contour" : "cells";
     view.setGeometry(model.get("geometry"));
-    view.setValues(numbers(model.get("cells"), Int32Array), numbers(model.get("values"), Float32Array));
+    const support = model.get("support");
+    view.support = typeof support === "number" && support > 0 ? support : 1;
+    view.setValues(numbers(model.get("cells"), Int32Array), numbers(model.get("values"), Float32Array),
+      numbers(model.get("places"), Float32Array));
     view.draw();
   };
   /** @param {MouseEvent} event */
@@ -786,7 +804,7 @@ function render({ model, el }) {
     view.draw();
   });
   read();
-  const fields = ["geometry", "cells", "values", "gap", "mode"];
+  const fields = ["geometry", "cells", "values", "places", "gap", "mode", "support"];
   for (const f of fields) model.on(`change:${f}`, read);
   canvas.addEventListener("mousemove", onMove);
   canvas.addEventListener("click", onClick);

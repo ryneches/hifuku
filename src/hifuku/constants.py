@@ -167,6 +167,12 @@ FF_RSQRT_DOMAIN: tuple = (2.0 ** -60, 2.0 ** 100)
 _SHEPARD_DIST_FLOOR: float = 1e-9
 # Smallest out-of-plane scale that attenuates a Shepard weight.
 _Z_SCALE_FLOOR: float = 1e-9
+# The support of the smoothed surface (utils.wendland_grid), as a multiple of
+# Shepard's density radius, pi r^2 = 7 A / N.  At 1 the surface covers the
+# points that Shepard's own surface covers, and about seven elites share the
+# weight at a point.  A larger factor smooths more and bridges wider gaps.
+# Derived in docs/theory/algebra/wendland1995rbf-shepard1968-smoothed-surface.py.
+WENDLAND_SUPPORT_FACTOR: float = 1.0
 # Below either of these the GDOP of a placement is reported as infinite: the
 # first when the placement sits on an anchor vertex, the second when the
 # geometry matrix is singular.

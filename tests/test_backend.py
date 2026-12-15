@@ -130,7 +130,7 @@ def test_capabilities_are_well_formed(backend):
 def test_every_engine_declares_the_precision_of_what_it_stores(backend):
     """A record copies these, and a comparison between records reads them."""
     precision = backend.caps.precision
-    assert set(precision) == {"logL", "z", "edge_len"}
+    assert set(precision) == {"logL", "z", "lam", "edge_len"}
     from hifuku.constants import FLOAT_TYPES
     assert set(precision.values()) <= set(FLOAT_TYPES)
 
@@ -297,6 +297,23 @@ def test_finalize_returns_the_archive(backend, ctx):
     assert isinstance(archive, EliteArchive)
     assert archive.n_filled == backend.read_stats(handle).n_keys
     assert archive.n_filled == len(archive.keys)
+
+
+def test_every_elite_keeps_its_place_within_its_niche(backend, ctx):
+    """Each elite carries the chart coordinates that placement gave it, which
+    lie within its niche and are not the niche's center."""
+    handle = _started(backend, ctx)
+    archive = backend.finalize(handle)
+    off_center = 0
+    for (i, j), elite in archive.elites.items():
+        assert elite.lam is not None, (i, j)
+        for k, lam in zip((i, j), elite.lam):
+            lo = archive.origin + k * archive.cell
+            # The niche is the floor of the same value, so the place is in
+            # it; a margin covers the sum of a float-float pair.
+            assert lo - 1e-12 <= lam <= lo + archive.cell + 1e-12, ((i, j), elite.lam)
+            off_center += abs(lam - (lo + archive.cell / 2)) > 1e-6
+    assert off_center > 0
 
 
 def test_the_floor_admits_nothing_new(backend, ctx):

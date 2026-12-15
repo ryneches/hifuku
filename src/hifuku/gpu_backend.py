@@ -153,9 +153,10 @@ class CudaBackend(DeviceBackend):
                                  can_read_trees=True,
                                  # The pool stores each fitness as float32, the
                                  # packed state holds float32 branch lengths,
-                                 # and the residual is read from those lengths.
+                                 # and the residual and the chart coordinates
+                                 # are read from those lengths.
                                  precision={"logL": "float32", "z": "float32",
-                                            "edge_len": "float32"},
+                                            "lam": "float32", "edge_len": "float32"},
                                  # The same host generator and the same
                                  # xoroshiro128+ word pair per walker.
                                  resumes_from=("wgsl",))
@@ -313,7 +314,7 @@ class CudaBackend(DeviceBackend):
         candidates = {
             "niche": cuda.device_array(n_cand, dtype=np.int32),
             "fit": cuda.device_array(n_cand, dtype=np.float32),
-            "z": cuda.device_array(n_cand, dtype=np.float64),
+            "place": cuda.device_array((n_cand, 3), dtype=np.float64),
             "state": cuda.device_array((n_cand, sdim), dtype=np.float32),
             # Where placement resolves each candidate's cell to a pool slot.
             "slot": cuda.device_array(n_cand, dtype=np.int32),
@@ -354,11 +355,11 @@ class CudaBackend(DeviceBackend):
 
     # -- the engine -------------------------------------------------------
 
-    def _place(self, handle: CudaHandle, niches, fits, states, zs) -> None:
+    def _place(self, handle: CudaHandle, niches, fits, states, places) -> None:
         place_candidates(
             handle.archive_dev,
             cuda.to_device(niches), cuda.to_device(fits),
-            cuda.to_device(states), cuda.to_device(zs),
+            cuda.to_device(states), cuda.to_device(places),
             cuda.device_array(len(niches), dtype=np.int32), handle.grid[3],
         )
 
@@ -400,7 +401,7 @@ class CudaBackend(DeviceBackend):
                     da["A_inv"], da["Mbary_inv"], da["rhs_off"], da["P3"],
                     np.float64(ct.C1), np.float64(ct.C2), np.float64(ct.C3),
                     da["metric_w"],
-                    cand["niche"], cand["fit"], cand["z"], cand["state"],
+                    cand["niche"], cand["fit"], cand["place"], cand["state"],
                     cand["move"], cand["flag"], cand["parent_fit"],
                     np.int32(K), np.int32(ct.n_leaves), np.int32(ct.n_nodes),
                     np.int32(ct.n_internal), np.int32(ct.n_patterns),
@@ -417,7 +418,7 @@ class CudaBackend(DeviceBackend):
                     np.float64(logl_floor),
                 )
                 place_candidates(handle.archive_dev, cand["niche"],
-                                 cand["fit"], cand["state"], cand["z"],
+                                 cand["fit"], cand["state"], cand["place"],
                                  cand["slot"], sink,
                                  cand_outcome=cand["outcome"],
                                  cand_gain=cand["gain"])

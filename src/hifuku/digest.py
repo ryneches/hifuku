@@ -275,7 +275,7 @@ def run_digest(*, framework_digest: str, seals, provenance: dict) -> str:
                             _json(provenance))
 
 
-def state_digest(*, result_digest: str, z, history, snapshot, landscape=None,
+def state_digest(*, result_digest: str, z, lam, history, snapshot, landscape=None,
                  moves=None, qd=None) -> str:
     """The whole state a survey ended in, hashed.
 
@@ -289,6 +289,9 @@ def state_digest(*, result_digest: str, z, history, snapshot, landscape=None,
         The digest of the elites.  See :func:`result_digest`.
     z : iterable of float
         The residual of each elite, in the order of the sorted niches.
+    lam : array of float, shape (n, 2)
+        The chart coordinates of each elite, in the same order.  A place that
+        is not known is NaN, which enters by its bits.
     history : numpy.ndarray
         The history rows.  A NaN enters by its bits, so the digest repeats.
     snapshot : mapping or None
@@ -325,6 +328,7 @@ def state_digest(*, result_digest: str, z, history, snapshot, landscape=None,
             "a state digest covers the landscape and the move tally together, "
             "or neither; one of them was given without the other")
     parts = [b"state", result_digest.encode("utf-8"), *_array(z, "<f8"),
+             b"lam", *_array(np.asarray(lam, dtype=np.float64).reshape(-1, 2), "<f8"),
              *_array(history, "<f8")]
     if landscape is not None:
         parts += [b"landscape", *_array(landscape, "<f8"),

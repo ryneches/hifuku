@@ -101,7 +101,7 @@ class CpuBackend:
                                  # The host keeps float64 branch lengths, and
                                  # its metric reads them at float64.
                                  precision={"logL": "float32", "z": "float64",
-                                            "edge_len": "float64"})
+                                            "lam": "float64", "edge_len": "float64"})
 
     def fit(self, ctx: RunContext, params):
         """Return the parameters unchanged: the host survey has one shape.
@@ -178,7 +178,7 @@ class CpuBackend:
             tree = archive.tree_at(key)
             _set_global_leaf_indices(tree, handle.ctx.taxon_table)
             handle.archive.place(key, Elite(logL=elite.logL, tree=tree,
-                                            z=elite.z))
+                                            z=elite.z, lam=elite.lam))
         if handle.archive.n_filled == 0:
             raise ValueError("the snapshot holds no elite to resume from")
         handle.rng.bit_generator.state = rng_state["host"]
@@ -312,7 +312,7 @@ class CpuBackend:
         lam1, lam2, z = locate_tree(tree, ctx.taxon_table, ctx.triangle)
         logL = float(log_likelihood(tree, ctx.alignment, ctx.model))
         return handle.archive.niche_of(lam1, lam2), Elite(logL=logL, tree=tree,
-                                                          z=z)
+                                                          z=z, lam=(lam1, lam2))
 
     def sync(self) -> None:
         """Return at once.  Host work is finished when it returns."""

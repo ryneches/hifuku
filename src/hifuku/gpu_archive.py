@@ -179,11 +179,12 @@ def _reduce_winners(cand_slot, cand_fit, slot_best):
 
 @cuda.jit
 def _write_winners(
-    cand_slot, cand_fit, cand_state, cand_z, slot_best,
-    fitness, pool_state, pool_z, stat_gain, stat_best,
+    cand_slot, cand_fit, cand_state, cand_place, slot_best,
+    fitness, pool_state, pool_place, stat_gain, stat_best,
     cand_outcome, cand_gain,
 ):
-    """The winning candidate for each slot writes its fitness, state and residual.
+    """The winning candidate for each slot writes its fitness, state and place
+    (its residual and its chart coordinates).
 
     Exactly one candidate per slot passes the winner test, so the fitness and
     state writes do not race.  A win to an occupied slot accumulates its gain
@@ -210,7 +211,8 @@ def _write_winners(
             old = fitness[s]
             cf = cand_fit[i]
             fitness[s] = cf
-            pool_z[s] = cand_z[i]
+            for c in range(3):
+                pool_place[s, c] = cand_place[i, c]
             for c in range(pool_state.shape[1]):
                 pool_state[s, c] = cand_state[i, c]
             if not was_empty:
@@ -293,10 +295,11 @@ def new_device_archive(n_niche: int, capacity: int, state_dim: int):
     _fill[_grid(state.size), _THREADS](state.reshape(state.size), float32(0.0))
     niche = cuda.device_array(capacity, dtype=np.int32)
     _fill[_grid(capacity), _THREADS](niche, int32(-1))
-    # The out-of-plane residual of each elite.  A slot's residual is written
-    # when a candidate first wins the slot, and a slot is read only once it is
+    # The place of each elite: its out-of-plane residual and its chart
+    # coordinates, (z, lambda1, lambda2).  A slot's place is written when a
+    # candidate first wins the slot, and a slot is read only once it is
     # occupied, so the array is not filled.
-    z = cuda.device_array(capacity, dtype=np.float64)
+    place = cuda.device_array((capacity, 3), dtype=np.float64)
     slot_best = cuda.device_array(capacity, dtype=np.uint64)
     n_slots = cuda.to_device(np.zeros(1, dtype=np.int32))
     dropped = cuda.to_device(np.zeros(1, dtype=np.int32))
@@ -306,7 +309,7 @@ def new_device_archive(n_niche: int, capacity: int, state_dim: int):
     stat_moves = cuda.to_device(
         np.zeros((N_MOVE_TYPES, len(MOVE_COUNTERS)), dtype=np.int64))
     return {"slot": slot, "fitness": fitness, "state": state, "niche": niche,
-            "z": z,
+            "place": place,
             "slot_best": slot_best, "n_slots": n_slots, "dropped": dropped,
             "capacity": int(capacity),
             "stat_gain": stat_gain, "stat_best": stat_best,
@@ -334,7 +337,7 @@ def saturated(archive: dict) -> int:
     return int(archive["dropped"].copy_to_host()[0])
 
 
-def place_candidates(archive: dict, cand_niche, cand_fit, cand_state, cand_z,
+def place_candidates(archive: dict, cand_niche, cand_fit, cand_state, cand_place,
                      cand_slot, sink: int = -1, cand_outcome=None,
                      cand_gain=None) -> None:
     """Merge a batch of candidates into the device archive in place.
@@ -355,9 +358,10 @@ def place_candidates(archive: dict, cand_niche, cand_fit, cand_state, cand_z,
         The candidate fitnesses.
     cand_state : device float32 (n_cand, state_dim)
         The candidate states, written into the pool slot on a win.
-    cand_z : device float64 (n_cand,)
-        The out-of-plane residual of each candidate, written into the pool slot
-        on a win.
+    cand_place : device float64 (n_cand, 3)
+        The place of each candidate, ``(z, lambda1, lambda2)``: its
+        out-of-plane residual and its chart coordinates, written into the pool
+        slot on a win.
     cand_slot : device int32 (n_cand,)
         Scratch for the resolved slot of each candidate, reused each call.
     sink : int
@@ -388,8 +392,8 @@ def place_candidates(archive: dict, cand_niche, cand_fit, cand_state, cand_z,
     _reduce_winners[blocks, _THREADS](
         cand_slot, cand_fit, archive["slot_best"])
     _write_winners[blocks, _THREADS](
-        cand_slot, cand_fit, cand_state, cand_z, archive["slot_best"],
-        archive["fitness"], archive["state"], archive["z"],
+        cand_slot, cand_fit, cand_state, cand_place, archive["slot_best"],
+        archive["fitness"], archive["state"], archive["place"],
         archive["stat_gain"], archive["stat_best"],
         cand_outcome, cand_gain,
     )

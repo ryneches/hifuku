@@ -36,7 +36,7 @@ export function surveyJson(framework, task, result, device) {
   const p = task.params;
   return finite({
     format: "hifuku-web-survey",
-    schema_version: 2,
+    schema_version: 3,
     dataset: framework.dataset,
     framework_digest: framework.framework_digest,
     model: framework.model,
@@ -51,7 +51,7 @@ export function surveyJson(framework, task, result, device) {
     params: p,
     engine: device.engine,
     device: { adapter: device.adapter, arithmetic: device.arithmetic },
-    precision: { logL: "float32", z: "float-float", edge_len: "float32" },
+    precision: { logL: "float32", z: "float-float", lam: "float-float", edge_len: "float32" },
     history: result.history,
     landscape: result.landscape,
     qd: result.qd,
@@ -64,7 +64,7 @@ export function surveyJson(framework, task, result, device) {
     wall_seconds: result.wallSeconds,
     paused_seconds: result.pausedSeconds,
     host_rng: result.hostRng,
-    elites: result.elites.map((e) => ({ i: e.i, j: e.j, logL: e.logl, z: e.z, newick: e.newick })),
+    elites: result.elites.map((e) => ({ i: e.i, j: e.j, logL: e.logl, z: e.z, lam: e.lam, newick: e.newick })),
     dropped: result.dropped,
     capacity: result.capacity,
   });

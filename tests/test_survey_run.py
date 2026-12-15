@@ -146,7 +146,7 @@ def test_each_record_carries_the_precision_its_engine_computed_at(batch,
     run = SurveyRun.prepare(batch, framework, device="cpu")
     record = run.execute(run.tasks[0])
     assert record.precision == dict(run.backend.caps.precision)
-    assert set(record.precision) == {"logL", "z", "edge_len"}
+    assert set(record.precision) == {"logL", "z", "lam", "edge_len"}
 
 
 def test_the_survey_log_closes_with_the_shoreline(batch, framework, capsys):

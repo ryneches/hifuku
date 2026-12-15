@@ -21,15 +21,32 @@ describe only what is current.
 - The chart of the browser application names the gene on it.
 - A contour view of the chart, beside the view of cells: a switch in the
   canvas's corner chooses it, and the page remembers the choice. The chart
-  widget's `mode` field selects it in a notebook too. The elite
-  log-likelihoods are interpolated by Shepard's method as
-  `hifuku.utils.shepard_grid` does, and drawn as twelve bands of the
-  viridis scale with a line between bands and a dot at each elite. The
-  elites are a cloud of points: the map covers every point within
-  Shepard's support radius of an elite, so it bridges empty niches inside
-  the cloud. A test compares the widget's field with Python's.
+  widget's `mode` field selects it in a notebook too. Each elite is a
+  point at its place on the chart. The view smooths the elite
+  log-likelihoods as `hifuku.utils.wendland_grid` does, and draws twelve
+  bands of the viridis scale with a line between bands and a dot at each
+  elite. The map covers every point within the support of an elite, so it
+  bridges empty niches inside the cloud. A test compares the widget's
+  field with Python's.
+- `hifuku.utils.wendland_grid` smooths scattered values onto a grid. Each
+  grid point is Shepard's normalized average of the values within a
+  support, with Wendland's compactly supported C2 function as the weight.
+  The surface does not pass through each value. It lies between the least
+  and the greatest value. The default support is
+  `WENDLAND_SUPPORT_FACTOR` (1) times Shepard's density radius.
+  `EliteArchive.surface(method="wendland")` uses it. The derivation is in
+  `docs/theory/algebra/wendland1995rbf-shepard1968-smoothed-surface.py`.
+- Each elite keeps its place on the chart, the (lambda1, lambda2) that
+  placement computed for its tree, on every engine. `Elite.lam` holds it.
+  `EliteArchive.points`, `EliteArchive.surface` and the elite frame use
+  it, in place of the center of the niche. The browser's survey JSON
+  (schema 3) has it for each elite.
 
 ### Changed
+- The survey file is schema 17. Each record has a `lam` dataset (n, 2),
+  the place of each elite, and the seal covers it. Hifuku does not read
+  schema 16 files. The last commit that reads them is 731c50c. Each slot
+  of an elite pool on a device is 16 bytes larger.
 - On a wide screen the browser application fills the window below the
   site's header and the page does not scroll: the commands along the top,
   the chart as the canvas, a column of tools at its right, a rail of

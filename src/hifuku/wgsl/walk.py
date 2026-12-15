@@ -33,13 +33,19 @@ import numpy as np
 
 from hifuku.constants import WGSL_WORKGROUP_SIZE
 from hifuku.walk_state import EMPTY_FITNESS
-from hifuku.wgsl.archive import WgslArchive, parent_threshold
+from hifuku.wgsl.archive import WgslArchive, _places_of, parent_threshold
 from hifuku.wgsl.arithmetic import Arithmetic
 from hifuku.wgsl.library import library
 from hifuku.wgsl.placement import OUT_NICHE as _PLACE_NICHE
-from hifuku.wgsl.placement import OUT_Z as _PLACE_Z
+from hifuku.wgsl.placement import OUT_LAMBDA1 as _PLACE_LAMBDA1
+from hifuku.wgsl.placement import OUT_LAMBDA2, OUT_Z
 from hifuku.wgsl.resident import Step
 from hifuku.wgsl.walker import _OUT as _PEEL_RECORD
+
+# The walk copies a candidate's place as the six words that start at
+# lambda1, so placement must write lambda1, lambda2 and z in that order.
+if (OUT_LAMBDA2, OUT_Z) != (_PLACE_LAMBDA1 + 2, _PLACE_LAMBDA1 + 4):
+    raise ImportError("placement no longer writes lambda1, lambda2 and z as consecutive pairs")
 
 #: The words of the peel's output per walker, and where its fields lie.
 _PEEL_STRIDE = _PEEL_RECORD.itemsize // 4
@@ -215,7 +221,7 @@ class WgslWalk:
                   "WORKGROUP": WGSL_WORKGROUP_SIZE,
                   "P_FIT": archive._pool["P_FIT"],
                   "MOVE_STRIDE": self._move_stride, "MOVE_TAIL": 4 * N + 8,
-                  "PLACE_STRIDE": place_stride, "PLACE_Z": _PLACE_Z,
+                  "PLACE_STRIDE": place_stride, "PLACE_LAMBDA1": _PLACE_LAMBDA1,
                   "PLACE_NICHE": _PLACE_NICHE, "PEEL_STRIDE": _PEEL_STRIDE,
                   "PEEL_FLAG": _PEEL_FLAG, "PEEL_FITNESS": _PEEL_FITNESS,
                   "EMPTY_BITS": int(np.array(EMPTY_FITNESS).view(np.uint32)),
@@ -406,7 +412,8 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>,
 
         ``state`` is float32 ``(M, K, 4 n_nodes)`` in canonical form;
         ``niche``, ``fitness``, ``move``, ``flag`` and ``parent_fitness`` are
-        ``(M, K)``; ``z`` is float64 ``(M, K)``, from its float-float pair.
+        ``(M, K)``; ``z`` is float64 ``(M, K)`` and ``lam`` float64
+        ``(M, K, 2)``, from their float-float pairs.
         The fitness of a flagged candidate is ``EMPTY_FITNESS``, as the walk
         writes it for the pool.
         """
@@ -416,13 +423,14 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>,
         def field(name, dtype, words=1):
             return r.read("cand", c[name], c[name] + words * n).view(dtype)
 
-        pair = field("C_Z", np.float32, 2)
+        places = _places_of(field("C_PLACE", np.uint32, 6))
         return {
             "state": r.read("cand_state", 0, n * 4 * self.n_nodes).reshape(
                 self.M, self.K, 4 * self.n_nodes),
             "niche": field("C_NICHE", np.int32).reshape(shape),
             "fitness": field("C_FIT", np.float32).reshape(shape),
-            "z": (pair[0::2].astype(np.float64) + pair[1::2]).reshape(shape),
+            "z": places[:, 0].reshape(shape),
+            "lam": places[:, 1:].reshape(self.M, self.K, 2),
             "move": field("C_MOVE", np.int32).reshape(shape),
             "flag": field("C_FLAG", np.int32).reshape(shape),
             "parent_fitness": field("C_PARENT_FIT", np.float32).reshape(shape),

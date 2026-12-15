@@ -69,7 +69,7 @@ def test_the_device_declares_float32_for_everything_it_stores():
     """The pool holds each fitness as float32, the packed state holds float32
     branch lengths, and the residual is read from those lengths."""
     assert dict(_backend().caps.precision) == {
-        "logL": "float32", "z": "float32", "edge_len": "float32"}
+        "logL": "float32", "z": "float32", "lam": "float32", "edge_len": "float32"}
 
 
 def test_cuda_capabilities_name_the_device():

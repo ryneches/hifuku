@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { createModel, mount } from "../host.js";
 import { channel } from "../link.js";
-import simplex, { linspace, onLongestSide, shepardGrid, simplexGeometry, viewOf as viewOfCanvas }
+import simplex, { linspace, onLongestSide, simplexGeometry, viewOf as viewOfCanvas, wendlandGrid }
   from "./simplex.js";
 
 const geometry = { vertices: [[0, 0], [1, 0], [0.5, 0.8]], origin: 0, cell: 0.25, labels: ["A", "B", "C"] };
@@ -17,18 +17,18 @@ test("a cell maps to the plane and back", () => {
   }
 });
 
-test("the contour view's field equals Python's shepard_grid", () => {
+test("the contour view's field equals Python's wendland_grid", () => {
   /** @type {any} */
   // Vite rewrites new URL(path, import.meta.url) for the browser, so the
   // path is joined to the file's own folder.
   const here = fileURLToPath(import.meta.url).replace(/[^/]*$/, "");
-  const F = JSON.parse(readFileSync(`${here}../../web/fixtures/shepard.json`, "utf8"));
+  const F = JSON.parse(readFileSync(`${here}../../web/fixtures/wendland.json`, "utf8"));
   for (const c of F.cases) {
     const xs = linspace(Math.min(...c.points.map((/** @type {number[]} */ p) => p[0])),
       Math.max(...c.points.map((/** @type {number[]} */ p) => p[0])), c.n);
     const ys = linspace(Math.min(...c.points.map((/** @type {number[]} */ p) => p[1])),
       Math.max(...c.points.map((/** @type {number[]} */ p) => p[1])), c.n);
-    const got = shepardGrid(c.points, c.values, xs, ys);
+    const got = wendlandGrid(c.points, c.values, xs, ys, c.support);
     c.grid.forEach((/** @type {number|null} */ want, /** @type {number} */ k) => {
       if (want === null) expect(got[k]).toBeNaN();
       else expect(Math.abs(got[k] - want)).toBeLessThan(1e-9 * Math.abs(want));
@@ -124,6 +124,31 @@ test("new values replace the cells drawn", async () => {
   model.set("values", Float32Array.from([-5, -7]));
   expect([...viewOf(el).values.keys()].sort()).toEqual(["0,0", "2,1"]);
   cleanup();
+});
+
+test("each elite keeps its place, and an unknown place is left out", async () => {
+  const model = modelOf("s3p", [1, 1], [-10]);
+  const el = document.createElement("div");
+  const cleanup = await mount(simplex, el, model);
+  model.set("places", Float32Array.from([0.1, 0.2, NaN, NaN]));
+  model.set("cells", Int32Array.from([0, 0, 2, 1]));
+  model.set("values", Float32Array.from([-5, -7]));
+  const places = viewOf(el).places;
+  expect([...places.keys()]).toEqual(["0,0"]);
+  expect(places.get("0,0")[0]).toBeCloseTo(0.1, 6);
+  expect(places.get("0,0")[1]).toBeCloseTo(0.2, 6);
+  cleanup();
+});
+
+test("the smoothed field lies between the values and does not pass through them", () => {
+  const xs = linspace(0, 1, 41), ys = linspace(0, 1, 3);
+  const got = wendlandGrid([[0.25, 0.5], [0.75, 0.5]], [-100, -50], xs, ys, 0.6);
+  const finite = [...got].filter(Number.isFinite);
+  expect(Math.min(...finite)).toBeGreaterThanOrEqual(-100 - 1e-9);
+  expect(Math.max(...finite)).toBeLessThanOrEqual(-50 + 1e-9);
+  // Row 1 is y = 0.5; column 10 is x = 0.25, the first point.
+  expect(got[41 + 10]).toBeGreaterThan(-100);
+  expect(got[41 + 10]).toBeLessThan(-75);
 });
 
 test("with no cells, the triangle is drawn and nothing throws", async () => {

@@ -155,8 +155,11 @@ export class Archive {
   }
 
   /**
-   * Slots [lo, hi) of a pool field: niche, fitness, or z from its pair.
-   * @param {"niche"|"fitness"|"z"} field
+   * Slots [lo, hi) of a pool field: niche, fitness, or place.  A place is
+   * three values for each slot, (z, lambda1, lambda2), from the float-float
+   * pairs the device stores in the order lambda1, lambda2, z, as
+   * hifuku.wgsl.archive._places_of.
+   * @param {"niche"|"fitness"|"place"} field
    * @param {number} lo
    * @param {number} hi
    */
@@ -164,9 +167,15 @@ export class Archive {
     const p = this.pool;
     if (field === "niche") return i32Words(await this.resident.read("pool", p.P_NICHE + lo, p.P_NICHE + hi));
     if (field === "fitness") return f32Words(await this.resident.read("pool", p.P_FIT + lo, p.P_FIT + hi));
-    const pair = f32Words(await this.resident.read("pool", p.P_Z + 2 * lo, p.P_Z + 2 * hi));
-    const out = new Float64Array(hi - lo);
-    for (let k = 0; k < out.length; k++) out[k] = pair[2 * k] + pair[2 * k + 1];
+    const words = f32Words(await this.resident.read("pool", p.P_PLACE + 6 * lo, p.P_PLACE + 6 * hi));
+    const out = new Float64Array(3 * (hi - lo));
+    for (let k = 0; k < hi - lo; k++) {
+      /** @param {number} q  the pair: 0 lambda1, 1 lambda2, 2 z */
+      const pair = (q) => words[6 * k + 2 * q] + words[6 * k + 2 * q + 1];
+      out[3 * k] = pair(2);
+      out[3 * k + 1] = pair(0);
+      out[3 * k + 2] = pair(1);
+    }
     return out;
   }
 

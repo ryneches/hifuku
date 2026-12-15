@@ -41,13 +41,13 @@ class HostPool:
     def __init__(self, capacity):
         self.capacity = capacity
         self.slot_of = {}            # niche -> slot, or -2 when refused
-        self.niche, self.fitness, self.state, self.z = [], [], [], []
+        self.niche, self.fitness, self.state, self.places = [], [], [], []
         self.dropped = 0
         self.gain = 0.0
         self.best = -math.inf
         self.moves = np.zeros((4, len(MOVE_COUNTERS)), dtype=np.int64)
 
-    def place(self, niches, fits, states, zs):
+    def place(self, niches, fits, states, places):
         fits = np.asarray(fits, dtype=np.float32)
         for i, n in enumerate(niches):
             f = fits[i]
@@ -59,7 +59,7 @@ class HostPool:
                     self.niche.append(n)
                     self.fitness.append(np.float32(EMPTY_FITNESS))
                     self.state.append(np.zeros(SDIM, np.float32))
-                    self.z.append(0.0)
+                    self.places.append((0.0, 0.0, 0.0))
                 else:
                     self.slot_of[n] = -2
                     self.dropped += 1
@@ -78,7 +78,7 @@ class HostPool:
             empty = old < np.float32(-1.0e29)
             self.fitness[s] = fits[i]
             self.state[s] = np.asarray(states[i], np.float32)
-            self.z[s] = _ff(zs[i])
+            self.places[s] = tuple(_ff(v) for v in places[i])
             if empty:
                 outcome[i] = 1
             else:
@@ -111,7 +111,7 @@ class HostPool:
                 row[8] += 1
 
     def by_niche(self):
-        return {n: (self.fitness[s], self.state[s], self.z[s])
+        return {n: (self.fitness[s], self.state[s], self.places[s])
                 for n, s in self.slot_of.items()
                 if s >= 0 and self.fitness[s] > np.float32(-1.0e29)}
 
@@ -126,22 +126,22 @@ def _device_by_niche(arch):
     n = arch.occupied_slots()
     niches = arch.read("niche", 0, n)
     fits = arch.read("fitness", 0, n)
-    zs = arch.read("z", 0, n)
+    places = arch.read("place", 0, n)
     out = {}
-    for slot, (niche, fit, z) in enumerate(zip(niches, fits, zs)):
+    for slot, (niche, fit, place) in enumerate(zip(niches, fits, places)):
         if fit > np.float32(-1.0e29):
-            out[int(niche)] = (fit, arch.read_state(slot), z)
+            out[int(niche)] = (fit, arch.read_state(slot), tuple(float(v) for v in place))
     return out
 
 
 def _assert_same_pool(device, host):
     assert device.keys() == host.keys()
     for n in host:
-        f, state, z = device[n]
-        hf, hstate, hz = host[n]
+        f, state, place = device[n]
+        hf, hstate, hplace = host[n]
         assert f.tobytes() == np.float32(hf).tobytes(), n
         np.testing.assert_array_equal(state, hstate)
-        assert z == hz, n
+        assert place == hplace, n
 
 
 def _batch(rng, n, gated=0.05, sink=0.05, nan=0.0):
@@ -151,8 +151,9 @@ def _batch(rng, n, gated=0.05, sink=0.05, nan=0.0):
     fits[rng.random(n) < gated] = EMPTY_FITNESS
     fits[rng.random(n) < nan] = np.nan
     states = rng.standard_normal((n, SDIM)).astype(np.float32)
-    zs = rng.uniform(0.0, 0.3, n)
-    return niches.astype(np.int32), fits, states, zs
+    # Each place: a residual, then chart coordinates.
+    places = np.column_stack([rng.uniform(0.0, 0.3, n), rng.uniform(-0.5, 1.5, (n, 2))])
+    return niches.astype(np.int32), fits, states, places
 
 
 def test_random_passes_place_what_the_host_rules_place():
@@ -192,9 +193,9 @@ def _improve(old, new):
     niches = np.arange(n, dtype=np.int32)
     states = np.zeros((n, SDIM), np.float32)
     arch.place_candidates(niches, np.asarray(old, np.float32), states,
-                          np.zeros(n), sink=SINK)
+                          np.zeros((n, 3)), sink=SINK)
     arch.place_candidates(niches, np.asarray(new, np.float32), states,
-                          np.zeros(n), sink=SINK)
+                          np.zeros((n, 3)), sink=SINK)
     outcome, gain = arch.outcomes()
     assert (outcome == 2).all()
     return gain, arch
@@ -241,12 +242,12 @@ def test_ties_go_to_the_incumbent_and_then_to_the_highest_index():
     f = np.float32(-500.0)
     # Three equal candidates for an empty niche: the last wins.
     arch.place_candidates(np.array([3, 3, 3], np.int32), np.array([f, f, f]),
-                          states[:3], np.zeros(3), sink=SINK)
+                          states[:3], np.zeros((3, 3)), sink=SINK)
     assert list(arch.outcomes()[0]) == [0, 0, 1]
     np.testing.assert_array_equal(arch.read_state(0), states[2])
     # A candidate equal to the incumbent loses to it.
     arch.place_candidates(np.array([3], np.int32), np.array([f]), states[3:],
-                          np.zeros(1), sink=SINK)
+                          np.zeros((1, 3)), sink=SINK)
     assert list(arch.outcomes()[0]) == [0]
     np.testing.assert_array_equal(arch.read_state(0), states[2])
 
@@ -257,7 +258,7 @@ def test_gated_sink_and_nan_candidates():
     arch, host = _archive(8, 8), HostPool(8)
     batch = (np.array([1, SINK, 2, 2], np.int32),
              np.array([EMPTY_FITNESS, -10.0, np.nan, -20.0], np.float32),
-             np.ones((4, SDIM), np.float32), np.zeros(4))
+             np.ones((4, SDIM), np.float32), np.zeros((4, 3)))
     outcome, _ = host.place(*batch)
     arch.place_candidates(*batch, sink=SINK)
     np.testing.assert_array_equal(arch.outcomes()[0], outcome)
@@ -265,7 +266,7 @@ def test_gated_sink_and_nan_candidates():
     assert arch.occupied_slots() == 1
     _assert_same_pool(_device_by_niche(arch), host.by_niche())
     nan_only = (np.array([5], np.int32), np.array([np.nan], np.float32),
-                np.ones((1, SDIM), np.float32), np.zeros(1))
+                np.ones((1, SDIM), np.float32), np.zeros((1, 3)))
     arch.place_candidates(*nan_only, sink=SINK)
     assert arch.occupied_slots() == 2
     assert 5 not in _device_by_niche(arch)
@@ -276,11 +277,11 @@ def test_a_full_pool_drops_each_refused_cell_once():
     fits = np.full(10, -100.0, np.float32)
     states = np.ones((10, SDIM), np.float32)
     arch.place_candidates(np.arange(10, dtype=np.int32), fits, states,
-                          np.zeros(10), sink=SINK)
+                          np.zeros((10, 3)), sink=SINK)
     assert (arch.occupied_slots(), arch.saturated()) == (4, 6)
     # The refused cells come back: they are not counted again.
     arch.place_candidates(np.arange(10, dtype=np.int32), fits + 1, states,
-                          np.zeros(10), sink=SINK)
+                          np.zeros((10, 3)), sink=SINK)
     assert (arch.occupied_slots(), arch.saturated()) == (4, 6)
     assert len(_device_by_niche(arch)) == 4
 
@@ -295,7 +296,7 @@ def test_many_candidates_on_few_cells_claim_one_slot_each():
     states = np.ones((n, SDIM), np.float32)
     for capacity, slots, dropped in ((8, 3, 0), (2, 2, 1)):
         arch = _archive(capacity, n)
-        arch.place_candidates(niches, fits, states, np.zeros(n), sink=SINK)
+        arch.place_candidates(niches, fits, states, np.zeros((n, 3)), sink=SINK)
         assert (arch.occupied_slots(), arch.saturated()) == (slots, dropped)
         claimed = [int(x) for x in arch.read("niche", 0, slots)]
         assert len(set(claimed)) == slots and set(claimed) <= {0, 1, 2}
@@ -333,10 +334,10 @@ def test_the_move_tally_counts_what_the_host_counts():
     n = K * M
     arch, host = _archive(256, n), HostPool(256)
     for _ in range(10):
-        niches, fits, states, zs = _batch(rng, n)
+        niches, fits, states, places = _batch(rng, n)
         niches[niches == SINK] = 0
-        outcome, gain = host.place(niches, fits, states, zs)
-        arch.place_candidates(niches, fits, states, zs, sink=SINK)
+        outcome, gain = host.place(niches, fits, states, places)
+        arch.place_candidates(niches, fits, states, places, sink=SINK)
         moves = rng.integers(0, 4, n).astype(np.int32)
         flags = rng.choice([0, 0, 0, 1, 2, 3], n).astype(np.int32)
         parent_niche = rng.integers(0, 60, M).astype(np.int32)
@@ -370,12 +371,12 @@ def test_a_batch_whose_arrays_differ_in_length_is_refused():
     niches = np.arange(4, dtype=np.int32)
     with pytest.raises(ValueError, match="fitness"):
         arch.place_candidates(niches, np.zeros(3, np.float32),
-                              np.zeros((4, SDIM), np.float32), np.zeros(4), sink=SINK)
+                              np.zeros((4, SDIM), np.float32), np.zeros((4, 3)), sink=SINK)
     with pytest.raises(ValueError, match="state"):
         arch.place_candidates(niches, np.zeros(4, np.float32),
-                              np.zeros((3, SDIM), np.float32), np.zeros(4), sink=SINK)
+                              np.zeros((3, SDIM), np.float32), np.zeros((4, 3)), sink=SINK)
     arch.place_candidates(niches, np.full(4, -50.0, np.float32),
-                          np.zeros((4, SDIM), np.float32), np.zeros(4), sink=SINK)
+                          np.zeros((4, SDIM), np.float32), np.zeros((4, 3)), sink=SINK)
     with pytest.raises(ValueError, match="flag"):
         arch.tally_moves(np.zeros(4, np.int32), np.zeros(2, np.int32),
                          np.zeros(4, np.float32), np.zeros(2, np.int32), 2,
@@ -404,7 +405,7 @@ def test_an_elite_exactly_at_the_gate_is_an_elite():
     states = np.ones((1, SDIM), np.float32)
     for fit in (np.nan, np.float32(-1.0e29), -100.0):
         batch = (np.array([2], np.int32), np.array([fit], np.float32), states,
-                 np.zeros(1))
+                 np.zeros((1, 3)))
         outcome, _ = host.place(*batch)
         arch.place_candidates(*batch, sink=SINK)
         np.testing.assert_array_equal(arch.outcomes()[0], outcome)
@@ -416,7 +417,7 @@ def test_infinite_fitnesses_follow_the_cuda_comparisons():
     arch, host = _archive(8, 8), HostPool(8)
     batch = (np.array([1, 2, 2], np.int32),
              np.array([-np.inf, np.inf, -50.0], np.float32),
-             np.ones((3, SDIM), np.float32), np.zeros(3))
+             np.ones((3, SDIM), np.float32), np.zeros((3, 3)))
     outcome, _ = host.place(*batch)
     arch.place_candidates(*batch, sink=SINK)
     np.testing.assert_array_equal(arch.outcomes()[0], outcome)
@@ -430,7 +431,7 @@ def test_a_nan_or_infinite_parent_fitness_in_the_tally():
     arch, host = _archive(8, 4), HostPool(8)
     niches = np.array([1, 2, 3, 4], np.int32)
     fits = np.full(4, -50.0, np.float32)
-    batch = (niches, fits, np.ones((4, SDIM), np.float32), np.zeros(4))
+    batch = (niches, fits, np.ones((4, SDIM), np.float32), np.zeros((4, 3)))
     outcome, gain = host.place(*batch)
     arch.place_candidates(*batch, sink=SINK)
     parent_fit = np.array([np.nan, -np.inf, -40.0, np.inf], np.float32)
@@ -450,7 +451,7 @@ def test_a_tally_of_an_empty_batch_adds_nothing():
     arch = _archive(8, 4)
     empty = np.empty(0)
     arch.place_candidates(np.empty(0, np.int32), empty.astype(np.float32),
-                          np.empty((0, SDIM), np.float32), empty, sink=SINK)
+                          np.empty((0, SDIM), np.float32), np.empty((0, 3)), sink=SINK)
     arch.tally_moves(empty.astype(np.int32), empty.astype(np.int32),
                      empty.astype(np.float32), np.empty(0, np.int32), 2, N_SIDE,
                      -1.0, 1.0)
@@ -482,10 +483,10 @@ def test_a_restored_gain_counter_continues_from_its_value():
     niches = np.array([1], np.int32)
     states = np.ones((1, SDIM), np.float32)
     arch.place_candidates(niches, np.array([-60.0], np.float32), states,
-                          np.zeros(1), sink=SINK)
+                          np.zeros((1, 3)), sink=SINK)
     arch.set_counters(0.1)
     arch.place_candidates(niches, np.array([-50.0], np.float32), states,
-                          np.zeros(1), sink=SINK)
+                          np.zeros((1, 3)), sink=SINK)
     restored = round(0.1 * 2**GAIN_FIXED_BITS) / 2**GAIN_FIXED_BITS
     assert arch.counters()[0] == restored + 10.0
 
@@ -497,8 +498,8 @@ def test_the_placement_and_tally_run_as_steps_of_another_submission():
     K, M = 2, 16
     n = K * M
     arch, host = _archive(64, n), HostPool(64)
-    niches, fits, states, zs = _batch(rng, n, sink=0.0)
-    outcome, gain = host.place(niches, fits, states, zs)
+    niches, fits, states, places = _batch(rng, n, sink=0.0)
+    outcome, gain = host.place(niches, fits, states, places)
     moves = rng.integers(0, 4, n).astype(np.int32)
     flags = np.zeros(n, np.int32)
     parent_fit = fits.copy()
@@ -506,7 +507,7 @@ def test_the_placement_and_tally_run_as_steps_of_another_submission():
     host.tally(niches, moves, flags, outcome, gain, parent_fit, parent_niche, K,
                _threshold(-990.0, 3.0))
     # The fields a walk writes on the device, written here from the host.
-    arch.write_candidates(niches, fits, states, zs)
+    arch.write_candidates(niches, fits, states, places)
     arch.write_tally_fields(moves, flags, parent_fit)
     arch.resident.run(arch.placement_steps(SINK)
                       + [arch.tally_step(parent_niche, K, N_SIDE, -990.0, 3.0)])
@@ -541,12 +542,13 @@ def test_the_pool_matches_the_cuda_pool_from_the_same_batches():
     out = cuda.device_array(n, np.int32)
     gain = cuda.device_array(n, np.int64)
     for _ in range(25):
-        niches, fits, states, zs = _batch(rng, n)
-        zs = np.array([_ff(z) for z in zs])      # the same z in both pools
-        arch.place_candidates(niches, fits, states, zs, sink=SINK)
+        niches, fits, states, places = _batch(rng, n)
+        # The same places in both pools.
+        places = np.vectorize(_ff)(places)
+        arch.place_candidates(niches, fits, states, places, sink=SINK)
         d_niche = cuda.to_device(niches)
         ga.place_candidates(dev, d_niche, cuda.to_device(fits),
-                            cuda.to_device(states), cuda.to_device(zs), slot,
+                            cuda.to_device(states), cuda.to_device(places), slot,
                             SINK, cand_outcome=out, cand_gain=gain)
         np.testing.assert_array_equal(arch.outcomes()[0], out.copy_to_host())
         np.testing.assert_array_equal(arch.outcomes()[1], gain.copy_to_host())
@@ -564,11 +566,12 @@ def test_the_pool_matches_the_cuda_pool_from_the_same_batches():
             dev["stat_moves"])
     n_slots = ga.occupied_slots(dev)
     cuda_pool = {}
-    for s, (niche, fit, z) in enumerate(zip(dev["niche"][:n_slots].copy_to_host(),
-                                            dev["fitness"][:n_slots].copy_to_host(),
-                                            dev["z"][:n_slots].copy_to_host())):
+    for s, (niche, fit, place) in enumerate(zip(dev["niche"][:n_slots].copy_to_host(),
+                                                dev["fitness"][:n_slots].copy_to_host(),
+                                                dev["place"][:n_slots].copy_to_host())):
         if fit > np.float32(-1.0e29):
-            cuda_pool[int(niche)] = (fit, dev["state"][s].copy_to_host(), z)
+            cuda_pool[int(niche)] = (fit, dev["state"][s].copy_to_host(),
+                                     tuple(float(v) for v in place))
     _assert_same_pool(_device_by_niche(arch), cuda_pool)
     g, best, moves = arch.counters()
     assert g == float(dev["stat_gain"].copy_to_host()[0])
