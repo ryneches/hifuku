@@ -104,7 +104,11 @@ labels in the drawing.
 
 The widget draws in CSS pixels, fitted to the size of its SVG element, so
 every tree has 1.25-pixel lines and 11-pixel labels whatever its shape. It
-draws again when the element's size changes.
+draws again when the element's size is not the size of the drawing: when a
+`ResizeObserver` reports a change, and at the frame after each drawing. The
+second check finds a change that a host makes in the same task as the
+drawing, after the drawing measured the element, which a `ResizeObserver`
+does not report. The view box is the size that the drawing was made for.
 
 An unrooted tree has no preferred direction, so the widget turns the
 layout to fit the element at the largest scale (`bestTurn`). In an element

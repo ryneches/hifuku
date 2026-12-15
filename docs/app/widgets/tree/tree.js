@@ -606,6 +606,8 @@ const TRANSITION_MS = 600, TRANSITION_MIN_MS = 100, TRANSITION_MAX_MS = 6000;
 const SPEED_DOUBLING_PX = 80;
 /** The movement, in CSS pixels, past which a press is a drag and not a tap. */
 const DRAG_PX = 4;
+/** The most redraws in a row that a check of the element's size can start. */
+const MAX_CORRECTIONS = 3;
 
 /** Whether the reader asks for reduced motion. */
 const reducedMotion = () => globalThis.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches === true;
@@ -687,20 +689,47 @@ function render({ model, el }) {
     if (moving) cancelAnimationFrame(moving.frame);
     moving = null;
   };
-  /** Draw a frame at once. @param {Frame} frame */
+  /** @type {number|undefined} */
+  let sizeCheck;
+  /** The redraws in a row that a size check started. */
+  let corrections = 0;
+  /**
+   * Check the size of the element at the next frame, and draw again if it
+   * is not the size of the drawing.  A host can change the element's size
+   * after the drawing measured it and before the next layout, in the same
+   * task: a ResizeObserver then sees no change, because it compares sizes
+   * at layouts only.  At most MAX_CORRECTIONS redraws in a row, so that a
+   * size that depends on the drawing cannot start a loop.
+   */
+  const checkSize = () => {
+    cancelAnimationFrame(sizeCheck ?? 0);
+    sizeCheck = requestAnimationFrame(() => {
+      const drawn = moving?.scene.to ?? current;
+      const [w, h] = drawingSize();
+      if (!drawn || (drawn.width === w && drawn.height === h)) { corrections = 0; return; }
+      if (++corrections > MAX_CORRECTIONS) return;
+      show();
+    });
+  };
+  /**
+   * Draw a frame at once.  The view box is the box that the frame was placed
+   * in, so that a drawing made for another size scales to fit rather than
+   * runs over the edge.
+   * @param {Frame} frame
+   */
   const still = (frame) => {
     stop();
-    const [w, h] = drawingSize();
-    stage(svg, sceneOf(frame, frame), w, h)(1);
+    stage(svg, sceneOf(frame, frame), frame.width, frame.height)(1);
     current = frame;
+    checkSize();
   };
   /** Move from one frame to another over the transition's length. @param {Frame} from @param {Frame} to */
   const play = (from, to) => {
     stop();
-    const [w, h] = drawingSize();
     const scene = sceneOf(from, to);
-    const paint = stage(svg, scene, w, h);
+    const paint = stage(svg, scene, to.width, to.height);
     paint(0);
+    checkSize();
     lastPair = { from, to };
     current = to;
     const length = duration();
@@ -764,6 +793,9 @@ function render({ model, el }) {
     }
     try {
       if (!entry.newick) throw new Error("the entry has no Newick string");
+      // The caption first: its lines change the room that the drawing gets.
+      say(entry.caption ?? "");
+      tip();
       const [w, h] = drawingSize();
       const labels = model.get("labels") !== false;
       const fresh = shown !== drawnKey || entry.newick !== drawnNewick;
@@ -771,11 +803,7 @@ function render({ model, el }) {
       // The same tree again, at the size and with the labels of the
       // transition that goes on, for example after a click selects the item
       // whose tree is moving in: the transition goes on.
-      if (!fresh && target && target.width === w && target.height === h && target.labels === labels) {
-        tip();
-        say(entry.caption ?? "");
-        return;
-      }
+      if (!fresh && target && target.width === w && target.height === h && target.labels === labels) return;
       const from = moving ? frozen(moving.scene, moving.e) : current;
       const next = frameOf(entry.newick, w, h, labels, from);
       // A new tree moves in from the last one, and so does the same tree
@@ -789,8 +817,6 @@ function render({ model, el }) {
       }
       drawnKey = shown;
       drawnNewick = entry.newick;
-      tip();
-      say(entry.caption ?? "");
     } catch (error) {
       stop();
       current = null;
@@ -886,13 +912,14 @@ function render({ model, el }) {
   model.on("change:download", tip);
   model.on("msg:custom", onMessage);
   // The drawing is in pixels, so it is drawn again when the element's size
-  // changes.
-  let size = [svg.clientWidth, svg.clientHeight].join("x");
+  // is not the size it was drawn for.  The comparison is with the drawing,
+  // not with the size last observed: the element can change size and change
+  // back to that size between two observations, after the drawing took the
+  // size between.
   const resize = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(() => {
-    const now = [svg.clientWidth, svg.clientHeight].join("x");
-    if (now === size) return;
-    size = now;
-    show();
+    const drawn = moving?.scene.to ?? current;
+    const [w, h] = drawingSize();
+    if (drawn && (drawn.width !== w || drawn.height !== h)) show();
   });
   resize?.observe(svg);
   const off = channel(model.get("group")).subscribe((event) => {
@@ -918,6 +945,7 @@ function render({ model, el }) {
     clearTimeout(resting);
     clearTimeout(dwell);
     resize?.disconnect();
+    cancelAnimationFrame(sizeCheck ?? 0);
     model.off("change:trees", onTrees);
     model.off("change:labels", onLabels);
     model.off("change:download", tip);

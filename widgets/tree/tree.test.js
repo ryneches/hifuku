@@ -466,6 +466,62 @@ test("a click that selects the item whose tree is moving in lets the transition 
   cleanup();
 });
 
+test("the drawing fits the room that the drawing has once its caption is shown", async () => {
+  const model = createModel({ trees: { p: { newick: before, caption: "a caption of two lines" },
+    q: { newick: after, caption: "another caption of two lines" } }, requested: null, labels: false, group: "t19" });
+  const el = fresh();
+  const cleanup = await mount(tree, el, model);
+  const svg = /** @type {SVGSVGElement} */ (el.querySelector("svg"));
+  const note = /** @type {HTMLElement} */ (el.querySelector(".note"));
+  // As in a column of fixed height: a caption of two lines leaves the drawing less room.
+  Object.defineProperties(svg, { clientWidth: { value: 448 },
+    clientHeight: { get: () => (/two lines/.test(note.textContent ?? "") ? 132 : 180) } });
+  for (const key of ["p", "q"]) {
+    channel("t19").publish({ kind: "select", key });
+    settle();
+    expect(svg.getAttribute("viewBox")).toBe("0 0 448 132");
+    for (const line of Array.from(el.querySelectorAll("line"))) {
+      for (const a of ["y1", "y2"]) expect(Number(line.getAttribute(a))).toBeLessThanOrEqual(132);
+    }
+  }
+  cleanup();
+});
+
+test("a host that resizes the drawing in the same task as a select gets a drawing that fits", async () => {
+  const model = createModel({ trees: { p: before, q: after }, requested: null, labels: false, group: "t20" });
+  const el = fresh();
+  const cleanup = await mount(tree, el, model);
+  const svg = /** @type {SVGSVGElement} */ (el.querySelector("svg"));
+  let room = 180;
+  Object.defineProperties(svg, { clientWidth: { value: 448 }, clientHeight: { get: () => room } });
+  // The host's own subscriber runs after the widget's, as the browser
+  // application's does when it names the selected niche beside the heading.
+  const off = channel("t20").subscribe((event) => { if (event.kind === "select") room = 132; });
+  for (const key of ["p", "q"]) {
+    room = 180;
+    channel("t20").publish({ kind: "select", key });
+    settle();
+    expect(svg.getAttribute("viewBox")).toBe("0 0 448 132");
+  }
+  off();
+  cleanup();
+});
+
+test("a drawing whose size depends on the last drawing is drawn again at most three times", async () => {
+  const model = createModel({ trees: { p: before }, requested: null, labels: false, group: "t21" });
+  const el = fresh();
+  const cleanup = await mount(tree, el, model);
+  const svg = /** @type {SVGSVGElement} */ (el.querySelector("svg"));
+  let draws = 0;
+  const set = svg.setAttribute.bind(svg);
+  svg.setAttribute = (name, value) => { if (name === "viewBox") draws++; set(name, value); };
+  Object.defineProperties(svg, { clientWidth: { value: 448 }, clientHeight: { get: () => 100 + 10 * draws } });
+  channel("t21").publish({ kind: "select", key: "p" });
+  settle();
+  expect(draws).toBe(4);
+  cleanup();
+});
+
 test("with a duration of 0, or under reduced motion, a new tree is drawn at once", async () => {
   const media = window.matchMedia;
   try {
