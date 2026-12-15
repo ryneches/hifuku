@@ -24,8 +24,10 @@ describe only what is current.
   widget's `mode` field selects it in a notebook too. The elite
   log-likelihoods are interpolated by Shepard's method as
   `hifuku.utils.shepard_grid` does, and drawn as twelve bands of the
-  viridis scale with a line between bands, over the filled niches only.
-  A test compares the widget's field with Python's.
+  viridis scale with a line between bands and a dot at each elite. The
+  elites are a cloud of points: the map covers every point within
+  Shepard's support radius of an elite, so it bridges empty niches inside
+  the cloud. A test compares the widget's field with Python's.
 
 ### Changed
 - On a wide screen the browser application fills the window below the

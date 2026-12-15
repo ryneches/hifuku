@@ -424,19 +424,20 @@ class View {
 
   /**
    * The contour map of the values, as a canvas of the buffer's size, or null
-   * when there is nothing to contour.  The log-likelihood of each filled
-   * cell, at its center in the plane, is interpolated onto a grid of
-   * CONTOUR_GRID by CONTOUR_GRID points over the centers' extent by
-   * Shepard's method (shepardGrid, as Archive.surface), and the grid is
-   * read at each pixel by bilinear interpolation.  A pixel takes the color
-   * of its band, one of CONTOUR_BANDS equal steps from the lowest value to
-   * the highest; a pixel whose band differs from the next one's is darker,
-   * which draws the contour lines.  The map covers the filled cells only,
-   * the region the survey reached: a pixel in an empty cell, or whose grid
-   * square has a corner with no cell within the support radius, is left
-   * empty, so that the map does not extend the surface where no elite was
-   * found.  The map is kept
-   * until the values, the geometry or the buffer change.
+   * when there is nothing to contour.  The filled cells are taken as a
+   * cloud of points: the value of each, at its center in the plane, is
+   * interpolated onto a grid of CONTOUR_GRID by CONTOUR_GRID points by
+   * Shepard's method (shepardGrid, as Archive.surface), with the density
+   * radius of the area the cells span.  The grid reaches that radius past
+   * the outermost cells, and is masked where no cell lies within it, so the
+   * map covers the union of discs of that radius around the cells: it
+   * bridges empty cells inside the cloud and ends a radius from its edge.
+   * The grid is read at each pixel by bilinear interpolation.  A pixel takes
+   * the color of its band, one of CONTOUR_BANDS equal steps from the lowest
+   * value to the highest; a pixel whose band differs from the next one's is
+   * darker, which draws the contour lines.  A small dot marks each cell's
+   * center.  The map is kept until the values, the geometry or the buffer
+   * change.
    * @returns {HTMLCanvasElement|null}
    */
   contourMap() {
@@ -449,35 +450,72 @@ class View {
       return g.center(i, j);
     });
     const vals = keys.map((key) => /** @type {number} */ (this.values.get(key)));
+    // The support radius, Shepard's density radius over the area that the
+    // filled cells span (the box of their corners), so that a row of cells
+    // has an area too.
+    const corners = keys.flatMap((key) => {
+      const [i, j] = key.split(",").map(Number);
+      return g.corners(i, j);
+    });
+    const cx = corners.map((p) => p[0]), cy = corners.map((p) => p[1]);
+    const radius = densityRadius(points.length, (maxOf(cx) - minOf(cx)) * (maxOf(cy) - minOf(cy)));
+    if (!(radius > 0)) return null;
+    // The grid reaches the radius past the outermost elites, so that the
+    // field ends where the support ends, not at a box.
     const px = points.map((p) => p[0]), py = points.map((p) => p[1]);
-    const x0 = minOf(px), x1 = maxOf(px), y0 = minOf(py), y1 = maxOf(py);
-    if (!(x1 > x0) || !(y1 > y0)) return null;
+    const x0 = minOf(px) - radius, x1 = maxOf(px) + radius;
+    const y0 = minOf(py) - radius, y1 = maxOf(py) + radius;
     const n = CONTOUR_GRID;
-    const grid = shepardGrid(points, vals, linspace(x0, x1, n), linspace(y0, y1, n));
+    const grid = shepardGrid(points, vals, linspace(x0, x1, n), linspace(y0, y1, n), radius);
     const low = minOf(vals), span = maxOf(vals) - low || 1;
     const width = this.canvas.width, height = this.canvas.height;
     const { from } = this.frame();
-    // The filled cells, by a number for each (i, j), so that the map shows
-    // only where the survey has an elite.
-    const SPAN = 1 << 16, OFFSET = 1 << 15;
-    const filled = new Set(keys.map((key) => {
-      const [i, j] = key.split(",").map(Number);
-      return (i + OFFSET) * SPAN + (j + OFFSET);
-    }));
+    // The elites in buckets of side radius, for the test at the edge of the
+    // support below.
+    /** @type {Map<string, number[][]>} */
+    const buckets = new Map();
+    for (const p of points) {
+      const key = `${Math.floor(p[0] / radius)},${Math.floor(p[1] / radius)}`;
+      const list = buckets.get(key);
+      if (list) list.push(p); else buckets.set(key, [p]);
+    }
+    /** True when an elite lies within the radius of (x, y). @param {number} x @param {number} y */
+    const supported = (x, y) => {
+      const bx = Math.floor(x / radius), by = Math.floor(y / radius);
+      for (let dx = -1; dx <= 1; dx++) {
+        for (let dy = -1; dy <= 1; dy++) {
+          for (const p of buckets.get(`${bx + dx},${by + dy}`) ?? []) {
+            if (Math.hypot(p[0] - x, p[1] - y) <= radius) return true;
+          }
+        }
+      }
+      return false;
+    };
     const band = new Int16Array(width * height).fill(-1);
     for (let row = 0; row < height; row++) {
       for (let col = 0; col < width; col++) {
         const [x, y] = from((col + 0.5) / this.ratio, (row + 0.5) / this.ratio);
-        const [ci, cj] = g.cellOfPoint(x, y);
-        if (!filled.has((ci + OFFSET) * SPAN + (cj + OFFSET))) continue;
         const u = ((x - x0) / (x1 - x0)) * (n - 1), v = ((y - y0) / (y1 - y0)) * (n - 1);
         if (!(u >= 0 && v >= 0 && u <= n - 1 && v <= n - 1)) continue;
         const i = Math.min(n - 2, Math.floor(u)), j = Math.min(n - 2, Math.floor(v));
         const fu = u - i, fv = v - j;
-        const a = grid[j * n + i], b = grid[j * n + i + 1];
-        const c = grid[(j + 1) * n + i], d = grid[(j + 1) * n + i + 1];
-        if (Number.isNaN(a) || Number.isNaN(b) || Number.isNaN(c) || Number.isNaN(d)) continue;
-        const value = a * (1 - fu) * (1 - fv) + b * fu * (1 - fv) + c * (1 - fu) * fv + d * fu * fv;
+        const corner = [grid[j * n + i], grid[j * n + i + 1], grid[(j + 1) * n + i], grid[(j + 1) * n + i + 1]];
+        const weight = [(1 - fu) * (1 - fv), fu * (1 - fv), (1 - fu) * fv, fu * fv];
+        const valid = corner.map((value) => !Number.isNaN(value));
+        const all = valid.every(Boolean);
+        // Inside the support every corner has a value.  At its edge, where
+        // some corners are masked, the pixel is in the map when an elite
+        // lies within the radius of it, and takes the bilinear average of
+        // the corners that have a value; this keeps the edge a smooth arc.
+        if (!all && (!valid.some(Boolean) || !supported(x, y))) continue;
+        let sum = 0, total = 0;
+        for (let k = 0; k < 4; k++) {
+          if (!valid[k]) continue;
+          sum += weight[k] * corner[k];
+          total += weight[k];
+        }
+        if (!(total > 0)) continue;
+        const value = sum / total;
         band[row * width + col] = Math.min(CONTOUR_BANDS - 1, Math.max(0, Math.floor(((value - low) / span) * CONTOUR_BANDS)));
       }
     }
@@ -501,6 +539,19 @@ class View {
       image.data[4 * p + 3] = 255;
     }
     ctx.putImageData(image, 0, 0);
+    // A dot at each elite, so that the map shows where its values come from.
+    const { to } = this.frame();
+    ctx.setTransform(this.ratio, 0, 0, this.ratio, 0, 0);
+    ctx.fillStyle = "rgb(0 0 0 / 0.55)";
+    ctx.strokeStyle = "rgb(255 255 255 / 0.6)";
+    ctx.lineWidth = 0.6;
+    for (const point of points) {
+      const [x, y] = to(point);
+      ctx.beginPath();
+      ctx.arc(x, y, 1.6, 0, 2 * Math.PI);
+      ctx.fill();
+      ctx.stroke();
+    }
     this.contour = map;
     return map;
   }

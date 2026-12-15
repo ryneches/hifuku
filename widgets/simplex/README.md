@@ -49,14 +49,16 @@ pixels for each, so the chart is sharp on a screen of high density. When a
 host shows the canvas wider than its drawing size, the buffer grows with it,
 so the chart is sharp at any size.
 
-The contour view interpolates the values of the filled cells, at their
-centers, onto a grid of 200 by 200 points by Shepard's method, as
-`hifuku.utils.shepard_grid` and `Archive.surface` do (`shepardGrid`), and
-draws twelve bands of the color scale between the lowest and the highest
-value, with a darker line between bands. It covers the filled cells only,
-the region that has values, so it does not extend the surface beyond them.
-The map is drawn again only when the values, the geometry or the size of
-the canvas change, so a hover does not recompute it.
+The contour view takes the filled cells as a cloud of points. It
+interpolates their values, at the cell centers, onto a grid of 200 by 200
+points by Shepard's method, as `hifuku.utils.shepard_grid` and
+`Archive.surface` do (`shepardGrid`), with Shepard's density radius of the
+area the cells span. The map covers the points within that radius of a
+cell, so it bridges empty cells inside the cloud and ends in arcs a radius
+from its edge. It draws twelve bands of the color scale between the lowest
+and the highest value, with a darker line between bands, and a dot at each
+cell's center. The map is drawn again only when the values, the geometry or
+the size of the canvas change, so a hover does not recompute it.
 
 The triangle is drawn with its longest side as a horizontal base and the
 third vertex above it, whatever the orientation of the vertices given. The
