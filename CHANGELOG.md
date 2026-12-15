@@ -21,7 +21,7 @@ describe only what is current.
 - The chart of the browser application names the gene on it.
 - On a phone held upright, the browser application's sheet shows the trace
   and the tree together, so that the playhead and the tree it sets are in
-  view at once. It has two heights, lowered and raised, and no tabs. Its
+  view at once. It has two heights, lowered and raised to half the application, and no tabs. Its
   line shows the run's readout, or, while a niche is shown, the niche's
   name and the trace's deck. The diagnostics and the help are in the ⋮
   menu, and each opens over the trace and the tree until its close button.

@@ -234,7 +234,7 @@
   grid-template-areas: "controls" "progress" "canvas" "grip" "status" "side";
   transition: grid-template-rows 0.25s ease;
 }
-.hifuku-app[data-layout="sheet"][data-sheet="open"] { --hf-sheet: 58%; }
+.hifuku-app[data-layout="sheet"][data-sheet="open"] { --hf-sheet: 50%; }
 .hifuku-app[data-layout="sheet"] .gene-pin { top: 0.4rem; left: 0.6rem; }
 .hifuku-app[data-layout="sheet"] .rail { display: none; }
 .hifuku-app .niche-label { display: none; }
