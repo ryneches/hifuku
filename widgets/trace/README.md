@@ -16,7 +16,7 @@ takes effect at once. A new row fades in over 180 ms, or, under
 | `fallback` | read | the key of the row to show when the hovered key has no row or nothing is hovered, or null |
 | `labels` | read | the axis labels `{ x, y }` |
 | `empty` | read | the message to show when there is no row to show |
-| `compact` | read | a smaller plot without axis labels, with one line of text in place of the title: the row's title, its last y value and its number of points, or the playhead's y value and its point; false when the field is missing |
+| `compact` | read | a smaller plot without axis labels and without the title under it, for a host that names the row itself; false when the field is missing |
 | `playhead` | read and write | `{ key, x }`: a point of the row shown, or null to follow the latest point |
 | `step` | read | the time of one step of a replay, in ms; 600 when the field is missing |
 | `group` | read | the name of the linked-selection group |
@@ -32,8 +32,9 @@ different x positions. The `extend` message lets the code that feeds the
 widget add points without sending all rows again. A row's `title` shows
 under the plot.
 
-With no row to show, the widget draws an empty plot of the same size, so
-that it keeps its height. The plot takes the width of its host, and is
+With no row to show, the widget draws an empty plot of the same size, with
+the `empty` message over it (`.trace-empty`), so that it keeps its height.
+The plot takes the width of its host, and is
 drawn again when that width changes. A host that renders the widget before it lays it out gives it a
 width of 0; the plot is then 480 pixels wide until the host resizes it.
 
@@ -47,28 +48,29 @@ plot again in the new colors.
 ## Playhead
 
 The playhead works as the playhead of a player of a live stream. It is
-always on a point of the row shown, marked by a vertical line with a knob
-at its top and a ring on the point (`--trace-playhead`, or `#e4572e`). By
-default it follows the latest point: it is on the last point, and it moves
-on as points are added. Moved back, it stays on its point. The widget
-writes it to `playhead` as `{ key, x }`, or null while it follows the
-latest point, and the code that feeds the widget reads it, for example to
-show the state of the row's item at that point. A playhead put on the last
-point follows the latest point.
+always on a point of the row shown: a vertical line, and the point drawn
+solid in the playhead's color (`--trace-playhead`, or `#e4572e`), where the
+other points are open. By default it follows the latest point: it is on
+the last point, and it moves on as points are added. Moved back, it stays
+on its point. The widget writes it to `playhead` as `{ key, x }`, or null
+while it follows the latest point, and the code that feeds the widget reads
+it, for example to show the state of the row's item at that point. A
+playhead put on the last point follows the latest point.
 
-Under the plot, a row of controls (`.trace-controls`):
+A deck of three buttons, as on a tape deck, is a pill in the top left
+corner of the plotting area (`.trace-deck`), where a rising trace leaves
+room:
 
-- a button that puts the playhead on the first point (`.trace-first`);
-- a button that replays from the playhead, or from the first point while
-  the playhead follows the latest point, and pauses a replay (`.trace-play`);
-- the line of text of the compact form (`.trace-info`): the row's title,
-  the value at the playhead, and "point k of n", or "latest of n points";
-- a button, Latest (`.trace-latest`), that returns the playhead to the
-  latest point. While the playhead follows the latest point it is pressed
-  (`aria-pressed="true"`): its border and its dot take the playhead's color.
+- rewind (`.trace-first`): the playhead goes to the first point;
+- play or pause (`.trace-play`): replay from the playhead, or from the
+  first point while the playhead follows the latest point; during a
+  replay, pause it;
+- fast forward (`.trace-latest`): the playhead follows the latest point.
 
-With no row, the controls are hidden and the empty message takes their
-place, so the widget keeps its height.
+A button is off where it would do nothing: rewind on the first point, and
+fast forward while the playhead follows the latest point. With no row the
+deck is hidden. uPlot's cross hair is off: the playhead and the faint line
+under the pointer take its place.
 
 | Input | Effect |
 |---|---|
@@ -79,7 +81,7 @@ place, so the widget keeps its height.
 | Left or Right arrow, while the plot has focus | the playhead goes to the last or the next point where the value changes; past the last change, it follows the latest point |
 | Home | the first point |
 | Enter or space | replay from the playhead, or from the first point, or pause a replay |
-| Escape | stop a replay, and follow the latest point |
+| End or Escape | stop a replay, and follow the latest point |
 
 A replay moves the playhead from its point to each later point where the
 value changes, one step each `step` ms, and ends on the latest point, whose

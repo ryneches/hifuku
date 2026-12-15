@@ -173,16 +173,15 @@
    line in the theme's primary color, its axes in the muted text color. */
 .hifuku-app .trace-panel { color: var(--hf-muted); --trace-line: var(--md-primary-fg-color);
   --trace-grid: var(--hf-line); --trace-surface: var(--md-default-bg-color); }
-/* The playhead's controls under the trace, in the style of the chart's zoom
+/* The playhead's deck in the trace, in the style of the chart's zoom
    buttons. */
-.hifuku-app .trace-controls button { border-color: var(--md-default-fg-color--lighter); border-radius: 0.3rem;
+.hifuku-app .trace-deck { border-color: var(--md-default-fg-color--lighter); background: var(--md-default-bg-color);
   color: var(--hf-muted); }
-.hifuku-app .trace-controls button:not(:disabled):not([aria-pressed="true"]):hover { color: var(--md-primary-fg-color); }
-.hifuku-app .trace-controls button:focus-visible { outline: 2px solid var(--md-accent-fg-color); outline-offset: 1px; }
-.hifuku-app .trace-controls .trace-latest[aria-pressed="true"] { border-color: var(--trace-playhead, #e4572e);
-  color: var(--md-default-fg-color); }
-.hifuku-app .trace-controls .trace-info { margin: 0; }
-.hifuku-app .trace-controls[hidden] { display: none; }
+.hifuku-app .trace-deck[hidden] { display: none; }
+.hifuku-app .trace-deck button + button { border-left: 1px solid var(--md-default-fg-color--lightest); }
+.hifuku-app .trace-deck button:not(:disabled):hover { color: var(--md-primary-fg-color); }
+.hifuku-app .trace-deck button:focus-visible { outline: 2px solid var(--md-accent-fg-color); outline-offset: -2px; }
+.hifuku-app .trace-empty { margin: 0; }
 .hifuku-app .tool-tree .tool-body { display: flex; flex-direction: column; }
 .hifuku-app .tree-panel { flex: 1; display: flex; flex-direction: column; min-height: 0; }
 .hifuku-app svg.tree { width: 100%; flex: 1; min-height: 6rem; height: auto; aspect-ratio: auto !important; }

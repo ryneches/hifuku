@@ -22,9 +22,10 @@ hide:
     make this faster, or to the left to make it slower. The trace has a
     playhead, like a video player: click a point to see the niche's tree
     at that checkpoint, or drag along the trace to move through its trees.
-    The buttons under the trace go to the first point, replay the changes
-    from the playhead (or pause the replay), and return to the latest
-    tree; while the Latest button is lit, the tree follows the run.
+    The buttons in the trace's corner rewind to the first point, replay
+    the changes from the playhead (or pause the replay), and fast-forward
+    to the latest tree; while the playhead is on the last point, the tree
+    follows the run.
     Double-click or double-tap the tree to save it as a Newick file. The
     buttons at the right edge open and close the tools:
     the trace, the tree, the diagnostics and this help. On a phone the tools

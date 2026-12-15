@@ -84,19 +84,16 @@ test("the plot follows the width of its host, and stops when cleaned up", async 
   }
 });
 
-test("in compact form, the title row is gone and a line of text gives the row's last value", async () => {
+test("in compact form, the plot is smaller and has no title under it", async () => {
   const m = model({ group: "tr5", compact: true });
   const el = document.createElement("div");
   const cleanup = await mount(trace, el, m);
   hover("tr5", "a");
-  const info = /** @type {HTMLElement} */ (el.querySelector(".trace-info"));
-  expect(info.textContent).toContain("row a");
-  expect(info.textContent).toContain("-9.00");
-  expect(info.textContent).toContain("2 points");
   expect(el.dataset.height).toBe("120");
+  expect(el.textContent).not.toContain("row a");
   m.set("compact", false);
   expect(el.dataset.height).toBe("180");
-  expect(info.textContent).toBe("");
+  expect(el.textContent).toContain("row a");
   cleanup();
 });
 
@@ -208,7 +205,7 @@ test("the keys move the playhead between the points where the value changes", as
   key("Home");
   expect(m.get("playhead")).toEqual({ key: "a", x: 100 });
   expect(parseFloat(line.style.left)).toBeLessThan(atLatest);
-  expect(el.querySelector(".trace-info")?.textContent).toBe("row a · -10.00 · point 1 of 5");
+  expect(el.dataset.playhead).toBe("0");
   key("ArrowRight");
   expect(m.get("playhead")).toEqual({ key: "a", x: 300 });
   key("ArrowLeft");
@@ -220,19 +217,26 @@ test("the keys move the playhead between the points where the value changes", as
   key("Home");
   key("Escape");
   expect(m.get("playhead")).toBeNull();
-  expect(el.querySelector(".trace-info")?.textContent).toBe("row a · -8.00 · latest of 5 points");
+  key("Home");
+  key("End");
+  expect(m.get("playhead")).toBeNull();
+  expect(el.dataset.playhead).toBe("");
   cleanup();
 });
 
-test("the controls go to the first point, replay and pause, and return to the latest point", async () => {
+test("the deck goes to the first point, replays and pauses, and goes to the latest point", async () => {
   const { m, el, cleanup } = await playable("tp5", 250);
   const button = (/** @type {string} */ cls) => /** @type {HTMLButtonElement} */ (el.querySelector(cls));
-  const latest = button(".trace-latest"), play = button(".trace-play");
-  expect(latest.getAttribute("aria-pressed")).toBe("true");
+  const first = button(".trace-first"), latest = button(".trace-latest"), play = button(".trace-play");
+  // The deck is in the plot; following the latest point, its button is off.
+  expect(el.querySelector(".u-over .trace-deck")).not.toBeNull();
+  expect(latest.disabled).toBe(true);
+  expect(first.disabled).toBe(false);
   expect(play.getAttribute("aria-label")).toBe("Replay from the first point");
-  button(".trace-first").click();
+  first.click();
   expect(m.get("playhead")).toEqual({ key: "a", x: 100 });
-  expect(latest.getAttribute("aria-pressed")).toBe("false");
+  expect(first.disabled).toBe(true);
+  expect(latest.disabled).toBe(false);
   expect(play.getAttribute("aria-label")).toBe("Replay from the playhead");
   // Play, then pause after one step: the playhead stays where it is.
   play.click();
@@ -245,7 +249,7 @@ test("the controls go to the first point, replay and pause, and return to the la
   expect(play.getAttribute("aria-label")).toBe("Replay from the playhead");
   latest.click();
   expect(m.get("playhead")).toBeNull();
-  expect(latest.getAttribute("aria-pressed")).toBe("true");
+  expect(latest.disabled).toBe(true);
   // From the latest point, play starts again at the first point.
   play.click();
   expect(m.get("playhead")).toEqual({ key: "a", x: 100 });
