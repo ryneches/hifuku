@@ -32,6 +32,7 @@ functions here use no approximated `Math` function, such as `Math.log2` or
 | `format.js` | `formatG17`, `floatHex` | Python's `format(x, ".17g")` and `float.hex` |
 | `round.js` | `roundHalfEven` | Python's `round` |
 | `pcg64.js` | `Pcg64` | numpy's `PCG64` and `Generator.integers(0, n)` |
+| `seedsequence.js` | `generateState`, `pcg64Seeded` | numpy's `SeedSequence(seed).generate_state` for an integer seed, and the state of `np.random.default_rng(seed)` |
 | `splitmix64.js` | `splitmix64` | SplitMix64, as `hifuku.tree_io.leaf_value` |
 | `xoroshiro.js` | `step`, `jump` | xoroshiro128+, as `hifuku.wgsl.xoroshiro` |
 | `linalg.js` | `jacobiEigh`, `inverse2x2` | `hifuku.substitution.jacobi_eigh`, `hifuku.anchor_triangle._inverse_2x2` |

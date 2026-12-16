@@ -132,6 +132,20 @@ def pcg64_fixture() -> dict:
     return {"cases": cases}
 
 
+def seedsequence_fixture() -> dict:
+    """SeedSequence(seed).generate_state(8) and the state of
+    np.random.default_rng(seed), for seeds of one to five 32-bit words."""
+    seeds = [0, 1, 2, 12345, 2**32 - 1, 2**32, 2**32 + 7, 2**63 - 1, 2**64 - 1,
+             2**64 + 5, 2**96 + 3, 2**127 + 11, 2**128 + 2**64 + 1, 3**80]
+    cases = []
+    for seed in seeds:
+        state = np.random.default_rng(seed).bit_generator.state["state"]
+        cases.append({"seed": str(seed),
+                      "words": np.random.SeedSequence(seed).generate_state(8).tolist(),
+                      "state": str(state["state"]), "inc": str(state["inc"])})
+    return {"cases": cases}
+
+
 def splitmix64_fixture() -> dict:
     """SplitMix64 of small integers, of large ones, and of the 64-bit wrap,
     as tree_io.leaf_value; the 64-bit values are decimal strings."""
@@ -228,6 +242,7 @@ FIXTURES = {
     "format.json": format_fixture,
     "round.json": round_fixture,
     "pcg64.json": pcg64_fixture,
+    "seedsequence.json": seedsequence_fixture,
     "splitmix64.json": splitmix64_fixture,
     "xoroshiro.json": xoroshiro_fixture,
     "linalg.json": linalg_fixture,

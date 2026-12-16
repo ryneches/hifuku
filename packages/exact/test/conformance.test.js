@@ -7,6 +7,7 @@ import { quantileLinear } from "@hifuku/exact/stats.js";
 import { floatHex, formatG17 } from "@hifuku/exact/format.js";
 import { roundHalfEven } from "@hifuku/exact/round.js";
 import { Pcg64 } from "@hifuku/exact/pcg64.js";
+import { generateState, pcg64Seeded } from "@hifuku/exact/seedsequence.js";
 import { splitmix64 } from "@hifuku/exact/splitmix64.js";
 import { jump, step } from "@hifuku/exact/xoroshiro.js";
 import { inverse2x2, jacobiEigh } from "@hifuku/exact/linalg.js";
@@ -54,6 +55,13 @@ test("pcg64.js: draws and state match numpy bit for bit", () => {
     for (const block of c.blocks)
       expect(Array.from(g.drawMany(block.n, block.draws.length))).toEqual(block.draws);
     expect(g.state).toEqual(c.final);
+  }
+});
+
+test("seedsequence.js: SeedSequence's words and default_rng's state match numpy", () => {
+  for (const c of fixture("seedsequence").cases) {
+    expect(Array.from(generateState(BigInt(c.seed), 8))).toEqual(c.words);
+    expect(pcg64Seeded(BigInt(c.seed))).toEqual({ state: c.state, inc: c.inc, has_uint32: 0, uinteger: 0 });
   }
 });
 
