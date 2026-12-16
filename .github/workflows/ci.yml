@@ -176,6 +176,7 @@ jobs:
       - name: Install a software Vulkan driver
         # The export records each survey's setup on a WebGPU device; the
         # runner has no GPU, so Mesa's llvmpipe is that device.
+        if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y mesa-vulkan-drivers
 
       - name: Install the package
