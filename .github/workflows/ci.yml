@@ -58,6 +58,10 @@ jobs:
         # and the log keeps them for the run in which it happens.
         run: python -m numba -s
 
+      - name: Install test fixtures
+        # Install the conformance test fixtures.
+        run: make fixtures
+
       - name: Run the test suite with coverage
         # The GPU tests skip on a runner without CUDA.  The CPU tests run.
         # .coveragerc.ci omits the device modules the runner cannot execute.

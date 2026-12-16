@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # build_refs.sh - generate references/refs.bib for the Hifuku project.
 #
+# This script is run by `make refs`.
+#
 # Pulls BibTeX from the Crossref REST API using the /works/{doi}/transform/
 # application/x-bibtex endpoint (DOI content negotiation).
 #
@@ -136,6 +138,9 @@ KEYS=(
   williams2009roofline
   noble2009organizing
   parks2022gtdb
+  stjohn2017shape
+  smith2022robust
+  ziv1991fast
 )
 
 declare -A DOI=(
@@ -245,6 +250,9 @@ declare -A DOI=(
   [williams2009roofline]="10.1145/1498765.1498785"
   [noble2009organizing]="10.1371/journal.pcbi.1000424"
   [parks2022gtdb]="10.1093/nar/gkab776"
+  [stjohn2017shape]="10.1093/sysbio/syw025"
+  [smith2022robust]="10.1093/sysbio/syab100"
+  [ziv1991fast]="10.1145/114697.116813"
 )
 
 TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
