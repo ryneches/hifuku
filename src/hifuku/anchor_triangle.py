@@ -236,19 +236,36 @@ def triangle_quality(
     Raises
     ------
     ValueError
-        If lambda_max is zero (all three anchors are identical points).
+        If lambda_max is zero (all three anchors are identical points), or a
+        position is not finite.
 
     Notes
     -----
     Ref: spilker1996gdop (GDOP, geometric dilution of precision in navigation;
     Q is the anchor-level GDOP proxy prior to any sample evaluation).
+    Ref: rutishauser1966jacobi; golub2013matrix (Section 8.5, the 2x2
+    symmetric Schur decomposition one Jacobi rotation gives).
     """
-    pts = np.array([P1, P2, P3], dtype=np.float64)  # (3, 2)
-    centroid = pts.mean(axis=0)
-    diffs = pts - centroid                            # (3, 2)
-    cov = (diffs.T @ diffs) / 3.0                    # (2, 2)
-
-    evals = np.linalg.eigvalsh(cov)   # ascending order
+    # Every sum is written out in a fixed order, and the eigenvalues come
+    # from the shared Jacobi eigensolver (one rotation diagonalizes a 2x2
+    # matrix), not from numpy's mean, a BLAS product and LAPACK, whose last
+    # bits vary.  The browser repeats each operation, so both hold the same Q.
+    xs = [float(P1[0]), float(P2[0]), float(P3[0])]
+    ys = [float(P1[1]), float(P2[1]), float(P3[1])]
+    cx = ((xs[0] + xs[1]) + xs[2]) / 3.0
+    cy = ((ys[0] + ys[1]) + ys[2]) / 3.0
+    dx = [x - cx for x in xs]
+    dy = [y - cy for y in ys]
+    sxx = ((dx[0] * dx[0] + dx[1] * dx[1]) + dx[2] * dx[2]) / 3.0
+    sxy = ((dx[0] * dy[0] + dx[1] * dy[1]) + dx[2] * dy[2]) / 3.0
+    syy = ((dy[0] * dy[0] + dy[1] * dy[1]) + dy[2] * dy[2]) / 3.0
+    if not all(math.isfinite(v) for v in (sxx, sxy, syy)):
+        # An anchor distance that is not defined (a pair sharing too few
+        # taxa) leaves a position that is not finite, and no Q.
+        raise ValueError(
+            "The anchor positions are not finite numbers; cannot compute Q.")
+    from hifuku.substitution import jacobi_eigh
+    evals, _vectors = jacobi_eigh([[sxx, sxy], [sxy, syy]])   # ascending order
     lambda_min = float(evals[0])
     lambda_max = float(evals[1])
 

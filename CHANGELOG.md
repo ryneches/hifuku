@@ -209,6 +209,11 @@ describe only what is current.
   writes any more fails locally as it fails on a fresh checkout.
 
 ### Changed
+- The triangle quality Q (`anchor_triangle.triangle_quality`) takes the
+  eigenvalues of its 2x2 covariance from the shared Jacobi eigensolver, with
+  the covariance written out in a fixed order, so the browser can give the
+  same Q. Q changes in its last bits for about half of the studies'
+  triples; no chart's acceptance and no selection changes.
 - The branch-score distance sums its three terms with `math.fsum`, not
   `sum`, whose rounding differs between Python 3.11 and 3.12, and
   `chart_altitudes` computes each side's length without
