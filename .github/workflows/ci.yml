@@ -228,7 +228,7 @@ jobs:
           cache-dependency-path: web/package-lock.json
 
       - name: Install test fixtures
-        run: make fixures
+        run: make fixtures
 
       - name: Install the development dependencies
         run: npm ci
