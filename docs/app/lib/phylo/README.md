@@ -19,13 +19,22 @@ import { treeOf } from "@hifuku/phylo/tree.js";
 | `tree.js` | `Tree`, `treeOf`, `relabelTo`, `canonicalPermutation` | `hifuku.tree_io.HifukuTree`, `walk_state.relabel_to`, `tree_io._canonical_permutation` |
 | `splits.js` | `leafValue`, `restrictedSplits` | `tree_io.leaf_value`, `metric.splits.build_split_ref` of `HifukuTree.restrict` |
 | `models.js` | `Model`, `symmetricMatrix`, `buildModel` | `hifuku.substitution._symmetric_matrix`, `_build_model` |
+| `newick.js` | `readNewick`, `pyStrip` | `hifuku.tree_io.read_tree`, Python's `str.strip` |
 
 A tree's interchange form is its record: `n_leaves`, `n_nodes`, `names`,
 `parent`, `left_child`, `right_child` and `edge_len`, with `null` for the
 root's length. `treeOf` reads it.
 
-FASTA, alignments, site patterns, Newick, distances and neighbor joining
-follow.
+FASTA, alignments, site patterns, distances and neighbor joining follow.
+
+## Conformance fixtures
+
+The folder `conformance/` holds the inputs and the outputs of the Python
+reference, with the versions of Python and numpy that computed them. The
+script `scripts/phylo_conformance.py` of the Hifuku repository writes them,
+and a test of that repository makes sure that they are current. The Newick
+fixture holds texts at the edges of the format (comments, quotes, polytomies,
+unusual lengths, Unicode whitespace) and random texts.
 
 ## License
 

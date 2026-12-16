@@ -35,8 +35,9 @@ sync: ## Copy widgets/ and packages/ into docs/app, where the site serves them.
 	$(PYTHON) scripts/sync_widgets.py
 	$(PYTHON) scripts/sync_packages.py
 
-fixtures: ## Write the conformance fixtures of @hifuku/exact.
+fixtures: ## Write the conformance fixtures of @hifuku/exact and @hifuku/phylo.
 	$(PYTHON) scripts/exact_conformance.py
+	$(PYTHON) scripts/phylo_conformance.py
 
 export: $(EXPORT_STAMP) ## Write the browser export (docs/app/data, web/fixtures), if it is out of date.
 

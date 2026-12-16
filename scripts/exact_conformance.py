@@ -1,6 +1,7 @@
 """Write the conformance fixtures of the JavaScript package @hifuku/exact.
 
-``make fixtures`` runs this script.  No other target runs it: the fixtures
+``make fixtures`` runs this script and ``scripts/phylo_conformance.py``.  No
+other target runs it: the fixtures
 are committed, and ``tests/test_exact_conformance.py`` fails while they
 differ from what this script writes.
 
