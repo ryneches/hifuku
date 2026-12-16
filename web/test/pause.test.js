@@ -4,6 +4,7 @@ import { openDevice, chooseArithmetic } from "../../docs/app/gpu/device.js";
 import { Kernels } from "../../docs/app/gpu/kernels.js";
 import { Backend } from "../../docs/app/backend.js";
 import { createPause, runSurvey } from "../../docs/app/driver.js";
+import { makeTask } from "../../docs/app/inputs.js";
 import { fakeClock } from "./fake-clock.js";
 
 /** @param {string} p */
@@ -18,10 +19,10 @@ const M = 64;
 
 async function setup() {
   const fw = read("../../docs/app/data/examples/synthetic_2d/framework.json");
-  const task = fw.tasks.find((/** @type {any} */ t) => t.gene === "geneB");
+  const task = await makeTask(fw, "geneB");
   const { device } = await openDevice({ allowSoftware: true });
   const arithmetic = await chooseArithmetic(device, read("../../docs/app/data/probe.json"));
-  const kernels = new Kernels(read(`../../docs/app/data/examples/synthetic_2d/kernels-${arithmetic.name}.json`));
+  const kernels = new Kernels(read(`../../docs/app/data/kernels-${arithmetic.name}.json`));
   return { fw, task, device, b: await Backend.open(device, kernels, arithmetic, fw, task, { M }) };
 }
 

@@ -6,6 +6,7 @@
 import { Backend } from "./backend.js";
 import { createPause, runSurvey } from "./driver.js";
 import { loadFramework } from "./format.js";
+import { makeTask } from "./inputs.js";
 import { browserOf, hostInfo, issueUrl, machineOf, osOf, pack, recordsOf, usefulRenderer } from "./host.js";
 import { calibrationTarget, copyBandwidth, fmaThroughput, submission } from "./gpu/calibrate.js";
 import { GpuUnavailable, openDevice } from "./gpu/device.js";
@@ -59,8 +60,8 @@ async function appSurvey(device, arithmetic, bench, repeats, say) {
     }
   };
   const framework = await fetched(`examples/${example}/framework.json`, loadFramework);
-  const kernels = await fetched(`examples/${example}/kernels-${arithmetic.name}.json`, Kernels.load);
-  const task = framework.tasks.find((/** @type {any} */ t) => t.gene === gene);
+  const kernels = await fetched(`kernels-${arithmetic.name}.json`, Kernels.load);
+  const task = await makeTask(framework, gene);
   /** @type {{open: number, wall: number, checkpoints: number[], variations: number, niches: number, walkers: number}[]} */
   const runs = [];
   for (let r = 0; r <= repeats; r++) {

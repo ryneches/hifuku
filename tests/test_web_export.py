@@ -208,7 +208,8 @@ def test_every_task_and_run_gives_one_template_of_each_kernel():
 #: not in the repository: CI writes it before it builds the site and before
 #: it runs the JavaScript tests, so it is always made from the code at hand.
 _PAGE_FILES = {"probe.json", "profile.json", "bench.json", "examples/synthetic_2d/framework.json",
-               "examples/ncldv_markers/framework.json"}
+               "examples/ncldv_markers/framework.json", "kernels-fast-fma.json",
+               "kernels-fast-split.json", "kernels-int-split.json"}
 _FIXTURES = {"landscape.json", "wendland.json", "halt.json",
              "pass.json", "pass_m96.json", "newick.json", "survey.json", "setup.json",
              "params.json", "host_math.json"}
@@ -228,9 +229,9 @@ def test_the_export_writes_every_file_the_page_and_its_tests_read(tmp_path):
     _exporter().main(["--app", str(app), "--fixtures", str(fixtures)])
     written = {p.relative_to(app).as_posix() for p in app.rglob("*.json")}
     assert _PAGE_FILES <= written, sorted(_PAGE_FILES - written)
-    for example in ("synthetic_2d", "ncldv_markers"):
-        kernels = [n for n in written if n.startswith(f"examples/{example}/kernels-")]
-        assert kernels, f"no kernel file for {example}"
+    # One kernel file for each variant serves every dataset, a reader's own
+    # included.
+    assert not [n for n in written if n.startswith("examples/") and "kernels-" in n]
     assert {p.name for p in fixtures.glob("*.json")} == _FIXTURES
     # Each kernel source matches the digest it is stored under; the page
     # refuses a source that does not.
@@ -242,29 +243,20 @@ def test_the_export_writes_every_file_the_page_and_its_tests_read(tmp_path):
         # The page makes each kernel from its template, so only templates
         # are exported.
         assert set(data) == {"schema", "variant", "templates", "sources"}, path.name
-    # The page builds each setup from the device inputs; the setups Python
-    # recorded are a fixture of web/test/setup.test.js only.
+    # The page makes every task from the FASTA texts and the run's parameters
+    # (inputs.js, makeTask): the export carries the texts, the parameters and
+    # none of what Python built from them.  Python's tasks, setups and seeds
+    # are fixtures of the page's tests only.
     for path in app.rglob("framework.json"):
         framework = json.loads(path.read_text())
-        tasks = framework["tasks"]
-        assert all("setup" not in t and "inputs" in t for t in tasks), path
-        # The page places the seed with its own kernels.
-        assert all("seed" not in t for t in tasks), path
-        # The page builds every alignment and tree from the FASTA texts, and
-        # from them the device inputs, the grid and the niche side: the export
-        # carries the texts and none of what Python built from them.
+        assert "tasks" not in framework, path
         assert not {"anchors", "anchor_trees", "taxa"} & set(framework), path
         assert "vertices" not in framework["chart"], path
-        genes = set(framework["chart"]["anchors"]) | {t["gene"] for t in tasks}
-        assert genes <= set(framework["alignments"]), path
+        assert set(framework["chart"]["anchors"]) <= set(framework["alignments"]), path
         assert all(text.lstrip().startswith(">") for text in framework["alignments"].values()), path
-        for t in tasks:
-            assert "grid" not in t and "parsed" not in t, path
-            assert not {"sizes", "peel_inputs", "place_data", "model",
-                        "start_state", "model_params"} & set(t["inputs"]), path
-            assert t["inputs"]["requested"]["cell"] == "auto", path
-        # Nothing sized to a walker count: the page sizes each task to the
-        # walker count its device holds.
-        for t in tasks:
-            assert not {"M", "params", "per_checkpoint", "n_checkpoints"} & set(t), path
-            assert set(t["pool"]) == {"state_dim", "n_niche", "stats"}, path
+        assert framework["requested"]["cell"] == "auto", path
+    setup = json.loads((fixtures / "setup.json").read_text())
+    for dataset, genes in setup.items():
+        for gene, made in genes.items():
+            assert made["task"]["gene"] == gene, (dataset, gene)
+            assert not {"M", "params", "per_checkpoint", "n_checkpoints", "grid"} & set(made["task"])

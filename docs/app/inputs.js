@@ -17,6 +17,7 @@ import { njTree, pyCompare } from "@hifuku/phylo/nj.js";
 import { leafValue, restrictedSplits } from "@hifuku/phylo/splits.js";
 import { canonicalPermutation, relabelTo } from "@hifuku/phylo/tree.js";
 import { chartGeometry, gridExtent, resonantCell } from "./chart.js";
+import { sha256Hex, taskDigest } from "./digest.js";
 import { pack } from "./packing.js";
 import { modelPacked } from "./model.js";
 
@@ -314,6 +315,48 @@ export function buildTask(framework, gene, requested) {
     host_rng: pcg64Seeded(requested.seed),
     inputs: { requested, rng_seed: requested.seed, walker_bytes: walkerBytes, walk_buffers: walkBuffers },
   };
+}
+
+/** The tasks made for each framework, by gene. @type {WeakMap<object, Map<string, Promise<any>>>} */
+const TASKS = new WeakMap();
+
+/**
+ * The task of a gene on the framework's chart, with its task digest, as
+ * SurveyRun.prepare makes it for a batch of the framework's run parameters
+ * (framework.requested), starting from nothing.  Made once for each
+ * framework and gene.
+ * @param {any} framework  framework.json
+ * @param {string} gene
+ * @returns {Promise<any>}
+ */
+export function makeTask(framework, gene) {
+  let made = TASKS.get(framework);
+  if (!made) TASKS.set(framework, (made = new Map()));
+  const known = made.get(gene);
+  if (known) return known;
+  if (!(gene in framework.alignments)) throw new Error(`the framework has no gene ${gene}`);
+  const c = framework.constants;
+  const UTF8 = new TextEncoder();
+  const hash = async (/** @type {string} */ label) =>
+    /** @type {[string, string]} */ ([label, await sha256Hex(UTF8.encode(framework.alignments[label]))]);
+  const task = (async () => {
+    const built = buildTask(framework, gene, framework.requested);
+    const digest = await taskDigest({
+      scheme: c.digest_scheme, framework: framework.framework_digest,
+      anchors: await Promise.all(framework.chart.anchors.map(hash)), gene: await hash(gene),
+      model: framework.model, w: framework.metric_w, params: framework.requested, kinds: c.digested_params });
+    return { ...built, task_digest: digest };
+  })();
+  made.set(gene, task);
+  return task;
+}
+
+/**
+ * The task of every gene of the framework, in the order of its alignments.
+ * @param {any} framework
+ */
+export function makeTasks(framework) {
+  return Promise.all(Object.keys(framework.alignments).map((gene) => makeTask(framework, gene)));
 }
 
 /**

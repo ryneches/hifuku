@@ -42,10 +42,8 @@ for (const [dataset, D] of Object.entries(F.datasets)) {
       expect(fw.anchor_trees).toBeUndefined();
       expect(fw.taxa).toBeUndefined();
       expect(fw.chart.vertices).toBeUndefined();
-      for (const task of fw.tasks) {
-        expect(task.parsed).toBeUndefined();
-        expect(task.inputs.model_params).toBeUndefined();
-      }
+      // The page makes every task (inputs.js, makeTask).
+      expect(fw.tasks).toBeUndefined();
     });
 
     test("the taxa, in the order of the taxon table, are Python's", () => {
@@ -71,11 +69,11 @@ for (const [dataset, D] of Object.entries(F.datasets)) {
       }
     });
 
-    for (const task of fw.tasks) {
-      test(task.gene, () => {
+    for (const gene of Object.keys(fw.alignments)) {
+      test(gene, () => {
         /** @type {any} */
-        const T = D.tasks[task.gene];
-        const parsed = parseTask(fw, task);
+        const T = D.tasks[gene];
+        const parsed = parseTask(fw, { gene, inputs: { requested: fw.requested } });
         // The alignment.
         const a = parsed.alignment;
         expect(a.labels).toEqual(T.parsed.alignment.labels);
@@ -88,7 +86,7 @@ for (const [dataset, D] of Object.entries(F.datasets)) {
         D.anchors.forEach((/** @type {string} */ name, /** @type {number} */ k) =>
           sameTree(record(parsed.anchors[k]), D.anchor_trees[name]));
         // The grid.
-        expect(task.inputs.requested.cell).toBe("auto");
+        expect(fw.requested.cell).toBe("auto");
         expect(Object.is(parsed.extent, T.parsed.extent), `extent ${parsed.extent}`).toBe(true);
         expect(Object.is(parsed.cell, T.cell), `cell ${parsed.cell} against ${T.cell}`).toBe(true);
       });

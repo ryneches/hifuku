@@ -5,6 +5,7 @@ import { Kernels } from "../../docs/app/gpu/kernels.js";
 import { Backend } from "../../docs/app/backend.js";
 import { runSurvey } from "../../docs/app/driver.js";
 import { surveyJson } from "../../docs/app/format.js";
+import { makeTask } from "../../docs/app/inputs.js";
 import { fakeClock } from "./fake-clock.js";
 
 /** @param {string} p */
@@ -16,10 +17,10 @@ const read = (p) => JSON.parse(readFileSync(new URL(p, import.meta.url), "utf8")
  */
 async function setup() {
   const fw = read("../../docs/app/data/examples/synthetic_2d/framework.json");
-  const task = fw.tasks.find((/** @type {any} */ t) => t.gene === "geneB");
+  const task = await makeTask(fw, "geneB");
   const opened = await openDevice({ allowSoftware: true });
   const arithmetic = await chooseArithmetic(opened.device, read("../../docs/app/data/probe.json"));
-  const kernels = new Kernels(read(`../../docs/app/data/examples/synthetic_2d/kernels-${arithmetic.name}.json`));
+  const kernels = new Kernels(read(`../../docs/app/data/kernels-${arithmetic.name}.json`));
   return { fw, task, opened, arithmetic,
            b: await Backend.open(opened.device, kernels, arithmetic, fw, task, { M: 64 }) };
 }

@@ -8,7 +8,7 @@ import { createDiagnostics, probeMessage } from "./diagnostics.js";
 import { createTools, icon, ICONS } from "./tools.js";
 import { createPause, runSurvey } from "./driver.js";
 import { loadFramework, surveyJson } from "./format.js";
-import { parseTask, prepareFramework } from "./inputs.js";
+import { makeTasks, parseTask, prepareFramework } from "./inputs.js";
 import { layerFromText, looksLikeNewick, pinKey, pinOfKey, placeLayer } from "./layers.js";
 /** @typedef {import("./layers.js").LayerSource} LayerSource */
 import { Session } from "./session.js";
@@ -832,7 +832,10 @@ async function main() {
   async function loadExample() {
     readout.textContent = "Loading...";
     framework = await loadFramework(data(`examples/${example.value}/framework.json`));
-    kernels = await Kernels.load(data(`examples/${example.value}/kernels-${arithmetic.name}.json`));
+    // Each gene's task, made from the FASTA texts and the run's parameters.
+    framework.tasks = await makeTasks(framework);
+    // One set of kernels serves every framework.
+    kernels ??= await Kernels.load(data(`kernels-${arithmetic.name}.json`));
     chartModel.set("support", framework.constants.wendland_support_factor);
     // The layers' trees have their places on this framework's chart.
     showLayers();

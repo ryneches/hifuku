@@ -52,11 +52,11 @@ for (const dataset of ["synthetic_2d", "ncldv_markers"]) {
       const hash = async (/** @type {string} */ label) => /** @type {[string, string]} */ (
         [label, await sha256Hex(UTF8.encode(fw.alignments[label]))]);
       const anchors = await Promise.all(fw.chart.anchors.map(hash));
-      for (const task of fw.tasks) {
+      for (const [gene, made] of Object.entries(read("../fixtures/setup.json")[dataset])) {
         const digest = await taskDigest({ scheme: c.digest_scheme, framework: fw.framework_digest, anchors,
-          gene: await hash(task.gene), model: fw.model, w: fw.metric_w, params: task.inputs.requested,
+          gene: await hash(gene), model: fw.model, w: fw.metric_w, params: fw.requested,
           kinds: c.digested_params });
-        expect(digest, task.gene).toBe(task.task_digest);
+        expect(digest, gene).toBe(/** @type {any} */ (made).task.task_digest);
       }
     });
   });

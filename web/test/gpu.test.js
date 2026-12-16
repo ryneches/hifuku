@@ -6,6 +6,7 @@ import { Kernels } from "../../docs/app/gpu/kernels.js";
 import { Resident, replaySetup } from "../../docs/app/gpu/resident.js";
 import { buildSetup } from "../../docs/app/gpu/setup.js";
 import { kernelConstants } from "../../docs/app/gpu/constants.js";
+import { makeTask } from "../../docs/app/inputs.js";
 
 /** @param {string} p */
 const data = (p) => JSON.parse(readFileSync(new URL(`../../docs/app/data/${p}`, import.meta.url), "utf8"));
@@ -83,7 +84,7 @@ function sha(text) {
 
 describe("kernels", () => {
   test("a template whose digest does not match is refused", async () => {
-    const file = data("examples/synthetic_2d/kernels-int-split.json");
+    const file = data("kernels-int-split.json");
     const role = "archive.claim";
     const digest = file.templates[role];
     file.sources[digest] = file.sources[digest] + "\n// changed";
@@ -94,7 +95,7 @@ describe("kernels", () => {
 describe("resident", () => {
   test("write and read back words", async () => {
     const { device } = await openDevice({ allowSoftware: true });
-    const kernels = new Kernels(data("examples/synthetic_2d/kernels-int-split.json")).sized(() => ({}));
+    const kernels = new Kernels(data("kernels-int-split.json")).sized(() => ({}));
     const r = new Resident(device, kernels, "geneB", { needsRuntime: false, runtimeGroup: 1 });
     r.alloc("a", 10);
     r.write("a", 2, new Uint32Array([7, 8, 9]));
@@ -105,14 +106,14 @@ describe("resident", () => {
 
   test("a recorded setup replays: the seeded pool holds the seed", async () => {
     const fw = data("examples/synthetic_2d/framework.json");
-    const task = fw.tasks.find((/** @type {any} */ t) => t.gene === "geneB");
+    const task = await makeTask(fw, "geneB");
     const made = JSON.parse(readFileSync(new URL("../fixtures/setup.json", import.meta.url), "utf8"))
       .synthetic_2d[task.gene];
     const { device } = await openDevice({ allowSoftware: true });
     const arithmetic = await chooseArithmetic(device, data("probe.json"));
     // The kernels for the recording's walker count.
     const built = buildSetup(fw, task, { M: made.M, limits: fw.constants.export_limits });
-    const kernels = new Kernels(data(`examples/synthetic_2d/kernels-${arithmetic.name}.json`))
+    const kernels = new Kernels(data(`kernels-${arithmetic.name}.json`))
       .sized(kernelConstants(fw, built));
     const r = new Resident(device, kernels, task.gene, arithmetic);
     await replaySetup(r, made.setup);

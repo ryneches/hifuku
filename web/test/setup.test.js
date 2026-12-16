@@ -9,7 +9,7 @@ import { readFileSync } from "node:fs";
 import { buildSetup, chooseWalkers, fittedParams, kernelSource, variationBudget }
   from "../../docs/app/gpu/setup.js";
 import { kernelConstants } from "../../docs/app/gpu/constants.js";
-import { completeTask } from "../../docs/app/inputs.js";
+import { completeTask, makeTasks } from "../../docs/app/inputs.js";
 import { toBase64Words } from "../../docs/app/numeric.js";
 
 /** @param {string} p */
@@ -36,6 +36,11 @@ function recordedForm(op) {
 
 const VARIANTS = ["fast-fma", "fast-split", "int-split"];
 const RECORDED = read("../fixtures/setup.json");
+/** Each example's framework, and the tasks the page makes for it. */
+const EXAMPLES = Object.fromEntries(await Promise.all(["synthetic_2d", "ncldv_markers"].map(async (dataset) => {
+  const fw = read(`../../docs/app/data/examples/${dataset}/framework.json`);
+  return [dataset, { fw, tasks: await makeTasks(fw) }];
+})));
 
 test("the fitted parameters and the budget are Python's, over every field the fit reads", () => {
   const { constants } = read("../../docs/app/data/examples/synthetic_2d/framework.json");
@@ -49,9 +54,9 @@ test("the fitted parameters and the budget are Python's, over every field the fi
 });
 
 describe("a setup that cannot be built as asked is refused", () => {
-  const fw = read("../../docs/app/data/examples/synthetic_2d/framework.json");
+  const { fw, tasks } = EXAMPLES.synthetic_2d;
   const limits = fw.constants.export_limits;
-  const task = () => structuredClone(fw.tasks[0]);
+  const task = () => structuredClone(tasks[0]);
 
   test("a walker count other than the one the parameters state", () => {
     const t = task();
@@ -94,10 +99,10 @@ describe("a setup that cannot be built as asked is refused", () => {
 
 for (const dataset of ["synthetic_2d", "ncldv_markers"]) {
   describe(dataset, () => {
-    const fw = read(`../../docs/app/data/examples/${dataset}/framework.json`);
+    const { fw, tasks } = EXAMPLES[dataset];
     const limits = fw.constants.export_limits;
 
-    for (const task of fw.tasks) {
+    for (const task of tasks) {
       const made = RECORDED[dataset][task.gene];
 
       test(`${task.gene}: the walker count is the fit's, and grows with the binding`, () => {
@@ -136,7 +141,7 @@ for (const dataset of ["synthetic_2d", "ncldv_markers"]) {
         const built = buildSetup(fw, task, { M: made.M, limits });
         const constants = kernelConstants(fw, built);
         for (const variant of VARIANTS) {
-          const k = read(`../../docs/app/data/examples/${dataset}/kernels-${variant}.json`);
+          const k = read(`../../docs/app/data/kernels-${variant}.json`);
           for (const [role, digest] of Object.entries(made.kernels[variant])) {
             const source = kernelSource(k.sources[k.templates[role]], constants(role));
             expect(sha(source), `${variant} ${role}`).toBe(digest);

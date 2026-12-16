@@ -328,8 +328,8 @@ try {
   check(await page.getByRole("button", { name: "Download JSON" }).isDisabled(), "a new gene disables the last run's download");
   check(!(await page.locator(".hifuku-app .trace-panel").getAttribute("data-shown")), "a new gene clears the trace");
 
-  // While an example loads, a run cannot start.  The kernels arrive late here.
-  await page.route("**/ncldv_markers/kernels-*.json", async (route) => {
+  // While an example loads, a run cannot start.  The framework arrives late here.
+  await page.route("**/ncldv_markers/framework.json", async (route) => {
     await new Promise((resolve) => setTimeout(resolve, 1500));
     await route.continue();
   });
@@ -337,7 +337,7 @@ try {
   await page.waitForTimeout(300);
   const duringLoad = await primary.isDisabled() && await page.locator(".hifuku-app select >> nth=0").isDisabled();
   await readout.filter({ hasText: "Chart of" }).waitFor({ timeout: 60000 });
-  await page.unroute("**/ncldv_markers/kernels-*.json");
+  await page.unroute("**/ncldv_markers/framework.json");
   check(duringLoad && (await primary.textContent()) === "Illuminate" && await primary.isEnabled(),
     "the controls wait while an example loads");
   await primary.click();

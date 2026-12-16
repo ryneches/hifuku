@@ -4,6 +4,7 @@ import { openDevice, chooseArithmetic } from "../../docs/app/gpu/device.js";
 import { Kernels } from "../../docs/app/gpu/kernels.js";
 import { Backend } from "../../docs/app/backend.js";
 import { buildSetup, chooseWalkers } from "../../docs/app/gpu/setup.js";
+import { makeTask } from "../../docs/app/inputs.js";
 import { candidates, knee } from "../../docs/app/gpu/probe.js";
 import { fakeClock } from "./fake-clock.js";
 
@@ -19,19 +20,19 @@ const SEED = read("../fixtures/setup.json").synthetic_2d.geneB.seed;
  */
 async function opened(gene = "geneB") {
   const fw = read("../../docs/app/data/examples/synthetic_2d/framework.json");
-  const task = fw.tasks.find((/** @type {any} */ t) => t.gene === gene);
+  const task = await makeTask(fw, gene);
   const { device } = await openDevice({ allowSoftware: true });
   const arithmetic = await chooseArithmetic(device, read("../../docs/app/data/probe.json"));
-  const kernels = new Kernels(read(`../../docs/app/data/examples/synthetic_2d/kernels-${arithmetic.name}.json`));
+  const kernels = new Kernels(read(`../../docs/app/data/kernels-${arithmetic.name}.json`));
   return { b: await Backend.open(device, kernels, arithmetic, fw, task, { M: 64 }), task, device };
 }
 
 test("a setup whose buffers the device cannot make is refused with the reason", async () => {
   const fw = read("../../docs/app/data/examples/synthetic_2d/framework.json");
-  const task = structuredClone(fw.tasks.find((/** @type {any} */ t) => t.gene === "geneB"));
+  const task = structuredClone(await makeTask(fw, "geneB"));
   const { device } = await openDevice({ allowSoftware: true });
   const arithmetic = await chooseArithmetic(device, read("../../docs/app/data/probe.json"));
-  const kernels = new Kernels(read(`../../docs/app/data/examples/synthetic_2d/kernels-${arithmetic.name}.json`));
+  const kernels = new Kernels(read(`../../docs/app/data/kernels-${arithmetic.name}.json`));
   // The walkers' partials, at the largest buffer per walker: far past what
   // the device holds.
   const partials = task.inputs.walk_buffers.find((/** @type {any} */ b) => b[0] === "walk_partials");
@@ -85,10 +86,10 @@ function tight(device, fail, { invalidToo = false } = {}) {
 /** The synthetic example's gene B, on a device of this machine. */
 async function geneB() {
   const fw = read("../../docs/app/data/examples/synthetic_2d/framework.json");
-  const task = fw.tasks.find((/** @type {any} */ t) => t.gene === "geneB");
+  const task = await makeTask(fw, "geneB");
   const { device } = await openDevice({ allowSoftware: true });
   const arithmetic = await chooseArithmetic(device, read("../../docs/app/data/probe.json"));
-  const kernels = new Kernels(read(`../../docs/app/data/examples/synthetic_2d/kernels-${arithmetic.name}.json`));
+  const kernels = new Kernels(read(`../../docs/app/data/kernels-${arithmetic.name}.json`));
   const limits = { storage: device.limits.maxStorageBufferBindingSize,
                    workgroups: device.limits.maxComputeWorkgroupsPerDimension };
   return { fw, task, device, arithmetic, kernels, limits };
@@ -160,7 +161,7 @@ test("a stated walker count is not probed: its setup's capacity halves instead",
 
 test("a setup that throws gives back its error scopes and its buffers", async () => {
   const { fw, task, device, arithmetic } = await geneB();
-  const file = read(`../../docs/app/data/examples/synthetic_2d/kernels-${arithmetic.name}.json`);
+  const file = read(`../../docs/app/data/kernels-${arithmetic.name}.json`);
   const digest = file.templates["resident.fill"];
   file.sources[digest] += "\n// changed";
   await expect(Backend.open(device, new Kernels(file), arithmetic, fw, task, { M: 64 }))

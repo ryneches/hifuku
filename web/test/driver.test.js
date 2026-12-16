@@ -4,6 +4,7 @@ import { openDevice, chooseArithmetic, isSoftware } from "../../docs/app/gpu/dev
 import { Kernels } from "../../docs/app/gpu/kernels.js";
 import { Backend } from "../../docs/app/backend.js";
 import { runSurvey } from "../../docs/app/driver.js";
+import { makeTasks } from "../../docs/app/inputs.js";
 
 /** @param {string} p */
 const read = (p) => JSON.parse(readFileSync(new URL(p, import.meta.url), "utf8"));
@@ -15,10 +16,10 @@ const read = (p) => JSON.parse(readFileSync(new URL(p, import.meta.url), "utf8")
  */
 async function setup(dataset, pick, M = undefined) {
   const fw = read(`../../docs/app/data/examples/${dataset}/framework.json`);
-  const task = pick(fw.tasks);
+  const task = pick(await makeTasks(fw));
   const { device, adapterInfo } = await openDevice({ allowSoftware: true });
   const arithmetic = await chooseArithmetic(device, read("../../docs/app/data/probe.json"));
-  const kernels = new Kernels(read(`../../docs/app/data/examples/${dataset}/kernels-${arithmetic.name}.json`));
+  const kernels = new Kernels(read(`../../docs/app/data/kernels-${arithmetic.name}.json`));
   return { fw, task, device, software: isSoftware({ info: adapterInfo }),
            b: await Backend.open(device, kernels, arithmetic, fw, task, { M }) };
 }
@@ -50,9 +51,9 @@ test("no submission of any NCLDV gene comes near the browser's limit", { timeout
   // The cost of a pass grows with the walker count and the pattern count,
   // which differ from gene to gene, so every gene's first batch is timed.
   const fw = read("../../docs/app/data/examples/ncldv_markers/framework.json");
-  for (const t of fw.tasks) {
+  for (const gene of Object.keys(fw.alignments)) {
     const { task, device, b, software } = await setup("ncldv_markers",
-      (tasks) => tasks.find((x) => x.gene === t.gene));
+      (tasks) => tasks.find((x) => x.gene === gene));
     const keys = await b.readKeys(0);
     await b.submitBatch(keys, b.task.per_checkpoint, -Infinity);
     if (software) {

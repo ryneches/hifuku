@@ -174,6 +174,12 @@ describe only what is current.
   bit, and `restrictTree` (`tree.js`) restricts a tree as
   `HifukuTree.restrict` does. `branchScore` (`metric.js`) gives the
   normalized branch-score distance of `BranchScoreMetric`, bit for bit.
+- The browser application makes each gene's task and its digest when an
+  example loads (`makeTask` in `docs/app/inputs.js`). The export no longer
+  writes tasks: a framework file holds the run's parameters
+  (`requested`), and one kernel file for each arithmetic variant
+  (`docs/app/data/kernels-<variant>.json`) serves every dataset. Python's
+  tasks are in the fixture `web/fixtures/setup.json`.
 - The browser application can make a task, and the framework and task
   digests, from the FASTA texts alone, as Python makes them
   (`buildTask` in `docs/app/inputs.js`, `docs/app/digest.js`). The host

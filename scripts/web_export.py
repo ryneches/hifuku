@@ -6,18 +6,23 @@ targets ``docs``, ``serve``, ``test-web`` and ``smoke`` run ``export`` first.
 
     python scripts/web_export.py
 
-writes ``docs/app/data/``, which holds the example datasets with their
-frameworks, prepared surveys and WGSL sources, and ``web/fixtures/``, which
-holds the values that the JavaScript tests compare with.  Everything comes
-from the Python code of this checkout, run on this machine's WebGPU device
-and sized to the WebGPU default limits.  ``tests/test_web_export.py`` fails
-while the committed files differ from what this script writes.
+writes ``docs/app/data/`` and ``web/fixtures/``.  ``docs/app/data/`` holds
+the page's data:
 
-A prepared survey is what ``DeviceBackend.prepare`` and ``seed`` leave on the
-device: the script records every buffer allocation, write and kernel run of
-those two calls with :func:`hifuku.wgsl.resident.recording`, and the browser
-replays the record.  The record names each kernel by its role, so that the
-browser runs it in the arithmetic variant that its own device passes.
+- the framework file of each example dataset: the FASTA text of each
+  alignment, the chart's anchors, the run's parameters and the constants;
+- one kernel file for each arithmetic variant, which serves every dataset;
+- the probe, profile and benchmark files.
+
+The page makes everything else from the FASTA texts: the trees, the chart,
+each gene's task and its digest, and the setup on the device.
+``web/fixtures/`` holds what Python made from the same data, which the
+JavaScript tests compare with.  For each task, that includes the task
+itself and its recorded setup: every buffer allocation, write and kernel
+run of ``DeviceBackend.prepare`` and ``seed``, recorded with
+:func:`hifuku.wgsl.resident.recording`.  Everything comes from the Python
+code of this checkout, run on this machine's WebGPU device and sized to the
+WebGPU default limits.
 """
 from __future__ import annotations
 
@@ -369,20 +374,22 @@ def kernel_template(role: str, source: str) -> str:
     return template
 
 
-def same_templates(app: Path) -> None:
-    """Refuse an export whose datasets have different templates of a kernel
-    in one variant.  The datasets differ in their taxa and their models, so
-    equal templates show that the placeholders hold every constant that the
-    size of a task and its model set."""
-    for variant in {p.name for p in (app / "examples").glob("*/kernels-*.json")}:
-        files = {d: json.loads((app / "examples" / d / variant).read_text()) for d in DATASETS}
-        first, *rest = DATASETS
-        for d in rest:
-            if files[d]["templates"] != files[first]["templates"]:
-                differ = sorted(r for r in files[first]["templates"]
-                                if files[d]["templates"].get(r) != files[first]["templates"][r])
+def shared_kernels(by_dataset: dict) -> dict:
+    """The kernel file of each variant, one for every dataset.  An export
+    whose datasets have different templates of a kernel in one variant is
+    refused.  The datasets differ in their taxa and their models, so equal
+    templates show that the placeholders hold every constant that the size
+    of a task and its model set, and that a reader's own data can use the
+    same kernels."""
+    first, *rest = DATASETS
+    for d in rest:
+        for variant, k in by_dataset[d].items():
+            want = by_dataset[first][variant]["templates"]
+            if k["templates"] != want:
+                differ = sorted(r for r in want if k["templates"].get(r) != want[r])
                 raise RuntimeError(f"{variant}: the templates of {', '.join(differ)} differ "
                                    f"between {first} and {d}")
+    return by_dataset[first]
 
 
 def fill_template(template: str, values: dict) -> str:
@@ -534,11 +541,11 @@ def _unsized(record: dict) -> dict:
     return out
 
 
-def export_dataset(dataset: str, out: Path) -> dict:
-    """Write the framework file and the kernel file of each variant, and
-    return, by gene, what Python made at the export's walker count: the
-    walker count, the recorded setup, and the digest of each kernel in each
-    variant."""
+def export_dataset(dataset: str, out: Path) -> tuple:
+    """Write the framework file, and return the kernels of each variant and,
+    by gene, what Python made at the export's walker count: the task as the
+    page makes it (inputs.js, makeTask), the walker count, the recorded
+    setup, and the digest of each kernel in each variant."""
     from hifuku.constants import (
         ARCHIVE_WALK_M, DEVICE_PASSES_PER_CHECKPOINT, GAIN_FIXED_BITS,
         HALT_QD_GUARD_DOUBLINGS, HALT_QD_GUARD_VARIATIONS, HALT_QD_MIN_CHECKPOINTS,
@@ -620,7 +627,8 @@ def export_dataset(dataset: str, out: Path) -> dict:
             if first is None:
                 first = record
                 made["setup"] = setup
-                records.append(_unsized(record))
+                made["task"] = _unsized(record)
+                records.append(record)
             else:
                 differs = [part for part, same in (("record", record == first),
                                                    ("setup", setup == made["setup"]))
@@ -707,12 +715,15 @@ def export_dataset(dataset: str, out: Path) -> dict:
         # their words per slot: the offsets of a kernel template's layout.
         "layout": {"cand_fields": [[n, int(w)] for n, w in _CAND_FIELDS],
                    "pool_fields": [[n, int(w)] for n, w in _POOL_FIELDS]},
-        "tasks": records,
+        # The run's parameters as the batch asks for them, the same for every
+        # task.  The page makes each gene's task from them (inputs.js,
+        # makeTask); Python's tasks are in web/fixtures/setup.json.
+        "requested": records[0]["inputs"]["requested"],
     }
+    if any(r["inputs"]["requested"] != framework_file["requested"] for r in records):
+        raise RuntimeError(f"{dataset}: the tasks ask for different run parameters")
     _dump(out / "examples" / dataset / "framework.json", framework_file)
-    for name, k in kernels.items():
-        _dump(out / "examples" / dataset / f"kernels-{name}.json", k)
-    return recorded
+    return kernels, recorded
 
 
 # -- fixtures for the JavaScript tests -------------------------------------------
@@ -1183,13 +1194,13 @@ def main(argv=None) -> None:
         _dump(args.app / "probe.json", probe())
         _dump(args.app / "profile.json", profile_probes())
         _dump(args.app / "bench.json", bench_kernels())
-        recorded = {dataset: export_dataset(dataset, args.app) for dataset in DATASETS}
-        same_templates(args.app)
-        _dump(args.fixtures / "setup.json", recorded)
+        exported = {dataset: export_dataset(dataset, args.app) for dataset in DATASETS}
+        for name, k in shared_kernels({d: e[0] for d, e in exported.items()}).items():
+            _dump(args.app / f"kernels-{name}.json", k)
+        _dump(args.fixtures / "setup.json", {d: e[1] for d, e in exported.items()})
         synthetic = json.loads((args.app / "examples" / "synthetic_2d"
                                 / "framework.json").read_text())
-        _dump(args.fixtures / "params.json",
-              params_fixture(synthetic["tasks"][0]["inputs"]["requested"]))
+        _dump(args.fixtures / "params.json", params_fixture(synthetic["requested"]))
         constants = json.loads((args.app / "examples" / "synthetic_2d"
                                 / "framework.json").read_text())["constants"]
         # The charts of the exported datasets, and two thin triangles whose
