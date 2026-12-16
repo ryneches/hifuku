@@ -23,7 +23,7 @@ EXPORT_INPUTS := scripts/web_export.py \
 EXPORT_STAMP := docs/app/data/.exported
 
 .DEFAULT_GOAL := help
-.PHONY: help sync fixtures export docs serve test-py test-datasets test-web smoke check refs
+.PHONY: help sync fixtures export clean docs serve test-py test-datasets test-web smoke check refs
 
 help: ## List the targets.
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | \
@@ -45,6 +45,17 @@ $(EXPORT_STAMP): $(EXPORT_INPUTS)
 	$(PYTHON) scripts/web_export.py
 	@touch $@
 
+# Every output of sync, fixtures, export and docs.  A file that the scripts no
+# longer write survives in these folders until they are removed, and a test
+# that reads it passes here but fails on a fresh checkout.  The copies and the
+# conformance fixtures are committed; sync and fixtures write them again with
+# the same bytes, and the test targets run both.  references/refs.bib (refs,
+# which needs the network and is edited by hand) and web/node_modules (the
+# installed dependencies) stay.
+clean: ## Remove every generated file: copies, conformance fixtures, export, site/.
+	rm -rf docs/app/lib docs/app/widgets packages/exact/conformance packages/phylo/conformance
+	rm -rf docs/app/data web/fixtures site
+
 refs: ## Fetch references/refs.bib from Crossref (needs HIFUKU_CROSSREF_MAILTO). Run by hand only.
 	scripts/build_refs.sh
 
@@ -58,7 +69,7 @@ serve: sync export ## Serve the documentation at localhost:8000, rebuilt on each
 
 # -- checks ------------------------------------------------------------------
 
-test-py: sync ## Run the Python tests (extra arguments: PYTEST_ARGS).
+test-py: sync fixtures ## Run the Python tests (extra arguments: PYTEST_ARGS).
 	$(PYTHON) -m pytest $(PYTEST_ARGS)
 
 test-datasets: ## Run the tests of the example data.
@@ -68,7 +79,7 @@ web/node_modules: web/package-lock.json
 	cd web && npm ci
 	@touch $@
 
-test-web: sync export web/node_modules ## Check the JavaScript types and run the browser tests.
+test-web: sync fixtures export web/node_modules ## Check the JavaScript types and run the browser tests.
 	cd web && npm run check
 	cd web && npm test
 

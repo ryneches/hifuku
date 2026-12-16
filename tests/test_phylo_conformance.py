@@ -1,5 +1,6 @@
 """The conformance fixtures of @hifuku/phylo are the ones the references write now."""
 import importlib.util
+import json
 from pathlib import Path
 
 import pytest
@@ -23,7 +24,15 @@ def test_the_package_holds_every_fixture_and_no_other():
     assert have == set(_WRITER.FIXTURES), "run python scripts/phylo_conformance.py"
 
 
+def _data(text: str) -> dict:
+    """A fixture without its record of the Python and numpy versions that
+    wrote it, which differ from one test environment to another."""
+    value = json.loads(text)
+    value.pop("reference")
+    return value
+
+
 @pytest.mark.parametrize("name", sorted(_WRITER.FIXTURES))
 def test_a_fixture_is_current(name):
-    assert (_WRITER.TARGET / name).read_text() == _WRITER.text_of(name), \
+    assert _data((_WRITER.TARGET / name).read_text()) == _data(_WRITER.text_of(name)), \
         f"{name} differs; run python scripts/phylo_conformance.py"

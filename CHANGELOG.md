@@ -181,7 +181,10 @@ describe only what is current.
   file it reads is newer than its last run), `refs`, `docs`, `serve`,
   `test-py`, `test-datasets`, `test-web`, `smoke` and `check`. Each target
   runs the targets that it needs first. CI writes the export and builds the
-  site with `make export` and `make docs`.
+  site with `make export` and `make docs`. `make clean` removes every
+  generated file (the copies, the conformance fixtures, the export, the
+  browser fixtures and `site/`), so that a test that reads a file no script
+  writes any more fails locally as it fails on a fresh checkout.
 
 ### Changed
 - The Jukes-Cantor and Kimura distance corrections of neighbor joining use

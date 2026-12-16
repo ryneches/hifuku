@@ -58,10 +58,6 @@ jobs:
         # and the log keeps them for the run in which it happens.
         run: python -m numba -s
 
-      - name: Install test fixtures
-        # Install the conformance test fixtures.
-        run: make fixtures
-
       - name: Run the test suite with coverage
         # The GPU tests skip on a runner without CUDA.  The CPU tests run.
         # .coveragerc.ci omits the device modules the runner cannot execute.
@@ -138,9 +134,6 @@ jobs:
       - name: Show the WebGPU adapter
         run: python -c "from hifuku.wgsl.device import adapter_summary, fused_fma, rounds_to_nearest; print(adapter_summary(), 'fused fma:', fused_fma(), 'rounds to nearest:', rounds_to_nearest())"
 
-      - name: Install test fixtures
-        run: make fixtures
-
       - name: Run the test suite
         run: pytest -q
 
@@ -183,9 +176,6 @@ jobs:
 
       - name: Write the export
         run: make export
-
-      - name: Install test fixtures
-        run: make fixtures
 
       - name: Set up Node
         uses: actions/setup-node@v7
