@@ -174,6 +174,13 @@ describe only what is current.
   bit, and `restrictTree` (`tree.js`) restricts a tree as
   `HifukuTree.restrict` does. `branchScore` (`metric.js`) gives the
   normalized branch-score distance of `BranchScoreMetric`, bit for bit.
+- A file of Newick trees dropped on the browser application's chart is a
+  layer of pins at the trees' places. The readout names a tree with no
+  place and gives the reason. A click on a pin shows its tree, named by its
+  file and its rank in the file. The chart widget (`widgets/simplex`) has
+  the fields `elites`, `layers` and `pin`, and a pill of layer buttons. A
+  click on a layer's button gives the layer its next display mode: hidden,
+  visible, labeled, trajectory, or labeled trajectory.
 - The browser application places a tree on a chart as
   `archive.locate_tree` does, bit for bit (`locateTree` in
   `docs/app/chart.js`), and reads files of several Newick trees

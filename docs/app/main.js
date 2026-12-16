@@ -9,6 +9,8 @@ import { createTools, icon, ICONS } from "./tools.js";
 import { createPause, runSurvey } from "./driver.js";
 import { loadFramework, surveyJson } from "./format.js";
 import { parseTask, prepareFramework } from "./inputs.js";
+import { layerFromText, looksLikeNewick, pinKey, pinOfKey, placeLayer } from "./layers.js";
+/** @typedef {import("./layers.js").LayerSource} LayerSource */
 import { Session } from "./session.js";
 import { createSettings, describeMeasurements, ITEMS } from "./settings.js";
 import { chooseArithmetic, GpuUnavailable, openDevice } from "./gpu/device.js";
@@ -588,10 +590,67 @@ async function main() {
   /** @type {string|null} */
   let selectedKey = null;
   const clearSelection = () => { if (selectedKey !== null) link.publish({ kind: "select", key: null }); };
+
+  // The layers of trees that the reader drops on the chart (layers.js), in
+  // the order they came, each placed on the chart of the framework shown.
+  /** @type {LayerSource[]} */
+  let layers = [];
+  /** The reason each tree of a layer has no place, by the layer's id. @type {Map<string, Map<number, string>>} */
+  const unplaced = new Map();
+  /** Place every layer on the framework's chart, and give the layers to the chart. */
+  const showLayers = () => {
+    const prepared = framework ? prepareFramework(framework) : null;
+    unplaced.clear();
+    chartModel.set("layers", layers.map((layer) => {
+      const { points, missing } = prepared ? placeLayer(layer, prepared)
+        : { points: new Float64Array(2 * layer.trees.length).fill(NaN), missing: new Map() };
+      unplaced.set(layer.id, missing);
+      return { id: layer.id, label: layer.label, color: layer.color, mode: layer.mode, points };
+    }));
+  };
+  // A layer's button in the chart cycles its mode; the layers keep it.
+  chartModel.on("change:layers", () => {
+    const modes = new Map(/** @type {any[]} */ (chartModel.get("layers")).map((l) => [l.id, l.mode]));
+    for (const layer of layers) layer.mode = modes.get(layer.id) ?? layer.mode;
+  });
+  /**
+   * The name of a pin: its layer and its rank in the layer's file.
+   * @param {string} id @param {number} index
+   */
+  const pinName = (id, index) => {
+    const layer = layers.find((l) => l.id === id);
+    return layer ? `${layer.label}, tree ${index + 1} of ${layer.trees.length}` : id;
+  };
+  /**
+   * The tree widget's entry for a pin: the tree's Newick text, and a caption
+   * of its name and, for a tree with no place on this chart, the reason.
+   * @param {string} id @param {number} index
+   * @returns {{newick: string, caption: string}}
+   */
+  const pinEntry = (id, index) => {
+    const tree = layers.find((l) => l.id === id)?.trees[index];
+    if (!tree) return { newick: "", caption: `${pinName(id, index)} is no longer loaded.` };
+    const why = unplaced.get(id)?.get(index);
+    return { newick: tree.tree ? tree.text : "",
+      caption: why ? `${pinName(id, index)}: no place on this chart, as ${why}.` : pinName(id, index) };
+  };
+  // A click on a pin selects its tree, which the tree tool then shows.
+  chartModel.on("change:pin", () => {
+    const pin = chartModel.get("pin");
+    if (pin) link.publish({ kind: "select", key: pinKey(pin.layer, pin.index) });
+    else if (pinOfKey(selectedKey)) clearSelection();
+  });
+  /** The name of a selection: a niche, or a pin. @param {string} key */
+  const selectionName = (key) => {
+    const pin = pinOfKey(key);
+    return pin ? pinName(pin.layer, pin.index) : `Niche (${key.replace(",", ", ")})`;
+  };
   link.subscribe((event) => {
     if (event.kind !== "select") return;
     selectedKey = event.key;
-    for (const pin of pins) pin.textContent = event.key === null ? "" : `Niche (${event.key.replace(",", ", ")})`;
+    // A selection of anything but a pin clears the chart's pin.
+    if (!pinOfKey(event.key) && chartModel.get("pin")) chartModel.set("pin", null);
+    for (const pin of pins) pin.textContent = event.key === null ? "" : selectionName(event.key);
     // A selected niche raises the sheet, showing its trace and its tree.  In
     // a compact wide layout it keeps the tool that is showing; with none
     // chosen yet, it shows the niche's tree.
@@ -618,6 +677,44 @@ async function main() {
   });
   // A click on the canvas area, outside the chart, also clears the selection.
   canvasArea.addEventListener("click", (e) => { if (e.target !== root.querySelector("canvas.simplex")) clearSelection(); });
+
+  // A file of Newick trees dropped on the chart is a new layer of pins.
+  canvasArea.addEventListener("dragover", (e) => {
+    if (!e.dataTransfer?.types.includes("Files")) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = "copy";
+    canvasArea.classList.add("dropping");
+  });
+  canvasArea.addEventListener("dragleave", (e) => {
+    if (!canvasArea.contains(/** @type {Node|null} */ (e.relatedTarget))) canvasArea.classList.remove("dropping");
+  });
+  canvasArea.addEventListener("drop", (e) => {
+    canvasArea.classList.remove("dropping");
+    const files = Array.from(e.dataTransfer?.files ?? []);
+    if (!files.length) return;
+    e.preventDefault();
+    act(async () => {
+      const notes = [];
+      for (const file of files) {
+        const text = await file.text();
+        if (!looksLikeNewick(text)) {
+          notes.push(`${file.name} is not a file of Newick trees, so it was not loaded.`);
+          continue;
+        }
+        const layer = layerFromText(file.name, text, new Set(layers.map((l) => l.id)));
+        layers = [...layers, layer];
+        showLayers();
+        const missing = unplaced.get(layer.id) ?? new Map();
+        const n = layer.trees.length;
+        const [first] = missing;
+        notes.push(`${layer.label}: ${n === 1 ? "1 tree" : `${n.toLocaleString()} trees`}` + (first
+          ? `, of which ${missing.size.toLocaleString()} ${missing.size === 1 ? "has" : "have"} no place on this ` +
+            `chart (tree ${first[0] + 1}, as ${first[1]}${missing.size > 1 ? ", and others" : ""}).` : "."));
+      }
+      readout.textContent = notes.join(" ");
+      announce.urgent(readout.textContent);
+    });
+  });
 
   /** @type {any} */
   let framework = null;
@@ -737,6 +834,8 @@ async function main() {
     framework = await loadFramework(data(`examples/${example.value}/framework.json`));
     kernels = await Kernels.load(data(`examples/${example.value}/kernels-${arithmetic.name}.json`));
     chartModel.set("support", framework.constants.wendland_support_factor);
+    // The layers' trees have their places on this framework's chart.
+    showLayers();
     const assigned = new Set(framework.chart.genes);
     gene.replaceChildren(...framework.tasks.map((/** @type {any} */ t) =>
       el("option", { value: t.gene }, [assigned.has(t.gene) ? `${t.gene} (assigned)` : t.gene])));
@@ -925,6 +1024,8 @@ async function main() {
    * @returns {Promise<{newick: string, caption: string}>}
    */
   async function entryFor(key) {
+    const pin = pinOfKey(key);
+    if (pin) return pinEntry(pin.layer, pin.index);
     const [i, j] = key.split(",").map(Number);
     const trace = session.traceOf(key);
     const head = traceModel.get("playhead");

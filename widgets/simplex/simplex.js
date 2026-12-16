@@ -292,7 +292,7 @@ function tickText(value, decimals) {
 
 /**
  * The numbers of a binary field, from any form a host gives it in.
- * @template {Int32ArrayConstructor|Float32ArrayConstructor} T
+ * @template {Int32ArrayConstructor|Float32ArrayConstructor|Float64ArrayConstructor} T
  * @param {any} value
  * @param {T} Type
  * @returns {InstanceType<T>}
@@ -348,6 +348,22 @@ const WHEEL_ZOOM = 0.002;
 const DRAG_PX = 4;
 /** How long after the last pan or zoom the contour map is drawn again at the new scale. */
 const CONTOUR_SETTLE_MS = 150;
+/** The radius of a pin, and how near a click must come to one, in CSS pixels. */
+const PIN_RADIUS = 3.5, PIN_HIT = 8;
+/**
+ * The display modes of a layer of trees, in the order a click on its icon
+ * cycles through them, as a map's layers cycle.
+ */
+const LAYER_MODES = ["hidden", "visible", "labeled", "trajectory", "labeled-trajectory"];
+/** What each mode is called, for a layer icon's title. */
+const LAYER_MODE_NAMES = { hidden: "hidden", visible: "shown", labeled: "shown with labels",
+  trajectory: "shown as a trajectory", "labeled-trajectory": "shown as a trajectory with labels" };
+/**
+ * A layer of trees over the elites: its id, its label (a file's name), its
+ * color, the places of its trees (lambda1, lambda2) in file order, NaN for a
+ * tree with no place, and its display mode (LAYER_MODES).
+ * @typedef {{id: string, label: string, color: string, points: ArrayLike<number>, mode: string}} Layer
+ */
 /** The automatic gap: none for cells smaller than this many pixels across. */
 const GAP_FROM = 12;
 /** The automatic gap for larger cells: this fraction of a cell, in these bounds. */
@@ -424,6 +440,16 @@ class View {
     this.places = new Map();
     /** The contour view's support, as a multiple of Shepard's density radius. */
     this.support = 1;
+    /** Whether the elites, layer 0, are drawn. */
+    this.elites = true;
+    /**
+     * The layers of trees over the elites, each a set of pins at the trees'
+     * places (lambda1, lambda2, NaN for a tree with no place), in file order.
+     * @type {Layer[]}
+     */
+    this.layers = [];
+    /** The selected pin, by its layer's id and its index. @type {{layer: string, index: number}|null} */
+    this.pin = null;
   }
 
   /**
@@ -878,7 +904,9 @@ class View {
       corners.forEach(([x, y], k) => (k ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
       ctx.closePath();
     };
-    if (this.mode === "contour") {
+    if (!this.elites) {
+      // The elites' layer is hidden: no cells and no contour map.
+    } else if (this.mode === "contour") {
       // The contour map, drawn once for each set of values, size of the
       // canvas, and pan and zoom, and then copied.  A map drawn at another
       // pan and zoom is moved and scaled to this one, until settleContour
@@ -910,14 +938,14 @@ class View {
     }
     // The hovered cell has a thin outline; the selected one a thick outline
     // with a white edge inside, which shows on the dark colors too.
-    if (this.hover !== null && this.hover !== this.selected && this.values.has(this.hover)) {
+    if (this.elites && this.hover !== null && this.hover !== this.selected && this.values.has(this.hover)) {
       const [i, j] = this.hover.split(",").map(Number);
       path(g.corners(i, j).map(to));
       ctx.lineWidth = 1.5;
       ctx.strokeStyle = OUTLINE;
       ctx.stroke();
     }
-    if (this.selected !== null && this.values.has(this.selected)) {
+    if (this.elites && this.selected !== null && this.values.has(this.selected)) {
       const [i, j] = this.selected.split(",").map(Number);
       path(g.corners(i, j).map(to));
       ctx.lineWidth = 3;
@@ -932,6 +960,7 @@ class View {
     ctx.lineWidth = 1;
     ctx.strokeStyle = "#888";
     ctx.stroke();
+    this.paintLayers(ctx, to);
     const style = getComputedStyle(this.canvas);
     ctx.fillStyle = style.color || "#333";
     // Each label outside the triangle, with a halo of the background so that
@@ -954,6 +983,121 @@ class View {
       ctx.fillStyle = text;
       ctx.fillText(name, at.x, at.y);
     });
+  }
+
+  /**
+   * The canvas points of a layer's pins, null for a tree with no place.
+   * @param {Layer} layer @param {(p: number[]) => number[]} to
+   */
+  pinPoints(layer, to) {
+    const g = /** @type {any} */ (this.geometry);
+    const n = Math.floor(layer.points.length / 2);
+    return Array.from({ length: n }, (_, k) => {
+      const l1 = layer.points[2 * k], l2 = layer.points[2 * k + 1];
+      return Number.isFinite(l1) && Number.isFinite(l2) ? to(g.point(l1, l2)) : null;
+    });
+  }
+
+  /**
+   * Draw the layers of trees over the elites: each visible layer's pins, a
+   * trajectory through them in file order where its mode asks for one (broken
+   * at a tree with no place), and each pin's rank in the file where its mode
+   * asks for labels.  The selected pin has a ring.
+   * @param {CanvasRenderingContext2D} ctx @param {(p: number[]) => number[]} to
+   */
+  paintLayers(ctx, to) {
+    const s = this.scale();
+    const r = PIN_RADIUS * s;
+    const style = getComputedStyle(this.canvas);
+    const text = style.color || "#333";
+    const halo = style.getPropertyValue("--simplex-halo").trim()
+      || (lightness(text) > 0.5 ? "rgb(0 0 0 / 0.75)" : "rgb(255 255 255 / 0.85)");
+    for (const layer of this.layers) {
+      if (!LAYER_MODES.includes(layer.mode) || layer.mode === "hidden") continue;
+      const points = this.pinPoints(layer, to);
+      if (layer.mode === "trajectory" || layer.mode === "labeled-trajectory") {
+        ctx.save();
+        ctx.strokeStyle = layer.color;
+        ctx.globalAlpha = 0.7;
+        ctx.lineWidth = 1.5 * s;
+        ctx.lineJoin = "round";
+        ctx.beginPath();
+        let open = false;
+        for (const p of points) {
+          if (!p) {
+            open = false;
+            continue;
+          }
+          if (open) ctx.lineTo(p[0], p[1]);
+          else ctx.moveTo(p[0], p[1]);
+          open = true;
+        }
+        ctx.stroke();
+        ctx.restore();
+      }
+      points.forEach((p, k) => {
+        if (!p) return;
+        ctx.beginPath();
+        ctx.arc(p[0], p[1], r, 0, 2 * Math.PI);
+        ctx.fillStyle = layer.color;
+        ctx.fill();
+        ctx.lineWidth = s;
+        ctx.strokeStyle = halo;
+        ctx.stroke();
+        if (this.pin && this.pin.layer === layer.id && this.pin.index === k) {
+          ctx.beginPath();
+          ctx.arc(p[0], p[1], r + 3 * s, 0, 2 * Math.PI);
+          ctx.lineWidth = 2 * s;
+          ctx.strokeStyle = OUTLINE;
+          ctx.stroke();
+        }
+      });
+      if (layer.mode === "labeled" || layer.mode === "labeled-trajectory") {
+        ctx.font = `${10 * s}px sans-serif`;
+        ctx.textAlign = "left";
+        ctx.textBaseline = "bottom";
+        ctx.lineJoin = "round";
+        points.forEach((p, k) => {
+          if (!p) return;
+          const x = p[0] + r + 2 * s, y = p[1] - r;
+          ctx.lineWidth = 3 * s;
+          ctx.strokeStyle = halo;
+          ctx.strokeText(String(k + 1), x, y);
+          ctx.fillStyle = text;
+          ctx.fillText(String(k + 1), x, y);
+        });
+      }
+    }
+  }
+
+  /**
+   * The pin under a position in CSS pixels from the canvas's content box,
+   * the nearest within PIN_HIT pixels, of the layers drawn last first; or null.
+   * @param {number} cssX @param {number} cssY
+   * @returns {{layer: string, index: number}|null}
+   */
+  pinAt(cssX, cssY) {
+    if (!this.geometry) return null;
+    const g = this.geometry;
+    let best = null;
+    let bestDistance = PIN_HIT;
+    for (let i = this.layers.length - 1; i >= 0; i--) {
+      const layer = this.layers[i];
+      if (!LAYER_MODES.includes(layer.mode) || layer.mode === "hidden") continue;
+      const n = Math.floor(layer.points.length / 2);
+      for (let k = 0; k < n; k++) {
+        const l1 = layer.points[2 * k], l2 = layer.points[2 * k + 1];
+        if (!Number.isFinite(l1) || !Number.isFinite(l2)) continue;
+        const [x, y] = this.toCss(g.point(l1, l2));
+        const d = Math.hypot(x - cssX, y - cssY);
+        if (d <= bestDistance) {
+          bestDistance = d;
+          best = { layer: layer.id, index: k };
+        }
+      }
+      if (best) return best;
+    }
+    return null;
   }
 
   /**
@@ -1010,10 +1154,16 @@ const STYLE = `
   border: 0; background: none; color: inherit; font: inherit; font-size: 16px; line-height: 1; cursor: pointer; }
 :where(.simplex-zoom button + button) { border-top: 1px solid rgb(128 128 128 / 0.5); }
 :where(.simplex-zoom button:disabled) { opacity: 0.4; cursor: default; }
+:where(.simplex-layers) { position: absolute; right: 8px; top: 8px; display: flex; flex-direction: column;
+  border: 1px solid rgb(128 128 128 / 0.5); border-radius: 5px; overflow: hidden; background: Canvas; }
+:where(.simplex-layers[hidden]) { display: none; }
+:where(.simplex-layers button) { display: grid; place-items: center; width: 28px; height: 28px; padding: 0;
+  border: 0; background: none; color: inherit; cursor: pointer; }
+:where(.simplex-layers button + button) { border-top: 1px solid rgb(128 128 128 / 0.5); }
 :where(.simplex-scale) { position: absolute; left: 8px; bottom: ${SCALE_OFFSET}px; border-radius: 5px;
   pointer-events: none; background: color-mix(in srgb, Canvas 85%, transparent); font-family: sans-serif; }
 @media (pointer: coarse) {
-  :where(.simplex-zoom button) { width: 40px; height: 40px; }
+  :where(.simplex-zoom button, .simplex-layers button) { width: 40px; height: 40px; }
   :where(.simplex-zoom [data-zoom="in"], .simplex-zoom [data-zoom="out"]) { display: none; }
   :where(.simplex-zoom:has([data-zoom="fit"]:disabled)) { display: none; }
 }`;
@@ -1104,6 +1254,50 @@ function drawScale(svg, view, label, gradient, mark = null) {
   svg.replaceChildren(...parts);
 }
 
+/**
+ * The icon of a layer's button, which shows its display mode: a faint ring
+ * when hidden, a dot when shown, two dots joined for a trajectory, and a
+ * small 1 where labels show.  The elites' icon is a small grid of cells.
+ * @param {string} color @param {string} mode @param {boolean} [elites]
+ */
+function layerIcon(color, mode, elites = false) {
+  const hidden = mode === "hidden";
+  const fill = hidden ? "none" : color;
+  const stroke = hidden ? "currentColor" : color;
+  const opacity = hidden ? ' opacity="0.45"' : "";
+  let body;
+  if (elites) {
+    body = [[3, 3], [9, 3], [3, 9], [9, 9]].map(([x, y]) =>
+      `<rect x="${x}" y="${y}" width="5" height="5" rx="1" fill="${hidden ? "none" : "currentColor"}" ` +
+      `stroke="currentColor" stroke-width="1"/>`).join("");
+  } else if (mode === "trajectory" || mode === "labeled-trajectory") {
+    body = `<path d="M4 12 L12 5" stroke="${stroke}" stroke-width="1.6"/>` +
+      `<circle cx="4" cy="12" r="2.6" fill="${fill}" stroke="${stroke}"/>` +
+      `<circle cx="12" cy="5" r="2.6" fill="${fill}" stroke="${stroke}"/>`;
+  } else {
+    body = `<circle cx="7" cy="9" r="3.6" fill="${fill}" stroke="${stroke}" stroke-width="1.2"/>`;
+  }
+  if (mode === "labeled" || mode === "labeled-trajectory") {
+    body += '<text x="12.5" y="7" font-size="6.5" font-family="sans-serif" fill="currentColor" ' +
+      'text-anchor="middle">1</text>';
+  }
+  return `<svg viewBox="0 0 16 16" width="16" height="16" fill="none" aria-hidden="true"${opacity}>${body}</svg>`;
+}
+
+/**
+ * The layers of a model's layers field, each checked: a layer needs an id
+ * and its points; a mode outside LAYER_MODES is "visible".
+ * @param {any} value
+ * @returns {Layer[]}
+ */
+function layersOf(value) {
+  if (!Array.isArray(value)) return [];
+  return value.filter((l) => l && typeof l.id === "string" && l.points).map((l) => ({
+    id: l.id, label: String(l.label ?? l.id), color: String(l.color ?? "#555"),
+    points: numbers(l.points, Float64Array), mode: LAYER_MODES.includes(l.mode) ? l.mode : "visible",
+  }));
+}
+
 /** The icon of the fit button: four corners of a frame. */
 const FIT_ICON = '<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" '
   + 'stroke-width="1.6" aria-hidden="true"><path d="M2 6V2h4M10 2h4v4M14 10v4h-4M6 14H2v-4"/></svg>';
@@ -1148,9 +1342,15 @@ function render({ model, el }) {
   scale.setAttribute("class", "simplex-scale");
   scale.setAttribute("role", "img");
   const gradient = `simplex-scale-${++scaleCount}`;
+  // The layers: one button for the elites, layer 0, and one for each layer
+  // of trees, each of which cycles its layer's display mode.
+  const layerPill = document.createElement("div");
+  layerPill.className = "simplex-layers";
+  layerPill.setAttribute("role", "group");
+  layerPill.setAttribute("aria-label", "Layers");
   const frame = document.createElement("div");
   frame.className = "simplex-frame";
-  frame.append(canvas, scale, controls);
+  frame.append(canvas, scale, controls, layerPill);
   el.replaceChildren(style, frame);
   const view = new View(canvas);
   // The color scale follows every drawing: its range, its view and the
@@ -1173,6 +1373,7 @@ function render({ model, el }) {
     view.support = typeof support === "number" && support > 0 ? support : 1;
     view.setValues(numbers(model.get("cells"), Int32Array), numbers(model.get("values"), Float32Array),
       numbers(model.get("places"), Float32Array));
+    takeLayers();
     // The home view keeps out of the color scale's row at the bottom, from
     // before the first values come, so that the chart does not move then.
     const offset = parseFloat(getComputedStyle(scale).bottom);
@@ -1181,8 +1382,58 @@ function render({ model, el }) {
     fit.disabled = view.atHome();
     view.draw();
   };
+  /** Take the elites' visibility, the layers and the selected pin from the model. */
+  function takeLayers() {
+    view.elites = model.get("elites") !== false;
+    view.layers = layersOf(model.get("layers"));
+    const pin = model.get("pin");
+    view.pin = pin && typeof pin.layer === "string" && Number.isInteger(pin.index) ? pin : null;
+    drawLayerPill();
+  }
+  /** A change of the layers alone: no new values, so no new contour map. */
+  const readLayers = () => {
+    takeLayers();
+    view.draw();
+  };
+  /** The buttons of the layers' pill, made again whenever the layers change. */
+  function drawLayerPill() {
+    const layers = view.layers;
+    layerPill.hidden = layers.length === 0;
+    /**
+     * @param {string} title @param {string} html @param {() => void} act
+     */
+    const make = (title, html, act) => {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.title = title;
+      b.setAttribute("aria-label", title);
+      b.innerHTML = html;
+      // As a zoom button: the click acts and goes no further.
+      b.addEventListener("click", (event) => {
+        event.stopPropagation();
+        act();
+      });
+      return b;
+    };
+    const elitesMode = view.elites ? "visible" : "hidden";
+    const buttons = [make(`Elites, ${view.elites ? "shown" : "hidden"}`, layerIcon("", elitesMode, true), () => {
+      model.set("elites", !view.elites);
+      model.save_changes();
+    })];
+    layers.forEach((layer, i) => {
+      buttons.push(make(`${layer.label}, ${LAYER_MODE_NAMES[/** @type {keyof LAYER_MODE_NAMES} */ (layer.mode)]}`,
+        layerIcon(layer.color, layer.mode), () => {
+          const next = LAYER_MODES[(LAYER_MODES.indexOf(layer.mode) + 1) % LAYER_MODES.length];
+          const all = /** @type {any[]} */ (model.get("layers"));
+          model.set("layers", all.map((l, k) => (k === i ? { ...l, mode: next } : l)));
+          model.save_changes();
+        }));
+    });
+    layerPill.replaceChildren(...buttons);
+  }
   /** @param {MouseEvent} event */
   const keyAt = (event) => {
+    if (!view.elites) return null;
     const r = canvas.getBoundingClientRect();
     const cell = view.cellAt(event.clientX - r.left - canvas.clientLeft, event.clientY - r.top - canvas.clientTop);
     if (!cell) return null;
@@ -1316,6 +1567,19 @@ function render({ model, el }) {
       event.stopPropagation();
       return;
     }
+    // A click on a pin selects it, over any cell under it; a click on the
+    // selected pin clears it.
+    const r = canvas.getBoundingClientRect();
+    const pin = view.pinAt(event.clientX - r.left - canvas.clientLeft, event.clientY - r.top - canvas.clientTop);
+    if (pin) {
+      const same = view.pin && view.pin.layer === pin.layer && view.pin.index === pin.index;
+      // The cell selection is cleared first, so that a host that clears the
+      // pin with the selection keeps the new pin.
+      if (!same && view.selected !== null) select(null);
+      model.set("pin", same ? null : pin);
+      model.save_changes();
+      return;
+    }
     const key = keyAt(event);
     // A click on the selected cell, or where there is no cell, clears the
     // selection; a click on another cell selects it.
@@ -1323,6 +1587,10 @@ function render({ model, el }) {
       if (view.selected !== null) select(null);
     } else {
       select(key);
+    }
+    if (key !== null && view.pin) {
+      model.set("pin", null);
+      model.save_changes();
     }
   };
   /** @param {KeyboardEvent} event */
@@ -1352,6 +1620,8 @@ function render({ model, el }) {
   read();
   const fields = ["geometry", "cells", "values", "places", "gap", "mode", "support", "scale"];
   for (const f of fields) model.on(`change:${f}`, read);
+  const layerFields = ["elites", "layers", "pin"];
+  for (const f of layerFields) model.on(`change:${f}`, readLayers);
   canvas.addEventListener("mousemove", onMove);
   canvas.addEventListener("click", onClick);
   canvas.addEventListener("keydown", onKey);
@@ -1372,6 +1642,7 @@ function render({ model, el }) {
     resized?.disconnect();
     off();
     for (const f of fields) model.off(`change:${f}`, read);
+    for (const f of layerFields) model.off(`change:${f}`, readLayers);
     model.off("change:mark", drawTheScale);
     canvas.removeEventListener("mousemove", onMove);
     canvas.removeEventListener("click", onClick);

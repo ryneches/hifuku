@@ -620,6 +620,109 @@ test("the home view keeps out of the color scale's row at the bottom, before any
   cleanup();
 });
 
+/**
+ * A model with one elite at cell (1, 1) and one layer of three trees: the
+ * first at the center of cell (1, 1), the second with no place, the third at
+ * the center of cell (2, 0).
+ * @param {string} group
+ */
+const layeredModel = (group) => createModel({
+  geometry, cells: Int32Array.from([1, 1]), values: Float32Array.from([-10]), selected: null, group,
+  layers: [{ id: "runs.nwk", label: "runs.nwk", color: "#1f77b4", mode: "visible",
+             points: [0.375, 0.375, NaN, NaN, 0.625, 0.125] }],
+  pin: null,
+});
+
+/**
+ * Dispatch a click at the place (lambda1, lambda2).
+ * @param {HTMLElement} el @param {number} l1 @param {number} l2
+ */
+function clickAt(el, l1, l2) {
+  const canvas = /** @type {HTMLCanvasElement} */ (el.querySelector("canvas"));
+  const view = viewOf(el);
+  const [x, y] = view.toCss(view.geometry.point(l1, l2));
+  canvas.dispatchEvent(new MouseEvent("click", { clientX: x, clientY: y }));
+}
+
+test("with no layers the layers' pill is hidden; with one it has a button for the elites and one for the layer", async () => {
+  const el = document.createElement("div");
+  const plain = await mount(simplex, el, modelOf("L0", [1, 1], [-10]));
+  expect(/** @type {HTMLElement} */ (el.querySelector(".simplex-layers")).hidden).toBe(true);
+  plain();
+  const cleanup = await mount(simplex, el, layeredModel("L1"));
+  const pill = /** @type {HTMLElement} */ (el.querySelector(".simplex-layers"));
+  expect(pill.hidden).toBe(false);
+  expect(Array.from(pill.querySelectorAll("button")).map((b) => b.title)).toEqual(["Elites, shown", "runs.nwk, shown"]);
+  cleanup();
+});
+
+test("a layer's button cycles its mode: hidden, shown, labeled, trajectory, labeled trajectory", async () => {
+  const model = layeredModel("L2");
+  const el = document.createElement("div");
+  const cleanup = await mount(simplex, el, model);
+  const modes = [];
+  for (let k = 0; k < 5; k++) {
+    /** @type {HTMLButtonElement} */ (el.querySelectorAll(".simplex-layers button")[1]).click();
+    modes.push(model.get("layers")[0].mode);
+  }
+  expect(modes).toEqual(["labeled", "trajectory", "labeled-trajectory", "hidden", "visible"]);
+  expect(viewOf(el).layers[0].mode).toBe("visible");
+  cleanup();
+});
+
+test("a click on a pin selects the pin over the cell under it, and a second click clears it", async () => {
+  const model = layeredModel("L3");
+  const el = document.createElement("div");
+  const cleanup = await mount(simplex, el, model);
+  clickAt(el, 0.375, 0.375);
+  expect(model.get("pin")).toEqual({ layer: "runs.nwk", index: 0 });
+  expect(model.get("selected")).toBe(null);
+  clickAt(el, 0.625, 0.125);
+  expect(model.get("pin")).toEqual({ layer: "runs.nwk", index: 2 });
+  clickAt(el, 0.625, 0.125);
+  expect(model.get("pin")).toBe(null);
+  cleanup();
+});
+
+test("a hidden layer's pins take no clicks, and the cell under them is selected", async () => {
+  const model = layeredModel("L4");
+  model.set("layers", model.get("layers").map((/** @type {any} */ l) => ({ ...l, mode: "hidden" })));
+  const el = document.createElement("div");
+  const cleanup = await mount(simplex, el, model);
+  clickAt(el, 0.375, 0.375);
+  expect(model.get("pin")).toBe(null);
+  expect(model.get("selected")).toBe("1,1");
+  cleanup();
+});
+
+test("hiding the elites hides their cells from the pointer, and the pins still take clicks", async () => {
+  const model = layeredModel("L5");
+  const el = document.createElement("div");
+  const cleanup = await mount(simplex, el, model);
+  /** @type {HTMLButtonElement} */ (el.querySelectorAll(".simplex-layers button")[0]).click();
+  expect(model.get("elites")).toBe(false);
+  pointAt(el, "click", 1, 0);
+  expect(model.get("selected")).toBe(null);
+  clickAt(el, 0.625, 0.125);
+  expect(model.get("pin")).toEqual({ layer: "runs.nwk", index: 2 });
+  cleanup();
+});
+
+test("selecting a cell clears the selected pin", async () => {
+  const model = layeredModel("L6");
+  model.set("pin", { layer: "runs.nwk", index: 2 });
+  const el = document.createElement("div");
+  const cleanup = await mount(simplex, el, model);
+  pointAt(el, "click", 1, 1);
+  // The click at the center of (1, 1) lands on pin 0, over the cell.
+  expect(model.get("pin")).toEqual({ layer: "runs.nwk", index: 0 });
+  // A click on a part of the cell away from the pin selects the cell.
+  clickAt(el, 0.27, 0.27);
+  expect(model.get("selected")).toBe("1,1");
+  expect(model.get("pin")).toBe(null);
+  cleanup();
+});
+
 test("the link block is the same as widgets/link.js", () => {
   const block = (/** @type {string} */ p) => {
     const t = readFileSync(new URL(p, import.meta.url), "utf8");

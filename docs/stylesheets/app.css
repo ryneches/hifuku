@@ -166,6 +166,16 @@
 .hifuku-app .simplex-zoom button + button { border-top-color: var(--md-default-fg-color--lighter); }
 .hifuku-app .simplex-zoom button:not(:disabled):hover { color: var(--md-primary-fg-color); }
 .hifuku-app .simplex-zoom button:focus-visible { outline: 2px solid var(--md-accent-fg-color); outline-offset: -2px; }
+/* The layers' buttons, below the view switch at the right, sized as the
+   zoom buttons. */
+.hifuku-app .simplex-layers { right: 0.6rem; top: 2.4rem; z-index: 2;
+  border: 1px solid var(--md-default-fg-color--lighter); border-radius: 0.3rem;
+  background: var(--md-default-bg-color); color: var(--hf-muted); }
+.hifuku-app .simplex-layers button + button { border-top-color: var(--md-default-fg-color--lighter); }
+.hifuku-app .simplex-layers button:hover { color: var(--md-primary-fg-color); }
+.hifuku-app .simplex-layers button:focus-visible { outline: 2px solid var(--md-accent-fg-color); outline-offset: -2px; }
+/* A file dragged over the chart. */
+.hifuku-app .canvas.dropping { outline: 2px dashed var(--md-accent-fg-color); outline-offset: -6px; }
 /* A click focuses the chart (for Escape) without an outline; the keyboard
    still shows one. */
 .hifuku-app canvas.simplex:focus:not(:focus-visible) { outline: none; }

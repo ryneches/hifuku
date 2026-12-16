@@ -517,6 +517,45 @@ try {
     "a wide window has the wide layout, with the tools stacked");
   await phone.close();
 
+  // A file of Newick trees dropped on the chart is a layer of pins: a tree
+  // with an unknown taxon has no place and the readout says why, a click on
+  // a pin shows its tree under its name, and the layer's button cycles its
+  // mode.  Last, so that the pins are not under any niche an earlier check
+  // clicks.
+  await page.selectOption(".hifuku-app select >> nth=0", "synthetic_2d");
+  await readout.filter({ hasText: "Chart of" }).waitFor({ timeout: 120000 });
+  const trees = "(((T01:0.1,T02:0.1):0.05,(T03:0.1,T04:0.1):0.05):0.02,((T05:0.1,T06:0.1):0.05,(T07:0.1,T08:0.1):0.05):0.02);\n"
+    + "((T01:0.1,X99:0.1):0.05,T02:0.1,T03:0.1);\n"
+    + "(((T01:0.1,T03:0.1):0.05,(T02:0.1,T04:0.1):0.05):0.02,((T05:0.1,T07:0.1):0.05,(T06:0.1,T08:0.1):0.05):0.02);\n";
+  await page.evaluate((text) => {
+    const dt = new DataTransfer();
+    dt.items.add(new File([text], "runs.nwk"));
+    const area = /** @type {HTMLElement} */ (document.querySelector(".hifuku-app .canvas"));
+    for (const type of ["dragover", "drop"]) {
+      area.dispatchEvent(new DragEvent(type, { dataTransfer: dt, bubbles: true, cancelable: true }));
+    }
+  }, trees);
+  await readout.filter({ hasText: "runs.nwk" }).waitFor({ timeout: 10000 });
+  check(/3 trees, of which 1 has no place.*X99/.test((await readout.textContent()) ?? ""),
+    "a dropped Newick file is a layer, and the readout names a tree with no place and why");
+  const pinAt = await page.evaluate(async () => {
+    const { viewOf } = await import("./widgets/simplex/simplex.js");
+    const canvas = /** @type {HTMLCanvasElement} */ (document.querySelector("canvas.simplex"));
+    const view = /** @type {any} */ (viewOf(canvas));
+    const layer = view.layers[0];
+    const [x, y] = view.toCss(view.geometry.point(layer.points[4], layer.points[5]));
+    const r = canvas.getBoundingClientRect();
+    return [r.left + canvas.clientLeft + x, r.top + canvas.clientTop + y];
+  });
+  await page.mouse.click(pinAt[0], pinAt[1]);
+  await page.locator(".hifuku-app p.note", { hasText: "runs.nwk, tree 3 of 3" }).waitFor({ timeout: 10000 });
+  check(await page.locator(".hifuku-app p.note", { hasText: "runs.nwk, tree 3 of 3" }).count() === 1,
+    "a click on a pin shows its tree, named by its file and its rank");
+  const layerButton = page.locator(".simplex-layers button").nth(1);
+  await layerButton.click();
+  check((await layerButton.getAttribute("title")) === "runs.nwk, shown with labels",
+    "a click on a layer's button gives the layer its next mode");
+
   check(errors.length === 0, `no page errors${errors.length ? ": " + errors.join(" | ") : ""}`);
 } catch (error) {
   check(false, `the smoke test ran to its end (${error instanceof Error ? error.message.split("\n")[0] : String(error)})`);

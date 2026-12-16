@@ -29,6 +29,9 @@ use this key to find their data for the cell.
 | `selected` | write | the key of the cell last clicked, or null |
 | `gap` | read | the gap between cells in CSS pixels, or `"auto"` (also when missing): no gap for cells under 12 pixels across, else 5% of a cell, between 1 and 2 pixels. Each side of a cell moves half the gap inward, at right angles to it, so a gap is centered on its grid line |
 | `group` | read | the name of the linked-selection group |
+| `elites` | read, write | false hides the cells or the contour map, layer 0, and the pointer then finds no cell; true or missing shows them. The elites' button in the layers' pill writes it |
+| `layers` | read, write | the layers of trees over the elites, in drawing order: each `{ id, label, color, points, mode }`, with `points` the place `(l1, l2)` of each tree in file order as pairs, NaN for a tree with no place, and `mode` one of `"hidden"`, `"visible"`, `"labeled"`, `"trajectory"`, `"labeled-trajectory"`. A layer's button writes its next mode |
+| `pin` | read, write | `{ layer, index }`: the selected pin, by its layer's `id` and its index in the layer; null for none |
 
 `cells` and `values` can be an `Int32Array` and a `Float32Array`, an
 `ArrayBuffer`, or a `DataView`, which is what an anywidget host gives for
@@ -109,6 +112,27 @@ at −1570 and −1565. A mark on the bar shows the value of the selected
 cell, or else the hovered one, or the `mark` field's value for that cell,
 held to the bar's range. The scale is an SVG element of class
 `simplex-scale`, and it is hidden while there are no values.
+
+## Layers
+
+The elites are layer 0. Each entry of `layers` is a further layer of trees,
+drawn over the elites in order, each tree as a dot of radius 3.5 CSS pixels
+in the layer's color with an edge of the halo color. A layer in a trajectory
+mode also has a line through its trees in file order; the line breaks at a
+tree with no place. A layer in a labeled mode shows each tree's rank in its
+file, from 1, beside its dot. The selected pin has a ring of the outline
+color.
+
+The layers' pill, of class `simplex-layers`, is in the upper right corner
+and is hidden while there are no layers. It has a button for the elites and
+one for each layer, whose icon shows the layer's mode. A click on a layer's
+button gives the layer its next mode, in the order hidden, visible, labeled,
+trajectory, labeled trajectory, and then hidden again.
+
+A click within 8 CSS pixels of a pin of a visible layer selects the nearest
+such pin, of the last layer drawn first, before any cell under it, and
+clears the cell selection. A click on the selected pin clears it. A click
+that selects a cell clears the selected pin.
 
 ## Pan and zoom
 
