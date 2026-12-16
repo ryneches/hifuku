@@ -8,6 +8,8 @@
 // parent, left_child, right_child and edge_len, with null for the root's
 // length.
 
+import { pyStrip } from "./text.js";
+
 /**
  * @typedef {{nLeaves: number, nNodes: number, names: string[], parent: number[],
  *            left: number[], right: number[], edge: number[]}} Tree
@@ -80,4 +82,98 @@ export function canonicalPermutation(left, right, root, nLeaves, nNodes) {
   }
   newOf[root] = nNodes - 1;
   return newOf;
+}
+
+/**
+ * The tree restricted to the leaves named in keep, as
+ * tree_io._restrict_to_arrays: a node left with one child goes, and its edge
+ * length is added to the child's, top down; a root left with one side goes
+ * with the edge to it.  The nodes are numbered as a reading numbers them:
+ * leaves in left-first order, then the internal nodes in that order, then
+ * the root.  Each leaf name loses the whitespace at its ends, as str.strip
+ * removes it.
+ * @param {Tree} tree @param {Set<string>} keep
+ * @returns {Tree}
+ */
+export function restrictTree(tree, keep) {
+  const { nLeaves, nNodes, left, right } = tree;
+  const root = nNodes - 1;
+  const kept = new Array(nNodes).fill(0);
+  /** @type {[number, boolean][]} */
+  const stack = [[root, false]];
+  while (stack.length) {
+    const [v, ready] = /** @type {[number, boolean]} */ (stack.pop());
+    if (v < nLeaves) {
+      kept[v] = keep.has(tree.names[v]) ? 1 : 0;
+      continue;
+    }
+    if (ready) kept[v] = kept[left[v]] + kept[right[v]];
+    else stack.push([v, true], [left[v], false], [right[v], false]);
+  }
+  if (kept[root] === 0) throw new Error("the restriction produced an empty tree");
+  if (kept[root] < 2) throw new Error(`the restriction kept ${kept[root]} taxon; a tree needs 2 or more`);
+  const edgeOf = (/** @type {number} */ v) => (Number.isFinite(tree.edge[v]) ? tree.edge[v] : 0);
+  /** @param {number} v @returns {[number, number]} */
+  const resolve = (v) => {
+    let total = edgeOf(v);
+    while (v >= nLeaves) {
+      const lOk = kept[left[v]] > 0;
+      const rOk = kept[right[v]] > 0;
+      if (lOk && rOk) break;
+      v = lOk ? left[v] : right[v];
+      total += edgeOf(v);
+    }
+    return [v, total];
+  };
+  const sides = [left[root], right[root]].filter((s) => kept[s] > 0);
+  const newRoot = sides.length === 1 ? resolve(sides[0])[0] : root;
+  /** @type {Map<number, [number, number, number, number]>} */
+  const children = new Map();
+  const todo = [newRoot];
+  while (todo.length) {
+    const v = /** @type {number} */ (todo.pop());
+    if (v < nLeaves) continue;
+    const [cl, el] = resolve(left[v]);
+    const [cr, er] = resolve(right[v]);
+    children.set(v, [cl, el, cr, er]);
+    todo.push(cl, cr);
+  }
+  /** @type {number[]} */
+  const leaves = [];
+  /** @type {number[]} */
+  const internals = [];
+  const walk = [newRoot];
+  while (walk.length) {
+    const v = /** @type {number} */ (walk.pop());
+    const c = children.get(v);
+    if (!c) {
+      leaves.push(v);
+      continue;
+    }
+    if (v !== newRoot) internals.push(v);
+    walk.push(c[2], c[0]);
+  }
+  const ordered = [...leaves, ...internals, newRoot];
+  const n = ordered.length;
+  const idx = new Map(ordered.map((v, i) => [v, i]));
+  /** @type {Tree} */
+  const out = { nLeaves: leaves.length, nNodes: n, names: leaves.map((v) => pyStrip(tree.names[v])),
+                parent: new Array(n).fill(-1), left: new Array(n).fill(-1), right: new Array(n).fill(-1),
+                edge: new Array(n).fill(NaN) };
+  for (const v of ordered) {
+    const c = children.get(v);
+    if (!c) continue;
+    const i = /** @type {number} */ (idx.get(v));
+    const [cl, el, cr, er] = c;
+    const li = /** @type {number} */ (idx.get(cl));
+    const ri = /** @type {number} */ (idx.get(cr));
+    out.left[i] = li;
+    out.right[i] = ri;
+    out.parent[li] = i;
+    out.parent[ri] = i;
+    out.edge[li] = el;
+    out.edge[ri] = er;
+  }
+  out.edge[n - 1] = NaN;
+  return out;
 }

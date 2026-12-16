@@ -169,7 +169,10 @@ describe only what is current.
   the sequence type, labels, site patterns and weights that
   `alignment.load_alignment` makes of a file holding the text: it accepts
   and refuses what DendroPy's FASTA reader does, with DendroPy's DNA and
-  protein alphabets.
+  protein alphabets. `njTree` (`nj.js`, with `distance.js`) builds the
+  neighbor-joining tree of an alignment that `nj.nj_tree` builds, bit for
+  bit, and `restrictTree` (`tree.js`) restricts a tree as
+  `HifukuTree.restrict` does.
 - `hifuku.correctly_rounded.log` and `@hifuku/exact/log.js` compute the
   natural logarithm correctly rounded to nearest, ties to even, by Ziv's
   strategy over integer fixed-point arithmetic. The result is unique, so

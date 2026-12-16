@@ -206,9 +206,100 @@ def fasta_fixture() -> dict:
     return {"alphabets": _alphabets(), "cases": cases}
 
 
+# -- neighbor joining ---------------------------------------------------------
+
+def _random_alignment(rng: random.Random) -> str:
+    """A DNA or protein alignment with identical rows, gaps, a row of gaps
+    only, saturated pairs and labels in several scripts, one of them above
+    U+FFFF."""
+    dna = rng.random() < 0.6
+    states = "ACGT" if dna else "ARNDCQEGHILKMFPSTWYV"
+    n_taxa, n_sites = rng.randrange(3, 16), rng.randrange(5, 160)
+    root = [rng.choice(states) for _ in range(n_sites)]
+    rows = []
+    for _ in range(n_taxa):
+        rate = rng.choice([0.0, 0.02, 0.1, 0.3, 0.9])
+        row = [rng.choice(states) if rng.random() < rate else c for c in root]
+        rows.append(["-" if rng.random() < 0.05 else c for c in row])
+    if rng.random() < 0.2:
+        rows[rng.randrange(n_taxa)] = ["-"] * n_sites
+    if rng.random() < 0.3:
+        rows[1] = list(rows[0])
+    names = [rng.choice(["t", "T", "é", "中", "\U0001d49c", "z"]) + str(k)
+             for k in range(n_taxa)]
+    rng.shuffle(names)
+    return "".join(f">{name}\n{''.join(row)}\n" for name, row in zip(names, rows))
+
+
+def _tree_record(tree) -> dict:
+    return {"n_leaves": int(tree.n_leaves), "n_nodes": int(tree.n_nodes),
+            "names": list(tree.names[:tree.n_leaves]), "parent": tree.parent.tolist(),
+            "left_child": tree.left_child.tolist(), "right_child": tree.right_child.tolist(),
+            "edge_len": [_length(x) for x in tree.edge_len.tolist()]}
+
+
+def _nj_record(text: str, min_occupancy: float, folder: Path) -> dict:
+    """nj.tree_distances and nj.nj_tree of the alignment that text holds,
+    with the taxon table that loading it fills, as Framework.build does."""
+    from hifuku.alignment import load_alignment
+    from hifuku.nj import nj_tree, tree_distances
+    from hifuku.taxa import TaxonTable
+    path = folder / "case.fasta"
+    path.write_bytes(text.encode("utf-8"))
+    tt = TaxonTable()
+    aln = load_alignment(path, tt)
+    d, labels, _ = tree_distances(aln, min_occupancy=min_occupancy)
+    out = {"text": text, "min_occupancy": min_occupancy, "labels": list(labels),
+           "d": [[float(x) for x in row] for row in d]}
+    try:
+        tree = nj_tree(aln, tt, min_occupancy=min_occupancy)
+    except Exception as exc:  # the refusal is part of the behavior
+        out["error"] = type(exc).__name__
+        return out
+    out["tree"] = _tree_record(tree)
+    return out
+
+
+def _restrict_record(text: str, keep: list) -> dict:
+    """HifukuTree.restrict of the tree that text holds, to the leaves keep."""
+    from hifuku.taxa import TaxonTable
+    from hifuku.tree_io import read_tree
+    tree = read_tree(text, TaxonTable(), from_string=True)
+    try:
+        restricted = tree.restrict(keep)
+    except Exception as exc:  # the refusal is part of the behavior
+        return {"text": text, "keep": keep, "error": type(exc).__name__}
+    return {"text": text, "keep": keep, **_tree_record(restricted)}
+
+
+def nj_fixture() -> dict:
+    """The distances and the neighbor-joining tree of 40 random alignments,
+    each at two occupancy floors, the restrictions of 60 random trees, and
+    the cap of the corrections."""
+    import tempfile
+    from hifuku.constants import _SATURATED_DIST
+    from hifuku.taxa import TaxonTable
+    from hifuku.tree_io import read_tree
+    import warnings
+    rng = random.Random(2028)
+    texts = [_random_alignment(rng) for _ in range(40)]
+    # Some alignments saturate on purpose, and nj_tree warns about them.
+    with tempfile.TemporaryDirectory() as folder, warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        cases = [_nj_record(t, occ, Path(folder)) for t in texts for occ in (0.0, 0.6)]
+    restrict = []
+    for _ in range(60):
+        text = _random_text(rng, rng.randrange(2, 25))
+        leaves = read_tree(text, TaxonTable(), from_string=True).leaf_labels
+        keep = sorted(set(rng.sample(leaves, rng.randrange(0, len(leaves) + 1))))
+        restrict.append(_restrict_record(text, keep))
+    return {"saturated_dist": float(_SATURATED_DIST), "cases": cases, "restrict": restrict}
+
+
 FIXTURES = {
     "newick.json": newick_fixture,
     "fasta.json": fasta_fixture,
+    "nj.json": nj_fixture,
 }
 
 

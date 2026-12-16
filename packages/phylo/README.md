@@ -23,14 +23,22 @@ import { treeOf } from "@hifuku/phylo/tree.js";
 | `fasta.js` | `readFasta` | DendroPy 5's `FastaReader` |
 | `alignment.js` | `readAlignment`, `compressPatterns`, `DNA_SYMBOLS`, `AA_SYMBOLS` | `hifuku.alignment.load_alignment` |
 | `text.js` | `pyStrip`, `PY_SPACE` | Python's `str.strip` and `str.isspace` |
+| `distance.js` | `taxonOccupancy`, `pDistances`, `correctedDistances`, `treeDistances` | `hifuku.nj` (Jukes-Cantor, Kimura) |
+| `nj.js` | `neighborJoin`, `njTree`, `pyCompare` | `hifuku.nj._neighbor_join`, `nj_core.nj_joins`, `nj.nj_tree` |
+
+`tree.js` also has `restrictTree`, as `HifukuTree.restrict`.
 
 A tree's interchange form is its record: `n_leaves`, `n_nodes`, `names`,
 `parent`, `left_child`, `right_child` and `edge_len`, with `null` for the
 root's length. `treeOf` reads it.
 
 `readAlignment` reads a FASTA text as `load_alignment` reads a file that
-holds it: lines end at LF, CRLF or CR. Distances and neighbor joining
-follow.
+holds it: lines end at LF, CRLF or CR.
+
+`njTree` builds the tree that `nj_tree` builds, bit for bit, with the
+sign of a zero length included. The distance corrections take the
+correctly rounded logarithm of `@hifuku/exact/log.js`, as `hifuku.nj`
+does. Labels are ordered by code point, as Python orders strings.
 
 ## Conformance fixtures
 
