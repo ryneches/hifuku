@@ -144,20 +144,22 @@ jobs:
       - name: Run the test suite
         run: pytest -q
 
-  export:
-    name: browser export
-    # scripts/web_export.py writes what the browser application runs (the
-    # frameworks, the prepared surveys and the WGSL kernels) and the fixtures
-    # its tests compare with, from the code of this commit.  The export is not
-    # in the repository, so it cannot fall behind the code.
-    runs-on: ubuntu-24.04-arm
-    timeout-minutes: 20
+  web:
+    name: browser app (JavaScript) · ${{ matrix.os }}
+    # The browser application in docs/app runs under Node with Dawn, the
+    # WebGPU of Chrome.  Linux has no GPU and runs Mesa's llvmpipe; macOS runs
+    # Dawn on Metal.  Each compares the browser engine with fixtures that
+    # Python wrote in the export job of the same commit.
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04-arm, macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: web
     steps:
-      - name: Check out the repository
-        uses: actions/checkout@v7
-        with:
-          # hatch-vcs reads the version from git history and tags.
-          fetch-depth: 0
 
       - name: Set up Python
         uses: actions/setup-python@v7
@@ -179,46 +181,8 @@ jobs:
       - name: Write the export
         run: make export
 
-      - name: Keep the export for the browser tests
-        uses: actions/upload-artifact@v7
-        with:
-          name: browser-export
-          path: |
-            docs/app/data
-            web/fixtures
-          if-no-files-found: error
-
-  web:
-    name: browser app (JavaScript) · ${{ matrix.os }}
-    # The browser application in docs/app runs under Node with Dawn, the
-    # WebGPU of Chrome.  Linux has no GPU and runs Mesa's llvmpipe; macOS runs
-    # Dawn on Metal.  Each compares the browser engine with fixtures that
-    # Python wrote in the export job of the same commit.
-    needs: export
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-24.04-arm, macos-15]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
-    defaults:
-      run:
-        working-directory: web
-    steps:
-      - name: Check out the repository
-        uses: actions/checkout@v7
-
-      - name: Get the export of this commit
-        uses: actions/download-artifact@v8
-        with:
-          name: browser-export
-          # The artifact holds docs/app/data and web/fixtures from the
-          # repository root.
-          path: ${{ github.workspace }}
-
-      - name: Install a software Vulkan driver
-        if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y mesa-vulkan-drivers
+      - name: Install test fixtures
+        run: make fixtures
 
       - name: Set up Node
         uses: actions/setup-node@v7
@@ -226,9 +190,6 @@ jobs:
           node-version: "26"
           cache: npm
           cache-dependency-path: web/package-lock.json
-
-      - name: Install test fixtures
-        run: make fixtures
 
       - name: Install the development dependencies
         run: npm ci
