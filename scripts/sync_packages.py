@@ -1,5 +1,8 @@
 """Copy the JavaScript packages into the documentation site.
 
+``make sync`` runs this script and ``scripts/sync_widgets.py``.  The targets
+``docs``, ``serve``, ``test-py`` and ``test-web`` run ``sync`` first.
+
 mkdocs serves only ``docs/``, so the application page loads the packages
 from a copy in ``docs/app/lib/<package>/``, by the names that its import map
 gives them.  ``packages/`` holds the source.  A test makes sure that the copy

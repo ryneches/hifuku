@@ -1,5 +1,9 @@
 """Write the browser application's data and the JavaScript test fixtures.
 
+``make export`` runs this script when a file under ``src/hifuku``, this
+script or an exported study's alignments is newer than its last run.  The
+targets ``docs``, ``serve``, ``test-web`` and ``smoke`` run ``export`` first.
+
     python scripts/web_export.py
 
 writes ``docs/app/data/``, which holds the example datasets with their

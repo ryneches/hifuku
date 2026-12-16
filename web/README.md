@@ -6,16 +6,29 @@ which the site serves as it is: there is no build step, so the files under
 `docs/app/` are the source and what runs. This folder, `web/`, holds only the
 tools that check that code. Nothing in it is served.
 
+## Commands
+
+The `Makefile` at the root of the repository runs each step. `make help`
+lists the targets.
+
+```
+make export      # the browser export, when it is out of date
+make sync        # copy widgets/ and packages/ into docs/app
+make test-web    # the type check and the browser tests
+make docs        # the site, into site/
+make smoke       # the page in headless Chromium, against site/
+make check       # the Python tests, the browser tests and the smoke test
+```
+
+Each target runs the targets it needs first: `make test-web` writes the
+export and the copies before it tests.
+
 ## What Python writes
 
-Python prepares every survey the page runs, and the page replays it. Before
-you run the tests or build the site, and after any change to Hifuku, run:
-
-```
-python scripts/web_export.py
-```
-
-It writes `docs/app/data/` (the example datasets, their frameworks and
+Python prepares every survey the page runs, and the page replays it.
+`make export` runs `scripts/web_export.py` when a file under `src/hifuku`,
+the script or an exported study's alignments is newer than its last run. It
+writes `docs/app/data/` (the example datasets, their frameworks and
 prepared surveys, and the WGSL sources stored by SHA-256) and `web/fixtures/`
 (the values the JavaScript tests compare with). It needs a WebGPU device:
 a GPU, or Mesa's llvmpipe on Linux.
@@ -35,22 +48,30 @@ computed, so the JavaScript tests compare with them within tolerances.
 The page draws its chart, trace and tree with the three widgets in
 `widgets/` at the root of the repository, which notebooks also use
 (`hifuku.widgets`). `widgets/` is their source. The page loads a copy in
-`docs/app/widgets/`. After an edit to a widget, run:
-
-```
-python scripts/sync_widgets.py
-```
-
+`docs/app/widgets/`. After an edit to a widget, run `make sync`.
 `tests/test_widgets_sync.py` fails while the copy differs from the source.
 The widget tests are beside each widget, and `npm test` runs them in a
 simulated document (happy-dom).
 
+## The packages
+
+`packages/exact` (`@hifuku/exact`) and `packages/phylo` (`@hifuku/phylo`)
+hold the code that is useful outside Hifuku. Each has its own README, its
+tests in `test/` and, for `@hifuku/exact`, its fixtures in `conformance/`,
+which `make fixtures` writes. The page loads a copy in `docs/app/lib/`, by
+the names that the import maps of `docs/app.md` and
+`docs/benchmarks/browser.md` give. After an edit to a package, run
+`make sync`. `tests/test_packages_sync.py` fails while the copy differs, and
+`test/boundaries.test.js` fails when a package imports the application, the
+widgets, Node or a package that it does not declare.
+
 ## Checks
 
+`make test-web` runs these in `web/`:
+
 ```
-cd web
-npm ci
-npm run check    # tsc --noEmit --checkJs over docs/app, widgets and the tests
+npm ci           # once, and after a change to package-lock.json
+npm run check    # tsc --noEmit --checkJs over docs/app, widgets, packages and the tests
 npm test         # Vitest, under Node with Dawn (the webgpu package)
 ```
 
@@ -61,8 +82,8 @@ with what Python computes:
 
 | Module | Compared with | Strictness |
 |---|---|---|
-| `numeric.js` | `math.fsum`, `np.quantile`, `.17g` | bit for bit |
-| `rng.js` | numpy's PCG64 and `Generator.integers` | bit for bit |
+| `@hifuku/exact` | `math.fsum`, `np.quantile`, `.17g`, `float.hex`, `round`, numpy's PCG64, SplitMix64, xoroshiro128+, the Jacobi method | bit for bit |
+| `model.js`, `chart.js`, `inputs.js` | the model, the chart's constants, the device inputs | bit for bit |
 | `walkstate.js`, `landscape.js` | Newick and landscape rows | bit for bit |
 | `halt.js` | the QD-score rule | decisions equal; the growth exponent within 4 ulp |
 | `gpu/walk.js`, `gpu/archive.js` | one pass of 512 walkers | 99% of niches equal; fitness within 1e-4 |
@@ -81,9 +102,11 @@ sheet at a phone viewport. It needs Playwright's Chromium (`npx playwright
 install --with-deps chromium`):
 
 ```
-mkdocs build -d /tmp/hifuku-site
-cd web && npm run smoke -- /tmp/hifuku-site --software
+make smoke
 ```
+
+`make smoke` builds the site into `site/` and runs `node web/smoke.mjs site
+--software`. `SITE=` names another folder.
 
 Headless Chromium on Linux does not reach every GPU; on an NVIDIA GB10 it
 offers only its software adapter, SwiftShader, which `--software` allows.

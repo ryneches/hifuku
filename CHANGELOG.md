@@ -159,6 +159,12 @@ describe only what is current.
   conformance fixtures, with the Python and numpy versions that wrote them;
   `scripts/exact_conformance.py` writes them, and a test makes sure that
   they are current. `@hifuku/phylo` (`packages/phylo`) is empty for now.
+- A `Makefile` runs the scripts that write generated files, and the checks.
+  `make help` lists the targets: `sync`, `fixtures`, `export` (only when a
+  file it reads is newer than its last run), `refs`, `docs`, `serve`,
+  `test-py`, `test-datasets`, `test-web`, `smoke` and `check`. Each target
+  runs the targets that it needs first. CI writes the export and builds the
+  site with `make export` and `make docs`.
 
 ### Changed
 - An anchor's sum of squared split lengths (`SplitRef.C`) is now the

@@ -170,7 +170,7 @@ jobs:
           pip install -e ".[wgsl]"
 
       - name: Write the export
-        run: python scripts/web_export.py
+        run: make export
 
       - name: Keep the export for the browser tests
         uses: actions/upload-artifact@v7

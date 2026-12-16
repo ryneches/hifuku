@@ -49,10 +49,10 @@ jobs:
         # The page "Try It in Your Browser" runs what this writes into
         # docs/app/data.  It is not in the repository, so the site always
         # runs the code it is built from.
-        run: python scripts/web_export.py
+        run: make export
 
       - name: Build the site
-        run: mkdocs build --strict
+        run: make docs
 
       - name: Configure GitHub Pages
         uses: actions/configure-pages@v6

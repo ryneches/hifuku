@@ -1,5 +1,9 @@
 """Write the conformance fixtures of the JavaScript package @hifuku/exact.
 
+``make fixtures`` runs this script.  No other target runs it: the fixtures
+are committed, and ``tests/test_exact_conformance.py`` fails while they
+differ from what this script writes.
+
 Each fixture holds inputs and the outputs of the Python or numpy function
 that a module of the package matches, with the versions of Python and numpy
 that computed them.  The fixtures are in ``packages/exact/conformance/`` and

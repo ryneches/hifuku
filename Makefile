@@ -1,0 +1,77 @@
+# The files that Hifuku's scripts generate, and the checks before a commit.
+# Run `make` or `make help` for the list of targets.
+#
+# The copies and the fixtures take less than a second to write, so their
+# targets always run.  The browser export takes minutes, so it runs again
+# only when a file it reads is newer than its last run.  The tests that each
+# generated file is current stay the gate; make only saves the work of
+# remembering which script to run.
+#
+# The file is written for GNU make 3.81 and later, the version that macOS
+# ships.
+
+PYTHON      ?= python
+PYTEST_ARGS ?= -q
+SITE        ?= site
+SMOKE_ARGS  ?= --software
+
+# What the browser export reads: the package, the export script and the
+# alignments of the exported studies (scripts/web_export.py, DATASETS).
+EXPORT_INPUTS := scripts/web_export.py \
+  $(shell find src/hifuku -name '*.py' -o -name '*.wgsl') \
+  $(shell find studies/synthetic-2d/results_alignments studies/ncldv-markers/results_core -type f 2>/dev/null)
+EXPORT_STAMP := docs/app/data/.exported
+
+.DEFAULT_GOAL := help
+.PHONY: help sync fixtures export docs serve test-py test-datasets test-web smoke check refs
+
+help: ## List the targets.
+	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | \
+	  awk 'BEGIN {FS = ":.*## "}; {printf "  %-14s %s\n", $$1, $$2}'
+
+# -- generated files ---------------------------------------------------------
+
+sync: ## Copy widgets/ and packages/ into docs/app, where the site serves them.
+	$(PYTHON) scripts/sync_widgets.py
+	$(PYTHON) scripts/sync_packages.py
+
+fixtures: ## Write the conformance fixtures of @hifuku/exact.
+	$(PYTHON) scripts/exact_conformance.py
+
+export: $(EXPORT_STAMP) ## Write the browser export (docs/app/data, web/fixtures), if it is out of date.
+
+$(EXPORT_STAMP): $(EXPORT_INPUTS)
+	$(PYTHON) scripts/web_export.py
+	@touch $@
+
+refs: ## Fetch references/refs.bib from Crossref (needs HIFUKU_CROSSREF_MAILTO). Run by hand only.
+	scripts/build_refs.sh
+
+# -- the site ----------------------------------------------------------------
+
+docs: sync export ## Build the documentation site with --strict, into site/ (or SITE=...).
+	mkdocs build --strict -d $(SITE)
+
+serve: sync export ## Serve the documentation at localhost:8000, rebuilt on each change.
+	mkdocs serve
+
+# -- checks ------------------------------------------------------------------
+
+test-py: sync ## Run the Python tests (extra arguments: PYTEST_ARGS).
+	$(PYTHON) -m pytest $(PYTEST_ARGS)
+
+test-datasets: ## Run the tests of the example data.
+	$(PYTHON) -m pytest -q --datasets -m datasets
+
+web/node_modules: web/package-lock.json
+	cd web && npm ci
+	@touch $@
+
+test-web: sync export web/node_modules ## Check the JavaScript types and run the browser tests.
+	cd web && npm run check
+	cd web && npm test
+
+smoke: docs web/node_modules ## Run the application in a headless browser against the built site.
+	node web/smoke.mjs $(SITE) $(SMOKE_ARGS)
+
+check: test-py test-web smoke ## Every check before a commit: Python, browser and smoke tests.

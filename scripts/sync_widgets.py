@@ -1,5 +1,8 @@
 """Copy the widget modules into the documentation site.
 
+``make sync`` runs this script and ``scripts/sync_packages.py``.  The targets
+``docs``, ``serve``, ``test-py`` and ``test-web`` run ``sync`` first.
+
 mkdocs serves only ``docs/``, so the application page loads the widgets
 from a copy in ``docs/app/widgets/``.  ``widgets/`` holds the source.  A
 test makes sure that the copy is current.
