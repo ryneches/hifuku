@@ -8,13 +8,19 @@ import { createPause, runSurvey } from "../../docs/app/driver.js";
 /** @param {string} p */
 const read = (p) => JSON.parse(readFileSync(new URL(p, import.meta.url), "utf8"));
 
-async function setup() {
+/**
+ * A backend for gene B.  Without M, the walker count comes from the walker
+ * probe, which times the device, so two runs on a busy machine can choose
+ * different counts; a test that compares two runs passes the first one's.
+ * @param {number} [M]
+ */
+async function setup(M) {
   const fw = read("../../docs/app/data/examples/synthetic_2d/framework.json");
   const task = fw.tasks.find((/** @type {any} */ t) => t.gene === "geneB");
   const { device } = await openDevice({ allowSoftware: true });
   const arithmetic = await chooseArithmetic(device, read("../../docs/app/data/probe.json"));
   const kernels = new Kernels(read(`../../docs/app/data/examples/synthetic_2d/kernels-${arithmetic.name}.json`));
-  return { fw, task, device, b: await Backend.open(device, kernels, arithmetic, fw, task) };
+  return { fw, task, device, b: await Backend.open(device, kernels, arithmetic, fw, task, { M }) };
 }
 
 /** The fields of a survey that do not depend on time. @param {any} r */
@@ -25,10 +31,12 @@ const timeless = (r) => ({ stopReason: r.stopReason, halted: r.halted, haltIter:
 test("a run paused at checkpoint 3 and resumed gives the survey of a run with no pause", async () => {
   const plain = await setup();
   const want = await runSurvey(plain.b, plain.fw);
+  const M = plain.b.task.M;
   plain.b.release();
   plain.device.destroy();
 
-  const s = await setup();
+  // The same walker count, so that only the pause differs between the runs.
+  const s = await setup(M);
   const pause = createPause();
   /** @type {any[]} */
   const paused = [];
