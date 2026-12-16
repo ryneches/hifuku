@@ -91,7 +91,8 @@ function el(tag, attrs = {}, children = []) {
  * One tool can also show alone (showAlone): its panel shows and the others
  * hide, and the open tools do not change, so that they show again when it
  * ends.  While a tool shows alone, its close button ends that, and does not
- * close it.
+ * close it.  A layout can show some tools always (showAlways), whether they
+ * are open or not, again without a change of the open tools.
  * @param {HTMLElement} rail
  * @param {HTMLElement} column
  * @param {Tool[]} tools
@@ -109,6 +110,8 @@ export function createTools(rail, column, tools, { defaults, storage = globalThi
   let active = null;
   /** The tool that shows alone, or null. @type {string|null} */
   let alone = null;
+  /** The tools that show whether they are open or not, as a layout needs. @type {Set<string>} */
+  let always = new Set();
   /** @type {Map<string, {panel: HTMLElement, button: HTMLElement, pin: HTMLElement}>} */
   const parts = new Map();
   for (const tool of tools) {
@@ -131,11 +134,11 @@ export function createTools(rail, column, tools, { defaults, storage = globalThi
   }
   const show = () => {
     for (const [id, { panel, button }] of parts) {
-      const shown = alone !== null ? id === alone : open.has(id);
+      const shown = alone !== null ? id === alone : open.has(id) || always.has(id);
       panel.hidden = !shown;
       button.setAttribute("aria-pressed", String(shown));
     }
-    column.classList.toggle("empty", alone === null && open.size === 0);
+    column.classList.toggle("empty", alone === null && open.size === 0 && always.size === 0);
   };
   const api = {
     /** @param {string} id */
@@ -160,6 +163,15 @@ export function createTools(rail, column, tools, { defaults, storage = globalThi
     },
     /** The tool that shows alone, or null. */
     alone: () => alone,
+    /**
+     * The tools that show whether they are open or not, for a layout that
+     * always shows them; the open tools, which are saved, do not change.
+     * @param {string[]} ids
+     */
+    showAlways(ids) {
+      always = new Set(ids.filter((id) => parts.has(id)));
+      show();
+    },
     /** The label beside a tool's title, for what it shows. @param {string} id */
     pin: (id) => /** @type {HTMLElement} */ (parts.get(id)?.pin),
     /**

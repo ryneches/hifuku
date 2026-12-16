@@ -88,6 +88,23 @@ describe("the tool dock", () => {
     expect(storage.getItem(OPEN_TOOLS_KEY)).toBeNull();
   });
 
+  it("shows the tools a layout always shows, without changing the open tools", () => {
+    const storage = memory();
+    const { tools, changes, panel } = dock(storage);
+    tools.close("tree");
+    changes.length = 0;
+    tools.showAlways(["trace", "tree"]);
+    expect([panel("trace").hidden, panel("tree").hidden, panel("help").hidden]).toEqual([false, false, true]);
+    expect(tools.openIds()).toEqual(new Set(["trace"]));
+    expect(changes).toEqual([]);
+    // A tool shown alone still hides them; without the layout, the closed tree hides again.
+    tools.showAlone("help");
+    expect(panel("tree").hidden).toBe(true);
+    tools.showAlone(null);
+    tools.showAlways([]);
+    expect([panel("trace").hidden, panel("tree").hidden]).toEqual([false, true]);
+  });
+
   it("gives each tool a heading that labels its panel, and a label beside it", () => {
     const { tools, panel } = dock(memory());
     expect(panel("tree").getAttribute("aria-labelledby")).toBe("tool-tree");

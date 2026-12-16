@@ -29,7 +29,12 @@ describe only what is current.
   transition length (new), and the walker probe's results.
 - The help is a dialog in sections with headings, opened by a button at
   the end of the rail or from the ⋮ menu on a phone. It was a tool in the
-  column.
+  column. The notes of the welcome and the help are hidden from the first
+  paint, so they do not show while the page starts; a page that cannot
+  start shows the help note under its message.
+- On a phone, the sheet shows the trace and the tree even when the wide
+  layout's saved tools leave one of them closed (the tools module's
+  showAlways).
 - A Settings tool, on the rail or in the ⋮ menu on a phone, shows each
   setting with a control to change it and a button to clear it, the
   walker counts measured on each GPU as one line for each GPU, and a

@@ -55,6 +55,11 @@
 .hifuku-app .rail { grid-area: rail; }
 .hifuku-app .statusbar { grid-area: status; }
 .hifuku-app .grip { grid-area: grip; }
+/* The notes of the welcome and the help are hidden from the first paint:
+   the page takes them into its dialogs once it starts, and shows the help
+   note again when it cannot start. */
+.md-typeset .admonition.hifuku-welcome, .md-typeset .admonition.hifuku-help { display: none; }
+.md-typeset .admonition.hifuku-help.hifuku-shown { display: block; }
 /* The page's dialogs, the welcome and the help: the browser's dialog
    element, in the site's colors, over a dimmed page.  The help scrolls in
    its body, so its buttons stay in view. */

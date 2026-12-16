@@ -8,7 +8,8 @@ hide:
 
 !!! note hifuku-welcome "Welcome to Hifuku"
 
-    Hifuku searches for good trees for a gene, and maps where it finds them.
+    Hifuku searches for trees with high likelihood for a multiple sequence
+    alignment, and maps where it finds them in a 2D chart.
 
     1. Choose an example and a gene.
     2. Press **Illuminate**.

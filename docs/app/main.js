@@ -107,6 +107,9 @@ async function main() {
     status.textContent = error instanceof GpuUnavailable ? error.message
       : `The page could not start: ${error instanceof Error ? error.message : String(error)}`;
     status.classList.add("error");
+    // The help note, hidden while the page starts, tells a reader what the
+    // page would do.
+    document.querySelector(".hifuku-help")?.classList.add("hifuku-shown");
     return;
   }
   const adapter = [opened.adapterInfo.vendor, opened.adapterInfo.device || opened.adapterInfo.description]
@@ -509,6 +512,9 @@ async function main() {
       if (sheetLayout()) statusbar.insertBefore(deck, readout);
       else tools.pin("trace").after(deck);
     }
+    // The sheet always shows the trace and the tree, whichever tools the
+    // wide layout keeps open.
+    tools.showAlways(sheetLayout() ? ["trace", "tree"] : []);
     if (sheetLayout()) {
       setSheet(root.dataset.sheet === "open" ? "open" : "rest");
     } else {
