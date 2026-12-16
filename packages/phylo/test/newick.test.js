@@ -2,7 +2,8 @@
 // scripts/phylo_conformance.py writes.
 import { describe, expect, test } from "vitest";
 import { readFileSync } from "node:fs";
-import { pyStrip, readNewick } from "@hifuku/phylo/newick.js";
+import { readNewick } from "@hifuku/phylo/newick.js";
+import { pyStrip } from "@hifuku/phylo/text.js";
 
 /** @type {any} */
 const F = JSON.parse(readFileSync(new URL("../conformance/newick.json", import.meta.url), "utf8"));

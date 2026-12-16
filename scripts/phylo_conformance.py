@@ -112,8 +112,102 @@ def newick_fixture() -> dict:
     return {"python_whitespace": whitespace, "cases": [_record(t) for t in texts]}
 
 
+# -- FASTA --------------------------------------------------------------------
+
+#: Texts at the edges of what DendroPy's FASTA reader accepts.
+_FASTA_EDGES = [
+    ">a\nACGT\n>b\nACGA\n>c\nAAAA\n",
+    ">a\r\nACGT\r\n>b\r\nACGA\r\n>c\r\nAAAA\r\n",
+    ">a\rACGT\r>b\rACGA\r>c\rAAAA\r",
+    "\n\n>a \n AC GT \n\n>  b\t\nac\nga\n>c\nAAAA",
+    ">a\nACGT\n>A\nACGT\n>c\nAAAA\n",
+    ">a\nACGT\n>b\n>c\nAAAA\n",
+    ">a\nACGT\n>b\nACGA\n>c\n",
+    "ACGT\n>a\nACGT\n",
+    "",
+    "﻿>a\nACGT\n>b\nACGA\n>c\nAAAA\n",
+    ">a\nACGTRYMKWSBDHVN-?X\n>b\nacgtrymkwsbdhvn-?X\n>c\nACGTACGTACGTACGTAC\n",
+    ">a\nACGTx\n>b\nACGTA\n>c\nAAAAA\n",
+    ">a\nACGTU\n>b\nACGTA\n>c\nAAAAA\n",
+    ">a\nARNDCQEGHILKMFPSTWYV\n>b\narndcqeghilkmfpstwyv\n>c\nBZX*-?bzx*ARNDCQEGHI\n",
+    ">a\nACDE\n>b\nACDO\n>c\nACDE\n",
+    ">a\nACGT\n>b\nAC\n>c\nACGTAC\n",
+    ">a\nMKV\n>b\nMK\n>c\nM\n",
+    ">Σισυφος\nACGT\n>σισυφοσ\nACGT\n>c\nAAAA\n",
+    ">İstanbul\nACGT\n>i̇stanbul\nACGT\n>c\nAAAA\n",
+    ">Straße\nACGT\n>STRASSE\nACGT\n>c\nAAAA\n",
+    ">é \nACGT\n> 中\nACGA\n>\x1cc\x1f\nAAAA\n",
+    ">a\x0bb\nACGT\n>c\x0cd\nACGA\n>e\x85f\nAAAA\n",
+    ">a\nAC GT\n>b\nAC GA\n>c\nAA\x1cAA\n",
+    ">a b\nACGT\n>a  b\nACGT\n>c\nAAAA\n",
+    ">a\nACGT\n>b\nACGA\n>c\nAAAA\n>d\nACGT\n>e\nACGT\n",
+    ">a\n", ">a\n\n>b\nAC\n",
+]
+
+
+def _random_fasta(rng: random.Random) -> str:
+    """An aligned or ragged FASTA text of DNA or protein, with ambiguity
+    codes, case, line wrapping, blank lines and either line ending."""
+    dna = rng.random() < 0.5
+    alphabet = ("ACGT" * 6 + "acgtRYN-?") if dna else ("ARNDCQEGHILKMFPSTWYV" * 2 + "xBZ*-?")
+    n_taxa, n_sites = rng.randrange(3, 12), rng.randrange(1, 120)
+    newline = rng.choice(["\n", "\r\n"])
+    lines = []
+    for k in range(n_taxa):
+        lines.append(f">t{k}_{rng.randrange(10**6)}" + rng.choice(["", " ", "\t"]))
+        length = n_sites if rng.random() < 0.9 else rng.randrange(1, n_sites + 1)
+        seq = "".join(rng.choice(alphabet) for _ in range(length))
+        width = rng.choice([10, 60, 1000])
+        lines += [seq[i:i + width] for i in range(0, len(seq), width)]
+        if rng.random() < 0.1:
+            lines.append("")
+    return newline.join(lines) + newline
+
+
+def _fasta_record(text: str, folder: Path) -> dict:
+    """What alignment.load_alignment makes of a file that holds text in
+    UTF-8: the sequence type, the labels, the patterns (one row per label)
+    and the weights; or the error it raises."""
+    from hifuku.alignment import load_alignment
+    from hifuku.taxa import TaxonTable
+    path = folder / "case.fasta"
+    path.write_bytes(text.encode("utf-8"))
+    try:
+        aln = load_alignment(path, TaxonTable())
+    except Exception as exc:  # the reader's refusal is part of its behavior
+        return {"text": text, "error": type(exc).__name__}
+    return {"text": text, "seq_type": aln.seq_type, "labels": list(aln.index.labels),
+            "patterns": aln.patterns.tolist(), "weights": aln.weights.tolist(),
+            "n_sites": int(aln.n_sites)}
+
+
+def _alphabets() -> dict:
+    """Each symbol of DendroPy's DNA and protein alphabets, with the code
+    that alignment's encoders give it."""
+    import dendropy
+    from hifuku.alignment import _aa_encoder, _dna_encoder
+    out = {}
+    for name, cls, encode in (("DNA", dendropy.DnaCharacterMatrix, _dna_encoder),
+                              ("AA", dendropy.ProteinCharacterMatrix, _aa_encoder)):
+        symbols = cls().default_state_alphabet.full_symbol_state_map
+        out[name] = {s: encode(state) for s, state in symbols.items() if s is not None}
+    return out
+
+
+def fasta_fixture() -> dict:
+    """alignment.load_alignment of the edge texts and of 60 random texts, and
+    the symbols of DendroPy's two alphabets with their codes."""
+    import tempfile
+    rng = random.Random(2027)
+    texts = list(_FASTA_EDGES) + [_random_fasta(rng) for _ in range(60)]
+    with tempfile.TemporaryDirectory() as folder:
+        cases = [_fasta_record(t, Path(folder)) for t in texts]
+    return {"alphabets": _alphabets(), "cases": cases}
+
+
 FIXTURES = {
     "newick.json": newick_fixture,
+    "fasta.json": fasta_fixture,
 }
 
 

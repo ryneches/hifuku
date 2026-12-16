@@ -165,6 +165,11 @@ describe only what is current.
   `readNewick` (`newick.js`) reads a Newick text into the tree that
   `tree_io.read_tree` makes, with the same node numbers, labels and
   lengths; `scripts/phylo_conformance.py` writes its fixture.
+  `readAlignment` (`alignment.js`, with `fasta.js`) reads a FASTA text into
+  the sequence type, labels, site patterns and weights that
+  `alignment.load_alignment` makes of a file holding the text: it accepts
+  and refuses what DendroPy's FASTA reader does, with DendroPy's DNA and
+  protein alphabets.
 - A `Makefile` runs the scripts that write generated files, and the checks.
   `make help` lists the targets: `sync`, `fixtures`, `export` (only when a
   file it reads is newer than its last run), `refs`, `docs`, `serve`,

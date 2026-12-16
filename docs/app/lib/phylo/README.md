@@ -19,13 +19,18 @@ import { treeOf } from "@hifuku/phylo/tree.js";
 | `tree.js` | `Tree`, `treeOf`, `relabelTo`, `canonicalPermutation` | `hifuku.tree_io.HifukuTree`, `walk_state.relabel_to`, `tree_io._canonical_permutation` |
 | `splits.js` | `leafValue`, `restrictedSplits` | `tree_io.leaf_value`, `metric.splits.build_split_ref` of `HifukuTree.restrict` |
 | `models.js` | `Model`, `symmetricMatrix`, `buildModel` | `hifuku.substitution._symmetric_matrix`, `_build_model` |
-| `newick.js` | `readNewick`, `pyStrip` | `hifuku.tree_io.read_tree`, Python's `str.strip` |
+| `newick.js` | `readNewick` | `hifuku.tree_io.read_tree` |
+| `fasta.js` | `readFasta` | DendroPy 5's `FastaReader` |
+| `alignment.js` | `readAlignment`, `compressPatterns`, `DNA_SYMBOLS`, `AA_SYMBOLS` | `hifuku.alignment.load_alignment` |
+| `text.js` | `pyStrip`, `PY_SPACE` | Python's `str.strip` and `str.isspace` |
 
 A tree's interchange form is its record: `n_leaves`, `n_nodes`, `names`,
 `parent`, `left_child`, `right_child` and `edge_len`, with `null` for the
 root's length. `treeOf` reads it.
 
-FASTA, alignments, site patterns, distances and neighbor joining follow.
+`readAlignment` reads a FASTA text as `load_alignment` reads a file that
+holds it: lines end at LF, CRLF or CR. Distances and neighbor joining
+follow.
 
 ## Conformance fixtures
 
@@ -33,8 +38,9 @@ The folder `conformance/` holds the inputs and the outputs of the Python
 reference, with the versions of Python and numpy that computed them. The
 script `scripts/phylo_conformance.py` of the Hifuku repository writes them,
 and a test of that repository makes sure that they are current. The Newick
-fixture holds texts at the edges of the format (comments, quotes, polytomies,
-unusual lengths, Unicode whitespace) and random texts.
+and FASTA fixtures hold texts at the edges of each format (comments, quotes,
+polytomies, unusual lengths, line endings, ambiguity codes, letter case,
+Unicode whitespace) and random texts.
 
 ## License
 
