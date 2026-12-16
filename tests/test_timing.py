@@ -3,6 +3,10 @@
 Three clocks run at once and are read against each other. A span whose processor
 time matches its elapsed time held a processor throughout, so the host limits it.
 A span whose processor time falls well below its elapsed time waited.
+
+The tests give the clock a pair of fake clocks that move only when a test
+advances them, so every value a span records is exact and none depends on
+how fast the machine is or how busy it is.
 """
 from __future__ import annotations
 
@@ -10,7 +14,7 @@ import time
 
 import pytest
 
-from hifuku.timing import RunClock, Span
+from hifuku.timing import RunClock
 
 try:
     from numba import cuda
@@ -19,88 +23,62 @@ except Exception:
     _CUDA = False
 
 
-def burn(seconds=0.02):
-    """Hold a processor for ``seconds`` of this thread's processor time.
+class FakeTimes:
+    """An elapsed-time clock and a processor-time clock that a test moves.
 
-    The loop counts this thread's processor time, not elapsed time, so a
-    thread that the host or the interpreter lock deschedules still uses the
-    time asked.  Processor time never exceeds elapsed time, so the span also
-    lasts at least ``seconds`` on the wall clock.
+    ``work`` advances both by the same amount, as a block that holds a
+    processor throughout; ``wait`` advances the elapsed time alone, as a block
+    that sleeps or waits on a device.
     """
-    end = time.thread_time() + seconds
-    while time.thread_time() < end:
-        pass
+
+    def __init__(self):
+        self.wall = 0.0
+        self.cpu = 0.0
+
+    def work(self, seconds: float) -> None:
+        self.wall += seconds
+        self.cpu += seconds
+
+    def wait(self, seconds: float) -> None:
+        self.wall += seconds
+
+    def clock(self, **kwargs) -> RunClock:
+        """A RunClock that reads these two clocks."""
+        return RunClock(wall_clock=lambda: self.wall, cpu_clock=lambda: self.cpu, **kwargs)
 
 
-def wait_until_quiet(window=0.02, limit=2.0):
-    """Wait until no thread of this process holds a processor.
-
-    The cpu clock is process time, which sums every thread of the process.  A
-    thread pool that an earlier test used can still spin: OpenBLAS workers
-    busy-wait for about 0.1 s after a call, and twenty of them give a second of
-    processor time in a 50 ms wait.  This waits for a window in which the
-    process uses less than a tenth of one processor, and gives up after
-    ``limit`` seconds.
-    """
-    end = time.perf_counter() + limit
-    while time.perf_counter() < end:
-        wall, cpu = time.perf_counter(), time.process_time()
-        time.sleep(window)
-        if time.process_time() - cpu < 0.1 * (time.perf_counter() - wall):
-            return
+@pytest.fixture
+def times():
+    return FakeTimes()
 
 
-def test_burn_holds_a_processor_for_the_time_asked_while_another_thread_competes():
-    # A second busy thread takes the interpreter lock part of the time, as a
-    # busy host takes the processor.  burn must still use the processor time
-    # asked of it, or the span tests below fail on a busy machine.
-    import threading
-
-    stop = threading.Event()
-
-    def compete():
-        while not stop.is_set():
-            pass
-
-    rival = threading.Thread(target=compete)
-    rival.start()
-    try:
-        start = time.thread_time()
-        burn(0.02)
-        used = time.thread_time() - start
-    finally:
-        stop.set()
-        rival.join()
-    assert used >= 0.02
+def test_the_default_clocks_are_the_system_ones():
+    clock = RunClock()
+    assert clock.wall_clock is time.perf_counter
+    assert clock.cpu_clock is time.process_time
 
 
 class TestOneSpan:
 
-    def test_a_span_records_elapsed_time(self):
-        clock = RunClock()
+    def test_a_span_records_elapsed_and_processor_time(self, times):
+        clock = times.clock()
         with clock.span("work"):
-            burn()
-        assert clock.wall("work") >= 0.015
+            times.work(0.02)
+        assert clock.wall("work") == 0.02
+        assert clock.cpu("work") == 0.02
 
-    def test_a_span_records_processor_time(self):
-        clock = RunClock()
-        with clock.span("work"):
-            burn()
-        assert clock.cpu("work") >= 0.010
-
-    def test_waiting_shows_as_elapsed_time_without_processor_time(self):
-        wait_until_quiet()
-        clock = RunClock()
+    def test_waiting_shows_as_elapsed_time_without_processor_time(self, times):
+        clock = times.clock()
         with clock.span("wait"):
-            time.sleep(0.05)
-        assert clock.wall("wait") >= 0.04
-        assert clock.cpu("wait") < clock.wall("wait") / 2
+            times.wait(0.05)
+        assert clock.wall("wait") == 0.05
+        assert clock.cpu("wait") == 0.0
 
-    def test_a_span_hands_back_its_own_record(self):
-        clock = RunClock()
+    def test_a_span_hands_back_its_own_record(self, times):
+        clock = times.clock()
         with clock.span("work") as record:
-            burn()
-        assert record.wall == clock.wall("work")
+            times.work(0.02)
+        assert record.wall == clock.wall("work") == 0.02
 
     def test_a_name_that_never_ran_reads_zero(self):
         assert RunClock().wall("absent") == 0.0
@@ -108,70 +86,70 @@ class TestOneSpan:
 
 class TestASpanUsedRepeatedly:
 
-    def test_the_times_accumulate(self):
-        clock = RunClock()
+    def test_the_times_accumulate(self, times):
+        clock = times.clock()
         for _ in range(3):
             with clock.span("gene"):
-                burn()
-        assert clock.wall("gene") >= 0.045
+                times.work(0.5)
+        assert clock.wall("gene") == 1.5
 
-    def test_the_run_count_follows(self):
-        clock = RunClock()
+    def test_the_run_count_follows(self, times):
+        clock = times.clock()
         for _ in range(3):
             with clock.span("gene"):
-                burn(0.001)
+                times.work(0.5)
         assert clock.spans["gene"].count == 3
 
 
 class TestNesting:
 
-    def test_an_outer_span_holds_the_inner_one(self):
-        clock = RunClock()
+    def test_an_outer_span_holds_the_inner_one(self, times):
+        clock = times.clock()
         with clock.span("outer"):
             with clock.span("inner"):
-                burn()
-            burn()
-        assert clock.wall("outer") >= clock.wall("inner")
+                times.work(0.5)
+            times.work(0.25)
+        assert clock.wall("inner") == 0.5
+        assert clock.wall("outer") == 0.75
 
-    def test_an_exception_still_closes_the_span(self):
-        clock = RunClock()
+    def test_an_exception_still_closes_the_span(self, times):
+        clock = times.clock()
         with pytest.raises(RuntimeError):
             with clock.span("work"):
-                burn()
+                times.work(0.5)
                 raise RuntimeError("stop")
-        assert clock.wall("work") > 0.0
+        assert clock.wall("work") == 0.5
 
 
 class TestTotals:
 
-    def test_a_prefix_sums_its_siblings(self):
-        clock = RunClock()
+    def test_a_prefix_sums_its_siblings(self, times):
+        clock = times.clock()
         with clock.span("survey/0/a"):
-            burn()
+            times.work(0.5)
         with clock.span("survey/0/b"):
-            burn()
+            times.work(0.25)
         with clock.span("prepare"):
-            burn()
+            times.work(2.0)
         total = clock.total("survey/")
         assert total.count == 2
-        assert total.wall == pytest.approx(
-            clock.wall("survey/0/a") + clock.wall("survey/0/b"))
+        assert total.wall == 0.75
 
-    def test_an_empty_prefix_sums_everything(self):
-        clock = RunClock()
+    def test_an_empty_prefix_sums_everything(self, times):
+        clock = times.clock()
         with clock.span("a"):
-            burn(0.001)
+            times.work(0.5)
         with clock.span("b"):
-            burn(0.001)
+            times.work(0.5)
         assert clock.total().count == 2
 
 
 class TestTheDeviceClock:
 
-    def test_a_host_run_spends_no_device_time(self):
-        clock = RunClock(device="cpu")
+    def test_a_host_run_spends_no_device_time(self, times):
+        clock = times.clock(device="cpu")
         with clock.span("work"):
-            burn()
+            times.work(0.5)
         assert clock.spans["work"].device == 0.0
 
     def test_a_host_run_picks_the_timer_that_measures_nothing(self):
@@ -187,22 +165,25 @@ class TestTheDeviceClock:
         from hifuku.timing import HostWork, work_timer_for
         assert isinstance(work_timer_for("wgsl"), HostWork)
 
-    def test_host_work_alone_reports_no_device_time(self):
+    def test_host_work_alone_reports_no_device_time(self, times):
         """The clock reads the engine's timer, and an idle engine adds nothing.
 
-        A device clock that timed the span itself would report the whole 0.2 s
+        A device clock that timed the span itself would report the whole span
         here, because a CUDA event takes its timestamp when the device reaches
         it and would measure the device sitting idle.
         """
-        clock = RunClock(device="cuda")
+        clock = times.clock(device="cuda")
         with clock.span("host only"):
-            burn(0.20)
+            times.work(0.2)
         span = clock.spans["host only"]
-        assert span.wall >= 0.15
+        assert span.wall == 0.2
         assert span.device == 0.0
 
     @pytest.mark.skipif(not _CUDA, reason="CUDA required")
     def test_device_work_is_counted_when_the_engine_wraps_it(self):
+        # This one runs real device work, because the device timer is what it
+        # tests; it asserts only that the device time is positive and within
+        # the elapsed time, which no machine's speed can break.
         import numpy as np
         from numba import cuda
         from hifuku.timing import CudaWork
@@ -232,22 +213,22 @@ class TestTheDeviceClock:
 
 class TestWhatGoesBesideTheResult:
 
-    def test_every_span_flattens_to_scalars(self):
-        clock = RunClock()
+    def test_every_span_flattens_to_scalars(self, times):
+        clock = times.clock()
         with clock.span("trees"):
-            burn(0.001)
+            times.work(0.5)
         attrs = clock.as_attrs()
-        assert attrs["timing/trees/wall"] > 0.0
+        assert attrs["timing/trees/wall"] == 0.5
         assert attrs["timing/trees/count"] == 1
         assert set(attrs) == {"timing/trees/wall", "timing/trees/cpu",
                               "timing/trees/device", "timing/trees/count"}
 
-    def test_the_report_names_every_step(self):
-        clock = RunClock()
+    def test_the_report_names_every_step(self, times):
+        clock = times.clock()
         with clock.span("trees"):
-            burn(0.001)
+            times.work(0.5)
         with clock.span("charts"):
-            burn(0.001)
+            times.work(0.5)
         text = clock.report()
         assert "trees" in text and "charts" in text
 

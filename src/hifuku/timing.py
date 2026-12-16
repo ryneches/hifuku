@@ -174,6 +174,11 @@ class RunClock:
     #: is the device's own and not the host's wait for it.  A run whose engine
     #: never wraps anything reports zero, which is correct for the host engine.
     device_work: object = field(default_factory=HostWork)
+    #: The elapsed-time and processor-time clocks, in seconds.  A test passes
+    #: clocks that it advances itself, so what a span records does not depend
+    #: on the speed of the machine or on how busy it is.
+    wall_clock: object = field(default=time.perf_counter, compare=False, repr=False)
+    cpu_clock: object = field(default=time.process_time, compare=False, repr=False)
 
     @contextlib.contextmanager
     def span(self, name: str):
@@ -182,13 +187,13 @@ class RunClock:
         if record is None:
             record = self.spans[name] = Span(name=name)
         device_start = self.device_work.seconds
-        wall_start = time.perf_counter()
-        cpu_start = time.process_time()
+        wall_start = self.wall_clock()
+        cpu_start = self.cpu_clock()
         try:
             yield record
         finally:
-            record.add(time.perf_counter() - wall_start,
-                       time.process_time() - cpu_start,
+            record.add(self.wall_clock() - wall_start,
+                       self.cpu_clock() - cpu_start,
                        self.device_work.drain() - device_start)
 
     def wall(self, name: str) -> float:
