@@ -43,9 +43,12 @@ def _accept_lower_case_x() -> None:
     of each state symbol but not of a synonym.  A DNA alignment with a
     lower-case "x" then fails as DNA, and ``load_alignment`` reads it as
     protein, since A, C, G and T are amino-acid symbols too.  This adds the
-    synonym that the upstream fix (DendroPy pull request "Accept symbol
-    synonyms in either case in case-insensitive alphabets") defines, and does
-    nothing on a DendroPy that defines it already.
+    synonym that the upstream fix defines, and does nothing on a DendroPy
+    that defines it already.
+
+    Remove this function and its call once the DendroPy that env.lock pins
+    holds the fix: https://github.com/jeetsukumaran/DendroPy/pull/274
+    ("Accept symbol synonyms in either case in case-insensitive alphabets").
     """
     alphabet = dendropy.DNA_STATE_ALPHABET
     if "x" not in alphabet.full_symbol_state_map:
@@ -160,9 +163,12 @@ def alignment_from_text(
     them without writing them to a file first.
 
     A file opened in text mode ends lines at "\\n", "\\r\\n" and "\\r", but
-    DendroPy reads text given as a string with lines that end at "\\n" only.
-    The text is therefore given "\\n" line endings first, so that it reads as
-    the file that held it.
+    DendroPy 5.0.8 reads text given as a string with lines that end at "\\n"
+    only.  The text is therefore given "\\n" line endings first, so that it
+    reads as the file that held it.  The replacement can go once the
+    DendroPy that env.lock pins holds the upstream fix:
+    https://github.com/jeetsukumaran/DendroPy/pull/273 ("Read string and URL
+    sources with the line endings of a file").
 
     Parameters
     ----------
