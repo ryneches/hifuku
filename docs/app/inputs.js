@@ -10,6 +10,7 @@
 // from @hifuku/phylo.  None of them uses an approximated Math function.
 
 import { roundHalfEven } from "@hifuku/exact/round.js";
+import { pcg64Seeded } from "@hifuku/exact/seedsequence.js";
 import { readAlignment } from "@hifuku/phylo/alignment.js";
 import { buildModel, frameworkModel } from "@hifuku/phylo/models.js";
 import { njTree, pyCompare } from "@hifuku/phylo/nj.js";
@@ -259,6 +260,60 @@ export function placementTables(walkTree, anchors, taxa) {
     info.push({ nRef: keys.length, nShared: keep.size, lengths });
   });
   return { packed: pack(arrays), anchors: info };
+}
+
+/**
+ * A task of framework.json for one gene on the framework's chart, made in
+ * the page as scripts/web_export.py prepare_task makes it, without the
+ * fields that follow the walker count (sizedTask adds those) or the device
+ * inputs (completeTask adds those).  The sizes come from the gene's start
+ * tree and alignment: the walk's buffers as wgsl/walk.py walker_buffers
+ * sizes them, the bytes that one walker adds to each of the largest
+ * bindings as wgsl/backend.py _walker_bytes, and the host generator as
+ * np.random.default_rng(seed) starts.
+ * @param {any} framework  framework.json
+ * @param {string} gene
+ * @param {any} requested  the run's parameters as the batch asks for them
+ */
+export function buildTask(framework, gene, requested) {
+  const c = framework.constants;
+  const draft = { gene, chart: framework.chart.index, inputs: { requested } };
+  const parsed = parseTask(framework, draft);
+  const start = parsed.startTrees[0];
+  const L = start.nLeaves, N = start.nNodes;
+  const P = parsed.alignment.nPatterns;
+  const S = frameworkModel(framework.model).freqs.length;
+  const K = requested.walk_steps;
+  const grid = deviceGrid(parsed.cell, requested.origin, parsed.extent);
+  const partials = Math.max(L - 2, 1) * S * P;
+  const peelState = (2 * L - 1) + Math.max(L - 2, 1) * P;
+  /** moves._out_words @param {number} k */
+  const moveWords = (k) => k * (4 * (2 * L - 1) + 8) + 4;
+  const walkBuffers = [
+    ["walk_states", 4 * N], ["walk_rng", 4], ["walk_parent_fit", 1],
+    ["walk_moves_out", moveWords(1)], ["walk_moves_scratch", 8 * (2 * L - 1) + 3 * (L - 1)],
+    ["walk_orders", (L - 1) * 3], ["walk_stacks", 2 * N], ["walk_edge_lengths", N],
+    ["walk_pmat", N * S * S], ["walk_partials", partials], ["walk_peel_out", c.peel_record_words],
+    ["walk_place_out", c.place_out_words], ["walk_place_scratch", 3 * N], ["walk_canon_of", N],
+    ["walk_prev_lengths", N], ["walk_prev_children", 2 * N], ["walk_rebuild", N],
+    ["walk_peel_state", peelState], ["walk_sites", (P * c.site_bytes) / 4],
+  ];
+  // Transition matrices, partial likelihoods, peel state, candidate states,
+  // walker states and step history, in bytes.
+  const walkerBytes = [4 * N * S * S, 4 * partials, 4 * peelState, 16 * N * K, 16 * N, 16 * N];
+  const stats = c.pool_stats;
+  return {
+    gene, chart: framework.chart.index,
+    K, asks_for_a_halt: Boolean(requested.halt && !requested.force_full_run),
+    n_sites: parsed.alignment.weights.reduce((a, b) => a + b, 0),
+    n_nodes: N, n_leaves: L, canon: start.names.slice(0, L),
+    pool: { n_niche: grid.n_side * grid.n_side + 1, state_dim: 4 * N,
+            stats: { ...stats, words: 2 * (stats.MOVES_PAIR + c.n_move_types * c.move_counters.length) } },
+    walk: { sink: grid.sink, n_side: grid.n_side, move_stride: moveWords(1),
+            peel_blocks: Math.ceil(P / c.workgroup_size) },
+    host_rng: pcg64Seeded(requested.seed),
+    inputs: { requested, rng_seed: requested.seed, walker_bytes: walkerBytes, walk_buffers: walkBuffers },
+  };
 }
 
 /**

@@ -103,8 +103,12 @@ def format_fixture() -> dict:
     values += [float(np.float32(v)) for v in _magnitudes(rng, -40, 20, 150)]
     values += _magnitudes(rng, -40, 20, 150)
     values += [-v for v in _magnitudes(rng, -1000, 1000, 50)]
+    # repr changes notation at 1e-4 and 1e16, so values near both edges.
+    edges = [1e-4, 9.999999999999999e-05, 0.00012, 1e16, 9999999999999998.0, 1.0000000000000002e16,
+             123456789012345.6, 1234567890123456.0, 0.5, 5.0, 100.0, 1e22, 2.5e-5]
     return {"g17": [{"value": v, "text": format(v, ".17g")} for v in values],
-            "hex": [{"value": v, "text": v.hex()} for v in values]}
+            "hex": [{"value": v, "text": v.hex()} for v in values],
+            "repr": [{"value": v, "text": repr(v)} for v in values + edges + [-v for v in edges]]}
 
 
 def round_fixture() -> dict:

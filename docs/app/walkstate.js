@@ -2,16 +2,9 @@
 // Mirrors hifuku.walk_state.tree_from_state and hifuku.tree_io.as_newick.
 
 import { formatG17 } from "@hifuku/exact/format.js";
+import { quoteLabel } from "@hifuku/phylo/newick.js";
 
-const QUOTE = new Set(["(", ")", "[", "]", ",", ":", ";", "'", " ", "\t", "\n", "\r"]);
-
-/**
- * A Newick label, single-quoted when it holds a character a reader would
- * misparse, as tree_io._quote_label.
- * @param {string} name
- */
-const quote = (name) =>
-  name && [...name].some((c) => QUOTE.has(c)) ? `'${name.replaceAll("'", "''")}'` : name;
+const quote = quoteLabel;
 
 /**
  * The Newick of a packed state.  The state holds the parent, the left child,

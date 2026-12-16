@@ -66,6 +66,34 @@ function digits17(x) {
 }
 
 /**
+ * Python's repr of a finite float, which json.dumps also writes: the
+ * shortest digits that read back as x (as JavaScript's toExponential gives
+ * them), in fixed notation with at least one digit after the point where
+ * the decimal point falls from 4 places left of the first digit to 16
+ * places right of it, and otherwise as d.ddde±XX with at least two
+ * exponent digits.  The sign of zero is kept.
+ * @param {number} x
+ * @returns {string}
+ */
+export function pyRepr(x) {
+  if (!Number.isFinite(x)) throw new Error(`${x} has no finite repr`);
+  if (x === 0) return Object.is(x, -0) ? "-0.0" : "0.0";
+  const sign = x < 0 ? "-" : "";
+  const [m, e] = Math.abs(x).toExponential().split("e");
+  const digits = m.replace(".", "");
+  const exp = Number(e);
+  // x = 0.digits × 10^point.
+  const point = exp + 1;
+  if (point > -4 && point <= 16) {
+    if (point <= 0) return `${sign}0.${"0".repeat(-point)}${digits}`;
+    if (point >= digits.length) return `${sign}${digits}${"0".repeat(point - digits.length)}.0`;
+    return `${sign}${digits.slice(0, point)}.${digits.slice(point)}`;
+  }
+  const mantissa = digits.length > 1 ? `${digits[0]}.${digits.slice(1)}` : digits;
+  return `${sign}${mantissa}e${exp < 0 ? "-" : "+"}${String(Math.abs(exp)).padStart(2, "0")}`;
+}
+
+/**
  * A float64 value as Python's float.hex writes it: the sign, then 0x1. and
  * 13 hexadecimal digits of the significand and a signed binary exponent, or
  * 0x0. for zero and the subnormal values.

@@ -174,6 +174,13 @@ describe only what is current.
   bit, and `restrictTree` (`tree.js`) restricts a tree as
   `HifukuTree.restrict` does. `branchScore` (`metric.js`) gives the
   normalized branch-score distance of `BranchScoreMetric`, bit for bit.
+- The browser application can make a task, and the framework and task
+  digests, from the FASTA texts alone, as Python makes them
+  (`buildTask` in `docs/app/inputs.js`, `docs/app/digest.js`). The host
+  generator starts as `np.random.default_rng(seed)` does
+  (`pcg64Seeded` in `@hifuku/exact/seedsequence.js`). New helpers:
+  `pyRepr` in `@hifuku/exact/format.js`, and `writeNewick` and
+  `quoteLabel` in `@hifuku/phylo/newick.js`.
 - A file of Newick trees dropped on the browser application's chart is a
   layer of pins at the trees' places. The readout names a tree with no
   place and gives the reason. A click on a pin shows its tree, named by its

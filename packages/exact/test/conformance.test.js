@@ -4,7 +4,7 @@ import { describe, expect, test } from "vitest";
 import { readFileSync } from "node:fs";
 import { fsum } from "@hifuku/exact/sum.js";
 import { quantileLinear } from "@hifuku/exact/stats.js";
-import { floatHex, formatG17 } from "@hifuku/exact/format.js";
+import { floatHex, formatG17, pyRepr } from "@hifuku/exact/format.js";
 import { roundHalfEven } from "@hifuku/exact/round.js";
 import { Pcg64 } from "@hifuku/exact/pcg64.js";
 import { generateState, pcg64Seeded } from "@hifuku/exact/seedsequence.js";
@@ -35,6 +35,9 @@ test("stats.js: quantileLinear is np.quantile", () => {
 describe("format.js", () => {
   test("formatG17 is Python's .17g", () => {
     for (const c of fixture("format").g17) expect(formatG17(c.value)).toBe(c.text);
+  });
+  test("pyRepr is Python's repr", () => {
+    for (const c of fixture("format").repr) expect(pyRepr(c.value)).toBe(c.text);
   });
   test("floatHex is float.hex", () => {
     for (const c of fixture("format").hex) expect(floatHex(c.value)).toBe(c.text);

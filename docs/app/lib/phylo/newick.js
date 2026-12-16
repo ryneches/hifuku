@@ -14,6 +14,7 @@
 // Ref: quarimo (iterative parser pattern; leaves-first array layout).
 // Ref: minh2020iqtree2 (zero-length branch convention for polytomies).
 
+import { formatG17 } from "@hifuku/exact/format.js";
 import { pyStrip } from "./text.js";
 
 /** @typedef {import("./tree.js").Tree} Tree */
@@ -307,6 +308,57 @@ export function readNewick(text) {
             left: a.left, right: a.right, edge },
     labels, hadPolytomy: a.hadPolytomy,
   };
+}
+
+const QUOTE_CHARS = new Set(["(", ")", "[", "]", ",", ":", ";", "'", " ", "\t", "\n", "\r"]);
+
+/**
+ * A Newick label, single-quoted when it holds a character a reader would
+ * misparse, with a quote doubled, as tree_io._quote_label.
+ * @param {string} name
+ */
+export function quoteLabel(name) {
+  return name && Array.from(name).some((c) => QUOTE_CHARS.has(c)) ? `'${name.replaceAll("'", "''")}'` : name;
+}
+
+/**
+ * A tree as Newick text, as HifukuTree.as_newick writes it: the walk from
+ * the root, left child first (tree_io._newick_events); each leaf's label;
+ * each length as Python's format(x, ".17g"), left out where it is not
+ * finite (the root's); and the trailing semicolon.  Internal nodes carry
+ * the labels given, none when absent.
+ * @param {Tree} tree
+ * @param {string[]} [labels]  the label of every node; the leaves' names when absent
+ * @returns {string}
+ */
+export function writeNewick(tree, labels) {
+  const name = (/** @type {number} */ v) =>
+    quoteLabel(labels ? labels[v] : v < tree.nLeaves ? tree.names[v] : "");
+  const length = (/** @type {number} */ v) => (Number.isFinite(tree.edge[v]) ? `:${formatG17(tree.edge[v])}` : "");
+  /** @type {string[]} */
+  const out = [];
+  /** @type {[number, number][]} */
+  const stack = [[tree.nNodes - 1, 0]];
+  while (stack.length) {
+    const top = stack[stack.length - 1];
+    const v = top[0];
+    if (tree.left[v] === -1) {
+      stack.pop();
+      out.push(name(v) + length(v));
+    } else if (top[1] === 0) {
+      out.push("(");
+      top[1] = 1;
+      stack.push([tree.left[v], 0]);
+    } else if (top[1] === 1) {
+      out.push(",");
+      top[1] = 2;
+      stack.push([tree.right[v], 0]);
+    } else {
+      stack.pop();
+      out.push(")" + name(v) + length(v));
+    }
+  }
+  return `${out.join("")};`;
 }
 
 /**

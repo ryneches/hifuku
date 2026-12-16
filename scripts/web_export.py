@@ -555,7 +555,14 @@ def export_dataset(dataset: str, out: Path) -> dict:
     from hifuku.precision import anchor_snap
     from hifuku.survey_io import SurveyRun
     from hifuku.walk_state import EMPTY_FITNESS
+    from dataclasses import fields
+    from hifuku.digest import DIGEST_SCHEME
+    from hifuku.params import DIGESTED_FIELDS, ArchiveParams
+    from hifuku.wgsl import archive as warchive
     from hifuku.wgsl.archive import _CAND_FIELDS, _POOL_FIELDS, N_MOVE_TYPES
+    from hifuku.wgsl.placement import _OUT_STRIDE as _PLACE_OUT_STRIDE
+    from hifuku.wgsl.walk import _PEEL_STRIDE
+    from hifuku.wgsl.walker import SITE_BYTES
     from hifuku.wgsl.arithmetic import ARITHMETICS
     from hifuku.wgsl.likelihood import choose_arithmetic
 
@@ -668,6 +675,22 @@ def export_dataset(dataset: str, out: Path) -> dict:
             "smacof_iters": _SMACOF_ITERS, "smacof_tol": float(_SMACOF_TOL),
             "selection_tol": float(SelectionParams().tol),
             "export_limits": dict(WEBGPU_DEFAULT_LIMITS),
+            # The record sizes of the walk's kernels and the offsets of the
+            # pool's statistics, from which the page sizes a task's buffers
+            # (inputs.js, buildTask).
+            # The digests' scheme, and the digested run parameters with the
+            # kind of number each holds, which json.dumps writes as 5.0 for a
+            # float and 5 for an int (digest.task_digest).
+            "digest_scheme": DIGEST_SCHEME,
+            "digested_params": {f.name: ("float" if "float" in str(f.type) else
+                                         "int" if "int" in str(f.type) else "other")
+                                for f in fields(ArchiveParams) if f.name in DIGESTED_FIELDS},
+            "peel_record_words": int(_PEEL_STRIDE),
+            "place_out_words": int(_PLACE_OUT_STRIDE),
+            "site_bytes": int(SITE_BYTES),
+            "pool_stats": {"S_SLOTS": warchive._S_SLOTS, "S_DROPPED": warchive._S_DROPPED,
+                           "S_BEST": warchive._S_BEST, "S_MIN": warchive._S_MIN,
+                           "GAIN_PAIR": warchive._GAIN_PAIR, "MOVES_PAIR": warchive._MOVES_PAIR},
             # The walker probe's rule (hifuku.walker_probe), its buckets, and
             # the version whose release part keys its cache.
             "walker_probe_fraction": WALKER_PROBE_FRACTION,
@@ -905,6 +928,12 @@ def host_math_tasks(dataset: str) -> dict:
                      "Q": float(Q)},
            "selection": selection_record(framework),
            "located": located_records(framework),
+           # The parts of the framework digest that the page makes, and the
+           # digest (digest.framework_digest).
+           "digest": {"framework": framework.digest(),
+                      "charts": [list(c.anchors) for c in framework.charts],
+                      "nj_newick": {a.label: a.nj_tree.as_newick() for a in framework.alignments},
+                      "alignment_sha256": {a.label: a.alignment_sha256 for a in framework.alignments}},
            "tasks": {}}
     backend = WgslBackend()
     for task in (t for t in run.tasks if t.chart == 0):

@@ -29,7 +29,7 @@ functions here use no approximated `Math` function, such as `Math.log2` or
 | --- | --- | --- |
 | `sum.js` | `fsum` | Python's `math.fsum`, correctly rounded |
 | `stats.js` | `quantileLinear` | `numpy.quantile`, linear method |
-| `format.js` | `formatG17`, `floatHex` | Python's `format(x, ".17g")` and `float.hex` |
+| `format.js` | `formatG17`, `pyRepr`, `floatHex` | Python's `format(x, ".17g")`, `repr` of a float, and `float.hex` |
 | `round.js` | `roundHalfEven` | Python's `round` |
 | `pcg64.js` | `Pcg64` | numpy's `PCG64` and `Generator.integers(0, n)` |
 | `seedsequence.js` | `generateState`, `pcg64Seeded` | numpy's `SeedSequence(seed).generate_state` for an integer seed, and the state of `np.random.default_rng(seed)` |
