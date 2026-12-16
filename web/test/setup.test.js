@@ -108,7 +108,10 @@ for (const dataset of ["synthetic_2d", "ncldv_markers"]) {
       });
 
       test(`${task.gene}: the fitted parameters are Python's`, () => {
-        expect(fittedParams(task.inputs.requested, made.M, fw.constants)).toEqual(made.params);
+        // The run asks for the niche side as "auto"; the completed task holds
+        // the side the page settled, which the fit reads.
+        const requested = completeTask(fw, task).inputs.requested;
+        expect(fittedParams(requested, made.M, fw.constants)).toEqual(made.params);
       });
 
       test(`${task.gene}: the built setup is the recorded setup`, () => {

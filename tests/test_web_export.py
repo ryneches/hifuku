@@ -132,7 +132,11 @@ def test_the_walk_buffers_and_the_requested_parameters_size_the_setup(synthetic_
                                             and n in dict(buffers)]
     for name, words in buffers:
         assert allocs[name] == record["M"] * words, name
+    # The run asks for the niche side as "auto", and the driver settles it
+    # before the fit, as the page does.
     requested = ArchiveParams.from_record(record["inputs"]["requested"])
+    assert requested.needs_a_cell
+    requested = requested.with_cell(record["params"]["cell"])
     assert params_dict(requested.fitted(record["M"])) == record["params"]
     # The fit's rule, under the limits of the export, gives the walker count.
     from hifuku.constants import ARCHIVE_WALK_M, WEBGPU_DEFAULT_LIMITS
@@ -246,14 +250,18 @@ def test_the_export_writes_every_file_the_page_and_its_tests_read(tmp_path):
         assert all("setup" not in t and "inputs" in t for t in tasks), path
         # The page places the seed with its own kernels.
         assert all("seed" not in t for t in tasks), path
-        # The page computes the device inputs and the grid from the parsed
-        # data, the framework's taxa and its anchor trees.
-        assert set(framework["anchor_trees"]) == set(framework["chart"]["anchors"]), path
+        # The page builds every alignment and tree from the FASTA texts, and
+        # from them the device inputs, the grid and the niche side: the export
+        # carries the texts and none of what Python built from them.
+        assert not {"anchors", "anchor_trees"} & set(framework), path
+        genes = set(framework["chart"]["anchors"]) | {t["gene"] for t in tasks}
+        assert genes <= set(framework["alignments"]), path
+        assert all(text.lstrip().startswith(">") for text in framework["alignments"].values()), path
         for t in tasks:
-            assert "grid" not in t and "parsed" in t, path
+            assert "grid" not in t and "parsed" not in t, path
             assert not {"sizes", "peel_inputs", "place_data", "model",
                         "start_state"} & set(t["inputs"]), path
-            assert {"start_trees", "alignment", "extent"} <= set(t["parsed"]), path
+            assert t["inputs"]["requested"]["cell"] == "auto", path
         # Nothing sized to a walker count: the page sizes each task to the
         # walker count its device holds.
         for t in tasks:

@@ -1,6 +1,8 @@
-// A task's device inputs from its parsed data: the niche grid, the start
-// trees' canonical flat states, the packed inputs of the peel, and the
-// chart's placement tables.  Each mirrors the Python helper that
+// A task's parsed data from the framework's FASTA texts (the alignment, the
+// start tree, the anchor trees, the extent and the niche side), and its
+// device inputs from that: the niche grid, the start trees' canonical flat
+// states, the packed inputs of the peel, and the chart's placement tables.
+// Each mirrors the Python helper that
 // DeviceBackend.prepare and WgslWalk call, so the page and Python compute the
 // same words: walk_state.device_grid, canonical_flat and
 // device_backend.seed_state; wgsl.walker._inputs; chain_tree._anchor_reference
@@ -8,13 +10,17 @@
 // from @hifuku/phylo.  None of them uses an approximated Math function.
 
 import { roundHalfEven } from "@hifuku/exact/round.js";
+import { readAlignment } from "@hifuku/phylo/alignment.js";
 import { buildModel } from "@hifuku/phylo/models.js";
+import { njTree } from "@hifuku/phylo/nj.js";
 import { leafValue, restrictedSplits } from "@hifuku/phylo/splits.js";
-import { canonicalPermutation, relabelTo, treeOf } from "@hifuku/phylo/tree.js";
+import { canonicalPermutation, relabelTo } from "@hifuku/phylo/tree.js";
+import { gridExtent, resonantCell } from "./chart.js";
 import { pack } from "./packing.js";
 import { modelPacked } from "./model.js";
 
 /** @typedef {import("@hifuku/phylo/tree.js").Tree} Tree */
+/** @typedef {import("@hifuku/phylo/alignment.js").Alignment} Alignment */
 
 /**
  * The dense device allocation of the niche map, as walk_state.device_grid.
@@ -81,8 +87,7 @@ export function startState(trees) {
  * leaf of the shared leaf order, the pattern weights and the frequencies as
  * float32.
  * @param {string[]} leafNames  the shared leaf order
- * @param {{labels: string[], n_patterns: number, patterns: string, weights: number[]}} alignment
- *   the export's alignment, its patterns as base64 bytes, one row per label
+ * @param {Alignment} alignment  as readAlignment gives it, one row per label
  * @param {number[]} freqs  the model's normalized frequencies
  */
 export function peelInputs(leafNames, alignment, freqs) {
@@ -93,12 +98,12 @@ export function peelInputs(leafNames, alignment, freqs) {
  * The peel's packed inputs of peelInputs, with their layout, whose offsets
  * the peel and the product kernels read as INPUT_* constants.
  * @param {string[]} leafNames
- * @param {{labels: string[], n_patterns: number, patterns: string, weights: number[]}} alignment
+ * @param {Alignment} alignment  as readAlignment gives it
  * @param {number[]} freqs
  */
 export function peelPacked(leafNames, alignment, freqs) {
-  const nP = alignment.n_patterns;
-  const bytes = Uint8Array.from(atob(alignment.patterns), (c) => c.charCodeAt(0));
+  const nP = alignment.nPatterns;
+  const bytes = alignment.patterns;
   const row = new Map(alignment.labels.map((label, i) => [label, i]));
   const codes = new Uint32Array(leafNames.length * nP);
   leafNames.forEach((name, i) => {
@@ -108,6 +113,66 @@ export function peelPacked(leafNames, alignment, freqs) {
   });
   return pack([["codes", codes], ["weights", Uint32Array.from(alignment.weights)],
                ["freqs", Float32Array.from(freqs)]]);
+}
+
+/** The anchor trees of each framework's chart, built once. @type {WeakMap<object, Tree[]>} */
+const ANCHORS = new WeakMap();
+/** The parsed data of each task, built once. @type {WeakMap<object, ParsedTask>} */
+const PARSED = new WeakMap();
+
+/**
+ * @typedef {{alignment: Alignment, startTrees: Tree[], anchors: Tree[],
+ *            extent: number, cell: number}} ParsedTask
+ */
+
+/**
+ * The neighbor-joining tree of one of the framework's genes, as the framework
+ * holds it (Framework.build, nj.nj_tree): from the gene's FASTA text, with
+ * the framework's occupancy floor and the cap of the distance corrections.
+ * Every taxon of the gene is in the framework's taxa, so no restriction
+ * applies.
+ * @param {any} framework @param {string} gene
+ */
+function geneTree(framework, gene) {
+  const c = framework.constants;
+  return njTree(readAlignment(framework.alignments[gene]),
+                { minOccupancy: c.min_occupancy, cap: c.saturated_dist });
+}
+
+/**
+ * The parsed data of a task, from the framework's FASTA texts, as
+ * DeviceBackend.prepare and driver._resolve_cell have it: the gene's
+ * alignment, its start tree (the gene's neighbor-joining tree, as
+ * SurveyRun.context gives it), the chart's anchor trees, the extent of the
+ * device grid (grid_extent) and the niche side (resonant_cell, unless the
+ * task states one).  Built once for each task.
+ * @param {any} framework  framework.json
+ * @param {any} task  a task of framework.json
+ * @returns {ParsedTask}
+ */
+export function parseTask(framework, task) {
+  const known = PARSED.get(task);
+  if (known) return known;
+  let anchors = ANCHORS.get(framework);
+  if (!anchors) {
+    anchors = framework.chart.anchors.map((/** @type {string} */ a) => geneTree(framework, a));
+    ANCHORS.set(framework, /** @type {Tree[]} */ (anchors));
+  }
+  const alignment = readAlignment(framework.alignments[task.gene]);
+  const c = framework.constants;
+  const start = njTree(alignment, { minOccupancy: c.min_occupancy, cap: c.saturated_dist });
+  const requested = task.inputs.requested;
+  const vertices = framework.chart.vertices;
+  const cell = requested.cell === "auto"
+    ? resonantCell(vertices, start, /** @type {Tree[]} */ (anchors),
+                   { w: framework.metric_w, snap: c.anchor_snap, minShared: c.metric_min_shared_taxa,
+                     globalIndex: new Map(framework.taxa.map((/** @type {string} */ t, /** @type {number} */ i) =>
+                       [t, i])) })
+    : requested.cell;
+  const parsed = { alignment, startTrees: [start], anchors: /** @type {Tree[]} */ (anchors),
+                   extent: gridExtent(vertices, requested.origin), cell };
+  PARSED.set(task, parsed);
+  return parsed;
 }
 
 /**
@@ -150,32 +215,31 @@ export function placementTables(walkTree, anchors, taxa) {
 }
 
 /**
- * The task with its device inputs computed from its parsed data: the sizes,
- * the peel inputs, the placement tables, the model words and the start
- * states, each as words, and the niche grid.  The export gives a task's
- * parsed data (web_export.parsed_task) and the framework's taxa and anchor
- * trees; this makes what DeviceBackend.prepare and WgslWalk make from them.
- * A task already completed is returned as it is.
+ * The task with its device inputs computed from its parsed data (parseTask):
+ * the sizes, the peel inputs, the placement tables, the model words and the
+ * start states, each as words, the niche grid, and the requested parameters
+ * with the niche side settled.  This makes what DeviceBackend.prepare and
+ * WgslWalk make.  A task already completed is returned as it is.
  * @param {any} framework  framework.json
  * @param {any} task  a task of framework.json
  */
 export function completeTask(framework, task) {
   if (task.completed) return task;
-  const parsed = task.parsed;
-  const requested = task.inputs.requested;
-  const trees = parsed.start_trees.map(treeOf);
+  const parsed = parseTask(framework, task);
+  const requested = { ...task.inputs.requested, cell: parsed.cell };
+  const trees = parsed.startTrees;
   const walkTree = relabelTo(trees[0], trees[0].names.slice(0, trees[0].nLeaves));
   const { exchangeabilities, freqs } = task.inputs.model_params;
   const model = buildModel(exchangeabilities, freqs, framework.constants.jacobi_max_sweeps);
-  const anchors = framework.chart.anchors.map((/** @type {string} */ a) => treeOf(framework.anchor_trees[a]));
   const leaves = walkTree.names.slice(0, walkTree.nLeaves);
   const peel = peelPacked(leaves, parsed.alignment, model.freqs);
-  const tables = placementTables(walkTree, anchors, framework.taxa);
+  const tables = placementTables(walkTree, parsed.anchors, framework.taxa);
   const modelBuffer = modelPacked(model);
   const inputs = {
     ...task.inputs,
+    requested,
     sizes: { n_leaves: walkTree.nLeaves, n_nodes: walkTree.nNodes,
-             n_patterns: parsed.alignment.n_patterns, n_states: model.nStates,
+             n_patterns: parsed.alignment.nPatterns, n_states: model.nStates,
              K: requested.walk_steps },
     peel_inputs: peel.words,
     place_data: tables.packed.words,

@@ -33,8 +33,13 @@ for (const [dataset, D] of Object.entries(F.datasets)) {
         const model = buildModel(T.model_params.exchangeabilities, T.model_params.freqs,
                                  F.jacobi_max_sweeps);
         const leaves = trees[0].names.slice(0, trees[0].nLeaves);
-        expect(toBase64Words(peelInputs(leaves, T.parsed.alignment, model.freqs)))
-          .toBe(T.inputs.peel_inputs);
+        // The fixture's alignment, its patterns as base64, in the form
+        // readAlignment gives.
+        const r = T.parsed.alignment;
+        const alignment = { seqType: /** @type {"DNA"|"AA"} */ ("DNA"), labels: r.labels, nPatterns: r.n_patterns,
+                            patterns: Uint8Array.from(Buffer.from(r.patterns, "base64")),
+                            weights: Int32Array.from(r.weights), nSites: 0 };
+        expect(toBase64Words(peelInputs(leaves, alignment, model.freqs))).toBe(T.inputs.peel_inputs);
       });
 
       test(`${gene}: the placement tables are Python's`, () => {

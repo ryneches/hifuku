@@ -174,6 +174,14 @@ describe only what is current.
   bit, and `restrictTree` (`tree.js`) restricts a tree as
   `HifukuTree.restrict` does. `branchScore` (`metric.js`) gives the
   normalized branch-score distance of `BranchScoreMetric`, bit for bit.
+- The browser application reads alignments itself. The framework export
+  carries the FASTA text of every gene, and the page builds each gene's
+  alignment and neighbor-joining tree from it, the chart's anchors
+  included, then the device grid and, for a task that asks for `"auto"`,
+  the niche side (`parseTask` in `docs/app/inputs.js`). The export no
+  longer carries the parsed patterns, the start trees, the anchor trees or
+  their Newick, and a task's requested parameters keep the cell as the run
+  asks for it. The NCLDV framework file is 344 KB, from 576 KB.
 - The browser application computes a task's grid extent and its resonant
   niche side (`gridExtent`, `resonantCell` in `docs/app/chart.js`) as
   `anchor_triangle.grid_extent` and `resonant_cell` do. The framework

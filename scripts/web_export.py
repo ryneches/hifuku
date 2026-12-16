@@ -498,13 +498,15 @@ def prepare_task(run, task, variant) -> tuple:
         "host_rng": _rng_state(handle.rng),
         "setup": _ops(log, role_of, bool(variant.needs_runtime)),
         "inputs": {**device_inputs(ctx, params, handle, backend, start_states),
-                   "requested": params_dict(requested),
+                   # The parameters as the run asks for them, before the
+                   # driver settles the niche side: the page settles it from
+                   # the chart and the gene (docs/app/inputs.js, parseTask).
+                   "requested": params_dict(run.params),
                    # The bytes one walker adds to each of the largest bindings,
                    # from which a device's walker count follows.
                    "walker_bytes": [int(b) for b in
                                     _walker_bytes(ctx, requested.walk_steps).values()]},
         "seed": placed,
-        "parsed": parsed_task(ctx, params, backend._extent(ctx, params.origin)),
     }
     return record, roles, handle, backend
 
@@ -626,10 +628,10 @@ def export_dataset(dataset: str, out: Path) -> dict:
                   "vertices": [[float(v) for v in np.asarray(p).ravel()[:2]]
                                for p in (tri.P1, tri.P2, tri.P3)],
                   "genes": chart_genes},
-        "anchors": {a: framework.alignment(a).nj_tree.as_newick() for a in chart.anchors},
-        # The anchors as parsed trees, from which the page computes each
-        # task's placement tables.
-        "anchor_trees": {a: tree_record(framework.alignment(a).nj_tree) for a in chart.anchors},
+        # The text of every alignment the framework read, from which the page
+        # builds each gene's alignment and neighbor-joining tree, the anchors
+        # included.  The trees Python built are in web/fixtures/host_math.json.
+        "alignments": {a.label: _alignment_text(a) for a in framework.alignments},
         "constants": {
             "workgroup_size": WGSL_WORKGROUP_SIZE, "runtime_group": WGSL_RUNTIME_GROUP,
             "gain_fixed_bits": GAIN_FIXED_BITS, "n_move_types": N_MOVE_TYPES,
@@ -715,6 +717,14 @@ def tree_record(tree) -> dict:
             "left_child": [int(v) for v in tree.left_child],
             "right_child": [int(v) for v in tree.right_child],
             "edge_len": [float(x) if np.isfinite(x) else None for x in tree.edge_len]}
+
+
+def _alignment_text(info) -> str:
+    """The text of an alignment the framework read, from the bytes it holds."""
+    if info.source is None:
+        raise RuntimeError(f"the framework holds no bytes of the alignment {info.label}, "
+                           f"so the page cannot read it")
+    return info.source.decode("utf-8")
 
 
 def parsed_task(ctx, params, extent: float) -> dict:

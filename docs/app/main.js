@@ -8,6 +8,7 @@ import { createDiagnostics, probeMessage } from "./diagnostics.js";
 import { createTools, icon, ICONS } from "./tools.js";
 import { createPause, runSurvey } from "./driver.js";
 import { loadFramework, surveyJson } from "./format.js";
+import { parseTask } from "./inputs.js";
 import { Session } from "./session.js";
 import { createSettings, describeMeasurements, ITEMS } from "./settings.js";
 import { chooseArithmetic, GpuUnavailable, openDevice } from "./gpu/device.js";
@@ -762,8 +763,10 @@ async function main() {
     // is known once the backend is open (start).
     progress.setAttribute("aria-valuemax", "1");
     progress.setAttribute("aria-valuenow", "0");
+    // The niche side, settled from the chart and the gene when the task asks
+    // for it (parseTask), so the chart is drawn on the survey's grid.
     chartModel.set("geometry", { vertices: framework.chart.vertices,
-      origin: task.inputs.requested.origin, cell: task.inputs.requested.cell,
+      origin: task.inputs.requested.origin, cell: parseTask(framework, task).cell,
       labels: framework.chart.anchors });
     chartModel.set("places", new Float32Array(0));
     chartModel.set("cells", new Int32Array(0));
