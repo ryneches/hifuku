@@ -139,12 +139,18 @@ def alignment_from_text(
     A survey file holds the bytes of each alignment it read, and this reads
     them without writing them to a file first.
 
+    A file opened in text mode ends lines at "\\n", "\\r\\n" and "\\r", but
+    DendroPy reads text given as a string with lines that end at "\\n" only.
+    The text is therefore given "\\n" line endings first, so that it reads as
+    the file that held it.
+
     Parameters
     ----------
     text        : The FASTA or PHYLIP text.
     taxon_table : Shared global TaxonTable; taxa are registered here.
     schema      : ``'fasta'`` (default) or ``'phylip'``.
     """
+    text = text.replace("\r\n", "\n").replace("\r", "\n")
     cm, seq_type = _read_character_matrix(None, schema.lower(), data=text)
     return _from_matrix(cm, seq_type, taxon_table)
 

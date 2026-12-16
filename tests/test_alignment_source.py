@@ -66,6 +66,20 @@ def test_text_and_file_give_the_same_alignment(synthetic_spec):
     np.testing.assert_array_equal(a.weights, b.weights)
 
 
+@pytest.mark.parametrize("ending", ["\n", "\r\n", "\r"], ids=["lf", "crlf", "cr"])
+def test_text_reads_as_its_file_with_any_line_ending(ending, tmp_path):
+    """A file opened in text mode ends lines at LF, CRLF and CR, so the text
+    a survey file holds must read the same with each of them."""
+    text = ending.join([">a", "ACGT", ">b", "ACGA", ">c", "AAAA"]) + ending
+    path = tmp_path / "a.fasta"
+    path.write_bytes(text.encode("utf-8"))
+    a = load_alignment(path, TaxonTable())
+    b = alignment_from_text(text, TaxonTable())
+    assert list(a.index.labels) == list(b.index.labels) == ["a", "b", "c"]
+    np.testing.assert_array_equal(a.patterns, b.patterns)
+    np.testing.assert_array_equal(a.weights, b.weights)
+
+
 def test_a_saved_survey_holds_the_bytes_of_each_alignment(synthetic_spec, tmp_path):
     path = tmp_path / "p.h5"
     _first_leg(synthetic_spec, path, Framework.build(synthetic_spec))

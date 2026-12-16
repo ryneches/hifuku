@@ -247,6 +247,10 @@ describe only what is current.
   pypa/gh-action-pypi-publish v1.14.3.
 
 ### Fixed
+- `alignment_from_text`, which reads the alignments a survey file holds,
+  read text with CR line endings as one taxon with no sites, because
+  DendroPy splits text given as a string at LF only. It now gives the text
+  LF line endings first, so the text reads as the file that held it did.
 - A press of Resume less than half a second after the run paused was
   ignored as the second click of a double click.
 - On a wide screen the readout of the browser application keeps to one
