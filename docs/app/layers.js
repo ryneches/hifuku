@@ -89,7 +89,18 @@ export function pinOfKey(key) {
   return m ? { layer: m[2], index: Number(m[1]) } : null;
 }
 
-/** Whether a file's text looks like Newick: its first character, past blank space, is "(". @param {string} text */
+/**
+ * Whether a file's text looks like Newick: its first character, past blank
+ * space and bracketed comments, is "(".  A comment can come first, as the
+ * rooting comments [&R] and [&U] that some programs write before a tree.
+ * @param {string} text
+ */
 export function looksLikeNewick(text) {
-  return pyStrip(text.slice(0, 4096)).startsWith("(");
+  let rest = pyStrip(text.slice(0, 4096));
+  while (rest.startsWith("[")) {
+    const end = rest.indexOf("]");
+    if (end < 0) return false;
+    rest = pyStrip(rest.slice(end + 1));
+  }
+  return rest.startsWith("(");
 }

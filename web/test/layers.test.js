@@ -58,3 +58,12 @@ test("a file is taken as Newick when it starts with a parenthesis", () => {
   expect(looksLikeNewick("\n  ((a,b),c);")).toBe(true);
   expect(looksLikeNewick(">seq1\nACGT\n")).toBe(false);
 });
+
+test("a file whose trees start with a rooting comment is Newick, and each tree is read", () => {
+  const text = "[&R] ((a:1,b:2):3,c:4);\n[&U] [another comment]\n((a:1,c:2):3,b:4);\n";
+  expect(looksLikeNewick(text)).toBe(true);
+  const layer = layerFromText("rooted.nwk", text, new Set());
+  expect(layer.trees.map((t) => t.error)).toEqual([null, null]);
+  expect(layer.trees.map((t) => t.tree?.names)).toEqual([["a", "b", "c"], ["a", "c", "b"]]);
+  expect(looksLikeNewick("[an unclosed comment")).toBe(false);
+});
