@@ -150,6 +150,47 @@ def linalg_fixture() -> dict:
     return {"jacobi_max_sweeps": JACOBI_MAX_SWEEPS, "eigh": eigh, "inverse2x2": inverse}
 
 
+def _log_reference(x: float) -> float:
+    """ln x correctly rounded, from mpmath at 1200 bits.  The value is within
+    2^-1100 of ln x, and both ends of that interval round to the same binary64
+    number, so that number is the correctly rounded result."""
+    import mpmath
+    with mpmath.workprec(1200):
+        y = mpmath.log(mpmath.mpf(x))
+        eps = mpmath.mpf(2) ** -1100
+        low, high = float(y - eps), float(y + eps)
+    assert low == high, x
+    return low
+
+
+def log_fixture() -> dict:
+    """ln x correctly rounded for the extremes of binary64, arguments next to
+    1, powers of 2, the arguments of the distance corrections of neighbor
+    joining (1 - 4p/3 and 1 - p - p^2/5 for p = i/n), and random bit patterns
+    and fractions."""
+    rng = np.random.default_rng(1240)
+    values = [5e-324, 1e-320, 2.2250738585072014e-308, 1.7976931348623157e308,
+              0.5, 2.0, 3.0, 10.0, math.e, math.pi, 0.1, 1e-300, 1e300]
+    values += [1.0 + k * 2.0 ** -52 for k in range(1, 40)]
+    values += [1.0 - k * 2.0 ** -53 for k in range(1, 40)]
+    values += [2.0 ** k for k in range(-1074, 1024, 37) if k]
+    for n in range(1, 400, 37):
+        for i in range(n):
+            p = i / n
+            if p < 0.75:
+                values.append(1.0 - (4.0 / 3.0) * p)
+            arg = 1.0 - p - 0.2 * p * p
+            if arg > 0.0:
+                values.append(arg)
+    bits = rng.integers(1, 0x7FF0000000000000, size=800, dtype=np.int64)
+    values += [float(v) for v in bits.view(np.float64)]
+    values += [float(v) for v in rng.uniform(0.0, 1.0, size=800)]
+    values = sorted({v for v in values if v > 0.0 and v != 1.0 and math.isfinite(v)})
+    import mpmath
+    return {"mpmath": mpmath.__version__,
+            "log": [{"x": v, "log": _log_reference(v)} for v in values]}
+
+
 FIXTURES = {
     "sum.json": sum_fixture,
     "stats.json": stats_fixture,
@@ -159,6 +200,7 @@ FIXTURES = {
     "splitmix64.json": splitmix64_fixture,
     "xoroshiro.json": xoroshiro_fixture,
     "linalg.json": linalg_fixture,
+    "log.json": log_fixture,
 }
 
 

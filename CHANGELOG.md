@@ -170,6 +170,12 @@ describe only what is current.
   `alignment.load_alignment` makes of a file holding the text: it accepts
   and refuses what DendroPy's FASTA reader does, with DendroPy's DNA and
   protein alphabets.
+- `hifuku.correctly_rounded.log` and `@hifuku/exact/log.js` compute the
+  natural logarithm correctly rounded to nearest, ties to even, by Ziv's
+  strategy over integer fixed-point arithmetic. The result is unique, so
+  Python on any platform and the browser give the same bits, which
+  `math.log` and `Math.log` do not promise. The derivation is in
+  `docs/theory/algebra/ziv1991fast-correctly-rounded-log.py`.
 - A `Makefile` runs the scripts that write generated files, and the checks.
   `make help` lists the targets: `sync`, `fixtures`, `export` (only when a
   file it reads is newer than its last run), `refs`, `docs`, `serve`,

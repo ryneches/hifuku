@@ -10,6 +10,7 @@ import { Pcg64 } from "@hifuku/exact/pcg64.js";
 import { splitmix64 } from "@hifuku/exact/splitmix64.js";
 import { jump, step } from "@hifuku/exact/xoroshiro.js";
 import { inverse2x2, jacobiEigh } from "@hifuku/exact/linalg.js";
+import { log } from "@hifuku/exact/log.js";
 
 /** @param {string} name @returns {any} */
 const fixture = (name) =>
@@ -69,6 +70,21 @@ test("xoroshiro.js: words and jumps are wgsl.xoroshiro's", () => {
     jump(s);
     expect(s.map(String)).toEqual(c.after_jump);
   }
+});
+
+describe("log.js", () => {
+  test("log is ln x correctly rounded", () => {
+    const wrong = fixture("log").log.filter((/** @type {any} */ c) => log(c.x) !== c.log);
+    expect(wrong.slice(0, 5)).toEqual([]);
+  });
+  test("log of the special values is Math.log's", () => {
+    expect(log(1)).toBe(0);
+    expect(log(0)).toBe(-Infinity);
+    expect(log(-0)).toBe(-Infinity);
+    expect(log(Infinity)).toBe(Infinity);
+    expect(log(-1)).toBeNaN();
+    expect(log(NaN)).toBeNaN();
+  });
 });
 
 describe("linalg.js", () => {
