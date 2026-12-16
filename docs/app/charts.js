@@ -31,7 +31,8 @@
 
 import { jacobiEigh } from "@hifuku/exact/linalg.js";
 import { branchScore } from "@hifuku/phylo/metric.js";
-import { anchorDistances, embedTriangle, triangleQuality, trilaterationArrays } from "./chart.js";
+import { anchorDistances, barycentricFromSquared, chartConstants, embedTriangle, triangleQuality,
+  trilaterationArrays } from "./chart.js";
 
 /** @typedef {import("@hifuku/phylo/tree.js").Tree} Tree */
 /** @typedef {import("@hifuku/phylo/metric.js").MetricOptions} MetricOptions */
@@ -276,20 +277,9 @@ function tripleQuality(D, a, b, c, maxSweeps) {
  * @param {number} anisotropy  sqrt(lambda_max) - sqrt(lambda_min) of the triangle
  */
 function misfit(s, P, tri, anisotropy) {
-  const sq = s.map((x) => x * x);
-  let z = 0;
-  if (!sq.some((x) => x === 0)) {
-    if (tri === null) return NaN;
-    const rhs0 = tri.rhsOff[0] - (sq[1] - sq[0]);
-    const rhs1 = tri.rhsOff[1] - (sq[2] - sq[0]);
-    const Xu = tri.aInv[0] * rhs0 + tri.aInv[1] * rhs1;
-    const Xv = tri.aInv[2] * rhs0 + tri.aInv[3] * rhs1;
-    const du = Xu - P[0][0];
-    const dv = Xv - P[0][1];
-    const negC = -(du * du + dv * dv - sq[0]);
-    z = Math.sqrt(negC > 0 ? negC : 0);
-  }
-  return Math.hypot(Math.abs(z), anisotropy);
+  const place = barycentricFromSquared(s.map((x) => x * x), P, tri);
+  if (place === null) return NaN;
+  return Math.hypot(Math.abs(place.z), anisotropy);
 }
 
 /**
@@ -320,12 +310,7 @@ export function chartTable(trees, labels, metric, numerics) {
   triples.forEach(([a, b, c], column) => {
     if (!Number.isFinite(Q[column])) return;
     const P = embedTriangle(D[a][b], D[a][c], D[b][c]);
-    let tri = null;
-    try {
-      tri = trilaterationArrays(P[0], P[1], P[2]);
-    } catch {
-      tri = null;
-    }
+    const tri = chartConstants(P);
     const { lmin, lmax } = triangleQuality(P, numerics.maxSweeps);
     const anisotropy = Math.sqrt(Math.max(lmax, 0)) - Math.sqrt(Math.max(lmin, 0));
     trees.forEach((_tree, g) => {

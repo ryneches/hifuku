@@ -174,6 +174,11 @@ describe only what is current.
   bit, and `restrictTree` (`tree.js`) restricts a tree as
   `HifukuTree.restrict` does. `branchScore` (`metric.js`) gives the
   normalized branch-score distance of `BranchScoreMetric`, bit for bit.
+- The browser application places a tree on a chart as
+  `archive.locate_tree` does, bit for bit (`locateTree` in
+  `docs/app/chart.js`), and reads files of several Newick trees
+  (`splitNewick`, `readNewickSet` in `@hifuku/phylo/newick.js`): trees
+  that end in semicolons, wherever the lines break, or one tree a line.
 - The browser application can choose charts as `hifuku charts` does
   (`docs/app/charts.js`: `chartTable`, `selectCharts`, `assignGenes`), with
   the same rules and thresholds; the anchor distances, B_frac and Q are

@@ -308,3 +308,59 @@ export function readNewick(text) {
     labels, hadPolytomy: a.hadPolytomy,
   };
 }
+
+/**
+ * The texts of the trees in a file that holds one or more Newick trees.
+ *
+ * Two styles are common, and both are read.  Trees end with a semicolon, as
+ * the format asks, wherever the lines break: the text splits at each
+ * semicolon outside a quoted label ('...', with '' for a quote) and outside a
+ * comment ([...]); a last tree without its semicolon counts too.  Or there is
+ * no such semicolon at all, and each line that is not blank holds one tree.
+ * @param {string} text
+ * @returns {string[]}
+ */
+export function splitNewick(text) {
+  /** @type {string[]} */
+  const trees = [];
+  let start = 0;
+  let quoted = false;
+  let comment = false;
+  let ended = false;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (comment) {
+      if (c === "]") comment = false;
+    } else if (c === "'") {
+      quoted = !quoted;
+    } else if (!quoted && c === "[") {
+      comment = true;
+    } else if (!quoted && c === ";") {
+      trees.push(text.slice(start, i + 1));
+      start = i + 1;
+      ended = true;
+    }
+  }
+  if (!ended) return text.split(/\r\n|\r|\n/).filter((line) => pyStrip(line) !== "");
+  const rest = text.slice(start);
+  if (pyStrip(rest) !== "") trees.push(rest);
+  return trees.filter((t) => pyStrip(rstripSemi(pyStrip(t))) !== "");
+}
+
+/**
+ * Every tree of a file of one or more Newick trees (splitNewick), each read
+ * as readNewick reads it, in the order of the file.  A tree that cannot be
+ * read is given with its error, in its place, so that the order still says
+ * which tree of the file it was.
+ * @param {string} text
+ * @returns {({tree: Tree, labels: string[], hadPolytomy: boolean} | {error: string})[]}
+ */
+export function readNewickSet(text) {
+  return splitNewick(text).map((t) => {
+    try {
+      return readNewick(t);
+    } catch (err) {
+      return { error: /** @type {Error} */ (err).message };
+    }
+  });
+}

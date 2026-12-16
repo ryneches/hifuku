@@ -176,3 +176,79 @@ export function trilaterationArrays(P1, P2, P3) {
   const mBaryInv = inverse2x2(x1 - x3, x2 - x3, y1 - y3, y2 - y3);
   return { aInv, mBaryInv, rhsOff, p3: [x3, y3] };
 }
+
+/**
+ * The barycentric coordinates and the out-of-plane residual z of a point at
+ * squared distances sq from the chart's three vertices, as
+ * anchor_triangle.barycentric_from_squared, operation for operation: a
+ * point at distance zero from a vertex is that vertex, with z zero;
+ * otherwise linear trilateration through the chart's constants.  The
+ * constants are taken once for a chart; null where they do not exist (the
+ * solve is singular), and the point then has no place.
+ * @param {number[]} sq  the three squared distances
+ * @param {number[][]} P  the chart's vertices
+ * @param {ReturnType<typeof trilaterationArrays>|null} tri
+ * @returns {{lambda: number[], z: number}|null}
+ */
+export function barycentricFromSquared(sq, P, tri) {
+  for (let k = 0; k < 3; k++) {
+    if (sq[k] === 0) {
+      const lambda = [0, 0, 0];
+      lambda[k] = 1;
+      return { lambda, z: 0 };
+    }
+  }
+  if (tri === null) return null;
+  const rhs0 = tri.rhsOff[0] - (sq[1] - sq[0]);
+  const rhs1 = tri.rhsOff[1] - (sq[2] - sq[0]);
+  const Xu = tri.aInv[0] * rhs0 + tri.aInv[1] * rhs1;
+  const Xv = tri.aInv[2] * rhs0 + tri.aInv[3] * rhs1;
+  const dXu = Xu - tri.p3[0];
+  const dXv = Xv - tri.p3[1];
+  const lambda1 = tri.mBaryInv[0] * dXu + tri.mBaryInv[1] * dXv;
+  const lambda2 = tri.mBaryInv[2] * dXu + tri.mBaryInv[3] * dXv;
+  const lambda3 = 1.0 - lambda1 - lambda2;
+  const du = Xu - P[0][0];
+  const dv = Xv - P[0][1];
+  const negC = -(du * du + dv * dv - sq[0]);
+  return { lambda: [lambda1, lambda2, lambda3], z: Math.sqrt(negC > 0 ? negC : 0) };
+}
+
+/**
+ * The trilateration constants of a chart, or null where its solve is
+ * singular (the three vertices are collinear).
+ * @param {number[][]} P
+ */
+export function chartConstants(P) {
+  try {
+    return trilaterationArrays(P[0], P[1], P[2]);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Where a tree sits on a chart, as archive.locate_tree with coords
+ * "barycentric": the chart metric from the tree to each anchor, then the
+ * barycentric solve.  A tree with a taxon outside the framework's taxa, or
+ * one the chart cannot measure (too few taxa shared with an anchor), has no
+ * place: the reason is given instead.
+ * @param {Tree} tree @param {Tree[]} anchors  the chart's three anchors
+ * @param {number[][]} P  the chart's vertices
+ * @param {MetricOptions} metric
+ * @returns {{lambda: number[], z: number} | {error: string}}
+ */
+export function locateTree(tree, anchors, P, metric) {
+  const unknown = tree.names.filter((name) => !metric.globalIndex.has(name));
+  if (unknown.length) {
+    return { error: `${unknown.length} of its taxa are not in the alignments' taxa (${unknown.slice(0, 3).join(", ")}` +
+                    `${unknown.length > 3 ? ", …" : ""})` };
+  }
+  const sq = anchors.map((a) => {
+    const s = branchScore(tree, a, metric)[0];
+    return s * s;
+  });
+  if (!sq.every(Number.isFinite)) return { error: "it shares too few taxa with an anchor for the chart to measure it" };
+  const place = barycentricFromSquared(sq, P, chartConstants(P));
+  return place ?? { error: "the chart's anchors are collinear, so no tree has a place on it" };
+}

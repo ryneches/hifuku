@@ -729,6 +729,25 @@ def tree_record(tree) -> dict:
             "edge_len": [float(x) if np.isfinite(x) else None for x in tree.edge_len]}
 
 
+def located_records(framework) -> list:
+    """Where archive.locate_tree places each gene's NJ tree on chart 0, as it
+    is (an anchor's own tree lands on its vertex) and with every branch length
+    times 1.1 (a tree off the vertices)."""
+    import copy
+    from hifuku.archive import locate_tree
+    triangle = framework.charts[0].triangle
+    out = []
+    for info in sorted(framework.alignments, key=lambda a: a.label):
+        for scale in (1.0, 1.1):
+            tree = copy.deepcopy(info.nj_tree)
+            if scale != 1.0:
+                tree.edge_len = tree.edge_len * scale
+            lam1, lam2, z = locate_tree(tree, framework.taxon_table, triangle)
+            out.append({"gene": info.label, "scale": scale,
+                        "lambda": [float(lam1), float(lam2)], "z": float(z)})
+    return out
+
+
 def selection_record(framework) -> dict:
     """Chart selection over every gene of ``framework``, as ``hifuku charts``
     makes it (charts.chart_table, ChartTable.select, assign_genes), with each
@@ -885,6 +904,7 @@ def host_math_tasks(dataset: str) -> dict:
                                   for p in (tri.P1, tri.P2, tri.P3)],
                      "Q": float(Q)},
            "selection": selection_record(framework),
+           "located": located_records(framework),
            "tasks": {}}
     backend = WgslBackend()
     for task in (t for t in run.tasks if t.chart == 0):
