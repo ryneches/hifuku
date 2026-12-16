@@ -10,29 +10,9 @@
 // wgsl.placement.placement_source and _chart_constants, wgsl.walk.WgslWalk's
 // glue header, and wgsl.archive.WgslArchive._source.
 
-import { fsum } from "../numeric.js";
+import { fsum } from "@hifuku/exact/sum.js";
+import { floatHex } from "@hifuku/exact/format.js";
 import { trilaterationArrays } from "../chart.js";
-
-/**
- * A float64 value as Python's float.hex writes it: the sign, then 0x1. and
- * 13 hexadecimal digits of the significand and a signed binary exponent, or
- * 0x0. for zero and the subnormal values.
- * @param {number} x
- */
-export function floatHex(x) {
-  if (!Number.isFinite(x)) throw new Error(`${x} has no hexadecimal form in a kernel`);
-  const view = new DataView(new ArrayBuffer(8));
-  view.setFloat64(0, x);
-  const bits = view.getBigUint64(0);
-  const sign = bits >> 63n ? "-" : "";
-  const exponent = Number((bits >> 52n) & 0x7ffn);
-  const significand = bits & ((1n << 52n) - 1n);
-  if (exponent === 0 && significand === 0n) return `${sign}0x0.0p+0`;
-  const digits = significand.toString(16).padStart(13, "0");
-  if (exponent === 0) return `${sign}0x0.${digits}p-1022`;
-  const e = exponent - 1023;
-  return `${sign}0x1.${digits}p${e < 0 ? "-" : "+"}${Math.abs(e)}`;
-}
 
 /** A u32 literal. @param {number} n */
 const u32 = (n) => {

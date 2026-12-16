@@ -7,6 +7,8 @@
 // with tree_io.HifukuTree.restrict and split_arrays, and
 // wgsl.placement._tables.  None of them uses an approximated Math function.
 
+import { roundHalfEven } from "@hifuku/exact/round.js";
+import { splitmix64 } from "@hifuku/exact/splitmix64.js";
 import { pack } from "./packing.js";
 import { buildModel, modelPacked } from "./model.js";
 
@@ -30,14 +32,6 @@ export function treeOf(r) {
 }
 
 /**
- * Python's round(): to the nearest integer, ties to even.
- * @param {number} x
- */
-export function roundHalfEven(x) {
-  return Math.abs(x % 1) === 0.5 ? 2 * Math.round(x / 2) : Math.round(x);
-}
-
-/**
  * The dense device allocation of the niche map, as walk_state.device_grid.
  * @param {number} cell @param {number} origin @param {number} extent
  */
@@ -52,10 +46,7 @@ export function deviceGrid(cell, origin, extent) {
  * @param {number} index
  */
 export function leafValue(index) {
-  let z = (BigInt(index) + 0x9e3779b97f4a7c15n) & M64;
-  z = ((z ^ (z >> 30n)) * 0xbf58476d1ce4e5b9n) & M64;
-  z = ((z ^ (z >> 27n)) * 0x94d049bb133111ebn) & M64;
-  return (z ^ (z >> 31n)) & M64;
+  return splitmix64(BigInt(index));
 }
 
 /**

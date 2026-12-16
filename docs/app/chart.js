@@ -5,16 +5,7 @@
 // Derived in docs/theory/algebra/higham2002accuracy-two-by-two-inverse.py.
 // Ref: higham2002accuracy; ecma2026.
 
-/**
- * The inverse of [[a, b], [c, d]], flattened by rows, as the adjugate over
- * the determinant.
- * @param {number} a @param {number} b @param {number} c @param {number} d
- */
-function inverse2x2(a, b, c, d) {
-  const det = a * d - b * c;
-  if (det === 0) throw new Error("the matrix [[a, b], [c, d]] is singular: its determinant is zero");
-  return [d / det, -b / det, -c / det, a / det];
-}
+import { inverse2x2 } from "@hifuku/exact/linalg.js";
 
 /**
  * The inverse of the trilateration system, the inverse of the barycentric

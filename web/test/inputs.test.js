@@ -7,7 +7,7 @@ import { describe, expect, test } from "vitest";
 import { readFileSync } from "node:fs";
 import { buildModel } from "../../docs/app/model.js";
 import {
-  deviceGrid, leafValue, peelInputs, placementData, roundHalfEven, startState, treeOf,
+  deviceGrid, leafValue, peelInputs, placementData, startState, treeOf,
 } from "../../docs/app/inputs.js";
 import { toBase64Words } from "../../docs/app/numeric.js";
 
@@ -15,11 +15,6 @@ import { toBase64Words } from "../../docs/app/numeric.js";
 const read = (p) => JSON.parse(readFileSync(new URL(p, import.meta.url), "utf8"));
 
 const F = read("../fixtures/host_math.json");
-
-test("round matches Python's, ties to even", () => {
-  expect([0.5, 1.5, 2.5, -0.5, -1.5, -2.5, 2.4, 2.6, -2.6, 7].map(roundHalfEven))
-    .toEqual([0, 2, 2, -0, -2, -2, 2, 3, -3, 7]);
-});
 
 test("the leaf values are SplitMix64's", () => {
   // SplitMix64 of the seeds 0 and 1: the first output of each generator.

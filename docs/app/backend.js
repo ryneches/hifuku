@@ -10,7 +10,7 @@ import { buildSetup, chooseWalkers, sizedTask } from "./gpu/setup.js";
 import { completeTask } from "./inputs.js";
 import { Walk } from "./gpu/walk.js";
 import { maxOf, minOf } from "./numeric.js";
-import { Pcg64 } from "./rng.js";
+import { Pcg64 } from "@hifuku/exact/pcg64.js";
 import { stateToNewick } from "./walkstate.js";
 
 /**

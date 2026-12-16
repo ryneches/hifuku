@@ -4,7 +4,8 @@
 // values are the fixture host_math.json, which web_export.py writes.
 import { describe, expect, test } from "vitest";
 import { readFileSync } from "node:fs";
-import { buildModel, jacobiEigh, modelWords, symmetricMatrix } from "../../docs/app/model.js";
+import { jacobiEigh } from "@hifuku/exact/linalg.js";
+import { buildModel, modelWords, symmetricMatrix } from "../../docs/app/model.js";
 import { trilaterationArrays } from "../../docs/app/chart.js";
 import { toBase64Words } from "../../docs/app/numeric.js";
 

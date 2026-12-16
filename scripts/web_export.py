@@ -877,40 +877,6 @@ def host_math_fixture(vertex_sets: dict, datasets=()) -> dict:
     return out
 
 
-def numeric_fixture() -> dict:
-    rng = np.random.default_rng(1234)
-    fsum = []
-    for _ in range(200):
-        n = int(rng.integers(0, 51))
-        values = rng.normal(size=n) * 10.0 ** rng.uniform(-20, 20, size=n)
-        if n:
-            values = np.concatenate([values, -values[: n // 3] * (1 + 1e-15)])
-        fsum.append({"values": values.tolist(), "sum": math.fsum(values.tolist())})
-    levels = np.linspace(0.0, 1.0, 21)
-    quantile = []
-    for _ in range(100):
-        x = np.sort(rng.normal(-1500.0, 40.0, size=int(rng.integers(1, 61))))
-        quantile.append({"sorted": x.tolist(), "levels": levels.tolist(),
-                         "result": np.quantile(x, levels).tolist()})
-    values = [0.0, 1.0, 1e-5, 123456789.0, 1e17, 0.1, 2.5e-7, 1e-4, 9.999999e16]
-    values += [float(np.float32(v)) for v in 10.0 ** rng.uniform(-12, 6, size=150)]
-    values += [float(v) for v in 10.0 ** rng.uniform(-12, 6, size=150)]
-    g17 = [{"value": v, "text": format(v, ".17g")} for v in values]
-    return {"fsum": fsum, "quantile": quantile, "g17": g17}
-
-
-def rng_fixture() -> dict:
-    cases = []
-    for seed in (0, 1, 12345):
-        g = np.random.default_rng(seed)
-        case = {"initial": _rng_state(g), "blocks": []}
-        for n in (1, 2, 3, 7, 100, 4097, 999983):
-            case["blocks"].append({"n": n, "draws": g.integers(0, n, size=40).tolist()})
-        case["final"] = _rng_state(g)
-        cases.append(case)
-    return {"cases": cases}
-
-
 def landscape_fixture(constants: dict) -> dict:
     from hifuku.landscape import landscape_row
     rng = np.random.default_rng(99)
@@ -1103,7 +1069,6 @@ def main(argv=None) -> None:
               params_fixture(synthetic["tasks"][0]["inputs"]["requested"]))
         constants = json.loads((args.app / "examples" / "synthetic_2d"
                                 / "framework.json").read_text())["constants"]
-        _dump(args.fixtures / "numeric.json", numeric_fixture())
         # The charts of the exported datasets, and two thin triangles whose
         # determinants cancel.
         vertex_sets = {dataset: json.loads((args.app / "examples" / dataset
@@ -1112,7 +1077,6 @@ def main(argv=None) -> None:
         vertex_sets.update({"thin": [[0.0, 0.0], [0.6180339887, 0.0], [0.31, 0.000123]],
                             "thinner": [[0.0, 0.0], [2.5, 0.0], [1.2499, 2.0e-6]]})
         _dump(args.fixtures / "host_math.json", host_math_fixture(vertex_sets, DATASETS))
-        _dump(args.fixtures / "rng.json", rng_fixture())
         _dump(args.fixtures / "landscape.json", landscape_fixture(constants))
         _dump(args.fixtures / "wendland.json", wendland_fixture())
         _dump(args.fixtures / "halt.json", halt_fixture())

@@ -1,7 +1,7 @@
 // A tree's packed state, as the pool holds it, written as Newick.
 // Mirrors hifuku.walk_state.tree_from_state and hifuku.tree_io.as_newick.
 
-import { formatG17 } from "./numeric.js";
+import { formatG17 } from "@hifuku/exact/format.js";
 
 const QUOTE = new Set(["(", ")", "[", "]", ",", ":", ";", "'", " ", "\t", "\n", "\r"]);
 

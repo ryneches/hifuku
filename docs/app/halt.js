@@ -1,7 +1,8 @@
 // The QD-score halt rule.
 // Mirrors hifuku.driver._qd_row and _qd_decision, and hifuku.halt.
 
-import { fsum, minOf } from "./numeric.js";
+import { fsum } from "@hifuku/exact/sum.js";
+import { minOf } from "./numeric.js";
 
 /**
  * The QD-score row (S, N, m) of one checkpoint: the exact sum and the count

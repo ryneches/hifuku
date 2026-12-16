@@ -25,7 +25,24 @@ functions here use no approximated `Math` function, such as `Math.log2` or
 
 ## Modules
 
-The modules arrive in phase 2 of `PLAN_JS_PACKAGES.md` in the repository.
+| Module | Exports | Reference |
+| --- | --- | --- |
+| `sum.js` | `fsum` | Python's `math.fsum`, correctly rounded |
+| `stats.js` | `quantileLinear` | `numpy.quantile`, linear method |
+| `format.js` | `formatG17`, `floatHex` | Python's `format(x, ".17g")` and `float.hex` |
+| `round.js` | `roundHalfEven` | Python's `round` |
+| `pcg64.js` | `Pcg64` | numpy's `PCG64` and `Generator.integers(0, n)` |
+| `splitmix64.js` | `splitmix64` | SplitMix64, as `hifuku.tree_io.leaf_value` |
+| `xoroshiro.js` | `step`, `jump` | xoroshiro128+, as `hifuku.wgsl.xoroshiro` |
+| `linalg.js` | `jacobiEigh`, `inverse2x2` | `hifuku.substitution.jacobi_eigh`, `hifuku.anchor_triangle._inverse_2x2` |
+
+## Conformance fixtures
+
+The folder `conformance/` holds one fixture for each module: inputs, and
+the outputs of the reference, with the versions of Python and numpy that
+computed them. The script `scripts/exact_conformance.py` of the Hifuku
+repository writes them, and a test of that repository makes sure that they
+are current. The tests in `test/` compare each module with its fixture.
 
 ## License
 

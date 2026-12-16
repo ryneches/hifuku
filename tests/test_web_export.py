@@ -205,7 +205,7 @@ def test_every_task_and_run_gives_one_template_of_each_kernel():
 #: it runs the JavaScript tests, so it is always made from the code at hand.
 _PAGE_FILES = {"probe.json", "profile.json", "bench.json", "examples/synthetic_2d/framework.json",
                "examples/ncldv_markers/framework.json"}
-_FIXTURES = {"numeric.json", "rng.json", "landscape.json", "wendland.json", "halt.json",
+_FIXTURES = {"landscape.json", "wendland.json", "halt.json",
              "pass.json", "pass_m96.json", "newick.json", "survey.json", "setup.json",
              "params.json", "host_math.json"}
 

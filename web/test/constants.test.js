@@ -2,29 +2,7 @@
 // whole are compared with Python's, digest for digest, in setup.test.js; these
 // tests pin the edge cases of the formats and of the definitions.
 import { describe, expect, test } from "vitest";
-import { floatHex, scaleSquarings, squaredLengthSum, vertexNiches } from "../../docs/app/gpu/constants.js";
-
-describe("floatHex is Python's float.hex", () => {
-  test.each([
-    [1, "0x1.0000000000000p+0"],
-    [0.1, "0x1.999999999999ap-4"],
-    [-2.5, "-0x1.4000000000000p+1"],
-    [2 ** 100, "0x1.0000000000000p+100"],
-    [0, "0x0.0p+0"],
-    [-0, "-0x0.0p+0"],
-    // The least subnormal value and the greatest subnormal value.
-    [5e-324, "0x0.0000000000001p-1022"],
-    [2 ** -1022 - 2 ** -1074, "0x0.fffffffffffffp-1022"],
-    [Number.MAX_VALUE, "0x1.fffffffffffffp+1023"],
-  ])("%s", (x, text) => {
-    expect(floatHex(x)).toBe(text);
-  });
-
-  test("a value with no hexadecimal form is refused", () => {
-    expect(() => floatHex(Infinity)).toThrow();
-    expect(() => floatHex(NaN)).toThrow();
-  });
-});
+import { scaleSquarings, squaredLengthSum, vertexNiches } from "../../docs/app/gpu/constants.js";
 
 test("the scale's squarings are the least J >= 0 with 2^J >= w", () => {
   expect([0, 0.2, 1, 2, 2 + 2 ** -51, 3, 4, 5].map(scaleSquarings)).toEqual([0, 0, 0, 1, 2, 2, 2, 3]);

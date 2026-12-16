@@ -149,6 +149,16 @@ describe only what is current.
   `EliteArchive.points`, `EliteArchive.surface` and the elite frame use
   it, in place of the center of the niche. The browser's survey JSON
   (schema 3) has it for each elite.
+- The JavaScript package `@hifuku/exact` (`packages/exact`) holds the
+  browser's functions that give the bits of a Python or numpy reference:
+  `fsum` (`math.fsum`), `quantileLinear` (`numpy.quantile`), `formatG17`
+  and `floatHex` (Python's `.17g` and `float.hex`), `roundHalfEven`
+  (`round`), `Pcg64` (numpy's generator), `splitmix64`, the xoroshiro128+
+  `step` and `jump`, `jacobiEigh` and `inverse2x2`. The application imports
+  them by name, for example `@hifuku/exact/sum.js`. The package holds its
+  conformance fixtures, with the Python and numpy versions that wrote them;
+  `scripts/exact_conformance.py` writes them, and a test makes sure that
+  they are current. `@hifuku/phylo` (`packages/phylo`) is empty for now.
 
 ### Changed
 - An anchor's sum of squared split lengths (`SplitRef.C`) is now the

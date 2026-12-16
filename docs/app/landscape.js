@@ -1,7 +1,9 @@
 // The landscape row of a checkpoint.
 // Mirrors hifuku.landscape.landscape_row and its peaks.
 
-import { fsum, maxOf, quantileLinear } from "./numeric.js";
+import { fsum } from "@hifuku/exact/sum.js";
+import { quantileLinear } from "@hifuku/exact/stats.js";
+import { maxOf } from "./numeric.js";
 
 /**
  * The landscape row of an archive whose niches are ij with logl: the floor,

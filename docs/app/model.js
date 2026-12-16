@@ -1,6 +1,6 @@
 // The substitution model: its symmetric matrix, its eigensystem by the cyclic
-// Jacobi method, and the words the matrix rebuild reads.  Mirrors
-// hifuku.substitution._symmetric_matrix and jacobi_eigh, and
+// Jacobi method (@hifuku/exact/linalg.js), and the words the matrix rebuild
+// reads.  Mirrors hifuku.substitution._symmetric_matrix and jacobi_eigh, and
 // hifuku.wgsl.pmat._model_buffer, operation for operation.  Every operation
 // is a binary64 addition, subtraction, multiplication, division, absolute
 // value or square root, which ECMA-262 fixes to round to nearest, ties to
@@ -11,6 +11,7 @@
 // and rutishauser1966jacobi-golub2013matrix-jacobi-rotation.py.
 // Ref: rutishauser1966jacobi; tavare1986gtr; ecma2026.
 
+import { jacobiEigh } from "@hifuku/exact/linalg.js";
 import { pack } from "./packing.js";
 
 /**
@@ -71,90 +72,6 @@ export function symmetricMatrix(exchangeabilities, freqs) {
     }
   }
   return { pi, sqrtPi, invSqrtPi, S };
-}
-
-/**
- * The eigensystem of a symmetric matrix by Rutishauser's cyclic Jacobi
- * method, as substitution.jacobi_eigh: U[i][k] is component i of
- * eigenvector k, and the eigenpairs are in ascending order of eigenvalue,
- * equal eigenvalues in the order of their diagonal position.
- * @param {number[][]} S
- * @param {number} maxSweeps  the constants' jacobi_max_sweeps
- * @returns {{eigvals: number[], U: number[][]}}
- */
-export function jacobiEigh(S, maxSweeps) {
-  const n = S.length;
-  const a = S.map((row) => row.slice());
-  /** @type {number[][]} */
-  const v = Array.from({ length: n }, (_, i) => Array.from({ length: n }, (_, j) => (i === j ? 1 : 0)));
-  const d = Array.from({ length: n }, (_, p) => a[p][p]);
-  const b = d.slice();
-  const z = new Array(n).fill(0);
-
-  /** @param {number} x @param {number} y @param {number} s @param {number} tau */
-  const rotate = (x, y, s, tau) => [x - s * (y + x * tau), y + s * (x - y * tau)];
-
-  let converged = false;
-  for (let sweep = 1; sweep <= maxSweeps; sweep++) {
-    let sm = 0;
-    for (let p = 0; p < n - 1; p++) {
-      for (let q = p + 1; q < n; q++) sm = sm + Math.abs(a[p][q]);
-    }
-    if (sm === 0) {
-      converged = true;
-      break;
-    }
-    const tresh = sweep < 4 ? 0.2 * sm / (n * n) : 0;
-    for (let p = 0; p < n - 1; p++) {
-      for (let q = p + 1; q < n; q++) {
-        const g = 100 * Math.abs(a[p][q]);
-        if (sweep > 4 && Math.abs(d[p]) + g === Math.abs(d[p])
-            && Math.abs(d[q]) + g === Math.abs(d[q])) {
-          a[p][q] = 0;
-        } else if (Math.abs(a[p][q]) > tresh) {
-          let h = d[q] - d[p];
-          let t;
-          if (Math.abs(h) + g === Math.abs(h)) {
-            t = a[p][q] / h;
-          } else {
-            const theta = 0.5 * h / a[p][q];
-            t = 1 / (Math.abs(theta) + Math.sqrt(1 + theta * theta));
-            if (theta < 0) t = -t;
-          }
-          const c = 1 / Math.sqrt(1 + t * t);
-          const s = t * c;
-          const tau = s / (1 + c);
-          h = t * a[p][q];
-          z[p] = z[p] - h;
-          z[q] = z[q] + h;
-          d[p] = d[p] - h;
-          d[q] = d[q] + h;
-          a[p][q] = 0;
-          for (let j = 0; j < p; j++) [a[j][p], a[j][q]] = rotate(a[j][p], a[j][q], s, tau);
-          for (let j = p + 1; j < q; j++) [a[p][j], a[j][q]] = rotate(a[p][j], a[j][q], s, tau);
-          for (let j = q + 1; j < n; j++) [a[p][j], a[q][j]] = rotate(a[p][j], a[q][j], s, tau);
-          for (let j = 0; j < n; j++) [v[j][p], v[j][q]] = rotate(v[j][p], v[j][q], s, tau);
-        }
-      }
-    }
-    for (let p = 0; p < n; p++) {
-      b[p] = b[p] + z[p];
-      d[p] = b[p];
-      z[p] = 0;
-    }
-  }
-  if (!converged) {
-    for (let p = 0; p < n - 1; p++) {
-      for (let q = p + 1; q < n; q++) {
-        if (a[p][q] !== 0) {
-          throw new Error(`the Jacobi method did not converge in ${maxSweeps} sweeps`);
-        }
-      }
-    }
-  }
-  const order = Array.from({ length: n }, (_, k) => k)
-    .sort((x, y) => (d[x] < d[y] ? -1 : d[x] > d[y] ? 1 : x - y));
-  return { eigvals: order.map((k) => d[k]), U: v.map((row) => order.map((k) => row[k])) };
 }
 
 /**

@@ -1,0 +1,174 @@
+"""Write the conformance fixtures of the JavaScript package @hifuku/exact.
+
+Each fixture holds inputs and the outputs of the Python or numpy function
+that a module of the package matches, with the versions of Python and numpy
+that computed them.  The fixtures are in ``packages/exact/conformance/`` and
+are part of the package, so its tests need nothing else of Hifuku.  A test
+makes sure that the files are current.
+
+    python scripts/exact_conformance.py
+"""
+from __future__ import annotations
+
+import json
+import math
+import platform
+from pathlib import Path
+
+import numpy as np
+
+ROOT = Path(__file__).resolve().parents[1]
+TARGET = ROOT / "packages" / "exact" / "conformance"
+
+
+def _reference() -> dict:
+    return {"python": platform.python_version(), "numpy": np.__version__}
+
+
+def _rng_state(generator) -> dict:
+    s = generator.bit_generator.state
+    return {"state": str(s["state"]["state"]), "inc": str(s["state"]["inc"]),
+            "has_uint32": int(s["has_uint32"]), "uinteger": int(s["uinteger"])}
+
+
+def sum_fixture() -> dict:
+    """math.fsum of values over 40 decades, with near cancellations."""
+    rng = np.random.default_rng(1234)
+    cases = []
+    for _ in range(200):
+        n = int(rng.integers(0, 51))
+        values = rng.normal(size=n) * 10.0 ** rng.uniform(-20, 20, size=n)
+        if n:
+            values = np.concatenate([values, -values[: n // 3] * (1 + 1e-15)])
+        cases.append({"values": values.tolist(), "sum": math.fsum(values.tolist())})
+    return {"fsum": cases}
+
+
+def stats_fixture() -> dict:
+    """np.quantile with the linear method, at 21 levels."""
+    rng = np.random.default_rng(1235)
+    levels = np.linspace(0.0, 1.0, 21)
+    cases = []
+    for _ in range(100):
+        x = np.sort(rng.normal(-1500.0, 40.0, size=int(rng.integers(1, 61))))
+        cases.append({"sorted": x.tolist(), "levels": levels.tolist(),
+                      "result": np.quantile(x, levels).tolist()})
+    return {"quantile": cases}
+
+
+def format_fixture() -> dict:
+    """format(x, ".17g") and float.hex, of values that include ties of the
+    17th digit, float32 values, zeros, subnormal values and extremes."""
+    rng = np.random.default_rng(1236)
+    values = [0.0, -0.0, 1.0, -1.0, 1e-5, 123456789.0, 1e17, 0.1, 2.5e-7, 1e-4,
+              9.999999e16, 5e-324, 2.2250738585072014e-308, 1.7976931348623157e308]
+    values += [float(np.float32(v)) for v in 10.0 ** rng.uniform(-12, 6, size=150)]
+    values += [float(v) for v in 10.0 ** rng.uniform(-12, 6, size=150)]
+    values += [float(v) for v in -(10.0 ** rng.uniform(-300, 300, size=50))]
+    return {"g17": [{"value": v, "text": format(v, ".17g")} for v in values],
+            "hex": [{"value": v, "text": v.hex()} for v in values]}
+
+
+def round_fixture() -> dict:
+    """Python's round of halves, near halves and ordinary values."""
+    rng = np.random.default_rng(1237)
+    values = [k / 2 for k in range(-21, 22)]
+    values += [math.nextafter(k + 0.5, math.inf) for k in range(-5, 5)]
+    values += [math.nextafter(k + 0.5, -math.inf) for k in range(-5, 5)]
+    values += [float(v) for v in rng.uniform(-1e6, 1e6, size=100)]
+    values += [2.0 ** 52 + 1, 2.0 ** 53, 4503599627370495.5]
+    return {"round": [{"value": v, "result": round(v)} for v in values]}
+
+
+def pcg64_fixture() -> dict:
+    """numpy's PCG64 states and Generator.integers(0, n), for bounds up to
+    a prime near 10^6."""
+    cases = []
+    for seed in (0, 1, 12345):
+        g = np.random.default_rng(seed)
+        case = {"initial": _rng_state(g), "blocks": []}
+        for n in (1, 2, 3, 7, 100, 4097, 999983):
+            case["blocks"].append({"n": n, "draws": g.integers(0, n, size=40).tolist()})
+        case["final"] = _rng_state(g)
+        cases.append(case)
+    return {"cases": cases}
+
+
+def splitmix64_fixture() -> dict:
+    """SplitMix64 of small integers, of large ones, and of the 64-bit wrap,
+    as tree_io.leaf_value; the 64-bit values are decimal strings."""
+    from hifuku.tree_io import leaf_value
+    rng = np.random.default_rng(1238)
+    seeds = list(range(64)) + [2 ** 63, 2 ** 64 - 1, 2 ** 64 - 0x9E3779B97F4A7C15]
+    seeds += [int(v) for v in rng.integers(0, 2 ** 63, size=50, dtype=np.int64)]
+    return {"splitmix64": [{"seed": str(s), "value": str(leaf_value(s))} for s in seeds]}
+
+
+def xoroshiro_fixture() -> dict:
+    """xoroshiro128+ words and jumps from SplitMix64 seeds, as
+    wgsl.xoroshiro.next_word and jump; the 64-bit values are decimal strings."""
+    from hifuku.wgsl import xoroshiro
+    cases = []
+    for seed in (0, 1, 12345, 2 ** 64 - 1):
+        z = xoroshiro._splitmix64(seed)
+        state = [z, z]
+        start = [str(w) for w in state]
+        words = [str(xoroshiro.next_word(state)) for _ in range(40)]
+        after_words = [str(w) for w in state]
+        xoroshiro.jump(state)
+        cases.append({"state": start, "words": words, "after_words": after_words,
+                      "after_jump": [str(w) for w in state]})
+    return {"cases": cases}
+
+
+def linalg_fixture() -> dict:
+    """substitution.jacobi_eigh of random symmetric matrices of the sizes of
+    nucleotide and amino-acid models and of a diagonal matrix with a repeated
+    eigenvalue; and anchor_triangle._inverse_2x2."""
+    from hifuku.anchor_triangle import _inverse_2x2
+    from hifuku.constants import JACOBI_MAX_SWEEPS
+    from hifuku.substitution import jacobi_eigh
+    rng = np.random.default_rng(1239)
+    eigh = []
+    for n in (1, 2, 3, 4, 4, 5, 8, 20, 20):
+        a = rng.normal(size=(n, n))
+        S = (a + a.T) / 2
+        eigvals, U = jacobi_eigh(S.tolist())
+        eigh.append({"S": S.tolist(), "eigvals": list(eigvals), "U": [list(r) for r in U]})
+    S = np.diag([1.0, 2.0, 1.0, 3.0]).tolist()
+    eigvals, U = jacobi_eigh(S)
+    eigh.append({"S": S, "eigvals": list(eigvals), "U": [list(r) for r in U]})
+    inverse = []
+    for _ in range(50):
+        m = [float(v) for v in rng.normal(size=4) * 10.0 ** rng.uniform(-5, 5, size=4)]
+        inverse.append({"m": m, "inverse": [float(v) for v in _inverse_2x2(*m)]})
+    return {"jacobi_max_sweeps": JACOBI_MAX_SWEEPS, "eigh": eigh, "inverse2x2": inverse}
+
+
+FIXTURES = {
+    "sum.json": sum_fixture,
+    "stats.json": stats_fixture,
+    "format.json": format_fixture,
+    "round.json": round_fixture,
+    "pcg64.json": pcg64_fixture,
+    "splitmix64.json": splitmix64_fixture,
+    "xoroshiro.json": xoroshiro_fixture,
+    "linalg.json": linalg_fixture,
+}
+
+
+def text_of(name: str) -> str:
+    """The text of the fixture ``name``, with the reference's versions."""
+    value = {"reference": _reference(), **FIXTURES[name]()}
+    return json.dumps(value, indent=1, sort_keys=True, allow_nan=False) + "\n"
+
+
+def main() -> None:
+    TARGET.mkdir(parents=True, exist_ok=True)
+    for name in FIXTURES:
+        (TARGET / name).write_text(text_of(name))
+    print(f"wrote {len(FIXTURES)} fixtures to {TARGET.relative_to(ROOT)}")
+
+
+if __name__ == "__main__":
+    main()

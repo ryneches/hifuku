@@ -7,6 +7,8 @@
 // scripts/web_export.py records, so that the two compare operation for
 // operation.
 
+import { splitmix64 } from "@hifuku/exact/splitmix64.js";
+import { jump } from "@hifuku/exact/xoroshiro.js";
 import { completeTask } from "../inputs.js";
 import { scoreSteps } from "./walk.js";
 
@@ -117,45 +119,6 @@ function layout(fields, count) {
  */
 function grid(groups, limit) {
   return groups <= limit ? groups : [limit, Math.ceil(groups / limit)];
-}
-
-const M64 = (1n << 64n) - 1n;
-const JUMP = [0xbeac0467eba5facbn, 0xd86b048b86aa9922n];
-
-/** @param {bigint} x @param {bigint} k */
-const rotl = (x, k) => ((x << k) | (x >> (64n - k))) & M64;
-
-/** One step of xoroshiro128+, as xoroshiro.next_word. @param {bigint[]} s */
-function step(s) {
-  const s0 = s[0];
-  const s1 = s[1] ^ s0;
-  s[0] = rotl(s0, 55n) ^ s1 ^ ((s1 << 14n) & M64);
-  s[1] = rotl(s1, 36n);
-}
-
-/** Advance a state by 2^64 steps, as xoroshiro.jump. @param {bigint[]} s */
-function jump(s) {
-  let a = 0n;
-  let b = 0n;
-  for (const word of JUMP) {
-    for (let bit = 0n; bit < 64n; bit++) {
-      if (word & (1n << bit)) {
-        a ^= s[0];
-        b ^= s[1];
-      }
-      step(s);
-    }
-  }
-  s[0] = a;
-  s[1] = b;
-}
-
-/** @param {bigint} seed */
-function splitmix64(seed) {
-  let z = (seed + 0x9e3779b97f4a7c15n) & M64;
-  z = ((z ^ (z >> 30n)) * 0xbf58476d1ce4e5b9n) & M64;
-  z = ((z ^ (z >> 27n)) * 0x94d049bb133111ebn) & M64;
-  return z ^ (z >> 31n);
 }
 
 /**
