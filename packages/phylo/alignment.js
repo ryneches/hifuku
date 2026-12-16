@@ -6,7 +6,9 @@
 // ARNDCQEGHILKMFPSTWYV, and a gap or an ambiguity is 20.  The text is read as
 // DNA first, and as protein when DNA refuses it, as load_alignment tries
 // DendroPy's two matrices.  The symbols are those of DendroPy's two
-// alphabets.  A sequence shorter than the longest is padded with the
+// alphabets, with "x" a synonym of "N" in DNA as "X" is, which DendroPy
+// 5.0.8 lacks and hifuku.alignment adds.  A sequence shorter than the
+// longest is padded with the
 // all-states code.  Identical columns are kept once, in the order first met,
 // with their count as the weight.
 //
@@ -21,7 +23,7 @@ const table = (pairs) => new Map(pairs);
 /** The DNA symbols of DendroPy with their codes. */
 export const DNA_SYMBOLS = table([
   ["A", 1], ["a", 1], ["C", 2], ["c", 2], ["G", 4], ["g", 4], ["T", 8], ["t", 8],
-  ["-", 15], ["?", 15], ["N", 15], ["n", 15], ["X", 15],
+  ["-", 15], ["?", 15], ["N", 15], ["n", 15], ["X", 15], ["x", 15],
   ["R", 5], ["r", 5], ["Y", 10], ["y", 10], ["M", 3], ["m", 3], ["W", 9], ["w", 9],
   ["S", 6], ["s", 6], ["K", 12], ["k", 12], ["V", 7], ["v", 7], ["H", 11], ["h", 11],
   ["D", 13], ["d", 13], ["B", 14], ["b", 14],

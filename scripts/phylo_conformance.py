@@ -182,8 +182,9 @@ def _fasta_record(text: str, folder: Path) -> dict:
 
 
 def _alphabets() -> dict:
-    """Each symbol of DendroPy's DNA and protein alphabets, with the code
-    that alignment's encoders give it."""
+    """Each symbol of DendroPy's DNA and protein alphabets as hifuku.alignment
+    reads them (with "x" in DNA), with the code that alignment's encoders
+    give it."""
     import dendropy
     from hifuku.alignment import _aa_encoder, _dna_encoder
     out = {}

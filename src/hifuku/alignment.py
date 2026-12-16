@@ -34,6 +34,26 @@ import dendropy
 
 from hifuku.taxa import TaxonTable, AlignmentIndex
 
+
+def _accept_lower_case_x() -> None:
+    """Make DendroPy's DNA alphabet read "x" as "N", as it reads "X".
+
+    The alphabet is case-insensitive, and it accepts every symbol in either
+    case except the synonym "X" of "N": DendroPy 5.0.8 adds the other case
+    of each state symbol but not of a synonym.  A DNA alignment with a
+    lower-case "x" then fails as DNA, and ``load_alignment`` reads it as
+    protein, since A, C, G and T are amino-acid symbols too.  This adds the
+    synonym that the upstream fix (DendroPy pull request "Accept symbol
+    synonyms in either case in case-insensitive alphabets") defines, and does
+    nothing on a DendroPy that defines it already.
+    """
+    alphabet = dendropy.DNA_STATE_ALPHABET
+    if "x" not in alphabet.full_symbol_state_map:
+        alphabet.new_symbol_synonym("x", "N")
+
+
+_accept_lower_case_x()
+
 # ---------------------------------------------------------------------------
 # DNA encoding  (concept from libpll-2 9be0d0a, src/maps.c, pll_map_nt)
 

@@ -80,6 +80,14 @@ def test_text_reads_as_its_file_with_any_line_ending(ending, tmp_path):
     np.testing.assert_array_equal(a.weights, b.weights)
 
 
+def test_a_lower_case_x_reads_as_n_in_dna():
+    """The DNA alphabet accepts every symbol in either case, "x" included,
+    so a DNA alignment with a lower-case "x" is not read as protein."""
+    a = alignment_from_text(">a\nACGTx\n>b\nACGTX\n>c\nACGTn\n", TaxonTable())
+    assert a.seq_type == "DNA"
+    assert a.patterns[:, -1].tolist() == [15, 15, 15]
+
+
 def test_a_saved_survey_holds_the_bytes_of_each_alignment(synthetic_spec, tmp_path):
     path = tmp_path / "p.h5"
     _first_leg(synthetic_spec, path, Framework.build(synthetic_spec))

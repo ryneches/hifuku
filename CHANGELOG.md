@@ -251,6 +251,13 @@ describe only what is current.
   read text with CR line endings as one taxon with no sites, because
   DendroPy splits text given as a string at LF only. It now gives the text
   LF line endings first, so the text reads as the file that held it did.
+- A DNA alignment with a lower-case `x` was read as protein: DendroPy
+  5.0.8's DNA alphabet accepts `X` but not `x`, so the DNA reading failed
+  and the protein reading, in which A, C, G and T are amino acids,
+  succeeded. `hifuku.alignment` now adds `x` as a synonym of `N`, as a
+  fix submitted to DendroPy does, and the browser's `@hifuku/phylo` reads
+  `x` the same way. No alignment of the repository's studies holds a
+  lower-case `x`, so no stored result changes.
 - A press of Resume less than half a second after the run paused was
   ignored as the second click of a double click.
 - On a wide screen the readout of the browser application keeps to one
