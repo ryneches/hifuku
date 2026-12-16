@@ -16,6 +16,7 @@ Ref: kuhner1994branch (branch score), robinson1981rf (bipartition topology).
 """
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 
 import numpy as np
@@ -86,12 +87,21 @@ def build_split_ref(tree: HifukuTree) -> SplitRef:
 
     Returns a ``SplitRef``: a sorted table of (split_key, total_length) over the
     reference tree's unrooted splits, with the root-child edges merged.
+
+    ``C`` is the sum of the squared float32 lengths, correctly rounded to
+    float64.  The square of a float32 value is exact in float64, and
+    ``math.fsum`` keeps the sum of the squares exact, then rounds it once.  The
+    value is thus fixed by the lengths alone, not by an order of summation, and
+    any correctly rounded sum gives the same bits.  The browser computes ``C``
+    with its own correctly rounded sum (docs/app/inputs.js).
+
+    Ref: shewchuk1997adaptive (Theorem 7, TWO-SUM; Theorem 10, GROW-EXPANSION).
     """
     acc = tree.split_lengths()        # already in ascending key order
     keys = list(acc)
     ref_hashes = np.array(keys, dtype=np.uint64)
     ref_lengths = np.array([acc[k] for k in keys], dtype=np.float32)
-    C = float(np.dot(ref_lengths.astype(np.float64), ref_lengths.astype(np.float64)))
+    C = math.fsum(x * x for x in ref_lengths.astype(np.float64).tolist())
     return SplitRef(
         n_nodes=tree.n_nodes,
         n_leaves=tree.n_leaves,
