@@ -11,7 +11,7 @@
 
 import { roundHalfEven } from "@hifuku/exact/round.js";
 import { readAlignment } from "@hifuku/phylo/alignment.js";
-import { buildModel } from "@hifuku/phylo/models.js";
+import { buildModel, frameworkModel } from "@hifuku/phylo/models.js";
 import { njTree } from "@hifuku/phylo/nj.js";
 import { leafValue, restrictedSplits } from "@hifuku/phylo/splits.js";
 import { canonicalPermutation, relabelTo } from "@hifuku/phylo/tree.js";
@@ -229,7 +229,8 @@ export function completeTask(framework, task) {
   const requested = { ...task.inputs.requested, cell: parsed.cell };
   const trees = parsed.startTrees;
   const walkTree = relabelTo(trees[0], trees[0].names.slice(0, trees[0].nLeaves));
-  const { exchangeabilities, freqs } = task.inputs.model_params;
+  // The framework's model, from its label, as SurveyRun._model reads it.
+  const { exchangeabilities, freqs } = frameworkModel(framework.model);
   const model = buildModel(exchangeabilities, freqs, framework.constants.jacobi_max_sweeps);
   const leaves = walkTree.names.slice(0, walkTree.nLeaves);
   const peel = peelPacked(leaves, parsed.alignment, model.freqs);

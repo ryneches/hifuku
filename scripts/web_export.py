@@ -517,8 +517,11 @@ def prepare_task(run, task, variant) -> tuple:
 _SIZED = ("M", "params", "per_checkpoint", "n_checkpoints")
 _SIZED_POOL = ("capacity", "n_cand", "cand", "pool")
 #: The device inputs the page computes from a task's parsed data
-#: (docs/app/inputs.js, completeTask), and so the export leaves out.
-_COMPUTED_INPUTS = ("sizes", "peel_inputs", "place_data", "model", "start_state")
+#: (docs/app/inputs.js, completeTask), and so the export leaves out.  The
+#: model's parameters are among them: the page reads the model from the
+#: framework's label (@hifuku/phylo/models.js, frameworkModel).
+_COMPUTED_INPUTS = ("sizes", "peel_inputs", "place_data", "model", "start_state",
+                    "model_params")
 
 
 def _unsized(record: dict) -> dict:

@@ -363,11 +363,37 @@ def metric_fixture() -> dict:
             "min_shared": METRIC_MIN_SHARED_TAXA, "cases": cases}
 
 
+# -- substitution models ------------------------------------------------------
+
+def models_fixture() -> dict:
+    """The exchangeabilities and frequencies of each published model, as
+    substitution's constructors give them, and cli._resolve_model of names
+    and sequence types, with its refusals."""
+    from hifuku.cli import _resolve_model
+    from hifuku.substitution import jc69, jtt, lg, wag
+    models = {name: {"exchangeabilities": [float(x) for x in m.exchangeabilities],
+                     "freqs": [float(x) for x in m.given_freqs]}
+              for name, m in (("jc69", jc69()), ("lg", lg()), ("wag", wag()), ("jtt", jtt()))}
+    resolve = []
+    for name in ("auto", "AUTO", "jc69", "LG", "wag", "Jtt", "gtr", "", "lg (auto)"):
+        for seq_type in ("DNA", "AA", None):
+            try:
+                model, label = _resolve_model(name, seq_type)
+            except ValueError:
+                resolve.append({"name": name, "seq_type": seq_type, "error": True})
+                continue
+            resolve.append({"name": name, "seq_type": seq_type, "label": label,
+                            "exchangeabilities": [float(x) for x in model.exchangeabilities],
+                            "freqs": [float(x) for x in model.given_freqs]})
+    return {"models": models, "resolve": resolve}
+
+
 FIXTURES = {
     "newick.json": newick_fixture,
     "fasta.json": fasta_fixture,
     "nj.json": nj_fixture,
     "metric.json": metric_fixture,
+    "models.json": models_fixture,
 }
 
 

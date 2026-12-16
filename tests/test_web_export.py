@@ -260,7 +260,7 @@ def test_the_export_writes_every_file_the_page_and_its_tests_read(tmp_path):
         for t in tasks:
             assert "grid" not in t and "parsed" not in t, path
             assert not {"sizes", "peel_inputs", "place_data", "model",
-                        "start_state"} & set(t["inputs"]), path
+                        "start_state", "model_params"} & set(t["inputs"]), path
             assert t["inputs"]["requested"]["cell"] == "auto", path
         # Nothing sized to a walker count: the page sizes each task to the
         # walker count its device holds.

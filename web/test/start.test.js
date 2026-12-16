@@ -8,6 +8,7 @@
 // driver._resolve_cell call.
 import { describe, expect, test } from "vitest";
 import { readFileSync } from "node:fs";
+import { frameworkModel } from "@hifuku/phylo/models.js";
 import { parseTask } from "../../docs/app/inputs.js";
 
 /** @param {string} p */
@@ -36,10 +37,21 @@ for (const [dataset, D] of Object.entries(F.datasets)) {
   const fw = read(`../../docs/app/data/examples/${dataset}/framework.json`);
 
   describe(`${dataset}: the page's parsed data is Python's, from the FASTA texts`, () => {
-    test("the export carries no tree or pattern that Python built", () => {
+    test("the export carries no tree, pattern or model parameter that Python built", () => {
       expect(fw.anchors).toBeUndefined();
       expect(fw.anchor_trees).toBeUndefined();
-      for (const task of fw.tasks) expect(task.parsed).toBeUndefined();
+      for (const task of fw.tasks) {
+        expect(task.parsed).toBeUndefined();
+        expect(task.inputs.model_params).toBeUndefined();
+      }
+    });
+
+    test(`the model read from the label "${fw.model}" is every task's`, () => {
+      const model = frameworkModel(fw.model);
+      for (const T of Object.values(D.tasks)) {
+        expect(model.exchangeabilities).toEqual(/** @type {any} */ (T).model_params.exchangeabilities);
+        expect(model.freqs).toEqual(/** @type {any} */ (T).model_params.freqs);
+      }
     });
 
     for (const task of fw.tasks) {

@@ -570,8 +570,11 @@ def lg() -> EigenDecomp:
     """
     LG amino-acid substitution model eigendecomposition.
 
-    Equal exchangeabilities and empirical stationary frequencies from
-    a maximum-likelihood fit to a large alignment database.
+    A reversible model, q_xy = pi_y r_xy, whose 190 exchangeabilities r_xy and
+    20 equilibrium frequencies pi were both estimated by maximum likelihood
+    from 3,412 Pfam training alignments (Le and Gascuel 2008, eq. 1 and the
+    section "LG Replacement Matrix").  The exchangeabilities are not equal:
+    most of the difference between LG and WAG lies in them.
 
     Returns
     -------

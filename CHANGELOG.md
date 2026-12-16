@@ -174,6 +174,11 @@ describe only what is current.
   bit, and `restrictTree` (`tree.js`) restricts a tree as
   `HifukuTree.restrict` does. `branchScore` (`metric.js`) gives the
   normalized branch-score distance of `BranchScoreMetric`, bit for bit.
+- The browser application reads its substitution model from the
+  framework's label: `@hifuku/phylo/models.js` holds JC69, LG, WAG and JTT
+  as `hifuku.substitution` holds them, and `resolveModel` resolves a name as
+  `cli._resolve_model` does ("auto" is JC69 for DNA and LG otherwise). The
+  export no longer carries each task's model parameters.
 - The browser application reads alignments itself. The framework export
   carries the FASTA text of every gene, and the page builds each gene's
   alignment and neighbor-joining tree from it, the chart's anchors
@@ -284,6 +289,10 @@ describe only what is current.
   pypa/gh-action-pypi-publish v1.14.3.
 
 ### Fixed
+- The docstring of `substitution.lg` said that LG has equal
+  exchangeabilities. LG's 190 exchangeabilities and 20 frequencies were
+  both estimated by maximum likelihood (Le and Gascuel 2008), as the code's
+  table holds them.
 - `alignment_from_text`, which reads the alignments a survey file holds,
   read text with CR line endings as one taxon with no sites, because
   DendroPy splits text given as a string at LF only. It now gives the text

@@ -18,7 +18,7 @@ import { treeOf } from "@hifuku/phylo/tree.js";
 | --- | --- | --- |
 | `tree.js` | `Tree`, `treeOf`, `relabelTo`, `canonicalPermutation` | `hifuku.tree_io.HifukuTree`, `walk_state.relabel_to`, `tree_io._canonical_permutation` |
 | `splits.js` | `leafValue`, `restrictedSplits` | `tree_io.leaf_value`, `metric.splits.build_split_ref` of `HifukuTree.restrict` |
-| `models.js` | `Model`, `symmetricMatrix`, `buildModel` | `hifuku.substitution._symmetric_matrix`, `_build_model` |
+| `models.js` | `Model`, `symmetricMatrix`, `buildModel`, `MODELS`, `resolveModel`, `frameworkModel`, `pamlLowerToUpper` | `hifuku.substitution` (`_symmetric_matrix`, `_build_model`, `jc69`, `lg`, `wag`, `jtt`), `cli._resolve_model` |
 | `newick.js` | `readNewick` | `hifuku.tree_io.read_tree` |
 | `fasta.js` | `readFasta` | DendroPy 5's `FastaReader` |
 | `alignment.js` | `readAlignment`, `compressPatterns`, `DNA_SYMBOLS`, `AA_SYMBOLS` | `hifuku.alignment.load_alignment` |
