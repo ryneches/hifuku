@@ -12,10 +12,10 @@
 import { roundHalfEven } from "@hifuku/exact/round.js";
 import { readAlignment } from "@hifuku/phylo/alignment.js";
 import { buildModel, frameworkModel } from "@hifuku/phylo/models.js";
-import { njTree } from "@hifuku/phylo/nj.js";
+import { njTree, pyCompare } from "@hifuku/phylo/nj.js";
 import { leafValue, restrictedSplits } from "@hifuku/phylo/splits.js";
 import { canonicalPermutation, relabelTo } from "@hifuku/phylo/tree.js";
-import { gridExtent, resonantCell } from "./chart.js";
+import { chartGeometry, gridExtent, resonantCell } from "./chart.js";
 import { pack } from "./packing.js";
 import { modelPacked } from "./model.js";
 
@@ -115,10 +115,39 @@ export function peelPacked(leafNames, alignment, freqs) {
                ["freqs", Float32Array.from(freqs)]]);
 }
 
-/** The anchor trees of each framework's chart, built once. @type {WeakMap<object, Tree[]>} */
-const ANCHORS = new WeakMap();
+/**
+ * The framework's taxa in the order of its taxon table, as Framework.build
+ * fills it: the genes in Python's order of their labels (by code point),
+ * each alignment's names in the order of its text, and each name at its
+ * first appearance.  A taxon's position is its global index.
+ * @param {any} framework  framework.json, with its alignments' texts
+ * @returns {string[]}
+ */
+export function frameworkTaxa(framework) {
+  /** @type {string[]} */
+  const taxa = [];
+  const seen = new Set();
+  for (const gene of Object.keys(framework.alignments).sort(pyCompare)) {
+    for (const name of readAlignment(framework.alignments[gene]).labels) {
+      if (!seen.has(name)) {
+        seen.add(name);
+        taxa.push(name);
+      }
+    }
+  }
+  return taxa;
+}
+
+/** What each framework holds once built. @type {WeakMap<object, PreparedFramework>} */
+const PREPARED = new WeakMap();
 /** The parsed data of each task, built once. @type {WeakMap<object, ParsedTask>} */
 const PARSED = new WeakMap();
+
+/**
+ * @typedef {{taxa: string[], globalIndex: Map<string, number>, anchors: Tree[],
+ *            chart: {vertices: number[][], dist: number[][], qual: number[][], Q: number},
+ *            metric: import("@hifuku/phylo/metric.js").MetricOptions}} PreparedFramework
+ */
 
 /**
  * @typedef {{alignment: Alignment, startTrees: Tree[], anchors: Tree[],
@@ -153,26 +182,44 @@ function geneTree(framework, gene) {
 export function parseTask(framework, task) {
   const known = PARSED.get(task);
   if (known) return known;
-  let anchors = ANCHORS.get(framework);
-  if (!anchors) {
-    anchors = framework.chart.anchors.map((/** @type {string} */ a) => geneTree(framework, a));
-    ANCHORS.set(framework, /** @type {Tree[]} */ (anchors));
-  }
+  const { anchors, chart, metric } = prepareFramework(framework);
   const alignment = readAlignment(framework.alignments[task.gene]);
   const c = framework.constants;
   const start = njTree(alignment, { minOccupancy: c.min_occupancy, cap: c.saturated_dist });
   const requested = task.inputs.requested;
-  const vertices = framework.chart.vertices;
   const cell = requested.cell === "auto"
-    ? resonantCell(vertices, start, /** @type {Tree[]} */ (anchors),
-                   { w: framework.metric_w, snap: c.anchor_snap, minShared: c.metric_min_shared_taxa,
-                     globalIndex: new Map(framework.taxa.map((/** @type {string} */ t, /** @type {number} */ i) =>
-                       [t, i])) })
+    ? resonantCell(chart.vertices, start, anchors, metric)
     : requested.cell;
-  const parsed = { alignment, startTrees: [start], anchors: /** @type {Tree[]} */ (anchors),
-                   extent: gridExtent(vertices, requested.origin), cell };
+  const parsed = { alignment, startTrees: [start], anchors,
+                   extent: gridExtent(chart.vertices, requested.origin), cell };
   PARSED.set(task, parsed);
   return parsed;
+}
+
+/**
+ * What a framework holds, built from its FASTA texts as Framework.build
+ * builds it: the taxa in the order of the taxon table and their global
+ * indices, the chart's anchor trees, and the chart as
+ * AnchorTriangle.from_anchors makes it (the anchors' distances and B_frac,
+ * the checks, the vertices and the quality Q).  Built once for each
+ * framework.  A chart that fails a check is refused, as Python refuses it.
+ * @param {any} framework  framework.json
+ * @returns {PreparedFramework}
+ */
+export function prepareFramework(framework) {
+  const known = PREPARED.get(framework);
+  if (known) return known;
+  const c = framework.constants;
+  const taxa = frameworkTaxa(framework);
+  const globalIndex = new Map(taxa.map((t, i) => [t, i]));
+  const anchors = framework.chart.anchors.map((/** @type {string} */ a) => geneTree(framework, a));
+  const metric = { w: framework.metric_w, snap: c.anchor_snap, minShared: c.metric_min_shared_taxa,
+                   globalIndex };
+  const chart = chartGeometry(anchors, { ...metric, bFracMin: c.b_frac_threshold, qMin: c.anchor_q_min,
+                                         maxSweeps: c.jacobi_max_sweeps });
+  const prepared = { taxa, globalIndex, anchors, chart, metric };
+  PREPARED.set(framework, prepared);
+  return prepared;
 }
 
 /**
@@ -234,7 +281,7 @@ export function completeTask(framework, task) {
   const model = buildModel(exchangeabilities, freqs, framework.constants.jacobi_max_sweeps);
   const leaves = walkTree.names.slice(0, walkTree.nLeaves);
   const peel = peelPacked(leaves, parsed.alignment, model.freqs);
-  const tables = placementTables(walkTree, parsed.anchors, framework.taxa);
+  const tables = placementTables(walkTree, parsed.anchors, prepareFramework(framework).taxa);
   const modelBuffer = modelPacked(model);
   const inputs = {
     ...task.inputs,

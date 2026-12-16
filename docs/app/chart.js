@@ -7,11 +7,95 @@
 // Derived in docs/theory/algebra/higham2002accuracy-two-by-two-inverse.py.
 // Ref: higham2002accuracy; ecma2026.
 
-import { inverse2x2 } from "@hifuku/exact/linalg.js";
+import { inverse2x2, jacobiEigh } from "@hifuku/exact/linalg.js";
 import { branchScore, sharedTaxa } from "@hifuku/phylo/metric.js";
 
 /** @typedef {import("@hifuku/phylo/tree.js").Tree} Tree */
 /** @typedef {import("@hifuku/phylo/metric.js").MetricOptions} MetricOptions */
+
+/**
+ * The pairwise distances and B_frac of trees, as anchor_triangle.anchor_distances:
+ * the metric of trees[i] against trees[j] for i < j, symmetric, with a zero
+ * diagonal of distances and a diagonal of one of B_frac.
+ * @param {Tree[]} trees @param {MetricOptions} options
+ */
+export function anchorDistances(trees, options) {
+  const n = trees.length;
+  const dist = Array.from({ length: n }, () => new Array(n).fill(0));
+  const qual = Array.from({ length: n }, () => new Array(n).fill(1));
+  for (let i = 0; i < n; i++) {
+    for (let j = i + 1; j < n; j++) {
+      const [s, q] = branchScore(trees[i], trees[j], options);
+      dist[i][j] = dist[j][i] = s;
+      qual[i][j] = qual[j][i] = q;
+    }
+  }
+  return { dist, qual };
+}
+
+/**
+ * Three points in the plane at these pairwise distances, as
+ * anchor_triangle.embed_anchor_triangle: P1 at the origin, P2 on the x-axis,
+ * P3 by the law of cosines.  Distances that admit no planar triangle, or a
+ * first pair at distance zero, are refused.
+ * @param {number} d12 @param {number} d13 @param {number} d23
+ * @returns {number[][]}
+ */
+export function embedTriangle(d12, d13, d23) {
+  if (d12 === 0) throw new Error("anchors 1 and 2 are at tree distance zero; they may be the same tree");
+  const x3 = (d12 * d12 + d13 * d13 - d23 * d23) / (2.0 * d12);
+  const radicand = d13 * d13 - x3 * x3;
+  if (radicand < 0) {
+    throw new Error(`the anchor distances d12=${d12}, d13=${d13}, d23=${d23} violate the triangle ` +
+                    "inequality: they admit no planar triangle");
+  }
+  return [[0, 0], [d12, 0], [x3, Math.sqrt(radicand)]];
+}
+
+/**
+ * The triangle quality Q = lambda_min / lambda_max of the 2x2 covariance of
+ * three points, as anchor_triangle.triangle_quality: every sum in its order,
+ * the eigenvalues from the shared Jacobi eigensolver.
+ * @param {number[][]} P  the three points
+ * @param {number} maxSweeps  the constants' jacobi_max_sweeps
+ */
+export function triangleQuality(P, maxSweeps) {
+  const xs = P.map((p) => p[0]);
+  const ys = P.map((p) => p[1]);
+  const cx = ((xs[0] + xs[1]) + xs[2]) / 3.0;
+  const cy = ((ys[0] + ys[1]) + ys[2]) / 3.0;
+  const dx = xs.map((x) => x - cx);
+  const dy = ys.map((y) => y - cy);
+  const sxx = ((dx[0] * dx[0] + dx[1] * dx[1]) + dx[2] * dx[2]) / 3.0;
+  const sxy = ((dx[0] * dy[0] + dx[1] * dy[1]) + dx[2] * dy[2]) / 3.0;
+  const syy = ((dy[0] * dy[0] + dy[1] * dy[1]) + dy[2] * dy[2]) / 3.0;
+  if (![sxx, sxy, syy].every(Number.isFinite)) throw new Error("the anchor positions are not finite numbers");
+  const { eigvals } = jacobiEigh([[sxx, sxy], [sxy, syy]], maxSweeps);
+  const [lmin, lmax] = eigvals;
+  if (lmax === 0) throw new Error("all three anchor positions are identical");
+  return { Q: lmin / lmax, lmin, lmax };
+}
+
+/**
+ * A chart from its three anchor trees, as AnchorTriangle.from_anchors: their
+ * distances and B_frac, then three checks in order (B_frac of each pair at
+ * least bFracMin, a planar triangle, Q at least qMin), and the vertices.
+ * @param {Tree[]} anchors  the chart's three anchor trees, in its order
+ * @param {MetricOptions & {bFracMin: number, qMin: number, maxSweeps: number}} options
+ */
+export function chartGeometry(anchors, options) {
+  const { dist, qual } = anchorDistances(anchors, options);
+  for (const [i, j] of [[0, 1], [0, 2], [1, 2]]) {
+    if (qual[i][j] < options.bFracMin) {
+      throw new Error(`metric saturation: anchor pair (r${i + 1}, r${j + 1}) has B_frac ` +
+                      `${qual[i][j]} < ${options.bFracMin}`);
+    }
+  }
+  const vertices = embedTriangle(dist[0][1], dist[0][2], dist[1][2]);
+  const { Q } = triangleQuality(vertices, options.maxSweeps);
+  if (Q < options.qMin) throw new Error(`triangle quality Q = ${Q} < ${options.qMin}: the anchors are near-collinear`);
+  return { vertices, dist, qual, Q };
+}
 
 /**
  * The altitude from each vertex of the chart to the side opposite it, as

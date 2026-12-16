@@ -174,6 +174,12 @@ describe only what is current.
   bit, and `restrictTree` (`tree.js`) restricts a tree as
   `HifukuTree.restrict` does. `branchScore` (`metric.js`) gives the
   normalized branch-score distance of `BranchScoreMetric`, bit for bit.
+- The browser application builds its framework's chart: the taxa in the
+  order of the taxon table, and the chart's anchor distances, B_frac,
+  vertices and quality, with the checks of `AnchorTriangle.from_anchors`
+  (`prepareFramework` in `docs/app/inputs.js`, `chartGeometry` in
+  `docs/app/chart.js`). The export no longer carries the taxa or the
+  vertices; it names each chart's anchors, as the framework's recipe does.
 - The browser application reads its substitution model from the
   framework's label: `@hifuku/phylo/models.js` holds JC69, LG, WAG and JTT
   as `hifuku.substitution` holds them, and `resolveModel` resolves a name as

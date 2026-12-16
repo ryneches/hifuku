@@ -542,6 +542,7 @@ def export_dataset(dataset: str, out: Path) -> dict:
     from hifuku.constants import (
         ARCHIVE_WALK_M, DEVICE_PASSES_PER_CHECKPOINT, GAIN_FIXED_BITS,
         HALT_QD_GUARD_DOUBLINGS, HALT_QD_GUARD_VARIATIONS, HALT_QD_MIN_CHECKPOINTS,
+        ANCHOR_Q_MIN, B_FRAC_THRESHOLD,
         JACOBI_MAX_SWEEPS, LANDSCAPE_PEAKS, METRIC_MIN_SHARED_TAXA, _SATURATED_DIST,
         LANDSCAPE_QUANTILES, MOVE_COUNTERS, PARENT_TIER_TOP, WALKER_PROBE_BUCKET_OCTAVES,
         WALKER_PROBE_FRACTION, WALKER_PROBE_KNEE_EXPONENT,
@@ -621,15 +622,14 @@ def export_dataset(dataset: str, out: Path) -> dict:
                         f"{dataset}/{task.gene}: the {' and '.join(differs)} of variant "
                         f"{name} differ from those of {_variant_name(ARITHMETICS[0])}")
     chart = framework.charts[0]
-    tri = chart.triangle
     framework_file = {
         "schema": 1, "dataset": dataset,
         "framework_digest": framework.digest(), "model": framework.model,
         "metric_w": float(framework.metric_w),
-        "taxa": list(framework.taxon_table.labels),
+        # The chart as the recipe names it: its anchors and label.  The page
+        # builds the taxa, the anchor trees and the chart's vertices from the
+        # texts below; Python's are in web/fixtures/host_math.json.
         "chart": {"index": 0, "anchors": list(chart.anchors), "label": chart.label,
-                  "vertices": [[float(v) for v in np.asarray(p).ravel()[:2]]
-                               for p in (tri.P1, tri.P2, tri.P3)],
                   "genes": chart_genes},
         # The text of every alignment the framework read, from which the page
         # builds each gene's alignment and neighbor-joining tree, the anchors
@@ -660,6 +660,9 @@ def export_dataset(dataset: str, out: Path) -> dict:
             "min_occupancy": float(framework.min_occupancy),
             "metric_min_shared_taxa": METRIC_MIN_SHARED_TAXA,
             "anchor_snap": [float(x) for x in anchor_snap()],
+            # The checks a chart must pass (AnchorTriangle.from_anchors).
+            "b_frac_threshold": float(B_FRAC_THRESHOLD),
+            "anchor_q_min": float(ANCHOR_Q_MIN),
             "export_limits": dict(WEBGPU_DEFAULT_LIMITS),
             # The walker probe's rule (hifuku.walker_probe), its buckets, and
             # the version whose release part keys its cache.
@@ -720,6 +723,13 @@ def tree_record(tree) -> dict:
             "left_child": [int(v) for v in tree.left_child],
             "right_child": [int(v) for v in tree.right_child],
             "edge_len": [float(x) if np.isfinite(x) else None for x in tree.edge_len]}
+
+
+def chart_vertices(dataset: str) -> list:
+    """The vertices of chart 0 of ``dataset``'s framework, as Python builds it."""
+    framework, _spec, _batch = framework_for(dataset)
+    tri = framework.charts[0].triangle
+    return [[float(v) for v in np.asarray(p).ravel()[:2]] for p in (tri.P1, tri.P2, tri.P3)]
 
 
 def _alignment_text(info) -> str:
@@ -832,10 +842,19 @@ def host_math_tasks(dataset: str) -> dict:
     batch.work = [WorkSpec(chart=0, genes=list(framework.labels))]
     batch.params = {**batch.params, "seed": SEED}
     run = SurveyRun.prepare(batch, framework, device="wgsl")
+    from hifuku.anchor_triangle import triangle_quality
     chart = framework.charts[0]
+    tri = chart.triangle
+    Q, _lo, _hi = triangle_quality(tri.P1, tri.P2, tri.P3)
     out = {"taxa": list(framework.taxon_table.labels),
            "anchors": list(chart.anchors),
            "anchor_trees": {a: tree_record(framework.alignment(a).nj_tree) for a in chart.anchors},
+           # The chart as AnchorTriangle.from_anchors built it: the anchors'
+           # distances and B_frac, its vertices and its quality.
+           "chart": {"dist": tri.dist.tolist(), "qual": tri.qual.tolist(),
+                     "vertices": [[float(v) for v in np.asarray(p).ravel()[:2]]
+                                  for p in (tri.P1, tri.P2, tri.P3)],
+                     "Q": float(Q)},
            "tasks": {}}
     backend = WgslBackend()
     for task in (t for t in run.tasks if t.chart == 0):
@@ -1096,9 +1115,7 @@ def main(argv=None) -> None:
                                 / "framework.json").read_text())["constants"]
         # The charts of the exported datasets, and two thin triangles whose
         # determinants cancel.
-        vertex_sets = {dataset: json.loads((args.app / "examples" / dataset
-                                            / "framework.json").read_text())["chart"]["vertices"]
-                       for dataset in DATASETS}
+        vertex_sets = {dataset: chart_vertices(dataset) for dataset in DATASETS}
         vertex_sets.update({"thin": [[0.0, 0.0], [0.6180339887, 0.0], [0.31, 0.000123]],
                             "thinner": [[0.0, 0.0], [2.5, 0.0], [1.2499, 2.0e-6]]})
         _dump(args.fixtures / "host_math.json", host_math_fixture(vertex_sets, DATASETS))

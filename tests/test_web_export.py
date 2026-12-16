@@ -253,7 +253,8 @@ def test_the_export_writes_every_file_the_page_and_its_tests_read(tmp_path):
         # The page builds every alignment and tree from the FASTA texts, and
         # from them the device inputs, the grid and the niche side: the export
         # carries the texts and none of what Python built from them.
-        assert not {"anchors", "anchor_trees"} & set(framework), path
+        assert not {"anchors", "anchor_trees", "taxa"} & set(framework), path
+        assert "vertices" not in framework["chart"], path
         genes = set(framework["chart"]["anchors"]) | {t["gene"] for t in tasks}
         assert genes <= set(framework["alignments"]), path
         assert all(text.lstrip().startswith(">") for text in framework["alignments"].values()), path

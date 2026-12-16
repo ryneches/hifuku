@@ -13,6 +13,7 @@
 import { fsum } from "@hifuku/exact/sum.js";
 import { floatHex } from "@hifuku/exact/format.js";
 import { trilaterationArrays } from "../chart.js";
+import { prepareFramework } from "../inputs.js";
 
 /** A u32 literal. @param {number} n */
 const u32 = (n) => {
@@ -119,7 +120,7 @@ export function kernelConstants(framework, built) {
 
   // The chart's constants (placement._chart_constants).
   const w = framework.metric_w;
-  const [P1, P2, P3] = framework.chart.vertices;
+  const [P1, P2, P3] = prepareFramework(framework).chart.vertices;
   const tri = trilaterationArrays(P1, P2, P3);
   const cell = params.cell, origin = params.origin;
   /** @type {Record<string, string>} */

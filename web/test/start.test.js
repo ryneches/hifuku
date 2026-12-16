@@ -9,7 +9,7 @@
 import { describe, expect, test } from "vitest";
 import { readFileSync } from "node:fs";
 import { frameworkModel } from "@hifuku/phylo/models.js";
-import { parseTask } from "../../docs/app/inputs.js";
+import { frameworkTaxa, parseTask, prepareFramework } from "../../docs/app/inputs.js";
 
 /** @param {string} p */
 const read = (p) => JSON.parse(readFileSync(new URL(p, import.meta.url), "utf8"));
@@ -37,13 +37,30 @@ for (const [dataset, D] of Object.entries(F.datasets)) {
   const fw = read(`../../docs/app/data/examples/${dataset}/framework.json`);
 
   describe(`${dataset}: the page's parsed data is Python's, from the FASTA texts`, () => {
-    test("the export carries no tree, pattern or model parameter that Python built", () => {
+    test("the export carries no tree, pattern, model parameter, taxon order or vertex that Python built", () => {
       expect(fw.anchors).toBeUndefined();
       expect(fw.anchor_trees).toBeUndefined();
+      expect(fw.taxa).toBeUndefined();
+      expect(fw.chart.vertices).toBeUndefined();
       for (const task of fw.tasks) {
         expect(task.parsed).toBeUndefined();
         expect(task.inputs.model_params).toBeUndefined();
       }
+    });
+
+    test("the taxa, in the order of the taxon table, are Python's", () => {
+      expect(frameworkTaxa(fw)).toEqual(D.taxa);
+    });
+
+    test("the chart's distances, B_frac, vertices and quality are Python's, bit for bit", () => {
+      const geometry = prepareFramework(fw).chart;
+      /** @param {any} a @param {any} b */
+      const same = (a, b) => a.flat().every((/** @type {number} */ x, /** @type {number} */ k) =>
+        Object.is(x, b.flat()[k]));
+      expect(same(geometry.dist, D.chart.dist), "distances").toBe(true);
+      expect(same(geometry.qual, D.chart.qual), "B_frac").toBe(true);
+      expect(same(geometry.vertices, D.chart.vertices), "vertices").toBe(true);
+      expect(Object.is(geometry.Q, D.chart.Q), `Q ${geometry.Q} against ${D.chart.Q}`).toBe(true);
     });
 
     test(`the model read from the label "${fw.model}" is every task's`, () => {
