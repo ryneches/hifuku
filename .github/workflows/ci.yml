@@ -160,6 +160,11 @@ jobs:
       run:
         working-directory: web
     steps:
+      - name: Check out the repository
+        uses: actions/checkout@v7
+        with:
+          # hatch-vcs reads the version from git history and tags.
+          fetch-depth: 0
 
       - name: Set up Python
         uses: actions/setup-python@v7
