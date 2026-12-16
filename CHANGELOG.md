@@ -184,6 +184,12 @@ describe only what is current.
   site with `make export` and `make docs`.
 
 ### Changed
+- The Jukes-Cantor and Kimura distance corrections of neighbor joining use
+  the correctly rounded logarithm, not `math.log`, so the anchor trees are
+  the same on every platform and in the browser. Of the 203 alignments of
+  the repository's studies, 130 change some distance in its last bit, and
+  6 GTDB archaeal trees change topology at near ties. The example datasets
+  do not change.
 - An anchor's sum of squared split lengths (`SplitRef.C`) is now the
   correctly rounded sum of the exact squares (`math.fsum`), not `np.dot`,
   whose order of summation the library chooses. It changes in its last bit

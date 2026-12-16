@@ -26,6 +26,13 @@ Both corrections are analytic single-parameter formulas appropriate for NJ
 anchor seeds, which need only reliable relative distances, not a model-based
 ML pairwise distance.
 
+Both take the logarithm correctly rounded (``hifuku.correctly_rounded.log``),
+not with ``math.log``, whose last bit depends on the platform's library.  A
+one-bit change in a distance can break a near tie between two joins, and so
+change the tree, the chart and every survey on it.  A correctly rounded
+logarithm gives the same distances on every platform and in the browser.
+Ref: ziv1991fast.
+
 Negative branch lengths (an artifact of the NJ algorithm on non-tree-metric
 input) are clamped to zero before the tree is returned.
 
@@ -51,6 +58,7 @@ from hifuku.constants import (
     SATURATED_PAIR_WARN_FRAC,
     _SATURATED_DIST,
 )
+from hifuku.correctly_rounded import log as _log
 from hifuku.taxa import TaxonTable
 from hifuku.tree_io import HifukuTree, read_tree
 
@@ -200,7 +208,7 @@ def _jc69_correct(p_dist: np.ndarray) -> tuple[np.ndarray, list]:
                 d[i, j] = d[j, i] = _SATURATED_DIST
                 sat.append((i, j))
             else:
-                v = -(3.0 / 4.0) * math.log(1.0 - (4.0 / 3.0) * p)
+                v = -(3.0 / 4.0) * _log(1.0 - (4.0 / 3.0) * p)
                 d[i, j] = d[j, i] = v
 
     return d, sat
@@ -231,7 +239,7 @@ def _kimura83_correct(p_dist: np.ndarray) -> tuple[np.ndarray, list]:
                 d[i, j] = d[j, i] = _SATURATED_DIST
                 sat.append((i, j))
             else:
-                d[i, j] = d[j, i] = -math.log(arg)
+                d[i, j] = d[j, i] = -_log(arg)
 
     return d, sat
 
