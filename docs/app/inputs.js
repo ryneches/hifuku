@@ -2,34 +2,19 @@
 // trees' canonical flat states, the packed inputs of the peel, and the
 // chart's placement tables.  Each mirrors the Python helper that
 // DeviceBackend.prepare and WgslWalk call, so the page and Python compute the
-// same words: walk_state.device_grid, relabel_to, canonical_flat and
+// same words: walk_state.device_grid, canonical_flat and
 // device_backend.seed_state; wgsl.walker._inputs; chain_tree._anchor_reference
-// with tree_io.HifukuTree.restrict and split_arrays, and
-// wgsl.placement._tables.  None of them uses an approximated Math function.
+// and wgsl.placement._tables.  The trees, the split keys and the model come
+// from @hifuku/phylo.  None of them uses an approximated Math function.
 
 import { roundHalfEven } from "@hifuku/exact/round.js";
-import { splitmix64 } from "@hifuku/exact/splitmix64.js";
+import { buildModel } from "@hifuku/phylo/models.js";
+import { leafValue, restrictedSplits } from "@hifuku/phylo/splits.js";
+import { canonicalPermutation, relabelTo, treeOf } from "@hifuku/phylo/tree.js";
 import { pack } from "./packing.js";
-import { buildModel, modelPacked } from "./model.js";
+import { modelPacked } from "./model.js";
 
-const M64 = (1n << 64n) - 1n;
-
-/**
- * @typedef {{nLeaves: number, nNodes: number, names: string[], parent: number[],
- *            left: number[], right: number[], edge: number[]}} Tree
- */
-
-/**
- * A tree from its record in the export (web_export.tree_record): the root's
- * edge, null there, is NaN.
- * @param {any} r
- * @returns {Tree}
- */
-export function treeOf(r) {
-  return { nLeaves: r.n_leaves, nNodes: r.n_nodes, names: r.names.slice(), parent: r.parent.slice(),
-           left: r.left_child.slice(), right: r.right_child.slice(),
-           edge: r.edge_len.map((/** @type {number|null} */ x) => (x === null ? NaN : x)) };
-}
+/** @typedef {import("@hifuku/phylo/tree.js").Tree} Tree */
 
 /**
  * The dense device allocation of the niche map, as walk_state.device_grid.
@@ -39,72 +24,6 @@ export function deviceGrid(cell, origin, extent) {
   const nOff = roundHalfEven(extent / cell);
   const nSide = 2 * nOff;
   return { n_off: nOff, n_side: nSide, grid_lo: origin - nOff * cell, sink: nSide * nSide };
-}
-
-/**
- * The SplitMix64 finalizer of a global taxon index, as tree_io.leaf_value.
- * @param {number} index
- */
-export function leafValue(index) {
-  return splitmix64(BigInt(index));
-}
-
-/**
- * The tree with leaf i bound to canonNames[i], as walk_state.relabel_to;
- * internal nodes keep their indices.
- * @param {Tree} tree @param {string[]} canonNames
- * @returns {Tree}
- */
-export function relabelTo(tree, canonNames) {
-  const { nNodes, nLeaves } = tree;
-  const position = new Map(canonNames.map((name, i) => [name, i]));
-  const newOf = Array.from({ length: nNodes }, (_, v) => v);
-  for (let j = 0; j < nLeaves; j++) {
-    const p = position.get(tree.names[j]);
-    if (p === undefined) throw new Error(`leaf ${tree.names[j]} is not in the shared leaf order`);
-    newOf[j] = p;
-  }
-  /** @type {Tree} */
-  const out = { nLeaves, nNodes, names: new Array(nLeaves).fill(""), parent: new Array(nNodes).fill(-1),
-                left: new Array(nNodes).fill(-1), right: new Array(nNodes).fill(-1),
-                edge: new Array(nNodes).fill(NaN) };
-  for (let old = 0; old < nNodes; old++) {
-    const ni = newOf[old];
-    const p = tree.parent[old];
-    out.parent[ni] = p >= 0 ? newOf[p] : -1;
-    out.left[ni] = tree.left[old] >= 0 ? newOf[tree.left[old]] : -1;
-    out.right[ni] = tree.right[old] >= 0 ? newOf[tree.right[old]] : -1;
-    out.edge[ni] = tree.edge[old];
-    if (old < nLeaves) out.names[ni] = tree.names[old];
-  }
-  return out;
-}
-
-/**
- * The new index of every node with the leaves fixed: internal nodes in
- * post-order from nLeaves, left child first, the root last, as
- * tree_io._canonical_permutation.
- * @param {ArrayLike<number>} left @param {ArrayLike<number>} right
- * @param {number} root @param {number} nLeaves @param {number} nNodes
- */
-function canonicalPermutation(left, right, root, nLeaves, nNodes) {
-  const newOf = Array.from({ length: nNodes }, (_, v) => v);
-  /** @type {[number, boolean][]} */
-  const stack = [[root, false]];
-  let next = nLeaves;
-  while (stack.length) {
-    const [node, done] = /** @type {[number, boolean]} */ (stack.pop());
-    if (done) {
-      if (node !== root) newOf[node] = next++;
-      continue;
-    }
-    stack.push([node, true]);
-    for (const child of [right[node], left[node]]) {
-      if (child >= nLeaves) stack.push([child, false]);
-    }
-  }
-  newOf[root] = nNodes - 1;
-  return newOf;
 }
 
 /**
@@ -189,91 +108,6 @@ export function peelPacked(leafNames, alignment, freqs) {
   });
   return pack([["codes", codes], ["weights", Uint32Array.from(alignment.weights)],
                ["freqs", Float32Array.from(freqs)]]);
-}
-
-/**
- * The unrooted splits of an anchor restricted to the taxa of keep, sorted by
- * key with equal keys added: the keys and the float32 lengths of
- * build_split_ref(anchor.restrict(keep)), or of the anchor itself when keep
- * holds all its taxa.
- *
- * A leaf outside keep has the value zero, so the value below a node is that
- * of the matching node of the restricted tree.  The restricted tree's edges
- * are the two children of each node with kept leaves on both sides, each
- * found by descending past nodes with kept leaves on one side only and adding
- * the edge lengths on the way, top down, as HifukuTree.restrict does.  The
- * restricted tree's node order matters only for the two edges at its root,
- * which share a key and are added: two terms, so the order cannot change the
- * sum.
- * @param {Tree} anchor @param {Set<string>} keep @param {Map<string, number>} globalIndex
- */
-export function restrictedSplits(anchor, keep, globalIndex) {
-  const { nLeaves, nNodes, left, right } = anchor;
-  const root = nNodes - 1;
-  /** @type {bigint[]} */
-  const clade = new Array(nNodes).fill(0n);
-  const kept = new Array(nNodes).fill(0);
-  /** @type {[number, boolean][]} */
-  const stack = [[root, false]];
-  while (stack.length) {
-    const [v, ready] = /** @type {[number, boolean]} */ (stack.pop());
-    if (v < nLeaves) {
-      if (keep.has(anchor.names[v])) {
-        kept[v] = 1;
-        clade[v] = leafValue(/** @type {number} */ (globalIndex.get(anchor.names[v])));
-      }
-      continue;
-    }
-    if (ready) {
-      kept[v] = kept[left[v]] + kept[right[v]];
-      clade[v] = (clade[left[v]] + clade[right[v]]) & M64;
-    } else {
-      stack.push([v, true], [left[v], false], [right[v], false]);
-    }
-  }
-  if (kept[root] < 2) throw new Error(`the restriction keeps ${kept[root]} taxa; a tree needs 2 or more`);
-  const edgeOf = (/** @type {number} */ v) => (Number.isFinite(anchor.edge[v]) ? anchor.edge[v] : 0);
-  /** @param {number} v @returns {[number, number]} */
-  const resolve = (v) => {
-    let total = edgeOf(v);
-    while (v >= nLeaves) {
-      const lOk = kept[left[v]] > 0;
-      const rOk = kept[right[v]] > 0;
-      if (lOk && rOk) break;
-      v = lOk ? left[v] : right[v];
-      total += edgeOf(v);
-    }
-    return [v, total];
-  };
-  const sides = [left[root], right[root]].filter((s) => kept[s] > 0);
-  const newRoot = sides.length === 1 ? resolve(sides[0])[0] : root;
-  const full = clade[newRoot];
-  /** @type {[bigint, number][]} */
-  const edges = [];
-  const todo = [newRoot];
-  while (todo.length) {
-    const v = /** @type {number} */ (todo.pop());
-    if (v < nLeaves) continue;
-    for (const child of [left[v], right[v]]) {
-      const [c, length] = resolve(child);
-      const other = (full - clade[c]) & M64;
-      edges.push([clade[c] < other ? clade[c] : other, length]);
-      todo.push(c);
-    }
-  }
-  edges.sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
-  /** @type {bigint[]} */
-  const keys = [];
-  /** @type {number[]} */
-  const lengths = [];
-  for (const [k, length] of edges) {
-    if (keys.length && keys[keys.length - 1] === k) lengths[lengths.length - 1] += length;
-    else {
-      keys.push(k);
-      lengths.push(length);
-    }
-  }
-  return { keys: BigUint64Array.from(keys), lengths: Float32Array.from(lengths) };
 }
 
 /**

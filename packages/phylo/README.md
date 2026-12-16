@@ -14,10 +14,18 @@ import { treeOf } from "@hifuku/phylo/tree.js";
 
 ## Modules
 
-The modules arrive in phases 3 and 4 of `PLAN_JS_PACKAGES.md` in the
-repository: trees as arrays, split keys, restriction to a taxon set,
-reversible substitution models, and then FASTA, alignments, site patterns,
-Newick, distances and neighbor joining.
+| Module | Exports | Reference |
+| --- | --- | --- |
+| `tree.js` | `Tree`, `treeOf`, `relabelTo`, `canonicalPermutation` | `hifuku.tree_io.HifukuTree`, `walk_state.relabel_to`, `tree_io._canonical_permutation` |
+| `splits.js` | `leafValue`, `restrictedSplits` | `tree_io.leaf_value`, `metric.splits.build_split_ref` of `HifukuTree.restrict` |
+| `models.js` | `Model`, `symmetricMatrix`, `buildModel` | `hifuku.substitution._symmetric_matrix`, `_build_model` |
+
+A tree's interchange form is its record: `n_leaves`, `n_nodes`, `names`,
+`parent`, `left_child`, `right_child` and `edge_len`, with `null` for the
+root's length. `treeOf` reads it.
+
+FASTA, alignments, site patterns, Newick, distances and neighbor joining
+follow.
 
 ## License
 

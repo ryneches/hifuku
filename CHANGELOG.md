@@ -158,7 +158,10 @@ describe only what is current.
   them by name, for example `@hifuku/exact/sum.js`. The package holds its
   conformance fixtures, with the Python and numpy versions that wrote them;
   `scripts/exact_conformance.py` writes them, and a test makes sure that
-  they are current. `@hifuku/phylo` (`packages/phylo`) is empty for now.
+  they are current. The package `@hifuku/phylo` (`packages/phylo`) holds
+  the browser's tree, split and model functions: `treeOf`, `relabelTo` and
+  `canonicalPermutation` (`tree.js`), `leafValue` and `restrictedSplits`
+  (`splits.js`), and `symmetricMatrix` and `buildModel` (`models.js`).
 - A `Makefile` runs the scripts that write generated files, and the checks.
   `make help` lists the targets: `sync`, `fixtures`, `export` (only when a
   file it reads is newer than its last run), `refs`, `docs`, `serve`,

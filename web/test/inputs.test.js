@@ -5,22 +5,15 @@
 // DeviceBackend.prepare and WgslWalk call.
 import { describe, expect, test } from "vitest";
 import { readFileSync } from "node:fs";
-import { buildModel } from "../../docs/app/model.js";
-import {
-  deviceGrid, leafValue, peelInputs, placementData, startState, treeOf,
-} from "../../docs/app/inputs.js";
+import { buildModel } from "@hifuku/phylo/models.js";
+import { treeOf } from "@hifuku/phylo/tree.js";
+import { deviceGrid, peelInputs, placementData, startState } from "../../docs/app/inputs.js";
 import { toBase64Words } from "../../docs/app/numeric.js";
 
 /** @param {string} p */
 const read = (p) => JSON.parse(readFileSync(new URL(p, import.meta.url), "utf8"));
 
 const F = read("../fixtures/host_math.json");
-
-test("the leaf values are SplitMix64's", () => {
-  // SplitMix64 of the seeds 0 and 1: the first output of each generator.
-  expect(leafValue(0)).toBe(0xe220a8397b1dcdafn);
-  expect(leafValue(1)).toBe(0x910a2dec89025cc1n);
-});
 
 for (const [dataset, D] of Object.entries(F.datasets)) {
   describe(dataset, () => {
