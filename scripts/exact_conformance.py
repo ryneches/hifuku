@@ -6,10 +6,20 @@ are committed, and ``tests/test_exact_conformance.py`` fails while they
 differ from what this script writes.
 
 Each fixture holds inputs and the outputs of the Python or numpy function
-that a module of the package matches, with the versions of Python and numpy
-that computed them.  The fixtures are in ``packages/exact/conformance/`` and
-are part of the package, so its tests need nothing else of Hifuku.  A test
+that a module of the package matches, with the versions of Python, numpy and
+mpmath that computed them.  The fixtures are in ``packages/exact/conformance/``
+and are part of the package, so its tests need nothing else of Hifuku.  A test
 makes sure that the files are current.
+
+The test writes the fixtures again on its own machine and compares, so every
+machine must write the same inputs.  They are therefore made from integers
+alone: the random generator draws integers, and each float is built from
+them by exact operations (``math.ldexp``, an integer divided by a power of
+two) or by Python's arithmetic, one rounded operation at a time.  numpy's
+normal and uniform draws, its powers and its other functions that call the
+platform's math library give different last bits on different platforms,
+and a compiler may fuse a multiplication and an addition inside numpy, so
+none of them makes an input.
 
     python scripts/exact_conformance.py
 """
@@ -27,7 +37,31 @@ TARGET = ROOT / "packages" / "exact" / "conformance"
 
 
 def _reference() -> dict:
-    return {"python": platform.python_version(), "numpy": np.__version__}
+    import mpmath
+    return {"python": platform.python_version(), "numpy": np.__version__,
+            "mpmath": mpmath.__version__}
+
+
+def _fractions(rng, size: int) -> list:
+    """size numbers k / 2^53 in [0, 1), each exact, from integer draws."""
+    return [int(k) / 2 ** 53 for k in rng.integers(0, 2 ** 53, size=size, dtype=np.int64)]
+
+
+def _uniform(rng, low: float, high: float, size: int) -> list:
+    """size numbers in [low, high), each low + (high - low) u in Python."""
+    return [low + (high - low) * u for u in _fractions(rng, size)]
+
+
+def _magnitudes(rng, low_exp: int, high_exp: int, size: int, signed: bool = False) -> list:
+    """size numbers m 2^e, m in [1, 2) with 52 drawn bits and e drawn from
+    [low_exp, high_exp), each exact; with a drawn sign when signed."""
+    out = []
+    for k, e, s in zip(rng.integers(0, 2 ** 52, size=size, dtype=np.int64),
+                       rng.integers(low_exp, high_exp, size=size),
+                       rng.integers(0, 2, size=size)):
+        value = math.ldexp(1.0 + int(k) / 2 ** 52, int(e))
+        out.append(-value if signed and s else value)
+    return out
 
 
 def _rng_state(generator) -> dict:
@@ -37,25 +71,24 @@ def _rng_state(generator) -> dict:
 
 
 def sum_fixture() -> dict:
-    """math.fsum of values over 40 decades, with near cancellations."""
+    """math.fsum of values over about 40 decades, with near cancellations."""
     rng = np.random.default_rng(1234)
     cases = []
     for _ in range(200):
         n = int(rng.integers(0, 51))
-        values = rng.normal(size=n) * 10.0 ** rng.uniform(-20, 20, size=n)
-        if n:
-            values = np.concatenate([values, -values[: n // 3] * (1 + 1e-15)])
-        cases.append({"values": values.tolist(), "sum": math.fsum(values.tolist())})
+        values = _magnitudes(rng, -66, 67, n, signed=True)
+        values += [-v * (1 + 1e-15) for v in values[: n // 3]]
+        cases.append({"values": values, "sum": math.fsum(values)})
     return {"fsum": cases}
 
 
 def stats_fixture() -> dict:
     """np.quantile with the linear method, at 21 levels."""
     rng = np.random.default_rng(1235)
-    levels = np.linspace(0.0, 1.0, 21)
+    levels = np.array([k / 20 for k in range(21)])
     cases = []
     for _ in range(100):
-        x = np.sort(rng.normal(-1500.0, 40.0, size=int(rng.integers(1, 61))))
+        x = np.sort(np.array(_uniform(rng, -1600.0, -1400.0, int(rng.integers(1, 61)))))
         cases.append({"sorted": x.tolist(), "levels": levels.tolist(),
                       "result": np.quantile(x, levels).tolist()})
     return {"quantile": cases}
@@ -67,9 +100,9 @@ def format_fixture() -> dict:
     rng = np.random.default_rng(1236)
     values = [0.0, -0.0, 1.0, -1.0, 1e-5, 123456789.0, 1e17, 0.1, 2.5e-7, 1e-4,
               9.999999e16, 5e-324, 2.2250738585072014e-308, 1.7976931348623157e308]
-    values += [float(np.float32(v)) for v in 10.0 ** rng.uniform(-12, 6, size=150)]
-    values += [float(v) for v in 10.0 ** rng.uniform(-12, 6, size=150)]
-    values += [float(v) for v in -(10.0 ** rng.uniform(-300, 300, size=50))]
+    values += [float(np.float32(v)) for v in _magnitudes(rng, -40, 20, 150)]
+    values += _magnitudes(rng, -40, 20, 150)
+    values += [-v for v in _magnitudes(rng, -1000, 1000, 50)]
     return {"g17": [{"value": v, "text": format(v, ".17g")} for v in values],
             "hex": [{"value": v, "text": v.hex()} for v in values]}
 
@@ -80,8 +113,8 @@ def round_fixture() -> dict:
     values = [k / 2 for k in range(-21, 22)]
     values += [math.nextafter(k + 0.5, math.inf) for k in range(-5, 5)]
     values += [math.nextafter(k + 0.5, -math.inf) for k in range(-5, 5)]
-    values += [float(v) for v in rng.uniform(-1e6, 1e6, size=100)]
-    values += [2.0 ** 52 + 1, 2.0 ** 53, 4503599627370495.5]
+    values += _uniform(rng, -1e6, 1e6, 100)
+    values += [float(2 ** 52 + 1), float(2 ** 53), 4503599627370495.5]
     return {"round": [{"value": v, "result": round(v)} for v in values]}
 
 
@@ -136,7 +169,7 @@ def linalg_fixture() -> dict:
     rng = np.random.default_rng(1239)
     eigh = []
     for n in (1, 2, 3, 4, 4, 5, 8, 20, 20):
-        a = rng.normal(size=(n, n))
+        a = np.array(_uniform(rng, -2.0, 2.0, n * n)).reshape(n, n)
         S = (a + a.T) / 2
         eigvals, U = jacobi_eigh(S.tolist())
         eigh.append({"S": S.tolist(), "eigvals": list(eigvals), "U": [list(r) for r in U]})
@@ -145,7 +178,7 @@ def linalg_fixture() -> dict:
     eigh.append({"S": S, "eigvals": list(eigvals), "U": [list(r) for r in U]})
     inverse = []
     for _ in range(50):
-        m = [float(v) for v in rng.normal(size=4) * 10.0 ** rng.uniform(-5, 5, size=4)]
+        m = _magnitudes(rng, -16, 17, 4, signed=True)
         inverse.append({"m": m, "inverse": [float(v) for v in _inverse_2x2(*m)]})
     return {"jacobi_max_sweeps": JACOBI_MAX_SWEEPS, "eigh": eigh, "inverse2x2": inverse}
 
@@ -171,9 +204,9 @@ def log_fixture() -> dict:
     rng = np.random.default_rng(1240)
     values = [5e-324, 1e-320, 2.2250738585072014e-308, 1.7976931348623157e308,
               0.5, 2.0, 3.0, 10.0, math.e, math.pi, 0.1, 1e-300, 1e300]
-    values += [1.0 + k * 2.0 ** -52 for k in range(1, 40)]
-    values += [1.0 - k * 2.0 ** -53 for k in range(1, 40)]
-    values += [2.0 ** k for k in range(-1074, 1024, 37) if k]
+    values += [1.0 + math.ldexp(k, -52) for k in range(1, 40)]
+    values += [1.0 - math.ldexp(k, -53) for k in range(1, 40)]
+    values += [math.ldexp(1.0, k) for k in range(-1074, 1024, 37) if k]
     for n in range(1, 400, 37):
         for i in range(n):
             p = i / n
@@ -184,11 +217,9 @@ def log_fixture() -> dict:
                 values.append(arg)
     bits = rng.integers(1, 0x7FF0000000000000, size=800, dtype=np.int64)
     values += [float(v) for v in bits.view(np.float64)]
-    values += [float(v) for v in rng.uniform(0.0, 1.0, size=800)]
+    values += _fractions(rng, 800)
     values = sorted({v for v in values if v > 0.0 and v != 1.0 and math.isfinite(v)})
-    import mpmath
-    return {"mpmath": mpmath.__version__,
-            "log": [{"x": v, "log": _log_reference(v)} for v in values]}
+    return {"log": [{"x": v, "log": _log_reference(v)} for v in values]}
 
 
 FIXTURES = {
