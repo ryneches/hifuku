@@ -296,10 +296,78 @@ def nj_fixture() -> dict:
     return {"saturated_dist": float(_SATURATED_DIST), "cases": cases, "restrict": restrict}
 
 
+# -- the branch-score metric --------------------------------------------------
+
+def _random_binary(rng: random.Random, names: list, lengths=None) -> str:
+    """A random rooted binary tree over names, as Newick with repr lengths;
+    ``lengths`` draws each length (uniform on [0, 0.3] by default)."""
+    draw = lengths or (lambda: rng.uniform(0.0, 0.3))
+    nodes = [f"{name}:{draw()!r}" for name in names]
+    while len(nodes) > 2:
+        a = nodes.pop(rng.randrange(len(nodes)))
+        b = nodes.pop(rng.randrange(len(nodes)))
+        nodes.append(f"({a},{b}):{draw()!r}")
+    return f"({nodes[0]},{nodes[1]});"
+
+
+def _relength(rng: random.Random, text: str) -> str:
+    """The same topology with every length drawn again."""
+    import re
+    return re.sub(r":[0-9.e+-]+", lambda _m: f":{rng.uniform(0.0, 0.3)!r}", text)
+
+
+def metric_fixture() -> dict:
+    """BranchScoreMetric of 60 pairs of trees, with the framework constants
+    it reads: pairs over one taxon set, pairs that share at least
+    METRIC_MIN_SHARED_TAXA taxa, pairs that share fewer, a tree against
+    itself and against its own topology with other lengths."""
+    from hifuku.constants import METRIC_MIN_SHARED_TAXA, METRIC_W
+    from hifuku.metric.branch_score import BranchScoreMetric
+    from hifuku.precision import anchor_snap
+    from hifuku.taxa import TaxonTable
+    from hifuku.tree_io import read_tree
+    rng = random.Random(2029)
+    pool = [f"t{k}" for k in range(70)]
+    pairs = []
+    for k in range(60):
+        kind = k % 5
+        if kind == 0:     # one taxon set
+            names = rng.sample(pool, rng.randrange(4, 50))
+            a, b = _random_binary(rng, names), _random_binary(rng, rng.sample(names, len(names)))
+        elif kind == 1:   # overlapping sets, enough shared
+            common = rng.sample(pool, rng.randrange(35, 50))
+            rest = [n for n in pool if n not in common]
+            a = _random_binary(rng, common + rng.sample(rest, rng.randrange(0, 8)))
+            b = _random_binary(rng, common + rng.sample(rest, rng.randrange(1, 8)))
+        elif kind == 2:   # overlapping sets, too few shared
+            common = rng.sample(pool, rng.randrange(4, 34))
+            rest = [n for n in pool if n not in common]
+            a = _random_binary(rng, common + rest[:3])
+            b = _random_binary(rng, common + rest[3:9])
+        elif kind == 3:   # a tree against itself
+            a = b = _random_binary(rng, rng.sample(pool, rng.randrange(4, 60)))
+        else:             # one topology, other lengths
+            a = _random_binary(rng, rng.sample(pool, rng.randrange(4, 60)))
+            b = _relength(rng, a)
+        pairs.append((a, b))
+    tt = TaxonTable()
+    trees = [(read_tree(a, tt, from_string=True), read_tree(b, tt, from_string=True)) for a, b in pairs]
+    metric = BranchScoreMetric(w=METRIC_W)
+    cases = []
+    for (a, b), (t1, t2) in zip(pairs, trees):
+        d, quality = metric(t1, t2)
+        cases.append({"a": a, "b": b, "d": None if math.isnan(d) else d, "quality": quality,
+                      "shared": BranchScoreMetric.shared_taxa(t1, t2)})
+    c0, c1 = anchor_snap()
+    return {"taxa": list(tt.labels), "w": METRIC_W, "snap": [c0, c1],
+            "min_shared": METRIC_MIN_SHARED_TAXA, "cases": cases}
+
+
 FIXTURES = {
     "newick.json": newick_fixture,
     "fasta.json": fasta_fixture,
     "nj.json": nj_fixture,
+    "metric.json": metric_fixture,
 }
 
 

@@ -537,7 +537,7 @@ def export_dataset(dataset: str, out: Path) -> dict:
     from hifuku.constants import (
         ARCHIVE_WALK_M, DEVICE_PASSES_PER_CHECKPOINT, GAIN_FIXED_BITS,
         HALT_QD_GUARD_DOUBLINGS, HALT_QD_GUARD_VARIATIONS, HALT_QD_MIN_CHECKPOINTS,
-        JACOBI_MAX_SWEEPS, LANDSCAPE_PEAKS,
+        JACOBI_MAX_SWEEPS, LANDSCAPE_PEAKS, METRIC_MIN_SHARED_TAXA, _SATURATED_DIST,
         LANDSCAPE_QUANTILES, MOVE_COUNTERS, PARENT_TIER_TOP, WALKER_PROBE_BUCKET_OCTAVES,
         WALKER_PROBE_FRACTION, WALKER_PROBE_KNEE_EXPONENT,
         WALKER_PROBE_PASSES, WALKER_PROBE_SMALLEST, WALKER_PROBE_WARMUP,
@@ -545,6 +545,7 @@ def export_dataset(dataset: str, out: Path) -> dict:
         WEBGPU_DEFAULT_LIMITS, WGSL_RUNTIME_GROUP, WGSL_WORKGROUP_SIZE)
     from hifuku.walker_probe import _version
     from hifuku.device_backend import _OCCUPIED
+    from hifuku.precision import anchor_snap
     from hifuku.survey_io import SurveyRun
     from hifuku.walk_state import EMPTY_FITNESS
     from hifuku.wgsl.archive import _CAND_FIELDS, _POOL_FIELDS, N_MOVE_TYPES
@@ -647,6 +648,13 @@ def export_dataset(dataset: str, out: Path) -> dict:
             "halt_qd_min_checkpoints": HALT_QD_MIN_CHECKPOINTS,
             # The sweep cap of the shared eigensolver (docs/app/model.js).
             "jacobi_max_sweeps": JACOBI_MAX_SWEEPS,
+            # What the page needs to build its trees and its cell: the cap of
+            # the distance corrections, the framework's occupancy floor, and
+            # the branch-score metric's floor of shared taxa and anchor snap.
+            "saturated_dist": float(_SATURATED_DIST),
+            "min_occupancy": float(framework.min_occupancy),
+            "metric_min_shared_taxa": METRIC_MIN_SHARED_TAXA,
+            "anchor_snap": [float(x) for x in anchor_snap()],
             "export_limits": dict(WEBGPU_DEFAULT_LIMITS),
             # The walker probe's rule (hifuku.walker_probe), its buckets, and
             # the version whose release part keys its cache.

@@ -172,7 +172,13 @@ describe only what is current.
   protein alphabets. `njTree` (`nj.js`, with `distance.js`) builds the
   neighbor-joining tree of an alignment that `nj.nj_tree` builds, bit for
   bit, and `restrictTree` (`tree.js`) restricts a tree as
-  `HifukuTree.restrict` does.
+  `HifukuTree.restrict` does. `branchScore` (`metric.js`) gives the
+  normalized branch-score distance of `BranchScoreMetric`, bit for bit.
+- The browser application computes a task's grid extent and its resonant
+  niche side (`gridExtent`, `resonantCell` in `docs/app/chart.js`) as
+  `anchor_triangle.grid_extent` and `resonant_cell` do. The framework
+  export carries the constants they read: `saturated_dist`,
+  `min_occupancy`, `metric_min_shared_taxa` and `anchor_snap`.
 - `hifuku.correctly_rounded.log` and `@hifuku/exact/log.js` compute the
   natural logarithm correctly rounded to nearest, ties to even, by Ziv's
   strategy over integer fixed-point arithmetic. The result is unique, so

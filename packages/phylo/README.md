@@ -25,6 +25,7 @@ import { treeOf } from "@hifuku/phylo/tree.js";
 | `text.js` | `pyStrip`, `PY_SPACE` | Python's `str.strip` and `str.isspace` |
 | `distance.js` | `taxonOccupancy`, `pDistances`, `correctedDistances`, `treeDistances` | `hifuku.nj` (Jukes-Cantor, Kimura) |
 | `nj.js` | `neighborJoin`, `njTree`, `pyCompare` | `hifuku.nj._neighbor_join`, `nj_core.nj_joins`, `nj.nj_tree` |
+| `metric.js` | `branchScore`, `sharedTaxa`, `splitArrays`, `maskedSplitArrays` | `hifuku.metric.branch_score.BranchScoreMetric` |
 
 `tree.js` also has `restrictTree`, as `HifukuTree.restrict`.
 
