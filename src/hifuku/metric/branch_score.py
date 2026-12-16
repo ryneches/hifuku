@@ -191,7 +191,7 @@ def _reference_parts(t2: HifukuTree, keep, cache):
 
     b = t2 if keep is None else t2.restrict(keep)
     keys2, lengths2 = b.split_arrays()
-    C = sum(length * length for length in lengths2.tolist())
+    C = math.fsum(length * length for length in lengths2.tolist())
     if cache is not None:
         cache[key] = (t2, keys2, lengths2, C)
     return keys2, lengths2, C
@@ -245,18 +245,20 @@ def _parts_of(split1, t2: HifukuTree, n_shared: int, keep, cache):
     each key up in a map, which is one pass over two arrays instead of a hash
     lookup per split.
 
-    Every sum still goes through ``sum``, which compensates its rounding for
-    floats, and still adds in ascending key order.  Accumulating in a plain loop
-    instead makes B disagree with A by the compensation term even when the two
-    trees are the same tree, and ``A - 2B + C`` then reads about 1e-13 rather
-    than zero.
+    Every sum is ``math.fsum``, the correctly rounded sum of the terms.  The
+    result is unique, so it does not depend on the order of the terms, on the
+    Python version (``sum`` compensates its rounding from 3.12 and not before)
+    or on the language: the browser's ``fsum`` gives the same bits.  When the
+    two trees are the same tree, B and A are then the same rounding of the same
+    exact sum, and ``A - 2B + C`` reads zero rather than about 1e-13.
+    Ref: shewchuk1997adaptive.
     """
     import numpy as np
 
     keys1, lengths1 = split1
     keys2, lengths2, C = _reference_parts(t2, keep, cache)
 
-    A = sum(l * l for l in lengths1.tolist())
+    A = math.fsum(l * l for l in lengths1.tolist())
 
     # Where each of the first tree's keys would sit in the second's.  Both lists
     # are sorted, so this finds every shared split in one pass and keeps them in
@@ -264,8 +266,8 @@ def _parts_of(split1, t2: HifukuTree, n_shared: int, keep, cache):
     pos = np.searchsorted(keys2, keys1)
     pos_clipped = np.minimum(pos, max(keys2.size - 1, 0))
     matched = (keys2.size > 0) & (pos < keys2.size) & (keys2[pos_clipped] == keys1)
-    B = sum(l1 * l2 for l1, l2 in zip(lengths1[matched].tolist(),
-                                      lengths2[pos[matched]].tolist()))
+    B = math.fsum(l1 * l2 for l1, l2 in zip(lengths1[matched].tolist(),
+                                            lengths2[pos[matched]].tolist()))
     n_pairs = int(matched.sum())
     rf = keys1.size + keys2.size - 2 * n_pairs
     return float(A), float(B), float(C), float(rf), n_shared
@@ -287,15 +289,12 @@ def _raw_branch_score(t1: HifukuTree, t2: HifukuTree) -> tuple[float, float, flo
     # sums are then a function of the unrooted tree alone.  Walking ``sl1`` and
     # testing membership in ``sl2`` also avoids building a set, whose iteration
     # order is hash order.
-    # All three sums go through ``sum``, which compensates its rounding for
-    # floats.  Accumulating B in a plain loop instead made it disagree with A by
-    # the compensation term even when the two trees are the same tree, and
-    # A - 2B + C then read about 1e-13 rather than zero.
-    A = sum(l * l for l in sl1.values())
-    C = sum(l * l for l in sl2.values())
+    # All three sums are math.fsum, correctly rounded, as in _parts_of.
+    A = math.fsum(l * l for l in sl1.values())
+    C = math.fsum(l * l for l in sl2.values())
     shared = [(l1, l2) for k, l1 in sl1.items()
               if (l2 := sl2.get(k)) is not None]
-    B = sum(l1 * l2 for l1, l2 in shared)
+    B = math.fsum(l1 * l2 for l1, l2 in shared)
     n_shared = len(shared)
     AC = A + C
     branch_score_sq = A - 2.0 * B + C

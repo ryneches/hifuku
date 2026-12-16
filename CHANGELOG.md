@@ -190,6 +190,11 @@ describe only what is current.
   writes any more fails locally as it fails on a fresh checkout.
 
 ### Changed
+- The branch-score distance sums its three terms with `math.fsum`, not
+  `sum`, whose rounding differs between Python 3.11 and 3.12, and
+  `chart_altitudes` computes each side's length without
+  `np.linalg.norm`. On Python 3.12 and later the measured results do not
+  change; the browser can now give the same bits.
 - The Jukes-Cantor and Kimura distance corrections of neighbor joining use
   the correctly rounded logarithm, not `math.log`, so the anchor trees are
   the same on every platform and in the browser. Of the 203 alignments of

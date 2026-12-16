@@ -702,10 +702,18 @@ def chart_altitudes(triangle: AnchorTriangle) -> np.ndarray:
     # dimensions.
     a, b = P[1] - P[0], P[2] - P[0]
     twice_area = abs(float(a[0] * b[1] - a[1] * b[0]))
+    # Each side's length is written out as sqrt(dx dx + dy dy), in that order,
+    # rather than taken from np.linalg.norm, whose dot product a BLAS library
+    # may fuse into one rounding.  The browser computes the same expression and
+    # gets the same bits.
     out = np.empty(3, dtype=float)
     for i in range(3):
         j, k = (i + 1) % 3, (i + 2) % 3
-        opposite = float(np.linalg.norm(P[k] - P[j]))
+        side = [float(x) for x in (P[k] - P[j])]
+        squares = side[0] * side[0]
+        for x in side[1:]:
+            squares = squares + x * x
+        opposite = math.sqrt(squares)
         out[i] = twice_area / opposite if opposite > 0.0 else float("inf")
     return out
 
