@@ -82,4 +82,7 @@ hide:
 
 <link rel="stylesheet" href="../app/widgets/trace/vendor/uPlot.min.css">
 <div class="hifuku-app" id="app"></div>
+<script type="importmap">
+{"imports": {"@hifuku/exact/": "../app/lib/exact/", "@hifuku/phylo/": "../app/lib/phylo/"}}
+</script>
 <script type="module" src="../app/main.js"></script>

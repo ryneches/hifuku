@@ -18,10 +18,13 @@
     "skipLibCheck": true,
     "baseUrl": ".",
     "paths": {
-      "vitest": ["./node_modules/vitest"]
+      "vitest": ["./node_modules/vitest"],
+      "@hifuku/exact/*": ["../packages/exact/*"],
+      "@hifuku/phylo/*": ["../packages/phylo/*"]
     }
   },
   "include": [
+    "../packages/**/*.js",
     "../docs/app/**/*.js",
     "../widgets/**/*.js",
     "test/**/*.js",
@@ -29,6 +32,7 @@
   ],
   "exclude": [
     "../docs/app/widgets/**",
+    "../docs/app/lib/**",
     "../widgets/**/vendor/**"
   ]
 }

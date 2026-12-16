@@ -1,0 +1,20 @@
+{
+  "name": "@hifuku/exact",
+  "version": "0.1.0",
+  "description": "Floating-point utilities that reproduce Python and numpy results bit for bit: a correctly rounded sum, numpy's PCG64 generator, numpy's linear quantile, the formats %.17g and float.hex, and a Jacobi eigensolver.",
+  "type": "module",
+  "exports": {
+    "./*.js": "./*.js"
+  },
+  "files": [
+    "*.js",
+    "README.md"
+  ],
+  "sideEffects": false,
+  "license": "BSD-3-Clause",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/ryneches/hifuku",
+    "directory": "packages/exact"
+  }
+}

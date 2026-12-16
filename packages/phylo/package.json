@@ -1,0 +1,23 @@
+{
+  "name": "@hifuku/phylo",
+  "version": "0.1.0",
+  "description": "Phylogenetic utilities that reproduce Hifuku's Python reference bit for bit: trees as arrays, split keys, restriction to a taxon set, and reversible substitution models.",
+  "type": "module",
+  "exports": {
+    "./*.js": "./*.js"
+  },
+  "files": [
+    "*.js",
+    "README.md"
+  ],
+  "sideEffects": false,
+  "dependencies": {
+    "@hifuku/exact": "0.1.0"
+  },
+  "license": "BSD-3-Clause",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/ryneches/hifuku",
+    "directory": "packages/phylo"
+  }
+}

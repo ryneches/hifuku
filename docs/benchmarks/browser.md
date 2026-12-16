@@ -60,4 +60,7 @@ GitHub app, which shows a plain issue in place of the form; paste the
 results there all the same, since they hold everything the form asks for.
 
 <div class="hifuku-app hifuku-bench" id="bench"></div>
+<script type="importmap">
+{"imports": {"@hifuku/exact/": "../../app/lib/exact/", "@hifuku/phylo/": "../../app/lib/phylo/"}}
+</script>
 <script type="module" src="../../app/bench.js"></script>
