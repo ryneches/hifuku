@@ -5,6 +5,7 @@ import { openDevice, chooseArithmetic, variantSupport } from "../../docs/app/gpu
 import { Kernels } from "../../docs/app/gpu/kernels.js";
 import { Resident, replaySetup } from "../../docs/app/gpu/resident.js";
 import { buildSetup } from "../../docs/app/gpu/setup.js";
+import { kernelConstants } from "../../docs/app/gpu/constants.js";
 
 /** @param {string} p */
 const data = (p) => JSON.parse(readFileSync(new URL(`../../docs/app/data/${p}`, import.meta.url), "utf8"));
@@ -84,16 +85,16 @@ describe("kernels", () => {
   test("a template whose digest does not match is refused", async () => {
     const file = data("examples/synthetic_2d/kernels-int-split.json");
     const role = "archive.claim";
-    const digest = file.templates.geneB[role];
+    const digest = file.templates[role];
     file.sources[digest] = file.sources[digest] + "\n// changed";
-    await expect(new Kernels(file).sized({}).source("geneB", role)).rejects.toThrow(/digest/);
+    await expect(new Kernels(file).sized(() => ({})).source("geneB", role)).rejects.toThrow(/digest/);
   });
 });
 
 describe("resident", () => {
   test("write and read back words", async () => {
     const { device } = await openDevice({ allowSoftware: true });
-    const kernels = new Kernels(data("examples/synthetic_2d/kernels-int-split.json")).sized({});
+    const kernels = new Kernels(data("examples/synthetic_2d/kernels-int-split.json")).sized(() => ({}));
     const r = new Resident(device, kernels, "geneB", { needsRuntime: false, runtimeGroup: 1 });
     r.alloc("a", 10);
     r.write("a", 2, new Uint32Array([7, 8, 9]));
@@ -109,10 +110,10 @@ describe("resident", () => {
       .synthetic_2d[task.gene];
     const { device } = await openDevice({ allowSoftware: true });
     const arithmetic = await chooseArithmetic(device, data("probe.json"));
-    // The kernels for the layout of the recording's walker count.
+    // The kernels for the recording's walker count.
     const built = buildSetup(fw, task, { M: made.M, limits: fw.constants.export_limits });
     const kernels = new Kernels(data(`examples/synthetic_2d/kernels-${arithmetic.name}.json`))
-      .sized(built.layout);
+      .sized(kernelConstants(fw, built));
     const r = new Resident(device, kernels, task.gene, arithmetic);
     await replaySetup(r, made.setup);
     const slots = (await r.read("stats", task.pool.stats.S_SLOTS, task.pool.stats.S_SLOTS + 1))[0];

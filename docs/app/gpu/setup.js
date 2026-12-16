@@ -354,13 +354,14 @@ export function sizedTask(built) {
 }
 
 /**
- * A kernel's source from its template, for a layout of buildSetup.
+ * A kernel's source from its template: each placeholder {NAME} replaced by
+ * the literal of that constant (gpu/constants.js kernelConstants).
  * @param {string} template
- * @param {Record<string, number>} values
+ * @param {Record<string, string>} values  literals, such as "128u" or "vec2<f32>(...)"
  */
 export function kernelSource(template, values) {
-  return template.replace(/\{([A-Z_]+)\}/g, (_, name) => {
-    if (!(name in values)) throw new Error(`a kernel template names ${name}, which the layout lacks`);
-    return String(values[name]);
+  return template.replace(/\{([A-Z0-9_]+)\}/g, (_, name) => {
+    if (!(name in values)) throw new Error(`a kernel template names ${name}, which has no value`);
+    return values[name];
   });
 }

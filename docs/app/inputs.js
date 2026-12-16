@@ -8,7 +8,7 @@
 // wgsl.placement._tables.  None of them uses an approximated Math function.
 
 import { pack } from "./packing.js";
-import { buildModel, modelWords } from "./model.js";
+import { buildModel, modelPacked } from "./model.js";
 
 const M64 = (1n << 64n) - 1n;
 
@@ -176,6 +176,17 @@ export function startState(trees) {
  * @param {number[]} freqs  the model's normalized frequencies
  */
 export function peelInputs(leafNames, alignment, freqs) {
+  return peelPacked(leafNames, alignment, freqs).words;
+}
+
+/**
+ * The peel's packed inputs of peelInputs, with their layout, whose offsets
+ * the peel and the product kernels read as INPUT_* constants.
+ * @param {string[]} leafNames
+ * @param {{labels: string[], n_patterns: number, patterns: string, weights: number[]}} alignment
+ * @param {number[]} freqs
+ */
+export function peelPacked(leafNames, alignment, freqs) {
   const nP = alignment.n_patterns;
   const bytes = Uint8Array.from(atob(alignment.patterns), (c) => c.charCodeAt(0));
   const row = new Map(alignment.labels.map((label, i) => [label, i]));
@@ -186,7 +197,7 @@ export function peelInputs(leafNames, alignment, freqs) {
     for (let j = 0; j < nP; j++) codes[i * nP + j] = bytes[r * nP + j];
   });
   return pack([["codes", codes], ["weights", Uint32Array.from(alignment.weights)],
-               ["freqs", Float32Array.from(freqs)]]).words;
+               ["freqs", Float32Array.from(freqs)]]);
 }
 
 /**
@@ -284,10 +295,23 @@ export function restrictedSplits(anchor, keep, globalIndex) {
  * @param {string[]} taxa  the framework's taxa, whose positions are the global indices
  */
 export function placementData(walkTree, anchors, taxa) {
+  return placementTables(walkTree, anchors, taxa).packed.words;
+}
+
+/**
+ * The placement tables of placementData, with their layout, whose offsets the
+ * placement kernel reads as DATA_* constants, and for each anchor the count
+ * of its splits, the count of the taxa it shares with walkTree, and its
+ * float32 split lengths, from which the kernel's constants follow.
+ * @param {Tree} walkTree @param {Tree[]} anchors @param {string[]} taxa
+ */
+export function placementTables(walkTree, anchors, taxa) {
   const globalIndex = new Map(taxa.map((name, i) => [name, i]));
   const walkNames = walkTree.names.slice(0, walkTree.nLeaves);
   /** @type {[string, Float32Array|BigUint64Array][]} */
   const arrays = [];
+  /** @type {{nRef: number, nShared: number, lengths: Float32Array}[]} */
+  const info = [];
   anchors.forEach((anchor, k) => {
     const anchorNames = new Set(anchor.names.slice(0, anchor.nLeaves));
     const keep = new Set(walkNames.filter((name) => anchorNames.has(name)));
@@ -295,8 +319,9 @@ export function placementData(walkTree, anchors, taxa) {
     const leaves = BigUint64Array.from(walkNames, (name) =>
       (keep.has(name) ? leafValue(/** @type {number} */ (globalIndex.get(name))) : 0n));
     arrays.push([`keys${k}`, keys], [`lengths${k}`, lengths], [`leaves${k}`, leaves]);
+    info.push({ nRef: keys.length, nShared: keep.size, lengths });
   });
-  return pack(arrays).words;
+  return { packed: pack(arrays), anchors: info };
 }
 
 /**
@@ -319,15 +344,22 @@ export function completeTask(framework, task) {
   const model = buildModel(exchangeabilities, freqs, framework.constants.jacobi_max_sweeps);
   const anchors = framework.chart.anchors.map((/** @type {string} */ a) => treeOf(framework.anchor_trees[a]));
   const leaves = walkTree.names.slice(0, walkTree.nLeaves);
+  const peel = peelPacked(leaves, parsed.alignment, model.freqs);
+  const tables = placementTables(walkTree, anchors, framework.taxa);
+  const modelBuffer = modelPacked(model);
   const inputs = {
     ...task.inputs,
     sizes: { n_leaves: walkTree.nLeaves, n_nodes: walkTree.nNodes,
              n_patterns: parsed.alignment.n_patterns, n_states: model.nStates,
              K: requested.walk_steps },
-    peel_inputs: peelInputs(leaves, parsed.alignment, model.freqs),
-    place_data: placementData(walkTree, anchors, framework.taxa),
-    model: modelWords(model),
+    peel_inputs: peel.words,
+    place_data: tables.packed.words,
+    model: modelBuffer.words,
     start_state: startState(trees),
+    // The layouts of the three buffers and the anchors' counts and lengths,
+    // from which the kernels' constants follow (gpu/constants.js).
+    layouts: { peel: peel.layout, place: tables.packed.layout, model: modelBuffer.layout },
+    anchors: tables.anchors,
   };
   return { ...task, inputs, grid: deviceGrid(requested.cell, requested.origin, parsed.extent),
            completed: true };

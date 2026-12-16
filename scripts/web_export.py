@@ -287,20 +287,103 @@ def layout_values(archive) -> dict:
             "W_INDEX": int(archive.capacity)}
 
 
-_LAYOUT_LINE = re.compile(r"^const ([A-Z_]+): u32 = (\d+)u;$", re.M)
+def _indexed(*names: str, count: int) -> list:
+    return [f"{name}{k}" for name in names for k in range(count)]
 
 
-def kernel_template(source: str) -> str:
-    """``source`` with the value of each constant of :func:`layout_names` in
-    its header replaced by ``{NAME}``."""
-    names = set(layout_names())
-    return _LAYOUT_LINE.sub(
-        lambda m: f"const {m[1]}: u32 = {{{m[1]}}}u;" if m[1] in names else m[0], source)
+#: The constants of each kernel's header that a task or a run sets, by role:
+#: the sizes, the strides, the offsets of the packed buffers, the move mix
+#: and the chart's placement constants.  A role of the archive or of the
+#: walk's glue takes the names of its group.  The page computes each of them
+#: (docs/app/gpu/constants.js); every other constant is the same for every
+#: task, so one template of each kernel serves them all.
+_SIZES = ["N_LEAVES", "N_NODES"]
+_PEEL_OFFSETS = ["INPUT_CODES", "INPUT_WEIGHTS", "INPUT_FREQS"]
+TASK_CONSTANTS = {
+    "archive.": ["SDIM"],
+    "walk.": _SIZES + ["N4", "PEEL_BLOCK", "MOVE_STRIDE", "MOVE_TAIL", "SINK"],
+    "stage.matrices": ["S", "MODEL_U_HI", "MODEL_U_LO", "MODEL_LAMBDA_HI", "MODEL_LAMBDA_LO",
+                       "MODEL_R_HI", "MODEL_R_LO"],
+    "stage.moves": _SIZES + ["K_STEPS", "SCRATCH", "OUT_STRIDE", "SPR_T", "NNI_T", "SLIDE_T",
+                             "SIGMA", "SCALE_WIDTH", "SCALE_SQUARINGS"],
+    "stage.orders": _SIZES,
+    "stage.peel": ["N_STATES"] + _SIZES + ["N_INNER", "N_PATTERNS", "PEEL_BLOCK", "BLOCKS",
+                                           "AMINO"] + _PEEL_OFFSETS,
+    "stage.product": ["N_PATTERNS"] + _PEEL_OFFSETS,
+    "stage.placement": (_SIZES + _indexed("N_REF", count=3)
+                        + _indexed("DATA_KEYS", "DATA_LENGTHS", "DATA_LEAVES", count=3)
+                        + _indexed("C", "T", "S_COUNT", count=3)
+                        + ["ONE_MINUS_W"] + _indexed("A_INV", "MBARY", count=4)
+                        + _indexed("RHS_OFF", "P3_", count=2)
+                        + ["BIN_ORIGIN", "INV_CELL", "BIN_OFFSET", "N_GRID", "SINK", "PLACE"]
+                        + _indexed("VERTEX_NICHE", count=3)),
+}
+
+
+def template_names(role: str) -> list:
+    """The constants of :data:`TASK_CONSTANTS` for kernel ``role``, with the
+    walker-count layout for the archive's kernels and the walk's glue, whose
+    headers hold it."""
+    names = []
+    for prefix, group in TASK_CONSTANTS.items():
+        if role == prefix or (prefix.endswith(".") and role.startswith(prefix)):
+            names += group
+    if role.startswith(("archive.", "walk.")):
+        names += layout_names()
+    return names
+
+
+_CONST_LINE = re.compile(r"^const ([A-Za-z0-9_]+): ([^=]+?) = (.+);$", re.M)
+
+
+def template_values(role: str, source: str) -> dict:
+    """The literal of each constant of :func:`template_names` in ``source``,
+    as the source writes it, for example ``128u``; a constant that the source
+    does not declare is absent."""
+    names = set(template_names(role))
+    return {m[1]: m[3] for m in _CONST_LINE.finditer(source) if m[1] in names}
+
+
+def kernel_template(role: str, source: str) -> str:
+    """``source`` with the literal of each constant of
+    :func:`template_names` replaced by ``{NAME}``.  Raises when a constant of
+    the role's group that is not of the layout is missing, so that a change
+    of a kernel generator cannot leave a task's constant in the template."""
+    names = set(template_names(role))
+    found = set()
+
+    def replace(m):
+        if m[1] not in names:
+            return m[0]
+        found.add(m[1])
+        return f"const {m[1]}: {m[2]} = {{{m[1]}}};"
+
+    template = _CONST_LINE.sub(replace, source)
+    missing = set(template_names(role)) - set(layout_names()) - found
+    if missing:
+        raise RuntimeError(f"kernel {role} declares no constant {', '.join(sorted(missing))}")
+    return template
+
+
+def same_templates(app: Path) -> None:
+    """Refuse an export whose datasets have different templates of a kernel
+    in one variant.  The datasets differ in their taxa and their models, so
+    equal templates show that the placeholders hold every constant that the
+    size of a task and its model set."""
+    for variant in {p.name for p in (app / "examples").glob("*/kernels-*.json")}:
+        files = {d: json.loads((app / "examples" / d / variant).read_text()) for d in DATASETS}
+        first, *rest = DATASETS
+        for d in rest:
+            if files[d]["templates"] != files[first]["templates"]:
+                differ = sorted(r for r in files[first]["templates"]
+                                if files[d]["templates"].get(r) != files[first]["templates"][r])
+                raise RuntimeError(f"{variant}: the templates of {', '.join(differ)} differ "
+                                   f"between {first} and {d}")
 
 
 def fill_template(template: str, values: dict) -> str:
-    """The source of a kernel template, for the layout ``values``."""
-    return re.sub(r"\{([A-Z_]+)\}", lambda m: str(int(values[m[1]])), template)
+    """The source of a kernel template, for the literals ``values``."""
+    return re.sub(r"\{([A-Z0-9_]+)\}", lambda m: values[m[1]], template)
 
 
 def device_inputs(ctx, params, handle, backend, start_states) -> dict:
@@ -488,13 +571,19 @@ def export_dataset(dataset: str, out: Path) -> dict:
             record, roles, handle, _backend = prepare_task(run, task, variant)
             handle.archive.resident.release()
             name = _variant_name(variant)
-            k = kernels.setdefault(name, {"schema": 2, "variant": name,
+            k = kernels.setdefault(name, {"schema": 3, "variant": name,
                                           "templates": {}, "sources": {}})
-            # Each kernel as a template of its walker-count layout, from which
-            # the page makes it for the walker count it chooses.
-            templates = {role: kernel_template(code) for role, code in roles.items()}
-            k["templates"][task.gene] = {role: _sha(t) for role, t in templates.items()}
-            k["sources"].update({_sha(t): t for t in templates.values()})
+            # Each kernel as one template for every task, with a placeholder
+            # for each constant that the task or the run sets, which the page
+            # computes.  Two tasks that gave different templates would mean a
+            # constant missing from TASK_CONSTANTS, so the export refuses.
+            for role, code in roles.items():
+                template = kernel_template(role, code)
+                digest = _sha(template)
+                if k["templates"].setdefault(role, digest) != digest:
+                    raise RuntimeError(f"{dataset}/{task.gene}: the template of kernel {role} in "
+                                       f"variant {name} differs from that of an earlier task")
+                k["sources"][digest] = template
             made = recorded.setdefault(task.gene, {"M": record["M"], "params": record["params"],
                                                    "kernels": {}})
             made["kernels"][name] = {role: _sha(code) for role, code in roles.items()}
@@ -1006,6 +1095,7 @@ def main(argv=None) -> None:
         _dump(args.app / "profile.json", profile_probes())
         _dump(args.app / "bench.json", bench_kernels())
         recorded = {dataset: export_dataset(dataset, args.app) for dataset in DATASETS}
+        same_templates(args.app)
         _dump(args.fixtures / "setup.json", recorded)
         synthetic = json.loads((args.app / "examples" / "synthetic_2d"
                                 / "framework.json").read_text())

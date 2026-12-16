@@ -3,6 +3,7 @@
 // hifuku.wgsl.backend.WgslBackend.
 
 import { Archive } from "./gpu/archive.js";
+import { kernelConstants } from "./gpu/constants.js";
 import { Resident, replaySetup } from "./gpu/resident.js";
 import { probeWalkers, walkerSize } from "./gpu/probe.js";
 import { buildSetup, chooseWalkers, sizedTask } from "./gpu/setup.js";
@@ -250,7 +251,8 @@ export class Backend {
     for (;;) {
       const built = buildSetup(framework, task, { M: walkers, limits, capacity });
       const sized = sizedTask(built);
-      const resident = new Resident(device, kernels.sized(built.layout), sized.gene, arithmetic);
+      const resident = new Resident(device, kernels.sized(kernelConstants(framework, built)), sized.gene,
+                                    arithmetic);
       // WebGPU does not throw when it cannot make a buffer: the buffer is
       // invalid, and the work that uses it is dropped.  The error scopes
       // catch that here, where every buffer of the survey is made; both are

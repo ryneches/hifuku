@@ -142,7 +142,7 @@ test("a stated walker count is not probed: its setup's capacity halves instead",
 test("a setup that throws gives back its error scopes and its buffers", async () => {
   const { fw, task, device, arithmetic } = await geneB();
   const file = read(`../../docs/app/data/examples/synthetic_2d/kernels-${arithmetic.name}.json`);
-  const digest = file.templates.geneB["resident.fill"];
+  const digest = file.templates["resident.fill"];
   file.sources[digest] += "\n// changed";
   await expect(Backend.open(device, new Kernels(file), arithmetic, fw, task)).rejects.toThrow(/digest/);
   // No scope is left open: a pop with none to pop is refused.

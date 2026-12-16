@@ -143,8 +143,9 @@ def test_the_walk_buffers_and_the_requested_parameters_size_the_setup(synthetic_
 
 def test_a_kernel_template_holds_all_that_depends_on_the_walker_count():
     """One task prepared at two walker counts gives the same template for
-    every kernel, and each template, filled with its own layout, gives back
-    the source: so the browser makes the kernels for any walker count."""
+    every kernel, and each template, filled with the source's own literals,
+    gives back the source: so the browser makes the kernels for any walker
+    count."""
     import dataclasses
     from hifuku.batch import WorkSpec
     from hifuku.survey_io import SurveyRun
@@ -165,10 +166,38 @@ def test_a_kernel_template_holds_all_that_depends_on_the_walker_count():
     assert (m1, m2) == (512, 96) and layout1 != layout2
     assert roles1.keys() == roles2.keys()
     for role in roles1:
-        template = web.kernel_template(roles1[role])
-        assert web.kernel_template(roles2[role]) == template, role
-        assert web.fill_template(template, layout1) == roles1[role], role
-        assert web.fill_template(template, layout2) == roles2[role], role
+        template = web.kernel_template(role, roles1[role])
+        assert web.kernel_template(role, roles2[role]) == template, role
+        for source in (roles1[role], roles2[role]):
+            assert web.fill_template(template, web.template_values(role, source)) == source, role
+
+
+def test_every_task_and_run_gives_one_template_of_each_kernel():
+    """Tasks of two sizes and two models, with another move mix and scale
+    width, give the same template of every kernel: the placeholders hold
+    every constant that a task or a run sets."""
+    import dataclasses
+    from hifuku.batch import WorkSpec
+    from hifuku.survey_io import SurveyRun
+    from hifuku.wgsl.arithmetic import ARITHMETICS
+    web = _exporter()
+    templates, sources = {}, 0
+    for dataset, changes in (("synthetic_2d", {}),
+                             ("synthetic_2d", {"p_move_spr": 0.3, "p_move_nni": 0.3,
+                                               "p_move_slide": 0.3, "p_move_scale": 0.1,
+                                               "scale_width": 3.0, "sigma_slide": 0.05})):
+        framework, _spec, batch = web.framework_for(dataset)
+        batch.work = [WorkSpec(chart=0, genes=list(framework.labels)[:2])]
+        run = SurveyRun.prepare(batch, framework, device="wgsl")
+        run.params = dataclasses.replace(run.params, **changes)
+        for task in [t for t in run.tasks if t.chart == 0]:
+            _record, roles, handle, _ = web.prepare_task(run, task, ARITHMETICS[0])
+            handle.archive.resident.release()
+            for role, code in roles.items():
+                template = web.kernel_template(role, code)
+                assert templates.setdefault(role, template) == template, role
+                sources += 1
+    assert sources > len(templates)
 
 
 #: The files that the application page and its tests read.  The export is

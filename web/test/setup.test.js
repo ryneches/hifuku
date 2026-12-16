@@ -8,6 +8,7 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { buildSetup, chooseWalkers, fittedParams, kernelSource, variationBudget }
   from "../../docs/app/gpu/setup.js";
+import { kernelConstants } from "../../docs/app/gpu/constants.js";
 import { completeTask } from "../../docs/app/inputs.js";
 import { toBase64Words } from "../../docs/app/numeric.js";
 
@@ -128,13 +129,13 @@ for (const dataset of ["synthetic_2d", "ncldv_markers"]) {
         }
       });
 
-      test(`${task.gene}: every kernel from its template is Python's`, () => {
+      test(`${task.gene}: every kernel, from the one template and the page's constants, is Python's`, () => {
         const built = buildSetup(fw, task, { M: made.M, limits });
+        const constants = kernelConstants(fw, built);
         for (const variant of VARIANTS) {
           const k = read(`../../docs/app/data/examples/${dataset}/kernels-${variant}.json`);
-          const templates = k.templates[task.gene];
           for (const [role, digest] of Object.entries(made.kernels[variant])) {
-            const source = kernelSource(k.sources[templates[role]], built.layout);
+            const source = kernelSource(k.sources[k.templates[role]], constants(role));
             expect(sha(source), `${variant} ${role}`).toBe(digest);
           }
         }

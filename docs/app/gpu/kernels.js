@@ -1,13 +1,14 @@
-// The WGSL kernels of one dataset in one arithmetic variant, by role, as
-// templates of the layout that the walker count sets.  Python writes them
-// (scripts/web_export.py); the page fills each template for the walker count
-// it chooses (setup.js), and assembles nothing else.
+// The WGSL kernels of one arithmetic variant, by role, each as one template
+// for every task: a placeholder stands for each constant that the task or the
+// run sets.  Python writes them (scripts/web_export.py); the page fills each
+// template with the constants of its setup (constants.js), and assembles
+// nothing else.
 
 import { checkDigest } from "./device.js";
 import { kernelSource } from "./setup.js";
 
 /**
- * @typedef {{variant: string, templates: Record<string, Record<string, string>>,
+ * @typedef {{variant: string, templates: Record<string, string>,
  *            sources: Record<string, string>}} KernelFile
  */
 
@@ -44,17 +45,18 @@ export class Kernels {
   }
 
   /**
-   * The kernels for a layout of buildSetup: each source made from its
-   * template, after the template's digest is checked.
-   * @param {Record<string, number>} layout
+   * The kernels of a setup: each source made from its template and the
+   * setup's constants, after the template's digest is checked.  The template
+   * is the same for every task, so the gene does not choose it.
+   * @param {(role: string) => Record<string, string>} constants  kernelConstants of the setup
    * @returns {KernelSource}
    */
-  sized(layout) {
+  sized(constants) {
     return {
-      source: async (gene, role) => {
-        const digest = this.file.templates[gene]?.[role];
-        if (!digest) throw new Error(`there is no kernel ${role} for ${gene}`);
-        return kernelSource(await this.checkedText(digest, role), layout);
+      source: async (_gene, role) => {
+        const digest = this.file.templates[role];
+        if (!digest) throw new Error(`there is no kernel ${role}`);
+        return kernelSource(await this.checkedText(digest, role), constants(role));
       },
     };
   }

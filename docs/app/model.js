@@ -187,6 +187,15 @@ function split(values) {
  * @param {Model} model
  */
 export function modelWords(model) {
+  return modelPacked(model).words;
+}
+
+/**
+ * The packed words of modelWords, with their layout, whose offsets the
+ * matrix rebuild reads as MODEL_* constants.
+ * @param {Model} model
+ */
+export function modelPacked(model) {
   const n = model.nStates;
   const [uHi, uLo] = split(model.U.flat());
   const [lHi, lLo] = split(model.eigvals);
@@ -197,5 +206,5 @@ export function modelWords(model) {
   }
   const [rHi, rLo] = split(R);
   return pack([["u_hi", uHi], ["u_lo", uLo], ["lambda_hi", lHi], ["lambda_lo", lLo],
-               ["r_hi", rHi], ["r_lo", rLo]]).words;
+               ["r_hi", rHi], ["r_lo", rLo]]);
 }

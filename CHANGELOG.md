@@ -151,6 +151,17 @@ describe only what is current.
   (schema 3) has it for each elite.
 
 ### Changed
+- An anchor's sum of squared split lengths (`SplitRef.C`) is now the
+  correctly rounded sum of the exact squares (`math.fsum`), not `np.dot`,
+  whose order of summation the library chooses. It changes in its last bit
+  for some anchors, the same in every engine, so a survey recorded before
+  does not replay bit for bit.
+- The browser application builds every kernel from one template for each
+  arithmetic variant, the same for every gene and example, and computes the
+  constants that a task or a run sets: the sizes, the strides, the offsets
+  of the packed buffers, the move mix, and the chart's placement constants
+  (`docs/app/gpu/constants.js`). The export's kernel files are schema 3, and
+  those of the NCLDV example are about 182 KB for each variant, not 870 KB.
 - The survey file is schema 17. Each record has a `lam` dataset (n, 2),
   the place of each elite, and the seal covers it. Hifuku does not read
   schema 16 files. The last commit that reads them is 731c50c. Each slot
