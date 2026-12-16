@@ -289,6 +289,14 @@ describe only what is current.
   pypa/gh-action-pypi-publish v1.14.3.
 
 ### Fixed
+- WAG's exchangeabilities (`substitution._WAG_EXCH`, and the browser's
+  copy) had four entries of the cysteine row out of place: C-M to C-T read
+  0.398020, 0.109404, 0.512984 and 1.143480, the last of them LG's C-T
+  value, where `wag.dat` gives 0.390482, 0.398020, 0.109404 and 0.512984.
+  Compared entry by entry with PAML's `wag.dat` and the copy that Whelan
+  and Goldman prepared, the table now matches; LG and JTT matched their
+  files already. A survey with the WAG model gives different
+  likelihoods; no study of the repository uses WAG.
 - The docstring of `substitution.lg` said that LG has equal
   exchangeabilities. LG's 190 exchangeabilities and 20 frequencies were
   both estimated by maximum likelihood (Le and Gascuel 2008), as the code's
