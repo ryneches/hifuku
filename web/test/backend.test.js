@@ -4,6 +4,8 @@ import { openDevice, chooseArithmetic } from "../../docs/app/gpu/device.js";
 import { Kernels } from "../../docs/app/gpu/kernels.js";
 import { Backend } from "../../docs/app/backend.js";
 import { buildSetup, chooseWalkers } from "../../docs/app/gpu/setup.js";
+import { candidates, knee } from "../../docs/app/gpu/probe.js";
+import { fakeClock } from "./fake-clock.js";
 
 /** @param {string} p */
 const read = (p) => JSON.parse(readFileSync(new URL(p, import.meta.url), "utf8"));
@@ -11,13 +13,17 @@ const read = (p) => JSON.parse(readFileSync(new URL(p, import.meta.url), "utf8")
 /** Python's seed placement of gene B, which the page makes on the device. */
 const SEED = read("../fixtures/setup.json").synthetic_2d.geneB.seed;
 
+/**
+ * A backend for a gene with a stated walker count: a probed count follows the
+ * machine's speed, and the tests that use this are not about the probe.
+ */
 async function opened(gene = "geneB") {
   const fw = read("../../docs/app/data/examples/synthetic_2d/framework.json");
   const task = fw.tasks.find((/** @type {any} */ t) => t.gene === gene);
   const { device } = await openDevice({ allowSoftware: true });
   const arithmetic = await chooseArithmetic(device, read("../../docs/app/data/probe.json"));
   const kernels = new Kernels(read(`../../docs/app/data/examples/synthetic_2d/kernels-${arithmetic.name}.json`));
-  return { b: await Backend.open(device, kernels, arithmetic, fw, task), task, device };
+  return { b: await Backend.open(device, kernels, arithmetic, fw, task, { M: 64 }), task, device };
 }
 
 test("a setup whose buffers the device cannot make is refused with the reason", async () => {
@@ -30,7 +36,8 @@ test("a setup whose buffers the device cannot make is refused with the reason", 
   // the device holds.
   const partials = task.inputs.walk_buffers.find((/** @type {any} */ b) => b[0] === "walk_partials");
   partials[1] = device.limits.maxBufferSize;
-  await expect(Backend.open(device, kernels, arithmetic, fw, task)).rejects.toThrow(/could not be set up/);
+  await expect(Backend.open(device, kernels, arithmetic, fw, task, { M: 64 }))
+    .rejects.toThrow(/could not be set up/);
   device.destroy();
 });
 
@@ -115,12 +122,24 @@ test("on an out-of-memory error of the setup the pool's capacity halves", async 
   device.destroy();
 });
 
-test("the throughput probe keeps a count within the memory fit's bound", async () => {
+test("the throughput probe keeps the knee of the rates it is given, within the bound", async () => {
   const { fw, task, device, arithmetic, kernels, limits } = await geneB();
+  const C = fw.constants;
   const bound = chooseWalkers(fw, task, limits);
-  const b = await Backend.open(device, kernels, arithmetic, fw, task);
-  expect(b.task.M).toBeLessThanOrEqual(bound);
-  expect(b.task.M).toBeGreaterThanOrEqual(Math.min(bound, fw.constants.walker_probe_smallest));
+  // Rates that rise to 128 walkers and are flat beyond, given in place of
+  // timed passes, so the count the probe keeps does not depend on the machine.
+  const rate = async (/** @type {number} */ m) => 1000 * Math.min(m, 128);
+  const asked = /** @type {number[]} */ ([]);
+  const b = await Backend.open(device, kernels, arithmetic, fw, task, {
+    storage: null, clock: fakeClock(), rate: async (m) => { asked.push(m); return rate(m); } });
+  const counts = candidates(bound, C.walker_probe_smallest);
+  /** @type {[number, number][]} */
+  const pairs = await Promise.all(counts.map(async (m) => /** @type {[number, number]} */ ([m, await rate(m)])));
+  const want = knee(new Map(pairs), C.walker_probe_fraction);
+  expect(asked.sort((x, y) => x - y)).toEqual(counts);
+  expect(b.task.M).toBe(want);
+  expect(b.fit?.source).toBe("probe");
+  expect(b.fit?.probeSeconds).toBe(0);
   expect((await b.readStats()).nKeys).toBe(SEED.niches.length);
   b.release();
   device.destroy();
@@ -144,7 +163,8 @@ test("a setup that throws gives back its error scopes and its buffers", async ()
   const file = read(`../../docs/app/data/examples/synthetic_2d/kernels-${arithmetic.name}.json`);
   const digest = file.templates["resident.fill"];
   file.sources[digest] += "\n// changed";
-  await expect(Backend.open(device, new Kernels(file), arithmetic, fw, task)).rejects.toThrow(/digest/);
+  await expect(Backend.open(device, new Kernels(file), arithmetic, fw, task, { M: 64 }))
+    .rejects.toThrow(/digest/);
   // No scope is left open: a pop with none to pop is refused.
   await expect(device.popErrorScope()).rejects.toThrow();
   device.destroy();

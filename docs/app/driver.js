@@ -2,9 +2,12 @@
 // Mirrors hifuku.driver.run_survey for a survey that starts from its seed,
 // with the live view in place of a monitor, a pause, and no resume from a file.
 
+import { SYSTEM_CLOCK } from "./clock.js";
 import { landscapeRow } from "./landscape.js";
 import { qdDecision, qdRow } from "./halt.js";
 import { minOf } from "./numeric.js";
+
+/** @typedef {import("./clock.js").Clock} Clock */
 
 /**
  * What the driver hands the view at each checkpoint.
@@ -78,17 +81,22 @@ export function createPause() {
  * walker count.
  * @param {import("./backend.js").Backend} b
  * @param {any} framework
+ * clock gives the time in milliseconds (now) and a promise that resolves
+ * after a number of milliseconds (after); a test passes its own, so that
+ * what the run records of time does not depend on the machine.
  * @param {{onCheckpoint?: (cp: Checkpoint) => void|Promise<void>,
  *   onPause?: (result: SurveyResult) => void|Promise<void>,
- *   pause?: ReturnType<typeof createPause>, signal?: AbortSignal, lost?: Promise<string>}} [options]
+ *   pause?: ReturnType<typeof createPause>, signal?: AbortSignal, lost?: Promise<string>,
+ *   clock?: Clock}} [options]
  * @returns {Promise<SurveyResult>}
  */
-export async function runSurvey(b, framework, { onCheckpoint, onPause, pause, signal, lost } = {}) {
+export async function runSurvey(b, framework,
+                                { onCheckpoint, onPause, pause, signal, lost, clock = SYSTEM_CLOCK } = {}) {
   const task = b.task;
   const p = task.params;
   const C = framework.constants;
   if (p.halt_rule !== "qd_score") throw new Error(`the halt rule ${p.halt_rule} is not supported here`);
-  const started = performance.now();
+  const started = clock.now();
   /** The milliseconds spent paused, which wall_seconds leaves out. */
   let pausedMs = 0;
   /** @type {string|null} */
@@ -139,7 +147,7 @@ export async function runSurvey(b, framework, { onCheckpoint, onPause, pause, si
     history: history.map((r) => [...r]), landscape: landscape.map((r) => [...r]),
     qd: qd.map((r) => [...r]), moves: moves.map((r) => [...r]),
     checkpointSeconds: [...checkpointSeconds],
-    wallSeconds: (performance.now() - started - pausedMs) / 1000, pausedSeconds: pausedMs / 1000,
+    wallSeconds: (clock.now() - started - pausedMs) / 1000, pausedSeconds: pausedMs / 1000,
     elites: done.elites,
     dropped: done.dropped, capacity: done.capacity, hostRng: b.hostRngState(), lostMessage });
 
@@ -162,9 +170,9 @@ export async function runSurvey(b, framework, { onCheckpoint, onPause, pause, si
     let prevMoves = stats.moves;
 
     const submit = async (/** @type {number} */ floor) => {
-      const begun = performance.now();
+      const begun = clock.now();
       await b.submitBatch(keys, task.per_checkpoint, floor);
-      return (performance.now() - begun) / 1000;
+      return (clock.now() - begun) / 1000;
     };
 
     if (keys.length === 0) {
@@ -226,17 +234,17 @@ export async function runSurvey(b, framework, { onCheckpoint, onPause, pause, si
           // goes on after it is the run with no pause.  The time from here
           // to the resume, the read of the paused survey included, is paused
           // time, which wall_seconds leaves out.
-          let since = performance.now();
+          let since = clock.now();
           if (onPause) {
             const done = await b.finalize();
-            pausedMs += performance.now() - since;
-            since = performance.now();
+            pausedMs += clock.now() - since;
+            since = clock.now();
             await onPause(resultOf("paused", done));
           }
           /** @type {Promise<unknown>} */
           const never = new Promise(() => {});
           await Promise.race([pause.waitForResume(), lost ?? never]);
-          pausedMs += performance.now() - since;
+          pausedMs += clock.now() - since;
           if (lostMessage !== null) throw new Error(lostMessage);
           if (signal?.aborted) {
             stopReason = "stopped";
@@ -251,7 +259,7 @@ export async function runSurvey(b, framework, { onCheckpoint, onPause, pause, si
     // reports the loss.  An error is a loss when the report comes in time.
     if (lost && lostMessage === null) {
       const reported = await Promise.race([lost,
-        new Promise((resolve) => setTimeout(() => resolve(null), LOSS_REPORT_MS))]);
+        clock.after(LOSS_REPORT_MS).then(() => null)]);
       if (reported !== null) lostMessage = /** @type {string} */ (reported);
     }
     if (lostMessage === null) throw error;

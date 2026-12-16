@@ -2,6 +2,7 @@
 // Mirrors hifuku.device_backend.DeviceBackend with the engine hooks of
 // hifuku.wgsl.backend.WgslBackend.
 
+import { SYSTEM_CLOCK } from "./clock.js";
 import { Archive } from "./gpu/archive.js";
 import { kernelConstants } from "./gpu/constants.js";
 import { Resident, replaySetup } from "./gpu/resident.js";
@@ -190,17 +191,23 @@ export class Backend {
    * report, when given, hears the bound and each step of the probe.  storage,
    * when given, holds the probe's results in place of the browser's
    * localStorage, for example a store that writes only with the reader's
-   * consent.  The backend's fit records how its walker count was chosen.
+   * consent.  rate, when given, gives the variations per second at a walker
+   * count in place of timed passes on the device, so that a test of the
+   * probe does not depend on the machine's speed; clock times the probe for
+   * the diagnostics.  The backend's fit records how its walker count was
+   * chosen.
    * @param {GPUDevice} device
    * @param {import("./gpu/kernels.js").Kernels} kernels
    * @param {{needsRuntime: boolean, runtimeGroup: number}} arithmetic
    * @param {any} framework
-   * @param {any} exported  a task of framework.json, with its parsed data
+   * @param {any} exported  a task of framework.json
    * @param {{M?: number, capacity?: number, probe?: boolean, adapterInfo?: any, storage?: Storage|null,
-   *   report?: (event: import("./gpu/probe.js").ProbeEvent | {kind: "bound", walkers: number}) => void}} [options]
+   *   report?: (event: import("./gpu/probe.js").ProbeEvent | {kind: "bound", walkers: number}) => void,
+   *   rate?: (walkers: number) => Promise<number>, clock?: import("./clock.js").Clock}} [options]
    */
   static async open(device, kernels, arithmetic, framework, exported,
-                    { M, capacity: asked, probe = true, adapterInfo, storage, report = () => {} } = {}) {
+                    { M, capacity: asked, probe = true, adapterInfo, storage, report = () => {},
+                      rate, clock = SYSTEM_CLOCK } = {}) {
     // The device inputs, computed once from the task's parsed data, for every
     // setup the loop below tries, and for every count the walker probe times.
     const task = completeTask(framework, exported);
@@ -222,7 +229,7 @@ export class Backend {
       fit.bound = walkers;
       report({ kind: "bound", walkers });
       if (probe) {
-        const started = performance.now();
+        const started = clock.now();
         fit.source = "probe";
         const C = framework.constants;
         const sizes = task.inputs.sizes;
@@ -231,7 +238,7 @@ export class Backend {
             octaves: C.walker_probe_bucket_octaves, exponent: C.walker_probe_knee_exponent },
           probeKey(device, adapterInfo, framework, task),
           walkerSize({ taxa: sizes.n_leaves, patterns: sizes.n_patterns, states: sizes.n_states }),
-          (m) => passRate(device, kernels, arithmetic, framework, task, m),
+          rate ?? ((m) => passRate(device, kernels, arithmetic, framework, task, m)),
           storage,
           (event) => {
             if (event.kind === "cached") {
@@ -243,7 +250,7 @@ export class Backend {
             }
             report(event);
           });
-        fit.probeSeconds = (performance.now() - started) / 1000;
+        fit.probeSeconds = (clock.now() - started) / 1000;
       }
     }
     /** @type {number|undefined} */

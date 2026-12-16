@@ -5,10 +5,15 @@ import { Kernels } from "../../docs/app/gpu/kernels.js";
 import { Backend } from "../../docs/app/backend.js";
 import { runSurvey } from "../../docs/app/driver.js";
 import { surveyJson } from "../../docs/app/format.js";
+import { fakeClock } from "./fake-clock.js";
 
 /** @param {string} p */
 const read = (p) => JSON.parse(readFileSync(new URL(p, import.meta.url), "utf8"));
 
+/**
+ * A backend for gene B with a stated walker count: a probed count follows
+ * the machine's speed, and these tests are not about the probe.
+ */
 async function setup() {
   const fw = read("../../docs/app/data/examples/synthetic_2d/framework.json");
   const task = fw.tasks.find((/** @type {any} */ t) => t.gene === "geneB");
@@ -16,7 +21,7 @@ async function setup() {
   const arithmetic = await chooseArithmetic(opened.device, read("../../docs/app/data/probe.json"));
   const kernels = new Kernels(read(`../../docs/app/data/examples/synthetic_2d/kernels-${arithmetic.name}.json`));
   return { fw, task, opened, arithmetic,
-           b: await Backend.open(opened.device, kernels, arithmetic, fw, task) };
+           b: await Backend.open(opened.device, kernels, arithmetic, fw, task, { M: 64 }) };
 }
 
 test("the survey JSON has every field of the format, and is strict JSON", async () => {
@@ -54,13 +59,13 @@ test("stop after the first checkpoint still gives survey JSON", async () => {
 });
 
 /**
- * A backend whose submission fails after the first checkpoint, before the
- * device reports its loss: in a browser, a pending read can reject before
- * device.lost resolves.
- * @param {() => void} loseDevice
+ * A backend whose submission fails after the first checkpoint: in a browser,
+ * a pending read can reject before device.lost resolves.  onFail runs as the
+ * submission fails, so a test decides when the loss is reported.
+ * @param {() => void} onFail
  * @param {any} task
  */
-function failingBackend(loseDevice, task) {
+function failingBackend(onFail, task) {
   let submits = 0;
   const stats = { nKeys: 2, gain: 0, best: -10, eliteRange: 1, moves: new BigInt64Array(4) };
   return /** @type {any} */ ({
@@ -71,7 +76,7 @@ function failingBackend(loseDevice, task) {
     readMap: async () => ({ r0: 0, c0: 0, rows: 1, cols: 2, values: Float64Array.of(-10, -11) }),
     submitBatch: async () => {
       if (++submits === 2) {
-        setTimeout(loseDevice, 5);
+        onFail();
         throw new Error("AbortError: the buffer was destroyed before its map completed");
       }
     },
@@ -80,15 +85,21 @@ function failingBackend(loseDevice, task) {
   });
 }
 
+const FAKE_FW = { constants: { landscape_levels: [0, 0.5, 1], landscape_peaks: 1,
+  halt_qd_guard_doublings: 2, halt_qd_guard_variations: 2000 } };
+const FAKE_TASK = { params: { halt_rule: "qd_score", qd_tau: 0.25, rate_window: 10, logl_floor: null,
+  logl_margin: null, logl_margin_coeff: 5 }, n_sites: 100, per_checkpoint: 64, n_checkpoints: 5,
+  asks_for_a_halt: true };
+
 test("a read that fails before the loss is reported still ends as device-lost", async () => {
   /** @type {(m: string) => void} */
   let lose = () => {};
   const lost = new Promise((resolve) => { lose = resolve; });
-  const fw = { constants: { landscape_levels: [0, 0.5, 1], landscape_peaks: 1, halt_qd_guard_doublings: 2, halt_qd_guard_variations: 2000 } };
-  const task = { params: { halt_rule: "qd_score", qd_tau: 0.25, rate_window: 10, logl_floor: null,
-    logl_margin: null, logl_margin_coeff: 5 }, n_sites: 100, per_checkpoint: 64, n_checkpoints: 5,
-    asks_for_a_halt: true };
-  const result = await runSurvey(failingBackend(() => lose("the GPU was reset"), task), fw, { lost });
+  // The loss is reported after the read has failed, and the clock does not
+  // move, so the report always comes within the time the run waits for it.
+  const clock = fakeClock();
+  const b = failingBackend(() => queueMicrotask(() => lose("the GPU was reset")), FAKE_TASK);
+  const result = await runSurvey(b, FAKE_FW, { lost, clock });
   expect(result.stopReason).toBe("device-lost");
   expect(result.lostMessage).toBe("the GPU was reset");
   expect(result.elites.length).toBe(2);
@@ -96,11 +107,22 @@ test("a read that fails before the loss is reported still ends as device-lost", 
   expect(new Set(lengths).size).toBe(1);
 });
 
+test("a read that fails with no loss reported in time is an error", async () => {
+  // The device never reports a loss, and the time the run waits for one has
+  // passed as soon as it starts waiting.
+  const lost = new Promise(() => {});
+  const clock = { now: () => 0, after: () => Promise.resolve() };
+  await expect(runSurvey(failingBackend(() => {}, FAKE_TASK), FAKE_FW, { lost, clock }))
+    .rejects.toThrow(/AbortError/);
+});
+
 test("a lost device stops the run and keeps its checkpoints", async () => {
   const { fw, task, b, opened } = await setup();
   let fired = 0;
+  // The clock does not move, so however long the device takes to report the
+  // loss, the run waits for the report rather than calling it an error.
   const result = await runSurvey(b, fw, {
-    lost: opened.lost,
+    lost: opened.lost, clock: fakeClock(),
     onCheckpoint: () => { if (++fired === 1) opened.device.destroy(); },
   });
   expect(result.stopReason).toBe("device-lost");

@@ -4,17 +4,19 @@ import { openDevice, chooseArithmetic } from "../../docs/app/gpu/device.js";
 import { Kernels } from "../../docs/app/gpu/kernels.js";
 import { Backend } from "../../docs/app/backend.js";
 import { createPause, runSurvey } from "../../docs/app/driver.js";
+import { fakeClock } from "./fake-clock.js";
 
 /** @param {string} p */
 const read = (p) => JSON.parse(readFileSync(new URL(p, import.meta.url), "utf8"));
 
 /**
- * A backend for gene B.  Without M, the walker count comes from the walker
- * probe, which times the device, so two runs on a busy machine can choose
- * different counts; a test that compares two runs passes the first one's.
- * @param {number} [M]
+ * A backend for gene B with a stated walker count.  A probed count follows
+ * the machine's speed, so two runs on a busy machine could choose different
+ * counts, and these tests are not about the probe.
  */
-async function setup(M) {
+const M = 64;
+
+async function setup() {
   const fw = read("../../docs/app/data/examples/synthetic_2d/framework.json");
   const task = fw.tasks.find((/** @type {any} */ t) => t.gene === "geneB");
   const { device } = await openDevice({ allowSoftware: true });
@@ -31,19 +33,17 @@ const timeless = (r) => ({ stopReason: r.stopReason, halted: r.halted, haltIter:
 test("a run paused at checkpoint 3 and resumed gives the survey of a run with no pause", async () => {
   const plain = await setup();
   const want = await runSurvey(plain.b, plain.fw);
-  const M = plain.b.task.M;
   plain.b.release();
   plain.device.destroy();
 
-  // The same walker count, so that only the pause differs between the runs.
-  const s = await setup(M);
+  const s = await setup();
   const pause = createPause();
   /** @type {any[]} */
   const paused = [];
   const got = await runSurvey(s.b, s.fw, {
     pause,
     onCheckpoint: (cp) => { if (cp.index === 3) pause.request(); },
-    onPause: (r) => { paused.push(r); setTimeout(() => pause.resume(), 10); },
+    onPause: (r) => { paused.push(r); queueMicrotask(() => pause.resume()); },
   });
   s.b.release();
   s.device.destroy();
@@ -57,18 +57,17 @@ test("a run paused at checkpoint 3 and resumed gives the survey of a run with no
 test("the time spent paused is not in wall_seconds, and is recorded apart", async () => {
   const s = await setup();
   const pause = createPause();
-  const started = performance.now();
+  // Each checkpoint takes one second of the fake clock, and the pause 400 ms.
+  const clock = fakeClock();
   const got = await runSurvey(s.b, s.fw, {
-    pause,
-    onCheckpoint: (cp) => { if (cp.index === 2) pause.request(); },
-    onPause: () => { setTimeout(() => pause.resume(), 400); },
+    pause, clock,
+    onCheckpoint: (cp) => { clock.advance(1000); if (cp.index === 2) pause.request(); },
+    onPause: () => { clock.advance(400); pause.resume(); },
   });
-  const total = (performance.now() - started) / 1000;
   s.b.release();
   s.device.destroy();
-  expect(got.pausedSeconds).toBeGreaterThanOrEqual(0.4);
-  expect(got.wallSeconds).toBeLessThanOrEqual(total - got.pausedSeconds + 0.05);
-  expect(got.wallSeconds + got.pausedSeconds).toBeGreaterThanOrEqual(total - 0.05);
+  expect(got.pausedSeconds).toBe(0.4);
+  expect(got.wallSeconds).toBe((clock.t - 400) / 1000);
 });
 
 test("an abort during a pause ends the run as stopped", async () => {
