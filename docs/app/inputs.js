@@ -162,7 +162,7 @@ const PARSED = new WeakMap();
  * applies.
  * @param {any} framework @param {string} gene
  */
-function geneTree(framework, gene) {
+export function geneTree(framework, gene) {
   const c = framework.constants;
   return njTree(readAlignment(framework.alignments[gene]),
                 { minOccupancy: c.min_occupancy, cap: c.saturated_dist });

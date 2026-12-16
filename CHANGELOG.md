@@ -174,6 +174,13 @@ describe only what is current.
   bit, and `restrictTree` (`tree.js`) restricts a tree as
   `HifukuTree.restrict` does. `branchScore` (`metric.js`) gives the
   normalized branch-score distance of `BranchScoreMetric`, bit for bit.
+- The browser application can choose charts as `hifuku charts` does
+  (`docs/app/charts.js`: `chartTable`, `selectCharts`, `assignGenes`), with
+  the same rules and thresholds; the anchor distances, B_frac and Q are
+  Python's bit for bit. Its majorization (SMACOF) is not Python's operation
+  for operation, so its reconstruction errors agree with Python's to
+  rounding, and in an extremely rare near tie it can choose one reasonable
+  chart in place of another reasonable chart. `docs/api/charts.md` says so.
 - The browser application builds its framework's chart: the taxa in the
   order of the taxon table, and the chart's anchor distances, B_frac,
   vertices and quality, with the checks of `AnchorTriangle.from_anchors`

@@ -542,7 +542,7 @@ def export_dataset(dataset: str, out: Path) -> dict:
     from hifuku.constants import (
         ARCHIVE_WALK_M, DEVICE_PASSES_PER_CHECKPOINT, GAIN_FIXED_BITS,
         HALT_QD_GUARD_DOUBLINGS, HALT_QD_GUARD_VARIATIONS, HALT_QD_MIN_CHECKPOINTS,
-        ANCHOR_Q_MIN, B_FRAC_THRESHOLD,
+        ANCHOR_Q_MIN, B_FRAC_THRESHOLD, _SMACOF_ITERS, _SMACOF_TOL,
         JACOBI_MAX_SWEEPS, LANDSCAPE_PEAKS, METRIC_MIN_SHARED_TAXA, _SATURATED_DIST,
         LANDSCAPE_QUANTILES, MOVE_COUNTERS, PARENT_TIER_TOP, WALKER_PROBE_BUCKET_OCTAVES,
         WALKER_PROBE_FRACTION, WALKER_PROBE_KNEE_EXPONENT,
@@ -551,6 +551,7 @@ def export_dataset(dataset: str, out: Path) -> dict:
         WEBGPU_DEFAULT_LIMITS, WGSL_RUNTIME_GROUP, WGSL_WORKGROUP_SIZE)
     from hifuku.walker_probe import _version
     from hifuku.device_backend import _OCCUPIED
+    from hifuku.params import SelectionParams
     from hifuku.precision import anchor_snap
     from hifuku.survey_io import SurveyRun
     from hifuku.walk_state import EMPTY_FITNESS
@@ -663,6 +664,9 @@ def export_dataset(dataset: str, out: Path) -> dict:
             # The checks a chart must pass (AnchorTriangle.from_anchors).
             "b_frac_threshold": float(B_FRAC_THRESHOLD),
             "anchor_q_min": float(ANCHOR_Q_MIN),
+            # Chart selection (charts.smacof, SelectionParams).
+            "smacof_iters": _SMACOF_ITERS, "smacof_tol": float(_SMACOF_TOL),
+            "selection_tol": float(SelectionParams().tol),
             "export_limits": dict(WEBGPU_DEFAULT_LIMITS),
             # The walker probe's rule (hifuku.walker_probe), its buckets, and
             # the version whose release part keys its cache.
@@ -723,6 +727,31 @@ def tree_record(tree) -> dict:
             "left_child": [int(v) for v in tree.left_child],
             "right_child": [int(v) for v in tree.right_child],
             "edge_len": [float(x) if np.isfinite(x) else None for x in tree.edge_len]}
+
+
+def selection_record(framework) -> dict:
+    """Chart selection over every gene of ``framework``, as ``hifuku charts``
+    makes it (charts.chart_table, ChartTable.select, assign_genes), with each
+    gene's NJ tree as its anchor and the framework's topology weight."""
+    import warnings
+    from hifuku.charts import LooseAnchorFrameWarning, assign_genes, chart_table
+    from hifuku.metric import BranchScoreMetric
+    labels = sorted(a.label for a in framework.alignments)
+    trees = [framework.alignment(label).nj_tree for label in labels]
+    table = chart_table(trees, labels, BranchScoreMetric(w=framework.metric_w))
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", LooseAnchorFrameWarning)
+        rows = table.select()
+    anchors, genes = assign_genes(table, rows)
+
+    def finite(matrix):
+        return [[None if not np.isfinite(x) else float(x) for x in row] for row in np.atleast_2d(matrix)]
+
+    return {"labels": labels, "D": finite(table.D), "B": finite(table.B),
+            "triples": table.triples.tolist(), "Q": finite(table.Q)[0],
+            "fit": finite(table.fit), "rows": [int(r) for r in rows],
+            "error": float(table.reconstruction_error(rows)),
+            "anchors": [list(a) for a in anchors], "genes": genes}
 
 
 def chart_vertices(dataset: str) -> list:
@@ -855,6 +884,7 @@ def host_math_tasks(dataset: str) -> dict:
                      "vertices": [[float(v) for v in np.asarray(p).ravel()[:2]]
                                   for p in (tri.P1, tri.P2, tri.P3)],
                      "Q": float(Q)},
+           "selection": selection_record(framework),
            "tasks": {}}
     backend = WgslBackend()
     for task in (t for t in run.tasks if t.chart == 0):
