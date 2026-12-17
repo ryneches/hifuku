@@ -1,5 +1,5 @@
 $ /home/russell/miniforge3/bin/python -m hifuku.cli framework build framework.toml --out schematic.h5
-wrote schematic.h5: framework 6e40468de85e, 1 charts, 8 taxa, no runs.
+wrote schematic.h5: framework acd743ea59da, 1 charts, 8 taxa, no runs.
   built in 0.2 s; survey into it with 'hifuku survey BATCH.toml schematic.h5'
 $ /home/russell/miniforge3/bin/python -m hifuku.cli survey schematic-L1.toml schematic.h5 --device cuda
 warning: this budget gives 2 checkpoints.  The QD-score rule judges a checkpoint only at 4 or more times the variations of the first checkpoint and at 2000 or more variations, which is checkpoint 4 here, so this survey can halt at 0 checkpoints at most and will probably run the full budget.  Raise n_iters.
