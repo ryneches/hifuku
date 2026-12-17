@@ -212,7 +212,7 @@ _PAGE_FILES = {"probe.json", "profile.json", "bench.json", "examples/synthetic_2
                "kernels-fast-split.json", "kernels-int-split.json", "defaults.json"}
 _FIXTURES = {"landscape.json", "wendland.json", "halt.json",
              "pass.json", "pass_m96.json", "newick.json", "survey.json", "setup.json",
-             "params.json", "host_math.json"}
+             "params.json", "host_math.json", "archives.json"}
 
 
 @pytest.mark.slow

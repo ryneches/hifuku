@@ -939,6 +939,62 @@ def restricted_cases(ctx) -> list:
     return cases
 
 
+def archives_fixture() -> dict:
+    """Archives of the synthetic example's alignments as zipfile, tarfile and
+    gzip write them, base64-encoded, with the alignment files each should
+    give and the files it should skip.  Each archive holds the alignments
+    in a folder, a README, and the files that the Finder of macOS adds to an
+    archive (__MACOSX/, ._ files, .DS_Store)."""
+    import gzip
+    import io
+    import tarfile
+    import zipfile
+
+    framework, _spec, _batch = framework_for("synthetic_2d")
+    texts = {f"aln/{a.label}.fasta": a.source for a in framework.alignments}
+    extra = {"aln/README.txt": b"Three simulated genes.\n",
+             "__MACOSX/aln/._geneA.fasta": b"\x00\x05\x16\x07",
+             "aln/.DS_Store": b"\x00\x00\x00\x01Bud1"}
+    long_name = "aln/" + "nested-folder-with-a-long-name/" * 4 + "geneC-long.fasta"
+
+    def zipped(method) -> bytes:
+        out = io.BytesIO()
+        with zipfile.ZipFile(out, "w", compression=method) as z:
+            z.writestr(zipfile.ZipInfo("aln/"), b"")
+            for name, data in {**texts, **extra}.items():
+                z.writestr(name, data)
+        return out.getvalue()
+
+    def tarred(fmt, mode="w") -> bytes:
+        out = io.BytesIO()
+        with tarfile.open(fileobj=out, mode=mode, format=fmt) as t:
+            for name, data in {**texts, **extra}.items():
+                info = tarfile.TarInfo(name)
+                info.size = len(data)
+                t.addfile(info, io.BytesIO(data))
+            if fmt == tarfile.PAX_FORMAT:
+                data = texts["aln/geneC.fasta"]
+                info = tarfile.TarInfo(long_name)
+                info.size = len(data)
+                t.addfile(info, io.BytesIO(data))
+        return out.getvalue()
+
+    genes = sorted(texts)
+    cases = [
+        ("genes.zip", zipped(zipfile.ZIP_DEFLATED), genes),
+        ("genes-stored.zip", zipped(zipfile.ZIP_STORED), genes),
+        ("genes.tar", tarred(tarfile.USTAR_FORMAT), genes),
+        ("genes.tar.gz", tarred(tarfile.GNU_FORMAT, "w:gz"), genes),
+        ("genes-pax.tgz", tarred(tarfile.PAX_FORMAT, "w:gz"), genes + [long_name]),
+        ("geneA.fasta.gz", gzip.compress(texts["aln/geneA.fasta"], mtime=0), ["geneA.fasta"]),
+    ]
+    return {"texts": {name: data.decode("utf-8") for name, data in texts.items()},
+            "cases": [{"name": name, "data": base64.b64encode(data).decode("ascii"),
+                       "alignments": wanted,
+                       "skipped": ["aln/README.txt"] if len(wanted) > 1 else []}
+                      for name, data, wanted in cases]}
+
+
 def built_framework_record(framework) -> dict:
     """The framework that ``hifuku charts`` and then ``hifuku framework
     build`` make from the alignments of ``framework`` with the default
@@ -1279,6 +1335,7 @@ def main(argv=None) -> None:
         _dump(args.fixtures / "landscape.json", landscape_fixture(constants))
         _dump(args.fixtures / "wendland.json", wendland_fixture())
         _dump(args.fixtures / "halt.json", halt_fixture())
+        _dump(args.fixtures / "archives.json", archives_fixture())
         for name, value in gpu_fixtures().items():
             _dump(args.fixtures / f"{name}.json", value)
     print(f"wrote {args.app} and {args.fixtures}")
