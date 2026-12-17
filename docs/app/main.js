@@ -862,8 +862,7 @@ async function main() {
     await discard();
     move("select");
     readout.textContent = "Loading...";
-    const made = await buildFramework(files, await defaultsFile(), {
-      progress: (text) => { readout.textContent = text; } });
+    const made = await buildAside(files, await defaultsFile(), (text) => { readout.textContent = text; });
     built = made;
     datasetKey = key ?? "your-alignments";
     const nGenes = made.pool.labels.length;
@@ -882,6 +881,45 @@ async function main() {
     readout.textContent = `${datasetName}: chart selection chose ${n === 1 ? "1 chart" : `${n} charts`}. ` +
       `This is ${made.chart.label}, recommended for ${gene.value}.` +
       (failed ? ` ${failed === 1 ? "1 file was" : `${failed} files were`} not usable; the Gene list says why.` : "");
+  }
+
+  /**
+   * Build a framework in a Web Worker (build-worker.js, bundled by make
+   * bundle), so that the page goes on drawing and answering while the trees
+   * and the charts are made; or on this thread, where a worker cannot start
+   * or its script cannot load.
+   * @param {{name: string, bytes: Uint8Array}[]} files @param {any} defaults
+   * @param {(text: string) => void} progress
+   * @returns {Promise<any>}
+   */
+  function buildAside(files, defaults, progress) {
+    const here = () => buildFramework(files, defaults, { progress });
+    /** @type {Worker} */
+    let worker;
+    try {
+      worker = new Worker(new URL("./bundles/build-worker.js", import.meta.url), { type: "module" });
+    } catch {
+      return here();
+    }
+    return new Promise((resolve, reject) => {
+      worker.onmessage = ({ data }) => {
+        if (data.progress !== undefined) {
+          progress(data.progress);
+          return;
+        }
+        worker.terminate();
+        if (data.error !== undefined) reject(new Error(data.error));
+        else resolve(data.framework);
+      };
+      // The worker's script did not load or run: build here instead.
+      worker.onerror = (event) => {
+        event.preventDefault();
+        worker.terminate();
+        console.warn("The framework build's worker failed; building on the page's thread:", event.message);
+        here().then(resolve, reject);
+      };
+      worker.postMessage({ files, defaults });
+    });
   }
 
   /** The number of charts the Chart list shows before "More…". */

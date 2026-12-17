@@ -57,6 +57,9 @@ try {
   // theme also asks GitHub for the repository's latest release, which is not
   // the page's concern.
   page.on("pageerror", (e) => errors.push(e.message));
+  /** Each time the framework build's worker failed and the page built on its own thread. @type {string[]} */
+  const workerFailures = [];
+  page.on("console", (m) => { if (/framework build's worker failed/.test(m.text())) workerFailures.push(m.text()); });
   page.on("response", (r) => {
     if (r.status() >= 400 && r.url().startsWith(base)) errors.push(`${r.status()} ${r.url()}`);
   });
@@ -697,6 +700,8 @@ try {
   check((await layerButton.getAttribute("title")) === "runs.nwk, shown with labels",
     "a click on a layer's button gives the layer its next mode");
 
+  check(workerFailures.length === 0,
+    `every framework was built in the worker${workerFailures.length ? ": " + workerFailures.join(" | ") : ""}`);
   check(errors.length === 0, `no page errors${errors.length ? ": " + errors.join(" | ") : ""}`);
 } catch (error) {
   check(false, `the smoke test ran to its end (${error instanceof Error ? error.message.split("\n")[0] : String(error)})`);

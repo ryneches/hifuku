@@ -23,7 +23,7 @@ EXPORT_INPUTS := scripts/web_export.py \
 EXPORT_STAMP := docs/app/data/.exported
 
 .DEFAULT_GOAL := help
-.PHONY: help sync fixtures export clean docs serve test-py test-datasets test-web smoke check refs
+.PHONY: help sync bundle fixtures export clean docs serve test-py test-datasets test-web smoke check refs
 
 help: ## List the targets.
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | \
@@ -35,6 +35,9 @@ sync: ## Copy widgets/ and packages/ into docs/app, where the site serves them.
 	$(PYTHON) scripts/sync_widgets.py
 	$(PYTHON) scripts/sync_packages.py
 
+bundle: web/node_modules ## Bundle the framework build's worker into docs/app/bundles (needs Node).
+	node web/bundle.mjs
+
 fixtures: ## Write the conformance fixtures of @hifuku/exact and @hifuku/phylo.
 	$(PYTHON) scripts/exact_conformance.py
 	$(PYTHON) scripts/phylo_conformance.py
@@ -45,15 +48,15 @@ $(EXPORT_STAMP): $(EXPORT_INPUTS)
 	$(PYTHON) scripts/web_export.py
 	@touch $@
 
-# Every output of sync, fixtures, export and docs.  A file that the scripts no
-# longer write survives in these folders until they are removed, and a test
-# that reads it passes here but fails on a fresh checkout.  The copies and the
-# conformance fixtures are committed; sync and fixtures write them again with
-# the same bytes, and the test targets run both.  references/refs.bib (refs,
-# which needs the network and is edited by hand) and web/node_modules (the
-# installed dependencies) stay.
-clean: ## Remove every generated file: copies, conformance fixtures, export, site/.
-	rm -rf docs/app/lib docs/app/widgets packages/exact/conformance packages/phylo/conformance
+# Every output of sync, bundle, fixtures, export and docs.  A file that the
+# scripts no longer write survives in these folders until they are removed,
+# and a test that reads it passes here but fails on a fresh checkout.  The
+# copies, the bundle and the conformance fixtures are committed; sync, bundle
+# and fixtures write them again with the same bytes, and the test targets run
+# them.  references/refs.bib (refs, which needs the network and is edited by
+# hand) and web/node_modules (the installed dependencies) stay.
+clean: ## Remove every generated file: copies, bundle, conformance fixtures, export, site/.
+	rm -rf docs/app/lib docs/app/widgets docs/app/bundles packages/exact/conformance packages/phylo/conformance
 	rm -rf docs/app/data web/fixtures site
 
 refs: ## Fetch references/refs.bib from Crossref (needs HIFUKU_CROSSREF_MAILTO). Run by hand only.
@@ -61,10 +64,10 @@ refs: ## Fetch references/refs.bib from Crossref (needs HIFUKU_CROSSREF_MAILTO).
 
 # -- the site ----------------------------------------------------------------
 
-docs: sync export ## Build the documentation site with --strict, into site/ (or SITE=...).
+docs: sync bundle export ## Build the documentation site with --strict, into site/ (or SITE=...).
 	mkdocs build --strict -d $(SITE)
 
-serve: sync export ## Serve the documentation at localhost:8000, rebuilt on each change.
+serve: sync bundle export ## Serve the documentation at localhost:8000, rebuilt on each change.
 	mkdocs serve
 
 # -- checks ------------------------------------------------------------------
@@ -79,7 +82,7 @@ web/node_modules: web/package-lock.json
 	cd web && npm ci
 	@touch $@
 
-test-web: sync fixtures export web/node_modules ## Check the JavaScript types and run the browser tests.
+test-web: sync bundle fixtures export web/node_modules ## Check the JavaScript types and run the browser tests.
 	cd web && npm run check
 	cd web && npm test
 

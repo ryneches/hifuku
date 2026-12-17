@@ -33,6 +33,7 @@
   "exclude": [
     "../docs/app/widgets/**",
     "../docs/app/lib/**",
+    "../docs/app/bundles/**",
     "../widgets/**/vendor/**"
   ]
 }

@@ -174,6 +174,11 @@ describe only what is current.
   bit, and `restrictTree` (`tree.js`) restricts a tree as
   `HifukuTree.restrict` does. `branchScore` (`metric.js`) gives the
   normalized branch-score distance of `BranchScoreMetric`, bit for bit.
+- The browser application builds a framework in a Web Worker, so the
+  page goes on drawing and answering while it builds the trees and
+  chooses the charts. `make bundle` (esbuild, a new development
+  dependency) bundles the worker into `docs/app/bundles/build-worker.js`;
+  `make docs`, `make serve` and `make test-web` run it.
 - The browser application keeps the run settings that the reader enters
   (budget, tau, checkpoint size, seed), with consent, as the setting
   "Run settings", which the settings tool lists and clears.
