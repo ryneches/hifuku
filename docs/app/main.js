@@ -1164,8 +1164,7 @@ async function main() {
     const result = /** @type {import("./driver.js").SurveyResult} */ (lastResult);
     const task = /** @type {Backend} */ (backend).task;
     const done = result.history.at(-1)?.[0] ?? 0;
-    const next = continueSettings(result.stopReason, done, runSettings, task.asks_for_a_halt,
-      task.per_checkpoint, raise);
+    const next = continueSettings(result.stopReason, done, runSettings, task.per_checkpoint, raise);
     Object.assign(runSettings, next.settings);
     raise = next.raise;
     showRunSettings();

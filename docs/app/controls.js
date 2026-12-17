@@ -66,24 +66,24 @@ export function nextState(state, event) {
 }
 
 /**
- * The settings of the leg that Continue starts, by why the run stopped.
- * A run that halted before its budget runs on to the budget, with the halt
- * off.  A run that used its budget gets a larger one, the variations made
- * plus raise, with the halt as the run asked for it; the next raise is
- * twice as large, so that each Continue in a row goes further.  A budget
- * the reader raised beyond the variations made is run to as it is.
+ * The settings of the leg that Continue starts, by why the run stopped, so
+ * that one press carries the run on.  A run that halted goes on with the
+ * halt off: the survey has met the halt rule, and would meet it again at
+ * the next checkpoint.  A run whose budget is used gets a larger one, the
+ * variations made plus raise, and the next raise is twice as large, so
+ * that each Continue in a row goes further.  The halt is otherwise kept as
+ * it is, so a run that never halted can halt in the new leg.  A budget the
+ * reader raised beyond the variations made is run to as it is.
  * @param {"halted"|"budget"|string} stopReason
  * @param {number} done  the variations made
  * @param {import("./driver.js").RunSettings} settings
- * @param {boolean} askedHalt  whether the run asked for a halt
  * @param {number} perCheckpoint
  * @param {number} raise  the raise of a budget, this time
  * @returns {{settings: import("./driver.js").RunSettings, raise: number}}
  */
-export function continueSettings(stopReason, done, settings, askedHalt, perCheckpoint, raise) {
+export function continueSettings(stopReason, done, settings, perCheckpoint, raise) {
   const limit = Math.max(1, Math.floor(settings.budget / perCheckpoint)) * perCheckpoint;
-  if (done < limit) {
-    return { settings: stopReason === "halted" ? { ...settings, halt: false } : { ...settings }, raise };
-  }
-  return { settings: { ...settings, budget: done + raise, halt: askedHalt }, raise: 2 * raise };
+  const halt = stopReason === "halted" ? false : settings.halt;
+  if (done < limit) return { settings: { ...settings, halt }, raise };
+  return { settings: { ...settings, budget: done + raise, halt }, raise: 2 * raise };
 }

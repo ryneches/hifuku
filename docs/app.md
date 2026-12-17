@@ -47,10 +47,10 @@ hide:
     checkpoint size and the seed take effect when a survey starts.
 
     When a survey ends, **Continue** carries it on. A survey that the halt
-    rule stopped runs on to its budget, with the halt off. A survey that
-    used its budget gets a larger one, and runs until it halts or uses
-    that; each Continue in a row raises the budget by twice as much as the
-    one before.
+    rule stopped runs on with the halt off, to its budget. A survey that
+    used its budget gets a larger one; each Continue in a row raises the
+    budget by twice as much as the one before. A survey that has not
+    halted yet can still halt in the new budget.
 
     ### Read the chart
 

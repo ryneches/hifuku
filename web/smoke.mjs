@@ -310,8 +310,11 @@ try {
   const before = survey.history.length - 1;
   await primary.click();
   await reached(before + 1);
+  // Stop pauses the second leg, unless it reaches its budget first; either
+  // way the survey downloads with both legs.
   await primary.click();
-  await page.getByRole("button", { name: "Resume" }).waitFor({ timeout: 120000 });
+  await page.waitForFunction(() => ["Resume", "Continue"].includes(
+    document.querySelector(".hifuku-app .md-button--primary")?.textContent ?? ""), null, { timeout: 120000 });
   const [carriedFile] = await Promise.all([page.waitForEvent("download"),
     page.getByRole("button", { name: "Download JSON" }).click()]);
   const carried = JSON.parse(await readFile(await carriedFile.path(), "utf8"));
