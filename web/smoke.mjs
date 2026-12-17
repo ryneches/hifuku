@@ -223,6 +223,44 @@ try {
   });
   check(contour.mode === "contour" && contour.painted > 1000 && contour.stored === "contour",
     "the Contours switch draws a contour map of the archive, and the page remembers it");
+  // A pan moves the map that was drawn until it is drawn again; the map
+  // reaches past the edges, so the pan does not bring in empty space.  The
+  // chart is zoomed in on its densest elite first, so that the map fills
+  // the canvas, and the drawn pixels are counted on the canvas just after
+  // the pan and after the map is drawn again.
+  const panned = await page.evaluate(async () => {
+    const m = await import(new URL("widgets/simplex/simplex.js", location.href).href);
+    const canvas = /** @type {HTMLCanvasElement} */ (document.querySelector(".hifuku-app canvas.simplex"));
+    const view = m.viewOf(canvas);
+    const wait = (/** @type {number} */ ms) => new Promise((r) => setTimeout(r, ms));
+    const [cx, cy] = view.contourField().points[0];
+    const [px, py] = view.frame().to([cx, cy]);
+    view.zoomAt(4, px, py);
+    view.draw();
+    view.settleContour();
+    await wait(600);
+    /** The drawn pixels of the canvas's middle half, across its width. */
+    const drawn = () => {
+      const data = /** @type {CanvasRenderingContext2D} */ (canvas.getContext("2d"))
+        .getImageData(0, canvas.height / 4, canvas.width, canvas.height / 2).data;
+      let n = 0;
+      for (let k = 3; k < data.length; k += 4) if (data[k] > 0) n++;
+      return n;
+    };
+    view.panBy(-view.width / 4, 0);
+    view.draw();
+    const moving = drawn();
+    view.settleContour();
+    await wait(600);
+    const settled = drawn();
+    view.home();
+    view.draw();
+    view.settleContour();
+    await wait(400);
+    return { moving, settled };
+  });
+  check(panned.settled > 0 && panned.moving >= 0.97 * panned.settled,
+    `a pan of the contour map brings in no empty space before it is drawn again (${panned.moving} of ${panned.settled} pixels)`);
   await page.locator(".hifuku-app .view-switch [data-mode=cells]").click();
 
   // Hover over the canvas until the pointer is on a filled niche (the chart

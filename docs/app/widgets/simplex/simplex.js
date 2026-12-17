@@ -348,6 +348,12 @@ const WHEEL_ZOOM = 0.002;
 const DRAG_PX = 4;
 /** How long after the last pan or zoom the contour map is drawn again at the new scale. */
 const CONTOUR_SETTLE_MS = 150;
+/**
+ * How far the contour map reaches past each edge of the buffer, as a part of
+ * the buffer's width and height: a pan of up to this part of the view, or a
+ * zoom out by up to 1 + 2 times it, shows the map until it is drawn again.
+ */
+const CONTOUR_MARGIN = 0.5;
 /** The radius of a pin, and how near a click must come to one, in CSS pixels. */
 const PIN_RADIUS = 3.5, PIN_HIT = 8;
 /**
@@ -423,8 +429,8 @@ class View {
      * @type {HTMLCanvasElement|null}
      */
     this.contour = null;
-    /** @type {{k: number, dx: number, dy: number}} */
-    this.contourAt = { k: 1, dx: 0, dy: 0 };
+    /** The pan and zoom the map was drawn at, and its margin in buffer pixels. @type {{k: number, dx: number, dy: number, mx: number, my: number}} */
+    this.contourAt = { k: 1, dx: 0, dy: 0, mx: 0, my: 0 };
     /** The smoothed field of the values, until the values or geometry change. @type {any} */
     this.field = null;
     /**
@@ -659,12 +665,16 @@ class View {
     const field = this.contourField();
     if (!field) return null;
     const { points, grid, x0, x1, y0, y1, n, low, span, supported } = field;
-    const width = this.canvas.width, height = this.canvas.height;
+    // The map reaches CONTOUR_MARGIN of the buffer past each edge, so that
+    // a pan or a zoom out, which moves this map until it settles, shows the
+    // map there and not empty space.
+    const mx = Math.round(CONTOUR_MARGIN * this.canvas.width), my = Math.round(CONTOUR_MARGIN * this.canvas.height);
+    const width = this.canvas.width + 2 * mx, height = this.canvas.height + 2 * my;
     const { from } = this.frame();
     const band = new Int16Array(width * height).fill(-1);
     for (let row = 0; row < height; row++) {
       for (let col = 0; col < width; col++) {
-        const [x, y] = from((col + 0.5) / this.ratio, (row + 0.5) / this.ratio);
+        const [x, y] = from((col - mx + 0.5) / this.ratio, (row - my + 0.5) / this.ratio);
         const u = ((x - x0) / (x1 - x0)) * (n - 1), v = ((y - y0) / (y1 - y0)) * (n - 1);
         if (!(u >= 0 && v >= 0 && u <= n - 1 && v <= n - 1)) continue;
         const i = Math.min(n - 2, Math.floor(u)), j = Math.min(n - 2, Math.floor(v));
@@ -711,7 +721,7 @@ class View {
     ctx.putImageData(image, 0, 0);
     // A dot at each elite, so that the map shows where its values come from.
     const { to } = this.frame();
-    ctx.setTransform(this.ratio, 0, 0, this.ratio, 0, 0);
+    ctx.setTransform(this.ratio, 0, 0, this.ratio, mx, my);
     ctx.fillStyle = "rgb(0 0 0 / 0.55)";
     ctx.strokeStyle = "rgb(255 255 255 / 0.6)";
     ctx.lineWidth = 0.6;
@@ -723,7 +733,7 @@ class View {
       ctx.stroke();
     }
     this.contour = map;
-    this.contourAt = { ...this.zoom };
+    this.contourAt = { ...this.zoom, mx, my };
     return map;
   }
 
@@ -917,7 +927,8 @@ class View {
         const f = now.k / was.k;
         ctx.save();
         ctx.setTransform(f, 0, 0, f, this.ratio * (now.dx - f * was.dx), this.ratio * (now.dy - f * was.dy));
-        ctx.drawImage(map, 0, 0);
+        // The map's margin lies outside the buffer, past each edge.
+        ctx.drawImage(map, -was.mx, -was.my);
         ctx.restore();
       }
     } else {

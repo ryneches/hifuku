@@ -154,7 +154,10 @@ only the fit button shows, and only away from the home view, so that at
 the home view nothing covers the chart's bottom right corner.
 
 While a pan or a zoom goes on, the contour view moves and scales the map
-last drawn, and draws it again sharp 150 ms after the last change.
+last drawn, and draws it again sharp 150 ms after the last change. The map
+reaches half the canvas's width and height past each edge, so a pan of up
+to half the view, or a zoom out by up to 2, shows the map and not empty
+space before it is drawn again.
 
 The frame around the canvas has the class `simplex-frame`, and the buttons
 are in `.simplex-zoom`, as `button[data-zoom="in"]`, `"out"` and `"fit"`.
