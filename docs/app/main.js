@@ -1,5 +1,6 @@
-// The Hifuku application page: choose an example and a gene, illuminate it
-// live on its chart, pause and resume it, and download the survey.
+// The Hifuku application page: open alignments or an example, choose a gene
+// and a chart, illuminate it live on the chart, pause and resume it, and
+// download the survey.
 
 import { Backend } from "./backend.js";
 import { createAnnouncer } from "./announce.js";
@@ -8,8 +9,8 @@ import { createDiagnostics, probeMessage } from "./diagnostics.js";
 import { createTools, icon, ICONS } from "./tools.js";
 import { createPause, runSurvey } from "./driver.js";
 import { loadFramework, surveyJson } from "./format.js";
-import { frameworkTaxa, makeTasks, parseTask, prepareFramework } from "./inputs.js";
-import { buildFramework } from "./build.js";
+import { makeTasks, parseTask, prepareFramework } from "./inputs.js";
+import { buildFramework, chartChoices, stemOf, withChart } from "./build.js";
 import { alignmentFiles } from "./files.js";
 import { layerFromText, looksLikeNewick, pinKey, pinOfKey, placeLayer } from "./layers.js";
 /** @typedef {import("./layers.js").LayerSource} LayerSource */
@@ -28,8 +29,8 @@ const EXAMPLES = {
   ncldv_markers: "Ten Nucleocytoviricota marker genes (49 taxa)",
 };
 const data = (/** @type {string} */ path) => new URL(`./data/${path}`, import.meta.url).href;
-/** The value of the example select's entry for the reader's own alignments. */
-const DROPPED = "your-alignments";
+/** The value of the Chart list's last entry, which shows every chart. */
+const MORE_CHARTS = "more";
 
 /** The size of a log-likelihood from which the page shows it as a whole number. */
 const LOGL_WHOLE = 100;
@@ -124,16 +125,35 @@ async function main() {
   status.textContent = `Running on ${adapter || "this GPU"}, float-float arithmetic ${arithmetic.name}.`;
   status.remove();
 
-  const example = /** @type {HTMLSelectElement} */ (el("select", {},
-    Object.entries(EXAMPLES).map(([k, v]) => el("option", { value: k }, [v]))));
   const gene = /** @type {HTMLSelectElement} */ (el("select"));
+  /** The charts for the gene, best first (build.js, chartChoices). */
+  const chartSelect = /** @type {HTMLSelectElement} */ (el("select"));
+  // Alignments come from files the reader opens or drops, or from an example.
+  const fileInput = /** @type {HTMLInputElement} */ (el("input", { type: "file", multiple: "", hidden: "",
+    accept: ".fasta,.fas,.fa,.faa,.fna,.ffn,.aln,.afa,.zip,.tar,.gz,.tgz,.txt" }));
+  /** A button for each example, in a list. @param {string} cls */
+  const exampleButtons = (cls) => Object.entries(EXAMPLES).map(([key, name]) =>
+    /** @type {HTMLButtonElement} */ (el("button", { type: "button", role: "menuitem", class: cls, "data-example": key },
+      [name])));
+  // Not md-button--primary, which marks the page's one primary button.
+  const emptyOpen = el("button", { type: "button", class: "md-button empty-open" },
+    ["Open alignments…"]);
+  const emptyExamplesList = el("div", { class: "empty-examples", role: "menu", id: "hifuku-empty-examples" },
+    exampleButtons("empty-example"));
+  const emptyExamples = el("button", { type: "button", class: "md-button", "aria-haspopup": "menu",
+    "aria-expanded": "false", "aria-controls": "hifuku-empty-examples" }, ["Examples ▾"]);
+  /** What the chart area shows while no data is loaded. */
+  const emptyState = el("div", { class: "empty-state" }, [
+    el("p", { class: "empty-caption" }, ["Drop FASTA alignments, or a ZIP or TAR archive of them, anywhere on the page"]),
+    el("div", { class: "empty-actions" }, [emptyOpen, el("div", { class: "empty-menu" }, [emptyExamples, emptyExamplesList])]),
+  ]);
   const go = /** @type {HTMLButtonElement} */ (el("button",
     { class: "md-button md-button--primary", type: "button" }, ["Illuminate"]));
   const restart = /** @type {HTMLButtonElement} */ (el("button",
     { class: "md-button", type: "button", hidden: "" }, ["Restart"]));
   const save = /** @type {HTMLButtonElement} */ (el("button",
     { class: "md-button", type: "button", disabled: "" }, ["Download JSON"]));
-  const readout = el("p", { class: "readout" }, ["Choose an example and a gene."]);
+  const readout = el("p", { class: "readout" }, ["Open alignments, or choose an example."]);
   const bar = el("div", { class: "bar" });
   const progress = el("div", { class: "progress", role: "progressbar", "aria-label": "Survey progress",
     "aria-valuemin": "0", "aria-valuemax": "1", "aria-valuenow": "0" }, [bar]);
@@ -191,20 +211,25 @@ async function main() {
   const viewButtons = ["cells", "contour"].map((mode) => /** @type {HTMLButtonElement} */ (el("button",
     { type: "button", "data-mode": mode, "aria-pressed": "false" }, [mode === "cells" ? "Cells" : "Contours"])));
   const viewSwitch = el("div", { class: "view-switch", role: "group", "aria-label": "Chart view" }, viewButtons);
-  const canvasArea = el("div", { class: "canvas" }, [genePin, viewSwitch, chartBox]);
+  const canvasArea = el("div", { class: "canvas" }, [genePin, viewSwitch, chartBox, emptyState, fileInput]);
   const side = el("div", { class: "side", role: "region", "aria-label": "Tools" });
   const rail = el("nav", { class: "rail", "aria-label": "Tools" });
   const grip = el("button", { class: "grip", type: "button", "aria-label": "Show more of the tools" },
     [el("span", { class: "grip-bar" })]);
   // In the sheet layout the two selects are behind one button, and Restart
   // and Download behind a menu.
-  const pickers = el("div", { class: "pickers", id: "hifuku-pickers" }, [el("label", {}, ["Example ", example]),
-    el("label", {}, ["Gene ", gene])]);
+  const pickers = el("div", { class: "pickers", id: "hifuku-pickers" }, [el("label", {}, ["Gene ", gene]),
+    el("label", {}, ["Chart ", chartSelect])]);
   const pickerLabel = el("span", { class: "picker-label" });
   const picker = el("button", { class: "picker", type: "button", "aria-expanded": "false",
     "aria-controls": "hifuku-pickers" }, [pickerLabel]);
-  const menuRestart = /** @type {HTMLButtonElement} */ (el("button", { type: "button", role: "menuitem" }, ["Restart"]));
-  const menuSave = /** @type {HTMLButtonElement} */ (el("button", { type: "button", role: "menuitem" }, ["Download JSON"]));
+  const menuRestart = /** @type {HTMLButtonElement} */ (el("button", { type: "button", role: "menuitem", class: "menu-run" },
+    ["Restart"]));
+  const menuSave = /** @type {HTMLButtonElement} */ (el("button", { type: "button", role: "menuitem", class: "menu-run" },
+    ["Download JSON"]));
+  // In every layout, once data is loaded: open other alignments, or an example.
+  const menuOpen = el("button", { type: "button", role: "menuitem", class: "menu-data" }, ["Open alignments…"]);
+  const menuExamples = exampleButtons("menu-data");
   // In the sheet layout, the diagnostics, the help and the settings are in
   // the menu.  The diagnostics and the settings open over the trace and the
   // tree; the help opens its dialog.
@@ -212,7 +237,7 @@ async function main() {
   const menuHelp = el("button", { type: "button", role: "menuitem", class: "menu-tool" }, ["Help"]);
   const menuSettings = el("button", { type: "button", role: "menuitem", class: "menu-tool" }, ["Settings"]);
   const menu = el("div", { class: "menu", role: "menu", id: "hifuku-menu" },
-    [menuRestart, menuSave, menuDiagnostics, menuHelp, menuSettings]);
+    [menuRestart, menuSave, menuOpen, ...menuExamples, menuDiagnostics, menuHelp, menuSettings]);
   /** In the sheet layout, the niche shown, in the line at the top of the sheet. */
   const nicheLabel = el("span", { class: "niche-label" });
   const more = el("button", { class: "more", type: "button", "aria-label": "More actions", "aria-haspopup": "menu",
@@ -244,7 +269,15 @@ async function main() {
   picker.addEventListener("click", (e) => { e.stopPropagation(); showMenu(false); showPickers(!root.classList.contains("picking")); });
   more.addEventListener("click", (e) => { e.stopPropagation(); showPickers(false); showMenu(!root.classList.contains("menu-open")); });
   pickers.addEventListener("click", (e) => e.stopPropagation());
-  for (const select of [example, gene]) select.addEventListener("change", () => showPickers(false));
+  for (const select of [gene, chartSelect]) select.addEventListener("change", () => showPickers(false));
+  /** Show or hide the empty state's list of examples. @param {boolean} show */
+  const showEmptyExamples = (show) => {
+    emptyState.classList.toggle("listing", show);
+    emptyExamples.setAttribute("aria-expanded", String(show));
+  };
+  emptyExamples.addEventListener("click", (e) => { e.stopPropagation(); showEmptyExamples(!emptyState.classList.contains("listing")); });
+  document.addEventListener("click", () => showEmptyExamples(false));
+  for (const open of [emptyOpen, menuOpen]) open.addEventListener("click", () => { showMenu(false); fileInput.click(); });
   menuRestart.addEventListener("click", () => { showMenu(false); restart.click(); });
   menuSave.addEventListener("click", () => { showMenu(false); save.click(); });
   document.addEventListener("click", () => { showPickers(false); showMenu(false); });
@@ -682,74 +715,147 @@ async function main() {
   // A click on the canvas area, outside the chart, also clears the selection.
   canvasArea.addEventListener("click", (e) => { if (e.target !== root.querySelector("canvas.simplex")) clearSelection(); });
 
-  // A file of Newick trees dropped on the chart is a new layer of pins.
-  canvasArea.addEventListener("dragover", (e) => {
+  // Files dropped anywhere on the application, or opened with the button:
+  // alignments make the framework, or add genes to the one loaded; Newick
+  // files become layers of pins.
+  root.addEventListener("dragover", (e) => {
     if (!e.dataTransfer?.types.includes("Files")) return;
     e.preventDefault();
     e.dataTransfer.dropEffect = "copy";
-    canvasArea.classList.add("dropping");
+    root.classList.add("dropping");
   });
-  canvasArea.addEventListener("dragleave", (e) => {
-    if (!canvasArea.contains(/** @type {Node|null} */ (e.relatedTarget))) canvasArea.classList.remove("dropping");
+  root.addEventListener("dragleave", (e) => {
+    if (!root.contains(/** @type {Node|null} */ (e.relatedTarget))) root.classList.remove("dropping");
   });
-  canvasArea.addEventListener("drop", (e) => {
-    canvasArea.classList.remove("dropping");
+  root.addEventListener("drop", (e) => {
+    root.classList.remove("dropping");
     const files = Array.from(e.dataTransfer?.files ?? []);
     if (!files.length) return;
     e.preventDefault();
-    act(async () => {
-      const notes = [];
-      // Newick files become layers; the alignments in the rest, and in any
-      // archive among them, become the framework.
-      /** @type {{name: string, bytes: Uint8Array}[]} */
-      const rest = [];
-      /** @type {{name: string, text: string}[]} */
-      const newicks = [];
-      for (const file of files) {
-        const bytes = new Uint8Array(await file.arrayBuffer());
-        const text = new TextDecoder().decode(bytes.subarray(0, 4096));
-        if (looksLikeNewick(text)) newicks.push({ name: file.name, text: await file.text() });
-        else rest.push({ name: file.name, bytes });
-      }
-      if (rest.length) {
-        const { alignments, skipped } = await alignmentFiles(rest);
-        for (const s of skipped) notes.push(`${s.name} was not loaded, as ${s.reason}.`);
-        if (alignments.length) {
-          await discard();
-          move("select");
-          dropped = await buildFramework(alignments, await defaultsFile(), {
-            progress: (text) => { readout.textContent = text; } });
-          const nTaxa = frameworkTaxa(dropped).length;
-          const option = example.querySelector(`option[value="${DROPPED}"]`)
-            ?? example.appendChild(el("option", { value: DROPPED }, []));
-          option.textContent = `Your alignments (${alignments.length} genes, ${nTaxa} taxa)`;
-          example.value = DROPPED;
-          await showFramework(dropped);
-          const n = dropped.charts.length;
-          notes.unshift(readout.textContent + ` Chart selection chose ${n === 1 ? "1 chart" : `${n} charts`}; ` +
-            "this is the first.");
-        }
-      }
-      for (const { name, text } of newicks) {
-        const layer = layerFromText(name, text, new Set(layers.map((l) => l.id)));
-        layers = [...layers, layer];
-        showLayers();
-        const missing = unplaced.get(layer.id) ?? new Map();
-        const n = layer.trees.length;
-        const [first] = missing;
-        notes.push(`${layer.label}: ${n === 1 ? "1 tree" : `${n.toLocaleString()} trees`}` + (first
-          ? `, of which ${missing.size.toLocaleString()} ${missing.size === 1 ? "has" : "have"} no place on this ` +
-            `chart (tree ${first[0] + 1}, as ${first[1]}${missing.size > 1 ? ", and others" : ""}).` : "."));
-      }
-      readout.textContent = notes.join(" ");
-      announce.urgent(readout.textContent);
-    });
+    act(() => takeFiles(files));
   });
+  fileInput.addEventListener("change", () => {
+    const files = Array.from(fileInput.files ?? []);
+    fileInput.value = "";
+    if (files.length) act(() => takeFiles(files));
+  });
+
+  /**
+   * Take the files a reader gave.  Alignments, in the files and in any
+   * archive among them, make a framework with the genes already loaded, a
+   * file of a gene's name taking the place of the old one.
+   * @param {File[]} files
+   */
+  async function takeFiles(files) {
+    const notes = [];
+    /** @type {{name: string, bytes: Uint8Array}[]} */
+    const rest = [];
+    /** @type {{name: string, text: string}[]} */
+    const newicks = [];
+    for (const file of files) {
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      const text = new TextDecoder().decode(bytes.subarray(0, 4096));
+      if (looksLikeNewick(text)) newicks.push({ name: file.name, text: await file.text() });
+      else rest.push({ name: file.name, bytes });
+    }
+    if (rest.length) {
+      const { alignments, skipped } = await alignmentFiles(rest);
+      for (const s of skipped) notes.push(`${s.name} was not loaded, as ${s.reason}.`);
+      if (alignments.length) {
+        // The genes loaded, then the new files, each gene once.
+        const byLabel = new Map((built?.pool.files ?? []).map((/** @type {any} */ f) => [stemOf(f.name), f]));
+        for (const f of alignments) byLabel.set(stemOf(f.name), f);
+        await loadFiles([...byLabel.values()], null);
+        notes.unshift(readout.textContent ?? "");
+      }
+    }
+    for (const { name, text } of newicks) {
+      const layer = layerFromText(name, text, new Set(layers.map((l) => l.id)));
+      layers = [...layers, layer];
+      showLayers();
+      const missing = unplaced.get(layer.id) ?? new Map();
+      const n = layer.trees.length;
+      const [first] = missing;
+      notes.push(`${layer.label}: ${n === 1 ? "1 tree" : `${n.toLocaleString()} trees`}` + (first
+        ? `, of which ${missing.size.toLocaleString()} ${missing.size === 1 ? "has" : "have"} no place on this ` +
+          `chart (tree ${first[0] + 1}, as ${first[1]}${missing.size > 1 ? ", and others" : ""}).` : "."));
+    }
+    readout.textContent = notes.join(" ");
+    announce.urgent(readout.textContent);
+  }
+
+  /**
+   * Build the framework of alignment files and show it: an example's, named
+   * by its key, or the reader's (null).
+   * @param {{name: string, bytes: Uint8Array}[]} files @param {string|null} key
+   */
+  async function loadFiles(files, key) {
+    await discard();
+    move("select");
+    readout.textContent = "Loading...";
+    const made = await buildFramework(files, await defaultsFile(), {
+      progress: (text) => { readout.textContent = text; } });
+    built = made;
+    datasetKey = key ?? "your-alignments";
+    const nGenes = made.pool.labels.length;
+    datasetName = key ? EXAMPLES[/** @type {keyof typeof EXAMPLES} */ (key)]
+      : `Your alignments (${nGenes} genes, ${made.pool.taxa.length} taxa)`;
+    root.classList.remove("empty");
+    // Each gene, and each file that could not be used, greyed, with why.
+    gene.replaceChildren(
+      ...made.pool.labels.map((/** @type {string} */ g) => el("option", { value: g }, [g])),
+      ...made.pool.failed.map((/** @type {any} */ f) =>
+        el("option", { value: "", disabled: "", title: f.reason }, [`${f.label} (not usable: ${f.reason})`])));
+    gene.value = made.chart.genes[0];
+    await chooseGene();
+    const n = made.charts.length;
+    const failed = made.pool.failed.length;
+    readout.textContent = `${datasetName}: chart selection chose ${n === 1 ? "1 chart" : `${n} charts`}. ` +
+      `This is ${made.chart.label}, recommended for ${gene.value}.` +
+      (failed ? ` ${failed === 1 ? "1 file was" : `${failed} files were`} not usable; the Gene list says why.` : "");
+  }
+
+  /** The number of charts the Chart list shows before "More…". */
+  const CHART_LIST = 20;
+  /** Fill the Chart list for the gene, and show its recommended chart. */
+  async function chooseGene() {
+    fillCharts(false, false);
+    await showChart(chartSelect.value);
+  }
+  /**
+   * The Chart list for the gene: the best CHART_LIST charts, then "More…",
+   * or every chart.  The first, the recommended chart, is chosen, or the
+   * chart shown, when keep asks for it and it is in the list.
+   * @param {boolean} all @param {boolean} keep
+   */
+  function fillCharts(all, keep) {
+    const choices = chartChoices(built, gene.value);
+    const shown = all ? choices : choices.slice(0, CHART_LIST);
+    chartSelect.replaceChildren(...shown.map((c) => el("option", { value: c.anchors.join("+") },
+      [c.recommended ? `${c.label} (recommended)` : c.label])));
+    if (shown.length < choices.length) {
+      chartSelect.append(el("option", { value: MORE_CHARTS }, [`More… (${choices.length - shown.length} more)`]));
+    }
+    const current = framework?.chart?.anchors.join("+");
+    chartSelect.value = keep && shown.some((c) => c.anchors.join("+") === current) ? current : shown[0].anchors.join("+");
+  }
+  /**
+   * Show a chart of the built framework, by its anchors joined with "+".
+   * @param {string} value
+   */
+  async function showChart(value) {
+    const chosen = chartChoices(built, gene.value).find((c) => c.anchors.join("+") === value);
+    if (!chosen) return;
+    await showFramework(await withChart(built, chosen.anchors));
+  }
 
   /** @type {any} */
   let framework = null;
-  /** The framework built from the reader's alignments, once there is one. @type {any} */
-  let dropped = null;
+  /** The framework built from the alignments loaded, with every chart it offers. @type {any} */
+  let built = null;
+  /** The name of the data loaded, and its key for the names of downloads. */
+  let datasetName = "";
+  let datasetKey = "";
   /** defaults.json, read when the reader first gives alignments. @type {Promise<any>|null} */
   let defaults = null;
   const defaultsFile = () => (defaults ??= loadFramework(data("defaults.json")));
@@ -787,7 +893,9 @@ async function main() {
     restart.hidden = !c.restart || deviceLost;
     restart.disabled = busy;
     save.disabled = !c.download || !session.output || busy;
-    example.disabled = gene.disabled = !c.selectors || busy;
+    gene.disabled = chartSelect.disabled = !c.selectors || busy || !framework;
+    // Nothing runs until there is data.
+    if (!framework) go.disabled = true;
   }
   /** @param {import("./controls.js").RunEvent} event */
   function move(event) {
@@ -864,15 +972,20 @@ async function main() {
       [`${e.i},${e.j}`, { newick: /** @type {string} */ (e.newick), caption: caption("Latest", e.logl) }])));
   }
 
-  async function loadExample() {
+  /**
+   * Load an example: the files of its alignments, built as a reader's are.
+   * @param {string} key
+   */
+  async function loadExample(key) {
     readout.textContent = "Loading...";
-    await showFramework(example.value === DROPPED ? dropped
-      : await loadFramework(data(`examples/${example.value}/framework.json`)));
+    const example = await loadFramework(data(`examples/${key}/framework.json`));
+    const encoder = new TextEncoder();
+    await loadFiles(Object.entries(example.alignments).map(([label, text]) =>
+      ({ name: `${label}.fasta`, bytes: encoder.encode(/** @type {string} */ (text)) })), key);
   }
 
   /**
-   * Show a framework: an example's, or the one built from the reader's
-   * alignments.
+   * Show a framework on one of its charts.
    * @param {any} shown
    */
   async function showFramework(shown) {
@@ -884,20 +997,15 @@ async function main() {
     chartModel.set("support", framework.constants.wendland_support_factor);
     // The layers' trees have their places on this framework's chart.
     showLayers();
-    const assigned = new Set(framework.chart.genes);
-    gene.replaceChildren(...framework.tasks.map((/** @type {any} */ t) =>
-      el("option", { value: t.gene }, [assigned.has(t.gene) ? `${t.gene} (assigned)` : t.gene])));
     selectGene();
-    readout.textContent = `Chart of ${framework.chart.anchors.join(", ")}. ` +
-      "Genes marked assigned are the ones this chart suits best; any gene can be illuminated on it.";
   }
 
   function selectGene() {
     const task = framework.tasks.find((/** @type {any} */ t) => t.gene === gene.value);
     genePin.textContent = task.gene;
-    // A tree saved from the tree tool is named by the example, the gene and the niche.
-    treeModel.set("download", `${example.value}-${task.gene}`);
-    pickerLabel.textContent = `${task.gene} · ${example.selectedOptions[0]?.textContent ?? ""}`;
+    // A tree saved from the tree tool is named by the data, the gene and the niche.
+    treeModel.set("download", `${datasetKey}-${task.gene}`);
+    pickerLabel.textContent = `${task.gene} · ${framework.chart.label}`;
     // A new gene or example starts a new run: nothing of the last run's
     // traces, trees or survey may be shown or saved as this one's.
     generation += 1;
@@ -1150,29 +1258,40 @@ async function main() {
     });
   });
   restart.addEventListener("click", () => act(() => start("restart")));
-  const load = () => loadExample().catch((error) => {
-    readout.textContent = `The example could not be loaded: ${error instanceof Error ? error.message : String(error)}`;
-  });
-  example.addEventListener("change", () => act(async () => {
-    await discard();
-    move("select");
-    await load();
-  }));
+  for (const button of [...Array.from(emptyExamplesList.querySelectorAll("button")), ...menuExamples]) {
+    button.addEventListener("click", () => {
+      showMenu(false);
+      showEmptyExamples(false);
+      act(() => loadExample(/** @type {string} */ (button.getAttribute("data-example"))));
+    });
+  }
+  // A new gene shows its recommended chart; a new chart keeps the gene.
   gene.addEventListener("change", () => act(async () => {
     await discard();
     move("select");
-    selectGene();
+    await chooseGene();
+  }));
+  chartSelect.addEventListener("change", () => act(async () => {
+    if (chartSelect.value === MORE_CHARTS) {
+      fillCharts(true, true);
+      return;
+    }
+    await discard();
+    move("select");
+    await showChart(chartSelect.value);
   }));
   save.addEventListener("click", () => {
     if (!session.output) return;
     const blob = new Blob([JSON.stringify(session.output)], { type: "application/json" });
     const href = URL.createObjectURL(blob);
     const suffix = state === "paused" ? "-paused" : "";
-    el("a", { href, download: `${example.value}-${gene.value}${suffix}.json` }).click();
+    el("a", { href, download: `${datasetKey}-${gene.value}${suffix}.json` }).click();
     // Safari reads the file after the click returns, so the link outlives it.
     setTimeout(() => URL.revokeObjectURL(href), 60000);
   });
-  await act(load);
+  // The page opens empty: the reader opens alignments or chooses an example.
+  root.classList.add("empty");
+  apply();
 }
 
 main();

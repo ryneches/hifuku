@@ -174,6 +174,18 @@ describe only what is current.
   bit, and `restrictTree` (`tree.js`) restricts a tree as
   `HifukuTree.restrict` does. `branchScore` (`metric.js`) gives the
   normalized branch-score distance of `BranchScoreMetric`, bit for bit.
+- The browser application opens empty. In the middle of the chart area it
+  shows how to drop alignments, an **Open alignments…** button and an
+  **Examples ▾** list. Once data is loaded, both are in the **⋮** menu, in
+  every layout. The **Example** select is gone. **Gene** and **Chart**
+  selects take its place: the Chart list shows the gene's recommended
+  chart first, then the other usable charts by the gene's misfit, the
+  best 20 and then **More…**. A file that cannot be used shows greyed in
+  the Gene list with the reason. Files can be dropped anywhere on the
+  page, and alignments dropped onto loaded data add genes. The examples
+  are built in the page from their alignments, as a reader's are. The
+  help describes opening alignments, choosing a chart, and layers of
+  trees.
 - `hifuku charts` and `hifuku run` now choose charts from the
   alignments in the sorted order of their labels, as `Framework.build`
   reads them. Before, they took them in the order given. One set of files

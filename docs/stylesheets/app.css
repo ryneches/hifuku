@@ -115,8 +115,40 @@
   color: var(--md-default-fg-color); min-width: 0; max-width: 100%; }
 .hifuku-app .controls .md-button { margin: 0; cursor: pointer; padding: 0.35em 1.2em; }
 .hifuku-app .controls .md-button[disabled] { opacity: 0.45; cursor: default; pointer-events: none; }
-/* The picker, the menu button and the menu belong to the sheet layout. */
-.hifuku-app .picker, .hifuku-app .more, .hifuku-app .menu { display: none; }
+/* The picker belongs to a compact window.  The menu button shows once data is
+   loaded, in every layout; in a wide window its menu holds the data and the
+   examples, and Restart and Download stay in the row of commands. */
+.hifuku-app .picker, .hifuku-app .menu { display: none; }
+.hifuku-app .more { display: grid; place-items: center; width: 1.8rem; height: 1.8rem;
+  padding: 0; border: 0; background: none; cursor: pointer; font-size: 1.1rem; color: var(--hf-muted); }
+.hifuku-app.menu-open .menu {
+  display: grid; position: absolute; top: 100%; right: 0.6rem; z-index: 5; min-width: 10rem; padding: 0.3rem 0;
+  background: var(--md-default-bg-color); border-radius: 0.3rem; box-shadow: var(--md-shadow-z2); }
+.hifuku-app .menu button { font: inherit; font-size: 0.75rem; text-align: left;
+  padding: 0.5rem 0.9rem; border: 0; background: none; cursor: pointer; color: var(--md-default-fg-color); }
+.hifuku-app .menu button[disabled] { color: var(--hf-muted); opacity: 0.6; cursor: default; }
+.hifuku-app .menu button:hover:not([disabled]) { background: color-mix(in srgb, var(--md-primary-fg-color) 8%, transparent); }
+.hifuku-app:not([data-compact="true"]) .menu .menu-run { display: none; }
+/* With no data: no pickers, no menu, and in the chart area the caption and
+   the two ways in. */
+.hifuku-app.empty .pickers, .hifuku-app.empty .picker, .hifuku-app.empty .more,
+.hifuku-app.empty .view-switch, .hifuku-app.empty .gene-pin, .hifuku-app.empty .canvas .chart { visibility: hidden; }
+.hifuku-app .empty-state { display: none; }
+.hifuku-app.empty .empty-state { display: grid; position: absolute; inset: 0; z-index: 3; place-content: center;
+  justify-items: center; gap: 1rem; padding: 1rem; text-align: center; }
+.hifuku-app .empty-caption { margin: 0; max-width: 26rem; color: var(--hf-muted); font-size: 0.85rem; }
+.hifuku-app .empty-actions { display: flex; flex-wrap: wrap; gap: 0.6rem; justify-content: center; }
+.hifuku-app .empty-actions .md-button { margin: 0; cursor: pointer; padding: 0.35em 1.2em; }
+.hifuku-app .empty-actions .empty-open { color: var(--md-primary-bg-color); background: var(--md-primary-fg-color);
+  border-color: var(--md-primary-fg-color); }
+.hifuku-app .empty-menu { position: relative; }
+.hifuku-app .empty-examples { display: none; }
+.hifuku-app .empty-state.listing .empty-examples { display: grid; position: absolute; top: calc(100% + 0.3rem);
+  left: 50%; transform: translateX(-50%); z-index: 5; min-width: 16rem; padding: 0.3rem 0;
+  background: var(--md-default-bg-color); border-radius: 0.3rem; box-shadow: var(--md-shadow-z2); }
+.hifuku-app .empty-examples button { font: inherit; font-size: 0.75rem; text-align: left; padding: 0.5rem 0.9rem;
+  border: 0; background: none; cursor: pointer; color: var(--md-default-fg-color); }
+.hifuku-app .empty-examples button:hover { background: color-mix(in srgb, var(--md-primary-fg-color) 8%, transparent); }
 /* The primary button glints while a run goes on.  The glint is a layer that
    moves by transform, which the browser animates apart from the page's
    script, so the work of a checkpoint does not make it stutter. */
@@ -174,8 +206,8 @@
 .hifuku-app .simplex-layers button + button { border-top-color: var(--md-default-fg-color--lighter); }
 .hifuku-app .simplex-layers button:hover { color: var(--md-primary-fg-color); }
 .hifuku-app .simplex-layers button:focus-visible { outline: 2px solid var(--md-accent-fg-color); outline-offset: -2px; }
-/* A file dragged over the chart. */
-.hifuku-app .canvas.dropping { outline: 2px dashed var(--md-accent-fg-color); outline-offset: -6px; }
+/* Files dragged over the application. */
+.hifuku-app.dropping .canvas { outline: 2px dashed var(--md-accent-fg-color); outline-offset: -6px; }
 /* A click focuses the chart (for Escape) without an outline; the keyboard
    still shows one. */
 .hifuku-app canvas.simplex:focus:not(:focus-visible) { outline: none; }
@@ -355,14 +387,6 @@
 .hifuku-app[data-compact="true"] .controls .actions { margin-left: auto; flex: none; gap: 0.2rem; }
 .hifuku-app[data-compact="true"] .controls .md-button { padding: 0.3em 0.9em; font-size: 0.75rem; }
 .hifuku-app[data-compact="true"] .actions > .md-button:not(.md-button--primary) { display: none; }
-.hifuku-app[data-compact="true"] .more { display: grid; place-items: center; width: 1.8rem; height: 1.8rem;
-  padding: 0; border: 0; background: none; cursor: pointer; font-size: 1.1rem; color: var(--hf-muted); }
-.hifuku-app[data-compact="true"].menu-open .menu {
-  display: grid; position: absolute; top: 100%; right: 0.6rem; z-index: 5; min-width: 10rem; padding: 0.3rem 0;
-  background: var(--md-default-bg-color); border-radius: 0.3rem; box-shadow: var(--md-shadow-z2); }
-.hifuku-app[data-compact="true"] .menu button { font: inherit; font-size: 0.75rem; text-align: left;
-  padding: 0.5rem 0.9rem; border: 0; background: none; cursor: pointer; color: var(--md-default-fg-color); }
-.hifuku-app[data-compact="true"] .menu button[disabled] { color: var(--hf-muted); opacity: 0.6; cursor: default; }
 /* One tool at a time, filling its space; its close button lowers the sheet
    or hides the column. */
 .hifuku-app[data-compact="true"] .tool { display: none; }

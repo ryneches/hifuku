@@ -29,8 +29,8 @@ a map of the likelihood landscape rather than a point estimate.
 
 !!! tip "Try it in your browser"
     [The browser page](app.md) runs a survey on your computer's GPU, through
-    WebGPU, with no installation. Choose an example and a gene, press
-    Illuminate, and watch the elite archive fill the chart; hover over a niche
+    WebGPU, with no installation. Open your alignments or an example, choose
+    a gene and a chart, press Illuminate, and watch the elite archive fill the chart; hover over a niche
     to see how its best log-likelihood rose and the tree of its elite. The
     survey runs on your machine, and nothing is sent anywhere.
 

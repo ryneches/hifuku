@@ -88,7 +88,33 @@ try {
     const m = /^Checkpoint (\d+) of \d+:/.exec(document.querySelector(".hifuku-app .readout")?.textContent ?? "");
     return m !== null && Number(m[1]) >= least;
   }, n, { timeout: 120000 });
-  await readout.filter({ hasText: "Chart of" }).waitFor({ timeout: 60000 });
+  /** The examples' names, which begin the readout once one is loaded. @type {Record<string, string>} */
+  const EXAMPLE_NAMES = { synthetic_2d: "Three simulated genes (8 taxa)",
+    ncldv_markers: "Ten Nucleocytoviricota marker genes (49 taxa)" };
+  /** The readout once data is loaded and shown on a chart. @param {string} name */
+  const loaded = (name) => `${name}: chart selection chose`;
+  /**
+   * Open an example: from the empty state's Examples list while no data is
+   * loaded, and from the menu after; then, unless asked not to, wait until
+   * it is shown.
+   * @param {import("playwright-core").Page} p @param {string} key @param {boolean} [wait]
+   */
+  const openExample = async (p, key, wait = true) => {
+    const empty = p.locator(".hifuku-app .empty-state");
+    if (await empty.isVisible()) {
+      await empty.getByRole("button", { name: "Examples ▾" }).click();
+      await empty.locator(`[data-example="${key}"]`).click();
+    } else {
+      await p.locator(".hifuku-app .more").click();
+      await p.locator(`.hifuku-app .menu [data-example="${key}"]`).click();
+    }
+    if (wait) {
+      await p.locator(".hifuku-app .readout").filter({ hasText: loaded(EXAMPLE_NAMES[key]) })
+        .waitFor({ timeout: 120000 });
+    }
+  };
+  // The page opens empty: the caption and the two ways in, in the chart area.
+  await page.locator(".hifuku-app .empty-state").waitFor({ timeout: 60000 });
 
   // The first visit opens with the welcome, over the page: a few steps and
   // the request to save.  Nothing is saved before the reader agrees, and
@@ -104,9 +130,18 @@ try {
     && JSON.stringify(await storedKeys()) === JSON.stringify(["hifuku.consent"]),
     "the first visit opens with the welcome, nothing is saved before the reader agrees, and Save writes the consent");
   await page.reload();
-  await readout.filter({ hasText: "Chart of" }).waitFor({ timeout: 120000 });
+  await page.locator(".hifuku-app .empty-state").waitFor({ timeout: 60000 });
   check(await welcome.isHidden(), "once the reader agrees to save, the welcome does not show again");
-  await page.selectOption(".hifuku-app select >> nth=1", "geneB");
+  const emptyShown = await page.evaluate(() => {
+    const app = /** @type {HTMLElement} */ (document.querySelector(".hifuku-app"));
+    const b = /** @type {HTMLButtonElement} */ (document.querySelector(".hifuku-app .md-button--primary"));
+    return app.classList.contains("empty") && b.disabled
+      && /Drop FASTA alignments/.test(document.querySelector(".hifuku-app .empty-caption")?.textContent ?? "")
+      && getComputedStyle(/** @type {Element} */ (document.querySelector(".hifuku-app .more"))).visibility === "hidden";
+  });
+  check(emptyShown, "the page opens empty, with the caption, Open alignments and Examples, and Illuminate off");
+  await openExample(page, "synthetic_2d");
+  await page.selectOption(".hifuku-app select >> nth=0", "geneB");
   check((await primary.textContent()) === "Illuminate", "the primary button reads Illuminate before a run");
 
   // The help is a dialog of sections, opened from the rail.
@@ -133,7 +168,7 @@ try {
   // On a wide screen the application fits the window: the page does not scroll.
   const fits = await page.evaluate(() => document.documentElement.scrollHeight <= window.innerHeight + 1);
   check(fits, "on a wide screen the application fits the window, and the page does not scroll");
-  await page.selectOption(".hifuku-app select >> nth=1", "geneB");
+  await page.selectOption(".hifuku-app select >> nth=0", "geneB");
 
   // The empty chart's frame, read from the widget's own drawing state.
   const vertexAt = () => page.evaluate(async () => {
@@ -319,7 +354,7 @@ try {
   });
   check(errorAlpha === 1, "the error text has a solid color");
 
-  await page.selectOption(".hifuku-app select >> nth=1", "geneA");
+  await page.selectOption(".hifuku-app select >> nth=0", "geneA");
   // A paused run ends before the page clears its views.
   await page.waitForFunction(() => {
     const b = /** @type {HTMLButtonElement|null} */ (document.querySelector(".hifuku-app .md-button--primary"));
@@ -333,21 +368,36 @@ try {
     await new Promise((resolve) => setTimeout(resolve, 1500));
     await route.continue();
   });
-  await page.selectOption(".hifuku-app select >> nth=0", "ncldv_markers");
+  await openExample(page, "ncldv_markers", false);
   await page.waitForTimeout(300);
   const duringLoad = await primary.isDisabled() && await page.locator(".hifuku-app select >> nth=0").isDisabled();
-  await readout.filter({ hasText: "Chart of" }).waitFor({ timeout: 60000 });
+  await readout.filter({ hasText: loaded(EXAMPLE_NAMES.ncldv_markers) }).waitFor({ timeout: 60000 });
   await page.unroute("**/ncldv_markers/framework.json");
   check(duringLoad && (await primary.textContent()) === "Illuminate" && await primary.isEnabled(),
     "the controls wait while an example loads");
+  // The Chart list puts the gene's recommended chart first; another chart
+  // can be chosen, and the gene stays.
+  const chartList = page.locator(".hifuku-app select >> nth=1");
+  const charts = await chartList.evaluate((s) => Array.from(/** @type {HTMLSelectElement} */ (s).options,
+    (o) => [o.value, o.textContent ?? ""]));
+  const geneBefore = await page.locator(".hifuku-app select >> nth=0").inputValue();
+  await chartList.selectOption(charts[1][0]);
+  await page.waitForFunction((label) => document.querySelector(".hifuku-app .picker-label")?.textContent?.endsWith(label),
+    charts[1][0], { timeout: 60000 });
+  check(/\(recommended\)$/.test(charts[0][1]) && !/recommended/.test(charts[1][1]) && charts.length > 2
+    && await page.locator(".hifuku-app select >> nth=0").inputValue() === geneBefore && await primary.isEnabled(),
+    "the Chart list starts with the gene's recommended chart, and another chart can be chosen for the gene");
+  await chartList.selectOption(charts[0][0]);
+  await page.waitForFunction((label) => document.querySelector(".hifuku-app .picker-label")?.textContent?.endsWith(label),
+    charts[0][0], { timeout: 60000 });
   await primary.click();
   await reached(3);
   await primary.click();
   await page.getByRole("button", { name: "Resume" }).waitFor({ timeout: 120000 });
   check(/Paused/.test((await readout.textContent()) ?? ""), "Stop pauses an NCLDV run at a checkpoint");
-  const genes = await page.locator(".hifuku-app select >> nth=1").locator("option").evaluateAll(
+  const genes = await page.locator(".hifuku-app select >> nth=0").locator("option").evaluateAll(
     (options) => options.map((o) => /** @type {HTMLOptionElement} */ (o).value));
-  await page.selectOption(".hifuku-app select >> nth=1", genes[1]);
+  await page.selectOption(".hifuku-app select >> nth=0", genes[1]);
   await page.waitForTimeout(1000);
   check((await primary.textContent()) === "Illuminate" && await primary.isEnabled(),
     "a new gene while paused discards the paused run");
@@ -363,23 +413,26 @@ try {
     && /last for this visit/.test((await settingsTool.locator(".settings-status").textContent()) ?? ""),
     "clearing all saved data removes every item, and nothing more is saved in the visit");
   await page.reload();
-  await readout.filter({ hasText: "Chart of" }).waitFor({ timeout: 120000 });
+  await page.locator(".hifuku-app .empty-state").waitFor({ timeout: 120000 });
   const welcomedAgain = await welcome.isVisible();
   await welcome.getByRole("button", { name: "Start without saving" }).click();
+  await openExample(page, "synthetic_2d");
   await page.locator(".hifuku-app .view-switch button[data-mode=contour]").click();
   const unsaved = (await storedKeys()).length === 0;
   await page.reload();
-  await readout.filter({ hasText: "Chart of" }).waitFor({ timeout: 120000 });
+  await page.locator(".hifuku-app .empty-state").waitFor({ timeout: 120000 });
   check(welcomedAgain && unsaved && await welcome.isVisible(),
     "after clearing, the next visit shows the welcome, and without Save it shows again at the next");
   await welcome.getByRole("button", { name: "Start without saving" }).click();
+  await openExample(page, "synthetic_2d");
 
   // Reduced motion: the running button does not move.
   const still = await browser.newPage({ reducedMotion: "reduce", viewport: { width: 1280, height: 1100 } });
   still.on("pageerror", (e) => errors.push(e.message));
   await still.goto(`${base}/app/${software ? "?software" : ""}`);
-  await still.locator(".hifuku-app .readout").filter({ hasText: "Chart of" }).waitFor({ timeout: 120000 });
+  await still.locator(".hifuku-app .empty-state").waitFor({ timeout: 120000 });
   await still.getByRole("button", { name: "Start without saving" }).click();
+  await openExample(still, "synthetic_2d");
   await still.locator(".hifuku-app .md-button--primary").click();
   await still.locator(".hifuku-app .md-button--primary.running").waitFor({ timeout: 60000 });
   const animation = await still.locator(".hifuku-app .md-button--primary").evaluate(
@@ -404,7 +457,7 @@ try {
   phone.on("pageerror", (e) => errors.push(e.message));
   await phone.goto(`${base}/app/${software ? "?software" : ""}`);
   const phoneReadout = phone.locator(".hifuku-app .readout");
-  await phoneReadout.filter({ hasText: "Chart of" }).waitFor({ timeout: 120000 });
+  await phone.locator(".hifuku-app .empty-state").waitFor({ timeout: 120000 });
   // The welcome fits the phone's screen.
   const welcomeFits = await phone.locator(".hifuku-app dialog.welcome").evaluate((d) => {
     const b = d.getBoundingClientRect();
@@ -417,10 +470,11 @@ try {
   const phoneFits = await phone.evaluate(() => document.documentElement.scrollHeight <= window.innerHeight + 1);
   check(await app.getAttribute("data-layout") === "sheet" && phoneFits && await sheetHeight() === "rest",
     "on a phone the application fits the screen, with the sheet at rest");
-  // The example and the gene are behind one picker.
+  await openExample(phone, "synthetic_2d");
+  // The gene and the chart are behind one picker.
   await phone.locator(".hifuku-app .picker").tap();
   const pickerOpen = await phone.locator(".hifuku-app .pickers select").first().isVisible();
-  await phone.selectOption(".hifuku-app select >> nth=1", "geneB");
+  await phone.selectOption(".hifuku-app select >> nth=0", "geneB");
   check(pickerOpen && await phone.locator(".hifuku-app .pickers").isHidden()
     && /geneB/.test((await phone.locator(".hifuku-app .picker").textContent()) ?? ""),
     "on a phone the picker shows the selects, closes on a choice, and names the gene");
@@ -477,12 +531,13 @@ try {
   await swipeGrip(120);
   check(afterTap === "rest" && afterUp === "open" && await sheetHeight() === "rest",
     "on a phone a tap on the grip lowers and raises the sheet, and a swipe moves it up and down");
-  // Restart and Download are in a menu, with the diagnostics and the help;
-  // after a run the primary button is Restart.
+  // Restart and Download are in a menu, with the data, the examples, the
+  // diagnostics and the help; after a run the primary button is Restart.
   await phone.locator(".hifuku-app .more").tap();
   const menuItems = await phone.locator(".hifuku-app .menu button:visible").allTextContents();
-  check(JSON.stringify(menuItems) === JSON.stringify(["Download JSON", "Diagnostics", "Help", "Settings"]),
-    "on a phone the menu holds Download, the diagnostics, the help and the settings, and Restart only while the primary button is not Restart");
+  check(JSON.stringify(menuItems) === JSON.stringify(["Download JSON", "Open alignments…",
+    ...Object.values(EXAMPLE_NAMES), "Diagnostics", "Help", "Settings"]),
+    "on a phone the menu holds Download, Open alignments, the examples, the diagnostics, the help and the settings, and Restart only while the primary button is not Restart");
   // The diagnostics open over the trace and the tree, and their close button
   // shows the trace and the tree again.
   await phone.locator(".hifuku-app .menu button", { hasText: "Diagnostics" }).tap();
@@ -518,7 +573,7 @@ try {
   await phone.close();
 
   // A ZIP archive of alignments dropped on the chart becomes a framework
-  // the page builds, chosen in the example select, with its genes.
+  // the page builds, with its genes and its recommended chart.
   const archives = JSON.parse(await readFile(new URL("./fixtures/archives.json", import.meta.url), "utf8"));
   const zip = archives.cases.find((/** @type {any} */ c) => c.name === "genes.zip");
   await page.evaluate((data) => {
@@ -529,13 +584,12 @@ try {
       area.dispatchEvent(new DragEvent(type, { dataTransfer: dt, bubbles: true, cancelable: true }));
     }
   }, zip.data);
-  await readout.filter({ hasText: "Chart selection chose" }).waitFor({ timeout: 120000 });
+  await readout.filter({ hasText: loaded("Your alignments (3 genes, 8 taxa)") }).waitFor({ timeout: 120000 });
   const built = await page.evaluate(() => {
-    const [ex, genes] = /** @type {NodeListOf<HTMLSelectElement>} */ (document.querySelectorAll(".hifuku-app select"));
-    return { example: ex.selectedOptions[0]?.textContent, genes: Array.from(genes.options, (o) => o.value) };
+    const [genes, charts] = /** @type {NodeListOf<HTMLSelectElement>} */ (document.querySelectorAll(".hifuku-app select"));
+    return { genes: Array.from(genes.options, (o) => o.value), chart: charts.selectedOptions[0]?.textContent };
   });
-  check(built.example === "Your alignments (3 genes, 8 taxa)" && built.genes.join() === "geneA,geneB,geneC"
-    && /Chart of geneA, geneB, geneC/.test((await readout.textContent()) ?? "")
+  check(built.genes.join() === "geneA,geneB,geneC" && built.chart === "geneA+geneB+geneC (recommended)"
     && /README\.txt was not loaded/.test((await readout.textContent()) ?? "") && await primary.isEnabled(),
     "a dropped ZIP of alignments becomes a framework the page builds, with its genes, and names what it skipped");
   await primary.click();
@@ -545,13 +599,29 @@ try {
   check(await page.getByRole("button", { name: "Resume" }).isVisible(),
     "a survey runs on the framework the page built, past its second checkpoint, and pauses");
 
+  // Open alignments, in the menu once data is loaded, reads the files the
+  // reader chooses; a file that is not an alignment shows in the Gene list,
+  // greyed, with the reason, and the others make the framework.
+  const chooser = page.waitForEvent("filechooser");
+  await page.locator(".hifuku-app .more").click();
+  await page.locator(".hifuku-app .menu").getByRole("menuitem", { name: "Open alignments…" }).click();
+  await (await chooser).setFiles([
+    ...Object.entries(archives.texts).map(([path, text]) => ({ name: path.replace(/^.*\//, ""),
+      mimeType: "text/plain", buffer: Buffer.from(/** @type {string} */ (text)) })),
+    { name: "geneD.fasta", mimeType: "text/plain", buffer: Buffer.from(">T01\nAC\n>T02\nAC\n") }]);
+  await readout.filter({ hasText: loaded("Your alignments (3 genes, 8 taxa)") }).waitFor({ timeout: 120000 });
+  const opened = await page.locator(".hifuku-app select >> nth=0").evaluate((s) =>
+    Array.from(/** @type {HTMLSelectElement} */ (s).options, (o) => [o.textContent, o.disabled]));
+  check(opened.length === 4 && opened[3][1] === true && /^geneD \(not usable: /.test(String(opened[3][0]))
+    && /1 file was not usable/.test((await readout.textContent()) ?? ""),
+    "Open alignments reads the chosen files, and a file it cannot use shows greyed in the Gene list with why");
+
   // A file of Newick trees dropped on the chart is a layer of pins: a tree
   // with an unknown taxon has no place and the readout says why, a click on
   // a pin shows its tree under its name, and the layer's button cycles its
   // mode.  Last, so that the pins are not under any niche an earlier check
   // clicks.
-  await page.selectOption(".hifuku-app select >> nth=0", "synthetic_2d");
-  await readout.filter({ hasText: "Chart of" }).waitFor({ timeout: 120000 });
+  await openExample(page, "synthetic_2d");
   const trees = "(((T01:0.1,T02:0.1):0.05,(T03:0.1,T04:0.1):0.05):0.02,((T05:0.1,T06:0.1):0.05,(T07:0.1,T08:0.1):0.05):0.02);\n"
     + "((T01:0.1,X99:0.1):0.05,T02:0.1,T03:0.1);\n"
     + "(((T01:0.1,T03:0.1):0.05,(T02:0.1,T04:0.1):0.05):0.02,((T05:0.1,T07:0.1):0.05,(T06:0.1,T08:0.1):0.05):0.02);\n";

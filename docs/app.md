@@ -11,18 +11,33 @@ hide:
     Hifuku searches for trees with high likelihood for a multiple sequence
     alignment, and maps where it finds them in a 2D chart.
 
-    1. Choose an example and a gene.
-    2. Press **Illuminate**.
+    1. Open your alignments, or choose an example.
+    2. Choose a gene and a chart, and press **Illuminate**.
     3. Click a colored cell on the chart to see its tree.
 
     For more, open **Help**.
 
 !!! note hifuku-help "Help"
 
+    ### Open your alignments
+
+    Drop FASTA alignments anywhere on the page, or a ZIP or TAR archive of
+    them, or use **Open alignments…**. Each file is one gene, named by the
+    file. The page builds a tree for each gene and chooses the charts, as
+    `hifuku charts` does. A file that cannot be used shows in the **Gene**
+    list with the reason. Alignments dropped later add genes. The examples
+    and **Open alignments…** are also in the **⋮** menu. Your files stay on
+    your computer.
+
+    ### Choose a gene and a chart
+
+    The **Chart** list shows the charts for the chosen gene, best first.
+    The chart that the chart selection assigns the gene to is first, and is
+    marked recommended. **More…** shows every chart.
+
     ### Run a survey
 
-    Choose an example dataset and a gene, then press **Illuminate**. The
-    chart fills as the survey finds trees. The same button stops the survey
+    Press **Illuminate**. The chart fills as the survey finds trees. The same button stops the survey
     at its next checkpoint, and resumes it. **Restart** begins it again.
     **Download JSON** saves the survey.
 
@@ -38,6 +53,17 @@ hide:
     click an empty part of the chart, or press Escape. Drag the chart to
     pan it. Zoom with the wheel, a pinch, or the buttons in its corner; the
     fit button returns to the whole chart.
+
+    ### Your own trees
+
+    Drop a file of Newick trees on the page to see where the trees sit on
+    the chart. Each tree is a dot, and each file is a layer, with a button
+    at the upper right of the chart. A click on a layer's button shows it
+    as dots, dots with each tree's number in the file, a line through the
+    trees in file order, or that line with the numbers, and then hides it.
+    The first button shows or hides the survey's cells. Click a dot to see
+    its tree. A tree whose taxa the chart cannot measure has no dot, and
+    the page says why.
 
     ### The trace
 
