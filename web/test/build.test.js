@@ -5,7 +5,7 @@
 // file named by its label.
 import { describe, expect, test } from "vitest";
 import { readFileSync } from "node:fs";
-import { buildFramework, stemOf } from "../../docs/app/build.js";
+import { buildFramework, chartChoices, stemOf, withChart } from "../../docs/app/build.js";
 import { frameworkTaxa, makeTask } from "../../docs/app/inputs.js";
 
 /** @param {string} p */
@@ -48,6 +48,44 @@ for (const dataset of ["synthetic_2d", "ncldv_markers"]) {
         expect((await built).framework_digest).toBe(example.framework_digest);
       });
 
+      test("each gene's chart list starts with the chart it is assigned, then goes by misfit", async () => {
+        const fw = await built;
+        for (const chart of want.charts) {
+          for (const gene of chart.genes) {
+            const choices = chartChoices(fw, gene);
+            expect(choices[0].anchors, gene).toEqual(chart.anchors);
+            expect(choices[0].recommended).toBe(true);
+            expect(choices.filter((c) => c.recommended).length).toBe(1);
+            const rest = choices.slice(1).map((c) => c.misfit);
+            expect(rest).toEqual([...rest].sort((x, y) => x - y));
+          }
+        }
+      });
+
+      test("a chart the selection chose is shown as it is", async () => {
+        const fw = await built;
+        for (const chart of fw.charts) {
+          const shown = await withChart(fw, [...chart.anchors].reverse());
+          expect(shown.chart).toBe(chart);
+          expect(shown.framework_digest).toBe(fw.framework_digest);
+        }
+      });
+
+      if (want.extra) {
+        test("another chart is added after the chosen ones, as a recipe that names it adds it", async () => {
+          const fw = await built;
+          const shown = await withChart(fw, want.extra.anchors);
+          expect(shown.chart.anchors).toEqual(want.extra.anchors);
+          expect(shown.chart.index).toBe(fw.charts.length);
+          expect(shown.framework_digest).toBe(want.extra.framework_digest);
+          const task = await makeTask(shown, want.extra.task.gene);
+          expect(task.task_digest).toBe(want.extra.task.task_digest);
+          // One more chart at most: a second extra replaces the first.
+          const again = await withChart(shown, want.extra.anchors);
+          expect(again).toBe(shown);
+        });
+      }
+
       test("the digest of every task, on every chart", async () => {
         const fw = await built;
         for (const t of want.tasks) {
@@ -66,12 +104,24 @@ test("a file's stem is Python's Path.stem", () => {
   expect(stemOf("C:\\data\\x.faa")).toBe("x");
 });
 
-test("too few files, or two files of one label, are refused with the reason", async () => {
+test("too few usable files, or two files of one label, are refused with the reason", async () => {
   const fw = read("../../docs/app/data/examples/synthetic_2d/framework.json");
   const files = filesOf(fw);
   await expect(buildFramework(files.slice(0, 2), DEFAULTS)).rejects.toThrow(/at least 3/);
   await expect(buildFramework([...files, { ...files[0], name: `x/${files[0].name}` }], DEFAULTS))
     .rejects.toThrow(/both be labeled geneA/);
   await expect(buildFramework([...files.slice(0, 2), { name: "bad.fasta", bytes: Uint8Array.of(0xff, 0xfe, 0x3e) }],
-    DEFAULTS)).rejects.toThrow(/not UTF-8/);
+    DEFAULTS)).rejects.toThrow(/bad: it is not UTF-8/);
+});
+
+test("a file that cannot be used is left out with its reason, and the rest make the framework", async () => {
+  const fw = read("../../docs/app/data/examples/ncldv_markers/framework.json");
+  const files = filesOf(fw);
+  const full = await buildFramework(files.filter((f) => f.name !== "tf2s.fasta"), DEFAULTS);
+  const withBad = await buildFramework([...files.filter((f) => f.name !== "tf2s.fasta"),
+    { name: "tf2s.fasta", bytes: UTF8.encode(">a\nAC\n>b\nAC\n") }], DEFAULTS);
+  expect(withBad.pool.failed.map((/** @type {any} */ f) => f.label)).toEqual(["tf2s"]);
+  expect(withBad.pool.failed[0].reason).toMatch(/at least 3|taxa/);
+  expect(Object.keys(withBad.alignments)).not.toContain("tf2s");
+  expect(withBad.framework_digest).toBe(full.framework_digest);
 });

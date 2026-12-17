@@ -1021,16 +1021,38 @@ def built_framework_record(framework) -> dict:
         spec, batch, _table, _chosen = _select_charts(args, paths, labels)
         built = Framework.build(spec)
         run = SurveyRun.prepare(batch, built, device="wgsl")
+        chart_genes = [list(unit.genes) for unit in batch.work]
+        tasks = [{"chart": int(t.chart), "gene": t.gene, "task_digest": t.digest} for t in run.tasks]
+        requested = params_dict(run.params)
+        # One more chart, as a recipe that names it adds it: the first triple
+        # of the labels, in sorted order, that the selection did not choose
+        # and that makes a usable chart.
+        import dataclasses
+        import itertools
+        from hifuku.batch import WorkSpec
+        taken = {frozenset(c) for c in spec.charts}
+        extra = None
+        for triple in itertools.combinations(labels, 3):
+            if frozenset(triple) in taken:
+                continue
+            wider = dataclasses.replace(spec, charts=[*spec.charts, triple], chart_labels=[])
+            try:
+                with_extra = Framework.build(wider)
+            except ValueError:
+                continue
+            batch.work = [WorkSpec(chart=len(spec.charts), genes=[labels[0]])]
+            batch.framework = wider
+            extra_run = SurveyRun.prepare(batch, with_extra, device="wgsl")
+            extra = {"anchors": list(triple), "framework_digest": with_extra.digest(),
+                     "task": {"gene": labels[0], "task_digest": extra_run.tasks[0].digest}}
+            break
     return {"settings": {"model": "auto", "w": float(METRIC_W),
                          "min_occupancy": float(MIN_TAXON_OCCUPANCY)},
             "taxa": list(built.taxon_table.labels), "model": built.model,
-            "charts": [{"anchors": list(c.anchors), "label": c.label,
-                        "genes": list(batch.work[i].genes)}
+            "charts": [{"anchors": list(c.anchors), "label": c.label, "genes": chart_genes[i]}
                        for i, c in enumerate(built.charts)],
-            "framework_digest": built.digest(),
-            "requested": params_dict(run.params),
-            "tasks": [{"chart": int(t.chart), "gene": t.gene, "task_digest": t.digest}
-                      for t in run.tasks]}
+            "framework_digest": built.digest(), "requested": requested, "tasks": tasks,
+            "extra": extra}
 
 
 def host_math_tasks(dataset: str) -> dict:
