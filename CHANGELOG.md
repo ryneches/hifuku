@@ -174,6 +174,13 @@ describe only what is current.
   bit, and `restrictTree` (`tree.js`) restricts a tree as
   `HifukuTree.restrict` does. `branchScore` (`metric.js`) gives the
   normalized branch-score distance of `BranchScoreMetric`, bit for bit.
+- Digest scheme 4 (`hifuku-digest-4`): the task digest no longer covers
+  the budget (`n_iters`) or the halt's tau (`qd_tau`). They set how long a
+  survey runs, and the record holds their effect as outcomes: the
+  variations made, and beta at each checkpoint. Every digest changes with
+  the scheme. A file written under scheme 3 still reads, with a warning,
+  but a new run does not append to it and its illuminations cannot be
+  continued until its framework is built again.
 - The browser application opens empty. In the middle of the chart area it
   shows how to drop alignments, an **Open alignments…** button and an
   **Examples ▾** list. Once data is loaded, both are in the **⋮** menu, in

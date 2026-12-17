@@ -23,7 +23,9 @@ def test_a_small_survey_file_verifies(synthetic_spec, framework, tmp_path):
     assert survey.verify() == []
 
 
-def test_a_task_digest_changes_with_the_halt_rule_and_tau():
+def test_a_task_digest_changes_with_the_halt_rule_but_not_with_tau_or_the_budget():
+    """The halt rule decides what a survey looks for; tau and the budget only
+    how long it runs, which the record holds as outcomes."""
     from hifuku.digest import task_digest
     from hifuku.params import DIGESTED_FIELDS, ArchiveParams
     common = dict(framework_digest="f",
@@ -32,5 +34,7 @@ def test_a_task_digest_changes_with_the_halt_rule_and_tau():
                   digested=DIGESTED_FIELDS)
     d0 = task_digest(params=ArchiveParams(), **common)
     d1 = task_digest(params=ArchiveParams(qd_tau=0.2), **common)
-    d2 = task_digest(params=ArchiveParams(halt_rule="rate"), **common)
-    assert len({d0, d1, d2}) == 3
+    d2 = task_digest(params=ArchiveParams(n_iters=123456), **common)
+    d3 = task_digest(params=ArchiveParams(halt_rule="rate"), **common)
+    assert d0 == d1 == d2
+    assert d3 != d0

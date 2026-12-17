@@ -41,7 +41,12 @@ rule it is `n_iters // rate_window`.
 The task digest of a record hashes the fields named in `DIGESTED_FIELDS`, with
 their stored values. A test holds `DIGESTED_FIELDS` equal to
 `digested_fields(ArchiveParams)`, so a field added without a schema step stops
-the suite.
+the suite. Five fields are not digested. `n_walkers`, `walk_steps` and
+`checkpoint_every` are set by each backend from its capabilities. `n_iters`
+and `qd_tau` set how long a survey runs, and the record holds their effect as
+outcomes: the variations made, and beta at each checkpoint. Since digest
+scheme 4, a survey carried on with another budget or tau asks the same
+question.
 
 `ArchiveParams.from_record` rebuilds the parameters of a stored record.
 Verification and replay both rebuild parameters through it. A record of schema

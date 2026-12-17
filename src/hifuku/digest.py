@@ -145,12 +145,13 @@ def task_digest(*, framework_digest: str, anchors, gene, model, metric_w,
     framework it was made in and two tasks from different frameworks can never
     collide.
 
-    Of the archive parameters, only the names in ``digested`` enter.  The three
+    Of the archive parameters, only the names in ``digested`` enter.  Three
     that are not are the ones the backends set for themselves: a host run and a
     device run of one batch ask one question, and recording the machine here
-    would make that pair look like two questions.  The parameters that decide
-    what a survey is looking for, the niche size and origin among them, all
-    enter.
+    would make that pair look like two questions.  The other two, the budget
+    and the halt's tau, set how long the survey runs, which the record holds
+    as outcomes.  The parameters that decide what a survey is looking for,
+    the niche size and origin among them, all enter.
 
     Parameters
     ----------

@@ -94,8 +94,8 @@ _RULE_FIELDS = {
 #: stops the suite.
 DIGESTED_FIELDS = (
     "cell", "force_full_run", "halt", "halt_rule", "logl_floor",
-    "logl_margin", "logl_margin_coeff", "n_iters", "origin", "p_move_nni",
-    "p_move_scale", "p_move_slide", "p_move_spr", "qd_tau",
+    "logl_margin", "logl_margin_coeff", "origin", "p_move_nni",
+    "p_move_scale", "p_move_slide", "p_move_spr",
     "rate_coverage_eps", "rate_precision_eps", "rate_window", "scale_width",
     "seed", "sigma_slide")
 
@@ -144,18 +144,31 @@ def _tuning(default):
     return field(default=default, metadata={"digested": False})
 
 
+def _operating(default):
+    """A field that decides how long the engine looks, and not what for.
+
+    The survey records the effect of each as a measured outcome: the variations
+    it made, and the growth exponent beta at each checkpoint.  A run can be
+    carried on with another value, so the value does not identify the question.
+    """
+    return field(default=default, metadata={"digested": False})
+
+
 def digested_fields(cls) -> list:
     """Field names that decide what a survey asked, in name order.
 
     A parameter is digested when it changes the question and left out when it
-    only changes how the machine goes about answering it.  The three that are
-    left out, ``n_walkers``, ``walk_steps`` and ``checkpoint_every``, are the
-    three each backend sets from its own capabilities, so digesting them would
-    give one batch two identities depending on where it ran.
+    only changes how the machine goes about answering it.  Five are left out.
+    ``n_walkers``, ``walk_steps`` and ``checkpoint_every`` are set by each
+    backend from its own capabilities, so digesting them would give one batch
+    two identities depending on where it ran.  ``n_iters`` and ``qd_tau`` set
+    how long the survey runs, which the survey records as outcomes (the
+    variations made, and beta at each checkpoint).
 
     The lookup has no default.  A field declared with a plain value rather than
-    with :func:`_asked` or :func:`_tuning` raises here, so a parameter added
-    without a decision stops the digest rather than silently falling out of it.
+    with :func:`_asked`, :func:`_tuning` or :func:`_operating` raises here, so a
+    parameter added without a decision stops the digest rather than silently
+    falling out of it.
     """
     return sorted(f.name for f in fields(cls) if f.metadata["digested"])
 
@@ -226,9 +239,9 @@ def _merge(cls, layers) -> dict:
 class ArchiveParams:
     """Survey parameters with the same meaning on every backend.
 
-    Every field is declared with :func:`_asked` or :func:`_tuning`, which says
-    whether it decides what the survey is looking for or only how the engine
-    goes about looking.  :func:`digested_fields` reads that back, and the task
+    Every field is declared with :func:`_asked`, :func:`_tuning` or
+    :func:`_operating`, which says whether it decides what the survey is
+    looking for, or only how the engine goes about looking or how long.  :func:`digested_fields` reads that back, and the task
     digest covers the first group alone, so one batch keeps one identity
     wherever it runs.
 
@@ -319,7 +332,7 @@ class ArchiveParams:
 
     cell: float | str = _asked(AUTO)
     origin: float = _asked(0.0)
-    n_iters: int = _asked(ARCHIVE_N_ITERS)
+    n_iters: int = _operating(ARCHIVE_N_ITERS)
     seed: int = _asked(0)
     sigma_slide: float = _asked(DEFAULT_SIGMA_SLIDE)
     scale_width: float = _asked(DEFAULT_SCALE_WIDTH)
@@ -333,7 +346,7 @@ class ArchiveParams:
     halt: bool = _asked(True)
     force_full_run: bool = _asked(False)
     halt_rule: str = _asked(HALT_RULE_DEFAULT)
-    qd_tau: float = _asked(HALT_QD_TAU)
+    qd_tau: float = _operating(HALT_QD_TAU)
     rate_window: int = _asked(HALT_RATE_WINDOW)
     rate_coverage_eps: float = _asked(HALT_RATE_COVERAGE_EPS)
     rate_precision_eps: float = _asked(HALT_RATE_PRECISION_EPS)

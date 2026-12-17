@@ -655,4 +655,9 @@ LANDMARK_NEIGHBORS: int = 10
 # position is its global index and the index decides how every tree is
 # numbered.  And a branch length is written at the precision that reads back
 # exactly rather than truncated, which changes the newick a digest covers.
-DIGEST_SCHEME: str = "hifuku-digest-3"
+#
+# Scheme 4 leaves the budget (n_iters) and the halt's tau (qd_tau) out of the
+# task digest.  They set how long a survey runs, and the record holds that as
+# outcomes: the variations made, and beta at each checkpoint.  A survey carried
+# on with another budget or tau then asks the same question.
+DIGEST_SCHEME: str = "hifuku-digest-4"
