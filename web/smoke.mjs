@@ -517,6 +517,34 @@ try {
     "a wide window has the wide layout, with the tools stacked");
   await phone.close();
 
+  // A ZIP archive of alignments dropped on the chart becomes a framework
+  // the page builds, chosen in the example select, with its genes.
+  const archives = JSON.parse(await readFile(new URL("./fixtures/archives.json", import.meta.url), "utf8"));
+  const zip = archives.cases.find((/** @type {any} */ c) => c.name === "genes.zip");
+  await page.evaluate((data) => {
+    const dt = new DataTransfer();
+    dt.items.add(new File([Uint8Array.from(atob(data), (c) => c.charCodeAt(0))], "genes.zip"));
+    const area = /** @type {HTMLElement} */ (document.querySelector(".hifuku-app .canvas"));
+    for (const type of ["dragover", "drop"]) {
+      area.dispatchEvent(new DragEvent(type, { dataTransfer: dt, bubbles: true, cancelable: true }));
+    }
+  }, zip.data);
+  await readout.filter({ hasText: "Chart selection chose" }).waitFor({ timeout: 120000 });
+  const built = await page.evaluate(() => {
+    const [ex, genes] = /** @type {NodeListOf<HTMLSelectElement>} */ (document.querySelectorAll(".hifuku-app select"));
+    return { example: ex.selectedOptions[0]?.textContent, genes: Array.from(genes.options, (o) => o.value) };
+  });
+  check(built.example === "Your alignments (3 genes, 8 taxa)" && built.genes.join() === "geneA,geneB,geneC"
+    && /Chart of geneA, geneB, geneC/.test((await readout.textContent()) ?? "")
+    && /README\.txt was not loaded/.test((await readout.textContent()) ?? "") && await primary.isEnabled(),
+    "a dropped ZIP of alignments becomes a framework the page builds, with its genes, and names what it skipped");
+  await primary.click();
+  await reached(2);
+  await primary.click();
+  await page.getByRole("button", { name: "Resume" }).waitFor({ timeout: 120000 });
+  check(await page.getByRole("button", { name: "Resume" }).isVisible(),
+    "a survey runs on the framework the page built, past its second checkpoint, and pauses");
+
   // A file of Newick trees dropped on the chart is a layer of pins: a tree
   // with an unknown taxon has no place and the readout says why, a click on
   // a pin shows its tree under its name, and the layer's button cycles its

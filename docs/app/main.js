@@ -8,7 +8,9 @@ import { createDiagnostics, probeMessage } from "./diagnostics.js";
 import { createTools, icon, ICONS } from "./tools.js";
 import { createPause, runSurvey } from "./driver.js";
 import { loadFramework, surveyJson } from "./format.js";
-import { makeTasks, parseTask, prepareFramework } from "./inputs.js";
+import { frameworkTaxa, makeTasks, parseTask, prepareFramework } from "./inputs.js";
+import { buildFramework } from "./build.js";
+import { alignmentFiles } from "./files.js";
 import { layerFromText, looksLikeNewick, pinKey, pinOfKey, placeLayer } from "./layers.js";
 /** @typedef {import("./layers.js").LayerSource} LayerSource */
 import { Session } from "./session.js";
@@ -26,6 +28,8 @@ const EXAMPLES = {
   ncldv_markers: "Ten Nucleocytoviricota marker genes (49 taxa)",
 };
 const data = (/** @type {string} */ path) => new URL(`./data/${path}`, import.meta.url).href;
+/** The value of the example select's entry for the reader's own alignments. */
+const DROPPED = "your-alignments";
 
 /** The size of a log-likelihood from which the page shows it as a whole number. */
 const LOGL_WHOLE = 100;
@@ -695,13 +699,39 @@ async function main() {
     e.preventDefault();
     act(async () => {
       const notes = [];
+      // Newick files become layers; the alignments in the rest, and in any
+      // archive among them, become the framework.
+      /** @type {{name: string, bytes: Uint8Array}[]} */
+      const rest = [];
+      /** @type {{name: string, text: string}[]} */
+      const newicks = [];
       for (const file of files) {
-        const text = await file.text();
-        if (!looksLikeNewick(text)) {
-          notes.push(`${file.name} is not a file of Newick trees, so it was not loaded.`);
-          continue;
+        const bytes = new Uint8Array(await file.arrayBuffer());
+        const text = new TextDecoder().decode(bytes.subarray(0, 4096));
+        if (looksLikeNewick(text)) newicks.push({ name: file.name, text: await file.text() });
+        else rest.push({ name: file.name, bytes });
+      }
+      if (rest.length) {
+        const { alignments, skipped } = await alignmentFiles(rest);
+        for (const s of skipped) notes.push(`${s.name} was not loaded, as ${s.reason}.`);
+        if (alignments.length) {
+          await discard();
+          move("select");
+          dropped = await buildFramework(alignments, await defaultsFile(), {
+            progress: (text) => { readout.textContent = text; } });
+          const nTaxa = frameworkTaxa(dropped).length;
+          const option = example.querySelector(`option[value="${DROPPED}"]`)
+            ?? example.appendChild(el("option", { value: DROPPED }, []));
+          option.textContent = `Your alignments (${alignments.length} genes, ${nTaxa} taxa)`;
+          example.value = DROPPED;
+          await showFramework(dropped);
+          const n = dropped.charts.length;
+          notes.unshift(readout.textContent + ` Chart selection chose ${n === 1 ? "1 chart" : `${n} charts`}; ` +
+            "this is the first.");
         }
-        const layer = layerFromText(file.name, text, new Set(layers.map((l) => l.id)));
+      }
+      for (const { name, text } of newicks) {
+        const layer = layerFromText(name, text, new Set(layers.map((l) => l.id)));
         layers = [...layers, layer];
         showLayers();
         const missing = unplaced.get(layer.id) ?? new Map();
@@ -718,6 +748,11 @@ async function main() {
 
   /** @type {any} */
   let framework = null;
+  /** The framework built from the reader's alignments, once there is one. @type {any} */
+  let dropped = null;
+  /** defaults.json, read when the reader first gives alignments. @type {Promise<any>|null} */
+  let defaults = null;
+  const defaultsFile = () => (defaults ??= loadFramework(data("defaults.json")));
   /** @type {Kernels|null} */
   let kernels = null;
   /** @type {Backend|null} */
@@ -831,7 +866,17 @@ async function main() {
 
   async function loadExample() {
     readout.textContent = "Loading...";
-    framework = await loadFramework(data(`examples/${example.value}/framework.json`));
+    await showFramework(example.value === DROPPED ? dropped
+      : await loadFramework(data(`examples/${example.value}/framework.json`)));
+  }
+
+  /**
+   * Show a framework: an example's, or the one built from the reader's
+   * alignments.
+   * @param {any} shown
+   */
+  async function showFramework(shown) {
+    framework = shown;
     // Each gene's task, made from the FASTA texts and the run's parameters.
     framework.tasks = await makeTasks(framework);
     // One set of kernels serves every framework.
@@ -852,7 +897,7 @@ async function main() {
     genePin.textContent = task.gene;
     // A tree saved from the tree tool is named by the example, the gene and the niche.
     treeModel.set("download", `${example.value}-${task.gene}`);
-    pickerLabel.textContent = `${task.gene} · ${EXAMPLES[/** @type {keyof typeof EXAMPLES} */ (example.value)]}`;
+    pickerLabel.textContent = `${task.gene} · ${example.selectedOptions[0]?.textContent ?? ""}`;
     // A new gene or example starts a new run: nothing of the last run's
     // traces, trees or survey may be shown or saved as this one's.
     generation += 1;

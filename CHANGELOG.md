@@ -174,6 +174,11 @@ describe only what is current.
   bit, and `restrictTree` (`tree.js`) restricts a tree as
   `HifukuTree.restrict` does. `branchScore` (`metric.js`) gives the
   normalized branch-score distance of `BranchScoreMetric`, bit for bit.
+- A reader can drop FASTA alignments, or a ZIP, tar or gzip archive of
+  them, on the browser application's chart. The page builds the framework
+  and shows it as "Your alignments" in the example select. The readout
+  names each file that it did not load, with the reason. Newick files in
+  the same drop become layers of pins.
 - The browser application can build a framework from alignment files
   (`buildFramework` in `docs/app/build.js`), as `hifuku charts` and then
   `hifuku framework build` build one with their default settings. The
