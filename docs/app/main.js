@@ -9,7 +9,7 @@ import { createDiagnostics, probeMessage } from "./diagnostics.js";
 import { createTools, icon, ICONS } from "./tools.js";
 import { createPause, runSurvey } from "./driver.js";
 import { loadFramework, surveyJson } from "./format.js";
-import { makeTask, makeTasks, parseTask, prepareFramework } from "./inputs.js";
+import { makeTask, parseTask, prepareFramework } from "./inputs.js";
 import { buildFramework, chartChoices, stemOf, withChart } from "./build.js";
 import { alignmentFiles } from "./files.js";
 import { layerFromText, looksLikeNewick, pinKey, pinOfKey, placeLayer } from "./layers.js";
@@ -1129,8 +1129,8 @@ async function main() {
    */
   async function showFramework(shown) {
     framework = shown;
-    // Each gene's task, made from the FASTA texts and the run's parameters.
-    framework.tasks = await makeTasks(framework);
+    // A gene's task is made when its survey starts (launch); the chart needs
+    // only the gene's niche side (selectGene).
     // One set of kernels serves every framework.
     kernels ??= await Kernels.load(data(`kernels-${arithmetic.name}.json`));
     chartModel.set("support", framework.constants.wendland_support_factor);
@@ -1140,7 +1140,9 @@ async function main() {
   }
 
   function selectGene() {
-    const task = framework.tasks.find((/** @type {any} */ t) => t.gene === gene.value);
+    // The gene with the framework's run parameters: what the chart's grid
+    // follows (parseTask), before its task is made.
+    const task = { gene: gene.value, inputs: { requested: framework.requested } };
     genePin.textContent = task.gene;
     // A tree saved from the tree tool is named by the data, the gene and the niche.
     treeModel.set("download", `${datasetKey}-${task.gene}`);

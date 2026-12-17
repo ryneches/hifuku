@@ -142,7 +142,11 @@ export function frameworkTaxa(framework) {
 
 /** What each framework holds once built. @type {WeakMap<object, PreparedFramework>} */
 const PREPARED = new WeakMap();
-/** The parsed data of each task, built once. @type {WeakMap<object, ParsedTask>} */
+/**
+ * The parsed data of each task, built once for each framework, gene and
+ * set of run parameters, which are all that it reads.
+ * @type {WeakMap<object, Map<string, ParsedTask>>}
+ */
 const PARSED = new WeakMap();
 
 /**
@@ -193,7 +197,10 @@ function copyTree(t) {
  * @returns {ParsedTask}
  */
 export function parseTask(framework, task) {
-  const known = PARSED.get(task);
+  let made = PARSED.get(framework);
+  if (!made) PARSED.set(framework, (made = new Map()));
+  const key = `${task.gene}/${JSON.stringify(task.inputs.requested)}`;
+  const known = made.get(key);
   if (known) return known;
   const { anchors, chart, metric } = prepareFramework(framework);
   const alignment = readAlignment(framework.alignments[task.gene]);
@@ -204,7 +211,7 @@ export function parseTask(framework, task) {
     : requested.cell;
   const parsed = { alignment, startTrees: [start], anchors,
                    extent: gridExtent(chart.vertices, requested.origin), cell };
-  PARSED.set(task, parsed);
+  made.set(key, parsed);
   return parsed;
 }
 
