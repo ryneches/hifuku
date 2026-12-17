@@ -161,13 +161,24 @@ const PARSED = new WeakMap();
  * holds it (Framework.build, nj.nj_tree): from the gene's FASTA text, with
  * the framework's occupancy floor and the cap of the distance corrections.
  * Every taxon of the gene is in the framework's taxa, so no restriction
- * applies.
+ * applies.  A framework that buildFramework built holds each gene's tree
+ * already, and gives a copy of it, so that a caller that changes the tree
+ * does not change the framework's.
  * @param {any} framework @param {string} gene
+ * @returns {Tree}
  */
 export function geneTree(framework, gene) {
+  const held = framework.pool?.trees.get(gene);
+  if (held) return copyTree(held);
   const c = framework.constants;
   return njTree(readAlignment(framework.alignments[gene]),
                 { minOccupancy: c.min_occupancy, cap: c.saturated_dist });
+}
+
+/** A tree whose arrays are copies. @param {Tree} t @returns {Tree} */
+function copyTree(t) {
+  return { nLeaves: t.nLeaves, nNodes: t.nNodes, names: [...t.names], parent: [...t.parent],
+           left: [...t.left], right: [...t.right], edge: [...t.edge] };
 }
 
 /**
@@ -186,8 +197,7 @@ export function parseTask(framework, task) {
   if (known) return known;
   const { anchors, chart, metric } = prepareFramework(framework);
   const alignment = readAlignment(framework.alignments[task.gene]);
-  const c = framework.constants;
-  const start = njTree(alignment, { minOccupancy: c.min_occupancy, cap: c.saturated_dist });
+  const start = geneTree(framework, task.gene);
   const requested = task.inputs.requested;
   const cell = requested.cell === "auto"
     ? resonantCell(chart.vertices, start, anchors, metric)
