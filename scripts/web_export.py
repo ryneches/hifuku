@@ -374,6 +374,33 @@ def kernel_template(role: str, source: str) -> str:
     return template
 
 
+def defaults_file(app: Path) -> dict:
+    """What the page needs to build a framework from a reader's alignments:
+    the settings ``hifuku charts`` takes by default (model, metric weight,
+    occupancy floor), the default run parameters, and the constants and
+    layout, which are the same for every dataset apart from the occupancy
+    floor.  An export whose datasets differ in anything else is refused."""
+    from hifuku.constants import METRIC_W, MIN_TAXON_OCCUPANCY
+
+    files = {d: json.loads((app / "examples" / d / "framework.json").read_text())
+             for d in DATASETS}
+    shared = {}
+    for part in ("constants", "layout", "requested"):
+        values = {d: {k: v for k, v in f[part].items() if k != "min_occupancy"}
+                  for d, f in files.items()}
+        first, *rest = DATASETS
+        for d in rest:
+            if values[d] != values[first]:
+                differ = sorted(k for k in values[first] if values[d].get(k) != values[first][k])
+                raise RuntimeError(f"the {part} of {first} and {d} differ in {differ}")
+        shared[part] = values[first]
+    shared["constants"]["min_occupancy"] = float(MIN_TAXON_OCCUPANCY)
+    return {"schema": 1,
+            "settings": {"model": "auto", "w": float(METRIC_W),
+                         "min_occupancy": float(MIN_TAXON_OCCUPANCY)},
+            **shared}
+
+
 def shared_kernels(by_dataset: dict) -> dict:
     """The kernel file of each variant, one for every dataset.  An export
     whose datasets have different templates of a kernel in one variant is
@@ -912,6 +939,44 @@ def restricted_cases(ctx) -> list:
     return cases
 
 
+def built_framework_record(framework) -> dict:
+    """The framework that ``hifuku charts`` and then ``hifuku framework
+    build`` make from the alignments of ``framework`` with the default
+    settings, each alignment a file named by its label: its taxa, model
+    label, charts with their genes, digest, and the digest of every task
+    with the default run parameters.  The page builds the same framework
+    from the same texts (inputs.js, buildFramework)."""
+    import tempfile
+    import types
+    from hifuku.cli import _select_charts
+    from hifuku.constants import METRIC_W, MIN_TAXON_OCCUPANCY
+    from hifuku.framework import Framework
+    from hifuku.seal import params_dict
+    from hifuku.survey_io import SurveyRun
+
+    labels = sorted(a.label for a in framework.alignments)
+    with tempfile.TemporaryDirectory() as folder:
+        paths = []
+        for label in labels:
+            path = Path(folder) / f"{label}.fasta"
+            path.write_bytes(framework.alignment(label).source)
+            paths.append(path)
+        args = types.SimpleNamespace(model="auto", w=METRIC_W, min_occupancy=MIN_TAXON_OCCUPANCY)
+        spec, batch, _table, _chosen = _select_charts(args, paths, labels)
+        built = Framework.build(spec)
+        run = SurveyRun.prepare(batch, built, device="wgsl")
+    return {"settings": {"model": "auto", "w": float(METRIC_W),
+                         "min_occupancy": float(MIN_TAXON_OCCUPANCY)},
+            "taxa": list(built.taxon_table.labels), "model": built.model,
+            "charts": [{"anchors": list(c.anchors), "label": c.label,
+                        "genes": list(batch.work[i].genes)}
+                       for i, c in enumerate(built.charts)],
+            "framework_digest": built.digest(),
+            "requested": params_dict(run.params),
+            "tasks": [{"chart": int(t.chart), "gene": t.gene, "task_digest": t.digest}
+                      for t in run.tasks]}
+
+
 def host_math_tasks(dataset: str) -> dict:
     """The parsed data and the host-computed device inputs of every task of
     ``dataset`` on chart 0, and the framework's taxa and anchor trees."""
@@ -945,6 +1010,7 @@ def host_math_tasks(dataset: str) -> dict:
                       "charts": [list(c.anchors) for c in framework.charts],
                       "nj_newick": {a.label: a.nj_tree.as_newick() for a in framework.alignments},
                       "alignment_sha256": {a.label: a.alignment_sha256 for a in framework.alignments}},
+           "built": built_framework_record(framework),
            "tasks": {}}
     backend = WgslBackend()
     for task in (t for t in run.tasks if t.chart == 0):
@@ -1198,6 +1264,7 @@ def main(argv=None) -> None:
         for name, k in shared_kernels({d: e[0] for d, e in exported.items()}).items():
             _dump(args.app / f"kernels-{name}.json", k)
         _dump(args.fixtures / "setup.json", {d: e[1] for d, e in exported.items()})
+        _dump(args.app / "defaults.json", defaults_file(args.app))
         synthetic = json.loads((args.app / "examples" / "synthetic_2d"
                                 / "framework.json").read_text())
         _dump(args.fixtures / "params.json", params_fixture(synthetic["requested"]))

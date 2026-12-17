@@ -332,13 +332,16 @@ const TASKS = new WeakMap();
 export function makeTask(framework, gene) {
   let made = TASKS.get(framework);
   if (!made) TASKS.set(framework, (made = new Map()));
-  const known = made.get(gene);
+  const key = `${framework.chart.index}/${gene}`;
+  const known = made.get(key);
   if (known) return known;
   if (!(gene in framework.alignments)) throw new Error(`the framework has no gene ${gene}`);
   const c = framework.constants;
   const UTF8 = new TextEncoder();
-  const hash = async (/** @type {string} */ label) =>
-    /** @type {[string, string]} */ ([label, await sha256Hex(UTF8.encode(framework.alignments[label]))]);
+  // The SHA-256 of each alignment file: kept from its bytes when the page
+  // read the file, or else taken from the text.
+  const hash = async (/** @type {string} */ label) => /** @type {[string, string]} */ (
+    [label, framework.sha256?.[label] ?? await sha256Hex(UTF8.encode(framework.alignments[label]))]);
   const task = (async () => {
     const built = buildTask(framework, gene, framework.requested);
     const digest = await taskDigest({
@@ -347,16 +350,18 @@ export function makeTask(framework, gene) {
       model: framework.model, w: framework.metric_w, params: framework.requested, kinds: c.digested_params });
     return { ...built, task_digest: digest };
   })();
-  made.set(gene, task);
+  made.set(key, task);
   return task;
 }
 
 /**
- * The task of every gene of the framework, in the order of its alignments.
+ * The task of every gene of the framework on the chart it shows, in the
+ * order of the labels (Python's sorted order, which a framework stores its
+ * alignments in).
  * @param {any} framework
  */
 export function makeTasks(framework) {
-  return Promise.all(Object.keys(framework.alignments).map((gene) => makeTask(framework, gene)));
+  return Promise.all(Object.keys(framework.alignments).sort(pyCompare).map((gene) => makeTask(framework, gene)));
 }
 
 /**
