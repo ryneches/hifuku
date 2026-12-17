@@ -174,6 +174,9 @@ describe only what is current.
   bit, and `restrictTree` (`tree.js`) restricts a tree as
   `HifukuTree.restrict` does. `branchScore` (`metric.js`) gives the
   normalized branch-score distance of `BranchScoreMetric`, bit for bit.
+- The browser application keeps the run settings that the reader enters
+  (budget, tau, checkpoint size, seed), with consent, as the setting
+  "Run settings", which the settings tool lists and clears.
 - The browser application's Illuminate is a split button. Its **▾**
   opens the run settings: the budget, the halt's tau, the checkpoint size
   and the seed (the default, a random one, or the reader's own). The budget

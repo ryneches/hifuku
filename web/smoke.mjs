@@ -328,6 +328,25 @@ try {
   check(await panel.isVisible() && (await panel.getByLabel("Budget (variations)").inputValue()) !== ""
     && await panel.getByLabel("Halt tau").isEnabled(),
     "the ▾ beside the primary button opens the run settings, which can change during a pause");
+  // An entry is kept, with consent, and Clear in the settings tool removes
+  // it.  The run is paused here, so the entry is also the paused run's
+  // budget, which the check sets back before it clears, so that the runs
+  // after it keep the framework's budget.
+  const budgetField = panel.getByLabel("Budget (variations)");
+  const frameworkBudget = await budgetField.inputValue();
+  await budgetField.fill("30000");
+  await budgetField.dispatchEvent("change");
+  const keptRun = await page.evaluate(() => JSON.parse(localStorage.getItem("hifuku.runSettings") ?? "{}").budget);
+  await budgetField.fill(frameworkBudget);
+  await budgetField.dispatchEvent("change");
+  await page.locator(".hifuku-app .run-toggle").click();
+  await page.locator(".hifuku-app .rail-button[aria-controls=panel-settings]").click();
+  await page.getByRole("button", { name: "Clear run settings" }).click();
+  await page.locator(".hifuku-app .tool-settings .tool-close").click();
+  await page.locator(".hifuku-app .run-toggle").click();
+  check(keptRun === "30000" && await budgetField.inputValue() === frameworkBudget
+    && await page.evaluate(() => localStorage.getItem("hifuku.runSettings")) === null,
+    "the run settings are kept with consent, and Clear removes them");
   await page.locator(".hifuku-app .run-toggle").click();
 
   // The same gene again, paused at checkpoint 3 and resumed.

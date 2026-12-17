@@ -206,6 +206,33 @@ async function main() {
   const settings = createSettings((() => { try { return globalThis.localStorage ?? null; } catch { return null; } })(), {
     onChange: () => showSettings(),
   });
+  // What the reader entered in the run settings, kept as a setting: the
+  // budget, tau and checkpoint size as typed, the seed's mode and the
+  // reader's own seed.  A field the reader left empty takes the framework's.
+  const RUN_KEY = "hifuku.runSettings";
+  /** @type {{budget?: string, tau?: string, cadence?: string, seed?: string, ownSeed?: string}} */
+  let runForm = (() => {
+    try {
+      const saved = JSON.parse(settings.get(RUN_KEY) ?? "{}");
+      return saved && typeof saved === "object" ? saved : {};
+    } catch {
+      return {};
+    }
+  })();
+  /** Fill the run settings' fields from the form. */
+  const fillRunForm = () => {
+    cadenceInput.value = runForm.cadence ?? "";
+    seedOwn.value = runForm.ownSeed ?? "";
+    const mode = ["default", "random", "own"].includes(runForm.seed ?? "") ? runForm.seed : "default";
+    /** @type {HTMLInputElement} */ (runPanel.querySelector(`input[value=${mode}]`)).checked = true;
+  };
+  fillRunForm();
+  // Each change of a field is kept.
+  runPanel.addEventListener("change", () => {
+    runForm = { budget: budgetInput.value, tau: tauInput.value, cadence: cadenceInput.value.trim(),
+                seed: seedMode(), ownSeed: seedOwn.value };
+    settings.set(RUN_KEY, JSON.stringify(runForm));
+  });
   // The welcome: a few steps, and the request to save settings.  It shows at
   // each visit until the reader agrees to save.  Not md-button--primary,
   // which marks the page's one primary button.
@@ -443,6 +470,7 @@ async function main() {
   const durationText = el("span");
   durationChoice.addEventListener("input", () => treeModel.set("duration", Number(durationChoice.value)));
   const toolsText = el("span");
+  const runText = el("span");
   const probeList = el("ul", { class: "settings-list" });
   /** @type {Map<string, HTMLButtonElement>} */
   const clears = new Map();
@@ -464,6 +492,7 @@ async function main() {
       ...row(LABELS_KEY, el("label", { class: "settings-check" }, [labelsChoice, " Show leaf names"])),
       ...row(DURATION_KEY, el("span", {}, [durationChoice, " ", durationText])),
       ...row("hifuku.openTools", toolsText),
+      ...row(RUN_KEY, runText),
       ...row("hifuku.walkerProbe", probeList)]),
     el("p", {}, [clearAll]),
     el("p", {}, ["Clearing returns the page to its first state: it asks again before it saves anything."]));
@@ -480,6 +509,17 @@ async function main() {
     if (document.activeElement !== durationChoice) durationChoice.value = String(length);
     durationText.textContent = `${(length / 1000).toFixed(2)} s`;
     toolsText.textContent = [...tools.openIds()].map((id) => id[0].toUpperCase() + id.slice(1)).join(", ") || "none";
+    // Cleared run settings return the fields to the framework's values.
+    if (settings.get(RUN_KEY) === null && Object.keys(runForm).length) {
+      runForm = {};
+      fillRunForm();
+      budgetInput.value = tauInput.value = "";
+    }
+    const seedText = { default: "default seed", random: "random seed",
+      own: `seed ${runForm.ownSeed || "(none)"}` }[runForm.seed ?? "default"] ?? "default seed";
+    runText.textContent = settings.get(RUN_KEY) === null ? "the framework's"
+      : [`budget ${runForm.budget || "the framework's"}`, `tau ${runForm.tau || "the framework's"}`,
+        `checkpoint ${runForm.cadence || "auto"}`, seedText].join(", ");
     const lines = describeMeasurements(settings.get("hifuku.walkerProbe"));
     probeList.replaceChildren(...(lines.length ? lines : ["None yet"]).map((line) => el("li", {}, [line])));
     const kept = new Map(settings.items().map(([key, , saved]) => [key, saved]));
@@ -916,11 +956,13 @@ async function main() {
   function showRunSettings() {
     const r = framework?.requested;
     const running = lastResult !== null || state === "paused" || state === "running" || state === "stopping";
+    // A run shows its own settings; with none, the reader's entries, or
+    // else the framework's.
     if (document.activeElement !== budgetInput) {
-      budgetInput.value = String(running && runSettings.budget ? runSettings.budget : r?.n_iters ?? "");
+      budgetInput.value = String(running && runSettings.budget ? runSettings.budget : runForm.budget || (r?.n_iters ?? ""));
     }
     if (document.activeElement !== tauInput) {
-      tauInput.value = String(running && runSettings.tau ? runSettings.tau : r?.qd_tau ?? "");
+      tauInput.value = String(running && runSettings.tau ? runSettings.tau : runForm.tau || (r?.qd_tau ?? ""));
     }
     seedUsedText.textContent = seedUsed === null ? "" : `This survey's seed is ${seedUsed}.`;
   }
@@ -943,7 +985,6 @@ async function main() {
   runPanel.addEventListener("click", (e) => e.stopPropagation());
   document.addEventListener("click", () => showRunPanel(false));
   document.addEventListener("keydown", (e) => { if (e.key === "Escape") showRunPanel(false); });
-  /** @type {HTMLInputElement} */ (runPanel.querySelector("input[value=default]")).checked = true;
   /** The framework built from the alignments loaded, with every chart it offers. @type {any} */
   let built = null;
   /** The name of the data loaded, and its key for the names of downloads. */

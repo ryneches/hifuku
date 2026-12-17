@@ -18,6 +18,7 @@ export const ITEMS = {
   "hifuku.openTools": "Open tools",
   "hifuku.treeLabels": "Tree labels",
   "hifuku.treeDuration": "Tree transition",
+  "hifuku.runSettings": "Run settings",
   "hifuku.walkerProbe": "Measured walker counts",
 };
 
