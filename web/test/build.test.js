@@ -41,8 +41,11 @@ for (const dataset of ["synthetic_2d", "ncldv_markers"]) {
         expect(fw.chart).toBe(fw.charts[0]);
       });
 
-      test("the framework digest", async () => {
+      test("the framework digest, which is also the example's", async () => {
         expect((await built).framework_digest).toBe(want.framework_digest);
+        // The example is built from the same files with the same settings, so
+        // a reader who drops them gets the example's framework.
+        expect((await built).framework_digest).toBe(example.framework_digest);
       });
 
       test("the digest of every task, on every chart", async () => {

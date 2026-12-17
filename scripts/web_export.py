@@ -44,7 +44,7 @@ DATASETS = {
     "synthetic_2d": (ROOT / "studies" / "synthetic-2d" / "results_alignments"
                      / "20261211T083210Z", "gene*.fasta", "auto"),
     "ncldv_markers": (ROOT / "studies" / "ncldv-markers" / "results_core"
-                      / "20261211T084338Z", "*.faa", "lg"),
+                      / "20261211T084338Z", "*.faa", "auto"),
 }
 #: The survey seed of every exported task.
 SEED = 0

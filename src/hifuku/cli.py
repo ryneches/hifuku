@@ -199,12 +199,22 @@ def _select_charts(args, paths, labels):
     The anchors become a framework spec and the gene assignment becomes a batch,
     because a chart is a coordinate system and the genes put on it are work done
     inside one.
+
+    The alignments are taken in the sorted order of their labels, which is the
+    order ``Framework.build`` reads them in.  The chart selection and the
+    gene assignment break ties by position, and the order of a chart's anchors
+    fixes which corner is which, so alignments taken in the order they were
+    given would make the charts depend on that order: two orders of one set of
+    files could choose different charts, or one chart mirrored.
     """
     from hifuku.batch import Batch, WorkSpec
     from hifuku.charts import assign_genes, chart_table
     from hifuku.framework import FrameworkSpec
     from hifuku.metric import BranchScoreMetric
 
+    pairs = sorted(zip(labels, paths), key=lambda pair: pair[0])
+    labels = [label for label, _path in pairs]
+    paths = [path for _label, path in pairs]
     occupancy = getattr(args, "min_occupancy", MIN_TAXON_OCCUPANCY)
     _tt, trees, _model_label = _load_pool(paths, labels, args.model,
                                           min_occupancy=occupancy)

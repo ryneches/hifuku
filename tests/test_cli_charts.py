@@ -24,6 +24,7 @@ from hifuku.params import SelectionParams
 from hifuku.survey_io import Survey
 
 from tests.fixture_inputs import SYNTHETIC_2D as _SYNTH  # noqa: E402
+from tests.fixture_inputs import NCLDV_MARKERS  # noqa: E402
 
 pytestmark = pytest.mark.skipif(not (_SYNTH / "geneA.fasta").exists(),
                                 reason="synthetic dataset absent")
@@ -281,6 +282,26 @@ def test_selection_measures_the_trees_the_framework_builds(tmp_path,
              for info in framework.alignments}
     assert "T01" not in built["geneD"], "the fixture should drop a taxon"
     assert measured == built
+
+
+@pytest.mark.skipif(not (NCLDV_MARKERS / "capsid.faa").exists(), reason="NCLDV markers absent")
+@pytest.mark.parametrize("order", ["reversed", "shuffled"])
+def test_the_charts_do_not_depend_on_the_order_of_the_files(tmp_path, order):
+    """One set of alignments gives the same framework and batch files in any
+    order.  The selection and the assignment break ties by position, and a
+    chart's anchor order fixes its corners, so files taken in the order given
+    chose other charts, or one chart mirrored."""
+    import random
+    paths = sorted(str(p) for p in NCLDV_MARKERS.glob("*.faa"))
+    other = paths[::-1] if order == "reversed" else random.Random(7).sample(paths, len(paths))
+    assert other != paths
+    texts = []
+    for name, given in (("a", paths), ("b", other)):
+        out = tmp_path / name / "f.toml"
+        out.parent.mkdir()
+        main(["charts", *given, "--out", str(out), "--model", "lg"])
+        texts.append((out.read_text(), _batch_beside(out).read_text()))
+    assert texts[0] == texts[1]
 
 
 def test_selection_refuses_a_collapsed_triangle(tmp_path):

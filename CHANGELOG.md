@@ -174,6 +174,17 @@ describe only what is current.
   bit, and `restrictTree` (`tree.js`) restricts a tree as
   `HifukuTree.restrict` does. `branchScore` (`metric.js`) gives the
   normalized branch-score distance of `BranchScoreMetric`, bit for bit.
+- `hifuku charts` and `hifuku run` now choose charts from the
+  alignments in the sorted order of their labels, as `Framework.build`
+  reads them. Before, they took them in the order given. One set of files
+  in two orders could then give different charts, or the same chart with
+  its first two anchors exchanged, which draws it mirrored and gives other
+  coordinates and digests. A recipe written before this change keeps its
+  charts.
+- The NCLDV example of the browser application is exported with the model
+  "auto" (it reads "lg (auto)"), and its first chart is
+  capsid+capsid-polinto+rnapol1. Dropping its ten alignment files on the
+  page gives the example's framework, digest included.
 - A reader can drop FASTA alignments, or a ZIP, tar or gzip archive of
   them, on the browser application's chart. The page builds the framework
   and shows it as "Your alignments" in the example select. The readout
