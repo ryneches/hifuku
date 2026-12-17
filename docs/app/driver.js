@@ -1,6 +1,10 @@
 // The checkpoint loop of a survey.
 // Mirrors hifuku.driver.run_survey for a survey that starts from its seed,
 // with the live view in place of a monitor, a pause, and no resume from a file.
+// A survey runs in legs: the page may change the budget and the halt's tau
+// during a pause, and may carry a finished survey on with the same backend.
+// The budget and tau set how long the survey runs, and the survey records
+// their effect (the variations made, and beta at each checkpoint).
 
 import { SYSTEM_CLOCK } from "./clock.js";
 import { landscapeRow } from "./landscape.js";
@@ -17,12 +21,29 @@ import { minOf } from "./numeric.js";
  */
 
 /**
- * The outcome of a survey.
+ * How long a leg of a survey runs: its budget, as the variations of the
+ * whole survey; the tau of the QD-score halt rule; and whether the rule may
+ * halt it.  The page may change them while the run is paused, and a change
+ * starts a new leg.
+ * @typedef {{budget: number, tau: number, halt: boolean}} RunSettings
+ */
+
+/**
+ * A leg of a survey: the variations made before it, its settings, and how
+ * it ended (null while it goes on).
+ * @typedef {{from: number, budget: number, tau: number, halt: boolean,
+ *   to: number|null, ended: string|null}} Leg
+ */
+
+/**
+ * The outcome of a survey.  carry is the loop's state, from which a further
+ * leg goes on with the same backend (runSurvey's from).
  * @typedef {{stopReason: "halted"|"budget"|"stopped"|"device-lost"|"no-keys"|"paused",
  *   halted: boolean, haltIter: number, history: number[][], landscape: (number|null)[][],
  *   qd: number[][], moves: number[][], checkpointSeconds: number[], wallSeconds: number, pausedSeconds: number,
  *   elites: {i: number, j: number, logl: number, z: number|null, lam: number[]|null, newick: string|null}[],
- *   dropped: number|null, capacity: number|null, hostRng: object, lostMessage: string|null}} SurveyResult
+ *   dropped: number|null, capacity: number|null, hostRng: object, lostMessage: string|null,
+ *   legs: Leg[], carry: any}} SurveyResult
  */
 
 /**
@@ -84,21 +105,33 @@ export function createPause() {
  * clock gives the time in milliseconds (now) and a promise that resolves
  * after a number of milliseconds (after); a test passes its own, so that
  * what the run records of time does not depend on the machine.
+ * settings are the run's settings, read at each checkpoint; by default the
+ * task's: its budget, its tau, and its halt.  from is the carry of
+ * a finished survey of the same backend, which this run carries on.
  * @param {{onCheckpoint?: (cp: Checkpoint) => void|Promise<void>,
  *   onPause?: (result: SurveyResult) => void|Promise<void>,
  *   pause?: ReturnType<typeof createPause>, signal?: AbortSignal, lost?: Promise<string>,
- *   clock?: Clock}} [options]
+ *   clock?: Clock, settings?: RunSettings, from?: any}} [options]
  * @returns {Promise<SurveyResult>}
  */
 export async function runSurvey(b, framework,
-                                { onCheckpoint, onPause, pause, signal, lost, clock = SYSTEM_CLOCK } = {}) {
+                                { onCheckpoint, onPause, pause, signal, lost, clock = SYSTEM_CLOCK,
+                                  settings, from } = {}) {
   const task = b.task;
   const p = task.params;
   const C = framework.constants;
   if (p.halt_rule !== "qd_score") throw new Error(`the halt rule ${p.halt_rule} is not supported here`);
-  const started = clock.now();
+  /** By default the task's: its checkpoints of its budget, its tau and its halt. @type {RunSettings} */
+  const run = settings ?? { budget: task.n_checkpoints * task.per_checkpoint, tau: p.qd_tau,
+                            halt: task.asks_for_a_halt };
+  /**
+   * The variations at which the budget ends: whole checkpoints, at least
+   * one, as driver.run_survey counts them (n_iters // per_checkpoint).
+   */
+  const limit = () => Math.max(1, Math.floor(run.budget / task.per_checkpoint)) * task.per_checkpoint;
+  const started = clock.now() - (from ? from.elapsedMs : 0);
   /** The milliseconds spent paused, which wall_seconds leaves out. */
-  let pausedMs = 0;
+  let pausedMs = from ? from.pausedMs : 0;
   /** @type {string|null} */
   let lostMessage = null;
   lost?.then((m) => { lostMessage = m; });
@@ -120,21 +153,44 @@ export async function runSurvey(b, framework,
     return { ij, logl, floor };
   };
 
+  // The rows of the survey, carried on from a finished survey or begun here.
   /** @type {number[][]} */
-  const history = [];
+  const history = from ? from.history.map((/** @type {number[]} */ r) => [...r]) : [];
   /** @type {(number|null)[][]} */
-  const landscape = [];
+  const landscape = from ? from.landscape.map((/** @type {number[]} */ r) => [...r]) : [];
   /** @type {[number, number, number][]} */
-  const qd = [];
+  const qd = from ? from.qd.map((/** @type {[number, number, number]} */ r) => [...r]) : [];
   /** @type {number[][]} */
-  const moves = [];
+  const moves = from ? from.moves.map((/** @type {number[]} */ r) => [...r]) : [];
   /** @type {number[]} */
-  const checkpointSeconds = [];
+  const checkpointSeconds = from ? [...from.checkpointSeconds] : [];
+  /** @type {Leg[]} */
+  const legs = from ? from.legs.map((/** @type {Leg} */ l) => ({ ...l })) : [];
   let halted = false;
   let haltIter = -1;
   /** @type {SurveyResult["stopReason"]} */
   let stopReason = "budget";
-  let last = { ij: new Int32Array(0), logl: new Float64Array(0), floor: 0 };
+  let last = from ? from.last : { ij: new Int32Array(0), logl: new Float64Array(0), floor: 0 };
+  /**
+   * The loop's own bookkeeping: the rate rule's window, the variations made,
+   * the parents' keys and how many of them are read, and the counters at
+   * the last checkpoint.
+   * @type {{cpNew: number[], cpGain: number[], total: number, keys: Int32Array, nCopied: number,
+   *   prevKeys: number, prevGain: number, prevMoves: ArrayLike<number|bigint>, stats: any}|null}
+   */
+  let loop = from ? { ...from.loop, cpNew: [...from.loop.cpNew], cpGain: [...from.loop.cpGain] } : null;
+  /** Start a leg with the settings of now, at the variations made so far. @param {number} at */
+  const startLeg = (at) => legs.push({ from: at, budget: run.budget, tau: run.tau, halt: run.halt, to: null, ended: null });
+  /** End the leg that goes on. @param {number} at @param {string} why */
+  const endLeg = (at, why) => {
+    const leg = legs.at(-1);
+    if (leg && leg.ended === null) Object.assign(leg, { to: at, ended: why });
+  };
+  /** Whether the settings differ from those of the leg that goes on. */
+  const changed = () => {
+    const leg = legs.at(-1);
+    return !leg || leg.budget !== run.budget || leg.tau !== run.tau || leg.halt !== run.halt;
+  };
 
   /**
    * The survey as it stands.  The rows are copied, so a survey that the page
@@ -149,73 +205,79 @@ export async function runSurvey(b, framework,
     checkpointSeconds: [...checkpointSeconds],
     wallSeconds: (clock.now() - started - pausedMs) / 1000, pausedSeconds: pausedMs / 1000,
     elites: done.elites,
-    dropped: done.dropped, capacity: done.capacity, hostRng: b.hostRngState(), lostMessage });
+    dropped: done.dropped, capacity: done.capacity, hostRng: b.hostRngState(), lostMessage,
+    legs: legs.map((l) => ({ ...l })),
+    carry: loop && { history, landscape, qd, moves, checkpointSeconds, legs: legs.map((l) => ({ ...l })), last,
+                     loop: { ...loop, cpNew: [...loop.cpNew], cpGain: [...loop.cpGain] },
+                     elapsedMs: clock.now() - started, pausedMs } });
 
   try {
-    let stats = await b.readStats();
-    let keys = await b.readKeys(0);
-    history.push([0, stats.nKeys, stats.best, NaN, NaN]);
-    last = await elitesAt(floorOf(stats.best));
-    landscape.push(landscapeRow(last.ij, last.logl, last.floor, C));
-    qd.push(qdRow(last.logl, []));
-    moves.push(new Array(stats.moves.length).fill(0));
-    /** @type {number[]} */
-    const cpNew = [];
-    /** @type {number[]} */
-    const cpGain = [];
-    let total = 0;
-    let nCopied = stats.nKeys;
-    let prevKeys = stats.nKeys;
-    let prevGain = stats.gain;
-    let prevMoves = stats.moves;
+    if (!loop) {
+      const stats = await b.readStats();
+      const keys = await b.readKeys(0);
+      history.push([0, stats.nKeys, stats.best, NaN, NaN]);
+      last = await elitesAt(floorOf(stats.best));
+      landscape.push(landscapeRow(last.ij, last.logl, last.floor, C));
+      qd.push(qdRow(last.logl, []));
+      moves.push(new Array(stats.moves.length).fill(0));
+      loop = { cpNew: [], cpGain: [], total: 0, keys, nCopied: stats.nKeys,
+               prevKeys: stats.nKeys, prevGain: stats.gain, prevMoves: stats.moves, stats };
+    }
+    const s = loop;
+    startLeg(s.total);
 
     const submit = async (/** @type {number} */ floor) => {
       const begun = clock.now();
-      await b.submitBatch(keys, task.per_checkpoint, floor);
+      await b.submitBatch(s.keys, task.per_checkpoint, floor);
       return (clock.now() - begun) / 1000;
     };
 
-    if (keys.length === 0) {
+    if (s.keys.length === 0) {
       stopReason = "no-keys";
+    } else if (s.total >= limit()) {
+      // A survey carried on to a budget it has already reached runs nothing.
+      stopReason = "budget";
     } else {
-      let seconds = await submit(floorOf(stats.best));
-      for (let cp = 0; cp < task.n_checkpoints; cp++) {
+      let seconds = await submit(floorOf(s.stats.best));
+      for (;;) {
         // Every read of the checkpoint comes first, and its rows are pushed
         // together after them, so a device lost during a read leaves the
         // rows of every earlier checkpoint whole and of equal length.
-        stats = await b.readStats();
+        const stats = await b.readStats();
         const elites = await elitesAt(floorOf(stats.best));
-        const fresh = stats.nKeys > nCopied ? await b.readKeys(nCopied) : null;
+        const fresh = stats.nKeys > s.nCopied ? await b.readKeys(s.nCopied) : null;
         const map = onCheckpoint ? await b.readMap() : null;
 
-        total += task.per_checkpoint;
+        s.stats = stats;
+        s.total += task.per_checkpoint;
         last = elites;
         checkpointSeconds.push(seconds);
-        cpNew.push(stats.nKeys - prevKeys);
-        cpGain.push(stats.gain - prevGain);
-        prevKeys = stats.nKeys;
-        prevGain = stats.gain;
-        moves.push(Array.from(stats.moves, (m, k) => Number(m - prevMoves[k])));
-        prevMoves = stats.moves;
-        const [coverage, precision] = windowedRates(cpNew, cpGain, stats.eliteRange || 1,
+        s.cpNew.push(stats.nKeys - s.prevKeys);
+        s.cpGain.push(stats.gain - s.prevGain);
+        s.prevKeys = stats.nKeys;
+        s.prevGain = stats.gain;
+        const before = s.prevMoves;
+        moves.push(Array.from(stats.moves, (m, k) => Number(m - /** @type {any} */ (before[k]))));
+        s.prevMoves = stats.moves;
+        const [coverage, precision] = windowedRates(s.cpNew, s.cpGain, stats.eliteRange || 1,
           p.rate_window, stats.nKeys);
-        history.push([total, stats.nKeys, stats.best, coverage, precision]);
+        history.push([s.total, stats.nKeys, stats.best, coverage, precision]);
         qd.push(qdRow(last.logl, qd));
         landscape.push(landscapeRow(last.ij, last.logl, last.floor, C));
         const { halts, beta } = qdDecision(history.slice(-qd.length).map((r) => r[0]), qd,
-          p.qd_tau, C.halt_qd_guard_doublings, C.halt_qd_guard_variations);
-        const halting = task.asks_for_a_halt && halts;
+          run.tau, C.halt_qd_guard_doublings, C.halt_qd_guard_variations);
+        const halting = run.halt && halts;
         if (halting) {
           halted = true;
-          haltIter = total;
+          haltIter = s.total;
         }
         if (fresh) {
-          keys = Int32Array.from([...keys, ...fresh]);
-          nCopied = stats.nKeys;
+          s.keys = Int32Array.from([...s.keys, ...fresh]);
+          s.nCopied = stats.nKeys;
         }
-        const more = cp + 1 < task.n_checkpoints && !halting && keys.length > 0;
+        const more = s.total < limit() && !halting && s.keys.length > 0;
         if (onCheckpoint) {
-          await onCheckpoint({ index: cp + 1, iters: total, nFilled: stats.nKeys, best: stats.best,
+          await onCheckpoint({ index: history.length - 1, iters: s.total, nFilled: stats.nKeys, best: stats.best,
             beta, map, final: !more || Boolean(signal?.aborted) });
         }
         if (lostMessage !== null) throw new Error(lostMessage);
@@ -250,6 +312,13 @@ export async function runSurvey(b, framework,
             stopReason = "stopped";
             break;
           }
+          // Settings changed during the pause start a new leg; a budget the
+          // survey has already reached ends it.
+          if (changed()) {
+            endLeg(s.total, "changed");
+            startLeg(s.total);
+          }
+          if (s.total >= limit()) break;
         }
         seconds = await submit(floorOf(stats.best));
       }
@@ -281,5 +350,8 @@ export async function runSurvey(b, framework,
     dropped = done.dropped;
     capacity = done.capacity;
   }
+  endLeg(loop?.total ?? 0, stopReason);
+  // A survey whose device is lost cannot be carried on.
+  if (stopReason === "device-lost") loop = null;
   return resultOf(stopReason, { elites, dropped, capacity });
 }
