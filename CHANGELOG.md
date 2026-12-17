@@ -174,6 +174,10 @@ describe only what is current.
   bit, and `restrictTree` (`tree.js`) restricts a tree as
   `HifukuTree.restrict` does. `branchScore` (`metric.js`) gives the
   normalized branch-score distance of `BranchScoreMetric`, bit for bit.
+- The trace's replay moves the playhead through every checkpoint at an
+  even pace, where it skipped the checkpoints whose tree did not change.
+- The chart's contour view draws its map past the canvas's edges, so a pan
+  or a zoom out shows the map, not empty space, until it is drawn again.
 - The browser application builds a framework in a Web Worker, so the
   page goes on drawing and answering while it builds the trees and
   chooses the charts. `make bundle` (esbuild, a new development
