@@ -322,17 +322,18 @@ const TASKS = new WeakMap();
 
 /**
  * The task of a gene on the framework's chart, with its task digest, as
- * SurveyRun.prepare makes it for a batch of the framework's run parameters
- * (framework.requested), starting from nothing.  Made once for each
- * framework and gene.
+ * SurveyRun.prepare makes it for a batch of the given run parameters
+ * (by default the framework's), starting from nothing.  Made once for each
+ * framework, chart, gene and set of parameters.
  * @param {any} framework  framework.json
  * @param {string} gene
+ * @param {any} [requested]  the run parameters, as the batch asks for them
  * @returns {Promise<any>}
  */
-export function makeTask(framework, gene) {
+export function makeTask(framework, gene, requested = framework.requested) {
   let made = TASKS.get(framework);
   if (!made) TASKS.set(framework, (made = new Map()));
-  const key = `${framework.chart.index}/${gene}`;
+  const key = `${framework.chart.index}/${gene}/${JSON.stringify(requested)}`;
   const known = made.get(key);
   if (known) return known;
   if (!(gene in framework.alignments)) throw new Error(`the framework has no gene ${gene}`);
@@ -343,11 +344,11 @@ export function makeTask(framework, gene) {
   const hash = async (/** @type {string} */ label) => /** @type {[string, string]} */ (
     [label, framework.sha256?.[label] ?? await sha256Hex(UTF8.encode(framework.alignments[label]))]);
   const task = (async () => {
-    const built = buildTask(framework, gene, framework.requested);
+    const built = buildTask(framework, gene, requested);
     const digest = await taskDigest({
       scheme: c.digest_scheme, framework: framework.framework_digest,
       anchors: await Promise.all(framework.chart.anchors.map(hash)), gene: await hash(gene),
-      model: framework.model, w: framework.metric_w, params: framework.requested, kinds: c.digested_params });
+      model: framework.model, w: framework.metric_w, params: requested, kinds: c.digested_params });
     return { ...built, task_digest: digest };
   })();
   made.set(key, task);

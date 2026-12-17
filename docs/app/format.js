@@ -27,6 +27,10 @@ function finite(value) {
  * The survey as JSON: the framework and task it ran, the engine and device,
  * every per-checkpoint row, how it stopped, and the elites with their trees.
  * Seals are not computed, but every field a seal is computed from is here.
+ * A survey carried on past a pause with new settings, or past its halt or
+ * budget (Continue), lists its legs: the variations made before each, its
+ * budget, tau and halt, where it ended and why.  n_iters is the budget the
+ * survey began with.
  * @param {any} framework
  * @param {any} task
  * @param {import("./driver.js").SurveyResult} result
@@ -36,7 +40,7 @@ export function surveyJson(framework, task, result, device) {
   const p = task.params;
   return finite({
     format: "hifuku-web-survey",
-    schema_version: 3,
+    schema_version: 4,
     dataset: framework.dataset,
     framework_digest: framework.framework_digest,
     model: framework.model,
@@ -61,6 +65,7 @@ export function surveyJson(framework, task, result, device) {
     halted: result.halted,
     halt_iter: result.haltIter,
     stop_reason: result.stopReason,
+    legs: result.legs ?? [],
     wall_seconds: result.wallSeconds,
     paused_seconds: result.pausedSeconds,
     host_rng: result.hostRng,

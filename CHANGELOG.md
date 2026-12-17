@@ -174,6 +174,13 @@ describe only what is current.
   bit, and `restrictTree` (`tree.js`) restricts a tree as
   `HifukuTree.restrict` does. `branchScore` (`metric.js`) gives the
   normalized branch-score distance of `BranchScoreMetric`, bit for bit.
+- The browser application's Illuminate is a split button. Its **▾**
+  opens the run settings: the budget, the halt's tau, the checkpoint size
+  and the seed (the default, a random one, or the reader's own). The budget
+  and tau can change during a pause. After a run, **Continue** carries the
+  survey on: past a halt, to the budget with the halt off; past the
+  budget, to a larger budget, twice as much larger at each Continue in a
+  row. The downloaded survey (schema 4) lists its legs.
 - Digest scheme 4 (`hifuku-digest-4`): the task digest no longer covers
   the budget (`n_iters`) or the halt's tau (`qd_tau`). They set how long a
   survey runs, and the record holds their effect as outcomes: the

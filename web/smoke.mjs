@@ -303,11 +303,32 @@ try {
   check(survey.gene === "geneB" && survey.elites.length > 0 && survey.elites.every(
     (/** @type {any} */ e) => typeof e.newick === "string"), "the survey downloads as JSON with its trees");
 
-  // The same gene again, paused at checkpoint 3 and resumed.
-  check((await primary.textContent()) === "Restart", "after a run the primary button reads Restart");
-  check(await page.locator(".hifuku-app .controls .md-button:not(.md-button--primary)", { hasText: "Restart" })
-    .isHidden(), "after a run only one Restart button shows");
+  // After a run, Continue carries it on, and Restart begins it again.
+  const secondaryRestart = page.locator(".hifuku-app .controls .md-button:not(.md-button--primary)", { hasText: "Restart" });
+  check((await primary.textContent()) === "Continue" && await secondaryRestart.isVisible(),
+    "after a run the primary button reads Continue, and Restart shows beside it");
+  const before = survey.history.length - 1;
   await primary.click();
+  await reached(before + 1);
+  await primary.click();
+  await page.getByRole("button", { name: "Resume" }).waitFor({ timeout: 120000 });
+  const [carriedFile] = await Promise.all([page.waitForEvent("download"),
+    page.getByRole("button", { name: "Download JSON" }).click()]);
+  const carried = JSON.parse(await readFile(await carriedFile.path(), "utf8"));
+  check(carried.legs.length === 2 && carried.legs[1].from === survey.history.at(-1)[0]
+    && JSON.stringify(carried.history.slice(0, survey.history.length)) === JSON.stringify(survey.history),
+    "Continue carries the run on in a second leg, its history going on from the first");
+
+  // The run settings, behind the ▾ of the split button.
+  await page.locator(".hifuku-app .run-toggle").click();
+  const panel = page.locator(".hifuku-app .run-settings");
+  check(await panel.isVisible() && (await panel.getByLabel("Budget (variations)").inputValue()) !== ""
+    && await panel.getByLabel("Halt tau").isEnabled(),
+    "the ▾ beside the primary button opens the run settings, which can change during a pause");
+  await page.locator(".hifuku-app .run-toggle").click();
+
+  // The same gene again, paused at checkpoint 3 and resumed.
+  await secondaryRestart.click();
   await reached(3);
   await primary.click();
   await page.getByRole("button", { name: "Resume" }).waitFor({ timeout: 120000 });
@@ -336,7 +357,6 @@ try {
   await primary.click();
   await page.getByRole("button", { name: "Resume" }).waitFor({ timeout: 120000 });
   // A double click on Restart while paused starts one run, which can pause.
-  const secondaryRestart = page.locator(".hifuku-app .controls .md-button:not(.md-button--primary)", { hasText: "Restart" });
   await secondaryRestart.dblclick();
   await reached(2);
   const afterRestart = await primary.textContent();
@@ -532,12 +552,13 @@ try {
   check(afterTap === "rest" && afterUp === "open" && await sheetHeight() === "rest",
     "on a phone a tap on the grip lowers and raises the sheet, and a swipe moves it up and down");
   // Restart and Download are in a menu, with the data, the examples, the
-  // diagnostics and the help; after a run the primary button is Restart.
+  // diagnostics and the help; after a run the primary button is Continue.
   await phone.locator(".hifuku-app .more").tap();
   const menuItems = await phone.locator(".hifuku-app .menu button:visible").allTextContents();
-  check(JSON.stringify(menuItems) === JSON.stringify(["Download JSON", "Open alignments…",
-    ...Object.values(EXAMPLE_NAMES), "Diagnostics", "Help", "Settings"]),
-    "on a phone the menu holds Download, Open alignments, the examples, the diagnostics, the help and the settings, and Restart only while the primary button is not Restart");
+  check(JSON.stringify(menuItems) === JSON.stringify(["Restart", "Download JSON", "Open alignments…",
+    ...Object.values(EXAMPLE_NAMES), "Diagnostics", "Help", "Settings"])
+    && (await phone.locator(".hifuku-app .md-button--primary").textContent()) === "Continue",
+    "on a phone the menu holds Restart, Download, Open alignments, the examples, the diagnostics, the help and the settings, after a run whose primary button is Continue");
   // The diagnostics open over the trace and the tree, and their close button
   // shows the trace and the tree again.
   await phone.locator(".hifuku-app .menu button", { hasText: "Diagnostics" }).tap();

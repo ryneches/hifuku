@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { controlsFor, nextState } from "../../docs/app/controls.js";
+import { continueSettings, controlsFor, nextState } from "../../docs/app/controls.js";
 
 test("each state has its primary label and its enabled controls", () => {
   expect(controlsFor("ready")).toEqual({ primary: { label: "Illuminate", enabled: true, animated: false },
@@ -10,8 +10,19 @@ test("each state has its primary label and its enabled controls", () => {
     restart: false, download: false, selectors: false });
   expect(controlsFor("paused")).toEqual({ primary: { label: "Resume", enabled: true, animated: false },
     restart: true, download: true, selectors: true });
-  expect(controlsFor("finished")).toEqual({ primary: { label: "Restart", enabled: true, animated: false },
+  expect(controlsFor("finished")).toEqual({ primary: { label: "Continue", enabled: true, animated: false },
+    restart: true, download: true, selectors: true });
+  expect(controlsFor("ended")).toEqual({ primary: { label: "Restart", enabled: true, animated: false },
     restart: false, download: true, selectors: true });
+});
+
+test("a finished run is continued or restarted; an ended run only restarted", () => {
+  expect(nextState("finished", "primary")).toBe("running");
+  expect(nextState("finished", "restart")).toBe("running");
+  expect(nextState("running", "ended")).toBe("ended");
+  expect(nextState("paused", "ended")).toBe("ended");
+  expect(nextState("ended", "primary")).toBe("running");
+  expect(() => nextState("ended", "restart")).toThrow(/ended/);
 });
 
 test("the primary button runs, asks for a pause, resumes and restarts", () => {
@@ -36,6 +47,31 @@ test("restart and a new selection discard a paused or finished run", () => {
   expect(nextState("paused", "select")).toBe("ready");
   expect(nextState("finished", "select")).toBe("ready");
   expect(nextState("ready", "select")).toBe("ready");
+});
+
+test("Continue after a halt runs on to the budget, with the halt off", () => {
+  const settings = { budget: 6400, tau: 0.25, halt: true };
+  const next = continueSettings("halted", 2560, settings, true, 640, 6400);
+  expect(next).toEqual({ settings: { budget: 6400, tau: 0.25, halt: false }, raise: 6400 });
+});
+
+test("Continue after the budget raises it, by twice as much each time, with the halt on", () => {
+  let s = { budget: 6400, tau: 0.25, halt: false };
+  let raise = 6400;
+  const budgets = [];
+  for (let k = 0; k < 3; k++) {
+    ({ settings: s, raise } = continueSettings("budget", s.budget, s, true, 640, raise));
+    budgets.push(s.budget);
+    expect(s.halt).toBe(true);
+  }
+  expect(budgets).toEqual([12800, 25600, 51200]);
+});
+
+test("a run that halted at its budget is raised, and a budget the reader raised is run to", () => {
+  expect(continueSettings("halted", 6400, { budget: 6400, tau: 0.25, halt: true }, true, 640, 100).settings.budget)
+    .toBe(6500);
+  expect(continueSettings("budget", 6400, { budget: 9000, tau: 0.25, halt: true }, true, 640, 100))
+    .toEqual({ settings: { budget: 9000, tau: 0.25, halt: true }, raise: 100 });
 });
 
 test("an event that the state does not allow is refused", () => {

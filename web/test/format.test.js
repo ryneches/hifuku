@@ -30,8 +30,12 @@ test("the survey JSON has every field of the format, and is strict JSON", async 
   const out = surveyJson(fw, b.task, await runSurvey(b, fw),
     { engine: "wgsl-browser", adapter: "test", arithmetic: arithmetic.name });
   for (const key of ["framework_digest", "task_digest", "history", "landscape", "qd", "elites",
-                     "stop_reason", "host_rng", "params", "precision"])
+                     "stop_reason", "host_rng", "params", "precision", "legs"])
     expect(out).toHaveProperty(key);
+  // An unbroken run is one leg, from no variations to the last.
+  expect(out.legs).toHaveLength(1);
+  expect(out.legs[0].from).toBe(0);
+  expect(out.legs[0].to).toBe(out.history.at(-1)[0]);
   expect(JSON.parse(JSON.stringify(out))).toEqual(out);
   expect(out.elites.every((/** @type {any} */ e) => typeof e.newick === "string")).toBe(true);
   // Each elite's chart coordinates lie within its niche.
@@ -43,7 +47,7 @@ test("the survey JSON has every field of the format, and is strict JSON", async 
       expect(e.lam[n]).toBeLessThanOrEqual(origin + (k + 1) * cell + 1e-12);
     });
   }
-  expect(out.schema_version).toBe(3);
+  expect(out.schema_version).toBe(4);
   b.release();
   opened.device.destroy();
 });

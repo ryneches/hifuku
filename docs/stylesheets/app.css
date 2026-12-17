@@ -152,6 +152,28 @@
 /* The primary button glints while a run goes on.  The glint is a layer that
    moves by transform, which the browser animates apart from the page's
    script, so the work of a checkpoint does not make it stutter. */
+/* The split button: Illuminate, and the ▾ of the run settings joined to it. */
+.hifuku-app .split { display: flex; }
+.hifuku-app .split .md-button--primary { border-top-right-radius: 0; border-bottom-right-radius: 0; }
+.hifuku-app .controls .split .run-toggle { padding: 0.35em 0.5em; border-top-left-radius: 0; border-bottom-left-radius: 0;
+  border-left-width: 0; color: var(--md-primary-fg-color); border-color: var(--md-primary-fg-color); }
+.hifuku-app .controls .split .run-toggle[aria-expanded="true"] {
+  background: color-mix(in srgb, var(--md-primary-fg-color) 12%, transparent); }
+.hifuku-app .controls .split .run-toggle[disabled] { opacity: 0.45; cursor: default; pointer-events: none; }
+.hifuku-app .run-settings { display: none; }
+.hifuku-app.run-open .run-settings { display: grid; gap: 0.6rem; position: absolute; top: 100%; right: 0.6rem; z-index: 5;
+  width: min(20rem, calc(100% - 1.2rem)); padding: 0.8rem; background: var(--md-default-bg-color);
+  border-radius: 0.3rem; box-shadow: var(--md-shadow-z2); font-size: 0.75rem; }
+.hifuku-app .run-settings label { display: grid; grid-template-columns: 1fr 7rem; align-items: center; gap: 0.5rem; }
+.hifuku-app .run-settings input[type=number], .hifuku-app .run-settings input[type=text] { font: inherit;
+  padding: 0.2rem 0.4rem; border-radius: 0.2rem; border: 1px solid var(--md-default-fg-color--lighter);
+  background: var(--md-default-bg-color); color: var(--md-default-fg-color); min-width: 0; }
+.hifuku-app .run-settings input:invalid { border-color: var(--md-accent-fg-color); }
+.hifuku-app .run-settings fieldset { border: 0; margin: 0; padding: 0; display: grid; gap: 0.3rem; }
+.hifuku-app .run-settings legend { padding: 0; margin-bottom: 0.2rem; }
+.hifuku-app .run-settings .seed-choice { display: flex; align-items: center; gap: 0.3rem; grid-template-columns: none; }
+.hifuku-app .run-settings .seed-choice input[type=number] { width: 7rem; margin-left: auto; }
+.hifuku-app .run-settings .seed-used, .hifuku-app .run-settings .run-note { color: var(--hf-muted); margin: 0; }
 .hifuku-app .md-button--primary { position: relative; overflow: hidden; }
 .hifuku-app .md-button--primary.running::after {
   content: ""; position: absolute; inset: 0; pointer-events: none;

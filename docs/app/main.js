@@ -4,12 +4,12 @@
 
 import { Backend } from "./backend.js";
 import { createAnnouncer } from "./announce.js";
-import { controlsFor, nextState } from "./controls.js";
+import { continueSettings, controlsFor, nextState } from "./controls.js";
 import { createDiagnostics, probeMessage } from "./diagnostics.js";
 import { createTools, icon, ICONS } from "./tools.js";
 import { createPause, runSurvey } from "./driver.js";
 import { loadFramework, surveyJson } from "./format.js";
-import { makeTasks, parseTask, prepareFramework } from "./inputs.js";
+import { makeTask, makeTasks, parseTask, prepareFramework } from "./inputs.js";
 import { buildFramework, chartChoices, stemOf, withChart } from "./build.js";
 import { alignmentFiles } from "./files.js";
 import { layerFromText, looksLikeNewick, pinKey, pinOfKey, placeLayer } from "./layers.js";
@@ -149,6 +149,34 @@ async function main() {
   ]);
   const go = /** @type {HTMLButtonElement} */ (el("button",
     { class: "md-button md-button--primary", type: "button" }, ["Illuminate"]));
+  // The run settings, behind the ▾ of the split button.  The budget and tau
+  // set how long a survey runs, and can change during a pause; the
+  // checkpoint size and the seed make the task, and take effect when a
+  // survey starts.
+  const runToggle = /** @type {HTMLButtonElement} */ (el("button", { class: "md-button run-toggle", type: "button",
+    "aria-label": "Run settings", title: "Run settings", "aria-haspopup": "dialog", "aria-expanded": "false",
+    "aria-controls": "hifuku-run-settings" }, ["▾"]));
+  /** @param {Record<string, string>} attrs */
+  const input = (attrs) => /** @type {HTMLInputElement} */ (el("input", attrs));
+  const budgetInput = input({ type: "number", min: "1", step: "1", inputmode: "numeric" });
+  const tauInput = input({ type: "number", min: "0.01", max: "0.99", step: "0.01", inputmode: "decimal" });
+  const cadenceInput = input({ type: "text", placeholder: "auto", inputmode: "numeric", pattern: "auto|[0-9]+" });
+  /** @param {string} value @param {string} text */
+  const seedChoice = (value, text) => el("label", { class: "seed-choice" },
+    [el("input", { type: "radio", name: "hifuku-seed", value }), ` ${text}`]);
+  const seedOwn = input({ type: "number", min: "0", step: "1", inputmode: "numeric", "aria-label": "Your seed" });
+  const seedUsedText = el("span", { class: "seed-used" });
+  const runPanel = el("div", { class: "run-settings", id: "hifuku-run-settings", role: "dialog",
+    "aria-label": "Run settings" }, [
+    el("label", {}, ["Budget (variations) ", budgetInput]),
+    el("label", {}, ["Halt tau ", tauInput]),
+    el("label", {}, ["Checkpoint size (variations) ", cadenceInput]),
+    el("fieldset", {}, [el("legend", {}, ["Seed"]), seedChoice("default", "Default"), seedChoice("random", "Random"),
+      el("label", { class: "seed-choice" }, [el("input", { type: "radio", name: "hifuku-seed", value: "own" }), " Your own ",
+        seedOwn]), seedUsedText]),
+    el("p", { class: "run-note" }, ["The budget and tau can change during a pause, and the survey records each " +
+      "change as a new leg. The checkpoint size and the seed take effect when a survey starts."]),
+  ]);
   const restart = /** @type {HTMLButtonElement} */ (el("button",
     { class: "md-button", type: "button", hidden: "" }, ["Restart"]));
   const save = /** @type {HTMLButtonElement} */ (el("button",
@@ -243,7 +271,8 @@ async function main() {
   const more = el("button", { class: "more", type: "button", "aria-label": "More actions", "aria-haspopup": "menu",
     "aria-expanded": "false", "aria-controls": "hifuku-menu" }, ["⋮"]);
   root.append(
-    el("div", { class: "controls" }, [picker, pickers, el("div", { class: "actions" }, [go, restart, save, more, menu])]),
+    el("div", { class: "controls" }, [picker, pickers, el("div", { class: "actions" },
+      [el("div", { class: "split" }, [go, runToggle]), runPanel, restart, save, more, menu])]),
     progress,
     el("div", { class: "workspace" }, [canvasArea, grip, side, rail]),
     el("div", { class: "statusbar" }, [nicheLabel, readout, status]),
@@ -851,6 +880,70 @@ async function main() {
 
   /** @type {any} */
   let framework = null;
+  /** The settings of the leg that runs, which the run settings edit (driver.js, RunSettings). */
+  const runSettings = { budget: 0, tau: 0, halt: true };
+  /** The raise of the budget at the next Continue after the budget (continueSettings). */
+  let raise = 0;
+  /** The finished survey that Continue carries on, or null. @type {import("./driver.js").SurveyResult|null} */
+  let lastResult = null;
+  /** The seed of the survey that runs, or of the last one. @type {number|null} */
+  let seedUsed = null;
+  /** The seed mode chosen in the run settings. */
+  const seedMode = () => /** @type {HTMLInputElement|null} */ (runPanel.querySelector("input[name=hifuku-seed]:checked"))
+    ?.value ?? "default";
+  /** A whole number from a field, or null when it holds none. @param {HTMLInputElement} f */
+  const wholeOf = (f) => (/^\d+$/.test(f.value.trim()) ? Number(f.value.trim()) : null);
+  /**
+   * The run parameters for a new survey: the framework's, with the budget,
+   * tau, checkpoint size and seed of the run settings.  A field that holds
+   * no valid value keeps the framework's.
+   */
+  function requestedNow() {
+    const r = { ...framework.requested };
+    const budget = wholeOf(budgetInput);
+    if (budget !== null && budget > 0) r.n_iters = budget;
+    const tau = Number(tauInput.value);
+    if (tauInput.value !== "" && tau > 0 && tau < 1) r.qd_tau = tau;
+    const cadence = cadenceInput.value.trim();
+    if (cadence === "" || cadence === "auto") r.checkpoint_every = "auto";
+    else if (/^\d+$/.test(cadence) && Number(cadence) > 0) r.checkpoint_every = Number(cadence);
+    const mode = seedMode();
+    if (mode === "random") r.seed = crypto.getRandomValues(new Uint32Array(1))[0];
+    else if (mode === "own" && wholeOf(seedOwn) !== null && Number.isSafeInteger(wholeOf(seedOwn))) r.seed = wholeOf(seedOwn);
+    return r;
+  }
+  /** Show the run settings: those of the run, or else the framework's. */
+  function showRunSettings() {
+    const r = framework?.requested;
+    const running = lastResult !== null || state === "paused" || state === "running" || state === "stopping";
+    if (document.activeElement !== budgetInput) {
+      budgetInput.value = String(running && runSettings.budget ? runSettings.budget : r?.n_iters ?? "");
+    }
+    if (document.activeElement !== tauInput) {
+      tauInput.value = String(running && runSettings.tau ? runSettings.tau : r?.qd_tau ?? "");
+    }
+    seedUsedText.textContent = seedUsed === null ? "" : `This survey's seed is ${seedUsed}.`;
+  }
+  // A budget or tau typed while a survey can go on is the next leg's.
+  budgetInput.addEventListener("change", () => {
+    const budget = wholeOf(budgetInput);
+    if (budget !== null && budget > 0) runSettings.budget = budget;
+  });
+  tauInput.addEventListener("change", () => {
+    const tau = Number(tauInput.value);
+    if (tau > 0 && tau < 1) runSettings.tau = tau;
+  });
+  /** Show or hide the run settings. @param {boolean} show */
+  const showRunPanel = (show) => {
+    root.classList.toggle("run-open", show);
+    runToggle.setAttribute("aria-expanded", String(show));
+    if (show) showRunSettings();
+  };
+  runToggle.addEventListener("click", (e) => { e.stopPropagation(); showRunPanel(!root.classList.contains("run-open")); });
+  runPanel.addEventListener("click", (e) => e.stopPropagation());
+  document.addEventListener("click", () => showRunPanel(false));
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape") showRunPanel(false); });
+  /** @type {HTMLInputElement} */ (runPanel.querySelector("input[value=default]")).checked = true;
   /** The framework built from the alignments loaded, with every chart it offers. @type {any} */
   let built = null;
   /** The name of the data loaded, and its key for the names of downloads. */
@@ -896,6 +989,11 @@ async function main() {
     gene.disabled = chartSelect.disabled = !c.selectors || busy || !framework;
     // Nothing runs until there is data.
     if (!framework) go.disabled = true;
+    // The run settings show at any time, and change while no run is going.
+    runToggle.disabled = !framework;
+    const live = state === "running" || state === "stopping" || busy;
+    for (const f of Array.from(runPanel.querySelectorAll("input"))) f.disabled = live;
+    showRunSettings();
   }
   /** @param {import("./controls.js").RunEvent} event */
   function move(event) {
@@ -1039,6 +1137,7 @@ async function main() {
    * its backend can be released.  Its result is then ignored.
    */
   async function discard() {
+    lastResult = null;
     if (!current) return;
     generation += 1;
     control?.abort();
@@ -1056,7 +1155,35 @@ async function main() {
     await discard();
     selectGene();
     move(event);
-    const exported = framework.tasks.find((/** @type {any} */ t) => t.gene === gene.value);
+    lastResult = null;
+    await launch(null);
+  }
+
+  /** Carry a finished run on: the next leg, by why the run stopped (continueSettings). */
+  async function carryOn() {
+    const result = /** @type {import("./driver.js").SurveyResult} */ (lastResult);
+    const task = /** @type {Backend} */ (backend).task;
+    const done = result.history.at(-1)?.[0] ?? 0;
+    const next = continueSettings(result.stopReason, done, runSettings, task.asks_for_a_halt,
+      task.per_checkpoint, raise);
+    Object.assign(runSettings, next.settings);
+    raise = next.raise;
+    showRunSettings();
+    // The trees and the survey kept at the end are not those of the run that
+    // goes on.
+    session.trees = new Map();
+    session.output = null;
+    move("primary");
+    await launch(result.carry);
+  }
+
+  /**
+   * Run a leg: a new survey from its seed (from null), or the finished one
+   * carried on.  It returns when the leg has started; current holds it until
+   * it ends.
+   * @param {any} from  the carry of the finished survey, or null
+   */
+  async function launch(from) {
     const asked = generation;
     pause = createPause();
     control = new AbortController();
@@ -1064,20 +1191,32 @@ async function main() {
     const thisPause = pause;
     current = (async () => {
       try {
-        diagnostics.clearFit();
-        diagnostics.setState("opening the survey");
-        readout.textContent = "Opening the survey...";
-        backend = await Backend.open(opened.device, /** @type {Kernels} */ (kernels), arithmetic, framework, exported,
-          { adapterInfo: opened.adapterInfo, storage: settings.storage, report: (event) => {
-            const message = probeMessage(event);
-            if (message === null || asked !== generation) return;
-            readout.textContent = message;
-            diagnostics.setState(message);
-          } });
+        if (!from) {
+          const asked0 = requestedNow();
+          const exported = await makeTask(framework, gene.value, asked0);
+          if (asked !== generation) return;
+          diagnostics.clearFit();
+          diagnostics.setState("opening the survey");
+          readout.textContent = "Opening the survey...";
+          backend = await Backend.open(opened.device, /** @type {Kernels} */ (kernels), arithmetic, framework,
+            exported, { adapterInfo: opened.adapterInfo, storage: settings.storage, report: (event) => {
+              const message = probeMessage(event);
+              if (message === null || asked !== generation) return;
+              readout.textContent = message;
+              diagnostics.setState(message);
+            } });
+          const t = backend.task;
+          Object.assign(runSettings, { budget: t.params.n_iters, tau: t.params.qd_tau, halt: t.asks_for_a_halt });
+          raise = t.params.n_iters;
+          seedUsed = asked0.seed;
+          showRunSettings();
+        }
         // The task sized to the walker count this device holds.
-        const task = backend.task;
-        progress.setAttribute("aria-valuemax", String(task.n_checkpoints));
-        if (backend.fit) {
+        const task = /** @type {Backend} */ (backend).task;
+        /** The checkpoints of the budget, which a pause or Continue can change. */
+        const ofBudget = () => Math.max(1, Math.floor(runSettings.budget / task.per_checkpoint));
+        progress.setAttribute("aria-valuemax", String(ofBudget()));
+        if (!from && backend?.fit) {
           diagnostics.setFit(backend.fit, backend.deviceBytes(), task.grid, task.inputs.requested.cell);
         }
         diagnostics.setState("running");
@@ -1087,8 +1226,8 @@ async function main() {
         let lastIters = 0;
         let runSeconds = 0;
         restartClock = () => { clock = performance.now(); diagnostics.setState("running"); };
-        const result = await runSurvey(backend, framework, {
-          signal, lost: opened.lost, pause: thisPause,
+        const result = await runSurvey(/** @type {Backend} */ (backend), framework, {
+          signal, lost: opened.lost, pause: thisPause, settings: runSettings, from,
           onCheckpoint: async (cp) => {
             if (asked !== generation) return;
             // Each elite's place, for the contour view: read before the next
@@ -1126,21 +1265,24 @@ async function main() {
               // checkpoint, so the tree widget asks again for the one it shows.
               treeModel.set("trees", {});
             }
-            bar.style.width = `${(100 * cp.index) / task.n_checkpoints}%`;
+            const of = ofBudget();
+            bar.style.width = `${Math.min(100, (100 * cp.index) / of)}%`;
+            progress.setAttribute("aria-valuemax", String(of));
             progress.setAttribute("aria-valuenow", String(cp.index));
-            readout.textContent = `Checkpoint ${cp.index} of ${task.n_checkpoints}: ` +
+            readout.textContent = `Checkpoint ${cp.index} of ${of}: ` +
               `${cp.iters.toLocaleString()} variations, ${cp.nFilled} niches, ` +
               `best log-likelihood ${loglText(cp.best)}` +
               (cp.beta === null ? "" : `, growth exponent ${cp.beta.toFixed(3)}`) + ".";
-            announce.progress(`Checkpoint ${cp.index} of ${task.n_checkpoints}, ${cp.nFilled} niches, ` +
+            announce.progress(`Checkpoint ${cp.index} of ${of}, ${cp.nFilled} niches, ` +
               `best log-likelihood ${loglText(cp.best)}.`);
           },
           onPause: (r) => {
             if (asked !== generation) return;
             keep(task, r);
             diagnostics.setState("paused");
-            readout.textContent = `Paused at checkpoint ${r.history.length - 1} of ${task.n_checkpoints}. ` +
-              "Resume goes on with the survey; Restart begins it again.";
+            readout.textContent = `Paused at checkpoint ${r.history.length - 1} of ${ofBudget()}. ` +
+              "Resume goes on with the survey, with the budget and tau of the run settings; " +
+              "Restart begins it again.";
             announce.urgent(readout.textContent);
             move("paused");
             // The run has paused, so the next press is a new one, however
@@ -1153,17 +1295,24 @@ async function main() {
           stopped: "Stopped.", paused: "Paused.",
           "device-lost": `The GPU was lost (${result.lostMessage}). Reload the page to start again.`,
           "no-keys": "The seed tree did not land on the chart." }[result.stopReason];
-        readout.textContent += ` ${reason} ${result.elites.length} elites in ${result.wallSeconds.toFixed(1)} s.`;
+        // A survey that stopped at its halt or its budget can be carried on.
+        const carried = result.carry !== null && (result.stopReason === "halted" || result.stopReason === "budget");
+        const next = !carried ? ""
+          : result.stopReason === "halted" ? " Continue runs it on to its budget, with the halt off."
+            : " Continue raises its budget and runs on.";
+        readout.textContent += ` ${reason} ${result.elites.length} elites in ${result.wallSeconds.toFixed(1)} s.${next}`;
         diagnostics.setState(reason.replace(/\.$/, "").toLowerCase());
         announce.urgent(`${reason} ${result.elites.length} elites.`);
         keep(task, result);
-        move("finished");
+        lastResult = carried ? result : null;
+        move(carried ? "finished" : "ended");
       } catch (error) {
         if (asked !== generation) return;
         readout.textContent = `The survey failed: ${error instanceof Error ? error.message : String(error)}`;
         diagnostics.setState("failed");
         announce.urgent(readout.textContent);
-        move("finished");
+        lastResult = null;
+        move("ended");
       }
     })();
   }
@@ -1240,8 +1389,10 @@ async function main() {
     if (now - pressedAt < SETTLE_MS) return;
     pressedAt = now;
     act(async () => {
-      if (state === "ready" || state === "finished") {
+      if (state === "ready" || state === "ended") {
         await start("primary");
+      } else if (state === "finished") {
+        await carryOn();
       } else if (state === "running") {
         pause.request();
         move("primary");

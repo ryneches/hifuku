@@ -2,8 +2,13 @@
 // The page draws its buttons from controlsFor and moves between states with
 // nextState, so the rules are in one place and can be tested alone.
 
-/** @typedef {"ready"|"running"|"stopping"|"paused"|"finished"} RunState */
-/** @typedef {"primary"|"restart"|"paused"|"finished"|"select"} RunEvent */
+/**
+ * finished: the run stopped at its halt or its budget, and Continue carries
+ * it on.  ended: the run cannot be carried on (it failed, or the device was
+ * lost), and only a new run can follow.
+ * @typedef {"ready"|"running"|"stopping"|"paused"|"finished"|"ended"} RunState
+ */
+/** @typedef {"primary"|"restart"|"paused"|"finished"|"ended"|"select"} RunEvent */
 /**
  * @typedef {{primary: {label: string, enabled: boolean, animated: boolean},
  *   restart: boolean, download: boolean, selectors: boolean}} Controls
@@ -20,18 +25,22 @@ const CONTROLS = {
     restart: false, download: false, selectors: false },
   paused: { primary: { label: "Resume", enabled: true, animated: false },
     restart: true, download: true, selectors: true },
-  finished: { primary: { label: "Restart", enabled: true, animated: false },
+  finished: { primary: { label: "Continue", enabled: true, animated: false },
+    restart: true, download: true, selectors: true },
+  ended: { primary: { label: "Restart", enabled: true, animated: false },
     restart: false, download: true, selectors: true },
 };
 
 /** @type {Record<RunState, Partial<Record<RunEvent, RunState>>>} */
 const NEXT = {
   ready: { primary: "running", select: "ready" },
-  running: { primary: "stopping", finished: "finished" },
-  stopping: { paused: "paused", finished: "finished" },
+  running: { primary: "stopping", finished: "finished", ended: "ended" },
+  stopping: { paused: "paused", finished: "finished", ended: "ended" },
   // A run can end during a pause, when the device is lost.
-  paused: { primary: "running", restart: "running", select: "ready", finished: "finished" },
-  finished: { primary: "running", select: "ready" },
+  paused: { primary: "running", restart: "running", select: "ready", finished: "finished", ended: "ended" },
+  // Continue carries the run on; Restart begins it again.
+  finished: { primary: "running", restart: "running", select: "ready" },
+  ended: { primary: "running", select: "ready" },
 };
 
 /**
@@ -54,4 +63,27 @@ export function nextState(state, event) {
   const next = NEXT[state][event];
   if (next === undefined) throw new Error(`a run that is ${state} does not take the event ${event}`);
   return next;
+}
+
+/**
+ * The settings of the leg that Continue starts, by why the run stopped.
+ * A run that halted before its budget runs on to the budget, with the halt
+ * off.  A run that used its budget gets a larger one, the variations made
+ * plus raise, with the halt as the run asked for it; the next raise is
+ * twice as large, so that each Continue in a row goes further.  A budget
+ * the reader raised beyond the variations made is run to as it is.
+ * @param {"halted"|"budget"|string} stopReason
+ * @param {number} done  the variations made
+ * @param {import("./driver.js").RunSettings} settings
+ * @param {boolean} askedHalt  whether the run asked for a halt
+ * @param {number} perCheckpoint
+ * @param {number} raise  the raise of a budget, this time
+ * @returns {{settings: import("./driver.js").RunSettings, raise: number}}
+ */
+export function continueSettings(stopReason, done, settings, askedHalt, perCheckpoint, raise) {
+  const limit = Math.max(1, Math.floor(settings.budget / perCheckpoint)) * perCheckpoint;
+  if (done < limit) {
+    return { settings: stopReason === "halted" ? { ...settings, halt: false } : { ...settings }, raise };
+  }
+  return { settings: { ...settings, budget: done + raise, halt: askedHalt }, raise: 2 * raise };
 }

@@ -37,9 +37,20 @@ hide:
 
     ### Run a survey
 
-    Press **Illuminate**. The chart fills as the survey finds trees. The same button stops the survey
-    at its next checkpoint, and resumes it. **Restart** begins it again.
-    **Download JSON** saves the survey.
+    Press **Illuminate**. The chart fills as the survey finds trees. The
+    same button stops the survey at its next checkpoint, and resumes it.
+    **Restart** begins it again. **Download JSON** saves the survey.
+    The **▾** beside it opens the run settings: the budget in variations,
+    the tau of the halt rule, the checkpoint size, and the seed (the
+    default, a random one, or your own). The budget and tau can change
+    during a pause, and the survey records each change as a new leg. The
+    checkpoint size and the seed take effect when a survey starts.
+
+    When a survey ends, **Continue** carries it on. A survey that the halt
+    rule stopped runs on to its budget, with the halt off. A survey that
+    used its budget gets a larger one, and runs until it halts or uses
+    that; each Continue in a row raises the budget by twice as much as the
+    one before.
 
     ### Read the chart
 
