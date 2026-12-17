@@ -244,10 +244,10 @@ test("the deck goes to the first point, replays and pauses, and goes to the late
   play.click();
   expect(play.getAttribute("aria-label")).toBe("Pause");
   vi.advanceTimersByTime(250);
-  expect(m.get("playhead")).toEqual({ key: "a", x: 300 });
+  expect(m.get("playhead")).toEqual({ key: "a", x: 200 });
   play.click();
   vi.advanceTimersByTime(1000);
-  expect(m.get("playhead")).toEqual({ key: "a", x: 300 });
+  expect(m.get("playhead")).toEqual({ key: "a", x: 200 });
   expect(play.getAttribute("aria-label")).toBe("Replay from the playhead");
   latest.click();
   expect(m.get("playhead")).toBeNull();
@@ -297,7 +297,7 @@ test("a press puts the playhead on the nearest point, and a drag scrubs it", asy
   cleanup();
 });
 
-test("a double click replays from its point through each change, one step each step ms", async () => {
+test("a double click replays from its point through every point, one step each step ms", async () => {
   const { m, el, cleanup, key, line } = await playable("tp3", 250);
   key("Home");
   const p0 = parseFloat(line.style.left);
@@ -305,9 +305,13 @@ test("a double click replays from its point through each change, one step each s
   const over = /** @type {HTMLElement} */ (el.querySelector(".u-over"));
   over.dispatchEvent(new MouseEvent("dblclick", { clientX: p0, clientY: 10 }));
   expect(m.get("playhead")).toEqual({ key: "a", x: 100 });
-  vi.advanceTimersByTime(250);
-  expect(m.get("playhead")).toEqual({ key: "a", x: 300 });
-  // The last change is the last point: the replay ends on the latest point.
+  // A point whose value is the one before it takes its step too, so the
+  // playhead moves at an even pace.
+  for (const x of [200, 300, 400]) {
+    vi.advanceTimersByTime(250);
+    expect(m.get("playhead")).toEqual({ key: "a", x });
+  }
+  // The last point: the replay ends on the latest point.
   vi.advanceTimersByTime(250);
   expect(m.get("playhead")).toBeNull();
   cleanup();

@@ -81,8 +81,9 @@ hide:
     The trace shows how the niche's best log-likelihood rose. Its playhead
     works like a video player's: click a point to see the niche's tree at
     that checkpoint, or drag along the trace to move through its trees. The
-    buttons beside the niche's name rewind to the first point, replay the
-    changes from the playhead (or pause the replay), and fast-forward to
+    buttons beside the niche's name rewind to the first point, replay
+    each checkpoint from the playhead at an even pace (or pause the
+    replay), and fast-forward to
     the latest tree. While the playhead is on the last point, the tree
     follows the run.
 

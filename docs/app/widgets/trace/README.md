@@ -85,9 +85,11 @@ under the pointer take its place.
 | Enter or space | replay from the playhead, or from the first point, or pause a replay |
 | End or Escape | stop a replay, and follow the latest point |
 
-A replay moves the playhead from its point to each later point where the
-value changes, one step each `step` ms, and ends on the latest point, whose
-value is the value of the last change. A press or a key stops it. A drag
+A replay moves the playhead from its point to each later point, one step
+each `step` ms, and ends on the latest point. A point whose value is the
+value before it takes its step too, so the playhead moves through the
+checkpoints at an even pace, and the tree holds still where it does not
+change. A press or a key stops it. A drag
 does not zoom the plot. The plot's overlay has a grab cursor and
 `touch-action: pan-y`, so a sideways drag with a finger scrubs and a
 vertical one scrolls the page. The label names the x with the `labels`

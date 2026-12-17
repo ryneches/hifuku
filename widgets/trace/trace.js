@@ -338,15 +338,17 @@ function render({ model, el }) {
     updateDeck();
   };
   /**
-   * Play the row from point k: the playhead moves to each later point where
-   * the value changes, one step each stepMs, and then follows the latest
-   * point, whose value is the value of the last change.
+   * Play the row from point k: the playhead moves to each later point, one
+   * step each stepMs, and then follows the latest point.  A point whose tree
+   * is the tree before it takes its step too, so the playhead moves through
+   * the checkpoints at an even pace and the tree holds still where it does
+   * not change.
    * @param {number} k
    */
   const replayFrom = (k) => {
     stopReplay();
     if (!shownRow) return;
-    const steps = changes(shownRow.row.y).filter((j) => j > k);
+    const steps = shownRow.row.x.map((_x, j) => j).filter((j) => j > k);
     setPlayhead(k);
     const step = () => {
       const next = steps.shift();
