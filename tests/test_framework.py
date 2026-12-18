@@ -267,3 +267,72 @@ def test_a_mismatch_in_one_environment_says_the_inputs_differ(synthetic_spec):
     b = Framework.build(FrameworkSpec(**{**synthetic_spec.__dict__, "w": 0.25}))
     report = explain_mismatch(a, b)
     assert "same environment" in report
+
+
+# ---- recording which search chose the anchors ------------------------------
+
+def _searched(**over):
+    """A SearchResult standing for one the search would return."""
+    import numpy as np
+
+    from hifuku.framework_search import SearchResult
+
+    fields = dict(
+        pool=np.array([0, 1, 2]), chosen=np.array([0]),
+        anchors=[("gA", "gB", "gC")], genes=[["gA", "gB", "gC", "gD"]],
+        score=0.3882, seed=7, draws=59, quantile=0.05, confidence=0.95,
+        discarded=3, exhaustive=False, heuristic_score=0.41,
+        heuristic_won=False, loose_frame=True,
+        scored=[((0, 1, 2), 0.3882)])
+    return SearchResult(**{**fields, **over})
+
+
+def _spec_with(result, tmp_path):
+    """Write a framework file carrying ``result``, and read it back."""
+    import tomllib
+
+    from hifuku.framework import search_toml_lines
+
+    spec = FrameworkSpec(
+        alignments={"gA": "a.faa", "gB": "b.faa", "gC": "c.faa",
+                    "gD": "d.faa"},
+        charts=[("gA", "gB", "gC")], model="lg", w=0.5, min_occupancy=0.0)
+    path = tmp_path / "f.toml"
+    path.write_text("\n".join(spec.as_toml_lines()
+                              + search_toml_lines(result)) + "\n")
+    return spec, tomllib.loads(path.read_text())
+
+
+def test_a_framework_file_keeps_the_search_that_chose_it(tmp_path):
+    """The seed has to survive, because a run is reproduced from it."""
+    result = _searched()
+    spec, raw = _spec_with(result, tmp_path)
+    assert raw["search"]["seed"] == result.seed
+    assert raw["search"]["draws"] == result.draws
+    assert raw["search"]["confidence"] == pytest.approx(result.confidence)
+    assert raw["search"]["quantile"] == pytest.approx(result.quantile)
+    assert raw["search"]["score"] == pytest.approx(result.score)
+    assert raw["search"]["discarded"] == result.discarded
+    assert raw["search"]["loose_frame"] == result.loose_frame
+    assert raw["search"]["heuristic_won"] == result.heuristic_won
+
+
+def test_the_reader_ignores_the_search_it_does_not_model(tmp_path):
+    """A framework is a coordinate system; how it was picked is about it."""
+    spec, raw = _spec_with(_searched(), tmp_path)
+    assert FrameworkSpec.from_mapping(raw).charts == spec.charts
+    assert FrameworkSpec.from_mapping(raw).alignments == spec.alignments
+
+
+def test_an_exhaustive_search_claims_no_confidence(tmp_path):
+    """Every pool was scored, so there is no sample to be confident about."""
+    _spec, raw = _spec_with(_searched(exhaustive=True, draws=20), tmp_path)
+    assert raw["search"]["exhaustive"] is True
+    assert "confidence" not in raw["search"]
+    assert "quantile" not in raw["search"]
+
+
+def test_a_heuristic_score_that_is_not_a_number_is_left_out(tmp_path):
+    """The spreading pool is not always usable, and then it has no score."""
+    _spec, raw = _spec_with(_searched(heuristic_score=float("inf")), tmp_path)
+    assert "heuristic_score" not in raw["search"]
