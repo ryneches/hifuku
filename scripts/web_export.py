@@ -818,7 +818,11 @@ def selection_record(framework) -> dict:
     from hifuku.metric import BranchScoreMetric
     labels = sorted(a.label for a in framework.alignments)
     trees = [framework.alignment(label).nj_tree for label in labels]
-    table = chart_table(trees, labels, BranchScoreMetric(w=framework.metric_w))
+    # The fixture carries the misfit of every gene on every triple, which the
+    # page's tests read, so this asks for the whole array rather than the
+    # charts that were chosen.
+    table = chart_table(trees, labels, BranchScoreMetric(w=framework.metric_w),
+                        measure_fit=True)
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", LooseAnchorFrameWarning)
         rows = table.select()
