@@ -135,7 +135,7 @@ def search_frameworks(trees, labels, metric, k: int, *, genes=None,
                       gene_trees=None, draws: int | None = None,
                       quantile: float = SEARCH_QUANTILE,
                       confidence: float = SEARCH_CONFIDENCE,
-                      seed: int = 0, workers: int | None = None,
+                      seed: int = 0,
                       tol: float = 0.01, q_min: float | None = None,
                       b_frac_min: float | None = None) -> SearchResult:
     """Search for a pool of ``k`` anchors that charts these genes well.
@@ -143,6 +143,11 @@ def search_frameworks(trees, labels, metric, k: int, *, genes=None,
     The gene trees and the whole distance graph are measured once, and each
     candidate pool reads the submatrix its anchors span, so a pool has no
     distance of its own to measure.
+
+    The pools are scored one after another.  They are independent, so they
+    could be scored apart, but the work inside one is already NumPy over small
+    matrices and the arithmetic that dominates it is the weighted majorization,
+    which is a sequence of steps rather than a batch.
 
     Parameters
     ----------
@@ -163,9 +168,6 @@ def search_frameworks(trees, labels, metric, k: int, *, genes=None,
         pool is scored and the search is exhaustive.
     seed : int
         Fixes the draws, so a search repeats.
-    workers : int, optional
-        Score the pools in this many processes.  The pools are independent, so
-        this changes only the time.
     tol, q_min, b_frac_min : optional
         Passed to :meth:`~hifuku.charts.ChartTable.select`.
 
@@ -214,34 +216,12 @@ def search_frameworks(trees, labels, metric, k: int, *, genes=None,
         return _score_pool(pool, trees, labels, D, B, metric, genes,
                            gene_trees, tol, q_min, b_frac_min)
 
-    results, discarded = [], 0
-    if workers and workers > 1:
-        import multiprocessing
-        from concurrent.futures import ProcessPoolExecutor
-
-        # Spawned, not forked.  This process holds threads of its own, NumPy's
-        # among them, and forking one that does can deadlock the child.  A
-        # spawned child imports this module afresh, which is why the work a
-        # pool does is a module-level function taking picklable arguments.
-        with ProcessPoolExecutor(
-                max_workers=int(workers),
-                mp_context=multiprocessing.get_context("spawn")) as pool_executor:
-            futures = [pool_executor.submit(
-                _score_pool, c, trees, labels, D, B, metric, genes,
-                gene_trees, tol, q_min, b_frac_min) for c in candidates]
-            raw = []
-            for candidate, future in zip(candidates, futures):
-                try:
-                    raw.append((candidate, future.result()))
-                except ValueError:
-                    raw.append((candidate, None))
-    else:
-        raw = []
-        for candidate in candidates:
-            try:
-                raw.append((candidate, score(candidate)))
-            except ValueError:
-                raw.append((candidate, None))
+    results, discarded, raw = [], 0, []
+    for candidate in candidates:
+        try:
+            raw.append((candidate, score(candidate)))
+        except ValueError:
+            raw.append((candidate, None))
 
     for candidate, outcome in raw:
         if outcome is None:

@@ -106,31 +106,19 @@ def test_the_heuristic_pool_is_scored_too(small_pool):
     assert result.score <= result.heuristic_score + 1e-12
 
 
-def test_workers_do_not_change_the_result(small_pool):
-    """The pools are independent, so running them apart changes nothing."""
-    trees, labels, metric = small_pool
-    one = search_frameworks(trees, labels, metric, k=3, draws=6, seed=3)
-    many = search_frameworks(trees, labels, metric, k=3, draws=6, seed=3,
-                             workers=2)
-    assert one.pool.tolist() == many.pool.tolist()
-    assert one.score == pytest.approx(many.score)
+def test_the_search_starts_no_subprocess(small_pool):
+    """The scoring stays in this process.
 
-
-def test_the_workers_are_not_started_by_forking(small_pool):
-    """Forking a process that already holds threads can deadlock the child.
-
-    This session holds threads: NumPy's own and, under xdist, the runner's.
-    The search must start its workers by spawning them instead.
+    The pools are independent, so they could be scored apart, but a process per
+    pool pays to start an interpreter and to copy the trees into it, and the
+    work inside one pool is already NumPy over small matrices.
     """
-    import warnings as _warnings
+    import multiprocessing
 
     trees, labels, metric = small_pool
-    with _warnings.catch_warnings(record=True) as caught:
-        _warnings.simplefilter("always")
-        search_frameworks(trees, labels, metric, k=3, draws=4, seed=3,
-                          workers=2)
-    forked = [w for w in caught if "fork()" in str(w.message)]
-    assert not forked, f"the search forked its workers: {forked[0].message}"
+    before = len(multiprocessing.active_children())
+    search_frameworks(trees, labels, metric, k=3, draws=6, seed=3)
+    assert len(multiprocessing.active_children()) == before
 
 
 # ---- what the search refuses -----------------------------------------------
