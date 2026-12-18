@@ -17,7 +17,9 @@ import pytest
 
 from hifuku.alignment import load_alignment
 from hifuku.archive import _set_global_leaf_indices, _vary
+from hifuku.anchor_triangle import anchor_distances
 from hifuku.charts import (ChartTable, _pairwise, assign_genes, chart_table,
+                           pool_table,
                            smacof)
 from hifuku.metric import BranchScoreMetric
 from hifuku.nj import nj_tree
@@ -75,6 +77,21 @@ def test_building_a_table_measures_no_misfit(pool):
     """The table is the measurement a candidate pool needs, and no more."""
     trees, labels, metric = pool
     assert chart_table(trees, labels, metric).fit is None
+
+
+def test_a_pool_table_equals_one_measured_from_scratch(pool):
+    """Slicing the whole graph must give what measuring the pool alone gives."""
+    trees, labels, metric = pool
+    D, B = anchor_distances(trees, metric)
+    picked = [0, 1, 3, 4]
+    sliced = pool_table(picked, trees, labels, D, B, metric,
+                        genes=labels, gene_trees=trees)
+    direct = chart_table([trees[i] for i in picked],
+                         [labels[i] for i in picked], metric,
+                         genes=labels, gene_trees=trees)
+    np.testing.assert_allclose(sliced.D, direct.D, equal_nan=True)
+    np.testing.assert_allclose(sliced.Q, direct.Q, equal_nan=True)
+    assert sliced.labels == direct.labels
 
 
 # ---- the table -------------------------------------------------------------

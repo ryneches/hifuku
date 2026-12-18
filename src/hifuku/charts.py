@@ -685,14 +685,8 @@ def chart_table(trees, labels, metric, genes=None, gene_trees=None,
         raise ValueError(f"a chart needs three anchors, and the pool holds "
                          f"{len(trees)}")
 
-    if genes is None:
-        genes, gene_trees = list(labels), list(trees)
-    else:
-        genes = list(genes)
-        if gene_trees is None:
-            index = {lab: t for lab, t in zip(labels, trees)}
-            gene_trees = [index[g] for g in genes]
-        gene_trees = list(gene_trees)
+    genes, gene_trees = _genes_and_trees(labels, trees, genes, gene_trees,
+                                         labels, trees)
 
     D, B = anchor_distances(trees, metric)
     triples = np.array(list(itertools.combinations(range(len(trees)), 3)),
@@ -702,6 +696,85 @@ def chart_table(trees, labels, metric, genes=None, gene_trees=None,
     table = ChartTable(labels=labels, D=D, B=B, triples=triples, Q=Q,
                        genes=genes, anchor_trees=trees, gene_trees=gene_trees,
                        metric=metric)
+    if measure_fit:
+        table = replace(table,
+                        fit=table.misfit(np.arange(triples.shape[0])))
+    return table
+
+
+def _genes_and_trees(default_labels, default_trees, genes, gene_trees,
+                     labels, trees):
+    """The genes a table fits and the tree of each.
+
+    ``genes`` left out means the anchors themselves, which is the usual case:
+    each alignment supplies both an anchor and a gene to survey.  Named genes
+    whose trees are not given are looked up among ``labels``, which holds every
+    gene rather than only the anchors, because a gene is charted on anchors it
+    need not be one of.
+    """
+    if genes is None:
+        return list(default_labels), list(default_trees)
+    genes = list(genes)
+    if gene_trees is None:
+        index = dict(zip(labels, trees))
+        gene_trees = [index[g] for g in genes]
+    return genes, list(gene_trees)
+
+
+def pool_table(indices, trees, labels, D, B, metric, genes=None,
+               gene_trees=None, measure_fit=False) -> ChartTable:
+    """Measure the charts one candidate pool admits, out of a measured graph.
+
+    The distance between two gene trees does not depend on which pool they fall
+    in, so a search over pools measures the whole graph once and each pool reads
+    the submatrix its anchors span.  That leaves a pool with no distance to
+    measure: only the triangle quality of the triples its anchors admit.
+
+    Parameters
+    ----------
+    indices : array-like of int
+        Which of ``trees`` are this pool's anchors.
+    trees : sequence of HifukuTree
+        Every gene tree, on one namespace with ``global_leaf_indices`` set.
+    labels : sequence of str
+        One label per tree, in the same order.
+    D, B : numpy.ndarray
+        The whole-set distance and overlap graphs, from
+        :func:`~hifuku.anchor_triangle.anchor_distances` over ``trees``.
+    metric : TreeMetric
+        The metric the charts will use.
+    genes : sequence of str, optional
+        Gene labels to fit.  Defaults to this pool's own anchors.
+    gene_trees : sequence of HifukuTree, optional
+        The tree of each gene.  Looked up in ``labels`` when not given.
+    measure_fit : bool
+        Measure every gene against every triple now.  See :func:`chart_table`.
+
+    Returns
+    -------
+    ChartTable
+    """
+    rows = np.atleast_1d(np.asarray(indices, dtype=int))
+    if rows.size < 3:
+        raise ValueError(
+            f"a chart needs three anchors, and the pool names {rows.size}")
+    if len(set(rows.tolist())) != rows.size:
+        raise ValueError("an anchor cannot appear twice in one pool")
+
+    pool_labels = [labels[i] for i in rows]
+    pool_trees = [trees[i] for i in rows]
+    genes, gene_trees = _genes_and_trees(pool_labels, pool_trees,
+                                         genes, gene_trees, labels, trees)
+
+    sub_D = np.asarray(D, dtype=np.float64)[np.ix_(rows, rows)].copy()
+    sub_B = np.asarray(B, dtype=np.float64)[np.ix_(rows, rows)].copy()
+    triples = np.array(list(itertools.combinations(range(rows.size), 3)),
+                       dtype=int)
+    Q = np.array([triple_quality(sub_D, a, b, c) for a, b, c in triples])
+
+    table = ChartTable(labels=pool_labels, D=sub_D, B=sub_B, triples=triples,
+                       Q=Q, genes=genes, anchor_trees=pool_trees,
+                       gene_trees=gene_trees, metric=metric)
     if measure_fit:
         table = replace(table,
                         fit=table.misfit(np.arange(triples.shape[0])))
